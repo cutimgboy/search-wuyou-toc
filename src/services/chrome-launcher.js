@@ -216,7 +216,15 @@ class ChromeLauncher {
       '--disable-backgrounding-occluded-windows',
       '--disable-renderer-backgrounding',
       '--disable-features=CalculateNativeWinOcclusion',
-      '--remote-allow-origins=*'
+      '--remote-allow-origins=*',
+      // 禁用崩溃上报：国内连不通 clients2.google.com，crashpad 会无限重试烧 CPU
+      '--disable-breakpad',
+      '--disable-crash-reporter',
+      '--no-crash-upload',
+      // 禁用对外的遥测/更新检查，减少后台网络阻塞
+      '--disable-component-update',
+      '--disable-domain-reliability',
+      '--metrics-recording-only'
     ];
 
     if (os.platform() === 'linux') {
