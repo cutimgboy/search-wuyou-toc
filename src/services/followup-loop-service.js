@@ -542,6 +542,30 @@ class FollowupLoopService {
     // Step 2c: Check and accept resume consent if pending
     const consentResult = await this.#handleResumeConsentIfNeeded({ runId, encryptUid, candidateName: thread.name, stats, runner });
 
+    // Step 2d: Persist any newly-visible exchanged phone / wechat values
+    let contactInfo = { phone: false, wechat: false, phoneValue: '', wechatValue: '' };
+    try {
+      const exchangeState = await runner.inspectContactExchangeState({ runId });
+      contactInfo = {
+        phone: Boolean(exchangeState?.phone?.collected),
+        wechat: Boolean(exchangeState?.wechat?.collected),
+        phoneValue: normalizeContactValue(exchangeState?.phone?.value, 'phone'),
+        wechatValue: normalizeContactValue(exchangeState?.wechat?.value, 'wechat')
+      };
+      await this.#persistExchangedContacts({
+        runId,
+        jobKey,
+        encryptUid,
+        candidateId,
+        candidateName: thread.name,
+        collectedInfo: contactInfo,
+        runner,
+        stage: 'followup_loop'
+      });
+    } catch (_) {
+      // Non-fatal: contact persistence is best-effort and must not block the followup flow.
+    }
+
     // Step 3: Check attachment state (after consent handling so newly appeared attachments are detected)
     let attachmentState;
     try {
@@ -825,12 +849,17 @@ class FollowupLoopService {
       }
       const extraTypes = interactionTypes.filter((t) => t !== 'request_resume');
       for (let ei = 0; ei < extraTypes.length; ei++) {
+        const actionType = extraTypes[ei];
+        const alreadyCollected =
+          (actionType === 'exchange_phone' && contactInfo?.phone) ||
+          (actionType === 'exchange_wechat' && contactInfo?.wechat);
+        if (alreadyCollected) continue;
         const actionGap = this.threadDelayMin + Math.random() * (this.threadDelayMax - this.threadDelayMin);
         await new Promise((resolve) => setTimeout(resolve, actionGap));
         await this.#executeExchangeAction({
           runId, jobKey, encryptUid,
           candidateName: thread.name, candidateId,
-          actionType: extraTypes[ei], stats, runner
+          actionType, stats, runner
         });
       }
       return;
@@ -864,12 +893,17 @@ class FollowupLoopService {
       }
       const extraTypes = interactionTypes.filter((t) => t !== 'request_resume');
       for (let ei = 0; ei < extraTypes.length; ei++) {
+        const actionType = extraTypes[ei];
+        const alreadyCollected =
+          (actionType === 'exchange_phone' && contactInfo?.phone) ||
+          (actionType === 'exchange_wechat' && contactInfo?.wechat);
+        if (alreadyCollected) continue;
         const actionGap = this.threadDelayMin + Math.random() * (this.threadDelayMax - this.threadDelayMin);
         await new Promise((resolve) => setTimeout(resolve, actionGap));
         await this.#executeExchangeAction({
           runId, jobKey, encryptUid,
           candidateName: thread.name, candidateId,
-          actionType: extraTypes[ei], stats, runner
+          actionType, stats, runner
         });
       }
     }
@@ -1133,6 +1167,34 @@ class FollowupLoopService {
 
     // Step 3: Check required info collection status
     const collectedInfo = await this.#inspectRequiredInfoState({ runId, runner });
+    if (collectedInfo?.phone || collectedInfo?.wechat) {
+      let rechatCandidateId = null;
+      try {
+        const upsertResult = await this.agentService.upsertCandidate({
+          runId,
+          eventId: `rechat-candidate-contact:${runId}:${encryptUid}`,
+          occurredAt: new Date().toISOString(),
+          jobKey,
+          bossEncryptGeekId: encryptUid,
+          name: thread.name || threadState.activeName || null,
+          status: 'greeted',
+          metadata: { source: 'rechat_loop' }
+        });
+        rechatCandidateId = upsertResult?.candidateId || null;
+      } catch (_) {
+        rechatCandidateId = await this.#resolveCandidateId({ encryptUid });
+      }
+      await this.#persistExchangedContacts({
+        runId,
+        jobKey,
+        encryptUid,
+        candidateId: rechatCandidateId,
+        candidateName: thread.name,
+        collectedInfo,
+        runner,
+        stage: 'rechat'
+      });
+    }
     if (isRequiredInfoCollected(collectedInfo, this.rechatRequiredInfo, this.rechatRequiredInfoLogic)) {
       let resumeDownloadStatus = 'no_resume_on_page';
 
@@ -1396,7 +1458,7 @@ class FollowupLoopService {
   }
 
   async #inspectRequiredInfoState({ runId, runner }) {
-    const result = { resume: false, phone: false, wechat: false };
+    const result = { resume: false, phone: false, wechat: false, phoneValue: '', wechatValue: '' };
 
     try {
       const attachmentState = await runner.inspectAttachmentState({ runId });
@@ -1409,11 +1471,127 @@ class FollowupLoopService {
       const exchangeState = await runner.inspectContactExchangeState({ runId });
       result.phone = Boolean(exchangeState?.phone?.collected);
       result.wechat = Boolean(exchangeState?.wechat?.collected);
+      result.phoneValue = normalizeContactValue(exchangeState?.phone?.value, 'phone');
+      result.wechatValue = normalizeContactValue(exchangeState?.wechat?.value, 'wechat');
     } catch (_) {
       // Non-fatal
     }
 
     return result;
+  }
+
+  async #fetchExchangedContactValue({ runId, contactType, runner }) {
+    if (typeof runner?.inspectExchangedContactValue !== 'function') return '';
+    try {
+      const result = await runner.inspectExchangedContactValue({ runId, contactType });
+      return normalizeContactValue(result?.value, contactType);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  async #persistExchangedContacts({
+    runId,
+    jobKey,
+    encryptUid,
+    candidateId,
+    candidateName,
+    collectedInfo,
+    runner,
+    stage = 'followup_loop'
+  }) {
+    if (!encryptUid) return;
+    const hasPhoneCollected = Boolean(collectedInfo?.phone);
+    const hasWechatCollected = Boolean(collectedInfo?.wechat);
+    if (!hasPhoneCollected && !hasWechatCollected) return;
+
+    let phoneValue = normalizeContactValue(collectedInfo?.phoneValue, 'phone');
+    let wechatValue = normalizeContactValue(collectedInfo?.wechatValue, 'wechat');
+
+    if (hasPhoneCollected && !phoneValue) {
+      phoneValue = await this.#fetchExchangedContactValue({ runId, contactType: 'phone', runner });
+    }
+    if (hasWechatCollected && !wechatValue) {
+      wechatValue = await this.#fetchExchangedContactValue({ runId, contactType: 'wechat', runner });
+    }
+
+    if (!phoneValue && !wechatValue) return;
+
+    try {
+      const persistResult = typeof this.agentService.recordPersonContact === 'function'
+        ? await this.agentService.recordPersonContact({
+          bossEncryptGeekId: encryptUid,
+          phone: phoneValue || undefined,
+          wechat: wechatValue || undefined,
+          occurredAt: new Date().toISOString()
+        })
+        : null;
+
+      if (phoneValue) {
+        await this.#recordContactActionSafe({
+          runId,
+          candidateId,
+          encryptUid,
+          jobKey,
+          actionType: 'exchange_phone_collected',
+          candidateName,
+          value: phoneValue,
+          persistResult,
+          stage
+        });
+      }
+      if (wechatValue) {
+        await this.#recordContactActionSafe({
+          runId,
+          candidateId,
+          encryptUid,
+          jobKey,
+          actionType: 'exchange_wechat_collected',
+          candidateName,
+          value: wechatValue,
+          persistResult,
+          stage
+        });
+      }
+    } catch (error) {
+      await this.#recordEvent(runId, {
+        eventId: `contact-persist-error:${runId}:${encryptUid}`,
+        eventType: 'followup_loop_warning',
+        stage,
+        message: `persist exchanged contact failed: ${error.message}`,
+        payload: { encryptUid, candidateName, error: error.message }
+      });
+    }
+  }
+
+  async #recordContactActionSafe({ runId, candidateId, encryptUid, jobKey, actionType, candidateName, value, persistResult, stage }) {
+    try {
+      await this.agentService.recordAction({
+        runId,
+        candidateId,
+        eventId: `${actionType}:${runId}:${encryptUid}`,
+        occurredAt: new Date().toISOString(),
+        actionType,
+        dedupeKey: `${actionType}:${encryptUid}`,
+        jobKey,
+        bossEncryptGeekId: encryptUid,
+        payload: {
+          candidateName,
+          value,
+          persisted: Boolean(persistResult?.ok),
+          source: 'deterministic_loop'
+        }
+      });
+    } catch (_) {
+      // Non-fatal: action recording is best-effort.
+    }
+    await this.#recordEvent(runId, {
+      eventId: `${actionType}-event:${runId}:${encryptUid}`,
+      eventType: actionType,
+      stage,
+      message: `${actionType === 'exchange_phone_collected' ? '手机号' : '微信号'} collected from ${candidateName}`,
+      payload: { encryptUid, candidateName, value, persisted: Boolean(persistResult?.ok) }
+    });
   }
 
   async #decideChatReply({ jobContext, candidateName, recentMessages, canRequestResume }) {
@@ -2109,6 +2287,22 @@ function contentHash(text) {
   return crypto.createHash('md5').update(text || '').digest('hex').slice(0, 12);
 }
 
+function normalizeContactValue(value, contactType) {
+  if (value === null || value === undefined) return '';
+  const raw = String(value).replace(/\s+/g, '').trim();
+  if (!raw) return '';
+  if (contactType === 'phone') {
+    const digits = raw.replace(/\D+/g, '');
+    if (digits.length >= 7 && digits.length <= 20) return digits;
+    return '';
+  }
+  // WeChat ID: keep the raw visible token (letters/digits/hyphen/underscore), strip trailing 复制 etc.
+  const cleaned = raw.replace(/复制.*$/, '').trim();
+  if (!cleaned) return '';
+  if (cleaned.length > 64) return cleaned.slice(0, 64);
+  return cleaned;
+}
+
 function buildThreadMessageStableId({ encryptUid, direction, msg, duplicateCounters }) {
   const domKey = typeof msg?.domKey === 'string' ? msg.domKey.trim() : '';
   if (domKey) {
@@ -2548,5 +2742,6 @@ module.exports = {
   findLastOutboundMessage,
   isWithinActiveHours,
   isRequiredInfoCollected,
-  getMissingRequiredInfo
+  getMissingRequiredInfo,
+  normalizeContactValue
 };

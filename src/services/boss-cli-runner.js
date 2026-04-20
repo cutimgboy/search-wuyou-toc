@@ -384,6 +384,15 @@ class BossCliRunner {
       String(runId)
     ]);
   }
+  async inspectExchangedContactValue({ runId, contactType }) {
+    return this.#run([
+      'contact-exchanged-value',
+      '--run-id',
+      String(runId),
+      '--contact-type',
+      String(contactType)
+    ]);
+  }
 
   async inspectResumeConsentState({ runId }) {
     return this.#run([

@@ -322,6 +322,24 @@ test('BossCliRunner getResumePreviewMeta forwards run id and parses result', asy
   assert.equal(payload.encryptAuthorityId, 'authority-1');
 });
 
+test('BossCliRunner inspectExchangedContactValue forwards run id and contact type', async () => {
+  const calls = [];
+  const runner = new BossCliRunner({
+    executeCliImpl: async (argv) => {
+      calls.push(argv);
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({ ok: true, value: '15910405317', source: 'popover' })
+      };
+    }
+  });
+
+  const payload = await runner.inspectExchangedContactValue({ runId: 42, contactType: 'phone' });
+
+  assert.deepEqual(calls[0], ['contact-exchanged-value', '--run-id', '42', '--contact-type', 'phone']);
+  assert.equal(payload.value, '15910405317');
+});
+
 test('BossCliRunner closeResumeDetail forwards run id and parses result', async () => {
   const calls = [];
   const runner = new BossCliRunner({

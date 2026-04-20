@@ -3735,7 +3735,7 @@ function buildInspectContactExchangeStateExpression() {
       const normalize = (value) => String(value || '').replace(/\\s+/g, '').trim();
       const operateArea = document.querySelector('.chat-operate, .conversation-operate, .chat-conversation');
       if (!operateArea) {
-        return JSON.stringify({ ok: true, phone: { found: false, collected: false }, wechat: { found: false, collected: false } });
+        return JSON.stringify({ ok: true, phone: { found: false, collected: false, value: '' }, wechat: { found: false, collected: false, value: '' } });
       }
 
       const items = Array.from(operateArea.querySelectorAll('.operate-icon-item, .operate-item, button, a, span, div'));
@@ -3757,11 +3757,165 @@ function buildInspectContactExchangeStateExpression() {
       const phone = findExchangeState('换电话', '查看电话');
       const wechat = findExchangeState('换微信', '查看微信');
 
+      // Scan chat history for the exchanged-contact system card which persists
+      // in the conversation after the candidate accepts. The card exposes the
+      // plain value as '<name>的手机号：<value>' or '<name>的微信号：<value>'.
+      let phoneValue = '';
+      let wechatValue = '';
+      try {
+        const cardTitles = Array.from(document.querySelectorAll('.message-card-top-title, .message-card-top-title-wrap, .message-card-wrap'));
+        const pickLatestValue = (label) => {
+          const pattern = new RegExp('.*的' + label + '[：:]\\\\s*([^\\\\s复制]+)');
+          let last = '';
+          for (const el of cardTitles) {
+            if (!el || el.offsetWidth <= 0 || el.offsetHeight <= 0) continue;
+            const raw = normalize(el.textContent || '');
+            const match = raw.match(pattern);
+            if (match && match[1]) last = match[1];
+          }
+          return last;
+        };
+        phoneValue = pickLatestValue('手机号');
+        wechatValue = pickLatestValue('微信号');
+      } catch (_) {
+        // Non-fatal: leave values empty.
+      }
+
+      if (phone && phone.collected) phone.value = phoneValue; else if (phone) phone.value = '';
+      if (wechat && wechat.collected) wechat.value = wechatValue; else if (wechat) wechat.value = '';
+
       return JSON.stringify({ ok: true, phone, wechat });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_contact_exchange_state_error:' + (err && err.message || String(err)) });
     }
   })()`;
+}
+
+async function inspectExchangedContactValue({
+  cdpClient,
+  targetId,
+  urlPrefix,
+  contactType
+} = {}) {
+  if (contactType !== 'phone' && contactType !== 'wechat') {
+    throw new Error('boss_exchanged_contact_value_invalid_type');
+  }
+  const viewText = contactType === 'phone' ? '查看电话' : '查看微信';
+  const labelText = contactType === 'phone' ? '已交换手机' : '已交换微信';
+
+  // Phase 1: attempt non-intrusive scan of chat message cards first.
+  const scanResult = await evaluateJson({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expression: `(() => {
+      try {
+        const normalize = (s) => String(s || '').replace(/\\s+/g, '').trim();
+        const label = ${JSON.stringify(contactType === 'phone' ? '手机号' : '微信号')};
+        const pattern = new RegExp('.*的' + label + '[：:]\\\\s*([^\\\\s复制]+)');
+        const nodes = Array.from(document.querySelectorAll('.message-card-top-title, .message-card-top-title-wrap, .message-card-wrap'));
+        let last = '';
+        for (const el of nodes) {
+          if (!el || el.offsetWidth <= 0 || el.offsetHeight <= 0) continue;
+          const m = normalize(el.textContent || '').match(pattern);
+          if (m && m[1]) last = m[1];
+        }
+        return JSON.stringify({ ok: true, value: last, source: last ? 'message_card' : 'none' });
+      } catch (err) {
+        return JSON.stringify({ ok: false, reason: 'boss_exchanged_value_scan_error:' + (err && err.message || String(err)) });
+      }
+    })()`
+  });
+  if (scanResult?.ok && scanResult.value) {
+    return { ok: true, value: scanResult.value, source: 'message_card' };
+  }
+
+  // Phase 2: fallback — click the 查看 button and read the exchange-tooltip, then close it.
+  const clickResult = await evaluateJson({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expression: `(() => {
+      try {
+        const normalize = (s) => String(s || '').replace(/\\s+/g, '').trim();
+        const operateArea = document.querySelector('.chat-operate, .conversation-operate');
+        if (!operateArea) return JSON.stringify({ ok: false, reason: 'operate_area_missing' });
+        const candidates = Array.from(operateArea.querySelectorAll('.operate-btn, button, span, div'));
+        const target = candidates.find((el) => normalize(el.textContent || '') === ${JSON.stringify(viewText)} && el.offsetWidth > 0 && el.offsetHeight > 0);
+        if (!target) return JSON.stringify({ ok: false, reason: 'view_button_not_found' });
+        target.click();
+        return JSON.stringify({ ok: true });
+      } catch (err) {
+        return JSON.stringify({ ok: false, reason: 'boss_exchanged_value_click_error:' + (err && err.message || String(err)) });
+      }
+    })()`
+  });
+  if (!clickResult?.ok) {
+    return { ok: false, reason: clickResult?.reason || 'view_button_click_failed', value: '' };
+  }
+
+  let popoverValue = '';
+  for (let i = 0; i < 10; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const popoverResult = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: `(() => {
+        try {
+          const normalize = (s) => String(s || '').replace(/\\s+/g, '').trim();
+          const tips = document.querySelectorAll('.exchange-tooltip');
+          for (const tip of tips) {
+            if (!tip || tip.offsetWidth <= 0 || tip.offsetHeight <= 0) continue;
+            const exchanged = tip.querySelector('.text.exchanged, .exchanged');
+            if (!exchanged) continue;
+            const inner = exchanged.querySelector('span');
+            const raw = normalize((inner && inner.textContent) || '');
+            if (raw) return JSON.stringify({ ok: true, value: raw });
+            const fallback = normalize(exchanged.textContent || '');
+            const idx = fallback.indexOf('：');
+            if (idx >= 0) return JSON.stringify({ ok: true, value: fallback.slice(idx + 1).replace(/复制.*/, '') });
+          }
+          return JSON.stringify({ ok: false, reason: 'tooltip_not_visible' });
+        } catch (err) {
+          return JSON.stringify({ ok: false, reason: 'boss_exchanged_value_popover_error:' + (err && err.message || String(err)) });
+        }
+      })()`
+    });
+    if (popoverResult?.ok && popoverResult.value) {
+      popoverValue = popoverResult.value;
+      break;
+    }
+  }
+
+  // Always attempt to close the tooltip so we don't leave stray UI open.
+  try {
+    await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: `(() => {
+        try {
+          const tips = document.querySelectorAll('.exchange-tooltip');
+          for (const tip of tips) {
+            if (!tip || tip.offsetWidth <= 0 || tip.offsetHeight <= 0) continue;
+            const cancel = tip.querySelector('.boss-btn-outline');
+            if (cancel) cancel.click();
+          }
+          return JSON.stringify({ ok: true });
+        } catch (err) {
+          return JSON.stringify({ ok: false });
+        }
+      })()`
+    });
+  } catch (_) {
+    // Non-fatal.
+  }
+
+  if (popoverValue) {
+    return { ok: true, value: popoverValue, source: 'popover', label: labelText };
+  }
+  return { ok: false, reason: 'exchanged_value_not_visible', value: '' };
 }
 
 module.exports = {
@@ -3794,6 +3948,7 @@ module.exports = {
   clickExchangeAction,
   inspectResumeRequestState,
   inspectContactExchangeState,
+  inspectExchangedContactValue,
   readOpenThreadMessages,
   selectRecommendJob,
   clickFirstRecommendCard,

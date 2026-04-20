@@ -1097,6 +1097,41 @@ class AgentService {
     return result.rows[0] || null;
   }
 
+  async recordPersonContact({ bossEncryptGeekId, phone, wechat, occurredAt }) {
+    if (!bossEncryptGeekId) {
+      throw new Error('boss_encrypt_geek_id_missing');
+    }
+    const hasPhone = typeof phone === 'string' && phone.trim().length > 0;
+    const hasWechat = typeof wechat === 'string' && wechat.trim().length > 0;
+    if (!hasPhone && !hasWechat) {
+      return { ok: false, reason: 'no_contact_value' };
+    }
+    const timestamp = occurredAt || new Date().toISOString();
+    const result = await this.pool.query(
+      `
+        update people
+        set phone = case when $2::text is not null and $2::text <> '' then $2 else phone end,
+            phone_collected_at = case
+              when $2::text is not null and $2::text <> '' and phone_collected_at is null then $4::timestamptz
+              else phone_collected_at
+            end,
+            wechat = case when $3::text is not null and $3::text <> '' then $3 else wechat end,
+            wechat_collected_at = case
+              when $3::text is not null and $3::text <> '' and wechat_collected_at is null then $4::timestamptz
+              else wechat_collected_at
+            end,
+            updated_at = now()
+        where boss_encrypt_geek_id = $1
+        returning id, phone, wechat, phone_collected_at as "phoneCollectedAt", wechat_collected_at as "wechatCollectedAt"
+      `,
+      [bossEncryptGeekId, hasPhone ? phone.trim() : null, hasWechat ? wechat.trim() : null, timestamp]
+    );
+    if (!result.rows[0]) {
+      return { ok: false, reason: 'person_not_found' };
+    }
+    return { ok: true, personId: result.rows[0].id, ...result.rows[0] };
+  }
+
   async getCandidatePersistence(candidateId) {
     if (!candidateId) {
       return null;

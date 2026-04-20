@@ -806,6 +806,21 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
     };
   }
 
+  if (options.command === 'contact-exchanged-value') {
+    const session = await sessionStore.loadSession(options.runId);
+    const result = await browserCommands.inspectExchangedContactValue({
+      cdpClient,
+      targetId: session.targetId,
+      urlPrefix: config.bossCdpTargetUrlPrefix,
+      contactType: options.contactType || 'phone'
+    });
+
+    return {
+      ok: result?.ok !== false,
+      ...result
+    };
+  }
+
   if (options.command === 'resume-consent-state') {
     const session = await sessionStore.loadSession(options.runId);
     const result = await browserCommands.inspectResumeConsentState({

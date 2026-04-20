@@ -14,6 +14,8 @@ const {
   openChatThread,
   inspectChatThreadState,
   inspectAttachmentState,
+  inspectContactExchangeState,
+  inspectExchangedContactValue,
   inspectResumeConsentState,
   inspectResumeRequestState,
   acceptResumeConsent,
@@ -679,6 +681,91 @@ test('inspectAttachmentState ignores broad wrapper text when no concrete pdf fil
 
   assert.equal(result.present, false);
   assert.equal(result.fileName, '');
+});
+
+test('inspectContactExchangeState returns phone and wechat values from exchange cards', async () => {
+  const phoneCard = createFakeNode({
+    className: 'message-card-top-title message-card-top-text',
+    textContent: '张宗晓的手机号：15910405317'
+  });
+  const wechatCard = createFakeNode({
+    className: 'message-card-top-title message-card-top-text',
+    textContent: '李佳的微信号：15339228914'
+  });
+  const phoneButton = createFakeNode({
+    textContent: '查看电话',
+    className: 'operate-btn'
+  });
+  const wechatButton = createFakeNode({
+    textContent: '查看微信',
+    className: 'operate-btn'
+  });
+  const operateArea = createFakeNode({
+    textContent: '查看电话 查看微信',
+    querySelectorAllMap: {
+      '.operate-icon-item, .operate-item, button, a, span, div': [phoneButton, wechatButton]
+    }
+  });
+  const document = createFakeDocument({
+    querySelectorMap: {
+      '.chat-operate, .conversation-operate, .chat-conversation': operateArea
+    },
+    querySelectorAllMap: {
+      '.message-card-top-title, .message-card-top-title-wrap, .message-card-wrap': [phoneCard, wechatCard]
+    }
+  });
+  const cdpClient = createVmCdpClient({ document });
+
+  const result = await inspectContactExchangeState({
+    cdpClient,
+    targetId: 'target-1'
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.phone.collected, true);
+  assert.equal(result.phone.value, '15910405317');
+  assert.equal(result.wechat.collected, true);
+  assert.equal(result.wechat.value, '15339228914');
+});
+
+test('inspectContactExchangeState leaves value empty when buttons show not-collected', async () => {
+  const phoneButton = createFakeNode({ textContent: '换电话', className: 'operate-btn' });
+  const wechatButton = createFakeNode({ textContent: '换微信', className: 'operate-btn' });
+  const operateArea = createFakeNode({
+    textContent: '换电话 换微信',
+    querySelectorAllMap: {
+      '.operate-icon-item, .operate-item, button, a, span, div': [phoneButton, wechatButton]
+    }
+  });
+  const document = createFakeDocument({
+    querySelectorMap: {
+      '.chat-operate, .conversation-operate, .chat-conversation': operateArea
+    },
+    querySelectorAllMap: {
+      '.message-card-top-title, .message-card-top-title-wrap, .message-card-wrap': []
+    }
+  });
+  const cdpClient = createVmCdpClient({ document });
+
+  const result = await inspectContactExchangeState({
+    cdpClient,
+    targetId: 'target-1'
+  });
+
+  assert.equal(result.phone.collected, false);
+  assert.equal(result.phone.value, '');
+  assert.equal(result.wechat.collected, false);
+  assert.equal(result.wechat.value, '');
+});
+
+test('inspectExchangedContactValue rejects unknown contact type', async () => {
+  await assert.rejects(async () => {
+    await inspectExchangedContactValue({
+      cdpClient: { evaluate: async () => ({ type: 'string', value: '{}' }) },
+      targetId: 'target-1',
+      contactType: 'email'
+    });
+  }, /boss_exchanged_contact_value_invalid_type/);
 });
 
 test('inspectResumePreviewMeta returns preview identifiers from live runtime state', async () => {

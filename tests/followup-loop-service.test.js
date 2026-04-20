@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { FollowupLoopService, parseChatDecision, extractJobNameShort } = require('../src/services/followup-loop-service');
+const { FollowupLoopService, parseChatDecision, extractJobNameShort, normalizeContactValue } = require('../src/services/followup-loop-service');
 
 function createMockBossCliRunner({
   visibleThreads = [],
@@ -13,6 +13,8 @@ function createMockBossCliRunner({
   resumePanels = {},
   previewMeta = {},
   downloadResults = {},
+  contactExchangeStates = {},
+  exchangedContactValues = {},
   bindResult = { ok: true, session: { targetId: 'tab-1' } },
   inspectResult = { ok: true, currentUrl: 'https://www.zhipin.com/web/chat/index' }
 } = {}) {
@@ -140,6 +142,20 @@ function createMockBossCliRunner({
     async acceptResumeConsent(opts) {
       calls.push({ command: 'acceptResumeConsent', ...opts });
       return { ok: true, accepted: true, source: 'notice_bar', attachmentAppeared: true };
+    },
+    async inspectContactExchangeState(opts) {
+      calls.push({ command: 'inspectContactExchangeState', ...opts });
+      const byDataId = contactExchangeStates || {};
+      return byDataId[lastClickedDataId] || {
+        ok: true,
+        phone: { found: true, collected: false, value: '' },
+        wechat: { found: true, collected: false, value: '' }
+      };
+    },
+    async inspectExchangedContactValue(opts) {
+      calls.push({ command: 'inspectExchangedContactValue', ...opts });
+      const byDataId = exchangedContactValues || {};
+      return byDataId[`${lastClickedDataId}:${opts.contactType}`] || { ok: false, value: '', reason: 'not_found' };
     }
   };
 }
@@ -151,11 +167,16 @@ function createMockAgentService() {
   const attachments = [];
   const completions = [];
   const failures = [];
+  const contactUpdates = [];
 
   return {
-    events, messages, actions, attachments, completions, failures,
+    events, messages, actions, attachments, completions, failures, contactUpdates,
     candidateUpserts: [],
     existingCandidatePersistence: null,
+    async recordPersonContact(payload) {
+      contactUpdates.push(payload);
+      return { ok: true, personId: 50, phone: payload.phone, wechat: payload.wechat };
+    },
     async _getJobNanobotContext(jobKey) {
       return {
         jobName: '面点师傅（B0038011）',
@@ -1475,4 +1496,160 @@ test('FollowupLoopService stops early when signal is aborted', async () => {
 
   const stoppedEvent = agentService.events.find((e) => e.eventType === 'followup_loop_stopped');
   assert.ok(stoppedEvent, 'should record followup_loop_stopped event');
+});
+
+test('normalizeContactValue extracts phone digits and preserves wechat id', () => {
+  assert.equal(normalizeContactValue('15339228914', 'phone'), '15339228914');
+  assert.equal(normalizeContactValue('  139-1234-5678 ', 'phone'), '13912345678');
+  assert.equal(normalizeContactValue('abc', 'phone'), '');
+  assert.equal(normalizeContactValue('15339228914复制微信号', 'wechat'), '15339228914');
+  assert.equal(normalizeContactValue('wx_abc-123', 'wechat'), 'wx_abc-123');
+  assert.equal(normalizeContactValue(undefined, 'phone'), '');
+});
+
+test('FollowupLoopService persists exchanged phone/wechat when visible in unread phase', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '李佳', dataId: '432-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      '432-0': {
+        ok: true,
+        messages: [
+          { from: '李佳', type: 'text', text: '好的，这是我的微信：15339228914', time: '10:20' }
+        ]
+      }
+    },
+    contactExchangeStates: {
+      '432-0': {
+        ok: true,
+        phone: { found: true, collected: false, value: '' },
+        wechat: { found: true, collected: true, value: '15339228914' }
+      }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'skip', reason: 'already exchanged wechat' }
+  ]);
+
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 600, jobKey: 'test-job' });
+  assert.equal(result.ok, true);
+
+  assert.equal(agentService.contactUpdates.length, 1, 'should call recordPersonContact once');
+  assert.equal(agentService.contactUpdates[0].bossEncryptGeekId, '432-0');
+  assert.equal(agentService.contactUpdates[0].wechat, '15339228914');
+  assert.equal(agentService.contactUpdates[0].phone, undefined);
+
+  const collectedAction = agentService.actions.find((a) => a.actionType === 'exchange_wechat_collected');
+  assert.ok(collectedAction, 'should record exchange_wechat_collected action');
+  assert.equal(collectedAction.payload.value, '15339228914');
+  assert.equal(collectedAction.bossEncryptGeekId, '432-0');
+  assert.equal(collectedAction.dedupeKey, 'exchange_wechat_collected:432-0');
+});
+
+test('FollowupLoopService falls back to popover value read when message card scan misses', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '张宗晓', dataId: '500-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      '500-0': {
+        ok: true,
+        messages: [
+          { from: '张宗晓', type: 'text', text: '好的👌', time: '14:13' }
+        ]
+      }
+    },
+    contactExchangeStates: {
+      '500-0': {
+        ok: true,
+        phone: { found: true, collected: true, value: '' },
+        wechat: { found: true, collected: false, value: '' }
+      }
+    },
+    exchangedContactValues: {
+      '500-0:phone': { ok: true, value: '15910405317', source: 'popover' }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'skip', reason: 'already exchanged phone' }
+  ]);
+
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 601, jobKey: 'test-job' });
+  assert.equal(result.ok, true);
+
+  const popoverCall = bossCliRunner.calls.find(
+    (c) => c.command === 'inspectExchangedContactValue' && c.contactType === 'phone'
+  );
+  assert.ok(popoverCall, 'should invoke popover fallback when message card is missing');
+
+  assert.equal(agentService.contactUpdates.length, 1);
+  assert.equal(agentService.contactUpdates[0].phone, '15910405317');
+
+  const collectedAction = agentService.actions.find((a) => a.actionType === 'exchange_phone_collected');
+  assert.ok(collectedAction, 'should record exchange_phone_collected action');
+  assert.equal(collectedAction.payload.value, '15910405317');
+});
+
+test('FollowupLoopService skips re-sending exchange when contact already collected', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '李佳', dataId: '432-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      '432-0': {
+        ok: true,
+        messages: [
+          { from: '李佳', type: 'text', text: '你好', time: '14:20' }
+        ]
+      }
+    },
+    contactExchangeStates: {
+      '432-0': {
+        ok: true,
+        phone: { found: true, collected: false, value: '' },
+        wechat: { found: true, collected: true, value: '15339228914' }
+      }
+    }
+  });
+
+  bossCliRunner.clickExchangeAction = async (opts) => {
+    bossCliRunner.calls.push({ command: 'clickExchangeAction', ...opts });
+    return { ok: true, confirmed: true, requested: true };
+  };
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'reply', replyText: '稍后联系', reason: 'stay in touch' }
+  ]);
+
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  const result = await service.run({
+    runId: 602,
+    jobKey: 'test-job',
+    interactionTypes: ['exchange_wechat', 'exchange_phone']
+  });
+  assert.equal(result.ok, true);
+
+  const exchangeCalls = bossCliRunner.calls.filter((c) => c.command === 'clickExchangeAction');
+  assert.equal(exchangeCalls.length, 1, 'should only attempt the non-collected action');
+  assert.equal(exchangeCalls[0].actionText, '换电话');
 });
