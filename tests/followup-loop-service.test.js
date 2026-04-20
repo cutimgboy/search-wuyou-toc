@@ -568,6 +568,58 @@ test('FollowupLoopService merges existing metadata instead of overwriting it', a
   assert.equal(merged.metadata.previousDecision, 'greet');
 });
 
+test('FollowupLoopService does not overwrite stored profile metadata with source-only upserts', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '李敬涛', dataId: '901-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      '901-0': {
+        ok: true,
+        messages: [
+          { from: '李敬涛', type: 'text', text: '好的', time: '10:00' }
+        ]
+      }
+    },
+    resumePanels: {
+      '901-0': {
+        ok: true,
+        resume: {
+          name: '李敬涛',
+          age: '30岁',
+          experience: '9年',
+          degree: '本科',
+          city: '北京',
+          workHistory: ['2022.04-至今 博思软件 · Java'],
+          education: ['2013-2017 石家庄学院 · 软件工程 · 本科'],
+          jobChatting: 'AI全栈工程师',
+          expect: '北京 · Java 30-45K'
+        }
+      }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'skip', reason: 'done' }
+  ]);
+
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  await service.run({ runId: 3901, jobKey: 'test-job', interactionTypes: [] });
+
+  const sourceOnlyUpsert = agentService.candidateUpserts.find((item) => item.metadata?.source === 'deterministic_followup_loop' && !item.metadata?.profile);
+  const profileUpsert = agentService.candidateUpserts.find((item) => item.metadata?.profile?.school === '石家庄学院');
+  assert.ok(sourceOnlyUpsert);
+  assert.ok(profileUpsert);
+  assert.equal(profileUpsert.city, '北京');
+  assert.equal(profileUpsert.experience, '9年');
+  assert.equal(profileUpsert.education, '本科');
+});
+
 test('FollowupLoopService does not write job city as candidate city when resume panel is unavailable', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [

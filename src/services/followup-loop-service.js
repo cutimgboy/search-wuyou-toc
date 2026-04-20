@@ -661,7 +661,7 @@ class FollowupLoopService {
     }
 
     const resumeProfile = buildResumePanelProfile({ resumePanel, fallbackName: thread.name });
-    if (resumePanel || resumeProfile) {
+    if (hasResumePanelContent(resumePanel) || resumeProfile) {
       candidateId = await this.#persistFollowupCandidateProfile({
         runId,
         jobKey,
@@ -674,7 +674,7 @@ class FollowupLoopService {
       }) || candidateId;
     }
 
-    const filterGate = evaluateRecommendFilters(jobContext.recommendFilters, resumePanel);
+    const filterGate = evaluateRecommendFilters(jobContext.recommendFilters, hasResumePanelContent(resumePanel) ? resumePanel : null);
     if (filterGate.definitiveMismatch) {
       candidateId = await this.#persistFollowupCandidateProfile({
         runId,
@@ -2417,6 +2417,23 @@ function buildFollowupCandidateMetadata({ existing, resumePanel, resumeProfile, 
   }
 
   return metadata;
+}
+
+function hasResumePanelContent(resumePanel) {
+  if (!resumePanel || typeof resumePanel !== 'object') return false;
+  return Boolean(
+    normalizeString(resumePanel.name)
+    || normalizeString(resumePanel.gender)
+    || normalizeString(resumePanel.age)
+    || normalizeString(resumePanel.experience)
+    || normalizeString(resumePanel.degree)
+    || normalizeString(resumePanel.activeTime)
+    || normalizeString(resumePanel.city)
+    || normalizeString(resumePanel.jobChatting)
+    || normalizeString(resumePanel.expect)
+    || (Array.isArray(resumePanel.workHistory) && resumePanel.workHistory.some((item) => normalizeString(item)))
+    || (Array.isArray(resumePanel.education) && resumePanel.education.some((item) => normalizeString(item)))
+  );
 }
 
 function evaluateRecommendFilters(filters, resumePanel) {

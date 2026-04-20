@@ -1068,6 +1068,42 @@ test('resume-panel extracts city from current chat expectation block', async () 
   assert.equal(payload.resume.expect, '北京 · 医生/医技 10-15K');
 });
 
+test('resume-panel parses work and education from current candidate chat panel', async () => {
+  const stdout = [];
+  const result = await executeCli(['resume-panel', '--run-id', '43'], {
+    stdout: { write: (chunk) => stdout.push(chunk) },
+    dependencies: {
+      sessionStore: {
+        async loadSession() {
+          return { targetId: 'target-1' };
+        }
+      },
+      cdpClient: {
+        evaluate: async () => ({
+          type: 'string',
+          value: JSON.stringify({
+            name: '李敬涛',
+            age: '30岁',
+            experience: '9年',
+            degree: '本科',
+            city: '北京',
+            workHistory: ['2022.04-至今  博思软件 · Java'],
+            education: ['2013-2017  石家庄学院 · 软件工程 · 本科'],
+            jobChatting: 'AI全栈工程师',
+            expect: '北京 · Java 30-45K'
+          })
+        })
+      }
+    }
+  });
+
+  assert.equal(result.exitCode, 0);
+  const payload = JSON.parse(stdout.join(''));
+  assert.equal(payload.resume.city, '北京');
+  assert.equal(payload.resume.workHistory[0], '2022.04-至今  博思软件 · Java');
+  assert.equal(payload.resume.education[0], '2013-2017  石家庄学院 · 软件工程 · 本科');
+});
+
 test('resume-preview-meta returns preview identifiers from the bound target', async () => {
   const stdout = createWritable();
   const calls = [];

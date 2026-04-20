@@ -245,12 +245,16 @@ class AgentService {
         )
         values ($1, $2, $3, $4, $5, $6, $7)
         on conflict (boss_encrypt_geek_id) do update
-        set name = excluded.name,
-            city = excluded.city,
-            education = excluded.education,
-            experience = excluded.experience,
-            school = excluded.school,
-            profile_metadata = excluded.profile_metadata,
+        set name = coalesce(excluded.name, people.name),
+            city = coalesce(excluded.city, people.city),
+            education = coalesce(excluded.education, people.education),
+            experience = coalesce(excluded.experience, people.experience),
+            school = coalesce(excluded.school, people.school),
+            profile_metadata = case
+              when excluded.profile_metadata is null or excluded.profile_metadata = '{}'::jsonb then people.profile_metadata
+              when people.profile_metadata is null or people.profile_metadata = '{}'::jsonb then excluded.profile_metadata
+              else people.profile_metadata || excluded.profile_metadata
+            end,
             updated_at = now()
         returning id
       `,
