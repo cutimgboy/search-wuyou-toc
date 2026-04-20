@@ -454,6 +454,7 @@ test('FollowupLoopService stores resume detail, user portrait, and model decisio
           age: '28岁',
           experience: '3-5年',
           degree: '本科',
+          city: '重庆',
           activeTime: '今日活跃',
           workHistory: ['2021-至今 某公司 招聘顾问'],
           education: ['2015-2019 重庆大学 人力资源管理 本科'],
@@ -487,6 +488,7 @@ test('FollowupLoopService stores resume detail, user portrait, and model decisio
   assert.equal(persisted.education, '本科');
   assert.equal(persisted.experience, '3-5年');
   assert.equal(persisted.school, '重庆大学');
+  assert.equal(persisted.city, '重庆');
   assert.equal(persisted.metadata.profile.gender, '女');
   assert.equal(persisted.metadata.profile.age, '28岁');
   assert.equal(persisted.metadata.profile.activeTime, '今日活跃');

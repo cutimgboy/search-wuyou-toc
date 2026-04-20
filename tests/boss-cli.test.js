@@ -1031,6 +1031,43 @@ test('resume-panel scrapes the currently opened right panel from the bound targe
   assert.equal(payload.resume.expect, '重庆 8-10K');
 });
 
+test('resume-panel extracts city from current chat expectation block', async () => {
+  const stdout = [];
+  const result = await executeCli(['resume-panel', '--run-id', '42'], {
+    stdout: { write: (chunk) => stdout.push(chunk) },
+    dependencies: {
+      sessionStore: {
+        async loadSession() {
+          return { targetId: 'target-1' };
+        }
+      },
+      cdpClient: {
+        evaluate: async () => ({
+          type: 'string',
+          value: JSON.stringify({
+            name: '樊佳楠',
+            gender: '女',
+            age: '27岁',
+            experience: '26年应届生',
+            degree: '硕士',
+            city: '北京',
+            activeTime: '刚刚活跃',
+            workHistory: [],
+            education: ['首都医科大学 · 临床医学专业 · 硕士'],
+            jobChatting: '健康顾问-演示（B0317011）',
+            expect: '北京 · 医生/医技 10-15K'
+          })
+        })
+      }
+    }
+  });
+
+  assert.equal(result.exitCode, 0);
+  const payload = JSON.parse(stdout.join(''));
+  assert.equal(payload.resume.city, '北京');
+  assert.equal(payload.resume.expect, '北京 · 医生/医技 10-15K');
+});
+
 test('resume-preview-meta returns preview identifiers from the bound target', async () => {
   const stdout = createWritable();
   const calls = [];

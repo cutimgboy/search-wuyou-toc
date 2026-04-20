@@ -278,7 +278,9 @@ test('GET /api/candidates returns paginated candidate payload with filters', asy
                 id: 101,
                 name: '张三',
                 job_name: 'Java后端工程师',
-                lifecycle_status: 'responded'
+                lifecycle_status: 'responded',
+                phone: '13800138000',
+                wechat: 'zhangsan001'
               }
             ],
             pagination: {
@@ -304,6 +306,8 @@ test('GET /api/candidates returns paginated candidate payload with filters', asy
   assert.equal(capturedFilters.resumeState, 'received');
   assert.equal(capturedFilters.keyword, '张');
   assert.equal(response.body.items[0].id, 101);
+  assert.equal(response.body.items[0].phone, '13800138000');
+  assert.equal(response.body.items[0].wechat, 'zhangsan001');
   assert.equal(response.body.pagination.totalPages, 3);
 });
 
@@ -329,6 +333,8 @@ test('GET /api/candidates/:candidateId returns candidate detail payload', async 
             id: Number(candidateId),
             name: '李四',
             job_name: '测试工程师',
+            phone: '13900139000',
+            wechat: 'lisi_hr',
             notes: '已约电话沟通',
             messages: [
               {
@@ -365,6 +371,8 @@ test('GET /api/candidates/:candidateId returns candidate detail payload', async 
 
   assert.equal(response.status, 200);
   assert.equal(response.body.item.id, 55);
+  assert.equal(response.body.item.phone, '13900139000');
+  assert.equal(response.body.item.wechat, 'lisi_hr');
   assert.equal(response.body.item.messages[0].direction, 'inbound');
   assert.equal(response.body.item.attachments[0].status, 'downloaded');
   assert.equal(response.body.item.followupDecision.reason, 'cooldown_active');

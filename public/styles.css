@@ -656,6 +656,25 @@ tbody tr:hover {
   overflow-x: auto;
 }
 
+.table-scroll table {
+  min-width: 1160px;
+}
+
+.candidate-contact-cell {
+  min-width: 128px;
+  max-width: 160px;
+  white-space: nowrap;
+}
+
+.candidate-contact-value {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
 .candidate-pagination {
   display: flex;
   align-items: center;

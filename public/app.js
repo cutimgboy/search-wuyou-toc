@@ -3678,6 +3678,8 @@ function renderCandidateTable() {
             <th>当前岗位</th>
             <th>流程阶段</th>
             <th>简历状态</th>
+            <th>电话</th>
+            <th>微信</th>
             <th>最近互动</th>
             <th>索简历次数</th>
             <th>风险标记</th>
@@ -3714,6 +3716,8 @@ function renderCandidateTable() {
                   ${escapeHtml(formatResumeState(candidate.resume_state))}
                 </span>
               </td>
+              <td class="candidate-contact-cell">${renderCandidateContactValue(candidate.phone, '未收集')}</td>
+              <td class="candidate-contact-cell">${renderCandidateContactValue(candidate.wechat, '未收集')}</td>
               <td>${formatDateTime(candidate.last_activity_at || candidate.last_inbound_at || candidate.last_outbound_at)}</td>
               <td>${candidate.resume_request_count ?? 0}</td>
               <td>
@@ -3774,6 +3778,13 @@ function renderCandidatePagination() {
       </div>
     </div>
   `;
+}
+
+function renderCandidateContactValue(value, emptyText = '-') {
+  if (!value) {
+    return `<span class="muted">${escapeHtml(emptyText)}</span>`;
+  }
+  return `<span class="candidate-contact-value">${escapeHtml(value)}</span>`;
 }
 
 function toggleCandidateSelection(candidateId, checked) {
@@ -4004,6 +4015,8 @@ function renderCandidateDetailDrawer() {
               </div>
               <div class="candidate-facts-grid">
                 ${renderCandidateFact('城市', item.city)}
+                ${renderCandidateFact('手机号', item.phone)}
+                ${renderCandidateFact('微信号', item.wechat)}
                 ${renderCandidateFact('学历', item.education)}
                 ${renderCandidateFact('经验', item.experience)}
                 ${renderCandidateFact('学校', item.school)}

@@ -2372,7 +2372,7 @@ function buildResumePanelProfile({ resumePanel, fallbackName, fallbackCity }) {
   return {
     ...profile,
     name: profile.name || normalizeString(fallbackName),
-    city: profile.city || normalizeString(fallbackCity)
+    city: profile.city || normalizeString(resumePanel.city) || normalizeString(fallbackCity)
   };
 }
 

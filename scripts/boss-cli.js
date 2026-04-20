@@ -1221,6 +1221,7 @@ function buildResumePanelExpression() {
     let age = '';
     let experience = '';
     let degree = '';
+    let city = '';
 
     if (detailDiv) {
       const uses = detailDiv.querySelectorAll('use');
@@ -1285,17 +1286,59 @@ function buildResumePanelExpression() {
     };
 
     const positionContent = container.querySelector('.position-content');
+    const expectValue = positionContent
+      ? ((positionContent.querySelector('.position-item.expect .value')?.textContent || '').replace(/\\s+/g, ' ').trim())
+      : '';
+    if (expectValue) {
+      const expectParts = expectValue.split('·').map((part) => part.trim()).filter(Boolean);
+      if (expectParts[0]) city = expectParts[0];
+    }
+
+    const timeRows = [];
+    for (const li of container.querySelectorAll('.experience-content.time-list li')) {
+      const useEl = li.querySelector('use');
+      const href = useEl ? (useEl.getAttribute('xlink:href') || useEl.getAttribute('href') || '') : '';
+      const timeText = (li.querySelector('.time')?.textContent || li.textContent || '').replace(/\\s+/g, ' ').trim();
+      if (!timeText || /工作经历|教育经历/.test(timeText)) continue;
+      timeRows.push({ href, text: timeText });
+    }
+
+    const detailRows = [];
+    for (const li of container.querySelectorAll('.experience-content.detail-list li')) {
+      const useEl = li.querySelector('use');
+      const href = useEl ? (useEl.getAttribute('xlink:href') || useEl.getAttribute('href') || '') : '';
+      const valueText = (li.querySelector('.value')?.textContent || li.textContent || '').replace(/\\s+/g, ' ').trim();
+      if (!valueText || /未填写工作经历/.test(valueText)) continue;
+      detailRows.push({ href, text: valueText });
+    }
+
+    const classifyRows = (rows, type) => rows.filter((row) => {
+      if (!row.text) return false;
+      if (type === 'edu') return row.href.includes('edu') || /大学|学院|专科|本科|硕士|博士|中学/.test(row.text);
+      return !row.href.includes('edu');
+    }).map((row) => row.text);
+
+    const workHistory = buildHistory(
+      classifyRows(timeRows, 'work'),
+      classifyRows(detailRows, 'work')
+    );
+    const education = buildHistory(
+      classifyRows(timeRows, 'edu'),
+      classifyRows(detailRows, 'edu')
+    );
+
     return JSON.stringify({
       name: pickText('.base-name'),
       gender,
       age,
       experience,
       degree,
+      city,
       activeTime: pickText('.active-time'),
-      workHistory: buildHistory(workTimes, workDetails),
-      education: buildHistory(eduTimes, eduDetails),
+      workHistory: workHistory.length > 0 ? workHistory : buildHistory(workTimes, workDetails),
+      education: education.length > 0 ? education : buildHistory(eduTimes, eduDetails),
       jobChatting: positionContent ? ((positionContent.querySelector('.position-name')?.textContent || '').trim()) : '',
-      expect: positionContent ? ((positionContent.querySelector('.position-item.expect .value')?.textContent || '').trim()) : ''
+      expect: expectValue
     });
   })()`;
 }
