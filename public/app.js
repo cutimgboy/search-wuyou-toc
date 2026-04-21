@@ -532,7 +532,7 @@ function renderUserInfo() {
   if (!userEl) {
     userEl = document.createElement('div');
     userEl.id = 'user-info';
-    userEl.style.cssText = 'display:flex;align-items:center;gap:8px;margin-left:12px;font-size:13px;';
+    userEl.className = 'topbar-user';
     topbarActions.appendChild(userEl);
   }
 
@@ -543,11 +543,16 @@ function renderUserInfo() {
   };
   const roleName = roleNames[state.currentUser.role] || state.currentUser.role;
   const expiryInfo = state.currentUser.expiresAt
-    ? ` | 有效期至 ${new Date(state.currentUser.expiresAt).toLocaleDateString()}`
+    ? `有效期至 ${new Date(state.currentUser.expiresAt).toLocaleDateString()}`
     : '';
+  const initials = (state.currentUser.name || '').trim().slice(0, 1) || 'U';
   userEl.innerHTML = `
-    <span style="color:var(--text-secondary,#666)">${state.currentUser.name} (${roleName}${expiryInfo})</span>
-    <button onclick="handleLogout()" style="font-size:12px;padding:4px 8px;cursor:pointer;">退出</button>
+    <div class="topbar-user-avatar" aria-hidden="true">${escapeHtml(initials)}</div>
+    <div class="topbar-user-meta">
+      <span class="topbar-user-name">${escapeHtml(state.currentUser.name || '')}</span>
+      <span class="topbar-user-sub">${escapeHtml(roleName)}${expiryInfo ? ' · ' + escapeHtml(expiryInfo) : ''}</span>
+    </div>
+    <button type="button" class="btn btn-ghost btn-sm" onclick="handleLogout()">退出</button>
   `;
 }
 
@@ -4222,25 +4227,25 @@ function renderLlmEvaluationSection(item) {
   const evaluation = buildCandidateEvaluation(item);
   if (!evaluation) return '';
 
-  const decisionColor = evaluation.action === 'skip' ? '#dc2626' : '#16a34a';
-  const tierColors = { A: '#16a34a', B: '#2563eb', C: '#d97706' };
-  const tierColor = tierColors[evaluation.priority] || '#6b7280';
+  const decisionClass = evaluation.action === 'skip' ? 'badge-danger' : 'badge-success';
+  const tierClassMap = { A: 'badge-success', B: 'badge-info', C: 'badge-warning' };
+  const tierClass = tierClassMap[evaluation.priority] || 'badge-neutral';
   const facts = evaluation.facts || {};
   const factsHtml = Object.keys(facts).length > 0
     ? Object.entries(facts).map(([k, v]) =>
-        `<div style="display:flex;gap:8px;padding:4px 0;border-bottom:1px solid #f1f5f9;">
-          <span style="min-width:80px;color:#64748b;font-size:12px;">${escapeHtml(k)}</span>
-          <span style="font-size:13px;color:#334155;">${escapeHtml(String(v))}</span>
+        `<div class="eval-fact-row">
+          <span class="eval-fact-key">${escapeHtml(k)}</span>
+          <span class="eval-fact-value">${escapeHtml(String(v))}</span>
         </div>`
       ).join('')
-    : '<span style="color:#94a3b8;font-size:13px;">无</span>';
+    : '<span class="eval-empty">无</span>';
   const evidenceHtml = Array.isArray(evaluation.requirementEvidence) && evaluation.requirementEvidence.length
-    ? `<ul style="margin:0;padding-left:18px;color:#334155;font-size:13px;line-height:1.8;">
+    ? `<ul class="eval-evidence-list">
         ${evaluation.requirementEvidence.map((itemText) => `<li>${escapeHtml(itemText)}</li>`).join('')}
       </ul>`
-    : '<span style="color:#94a3b8;font-size:13px;">无</span>';
+    : '<span class="eval-empty">无</span>';
   const unsupportedFiltersHtml = Array.isArray(evaluation.unsupportedFilters) && evaluation.unsupportedFilters.length
-    ? `<p style="margin-top:8px;color:#b45309;font-size:12px;">未生效筛选：${escapeHtml(evaluation.unsupportedFilters.join('、'))}</p>`
+    ? `<p class="eval-unsupported">未生效筛选：${escapeHtml(evaluation.unsupportedFilters.join('、'))}</p>`
     : '';
 
   return `
@@ -4251,26 +4256,26 @@ function renderLlmEvaluationSection(item) {
           <h4 class="card-title job-detail-section-title">LLM 判断依据</h4>
         </div>
       </div>
-      <div style="display:flex;gap:12px;margin-bottom:12px;">
-        <span style="display:inline-flex;align-items:center;padding:4px 12px;border-radius:6px;font-size:13px;font-weight:600;color:#fff;background:${decisionColor};">${escapeHtml(evaluation.label)}</span>
-        ${evaluation.kind === 'source' ? `<span style="display:inline-flex;align-items:center;padding:4px 12px;border-radius:6px;font-size:13px;font-weight:600;color:#fff;background:${tierColor};">优先级 ${escapeHtml(evaluation.priority)}</span>` : ''}
+      <div class="eval-badge-row">
+        <span class="badge ${decisionClass} badge-solid">${escapeHtml(evaluation.label)}</span>
+        ${evaluation.kind === 'source' ? `<span class="badge ${tierClass} badge-solid">优先级 ${escapeHtml(evaluation.priority)}</span>` : ''}
         ${evaluation.kind === 'followup' ? `<span class="badge badge-neutral">来源 ${escapeHtml(evaluation.source || 'llm')}</span>` : ''}
       </div>
-      <div style="margin-bottom:12px;">
-        <p style="font-size:12px;color:#64748b;margin-bottom:4px;">判断理由</p>
-        <p style="font-size:13px;line-height:1.6;color:#334155;background:#f8f9fa;padding:10px 12px;border-radius:8px;border:1px solid #e2e8f0;">${escapeHtml(evaluation.reason)}</p>
+      <div class="eval-block">
+        <p class="eval-block-label">判断理由</p>
+        <p class="eval-block-body">${escapeHtml(evaluation.reason)}</p>
       </div>
-      <div style="margin-bottom:12px;">
-        <p style="font-size:12px;color:#64748b;margin-bottom:4px;">评估依据</p>
-        <div style="background:#f8f9fa;padding:10px 12px;border-radius:8px;border:1px solid #e2e8f0;">
+      <div class="eval-block">
+        <p class="eval-block-label">评估依据</p>
+        <div class="eval-block-body">
           ${evidenceHtml}
           ${unsupportedFiltersHtml}
         </div>
       </div>
       ${evaluation.kind === 'source' ? `
-        <div>
-          <p style="font-size:12px;color:#64748b;margin-bottom:4px;">关键信息</p>
-          <div style="background:#f8f9fa;padding:10px 12px;border-radius:8px;border:1px solid #e2e8f0;">
+        <div class="eval-block">
+          <p class="eval-block-label">关键信息</p>
+          <div class="eval-block-body">
             ${factsHtml}
           </div>
         </div>
@@ -4301,7 +4306,7 @@ function renderFullResumeSection(item) {
         </div>
       </div>
       <div class="candidate-resume-text">
-        <pre style="white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.6;max-height:500px;overflow-y:auto;padding:12px;background:#f8f9fa;border-radius:8px;border:1px solid #e2e8f0;">${escapeHtml(text)}</pre>
+        <pre class="candidate-resume-text-pre">${escapeHtml(text)}</pre>
       </div>
     </section>
   `;
@@ -5353,19 +5358,19 @@ function renderTaskRunDetailModal() {
           <table class="data-table">
             <thead>
               <tr>
-                <th>时间</th>
-                <th>阶段</th>
-                <th>类型</th>
-                <th>内容</th>
+                <th class="col-time">时间</th>
+                <th class="col-stage">阶段</th>
+                <th class="col-type">类型</th>
+                <th class="col-message">内容</th>
               </tr>
             </thead>
             <tbody>
               ${events.map(evt => `
                 <tr>
-                  <td style="white-space:nowrap">${formatDateTime(evt.occurredAt)}</td>
-                  <td>${escapeHtml(evt.stage || '-')}</td>
-                  <td><span class="badge">${escapeHtml(evt.eventType || '-')}</span></td>
-                  <td style="max-width:400px;overflow:hidden;text-overflow:ellipsis">${escapeHtml(evt.message || '-')}</td>
+                  <td class="col-time">${formatDateTime(evt.occurredAt)}</td>
+                  <td class="col-stage">${escapeHtml(evt.stage || '-')}</td>
+                  <td class="col-type"><span class="badge">${escapeHtml(evt.eventType || '-')}</span></td>
+                  <td class="col-message">${escapeHtml(evt.message || '-')}</td>
                 </tr>
               `).join('')}
             </tbody>
@@ -5374,7 +5379,7 @@ function renderTaskRunDetailModal() {
       `;
 
   const runInfo = run ? `
-    <div class="schedule-form-grid" style="margin-bottom:16px">
+    <div class="task-run-detail-grid">
       <div class="form-field">
         <span class="form-label">任务 ID</span>
         <div class="schedule-view-value">${run.id || state.taskRunDetail.runId}</div>
@@ -5412,18 +5417,20 @@ function renderTaskRunDetailModal() {
 
   return `
     <div class="modal-backdrop" onclick="closeTaskRunDetail()">
-      <section class="sync-modal schedule-modal" onclick="event.stopPropagation()" style="max-width:900px;max-height:85vh;overflow-y:auto">
-        <div class="card-header">
+      <section class="task-run-detail-modal" onclick="event.stopPropagation()">
+        <header class="task-run-detail-header">
           <div>
             <p class="eyebrow">执行详情</p>
             <h3 class="card-title">任务 #${state.taskRunDetail.runId} 执行记录</h3>
           </div>
-          <button class="button-secondary button-muted" onclick="closeTaskRunDetail()">关闭</button>
-        </div>
-        ${runInfo}
-        <div>
-          <h4 style="margin:0 0 8px 0;font-size:14px;color:var(--text-secondary,#666)">执行事件 (${events.length})</h4>
-          ${eventsHtml}
+          <button type="button" class="btn btn-secondary" onclick="closeTaskRunDetail()">关闭</button>
+        </header>
+        <div class="task-run-detail-body">
+          ${runInfo}
+          <div class="task-run-detail-events">
+            <h4 class="task-run-detail-events-title">执行事件 <span class="task-run-detail-events-count">(${events.length})</span></h4>
+            ${eventsHtml}
+          </div>
         </div>
       </section>
     </div>
