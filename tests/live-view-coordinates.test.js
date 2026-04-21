@@ -2,7 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
-  resolveContainedImageClick
+  resolveContainedImageClick,
+  normalizeWheelDelta
 } = require('../public/live-view-coordinates');
 
 function assertAlmostEqual(actual, expected, epsilon = 1e-9) {
@@ -59,4 +60,15 @@ test('resolveContainedImageClick clamps clicks outside the rendered image bounds
 
   assertAlmostEqual(point.pageX, 14.222222222222221);
   assert.equal(point.pageY, 0);
+});
+
+test('normalizeWheelDelta converts line-based wheel deltas into pixels', () => {
+  const result = normalizeWheelDelta({
+    deltaX: 2,
+    deltaY: -3,
+    deltaMode: 1
+  });
+
+  assert.equal(result.deltaX, 32);
+  assert.equal(result.deltaY, -48);
 });

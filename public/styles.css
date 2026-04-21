@@ -1911,6 +1911,35 @@ select.sm-input {
   font-size: 12px;
   color: var(--text-muted, #999);
 }
+.live-view-manual-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+.live-view-manual-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary, #475569);
+}
+.live-view-manual-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.live-view-text-input {
+  flex: 1 1 260px;
+  min-width: 220px;
+  padding: 8px 10px;
+  border: 1px solid var(--border, #d8dee9);
+  border-radius: 8px;
+  background: #fff;
+}
+.live-view-text-input:disabled {
+  background: #f8fafc;
+  cursor: not-allowed;
+}
 
 /* Unified runtime console */
 .runtime-console {

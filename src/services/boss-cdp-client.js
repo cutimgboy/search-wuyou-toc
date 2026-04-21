@@ -242,6 +242,93 @@ class BossCdpClient {
     }
   }
 
+  async typeTextOnAnyPage({ text, endpoint } = {}) {
+    if (typeof text !== 'string' || text.length === 0) {
+      throw new Error('boss_text_required');
+    }
+
+    const target = await this._resolveFirstPage({ endpoint });
+    const connection = await this.connectImpl(target.webSocketDebuggerUrl);
+    try {
+      await this._sendRaw(connection, 'Page.bringToFront', {});
+      await this._sendRaw(connection, 'Input.insertText', { text });
+      return { ok: true, textLength: text.length, url: target.url };
+    } finally {
+      await connection.close().catch(() => {});
+    }
+  }
+
+  async pressKeyOnAnyPage({ key, code, keyCode, text, endpoint } = {}) {
+    if (!key || !code || !Number.isFinite(Number(keyCode))) {
+      throw new Error('boss_key_required');
+    }
+
+    const normalizedKeyCode = Number(keyCode);
+    const target = await this._resolveFirstPage({ endpoint });
+    const connection = await this.connectImpl(target.webSocketDebuggerUrl);
+    try {
+      await this._sendRaw(connection, 'Page.bringToFront', {});
+      await this._sendRaw(connection, 'Input.dispatchKeyEvent', {
+        type: 'rawKeyDown',
+        key,
+        code,
+        nativeVirtualKeyCode: normalizedKeyCode,
+        windowsVirtualKeyCode: normalizedKeyCode
+      });
+      if (text !== undefined) {
+        await this._sendRaw(connection, 'Input.dispatchKeyEvent', {
+          type: 'char',
+          key,
+          code,
+          text,
+          nativeVirtualKeyCode: normalizedKeyCode,
+          windowsVirtualKeyCode: normalizedKeyCode
+        });
+      }
+      await this._sendRaw(connection, 'Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key,
+        code,
+        nativeVirtualKeyCode: normalizedKeyCode,
+        windowsVirtualKeyCode: normalizedKeyCode
+      });
+      return { ok: true, key, url: target.url };
+    } finally {
+      await connection.close().catch(() => {});
+    }
+  }
+
+  async scrollOnAnyPage({ x, y, deltaX = 0, deltaY = 0, endpoint } = {}) {
+    const normalizedX = Number(x);
+    const normalizedY = Number(y);
+    const normalizedDeltaX = Number(deltaX) || 0;
+    const normalizedDeltaY = Number(deltaY) || 0;
+
+    if (!Number.isFinite(normalizedX) || !Number.isFinite(normalizedY)) {
+      throw new Error('boss_mouse_coordinates_required');
+    }
+    if (!Number.isFinite(normalizedDeltaX) || !Number.isFinite(normalizedDeltaY) || (!normalizedDeltaX && !normalizedDeltaY)) {
+      throw new Error('boss_mouse_wheel_delta_required');
+    }
+
+    const target = await this._resolveFirstPage({ endpoint });
+    const connection = await this.connectImpl(target.webSocketDebuggerUrl);
+    try {
+      await this._sendRaw(connection, 'Page.bringToFront', {});
+      await this._sendRaw(connection, 'Input.dispatchMouseEvent', {
+        type: 'mouseWheel',
+        x: normalizedX,
+        y: normalizedY,
+        deltaX: normalizedDeltaX,
+        deltaY: normalizedDeltaY,
+        button: 'none'
+      });
+      return { ok: true, x: normalizedX, y: normalizedY, deltaX: normalizedDeltaX, deltaY: normalizedDeltaY, url: target.url };
+    } finally {
+      await connection.close().catch(() => {});
+    }
+  }
+
   async bringToFront({ targetId, urlPrefix } = {}) {
     await this.sendCommand({
       targetId,

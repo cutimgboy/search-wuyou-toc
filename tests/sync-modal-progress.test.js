@@ -759,6 +759,93 @@ test('render mounts runtime console overlay inside app content instead of append
   assert.match(nodes.app.innerHTML, /sync-live-overlay/);
 });
 
+test('render live view footer includes manual typing controls for safe browser takeover', () => {
+  const helperScript = fs.readFileSync(
+    path.join(__dirname, '../public/sync-modal-progress.js'),
+    'utf8'
+  );
+  const appScript = fs.readFileSync(
+    path.join(__dirname, '../public/app.js'),
+    'utf8'
+  );
+
+  const nodes = {
+    'page-eyebrow': { textContent: '' },
+    'page-title': { textContent: '' },
+    'page-description': { textContent: '' },
+    app: { innerHTML: '' }
+  };
+  const context = createAppVmContext({ nodes });
+
+  vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
+  vm.runInContext(appScript, context, { filename: 'app.js' });
+  vm.runInContext(`
+    state.summary = { activeRun: null };
+    state.view = 'command';
+    state.syncModal = {
+      open: true,
+      runId: null,
+      status: 'idle',
+      startedAt: null,
+      error: '',
+      events: [],
+      progress: createSyncModalProgressState(),
+      isExpanded: false,
+      pollTimer: null,
+      lastEventId: 0,
+      taskType: 'browser_live',
+      showLiveView: true,
+      browserFocus: false,
+      consoleTitle: '我的 BOSS 浏览器',
+      standbyMessage: '待机中'
+    };
+    renderCommandCenter = () => '<section>command</section>';
+    manageOverviewPolling = () => {};
+    render();
+  `, context);
+
+  const html = nodes.app.innerHTML;
+  assert.match(html, /live-view-text-input/);
+  assert.match(html, /输入文字/);
+  assert.match(html, /发送回车/);
+  assert.match(html, /退格/);
+  assert.match(html, /Tab/);
+  assert.match(html, /Esc/);
+  assert.match(html, /先点击画面中的输入位置聚焦/);
+});
+
+test('hydrateSyncLiveOverlay binds wheel forwarding on the live-view image', () => {
+  const helperScript = fs.readFileSync(
+    path.join(__dirname, '../public/sync-modal-progress.js'),
+    'utf8'
+  );
+  const appScript = fs.readFileSync(
+    path.join(__dirname, '../public/app.js'),
+    'utf8'
+  );
+
+  const bindings = [];
+  const imgNode = {
+    addEventListener(type) {
+      bindings.push(type);
+    }
+  };
+  const nodes = {
+    'live-view-img': imgNode,
+    'page-eyebrow': { textContent: '' },
+    'page-title': { textContent: '' },
+    'page-description': { textContent: '' },
+    app: { innerHTML: '' }
+  };
+  const context = createAppVmContext({ nodes });
+
+  vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
+  vm.runInContext(appScript, context, { filename: 'app.js' });
+  vm.runInContext('hydrateSyncLiveOverlay()', context);
+
+  assert.deepEqual(bindings.sort(), ['click', 'wheel']);
+});
+
 test('render mounts state-driven modal backdrops from root content shell instead of page-local renderers', () => {
   const helperScript = fs.readFileSync(
     path.join(__dirname, '../public/sync-modal-progress.js'),

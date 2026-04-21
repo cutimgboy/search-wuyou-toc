@@ -357,11 +357,18 @@ const liveViewCoordinatesApi = window.LiveViewCoordinates || {
       pageX: ((Number(clientX) || 0) - (Number(rectLeft) || 0)) / safeRectWidth * safeSourceWidth,
       pageY: ((Number(clientY) || 0) - (Number(rectTop) || 0)) / safeRectHeight * safeSourceHeight
     };
+  },
+  normalizeWheelDelta({ deltaX, deltaY }) {
+    return {
+      deltaX: Math.round(Number(deltaX) || 0),
+      deltaY: Math.round(Number(deltaY) || 0)
+    };
   }
 };
 
 const {
-  resolveContainedImageClick
+  resolveContainedImageClick,
+  normalizeWheelDelta
 } = liveViewCoordinatesApi;
 
 const runtimeLogFeedApi = window.RuntimeLogFeed || {
@@ -3065,6 +3072,12 @@ const liveView = {
   useHrEndpoint: false
 };
 
+function getLiveViewActionBase() {
+  return liveView.useHrEndpoint
+    ? '/api/browser'
+    : `/api/admin/browser-instances/${liveView.instanceId}`;
+}
+
 function openLiveView(instanceId) {
   openRuntimeConsole({
     instanceId,
@@ -3139,9 +3152,7 @@ async function refreshLiveView() {
   liveView.fetching = true;
   try {
     const needViewport = !liveView.viewportWidth;
-    const base = liveView.useHrEndpoint
-      ? '/api/browser/screenshot'
-      : `/api/admin/browser-instances/${liveView.instanceId}/screenshot`;
+    const base = `${getLiveViewActionBase()}/screenshot`;
     const screenshotUrl = needViewport ? base + '?viewport=1' : base;
     const response = await fetch(screenshotUrl);
     if (!response.ok) {
@@ -3220,9 +3231,7 @@ async function handleLiveViewClick(event) {
 
   showClickIndicator(ratioX, ratioY);
 
-  const clickUrl = liveView.useHrEndpoint
-    ? '/api/browser/click'
-    : `/api/admin/browser-instances/${liveView.instanceId}/click`;
+  const clickUrl = `${getLiveViewActionBase()}/click`;
 
   try {
     await fetch(clickUrl, {
@@ -3234,6 +3243,122 @@ async function handleLiveViewClick(event) {
     boostLiveViewPolling();
   } catch (err) {
     console.error('click failed:', err);
+  }
+}
+
+async function handleLiveViewWheel(event) {
+  const img = event.target;
+  const rect = img.getBoundingClientRect();
+  const targetWidth = liveView.viewportWidth || img.naturalWidth;
+  const targetHeight = liveView.viewportHeight || img.naturalHeight;
+  const point = resolveContainedImageClick({
+    clientX: event.clientX,
+    clientY: event.clientY,
+    rectLeft: rect.left,
+    rectTop: rect.top,
+    rectWidth: rect.width,
+    rectHeight: rect.height,
+    sourceWidth: targetWidth,
+    sourceHeight: targetHeight
+  });
+  const wheelDelta = normalizeWheelDelta({
+    deltaX: event.deltaX,
+    deltaY: event.deltaY,
+    deltaMode: event.deltaMode
+  });
+
+  if (!wheelDelta.deltaX && !wheelDelta.deltaY) {
+    return;
+  }
+
+  event.preventDefault();
+
+  try {
+    await fetchJson(`${getLiveViewActionBase()}/scroll`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        x: Math.round(point.pageX),
+        y: Math.round(point.pageY),
+        deltaX: wheelDelta.deltaX,
+        deltaY: wheelDelta.deltaY
+      })
+    });
+    refreshLiveView();
+    boostLiveViewPolling();
+  } catch (err) {
+    console.error('scroll failed:', err);
+  }
+}
+
+function getLiveViewTextInput() {
+  return document.getElementById('live-view-text-input');
+}
+
+function setLiveViewManualControlsDisabled(disabled) {
+  const ids = [
+    'live-view-text-input',
+    'live-view-type-btn',
+    'live-view-enter-btn',
+    'live-view-backspace-btn',
+    'live-view-tab-btn',
+    'live-view-escape-btn'
+  ];
+  ids.forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.disabled = disabled;
+    }
+  });
+}
+
+async function submitLiveViewTextInput() {
+  const input = getLiveViewTextInput();
+  if (!input) return;
+  const text = input.value || '';
+  if (!text.length) return;
+
+  setLiveViewManualControlsDisabled(true);
+  try {
+    await fetchJson(`${getLiveViewActionBase()}/type`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text })
+    });
+    input.value = '';
+    liveView.error = '';
+    refreshLiveView();
+    boostLiveViewPolling();
+  } catch (err) {
+    alert('输入失败: ' + err.message);
+  } finally {
+    setLiveViewManualControlsDisabled(false);
+    input.focus();
+  }
+}
+
+function handleLiveViewTextInputKeydown(event) {
+  if (event.key !== 'Enter' || event.shiftKey) return;
+  event.preventDefault();
+  submitLiveViewTextInput();
+}
+
+async function sendLiveViewKey(key) {
+  if (!key) return;
+  setLiveViewManualControlsDisabled(true);
+  try {
+    await fetchJson(`${getLiveViewActionBase()}/key`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key })
+    });
+    liveView.error = '';
+    refreshLiveView();
+    boostLiveViewPolling();
+  } catch (err) {
+    alert('按键发送失败: ' + err.message);
+  } finally {
+    setLiveViewManualControlsDisabled(false);
   }
 }
 
@@ -5774,10 +5899,10 @@ function getRuntimeConsoleRecommendation() {
   }
 
   if (isStoppableTask()) {
-    return '如页面异常，可直接点击画面人工处理；确认流程无法继续时再停止任务。';
+    return '如页面异常，可先点击画面聚焦输入位置，再用下方输入框人工接管；确认流程无法继续时再停止任务。';
   }
 
-  return '当前任务进行中，请结合阶段信息与页面状态判断是否需要干预。';
+  return '当前任务进行中，请结合阶段信息与页面状态判断是否需要干预；需要输入时先点击画面聚焦。';
 }
 
 function getRuntimeConsoleStatusClass() {
@@ -5883,6 +6008,23 @@ function renderSyncLiveOverlay() {
             <span class="live-view-hint" id="runtime-console-browser-note">如页面异常，可直接点击画面人工处理；详细日志可按需展开。</span>
             <span class="runtime-console-page-url" id="runtime-console-page-url">等待页面地址...</span>
           </div>
+          <div class="live-view-manual-controls">
+            <label class="live-view-manual-label" for="live-view-text-input">人工输入</label>
+            <div class="live-view-manual-row">
+              <input
+                id="live-view-text-input"
+                class="live-view-text-input"
+                type="text"
+                placeholder="先点击画面中的输入位置聚焦，再在这里输入文字"
+                onkeydown="handleLiveViewTextInputKeydown(event)"
+              />
+              <button class="button-secondary btn-sm" id="live-view-type-btn" onclick="submitLiveViewTextInput()">输入文字</button>
+              <button class="button-secondary btn-sm" id="live-view-enter-btn" onclick="sendLiveViewKey('Enter')">发送回车</button>
+              <button class="button-secondary btn-sm" id="live-view-backspace-btn" onclick="sendLiveViewKey('Backspace')">退格</button>
+              <button class="button-secondary btn-sm" id="live-view-tab-btn" onclick="sendLiveViewKey('Tab')">Tab</button>
+              <button class="button-secondary btn-sm" id="live-view-escape-btn" onclick="sendLiveViewKey('Escape')">Esc</button>
+            </div>
+          </div>
           <div class="runtime-console-browser-actions">
             <button class="button-secondary btn-sm" id="live-view-restart-btn" onclick="restartLiveViewBrowser()">重启浏览器</button>
             <button class="button-secondary btn-sm" onclick="closeSyncModal()">关闭</button>
@@ -5901,6 +6043,7 @@ function hydrateSyncLiveOverlay() {
   const img = document.getElementById('live-view-img');
   if (img && !img.__liveViewClickBound) {
     img.addEventListener('click', handleLiveViewClick);
+    img.addEventListener('wheel', handleLiveViewWheel, { passive: false });
     img.__liveViewClickBound = true;
   }
   updateLiveViewStatus();

@@ -54,6 +54,20 @@ function normalizeScheduleUpsertInput(body = {}) {
   };
 }
 
+function resolveLiveViewManualKey(rawKey) {
+  const normalizedKey = String(rawKey || '').trim().toLowerCase();
+  const supportedKeys = {
+    enter: { key: 'Enter', code: 'Enter', keyCode: 13, text: '\n' },
+    tab: { key: 'Tab', code: 'Tab', keyCode: 9, text: '\t' },
+    escape: { key: 'Escape', code: 'Escape', keyCode: 27 },
+    esc: { key: 'Escape', code: 'Escape', keyCode: 27 },
+    backspace: { key: 'Backspace', code: 'Backspace', keyCode: 8 },
+    delete: { key: 'Delete', code: 'Delete', keyCode: 46 }
+  };
+
+  return supportedKeys[normalizedKey] || null;
+}
+
 function createApp({ services = {}, config = {}, pool = null } = {}) {
   const app = express();
   const licenseService = config.licenseFile
@@ -536,6 +550,30 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     }
   });
 
+  async function findHrBrowserInstance(hrAccountId) {
+    const bi = await pool?.query(`
+      select bi.id, bi.cdp_endpoint
+      from browser_instances bi
+      join boss_accounts ba on ba.id = bi.boss_account_id
+      where ba.hr_account_id = $1
+        and ba.status = 'active'
+        and bi.status in ('idle', 'busy')
+      order by bi.last_seen_at desc nulls last
+      limit 1
+    `, [hrAccountId]);
+    return bi?.rows?.[0] || null;
+  }
+
+  async function findBrowserInstanceById(instanceId) {
+    const bi = await pool?.query('select * from browser_instances where id = $1', [instanceId]);
+    return bi?.rows?.[0] || null;
+  }
+
+  function createBossCdpClient(endpoint) {
+    const { BossCdpClient } = require('./services/boss-cdp-client');
+    return new BossCdpClient({ endpoint });
+  }
+
   app.get('/api/browser/screenshot', async (req, res, next) => {
     try {
       if (!req.user) {
@@ -545,22 +583,11 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (!hrAccountId) {
         return res.status(400).json({ error: 'no_hr_account', message: '当前用户未绑定 HR 账号' });
       }
-      const bi = await pool?.query(`
-        select bi.id, bi.cdp_endpoint
-        from browser_instances bi
-        join boss_accounts ba on ba.id = bi.boss_account_id
-        where ba.hr_account_id = $1
-          and ba.status = 'active'
-          and bi.status in ('idle', 'busy')
-        order by bi.last_seen_at desc nulls last
-        limit 1
-      `, [hrAccountId]);
-      if (!bi.rows[0]) {
+      const browserInstance = await findHrBrowserInstance(hrAccountId);
+      if (!browserInstance) {
         return res.status(404).json({ error: 'no_browser_instance', message: '未找到可用的浏览器实例' });
       }
-      const endpoint = bi.rows[0].cdp_endpoint;
-      const { BossCdpClient } = require('./services/boss-cdp-client');
-      const client = new BossCdpClient({ endpoint });
+      const client = createBossCdpClient(browserInstance.cdp_endpoint);
       try {
         const includeViewport = req.query.viewport === '1';
         const result = await client.captureAnyScreenshot({ format: 'jpeg', quality: 60, includeViewport });
@@ -597,22 +624,84 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (x === undefined || y === undefined) {
         return res.status(400).json({ error: 'missing_coordinates' });
       }
-      const bi = await pool?.query(`
-        select bi.id, bi.cdp_endpoint
-        from browser_instances bi
-        join boss_accounts ba on ba.id = bi.boss_account_id
-        where ba.hr_account_id = $1
-          and ba.status = 'active'
-          and bi.status in ('idle', 'busy')
-        order by bi.last_seen_at desc nulls last
-        limit 1
-      `, [hrAccountId]);
-      if (!bi.rows[0]) {
+      const browserInstance = await findHrBrowserInstance(hrAccountId);
+      if (!browserInstance) {
         return res.status(404).json({ error: 'no_browser_instance', message: '未找到可用的浏览器实例' });
       }
-      const { BossCdpClient } = require('./services/boss-cdp-client');
-      const client = new BossCdpClient({ endpoint: bi.rows[0].cdp_endpoint });
+      const client = createBossCdpClient(browserInstance.cdp_endpoint);
       const result = await client.clickOnAnyPage({ x, y });
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/browser/type', async (req, res, next) => {
+    try {
+      if (!req.user) {
+        return res.status(401).json({ error: 'unauthorized' });
+      }
+      const hrAccountId = req.user.hr_account_id || req.user.hrAccountId;
+      if (!hrAccountId) {
+        return res.status(400).json({ error: 'no_hr_account', message: '当前用户未绑定 HR 账号' });
+      }
+      const { text } = req.body || {};
+      if (typeof text !== 'string' || text.length === 0) {
+        return res.status(400).json({ error: 'missing_text', message: '请输入要发送到浏览器的文字' });
+      }
+      const browserInstance = await findHrBrowserInstance(hrAccountId);
+      if (!browserInstance) {
+        return res.status(404).json({ error: 'no_browser_instance', message: '未找到可用的浏览器实例' });
+      }
+      const client = createBossCdpClient(browserInstance.cdp_endpoint);
+      const result = await client.typeTextOnAnyPage({ text });
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/browser/key', async (req, res, next) => {
+    try {
+      if (!req.user) {
+        return res.status(401).json({ error: 'unauthorized' });
+      }
+      const hrAccountId = req.user.hr_account_id || req.user.hrAccountId;
+      if (!hrAccountId) {
+        return res.status(400).json({ error: 'no_hr_account', message: '当前用户未绑定 HR 账号' });
+      }
+      const keyPayload = resolveLiveViewManualKey(req.body?.key);
+      if (!keyPayload) {
+        return res.status(400).json({ error: 'unsupported_key', message: '当前仅支持 Enter、Tab、Escape、Backspace、Delete' });
+      }
+      const browserInstance = await findHrBrowserInstance(hrAccountId);
+      if (!browserInstance) {
+        return res.status(404).json({ error: 'no_browser_instance', message: '未找到可用的浏览器实例' });
+      }
+      const client = createBossCdpClient(browserInstance.cdp_endpoint);
+      const result = await client.pressKeyOnAnyPage(keyPayload);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/browser/scroll', async (req, res, next) => {
+    try {
+      if (!req.user) {
+        return res.status(401).json({ error: 'unauthorized' });
+      }
+      const hrAccountId = req.user.hr_account_id || req.user.hrAccountId;
+      if (!hrAccountId) {
+        return res.status(400).json({ error: 'no_hr_account', message: '当前用户未绑定 HR 账号' });
+      }
+      const { x, y, deltaX, deltaY } = req.body || {};
+      if (x === undefined || y === undefined) {
+        return res.status(400).json({ error: 'missing_coordinates', message: '滚动操作需要目标坐标' });
+      }
+      if ((Number(deltaX) || 0) === 0 && (Number(deltaY) || 0) === 0) {
+        return res.status(400).json({ error: 'missing_wheel_delta', message: '滚动操作需要 deltaX 或 deltaY' });
+      }
+      const browserInstance = await findHrBrowserInstance(hrAccountId);
+      if (!browserInstance) {
+        return res.status(404).json({ error: 'no_browser_instance', message: '未找到可用的浏览器实例' });
+      }
+      const client = createBossCdpClient(browserInstance.cdp_endpoint);
+      const result = await client.scrollOnAnyPage({ x, y, deltaX, deltaY });
       res.json(result);
     } catch (error) { next(error); }
   });
@@ -1865,11 +1954,9 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (!req.user || !isAdminRole(req.user)) {
         return res.status(403).json({ error: 'forbidden' });
       }
-      const bi = await pool?.query('select * from browser_instances where id = $1', [req.params.id]);
-      if (!bi.rows[0]) return res.status(404).json({ error: 'not_found' });
-      const endpoint = bi.rows[0].cdp_endpoint;
-      const { BossCdpClient } = require('./services/boss-cdp-client');
-      const client = new BossCdpClient({ endpoint });
+      const browserInstance = await findBrowserInstanceById(req.params.id);
+      if (!browserInstance) return res.status(404).json({ error: 'not_found' });
+      const client = createBossCdpClient(browserInstance.cdp_endpoint);
       try {
         const includeViewport = req.query.viewport === '1';
         const result = await client.captureAnyScreenshot({ format: 'jpeg', quality: 60, includeViewport });
@@ -1902,11 +1989,64 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (x === undefined || y === undefined) {
         return res.status(400).json({ error: 'missing_coordinates' });
       }
-      const bi = await pool?.query('select * from browser_instances where id = $1', [req.params.id]);
-      if (!bi.rows[0]) return res.status(404).json({ error: 'not_found' });
-      const { BossCdpClient } = require('./services/boss-cdp-client');
-      const client = new BossCdpClient({ endpoint: bi.rows[0].cdp_endpoint });
+      const browserInstance = await findBrowserInstanceById(req.params.id);
+      if (!browserInstance) return res.status(404).json({ error: 'not_found' });
+      const client = createBossCdpClient(browserInstance.cdp_endpoint);
       const result = await client.clickOnAnyPage({ x, y });
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/admin/browser-instances/:id/type', async (req, res, next) => {
+    try {
+      if (!req.user || !isAdminRole(req.user)) {
+        return res.status(403).json({ error: 'forbidden' });
+      }
+      const { text } = req.body || {};
+      if (typeof text !== 'string' || text.length === 0) {
+        return res.status(400).json({ error: 'missing_text', message: '请输入要发送到浏览器的文字' });
+      }
+      const browserInstance = await findBrowserInstanceById(req.params.id);
+      if (!browserInstance) return res.status(404).json({ error: 'not_found' });
+      const client = createBossCdpClient(browserInstance.cdp_endpoint);
+      const result = await client.typeTextOnAnyPage({ text });
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/admin/browser-instances/:id/key', async (req, res, next) => {
+    try {
+      if (!req.user || !isAdminRole(req.user)) {
+        return res.status(403).json({ error: 'forbidden' });
+      }
+      const keyPayload = resolveLiveViewManualKey(req.body?.key);
+      if (!keyPayload) {
+        return res.status(400).json({ error: 'unsupported_key', message: '当前仅支持 Enter、Tab、Escape、Backspace、Delete' });
+      }
+      const browserInstance = await findBrowserInstanceById(req.params.id);
+      if (!browserInstance) return res.status(404).json({ error: 'not_found' });
+      const client = createBossCdpClient(browserInstance.cdp_endpoint);
+      const result = await client.pressKeyOnAnyPage(keyPayload);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/admin/browser-instances/:id/scroll', async (req, res, next) => {
+    try {
+      if (!req.user || !isAdminRole(req.user)) {
+        return res.status(403).json({ error: 'forbidden' });
+      }
+      const { x, y, deltaX, deltaY } = req.body || {};
+      if (x === undefined || y === undefined) {
+        return res.status(400).json({ error: 'missing_coordinates', message: '滚动操作需要目标坐标' });
+      }
+      if ((Number(deltaX) || 0) === 0 && (Number(deltaY) || 0) === 0) {
+        return res.status(400).json({ error: 'missing_wheel_delta', message: '滚动操作需要 deltaX 或 deltaY' });
+      }
+      const browserInstance = await findBrowserInstanceById(req.params.id);
+      if (!browserInstance) return res.status(404).json({ error: 'not_found' });
+      const client = createBossCdpClient(browserInstance.cdp_endpoint);
+      const result = await client.scrollOnAnyPage({ x, y, deltaX, deltaY });
       res.json(result);
     } catch (error) { next(error); }
   });

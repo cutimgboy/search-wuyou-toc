@@ -250,6 +250,151 @@ test('BossCdpClient dispatchMouseClick emits moved, pressed, and released events
   assert.equal(sentMessages[2].params.y, 200);
 });
 
+test('BossCdpClient typeTextOnAnyPage brings the page to front before inserting text', async () => {
+  const sentMessages = [];
+  const replies = [];
+  const client = new BossCdpClient({
+    endpoint: 'http://127.0.0.1:9222',
+    requestImpl: async () => ({
+      ok: true,
+      json: async () => ([
+        {
+          id: 'boss-1',
+          type: 'page',
+          url: 'https://www.zhipin.com/web/chat/recommend',
+          title: 'BOSS直聘',
+          webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/boss-1'
+        }
+      ])
+    }),
+    connectImpl: async () => ({
+      async send(message) {
+        const parsed = JSON.parse(message);
+        sentMessages.push(parsed);
+        replies.push(JSON.stringify({
+          id: parsed.id,
+          result: {}
+        }));
+      },
+      async waitForMessage() {
+        return replies.shift();
+      },
+      async close() {}
+    })
+  });
+
+  const result = await client.typeTextOnAnyPage({ text: '测试消息' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.textLength, 4);
+  assert.equal(sentMessages.length, 2);
+  assert.equal(sentMessages[0].method, 'Page.bringToFront');
+  assert.equal(sentMessages[1].method, 'Input.insertText');
+  assert.equal(sentMessages[1].params.text, '测试消息');
+});
+
+test('BossCdpClient pressKeyOnAnyPage emits raw keydown, char, and keyup events', async () => {
+  const sentMessages = [];
+  const replies = [];
+  const client = new BossCdpClient({
+    endpoint: 'http://127.0.0.1:9222',
+    requestImpl: async () => ({
+      ok: true,
+      json: async () => ([
+        {
+          id: 'boss-1',
+          type: 'page',
+          url: 'https://www.zhipin.com/web/chat/recommend',
+          title: 'BOSS直聘',
+          webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/boss-1'
+        }
+      ])
+    }),
+    connectImpl: async () => ({
+      async send(message) {
+        const parsed = JSON.parse(message);
+        sentMessages.push(parsed);
+        replies.push(JSON.stringify({
+          id: parsed.id,
+          result: {}
+        }));
+      },
+      async waitForMessage() {
+        return replies.shift();
+      },
+      async close() {}
+    })
+  });
+
+  const result = await client.pressKeyOnAnyPage({
+    key: 'Enter',
+    code: 'Enter',
+    keyCode: 13,
+    text: '\n'
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.key, 'Enter');
+  assert.equal(sentMessages.length, 4);
+  assert.equal(sentMessages[0].method, 'Page.bringToFront');
+  assert.equal(sentMessages[1].method, 'Input.dispatchKeyEvent');
+  assert.equal(sentMessages[1].params.type, 'rawKeyDown');
+  assert.equal(sentMessages[2].params.type, 'char');
+  assert.equal(sentMessages[2].params.text, '\n');
+  assert.equal(sentMessages[3].params.type, 'keyUp');
+});
+
+test('BossCdpClient scrollOnAnyPage forwards mouseWheel deltas at the target coordinates', async () => {
+  const sentMessages = [];
+  const replies = [];
+  const client = new BossCdpClient({
+    endpoint: 'http://127.0.0.1:9222',
+    requestImpl: async () => ({
+      ok: true,
+      json: async () => ([
+        {
+          id: 'boss-1',
+          type: 'page',
+          url: 'https://www.zhipin.com/web/chat/recommend',
+          title: 'BOSS直聘',
+          webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/boss-1'
+        }
+      ])
+    }),
+    connectImpl: async () => ({
+      async send(message) {
+        const parsed = JSON.parse(message);
+        sentMessages.push(parsed);
+        replies.push(JSON.stringify({
+          id: parsed.id,
+          result: {}
+        }));
+      },
+      async waitForMessage() {
+        return replies.shift();
+      },
+      async close() {}
+    })
+  });
+
+  const result = await client.scrollOnAnyPage({
+    x: 320,
+    y: 480,
+    deltaX: 24,
+    deltaY: -160
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(sentMessages.length, 2);
+  assert.equal(sentMessages[0].method, 'Page.bringToFront');
+  assert.equal(sentMessages[1].method, 'Input.dispatchMouseEvent');
+  assert.equal(sentMessages[1].params.type, 'mouseWheel');
+  assert.equal(sentMessages[1].params.x, 320);
+  assert.equal(sentMessages[1].params.y, 480);
+  assert.equal(sentMessages[1].params.deltaX, 24);
+  assert.equal(sentMessages[1].params.deltaY, -160);
+});
+
 test('connectWebSocket queues messages that arrive before waitForMessage is called', async () => {
   const originalWebSocket = global.WebSocket;
 

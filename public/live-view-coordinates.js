@@ -1,4 +1,7 @@
 (function attachLiveViewCoordinates(globalScope) {
+  const LINE_HEIGHT_PX = 16;
+  const PAGE_HEIGHT_PX = 120;
+
   function clamp(value, min, max) {
     return Math.min(Math.max(value, min), max);
   }
@@ -35,8 +38,27 @@
     };
   }
 
+  function normalizeWheelDelta({
+    deltaX,
+    deltaY,
+    deltaMode
+  }) {
+    const safeDeltaMode = Number.isFinite(Number(deltaMode)) ? Number(deltaMode) : 0;
+    const scale = safeDeltaMode === 1
+      ? LINE_HEIGHT_PX
+      : safeDeltaMode === 2
+        ? PAGE_HEIGHT_PX
+        : 1;
+
+    return {
+      deltaX: Math.round((Number(deltaX) || 0) * scale),
+      deltaY: Math.round((Number(deltaY) || 0) * scale)
+    };
+  }
+
   const api = {
-    resolveContainedImageClick
+    resolveContainedImageClick,
+    normalizeWheelDelta
   };
 
   if (typeof module !== 'undefined' && module.exports) {

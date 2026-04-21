@@ -5081,6 +5081,123 @@ test('GET /api/admin/browser-instances scopes dept_admin to current department',
   assert.equal(response.body.items[0].id, 31);
 });
 
+test('POST /api/browser/type types text into the active HR browser instance', async () => {
+  const { BossCdpClient } = require('../src/services/boss-cdp-client');
+  const originalTypeTextOnAnyPage = BossCdpClient.prototype.typeTextOnAnyPage;
+  const calls = [];
+
+  BossCdpClient.prototype.typeTextOnAnyPage = async function typeTextOnAnyPage(payload) {
+    calls.push({ endpoint: this.endpoint, payload });
+    return { ok: true, textLength: payload.text.length };
+  };
+
+  try {
+    const app = createAuthedApp({
+      user: { id: 9, role: 'hr', department_id: 10, hr_account_id: 5 },
+      pool: {
+        query(sql, params) {
+          if (sql.includes('from browser_instances bi') && sql.includes('join boss_accounts ba')) {
+            assert.deepEqual(params, [5]);
+            return { rows: [{ id: 21, cdp_endpoint: 'http://127.0.0.1:9555' }] };
+          }
+          return { rows: [] };
+        }
+      }
+    });
+
+    const response = await request(app)
+      .post('/api/browser/type')
+      .send({ text: '人工接管测试' });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, { ok: true, textLength: 6 });
+    assert.deepEqual(calls, [{
+      endpoint: 'http://127.0.0.1:9555',
+      payload: { text: '人工接管测试' }
+    }]);
+  } finally {
+    BossCdpClient.prototype.typeTextOnAnyPage = originalTypeTextOnAnyPage;
+  }
+});
+
+test('POST /api/admin/browser-instances/:id/key sends supported keys through CDP', async () => {
+  const { BossCdpClient } = require('../src/services/boss-cdp-client');
+  const originalPressKeyOnAnyPage = BossCdpClient.prototype.pressKeyOnAnyPage;
+  const calls = [];
+
+  BossCdpClient.prototype.pressKeyOnAnyPage = async function pressKeyOnAnyPage(payload) {
+    calls.push({ endpoint: this.endpoint, payload });
+    return { ok: true, key: payload.key };
+  };
+
+  try {
+    const app = createAuthedApp({
+      user: { id: 1, role: 'system_admin' },
+      pool: {
+        query(sql, params) {
+          if (sql.includes('select * from browser_instances where id = $1')) {
+            assert.deepEqual(params, ['31']);
+            return { rows: [{ id: 31, cdp_endpoint: 'http://127.0.0.1:9666' }] };
+          }
+          return { rows: [] };
+        }
+      }
+    });
+
+    const response = await request(app)
+      .post('/api/admin/browser-instances/31/key')
+      .send({ key: 'Enter' });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, { ok: true, key: 'Enter' });
+    assert.deepEqual(calls, [{
+      endpoint: 'http://127.0.0.1:9666',
+      payload: { key: 'Enter', code: 'Enter', keyCode: 13, text: '\n' }
+    }]);
+  } finally {
+    BossCdpClient.prototype.pressKeyOnAnyPage = originalPressKeyOnAnyPage;
+  }
+});
+
+test('POST /api/browser/scroll forwards wheel coordinates and deltas to the HR browser instance', async () => {
+  const { BossCdpClient } = require('../src/services/boss-cdp-client');
+  const originalScrollOnAnyPage = BossCdpClient.prototype.scrollOnAnyPage;
+  const calls = [];
+
+  BossCdpClient.prototype.scrollOnAnyPage = async function scrollOnAnyPage(payload) {
+    calls.push({ endpoint: this.endpoint, payload });
+    return { ok: true, deltaY: payload.deltaY };
+  };
+
+  try {
+    const app = createAuthedApp({
+      user: { id: 9, role: 'hr', department_id: 10, hr_account_id: 5 },
+      pool: {
+        query(sql, params) {
+          if (sql.includes('from browser_instances bi') && sql.includes('join boss_accounts ba')) {
+            assert.deepEqual(params, [5]);
+            return { rows: [{ id: 21, cdp_endpoint: 'http://127.0.0.1:9555' }] };
+          }
+          return { rows: [] };
+        }
+      }
+    });
+
+    const response = await request(app)
+      .post('/api/browser/scroll')
+      .send({ x: 360, y: 520, deltaX: 18, deltaY: -120 });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, { ok: true, deltaY: -120 });
+    assert.deepEqual(calls, [{
+      endpoint: 'http://127.0.0.1:9555',
+      payload: { x: 360, y: 520, deltaX: 18, deltaY: -120 }
+    }]);
+  } finally {
+    BossCdpClient.prototype.scrollOnAnyPage = originalScrollOnAnyPage;
+  }
+});
+
 test('POST /api/admin/users rejects legacy enterprise_admin role', async () => {
   let createUserCalled = false;
   const app = createAuthedApp({
