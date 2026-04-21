@@ -8,30 +8,29 @@
   </head>
   <body>
     <div class="layout-shell">
-      <aside class="sidebar">
+      <aside class="sidebar" aria-label="主导航">
         <div class="brand">
-          <div class="brand-mark">聘</div>
-          <div>
-            <p class="eyebrow">BOSS 寻源管理系统</p>
-            <h1>招聘运营中台</h1>
+          <div class="brand-mark" aria-hidden="true">聘</div>
+          <div class="brand-meta">
+            <p class="eyebrow">招聘运营中台</p>
+            <h1>BOSS 寻源管理系统</h1>
           </div>
         </div>
         <div class="sidebar-section">
           <p class="sidebar-label">功能导航</p>
-          <nav class="nav" id="sidebar-nav"></nav>
+          <nav class="nav" id="sidebar-nav" aria-label="功能菜单"></nav>
         </div>
       </aside>
-      <main class="main">
+      <main class="main" id="main-scroll">
         <header class="topbar">
-          <div>
+          <div class="topbar-title">
             <p class="eyebrow" id="page-eyebrow">运营总览</p>
             <h2 id="page-title">今日招聘运营看板</h2>
             <p class="page-description" id="page-description">聚焦核心招聘指标、待办事项与系统运行情况。</p>
           </div>
-          <div class="topbar-actions">
-          </div>
+          <div class="topbar-actions" id="topbar-actions"></div>
         </header>
-        <section class="content" id="app"></section>
+        <section class="content" id="app" role="region" aria-live="polite"></section>
       </main>
     </div>
     <script src="/job-ui-helpers.js" defer></script>

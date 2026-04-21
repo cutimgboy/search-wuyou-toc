@@ -6,131 +6,302 @@
     <title>登录 - BOSS 寻源管理系统</title>
     <link rel="stylesheet" href="/styles.css" />
     <style>
+      :root {
+        /* Design tokens aligned with UI规范/ui/src/styles/globals.css */
+        --font-sans:
+          "PingFang SC", "SF Pro Text", "Helvetica Neue", "Hiragino Sans GB",
+          "Microsoft YaHei", sans-serif;
+
+        --background: #f9f9f9;
+        --foreground: #171717;
+        --card: #ffffff;
+        --muted-foreground: #686868;
+
+        --primary: #423eec;
+        --primary-hover: #717ffc;
+        --primary-active: #3833ca;
+        --primary-foreground: #ffffff;
+        --primary-soft: #ecf0fe;
+
+        --destructive: #ee3e34;
+        --destructive-soft: #fdf1f0;
+        --destructive-border: #fbc5c3;
+
+        --border: #e1e1e1;
+        --ring: #9aacfd;
+        --ring-soft: rgba(154, 172, 253, 0.2);
+
+        --corner-sm: 6px;
+        --corner-md: 8px;
+        --corner-lg: 12px;
+
+        --control-height-md: 40px;
+
+        --shadow-button:
+          0 10px 24px rgb(66 62 236 / 0.2),
+          0 4px 8px rgb(66 62 236 / 0.12);
+        --shadow-surface:
+          0 12px 28px rgb(23 23 23 / 0.06),
+          0 2px 6px rgb(23 23 23 / 0.04);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        font-family: var(--font-sans);
+        color: var(--foreground);
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+
+      body {
+        background: linear-gradient(180deg, #f7f9ff 0%, #ecf0fe 100%);
+        background-attachment: fixed;
+      }
+
+      body::before {
+        content: "";
+        position: fixed;
+        inset: 0;
+        background:
+          radial-gradient(
+            circle at 50% -10%,
+            rgba(66, 62, 236, 0.08) 0%,
+            transparent 45%
+          );
+        pointer-events: none;
+        z-index: 0;
+      }
+
       .login-wrapper {
+        position: relative;
+        z-index: 1;
         display: flex;
         align-items: center;
         justify-content: center;
         min-height: 100vh;
-        background: var(--bg-base, #f5f5f5);
+        padding: 24px;
       }
+
       .login-card {
-        background: var(--bg-card, #fff);
-        border-radius: 12px;
-        box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
-        padding: 40px;
         width: 100%;
-        max-width: 400px;
+        max-width: 420px;
+        padding: 40px;
+        background: var(--card);
+        border: 1px solid rgba(225, 225, 225, 0.6);
+        border-radius: var(--corner-lg);
+        box-shadow: var(--shadow-surface);
       }
+
       .login-brand {
         display: flex;
         align-items: center;
-        gap: 12px;
+        gap: 14px;
         margin-bottom: 32px;
       }
+
       .login-brand-mark {
-        width: 40px;
-        height: 40px;
-        border-radius: 8px;
-        background: var(--color-primary, #2563eb);
-        color: #fff;
+        flex: 0 0 48px;
+        width: 48px;
+        height: 48px;
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: 20px;
-        font-weight: bold;
+        color: var(--primary-foreground);
+        font-size: 22px;
+        font-weight: 600;
+        background: var(--primary);
+        border-radius: var(--corner-lg);
+        box-shadow: var(--shadow-button);
+        letter-spacing: 0.02em;
       }
-      .login-brand h1 {
+
+      .login-brand-text {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
+      }
+
+      .login-brand-eyebrow {
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--muted-foreground);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      .login-brand-title {
+        margin: 0;
         font-size: 18px;
-        margin: 0;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--foreground);
+        letter-spacing: 0.01em;
       }
-      .login-brand p {
-        font-size: 12px;
-        color: var(--text-muted, #999);
+
+      .login-brand-subtitle {
         margin: 0;
+        font-size: 13px;
+        font-weight: 400;
+        color: var(--muted-foreground);
+        letter-spacing: 0.02em;
       }
+
       .login-form {
         display: flex;
         flex-direction: column;
-        gap: 16px;
+        gap: 18px;
       }
+
+      .login-field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
       .login-field label {
         display: block;
         font-size: 13px;
         font-weight: 500;
-        margin-bottom: 6px;
-        color: var(--text-secondary, #666);
+        color: var(--foreground);
+        letter-spacing: 0.01em;
       }
+
       .login-field input {
         width: 100%;
-        padding: 10px 12px;
-        border: 1px solid var(--border, #ddd);
-        border-radius: 6px;
+        height: var(--control-height-md);
+        padding: 0 16px;
+        font-family: inherit;
         font-size: 14px;
-        box-sizing: border-box;
-      }
-      .login-field input:focus {
+        color: var(--foreground);
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: var(--corner-md);
         outline: none;
-        border-color: var(--color-primary, #2563eb);
-        box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.1);
+        transition: border-color 0.15s ease, box-shadow 0.15s ease;
       }
-      .login-btn {
-        width: 100%;
-        padding: 10px;
-        background: var(--color-primary, #2563eb);
-        color: #fff;
-        border: none;
-        border-radius: 6px;
-        font-size: 14px;
-        font-weight: 500;
-        cursor: pointer;
-        margin-top: 8px;
+
+      .login-field input::placeholder {
+        color: var(--muted-foreground);
       }
-      .login-btn:hover {
-        opacity: 0.9;
+
+      .login-field input:hover {
+        border-color: #cfcfcf;
       }
-      .login-btn:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
+
+      .login-field input:focus,
+      .login-field input:focus-visible {
+        border-color: var(--ring);
+        box-shadow: 0 0 0 4px var(--ring-soft);
       }
-      .login-error {
-        color: #dc2626;
-        font-size: 13px;
-        text-align: center;
-        min-height: 20px;
-      }
+
       .login-captcha-row {
         display: flex;
-        gap: 8px;
+        gap: 10px;
         align-items: stretch;
       }
+
       .login-captcha-row input {
         flex: 1;
         text-transform: uppercase;
-        letter-spacing: 2px;
+        letter-spacing: 3px;
       }
+
       .login-captcha-image {
         flex: 0 0 120px;
-        height: 40px;
-        border: 1px solid var(--border, #ddd);
-        border-radius: 6px;
-        background: #fafafa;
-        cursor: pointer;
+        width: 120px;
+        height: var(--control-height-md);
         display: flex;
         align-items: center;
         justify-content: center;
         overflow: hidden;
+        background: #fafafa;
+        border: 1px solid var(--border);
+        border-radius: var(--corner-md);
+        cursor: pointer;
         user-select: none;
+        transition: border-color 0.15s ease;
       }
+
+      .login-captcha-image:hover {
+        border-color: var(--ring);
+      }
+
       .login-captcha-image img {
+        display: block;
         width: 100%;
         height: 100%;
-        display: block;
       }
+
       .login-captcha-hint {
+        margin: 2px 0 0;
         font-size: 12px;
-        color: var(--text-muted, #999);
-        margin-top: 4px;
+        color: var(--muted-foreground);
       }
+
+      .login-error {
+        padding: 10px 12px;
+        font-size: 13px;
+        line-height: 1.5;
+        color: var(--destructive);
+        background: var(--destructive-soft);
+        border: 1px solid var(--destructive-border);
+        border-radius: var(--corner-md);
+      }
+
+      .login-error:empty {
+        display: none;
+      }
+
+      .login-btn {
+        width: 100%;
+        height: var(--control-height-md);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin-top: 4px;
+        padding: 0 16px;
+        font-family: inherit;
+        font-size: 14px;
+        font-weight: 500;
+        color: var(--primary-foreground);
+        background: var(--primary);
+        border: 1px solid transparent;
+        border-radius: var(--corner-md);
+        cursor: pointer;
+        letter-spacing: 0.02em;
+        transition: background-color 0.15s ease, box-shadow 0.15s ease,
+          transform 0.05s ease;
+      }
+
+      .login-btn:hover:not(:disabled) {
+        background: var(--primary-hover);
+        box-shadow: var(--shadow-button);
+      }
+
+      .login-btn:active:not(:disabled) {
+        background: var(--primary-active);
+        box-shadow: none;
+        transform: translateY(0.5px);
+      }
+
+      .login-btn:focus-visible {
+        outline: none;
+        box-shadow: 0 0 0 4px var(--ring-soft);
+      }
+
+      .login-btn:disabled {
+        cursor: not-allowed;
+        opacity: 0.65;
+      }
+
       .hidden {
         display: none !important;
       }
@@ -140,10 +311,10 @@
     <div class="login-wrapper">
       <div class="login-card">
         <div class="login-brand">
-          <div class="login-brand-mark">聘</div>
-          <div>
-            <h1>BOSS 寻源管理系统</h1>
-            <p>招聘运营中台</p>
+          <div class="login-brand-mark" aria-hidden="true">聘</div>
+          <div class="login-brand-text">
+            <span class="login-brand-eyebrow">招聘运营中台</span>
+            <h1 class="login-brand-title">BOSS 寻源管理系统</h1>
           </div>
         </div>
         <form class="login-form" id="login-form" onsubmit="handleLogin(event)">
@@ -163,7 +334,7 @@
             </div>
             <p class="login-captcha-hint">看不清？点击图片刷新</p>
           </div>
-          <div class="login-error" id="login-error"></div>
+          <div class="login-error" id="login-error" role="alert" aria-live="polite"></div>
           <button type="submit" class="login-btn" id="login-btn">登录</button>
         </form>
       </div>
