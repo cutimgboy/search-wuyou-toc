@@ -5358,19 +5358,19 @@ function renderTaskRunDetailModal() {
           <table class="data-table">
             <thead>
               <tr>
-                <th>时间</th>
-                <th>阶段</th>
-                <th>类型</th>
-                <th>内容</th>
+                <th class="col-time">时间</th>
+                <th class="col-stage">阶段</th>
+                <th class="col-type">类型</th>
+                <th class="col-message">内容</th>
               </tr>
             </thead>
             <tbody>
               ${events.map(evt => `
                 <tr>
-                  <td style="white-space:nowrap">${formatDateTime(evt.occurredAt)}</td>
-                  <td>${escapeHtml(evt.stage || '-')}</td>
-                  <td><span class="badge">${escapeHtml(evt.eventType || '-')}</span></td>
-                  <td style="max-width:400px;overflow:hidden;text-overflow:ellipsis">${escapeHtml(evt.message || '-')}</td>
+                  <td class="col-time">${formatDateTime(evt.occurredAt)}</td>
+                  <td class="col-stage">${escapeHtml(evt.stage || '-')}</td>
+                  <td class="col-type"><span class="badge">${escapeHtml(evt.eventType || '-')}</span></td>
+                  <td class="col-message">${escapeHtml(evt.message || '-')}</td>
                 </tr>
               `).join('')}
             </tbody>
@@ -5379,7 +5379,7 @@ function renderTaskRunDetailModal() {
       `;
 
   const runInfo = run ? `
-    <div class="schedule-form-grid" style="margin-bottom:16px">
+    <div class="task-run-detail-grid">
       <div class="form-field">
         <span class="form-label">任务 ID</span>
         <div class="schedule-view-value">${run.id || state.taskRunDetail.runId}</div>
@@ -5417,18 +5417,20 @@ function renderTaskRunDetailModal() {
 
   return `
     <div class="modal-backdrop" onclick="closeTaskRunDetail()">
-      <section class="sync-modal schedule-modal" onclick="event.stopPropagation()" style="max-width:900px;max-height:85vh;overflow-y:auto">
-        <div class="card-header">
+      <section class="task-run-detail-modal" onclick="event.stopPropagation()">
+        <header class="task-run-detail-header">
           <div>
             <p class="eyebrow">执行详情</p>
             <h3 class="card-title">任务 #${state.taskRunDetail.runId} 执行记录</h3>
           </div>
-          <button class="button-secondary button-muted" onclick="closeTaskRunDetail()">关闭</button>
-        </div>
-        ${runInfo}
-        <div>
-          <h4 style="margin:0 0 8px 0;font-size:14px;color:var(--text-secondary,#666)">执行事件 (${events.length})</h4>
-          ${eventsHtml}
+          <button type="button" class="btn btn-secondary" onclick="closeTaskRunDetail()">关闭</button>
+        </header>
+        <div class="task-run-detail-body">
+          ${runInfo}
+          <div class="task-run-detail-events">
+            <h4 class="task-run-detail-events-title">执行事件 <span class="task-run-detail-events-count">(${events.length})</span></h4>
+            ${eventsHtml}
+          </div>
         </div>
       </section>
     </div>

@@ -3772,3 +3772,186 @@ select.sm-input {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* -----------------------------------------------------------------------------
+ * 23. Task-run detail modal (enlarged, sticky header, scrollable events table)
+ * -------------------------------------------------------------------------- */
+.task-run-detail-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(1280px, calc(100vw - 48px));
+  max-height: min(90vh, 880px);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--corner-xl);
+  box-shadow: var(--shadow-overlay);
+  overflow: hidden;
+}
+
+.task-run-detail-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-6) var(--space-7);
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+
+.task-run-detail-header .eyebrow {
+  margin: 0 0 var(--space-1);
+}
+
+.task-run-detail-header .card-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.task-run-detail-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-6) var(--space-7);
+  overflow-y: auto;
+}
+
+.task-run-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+
+.task-run-detail-grid .schedule-view-value {
+  min-height: var(--control-height-md);
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.4;
+  padding: var(--space-2) var(--space-3);
+}
+
+.task-run-detail-events {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+}
+
+.task-run-detail-events-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--foreground);
+  letter-spacing: 0.01em;
+}
+
+.task-run-detail-events-count {
+  margin-left: var(--space-1);
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.task-run-detail-events .task-run-events-list {
+  margin-top: var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--corner-md);
+  overflow: auto;
+  background: var(--card);
+}
+
+.task-run-detail-events .task-run-events-list table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+
+.task-run-detail-events .task-run-events-list thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--muted);
+  border-bottom: 1px solid var(--border);
+  padding: var(--space-3);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  text-align: left;
+  letter-spacing: 0.04em;
+}
+
+.task-run-detail-events .task-run-events-list tbody td {
+  padding: var(--space-3);
+  font-size: 13px;
+  color: var(--foreground);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  vertical-align: top;
+}
+
+.task-run-detail-events .task-run-events-list tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.task-run-detail-events .task-run-events-list .col-time {
+  width: 168px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+
+.task-run-detail-events .task-run-events-list .col-stage {
+  width: 144px;
+  color: var(--muted-foreground);
+}
+
+.task-run-detail-events .task-run-events-list .col-type {
+  width: 220px;
+}
+
+.task-run-detail-events .task-run-events-list .col-type .badge {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.task-run-detail-events .task-run-events-list .col-message {
+  width: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.65;
+}
+
+@media (max-width: 960px) {
+  .task-run-detail-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .task-run-detail-events .task-run-events-list .col-time {
+    width: 132px;
+  }
+  .task-run-detail-events .task-run-events-list .col-stage {
+    width: 112px;
+  }
+  .task-run-detail-events .task-run-events-list .col-type {
+    width: 160px;
+  }
+}
+
+@media (max-width: 640px) {
+  .task-run-detail-grid {
+    grid-template-columns: 1fr;
+  }
+  .task-run-detail-header,
+  .task-run-detail-body {
+    padding: var(--space-4) var(--space-5);
+  }
+  .task-run-detail-events .task-run-events-list table {
+    table-layout: auto;
+  }
+}
