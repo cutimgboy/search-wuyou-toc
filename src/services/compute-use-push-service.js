@@ -214,7 +214,7 @@ class ComputeUsePushService {
       resumeData.attachment = [{
         file_name: attachment.fileName,
         url: attachment.url || '',
-        upload_time: attachment.uploadTime || occurredAt || new Date().toISOString(),
+        upload_time: formatDateTime(attachment.uploadTime || occurredAt || new Date()),
         upload_type: 'primary',
         source: 'candidate_upload',
         file_type: attachment.fileType || 'application/pdf'
@@ -253,6 +253,26 @@ function normalizeIdValue(value) {
     return value.trim();
   }
   return '';
+}
+
+function formatDateTime(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return typeof value === 'string' ? value.trim() : '';
+  }
+
+  const formatter = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  });
+
+  return formatter.format(date).replace(',', '');
 }
 
 function extractEducationFields(value) {

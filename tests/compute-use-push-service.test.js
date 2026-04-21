@@ -139,7 +139,7 @@ test('pushFollowupUpdate builds payload with channel id for upsert', async () =>
   assert.equal(resumeData.source.resume_source_channel_encode_id, 'geek-42');
   assert.equal(resumeData.education_background[0].school_name_org, '复旦大学');
   assert.equal(resumeData.attachment[0].file_name, 'li4.pdf');
-  assert.equal(resumeData.attachment[0].upload_time, '2026-04-20 10:00:00');
+  assert.equal(resumeData.attachment[0].upload_time, '2026-04-20 18:00:00');
 });
 
 test('displayId falls back to bossEncryptJobId when jobName missing', async () => {
