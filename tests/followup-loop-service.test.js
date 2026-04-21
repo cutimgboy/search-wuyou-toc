@@ -833,6 +833,18 @@ test('FollowupLoopService passes plain uid to compute_use push when chat thread 
         uid: 546910300
       }
     },
+    resumePanels: {
+      '456-0': {
+        ok: true,
+        resume: {
+          name: '李四',
+          city: '上海',
+          degree: '本科',
+          experience: '5年',
+          school: '清华大学'
+        }
+      }
+    },
     attachmentStates: {
       '456-0': { ok: true, present: true, buttonEnabled: true, fileName: '李四.pdf' }
     }
@@ -864,6 +876,10 @@ test('FollowupLoopService passes plain uid to compute_use push when chat thread 
   assert.equal(pushes.length, 1);
   assert.equal(pushes[0].bossEncryptGeekId, 'enc-uid-1');
   assert.equal(pushes[0].sourceChannelId, '546910300');
+  assert.equal(pushes[0].resumePanel?.city, '上海');
+  assert.equal(pushes[0].resumePanel?.degree, '本科');
+  assert.equal(pushes[0].resumePanel?.experience, '5年');
+  assert.equal(pushes[0].resumePanel?.school, '清华大学');
 });
 
 test('FollowupLoopService waits briefly after successful resume download before closing preview', async () => {

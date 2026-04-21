@@ -114,6 +114,12 @@ test('pushFollowupUpdate builds payload with channel id for upsert', async () =>
     candidateName: '李四',
     phone: '13800138000',
     wechat: 'wx_li4',
+    resumePanel: {
+      city: '上海',
+      degree: '本科',
+      experience: '5年',
+      school: '复旦大学'
+    },
     attachment: { fileName: 'li4.pdf', fileType: 'application/pdf' },
     occurredAt: '2026-04-20T10:00:00Z'
   });
@@ -126,9 +132,14 @@ test('pushFollowupUpdate builds payload with channel id for upsert', async () =>
   const resumeData = JSON.parse(body.resumeData);
   assert.equal(resumeData.personal_info.phone, '13800138000');
   assert.equal(resumeData.personal_info.wechat, 'wx_li4');
+  assert.equal(resumeData.personal_info.current_city_org, '上海');
+  assert.equal(resumeData.personal_info.education_org, '本科');
+  assert.equal(resumeData.personal_info.work_experience_org, '5年');
   assert.equal(resumeData.source.resume_source_channel_id, '546910300');
   assert.equal(resumeData.source.resume_source_channel_encode_id, 'geek-42');
+  assert.equal(resumeData.education_background[0].school_name_org, '复旦大学');
   assert.equal(resumeData.attachment[0].file_name, 'li4.pdf');
+  assert.equal(resumeData.attachment[0].upload_time, '2026-04-20 10:00:00');
 });
 
 test('displayId falls back to bossEncryptJobId when jobName missing', async () => {

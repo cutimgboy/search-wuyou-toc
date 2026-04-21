@@ -547,6 +547,14 @@ class FollowupLoopService {
     // Step 2c: Check and accept resume consent if pending
     const consentResult = await this.#handleResumeConsentIfNeeded({ runId, encryptUid, candidateName: thread.name, stats, runner });
 
+    let resumePanel = null;
+    try {
+      const panelResult = await runner.getResumePanel({ runId, uid: encryptUid });
+      resumePanel = panelResult?.resume || panelResult || null;
+    } catch (error) {
+      resumePanel = null;
+    }
+
     // Step 2d: Persist any newly-visible exchanged phone / wechat values
     let contactInfo = { phone: false, wechat: false, phoneValue: '', wechatValue: '' };
     try {
@@ -563,6 +571,7 @@ class FollowupLoopService {
         jobContext,
         encryptUid,
         sourceChannelId,
+        resumePanel,
         candidateId,
         candidateName: thread.name,
         collectedInfo: contactInfo,
@@ -592,6 +601,7 @@ class FollowupLoopService {
           jobContext,
           encryptUid,
           sourceChannelId,
+          resumePanel,
           candidateName: thread.name,
           candidateId,
           stats,
@@ -659,14 +669,6 @@ class FollowupLoopService {
         stats.skipped += 1;
         return;
       }
-    }
-
-    let resumePanel = null;
-    try {
-      const panelResult = await runner.getResumePanel({ runId, uid: encryptUid });
-      resumePanel = panelResult?.resume || panelResult || null;
-    } catch (error) {
-      resumePanel = null;
     }
 
     const resumeProfile = buildResumePanelProfile({ resumePanel, fallbackName: thread.name });
@@ -1216,6 +1218,7 @@ class FollowupLoopService {
         jobContext,
         encryptUid,
         sourceChannelId,
+        resumePanel: hasResumePanelContent(resumePanel) ? resumePanel : null,
         candidateId: rechatCandidateId,
         candidateName: thread.name,
         collectedInfo,
@@ -1282,6 +1285,7 @@ class FollowupLoopService {
               jobContext,
               encryptUid,
               sourceChannelId,
+              resumePanel: hasResumePanelContent(resumePanel) ? resumePanel : null,
               candidateName: thread.name,
               candidateId,
               stats,
@@ -1526,6 +1530,7 @@ class FollowupLoopService {
     jobContext = null,
     encryptUid,
     sourceChannelId = '',
+    resumePanel = null,
     candidateId,
     candidateName,
     collectedInfo,
@@ -1593,6 +1598,7 @@ class FollowupLoopService {
           jobContext,
           bossEncryptGeekId: encryptUid,
           sourceChannelId,
+          resumePanel,
           candidateName,
           phone: phoneValue || '',
           wechat: wechatValue || '',
@@ -1827,7 +1833,7 @@ class FollowupLoopService {
     }
   }
 
-  async #executeResumeDownload({ runId, jobKey, jobContext = null, encryptUid, sourceChannelId = '', candidateName, candidateId, stats, runner }) {
+  async #executeResumeDownload({ runId, jobKey, jobContext = null, encryptUid, sourceChannelId = '', resumePanel = null, candidateName, candidateId, stats, runner }) {
 
     // Step 1: Get preview metadata
     let previewMeta;
@@ -1954,6 +1960,7 @@ class FollowupLoopService {
       jobContext,
       bossEncryptGeekId: encryptUid,
       sourceChannelId,
+      resumePanel,
       candidateName,
       attachment: {
         fileName: downloadResult?.fileName || fileName,
@@ -2336,7 +2343,7 @@ class FollowupLoopService {
     }
   }
 
-  #asyncPushFollowupUpdate({ runId, jobContext, bossEncryptGeekId, sourceChannelId = '', candidateName, phone = '', wechat = '', attachment = null, scene = 'followup_update', stage = 'followup_loop' }) {
+  #asyncPushFollowupUpdate({ runId, jobContext, bossEncryptGeekId, sourceChannelId = '', resumePanel = null, candidateName, phone = '', wechat = '', attachment = null, scene = 'followup_update', stage = 'followup_loop' }) {
     if (!this.computeUsePushService || typeof this.computeUsePushService.pushFollowupUpdate !== 'function') {
       return;
     }
@@ -2352,6 +2359,7 @@ class FollowupLoopService {
           jobContext,
           bossEncryptGeekId,
           sourceChannelId,
+          resumePanel,
           candidateName,
           phone,
           wechat,
