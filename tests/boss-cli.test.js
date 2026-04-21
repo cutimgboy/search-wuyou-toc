@@ -607,6 +607,7 @@ test('chat-thread-state returns normalized thread facts for the bound target', a
             ok: true,
             threadOpen: true,
             activeUid: 'enc-uid-3',
+            uid: 546910300,
             attachmentPresent: true
           };
         }
@@ -618,6 +619,7 @@ test('chat-thread-state returns normalized thread facts for the bound target', a
   assert.equal(result.exitCode, 0);
   assert.equal(calls[0].targetId, 'boss-1');
   assert.equal(payload.threadOpen, true);
+  assert.equal(payload.uid, 546910300);
   assert.equal(payload.attachmentPresent, true);
 });
 

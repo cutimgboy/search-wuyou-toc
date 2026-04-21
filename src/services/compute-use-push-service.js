@@ -88,6 +88,7 @@ class ComputeUsePushService {
       headers,
       body: JSON.stringify({
         displayId: payload.displayId,
+        tenantId: this.tenantUid,
         resumeData: typeof payload.resumeData === 'string'
           ? payload.resumeData
           : JSON.stringify(payload.resumeData)
@@ -172,7 +173,7 @@ class ComputeUsePushService {
     return { displayId, resumeData };
   }
 
-  #buildFollowupPayload({ jobContext, bossEncryptGeekId, candidateName, phone, wechat, resumePanel, attachment, occurredAt } = {}) {
+  #buildFollowupPayload({ jobContext, bossEncryptGeekId, sourceChannelId, candidateName, phone, wechat, resumePanel, attachment, occurredAt } = {}) {
     const displayId = resolveDisplayId(jobContext);
     if (!displayId) return null;
     if (!bossEncryptGeekId) return null;
@@ -194,7 +195,8 @@ class ComputeUsePushService {
         resume_source: this.sourceCode,
         resume_source_org: this.sourceLabel,
         resume_source_channel: this.channelCode,
-        resume_source_channel_id: bossEncryptGeekId
+        resume_source_channel_id: normalizeIdValue(sourceChannelId),
+        resume_source_channel_encode_id: bossEncryptGeekId
       }
     };
 
@@ -229,11 +231,28 @@ class ComputeUsePushService {
 function resolveDisplayId(jobContext) {
   if (!jobContext) return '';
   return (
-    jobContext.displayId
+    normalizeText(jobContext.jobName)
+    || jobContext.displayId
     || jobContext.bossDisplayJobId
     || jobContext.bossEncryptJobId
     || ''
   );
+}
+
+function normalizeText(value) {
+  if (typeof value !== 'string') return '';
+  return value.trim();
+}
+
+function normalizeIdValue(value) {
+  if (value === undefined || value === null) return '';
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? String(value) : '';
+  }
+  if (typeof value === 'string') {
+    return value.trim();
+  }
+  return '';
 }
 
 function extractEducationFields(value) {

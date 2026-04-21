@@ -73,7 +73,7 @@ test('pushSourceResume builds no-source payload and calls API', async () => {
   const fetchImpl = makeMockFetch();
   const svc = baseService(fetchImpl);
   const result = await svc.pushSourceResume({
-    jobContext: { bossEncryptJobId: 'JD-001' },
+    jobContext: { jobName: '健康顾问', bossEncryptJobId: 'JD-001' },
     bossEncryptGeekId: 'geek-1',
     candidateName: '张三',
     parsedCard: { name: '张三', city: '北京', education: '本科', experience: '5年', school: '清华大学' },
@@ -94,7 +94,8 @@ test('pushSourceResume builds no-source payload and calls API', async () => {
   assert.equal(call.options.headers['X-Member-Data-Scope'], 'all');
 
   const body = JSON.parse(call.options.body);
-  assert.equal(body.displayId, 'JD-001');
+  assert.equal(body.displayId, '健康顾问');
+  assert.equal(body.tenantId, 'tenant_001');
   const resumeData = JSON.parse(body.resumeData);
   assert.equal(resumeData.personal_info.name, '张三');
   assert.equal(resumeData.source.resume_source_channel_id, undefined,
@@ -107,8 +108,9 @@ test('pushFollowupUpdate builds payload with channel id for upsert', async () =>
   const fetchImpl = makeMockFetch();
   const svc = baseService(fetchImpl);
   const result = await svc.pushFollowupUpdate({
-    jobContext: { bossEncryptJobId: 'JD-001' },
+    jobContext: { jobName: '健康顾问', bossEncryptJobId: 'JD-001' },
     bossEncryptGeekId: 'geek-42',
+    sourceChannelId: '546910300',
     candidateName: '李四',
     phone: '13800138000',
     wechat: 'wx_li4',
@@ -119,12 +121,30 @@ test('pushFollowupUpdate builds payload with channel id for upsert', async () =>
   assert.equal(result.ok, true);
   const call = fetchImpl.calls[0];
   const body = JSON.parse(call.options.body);
-  assert.equal(body.displayId, 'JD-001');
+  assert.equal(body.displayId, '健康顾问');
+  assert.equal(body.tenantId, 'tenant_001');
   const resumeData = JSON.parse(body.resumeData);
   assert.equal(resumeData.personal_info.phone, '13800138000');
   assert.equal(resumeData.personal_info.wechat, 'wx_li4');
-  assert.equal(resumeData.source.resume_source_channel_id, 'geek-42');
+  assert.equal(resumeData.source.resume_source_channel_id, '546910300');
+  assert.equal(resumeData.source.resume_source_channel_encode_id, 'geek-42');
   assert.equal(resumeData.attachment[0].file_name, 'li4.pdf');
+});
+
+test('displayId falls back to bossEncryptJobId when jobName missing', async () => {
+  const fetchImpl = makeMockFetch();
+  const svc = baseService(fetchImpl);
+
+  const result = await svc.pushSourceResume({
+    jobContext: { bossEncryptJobId: 'JD-001' },
+    bossEncryptGeekId: 'geek-1',
+    candidateName: '张三'
+  });
+
+  assert.equal(result.ok, true);
+  const body = JSON.parse(fetchImpl.calls[0].options.body);
+  assert.equal(body.displayId, 'JD-001');
+  assert.equal(body.tenantId, 'tenant_001');
 });
 
 test('pushFollowupUpdate skips when bossEncryptGeekId missing', async () => {

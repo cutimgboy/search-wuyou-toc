@@ -818,6 +818,54 @@ test('FollowupLoopService downloads resume when attachment present in followup m
   assert.equal(closeCalls.length, 1, 'should close resume detail page after download');
 });
 
+test('FollowupLoopService passes plain uid to compute_use push when chat thread state exposes it', async () => {
+  const pushes = [];
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '李四', dataId: '456-0', index: 0, hasUnread: true, encryptUid: 'enc-uid-1' }
+    ],
+    threadStates: {
+      '456-0': {
+        ok: true,
+        threadOpen: true,
+        activeUid: 'enc-uid-1',
+        encryptUid: 'enc-uid-1',
+        uid: 546910300
+      }
+    },
+    attachmentStates: {
+      '456-0': { ok: true, present: true, buttonEnabled: true, fileName: '李四.pdf' }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  const computeUsePushService = {
+    isEnabled() { return true; },
+    async pushFollowupUpdate(payload) {
+      pushes.push(payload);
+      return { ok: true, status: 200 };
+    }
+  };
+
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator(),
+    computeUsePushService,
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 3031, jobKey: '面点师傅（B0038011）_8eca6cad', mode: 'followup' });
+  assert.equal(result.ok, true);
+
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(pushes.length, 1);
+  assert.equal(pushes[0].bossEncryptGeekId, 'enc-uid-1');
+  assert.equal(pushes[0].sourceChannelId, '546910300');
+});
+
 test('FollowupLoopService waits briefly after successful resume download before closing preview', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [

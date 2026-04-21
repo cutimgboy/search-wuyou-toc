@@ -848,36 +848,51 @@ function buildChatThreadStateExpression() {
 
       // Extract real encryptUid from Vue component data (DOM attributes are empty on chat page)
       let vueEncryptUid = '';
+      let vueUid = '';
       if (active) {
         const wrap = (active.closest ? active.closest('.geek-item-wrap') : null) || active;
         const vue = wrap.__vue__ || active.__vue__;
         vueEncryptUid = vue?.$props?.source?.encryptUid || vue?.$data?.source?.encryptUid || '';
+        vueUid = vue?.$props?.source?.uid || vue?.$data?.source?.uid || vue?.$data?.currentData?.uid || vue?.$props?.geek?.uid || vue?.$data?.geek?.uid || '';
       }
       // Fallback: extract from slide-content or message-list Vue component in the conversation panel
-      if (!vueEncryptUid && threadPane) {
-        const walkForEncryptUid = (el) => {
+      if ((!vueEncryptUid || !vueUid) && threadPane) {
+        const walkForThreadIdentity = (el) => {
           if (el.__vue__) {
             const v = el.__vue__;
-            const d = v.$data?.currentData || v.$data?.geek || v.$props?.geek;
-            if (d?.encryptUid) return d.encryptUid;
+            const d = v.$data?.currentData || v.$data?.geek || v.$props?.geek || v.$props?.source || v.$data?.source;
+            if (d?.encryptUid || d?.uid) {
+              return {
+                encryptUid: d?.encryptUid || '',
+                uid: d?.uid || ''
+              };
+            }
           }
           for (const child of el.children || []) {
-            const found = walkForEncryptUid(child);
+            const found = walkForThreadIdentity(child);
             if (found) return found;
           }
-          return '';
+          return null;
         };
-        vueEncryptUid = walkForEncryptUid(threadPane);
+        const identity = walkForThreadIdentity(threadPane);
+        if (!vueEncryptUid) {
+          vueEncryptUid = identity?.encryptUid || '';
+        }
+        if (!vueUid) {
+          vueUid = identity?.uid || '';
+        }
       }
 
       const domUid = active?.getAttribute('data-uid') || active?.getAttribute('data-encrypt-uid') || active?.dataset?.uid || active?.dataset?.encryptUid || '';
       const fallbackId = active?.getAttribute('data-id') || active?.id?.replace(/^_/, '') || '';
+      const fallbackPlainUid = /^\d+(?:-\d+)?$/.test(fallbackId) ? fallbackId.split('-')[0] : '';
 
       return JSON.stringify({
         ok: true,
         threadOpen: Boolean(active) && Boolean(threadPane),
         activeUid: vueEncryptUid || domUid || fallbackId,
         encryptUid: vueEncryptUid || domUid || '',
+        uid: vueUid || fallbackPlainUid || '',
         threadId: fallbackId,
         activeThread: active ? {
           name: (active.querySelector('.geek-name, .name')?.textContent || '').trim(),

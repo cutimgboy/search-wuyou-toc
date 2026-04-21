@@ -510,6 +510,7 @@ class FollowupLoopService {
     }
 
     const encryptUid = threadState.encryptUid || threadState.activeUid || threadId;
+    const sourceChannelId = resolveThreadSourceChannelId(threadState);
 
     // Verify the right panel matches the expected candidate
     if (expectedUid && encryptUid !== expectedUid) {
@@ -561,6 +562,7 @@ class FollowupLoopService {
         jobKey,
         jobContext,
         encryptUid,
+        sourceChannelId,
         candidateId,
         candidateName: thread.name,
         collectedInfo: contactInfo,
@@ -589,6 +591,7 @@ class FollowupLoopService {
           jobKey,
           jobContext,
           encryptUid,
+          sourceChannelId,
           candidateName: thread.name,
           candidateId,
           stats,
@@ -1182,6 +1185,7 @@ class FollowupLoopService {
     }
 
     const encryptUid = threadState.encryptUid || threadState.activeUid || threadId;
+    const sourceChannelId = resolveThreadSourceChannelId(threadState);
     if (expectedUid && encryptUid !== expectedUid) {
       stats.errors += 1;
       return false;
@@ -1211,6 +1215,7 @@ class FollowupLoopService {
         jobKey,
         jobContext,
         encryptUid,
+        sourceChannelId,
         candidateId: rechatCandidateId,
         candidateName: thread.name,
         collectedInfo,
@@ -1276,6 +1281,7 @@ class FollowupLoopService {
               jobKey,
               jobContext,
               encryptUid,
+              sourceChannelId,
               candidateName: thread.name,
               candidateId,
               stats,
@@ -1519,6 +1525,7 @@ class FollowupLoopService {
     jobKey,
     jobContext = null,
     encryptUid,
+    sourceChannelId = '',
     candidateId,
     candidateName,
     collectedInfo,
@@ -1585,6 +1592,7 @@ class FollowupLoopService {
           runId,
           jobContext,
           bossEncryptGeekId: encryptUid,
+          sourceChannelId,
           candidateName,
           phone: phoneValue || '',
           wechat: wechatValue || '',
@@ -1819,7 +1827,7 @@ class FollowupLoopService {
     }
   }
 
-  async #executeResumeDownload({ runId, jobKey, jobContext = null, encryptUid, candidateName, candidateId, stats, runner }) {
+  async #executeResumeDownload({ runId, jobKey, jobContext = null, encryptUid, sourceChannelId = '', candidateName, candidateId, stats, runner }) {
 
     // Step 1: Get preview metadata
     let previewMeta;
@@ -1945,6 +1953,7 @@ class FollowupLoopService {
       runId,
       jobContext,
       bossEncryptGeekId: encryptUid,
+      sourceChannelId,
       candidateName,
       attachment: {
         fileName: downloadResult?.fileName || fileName,
@@ -2327,7 +2336,7 @@ class FollowupLoopService {
     }
   }
 
-  #asyncPushFollowupUpdate({ runId, jobContext, bossEncryptGeekId, candidateName, phone = '', wechat = '', attachment = null, scene = 'followup_update', stage = 'followup_loop' }) {
+  #asyncPushFollowupUpdate({ runId, jobContext, bossEncryptGeekId, sourceChannelId = '', candidateName, phone = '', wechat = '', attachment = null, scene = 'followup_update', stage = 'followup_loop' }) {
     if (!this.computeUsePushService || typeof this.computeUsePushService.pushFollowupUpdate !== 'function') {
       return;
     }
@@ -2342,6 +2351,7 @@ class FollowupLoopService {
         .then(() => this.computeUsePushService.pushFollowupUpdate({
           jobContext,
           bossEncryptGeekId,
+          sourceChannelId,
           candidateName,
           phone,
           wechat,
@@ -2407,6 +2417,35 @@ function normalizeContactValue(value, contactType) {
   if (!cleaned) return '';
   if (cleaned.length > 64) return cleaned.slice(0, 64);
   return cleaned;
+}
+
+function resolveThreadSourceChannelId(threadState) {
+  if (!threadState || typeof threadState !== 'object') {
+    return '';
+  }
+
+  const directUid = normalizeIdentifier(threadState.uid);
+  if (directUid) {
+    return directUid;
+  }
+
+  const threadId = normalizeIdentifier(threadState.threadId);
+  if (/^\d+(?:-\d+)?$/.test(threadId)) {
+    return threadId.split('-')[0];
+  }
+
+  return '';
+}
+
+function normalizeIdentifier(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? String(value) : '';
+  }
+  if (typeof value === 'string') {
+    return value.trim();
+  }
+  return '';
 }
 
 function buildThreadMessageStableId({ encryptUid, direction, msg, duplicateCounters }) {
