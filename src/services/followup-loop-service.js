@@ -25,6 +25,7 @@ class FollowupLoopService {
     bossCliRunner,
     agentService,
     llmEvaluator,
+    computeUsePushService = null,
     projectRoot = path.resolve(__dirname, '..', '..'),
     maxThreads = 20,
     threadDelayMin = 2_000,
@@ -43,6 +44,7 @@ class FollowupLoopService {
     this.bossCliRunner = bossCliRunner;
     this.agentService = agentService;
     this.llmEvaluator = llmEvaluator;
+    this.computeUsePushService = computeUsePushService;
     this.projectRoot = projectRoot;
     this.maxThreads = maxThreads;
     this.threadDelayMin = threadDelayMin;
@@ -114,8 +116,10 @@ class FollowupLoopService {
       errors: 0
     };
 
-    // Pre-check: active hours
-    if (!isWithinActiveHours(this.rechatActiveHoursStart, this.rechatActiveHoursEnd)) {
+    // Pre-check: active hours only gate rechat-only runs. Followup / download
+    // should still process unread threads regardless of hour, and the inner
+    // #runRechatPhase applies the hour gate itself for the re-chat phase.
+    if (mode === 'rechat' && !isWithinActiveHours(this.rechatActiveHoursStart, this.rechatActiveHoursEnd)) {
       await this.agentService.completeRun({
         runId,
         payload: { ...stats, reason: 'outside_active_hours' }
@@ -555,6 +559,7 @@ class FollowupLoopService {
       await this.#persistExchangedContacts({
         runId,
         jobKey,
+        jobContext,
         encryptUid,
         candidateId,
         candidateName: thread.name,
@@ -582,6 +587,7 @@ class FollowupLoopService {
         await this.#executeResumeDownload({
           runId,
           jobKey,
+          jobContext,
           encryptUid,
           candidateName: thread.name,
           candidateId,
@@ -916,6 +922,22 @@ class FollowupLoopService {
     };
     const rechatMaxScanDays = effectiveRechatMaxScanDays || this.rechatMaxScanDays;
     const rechatConsecutiveOutboundLimit = effectiveRechatConsecutiveOutboundLimit || this.rechatConsecutiveOutboundLimit;
+
+    // Pre-check: active hours only gate the re-chat phase, not the unread-thread followup.
+    if (!isWithinActiveHours(this.rechatActiveHoursStart, this.rechatActiveHoursEnd)) {
+      await this.#recordEvent(runId, {
+        eventId: `rechat-skipped-off-hours:${runId}`,
+        eventType: 'rechat_skipped_off_hours',
+        stage: 'rechat',
+        message: `rechat phase skipped: outside active hours ${this.rechatActiveHoursStart}-${this.rechatActiveHoursEnd}`,
+        payload: {
+          activeHoursStart: this.rechatActiveHoursStart,
+          activeHoursEnd: this.rechatActiveHoursEnd
+        }
+      });
+      return;
+    }
+
     // Phase R1: Switch to "全部" filter
     try {
       await runner.selectChatAllFilter({ runId });
@@ -1187,6 +1209,7 @@ class FollowupLoopService {
       await this.#persistExchangedContacts({
         runId,
         jobKey,
+        jobContext,
         encryptUid,
         candidateId: rechatCandidateId,
         candidateName: thread.name,
@@ -1251,6 +1274,7 @@ class FollowupLoopService {
             await this.#executeResumeDownload({
               runId,
               jobKey,
+              jobContext,
               encryptUid,
               candidateName: thread.name,
               candidateId,
@@ -1493,6 +1517,7 @@ class FollowupLoopService {
   async #persistExchangedContacts({
     runId,
     jobKey,
+    jobContext = null,
     encryptUid,
     candidateId,
     candidateName,
@@ -1550,6 +1575,20 @@ class FollowupLoopService {
           candidateName,
           value: wechatValue,
           persistResult,
+          stage
+        });
+      }
+
+      // Async push contact info to external platform (fire-and-forget)
+      if (phoneValue || wechatValue) {
+        this.#asyncPushFollowupUpdate({
+          runId,
+          jobContext,
+          bossEncryptGeekId: encryptUid,
+          candidateName,
+          phone: phoneValue || '',
+          wechat: wechatValue || '',
+          scene: phoneValue && wechatValue ? 'contact_both' : (phoneValue ? 'contact_phone' : 'contact_wechat'),
           stage
         });
       }
@@ -1780,7 +1819,7 @@ class FollowupLoopService {
     }
   }
 
-  async #executeResumeDownload({ runId, jobKey, encryptUid, candidateName, candidateId, stats, runner }) {
+  async #executeResumeDownload({ runId, jobKey, jobContext = null, encryptUid, candidateName, candidateId, stats, runner }) {
 
     // Step 1: Get preview metadata
     let previewMeta;
@@ -1899,6 +1938,21 @@ class FollowupLoopService {
         storedPath: `resumes/${jobKey}/${fileName}`,
         sha256: downloadResult?.sha256 || null
       }
+    });
+
+    // Async push resume download info to external platform (fire-and-forget)
+    this.#asyncPushFollowupUpdate({
+      runId,
+      jobContext,
+      bossEncryptGeekId: encryptUid,
+      candidateName,
+      attachment: {
+        fileName: downloadResult?.fileName || fileName,
+        fileType: 'application/pdf',
+        uploadTime: new Date().toISOString()
+      },
+      scene: 'resume_downloaded',
+      stage: 'followup_loop'
     });
 
     // Step 7: Close resume detail page after successful download
@@ -2271,6 +2325,58 @@ class FollowupLoopService {
         payload: { error: error.message }
       });
     }
+  }
+
+  #asyncPushFollowupUpdate({ runId, jobContext, bossEncryptGeekId, candidateName, phone = '', wechat = '', attachment = null, scene = 'followup_update', stage = 'followup_loop' }) {
+    if (!this.computeUsePushService || typeof this.computeUsePushService.pushFollowupUpdate !== 'function') {
+      return;
+    }
+    if (!this.computeUsePushService.isEnabled?.()) {
+      return;
+    }
+    if (!jobContext) {
+      return;
+    }
+    setImmediate(() => {
+      Promise.resolve()
+        .then(() => this.computeUsePushService.pushFollowupUpdate({
+          jobContext,
+          bossEncryptGeekId,
+          candidateName,
+          phone,
+          wechat,
+          attachment,
+          occurredAt: new Date().toISOString()
+        }))
+        .then((result) => {
+          if (result && result.ok === false && !result.skipped) {
+            this.#recordEvent(runId, {
+              eventId: `followup-push-warn:${runId}:${bossEncryptGeekId}:${scene}`,
+              eventType: 'followup_loop_warning',
+              stage,
+              message: `compute-use push failed (${scene}): ${result.reason || result.message || result.code || 'unknown'}`,
+              payload: {
+                bossEncryptGeekId,
+                candidateName,
+                scene,
+                status: result.status || null,
+                code: result.code || null,
+                message: result.message || null,
+                reason: result.reason || null
+              }
+            }).catch(() => {});
+          } else if (result && result.ok === true) {
+            this.#recordEvent(runId, {
+              eventId: `followup-push-ok:${runId}:${bossEncryptGeekId}:${scene}`,
+              eventType: 'compute_use_push_succeeded',
+              stage,
+              message: `compute-use push succeeded (${scene}): ${candidateName}`,
+              payload: { bossEncryptGeekId, candidateName, scene }
+            }).catch(() => {});
+          }
+        })
+        .catch(() => { /* already logged inside service */ });
+    });
   }
 }
 

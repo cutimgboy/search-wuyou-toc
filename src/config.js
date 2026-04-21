@@ -41,7 +41,16 @@ function buildConfig(env = process.env) {
     workHoursEnd: readNumberEnv(env, 'WORK_HOURS_END'),
     llmApiBase: readOptionalEnv(env, 'LLM_API_BASE') || 'https://www.openclaudecode.cn/v1',
     llmApiKey: readOptionalEnv(env, 'LLM_API_KEY'),
-    llmModel: readOptionalEnv(env, 'LLM_MODEL') || 'gpt-5.4'
+    llmModel: readOptionalEnv(env, 'LLM_MODEL') || 'gpt-5.4',
+    computeUsePushEnabled: readBooleanEnv(env, 'COMPUTE_USE_PUSH_ENABLED', false),
+    computeUsePushApiBase: readOptionalEnv(env, 'COMPUTE_USE_PUSH_API_BASE') || 'https://platform-pre.baicaihr.com',
+    computeUsePushPath: readOptionalEnv(env, 'COMPUTE_USE_PUSH_PATH') || '/api/boss/capture/compute_use',
+    computeUsePushAuthorization: readOptionalEnv(env, 'COMPUTE_USE_PUSH_AUTHORIZATION'),
+    computeUsePushTenantUid: readOptionalEnv(env, 'COMPUTE_USE_PUSH_TENANT_UID'),
+    computeUsePushMemberUid: readOptionalEnv(env, 'COMPUTE_USE_PUSH_MEMBER_UID'),
+    computeUsePushUserUid: readOptionalEnv(env, 'COMPUTE_USE_PUSH_USER_UID'),
+    computeUsePushMemberDataScope: readOptionalEnv(env, 'COMPUTE_USE_PUSH_MEMBER_DATA_SCOPE'),
+    computeUsePushTimeoutMs: readNumberEnv(env, 'COMPUTE_USE_PUSH_TIMEOUT_MS', 10_000)
   };
 }
 

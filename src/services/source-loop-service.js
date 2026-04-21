@@ -33,6 +33,7 @@ class SourceLoopService {
     bossCliRunner,
     agentService,
     llmEvaluator,
+    computeUsePushService = null,
     targetCount = 5,
     maxSkips = 30,
     candidateDelayMin = 2_000,
@@ -44,6 +45,7 @@ class SourceLoopService {
     this.bossCliRunner = bossCliRunner;
     this.agentService = agentService;
     this.llmEvaluator = llmEvaluator;
+    this.computeUsePushService = computeUsePushService;
     this.targetCount = targetCount;
     this.maxSkips = maxSkips;
     this.candidateDelayMin = candidateDelayMin;
@@ -295,6 +297,7 @@ class SourceLoopService {
       const candidateResult = await this.#processCandidate({
         runId,
         jobKey,
+        jobContext,
         jobRequirement,
         customRequirement,
         enterpriseKnowledge,
@@ -437,7 +440,7 @@ class SourceLoopService {
     }
   }
 
-  async #processCandidate({ runId, jobKey, jobRequirement, customRequirement, enterpriseKnowledge, candidate, processedGeekIds, stats, runner }) {
+  async #processCandidate({ runId, jobKey, jobContext, jobRequirement, customRequirement, enterpriseKnowledge, candidate, processedGeekIds, stats, runner }) {
     const bossEncryptGeekId = candidate.geekId;
     const candidateText = candidate.text || '';
     const candidateName = candidate.name || parseCardText(candidateText).name;
@@ -592,6 +595,17 @@ class SourceLoopService {
     } catch (error) {
       // Non-fatal
     }
+
+    // Async push no-source resume to external platform (fire-and-forget)
+    this.#asyncPushNoSourceResume({
+      runId,
+      jobContext,
+      bossEncryptGeekId,
+      candidateName,
+      parsedCard: parsed,
+      fullResumeText,
+      decision
+    });
 
     // Step 4: Execute greet or skip (popup is already open)
     if (decision.action === 'greet' && popupOpened) {
@@ -904,6 +918,53 @@ class SourceLoopService {
     } catch (error) {
       // Event recording failure is non-fatal
     }
+  }
+
+  #asyncPushNoSourceResume({ runId, jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText, decision }) {
+    if (!this.computeUsePushService || typeof this.computeUsePushService.pushSourceResume !== 'function') {
+      return;
+    }
+    if (!this.computeUsePushService.isEnabled?.()) {
+      return;
+    }
+    setImmediate(() => {
+      Promise.resolve()
+        .then(() => this.computeUsePushService.pushSourceResume({
+          jobContext,
+          bossEncryptGeekId,
+          candidateName,
+          parsedCard,
+          fullResumeText,
+          decision
+        }))
+        .then((result) => {
+          if (result && result.ok === false && !result.skipped) {
+            this.#recordEvent(runId, {
+              eventId: `source-loop-push-warn:${runId}:${bossEncryptGeekId}`,
+              eventType: 'source_loop_warning',
+              stage: 'source_loop',
+              message: `compute-use push failed: ${result.reason || result.message || result.code || 'unknown'}`,
+              payload: {
+                bossEncryptGeekId,
+                candidateName,
+                status: result.status || null,
+                code: result.code || null,
+                message: result.message || null,
+                reason: result.reason || null
+              }
+            }).catch(() => {});
+          } else if (result && result.ok === true) {
+            this.#recordEvent(runId, {
+              eventId: `source-loop-push-ok:${runId}:${bossEncryptGeekId}`,
+              eventType: 'compute_use_push_succeeded',
+              stage: 'source_loop',
+              message: `compute-use push succeeded: ${candidateName}`,
+              payload: { bossEncryptGeekId, candidateName, scene: 'no_source_resume' }
+            }).catch(() => {});
+          }
+        })
+        .catch(() => { /* already logged inside service */ });
+    });
   }
 }
 

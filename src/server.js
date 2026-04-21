@@ -22,6 +22,7 @@ const { FollowupLoopService } = require('./services/followup-loop-service');
 const { LlmEvaluator } = require('./services/llm-evaluator');
 const { BrowserInstanceManager } = require('./services/browser-instance-manager');
 const { ChromeLauncher } = require('./services/chrome-launcher');
+const { ComputeUsePushService } = require('./services/compute-use-push-service');
 
 const nanobotRunner = config.nanobotConfigPath
   ? new NanobotRunner({ configPath: config.nanobotConfigPath })
@@ -88,11 +89,24 @@ const llmEvaluatorProxy = {
   }
 };
 
+const computeUsePushService = new ComputeUsePushService({
+  enabled: config.computeUsePushEnabled,
+  apiBase: config.computeUsePushApiBase,
+  path: config.computeUsePushPath,
+  authorization: config.computeUsePushAuthorization,
+  tenantUid: config.computeUsePushTenantUid,
+  memberUid: config.computeUsePushMemberUid,
+  userUid: config.computeUsePushUserUid,
+  memberDataScope: config.computeUsePushMemberDataScope,
+  timeoutMs: config.computeUsePushTimeoutMs
+});
+
 const sourceLoopService = (config.sourceLoopEnabled && bossCliRunner)
   ? new SourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: llmEvaluatorProxy,
+    computeUsePushService,
     targetCount: config.sourceLoopTargetCount,
     candidateDelayMin: config.loopDelayMin,
     candidateDelayMax: config.loopDelayMax
@@ -104,6 +118,7 @@ const followupLoopService = (config.sourceLoopEnabled && bossCliRunner)
     bossCliRunner,
     agentService,
     llmEvaluator: llmEvaluatorProxy,
+    computeUsePushService,
     maxThreads: config.followupLoopMaxThreads,
     threadDelayMin: config.loopDelayMin,
     threadDelayMax: config.loopDelayMax
