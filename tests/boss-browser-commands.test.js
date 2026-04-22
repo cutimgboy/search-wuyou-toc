@@ -232,6 +232,15 @@ test('clickRecommendPager fails when the pager is not actionable', async () => {
 test('clickRecommendGreet returns quota exhausted when top-level entitlement dialog appears after click', async () => {
   const dispatchCalls = [];
   const evaluateResponses = [
+    // 1. pre-target quotaState: 未弹框
+    {
+      type: 'string',
+      value: JSON.stringify({
+        ok: true,
+        blocked: false
+      })
+    },
+    // 2. target expression: 找到打招呼按钮
     {
       type: 'string',
       value: JSON.stringify({
@@ -242,13 +251,7 @@ test('clickRecommendGreet returns quota exhausted when top-level entitlement dia
         alreadyChatting: false
       })
     },
-    {
-      type: 'string',
-      value: JSON.stringify({
-        ok: true,
-        blocked: false
-      })
-    },
+    // 3. 点击后轮询: quotaState 变为 blocked
     {
       type: 'string',
       value: JSON.stringify({
@@ -277,6 +280,88 @@ test('clickRecommendGreet returns quota exhausted when top-level entitlement dia
   assert.equal(result.quotaExhausted, true);
   assert.equal(result.reason, 'boss_chat_quota_exhausted');
   assert.match(result.resultText, /今日沟通权益数已达上限/);
+});
+
+test('clickRecommendGreet short-circuits on pre-target quota block without attempting to find the greet button', async () => {
+  // 回归：Boss 付费弹框会抽掉 iframe 里的详情按钮，若先做 target 查找会以
+  // boss_recommend_greet_button_not_found 抛错，quota 永远识别不了。
+  const dispatchCalls = [];
+  let targetEvaluated = false;
+  const evaluateResponses = [
+    // pre-target quotaState: business-block 已经可见
+    {
+      type: 'string',
+      value: JSON.stringify({
+        ok: true,
+        blocked: true,
+        reason: 'boss_chat_quota_exhausted',
+        source: 'business_block_class',
+        dialogText: '该职位今日沟通数已达上限，付费解锁上限'
+      })
+    }
+  ];
+
+  const cdpClient = {
+    evaluate: async (payload) => {
+      if (/buildRecommendGreetTargetExpression|recDoc\.querySelector\('\.resume-detail-wrap'\)/.test(payload.expression)) {
+        targetEvaluated = true;
+      }
+      return evaluateResponses.shift();
+    },
+    dispatchMouseClick: async (payload) => {
+      dispatchCalls.push(payload);
+    }
+  };
+
+  const result = await clickRecommendGreet({
+    cdpClient,
+    targetId: 'target-1'
+  });
+
+  assert.equal(targetEvaluated, false, 'target expression should be skipped when pre-target quota is blocked');
+  assert.equal(dispatchCalls.length, 0);
+  assert.equal(result.quotaExhausted, true);
+  assert.equal(result.reason, 'boss_chat_quota_exhausted');
+  assert.match(result.resultText, /该职位今日沟通数已达上限/);
+});
+
+test('clickRecommendGreet recovers quota detection when target lookup fails because the dialog hid the detail panel', async () => {
+  // 回归：Boss 点 greet 后立刻隐藏 iframe 详情、弹付费框；target 查找会返回
+  // boss_recommend_greet_button_not_found。此时必须再补一次 quota 探测，不能直接抛错。
+  const dispatchCalls = [];
+  const evaluateResponses = [
+    // 1. pre-target quotaState: 尚未弹（竞态：点击后才弹）
+    { type: 'string', value: JSON.stringify({ ok: true, blocked: false }) },
+    // 2. target: 详情已经被弹框挤掉
+    { type: 'string', value: JSON.stringify({ ok: false, reason: 'boss_recommend_greet_button_not_found' }) },
+    // 3. post-target quotaState: business-block 已可见
+    {
+      type: 'string',
+      value: JSON.stringify({
+        ok: true,
+        blocked: true,
+        reason: 'boss_chat_quota_exhausted',
+        source: 'business_block_class',
+        dialogText: '购买聊天加油包 该职位今日沟通数已达上限'
+      })
+    }
+  ];
+
+  const cdpClient = {
+    evaluate: async () => evaluateResponses.shift(),
+    dispatchMouseClick: async (payload) => {
+      dispatchCalls.push(payload);
+    }
+  };
+
+  const result = await clickRecommendGreet({
+    cdpClient,
+    targetId: 'target-1'
+  });
+
+  assert.equal(dispatchCalls.length, 0);
+  assert.equal(result.quotaExhausted, true);
+  assert.equal(result.reason, 'boss_chat_quota_exhausted');
 });
 
 // Regression: 主判据改成 Boss 自己的 "business-block-wrap / business-block-dialog" 语义 class，
@@ -366,6 +451,15 @@ test('buildRecommendQuotaStateExpression ignores unrelated generic dialogs witho
 test('clickRecommendGreet no longer reports success when post-click state stays pending', async () => {
   const dispatchCalls = [];
   const evaluateResponses = [
+    // 1. pre-target quotaState
+    {
+      type: 'string',
+      value: JSON.stringify({
+        ok: true,
+        blocked: false
+      })
+    },
+    // 2. target expression
     {
       type: 'string',
       value: JSON.stringify({
@@ -374,13 +468,6 @@ test('clickRecommendGreet no longer reports success when post-click state stays 
         y: 320,
         buttonText: '打招呼',
         alreadyChatting: false
-      })
-    },
-    {
-      type: 'string',
-      value: JSON.stringify({
-        ok: true,
-        blocked: false
       })
     }
   ];

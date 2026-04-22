@@ -1161,6 +1161,26 @@ async function clickRecommendGreet({
   targetId,
   urlPrefix
 } = {}) {
+  // 先查 quota：付费拦截弹框一旦出现，会让 iframe 里的详情按钮消失/不可见，
+  // 若先走 target 查找会以 boss_recommend_greet_button_not_found 抛错，quota 探测永远轮不上。
+  // 这里提前探一次 business-block 状态，blocked 直接返回 quotaExhausted。
+  const preTargetQuotaState = await inspectRecommendQuotaState({
+    cdpClient,
+    targetId,
+    urlPrefix
+  });
+
+  if (preTargetQuotaState?.blocked) {
+    return {
+      ok: false,
+      greeted: false,
+      resultText: preTargetQuotaState.dialogText || '',
+      alreadyChatting: false,
+      quotaExhausted: true,
+      reason: preTargetQuotaState.reason || 'boss_chat_quota_exhausted'
+    };
+  }
+
   const target = await evaluateJson({
     cdpClient,
     targetId,
@@ -1169,6 +1189,23 @@ async function clickRecommendGreet({
   });
 
   if (!target?.ok) {
+    // target 拿不到时再补一次 quota 探测：Boss 点击 -> 隐藏详情 -> 展示付费框之间存在竞态，
+    // 第一次 pre-target 检查时可能弹框还没渲染出来。
+    const postTargetQuotaState = await inspectRecommendQuotaState({
+      cdpClient,
+      targetId,
+      urlPrefix
+    });
+    if (postTargetQuotaState?.blocked) {
+      return {
+        ok: false,
+        greeted: false,
+        resultText: postTargetQuotaState.dialogText || '',
+        alreadyChatting: false,
+        quotaExhausted: true,
+        reason: postTargetQuotaState.reason || 'boss_chat_quota_exhausted'
+      };
+    }
     throw new Error(target?.reason || 'boss_recommend_greet_not_found');
   }
 
@@ -1179,23 +1216,6 @@ async function clickRecommendGreet({
       greeted: false,
       resultText: target.buttonText || '继续沟通',
       alreadyChatting: true
-    };
-  }
-
-  const preClickQuotaState = await inspectRecommendQuotaState({
-    cdpClient,
-    targetId,
-    urlPrefix
-  });
-
-  if (preClickQuotaState?.blocked) {
-    return {
-      ok: false,
-      greeted: false,
-      resultText: preClickQuotaState.dialogText || '',
-      alreadyChatting: false,
-      quotaExhausted: true,
-      reason: preClickQuotaState.reason || 'boss_chat_quota_exhausted'
     };
   }
 
