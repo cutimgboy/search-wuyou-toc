@@ -327,10 +327,11 @@ class SchedulerService {
 
   async #getTodayRunCount(jobKey, taskType, hrAccountId) {
     const result = await this.pool.query(
-      `select count(*) from sourcing_runs
-       where job_key = $1 and mode = $2
-         and hr_account_id = $3
-         and created_at >= current_date`,
+      `select count(*) from sourcing_runs sr
+       join jobs j on j.id = sr.job_id
+       where j.job_key = $1 and sr.mode = $2
+         and sr.hr_account_id = $3
+         and sr.created_at >= current_date`,
       [jobKey, taskType, hrAccountId]
     );
     return parseInt(result.rows[0].count, 10);
