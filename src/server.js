@@ -165,6 +165,18 @@ async function buildProxyPacUrl(instanceId) {
   } catch { return null; }
 }
 
+// Expose to the rest of the app (admin restart endpoint needs this so it can
+// relaunch Chrome with the correct --proxy-pac-url).
+global.__buildProxyPacUrl = buildProxyPacUrl;
+
+// Remember the PAC URL each Chrome was launched with. When the PAC URL
+// changes (binding/unbinding a tunnel, enabling/disabling it), the running
+// Chrome is still using the old --proxy-pac-url from its command line, so
+// we must restart it to pick up the new routing. Otherwise the browser
+// silently keeps using the previous state — either no proxy (IP leak) or
+// a stale proxy.
+const launchedPacUrls = new Map();
+
 async function ensureBrowserInstances() {
   let instances = [];
   try {
@@ -215,6 +227,14 @@ async function ensureBrowserInstances() {
 
     try {
       const { alreadyRunning } = await launcher.ensureRunning();
+      // If Chrome was already running from a previous process, its command-line
+      // --proxy-pac-url may be stale. Force a restart when it disagrees with
+      // what we want now.
+      if (alreadyRunning && (launchedPacUrls.get(instance.id) || null) !== (proxyPacUrl || null)) {
+        console.log(`[startup] ${label}: PAC changed (was ${launchedPacUrls.get(instance.id) || 'none'} -> ${proxyPacUrl || 'none'}), restarting Chrome`);
+        await launcher.restart();
+      }
+      launchedPacUrls.set(instance.id, proxyPacUrl || null);
       await pool.query(
         "update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1",
         [instance.id]
@@ -256,6 +276,26 @@ async function checkBrowserInstancesHealth() {
 
       const running = await launcher.isRunning();
       if (running) {
+        // Detect PAC-URL drift: the running Chrome was started with one
+        // --proxy-pac-url (or none) but admin configuration has since
+        // changed. We must relaunch to apply the new routing.
+        const expected = proxyPacUrl || null;
+        const lastLaunched = launchedPacUrls.get(instance.id) || null;
+        if (expected !== lastLaunched && instance.status !== 'busy') {
+          console.warn(`[health] ${label}: PAC URL drift detected (running with ${lastLaunched || 'none'}, should be ${expected || 'none'}), restarting Chrome`);
+          try {
+            await launcher.restart();
+            launchedPacUrls.set(instance.id, expected);
+            await pool.query(
+              "update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1",
+              [instance.id]
+            );
+            console.log(`[health] ${label}: restarted to apply new PAC (${expected || 'none'})`);
+          } catch (err) {
+            console.error(`[health] ${label}: restart for PAC change failed - ${err.message}`);
+          }
+          continue;
+        }
         if (instance.status === 'offline') {
           console.log(`[health] ${label}: back online`);
         }
@@ -267,6 +307,7 @@ async function checkBrowserInstancesHealth() {
         console.warn(`[health] ${label} (${instance.cdp_endpoint}): offline, restarting...`);
         try {
           await launcher.ensureRunning();
+          launchedPacUrls.set(instance.id, proxyPacUrl || null);
           await pool.query(
             "update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1",
             [instance.id]
