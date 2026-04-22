@@ -2417,6 +2417,7 @@ function renderSysAdminBossAndBrowser(bossAccounts, browserInstances, hrOptions,
                   <button class="btn-sm" onclick='editBrowserInstance(${JSON.stringify(bi).replace(/'/g, "&#39;")})'>编辑</button>
                   <button class="btn-sm" onclick="checkBrowserInstance(${bi.id})">检测</button>
                   <button class="btn-sm" onclick="openLiveView(${bi.id})">运行控制台</button>
+                  <button class="btn-sm" onclick="openTunnelPanel(${bi.id})">本地隧道</button>
                   <button class="btn-sm btn-danger" onclick="deleteBrowserInstance(${bi.id})">删除</button>
                 </td>
               </tr>`;
@@ -3060,6 +3061,125 @@ async function deleteBrowserInstance(id) {
     await fetchJson('/api/admin/browser-instances/' + id, { method: 'DELETE' });
     await loadData();
   } catch (err) { alert(err.message); }
+}
+
+async function openTunnelPanel(instanceId) {
+  let status;
+  try {
+    const resp = await fetchJson('/api/admin/browser-instances/' + instanceId + '/tunnel');
+    status = resp.item;
+  } catch (err) { alert('加载隧道状态失败: ' + err.message); return; }
+  if (!status) { alert('未找到该实例'); return; }
+
+  const httpOrigin = window.location.origin; // e.g. https://boss.example.com
+  const wsOrigin = httpOrigin.replace(/^http/, 'ws');
+  const wsUrl = status.token ? `${wsOrigin}/tunnel/ws?token=${encodeURIComponent(status.token)}` : '';
+  const setupUrl = status.token ? `${httpOrigin}/tunnel/setup?token=${encodeURIComponent(status.token)}` : '';
+  const macLinuxCmd = status.token
+    ? `curl -fsSL ${httpOrigin}/tunnel/install.sh | bash -s -- "${wsUrl}"`
+    : '';
+  const windowsCmd = status.token
+    ? `$u="${wsUrl}"; $d="$env:USERPROFILE\\.search-boss-tunnel"; ni -ItemType Directory -Force $d | Out-Null; cd $d; iwr -useb ${httpOrigin}/tunnel/client.js -OutFile tunnel-client.js; if(!(Test-Path node_modules\\ws)){"{}"|Out-File package.json -Encoding ascii; npm i ws --silent}; node tunnel-client.js --server $u`
+    : '';
+  const bypassHosts = (status.bypassHosts || []).join('\n');
+
+  const modal = document.createElement('div');
+  modal.className = 'modal-overlay';
+  modal.id = 'tunnel-panel-modal';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:9999;display:flex;align-items:center;justify-content:center;';
+  modal.innerHTML = `
+    <div class="modal-content" style="background:#fff;max-width:720px;width:90%;padding:24px;border-radius:8px;max-height:90vh;overflow:auto;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
+        <h3 style="margin:0">本地网络隧道 · 实例 #${instanceId}</h3>
+        <button class="btn-sm" onclick="document.getElementById('tunnel-panel-modal').remove()">关闭</button>
+      </div>
+      <p style="color:#666;font-size:13px;margin-bottom:12px">
+        启用后，云端浏览器访问 Boss 直聘时会通过用户本地电脑的网络出口，IP 与账号一致，降低风控。其他域名仍走云端直连。
+      </p>
+      <div style="display:grid;grid-template-columns:auto 1fr;gap:8px 16px;font-size:14px;margin-bottom:16px">
+        <div>启用状态</div>
+        <div><span class="badge ${status.enabled ? 'badge-success' : ''}">${status.enabled ? '已启用' : '未启用'}</span></div>
+        <div>连接状态</div>
+        <div><span class="badge ${status.status === 'online' ? 'badge-success' : 'badge-danger'}">${status.status === 'online' ? '在线' : '离线'}</span></div>
+        <div>SOCKS5 端口</div>
+        <div><code>${status.localPort || '-'}</code> (仅监听 127.0.0.1)</div>
+        <div>用户出口 IP</div>
+        <div><code>${status.egressIp || '-'}</code></div>
+        <div>最后心跳</div>
+        <div>${status.lastSeenAt ? new Date(status.lastSeenAt).toLocaleString() : '-'}</div>
+      </div>
+
+      <div style="margin-bottom:16px">
+        <label style="display:block;font-weight:500;margin-bottom:4px">分流域名（每行一个，支持通配符）</label>
+        <textarea id="tunnel-bypass" style="width:100%;min-height:80px;font-family:monospace;font-size:13px">${bypassHosts}</textarea>
+        <button class="btn-sm" style="margin-top:6px" onclick="saveTunnelBypass(${instanceId})">保存分流域名</button>
+      </div>
+
+      ${status.token ? `
+        <div style="background:#eef5ff;border:1px solid #c6dbff;padding:14px;border-radius:8px;margin-bottom:16px">
+          <div style="font-weight:600;margin-bottom:6px;color:#1b4fd8">推荐：发给用户一条链接，让用户自助操作</div>
+          <code style="display:block;word-break:break-all;font-size:13px;background:#fff;padding:10px;border-radius:4px;border:1px solid #dce7ff;margin:6px 0">${setupUrl}</code>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="button-primary" onclick="navigator.clipboard.writeText(${JSON.stringify(setupUrl)}).then(()=>alert('已复制，把链接发给用户即可'))">复制链接</button>
+            <button class="btn-sm" onclick="window.open(${JSON.stringify(setupUrl)}, '_blank')">预览页面</button>
+          </div>
+          <div style="font-size:12px;color:#555;margin-top:10px;line-height:1.6">
+            用户打开后会看到：连接状态、系统自动识别、一键复制命令、实时反馈。用户只需装 Node.js 18+（<a href="https://nodejs.org/zh-cn" target="_blank">下载</a>）并把命令粘贴到终端执行，看到"已连接"即可最小化终端。
+          </div>
+        </div>
+
+        <details style="margin-bottom:16px">
+          <summary style="cursor:pointer;font-size:13px;color:#555">高级：直接查看命令（通常不需要展开）</summary>
+          <div style="margin-top:10px;padding:10px;background:#f7f7f9;border-radius:6px">
+            <div style="font-size:12px;color:#555;margin:4px 0">macOS / Linux：</div>
+            <code style="display:block;word-break:break-all;font-size:12px;background:#fff;padding:8px;border-radius:4px;border:1px solid #eee">${macLinuxCmd}</code>
+            <div style="font-size:12px;color:#555;margin:10px 0 4px">Windows PowerShell：</div>
+            <code style="display:block;word-break:break-all;font-size:12px;background:#fff;padding:8px;border-radius:4px;border:1px solid #eee">${windowsCmd}</code>
+          </div>
+        </details>
+      ` : ''}
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        ${status.enabled
+          ? `<button class="button-primary" onclick="toggleTunnel(${instanceId}, false)">关闭隧道</button>`
+          : `<button class="button-primary" onclick="toggleTunnel(${instanceId}, true)">启用隧道</button>`}
+        <button class="btn-sm" onclick="rotateTunnelToken(${instanceId})">重新生成 Token</button>
+        <button class="btn-sm" onclick="openTunnelPanel(${instanceId})">刷新</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+}
+
+async function toggleTunnel(instanceId, enable) {
+  const url = `/api/admin/browser-instances/${instanceId}/tunnel/${enable ? 'enable' : 'disable'}`;
+  try {
+    await fetchJson(url, { method: 'POST' });
+    document.getElementById('tunnel-panel-modal')?.remove();
+    await openTunnelPanel(instanceId);
+  } catch (err) { alert('操作失败: ' + err.message); }
+}
+
+async function rotateTunnelToken(instanceId) {
+  if (!confirm('重新生成 Token 将断开当前本地客户端，确认继续？')) return;
+  try {
+    await fetchJson(`/api/admin/browser-instances/${instanceId}/tunnel/rotate-token`, { method: 'POST' });
+    document.getElementById('tunnel-panel-modal')?.remove();
+    await openTunnelPanel(instanceId);
+  } catch (err) { alert('操作失败: ' + err.message); }
+}
+
+async function saveTunnelBypass(instanceId) {
+  const text = document.getElementById('tunnel-bypass')?.value || '';
+  const hosts = text.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
+  try {
+    await fetchJson(`/api/admin/browser-instances/${instanceId}/tunnel/bypass-hosts`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hosts })
+    });
+    alert('已保存，下次浏览器启动生效');
+  } catch (err) { alert('保存失败: ' + err.message); }
 }
 
 const liveView = {

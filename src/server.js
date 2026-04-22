@@ -23,6 +23,7 @@ const { LlmEvaluator } = require('./services/llm-evaluator');
 const { BrowserInstanceManager } = require('./services/browser-instance-manager');
 const { ChromeLauncher } = require('./services/chrome-launcher');
 const { ComputeUsePushService } = require('./services/compute-use-push-service');
+const { TunnelService } = require('./services/tunnel-service');
 
 const nanobotRunner = config.nanobotConfigPath
   ? new NanobotRunner({ configPath: config.nanobotConfigPath })
@@ -130,6 +131,8 @@ const schedulerService = new SchedulerService({ pool, agentService, sourceLoopSe
 const jobService = new JobService({ pool, agentService });
 agentService.jobService = jobService;
 
+const tunnelService = new TunnelService({ pool });
+
 const app = createApp({
   services: {
     auth: new AuthService({ pool }),
@@ -138,13 +141,22 @@ const app = createApp({
     candidates: new CandidateService({ pool }),
     agent: agentService,
     scheduler: schedulerService,
-    taskLock
+    taskLock,
+    tunnel: tunnelService
   },
   config,
   pool
 });
 
 const port = config.port;
+
+async function buildProxyPacUrl(instanceId) {
+  try {
+    const status = await tunnelService.getStatus(instanceId);
+    if (!status || !status.enabled || !status.localPort) return null;
+    return `http://127.0.0.1:${config.port}/tunnel/pac/${instanceId}.pac`;
+  } catch { return null; }
+}
 
 async function ensureBrowserInstances() {
   let instances = [];
@@ -182,11 +194,16 @@ async function ensureBrowserInstances() {
 
   for (const instance of instances) {
     const label = instance.instance_name || `instance#${instance.id}`;
+    const proxyPacUrl = await buildProxyPacUrl(instance.id);
+    if (proxyPacUrl) {
+      console.log(`[startup] ${label}: using user tunnel PAC ${proxyPacUrl}`);
+    }
     const launcher = new ChromeLauncher({
       cdpEndpoint: instance.cdp_endpoint,
       chromePath: config.chromePath,
       userDataDir: instance.user_data_dir,
-      downloadDir: instance.download_dir
+      downloadDir: instance.download_dir,
+      proxyPacUrl
     });
 
     try {
@@ -221,11 +238,13 @@ async function checkBrowserInstancesHealth() {
 
     for (const instance of result.rows) {
       const label = instance.instance_name || `instance#${instance.id}`;
+      const proxyPacUrl = await buildProxyPacUrl(instance.id);
       const launcher = new ChromeLauncher({
         cdpEndpoint: instance.cdp_endpoint,
         chromePath: config.chromePath,
         userDataDir: instance.user_data_dir,
-        downloadDir: instance.download_dir
+        downloadDir: instance.download_dir,
+        proxyPacUrl
       });
 
       const running = await launcher.isRunning();
@@ -261,6 +280,12 @@ async function checkBrowserInstancesHealth() {
 }
 
 async function start() {
+  try {
+    await tunnelService.reconcile();
+  } catch (err) {
+    console.log(`[startup] tunnel reconcile skipped: ${err.message}`);
+  }
+
   if (config.chromeAutoStart) {
     try {
       await ensureBrowserInstances();
@@ -269,12 +294,15 @@ async function start() {
     }
   }
 
-  app.listen(port, () => {
+  const httpServer = app.listen(port, () => {
     console.log(`search-boss listening on ${port}`);
     schedulerService.startTicker();
     setInterval(() => checkBrowserInstancesHealth(), HEALTH_CHECK_INTERVAL_MS);
     console.log(`[health] Browser health check every ${HEALTH_CHECK_INTERVAL_MS / 1000}s`);
   });
+
+  tunnelService.attachTo(httpServer, { path: '/tunnel/ws' });
+  console.log(`[tunnel] ws upgrade endpoint ready at /tunnel/ws`);
 }
 
 start();

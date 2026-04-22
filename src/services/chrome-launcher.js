@@ -88,12 +88,15 @@ function findFreeDisplay(start = 99, end = 199) {
 }
 
 class ChromeLauncher {
-  constructor({ cdpEndpoint, chromePath, userDataDir, downloadDir } = {}) {
+  constructor({ cdpEndpoint, chromePath, userDataDir, downloadDir, proxyPacUrl, proxyServer, proxyBypassList } = {}) {
     this.cdpEndpoint = cdpEndpoint || 'http://127.0.0.1:9222';
     this.chromePath = chromePath || DEFAULT_CHROME_PATHS[os.platform()]
       || (os.platform() === 'linux' ? detectLinuxChromePath() : 'google-chrome');
     this.userDataDir = userDataDir || path.join(os.homedir(), '.chrome-boss-profile');
     this.downloadDir = downloadDir || path.join(os.homedir(), '.chrome-boss-downloads');
+    this.proxyPacUrl = proxyPacUrl || null;
+    this.proxyServer = proxyServer || null;
+    this.proxyBypassList = proxyBypassList || null;
     this._process = null;
     this._xvfbProcess = null;
 
@@ -226,6 +229,15 @@ class ChromeLauncher {
       '--disable-domain-reliability',
       '--metrics-recording-only'
     ];
+
+    if (this.proxyPacUrl) {
+      args.push(`--proxy-pac-url=${this.proxyPacUrl}`);
+    } else if (this.proxyServer) {
+      args.push(`--proxy-server=${this.proxyServer}`);
+      if (this.proxyBypassList) {
+        args.push(`--proxy-bypass-list=${this.proxyBypassList}`);
+      }
+    }
 
     if (os.platform() === 'linux') {
       args.push(

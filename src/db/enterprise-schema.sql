@@ -167,3 +167,29 @@ alter table scheduled_jobs
 
 alter table scheduled_jobs
   add column if not exists daily_max_runs integer not null default 0;
+
+-- Phase 5: local user network tunnel (route cloud browser traffic through user's IP)
+alter table browser_instances
+  add column if not exists tunnel_enabled boolean not null default false;
+
+alter table browser_instances
+  add column if not exists tunnel_token text;
+
+alter table browser_instances
+  add column if not exists tunnel_local_port integer;
+
+alter table browser_instances
+  add column if not exists tunnel_status text not null default 'offline';
+
+alter table browser_instances
+  add column if not exists tunnel_last_seen_at timestamptz;
+
+alter table browser_instances
+  add column if not exists tunnel_egress_ip text;
+
+alter table browser_instances
+  add column if not exists tunnel_bypass_hosts text;
+
+create unique index if not exists browser_instances_tunnel_token_unique
+  on browser_instances (tunnel_token)
+  where tunnel_token is not null;

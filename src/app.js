@@ -2145,6 +2145,183 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     } catch (error) { next(error); }
   });
 
+  // --- User-network tunnel (routes cloud browser traffic through user's local IP) ---
+  async function findBrowserInstanceForTunnel(instanceId, user) {
+    if (!pool) return null;
+    const result = await pool.query(`
+      select bi.*, ba.hr_account_id, ha.department_id
+      from browser_instances bi
+      left join boss_accounts ba on ba.id = bi.boss_account_id
+      left join hr_accounts ha on ha.id = ba.hr_account_id
+      where bi.id = $1
+      limit 1
+    `, [instanceId]);
+    const row = result.rows[0];
+    if (!row) return null;
+    if (!isSystemAdmin(user)) {
+      if (String(row.department_id) !== String(user.department_id)) return null;
+    }
+    return row;
+  }
+
+  // Public PAC endpoint: Chrome fetches this PAC file on startup.
+  // Contains only proxy routing logic (no secret).
+  app.get('/tunnel/pac/:instanceId.pac', async (req, res) => {
+    try {
+      if (!services.tunnel) return res.status(404).send('tunnel_disabled');
+      const pac = await services.tunnel.getPacForInstance(Number(req.params.instanceId));
+      if (!pac) return res.status(404).send('not_found');
+      res.set('Content-Type', 'application/x-ns-proxy-autoconfig');
+      res.set('Cache-Control', 'no-store');
+      res.send(pac);
+    } catch (err) {
+      res.status(500).send('pac_error');
+    }
+  });
+
+  // Public distribution endpoints so the user can run the tunnel client without cloning the repo.
+  // These serve source files (no secrets). Token must be supplied separately via env.
+  app.get('/tunnel/client.js', async (_req, res) => {
+    try {
+      const scriptPath = path.join(REPO_ROOT, 'scripts', 'tunnel-client.js');
+      const content = await fs.readFile(scriptPath, 'utf8');
+      res.set('Content-Type', 'application/javascript; charset=utf-8');
+      res.set('Cache-Control', 'no-store');
+      res.send(content);
+    } catch (err) {
+      res.status(500).send('client_unavailable');
+    }
+  });
+
+  // Public self-serve setup page. Admin shares this URL (with token) with the user.
+  app.get('/tunnel/setup', async (req, res) => {
+    const token = String(req.query.token || '');
+    if (!token) return res.status(400).send('missing token');
+    try {
+      const filePath = path.join(REPO_ROOT, 'public', 'tunnel-setup.html');
+      const content = await fs.readFile(filePath, 'utf8');
+      res.set('Content-Type', 'text/html; charset=utf-8');
+      res.set('Cache-Control', 'no-store');
+      res.send(content);
+    } catch {
+      res.status(500).send('setup_unavailable');
+    }
+  });
+
+  // Status endpoint consumed by the setup page; authenticated by the tunnel token itself.
+  app.get('/tunnel/setup-status', async (req, res) => {
+    if (!services.tunnel) return res.json({ valid: false });
+    const token = String(req.query.token || '');
+    const status = await services.tunnel.getStatusByToken(token).catch(() => null);
+    if (!status) return res.json({ valid: false });
+    res.json({
+      valid: status.enabled,
+      instanceId: status.instanceId,
+      instanceLabel: status.instanceLabel,
+      connected: status.connected,
+      egressIp: status.egressIp,
+      lastSeenAt: status.lastSeenAt
+    });
+  });
+
+  app.get('/tunnel/install.sh', async (req, res) => {
+    const base = `${req.protocol}://${req.get('host')}`;
+    const script = `#!/usr/bin/env bash
+set -euo pipefail
+# search-boss tunnel installer
+# Usage: curl -fsSL ${base}/tunnel/install.sh | bash -s -- <TUNNEL_SERVER_URL>
+SERVER_URL="\${1:-\${TUNNEL_SERVER_URL:-}}"
+if [ -z "$SERVER_URL" ]; then
+  echo "Usage: curl -fsSL ${base}/tunnel/install.sh | bash -s -- 'wss://.../tunnel/ws?token=xxx'" >&2
+  exit 2
+fi
+if ! command -v node >/dev/null 2>&1; then
+  echo "[tunnel] Node.js not found. Please install Node.js 18+ first: https://nodejs.org/" >&2
+  exit 3
+fi
+NODE_VER=$(node -p "process.versions.node.split('.')[0]")
+if [ "$NODE_VER" -lt 18 ]; then
+  echo "[tunnel] Node.js >= 18 is required, current: $(node -v)" >&2
+  exit 3
+fi
+DIR="\${TUNNEL_HOME:-$HOME/.search-boss-tunnel}"
+mkdir -p "$DIR"
+cd "$DIR"
+echo "[tunnel] installing into $DIR"
+curl -fsSL "${base}/tunnel/client.js" -o tunnel-client.js
+if [ ! -d node_modules/ws ]; then
+  echo '{"name":"search-boss-tunnel","private":true,"dependencies":{"ws":"^8.18.0"}}' > package.json
+  if command -v npm >/dev/null 2>&1; then
+    npm install --silent --no-audit --no-fund --loglevel=error
+  else
+    echo "[tunnel] npm not found. Install Node.js with npm bundled." >&2
+    exit 4
+  fi
+fi
+echo "[tunnel] starting client against $SERVER_URL"
+echo "[tunnel] press Ctrl+C to stop. To run in background: nohup ... > tunnel.log 2>&1 &"
+exec node tunnel-client.js --server "$SERVER_URL"
+`;
+    res.set('Content-Type', 'text/x-sh; charset=utf-8');
+    res.set('Cache-Control', 'no-store');
+    res.send(script);
+  });
+
+  app.get('/api/admin/browser-instances/:id/tunnel', async (req, res, next) => {
+    try {
+      if (!req.user || !isAdminRole(req.user)) return res.status(403).json({ error: 'forbidden' });
+      if (!services.tunnel) return res.status(404).json({ error: 'tunnel_disabled' });
+      const row = await findBrowserInstanceForTunnel(Number(req.params.id), req.user);
+      if (!row) return res.status(404).json({ error: 'not_found' });
+      const status = await services.tunnel.getStatus(Number(req.params.id));
+      res.json({ item: status });
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/admin/browser-instances/:id/tunnel/enable', async (req, res, next) => {
+    try {
+      if (!req.user || !isAdminRole(req.user)) return res.status(403).json({ error: 'forbidden' });
+      if (!services.tunnel) return res.status(404).json({ error: 'tunnel_disabled' });
+      const row = await findBrowserInstanceForTunnel(Number(req.params.id), req.user);
+      if (!row) return res.status(404).json({ error: 'not_found' });
+      const status = await services.tunnel.enableForInstance(Number(req.params.id));
+      res.json({ item: status });
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/admin/browser-instances/:id/tunnel/disable', async (req, res, next) => {
+    try {
+      if (!req.user || !isAdminRole(req.user)) return res.status(403).json({ error: 'forbidden' });
+      if (!services.tunnel) return res.status(404).json({ error: 'tunnel_disabled' });
+      const row = await findBrowserInstanceForTunnel(Number(req.params.id), req.user);
+      if (!row) return res.status(404).json({ error: 'not_found' });
+      const status = await services.tunnel.disableForInstance(Number(req.params.id));
+      res.json({ item: status });
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/admin/browser-instances/:id/tunnel/rotate-token', async (req, res, next) => {
+    try {
+      if (!req.user || !isAdminRole(req.user)) return res.status(403).json({ error: 'forbidden' });
+      if (!services.tunnel) return res.status(404).json({ error: 'tunnel_disabled' });
+      const row = await findBrowserInstanceForTunnel(Number(req.params.id), req.user);
+      if (!row) return res.status(404).json({ error: 'not_found' });
+      const status = await services.tunnel.regenerateToken(Number(req.params.id));
+      res.json({ item: status });
+    } catch (error) { next(error); }
+  });
+
+  app.put('/api/admin/browser-instances/:id/tunnel/bypass-hosts', async (req, res, next) => {
+    try {
+      if (!req.user || !isAdminRole(req.user)) return res.status(403).json({ error: 'forbidden' });
+      if (!services.tunnel) return res.status(404).json({ error: 'tunnel_disabled' });
+      const row = await findBrowserInstanceForTunnel(Number(req.params.id), req.user);
+      if (!row) return res.status(404).json({ error: 'not_found' });
+      const hosts = await services.tunnel.setBypassHosts(Number(req.params.id), req.body?.hosts);
+      res.json({ hosts });
+    } catch (error) { next(error); }
+  });
+
   app.use((error, _req, res, _next) => {
     if (error.message === 'boss_encrypt_geek_id_missing') {
       res.status(400).json({
