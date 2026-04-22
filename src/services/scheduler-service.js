@@ -636,6 +636,23 @@ class SchedulerService {
               'update sourcing_runs set browser_instance_id = $2, updated_at = now() where id = $1',
               [runId, instanceId]
             );
+            // Per-instance defense: once we know which browser is actually going
+            // to run this task, re-check that its bound tunnel (if any) is online.
+            // Catches the case where the HR-level check missed a binding.
+            if (this.tunnelService && typeof this.tunnelService.isBrowserInstanceTunnelReady === 'function') {
+              const iStatus = await this.tunnelService.isBrowserInstanceTunnelReady(instanceId).catch(() => null);
+              if (iStatus && !iStatus.ready) {
+                const err = new Error('tunnel_offline');
+                err.reason = 'tunnel_offline';
+                err.tunnelId = iStatus.tunnel?.id || null;
+                err.tunnelName = iStatus.tunnel?.name || null;
+                err.instanceId = instanceId;
+                console.warn(
+                  `[scheduler] aborting run ${runId}: browser_instance ${instanceId} is bound to tunnel "${iStatus.tunnel?.name}" but client offline`
+                );
+                throw err;
+              }
+            }
           }
         }
       }

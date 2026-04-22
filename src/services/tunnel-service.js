@@ -415,6 +415,16 @@ class TunnelService extends EventEmitter {
     return this._server.hasConnection(String(tunnelId));
   }
 
+  // Per-instance readiness — used after the scheduler has locked in a specific
+  // browser_instance so we can catch bindings that the HR-level check missed.
+  async isBrowserInstanceTunnelReady(instanceId) {
+    const t = await this.getTunnelForBrowserInstance(instanceId);
+    if (!t) return { ready: true, tunnel: null, reason: 'no_tunnel_bound' };
+    const connected = this._server.hasConnection(String(t.id));
+    if (connected) return { ready: true, tunnel: t, reason: 'online' };
+    return { ready: false, tunnel: t, reason: 'tunnel_offline' };
+  }
+
   shutdown() {
     for (const [, entry] of this._socksServers) {
       try { entry.server.stop(); } catch {}
