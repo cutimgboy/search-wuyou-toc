@@ -8,6 +8,7 @@ class SchedulerService {
     followupLoopService = null,
     taskLock = null,
     browserInstanceManager = null,
+    tunnelService = null,
     staleLockMs = 30 * 60 * 1000
   }) {
     this.pool = pool;
@@ -16,6 +17,7 @@ class SchedulerService {
     this.followupLoopService = followupLoopService;
     this.taskLock = taskLock;
     this.browserInstanceManager = browserInstanceManager;
+    this.tunnelService = tunnelService;
     this._tickTimer = null;
     this._abortControllers = new Map();
     this._workConfigCache = new Map();
@@ -23,6 +25,47 @@ class SchedulerService {
     this._staleLockMs = Number.isFinite(staleLockMs) && staleLockMs > 0
       ? staleLockMs
       : 0;
+    // Per-HR "offline notified" memory — so we log/alert only on status transitions.
+    this._tunnelOfflineNotified = new Set();
+    // When a tunnel comes back online, replay skipped tasks immediately.
+    if (this.tunnelService && typeof this.tunnelService.on === 'function') {
+      this.tunnelService.on('online', ({ tunnelId }) => {
+        console.log(`[scheduler] tunnel ${tunnelId} back online — triggering catch-up tick`);
+        this._tunnelOfflineNotified.clear();
+        // schedule a microtask so we don't reenter a tick synchronously
+        Promise.resolve().then(() => this.#tick()).catch(() => {});
+      });
+      this.tunnelService.on('offline', ({ tunnelId }) => {
+        console.warn(`[scheduler] tunnel ${tunnelId} went offline — HR tasks bound to this tunnel will be skipped until it reconnects`);
+      });
+    }
+  }
+
+  // Returns true when safe to dispatch a run for hrAccountId.
+  // Logs the first-time skip per HR so we don't spam on every tick.
+  async _ensureTunnelReady(hrAccountId, { contextLabel = 'task' } = {}) {
+    if (!this.tunnelService || !hrAccountId) return true;
+    let status;
+    try {
+      status = await this.tunnelService.isHrAccountTunnelReady(hrAccountId);
+    } catch (err) {
+      console.warn(`[scheduler] tunnel readiness check failed for hr_account ${hrAccountId}: ${err.message}`);
+      return true; // fail-open: don't block dispatch if the check itself broke
+    }
+    if (status.ready) {
+      if (this._tunnelOfflineNotified.delete(Number(hrAccountId))) {
+        console.log(`[scheduler] tunnel for hr_account ${hrAccountId} recovered; resuming dispatch`);
+      }
+      return true;
+    }
+    const key = Number(hrAccountId);
+    if (!this._tunnelOfflineNotified.has(key)) {
+      this._tunnelOfflineNotified.add(key);
+      console.warn(
+        `[scheduler] skipping ${contextLabel} for hr_account ${hrAccountId}: tunnel "${status.tunnel?.name || status.tunnel?.id}" offline`
+      );
+    }
+    return false;
   }
 
   async listSchedules({ hrAccountId, departmentId } = {}) {
@@ -233,6 +276,10 @@ class SchedulerService {
 
         if (!isInWorkWindow(workConfig.work_windows, now)) continue;
 
+        // Tunnel gate: if this HR is bound to an enabled tunnel that is currently
+        // offline, skip dispatch entirely rather than creating a run that will fail.
+        if (!(await this._ensureTunnelReady(hrAccountId, { contextLabel: 'queue dispatch' }))) continue;
+
         const nextTask = await this.#pickNextTask(roster, hrAccountId, now);
         if (!nextTask) continue;
 
@@ -258,6 +305,7 @@ class SchedulerService {
         }
 
         if (this.#shouldRunNow(schedule, now)) {
+          if (!(await this._ensureTunnelReady(hrAccountId, { contextLabel: `schedule ${schedule.id}` }))) continue;
           try {
             await this.triggerSchedule(schedule.id);
           } catch (triggerError) {
@@ -475,6 +523,19 @@ class SchedulerService {
       error.reason = schedule.payload.sourceScheduleBlock.reason || 'boss_chat_quota_exhausted';
       error.blockedUntil = schedule.payload.sourceScheduleBlock.blockedUntil || null;
       throw error;
+    }
+    // Defense-in-depth: manual/API-triggered runs hit the same tunnel gate.
+    // A failed readiness check here aborts before any sourcing_runs row is created.
+    if (this.tunnelService && resolvedHrAccountId) {
+      const status = await this.tunnelService.isHrAccountTunnelReady(resolvedHrAccountId).catch(() => null);
+      if (status && !status.ready) {
+        const err = new Error('tunnel_offline');
+        err.reason = 'tunnel_offline';
+        err.tunnelId = status.tunnel?.id || null;
+        err.tunnelName = status.tunnel?.name || null;
+        err.hrAccountId = resolvedHrAccountId;
+        throw err;
+      }
     }
     const startedAt = new Date().toISOString();
     const run = await this.agentService.createRun({

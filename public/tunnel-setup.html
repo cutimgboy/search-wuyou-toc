@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>接入企业出口隧道 - Search Boss</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f5f7fb; color: #222; padding: 24px; }
+  .wrap { max-width: 720px; margin: 32px auto; background: #fff; padding: 32px; border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,0.06); }
+  h1 { margin: 0 0 8px; font-size: 22px; }
+  .sub { color: #666; font-size: 14px; margin-bottom: 24px; }
+  .status { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 8px; margin-bottom: 20px; font-size: 14px; }
+  .status.online { background: #e8f7ee; color: #1f8a3a; }
+  .status.offline { background: #fef3e8; color: #c36a00; }
+  .status.error { background: #fdecea; color: #b71c1c; }
+  .status .dot { width: 10px; height: 10px; border-radius: 50%; background: currentColor; animation: pulse 1.4s infinite ease-in-out; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.35} }
+  .step { margin-bottom: 18px; }
+  .step h3 { margin: 0 0 8px; font-size: 15px; color: #333; }
+  .code { position: relative; background: #0f1a2c; color: #f1f5f9; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; padding: 14px 52px 14px 14px; border-radius: 6px; overflow-x: auto; line-height: 1.55; }
+  .code pre { margin: 0; white-space: pre-wrap; word-break: break-all; }
+  .copy-btn { position: absolute; top: 8px; right: 8px; background: #2563eb; color: #fff; border: none; padding: 6px 10px; border-radius: 4px; cursor: pointer; font-size: 12px; }
+  .copy-btn:hover { background: #1d4ed8; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+  .tab { border: 1px solid #dcdfe6; background: #fff; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; color: #555; }
+  .tab.active { background: #2563eb; color: #fff; border-color: #2563eb; }
+  .note { font-size: 12.5px; color: #888; margin-top: 8px; line-height: 1.6; }
+  .note a { color: #2563eb; }
+  .hidden { display: none; }
+  .info-row { display: flex; justify-content: space-between; font-size: 13px; color: #666; margin-top: 4px; }
+  .info-row code { font-family: ui-monospace, Consolas, monospace; color: #222; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>接入企业出口隧道</h1>
+  <div class="sub">建议在<strong>办公室常开的主机</strong>（小主机 / NAS / 内网网关机）上执行一次。所有绑定该隧道的云端浏览器访问 Boss 时都会走这台机器的网络出口，IP 稳定且与 HR 日常使用环境一致，降低风控。</div>
+
+  <div id="status" class="status offline">
+    <span class="dot"></span>
+    <span id="status-text">正在检测连接状态…</span>
+  </div>
+
+  <div class="step">
+    <h3>1. 确认已安装 Node.js 18+</h3>
+    <div class="note">
+      没装过？前往 <a href="https://nodejs.org/zh-cn" target="_blank">nodejs.org</a> 下载 LTS 版本一路下一步即可（装一次终身可用）。<br>
+      已装过可直接跳到第 2 步。
+    </div>
+  </div>
+
+  <div class="step">
+    <h3>2. 复制下面的命令，粘贴到终端后按回车</h3>
+    <div class="tabs">
+      <div class="tab active" data-os="mac">macOS / Linux</div>
+      <div class="tab" data-os="win">Windows (PowerShell)</div>
+    </div>
+    <div id="cmd-mac" class="code">
+      <button class="copy-btn" data-copy="mac">复制</button>
+      <pre id="cmd-mac-text"></pre>
+    </div>
+    <div id="cmd-win" class="code hidden">
+      <button class="copy-btn" data-copy="win">复制</button>
+      <pre id="cmd-win-text"></pre>
+    </div>
+    <div class="note">
+      <strong>macOS 打开终端：</strong> 按 <code>⌘ + 空格</code>，输入"终端"回车。<br>
+      <strong>Windows 打开 PowerShell：</strong> 按 <code>Win</code> 键，输入"PowerShell"回车。<br>
+      粘贴后回车，看到"connected"就代表连上了，这个终端窗口<strong>保持打开</strong>即可。
+    </div>
+  </div>
+
+  <div class="step">
+    <h3>3. 完成！</h3>
+    <div class="note">
+      页面上方的"连接状态"会自动变成"已连接"。建议让 IT 用 systemd / launchd / 计划任务做成开机自启，保证 7x24 在线。
+    </div>
+    <div id="conn-detail" class="hidden">
+      <div class="info-row"><span>隧道名</span><code id="detail-name">-</code></div>
+      <div class="info-row"><span>出口 IP</span><code id="detail-ip">-</code></div>
+      <div class="info-row"><span>最后心跳</span><code id="detail-seen">-</code></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const params = new URLSearchParams(location.search);
+  const token = params.get('token') || '';
+  if (!token) {
+    document.getElementById('status').className = 'status error';
+    document.getElementById('status-text').textContent = '链接无效（缺少 token 参数），请向管理员重新索取';
+    return;
+  }
+
+  const httpOrigin = location.origin;
+  const wsOrigin = httpOrigin.replace(/^http/, 'ws');
+  const wsUrl = wsOrigin + '/tunnel/ws?token=' + encodeURIComponent(token);
+
+  const macCmd = 'curl -fsSL ' + httpOrigin + '/tunnel/install.sh | bash -s -- "' + wsUrl + '"';
+  const winCmd = '$u="' + wsUrl + '"; $d="$env:USERPROFILE\\.search-boss-tunnel"; ni -ItemType Directory -Force $d | Out-Null; cd $d; iwr -useb ' + httpOrigin + '/tunnel/client.js -OutFile tunnel-client.js; if(!(Test-Path node_modules\\ws)){"{}"|Out-File package.json -Encoding ascii; npm i ws --silent}; node tunnel-client.js --server $u';
+
+  document.getElementById('cmd-mac-text').textContent = macCmd;
+  document.getElementById('cmd-win-text').textContent = winCmd;
+
+  // OS detection for default tab
+  const ua = (navigator.userAgent || '').toLowerCase();
+  if (ua.includes('windows')) switchTab('win');
+
+  document.querySelectorAll('.tab').forEach((el) => {
+    el.addEventListener('click', () => switchTab(el.dataset.os));
+  });
+  function switchTab(os) {
+    document.querySelectorAll('.tab').forEach((e) => e.classList.toggle('active', e.dataset.os === os));
+    document.getElementById('cmd-mac').classList.toggle('hidden', os !== 'mac');
+    document.getElementById('cmd-win').classList.toggle('hidden', os !== 'win');
+  }
+
+  document.querySelectorAll('.copy-btn').forEach((el) => {
+    el.addEventListener('click', async () => {
+      const text = el.dataset.copy === 'mac' ? macCmd : winCmd;
+      try {
+        await navigator.clipboard.writeText(text);
+        const old = el.textContent;
+        el.textContent = '已复制';
+        setTimeout(() => { el.textContent = old; }, 1200);
+      } catch { prompt('请手动复制下面内容:', text); }
+    });
+  });
+
+  const statusEl = document.getElementById('status');
+  const statusText = document.getElementById('status-text');
+  const detail = document.getElementById('conn-detail');
+
+  async function poll() {
+    try {
+      const resp = await fetch('/tunnel/setup-status?token=' + encodeURIComponent(token), { cache: 'no-store' });
+      if (!resp.ok) throw new Error(resp.status);
+      const data = await resp.json();
+      if (!data || !data.valid) {
+        statusEl.className = 'status error';
+        statusText.textContent = '链接失效或隧道未启用，请向管理员确认';
+        return;
+      }
+      if (data.connected) {
+        statusEl.className = 'status online';
+        statusText.textContent = '已连接 — 云端浏览器访问 Boss 会走本机出口';
+        detail.classList.remove('hidden');
+        document.getElementById('detail-name').textContent = data.tunnelName || ('#' + data.tunnelId);
+        document.getElementById('detail-ip').textContent = data.egressIp || '-';
+        document.getElementById('detail-seen').textContent = data.lastSeenAt ? new Date(data.lastSeenAt).toLocaleString() : '-';
+      } else {
+        statusEl.className = 'status offline';
+        statusText.textContent = '未连接 — 请按下方步骤执行命令';
+      }
+    } catch (e) {
+      statusEl.className = 'status offline';
+      statusText.textContent = '暂时无法检测状态，稍后自动重试';
+    }
+  }
+  poll();
+  setInterval(poll, 3000);
+})();
+</script>
+</body>
+</html>
