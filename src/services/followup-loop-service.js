@@ -1193,6 +1193,19 @@ class FollowupLoopService {
       return false;
     }
 
+    // Read resume panel early so downstream branches (including the
+    // info-collected early-return path) can propagate panel data. Declaring
+    // it here also eliminates the TDZ that occurred when later references
+    // accessed `resumePanel` before its original `let` declaration further
+    // below.
+    let resumePanel = null;
+    try {
+      const panelResult = await runner.getResumePanel({ runId, uid: encryptUid });
+      resumePanel = panelResult?.resume || panelResult || null;
+    } catch (_) {
+      resumePanel = null;
+    }
+
     // Step 3: Check required info collection status
     const collectedInfo = await this.#inspectRequiredInfoState({ runId, runner });
     if (collectedInfo?.phone || collectedInfo?.wechat) {
@@ -1316,15 +1329,8 @@ class FollowupLoopService {
       return false;
     }
 
-    // Step 4: Read resume panel and check job requirement filters
-    let resumePanel = null;
-    try {
-      const panelResult = await runner.getResumePanel({ runId, uid: encryptUid });
-      resumePanel = panelResult?.resume || panelResult || null;
-    } catch (error) {
-      resumePanel = null;
-    }
-
+    // Step 4: Run job requirement filters against the resume panel
+    // (panel was fetched earlier; reuse it here without re-fetching).
     const filterGate = evaluateRecommendFilters(jobContext.recommendFilters, resumePanel);
     if (filterGate.definitiveMismatch) {
       stats.skipped += 1;
