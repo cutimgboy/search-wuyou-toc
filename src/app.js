@@ -2066,8 +2066,40 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       try {
         const resp = await fetch(`${endpoint}/json/version`);
         const data = await resp.json();
+        // Also report the Chrome process's actual command line (Linux only)
+        // so admin can visually confirm --proxy-server is present. This is
+        // the one thing that catches "restart looked fine but was a no-op".
+        let chromeCmdline = null;
+        try {
+          const os = require('node:os');
+          if (os.platform() === 'linux') {
+            const { execFileSync } = require('node:child_process');
+            const url = new URL(endpoint);
+            const port = url.port || '9222';
+            const out = execFileSync('sh', ['-c',
+              `for pid in $(lsof -t -iTCP:${port} -sTCP:LISTEN 2>/dev/null); do tr '\\0' ' ' < /proc/$pid/cmdline 2>/dev/null && echo; done`
+            ], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 }).toString().trim();
+            if (out) chromeCmdline = out.split('\n')[0];
+          }
+        } catch {}
+        // Expected proxy for comparison
+        let expectedProxy = null;
+        try {
+          if (typeof global.__buildProxyConfig === 'function') {
+            expectedProxy = await global.__buildProxyConfig(Number(req.params.id));
+          }
+        } catch {}
         await pool?.query('update browser_instances set last_seen_at = now(), status = $2 where id = $1', [req.params.id, 'idle']);
-        res.json({ ok: true, browser: data.Browser || 'unknown', status: 'online' });
+        res.json({
+          ok: true,
+          browser: data.Browser || 'unknown',
+          status: 'online',
+          chromeCmdline,
+          expectedProxy,
+          proxyApplied: chromeCmdline && expectedProxy
+            ? chromeCmdline.includes(`--proxy-server=${expectedProxy.server}`)
+            : null
+        });
       } catch {
         await pool?.query("update browser_instances set status = 'offline' where id = $1", [req.params.id]);
         res.json({ ok: false, status: 'offline', message: '无法连接到浏览器 CDP: ' + endpoint });

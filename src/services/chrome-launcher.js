@@ -2,6 +2,7 @@ const { spawn, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const WebSocket = require('ws');
 
 const LINUX_CHROME_CANDIDATES = [
   '/usr/bin/google-chrome-stable',
@@ -133,35 +134,109 @@ class ChromeLauncher {
   async restart() {
     console.log(`[chrome-launcher] Restarting Chrome at ${this.cdpEndpoint}...`);
     await this._killViaCdp();
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    // Hard assertion: if Chrome is still answering on the port, _launch
+    // below will short-circuit into "already running" via _waitForReady
+    // and we'll silently keep the stale proxy args. Better to fail loudly.
+    if (await this.isRunning()) {
+      throw new Error(`restart: Chrome on port ${this.port} did not shut down`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
     this._ensureDisplay();
     return this._launch();
   }
 
+  // Tries multiple strategies in order until the DevTools port stops responding.
+  // Historical bug: /json/close is not a Chrome API, only closed individual
+  // tabs, and _process was always null on a fresh launcher instance — so
+  // restart() silently kept reusing the same Chrome with stale args.
   async _killViaCdp() {
+    // Strategy 1: Browser.close via DevTools WebSocket (graceful)
     try {
-      await fetch(`${this.cdpEndpoint}/json/close`, {
-        signal: AbortSignal.timeout(3000)
-      }).catch(() => {});
-      const response = await fetch(`${this.cdpEndpoint}/json`, {
-        signal: AbortSignal.timeout(3000)
+      const resp = await fetch(`${this.cdpEndpoint}/json/version`, {
+        signal: AbortSignal.timeout(2000)
       });
-      const targets = await response.json();
-      for (const target of targets) {
-        if (target.id) {
-          await fetch(`${this.cdpEndpoint}/json/close/${target.id}`, {
-            signal: AbortSignal.timeout(2000)
-          }).catch(() => {});
+      if (resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        const wsUrl = data.webSocketDebuggerUrl;
+        if (wsUrl) {
+          await this._sendBrowserClose(wsUrl).catch(() => {});
         }
       }
     } catch {}
+
+    // Strategy 2: kill the child process we spawned (if any)
     if (this._process) {
-      try { this._process.kill(); } catch {}
+      const pid = this._process.pid;
+      try { this._process.kill('SIGTERM'); } catch {}
+      setTimeout(() => {
+        try { process.kill(pid, 'SIGKILL'); } catch {}
+      }, 2000).unref?.();
       this._process = null;
     }
+
+    // Wait a bit to see if Chrome exits gracefully
+    if (await this._waitForPortDown(3000)) return;
+
+    // Strategy 3: force kill by port (handles case where Chrome was started
+    // by a previous process so we have no PID handle)
+    await this._forceKillByPort();
+
+    // Final wait — if Chrome is still up after all this, throw so the caller
+    // doesn't think restart succeeded when it actually didn't.
+    if (!(await this._waitForPortDown(8000))) {
+      throw new Error(`Failed to kill Chrome on port ${this.port}`);
+    }
+  }
+
+  async _sendBrowserClose(wsUrl) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => { if (!done) { done = true; resolve(); } };
+      let ws;
+      try { ws = new WebSocket(wsUrl); } catch { return finish(); }
+      const t = setTimeout(finish, 3000);
+      ws.on('open', () => {
+        try {
+          ws.send(JSON.stringify({ id: 1, method: 'Browser.close' }));
+        } catch {}
+      });
+      ws.on('close', () => { clearTimeout(t); finish(); });
+      ws.on('error', () => { clearTimeout(t); finish(); });
+    });
+  }
+
+  async _waitForPortDown(timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (!(await this.isRunning())) return true;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return !(await this.isRunning());
+  }
+
+  async _forceKillByPort() {
+    const { execFileSync } = require('node:child_process');
+    const platform = os.platform();
     try {
-      const { execFileSync } = require('node:child_process');
-      execFileSync('fuser', ['-k', `${this.port}/tcp`], { stdio: 'ignore', timeout: 3000 });
+      if (platform === 'linux') {
+        // fuser -k sends SIGKILL to processes holding the TCP port
+        try { execFileSync('fuser', ['-k', '-n', 'tcp', String(this.port)], { stdio: 'ignore', timeout: 3000 }); } catch {}
+        // Belt-and-suspenders: match by command line
+        try { execFileSync('pkill', ['-9', '-f', `remote-debugging-port=${this.port}\\b`], { stdio: 'ignore', timeout: 3000 }); } catch {}
+      } else if (platform === 'darwin') {
+        // lsof -> pid list -> kill -9
+        let pids = '';
+        try {
+          pids = execFileSync('lsof', ['-t', `-iTCP:${this.port}`, '-sTCP:LISTEN'], {
+            stdio: ['ignore', 'pipe', 'ignore'],
+            timeout: 3000
+          }).toString().trim();
+        } catch {}
+        for (const pid of pids.split(/\s+/).filter(Boolean)) {
+          try { process.kill(Number(pid), 'SIGKILL'); } catch {}
+        }
+        try { execFileSync('pkill', ['-9', '-f', `remote-debugging-port=${this.port}`], { stdio: 'ignore', timeout: 3000 }); } catch {}
+      }
     } catch {}
   }
 
