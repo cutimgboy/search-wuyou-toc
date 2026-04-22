@@ -1878,10 +1878,12 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       const values = [];
       let query = `
         select bi.*, ba.boss_login_name, ba.display_name as boss_display_name,
-               ba.hr_account_id, ha.name as hr_account_name
+               ba.hr_account_id, ha.name as hr_account_name,
+               t.name as tunnel_name, t.enabled as tunnel_enabled, t.status as tunnel_status
         from browser_instances bi
         left join boss_accounts ba on ba.id = bi.boss_account_id
         left join hr_accounts ha on ha.id = ba.hr_account_id
+        left join tunnels t on t.id = bi.tunnel_id
       `;
       if (!isSystemAdmin(req.user)) {
         values.push(req.user.department_id);
@@ -1898,14 +1900,14 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (!req.user || !isSystemAdmin(req.user)) {
         return res.status(403).json({ error: 'forbidden' });
       }
-      const { bossAccountId, instanceName, cdpEndpoint, userDataDir, downloadDir, debugPort, host } = req.body;
+      const { bossAccountId, instanceName, cdpEndpoint, userDataDir, downloadDir, debugPort, host, tunnelId } = req.body;
       if (!cdpEndpoint || !userDataDir || !downloadDir) {
         return res.status(400).json({ error: 'missing_fields', message: 'cdpEndpoint, userDataDir, downloadDir 必填' });
       }
       const result = await pool?.query(`
-        insert into browser_instances (boss_account_id, instance_name, cdp_endpoint, user_data_dir, download_dir, debug_port, host)
-        values ($1, $2, $3, $4, $5, $6, $7) returning *
-      `, [bossAccountId, instanceName || null, cdpEndpoint, userDataDir, downloadDir, debugPort || null, host || 'localhost']);
+        insert into browser_instances (boss_account_id, instance_name, cdp_endpoint, user_data_dir, download_dir, debug_port, host, tunnel_id)
+        values ($1, $2, $3, $4, $5, $6, $7, $8) returning *
+      `, [bossAccountId, instanceName || null, cdpEndpoint, userDataDir, downloadDir, debugPort || null, host || 'localhost', tunnelId || null]);
       res.json({ item: result.rows[0] });
     } catch (error) { next(error); }
   });
@@ -1915,7 +1917,8 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (!req.user || !isSystemAdmin(req.user)) {
         return res.status(403).json({ error: 'forbidden' });
       }
-      const { instanceName, cdpEndpoint, userDataDir, downloadDir, debugPort, host, status } = req.body;
+      const { instanceName, cdpEndpoint, userDataDir, downloadDir, debugPort, host, status, tunnelId } = req.body;
+      const tunnelIdParam = tunnelId === undefined ? undefined : (tunnelId === null || tunnelId === '' ? null : Number(tunnelId));
       const result = await pool?.query(`
         update browser_instances
         set instance_name = coalesce($2, instance_name),
@@ -1925,9 +1928,10 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
             debug_port = coalesce($6, debug_port),
             host = coalesce($7, host),
             status = coalesce($8, status),
+            tunnel_id = case when $10::boolean then $9::bigint else tunnel_id end,
             updated_at = now()
         where id = $1 returning *
-      `, [req.params.id, instanceName, cdpEndpoint, userDataDir, downloadDir, debugPort, host, status]);
+      `, [req.params.id, instanceName, cdpEndpoint, userDataDir, downloadDir, debugPort, host, status, tunnelIdParam ?? null, tunnelIdParam !== undefined]);
       if (!result.rows[0]) return res.status(404).json({ error: 'not_found' });
       res.json({ item: result.rows[0] });
     } catch (error) { next(error); }
@@ -2145,31 +2149,24 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     } catch (error) { next(error); }
   });
 
-  // --- User-network tunnel (routes cloud browser traffic through user's local IP) ---
-  async function findBrowserInstanceForTunnel(instanceId, user) {
-    if (!pool) return null;
-    const result = await pool.query(`
-      select bi.*, ba.hr_account_id, ha.department_id
-      from browser_instances bi
-      left join boss_accounts ba on ba.id = bi.boss_account_id
-      left join hr_accounts ha on ha.id = ba.hr_account_id
-      where bi.id = $1
-      limit 1
-    `, [instanceId]);
-    const row = result.rows[0];
-    if (!row) return null;
+  // --- Shared enterprise network tunnel ---
+  // Resolve a tunnel record for admin operations (department-scoped).
+  async function findTunnelForAdmin(tunnelId, user) {
+    if (!pool || !services.tunnel) return null;
+    const tunnel = await services.tunnel.getTunnel(Number(tunnelId));
+    if (!tunnel) return null;
     if (!isSystemAdmin(user)) {
-      if (String(row.department_id) !== String(user.department_id)) return null;
+      if (String(tunnel.departmentId) !== String(user.department_id)) return null;
     }
-    return row;
+    return tunnel;
   }
 
   // Public PAC endpoint: Chrome fetches this PAC file on startup.
-  // Contains only proxy routing logic (no secret).
-  app.get('/tunnel/pac/:instanceId.pac', async (req, res) => {
+  // URL encodes the browser instance id so Chrome uses the tunnel bound to that instance.
+  app.get('/tunnel/pac/browser-:instanceId.pac', async (req, res) => {
     try {
       if (!services.tunnel) return res.status(404).send('tunnel_disabled');
-      const pac = await services.tunnel.getPacForInstance(Number(req.params.instanceId));
+      const pac = await services.tunnel.getPacForBrowserInstance(Number(req.params.instanceId));
       if (!pac) return res.status(404).send('not_found');
       res.set('Content-Type', 'application/x-ns-proxy-autoconfig');
       res.set('Cache-Control', 'no-store');
@@ -2216,8 +2213,8 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     if (!status) return res.json({ valid: false });
     res.json({
       valid: status.enabled,
-      instanceId: status.instanceId,
-      instanceLabel: status.instanceLabel,
+      tunnelId: status.id,
+      tunnelName: status.name,
       connected: status.connected,
       egressIp: status.egressIp,
       lastSeenAt: status.lastSeenAt
@@ -2267,56 +2264,115 @@ exec node tunnel-client.js --server "$SERVER_URL"
     res.send(script);
   });
 
-  app.get('/api/admin/browser-instances/:id/tunnel', async (req, res, next) => {
+  // --- Tunnel CRUD (department-scoped; system_admin sees everything) ---
+  app.get('/api/admin/tunnels', async (req, res, next) => {
     try {
       if (!req.user || !isAdminRole(req.user)) return res.status(403).json({ error: 'forbidden' });
       if (!services.tunnel) return res.status(404).json({ error: 'tunnel_disabled' });
-      const row = await findBrowserInstanceForTunnel(Number(req.params.id), req.user);
-      if (!row) return res.status(404).json({ error: 'not_found' });
-      const status = await services.tunnel.getStatus(Number(req.params.id));
-      res.json({ item: status });
+      const filter = isSystemAdmin(req.user) ? {} : { departmentId: req.user.department_id };
+      const items = await services.tunnel.listTunnels(filter);
+      res.json({ items });
     } catch (error) { next(error); }
   });
 
-  app.post('/api/admin/browser-instances/:id/tunnel/enable', async (req, res, next) => {
+  app.get('/api/admin/tunnels/:id', async (req, res, next) => {
     try {
       if (!req.user || !isAdminRole(req.user)) return res.status(403).json({ error: 'forbidden' });
       if (!services.tunnel) return res.status(404).json({ error: 'tunnel_disabled' });
-      const row = await findBrowserInstanceForTunnel(Number(req.params.id), req.user);
-      if (!row) return res.status(404).json({ error: 'not_found' });
-      const status = await services.tunnel.enableForInstance(Number(req.params.id));
-      res.json({ item: status });
+      const tunnel = await findTunnelForAdmin(req.params.id, req.user);
+      if (!tunnel) return res.status(404).json({ error: 'not_found' });
+      res.json({ item: tunnel });
     } catch (error) { next(error); }
   });
 
-  app.post('/api/admin/browser-instances/:id/tunnel/disable', async (req, res, next) => {
+  app.post('/api/admin/tunnels', async (req, res, next) => {
     try {
       if (!req.user || !isAdminRole(req.user)) return res.status(403).json({ error: 'forbidden' });
       if (!services.tunnel) return res.status(404).json({ error: 'tunnel_disabled' });
-      const row = await findBrowserInstanceForTunnel(Number(req.params.id), req.user);
-      if (!row) return res.status(404).json({ error: 'not_found' });
-      const status = await services.tunnel.disableForInstance(Number(req.params.id));
-      res.json({ item: status });
+      const { name, bypassHosts } = req.body || {};
+      let { departmentId } = req.body || {};
+      if (!isSystemAdmin(req.user)) {
+        departmentId = req.user.department_id;
+      }
+      if (!name || !String(name).trim()) {
+        return res.status(400).json({ error: 'name_required' });
+      }
+      const tunnel = await services.tunnel.createTunnel({
+        departmentId: departmentId || null,
+        name: String(name).trim(),
+        bypassHosts
+      });
+      res.json({ item: tunnel });
     } catch (error) { next(error); }
   });
 
-  app.post('/api/admin/browser-instances/:id/tunnel/rotate-token', async (req, res, next) => {
+  app.patch('/api/admin/tunnels/:id', async (req, res, next) => {
     try {
       if (!req.user || !isAdminRole(req.user)) return res.status(403).json({ error: 'forbidden' });
       if (!services.tunnel) return res.status(404).json({ error: 'tunnel_disabled' });
-      const row = await findBrowserInstanceForTunnel(Number(req.params.id), req.user);
-      if (!row) return res.status(404).json({ error: 'not_found' });
-      const status = await services.tunnel.regenerateToken(Number(req.params.id));
-      res.json({ item: status });
+      const tunnel = await findTunnelForAdmin(req.params.id, req.user);
+      if (!tunnel) return res.status(404).json({ error: 'not_found' });
+      const payload = {};
+      if (req.body?.name !== undefined) payload.name = String(req.body.name).trim() || tunnel.name;
+      if (req.body?.bypassHosts !== undefined) payload.bypassHosts = req.body.bypassHosts;
+      if (isSystemAdmin(req.user) && req.body?.departmentId !== undefined) {
+        payload.departmentId = req.body.departmentId || null;
+      }
+      const updated = await services.tunnel.updateTunnel(Number(req.params.id), payload);
+      res.json({ item: updated });
     } catch (error) { next(error); }
   });
 
-  app.put('/api/admin/browser-instances/:id/tunnel/bypass-hosts', async (req, res, next) => {
+  app.delete('/api/admin/tunnels/:id', async (req, res, next) => {
     try {
       if (!req.user || !isAdminRole(req.user)) return res.status(403).json({ error: 'forbidden' });
       if (!services.tunnel) return res.status(404).json({ error: 'tunnel_disabled' });
-      const row = await findBrowserInstanceForTunnel(Number(req.params.id), req.user);
-      if (!row) return res.status(404).json({ error: 'not_found' });
+      const tunnel = await findTunnelForAdmin(req.params.id, req.user);
+      if (!tunnel) return res.status(404).json({ error: 'not_found' });
+      await services.tunnel.deleteTunnel(Number(req.params.id));
+      res.json({ ok: true });
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/admin/tunnels/:id/enable', async (req, res, next) => {
+    try {
+      if (!req.user || !isAdminRole(req.user)) return res.status(403).json({ error: 'forbidden' });
+      if (!services.tunnel) return res.status(404).json({ error: 'tunnel_disabled' });
+      const tunnel = await findTunnelForAdmin(req.params.id, req.user);
+      if (!tunnel) return res.status(404).json({ error: 'not_found' });
+      const updated = await services.tunnel.enableTunnel(Number(req.params.id));
+      res.json({ item: updated });
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/admin/tunnels/:id/disable', async (req, res, next) => {
+    try {
+      if (!req.user || !isAdminRole(req.user)) return res.status(403).json({ error: 'forbidden' });
+      if (!services.tunnel) return res.status(404).json({ error: 'tunnel_disabled' });
+      const tunnel = await findTunnelForAdmin(req.params.id, req.user);
+      if (!tunnel) return res.status(404).json({ error: 'not_found' });
+      const updated = await services.tunnel.disableTunnel(Number(req.params.id));
+      res.json({ item: updated });
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/admin/tunnels/:id/rotate-token', async (req, res, next) => {
+    try {
+      if (!req.user || !isAdminRole(req.user)) return res.status(403).json({ error: 'forbidden' });
+      if (!services.tunnel) return res.status(404).json({ error: 'tunnel_disabled' });
+      const tunnel = await findTunnelForAdmin(req.params.id, req.user);
+      if (!tunnel) return res.status(404).json({ error: 'not_found' });
+      const updated = await services.tunnel.regenerateToken(Number(req.params.id));
+      res.json({ item: updated });
+    } catch (error) { next(error); }
+  });
+
+  app.put('/api/admin/tunnels/:id/bypass-hosts', async (req, res, next) => {
+    try {
+      if (!req.user || !isAdminRole(req.user)) return res.status(403).json({ error: 'forbidden' });
+      if (!services.tunnel) return res.status(404).json({ error: 'tunnel_disabled' });
+      const tunnel = await findTunnelForAdmin(req.params.id, req.user);
+      if (!tunnel) return res.status(404).json({ error: 'not_found' });
       const hosts = await services.tunnel.setBypassHosts(Number(req.params.id), req.body?.hosts);
       res.json({ hosts });
     } catch (error) { next(error); }

@@ -168,28 +168,36 @@ alter table scheduled_jobs
 alter table scheduled_jobs
   add column if not exists daily_max_runs integer not null default 0;
 
--- Phase 5: local user network tunnel (route cloud browser traffic through user's IP)
-alter table browser_instances
-  add column if not exists tunnel_enabled boolean not null default false;
+-- Phase 5: shared enterprise network tunnel (one tunnel per department/office,
+-- routes Boss traffic for many browser_instances through the same local egress).
+create table if not exists tunnels (
+  id bigserial primary key,
+  department_id bigint references departments(id) on delete cascade,
+  name text not null,
+  token text not null unique,
+  local_port integer,
+  status text not null default 'offline',
+  last_seen_at timestamptz,
+  egress_ip text,
+  bypass_hosts text,
+  enabled boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists tunnels_department_idx on tunnels (department_id);
 
 alter table browser_instances
-  add column if not exists tunnel_token text;
+  add column if not exists tunnel_id bigint references tunnels(id) on delete set null;
 
-alter table browser_instances
-  add column if not exists tunnel_local_port integer;
+create index if not exists browser_instances_tunnel_idx on browser_instances (tunnel_id);
 
-alter table browser_instances
-  add column if not exists tunnel_status text not null default 'offline';
-
-alter table browser_instances
-  add column if not exists tunnel_last_seen_at timestamptz;
-
-alter table browser_instances
-  add column if not exists tunnel_egress_ip text;
-
-alter table browser_instances
-  add column if not exists tunnel_bypass_hosts text;
-
-create unique index if not exists browser_instances_tunnel_token_unique
-  on browser_instances (tunnel_token)
-  where tunnel_token is not null;
+-- Drop legacy per-instance tunnel fields if present (replaced by shared tunnels table).
+drop index if exists browser_instances_tunnel_token_unique;
+alter table browser_instances drop column if exists tunnel_enabled;
+alter table browser_instances drop column if exists tunnel_token;
+alter table browser_instances drop column if exists tunnel_local_port;
+alter table browser_instances drop column if exists tunnel_status;
+alter table browser_instances drop column if exists tunnel_last_seen_at;
+alter table browser_instances drop column if exists tunnel_egress_ip;
+alter table browser_instances drop column if exists tunnel_bypass_hosts;

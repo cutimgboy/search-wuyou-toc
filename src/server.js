@@ -152,9 +152,9 @@ const port = config.port;
 
 async function buildProxyPacUrl(instanceId) {
   try {
-    const status = await tunnelService.getStatus(instanceId);
-    if (!status || !status.enabled || !status.localPort) return null;
-    return `http://127.0.0.1:${config.port}/tunnel/pac/${instanceId}.pac`;
+    const t = await tunnelService.getTunnelForBrowserInstance(instanceId);
+    if (!t || !t.localPort) return null;
+    return `http://127.0.0.1:${config.port}/tunnel/pac/browser-${instanceId}.pac`;
   } catch { return null; }
 }
 

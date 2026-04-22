@@ -71,6 +71,7 @@ function createBrowserInstanceAdminModalForm(nextPort = 9223) {
     debugPort: String(nextPort),
     host: 'localhost',
     status: 'idle',
+    tunnelId: '',
     bossDisabled: false,
     showStatus: false
   };
@@ -199,6 +200,7 @@ const state = {
   adminHrAccounts: [],
   adminBossAccounts: [],
   adminBrowserInstances: [],
+  adminTunnels: [],
   taskRuns: [],
   taskRunsPagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 },
   taskRunsFilter: { status: '', mode: '' },
@@ -684,13 +686,14 @@ async function loadData() {
     resetCandidateBulkDownloadState();
 
     if (isAdmin()) {
-      const [hrOverview, departments, users, hrAccounts, bossAccounts, browserInstances] = await Promise.all([
+      const [hrOverview, departments, users, hrAccounts, bossAccounts, browserInstances, tunnels] = await Promise.all([
         fetchJson('/api/admin/dashboard/hr-overview'),
         fetchJson('/api/admin/departments').catch(() => ({ items: [] })),
         fetchJson('/api/admin/users').catch(() => ({ items: [] })),
         fetchJson('/api/admin/hr-accounts').catch(() => ({ items: [] })),
         fetchJson('/api/admin/boss-accounts').catch(() => ({ items: [] })),
-        fetchJson('/api/admin/browser-instances').catch(() => ({ items: [] }))
+        fetchJson('/api/admin/browser-instances').catch(() => ({ items: [] })),
+        fetchJson('/api/admin/tunnels').catch(() => ({ items: [] }))
       ]);
       state.hrOverview = hrOverview?.items || [];
       state.adminDepartments = departments?.items || [];
@@ -698,6 +701,7 @@ async function loadData() {
       state.adminHrAccounts = hrAccounts?.items || [];
       state.adminBossAccounts = bossAccounts?.items || [];
       state.adminBrowserInstances = browserInstances?.items || [];
+      state.adminTunnels = tunnels?.items || [];
     }
   } catch (err) {
     console.error('[loadData] 数据加载失败:', err);
@@ -2401,23 +2405,26 @@ function renderSysAdminBossAndBrowser(bossAccounts, browserInstances, hrOptions,
           <button class="button-primary" onclick="showModal('bi-modal')">新增浏览器实例</button>
         </div>
         <table class="data-table">
-          <thead><tr><th>ID</th><th>名称</th><th>CDP 端点</th><th>BOSS 账号</th><th>HR</th><th>状态</th><th>操作</th></tr></thead>
+          <thead><tr><th>ID</th><th>名称</th><th>CDP 端点</th><th>BOSS 账号</th><th>HR</th><th>绑定隧道</th><th>状态</th><th>操作</th></tr></thead>
           <tbody>
-            ${browserInstances.length === 0 ? '<tr><td colspan="7" style="text-align:center;color:var(--text-muted,#999)">暂无浏览器实例</td></tr>' : ''}
+            ${browserInstances.length === 0 ? '<tr><td colspan="8" style="text-align:center;color:var(--text-muted,#999)">暂无浏览器实例</td></tr>' : ''}
             ${browserInstances.map((bi) => {
               const statusCls = { idle: 'badge-success', busy: 'badge-warning', offline: 'badge-danger' }[bi.status] || '';
               const statusText = { idle: '空闲', busy: '忙碌', offline: '离线' }[bi.status] || bi.status;
+              const tunnelCell = bi.tunnel_id
+                ? `${bi.tunnel_name || ('#' + bi.tunnel_id)} <span class="badge ${bi.tunnel_status === 'online' ? 'badge-success' : ''}" style="font-size:11px">${bi.tunnel_status === 'online' ? '在线' : '离线'}</span>`
+                : '<span style="color:var(--text-muted,#999)">未绑定</span>';
               return `<tr>
                 <td>${bi.id}</td><td>${bi.instance_name || '-'}</td>
                 <td><code style="font-size:12px">${bi.cdp_endpoint}</code></td>
                 <td>${bi.boss_display_name || bi.boss_login_name || '-'}</td>
                 <td>${bi.hr_account_name || '-'}</td>
+                <td>${tunnelCell}</td>
                 <td><span class="badge ${statusCls}">${statusText}</span></td>
                 <td>
                   <button class="btn-sm" onclick='editBrowserInstance(${JSON.stringify(bi).replace(/'/g, "&#39;")})'>编辑</button>
                   <button class="btn-sm" onclick="checkBrowserInstance(${bi.id})">检测</button>
                   <button class="btn-sm" onclick="openLiveView(${bi.id})">运行控制台</button>
-                  <button class="btn-sm" onclick="openTunnelPanel(${bi.id})">本地隧道</button>
                   <button class="btn-sm btn-danger" onclick="deleteBrowserInstance(${bi.id})">删除</button>
                 </td>
               </tr>`;
@@ -2427,6 +2434,48 @@ function renderSysAdminBossAndBrowser(bossAccounts, browserInstances, hrOptions,
       </div>
     </section>
 
+    ${renderAdminTunnelsSection()}
+  `;
+}
+
+function renderAdminTunnelsSection() {
+  const tunnels = state.adminTunnels || [];
+  return `
+    <section style="margin-top:16px">
+      <div class="table-card">
+        <div class="card-header">
+          <div>
+            <p class="eyebrow">网络隧道</p>
+            <h3 class="card-title">企业出口隧道</h3>
+            <p class="card-subtitle">在企业办公室的常开主机上运行隧道客户端，多个浏览器实例共享该出口 IP，匹配 HR 日常工作网络，降低风控。</p>
+          </div>
+          <button class="button-primary" onclick="openTunnelCreateDialog()">新增隧道</button>
+        </div>
+        <table class="data-table">
+          <thead><tr><th>ID</th><th>名称</th><th>部门</th><th>启用</th><th>连接</th><th>出口 IP</th><th>绑定浏览器</th><th>最后心跳</th><th>操作</th></tr></thead>
+          <tbody>
+            ${tunnels.length === 0 ? '<tr><td colspan="9" style="text-align:center;color:var(--text-muted,#999)">暂无隧道，点击右上角新增</td></tr>' : ''}
+            ${tunnels.map((t) => `<tr>
+              <td>${t.id}</td>
+              <td>${t.name || '-'}</td>
+              <td>${t.departmentName || '-'}</td>
+              <td><span class="badge ${t.enabled ? 'badge-success' : ''}">${t.enabled ? '已启用' : '未启用'}</span></td>
+              <td><span class="badge ${t.connected ? 'badge-success' : 'badge-danger'}">${t.connected ? '在线' : '离线'}</span></td>
+              <td><code style="font-size:12px">${t.egressIp || '-'}</code></td>
+              <td>${t.boundBrowserCount || 0}</td>
+              <td style="font-size:12px;color:#666">${t.lastSeenAt ? new Date(t.lastSeenAt).toLocaleString() : '-'}</td>
+              <td>
+                <button class="btn-sm" onclick="openTunnelPanel(${t.id})">详情 / 分发</button>
+                ${t.enabled
+                  ? `<button class="btn-sm" onclick="toggleTunnel(${t.id}, false)">停用</button>`
+                  : `<button class="btn-sm" onclick="toggleTunnel(${t.id}, true)">启用</button>`}
+                <button class="btn-sm btn-danger" onclick="deleteTunnel(${t.id})">删除</button>
+              </td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    </section>
   `;
 }
 
@@ -2698,6 +2747,14 @@ function renderAdminResourceModals() {
         ${renderAdminTextInput({ label: '下载目录', id: 'bi-download', required: true, placeholder: '/path/to/downloads', value: biForm.downloadDir, modalKey: 'bi', field: 'downloadDir' })}
         ${renderAdminTextInput({ label: '调试端口', id: 'bi-port', type: 'number', placeholder: '9222', value: biForm.debugPort, modalKey: 'bi', field: 'debugPort' })}
         ${renderAdminTextInput({ label: '主机', id: 'bi-host', placeholder: 'localhost', value: biForm.host, modalKey: 'bi', field: 'host' })}
+        ${renderAdminSelect({
+          label: '绑定网络隧道（可选）',
+          id: 'bi-tunnel',
+          value: biForm.tunnelId || '',
+          modalKey: 'bi',
+          field: 'tunnelId',
+          optionsHtml: '<option value="">不使用隧道（云端直连）</option>' + (state.adminTunnels || []).map((t) => `<option value="${t.id}" ${String(biForm.tunnelId) === String(t.id) ? 'selected' : ''}>${t.name}${t.enabled ? '' : '（未启用）'}</option>`).join('')
+        })}
         <div class="form-group" id="bi-status-group" style="display:${biForm.showStatus ? '' : 'none'}">
           <label>状态</label>
           <select id="bi-status" onchange="updateAdminModalField('bi', 'status', this.value)"><option value="idle" ${biForm.status === 'idle' ? 'selected' : ''}>空闲</option><option value="offline" ${biForm.status === 'offline' ? 'selected' : ''}>离线</option></select>
@@ -3000,23 +3057,25 @@ async function submitBrowserInstance(e) {
     downloadDir,
     debugPort,
     host,
-    status
+    status,
+    tunnelId
   } = state.adminModalForms.bi;
   const safeInstanceName = instanceName.trim();
   const safeCdpEndpoint = cdpEndpoint.trim();
   const safeUserDataDir = userDataDir.trim();
   const safeDownloadDir = downloadDir.trim();
   const safeHost = host.trim() || 'localhost';
+  const safeTunnelId = tunnelId ? Number(tunnelId) : null;
   try {
     if (id) {
       await fetchJson('/api/admin/browser-instances/' + id, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ instanceName: safeInstanceName, cdpEndpoint: safeCdpEndpoint, userDataDir: safeUserDataDir, downloadDir: safeDownloadDir, debugPort: debugPort || null, host: safeHost, status })
+        body: JSON.stringify({ instanceName: safeInstanceName, cdpEndpoint: safeCdpEndpoint, userDataDir: safeUserDataDir, downloadDir: safeDownloadDir, debugPort: debugPort || null, host: safeHost, status, tunnelId: safeTunnelId })
       });
     } else {
       await fetchJson('/api/admin/browser-instances', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bossAccountId, instanceName: safeInstanceName, cdpEndpoint: safeCdpEndpoint, userDataDir: safeUserDataDir, downloadDir: safeDownloadDir, debugPort: debugPort || null, host: safeHost })
+        body: JSON.stringify({ bossAccountId, instanceName: safeInstanceName, cdpEndpoint: safeCdpEndpoint, userDataDir: safeUserDataDir, downloadDir: safeDownloadDir, debugPort: debugPort || null, host: safeHost, tunnelId: safeTunnelId })
       });
     }
     closeModal('bi-modal');
@@ -3037,6 +3096,7 @@ function editBrowserInstance(bi) {
     debugPort: bi.debug_port || '',
     host: bi.host || 'localhost',
     status: bi.status || 'idle',
+    tunnelId: bi.tunnel_id || '',
     bossDisabled: true,
     showStatus: true
   });
@@ -3063,25 +3123,36 @@ async function deleteBrowserInstance(id) {
   } catch (err) { alert(err.message); }
 }
 
-async function openTunnelPanel(instanceId) {
-  let status;
+async function openTunnelCreateDialog() {
+  const name = prompt('新隧道名称（例如：上海办公室出口）');
+  if (!name || !name.trim()) return;
   try {
-    const resp = await fetchJson('/api/admin/browser-instances/' + instanceId + '/tunnel');
-    status = resp.item;
-  } catch (err) { alert('加载隧道状态失败: ' + err.message); return; }
-  if (!status) { alert('未找到该实例'); return; }
+    await fetchJson('/api/admin/tunnels', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name.trim() })
+    });
+    await loadData();
+  } catch (err) { alert('创建失败: ' + err.message); }
+}
 
-  const httpOrigin = window.location.origin; // e.g. https://boss.example.com
+async function openTunnelPanel(tunnelId) {
+  let t;
+  try {
+    const resp = await fetchJson('/api/admin/tunnels/' + tunnelId);
+    t = resp.item;
+  } catch (err) { alert('加载隧道状态失败: ' + err.message); return; }
+  if (!t) { alert('未找到该隧道'); return; }
+
+  const httpOrigin = window.location.origin;
   const wsOrigin = httpOrigin.replace(/^http/, 'ws');
-  const wsUrl = status.token ? `${wsOrigin}/tunnel/ws?token=${encodeURIComponent(status.token)}` : '';
-  const setupUrl = status.token ? `${httpOrigin}/tunnel/setup?token=${encodeURIComponent(status.token)}` : '';
-  const macLinuxCmd = status.token
-    ? `curl -fsSL ${httpOrigin}/tunnel/install.sh | bash -s -- "${wsUrl}"`
-    : '';
-  const windowsCmd = status.token
+  const wsUrl = t.token ? `${wsOrigin}/tunnel/ws?token=${encodeURIComponent(t.token)}` : '';
+  const setupUrl = t.token ? `${httpOrigin}/tunnel/setup?token=${encodeURIComponent(t.token)}` : '';
+  const macLinuxCmd = t.token ? `curl -fsSL ${httpOrigin}/tunnel/install.sh | bash -s -- "${wsUrl}"` : '';
+  const windowsCmd = t.token
     ? `$u="${wsUrl}"; $d="$env:USERPROFILE\\.search-boss-tunnel"; ni -ItemType Directory -Force $d | Out-Null; cd $d; iwr -useb ${httpOrigin}/tunnel/client.js -OutFile tunnel-client.js; if(!(Test-Path node_modules\\ws)){"{}"|Out-File package.json -Encoding ascii; npm i ws --silent}; node tunnel-client.js --server $u`
     : '';
-  const bypassHosts = (status.bypassHosts || []).join('\n');
+  const bypassHosts = (t.bypassHosts || []).join('\n');
 
   const modal = document.createElement('div');
   modal.className = 'modal-overlay';
@@ -3090,41 +3161,49 @@ async function openTunnelPanel(instanceId) {
   modal.innerHTML = `
     <div class="modal-content" style="background:#fff;max-width:720px;width:90%;padding:24px;border-radius:8px;max-height:90vh;overflow:auto;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
-        <h3 style="margin:0">本地网络隧道 · 实例 #${instanceId}</h3>
+        <h3 style="margin:0">网络隧道 · ${t.name || '#' + t.id}</h3>
         <button class="btn-sm" onclick="document.getElementById('tunnel-panel-modal').remove()">关闭</button>
       </div>
       <p style="color:#666;font-size:13px;margin-bottom:12px">
-        启用后，云端浏览器访问 Boss 直聘时会通过用户本地电脑的网络出口，IP 与账号一致，降低风控。其他域名仍走云端直连。
+        在企业办公室的常开主机（小主机/NAS/网关机）上执行下方命令即可。多个浏览器实例可绑定该隧道，共享同一出口 IP。
       </p>
       <div style="display:grid;grid-template-columns:auto 1fr;gap:8px 16px;font-size:14px;margin-bottom:16px">
+        <div>名称</div>
+        <div><input id="tunnel-name-input" style="width:100%;padding:4px 6px" value="${(t.name || '').replace(/"/g, '&quot;')}"></div>
+        <div>部门</div>
+        <div>${t.departmentName || '-'}</div>
         <div>启用状态</div>
-        <div><span class="badge ${status.enabled ? 'badge-success' : ''}">${status.enabled ? '已启用' : '未启用'}</span></div>
+        <div><span class="badge ${t.enabled ? 'badge-success' : ''}">${t.enabled ? '已启用' : '未启用'}</span></div>
         <div>连接状态</div>
-        <div><span class="badge ${status.status === 'online' ? 'badge-success' : 'badge-danger'}">${status.status === 'online' ? '在线' : '离线'}</span></div>
+        <div><span class="badge ${t.connected ? 'badge-success' : 'badge-danger'}">${t.connected ? '在线' : '离线'}</span></div>
         <div>SOCKS5 端口</div>
-        <div><code>${status.localPort || '-'}</code> (仅监听 127.0.0.1)</div>
-        <div>用户出口 IP</div>
-        <div><code>${status.egressIp || '-'}</code></div>
+        <div><code>${t.localPort || '-'}</code>（本机监听）</div>
+        <div>出口 IP</div>
+        <div><code>${t.egressIp || '-'}</code></div>
+        <div>已绑定浏览器</div>
+        <div>${t.boundBrowserCount || 0}</div>
         <div>最后心跳</div>
-        <div>${status.lastSeenAt ? new Date(status.lastSeenAt).toLocaleString() : '-'}</div>
+        <div>${t.lastSeenAt ? new Date(t.lastSeenAt).toLocaleString() : '-'}</div>
       </div>
 
       <div style="margin-bottom:16px">
         <label style="display:block;font-weight:500;margin-bottom:4px">分流域名（每行一个，支持通配符）</label>
         <textarea id="tunnel-bypass" style="width:100%;min-height:80px;font-family:monospace;font-size:13px">${bypassHosts}</textarea>
-        <button class="btn-sm" style="margin-top:6px" onclick="saveTunnelBypass(${instanceId})">保存分流域名</button>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="btn-sm" onclick="saveTunnelSettings(${t.id})">保存名称与分流</button>
+        </div>
       </div>
 
-      ${status.token ? `
+      ${t.token ? `
         <div style="background:#eef5ff;border:1px solid #c6dbff;padding:14px;border-radius:8px;margin-bottom:16px">
-          <div style="font-weight:600;margin-bottom:6px;color:#1b4fd8">推荐：发给用户一条链接，让用户自助操作</div>
+          <div style="font-weight:600;margin-bottom:6px;color:#1b4fd8">分发：把这条链接给 IT / 办公室管理员</div>
           <code style="display:block;word-break:break-all;font-size:13px;background:#fff;padding:10px;border-radius:4px;border:1px solid #dce7ff;margin:6px 0">${setupUrl}</code>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="button-primary" onclick="navigator.clipboard.writeText(${JSON.stringify(setupUrl)}).then(()=>alert('已复制，把链接发给用户即可'))">复制链接</button>
+            <button class="button-primary" onclick="navigator.clipboard.writeText(${JSON.stringify(setupUrl)}).then(()=>alert('已复制，把链接发给 IT 即可'))">复制链接</button>
             <button class="btn-sm" onclick="window.open(${JSON.stringify(setupUrl)}, '_blank')">预览页面</button>
           </div>
           <div style="font-size:12px;color:#555;margin-top:10px;line-height:1.6">
-            用户打开后会看到：连接状态、系统自动识别、一键复制命令、实时反馈。用户只需装 Node.js 18+（<a href="https://nodejs.org/zh-cn" target="_blank">下载</a>）并把命令粘贴到终端执行，看到"已连接"即可最小化终端。
+            目标机器只需装 Node.js 18+（<a href="https://nodejs.org/zh-cn" target="_blank">下载</a>），粘贴命令执行即可。建议用 systemd / launchd / 计划任务做成开机自启。
           </div>
         </div>
 
@@ -3140,46 +3219,59 @@ async function openTunnelPanel(instanceId) {
       ` : ''}
 
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        ${status.enabled
-          ? `<button class="button-primary" onclick="toggleTunnel(${instanceId}, false)">关闭隧道</button>`
-          : `<button class="button-primary" onclick="toggleTunnel(${instanceId}, true)">启用隧道</button>`}
-        <button class="btn-sm" onclick="rotateTunnelToken(${instanceId})">重新生成 Token</button>
-        <button class="btn-sm" onclick="openTunnelPanel(${instanceId})">刷新</button>
+        ${t.enabled
+          ? `<button class="button-primary" onclick="toggleTunnel(${t.id}, false)">停用隧道</button>`
+          : `<button class="button-primary" onclick="toggleTunnel(${t.id}, true)">启用隧道</button>`}
+        <button class="btn-sm" onclick="rotateTunnelToken(${t.id})">重新生成 Token</button>
+        <button class="btn-sm" onclick="openTunnelPanel(${t.id})">刷新</button>
       </div>
     </div>
   `;
   document.body.appendChild(modal);
 }
 
-async function toggleTunnel(instanceId, enable) {
-  const url = `/api/admin/browser-instances/${instanceId}/tunnel/${enable ? 'enable' : 'disable'}`;
+async function toggleTunnel(tunnelId, enable) {
+  const url = `/api/admin/tunnels/${tunnelId}/${enable ? 'enable' : 'disable'}`;
   try {
     await fetchJson(url, { method: 'POST' });
     document.getElementById('tunnel-panel-modal')?.remove();
-    await openTunnelPanel(instanceId);
+    await loadData();
+    openTunnelPanel(tunnelId);
   } catch (err) { alert('操作失败: ' + err.message); }
 }
 
-async function rotateTunnelToken(instanceId) {
-  if (!confirm('重新生成 Token 将断开当前本地客户端，确认继续？')) return;
+async function rotateTunnelToken(tunnelId) {
+  if (!confirm('重新生成 Token 将断开当前客户端，确认继续？')) return;
   try {
-    await fetchJson(`/api/admin/browser-instances/${instanceId}/tunnel/rotate-token`, { method: 'POST' });
+    await fetchJson(`/api/admin/tunnels/${tunnelId}/rotate-token`, { method: 'POST' });
     document.getElementById('tunnel-panel-modal')?.remove();
-    await openTunnelPanel(instanceId);
+    openTunnelPanel(tunnelId);
   } catch (err) { alert('操作失败: ' + err.message); }
 }
 
-async function saveTunnelBypass(instanceId) {
+async function saveTunnelSettings(tunnelId) {
+  const name = document.getElementById('tunnel-name-input')?.value || '';
   const text = document.getElementById('tunnel-bypass')?.value || '';
   const hosts = text.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
   try {
-    await fetchJson(`/api/admin/browser-instances/${instanceId}/tunnel/bypass-hosts`, {
-      method: 'PUT',
+    await fetchJson(`/api/admin/tunnels/${tunnelId}`, {
+      method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ hosts })
+      body: JSON.stringify({ name: name.trim(), bypassHosts: hosts })
     });
-    alert('已保存，下次浏览器启动生效');
+    alert('已保存');
+    document.getElementById('tunnel-panel-modal')?.remove();
+    await loadData();
+    openTunnelPanel(tunnelId);
   } catch (err) { alert('保存失败: ' + err.message); }
+}
+
+async function deleteTunnel(tunnelId) {
+  if (!confirm('确定删除该隧道？已绑定该隧道的浏览器实例会解除绑定。')) return;
+  try {
+    await fetchJson(`/api/admin/tunnels/${tunnelId}`, { method: 'DELETE' });
+    await loadData();
+  } catch (err) { alert('删除失败: ' + err.message); }
 }
 
 const liveView = {

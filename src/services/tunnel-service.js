@@ -4,8 +4,8 @@ const crypto = require('node:crypto');
 const { TunnelServer } = require('./tunnel-server');
 const { Socks5Server } = require('./socks5-server');
 
-// Default hostnames routed through the user's local tunnel.
-// Everything not listed in the PAC rules is direct-connected by Chrome.
+// Default hostnames routed through the shared tunnel.
+// Everything not listed here is direct-connected by Chrome.
 const DEFAULT_BYPASS_HOSTS = [
   '*.zhipin.com',
   'zhipin.com',
@@ -41,13 +41,31 @@ function formatPac(hosts, socksHost, socksPort) {
   return `function FindProxyForURL(url, host) {\n  var proxy = "SOCKS5 ${socksHost}:${socksPort}";\n  ${clauses}\n  return "DIRECT";\n}\n`;
 }
 
+function mapTunnelRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    departmentId: row.department_id,
+    name: row.name,
+    token: row.token,
+    localPort: row.local_port,
+    status: row.status,
+    lastSeenAt: row.last_seen_at,
+    egressIp: row.egress_ip,
+    bypassHosts: parseBypassHosts(row.bypass_hosts),
+    enabled: !!row.enabled,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
 class TunnelService {
   constructor({ pool, logger = console, socksHost = '127.0.0.1', portRange } = {}) {
     this.pool = pool;
     this.logger = logger;
     this.socksHost = socksHost;
     this.portRange = portRange || { min: DEFAULT_SOCKS5_PORT_MIN, max: DEFAULT_SOCKS5_PORT_MAX };
-    this._socksServers = new Map(); // instanceId -> { server, port }
+    this._socksServers = new Map(); // tunnelId (string) -> { server, port }
     this._server = new TunnelServer({
       authenticate: (ctx) => this._authenticate(ctx),
       logger
@@ -56,21 +74,22 @@ class TunnelService {
     this._server.on('disconnect', (e) => this._onDisconnect(e));
   }
 
-  // Expose the underlying ws server for HTTP upgrade attachment.
+  // Attach the underlying WS server to an existing HTTP server for upgrade handling.
   attachTo(httpServer, opts) {
     this._server.attachTo(httpServer, opts);
   }
 
+  // ---------- auth + connection lifecycle ----------
+
   async _authenticate({ token }) {
     if (!token || !this.pool) return null;
-    const result = await this.pool.query(
-      'select id, tunnel_enabled from browser_instances where tunnel_token = $1 limit 1',
+    const res = await this.pool.query(
+      'select id, enabled from tunnels where token = $1 limit 1',
       [token]
     );
-    const row = result.rows[0];
-    if (!row) return null;
-    if (!row.tunnel_enabled) return null;
-    return { tunnelId: String(row.id), instanceId: row.id };
+    const row = res.rows[0];
+    if (!row || !row.enabled) return null;
+    return { tunnelId: String(row.id) };
   }
 
   async _onConnect({ tunnelId, egressIp }) {
@@ -79,7 +98,7 @@ class TunnelService {
     } catch (err) {
       this.logger.warn?.(`[tunnel] update online status failed: ${err.message}`);
     }
-    try { this.logger.log?.(`[tunnel] client online instance=${tunnelId} egress_ip=${egressIp}`); } catch {}
+    try { this.logger.log?.(`[tunnel] client online tunnel=${tunnelId} egress_ip=${egressIp}`); } catch {}
   }
 
   async _onDisconnect({ tunnelId }) {
@@ -88,29 +107,30 @@ class TunnelService {
     } catch (err) {
       this.logger.warn?.(`[tunnel] update offline status failed: ${err.message}`);
     }
-    try { this.logger.log?.(`[tunnel] client offline instance=${tunnelId}`); } catch {}
+    try { this.logger.log?.(`[tunnel] client offline tunnel=${tunnelId}`); } catch {}
   }
 
-  async _markStatus(instanceId, status, egressIp) {
+  async _markStatus(tunnelId, status, egressIp) {
     if (!this.pool) return;
     if (egressIp) {
       await this.pool.query(
-        'update browser_instances set tunnel_status=$2, tunnel_last_seen_at=now(), tunnel_egress_ip=$3, updated_at=now() where id=$1',
-        [instanceId, status, egressIp]
+        'update tunnels set status=$2, last_seen_at=now(), egress_ip=$3, updated_at=now() where id=$1',
+        [tunnelId, status, egressIp]
       );
     } else {
       await this.pool.query(
-        'update browser_instances set tunnel_status=$2, tunnel_last_seen_at=now(), updated_at=now() where id=$1',
-        [instanceId, status]
+        'update tunnels set status=$2, last_seen_at=now(), updated_at=now() where id=$1',
+        [tunnelId, status]
       );
     }
   }
 
-  // Load enabled instances and start/ensure a SOCKS5 listener per instance.
+  // ---------- SOCKS5 lifecycle per tunnel ----------
+
   async reconcile() {
     if (!this.pool) return;
     const result = await this.pool.query(
-      'select id, tunnel_local_port from browser_instances where tunnel_enabled = true'
+      'select id, local_port from tunnels where enabled = true'
     );
     const desired = new Set(result.rows.map((r) => String(r.id)));
     for (const [id] of this._socksServers) {
@@ -120,51 +140,51 @@ class TunnelService {
     }
     for (const row of result.rows) {
       if (!this._socksServers.has(String(row.id))) {
-        await this._startSocksFor(row.id, row.tunnel_local_port);
+        await this._startSocksFor(row.id, row.local_port);
       }
     }
   }
 
-  async _startSocksFor(instanceId, preferredPort) {
+  async _startSocksFor(tunnelId, preferredPort) {
     const port = preferredPort || (await this._allocatePort());
     const server = new Socks5Server({
       host: this.socksHost,
       port,
       logger: this.logger,
       openStream: async ({ host, port: dport }) => {
-        const conn = this._server.getConnection(String(instanceId));
+        const conn = this._server.getConnection(String(tunnelId));
         if (!conn) throw new Error('tunnel_offline');
         return conn.openStream({ host, port: dport });
       }
     });
     const actual = await server.start();
-    this._socksServers.set(String(instanceId), { server, port: actual });
+    this._socksServers.set(String(tunnelId), { server, port: actual });
     if (this.pool) {
       await this.pool.query(
-        'update browser_instances set tunnel_local_port=$2, updated_at=now() where id=$1',
-        [instanceId, actual]
+        'update tunnels set local_port=$2, updated_at=now() where id=$1',
+        [tunnelId, actual]
       );
     }
-    try { this.logger.log?.(`[tunnel] socks5 listening for instance=${instanceId} on ${this.socksHost}:${actual}`); } catch {}
+    try { this.logger.log?.(`[tunnel] socks5 listening for tunnel=${tunnelId} on ${this.socksHost}:${actual}`); } catch {}
     return actual;
   }
 
-  async _stopSocksFor(instanceId) {
-    const entry = this._socksServers.get(String(instanceId));
+  async _stopSocksFor(tunnelId) {
+    const entry = this._socksServers.get(String(tunnelId));
     if (!entry) return;
-    this._socksServers.delete(String(instanceId));
+    this._socksServers.delete(String(tunnelId));
     try { await entry.server.stop(); } catch {}
-    try { this.logger.log?.(`[tunnel] socks5 stopped for instance=${instanceId}`); } catch {}
+    try { this.logger.log?.(`[tunnel] socks5 stopped for tunnel=${tunnelId}`); } catch {}
   }
 
   async _allocatePort() {
     const used = new Set(Array.from(this._socksServers.values()).map((e) => e.port));
     if (this.pool) {
       const res = await this.pool.query(
-        'select tunnel_local_port from browser_instances where tunnel_local_port is not null'
+        'select local_port from tunnels where local_port is not null'
       );
       for (const r of res.rows) {
-        if (r.tunnel_local_port) used.add(r.tunnel_local_port);
+        if (r.local_port) used.add(r.local_port);
       }
     }
     for (let p = this.portRange.min; p <= this.portRange.max; p++) {
@@ -173,141 +193,189 @@ class TunnelService {
     throw new Error('tunnel_port_exhausted');
   }
 
-  async enableForInstance(instanceId) {
-    if (!this.pool) throw new Error('no_pool');
-    const existing = await this.pool.query(
-      'select id, tunnel_enabled, tunnel_token, tunnel_local_port, tunnel_bypass_hosts from browser_instances where id=$1',
-      [instanceId]
-    );
-    const row = existing.rows[0];
-    if (!row) throw new Error('instance_not_found');
-    const token = row.tunnel_token || generateToken();
-    await this.pool.query(
-      `update browser_instances
-         set tunnel_enabled = true,
-             tunnel_token = $2,
-             updated_at = now()
-       where id = $1`,
-      [instanceId, token]
-    );
-    if (!this._socksServers.has(String(instanceId))) {
-      await this._startSocksFor(instanceId, row.tunnel_local_port);
+  // ---------- CRUD ----------
+
+  async listTunnels({ departmentId } = {}) {
+    if (!this.pool) return [];
+    const whereClauses = [];
+    const params = [];
+    if (departmentId != null) {
+      params.push(departmentId);
+      whereClauses.push(`t.department_id = $${params.length}`);
     }
-    return this.getStatus(instanceId);
+    const where = whereClauses.length ? `where ${whereClauses.join(' and ')}` : '';
+    const res = await this.pool.query(`
+      select t.*,
+             d.name as department_name,
+             (select count(*) from browser_instances bi where bi.tunnel_id = t.id) as bound_browser_count
+      from tunnels t
+      left join departments d on d.id = t.department_id
+      ${where}
+      order by t.id desc
+    `, params);
+    return res.rows.map((row) => ({
+      ...mapTunnelRow(row),
+      departmentName: row.department_name || null,
+      boundBrowserCount: Number(row.bound_browser_count) || 0,
+      connected: this._server.hasConnection(String(row.id))
+    }));
   }
 
-  async disableForInstance(instanceId) {
-    if (!this.pool) throw new Error('no_pool');
-    await this.pool.query(
-      `update browser_instances
-         set tunnel_enabled = false,
-             tunnel_status = 'offline',
-             updated_at = now()
-       where id = $1`,
-      [instanceId]
+  async getTunnel(tunnelId) {
+    if (!this.pool) return null;
+    const res = await this.pool.query(
+      `select t.*, d.name as department_name,
+              (select count(*) from browser_instances bi where bi.tunnel_id = t.id) as bound_browser_count
+         from tunnels t
+         left join departments d on d.id = t.department_id
+        where t.id = $1 limit 1`,
+      [tunnelId]
     );
-    const conn = this._server.getConnection(String(instanceId));
-    if (conn) {
-      try { conn.close(); } catch {}
-    }
-    await this._stopSocksFor(instanceId);
-    return this.getStatus(instanceId);
-  }
-
-  async regenerateToken(instanceId) {
-    if (!this.pool) throw new Error('no_pool');
-    const token = generateToken();
-    await this.pool.query(
-      'update browser_instances set tunnel_token=$2, updated_at=now() where id=$1',
-      [instanceId, token]
-    );
-    const conn = this._server.getConnection(String(instanceId));
-    if (conn) {
-      try { conn.close(); } catch {}
-    }
-    return this.getStatus(instanceId);
-  }
-
-  async setBypassHosts(instanceId, hosts) {
-    if (!this.pool) throw new Error('no_pool');
-    const hostsArr = parseBypassHosts(hosts);
-    await this.pool.query(
-      'update browser_instances set tunnel_bypass_hosts=$2, updated_at=now() where id=$1',
-      [instanceId, hostsArr.join(',')]
-    );
-    return hostsArr;
+    const row = res.rows[0];
+    if (!row) return null;
+    const mapped = mapTunnelRow(row);
+    return {
+      ...mapped,
+      departmentName: row.department_name || null,
+      boundBrowserCount: Number(row.bound_browser_count) || 0,
+      connected: this._server.hasConnection(String(mapped.id))
+    };
   }
 
   async getStatusByToken(token) {
     if (!this.pool || !token) return null;
     const res = await this.pool.query(
-      `select bi.id, bi.instance_name, bi.tunnel_enabled, bi.tunnel_status,
-              bi.tunnel_last_seen_at, bi.tunnel_egress_ip, bi.tunnel_local_port
-         from browser_instances bi
-        where bi.tunnel_token = $1
-        limit 1`,
+      'select * from tunnels where token = $1 limit 1',
       [token]
     );
     const row = res.rows[0];
     if (!row) return null;
-    const connected = this._server.hasConnection(String(row.id));
+    const t = mapTunnelRow(row);
     return {
-      instanceId: row.id,
-      instanceLabel: row.instance_name || `#${row.id}`,
-      enabled: !!row.tunnel_enabled,
-      connected,
-      status: connected ? 'online' : (row.tunnel_status || 'offline'),
-      lastSeenAt: row.tunnel_last_seen_at,
-      egressIp: row.tunnel_egress_ip,
-      localPort: row.tunnel_local_port
+      ...t,
+      connected: this._server.hasConnection(String(t.id))
     };
   }
 
-  async getStatus(instanceId) {
-    if (!this.pool) return null;
+  async createTunnel({ departmentId = null, name, bypassHosts }) {
+    if (!this.pool) throw new Error('no_pool');
+    const token = generateToken();
+    const hosts = parseBypassHosts(bypassHosts).join(',');
     const res = await this.pool.query(
-      `select id, tunnel_enabled, tunnel_token, tunnel_local_port, tunnel_status,
-              tunnel_last_seen_at, tunnel_egress_ip, tunnel_bypass_hosts
-         from browser_instances where id = $1`,
-      [instanceId]
+      `insert into tunnels (department_id, name, token, bypass_hosts, enabled)
+       values ($1, $2, $3, $4, false)
+       returning *`,
+      [departmentId, name || '默认出口', token, hosts]
+    );
+    return mapTunnelRow(res.rows[0]);
+  }
+
+  async updateTunnel(tunnelId, { name, departmentId, bypassHosts } = {}) {
+    if (!this.pool) throw new Error('no_pool');
+    const sets = [];
+    const params = [tunnelId];
+    if (name !== undefined) { params.push(name); sets.push(`name = $${params.length}`); }
+    if (departmentId !== undefined) { params.push(departmentId); sets.push(`department_id = $${params.length}`); }
+    if (bypassHosts !== undefined) {
+      const hosts = parseBypassHosts(bypassHosts).join(',');
+      params.push(hosts);
+      sets.push(`bypass_hosts = $${params.length}`);
+    }
+    if (!sets.length) return this.getTunnel(tunnelId);
+    sets.push('updated_at = now()');
+    const res = await this.pool.query(
+      `update tunnels set ${sets.join(', ')} where id = $1 returning *`,
+      params
+    );
+    return mapTunnelRow(res.rows[0]);
+  }
+
+  async deleteTunnel(tunnelId) {
+    if (!this.pool) throw new Error('no_pool');
+    const conn = this._server.getConnection(String(tunnelId));
+    if (conn) try { conn.close(); } catch {}
+    await this._stopSocksFor(tunnelId);
+    await this.pool.query('delete from tunnels where id = $1', [tunnelId]);
+    return { ok: true };
+  }
+
+  async enableTunnel(tunnelId) {
+    if (!this.pool) throw new Error('no_pool');
+    const res = await this.pool.query(
+      'select local_port from tunnels where id = $1',
+      [tunnelId]
     );
     const row = res.rows[0];
-    if (!row) return null;
-    const connected = this._server.hasConnection(String(row.id));
-    return {
-      instanceId: row.id,
-      enabled: !!row.tunnel_enabled,
-      token: row.tunnel_token || null,
-      localPort: row.tunnel_local_port || null,
-      status: connected ? 'online' : (row.tunnel_status || 'offline'),
-      lastSeenAt: row.tunnel_last_seen_at,
-      egressIp: row.tunnel_egress_ip,
-      bypassHosts: parseBypassHosts(row.tunnel_bypass_hosts)
-    };
+    if (!row) throw new Error('tunnel_not_found');
+    await this.pool.query(
+      'update tunnels set enabled = true, updated_at = now() where id = $1',
+      [tunnelId]
+    );
+    if (!this._socksServers.has(String(tunnelId))) {
+      await this._startSocksFor(tunnelId, row.local_port);
+    }
+    return this.getTunnel(tunnelId);
   }
 
-  async getPacForInstance(instanceId) {
-    const status = await this.getStatus(instanceId);
-    if (!status || !status.enabled) return null;
-    const port = status.localPort;
-    if (!port) return null;
-    return formatPac(status.bypassHosts, this.socksHost, port);
+  async disableTunnel(tunnelId) {
+    if (!this.pool) throw new Error('no_pool');
+    await this.pool.query(
+      `update tunnels set enabled = false, status = 'offline', updated_at = now() where id = $1`,
+      [tunnelId]
+    );
+    const conn = this._server.getConnection(String(tunnelId));
+    if (conn) try { conn.close(); } catch {}
+    await this._stopSocksFor(tunnelId);
+    return this.getTunnel(tunnelId);
   }
 
-  async getProxyPacUrlForInstance(instanceId, { host } = {}) {
-    const status = await this.getStatus(instanceId);
-    if (!status || !status.enabled) return null;
+  async regenerateToken(tunnelId) {
+    if (!this.pool) throw new Error('no_pool');
+    const token = generateToken();
+    await this.pool.query(
+      'update tunnels set token = $2, updated_at = now() where id = $1',
+      [tunnelId, token]
+    );
+    const conn = this._server.getConnection(String(tunnelId));
+    if (conn) try { conn.close(); } catch {}
+    return this.getTunnel(tunnelId);
+  }
+
+  async setBypassHosts(tunnelId, hosts) {
+    if (!this.pool) throw new Error('no_pool');
+    const hostsArr = parseBypassHosts(hosts);
+    await this.pool.query(
+      'update tunnels set bypass_hosts = $2, updated_at = now() where id = $1',
+      [tunnelId, hostsArr.join(',')]
+    );
+    return hostsArr;
+  }
+
+  // ---------- PAC resolution for a browser instance ----------
+
+  async getTunnelForBrowserInstance(instanceId) {
+    if (!this.pool) return null;
+    const res = await this.pool.query(
+      `select t.* from browser_instances bi
+         join tunnels t on t.id = bi.tunnel_id
+        where bi.id = $1 and t.enabled = true
+        limit 1`,
+      [instanceId]
+    );
+    return mapTunnelRow(res.rows[0]);
+  }
+
+  async getPacForBrowserInstance(instanceId) {
+    const t = await this.getTunnelForBrowserInstance(instanceId);
+    if (!t || !t.localPort) return null;
+    return formatPac(t.bypassHosts, this.socksHost, t.localPort);
+  }
+
+  async getProxyPacUrlForBrowserInstance(instanceId, { host } = {}) {
+    const t = await this.getTunnelForBrowserInstance(instanceId);
+    if (!t || !t.localPort) return null;
     const base = host || `http://127.0.0.1:${process.env.PORT || 3000}`;
-    return `${base.replace(/\/$/, '')}/tunnel/pac/${instanceId}.pac`;
-  }
-
-  getInstallSnippet({ serverBase, token }) {
-    const wsBase = (serverBase || '').replace(/^http/, 'ws').replace(/\/$/, '');
-    const url = `${wsBase}/tunnel/ws?token=${encodeURIComponent(token)}`;
-    return {
-      command: `node scripts/tunnel-client.js --server "${url}"`,
-      env: { TUNNEL_SERVER_URL: url }
-    };
+    return `${base.replace(/\/$/, '')}/tunnel/pac/browser-${instanceId}.pac`;
   }
 
   shutdown() {

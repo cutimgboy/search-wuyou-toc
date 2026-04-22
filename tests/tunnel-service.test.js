@@ -8,54 +8,118 @@ const { once } = require('node:events');
 const WebSocket = require('ws');
 
 const { TunnelService, formatPac, parseBypassHosts, DEFAULT_BYPASS_HOSTS } = require('../src/services/tunnel-service');
-const { Socks5Server } = require('../src/services/socks5-server');
 const { TunnelServer } = require('../src/services/tunnel-server');
 
-// ---- Lightweight mock pool ----
-function createMockPool(initial = []) {
-  const rows = initial.map((r) => ({ ...r }));
-  function matchWhere(where, row) {
-    for (const [k, v] of Object.entries(where)) {
-      if (row[k] !== v) return false;
-    }
-    return true;
+// ---- Lightweight mock pool (just enough SQL to exercise the service) ----
+function createMockPool({ tunnels = [], browserInstances = [] } = {}) {
+  const tState = tunnels.map((r) => ({ ...r }));
+  const biState = browserInstances.map((r) => ({ ...r }));
+  let nextTunnelId = (tState.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) || 0) + 1;
+
+  function findTunnel(id) {
+    return tState.find((r) => String(r.id) === String(id));
   }
+  function findTunnelByToken(token) {
+    return tState.find((r) => r.token === token);
+  }
+  function findBi(id) {
+    return biState.find((r) => String(r.id) === String(id));
+  }
+
   return {
-    rows,
+    _tunnels: tState,
+    _browserInstances: biState,
     async query(sql, params = []) {
-      sql = sql.trim();
-      if (/^select/i.test(sql)) {
-        // very naive parsing: detect "where id = $1" or "where tunnel_token = $1"
-        if (/tunnel_token\s*=\s*\$1/.test(sql)) {
-          const match = rows.find((r) => r.tunnel_token === params[0]);
-          return { rows: match ? [match] : [] };
-        }
-        if (/where\s+tunnel_enabled\s*=\s*true/i.test(sql)) {
-          return { rows: rows.filter((r) => r.tunnel_enabled).map((r) => ({ id: r.id, tunnel_local_port: r.tunnel_local_port })) };
-        }
-        if (/where\s+tunnel_local_port\s+is\s+not\s+null/i.test(sql)) {
-          return { rows: rows.filter((r) => r.tunnel_local_port).map((r) => ({ tunnel_local_port: r.tunnel_local_port })) };
-        }
-        if (/where\s+id\s*=\s*\$1/.test(sql)) {
-          const match = rows.find((r) => String(r.id) === String(params[0]));
-          return { rows: match ? [match] : [] };
-        }
-        return { rows };
+      const s = sql.trim();
+
+      // ---- SELECT ----
+      if (/^select id, enabled from tunnels where token = \$1/.test(s)) {
+        const row = findTunnelByToken(params[0]);
+        return { rows: row ? [{ id: row.id, enabled: !!row.enabled }] : [] };
       }
-      if (/^update/i.test(sql)) {
-        const id = params[0];
-        const row = rows.find((r) => String(r.id) === String(id));
+      if (/^select id, local_port from tunnels where enabled = true/.test(s)) {
+        return { rows: tState.filter((r) => r.enabled).map((r) => ({ id: r.id, local_port: r.local_port })) };
+      }
+      if (/^select local_port from tunnels where local_port is not null/.test(s)) {
+        return { rows: tState.filter((r) => r.local_port).map((r) => ({ local_port: r.local_port })) };
+      }
+      if (/^select local_port from tunnels where id = \$1/.test(s)) {
+        const row = findTunnel(params[0]);
+        return { rows: row ? [{ local_port: row.local_port }] : [] };
+      }
+      if (/from tunnels t/i.test(s) && /where t\.id = \$1/i.test(s)) {
+        const row = findTunnel(params[0]);
         if (!row) return { rows: [] };
-        if (/tunnel_enabled\s*=\s*true/i.test(sql)) row.tunnel_enabled = true;
-        if (/tunnel_enabled\s*=\s*false/i.test(sql)) row.tunnel_enabled = false;
-        if (/tunnel_token\s*=\s*\$2/i.test(sql) && /set\s+tunnel_token/i.test(sql)) row.tunnel_token = params[1];
-        if (/set\s+tunnel_enabled\s*=\s*true,\s*tunnel_token\s*=\s*\$2/i.test(sql)) row.tunnel_token = params[1];
-        if (/tunnel_local_port\s*=\s*\$2/i.test(sql)) row.tunnel_local_port = params[1];
-        if (/tunnel_status\s*=\s*\$2/i.test(sql)) row.tunnel_status = params[1];
-        if (/tunnel_egress_ip\s*=\s*\$3/i.test(sql)) row.tunnel_egress_ip = params[2];
-        if (/tunnel_bypass_hosts\s*=\s*\$2/i.test(sql)) row.tunnel_bypass_hosts = params[1];
+        const bound = biState.filter((b) => String(b.tunnel_id) === String(row.id)).length;
+        return { rows: [{ ...row, department_name: null, bound_browser_count: bound }] };
+      }
+      if (/from tunnels t/i.test(s)) {
+        return {
+          rows: tState.map((r) => ({
+            ...r,
+            department_name: null,
+            bound_browser_count: biState.filter((b) => String(b.tunnel_id) === String(r.id)).length
+          }))
+        };
+      }
+      if (/^select \* from tunnels where token = \$1/.test(s)) {
+        const row = findTunnelByToken(params[0]);
+        return { rows: row ? [row] : [] };
+      }
+      if (/from browser_instances bi\s+join tunnels t on t\.id = bi\.tunnel_id/i.test(s)) {
+        const bi = findBi(params[0]);
+        if (!bi) return { rows: [] };
+        const t = findTunnel(bi.tunnel_id);
+        if (!t || !t.enabled) return { rows: [] };
+        return { rows: [t] };
+      }
+
+      // ---- INSERT tunnels ----
+      if (/^insert into tunnels/.test(s)) {
+        const [department_id, name, token, bypass_hosts] = params;
+        const row = {
+          id: nextTunnelId++,
+          department_id,
+          name,
+          token,
+          bypass_hosts,
+          local_port: null,
+          status: 'offline',
+          last_seen_at: null,
+          egress_ip: null,
+          enabled: false
+        };
+        tState.push(row);
         return { rows: [row] };
       }
+
+      // ---- UPDATE tunnels ----
+      if (/^update tunnels set/i.test(s)) {
+        const id = params[0];
+        const row = findTunnel(id);
+        if (!row) return { rows: [] };
+        if (/set enabled = true/i.test(s)) row.enabled = true;
+        if (/set enabled = false/i.test(s)) row.enabled = false;
+        if (/set status=\$2/i.test(s) || /set status = \$2/i.test(s)) row.status = params[1];
+        if (/egress_ip=\$3/i.test(s) && params[2]) row.egress_ip = params[2];
+        if (/local_port=\$2/i.test(s)) row.local_port = params[1];
+        if (/set token = \$2/i.test(s)) row.token = params[1];
+        if (/set bypass_hosts = \$2/i.test(s)) row.bypass_hosts = params[1];
+        // generic updateTunnel using set list
+        if (/name = \$\d+/i.test(s)) {
+          const nameIdx = s.match(/name = \$(\d+)/)[1];
+          row.name = params[Number(nameIdx) - 1];
+        }
+        return { rows: [row] };
+      }
+
+      // ---- DELETE tunnels ----
+      if (/^delete from tunnels where id = \$1/i.test(s)) {
+        const idx = tState.findIndex((r) => String(r.id) === String(params[0]));
+        if (idx >= 0) tState.splice(idx, 1);
+        return { rows: [] };
+      }
+
       return { rows: [] };
     }
   };
@@ -79,35 +143,40 @@ test('formatPac emits SOCKS5 proxy clause for listed hosts', () => {
 
 // ---- service lifecycle ----
 
-test('TunnelService enable/disable updates DB and allocates a port', async () => {
-  const pool = createMockPool([
-    { id: 1, tunnel_enabled: false, tunnel_token: null, tunnel_local_port: null, tunnel_status: 'offline', tunnel_bypass_hosts: null }
-  ]);
+test('TunnelService create / enable / disable updates the tunnels table', async () => {
+  const pool = createMockPool();
   const svc = new TunnelService({ pool, logger: { log() {}, warn() {} } });
 
-  const status = await svc.enableForInstance(1);
-  assert.equal(status.enabled, true);
-  assert.ok(status.token);
-  assert.ok(status.localPort >= 18100 && status.localPort <= 18199);
+  const tunnel = await svc.createTunnel({ departmentId: 1, name: '总部出口' });
+  assert.ok(tunnel.id);
+  assert.ok(tunnel.token);
+  assert.equal(tunnel.enabled, false);
 
-  const pac = await svc.getPacForInstance(1);
-  assert.ok(pac.includes(`SOCKS5 127.0.0.1:${status.localPort}`));
+  const enabled = await svc.enableTunnel(tunnel.id);
+  assert.equal(enabled.enabled, true);
+  assert.ok(enabled.localPort >= 18100 && enabled.localPort <= 18199);
 
-  const off = await svc.disableForInstance(1);
-  assert.equal(off.enabled, false);
-  const pacAfter = await svc.getPacForInstance(1);
-  assert.equal(pacAfter, null);
+  const disabled = await svc.disableTunnel(tunnel.id);
+  assert.equal(disabled.enabled, false);
+
   svc.shutdown();
 });
 
-test('TunnelService setBypassHosts persists and affects PAC output', async () => {
-  const pool = createMockPool([
-    { id: 7, tunnel_enabled: false, tunnel_token: null, tunnel_local_port: null, tunnel_status: 'offline', tunnel_bypass_hosts: null }
-  ]);
+test('TunnelService setBypassHosts persists and shapes PAC for bound browser', async () => {
+  const pool = createMockPool({
+    browserInstances: [{ id: 100, tunnel_id: null }]
+  });
   const svc = new TunnelService({ pool, logger: { log() {}, warn() {} } });
-  await svc.enableForInstance(7);
-  await svc.setBypassHosts(7, ['example.com']);
-  const pac = await svc.getPacForInstance(7);
+
+  const tunnel = await svc.createTunnel({ departmentId: 1, name: 'office' });
+  await svc.enableTunnel(tunnel.id);
+  await svc.setBypassHosts(tunnel.id, ['example.com']);
+
+  // Bind the browser instance to the tunnel in the mock pool
+  pool._browserInstances[0].tunnel_id = tunnel.id;
+
+  const pac = await svc.getPacForBrowserInstance(100);
+  assert.ok(pac);
   assert.match(pac, /example\.com/);
   svc.shutdown();
 });
@@ -124,8 +193,7 @@ async function getFreePort() {
   });
 }
 
-test('end-to-end: SOCKS5 request is proxied through WS tunnel to target', async () => {
-  // target TCP server: echoes "hello from target"
+test('end-to-end: browser-bound SOCKS5 is proxied through WS tunnel to target', async () => {
   const targetPort = await getFreePort();
   const target = net.createServer((socket) => {
     socket.on('data', () => {
@@ -135,9 +203,13 @@ test('end-to-end: SOCKS5 request is proxied through WS tunnel to target', async 
   });
   await new Promise((r) => target.listen(targetPort, '127.0.0.1', r));
 
-  const pool = createMockPool([
-    { id: 42, tunnel_enabled: true, tunnel_token: 'testtoken', tunnel_local_port: null, tunnel_status: 'offline', tunnel_bypass_hosts: null }
-  ]);
+  const pool = createMockPool({
+    tunnels: [{
+      id: 42, name: 'test', department_id: 1, token: 'testtoken',
+      local_port: null, status: 'offline', bypass_hosts: null, enabled: true
+    }],
+    browserInstances: [{ id: 500, tunnel_id: 42 }]
+  });
 
   const svc = new TunnelService({ pool, logger: { log() {}, warn() {} } });
   const httpServer = http.createServer();
@@ -146,10 +218,10 @@ test('end-to-end: SOCKS5 request is proxied through WS tunnel to target', async 
   const { port: wsPort } = httpServer.address();
 
   await svc.reconcile();
-  const socksPort = (await svc.getStatus(42)).localPort;
-  assert.ok(socksPort);
+  const tunnel = await svc.getTunnel(42);
+  assert.ok(tunnel.localPort);
 
-  // Client side: emulate user's local tunnel-client.js
+  // Emulate the user-side tunnel client
   const ws = new WebSocket(`ws://127.0.0.1:${wsPort}/tunnel/ws?token=testtoken`);
   await once(ws, 'open');
 
@@ -186,11 +258,9 @@ test('end-to-end: SOCKS5 request is proxied through WS tunnel to target', async 
     }
   });
 
-  // wait a tick so server learns the connection
   await new Promise((r) => setTimeout(r, 80));
 
-  // Make SOCKS5 request
-  const socks = net.connect({ host: '127.0.0.1', port: socksPort });
+  const socks = net.connect({ host: '127.0.0.1', port: tunnel.localPort });
   const response = await new Promise((resolve, reject) => {
     const received = [];
     let stage = 'greet';
@@ -200,7 +270,6 @@ test('end-to-end: SOCKS5 request is proxied through WS tunnel to target', async 
     });
     socks.on('data', (chunk) => {
       if (stage === 'greet') {
-        // expect 05 00
         assert.equal(chunk[0], 0x05);
         assert.equal(chunk[1], 0x00);
         stage = 'reply';
@@ -214,7 +283,6 @@ test('end-to-end: SOCKS5 request is proxied through WS tunnel to target', async 
         return;
       }
       if (stage === 'reply') {
-        // SOCKS5 reply: 10 bytes
         if (chunk.length < 10) { received.push(chunk); return; }
         stage = 'data';
         const payload = chunk.slice(10);
@@ -235,7 +303,10 @@ test('end-to-end: SOCKS5 request is proxied through WS tunnel to target', async 
 });
 
 test('TunnelServer rejects unauthorized tokens', async () => {
-  const server = new TunnelServer({ authenticate: async ({ token }) => token === 'ok' ? { tunnelId: '1' } : null, logger: { log() {}, warn() {} } });
+  const server = new TunnelServer({
+    authenticate: async ({ token }) => token === 'ok' ? { tunnelId: '1' } : null,
+    logger: { log() {}, warn() {} }
+  });
   const httpServer = http.createServer();
   server.attachTo(httpServer);
   await new Promise((r) => httpServer.listen(0, '127.0.0.1', r));

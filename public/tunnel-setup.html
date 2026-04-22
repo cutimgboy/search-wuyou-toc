@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>连接本地网络隧道 - Search Boss</title>
+<title>接入企业出口隧道 - Search Boss</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f5f7fb; color: #222; padding: 24px; }
@@ -34,8 +34,8 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>连接本地网络隧道</h1>
-  <div class="sub">按下方步骤执行一次，之后只要这个窗口保持开启，云端浏览器访问 Boss 就会走你本地的网络 IP。</div>
+  <h1>接入企业出口隧道</h1>
+  <div class="sub">建议在<strong>办公室常开的主机</strong>（小主机 / NAS / 内网网关机）上执行一次。所有绑定该隧道的云端浏览器访问 Boss 时都会走这台机器的网络出口，IP 稳定且与 HR 日常使用环境一致，降低风控。</div>
 
   <div id="status" class="status offline">
     <span class="dot"></span>
@@ -74,11 +74,11 @@
   <div class="step">
     <h3>3. 完成！</h3>
     <div class="note">
-      页面上方的"连接状态"会自动变成"已连接"。以后每次开机只要双击同一个命令历史重启即可，或让 IT 帮你做成开机自启。
+      页面上方的"连接状态"会自动变成"已连接"。建议让 IT 用 systemd / launchd / 计划任务做成开机自启，保证 7x24 在线。
     </div>
     <div id="conn-detail" class="hidden">
-      <div class="info-row"><span>连接实例</span><code id="detail-instance">-</code></div>
-      <div class="info-row"><span>你的出口 IP</span><code id="detail-ip">-</code></div>
+      <div class="info-row"><span>隧道名</span><code id="detail-name">-</code></div>
+      <div class="info-row"><span>出口 IP</span><code id="detail-ip">-</code></div>
       <div class="info-row"><span>最后心跳</span><code id="detail-seen">-</code></div>
     </div>
   </div>
@@ -145,9 +145,9 @@
       }
       if (data.connected) {
         statusEl.className = 'status online';
-        statusText.textContent = '已连接 — 云端浏览器访问 Boss 会走你本地网络';
+        statusText.textContent = '已连接 — 云端浏览器访问 Boss 会走本机出口';
         detail.classList.remove('hidden');
-        document.getElementById('detail-instance').textContent = data.instanceLabel || ('#' + data.instanceId);
+        document.getElementById('detail-name').textContent = data.tunnelName || ('#' + data.tunnelId);
         document.getElementById('detail-ip').textContent = data.egressIp || '-';
         document.getElementById('detail-seen').textContent = data.lastSeenAt ? new Date(data.lastSeenAt).toLocaleString() : '-';
       } else {
