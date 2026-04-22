@@ -157,25 +157,28 @@ const app = createApp({
 
 const port = config.port;
 
-async function buildProxyPacUrl(instanceId) {
+// Build the Chrome proxy configuration for a specific browser instance.
+// We use a fixed SOCKS5 proxy (fail-closed) rather than PAC (fail-open) —
+// Chrome's implicit PAC fallback to DIRECT would otherwise leak the cloud
+// server's IP to Boss when the tunnel is down.
+async function buildProxyConfig(instanceId) {
   try {
-    const t = await tunnelService.getTunnelForBrowserInstance(instanceId);
-    if (!t || !t.localPort) return null;
-    return `http://127.0.0.1:${config.port}/tunnel/pac/browser-${instanceId}.pac`;
+    return await tunnelService.getProxyConfigForBrowserInstance(instanceId);
   } catch { return null; }
 }
 
-// Expose to the rest of the app (admin restart endpoint needs this so it can
-// relaunch Chrome with the correct --proxy-pac-url).
-global.__buildProxyPacUrl = buildProxyPacUrl;
+// Expose for admin restart endpoint.
+global.__buildProxyConfig = buildProxyConfig;
 
-// Remember the PAC URL each Chrome was launched with. When the PAC URL
-// changes (binding/unbinding a tunnel, enabling/disabling it), the running
-// Chrome is still using the old --proxy-pac-url from its command line, so
-// we must restart it to pick up the new routing. Otherwise the browser
-// silently keeps using the previous state — either no proxy (IP leak) or
-// a stale proxy.
-const launchedPacUrls = new Map();
+// Remember the proxy config signature each Chrome was launched with. When it
+// drifts (bind/unbind tunnel, enable/disable tunnel), the running Chrome is
+// still using its old --proxy-server from its command line, so we must
+// restart it to pick up the new routing.
+const launchedProxySignatures = new Map();
+function proxySignature(cfg) {
+  if (!cfg) return 'direct';
+  return `${cfg.server}|${cfg.bypass || ''}`;
+}
 
 async function ensureBrowserInstances() {
   let instances = [];
@@ -213,28 +216,30 @@ async function ensureBrowserInstances() {
 
   for (const instance of instances) {
     const label = instance.instance_name || `instance#${instance.id}`;
-    const proxyPacUrl = await buildProxyPacUrl(instance.id);
-    if (proxyPacUrl) {
-      console.log(`[startup] ${label}: using user tunnel PAC ${proxyPacUrl}`);
+    const proxyConfig = await buildProxyConfig(instance.id);
+    if (proxyConfig) {
+      console.log(`[startup] ${label}: routing via tunnel ${proxyConfig.server} (bypass=${proxyConfig.bypass})`);
     }
     const launcher = new ChromeLauncher({
       cdpEndpoint: instance.cdp_endpoint,
       chromePath: config.chromePath,
       userDataDir: instance.user_data_dir,
       downloadDir: instance.download_dir,
-      proxyPacUrl
+      proxyServer: proxyConfig?.server || null,
+      proxyBypassList: proxyConfig?.bypass || null
     });
 
     try {
       const { alreadyRunning } = await launcher.ensureRunning();
+      const wantSig = proxySignature(proxyConfig);
+      const haveSig = launchedProxySignatures.get(instance.id) || 'direct';
       // If Chrome was already running from a previous process, its command-line
-      // --proxy-pac-url may be stale. Force a restart when it disagrees with
-      // what we want now.
-      if (alreadyRunning && (launchedPacUrls.get(instance.id) || null) !== (proxyPacUrl || null)) {
-        console.log(`[startup] ${label}: PAC changed (was ${launchedPacUrls.get(instance.id) || 'none'} -> ${proxyPacUrl || 'none'}), restarting Chrome`);
+      // --proxy-server may be stale. Force a restart when it disagrees.
+      if (alreadyRunning && wantSig !== haveSig) {
+        console.log(`[startup] ${label}: proxy changed (was ${haveSig} -> ${wantSig}), restarting Chrome`);
         await launcher.restart();
       }
-      launchedPacUrls.set(instance.id, proxyPacUrl || null);
+      launchedProxySignatures.set(instance.id, wantSig);
       await pool.query(
         "update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1",
         [instance.id]
@@ -265,34 +270,32 @@ async function checkBrowserInstancesHealth() {
 
     for (const instance of result.rows) {
       const label = instance.instance_name || `instance#${instance.id}`;
-      const proxyPacUrl = await buildProxyPacUrl(instance.id);
+      const proxyConfig = await buildProxyConfig(instance.id);
       const launcher = new ChromeLauncher({
         cdpEndpoint: instance.cdp_endpoint,
         chromePath: config.chromePath,
         userDataDir: instance.user_data_dir,
         downloadDir: instance.download_dir,
-        proxyPacUrl
+        proxyServer: proxyConfig?.server || null,
+        proxyBypassList: proxyConfig?.bypass || null
       });
 
       const running = await launcher.isRunning();
+      const wantSig = proxySignature(proxyConfig);
+      const haveSig = launchedProxySignatures.get(instance.id) || 'direct';
       if (running) {
-        // Detect PAC-URL drift: the running Chrome was started with one
-        // --proxy-pac-url (or none) but admin configuration has since
-        // changed. We must relaunch to apply the new routing.
-        const expected = proxyPacUrl || null;
-        const lastLaunched = launchedPacUrls.get(instance.id) || null;
-        if (expected !== lastLaunched && instance.status !== 'busy') {
-          console.warn(`[health] ${label}: PAC URL drift detected (running with ${lastLaunched || 'none'}, should be ${expected || 'none'}), restarting Chrome`);
+        if (wantSig !== haveSig && instance.status !== 'busy') {
+          console.warn(`[health] ${label}: proxy drift detected (running with ${haveSig}, should be ${wantSig}), restarting Chrome`);
           try {
             await launcher.restart();
-            launchedPacUrls.set(instance.id, expected);
+            launchedProxySignatures.set(instance.id, wantSig);
             await pool.query(
               "update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1",
               [instance.id]
             );
-            console.log(`[health] ${label}: restarted to apply new PAC (${expected || 'none'})`);
+            console.log(`[health] ${label}: restarted to apply new proxy (${wantSig})`);
           } catch (err) {
-            console.error(`[health] ${label}: restart for PAC change failed - ${err.message}`);
+            console.error(`[health] ${label}: restart for proxy change failed - ${err.message}`);
           }
           continue;
         }
@@ -307,7 +310,7 @@ async function checkBrowserInstancesHealth() {
         console.warn(`[health] ${label} (${instance.cdp_endpoint}): offline, restarting...`);
         try {
           await launcher.ensureRunning();
-          launchedPacUrls.set(instance.id, proxyPacUrl || null);
+          launchedProxySignatures.set(instance.id, wantSig);
           await pool.query(
             "update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1",
             [instance.id]

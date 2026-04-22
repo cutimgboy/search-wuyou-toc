@@ -2088,27 +2088,28 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       }
       await pool?.query("update browser_instances set status = 'offline', updated_at = now() where id = $1", [instance.id]);
       const { ChromeLauncher } = require('./services/chrome-launcher');
-      // Must pass proxyPacUrl on restart — otherwise Chrome comes back up
-      // without --proxy-pac-url and silently bypasses the tunnel.
-      let proxyPacUrl = null;
+      // Must pass proxyServer on restart — otherwise Chrome comes back up
+      // without any proxy config and silently bypasses the tunnel.
+      let proxyConfig = null;
       try {
-        if (typeof global.__buildProxyPacUrl === 'function') {
-          proxyPacUrl = await global.__buildProxyPacUrl(instance.id);
-        } else if (services?.tunnel?.getProxyPacUrlForBrowserInstance) {
-          proxyPacUrl = await services.tunnel.getProxyPacUrlForBrowserInstance(instance.id);
+        if (typeof global.__buildProxyConfig === 'function') {
+          proxyConfig = await global.__buildProxyConfig(instance.id);
+        } else if (services?.tunnel?.getProxyConfigForBrowserInstance) {
+          proxyConfig = await services.tunnel.getProxyConfigForBrowserInstance(instance.id);
         }
-      } catch { proxyPacUrl = null; }
+      } catch { proxyConfig = null; }
       const launcher = new ChromeLauncher({
         cdpEndpoint: instance.cdp_endpoint,
         chromePath: config.chromePath,
         userDataDir: instance.user_data_dir,
         downloadDir: instance.download_dir,
-        proxyPacUrl
+        proxyServer: proxyConfig?.server || null,
+        proxyBypassList: proxyConfig?.bypass || null
       });
       try {
         await launcher.restart();
         await pool?.query("update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1", [instance.id]);
-        res.json({ ok: true, message: '浏览器已重启', proxyPacUrl });
+        res.json({ ok: true, message: '浏览器已重启', proxy: proxyConfig });
       } catch (err) {
         await pool?.query("update browser_instances set status = 'offline', updated_at = now() where id = $1", [instance.id]);
         res.status(502).json({ error: 'restart_failed', message: '重启失败: ' + err.message });

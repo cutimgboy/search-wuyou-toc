@@ -151,17 +151,11 @@ class Socks5Server {
       try {
         this.logger.warn?.(`[socks5] open stream failed ${host}:${port} ${err.message}`);
       } catch {}
-      // Critical: we must NOT return a SOCKS5 proxy-level failure (e.g.
-      // CONN_REFUSED / GENERAL_FAILURE). If we do, Chrome marks this PAC
-      // proxy as "bad" and TRANSPARENTLY FALLS BACK TO DIRECT, which would
-      // leak the cloud server's IP to Boss — the exact thing the tunnel
-      // exists to prevent. Instead, pretend the proxy tunnel was
-      // established successfully, then immediately close the socket.
-      // Chrome treats a post-CONNECT reset as an upstream/network error
-      // (not a proxy error) and does NOT fall back; the page simply fails
-      // with ERR_EMPTY_RESPONSE / ERR_CONNECTION_RESET.
-      try { socket.write(buildReply(REP_SUCCESS)); } catch {}
-      try { socket.end(); } catch {}
+      // Chrome is launched with --proxy-server=socks5://... (fixed proxy
+      // mode), so even a proxy-level failure will NOT trigger fallback to
+      // DIRECT. Returning a clear SOCKS5 error gives cleaner diagnostics
+      // (ERR_PROXY_CONNECTION_FAILED) than a silent EOF.
+      try { socket.end(buildReply(REP_CONN_REFUSED)); } catch {}
       return;
     }
     try { socket.write(buildReply(REP_SUCCESS)); } catch {}

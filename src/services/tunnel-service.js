@@ -383,6 +383,20 @@ class TunnelService extends EventEmitter {
     return `${base.replace(/\/$/, '')}/tunnel/pac/browser-${instanceId}.pac`;
   }
 
+  // Preferred over PAC: a fixed SOCKS5 proxy is fail-closed. Chrome will NOT
+  // silently fall back to DIRECT when the tunnel is down (that happens only
+  // in PAC mode). The bypass list only covers local/loopback so non-Boss
+  // traffic out of this cloud Chrome is also forced through the tunnel,
+  // which is fine because the browser's sole purpose is to reach Boss.
+  async getProxyConfigForBrowserInstance(instanceId) {
+    const t = await this.getTunnelForBrowserInstance(instanceId);
+    if (!t || !t.localPort) return null;
+    return {
+      server: `socks5://${this.socksHost}:${t.localPort}`,
+      bypass: '<-loopback>;localhost;127.0.0.1;[::1]'
+    };
+  }
+
   // ---------- Readiness checks for scheduler ----------
 
   // Returns the enabled tunnel bound to any of the HR's active browser instances, or null.
