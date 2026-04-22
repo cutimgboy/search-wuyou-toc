@@ -127,11 +127,18 @@ const followupLoopService = (config.sourceLoopEnabled && bossCliRunner)
   : null;
 
 const taskLock = new TaskLock();
-const schedulerService = new SchedulerService({ pool, agentService, sourceLoopService, followupLoopService, taskLock, browserInstanceManager });
+const tunnelService = new TunnelService({ pool });
+const schedulerService = new SchedulerService({
+  pool,
+  agentService,
+  sourceLoopService,
+  followupLoopService,
+  taskLock,
+  browserInstanceManager,
+  tunnelService
+});
 const jobService = new JobService({ pool, agentService });
 agentService.jobService = jobService;
-
-const tunnelService = new TunnelService({ pool });
 
 const app = createApp({
   services: {

@@ -3136,7 +3136,22 @@ async function openTunnelCreateDialog() {
   } catch (err) { alert('创建失败: ' + err.message); }
 }
 
+// --- Tunnel panel (self-contained modal with auto-refresh and DOM event binding) ---
+const tunnelPanel = { tunnelId: null, pollTimer: null, closing: false };
+
+function closeTunnelPanel() {
+  tunnelPanel.closing = true;
+  if (tunnelPanel.pollTimer) { clearInterval(tunnelPanel.pollTimer); tunnelPanel.pollTimer = null; }
+  tunnelPanel.tunnelId = null;
+  document.getElementById('tunnel-panel-modal')?.remove();
+  tunnelPanel.closing = false;
+}
+
 async function openTunnelPanel(tunnelId) {
+  // Ensure single instance — remove any previous modal + stop any previous poll.
+  closeTunnelPanel();
+  tunnelPanel.tunnelId = Number(tunnelId);
+
   let t;
   try {
     const resp = await fetchJson('/api/admin/tunnels/' + tunnelId);
@@ -3144,98 +3159,177 @@ async function openTunnelPanel(tunnelId) {
   } catch (err) { alert('加载隧道状态失败: ' + err.message); return; }
   if (!t) { alert('未找到该隧道'); return; }
 
+  const modal = document.createElement('div');
+  modal.id = 'tunnel-panel-modal';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(17,24,39,0.5);z-index:9999;display:flex;align-items:center;justify-content:center;';
+  modal.innerHTML = renderTunnelPanelShell(t);
+  document.body.appendChild(modal);
+
+  // Close on backdrop click (but not on inner card click).
+  modal.addEventListener('click', (e) => { if (e.target === modal) closeTunnelPanel(); });
+
+  // Safely bind handlers in JS (no string-interpolated onclick — avoids HTML escaping bugs).
+  bindTunnelPanelHandlers(modal, t);
+
+  // Auto-refresh top status block every 3s without rebuilding the whole modal.
+  tunnelPanel.pollTimer = setInterval(() => refreshTunnelPanelStatus(Number(tunnelId)), 3000);
+}
+
+function renderTunnelPanelShell(t) {
   const httpOrigin = window.location.origin;
-  const wsOrigin = httpOrigin.replace(/^http/, 'ws');
-  const wsUrl = t.token ? `${wsOrigin}/tunnel/ws?token=${encodeURIComponent(t.token)}` : '';
   const setupUrl = t.token ? `${httpOrigin}/tunnel/setup?token=${encodeURIComponent(t.token)}` : '';
-  const macLinuxCmd = t.token ? `curl -fsSL ${httpOrigin}/tunnel/install.sh | bash -s -- "${wsUrl}"` : '';
-  const windowsCmd = t.token
-    ? `$u="${wsUrl}"; $d="$env:USERPROFILE\\.search-boss-tunnel"; ni -ItemType Directory -Force $d | Out-Null; cd $d; iwr -useb ${httpOrigin}/tunnel/client.js -OutFile tunnel-client.js; if(!(Test-Path node_modules\\ws)){"{}"|Out-File package.json -Encoding ascii; npm i ws --silent}; node tunnel-client.js --server $u`
-    : '';
   const bypassHosts = (t.bypassHosts || []).join('\n');
 
-  const modal = document.createElement('div');
-  modal.className = 'modal-overlay';
-  modal.id = 'tunnel-panel-modal';
-  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:9999;display:flex;align-items:center;justify-content:center;';
-  modal.innerHTML = `
-    <div class="modal-content" style="background:#fff;max-width:720px;width:90%;padding:24px;border-radius:8px;max-height:90vh;overflow:auto;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
-        <h3 style="margin:0">网络隧道 · ${t.name || '#' + t.id}</h3>
-        <button class="btn-sm" onclick="document.getElementById('tunnel-panel-modal').remove()">关闭</button>
-      </div>
-      <p style="color:#666;font-size:13px;margin-bottom:12px">
-        在企业办公室的常开主机（小主机/NAS/网关机）上执行下方命令即可。多个浏览器实例可绑定该隧道，共享同一出口 IP。
-      </p>
-      <div style="display:grid;grid-template-columns:auto 1fr;gap:8px 16px;font-size:14px;margin-bottom:16px">
-        <div>名称</div>
-        <div><input id="tunnel-name-input" style="width:100%;padding:4px 6px" value="${(t.name || '').replace(/"/g, '&quot;')}"></div>
-        <div>部门</div>
-        <div>${t.departmentName || '-'}</div>
-        <div>启用状态</div>
-        <div><span class="badge ${t.enabled ? 'badge-success' : ''}">${t.enabled ? '已启用' : '未启用'}</span></div>
-        <div>连接状态</div>
-        <div><span class="badge ${t.connected ? 'badge-success' : 'badge-danger'}">${t.connected ? '在线' : '离线'}</span></div>
-        <div>SOCKS5 端口</div>
-        <div><code>${t.localPort || '-'}</code>（本机监听）</div>
-        <div>出口 IP</div>
-        <div><code>${t.egressIp || '-'}</code></div>
-        <div>已绑定浏览器</div>
-        <div>${t.boundBrowserCount || 0}</div>
-        <div>最后心跳</div>
-        <div>${t.lastSeenAt ? new Date(t.lastSeenAt).toLocaleString() : '-'}</div>
-      </div>
-
-      <div style="margin-bottom:16px">
-        <label style="display:block;font-weight:500;margin-bottom:4px">分流域名（每行一个，支持通配符）</label>
-        <textarea id="tunnel-bypass" style="width:100%;min-height:80px;font-family:monospace;font-size:13px">${bypassHosts}</textarea>
-        <div style="display:flex;gap:6px;margin-top:6px">
-          <button class="btn-sm" onclick="saveTunnelSettings(${t.id})">保存名称与分流</button>
+  return `
+    <div class="modal-content" style="background:#fff;max-width:640px;width:92%;border-radius:10px;max-height:92vh;overflow:auto;padding:0">
+      <!-- Header -->
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:18px 24px;border-bottom:1px solid #eef0f3">
+        <div>
+          <div style="font-size:12px;color:#6b7280">网络隧道</div>
+          <div style="font-size:18px;font-weight:600;margin-top:2px" id="tp-title">${escapeHtml(t.name || '#' + t.id)}</div>
         </div>
+        <button class="btn-sm" data-tp-action="close">关闭</button>
       </div>
 
+      <!-- Status banner -->
+      <div id="tp-status-banner" style="margin:16px 24px;padding:14px 16px;border-radius:8px;background:#f3f4f6;border:1px solid #e5e7eb">
+        ${renderTunnelStatusBanner(t)}
+      </div>
+
+      <!-- Primary action: distribution link -->
       ${t.token ? `
-        <div style="background:#eef5ff;border:1px solid #c6dbff;padding:14px;border-radius:8px;margin-bottom:16px">
-          <div style="font-weight:600;margin-bottom:6px;color:#1b4fd8">分发：把这条链接给 IT / 办公室管理员</div>
-          <code style="display:block;word-break:break-all;font-size:13px;background:#fff;padding:10px;border-radius:4px;border:1px solid #dce7ff;margin:6px 0">${setupUrl}</code>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="button-primary" onclick="navigator.clipboard.writeText(${JSON.stringify(setupUrl)}).then(()=>alert('已复制，把链接发给 IT 即可'))">复制链接</button>
-            <button class="btn-sm" onclick="window.open(${JSON.stringify(setupUrl)}, '_blank')">预览页面</button>
+        <div style="margin:16px 24px">
+          <div style="font-size:13px;color:#374151;font-weight:600;margin-bottom:6px">把这条链接发给 IT / 办公室管理员</div>
+          <div style="display:flex;gap:6px">
+            <input id="tp-setup-url" readonly value="${escapeHtml(setupUrl)}"
+                   style="flex:1;padding:8px 10px;font-family:ui-monospace,Consolas,monospace;font-size:12px;border:1px solid #d1d5db;border-radius:6px;background:#f9fafb" />
+            <button class="button-primary" data-tp-action="copy-url">复制</button>
+            <button class="btn-sm" data-tp-action="preview-url">预览</button>
           </div>
-          <div style="font-size:12px;color:#555;margin-top:10px;line-height:1.6">
-            目标机器只需装 Node.js 18+（<a href="https://nodejs.org/zh-cn" target="_blank">下载</a>），粘贴命令执行即可。建议用 systemd / launchd / 计划任务做成开机自启。
+          <div style="font-size:12px;color:#6b7280;margin-top:8px">
+            接收方在常开主机（Node.js 18+）上粘贴命令即可。建议用 systemd / launchd 做成开机自启。
           </div>
         </div>
-
-        <details style="margin-bottom:16px">
-          <summary style="cursor:pointer;font-size:13px;color:#555">高级：直接查看命令（通常不需要展开）</summary>
-          <div style="margin-top:10px;padding:10px;background:#f7f7f9;border-radius:6px">
-            <div style="font-size:12px;color:#555;margin:4px 0">macOS / Linux：</div>
-            <code style="display:block;word-break:break-all;font-size:12px;background:#fff;padding:8px;border-radius:4px;border:1px solid #eee">${macLinuxCmd}</code>
-            <div style="font-size:12px;color:#555;margin:10px 0 4px">Windows PowerShell：</div>
-            <code style="display:block;word-break:break-all;font-size:12px;background:#fff;padding:8px;border-radius:4px;border:1px solid #eee">${windowsCmd}</code>
-          </div>
-        </details>
       ` : ''}
 
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        ${t.enabled
-          ? `<button class="button-primary" onclick="toggleTunnel(${t.id}, false)">停用隧道</button>`
-          : `<button class="button-primary" onclick="toggleTunnel(${t.id}, true)">启用隧道</button>`}
-        <button class="btn-sm" onclick="rotateTunnelToken(${t.id})">重新生成 Token</button>
-        <button class="btn-sm" onclick="openTunnelPanel(${t.id})">刷新</button>
+      <!-- Settings -->
+      <details style="margin:12px 24px" open>
+        <summary style="cursor:pointer;font-size:13px;color:#374151;font-weight:600">设置</summary>
+        <div style="padding-top:10px">
+          <label style="display:block;font-size:12px;color:#6b7280;margin-bottom:4px">名称</label>
+          <input id="tp-name" value="${escapeHtml(t.name || '')}"
+                 style="width:100%;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:14px" />
+          <label style="display:block;font-size:12px;color:#6b7280;margin:10px 0 4px">分流域名（每行一个）</label>
+          <textarea id="tp-bypass" style="width:100%;min-height:80px;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;font-family:ui-monospace,Consolas,monospace;font-size:12.5px">${escapeHtml(bypassHosts)}</textarea>
+          <button class="btn-sm" data-tp-action="save-settings" style="margin-top:8px">保存设置</button>
+        </div>
+      </details>
+
+      <!-- Advanced (commands) -->
+      <details style="margin:12px 24px">
+        <summary style="cursor:pointer;font-size:13px;color:#6b7280">高级：查看命令原文</summary>
+        <div id="tp-commands" style="padding-top:10px">${renderTunnelCommands(t)}</div>
+      </details>
+
+      <!-- Actions footer -->
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 24px;background:#fafafa;border-top:1px solid #eef0f3;border-radius:0 0 10px 10px">
+        <div style="display:flex;gap:8px">
+          ${t.enabled
+            ? '<button class="btn-sm" data-tp-action="disable">停用</button>'
+            : '<button class="button-primary" data-tp-action="enable">启用</button>'}
+          <button class="btn-sm" data-tp-action="rotate">重新生成 Token</button>
+        </div>
+        <button class="btn-sm btn-danger" data-tp-action="delete">删除</button>
       </div>
     </div>
   `;
-  document.body.appendChild(modal);
+}
+
+function renderTunnelStatusBanner(t) {
+  const enabledBadge = t.enabled
+    ? '<span class="badge badge-success">已启用</span>'
+    : '<span class="badge">未启用</span>';
+  const connBadge = t.connected
+    ? '<span class="badge badge-success">在线</span>'
+    : '<span class="badge badge-danger">离线</span>';
+  const ip = t.egressIp || '-';
+  const port = t.localPort || '-';
+  const lastSeen = t.lastSeenAt ? new Date(t.lastSeenAt).toLocaleString() : '—';
+  return `
+    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px 20px;font-size:13px">
+      <div style="display:flex;gap:16px;flex-wrap:wrap">
+        <div><span style="color:#6b7280">状态</span> ${enabledBadge} ${connBadge}</div>
+        <div><span style="color:#6b7280">出口 IP</span> <code style="font-family:ui-monospace,Consolas,monospace">${escapeHtml(ip)}</code></div>
+        <div><span style="color:#6b7280">绑定浏览器</span> ${t.boundBrowserCount || 0}</div>
+      </div>
+      <div style="color:#6b7280;font-size:12px">
+        SOCKS5 ${escapeHtml(String(port))} · 心跳 ${escapeHtml(lastSeen)}
+      </div>
+    </div>
+  `;
+}
+
+function renderTunnelCommands(t) {
+  if (!t.token) return '<div style="color:#999">未生成 token</div>';
+  const httpOrigin = window.location.origin;
+  const wsOrigin = httpOrigin.replace(/^http/, 'ws');
+  const wsUrl = `${wsOrigin}/tunnel/ws?token=${encodeURIComponent(t.token)}`;
+  const mac = `curl -fsSL ${httpOrigin}/tunnel/install.sh | bash -s -- "${wsUrl}"`;
+  const win = `$u="${wsUrl}"; $d="$env:USERPROFILE\\.search-boss-tunnel"; ni -ItemType Directory -Force $d | Out-Null; cd $d; iwr -useb ${httpOrigin}/tunnel/client.js -OutFile tunnel-client.js; if(!(Test-Path node_modules\\ws)){"{}"|Out-File package.json -Encoding ascii; npm i ws --silent}; node tunnel-client.js --server $u`;
+  return `
+    <div style="font-size:12px;color:#6b7280;margin-bottom:4px">macOS / Linux</div>
+    <code style="display:block;word-break:break-all;font-size:12px;background:#f9fafb;padding:8px;border-radius:4px;border:1px solid #e5e7eb">${escapeHtml(mac)}</code>
+    <div style="font-size:12px;color:#6b7280;margin:10px 0 4px">Windows PowerShell</div>
+    <code style="display:block;word-break:break-all;font-size:12px;background:#f9fafb;padding:8px;border-radius:4px;border:1px solid #e5e7eb">${escapeHtml(win)}</code>
+  `;
+}
+
+function bindTunnelPanelHandlers(modal, initialTunnel) {
+  const on = (action, fn) => modal.querySelector(`[data-tp-action="${action}"]`)?.addEventListener('click', fn);
+  on('close', () => closeTunnelPanel());
+  on('copy-url', async () => {
+    const url = modal.querySelector('#tp-setup-url')?.value || '';
+    if (!url) return;
+    try { await navigator.clipboard.writeText(url); flashButton(modal.querySelector('[data-tp-action="copy-url"]'), '已复制'); }
+    catch { prompt('请手动复制:', url); }
+  });
+  on('preview-url', () => {
+    const url = modal.querySelector('#tp-setup-url')?.value || '';
+    if (url) window.open(url, '_blank');
+  });
+  on('save-settings', () => saveTunnelSettings(initialTunnel.id));
+  on('enable', () => toggleTunnel(initialTunnel.id, true));
+  on('disable', () => toggleTunnel(initialTunnel.id, false));
+  on('rotate', () => rotateTunnelToken(initialTunnel.id));
+  on('delete', () => deleteTunnel(initialTunnel.id));
+}
+
+function flashButton(btn, label) {
+  if (!btn) return;
+  const old = btn.textContent;
+  btn.textContent = label;
+  setTimeout(() => { if (btn) btn.textContent = old; }, 1200);
+}
+
+async function refreshTunnelPanelStatus(tunnelId) {
+  if (!tunnelPanel.tunnelId || tunnelPanel.tunnelId !== tunnelId) return;
+  try {
+    const resp = await fetchJson('/api/admin/tunnels/' + tunnelId);
+    const t = resp.item;
+    if (!t || tunnelPanel.tunnelId !== tunnelId) return;
+    const banner = document.getElementById('tp-status-banner');
+    if (banner) banner.innerHTML = renderTunnelStatusBanner(t);
+    const title = document.getElementById('tp-title');
+    if (title) title.textContent = t.name || ('#' + t.id);
+  } catch {}
 }
 
 async function toggleTunnel(tunnelId, enable) {
   const url = `/api/admin/tunnels/${tunnelId}/${enable ? 'enable' : 'disable'}`;
   try {
     await fetchJson(url, { method: 'POST' });
-    document.getElementById('tunnel-panel-modal')?.remove();
     await loadData();
+    // Re-open with fresh full render (token might be newly generated).
     openTunnelPanel(tunnelId);
   } catch (err) { alert('操作失败: ' + err.message); }
 }
@@ -3244,14 +3338,13 @@ async function rotateTunnelToken(tunnelId) {
   if (!confirm('重新生成 Token 将断开当前客户端，确认继续？')) return;
   try {
     await fetchJson(`/api/admin/tunnels/${tunnelId}/rotate-token`, { method: 'POST' });
-    document.getElementById('tunnel-panel-modal')?.remove();
     openTunnelPanel(tunnelId);
   } catch (err) { alert('操作失败: ' + err.message); }
 }
 
 async function saveTunnelSettings(tunnelId) {
-  const name = document.getElementById('tunnel-name-input')?.value || '';
-  const text = document.getElementById('tunnel-bypass')?.value || '';
+  const name = document.getElementById('tp-name')?.value || '';
+  const text = document.getElementById('tp-bypass')?.value || '';
   const hosts = text.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
   try {
     await fetchJson(`/api/admin/tunnels/${tunnelId}`, {
@@ -3259,10 +3352,9 @@ async function saveTunnelSettings(tunnelId) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: name.trim(), bypassHosts: hosts })
     });
-    alert('已保存');
-    document.getElementById('tunnel-panel-modal')?.remove();
+    flashButton(document.querySelector('#tunnel-panel-modal [data-tp-action="save-settings"]'), '已保存');
     await loadData();
-    openTunnelPanel(tunnelId);
+    refreshTunnelPanelStatus(tunnelId);
   } catch (err) { alert('保存失败: ' + err.message); }
 }
 
@@ -3270,6 +3362,7 @@ async function deleteTunnel(tunnelId) {
   if (!confirm('确定删除该隧道？已绑定该隧道的浏览器实例会解除绑定。')) return;
   try {
     await fetchJson(`/api/admin/tunnels/${tunnelId}`, { method: 'DELETE' });
+    closeTunnelPanel();
     await loadData();
   } catch (err) { alert('删除失败: ' + err.message); }
 }

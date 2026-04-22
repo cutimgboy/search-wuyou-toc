@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const { EventEmitter } = require('node:events');
 const { TunnelServer } = require('./tunnel-server');
 const { Socks5Server } = require('./socks5-server');
 
@@ -59,8 +60,9 @@ function mapTunnelRow(row) {
   };
 }
 
-class TunnelService {
+class TunnelService extends EventEmitter {
   constructor({ pool, logger = console, socksHost = '127.0.0.1', portRange } = {}) {
+    super();
     this.pool = pool;
     this.logger = logger;
     this.socksHost = socksHost;
@@ -99,6 +101,8 @@ class TunnelService {
       this.logger.warn?.(`[tunnel] update online status failed: ${err.message}`);
     }
     try { this.logger.log?.(`[tunnel] client online tunnel=${tunnelId} egress_ip=${egressIp}`); } catch {}
+    // Broadcast so subscribers (scheduler) can replay skipped tasks immediately.
+    try { this.emit('online', { tunnelId: String(tunnelId), egressIp }); } catch {}
   }
 
   async _onDisconnect({ tunnelId }) {
@@ -108,6 +112,7 @@ class TunnelService {
       this.logger.warn?.(`[tunnel] update offline status failed: ${err.message}`);
     }
     try { this.logger.log?.(`[tunnel] client offline tunnel=${tunnelId}`); } catch {}
+    try { this.emit('offline', { tunnelId: String(tunnelId) }); } catch {}
   }
 
   async _markStatus(tunnelId, status, egressIp) {
@@ -376,6 +381,38 @@ class TunnelService {
     if (!t || !t.localPort) return null;
     const base = host || `http://127.0.0.1:${process.env.PORT || 3000}`;
     return `${base.replace(/\/$/, '')}/tunnel/pac/browser-${instanceId}.pac`;
+  }
+
+  // ---------- Readiness checks for scheduler ----------
+
+  // Returns the enabled tunnel bound to any of the HR's active browser instances, or null.
+  async getTunnelForHrAccount(hrAccountId) {
+    if (!this.pool || !hrAccountId) return null;
+    const res = await this.pool.query(
+      `select t.*
+         from tunnels t
+         join browser_instances bi on bi.tunnel_id = t.id
+         join boss_accounts ba on ba.id = bi.boss_account_id
+        where ba.hr_account_id = $1 and ba.status = 'active' and t.enabled = true
+        limit 1`,
+      [hrAccountId]
+    );
+    return mapTunnelRow(res.rows[0]);
+  }
+
+  // Answers "is it safe to start a run for this HR right now?"
+  //   - ready=true  : no tunnel required, or tunnel online
+  //   - ready=false : tunnel required but client offline
+  async isHrAccountTunnelReady(hrAccountId) {
+    const t = await this.getTunnelForHrAccount(hrAccountId);
+    if (!t) return { ready: true, tunnel: null, reason: 'no_tunnel_bound' };
+    const connected = this._server.hasConnection(String(t.id));
+    if (connected) return { ready: true, tunnel: t, reason: 'online' };
+    return { ready: false, tunnel: t, reason: 'tunnel_offline' };
+  }
+
+  isTunnelConnected(tunnelId) {
+    return this._server.hasConnection(String(tunnelId));
   }
 
   shutdown() {

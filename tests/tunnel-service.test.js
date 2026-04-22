@@ -143,9 +143,13 @@ test('formatPac emits SOCKS5 proxy clause for listed hosts', () => {
 
 // ---- service lifecycle ----
 
+// Tests bind real SOCKS5 listeners; pick an uncommon range so we don't collide
+// with a running dev server that may hold the default 18100-18199 pool.
+const TEST_PORT_RANGE = { min: 38100, max: 38199 };
+
 test('TunnelService create / enable / disable updates the tunnels table', async () => {
   const pool = createMockPool();
-  const svc = new TunnelService({ pool, logger: { log() {}, warn() {} } });
+  const svc = new TunnelService({ pool, logger: { log() {}, warn() {} }, portRange: TEST_PORT_RANGE });
 
   const tunnel = await svc.createTunnel({ departmentId: 1, name: '总部出口' });
   assert.ok(tunnel.id);
@@ -154,7 +158,7 @@ test('TunnelService create / enable / disable updates the tunnels table', async 
 
   const enabled = await svc.enableTunnel(tunnel.id);
   assert.equal(enabled.enabled, true);
-  assert.ok(enabled.localPort >= 18100 && enabled.localPort <= 18199);
+  assert.ok(enabled.localPort >= TEST_PORT_RANGE.min && enabled.localPort <= TEST_PORT_RANGE.max);
 
   const disabled = await svc.disableTunnel(tunnel.id);
   assert.equal(disabled.enabled, false);
@@ -166,7 +170,7 @@ test('TunnelService setBypassHosts persists and shapes PAC for bound browser', a
   const pool = createMockPool({
     browserInstances: [{ id: 100, tunnel_id: null }]
   });
-  const svc = new TunnelService({ pool, logger: { log() {}, warn() {} } });
+  const svc = new TunnelService({ pool, logger: { log() {}, warn() {} }, portRange: TEST_PORT_RANGE });
 
   const tunnel = await svc.createTunnel({ departmentId: 1, name: 'office' });
   await svc.enableTunnel(tunnel.id);
@@ -211,7 +215,7 @@ test('end-to-end: browser-bound SOCKS5 is proxied through WS tunnel to target', 
     browserInstances: [{ id: 500, tunnel_id: 42 }]
   });
 
-  const svc = new TunnelService({ pool, logger: { log() {}, warn() {} } });
+  const svc = new TunnelService({ pool, logger: { log() {}, warn() {} }, portRange: TEST_PORT_RANGE });
   const httpServer = http.createServer();
   svc.attachTo(httpServer);
   await new Promise((r) => httpServer.listen(0, '127.0.0.1', r));
