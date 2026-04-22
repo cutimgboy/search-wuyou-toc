@@ -22,7 +22,8 @@ const {
   sendChatMessage,
   inspectResumePreviewMeta,
   downloadResumeAttachment,
-  closeResumeDetail
+  closeResumeDetail,
+  buildRecommendQuotaStateExpression
 } = require('../src/services/boss-browser-commands');
 
 test('getUrl reads the current URL from the bound target', async () => {
@@ -276,6 +277,90 @@ test('clickRecommendGreet returns quota exhausted when top-level entitlement dia
   assert.equal(result.quotaExhausted, true);
   assert.equal(result.reason, 'boss_chat_quota_exhausted');
   assert.match(result.resultText, /今日沟通权益数已达上限/);
+});
+
+// Regression: 主判据改成 Boss 自己的 "business-block-wrap / business-block-dialog" 语义 class，
+// 因为付费拦截弹框文案在 2026-04 从"今日沟通权益数已达上限/需付费购买"被改成
+// "该职位今日沟通数已达上限/付费解锁上限"，正则扫文案曾漏检导致 run_id=10233 持续打招呼直到 iframe 崩。
+// 关键字扫描降级为 fallback，只用于 reason 细分或 Boss 改 class 时的兜底。
+function runQuotaExpression({ dialogText = '', selector = '.business-block-wrap' } = {}) {
+  const dialog = dialogText
+    ? {
+        innerText: dialogText,
+        className: selector.replace(/^\./, ''),
+        getBoundingClientRect() {
+          return { width: 900, height: 600, left: 0, top: 0, right: 900, bottom: 600 };
+        }
+      }
+    : null;
+  const fakeDocument = {
+    querySelectorAll(sel) {
+      if (!dialog) return [];
+      return sel === selector ? [dialog] : [];
+    }
+  };
+  const fakeWindow = {
+    getComputedStyle() {
+      return { display: 'block', visibility: 'visible', opacity: '1' };
+    }
+  };
+  const context = vm.createContext({
+    document: fakeDocument,
+    window: fakeWindow,
+    getComputedStyle: fakeWindow.getComputedStyle,
+    JSON,
+    Array,
+    RegExp,
+    Number
+  });
+  return JSON.parse(vm.runInContext(buildRecommendQuotaStateExpression(), context));
+}
+
+test('buildRecommendQuotaStateExpression uses business-block class as the primary blocked signal', () => {
+  const result = runQuotaExpression({
+    selector: '.business-block-wrap',
+    dialogText: '购买聊天加油包 该职位今日沟通数已达上限，付费解锁上限'
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.blocked, true);
+  assert.equal(result.source, 'business_block_class');
+  assert.equal(result.reason, 'boss_chat_quota_exhausted');
+  assert.match(result.dialogText, /该职位今日沟通数已达上限/);
+});
+
+test('buildRecommendQuotaStateExpression treats unknown business-block text as chat quota to fail closed', () => {
+  // 未来 Boss 再换新词时也不能漏：business-block 容器本身就是付费拦截，默认按 chat_quota 处理。
+  const result = runQuotaExpression({
+    selector: '.business-block-dialog',
+    dialogText: '购买会员 解锁更多权益'
+  });
+  assert.equal(result.blocked, true);
+  assert.equal(result.source, 'business_block_class');
+  assert.equal(result.reason, 'boss_chat_quota_exhausted');
+});
+
+test('buildRecommendQuotaStateExpression falls back to keyword scan on generic dialog when business-block class is absent', () => {
+  const result = runQuotaExpression({
+    selector: '.dialog-wrap.active',
+    dialogText: '今日沟通权益数已达上限，需付费购买'
+  });
+  assert.equal(result.blocked, true);
+  assert.equal(result.source, 'keyword_fallback');
+  assert.equal(result.reason, 'boss_chat_quota_exhausted');
+});
+
+test('buildRecommendQuotaStateExpression returns blocked=false when no dialog is visible', () => {
+  const result = runQuotaExpression({ dialogText: '' });
+  assert.equal(result.ok, true);
+  assert.equal(result.blocked, false);
+});
+
+test('buildRecommendQuotaStateExpression ignores unrelated generic dialogs without blocker class or quota keywords', () => {
+  const result = runQuotaExpression({
+    selector: '.dialog-wrap.active',
+    dialogText: '提示 您确定要关闭当前窗口吗？ 取消 确定'
+  });
+  assert.equal(result.blocked, false);
 });
 
 test('clickRecommendGreet no longer reports success when post-click state stays pending', async () => {

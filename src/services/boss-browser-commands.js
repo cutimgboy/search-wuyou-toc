@@ -1303,7 +1303,24 @@ async function inspectRecommendQuotaState({
 function buildRecommendQuotaStateExpression() {
   return `(() => {
     try {
-      const keywordPattern = /今日沟通权益数已达上限|沟通权益数已达上限|需付费购买/;
+      // 以 Boss 前端的语义 class 为主判据：
+      //   .business-block-wrap / .business-block-dialog 是 Boss 自己命名的"业务拦截弹窗"容器，
+      //   任何付费/权益拦截（沟通上限、查看上限、下载上限等）都套这层 wrapper。
+      //   这层契约比弹框文案稳得多（文案已经从"今日沟通权益数已达上限/需付费购买"
+      //   改成"该职位今日沟通数已达上限/付费解锁上限"至少一次）。
+      //
+      // 文案关键字只做 reason 细分（用于日志 / API 反馈文案），不作为 blocked 主判据。
+      // 兜底：如果哪天 Boss 改掉了 business-block class，仍然用旧文案关键字在通用 dialog
+      //      容器里再扫一遍，保留最后一道防线。
+      const BUSINESS_BLOCK_SELECTORS = ['.business-block-wrap', '.business-block-dialog'];
+      const FALLBACK_DIALOG_SELECTORS = [
+        '.dialog-wrap.active',
+        '.boss-dialog__wrapper',
+        '.boss-popup__wrapper',
+        '.dialog-container'
+      ];
+      const FALLBACK_KEYWORD_PATTERN = /今日沟通(?:权益)?数已达上限|沟通权益数已达上限|需付费购买|付费解锁上限|购买聊天加油包/;
+
       const isVisible = (el) => {
         if (!el) return false;
         const style = window.getComputedStyle(el);
@@ -1315,26 +1332,53 @@ function buildRecommendQuotaStateExpression() {
           && rect.height > 0;
       };
 
-      const selectors = [
-        '.dialog-wrap.active',
-        '.boss-dialog__wrapper',
-        '.business-block-wrap',
-        '.boss-popup__wrapper',
-        '.dialog-container'
-      ];
+      const collectVisible = (selectors) => {
+        const nodes = selectors
+          .flatMap((selector) => Array.from(document.querySelectorAll(selector)))
+          .filter((el, index, arr) => arr.indexOf(el) === index);
+        return nodes.filter(isVisible);
+      };
 
-      const candidates = selectors
-        .flatMap((selector) => Array.from(document.querySelectorAll(selector)))
-        .filter((el, index, arr) => arr.indexOf(el) === index);
+      const classifyReason = (text) => {
+        if (/沟通|打招呼|聊天|加油包/.test(text)) return 'boss_chat_quota_exhausted';
+        if (/查看|看简历/.test(text)) return 'boss_view_quota_exhausted';
+        if (/下载|简历库/.test(text)) return 'boss_resume_quota_exhausted';
+        // inspectRecommendQuotaState 目前只在 greet 流程中调用，看到未知付费拦截
+        // 时默认也按 chat_quota 处理，让上层走停排逻辑，总比漏掉好。
+        return 'boss_chat_quota_exhausted';
+      };
 
-      for (const el of candidates) {
-        if (!isVisible(el)) continue;
+      const pickText = (nodes) => {
+        for (const el of nodes) {
+          const text = (el.innerText || '').replace(/\\s+/g, ' ').trim();
+          if (text) return text;
+        }
+        return '';
+      };
+
+      // 主判据：business-block class 可见
+      const blockers = collectVisible(BUSINESS_BLOCK_SELECTORS);
+      if (blockers.length > 0) {
+        const text = pickText(blockers);
+        return JSON.stringify({
+          ok: true,
+          blocked: true,
+          reason: classifyReason(text),
+          source: 'business_block_class',
+          dialogText: text.slice(0, 200)
+        });
+      }
+
+      // 兜底：通用 dialog 容器 + 已知关键字
+      const fallbacks = collectVisible(FALLBACK_DIALOG_SELECTORS);
+      for (const el of fallbacks) {
         const text = (el.innerText || '').replace(/\\s+/g, ' ').trim();
-        if (text && keywordPattern.test(text)) {
+        if (text && FALLBACK_KEYWORD_PATTERN.test(text)) {
           return JSON.stringify({
             ok: true,
             blocked: true,
-            reason: 'boss_chat_quota_exhausted',
+            reason: classifyReason(text),
+            source: 'keyword_fallback',
             dialogText: text.slice(0, 200)
           });
         }
@@ -3984,6 +4028,7 @@ module.exports = {
   scrollChatList,
   inspectFullChatDataSources,
   scrollChatListToUid,
+  buildRecommendQuotaStateExpression,
 };
 
 async function scrollChatList({
