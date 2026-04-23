@@ -21,6 +21,7 @@ const { SourceLoopService } = require('./services/source-loop-service');
 const { FollowupLoopService } = require('./services/followup-loop-service');
 const { LlmEvaluator } = require('./services/llm-evaluator');
 const { BrowserInstanceManager } = require('./services/browser-instance-manager');
+const { BrowserHealthTracker } = require('./services/browser-health-tracker');
 const { ChromeLauncher } = require('./services/chrome-launcher');
 const { ComputeUsePushService } = require('./services/compute-use-push-service');
 const { TunnelService } = require('./services/tunnel-service');
@@ -170,6 +171,13 @@ async function buildProxyConfig(instanceId) {
 // Expose for admin restart endpoint.
 global.__buildProxyConfig = buildProxyConfig;
 
+// Track health-check backoff per instance so a single mis-configured instance
+// (e.g. debug_port points at a Chrome holding a different profile) can't
+// flood the log every 15s. The admin restart endpoint clears the state to
+// give a fresh start after manual intervention.
+const healthTracker = new BrowserHealthTracker();
+global.__clearHealthBackoff = (id) => healthTracker.reset(id);
+
 // Remember the proxy config signature each Chrome was launched with. When it
 // drifts (bind/unbind tunnel, enable/disable tunnel), the running Chrome is
 // still using its old --proxy-server from its command line, so we must
@@ -299,7 +307,9 @@ async function checkBrowserInstancesHealth() {
           }
           continue;
         }
-        if (instance.status === 'offline') {
+        if (healthTracker.recordSuccess(instance.id)) {
+          console.log(`[health] ${label}: back online`);
+        } else if (instance.status === 'offline' || instance.status === 'permanently_offline') {
           console.log(`[health] ${label}: back online`);
         }
         await pool.query(
@@ -307,16 +317,29 @@ async function checkBrowserInstancesHealth() {
           [instance.id]
         );
       } else {
+        if (!healthTracker.shouldAttempt(instance.id)) {
+          if (healthTracker.consumePermanentNotification(instance.id)) {
+            const reason = healthTracker.getReason(instance.id) || 'unknown';
+            console.error(`[health] ${label}: paused auto-restart after repeated failures (last error: ${reason}). Use the admin page to clear the state once the config is fixed.`);
+            await pool.query(
+              "update browser_instances set status = 'permanently_offline', updated_at = now() where id = $1",
+              [instance.id]
+            );
+          }
+          continue;
+        }
         console.warn(`[health] ${label} (${instance.cdp_endpoint}): offline, restarting...`);
         try {
           await launcher.ensureRunning();
           launchedProxySignatures.set(instance.id, wantSig);
+          healthTracker.recordSuccess(instance.id);
           await pool.query(
             "update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1",
             [instance.id]
           );
           console.log(`[health] ${label}: restarted`);
         } catch (err) {
+          healthTracker.recordFailure(instance.id, err.message);
           await pool.query(
             "update browser_instances set status = 'offline', updated_at = now() where id = $1",
             [instance.id]

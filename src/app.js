@@ -1904,11 +1904,21 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (!cdpEndpoint || !userDataDir || !downloadDir) {
         return res.status(400).json({ error: 'missing_fields', message: 'cdpEndpoint, userDataDir, downloadDir 必填' });
       }
-      const result = await pool?.query(`
-        insert into browser_instances (boss_account_id, instance_name, cdp_endpoint, user_data_dir, download_dir, debug_port, host, tunnel_id)
-        values ($1, $2, $3, $4, $5, $6, $7, $8) returning *
-      `, [bossAccountId, instanceName || null, cdpEndpoint, userDataDir, downloadDir, debugPort || null, host || 'localhost', tunnelId || null]);
-      res.json({ item: result.rows[0] });
+      try {
+        const result = await pool?.query(`
+          insert into browser_instances (boss_account_id, instance_name, cdp_endpoint, user_data_dir, download_dir, debug_port, host, tunnel_id)
+          values ($1, $2, $3, $4, $5, $6, $7, $8) returning *
+        `, [bossAccountId, instanceName || null, cdpEndpoint, userDataDir, downloadDir, debugPort || null, host || 'localhost', tunnelId || null]);
+        res.json({ item: result.rows[0] });
+      } catch (err) {
+        if (err && err.code === '23505') {
+          return res.status(409).json({
+            error: 'duplicate_instance',
+            message: '端口或 profile 目录已被其它浏览器实例占用，无法新增'
+          });
+        }
+        throw err;
+      }
     } catch (error) { next(error); }
   });
 
@@ -1919,21 +1929,31 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       }
       const { instanceName, cdpEndpoint, userDataDir, downloadDir, debugPort, host, status, tunnelId } = req.body;
       const tunnelIdParam = tunnelId === undefined ? undefined : (tunnelId === null || tunnelId === '' ? null : Number(tunnelId));
-      const result = await pool?.query(`
-        update browser_instances
-        set instance_name = coalesce($2, instance_name),
-            cdp_endpoint = coalesce($3, cdp_endpoint),
-            user_data_dir = coalesce($4, user_data_dir),
-            download_dir = coalesce($5, download_dir),
-            debug_port = coalesce($6, debug_port),
-            host = coalesce($7, host),
-            status = coalesce($8, status),
-            tunnel_id = case when $10::boolean then $9::bigint else tunnel_id end,
-            updated_at = now()
-        where id = $1 returning *
-      `, [req.params.id, instanceName, cdpEndpoint, userDataDir, downloadDir, debugPort, host, status, tunnelIdParam ?? null, tunnelIdParam !== undefined]);
-      if (!result.rows[0]) return res.status(404).json({ error: 'not_found' });
-      res.json({ item: result.rows[0] });
+      try {
+        const result = await pool?.query(`
+          update browser_instances
+          set instance_name = coalesce($2, instance_name),
+              cdp_endpoint = coalesce($3, cdp_endpoint),
+              user_data_dir = coalesce($4, user_data_dir),
+              download_dir = coalesce($5, download_dir),
+              debug_port = coalesce($6, debug_port),
+              host = coalesce($7, host),
+              status = coalesce($8, status),
+              tunnel_id = case when $10::boolean then $9::bigint else tunnel_id end,
+              updated_at = now()
+          where id = $1 returning *
+        `, [req.params.id, instanceName, cdpEndpoint, userDataDir, downloadDir, debugPort, host, status, tunnelIdParam ?? null, tunnelIdParam !== undefined]);
+        if (!result.rows[0]) return res.status(404).json({ error: 'not_found' });
+        res.json({ item: result.rows[0] });
+      } catch (err) {
+        if (err && err.code === '23505') {
+          return res.status(409).json({
+            error: 'duplicate_instance',
+            message: '端口或 profile 目录已被其它浏览器实例占用，无法修改'
+          });
+        }
+        throw err;
+      }
     } catch (error) { next(error); }
   });
 
@@ -2140,6 +2160,9 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       });
       try {
         await launcher.restart();
+        if (typeof global.__clearHealthBackoff === 'function') {
+          global.__clearHealthBackoff(instance.id);
+        }
         await pool?.query("update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1", [instance.id]);
         res.json({ ok: true, message: '浏览器已重启', proxy: proxyConfig });
       } catch (err) {

@@ -192,6 +192,18 @@ alter table browser_instances
 
 create index if not exists browser_instances_tunnel_idx on browser_instances (tunnel_id);
 
+-- Prevent duplicate port / profile registration. Root cause of the infinite
+-- "Chrome did not become ready at ..." restart loop: admin creates a new
+-- instance pointing at a user_data_dir already occupied by another running
+-- Chrome on a different debug_port, so every auto-restart is killed by the
+-- profile's SingletonLock.
+create unique index if not exists browser_instances_host_port_uidx
+  on browser_instances (host, debug_port)
+  where debug_port is not null;
+
+create unique index if not exists browser_instances_user_data_dir_uidx
+  on browser_instances (user_data_dir);
+
 -- Drop legacy per-instance tunnel fields if present (replaced by shared tunnels table).
 drop index if exists browser_instances_tunnel_token_unique;
 alter table browser_instances drop column if exists tunnel_enabled;

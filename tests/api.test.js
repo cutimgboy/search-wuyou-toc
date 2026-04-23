@@ -5081,6 +5081,56 @@ test('GET /api/admin/browser-instances scopes dept_admin to current department',
   assert.equal(response.body.items[0].id, 31);
 });
 
+test('POST /api/admin/browser-instances maps unique_violation to a 409 duplicate_instance', async () => {
+  const pool = {
+    query() {
+      const err = new Error('duplicate key value violates unique constraint "browser_instances_host_port_uidx"');
+      err.code = '23505';
+      throw err;
+    }
+  };
+  const app = createAuthedApp({
+    user: { id: 1, role: 'system_admin' },
+    pool
+  });
+
+  const response = await request(app)
+    .post('/api/admin/browser-instances')
+    .send({
+      bossAccountId: 1,
+      cdpEndpoint: 'http://127.0.0.1:9225',
+      userDataDir: '~/.chrome-boss-profiles/18633207297',
+      downloadDir: '~/.chrome-boss-downloads/18633207297',
+      debugPort: 9225,
+      host: 'localhost'
+    });
+
+  assert.equal(response.status, 409);
+  assert.equal(response.body.error, 'duplicate_instance');
+  assert.match(response.body.message, /端口|profile/);
+});
+
+test('PATCH /api/admin/browser-instances/:id maps unique_violation to a 409 duplicate_instance', async () => {
+  const pool = {
+    query() {
+      const err = new Error('duplicate key value violates unique constraint "browser_instances_user_data_dir_uidx"');
+      err.code = '23505';
+      throw err;
+    }
+  };
+  const app = createAuthedApp({
+    user: { id: 1, role: 'system_admin' },
+    pool
+  });
+
+  const response = await request(app)
+    .patch('/api/admin/browser-instances/6')
+    .send({ debugPort: 9223 });
+
+  assert.equal(response.status, 409);
+  assert.equal(response.body.error, 'duplicate_instance');
+});
+
 test('POST /api/browser/type types text into the active HR browser instance', async () => {
   const { BossCdpClient } = require('../src/services/boss-cdp-client');
   const originalTypeTextOnAnyPage = BossCdpClient.prototype.typeTextOnAnyPage;
