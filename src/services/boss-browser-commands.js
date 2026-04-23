@@ -517,8 +517,26 @@ function buildRecommendStateExpression() {
         .map((node) => (node.textContent || '').trim())
         .find(Boolean) || null
       : null;
-    const bodyText = (recDoc.body?.innerText || '').replace(/\\s+/g, ' ').trim();
-    const similarCandidatesVisible = bodyText.includes('为你推荐') && bodyText.includes('相似');
+    // Avoid recDoc.body.innerText: once recommend list accumulates 200+ cards
+    // (40k+ DOM nodes) the full-body text dump forces a synchronous layout that
+    // blows past our 10s poll window and starves other probes. Scope the
+    // "为你推荐/相似" detection to the detail subtree only; when detail is closed
+    // there is no similar-candidate section anyway.
+    let similarCandidatesVisible = false;
+    if (detailWrap) {
+      const scope = detailWrap.parentElement || detailWrap;
+      const similarNode = scope.querySelector(
+        '.similar-candidate, .similar-candidate-wrap, .similar-wrap, [class*="similar-candidate"], [class*="similar-wrap"], [class*="recommend-similar"]'
+      );
+      if (similarNode && isVisible(recDoc, similarNode)) {
+        similarCandidatesVisible = true;
+      } else {
+        // Scoped textual fallback: limit to detailWrap subtree (a few hundred
+        // nodes) instead of the full body (tens of thousands of nodes).
+        const scopedText = ((scope.textContent || '').replace(/\\s+/g, ' ').trim()).slice(0, 4000);
+        similarCandidatesVisible = scopedText.includes('为你推荐') && scopedText.includes('相似');
+      }
+    }
 
     return JSON.stringify({
       ok: true,

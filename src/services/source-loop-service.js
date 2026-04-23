@@ -152,18 +152,17 @@ class SourceLoopService {
       }
     }
 
-    // Phase 2: Wait for recommend iframe to load (poll up to 10s)
-    const stateDeadline = Date.now() + 10_000;
-    let iframeReady = false;
-    while (Date.now() < stateDeadline) {
-      try {
-        const state = await runner.inspectRecommendState({ runId });
-        if (state?.ok) { iframeReady = true; break; }
-      } catch (error) {
-        // retry
-      }
-      await new Promise((r) => setTimeout(r, 1_500));
-    }
+    // Phase 2: Wait for recommend iframe to load. Tolerant of transient
+    // frame_unavailable caused by BOSS SPA re-renders; falls back to a forced
+    // renavigate before giving up.
+    const iframeReady = await this.#ensureRecommendFrameAlive({
+      runId,
+      runner,
+      jobContext,
+      totalTimeoutMs: 20_000,
+      allowRenavigate: true,
+      reason: 'phase2_initial_wait'
+    });
     if (!iframeReady) {
       await this.#failRun(runId, 'recommend_state_failed:iframe_not_loaded_after_polling', stats);
       return { ok: false, stats, reason: 'recommend_state_unavailable' };
@@ -272,11 +271,45 @@ class SourceLoopService {
       }
 
       let listResult;
-      try {
-        listResult = await runner.inspectRecommendList({ runId, limit: effectiveTargetCount + this.maxSkips });
-      } catch (error) {
-        await this.#failRun(runId, `recommend_list_failed:${error.message}`, stats);
-        return { ok: false, stats, reason: 'recommend_list_unavailable' };
+      {
+        const maxListAttempts = 3;
+        let listError = null;
+        let listDone = false;
+        for (let attempt = 0; attempt < maxListAttempts; attempt++) {
+          try {
+            listResult = await runner.inspectRecommendList({
+              runId,
+              limit: effectiveTargetCount + this.maxSkips
+            });
+            listDone = true;
+            break;
+          } catch (error) {
+            listError = error;
+            const msg = error?.message || '';
+            const transient = /boss_recommend_frame_unavailable|boss_recommend_state_unavailable|boss_recommend_no_cards/.test(msg);
+            if (!transient || attempt === maxListAttempts - 1) break;
+            await this.#recordEvent(runId, {
+              eventId: `source-loop-list-retry:${runId}:${Date.now()}`,
+              eventType: 'source_loop_warning',
+              stage: 'source_loop',
+              message: `recommend list transient error (attempt ${attempt + 1}): ${msg}`,
+              payload: { attempt: attempt + 1, error: msg }
+            });
+            const recovered = await this.#ensureRecommendFrameAlive({
+              runId,
+              runner,
+              jobContext,
+              totalTimeoutMs: 20_000,
+              allowRenavigate: true,
+              reason: `phase3_list_attempt_${attempt + 1}`
+            });
+            if (!recovered) break;
+          }
+        }
+        if (!listDone) {
+          await this.#failRun(runId, `recommend_list_failed:${listError?.message || 'unknown'}`, stats);
+          return { ok: false, stats, reason: 'recommend_list_unavailable' };
+        }
       }
 
       const candidates = listResult.candidates || [];
@@ -902,6 +935,60 @@ class SourceLoopService {
         ...stats
       }
     });
+  }
+
+  // Returns true when the recommend iframe becomes (or already is) reachable.
+  // Used by both the initial Phase-2 wait and mid-run recovery so that transient
+  // `boss_recommend_frame_unavailable` (BOSS SPA re-render, brief contentDocument
+  // null during list lazy-load) do not kill the whole run.
+  async #ensureRecommendFrameAlive({
+    runId,
+    runner,
+    jobContext,
+    totalTimeoutMs = 20_000,
+    allowRenavigate = true,
+    reason = 'recover'
+  } = {}) {
+    const pollOnce = async (deadline) => {
+      while (Date.now() < deadline) {
+        try {
+          const state = await runner.inspectRecommendState({ runId });
+          if (state?.ok) return true;
+        } catch (_) {
+          // transient — keep polling
+        }
+        await new Promise((r) => setTimeout(r, 1_500));
+      }
+      return false;
+    };
+
+    const firstWindow = Math.min(totalTimeoutMs, 10_000);
+    if (await pollOnce(Date.now() + firstWindow)) {
+      return true;
+    }
+
+    if (!allowRenavigate) {
+      return false;
+    }
+
+    await this.#recordEvent(runId, {
+      eventId: `source-loop-frame-recover:${runId}:${Date.now()}`,
+      eventType: 'source_loop_warning',
+      stage: 'source_loop',
+      message: `recommend frame unavailable, forcing renavigate (${reason})`,
+      payload: { reason }
+    });
+
+    try {
+      const recommendUrl = buildRecommendInitialUrl(jobContext?.bossEncryptJobId || null);
+      await runner.navigateTo({ runId, url: recommendUrl, force: true });
+    } catch (_) {
+      // fall through to second poll; even a failed renavigate sometimes
+      // settles BOSS back into a valid state after another beat
+    }
+
+    const secondWindow = Math.max(totalTimeoutMs - firstWindow, 10_000);
+    return pollOnce(Date.now() + secondWindow);
   }
 
   async #recordEvent(runId, { eventId, eventType, stage, message, payload }) {
