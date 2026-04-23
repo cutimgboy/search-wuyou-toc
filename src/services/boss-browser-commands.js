@@ -1977,8 +1977,11 @@ async function sendChatMessage({
   }
 
   if (typeof cdpClient.dispatchInsertText === 'function') {
-    for (let ci = 0; ci < text.length; ci++) {
-      await cdpClient.dispatchInsertText({ targetId, urlPrefix, text: text[ci] });
+    // 按 Unicode code point 切分，避免 emoji/surrogate pair 被按 UTF-16 code unit 拆成两半，
+    // 那样 Input.insertText 会收到孤立代理码点被替换成 U+FFFD，在聊天里呈现为 "??"。
+    const chars = Array.from(text);
+    for (let ci = 0; ci < chars.length; ci++) {
+      await cdpClient.dispatchInsertText({ targetId, urlPrefix, text: chars[ci] });
       const charDelay = 80 + Math.random() * 120;
       await new Promise((resolve) => setTimeout(resolve, charDelay));
       if (ci > 0 && ci % (4 + Math.floor(Math.random() * 4)) === 0) {
