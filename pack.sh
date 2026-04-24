@@ -40,6 +40,41 @@ set_env_default() {
   fi
 }
 
+
+CUSTOMER_LICENSE_FORBIDDEN_REGEX='LICENSE_SERVER_(ENABLED|STORE_FILE|ADMIN_TOKEN|PRIVATE_KEY(_FILE)?)|/api/license-server/(codes|admin)|src/services/license-server-(service|store)\.js|scripts/license-server-cli\.js|license-server-(service|store|cli)\.js'
+
+fail_forbidden_license_hits() {
+  local label="$1"
+  local hits="$2"
+
+  if [ -n "$hits" ]; then
+    log_error "客户交付边界审计失败：${label} 中存在供应商授权服务器代码/配置"
+    printf '%s\n' "$hits"
+    log_error "供应商发码、吊销、签名和管理接口只能存在于独立仓库: ../search-boss-license-server"
+    exit 1
+  fi
+}
+
+audit_customer_license_boundary() {
+  local package_hits
+  local image_hits
+
+  log_info "客户交付边界审计：确认无供应商授权服务器代码/配置..."
+  package_hits=$(grep -RIE "${CUSTOMER_LICENSE_FORBIDDEN_REGEX}" \
+    "${PACK_DIR}/docker-compose.yml" \
+    "${PACK_DIR}/install.sh" \
+    "${PACK_DIR}/.env.template" \
+    2>/dev/null || true)
+  fail_forbidden_license_hits "交付配置" "$package_hits"
+
+  image_hits=$(docker run --rm --entrypoint sh "search-boss:${VERSION}" -c \
+    "find /app -type f \\( -name 'license-server-service.js' -o -name 'license-server-store.js' -o -name 'license-server-cli.js' -o -name 'license-server-service.jsc' -o -name 'license-server-store.jsc' -o -name 'license-server-cli.jsc' \\) 2>/dev/null; \
+     grep -rsE 'LICENSE_SERVER_(ENABLED|STORE_FILE|ADMIN_TOKEN|PRIVATE_KEY(_FILE)?)|/api/license-server/(codes|admin)' /app/src /app/scripts /app/public 2>/dev/null || true")
+  fail_forbidden_license_hits "镜像" "$image_hits"
+
+  log_info "  审计通过：客户交付不包含供应商授权服务器代码/配置"
+}
+
 # --- 前置检查 ---
 if ! docker info &>/dev/null 2>&1; then
   log_error "Docker daemon 未启动"
@@ -171,9 +206,14 @@ fi
 
 echo ""
 
-# --- Step 5: 镜像审计（客户交付模式下必须无 tunnel 残留） ---
+# --- Step 5: 客户交付授权边界审计（必须无供应商发码/签名/管理能力）---
+audit_customer_license_boundary
+
+echo ""
+
+# --- Step 6: 镜像审计（客户交付模式下必须无 tunnel 残留） ---
 if [ "$WITH_TUNNEL" != "true" ]; then
-  log_info "[5/5] 镜像审计：确认无 tunnel 残留..."
+  log_info "[6/6] 镜像审计：确认无 tunnel 残留..."
   AUDIT_HITS=$(docker run --rm --entrypoint sh "search-boss:${VERSION}" -c \
     "find /app -type f \( -name 'tunnel-*' -o -name 'socks5-*' -o -name 'tunnel-setup.html' -o -name 'license-server-*' -o -name 'generate-license.js' \) 2>/dev/null; \
      grep -rsE '/tunnel/(ws|pac|setup|install|client)|LICENSE_SERVER_|license-server-service|license-server-store|license-server-cli|generate-license\.js' /app/src /app/public /app/scripts /app/docker-compose.yml /app/.env.template 2>/dev/null || true" \
@@ -187,12 +227,13 @@ if [ "$WITH_TUNNEL" != "true" ]; then
   fi
   log_info "  审计通过：镜像内无 tunnel / 供应商授权服务器残留"
 else
-  log_warn "[5/5] 跳过镜像审计（WITH_TUNNEL=true）"
+  log_warn "[6/6] 跳过镜像审计（WITH_TUNNEL=true）"
 fi
 
 echo ""
 log_info "交付目录已就绪: ${PACK_DIR}/"
 log_info "架构: ${BUILD_ARCH}"
 log_info "浏览器配置: ${PACK_PROFILE}"
+log_info "授权服务器: 已剥离（独立仓库 ../search-boss-license-server）"
 log_info "Tunnel 子系统: $([ "$WITH_TUNNEL" = "true" ] && echo "已包含（内部）" || echo "已剥离（客户交付）")"
 log_info "下一步: 通过 deliver.sh 生成通用交付包；授权码由独立供应商授权服务器签发"
