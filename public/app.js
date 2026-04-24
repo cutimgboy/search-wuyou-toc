@@ -69,7 +69,7 @@ function createBrowserInstanceAdminModalForm(nextPort = 9223) {
     userDataDir: '~/.chrome-boss-profiles/<账号>',
     downloadDir: '~/.chrome-boss-downloads/<账号>',
     debugPort: String(nextPort),
-    host: 'localhost',
+    host: '127.0.0.1',
     status: 'idle',
     tunnelId: '',
     bossDisabled: false,
@@ -2742,11 +2742,12 @@ function renderAdminResourceModals() {
             : '<option value=\"\">无可用账号</option>'
         })}
         ${renderAdminTextInput({ label: '实例名称', id: 'bi-name', placeholder: '如：Chrome-HR1', value: biForm.instanceName, modalKey: 'bi', field: 'instanceName' })}
-        ${renderAdminTextInput({ label: 'CDP 端点', id: 'bi-cdp', required: true, placeholder: 'http://127.0.0.1:9222', value: biForm.cdpEndpoint, modalKey: 'bi', field: 'cdpEndpoint' })}
-        ${renderAdminTextInput({ label: '用户数据目录', id: 'bi-userdata', required: true, placeholder: '/path/to/chrome-profile', value: biForm.userDataDir, modalKey: 'bi', field: 'userDataDir' })}
-        ${renderAdminTextInput({ label: '下载目录', id: 'bi-download', required: true, placeholder: '/path/to/downloads', value: biForm.downloadDir, modalKey: 'bi', field: 'downloadDir' })}
-        ${renderAdminTextInput({ label: '调试端口', id: 'bi-port', type: 'number', placeholder: '9222', value: biForm.debugPort, modalKey: 'bi', field: 'debugPort' })}
-        ${renderAdminTextInput({ label: '主机', id: 'bi-host', placeholder: 'localhost', value: biForm.host, modalKey: 'bi', field: 'host' })}
+        <p class="form-hint" style="margin-top:-4px">CDP 端点、调试端口和目录由系统按 BOSS 账号自动生成，保存时不可手动修改。</p>
+        ${renderAdminTextInput({ label: 'CDP 端点', id: 'bi-cdp', required: true, placeholder: 'http://127.0.0.1:9222', value: biForm.cdpEndpoint, modalKey: 'bi', field: 'cdpEndpoint', disabled: true })}
+        ${renderAdminTextInput({ label: '用户数据目录', id: 'bi-userdata', required: true, placeholder: '/path/to/chrome-profile', value: biForm.userDataDir, modalKey: 'bi', field: 'userDataDir', disabled: true })}
+        ${renderAdminTextInput({ label: '下载目录', id: 'bi-download', required: true, placeholder: '/path/to/downloads', value: biForm.downloadDir, modalKey: 'bi', field: 'downloadDir', disabled: true })}
+        ${renderAdminTextInput({ label: '调试端口', id: 'bi-port', type: 'number', placeholder: '9222', value: biForm.debugPort, modalKey: 'bi', field: 'debugPort', disabled: true })}
+        ${renderAdminTextInput({ label: '主机', id: 'bi-host', placeholder: '127.0.0.1', value: biForm.host, modalKey: 'bi', field: 'host', disabled: true })}
         ${renderAdminSelect({
           label: '绑定网络隧道（可选）',
           id: 'bi-tunnel',
@@ -3041,7 +3042,8 @@ function onBiAccountChange(baId) {
     instanceName: 'Chrome-' + label.replace(/BOSS$/, '').trim(),
     userDataDir: '~/.chrome-boss-profiles/' + key,
     downloadDir: '~/.chrome-boss-downloads/' + key,
-    cdpEndpoint: 'http://127.0.0.1:' + port
+    cdpEndpoint: 'http://127.0.0.1:' + port,
+    host: '127.0.0.1'
   });
   render();
 }
@@ -3052,30 +3054,21 @@ async function submitBrowserInstance(e) {
     editId: id,
     bossAccountId,
     instanceName,
-    cdpEndpoint,
-    userDataDir,
-    downloadDir,
-    debugPort,
-    host,
     status,
     tunnelId
   } = state.adminModalForms.bi;
   const safeInstanceName = instanceName.trim();
-  const safeCdpEndpoint = cdpEndpoint.trim();
-  const safeUserDataDir = userDataDir.trim();
-  const safeDownloadDir = downloadDir.trim();
-  const safeHost = host.trim() || 'localhost';
   const safeTunnelId = tunnelId ? Number(tunnelId) : null;
   try {
     if (id) {
       await fetchJson('/api/admin/browser-instances/' + id, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ instanceName: safeInstanceName, cdpEndpoint: safeCdpEndpoint, userDataDir: safeUserDataDir, downloadDir: safeDownloadDir, debugPort: debugPort || null, host: safeHost, status, tunnelId: safeTunnelId })
+        body: JSON.stringify({ instanceName: safeInstanceName, status, tunnelId: safeTunnelId })
       });
     } else {
       await fetchJson('/api/admin/browser-instances', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bossAccountId, instanceName: safeInstanceName, cdpEndpoint: safeCdpEndpoint, userDataDir: safeUserDataDir, downloadDir: safeDownloadDir, debugPort: debugPort || null, host: safeHost, tunnelId: safeTunnelId })
+        body: JSON.stringify({ bossAccountId, instanceName: safeInstanceName, tunnelId: safeTunnelId })
       });
     }
     closeModal('bi-modal');

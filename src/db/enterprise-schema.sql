@@ -197,8 +197,10 @@ create index if not exists browser_instances_tunnel_idx on browser_instances (tu
 -- instance pointing at a user_data_dir already occupied by another running
 -- Chrome on a different debug_port, so every auto-restart is killed by the
 -- profile's SingletonLock.
-create unique index if not exists browser_instances_host_port_uidx
-  on browser_instances (host, debug_port)
+drop index if exists browser_instances_host_port_uidx;
+
+create unique index if not exists browser_instances_debug_port_uidx
+  on browser_instances (debug_port)
   where debug_port is not null;
 
 create unique index if not exists browser_instances_user_data_dir_uidx

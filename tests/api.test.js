@@ -5110,6 +5110,69 @@ test('POST /api/admin/browser-instances maps unique_violation to a 409 duplicate
   assert.match(response.body.message, /端口|profile/);
 });
 
+test('POST /api/admin/browser-instances derives immutable endpoint and paths from BOSS account', async () => {
+  let insertParams = null;
+  const pool = {
+    query(sql, params) {
+      if (sql.includes('from boss_accounts') && sql.includes('where id = $1')) {
+        assert.deepEqual(params, [7]);
+        return { rows: [{ id: 7, boss_login_name: 'boss_18633207297', display_name: '测试BOSS' }] };
+      }
+      if (sql.includes('from browser_instances') && sql.includes('debug_port')) {
+        return { rows: [{ debug_port: 9222 }] };
+      }
+      if (sql.includes('insert into browser_instances')) {
+        insertParams = params;
+        return {
+          rows: [{
+            id: 33,
+            boss_account_id: params[0],
+            instance_name: params[1],
+            cdp_endpoint: params[2],
+            user_data_dir: params[3],
+            download_dir: params[4],
+            debug_port: params[5],
+            host: params[6],
+            tunnel_id: params[7]
+          }]
+        };
+      }
+      return { rows: [] };
+    }
+  };
+  const app = createAuthedApp({
+    user: { id: 1, role: 'system_admin' },
+    pool
+  });
+
+  const response = await request(app)
+    .post('/api/admin/browser-instances')
+    .send({
+      bossAccountId: 7,
+      instanceName: 'Chrome-测试',
+      cdpEndpoint: 'http://evil.example.test:9999',
+      userDataDir: '/tmp/wrong-profile',
+      downloadDir: '/tmp/wrong-downloads',
+      debugPort: 9999,
+      host: 'evil.example.test',
+      tunnelId: 4
+    });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(insertParams, [
+    7,
+    'Chrome-测试',
+    'http://127.0.0.1:9223',
+    '~/.chrome-boss-profiles/18633207297',
+    '~/.chrome-boss-downloads/18633207297',
+    9223,
+    '127.0.0.1',
+    4
+  ]);
+  assert.equal(response.body.item.cdp_endpoint, 'http://127.0.0.1:9223');
+  assert.equal(response.body.item.debug_port, 9223);
+});
+
 test('PATCH /api/admin/browser-instances/:id maps unique_violation to a 409 duplicate_instance', async () => {
   const pool = {
     query() {
@@ -5129,6 +5192,60 @@ test('PATCH /api/admin/browser-instances/:id maps unique_violation to a 409 dupl
 
   assert.equal(response.status, 409);
   assert.equal(response.body.error, 'duplicate_instance');
+});
+
+test('PATCH /api/admin/browser-instances/:id does not update generated endpoint, profile, or port fields', async () => {
+  let updateSql = '';
+  let updateParams = null;
+  const pool = {
+    query(sql, params) {
+      if (sql.includes('update browser_instances')) {
+        updateSql = sql;
+        updateParams = params;
+        return {
+          rows: [{
+            id: Number(params[0]),
+            instance_name: params[1],
+            cdp_endpoint: 'http://127.0.0.1:9223',
+            user_data_dir: '~/.chrome-boss-profiles/18633207297',
+            download_dir: '~/.chrome-boss-downloads/18633207297',
+            debug_port: 9223,
+            host: '127.0.0.1',
+            status: params[2],
+            tunnel_id: params[3]
+          }]
+        };
+      }
+      return { rows: [] };
+    }
+  };
+  const app = createAuthedApp({
+    user: { id: 1, role: 'system_admin' },
+    pool
+  });
+
+  const response = await request(app)
+    .patch('/api/admin/browser-instances/6')
+    .send({
+      instanceName: 'Chrome-新名称',
+      cdpEndpoint: 'http://evil.example.test:9999',
+      userDataDir: '/tmp/wrong-profile',
+      downloadDir: '/tmp/wrong-downloads',
+      debugPort: 9999,
+      host: 'evil.example.test',
+      status: 'offline',
+      tunnelId: 8
+    });
+
+  assert.equal(response.status, 200);
+  assert.doesNotMatch(updateSql, /cdp_endpoint\s*=/i);
+  assert.doesNotMatch(updateSql, /user_data_dir\s*=/i);
+  assert.doesNotMatch(updateSql, /download_dir\s*=/i);
+  assert.doesNotMatch(updateSql, /debug_port\s*=/i);
+  assert.doesNotMatch(updateSql, /host\s*=/i);
+  assert.deepEqual(updateParams, ['6', 'Chrome-新名称', 'offline', 8, true]);
+  assert.equal(response.body.item.cdp_endpoint, 'http://127.0.0.1:9223');
+  assert.equal(response.body.item.debug_port, 9223);
 });
 
 test('POST /api/browser/type types text into the active HR browser instance', async () => {

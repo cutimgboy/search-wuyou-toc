@@ -19,6 +19,8 @@ const { sanitizePayloadByTaskType } = require('../public/automation-schedule-ux'
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const RESUMES_ROOT = path.join(REPO_ROOT, 'resumes');
+const BROWSER_BINDING_HOST = '127.0.0.1';
+const BROWSER_PORT_START = 9222;
 
 function canAccessRun(user, runScope) {
   if (!user || !runScope) {
@@ -66,6 +68,59 @@ function resolveLiveViewManualKey(rawKey) {
   };
 
   return supportedKeys[normalizedKey] || null;
+}
+
+function sanitizeBrowserAccountKey(account = {}) {
+  const raw = String(account.boss_login_name || account.display_name || `account${account.id || ''}`)
+    .trim()
+    .replace(/^boss_/i, '');
+  const safe = raw
+    .normalize('NFKC')
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+  return safe || `account${account.id}`;
+}
+
+function parseCdpEndpointPort(endpoint) {
+  try {
+    const parsed = new URL(endpoint);
+    return Number(parsed.port) || null;
+  } catch {
+    return null;
+  }
+}
+
+function buildGeneratedBrowserBinding(account, debugPort) {
+  const accountKey = sanitizeBrowserAccountKey(account);
+  return {
+    cdpEndpoint: `http://${BROWSER_BINDING_HOST}:${debugPort}`,
+    userDataDir: `~/.chrome-boss-profiles/${accountKey}`,
+    downloadDir: `~/.chrome-boss-downloads/${accountKey}`,
+    debugPort,
+    host: BROWSER_BINDING_HOST
+  };
+}
+
+async function getNextBrowserDebugPort(pool) {
+  const result = await pool.query(`
+    select debug_port, cdp_endpoint
+    from browser_instances
+    where debug_port is not null or cdp_endpoint is not null
+  `);
+  const used = new Set();
+  for (const row of result.rows || []) {
+    if (row.debug_port !== null && row.debug_port !== undefined && Number.isInteger(Number(row.debug_port))) {
+      used.add(Number(row.debug_port));
+    }
+    const cdpPort = parseCdpEndpointPort(row.cdp_endpoint);
+    if (cdpPort) {
+      used.add(cdpPort);
+    }
+  }
+  let port = BROWSER_PORT_START;
+  while (used.has(port)) port += 1;
+  return port;
 }
 
 function createApp({ services = {}, config = {}, pool = null } = {}) {
@@ -1900,15 +1955,33 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (!req.user || !isSystemAdmin(req.user)) {
         return res.status(403).json({ error: 'forbidden' });
       }
-      const { bossAccountId, instanceName, cdpEndpoint, userDataDir, downloadDir, debugPort, host, tunnelId } = req.body;
-      if (!cdpEndpoint || !userDataDir || !downloadDir) {
-        return res.status(400).json({ error: 'missing_fields', message: 'cdpEndpoint, userDataDir, downloadDir 必填' });
+      const { bossAccountId, instanceName, tunnelId } = req.body;
+      if (!bossAccountId) {
+        return res.status(400).json({ error: 'missing_fields', message: 'bossAccountId 必填' });
       }
       try {
+        const accountResult = await pool?.query(
+          'select id, boss_login_name, display_name from boss_accounts where id = $1',
+          [Number(bossAccountId)]
+        );
+        const account = accountResult?.rows?.[0];
+        if (!account) {
+          return res.status(404).json({ error: 'boss_account_not_found', message: '未找到关联的 BOSS 账号' });
+        }
+        const binding = buildGeneratedBrowserBinding(account, await getNextBrowserDebugPort(pool));
         const result = await pool?.query(`
           insert into browser_instances (boss_account_id, instance_name, cdp_endpoint, user_data_dir, download_dir, debug_port, host, tunnel_id)
           values ($1, $2, $3, $4, $5, $6, $7, $8) returning *
-        `, [bossAccountId, instanceName || null, cdpEndpoint, userDataDir, downloadDir, debugPort || null, host || 'localhost', tunnelId || null]);
+        `, [
+          Number(bossAccountId),
+          instanceName || null,
+          binding.cdpEndpoint,
+          binding.userDataDir,
+          binding.downloadDir,
+          binding.debugPort,
+          binding.host,
+          tunnelId || null
+        ]);
         res.json({ item: result.rows[0] });
       } catch (err) {
         if (err && err.code === '23505') {
@@ -1927,22 +2000,17 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (!req.user || !isSystemAdmin(req.user)) {
         return res.status(403).json({ error: 'forbidden' });
       }
-      const { instanceName, cdpEndpoint, userDataDir, downloadDir, debugPort, host, status, tunnelId } = req.body;
+      const { instanceName, status, tunnelId } = req.body;
       const tunnelIdParam = tunnelId === undefined ? undefined : (tunnelId === null || tunnelId === '' ? null : Number(tunnelId));
       try {
         const result = await pool?.query(`
           update browser_instances
           set instance_name = coalesce($2, instance_name),
-              cdp_endpoint = coalesce($3, cdp_endpoint),
-              user_data_dir = coalesce($4, user_data_dir),
-              download_dir = coalesce($5, download_dir),
-              debug_port = coalesce($6, debug_port),
-              host = coalesce($7, host),
-              status = coalesce($8, status),
-              tunnel_id = case when $10::boolean then $9::bigint else tunnel_id end,
+              status = coalesce($3, status),
+              tunnel_id = case when $5::boolean then $4::bigint else tunnel_id end,
               updated_at = now()
           where id = $1 returning *
-        `, [req.params.id, instanceName, cdpEndpoint, userDataDir, downloadDir, debugPort, host, status, tunnelIdParam ?? null, tunnelIdParam !== undefined]);
+        `, [req.params.id, instanceName, status, tunnelIdParam ?? null, tunnelIdParam !== undefined]);
         if (!result.rows[0]) return res.status(404).json({ error: 'not_found' });
         res.json({ item: result.rows[0] });
       } catch (err) {
