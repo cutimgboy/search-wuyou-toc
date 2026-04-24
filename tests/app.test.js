@@ -107,11 +107,92 @@ test('POST /api/license/activate rejects invalid pasted license without storing 
 
   const response = await request(app)
     .post('/api/license/activate')
-    .send({ activationCode: 'invalid-license' });
+    .send({ activationCode: 'invalid.payload' });
 
   assert.equal(response.status, 400);
   assert.equal(response.body.valid, false);
   assert.equal(response.body.error, 'license_decrypt_failed');
+  assert.equal(fs.existsSync(licensePath), false);
+
+  fs.rmSync(tmpDir, { recursive: true });
+});
+
+test('POST /api/license/activate exchanges a short online code and stores returned signed license', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'license-app-test-'));
+  const licensePath = path.join(tmpDir, 'license', 'license.key');
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const licenseService = new LicenseService({ licensePath, publicKey });
+  const license = LicenseService.generateLicense({
+    customerName: 'online-activated-corp',
+    fingerprint: licenseService.getFingerprint(),
+    expiresAt: '2099-12-31T23:59:59Z',
+    maxHrAccounts: 9,
+    privateKey
+  });
+  const fetchCalls = [];
+  const app = createApp({
+    services: {
+      licenseService,
+      licenseActivationFetch: async (url, options) => {
+        fetchCalls.push({ url, options });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            licenseKey: license,
+            activationId: 'act_001',
+            customer: 'online-activated-corp'
+          }),
+          text: async () => ''
+        };
+      }
+    },
+    config: {
+      licenseActivationServerUrl: 'https://license.example.com',
+      productVersion: '1.0.0-test'
+    }
+  });
+
+  const activateResponse = await request(app)
+    .post('/api/license/activate')
+    .send({ activationCode: 'SB-ACT-123456' });
+
+  assert.equal(activateResponse.status, 200);
+  assert.equal(activateResponse.body.valid, true);
+  assert.equal(activateResponse.body.activationMode, 'online');
+  assert.equal(activateResponse.body.customer, 'online-activated-corp');
+  assert.equal(activateResponse.body.activation.activationId, 'act_001');
+  assert.equal(fs.readFileSync(licensePath, 'utf8'), `${license}\n`);
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0].url, 'https://license.example.com/api/license-server/activate');
+  const requestBody = JSON.parse(fetchCalls[0].options.body);
+  assert.equal(requestBody.activationCode, 'SB-ACT-123456');
+  assert.equal(requestBody.fingerprint, licenseService.getFingerprint());
+  assert.equal(requestBody.product, 'search-boss');
+  assert.equal(requestBody.productVersion, '1.0.0-test');
+
+  const statusResponse = await request(app).get('/api/license');
+  assert.equal(statusResponse.status, 200);
+  assert.equal(statusResponse.body.valid, true);
+  assert.equal(statusResponse.body.customer, 'online-activated-corp');
+
+  fs.rmSync(tmpDir, { recursive: true });
+});
+
+test('POST /api/license/activate requires an activation server for short online codes', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'license-app-test-'));
+  const licensePath = path.join(tmpDir, 'license.key');
+  const { publicKey } = crypto.generateKeyPairSync('ed25519');
+  const licenseService = new LicenseService({ licensePath, publicKey });
+  const app = createApp({ services: { licenseService } });
+
+  const response = await request(app)
+    .post('/api/license/activate')
+    .send({ activationCode: 'SB-ACT-NO-SERVER' });
+
+  assert.equal(response.status, 400);
+  assert.equal(response.body.valid, false);
+  assert.equal(response.body.error, 'license_activation_server_required');
   assert.equal(fs.existsSync(licensePath), false);
 
   fs.rmSync(tmpDir, { recursive: true });
