@@ -53,21 +53,26 @@ async function getDbConfig(key) {
   } catch { return null; }
 }
 
-let _llmEvaluator = config.llmApiKey
-  ? new LlmEvaluator({
-    apiBase: config.llmApiBase,
-    apiKey: config.llmApiKey,
-    model: config.llmModel
-  })
-  : null;
+function createLlmEvaluator({ apiBase, apiKey, model }) {
+  if (!apiBase || !apiKey || !model) {
+    return null;
+  }
+
+  return new LlmEvaluator({ apiBase, apiKey, model });
+}
+
+let _llmEvaluator = createLlmEvaluator({
+  apiBase: config.llmApiBase,
+  apiKey: config.llmApiKey,
+  model: config.llmModel
+});
 
 async function getLlmEvaluator() {
   if (_llmEvaluator) return _llmEvaluator;
+  const apiBase = await getDbConfig('llm_api_base');
   const apiKey = await getDbConfig('llm_api_key');
-  if (!apiKey) return null;
-  const apiBase = (await getDbConfig('llm_api_base')) || 'https://www.openclaudecode.cn/v1';
-  const model = (await getDbConfig('llm_model')) || 'gpt-5.4';
-  _llmEvaluator = new LlmEvaluator({ apiBase, apiKey, model });
+  const model = await getDbConfig('llm_model');
+  _llmEvaluator = createLlmEvaluator({ apiBase, apiKey, model });
   return _llmEvaluator;
 }
 

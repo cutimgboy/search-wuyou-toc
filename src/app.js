@@ -374,11 +374,14 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         if (!llmApiKey) {
           return res.status(400).json({ ok: false, message: '请填写 LLM 接口密钥' });
         }
+        if (!llmApiBase || !llmModel) {
+          return res.status(400).json({ ok: false, message: '请填写 LLM 接口地址和模型名称' });
+        }
 
         const entries = [
-          ['llm_api_base', llmApiBase || 'https://www.openclaudecode.cn/v1'],
+          ['llm_api_base', llmApiBase],
           ['llm_api_key', llmApiKey],
-          ['llm_model', llmModel || 'gpt-5.4']
+          ['llm_model', llmModel]
         ];
 
         for (const [key, value] of entries) {
