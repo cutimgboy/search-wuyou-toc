@@ -59,6 +59,19 @@ test('buildConfig applies default BOSS CLI settings when optional env vars are a
   assert.equal(config.llmApiBase, null);
   assert.equal(config.llmApiKey, null);
   assert.equal(config.llmModel, null);
+  assert.equal(config.licenseActivationServerUrl, null);
+});
+
+test('buildConfig reads optional customer license activation server URL', () => {
+  const runtimeEnv = {
+    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
+    AGENT_TOKEN: 'runtime-agent-token',
+    LICENSE_ACTIVATION_SERVER_URL: 'https://license.example.com'
+  };
+
+  const config = buildConfig(runtimeEnv);
+
+  assert.equal(config.licenseActivationServerUrl, 'https://license.example.com');
 });
 
 test('buildConfig keeps compute_use push fail-closed until api base is explicitly opted in', () => {
