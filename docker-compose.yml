@@ -3,6 +3,9 @@ services:
     image: search-boss:${APP_VERSION:-latest}
     container_name: search-boss
     restart: unless-stopped
+    # 让 Docker 注入 tini 作为 PID 1，回收 Chromium zygote / renderer 等孤儿子进程，
+    # 避免长期运行后僵尸进程堆积。
+    init: true
     ports:
       - "${PORT:-3000}:3000"
     environment:

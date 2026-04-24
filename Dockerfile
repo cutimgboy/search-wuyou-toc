@@ -64,7 +64,7 @@ WORKDIR /app
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       curl ca-certificates gnupg wget xvfb \
-      fonts-liberation \
+      fonts-liberation fonts-dejavu-core fonts-noto-core fonts-noto-cjk \
       libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
       libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libgbm1 \
       libpango-1.0-0 libcairo2 libasound2 libxshmfence1 \
