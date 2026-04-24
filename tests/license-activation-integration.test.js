@@ -168,6 +168,9 @@ test('customer activation client exchanges a short code with an external activat
           serverUrl: `http://127.0.0.1:${port}`,
           productVersion: 'e2e-test'
         })
+      },
+      config: {
+        productVersion: 'e2e-test'
       }
     });
 
