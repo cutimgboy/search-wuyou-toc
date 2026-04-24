@@ -5515,6 +5515,68 @@ test('GET /api/setup/status treats dept_admin as a completed setup admin role', 
   });
 });
 
+test('POST /api/setup/save-config requires explicit customer-provided LLM endpoint and model', async () => {
+  const app = createApp({
+    pool: {
+      query() {
+        throw new Error('setup config should not be written when required fields are missing');
+      }
+    },
+    services: {
+      dashboard: { async getSummary() { return { kpis: {}, queues: {}, health: {} }; } }
+    }
+  });
+
+  const response = await request(app)
+    .post('/api/setup/save-config')
+    .send({
+      llmApiBase: '',
+      llmApiKey: 'customer-key',
+      llmModel: ''
+    });
+
+  assert.equal(response.status, 400);
+  assert.deepEqual(response.body, {
+    ok: false,
+    message: '请填写 LLM 接口地址和模型名称'
+  });
+});
+
+test('POST /api/setup/save-config persists explicit customer-provided LLM settings without vendor fallback', async () => {
+  const writes = [];
+  const app = createApp({
+    pool: {
+      async query(sql, params) {
+        writes.push({ sql, params });
+        return { rows: [] };
+      }
+    },
+    services: {
+      dashboard: { async getSummary() { return { kpis: {}, queues: {}, health: {} }; } }
+    }
+  });
+
+  const response = await request(app)
+    .post('/api/setup/save-config')
+    .send({
+      llmApiBase: 'https://customer-llm.example.com/v1',
+      llmApiKey: 'customer-key',
+      llmModel: 'customer-model'
+    });
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.ok, true);
+  assert.equal(writes.length, 3);
+  assert.deepEqual(
+    writes.map((entry) => entry.params),
+    [
+      ['llm_api_base', 'https://customer-llm.example.com/v1'],
+      ['llm_api_key', 'customer-key'],
+      ['llm_model', 'customer-model']
+    ]
+  );
+});
+
 test('GET /api/runs returns empty list when no runs exist', async () => {
   const app = createApp({
     services: {

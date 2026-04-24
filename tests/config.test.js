@@ -56,6 +56,9 @@ test('buildConfig applies default BOSS CLI settings when optional env vars are a
   assert.equal(config.bossCliEnabled, false);
   assert.equal(config.workHoursStart, null);
   assert.equal(config.workHoursEnd, null);
+  assert.equal(config.llmApiBase, null);
+  assert.equal(config.llmApiKey, null);
+  assert.equal(config.llmModel, null);
 });
 
 test('buildConfig ignores legacy NANOBOT_CONFIG_PATH settings', () => {
@@ -106,4 +109,20 @@ test('loadConfig reads runtime settings from .env file when process env is empty
   assert.equal(config.bossCdpTargetUrlPrefix, 'https://www.zhipin.com/web/chat/recommend');
   assert.equal(config.bossCliSessionDir, path.join(repoRoot, 'tmp'));
   assert.equal(config.bossCliEnabled, false);
+});
+
+test('buildConfig keeps LLM settings explicitly customer-configured instead of applying shipped vendor defaults', () => {
+  const runtimeEnv = {
+    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
+    AGENT_TOKEN: 'agent-token',
+    LLM_API_BASE: 'https://customer-llm.example.com/v1',
+    LLM_API_KEY: 'customer-key',
+    LLM_MODEL: 'customer-model'
+  };
+
+  const config = buildConfig(runtimeEnv);
+
+  assert.equal(config.llmApiBase, runtimeEnv.LLM_API_BASE);
+  assert.equal(config.llmApiKey, runtimeEnv.LLM_API_KEY);
+  assert.equal(config.llmModel, runtimeEnv.LLM_MODEL);
 });
