@@ -125,9 +125,13 @@ async function getNextBrowserDebugPort(pool) {
 
 function createApp({ services = {}, config = {}, pool = null } = {}) {
   const app = express();
-  const licenseService = config.licenseFile
-    ? new LicenseService({ licensePath: config.licenseFile })
-    : null;
+  const licenseService = services.licenseService
+    || (config.licenseFile
+      ? new LicenseService({
+        licensePath: config.licenseFile,
+        publicKey: config.licensePublicKey
+      })
+      : null);
 
   const loginSecurityOptions = config.loginSecurity || {};
   const loginRateLimit = createLoginRateLimit({
@@ -164,6 +168,13 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     res.json(result);
   });
 
+  app.get('/api/license/fingerprint', (_req, res) => {
+    const fingerprint = licenseService
+      ? licenseService.getFingerprint()
+      : LicenseService.getHardwareFingerprint();
+    res.json({ fingerprint });
+  });
+
   app.post('/api/license/reload', (_req, res) => {
     if (!licenseService) {
       return res.json({
@@ -175,6 +186,24 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
     const result = licenseService.reload();
     res.json(result);
+  });
+
+  app.post('/api/license/activate', (req, res) => {
+    if (!licenseService) {
+      return res.status(400).json({
+        valid: true,
+        disabled: true,
+        error: 'license_validation_disabled',
+        message: '未启用授权校验'
+      });
+    }
+
+    const activationCode = req.body?.activationCode
+      || req.body?.license
+      || req.body?.licenseKey
+      || req.body?.code;
+    const result = licenseService.installActivationCode(activationCode);
+    res.status(result.valid ? 200 : 400).json(result);
   });
 
   if (pool) {

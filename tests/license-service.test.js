@@ -297,6 +297,69 @@ test('validate succeeds with matching hardware fingerprint', () => {
   fs.rmSync(tmpDir, { recursive: true });
 });
 
+test('installActivationCode stores a valid pasted license and reloads validation', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'license-test-'));
+  const licensePath = path.join(tmpDir, 'nested', 'license.key');
+  const { publicKey, privateKey } = createKeyPair();
+
+  const license = LicenseService.generateLicense({
+    customerName: 'activated-corp',
+    fingerprint: '*',
+    expiresAt: '2099-12-31T23:59:59Z',
+    maxHrAccounts: 7,
+    privateKey
+  });
+
+  const svc = new LicenseService({ licensePath, publicKey });
+  const result = svc.installActivationCode(`\n${license}\n`);
+
+  assert.equal(result.valid, true);
+  assert.equal(result.customer, 'activated-corp');
+  assert.equal(result.maxHrAccounts, 7);
+  assert.equal(fs.readFileSync(licensePath, 'utf8'), `${license}\n`);
+  assert.equal(svc.validate().customer, 'activated-corp');
+
+  fs.rmSync(tmpDir, { recursive: true });
+});
+
+test('installActivationCode rejects invalid license without replacing existing file', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'license-test-'));
+  const licensePath = path.join(tmpDir, 'license.key');
+  const { publicKey, privateKey } = createKeyPair();
+
+  const existingLicense = LicenseService.generateLicense({
+    customerName: 'existing-corp',
+    fingerprint: '*',
+    expiresAt: '2099-12-31T23:59:59Z',
+    privateKey
+  });
+  fs.writeFileSync(licensePath, existingLicense);
+
+  const svc = new LicenseService({ licensePath, publicKey });
+  const result = svc.installActivationCode('not-a-signed-license');
+
+  assert.equal(result.valid, false);
+  assert.equal(result.error, 'license_decrypt_failed');
+  assert.equal(fs.readFileSync(licensePath, 'utf8'), existingLicense);
+
+  fs.rmSync(tmpDir, { recursive: true });
+});
+
+test('installActivationCode requires a non-empty activation code', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'license-test-'));
+  const licensePath = path.join(tmpDir, 'license.key');
+  const { publicKey } = createKeyPair();
+
+  const svc = new LicenseService({ licensePath, publicKey });
+  const result = svc.installActivationCode('   ');
+
+  assert.equal(result.valid, false);
+  assert.equal(result.error, 'license_activation_code_required');
+  assert.equal(fs.existsSync(licensePath), false);
+
+  fs.rmSync(tmpDir, { recursive: true });
+});
+
 test('getHrAccountLicenseStatus allows creation when license has no cap', async () => {
   const result = await getHrAccountLicenseStatus({
     pool: {

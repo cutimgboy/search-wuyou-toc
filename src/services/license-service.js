@@ -91,6 +91,48 @@ class LicenseService {
     return this.validate();
   }
 
+  getFingerprint() {
+    return LicenseService.getHardwareFingerprint();
+  }
+
+  installActivationCode(activationCode) {
+    const normalized = normalizeLicenseInput(activationCode);
+    if (!normalized) {
+      return {
+        valid: false,
+        error: 'license_activation_code_required',
+        message: '请输入授权码'
+      };
+    }
+
+    const validation = this.validateLicenseString(normalized);
+    if (!validation.valid) {
+      return validation;
+    }
+
+    try {
+      fs.mkdirSync(path.dirname(this.licensePath), { recursive: true });
+      fs.writeFileSync(this.licensePath, `${normalized}\n`, { mode: 0o600 });
+    } catch (err) {
+      return {
+        valid: false,
+        error: 'license_store_failed',
+        message: `授权文件保存失败: ${err.message}`
+      };
+    }
+
+    return this.reload();
+  }
+
+  validateLicenseString(licenseStr) {
+    try {
+      const payload = decodeAndVerifyLicense(licenseStr, this.publicKey);
+      return this._validatePayload(payload);
+    } catch (err) {
+      return { valid: false, error: 'license_decrypt_failed', message: `授权文件校验失败: ${err.message}` };
+    }
+  }
+
   _hasFileChanged() {
     try {
       if (!fs.existsSync(this.licensePath)) return this._lastFileHash !== null;
@@ -115,14 +157,15 @@ class LicenseService {
       return { valid: false, error: 'license_file_not_found', message: '未找到授权文件' };
     }
 
-    let payload;
     try {
       const content = fs.readFileSync(this.licensePath, 'utf8');
-      payload = decodeAndVerifyLicense(content, this.publicKey);
+      return this.validateLicenseString(content);
     } catch (err) {
       return { valid: false, error: 'license_decrypt_failed', message: `授权文件校验失败: ${err.message}` };
     }
+  }
 
+  _validatePayload(payload) {
     if (payload.fingerprint && payload.fingerprint !== '*') {
       const currentFingerprint = LicenseService.getHardwareFingerprint();
       if (payload.fingerprint !== currentFingerprint) {
@@ -212,7 +255,9 @@ function licenseMiddleware(licenseService) {
     if (req.path === '/health'
       || req.path.startsWith('/api/auth/')
       || req.path === '/api/license'
+      || req.path === '/api/license/fingerprint'
       || req.path === '/api/license/reload'
+      || req.path === '/api/license/activate'
       || req.path.startsWith('/api/setup/')
       || req.path === '/setup.html'
       || req.path === '/login.html'
@@ -238,8 +283,15 @@ function licenseMiddleware(licenseService) {
   };
 }
 
+function normalizeLicenseInput(licenseStr) {
+  if (typeof licenseStr !== 'string') {
+    return '';
+  }
+  return licenseStr.trim();
+}
+
 function decodeAndVerifyLicense(licenseStr, publicKey) {
-  const parts = licenseStr.trim().split('.');
+  const parts = normalizeLicenseInput(licenseStr).split('.');
   if (parts.length !== 2) {
     throw new Error('license_format_invalid');
   }
