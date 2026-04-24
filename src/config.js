@@ -38,7 +38,7 @@ function buildConfig(env = process.env) {
     llmApiKey: readOptionalEnv(env, 'LLM_API_KEY'),
     llmModel: readOptionalEnv(env, 'LLM_MODEL') || 'gpt-5.4',
     computeUsePushEnabled: readBooleanEnv(env, 'COMPUTE_USE_PUSH_ENABLED', false),
-    computeUsePushApiBase: readOptionalEnv(env, 'COMPUTE_USE_PUSH_API_BASE') || 'https://platform-pre.baicaihr.com',
+    computeUsePushApiBase: readOptionalEnv(env, 'COMPUTE_USE_PUSH_API_BASE'),
     computeUsePushPath: readOptionalEnv(env, 'COMPUTE_USE_PUSH_PATH') || '/api/boss/capture/compute_use',
     computeUsePushAuthorization: readOptionalEnv(env, 'COMPUTE_USE_PUSH_AUTHORIZATION'),
     computeUsePushTenantUid: readOptionalEnv(env, 'COMPUTE_USE_PUSH_TENANT_UID'),
