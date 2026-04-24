@@ -171,6 +171,18 @@ search-boss-enterprise-v1.0.0.tar.gz    # 安装包
 | Chrome | 宿主机安装；需支持 `--remote-debugging-port` |
 | 网络 | 可离线部署；若启用 LLM / 续期 / 第三方系统集成，仅放通客户批准的出口 |
 
+## 部署前自检
+
+上线前建议先确认以下事项：
+
+- [ ] 已确定本次交付形态：Mac mini / 私有云 VM / Linux 小主机
+- [ ] Docker 与 `docker compose` 可正常运行
+- [ ] 宿主机 Chrome 可启动并允许 `--remote-debugging-port`
+- [ ] `.env` 中仅填写客户控制的地址、密钥与令牌
+- [ ] 如不需要外部业务系统推送，`COMPUTE_USE_PUSH_ENABLED=false`
+- [ ] 已确认 LLM 出口属于客户批准范围；若暂不启用 LLM，可接受相关功能不可用
+- [ ] 备份目录、简历目录、授权目录均位于客户受控存储
+
 ## 部署步骤
 
 ### 步骤 1：解压安装包
