@@ -11,12 +11,34 @@ const { createApp } = require('../src/app');
 const { LicenseActivationClient } = require('../src/services/license-activation-client');
 const { LicenseService } = require('../src/services/license-service');
 
+function generateSignedLicense({
+  customerName,
+  fingerprint,
+  expiresAt,
+  maxHrAccounts = 0,
+  features = [],
+  privateKey
+}) {
+  const payload = {
+    v: 1,
+    customer: customerName,
+    fingerprint,
+    expiresAt,
+    maxHrAccounts,
+    features,
+    issuedAt: new Date().toISOString()
+  };
+  const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const signature = crypto.sign(null, Buffer.from(encodedPayload), privateKey);
+  return `${encodedPayload}.${signature.toString('base64url')}`;
+}
+
 test('online activation uses request server URL and keeps signed license as the local trust primitive', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'license-online-integration-'));
   const licensePath = path.join(tmpDir, 'license', 'license.key');
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
   const licenseService = new LicenseService({ licensePath, publicKey });
-  const license = LicenseService.generateLicense({
+  const license = generateSignedLicense({
     customerName: 'body-url-corp',
     fingerprint: licenseService.getFingerprint(),
     expiresAt: '2099-12-31T23:59:59Z',
@@ -118,7 +140,7 @@ test('customer activation client exchanges a short code with an external activat
     });
     req.on('end', () => {
       activationRequest = JSON.parse(rawBody);
-      const license = LicenseService.generateLicense({
+      const license = generateSignedLicense({
         customerName: 'e2e-corp',
         fingerprint: activationRequest.fingerprint,
         expiresAt: '2099-12-31T23:59:59Z',

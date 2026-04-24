@@ -38,38 +38,6 @@ class LicenseService {
     return crypto.createHash('sha256').update(raw).digest('hex');
   }
 
-  static generateLicense({
-    customerName,
-    fingerprint,
-    expiresAt,
-    maxHrAccounts = 0,
-    features = [],
-    privateKey
-  }) {
-    if (!privateKey) {
-      throw new Error('license_private_key_missing');
-    }
-
-    const payload = {
-      v: 1,
-      customer: customerName,
-      fingerprint,
-      expiresAt,
-      maxHrAccounts,
-      features,
-      issuedAt: new Date().toISOString()
-    };
-
-    const encodedPayload = encodeBase64Url(JSON.stringify(payload));
-    const signature = crypto.sign(
-      null,
-      Buffer.from(encodedPayload),
-      privateKey
-    );
-
-    return `${encodedPayload}.${encodeBase64Url(signature)}`;
-  }
-
   validate() {
     const fileChanged = this._hasFileChanged();
     if (fileChanged) {
