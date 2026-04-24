@@ -45,7 +45,11 @@ function buildConfig(env = process.env) {
     computeUsePushMemberUid: readOptionalEnv(env, 'COMPUTE_USE_PUSH_MEMBER_UID'),
     computeUsePushUserUid: readOptionalEnv(env, 'COMPUTE_USE_PUSH_USER_UID'),
     computeUsePushMemberDataScope: readOptionalEnv(env, 'COMPUTE_USE_PUSH_MEMBER_DATA_SCOPE'),
-    computeUsePushTimeoutMs: readNumberEnv(env, 'COMPUTE_USE_PUSH_TIMEOUT_MS', 10_000)
+    computeUsePushTimeoutMs: readNumberEnv(env, 'COMPUTE_USE_PUSH_TIMEOUT_MS', 10_000),
+    // Tunnel subsystem (reverse SOCKS5 / cloud-browser egress).
+    // Not part of first-pass customer delivery; stripped from packaged images.
+    // Only set to true in supplier internal testing environments.
+    enableTunnelSubsystem: readBooleanEnv(env, 'ENABLE_TUNNEL_SUBSYSTEM', false)
   };
 }
 

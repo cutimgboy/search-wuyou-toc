@@ -2288,6 +2288,11 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   });
 
   // --- Shared enterprise network tunnel ---
+  // The entire subsystem is gated behind `services.tunnel`. When the server
+  // is started with ENABLE_TUNNEL_SUBSYSTEM=false (the default, and the only
+  // supported state for customer delivery), none of these routes register
+  // and no tunnel-related file I/O is attempted.
+  if (services.tunnel) {
   // Resolve a tunnel record for admin operations (department-scoped).
   async function findTunnelForAdmin(tunnelId, user) {
     if (!pool || !services.tunnel) return null;
@@ -2515,6 +2520,7 @@ exec node tunnel-client.js --server "$SERVER_URL"
       res.json({ hosts });
     } catch (error) { next(error); }
   });
+  } // end of `if (services.tunnel)` — tunnel subsystem gate
 
   app.use((error, _req, res, _next) => {
     if (error.message === 'boss_encrypt_geek_id_missing') {

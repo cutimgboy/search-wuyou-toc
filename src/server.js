@@ -23,7 +23,17 @@ const { BrowserInstanceManager } = require('./services/browser-instance-manager'
 const { BrowserHealthTracker } = require('./services/browser-health-tracker');
 const { ChromeLauncher } = require('./services/chrome-launcher');
 const { ComputeUsePushService } = require('./services/compute-use-push-service');
-const { TunnelService } = require('./services/tunnel-service');
+
+// Tunnel subsystem is lazy-required only when explicitly enabled, so the
+// module can be safely stripped from customer delivery images.
+function loadTunnelService() {
+  try {
+    return require('./services/tunnel-service').TunnelService;
+  } catch (err) {
+    console.log(`[startup] tunnel subsystem module not available: ${err.message}`);
+    return null;
+  }
+}
 
 const bossCliRunner = config.bossCliEnabled
   ? new BossCliRunner()
@@ -128,7 +138,18 @@ const followupLoopService = (config.sourceLoopEnabled && bossCliRunner)
   : null;
 
 const taskLock = new TaskLock();
-const tunnelService = new TunnelService({ pool });
+
+let tunnelService = null;
+if (config.enableTunnelSubsystem) {
+  const TunnelServiceCtor = loadTunnelService();
+  if (TunnelServiceCtor) {
+    tunnelService = new TunnelServiceCtor({ pool });
+    console.log('[startup] tunnel subsystem enabled (ENABLE_TUNNEL_SUBSYSTEM=true)');
+  }
+} else {
+  console.log('[startup] tunnel subsystem disabled (default)');
+}
+
 const schedulerService = new SchedulerService({
   pool,
   agentService,
@@ -163,6 +184,7 @@ const port = config.port;
 // Chrome's implicit PAC fallback to DIRECT would otherwise leak the cloud
 // server's IP to Boss when the tunnel is down.
 async function buildProxyConfig(instanceId) {
+  if (!tunnelService) return null;
   try {
     return await tunnelService.getProxyConfigForBrowserInstance(instanceId);
   } catch { return null; }
@@ -354,10 +376,12 @@ async function checkBrowserInstancesHealth() {
 }
 
 async function start() {
-  try {
-    await tunnelService.reconcile();
-  } catch (err) {
-    console.log(`[startup] tunnel reconcile skipped: ${err.message}`);
+  if (tunnelService) {
+    try {
+      await tunnelService.reconcile();
+    } catch (err) {
+      console.log(`[startup] tunnel reconcile skipped: ${err.message}`);
+    }
   }
 
   if (config.chromeAutoStart) {
@@ -375,8 +399,10 @@ async function start() {
     console.log(`[health] Browser health check every ${HEALTH_CHECK_INTERVAL_MS / 1000}s`);
   });
 
-  tunnelService.attachTo(httpServer, { path: '/tunnel/ws' });
-  console.log(`[tunnel] ws upgrade endpoint ready at /tunnel/ws`);
+  if (tunnelService) {
+    tunnelService.attachTo(httpServer, { path: '/tunnel/ws' });
+    console.log(`[tunnel] ws upgrade endpoint ready at /tunnel/ws`);
+  }
 }
 
 start();

@@ -1,8 +1,8 @@
 # search-boss 本地 / 私有化交付改造清单（首轮）
 
-**文档版本**: v0.2  
+**文档版本**: v0.3  
 **更新日期**: 2026-04-24  
-**状态**: 首轮范围重定稿  
+**状态**: 首轮范围重定稿 + tunnel 子系统处置（Option A）  
 **负责人**: TBD
 
 ---
@@ -37,6 +37,7 @@ search-boss 当前正从内部使用的招聘辅助工具，整理为可对外�
 - 不在本轮引入新的加密、数据生命周期、远程运维平台等较大能力面
 - 不把当前交付流程绑定为单一硬件形态
 - 不新增供应商强依赖的云端代理、遥测或业务数据回传链路
+- 不在面向客户的交付包中保留任何"云端浏览器 + 客户侧出口隧道"相关能力（见 §3.5）
 
 ---
 
@@ -117,6 +118,39 @@ search-boss 当前正从内部使用的招聘辅助工具，整理为可对外�
 - 本文档明确写出“未处理 / 延期”
 - 后续团队不应再把这些项当作本轮已完成工作
 
+### 3.5 tunnel 子系统处置（Option A：从客户交付包剥离）
+
+**背景**：当前代码库内的 `tunnel-service` / `tunnel-server` / `socks5-server` / `tunnel-client` / `/tunnel/*` 一组能力，设计用途是"供应商托管 Chrome + 客户侧反向 SOCKS5 出口"。该架构与本轮"默认零业务数据回传 / 客户环境自治"的交付叙事直接冲突，且当前实现是**默认启用、公开可访问**（`server.js` 无条件实例化 `TunnelService`；`/tunnel/setup`、`/tunnel/install.sh`、`/tunnel/client.js` 为公开路由）。
+
+**决策**：采用 Option A。tunnel 子系统**不随首轮客户交付包发布**；保留仅用于供应商内部测试环境，必须显式开关开启。
+
+**目标**：客户拿到的交付镜像在文件与路由两个层面都不含 tunnel 能力；本地/私有化叙事与实际代码一致。
+
+| ID     | 改造点                                 | 说明                                                                                                                               | 状态   |
+| ------ | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| P0-5.1 | server.js 引入 `ENABLE_TUNNEL_SUBSYSTEM` 环境开关 | 默认 `false`；仅在 `true` 时才 `new TunnelService(...)`、加载路由、执行 `reconcile`                                                | 待完成 |
+| P0-5.2 | app.js 所有 `/tunnel/*`、`/api/admin/tunnels/*` 路由统一挂载在开关后 | 关闭时 404；不暴露 `setup`、`install.sh`、`client.js`                                                                              | 待完成 |
+| P0-5.3 | `pack.sh` 构建阶段排除 tunnel 相关文件 | 产物镜像中不得包含 `src/services/tunnel-*.js`、`src/services/socks5-server.js`、`scripts/tunnel-client.js`、`public/tunnel-setup.html` | 待完成 |
+| P0-5.4 | 数据库迁移拆分为"核心"与"tunnel 扩展" | `tunnels` 表与 `browser_instances.tunnel_id` 列单独迁移文件；客户交付不执行此迁移                                                  | 待完成 |
+| P0-5.5 | 浏览器实例代理解析路径默认无 tunnel 分支 | 关闭开关时，`getProxyConfigForBrowserInstance` 返回 `null`；Chrome 直连                                                            | 待完成 |
+| P0-5.6 | `.env.template` 不含 tunnel 参数        | 仅供应商内部环境模板含；客户模板不得出现 `TUNNEL_*` 字样                                                                            | 待完成 |
+| P0-5.7 | 交付前镜像审计                          | `docker run --rm image find / -name 'tunnel-*'` 无命中；镜像内 `grep -R "/tunnel/" dist` 无命中                                     | 待完成 |
+| P0-5.8 | commit 明确留痕                         | 合并 PR 标题与 commit message 写明"剥离 tunnel 子系统以对齐本地化交付叙事（Option A）"                                             | 待完成 |
+| P0-5.9 | DEPLOY.md 确认无 tunnel 叙述            | 现状已无 tunnel 相关段落，本项作为发布前复核                                                                                        | 已复核 |
+
+**验收标准**
+
+- 客户交付镜像解压后，文件系统、路由表、`.env.template`、数据库迁移四个层面均无 tunnel 残留
+- 默认 `ENABLE_TUNNEL_SUBSYSTEM=false` 下 `curl http://localhost:3000/tunnel/setup` 返回 404
+- 供应商内部测试环境显式置 `ENABLE_TUNNEL_SUBSYSTEM=true` 时功能仍可用（不破坏既有测试）
+- 本项目 Git 历史中存在一次明确的"剥离 tunnel"的 commit，便于未来复查
+
+**风险与补充说明**
+
+- tunnel 代码本身保留在 repo（供应商内部使用），仅交付阶段剥离。这是一个**交付面**而非**源码面**的决策
+- 若后续业务上必须恢复该能力，必须重新开 spec，经合规复核后单独立项；不得以"默认开启"形态回归
+- 本节所述处置仅针对 tunnel 子系统；反风控/指纹规避类能力的处置仍按 §3.4 延期
+
 ---
 
 ## 4. P1 — 下一步应尽快推进的工程收口
@@ -178,12 +212,14 @@ search-boss 当前正从内部使用的招聘辅助工具，整理为可对外�
 - [ ] 给 `ComputeUsePushService`、LLM、支持通道补充默认关闭 / 显式启用口径
 - [ ] 补齐备份 / 恢复 / 支持边界文档
 - [ ] 形成交付前自检清单（网络出口、磁盘、Docker、授权、Chrome）
+- [ ] **tunnel 子系统剥离 PR（Option A）**：`ENABLE_TUNNEL_SUBSYSTEM` 门禁 + `pack.sh` 排除 + 镜像审计脚本
 
 ### 下周推进
 
 - [ ] 运行时移除供应商默认 LLM 地址与示例
 - [ ] 提供部署检查脚本 / 首次启动配置引导
 - [ ] 评估延期事项的独立改造方案与风险收益
+- [ ] 交付前抓包 / Little Snitch 验证"零业务数据回传"，保留一份证据截图
 
 ---
 
@@ -196,3 +232,5 @@ search-boss 当前正从内部使用的招聘辅助工具，整理为可对外�
 3. 客户 IT 可按文档完成安装、启动、健康检查、备份、恢复
 4. 自动化兼容逻辑的延期范围被明确记录，未被伪装成“已整改”
 5. 文档中已写明当前支持边界与已知风险（如备份仍需客户自管加密）
+6. 交付镜像在文件、路由、配置模板、数据库迁移四个层面均无 tunnel 子系统残留（§3.5 Option A）
+7. 上线前已留存至少一份"零业务数据回传"抓包 / 网络监控证据

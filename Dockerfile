@@ -14,11 +14,28 @@ RUN npm ci --omit=dev
 
 # ---- Stage 2: Compile to V8 bytecode ----
 FROM deps AS compiler
+# Customer delivery images must NOT ship the tunnel subsystem. Set to "true"
+# only when building internal supplier test images.
+ARG WITH_TUNNEL=false
 RUN npm ci
 RUN npm install -g bytenode
 COPY src/ src/
 COPY scripts/ scripts/
 COPY public/ public/
+
+# Strip tunnel subsystem from the build unless explicitly opted in. This
+# removes source, CLI, and UI artifacts before the bytecode compile step so
+# nothing tunnel-related survives in the final image.
+RUN if [ "$WITH_TUNNEL" != "true" ]; then \
+      echo "[build] stripping tunnel subsystem (WITH_TUNNEL=$WITH_TUNNEL)"; \
+      rm -f src/services/tunnel-service.js \
+            src/services/tunnel-server.js \
+            src/services/socks5-server.js \
+            scripts/tunnel-client.js \
+            public/tunnel-setup.html; \
+    else \
+      echo "[build] keeping tunnel subsystem (WITH_TUNNEL=true) — internal build only"; \
+    fi
 
 # Compile all .js files under src/ and scripts/ to .jsc bytecode
 RUN find src -name '*.js' -exec sh -c 'bytenode -c "$1" && rm "$1"' _ {} \; \
