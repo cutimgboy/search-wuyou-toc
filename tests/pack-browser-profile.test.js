@@ -46,12 +46,12 @@ test('compose and env template expose browser profile runtime overrides', () => 
   assert.match(compose, /CHROME_AUTO_START: \"?\$\{CHROME_AUTO_START:-true\}\"?/);
   assert.match(compose, /LICENSE_FILE: \"?\$\{LICENSE_FILE:-\}\"?/);
   assert.match(compose, /LICENSE_ACTIVATION_SERVER_URL: \"?\$\{LICENSE_ACTIVATION_SERVER_URL:-\}\"?/);
-  assert.match(compose, /LICENSE_SERVER_ENABLED: \"?\$\{LICENSE_SERVER_ENABLED:-false\}\"?/);
+  assert.doesNotMatch(compose, /LICENSE_SERVER_/);
   assert.match(envTemplate, /PACK_PROFILE=server-amd64-prod/);
   assert.match(envTemplate, /LICENSE_FILE=\/app\/license\/license\.key/);
   assert.match(envTemplate, /在线激活优先/);
   assert.match(envTemplate, /LICENSE_ACTIVATION_SERVER_URL=/);
-  assert.match(envTemplate, /LICENSE_SERVER_ENABLED=false/);
+  assert.doesNotMatch(envTemplate, /LICENSE_SERVER_/);
   assert.match(envTemplate, /CHROME_AUTO_START=true/);
   assert.match(envTemplate, /PACK_PROFILE=local-arm-dev/);
   assert.match(envTemplate, /BOSS_CDP_ENDPOINT.*http:\/\/host\.docker\.internal:9222/);
@@ -64,11 +64,13 @@ test('delivery scripts default to generic post-install activation package', () =
 
   assert.match(pack, /通用交付目录/);
   assert.match(pack, /默认不注入客户授权/);
-  assert.match(deliver, /默认生成不含客户授权的通用安装包/);
-  assert.match(deliver, /INCLUDE_LICENSE=false/);
+  assert.match(deliver, /生成不含客户授权的通用安装包/);
+  assert.doesNotMatch(deliver, /INCLUDE_LICENSE/);
   assert.match(deliver, /跳过授权注入：生成通用安装包/);
   assert.match(deliver, /license_included: \${MANIFEST_LICENSE_INCLUDED}/);
   assert.match(deliver, /activation_method: \${MANIFEST_ACTIVATION_METHOD}/);
   assert.match(deliver, /online-code-or-offline-signed-license/);
+  assert.doesNotMatch(deliver, /--private-key-file/);
+  assert.doesNotMatch(deliver, /generate-license\.js/);
   assert.doesNotMatch(deliver, /--customer 参数必填/);
 });

@@ -15,7 +15,7 @@ test('install.sh has one-command setup for local ARM host Chrome profile', () =>
   assert.match(install, /CHROME_AUTO_START" "false"/);
   assert.match(install, /BOSS_CDP_ENDPOINT" "http:\/\/host\.docker\.internal:9222"/);
   assert.match(install, /LICENSE_FILE" ""/);
-  assert.match(install, /LICENSE_SERVER_ENABLED=false/);
+  assert.doesNotMatch(install, /LICENSE_SERVER_/);
   assert.match(install, /resolve_local_cdp_endpoint\(\)/);
   assert.match(install, /sync_local_browser_endpoint\(\)/);
   assert.match(install, /Google Chrome\.app/);
