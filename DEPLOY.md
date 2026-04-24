@@ -108,13 +108,19 @@ search-boss-enterprise-v1.0.0/
 
 ## 2. 生成客户激活码 / 授权字符串
 
-推荐流程是由独立供应商授权服务器项目签发短激活码（例如 `SB-ACT-...`）。客户在后台粘贴短码后，客户侧服务会携带机器指纹和版本信息访问 `LICENSE_ACTIVATION_SERVER_URL`（或页面填写的服务器地址），换取本机可验证的 signed license，并自动保存为 `license/license.key`。
+供应商发码、吊销、签名和管理接口已经从本客户交付仓库拆出，统一由独立仓库维护：
 
-离线兜底流程仍然兼容：客户在后台或 `/api/license/fingerprint` 查看机器指纹（不绑定授权可使用 `*`），供应商在独立授权服务器项目的受控环境生成完整 signed license 字符串。该字符串可直接粘贴到后台，也兼容保存为 `license/license.key`。
+```text
+../search-boss-license-server
+```
+
+推荐流程是由该独立授权服务签发短激活码（例如 `SB-ACT-...`）。客户在后台粘贴短码后，客户侧服务会携带机器指纹和版本信息访问 `LICENSE_ACTIVATION_SERVER_URL`（或页面填写的服务器地址），换取本机可验证的 signed license，并自动保存为 `license/license.key`。
+
+离线兜底流程仍然兼容：客户在后台查看机器指纹（不绑定授权可使用 `*`），供应商在独立授权仓库/受控环境生成完整 signed license 字符串。该字符串可直接粘贴到后台，也兼容保存为 `license/license.key`。
 
 ### 场景 A：在线短码激活（推荐）
 
-供应商在独立授权服务器项目中创建激活码后，仅把短码发给客户；不要把供应商私钥、授权服务器管理 token 或 store 文件放入客户交付包。客户侧 `.env` 可预置默认激活服务器：
+供应商在独立授权服务中创建激活码后，仅把短码发给客户；不要把供应商私钥、授权服务器管理 token、store 文件或发码 CLI 放入客户交付包。客户侧 `.env` 只需要可选预置默认激活服务器：
 
 ```bash
 LICENSE_ACTIVATION_SERVER_URL=https://license.example.com
@@ -122,17 +128,13 @@ LICENSE_ACTIVATION_SERVER_URL=https://license.example.com
 
 若未预置，客户可在激活页面手动填写服务器地址。在线激活成功后，本地仍只信任后端保存的 signed license (`license/license.key`)。
 
-### 场景 B：离线兜底
+### 场景 B：离线 signed license 兜底
 
-1. 客户打开后台激活页面，或访问 `GET /api/license/fingerprint` 获取机器指纹。
-2. 供应商在独立授权服务器项目中生成 signed license 字符串。
-3. 客户在后台粘贴完整 signed license 字符串，或按运维兜底流程写入 `license/license.key` 后调用 `/api/license/reload`。
+供应商在独立授权仓库中根据客户机器指纹生成 signed license 字符串，再通过安全渠道单独发给客户。客户仓库和客户交付包不包含发码、吊销、私钥签名或授权服务器管理能力。
 
-本客户交付仓库不包含授权签发 CLI、私钥读取逻辑或授权服务器管理 API。
+## 3. 预置授权包策略
 
-## 3. 交付包授权边界
-
-`deliver.sh` 只生成不含客户授权的通用安装包，不再支持本仓库内预置 `license.key`。如必须“开箱即授权”，请先在独立授权服务器项目签发离线 signed license，再通过客户现场安全流程导入；不要把私钥或签发工具放入客户交付包。
+默认只交付通用包，不在客户交付包内预置 `license.key`。如极少数现场确实需要“开箱即授权”，也必须由供应商在独立授权仓库生成 signed license 后，再通过受控发布流程注入；不要在本客户仓库内启用私钥签名或发码逻辑。
 
 ## 4. 交付给客户
 
@@ -511,9 +513,9 @@ curl http://localhost:3000/api/license
  │                                    │
  │  3. 将指纹发送给供应商              │
  │  ────────────────────────────────> │
- │                                    │  4. 在独立授权服务器
- │                                    │     项目中生成新授权
- │  5. 收到新 signed license           │
+ │                                    │  4. 在独立授权仓库生成
+ │                                    │     新激活码或 signed license
+ │  5. 收到新激活码 / license.key      │
  │  <──────────────────────────────── │
  │                                    │
  │  6. 替换文件                        │

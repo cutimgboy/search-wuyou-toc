@@ -74,3 +74,25 @@ test('delivery scripts default to generic post-install activation package', () =
   assert.doesNotMatch(deliver, /generate-license\.js/);
   assert.doesNotMatch(deliver, /--customer 参数必填/);
 });
+
+test('customer delivery packaging rejects vendor license-server leakage', () => {
+  const pack = read('pack.sh');
+  const install = read('install.sh');
+  const compose = read('docker-compose.yml');
+  const envTemplate = read('.env.template');
+  const deploy = read('DEPLOY.md');
+
+  assert.match(pack, /audit_customer_license_boundary\(\)/);
+  assert.match(pack, /CUSTOMER_LICENSE_FORBIDDEN_REGEX/);
+  assert.match(pack, /LICENSE_SERVER_\(ENABLED\|STORE_FILE\|ADMIN_TOKEN\|PRIVATE_KEY/);
+  assert.match(pack, /license-server-service\.js/);
+  assert.match(pack, /独立仓库: \.\.\/search-boss-license-server/);
+
+  assert.doesNotMatch(install, /LICENSE_SERVER_/);
+  assert.doesNotMatch(compose, /LICENSE_SERVER_/);
+  assert.doesNotMatch(envTemplate, /LICENSE_SERVER_/);
+  assert.match(envTemplate, /独立仓库：\.\.\/search-boss-license-server/);
+  assert.match(deploy, /客户仓库和客户交付包不包含发码、吊销、私钥签名或授权服务器管理能力/);
+  assert.doesNotMatch(deploy, /node scripts\/generate-license\.js generate/);
+});
+
