@@ -23,7 +23,7 @@ services:
       LICENSE_FILE: "${LICENSE_FILE:-}"
     volumes:
       - ./resumes:/app/resumes
-      - ./license:/app/license:ro
+      - ./license:/app/license
       - chrome-profile:/app/.chrome-profile
       - chrome-downloads:/app/.chrome-downloads
     depends_on:

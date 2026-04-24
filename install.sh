@@ -216,6 +216,7 @@ ensure_license_ready() {
   local profile
   local license_file
 
+  mkdir -p license
   profile="$(get_env_value PACK_PROFILE)"
   profile="${profile:-server-amd64-prod}"
   license_file="$(get_env_value LICENSE_FILE)"
@@ -234,10 +235,9 @@ ensure_license_ready() {
     return
   fi
 
-  log_error "未找到授权文件: license/license.key"
-  echo "  setup-server/生产部署需要先把授权文件放到 ./license/license.key"
-  echo "  本机调试可使用: ./install.sh setup-local（会自动关闭授权校验）"
-  exit 1
+  log_warn "未找到授权文件: license/license.key"
+  echo "  将先启动后台；请打开管理后台并粘贴供应商签发的激活码完成授权。"
+  echo "  离线绑定授权可先在后台查看机器指纹，再把指纹发给供应商生成激活码。"
 }
 
 prepare_env() {
@@ -352,9 +352,9 @@ start_host_chrome() {
 
 start() {
   init_env
+  mkdir -p resumes license
   ensure_license_ready
   start_host_chrome
-  mkdir -p resumes license
   local port
   port="$(get_env_value PORT)"
   port="${port:-3000}"
@@ -530,7 +530,7 @@ setup_common() {
   log_info "========================================="
   log_info " 安装完成"
   log_info " 访问地址: http://localhost:${port}"
-  log_info " 下一步: 创建管理员 → 配置 LLM → 登录 BOSS"
+  log_info " 下一步: 创建管理员 → 粘贴激活码完成授权 → 配置 LLM → 登录 BOSS"
   log_info "========================================="
   echo ""
 }

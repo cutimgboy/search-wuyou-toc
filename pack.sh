@@ -5,8 +5,8 @@
 # 示例: ./pack.sh 1.0.0
 #
 # 构建当前机器架构镜像 + 导出离线镜像 + 组装交付目录。
-# 注意: 本脚本只准备 dist/<name>/ 目录，不生成最终 tar.gz。
-# 最终打包由 deliver.sh 在注入 license 并验证后完成。
+# 注意: 本脚本只准备 dist/<name>/ 通用交付目录，不生成最终 tar.gz。
+# 最终 tar.gz 由 deliver.sh 生成；默认不注入客户授权，客户安装后在后台粘贴激活码。
 #
 set -euo pipefail
 
@@ -193,4 +193,4 @@ log_info "交付目录已就绪: ${PACK_DIR}/"
 log_info "架构: ${BUILD_ARCH}"
 log_info "浏览器配置: ${PACK_PROFILE}"
 log_info "Tunnel 子系统: $([ "$WITH_TUNNEL" = "true" ] && echo "已包含（内部）" || echo "已剥离（客户交付）")"
-log_info "下一步: 通过 deliver.sh 注入授权并生成最终交付包"
+log_info "下一步: 通过 deliver.sh 生成通用交付包；如需旧式客户包，可传 --customer 注入授权"
