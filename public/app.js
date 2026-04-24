@@ -112,6 +112,14 @@ const state = {
   workConfigSaving: false,
   workConfigError: '',
   workConfigSaved: false,
+  licenseStatus: null,
+  licenseFingerprint: '',
+  licenseActivation: {
+    code: '',
+    saving: false,
+    error: '',
+    success: ''
+  },
   syncStatus: '',
   triggeringTaskKey: '',
   scheduleModal: {
@@ -684,6 +692,7 @@ async function loadData() {
       totalPages: candidates.items.length ? 1 : 0
     };
     resetCandidateBulkDownloadState();
+    await loadLicenseInfo();
 
     if (isAdmin()) {
       const [hrOverview, departments, users, hrAccounts, bossAccounts, browserInstances, tunnels] = await Promise.all([
@@ -1349,6 +1358,87 @@ async function fetchJson(url, options) {
     throw new Error(data.message || data.error || `Request failed: ${response.status}`);
   }
   return data;
+}
+
+async function loadLicenseInfo() {
+  try {
+    const [status, fingerprint] = await Promise.all([
+      fetchJson('/api/license'),
+      fetchJson('/api/license/fingerprint').catch(() => ({ fingerprint: '' }))
+    ]);
+    state.licenseStatus = status;
+    state.licenseFingerprint = fingerprint.fingerprint || '';
+  } catch (error) {
+    state.licenseStatus = {
+      valid: false,
+      error: 'license_status_unavailable',
+      message: error.message || '授权状态读取失败'
+    };
+  }
+}
+
+async function copyLicenseFingerprint() {
+  if (!state.licenseFingerprint) {
+    await loadLicenseInfo();
+  }
+  if (!state.licenseFingerprint) {
+    state.licenseActivation.error = '未获取到本机指纹';
+    state.licenseActivation.success = '';
+    render();
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(state.licenseFingerprint);
+    state.licenseActivation.success = '本机指纹已复制';
+    state.licenseActivation.error = '';
+  } catch {
+    state.licenseActivation.error = '复制失败，请手动选中指纹复制';
+    state.licenseActivation.success = '';
+  }
+  render();
+}
+
+async function reloadLicenseFromApp() {
+  try {
+    state.licenseActivation.error = '';
+    state.licenseActivation.success = '';
+    await fetchJson('/api/license/reload', { method: 'POST' });
+    await loadLicenseInfo();
+    state.licenseActivation.success = '授权状态已刷新';
+  } catch (error) {
+    state.licenseActivation.error = `刷新失败：${error.message}`;
+  }
+  render();
+}
+
+async function activateLicenseFromApp() {
+  const activationCode = state.licenseActivation.code.trim();
+  state.licenseActivation.error = '';
+  state.licenseActivation.success = '';
+  if (!activationCode) {
+    state.licenseActivation.error = '请粘贴授权码';
+    render();
+    return;
+  }
+
+  state.licenseActivation.saving = true;
+  render();
+  try {
+    const result = await fetchJson('/api/license/activate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ activationCode })
+    });
+    state.licenseStatus = result;
+    state.licenseActivation.code = '';
+    state.licenseActivation.success = '授权已激活并保存到本机';
+    await loadLicenseInfo();
+  } catch (error) {
+    state.licenseActivation.error = `激活失败：${error.message}`;
+  } finally {
+    state.licenseActivation.saving = false;
+    render();
+  }
 }
 
 function render() {
@@ -5735,8 +5825,75 @@ function renderTaskRunDetailModal() {
   `;
 }
 
+
+function formatLicenseStatusText(status) {
+  if (!status) return '正在读取授权状态';
+  if (status.disabled) return status.message || '未启用授权校验';
+  if (!status.valid) return status.message || '授权无效';
+  const expires = status.expiresAt ? `有效期至 ${status.expiresAt}` : '永久有效';
+  const warning = status.warning?.message ? ` · ${status.warning.message}` : '';
+  return `${status.customer || '授权有效'} · ${expires}${warning}`;
+}
+
+function renderLicenseManagementCard() {
+  const status = state.licenseStatus;
+  const activation = state.licenseActivation;
+  const badgeClass = status?.disabled
+    ? ''
+    : status?.valid
+      ? 'badge-success'
+      : 'badge-danger';
+  const badgeText = status?.disabled
+    ? '未启用'
+    : status?.valid
+      ? '已激活'
+      : '需激活';
+  const fingerprint = state.licenseFingerprint || '正在获取本机指纹...';
+  const code = escapeHtml(activation.code || '');
+
+  return `
+    <section class="card" id="license-management-card">
+      <div class="card-header">
+        <div>
+          <p class="eyebrow">产品授权</p>
+          <h3 class="card-title">离线激活与续期</h3>
+          <p class="card-subtitle">复制本机指纹给交付方获取授权码，粘贴完整 signed license.key 内容即可离线激活。</p>
+        </div>
+        <span class="badge ${badgeClass}">${badgeText}</span>
+      </div>
+      <div class="list">
+        <div class="list-item">
+          <div>
+            <p class="list-title">授权状态</p>
+            <p class="list-desc">${escapeHtml(formatLicenseStatusText(status))}</p>
+          </div>
+        </div>
+        <div class="list-item">
+          <div style="min-width:0;width:100%">
+            <p class="list-title">本机指纹</p>
+            <p class="list-desc" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere">${escapeHtml(fingerprint)}</p>
+          </div>
+          <button class="btn-sm" type="button" onclick="copyLicenseFingerprint()">复制</button>
+        </div>
+      </div>
+      <div class="form-field" style="margin-top:16px">
+        <span class="form-label">授权码</span>
+        <textarea rows="5" id="app-activation-code" placeholder="粘贴完整签名授权码" oninput="state.licenseActivation.code = this.value">${code}</textarea>
+        <span class="form-hint">授权码将由后端校验签名，通过后保存为本机 license/license.key。</span>
+      </div>
+      ${activation.error ? `<div class="inline-status inline-status-error">${escapeHtml(activation.error)}</div>` : ''}
+      ${activation.success ? `<div class="inline-status inline-status-success">${escapeHtml(activation.success)}</div>` : ''}
+      <div class="modal-actions" style="justify-content:flex-end;margin-top:12px">
+        <button class="button-secondary" type="button" onclick="reloadLicenseFromApp()">刷新状态</button>
+        <button class="button-primary" type="button" onclick="activateLicenseFromApp()" ${activation.saving ? 'disabled' : ''}>${activation.saving ? '激活中...' : '激活/更新授权'}</button>
+      </div>
+    </section>
+  `;
+}
+
 function renderHealth() {
   return `
+    ${renderLicenseManagementCard()}
     <section class="split">
       <div class="card">
         <div class="card-header">
