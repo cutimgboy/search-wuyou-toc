@@ -7,7 +7,6 @@ const path = require('node:path');
 const request = require('supertest');
 
 const { createApp } = require('../src/app');
-const { LicenseActivationClient } = require('../src/services/license-activation-client');
 const { LicenseService } = require('../src/services/license-service');
 const { generateTestLicense } = require('./helpers/license-signing');
 

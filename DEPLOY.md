@@ -130,11 +130,53 @@ LICENSE_ACTIVATION_SERVER_URL=https://license.example.com
 
 ### 场景 B：离线 signed license 兜底
 
-供应商在独立授权仓库中根据客户机器指纹生成 signed license 字符串，再通过安全渠道单独发给客户。客户仓库和客户交付包不包含发码、吊销、私钥签名或授权服务器管理能力。
+```bash
+在独立供应商仓库 search-boss-license-server 中使用 CLI 生成 signed license \
+  --customer "某某公司" \
+  --fingerprint "*" \
+  --expires 2026-07-01 \
+  --max-hr 3 \
+  在供应商仓库配置 供应商授权服务器私钥文件配置=/path/to/vendor-license-private-key.pem
+```
 
 ## 3. 预置授权包策略
 
-默认只交付通用包，不在客户交付包内预置 `license.key`。如极少数现场确实需要“开箱即授权”，也必须由供应商在独立授权仓库生成 signed license 后，再通过受控发布流程注入；不要在本客户仓库内启用私钥签名或发码逻辑。
+先让客户在目标服务器后台查看机器指纹（见第二部分“激活系统”），拿到指纹后：
+
+```bash
+在独立供应商仓库 search-boss-license-server 中使用 CLI 生成 signed license \
+  --customer "某某公司" \
+  --fingerprint "客户提供的64位hex字符串" \
+  --expires 2027-04-03 \
+  --max-hr 10 \
+  在供应商仓库配置 供应商授权服务器私钥文件配置=/path/to/vendor-license-private-key.pem
+```
+
+将命令输出的签名授权字符串发给客户，由客户在管理后台粘贴激活。不要把供应商私钥放进交付包或客户环境。
+
+### 参数说明
+
+| 参数                 | 必填 | 说明                                   |
+| -------------------- | ---- | -------------------------------------- |
+| `--customer`         | 是   | 客户名称                               |
+| `--fingerprint`      | 是   | 机器指纹，`*` 表示不绑定               |
+| `--expires`          | 否   | 到期日期 YYYY-MM-DD，默认 1 年后       |
+| `--max-hr`           | 否   | HR 账号上限，0 表示不限                |
+| `--private-key-file` | 否   | 供应商私钥文件路径；也可用环境变量提供 |
+| `--output`           | 否   | 输出路径，默认 `license/license.key`   |
+
+## 3. 可选：生成预置授权的客户专属包
+
+如客户现场无法粘贴激活码，也可兼容旧流程，把 `license.key` 预置进包内：
+
+```bash
+./deliver.sh --customer "某某公司" \
+  --fingerprint "*" \
+  --expires 2026-07-01 \
+  --max-hr 3
+```
+
+该模式需要供应商私钥，仅用于明确需要“开箱即授权”的交付；默认仍应交付通用包。
 
 ## 4. 交付给客户
 
@@ -509,13 +551,21 @@ curl http://localhost:3000/api/license
  │  1. curl /api/license 发现到期      │
  │                                    │
  │  2. 获取机器指纹                    │
- │     curl /api/license/fingerprint  │
+ │     docker compose exec            │
+ │       search-boss node             │
+ │       ../search-boss-license-server/scripts/license-server-cli.js  │
+ │       fingerprint                  │
  │                                    │
  │  3. 将指纹发送给供应商              │
  │  ────────────────────────────────> │
- │                                    │  4. 在独立授权仓库生成
- │                                    │     新激活码或 signed license
- │  5. 收到新激活码 / license.key      │
+ │                                    │  4. 生成新授权
+ │                                    │     node ../search-boss-license-server/scripts/license-server-cli.js
+ │                                    │       generate
+ │                                    │       --customer "客户名"
+ │                                    │       --fingerprint "指纹"
+ │                                    │       --expires 2028-04-03
+ │                                    │       --max-hr 10
+ │  5. 收到新 license.key              │
  │  <──────────────────────────────── │
  │                                    │
  │  6. 替换文件                        │

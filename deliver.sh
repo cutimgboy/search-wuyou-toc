@@ -4,8 +4,9 @@
 #
 # 用法:
 #   ./deliver.sh [选项]
+#   ./deliver.sh [选项]                       # 仅生成通用激活包
 #
-# 完整流程: 跑测试 → 构建通用镜像/目录 → 原子打包 → 生成校验和
+# 完整流程: 跑测试 → 构建通用镜像/目录 → 授权边界自检 → 原子打包 → 生成校验和
 #
 set -euo pipefail
 
@@ -30,12 +31,19 @@ trap cleanup EXIT
 
 # ---- 参数解析 ----
 VERSION="1.0.0"
+FINGERPRINT="*"
+EXPIRES=""
+MAX_HR="3"
 SKIP_TESTS=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --customer)       log_error "客户交付包不再支持本地预置授权；请在独立授权服务器项目签发激活码"; exit 1 ;;
     --version)        VERSION="$2"; shift 2 ;;
+    --fingerprint)    FINGERPRINT="$2"; shift 2 ;;
+    --expires)        EXPIRES="$2"; shift 2 ;;
+    --max-hr)         MAX_HR="$2"; shift 2 ;;
+    --private-key-file) log_error "客户仓库不再生成授权；请在独立供应商授权服务器仓库生成 signed license"; exit 1 ;;
     --skip-tests)     SKIP_TESTS=true; shift ;;
     --help|-h)
       echo ""
@@ -43,15 +51,19 @@ while [[ $# -gt 0 ]]; do
       echo ""
       echo "用法: ./deliver.sh [选项]"
       echo ""
-      echo "生成不含客户授权的通用安装包；客户安装后在后台粘贴激活码。"
+      echo "默认生成不含客户授权的通用安装包；客户安装后在后台粘贴激活码。"
+      echo "--customer 已移除；授权由独立供应商授权服务器发放。"
       echo ""
       echo "选项:"
       echo "  --version <版本号>         版本号 (默认: 1.0.0)"
+      echo "  --customer <名称>          已移除：客户仓库不再生成或预置授权"
       echo "  --skip-tests               跳过测试闸门 (不推荐)"
       echo ""
       echo "示例:"
       echo "  # 推荐：通用交付包，客户安装后激活"
       echo "  ./deliver.sh --version 1.0.0"
+      echo ""
+      echo "  # signed license 由独立供应商授权服务器/CLI 生成，不在客户仓库执行"
       echo ""
       exit 0
       ;;
@@ -59,6 +71,19 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+INCLUDE_LICENSE=false
+if [ -n "$CUSTOMER" ]; then
+  log_error "客户仓库不再生成或预置授权文件"
+  echo "  请先生成通用交付包，再通过独立供应商授权服务器发放短激活码或 signed license。"
+  echo "  供应商仓库: ../search-boss-license-server"
+  exit 1
+fi
+
+# ---- 校验 Docker ----
+if ! docker info &>/dev/null 2>&1; then
+  log_error "Docker daemon 未启动"
+  exit 1
+fi
 
 PACK_NAME="search-boss-enterprise-v${VERSION}"
 FINAL_TAR="dist/${PACK_NAME}.tar.gz"
@@ -95,13 +120,21 @@ echo ""
 # 删除 pack.sh 可能残留的旧 tar.gz (防护性清理)
 rm -f "$FINAL_TAR"
 
-# ==== Step 3: 确认通用激活包不预置授权 ====
-log_info "[3/5] 跳过授权注入：生成通用安装包"
+# ==== Step 3: 授权策略自检 ====
+log_info "[3/6] 跳过授权注入：生成通用安装包"
 rm -f "dist/${PACK_NAME}/license/license.key"
+if find "dist/${PACK_NAME}" -type f \( -name 'generate-license.js' -o -name 'license-server-cli.js' \) | grep -q .; then
+  log_error "交付包含供应商授权脚本，中止"
+  exit 1
+fi
 echo ""
 
-# ==== Step 4: 原子打包 ====
-log_info "[4/5] 打包..."
+# ==== Step 4: 授权边界说明 ====
+log_info "[4/6] 客户侧只保留 license.key 验签与在线激活入口"
+echo ""
+
+# ==== Step 5: 原子打包 ====
+log_info "[5/6] 打包..."
 mkdir -p dist
 cd dist
 tar czf "../${STAGING_TAR}" "${PACK_NAME}/"
