@@ -53,31 +53,36 @@
 
 > 本部分在供应商开发机上执行，客户不需要阅读。
 
-## 1. 构建交付包
+## 1. 构建通用交付包（默认）
 
 ### 前置条件
 
 - 已 clone 源码仓库
 - 本机 Docker 已启动
+- 在目标 CPU 架构上构建（bytenode 字节码与 CPU 架构绑定）
 
-### 执行构建
+### 执行构建并打包
+
+推荐默认生成**不含客户授权文件**的通用安装包：
 
 ```bash
-./pack.sh 1.0.0
+./deliver.sh --version 1.0.0
 ```
 
 构建过程（全自动）：
 
 ```
-源码 JS 文件
+测试闸门
   → Docker 内 bytenode 编译为 V8 字节码 (.jsc)
   → 生成生产镜像 search-boss:1.0.0
   → 导出 search-boss + postgres 离线镜像 tar
-  → 组装交付目录
+  → 组装通用交付目录（license/ 为空）
   → 打包为 dist/search-boss-enterprise-v1.0.0.tar.gz
 ```
 
-产出物中不包含任何可读 JS 源码。
+产出物中不包含任何可读 JS 源码，也不包含供应商私钥或客户专属授权。
+
+> `./pack.sh 1.0.0` 只准备 `dist/search-boss-enterprise-v1.0.0/` 目录；最终 tar.gz、sha256 与 manifest 由 `deliver.sh` 生成。
 
 ### 交付包内容
 
@@ -89,45 +94,37 @@ search-boss-enterprise-v1.0.0/
 ├── DEPLOY.md                 # 部署文档
 ├── images/                   # 离线 Docker 镜像
 │   ├── search-boss-1.0.0.tar
-│   └── postgres-16-alpine.tar
-├── license/                  # 授权文件目录（待放入）
+│   └── postgres-16.13-alpine.tar
+├── license/                  # 授权目录；通用包默认为空，激活后写入 license.key
 ├── resumes/                  # 简历存储目录
 └── backups/                  # 备份目录
 ```
 
-同一份交付包可用于：
+同一份通用交付包可用于：
 
 - 预装或现场部署到 **Mac mini**
 - 交付到客户 **私有云 / 本地虚拟化 Linux VM**
 - 安装到客户 **Linux 小主机 / 一体机**
 
-## 2. 生成授权文件
+## 2. 生成客户激活码 / 授权字符串
+
+通用包交付后，客户在后台查看机器指纹（不绑定授权可使用 `*`），供应商在受控环境生成签名授权字符串。该字符串就是可粘贴到后台的离线激活码，也兼容保存为 `license/license.key`。
 
 ### 场景 A：试用 / POC（不绑定机器）
 
 ```bash
-node scripts/generate-license.js generate \
-  --customer "某某公司" \
-  --fingerprint "*" \
-  --expires 2026-07-01 \
-  --max-hr 3 \
-  --private-key-file /path/to/vendor-license-private-key.pem \
-  --output dist/search-boss-enterprise-v1.0.0/license/license.key
+node scripts/generate-license.js generate   --customer "某某公司"   --fingerprint "*"   --expires 2026-07-01   --max-hr 3   --private-key-file /path/to/vendor-license-private-key.pem
 ```
 
 ### 场景 B：正式交付（绑定机器指纹）
 
-先让客户在目标服务器上获取指纹（见第二部分步骤 5），拿到指纹后：
+先让客户在目标服务器后台查看机器指纹（见第二部分“激活系统”），拿到指纹后：
 
 ```bash
-node scripts/generate-license.js generate \
-  --customer "某某公司" \
-  --fingerprint "客户提供的64位hex字符串" \
-  --expires 2027-04-03 \
-  --max-hr 10 \
-  --private-key-file /path/to/vendor-license-private-key.pem \
-  --output dist/search-boss-enterprise-v1.0.0/license/license.key
+node scripts/generate-license.js generate   --customer "某某公司"   --fingerprint "客户提供的64位hex字符串"   --expires 2027-04-03   --max-hr 10   --private-key-file /path/to/vendor-license-private-key.pem
 ```
+
+将命令输出的签名授权字符串发给客户，由客户在管理后台粘贴激活。不要把供应商私钥放进交付包或客户环境。
 
 ### 参数说明
 
@@ -140,15 +137,27 @@ node scripts/generate-license.js generate \
 | `--private-key-file` | 否   | 供应商私钥文件路径；也可用环境变量提供 |
 | `--output`           | 否   | 输出路径，默认 `license/license.key`   |
 
-## 3. 交付给客户
+## 3. 可选：生成预置授权的客户专属包
+
+如客户现场无法粘贴激活码，也可兼容旧流程，把 `license.key` 预置进包内：
+
+```bash
+./deliver.sh --customer "某某公司"   --fingerprint "*"   --expires 2026-07-01   --max-hr 3
+```
+
+该模式需要供应商私钥，仅用于明确需要“开箱即授权”的交付；默认仍应交付通用包。
+
+## 4. 交付给客户
 
 将以下内容发送给客户：
 
 ```
-search-boss-enterprise-v1.0.0.tar.gz    # 安装包
+search-boss-enterprise-v1.0.0.tar.gz          # 通用安装包
+search-boss-enterprise-v1.0.0.tar.gz.sha256   # 校验和
+search-boss-enterprise-v1.0.0.manifest.txt    # manifest，license_included=no
 ```
 
-授权文件已包含在包内 `license/license.key`。如需单独发送，客户放入 `license/` 目录即可。
+授权码可后续单独发送。客户粘贴激活后，系统会把签名授权保存到 `license/license.key` 并热加载。
 
 ---
 
