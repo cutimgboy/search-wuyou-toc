@@ -14,8 +14,13 @@ const {
   getHrAccountLicenseStatus,
   licenseMiddleware
 } = require('./services/license-service');
+const {
+  LicenseActivationClient,
+  isSignedLicenseInput
+} = require('./services/license-activation-client');
 const { buildZipArchive } = require('./services/zip-builder');
 const { sanitizePayloadByTaskType } = require('../public/automation-schedule-ux');
+const packageJson = require('../package.json');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const RESUMES_ROOT = path.join(REPO_ROOT, 'resumes');
@@ -188,7 +193,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     res.json(result);
   });
 
-  app.post('/api/license/activate', (req, res) => {
+  app.post('/api/license/activate', async (req, res) => {
     if (!licenseService) {
       return res.status(400).json({
         valid: true,
@@ -202,8 +207,48 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       || req.body?.license
       || req.body?.licenseKey
       || req.body?.code;
-    const result = licenseService.installActivationCode(activationCode);
-    res.status(result.valid ? 200 : 400).json(result);
+
+    if (isSignedLicenseInput(activationCode)) {
+      const result = licenseService.installActivationCode(activationCode);
+      return res.status(result.valid ? 200 : 400).json({
+        ...result,
+        activationMode: 'offline'
+      });
+    }
+
+    const activationServerUrl = req.body?.activationServerUrl
+      || req.body?.activationUrl
+      || req.body?.serverUrl
+      || config.licenseActivationServerUrl;
+    const activationClient = services.licenseActivationClient || new LicenseActivationClient({
+      serverUrl: activationServerUrl,
+      requestImpl: services.licenseActivationFetch,
+      productVersion: config.productVersion || packageJson.version
+    });
+
+    const activationResult = await activationClient.activate({
+      activationCode,
+      fingerprint: licenseService.getFingerprint(),
+      productVersion: config.productVersion || packageJson.version,
+      metadata: req.body?.metadata
+    });
+
+    if (!activationResult.ok) {
+      const status = activationResult.status && activationResult.status >= 400 && activationResult.status < 500
+        ? activationResult.status
+        : 400;
+      return res.status(status).json({
+        valid: false,
+        ...activationResult
+      });
+    }
+
+    const result = licenseService.installActivationCode(activationResult.license);
+    return res.status(result.valid ? 200 : 400).json({
+      ...result,
+      activationMode: 'online',
+      activation: activationResult.activation
+    });
   });
 
   if (pool) {
