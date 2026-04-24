@@ -260,6 +260,7 @@ function licenseMiddleware(licenseService) {
       || req.path === '/api/license/fingerprint'
       || req.path === '/api/license/reload'
       || req.path === '/api/license/activate'
+      || req.path.startsWith('/api/license-server/')
       || req.path.startsWith('/api/setup/')
       || req.path === '/setup.html'
       || req.path === '/login.html'
