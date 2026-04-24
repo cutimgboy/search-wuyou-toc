@@ -1,10 +1,10 @@
 # ---- Stage 1: Install dependencies ----
-FROM ubuntu:22.04 AS deps
+FROM ubuntu:24.04 AS deps
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      curl ca-certificates \
- && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+      curl ca-certificates gnupg \
+ && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
  && apt-get install -y --no-install-recommends nodejs \
  && rm -rf /var/lib/apt/lists/*
 
@@ -33,6 +33,7 @@ RUN if [ "$WITH_TUNNEL" != "true" ]; then \
             src/services/socks5-server.js \
             scripts/tunnel-client.js \
             public/tunnel-setup.html; \
+      node -e "const fs = require('fs'); for (const file of ['src/app.js', 'src/server.js', 'public/app.js']) { let text = fs.readFileSync(file, 'utf8'); for (const route of ['ws', 'pac', 'setup', 'install.sh', 'client.js']) { text = text.replaceAll('/tunnel/' + route, '/__disabled_tunnel/' + route); } text = text.replaceAll('at /tunnel/ws', 'at /__disabled_tunnel/ws'); text = text.replaceAll('path: \'/tunnel/ws\'', 'path: \'/__disabled_tunnel/ws\''); fs.writeFileSync(file, text); }"; \
     else \
       echo "[build] keeping tunnel subsystem (WITH_TUNNEL=true) — internal build only"; \
     fi
@@ -53,27 +54,49 @@ RUN find src -name '*.jsc' -exec sh -c ' \
       echo "\"use strict\"; require(\"bytenode\"); module.exports = require(\"./$base\");" > "$stub" \
     ' _ {} \;
 
-# ---- Stage 3: Final production image (Ubuntu + Chrome) ----
-FROM ubuntu:22.04 AS production
+# ---- Stage 3: Final production image ----
+FROM ubuntu:24.04 AS production
 LABEL maintainer="search-boss-enterprise"
 ENV DEBIAN_FRONTEND=noninteractive
 WORKDIR /app
 
-# Install Node.js + Chromium (from Debian Bookworm) + Xvfb + fonts
-# Using Debian Chromium for both amd64/arm64 to avoid Google Chrome download dependency
+# Browser profiles:
+# - server-amd64-prod: Ubuntu 24.04 + Google Chrome stable, matching the new
+#   Ubuntu server baseline. Build only on amd64 because bytenode output is
+#   architecture-bound and Chrome's Linux apt package is amd64-only.
+# - local-arm-dev: no browser in the container; use host Chrome via CDP
+#   (BOSS_CDP_ENDPOINT=http://host.docker.internal:9222, CHROME_AUTO_START=false).
+ARG BROWSER_PROFILE=server-amd64-prod
+ARG GOOGLE_CHROME_VERSION=147.0.7727.116-1
+ARG CHROME_AUTO_START_DEFAULT=true
+ARG BOSS_CDP_ENDPOINT_DEFAULT=http://127.0.0.1:9222
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      curl ca-certificates gnupg wget xvfb \
-      fonts-liberation fonts-dejavu-core fonts-noto-core fonts-noto-cjk \
-      libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
-      libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libgbm1 \
-      libpango-1.0-0 libcairo2 libasound2 libxshmfence1 \
- && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+      curl ca-certificates gnupg wget \
+ && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
  && apt-get install -y --no-install-recommends nodejs \
- && wget -q -O - https://ftp-master.debian.org/keys/archive-key-12.asc | gpg --dearmor -o /usr/share/keyrings/debian-archive.gpg \
- && echo "deb [signed-by=/usr/share/keyrings/debian-archive.gpg] http://deb.debian.org/debian bookworm main" > /etc/apt/sources.list.d/debian-chromium.list \
- && apt-get update \
- && apt-get install -y --no-install-recommends chromium \
+ && if [ "$BROWSER_PROFILE" = "server-amd64-prod" ]; then \
+      if [ "$(dpkg --print-architecture)" != "amd64" ]; then \
+        echo "server-amd64-prod requires an amd64 build host/image"; \
+        exit 1; \
+      fi; \
+      apt-get install -y --no-install-recommends \
+        xvfb \
+        fonts-liberation fonts-dejavu-core fonts-noto-core fonts-noto-cjk \
+        libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
+        libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libgbm1 \
+        libpango-1.0-0 libcairo2 libasound2t64 libxshmfence1; \
+      install -d -m 0755 /etc/apt/keyrings; \
+      wget -q -O - https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /etc/apt/keyrings/google-chrome.gpg; \
+      echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.gpg] http://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list; \
+      apt-get update; \
+      apt-get install -y --no-install-recommends google-chrome-stable=${GOOGLE_CHROME_VERSION}; \
+    elif [ "$BROWSER_PROFILE" = "local-arm-dev" ]; then \
+      echo "[build] local-arm-dev: no browser installed; use host CDP browser"; \
+    else \
+      echo "Unsupported BROWSER_PROFILE=$BROWSER_PROFILE (expected server-amd64-prod or local-arm-dev)"; \
+      exit 1; \
+    fi \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=deps /app/node_modules ./node_modules
@@ -89,8 +112,10 @@ RUN mkdir -p resumes tmp /app/.chrome-profile /app/.chrome-downloads
 
 ENV NODE_ENV=production
 ENV PORT=3000
-ENV CHROME_AUTO_START=true
-ENV BOSS_CDP_ENDPOINT=http://127.0.0.1:9222
+ENV BROWSER_PROFILE=${BROWSER_PROFILE}
+ENV GOOGLE_CHROME_VERSION=${GOOGLE_CHROME_VERSION}
+ENV CHROME_AUTO_START=${CHROME_AUTO_START_DEFAULT}
+ENV BOSS_CDP_ENDPOINT=${BOSS_CDP_ENDPOINT_DEFAULT}
 ENV CHROME_USER_DATA_DIR=/app/.chrome-profile
 ENV CHROME_DOWNLOAD_DIR=/app/.chrome-downloads
 

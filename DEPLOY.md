@@ -9,6 +9,33 @@
 | **供应商** | 拥有源码，负责构建镜像、生成授权、交付安装包，并提供不接触业务数据的实施支持     |
 | **客户**   | 拥有服务器 / 主机 / 私有云环境，负责安装部署、日常运维、浏览器登录与业务数据控制 |
 
+
+## 最简部署路径（推荐）
+
+交付包解压后，优先只执行一个命令：
+
+```bash
+./install.sh setup
+```
+
+脚本会自动完成：导入离线镜像、生成 `.env` 随机密钥、按交付包 profile 写入浏览器配置、启动服务、初始化数据库，并打开后台。
+
+如需强制指定形态：
+
+```bash
+./install.sh setup-local   # Mac/ARM，本机 Chrome 作为 CDP 浏览器
+./install.sh setup-server  # AMD64 Ubuntu 服务器，容器内 Google Chrome
+```
+
+日常运维只保留少数命令：
+
+```bash
+./install.sh status
+./install.sh logs search-boss
+./install.sh restart
+./install.sh backup
+```
+
 ## 支持的交付形态（首轮）
 
 | 交付形态                      | 推荐场景                     | 说明                                                 |
@@ -197,6 +224,14 @@ search-boss-enterprise-v1.0.0.tar.gz    # 安装包
 tar xzf search-boss-enterprise-v1.0.0.tar.gz
 cd search-boss-enterprise-v1.0.0
 ```
+
+### 步骤 2：一键安装
+
+```bash
+./install.sh setup
+```
+
+本命令会自动导入镜像、生成配置、启动服务并初始化数据库。Mac/ARM 交付包会自动走宿主机 Chrome CDP；AMD64 服务器交付包会使用容器内 Chrome。
 
 ### 步骤 2：准备运行环境（已有则跳过）
 

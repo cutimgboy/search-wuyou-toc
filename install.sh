@@ -20,11 +20,11 @@ check_docker() {
   if ! command -v docker &>/dev/null; then
     log_error "Docker 未安装，请先安装 Docker"
     echo "  Linux:   https://docs.docker.com/engine/install/"
-    echo "  Windows: https://docs.docker.com/desktop/install/windows-install/"
+    echo "  macOS:   安装并启动 Docker Desktop"
     exit 1
   fi
 
-  if ! command -v docker compose &>/dev/null && ! docker compose version &>/dev/null 2>&1; then
+  if ! docker compose version &>/dev/null 2>&1; then
     log_error "Docker Compose 未安装或版本过低，请安装 Docker Compose V2"
     exit 1
   fi
@@ -52,45 +52,312 @@ load_images() {
   fi
 }
 
-init_env() {
-  if [ ! -f .env ]; then
-    if [ -f .env.template ]; then
-      cp .env.template .env
-      log_warn ".env 文件已从模板创建，请编辑 .env 填写实际配置后重新运行"
-      echo ""
-      echo "  必填项："
-      echo "    DB_PASSWORD       - 数据库密码"
-      echo "    AGENT_TOKEN       - 内部认证令牌"
-      echo "    SESSION_SECRET    - Session 密钥"
-      echo "    LLM_API_KEY       - LLM 接口密钥"
-      echo ""
-      echo "  编辑完成后执行: ./install.sh start"
-      exit 0
-    else
-      log_error "未找到 .env 或 .env.template 配置文件"
-      exit 1
+generate_random() {
+  if command -v openssl &>/dev/null; then
+    openssl rand -hex 32
+  else
+    head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'
+  fi
+}
+
+set_env_value() {
+  local key="$1"
+  local value="$2"
+
+  if grep -q "^${key}=" .env 2>/dev/null; then
+    sed -i.bak "s|^${key}=.*|${key}=${value}|" .env 2>/dev/null \
+      || sed -i '' "s|^${key}=.*|${key}=${value}|" .env
+    rm -f .env.bak
+  else
+    printf '%s=%s\n' "$key" "$value" >> .env
+  fi
+}
+
+get_env_value() {
+  local key="$1"
+  if [ -f .env ] && grep -q "^${key}=" .env; then
+    grep "^${key}=" .env | tail -1 | cut -d= -f2-
+  fi
+}
+
+ensure_env_value() {
+  local key="$1"
+  local default_val="$2"
+  local current
+  current="$(get_env_value "$key")"
+  if [ -z "$current" ] || [[ "$current" == *"请替换"* ]]; then
+    set_env_value "$key" "$default_val"
+    log_info "  写入 ${key}"
+  fi
+}
+
+ensure_env_file() {
+  if [ -f .env ]; then
+    return
+  fi
+
+  if [ -f .env.template ]; then
+    cp .env.template .env
+    log_info "已从 .env.template 生成 .env"
+  else
+    log_info "正在生成最小 .env 配置文件..."
+    cat > .env <<'ENVEOF'
+APP_VERSION=latest
+PORT=3000
+DB_USER=search_boss
+DB_PASSWORD=
+DB_NAME=search_boss_ops
+DB_PORT=5432
+AGENT_TOKEN=
+SESSION_SECRET=
+PACK_PROFILE=server-amd64-prod
+CHROME_AUTO_START=true
+BOSS_CDP_ENDPOINT=http://127.0.0.1:9222
+LICENSE_FILE=/app/license/license.key
+BOSS_CLI_ENABLED=true
+SOURCE_LOOP_ENABLED=true
+LLM_API_BASE=
+LLM_API_KEY=
+LLM_MODEL=gpt-5.4
+ENVEOF
+  fi
+}
+
+infer_packaged_app_version() {
+  local tarfile
+  local version
+  local compose_default
+
+  for tarfile in images/search-boss-*.tar; do
+    if [ -f "$tarfile" ]; then
+      version="$(basename "$tarfile")"
+      version="${version#search-boss-}"
+      version="${version%.tar}"
+      echo "$version"
+      return
+    fi
+  done
+
+  if [ -f docker-compose.yml ]; then
+    compose_default="$(sed -n 's|.*search-boss:${APP_VERSION:-\([^}]*\)}.*|\1|p' docker-compose.yml | head -1)"
+    if [ -n "$compose_default" ] && [ "$compose_default" != "latest" ]; then
+      echo "$compose_default"
     fi
   fi
+}
 
-  # 校验必填项
-  local missing=()
-  source .env 2>/dev/null || true
-  [ -z "${DB_PASSWORD:-}" ] || [[ "${DB_PASSWORD}" == *"请替换"* ]] && missing+=("DB_PASSWORD")
-  [ -z "${AGENT_TOKEN:-}" ] || [[ "${AGENT_TOKEN}" == *"请替换"* ]] && missing+=("AGENT_TOKEN")
-  [ -z "${SESSION_SECRET:-}" ] || [[ "${SESSION_SECRET}" == *"请替换"* ]] && missing+=("SESSION_SECRET")
+ensure_app_version() {
+  local current
+  local packaged_version
 
-  if [ ${#missing[@]} -gt 0 ]; then
-    log_error "以下必填配置项尚未设置: ${missing[*]}"
-    echo "  请编辑 .env 文件填写实际值"
-    exit 1
+  current="$(get_env_value APP_VERSION)"
+  packaged_version="$(infer_packaged_app_version)"
+
+  if [ -z "$packaged_version" ]; then
+    ensure_env_value "APP_VERSION" "${current:-latest}"
+    return
   fi
 
-  log_info "配置文件检查通过"
+  if [ -z "$current" ] \
+    || [[ "$current" == *"请替换"* ]] \
+    || [ "$current" = "latest" ] \
+    || { [ -d images ] && [ -f "images/search-boss-${packaged_version}.tar" ] && [ "$current" != "$packaged_version" ]; }; then
+    set_env_value "APP_VERSION" "$packaged_version"
+    log_info "  写入 APP_VERSION"
+  fi
+}
+
+infer_default_profile() {
+  case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64|Darwin-aarch64) echo "local-arm-dev" ;;
+    *) echo "server-amd64-prod" ;;
+  esac
+}
+
+ensure_profile_defaults() {
+  local requested_profile="${1:-}"
+  local profile
+
+  profile="$requested_profile"
+  if [ -z "$profile" ]; then
+    profile="$(get_env_value PACK_PROFILE)"
+  fi
+  if [ -z "$profile" ] || [[ "$profile" == *"请替换"* ]]; then
+    profile="$(infer_default_profile)"
+  fi
+
+  case "$profile" in
+    local-arm-dev)
+      local current_cdp_endpoint
+      current_cdp_endpoint="$(get_env_value BOSS_CDP_ENDPOINT)"
+      set_env_value "PACK_PROFILE" "local-arm-dev"
+      set_env_value "CHROME_AUTO_START" "false"
+      if [ -z "$current_cdp_endpoint" ] \
+        || [[ "$current_cdp_endpoint" == *"请替换"* ]] \
+        || [ "$current_cdp_endpoint" = "http://127.0.0.1:9222" ]; then
+        set_env_value "BOSS_CDP_ENDPOINT" "http://host.docker.internal:9222"
+      fi
+      set_env_value "LICENSE_FILE" ""
+      ;;
+    server-amd64-prod)
+      set_env_value "PACK_PROFILE" "server-amd64-prod"
+      set_env_value "CHROME_AUTO_START" "true"
+      set_env_value "BOSS_CDP_ENDPOINT" "http://127.0.0.1:9222"
+      set_env_value "LICENSE_FILE" "/app/license/license.key"
+      ;;
+    *)
+      log_error "不支持的 PACK_PROFILE=${profile}，可选: local-arm-dev, server-amd64-prod"
+      exit 1
+      ;;
+  esac
+}
+
+ensure_license_ready() {
+  local profile
+  local license_file
+
+  profile="$(get_env_value PACK_PROFILE)"
+  profile="${profile:-server-amd64-prod}"
+  license_file="$(get_env_value LICENSE_FILE)"
+
+  if [ -z "$license_file" ]; then
+    return
+  fi
+
+  if [ -f "license/license.key" ]; then
+    return
+  fi
+
+  if [ "$profile" = "local-arm-dev" ]; then
+    set_env_value "LICENSE_FILE" ""
+    log_info "本地调试未发现 license/license.key，已关闭授权校验"
+    return
+  fi
+
+  log_error "未找到授权文件: license/license.key"
+  echo "  setup-server/生产部署需要先把授权文件放到 ./license/license.key"
+  echo "  本机调试可使用: ./install.sh setup-local（会自动关闭授权校验）"
+  exit 1
+}
+
+prepare_env() {
+  local requested_profile="${1:-}"
+
+  ensure_env_file
+  ensure_app_version
+  ensure_env_value "DB_PASSWORD" "$(generate_random)"
+  ensure_env_value "AGENT_TOKEN" "$(generate_random)"
+  ensure_env_value "SESSION_SECRET" "$(generate_random)"
+  ensure_env_value "DB_USER" "search_boss"
+  ensure_env_value "DB_NAME" "search_boss_ops"
+  ensure_env_value "DB_PORT" "5432"
+  ensure_env_value "PORT" "3000"
+  ensure_env_value "BOSS_CLI_ENABLED" "true"
+  ensure_env_value "SOURCE_LOOP_ENABLED" "true"
+  ensure_env_value "LLM_MODEL" "gpt-5.4"
+  ensure_profile_defaults "$requested_profile"
+
+  log_info "配置文件已就绪: .env"
+}
+
+init_env() {
+  prepare_env "${PACK_PROFILE:-}"
+}
+
+local_cdp_is_online() {
+  curl -sf http://127.0.0.1:9222/json/version >/dev/null 2>&1
+}
+
+resolve_local_cdp_endpoint() {
+  local profile
+  local app_version
+  local image
+  local host_ip
+  local ok
+
+  profile="$(get_env_value PACK_PROFILE)"
+  profile="${profile:-server-amd64-prod}"
+  if [ "$profile" != "local-arm-dev" ]; then
+    return
+  fi
+
+  app_version="$(get_env_value APP_VERSION)"
+  app_version="${app_version:-latest}"
+  image="search-boss:${app_version}"
+
+  host_ip="$(docker run --rm --add-host=host.docker.internal:host-gateway --entrypoint node "$image" -e "require('node:dns').promises.lookup('host.docker.internal').then(r => console.log(r.address)).catch(() => process.exit(1))" 2>/dev/null || true)"
+  if [ -z "$host_ip" ]; then
+    log_warn "未能解析 host.docker.internal，暂保留 BOSS_CDP_ENDPOINT=$(get_env_value BOSS_CDP_ENDPOINT)"
+    return
+  fi
+
+  ok="$(docker run --rm --add-host=host.docker.internal:host-gateway --entrypoint node "$image" -e "fetch('http://${host_ip}:9222/json/version').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))" >/dev/null 2>&1 && echo yes || true)"
+  if [ "$ok" = "yes" ]; then
+    set_env_value "BOSS_CDP_ENDPOINT" "http://${host_ip}:9222"
+    log_info "本地浏览器容器访问地址: http://${host_ip}:9222"
+  else
+    log_warn "容器暂无法访问宿主机 Chrome: http://${host_ip}:9222"
+  fi
+}
+
+start_host_chrome() {
+  if [ ! -f .env ]; then
+    return
+  fi
+
+  local profile
+  profile="$(get_env_value PACK_PROFILE)"
+  profile="${profile:-server-amd64-prod}"
+
+  if [ "$profile" != "local-arm-dev" ]; then
+    return
+  fi
+
+  if local_cdp_is_online; then
+    log_info "宿主机 Chrome CDP 已在线: http://127.0.0.1:9222"
+    return
+  fi
+
+  if [ "$(uname -s)" != "Darwin" ]; then
+    log_warn "当前不是 macOS，无法自动启动宿主机 Chrome；请手动以 --remote-debugging-port=9222 启动"
+    return
+  fi
+
+  local chrome_bin="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+  if [ ! -x "$chrome_bin" ]; then
+    log_warn "未找到 Google Chrome.app，请安装 Chrome 后重新执行，或手动启动 CDP 浏览器"
+    return
+  fi
+
+  log_info "正在启动宿主机 Chrome CDP（local-arm-dev）..."
+  nohup "$chrome_bin" \
+    --remote-debugging-address=0.0.0.0 \
+    --remote-debugging-port=9222 \
+    --remote-allow-origins='*' \
+    --user-data-dir="${HOME}/.search-boss-chrome-profile" \
+    >/tmp/search-boss-chrome.log 2>&1 &
+
+  local retries=10
+  while [ $retries -gt 0 ]; do
+    if local_cdp_is_online; then
+      log_info "宿主机 Chrome CDP 已启动"
+      return
+    fi
+    retries=$((retries - 1))
+    sleep 1
+  done
+
+  log_warn "宿主机 Chrome CDP 未确认在线；请检查 /tmp/search-boss-chrome.log"
 }
 
 start() {
   init_env
+  ensure_license_ready
+  start_host_chrome
   mkdir -p resumes license
+  local port
+  port="$(get_env_value PORT)"
+  port="${port:-3000}"
 
   log_info "正在启动服务..."
   docker compose up -d
@@ -98,7 +365,7 @@ start() {
   log_info "等待容器启动..."
   local retries=30
   while [ $retries -gt 0 ]; do
-    if curl -sf http://127.0.0.1:${PORT:-3000}/health >/dev/null 2>&1; then
+    if curl -sf "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
       log_info "容器已启动"
       break
     fi
@@ -113,7 +380,7 @@ start() {
   echo ""
   log_info "=============================="
   log_info " $APP_NAME 容器已启动"
-  log_info " 访问地址: http://localhost:${PORT:-3000}"
+  log_info " 访问地址: http://localhost:${port}"
   log_info "=============================="
 }
 
@@ -125,6 +392,7 @@ stop() {
 
 restart() {
   stop
+  start_host_chrome
   start
 }
 
@@ -135,28 +403,63 @@ db_setup() {
   log_info "数据库初始化完成"
 }
 
-status() {
-  if [ -f .env ]; then
-    source .env 2>/dev/null || true
+sync_local_browser_endpoint() {
+  local profile
+  local endpoint
+  local endpoint_sql
+  local db_user
+  local db_name
+
+  profile="$(get_env_value PACK_PROFILE)"
+  profile="${profile:-server-amd64-prod}"
+  if [ "$profile" != "local-arm-dev" ]; then
+    return
   fi
+
+  endpoint="$(get_env_value BOSS_CDP_ENDPOINT)"
+  if [ -z "$endpoint" ]; then
+    return
+  fi
+
+  db_user="$(get_env_value DB_USER)"
+  db_name="$(get_env_value DB_NAME)"
+  db_user="${db_user:-search_boss}"
+  db_name="${db_name:-search_boss_ops}"
+  endpoint_sql="${endpoint//\'/\'\'}"
+
+  docker compose exec -T postgres psql -U "$db_user" -d "$db_name" \
+    -c "update browser_instances set cdp_endpoint = '${endpoint_sql}', status = 'idle' where cdp_endpoint in ('http://127.0.0.1:9222', 'http://host.docker.internal:9222') or cdp_endpoint is null;" \
+    >/dev/null 2>&1 || true
+}
+
+status() {
+  local port
+  port="$(get_env_value PORT)"
+  port="${port:-3000}"
   echo ""
   log_info "服务状态:"
   docker compose ps
   echo ""
 
-  if curl -sf http://127.0.0.1:${PORT:-3000}/health >/dev/null 2>&1; then
+  if curl -sf "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
     log_info "API 健康检查: 正常"
   else
     log_warn "API 健康检查: 不可用"
   fi
 
-  local cdp_endpoint="${BOSS_CDP_ENDPOINT:-http://127.0.0.1:9222}"
-  local cdp_host
-  cdp_host=$(echo "$cdp_endpoint" | sed 's|http://||' | sed 's|host.docker.internal|127.0.0.1|')
-  if curl -sf "http://${cdp_host}/json/version" >/dev/null 2>&1; then
+  local cdp_endpoint
+  local profile
+  cdp_endpoint="$(get_env_value BOSS_CDP_ENDPOINT)"
+  cdp_endpoint="${cdp_endpoint:-http://127.0.0.1:9222}"
+  profile="$(get_env_value PACK_PROFILE)"
+  profile="${profile:-server-amd64-prod}"
+  if [ "$profile" = "local-arm-dev" ] \
+    && docker compose exec -T search-boss node -e "fetch('${cdp_endpoint}/json/version').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))" >/dev/null 2>&1; then
+    log_info "Chrome CDP: 在线"
+  elif [ "$profile" != "local-arm-dev" ] && curl -sf "${cdp_endpoint}/json/version" >/dev/null 2>&1; then
     log_info "Chrome CDP: 在线"
   else
-    log_warn "Chrome CDP: 离线 (请确保 Chrome 已带 --remote-debugging-port=9222 启动)"
+    log_warn "Chrome CDP: 离线 (local-arm-dev 请确保宿主机 Chrome 已启动；server-amd64-prod 请检查容器日志)"
   fi
 }
 
@@ -167,129 +470,93 @@ logs() {
 backup() {
   init_env
   local backup_dir="backups/$(date +%Y%m%d-%H%M%S)"
+  local db_user
+  local db_name
+  db_user="$(get_env_value DB_USER)"
+  db_name="$(get_env_value DB_NAME)"
+  db_user="${db_user:-search_boss}"
+  db_name="${db_name:-search_boss_ops}"
   mkdir -p "$backup_dir"
 
   log_info "正在备份数据..."
-
-  # 备份数据库
-  log_info "  备份数据库..."
-  docker compose exec -T postgres pg_dump -U "${DB_USER:-search_boss}" "${DB_NAME:-search_boss_ops}" \
+  docker compose exec -T postgres pg_dump -U "$db_user" "$db_name" \
     > "$backup_dir/database.sql"
 
-  # 备份简历文件
   if [ -d resumes ] && [ "$(ls -A resumes 2>/dev/null)" ]; then
-    log_info "  备份简历文件..."
     tar czf "$backup_dir/resumes.tar.gz" resumes/
   fi
 
-  # 备份配置
   cp .env "$backup_dir/env.backup"
-
   log_info "备份完成: $backup_dir"
   ls -lh "$backup_dir/"
 }
 
-generate_random() {
-  if command -v openssl &>/dev/null; then
-    openssl rand -hex 32
-  else
-    head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'
-  fi
-}
-
-setup() {
-  check_docker
-
-  if [ -f .env ]; then
-    log_info ".env 已存在，检查并补充缺失的随机值..."
-
-    ensure_env_value() {
-      local key="$1" default_val="$2"
-      if ! grep -q "^${key}=" .env 2>/dev/null; then
-        echo "${key}=${default_val}" >> .env
-        log_info "  补充 ${key}"
-      elif grep -q "请替换" <<< "$(grep "^${key}=" .env)"; then
-        sed -i.bak "s|^${key}=.*|${key}=${default_val}|" .env && rm -f .env.bak
-        log_info "  替换 ${key} 占位符"
-      fi
-    }
-
-    ensure_env_value "DB_PASSWORD" "$(generate_random)"
-    ensure_env_value "AGENT_TOKEN" "$(generate_random)"
-    ensure_env_value "SESSION_SECRET" "$(generate_random)"
-    ensure_env_value "DB_USER" "search_boss"
-    ensure_env_value "DB_NAME" "search_boss_ops"
-    ensure_env_value "PORT" "3000"
-    ensure_env_value "BOSS_CLI_ENABLED" "true"
-    ensure_env_value "SOURCE_LOOP_ENABLED" "true"
-  else
-    log_info "正在生成配置文件..."
-
-    local db_password
-    local agent_token
-    local session_secret
-    db_password=$(generate_random)
-    agent_token=$(generate_random)
-    session_secret=$(generate_random)
-
-    cat > .env <<EOF
-PORT=3000
-DB_USER=search_boss
-DB_PASSWORD=${db_password}
-DB_NAME=search_boss_ops
-DB_PORT=5432
-AGENT_TOKEN=${agent_token}
-SESSION_SECRET=${session_secret}
-BOSS_CLI_ENABLED=true
-SOURCE_LOOP_ENABLED=true
-EOF
-
-    log_info "配置文件已生成: .env"
-    log_info "  数据库密码、Token、Session 密钥已自动生成"
-  fi
-
-  # 导入镜像
-  load_images
-
-  # 启动
-  start
-
-  # 初始化数据库
-  log_info "正在初始化数据库..."
-  docker compose exec search-boss node scripts/setup-db.js
-  log_info "数据库初始化完成"
-
-  local url="http://localhost:${PORT:-3000}"
-
-  echo ""
-  log_info "========================================="
-  log_info " 容器已启动，请在浏览器中完成初始化配置"
-  log_info "========================================="
-  echo ""
-
-  # 尝试自动打开浏览器
+open_admin_url() {
+  local port
+  port="$(get_env_value PORT)"
+  port="${port:-3000}"
+  local url="http://localhost:${port}"
   if command -v xdg-open &>/dev/null; then
     xdg-open "$url" 2>/dev/null &
   elif command -v open &>/dev/null; then
     open "$url" 2>/dev/null &
-  elif command -v start &>/dev/null; then
-    start "$url" 2>/dev/null &
   else
     log_info "请在浏览器中打开: $url"
   fi
+}
 
-  log_info "还需完成: 创建管理员 → 配置 LLM → 登录 BOSS"
+setup_common() {
+  local requested_profile="${1:-}"
+  local port
+
+  check_docker
+  prepare_env "$requested_profile"
+  load_images
+  start_host_chrome
+  resolve_local_cdp_endpoint
+  start
+
+  log_info "正在初始化数据库..."
+  docker compose exec search-boss node scripts/setup-db.js
+  log_info "数据库初始化完成"
+  sync_local_browser_endpoint
+
+  status
+  open_admin_url
+  port="$(get_env_value PORT)"
+  port="${port:-3000}"
+
   echo ""
+  log_info "========================================="
+  log_info " 安装完成"
+  log_info " 访问地址: http://localhost:${port}"
+  log_info " 下一步: 创建管理员 → 配置 LLM → 登录 BOSS"
+  log_info "========================================="
+  echo ""
+}
+
+setup() {
+  setup_common "${PACK_PROFILE:-}"
+}
+
+setup_local() {
+  setup_common "local-arm-dev"
+}
+
+setup_server() {
+  setup_common "server-amd64-prod"
 }
 
 usage() {
   echo ""
   echo "search-boss 企业版安装管理工具"
   echo ""
-  echo "用法: ./install.sh <命令>"
+  echo "最简首次安装:"
+  echo "  ./install.sh setup           # 自动按交付包 profile 一键安装"
+  echo "  ./install.sh setup-local     # 强制本地 Mac/ARM + 宿主机 Chrome"
+  echo "  ./install.sh setup-server    # 强制 AMD64 服务器 + 容器内 Chrome"
   echo ""
-  echo "命令:"
-  echo "  setup          首次安装引导 (生成配置 → 启动 → 建库，一步完成)"
+  echo "常用命令:"
   echo "  start          启动所有服务"
   echo "  stop           停止所有服务"
   echo "  restart        重启所有服务"
@@ -303,7 +570,9 @@ usage() {
 
 case "${1:-}" in
   setup)          setup ;;
-  start)          check_docker; start ;;
+  setup-local)    setup_local ;;
+  setup-server)   setup_server ;;
+  start)          check_docker; start_host_chrome; start ;;
   stop)           stop ;;
   restart)        restart ;;
   status)         status ;;

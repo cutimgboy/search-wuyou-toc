@@ -4,7 +4,7 @@
 # 用法: ./pack.sh [版本号]
 # 示例: ./pack.sh 1.0.0
 #
-# 构建双架构镜像 (amd64 + arm64) + 导出离线镜像 + 组装交付目录。
+# 构建当前机器架构镜像 + 导出离线镜像 + 组装交付目录。
 # 注意: 本脚本只准备 dist/<name>/ 目录，不生成最终 tar.gz。
 # 最终打包由 deliver.sh 在注入 license 并验证后完成。
 #
@@ -26,6 +26,20 @@ log_info()  { echo -e "${GREEN}[INFO]${NC}  $*"; }
 log_warn()  { echo -e "${YELLOW}[WARN]${NC}  $*"; }
 log_error() { echo -e "${RED}[ERROR]${NC} $*"; }
 
+set_env_default() {
+  local file="$1"
+  local key="$2"
+  local value="$3"
+
+  if grep -q "^${key}=" "$file"; then
+    sed -i.bak "s|^${key}=.*|${key}=${value}|g" "$file" 2>/dev/null \
+      || sed -i '' "s|^${key}=.*|${key}=${value}|g" "$file"
+    rm -f "${file}.bak"
+  else
+    printf '\n%s=%s\n' "$key" "$value" >> "$file"
+  fi
+}
+
 # --- 前置检查 ---
 if ! docker info &>/dev/null 2>&1; then
   log_error "Docker daemon 未启动"
@@ -40,14 +54,50 @@ case "$NATIVE_ARCH" in
   *)             BUILD_ARCH="amd64" ;;
 esac
 
+# 浏览器打包策略：
+# - 本地 Apple Silicon/ARM 默认不内置 Linux 浏览器，运行时连宿主机 Chrome CDP。
+# - AMD64 服务器默认内置 Ubuntu 24.04 可用的 Google Chrome stable。
+PACK_PROFILE="${PACK_PROFILE:-}"
+GOOGLE_CHROME_VERSION="${GOOGLE_CHROME_VERSION:-147.0.7727.116-1}"
+CHROME_AUTO_START_DEFAULT="true"
+BOSS_CDP_ENDPOINT_DEFAULT="http://127.0.0.1:9222"
+if [ -z "$PACK_PROFILE" ]; then
+  case "$BUILD_ARCH" in
+    arm64) PACK_PROFILE="local-arm-dev" ;;
+    amd64) PACK_PROFILE="server-amd64-prod" ;;
+  esac
+fi
+
+case "$PACK_PROFILE" in
+  local-arm-dev|server-amd64-prod) ;;
+  *)
+    log_error "不支持的 PACK_PROFILE=${PACK_PROFILE}，可选: local-arm-dev, server-amd64-prod"
+    exit 1
+    ;;
+esac
+
+if [ "$PACK_PROFILE" = "server-amd64-prod" ] && [ "$BUILD_ARCH" != "amd64" ]; then
+  log_error "server-amd64-prod 只能在 amd64 机器上构建（bytenode 字节码与 CPU 架构绑定，Google Chrome Linux apt 包也是 amd64-only）。"
+  log_error "请在新 Ubuntu 服务器执行: PACK_PROFILE=server-amd64-prod ./pack.sh ${VERSION}"
+  exit 1
+fi
+
 log_info "========================================="
 log_info " 构建 search-boss 企业版交付包"
 log_info " 版本: ${VERSION}"
 log_info " 架构: ${BUILD_ARCH}"
+log_info " 浏览器配置: ${PACK_PROFILE}"
 log_info "========================================="
 echo ""
 log_warn "bytenode (.jsc) 字节码与 CPU 架构绑定，只能构建当前架构的镜像"
 log_warn "如需其他架构，请在对应架构的机器上重新构建"
+if [ "$PACK_PROFILE" = "local-arm-dev" ]; then
+  CHROME_AUTO_START_DEFAULT="false"
+  BOSS_CDP_ENDPOINT_DEFAULT="http://host.docker.internal:9222"
+  log_warn "local-arm-dev 将不在镜像内安装浏览器；运行时使用宿主机 Chrome: http://host.docker.internal:9222"
+else
+  log_info "server-amd64-prod 将安装 Google Chrome stable ${GOOGLE_CHROME_VERSION}"
+fi
 echo ""
 
 # --- Step 1: 构建当前架构 Docker 镜像 ---
@@ -63,10 +113,14 @@ fi
 log_info "[1/4] 构建 Docker 镜像 (含 bytenode 源码编译)..."
 docker build --no-cache --platform "linux/${BUILD_ARCH}" \
   --build-arg "WITH_TUNNEL=${WITH_TUNNEL}" \
+  --build-arg "BROWSER_PROFILE=${PACK_PROFILE}" \
+  --build-arg "GOOGLE_CHROME_VERSION=${GOOGLE_CHROME_VERSION}" \
+  --build-arg "CHROME_AUTO_START_DEFAULT=${CHROME_AUTO_START_DEFAULT}" \
+  --build-arg "BOSS_CDP_ENDPOINT_DEFAULT=${BOSS_CDP_ENDPOINT_DEFAULT}" \
   -t "search-boss:${VERSION}" \
   -f Dockerfile .
 docker tag "search-boss:${VERSION}" "search-boss:latest"
-log_info "  search-boss:${VERSION} (${BUILD_ARCH}) 构建完成"
+log_info "  search-boss:${VERSION} (${BUILD_ARCH}, ${PACK_PROFILE}) 构建完成"
 
 # --- Step 2: 准备交付目录 ---
 log_info "[2/4] 准备交付目录..."
@@ -82,9 +136,10 @@ log_info "[3/4] 导出离线镜像..."
 docker save "search-boss:${VERSION}" -o "${PACK_DIR}/images/search-boss-${VERSION}.tar"
 log_info "  导出 search-boss:${VERSION} ($(du -sh "${PACK_DIR}/images/search-boss-${VERSION}.tar" | cut -f1))"
 
-docker pull --platform "linux/${BUILD_ARCH}" postgres:16-alpine 2>/dev/null || true
-docker save postgres:16-alpine -o "${PACK_DIR}/images/postgres-16-alpine.tar"
-log_info "  导出 postgres:16-alpine ($(du -sh "${PACK_DIR}/images/postgres-16-alpine.tar" | cut -f1))"
+POSTGRES_IMAGE="postgres:16.13-alpine"
+docker pull --platform "linux/${BUILD_ARCH}" "${POSTGRES_IMAGE}" 2>/dev/null || true
+docker save "${POSTGRES_IMAGE}" -o "${PACK_DIR}/images/postgres-16.13-alpine.tar"
+log_info "  导出 ${POSTGRES_IMAGE} ($(du -sh "${PACK_DIR}/images/postgres-16.13-alpine.tar" | cut -f1))"
 
 # --- Step 4: 复制交付文件 (不含源码) ---
 log_info "[4/4] 复制交付文件..."
@@ -98,6 +153,19 @@ cp DEPLOY.md "${PACK_DIR}/"
 sed -i.bak "s|APP_VERSION:-latest|APP_VERSION:-${VERSION}|g" "${PACK_DIR}/docker-compose.yml" 2>/dev/null \
   || sed -i '' "s|APP_VERSION:-latest|APP_VERSION:-${VERSION}|g" "${PACK_DIR}/docker-compose.yml"
 rm -f "${PACK_DIR}/docker-compose.yml.bak"
+
+# 将本次打包 profile 写入交付 env 模板，避免本地 ARM 包误启动容器内浏览器。
+set_env_default "${PACK_DIR}/.env.template" "APP_VERSION" "${VERSION}"
+set_env_default "${PACK_DIR}/.env.template" "PACK_PROFILE" "${PACK_PROFILE}"
+if [ "$PACK_PROFILE" = "local-arm-dev" ]; then
+  set_env_default "${PACK_DIR}/.env.template" "CHROME_AUTO_START" "false"
+  set_env_default "${PACK_DIR}/.env.template" "BOSS_CDP_ENDPOINT" "http://host.docker.internal:9222"
+  set_env_default "${PACK_DIR}/.env.template" "LICENSE_FILE" ""
+else
+  set_env_default "${PACK_DIR}/.env.template" "CHROME_AUTO_START" "true"
+  set_env_default "${PACK_DIR}/.env.template" "BOSS_CDP_ENDPOINT" "http://127.0.0.1:9222"
+  set_env_default "${PACK_DIR}/.env.template" "LICENSE_FILE" "/app/license/license.key"
+fi
 
 echo ""
 
@@ -123,5 +191,6 @@ fi
 echo ""
 log_info "交付目录已就绪: ${PACK_DIR}/"
 log_info "架构: ${BUILD_ARCH}"
+log_info "浏览器配置: ${PACK_PROFILE}"
 log_info "Tunnel 子系统: $([ "$WITH_TUNNEL" = "true" ] && echo "已包含（内部）" || echo "已剥离（客户交付）")"
 log_info "下一步: 通过 deliver.sh 注入授权并生成最终交付包"

@@ -13,14 +13,14 @@ services:
       DATABASE_URL: postgresql://${DB_USER:-search_boss}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-search_boss_ops}
       AGENT_TOKEN: ${AGENT_TOKEN}
       SESSION_SECRET: ${SESSION_SECRET}
-      BOSS_CDP_ENDPOINT: http://127.0.0.1:9222
+      BOSS_CDP_ENDPOINT: "${BOSS_CDP_ENDPOINT:-http://127.0.0.1:9222}"
       BOSS_CLI_ENABLED: ${BOSS_CLI_ENABLED:-true}
       SOURCE_LOOP_ENABLED: ${SOURCE_LOOP_ENABLED:-true}
       LLM_API_BASE: ${LLM_API_BASE}
       LLM_API_KEY: ${LLM_API_KEY}
       LLM_MODEL: ${LLM_MODEL:-gpt-5.4}
-      CHROME_AUTO_START: "true"
-      LICENSE_FILE: /app/license/license.key
+      CHROME_AUTO_START: "${CHROME_AUTO_START:-true}"
+      LICENSE_FILE: "${LICENSE_FILE:-}"
     volumes:
       - ./resumes:/app/resumes
       - ./license:/app/license:ro
@@ -32,7 +32,7 @@ services:
     shm_size: '2gb'
 
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.13-alpine
     container_name: search-boss-db
     restart: unless-stopped
     environment:

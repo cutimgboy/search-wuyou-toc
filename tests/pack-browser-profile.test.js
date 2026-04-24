@@ -1,0 +1,53 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.join(__dirname, '..');
+const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+
+test('Dockerfile builds Ubuntu images with server Chrome and local external-browser profiles', () => {
+  const dockerfile = read('Dockerfile');
+
+  assert.match(dockerfile, /FROM ubuntu:24\.04 AS deps/);
+  assert.match(dockerfile, /FROM ubuntu:24\.04 AS production/);
+  assert.match(dockerfile, /ARG BROWSER_PROFILE=server-amd64-prod/);
+  assert.match(dockerfile, /ARG GOOGLE_CHROME_VERSION=147\.0\.7727\.116-1/);
+  assert.match(dockerfile, /ARG CHROME_AUTO_START_DEFAULT=true/);
+  assert.match(dockerfile, /ARG BOSS_CDP_ENDPOINT_DEFAULT=http:\/\/127\.0\.0\.1:9222/);
+  assert.match(dockerfile, /ENV CHROME_AUTO_START=\$\{CHROME_AUTO_START_DEFAULT\}/);
+  assert.match(dockerfile, /ENV BOSS_CDP_ENDPOINT=\$\{BOSS_CDP_ENDPOINT_DEFAULT\}/);
+  assert.match(dockerfile, /google-chrome-stable=\$\{GOOGLE_CHROME_VERSION\}/);
+  assert.match(dockerfile, /local-arm-dev: no browser installed/);
+  assert.doesNotMatch(dockerfile, /snapshot\.debian\.org/);
+  assert.doesNotMatch(dockerfile, /debian:trixie-slim/);
+  assert.doesNotMatch(dockerfile, /chromium=\$\{CHROMIUM_VERSION\}/);
+});
+
+test('pack.sh selects host-browser local ARM profile and AMD64 server profile explicitly', () => {
+  const pack = read('pack.sh');
+
+  assert.match(pack, /PACK_PROFILE="\$\{PACK_PROFILE:-\}"/);
+  assert.match(pack, /PACK_PROFILE="local-arm-dev"/);
+  assert.match(pack, /PACK_PROFILE="server-amd64-prod"/);
+  assert.match(pack, /BROWSER_PROFILE=\$\{PACK_PROFILE\}/);
+  assert.match(pack, /GOOGLE_CHROME_VERSION=\$\{GOOGLE_CHROME_VERSION\}/);
+  assert.match(pack, /CHROME_AUTO_START_DEFAULT=\$\{CHROME_AUTO_START_DEFAULT\}/);
+  assert.match(pack, /BOSS_CDP_ENDPOINT_DEFAULT=\$\{BOSS_CDP_ENDPOINT_DEFAULT\}/);
+  assert.match(pack, /server-amd64-prod.*只能在 amd64 机器上构建/s);
+  assert.match(pack, /BOSS_CDP_ENDPOINT.*http:\/\/host\.docker\.internal:9222/);
+});
+
+test('compose and env template expose browser profile runtime overrides', () => {
+  const compose = read('docker-compose.yml');
+  const envTemplate = read('.env.template');
+
+  assert.match(compose, /BOSS_CDP_ENDPOINT: \"?\$\{BOSS_CDP_ENDPOINT:-http:\/\/127\.0\.0\.1:9222\}\"?/);
+  assert.match(compose, /CHROME_AUTO_START: \"?\$\{CHROME_AUTO_START:-true\}\"?/);
+  assert.match(compose, /LICENSE_FILE: \"?\$\{LICENSE_FILE:-\}\"?/);
+  assert.match(envTemplate, /PACK_PROFILE=server-amd64-prod/);
+  assert.match(envTemplate, /LICENSE_FILE=\/app\/license\/license\.key/);
+  assert.match(envTemplate, /CHROME_AUTO_START=true/);
+  assert.match(envTemplate, /PACK_PROFILE=local-arm-dev/);
+  assert.match(envTemplate, /BOSS_CDP_ENDPOINT.*http:\/\/host\.docker\.internal:9222/);
+});
