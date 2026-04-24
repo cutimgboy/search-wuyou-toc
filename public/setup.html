@@ -534,8 +534,8 @@
         <p class="subtitle">配置 LLM 接口，用于候选人智能评估</p>
         <div class="field">
           <label>接口地址</label>
-          <input type="text" id="llm-api-base" placeholder="https://api.openai.com/v1" />
-          <div class="hint">OpenAI 兼容接口，以 /v1 结尾</div>
+          <input type="text" id="llm-api-base" placeholder="https://your-llm-endpoint.example.com/v1" />
+          <div class="hint">请填写客户自有、可控的 OpenAI 兼容接口地址，以 /v1 结尾</div>
         </div>
         <div class="field">
           <label>接口密钥</label>
@@ -543,7 +543,7 @@
         </div>
         <div class="field">
           <label>模型名称</label>
-          <input type="text" id="llm-model" placeholder="gpt-5.4" value="gpt-5.4" />
+          <input type="text" id="llm-model" placeholder="your-model-name" />
         </div>
         <div class="error-msg" id="llm-error"></div>
         <div class="btn-row">
@@ -724,7 +724,10 @@ async function saveLlmConfig() {
   const btn = document.getElementById('btn-save-llm');
   errorEl.textContent = '';
 
-  if (!apiKey) { errorEl.textContent = '请填写接口密钥'; return; }
+  if (!apiBase || !apiKey || !model) {
+    errorEl.textContent = '请填写接口地址、接口密钥和模型名称';
+    return;
+  }
 
   btn.disabled = true;
   btn.textContent = '保存中...';
