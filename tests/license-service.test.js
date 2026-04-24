@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const { generateTestLicense } = require('./helpers/license-signing');
 
 const {
   LicenseService,
@@ -43,12 +44,37 @@ test('getHardwareFingerprint returns a consistent sha256 hex string', () => {
   assert.match(fp1, /^[0-9a-f]{64}$/);
 });
 
+test('generateLicense requires a private key', () => {
+  assert.throws(
+    () => generateTestLicense({
+      customerName: 'test-corp',
+      fingerprint: '*',
+      expiresAt: '2099-12-31T23:59:59Z'
+    }),
+    /license_private_key_missing/
+  );
+});
+
+test('generateLicense produces a signed 2-part token', () => {
+  const { privateKey } = createKeyPair();
+  const license = generateTestLicense({
+    customerName: 'test-corp',
+    fingerprint: '*',
+    expiresAt: '2099-12-31T23:59:59Z',
+    maxHrAccounts: 5,
+    privateKey
+  });
+
+  const parts = license.split('.');
+  assert.equal(parts.length, 2);
+});
+
 test('validate succeeds with valid wildcard license', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'license-test-'));
   const licensePath = path.join(tmpDir, 'license.key');
   const { publicKey, privateKey } = createKeyPair();
 
-  const license = generateSignedLicense({
+  const license = generateTestLicense({
     customerName: 'test-corp',
     fingerprint: '*',
     expiresAt: '2099-12-31T23:59:59Z',
@@ -81,7 +107,7 @@ test('validate fails when license is expired', () => {
   const licensePath = path.join(tmpDir, 'license.key');
   const { publicKey, privateKey } = createKeyPair();
 
-  const license = generateSignedLicense({
+  const license = generateTestLicense({
     customerName: 'expired-corp',
     fingerprint: '*',
     expiresAt: '2020-01-01T00:00:00Z',
@@ -104,7 +130,7 @@ test('validate fails when fingerprint does not match', () => {
   const licensePath = path.join(tmpDir, 'license.key');
   const { publicKey, privateKey } = createKeyPair();
 
-  const license = generateSignedLicense({
+  const license = generateTestLicense({
     customerName: 'wrong-machine',
     fingerprint: 'aaaa' + '0'.repeat(60),
     expiresAt: '2099-12-31T23:59:59Z',
@@ -127,7 +153,7 @@ test('validate fails when license content is tampered', () => {
   const licensePath = path.join(tmpDir, 'license.key');
   const { publicKey, privateKey } = createKeyPair();
 
-  const license = generateSignedLicense({
+  const license = generateTestLicense({
     customerName: 'tampered',
     fingerprint: '*',
     expiresAt: '2099-12-31T23:59:59Z',
@@ -155,7 +181,7 @@ test('validate returns warning when license expires within 30 days', () => {
   const soon = new Date();
   soon.setDate(soon.getDate() + 15);
 
-  const license = generateSignedLicense({
+  const license = generateTestLicense({
     customerName: 'expiring-corp',
     fingerprint: '*',
     expiresAt: soon.toISOString(),
@@ -181,7 +207,7 @@ test('validate returns no warning when license has more than 30 days', () => {
   const licensePath = path.join(tmpDir, 'license.key');
   const { publicKey, privateKey } = createKeyPair();
 
-  const license = generateSignedLicense({
+  const license = generateTestLicense({
     customerName: 'safe-corp',
     fingerprint: '*',
     expiresAt: '2099-12-31T23:59:59Z',
@@ -205,7 +231,7 @@ test('reload picks up new license file without restart', () => {
   const licensePath = path.join(tmpDir, 'license.key');
   const { publicKey, privateKey } = createKeyPair();
 
-  const oldLicense = generateSignedLicense({
+  const oldLicense = generateTestLicense({
     customerName: 'old-corp',
     fingerprint: '*',
     expiresAt: '2020-01-01T00:00:00Z',
@@ -217,7 +243,7 @@ test('reload picks up new license file without restart', () => {
   assert.equal(svc.validate().valid, false);
   assert.equal(svc.validate().error, 'license_expired');
 
-  const newLicense = generateSignedLicense({
+  const newLicense = generateTestLicense({
     customerName: 'renewed-corp',
     fingerprint: '*',
     expiresAt: '2099-12-31T23:59:59Z',
@@ -239,7 +265,7 @@ test('validate auto-detects file change within cache window', () => {
   const licensePath = path.join(tmpDir, 'license.key');
   const { publicKey, privateKey } = createKeyPair();
 
-  const expiredLicense = generateSignedLicense({
+  const expiredLicense = generateTestLicense({
     customerName: 'auto-detect',
     fingerprint: '*',
     expiresAt: '2020-01-01T00:00:00Z',
@@ -250,7 +276,7 @@ test('validate auto-detects file change within cache window', () => {
   const svc = new LicenseService({ licensePath, publicKey });
   assert.equal(svc.validate().valid, false);
 
-  const freshLicense = generateSignedLicense({
+  const freshLicense = generateTestLicense({
     customerName: 'auto-detect-renewed',
     fingerprint: '*',
     expiresAt: '2099-12-31T23:59:59Z',
@@ -272,7 +298,7 @@ test('validate succeeds with matching hardware fingerprint', () => {
 
   const fp = LicenseService.getHardwareFingerprint();
 
-  const license = generateSignedLicense({
+  const license = generateTestLicense({
     customerName: 'bound-corp',
     fingerprint: fp,
     expiresAt: '2099-12-31T23:59:59Z',
@@ -299,7 +325,7 @@ test('installActivationCode stores a valid pasted license and reloads validation
   const licensePath = path.join(tmpDir, 'nested', 'license.key');
   const { publicKey, privateKey } = createKeyPair();
 
-  const license = generateSignedLicense({
+  const license = generateTestLicense({
     customerName: 'activated-corp',
     fingerprint: '*',
     expiresAt: '2099-12-31T23:59:59Z',
@@ -324,7 +350,7 @@ test('installActivationCode rejects invalid license without replacing existing f
   const licensePath = path.join(tmpDir, 'license.key');
   const { publicKey, privateKey } = createKeyPair();
 
-  const existingLicense = generateSignedLicense({
+  const existingLicense = generateTestLicense({
     customerName: 'existing-corp',
     fingerprint: '*',
     expiresAt: '2099-12-31T23:59:59Z',

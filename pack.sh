@@ -204,6 +204,15 @@ else
   set_env_default "${PACK_DIR}/.env.template" "LICENSE_ACTIVATION_SERVER_URL" ""
 fi
 
+log_info "[5/5] 交付目录审计：确认无供应商授权服务器残留..."
+if grep -RInE "LICENSE_SERVER_|license-server-(service|store|cli)|/api/license-server/codes|licenseServer(Service|Admin|Store|Private)" "${PACK_DIR}" >/tmp/search-boss-license-server-audit.$$ 2>/dev/null; then
+  log_error "交付目录审计失败：检测到供应商授权服务器残留"
+  cat /tmp/search-boss-license-server-audit.$$
+  rm -f /tmp/search-boss-license-server-audit.$$
+  exit 1
+fi
+rm -f /tmp/search-boss-license-server-audit.$$
+
 echo ""
 
 # --- Step 5: 客户交付授权边界审计（必须无供应商发码/签名/管理能力）---

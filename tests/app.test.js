@@ -8,6 +8,7 @@ const path = require('node:path');
 
 const { createApp } = require('../src/app');
 const { LicenseService } = require('../src/services/license-service');
+const { generateTestLicense } = require('./helpers/license-signing');
 
 function generateSignedLicense({
   customerName,
@@ -95,7 +96,7 @@ test('POST /api/license/activate stores a pasted signed license and unlocks stat
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
   const licenseService = new LicenseService({ licensePath, publicKey });
   const app = createApp({ services: { licenseService } });
-  const license = generateSignedLicense({
+  const license = generateTestLicense({
     customerName: 'activated-app-corp',
     fingerprint: '*',
     expiresAt: '2099-12-31T23:59:59Z',
@@ -144,7 +145,7 @@ test('POST /api/license/activate exchanges a short online code and stores return
   const licensePath = path.join(tmpDir, 'license', 'license.key');
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
   const licenseService = new LicenseService({ licensePath, publicKey });
-  const license = generateSignedLicense({
+  const license = generateTestLicense({
     customerName: 'online-activated-corp',
     fingerprint: licenseService.getFingerprint(),
     expiresAt: '2099-12-31T23:59:59Z',
