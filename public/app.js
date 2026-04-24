@@ -116,6 +116,7 @@ const state = {
   licenseFingerprint: '',
   licenseActivation: {
     code: '',
+    activationServerUrl: '',
     saving: false,
     error: '',
     success: ''
@@ -1413,6 +1414,7 @@ async function reloadLicenseFromApp() {
 
 async function activateLicenseFromApp() {
   const activationCode = state.licenseActivation.code.trim();
+  const activationServerUrl = state.licenseActivation.activationServerUrl.trim();
   state.licenseActivation.error = '';
   state.licenseActivation.success = '';
   if (!activationCode) {
@@ -1427,11 +1429,11 @@ async function activateLicenseFromApp() {
     const result = await fetchJson('/api/license/activate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ activationCode })
+      body: JSON.stringify({ activationCode, activationServerUrl })
     });
     state.licenseStatus = result;
     state.licenseActivation.code = '';
-    state.licenseActivation.success = '授权已激活并保存到本机';
+    state.licenseActivation.success = result.activationMode === 'online' ? '在线激活成功，授权已保存到本机' : '离线授权已导入并保存到本机';
     await loadLicenseInfo();
   } catch (error) {
     state.licenseActivation.error = `激活失败：${error.message}`;
@@ -5850,14 +5852,15 @@ function renderLicenseManagementCard() {
       : '需激活';
   const fingerprint = state.licenseFingerprint || '正在获取本机指纹...';
   const code = escapeHtml(activation.code || '');
+  const activationServerUrl = escapeHtml(activation.activationServerUrl || '');
 
   return `
     <section class="card" id="license-management-card">
       <div class="card-header">
         <div>
           <p class="eyebrow">产品授权</p>
-          <h3 class="card-title">离线激活与续期</h3>
-          <p class="card-subtitle">复制本机指纹给交付方获取授权码，粘贴完整 signed license.key 内容即可离线激活。</p>
+          <h3 class="card-title">在线激活与离线兜底</h3>
+          <p class="card-subtitle">优先粘贴供应商短激活码在线换取授权；无法联网时仍可粘贴完整 signed license.key 内容离线激活。</p>
         </div>
         <span class="badge ${badgeClass}">${badgeText}</span>
       </div>
@@ -5877,15 +5880,20 @@ function renderLicenseManagementCard() {
         </div>
       </div>
       <div class="form-field" style="margin-top:16px">
-        <span class="form-label">授权码</span>
-        <textarea rows="5" id="app-activation-code" placeholder="粘贴完整签名授权码" oninput="state.licenseActivation.code = this.value">${code}</textarea>
-        <span class="form-hint">授权码将由后端校验签名，通过后保存为本机 license/license.key。</span>
+        <span class="form-label">在线激活服务器地址（可选）</span>
+        <input id="app-activation-server-url" type="url" placeholder="https://license.example.com" value="${activationServerUrl}" oninput="state.licenseActivation.activationServerUrl = this.value" />
+        <span class="form-hint">留空则使用后端配置的 LICENSE_ACTIVATION_SERVER_URL；导入完整 signed license.key 时无需填写。</span>
+      </div>
+      <div class="form-field" style="margin-top:16px">
+        <span class="form-label">激活码 / 离线授权</span>
+        <textarea rows="5" id="app-activation-code" placeholder="粘贴短激活码 SB-ACT-...，或完整 signed license.key 内容" oninput="state.licenseActivation.code = this.value">${code}</textarea>
+        <span class="form-hint">短激活码将在线换取签名授权；完整 signed license.key 内容由后端离线校验，通过后保存为本机 license/license.key。</span>
       </div>
       ${activation.error ? `<div class="inline-status inline-status-error">${escapeHtml(activation.error)}</div>` : ''}
       ${activation.success ? `<div class="inline-status inline-status-success">${escapeHtml(activation.success)}</div>` : ''}
       <div class="modal-actions" style="justify-content:flex-end;margin-top:12px">
         <button class="button-secondary" type="button" onclick="reloadLicenseFromApp()">刷新状态</button>
-        <button class="button-primary" type="button" onclick="activateLicenseFromApp()" ${activation.saving ? 'disabled' : ''}>${activation.saving ? '激活中...' : '激活/更新授权'}</button>
+        <button class="button-primary" type="button" onclick="activateLicenseFromApp()" ${activation.saving ? 'disabled' : ''}>${activation.saving ? '激活中...' : '在线激活/导入授权'}</button>
       </div>
     </section>
   `;
