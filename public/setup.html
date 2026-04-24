@@ -221,9 +221,9 @@
       margin-bottom: 6px;
       color: var(--foreground);
     }
-    .field input {
+    .field input,
+    .field textarea {
       width: 100%;
-      height: 40px;
       padding: 0 16px;
       border: 1px solid var(--border);
       border-radius: var(--radius-md);
@@ -234,9 +234,20 @@
       transition: border-color 0.15s ease, box-shadow 0.15s ease;
       box-shadow: var(--shadow-control);
     }
-    .field input::placeholder { color: var(--muted-foreground); }
-    .field input:hover { border-color: var(--primary-border); }
-    .field input:focus {
+    .field input { height: 40px; }
+    .field textarea {
+      min-height: 120px;
+      padding-top: 12px;
+      padding-bottom: 12px;
+      resize: vertical;
+      line-height: 1.5;
+    }
+    .field input::placeholder,
+    .field textarea::placeholder { color: var(--muted-foreground); }
+    .field input:hover,
+    .field textarea:hover { border-color: var(--primary-border); }
+    .field input:focus,
+    .field textarea:focus {
       outline: none;
       border-color: var(--ring);
       box-shadow: 0 0 0 3px var(--ring-soft);
@@ -375,6 +386,44 @@
       line-height: 1.7;
     }
     .info-box strong { color: var(--primary-emphasis); font-weight: 600; }
+    .activation-panel {
+      display: none;
+      margin-top: 18px;
+      padding: 18px;
+      border: 1px solid var(--primary-border);
+      border-radius: var(--radius-lg);
+      background: var(--primary-soft);
+    }
+    .activation-panel.active { display: block; }
+    .activation-panel h3 {
+      font-size: 15px;
+      margin-bottom: 6px;
+      color: var(--primary-emphasis);
+    }
+    .activation-panel p {
+      font-size: 13px;
+      line-height: 1.7;
+      color: var(--muted-foreground);
+      margin-bottom: 12px;
+    }
+    .fingerprint-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .fingerprint-row code {
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      padding: 8px 10px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--primary-border);
+      background: #fff;
+      color: var(--primary-emphasis);
+      font-size: 12px;
+      line-height: 1.5;
+    }
 
     .success-panel {
       text-align: center;
@@ -490,6 +539,24 @@
             </div>
           </div>
         </div>
+        <div class="activation-panel" id="license-activation-panel" aria-live="polite">
+          <h3>离线授权激活</h3>
+          <p>将本机指纹发送给交付方获取授权码；收到后粘贴完整授权码并点击激活。授权码会写入本机 license/license.key，离线环境无需连接厂商网络。</p>
+          <div class="fingerprint-row">
+            <code id="license-fingerprint">正在获取本机指纹...</code>
+            <button class="btn btn-secondary" type="button" onclick="copyFingerprint()">复制指纹</button>
+          </div>
+          <div class="field">
+            <label for="activation-code">授权码</label>
+            <textarea id="activation-code" placeholder="粘贴完整签名授权码，例如 eyJ... . ..."></textarea>
+            <div class="hint">兼容现有 signed license.key 内容；不会要求连接公网激活服务器。</div>
+          </div>
+          <div class="error-msg" id="activation-error"></div>
+          <div class="btn-actions">
+            <button class="btn btn-secondary" type="button" onclick="loadFingerprint()">刷新指纹</button>
+            <button class="btn btn-primary" id="btn-activate-license" type="button" onclick="activateLicense()">激活授权</button>
+          </div>
+        </div>
         <div class="btn-row">
           <span></span>
           <button class="btn btn-primary" id="btn-step1-next" disabled onclick="goStep(2)">下一步</button>
@@ -598,6 +665,7 @@
 
 <script>
 let currentStep = 1;
+let latestFingerprint = '';
 
 function goStep(n) {
   document.querySelectorAll('.step-panel').forEach(el => el.classList.remove('active'));
@@ -656,24 +724,28 @@ async function runChecks() {
   }
 
   try {
-    const res = await fetch('/api/license');
+    const res = await fetch('/api/license', { cache: 'no-store' });
     const data = await res.json();
     if (data.valid) {
       const info = data.disabled
         ? (data.message || '未启用授权校验')
         : data.warning
         ? data.warning.message
-        : '有效期至 ' + data.expiresAt;
+        : '有效期至 ' + (data.expiresAt || '永久');
       const label = data.disabled
         ? info
         : ((data.customer || '授权有效') + ' - ' + info);
       setCheck('chk-license', 'ok', label);
+      setActivationPanel(false);
     } else {
       setCheck('chk-license', 'fail', data.message || '授权无效');
+      setActivationPanel(true);
+      await loadFingerprint();
       allOk = false;
     }
   } catch {
     setCheck('chk-license', 'ok', '未启用授权校验');
+    setActivationPanel(false);
   }
 
   document.getElementById('btn-step1-next').disabled = !allOk;
