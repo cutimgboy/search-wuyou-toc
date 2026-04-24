@@ -47,7 +47,9 @@ test('compose and env template expose browser profile runtime overrides', () => 
   assert.match(compose, /LICENSE_FILE: \"?\$\{LICENSE_FILE:-\}\"?/);
   assert.match(envTemplate, /PACK_PROFILE=server-amd64-prod/);
   assert.match(envTemplate, /LICENSE_FILE=\/app\/license\/license\.key/);
-  assert.match(envTemplate, /客户安装后在后台粘贴供应商签发的激活码/);
+  assert.match(envTemplate, /在线激活优先/);
+  assert.match(envTemplate, /LICENSE_ACTIVATION_SERVER_URL=/);
+  assert.match(envTemplate, /LICENSE_SERVER_ENABLED=false/);
   assert.match(envTemplate, /CHROME_AUTO_START=true/);
   assert.match(envTemplate, /PACK_PROFILE=local-arm-dev/);
   assert.match(envTemplate, /BOSS_CDP_ENDPOINT.*http:\/\/host\.docker\.internal:9222/);
