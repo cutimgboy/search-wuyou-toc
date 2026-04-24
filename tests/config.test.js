@@ -61,6 +61,20 @@ test('buildConfig applies default BOSS CLI settings when optional env vars are a
   assert.equal(config.llmModel, null);
 });
 
+test('buildConfig keeps compute_use push fail-closed until api base is explicitly opted in', () => {
+  const runtimeEnv = {
+    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
+    AGENT_TOKEN: 'runtime-agent-token',
+    COMPUTE_USE_PUSH_ENABLED: 'true'
+  };
+
+  const config = buildConfig(runtimeEnv);
+
+  assert.equal(config.computeUsePushEnabled, true);
+  assert.equal(config.computeUsePushApiBase, null);
+  assert.equal(config.computeUsePushPath, '/api/boss/capture/compute_use');
+});
+
 test('buildConfig ignores legacy NANOBOT_CONFIG_PATH settings', () => {
   const runtimeEnv = {
     DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
