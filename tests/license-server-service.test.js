@@ -38,7 +38,7 @@ test('vendor service issues a code and activates it into a locally valid signed 
 
   const result = service.activate({
     activationCode: 'sb-act-demo',
-    fingerprint: 'f'.repeat(64),
+    fingerprint: LicenseService.getHardwareFingerprint(),
     productVersion: '1.0.0'
   });
 
@@ -46,9 +46,9 @@ test('vendor service issues a code and activates it into a locally valid signed 
   assert.equal(result.activation.activationCount, 1);
   const validator = new LicenseService({ licensePath: path.join(tmpDir, 'license.key'), publicKey });
   const validation = validator.validateLicenseString(result.license);
-  assert.equal(validation.valid, false);
-  assert.equal(validation.error, 'license_fingerprint_mismatch');
-  assert.equal(validation.expected, 'f'.repeat(64));
+  assert.equal(validation.valid, true);
+  assert.equal(validation.customer, 'online-corp');
+  assert.equal(validation.maxHrAccounts, 6);
 
   const persisted = JSON.parse(fs.readFileSync(storePath, 'utf8'));
   assert.equal(persisted.codes['SB-ACT-DEMO'].activations.length, 1);

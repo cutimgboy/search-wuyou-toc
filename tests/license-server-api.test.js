@@ -43,7 +43,7 @@ test('license server admin API issues codes and public API activates them', asyn
     .post('/api/license-server/activate')
     .send({
       activationCode: 'SB-ACT-API',
-      fingerprint: 'c'.repeat(64),
+      fingerprint: LicenseService.getHardwareFingerprint(),
       productVersion: '1.0.0'
     });
   assert.equal(activationResponse.status, 200);
@@ -52,9 +52,9 @@ test('license server admin API issues codes and public API activates them', asyn
 
   const validator = new LicenseService({ licensePath: path.join(tmpDir, 'license.key'), publicKey });
   const validation = validator.validateLicenseString(activationResponse.body.license);
-  assert.equal(validation.valid, false);
-  assert.equal(validation.error, 'license_fingerprint_mismatch');
-  assert.equal(validation.expected, 'c'.repeat(64));
+  assert.equal(validation.valid, true);
+  assert.equal(validation.customer, 'api-corp');
+  assert.equal(validation.maxHrAccounts, 8);
 
   fs.rmSync(tmpDir, { recursive: true });
 });
