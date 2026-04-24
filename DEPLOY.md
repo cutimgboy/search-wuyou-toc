@@ -68,6 +68,12 @@ search-boss-enterprise-v1.0.0/
 └── backups/                  # 备份目录
 ```
 
+同一份交付包可用于：
+
+- 预装或现场部署到 **Mac mini**
+- 交付到客户 **私有云 / 本地虚拟化 Linux VM**
+- 安装到客户 **Linux 小主机 / 一体机**
+
 ## 2. 生成授权文件
 
 ### 场景 A：试用 / POC（不绑定机器）
@@ -318,6 +324,22 @@ google-chrome \
 
 访问 `http://localhost:3000` 进入管理后台。
 
+### 步骤 9：核验“默认零业务数据回传”边界
+
+建议在客户环境上线前完成以下检查：
+
+```bash
+grep -E '^(LLM_API_BASE|COMPUTE_USE_PUSH_ENABLED|COMPUTE_USE_PUSH_API_BASE)=' .env
+```
+
+预期原则：
+
+- `LLM_API_BASE` 指向客户自有 / 客户批准的端点
+- `COMPUTE_USE_PUSH_ENABLED=false`
+- 未额外配置供应商侧业务 API、日志回传或代理出口
+
+如客户确需接入外部系统，应由客户 IT 单独审批出口并保留变更记录。
+
 ---
 
 # 第三部分：日常运维
@@ -353,6 +375,9 @@ google-chrome \
 | `resumes.tar.gz` | 简历文件归档 |
 | `env.backup` | 当前配置 |
 
+> 当前首轮交付中，备份文件仍是**客户本地明文归档**。  
+> 请将 `backups/` 放在客户受控磁盘、加密卷或受控 NAS 中，不建议发回供应商侧存储。
+
 ### 恢复
 
 ```bash
@@ -372,6 +397,16 @@ tar xzf backups/20260403-120000/resumes.tar.gz
 | `license/` | 授权文件 | 只读挂载到容器 |
 | `backups/` | 备份文件 | 宿主机本地 |
 | Docker Volume `pgdata` | 数据库 | Docker 命名卷管理 |
+
+## 支持边界（首轮）
+
+- 供应商默认提供**安装指导、配置说明、脱敏日志分析**
+- 若需远程协助，应由**客户主动发起**屏幕共享 / 远程会议
+- 不建议将包含手机号、微信号、简历正文的原始数据库或备份直接发送给供应商
+- 如需排障，优先提供：
+  - `./install.sh status`
+  - `./install.sh logs search-boss`
+  - 脱敏后的错误截图或配置截图
 
 ---
 
