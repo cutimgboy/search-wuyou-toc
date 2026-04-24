@@ -108,13 +108,13 @@ search-boss-enterprise-v1.0.0/
 
 ## 2. 生成客户激活码 / 授权字符串
 
-推荐流程是由供应商授权服务器签发短激活码（例如 `SB-ACT-...`）。客户在后台粘贴短码后，客户侧服务会携带机器指纹和版本信息访问 `LICENSE_ACTIVATION_SERVER_URL`（或页面填写的服务器地址），换取本机可验证的 signed license，并自动保存为 `license/license.key`。
+推荐流程是由独立供应商授权服务器项目签发短激活码（例如 `SB-ACT-...`）。客户在后台粘贴短码后，客户侧服务会携带机器指纹和版本信息访问 `LICENSE_ACTIVATION_SERVER_URL`（或页面填写的服务器地址），换取本机可验证的 signed license，并自动保存为 `license/license.key`。
 
-离线兜底流程仍然兼容：客户在后台查看机器指纹（不绑定授权可使用 `*`），供应商在受控环境生成完整 signed license 字符串。该字符串可直接粘贴到后台，也兼容保存为 `license/license.key`。
+离线兜底流程仍然兼容：客户在后台或 `/api/license/fingerprint` 查看机器指纹（不绑定授权可使用 `*`），供应商在独立授权服务器项目的受控环境生成完整 signed license 字符串。该字符串可直接粘贴到后台，也兼容保存为 `license/license.key`。
 
 ### 场景 A：在线短码激活（推荐）
 
-供应商内部启用授权服务器并创建激活码后，仅把短码发给客户；不要把供应商私钥、授权服务器管理 token 或 store 文件放入客户交付包。客户侧 `.env` 可预置默认激活服务器：
+供应商在独立授权服务器项目中创建激活码后，仅把短码发给客户；不要把供应商私钥、授权服务器管理 token 或 store 文件放入客户交付包。客户侧 `.env` 可预置默认激活服务器：
 
 ```bash
 LICENSE_ACTIVATION_SERVER_URL=https://license.example.com
@@ -122,55 +122,17 @@ LICENSE_ACTIVATION_SERVER_URL=https://license.example.com
 
 若未预置，客户可在激活页面手动填写服务器地址。在线激活成功后，本地仍只信任后端保存的 signed license (`license/license.key`)。
 
-### 场景 B：离线试用 / POC（不绑定机器）
+### 场景 B：离线兜底
 
-```bash
-node scripts/generate-license.js generate \
-  --customer "某某公司" \
-  --fingerprint "*" \
-  --expires 2026-07-01 \
-  --max-hr 3 \
-  --private-key-file /path/to/vendor-license-private-key.pem
-```
+1. 客户打开后台激活页面，或访问 `GET /api/license/fingerprint` 获取机器指纹。
+2. 供应商在独立授权服务器项目中生成 signed license 字符串。
+3. 客户在后台粘贴完整 signed license 字符串，或按运维兜底流程写入 `license/license.key` 后调用 `/api/license/reload`。
 
-### 场景 C：离线正式交付（绑定机器指纹）
+本客户交付仓库不包含授权签发 CLI、私钥读取逻辑或授权服务器管理 API。
 
-先让客户在目标服务器后台查看机器指纹（见第二部分“激活系统”），拿到指纹后：
+## 3. 交付包授权边界
 
-```bash
-node scripts/generate-license.js generate \
-  --customer "某某公司" \
-  --fingerprint "客户提供的64位hex字符串" \
-  --expires 2027-04-03 \
-  --max-hr 10 \
-  --private-key-file /path/to/vendor-license-private-key.pem
-```
-
-将命令输出的签名授权字符串发给客户，由客户在管理后台粘贴激活。不要把供应商私钥放进交付包或客户环境。
-
-### 参数说明
-
-| 参数                 | 必填 | 说明                                   |
-| -------------------- | ---- | -------------------------------------- |
-| `--customer`         | 是   | 客户名称                               |
-| `--fingerprint`      | 是   | 机器指纹，`*` 表示不绑定               |
-| `--expires`          | 否   | 到期日期 YYYY-MM-DD，默认 1 年后       |
-| `--max-hr`           | 否   | HR 账号上限，0 表示不限                |
-| `--private-key-file` | 否   | 供应商私钥文件路径；也可用环境变量提供 |
-| `--output`           | 否   | 输出路径，默认 `license/license.key`   |
-
-## 3. 可选：生成预置授权的客户专属包
-
-如客户现场无法粘贴激活码，也可兼容旧流程，把 `license.key` 预置进包内：
-
-```bash
-./deliver.sh --customer "某某公司" \
-  --fingerprint "*" \
-  --expires 2026-07-01 \
-  --max-hr 3
-```
-
-该模式需要供应商私钥，仅用于明确需要“开箱即授权”的交付；默认仍应交付通用包。
+`deliver.sh` 只生成不含客户授权的通用安装包，不再支持本仓库内预置 `license.key`。如必须“开箱即授权”，请先在独立授权服务器项目签发离线 signed license，再通过客户现场安全流程导入；不要把私钥或签发工具放入客户交付包。
 
 ## 4. 交付给客户
 
@@ -545,21 +507,13 @@ curl http://localhost:3000/api/license
  │  1. curl /api/license 发现到期      │
  │                                    │
  │  2. 获取机器指纹                    │
- │     docker compose exec            │
- │       search-boss node             │
- │       scripts/generate-license.js  │
- │       fingerprint                  │
+ │     curl /api/license/fingerprint  │
  │                                    │
  │  3. 将指纹发送给供应商              │
  │  ────────────────────────────────> │
- │                                    │  4. 生成新授权
- │                                    │     node scripts/generate-license.js
- │                                    │       generate
- │                                    │       --customer "客户名"
- │                                    │       --fingerprint "指纹"
- │                                    │       --expires 2028-04-03
- │                                    │       --max-hr 10
- │  5. 收到新 license.key              │
+ │                                    │  4. 在独立授权服务器
+ │                                    │     项目中生成新授权
+ │  5. 收到新 signed license           │
  │  <──────────────────────────────── │
  │                                    │
  │  6. 替换文件                        │
