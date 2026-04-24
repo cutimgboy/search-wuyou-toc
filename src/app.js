@@ -19,6 +19,7 @@ const {
   isSignedLicenseInput
 } = require('./services/license-activation-client');
 const { buildZipArchive } = require('./services/zip-builder');
+const { LicenseServerService } = require('./services/license-server-service');
 const { sanitizePayloadByTaskType } = require('../public/automation-schedule-ux');
 const packageJson = require('../package.json');
 
@@ -138,6 +139,16 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       })
       : null);
 
+  const licenseServerService = services.licenseServerService
+    || (config.licenseServerEnabled
+      ? new LicenseServerService({
+        storePath: config.licenseServerStoreFile,
+        privateKey: config.licenseServerPrivateKey,
+        privateKeyFile: config.licenseServerPrivateKeyFile
+      })
+      : null);
+  const licenseServerAdminToken = services.licenseServerAdminToken || config.licenseServerAdminToken || null;
+
   const loginSecurityOptions = config.loginSecurity || {};
   const loginRateLimit = createLoginRateLimit({
     windowMs: loginSecurityOptions.ipWindowMs,
@@ -250,6 +261,61 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       activation: activationResult.activation
     });
   });
+
+  if (licenseServerService) {
+    app.post('/api/license-server/activate', (req, res) => {
+      const result = licenseServerService.activate({
+        activationCode: req.body?.activationCode || req.body?.code,
+        fingerprint: req.body?.fingerprint,
+        productVersion: req.body?.productVersion,
+        instance: req.body?.instance || null
+      });
+      res.status(result.ok ? 200 : 400).json(result);
+    });
+
+    app.get('/api/license-server/codes', requireLicenseServerAdmin, (_req, res) => {
+      res.json({ codes: licenseServerService.listCodes() });
+    });
+
+    app.post('/api/license-server/codes', requireLicenseServerAdmin, (req, res) => {
+      try {
+        const code = licenseServerService.createCode(req.body || {});
+        res.status(201).json({ code });
+      } catch (err) {
+        res.status(400).json({
+          error: err.message,
+          message: err.message
+        });
+      }
+    });
+
+    app.post('/api/license-server/codes/:code/revoke', requireLicenseServerAdmin, (req, res) => {
+      const result = licenseServerService.revokeCode(req.params.code, {
+        reason: req.body?.reason
+      });
+      res.status(result.ok ? 200 : 404).json(result);
+    });
+  }
+
+  function requireLicenseServerAdmin(req, res, next) {
+    if (!licenseServerAdminToken) {
+      return res.status(403).json({
+        error: 'license_server_admin_token_required',
+        message: '未配置授权服务器管理令牌'
+      });
+    }
+
+    const header = req.get('authorization') || '';
+    const token = header.replace(/^Bearer\s+/i, '').trim();
+    if (token !== licenseServerAdminToken) {
+      return res.status(401).json({
+        error: 'license_server_admin_unauthorized',
+        message: '授权服务器管理认证失败'
+      });
+    }
+
+    return next();
+  }
 
   if (pool) {
     app.use(session({

@@ -161,10 +161,14 @@ if [ "$PACK_PROFILE" = "local-arm-dev" ]; then
   set_env_default "${PACK_DIR}/.env.template" "CHROME_AUTO_START" "false"
   set_env_default "${PACK_DIR}/.env.template" "BOSS_CDP_ENDPOINT" "http://host.docker.internal:9222"
   set_env_default "${PACK_DIR}/.env.template" "LICENSE_FILE" ""
+  set_env_default "${PACK_DIR}/.env.template" "LICENSE_ACTIVATION_SERVER_URL" ""
+  set_env_default "${PACK_DIR}/.env.template" "LICENSE_SERVER_ENABLED" "false"
 else
   set_env_default "${PACK_DIR}/.env.template" "CHROME_AUTO_START" "true"
   set_env_default "${PACK_DIR}/.env.template" "BOSS_CDP_ENDPOINT" "http://127.0.0.1:9222"
   set_env_default "${PACK_DIR}/.env.template" "LICENSE_FILE" "/app/license/license.key"
+  set_env_default "${PACK_DIR}/.env.template" "LICENSE_ACTIVATION_SERVER_URL" ""
+  set_env_default "${PACK_DIR}/.env.template" "LICENSE_SERVER_ENABLED" "false"
 fi
 
 echo ""

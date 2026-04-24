@@ -145,7 +145,7 @@ if [ "$INCLUDE_LICENSE" = true ]; then
   log_info "  到期:     ${EXPIRES}"
   log_info "  HR上限:   ${MAX_HR}"
 else
-  log_info "  授权:     不预置；客户安装后通过后台激活"
+  log_info "  授权:     不预置；客户安装后优先用短激活码在线激活，离线 signed license 兜底"
 fi
 echo ""
 
@@ -252,12 +252,14 @@ MANIFEST_FILE="dist/${PACK_NAME}.manifest.txt"
 if [ "$INCLUDE_LICENSE" = true ]; then
   MANIFEST_CUSTOMER="${CUSTOMER}"
   MANIFEST_LICENSE_INCLUDED="yes"
+  MANIFEST_ACTIVATION_METHOD="preinstalled-signed-license"
   MANIFEST_FINGERPRINT="${FINGERPRINT}"
   MANIFEST_EXPIRES="${EXPIRES}"
   MANIFEST_MAX_HR="${MAX_HR}"
 else
   MANIFEST_CUSTOMER="generic-post-install-activation"
   MANIFEST_LICENSE_INCLUDED="no"
+  MANIFEST_ACTIVATION_METHOD="online-code-or-offline-signed-license"
   MANIFEST_FINGERPRINT="activation-time"
   MANIFEST_EXPIRES="activation-time"
   MANIFEST_MAX_HR="activation-time"
@@ -269,6 +271,7 @@ search-boss enterprise delivery manifest
 version:          ${VERSION}
 customer:         ${MANIFEST_CUSTOMER}
 license_included: ${MANIFEST_LICENSE_INCLUDED}
+activation_method: ${MANIFEST_ACTIVATION_METHOD}
 fingerprint:      ${MANIFEST_FINGERPRINT}
 expires:          ${MANIFEST_EXPIRES}
 max_hr:           ${MANIFEST_MAX_HR}
@@ -294,10 +297,10 @@ if [ "$INCLUDE_LICENSE" = true ]; then
   log_info "  验签:     通过"
 else
   log_info "  客户:     通用包"
-  log_info "  授权:     未预置；客户安装后后台激活"
+  log_info "  授权:     未预置；短激活码在线激活，signed license 离线兜底"
 fi
 echo ""
 log_info "将 ${FINAL_TAR} 发送给客户即可。"
 log_info "客户可用以下命令验证完整性:"
 echo "  sha256sum -c ${CHECKSUM_FILE}"
-log_info "客户按包内 DEPLOY.md 操作部署，并在后台粘贴激活码完成授权。"
+log_info "客户按包内 DEPLOY.md 操作部署，并在后台粘贴短激活码在线激活；离线时粘贴完整 signed license 兜底。"

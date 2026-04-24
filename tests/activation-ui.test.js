@@ -9,12 +9,15 @@ function readPublic(file) {
   return fs.readFileSync(path.join(repoRoot, 'public', file), 'utf8');
 }
 
-test('setup page exposes offline activation before first-run setup can continue', () => {
+test('setup page exposes hybrid online activation before first-run setup can continue', () => {
   const html = readPublic('setup.html');
 
   assert.match(html, /id="license-activation-panel"/);
   assert.match(html, /id="license-fingerprint"/);
+  assert.match(html, /id="activation-server-url"/);
   assert.match(html, /id="activation-code"/);
+  assert.match(html, /SB-ACT-/);
+  assert.match(html, /activationServerUrl/);
   assert.match(html, /fetch\('\/api\/license\/fingerprint'/);
   assert.match(html, /fetch\('\/api\/license\/activate'/);
   assert.match(html, /setActivationPanel\(true\)/);
@@ -25,8 +28,12 @@ test('authenticated app exposes activation and renewal controls on system health
   const app = readPublic('app.js');
 
   assert.match(app, /licenseStatus: null/);
+  assert.match(app, /activationServerUrl: ''/);
   assert.match(app, /function renderLicenseManagementCard\(\)/);
   assert.match(app, /id="license-management-card"/);
+  assert.match(app, /id="app-activation-server-url"/);
+  assert.match(app, /SB-ACT-/);
+  assert.match(app, /activationServerUrl/);
   assert.match(app, /fetchJson\('\/api\/license\/fingerprint'/);
   assert.match(app, /fetchJson\('\/api\/license\/activate'/);
   assert.match(app, /function activateLicenseFromApp\(\)/);
