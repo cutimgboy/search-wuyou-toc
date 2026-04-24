@@ -8,10 +8,6 @@ function buildConfig(env = process.env) {
   const missing = [];
   const databaseUrl = readRequiredEnv(env, 'DATABASE_URL', missing);
   const agentToken = readRequiredEnv(env, 'AGENT_TOKEN', missing);
-  const nanobotConfigPath = resolveRepoRelativePath(
-    readOptionalEnv(env, 'NANOBOT_CONFIG_PATH')
-  );
-
   if (missing.length > 0) {
     throw new Error(`Missing required environment variables: ${missing.join(', ')}`);
   }
@@ -21,7 +17,6 @@ function buildConfig(env = process.env) {
     databaseUrl,
     sourceDatabaseUrl: readOptionalEnv(env, 'SOURCE_DATABASE_URL'),
     agentToken,
-    nanobotConfigPath,
     licenseFile: readOptionalEnv(env, 'LICENSE_FILE'),
     bossCdpEndpoint: readOptionalEnv(env, 'BOSS_CDP_ENDPOINT') || 'http://127.0.0.1:9222',
     bossCdpTargetUrlPrefix:
@@ -94,18 +89,6 @@ function readNumberEnv(env, key, defaultValue = null) {
 
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : defaultValue;
-}
-
-function resolveRepoRelativePath(value) {
-  if (!value || isAbsolutePath(value)) {
-    return value;
-  }
-
-  return path.resolve(REPO_ROOT, value);
-}
-
-function isAbsolutePath(value) {
-  return path.isAbsolute(value) || /^[a-zA-Z]:[\\/]/.test(value) || value.startsWith('\\\\');
 }
 
 function loadConfig({ env = process.env, envFilePath } = {}) {

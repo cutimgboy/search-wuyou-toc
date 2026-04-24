@@ -12,7 +12,6 @@ const { AgentService } = require('./services/agent-service');
 const { AuthService } = require('./services/auth-service');
 const { SchedulerService } = require('./services/scheduler-service');
 const { TaskLock } = require('./services/task-lock');
-const { NanobotRunner } = require('./services/nanobot-runner');
 const { BossCliRunner } = require('./services/boss-cli-runner');
 const { BossContextStore } = require('./services/boss-context-store');
 const { RunOrchestrator } = require('./services/run-orchestrator');
@@ -26,10 +25,6 @@ const { ChromeLauncher } = require('./services/chrome-launcher');
 const { ComputeUsePushService } = require('./services/compute-use-push-service');
 const { TunnelService } = require('./services/tunnel-service');
 
-const nanobotRunner = config.nanobotConfigPath
-  ? new NanobotRunner({ configPath: config.nanobotConfigPath })
-  : null;
-
 const bossCliRunner = config.bossCliEnabled
   ? new BossCliRunner()
   : null;
@@ -42,7 +37,7 @@ const bossContextStore = config.bossCliEnabled
   ? new BossContextStore({ contextDir: config.bossCliSessionDir })
   : null;
 
-const agentService = new AgentService({ pool, nanobotRunner, bossCliRunner, bossContextStore, browserInstanceManager });
+const agentService = new AgentService({ pool, bossCliRunner, bossContextStore, browserInstanceManager });
 agentService.deterministicContextService = new DeterministicContextService({
   bossCliRunner,
   bossContextStore,

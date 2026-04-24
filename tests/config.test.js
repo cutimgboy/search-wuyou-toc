@@ -12,7 +12,6 @@ test('buildConfig reads required runtime settings from env without machine defau
     PORT: '4010',
     DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
     AGENT_TOKEN: 'windows-agent-token',
-    NANOBOT_CONFIG_PATH: 'C:\\apps\\nanobot-boss\\config.json',
     BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9333',
     BOSS_CDP_TARGET_URL_PREFIX: 'https://www.zhipin.com/web/chat/',
     BOSS_CLI_SESSION_DIR: 'C:\\temp\\boss-cli',
@@ -25,7 +24,7 @@ test('buildConfig reads required runtime settings from env without machine defau
   assert.equal(config.databaseUrl, runtimeEnv.DATABASE_URL);
   assert.equal(config.sourceDatabaseUrl, null);
   assert.equal(config.agentToken, runtimeEnv.AGENT_TOKEN);
-  assert.equal(config.nanobotConfigPath, runtimeEnv.NANOBOT_CONFIG_PATH);
+  assert.equal(Object.hasOwn(config, 'nanobotConfigPath'), false);
   assert.equal(config.bossCdpEndpoint, runtimeEnv.BOSS_CDP_ENDPOINT);
   assert.equal(config.bossCdpTargetUrlPrefix, runtimeEnv.BOSS_CDP_TARGET_URL_PREFIX);
   assert.equal(config.bossCliSessionDir, runtimeEnv.BOSS_CLI_SESSION_DIR);
@@ -46,8 +45,7 @@ test('buildConfig applies default BOSS CLI settings when optional env vars are a
   const runtimeEnv = {
     PORT: '4010',
     DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
-    AGENT_TOKEN: 'windows-agent-token',
-    NANOBOT_CONFIG_PATH: 'C:\\apps\\nanobot-boss\\config.json'
+    AGENT_TOKEN: 'windows-agent-token'
   };
 
   const config = buildConfig(runtimeEnv);
@@ -60,7 +58,7 @@ test('buildConfig applies default BOSS CLI settings when optional env vars are a
   assert.equal(config.workHoursEnd, null);
 });
 
-test('buildConfig resolves relative NANOBOT_CONFIG_PATH from repo root', () => {
+test('buildConfig ignores legacy NANOBOT_CONFIG_PATH settings', () => {
   const runtimeEnv = {
     DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
     AGENT_TOKEN: 'relative-agent-token',
@@ -69,7 +67,7 @@ test('buildConfig resolves relative NANOBOT_CONFIG_PATH from repo root', () => {
 
   const config = buildConfig(runtimeEnv);
 
-  assert.equal(config.nanobotConfigPath, path.join(repoRoot, '.nanobot-boss'));
+  assert.equal(Object.hasOwn(config, 'nanobotConfigPath'), false);
 });
 
 test('loadConfig reads runtime settings from .env file when process env is empty', async () => {
@@ -82,7 +80,6 @@ test('loadConfig reads runtime settings from .env file when process env is empty
       'DATABASE_URL=postgresql://coldxiangyu:coldxiangyu@127.0.0.1:5432/search_boss_ops_20260324',
       'SOURCE_DATABASE_URL=postgresql://coldxiangyu:coldxiangyu@127.0.0.1:5432/search_boss_admin',
       'AGENT_TOKEN=search-boss-local-agent',
-      'NANOBOT_CONFIG_PATH=/Users/coldxiangyu/.nanobot-boss/config.json',
       'BOSS_CDP_ENDPOINT=http://127.0.0.1:9444',
       'BOSS_CDP_TARGET_URL_PREFIX=https://www.zhipin.com/web/chat/recommend',
       `BOSS_CLI_SESSION_DIR=${path.join(repoRoot, 'tmp')}`,
@@ -104,7 +101,7 @@ test('loadConfig reads runtime settings from .env file when process env is empty
     'postgresql://coldxiangyu:coldxiangyu@127.0.0.1:5432/search_boss_admin'
   );
   assert.equal(config.agentToken, 'search-boss-local-agent');
-  assert.equal(config.nanobotConfigPath, '/Users/coldxiangyu/.nanobot-boss/config.json');
+  assert.equal(Object.hasOwn(config, 'nanobotConfigPath'), false);
   assert.equal(config.bossCdpEndpoint, 'http://127.0.0.1:9444');
   assert.equal(config.bossCdpTargetUrlPrefix, 'https://www.zhipin.com/web/chat/recommend');
   assert.equal(config.bossCliSessionDir, path.join(repoRoot, 'tmp'));

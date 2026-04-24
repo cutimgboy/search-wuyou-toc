@@ -1,11 +1,11 @@
 # Search BOSS — 寻源管理系统
 
-基于 Node.js / Express 的 BOSS 直聘寻源管理后端，通过 AI Agent（Nanobot）驱动浏览器自动化完成候选人寻源、打招呼、简历获取等操作。
+基于 Node.js / Express 的 BOSS 直聘寻源管理后端，通过 BOSS CLI + Chrome DevTools 驱动浏览器自动化完成候选人寻源、打招呼、简历获取等操作。
 
 ## 功能概述
 
 - 职位管理与寻源任务调度
-- AI Agent 自动驱动浏览器完成寻源流程
+- BOSS CLI 自动驱动浏览器完成寻源流程
 - 候选人数据回写与状态跟踪
 - 管理后台 UI（`public/`）
 - PostgreSQL 持久化存储
@@ -16,7 +16,7 @@
 - **框架**: Express 5
 - **数据库**: PostgreSQL（pg）
 - **任务调度**: Graphile Worker
-- **Agent**: Nanobot + Chrome DevTools
+- **浏览器自动化**: BOSS CLI + Chrome DevTools
 - **测试**: node:test + supertest
 
 ## 快速开始
@@ -45,7 +45,6 @@ npm start
 | `DATABASE_URL` | PostgreSQL 连接串 |
 | `SOURCE_DATABASE_URL` | 源数据库连接串 |
 | `AGENT_TOKEN` | Agent 鉴权令牌 |
-| `NANOBOT_CONFIG_PATH` | Nanobot 配置文件路径 |
 | `SEARCH_BOSS_API_BASE` | 本服务回调地址 |
 | `SEARCH_BOSS_AGENT_TOKEN` | Agent 回调令牌 |
 
