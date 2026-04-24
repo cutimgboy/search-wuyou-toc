@@ -162,13 +162,11 @@ if [ "$PACK_PROFILE" = "local-arm-dev" ]; then
   set_env_default "${PACK_DIR}/.env.template" "BOSS_CDP_ENDPOINT" "http://host.docker.internal:9222"
   set_env_default "${PACK_DIR}/.env.template" "LICENSE_FILE" ""
   set_env_default "${PACK_DIR}/.env.template" "LICENSE_ACTIVATION_SERVER_URL" ""
-  set_env_default "${PACK_DIR}/.env.template" "LICENSE_SERVER_ENABLED" "false"
 else
   set_env_default "${PACK_DIR}/.env.template" "CHROME_AUTO_START" "true"
   set_env_default "${PACK_DIR}/.env.template" "BOSS_CDP_ENDPOINT" "http://127.0.0.1:9222"
   set_env_default "${PACK_DIR}/.env.template" "LICENSE_FILE" "/app/license/license.key"
   set_env_default "${PACK_DIR}/.env.template" "LICENSE_ACTIVATION_SERVER_URL" ""
-  set_env_default "${PACK_DIR}/.env.template" "LICENSE_SERVER_ENABLED" "false"
 fi
 
 echo ""
@@ -177,17 +175,17 @@ echo ""
 if [ "$WITH_TUNNEL" != "true" ]; then
   log_info "[5/5] 镜像审计：确认无 tunnel 残留..."
   AUDIT_HITS=$(docker run --rm --entrypoint sh "search-boss:${VERSION}" -c \
-    "find /app -type f \( -name 'tunnel-*' -o -name 'socks5-*' -o -name 'tunnel-setup.html' \) 2>/dev/null; \
-     grep -rsE '/tunnel/(ws|pac|setup|install|client)' /app/src /app/public 2>/dev/null || true" \
+    "find /app -type f \( -name 'tunnel-*' -o -name 'socks5-*' -o -name 'tunnel-setup.html' -o -name 'license-server-*' -o -name 'generate-license.js' \) 2>/dev/null; \
+     grep -rsE '/tunnel/(ws|pac|setup|install|client)|LICENSE_SERVER_|license-server-service|license-server-store|license-server-cli|generate-license\.js' /app/src /app/public /app/scripts /app/docker-compose.yml /app/.env.template 2>/dev/null || true" \
     | tr -d '[:space:]')
   if [ -n "$AUDIT_HITS" ]; then
-    log_error "镜像审计失败：检测到 tunnel 残留"
+    log_error "镜像审计失败：检测到 tunnel 或供应商授权服务器残留"
     docker run --rm --entrypoint sh "search-boss:${VERSION}" -c \
-      "find /app -type f \( -name 'tunnel-*' -o -name 'socks5-*' -o -name 'tunnel-setup.html' \); \
-       grep -rsE '/tunnel/(ws|pac|setup|install|client)' /app/src /app/public || true"
+      "find /app -type f \( -name 'tunnel-*' -o -name 'socks5-*' -o -name 'tunnel-setup.html' -o -name 'license-server-*' -o -name 'generate-license.js' \); \
+       grep -rsE '/tunnel/(ws|pac|setup|install|client)|LICENSE_SERVER_|license-server-service|license-server-store|license-server-cli|generate-license\.js' /app/src /app/public /app/scripts /app/docker-compose.yml /app/.env.template || true"
     exit 1
   fi
-  log_info "  审计通过：镜像内无 tunnel 残留"
+  log_info "  审计通过：镜像内无 tunnel / 供应商授权服务器残留"
 else
   log_warn "[5/5] 跳过镜像审计（WITH_TUNNEL=true）"
 fi
@@ -197,4 +195,4 @@ log_info "交付目录已就绪: ${PACK_DIR}/"
 log_info "架构: ${BUILD_ARCH}"
 log_info "浏览器配置: ${PACK_PROFILE}"
 log_info "Tunnel 子系统: $([ "$WITH_TUNNEL" = "true" ] && echo "已包含（内部）" || echo "已剥离（客户交付）")"
-log_info "下一步: 通过 deliver.sh 生成通用交付包；如需旧式客户包，可传 --customer 注入授权"
+log_info "下一步: 通过 deliver.sh 生成通用交付包；授权码由独立供应商授权服务器签发"

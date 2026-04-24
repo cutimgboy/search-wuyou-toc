@@ -115,10 +115,6 @@ CHROME_AUTO_START=true
 BOSS_CDP_ENDPOINT=http://127.0.0.1:9222
 LICENSE_FILE=/app/license/license.key
 LICENSE_ACTIVATION_SERVER_URL=
-LICENSE_SERVER_ENABLED=false
-LICENSE_SERVER_STORE_FILE=/app/license/license-server-store.json
-LICENSE_SERVER_ADMIN_TOKEN=
-LICENSE_SERVER_PRIVATE_KEY_FILE=
 BOSS_CLI_ENABLED=true
 SOURCE_LOOP_ENABLED=true
 LLM_API_BASE=
@@ -261,8 +257,6 @@ prepare_env() {
   ensure_env_value "BOSS_CLI_ENABLED" "true"
   ensure_env_value "SOURCE_LOOP_ENABLED" "true"
   ensure_env_value "LLM_MODEL" "gpt-5.4"
-  ensure_env_value "LICENSE_SERVER_ENABLED" "false"
-  ensure_env_value "LICENSE_SERVER_STORE_FILE" "/app/license/license-server-store.json"
   ensure_profile_defaults "$requested_profile"
 
   log_info "配置文件已就绪: .env"
