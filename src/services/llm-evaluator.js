@@ -1,16 +1,18 @@
 class LlmEvaluator {
   constructor({
-    apiBase = 'https://www.openclaudecode.cn/v1',
+    apiBase = null,
     apiKey,
-    model = 'gpt-5.4',
+    model = null,
     maxTokens = 1024,
     temperature = 0.3,
     requestImpl = fetch,
     requestTimeoutMs = 60_000
   } = {}) {
-    this.apiBase = apiBase.replace(/\/+$/, '');
+    this.apiBase = typeof apiBase === 'string' && apiBase.trim()
+      ? apiBase.replace(/\/+$/, '')
+      : null;
     this.apiKey = apiKey;
-    this.model = model;
+    this.model = typeof model === 'string' && model.trim() ? model.trim() : null;
     this.maxTokens = maxTokens;
     this.temperature = temperature;
     this.requestImpl = requestImpl;
@@ -37,6 +39,9 @@ class LlmEvaluator {
   }
 
   async chat({ systemPrompt, userPrompt }) {
+    if (!this.apiBase || !this.apiKey || !this.model) {
+      throw new Error('llm_not_configured');
+    }
     const url = `${this.apiBase}/chat/completions`;
     const body = {
       model: this.model,
