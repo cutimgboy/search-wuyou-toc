@@ -116,3 +116,21 @@ test('POST /api/license/activate rejects invalid pasted license without storing 
 
   fs.rmSync(tmpDir, { recursive: true });
 });
+
+test('license middleware leaves app shell reachable for post-install activation', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'license-app-test-'));
+  const licensePath = path.join(tmpDir, 'missing-license.key');
+  const { publicKey } = crypto.generateKeyPairSync('ed25519');
+  const licenseService = new LicenseService({ licensePath, publicKey });
+  const app = createApp({ services: { licenseService } });
+
+  const indexResponse = await request(app).get('/index.html');
+  assert.equal(indexResponse.status, 200);
+  assert.match(indexResponse.text, /BOSS 寻源管理系统/);
+
+  const apiResponse = await request(app).get('/api/jobs');
+  assert.equal(apiResponse.status, 403);
+  assert.equal(apiResponse.body.error, 'license_file_not_found');
+
+  fs.rmSync(tmpDir, { recursive: true });
+});

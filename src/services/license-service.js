@@ -253,6 +253,8 @@ function licenseMiddleware(licenseService) {
   return (req, res, next) => {
     const ext = req.path.split('.').pop();
     if (req.path === '/health'
+      || req.path === '/'
+      || req.path === '/index.html'
       || req.path.startsWith('/api/auth/')
       || req.path === '/api/license'
       || req.path === '/api/license/fingerprint'

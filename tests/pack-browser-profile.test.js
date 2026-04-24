@@ -63,6 +63,6 @@ test('delivery scripts default to generic post-install activation package', () =
   assert.match(deliver, /默认生成不含客户授权的通用安装包/);
   assert.match(deliver, /INCLUDE_LICENSE=false/);
   assert.match(deliver, /跳过授权注入：生成通用安装包/);
-  assert.match(deliver, /license_included: \\${MANIFEST_LICENSE_INCLUDED}/);
+  assert.match(deliver, /license_included: \${MANIFEST_LICENSE_INCLUDED}/);
   assert.doesNotMatch(deliver, /--customer 参数必填/);
 });
