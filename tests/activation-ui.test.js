@@ -1,0 +1,34 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const repoRoot = path.resolve(__dirname, '..');
+
+function readPublic(file) {
+  return fs.readFileSync(path.join(repoRoot, 'public', file), 'utf8');
+}
+
+test('setup page exposes offline activation before first-run setup can continue', () => {
+  const html = readPublic('setup.html');
+
+  assert.match(html, /id="license-activation-panel"/);
+  assert.match(html, /id="license-fingerprint"/);
+  assert.match(html, /id="activation-code"/);
+  assert.match(html, /fetch\('\/api\/license\/fingerprint'/);
+  assert.match(html, /fetch\('\/api\/license\/activate'/);
+  assert.match(html, /setActivationPanel\(true\)/);
+  assert.match(html, /document\.getElementById\('btn-step1-next'\)\.disabled = !allOk/);
+});
+
+test('authenticated app exposes activation and renewal controls on system health page', () => {
+  const app = readPublic('app.js');
+
+  assert.match(app, /licenseStatus: null/);
+  assert.match(app, /function renderLicenseManagementCard\(\)/);
+  assert.match(app, /id="license-management-card"/);
+  assert.match(app, /fetchJson\('\/api\/license\/fingerprint'/);
+  assert.match(app, /fetchJson\('\/api\/license\/activate'/);
+  assert.match(app, /function activateLicenseFromApp\(\)/);
+  assert.match(app, /function reloadLicenseFromApp\(\)/);
+});
