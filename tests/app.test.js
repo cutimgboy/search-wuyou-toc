@@ -198,6 +198,25 @@ test('POST /api/license/activate requires an activation server for short online 
   fs.rmSync(tmpDir, { recursive: true });
 });
 
+test('customer app does not expose vendor license-server APIs', async () => {
+  const app = createApp();
+
+  const activateResponse = await request(app)
+    .post('/api/license-server/activate')
+    .send({ activationCode: 'SB-ACT-SHOULD-NOT-EXIST' });
+  const listResponse = await request(app)
+    .get('/api/license-server/codes')
+    .set('Authorization', 'Bearer vendor-admin-token');
+  const issueResponse = await request(app)
+    .post('/api/license-server/codes')
+    .set('Authorization', 'Bearer vendor-admin-token')
+    .send({ customerName: 'customer' });
+
+  assert.equal(activateResponse.status, 404);
+  assert.equal(listResponse.status, 404);
+  assert.equal(issueResponse.status, 404);
+});
+
 test('license middleware leaves app shell reachable for post-install activation', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'license-app-test-'));
   const licensePath = path.join(tmpDir, 'missing-license.key');

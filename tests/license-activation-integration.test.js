@@ -9,7 +9,6 @@ const request = require('supertest');
 
 const { createApp } = require('../src/app');
 const { LicenseActivationClient } = require('../src/services/license-activation-client');
-const { LicenseServerService } = require('../src/services/license-server-service');
 const { LicenseService } = require('../src/services/license-service');
 
 test('online activation uses request server URL and keeps signed license as the local trust primitive', async () => {
@@ -99,28 +98,46 @@ test('online activation rejects unsigned server payloads without writing license
   }
 });
 
-test('customer activation client can exchange a short code with the vendor server end-to-end', async () => {
+test('customer activation client exchanges a short code with an external activation server', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'license-online-e2e-'));
-  const storePath = path.join(tmpDir, 'vendor', 'activation-codes.json');
   const licensePath = path.join(tmpDir, 'customer', 'license.key');
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
-  const vendorService = new LicenseServerService({ storePath, privateKey });
-  const codeRecord = vendorService.createCode({
-    customerName: 'e2e-corp',
-    expiresAt: '2099-12-31',
-    maxHrAccounts: 7,
-    activationLimit: 1,
-    features: 'online-activation'
-  });
-  const vendorServer = http.createServer(createApp({
-    services: {
-      licenseServerService: vendorService
+  let activationRequest = null;
+
+  const activationServer = http.createServer((req, res) => {
+    if (req.method !== 'POST' || req.url !== '/api/license-server/activate') {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'not_found' }));
+      return;
     }
-  }));
+
+    let rawBody = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => {
+      rawBody += chunk;
+    });
+    req.on('end', () => {
+      activationRequest = JSON.parse(rawBody);
+      const license = LicenseService.generateLicense({
+        customerName: 'e2e-corp',
+        fingerprint: activationRequest.fingerprint,
+        expiresAt: '2099-12-31T23:59:59Z',
+        maxHrAccounts: 7,
+        privateKey
+      });
+
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        license,
+        activationId: 'act_external_001',
+        customer: 'e2e-corp'
+      }));
+    });
+  });
 
   try {
-    await listen(vendorServer);
-    const { port } = vendorServer.address();
+    await listen(activationServer);
+    const { port } = activationServer.address();
     const licenseService = new LicenseService({ licensePath, publicKey });
     const customerApp = createApp({
       services: {
@@ -134,13 +151,14 @@ test('customer activation client can exchange a short code with the vendor serve
 
     const response = await request(customerApp)
       .post('/api/license/activate')
-      .send({ activationCode: codeRecord.code });
+      .send({ activationCode: 'SB-ACT-EXTERNAL' });
 
     assert.equal(response.status, 200);
     assert.equal(response.body.valid, true);
     assert.equal(response.body.activationMode, 'online');
     assert.equal(response.body.customer, 'e2e-corp');
     assert.equal(response.body.maxHrAccounts, 7);
+    assert.equal(response.body.activation.activationId, 'act_external_001');
     assert.equal(fs.existsSync(licensePath), true);
 
     const savedLicense = fs.readFileSync(licensePath, 'utf8').trim();
@@ -149,11 +167,12 @@ test('customer activation client can exchange a short code with the vendor serve
     assert.equal(validation.valid, true);
     assert.equal(validation.customer, 'e2e-corp');
 
-    const storedCode = vendorService.store.getCode(codeRecord.code);
-    assert.equal(storedCode.activations.length, 1);
-    assert.equal(storedCode.activations[0].fingerprint, licenseService.getFingerprint());
+    assert.equal(activationRequest.activationCode, 'SB-ACT-EXTERNAL');
+    assert.equal(activationRequest.fingerprint, licenseService.getFingerprint());
+    assert.equal(activationRequest.product, 'search-boss');
+    assert.equal(activationRequest.productVersion, 'e2e-test');
   } finally {
-    await close(vendorServer);
+    await close(activationServer);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

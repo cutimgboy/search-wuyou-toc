@@ -19,12 +19,6 @@ function buildConfig(env = process.env) {
     agentToken,
     licenseFile: readOptionalEnv(env, 'LICENSE_FILE'),
     licenseActivationServerUrl: readOptionalEnv(env, 'LICENSE_ACTIVATION_SERVER_URL'),
-    licenseServerEnabled: readBooleanEnv(env, 'LICENSE_SERVER_ENABLED', false),
-    licenseServerStoreFile:
-      readOptionalEnv(env, 'LICENSE_SERVER_STORE_FILE') || path.join(REPO_ROOT, 'license-server', 'activation-codes.json'),
-    licenseServerAdminToken: readOptionalEnv(env, 'LICENSE_SERVER_ADMIN_TOKEN'),
-    licenseServerPrivateKeyFile: readOptionalEnv(env, 'LICENSE_SERVER_PRIVATE_KEY_FILE'),
-    licenseServerPrivateKey: readOptionalEnv(env, 'LICENSE_SERVER_PRIVATE_KEY'),
     bossCdpEndpoint: readOptionalEnv(env, 'BOSS_CDP_ENDPOINT') || 'http://127.0.0.1:9222',
     bossCdpTargetUrlPrefix:
       readOptionalEnv(env, 'BOSS_CDP_TARGET_URL_PREFIX') || 'https://www.zhipin.com/',
