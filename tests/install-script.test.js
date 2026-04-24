@@ -49,11 +49,13 @@ test('install.sh repairs stale APP_VERSION from bundled image tar', () => {
   assert.match(install, /set_env_value "APP_VERSION" "\$packaged_version"/);
 });
 
-test('install.sh requires a real license only for server profile', () => {
+test('install.sh allows server profile to start before post-install activation', () => {
   const install = read('install.sh');
 
   assert.match(install, /ensure_license_ready\(\)/);
   assert.match(install, /license\/license\.key/);
   assert.match(install, /PACK_PROFILE/);
-  assert.match(install, /setup-server.*授权文件/s);
+  assert.match(install, /粘贴供应商签发的激活码/);
+  assert.match(install, /先启动后台/);
+  assert.doesNotMatch(install, /setup-server\/生产部署需要先把授权文件放到/);
 });

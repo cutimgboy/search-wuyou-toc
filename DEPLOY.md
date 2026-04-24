@@ -113,7 +113,12 @@ search-boss-enterprise-v1.0.0/
 ### 场景 A：试用 / POC（不绑定机器）
 
 ```bash
-node scripts/generate-license.js generate   --customer "某某公司"   --fingerprint "*"   --expires 2026-07-01   --max-hr 3   --private-key-file /path/to/vendor-license-private-key.pem
+node scripts/generate-license.js generate \
+  --customer "某某公司" \
+  --fingerprint "*" \
+  --expires 2026-07-01 \
+  --max-hr 3 \
+  --private-key-file /path/to/vendor-license-private-key.pem
 ```
 
 ### 场景 B：正式交付（绑定机器指纹）
@@ -121,7 +126,12 @@ node scripts/generate-license.js generate   --customer "某某公司"   --finger
 先让客户在目标服务器后台查看机器指纹（见第二部分“激活系统”），拿到指纹后：
 
 ```bash
-node scripts/generate-license.js generate   --customer "某某公司"   --fingerprint "客户提供的64位hex字符串"   --expires 2027-04-03   --max-hr 10   --private-key-file /path/to/vendor-license-private-key.pem
+node scripts/generate-license.js generate \
+  --customer "某某公司" \
+  --fingerprint "客户提供的64位hex字符串" \
+  --expires 2027-04-03 \
+  --max-hr 10 \
+  --private-key-file /path/to/vendor-license-private-key.pem
 ```
 
 将命令输出的签名授权字符串发给客户，由客户在管理后台粘贴激活。不要把供应商私钥放进交付包或客户环境。
@@ -142,7 +152,10 @@ node scripts/generate-license.js generate   --customer "某某公司"   --finger
 如客户现场无法粘贴激活码，也可兼容旧流程，把 `license.key` 预置进包内：
 
 ```bash
-./deliver.sh --customer "某某公司"   --fingerprint "*"   --expires 2026-07-01   --max-hr 3
+./deliver.sh --customer "某某公司" \
+  --fingerprint "*" \
+  --expires 2026-07-01 \
+  --max-hr 3
 ```
 
 该模式需要供应商私钥，仅用于明确需要“开箱即授权”的交付；默认仍应交付通用包。
@@ -227,22 +240,7 @@ search-boss-enterprise-v1.0.0.manifest.txt    # manifest，license_included=no
 
 ## 部署步骤
 
-### 步骤 1：解压安装包
-
-```bash
-tar xzf search-boss-enterprise-v1.0.0.tar.gz
-cd search-boss-enterprise-v1.0.0
-```
-
-### 步骤 2：一键安装
-
-```bash
-./install.sh setup
-```
-
-本命令会自动导入镜像、生成配置、启动服务并初始化数据库。Mac/ARM 交付包会自动走宿主机 Chrome CDP；AMD64 服务器交付包会使用容器内 Chrome。
-
-### 步骤 2：准备运行环境（已有则跳过）
+### 步骤 1：准备运行环境（已有则跳过）
 
 **Linux / 私有云 VM / Linux 小主机：**
 
@@ -267,19 +265,54 @@ docker --version
 docker compose version
 ```
 
-### 步骤 3：填写配置
+### 步骤 2：解压通用安装包
 
 ```bash
-cp .env.template .env
+tar xzf search-boss-enterprise-v1.0.0.tar.gz
+cd search-boss-enterprise-v1.0.0
 ```
 
-编辑 `.env`，填写必填项：
+### 步骤 3：一键安装
+
+```bash
+./install.sh setup
+```
+
+本命令会自动导入镜像、生成配置、启动服务并初始化数据库。Mac/ARM 交付包会自动走宿主机 Chrome CDP；AMD64 服务器交付包会使用容器内 Chrome。
+
+通用包默认不要求提前放入 `license/license.key`：服务会先启动，客户随后在后台完成激活。业务 API 在授权完成前会保持受限。
+
+### 步骤 4：激活系统
+
+打开 `http://localhost:3000`，进入管理后台的授权/激活区域：
+
+1. 如供应商要求绑定机器，复制页面展示的机器指纹并发送给供应商。
+2. 供应商返回签名激活码（即 signed license 字符串）。
+3. 将激活码粘贴到后台并提交。
+4. 系统会写入 `license/license.key`、热加载授权，并显示 `valid=true`。
+
+如需命令行核验：
+
+```bash
+curl http://localhost:3000/api/license
+```
+
+如需离线/手工兜底，也可把供应商返回的完整签名字符串保存为 `license/license.key` 后热加载：
+
+```bash
+printf '%s' '<供应商返回的签名激活码>' > license/license.key
+curl -X POST http://localhost:3000/api/license/reload
+```
+
+### 步骤 5：填写客户自有配置
+
+`./install.sh setup` 已自动从 `.env.template` 生成 `.env` 并填入随机密钥。按需编辑 `.env`：
 
 | 配置项           | 说明         | 生成方式                                 |
 | ---------------- | ------------ | ---------------------------------------- |
-| `DB_PASSWORD`    | 数据库密码   | 自定义强密码                             |
-| `AGENT_TOKEN`    | 内部认证令牌 | `openssl rand -hex 32`                   |
-| `SESSION_SECRET` | Session 密钥 | `openssl rand -hex 32`                   |
+| `DB_PASSWORD`    | 数据库密码   | 脚本自动生成，可按客户策略替换           |
+| `AGENT_TOKEN`    | 内部认证令牌 | 脚本自动生成，可按客户策略替换           |
+| `SESSION_SECRET` | Session 密钥 | 脚本自动生成，可按客户策略替换           |
 | `LLM_API_BASE`   | LLM 接口地址 | 向客户自有模型平台或客户批准的提供方获取 |
 | `LLM_API_KEY`    | LLM 接口密钥 | 由客户自行保管并填写                     |
 
@@ -289,37 +322,7 @@ cp .env.template .env
 - `COMPUTE_USE_PUSH_*` 默认为关闭；除非客户明确要接入其自有业务系统，否则保持关闭
 - 建议将 `.env`、`license/`、`backups/` 放在客户受控目录或受控磁盘中
 
-其他参数均有默认值，通常无需修改。完整参数见附录 A。
-
-### 步骤 4：导入镜像并启动
-
-```bash
-# 导入离线镜像（离线环境必须，在线环境可跳过）
-./install.sh load-images
-
-# 启动服务
-./install.sh start
-```
-
-脚本自动完成：校验配置 → 启动 PostgreSQL → 启动 search-boss → 等待健康检查通过。
-
-### 步骤 5：初始化数据库
-
-```bash
-./install.sh db-setup
-```
-
-### 步骤 6：获取机器指纹（按需）
-
-如果供应商要求提供机器指纹用于授权绑定：
-
-```bash
-docker compose exec search-boss node scripts/generate-license.js fingerprint
-```
-
-将输出的 64 位字符串发送给供应商。供应商据此生成绑定本机的授权文件。
-
-### 步骤 7：启动 Chrome 并登录
+### 步骤 6：启动 Chrome 并登录
 
 Chrome 必须在宿主机运行（需要手动扫码登录 BOSS 招聘端）。
 
@@ -349,7 +352,7 @@ google-chrome \
 
 在打开的 Chrome 中访问 `https://www.zhipin.com`，完成登录，**保持窗口不要关闭**。
 
-### 步骤 8：验证部署
+### 步骤 7：验证部署
 
 ```bash
 ./install.sh status
@@ -368,7 +371,7 @@ google-chrome \
 
 访问 `http://localhost:3000` 进入管理后台。
 
-### 步骤 9：核验“默认零业务数据回传”边界
+### 步骤 8：核验“默认零业务数据回传”边界
 
 建议在客户环境上线前完成以下检查：
 
@@ -438,7 +441,7 @@ tar xzf backups/20260403-120000/resumes.tar.gz
 | 目录                   | 用途     | 说明                         |
 | ---------------------- | -------- | ---------------------------- |
 | `resumes/`             | 简历文件 | 挂载到宿主机，容器删除不丢失 |
-| `license/`             | 授权文件 | 只读挂载到容器               |
+| `license/`             | 授权文件 | 可写挂载到容器；后台激活会写入 `license.key` |
 | `backups/`             | 备份文件 | 宿主机本地                   |
 | Docker Volume `pgdata` | 数据库   | Docker 命名卷管理            |
 
@@ -455,6 +458,23 @@ tar xzf backups/20260403-120000/resumes.tar.gz
 ---
 
 # 第四部分：授权管理与续期
+
+## 首次激活（通用包默认流程）
+
+通用包默认不内置 `license/license.key`。客户安装并打开后台后：
+
+1. 在授权/激活页面复制机器指纹（如需绑定机器）。
+2. 供应商用该指纹生成签名授权字符串。
+3. 客户把字符串粘贴到后台提交。
+4. 系统保存到 `license/license.key` 并热加载。
+
+命令行兜底流程：
+
+```bash
+printf '%s' '<供应商返回的签名激活码>' > license/license.key
+curl -X POST http://localhost:3000/api/license/reload
+curl http://localhost:3000/api/license
+```
 
 ## 查看授权状态
 
@@ -567,9 +587,9 @@ cp /path/to/new-license.key license/license.key
 | ----------------- | ----------------- | -------------- | ------------------------- |
 | 正常 (>30天)      | 正常              | 无             | 无需操作                  |
 | 即将到期 (<=30天) | 正常 + Warning 头 | 前端可弹窗提醒 | 联系供应商续期            |
-| 已过期            | 业务 API 403      | 无法操作       | 替换 license.key + 热加载 |
-| 文件缺失          | 业务 API 403      | 无法操作       | 放入 license.key          |
-| 被篡改            | 业务 API 403      | 无法操作       | 使用原始 license.key      |
+| 已过期            | 业务 API 403      | 无法操作       | 后台粘贴新激活码，或替换 license.key + 热加载 |
+| 文件缺失          | 业务 API 403      | 无法操作       | 后台粘贴激活码，系统写入 license.key          |
+| 被篡改            | 业务 API 403      | 无法操作       | 使用原始激活码重新激活或替换 license.key      |
 | 指纹不匹配        | 业务 API 403      | 无法操作       | 联系供应商重新生成        |
 
 > `/health` 和登录接口不受授权限制，始终可用。

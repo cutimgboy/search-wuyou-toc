@@ -47,7 +47,22 @@ test('compose and env template expose browser profile runtime overrides', () => 
   assert.match(compose, /LICENSE_FILE: \"?\$\{LICENSE_FILE:-\}\"?/);
   assert.match(envTemplate, /PACK_PROFILE=server-amd64-prod/);
   assert.match(envTemplate, /LICENSE_FILE=\/app\/license\/license\.key/);
+  assert.match(envTemplate, /客户安装后在后台粘贴供应商签发的激活码/);
   assert.match(envTemplate, /CHROME_AUTO_START=true/);
   assert.match(envTemplate, /PACK_PROFILE=local-arm-dev/);
   assert.match(envTemplate, /BOSS_CDP_ENDPOINT.*http:\/\/host\.docker\.internal:9222/);
+});
+
+
+test('delivery scripts default to generic post-install activation package', () => {
+  const pack = read('pack.sh');
+  const deliver = read('deliver.sh');
+
+  assert.match(pack, /通用交付目录/);
+  assert.match(pack, /默认不注入客户授权/);
+  assert.match(deliver, /默认生成不含客户授权的通用安装包/);
+  assert.match(deliver, /INCLUDE_LICENSE=false/);
+  assert.match(deliver, /跳过授权注入：生成通用安装包/);
+  assert.match(deliver, /license_included: \\${MANIFEST_LICENSE_INCLUDED}/);
+  assert.doesNotMatch(deliver, /--customer 参数必填/);
 });
