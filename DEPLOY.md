@@ -4,18 +4,18 @@
 
 ## 全局角色说明
 
-| 角色 | 说明 |
-|------|------|
-| **供应商** | 拥有源码，负责构建镜像、生成授权、交付安装包，并提供不接触业务数据的实施支持 |
-| **客户** | 拥有服务器 / 主机 / 私有云环境，负责安装部署、日常运维、浏览器登录与业务数据控制 |
+| 角色       | 说明                                                                             |
+| ---------- | -------------------------------------------------------------------------------- |
+| **供应商** | 拥有源码，负责构建镜像、生成授权、交付安装包，并提供不接触业务数据的实施支持     |
+| **客户**   | 拥有服务器 / 主机 / 私有云环境，负责安装部署、日常运维、浏览器登录与业务数据控制 |
 
 ## 支持的交付形态（首轮）
 
-| 交付形态 | 推荐场景 | 说明 |
-|------|------|------|
-| **Mac mini / macOS 单机** | 单点 HR 团队、轻量现场部署 | 适合一体机式交付，Chrome 在宿主机运行 |
-| **客户私有云 / 本地虚拟化** | 统一运维、机房资源已就绪 | 建议使用 Linux VM，Docker 与 Chrome 均由客户环境托管 |
-| **Linux 小主机 / 小型一体机** | 客户现场边缘节点、低成本交付 | Ubuntu 20.04+ 优先，部署方式与私有云基本一致 |
+| 交付形态                      | 推荐场景                     | 说明                                                 |
+| ----------------------------- | ---------------------------- | ---------------------------------------------------- |
+| **Mac mini / macOS 单机**     | 单点 HR 团队、轻量现场部署   | 适合一体机式交付，Chrome 在宿主机运行                |
+| **客户私有云 / 本地虚拟化**   | 统一运维、机房资源已就绪     | 建议使用 Linux VM，Docker 与 Chrome 均由客户环境托管 |
+| **Linux 小主机 / 小型一体机** | 客户现场边缘节点、低成本交付 | Ubuntu 20.04+ 优先，部署方式与私有云基本一致         |
 
 > 首轮统一交付面为 **Docker 离线包 + `install.sh`**。  
 > 不要求必须是预装 Mac mini，也不要求连接供应商云端。
@@ -104,14 +104,14 @@ node scripts/generate-license.js generate \
 
 ### 参数说明
 
-| 参数 | 必填 | 说明 |
-|------|------|------|
-| `--customer` | 是 | 客户名称 |
-| `--fingerprint` | 是 | 机器指纹，`*` 表示不绑定 |
-| `--expires` | 否 | 到期日期 YYYY-MM-DD，默认 1 年后 |
-| `--max-hr` | 否 | HR 账号上限，0 表示不限 |
-| `--private-key-file` | 否 | 供应商私钥文件路径；也可用环境变量提供 |
-| `--output` | 否 | 输出路径，默认 `license/license.key` |
+| 参数                 | 必填 | 说明                                   |
+| -------------------- | ---- | -------------------------------------- |
+| `--customer`         | 是   | 客户名称                               |
+| `--fingerprint`      | 是   | 机器指纹，`*` 表示不绑定               |
+| `--expires`          | 否   | 到期日期 YYYY-MM-DD，默认 1 年后       |
+| `--max-hr`           | 否   | HR 账号上限，0 表示不限                |
+| `--private-key-file` | 否   | 供应商私钥文件路径；也可用环境变量提供 |
+| `--output`           | 否   | 输出路径，默认 `license/license.key`   |
 
 ## 3. 交付给客户
 
@@ -168,14 +168,14 @@ search-boss-enterprise-v1.0.0.tar.gz    # 安装包
 
 ## 环境要求
 
-| 项目 | 要求 |
-|------|------|
+| 项目     | 要求                                                                                    |
+| -------- | --------------------------------------------------------------------------------------- |
 | 操作系统 | **推荐** Ubuntu 20.04+、macOS 12+；Windows 仅建议用于内部测试，不作为首轮客户交付主路径 |
-| Docker | 20.10+，含 Docker Compose V2 |
-| 内存 | 4 GB+（建议 8 GB+） |
-| 磁盘 | 20 GB+（建议 50 GB+，便于备份与简历存储） |
-| Chrome | 宿主机安装；需支持 `--remote-debugging-port` |
-| 网络 | 可离线部署；若启用 LLM / 续期 / 第三方系统集成，仅放通客户批准的出口 |
+| Docker   | 20.10+，含 Docker Compose V2                                                            |
+| 内存     | 4 GB+（建议 8 GB+）                                                                     |
+| 磁盘     | 20 GB+（建议 50 GB+，便于备份与简历存储）                                               |
+| Chrome   | 宿主机安装；需支持 `--remote-debugging-port`                                            |
+| 网络     | 可离线部署；若启用 LLM / 续期 / 第三方系统集成，仅放通客户批准的出口                    |
 
 ## 部署前自检
 
@@ -231,13 +231,13 @@ cp .env.template .env
 
 编辑 `.env`，填写必填项：
 
-| 配置项 | 说明 | 生成方式 |
-|--------|------|----------|
-| `DB_PASSWORD` | 数据库密码 | 自定义强密码 |
-| `AGENT_TOKEN` | 内部认证令牌 | `openssl rand -hex 32` |
-| `SESSION_SECRET` | Session 密钥 | `openssl rand -hex 32` |
-| `LLM_API_BASE` | LLM 接口地址 | 向客户自有模型平台或客户批准的提供方获取 |
-| `LLM_API_KEY` | LLM 接口密钥 | 由客户自行保管并填写 |
+| 配置项           | 说明         | 生成方式                                 |
+| ---------------- | ------------ | ---------------------------------------- |
+| `DB_PASSWORD`    | 数据库密码   | 自定义强密码                             |
+| `AGENT_TOKEN`    | 内部认证令牌 | `openssl rand -hex 32`                   |
+| `SESSION_SECRET` | Session 密钥 | `openssl rand -hex 32`                   |
+| `LLM_API_BASE`   | LLM 接口地址 | 向客户自有模型平台或客户批准的提供方获取 |
+| `LLM_API_KEY`    | LLM 接口密钥 | 由客户自行保管并填写                     |
 
 补充说明：
 
@@ -346,18 +346,18 @@ grep -E '^(LLM_API_BASE|COMPUTE_USE_PUSH_ENABLED|COMPUTE_USE_PUSH_API_BASE)=' .e
 
 ## 管理命令
 
-| 命令 | 说明 |
-|------|------|
-| `./install.sh start` | 启动所有服务 |
-| `./install.sh stop` | 停止所有服务 |
-| `./install.sh restart` | 重启所有服务 |
-| `./install.sh status` | 服务状态 + 健康检查 |
-| `./install.sh logs` | 查看全部日志（实时） |
-| `./install.sh logs search-boss` | 仅查看应用日志 |
-| `./install.sh logs postgres` | 仅查看数据库日志 |
-| `./install.sh db-setup` | 初始化/升级数据库 |
-| `./install.sh backup` | 备份数据库 + 简历 |
-| `./install.sh load-images` | 导入离线镜像 |
+| 命令                            | 说明                 |
+| ------------------------------- | -------------------- |
+| `./install.sh start`            | 启动所有服务         |
+| `./install.sh stop`             | 停止所有服务         |
+| `./install.sh restart`          | 重启所有服务         |
+| `./install.sh status`           | 服务状态 + 健康检查  |
+| `./install.sh logs`             | 查看全部日志（实时） |
+| `./install.sh logs search-boss` | 仅查看应用日志       |
+| `./install.sh logs postgres`    | 仅查看数据库日志     |
+| `./install.sh db-setup`         | 初始化/升级数据库    |
+| `./install.sh backup`           | 备份数据库 + 简历    |
+| `./install.sh load-images`      | 导入离线镜像         |
 
 ## 备份与恢复
 
@@ -369,11 +369,11 @@ grep -E '^(LLM_API_BASE|COMPUTE_USE_PUSH_ENABLED|COMPUTE_USE_PUSH_API_BASE)=' .e
 
 产出在 `backups/<日期时间>/`：
 
-| 文件 | 内容 |
-|------|------|
-| `database.sql` | 完整数据库转储 |
-| `resumes.tar.gz` | 简历文件归档 |
-| `env.backup` | 当前配置 |
+| 文件             | 内容           |
+| ---------------- | -------------- |
+| `database.sql`   | 完整数据库转储 |
+| `resumes.tar.gz` | 简历文件归档   |
+| `env.backup`     | 当前配置       |
 
 > 当前首轮交付中，备份文件仍是**客户本地明文归档**。  
 > 请将 `backups/` 放在客户受控磁盘、加密卷或受控 NAS 中，不建议发回供应商侧存储。
@@ -391,12 +391,12 @@ tar xzf backups/20260403-120000/resumes.tar.gz
 
 ## 数据目录
 
-| 目录 | 用途 | 说明 |
-|------|------|------|
-| `resumes/` | 简历文件 | 挂载到宿主机，容器删除不丢失 |
-| `license/` | 授权文件 | 只读挂载到容器 |
-| `backups/` | 备份文件 | 宿主机本地 |
-| Docker Volume `pgdata` | 数据库 | Docker 命名卷管理 |
+| 目录                   | 用途     | 说明                         |
+| ---------------------- | -------- | ---------------------------- |
+| `resumes/`             | 简历文件 | 挂载到宿主机，容器删除不丢失 |
+| `license/`             | 授权文件 | 只读挂载到容器               |
+| `backups/`             | 备份文件 | 宿主机本地                   |
+| Docker Volume `pgdata` | 数据库   | Docker 命名卷管理            |
 
 ## 支持边界（首轮）
 
@@ -519,14 +519,14 @@ cp /path/to/new-license.key license/license.key
 
 ## 授权状态速查表
 
-| 状态 | API 表现 | 用户影响 | 处理方式 |
-|------|----------|----------|----------|
-| 正常 (>30天) | 正常 | 无 | 无需操作 |
-| 即将到期 (<=30天) | 正常 + Warning 头 | 前端可弹窗提醒 | 联系供应商续期 |
-| 已过期 | 业务 API 403 | 无法操作 | 替换 license.key + 热加载 |
-| 文件缺失 | 业务 API 403 | 无法操作 | 放入 license.key |
-| 被篡改 | 业务 API 403 | 无法操作 | 使用原始 license.key |
-| 指纹不匹配 | 业务 API 403 | 无法操作 | 联系供应商重新生成 |
+| 状态              | API 表现          | 用户影响       | 处理方式                  |
+| ----------------- | ----------------- | -------------- | ------------------------- |
+| 正常 (>30天)      | 正常              | 无             | 无需操作                  |
+| 即将到期 (<=30天) | 正常 + Warning 头 | 前端可弹窗提醒 | 联系供应商续期            |
+| 已过期            | 业务 API 403      | 无法操作       | 替换 license.key + 热加载 |
+| 文件缺失          | 业务 API 403      | 无法操作       | 放入 license.key          |
+| 被篡改            | 业务 API 403      | 无法操作       | 使用原始 license.key      |
+| 指纹不匹配        | 业务 API 403      | 无法操作       | 联系供应商重新生成        |
 
 > `/health` 和登录接口不受授权限制，始终可用。
 
@@ -555,11 +555,11 @@ chrome --remote-debugging-port=9224 --user-data-dir=$HOME/.chrome-boss-c
 
 进入管理后台 → 浏览器实例，为每个 HR 账号添加对应的 CDP 地址：
 
-| HR 账号 | CDP 地址 |
-|---------|----------|
-| 张三 | `http://host.docker.internal:9222` |
-| 李四 | `http://host.docker.internal:9223` |
-| 王五 | `http://host.docker.internal:9224` |
+| HR 账号 | CDP 地址                           |
+| ------- | ---------------------------------- |
+| 张三    | `http://host.docker.internal:9222` |
+| 李四    | `http://host.docker.internal:9223` |
+| 王五    | `http://host.docker.internal:9224` |
 
 ---
 
@@ -605,22 +605,22 @@ docker volume rm search-boss_pgdata
 
 ## 附录 A：完整配置参数
 
-| 参数 | 必填 | 默认值 | 说明 |
-|------|------|--------|------|
-| `DB_PASSWORD` | 是 | — | 数据库密码 |
-| `AGENT_TOKEN` | 是 | — | 内部认证令牌 |
-| `SESSION_SECRET` | 是 | — | Session 密钥 |
-| `LLM_API_BASE` | 按需 | — | LLM 接口地址 |
-| `LLM_API_KEY` | 按需 | — | LLM 接口密钥 |
-| `PORT` | 否 | `3000` | 服务端口 |
-| `DB_USER` | 否 | `search_boss` | 数据库用户名 |
-| `DB_NAME` | 否 | `search_boss_ops` | 数据库名 |
-| `DB_PORT` | 否 | `5432` | 数据库外部端口 |
-| `BOSS_CDP_ENDPOINT` | 否 | `http://host.docker.internal:9222` | Chrome CDP 地址 |
-| `BOSS_CLI_ENABLED` | 否 | `true` | 启用浏览器自动化 |
-| `SOURCE_LOOP_ENABLED` | 否 | `true` | 启用寻源循环 |
-| `LLM_MODEL` | 否 | `gpt-5.4` | LLM 模型 |
-| `APP_VERSION` | 否 | `latest` | 镜像版本标签 |
+| 参数                  | 必填 | 默认值                             | 说明             |
+| --------------------- | ---- | ---------------------------------- | ---------------- |
+| `DB_PASSWORD`         | 是   | —                                  | 数据库密码       |
+| `AGENT_TOKEN`         | 是   | —                                  | 内部认证令牌     |
+| `SESSION_SECRET`      | 是   | —                                  | Session 密钥     |
+| `LLM_API_BASE`        | 按需 | —                                  | LLM 接口地址     |
+| `LLM_API_KEY`         | 按需 | —                                  | LLM 接口密钥     |
+| `PORT`                | 否   | `3000`                             | 服务端口         |
+| `DB_USER`             | 否   | `search_boss`                      | 数据库用户名     |
+| `DB_NAME`             | 否   | `search_boss_ops`                  | 数据库名         |
+| `DB_PORT`             | 否   | `5432`                             | 数据库外部端口   |
+| `BOSS_CDP_ENDPOINT`   | 否   | `http://host.docker.internal:9222` | Chrome CDP 地址  |
+| `BOSS_CLI_ENABLED`    | 否   | `true`                             | 启用浏览器自动化 |
+| `SOURCE_LOOP_ENABLED` | 否   | `true`                             | 启用寻源循环     |
+| `LLM_MODEL`           | 否   | `gpt-5.4`                          | LLM 模型         |
+| `APP_VERSION`         | 否   | `latest`                           | 镜像版本标签     |
 
 ## 附录 B：常见问题
 
