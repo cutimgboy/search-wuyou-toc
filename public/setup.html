@@ -689,6 +689,70 @@ function setCheck(id, status, detail) {
   detailEl.textContent = detail;
 }
 
+function setActivationPanel(visible) {
+  const panel = document.getElementById('license-activation-panel');
+  panel.classList.toggle('active', Boolean(visible));
+}
+
+async function loadFingerprint() {
+  const el = document.getElementById('license-fingerprint');
+  try {
+    const res = await fetch('/api/license/fingerprint', { cache: 'no-store' });
+    const data = await res.json();
+    latestFingerprint = data.fingerprint || '';
+    el.textContent = latestFingerprint || '无法获取本机指纹';
+  } catch {
+    latestFingerprint = '';
+    el.textContent = '当前服务未提供指纹接口，请联系交付方确认版本';
+  }
+}
+
+async function copyFingerprint() {
+  if (!latestFingerprint) await loadFingerprint();
+  if (!latestFingerprint) return;
+  try {
+    await navigator.clipboard.writeText(latestFingerprint);
+    document.getElementById('activation-error').textContent = '本机指纹已复制';
+  } catch {
+    document.getElementById('activation-error').textContent = '复制失败，请手动选中指纹复制';
+  }
+}
+
+async function activateLicense() {
+  const codeEl = document.getElementById('activation-code');
+  const errorEl = document.getElementById('activation-error');
+  const btn = document.getElementById('btn-activate-license');
+  const activationCode = codeEl.value.trim();
+  errorEl.textContent = '';
+  if (!activationCode) {
+    errorEl.textContent = '请粘贴授权码';
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = '激活中...';
+  try {
+    const res = await fetch('/api/license/activate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ activationCode })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.valid) {
+      errorEl.textContent = data.message || data.error || '授权码无效';
+      return;
+    }
+    codeEl.value = '';
+    errorEl.textContent = '授权已激活，可以继续安装设置';
+    await runChecks();
+  } catch {
+    errorEl.textContent = '激活接口调用失败，请确认服务版本或稍后重试';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '激活授权';
+  }
+}
+
 async function runChecks() {
   let allOk = true;
 
