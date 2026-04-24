@@ -21,6 +21,11 @@ services:
       LLM_MODEL: ${LLM_MODEL:-gpt-5.4}
       CHROME_AUTO_START: "${CHROME_AUTO_START:-true}"
       LICENSE_FILE: "${LICENSE_FILE:-}"
+      LICENSE_ACTIVATION_SERVER_URL: "${LICENSE_ACTIVATION_SERVER_URL:-}"
+      LICENSE_SERVER_ENABLED: "${LICENSE_SERVER_ENABLED:-false}"
+      LICENSE_SERVER_STORE_FILE: "${LICENSE_SERVER_STORE_FILE:-/app/license/license-server-store.json}"
+      LICENSE_SERVER_ADMIN_TOKEN: "${LICENSE_SERVER_ADMIN_TOKEN:-}"
+      LICENSE_SERVER_PRIVATE_KEY_FILE: "${LICENSE_SERVER_PRIVATE_KEY_FILE:-}"
     volumes:
       - ./resumes:/app/resumes
       - ./license:/app/license

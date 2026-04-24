@@ -80,7 +80,7 @@
   → 打包为 dist/search-boss-enterprise-v1.0.0.tar.gz
 ```
 
-产出物中不包含任何可读 JS 源码，也不包含供应商私钥或客户专属授权。
+产出物中不包含任何可读 JS 源码，也不包含供应商私钥或客户专属授权。通用包默认走“短激活码在线激活”主流程；客户网络不可达时，仍支持粘贴完整 signed license.key 字符串离线兜底。
 
 > `./pack.sh 1.0.0` 只准备 `dist/search-boss-enterprise-v1.0.0/` 目录；最终 tar.gz、sha256 与 manifest 由 `deliver.sh` 生成。
 
@@ -108,9 +108,21 @@ search-boss-enterprise-v1.0.0/
 
 ## 2. 生成客户激活码 / 授权字符串
 
-通用包交付后，客户在后台查看机器指纹（不绑定授权可使用 `*`），供应商在受控环境生成签名授权字符串。该字符串就是可粘贴到后台的离线激活码，也兼容保存为 `license/license.key`。
+推荐流程是由供应商授权服务器签发短激活码（例如 `SB-ACT-...`）。客户在后台粘贴短码后，客户侧服务会携带机器指纹和版本信息访问 `LICENSE_ACTIVATION_SERVER_URL`（或页面填写的服务器地址），换取本机可验证的 signed license，并自动保存为 `license/license.key`。
 
-### 场景 A：试用 / POC（不绑定机器）
+离线兜底流程仍然兼容：客户在后台查看机器指纹（不绑定授权可使用 `*`），供应商在受控环境生成完整 signed license 字符串。该字符串可直接粘贴到后台，也兼容保存为 `license/license.key`。
+
+### 场景 A：在线短码激活（推荐）
+
+供应商内部启用授权服务器并创建激活码后，仅把短码发给客户；不要把供应商私钥、授权服务器管理 token 或 store 文件放入客户交付包。客户侧 `.env` 可预置默认激活服务器：
+
+```bash
+LICENSE_ACTIVATION_SERVER_URL=https://license.example.com
+```
+
+若未预置，客户可在激活页面手动填写服务器地址。在线激活成功后，本地仍只信任后端保存的 signed license (`license/license.key`)。
+
+### 场景 B：离线试用 / POC（不绑定机器）
 
 ```bash
 node scripts/generate-license.js generate \
@@ -121,7 +133,7 @@ node scripts/generate-license.js generate \
   --private-key-file /path/to/vendor-license-private-key.pem
 ```
 
-### 场景 B：正式交付（绑定机器指纹）
+### 场景 C：离线正式交付（绑定机器指纹）
 
 先让客户在目标服务器后台查看机器指纹（见第二部分“激活系统”），拿到指纹后：
 
@@ -170,7 +182,7 @@ search-boss-enterprise-v1.0.0.tar.gz.sha256   # 校验和
 search-boss-enterprise-v1.0.0.manifest.txt    # manifest，license_included=no
 ```
 
-授权码可后续单独发送。客户粘贴激活后，系统会把签名授权保存到 `license/license.key` 并热加载。
+短激活码或离线 signed license 可后续单独发送。客户在线激活或离线导入后，系统都会把签名授权保存到 `license/license.key` 并热加载。
 
 ---
 
@@ -280,15 +292,15 @@ cd search-boss-enterprise-v1.0.0
 
 本命令会自动导入镜像、生成配置、启动服务并初始化数据库。Mac/ARM 交付包会自动走宿主机 Chrome CDP；AMD64 服务器交付包会使用容器内 Chrome。
 
-通用包默认不要求提前放入 `license/license.key`：服务会先启动，客户随后在后台完成激活。业务 API 在授权完成前会保持受限。
+通用包默认不要求提前放入 `license/license.key`：服务会先启动，客户随后在后台完成在线激活或离线导入。业务 API 在授权完成前会保持受限。
 
 ### 步骤 4：激活系统
 
 打开 `http://localhost:3000`，进入管理后台的授权/激活区域：
 
-1. 如供应商要求绑定机器，复制页面展示的机器指纹并发送给供应商。
-2. 供应商返回签名激活码（即 signed license 字符串）。
-3. 将激活码粘贴到后台并提交。
+1. 优先使用供应商发放的短激活码（例如 `SB-ACT-...`）。如 `.env` 未预置 `LICENSE_ACTIVATION_SERVER_URL`，在页面填写供应商提供的激活服务器地址。
+2. 如供应商要求绑定机器，页面会自动携带本机指纹；离线兜底时也可复制页面展示的机器指纹并发送给供应商。
+3. 将短激活码粘贴到后台并提交；若现场不能访问激活服务器，则粘贴供应商返回的完整 signed license 字符串。
 4. 系统会写入 `license/license.key`、热加载授权，并显示 `valid=true`。
 
 如需命令行核验：
@@ -313,6 +325,7 @@ curl -X POST http://localhost:3000/api/license/reload
 | `DB_PASSWORD`    | 数据库密码   | 脚本自动生成，可按客户策略替换           |
 | `AGENT_TOKEN`    | 内部认证令牌 | 脚本自动生成，可按客户策略替换           |
 | `SESSION_SECRET` | Session 密钥 | 脚本自动生成，可按客户策略替换           |
+| `LICENSE_ACTIVATION_SERVER_URL` | 默认激活服务器 | 可留空并在 UI 手动填写；离线 signed license 兜底不需要 |
 | `LLM_API_BASE`   | LLM 接口地址 | 向客户自有模型平台或客户批准的提供方获取 |
 | `LLM_API_KEY`    | LLM 接口密钥 | 由客户自行保管并填写                     |
 
@@ -463,10 +476,10 @@ tar xzf backups/20260403-120000/resumes.tar.gz
 
 通用包默认不内置 `license/license.key`。客户安装并打开后台后：
 
-1. 在授权/激活页面复制机器指纹（如需绑定机器）。
-2. 供应商用该指纹生成签名授权字符串。
-3. 客户把字符串粘贴到后台提交。
-4. 系统保存到 `license/license.key` 并热加载。
+1. 客户粘贴供应商发放的短激活码，必要时填写在线激活服务器地址。
+2. 系统携带本机指纹向供应商授权服务器换取 signed license。
+3. 系统保存到 `license/license.key` 并热加载。
+4. 如现场无法联网，客户可改为粘贴供应商提供的完整 signed license 字符串，沿用离线兜底流程。
 
 命令行兜底流程：
 

@@ -114,6 +114,11 @@ PACK_PROFILE=server-amd64-prod
 CHROME_AUTO_START=true
 BOSS_CDP_ENDPOINT=http://127.0.0.1:9222
 LICENSE_FILE=/app/license/license.key
+LICENSE_ACTIVATION_SERVER_URL=
+LICENSE_SERVER_ENABLED=false
+LICENSE_SERVER_STORE_FILE=/app/license/license-server-store.json
+LICENSE_SERVER_ADMIN_TOKEN=
+LICENSE_SERVER_PRIVATE_KEY_FILE=
 BOSS_CLI_ENABLED=true
 SOURCE_LOOP_ENABLED=true
 LLM_API_BASE=
@@ -236,8 +241,9 @@ ensure_license_ready() {
   fi
 
   log_warn "未找到授权文件: license/license.key"
-  echo "  将先启动后台；请打开管理后台并粘贴供应商签发的激活码完成授权。"
-  echo "  离线绑定授权可先在后台查看机器指纹，再把指纹发给供应商生成激活码。"
+  echo "  将先启动后台；请打开管理后台并粘贴供应商发放的短激活码在线激活。"
+  echo "  如客户现场不能访问激活服务器，可粘贴完整 signed license.key 内容离线兜底。"
+  echo "  可在 .env 预置 LICENSE_ACTIVATION_SERVER_URL，或在激活页面手动填写。"
 }
 
 prepare_env() {
@@ -255,6 +261,8 @@ prepare_env() {
   ensure_env_value "BOSS_CLI_ENABLED" "true"
   ensure_env_value "SOURCE_LOOP_ENABLED" "true"
   ensure_env_value "LLM_MODEL" "gpt-5.4"
+  ensure_env_value "LICENSE_SERVER_ENABLED" "false"
+  ensure_env_value "LICENSE_SERVER_STORE_FILE" "/app/license/license-server-store.json"
   ensure_profile_defaults "$requested_profile"
 
   log_info "配置文件已就绪: .env"
