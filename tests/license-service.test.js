@@ -15,28 +15,6 @@ function createKeyPair() {
   return crypto.generateKeyPairSync('ed25519');
 }
 
-function generateSignedLicense({
-  customerName,
-  fingerprint,
-  expiresAt,
-  maxHrAccounts = 0,
-  features = [],
-  privateKey
-}) {
-  const payload = {
-    v: 1,
-    customer: customerName,
-    fingerprint,
-    expiresAt,
-    maxHrAccounts,
-    features,
-    issuedAt: new Date().toISOString()
-  };
-  const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  const signature = crypto.sign(null, Buffer.from(encodedPayload), privateKey);
-  return `${encodedPayload}.${signature.toString('base64url')}`;
-}
-
 test('getHardwareFingerprint returns a consistent sha256 hex string', () => {
   const fp1 = LicenseService.getHardwareFingerprint();
   const fp2 = LicenseService.getHardwareFingerprint();
