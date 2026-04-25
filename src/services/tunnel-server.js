@@ -68,7 +68,10 @@ class TunnelStream extends Duplex {
     if (this._closed) return;
     this._closed = true;
     this.push(null);
-    if (err) this.destroy(new Error(err));
+    // Remote tunnel closures are transport-level lifecycle events. Emitting an
+    // `error` here can crash the process when a stream is still pending and no
+    // consumer has had a chance to attach an error handler yet.
+    if (err) this.destroy();
     this._connection._removeStream(this._streamId);
   }
 

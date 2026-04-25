@@ -327,3 +327,33 @@ test('TunnelServer rejects unauthorized tokens', async () => {
   server.closeAll();
   await new Promise((r) => httpServer.close(r));
 });
+
+test('TunnelConnection close rejects pending streams without uncaught stream errors', async () => {
+  const { EventEmitter } = require('node:events');
+  const { TunnelConnection } = require('../src/services/tunnel-server');
+
+  class FakeWebSocket extends EventEmitter {
+    constructor() {
+      super();
+      this.readyState = WebSocket.OPEN;
+    }
+
+    send() {}
+    ping() {}
+    close() {
+      this.readyState = WebSocket.CLOSED;
+    }
+  }
+
+  const connection = new TunnelConnection({
+    ws: new FakeWebSocket(),
+    tokenContext: { tunnelId: 'test' },
+    logger: { log() {}, warn() {} }
+  });
+
+  const pending = connection.openStream({ host: 'example.com', port: 443 });
+  connection.close();
+
+  await assert.rejects(pending, /closed_by_server/);
+  await new Promise((resolve) => setImmediate(resolve));
+});
