@@ -115,6 +115,7 @@ IMAGE_REGISTRY=
 IMAGE_REPOSITORY=search-boss
 UPDATE_CHANNEL=stable
 UPDATE_CHECK_URL=
+SELF_UPGRADE_ENABLED=false
 PORT=3000
 DB_USER=search_boss
 DB_PASSWORD=
@@ -273,6 +274,7 @@ ensure_update_defaults() {
 
   ensure_env_value "IMAGE_REPOSITORY" "search-boss"
   ensure_env_value "UPDATE_CHANNEL" "stable"
+  ensure_env_value "SELF_UPGRADE_ENABLED" "false"
   registry="$(get_env_value IMAGE_REGISTRY)"
   if [ -n "$registry" ] && [ "${registry%/}" = "$registry" ]; then
     set_env_value "IMAGE_REGISTRY" "${registry}/"

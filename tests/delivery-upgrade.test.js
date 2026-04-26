@@ -63,11 +63,14 @@ test('delivery metadata supports pinned registry updates without latest', () => 
   assert.match(envTemplate, /^IMAGE_REPOSITORY=search-boss$/m);
   assert.match(envTemplate, /^UPDATE_CHANNEL=stable$/m);
   assert.match(envTemplate, /^UPDATE_CHECK_URL=$/m);
+  assert.match(envTemplate, /^SELF_UPGRADE_ENABLED=false$/m);
+  assert.match(compose, /SELF_UPGRADE_ENABLED: "\$\{SELF_UPGRADE_ENABLED:-false\}"/);
 
   assert.match(pack, /set_env_default "\$\{PACK_DIR\}\/\.env\.template" "IMAGE_REGISTRY"/);
   assert.match(pack, /set_env_default "\$\{PACK_DIR\}\/\.env\.template" "IMAGE_REPOSITORY"/);
   assert.match(pack, /set_env_default "\$\{PACK_DIR\}\/\.env\.template" "UPDATE_CHANNEL"/);
   assert.match(pack, /set_env_default "\$\{PACK_DIR\}\/\.env\.template" "UPDATE_CHECK_URL"/);
+  assert.match(pack, /set_env_default "\$\{PACK_DIR\}\/\.env\.template" "SELF_UPGRADE_ENABLED"/);
 
   assert.match(deliver, /MANIFEST_IMAGE_REGISTRY/);
   assert.match(deliver, /image_registry:/);
@@ -90,4 +93,15 @@ test('delivery documents versioned database migrations for safe upgrades', () =>
   assert.match(deploy, /schema_migrations/);
   assert.match(deploy, /expand → migrate → contract/);
   assert.match(deploy, /src\/db\/migrations/);
+});
+
+test('delivery documents page based online upgrade as a gated software entry', () => {
+  const deploy = read('DEPLOY.md');
+  const compose = read('docker-compose.yml');
+
+  assert.match(deploy, /页面在线升级/);
+  assert.match(deploy, /SELF_UPGRADE_ENABLED=false/);
+  assert.match(deploy, /系统状态 → 版本更新/);
+  assert.match(compose, /UPDATE_CHECK_URL/);
+  assert.match(compose, /SELF_UPGRADE_ENABLED/);
 });

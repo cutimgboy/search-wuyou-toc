@@ -676,6 +676,31 @@ UPDATE_CHANNEL=stable
 ./install.sh doctor
 ```
 
+## 页面在线升级（软件化入口）
+
+后台 `系统状态 → 版本更新` 会显示当前版本、更新通道、最近检查结果和升级日志。系统管理员可在页面点击“检查更新”，该动作读取 `.env` 中的 `UPDATE_CHECK_URL`，支持返回纯版本号、`version: 1.1.0` 或 JSON：
+
+```json
+{
+  "version": "1.1.0",
+  "changelog": "更新说明",
+  "checksum": "可选 sha256"
+}
+```
+
+出于安全边界考虑，页面“立即升级”默认关闭：
+
+```bash
+SELF_UPGRADE_ENABLED=false
+```
+
+需要把页面升级真正打开时，必须先确认现场已经部署受控升级器或等价安全运行环境；开启后页面只会触发固定的 `install.sh update <明确版本>`，不接受任意 shell 命令。命令行仍是兜底入口：
+
+```bash
+./install.sh update 1.1.0
+./install.sh upgrade search-boss-enterprise-v1.1.0.tar.gz
+```
+
 ## 回滚
 
 ```bash
@@ -751,6 +776,7 @@ rm -rf data/postgres
 | `IMAGE_REPOSITORY`    | 否   | `search-boss`                      | 可选在线镜像仓库名称 |
 | `UPDATE_CHANNEL`      | 否   | `stable`                           | 更新检查通道 |
 | `UPDATE_CHECK_URL`    | 否   | 空                                 | 可选版本检查接口 |
+| `SELF_UPGRADE_ENABLED` | 否  | `false`                            | 是否允许后台页面触发受控在线升级 |
 
 ## 附录 B：常见问题
 

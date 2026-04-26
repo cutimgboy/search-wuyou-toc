@@ -19,6 +19,10 @@ function buildConfig(env = process.env) {
     agentToken,
     licenseFile: readOptionalEnv(env, 'LICENSE_FILE'),
     licenseActivationServerUrl: readOptionalEnv(env, 'LICENSE_ACTIVATION_SERVER_URL'),
+    productVersion: readOptionalEnv(env, 'APP_VERSION'),
+    updateChannel: readOptionalEnv(env, 'UPDATE_CHANNEL') || 'stable',
+    updateCheckUrl: readOptionalEnv(env, 'UPDATE_CHECK_URL'),
+    selfUpgradeEnabled: readBooleanEnv(env, 'SELF_UPGRADE_ENABLED', false),
     bossCdpEndpoint: readOptionalEnv(env, 'BOSS_CDP_ENDPOINT') || 'http://127.0.0.1:9222',
     bossCdpTargetUrlPrefix:
       readOptionalEnv(env, 'BOSS_CDP_TARGET_URL_PREFIX') || 'https://www.zhipin.com/',

@@ -92,6 +92,35 @@ test('buildConfig reads optional customer license activation server URL', () => 
   assert.equal(config.licenseActivationServerUrl, 'https://license.example.com');
 });
 
+test('buildConfig reads optional product update settings for page upgrade center', () => {
+  const runtimeEnv = {
+    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
+    AGENT_TOKEN: 'runtime-agent-token',
+    APP_VERSION: '1.2.3',
+    UPDATE_CHANNEL: 'beta',
+    UPDATE_CHECK_URL: 'https://updates.example.com/search-boss',
+    SELF_UPGRADE_ENABLED: 'true'
+  };
+
+  const config = buildConfig(runtimeEnv);
+
+  assert.equal(config.productVersion, '1.2.3');
+  assert.equal(config.updateChannel, 'beta');
+  assert.equal(config.updateCheckUrl, 'https://updates.example.com/search-boss');
+  assert.equal(config.selfUpgradeEnabled, true);
+});
+
+test('buildConfig keeps page self-upgrade disabled by default', () => {
+  const config = buildConfig({
+    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
+    AGENT_TOKEN: 'runtime-agent-token'
+  });
+
+  assert.equal(config.updateChannel, 'stable');
+  assert.equal(config.updateCheckUrl, null);
+  assert.equal(config.selfUpgradeEnabled, false);
+});
+
 test('buildConfig keeps compute_use push fail-closed until api base is explicitly opted in', () => {
   const runtimeEnv = {
     DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',

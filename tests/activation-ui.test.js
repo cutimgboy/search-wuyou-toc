@@ -39,3 +39,16 @@ test('authenticated app exposes activation and renewal controls on system health
   assert.match(app, /function activateLicenseFromApp\(\)/);
   assert.match(app, /function reloadLicenseFromApp\(\)/);
 });
+
+test('authenticated app exposes page based version update controls on system health page', () => {
+  const app = readPublic('app.js');
+
+  assert.match(app, /updateCenter:/);
+  assert.match(app, /function renderUpdateCenterCard\(\)/);
+  assert.match(app, /id="version-update-card"/);
+  assert.match(app, /\/api\/admin\/system\/upgrade\/status/);
+  assert.match(app, /\/api\/admin\/system\/upgrade\/check/);
+  assert.match(app, /\/api\/admin\/system\/upgrade\/start/);
+  assert.match(app, /X-Search-Boss-Upgrade-Intent/);
+  assert.match(app, /页面在线升级/);
+});

@@ -197,6 +197,7 @@ set_env_default "${PACK_DIR}/.env.template" "IMAGE_REGISTRY" "${IMAGE_REGISTRY:-
 set_env_default "${PACK_DIR}/.env.template" "IMAGE_REPOSITORY" "${IMAGE_REPOSITORY:-search-boss}"
 set_env_default "${PACK_DIR}/.env.template" "UPDATE_CHANNEL" "${UPDATE_CHANNEL:-stable}"
 set_env_default "${PACK_DIR}/.env.template" "UPDATE_CHECK_URL" "${UPDATE_CHECK_URL:-}"
+set_env_default "${PACK_DIR}/.env.template" "SELF_UPGRADE_ENABLED" "${SELF_UPGRADE_ENABLED:-false}"
 set_env_default "${PACK_DIR}/.env.template" "PACK_PROFILE" "${PACK_PROFILE}"
 if [ "$PACK_PROFILE" = "local-arm-dev" ]; then
   set_env_default "${PACK_DIR}/.env.template" "CHROME_AUTO_START" "false"

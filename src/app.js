@@ -18,6 +18,7 @@ const {
   LicenseActivationClient,
   isSignedLicenseInput
 } = require('./services/license-activation-client');
+const { UpdateService } = require('./services/update-service');
 const { buildZipArchive } = require('./services/zip-builder');
 const { sanitizePayloadByTaskType } = require('../public/automation-schedule-ux');
 const packageJson = require('../package.json');
@@ -130,6 +131,12 @@ async function getNextBrowserDebugPort(pool) {
 
 function createApp({ services = {}, config = {}, pool = null } = {}) {
   const app = express();
+  const updateService = services.updateService || new UpdateService({
+    currentVersion: config.productVersion || packageJson.version,
+    channel: config.updateChannel || 'stable',
+    updateCheckUrl: config.updateCheckUrl,
+    enabled: config.selfUpgradeEnabled === true
+  });
   const licenseService = services.licenseService
     || (config.licenseFile
       ? new LicenseService({
@@ -262,6 +269,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       cookie: {
         httpOnly: true,
         secure: process.env.COOKIE_SECURE === 'true',
+        sameSite: 'strict',
         maxAge: 24 * 60 * 60 * 1000
       }
     }));
@@ -357,6 +365,47 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       hrAccountId: row.hr_account_id,
       departmentId: row.department_id
     };
+  }
+
+  function requireSystemAdminUser(req, res) {
+    if (!req.user || !isSystemAdmin(req.user)) {
+      res.status(403).json({ error: 'forbidden' });
+      return false;
+    }
+    return true;
+  }
+
+  function requireUpgradeStartGuard(req, res) {
+    const intent = req.get('x-search-boss-upgrade-intent');
+    if (intent !== 'confirm-online-upgrade') {
+      res.status(403).json({
+        error: 'upgrade_confirmation_required',
+        message: '升级操作需要确认请求头。'
+      });
+      return false;
+    }
+
+    const source = req.get('origin') || req.get('referer');
+    if (source) {
+      const expected = `${req.protocol}://${req.get('host')}`;
+      try {
+        if (new URL(source).origin !== expected) {
+          res.status(403).json({
+            error: 'upgrade_origin_mismatch',
+            message: '升级操作必须来自同源页面。'
+          });
+          return false;
+        }
+      } catch {
+        res.status(403).json({
+          error: 'upgrade_origin_invalid',
+          message: '升级操作来源无效。'
+        });
+        return false;
+      }
+    }
+
+    return true;
   }
 
   if (pool) {
@@ -656,6 +705,54 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       const scope = resolveHrScope(req) || {};
       const summary = await services.dashboard.getSummary({ hrAccountId: scope.hrAccountId, departmentId: scope.departmentId });
       res.json(summary);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/admin/system/upgrade/status', async (req, res, next) => {
+    try {
+      if (!requireSystemAdminUser(req, res)) return;
+      const status = await updateService.getStatus();
+      res.json(status);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/admin/system/upgrade/check', async (req, res, next) => {
+    try {
+      if (!requireSystemAdminUser(req, res)) return;
+      const update = await updateService.checkForUpdate();
+      res.json(update);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/admin/system/upgrade/start', async (req, res, next) => {
+    try {
+      if (!requireSystemAdminUser(req, res)) return;
+      if (!requireUpgradeStartGuard(req, res)) return;
+      const version = req.body?.version || req.body?.targetVersion;
+      if (!version) {
+        return res.status(400).json({
+          error: 'target_version_required',
+          message: '请先检查更新并指定明确目标版本。'
+        });
+      }
+      const job = await updateService.startOnlineUpgrade(version);
+      res.status(202).json(job);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/admin/system/upgrade/logs', async (req, res, next) => {
+    try {
+      if (!requireSystemAdminUser(req, res)) return;
+      const result = await updateService.getLogs(Number(req.query.limit) || undefined);
+      res.json(result);
     } catch (error) {
       next(error);
     }
@@ -2670,6 +2767,14 @@ exec node tunnel-client.js --server "$SERVER_URL"
         reason: error.reason || 'boss_chat_quota_exhausted',
         blockedUntil: error.blockedUntil || null,
         message: '今日沟通权益已达上限，source 寻源已暂停至次日，请勿重复手动触发。'
+      });
+      return;
+    }
+
+    if (error.code && error.status) {
+      res.status(error.status).json({
+        error: error.code,
+        message: error.message
       });
       return;
     }

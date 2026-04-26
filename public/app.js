@@ -121,6 +121,16 @@ const state = {
     error: '',
     success: ''
   },
+  updateCenter: {
+    status: null,
+    latest: null,
+    logs: '',
+    loading: false,
+    checking: false,
+    starting: false,
+    error: '',
+    success: ''
+  },
   syncStatus: '',
   triggeringTaskKey: '',
   scheduleModal: {
@@ -694,6 +704,7 @@ async function loadData() {
     };
     resetCandidateBulkDownloadState();
     await loadLicenseInfo();
+    await loadUpdateCenter();
 
     if (isAdmin()) {
       const [hrOverview, departments, users, hrAccounts, bossAccounts, browserInstances, tunnels] = await Promise.all([
@@ -1439,6 +1450,72 @@ async function activateLicenseFromApp() {
     state.licenseActivation.error = `激活失败：${error.message}`;
   } finally {
     state.licenseActivation.saving = false;
+    render();
+  }
+}
+
+async function loadUpdateCenter() {
+  if (!isSystemAdmin()) {
+    return;
+  }
+  state.updateCenter.loading = true;
+  state.updateCenter.error = '';
+  try {
+    const [status, logResult] = await Promise.all([
+      fetchJson('/api/admin/system/upgrade/status'),
+      fetchJson('/api/admin/system/upgrade/logs').catch(() => ({ logs: '' }))
+    ]);
+    state.updateCenter.status = status;
+    state.updateCenter.latest = status.latest || state.updateCenter.latest;
+    state.updateCenter.logs = logResult.logs || '';
+  } catch (error) {
+    state.updateCenter.error = `读取更新状态失败：${error.message}`;
+  } finally {
+    state.updateCenter.loading = false;
+  }
+}
+
+async function checkForUpdateFromApp() {
+  state.updateCenter.checking = true;
+  state.updateCenter.error = '';
+  state.updateCenter.success = '';
+  render();
+  try {
+    const latest = await fetchJson('/api/admin/system/upgrade/check', { method: 'POST' });
+    state.updateCenter.latest = latest;
+    state.updateCenter.success = latest.updateAvailable
+      ? `发现新版本 ${latest.version}`
+      : `当前已是最新版本 ${latest.version}`;
+    await loadUpdateCenter();
+  } catch (error) {
+    state.updateCenter.error = `检查更新失败：${error.message}`;
+  } finally {
+    state.updateCenter.checking = false;
+    render();
+  }
+}
+
+async function startOnlineUpgradeFromApp() {
+  const targetVersion = state.updateCenter.latest?.version || state.updateCenter.status?.latest?.version;
+  state.updateCenter.starting = true;
+  state.updateCenter.error = '';
+  state.updateCenter.success = '';
+  render();
+  try {
+    const job = await fetchJson('/api/admin/system/upgrade/start', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Search-Boss-Upgrade-Intent': 'confirm-online-upgrade'
+      },
+      body: JSON.stringify({ version: targetVersion })
+    });
+    state.updateCenter.success = `升级任务已启动：${job.targetVersion}`;
+    await loadUpdateCenter();
+  } catch (error) {
+    state.updateCenter.error = `启动升级失败：${error.message}`;
+  } finally {
+    state.updateCenter.starting = false;
     render();
   }
 }
@@ -5899,9 +5976,95 @@ function renderLicenseManagementCard() {
   `;
 }
 
+function renderUpdateCenterCard() {
+  if (!isSystemAdmin()) {
+    return '';
+  }
+
+  const update = state.updateCenter;
+  const status = update.status || {};
+  const latest = update.latest || status.latest || {};
+  const job = status.job || {};
+  const readiness = status.readiness || {};
+  const canStart = latest.version && latest.updateAvailable && readiness.ready && job.status !== 'running';
+  const badgeClass = job.status === 'running'
+    ? ''
+    : job.status === 'failed'
+      ? 'badge-danger'
+      : latest.updateAvailable
+        ? 'badge-warning'
+        : 'badge-success';
+  const badgeText = job.status === 'running'
+    ? '升级中'
+    : job.status === 'failed'
+      ? '升级失败'
+      : latest.updateAvailable
+        ? '有新版本'
+        : '已是最新';
+  const changelog = latest.changelog
+    ? `<div class="inline-status">${escapeHtml(latest.changelog)}</div>`
+    : '';
+  const logs = update.logs
+    ? `<pre class="upgrade-log">${escapeHtml(update.logs)}</pre>`
+    : '<p class="empty-state">暂无升级日志。</p>';
+
+  return `
+    <section class="card" id="version-update-card">
+      <div class="card-header">
+        <div>
+          <p class="eyebrow">版本更新</p>
+          <h3 class="card-title">页面在线升级</h3>
+          <p class="card-subtitle">管理员可在页面检查新版本并启动受控升级；命令行 upgrade 仍作为兜底。</p>
+        </div>
+        <span class="badge ${badgeClass}">${badgeText}</span>
+      </div>
+      <div class="list">
+        <div class="list-item">
+          <div>
+            <p class="list-title">当前版本</p>
+            <p class="list-desc">${escapeHtml(status.currentVersion || '-')}</p>
+          </div>
+        </div>
+        <div class="list-item">
+          <div>
+            <p class="list-title">更新通道</p>
+            <p class="list-desc">${escapeHtml(status.channel || 'stable')} · ${status.updateCheckUrlConfigured ? '已配置检查地址' : '未配置检查地址'}</p>
+          </div>
+        </div>
+        <div class="list-item">
+          <div>
+            <p class="list-title">最新版本</p>
+            <p class="list-desc">${escapeHtml(latest.version || '尚未检查')}${latest.checkedAt ? ` · ${escapeHtml(formatDateTime(latest.checkedAt))}` : ''}</p>
+          </div>
+        </div>
+        <div class="list-item">
+          <div>
+            <p class="list-title">升级执行</p>
+            <p class="list-desc">${readiness.ready ? '页面升级器已就绪' : `页面升级器未就绪：${(readiness.blockers || ['self_upgrade_disabled']).map(escapeHtml).join(', ')}；请使用 ./install.sh upgrade 兜底`}${job.status ? ` · ${escapeHtml(job.status)}` : ''}</p>
+          </div>
+        </div>
+      </div>
+      ${changelog}
+      ${update.error ? `<div class="inline-status inline-status-error">${escapeHtml(update.error)}</div>` : ''}
+      ${update.success ? `<div class="inline-status inline-status-success">${escapeHtml(update.success)}</div>` : ''}
+      <div class="modal-actions" style="justify-content:flex-end;margin-top:12px">
+        <button class="button-secondary" type="button" onclick="loadUpdateCenter().then(render)" ${update.loading ? 'disabled' : ''}>刷新状态</button>
+        <button class="button-secondary" type="button" onclick="checkForUpdateFromApp()" ${update.checking ? 'disabled' : ''}>${update.checking ? '检查中...' : '检查更新'}</button>
+        <button class="button-primary" type="button" onclick="startOnlineUpgradeFromApp()" ${canStart && !update.starting ? '' : 'disabled'}>${update.starting ? '启动中...' : '立即升级'}</button>
+      </div>
+      <details class="upgrade-log-panel" ${job.status === 'running' || job.status === 'failed' ? 'open' : ''}>
+        <summary>升级日志</summary>
+        ${logs}
+      </details>
+      <p class="form-hint">离线客户仍使用交付包执行升级；后续可扩展为页面上传离线升级包。</p>
+    </section>
+  `;
+}
+
 function renderHealth() {
   return `
     ${renderLicenseManagementCard()}
+    ${renderUpdateCenterCard()}
     <section class="split">
       <div class="card">
         <div class="card-header">
