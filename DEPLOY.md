@@ -392,6 +392,8 @@ grep -E '^(LLM_API_BASE|COMPUTE_USE_PUSH_ENABLED|COMPUTE_USE_PUSH_API_BASE)=' .e
 | `./install.sh logs search-boss` | 仅查看应用日志       |
 | `./install.sh logs postgres`    | 仅查看数据库日志     |
 | `./install.sh db-setup`         | 初始化/升级数据库    |
+| `./install.sh db-migrate`       | 执行数据库版本化迁移 |
+| `./install.sh db-status`        | 查看数据库迁移状态   |
 | `./install.sh backup`           | 备份数据库 + data 文件归档 |
 | `./install.sh restore DIR`      | 从备份目录恢复；恢复前先自动再备份一次 |
 | `./install.sh upgrade`          | 离线升级：备份 → 导入包内 images → 重建容器 |
@@ -428,6 +430,27 @@ grep -E '^(LLM_API_BASE|COMPUTE_USE_PUSH_ENABLED|COMPUTE_USE_PUSH_API_BASE)=' .e
 ```
 
 `restore` 会先调用 `backup` 保护当前状态，再恢复 `database.sql`、`data/resumes/`、`data/license/` 和 `data/chrome-profile/`；`env.backup` 会写成 `.env.restored`，请人工核对后再决定是否覆盖当前 `.env`。
+
+## 数据库迁移与升级一致性
+
+数据库升级使用版本化迁移表 `schema_migrations` 记录已经执行过的脚本、校验和、执行时间与耗时。迁移文件位于镜像内 `src/db/migrations/`，按 `001_xxx.sql`、`002_xxx.sql` 顺序执行。
+
+常用命令：
+
+```bash
+# 查看当前数据库已执行/待执行的迁移
+./install.sh db-status
+
+# 手动执行待执行迁移；setup、upgrade 也会自动执行
+./install.sh db-migrate
+```
+
+设计约束：
+
+- 已发布迁移文件视为不可变；如果客户库中的 `schema_migrations.checksum` 与当前镜像脚本不一致，升级会中止，避免同一版本脚本在不同客户现场产生不同结构。
+- 新版本只追加新的 `src/db/migrations/NNN_name.sql`，不要修改旧编号迁移。
+- 表结构变更遵循 `expand → migrate → contract`：先兼容性加字段/表/索引，再迁移数据并发布兼容代码，最后在后续版本删除旧字段或旧逻辑。
+- 数据库回滚不自动“反向迁移”。如升级后需要回退，应使用升级前 `./install.sh backup` 生成的 `database.sql` 通过 `./install.sh restore DIR` 恢复。
 
 ## 数据目录
 
@@ -633,8 +656,9 @@ cd search-boss-enterprise-v1.1.0
 # 3. 执行离线升级：自动备份、导入 images/、重建容器
 ./install.sh upgrade
 
-# 4. 必要时执行数据库初始化/迁移
-./install.sh db-setup
+# 4. 查看/执行数据库版本化迁移
+./install.sh db-status
+./install.sh db-migrate
 ./install.sh doctor
 ```
 
@@ -660,7 +684,7 @@ find backups -mindepth 1 -maxdepth 1 -type d | sort
 ./install.sh rollback backups/20260403-120000
 ```
 
-脚本会完成：备份数据库/简历 → 解压交付包到临时目录 → 导入新离线镜像 → 复制新版 `docker-compose.yml` / `install.sh` / `.env.template` / `DEPLOY.md` → 写入 `APP_VERSION=1.1.0` → 启动并执行数据库初始化。无需手工复制 `.env` 或授权文件。
+脚本会完成：备份数据库/简历 → 解压交付包到临时目录 → 导入新离线镜像 → 复制新版 `docker-compose.yml` / `install.sh` / `.env.template` / `DEPLOY.md` → 写入 `APP_VERSION=1.1.0` → 启动并执行数据库版本化迁移。无需手工复制 `.env` 或授权文件。
 
 ## 方案 B：在线 registry 更新（可选）
 

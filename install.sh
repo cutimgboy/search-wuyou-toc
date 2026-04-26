@@ -741,10 +741,16 @@ restart() {
 
 db_setup() {
   init_env
-  log_info "正在初始化数据库..."
+  log_info "正在执行数据库迁移..."
   sync_postgres_password_from_env
   docker compose exec search-boss node scripts/setup-db.js
-  log_info "数据库初始化完成"
+  log_info "数据库迁移完成"
+}
+
+db_status() {
+  init_env
+  log_info "数据库迁移状态:"
+  docker compose exec search-boss node scripts/setup-db.js --status
 }
 
 sync_local_browser_endpoint() {
@@ -1006,10 +1012,10 @@ setup_common() {
   resolve_local_cdp_endpoint
   start
 
-  log_info "正在初始化数据库..."
+  log_info "正在执行数据库迁移..."
   sync_postgres_password_from_env
   docker compose exec search-boss node scripts/setup-db.js
-  log_info "数据库初始化完成"
+  log_info "数据库迁移完成"
   sync_local_browser_endpoint
 
   status
@@ -1053,7 +1059,9 @@ usage() {
   echo "  restart        重启所有服务"
   echo "  status         查看服务状态"
   echo "  logs [服务名]  查看日志 (可选: search-boss, postgres)"
-  echo "  db-setup       初始化数据库表结构"
+  echo "  db-setup       初始化/升级数据库表结构（兼容旧命令）"
+  echo "  db-migrate     执行数据库版本化迁移"
+  echo "  db-status      查看数据库迁移状态"
   echo "  load-images    导入离线 Docker 镜像"
   echo "  backup         备份数据库和简历文件"
   echo "  restore DIR    从备份恢复（恢复前自动备份当前状态）"
@@ -1075,6 +1083,8 @@ case "${1:-}" in
   status)         status ;;
   logs)           shift; logs "$@" ;;
   db-setup)       db_setup ;;
+  db-migrate)     db_setup ;;
+  db-status)      db_status ;;
   load-images)    check_docker; load_images ;;
   backup)         backup ;;
   restore)        shift; restore "${1:-}" ;;

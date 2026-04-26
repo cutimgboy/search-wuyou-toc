@@ -77,3 +77,17 @@ test('delivery metadata supports pinned registry updates without latest', () => 
   assert.match(deliver, /offline_upgrade:\s+install\.sh upgrade/);
   assert.match(deliver, /online_update:\s+install\.sh update <version>/);
 });
+
+test('delivery documents versioned database migrations for safe upgrades', () => {
+  const install = read('install.sh');
+  const deploy = read('DEPLOY.md');
+  const pkg = JSON.parse(read('package.json'));
+
+  assert.match(install, /db-migrate/);
+  assert.match(install, /db-status/);
+  assert.equal(pkg.scripts['db:migrate'], 'node scripts/setup-db.js');
+  assert.equal(pkg.scripts['db:status'], 'node scripts/setup-db.js --status');
+  assert.match(deploy, /schema_migrations/);
+  assert.match(deploy, /expand → migrate → contract/);
+  assert.match(deploy, /src\/db\/migrations/);
+});
