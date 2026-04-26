@@ -91,7 +91,7 @@ test('system status view renders health content for system admin instead of leav
   vm.runInContext(`
     state.currentUser = { role: 'system_admin', name: '管理员' };
     state.summary = { activeRun: null, kpis: {}, queues: {}, health: { api: 'ok', database: 'ok' } };
-    state.licenseStatus = { disabled: true, message: '未启用授权校验' };
+    state.licenseStatus = { valid: false, message: '未找到授权文件' };
     state.licenseFingerprint = 'fingerprint';
     state.updateCenter.status = {
       currentVersion: '1.0.0',

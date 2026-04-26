@@ -5907,7 +5907,6 @@ function renderTaskRunDetailModal() {
 
 function formatLicenseStatusText(status) {
   if (!status) return '正在读取授权状态';
-  if (status.disabled) return status.message || '未启用授权校验';
   if (!status.valid) return status.message || '授权无效';
   const expires = status.expiresAt ? `有效期至 ${status.expiresAt}` : '永久有效';
   const warning = status.warning?.message ? ` · ${status.warning.message}` : '';
@@ -5917,16 +5916,12 @@ function formatLicenseStatusText(status) {
 function renderLicenseManagementCard() {
   const status = state.licenseStatus;
   const activation = state.licenseActivation;
-  const badgeClass = status?.disabled
-    ? ''
-    : status?.valid
-      ? 'badge-success'
-      : 'badge-danger';
-  const badgeText = status?.disabled
-    ? '未启用'
-    : status?.valid
-      ? '已激活'
-      : '需激活';
+  const badgeClass = status?.valid
+    ? 'badge-success'
+    : 'badge-danger';
+  const badgeText = status?.valid
+    ? '已激活'
+    : '需激活';
   const fingerprint = state.licenseFingerprint || '正在获取本机指纹...';
   const code = escapeHtml(activation.code || '');
   const activationServerUrl = escapeHtml(activation.activationServerUrl || '');

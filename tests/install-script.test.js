@@ -14,7 +14,8 @@ test('install.sh has one-command setup for local ARM host Chrome profile', () =>
   assert.match(install, /setup_common "local-arm-dev"/);
   assert.match(install, /CHROME_AUTO_START" "false"/);
   assert.match(install, /BOSS_CDP_ENDPOINT" "http:\/\/host\.docker\.internal:9222"/);
-  assert.match(install, /LICENSE_FILE" ""/);
+  assert.doesNotMatch(install, /LICENSE_FILE" ""/);
+  assert.match(install, /LICENSE_FILE" "\/app\/license\/license\.key"/);
   assert.doesNotMatch(install, /LICENSE_SERVER_/);
   assert.match(install, /resolve_local_cdp_endpoint\(\)/);
   assert.match(install, /sync_local_browser_endpoint\(\)/);
@@ -99,6 +100,7 @@ test('install.sh allows server profile to start before post-install activation',
   assert.match(install, /粘贴供应商发放的短激活码在线激活/);
   assert.match(install, /LICENSE_ACTIVATION_SERVER_URL/);
   assert.match(install, /先启动后台/);
+  assert.doesNotMatch(install, /已关闭授权校验/);
   assert.doesNotMatch(install, /setup-server\/生产部署需要先把授权文件放到/);
 });
 

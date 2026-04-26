@@ -137,13 +137,10 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     updateCheckUrl: config.updateCheckUrl,
     enabled: config.selfUpgradeEnabled === true
   });
-  const licenseService = services.licenseService
-    || (config.licenseFile
-      ? new LicenseService({
-        licensePath: config.licenseFile,
-        publicKey: config.licensePublicKey
-      })
-      : null);
+  const licenseService = services.licenseService || new LicenseService({
+    licensePath: config.licenseFile,
+    publicKey: config.licensePublicKey
+  });
 
 
   const loginSecurityOptions = config.loginSecurity || {};
@@ -164,53 +161,24 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
   app.use(express.json());
 
-  if (licenseService) {
-    app.use(licenseMiddleware(licenseService));
-  }
+  app.use(licenseMiddleware(licenseService));
 
   app.get('/api/license', (_req, res) => {
-    if (!licenseService) {
-      return res.json({
-        valid: true,
-        disabled: true,
-        message: '未启用授权校验'
-      });
-    }
-
     const result = licenseService.validate();
     res.json(result);
   });
 
   app.get('/api/license/fingerprint', (_req, res) => {
-    const fingerprint = licenseService
-      ? licenseService.getFingerprint()
-      : LicenseService.getHardwareFingerprint();
+    const fingerprint = licenseService.getFingerprint();
     res.json({ fingerprint });
   });
 
   app.post('/api/license/reload', (_req, res) => {
-    if (!licenseService) {
-      return res.json({
-        valid: true,
-        disabled: true,
-        message: '未启用授权校验'
-      });
-    }
-
     const result = licenseService.reload();
     res.json(result);
   });
 
   app.post('/api/license/activate', async (req, res) => {
-    if (!licenseService) {
-      return res.status(400).json({
-        valid: true,
-        disabled: true,
-        error: 'license_validation_disabled',
-        message: '未启用授权校验'
-      });
-    }
-
     const activationCode = req.body?.activationCode
       || req.body?.license
       || req.body?.licenseKey

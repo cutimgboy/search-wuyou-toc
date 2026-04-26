@@ -798,14 +798,10 @@ async function runChecks() {
     const res = await fetch('/api/license', { cache: 'no-store' });
     const data = await res.json();
     if (data.valid) {
-      const info = data.disabled
-        ? (data.message || '未启用授权校验')
-        : data.warning
+      const info = data.warning
         ? data.warning.message
         : '有效期至 ' + (data.expiresAt || '永久');
-      const label = data.disabled
-        ? info
-        : ((data.customer || '授权有效') + ' - ' + info);
+      const label = (data.customer || '授权有效') + ' - ' + info;
       setCheck('chk-license', 'ok', label);
       setActivationPanel(false);
     } else {
@@ -815,8 +811,9 @@ async function runChecks() {
       allOk = false;
     }
   } catch {
-    setCheck('chk-license', 'ok', '未启用授权校验');
-    setActivationPanel(false);
+    setCheck('chk-license', 'fail', '授权状态检测失败');
+    setActivationPanel(true);
+    allOk = false;
   }
 
   document.getElementById('btn-step1-next').disabled = !allOk;

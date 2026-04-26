@@ -11,6 +11,41 @@ const { createApp } = require('../src/app');
 const { LicenseService } = require('../src/services/license-service');
 const { generateTestLicense } = require('./helpers/license-signing');
 
+
+function createValidLicenseService() {
+  return {
+    validate() {
+      return {
+        valid: true,
+        customer: 'test-customer',
+        expiresAt: '2099-12-31T23:59:59Z',
+        maxHrAccounts: 0,
+        features: []
+      };
+    },
+    reload() {
+      return this.validate();
+    },
+    getFingerprint() {
+      return '0'.repeat(64);
+    },
+    installActivationCode() {
+      return this.validate();
+    }
+  };
+}
+
+function createLicensedApp(options = {}) {
+  const services = options.services || {};
+  return createApp({
+    ...options,
+    services: {
+      licenseService: createValidLicenseService(),
+      ...services
+    }
+  });
+}
+
 function generateSignedLicense({
   customerName,
   fingerprint,
@@ -56,29 +91,22 @@ test('GET /health returns ok payload', async () => {
   });
 });
 
-test('GET /api/license returns disabled status when license is not configured', async () => {
-  const app = createApp({
-    services: {
-      dashboard: {
-        async getSummary() {
-          return {
-            kpis: {},
-            queues: {},
-            health: {}
-          };
-        }
-      }
-    }
-  });
+test('GET /api/license reports missing license instead of disabling validation when LICENSE_FILE is absent', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'license-app-missing-'));
+  const licensePath = path.join(tmpDir, 'license', 'missing.key');
+  const app = createApp({ config: { licenseFile: licensePath } });
 
   const response = await request(app).get('/api/license');
 
   assert.equal(response.status, 200);
-  assert.deepEqual(response.body, {
-    valid: true,
-    disabled: true,
-    message: '未启用授权校验'
-  });
+  assert.equal(response.body.valid, false);
+  assert.equal(response.body.error, 'license_file_not_found');
+
+  const apiResponse = await request(app).get('/api/jobs');
+  assert.equal(apiResponse.status, 403);
+  assert.equal(apiResponse.body.error, 'license_file_not_found');
+
+  fs.rmSync(tmpDir, { recursive: true });
 });
 
 
@@ -223,7 +251,7 @@ test('POST /api/license/activate requires an activation server for short online 
 });
 
 test('customer app does not expose vendor license-server APIs', async () => {
-  const app = createApp();
+  const app = createLicensedApp();
 
   const activateResponse = await request(app)
     .post('/api/license-server/activate')
@@ -291,7 +319,7 @@ test('system admin can inspect, check and start page online upgrades', async () 
     req.user = { id: 1, role: 'system_admin' };
     next();
   });
-  app.use(createApp({ services: { updateService } }));
+  app.use(createLicensedApp({ services: { updateService } }));
 
   const statusResponse = await request(app).get('/api/admin/system/upgrade/status');
   assert.equal(statusResponse.status, 200);
@@ -325,7 +353,7 @@ test('page online upgrade endpoints require system_admin', async () => {
     req.user = { id: 2, role: 'dept_admin' };
     next();
   });
-  app.use(createApp({ services: { updateService } }));
+  app.use(createLicensedApp({ services: { updateService } }));
 
   const response = await request(app).get('/api/admin/system/upgrade/status');
 
@@ -343,7 +371,7 @@ test('page online upgrade start requires explicit confirmation header', async ()
     req.user = { id: 1, role: 'system_admin' };
     next();
   });
-  app.use(createApp({ services: { updateService } }));
+  app.use(createLicensedApp({ services: { updateService } }));
 
   const response = await request(app)
     .post('/api/admin/system/upgrade/start')
@@ -364,7 +392,7 @@ test('page online upgrade start rejects cross-origin confirmation requests', asy
     req.user = { id: 1, role: 'system_admin' };
     next();
   });
-  app.use(createApp({ services: { updateService } }));
+  app.use(createLicensedApp({ services: { updateService } }));
 
   const response = await request(app)
     .post('/api/admin/system/upgrade/start')

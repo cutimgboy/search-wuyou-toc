@@ -50,7 +50,7 @@ test('compose and env template expose browser profile runtime overrides', () => 
   assert.doesNotMatch(compose, /APP_VERSION:-latest/);
   assert.match(compose, /BOSS_CDP_ENDPOINT: \"?\$\{BOSS_CDP_ENDPOINT:-http:\/\/127\.0\.0\.1:9222\}\"?/);
   assert.match(compose, /CHROME_AUTO_START: \"?\$\{CHROME_AUTO_START:-true\}\"?/);
-  assert.match(compose, /LICENSE_FILE: \"?\$\{LICENSE_FILE:-\}\"?/);
+  assert.match(compose, /LICENSE_FILE: "?\$\{LICENSE_FILE:-\/app\/license\/license\.key\}"?/);
   assert.match(compose, /LICENSE_ACTIVATION_SERVER_URL: \"?\$\{LICENSE_ACTIVATION_SERVER_URL:-\}\"?/);
   assert.match(compose, /^name: \$\{COMPOSE_PROJECT_NAME:-search-boss\}/m);
   assert.match(compose, /data\/license:\/app\/license/);

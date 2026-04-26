@@ -5,11 +5,45 @@ const path = require('node:path');
 const express = require('express');
 const request = require('supertest');
 
-const { createApp } = require('../src/app');
+const { createApp: createSearchBossApp } = require('../src/app');
 
 const repoRoot = path.resolve(__dirname, '..');
 const projectRootRuntimeLine = `本次运行只使用当前项目目录：PROJECT_ROOT="${repoRoot}"；回写 CLI="${path.join(repoRoot, 'scripts', 'agent-callback-cli.js')}"。不要猜测或探测其它历史路径。`;
 
+
+function createValidLicenseService() {
+  return {
+    validate() {
+      return {
+        valid: true,
+        customer: 'test-customer',
+        expiresAt: '2099-12-31T23:59:59Z',
+        maxHrAccounts: 0,
+        features: []
+      };
+    },
+    reload() {
+      return this.validate();
+    },
+    getFingerprint() {
+      return '0'.repeat(64);
+    },
+    installActivationCode() {
+      return this.validate();
+    }
+  };
+}
+
+function createApp({ services = {}, config = {}, pool = null } = {}) {
+  return createSearchBossApp({
+    services: {
+      licenseService: createValidLicenseService(),
+      ...services
+    },
+    config,
+    pool
+  });
+}
 function createAuthedApp({ user, pool = null, services = {}, config = {} } = {}) {
   const app = express();
   app.use((req, _res, next) => {

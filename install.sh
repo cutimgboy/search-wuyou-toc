@@ -504,7 +504,7 @@ ensure_profile_defaults() {
         || [ "$current_cdp_endpoint" = "http://127.0.0.1:9222" ]; then
         set_env_value "BOSS_CDP_ENDPOINT" "http://host.docker.internal:9222"
       fi
-      set_env_value "LICENSE_FILE" ""
+      set_env_value "LICENSE_FILE" "/app/license/license.key"
       ;;
     server-amd64-prod)
       set_env_value "PACK_PROFILE" "server-amd64-prod"
@@ -529,16 +529,11 @@ ensure_license_ready() {
   license_file="$(get_env_value LICENSE_FILE)"
 
   if [ -z "$license_file" ]; then
-    return
+    set_env_value "LICENSE_FILE" "/app/license/license.key"
+    license_file="/app/license/license.key"
   fi
 
   if [ -f "data/license/license.key" ]; then
-    return
-  fi
-
-  if [ "$profile" = "local-arm-dev" ]; then
-    set_env_value "LICENSE_FILE" ""
-    log_info "本地调试未发现 data/license/license.key，已关闭授权校验"
     return
   fi
 
