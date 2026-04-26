@@ -37,12 +37,17 @@ test('pack.sh selects host-browser local ARM profile and AMD64 server profile ex
   assert.match(pack, /BOSS_CDP_ENDPOINT_DEFAULT=\$\{BOSS_CDP_ENDPOINT_DEFAULT\}/);
   assert.match(pack, /server-amd64-prod.*只能在 amd64 机器上构建/s);
   assert.match(pack, /BOSS_CDP_ENDPOINT.*http:\/\/host\.docker\.internal:9222/);
+  assert.match(pack, /APP_VERSION:-\[\^}\]\+/);
+  assert.match(pack, /IMAGE_REPOSITORY/);
+  assert.doesNotMatch(pack, /search-boss:latest/);
 });
 
 test('compose and env template expose browser profile runtime overrides', () => {
   const compose = read('docker-compose.yml');
   const envTemplate = read('.env.template');
 
+  assert.match(compose, /image: \${IMAGE_REGISTRY:-}\${IMAGE_REPOSITORY:-search-boss}:\${APP_VERSION:-1\.0\.0}/);
+  assert.doesNotMatch(compose, /APP_VERSION:-latest/);
   assert.match(compose, /BOSS_CDP_ENDPOINT: \"?\$\{BOSS_CDP_ENDPOINT:-http:\/\/127\.0\.0\.1:9222\}\"?/);
   assert.match(compose, /CHROME_AUTO_START: \"?\$\{CHROME_AUTO_START:-true\}\"?/);
   assert.match(compose, /LICENSE_FILE: \"?\$\{LICENSE_FILE:-\}\"?/);
@@ -51,6 +56,10 @@ test('compose and env template expose browser profile runtime overrides', () => 
   assert.match(compose, /data\/license:\/app\/license/);
   assert.match(compose, /data\/postgres:\/var\/lib\/postgresql\/data/);
   assert.doesNotMatch(compose, /LICENSE_SERVER_/);
+  assert.match(envTemplate, /IMAGE_REGISTRY=/);
+  assert.match(envTemplate, /IMAGE_REPOSITORY=search-boss/);
+  assert.match(envTemplate, /UPDATE_CHANNEL=stable/);
+  assert.match(envTemplate, /UPDATE_CHECK_URL=/);
   assert.match(envTemplate, /PACK_PROFILE=server-amd64-prod/);
   assert.match(envTemplate, /COMPOSE_PROJECT_NAME=search-boss/);
   assert.match(envTemplate, /IMAGE_REPOSITORY=search-boss/);
@@ -76,6 +85,11 @@ test('delivery scripts default to generic post-install activation package', () =
   assert.match(deliver, /跳过授权注入：生成通用安装包/);
   assert.match(deliver, /license_included: \${MANIFEST_LICENSE_INCLUDED}/);
   assert.match(deliver, /activation_method: \${MANIFEST_ACTIVATION_METHOD}/);
+  assert.match(deliver, /image_repository: \${MANIFEST_IMAGE_REPOSITORY}/);
+  assert.match(deliver, /image_tag:\s+\${VERSION}/);
+  assert.match(deliver, /update_channel:\s+\${MANIFEST_UPDATE_CHANNEL}/);
+  assert.match(deliver, /offline_upgrade:\s+install\.sh upgrade <this-tar\.gz>/);
+  assert.match(deliver, /online_update:\s+install\.sh update <version>/);
   assert.match(deliver, /online-code-or-offline-signed-license/);
   assert.match(deliver, /profile: +\$\{MANIFEST_PROFILE\}/);
   assert.match(deliver, /image_repository: \${MANIFEST_IMAGE_REPOSITORY}/);

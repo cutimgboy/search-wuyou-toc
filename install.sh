@@ -267,6 +267,17 @@ build_image_ref() {
   printf '%s%s:%s' "$(normalize_registry_prefix "$registry")" "$repository" "$version"
 }
 
+ensure_update_defaults() {
+  local registry
+
+  ensure_env_value "IMAGE_REPOSITORY" "search-boss"
+  ensure_env_value "UPDATE_CHANNEL" "stable"
+  registry="$(get_env_value IMAGE_REGISTRY)"
+  if [ -n "$registry" ] && [ "${registry%/}" = "$registry" ]; then
+    set_env_value "IMAGE_REGISTRY" "${registry}/"
+  fi
+}
+
 fetch_update_version() {
   local check_url
   local channel
@@ -549,8 +560,7 @@ prepare_env() {
   ensure_env_value "DB_NAME" "search_boss_ops"
   ensure_env_value "DB_PORT" "5432"
   ensure_env_value "PORT" "3000"
-  ensure_env_value "IMAGE_REPOSITORY" "search-boss"
-  ensure_env_value "UPDATE_CHANNEL" "stable"
+  ensure_update_defaults
   ensure_env_value "BOSS_CLI_ENABLED" "true"
   ensure_env_value "SOURCE_LOOP_ENABLED" "true"
   ensure_env_value "LLM_MODEL" "gpt-5.4"
@@ -1054,11 +1064,8 @@ usage() {
   echo "  db-setup       初始化数据库表结构"
   echo "  load-images    导入离线 Docker 镜像"
   echo "  backup         备份数据库和简历文件"
-  echo "  restore DIR    从备份目录恢复（恢复前会再次备份当前状态）"
-  echo "  upgrade        离线升级：备份 → 导入 images/ → 重建容器"
-  echo "  update-online VERSION  在线更新到指定镜像版本（禁止 latest）"
-  echo "  rollback DIR   从备份目录回滚数据并重建容器"
-  echo "  doctor         检查 Docker、Compose、数据目录和健康状态"
+  echo "  update [版本]   在线拉取明确版本镜像并升级（也可由 UPDATE_CHECK_URL 获取版本）"
+  echo "  upgrade <版本|tar.gz>  在线升级或导入离线交付包升级"
   echo ""
 }
 

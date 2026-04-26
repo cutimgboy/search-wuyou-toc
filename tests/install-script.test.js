@@ -101,3 +101,25 @@ test('install.sh allows server profile to start before post-install activation',
   assert.match(install, /先启动后台/);
   assert.doesNotMatch(install, /setup-server\/生产部署需要先把授权文件放到/);
 });
+
+
+test('install.sh supports registry based updates and rollback-safe offline upgrades', () => {
+  const install = read('install.sh');
+
+  assert.match(install, /normalize_registry_prefix\(\)/);
+  assert.match(install, /build_image_ref\(\)/);
+  assert.match(install, /IMAGE_REGISTRY/);
+  assert.match(install, /IMAGE_REPOSITORY/);
+  assert.match(install, /UPDATE_CHANNEL/);
+  assert.match(install, /UPDATE_CHECK_URL/);
+  assert.match(install, /fetch_update_version\(\)/);
+  assert.match(install, /docker pull "\$target_image"/);
+  assert.match(install, /\[ "\$target_version" = "latest" \]/);
+  assert.match(install, /backup/);
+  assert.match(install, /restore_upgrade_state\(\)/);
+  assert.match(install, /run_upgrade_start_or_rollback\(\)/);
+  assert.match(install, /offline_upgrade_from_tar\(\)/);
+  assert.match(install, /images\/search-boss-<version>\.tar/);
+  assert.match(install, /update\)\s+shift; online_update/);
+  assert.match(install, /upgrade\)\s+shift; upgrade/);
+});
