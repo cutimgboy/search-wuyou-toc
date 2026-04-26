@@ -110,7 +110,45 @@ search-boss-enterprise-v1.0.0/
 - 交付到客户 **私有云 / 本地虚拟化 Linux VM**
 - 安装到客户 **Linux 小主机 / 一体机**
 
-## 2. 生成客户激活码 / 授权字符串
+## 2. 自动发布版本到授权服务器（推荐）
+
+新版本发布不需要在 license-server 控制台手工录入版本号、镜像地址、离线包 URL 或 checksum。供应商在客户交付仓库执行：
+
+```bash
+cp .env.publish.example .env.publish
+# 填写 IMAGE_REGISTRY、LICENSE_SERVER_URL、LICENSE_SERVER_ADMIN_TOKEN、DOWNLOAD_BASE_URL
+./publish.sh --version 1.0.1 --changelog "修复问题并优化升级流程"
+```
+
+`publish.sh` 会自动完成：
+
+1. 调用 `deliver.sh --version <version>` 生成通用交付包与 checksum。
+2. 将 `search-boss:<version>` tag 为 `${IMAGE_REGISTRY}${IMAGE_REPOSITORY}:<version>` 并 `docker push`。
+3. 如配置 `PUBLISH_UPLOAD_CMD`，上传 `tar.gz`、`.sha256` 和 manifest 到下载站。
+4. 自动调用 `LICENSE_SERVER_URL/api/license-server/releases` 登记：`version`、`channel`、`image`、`packageUrl`、`checksum`、`changelog`、`mandatory`、`published`。
+
+典型 `.env.publish`：
+
+```bash
+IMAGE_REGISTRY=harbor.example.com/search-boss/
+IMAGE_REPOSITORY=search-boss
+LICENSE_SERVER_URL=https://license.example.com
+LICENSE_SERVER_ADMIN_TOKEN=请替换为供应商管理Token
+DOWNLOAD_BASE_URL=https://downloads.example.com/search-boss/
+UPDATE_CHANNEL=stable
+# 可选：上传离线包
+# PUBLISH_UPLOAD_CMD=rsync -av "$PACKAGE_FILE" "$CHECKSUM_FILE" "$MANIFEST_FILE" deploy@downloads.example.com:/var/www/search-boss/
+```
+
+客户侧更新清单地址固定配置为：
+
+```bash
+UPDATE_CHECK_URL=https://license.example.com/api/updates/search-boss
+```
+
+如果只做离线交付、不推送镜像或不登记授权服务器，可使用 `--skip-push`、`--skip-upload`、`--skip-license-server`；生产在线升级必须使用明确版本号，禁止 `latest`。
+
+## 3. 生成客户激活码 / 授权字符串
 
 客户仓库和客户交付包不包含发码、吊销、私钥签名或授权服务器管理能力；这些能力只存在于独立供应商授权仓库。
 
@@ -138,7 +176,7 @@ LICENSE_ACTIVATION_SERVER_URL=https://license.example.com
 
 供应商在独立授权服务器项目或受控签名环境中生成完整 signed license 字符串，然后把字符串发给客户粘贴到后台。客户交付包内不包含供应商 CLI、私钥路径、发码 store 或管理 token。
 
-## 3. 预置授权包策略
+## 4. 预置授权包策略
 
 先让客户在目标服务器后台查看机器指纹（见第二部分“激活系统”），拿到指纹后：
 
@@ -148,7 +186,7 @@ LICENSE_ACTIVATION_SERVER_URL=https://license.example.com
 
 离线 signed license 的客户、指纹、到期日、HR 上限与供应商私钥路径均在独立供应商授权仓库中配置和执行；客户仓库不保存这些签发参数，也不提供预置授权包模式。
 
-## 4. 交付给客户
+## 5. 交付给客户
 
 将以下内容发送给客户：
 
