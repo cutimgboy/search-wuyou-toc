@@ -1,0 +1,79 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.join(__dirname, '..');
+const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+
+test('compose uses stable project identity and explicit customer data directories', () => {
+  const compose = read('docker-compose.yml');
+  const envTemplate = read('.env.template');
+  const pack = read('pack.sh');
+
+  assert.match(compose, /^name: \$\{COMPOSE_PROJECT_NAME:-search-boss\}/m);
+  assert.match(envTemplate, /^COMPOSE_PROJECT_NAME=search-boss$/m);
+  assert.match(compose, /\.\/data\/postgres:\/var\/lib\/postgresql\/data/);
+  assert.match(compose, /\.\/data\/resumes:\/app\/resumes/);
+  assert.match(compose, /\.\/data\/license:\/app\/license/);
+  assert.match(compose, /\.\/data\/chrome-profile:\/app\/\.chrome-profile/);
+  assert.match(compose, /\.\/data\/chrome-downloads:\/app\/\.chrome-downloads/);
+  assert.doesNotMatch(compose, /^volumes:\n\s+pgdata:/m);
+
+  assert.match(pack, /mkdir -p "\$\{PACK_DIR\}\/data\/postgres"/);
+  assert.match(pack, /mkdir -p "\$\{PACK_DIR\}\/data\/license"/);
+  assert.match(pack, /mkdir -p "\$\{PACK_DIR\}\/data\/resumes"/);
+});
+
+test('install.sh exposes guarded backup restore upgrade rollback and doctor flows', () => {
+  const install = read('install.sh');
+
+  assert.match(install, /DEFAULT_COMPOSE_PROJECT_NAME="search-boss"/);
+  assert.match(install, /ensure_data_dirs\(\)/);
+  assert.match(install, /migrate_legacy_compose_volumes\(\)/);
+  assert.match(install, /copy_legacy_volume_if_empty\(\)/);
+  assert.match(install, /docker volume ls -q --filter label=com\.docker\.compose\.volume=pgdata/);
+  assert.match(install, /restore\(\)/);
+  assert.match(install, /upgrade_offline\(\)/);
+  assert.match(install, /update_online\(\)/);
+  assert.match(install, /rollback\(\)/);
+  assert.match(install, /doctor\(\)/);
+
+  assert.match(install, /backup\n\s+load_images\n\s+migrate_legacy_compose_volumes\n\s+docker compose up -d/);
+  assert.match(install, /\[ "\$version" = "latest" \]/);
+  assert.match(install, /image_ref="\$\{registry\}\$\{repository\}:\$\{version\}"/);
+  assert.match(install, /docker pull "\$\{image_ref\}"/);
+  assert.match(install, /restore\)\s+shift; restore "\$\{1:-\}" ;;/);
+  assert.match(install, /update\|upgrade\) upgrade_offline ;;/);
+  assert.match(install, /update-online\)\s+shift; update_online "\$\{1:-\}" ;;/);
+  assert.match(install, /rollback\)\s+shift; rollback "\$\{1:-\}" ;;/);
+  assert.match(install, /doctor\)\s+doctor ;;/);
+});
+
+test('delivery metadata supports pinned registry updates without latest', () => {
+  const compose = read('docker-compose.yml');
+  const envTemplate = read('.env.template');
+  const pack = read('pack.sh');
+  const deliver = read('deliver.sh');
+
+  assert.match(compose, /image: \$\{IMAGE_REGISTRY:-\}\$\{IMAGE_REPOSITORY:-search-boss\}:\$\{APP_VERSION:-1\.0\.0\}/);
+  assert.doesNotMatch(compose, /search-boss:\$\{APP_VERSION:-latest\}/);
+  assert.match(envTemplate, /^IMAGE_REGISTRY=$/m);
+  assert.match(envTemplate, /^IMAGE_REPOSITORY=search-boss$/m);
+  assert.match(envTemplate, /^UPDATE_CHANNEL=stable$/m);
+  assert.match(envTemplate, /^UPDATE_CHECK_URL=$/m);
+
+  assert.match(pack, /set_env_default "\$\{PACK_DIR\}\/\.env\.template" "IMAGE_REGISTRY"/);
+  assert.match(pack, /set_env_default "\$\{PACK_DIR\}\/\.env\.template" "IMAGE_REPOSITORY"/);
+  assert.match(pack, /set_env_default "\$\{PACK_DIR\}\/\.env\.template" "UPDATE_CHANNEL"/);
+  assert.match(pack, /set_env_default "\$\{PACK_DIR\}\/\.env\.template" "UPDATE_CHECK_URL"/);
+
+  assert.match(deliver, /MANIFEST_IMAGE_REGISTRY/);
+  assert.match(deliver, /image_registry:/);
+  assert.match(deliver, /image_repository:/);
+  assert.match(deliver, /image_tag:\s+\$\{VERSION\}/);
+  assert.match(deliver, /update_channel:/);
+  assert.match(deliver, /offline_upgrade:\s+install\.sh upgrade/);
+  assert.match(deliver, /online_update:\s+install\.sh update-online <version>/);
+});
+

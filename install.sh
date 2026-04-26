@@ -551,8 +551,10 @@ prepare_env() {
   ensure_env_file
   ensure_app_version
   ensure_env_value "COMPOSE_PROJECT_NAME" "$DEFAULT_COMPOSE_PROJECT_NAME"
+  ensure_env_value "IMAGE_REGISTRY" ""
   ensure_env_value "IMAGE_REPOSITORY" "search-boss"
   ensure_env_value "UPDATE_CHANNEL" "stable"
+  ensure_env_value "UPDATE_CHECK_URL" ""
   ensure_env_value "DB_PASSWORD" "$(generate_random)"
   ensure_env_value "AGENT_TOKEN" "$(generate_random)"
   ensure_env_value "SESSION_SECRET" "$(generate_random)"
@@ -822,7 +824,7 @@ backup() {
   mkdir -p "$backup_dir"
 
   log_info "正在备份数据..."
-  if [ -n "$(docker compose ps -q postgres 2>/dev/null)" ] \
+  if docker compose ps -q postgres >/dev/null 2>&1 \
     && docker compose exec -T postgres pg_isready -U "$db_user" -d "$db_name" >/dev/null 2>&1; then
     docker compose exec -T postgres pg_dump -U "$db_user" "$db_name" \
       > "$backup_dir/database.sql"
@@ -949,10 +951,13 @@ upgrade_offline() {
 
 update_online() {
   local version="${1:-}"
+  local registry
   local repository
+  local image_ref
 
   check_docker
   init_env
+  registry="$(get_env_value IMAGE_REGISTRY)"
   repository="$(get_env_value IMAGE_REPOSITORY)"
   repository="${repository:-search-boss}"
   if [ -z "$version" ]; then
@@ -963,13 +968,14 @@ update_online() {
     exit 1
   fi
 
+  image_ref="${registry}${repository}:${version}"
   log_info "升级前创建备份..."
   backup
   set_env_value "APP_VERSION" "$version"
-  log_info "正在拉取镜像: ${repository}:${version}"
-  docker pull "${repository}:${version}"
+  log_info "正在拉取镜像: ${image_ref}"
+  docker pull "${image_ref}"
   docker compose up -d
-  log_info "在线更新完成: ${repository}:${version}"
+  log_info "在线更新完成: ${image_ref}"
   status
 }
 
