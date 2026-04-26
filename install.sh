@@ -5,9 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
 APP_NAME="search-boss"
-VERSION="${APP_VERSION:-latest}"
-DEFAULT_COMPOSE_PROJECT_NAME="search-boss"
-POSTGRES_IMAGE="postgres:16.13-alpine"
+VERSION="${APP_VERSION:-1.0.0}"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -109,8 +107,8 @@ ensure_env_file() {
   else
     log_info "正在生成最小 .env 配置文件..."
     cat > .env <<'ENVEOF'
-APP_VERSION=latest
-COMPOSE_PROJECT_NAME=search-boss
+APP_VERSION=1.0.0
+IMAGE_REGISTRY=
 IMAGE_REPOSITORY=search-boss
 UPDATE_CHANNEL=stable
 UPDATE_CHECK_URL=
@@ -213,7 +211,7 @@ infer_packaged_app_version() {
   done
 
   if [ -f docker-compose.yml ]; then
-    compose_default="$(sed -n 's|.*search-boss:${APP_VERSION:-\([^}]*\)}.*|\1|p' docker-compose.yml | head -1)"
+    compose_default="$(sed -n 's|.*APP_VERSION:-\([^}]*\)}.*|\1|p' docker-compose.yml | head -1)"
     if [ -n "$compose_default" ] && [ "$compose_default" != "latest" ]; then
       echo "$compose_default"
     fi
@@ -228,7 +226,7 @@ ensure_app_version() {
   packaged_version="$(infer_packaged_app_version)"
 
   if [ -z "$packaged_version" ]; then
-    ensure_env_value "APP_VERSION" "${current:-latest}"
+    ensure_env_value "APP_VERSION" "${current:-1.0.0}"
     return
   fi
 
@@ -238,6 +236,225 @@ ensure_app_version() {
     || { [ -d images ] && [ -f "images/search-boss-${packaged_version}.tar" ] && [ "$current" != "$packaged_version" ]; }; then
     set_env_value "APP_VERSION" "$packaged_version"
     log_info "  写入 APP_VERSION"
+  fi
+}
+
+
+normalize_registry_prefix() {
+  local registry="$1"
+  if [ -z "$registry" ]; then
+    return
+  fi
+  case "$registry" in
+    */) printf '%s' "$registry" ;;
+    *) printf '%s/' "$registry" ;;
+  esac
+}
+
+build_image_ref() {
+  local version="${1:-}"
+  local registry
+  local repository
+
+  registry="$(get_env_value IMAGE_REGISTRY)"
+  repository="$(get_env_value IMAGE_REPOSITORY)"
+  repository="${repository:-search-boss}"
+  version="${version:-$(get_env_value APP_VERSION)}"
+  version="${version:-1.0.0}"
+
+  printf '%s%s:%s' "$(normalize_registry_prefix "$registry")" "$repository" "$version"
+}
+
+fetch_update_version() {
+  local check_url
+  local channel
+  local request_url
+  local payload
+
+  check_url="$(get_env_value UPDATE_CHECK_URL)"
+  channel="$(get_env_value UPDATE_CHANNEL)"
+  channel="${channel:-stable}"
+  if [ -z "$check_url" ]; then
+    return
+  fi
+
+  case "$check_url" in
+    *\?*) request_url="${check_url}&channel=${channel}" ;;
+    *) request_url="${check_url}?channel=${channel}" ;;
+  esac
+
+  if command -v curl >/dev/null 2>&1; then
+    payload="$(curl -fsSL "$request_url")"
+  elif command -v wget >/dev/null 2>&1; then
+    payload="$(wget -qO- "$request_url")"
+  else
+    log_error "需要 curl 或 wget 才能检查在线更新"
+    exit 1
+  fi
+
+  printf '%s\n' "$payload" \
+    | sed -nE 's/.*"(app_)?version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\2/p; s/^version:[[:space:]]*([^[:space:]]+).*/\1/p; s/^([0-9]+\.[0-9]+\.[0-9]+[-._0-9A-Za-z]*)$/\1/p' \
+    | head -1
+}
+
+restore_upgrade_state() {
+  local env_backup="$1"
+  local deploy_backup_dir="$2"
+  local previous_version="$3"
+
+  if [ -n "$env_backup" ] && [ -f "$env_backup" ]; then
+    cp "$env_backup" .env
+  elif [ -n "$previous_version" ]; then
+    set_env_value "APP_VERSION" "$previous_version"
+  fi
+
+  if [ -n "$deploy_backup_dir" ] && [ -d "$deploy_backup_dir" ]; then
+    for file in docker-compose.yml install.sh .env.template DEPLOY.md; do
+      if [ -f "$deploy_backup_dir/$file" ]; then
+        cp "$deploy_backup_dir/$file" "$file"
+      fi
+    done
+  fi
+}
+
+run_upgrade_start_or_rollback() {
+  local previous_version="$1"
+  local env_backup="$2"
+  local deploy_backup_dir="${3:-}"
+
+  if docker compose up -d && docker compose exec search-boss node scripts/setup-db.js; then
+    log_info "升级启动完成，当前版本: $(get_env_value APP_VERSION)"
+    return
+  fi
+
+  log_error "升级启动失败，正在回滚到版本 ${previous_version}"
+  restore_upgrade_state "$env_backup" "$deploy_backup_dir" "$previous_version"
+  docker compose up -d || true
+  log_error "已尝试回滚；请检查 docker compose logs search-boss"
+  exit 1
+}
+
+online_update() {
+  local target_version="${1:-}"
+  local previous_version
+  local target_image
+  local env_backup
+
+  check_docker
+  prepare_env "${PACK_PROFILE:-}"
+  previous_version="$(get_env_value APP_VERSION)"
+  previous_version="${previous_version:-1.0.0}"
+  if [ -z "$target_version" ]; then
+    target_version="$(fetch_update_version || true)"
+  fi
+  if [ -z "$target_version" ]; then
+    log_error "请指定目标版本，例如: ./install.sh update 1.2.3；或配置 UPDATE_CHECK_URL"
+    exit 1
+  fi
+  if [ "$target_version" = "latest" ]; then
+    log_error "生产更新禁止使用 latest；请指定明确版本号"
+    exit 1
+  fi
+
+  target_image="$(build_image_ref "$target_version")"
+  log_info "准备在线更新: ${previous_version} -> ${target_version}"
+  log_info "目标镜像: ${target_image}"
+  docker pull "$target_image"
+
+  backup
+  env_backup="backups/.pre-update-env-$(date +%Y%m%d-%H%M%S)"
+  cp .env "$env_backup"
+  set_env_value "APP_VERSION" "$target_version"
+
+  run_upgrade_start_or_rollback "$previous_version" "$env_backup" ""
+  status
+}
+
+find_upgrade_package_dir() {
+  local root="$1"
+  find "$root" -mindepth 1 -maxdepth 2 -type f -name install.sh -print \
+    | while read -r install_file; do
+        local dir
+        dir="$(dirname "$install_file")"
+        if [ -f "$dir/docker-compose.yml" ] && [ -d "$dir/images" ]; then
+          printf '%s\n' "$dir"
+          return 0
+        fi
+      done \
+    | head -1
+}
+
+offline_upgrade_from_tar() {
+  local tarfile="$1"
+  local tmpdir
+  local package_dir
+  local target_version
+  local previous_version
+  local backup_dir
+  local env_backup
+  local tar_image
+
+  if [ -z "$tarfile" ] || [ ! -f "$tarfile" ]; then
+    log_error "离线升级需要交付包 tar.gz 路径，例如: ./install.sh upgrade search-boss-enterprise-v1.2.3.tar.gz"
+    exit 1
+  fi
+
+  check_docker
+  prepare_env "${PACK_PROFILE:-}"
+  previous_version="$(get_env_value APP_VERSION)"
+  previous_version="${previous_version:-1.0.0}"
+  tmpdir="$(mktemp -d)"
+  trap 'rm -rf "$tmpdir"' RETURN
+
+  log_info "解压离线升级包: ${tarfile}"
+  tar xzf "$tarfile" -C "$tmpdir"
+  package_dir="$(find_upgrade_package_dir "$tmpdir")"
+  if [ -z "$package_dir" ]; then
+    log_error "离线升级包格式不正确：未找到 install.sh/docker-compose.yml/images"
+    exit 1
+  fi
+
+  target_version="$(find "$package_dir/images" -maxdepth 1 -type f -name 'search-boss-*.tar' -print | head -1 | sed -E 's|.*/search-boss-(.*)\.tar|\1|')"
+  if [ -z "$target_version" ] || [ "$target_version" = "latest" ]; then
+    log_error "离线升级包必须包含明确版本的 images/search-boss-<version>.tar"
+    exit 1
+  fi
+
+  log_info "准备离线升级: ${previous_version} -> ${target_version}"
+  backup
+  backup_dir="backups/pre-upgrade-files-$(date +%Y%m%d-%H%M%S)"
+  mkdir -p "$backup_dir"
+  for file in docker-compose.yml install.sh .env.template DEPLOY.md; do
+    [ -f "$file" ] && cp "$file" "$backup_dir/$file"
+  done
+  env_backup="$backup_dir/.env"
+  cp .env "$env_backup"
+
+  log_info "导入升级包镜像..."
+  for tar_image in "$package_dir"/images/*.tar; do
+    [ -f "$tar_image" ] && docker load -i "$tar_image"
+  done
+
+  for file in docker-compose.yml install.sh .env.template DEPLOY.md; do
+    if [ -f "$package_dir/$file" ]; then
+      cp "$package_dir/$file" "$file"
+    fi
+  done
+  chmod +x install.sh 2>/dev/null || true
+  set_env_value "APP_VERSION" "$target_version"
+  ensure_env_value "IMAGE_REPOSITORY" "search-boss"
+  ensure_env_value "UPDATE_CHANNEL" "stable"
+
+  run_upgrade_start_or_rollback "$previous_version" "$env_backup" "$backup_dir"
+  status
+}
+
+upgrade() {
+  local target="${1:-}"
+  if [ -n "$target" ] && [ -f "$target" ]; then
+    offline_upgrade_from_tar "$target"
+  else
+    online_update "$target"
   fi
 }
 
@@ -330,6 +547,8 @@ prepare_env() {
   ensure_env_value "DB_NAME" "search_boss_ops"
   ensure_env_value "DB_PORT" "5432"
   ensure_env_value "PORT" "3000"
+  ensure_env_value "IMAGE_REPOSITORY" "search-boss"
+  ensure_env_value "UPDATE_CHANNEL" "stable"
   ensure_env_value "BOSS_CLI_ENABLED" "true"
   ensure_env_value "SOURCE_LOOP_ENABLED" "true"
   ensure_env_value "LLM_MODEL" "gpt-5.4"
@@ -361,8 +580,8 @@ resolve_local_cdp_endpoint() {
   fi
 
   app_version="$(get_env_value APP_VERSION)"
-  app_version="${app_version:-latest}"
-  image="search-boss:${app_version}"
+  app_version="${app_version:-1.0.0}"
+  image="$(build_image_ref "$app_version")"
 
   host_ip="$(docker run --rm --add-host=host.docker.internal:host-gateway --entrypoint node "$image" -e "require('node:dns').promises.lookup('host.docker.internal').then(r => console.log(r.address)).catch(() => process.exit(1))" 2>/dev/null || true)"
   if [ -z "$host_ip" ]; then
@@ -848,10 +1067,7 @@ case "${1:-}" in
   db-setup)       db_setup ;;
   load-images)    check_docker; load_images ;;
   backup)         backup ;;
-  restore)        shift; restore "${1:-}" ;;
-  update|upgrade) upgrade_offline ;;
-  update-online)  shift; update_online "${1:-}" ;;
-  rollback)       shift; rollback "${1:-}" ;;
-  doctor)         doctor ;;
+  update)         shift; online_update "${1:-}" ;;
+  upgrade)        shift; upgrade "${1:-}" ;;
   *)              usage ;;
 esac
