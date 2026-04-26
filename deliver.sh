@@ -144,11 +144,9 @@ MANIFEST_ACTIVATION_METHOD="online-code-or-offline-signed-license"
 MANIFEST_FINGERPRINT="activation-time"
 MANIFEST_EXPIRES="activation-time"
 MANIFEST_MAX_HR="activation-time"
-MANIFEST_ARCH="$(uname -m)"
-MANIFEST_PROFILE="$(grep '^PACK_PROFILE=' "dist/${PACK_NAME}/.env.template" | tail -1 | cut -d= -f2-)"
-MANIFEST_IMAGE_REPOSITORY="$(grep '^IMAGE_REPOSITORY=' "dist/${PACK_NAME}/.env.template" | tail -1 | cut -d= -f2-)"
-MANIFEST_UPDATE_CHANNEL="$(grep '^UPDATE_CHANNEL=' "dist/${PACK_NAME}/.env.template" | tail -1 | cut -d= -f2-)"
-MANIFEST_UPDATE_CHECK_URL="$(grep '^UPDATE_CHECK_URL=' "dist/${PACK_NAME}/.env.template" | tail -1 | cut -d= -f2-)"
+MANIFEST_IMAGE_REPOSITORY="${IMAGE_REPOSITORY:-search-boss}"
+MANIFEST_UPDATE_CHANNEL="${UPDATE_CHANNEL:-stable}"
+MANIFEST_UPDATE_CHECK_URL="${UPDATE_CHECK_URL:-}"
 
 cat > "$MANIFEST_FILE" <<MANIFESTEOF
 search-boss enterprise delivery manifest
@@ -165,13 +163,12 @@ activation_method: ${MANIFEST_ACTIVATION_METHOD}
 fingerprint:      ${MANIFEST_FINGERPRINT}
 expires:          ${MANIFEST_EXPIRES}
 max_hr:           ${MANIFEST_MAX_HR}
-image_registry:   ${MANIFEST_IMAGE_REGISTRY}
 image_repository: ${MANIFEST_IMAGE_REPOSITORY}
 image_tag:        ${VERSION}
 update_channel:   ${MANIFEST_UPDATE_CHANNEL}
 update_check_url: ${MANIFEST_UPDATE_CHECK_URL}
-offline_upgrade:  install.sh upgrade
-online_update:    install.sh update-online <version>
+offline_upgrade:  install.sh upgrade <this-tar.gz>
+online_update:    install.sh update <version>
 built_at:         $(date -u +"%Y-%m-%dT%H:%M:%SZ")
 sha256:           $(cat "$CHECKSUM_FILE" | awk '{print $1}')
 MANIFESTEOF

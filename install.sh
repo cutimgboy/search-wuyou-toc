@@ -5,9 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
 APP_NAME="search-boss"
-VERSION="${APP_VERSION:-latest}"
-DEFAULT_COMPOSE_PROJECT_NAME="search-boss"
-POSTGRES_IMAGE="postgres:16.13-alpine"
+VERSION="${APP_VERSION:-1.0.0}"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -109,8 +107,8 @@ ensure_env_file() {
   else
     log_info "正在生成最小 .env 配置文件..."
     cat > .env <<'ENVEOF'
-APP_VERSION=latest
-COMPOSE_PROJECT_NAME=search-boss
+APP_VERSION=1.0.0
+IMAGE_REGISTRY=
 IMAGE_REPOSITORY=search-boss
 UPDATE_CHANNEL=stable
 UPDATE_CHECK_URL=
@@ -1077,11 +1075,8 @@ usage() {
   echo "  db-setup       初始化数据库表结构"
   echo "  load-images    导入离线 Docker 镜像"
   echo "  backup         备份数据库和简历文件"
-  echo "  restore DIR    从备份目录恢复（恢复前会再次备份当前状态）"
-  echo "  upgrade        离线升级：备份 → 导入 images/ → 重建容器"
-  echo "  update-online VERSION  在线更新到指定镜像版本（禁止 latest）"
-  echo "  rollback DIR   从备份目录回滚数据并重建容器"
-  echo "  doctor         检查 Docker、Compose、数据目录和健康状态"
+  echo "  update [版本]   在线拉取明确版本镜像并升级（也可由 UPDATE_CHECK_URL 获取版本）"
+  echo "  upgrade <版本|tar.gz>  在线升级或导入离线交付包升级"
   echo ""
 }
 
@@ -1097,10 +1092,7 @@ case "${1:-}" in
   db-setup)       db_setup ;;
   load-images)    check_docker; load_images ;;
   backup)         backup ;;
-  restore)        shift; restore "${1:-}" ;;
-  update|upgrade) upgrade_offline ;;
-  update-online)  shift; update_online "${1:-}" ;;
-  rollback)       shift; rollback "${1:-}" ;;
-  doctor)         doctor ;;
+  update)         shift; online_update "${1:-}" ;;
+  upgrade)        shift; upgrade "${1:-}" ;;
   *)              usage ;;
 esac

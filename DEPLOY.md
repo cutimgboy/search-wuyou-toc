@@ -617,33 +617,36 @@ chrome --remote-debugging-port=9224 --user-data-dir=$HOME/.chrome-boss-c
 ## 方案 A：离线升级（推荐给无公网客户）
 
 ```bash
-# 1. 备份
-./install.sh backup
-
-# 2. 解压新版本（保留旧的 .env、data/）
-tar xzf search-boss-enterprise-v1.1.0.tar.gz
-cp /old/.env search-boss-enterprise-v1.1.0/
-cp -r /old/data search-boss-enterprise-v1.1.0/
-cd search-boss-enterprise-v1.1.0
-
-# 3. 离线升级（会再次备份、导入 images/、重建容器）
-./install.sh upgrade
-
-# 4. 如有数据库变更
-./install.sh db-setup
+# 在旧安装目录中直接指定新交付包 tar.gz
+./install.sh upgrade /path/to/search-boss-enterprise-v1.1.0.tar.gz
 ```
 
-在线更新场景可配置 `.env` 中的 `IMAGE_REPOSITORY` 后执行：
+脚本会完成：备份数据库/简历 → 解压交付包到临时目录 → 导入新离线镜像 → 复制新版 `docker-compose.yml` / `install.sh` / `.env.template` / `DEPLOY.md` → 写入 `APP_VERSION=1.1.0` → 启动并执行数据库初始化。无需手工复制 `.env` 或授权文件。
+
+## 方案 B：在线 registry 更新（可选）
+
+客户安全策略允许访问私有镜像仓库时，可在 `.env` 配置：
 
 ```bash
-./install.sh update-online 1.1.0
+IMAGE_REGISTRY=registry.example.com/search-boss/   # 留空表示本地离线镜像；配置时建议以 / 结尾
+IMAGE_REPOSITORY=search-boss-enterprise
+UPDATE_CHANNEL=stable
+UPDATE_CHECK_URL=https://updates.example.com/search-boss
 ```
 
-生产环境不要使用 `latest`；回滚使用升级前自动生成的备份目录：
+然后执行明确版本更新：
 
 ```bash
-./install.sh rollback backups/20260403-120000
+./install.sh update 1.1.0
 ```
+
+如果配置了 `UPDATE_CHECK_URL`，也可以省略版本号：
+
+```bash
+./install.sh update
+```
+
+更新检查接口可返回纯版本号、`version: 1.1.0`，或 JSON `{"version":"1.1.0"}`。生产更新禁止使用 `latest`；如需回到离线模式，清空 `IMAGE_REGISTRY` 并使用离线交付包升级。
 
 ---
 
@@ -680,10 +683,11 @@ rm -rf data/postgres
 | `BOSS_CLI_ENABLED`    | 否   | `true`                             | 启用浏览器自动化 |
 | `SOURCE_LOOP_ENABLED` | 否   | `true`                             | 启用寻源循环     |
 | `LLM_MODEL`           | 否   | `gpt-5.4`                          | LLM 模型         |
-| `APP_VERSION`         | 否   | `latest`                           | 镜像版本标签     |
-| `COMPOSE_PROJECT_NAME`| 否   | `search-boss`                      | 固定 Compose 项目名 |
-| `IMAGE_REPOSITORY`    | 否   | `search-boss`                      | 在线更新镜像仓库 |
-| `UPDATE_CHANNEL`      | 否   | `stable`                           | 更新通道元数据   |
+| `APP_VERSION`         | 否   | `1.0.0`                            | 明确镜像版本标签，生产禁止 `latest` |
+| `IMAGE_REGISTRY`      | 否   | 空                                 | 可选在线镜像仓库前缀，留空使用离线镜像 |
+| `IMAGE_REPOSITORY`    | 否   | `search-boss`                      | 可选在线镜像仓库名称 |
+| `UPDATE_CHANNEL`      | 否   | `stable`                           | 更新检查通道 |
+| `UPDATE_CHECK_URL`    | 否   | 空                                 | 可选版本检查接口 |
 
 ## 附录 B：常见问题
 
