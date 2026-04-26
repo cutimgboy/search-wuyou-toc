@@ -879,19 +879,6 @@ restore() {
 
   if [ -f "$backup_dir/database.sql" ]; then
     log_info "正在恢复数据库 SQL..."
-    docker compose up -d postgres
-    local retries=30
-    while [ $retries -gt 0 ]; do
-      if docker compose exec -T postgres pg_isready -U "$db_user" -d "$db_name" >/dev/null 2>&1; then
-        break
-      fi
-      retries=$((retries - 1))
-      sleep 2
-    done
-    if [ $retries -eq 0 ]; then
-      log_error "PostgreSQL 未就绪，无法恢复 database.sql"
-      exit 1
-    fi
     cat "$backup_dir/database.sql" | docker compose exec -T postgres psql -U "$db_user" -d "$db_name"
     log_info "数据库恢复完成"
   else
