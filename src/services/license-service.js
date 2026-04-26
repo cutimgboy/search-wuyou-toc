@@ -6,7 +6,7 @@ const path = require('node:path');
 const WARNING_DAYS = 30;
 const CACHE_TTL_MS = 60_000;
 const VENDOR_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAi7smF4jqVPZ7pA4Q/Plr8XnFyEyd1r6LtehChdmbPMM=
+MCowBQYDK2VwAyEA/Is2Sc1pwF09qI+As04neSwTYTBgxxQcK0g89QoSntU=
 -----END PUBLIC KEY-----`;
 
 class LicenseService {
