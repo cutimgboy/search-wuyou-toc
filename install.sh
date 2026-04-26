@@ -5,7 +5,9 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
 APP_NAME="search-boss"
-VERSION="${APP_VERSION:-1.0.0}"
+VERSION="${APP_VERSION:-latest}"
+DEFAULT_COMPOSE_PROJECT_NAME="search-boss"
+POSTGRES_IMAGE="postgres:16.13-alpine"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -107,8 +109,8 @@ ensure_env_file() {
   else
     log_info "正在生成最小 .env 配置文件..."
     cat > .env <<'ENVEOF'
-APP_VERSION=1.0.0
-IMAGE_REGISTRY=
+APP_VERSION=latest
+COMPOSE_PROJECT_NAME=search-boss
 IMAGE_REPOSITORY=search-boss
 UPDATE_CHANNEL=stable
 UPDATE_CHECK_URL=
