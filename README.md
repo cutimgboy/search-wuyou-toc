@@ -35,6 +35,16 @@ npm run db:bootstrap-real
 npm start
 ```
 
+
+## 企业交付与升级
+
+客户交付包采用 Docker Compose + `install.sh`，详见 `DEPLOY.md`。关键约束：
+
+- 固定 `COMPOSE_PROJECT_NAME=search-boss`，避免同一包解压到不同目录后生成不同 Docker 资源。
+- 持久化数据统一放在 `data/`：`data/postgres/`、`data/resumes/`、`data/license/`、`data/chrome-profile/`、`data/chrome-downloads/`。
+- 常用运维命令：`./install.sh setup`、`backup`、`restore DIR`、`upgrade`、`update-online VERSION`、`rollback DIR`、`doctor`。
+- 在线更新必须使用明确版本号；生产环境不要使用 `latest`。供应商发码、吊销、私钥签名和授权服务器管理能力不在客户包内。
+
 ## 环境变量
 
 复制 `deploy.env.example` 并修改：

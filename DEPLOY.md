@@ -95,13 +95,13 @@ search-boss-enterprise-v1.0.0/
 ├── images/                   # 离线 Docker 镜像
 │   ├── search-boss-1.0.0.tar
 │   └── postgres-16.13-alpine.tar
-├── data/                     # 持久化客户数据（升级时保留）
-│   ├── postgres/             # PostgreSQL 数据目录
-│   ├── resumes/              # 简历存储目录
-│   ├── license/              # 授权目录；激活后写入 license.key
-│   ├── chrome-profile/       # 容器 Chrome 用户数据
-│   └── chrome-downloads/     # 容器 Chrome 下载目录
-└── backups/                  # 备份目录
+├── data/                     # 客户持久化数据目录（跨升级保留）
+│   ├── postgres/             # PostgreSQL 数据文件（bind mount）
+│   ├── resumes/              # 简历文件
+│   ├── license/              # 授权文件；激活后写入 license.key
+│   ├── chrome-profile/       # Chrome 用户数据
+│   └── chrome-downloads/     # Chrome 下载目录
+└── backups/                  # 本地备份目录
 ```
 
 同一份通用交付包可用于：
@@ -392,13 +392,13 @@ grep -E '^(LLM_API_BASE|COMPUTE_USE_PUSH_ENABLED|COMPUTE_USE_PUSH_API_BASE)=' .e
 | `./install.sh logs search-boss` | 仅查看应用日志       |
 | `./install.sh logs postgres`    | 仅查看数据库日志     |
 | `./install.sh db-setup`         | 初始化/升级数据库    |
-| `./install.sh backup`           | 备份数据库 + 简历    |
-| `./install.sh restore DIR`      | 从备份恢复（先备份当前状态） |
-| `./install.sh upgrade`          | 离线升级：备份 → 导入镜像 → 重建容器 |
-| `./install.sh update-online VERSION` | 在线拉取指定版本镜像（禁止 latest） |
-| `./install.sh rollback DIR`     | 从备份目录回滚并重建容器 |
+| `./install.sh backup`           | 备份数据库 + data 文件归档 |
+| `./install.sh restore DIR`      | 从备份目录恢复；恢复前先自动再备份一次 |
+| `./install.sh upgrade`          | 离线升级：备份 → 导入包内 images → 重建容器 |
+| `./install.sh update-online VERSION` | 在线更新到指定非 `latest` 镜像版本 |
+| `./install.sh rollback DIR`     | 从备份目录回滚数据并重建容器 |
 | `./install.sh doctor`           | 检查 Docker、Compose、数据目录和健康状态 |
-| `./install.sh load-images`      | 导入离线镜像         |
+| `./install.sh load-images`      | 仅导入离线镜像       |
 
 ## 备份与恢复
 
@@ -410,13 +410,13 @@ grep -E '^(LLM_API_BASE|COMPUTE_USE_PUSH_ENABLED|COMPUTE_USE_PUSH_API_BASE)=' .e
 
 产出在 `backups/<日期时间>/`：
 
-| 文件             | 内容           |
-| ---------------- | -------------- |
-| `database.sql`   | 完整数据库转储 |
-| `resumes.tar.gz` | 简历文件归档   |
-| `license.tar.gz` | 授权文件归档   |
-| `chrome-profile.tar.gz` | Chrome 用户数据归档 |
-| `env.backup`     | 当前配置       |
+| 文件 | 内容 |
+| ---- | ---- |
+| `database.sql` | 完整数据库转储（PostgreSQL 运行且就绪时生成） |
+| `resumes.tar.gz` | `data/resumes/` 简历文件归档 |
+| `license.tar.gz` | `data/license/` 授权文件归档 |
+| `chrome-profile.tar.gz` | `data/chrome-profile/` 浏览器用户数据归档 |
+| `env.backup` | 当前配置 |
 
 > 当前首轮交付中，备份文件仍是**客户本地明文归档**。  
 > 请将 `backups/` 放在客户受控磁盘、加密卷或受控 NAS 中，不建议发回供应商侧存储。
@@ -427,16 +427,20 @@ grep -E '^(LLM_API_BASE|COMPUTE_USE_PUSH_ENABLED|COMPUTE_USE_PUSH_API_BASE)=' .e
 ./install.sh restore backups/20260403-120000
 ```
 
+`restore` 会先调用 `backup` 保护当前状态，再恢复 `database.sql`、`data/resumes/`、`data/license/` 和 `data/chrome-profile/`；`env.backup` 会写成 `.env.restored`，请人工核对后再决定是否覆盖当前 `.env`。
+
 ## 数据目录
 
-| 目录                   | 用途     | 说明                         |
-| ---------------------- | -------- | ---------------------------- |
-| `data/postgres/`       | 数据库   | 固定宿主机目录；Compose 项目名固定为 `search-boss` |
-| `data/resumes/`        | 简历文件 | 挂载到宿主机，容器删除不丢失 |
-| `data/license/`        | 授权文件 | 可写挂载到容器；后台激活会写入 `license.key` |
-| `data/chrome-profile/` | 浏览器状态 | 容器内 Chrome 用户数据 |
-| `data/chrome-downloads/` | 浏览器下载 | 容器内 Chrome 下载缓存 |
-| `backups/`             | 备份文件 | 宿主机本地                   |
+| 目录 | 用途 | 说明 |
+| ---- | ---- | ---- |
+| `data/postgres/` | 数据库文件 | 明确 bind mount；不会因解压目录名变化而新建空库 |
+| `data/resumes/` | 简历文件 | 挂载到容器 `/app/resumes`，容器删除不丢失 |
+| `data/license/` | 授权文件 | 可写挂载到容器 `/app/license`；后台激活会写入 `license.key` |
+| `data/chrome-profile/` | Chrome 用户数据 | 保留登录态与浏览器 profile |
+| `data/chrome-downloads/` | Chrome 下载目录 | 保留浏览器下载文件 |
+| `backups/` | 备份文件 | 宿主机本地；建议放客户受控磁盘/加密卷/NAS |
+
+`docker-compose.yml` 固定 `name: ${COMPOSE_PROJECT_NAME:-search-boss}`，`.env.template` 默认 `COMPOSE_PROJECT_NAME=search-boss`。请勿在升级时随意改名，否则 Docker 资源名会变化，可能导致误连新目录或新 volume。旧版 `resumes/`、`license/` 和 Docker named volume 会在启动时尽量非破坏性迁移到 `data/`，目标目录非空时不会覆盖。
 
 ## 支持边界（首轮）
 
@@ -612,13 +616,48 @@ chrome --remote-debugging-port=9224 --user-data-dir=$HOME/.chrome-boss-c
 
 # 第六部分：版本升级
 
-升级默认保持离线包能力：交付包内的 `images/search-boss-<version>.tar` 始终是明确版本标签，不依赖 `latest`。客户环境的 `.env`、`license/`、`resumes/` 会保留在本机；升级脚本会先执行备份，启动失败时恢复 `.env` 和交付脚本文件并尝试回滚旧版本。
+## 离线升级（默认交付包）
 
-## 方案 A：离线升级（推荐给无公网客户）
+推荐把新版本 tar.gz 解压到原安装目录旁边，然后复制旧 `.env` 和整个 `data/` 目录；Compose 项目名固定为 `search-boss`，不会因为目录名不同而切换到另一套 Docker 资源。
 
 ```bash
-# 在旧安装目录中直接指定新交付包 tar.gz
-./install.sh upgrade /path/to/search-boss-enterprise-v1.1.0.tar.gz
+# 1. 在旧版本目录先做本地备份
+./install.sh backup
+
+# 2. 解压新版本并继承客户配置与持久化数据
+tar xzf search-boss-enterprise-v1.1.0.tar.gz
+cp /old/search-boss-enterprise-v1.0.0/.env search-boss-enterprise-v1.1.0/
+cp -a /old/search-boss-enterprise-v1.0.0/data search-boss-enterprise-v1.1.0/
+cd search-boss-enterprise-v1.1.0
+
+# 3. 执行离线升级：自动备份、导入 images/、重建容器
+./install.sh upgrade
+
+# 4. 必要时执行数据库初始化/迁移
+./install.sh db-setup
+./install.sh doctor
+```
+
+## 在线更新（可选 registry 通道）
+
+在线更新仅在客户网络允许访问镜像仓库时使用。生产环境必须指定版本号，禁止使用 `latest`。
+
+```bash
+# .env 示例：registry 前缀建议以 / 结尾
+IMAGE_REGISTRY=registry.example.com/search-boss/
+IMAGE_REPOSITORY=search-boss-enterprise
+UPDATE_CHANNEL=stable
+
+./install.sh update-online 1.1.0
+./install.sh doctor
+```
+
+## 回滚
+
+```bash
+# 查看备份目录后回滚，回滚前 restore 会再次保护当前状态
+find backups -mindepth 1 -maxdepth 1 -type d | sort
+./install.sh rollback backups/20260403-120000
 ```
 
 脚本会完成：备份数据库/简历 → 解压交付包到临时目录 → 导入新离线镜像 → 复制新版 `docker-compose.yml` / `install.sh` / `.env.template` / `DEPLOY.md` → 写入 `APP_VERSION=1.1.0` → 启动并执行数据库初始化。无需手工复制 `.env` 或授权文件。
