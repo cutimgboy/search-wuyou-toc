@@ -431,7 +431,8 @@ start_host_chrome() {
 
 start() {
   init_env
-  mkdir -p resumes license
+  ensure_data_dirs
+  migrate_legacy_compose_volumes
   ensure_license_ready
   start_host_chrome
   local port
@@ -593,13 +594,163 @@ backup() {
   docker compose exec -T postgres pg_dump -U "$db_user" "$db_name" \
     > "$backup_dir/database.sql"
 
-  if [ -d resumes ] && [ "$(ls -A resumes 2>/dev/null)" ]; then
-    tar czf "$backup_dir/resumes.tar.gz" resumes/
+  if [ -d data/resumes ] && [ "$(ls -A data/resumes 2>/dev/null)" ]; then
+    tar czf "$backup_dir/resumes.tar.gz" -C data resumes
+  fi
+
+  if [ -d data/license ] && [ "$(ls -A data/license 2>/dev/null)" ]; then
+    tar czf "$backup_dir/license.tar.gz" -C data license
+  fi
+
+  if [ -d data/chrome-profile ] && [ "$(ls -A data/chrome-profile 2>/dev/null)" ]; then
+    tar czf "$backup_dir/chrome-profile.tar.gz" -C data chrome-profile
   fi
 
   cp .env "$backup_dir/env.backup"
   log_info "备份完成: $backup_dir"
   ls -lh "$backup_dir/"
+}
+
+restore() {
+  local backup_dir="${1:-}"
+  local db_user
+  local db_name
+
+  if [ -z "$backup_dir" ] || [ ! -d "$backup_dir" ]; then
+    log_error "请指定备份目录，例如: ./install.sh restore backups/20260403-120000"
+    exit 1
+  fi
+
+  init_env
+  ensure_data_dirs
+  log_warn "恢复前将先创建当前状态备份；不会删除现有 data/ 目录"
+  backup
+
+  db_user="$(get_env_value DB_USER)"
+  db_name="$(get_env_value DB_NAME)"
+  db_user="${db_user:-search_boss}"
+  db_name="${db_name:-search_boss_ops}"
+
+  if [ -f "$backup_dir/env.backup" ]; then
+    cp "$backup_dir/env.backup" ".env.restored"
+    log_info "已保存备份环境文件到 .env.restored（请人工核对后再覆盖 .env）"
+  fi
+
+  if [ -f "$backup_dir/resumes.tar.gz" ]; then
+    tar xzf "$backup_dir/resumes.tar.gz" -C data
+    log_info "已恢复 data/resumes"
+  fi
+
+  if [ -f "$backup_dir/license.tar.gz" ]; then
+    tar xzf "$backup_dir/license.tar.gz" -C data
+    log_info "已恢复 data/license"
+  fi
+
+  if [ -f "$backup_dir/chrome-profile.tar.gz" ]; then
+    tar xzf "$backup_dir/chrome-profile.tar.gz" -C data
+    log_info "已恢复 data/chrome-profile"
+  fi
+
+  if [ -f "$backup_dir/database.sql" ]; then
+    log_info "正在恢复数据库 SQL..."
+    cat "$backup_dir/database.sql" | docker compose exec -T postgres psql -U "$db_user" -d "$db_name"
+    log_info "数据库恢复完成"
+  else
+    log_warn "未找到 database.sql，跳过数据库恢复"
+  fi
+}
+
+doctor() {
+  local port
+  local compose_project
+
+  check_docker
+  init_env
+  ensure_data_dirs
+
+  compose_project="$(get_env_value COMPOSE_PROJECT_NAME)"
+  compose_project="${compose_project:-$DEFAULT_COMPOSE_PROJECT_NAME}"
+  if [ "$compose_project" != "$DEFAULT_COMPOSE_PROJECT_NAME" ]; then
+    log_warn "COMPOSE_PROJECT_NAME=${compose_project}，建议保持 ${DEFAULT_COMPOSE_PROJECT_NAME} 以稳定升级路径"
+  else
+    log_info "Compose 项目名稳定: ${compose_project}"
+  fi
+
+  docker compose config >/dev/null
+  log_info "Compose 配置校验通过"
+
+  for dir in data/postgres data/resumes data/license data/chrome-profile data/chrome-downloads; do
+    if [ -d "$dir" ]; then
+      log_info "数据目录存在: $dir"
+    else
+      log_warn "数据目录缺失: $dir"
+    fi
+  done
+
+  port="$(get_env_value PORT)"
+  port="${port:-3000}"
+  if docker compose ps >/dev/null 2>&1; then
+    docker compose ps
+  fi
+  if curl -sf "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
+    log_info "API 健康检查: 正常"
+  else
+    log_warn "API 健康检查: 当前不可用（如果服务未启动可忽略）"
+  fi
+}
+
+upgrade_offline() {
+  check_docker
+  init_env
+  log_info "升级前创建备份..."
+  backup
+  load_images
+  migrate_legacy_compose_volumes
+  docker compose up -d
+  log_info "离线升级完成"
+  status
+}
+
+update_online() {
+  local version="${1:-}"
+  local repository
+
+  check_docker
+  init_env
+  repository="$(get_env_value IMAGE_REPOSITORY)"
+  repository="${repository:-search-boss}"
+  if [ -z "$version" ]; then
+    version="$(get_env_value APP_VERSION)"
+  fi
+  if [ -z "$version" ] || [ "$version" = "latest" ]; then
+    log_error "在线更新必须指定非 latest 版本: ./install.sh update-online <version>"
+    exit 1
+  fi
+
+  log_info "升级前创建备份..."
+  backup
+  set_env_value "APP_VERSION" "$version"
+  log_info "正在拉取镜像: ${repository}:${version}"
+  docker pull "${repository}:${version}"
+  docker compose up -d
+  log_info "在线更新完成: ${repository}:${version}"
+  status
+}
+
+rollback() {
+  local backup_dir="${1:-}"
+
+  if [ -z "$backup_dir" ]; then
+    log_error "请指定回滚备份目录，例如: ./install.sh rollback backups/20260403-120000"
+    echo "可用备份:"
+    find backups -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort || true
+    exit 1
+  fi
+
+  restore "$backup_dir"
+  docker compose up -d
+  log_info "回滚流程完成: $backup_dir"
+  status
 }
 
 open_admin_url() {
