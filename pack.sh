@@ -160,8 +160,11 @@ log_info "  search-boss:${VERSION} (${BUILD_ARCH}, ${PACK_PROFILE}) 构建完成
 log_info "[2/4] 准备交付目录..."
 rm -rf "${PACK_DIR}"
 mkdir -p "${PACK_DIR}/images"
-mkdir -p "${PACK_DIR}/license"
-mkdir -p "${PACK_DIR}/resumes"
+mkdir -p "${PACK_DIR}/data/postgres"
+mkdir -p "${PACK_DIR}/data/license"
+mkdir -p "${PACK_DIR}/data/resumes"
+mkdir -p "${PACK_DIR}/data/chrome-profile"
+mkdir -p "${PACK_DIR}/data/chrome-downloads"
 mkdir -p "${PACK_DIR}/backups"
 
 # --- Step 3: 导出离线镜像 ---

@@ -828,6 +828,11 @@ usage() {
   echo "  db-setup       初始化数据库表结构"
   echo "  load-images    导入离线 Docker 镜像"
   echo "  backup         备份数据库和简历文件"
+  echo "  restore DIR    从备份目录恢复（恢复前会再次备份当前状态）"
+  echo "  upgrade        离线升级：备份 → 导入 images/ → 重建容器"
+  echo "  update-online VERSION  在线更新到指定镜像版本（禁止 latest）"
+  echo "  rollback DIR   从备份目录回滚数据并重建容器"
+  echo "  doctor         检查 Docker、Compose、数据目录和健康状态"
   echo ""
 }
 
@@ -843,5 +848,10 @@ case "${1:-}" in
   db-setup)       db_setup ;;
   load-images)    check_docker; load_images ;;
   backup)         backup ;;
+  restore)        shift; restore "${1:-}" ;;
+  update|upgrade) upgrade_offline ;;
+  update-online)  shift; update_online "${1:-}" ;;
+  rollback)       shift; rollback "${1:-}" ;;
+  doctor)         doctor ;;
   *)              usage ;;
 esac
