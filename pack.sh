@@ -154,7 +154,6 @@ docker build --no-cache --platform "linux/${BUILD_ARCH}" \
   --build-arg "BOSS_CDP_ENDPOINT_DEFAULT=${BOSS_CDP_ENDPOINT_DEFAULT}" \
   -t "search-boss:${VERSION}" \
   -f Dockerfile .
-docker tag "search-boss:${VERSION}" "search-boss:latest"
 log_info "  search-boss:${VERSION} (${BUILD_ARCH}, ${PACK_PROFILE}) 构建完成"
 
 # --- Step 2: 准备交付目录 ---
@@ -185,12 +184,16 @@ cp .env.template "${PACK_DIR}/"
 cp DEPLOY.md "${PACK_DIR}/"
 
 # 将版本号写入 docker-compose.yml 的默认值
-sed -i.bak "s|APP_VERSION:-latest|APP_VERSION:-${VERSION}|g" "${PACK_DIR}/docker-compose.yml" 2>/dev/null \
-  || sed -i '' "s|APP_VERSION:-latest|APP_VERSION:-${VERSION}|g" "${PACK_DIR}/docker-compose.yml"
+sed -i.bak -E "s|APP_VERSION:-[^}]+|APP_VERSION:-${VERSION}|g" "${PACK_DIR}/docker-compose.yml" 2>/dev/null \
+  || sed -i '' -E "s|APP_VERSION:-[^}]+|APP_VERSION:-${VERSION}|g" "${PACK_DIR}/docker-compose.yml"
 rm -f "${PACK_DIR}/docker-compose.yml.bak"
 
 # 将本次打包 profile 写入交付 env 模板，避免本地 ARM 包误启动容器内浏览器。
 set_env_default "${PACK_DIR}/.env.template" "APP_VERSION" "${VERSION}"
+set_env_default "${PACK_DIR}/.env.template" "IMAGE_REGISTRY" "${IMAGE_REGISTRY:-}"
+set_env_default "${PACK_DIR}/.env.template" "IMAGE_REPOSITORY" "${IMAGE_REPOSITORY:-search-boss}"
+set_env_default "${PACK_DIR}/.env.template" "UPDATE_CHANNEL" "${UPDATE_CHANNEL:-stable}"
+set_env_default "${PACK_DIR}/.env.template" "UPDATE_CHECK_URL" "${UPDATE_CHECK_URL:-}"
 set_env_default "${PACK_DIR}/.env.template" "PACK_PROFILE" "${PACK_PROFILE}"
 if [ "$PACK_PROFILE" = "local-arm-dev" ]; then
   set_env_default "${PACK_DIR}/.env.template" "CHROME_AUTO_START" "false"
@@ -249,5 +252,6 @@ log_info "交付目录已就绪: ${PACK_DIR}/"
 log_info "架构: ${BUILD_ARCH}"
 log_info "浏览器配置: ${PACK_PROFILE}"
 log_info "授权服务器: 已剥离（独立仓库 ../search-boss-license-server）"
+log_info "更新策略: 离线包内置 search-boss:${VERSION}；在线更新需显式版本号/UPDATE_CHECK_URL，禁止 latest"
 log_info "Tunnel 子系统: $([ "$WITH_TUNNEL" = "true" ] && echo "已包含（内部）" || echo "已剥离（客户交付）")"
 log_info "下一步: 通过 deliver.sh 生成通用交付包；授权码由独立供应商授权服务器签发"
