@@ -1074,7 +1074,10 @@ case "${1:-}" in
   db-setup)       db_setup ;;
   load-images)    check_docker; load_images ;;
   backup)         backup ;;
-  update)         shift; online_update "${1:-}" ;;
-  upgrade)        shift; upgrade "${1:-}" ;;
+  restore)        shift; restore "${1:-}" ;;
+  update|upgrade) upgrade_offline ;;
+  update-online)  shift; update_online "${1:-}" ;;
+  rollback)       shift; rollback "${1:-}" ;;
+  doctor)         doctor ;;
   *)              usage ;;
 esac
