@@ -678,7 +678,7 @@ UPDATE_CHANNEL=stable
 
 ## 页面在线升级（软件化入口）
 
-后台 `系统状态 → 版本更新` 会显示当前版本、更新通道、最近检查结果和升级日志。系统管理员可在页面点击“检查更新”，该动作读取 `.env` 中的 `UPDATE_CHECK_URL`，支持返回纯版本号、`version: 1.1.0` 或 JSON：
+后台 `系统状态 → 版本更新` 会显示当前版本、更新通道、最近检查结果和升级日志。系统管理员可在页面点击“检查更新”，该动作读取 `.env` 中的 `UPDATE_CHECK_URL`。推荐将它配置为供应商控制台的公开更新接口，例如 `https://license.example.com/api/updates/search-boss`；同时仍兼容返回纯版本号、`version: 1.1.0` 或 JSON：
 
 ```json
 {
@@ -719,7 +719,7 @@ find backups -mindepth 1 -maxdepth 1 -type d | sort
 IMAGE_REGISTRY=registry.example.com/search-boss/   # 留空表示本地离线镜像；配置时建议以 / 结尾
 IMAGE_REPOSITORY=search-boss-enterprise
 UPDATE_CHANNEL=stable
-UPDATE_CHECK_URL=https://updates.example.com/search-boss
+UPDATE_CHECK_URL=https://license.example.com/api/updates/search-boss
 ```
 
 然后执行明确版本更新：
@@ -775,7 +775,7 @@ rm -rf data/postgres
 | `IMAGE_REGISTRY`      | 否   | 空                                 | 可选在线镜像仓库前缀，留空使用离线镜像 |
 | `IMAGE_REPOSITORY`    | 否   | `search-boss`                      | 可选在线镜像仓库名称 |
 | `UPDATE_CHANNEL`      | 否   | `stable`                           | 更新检查通道 |
-| `UPDATE_CHECK_URL`    | 否   | 空                                 | 可选版本检查接口 |
+| `UPDATE_CHECK_URL`    | 否   | 空                                 | 可选版本检查接口；供应商控制台默认路径为 `/api/updates/search-boss` |
 | `SELF_UPGRADE_ENABLED` | 否  | `false`                            | 是否允许后台页面触发受控在线升级 |
 
 ## 附录 B：常见问题
