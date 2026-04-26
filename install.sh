@@ -699,7 +699,7 @@ sync_postgres_password_from_env() {
     return
   fi
 
-  if ! docker compose ps -q postgres >/dev/null 2>&1; then
+  if [ -z "$(docker compose ps -q postgres 2>/dev/null)" ]; then
     return
   fi
 
@@ -810,8 +810,13 @@ backup() {
   mkdir -p "$backup_dir"
 
   log_info "正在备份数据..."
-  docker compose exec -T postgres pg_dump -U "$db_user" "$db_name" \
-    > "$backup_dir/database.sql"
+  if [ -n "$(docker compose ps -q postgres 2>/dev/null)" ] \
+    && docker compose exec -T postgres pg_isready -U "$db_user" -d "$db_name" >/dev/null 2>&1; then
+    docker compose exec -T postgres pg_dump -U "$db_user" "$db_name" \
+      > "$backup_dir/database.sql"
+  else
+    log_warn "PostgreSQL 未运行或未就绪，跳过 database.sql；文件类数据仍会备份"
+  fi
 
   if [ -d data/resumes ] && [ "$(ls -A data/resumes 2>/dev/null)" ]; then
     tar czf "$backup_dir/resumes.tar.gz" -C data resumes
