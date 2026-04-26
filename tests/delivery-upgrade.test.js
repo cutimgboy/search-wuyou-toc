@@ -40,12 +40,13 @@ test('install.sh exposes guarded backup restore upgrade rollback and doctor flow
   assert.match(install, /doctor\(\)/);
 
   assert.match(install, /backup\n\s+load_images\n\s+migrate_legacy_compose_volumes\n\s+docker compose up -d/);
-  assert.match(install, /\[ "\$version" = "latest" \]/);
-  assert.match(install, /image_ref="\$\{registry\}\$\{repository\}:\$\{version\}"/);
-  assert.match(install, /docker pull "\$\{image_ref\}"/);
+  assert.match(install, /\[ "\$target_version" = "latest" \]/);
+  assert.match(install, /target_image="\$\(build_image_ref "\$target_version"\)"/);
+  assert.match(install, /docker pull "\$target_image"/);
   assert.match(install, /restore\)\s+shift; restore "\$\{1:-\}" ;;/);
-  assert.match(install, /update\|upgrade\) upgrade_offline ;;/);
-  assert.match(install, /update-online\)\s+shift; update_online "\$\{1:-\}" ;;/);
+  assert.match(install, /update\)\s+shift; online_update "\$\{1:-\}" ;;/);
+  assert.match(install, /update-online\)\s+shift; online_update "\$\{1:-\}" ;;/);
+  assert.match(install, /upgrade\)\s+shift; upgrade "\$\{1:-\}" ;;/);
   assert.match(install, /rollback\)\s+shift; rollback "\$\{1:-\}" ;;/);
   assert.match(install, /doctor\)\s+doctor ;;/);
 });
@@ -74,6 +75,5 @@ test('delivery metadata supports pinned registry updates without latest', () => 
   assert.match(deliver, /image_tag:\s+\$\{VERSION\}/);
   assert.match(deliver, /update_channel:/);
   assert.match(deliver, /offline_upgrade:\s+install\.sh upgrade/);
-  assert.match(deliver, /online_update:\s+install\.sh update-online <version>/);
+  assert.match(deliver, /online_update:\s+install\.sh update <version>/);
 });
-

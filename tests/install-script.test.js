@@ -41,7 +41,7 @@ test('compose delivery uses stable project name and explicit data directories', 
   const pack = read('pack.sh');
 
   assert.match(compose, /^name: \$\{COMPOSE_PROJECT_NAME:-search-boss\}/m);
-  assert.match(compose, /image: \$\{IMAGE_REPOSITORY:-search-boss\}:\$\{APP_VERSION:-latest\}/);
+  assert.match(compose, /image: \$\{IMAGE_REGISTRY:-\}\$\{IMAGE_REPOSITORY:-search-boss\}:\$\{APP_VERSION:-1\.0\.0\}/);
   assert.match(compose, /- \.\/data\/postgres:\/var\/lib\/postgresql\/data/);
   assert.match(compose, /- \.\/data\/resumes:\/app\/resumes/);
   assert.match(compose, /- \.\/data\/license:\/app\/license/);
@@ -67,8 +67,8 @@ test('install.sh exposes safe lifecycle commands for productized upgrades', () =
   assert.match(install, /upgrade_offline\(\)/);
   assert.match(install, /update_online\(\)/);
   assert.match(install, /rollback\(\)/);
-  assert.match(install, /update-online VERSION/);
-  assert.match(install, /禁止 latest/);
+  assert.match(install, /update-online \[版本\]/);
+  assert.match(install, /禁止使用 latest/);
   assert.match(install, /恢复前将先创建当前状态备份/);
 });
 

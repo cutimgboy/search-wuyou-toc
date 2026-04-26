@@ -138,12 +138,24 @@ elif command -v shasum &>/dev/null; then
 fi
 
 MANIFEST_FILE="dist/${PACK_NAME}.manifest.txt"
+MANIFEST_ENV_FILE="dist/${PACK_NAME}/.env.template"
 MANIFEST_CUSTOMER="generic-post-install-activation"
 MANIFEST_LICENSE_INCLUDED="no"
 MANIFEST_ACTIVATION_METHOD="online-code-or-offline-signed-license"
 MANIFEST_FINGERPRINT="activation-time"
 MANIFEST_EXPIRES="activation-time"
 MANIFEST_MAX_HR="activation-time"
+MANIFEST_ARCH="${BUILD_ARCH:-$(uname -m)}"
+case "$MANIFEST_ARCH" in
+  x86_64) MANIFEST_ARCH="amd64" ;;
+  aarch64) MANIFEST_ARCH="arm64" ;;
+esac
+MANIFEST_PROFILE="${PACK_PROFILE:-}"
+if [ -z "$MANIFEST_PROFILE" ] && [ -f "$MANIFEST_ENV_FILE" ]; then
+  MANIFEST_PROFILE="$(grep '^PACK_PROFILE=' "$MANIFEST_ENV_FILE" | tail -1 | cut -d= -f2-)"
+fi
+MANIFEST_PROFILE="${MANIFEST_PROFILE:-server-amd64-prod}"
+MANIFEST_IMAGE_REGISTRY="${IMAGE_REGISTRY:-}"
 MANIFEST_IMAGE_REPOSITORY="${IMAGE_REPOSITORY:-search-boss}"
 MANIFEST_UPDATE_CHANNEL="${UPDATE_CHANNEL:-stable}"
 MANIFEST_UPDATE_CHECK_URL="${UPDATE_CHECK_URL:-}"
@@ -163,6 +175,7 @@ activation_method: ${MANIFEST_ACTIVATION_METHOD}
 fingerprint:      ${MANIFEST_FINGERPRINT}
 expires:          ${MANIFEST_EXPIRES}
 max_hr:           ${MANIFEST_MAX_HR}
+image_registry:   ${MANIFEST_IMAGE_REGISTRY}
 image_repository: ${MANIFEST_IMAGE_REPOSITORY}
 image_tag:        ${VERSION}
 update_channel:   ${MANIFEST_UPDATE_CHANNEL}

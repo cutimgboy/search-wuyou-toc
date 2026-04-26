@@ -6,6 +6,8 @@ cd "$SCRIPT_DIR"
 
 APP_NAME="search-boss"
 VERSION="${APP_VERSION:-1.0.0}"
+DEFAULT_COMPOSE_PROJECT_NAME="search-boss"
+POSTGRES_IMAGE="postgres:16.13-alpine"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -108,6 +110,7 @@ ensure_env_file() {
     log_info "正在生成最小 .env 配置文件..."
     cat > .env <<'ENVEOF'
 APP_VERSION=1.0.0
+COMPOSE_PROJECT_NAME=search-boss
 IMAGE_REGISTRY=
 IMAGE_REPOSITORY=search-boss
 UPDATE_CHANNEL=stable
@@ -959,29 +962,7 @@ upgrade_offline() {
 }
 
 update_online() {
-  local version="${1:-}"
-  local repository
-
-  check_docker
-  init_env
-  repository="$(get_env_value IMAGE_REPOSITORY)"
-  repository="${repository:-search-boss}"
-  if [ -z "$version" ]; then
-    version="$(get_env_value APP_VERSION)"
-  fi
-  if [ -z "$version" ] || [ "$version" = "latest" ]; then
-    log_error "在线更新必须指定非 latest 版本: ./install.sh update-online <version>"
-    exit 1
-  fi
-
-  log_info "升级前创建备份..."
-  backup
-  set_env_value "APP_VERSION" "$version"
-  log_info "正在拉取镜像: ${repository}:${version}"
-  docker pull "${repository}:${version}"
-  docker compose up -d
-  log_info "在线更新完成: ${repository}:${version}"
-  status
+  online_update "$@"
 }
 
 rollback() {
@@ -1075,8 +1056,12 @@ usage() {
   echo "  db-setup       初始化数据库表结构"
   echo "  load-images    导入离线 Docker 镜像"
   echo "  backup         备份数据库和简历文件"
+  echo "  restore DIR    从备份恢复（恢复前自动备份当前状态）"
   echo "  update [版本]   在线拉取明确版本镜像并升级（也可由 UPDATE_CHECK_URL 获取版本）"
-  echo "  upgrade <版本|tar.gz>  在线升级或导入离线交付包升级"
+  echo "  update-online [版本]  同 update，兼容旧命令名"
+  echo "  upgrade [版本|tar.gz] 无参数=使用当前包内离线镜像升级；tar.gz=导入新离线包；版本=在线升级"
+  echo "  rollback DIR   从备份目录回滚并重建容器"
+  echo "  doctor         检查 Docker、Compose、数据目录和健康状态"
   echo ""
 }
 
@@ -1092,7 +1077,11 @@ case "${1:-}" in
   db-setup)       db_setup ;;
   load-images)    check_docker; load_images ;;
   backup)         backup ;;
+  restore)        shift; restore "${1:-}" ;;
   update)         shift; online_update "${1:-}" ;;
+  update-online)  shift; online_update "${1:-}" ;;
   upgrade)        shift; upgrade "${1:-}" ;;
+  rollback)       shift; rollback "${1:-}" ;;
+  doctor)         doctor ;;
   *)              usage ;;
 esac
