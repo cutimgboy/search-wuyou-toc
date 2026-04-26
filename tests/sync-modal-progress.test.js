@@ -72,6 +72,46 @@ function loadBrowserAppContext({ nodes } = {}) {
   return context;
 }
 
+test('system status view renders health content for system admin instead of leaving resource content', () => {
+  const nodes = {
+    app: { innerHTML: '<section>资源管理旧内容</section>' },
+    'page-eyebrow': { textContent: '' },
+    'page-title': { textContent: '' },
+    'page-description': { textContent: '' }
+  };
+  const renderErrors = [];
+  const context = loadBrowserAppContext({
+    nodes,
+    consoleOverride: {
+      ...console,
+      error: (...args) => renderErrors.push(args)
+    }
+  });
+
+  vm.runInContext(`
+    state.currentUser = { role: 'system_admin', name: '管理员' };
+    state.summary = { activeRun: null, kpis: {}, queues: {}, health: { api: 'ok', database: 'ok' } };
+    state.licenseStatus = { disabled: true, message: '未启用授权校验' };
+    state.licenseFingerprint = 'fingerprint';
+    state.updateCenter.status = {
+      currentVersion: '1.0.0',
+      channel: 'stable',
+      updateCheckUrlConfigured: false,
+      selfUpgradeEnabled: false,
+      readiness: { ready: false, blockers: ['self_upgrade_disabled'] },
+      latest: null,
+      job: null
+    };
+    state.view = 'health';
+    render();
+  `, context);
+
+  assert.equal(renderErrors.length, 0);
+  assert.match(nodes.app.innerHTML, /id="version-update-card"/);
+  assert.match(nodes.app.innerHTML, /基础服务健康检查/);
+  assert.doesNotMatch(nodes.app.innerHTML, /资源管理旧内容/);
+});
+
 test('buildSyncStages keeps request stage done after bootstrap event scrolls out of the visible log window', () => {
   let progress = createSyncModalProgress();
   progress = updateSyncModalProgress(progress, { eventType: 'schedule_triggered' });

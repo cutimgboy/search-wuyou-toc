@@ -1455,7 +1455,7 @@ async function activateLicenseFromApp() {
 }
 
 async function loadUpdateCenter() {
-  if (!isSystemAdmin()) {
+  if (!isSysAdmin()) {
     return;
   }
   state.updateCenter.loading = true;
@@ -5977,7 +5977,7 @@ function renderLicenseManagementCard() {
 }
 
 function renderUpdateCenterCard() {
-  if (!isSystemAdmin()) {
+  if (!isSysAdmin()) {
     return '';
   }
 
