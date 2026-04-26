@@ -106,7 +106,7 @@ rm -f "$FINAL_TAR"
 
 # ==== Step 3: 授权策略自检 ====
 log_info "[3/5] 跳过授权注入：生成通用安装包"
-rm -f "dist/${PACK_NAME}/license/license.key"
+rm -f "dist/${PACK_NAME}/data/license/license.key" "dist/${PACK_NAME}/license/license.key"
 if find "dist/${PACK_NAME}" -type f -path '*/scripts/*' | grep -E '(generate.*license|license.*server)' >/dev/null; then
   log_error "交付包含供应商授权脚本，中止"
   exit 1
@@ -144,17 +144,21 @@ MANIFEST_ACTIVATION_METHOD="online-code-or-offline-signed-license"
 MANIFEST_FINGERPRINT="activation-time"
 MANIFEST_EXPIRES="activation-time"
 MANIFEST_MAX_HR="activation-time"
-MANIFEST_IMAGE_REPOSITORY="${IMAGE_REPOSITORY:-search-boss}"
-MANIFEST_UPDATE_CHANNEL="${UPDATE_CHANNEL:-stable}"
-MANIFEST_UPDATE_CHECK_URL="${UPDATE_CHECK_URL:-}"
-MANIFEST_IMAGE_REPOSITORY="${IMAGE_REPOSITORY:-search-boss}"
-MANIFEST_UPDATE_CHANNEL="${UPDATE_CHANNEL:-stable}"
-MANIFEST_UPDATE_CHECK_URL="${UPDATE_CHECK_URL:-}"
+MANIFEST_ARCH="$(uname -m)"
+MANIFEST_PROFILE="$(grep '^PACK_PROFILE=' "dist/${PACK_NAME}/.env.template" | tail -1 | cut -d= -f2-)"
+MANIFEST_IMAGE_REPOSITORY="$(grep '^IMAGE_REPOSITORY=' "dist/${PACK_NAME}/.env.template" | tail -1 | cut -d= -f2-)"
+MANIFEST_UPDATE_CHANNEL="$(grep '^UPDATE_CHANNEL=' "dist/${PACK_NAME}/.env.template" | tail -1 | cut -d= -f2-)"
+MANIFEST_UPDATE_CHECK_URL="$(grep '^UPDATE_CHECK_URL=' "dist/${PACK_NAME}/.env.template" | tail -1 | cut -d= -f2-)"
 
 cat > "$MANIFEST_FILE" <<MANIFESTEOF
 search-boss enterprise delivery manifest
 =========================================
 version:          ${VERSION}
+arch:             ${MANIFEST_ARCH}
+profile:          ${MANIFEST_PROFILE}
+image_repository: ${MANIFEST_IMAGE_REPOSITORY}
+update_channel:   ${MANIFEST_UPDATE_CHANNEL}
+update_check_url: ${MANIFEST_UPDATE_CHECK_URL}
 customer:         ${MANIFEST_CUSTOMER}
 license_included: ${MANIFEST_LICENSE_INCLUDED}
 activation_method: ${MANIFEST_ACTIVATION_METHOD}

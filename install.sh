@@ -305,7 +305,7 @@ ensure_license_ready() {
 
   if [ "$profile" = "local-arm-dev" ]; then
     set_env_value "LICENSE_FILE" ""
-    log_info "本地调试未发现 license/license.key，已关闭授权校验"
+    log_info "本地调试未发现 data/license/license.key，已关闭授权校验"
     return
   fi
 
