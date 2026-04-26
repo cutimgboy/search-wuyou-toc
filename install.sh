@@ -551,10 +551,8 @@ prepare_env() {
   ensure_env_file
   ensure_app_version
   ensure_env_value "COMPOSE_PROJECT_NAME" "$DEFAULT_COMPOSE_PROJECT_NAME"
-  ensure_env_value "IMAGE_REGISTRY" ""
   ensure_env_value "IMAGE_REPOSITORY" "search-boss"
   ensure_env_value "UPDATE_CHANNEL" "stable"
-  ensure_env_value "UPDATE_CHECK_URL" ""
   ensure_env_value "DB_PASSWORD" "$(generate_random)"
   ensure_env_value "AGENT_TOKEN" "$(generate_random)"
   ensure_env_value "SESSION_SECRET" "$(generate_random)"
@@ -824,7 +822,7 @@ backup() {
   mkdir -p "$backup_dir"
 
   log_info "正在备份数据..."
-  if docker compose ps -q postgres >/dev/null 2>&1 \
+  if [ -n "$(docker compose ps -q postgres 2>/dev/null)" ] \
     && docker compose exec -T postgres pg_isready -U "$db_user" -d "$db_name" >/dev/null 2>&1; then
     docker compose exec -T postgres pg_dump -U "$db_user" "$db_name" \
       > "$backup_dir/database.sql"
@@ -891,6 +889,19 @@ restore() {
 
   if [ -f "$backup_dir/database.sql" ]; then
     log_info "正在恢复数据库 SQL..."
+    docker compose up -d postgres
+    local retries=30
+    while [ $retries -gt 0 ]; do
+      if docker compose exec -T postgres pg_isready -U "$db_user" -d "$db_name" >/dev/null 2>&1; then
+        break
+      fi
+      retries=$((retries - 1))
+      sleep 2
+    done
+    if [ $retries -eq 0 ]; then
+      log_error "PostgreSQL 未就绪，无法恢复 database.sql"
+      exit 1
+    fi
     cat "$backup_dir/database.sql" | docker compose exec -T postgres psql -U "$db_user" -d "$db_name"
     log_info "数据库恢复完成"
   else
@@ -951,13 +962,10 @@ upgrade_offline() {
 
 update_online() {
   local version="${1:-}"
-  local registry
   local repository
-  local image_ref
 
   check_docker
   init_env
-  registry="$(get_env_value IMAGE_REGISTRY)"
   repository="$(get_env_value IMAGE_REPOSITORY)"
   repository="${repository:-search-boss}"
   if [ -z "$version" ]; then
@@ -968,14 +976,13 @@ update_online() {
     exit 1
   fi
 
-  image_ref="${registry}${repository}:${version}"
   log_info "升级前创建备份..."
   backup
   set_env_value "APP_VERSION" "$version"
-  log_info "正在拉取镜像: ${image_ref}"
-  docker pull "${image_ref}"
+  log_info "正在拉取镜像: ${repository}:${version}"
+  docker pull "${repository}:${version}"
   docker compose up -d
-  log_info "在线更新完成: ${image_ref}"
+  log_info "在线更新完成: ${repository}:${version}"
   status
 }
 
@@ -1070,8 +1077,11 @@ usage() {
   echo "  db-setup       初始化数据库表结构"
   echo "  load-images    导入离线 Docker 镜像"
   echo "  backup         备份数据库和简历文件"
-  echo "  update [版本]   在线拉取明确版本镜像并升级（也可由 UPDATE_CHECK_URL 获取版本）"
-  echo "  upgrade <版本|tar.gz>  在线升级或导入离线交付包升级"
+  echo "  restore DIR    从备份目录恢复（恢复前会再次备份当前状态）"
+  echo "  upgrade        离线升级：备份 → 导入 images/ → 重建容器"
+  echo "  update-online VERSION  在线更新到指定镜像版本（禁止 latest）"
+  echo "  rollback DIR   从备份目录回滚数据并重建容器"
+  echo "  doctor         检查 Docker、Compose、数据目录和健康状态"
   echo ""
 }
 
