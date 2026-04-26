@@ -35,6 +35,43 @@ test('install.sh setup runs images, env, chrome, services and db in one path', (
   assert.match(install, /数据库密码已与当前 \.env 对齐/);
 });
 
+test('compose delivery uses stable project name and explicit data directories', () => {
+  const compose = read('docker-compose.yml');
+  const envTemplate = read('.env.template');
+  const pack = read('pack.sh');
+
+  assert.match(compose, /^name: \$\{COMPOSE_PROJECT_NAME:-search-boss\}/m);
+  assert.match(compose, /image: \$\{IMAGE_REPOSITORY:-search-boss\}:\$\{APP_VERSION:-latest\}/);
+  assert.match(compose, /- \.\/data\/postgres:\/var\/lib\/postgresql\/data/);
+  assert.match(compose, /- \.\/data\/resumes:\/app\/resumes/);
+  assert.match(compose, /- \.\/data\/license:\/app\/license/);
+  assert.match(compose, /- \.\/data\/chrome-profile:\/app\/\.chrome-profile/);
+  assert.match(compose, /- \.\/data\/chrome-downloads:\/app\/\.chrome-downloads/);
+  assert.doesNotMatch(compose, /^volumes:/m);
+  assert.match(envTemplate, /COMPOSE_PROJECT_NAME=search-boss/);
+  assert.match(envTemplate, /IMAGE_REPOSITORY=search-boss/);
+  assert.match(envTemplate, /UPDATE_CHANNEL=stable/);
+  assert.match(pack, /data\/postgres/);
+  assert.match(pack, /data\/chrome-downloads/);
+});
+
+test('install.sh exposes safe lifecycle commands for productized upgrades', () => {
+  const install = read('install.sh');
+
+  assert.match(install, /ensure_data_dirs\(\)/);
+  assert.match(install, /migrate_legacy_compose_volumes\(\)/);
+  assert.match(install, /label=com\.docker\.compose\.volume=pgdata/);
+  assert.match(install, /backup\(\)/);
+  assert.match(install, /restore\(\)/);
+  assert.match(install, /doctor\(\)/);
+  assert.match(install, /upgrade_offline\(\)/);
+  assert.match(install, /update_online\(\)/);
+  assert.match(install, /rollback\(\)/);
+  assert.match(install, /update-online VERSION/);
+  assert.match(install, /禁止 latest/);
+  assert.match(install, /恢复前将先创建当前状态备份/);
+});
+
 test('install.sh reads .env safely instead of sourcing placeholder values', () => {
   const install = read('install.sh');
 

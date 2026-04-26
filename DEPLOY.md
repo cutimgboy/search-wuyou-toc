@@ -95,8 +95,12 @@ search-boss-enterprise-v1.0.0/
 ├── images/                   # 离线 Docker 镜像
 │   ├── search-boss-1.0.0.tar
 │   └── postgres-16.13-alpine.tar
-├── license/                  # 授权目录；通用包默认为空，激活后写入 license.key
-├── resumes/                  # 简历存储目录
+├── data/                     # 持久化客户数据（升级时保留）
+│   ├── postgres/             # PostgreSQL 数据目录
+│   ├── resumes/              # 简历存储目录
+│   ├── license/              # 授权目录；激活后写入 license.key
+│   ├── chrome-profile/       # 容器 Chrome 用户数据
+│   └── chrome-downloads/     # 容器 Chrome 下载目录
 └── backups/                  # 备份目录
 ```
 
@@ -389,6 +393,11 @@ grep -E '^(LLM_API_BASE|COMPUTE_USE_PUSH_ENABLED|COMPUTE_USE_PUSH_API_BASE)=' .e
 | `./install.sh logs postgres`    | 仅查看数据库日志     |
 | `./install.sh db-setup`         | 初始化/升级数据库    |
 | `./install.sh backup`           | 备份数据库 + 简历    |
+| `./install.sh restore DIR`      | 从备份恢复（先备份当前状态） |
+| `./install.sh upgrade`          | 离线升级：备份 → 导入镜像 → 重建容器 |
+| `./install.sh update-online VERSION` | 在线拉取指定版本镜像（禁止 latest） |
+| `./install.sh rollback DIR`     | 从备份目录回滚并重建容器 |
+| `./install.sh doctor`           | 检查 Docker、Compose、数据目录和健康状态 |
 | `./install.sh load-images`      | 导入离线镜像         |
 
 ## 备份与恢复
@@ -405,6 +414,8 @@ grep -E '^(LLM_API_BASE|COMPUTE_USE_PUSH_ENABLED|COMPUTE_USE_PUSH_API_BASE)=' .e
 | ---------------- | -------------- |
 | `database.sql`   | 完整数据库转储 |
 | `resumes.tar.gz` | 简历文件归档   |
+| `license.tar.gz` | 授权文件归档   |
+| `chrome-profile.tar.gz` | Chrome 用户数据归档 |
 | `env.backup`     | 当前配置       |
 
 > 当前首轮交付中，备份文件仍是**客户本地明文归档**。  
@@ -413,22 +424,19 @@ grep -E '^(LLM_API_BASE|COMPUTE_USE_PUSH_ENABLED|COMPUTE_USE_PUSH_API_BASE)=' .e
 ### 恢复
 
 ```bash
-# 恢复数据库
-cat backups/20260403-120000/database.sql | \
-  docker compose exec -T postgres psql -U search_boss search_boss_ops
-
-# 恢复简历
-tar xzf backups/20260403-120000/resumes.tar.gz
+./install.sh restore backups/20260403-120000
 ```
 
 ## 数据目录
 
 | 目录                   | 用途     | 说明                         |
 | ---------------------- | -------- | ---------------------------- |
-| `resumes/`             | 简历文件 | 挂载到宿主机，容器删除不丢失 |
-| `license/`             | 授权文件 | 可写挂载到容器；后台激活会写入 `license.key` |
+| `data/postgres/`       | 数据库   | 固定宿主机目录；Compose 项目名固定为 `search-boss` |
+| `data/resumes/`        | 简历文件 | 挂载到宿主机，容器删除不丢失 |
+| `data/license/`        | 授权文件 | 可写挂载到容器；后台激活会写入 `license.key` |
+| `data/chrome-profile/` | 浏览器状态 | 容器内 Chrome 用户数据 |
+| `data/chrome-downloads/` | 浏览器下载 | 容器内 Chrome 下载缓存 |
 | `backups/`             | 备份文件 | 宿主机本地                   |
-| Docker Volume `pgdata` | 数据库   | Docker 命名卷管理            |
 
 ## 支持边界（首轮）
 
@@ -608,20 +616,29 @@ chrome --remote-debugging-port=9224 --user-data-dir=$HOME/.chrome-boss-c
 # 1. 备份
 ./install.sh backup
 
-# 2. 解压新版本（保留旧的 .env、license/、resumes/）
+# 2. 解压新版本（保留旧的 .env、data/）
 tar xzf search-boss-enterprise-v1.1.0.tar.gz
 cp /old/.env search-boss-enterprise-v1.1.0/
-cp -r /old/license search-boss-enterprise-v1.1.0/
+cp -r /old/data search-boss-enterprise-v1.1.0/
 cd search-boss-enterprise-v1.1.0
 
-# 3. 导入新镜像
-./install.sh load-images
+# 3. 离线升级（会再次备份、导入 images/、重建容器）
+./install.sh upgrade
 
-# 4. 重启
-./install.sh restart
-
-# 5. 如有数据库变更
+# 4. 如有数据库变更
 ./install.sh db-setup
+```
+
+在线更新场景可配置 `.env` 中的 `IMAGE_REPOSITORY` 后执行：
+
+```bash
+./install.sh update-online 1.1.0
+```
+
+生产环境不要使用 `latest`；回滚使用升级前自动生成的备份目录：
+
+```bash
+./install.sh rollback backups/20260403-120000
 ```
 
 ---
@@ -633,10 +650,10 @@ cd search-boss-enterprise-v1.1.0
 ./install.sh stop
 
 # 彻底清除数据库（不可逆）
-docker volume rm search-boss_pgdata
+rm -rf data/postgres
 ```
 
-`resumes/` 目录保留在宿主机，不随容器删除。
+`data/resumes/` 和 `data/license/` 目录保留在宿主机，不随容器删除。
 
 ---
 
@@ -660,6 +677,9 @@ docker volume rm search-boss_pgdata
 | `SOURCE_LOOP_ENABLED` | 否   | `true`                             | 启用寻源循环     |
 | `LLM_MODEL`           | 否   | `gpt-5.4`                          | LLM 模型         |
 | `APP_VERSION`         | 否   | `latest`                           | 镜像版本标签     |
+| `COMPOSE_PROJECT_NAME`| 否   | `search-boss`                      | 固定 Compose 项目名 |
+| `IMAGE_REPOSITORY`    | 否   | `search-boss`                      | 在线更新镜像仓库 |
+| `UPDATE_CHANNEL`      | 否   | `stable`                           | 更新通道元数据   |
 
 ## 附录 B：常见问题
 

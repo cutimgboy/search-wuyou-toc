@@ -47,8 +47,14 @@ test('compose and env template expose browser profile runtime overrides', () => 
   assert.match(compose, /CHROME_AUTO_START: \"?\$\{CHROME_AUTO_START:-true\}\"?/);
   assert.match(compose, /LICENSE_FILE: \"?\$\{LICENSE_FILE:-\}\"?/);
   assert.match(compose, /LICENSE_ACTIVATION_SERVER_URL: \"?\$\{LICENSE_ACTIVATION_SERVER_URL:-\}\"?/);
+  assert.match(compose, /^name: \$\{COMPOSE_PROJECT_NAME:-search-boss\}/m);
+  assert.match(compose, /data\/license:\/app\/license/);
+  assert.match(compose, /data\/postgres:\/var\/lib\/postgresql\/data/);
   assert.doesNotMatch(compose, /LICENSE_SERVER_/);
   assert.match(envTemplate, /PACK_PROFILE=server-amd64-prod/);
+  assert.match(envTemplate, /COMPOSE_PROJECT_NAME=search-boss/);
+  assert.match(envTemplate, /IMAGE_REPOSITORY=search-boss/);
+  assert.match(envTemplate, /UPDATE_CHANNEL=stable/);
   assert.match(envTemplate, /LICENSE_FILE=\/app\/license\/license\.key/);
   assert.match(envTemplate, /在线激活优先/);
   assert.match(envTemplate, /LICENSE_ACTIVATION_SERVER_URL=/);
@@ -71,6 +77,9 @@ test('delivery scripts default to generic post-install activation package', () =
   assert.match(deliver, /license_included: \${MANIFEST_LICENSE_INCLUDED}/);
   assert.match(deliver, /activation_method: \${MANIFEST_ACTIVATION_METHOD}/);
   assert.match(deliver, /online-code-or-offline-signed-license/);
+  assert.match(deliver, /profile: +\$\{MANIFEST_PROFILE\}/);
+  assert.match(deliver, /image_repository: \${MANIFEST_IMAGE_REPOSITORY}/);
+  assert.match(deliver, /update_channel: +\$\{MANIFEST_UPDATE_CHANNEL\}/);
   assert.doesNotMatch(deliver, /--private-key-file/);
   assert.doesNotMatch(deliver, /generate-license\.js/);
   assert.doesNotMatch(deliver, /--customer 参数必填/);
