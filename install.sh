@@ -386,6 +386,37 @@ start() {
   log_info "=============================="
 }
 
+sync_postgres_password_from_env() {
+  local db_user
+  local db_name
+  local db_password
+  local password_sql
+
+  db_user="$(get_env_value DB_USER)"
+  db_name="$(get_env_value DB_NAME)"
+  db_password="$(get_env_value DB_PASSWORD)"
+  db_user="${db_user:-search_boss}"
+  db_name="${db_name:-search_boss_ops}"
+
+  if [ -z "$db_password" ]; then
+    return
+  fi
+
+  if ! docker compose ps -q postgres >/dev/null 2>&1; then
+    return
+  fi
+
+  password_sql="${db_password//\'/\'\'}"
+  if docker compose exec -T -u postgres postgres psql -U "$db_user" -d "$db_name" \
+    -v ON_ERROR_STOP=1 \
+    -c "ALTER USER \"${db_user}\" WITH PASSWORD '${password_sql}';" \
+    >/dev/null 2>&1; then
+    log_info "数据库密码已与当前 .env 对齐"
+  else
+    log_warn "未能自动同步数据库密码；如复用旧数据卷，请确认 .env 中 DB_PASSWORD 与旧库一致"
+  fi
+}
+
 stop() {
   log_info "正在停止服务..."
   docker compose down
@@ -401,6 +432,7 @@ restart() {
 db_setup() {
   init_env
   log_info "正在初始化数据库..."
+  sync_postgres_password_from_env
   docker compose exec search-boss node scripts/setup-db.js
   log_info "数据库初始化完成"
 }
@@ -519,6 +551,7 @@ setup_common() {
   start
 
   log_info "正在初始化数据库..."
+  sync_postgres_password_from_env
   docker compose exec search-boss node scripts/setup-db.js
   log_info "数据库初始化完成"
   sync_local_browser_endpoint

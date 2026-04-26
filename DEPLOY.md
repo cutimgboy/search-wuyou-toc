@@ -132,29 +132,13 @@ LICENSE_ACTIVATION_SERVER_URL=https://license.example.com
 
 ### 场景 B：离线 signed license 兜底
 
-```bash
-在独立供应商仓库 search-boss-license-server 中使用 CLI 生成 signed license \
-  --customer "某某公司" \
-  --fingerprint "*" \
-  --expires 2026-07-01 \
-  --max-hr 3 \
-  在供应商仓库配置 供应商授权服务器私钥文件配置=/path/to/vendor-license-private-key.pem
-```
+供应商在独立授权服务器项目或受控签名环境中生成完整 signed license 字符串，然后把字符串发给客户粘贴到后台。客户交付包内不包含供应商 CLI、私钥路径、发码 store 或管理 token。
 
 ## 3. 预置授权包策略
 
 先让客户在目标服务器后台查看机器指纹（见第二部分“激活系统”），拿到指纹后：
 
-```bash
-在独立供应商仓库 search-boss-license-server 中使用 CLI 生成 signed license \
-  --customer "某某公司" \
-  --fingerprint "客户提供的64位hex字符串" \
-  --expires 2027-04-03 \
-  --max-hr 10 \
-  在供应商仓库配置 供应商授权服务器私钥文件配置=/path/to/vendor-license-private-key.pem
-```
-
-将命令输出的签名授权字符串发给客户，由客户在管理后台粘贴激活。不要把供应商私钥放进交付包或客户环境。
+供应商在独立授权服务器项目中按客户、指纹、到期日、HR 上限等参数生成签名授权字符串，再发给客户由客户在管理后台粘贴激活。不要把供应商私钥、授权服务器管理 token、store 文件或发码 CLI 放进交付包或客户环境。
 
 ### 离线参数说明
 
@@ -533,32 +517,22 @@ curl http://localhost:3000/api/license
  │  1. curl /api/license 发现到期      │
  │                                    │
  │  2. 获取机器指纹                    │
- │     docker compose exec            │
- │       search-boss node             │
- │       ../search-boss-license-server/scripts/license-server-cli.js  │
- │       fingerprint                  │
+ │     后台授权页面或                  │
+ │     curl /api/license/fingerprint  │
  │                                    │
  │  3. 将指纹发送给供应商              │
  │  ────────────────────────────────> │
- │                                    │  4. 生成新授权
- │                                    │     node ../search-boss-license-server/scripts/license-server-cli.js
- │                                    │       generate
- │                                    │       --customer "客户名"
- │                                    │       --fingerprint "指纹"
- │                                    │       --expires 2028-04-03
- │                                    │       --max-hr 10
- │  5. 收到新 license.key              │
+ │                                    │  4. 在独立授权服务器项目中
+ │                                    │     签发新短激活码
+ │                                    │     或离线 signed license
+ │  5. 收到新激活码 / license.key       │
  │  <──────────────────────────────── │
  │                                    │
- │  6. 替换文件                        │
- │     cp new-license.key             │
- │        license/license.key         │
+ │  6. 后台粘贴激活码在线续期          │
+ │     或粘贴完整 signed license       │
  │                                    │
- │  7. 生效（二选一）                   │
- │     A) 热加载: curl -X POST        │
- │        localhost:3000              │
- │        /api/license/reload         │
- │     B) 重启: ./install.sh restart  │
+ │  7. 系统写入 license/license.key    │
+ │     并热加载                        │
  │                                    │
  │  8. 验证                            │
  │     curl /api/license              │

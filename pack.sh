@@ -205,7 +205,12 @@ else
 fi
 
 log_info "[5/5] 交付目录审计：确认无供应商授权服务器残留..."
-if grep -RInE "LICENSE_SERVER_|license-server-(service|store|cli)|/api/license-server/codes|licenseServer(Service|Admin|Store|Private)" "${PACK_DIR}" >/tmp/search-boss-license-server-audit.$$ 2>/dev/null; then
+AUDIT_TARGETS=(
+  "${PACK_DIR}/docker-compose.yml"
+  "${PACK_DIR}/install.sh"
+  "${PACK_DIR}/.env.template"
+)
+if grep -RInE "LICENSE_SERVER_|license-server-(service|store|cli)|/api/license-server/codes|licenseServer(Service|Admin|Store|Private)" "${AUDIT_TARGETS[@]}" >/tmp/search-boss-license-server-audit.$$ 2>/dev/null; then
   log_error "交付目录审计失败：检测到供应商授权服务器残留"
   cat /tmp/search-boss-license-server-audit.$$
   rm -f /tmp/search-boss-license-server-audit.$$

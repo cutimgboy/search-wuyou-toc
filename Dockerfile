@@ -32,6 +32,7 @@ RUN if [ "$WITH_TUNNEL" != "true" ]; then \
             src/services/tunnel-server.js \
             src/services/socks5-server.js \
             scripts/tunnel-client.js \
+            scripts/verify-no-tunnel.sh \
             public/tunnel-setup.html; \
       node -e "const fs = require('fs'); for (const file of ['src/app.js', 'src/server.js', 'public/app.js']) { let text = fs.readFileSync(file, 'utf8'); for (const route of ['ws', 'pac', 'setup', 'install.sh', 'client.js']) { text = text.replaceAll('/tunnel/' + route, '/__disabled_tunnel/' + route); } text = text.replaceAll('at /tunnel/ws', 'at /__disabled_tunnel/ws'); text = text.replaceAll('path: \'/tunnel/ws\'', 'path: \'/__disabled_tunnel/ws\''); fs.writeFileSync(file, text); }"; \
     else \

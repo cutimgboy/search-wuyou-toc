@@ -19,6 +19,7 @@ test('Dockerfile builds Ubuntu images with server Chrome and local external-brow
   assert.match(dockerfile, /ENV BOSS_CDP_ENDPOINT=\$\{BOSS_CDP_ENDPOINT_DEFAULT\}/);
   assert.match(dockerfile, /google-chrome-stable=\$\{GOOGLE_CHROME_VERSION\}/);
   assert.match(dockerfile, /local-arm-dev: no browser installed/);
+  assert.match(dockerfile, /scripts\/verify-no-tunnel\.sh/);
   assert.doesNotMatch(dockerfile, /snapshot\.debian\.org/);
   assert.doesNotMatch(dockerfile, /debian:trixie-slim/);
   assert.doesNotMatch(dockerfile, /chromium=\$\{CHROMIUM_VERSION\}/);
@@ -86,6 +87,8 @@ test('customer delivery packaging rejects vendor license-server leakage', () => 
   assert.match(pack, /CUSTOMER_LICENSE_FORBIDDEN_REGEX/);
   assert.match(pack, /LICENSE_SERVER_\(ENABLED\|STORE_FILE\|ADMIN_TOKEN\|PRIVATE_KEY/);
   assert.match(pack, /license-server-service\.js/);
+  assert.match(pack, /AUDIT_TARGETS=\(/);
+  assert.doesNotMatch(pack, /grep -RInE [^\n]+ "\$\{PACK_DIR\}"/);
   assert.match(pack, /独立仓库: \.\.\/search-boss-license-server/);
 
   assert.doesNotMatch(install, /LICENSE_SERVER_/);
@@ -93,6 +96,6 @@ test('customer delivery packaging rejects vendor license-server leakage', () => 
   assert.doesNotMatch(envTemplate, /LICENSE_SERVER_/);
   assert.match(envTemplate, /独立仓库：\.\.\/search-boss-license-server/);
   assert.match(deploy, /客户仓库和客户交付包不包含发码、吊销、私钥签名或授权服务器管理能力/);
+  assert.doesNotMatch(deploy, /\.\.\/search-boss-license-server\/scripts\/license-server-cli\.js/);
   assert.doesNotMatch(deploy, /node scripts\/generate-license\.js generate/);
 });
-

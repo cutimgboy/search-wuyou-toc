@@ -30,6 +30,9 @@ test('install.sh setup runs images, env, chrome, services and db in one path', (
   assert.match(install, /ensure_profile_defaults/);
   assert.match(install, /start_host_chrome/);
   assert.match(install, /docker compose exec search-boss node scripts\/setup-db\.js/);
+  assert.match(install, /sync_postgres_password_from_env/);
+  assert.match(install, /ALTER USER/);
+  assert.match(install, /数据库密码已与当前 \.env 对齐/);
 });
 
 test('install.sh reads .env safely instead of sourcing placeholder values', () => {
