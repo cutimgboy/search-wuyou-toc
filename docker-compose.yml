@@ -1,6 +1,8 @@
+name: ${COMPOSE_PROJECT_NAME:-search-boss}
+
 services:
   search-boss:
-    image: search-boss:${APP_VERSION:-latest}
+    image: ${IMAGE_REPOSITORY:-search-boss}:${APP_VERSION:-latest}
     container_name: search-boss
     restart: unless-stopped
     # 让 Docker 注入 tini 作为 PID 1，回收 Chromium zygote / renderer 等孤儿子进程，
@@ -23,10 +25,10 @@ services:
       LICENSE_FILE: "${LICENSE_FILE:-}"
       LICENSE_ACTIVATION_SERVER_URL: "${LICENSE_ACTIVATION_SERVER_URL:-}"
     volumes:
-      - ./resumes:/app/resumes
-      - ./license:/app/license
-      - chrome-profile:/app/.chrome-profile
-      - chrome-downloads:/app/.chrome-downloads
+      - ./data/resumes:/app/resumes
+      - ./data/license:/app/license
+      - ./data/chrome-profile:/app/.chrome-profile
+      - ./data/chrome-downloads:/app/.chrome-downloads
     depends_on:
       postgres:
         condition: service_healthy
@@ -41,7 +43,7 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD}
       POSTGRES_DB: ${DB_NAME:-search_boss_ops}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - ./data/postgres:/var/lib/postgresql/data
     ports:
       - "${DB_PORT:-5432}:5432"
     healthcheck:
@@ -49,11 +51,3 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
-
-volumes:
-  pgdata:
-    driver: local
-  chrome-profile:
-    driver: local
-  chrome-downloads:
-    driver: local

@@ -6,6 +6,8 @@ cd "$SCRIPT_DIR"
 
 APP_NAME="search-boss"
 VERSION="${APP_VERSION:-latest}"
+DEFAULT_COMPOSE_PROJECT_NAME="search-boss"
+POSTGRES_IMAGE="postgres:16.13-alpine"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -15,6 +17,11 @@ NC='\033[0m'
 log_info()  { echo -e "${GREEN}[INFO]${NC}  $*"; }
 log_warn()  { echo -e "${YELLOW}[WARN]${NC}  $*"; }
 log_error() { echo -e "${RED}[ERROR]${NC} $*"; }
+
+is_dir_empty() {
+  local dir="$1"
+  [ ! -d "$dir" ] || [ -z "$(find "$dir" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]
+}
 
 check_docker() {
   if ! command -v docker &>/dev/null; then
@@ -103,6 +110,10 @@ ensure_env_file() {
     log_info "正在生成最小 .env 配置文件..."
     cat > .env <<'ENVEOF'
 APP_VERSION=latest
+COMPOSE_PROJECT_NAME=search-boss
+IMAGE_REPOSITORY=search-boss
+UPDATE_CHANNEL=stable
+UPDATE_CHECK_URL=
 PORT=3000
 DB_USER=search_boss
 DB_PASSWORD=
@@ -122,6 +133,68 @@ LLM_API_KEY=
 LLM_MODEL=gpt-5.4
 ENVEOF
   fi
+}
+
+ensure_data_dirs() {
+  mkdir -p data/postgres data/resumes data/license data/chrome-profile data/chrome-downloads backups
+
+  if [ -d resumes ] && is_dir_empty "data/resumes" && [ -n "$(find resumes -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
+    cp -a resumes/. data/resumes/
+    log_info "已兼容迁移旧 resumes/ 到 data/resumes/"
+  fi
+
+  if [ -d license ] && is_dir_empty "data/license" && [ -n "$(find license -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
+    cp -a license/. data/license/
+    log_info "已兼容迁移旧 license/ 到 data/license/"
+  fi
+}
+
+copy_legacy_volume_if_empty() {
+  local volume="$1"
+  local target="$2"
+  local label="$3"
+
+  if ! is_dir_empty "$target"; then
+    return
+  fi
+
+  log_info "检测到旧 Docker volume ${volume}，正在迁移到 ${target}..."
+  if docker run --rm \
+    -v "${volume}:/from:ro" \
+    -v "${SCRIPT_DIR}/${target}:/to" \
+    "${POSTGRES_IMAGE}" \
+    sh -c 'if [ -n "$(find /from -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ] && [ -z "$(find /to -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then cp -a /from/. /to/; fi' \
+    >/dev/null; then
+    log_info "已迁移 ${label}: ${volume} -> ${target}"
+  else
+    log_warn "未能自动迁移 ${volume}；请先执行 ./install.sh backup，或手工迁移后再启动"
+  fi
+}
+
+migrate_legacy_compose_volumes() {
+  local volume
+
+  if ! command -v docker &>/dev/null || ! docker info &>/dev/null 2>&1; then
+    return
+  fi
+
+  while IFS= read -r volume; do
+    [ -n "$volume" ] || continue
+    copy_legacy_volume_if_empty "$volume" "data/postgres" "PostgreSQL 数据"
+    break
+  done < <(docker volume ls -q --filter label=com.docker.compose.volume=pgdata 2>/dev/null || true)
+
+  while IFS= read -r volume; do
+    [ -n "$volume" ] || continue
+    copy_legacy_volume_if_empty "$volume" "data/chrome-profile" "Chrome profile"
+    break
+  done < <(docker volume ls -q --filter label=com.docker.compose.volume=chrome-profile 2>/dev/null || true)
+
+  while IFS= read -r volume; do
+    [ -n "$volume" ] || continue
+    copy_legacy_volume_if_empty "$volume" "data/chrome-downloads" "Chrome downloads"
+    break
+  done < <(docker volume ls -q --filter label=com.docker.compose.volume=chrome-downloads 2>/dev/null || true)
 }
 
 infer_packaged_app_version() {
@@ -217,7 +290,7 @@ ensure_license_ready() {
   local profile
   local license_file
 
-  mkdir -p license
+  ensure_data_dirs
   profile="$(get_env_value PACK_PROFILE)"
   profile="${profile:-server-amd64-prod}"
   license_file="$(get_env_value LICENSE_FILE)"
@@ -226,7 +299,7 @@ ensure_license_ready() {
     return
   fi
 
-  if [ -f "license/license.key" ]; then
+  if [ -f "data/license/license.key" ]; then
     return
   fi
 
@@ -236,7 +309,7 @@ ensure_license_ready() {
     return
   fi
 
-  log_warn "未找到授权文件: license/license.key"
+  log_warn "未找到授权文件: data/license/license.key"
   echo "  将先启动后台；请打开管理后台并粘贴供应商发放的短激活码在线激活。"
   echo "  如客户现场不能访问激活服务器，可粘贴完整 signed license.key 内容离线兜底。"
   echo "  可在 .env 预置 LICENSE_ACTIVATION_SERVER_URL，或在激活页面手动填写。"
@@ -247,6 +320,9 @@ prepare_env() {
 
   ensure_env_file
   ensure_app_version
+  ensure_env_value "COMPOSE_PROJECT_NAME" "$DEFAULT_COMPOSE_PROJECT_NAME"
+  ensure_env_value "IMAGE_REPOSITORY" "search-boss"
+  ensure_env_value "UPDATE_CHANNEL" "stable"
   ensure_env_value "DB_PASSWORD" "$(generate_random)"
   ensure_env_value "AGENT_TOKEN" "$(generate_random)"
   ensure_env_value "SESSION_SECRET" "$(generate_random)"
@@ -258,6 +334,7 @@ prepare_env() {
   ensure_env_value "SOURCE_LOOP_ENABLED" "true"
   ensure_env_value "LLM_MODEL" "gpt-5.4"
   ensure_profile_defaults "$requested_profile"
+  ensure_data_dirs
 
   log_info "配置文件已就绪: .env"
 }
