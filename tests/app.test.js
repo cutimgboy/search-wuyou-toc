@@ -117,6 +117,9 @@ test('GET /api/license/fingerprint exposes offline activation fingerprint', asyn
 
   assert.equal(response.status, 200);
   assert.match(response.body.fingerprint, /^[0-9a-f]{64}$/);
+  assert.equal(response.body.fingerprintVersion, 2);
+  assert.equal(response.body.machineHints.fingerprintVersion, 2);
+  assert.match(response.body.machineHints.installIdHash, /^[0-9a-f]{64}$/);
 });
 
 test('POST /api/license/activate stores a pasted signed license and unlocks status', async () => {
@@ -177,6 +180,7 @@ test('POST /api/license/activate exchanges a short online code and stores return
   const license = generateTestLicense({
     customerName: 'online-activated-corp',
     fingerprint: licenseService.getFingerprint(),
+    fingerprintVersion: 2,
     expiresAt: '2099-12-31T23:59:59Z',
     maxHrAccounts: 9,
     privateKey
@@ -220,6 +224,9 @@ test('POST /api/license/activate exchanges a short online code and stores return
   const requestBody = JSON.parse(fetchCalls[0].options.body);
   assert.equal(requestBody.activationCode, 'SB-ACT-123456');
   assert.equal(requestBody.fingerprint, licenseService.getFingerprint());
+  assert.equal(requestBody.fingerprintVersion, 2);
+  assert.equal(requestBody.machineHints.fingerprintVersion, 2);
+  assert.match(requestBody.machineHints.installIdHash, /^[0-9a-f]{64}$/);
   assert.equal(requestBody.product, 'search-boss');
   assert.equal(requestBody.productVersion, '1.0.0-test');
 
@@ -248,6 +255,28 @@ test('POST /api/license/activate requires an activation server for short online 
   assert.equal(fs.existsSync(licensePath), false);
 
   fs.rmSync(tmpDir, { recursive: true });
+});
+
+
+test('license management endpoints require system_admin when authenticated as non-system role', async () => {
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.user = { id: 3, role: 'hr' };
+    next();
+  });
+  app.use(createLicensedApp());
+
+  const fingerprintResponse = await request(app).get('/api/license/fingerprint');
+  assert.equal(fingerprintResponse.status, 403);
+
+  const reloadResponse = await request(app).post('/api/license/reload');
+  assert.equal(reloadResponse.status, 403);
+
+  const activateResponse = await request(app)
+    .post('/api/license/activate')
+    .send({ activationCode: 'SB-ACT-HR-DENIED' });
+  assert.equal(activateResponse.status, 403);
 });
 
 test('customer app does not expose vendor license-server APIs', async () => {

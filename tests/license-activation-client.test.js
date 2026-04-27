@@ -50,6 +50,8 @@ test('LicenseActivationClient posts activation request and returns accepted lice
   const result = await client.activate({
     activationCode: ' SB-ACT-123 ',
     fingerprint: 'fp-123',
+    fingerprintVersion: 2,
+    machineHints: { hostname: 'customer-host', installIdHash: 'i'.repeat(64) },
     metadata: { node: 'customer-node-1' }
   });
 
@@ -71,6 +73,8 @@ test('LicenseActivationClient posts activation request and returns accepted lice
     fingerprint: 'fp-123',
     product: 'search-boss',
     productVersion: '1.2.3',
+    fingerprintVersion: 2,
+    machineHints: { hostname: 'customer-host', installIdHash: 'i'.repeat(64) },
     metadata: { node: 'customer-node-1' }
   });
 });

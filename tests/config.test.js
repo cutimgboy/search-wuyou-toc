@@ -80,16 +80,18 @@ test('buildConfig ignores vendor license-server environment settings in customer
   assert.equal(Object.hasOwn(config, 'licenseServerPrivateKey'), false);
 });
 
-test('buildConfig reads optional customer license activation server URL', () => {
+test('buildConfig reads optional customer license activation settings', () => {
   const runtimeEnv = {
     DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
     AGENT_TOKEN: 'runtime-agent-token',
-    LICENSE_ACTIVATION_SERVER_URL: 'https://license.example.com'
+    LICENSE_ACTIVATION_SERVER_URL: 'https://license.example.com',
+    SEARCH_BOSS_MACHINE_ID: 'host-stable-id'
   };
 
   const config = buildConfig(runtimeEnv);
 
   assert.equal(config.licenseActivationServerUrl, 'https://license.example.com');
+  assert.equal(config.searchBossMachineId, 'host-stable-id');
 });
 
 test('buildConfig reads optional product update settings for page upgrade center', () => {

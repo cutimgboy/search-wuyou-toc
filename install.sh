@@ -128,12 +128,38 @@ CHROME_AUTO_START=true
 BOSS_CDP_ENDPOINT=http://127.0.0.1:9222
 LICENSE_FILE=/app/license/license.key
 LICENSE_ACTIVATION_SERVER_URL=
+SEARCH_BOSS_MACHINE_ID=
 BOSS_CLI_ENABLED=true
 SOURCE_LOOP_ENABLED=true
 LLM_API_BASE=
 LLM_API_KEY=
 LLM_MODEL=gpt-5.4
 ENVEOF
+  fi
+}
+
+
+detect_host_machine_id() {
+  local value=""
+
+  if [ -r /etc/machine-id ]; then
+    value="$(tr -d '[:space:]' < /etc/machine-id 2>/dev/null || true)"
+  fi
+
+  if [ -z "$value" ] && [ -r /var/lib/dbus/machine-id ]; then
+    value="$(tr -d '[:space:]' < /var/lib/dbus/machine-id 2>/dev/null || true)"
+  fi
+
+  if [ -z "$value" ] && [ "$(uname -s 2>/dev/null)" = "Darwin" ] && command -v ioreg >/dev/null 2>&1; then
+    value="$(ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null \
+      | awk -F'\"' '/IOPlatformUUID/ {print $4; exit}' \
+      | tr -d '[:space:]' || true)"
+  fi
+
+  if [ -n "$value" ]; then
+    printf '%s\n' "$value"
+  else
+    printf 'generated-%s\n' "$(generate_random)"
   fi
 }
 
@@ -562,6 +588,7 @@ prepare_env() {
   ensure_env_value "BOSS_CLI_ENABLED" "true"
   ensure_env_value "SOURCE_LOOP_ENABLED" "true"
   ensure_env_value "LLM_MODEL" "gpt-5.4"
+  ensure_env_value "SEARCH_BOSS_MACHINE_ID" "$(detect_host_machine_id)"
   ensure_profile_defaults "$requested_profile"
   ensure_data_dirs
 

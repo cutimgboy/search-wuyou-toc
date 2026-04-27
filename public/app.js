@@ -1374,10 +1374,10 @@ async function fetchJson(url, options) {
 
 async function loadLicenseInfo() {
   try {
-    const [status, fingerprint] = await Promise.all([
-      fetchJson('/api/license'),
-      fetchJson('/api/license/fingerprint').catch(() => ({ fingerprint: '' }))
-    ]);
+    const status = await fetchJson('/api/license');
+    const fingerprint = isSysAdmin()
+      ? await fetchJson('/api/license/fingerprint').catch(() => ({ fingerprint: '' }))
+      : { fingerprint: '' };
     state.licenseStatus = status;
     state.licenseFingerprint = fingerprint.fingerprint || '';
   } catch (error) {
@@ -1390,6 +1390,7 @@ async function loadLicenseInfo() {
 }
 
 async function copyLicenseFingerprint() {
+  if (!isSysAdmin()) return;
   if (!state.licenseFingerprint) {
     await loadLicenseInfo();
   }
@@ -1411,6 +1412,7 @@ async function copyLicenseFingerprint() {
 }
 
 async function reloadLicenseFromApp() {
+  if (!isSysAdmin()) return;
   try {
     state.licenseActivation.error = '';
     state.licenseActivation.success = '';
@@ -1424,6 +1426,7 @@ async function reloadLicenseFromApp() {
 }
 
 async function activateLicenseFromApp() {
+  if (!isSysAdmin()) return;
   const activationCode = state.licenseActivation.code.trim();
   const activationServerUrl = state.licenseActivation.activationServerUrl.trim();
   state.licenseActivation.error = '';
@@ -5914,6 +5917,10 @@ function formatLicenseStatusText(status) {
 }
 
 function renderLicenseManagementCard() {
+  if (!isSysAdmin()) {
+    return '';
+  }
+
   const status = state.licenseStatus;
   const activation = state.licenseActivation;
   const badgeClass = status?.valid

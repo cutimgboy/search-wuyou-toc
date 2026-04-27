@@ -24,17 +24,19 @@ test('setup page exposes hybrid online activation before first-run setup can con
   assert.match(html, /document\.getElementById\('btn-step1-next'\)\.disabled = !allOk/);
 });
 
-test('authenticated app exposes activation and renewal controls on system health page', () => {
+test('authenticated app exposes activation and renewal controls only for system_admin', () => {
   const app = readPublic('app.js');
 
   assert.match(app, /licenseStatus: null/);
   assert.match(app, /activationServerUrl: ''/);
   assert.match(app, /function renderLicenseManagementCard\(\)/);
+  assert.ok(app.includes("if (!isSysAdmin()) {\n    return '';\n  }"));
   assert.match(app, /id="license-management-card"/);
   assert.match(app, /id="app-activation-server-url"/);
   assert.match(app, /SB-ACT-/);
   assert.match(app, /activationServerUrl/);
-  assert.match(app, /fetchJson\('\/api\/license\/fingerprint'/);
+  assert.ok(app.includes("const fingerprint = isSysAdmin()\n      ? await fetchJson('/api/license/fingerprint')"));
+  assert.match(app, /if \(!isSysAdmin\(\)\) return;/);
   assert.match(app, /fetchJson\('\/api\/license\/activate'/);
   assert.match(app, /function activateLicenseFromApp\(\)/);
   assert.match(app, /function reloadLicenseFromApp\(\)/);

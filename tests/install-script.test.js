@@ -36,6 +36,17 @@ test('install.sh setup runs images, env, chrome, services and db in one path', (
   assert.match(install, /数据库密码已与当前 \.env 对齐/);
 });
 
+test('restart.sh preserves local stable machine id before node startup', () => {
+  const restart = read('restart.sh');
+
+  assert.match(restart, /detect_host_machine_id\(\)/);
+  assert.match(restart, /ensure_machine_id\(\)/);
+  assert.match(restart, /set_env_value "SEARCH_BOSS_MACHINE_ID" "\$\(detect_host_machine_id\)"/);
+  assert.match(restart, /ensure_machine_id/);
+  assert.match(restart, /setsid nohup node src\/server\.js/);
+  assert.match(restart, /< \/dev\/null/);
+});
+
 test('compose delivery uses stable project name and explicit data directories', () => {
   const compose = read('docker-compose.yml');
   const envTemplate = read('.env.template');
@@ -99,6 +110,8 @@ test('install.sh allows server profile to start before post-install activation',
   assert.match(install, /PACK_PROFILE/);
   assert.match(install, /粘贴供应商发放的短激活码在线激活/);
   assert.match(install, /LICENSE_ACTIVATION_SERVER_URL/);
+  assert.match(install, /detect_host_machine_id\(\)/);
+  assert.match(install, /ensure_env_value "SEARCH_BOSS_MACHINE_ID" "\$\(detect_host_machine_id\)"/);
   assert.match(install, /先启动后台/);
   assert.doesNotMatch(install, /已关闭授权校验/);
   assert.doesNotMatch(install, /setup-server\/生产部署需要先把授权文件放到/);

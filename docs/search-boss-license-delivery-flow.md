@@ -347,6 +347,18 @@ POST /api/activate
 5. 客户上传离线授权文件。
 6. `search-boss` 本地验签通过后激活。
 
+### 7.3 机器码稳定性设计
+
+当前机器码使用 v2 格式：
+
+- 强绑定字段：安装时生成/写入的 `SEARCH_BOSS_MACHINE_ID` + 本地持久化 `data/license/install-id`。
+- 不再把 IP、网卡 MAC、Docker 临时网卡、hostname 作为强绑定字段。
+- 网络变化、IP 变化、Docker 重建导致的虚拟网卡变化，不应导致授权失效。
+- MAC、hostname、CPU、内存等信息仅作为 `machineHints` 上报给供应商后台，用于风控审计、续期和人工换绑判断。
+- 产品未上线前不保留 v1 授权兼容；所有在线激活和离线授权统一签发 v2 license。
+
+如果客户确实迁移服务器，应在供应商控制台执行换绑/重新激活，而不是复制旧机器的 `.env` 机器 ID 与 `data/license` 授权目录。
+
 ---
 
 ## 8. 在线升级流程

@@ -14,7 +14,7 @@ class LicenseActivationClient {
     this.productVersion = productVersion || 'unknown';
   }
 
-  async activate({ activationCode, fingerprint, productVersion, metadata } = {}) {
+  async activate({ activationCode, fingerprint, fingerprintVersion, machineHints, productVersion, metadata } = {}) {
     const code = normalizeActivationCode(activationCode);
     if (!code) {
       return {
@@ -46,6 +46,14 @@ class LicenseActivationClient {
       product: 'search-boss',
       productVersion: productVersion || this.productVersion
     };
+
+    if (Number.isInteger(Number(fingerprintVersion))) {
+      payload.fingerprintVersion = Number(fingerprintVersion);
+    }
+
+    if (machineHints && typeof machineHints === 'object') {
+      payload.machineHints = machineHints;
+    }
 
     if (metadata && typeof metadata === 'object') {
       payload.metadata = metadata;

@@ -19,6 +19,7 @@ function buildConfig(env = process.env) {
     agentToken,
     licenseFile: readOptionalEnv(env, 'LICENSE_FILE'),
     licenseActivationServerUrl: readOptionalEnv(env, 'LICENSE_ACTIVATION_SERVER_URL'),
+    searchBossMachineId: readOptionalEnv(env, 'SEARCH_BOSS_MACHINE_ID'),
     productVersion: readOptionalEnv(env, 'APP_VERSION'),
     updateChannel: readOptionalEnv(env, 'UPDATE_CHANNEL') || 'stable',
     updateCheckUrl: readOptionalEnv(env, 'UPDATE_CHECK_URL'),

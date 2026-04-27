@@ -20,6 +20,7 @@ test('online activation uses request server URL and keeps signed license as the 
   const license = generateTestLicense({
     customerName: 'body-url-corp',
     fingerprint: licenseService.getFingerprint(),
+    fingerprintVersion: 2,
     expiresAt: '2099-12-31T23:59:59Z',
     maxHrAccounts: 3,
     privateKey
@@ -122,6 +123,7 @@ test('customer activation client exchanges a short code with an external activat
       const license = generateTestLicense({
         customerName: 'e2e-corp',
         fingerprint: activationRequest.fingerprint,
+        fingerprintVersion: activationRequest.fingerprintVersion,
         expiresAt: '2099-12-31T23:59:59Z',
         maxHrAccounts: 7,
         privateKey
@@ -173,6 +175,9 @@ test('customer activation client exchanges a short code with an external activat
 
     assert.equal(activationRequest.activationCode, 'SB-ACT-EXTERNAL');
     assert.equal(activationRequest.fingerprint, licenseService.getFingerprint());
+    assert.equal(activationRequest.fingerprintVersion, 2);
+    assert.equal(activationRequest.machineHints.fingerprintVersion, 2);
+    assert.match(activationRequest.machineHints.installIdHash, /^[0-9a-f]{64}$/);
     assert.equal(activationRequest.product, 'search-boss');
     assert.equal(activationRequest.productVersion, 'e2e-test');
   } finally {

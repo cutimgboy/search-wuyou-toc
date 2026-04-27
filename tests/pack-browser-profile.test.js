@@ -52,6 +52,7 @@ test('compose and env template expose browser profile runtime overrides', () => 
   assert.match(compose, /CHROME_AUTO_START: \"?\$\{CHROME_AUTO_START:-true\}\"?/);
   assert.match(compose, /LICENSE_FILE: "?\$\{LICENSE_FILE:-\/app\/license\/license\.key\}"?/);
   assert.match(compose, /LICENSE_ACTIVATION_SERVER_URL: \"?\$\{LICENSE_ACTIVATION_SERVER_URL:-\}\"?/);
+  assert.match(compose, /SEARCH_BOSS_MACHINE_ID: \"?\$\{SEARCH_BOSS_MACHINE_ID:-\}\"?/);
   assert.match(compose, /^name: \$\{COMPOSE_PROJECT_NAME:-search-boss\}/m);
   assert.match(compose, /data\/license:\/app\/license/);
   assert.match(compose, /data\/postgres:\/var\/lib\/postgresql\/data/);
@@ -67,6 +68,8 @@ test('compose and env template expose browser profile runtime overrides', () => 
   assert.match(envTemplate, /LICENSE_FILE=\/app\/license\/license\.key/);
   assert.match(envTemplate, /在线激活优先/);
   assert.match(envTemplate, /LICENSE_ACTIVATION_SERVER_URL=/);
+  assert.match(envTemplate, /SEARCH_BOSS_MACHINE_ID=/);
+  assert.match(envTemplate, /网络、IP、MAC 变化不会影响授权/);
   assert.doesNotMatch(envTemplate, /LICENSE_SERVER_/);
   assert.match(envTemplate, /CHROME_AUTO_START=true/);
   assert.match(envTemplate, /PACK_PROFILE=local-arm-dev/);

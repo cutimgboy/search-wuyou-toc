@@ -139,7 +139,10 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   });
   const licenseService = services.licenseService || new LicenseService({
     licensePath: config.licenseFile,
-    publicKey: config.licensePublicKey
+    publicKey: config.licensePublicKey,
+    machineIdProvider: config.searchBossMachineId
+      ? () => config.searchBossMachineId
+      : undefined
   });
 
 
@@ -163,71 +166,6 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
   app.use(licenseMiddleware(licenseService));
 
-  app.get('/api/license', (_req, res) => {
-    const result = licenseService.validate();
-    res.json(result);
-  });
-
-  app.get('/api/license/fingerprint', (_req, res) => {
-    const fingerprint = licenseService.getFingerprint();
-    res.json({ fingerprint });
-  });
-
-  app.post('/api/license/reload', (_req, res) => {
-    const result = licenseService.reload();
-    res.json(result);
-  });
-
-  app.post('/api/license/activate', async (req, res) => {
-    const activationCode = req.body?.activationCode
-      || req.body?.license
-      || req.body?.licenseKey
-      || req.body?.code;
-
-    if (isSignedLicenseInput(activationCode)) {
-      const result = licenseService.installActivationCode(activationCode);
-      return res.status(result.valid ? 200 : 400).json({
-        ...result,
-        activationMode: 'offline'
-      });
-    }
-
-    const activationServerUrl = req.body?.activationServerUrl
-      || req.body?.activationUrl
-      || req.body?.serverUrl
-      || config.licenseActivationServerUrl;
-    const activationClient = services.licenseActivationClient || new LicenseActivationClient({
-      serverUrl: activationServerUrl,
-      requestImpl: services.licenseActivationFetch,
-      productVersion: config.productVersion || packageJson.version
-    });
-
-    const activationResult = await activationClient.activate({
-      activationCode,
-      fingerprint: licenseService.getFingerprint(),
-      productVersion: config.productVersion || packageJson.version,
-      metadata: req.body?.metadata
-    });
-
-    if (!activationResult.ok) {
-      const status = activationResult.status && activationResult.status >= 400 && activationResult.status < 500
-        ? activationResult.status
-        : 400;
-      return res.status(status).json({
-        valid: false,
-        ...activationResult
-      });
-    }
-
-    const result = licenseService.installActivationCode(activationResult.license);
-    return res.status(result.valid ? 200 : 400).json({
-      ...result,
-      activationMode: 'online',
-      activation: activationResult.activation
-    });
-  });
-
-
   if (pool) {
     app.use(session({
       store: new PgStore({ pool, createTableIfMissing: true }),
@@ -242,6 +180,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       }
     }));
   }
+
 
   if (pool) {
     app.use(async (req, _res, next) => {
@@ -375,6 +314,93 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
     return true;
   }
+
+
+  async function canManageLicense(req, res) {
+    if (!pool) {
+      if (req.user && !isSystemAdmin(req.user)) {
+        res.status(403).json({ error: 'forbidden' });
+        return false;
+      }
+      return true;
+    }
+
+    if (!(await isSetupComplete())) {
+      return true;
+    }
+
+    return requireSystemAdminUser(req, res);
+  }
+
+  app.get('/api/license', (_req, res) => {
+    const result = licenseService.validate();
+    res.json(result);
+  });
+
+  app.get('/api/license/fingerprint', async (req, res) => {
+    if (!(await canManageLicense(req, res))) return;
+    res.json(licenseService.getFingerprintInfo());
+  });
+
+  app.post('/api/license/reload', async (req, res) => {
+    if (!(await canManageLicense(req, res))) return;
+    const result = licenseService.reload();
+    res.json(result);
+  });
+
+  app.post('/api/license/activate', async (req, res) => {
+    if (!(await canManageLicense(req, res))) return;
+
+    const activationCode = req.body?.activationCode
+      || req.body?.license
+      || req.body?.licenseKey
+      || req.body?.code;
+
+    if (isSignedLicenseInput(activationCode)) {
+      const result = licenseService.installActivationCode(activationCode);
+      return res.status(result.valid ? 200 : 400).json({
+        ...result,
+        activationMode: 'offline'
+      });
+    }
+
+    const activationServerUrl = req.body?.activationServerUrl
+      || req.body?.activationUrl
+      || req.body?.serverUrl
+      || config.licenseActivationServerUrl;
+    const activationClient = services.licenseActivationClient || new LicenseActivationClient({
+      serverUrl: activationServerUrl,
+      requestImpl: services.licenseActivationFetch,
+      productVersion: config.productVersion || packageJson.version
+    });
+
+    const fingerprintInfo = licenseService.getFingerprintInfo();
+    const activationResult = await activationClient.activate({
+      activationCode,
+      fingerprint: fingerprintInfo.fingerprint,
+      fingerprintVersion: fingerprintInfo.fingerprintVersion,
+      machineHints: fingerprintInfo.machineHints,
+      productVersion: config.productVersion || packageJson.version,
+      metadata: req.body?.metadata
+    });
+
+    if (!activationResult.ok) {
+      const status = activationResult.status && activationResult.status >= 400 && activationResult.status < 500
+        ? activationResult.status
+        : 400;
+      return res.status(status).json({
+        valid: false,
+        ...activationResult
+      });
+    }
+
+    const result = licenseService.installActivationCode(activationResult.license);
+    return res.status(result.valid ? 200 : 400).json({
+      ...result,
+      activationMode: 'online',
+      activation: activationResult.activation
+    });
+  });
 
   if (pool) {
     app.use(async (req, _res, next) => {

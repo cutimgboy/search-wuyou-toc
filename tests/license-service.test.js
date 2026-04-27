@@ -103,6 +103,32 @@ test('validate fails when license is expired', () => {
   fs.rmSync(tmpDir, { recursive: true });
 });
 
+
+test('validate rejects legacy non-v2 licenses', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'license-test-'));
+  const licensePath = path.join(tmpDir, 'license.key');
+  const { publicKey, privateKey } = createKeyPair();
+
+  const legacyPayload = {
+    v: 1,
+    customer: 'legacy-corp',
+    fingerprint: '*',
+    expiresAt: '2099-12-31T23:59:59Z',
+    issuedAt: new Date().toISOString()
+  };
+  const encodedPayload = Buffer.from(JSON.stringify(legacyPayload), 'utf8').toString('base64url');
+  const signature = crypto.sign(null, Buffer.from(encodedPayload), privateKey).toString('base64url');
+  fs.writeFileSync(licensePath, `${encodedPayload}.${signature}`);
+
+  const svc = new LicenseService({ licensePath, publicKey });
+  const result = svc.validate();
+
+  assert.equal(result.valid, false);
+  assert.equal(result.error, 'license_version_unsupported');
+
+  fs.rmSync(tmpDir, { recursive: true });
+});
+
 test('validate fails when fingerprint does not match', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'license-test-'));
   const licensePath = path.join(tmpDir, 'license.key');
@@ -269,16 +295,24 @@ test('validate auto-detects file change within cache window', () => {
   fs.rmSync(tmpDir, { recursive: true });
 });
 
-test('validate succeeds with matching hardware fingerprint', () => {
+test('validate succeeds with matching v2 fingerprint and ignores network changes', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'license-test-'));
   const licensePath = path.join(tmpDir, 'license.key');
   const { publicKey, privateKey } = createKeyPair();
 
-  const fp = LicenseService.getHardwareFingerprint();
+  const svc = new LicenseService({
+    licensePath,
+    publicKey,
+    installIdProvider: () => 'ins_stable_for_test',
+    machineIdProvider: () => 'machine-stable-for-test',
+    machineHintsProvider: () => ({ macsHash: crypto.randomBytes(8).toString('hex') })
+  });
+  const fp = svc.getFingerprint();
 
   const license = generateTestLicense({
     customerName: 'bound-corp',
     fingerprint: fp,
+    fingerprintVersion: 2,
     expiresAt: '2099-12-31T23:59:59Z',
     maxHrAccounts: 3,
     features: ['source', 'followup'],
@@ -287,13 +321,32 @@ test('validate succeeds with matching hardware fingerprint', () => {
 
   fs.writeFileSync(licensePath, license);
 
-  const svc = new LicenseService({ licensePath, publicKey });
   const result = svc.validate();
 
   assert.equal(result.valid, true);
   assert.equal(result.customer, 'bound-corp');
   assert.equal(result.maxHrAccounts, 3);
+  assert.equal(result.fingerprintVersion, 2);
   assert.deepEqual(result.features, ['source', 'followup']);
+
+  fs.rmSync(tmpDir, { recursive: true });
+});
+
+test('getFingerprintInfo creates and reuses install-id beside the license file', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'license-test-'));
+  const licensePath = path.join(tmpDir, 'license', 'license.key');
+  const svc1 = new LicenseService({ licensePath, machineIdProvider: () => 'machine-id' });
+  const info1 = svc1.getFingerprintInfo();
+  const installIdPath = path.join(tmpDir, 'license', 'install-id');
+  const installId = fs.readFileSync(installIdPath, 'utf8').trim();
+
+  const svc2 = new LicenseService({ licensePath, machineIdProvider: () => 'machine-id' });
+  const info2 = svc2.getFingerprintInfo();
+
+  assert.match(installId, /^ins_[0-9a-f]{32}$/);
+  assert.equal(info1.fingerprint, info2.fingerprint);
+  assert.equal(info1.fingerprintVersion, 2);
+  assert.match(info1.machineHints.installIdHash, /^[0-9a-f]{64}$/);
 
   fs.rmSync(tmpDir, { recursive: true });
 });
