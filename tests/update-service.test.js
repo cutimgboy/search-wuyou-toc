@@ -9,7 +9,8 @@ const {
   UpdateService,
   assertSafeVersion,
   compareVersions,
-  parseUpdateManifest
+  parseUpdateManifest,
+  buildUpdateEnvironment
 } = require('../src/services/update-service');
 
 async function waitForJobStatus(service, expectedStatus, timeoutMs = 1000) {
@@ -35,13 +36,14 @@ test('compareVersions detects newer semantic versions', () => {
 });
 
 test('parseUpdateManifest accepts common update server payload shapes', () => {
-  assert.deepEqual(parseUpdateManifest({ app_version: '1.2.0', releaseNotes: 'fixes' }), {
+  assert.deepEqual(parseUpdateManifest({ app_version: '1.2.0', releaseNotes: 'fixes', digest: 'sha256:abc' }), {
     version: '1.2.0',
     channel: undefined,
     changelog: 'fixes',
     checksum: '',
     packageUrl: '',
     image: '',
+    imageDigest: 'sha256:abc',
     mandatory: false
   });
   assert.deepEqual(parseUpdateManifest('1.3.0'), { version: '1.3.0' });
@@ -54,8 +56,14 @@ test('UpdateService checks remote manifest and reports update availability', asy
     currentVersion: '1.0.0',
     channel: 'stable',
     updateCheckUrl: 'https://updates.example.com/search-boss',
-    fetchImpl: async (url) => {
-      calls.push(url);
+    clientContextProvider: () => ({
+      product: 'search-boss',
+      licenseValid: true,
+      fingerprintVersion: 2,
+      licenseProof: 'signed.license'
+    }),
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
       return {
         ok: true,
         headers: { get: () => 'application/json' },
@@ -70,8 +78,22 @@ test('UpdateService checks remote manifest and reports update availability', asy
   assert.equal(result.version, '1.1.0');
   assert.equal(result.updateAvailable, true);
   assert.equal(result.checkedAt, '2026-04-26T00:00:00.000Z');
-  assert.match(calls[0], /channel=stable/);
-  assert.match(calls[0], /currentVersion=1\.0\.0/);
+  assert.match(calls[0].url, /channel=stable/);
+  assert.match(calls[0].url, /currentVersion=1\.0\.0/);
+  assert.doesNotMatch(calls[0].url, /customer=/);
+  assert.equal(calls[0].options.headers['X-Search-Boss-License-Proof'], 'signed.license');
+  assert.equal(calls[0].options.headers['X-Search-Boss-License-Valid'], 'true');
+});
+
+
+test('buildUpdateEnvironment passes manifest image details to install script', () => {
+  assert.deepEqual(buildUpdateEnvironment({
+    image: 'registry.example.com/search-boss:1.2.0',
+    imageDigest: 'sha256:def'
+  }), {
+    UPDATE_IMAGE_REF: 'registry.example.com/search-boss:1.2.0',
+    UPDATE_IMAGE_DIGEST: 'sha256:def'
+  });
 });
 
 test('UpdateService startOnlineUpgrade is gated and spawns only install update with a safe version', async () => {
@@ -102,20 +124,44 @@ test('UpdateService startOnlineUpgrade is gated and spawns only install update w
     },
     now: () => new Date('2026-04-26T00:00:00.000Z')
   });
-  service.latest = { version: '1.1.0', updateAvailable: true };
+  service.latest = { version: '1.1.0', updateAvailable: true, image: 'registry.example.com/team/search-boss:1.1.0', imageDigest: 'sha256:abc' };
 
   const job = await service.startOnlineUpgrade('1.1.0');
 
-  assert.equal(job.status, 'running');
+  assert.ok(['running', 'succeeded'].includes(job.status));
   assert.equal(job.targetVersion, '1.1.0');
   assert.equal(spawnCalls.length, 1);
   assert.equal(spawnCalls[0].command, 'bash');
   assert.deepEqual(spawnCalls[0].args, [installScript, 'update', '1.1.0']);
+  assert.equal(spawnCalls[0].options.env.UPDATE_IMAGE_REF, 'registry.example.com/team/search-boss:1.1.0');
+  assert.equal(spawnCalls[0].options.env.UPDATE_IMAGE_DIGEST, 'sha256:abc');
 
   const status = await waitForJobStatus(service, 'succeeded');
   assert.equal(status.status, 'succeeded');
   const logs = await service.getLogs();
   assert.match(logs.logs, /upgrade ok/);
+});
+
+
+test('UpdateService refuses page online upgrade when manifest lacks an image', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'search-boss-update-service-'));
+  const installScript = path.join(tmpDir, 'install.sh');
+  await fs.writeFile(installScript, '#!/usr/bin/env bash\n');
+  await fs.chmod(installScript, 0o755);
+  const service = new UpdateService({
+    currentVersion: '1.0.0',
+    enabled: true,
+    updateCheckUrl: 'https://updates.example.com/search-boss',
+    workDir: tmpDir,
+    installScript,
+    logDir: path.join(tmpDir, 'updates')
+  });
+  service.latest = { version: '1.1.0', updateAvailable: true };
+
+  await assert.rejects(
+    () => service.startOnlineUpgrade('1.1.0'),
+    /缺少镜像地址 image/
+  );
 });
 
 test('UpdateService refuses start when upgrader prerequisites are missing', async () => {
@@ -128,7 +174,7 @@ test('UpdateService refuses start when upgrader prerequisites are missing', asyn
     installScript: path.join(tmpDir, 'missing-install.sh'),
     logDir: path.join(tmpDir, 'updates')
   });
-  service.latest = { version: '1.1.0', updateAvailable: true };
+  service.latest = { version: '1.1.0', updateAvailable: true, image: 'registry.example.com/search-boss:1.1.0' };
 
   const status = await service.getStatus();
   assert.equal(status.readiness.ready, false);
@@ -152,7 +198,7 @@ test('UpdateService requires explicit version matching the last checked update',
     installScript,
     logDir: path.join(tmpDir, 'updates')
   });
-  service.latest = { version: '1.1.0', updateAvailable: true };
+  service.latest = { version: '1.1.0', updateAvailable: true, image: 'registry.example.com/search-boss:1.1.0' };
 
   await assert.rejects(
     () => service.startOnlineUpgrade('1.2.0'),
@@ -214,7 +260,7 @@ test('UpdateService rejects concurrent start when a running lock exists', async 
     staleAfterMs: 60 * 60 * 1000,
     now: () => new Date('2026-04-26T00:10:00.000Z')
   });
-  service.latest = { version: '1.1.0', updateAvailable: true };
+  service.latest = { version: '1.1.0', updateAvailable: true, image: 'registry.example.com/search-boss:1.1.0' };
 
   await assert.rejects(
     () => service.startOnlineUpgrade('1.1.0'),

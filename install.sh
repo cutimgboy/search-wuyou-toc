@@ -339,6 +339,75 @@ fetch_update_version() {
     | head -1
 }
 
+
+
+verify_update_image_digest() {
+  local image_ref="${1:-}"
+  local expected_digest="${2:-}"
+
+  if [ -z "$expected_digest" ]; then
+    return
+  fi
+
+  if ! docker image inspect "$image_ref" --format '{{range .RepoDigests}}{{println .}}{{end}}' \
+    | grep -F "@${expected_digest}" >/dev/null 2>&1; then
+    log_error "在线升级镜像 digest 校验失败，期望 ${expected_digest}: ${image_ref}"
+    exit 1
+  fi
+  log_info "镜像 digest 校验通过: ${expected_digest}"
+}
+
+apply_update_image_ref_env() {
+  local image_ref="${1:-}"
+  local target_version="${2:-}"
+  local ref_without_digest
+  local last_component
+  local repo_with_tag
+  local image_tag
+  local repo_path
+  local first_component
+  local remainder
+  local registry=""
+  local repository=""
+
+  if [ -z "$image_ref" ]; then
+    return
+  fi
+
+  ref_without_digest="${image_ref%%@*}"
+  last_component="${ref_without_digest##*/}"
+  if [[ "$last_component" != *:* ]]; then
+    log_warn "UPDATE_IMAGE_REF 未包含版本 tag，无法写入 IMAGE_REGISTRY/IMAGE_REPOSITORY: ${image_ref}"
+    return
+  fi
+
+  image_tag="${last_component##*:}"
+  repo_path="${ref_without_digest%:*}"
+  if [ "$image_tag" != "$target_version" ]; then
+    log_warn "UPDATE_IMAGE_REF tag (${image_tag}) 与目标版本 (${target_version}) 不一致，仍将拉取但不改写镜像仓库配置"
+    return
+  fi
+
+  if [[ "$repo_path" == */* ]]; then
+    first_component="${repo_path%%/*}"
+    remainder="${repo_path#*/}"
+    if [[ "$first_component" == *.* || "$first_component" == *:* || "$first_component" == "localhost" ]]; then
+      registry="${first_component}/"
+      repository="$remainder"
+    else
+      repository="$repo_path"
+    fi
+  else
+    repository="$repo_path"
+  fi
+
+  if [ -n "$repository" ]; then
+    set_env_value "IMAGE_REGISTRY" "$registry"
+    set_env_value "IMAGE_REPOSITORY" "$repository"
+    log_info "  写入在线升级镜像仓库: ${registry}${repository}"
+  fi
+}
+
 restore_upgrade_state() {
   local env_backup="$1"
   local deploy_backup_dir="$2"
@@ -398,14 +467,16 @@ online_update() {
     exit 1
   fi
 
-  target_image="$(build_image_ref "$target_version")"
+  target_image="${UPDATE_IMAGE_REF:-$(build_image_ref "$target_version")}"
   log_info "准备在线更新: ${previous_version} -> ${target_version}"
   log_info "目标镜像: ${target_image}"
   docker pull "$target_image"
+  verify_update_image_digest "$target_image" "${UPDATE_IMAGE_DIGEST:-}"
 
   backup
   env_backup="backups/.pre-update-env-$(date +%Y%m%d-%H%M%S)"
   cp .env "$env_backup"
+  apply_update_image_ref_env "${UPDATE_IMAGE_REF:-}" "$target_version"
   set_env_value "APP_VERSION" "$target_version"
 
   run_upgrade_start_or_rollback "$previous_version" "$env_backup" ""

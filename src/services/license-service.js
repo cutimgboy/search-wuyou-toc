@@ -121,6 +121,16 @@ class LicenseService {
     return this.getFingerprintInfo().fingerprint;
   }
 
+  getLicenseProof() {
+    const status = this.validate();
+    if (!status.valid) return '';
+    try {
+      return fs.readFileSync(this.licensePath, 'utf8').trim();
+    } catch {
+      return '';
+    }
+  }
+
   getFingerprintInfo() {
     const installId = this.installIdProvider
       ? this.installIdProvider()

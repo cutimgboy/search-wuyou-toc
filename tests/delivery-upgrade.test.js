@@ -41,7 +41,9 @@ test('install.sh exposes guarded backup restore upgrade rollback and doctor flow
 
   assert.match(install, /backup\n\s+load_images\n\s+migrate_legacy_compose_volumes\n\s+docker compose up -d/);
   assert.match(install, /\[ "\$target_version" = "latest" \]/);
-  assert.match(install, /target_image="\$\(build_image_ref "\$target_version"\)"/);
+  assert.match(install, /target_image="\$\{UPDATE_IMAGE_REF:-\$\(build_image_ref "\$target_version"\)\}"/);
+  assert.match(install, /apply_update_image_ref_env/);
+  assert.match(install, /verify_update_image_digest/);
   assert.match(install, /docker pull "\$target_image"/);
   assert.match(install, /restore\)\s+shift; restore "\$\{1:-\}" ;;/);
   assert.match(install, /update\)\s+shift; online_update "\$\{1:-\}" ;;/);

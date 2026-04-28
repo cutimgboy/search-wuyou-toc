@@ -129,6 +129,12 @@ test('install.sh supports registry based updates and rollback-safe offline upgra
   assert.match(install, /UPDATE_CHECK_URL/);
   assert.match(install, /fetch_update_version\(\)/);
   assert.match(install, /docker pull "\$target_image"/);
+  assert.match(install, /UPDATE_IMAGE_REF/);
+  assert.match(install, /apply_update_image_ref_env\(\)/);
+  assert.match(install, /verify_update_image_digest\(\)/);
+  assert.match(install, /UPDATE_IMAGE_DIGEST/);
+  assert.match(install, /set_env_value "IMAGE_REGISTRY" "\$registry"/);
+  assert.match(install, /set_env_value "IMAGE_REPOSITORY" "\$repository"/);
   assert.match(install, /\[ "\$target_version" = "latest" \]/);
   assert.match(install, /backup/);
   assert.match(install, /restore_upgrade_state\(\)/);

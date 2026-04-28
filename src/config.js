@@ -22,7 +22,8 @@ function buildConfig(env = process.env) {
     searchBossMachineId: readOptionalEnv(env, 'SEARCH_BOSS_MACHINE_ID'),
     productVersion: readOptionalEnv(env, 'APP_VERSION'),
     updateChannel: readOptionalEnv(env, 'UPDATE_CHANNEL') || 'stable',
-    updateCheckUrl: readOptionalEnv(env, 'UPDATE_CHECK_URL'),
+    updateCheckUrl: readOptionalEnv(env, 'UPDATE_CHECK_URL')
+      || deriveUpdateCheckUrl(readOptionalEnv(env, 'LICENSE_ACTIVATION_SERVER_URL')),
     selfUpgradeEnabled: readBooleanEnv(env, 'SELF_UPGRADE_ENABLED', false),
     bossCdpEndpoint: readOptionalEnv(env, 'BOSS_CDP_ENDPOINT') || 'http://127.0.0.1:9222',
     bossCdpTargetUrlPrefix:
@@ -57,6 +58,23 @@ function buildConfig(env = process.env) {
     // Only set to true in supplier internal testing environments.
     enableTunnelSubsystem: readBooleanEnv(env, 'ENABLE_TUNNEL_SUBSYSTEM', false)
   };
+}
+
+function deriveUpdateCheckUrl(activationServerUrl) {
+  if (!activationServerUrl) return null;
+  try {
+    const url = new URL(activationServerUrl);
+    if (/\/api\/license-server\/activate\/?$/.test(url.pathname)) {
+      url.pathname = url.pathname.replace(/\/api\/license-server\/activate\/?$/, '/api/updates/search-boss');
+    } else {
+      url.pathname = '/api/updates/search-boss';
+    }
+    url.search = '';
+    url.hash = '';
+    return url.toString();
+  } catch {
+    return null;
+  }
 }
 
 function readRequiredEnv(env, key, missing) {

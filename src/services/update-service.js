@@ -73,6 +73,7 @@ function parseUpdateManifest(raw) {
     checksum: raw.checksum || raw.sha256 || '',
     packageUrl: raw.packageUrl || raw.package_url || raw.url || '',
     image: raw.image || raw.imageRef || raw.image_ref || '',
+    imageDigest: raw.imageDigest || raw.image_digest || raw.digest || '',
     mandatory: raw.mandatory === true
   };
 }
@@ -91,6 +92,9 @@ class UpdateService {
     this.staleAfterMs = Number(options.staleAfterMs) || DEFAULT_STALE_AFTER_MS;
     this.fetchImpl = options.fetchImpl || global.fetch;
     this.spawnImpl = options.spawnImpl || spawn;
+    this.clientContextProvider = typeof options.clientContextProvider === 'function'
+      ? options.clientContextProvider
+      : null;
     this.now = options.now || (() => new Date());
     this.latest = null;
     this.job = null;
@@ -144,8 +148,13 @@ class UpdateService {
     const url = new URL(this.updateCheckUrl);
     url.searchParams.set('channel', this.channel);
     url.searchParams.set('currentVersion', this.currentVersion);
+    const clientContext = await this.getClientContext();
+    appendClientContext(url, clientContext);
     const response = await this.fetchImpl(url.toString(), {
-      headers: { accept: 'application/json, text/plain;q=0.8' }
+      headers: {
+        accept: 'application/json, text/plain;q=0.8',
+        ...buildClientContextHeaders(clientContext)
+      }
     });
     const contentType = response.headers?.get?.('content-type') || '';
     const payload = contentType.includes('application/json')
@@ -173,6 +182,10 @@ class UpdateService {
     const targetVersion = assertSafeVersion(version);
     if (!this.latest || this.latest.version !== targetVersion || this.latest.updateAvailable !== true) {
       throw createUpdateError('update_check_required', '请先检查更新，并确认目标版本与最近一次检查结果一致', 409);
+    }
+
+    if (!this.latest.image) {
+      throw createUpdateError('update_image_required', '在线升级清单缺少镜像地址 image，请在供应商控制台发布镜像版本', 409);
     }
 
     const readiness = await this.getReadiness();
@@ -207,7 +220,10 @@ class UpdateService {
 
       const child = this.spawnImpl('bash', [this.installScript, 'update', targetVersion], {
         cwd: this.workDir,
-        env: process.env,
+        env: {
+          ...process.env,
+          ...buildUpdateEnvironment(this.latest)
+        },
         stdio: ['ignore', 'pipe', 'pipe']
       });
       job.pid = child.pid;
@@ -242,6 +258,16 @@ class UpdateService {
 
     await lockHandle.close().catch(() => {});
     return job;
+  }
+
+  async getClientContext() {
+    if (!this.clientContextProvider) return {};
+    try {
+      const context = await this.clientContextProvider();
+      return context && typeof context === 'object' ? context : {};
+    } catch {
+      return {};
+    }
   }
 
   async acquireLock() {
@@ -317,9 +343,33 @@ class UpdateService {
   }
 }
 
+function appendClientContext(url, context = {}) {
+  if (context.product) {
+    url.searchParams.set('product', String(context.product));
+  }
+}
+
+function buildClientContextHeaders(context = {}) {
+  const headers = {};
+  if (context.fingerprintVersion) headers['X-Search-Boss-Fingerprint-Version'] = String(context.fingerprintVersion);
+  if (context.licenseValid !== undefined) headers['X-Search-Boss-License-Valid'] = context.licenseValid ? 'true' : 'false';
+  if (context.licenseProof) headers['X-Search-Boss-License-Proof'] = String(context.licenseProof);
+  return headers;
+}
+
+function buildUpdateEnvironment(manifest = {}) {
+  const env = {};
+  if (manifest.image) env.UPDATE_IMAGE_REF = String(manifest.image);
+  if (manifest.imageDigest) env.UPDATE_IMAGE_DIGEST = String(manifest.imageDigest);
+  return env;
+}
+
 module.exports = {
   UpdateService,
   assertSafeVersion,
   compareVersions,
-  parseUpdateManifest
+  parseUpdateManifest,
+  appendClientContext,
+  buildClientContextHeaders,
+  buildUpdateEnvironment
 };

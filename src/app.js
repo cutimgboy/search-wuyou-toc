@@ -129,20 +129,36 @@ async function getNextBrowserDebugPort(pool) {
   return port;
 }
 
+
+function buildUpdateClientContext(licenseService) {
+  const license = licenseService.validate();
+  const fingerprintInfo = licenseService.getFingerprintInfo();
+  return {
+    product: 'search-boss',
+    licenseValid: license.valid === true,
+    licenseError: license.error || '',
+    fingerprintVersion: fingerprintInfo.fingerprintVersion,
+    licenseProof: typeof licenseService.getLicenseProof === 'function'
+      ? licenseService.getLicenseProof()
+      : ''
+  };
+}
+
 function createApp({ services = {}, config = {}, pool = null } = {}) {
   const app = express();
-  const updateService = services.updateService || new UpdateService({
-    currentVersion: config.productVersion || packageJson.version,
-    channel: config.updateChannel || 'stable',
-    updateCheckUrl: config.updateCheckUrl,
-    enabled: config.selfUpgradeEnabled === true
-  });
   const licenseService = services.licenseService || new LicenseService({
     licensePath: config.licenseFile,
     publicKey: config.licensePublicKey,
     machineIdProvider: config.searchBossMachineId
       ? () => config.searchBossMachineId
       : undefined
+  });
+  const updateService = services.updateService || new UpdateService({
+    currentVersion: config.productVersion || packageJson.version,
+    channel: config.updateChannel || 'stable',
+    updateCheckUrl: config.updateCheckUrl,
+    enabled: config.selfUpgradeEnabled === true,
+    clientContextProvider: () => buildUpdateClientContext(licenseService)
   });
 
 

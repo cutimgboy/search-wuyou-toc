@@ -112,6 +112,17 @@ test('buildConfig reads optional product update settings for page upgrade center
   assert.equal(config.selfUpgradeEnabled, true);
 });
 
+
+test('buildConfig derives update check URL from license activation server when explicit update URL is absent', () => {
+  const config = buildConfig({
+    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
+    AGENT_TOKEN: 'runtime-agent-token',
+    LICENSE_ACTIVATION_SERVER_URL: 'https://license.example.com/api/license-server/activate'
+  });
+
+  assert.equal(config.updateCheckUrl, 'https://license.example.com/api/updates/search-boss');
+});
+
 test('buildConfig keeps page self-upgrade disabled by default', () => {
   const config = buildConfig({
     DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
