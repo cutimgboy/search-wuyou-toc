@@ -40,6 +40,9 @@ test('install.sh exposes guarded backup restore upgrade rollback and doctor flow
   assert.match(install, /doctor\(\)/);
 
   assert.match(install, /backup\n\s+load_images\n\s+migrate_legacy_compose_volumes\n\s+docker compose up -d/);
+  assert.match(install, /backup_data_dir_archive\(\)/);
+  assert.match(install, /backup_license_archive\(\)/);
+  assert.match(install, /不影响升级流程/);
   assert.match(install, /\[ "\$target_version" = "latest" \]/);
   assert.match(install, /target_image="\$\{UPDATE_IMAGE_REF:-\$\(build_image_ref "\$target_version"\)\}"/);
   assert.match(install, /apply_update_image_ref_env/);

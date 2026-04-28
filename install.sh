@@ -937,6 +937,51 @@ logs() {
   docker compose logs -f --tail=100 "${@:-}"
 }
 
+backup_data_dir_archive() {
+  local data_subdir="$1"
+  local archive_path="$2"
+  local label="$3"
+  local source_dir="data/${data_subdir}"
+  local error_path="${archive_path}.err"
+
+  if [ ! -d "$source_dir" ] || [ -z "$(find "$source_dir" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
+    return
+  fi
+
+  if tar czf "$archive_path" -C data "$data_subdir" 2>"$error_path"; then
+    rm -f "$error_path"
+    return
+  fi
+
+  rm -f "$archive_path"
+  log_warn "${label}备份失败，已跳过，不影响升级流程；详情: $(head -1 "$error_path" 2>/dev/null || true)"
+  rm -f "$error_path"
+}
+
+backup_license_archive() {
+  local backup_dir="$1"
+
+  if [ ! -d data/license ] || [ -z "$(find data/license -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
+    return
+  fi
+
+  # license.key/install-id may be written by the root user inside the container
+  # with restrictive permissions. Prefer archiving through the running app
+  # container so customer upgrades do not fail on host-side Permission denied.
+  if docker compose ps -q search-boss >/dev/null 2>&1 \
+    && docker compose exec -T search-boss test -d /app/license >/dev/null 2>&1; then
+    if docker compose exec -T search-boss tar czf - -C /app license > "$backup_dir/license.tar.gz" 2>"$backup_dir/license.tar.gz.err"; then
+      rm -f "$backup_dir/license.tar.gz.err"
+      return
+    fi
+    rm -f "$backup_dir/license.tar.gz"
+    log_warn "容器内授权文件备份失败，尝试宿主机兜底备份；详情: $(head -1 "$backup_dir/license.tar.gz.err" 2>/dev/null || true)"
+    rm -f "$backup_dir/license.tar.gz.err"
+  fi
+
+  backup_data_dir_archive "license" "$backup_dir/license.tar.gz" "授权文件"
+}
+
 backup() {
   init_env
   local backup_dir="backups/$(date +%Y%m%d-%H%M%S)"
@@ -957,17 +1002,9 @@ backup() {
     log_warn "PostgreSQL 未运行或未就绪，跳过 database.sql；文件类数据仍会备份"
   fi
 
-  if [ -d data/resumes ] && [ "$(ls -A data/resumes 2>/dev/null)" ]; then
-    tar czf "$backup_dir/resumes.tar.gz" -C data resumes
-  fi
-
-  if [ -d data/license ] && [ "$(ls -A data/license 2>/dev/null)" ]; then
-    tar czf "$backup_dir/license.tar.gz" -C data license
-  fi
-
-  if [ -d data/chrome-profile ] && [ "$(ls -A data/chrome-profile 2>/dev/null)" ]; then
-    tar czf "$backup_dir/chrome-profile.tar.gz" -C data chrome-profile
-  fi
+  backup_data_dir_archive "resumes" "$backup_dir/resumes.tar.gz" "简历文件"
+  backup_license_archive "$backup_dir"
+  backup_data_dir_archive "chrome-profile" "$backup_dir/chrome-profile.tar.gz" "Chrome Profile"
 
   cp .env "$backup_dir/env.backup"
   log_info "备份完成: $backup_dir"

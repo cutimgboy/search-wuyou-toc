@@ -137,6 +137,10 @@ test('install.sh supports registry based updates and rollback-safe offline upgra
   assert.match(install, /set_env_value "IMAGE_REPOSITORY" "\$repository"/);
   assert.match(install, /\[ "\$target_version" = "latest" \]/);
   assert.match(install, /backup/);
+  assert.match(install, /backup_data_dir_archive\(\)/);
+  assert.match(install, /backup_license_archive\(\)/);
+  assert.match(install, /docker compose exec -T search-boss tar czf - -C \/app license/);
+  assert.match(install, /备份失败，已跳过，不影响升级流程/);
   assert.match(install, /restore_upgrade_state\(\)/);
   assert.match(install, /run_upgrade_start_or_rollback\(\)/);
   assert.match(install, /release_app_container_for_upgrade\(\)/);
