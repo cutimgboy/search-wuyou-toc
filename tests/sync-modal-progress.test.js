@@ -457,7 +457,7 @@ test('openHrLiveView refreshes dashboard summary to get latest active run when s
       body: { appendChild: noop }
     },
     fetch: async (url) => {
-      if (String(url) === '/api/dashboard/summary') {
+      if (String(url) === 'api/dashboard/summary') {
         return {
           ok: true,
           json: async () => ({
@@ -552,7 +552,7 @@ test('openHrLiveView stays in standby when refreshed dashboard summary has no ac
       body: { appendChild: noop }
     },
     fetch: async (url) => {
-      if (String(url) === '/api/dashboard/summary') {
+      if (String(url) === 'api/dashboard/summary') {
         return {
           ok: true,
           json: async () => ({ activeRun: null })

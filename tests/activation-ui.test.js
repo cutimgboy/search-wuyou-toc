@@ -18,8 +18,8 @@ test('setup page exposes hybrid online activation before first-run setup can con
   assert.match(html, /id="activation-code"/);
   assert.match(html, /SB-ACT-/);
   assert.match(html, /activationServerUrl/);
-  assert.match(html, /fetch\('\/api\/license\/fingerprint'/);
-  assert.match(html, /fetch\('\/api\/license\/activate'/);
+  assert.match(html, /fetch\(apiUrl\('\/api\/license\/fingerprint'\)/);
+  assert.match(html, /fetch\(apiUrl\('\/api\/license\/activate'\)/);
   assert.match(html, /setActivationPanel\(true\)/);
   assert.match(html, /document\.getElementById\('btn-step1-next'\)\.disabled = !allOk/);
 });

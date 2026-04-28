@@ -231,6 +231,10 @@ const state = {
 
 const OVERVIEW_POLL_INTERVAL_MS = 5000;
 
+function apiUrl(path) {
+  return String(path || '').replace(/^\/+/, '');
+}
+
 const {
   formatJobStatus,
   getJobStatusBadgeClass,
@@ -521,7 +525,7 @@ function renderSidebarNav() {
 
 document.addEventListener('DOMContentLoaded', async () => {
   try {
-    const res = await fetch('/api/auth/me');
+    const res = await fetch(apiUrl('/api/auth/me'));
     if (res.ok) {
       const data = await res.json();
       state.currentUser = data.user;
@@ -530,11 +534,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       renderUserInfo();
     } else {
-      window.location.href = '/login.html';
+      window.location.href = 'login.html';
       return;
     }
   } catch (_) {
-    window.location.href = '/login.html';
+    window.location.href = 'login.html';
     return;
   }
   renderSidebarNav();
@@ -578,8 +582,8 @@ function renderUserInfo() {
 }
 
 async function handleLogout() {
-  await fetch('/api/auth/logout', { method: 'POST' });
-  window.location.href = '/login.html';
+  await fetch(apiUrl('/api/auth/logout'), { method: 'POST' });
+  window.location.href = 'login.html';
 }
 
 function shouldPollOverviewView(view) {
@@ -1364,7 +1368,7 @@ async function triggerScheduleById(scheduleId, jobKey, taskType) {
 }
 
 async function fetchJson(url, options) {
-  const response = await fetch(url, options);
+  const response = await fetch(apiUrl(url), options);
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(data.message || data.error || `Request failed: ${response.status}`);
@@ -4452,7 +4456,7 @@ async function downloadSelectedCandidateResumes() {
   render();
 
   try {
-    const response = await fetch('/api/candidates/bulk-resume-download', {
+    const response = await fetch(apiUrl('/api/candidates/bulk-resume-download'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
@@ -4620,7 +4624,7 @@ function renderCandidateDetailDrawer() {
                 ${renderCandidateFact('学历', item.education)}
                 ${renderCandidateFact('经验', item.experience)}
                 ${renderCandidateFact('学校', item.school)}
-                ${renderCandidateFact('简历路径', item.resume_path, { href: buildResumePreviewUrl(item.resume_path) })}
+                ${renderCandidateFact('简历路径', item.resume_path, { href: apiUrl(buildResumePreviewUrl(item.resume_path)) })}
                 ${renderCandidateFact('备注', item.notes)}
               </div>
             </section>
@@ -4822,7 +4826,7 @@ function renderAttachmentList(attachments = []) {
 }
 
 function renderResumePreviewLink(value) {
-  const href = buildResumePreviewUrl(value);
+  const href = apiUrl(buildResumePreviewUrl(value));
 
   if (!href) {
     return escapeHtml(value || '尚未落盘');

@@ -414,7 +414,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         return next();
       }
       if (!(await isSetupComplete())) {
-        return _res.redirect('/setup.html');
+        return _res.redirect('setup.html');
       }
       next();
     });
@@ -429,7 +429,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         res.status(401).type('application/javascript').send('// unauthorized');
         return;
       }
-      res.redirect('/login.html');
+      res.redirect('login.html');
     });
   }
 
