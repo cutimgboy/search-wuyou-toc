@@ -45,6 +45,10 @@ test('install.sh exposes guarded backup restore upgrade rollback and doctor flow
   assert.match(install, /apply_update_image_ref_env/);
   assert.match(install, /verify_update_image_digest/);
   assert.match(install, /docker pull "\$target_image"/);
+  assert.match(install, /release_app_container_for_upgrade\(\)/);
+  assert.match(install, /正在停止旧应用容器以释放访问端口/);
+  assert.match(install, /docker compose stop search-boss/);
+  assert.match(install, /docker compose rm -f search-boss/);
   assert.match(install, /restore\)\s+shift; restore "\$\{1:-\}" ;;/);
   assert.match(install, /update\)\s+shift; online_update "\$\{1:-\}" ;;/);
   assert.match(install, /update-online\)\s+shift; online_update "\$\{1:-\}" ;;/);

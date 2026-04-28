@@ -428,18 +428,43 @@ restore_upgrade_state() {
   fi
 }
 
+release_app_container_for_upgrade() {
+  # During upgrade we intentionally keep postgres/data volumes running, but the
+  # application container must be stopped/removed before `compose up` recreates
+  # it. Otherwise Docker can keep the old 0.0.0.0:${PORT:-3000} binding alive
+  # long enough for the replacement container to fail with "port is already
+  # allocated".
+  log_info "正在停止旧应用容器以释放访问端口..."
+  docker compose stop search-boss >/dev/null 2>&1 || true
+  docker compose rm -f search-boss >/dev/null 2>&1 || true
+
+  # Older delivery packages and manually launched installs used the fixed
+  # container_name=search-boss. Remove that exact container name as an
+  # idempotent compatibility cleanup; postgres and customer data are untouched.
+  if docker ps -a --format '{{.Names}}' | grep -Fx 'search-boss' >/dev/null 2>&1; then
+    docker rm -f search-boss >/dev/null 2>&1 || true
+  fi
+}
+
+start_services_after_upgrade() {
+  release_app_container_for_upgrade
+  docker compose up -d
+  docker compose exec search-boss node scripts/setup-db.js
+}
+
 run_upgrade_start_or_rollback() {
   local previous_version="$1"
   local env_backup="$2"
   local deploy_backup_dir="${3:-}"
 
-  if docker compose up -d && docker compose exec search-boss node scripts/setup-db.js; then
+  if start_services_after_upgrade; then
     log_info "升级启动完成，当前版本: $(get_env_value APP_VERSION)"
     return
   fi
 
   log_error "升级启动失败，正在回滚到版本 ${previous_version}"
   restore_upgrade_state "$env_backup" "$deploy_backup_dir" "$previous_version"
+  release_app_container_for_upgrade
   docker compose up -d || true
   log_error "已尝试回滚；请检查 docker compose logs search-boss"
   exit 1

@@ -139,6 +139,11 @@ test('install.sh supports registry based updates and rollback-safe offline upgra
   assert.match(install, /backup/);
   assert.match(install, /restore_upgrade_state\(\)/);
   assert.match(install, /run_upgrade_start_or_rollback\(\)/);
+  assert.match(install, /release_app_container_for_upgrade\(\)/);
+  assert.match(install, /docker compose stop search-boss/);
+  assert.match(install, /docker compose rm -f search-boss/);
+  assert.match(install, /docker rm -f search-boss/);
+  assert.match(install, /start_services_after_upgrade\(\)/);
   assert.match(install, /offline_upgrade_from_tar\(\)/);
   assert.match(install, /images\/search-boss-<version>\.tar/);
   assert.match(install, /update\)\s+shift; online_update/);

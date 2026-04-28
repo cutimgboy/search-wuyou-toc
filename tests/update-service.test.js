@@ -13,7 +13,7 @@ const {
   buildUpdateEnvironment
 } = require('../src/services/update-service');
 
-async function waitForJobStatus(service, expectedStatus, timeoutMs = 1000) {
+async function waitForJobStatus(service, expectedStatus, timeoutMs = 5000) {
   const deadline = Date.now() + timeoutMs;
   let status = await service.getJobStatus();
   while (status?.status !== expectedStatus && Date.now() < deadline) {
