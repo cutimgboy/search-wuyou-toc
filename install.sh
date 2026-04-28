@@ -542,7 +542,6 @@ offline_upgrade_from_tar() {
   previous_version="$(get_env_value APP_VERSION)"
   previous_version="${previous_version:-1.0.0}"
   tmpdir="$(mktemp -d)"
-  trap 'rm -rf "$tmpdir"' RETURN
 
   log_info "解压离线升级包: ${tarfile}"
   tar xzf "$tarfile" -C "$tmpdir"
@@ -585,6 +584,7 @@ offline_upgrade_from_tar() {
 
   run_upgrade_start_or_rollback "$previous_version" "$env_backup" "$backup_dir"
   status
+  rm -rf "$tmpdir"
 }
 
 upgrade() {

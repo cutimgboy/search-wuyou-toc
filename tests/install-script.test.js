@@ -149,6 +149,8 @@ test('install.sh supports registry based updates and rollback-safe offline upgra
   assert.match(install, /docker rm -f search-boss/);
   assert.match(install, /start_services_after_upgrade\(\)/);
   assert.match(install, /offline_upgrade_from_tar\(\)/);
+  assert.doesNotMatch(install, /trap 'rm -rf "\$tmpdir"' RETURN/);
+  assert.match(install, /rm -rf "\$tmpdir"/);
   assert.match(install, /images\/search-boss-<version>\.tar/);
   assert.match(install, /update\)\s+shift; online_update/);
   assert.match(install, /upgrade\)\s+shift; upgrade/);
