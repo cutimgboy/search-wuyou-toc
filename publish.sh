@@ -57,7 +57,7 @@ search-boss 自动发布
 
 示例:
 IMAGE_REGISTRY=prod-beijing-exbu-acr-registry.cn-beijing.cr.aliyuncs.com/ \
-  IMAGE_REPOSITORY=talentos/search-boss \
+  IMAGE_REPOSITORY=provider/seeker \
   LICENSE_SERVER_URL=https://license.example.com \
   LICENSE_SERVER_ADMIN_TOKEN=*** \
   DOWNLOAD_BASE_URL=https://downloads.example.com/search-boss/ \
@@ -115,7 +115,7 @@ validate_image_repository_for_registry() {
   case "$registry" in
     *aliyuncs.com/*|*aliyuncs.com)
       if [[ "$repository" != */* ]]; then
-        log_error "阿里云 ACR 的 IMAGE_REPOSITORY 需要包含命名空间/仓库名，例如 talentos/search-boss；当前: ${repository}"
+        log_error "阿里云 ACR 的 IMAGE_REPOSITORY 需要包含命名空间/仓库名，例如 provider/seeker；当前: ${repository}"
         exit 1
       fi
       ;;

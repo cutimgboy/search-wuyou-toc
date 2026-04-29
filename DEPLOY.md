@@ -131,7 +131,7 @@ cp .env.publish.example .env.publish
 
 ```bash
 IMAGE_REGISTRY=prod-beijing-exbu-acr-registry.cn-beijing.cr.aliyuncs.com/
-IMAGE_REPOSITORY=talentos/search-boss
+IMAGE_REPOSITORY=provider/seeker
 # 发布前先登录 ACR：docker login --username=<用户名> prod-beijing-exbu-acr-registry.cn-beijing.cr.aliyuncs.com
 # 留空时默认 ${VERSION}
 IMAGE_TAG=
@@ -710,7 +710,7 @@ cd search-boss-enterprise-v1.1.0
 ```bash
 # .env 示例：registry 前缀建议以 / 结尾；页面升级通常由 license-server 返回 image 自动写入这些值。
 IMAGE_REGISTRY=prod-beijing-exbu-acr-registry.cn-beijing.cr.aliyuncs.com/
-IMAGE_REPOSITORY=talentos/search-boss
+IMAGE_REPOSITORY=provider/seeker
 IMAGE_TAG=
 UPDATE_CHANNEL=stable
 
@@ -759,7 +759,7 @@ find backups -mindepth 1 -maxdepth 1 -type d | sort
 
 ```bash
 IMAGE_REGISTRY=prod-beijing-exbu-acr-registry.cn-beijing.cr.aliyuncs.com/   # 留空表示本地离线镜像；配置时建议以 / 结尾
-IMAGE_REPOSITORY=talentos/search-boss
+IMAGE_REPOSITORY=provider/seeker
 IMAGE_TAG=
 UPDATE_CHANNEL=stable
 UPDATE_CHECK_URL=https://license.example.com/api/updates/search-boss
@@ -777,7 +777,7 @@ UPDATE_CHECK_URL=https://license.example.com/api/updates/search-boss
 ./install.sh update
 ```
 
-更新检查接口可返回纯版本号、`version: 1.1.0`，或 JSON `{"version":"1.1.0","image":"prod-beijing-exbu-acr-registry.cn-beijing.cr.aliyuncs.com/talentos/search-boss:1.1.0"}`。如果返回了 `image`，升级脚本会自动解析并写入 `IMAGE_REGISTRY`、`IMAGE_REPOSITORY`、`IMAGE_TAG`。生产更新禁止使用 `latest`；如需回到离线模式，清空 `IMAGE_REGISTRY`/`IMAGE_TAG` 并使用离线交付包升级。
+更新检查接口可返回纯版本号、`version: 1.1.0`，或 JSON `{"version":"1.1.0","image":"prod-beijing-exbu-acr-registry.cn-beijing.cr.aliyuncs.com/provider/seeker:1.1.0"}`。如果返回了 `image`，升级脚本会自动解析并写入 `IMAGE_REGISTRY`、`IMAGE_REPOSITORY`、`IMAGE_TAG`。生产更新禁止使用 `latest`；如需回到离线模式，清空 `IMAGE_REGISTRY`/`IMAGE_TAG` 并使用离线交付包升级。
 
 ---
 
