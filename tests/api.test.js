@@ -5,11 +5,45 @@ const path = require('node:path');
 const express = require('express');
 const request = require('supertest');
 
-const { createApp } = require('../src/app');
+const { createApp: createSearchBossApp } = require('../src/app');
 
 const repoRoot = path.resolve(__dirname, '..');
 const projectRootRuntimeLine = `本次运行只使用当前项目目录：PROJECT_ROOT="${repoRoot}"；回写 CLI="${path.join(repoRoot, 'scripts', 'agent-callback-cli.js')}"。不要猜测或探测其它历史路径。`;
 
+
+function createValidLicenseService() {
+  return {
+    validate() {
+      return {
+        valid: true,
+        customer: 'test-customer',
+        expiresAt: '2099-12-31T23:59:59Z',
+        maxHrAccounts: 0,
+        features: []
+      };
+    },
+    reload() {
+      return this.validate();
+    },
+    getFingerprint() {
+      return '0'.repeat(64);
+    },
+    installActivationCode() {
+      return this.validate();
+    }
+  };
+}
+
+function createApp({ services = {}, config = {}, pool = null } = {}) {
+  return createSearchBossApp({
+    services: {
+      licenseService: createValidLicenseService(),
+      ...services
+    },
+    config,
+    pool
+  });
+}
 function createAuthedApp({ user, pool = null, services = {}, config = {} } = {}) {
   const app = express();
   app.use((req, _res, next) => {
@@ -5513,6 +5547,68 @@ test('GET /api/setup/status treats dept_admin as a completed setup admin role', 
     hasAdmin: true,
     setupRequired: false
   });
+});
+
+test('POST /api/setup/save-config requires explicit customer-provided LLM endpoint and model', async () => {
+  const app = createApp({
+    pool: {
+      query() {
+        throw new Error('setup config should not be written when required fields are missing');
+      }
+    },
+    services: {
+      dashboard: { async getSummary() { return { kpis: {}, queues: {}, health: {} }; } }
+    }
+  });
+
+  const response = await request(app)
+    .post('/api/setup/save-config')
+    .send({
+      llmApiBase: '',
+      llmApiKey: 'customer-key',
+      llmModel: ''
+    });
+
+  assert.equal(response.status, 400);
+  assert.deepEqual(response.body, {
+    ok: false,
+    message: '请填写 LLM 接口地址和模型名称'
+  });
+});
+
+test('POST /api/setup/save-config persists explicit customer-provided LLM settings without vendor fallback', async () => {
+  const writes = [];
+  const app = createApp({
+    pool: {
+      async query(sql, params) {
+        writes.push({ sql, params });
+        return { rows: [] };
+      }
+    },
+    services: {
+      dashboard: { async getSummary() { return { kpis: {}, queues: {}, health: {} }; } }
+    }
+  });
+
+  const response = await request(app)
+    .post('/api/setup/save-config')
+    .send({
+      llmApiBase: 'https://customer-llm.example.com/v1',
+      llmApiKey: 'customer-key',
+      llmModel: 'customer-model'
+    });
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.ok, true);
+  assert.equal(writes.length, 3);
+  assert.deepEqual(
+    writes.map((entry) => entry.params),
+    [
+      ['llm_api_base', 'https://customer-llm.example.com/v1'],
+      ['llm_api_key', 'customer-key'],
+      ['llm_model', 'customer-model']
+    ]
+  );
 });
 
 test('GET /api/runs returns empty list when no runs exist', async () => {

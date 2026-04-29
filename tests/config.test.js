@@ -56,6 +56,96 @@ test('buildConfig applies default BOSS CLI settings when optional env vars are a
   assert.equal(config.bossCliEnabled, false);
   assert.equal(config.workHoursStart, null);
   assert.equal(config.workHoursEnd, null);
+  assert.equal(config.llmApiBase, null);
+  assert.equal(config.llmApiKey, null);
+  assert.equal(config.llmModel, null);
+  assert.equal(config.licenseActivationServerUrl, null);
+});
+
+test('buildConfig ignores vendor license-server environment settings in customer repo', () => {
+  const config = buildConfig({
+    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
+    AGENT_TOKEN: 'runtime-agent-token',
+    LICENSE_SERVER_ENABLED: 'true',
+    LICENSE_SERVER_STORE_FILE: '/tmp/vendor-store.json',
+    LICENSE_SERVER_ADMIN_TOKEN: 'vendor-admin-token',
+    LICENSE_SERVER_PRIVATE_KEY_FILE: '/tmp/vendor-private.pem',
+    LICENSE_SERVER_PRIVATE_KEY: 'private-key-material'
+  });
+
+  assert.equal(Object.hasOwn(config, 'licenseServerEnabled'), false);
+  assert.equal(Object.hasOwn(config, 'licenseServerStoreFile'), false);
+  assert.equal(Object.hasOwn(config, 'licenseServerAdminToken'), false);
+  assert.equal(Object.hasOwn(config, 'licenseServerPrivateKeyFile'), false);
+  assert.equal(Object.hasOwn(config, 'licenseServerPrivateKey'), false);
+});
+
+test('buildConfig reads optional customer license activation settings', () => {
+  const runtimeEnv = {
+    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
+    AGENT_TOKEN: 'runtime-agent-token',
+    LICENSE_ACTIVATION_SERVER_URL: 'https://license.example.com',
+    SEARCH_BOSS_MACHINE_ID: 'host-stable-id'
+  };
+
+  const config = buildConfig(runtimeEnv);
+
+  assert.equal(config.licenseActivationServerUrl, 'https://license.example.com');
+  assert.equal(config.searchBossMachineId, 'host-stable-id');
+});
+
+test('buildConfig reads optional product update settings for page upgrade center', () => {
+  const runtimeEnv = {
+    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
+    AGENT_TOKEN: 'runtime-agent-token',
+    APP_VERSION: '1.2.3',
+    UPDATE_CHANNEL: 'beta',
+    UPDATE_CHECK_URL: 'https://updates.example.com/search-boss',
+    SELF_UPGRADE_ENABLED: 'true'
+  };
+
+  const config = buildConfig(runtimeEnv);
+
+  assert.equal(config.productVersion, '1.2.3');
+  assert.equal(config.updateChannel, 'beta');
+  assert.equal(config.updateCheckUrl, 'https://updates.example.com/search-boss');
+  assert.equal(config.selfUpgradeEnabled, true);
+});
+
+
+test('buildConfig derives update check URL from license activation server when explicit update URL is absent', () => {
+  const config = buildConfig({
+    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
+    AGENT_TOKEN: 'runtime-agent-token',
+    LICENSE_ACTIVATION_SERVER_URL: 'https://license.example.com/api/license-server/activate'
+  });
+
+  assert.equal(config.updateCheckUrl, 'https://license.example.com/api/updates/search-boss');
+});
+
+test('buildConfig keeps page self-upgrade disabled by default', () => {
+  const config = buildConfig({
+    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
+    AGENT_TOKEN: 'runtime-agent-token'
+  });
+
+  assert.equal(config.updateChannel, 'stable');
+  assert.equal(config.updateCheckUrl, null);
+  assert.equal(config.selfUpgradeEnabled, false);
+});
+
+test('buildConfig keeps compute_use push fail-closed until api base is explicitly opted in', () => {
+  const runtimeEnv = {
+    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
+    AGENT_TOKEN: 'runtime-agent-token',
+    COMPUTE_USE_PUSH_ENABLED: 'true'
+  };
+
+  const config = buildConfig(runtimeEnv);
+
+  assert.equal(config.computeUsePushEnabled, true);
+  assert.equal(config.computeUsePushApiBase, null);
+  assert.equal(config.computeUsePushPath, '/api/boss/capture/compute_use');
 });
 
 test('buildConfig ignores legacy NANOBOT_CONFIG_PATH settings', () => {
@@ -106,4 +196,20 @@ test('loadConfig reads runtime settings from .env file when process env is empty
   assert.equal(config.bossCdpTargetUrlPrefix, 'https://www.zhipin.com/web/chat/recommend');
   assert.equal(config.bossCliSessionDir, path.join(repoRoot, 'tmp'));
   assert.equal(config.bossCliEnabled, false);
+});
+
+test('buildConfig keeps LLM settings explicitly customer-configured instead of applying shipped vendor defaults', () => {
+  const runtimeEnv = {
+    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
+    AGENT_TOKEN: 'agent-token',
+    LLM_API_BASE: 'https://customer-llm.example.com/v1',
+    LLM_API_KEY: 'customer-key',
+    LLM_MODEL: 'customer-model'
+  };
+
+  const config = buildConfig(runtimeEnv);
+
+  assert.equal(config.llmApiBase, runtimeEnv.LLM_API_BASE);
+  assert.equal(config.llmApiKey, runtimeEnv.LLM_API_KEY);
+  assert.equal(config.llmModel, runtimeEnv.LLM_MODEL);
 });

@@ -7,6 +7,8 @@
     "restart": "bash scripts/restart.sh",
     "test": "node --test",
     "db:setup": "node scripts/setup-db.js",
+    "db:migrate": "node scripts/setup-db.js",
+    "db:status": "node scripts/setup-db.js --status",
     "db:bootstrap-real": "node scripts/bootstrap-real-data.js",
     "db:export-job-execution": "node scripts/export-job-execution-data.js"
   },

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>登录 - BOSS 寻源管理系统</title>
-    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
     <style>
       :root {
         /* Design tokens aligned with UI规范/ui/src/styles/globals.css */
@@ -346,6 +346,10 @@
       const emailInput = document.getElementById('email');
       let captchaVisible = false;
 
+      function apiUrl(path) {
+        return String(path || '').replace(/^\/+/, '');
+      }
+
       function showCaptcha() {
         if (captchaVisible) return;
         captchaVisible = true;
@@ -365,7 +369,7 @@
         captchaInput.value = '';
         const img = new Image();
         img.alt = '图形验证码';
-        img.src = '/api/auth/captcha?t=' + Date.now();
+        img.src = apiUrl('/api/auth/captcha?t=' + Date.now());
         captchaImage.innerHTML = '';
         captchaImage.appendChild(img);
       }
@@ -374,7 +378,7 @@
         const email = emailInput.value.trim();
         if (!email) return;
         try {
-          const res = await fetch('/api/auth/login-status?email=' + encodeURIComponent(email));
+          const res = await fetch(apiUrl('/api/auth/login-status?email=' + encodeURIComponent(email)));
           if (!res.ok) return;
           const data = await res.json();
           if (data.needCaptcha) showCaptcha();
@@ -400,7 +404,7 @@
             payload.captcha = captchaInput.value;
           }
 
-          const res = await fetch('/api/auth/login', {
+          const res = await fetch(apiUrl('/api/auth/login'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
@@ -408,7 +412,7 @@
 
           const data = await res.json();
           if (data.ok) {
-            window.location.href = '/';
+            window.location.href = './';
             return;
           }
 

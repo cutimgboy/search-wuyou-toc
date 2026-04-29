@@ -18,6 +18,13 @@ function buildConfig(env = process.env) {
     sourceDatabaseUrl: readOptionalEnv(env, 'SOURCE_DATABASE_URL'),
     agentToken,
     licenseFile: readOptionalEnv(env, 'LICENSE_FILE'),
+    licenseActivationServerUrl: readOptionalEnv(env, 'LICENSE_ACTIVATION_SERVER_URL'),
+    searchBossMachineId: readOptionalEnv(env, 'SEARCH_BOSS_MACHINE_ID'),
+    productVersion: readOptionalEnv(env, 'APP_VERSION'),
+    updateChannel: readOptionalEnv(env, 'UPDATE_CHANNEL') || 'stable',
+    updateCheckUrl: readOptionalEnv(env, 'UPDATE_CHECK_URL')
+      || deriveUpdateCheckUrl(readOptionalEnv(env, 'LICENSE_ACTIVATION_SERVER_URL')),
+    selfUpgradeEnabled: readBooleanEnv(env, 'SELF_UPGRADE_ENABLED', false),
     bossCdpEndpoint: readOptionalEnv(env, 'BOSS_CDP_ENDPOINT') || 'http://127.0.0.1:9222',
     bossCdpTargetUrlPrefix:
       readOptionalEnv(env, 'BOSS_CDP_TARGET_URL_PREFIX') || 'https://www.zhipin.com/',
@@ -34,19 +41,40 @@ function buildConfig(env = process.env) {
     loopDelayMax: Number(readOptionalEnv(env, 'LOOP_DELAY_MAX') || 10000),
     workHoursStart: readNumberEnv(env, 'WORK_HOURS_START'),
     workHoursEnd: readNumberEnv(env, 'WORK_HOURS_END'),
-    llmApiBase: readOptionalEnv(env, 'LLM_API_BASE') || 'https://www.openclaudecode.cn/v1',
+    llmApiBase: readOptionalEnv(env, 'LLM_API_BASE'),
     llmApiKey: readOptionalEnv(env, 'LLM_API_KEY'),
-    llmModel: readOptionalEnv(env, 'LLM_MODEL') || 'gpt-5.4',
+    llmModel: readOptionalEnv(env, 'LLM_MODEL'),
     computeUsePushEnabled: readBooleanEnv(env, 'COMPUTE_USE_PUSH_ENABLED', false),
-    computeUsePushApiBase: readOptionalEnv(env, 'COMPUTE_USE_PUSH_API_BASE') || 'https://platform-pre.baicaihr.com',
+    computeUsePushApiBase: readOptionalEnv(env, 'COMPUTE_USE_PUSH_API_BASE'),
     computeUsePushPath: readOptionalEnv(env, 'COMPUTE_USE_PUSH_PATH') || '/api/boss/capture/compute_use',
     computeUsePushAuthorization: readOptionalEnv(env, 'COMPUTE_USE_PUSH_AUTHORIZATION'),
     computeUsePushTenantUid: readOptionalEnv(env, 'COMPUTE_USE_PUSH_TENANT_UID'),
     computeUsePushMemberUid: readOptionalEnv(env, 'COMPUTE_USE_PUSH_MEMBER_UID'),
     computeUsePushUserUid: readOptionalEnv(env, 'COMPUTE_USE_PUSH_USER_UID'),
     computeUsePushMemberDataScope: readOptionalEnv(env, 'COMPUTE_USE_PUSH_MEMBER_DATA_SCOPE'),
-    computeUsePushTimeoutMs: readNumberEnv(env, 'COMPUTE_USE_PUSH_TIMEOUT_MS', 10_000)
+    computeUsePushTimeoutMs: readNumberEnv(env, 'COMPUTE_USE_PUSH_TIMEOUT_MS', 10_000),
+    // Tunnel subsystem (reverse SOCKS5 / cloud-browser egress).
+    // Not part of first-pass customer delivery; stripped from packaged images.
+    // Only set to true in supplier internal testing environments.
+    enableTunnelSubsystem: readBooleanEnv(env, 'ENABLE_TUNNEL_SUBSYSTEM', false)
   };
+}
+
+function deriveUpdateCheckUrl(activationServerUrl) {
+  if (!activationServerUrl) return null;
+  try {
+    const url = new URL(activationServerUrl);
+    if (/\/api\/license-server\/activate\/?$/.test(url.pathname)) {
+      url.pathname = url.pathname.replace(/\/api\/license-server\/activate\/?$/, '/api/updates/search-boss');
+    } else {
+      url.pathname = '/api/updates/search-boss';
+    }
+    url.search = '';
+    url.hash = '';
+    return url.toString();
+  } catch {
+    return null;
+  }
 }
 
 function readRequiredEnv(env, key, missing) {

@@ -120,6 +120,7 @@ test('LlmEvaluator wraps fetch abort/timeout errors into llm_request_timeout', a
   const evaluator = new LlmEvaluator({
     apiBase: 'https://example.com/v1',
     apiKey: 'test-key',
+    model: 'test-model',
     requestImpl: mockFetch,
     requestTimeoutMs: 50
   });
@@ -149,6 +150,7 @@ test('LlmEvaluator passes AbortSignal to fetch when timeout is configured', asyn
   const evaluator = new LlmEvaluator({
     apiBase: 'https://example.com/v1',
     apiKey: 'test-key',
+    model: 'test-model',
     requestImpl: mockFetch,
     requestTimeoutMs: 5_000
   });
@@ -173,6 +175,7 @@ test('LlmEvaluator throws on API error', async () => {
   const evaluator = new LlmEvaluator({
     apiBase: 'https://example.com/v1',
     apiKey: 'test-key',
+    model: 'test-model',
     requestImpl: mockFetch
   });
 

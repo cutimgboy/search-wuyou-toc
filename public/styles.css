@@ -1154,6 +1154,33 @@ input[type="radio"] {
   color: var(--destructive-active);
 }
 
+.upgrade-log-panel {
+  margin-top: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--corner-md);
+  background: var(--secondary);
+}
+
+.upgrade-log-panel summary {
+  cursor: pointer;
+  padding: var(--space-3) var(--space-4);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--foreground);
+}
+
+.upgrade-log {
+  max-height: 260px;
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-4);
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  color: var(--foreground);
+}
+
 /* Interactive affordance shared by status-box, list-item, metric-card */
 .clickable,
 .status-box.is-interactive,

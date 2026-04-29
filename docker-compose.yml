@@ -1,35 +1,51 @@
+name: ${COMPOSE_PROJECT_NAME:-search-boss}
+
 services:
   search-boss:
-    image: search-boss:${APP_VERSION:-latest}
+    image: ${IMAGE_REGISTRY:-}${IMAGE_REPOSITORY:-search-boss}:${IMAGE_TAG:-${APP_VERSION:-1.0.0}}
     container_name: search-boss
     restart: unless-stopped
+    # 让 Docker 注入 tini 作为 PID 1，回收 Chromium zygote / renderer 等孤儿子进程，
+    # 避免长期运行后僵尸进程堆积。
+    init: true
     ports:
       - "${PORT:-3000}:3000"
+      # Chrome DevTools Protocol ports for browser_instances.debug_port.
+      # Bind to 127.0.0.1 by default because CDP has no authentication.
+      # Keep this range aligned with the generated DB ports (9222, 9223, ...).
+      - "${CHROME_DEBUG_PORT_BIND:-127.0.0.1}:${CHROME_DEBUG_PORT_RANGE:-9222-9999}:${CHROME_DEBUG_PORT_RANGE:-9222-9999}"
     environment:
       PORT: 3000
       DATABASE_URL: postgresql://${DB_USER:-search_boss}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-search_boss_ops}
       AGENT_TOKEN: ${AGENT_TOKEN}
       SESSION_SECRET: ${SESSION_SECRET}
-      BOSS_CDP_ENDPOINT: http://127.0.0.1:9222
+      BOSS_CDP_ENDPOINT: "${BOSS_CDP_ENDPOINT:-http://127.0.0.1:9222}"
       BOSS_CLI_ENABLED: ${BOSS_CLI_ENABLED:-true}
       SOURCE_LOOP_ENABLED: ${SOURCE_LOOP_ENABLED:-true}
       LLM_API_BASE: ${LLM_API_BASE}
       LLM_API_KEY: ${LLM_API_KEY}
       LLM_MODEL: ${LLM_MODEL:-gpt-5.4}
-      CHROME_AUTO_START: "true"
-      LICENSE_FILE: /app/license/license.key
+      CHROME_AUTO_START: "${CHROME_AUTO_START:-true}"
+      CHROME_REMOTE_DEBUGGING_ADDRESS: "${CHROME_REMOTE_DEBUGGING_ADDRESS:-0.0.0.0}"
+      LICENSE_FILE: "${LICENSE_FILE:-/app/license/license.key}"
+      LICENSE_ACTIVATION_SERVER_URL: "${LICENSE_ACTIVATION_SERVER_URL:-}"
+      SEARCH_BOSS_MACHINE_ID: "${SEARCH_BOSS_MACHINE_ID:-}"
+      APP_VERSION: "${APP_VERSION:-1.0.0}"
+      UPDATE_CHANNEL: "${UPDATE_CHANNEL:-stable}"
+      UPDATE_CHECK_URL: "${UPDATE_CHECK_URL:-}"
+      SELF_UPGRADE_ENABLED: "${SELF_UPGRADE_ENABLED:-false}"
     volumes:
-      - ./resumes:/app/resumes
-      - ./license:/app/license:ro
-      - chrome-profile:/app/.chrome-profile
-      - chrome-downloads:/app/.chrome-downloads
+      - ./data/resumes:/app/resumes
+      - ./data/license:/app/license
+      - ./data/chrome-profile:/app/.chrome-profile
+      - ./data/chrome-downloads:/app/.chrome-downloads
     depends_on:
       postgres:
         condition: service_healthy
     shm_size: '2gb'
 
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.13-alpine
     container_name: search-boss-db
     restart: unless-stopped
     environment:
@@ -37,7 +53,7 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD}
       POSTGRES_DB: ${DB_NAME:-search_boss_ops}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - ./data/postgres:/var/lib/postgresql/data
     ports:
       - "${DB_PORT:-5432}:5432"
     healthcheck:
@@ -45,11 +61,3 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
-
-volumes:
-  pgdata:
-    driver: local
-  chrome-profile:
-    driver: local
-  chrome-downloads:
-    driver: local

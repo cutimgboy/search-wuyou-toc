@@ -72,6 +72,88 @@ function loadBrowserAppContext({ nodes } = {}) {
   return context;
 }
 
+test('system status view renders health content for system admin instead of leaving resource content', () => {
+  const nodes = {
+    app: { innerHTML: '<section>资源管理旧内容</section>' },
+    'page-eyebrow': { textContent: '' },
+    'page-title': { textContent: '' },
+    'page-description': { textContent: '' }
+  };
+  const renderErrors = [];
+  const context = loadBrowserAppContext({
+    nodes,
+    consoleOverride: {
+      ...console,
+      error: (...args) => renderErrors.push(args)
+    }
+  });
+
+  vm.runInContext(`
+    state.currentUser = { role: 'system_admin', name: '管理员' };
+    state.summary = { activeRun: null, kpis: {}, queues: {}, health: { api: 'ok', database: 'ok' } };
+    state.licenseStatus = { valid: false, message: '未找到授权文件' };
+    state.licenseFingerprint = 'fingerprint';
+    state.updateCenter.status = {
+      currentVersion: '1.0.0',
+      channel: 'stable',
+      updateCheckUrlConfigured: false,
+      selfUpgradeEnabled: false,
+      readiness: { ready: false, blockers: ['self_upgrade_disabled'] },
+      latest: null,
+      job: null
+    };
+    state.view = 'health';
+    render();
+  `, context);
+
+  assert.equal(renderErrors.length, 0);
+  assert.match(nodes.app.innerHTML, /id="version-update-card"/);
+  assert.match(nodes.app.innerHTML, /基础服务健康检查/);
+  assert.doesNotMatch(nodes.app.innerHTML, /资源管理旧内容/);
+});
+
+test('system status view hides license and update controls from HR users', () => {
+  const nodes = {
+    app: { innerHTML: '' },
+    'page-eyebrow': { textContent: '' },
+    'page-title': { textContent: '' },
+    'page-description': { textContent: '' }
+  };
+  const renderErrors = [];
+  const context = loadBrowserAppContext({
+    nodes,
+    consoleOverride: {
+      ...console,
+      error: (...args) => renderErrors.push(args)
+    }
+  });
+
+  vm.runInContext(`
+    state.currentUser = { role: 'hr', name: 'HR用户' };
+    state.summary = { activeRun: null, kpis: {}, queues: {}, health: { api: 'ok', database: 'ok' } };
+    state.licenseStatus = { valid: false, message: '未找到授权文件' };
+    state.licenseFingerprint = 'fingerprint';
+    state.updateCenter.status = {
+      currentVersion: '1.0.0',
+      channel: 'stable',
+      updateCheckUrlConfigured: false,
+      selfUpgradeEnabled: false,
+      readiness: { ready: false, blockers: ['self_upgrade_disabled'] },
+      latest: null,
+      job: null
+    };
+    state.view = 'health';
+    render();
+  `, context);
+
+  assert.equal(renderErrors.length, 0);
+  assert.doesNotMatch(nodes.app.innerHTML, /id="license-management-card"/);
+  assert.doesNotMatch(nodes.app.innerHTML, /id="version-update-card"/);
+  assert.doesNotMatch(nodes.app.innerHTML, /在线激活/);
+  assert.doesNotMatch(nodes.app.innerHTML, /导入授权/);
+  assert.match(nodes.app.innerHTML, /基础服务健康检查/);
+});
+
 test('buildSyncStages keeps request stage done after bootstrap event scrolls out of the visible log window', () => {
   let progress = createSyncModalProgress();
   progress = updateSyncModalProgress(progress, { eventType: 'schedule_triggered' });
@@ -375,7 +457,7 @@ test('openHrLiveView refreshes dashboard summary to get latest active run when s
       body: { appendChild: noop }
     },
     fetch: async (url) => {
-      if (String(url) === '/api/dashboard/summary') {
+      if (String(url) === 'api/dashboard/summary') {
         return {
           ok: true,
           json: async () => ({
@@ -470,7 +552,7 @@ test('openHrLiveView stays in standby when refreshed dashboard summary has no ac
       body: { appendChild: noop }
     },
     fetch: async (url) => {
-      if (String(url) === '/api/dashboard/summary') {
+      if (String(url) === 'api/dashboard/summary') {
         return {
           ok: true,
           json: async () => ({ activeRun: null })

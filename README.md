@@ -35,6 +35,29 @@ npm run db:bootstrap-real
 npm start
 ```
 
+
+## 企业交付与升级
+
+客户交付包采用 Docker Compose + `install.sh`，详见 `DEPLOY.md`。关键约束：
+
+- 固定 `COMPOSE_PROJECT_NAME=search-boss`，避免同一包解压到不同目录后生成不同 Docker 资源。
+- 持久化数据统一放在 `data/`：`data/postgres/`、`data/resumes/`、`data/license/`、`data/chrome-profile/`、`data/chrome-downloads/`。
+- 常用运维命令：`./install.sh setup`、`backup`、`restore DIR`、`upgrade`、`update-online VERSION`、`rollback DIR`、`doctor`。
+- 在线更新必须使用明确版本号；生产环境不要使用 `latest`。供应商发码、吊销、私钥签名和授权服务器管理能力不在客户包内。
+
+
+## 自动发布
+
+供应商发布新版本时优先使用 `publish.sh`，避免在授权服务器控制台手工填写版本号、镜像地址、离线包 URL 和 checksum：
+
+```bash
+cp .env.publish.example .env.publish
+# 填写 IMAGE_REGISTRY、LICENSE_SERVER_URL、LICENSE_SERVER_ADMIN_TOKEN、DOWNLOAD_BASE_URL 等
+./publish.sh --version 1.0.1 --changelog "修复问题并优化升级流程"
+```
+
+脚本会自动执行：测试与交付包构建、生成本地 `search-boss:<version>`、默认推送远程 `${IMAGE_REGISTRY}${IMAGE_REPOSITORY}:<version>`（例如 `prod-beijing-exbu-acr-registry.cn-beijing.cr.aliyuncs.com/provider/seeker:1.0.1`）、可选上传离线包，并调用 license-server 的 `/api/license-server/releases` 登记发布清单。客户侧只需要配置 `UPDATE_CHECK_URL` 和镜像仓库访问权限，即可在页面或命令行检查并升级。
+
 ## 环境变量
 
 复制 `deploy.env.example` 并修改：

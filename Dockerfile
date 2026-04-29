@@ -1,10 +1,10 @@
 # ---- Stage 1: Install dependencies ----
-FROM ubuntu:22.04 AS deps
+FROM ubuntu:24.04 AS deps
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      curl ca-certificates \
- && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+      curl ca-certificates gnupg \
+ && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
  && apt-get install -y --no-install-recommends nodejs \
  && rm -rf /var/lib/apt/lists/*
 
@@ -14,11 +14,30 @@ RUN npm ci --omit=dev
 
 # ---- Stage 2: Compile to V8 bytecode ----
 FROM deps AS compiler
+# Customer delivery images must NOT ship the tunnel subsystem. Set to "true"
+# only when building internal supplier test images.
+ARG WITH_TUNNEL=false
 RUN npm ci
 RUN npm install -g bytenode
 COPY src/ src/
 COPY scripts/ scripts/
 COPY public/ public/
+
+# Strip tunnel subsystem from the build unless explicitly opted in. This
+# removes source, CLI, and UI artifacts before the bytecode compile step so
+# nothing tunnel-related survives in the final image.
+RUN if [ "$WITH_TUNNEL" != "true" ]; then \
+      echo "[build] stripping tunnel subsystem (WITH_TUNNEL=$WITH_TUNNEL)"; \
+      rm -f src/services/tunnel-service.js \
+            src/services/tunnel-server.js \
+            src/services/socks5-server.js \
+            scripts/tunnel-client.js \
+            scripts/verify-no-tunnel.sh \
+            public/tunnel-setup.html; \
+      node -e "const fs = require('fs'); for (const file of ['src/app.js', 'src/server.js', 'public/app.js']) { let text = fs.readFileSync(file, 'utf8'); for (const route of ['ws', 'pac', 'setup', 'install.sh', 'client.js']) { text = text.replaceAll('/tunnel/' + route, '/__disabled_tunnel/' + route); } text = text.replaceAll('at /tunnel/ws', 'at /__disabled_tunnel/ws'); text = text.replaceAll('path: \'/tunnel/ws\'', 'path: \'/__disabled_tunnel/ws\''); fs.writeFileSync(file, text); }"; \
+    else \
+      echo "[build] keeping tunnel subsystem (WITH_TUNNEL=true) — internal build only"; \
+    fi
 
 # Compile all .js files under src/ and scripts/ to .jsc bytecode
 RUN find src -name '*.js' -exec sh -c 'bytenode -c "$1" && rm "$1"' _ {} \; \
@@ -36,28 +55,58 @@ RUN find src -name '*.jsc' -exec sh -c ' \
       echo "\"use strict\"; require(\"bytenode\"); module.exports = require(\"./$base\");" > "$stub" \
     ' _ {} \;
 
-# ---- Stage 3: Final production image (Ubuntu + Chrome) ----
-FROM ubuntu:22.04 AS production
+# ---- Stage 3: Final production image ----
+FROM ubuntu:24.04 AS production
 LABEL maintainer="search-boss-enterprise"
 ENV DEBIAN_FRONTEND=noninteractive
 WORKDIR /app
 
-# Install Node.js + Chromium (from Debian Bookworm) + Xvfb + fonts
-# Using Debian Chromium for both amd64/arm64 to avoid Google Chrome download dependency
+# Browser profiles:
+# - server-amd64-prod: Ubuntu 24.04 + Google Chrome stable, matching the new
+#   Ubuntu server baseline. Build only on amd64 because bytenode output is
+#   architecture-bound and Chrome's Linux apt package is amd64-only.
+# - local-arm-dev: no browser in the container; use host Chrome via CDP
+#   (BOSS_CDP_ENDPOINT=http://host.docker.internal:9222, CHROME_AUTO_START=false).
+ARG BROWSER_PROFILE=server-amd64-prod
+ARG GOOGLE_CHROME_VERSION=147.0.7727.116-1
+ARG CHROME_AUTO_START_DEFAULT=true
+ARG BOSS_CDP_ENDPOINT_DEFAULT=http://127.0.0.1:9222
+
+# Chrome 安装策略：从本地 vendor/chrome/ 离线安装，不再依赖 dl.google.com 的 apt 索引。
+# 该索引只保留最新一档版本，钉死历史版本会随 Google 推新版而失效。
+# pack.sh 在 docker build 之前会调用 scripts/fetch-chrome-deb.sh 把 deb 拉到 vendor/chrome/。
+COPY vendor/chrome/ /tmp/chrome-pkgs/
+
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      curl ca-certificates gnupg wget xvfb \
-      fonts-liberation \
-      libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
-      libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libgbm1 \
-      libpango-1.0-0 libcairo2 libasound2 libxshmfence1 \
- && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+      curl ca-certificates gnupg wget \
+ && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
  && apt-get install -y --no-install-recommends nodejs \
- && wget -q -O - https://ftp-master.debian.org/keys/archive-key-12.asc | gpg --dearmor -o /usr/share/keyrings/debian-archive.gpg \
- && echo "deb [signed-by=/usr/share/keyrings/debian-archive.gpg] http://deb.debian.org/debian bookworm main" > /etc/apt/sources.list.d/debian-chromium.list \
- && apt-get update \
- && apt-get install -y --no-install-recommends chromium \
- && rm -rf /var/lib/apt/lists/*
+ && if [ "$BROWSER_PROFILE" = "server-amd64-prod" ]; then \
+      if [ "$(dpkg --print-architecture)" != "amd64" ]; then \
+        echo "server-amd64-prod requires an amd64 build host/image"; \
+        exit 1; \
+      fi; \
+      apt-get install -y --no-install-recommends \
+        xvfb \
+        fonts-liberation fonts-dejavu-core fonts-noto-core fonts-noto-cjk \
+        libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
+        libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libgbm1 \
+        libpango-1.0-0 libcairo2 libasound2t64 libxshmfence1; \
+      DEB="/tmp/chrome-pkgs/google-chrome-stable_${GOOGLE_CHROME_VERSION}_amd64.deb"; \
+      if [ ! -f "$DEB" ]; then \
+        echo "未找到本地 Chrome deb: $DEB"; \
+        echo "请在宿主机先执行: GOOGLE_CHROME_VERSION=${GOOGLE_CHROME_VERSION} bash scripts/fetch-chrome-deb.sh"; \
+        exit 1; \
+      fi; \
+      apt-get install -y --no-install-recommends "$DEB"; \
+    elif [ "$BROWSER_PROFILE" = "local-arm-dev" ]; then \
+      echo "[build] local-arm-dev: no browser installed; use host CDP browser"; \
+    else \
+      echo "Unsupported BROWSER_PROFILE=$BROWSER_PROFILE (expected server-amd64-prod or local-arm-dev)"; \
+      exit 1; \
+    fi \
+ && rm -rf /var/lib/apt/lists/* /tmp/chrome-pkgs
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=compiler /app/src ./src
@@ -72,8 +121,13 @@ RUN mkdir -p resumes tmp /app/.chrome-profile /app/.chrome-downloads
 
 ENV NODE_ENV=production
 ENV PORT=3000
-ENV CHROME_AUTO_START=true
-ENV BOSS_CDP_ENDPOINT=http://127.0.0.1:9222
+ENV BROWSER_PROFILE=${BROWSER_PROFILE}
+ENV GOOGLE_CHROME_VERSION=${GOOGLE_CHROME_VERSION}
+ENV CHROME_AUTO_START=${CHROME_AUTO_START_DEFAULT}
+ENV BOSS_CDP_ENDPOINT=${BOSS_CDP_ENDPOINT_DEFAULT}
+# Docker 端口发布会转发到容器网卡；Chrome 若只监听 127.0.0.1，
+# 宿主机即使映射 9222-9239 也无法访问 CDP。
+ENV CHROME_REMOTE_DEBUGGING_ADDRESS=0.0.0.0
 ENV CHROME_USER_DATA_DIR=/app/.chrome-profile
 ENV CHROME_DOWNLOAD_DIR=/app/.chrome-downloads
 

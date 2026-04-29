@@ -1,0 +1,56 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const repoRoot = path.resolve(__dirname, '..');
+
+function readPublic(file) {
+  return fs.readFileSync(path.join(repoRoot, 'public', file), 'utf8');
+}
+
+test('setup page exposes hybrid online activation before first-run setup can continue', () => {
+  const html = readPublic('setup.html');
+
+  assert.match(html, /id="license-activation-panel"/);
+  assert.match(html, /id="license-fingerprint"/);
+  assert.match(html, /id="activation-server-url"/);
+  assert.match(html, /id="activation-code"/);
+  assert.match(html, /SB-ACT-/);
+  assert.match(html, /activationServerUrl/);
+  assert.match(html, /fetch\(apiUrl\('\/api\/license\/fingerprint'\)/);
+  assert.match(html, /fetch\(apiUrl\('\/api\/license\/activate'\)/);
+  assert.match(html, /setActivationPanel\(true\)/);
+  assert.match(html, /document\.getElementById\('btn-step1-next'\)\.disabled = !allOk/);
+});
+
+test('authenticated app exposes activation and renewal controls only for system_admin', () => {
+  const app = readPublic('app.js');
+
+  assert.match(app, /licenseStatus: null/);
+  assert.match(app, /activationServerUrl: ''/);
+  assert.match(app, /function renderLicenseManagementCard\(\)/);
+  assert.ok(app.includes("if (!isSysAdmin()) {\n    return '';\n  }"));
+  assert.match(app, /id="license-management-card"/);
+  assert.match(app, /id="app-activation-server-url"/);
+  assert.match(app, /SB-ACT-/);
+  assert.match(app, /activationServerUrl/);
+  assert.ok(app.includes("const fingerprint = isSysAdmin()\n      ? await fetchJson('/api/license/fingerprint')"));
+  assert.match(app, /if \(!isSysAdmin\(\)\) return;/);
+  assert.match(app, /fetchJson\('\/api\/license\/activate'/);
+  assert.match(app, /function activateLicenseFromApp\(\)/);
+  assert.match(app, /function reloadLicenseFromApp\(\)/);
+});
+
+test('authenticated app exposes page based version update controls on system health page', () => {
+  const app = readPublic('app.js');
+
+  assert.match(app, /updateCenter:/);
+  assert.match(app, /function renderUpdateCenterCard\(\)/);
+  assert.match(app, /id="version-update-card"/);
+  assert.match(app, /\/api\/admin\/system\/upgrade\/status/);
+  assert.match(app, /\/api\/admin\/system\/upgrade\/check/);
+  assert.match(app, /\/api\/admin\/system\/upgrade\/start/);
+  assert.match(app, /X-Search-Boss-Upgrade-Intent/);
+  assert.match(app, /页面在线升级/);
+});

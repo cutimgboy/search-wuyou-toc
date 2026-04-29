@@ -112,6 +112,25 @@ const state = {
   workConfigSaving: false,
   workConfigError: '',
   workConfigSaved: false,
+  licenseStatus: null,
+  licenseFingerprint: '',
+  licenseActivation: {
+    code: '',
+    activationServerUrl: '',
+    saving: false,
+    error: '',
+    success: ''
+  },
+  updateCenter: {
+    status: null,
+    latest: null,
+    logs: '',
+    loading: false,
+    checking: false,
+    starting: false,
+    error: '',
+    success: ''
+  },
   syncStatus: '',
   triggeringTaskKey: '',
   scheduleModal: {
@@ -211,6 +230,10 @@ const state = {
 };
 
 const OVERVIEW_POLL_INTERVAL_MS = 5000;
+
+function apiUrl(path) {
+  return String(path || '').replace(/^\/+/, '');
+}
 
 const {
   formatJobStatus,
@@ -502,7 +525,7 @@ function renderSidebarNav() {
 
 document.addEventListener('DOMContentLoaded', async () => {
   try {
-    const res = await fetch('/api/auth/me');
+    const res = await fetch(apiUrl('/api/auth/me'));
     if (res.ok) {
       const data = await res.json();
       state.currentUser = data.user;
@@ -511,11 +534,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       renderUserInfo();
     } else {
-      window.location.href = '/login.html';
+      window.location.href = 'login.html';
       return;
     }
   } catch (_) {
-    window.location.href = '/login.html';
+    window.location.href = 'login.html';
     return;
   }
   renderSidebarNav();
@@ -559,8 +582,8 @@ function renderUserInfo() {
 }
 
 async function handleLogout() {
-  await fetch('/api/auth/logout', { method: 'POST' });
-  window.location.href = '/login.html';
+  await fetch(apiUrl('/api/auth/logout'), { method: 'POST' });
+  window.location.href = 'login.html';
 }
 
 function shouldPollOverviewView(view) {
@@ -684,6 +707,8 @@ async function loadData() {
       totalPages: candidates.items.length ? 1 : 0
     };
     resetCandidateBulkDownloadState();
+    await loadLicenseInfo();
+    await loadUpdateCenter();
 
     if (isAdmin()) {
       const [hrOverview, departments, users, hrAccounts, bossAccounts, browserInstances, tunnels] = await Promise.all([
@@ -1343,12 +1368,163 @@ async function triggerScheduleById(scheduleId, jobKey, taskType) {
 }
 
 async function fetchJson(url, options) {
-  const response = await fetch(url, options);
+  const response = await fetch(apiUrl(url), options);
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(data.message || data.error || `Request failed: ${response.status}`);
   }
   return data;
+}
+
+async function loadLicenseInfo() {
+  try {
+    const status = await fetchJson('/api/license');
+    const fingerprint = isSysAdmin()
+      ? await fetchJson('/api/license/fingerprint').catch(() => ({ fingerprint: '' }))
+      : { fingerprint: '' };
+    state.licenseStatus = status;
+    state.licenseFingerprint = fingerprint.fingerprint || '';
+  } catch (error) {
+    state.licenseStatus = {
+      valid: false,
+      error: 'license_status_unavailable',
+      message: error.message || '授权状态读取失败'
+    };
+  }
+}
+
+async function copyLicenseFingerprint() {
+  if (!isSysAdmin()) return;
+  if (!state.licenseFingerprint) {
+    await loadLicenseInfo();
+  }
+  if (!state.licenseFingerprint) {
+    state.licenseActivation.error = '未获取到本机指纹';
+    state.licenseActivation.success = '';
+    render();
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(state.licenseFingerprint);
+    state.licenseActivation.success = '本机指纹已复制';
+    state.licenseActivation.error = '';
+  } catch {
+    state.licenseActivation.error = '复制失败，请手动选中指纹复制';
+    state.licenseActivation.success = '';
+  }
+  render();
+}
+
+async function reloadLicenseFromApp() {
+  if (!isSysAdmin()) return;
+  try {
+    state.licenseActivation.error = '';
+    state.licenseActivation.success = '';
+    await fetchJson('/api/license/reload', { method: 'POST' });
+    await loadLicenseInfo();
+    state.licenseActivation.success = '授权状态已刷新';
+  } catch (error) {
+    state.licenseActivation.error = `刷新失败：${error.message}`;
+  }
+  render();
+}
+
+async function activateLicenseFromApp() {
+  if (!isSysAdmin()) return;
+  const activationCode = state.licenseActivation.code.trim();
+  const activationServerUrl = state.licenseActivation.activationServerUrl.trim();
+  state.licenseActivation.error = '';
+  state.licenseActivation.success = '';
+  if (!activationCode) {
+    state.licenseActivation.error = '请粘贴授权码';
+    render();
+    return;
+  }
+
+  state.licenseActivation.saving = true;
+  render();
+  try {
+    const result = await fetchJson('/api/license/activate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ activationCode, activationServerUrl })
+    });
+    state.licenseStatus = result;
+    state.licenseActivation.code = '';
+    state.licenseActivation.success = result.activationMode === 'online' ? '在线激活成功，授权已保存到本机' : '离线授权已导入并保存到本机';
+    await loadLicenseInfo();
+  } catch (error) {
+    state.licenseActivation.error = `激活失败：${error.message}`;
+  } finally {
+    state.licenseActivation.saving = false;
+    render();
+  }
+}
+
+async function loadUpdateCenter() {
+  if (!isSysAdmin()) {
+    return;
+  }
+  state.updateCenter.loading = true;
+  state.updateCenter.error = '';
+  try {
+    const [status, logResult] = await Promise.all([
+      fetchJson('/api/admin/system/upgrade/status'),
+      fetchJson('/api/admin/system/upgrade/logs').catch(() => ({ logs: '' }))
+    ]);
+    state.updateCenter.status = status;
+    state.updateCenter.latest = status.latest || state.updateCenter.latest;
+    state.updateCenter.logs = logResult.logs || '';
+  } catch (error) {
+    state.updateCenter.error = `读取更新状态失败：${error.message}`;
+  } finally {
+    state.updateCenter.loading = false;
+  }
+}
+
+async function checkForUpdateFromApp() {
+  state.updateCenter.checking = true;
+  state.updateCenter.error = '';
+  state.updateCenter.success = '';
+  render();
+  try {
+    const latest = await fetchJson('/api/admin/system/upgrade/check', { method: 'POST' });
+    state.updateCenter.latest = latest;
+    state.updateCenter.success = latest.updateAvailable
+      ? `发现新版本 ${latest.version}`
+      : `当前已是最新版本 ${latest.version}`;
+    await loadUpdateCenter();
+  } catch (error) {
+    state.updateCenter.error = `检查更新失败：${error.message}`;
+  } finally {
+    state.updateCenter.checking = false;
+    render();
+  }
+}
+
+async function startOnlineUpgradeFromApp() {
+  const targetVersion = state.updateCenter.latest?.version || state.updateCenter.status?.latest?.version;
+  state.updateCenter.starting = true;
+  state.updateCenter.error = '';
+  state.updateCenter.success = '';
+  render();
+  try {
+    const job = await fetchJson('/api/admin/system/upgrade/start', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Search-Boss-Upgrade-Intent': 'confirm-online-upgrade'
+      },
+      body: JSON.stringify({ version: targetVersion })
+    });
+    state.updateCenter.success = `升级任务已启动：${job.targetVersion}`;
+    await loadUpdateCenter();
+  } catch (error) {
+    state.updateCenter.error = `启动升级失败：${error.message}`;
+  } finally {
+    state.updateCenter.starting = false;
+    render();
+  }
 }
 
 function render() {
@@ -4280,7 +4456,7 @@ async function downloadSelectedCandidateResumes() {
   render();
 
   try {
-    const response = await fetch('/api/candidates/bulk-resume-download', {
+    const response = await fetch(apiUrl('/api/candidates/bulk-resume-download'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
@@ -4448,7 +4624,7 @@ function renderCandidateDetailDrawer() {
                 ${renderCandidateFact('学历', item.education)}
                 ${renderCandidateFact('经验', item.experience)}
                 ${renderCandidateFact('学校', item.school)}
-                ${renderCandidateFact('简历路径', item.resume_path, { href: buildResumePreviewUrl(item.resume_path) })}
+                ${renderCandidateFact('简历路径', item.resume_path, { href: apiUrl(buildResumePreviewUrl(item.resume_path)) })}
                 ${renderCandidateFact('备注', item.notes)}
               </div>
             </section>
@@ -4650,7 +4826,7 @@ function renderAttachmentList(attachments = []) {
 }
 
 function renderResumePreviewLink(value) {
-  const href = buildResumePreviewUrl(value);
+  const href = apiUrl(buildResumePreviewUrl(value));
 
   if (!href) {
     return escapeHtml(value || '尚未落盘');
@@ -5735,8 +5911,166 @@ function renderTaskRunDetailModal() {
   `;
 }
 
+
+function formatLicenseStatusText(status) {
+  if (!status) return '正在读取授权状态';
+  if (!status.valid) return status.message || '授权无效';
+  const expires = status.expiresAt ? `有效期至 ${status.expiresAt}` : '永久有效';
+  const warning = status.warning?.message ? ` · ${status.warning.message}` : '';
+  return `${status.customer || '授权有效'} · ${expires}${warning}`;
+}
+
+function renderLicenseManagementCard() {
+  if (!isSysAdmin()) {
+    return '';
+  }
+
+  const status = state.licenseStatus;
+  const activation = state.licenseActivation;
+  const badgeClass = status?.valid
+    ? 'badge-success'
+    : 'badge-danger';
+  const badgeText = status?.valid
+    ? '已激活'
+    : '需激活';
+  const fingerprint = state.licenseFingerprint || '正在获取本机指纹...';
+  const code = escapeHtml(activation.code || '');
+  const activationServerUrl = escapeHtml(activation.activationServerUrl || '');
+
+  return `
+    <section class="card" id="license-management-card">
+      <div class="card-header">
+        <div>
+          <p class="eyebrow">产品授权</p>
+          <h3 class="card-title">在线激活与离线兜底</h3>
+          <p class="card-subtitle">优先粘贴供应商短激活码在线换取授权；无法联网时仍可粘贴完整 signed license.key 内容离线激活。</p>
+        </div>
+        <span class="badge ${badgeClass}">${badgeText}</span>
+      </div>
+      <div class="list">
+        <div class="list-item">
+          <div>
+            <p class="list-title">授权状态</p>
+            <p class="list-desc">${escapeHtml(formatLicenseStatusText(status))}</p>
+          </div>
+        </div>
+        <div class="list-item">
+          <div style="min-width:0;width:100%">
+            <p class="list-title">本机指纹</p>
+            <p class="list-desc" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere">${escapeHtml(fingerprint)}</p>
+          </div>
+          <button class="btn-sm" type="button" onclick="copyLicenseFingerprint()">复制</button>
+        </div>
+      </div>
+      <div class="form-field" style="margin-top:16px">
+        <span class="form-label">在线激活服务器地址（可选）</span>
+        <input id="app-activation-server-url" type="url" placeholder="https://license.example.com" value="${activationServerUrl}" oninput="state.licenseActivation.activationServerUrl = this.value" />
+        <span class="form-hint">留空则使用后端配置的 LICENSE_ACTIVATION_SERVER_URL；导入完整 signed license.key 时无需填写。</span>
+      </div>
+      <div class="form-field" style="margin-top:16px">
+        <span class="form-label">激活码 / 离线授权</span>
+        <textarea rows="5" id="app-activation-code" placeholder="粘贴短激活码 SB-ACT-...，或完整 signed license.key 内容" oninput="state.licenseActivation.code = this.value">${code}</textarea>
+        <span class="form-hint">短激活码将在线换取签名授权；完整 signed license.key 内容由后端离线校验，通过后保存为本机 license/license.key。</span>
+      </div>
+      ${activation.error ? `<div class="inline-status inline-status-error">${escapeHtml(activation.error)}</div>` : ''}
+      ${activation.success ? `<div class="inline-status inline-status-success">${escapeHtml(activation.success)}</div>` : ''}
+      <div class="modal-actions" style="justify-content:flex-end;margin-top:12px">
+        <button class="button-secondary" type="button" onclick="reloadLicenseFromApp()">刷新状态</button>
+        <button class="button-primary" type="button" onclick="activateLicenseFromApp()" ${activation.saving ? 'disabled' : ''}>${activation.saving ? '激活中...' : '在线激活/导入授权'}</button>
+      </div>
+    </section>
+  `;
+}
+
+function renderUpdateCenterCard() {
+  if (!isSysAdmin()) {
+    return '';
+  }
+
+  const update = state.updateCenter;
+  const status = update.status || {};
+  const latest = update.latest || status.latest || {};
+  const job = status.job || {};
+  const readiness = status.readiness || {};
+  const canStart = latest.version && latest.updateAvailable && readiness.ready && job.status !== 'running';
+  const badgeClass = job.status === 'running'
+    ? ''
+    : job.status === 'failed'
+      ? 'badge-danger'
+      : latest.updateAvailable
+        ? 'badge-warning'
+        : 'badge-success';
+  const badgeText = job.status === 'running'
+    ? '升级中'
+    : job.status === 'failed'
+      ? '升级失败'
+      : latest.updateAvailable
+        ? '有新版本'
+        : '已是最新';
+  const changelog = latest.changelog
+    ? `<div class="inline-status">${escapeHtml(latest.changelog)}</div>`
+    : '';
+  const logs = update.logs
+    ? `<pre class="upgrade-log">${escapeHtml(update.logs)}</pre>`
+    : '<p class="empty-state">暂无升级日志。</p>';
+
+  return `
+    <section class="card" id="version-update-card">
+      <div class="card-header">
+        <div>
+          <p class="eyebrow">版本更新</p>
+          <h3 class="card-title">页面在线升级</h3>
+          <p class="card-subtitle">管理员可在页面检查新版本并启动受控升级；命令行 upgrade 仍作为兜底。</p>
+        </div>
+        <span class="badge ${badgeClass}">${badgeText}</span>
+      </div>
+      <div class="list">
+        <div class="list-item">
+          <div>
+            <p class="list-title">当前版本</p>
+            <p class="list-desc">${escapeHtml(status.currentVersion || '-')}</p>
+          </div>
+        </div>
+        <div class="list-item">
+          <div>
+            <p class="list-title">更新通道</p>
+            <p class="list-desc">${escapeHtml(status.channel || 'stable')} · ${status.updateCheckUrlConfigured ? '已配置检查地址' : '未配置检查地址'}</p>
+          </div>
+        </div>
+        <div class="list-item">
+          <div>
+            <p class="list-title">最新版本</p>
+            <p class="list-desc">${escapeHtml(latest.version || '尚未检查')}${latest.checkedAt ? ` · ${escapeHtml(formatDateTime(latest.checkedAt))}` : ''}</p>
+          </div>
+        </div>
+        <div class="list-item">
+          <div>
+            <p class="list-title">升级执行</p>
+            <p class="list-desc">${readiness.ready ? '页面升级器已就绪' : `页面升级器未就绪：${(readiness.blockers || ['self_upgrade_disabled']).map(escapeHtml).join(', ')}；请使用 ./install.sh upgrade 兜底`}${job.status ? ` · ${escapeHtml(job.status)}` : ''}</p>
+          </div>
+        </div>
+      </div>
+      ${changelog}
+      ${update.error ? `<div class="inline-status inline-status-error">${escapeHtml(update.error)}</div>` : ''}
+      ${update.success ? `<div class="inline-status inline-status-success">${escapeHtml(update.success)}</div>` : ''}
+      <div class="modal-actions" style="justify-content:flex-end;margin-top:12px">
+        <button class="button-secondary" type="button" onclick="loadUpdateCenter().then(render)" ${update.loading ? 'disabled' : ''}>刷新状态</button>
+        <button class="button-secondary" type="button" onclick="checkForUpdateFromApp()" ${update.checking ? 'disabled' : ''}>${update.checking ? '检查中...' : '检查更新'}</button>
+        <button class="button-primary" type="button" onclick="startOnlineUpgradeFromApp()" ${canStart && !update.starting ? '' : 'disabled'}>${update.starting ? '启动中...' : '立即升级'}</button>
+      </div>
+      <details class="upgrade-log-panel" ${job.status === 'running' || job.status === 'failed' ? 'open' : ''}>
+        <summary>升级日志</summary>
+        ${logs}
+      </details>
+      <p class="form-hint">离线客户仍使用交付包执行升级；后续可扩展为页面上传离线升级包。</p>
+    </section>
+  `;
+}
+
 function renderHealth() {
   return `
+    ${renderLicenseManagementCard()}
+    ${renderUpdateCenterCard()}
     <section class="split">
       <div class="card">
         <div class="card-header">

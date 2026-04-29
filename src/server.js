@@ -22,8 +22,19 @@ const { LlmEvaluator } = require('./services/llm-evaluator');
 const { BrowserInstanceManager } = require('./services/browser-instance-manager');
 const { BrowserHealthTracker } = require('./services/browser-health-tracker');
 const { ChromeLauncher } = require('./services/chrome-launcher');
+const { buildBrowserStartupTargets } = require('./services/browser-startup-plan');
 const { ComputeUsePushService } = require('./services/compute-use-push-service');
-const { TunnelService } = require('./services/tunnel-service');
+
+// Tunnel subsystem is lazy-required only when explicitly enabled, so the
+// module can be safely stripped from customer delivery images.
+function loadTunnelService() {
+  try {
+    return require('./services/tunnel-service').TunnelService;
+  } catch (err) {
+    console.log(`[startup] tunnel subsystem module not available: ${err.message}`);
+    return null;
+  }
+}
 
 const bossCliRunner = config.bossCliEnabled
   ? new BossCliRunner()
@@ -53,21 +64,26 @@ async function getDbConfig(key) {
   } catch { return null; }
 }
 
-let _llmEvaluator = config.llmApiKey
-  ? new LlmEvaluator({
-    apiBase: config.llmApiBase,
-    apiKey: config.llmApiKey,
-    model: config.llmModel
-  })
-  : null;
+function createLlmEvaluator({ apiBase, apiKey, model }) {
+  if (!apiBase || !apiKey || !model) {
+    return null;
+  }
+
+  return new LlmEvaluator({ apiBase, apiKey, model });
+}
+
+let _llmEvaluator = createLlmEvaluator({
+  apiBase: config.llmApiBase,
+  apiKey: config.llmApiKey,
+  model: config.llmModel
+});
 
 async function getLlmEvaluator() {
   if (_llmEvaluator) return _llmEvaluator;
+  const apiBase = await getDbConfig('llm_api_base');
   const apiKey = await getDbConfig('llm_api_key');
-  if (!apiKey) return null;
-  const apiBase = (await getDbConfig('llm_api_base')) || 'https://www.openclaudecode.cn/v1';
-  const model = (await getDbConfig('llm_model')) || 'gpt-5.4';
-  _llmEvaluator = new LlmEvaluator({ apiBase, apiKey, model });
+  const model = await getDbConfig('llm_model');
+  _llmEvaluator = createLlmEvaluator({ apiBase, apiKey, model });
   return _llmEvaluator;
 }
 
@@ -123,7 +139,18 @@ const followupLoopService = (config.sourceLoopEnabled && bossCliRunner)
   : null;
 
 const taskLock = new TaskLock();
-const tunnelService = new TunnelService({ pool });
+
+let tunnelService = null;
+if (config.enableTunnelSubsystem) {
+  const TunnelServiceCtor = loadTunnelService();
+  if (TunnelServiceCtor) {
+    tunnelService = new TunnelServiceCtor({ pool });
+    console.log('[startup] tunnel subsystem enabled (ENABLE_TUNNEL_SUBSYSTEM=true)');
+  }
+} else {
+  console.log('[startup] tunnel subsystem disabled (default)');
+}
+
 const schedulerService = new SchedulerService({
   pool,
   agentService,
@@ -158,6 +185,7 @@ const port = config.port;
 // Chrome's implicit PAC fallback to DIRECT would otherwise leak the cloud
 // server's IP to Boss when the tunnel is down.
 async function buildProxyConfig(instanceId) {
+  if (!tunnelService) return null;
   try {
     return await tunnelService.getProxyConfigForBrowserInstance(instanceId);
   } catch { return null; }
@@ -199,27 +227,25 @@ async function ensureBrowserInstances() {
     console.log(`[startup] browser_instances query failed (table may not exist yet): ${err.message}`);
   }
 
-  if (instances.length === 0) {
-    console.log('[startup] No browser instances configured in database, using global config fallback');
-    const launcher = new ChromeLauncher({
+  const targets = buildBrowserStartupTargets({
+    globalTarget: {
       cdpEndpoint: config.bossCdpEndpoint,
-      chromePath: config.chromePath,
       userDataDir: config.chromeUserDataDir,
       downloadDir: config.chromeDownloadDir
-    });
-    try {
-      await launcher.ensureRunning();
-    } catch (err) {
-      console.error(`[startup] Chrome auto-start failed: ${err.message}`);
-    }
-    return;
+    },
+    instances
+  });
+
+  if (instances.length === 0) {
+    console.log('[startup] No browser instances configured in database, using global config fallback');
+  } else {
+    console.log(`[startup] Checking ${instances.length} browser instance(s) from database`);
   }
 
-  console.log(`[startup] Checking ${instances.length} browser instance(s) from database`);
-
-  for (const instance of instances) {
-    const label = instance.instance_name || `instance#${instance.id}`;
-    const proxyConfig = await buildProxyConfig(instance.id);
+  for (const instance of targets) {
+    const isGlobal = instance.kind === 'global';
+    const label = isGlobal ? 'global config fallback' : (instance.instance_name || `instance#${instance.id}`);
+    const proxyConfig = isGlobal ? null : await buildProxyConfig(instance.id);
     if (proxyConfig) {
       console.log(`[startup] ${label}: routing via tunnel ${proxyConfig.server} (bypass=${proxyConfig.bypass})`);
     }
@@ -234,25 +260,29 @@ async function ensureBrowserInstances() {
 
     try {
       const { alreadyRunning } = await launcher.ensureRunning();
-      const wantSig = proxySignature(proxyConfig);
-      const haveSig = launchedProxySignatures.get(instance.id) || 'direct';
-      // If Chrome was already running from a previous process, its command-line
-      // --proxy-server may be stale. Force a restart when it disagrees.
-      if (alreadyRunning && wantSig !== haveSig) {
-        console.log(`[startup] ${label}: proxy changed (was ${haveSig} -> ${wantSig}), restarting Chrome`);
-        await launcher.restart();
+      if (!isGlobal) {
+        const wantSig = proxySignature(proxyConfig);
+        const haveSig = launchedProxySignatures.get(instance.id) || 'direct';
+        // If Chrome was already running from a previous process, its command-line
+        // --proxy-server may be stale. Force a restart when it disagrees.
+        if (alreadyRunning && wantSig !== haveSig) {
+          console.log(`[startup] ${label}: proxy changed (was ${haveSig} -> ${wantSig}), restarting Chrome`);
+          await launcher.restart();
+        }
+        launchedProxySignatures.set(instance.id, wantSig);
+        await pool.query(
+          "update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1",
+          [instance.id]
+        );
       }
-      launchedProxySignatures.set(instance.id, wantSig);
-      await pool.query(
-        "update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1",
-        [instance.id]
-      );
       console.log(`[startup] ${label} (${instance.cdp_endpoint}): ${alreadyRunning ? 'already running' : 'started'}`);
     } catch (err) {
-      await pool.query(
-        "update browser_instances set status = 'offline', updated_at = now() where id = $1",
-        [instance.id]
-      );
+      if (!isGlobal) {
+        await pool.query(
+          "update browser_instances set status = 'offline', updated_at = now() where id = $1",
+          [instance.id]
+        );
+      }
       console.error(`[startup] ${label} (${instance.cdp_endpoint}): failed - ${err.message}`);
     }
   }
@@ -349,10 +379,12 @@ async function checkBrowserInstancesHealth() {
 }
 
 async function start() {
-  try {
-    await tunnelService.reconcile();
-  } catch (err) {
-    console.log(`[startup] tunnel reconcile skipped: ${err.message}`);
+  if (tunnelService) {
+    try {
+      await tunnelService.reconcile();
+    } catch (err) {
+      console.log(`[startup] tunnel reconcile skipped: ${err.message}`);
+    }
   }
 
   if (config.chromeAutoStart) {
@@ -370,8 +402,10 @@ async function start() {
     console.log(`[health] Browser health check every ${HEALTH_CHECK_INTERVAL_MS / 1000}s`);
   });
 
-  tunnelService.attachTo(httpServer, { path: '/tunnel/ws' });
-  console.log(`[tunnel] ws upgrade endpoint ready at /tunnel/ws`);
+  if (tunnelService) {
+    tunnelService.attachTo(httpServer, { path: '/tunnel/ws' });
+    console.log(`[tunnel] ws upgrade endpoint ready at /tunnel/ws`);
+  }
 }
 
 start();

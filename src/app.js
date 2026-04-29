@@ -14,8 +14,14 @@ const {
   getHrAccountLicenseStatus,
   licenseMiddleware
 } = require('./services/license-service');
+const {
+  LicenseActivationClient,
+  isSignedLicenseInput
+} = require('./services/license-activation-client');
+const { UpdateService } = require('./services/update-service');
 const { buildZipArchive } = require('./services/zip-builder');
 const { sanitizePayloadByTaskType } = require('../public/automation-schedule-ux');
+const packageJson = require('../package.json');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const RESUMES_ROOT = path.join(REPO_ROOT, 'resumes');
@@ -123,11 +129,38 @@ async function getNextBrowserDebugPort(pool) {
   return port;
 }
 
+
+function buildUpdateClientContext(licenseService) {
+  const license = licenseService.validate();
+  const fingerprintInfo = licenseService.getFingerprintInfo();
+  return {
+    product: 'search-boss',
+    licenseValid: license.valid === true,
+    licenseError: license.error || '',
+    fingerprintVersion: fingerprintInfo.fingerprintVersion,
+    licenseProof: typeof licenseService.getLicenseProof === 'function'
+      ? licenseService.getLicenseProof()
+      : ''
+  };
+}
+
 function createApp({ services = {}, config = {}, pool = null } = {}) {
   const app = express();
-  const licenseService = config.licenseFile
-    ? new LicenseService({ licensePath: config.licenseFile })
-    : null;
+  const licenseService = services.licenseService || new LicenseService({
+    licensePath: config.licenseFile,
+    publicKey: config.licensePublicKey,
+    machineIdProvider: config.searchBossMachineId
+      ? () => config.searchBossMachineId
+      : undefined
+  });
+  const updateService = services.updateService || new UpdateService({
+    currentVersion: config.productVersion || packageJson.version,
+    channel: config.updateChannel || 'stable',
+    updateCheckUrl: config.updateCheckUrl,
+    enabled: config.selfUpgradeEnabled === true,
+    clientContextProvider: () => buildUpdateClientContext(licenseService)
+  });
+
 
   const loginSecurityOptions = config.loginSecurity || {};
   const loginRateLimit = createLoginRateLimit({
@@ -147,35 +180,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
   app.use(express.json());
 
-  if (licenseService) {
-    app.use(licenseMiddleware(licenseService));
-  }
-
-  app.get('/api/license', (_req, res) => {
-    if (!licenseService) {
-      return res.json({
-        valid: true,
-        disabled: true,
-        message: '未启用授权校验'
-      });
-    }
-
-    const result = licenseService.validate();
-    res.json(result);
-  });
-
-  app.post('/api/license/reload', (_req, res) => {
-    if (!licenseService) {
-      return res.json({
-        valid: true,
-        disabled: true,
-        message: '未启用授权校验'
-      });
-    }
-
-    const result = licenseService.reload();
-    res.json(result);
-  });
+  app.use(licenseMiddleware(licenseService));
 
   if (pool) {
     app.use(session({
@@ -186,10 +191,12 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       cookie: {
         httpOnly: true,
         secure: process.env.COOKIE_SECURE === 'true',
+        sameSite: 'strict',
         maxAge: 24 * 60 * 60 * 1000
       }
     }));
   }
+
 
   if (pool) {
     app.use(async (req, _res, next) => {
@@ -283,6 +290,134 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     };
   }
 
+  function requireSystemAdminUser(req, res) {
+    if (!req.user || !isSystemAdmin(req.user)) {
+      res.status(403).json({ error: 'forbidden' });
+      return false;
+    }
+    return true;
+  }
+
+  function requireUpgradeStartGuard(req, res) {
+    const intent = req.get('x-search-boss-upgrade-intent');
+    if (intent !== 'confirm-online-upgrade') {
+      res.status(403).json({
+        error: 'upgrade_confirmation_required',
+        message: '升级操作需要确认请求头。'
+      });
+      return false;
+    }
+
+    const source = req.get('origin') || req.get('referer');
+    if (source) {
+      const expected = `${req.protocol}://${req.get('host')}`;
+      try {
+        if (new URL(source).origin !== expected) {
+          res.status(403).json({
+            error: 'upgrade_origin_mismatch',
+            message: '升级操作必须来自同源页面。'
+          });
+          return false;
+        }
+      } catch {
+        res.status(403).json({
+          error: 'upgrade_origin_invalid',
+          message: '升级操作来源无效。'
+        });
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+
+  async function canManageLicense(req, res) {
+    if (!pool) {
+      if (req.user && !isSystemAdmin(req.user)) {
+        res.status(403).json({ error: 'forbidden' });
+        return false;
+      }
+      return true;
+    }
+
+    if (!(await isSetupComplete())) {
+      return true;
+    }
+
+    return requireSystemAdminUser(req, res);
+  }
+
+  app.get('/api/license', (_req, res) => {
+    const result = licenseService.validate();
+    res.json(result);
+  });
+
+  app.get('/api/license/fingerprint', async (req, res) => {
+    if (!(await canManageLicense(req, res))) return;
+    res.json(licenseService.getFingerprintInfo());
+  });
+
+  app.post('/api/license/reload', async (req, res) => {
+    if (!(await canManageLicense(req, res))) return;
+    const result = licenseService.reload();
+    res.json(result);
+  });
+
+  app.post('/api/license/activate', async (req, res) => {
+    if (!(await canManageLicense(req, res))) return;
+
+    const activationCode = req.body?.activationCode
+      || req.body?.license
+      || req.body?.licenseKey
+      || req.body?.code;
+
+    if (isSignedLicenseInput(activationCode)) {
+      const result = licenseService.installActivationCode(activationCode);
+      return res.status(result.valid ? 200 : 400).json({
+        ...result,
+        activationMode: 'offline'
+      });
+    }
+
+    const activationServerUrl = req.body?.activationServerUrl
+      || req.body?.activationUrl
+      || req.body?.serverUrl
+      || config.licenseActivationServerUrl;
+    const activationClient = services.licenseActivationClient || new LicenseActivationClient({
+      serverUrl: activationServerUrl,
+      requestImpl: services.licenseActivationFetch,
+      productVersion: config.productVersion || packageJson.version
+    });
+
+    const fingerprintInfo = licenseService.getFingerprintInfo();
+    const activationResult = await activationClient.activate({
+      activationCode,
+      fingerprint: fingerprintInfo.fingerprint,
+      fingerprintVersion: fingerprintInfo.fingerprintVersion,
+      machineHints: fingerprintInfo.machineHints,
+      productVersion: config.productVersion || packageJson.version,
+      metadata: req.body?.metadata
+    });
+
+    if (!activationResult.ok) {
+      const status = activationResult.status && activationResult.status >= 400 && activationResult.status < 500
+        ? activationResult.status
+        : 400;
+      return res.status(status).json({
+        valid: false,
+        ...activationResult
+      });
+    }
+
+    const result = licenseService.installActivationCode(activationResult.license);
+    return res.status(result.valid ? 200 : 400).json({
+      ...result,
+      activationMode: 'online',
+      activation: activationResult.activation
+    });
+  });
+
   if (pool) {
     app.use(async (req, _res, next) => {
       if (req.path.startsWith('/api/')
@@ -295,7 +430,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         return next();
       }
       if (!(await isSetupComplete())) {
-        return _res.redirect('/setup.html');
+        return _res.redirect('setup.html');
       }
       next();
     });
@@ -310,7 +445,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         res.status(401).type('application/javascript').send('// unauthorized');
         return;
       }
-      res.redirect('/login.html');
+      res.redirect('login.html');
     });
   }
 
@@ -374,11 +509,14 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         if (!llmApiKey) {
           return res.status(400).json({ ok: false, message: '请填写 LLM 接口密钥' });
         }
+        if (!llmApiBase || !llmModel) {
+          return res.status(400).json({ ok: false, message: '请填写 LLM 接口地址和模型名称' });
+        }
 
         const entries = [
-          ['llm_api_base', llmApiBase || 'https://www.openclaudecode.cn/v1'],
+          ['llm_api_base', llmApiBase],
           ['llm_api_key', llmApiKey],
-          ['llm_model', llmModel || 'gpt-5.4']
+          ['llm_model', llmModel]
         ];
 
         for (const [key, value] of entries) {
@@ -577,6 +715,54 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       const scope = resolveHrScope(req) || {};
       const summary = await services.dashboard.getSummary({ hrAccountId: scope.hrAccountId, departmentId: scope.departmentId });
       res.json(summary);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/admin/system/upgrade/status', async (req, res, next) => {
+    try {
+      if (!requireSystemAdminUser(req, res)) return;
+      const status = await updateService.getStatus();
+      res.json(status);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/admin/system/upgrade/check', async (req, res, next) => {
+    try {
+      if (!requireSystemAdminUser(req, res)) return;
+      const update = await updateService.checkForUpdate();
+      res.json(update);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/admin/system/upgrade/start', async (req, res, next) => {
+    try {
+      if (!requireSystemAdminUser(req, res)) return;
+      if (!requireUpgradeStartGuard(req, res)) return;
+      const version = req.body?.version || req.body?.targetVersion;
+      if (!version) {
+        return res.status(400).json({
+          error: 'target_version_required',
+          message: '请先检查更新并指定明确目标版本。'
+        });
+      }
+      const job = await updateService.startOnlineUpgrade(version);
+      res.status(202).json(job);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/admin/system/upgrade/logs', async (req, res, next) => {
+    try {
+      if (!requireSystemAdminUser(req, res)) return;
+      const result = await updateService.getLogs(Number(req.query.limit) || undefined);
+      res.json(result);
     } catch (error) {
       next(error);
     }
@@ -2285,6 +2471,11 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   });
 
   // --- Shared enterprise network tunnel ---
+  // The entire subsystem is gated behind `services.tunnel`. When the server
+  // is started with ENABLE_TUNNEL_SUBSYSTEM=false (the default, and the only
+  // supported state for customer delivery), none of these routes register
+  // and no tunnel-related file I/O is attempted.
+  if (services.tunnel) {
   // Resolve a tunnel record for admin operations (department-scoped).
   async function findTunnelForAdmin(tunnelId, user) {
     if (!pool || !services.tunnel) return null;
@@ -2512,6 +2703,7 @@ exec node tunnel-client.js --server "$SERVER_URL"
       res.json({ hosts });
     } catch (error) { next(error); }
   });
+  } // end of `if (services.tunnel)` — tunnel subsystem gate
 
   app.use((error, _req, res, _next) => {
     if (error.message === 'boss_encrypt_geek_id_missing') {
@@ -2585,6 +2777,14 @@ exec node tunnel-client.js --server "$SERVER_URL"
         reason: error.reason || 'boss_chat_quota_exhausted',
         blockedUntil: error.blockedUntil || null,
         message: '今日沟通权益已达上限，source 寻源已暂停至次日，请勿重复手动触发。'
+      });
+      return;
+    }
+
+    if (error.code && error.status) {
+      res.status(error.status).json({
+        error: error.code,
+        message: error.message
       });
       return;
     }
