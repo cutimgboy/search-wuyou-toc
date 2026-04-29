@@ -46,7 +46,7 @@ test('compose and env template expose browser profile runtime overrides', () => 
   const compose = read('docker-compose.yml');
   const envTemplate = read('.env.template');
 
-  assert.match(compose, /image: \${IMAGE_REGISTRY:-}\${IMAGE_REPOSITORY:-search-boss}:\${APP_VERSION:-1\.0\.0}/);
+  assert.match(compose, /image: \${IMAGE_REGISTRY:-}\${IMAGE_REPOSITORY:-search-boss}:\${IMAGE_TAG:-\${APP_VERSION:-1\.0\.0}}/);
   assert.doesNotMatch(compose, /APP_VERSION:-latest/);
   assert.match(compose, /BOSS_CDP_ENDPOINT: \"?\$\{BOSS_CDP_ENDPOINT:-http:\/\/127\.0\.0\.1:9222\}\"?/);
   assert.match(compose, /CHROME_AUTO_START: \"?\$\{CHROME_AUTO_START:-true\}\"?/);
@@ -59,11 +59,13 @@ test('compose and env template expose browser profile runtime overrides', () => 
   assert.doesNotMatch(compose, /LICENSE_SERVER_/);
   assert.match(envTemplate, /IMAGE_REGISTRY=/);
   assert.match(envTemplate, /IMAGE_REPOSITORY=search-boss/);
+  assert.match(envTemplate, /^IMAGE_TAG=$/m);
   assert.match(envTemplate, /UPDATE_CHANNEL=stable/);
   assert.match(envTemplate, /UPDATE_CHECK_URL=/);
   assert.match(envTemplate, /PACK_PROFILE=server-amd64-prod/);
   assert.match(envTemplate, /COMPOSE_PROJECT_NAME=search-boss/);
   assert.match(envTemplate, /IMAGE_REPOSITORY=search-boss/);
+  assert.match(envTemplate, /^IMAGE_TAG=$/m);
   assert.match(envTemplate, /UPDATE_CHANNEL=stable/);
   assert.match(envTemplate, /LICENSE_FILE=\/app\/license\/license\.key/);
   assert.match(envTemplate, /在线激活优先/);

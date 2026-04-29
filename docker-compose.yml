@@ -2,7 +2,7 @@ name: ${COMPOSE_PROJECT_NAME:-search-boss}
 
 services:
   search-boss:
-    image: ${IMAGE_REGISTRY:-}${IMAGE_REPOSITORY:-search-boss}:${APP_VERSION:-1.0.0}
+    image: ${IMAGE_REGISTRY:-}${IMAGE_REPOSITORY:-search-boss}:${IMAGE_TAG:-${APP_VERSION:-1.0.0}}
     container_name: search-boss
     restart: unless-stopped
     # 让 Docker 注入 tini 作为 PID 1，回收 Chromium zygote / renderer 等孤儿子进程，

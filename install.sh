@@ -113,6 +113,7 @@ APP_VERSION=1.0.0
 COMPOSE_PROJECT_NAME=search-boss
 IMAGE_REGISTRY=
 IMAGE_REPOSITORY=search-boss
+IMAGE_TAG=
 UPDATE_CHANNEL=stable
 UPDATE_CHECK_URL=
 SELF_UPGRADE_ENABLED=false
@@ -377,16 +378,12 @@ apply_update_image_ref_env() {
   ref_without_digest="${image_ref%%@*}"
   last_component="${ref_without_digest##*/}"
   if [[ "$last_component" != *:* ]]; then
-    log_warn "UPDATE_IMAGE_REF 未包含版本 tag，无法写入 IMAGE_REGISTRY/IMAGE_REPOSITORY: ${image_ref}"
+    log_warn "UPDATE_IMAGE_REF 未包含版本 tag，无法写入 IMAGE_REGISTRY/IMAGE_REPOSITORY/IMAGE_TAG: ${image_ref}"
     return
   fi
 
   image_tag="${last_component##*:}"
   repo_path="${ref_without_digest%:*}"
-  if [ "$image_tag" != "$target_version" ]; then
-    log_warn "UPDATE_IMAGE_REF tag (${image_tag}) 与目标版本 (${target_version}) 不一致，仍将拉取但不改写镜像仓库配置"
-    return
-  fi
 
   if [[ "$repo_path" == */* ]]; then
     first_component="${repo_path%%/*}"
@@ -404,7 +401,8 @@ apply_update_image_ref_env() {
   if [ -n "$repository" ]; then
     set_env_value "IMAGE_REGISTRY" "$registry"
     set_env_value "IMAGE_REPOSITORY" "$repository"
-    log_info "  写入在线升级镜像仓库: ${registry}${repository}"
+    set_env_value "IMAGE_TAG" "$image_tag"
+    log_info "  写入在线升级镜像: ${registry}${repository}:${image_tag}"
   fi
 }
 
@@ -501,7 +499,11 @@ online_update() {
   backup
   env_backup="backups/.pre-update-env-$(date +%Y%m%d-%H%M%S)"
   cp .env "$env_backup"
-  apply_update_image_ref_env "${UPDATE_IMAGE_REF:-}" "$target_version"
+  if [ -n "${UPDATE_IMAGE_REF:-}" ]; then
+    apply_update_image_ref_env "${UPDATE_IMAGE_REF:-}" "$target_version"
+  else
+    set_env_value "IMAGE_TAG" "$target_version"
+  fi
   set_env_value "APP_VERSION" "$target_version"
 
   run_upgrade_start_or_rollback "$previous_version" "$env_backup" ""
@@ -579,7 +581,9 @@ offline_upgrade_from_tar() {
   done
   chmod +x install.sh 2>/dev/null || true
   set_env_value "APP_VERSION" "$target_version"
-  ensure_env_value "IMAGE_REPOSITORY" "search-boss"
+  set_env_value "IMAGE_REGISTRY" ""
+  set_env_value "IMAGE_REPOSITORY" "search-boss"
+  set_env_value "IMAGE_TAG" "$target_version"
   ensure_env_value "UPDATE_CHANNEL" "stable"
 
   run_upgrade_start_or_rollback "$previous_version" "$env_backup" "$backup_dir"

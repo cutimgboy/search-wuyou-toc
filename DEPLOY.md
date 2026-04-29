@@ -116,22 +116,25 @@ search-boss-enterprise-v1.0.0/
 
 ```bash
 cp .env.publish.example .env.publish
-# 填写 IMAGE_REGISTRY、LICENSE_SERVER_URL、LICENSE_SERVER_ADMIN_TOKEN、DOWNLOAD_BASE_URL
+# 填写 IMAGE_REGISTRY、IMAGE_REPOSITORY、LICENSE_SERVER_URL、LICENSE_SERVER_ADMIN_TOKEN、DOWNLOAD_BASE_URL
 ./publish.sh --version 1.0.1 --changelog "修复问题并优化升级流程"
 ```
 
 `publish.sh` 会自动完成：
 
 1. 调用 `deliver.sh --version <version>` 生成通用交付包与 checksum。
-2. 将 `search-boss:<version>` tag 为 `${IMAGE_REGISTRY}${IMAGE_REPOSITORY}:<version>` 并 `docker push`。
+2. 将本地 `search-boss:<version>` tag 为 `${IMAGE_REGISTRY}${IMAGE_REPOSITORY}:<version>` 并 `docker push`。如需覆盖远程 tag，可设置 `IMAGE_TAG` 或传 `--image-tag`；阿里云 ACR 的 `IMAGE_REPOSITORY` 需要写成 `<命名空间>/<仓库名>`。
 3. 如配置 `PUBLISH_UPLOAD_CMD`，上传 `tar.gz`、`.sha256` 和 manifest 到下载站。
 4. 自动调用 `LICENSE_SERVER_URL/api/license-server/releases` 登记：`version`、`channel`、`image`、`packageUrl`、`checksum`、`changelog`、`mandatory`、`published`。
 
 典型 `.env.publish`：
 
 ```bash
-IMAGE_REGISTRY=harbor.example.com/search-boss/
-IMAGE_REPOSITORY=search-boss
+IMAGE_REGISTRY=prod-beijing-exbu-acr-registry.cn-beijing.cr.aliyuncs.com/
+IMAGE_REPOSITORY=talentos/search-boss
+# 发布前先登录 ACR：docker login --username=<用户名> prod-beijing-exbu-acr-registry.cn-beijing.cr.aliyuncs.com
+# 留空时默认 ${VERSION}
+IMAGE_TAG=
 LICENSE_SERVER_URL=https://license.example.com
 LICENSE_SERVER_ADMIN_TOKEN=请替换为供应商管理Token
 DOWNLOAD_BASE_URL=https://downloads.example.com/search-boss/
@@ -705,9 +708,10 @@ cd search-boss-enterprise-v1.1.0
 在线更新仅在客户网络允许访问镜像仓库时使用。生产环境必须指定版本号，禁止使用 `latest`。
 
 ```bash
-# .env 示例：registry 前缀建议以 / 结尾
-IMAGE_REGISTRY=registry.example.com/search-boss/
-IMAGE_REPOSITORY=search-boss-enterprise
+# .env 示例：registry 前缀建议以 / 结尾；页面升级通常由 license-server 返回 image 自动写入这些值。
+IMAGE_REGISTRY=prod-beijing-exbu-acr-registry.cn-beijing.cr.aliyuncs.com/
+IMAGE_REPOSITORY=talentos/search-boss
+IMAGE_TAG=
 UPDATE_CHANNEL=stable
 
 ./install.sh update-online 1.1.0
@@ -754,8 +758,9 @@ find backups -mindepth 1 -maxdepth 1 -type d | sort
 客户安全策略允许访问私有镜像仓库时，可在 `.env` 配置：
 
 ```bash
-IMAGE_REGISTRY=registry.example.com/search-boss/   # 留空表示本地离线镜像；配置时建议以 / 结尾
-IMAGE_REPOSITORY=search-boss-enterprise
+IMAGE_REGISTRY=prod-beijing-exbu-acr-registry.cn-beijing.cr.aliyuncs.com/   # 留空表示本地离线镜像；配置时建议以 / 结尾
+IMAGE_REPOSITORY=talentos/search-boss
+IMAGE_TAG=
 UPDATE_CHANNEL=stable
 UPDATE_CHECK_URL=https://license.example.com/api/updates/search-boss
 ```
@@ -772,7 +777,7 @@ UPDATE_CHECK_URL=https://license.example.com/api/updates/search-boss
 ./install.sh update
 ```
 
-更新检查接口可返回纯版本号、`version: 1.1.0`，或 JSON `{"version":"1.1.0"}`。生产更新禁止使用 `latest`；如需回到离线模式，清空 `IMAGE_REGISTRY` 并使用离线交付包升级。
+更新检查接口可返回纯版本号、`version: 1.1.0`，或 JSON `{"version":"1.1.0","image":"prod-beijing-exbu-acr-registry.cn-beijing.cr.aliyuncs.com/talentos/search-boss:1.1.0"}`。如果返回了 `image`，升级脚本会自动解析并写入 `IMAGE_REGISTRY`、`IMAGE_REPOSITORY`、`IMAGE_TAG`。生产更新禁止使用 `latest`；如需回到离线模式，清空 `IMAGE_REGISTRY`/`IMAGE_TAG` 并使用离线交付包升级。
 
 ---
 
@@ -809,9 +814,10 @@ rm -rf data/postgres
 | `BOSS_CLI_ENABLED`    | 否   | `true`                             | 启用浏览器自动化 |
 | `SOURCE_LOOP_ENABLED` | 否   | `true`                             | 启用寻源循环     |
 | `LLM_MODEL`           | 否   | `gpt-5.4`                          | LLM 模型         |
-| `APP_VERSION`         | 否   | `1.0.0`                            | 明确镜像版本标签，生产禁止 `latest` |
+| `APP_VERSION`         | 否   | `1.0.0`                            | 应用版本号，生产禁止 `latest` |
 | `IMAGE_REGISTRY`      | 否   | 空                                 | 可选在线镜像仓库前缀，留空使用离线镜像 |
 | `IMAGE_REPOSITORY`    | 否   | `search-boss`                      | 可选在线镜像仓库名称 |
+| `IMAGE_TAG`           | 否   | 空                                 | 可选在线镜像 tag；留空默认使用 `APP_VERSION`，在线升级会按版本清单的 `image` 写入 |
 | `UPDATE_CHANNEL`      | 否   | `stable`                           | 更新检查通道 |
 | `UPDATE_CHECK_URL`    | 否   | 空                                 | 可选版本检查接口；供应商控制台默认路径为 `/api/updates/search-boss` |
 | `SELF_UPGRADE_ENABLED` | 否  | `false`                            | 是否允许后台页面触发受控在线升级 |

@@ -66,10 +66,11 @@ test('delivery metadata supports pinned registry updates without latest', () => 
   const pack = read('pack.sh');
   const deliver = read('deliver.sh');
 
-  assert.match(compose, /image: \$\{IMAGE_REGISTRY:-\}\$\{IMAGE_REPOSITORY:-search-boss\}:\$\{APP_VERSION:-1\.0\.0\}/);
+  assert.match(compose, /image: \$\{IMAGE_REGISTRY:-\}\$\{IMAGE_REPOSITORY:-search-boss\}:\$\{IMAGE_TAG:-\$\{APP_VERSION:-1\.0\.0\}\}/);
   assert.doesNotMatch(compose, /search-boss:\$\{APP_VERSION:-latest\}/);
   assert.match(envTemplate, /^IMAGE_REGISTRY=$/m);
   assert.match(envTemplate, /^IMAGE_REPOSITORY=search-boss$/m);
+  assert.match(envTemplate, /^IMAGE_TAG=$/m);
   assert.match(envTemplate, /^UPDATE_CHANNEL=stable$/m);
   assert.match(envTemplate, /^UPDATE_CHECK_URL=$/m);
   assert.match(envTemplate, /^SELF_UPGRADE_ENABLED=false$/m);
@@ -77,6 +78,7 @@ test('delivery metadata supports pinned registry updates without latest', () => 
 
   assert.match(pack, /set_env_default "\$\{PACK_DIR\}\/\.env\.template" "IMAGE_REGISTRY"/);
   assert.match(pack, /set_env_default "\$\{PACK_DIR\}\/\.env\.template" "IMAGE_REPOSITORY"/);
+  assert.match(pack, /set_env_default "\$\{PACK_DIR\}\/\.env\.template" "IMAGE_TAG" ""/);
   assert.match(pack, /set_env_default "\$\{PACK_DIR\}\/\.env\.template" "UPDATE_CHANNEL"/);
   assert.match(pack, /set_env_default "\$\{PACK_DIR\}\/\.env\.template" "UPDATE_CHECK_URL"/);
   assert.match(pack, /set_env_default "\$\{PACK_DIR\}\/\.env\.template" "SELF_UPGRADE_ENABLED"/);

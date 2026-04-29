@@ -53,7 +53,7 @@ test('compose delivery uses stable project name and explicit data directories', 
   const pack = read('pack.sh');
 
   assert.match(compose, /^name: \$\{COMPOSE_PROJECT_NAME:-search-boss\}/m);
-  assert.match(compose, /image: \$\{IMAGE_REGISTRY:-\}\$\{IMAGE_REPOSITORY:-search-boss\}:\$\{APP_VERSION:-1\.0\.0\}/);
+  assert.match(compose, /image: \$\{IMAGE_REGISTRY:-\}\$\{IMAGE_REPOSITORY:-search-boss\}:\$\{IMAGE_TAG:-\$\{APP_VERSION:-1\.0\.0\}\}/);
   assert.match(compose, /- \.\/data\/postgres:\/var\/lib\/postgresql\/data/);
   assert.match(compose, /- \.\/data\/resumes:\/app\/resumes/);
   assert.match(compose, /- \.\/data\/license:\/app\/license/);
@@ -62,6 +62,7 @@ test('compose delivery uses stable project name and explicit data directories', 
   assert.doesNotMatch(compose, /^volumes:/m);
   assert.match(envTemplate, /COMPOSE_PROJECT_NAME=search-boss/);
   assert.match(envTemplate, /IMAGE_REPOSITORY=search-boss/);
+  assert.match(envTemplate, /^IMAGE_TAG=$/m);
   assert.match(envTemplate, /UPDATE_CHANNEL=stable/);
   assert.match(pack, /data\/postgres/);
   assert.match(pack, /data\/chrome-downloads/);
@@ -135,6 +136,8 @@ test('install.sh supports registry based updates and rollback-safe offline upgra
   assert.match(install, /UPDATE_IMAGE_DIGEST/);
   assert.match(install, /set_env_value "IMAGE_REGISTRY" "\$registry"/);
   assert.match(install, /set_env_value "IMAGE_REPOSITORY" "\$repository"/);
+  assert.match(install, /set_env_value "IMAGE_TAG" "\$image_tag"/);
+  assert.match(install, /set_env_value "IMAGE_TAG" "\$target_version"/);
   assert.match(install, /\[ "\$target_version" = "latest" \]/);
   assert.match(install, /backup/);
   assert.match(install, /backup_data_dir_archive\(\)/);

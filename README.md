@@ -56,7 +56,7 @@ cp .env.publish.example .env.publish
 ./publish.sh --version 1.0.1 --changelog "修复问题并优化升级流程"
 ```
 
-脚本会自动执行：测试与交付包构建、生成 `search-boss:<version>`、推送到私有镜像仓库、可选上传离线包，并调用 license-server 的 `/api/license-server/releases` 登记发布清单。客户侧只需要配置 `UPDATE_CHECK_URL` 和镜像仓库访问权限，即可在页面或命令行检查并升级。
+脚本会自动执行：测试与交付包构建、生成本地 `search-boss:<version>`、默认推送远程 `${IMAGE_REGISTRY}${IMAGE_REPOSITORY}:<version>`（例如 `prod-beijing-exbu-acr-registry.cn-beijing.cr.aliyuncs.com/talentos/search-boss:1.0.1`）、可选上传离线包，并调用 license-server 的 `/api/license-server/releases` 登记发布清单。客户侧只需要配置 `UPDATE_CHECK_URL` 和镜像仓库访问权限，即可在页面或命令行检查并升级。
 
 ## 环境变量
 

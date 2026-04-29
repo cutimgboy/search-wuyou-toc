@@ -20,11 +20,21 @@ test('publish.sh automates image push, package metadata, and license-server rele
   assert.match(publish, /PUBLISH_UPLOAD_CMD/);
   assert.match(publish, /\/api\/license-server\/releases/);
   assert.match(publish, /LICENSE_SERVER_ADMIN_TOKEN/);
+  assert.match(publish, /--image-tag <tag>/);
+  assert.match(publish, /IMAGE_TAG="\$\{IMAGE_TAG:-\$\{VERSION\}\}"/);
+  assert.match(publish, /IMAGE_REF="\$\{IMAGE_REGISTRY\}\$\{IMAGE_REPOSITORY\}:\$\{IMAGE_TAG\}"/);
+  assert.match(publish, /validate_image_repository_for_registry "\$IMAGE_REGISTRY" "\$IMAGE_REPOSITORY"/);
+  assert.match(publish, /IMAGE_TAG="" bash \.\/deliver\.sh/);
   assert.match(publish, /checksum: process\.env\.CHECKSUM/);
   assert.match(publish, /published: process\.env\.PUBLISHED !== 'false'/);
   assert.match(publish, /生产发布禁止使用 latest/);
+  assert.match(publish, /生产发布禁止使用 latest 镜像 tag/);
 
-  assert.match(envExample, /IMAGE_REGISTRY=harbor\.example\.com\/search-boss\//);
+  assert.match(envExample, /IMAGE_REGISTRY=prod-beijing-exbu-acr-registry\.cn-beijing\.cr\.aliyuncs\.com\//);
+  assert.match(envExample, /IMAGE_REPOSITORY=talentos\/search-boss/);
+  assert.match(envExample, /IMAGE_TAG=/);
+  assert.match(envExample, /留空时 publish\.sh 默认使用 \$\{VERSION\}/);
+  assert.match(envExample, /docker login --username=/);
   assert.match(envExample, /LICENSE_SERVER_URL=https:\/\/license\.example\.com/);
   assert.match(envExample, /DOWNLOAD_BASE_URL=https:\/\/downloads\.example\.com\/search-boss\//);
   assert.match(readme, /\.\/publish\.sh --version 1\.0\.1/);
