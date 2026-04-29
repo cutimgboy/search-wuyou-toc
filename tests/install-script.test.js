@@ -158,3 +158,12 @@ test('install.sh supports registry based updates and rollback-safe offline upgra
   assert.match(install, /update\)\s+shift; online_update/);
   assert.match(install, /upgrade\)\s+shift; upgrade/);
 });
+
+test('install.sh checks server-profile Chrome CDP from inside the app container', () => {
+  const install = read('install.sh');
+
+  assert.match(
+    install,
+    /elif \[ "\$profile" != "local-arm-dev" \] \\\s+&& docker compose exec -T search-boss node -e "fetch\('\$\{cdp_endpoint\}\/json\/version'\)/
+  );
+});

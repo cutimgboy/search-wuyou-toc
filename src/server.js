@@ -22,6 +22,7 @@ const { LlmEvaluator } = require('./services/llm-evaluator');
 const { BrowserInstanceManager } = require('./services/browser-instance-manager');
 const { BrowserHealthTracker } = require('./services/browser-health-tracker');
 const { ChromeLauncher } = require('./services/chrome-launcher');
+const { buildBrowserStartupTargets } = require('./services/browser-startup-plan');
 const { ComputeUsePushService } = require('./services/compute-use-push-service');
 
 // Tunnel subsystem is lazy-required only when explicitly enabled, so the
@@ -226,27 +227,25 @@ async function ensureBrowserInstances() {
     console.log(`[startup] browser_instances query failed (table may not exist yet): ${err.message}`);
   }
 
-  if (instances.length === 0) {
-    console.log('[startup] No browser instances configured in database, using global config fallback');
-    const launcher = new ChromeLauncher({
+  const targets = buildBrowserStartupTargets({
+    globalTarget: {
       cdpEndpoint: config.bossCdpEndpoint,
-      chromePath: config.chromePath,
       userDataDir: config.chromeUserDataDir,
       downloadDir: config.chromeDownloadDir
-    });
-    try {
-      await launcher.ensureRunning();
-    } catch (err) {
-      console.error(`[startup] Chrome auto-start failed: ${err.message}`);
-    }
-    return;
+    },
+    instances
+  });
+
+  if (instances.length === 0) {
+    console.log('[startup] No browser instances configured in database, using global config fallback');
+  } else {
+    console.log(`[startup] Checking ${instances.length} browser instance(s) from database`);
   }
 
-  console.log(`[startup] Checking ${instances.length} browser instance(s) from database`);
-
-  for (const instance of instances) {
-    const label = instance.instance_name || `instance#${instance.id}`;
-    const proxyConfig = await buildProxyConfig(instance.id);
+  for (const instance of targets) {
+    const isGlobal = instance.kind === 'global';
+    const label = isGlobal ? 'global config fallback' : (instance.instance_name || `instance#${instance.id}`);
+    const proxyConfig = isGlobal ? null : await buildProxyConfig(instance.id);
     if (proxyConfig) {
       console.log(`[startup] ${label}: routing via tunnel ${proxyConfig.server} (bypass=${proxyConfig.bypass})`);
     }
@@ -261,25 +260,29 @@ async function ensureBrowserInstances() {
 
     try {
       const { alreadyRunning } = await launcher.ensureRunning();
-      const wantSig = proxySignature(proxyConfig);
-      const haveSig = launchedProxySignatures.get(instance.id) || 'direct';
-      // If Chrome was already running from a previous process, its command-line
-      // --proxy-server may be stale. Force a restart when it disagrees.
-      if (alreadyRunning && wantSig !== haveSig) {
-        console.log(`[startup] ${label}: proxy changed (was ${haveSig} -> ${wantSig}), restarting Chrome`);
-        await launcher.restart();
+      if (!isGlobal) {
+        const wantSig = proxySignature(proxyConfig);
+        const haveSig = launchedProxySignatures.get(instance.id) || 'direct';
+        // If Chrome was already running from a previous process, its command-line
+        // --proxy-server may be stale. Force a restart when it disagrees.
+        if (alreadyRunning && wantSig !== haveSig) {
+          console.log(`[startup] ${label}: proxy changed (was ${haveSig} -> ${wantSig}), restarting Chrome`);
+          await launcher.restart();
+        }
+        launchedProxySignatures.set(instance.id, wantSig);
+        await pool.query(
+          "update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1",
+          [instance.id]
+        );
       }
-      launchedProxySignatures.set(instance.id, wantSig);
-      await pool.query(
-        "update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1",
-        [instance.id]
-      );
       console.log(`[startup] ${label} (${instance.cdp_endpoint}): ${alreadyRunning ? 'already running' : 'started'}`);
     } catch (err) {
-      await pool.query(
-        "update browser_instances set status = 'offline', updated_at = now() where id = $1",
-        [instance.id]
-      );
+      if (!isGlobal) {
+        await pool.query(
+          "update browser_instances set status = 'offline', updated_at = now() where id = $1",
+          [instance.id]
+        );
+      }
       console.error(`[startup] ${label} (${instance.cdp_endpoint}): failed - ${err.message}`);
     }
   }

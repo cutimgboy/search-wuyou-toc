@@ -930,7 +930,8 @@ status() {
   if [ "$profile" = "local-arm-dev" ] \
     && docker compose exec -T search-boss node -e "fetch('${cdp_endpoint}/json/version').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))" >/dev/null 2>&1; then
     log_info "Chrome CDP: 在线"
-  elif [ "$profile" != "local-arm-dev" ] && curl -sf "${cdp_endpoint}/json/version" >/dev/null 2>&1; then
+  elif [ "$profile" != "local-arm-dev" ] \
+    && docker compose exec -T search-boss node -e "fetch('${cdp_endpoint}/json/version').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))" >/dev/null 2>&1; then
     log_info "Chrome CDP: 在线"
   else
     log_warn "Chrome CDP: 离线 (local-arm-dev 请确保宿主机 Chrome 已启动；server-amd64-prod 请检查容器日志)"
