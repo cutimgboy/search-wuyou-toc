@@ -1997,6 +1997,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   });
 
   app.delete('/api/admin/hr-accounts/:id', async (req, res, next) => {
+    let transactionStarted = false;
     try {
       if (!req.user || !isSystemAdmin(req.user)) {
         return res.status(403).json({ error: 'forbidden' });
@@ -2031,9 +2032,17 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (parseInt(hasSchedules.rows[0].count) > 0) {
         return res.status(400).json({ error: 'hr_account_has_schedules', message: '该HR账号下还有调度任务，无法删除' });
       }
+      await pool?.query('begin');
+      transactionStarted = true;
+      await pool?.query('delete from hr_account_work_config where hr_account_id = $1', [req.params.id]);
       await pool?.query('delete from hr_accounts where id = $1', [req.params.id]);
+      await pool?.query('commit');
+      transactionStarted = false;
       res.json({ ok: true });
     } catch (error) {
+      if (transactionStarted) {
+        await pool?.query('rollback').catch(() => {});
+      }
       next(error);
     }
   });

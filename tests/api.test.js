@@ -6327,3 +6327,35 @@ test('PATCH /api/admin/users/:id rejects legacy enterprise_admin role with inval
   assert.equal(response.status, 400);
   assert.equal(response.body.error, 'invalid_role');
 });
+
+test('DELETE /api/admin/hr-accounts/:id removes work config before deleting HR account', async () => {
+  const queries = [];
+  const app = createAuthedApp({
+    user: { id: 1, role: 'system_admin', department_id: 1 },
+    pool: {
+      query(sql, params) {
+        queries.push({ sql, params });
+        if (sql.includes('select count(*)')) {
+          return { rows: [{ count: '0' }] };
+        }
+        return { rows: [] };
+      }
+    },
+    services: {
+      dashboard: { async getSummary() { return { kpis: {}, queues: {}, health: {} }; } }
+    }
+  });
+
+  const response = await request(app).delete('/api/admin/hr-accounts/9');
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, { ok: true });
+
+  const workConfigDeleteIndex = queries.findIndex((entry) => /delete from hr_account_work_config/i.test(entry.sql));
+  const hrAccountDeleteIndex = queries.findIndex((entry) => /delete from hr_accounts/i.test(entry.sql));
+  assert.notEqual(workConfigDeleteIndex, -1);
+  assert.notEqual(hrAccountDeleteIndex, -1);
+  assert.ok(workConfigDeleteIndex < hrAccountDeleteIndex);
+  assert.deepEqual(queries[workConfigDeleteIndex].params, ['9']);
+  assert.deepEqual(queries[hrAccountDeleteIndex].params, ['9']);
+});
