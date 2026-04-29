@@ -1756,9 +1756,6 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         }
       }
       const { name, email, phone, role, departmentId, status } = req.body;
-      if (role !== undefined && role !== null && !isValidUserRole(role)) {
-        return res.status(400).json({ error: 'invalid_role', message: '不支持的角色类型' });
-      }
       if (!isSystemAdmin(req.user) && role === 'system_admin') {
         return res.status(403).json({ error: 'forbidden', message: '无权设置该角色' });
       }

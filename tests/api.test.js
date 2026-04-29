@@ -5449,6 +5449,57 @@ test('PATCH /api/admin/users/:id rejects legacy enterprise_admin role', async ()
   assert.equal(queryCalled, false);
 });
 
+test('PATCH /api/admin/users/:id updates a user when role is supported', async () => {
+  let capturedSql = null;
+  let capturedParams = null;
+  const app = createAuthedApp({
+    user: { id: 1, role: 'system_admin' },
+    pool: {
+      query(sql, params) {
+        capturedSql = sql;
+        capturedParams = params;
+        return {
+          rows: [{
+            id: 8,
+            name: '更新后的 HR',
+            email: 'updated-hr@test.com',
+            phone: '13800000000',
+            role: 'hr',
+            department_id: 3,
+            status: 'active',
+            expires_at: null,
+            max_hr_accounts: null
+          }]
+        };
+      }
+    }
+  });
+
+  const response = await request(app)
+    .patch('/api/admin/users/8')
+    .send({
+      name: '更新后的 HR',
+      email: 'updated-hr@test.com',
+      phone: '13800000000',
+      role: 'hr',
+      departmentId: 3,
+      status: 'active'
+    });
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.item.role, 'hr');
+  assert.match(capturedSql, /update users/);
+  assert.deepEqual(capturedParams, [
+    '8',
+    '更新后的 HR',
+    'updated-hr@test.com',
+    '13800000000',
+    'hr',
+    3,
+    'active'
+  ]);
+});
+
 test('GET /api/runs scopes dept_admin to current department', async () => {
   let capturedParams = null;
 
