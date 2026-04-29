@@ -71,6 +71,12 @@ ARG BROWSER_PROFILE=server-amd64-prod
 ARG GOOGLE_CHROME_VERSION=147.0.7727.116-1
 ARG CHROME_AUTO_START_DEFAULT=true
 ARG BOSS_CDP_ENDPOINT_DEFAULT=http://127.0.0.1:9222
+
+# Chrome 安装策略：从本地 vendor/chrome/ 离线安装，不再依赖 dl.google.com 的 apt 索引。
+# 该索引只保留最新一档版本，钉死历史版本会随 Google 推新版而失效。
+# pack.sh 在 docker build 之前会调用 scripts/fetch-chrome-deb.sh 把 deb 拉到 vendor/chrome/。
+COPY vendor/chrome/ /tmp/chrome-pkgs/
+
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       curl ca-certificates gnupg wget \
@@ -87,18 +93,20 @@ RUN apt-get update \
         libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
         libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libgbm1 \
         libpango-1.0-0 libcairo2 libasound2t64 libxshmfence1; \
-      install -d -m 0755 /etc/apt/keyrings; \
-      wget -q -O - https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /etc/apt/keyrings/google-chrome.gpg; \
-      echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.gpg] http://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list; \
-      apt-get update; \
-      apt-get install -y --no-install-recommends google-chrome-stable=${GOOGLE_CHROME_VERSION}; \
+      DEB="/tmp/chrome-pkgs/google-chrome-stable_${GOOGLE_CHROME_VERSION}_amd64.deb"; \
+      if [ ! -f "$DEB" ]; then \
+        echo "未找到本地 Chrome deb: $DEB"; \
+        echo "请在宿主机先执行: GOOGLE_CHROME_VERSION=${GOOGLE_CHROME_VERSION} bash scripts/fetch-chrome-deb.sh"; \
+        exit 1; \
+      fi; \
+      apt-get install -y --no-install-recommends "$DEB"; \
     elif [ "$BROWSER_PROFILE" = "local-arm-dev" ]; then \
       echo "[build] local-arm-dev: no browser installed; use host CDP browser"; \
     else \
       echo "Unsupported BROWSER_PROFILE=$BROWSER_PROFILE (expected server-amd64-prod or local-arm-dev)"; \
       exit 1; \
     fi \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* /tmp/chrome-pkgs
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=compiler /app/src ./src

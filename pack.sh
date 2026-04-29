@@ -146,6 +146,12 @@ else
 fi
 
 log_info "[1/4] 构建 Docker 镜像 (含 bytenode 源码编译)..."
+
+if [ "$PACK_PROFILE" = "server-amd64-prod" ]; then
+  log_info "  准备 Google Chrome 离线 deb (${GOOGLE_CHROME_VERSION})..."
+  GOOGLE_CHROME_VERSION="$GOOGLE_CHROME_VERSION" bash ./scripts/fetch-chrome-deb.sh
+fi
+
 docker build --no-cache --platform "linux/${BUILD_ARCH}" \
   --build-arg "WITH_TUNNEL=${WITH_TUNNEL}" \
   --build-arg "BROWSER_PROFILE=${PACK_PROFILE}" \

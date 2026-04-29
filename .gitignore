@@ -33,3 +33,7 @@ license/
 
 .worktrees/
 .omx/
+
+# 离线 Chrome deb（由 scripts/fetch-chrome-deb.sh 按需下载，不进 git）
+vendor/chrome/*.deb
+vendor/chrome/*.tmp
