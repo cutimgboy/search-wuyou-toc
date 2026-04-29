@@ -17,6 +17,23 @@ test('ChromeLauncher constructor defaults to port 9222', () => {
   assert.equal(launcher.cdpEndpoint, 'http://127.0.0.1:9222');
 });
 
+
+test('ChromeLauncher publishes CDP outside the container when remote debugging address is configured', () => {
+  const originalEnv = process.env.CHROME_REMOTE_DEBUGGING_ADDRESS;
+  try {
+    process.env.CHROME_REMOTE_DEBUGGING_ADDRESS = '0.0.0.0';
+    const launcher = new ChromeLauncher({ cdpEndpoint: 'http://127.0.0.1:9223' });
+    assert.equal(launcher.remoteDebuggingAddress, '0.0.0.0');
+    assert.ok(launcher._buildLaunchArgs().includes('--remote-debugging-address=0.0.0.0'));
+  } finally {
+    if (originalEnv === undefined) {
+      delete process.env.CHROME_REMOTE_DEBUGGING_ADDRESS;
+    } else {
+      process.env.CHROME_REMOTE_DEBUGGING_ADDRESS = originalEnv;
+    }
+  }
+});
+
 test('detectLinuxChromePath supports ungoogled-chromium path', () => {
   const originalAccessSync = fs.accessSync;
   try {

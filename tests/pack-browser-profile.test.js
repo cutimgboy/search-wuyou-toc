@@ -17,7 +17,10 @@ test('Dockerfile builds Ubuntu images with server Chrome and local external-brow
   assert.match(dockerfile, /ARG BOSS_CDP_ENDPOINT_DEFAULT=http:\/\/127\.0\.0\.1:9222/);
   assert.match(dockerfile, /ENV CHROME_AUTO_START=\$\{CHROME_AUTO_START_DEFAULT\}/);
   assert.match(dockerfile, /ENV BOSS_CDP_ENDPOINT=\$\{BOSS_CDP_ENDPOINT_DEFAULT\}/);
-  assert.match(dockerfile, /google-chrome-stable=\$\{GOOGLE_CHROME_VERSION\}/);
+  assert.match(dockerfile, /COPY vendor\/chrome\/ \/tmp\/chrome-pkgs\//);
+  assert.match(dockerfile, /google-chrome-stable_\$\{GOOGLE_CHROME_VERSION\}_amd64\.deb/);
+  assert.match(dockerfile, /apt-get install -y --no-install-recommends "\$DEB"/);
+  assert.match(dockerfile, /ENV CHROME_REMOTE_DEBUGGING_ADDRESS=0\.0\.0\.0/);
   assert.match(dockerfile, /local-arm-dev: no browser installed/);
   assert.match(dockerfile, /scripts\/verify-no-tunnel\.sh/);
   assert.doesNotMatch(dockerfile, /snapshot\.debian\.org/);
@@ -50,6 +53,8 @@ test('compose and env template expose browser profile runtime overrides', () => 
   assert.doesNotMatch(compose, /APP_VERSION:-latest/);
   assert.match(compose, /BOSS_CDP_ENDPOINT: \"?\$\{BOSS_CDP_ENDPOINT:-http:\/\/127\.0\.0\.1:9222\}\"?/);
   assert.match(compose, /CHROME_AUTO_START: \"?\$\{CHROME_AUTO_START:-true\}\"?/);
+  assert.match(compose, /CHROME_REMOTE_DEBUGGING_ADDRESS: "?\$\{CHROME_REMOTE_DEBUGGING_ADDRESS:-0\.0\.0\.0\}"?/);
+  assert.match(compose, /\$\{CHROME_DEBUG_PORT_BIND:-127\.0\.0\.1\}:\$\{CHROME_DEBUG_PORT_RANGE:-9222-9999\}:\$\{CHROME_DEBUG_PORT_RANGE:-9222-9999\}/);
   assert.match(compose, /LICENSE_FILE: "?\$\{LICENSE_FILE:-\/app\/license\/license\.key\}"?/);
   assert.match(compose, /LICENSE_ACTIVATION_SERVER_URL: \"?\$\{LICENSE_ACTIVATION_SERVER_URL:-\}\"?/);
   assert.match(compose, /SEARCH_BOSS_MACHINE_ID: \"?\$\{SEARCH_BOSS_MACHINE_ID:-\}\"?/);
@@ -74,6 +79,9 @@ test('compose and env template expose browser profile runtime overrides', () => 
   assert.match(envTemplate, /网络、IP、MAC 变化不会影响授权/);
   assert.doesNotMatch(envTemplate, /LICENSE_SERVER_/);
   assert.match(envTemplate, /CHROME_AUTO_START=true/);
+  assert.match(envTemplate, /^CHROME_REMOTE_DEBUGGING_ADDRESS=0\.0\.0\.0$/m);
+  assert.match(envTemplate, /^CHROME_DEBUG_PORT_BIND=127\.0\.0\.1$/m);
+  assert.match(envTemplate, /^CHROME_DEBUG_PORT_RANGE=9222-9999$/m);
   assert.match(envTemplate, /PACK_PROFILE=local-arm-dev/);
   assert.match(envTemplate, /BOSS_CDP_ENDPOINT.*http:\/\/host\.docker\.internal:9222/);
 });

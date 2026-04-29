@@ -127,6 +127,9 @@ SESSION_SECRET=
 PACK_PROFILE=server-amd64-prod
 CHROME_AUTO_START=true
 BOSS_CDP_ENDPOINT=http://127.0.0.1:9222
+CHROME_REMOTE_DEBUGGING_ADDRESS=0.0.0.0
+CHROME_DEBUG_PORT_RANGE=9222-9999
+CHROME_DEBUG_PORT_BIND=127.0.0.1
 LICENSE_FILE=/app/license/license.key
 LICENSE_ACTIVATION_SERVER_URL=
 SEARCH_BOSS_MACHINE_ID=
@@ -684,6 +687,9 @@ prepare_env() {
   ensure_env_value "DB_NAME" "search_boss_ops"
   ensure_env_value "DB_PORT" "5432"
   ensure_env_value "PORT" "3000"
+  ensure_env_value "CHROME_REMOTE_DEBUGGING_ADDRESS" "0.0.0.0"
+  ensure_env_value "CHROME_DEBUG_PORT_RANGE" "9222-9999"
+  ensure_env_value "CHROME_DEBUG_PORT_BIND" "127.0.0.1"
   ensure_update_defaults
   ensure_env_value "BOSS_CLI_ENABLED" "true"
   ensure_env_value "SOURCE_LOOP_ENABLED" "true"

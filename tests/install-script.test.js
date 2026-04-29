@@ -14,6 +14,9 @@ test('install.sh has one-command setup for local ARM host Chrome profile', () =>
   assert.match(install, /setup_common "local-arm-dev"/);
   assert.match(install, /CHROME_AUTO_START" "false"/);
   assert.match(install, /BOSS_CDP_ENDPOINT" "http:\/\/host\.docker\.internal:9222"/);
+  assert.match(install, /ensure_env_value "CHROME_REMOTE_DEBUGGING_ADDRESS" "0\.0\.0\.0"/);
+  assert.match(install, /ensure_env_value "CHROME_DEBUG_PORT_BIND" "127\.0\.0\.1"/);
+  assert.match(install, /ensure_env_value "CHROME_DEBUG_PORT_RANGE" "9222-9999"/);
   assert.doesNotMatch(install, /LICENSE_FILE" ""/);
   assert.match(install, /LICENSE_FILE" "\/app\/license\/license\.key"/);
   assert.doesNotMatch(install, /LICENSE_SERVER_/);

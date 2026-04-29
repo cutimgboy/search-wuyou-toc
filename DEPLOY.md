@@ -810,7 +810,10 @@ rm -rf data/postgres
 | `DB_USER`             | 否   | `search_boss`                      | 数据库用户名     |
 | `DB_NAME`             | 否   | `search_boss_ops`                  | 数据库名         |
 | `DB_PORT`             | 否   | `5432`                             | 数据库外部端口   |
-| `BOSS_CDP_ENDPOINT`   | 否   | `http://host.docker.internal:9222` | Chrome CDP 地址  |
+| `BOSS_CDP_ENDPOINT`   | 否   | `http://127.0.0.1:9222`            | Chrome CDP 地址；server-amd64-prod 默认指向容器内 Chrome |
+| `CHROME_REMOTE_DEBUGGING_ADDRESS` | 否 | `0.0.0.0`              | 容器内 Chrome CDP 监听地址；需监听容器网卡，Docker 端口映射才可从宿主机访问 |
+| `CHROME_DEBUG_PORT_RANGE` | 否 | `9222-9999`                       | 宿主机与容器之间映射的 Chrome CDP 端口段；需覆盖数据库递增的 `debug_port` |
+| `CHROME_DEBUG_PORT_BIND` | 否 | `127.0.0.1`                        | 宿主机监听 Chrome CDP 端口段的地址；默认仅本机可访问 |
 | `BOSS_CLI_ENABLED`    | 否   | `true`                             | 启用浏览器自动化 |
 | `SOURCE_LOOP_ENABLED` | 否   | `true`                             | 启用寻源循环     |
 | `LLM_MODEL`           | 否   | `gpt-5.4`                          | LLM 模型         |
@@ -834,9 +837,12 @@ rm -rf data/postgres
 
 ### Chrome CDP 连接不上
 
-1. 确认 Chrome 带 `--remote-debugging-port=9222` 启动
-2. 验证端口：`curl http://127.0.0.1:9222/json/version`
-3. Windows WSL2 场景下 `host.docker.internal` 不通时，改用宿主机 IP
+1. server-amd64-prod 默认在容器内启动 Chrome，数据库中的 `browser_instances.debug_port` 会按 `9222`、`9223`、`9224` 递增。
+2. 容器内 Chrome 默认用 `CHROME_REMOTE_DEBUGGING_ADDRESS=0.0.0.0` 监听容器网卡，否则 Docker 即使发布端口，宿主机也连不到只监听容器 `127.0.0.1` 的 CDP。
+3. compose 默认把容器内 `CHROME_DEBUG_PORT_RANGE=9222-9999` 映射到宿主机 `127.0.0.1:9222-9999`，宿主机监控可验证：`curl http://127.0.0.1:9222/json/version`。
+4. 如果浏览器实例超过 7778 个，请在 `.env` 继续扩大端口段，例如 `CHROME_DEBUG_PORT_RANGE=9222-12000`，然后执行 `docker compose up -d` 重建端口映射。
+5. 如果需要从其他机器访问监控控制台，先配置防火墙/VPN，再把 `CHROME_DEBUG_PORT_BIND=0.0.0.0`；不要直接把 CDP 暴露到公网，CDP 无认证。
+6. local-arm-dev / 宿主机 Chrome 模式下，确认 Chrome 带 `--remote-debugging-port=9222` 启动；Windows WSL2 场景下 `host.docker.internal` 不通时，改用宿主机 IP。
 
 ### 数据库连接失败
 

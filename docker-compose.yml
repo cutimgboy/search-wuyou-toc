@@ -10,6 +10,10 @@ services:
     init: true
     ports:
       - "${PORT:-3000}:3000"
+      # Chrome DevTools Protocol ports for browser_instances.debug_port.
+      # Bind to 127.0.0.1 by default because CDP has no authentication.
+      # Keep this range aligned with the generated DB ports (9222, 9223, ...).
+      - "${CHROME_DEBUG_PORT_BIND:-127.0.0.1}:${CHROME_DEBUG_PORT_RANGE:-9222-9999}:${CHROME_DEBUG_PORT_RANGE:-9222-9999}"
     environment:
       PORT: 3000
       DATABASE_URL: postgresql://${DB_USER:-search_boss}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-search_boss_ops}
@@ -22,6 +26,7 @@ services:
       LLM_API_KEY: ${LLM_API_KEY}
       LLM_MODEL: ${LLM_MODEL:-gpt-5.4}
       CHROME_AUTO_START: "${CHROME_AUTO_START:-true}"
+      CHROME_REMOTE_DEBUGGING_ADDRESS: "${CHROME_REMOTE_DEBUGGING_ADDRESS:-0.0.0.0}"
       LICENSE_FILE: "${LICENSE_FILE:-/app/license/license.key}"
       LICENSE_ACTIVATION_SERVER_URL: "${LICENSE_ACTIVATION_SERVER_URL:-}"
       SEARCH_BOSS_MACHINE_ID: "${SEARCH_BOSS_MACHINE_ID:-}"

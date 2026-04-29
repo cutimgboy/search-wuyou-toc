@@ -31,7 +31,7 @@ test('publish.sh automates image push, package metadata, and license-server rele
   assert.match(publish, /生产发布禁止使用 latest 镜像 tag/);
 
   assert.match(envExample, /IMAGE_REGISTRY=prod-beijing-exbu-acr-registry\.cn-beijing\.cr\.aliyuncs\.com\//);
-  assert.match(envExample, /IMAGE_REPOSITORY=talentos\/search-boss/);
+  assert.match(envExample, /IMAGE_REPOSITORY=provider\/seeker/);
   assert.match(envExample, /IMAGE_TAG=/);
   assert.match(envExample, /留空时 publish\.sh 默认使用 \$\{VERSION\}/);
   assert.match(envExample, /docker login --username=/);

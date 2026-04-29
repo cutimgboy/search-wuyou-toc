@@ -89,7 +89,16 @@ function findFreeDisplay(start = 99, end = 199) {
 }
 
 class ChromeLauncher {
-  constructor({ cdpEndpoint, chromePath, userDataDir, downloadDir, proxyPacUrl, proxyServer, proxyBypassList } = {}) {
+  constructor({
+    cdpEndpoint,
+    chromePath,
+    userDataDir,
+    downloadDir,
+    proxyPacUrl,
+    proxyServer,
+    proxyBypassList,
+    remoteDebuggingAddress
+  } = {}) {
     this.cdpEndpoint = cdpEndpoint || 'http://127.0.0.1:9222';
     this.chromePath = chromePath || DEFAULT_CHROME_PATHS[os.platform()]
       || (os.platform() === 'linux' ? detectLinuxChromePath() : 'google-chrome');
@@ -98,6 +107,7 @@ class ChromeLauncher {
     this.proxyPacUrl = proxyPacUrl || null;
     this.proxyServer = proxyServer || null;
     this.proxyBypassList = proxyBypassList || null;
+    this.remoteDebuggingAddress = remoteDebuggingAddress || process.env.CHROME_REMOTE_DEBUGGING_ADDRESS || '';
     this._process = null;
     this._xvfbProcess = null;
 
@@ -284,7 +294,7 @@ class ChromeLauncher {
     console.log(`[chrome-launcher] Xvfb started, DISPLAY=${display} (pid ${this._xvfbProcess.pid})`);
   }
 
-  async _launch() {
+  _buildLaunchArgs() {
     const args = [
       `--remote-debugging-port=${this.port}`,
       `--user-data-dir=${this.userDataDir}`,
@@ -304,6 +314,10 @@ class ChromeLauncher {
       '--disable-domain-reliability',
       '--metrics-recording-only'
     ];
+
+    if (this.remoteDebuggingAddress) {
+      args.push(`--remote-debugging-address=${this.remoteDebuggingAddress}`);
+    }
 
     if (this.proxyPacUrl) {
       args.push(`--proxy-pac-url=${this.proxyPacUrl}`);
@@ -326,6 +340,11 @@ class ChromeLauncher {
     }
 
     args.push('https://www.zhipin.com/');
+    return args;
+  }
+
+  async _launch() {
+    const args = this._buildLaunchArgs();
 
     try {
       this._process = spawn(this.chromePath, args, {
