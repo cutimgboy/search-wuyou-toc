@@ -245,6 +245,10 @@ const {
   formatLifecycleStatus,
   formatResumeState,
   formatGuardStatus,
+  formatFollowupActionLabel,
+  formatFollowupReason,
+  formatStageLabel,
+  formatEventType,
   getLifecycleBadgeClass,
   getResumeBadgeClass,
   getGuardBadgeClass,
@@ -4691,11 +4695,11 @@ function renderCandidateDetailDrawer() {
                 </div>
                 <div class="status-box">
                   <span class="muted">原因</span>
-                  <strong>${escapeHtml(item.followupDecision?.reason || '未提供')}</strong>
+                  <strong>${escapeHtml(formatFollowupReason(item.followupDecision?.reason) || '未提供')}</strong>
                 </div>
                 <div class="status-box">
                   <span class="muted">建议动作</span>
-                  <strong>${escapeHtml(item.followupDecision?.recommendedAction || 'manual_review')}</strong>
+                  <strong>${escapeHtml(formatFollowupActionLabel(item.followupDecision?.recommendedAction || 'manual_review'))}</strong>
                 </div>
                 <div class="status-box">
                   <span class="muted">剩余冷却</span>
@@ -5891,8 +5895,8 @@ function renderTaskRunDetailModal() {
               ${events.map(evt => `
                 <tr>
                   <td class="col-time">${formatDateTime(evt.occurredAt)}</td>
-                  <td class="col-stage">${escapeHtml(evt.stage || '-')}</td>
-                  <td class="col-type"><span class="badge">${escapeHtml(evt.eventType || '-')}</span></td>
+                  <td class="col-stage">${escapeHtml(formatStageLabel(evt.stage))}</td>
+                  <td class="col-type"><span class="badge">${escapeHtml(formatEventType(evt.eventType))}</span></td>
                   <td class="col-message">${escapeHtml(evt.message || '-')}</td>
                 </tr>
               `).join('')}

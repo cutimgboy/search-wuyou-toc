@@ -206,16 +206,91 @@
     const labels = {
       reply: '继续回复',
       request_resume: '索要简历',
-      skip: '跳过'
+      skip: '跳过',
+      manual_review: '转人工接管',
+      stop: '停止跟进',
+      wait: '等待冷却',
+      resume_request: '索要简历',
+      greet: '打招呼'
     };
 
     return labels[action] || action || '未知动作';
+  }
+
+  const followupReasonLabels = {
+    eligible: '满足条件',
+    cooldown_active: '冷却中',
+    resume_already_received: '简历已收到',
+    manual_hold: '人工接管中',
+    do_not_contact: '已停止联系',
+    job_closed: '岗位已关闭',
+    boss_chat_quota_exhausted: 'BOSS 沟通额度已用尽'
+  };
+
+  function formatFollowupReason(reason) {
+    if (!reason) return '-';
+    if (followupReasonLabels[reason]) return followupReasonLabels[reason];
+    if (typeof reason === 'string' && reason.startsWith('llm_error:')) {
+      return `LLM 评估异常：${reason.slice('llm_error:'.length)}`;
+    }
+    return reason;
+  }
+
+  const stageLabels = {
+    source_loop: '寻源阶段',
+    followup_loop: '跟进阶段',
+    chat: '沟通阶段',
+    download: '下载阶段',
+    sync: '同步阶段',
+    bootstrap: '初始化',
+    complete: '已完成',
+    attachment: '附件',
+    message: '消息',
+    action: '动作'
+  };
+
+  function formatStageLabel(stage) {
+    return stageLabels[stage] || stage || '-';
+  }
+
+  const eventTypeLabels = {
+    source_loop_started: '寻源任务开始',
+    source_loop_stopped: '寻源任务停止',
+    source_loop_error: '寻源任务出错',
+    followup_loop_started: '跟进任务开始',
+    followup_loop_stopped: '跟进任务停止',
+    followup_loop_warning: '跟进任务告警',
+    followup_loop_empty: '跟进无候选人',
+    followup_loop_threads_found: '发现待跟进会话',
+    followup_loop_unread_filtered: '过滤已读会话',
+    followup_loop_job_filtered: '岗位过滤完成',
+    followup_loop_job_filter_retry: '岗位过滤重试',
+    followup_checkpoint: '阶段性进度',
+    candidate_evaluated: '候选人已评估',
+    candidate_skipped: '候选人已跳过',
+    candidate_upserted: '候选人已写入',
+    greet_sent: '已发送招呼',
+    greet_failed: '招呼失败',
+    resume_request_sent: '已发送索简历',
+    resume_downloaded: '已下载简历',
+    resume_received: '已收到简历',
+    attachment_recorded: '附件已记录',
+    message_recorded: '消息已记录',
+    recommend_filters_applied: '推荐筛选已应用'
+  };
+
+  function formatEventType(eventType) {
+    return eventTypeLabels[eventType] || eventType || '-';
   }
 
   const api = {
     formatLifecycleStatus,
     formatResumeState,
     formatGuardStatus,
+    formatFollowupActionLabel,
+    formatFollowupReason,
+    formatStageLabel,
+    formatEventType,
     getLifecycleBadgeClass,
     getResumeBadgeClass,
     getGuardBadgeClass,
