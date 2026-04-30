@@ -2469,21 +2469,23 @@ function renderAdminOrg() {
     </section>`;
   }
 
+  const canManageUsers = sys || isDeptAdmin();
+  const colSpan = 6 + (sys ? 2 : 0) + (canManageUsers ? 1 : 0);
   html += `
     <section style="margin-top:16px">
       <div class="table-card">
         <div class="card-header">
           <div>
             <p class="eyebrow">人员管理</p>
-            <h3 class="card-title">系统用户</h3>
-            ${sys ? '<p class="card-subtitle">部门管理员可直接在此设置配额与有效期。</p>' : ''}
+            <h3 class="card-title">${sys ? '系统用户' : '本部门用户'}</h3>
+            ${sys ? '<p class="card-subtitle">部门管理员的配额与有效期由系统管理员在此设置。</p>' : ''}
           </div>
-          ${sys ? '<button class="button-primary" onclick="showModal(\'user-modal\')">新增用户</button>' : ''}
+          ${canManageUsers ? '<button class="button-primary" onclick="showModal(\'user-modal\')">新增用户</button>' : ''}
         </div>
         <table class="data-table">
-          <thead><tr><th>ID</th><th>姓名</th><th>邮箱</th><th>角色</th><th>部门</th><th>状态</th>${sys ? '<th>有效期</th><th>HR配额</th><th>操作</th>' : ''}</tr></thead>
+          <thead><tr><th>ID</th><th>姓名</th><th>邮箱</th><th>角色</th><th>部门</th><th>状态</th>${sys ? '<th>有效期</th><th>HR配额</th>' : ''}${canManageUsers ? '<th>操作</th>' : ''}</tr></thead>
           <tbody>
-            ${users.length === 0 ? `<tr><td colspan="${sys ? 9 : 6}" style="text-align:center;color:var(--text-muted,#999)">暂无用户</td></tr>` : ''}
+            ${users.length === 0 ? `<tr><td colspan="${colSpan}" style="text-align:center;color:var(--text-muted,#999)">暂无用户</td></tr>` : ''}
             ${users.map((u) => {
               const isDeptAdmin = u.role === 'dept_admin';
               const hrCount = isDeptAdmin ? hrAccounts.filter((h) => String(h.department_id) === String(u.department_id)).length : 0;
@@ -2496,10 +2498,10 @@ function renderAdminOrg() {
               <td>${roleNames[u.role] || u.role}</td><td>${u.department_name || '-'}</td>
               <td><span class="badge ${u.status === 'active' ? 'badge-success' : 'badge-danger'}">${u.status === 'active' ? '启用' : '停用'}</span></td>
               ${sys ? `<td>${expiryClass ? `<span class="badge ${expiryClass}">${expiryText}</span>` : expiryText}</td>
-              <td>${quotaText}</td>
-              <td>
+              <td>${quotaText}</td>` : ''}
+              ${canManageUsers ? `<td>
                 <button class="btn-sm" onclick='editUser(${JSON.stringify(u).replace(/'/g, "&#39;")})'>编辑</button>
-                ${isDeptAdmin ? `<button class="btn-sm" onclick='showLimitsModal(${JSON.stringify({ id: u.id, name: u.name, expires_at: u.expires_at, max_hr_accounts: u.max_hr_accounts }).replace(/'/g, "&#39;")})'>配额</button>` : ''}
+                ${sys && isDeptAdmin ? `<button class="btn-sm" onclick='showLimitsModal(${JSON.stringify({ id: u.id, name: u.name, expires_at: u.expires_at, max_hr_accounts: u.max_hr_accounts }).replace(/'/g, "&#39;")})'>配额</button>` : ''}
                 <button class="btn-sm" onclick="resetPassword(${u.id}, '${u.name.replace(/'/g, "\\'")}')">重置密码</button>
                 <button class="btn-sm btn-danger" onclick="deleteUser(${u.id}, '${u.name.replace(/'/g, "\\'")}')">删除</button>
               </td>` : ''}
@@ -3880,7 +3882,7 @@ function renderJobs() {
             <th>已打招呼</th>
             <th>已回复</th>
             <th>已下载简历</th>
-            ${admin ? '' : '<th>操作</th>'}
+            <th>操作</th>
           </tr>
         </thead>
         <tbody>
@@ -3895,7 +3897,9 @@ function renderJobs() {
               <td>${job.greeted_count}</td>
               <td>${job.responded_count}</td>
               <td>${job.resume_downloaded_count}</td>
-              ${admin ? '' : `<td>${renderJobActions(job)}</td>`}
+              <td>${admin
+                ? `<button class="button-secondary button-compact" onclick='openJobDetailModal(${JSON.stringify(job.job_key)})' title="查看职位详情与 AI 配置">查看详情</button>`
+                : renderJobActions(job)}</td>
             </tr>
           `).join('')}
         </tbody>

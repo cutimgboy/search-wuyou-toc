@@ -1802,8 +1802,17 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
   app.post('/api/admin/users/:id/reset-password', async (req, res, next) => {
     try {
-      if (!req.user || !isSystemAdmin(req.user)) {
+      if (!req.user || !isAdminRole(req.user)) {
         return res.status(403).json({ error: 'forbidden' });
+      }
+      if (!isSystemAdmin(req.user)) {
+        const target = await pool?.query('select department_id, role from users where id = $1', [req.params.id]);
+        if (!target?.rows[0] || String(target.rows[0].department_id) !== String(req.user.department_id)) {
+          return res.status(403).json({ error: 'forbidden', message: '只能重置本部门用户的密码' });
+        }
+        if (target.rows[0].role === 'system_admin') {
+          return res.status(403).json({ error: 'forbidden', message: '无权重置该角色的密码' });
+        }
       }
       const { password } = req.body;
       if (!password || password.length < 6) {
@@ -1820,11 +1829,20 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
   app.delete('/api/admin/users/:id', async (req, res, next) => {
     try {
-      if (!req.user || !isSystemAdmin(req.user)) {
+      if (!req.user || !isAdminRole(req.user)) {
         return res.status(403).json({ error: 'forbidden' });
       }
       if (String(req.params.id) === String(req.user.id)) {
         return res.status(400).json({ error: 'cannot_delete_self', message: '不能删除自己的账号' });
+      }
+      if (!isSystemAdmin(req.user)) {
+        const target = await pool?.query('select department_id, role from users where id = $1', [req.params.id]);
+        if (!target?.rows[0] || String(target.rows[0].department_id) !== String(req.user.department_id)) {
+          return res.status(403).json({ error: 'forbidden', message: '只能删除本部门用户' });
+        }
+        if (target.rows[0].role === 'system_admin') {
+          return res.status(403).json({ error: 'forbidden', message: '无权删除该角色的用户' });
+        }
       }
       const hasHr = await pool?.query(
         'select count(*) from hr_accounts where user_id = $1', [req.params.id]
