@@ -1854,8 +1854,12 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       }
       assertSupportedUserRole(req.body.role);
       if (!isSystemAdmin(req.user)) {
-        if (req.body.role === 'system_admin') {
-          return res.status(403).json({ error: 'forbidden', message: '无权创建该角色的用户' });
+        // 部门管理员只能创建本部门下的普通 HR 用户，不能创建另一个 dept_admin 或 system_admin
+        if (req.body.role && req.body.role !== 'hr') {
+          return res.status(403).json({ error: 'forbidden', message: '部门管理员只能创建 HR 角色的用户' });
+        }
+        if (!req.body.role) {
+          req.body.role = 'hr';
         }
         if (req.body.departmentId && String(req.body.departmentId) !== String(req.user.department_id)) {
           return res.status(403).json({ error: 'forbidden', message: '只能在自己的部门下创建用户' });
@@ -1889,12 +1893,14 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         if (!target?.rows[0] || String(target.rows[0].department_id) !== String(req.user.department_id)) {
           return res.status(403).json({ error: 'forbidden', message: '只能编辑自己部门的用户' });
         }
-        if (target.rows[0].role === 'system_admin') {
-          return res.status(403).json({ error: 'forbidden', message: '无权编辑该角色的用户' });
+        // 部门管理员只能编辑本部门的普通 HR；不能编辑同部门的其他 dept_admin/system_admin
+        if (target.rows[0].role !== 'hr') {
+          return res.status(403).json({ error: 'forbidden', message: '部门管理员只能编辑本部门的 HR 用户' });
         }
-      }
-      if (!isSystemAdmin(req.user) && role === 'system_admin') {
-        return res.status(403).json({ error: 'forbidden', message: '无权设置该角色' });
+        // 不允许把目标角色改为 hr 以外，避免提权
+        if (role && role !== 'hr') {
+          return res.status(403).json({ error: 'forbidden', message: '部门管理员不能修改用户角色' });
+        }
       }
       if (email) {
         const dup = await pool?.query('select id from users where email = $1 and id <> $2 limit 1', [email, req.params.id]);
@@ -1957,8 +1963,8 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         if (!target?.rows[0] || String(target.rows[0].department_id) !== String(req.user.department_id)) {
           return res.status(403).json({ error: 'forbidden', message: '只能重置本部门用户的密码' });
         }
-        if (target.rows[0].role === 'system_admin') {
-          return res.status(403).json({ error: 'forbidden', message: '无权重置该角色的密码' });
+        if (target.rows[0].role !== 'hr') {
+          return res.status(403).json({ error: 'forbidden', message: '部门管理员只能重置本部门 HR 用户的密码' });
         }
       }
       const { password } = req.body;
@@ -1987,8 +1993,8 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         if (!target?.rows[0] || String(target.rows[0].department_id) !== String(req.user.department_id)) {
           return res.status(403).json({ error: 'forbidden', message: '只能删除本部门用户' });
         }
-        if (target.rows[0].role === 'system_admin') {
-          return res.status(403).json({ error: 'forbidden', message: '无权删除该角色的用户' });
+        if (target.rows[0].role !== 'hr') {
+          return res.status(403).json({ error: 'forbidden', message: '部门管理员只能删除本部门 HR 用户' });
         }
       }
       const hasHr = await pool?.query(

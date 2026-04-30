@@ -323,6 +323,11 @@ class AgentService {
         values ($1, $2, $3, $4, case when $3 = 'greeted' then $5::timestamptz else null end, $6, $7)
         on conflict (job_id, person_id) do update
         set lifecycle_status = case
+              -- 当前是 skipped 时，遇到主流水线的进展状态（greeted/responded/resume_*）应允许覆盖；
+              -- 单纯重新 discovered 不解除 skipped，避免被无关的扫描动作意外重置。
+              when job_candidates.lifecycle_status = 'skipped'
+                   and excluded.lifecycle_status in ('greeted','responded','resume_requested','resume_received','resume_downloaded')
+                then excluded.lifecycle_status
               when array_position(
                 array['discovered','greeted','responded','resume_requested','resume_received','resume_downloaded'],
                 excluded.lifecycle_status
