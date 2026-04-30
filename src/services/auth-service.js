@@ -100,14 +100,33 @@ class AuthService {
 
   async createUser({ name, email, phone, password, role, departmentId }) {
     assertSupportedUserRole(role);
+    if (email) {
+      const existing = await this.pool.query('select id from users where email = $1 limit 1', [email]);
+      if (existing.rows[0]) {
+        const error = new Error('email_already_exists');
+        error.statusCode = 409;
+        error.publicMessage = '该邮箱已被注册';
+        throw error;
+      }
+    }
     const passwordHash = await bcrypt.hash(password, 10);
-    const result = await this.pool.query(`
-      insert into users (name, email, phone, password_hash, role, department_id)
-      values ($1, $2, $3, $4, $5, $6)
-      returning id, name, email, role, department_id
-    `, [name, email, phone || null, passwordHash, role, departmentId || null]);
+    try {
+      const result = await this.pool.query(`
+        insert into users (name, email, phone, password_hash, role, department_id)
+        values ($1, $2, $3, $4, $5, $6)
+        returning id, name, email, role, department_id
+      `, [name, email, phone || null, passwordHash, role, departmentId || null]);
 
-    return result.rows[0];
+      return result.rows[0];
+    } catch (error) {
+      if (error?.code === '23505') {
+        const wrapped = new Error('email_already_exists');
+        wrapped.statusCode = 409;
+        wrapped.publicMessage = '该邮箱已被注册';
+        throw wrapped;
+      }
+      throw error;
+    }
   }
 }
 

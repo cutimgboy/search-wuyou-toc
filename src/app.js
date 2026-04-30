@@ -1776,7 +1776,14 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (!req.user || !isAdminRole(req.user)) {
         return res.status(403).json({ error: 'forbidden' });
       }
-      assertSupportedUserRole(req.body.role);
+      const normalize = (v) => (typeof v === 'string' && v.trim() === '' ? null : v);
+      const name = normalize(req.body.name);
+      const email = normalize(req.body.email);
+      const phone = normalize(req.body.phone);
+      const role = normalize(req.body.role);
+      const departmentId = normalize(req.body.departmentId);
+      const status = normalize(req.body.status);
+      assertSupportedUserRole(role);
       if (!isSystemAdmin(req.user)) {
         const target = await pool?.query('select department_id, role from users where id = $1', [req.params.id]);
         if (!target?.rows[0] || String(target.rows[0].department_id) !== String(req.user.department_id)) {
@@ -1786,9 +1793,14 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
           return res.status(403).json({ error: 'forbidden', message: '无权编辑该角色的用户' });
         }
       }
-      const { name, email, phone, role, departmentId, status } = req.body;
       if (!isSystemAdmin(req.user) && role === 'system_admin') {
         return res.status(403).json({ error: 'forbidden', message: '无权设置该角色' });
+      }
+      if (email) {
+        const dup = await pool?.query('select id from users where email = $1 and id <> $2 limit 1', [email, req.params.id]);
+        if (dup?.rows[0]) {
+          return res.status(409).json({ error: 'email_already_exists', message: '该邮箱已被注册' });
+        }
       }
       const fields = ['name', 'email', 'phone', 'role', 'department_id', 'status'];
       const vals = [name, email, phone, role, departmentId, status];
@@ -1804,6 +1816,9 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       }
       res.json({ item: result.rows[0] });
     } catch (error) {
+      if (error?.code === '23505') {
+        return res.status(409).json({ error: 'email_already_exists', message: '该邮箱已被注册' });
+      }
       next(error);
     }
   });
@@ -2840,6 +2855,14 @@ exec node tunnel-client.js --server "$SERVER_URL"
       res.status(error.status).json({
         error: error.code,
         message: error.message
+      });
+      return;
+    }
+
+    if (error.statusCode && error.publicMessage) {
+      res.status(error.statusCode).json({
+        error: error.message,
+        message: error.publicMessage
       });
       return;
     }
