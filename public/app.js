@@ -245,6 +245,7 @@ const {
   formatLifecycleStatus,
   formatResumeState,
   formatGuardStatus,
+  formatAttachmentStatus,
   formatFollowupActionLabel,
   formatFollowupReason,
   formatStageLabel,
@@ -4985,7 +4986,7 @@ function renderAttachmentList(attachments = []) {
             </p>
           </div>
           <span class="badge ${attachment.status === 'downloaded' ? 'badge-success' : 'badge-warning'}">
-            ${escapeHtml(attachment.status || '-')}
+            ${escapeHtml(formatAttachmentStatus(attachment.status))}
           </span>
         </div>
       `).join('')}

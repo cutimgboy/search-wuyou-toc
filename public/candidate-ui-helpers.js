@@ -23,6 +23,12 @@
     job_closed: '岗位关闭'
   };
 
+  const attachmentStatusLabels = {
+    discovered: '已发现',
+    received: '已收到',
+    downloaded: '已下载'
+  };
+
   function formatLifecycleStatus(value) {
     return lifecycleLabels[value] || value || '-';
   }
@@ -33,6 +39,10 @@
 
   function formatGuardStatus(value) {
     return guardStatusLabels[value] || value || '-';
+  }
+
+  function formatAttachmentStatus(value) {
+    return attachmentStatusLabels[value] || value || '-';
   }
 
   function getLifecycleBadgeClass(value) {
@@ -142,9 +152,14 @@
   function formatActionTitle(actionType) {
     const labels = {
       resume_request_sent: '已发送索简历消息',
+      resume_downloaded: '简历已下载',
       greet_sent: '已发送招呼',
       manual_takeover: '转人工处理',
-      followup_sent: '已发送跟进消息'
+      followup_sent: '已发送跟进消息',
+      exchange_wechat_sent: '已点击换微信',
+      exchange_wechat_collected: '已收集微信号',
+      exchange_phone_sent: '已点击换电话',
+      exchange_phone_collected: '已收集手机号'
     };
 
     return labels[actionType] || actionType || '操作记录';
@@ -287,6 +302,7 @@
     formatLifecycleStatus,
     formatResumeState,
     formatGuardStatus,
+    formatAttachmentStatus,
     formatFollowupActionLabel,
     formatFollowupReason,
     formatStageLabel,
