@@ -1450,6 +1450,19 @@ class FollowupLoopService {
 
     if (decision.action === 'skip' || !decision.replyText) {
       stats.skipped += 1;
+      await this.#recordEvent(runId, {
+        eventId: `rechat-skipped:${runId}:${encryptUid}`,
+        eventType: 'candidate_skipped',
+        stage: 'rechat',
+        message: `rechat skipped: ${decision.reason || (decision.replyText ? 'unknown' : 'empty_reply')}`,
+        payload: {
+          encryptUid,
+          candidateName: thread.name,
+          reason: decision.reason || null,
+          action: decision.action,
+          hasReplyText: Boolean(decision.replyText)
+        }
+      });
       return false;
     }
 
@@ -1691,6 +1704,8 @@ class FollowupLoopService {
       '- 必须明确说明依据了哪些岗位要求、附加条件或候选人画像信号做出该决定。',
       '- requirementEvidence 需要用 1-3 条短句列出关键依据，例如经验、活跃度、附加要求、沟通意愿等。',
       '- 禁止输出`[工作地点]`、`[薪资]`这类占位符，也不要自行脑补未提供的信息。',
+      '- 永远不要主动提及"知识库""配置""我没有相关资料""暂未配置"等系统/内部用语；信息不足时按招聘顾问口吻自然带过或转交人工。',
+      '- 如果候选人明确提出某项硬性条件（如必须双休、最低薪资、不出差等），先严格对照本岗位「岗位附加要求」与岗位说明判断；不满足时在 reason 标注 "candidate_condition_unmet" 并选择 skip 或转人工，不得对外承诺也不得忽略条件。',
       '',
       '返回纯 JSON：{"action":"reply"|"request_resume"|"skip","replyText":"回复内容(reply 和 request_resume 时需要)","reason":"简要原因","requirementEvidence":["依据1","依据2"]}'
     ].filter(Boolean).join('\n');
@@ -1745,8 +1760,9 @@ class FollowupLoopService {
       '- 只能使用上面明确提供的岗位信息，不要脑补。',
       '- 禁止输出 `[工作地点]`、`[薪资]` 等占位符。',
       '- 岗位附加要求仅用于内部判断，不要机械复述给候选人。',
+      '- 永远不要主动提及"知识库""配置""我没有相关资料"等系统/内部用语。',
       '- action 为 reply 时必须提供 replyText。',
-      '- action 为 skip 仅在认为继续复聊完全不合适时使用。',
+      '- action 为 skip 仅在认为继续复聊完全不合适时使用，并在 reason 字段写明原因（例如 "candidate_unresponsive_3rounds"）。',
       '',
       '返回纯 JSON：{"action":"reply"|"skip","replyText":"复聊消息内容","reason":"简要原因"}'
     ].filter(Boolean).join('\n');
