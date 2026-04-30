@@ -4379,7 +4379,6 @@ function renderCandidateTable() {
             ${admin ? '<th>所属 HR</th>' : ''}
             <th>当前岗位</th>
             <th>流程阶段</th>
-            <th>简历状态</th>
             <th>电话</th>
             <th>微信</th>
             <th>最近互动</th>
@@ -4389,7 +4388,13 @@ function renderCandidateTable() {
           </tr>
         </thead>
         <tbody>
-          ${state.candidates.map((candidate) => `
+          ${state.candidates.map((candidate) => {
+            // 流程阶段已包含简历相关状态（已索/已收/已下载），列表层面不再重复展示「简历状态」
+            // 仅在尚未推进到 resume_* 阶段且简历状态有内容时，作为副信息附在流程阶段下方
+            const lifecycle = candidate.lifecycle_status || '';
+            const isResumePhase = lifecycle.startsWith('resume_');
+            const showResumeSubLabel = !isResumePhase && candidate.resume_state && candidate.resume_state !== 'not_requested';
+            return `
             <tr class="table-row-action" onclick='openCandidateDetailDrawer(${JSON.stringify(candidate.id)})'>
               ${downloadMode ? `
                 <td class="candidate-select-column" onclick="event.stopPropagation()">
@@ -4412,11 +4417,7 @@ function renderCandidateTable() {
                 <span class="${getLifecycleBadgeClass(candidate.lifecycle_status)}">
                   ${escapeHtml(formatLifecycleStatus(candidate.lifecycle_status))}
                 </span>
-              </td>
-              <td>
-                <span class="${getResumeBadgeClass(candidate.resume_state)}">
-                  ${escapeHtml(formatResumeState(candidate.resume_state))}
-                </span>
+                ${showResumeSubLabel ? `<div class="muted" title="简历状态">简历：${escapeHtml(formatResumeState(candidate.resume_state))}</div>` : ''}
               </td>
               <td class="candidate-contact-cell">${renderCandidateContactValue(candidate.phone, '未收集')}</td>
               <td class="candidate-contact-cell">${renderCandidateContactValue(candidate.wechat, '未收集')}</td>
@@ -4436,7 +4437,8 @@ function renderCandidateTable() {
                 </button>
               </td>
             </tr>
-          `).join('')}
+          `;
+          }).join('')}
         </tbody>
       </table>
     </div>
