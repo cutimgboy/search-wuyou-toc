@@ -375,6 +375,9 @@ test('DashboardService.getSummary ignores stale running runs when browser instan
       if (sql.includes('from browser_instances bi')) {
         return { rows: [] };
       }
+      if (sql.includes('from boss_accounts ba')) {
+        return { rows: [] };
+      }
       throw new Error(`unexpected query: ${sql}`);
     }
   };

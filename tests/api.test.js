@@ -5456,6 +5456,9 @@ test('PATCH /api/admin/users/:id updates a user when role is supported', async (
     user: { id: 1, role: 'system_admin' },
     pool: {
       query(sql, params) {
+        if (/select id from users where email/i.test(sql)) {
+          return { rows: [] };
+        }
         capturedSql = sql;
         capturedParams = params;
         return {
