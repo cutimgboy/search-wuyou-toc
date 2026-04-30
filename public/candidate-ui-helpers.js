@@ -1,6 +1,7 @@
 (function initCandidateUiHelpers(globalScope) {
   const lifecycleLabels = {
     discovered: '待处理',
+    skipped: '已跳过',
     greeted: '已打招呼',
     responded: '已回复',
     resume_requested: '已索简历',

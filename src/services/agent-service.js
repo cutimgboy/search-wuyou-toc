@@ -357,6 +357,35 @@ class AgentService {
     };
   }
 
+  // 将候选人标记为已跳过（仅当当前状态仍为 discovered 时才推进，
+  // 已打招呼或更高生命周期状态保持不变）。
+  async markCandidateSkipped({ jobKey, bossEncryptGeekId, reason, runId }) {
+    if (!jobKey || !bossEncryptGeekId) return { ok: false };
+    const result = await this.pool.query(
+      `
+        update job_candidates jc
+        set lifecycle_status = 'skipped',
+            workflow_metadata = coalesce(jc.workflow_metadata, '{}'::jsonb) || jsonb_build_object(
+              'skipped', jsonb_build_object(
+                'at', to_jsonb(now()),
+                'reason', to_jsonb($3::text),
+                'runId', to_jsonb($4::int)
+              )
+            ),
+            updated_at = now()
+        from people p, jobs j
+        where jc.person_id = p.id
+          and jc.job_id = j.id
+          and p.boss_encrypt_geek_id = $1
+          and j.job_key = $2
+          and jc.lifecycle_status = 'discovered'
+        returning jc.id
+      `,
+      [bossEncryptGeekId, jobKey, reason || null, runId || null]
+    );
+    return { ok: true, updated: result.rowCount || 0 };
+  }
+
   async completeRun({ runId, eventId, attemptId, sequence, occurredAt, payload = {} }) {
     const resolvedOccurredAt = occurredAt || new Date().toISOString();
     const resolvedEventId = eventId || `run-complete:${runId}:${resolvedOccurredAt}`;
@@ -1631,6 +1660,7 @@ function normalizeJobRequirement(value) {
 
 const VALID_LIFECYCLE_STATUSES = [
   'discovered',
+  'skipped',
   'greeted',
   'responded',
   'resume_requested',

@@ -693,6 +693,16 @@ class SourceLoopService {
       }
 
       stats.skipped += 1;
+      try {
+        await this.agentService.markCandidateSkipped({
+          jobKey,
+          bossEncryptGeekId,
+          reason: decision.reason,
+          runId
+        });
+      } catch (_) {
+        // Non-fatal: lifecycle 标记失败不应影响后续候选人处理
+      }
       await this.#recordEvent(runId, {
         eventId: `source-loop-skip:${runId}:${bossEncryptGeekId}`,
         eventType: 'candidate_skipped',
