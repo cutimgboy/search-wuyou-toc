@@ -44,6 +44,27 @@ function canAccessRun(user, runScope) {
   return String(user.hr_account_id) === String(runScope.hrAccountId);
 }
 
+function normalizeExpiresAt(value) {
+  if (!value) return null;
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null;
+    return new Date(value.getFullYear(), value.getMonth(), value.getDate(), 23, 59, 59, 999);
+  }
+  const str = String(value).trim();
+  if (!str) return null;
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(str);
+  if (dateOnly) {
+    return `${str}T23:59:59.999`;
+  }
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const hasTimeComponent = /T\d{2}:\d{2}/.test(str) || /\d{2}:\d{2}/.test(str.slice(10));
+  if (!hasTimeComponent) {
+    return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 23, 59, 59, 999);
+  }
+  return parsed;
+}
+
 function rejectLegacyRole(res, role) {
   return res.status(400).json(invalidRolePayload(role));
 }
@@ -1829,6 +1850,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         return res.status(403).json({ error: 'forbidden' });
       }
       const { expiresAt, maxHrAccounts } = req.body;
+      const normalizedExpiresAt = normalizeExpiresAt(expiresAt);
       const result = await pool?.query(`
         update users
         set expires_at = $2,
@@ -1836,7 +1858,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
             updated_at = now()
         where id = $1
         returning id, name, email, role, department_id, status, expires_at, max_hr_accounts
-      `, [req.params.id, expiresAt || null, maxHrAccounts]);
+      `, [req.params.id, normalizedExpiresAt, maxHrAccounts]);
       if (!result.rows[0]) {
         return res.status(404).json({ error: 'user_not_found' });
       }
