@@ -872,7 +872,13 @@ async function saveJobCustomRequirement() {
       }
     );
 
-    state.jobDetailModal.item = result.item;
+    // 只更新本次保存的字段，避免覆盖兄弟字段（如企业知识库）的未保存输入
+    if (state.jobDetailModal.item) {
+      state.jobDetailModal.item = {
+        ...state.jobDetailModal.item,
+        custom_requirement: result.item.custom_requirement
+      };
+    }
     state.jobs = state.jobs.map((job) => (
       job.job_key === result.item.job_key
         ? { ...job, custom_requirement: result.item.custom_requirement }
@@ -917,7 +923,12 @@ async function saveJobEnterpriseKnowledge() {
       }
     );
 
-    state.jobDetailModal.item = result.item;
+    if (state.jobDetailModal.item) {
+      state.jobDetailModal.item = {
+        ...state.jobDetailModal.item,
+        enterprise_knowledge: result.item.enterprise_knowledge
+      };
+    }
     state.jobs = state.jobs.map((job) => (
       job.job_key === result.item.job_key
         ? { ...job, enterprise_knowledge: result.item.enterprise_knowledge }
@@ -1130,7 +1141,35 @@ function restoreJobDetailModalScrollTop(scrollTop) {
 
 function renderPreservingModalScroll() {
   const scrollTop = getJobDetailModalScrollTop();
+  const textareaIds = ['job-custom-requirement-input', 'job-enterprise-knowledge-input'];
+  const drafts = {};
+  const focusInfo = (() => {
+    const active = document.activeElement;
+    if (!active || !active.id || !textareaIds.includes(active.id)) return null;
+    return {
+      id: active.id,
+      selectionStart: active.selectionStart ?? null,
+      selectionEnd: active.selectionEnd ?? null
+    };
+  })();
+  for (const id of textareaIds) {
+    const el = document.getElementById(id);
+    if (el) drafts[id] = el.value;
+  }
   render();
+  for (const [id, value] of Object.entries(drafts)) {
+    const el = document.getElementById(id);
+    if (el && el.value !== value) el.value = value;
+  }
+  if (focusInfo) {
+    const el = document.getElementById(focusInfo.id);
+    if (el) {
+      el.focus();
+      if (focusInfo.selectionStart !== null && focusInfo.selectionEnd !== null) {
+        try { el.setSelectionRange(focusInfo.selectionStart, focusInfo.selectionEnd); } catch (_) {}
+      }
+    }
+  }
   restoreJobDetailModalScrollTop(scrollTop);
 }
 
