@@ -2505,6 +2505,7 @@ function renderAdminOrg() {
               <td><span class="badge ${d.status === 'active' ? 'badge-success' : 'badge-danger'}">${d.status === 'active' ? '启用' : '停用'}</span></td>
               <td>
                 <button class="btn-sm" onclick="editDept(${d.id}, '${(d.name || '').replace(/'/g, "\\'")}', '${d.status || 'active'}')">编辑</button>
+                <button class="btn-sm" onclick="toggleDeptStatus(${d.id}, '${(d.name || '').replace(/'/g, "\\'")}', '${d.status || 'active'}')">${d.status === 'active' ? '禁用' : '启用'}</button>
                 <button class="btn-sm btn-danger" onclick="deleteDept(${d.id}, '${(d.name || '').replace(/'/g, "\\'")}')">删除</button>
               </td>
             </tr>`).join('')}
@@ -2546,6 +2547,7 @@ function renderAdminOrg() {
               <td>${quotaText}</td>` : ''}
               ${canManageUsers ? `<td>
                 <button class="btn-sm" onclick='editUser(${JSON.stringify(u).replace(/'/g, "&#39;")})'>编辑</button>
+                <button class="btn-sm" onclick="toggleUserStatus(${u.id}, '${u.name.replace(/'/g, "\\'")}', '${u.status || 'active'}')">${u.status === 'active' ? '禁用' : '启用'}</button>
                 ${sys && isDeptAdmin ? `<button class="btn-sm" onclick='showLimitsModal(${JSON.stringify({ id: u.id, name: u.name, expires_at: u.expires_at, max_hr_accounts: u.max_hr_accounts }).replace(/'/g, "&#39;")})'>配额</button>` : ''}
                 <button class="btn-sm" onclick="resetPassword(${u.id}, '${u.name.replace(/'/g, "\\'")}')">重置密码</button>
                 <button class="btn-sm btn-danger" onclick="deleteUser(${u.id}, '${u.name.replace(/'/g, "\\'")}')">删除</button>
@@ -2567,15 +2569,17 @@ function renderAdminOrg() {
           <button class="button-primary" onclick="showModal('hr-modal')">新增HR账号</button>
         </div>
         <table class="data-table">
-          <thead><tr><th>ID</th><th>HR 名称</th><th>登录账号</th><th>部门</th><th>状态</th><th>操作</th></tr></thead>
+          <thead><tr><th>ID</th><th>HR 名称</th><th>登录账号</th><th>部门</th><th>备注</th><th>状态</th><th>操作</th></tr></thead>
           <tbody>
-            ${hrAccounts.length === 0 ? '<tr><td colspan="6" style="text-align:center;color:var(--text-muted,#999)">暂无 HR 账号</td></tr>' : ''}
+            ${hrAccounts.length === 0 ? '<tr><td colspan="7" style="text-align:center;color:var(--text-muted,#999)">暂无 HR 账号</td></tr>' : ''}
             ${hrAccounts.map((h) => `<tr>
-              <td>${h.id}</td><td>${h.name}</td><td>${h.user_email || '-'}</td><td>${h.department_name || '-'}</td>
+              <td>${h.id}</td><td>${escapeHtml(h.name || '')}</td><td>${escapeHtml(h.user_email || '-')}</td><td>${escapeHtml(h.department_name || '-')}</td>
+              <td title="${escapeHtml(h.notes || '')}">${h.notes ? escapeHtml(String(h.notes).slice(0, 30)) + (String(h.notes).length > 30 ? '…' : '') : '-'}</td>
               <td><span class="badge ${h.status === 'active' ? 'badge-success' : 'badge-danger'}">${h.status === 'active' ? '启用' : '停用'}</span></td>
               <td>
                 <button class="btn-sm" onclick='editHrAccount(${JSON.stringify(h).replace(/'/g, "&#39;")})'>编辑</button>
-                ${sys ? `<button class="btn-sm btn-danger" onclick="deleteHrAccount(${h.id}, '${h.name.replace(/'/g, "\\'")}')">删除</button>` : ''}
+                <button class="btn-sm" onclick="toggleHrAccountStatus(${h.id}, '${(h.name || '').replace(/'/g, "\\'")}', '${h.status || 'active'}')">${h.status === 'active' ? '禁用' : '启用'}</button>
+                ${sys ? `<button class="btn-sm btn-danger" onclick="deleteHrAccount(${h.id}, '${(h.name || '').replace(/'/g, "\\'")}')">删除</button>` : ''}
               </td>
             </tr>`).join('')}
           </tbody>
@@ -3081,6 +3085,45 @@ async function deleteDept(id, name) {
   if (!confirm('确定删除部门「' + name + '」？')) return;
   try {
     await fetchJson('/api/admin/departments/' + id, { method: 'DELETE' });
+    await loadData();
+  } catch (err) { alert(err.message); }
+}
+
+async function toggleDeptStatus(id, name, currentStatus) {
+  const next = currentStatus === 'active' ? 'inactive' : 'active';
+  const verb = next === 'active' ? '启用' : '禁用';
+  if (!confirm(`确定${verb}部门「${name}」？`)) return;
+  try {
+    await fetchJson('/api/admin/departments/' + id, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: next })
+    });
+    await loadData();
+  } catch (err) { alert(err.message); }
+}
+
+async function toggleUserStatus(id, name, currentStatus) {
+  const next = currentStatus === 'active' ? 'inactive' : 'active';
+  const verb = next === 'active' ? '启用' : '禁用';
+  if (!confirm(`确定${verb}用户「${name}」？`)) return;
+  try {
+    await fetchJson('/api/admin/users/' + id, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: next })
+    });
+    await loadData();
+  } catch (err) { alert(err.message); }
+}
+
+async function toggleHrAccountStatus(id, name, currentStatus) {
+  const next = currentStatus === 'active' ? 'inactive' : 'active';
+  const verb = next === 'active' ? '启用' : '禁用';
+  if (!confirm(`确定${verb} HR 账号「${name}」？此操作会${verb}关联的 BOSS 账号与浏览器实例。`)) return;
+  try {
+    await fetchJson('/api/admin/hr-accounts/' + id, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: next })
+    });
     await loadData();
   } catch (err) { alert(err.message); }
 }
