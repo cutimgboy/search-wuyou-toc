@@ -3123,7 +3123,13 @@ async function submitHrAccount(e) {
     if (id) {
       await fetchJson('/api/admin/hr-accounts/' + id, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: safeName, status, notes: safeNotes || null })
+        body: JSON.stringify({
+          name: safeName,
+          status,
+          notes: safeNotes || null,
+          userId: userId || null,
+          departmentId: departmentId || null
+        })
       });
     } else {
       await fetchJson('/api/admin/hr-accounts', {

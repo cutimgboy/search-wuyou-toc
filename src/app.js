@@ -2015,18 +2015,30 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         if (!ha?.rows[0] || String(ha.rows[0].department_id) !== String(req.user.department_id)) {
           return res.status(403).json({ error: 'forbidden', message: '只能编辑自己部门的HR账号' });
         }
+        if (req.body.departmentId && String(req.body.departmentId) !== String(req.user.department_id)) {
+          return res.status(403).json({ error: 'forbidden', message: '不能将HR账号迁出本部门' });
+        }
       }
-      const { name, status, notes, managerUserId } = req.body;
+      const normalizeStr = (v) => (typeof v === 'string' && v.trim() === '' ? null : v);
+      const name = normalizeStr(req.body.name);
+      const status = normalizeStr(req.body.status);
+      const notes = req.body.notes === undefined ? null : req.body.notes; // 允许清空备注
+      const managerUserId = normalizeStr(req.body.managerUserId);
+      const userId = normalizeStr(req.body.userId);
+      const departmentId = normalizeStr(req.body.departmentId);
+      // notes 用 coalesce 不允许清空，这里走 case 判断：传 null 时不动，传字符串时覆盖
       const result = await pool?.query(`
         update hr_accounts
         set name = coalesce($2, name),
             status = coalesce($3, status),
-            notes = coalesce($4, notes),
+            notes = case when $4::text is null then notes else $4 end,
             manager_user_id = coalesce($5, manager_user_id),
+            user_id = coalesce($6, user_id),
+            department_id = coalesce($7, department_id),
             updated_at = now()
         where id = $1
         returning *
-      `, [req.params.id, name, status, notes, managerUserId]);
+      `, [req.params.id, name, status, notes, managerUserId, userId, departmentId]);
       if (!result.rows[0]) {
         return res.status(404).json({ error: 'hr_account_not_found' });
       }
