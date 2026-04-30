@@ -2843,7 +2843,21 @@ function renderAdminOrgModals() {
         ${renderAdminModalActions('dept-modal')}
       </form>
     `));
+  }
 
+  // user-modal 对系统管理员与部门管理员都需要渲染：
+  // 部门管理员能在本部门内新增/编辑用户，但角色与部门选项受限。
+  if (sys || isDeptAdmin()) {
+    const deptAdminOnly = !sys && isDeptAdmin();
+    const roleOptionsHtml = deptAdminOnly
+      // 部门管理员只能创建/管理普通 HR
+      ? `<option value="hr" ${userForm.role === 'hr' ? 'selected' : ''}>HR</option>`
+      : `<option value="hr" ${userForm.role === 'hr' ? 'selected' : ''}>HR</option><option value="dept_admin" ${userForm.role === 'dept_admin' ? 'selected' : ''}>部门管理员</option>`;
+    const myDeptId = state.currentUser?.departmentId;
+    const deptOptionsForUser = deptAdminOnly
+      // 部门管理员只能在本部门下挂用户
+      ? `${depts.filter((d) => String(d.id) === String(myDeptId)).map((d) => `<option value="${d.id}" selected>${d.name}</option>`).join('')}`
+      : `<option value="">不分配</option>${depts.filter((d) => d.status === 'active').map((d) => `<option value="${d.id}" ${String(userForm.departmentId) === String(d.id) ? 'selected' : ''}>${d.name}</option>`).join('')}`;
     modalHtml.push(renderLegacyModalShell('user-modal', `
       ${renderAdminModalTitle('user-modal-title', userForm.title)}
       <form onsubmit="return submitUser(event)">
@@ -2857,7 +2871,7 @@ function renderAdminOrgModals() {
           value: userForm.role,
           modalKey: 'user',
           field: 'role',
-          optionsHtml: `<option value="hr" ${userForm.role === 'hr' ? 'selected' : ''}>HR</option><option value="dept_admin" ${userForm.role === 'dept_admin' ? 'selected' : ''}>部门管理员</option>`
+          optionsHtml: roleOptionsHtml
         })}
         ${renderAdminSelect({
           label: '所属部门',
@@ -2865,7 +2879,8 @@ function renderAdminOrgModals() {
           value: userForm.departmentId,
           modalKey: 'user',
           field: 'departmentId',
-          optionsHtml: `<option value="">不分配</option>${depts.filter((d) => d.status === 'active').map((d) => `<option value="${d.id}" ${String(userForm.departmentId) === String(d.id) ? 'selected' : ''}>${d.name}</option>`).join('')}`
+          optionsHtml: deptOptionsForUser,
+          disabled: deptAdminOnly
         })}
         <div class="form-group" id="user-password-group" style="display:${userForm.showPassword ? '' : 'none'}"><label>密码</label><input type="password" id="user-password" placeholder="至少6位" minlength="6" value="${escapeHtml(userForm.password)}" oninput="updateAdminModalField('user', 'password', this.value)"></div>
         <div class="form-group" id="user-status-group" style="display:${userForm.showStatus ? '' : 'none'}">
@@ -3023,7 +3038,12 @@ function showModal(id) {
     updateAdminModalForm('dept', createDeptAdminModalForm());
   }
   if (id === 'user-modal') {
-    updateAdminModalForm('user', createUserAdminModalForm());
+    const init = createUserAdminModalForm();
+    // dept_admin 新建用户时预填自己的部门，配合 select 的禁用状态保证落库的 departmentId 一致
+    if (!isSysAdmin() && isDeptAdmin() && state.currentUser?.departmentId) {
+      init.departmentId = state.currentUser.departmentId;
+    }
+    updateAdminModalForm('user', init);
   }
   if (id === 'hr-modal') {
     updateAdminModalForm('hr', createHrAdminModalForm());
