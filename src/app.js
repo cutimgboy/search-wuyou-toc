@@ -1633,7 +1633,14 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (!req.user || !isSystemAdmin(req.user)) {
         return res.status(403).json({ error: 'forbidden' });
       }
-      const { name } = req.body;
+      const name = (req.body?.name || '').trim();
+      if (!name) {
+        return res.status(400).json({ error: 'name_required', message: '部门名称不能为空' });
+      }
+      const exists = await pool?.query('select id from departments where name = $1 limit 1', [name]);
+      if (exists?.rows[0]) {
+        return res.status(409).json({ error: 'department_name_exists', message: '部门名称已存在' });
+      }
       const result = await pool?.query(
         'insert into departments (name) values ($1) returning *',
         [name]
@@ -1650,6 +1657,30 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         return res.status(403).json({ error: 'forbidden' });
       }
       const { name, status } = req.body;
+      const trimmedName = typeof name === 'string' ? name.trim() : name;
+      if (typeof trimmedName === 'string' && trimmedName.length > 0) {
+        const exists = await pool?.query(
+          'select id from departments where name = $1 and id <> $2 limit 1',
+          [trimmedName, req.params.id]
+        );
+        if (exists?.rows[0]) {
+          return res.status(409).json({ error: 'department_name_exists', message: '部门名称已存在' });
+        }
+      }
+      if (status === 'inactive' || status === 'disabled') {
+        const hasUsers = await pool?.query(
+          'select count(*) from users where department_id = $1', [req.params.id]
+        );
+        if (parseInt(hasUsers.rows[0].count) > 0) {
+          return res.status(400).json({ error: 'department_has_users', message: '该部门下还有用户，无法禁用，请先移除或转移该部门下的所有用户' });
+        }
+        const hasHr = await pool?.query(
+          'select count(*) from hr_accounts where department_id = $1', [req.params.id]
+        );
+        if (parseInt(hasHr.rows[0].count) > 0) {
+          return res.status(400).json({ error: 'department_has_hr_accounts', message: '该部门下还有HR账号，无法禁用，请先移除或转移该部门下的HR账号' });
+        }
+      }
       const result = await pool?.query(`
         update departments
         set name = coalesce($2, name),
@@ -1657,7 +1688,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
             updated_at = now()
         where id = $1
         returning *
-      `, [req.params.id, name, status]);
+      `, [req.params.id, trimmedName || null, status]);
       if (!result.rows[0]) {
         return res.status(404).json({ error: 'department_not_found' });
       }
