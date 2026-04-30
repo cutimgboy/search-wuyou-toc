@@ -4117,9 +4117,9 @@ function renderCandidates() {
         </div>
       </div>
       ${state.candidateListError ? `<div class="inline-status inline-status-error">${escapeHtml(state.candidateListError)}</div>` : ''}
-      ${renderCandidateListSummary()}
       ${downloadMode ? renderCandidateBulkActions() : ''}
       ${state.candidateListLoading ? '<div class="empty-state">正在加载候选人列表...</div>' : renderCandidateTable()}
+      ${renderCandidateListSummary()}
       ${renderCandidatePagination()}
     </section>
   `;
@@ -4445,36 +4445,51 @@ function renderCandidateTable() {
 
 function renderCandidatePagination() {
   const { page, pageSize, total, totalPages } = state.candidatePagination;
-  const safeTotalPages = Math.max(totalPages, 1);
-  const pageNumbers = [];
+  return renderUnifiedPagination({
+    page, pageSize, total, totalPages,
+    onPage: 'goToCandidatePage',
+    onPageSize: 'changeCandidatePageSize',
+    showPageSizeSelector: true
+  });
+}
+
+// 统一的分页器组件，候选人列表与任务列表共用
+function renderUnifiedPagination({ page = 1, pageSize, total = 0, totalPages = 0, onPage, onPageSize, showPageSizeSelector = false } = {}) {
+  if (!total) return '';
+  const safeTotalPages = Math.max(totalPages || 1, 1);
   const start = Math.max(1, page - 2);
   const end = Math.min(safeTotalPages, page + 2);
+  const pageNumbers = [];
+  for (let current = start; current <= end; current += 1) pageNumbers.push(current);
 
-  for (let current = start; current <= end; current += 1) {
-    pageNumbers.push(current);
-  }
-
-  return `
-    <div class="candidate-pagination">
-      <div class="muted">共 ${total} 条记录，每页展示</div>
-      <select class="pagination-select" onchange="changeCandidatePageSize(this.value)">
+  const sizeSelector = showPageSizeSelector && onPageSize
+    ? `
+      <select class="pagination-select" onchange="${onPageSize}(this.value)">
         ${[20, 50, 100].map((size) => `
           <option value="${size}" ${pageSize === size ? 'selected' : ''}>${size}</option>
         `).join('')}
       </select>
+      <span class="muted" style="margin-right:8px">条/页</span>
+    `
+    : '';
+
+  return `
+    <div class="candidate-pagination">
+      <div class="muted">共 ${total} 条记录${showPageSizeSelector ? '，每页展示' : ''}</div>
+      ${sizeSelector}
       <div class="candidate-page-actions">
-        <button class="button-secondary button-compact" onclick="goToCandidatePage(${page - 1})" ${page <= 1 ? 'disabled' : ''}>
+        <button class="button-secondary button-compact" onclick="${onPage}(${page - 1})" ${page <= 1 ? 'disabled' : ''}>
           上一页
         </button>
         ${pageNumbers.map((pageNumber) => `
           <button
             class="button-secondary button-compact ${pageNumber === page ? 'is-current-page' : ''}"
-            onclick="goToCandidatePage(${pageNumber})"
+            onclick="${onPage}(${pageNumber})"
           >
             ${pageNumber}
           </button>
         `).join('')}
-        <button class="button-secondary button-compact" onclick="goToCandidatePage(${page + 1})" ${page >= safeTotalPages ? 'disabled' : ''}>
+        <button class="button-secondary button-compact" onclick="${onPage}(${page + 1})" ${page >= safeTotalPages ? 'disabled' : ''}>
           下一页
         </button>
       </div>
@@ -4614,6 +4629,30 @@ function parseDownloadFileName(disposition) {
   return fallbackMatch ? fallbackMatch[1] : '';
 }
 
+async function updateCandidateGuardStatus(candidateId, guardStatus, selectEl) {
+  const previous = state.candidateDetailDrawer.item?.guard_status;
+  if (previous === guardStatus) return;
+  if (selectEl) selectEl.disabled = true;
+  try {
+    await fetchJson(`/api/candidates/${encodeURIComponent(candidateId)}/guard-status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ guardStatus })
+    });
+    if (state.candidateDetailDrawer.item && state.candidateDetailDrawer.candidateId === candidateId) {
+      state.candidateDetailDrawer.item = { ...state.candidateDetailDrawer.item, guard_status: guardStatus };
+    }
+    const c = state.candidates.find((x) => x.id === candidateId);
+    if (c) c.guard_status = guardStatus;
+    render();
+  } catch (err) {
+    alert(`更新失败：${err.message}`);
+    if (selectEl && previous) selectEl.value = previous;
+  } finally {
+    if (selectEl) selectEl.disabled = false;
+  }
+}
+
 async function openCandidateDetailDrawer(candidateId) {
   state.candidateDetailDrawer = {
     open: true,
@@ -4692,7 +4731,16 @@ function renderCandidateDetailDrawer() {
                 </div>
                 <div class="status-box">
                   <span class="muted">跟进状态</span>
-                  <strong>${escapeHtml(formatGuardStatus(item.guard_status))}</strong>
+                  <strong>
+                    <select class="inline-select" onchange="updateCandidateGuardStatus(${item.id}, this.value, this)">
+                      ${[
+                        { value: 'active', label: '正常跟进' },
+                        { value: 'manual_hold', label: '人工接管' },
+                        { value: 'do_not_contact', label: '停止联系' },
+                        { value: 'job_closed', label: '岗位关闭' }
+                      ].map((opt) => `<option value="${opt.value}" ${item.guard_status === opt.value ? 'selected' : ''}>${opt.label}</option>`).join('')}
+                    </select>
+                  </strong>
                 </div>
                 <div class="status-box">
                   <span class="muted">索简历次数</span>
@@ -5845,13 +5893,14 @@ function renderTaskRuns() {
     { value: 'sync_jobs', label: '职位同步' }
   ];
 
-  const paginationHtml = totalPages > 1 ? `
-    <div class="pagination">
-      <button class="button-secondary button-compact" ${page <= 1 ? 'disabled' : ''} onclick="changeTaskRunsPage(${page - 1})">上一页</button>
-      <span class="pagination-info">第 ${page} / ${totalPages} 页，共 ${total} 条</span>
-      <button class="button-secondary button-compact" ${page >= totalPages ? 'disabled' : ''} onclick="changeTaskRunsPage(${page + 1})">下一页</button>
-    </div>
-  ` : (total > 0 ? `<div class="pagination"><span class="pagination-info">共 ${total} 条记录</span></div>` : '');
+  const paginationHtml = renderUnifiedPagination({
+    page,
+    pageSize: state.taskRunsPagination.pageSize,
+    total,
+    totalPages,
+    onPage: 'changeTaskRunsPage',
+    showPageSizeSelector: false
+  });
 
   return `
     <section class="table-card">

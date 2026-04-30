@@ -1211,6 +1211,48 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     }
   });
 
+  // 更新候选人风险标记（guard_status）。普通 HR 仅能改自己负责的候选人，
+  // 部门管理员仅能改本部门的候选人，系统管理员可以改任何人。
+  app.patch('/api/candidates/:candidateId/guard-status', async (req, res, next) => {
+    try {
+      const validStatuses = ['active', 'manual_hold', 'do_not_contact', 'job_closed'];
+      const { guardStatus } = req.body || {};
+      if (!validStatuses.includes(guardStatus)) {
+        return res.status(400).json({ error: 'invalid_guard_status', message: '风险标记取值不合法' });
+      }
+      if (!req.user) {
+        return res.status(403).json({ error: 'forbidden' });
+      }
+      const candidateRow = await pool?.query(
+        'select hr_account_id from job_candidates where id = $1',
+        [req.params.candidateId]
+      );
+      if (!candidateRow?.rows[0]) {
+        return res.status(404).json({ error: 'candidate_not_found', message: '未找到对应候选人。' });
+      }
+      const candidateHrId = candidateRow.rows[0].hr_account_id;
+      if (!isSystemAdmin(req.user)) {
+        if (req.user.role === 'hr') {
+          if (String(candidateHrId) !== String(req.user.hr_account_id)) {
+            return res.status(403).json({ error: 'forbidden', message: '无权操作该候选人。' });
+          }
+        } else if (req.user.role === 'dept_admin' && candidateHrId) {
+          const hrDept = await pool?.query('select department_id from hr_accounts where id = $1', [candidateHrId]);
+          if (hrDept?.rows[0] && String(hrDept.rows[0].department_id) !== String(req.user.department_id)) {
+            return res.status(403).json({ error: 'forbidden', message: '无权操作该候选人。' });
+          }
+        }
+      }
+      await pool?.query(
+        'update job_candidates set guard_status = $2, updated_at = now() where id = $1',
+        [req.params.candidateId, guardStatus]
+      );
+      res.json({ ok: true, guardStatus });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.post('/api/candidates/bulk-resume-download', async (req, res, next) => {
     try {
       const candidateIds = normalizeCandidateIds(req.body?.candidateIds);
