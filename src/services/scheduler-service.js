@@ -201,6 +201,8 @@ class SchedulerService {
 
   async #tick() {
     try {
+      await this.#reapStaleSourcingRuns();
+
       // Reap stale task locks so that hung runs don't block subsequent tasks forever.
       // A lock is considered stale when its last heartbeat is older than _staleLockMs.
       if (this.taskLock && this._staleLockMs > 0 && typeof this.taskLock.reapStale === 'function') {
@@ -324,6 +326,56 @@ class SchedulerService {
       }
     } catch (tickError) {
       console.error('[scheduler] tick failed:', tickError);
+    }
+  }
+
+  async #reapStaleSourcingRuns() {
+    if (!this._staleLockMs || this._staleLockMs <= 0) return;
+    const staleMinutes = Math.max(5, Math.round(this._staleLockMs / 60_000));
+    try {
+      const result = await this.pool.query(
+        `
+          update sourcing_runs
+          set status = 'failed',
+              completed_at = now(),
+              updated_at = now()
+          where status in ('pending', 'running')
+            and updated_at < now() - ($1 || ' minutes')::interval
+          returning id, hr_account_id, mode, job_id, status as previous_status
+        `,
+        [staleMinutes]
+      );
+      for (const row of result.rows) {
+        console.warn(`[scheduler] reaped stale sourcing_run ${row.id} (${row.mode || 'unknown'}) idle > ${staleMinutes}m`);
+        // 释放可能仍占用的浏览器实例
+        try {
+          await this.pool.query(
+            `update browser_instances
+             set status = case when status = 'busy' then 'idle' else status end,
+                 current_run_id = null,
+                 updated_at = now()
+             where current_run_id = $1`,
+            [row.id]
+          );
+        } catch (err) {
+          console.error(`[scheduler] release browser_instance for stale run ${row.id} failed:`, err.message);
+        }
+        try {
+          await this.agentService.recordRunEvent({
+            runId: row.id,
+            eventId: `run-reaped:${row.id}:${Date.now()}`,
+            occurredAt: new Date().toISOString(),
+            eventType: 'run_reaped',
+            stage: 'complete',
+            message: `run reaped after ${staleMinutes} minutes idle`,
+            payload: { reason: 'stale_run_reaped', staleMinutes }
+          });
+        } catch (err) {
+          // Non-fatal
+        }
+      }
+    } catch (err) {
+      console.error('[scheduler] reapStaleSourcingRuns failed:', err.message);
     }
   }
 
@@ -565,6 +617,7 @@ class SchedulerService {
         update sourcing_runs
         set status = 'running',
             started_at = $2,
+            attempt_count = attempt_count + 1,
             updated_at = now()
         where id = $1
       `,
