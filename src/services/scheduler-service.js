@@ -300,6 +300,14 @@ class SchedulerService {
           continue;
         }
 
+        // 即便 schedule 走 legacy 分支，也要遵守 HR 工作时间窗口
+        if (hrAccountId) {
+          const workConfig = this._workConfigCache.get(hrAccountId);
+          if (workConfig && workConfig.enabled && !isInWorkWindow(workConfig.work_windows, now)) {
+            continue;
+          }
+        }
+
         if (isSourceScheduleBlocked(schedule, now)) {
           continue;
         }
