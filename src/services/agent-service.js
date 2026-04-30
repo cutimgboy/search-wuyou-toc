@@ -141,6 +141,19 @@ class AgentService {
       ]
     );
 
+    // 触动 sourcing_runs.updated_at，作为 run 仍然活跃的心跳信号，
+    // 让基于 updated_at 的 stale-run 回收逻辑不会误杀长时任务。
+    if (runId) {
+      try {
+        await this.pool.query(
+          `update sourcing_runs set updated_at = now() where id = $1 and status in ('pending', 'running')`,
+          [runId]
+        );
+      } catch (_) {
+        // Non-fatal: heartbeat 失败不应影响事件入库
+      }
+    }
+
     return { ok: true, duplicated: result.rowCount === 0 };
   }
 

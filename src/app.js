@@ -1190,14 +1190,33 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (req.user && !isSystemAdmin(req.user)) {
         const candidateHrId = item.hr_account_id;
         if (req.user.role === 'hr') {
-          if (String(candidateHrId) !== String(req.user.hr_account_id)) {
+          if (!candidateHrId || String(candidateHrId) !== String(req.user.hr_account_id)) {
             return res.status(403).json({ error: 'forbidden', message: '无权查看该候选人。' });
           }
-        } else if (req.user.role === 'dept_admin' && candidateHrId) {
-          const hrDept = await pool?.query('select department_id from hr_accounts where id = $1', [candidateHrId]);
-          if (hrDept?.rows[0] && String(hrDept.rows[0].department_id) !== String(req.user.department_id)) {
+        } else if (req.user.role === 'dept_admin') {
+          // 与 PATCH guard-status 路径保持一致：candidate.hr_account_id 为空时
+          // 通过 job 反查部门，反查失败一律拒绝。
+          let resolvedDeptId = null;
+          if (candidateHrId) {
+            const hrDept = await pool?.query('select department_id from hr_accounts where id = $1', [candidateHrId]);
+            resolvedDeptId = hrDept?.rows[0]?.department_id || null;
+          }
+          if (!resolvedDeptId) {
+            const jobDept = await pool?.query(
+              `select ha.department_id
+               from job_candidates jc
+               join jobs j on j.id = jc.job_id
+               left join hr_accounts ha on ha.id = j.hr_account_id
+               where jc.id = $1`,
+              [req.params.candidateId]
+            );
+            resolvedDeptId = jobDept?.rows[0]?.department_id || null;
+          }
+          if (!resolvedDeptId || String(resolvedDeptId) !== String(req.user.department_id)) {
             return res.status(403).json({ error: 'forbidden', message: '无权查看该候选人。' });
           }
+        } else {
+          return res.status(403).json({ error: 'forbidden' });
         }
       }
 
@@ -1223,24 +1242,42 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (!req.user) {
         return res.status(403).json({ error: 'forbidden' });
       }
+      // 同时拿候选人挂载的 hr_account_id 与 job_id，用于在 hr_account_id 为空（孤儿数据）时
+      // 通过 job 反查部门，避免 dept_admin 因 candidateHrId 短路访问任意孤儿候选人。
       const candidateRow = await pool?.query(
-        'select hr_account_id from job_candidates where id = $1',
+        'select hr_account_id, job_id from job_candidates where id = $1',
         [req.params.candidateId]
       );
       if (!candidateRow?.rows[0]) {
         return res.status(404).json({ error: 'candidate_not_found', message: '未找到对应候选人。' });
       }
       const candidateHrId = candidateRow.rows[0].hr_account_id;
+      const candidateJobId = candidateRow.rows[0].job_id;
       if (!isSystemAdmin(req.user)) {
         if (req.user.role === 'hr') {
-          if (String(candidateHrId) !== String(req.user.hr_account_id)) {
+          if (!candidateHrId || String(candidateHrId) !== String(req.user.hr_account_id)) {
             return res.status(403).json({ error: 'forbidden', message: '无权操作该候选人。' });
           }
-        } else if (req.user.role === 'dept_admin' && candidateHrId) {
-          const hrDept = await pool?.query('select department_id from hr_accounts where id = $1', [candidateHrId]);
-          if (hrDept?.rows[0] && String(hrDept.rows[0].department_id) !== String(req.user.department_id)) {
+        } else if (req.user.role === 'dept_admin') {
+          // 优先按 candidate.hr_account_id 反查部门；为空则尝试通过 job.hr_account_id 反查；
+          // 任一路径都拿不到部门时，对非系统管理员一律拒绝。
+          let resolvedDeptId = null;
+          if (candidateHrId) {
+            const hrDept = await pool?.query('select department_id from hr_accounts where id = $1', [candidateHrId]);
+            resolvedDeptId = hrDept?.rows[0]?.department_id || null;
+          }
+          if (!resolvedDeptId && candidateJobId) {
+            const jobDept = await pool?.query(
+              'select ha.department_id from jobs j left join hr_accounts ha on ha.id = j.hr_account_id where j.id = $1',
+              [candidateJobId]
+            );
+            resolvedDeptId = jobDept?.rows[0]?.department_id || null;
+          }
+          if (!resolvedDeptId || String(resolvedDeptId) !== String(req.user.department_id)) {
             return res.status(403).json({ error: 'forbidden', message: '无权操作该候选人。' });
           }
+        } else {
+          return res.status(403).json({ error: 'forbidden' });
         }
       }
       await pool?.query(
@@ -2011,6 +2048,25 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         if (String(deptId) !== String(req.user.department_id)) {
           return res.status(403).json({ error: 'forbidden', message: '只能在自己的部门下创建HR账号' });
         }
+        // 同 PATCH 路径：被关联的用户必须属于本部门
+        const ids = [userId, managerUserId].filter(Boolean);
+        if (ids.length > 0) {
+          const targetUsers = await pool?.query(
+            'select id, department_id, status from users where id = any($1::int[])',
+            [ids]
+          );
+          if ((targetUsers?.rows?.length || 0) !== ids.length) {
+            return res.status(400).json({ error: 'user_not_found', message: '关联的用户不存在' });
+          }
+          for (const u of targetUsers.rows) {
+            if (String(u.department_id) !== String(req.user.department_id)) {
+              return res.status(403).json({ error: 'forbidden', message: '关联的用户必须属于本部门' });
+            }
+            if (u.status !== 'active') {
+              return res.status(400).json({ error: 'invalid_user_status', message: '关联的用户必须是启用状态' });
+            }
+          }
+        }
         if (req.user.max_hr_accounts > 0) {
           const countResult = await pool?.query(
             'select count(*) from hr_accounts where department_id = $1',
@@ -2068,6 +2124,38 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       const managerUserId = normalizeStr(req.body.managerUserId);
       const userId = normalizeStr(req.body.userId);
       const departmentId = normalizeStr(req.body.departmentId);
+
+      // 安全校验：dept_admin 改 user_id / manager_user_id 时，被关联的用户必须属于本部门，
+      // 否则会通过把外部门用户绑到本部门 HR 账号、再让其登录的方式跨部门访问数据。
+      // system_admin 不受此限制（可以做跨部门重新分配）。
+      if (!isSystemAdmin(req.user) && (userId || managerUserId)) {
+        const ids = [userId, managerUserId].filter(Boolean);
+        const targetUsers = await pool?.query(
+          'select id, department_id, status, role from users where id = any($1::int[])',
+          [ids]
+        );
+        const targetDeptId = String(req.user.department_id);
+        for (const u of targetUsers?.rows || []) {
+          if (String(u.department_id) !== targetDeptId) {
+            return res.status(403).json({
+              error: 'forbidden',
+              message: '关联的用户必须属于本部门'
+            });
+          }
+          if (u.status !== 'active') {
+            return res.status(400).json({
+              error: 'invalid_user_status',
+              message: '关联的用户必须是启用状态'
+            });
+          }
+        }
+        if ((targetUsers?.rows?.length || 0) !== ids.length) {
+          return res.status(400).json({
+            error: 'user_not_found',
+            message: '关联的用户不存在'
+          });
+        }
+      }
       // notes 用 coalesce 不允许清空，这里走 case 判断：传 null 时不动，传字符串时覆盖
       const result = await pool?.query(`
         update hr_accounts

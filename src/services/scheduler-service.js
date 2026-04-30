@@ -333,6 +333,13 @@ class SchedulerService {
     if (!this._staleLockMs || this._staleLockMs <= 0) return;
     const staleMinutes = Math.max(5, Math.round(this._staleLockMs / 60_000));
     try {
+      // 仍持有 in-memory taskLock 的 run 视为活跃，绝不回收。
+      // 这一步是 P1 级安全网：避免 sourcing_runs.updated_at 因任何原因没有被
+      // 心跳更新（旧版本服务、心跳失败等）时误杀正在使用浏览器的健康任务。
+      const liveRunIds = (this.taskLock?.getAllHolders?.() || [])
+        .map((h) => Number(h?.runId))
+        .filter((id) => Number.isFinite(id) && id > 0);
+
       const result = await this.pool.query(
         `
           update sourcing_runs
@@ -341,9 +348,10 @@ class SchedulerService {
               updated_at = now()
           where status in ('pending', 'running')
             and updated_at < now() - ($1 || ' minutes')::interval
+            and ($2::int[] is null or not (id = any($2::int[])))
           returning id, hr_account_id, mode, job_id, status as previous_status
         `,
-        [staleMinutes]
+        [staleMinutes, liveRunIds.length ? liveRunIds : null]
       );
       for (const row of result.rows) {
         console.warn(`[scheduler] reaped stale sourcing_run ${row.id} (${row.mode || 'unknown'}) idle > ${staleMinutes}m`);
