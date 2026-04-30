@@ -1307,6 +1307,8 @@ async function syncJobs() {
     });
     startSyncPolling();
     await loadData();
+    // 触发提示常驻会让 UI 显得卡死，5 秒后自动清掉
+    setTimeout(() => { state.syncStatus = ''; render(); }, 5000);
   } catch (error) {
     state.syncStatus = `同步失败：${error.message}`;
     state.syncModal.status = 'failed';
