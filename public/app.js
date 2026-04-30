@@ -6513,6 +6513,27 @@ function getRuntimeConsoleTitle() {
   return liveView.useHrEndpoint ? '我的 BOSS 浏览器' : `实例 #${liveView.instanceId}`;
 }
 
+function renderRuntimeConsoleBossMeta() {
+  const accounts = state.summary?.bossAccounts || [];
+  if (!Array.isArray(accounts) || accounts.length === 0) {
+    return '<span class="muted">尚未绑定 BOSS 账号</span>';
+  }
+  const chips = accounts.map((acc) => {
+    const statusMap = {
+      idle: ['空闲', 'badge-success'],
+      busy: ['执行中', 'badge-warning'],
+      disabled: ['已禁用', ''],
+      error: ['异常', 'badge-danger'],
+      unbound: ['未绑定', '']
+    };
+    const [statusLabel, badgeCls] = statusMap[acc.browserStatus] || [acc.browserStatus, ''];
+    const name = acc.displayName || acc.bossLoginName || `账号 #${acc.id}`;
+    const hr = acc.hrName ? ` · ${escapeHtml(acc.hrName)}` : '';
+    return `<span class="badge ${badgeCls}" title="${escapeHtml(acc.bossLoginName || '')}">${escapeHtml(name)}${hr}：${escapeHtml(statusLabel)}</span>`;
+  }).join(' ');
+  return chips;
+}
+
 function getRuntimeConsoleTaskLabel() {
   if (isRuntimeConsoleStandby()) {
     return '当前暂无执行任务';
@@ -6680,6 +6701,7 @@ function renderSyncLiveOverlay() {
           <div class="runtime-console-browser-copy">
             <p class="eyebrow">${isRuntimeConsoleStandby() ? '浏览器待机视图' : '运行控制台'}</p>
             <h3 class="card-title">${escapeHtml(getRuntimeConsoleTitle())}</h3>
+            <div class="runtime-console-boss-meta">${renderRuntimeConsoleBossMeta()}</div>
             <div id="live-view-status" class="live-view-status">
               <span class="live-view-info">连接中...</span>
             </div>

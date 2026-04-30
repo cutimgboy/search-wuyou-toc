@@ -25,7 +25,12 @@ class DashboardService {
       activeRunFilter = `and ba.hr_account_id in ${deptSubquery}`;
     }
 
-    const [jobsResult, candidatesResult, resumeQueueResult, recruitResult, activeRunResult] = await Promise.all([
+    const bossAccountFilter = hrAccountId
+      ? `and ba.hr_account_id = ${Number(hrAccountId)}`
+      : (departmentId
+        ? `and ba.hr_account_id in (select id from hr_accounts where department_id = ${Number(departmentId)})`
+        : '');
+    const [jobsResult, candidatesResult, resumeQueueResult, recruitResult, activeRunResult, bossAccountsResult] = await Promise.all([
       this.pool.query(`select count(*)::int as count from jobs ${jobFilter}`),
       this.pool.query(`select count(*)::int as count from job_candidates jc ${candidateFilter}`),
       this.pool.query(`
@@ -62,6 +67,23 @@ class DashboardService {
           coalesce(sr.started_at, sr.created_at) desc,
           sr.id desc
         limit 1
+      `),
+      this.pool.query(`
+        select
+          ba.id,
+          ba.boss_login_name as "bossLoginName",
+          ba.display_name as "displayName",
+          ba.status as "accountStatus",
+          ba.hr_account_id as "hrAccountId",
+          ha.name as "hrName",
+          coalesce(bi.status, 'unbound') as "browserStatus",
+          bi.current_run_id as "currentRunId"
+        from boss_accounts ba
+        left join hr_accounts ha on ha.id = ba.hr_account_id
+        left join browser_instances bi on bi.boss_account_id = ba.id
+        where ba.status = 'active'
+          ${bossAccountFilter}
+        order by ba.id
       `)
     ]);
 
@@ -94,6 +116,7 @@ class DashboardService {
         resumePipeline: resumeQueueResult.rows[0]?.count || 0
       },
       activeRun,
+      bossAccounts: bossAccountsResult.rows,
       health: {
         api: 'ok',
         database: 'connected'
