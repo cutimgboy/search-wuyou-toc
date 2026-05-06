@@ -1600,7 +1600,12 @@ async function selectChatJobFilter({
       continue;
     }
 
-    throw new Error(result?.reason || 'boss_chat_job_filter_failed');
+    const reason = result?.reason || 'boss_chat_job_filter_failed';
+    const details = result?.diagnostic || null;
+    const message = details ? `${reason}|details=${JSON.stringify(details)}` : reason;
+    const err = new Error(message);
+    if (details) err.details = details;
+    throw err;
   }
 
   await randomDelay(2_000, 3_000);
@@ -1612,7 +1617,28 @@ function buildSelectChatJobFilterExpression({ jobName }) {
     try {
       const chatTopJob = document.querySelector('.chat-top-job');
       if (!chatTopJob) {
-        return JSON.stringify({ ok: false, reason: 'boss_chat_job_dropdown_not_found' });
+        const onLogin = !!document.querySelector('.sign-form, .btn-login, [data-ka*="login"], .login-page, #wrap-login, .login-wrap, .login-dialog');
+        const path = (location.pathname || '') + ' ' + (document.title || '');
+        const onSafe = /safe|verify|captcha|risk|滑块|验证/i.test(path);
+        const bodySample = (document.body && document.body.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 240);
+        const chatShellHints = {
+          hasConversation: !!document.querySelector('.chat-conversation, .chat-conversation-list, .chat-im-frame'),
+          hasFrame: !!document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]')
+        };
+        return JSON.stringify({
+          ok: false,
+          reason: 'boss_chat_job_dropdown_not_found',
+          diagnostic: {
+            href: location.href,
+            title: document.title,
+            visibility: document.visibilityState,
+            readyState: document.readyState,
+            onLogin,
+            onSafe,
+            chatShell: chatShellHints,
+            bodySample
+          }
+        });
       }
 
       const label = chatTopJob.querySelector('.ui-dropmenu-label');

@@ -969,6 +969,28 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
     return { ok: true, ...result };
   }
 
+  if (options.command === 'screenshot') {
+    const session = await sessionStore.loadSession(options.runId);
+    if (!options.outputPath) {
+      throw new Error('Missing value for --output-path');
+    }
+    const shot = await cdpClient.captureScreenshot({
+      targetId: session.targetId,
+      urlPrefix: config.bossCdpTargetUrlPrefix,
+      format: 'jpeg',
+      quality: 60
+    });
+    const outDir = path.dirname(options.outputPath);
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(options.outputPath, Buffer.from(shot.data, 'base64'));
+    return {
+      ok: true,
+      path: options.outputPath,
+      format: shot.format,
+      bytes: Buffer.from(shot.data, 'base64').length
+    };
+  }
+
   throw new Error(`Unknown command: ${options.command}${options.subcommand ? ` ${options.subcommand}` : ''}`);
 }
 

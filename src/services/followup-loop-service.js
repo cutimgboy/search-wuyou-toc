@@ -191,12 +191,14 @@ class FollowupLoopService {
       }
 
       if (!jobFilterOk) {
+        const firstReason = cleanFilterErrorMessage(lastFilterError);
+        const firstDetails = parseFilterErrorDetails(lastFilterError);
         await this.#recordEvent(runId, {
           eventId: `followup-loop-job-filter-retry:${runId}`,
           eventType: 'followup_loop_warning',
           stage: 'followup_loop',
-          message: `job filter failed (${lastFilterError.message}), refreshing page and retrying`,
-          payload: { firstError: lastFilterError.message }
+          message: `job filter failed (${firstReason}), refreshing page and retrying`,
+          payload: { firstError: firstReason, firstDetails }
         });
 
         await runner.navigateTo({
@@ -217,7 +219,15 @@ class FollowupLoopService {
         payload: { jobName: jobNameShort }
       });
     } catch (error) {
-      await this.#failRun(runId, `job_filter_failed:${error.message}`, stats);
+      const reason = cleanFilterErrorMessage(error);
+      const details = parseFilterErrorDetails(error);
+      const screenshotPath = await this.#captureFilterFailureScreenshot(runId, runner);
+      await this.#failRun(
+        runId,
+        `job_filter_failed:${reason}`,
+        stats,
+        { filterDetails: details, screenshotPath }
+      );
       return { ok: false, stats, reason: 'job_filter_failed' };
     }
 
@@ -2290,16 +2300,34 @@ class FollowupLoopService {
     }
   }
 
-  async #failRun(runId, message, stats) {
+  async #captureFilterFailureScreenshot(runId, runner) {
+    if (!runner || typeof runner.captureScreenshot !== 'function') {
+      return null;
+    }
+    try {
+      const diagDir = path.join(this.projectRoot, 'tmp', 'diag');
+      const outPath = path.join(diagDir, `filter-fail-${runId}-${Date.now()}.jpg`);
+      const result = await runner.captureScreenshot({ runId, outputPath: outPath });
+      return result?.path || outPath;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async #failRun(runId, message, stats, extraPayload = null) {
+    const payload = extraPayload && typeof extraPayload === 'object'
+      ? { ...stats, ...extraPayload }
+      : { ...stats };
+
     await this.#recordEvent(runId, {
       eventId: `followup-loop-fail:${runId}`,
       eventType: 'followup_loop_failed',
       stage: 'followup_loop',
       message,
-      payload: { ...stats }
+      payload
     });
 
-    await this.agentService.failRun({ runId, message, payload: { ...stats } });
+    await this.agentService.failRun({ runId, message, payload });
   }
 
   async #recordEvent(runId, { eventId, eventType, stage, message, payload }) {
@@ -2427,6 +2455,28 @@ function extractJobNameShort(fullJobName) {
 
   const match = fullJobName.match(/^([^（(]+)/);
   return match ? match[1].trim() : fullJobName.trim();
+}
+
+const FILTER_DETAILS_SEP = '|details=';
+
+function parseFilterErrorDetails(error) {
+  if (error && error.details && typeof error.details === 'object') {
+    return error.details;
+  }
+  const message = error?.message || '';
+  const idx = message.indexOf(FILTER_DETAILS_SEP);
+  if (idx === -1) return null;
+  try {
+    return JSON.parse(message.slice(idx + FILTER_DETAILS_SEP.length));
+  } catch (_) {
+    return null;
+  }
+}
+
+function cleanFilterErrorMessage(error) {
+  const message = error?.message || '';
+  const idx = message.indexOf(FILTER_DETAILS_SEP);
+  return idx === -1 ? message : message.slice(0, idx);
 }
 
 function contentHash(text) {

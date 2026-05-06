@@ -333,6 +333,16 @@ class BossCliRunner {
     return this.#run(args);
   }
 
+  async captureScreenshot({ runId, outputPath }) {
+    return this.#run([
+      'screenshot',
+      '--run-id',
+      String(runId),
+      '--output-path',
+      String(outputPath)
+    ]);
+  }
+
   async sendChatMessage({ runId, text }) {
     return this.#run([
       'chat-send-message',
