@@ -6596,8 +6596,6 @@ function renderDiagnosticsHrImpact(diag, agg, filters) {
 }
 
 function renderDiagnosticsToolbar(diag, agg, filters) {
-  const errorTypes = agg.byErrorType || [];
-  const hrs = agg.byHr || [];
   const hasFilter = filters.errorType || filters.hrAccountId;
 
   return `
@@ -6605,36 +6603,10 @@ function renderDiagnosticsToolbar(diag, agg, filters) {
       <div>
         <p class="eyebrow">失败明细</p>
         <h3 class="card-title">${diag.loaded ? `${diag.filteredTotal || 0} 条结果` : '加载中…'}</h3>
-        <p class="card-subtitle">${hasFilter ? '已应用过滤条件，下方仅显示符合条件的事件' : '展开行可查看现象解读、诊断字段与现场截图'}</p>
+        <p class="card-subtitle">${hasFilter ? '已应用过滤条件，下方仅显示符合条件的事件' : '展开行可查看现象解读、诊断字段与现场截图。点击上方卡片或 HR 头像即可过滤。'}</p>
       </div>
       <div class="jobs-header-actions">
         ${hasFilter ? `<button class="button-secondary button-compact" onclick="diagClearFilters()">清除筛选</button>` : ''}
-      </div>
-    </div>
-    <div class="candidate-filter-bar">
-      <div class="candidate-filter-grid">
-        <label class="form-field">
-          <span class="form-label">问题类型</span>
-          <select onchange="updateDiagnosticsFilter('errorType', this.value)">
-            <option value="">全部问题类型</option>
-            ${errorTypes.map((row) => `
-              <option value="${escapeHtml(row.eventType)}" ${filters.errorType === row.eventType ? 'selected' : ''}>
-                ${escapeHtml(diagErrorLabel(row.eventType))}（${row.count}）
-              </option>
-            `).join('')}
-          </select>
-        </label>
-        <label class="form-field">
-          <span class="form-label">HR</span>
-          <select onchange="updateDiagnosticsFilter('hrAccountId', this.value)">
-            <option value="">全部 HR</option>
-            ${hrs.map((row) => `
-              <option value="${row.hrAccountId}" ${String(filters.hrAccountId) === String(row.hrAccountId) ? 'selected' : ''}>
-                ${escapeHtml(row.hrName)}（${row.count}）
-              </option>
-            `).join('')}
-          </select>
-        </label>
       </div>
     </div>
   `;
