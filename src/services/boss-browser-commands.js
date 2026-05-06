@@ -1608,7 +1608,7 @@ async function selectChatJobFilter({
     throw err;
   }
 
-  await randomDelay(2_000, 3_000);
+  await randomDelay(500, 1_200);
   return result;
 }
 
@@ -1687,7 +1687,7 @@ async function selectChatUnreadFilter({
     throw new Error(result?.reason || 'boss_chat_unread_filter_failed');
   }
 
-  await randomDelay(1_500, 2_500);
+  await randomDelay(400, 1_000);
   return result;
 }
 
@@ -1733,7 +1733,7 @@ async function selectChatAllFilter({
     throw new Error(result?.reason || 'boss_chat_all_filter_failed');
   }
 
-  await randomDelay(1_500, 2_500);
+  await randomDelay(400, 1_000);
   return result;
 }
 
@@ -1868,7 +1868,7 @@ async function clickChatRow({
   await humanMouseMove({ cdpClient, targetId, urlPrefix, toX: result.x, toY: result.y });
   await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: result.x, y: result.y });
 
-  await randomDelay(2_000, 3_000);
+  await randomDelay(500, 1_200);
   return { ok: true, clicked: true, name: result.name, dataId: result.dataId };
 }
 
@@ -1908,7 +1908,7 @@ async function navigateTo({
   });
 
   // Wait for page to stabilize
-  await randomDelay(2_500, 3_500);
+  await randomDelay(600, 1_500);
 
   const currentUrl = await getUrl({ cdpClient, targetId, urlPrefix });
 
@@ -2719,7 +2719,7 @@ async function switchRecommendToLatest({
   }
 
   await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: target.x, y: target.y });
-  await randomDelay(2_000, 3_000);
+  await randomDelay(500, 1_200);
   return { ok: true, alreadyActive: false };
 }
 
@@ -2732,7 +2732,7 @@ async function clickAtCoords({
 } = {}) {
   await humanMouseMove({ cdpClient, targetId, urlPrefix, toX: x, toY: y });
   await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x, y });
-  await randomDelay(1_000, 2_000);
+  await randomDelay(300, 800);
   return { ok: true, x, y };
 }
 
@@ -2791,7 +2791,7 @@ async function switchRecommendToGridView({
   }
 
   if (!result.alreadyGrid) {
-    await randomDelay(2_000, 3_000);
+    await randomDelay(500, 1_200);
   }
 
   return result;
@@ -2851,7 +2851,7 @@ async function selectRecommendJob({
     throw new Error(result?.reason || 'boss_recommend_job_select_failed');
   }
 
-  await randomDelay(2_000, 3_000);
+  await randomDelay(500, 1_200);
 
   return result;
 }
@@ -2923,7 +2923,7 @@ async function clickFirstRecommendCard({
     });
   }
 
-  await randomDelay(1_500, 2_500);
+  await randomDelay(400, 1_000);
 
   return result;
 }

@@ -36,8 +36,8 @@ class SourceLoopService {
     computeUsePushService = null,
     targetCount = 5,
     maxSkips = 30,
-    candidateDelayMin = 2_000,
-    candidateDelayMax = 5_000,
+    candidateDelayMin = 500,
+    candidateDelayMax = 1_500,
     readingDelayMin,
     readingDelayMax,
     maxRunMs = 60 * 60 * 1000
@@ -50,8 +50,8 @@ class SourceLoopService {
     this.maxSkips = maxSkips;
     this.candidateDelayMin = candidateDelayMin;
     this.candidateDelayMax = candidateDelayMax;
-    this.readingDelayMin = readingDelayMin ?? (candidateDelayMin > 0 ? 5_000 : 0);
-    this.readingDelayMax = readingDelayMax ?? (candidateDelayMax > 0 ? 15_000 : 0);
+    this.readingDelayMin = readingDelayMin ?? (candidateDelayMin > 0 ? 3_000 : 0);
+    this.readingDelayMax = readingDelayMax ?? (candidateDelayMax > 0 ? 10_000 : 0);
     this.maxRunMs = Number.isFinite(maxRunMs) && maxRunMs > 0 ? maxRunMs : 0;
   }
 
@@ -262,12 +262,8 @@ class SourceLoopService {
       if (stats.totalEvaluated > 0) {
         const delayMs = this.candidateDelayMin + Math.random() * (this.candidateDelayMax - this.candidateDelayMin);
         await new Promise((resolve) => setTimeout(resolve, delayMs));
-
-        // Random longer idle every 3-6 candidates to mimic human browsing rhythm
-        if (this.candidateDelayMin > 0 && stats.totalEvaluated % (3 + Math.floor(Math.random() * 4)) === 0) {
-          const idleMs = 8_000 + Math.random() * 15_000;
-          await new Promise((resolve) => setTimeout(resolve, idleMs));
-        }
+        // 注意：不再做"每 3-6 个 +8-23s 长 idle"。规律性的周期 stall 本身就是
+        // 行为指纹特征，节奏多样性已由 readingDelay 自然分布提供。
       }
 
       let listResult;

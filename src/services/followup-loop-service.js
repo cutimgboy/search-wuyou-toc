@@ -28,10 +28,10 @@ class FollowupLoopService {
     computeUsePushService = null,
     projectRoot = path.resolve(__dirname, '..', '..'),
     maxThreads = 20,
-    threadDelayMin = 2_000,
-    threadDelayMax = 5_000,
-    resumePreviewCloseDelayMin = 1_200,
-    resumePreviewCloseDelayMax = 2_200,
+    threadDelayMin = 600,
+    threadDelayMax = 1_800,
+    resumePreviewCloseDelayMin = 400,
+    resumePreviewCloseDelayMax = 900,
     rechatMaxScanDays = RECHAT_MAX_SCAN_DAYS,
     rechatMaxPerDay = RECHAT_MAX_PER_DAY,
     rechatConsecutiveOutboundLimit = RECHAT_CONSECUTIVE_OUTBOUND_LIMIT,
@@ -346,12 +346,7 @@ class FollowupLoopService {
       if (stats.processed > 0) {
         const delayMs = this.threadDelayMin + Math.random() * (this.threadDelayMax - this.threadDelayMin);
         await new Promise((resolve) => setTimeout(resolve, delayMs));
-
-        // Random longer idle every 3-5 threads to mimic human browsing rhythm
-        if (this.threadDelayMin > 0 && stats.processed % (3 + Math.floor(Math.random() * 3)) === 0) {
-          const idleMs = 8_000 + Math.random() * 15_000;
-          await new Promise((resolve) => setTimeout(resolve, idleMs));
-        }
+        // 注意：移除了"每 3-5 条 +8-23s 长 idle"。规律周期 stall 是行为指纹。
       }
 
       // Scroll the virtual list to bring this thread into the rendered range before clicking.
@@ -1091,11 +1086,7 @@ class FollowupLoopService {
       if (rechatProcessed > 0) {
         const delayMs = this.threadDelayMin + Math.random() * (this.threadDelayMax - this.threadDelayMin);
         await new Promise((resolve) => setTimeout(resolve, delayMs));
-
-        if (this.threadDelayMin > 0 && rechatProcessed % (3 + Math.floor(Math.random() * 3)) === 0) {
-          const idleMs = 8_000 + Math.random() * 15_000;
-          await new Promise((resolve) => setTimeout(resolve, idleMs));
-        }
+        // 注意：移除了周期性 +8-23s idle，理由同 followup 主循环。
       }
 
       if (queuedThread.encryptUid && typeof runner.scrollChatListToUid === 'function') {
