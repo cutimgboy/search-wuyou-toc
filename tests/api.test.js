@@ -590,7 +590,8 @@ test('POST /api/candidates/bulk-resume-download returns 400 when selected candid
   assert.equal(response.body.error, 'resume_bundle_empty');
 });
 
-test('GET /api/jobs/:jobKey returns job detail payload', async () => {
+test('GET /api/jobs/:bossEncryptJobId returns job detail payload', async () => {
+  let capturedId = null;
   const app = createApp({
     services: {
       dashboard: {
@@ -602,10 +603,12 @@ test('GET /api/jobs/:jobKey returns job detail payload', async () => {
         async listJobs() {
           return [];
         },
-        async getJobDetail(jobKey) {
+        async getJobDetail(bossEncryptJobId) {
+          capturedId = bossEncryptJobId;
           return {
-            job_key: jobKey,
-            job_name: '健康顾问（B0047007）',
+            job_key: '信息录入员_8bcb49a1',
+            boss_encrypt_job_id: bossEncryptJobId,
+            job_name: '信息录入员/双休',
             city: '重庆',
             salary: '5-6K',
             status: 'open',
@@ -626,16 +629,18 @@ test('GET /api/jobs/:jobKey returns job detail payload', async () => {
     }
   });
 
-  const response = await request(app).get('/api/jobs/%E5%81%A5%E5%BA%B7%E9%A1%BE%E9%97%AE_B0047007');
+  const response = await request(app).get('/api/jobs/8bcb49a1c0d2e3f4');
 
   assert.equal(response.status, 200);
-  assert.equal(response.body.item.job_key, '健康顾问_B0047007');
+  assert.equal(capturedId, '8bcb49a1c0d2e3f4');
+  assert.equal(response.body.item.job_key, '信息录入员_8bcb49a1');
+  assert.equal(response.body.item.job_name, '信息录入员/双休');
   assert.equal(response.body.item.jd_text, '负责客户跟进和健康产品咨询');
   assert.equal(response.body.item.custom_requirement, '优先有电销经验');
   assert.equal(response.body.item.sync_metadata.bossBrandName, '百融云创');
 });
 
-test('PATCH /api/jobs/:jobKey/custom-requirement updates custom requirement payload', async () => {
+test('PATCH /api/jobs/:bossEncryptJobId/custom-requirement updates custom requirement payload', async () => {
   let capturedPayload = null;
 
   const app = createApp({
@@ -649,10 +654,11 @@ test('PATCH /api/jobs/:jobKey/custom-requirement updates custom requirement payl
         async listJobs() {
           return [];
         },
-        async updateJobCustomRequirement(jobKey, customRequirement) {
-          capturedPayload = { jobKey, customRequirement };
+        async updateJobCustomRequirement(bossEncryptJobId, customRequirement) {
+          capturedPayload = { bossEncryptJobId, customRequirement };
           return {
-            job_key: jobKey,
+            job_key: '信息录入员_8bcb49a1',
+            boss_encrypt_job_id: bossEncryptJobId,
             custom_requirement: customRequirement
           };
         }
@@ -666,18 +672,18 @@ test('PATCH /api/jobs/:jobKey/custom-requirement updates custom requirement payl
   });
 
   const response = await request(app)
-    .patch('/api/jobs/%E5%81%A5%E5%BA%B7%E9%A1%BE%E9%97%AE_B0047007/custom-requirement')
+    .patch('/api/jobs/8bcb49a1c0d2e3f4/custom-requirement')
     .send({ customRequirement: '必须有电话销售经验' });
 
   assert.equal(response.status, 200);
   assert.deepEqual(capturedPayload, {
-    jobKey: '健康顾问_B0047007',
+    bossEncryptJobId: '8bcb49a1c0d2e3f4',
     customRequirement: '必须有电话销售经验'
   });
   assert.equal(response.body.item.custom_requirement, '必须有电话销售经验');
 });
 
-test('PATCH /api/jobs/:jobKey/custom-requirement returns 404 when job is missing', async () => {
+test('PATCH /api/jobs/:bossEncryptJobId/custom-requirement returns 404 when job is missing', async () => {
   const app = createApp({
     services: {
       dashboard: {
@@ -702,14 +708,14 @@ test('PATCH /api/jobs/:jobKey/custom-requirement returns 404 when job is missing
   });
 
   const response = await request(app)
-    .patch('/api/jobs/%E4%B8%8D%E5%AD%98%E5%9C%A8/custom-requirement')
+    .patch('/api/jobs/missing-encrypt-id/custom-requirement')
     .send({ customRequirement: 'test' });
 
   assert.equal(response.status, 404);
   assert.equal(response.body.error, 'job_not_found');
 });
 
-test('GET /api/jobs/:jobKey returns 404 when job detail is missing', async () => {
+test('GET /api/jobs/:bossEncryptJobId returns 404 when job detail is missing', async () => {
   const app = createApp({
     services: {
       dashboard: {
@@ -733,7 +739,7 @@ test('GET /api/jobs/:jobKey returns 404 when job detail is missing', async () =>
     }
   });
 
-  const response = await request(app).get('/api/jobs/%E4%B8%8D%E5%AD%98%E5%9C%A8');
+  const response = await request(app).get('/api/jobs/missing-encrypt-id');
 
   assert.equal(response.status, 404);
   assert.equal(response.body.error, 'job_not_found');
@@ -1830,8 +1836,8 @@ test('POST /api/runs/:runId/stop permission checks enforce correct access contro
   assert.equal(canStopRun({ role: 'hr', department_id: 10, hr_account_id: 5 }, 20, 8), false);
 });
 
-test('POST /api/jobs/:jobKey/tasks/:taskType/trigger executes schedule by job and task type', async () => {
-  let capturedJobKey = null;
+test('POST /api/jobs/:bossEncryptJobId/tasks/:taskType/trigger executes schedule by job and task type', async () => {
+  let capturedBossEncryptJobId = null;
   let capturedTaskType = null;
 
   const app = createApp({
@@ -1842,8 +1848,8 @@ test('POST /api/jobs/:jobKey/tasks/:taskType/trigger executes schedule by job an
       scheduler: {
         async listSchedules() { return []; },
         async upsertSchedule() { return {}; },
-        async triggerJobTask(jobKey, taskType) {
-          capturedJobKey = jobKey;
+        async triggerJobTask(bossEncryptJobId, taskType) {
+          capturedBossEncryptJobId = bossEncryptJobId;
           capturedTaskType = taskType;
           return { ok: true, scheduledRunId: 8, runId: 21 };
         }
@@ -1861,15 +1867,15 @@ test('POST /api/jobs/:jobKey/tasks/:taskType/trigger executes schedule by job an
     config: { agentToken: 'search-boss-local-agent' }
   });
 
-  const response = await request(app).post('/api/jobs/%E5%81%A5%E5%BA%B7%E9%A1%BE%E9%97%AE_B0047007/tasks/followup/trigger');
+  const response = await request(app).post('/api/jobs/8bcb49a1c0d2e3f4/tasks/followup/trigger');
 
   assert.equal(response.status, 200);
-  assert.equal(capturedJobKey, '健康顾问_B0047007');
+  assert.equal(capturedBossEncryptJobId, '8bcb49a1c0d2e3f4');
   assert.equal(capturedTaskType, 'followup');
   assert.equal(response.body.runId, 21);
 });
 
-test('POST /api/jobs/:jobKey/tasks/:taskType/trigger returns direct hint when source schedule is blocked for the day', async () => {
+test('POST /api/jobs/:bossEncryptJobId/tasks/:taskType/trigger returns direct hint when source schedule is blocked for the day', async () => {
   const app = createApp({
     services: {
       dashboard: { async getSummary() { return { kpis: {}, queues: {}, health: {} }; } },
@@ -1898,7 +1904,7 @@ test('POST /api/jobs/:jobKey/tasks/:taskType/trigger returns direct hint when so
     config: { agentToken: 'search-boss-local-agent' }
   });
 
-  const response = await request(app).post('/api/jobs/%E5%81%A5%E5%BA%B7%E9%A1%BE%E9%97%AE_B0047007/tasks/source/trigger');
+  const response = await request(app).post('/api/jobs/8bcb49a1c0d2e3f4/tasks/source/trigger');
 
   assert.equal(response.status, 409);
   assert.equal(response.body.error, 'source_schedule_blocked');
@@ -2121,7 +2127,7 @@ test('JobService upsertJobsBatch rejects write when boss encrypt job id is missi
   );
 });
 
-test('JobService getJobDetail returns detail row for one job', async () => {
+test('JobService getJobDetail looks up by boss_encrypt_job_id', async () => {
   const queryCalls = [];
   const pool = {
     async query(sql, params = []) {
@@ -2130,8 +2136,9 @@ test('JobService getJobDetail returns detail row for one job', async () => {
         rows: [
           {
             id: 1,
-            job_key: '健康顾问_B0047007',
-            job_name: '健康顾问（B0047007）',
+            job_key: '信息录入员_8bcb49a1',
+            boss_encrypt_job_id: '8bcb49a1c0d2e3f4',
+            job_name: '信息录入员/双休',
             city: '重庆',
             salary: '5-6K',
             status: 'open',
@@ -2151,12 +2158,13 @@ test('JobService getJobDetail returns detail row for one job', async () => {
   const { JobService } = require('../src/services/job-service');
   const service = new JobService({ pool, agentService: null });
 
-  const item = await service.getJobDetail('健康顾问_B0047007');
+  const item = await service.getJobDetail('8bcb49a1c0d2e3f4');
 
-  assert.equal(item.job_key, '健康顾问_B0047007');
-  assert.equal(item.jd_text, '负责客户跟进和健康产品咨询');
-  assert.equal(item.sync_metadata.bossBrandName, '百融云创');
-  assert.equal(queryCalls[0].params[0], '健康顾问_B0047007');
+  assert.equal(item.job_key, '信息录入员_8bcb49a1');
+  assert.equal(item.job_name, '信息录入员/双休');
+  assert.equal(item.boss_encrypt_job_id, '8bcb49a1c0d2e3f4');
+  assert.equal(queryCalls[0].params[0], '8bcb49a1c0d2e3f4');
+  assert.match(queryCalls[0].sql, /boss_encrypt_job_id\s*=\s*\$1/);
 });
 
 test('JobService triggerSync returns immediately and completes run asynchronously', async () => {

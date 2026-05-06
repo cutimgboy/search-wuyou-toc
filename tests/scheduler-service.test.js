@@ -39,6 +39,10 @@ test('SchedulerService triggerJobTask returns immediately and respects explicit 
     async query(sql, params = []) {
       queryCalls.push({ sql, params });
 
+      if (sql.includes('from jobs') && sql.includes('boss_encrypt_job_id = $1')) {
+        return { rows: [{ job_key: '健康顾问_B0047007' }] };
+      }
+
       if (sql.includes('from scheduled_jobs') && sql.includes('job_key = $1')) {
         return { rows: [] };
       }
@@ -88,7 +92,7 @@ test('SchedulerService triggerJobTask returns immediately and respects explicit 
   };
 
   const scheduler = new SchedulerService({ pool, agentService });
-  const result = await scheduler.triggerJobTask('健康顾问_B0047007', 'followup');
+  const result = await scheduler.triggerJobTask('8bcb49a1c0d2e3f4', 'followup');
 
   assert.equal(result.ok, true);
   assert.equal(result.runId, 41);
@@ -124,6 +128,10 @@ test('SchedulerService triggerJobTask fails manual task when nanobot exits witho
   const pool = {
     async query(sql, params = []) {
       queryCalls.push({ sql, params });
+
+      if (sql.includes('from jobs') && sql.includes('boss_encrypt_job_id = $1')) {
+        return { rows: [{ job_key: '健康顾问_B0047007' }] };
+      }
 
       if (sql.includes('from scheduled_jobs') && sql.includes('job_key = $1')) {
         return { rows: [] };
@@ -176,7 +184,7 @@ test('SchedulerService triggerJobTask fails manual task when nanobot exits witho
   };
 
   const scheduler = new SchedulerService({ pool, agentService });
-  const result = await scheduler.triggerJobTask('健康顾问_B0047007', 'followup');
+  const result = await scheduler.triggerJobTask('8bcb49a1c0d2e3f4', 'followup');
 
   assert.equal(result.ok, true);
   assert.equal(result.runId, 51);
@@ -203,6 +211,10 @@ test('SchedulerService records classified agent exit before failing non-terminal
 
   const pool = {
     async query(sql) {
+      if (sql.includes('from jobs') && sql.includes('boss_encrypt_job_id = $1')) {
+        return { rows: [{ job_key: '健康顾问_B0047007' }] };
+      }
+
       if (sql.includes('from scheduled_jobs') && sql.includes('job_key = $1')) {
         return { rows: [] };
       }
@@ -257,7 +269,7 @@ test('SchedulerService records classified agent exit before failing non-terminal
   };
 
   const scheduler = new SchedulerService({ pool, agentService });
-  await scheduler.triggerJobTask('健康顾问_B0047007', 'followup');
+  await scheduler.triggerJobTask('8bcb49a1c0d2e3f4', 'followup');
 
   releaseNanobot();
   await failRunDone;
@@ -278,6 +290,10 @@ test('SchedulerService completes parent run when nanobot exits after explicit re
 
   const pool = {
     async query(sql) {
+      if (sql.includes('from jobs') && sql.includes('boss_encrypt_job_id = $1')) {
+        return { rows: [{ job_key: '健康顾问_B0047007' }] };
+      }
+
       if (sql.includes('from scheduled_jobs') && sql.includes('job_key = $1')) {
         return { rows: [] };
       }
@@ -335,7 +351,7 @@ test('SchedulerService completes parent run when nanobot exits after explicit re
   };
 
   const scheduler = new SchedulerService({ pool, agentService });
-  await scheduler.triggerJobTask('健康顾问_B0047007', 'download');
+  await scheduler.triggerJobTask('8bcb49a1c0d2e3f4', 'download');
 
   releaseNanobot();
   await completeRunDone;
@@ -354,6 +370,10 @@ test('SchedulerService rejects trigger when task lock is held', async () => {
 
   const pool = {
     async query(sql) {
+      if (sql.includes('from jobs') && sql.includes('boss_encrypt_job_id = $1')) {
+        return { rows: [{ job_key: '健康顾问_B0047007' }] };
+      }
+
       if (sql.includes('from scheduled_jobs') && sql.includes('job_key = $1')) {
         return { rows: [] };
       }
@@ -371,7 +391,7 @@ test('SchedulerService rejects trigger when task lock is held', async () => {
   const scheduler = new SchedulerService({ pool, agentService, taskLock });
 
   await assert.rejects(
-    () => scheduler.triggerJobTask('健康顾问_B0047007', 'followup'),
+    () => scheduler.triggerJobTask('8bcb49a1c0d2e3f4', 'followup'),
     (err) => {
       assert.equal(err.message, 'task_already_running');
       assert.equal(err.holder.runId, 99);
@@ -388,6 +408,10 @@ test('SchedulerService blocks manual source trigger when same-day source block i
 
   const pool = {
     async query(sql) {
+      if (sql.includes('from jobs') && sql.includes('boss_encrypt_job_id = $1')) {
+        return { rows: [{ job_key: '健康顾问_B0047007' }] };
+      }
+
       if (sql.includes('from scheduled_jobs') && sql.includes('job_key = $1')) {
         return {
           rows: [{
@@ -418,7 +442,7 @@ test('SchedulerService blocks manual source trigger when same-day source block i
   const scheduler = new SchedulerService({ pool, agentService });
 
   await assert.rejects(
-    () => scheduler.triggerJobTask('健康顾问_B0047007', 'source'),
+    () => scheduler.triggerJobTask('8bcb49a1c0d2e3f4', 'source'),
     (error) => {
       assert.equal(error.message, 'source_schedule_blocked');
       assert.equal(error.reason, 'boss_chat_quota_exhausted');
@@ -526,6 +550,10 @@ test('SchedulerService releases task lock after execution completes', async () =
 
   const pool = {
     async query(sql) {
+      if (sql.includes('from jobs') && sql.includes('boss_encrypt_job_id = $1')) {
+        return { rows: [{ job_key: '健康顾问_B0047007' }] };
+      }
+
       if (sql.includes('from scheduled_jobs') && sql.includes('job_key = $1')) {
         return { rows: [] };
       }
@@ -561,7 +589,7 @@ test('SchedulerService releases task lock after execution completes', async () =
   };
 
   const scheduler = new SchedulerService({ pool, agentService, taskLock });
-  const result = await scheduler.triggerJobTask('健康顾问_B0047007', 'followup');
+  const result = await scheduler.triggerJobTask('8bcb49a1c0d2e3f4', 'followup');
 
   assert.equal(result.ok, true);
   assert.equal(taskLock.isBusy(), true);
@@ -754,6 +782,10 @@ test('SchedulerService releases task lock after execution fails', async () => {
 
   const pool = {
     async query(sql) {
+      if (sql.includes('from jobs') && sql.includes('boss_encrypt_job_id = $1')) {
+        return { rows: [{ job_key: '健康顾问_B0047007' }] };
+      }
+
       if (sql.includes('from scheduled_jobs') && sql.includes('job_key = $1')) {
         return { rows: [] };
       }
@@ -784,7 +816,7 @@ test('SchedulerService releases task lock after execution fails', async () => {
   };
 
   const scheduler = new SchedulerService({ pool, agentService, taskLock });
-  await scheduler.triggerJobTask('健康顾问_B0047007', 'followup');
+  await scheduler.triggerJobTask('8bcb49a1c0d2e3f4', 'followup');
 
   await failDone;
   await new Promise((resolve) => setTimeout(resolve, 10));

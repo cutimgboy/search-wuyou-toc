@@ -22,6 +22,7 @@ class JobService {
       select
         j.id,
         j.job_key,
+        j.boss_encrypt_job_id,
         j.job_name,
         j.city,
         j.salary,
@@ -46,7 +47,7 @@ class JobService {
     return result.rows;
   }
 
-  async getJobDetail(jobKey) {
+  async getJobDetail(bossEncryptJobId) {
     const result = await this.pool.query(
       `
         select
@@ -69,11 +70,11 @@ class JobService {
           count(*) filter (where jc.resume_state = 'downloaded')::int as resume_downloaded_count
         from jobs j
         left join job_candidates jc on jc.job_id = j.id
-        where j.job_key = $1
+        where j.boss_encrypt_job_id = $1
         group by j.id
         limit 1
       `,
-      [jobKey]
+      [bossEncryptJobId]
     );
 
     return result.rows[0] || null;
@@ -160,14 +161,14 @@ class JobService {
     };
   }
 
-  async updateJobCustomRequirement(jobKey, customRequirement) {
+  async updateJobCustomRequirement(bossEncryptJobId, customRequirement) {
     const normalizedRequirement = normalizeCustomRequirement(customRequirement);
     const result = await this.pool.query(
       `
         update jobs
         set custom_requirement = $2,
             updated_at = now()
-        where job_key = $1
+        where boss_encrypt_job_id = $1
         returning
           id,
           job_key,
@@ -182,13 +183,13 @@ class JobService {
           sync_metadata,
           last_synced_at
       `,
-      [jobKey, normalizedRequirement]
+      [bossEncryptJobId, normalizedRequirement]
     );
 
     return result.rows[0] || null;
   }
 
-  async updateJobRecommendFilters(jobKey, recommendFilters) {
+  async updateJobRecommendFilters(bossEncryptJobId, recommendFilters) {
     const normalized = recommendFilters && typeof recommendFilters === 'object'
       ? recommendFilters
       : null;
@@ -197,7 +198,7 @@ class JobService {
         update jobs
         set recommend_filters = $2,
             updated_at = now()
-        where job_key = $1
+        where boss_encrypt_job_id = $1
         returning
           id,
           job_key,
@@ -213,20 +214,20 @@ class JobService {
           sync_metadata,
           last_synced_at
       `,
-      [jobKey, normalized ? JSON.stringify(normalized) : null]
+      [bossEncryptJobId, normalized ? JSON.stringify(normalized) : null]
     );
 
     return result.rows[0] || null;
   }
 
-  async updateJobEnterpriseKnowledge(jobKey, enterpriseKnowledge) {
+  async updateJobEnterpriseKnowledge(bossEncryptJobId, enterpriseKnowledge) {
     const normalized = normalizeCustomRequirement(enterpriseKnowledge);
     const result = await this.pool.query(
       `
         update jobs
         set enterprise_knowledge = $2,
             updated_at = now()
-        where job_key = $1
+        where boss_encrypt_job_id = $1
         returning
           id,
           job_key,
@@ -241,7 +242,7 @@ class JobService {
           sync_metadata,
           last_synced_at
       `,
-      [jobKey, normalized]
+      [bossEncryptJobId, normalized]
     );
 
     return result.rows[0] || null;

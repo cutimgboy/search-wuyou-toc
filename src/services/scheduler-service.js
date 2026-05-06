@@ -532,7 +532,16 @@ class SchedulerService {
     });
   }
 
-  async triggerJobTask(jobKey, taskType, { hrAccountId } = {}) {
+  async triggerJobTask(bossEncryptJobId, taskType, { hrAccountId } = {}) {
+    const jobLookup = await this.pool.query(
+      `select job_key from jobs where boss_encrypt_job_id = $1 limit 1`,
+      [bossEncryptJobId]
+    );
+    const jobKey = jobLookup.rows[0]?.job_key;
+    if (!jobKey) {
+      throw new Error('job_not_found');
+    }
+
     const schedule = await this.#findScheduleByJobTask(jobKey, taskType, { required: false });
 
     return this.#startJobTask({

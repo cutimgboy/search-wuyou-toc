@@ -121,7 +121,14 @@ test('#startJobTask aborts with tunnel_offline when HR tunnel is down', async ()
     async failRun() {},
     async getRunStatus() { return 'running'; }
   };
-  const pool = { query: async () => ({ rows: [{}] }) };
+  const pool = {
+    query: async (sql) => {
+      if (sql.includes('from jobs') && sql.includes('boss_encrypt_job_id = $1')) {
+        return { rows: [{ job_key: 'test-job-key' }] };
+      }
+      return { rows: [{}] };
+    }
+  };
   const scheduler = new SchedulerService({
     pool,
     agentService,

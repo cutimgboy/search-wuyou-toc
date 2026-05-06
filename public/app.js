@@ -190,7 +190,7 @@ const state = {
   },
   jobDetailModal: {
     open: false,
-    jobKey: '',
+    bossEncryptJobId: '',
     loading: false,
     error: '',
     item: null,
@@ -675,8 +675,8 @@ function getTaskMeta(taskType) {
   };
 }
 
-function getTaskActionKey(jobKey, taskType) {
-  return `${jobKey}:${taskType}`;
+function getTaskActionKey(bossEncryptJobId, taskType) {
+  return `${bossEncryptJobId}:${taskType}`;
 }
 
 function hasSchedule(jobKey, taskType) {
@@ -784,10 +784,10 @@ async function loadCandidates() {
   }
 }
 
-async function openJobDetailModal(jobKey) {
+async function openJobDetailModal(bossEncryptJobId) {
   state.jobDetailModal = {
     open: true,
-    jobKey,
+    bossEncryptJobId,
     loading: true,
     error: '',
     item: null,
@@ -806,8 +806,8 @@ async function openJobDetailModal(jobKey) {
   render();
 
   try {
-    const result = await fetchJson(`/api/jobs/${encodeURIComponent(jobKey)}`);
-    if (state.jobDetailModal.jobKey !== jobKey) {
+    const result = await fetchJson(`/api/jobs/${encodeURIComponent(bossEncryptJobId)}`);
+    if (state.jobDetailModal.bossEncryptJobId !== bossEncryptJobId) {
       return;
     }
 
@@ -816,7 +816,7 @@ async function openJobDetailModal(jobKey) {
     state.jobDetailModal.pendingFilters = normalizeFiltersForUI(result.item.recommend_filters || {});
     render();
   } catch (error) {
-    if (state.jobDetailModal.jobKey !== jobKey) {
+    if (state.jobDetailModal.bossEncryptJobId !== bossEncryptJobId) {
       return;
     }
 
@@ -829,7 +829,7 @@ async function openJobDetailModal(jobKey) {
 function closeJobDetailModal() {
   state.jobDetailModal = {
     open: false,
-    jobKey: '',
+    bossEncryptJobId: '',
     loading: false,
     error: '',
     item: null,
@@ -865,7 +865,7 @@ async function saveJobCustomRequirement() {
 
   try {
     const result = await fetchJson(
-      `/api/jobs/${encodeURIComponent(state.jobDetailModal.jobKey)}/custom-requirement`,
+      `/api/jobs/${encodeURIComponent(state.jobDetailModal.bossEncryptJobId)}/custom-requirement`,
       {
         method: 'PATCH',
         headers: {
@@ -916,7 +916,7 @@ async function saveJobEnterpriseKnowledge() {
 
   try {
     const result = await fetchJson(
-      `/api/jobs/${encodeURIComponent(state.jobDetailModal.jobKey)}/enterprise-knowledge`,
+      `/api/jobs/${encodeURIComponent(state.jobDetailModal.bossEncryptJobId)}/enterprise-knowledge`,
       {
         method: 'PATCH',
         headers: {
@@ -1236,7 +1236,7 @@ async function saveJobRecommendFilters() {
 
   try {
     const result = await fetchJson(
-      `/api/jobs/${encodeURIComponent(state.jobDetailModal.jobKey)}/recommend-filters`,
+      `/api/jobs/${encodeURIComponent(state.jobDetailModal.bossEncryptJobId)}/recommend-filters`,
       {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -1327,9 +1327,9 @@ async function syncJobs() {
   }
 }
 
-async function triggerJobTask(jobKey, taskType) {
+async function triggerJobTask(bossEncryptJobId, taskType) {
   const taskMeta = getTaskMeta(taskType);
-  const actionKey = getTaskActionKey(jobKey, taskType);
+  const actionKey = getTaskActionKey(bossEncryptJobId, taskType);
 
   state.triggeringTaskKey = actionKey;
   state.syncStatus = '';
@@ -1338,18 +1338,18 @@ async function triggerJobTask(jobKey, taskType) {
 
   try {
     const result = await fetchJson(
-      `/api/jobs/${encodeURIComponent(jobKey)}/tasks/${encodeURIComponent(taskType)}/trigger`,
+      `/api/jobs/${encodeURIComponent(bossEncryptJobId)}/tasks/${encodeURIComponent(taskType)}/trigger`,
       { method: 'POST' }
     );
 
-    state.syncStatus = result.message || `${taskMeta.inlineSuccess}，职位 ${jobKey}`;
+    state.syncStatus = result.message || `${taskMeta.inlineSuccess}，职位 ${bossEncryptJobId}`;
     state.syncModal.runId = result.runId;
     state.syncModal.status = result.status || 'running';
     state.syncModal.startedAt = new Date().toISOString();
     appendSyncEvent({
       eventType: 'schedule_triggered',
       stage: 'bootstrap',
-      message: `${taskMeta.buttonLabel}已触发：${jobKey}`,
+      message: `${taskMeta.buttonLabel}已触发：${bossEncryptJobId}`,
       occurredAt: state.syncModal.startedAt
     });
     startSyncPolling();
@@ -4013,7 +4013,7 @@ function renderJobs() {
               <td>${job.responded_count}</td>
               <td>${job.resume_downloaded_count}</td>
               <td>${admin
-                ? `<button class="button-secondary button-compact" onclick='openJobDetailModal(${JSON.stringify(job.job_key)})' title="查看职位详情与 AI 配置">查看详情</button>`
+                ? `<button class="button-secondary button-compact" onclick='openJobDetailModal(${JSON.stringify(job.boss_encrypt_job_id)})' title="查看职位详情与 AI 配置">查看详情</button>`
                 : renderJobActions(job)}</td>
             </tr>
           `).join('')}
@@ -4040,7 +4040,7 @@ function renderJobActions(job) {
     <div class="table-actions">
       <button
         class="button-secondary button-compact"
-        onclick='openJobDetailModal(${JSON.stringify(job.job_key)})'
+        onclick='openJobDetailModal(${JSON.stringify(job.boss_encrypt_job_id)})'
         title="查看职位详情"
       >
         查看详情
@@ -4053,9 +4053,9 @@ function renderJobActions(job) {
   `;
 }
 
-function renderTaskTriggerButton(jobKey, taskType, { enabled = true, compact = false, hint = '' } = {}) {
+function renderTaskTriggerButton(bossEncryptJobId, taskType, { enabled = true, compact = false, hint = '' } = {}) {
   const taskMeta = getTaskMeta(taskType);
-  const actionKey = getTaskActionKey(jobKey, taskType);
+  const actionKey = getTaskActionKey(bossEncryptJobId, taskType);
   const isLoading = state.triggeringTaskKey === actionKey;
   const classes = ['button-secondary'];
 
@@ -4066,7 +4066,7 @@ function renderTaskTriggerButton(jobKey, taskType, { enabled = true, compact = f
   return `
     <button
       class="${classes.join(' ')}"
-      onclick='triggerJobTask(${JSON.stringify(jobKey)}, ${JSON.stringify(taskType)})'
+      onclick='triggerJobTask(${JSON.stringify(bossEncryptJobId)}, ${JSON.stringify(taskType)})'
       ${!enabled || isLoading ? 'disabled' : ''}
       title="${enabled ? (hint || `手动执行${taskMeta.buttonLabel}`) : `未配置${taskMeta.buttonLabel}定时任务`}"
     >
@@ -6358,7 +6358,7 @@ function renderJobDetailModal() {
         <div class="card-header">
           <div>
             <p class="eyebrow">职位详情</p>
-            <h3 class="card-title">${escapeHtml(item?.job_name || state.jobDetailModal.jobKey)}</h3>
+            <h3 class="card-title">${escapeHtml(item?.job_name || state.jobDetailModal.bossEncryptJobId)}</h3>
             <p class="card-subtitle">${item ? `${escapeHtml(item.job_key)} · ${escapeHtml(formatJobStatus(item.status))}` : '正在加载职位详情'}</p>
           </div>
           <button class="button-secondary" onclick="closeJobDetailModal()">关闭</button>

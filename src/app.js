@@ -979,9 +979,9 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     }
   });
 
-  app.get('/api/jobs/:jobKey', async (req, res, next) => {
+  app.get('/api/jobs/:bossEncryptJobId', async (req, res, next) => {
     try {
-      const item = await services.jobs.getJobDetail(req.params.jobKey);
+      const item = await services.jobs.getJobDetail(req.params.bossEncryptJobId);
       if (!item) {
         res.status(404).json({
           error: 'job_not_found',
@@ -1005,10 +1005,10 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     }
   });
 
-  app.patch('/api/jobs/:jobKey/custom-requirement', async (req, res, next) => {
+  app.patch('/api/jobs/:bossEncryptJobId/custom-requirement', async (req, res, next) => {
     try {
       const item = await services.jobs.updateJobCustomRequirement(
-        req.params.jobKey,
+        req.params.bossEncryptJobId,
         req.body?.customRequirement
       );
 
@@ -1026,10 +1026,10 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     }
   });
 
-  app.patch('/api/jobs/:jobKey/enterprise-knowledge', async (req, res, next) => {
+  app.patch('/api/jobs/:bossEncryptJobId/enterprise-knowledge', async (req, res, next) => {
     try {
       const item = await services.jobs.updateJobEnterpriseKnowledge(
-        req.params.jobKey,
+        req.params.bossEncryptJobId,
         req.body?.enterpriseKnowledge
       );
 
@@ -1047,10 +1047,10 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     }
   });
 
-  app.patch('/api/jobs/:jobKey/recommend-filters', async (req, res, next) => {
+  app.patch('/api/jobs/:bossEncryptJobId/recommend-filters', async (req, res, next) => {
     try {
       const item = await services.jobs.updateJobRecommendFilters(
-        req.params.jobKey,
+        req.params.bossEncryptJobId,
         req.body?.recommendFilters
       );
 
@@ -1531,15 +1531,22 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     }
   });
 
-  app.post('/api/jobs/:jobKey/tasks/:taskType/trigger', async (req, res, next) => {
+  app.post('/api/jobs/:bossEncryptJobId/tasks/:taskType/trigger', async (req, res, next) => {
     try {
       const result = await services.scheduler.triggerJobTask(
-        req.params.jobKey,
+        req.params.bossEncryptJobId,
         req.params.taskType,
         { hrAccountId: req.user?.hr_account_id }
       );
       res.json(result);
     } catch (error) {
+      if (error.message === 'job_not_found') {
+        res.status(404).json({
+          error: 'job_not_found',
+          message: '未找到对应职位。'
+        });
+        return;
+      }
       next(error);
     }
   });
