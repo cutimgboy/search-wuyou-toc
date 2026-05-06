@@ -6694,6 +6694,21 @@ function renderDiagnosticsRow(item) {
   const fd = item.filterDetails || null;
   const payloadJson = escapeHtml(JSON.stringify(item.payload || {}, null, 2));
 
+  // 缩略图（点击放大）
+  let thumbHtml = '';
+  if (item.screenshotPath) {
+    const thumbUrl = `/api/admin/diagnostics/screenshot?path=${encodeURIComponent(item.screenshotPath)}`;
+    const thumbTitle = (item.hrName || '') + ' · ' + diagErrorLabel(item.eventType);
+    thumbHtml = `
+      <div style="margin-bottom:12px;">
+        <div class="muted" style="font-size:12px;margin-bottom:4px;">失败现场截图（点击放大）</div>
+        <img src="${thumbUrl}" alt="失败截图缩略图"
+             style="max-width:240px;max-height:160px;border:1px solid #e5e7eb;border-radius:4px;cursor:pointer;display:block;background:#fff;"
+             onclick='openDiagnosticsScreenshot(${JSON.stringify(item.screenshotPath)}, ${JSON.stringify(thumbTitle)})'
+             onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'muted',style:'font-size:12px;',textContent:'截图已失效或被清理'}))" />
+      </div>`;
+  }
+
   // 现场字段
   const fieldRows = [];
   if (explained) {
@@ -6714,6 +6729,7 @@ function renderDiagnosticsRow(item) {
   return summary + `
     <tr>
       <td colspan="7" style="background:#f9fafb;padding:16px 20px;">
+        ${thumbHtml}
         <div style="display:flex;flex-direction:column;gap:8px;font-size:13px;color:#374151;line-height:1.6;">
           ${fieldRows.length ? fieldRows.join('') : '<div class="muted">该事件没有埋点诊断字段（埋点上线于 2026-05 前），仅 payload 可参考。</div>'}
         </div>
