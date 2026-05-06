@@ -1,3 +1,5 @@
+const path = require('node:path');
+
 function parseCardText(text) {
   const result = { name: '', city: '', education: '', experience: '', school: '' };
   if (!text) return result;
@@ -40,7 +42,8 @@ class SourceLoopService {
     candidateDelayMax = 1_500,
     readingDelayMin,
     readingDelayMax,
-    maxRunMs = 60 * 60 * 1000
+    maxRunMs = 60 * 60 * 1000,
+    projectRoot = path.resolve(__dirname, '..', '..')
   }) {
     this.bossCliRunner = bossCliRunner;
     this.agentService = agentService;
@@ -53,6 +56,7 @@ class SourceLoopService {
     this.readingDelayMin = readingDelayMin ?? (candidateDelayMin > 0 ? 3_000 : 0);
     this.readingDelayMax = readingDelayMax ?? (candidateDelayMax > 0 ? 10_000 : 0);
     this.maxRunMs = Number.isFinite(maxRunMs) && maxRunMs > 0 ? maxRunMs : 0;
+    this.projectRoot = projectRoot;
   }
 
   async run({ runId, jobKey, targetCount: overrideTargetCount, recommendTab, bossCliRunner: runnerOverride, signal, heartbeat } = {}) {
@@ -99,7 +103,7 @@ class SourceLoopService {
         jobId: jobContext.bossEncryptJobId || null
       });
     } catch (error) {
-      await this.#failRun(runId, `browser_bind_failed:${error.message}`, stats);
+      await this.#failRun(runId, `browser_bind_failed:${error.message}`, stats, { runner });
       return { ok: false, stats, reason: 'browser_bind_failed' };
     }
 
@@ -147,7 +151,7 @@ class SourceLoopService {
         }
       }
       if (!navDone) {
-        await this.#failRun(runId, `recommend_page_navigation_failed:${navError.message}`, stats);
+        await this.#failRun(runId, `recommend_page_navigation_failed:${navError.message}`, stats, { runner });
         return { ok: false, stats, reason: 'recommend_page_unavailable' };
       }
     }
@@ -164,7 +168,7 @@ class SourceLoopService {
       reason: 'phase2_initial_wait'
     });
     if (!iframeReady) {
-      await this.#failRun(runId, 'recommend_state_failed:iframe_not_loaded_after_polling', stats);
+      await this.#failRun(runId, 'recommend_state_failed:iframe_not_loaded_after_polling', stats, { runner });
       return { ok: false, stats, reason: 'recommend_state_unavailable' };
     }
 
@@ -191,7 +195,7 @@ class SourceLoopService {
         }
       }
       if (!selectDone) {
-        await this.#failRun(runId, `recommend_job_select_failed:${selectError.message}`, stats);
+        await this.#failRun(runId, `recommend_job_select_failed:${selectError.message}`, stats, { runner });
         return { ok: false, stats, reason: 'recommend_job_select_failed' };
       }
     }
@@ -303,7 +307,7 @@ class SourceLoopService {
           }
         }
         if (!listDone) {
-          await this.#failRun(runId, `recommend_list_failed:${listError?.message || 'unknown'}`, stats);
+          await this.#failRun(runId, `recommend_list_failed:${listError?.message || 'unknown'}`, stats, { runner });
           return { ok: false, stats, reason: 'recommend_list_unavailable' };
         }
       }
@@ -311,7 +315,7 @@ class SourceLoopService {
       const candidates = listResult.candidates || [];
       if (!candidates.length) {
         if (!sawAnyCandidate) {
-          await this.#failRun(runId, 'recommend_list_empty', stats);
+          await this.#failRun(runId, 'recommend_list_empty', stats, { runner });
           return { ok: false, stats, reason: 'recommend_list_empty' };
         }
         break;
@@ -361,12 +365,14 @@ class SourceLoopService {
 
     // Handle global deadline exceeded (watchdog)
     if (deadlineExceeded) {
+      const screenshotPath = await this.#captureFailureScreenshot(runId, runner);
       const timeoutSummary = {
         targetCount: effectiveTargetCount,
         achievedCount: stats.greeted,
         ...stats,
         reason: 'max_runtime_exceeded',
-        maxRunMs: this.maxRunMs
+        maxRunMs: this.maxRunMs,
+        ...(screenshotPath ? { screenshotPath } : {})
       };
 
       await this.#recordEvent(runId, {
@@ -659,6 +665,7 @@ class SourceLoopService {
         stats.alreadyChatting += 1;
       } else {
         stats.errors += 1;
+        const screenshotPath = await this.#captureFailureScreenshot(runId, runner);
         await this.#recordEvent(runId, {
           eventId: `source-loop-greet-failed:${runId}:${bossEncryptGeekId}`,
           eventType: 'greet_failed',
@@ -669,18 +676,26 @@ class SourceLoopService {
             candidateName,
             tier: decision.tier,
             reason: greetResult.reason || 'unknown',
-            resultText: greetResult.resultText || ''
+            resultText: greetResult.resultText || '',
+            ...(screenshotPath ? { screenshotPath } : {})
           }
         });
       }
     } else if (decision.action === 'greet' && !popupOpened) {
       stats.errors += 1;
+      const screenshotPath = await this.#captureFailureScreenshot(runId, runner);
       await this.#recordEvent(runId, {
         eventId: `source-loop-greet-no-popup:${runId}:${bossEncryptGeekId}`,
         eventType: 'greet_failed',
         stage: 'source_loop',
         message: `greet failed: ${candidateName} - popup not opened`,
-        payload: { bossEncryptGeekId, candidateName, tier: decision.tier, reason: 'popup_not_opened' }
+        payload: {
+          bossEncryptGeekId,
+          candidateName,
+          tier: decision.tier,
+          reason: 'popup_not_opened',
+          ...(screenshotPath ? { screenshotPath } : {})
+        }
       });
     } else {
       // Close popup if it was opened but we're skipping
@@ -923,13 +938,19 @@ class SourceLoopService {
     return { ok: false, stats: summary, reason: 'boss_chat_quota_exhausted' };
   }
 
-  async #failRun(runId, message, stats) {
+  async #failRun(runId, message, stats, { runner = null, extraPayload = null } = {}) {
+    // 收口：所有 source-loop 终态失败都尝试拍一张现场截图，写入 payload。
+    // runner 缺失（异常路径）或 captureScreenshot 抛错时回落 null，不阻塞失败上报。
+    const screenshotPath = runner ? await this.#captureFailureScreenshot(runId, runner) : null;
+    const basePayload = { ...stats, ...(extraPayload || {}) };
+    if (screenshotPath) basePayload.screenshotPath = screenshotPath;
+
     await this.#recordEvent(runId, {
       eventId: `source-loop-fail:${runId}`,
       eventType: 'source_loop_failed',
       stage: 'source_loop',
       message,
-      payload: { ...stats }
+      payload: basePayload
     });
 
     await this.agentService.failRun({
@@ -938,9 +959,23 @@ class SourceLoopService {
       payload: {
         targetCount: this.targetCount,
         achievedCount: stats.greeted,
-        ...stats
+        ...basePayload
       }
     });
+  }
+
+  async #captureFailureScreenshot(runId, runner) {
+    if (!runner || typeof runner.captureScreenshot !== 'function') {
+      return null;
+    }
+    try {
+      const diagDir = path.join(this.projectRoot, 'tmp', 'diag');
+      const outPath = path.join(diagDir, `source-fail-${runId}-${Date.now()}.jpg`);
+      const result = await runner.captureScreenshot({ runId, outputPath: outPath });
+      return result?.path || outPath;
+    } catch (_) {
+      return null;
+    }
   }
 
   // Returns true when the recommend iframe becomes (or already is) reachable.

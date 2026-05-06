@@ -1771,3 +1771,62 @@ test('FollowupLoopService skips re-sending exchange when contact already collect
   assert.equal(exchangeCalls.length, 1, 'should only attempt the non-collected action');
   assert.equal(exchangeCalls[0].actionText, '换电话');
 });
+
+test('FollowupLoopService #failRun captures screenshot on browser_bind_failed and writes screenshotPath', async () => {
+  const bossCliRunner = createMockBossCliRunner({});
+  bossCliRunner.bindTarget = async () => {
+    throw new Error('boss_target_not_found');
+  };
+  const captureCalls = [];
+  bossCliRunner.captureScreenshot = async ({ runId, outputPath }) => {
+    captureCalls.push({ runId, outputPath });
+    return { ok: true, path: outputPath };
+  };
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator();
+
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  await service.run({ runId: 7777, jobKey: '面点师傅（B0038011）_8eca6cad' });
+
+  assert.equal(captureCalls.length, 1, 'browser_bind_failed should trigger captureScreenshot exactly once');
+  assert.match(captureCalls[0].outputPath, /tmp\/diag\/followup-fail-7777-\d+\.jpg$/);
+
+  const failedEvent = agentService.events.find((e) => e.eventType === 'followup_loop_failed');
+  assert.ok(failedEvent);
+  assert.match(failedEvent.payload.screenshotPath, /tmp\/diag\/followup-fail-7777-\d+\.jpg$/);
+  assert.equal(agentService.failures.length, 1);
+  assert.match(agentService.failures[0].payload.screenshotPath, /tmp\/diag\/followup-fail-7777-\d+\.jpg$/);
+});
+
+test('FollowupLoopService #failRun preserves filterDetails alongside auto-captured screenshotPath', async () => {
+  const bossCliRunner = createMockBossCliRunner({});
+  // 触发 selectChatJobFilter 失败路径
+  bossCliRunner.selectChatJobFilter = async () => {
+    const err = new Error('boss_chat_job_dropdown_not_found|details=' + JSON.stringify({
+      diagnostic: { onLogin: false, onSafe: true, href: 'https://www.zhipin.com/safe' }
+    }));
+    throw err;
+  };
+  bossCliRunner.captureScreenshot = async ({ outputPath }) => ({ ok: true, path: outputPath });
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator();
+
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  await service.run({ runId: 7778, jobKey: '面点师傅（B0038011）_8eca6cad' });
+
+  const failedEvent = agentService.events.find((e) => e.eventType === 'followup_loop_failed');
+  assert.ok(failedEvent);
+  // filterDetails 仍然带上（来自 extraPayload），且 screenshotPath 也注入
+  assert.ok(failedEvent.payload.filterDetails, 'filterDetails should be preserved');
+  assert.match(failedEvent.payload.screenshotPath, /tmp\/diag\/followup-fail-7778-\d+\.jpg$/);
+});

@@ -146,7 +146,7 @@ class FollowupLoopService {
         jobId: jobContext.bossEncryptJobId || null
       });
     } catch (error) {
-      await this.#failRun(runId, `browser_bind_failed:${error.message}`, stats);
+      await this.#failRun(runId, `browser_bind_failed:${error.message}`, stats, { runner });
       return { ok: false, stats, reason: 'browser_bind_failed' };
     }
 
@@ -173,7 +173,7 @@ class FollowupLoopService {
         force: true
       });
     } catch (error) {
-      await this.#failRun(runId, `chat_page_navigation_failed:${error.message}`, stats);
+      await this.#failRun(runId, `chat_page_navigation_failed:${error.message}`, stats, { runner });
       return { ok: false, stats, reason: 'chat_page_unavailable' };
     }
 
@@ -221,12 +221,12 @@ class FollowupLoopService {
     } catch (error) {
       const reason = cleanFilterErrorMessage(error);
       const details = parseFilterErrorDetails(error);
-      const screenshotPath = await this.#captureFilterFailureScreenshot(runId, runner);
+      // 截图由 #failRun 内部统一捕获，避免和原显式调用重复落盘。
       await this.#failRun(
         runId,
         `job_filter_failed:${reason}`,
         stats,
-        { filterDetails: details, screenshotPath }
+        { runner, extraPayload: { filterDetails: details } }
       );
       return { ok: false, stats, reason: 'job_filter_failed' };
     }
@@ -287,7 +287,7 @@ class FollowupLoopService {
           unreadCount: t.hasUnread ? 1 : 0
         }));
       } catch (error) {
-        await this.#failRun(runId, `visible_list_failed:${error.message}`, stats);
+        await this.#failRun(runId, `visible_list_failed:${error.message}`, stats, { runner });
         return { ok: false, stats, reason: 'visible_list_unavailable' };
       }
     }
@@ -2291,13 +2291,13 @@ class FollowupLoopService {
     }
   }
 
-  async #captureFilterFailureScreenshot(runId, runner) {
+  async #captureFailureScreenshot(runId, runner) {
     if (!runner || typeof runner.captureScreenshot !== 'function') {
       return null;
     }
     try {
       const diagDir = path.join(this.projectRoot, 'tmp', 'diag');
-      const outPath = path.join(diagDir, `filter-fail-${runId}-${Date.now()}.jpg`);
+      const outPath = path.join(diagDir, `followup-fail-${runId}-${Date.now()}.jpg`);
       const result = await runner.captureScreenshot({ runId, outputPath: outPath });
       return result?.path || outPath;
     } catch (_) {
@@ -2305,10 +2305,28 @@ class FollowupLoopService {
     }
   }
 
-  async #failRun(runId, message, stats, extraPayload = null) {
-    const payload = extraPayload && typeof extraPayload === 'object'
-      ? { ...stats, ...extraPayload }
-      : { ...stats };
+  // 兼容旧方法名（外部如有引用），内部统一用 #captureFailureScreenshot。
+  async #captureFilterFailureScreenshot(runId, runner) {
+    return this.#captureFailureScreenshot(runId, runner);
+  }
+
+  async #failRun(runId, message, stats, extraPayloadOrOpts = null) {
+    // 兼容旧签名：第 4 个参数原本是 plain extraPayload 对象。
+    // 新签名：{ runner, extraPayload }，runner 给则自动截图注入 screenshotPath。
+    let runner = null;
+    let extraPayload = null;
+    if (extraPayloadOrOpts && typeof extraPayloadOrOpts === 'object') {
+      if ('runner' in extraPayloadOrOpts || 'extraPayload' in extraPayloadOrOpts) {
+        runner = extraPayloadOrOpts.runner || null;
+        extraPayload = extraPayloadOrOpts.extraPayload || null;
+      } else {
+        extraPayload = extraPayloadOrOpts;
+      }
+    }
+
+    const screenshotPath = runner ? await this.#captureFailureScreenshot(runId, runner) : null;
+    const payload = { ...stats, ...(extraPayload || {}) };
+    if (screenshotPath && !payload.screenshotPath) payload.screenshotPath = screenshotPath;
 
     await this.#recordEvent(runId, {
       eventId: `followup-loop-fail:${runId}`,

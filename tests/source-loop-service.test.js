@@ -350,6 +350,69 @@ test('SourceLoopService fails when recommend list is empty', async () => {
   assert.equal(agentService.failures.length, 1);
 });
 
+test('SourceLoopService #failRun captures screenshot and writes screenshotPath into both event payload and failRun payload', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: { ok: true, total: 0, candidates: [] }
+  });
+  const captureCalls = [];
+  bossCliRunner.captureScreenshot = async ({ runId, outputPath }) => {
+    captureCalls.push({ runId, outputPath });
+    return { ok: true, path: outputPath };
+  };
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator();
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 5,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  await service.run({ runId: 999, jobKey: '测试岗位_abc' });
+
+  assert.equal(captureCalls.length, 1, 'should call captureScreenshot exactly once on terminal failure');
+  assert.equal(captureCalls[0].runId, 999);
+  assert.match(captureCalls[0].outputPath, /tmp\/diag\/source-fail-999-\d+\.jpg$/);
+
+  const failedEvent = agentService.events.find((e) => e.eventType === 'source_loop_failed');
+  assert.ok(failedEvent, 'source_loop_failed event should be recorded');
+  assert.match(failedEvent.payload.screenshotPath, /tmp\/diag\/source-fail-999-\d+\.jpg$/);
+
+  assert.equal(agentService.failures.length, 1);
+  assert.match(agentService.failures[0].payload.screenshotPath, /tmp\/diag\/source-fail-999-\d+\.jpg$/);
+});
+
+test('SourceLoopService #failRun tolerates captureScreenshot throwing — failure still gets reported, just without screenshot', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: { ok: true, total: 0, candidates: [] }
+  });
+  bossCliRunner.captureScreenshot = async () => {
+    throw new Error('cdp_unreachable');
+  };
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator();
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 5,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  await service.run({ runId: 1000, jobKey: '测试岗位_abc' });
+
+  assert.equal(agentService.failures.length, 1);
+  // 截图失败不应该阻塞失败上报，只是没 screenshotPath 字段
+  assert.equal(agentService.failures[0].payload.screenshotPath, undefined);
+});
+
 test('SourceLoopService handles already-chatting candidates', async () => {
   const bossCliRunner = createMockBossCliRunner({
     listResult: makeCandidateList([
