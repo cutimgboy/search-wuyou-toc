@@ -668,7 +668,10 @@ test('sendChatMessage uses native insert text and verifies the outbound message 
   assert.equal(result.sent, true);
   assert.equal(result.verified, true);
   assert.equal(result.method, 'button_click');
-  assert.deepEqual(cdpClient.inserted, ['测', '试', '消', '息']);
+  // 整段插入：dispatchInsertText 一次拿到完整文本，避免逐字白等 6-20s。
+  // BOSS 服务器不接收 keystroke 流，客户端 SDK 只检查 input 事件是否触发，
+  // 一次 Input.insertText 已经触发一次真实 input 事件足够。
+  assert.deepEqual(cdpClient.inserted, ['测试消息']);
 });
 
 test('inspectResumeRequestState reads disabled hint from the request button area', async () => {

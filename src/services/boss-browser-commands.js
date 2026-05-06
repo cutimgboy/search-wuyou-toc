@@ -2050,17 +2050,13 @@ async function sendChatMessage({
   }
 
   if (typeof cdpClient.dispatchInsertText === 'function') {
-    // 按 Unicode code point 切分，避免 emoji/surrogate pair 被按 UTF-16 code unit 拆成两半，
-    // 那样 Input.insertText 会收到孤立代理码点被替换成 U+FFFD，在聊天里呈现为 "??"。
-    const chars = Array.from(text);
-    for (let ci = 0; ci < chars.length; ci++) {
-      await cdpClient.dispatchInsertText({ targetId, urlPrefix, text: chars[ci] });
-      const charDelay = 80 + Math.random() * 120;
-      await new Promise((resolve) => setTimeout(resolve, charDelay));
-      if (ci > 0 && ci % (4 + Math.floor(Math.random() * 4)) === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 200 + Math.random() * 300));
-      }
-    }
+    // 一次性整段插入。BOSS 聊天的提交模型是"用户点 Send 后把最终文本一次发到
+    // /wapi/zpchat/..."，服务器不接收 keystroke 流；客户端 SDK 关心的是"有没
+    // 有 input 事件触发"而非节奏分布，Input.insertText 已经会触发一次真实
+    // input 事件足以满足。逐字循环每条消息白等 6-20s，没有可识别的风控收益。
+    // 顺带：整段插入不存在 surrogate pair 被切半的风险，比按 code point 循环
+    // 还安全（emoji 在 CDP 协议里完整传输）。
+    await cdpClient.dispatchInsertText({ targetId, urlPrefix, text });
   } else {
     const fallbackInsert = await evaluateJson({
       cdpClient, targetId, urlPrefix,
