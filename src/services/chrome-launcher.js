@@ -305,6 +305,11 @@ class ChromeLauncher {
       '--disable-renderer-backgrounding',
       '--disable-features=CalculateNativeWinOcclusion',
       '--remote-allow-origins=*',
+      // 反检测：抑制 CDP 连接触发的 AutomationControlled blink 特性
+      '--disable-blink-features=AutomationControlled',
+      // 让 Accept-Language 与 navigator.languages 一致；不一致是常见指纹漏点
+      '--lang=zh-CN',
+      '--accept-lang=zh-CN,zh;q=0.9,en;q=0.8',
       // 禁用崩溃上报：国内连不通 clients2.google.com，crashpad 会无限重试烧 CPU
       '--disable-breakpad',
       '--disable-crash-reporter',
@@ -329,17 +334,25 @@ class ChromeLauncher {
     }
 
     if (os.platform() === 'linux') {
+      // 注意：刻意不再加 --disable-gpu。它会让 WebGL 落到 SwiftShader，
+      // 真实用户机几乎都是硬件渲染（ANGLE/Intel/NVIDIA），SwiftShader 是
+      // 风控指纹的高优先级红旗。容器里需要软件渲染时由 ANGLE 自动 fallback。
+      // --no-sandbox 仍保留：以 root 运行 Chrome 必需；非 root 部署可通过
+      // CHROME_DISABLE_SANDBOX_OFF=1 关闭。
+      if (process.env.CHROME_DISABLE_SANDBOX_OFF !== '1') {
+        args.push('--no-sandbox', '--disable-setuid-sandbox');
+      }
       args.push(
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-gpu',
         '--disable-dev-shm-usage',
         '--start-maximized',
         '--window-size=1920,1080'
       );
     }
 
-    args.push('https://www.zhipin.com/');
+    // 启动空白页：先让 stealth 通过 Page.addScriptToEvaluateOnNewDocument
+    // 注册到位，再 _ensureBossPage 跳转到 zhipin.com，那次 navigation 才是
+    // BOSS 风控脚本第一次执行的时机。
+    args.push('about:blank');
     return args;
   }
 
@@ -386,21 +399,58 @@ class ChromeLauncher {
       if (!response.ok) return;
       const targets = await response.json();
       const pages = (Array.isArray(targets) ? targets : []).filter((t) => t.type === 'page');
+      // Stealth patches.
+      // 设计原则：只改最少的属性，且每一项都用真实 Chrome 仍合法的形态。
+      // 故意不动 navigator.plugins（任何"伪造的 PluginArray"都比真实空列表更
+      // 可疑），不动 window.chrome.runtime（设 undefined 是 puppeteer-extra
+      // 早期招牌的自爆点）。
       const stealthScript = `
         (() => {
+          // webdriver flag — 主要的 bot 招牌，CDP 连接在某些 Chrome 版本下会
+          // 把它写成 true。配合 --disable-blink-features=AutomationControlled
+          // 双保险。
           Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-          if (window.chrome && window.chrome.runtime) {
-            window.chrome.runtime = undefined;
-          }
-          Object.defineProperty(navigator, 'languages', { get: () => ['zh-CN', 'zh', 'en'] });
-          Object.defineProperty(navigator, 'plugins', {
-            get: () => [1, 2, 3, 4, 5]
+
+          // languages / language 必须与 --lang 和 Accept-Language 三方一致。
+          Object.defineProperty(navigator, 'languages', {
+            get: () => ['zh-CN', 'zh', 'en'],
+            configurable: true
           });
-          const originalQuery = window.navigator.permissions.query.bind(window.navigator.permissions);
-          window.navigator.permissions.query = (parameters) =>
-            parameters.name === 'notifications'
-              ? Promise.resolve({ state: Notification.permission })
-              : originalQuery(parameters);
+          Object.defineProperty(navigator, 'language', {
+            get: () => 'zh-CN',
+            configurable: true
+          });
+
+          // permissions.query 修正：Notification.permission='default' 时
+          // 原生 query() 返回 'prompt'，headless/异常环境会返回 'denied'，
+          // 是经典指纹检测项。
+          try {
+            const originalQuery = window.navigator.permissions.query.bind(window.navigator.permissions);
+            const patchedQuery = function query(parameters) {
+              return parameters && parameters.name === 'notifications'
+                ? Promise.resolve({ state: Notification.permission })
+                : originalQuery(parameters);
+            };
+
+            // 用 Proxy 包 Function.prototype.toString，让 patched 函数的
+            // .toString() / .call / Reflect.apply 三种形态都返回伪装的
+            // [native code]，而不是泄露我们注入的 JS 源码。
+            const nativeToString = Function.prototype.toString;
+            const overrides = new WeakMap();
+            overrides.set(patchedQuery, 'function query() { [native code] }');
+            const proxiedToString = new Proxy(nativeToString, {
+              apply(target, thisArg, args) {
+                if (overrides.has(thisArg)) return overrides.get(thisArg);
+                return Reflect.apply(target, thisArg, args);
+              }
+            });
+            // 让 Function.prototype.toString 自己也表现为 native，
+            // 防止 Function.prototype.toString.toString() 露馅。
+            overrides.set(proxiedToString, 'function toString() { [native code] }');
+            Function.prototype.toString = proxiedToString;
+
+            window.navigator.permissions.query = patchedQuery;
+          } catch (_) { /* non-fatal */ }
         })();
       `;
 
