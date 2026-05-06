@@ -139,6 +139,44 @@ test('needsVirtualDisplay returns false when DISPLAY is set on linux', () => {
 
 test('findFreeDisplay returns a number in expected range', () => {
   const display = findFreeDisplay(99, 199);
-  assert.equal(typeof display, 'number');
-  assert.ok(display >= 99 && display <= 199);
+  // Returns null only if every socket in the range exists AND every number is
+  // claimed in-process; on a clean dev box at least :99 is free.
+  assert.ok(display === null || (typeof display === 'number' && display >= 99 && display <= 199));
+});
+
+test('_buildChildEnv overrides DISPLAY only when launcher owns a private one', () => {
+  const launcher = new ChromeLauncher({});
+  const originalDisplay = process.env.DISPLAY;
+  try {
+    process.env.DISPLAY = ':0';
+    // Without a private display, fall back to whatever process.env has.
+    assert.equal(launcher._buildChildEnv().DISPLAY, ':0');
+
+    // With a private display, the child gets the private one and process.env
+    // is left untouched (so other launchers in the same node process still
+    // see the host's DISPLAY and won't try to share our Xvfb).
+    launcher._display = ':137';
+    assert.equal(launcher._buildChildEnv().DISPLAY, ':137');
+    assert.equal(process.env.DISPLAY, ':0');
+  } finally {
+    if (originalDisplay === undefined) {
+      delete process.env.DISPLAY;
+    } else {
+      process.env.DISPLAY = originalDisplay;
+    }
+  }
+});
+
+test('_ensureDisplay reuses an already-running private Xvfb on restart', () => {
+  const launcher = new ChromeLauncher({});
+  // Simulate the post-first-launch state: this launcher already owns a Xvfb.
+  launcher._display = ':123';
+  launcher._displayNum = 123;
+  launcher._xvfbProcess = { pid: 4242 };
+
+  const before = process.env.DISPLAY;
+  launcher._ensureDisplay();
+  // Reuse path must not spawn a new Xvfb and must not pollute process.env.
+  assert.equal(launcher._display, ':123');
+  assert.equal(process.env.DISPLAY, before);
 });

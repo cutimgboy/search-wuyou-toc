@@ -94,6 +94,11 @@ fi
 echo "==> 后台启动 search-boss (端口 $PORT)..."
 cd "$PROJECT_DIR"
 ensure_machine_id
+# Linux 服务器上禁止继承 shell 里的 DISPLAY（比如 ssh -X 或桌面会话残留）。
+# chrome-launcher 在 process.env.DISPLAY 已设的情况下会直接继承外部 X server
+# 而不再为每个 ChromeLauncher 起独立 Xvfb，导致多实例又共享同一桌面、
+# Page.bringToFront 跨实例抢焦。强制 unset 让走 per-instance Xvfb 路径。
+unset DISPLAY
 if command -v setsid >/dev/null 2>&1; then
   setsid nohup node src/server.js > "$LOG_FILE" 2>&1 < /dev/null &
 else

@@ -77,15 +77,23 @@ function isXvfbInstalled() {
   }
 }
 
+// Module-level claim set: when several launchers race to allocate a display in
+// the same Node process (e.g. parallel restart() during health-check), the
+// /tmp/.X11-unix socket isn't visible until Xvfb has actually bound, so two
+// callers can both pick :99 and the second Xvfb spawn fails. Claim the number
+// in-memory the moment we decide to use it.
+const _claimedDisplays = new Set();
+
 function findFreeDisplay(start = 99, end = 199) {
   for (let n = start; n <= end; n++) {
+    if (_claimedDisplays.has(n)) continue;
     try {
       execFileSync('test', ['-e', `/tmp/.X11-unix/X${n}`], { stdio: 'ignore' });
     } catch {
       return n;
     }
   }
-  return start;
+  return null;
 }
 
 class ChromeLauncher {
@@ -110,6 +118,11 @@ class ChromeLauncher {
     this.remoteDebuggingAddress = remoteDebuggingAddress || process.env.CHROME_REMOTE_DEBUGGING_ADDRESS || '';
     this._process = null;
     this._xvfbProcess = null;
+    // 该 launcher 私有的 X display（":99" 等）。仅在没有外部 DISPLAY 且
+    // 走 Xvfb 路径时设置；不写回 process.env，避免被同进程内的其它
+    // launcher 继承导致多个 Chrome 共享同一个虚拟桌面、bringToFront 互相抢焦。
+    this._display = null;
+    this._displayNum = null;
     // 已经注册过 Page.addScriptToEvaluateOnNewDocument 的 target id 集合。
     // CDP 不去重，重复注册会让脚本在每次 navigation 上跑 N 遍。
     this._stealthRegisteredTargets = new Set();
@@ -254,10 +267,17 @@ class ChromeLauncher {
   }
 
   _ensureDisplay() {
-    if (!needsVirtualDisplay()) {
-      if (os.platform() === 'linux' && process.env.DISPLAY) {
-        console.log(`[chrome-launcher] DISPLAY=${process.env.DISPLAY}, skipping Xvfb`);
-      }
+    if (os.platform() !== 'linux') return;
+
+    // 如果当前 launcher 已经拥有一份活着的 Xvfb，重用即可（restart() 时走这里）。
+    if (this._display && this._xvfbProcess) {
+      return;
+    }
+
+    // 宿主已经有真实 X server（开发机 / 桌面 Linux）：直接继承，不起 Xvfb。
+    // 注意：这里不写 this._display，让 _launch() 走 process.env.DISPLAY 兜底。
+    if (process.env.DISPLAY) {
+      console.log(`[chrome-launcher] Inheriting external DISPLAY=${process.env.DISPLAY} for port ${this.port}`);
       return;
     }
 
@@ -267,9 +287,17 @@ class ChromeLauncher {
       return;
     }
 
+    // 每个实例分配独立 display：跨 Chrome 进程不再共享同一个 X server，
+    // Page.bringToFront 不会再跨实例抢焦，HR-A 的 insertText 不会因为
+    // HR-B 把窗口顶到上层而丢焦。
     const displayNum = findFreeDisplay();
+    if (displayNum == null) {
+      console.warn('[chrome-launcher] No free Xvfb display in :99-:199; Chrome will share host DISPLAY');
+      return;
+    }
+    _claimedDisplays.add(displayNum);
     const display = `:${displayNum}`;
-    console.log(`[chrome-launcher] No DISPLAY detected, starting Xvfb on ${display}`);
+    console.log(`[chrome-launcher] Starting private Xvfb on ${display} for port ${this.port}`);
 
     this._xvfbProcess = spawn('Xvfb', [
       display,
@@ -283,18 +311,28 @@ class ChromeLauncher {
 
     this._xvfbProcess.unref();
 
-    this._xvfbProcess.on('error', (err) => {
-      console.error(`[chrome-launcher] Xvfb error: ${err.message}`);
+    const releaseClaim = () => {
+      if (this._displayNum != null) {
+        _claimedDisplays.delete(this._displayNum);
+        this._displayNum = null;
+      }
+      this._display = null;
       this._xvfbProcess = null;
+    };
+
+    this._xvfbProcess.on('error', (err) => {
+      console.error(`[chrome-launcher] Xvfb on ${display} error: ${err.message}`);
+      releaseClaim();
     });
 
     this._xvfbProcess.on('exit', (code) => {
-      console.log(`[chrome-launcher] Xvfb exited with code ${code}`);
-      this._xvfbProcess = null;
+      console.log(`[chrome-launcher] Xvfb on ${display} exited with code ${code}`);
+      releaseClaim();
     });
 
-    process.env.DISPLAY = display;
-    console.log(`[chrome-launcher] Xvfb started, DISPLAY=${display} (pid ${this._xvfbProcess.pid})`);
+    this._display = display;
+    this._displayNum = displayNum;
+    console.log(`[chrome-launcher] Xvfb on ${display} started (pid ${this._xvfbProcess.pid})`);
   }
 
   _buildLaunchArgs() {
@@ -368,14 +406,26 @@ class ChromeLauncher {
     return args;
   }
 
+  // 子进程环境：优先用 launcher 私有的 DISPLAY（Xvfb 路径分配的那份）。
+  // 不影响 process.env，因此其它 launcher 的 _ensureDisplay 仍能正确判定
+  // 要不要再起一份新的 Xvfb。
+  _buildChildEnv() {
+    const childEnv = { ...process.env };
+    if (this._display) {
+      childEnv.DISPLAY = this._display;
+    }
+    return childEnv;
+  }
+
   async _launch() {
     const args = this._buildLaunchArgs();
+    const childEnv = this._buildChildEnv();
 
     try {
       this._process = spawn(this.chromePath, args, {
         stdio: 'ignore',
         detached: true,
-        env: { ...process.env }
+        env: childEnv
       });
 
       this._process.unref();
