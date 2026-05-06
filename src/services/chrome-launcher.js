@@ -110,6 +110,9 @@ class ChromeLauncher {
     this.remoteDebuggingAddress = remoteDebuggingAddress || process.env.CHROME_REMOTE_DEBUGGING_ADDRESS || '';
     this._process = null;
     this._xvfbProcess = null;
+    // 已经注册过 Page.addScriptToEvaluateOnNewDocument 的 target id 集合。
+    // CDP 不去重，重复注册会让脚本在每次 navigation 上跑 N 遍。
+    this._stealthRegisteredTargets = new Set();
 
     const parsed = new URL(this.cdpEndpoint);
     this.host = parsed.hostname;
@@ -307,9 +310,13 @@ class ChromeLauncher {
       '--remote-allow-origins=*',
       // 反检测：抑制 CDP 连接触发的 AutomationControlled blink 特性
       '--disable-blink-features=AutomationControlled',
-      // 让 Accept-Language 与 navigator.languages 一致；不一致是常见指纹漏点
+      // 让 Accept-Language 与 navigator.languages 一致；不一致是常见指纹漏点。
+      // accept-lang 必须是干净的 language tag 列表（无 q-weight）：Chrome 会自己
+      // 衰减出 'zh-CN,zh;q=0.9,en;q=0.8'。如果传入已带 q-weight 的串，Chrome 会
+      // 在已有权重上再叠一层，发出 'zh-CN,zh;q=0.9,zh;q=0.9;q=0.8,...' 这种
+      // 非法语法，反而成强指纹信号。
       '--lang=zh-CN',
-      '--accept-lang=zh-CN,zh;q=0.9,en;q=0.8',
+      '--accept-lang=zh-CN,en',
       // 禁用崩溃上报：国内连不通 clients2.google.com，crashpad 会无限重试烧 CPU
       '--disable-breakpad',
       '--disable-crash-reporter',
@@ -337,9 +344,9 @@ class ChromeLauncher {
       // 注意：刻意不再加 --disable-gpu。它会让 WebGL 落到 SwiftShader，
       // 真实用户机几乎都是硬件渲染（ANGLE/Intel/NVIDIA），SwiftShader 是
       // 风控指纹的高优先级红旗。容器里需要软件渲染时由 ANGLE 自动 fallback。
-      // --no-sandbox 仍保留：以 root 运行 Chrome 必需；非 root 部署可通过
-      // CHROME_DISABLE_SANDBOX_OFF=1 关闭。
-      if (process.env.CHROME_DISABLE_SANDBOX_OFF !== '1') {
+      // --no-sandbox 仍保留：以 root 运行 Chrome 必需；非 root 部署设
+      // CHROME_LINUX_USE_SANDBOX=1 即可启用沙盒（不再加 --no-sandbox）。
+      if (process.env.CHROME_LINUX_USE_SANDBOX !== '1') {
         args.push('--no-sandbox', '--disable-setuid-sandbox');
       }
       args.push(
@@ -406,6 +413,12 @@ class ChromeLauncher {
       // 早期招牌的自爆点）。
       const stealthScript = `
         (() => {
+          // 幂等守卫：navigator.webdriver 在原生 Chrome 是 false，被我们 patch
+          // 后是 undefined。重复执行会让 Function.prototype.toString 上的 Proxy
+          // 嵌套、languages getter 反复 redefine。借观察态判断、不引入新全局
+          // 属性以免成为新的指纹检测点。
+          if (navigator.webdriver === undefined) return;
+
           // webdriver flag — 主要的 bot 招牌，CDP 连接在某些 Chrome 版本下会
           // 把它写成 true。配合 --disable-blink-features=AutomationControlled
           // 双保险。
@@ -455,56 +468,65 @@ class ChromeLauncher {
       `;
 
       for (const page of pages) {
-        const wsUrl = page.webSocketDebuggerUrl;
-        if (!wsUrl) continue;
-        let ws;
-        try {
-          ws = new WebSocket(wsUrl);
-          await new Promise((resolve, reject) => {
-            ws.addEventListener('open', resolve, { once: true });
-            ws.addEventListener('error', () => reject(new Error('ws_error')), { once: true });
-            setTimeout(() => reject(new Error('ws_timeout')), 3000);
-          });
-
-          ws.send(JSON.stringify({
-            id: 1,
-            method: 'Page.addScriptToEvaluateOnNewDocument',
-            params: { source: stealthScript }
-          }));
-
-          await new Promise((resolve) => {
-            ws.addEventListener('message', (event) => {
-              const msg = JSON.parse(event.data);
-              if (msg.id === 1) resolve();
-            });
-            setTimeout(resolve, 2000);
-          });
-
-          ws.send(JSON.stringify({
-            id: 2,
-            method: 'Runtime.evaluate',
-            params: {
-              expression: stealthScript,
-              awaitPromise: true
-            }
-          }));
-
-          await new Promise((resolve) => {
-            ws.addEventListener('message', (event) => {
-              const msg = JSON.parse(event.data);
-              if (msg.id === 2) resolve();
-            });
-            setTimeout(resolve, 2000);
-          });
-
-          ws.close();
-        } catch (err) {
-          if (ws) try { ws.close(); } catch (_) {}
-        }
+        await this._injectStealthIntoTarget(page, stealthScript);
       }
       console.log('[chrome-launcher] Stealth scripts injected');
     } catch (err) {
       console.warn(`[chrome-launcher] Stealth injection failed: ${err.message}`);
+    }
+  }
+
+  async _injectStealthIntoTarget(page, stealthScript) {
+    const wsUrl = page.webSocketDebuggerUrl;
+    if (!wsUrl) return;
+    // addScriptToEvaluateOnNewDocument 是 per-target 且 CDP 不去重；同一 target
+    // 反复调用会让脚本在每次 navigation 上跑 N 遍。Runtime.evaluate 在当前
+    // realm 里跑一遍，靠脚本头部的幂等守卫保证重复调用不叠加。
+    const alreadyRegistered = this._stealthRegisteredTargets.has(page.id);
+    let ws;
+    try {
+      ws = new WebSocket(wsUrl);
+      await new Promise((resolve, reject) => {
+        ws.addEventListener('open', resolve, { once: true });
+        ws.addEventListener('error', () => reject(new Error('ws_error')), { once: true });
+        setTimeout(() => reject(new Error('ws_timeout')), 3000);
+      });
+
+      if (!alreadyRegistered) {
+        ws.send(JSON.stringify({
+          id: 1,
+          method: 'Page.addScriptToEvaluateOnNewDocument',
+          params: { source: stealthScript }
+        }));
+        await new Promise((resolve) => {
+          ws.addEventListener('message', (event) => {
+            const msg = JSON.parse(event.data);
+            if (msg.id === 1) resolve();
+          });
+          setTimeout(resolve, 2000);
+        });
+        this._stealthRegisteredTargets.add(page.id);
+      }
+
+      ws.send(JSON.stringify({
+        id: 2,
+        method: 'Runtime.evaluate',
+        params: {
+          expression: stealthScript,
+          awaitPromise: true
+        }
+      }));
+      await new Promise((resolve) => {
+        ws.addEventListener('message', (event) => {
+          const msg = JSON.parse(event.data);
+          if (msg.id === 2) resolve();
+        });
+        setTimeout(resolve, 2000);
+      });
+
+      ws.close();
+    } catch (err) {
+      if (ws) try { ws.close(); } catch (_) {}
     }
   }
 
@@ -526,15 +548,19 @@ class ChromeLauncher {
       }
 
       const blank = pages.find((t) => t.url === 'about:blank' || t.url === 'chrome://newtab/');
-      const targetId = blank?.id || pages[0]?.id;
-      if (!targetId) {
-        console.log('[chrome-launcher] No page target to navigate, creating new tab');
-        await fetch(`${this.cdpEndpoint}/json/new?${bossUrl}`);
-        console.log(`[chrome-launcher] Opened ${bossUrl} in new tab`);
-        return;
+      let target = blank || pages[0];
+      if (!target) {
+        // 没有任何 page target——先开 about:blank（不是 bossUrl），让 stealth
+        // 在 BOSS 风控脚本第一次执行前注册到这个新 target 上，再 navigate。
+        // 直接 /json/new?bossUrl 会让新 tab 在未注入 stealth 的状态下加载 BOSS。
+        console.log('[chrome-launcher] No page target, creating about:blank tab');
+        const newRes = await fetch(`${this.cdpEndpoint}/json/new?about:blank`);
+        if (!newRes.ok) return;
+        target = await newRes.json();
+        await this._injectStealthScripts();
       }
 
-      const wsUrl = (blank || pages[0]).webSocketDebuggerUrl;
+      const wsUrl = target.webSocketDebuggerUrl;
       if (!wsUrl) return;
       const ws = new WebSocket(wsUrl);
       await new Promise((resolve, reject) => {
