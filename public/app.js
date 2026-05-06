@@ -188,6 +188,20 @@ const state = {
     ba: createBossAccountAdminModalForm(),
     bi: createBrowserInstanceAdminModalForm()
   },
+  diagnostics: {
+    loaded: false,
+    loading: false,
+    error: '',
+    items: [],
+    aggregate: { total: 0, byErrorType: [], byHr: [] },
+    filters: {
+      sinceHours: 24,
+      hrAccountId: '',
+      errorType: ''
+    },
+    expandedEventId: null,
+    screenshotViewer: { open: false, path: '', title: '' }
+  },
   jobDetailModal: {
     open: false,
     bossEncryptJobId: '',
@@ -439,6 +453,7 @@ const titles = {
   'admin-overview': ['HR 概览', '全员招聘运营看板', '查看所有 HR 的业务数据与执行状态。'],
   'admin-org': ['组织管理', '组织与权限管理', '管理部门、用户与 HR 账号。'],
   'admin-resources': ['资源管理', 'BOSS 账号与浏览器', '管理 BOSS 直聘账号绑定与 Chrome 浏览器实例配置。'],
+  'admin-diagnostics': ['失败诊断', '任务失败现场聚合', '按 HR / 错误类型聚合最近的失败任务，附带诊断字段与现场截图。'],
   jobs: ['职位管理', '职位招聘执行情况', '统一查看职位需求、城市分布与当前转化效率。'],
   candidates: ['候选人管理', '候选人全流程跟进', '围绕人才状态、简历获取与入站行为进行管理。'],
   automation: ['自动化调度', '任务调度与执行监控', '关注自动化任务编排、执行节奏与系统承接能力。'],
@@ -476,6 +491,7 @@ function getNavItems() {
     return [
       { view: 'admin-org', title: '组织管理', desc: '部门、用户与 HR 账号' },
       { view: 'admin-resources', title: '资源管理', desc: 'BOSS 账号与浏览器实例' },
+      { view: 'admin-diagnostics', title: '失败诊断', desc: '任务失败聚合与现场截图' },
       { view: 'health', title: '系统状态', desc: '监控服务与运行健康度' }
     ];
   }
@@ -486,6 +502,7 @@ function getNavItems() {
       { view: 'candidates', title: '候选人管理', desc: '部门候选人跟踪' },
       { view: 'task-runs', title: '任务列表', desc: '查看任务执行记录与详情' },
       { view: 'admin-org', title: 'HR 管理', desc: '管理本部门 HR 账号' },
+      { view: 'admin-diagnostics', title: '失败诊断', desc: '部门任务失败聚合与截图' },
       { view: 'health', title: '系统状态', desc: '监控服务与运行健康度' }
     ];
   }
@@ -1652,6 +1669,14 @@ function renderInner() {
 
   if (state.view === 'admin-resources') {
     mountAppContent(app, renderAdminResources());
+    return;
+  }
+
+  if (state.view === 'admin-diagnostics') {
+    if (!state.diagnostics.loaded && !state.diagnostics.loading) {
+      loadDiagnostics();
+    }
+    mountAppContent(app, renderAdminDiagnostics());
     return;
   }
 
@@ -6234,6 +6259,497 @@ function renderUpdateCenterCard() {
       </details>
       <p class="form-hint">离线客户仍使用交付包执行升级；后续可扩展为页面上传离线升级包。</p>
     </section>
+  `;
+}
+
+async function loadDiagnostics() {
+  state.diagnostics.loading = true;
+  state.diagnostics.error = '';
+  render();
+  try {
+    const f = state.diagnostics.filters;
+    const sinceHours = Math.max(1, Math.min(720, Number(f.sinceHours) || 24));
+    const sinceIso = new Date(Date.now() - sinceHours * 60 * 60 * 1000).toISOString();
+    const params = new URLSearchParams({ since: sinceIso, page: '1', pageSize: '100' });
+    if (f.hrAccountId) params.set('hrAccountId', String(f.hrAccountId));
+    if (f.errorType) params.set('errorType', f.errorType);
+    const data = await fetchJson(`/api/admin/diagnostics/failed-runs?${params.toString()}`);
+    state.diagnostics.items = Array.isArray(data?.items) ? data.items : [];
+    state.diagnostics.aggregate = data?.aggregate || { total: 0, byErrorType: [], byHr: [] };
+    state.diagnostics.loaded = true;
+  } catch (error) {
+    state.diagnostics.error = error.message || '加载失败';
+  } finally {
+    state.diagnostics.loading = false;
+    render();
+  }
+}
+
+function updateDiagnosticsFilter(key, value) {
+  state.diagnostics.filters[key] = value;
+  state.diagnostics.expandedEventId = null;
+  loadDiagnostics();
+}
+
+function toggleDiagnosticsExpanded(eventId) {
+  state.diagnostics.expandedEventId = state.diagnostics.expandedEventId === eventId ? null : eventId;
+  render();
+}
+
+function openDiagnosticsScreenshot(screenshotPath, title) {
+  if (!screenshotPath) return;
+  state.diagnostics.screenshotViewer = { open: true, path: screenshotPath, title: title || '' };
+  render();
+}
+
+function closeDiagnosticsScreenshot() {
+  state.diagnostics.screenshotViewer = { open: false, path: '', title: '' };
+  render();
+}
+
+// ============== 诊断页字典 ==============
+const DIAG_ERROR_TYPE_LABELS = {
+  run_failed: '任务整体失败',
+  followup_loop_failed: '跟进流程失败',
+  source_loop_failed: '寻源流程失败',
+  greet_failed: '打招呼失败',
+  job_filter_failed: '聊天筛选失败',
+  agent_exit_classified: 'Agent 异常退出'
+};
+
+const DIAG_SEVERITY = {
+  run_failed: 'critical',
+  followup_loop_failed: 'high',
+  source_loop_failed: 'high',
+  greet_failed: 'medium',
+  job_filter_failed: 'medium',
+  agent_exit_classified: 'high'
+};
+
+const DIAG_SEVERITY_STYLE = {
+  critical: { color: '#b91c1c', bg: '#fee2e2', label: '严重' },
+  high:     { color: '#c2410c', bg: '#ffedd5', label: '较严重' },
+  medium:   { color: '#a16207', bg: '#fef9c3', label: '一般' },
+  low:      { color: '#65a30d', bg: '#ecfccb', label: '轻微' }
+};
+
+// 把 message 里的英文错误码翻成 HR/管理员能看懂的"现象"。
+const DIAG_MESSAGE_RULES = [
+  { match: /boss_target_not_found/,                     label: '浏览器未连上 BOSS 目标 tab',           hint: '需要重启浏览器实例或检查 HR 是否登录' },
+  { match: /browser_bind_failed/,                       label: '浏览器绑定失败',                          hint: '检查 Chrome 进程 / CDP 端口 / tunnel 状态' },
+  { match: /boss_chat_job_dropdown_not_found/,          label: '聊天页职位下拉未渲染',                    hint: '常见于登录失效、风控页、SPA 慢加载' },
+  { match: /boss_chat_quota_exhausted/,                 label: '今日沟通额度耗尽',                        hint: '正常停摆，明日 0 点自动恢复' },
+  { match: /recommend_list_empty/,                      label: '推荐列表为空',                           hint: '可能是过滤条件过严或当前职位无推荐' },
+  { match: /recommend_list_failed|recommend_list_unavailable/, label: '推荐列表加载失败',                hint: 'iframe 未就绪或被风控页替换' },
+  { match: /source_loop_deadline_exceeded/,             label: '寻源任务超时',                           hint: '60 分钟内未跑完，可能是节奏过慢或卡住' },
+  { match: /job_filter_failed/,                         label: '聊天页职位筛选失败',                     hint: '一般伴随 chat 页 DOM 异常' },
+  { match: /agent_exit_before_bootstrap/,               label: 'Agent 启动阶段就崩溃',                   hint: '检查 boss-cli 输出和 nanobot' },
+  { match: /agent_exit_after_target_bound/,             label: 'Agent 绑定 tab 后异常退出',              hint: '检查 boss-cli 日志' },
+  { match: /tunnel_offline/,                            label: 'HR 出口隧道离线',                        hint: '联系该 HR 检查办公网内的 tunnel-client' },
+  { match: /chrome_not_ready|Chrome did not become ready/, label: 'Chrome 实例未就绪',                  hint: '触发 admin 重启浏览器实例' },
+  { match: /run_not_terminal_after_nanobot_exit/,       label: 'Agent 退出但 run 未终态',                hint: 'nanobot 没正常上报终态，需查 boss-cli 日志' }
+];
+
+function diagExplainMessage(msg) {
+  if (!msg) return null;
+  const m = String(msg);
+  for (const r of DIAG_MESSAGE_RULES) {
+    if (r.match.test(m)) return { label: r.label, hint: r.hint };
+  }
+  return null;
+}
+
+function diagErrorLabel(eventType) {
+  return DIAG_ERROR_TYPE_LABELS[eventType] || eventType;
+}
+
+function diagSeverity(eventType) {
+  return DIAG_SEVERITY[eventType] || 'medium';
+}
+
+function diagFormatRelativeTime(iso) {
+  if (!iso) return '-';
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return '-';
+  const ms = Date.now() - t;
+  if (ms < 60_000) return '刚刚';
+  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)} 分钟前`;
+  if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)} 小时前`;
+  if (ms < 30 * 86_400_000) return `${Math.floor(ms / 86_400_000)} 天前`;
+  return new Date(iso).toLocaleDateString('zh-CN');
+}
+
+function diagSeverityChip(severity) {
+  const s = DIAG_SEVERITY_STYLE[severity] || DIAG_SEVERITY_STYLE.medium;
+  return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:10px;background:${s.bg};color:${s.color};font-size:12px;font-weight:600;">●${s.label}</span>`;
+}
+
+function diagBuildSignalTags(item) {
+  const tags = [];
+  const fd = item.filterDetails;
+  if (fd) {
+    if (fd.onLogin) tags.push({ label: '登录失效', tone: 'critical' });
+    if (fd.onSafe) tags.push({ label: '触发风控页', tone: 'critical' });
+    if (fd.chatShell && fd.chatShell.hasFrame === false) tags.push({ label: 'chat frame 缺失', tone: 'high' });
+    if (fd.readyState && fd.readyState !== 'complete') tags.push({ label: `readyState=${fd.readyState}`, tone: 'medium' });
+  }
+  // payload 里可能有 reason 字段
+  const reason = item.payload && typeof item.payload === 'object' ? item.payload.reason : null;
+  if (reason && typeof reason === 'string' && !tags.length) {
+    tags.push({ label: reason, tone: 'medium' });
+  }
+  return tags;
+}
+
+function diagTagHtml(tag) {
+  const tone = DIAG_SEVERITY_STYLE[tag.tone] || DIAG_SEVERITY_STYLE.medium;
+  return `<span style="display:inline-block;padding:2px 8px;border-radius:4px;background:${tone.bg};color:${tone.color};font-size:12px;margin:1px 2px;">${escapeHtml(tag.label)}</span>`;
+}
+
+// ============== 渲染：失败诊断页 ==============
+function renderAdminDiagnostics() {
+  const diag = state.diagnostics;
+  const filters = diag.filters;
+  const items = diag.items;
+  const agg = diag.aggregate || { total: 0, byErrorType: [], byHr: [] };
+
+  return `
+    <section class="card" style="padding:20px;margin-bottom:16px;">
+      ${renderDiagnosticsHero(diag, agg, filters)}
+    </section>
+
+    ${agg.total > 0 ? `
+      <section class="card" style="padding:20px;margin-bottom:16px;">
+        ${renderDiagnosticsErrorTypeGrid(agg, filters)}
+      </section>
+
+      ${agg.byHr && agg.byHr.length > 0 ? `
+        <section class="card" style="padding:20px;margin-bottom:16px;">
+          ${renderDiagnosticsHrImpact(diag, agg, filters)}
+        </section>
+      ` : ''}
+    ` : ''}
+
+    <section class="table-card">
+      ${renderDiagnosticsToolbar(diag, agg, filters)}
+      ${diag.error ? `<div class="inline-status inline-status-error">${escapeHtml(diag.error)}</div>` : ''}
+      ${diag.loading && !diag.loaded ? '<div class="empty-state">加载中...</div>' : ''}
+      ${!diag.loading && diag.loaded && items.length === 0 ? renderDiagnosticsEmptyState(filters) : ''}
+      ${items.length > 0 ? renderDiagnosticsTable(items) : ''}
+    </section>
+
+    ${diag.screenshotViewer.open ? renderDiagnosticsScreenshotModal() : ''}
+  `;
+}
+
+function renderDiagnosticsHero(diag, agg, filters) {
+  const totalFailures = agg.total || 0;
+  const hrCount = (agg.byHr || []).length;
+  const typeCount = (agg.byErrorType || []).length;
+  const sinceLabel = diagFormatTimeWindow(filters.sinceHours);
+  const allClean = diag.loaded && totalFailures === 0;
+
+  const heroNumberColor = allClean ? '#16a34a' : (totalFailures > 50 ? '#b91c1c' : '#c2410c');
+  const heroIcon = allClean ? '✓' : '!';
+
+  return `
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:24px;flex-wrap:wrap;">
+      <div>
+        <p class="eyebrow">失败诊断</p>
+        <h2 class="card-title" style="margin:4px 0 12px 0;">任务失败现场聚合</h2>
+        <div style="display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;">
+          <div style="font-size:42px;font-weight:700;line-height:1;color:${heroNumberColor};">
+            ${heroIcon}${totalFailures}
+          </div>
+          <div class="muted" style="font-size:14px;">
+            ${allClean
+              ? `${sinceLabel}内一切正常 ✓`
+              : `${sinceLabel}内 <strong style="color:#111;">${totalFailures}</strong> 次失败 · 涉及 <strong style="color:#111;">${hrCount}</strong> 个 HR · <strong style="color:#111;">${typeCount}</strong> 类问题`}
+          </div>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px;">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+          ${[
+            { hours: 1,   label: '1 小时' },
+            { hours: 6,   label: '6 小时' },
+            { hours: 24,  label: '24 小时' },
+            { hours: 72,  label: '3 天' },
+            { hours: 168, label: '7 天' },
+            { hours: 720, label: '30 天' }
+          ].map((opt) => `
+            <button
+              onclick="updateDiagnosticsFilter('sinceHours', ${opt.hours})"
+              style="padding:4px 10px;border-radius:4px;border:1px solid ${Number(filters.sinceHours) === opt.hours ? '#2563eb' : '#d1d5db'};background:${Number(filters.sinceHours) === opt.hours ? '#dbeafe' : '#fff'};color:${Number(filters.sinceHours) === opt.hours ? '#1e40af' : '#374151'};font-size:12px;cursor:pointer;font-weight:${Number(filters.sinceHours) === opt.hours ? '600' : '400'};"
+            >${opt.label}</button>
+          `).join('')}
+        </div>
+        <button class="button-secondary button-compact" onclick="loadDiagnostics()" ${diag.loading ? 'disabled' : ''}>${diag.loading ? '刷新中…' : '刷新'}</button>
+      </div>
+    </div>
+  `;
+}
+
+function diagFormatTimeWindow(hours) {
+  const h = Number(hours) || 24;
+  if (h < 24) return `过去 ${h} 小时`;
+  const days = Math.round(h / 24);
+  return `过去 ${days} 天`;
+}
+
+function renderDiagnosticsErrorTypeGrid(agg, filters) {
+  const types = (agg.byErrorType || []);
+  if (types.length === 0) return '';
+
+  return `
+    <p class="eyebrow">问题类型分布</p>
+    <h3 class="card-title" style="margin:4px 0 12px 0;font-size:15px;">点击下方卡片可快速筛选</h3>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;">
+      ${types.map((row) => {
+        const sev = diagSeverity(row.eventType);
+        const style = DIAG_SEVERITY_STYLE[sev];
+        const isActive = filters.errorType === row.eventType;
+        return `
+          <button
+            onclick="updateDiagnosticsFilter('errorType', '${escapeHtml(isActive ? '' : row.eventType)}')"
+            style="text-align:left;padding:14px;border-radius:8px;border:2px solid ${isActive ? style.color : '#e5e7eb'};background:${isActive ? style.bg : '#fff'};cursor:pointer;transition:all .15s;"
+          >
+            <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;">
+              ${diagSeverityChip(sev)}
+              ${isActive ? '<span style="font-size:11px;color:#1e40af;">已选中 · 再点取消</span>' : ''}
+            </div>
+            <div style="font-size:15px;font-weight:600;color:#111;margin-bottom:4px;">
+              ${escapeHtml(diagErrorLabel(row.eventType))}
+            </div>
+            <div style="display:flex;align-items:baseline;gap:6px;">
+              <span style="font-size:24px;font-weight:700;color:${style.color};">${row.count}</span>
+              <span class="muted" style="font-size:12px;">次</span>
+            </div>
+            <div class="muted" style="font-size:11px;margin-top:4px;font-family:monospace;">${escapeHtml(row.eventType)}</div>
+          </button>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function renderDiagnosticsHrImpact(diag, agg, filters) {
+  const hrs = agg.byHr || [];
+  return `
+    <p class="eyebrow">受影响的 HR</p>
+    <h3 class="card-title" style="margin:4px 0 12px 0;font-size:15px;">点击 HR 可只看该 HR 的失败</h3>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;">
+      ${hrs.map((row) => {
+        const isActive = String(filters.hrAccountId) === String(row.hrAccountId);
+        return `
+          <button
+            onclick="updateDiagnosticsFilter('hrAccountId', '${isActive ? '' : row.hrAccountId}')"
+            style="text-align:left;padding:12px;border-radius:6px;border:1px solid ${isActive ? '#2563eb' : '#e5e7eb'};background:${isActive ? '#dbeafe' : '#fff'};cursor:pointer;display:flex;align-items:center;gap:10px;"
+          >
+            <div style="width:36px;height:36px;border-radius:50%;background:#3b82f6;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:14px;flex-shrink:0;">
+              ${escapeHtml((row.hrName || 'HR').slice(0, 1))}
+            </div>
+            <div style="flex:1;min-width:0;">
+              <div style="font-weight:600;font-size:14px;color:#111;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(row.hrName)}</div>
+              <div class="muted" style="font-size:12px;">${row.count} 次失败</div>
+            </div>
+          </button>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function renderDiagnosticsToolbar(diag, agg, filters) {
+  const errorTypes = agg.byErrorType || [];
+  const hrs = agg.byHr || [];
+  const hasFilter = filters.errorType || filters.hrAccountId;
+
+  return `
+    <div class="card-header">
+      <div>
+        <p class="eyebrow">失败明细</p>
+        <h3 class="card-title">${diag.loaded ? `${(diag.items || []).length} 条结果` : '加载中…'}</h3>
+        <p class="card-subtitle">${hasFilter ? '已应用过滤条件，下方仅显示符合条件的事件' : '展开行可查看现象解读、诊断字段与现场截图'}</p>
+      </div>
+      <div class="jobs-header-actions">
+        ${hasFilter ? `<button class="button-secondary button-compact" onclick="diagClearFilters()">清除筛选</button>` : ''}
+      </div>
+    </div>
+    <div class="candidate-filter-bar">
+      <div class="candidate-filter-grid">
+        <label class="form-field">
+          <span class="form-label">问题类型</span>
+          <select onchange="updateDiagnosticsFilter('errorType', this.value)">
+            <option value="">全部问题类型</option>
+            ${errorTypes.map((row) => `
+              <option value="${escapeHtml(row.eventType)}" ${filters.errorType === row.eventType ? 'selected' : ''}>
+                ${escapeHtml(diagErrorLabel(row.eventType))}（${row.count}）
+              </option>
+            `).join('')}
+          </select>
+        </label>
+        <label class="form-field">
+          <span class="form-label">HR</span>
+          <select onchange="updateDiagnosticsFilter('hrAccountId', this.value)">
+            <option value="">全部 HR</option>
+            ${hrs.map((row) => `
+              <option value="${row.hrAccountId}" ${String(filters.hrAccountId) === String(row.hrAccountId) ? 'selected' : ''}>
+                ${escapeHtml(row.hrName)}（${row.count}）
+              </option>
+            `).join('')}
+          </select>
+        </label>
+      </div>
+    </div>
+  `;
+}
+
+function renderDiagnosticsEmptyState(filters) {
+  const sinceLabel = diagFormatTimeWindow(filters.sinceHours);
+  if (filters.errorType || filters.hrAccountId) {
+    return `<div class="empty-state">当前筛选条件下没有失败记录。<button class="button-secondary button-compact" style="margin-left:12px;" onclick="diagClearFilters()">清除筛选</button></div>`;
+  }
+  return `<div class="empty-state" style="padding:40px 20px;color:#16a34a;font-size:16px;">✓ ${sinceLabel}内一切正常，没有失败任务</div>`;
+}
+
+function renderDiagnosticsTable(items) {
+  return `
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th style="width:140px;">时间</th>
+          <th>HR / 部门</th>
+          <th>职位</th>
+          <th style="width:180px;">问题类型</th>
+          <th>诊断信号</th>
+          <th style="width:90px;">现场</th>
+          <th style="width:70px;"></th>
+        </tr>
+      </thead>
+      <tbody>
+        ${items.map((item) => renderDiagnosticsRow(item)).join('')}
+      </tbody>
+    </table>
+  `;
+}
+
+function renderDiagnosticsRow(item) {
+  const expanded = state.diagnostics.expandedEventId === item.eventId;
+  const tags = diagBuildSignalTags(item);
+  const explained = diagExplainMessage(item.message);
+  const sev = diagSeverity(item.eventType);
+  const sevStyle = DIAG_SEVERITY_STYLE[sev];
+
+  // 诊断信号列：优先 explained 现象，其次 filterDetails tags
+  let signalsHtml;
+  if (explained) {
+    signalsHtml = `<div style="font-size:13px;color:${sevStyle.color};font-weight:500;">${escapeHtml(explained.label)}</div>`;
+    if (tags.length) {
+      signalsHtml += `<div style="margin-top:4px;">${tags.map(diagTagHtml).join('')}</div>`;
+    }
+  } else if (tags.length) {
+    signalsHtml = tags.map(diagTagHtml).join('');
+  } else {
+    signalsHtml = '<span class="muted" style="font-size:12px;">无诊断字段</span>';
+  }
+
+  const screenshotCell = item.screenshotPath
+    ? `<button class="button-secondary button-compact" onclick='openDiagnosticsScreenshot(${JSON.stringify(item.screenshotPath)}, ${JSON.stringify((item.hrName || '') + ' · ' + diagErrorLabel(item.eventType))})'>查看</button>`
+    : '<span class="muted">无</span>';
+
+  const fullTime = formatDateTime(item.occurredAt);
+  const relTime = diagFormatRelativeTime(item.occurredAt);
+
+  const summary = `
+    <tr style="border-left:3px solid ${sevStyle.color};">
+      <td>
+        <div style="font-weight:500;" title="${escapeHtml(fullTime)}">${escapeHtml(relTime)}</div>
+        <div class="muted" style="font-size:11px;">${escapeHtml(fullTime)}</div>
+        <div class="muted" style="font-size:11px;font-family:monospace;">run #${item.runId}</div>
+      </td>
+      <td>
+        <div style="font-weight:500;">${escapeHtml(item.hrName || '未分配')}</div>
+        <div class="muted" style="font-size:12px;">${escapeHtml(item.departmentName || '-')}</div>
+      </td>
+      <td>
+        <div style="font-weight:500;">${escapeHtml(item.jobName || '-')}</div>
+        <div class="muted" style="font-size:11px;font-family:monospace;">${escapeHtml(item.jobKey || '-')}</div>
+      </td>
+      <td>
+        <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start;">
+          ${diagSeverityChip(sev)}
+          <div style="font-size:13px;font-weight:500;">${escapeHtml(diagErrorLabel(item.eventType))}</div>
+          <div class="muted" style="font-size:11px;font-family:monospace;">${escapeHtml(item.eventType)}</div>
+        </div>
+      </td>
+      <td>${signalsHtml}</td>
+      <td>${screenshotCell}</td>
+      <td><button class="button-secondary button-compact" onclick="toggleDiagnosticsExpanded(${item.eventId})">${expanded ? '收起' : '展开'}</button></td>
+    </tr>
+  `;
+
+  if (!expanded) return summary;
+
+  const fd = item.filterDetails || null;
+  const payloadJson = escapeHtml(JSON.stringify(item.payload || {}, null, 2));
+
+  // 现场字段
+  const fieldRows = [];
+  if (explained) {
+    fieldRows.push(`<div><strong style="color:#374151;">现象：</strong>${escapeHtml(explained.label)}</div>`);
+    if (explained.hint) {
+      fieldRows.push(`<div><strong style="color:#374151;">建议：</strong><span class="muted">${escapeHtml(explained.hint)}</span></div>`);
+    }
+  }
+  if (item.message) {
+    fieldRows.push(`<div><strong style="color:#374151;">原始错误码：</strong><code style="font-size:12px;background:#f3f4f6;padding:2px 6px;border-radius:3px;">${escapeHtml(item.message)}</code></div>`);
+  }
+  if (fd) {
+    if (fd.href) fieldRows.push(`<div><strong style="color:#374151;">页面 URL：</strong><a href="${escapeHtml(fd.href)}" target="_blank" rel="noopener" style="color:#2563eb;word-break:break-all;">${escapeHtml(fd.href)}</a></div>`);
+    if (fd.title) fieldRows.push(`<div><strong style="color:#374151;">页面标题：</strong>${escapeHtml(fd.title)}</div>`);
+    if (fd.bodySample) fieldRows.push(`<div><strong style="color:#374151;">页面正文片段：</strong><pre style="white-space:pre-wrap;background:#fff;padding:8px;border:1px solid #e5e7eb;border-radius:4px;font-size:12px;margin:4px 0 0 0;">${escapeHtml(fd.bodySample)}</pre></div>`);
+  }
+
+  return summary + `
+    <tr>
+      <td colspan="7" style="background:#f9fafb;padding:16px 20px;">
+        <div style="display:flex;flex-direction:column;gap:8px;font-size:13px;color:#374151;line-height:1.6;">
+          ${fieldRows.length ? fieldRows.join('') : '<div class="muted">该事件没有埋点诊断字段（埋点上线于 2026-05 前），仅 payload 可参考。</div>'}
+        </div>
+        <details style="margin-top:12px;">
+          <summary class="muted" style="cursor:pointer;font-size:12px;">原始 payload（debug 用）</summary>
+          <pre style="white-space:pre-wrap;word-break:break-all;font-size:11px;background:#fff;padding:8px;border:1px solid #e5e7eb;border-radius:4px;margin-top:6px;max-height:300px;overflow:auto;">${payloadJson}</pre>
+        </details>
+      </td>
+    </tr>
+  `;
+}
+
+function diagClearFilters() {
+  state.diagnostics.filters.errorType = '';
+  state.diagnostics.filters.hrAccountId = '';
+  state.diagnostics.expandedEventId = null;
+  loadDiagnostics();
+}
+
+function renderDiagnosticsScreenshotModal() {
+  const v = state.diagnostics.screenshotViewer;
+  const url = `/api/admin/diagnostics/screenshot?path=${encodeURIComponent(v.path)}`;
+  return `
+    <div class="modal-backdrop" onclick="closeDiagnosticsScreenshot()">
+      <section class="sync-modal" onclick="event.stopPropagation()" style="max-width:90vw;max-height:90vh;overflow:auto;">
+        <div class="card-header">
+          <div>
+            <p class="eyebrow">失败现场</p>
+            <h3 class="card-title">${escapeHtml(v.title || '诊断截图')}</h3>
+            <p class="card-subtitle">${escapeHtml(v.path)}</p>
+          </div>
+          <button class="button-secondary" onclick="closeDiagnosticsScreenshot()">关闭</button>
+        </div>
+        <img src="${url}" alt="失败截图" style="max-width:100%;height:auto;display:block;border:1px solid #eee;border-radius:4px;" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'empty-state',textContent:'截图已失效或被清理'}))" />
+      </section>
+    </div>
   `;
 }
 

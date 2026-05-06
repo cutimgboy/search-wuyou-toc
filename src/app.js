@@ -812,6 +812,120 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     }
   });
 
+  // 失败诊断：列出 followup_loop_failed / source_loop_failed 等 *_failed 事件，
+  // 带 HR / 部门 / 错误类型聚合，前端在 admin-diagnostics 视图消费。
+  app.get('/api/admin/diagnostics/failed-runs', async (req, res, next) => {
+    try {
+      if (!req.user || !isAdminRole(req.user)) {
+        return res.status(403).json({ error: 'forbidden' });
+      }
+      if (!services.diagnostics) {
+        return res.status(503).json({ error: 'diagnostics_unavailable' });
+      }
+      const departmentId = isSystemAdmin(req.user) ? null : (req.user.department_id || null);
+      const since = req.query.since || null;
+      const errorType = req.query.errorType || null;
+      const requestedHrId = req.query.hrAccountId ? Number(req.query.hrAccountId) : null;
+      const page = Math.max(1, Number(req.query.page) || 1);
+      const pageSize = Math.min(200, Math.max(1, Number(req.query.pageSize) || 50));
+      const offset = (page - 1) * pageSize;
+
+      // dept_admin 不能跨部门查 HR
+      if (departmentId && requestedHrId) {
+        const check = await pool?.query(
+          'select id from hr_accounts where id = $1 and department_id = $2 limit 1',
+          [requestedHrId, departmentId]
+        );
+        if (!check?.rows?.length) {
+          return res.status(403).json({ error: 'forbidden_hr_account', message: '无权查看该 HR 的诊断数据' });
+        }
+      }
+
+      const [items, aggregate] = await Promise.all([
+        services.diagnostics.listFailedRuns({
+          since,
+          hrAccountId: requestedHrId,
+          errorType,
+          departmentId,
+          limit: pageSize,
+          offset
+        }),
+        services.diagnostics.aggregateFailures({ since, departmentId })
+      ]);
+
+      res.json({
+        items,
+        page,
+        pageSize,
+        total: aggregate.total,
+        aggregate
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // 截图查看：路径必须在 projectRoot/tmp/diag/ 下，扩展名只接受常见图片格式；
+  // dept_admin 还需校验路径属于本部门 HR 的事件，避免直接拼路径越权窥视他部门。
+  app.get('/api/admin/diagnostics/screenshot', async (req, res, next) => {
+    try {
+      if (!req.user || !isAdminRole(req.user)) {
+        return res.status(403).json({ error: 'forbidden' });
+      }
+      const requestedPath = req.query.path;
+      if (!requestedPath || typeof requestedPath !== 'string') {
+        return res.status(400).json({ error: 'path_required' });
+      }
+
+      const projectRoot = path.resolve(__dirname, '..');
+      const diagDir = path.resolve(projectRoot, 'tmp', 'diag');
+      const candidate = path.isAbsolute(requestedPath)
+        ? path.resolve(requestedPath)
+        : path.resolve(projectRoot, requestedPath);
+
+      // 路径越界防护：解析后必须严格在 diagDir 下
+      if (candidate !== diagDir && !candidate.startsWith(diagDir + path.sep)) {
+        return res.status(403).json({ error: 'path_out_of_scope' });
+      }
+      const ext = path.extname(candidate).toLowerCase();
+      if (!['.jpg', '.jpeg', '.png'].includes(ext)) {
+        return res.status(400).json({ error: 'invalid_extension' });
+      }
+
+      // 部门权限：非 system_admin 必须在该部门可见的事件里查得到这条 path
+      if (!isSystemAdmin(req.user) && req.user.department_id) {
+        const owns = await pool?.query(
+          `select 1
+             from sourcing_run_events e
+             join sourcing_runs r on r.id = e.run_id
+             join hr_accounts ha on ha.id = r.hr_account_id
+            where e.payload->>'screenshotPath' = $1
+              and ha.department_id = $2
+            limit 1`,
+          [requestedPath, req.user.department_id]
+        );
+        if (!owns?.rows?.length) {
+          return res.status(403).json({ error: 'forbidden_screenshot' });
+        }
+      }
+
+      try {
+        await fs.access(candidate);
+      } catch {
+        return res.status(404).json({ error: 'screenshot_not_found' });
+      }
+
+      const contentType = ext === '.png' ? 'image/png' : 'image/jpeg';
+      res.set({
+        'Content-Type': contentType,
+        'Cache-Control': 'private, max-age=300'
+      });
+      createReadStream(candidate).pipe(res);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   async function findHrBrowserInstance(hrAccountId) {
     const bi = await pool?.query(`
       select bi.id, bi.cdp_endpoint

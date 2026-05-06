@@ -5123,6 +5123,124 @@ test('GET /api/admin/browser-instances scopes dept_admin to current department',
   assert.equal(response.body.items[0].id, 31);
 });
 
+test('GET /api/admin/diagnostics/failed-runs requires admin role', async () => {
+  const app = createAuthedApp({ user: { id: 9, role: 'hr', department_id: 5 } });
+  const response = await request(app).get('/api/admin/diagnostics/failed-runs');
+  assert.equal(response.status, 403);
+});
+
+test('GET /api/admin/diagnostics/failed-runs returns items + aggregate, dept_admin scope is enforced', async () => {
+  let listCalled = null;
+  let aggregateCalled = null;
+  const services = {
+    diagnostics: {
+      async listFailedRuns(opts) {
+        listCalled = opts;
+        return [{ eventId: 1, eventType: 'followup_loop_failed', screenshotPath: 'tmp/diag/x.jpg' }];
+      },
+      async aggregateFailures(opts) {
+        aggregateCalled = opts;
+        return { total: 1, byErrorType: [{ eventType: 'followup_loop_failed', count: 1 }], byHr: [] };
+      }
+    }
+  };
+  const app = createAuthedApp({
+    user: { id: 7, role: 'dept_admin', department_id: 12 },
+    services
+  });
+
+  const response = await request(app).get('/api/admin/diagnostics/failed-runs?errorType=followup_loop_failed');
+  assert.equal(response.status, 200);
+  assert.equal(response.body.total, 1);
+  assert.equal(response.body.items[0].eventType, 'followup_loop_failed');
+  assert.equal(listCalled.departmentId, 12);
+  assert.equal(listCalled.errorType, 'followup_loop_failed');
+  assert.equal(aggregateCalled.departmentId, 12);
+});
+
+test('GET /api/admin/diagnostics/failed-runs system_admin sees all departments (departmentId=null)', async () => {
+  let listCalled = null;
+  const services = {
+    diagnostics: {
+      async listFailedRuns(opts) { listCalled = opts; return []; },
+      async aggregateFailures() { return { total: 0, byErrorType: [], byHr: [] }; }
+    }
+  };
+  const app = createAuthedApp({ user: { id: 1, role: 'system_admin' }, services });
+  await request(app).get('/api/admin/diagnostics/failed-runs');
+  assert.equal(listCalled.departmentId, null);
+});
+
+test('GET /api/admin/diagnostics/failed-runs blocks dept_admin from querying other-department HR', async () => {
+  const pool = {
+    async query() {
+      return { rows: [] }; // hr_account 7 不属于 department 12
+    }
+  };
+  const services = {
+    diagnostics: {
+      async listFailedRuns() { throw new Error('should not be called'); },
+      async aggregateFailures() { throw new Error('should not be called'); }
+    }
+  };
+  const app = createAuthedApp({
+    user: { id: 7, role: 'dept_admin', department_id: 12 },
+    pool,
+    services
+  });
+  const response = await request(app).get('/api/admin/diagnostics/failed-runs?hrAccountId=99');
+  assert.equal(response.status, 403);
+  assert.equal(response.body.error, 'forbidden_hr_account');
+});
+
+test('GET /api/admin/diagnostics/screenshot rejects path traversal', async () => {
+  const app = createAuthedApp({
+    user: { id: 1, role: 'system_admin' },
+    services: { diagnostics: {} }
+  });
+  const response = await request(app)
+    .get('/api/admin/diagnostics/screenshot?path=' + encodeURIComponent('tmp/diag/../../../etc/passwd'));
+  assert.equal(response.status, 403);
+  assert.equal(response.body.error, 'path_out_of_scope');
+});
+
+test('GET /api/admin/diagnostics/screenshot rejects non-image extensions', async () => {
+  const app = createAuthedApp({
+    user: { id: 1, role: 'system_admin' },
+    services: { diagnostics: {} }
+  });
+  const response = await request(app)
+    .get('/api/admin/diagnostics/screenshot?path=tmp/diag/foo.txt');
+  assert.equal(response.status, 400);
+  assert.equal(response.body.error, 'invalid_extension');
+});
+
+test('GET /api/admin/diagnostics/screenshot rejects dept_admin when path is not in their department', async () => {
+  const pool = { async query() { return { rows: [] }; } };
+  const app = createAuthedApp({
+    user: { id: 7, role: 'dept_admin', department_id: 12 },
+    pool,
+    services: { diagnostics: {} }
+  });
+  const response = await request(app)
+    .get('/api/admin/diagnostics/screenshot?path=tmp/diag/filter-fail-99-1.jpg');
+  assert.equal(response.status, 403);
+  assert.equal(response.body.error, 'forbidden_screenshot');
+});
+
+test('GET /api/admin/diagnostics/screenshot returns 404 when file is missing', async () => {
+  const pool = { async query() { return { rows: [{ '?column?': 1 }] }; } };
+  const app = createAuthedApp({
+    user: { id: 1, role: 'system_admin' },
+    pool,
+    services: { diagnostics: {} }
+  });
+  const response = await request(app)
+    .get('/api/admin/diagnostics/screenshot?path=tmp/diag/nonexistent-file.jpg');
+  assert.equal(response.status, 404);
+  assert.equal(response.body.error, 'screenshot_not_found');
+});
+
 test('POST /api/admin/browser-instances maps unique_violation to a 409 duplicate_instance', async () => {
   const pool = {
     query() {

@@ -24,6 +24,7 @@ const { BrowserHealthTracker } = require('./services/browser-health-tracker');
 const { ChromeLauncher } = require('./services/chrome-launcher');
 const { buildBrowserStartupTargets } = require('./services/browser-startup-plan');
 const { ComputeUsePushService } = require('./services/compute-use-push-service');
+const { DiagnosticsService } = require('./services/diagnostics-service');
 
 // Tunnel subsystem is lazy-required only when explicitly enabled, so the
 // module can be safely stripped from customer delivery images.
@@ -172,7 +173,8 @@ const app = createApp({
     agent: agentService,
     scheduler: schedulerService,
     taskLock,
-    tunnel: tunnelService
+    tunnel: tunnelService,
+    diagnostics: new DiagnosticsService({ pool })
   },
   config,
   pool
