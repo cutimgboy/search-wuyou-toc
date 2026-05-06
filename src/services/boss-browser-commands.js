@@ -1872,13 +1872,48 @@ async function clickChatRow({
   return { ok: true, clicked: true, name: result.name, dataId: result.dataId };
 }
 
+async function waitForPageReady({
+  cdpClient,
+  targetId,
+  urlPrefix,
+  selector = null,
+  timeoutMs = 8_000,
+  pollIntervalMs = 200
+} = {}) {
+  // 轮询 readyState 到 'complete'。如果传了 selector，再额外要求该元素已渲染
+  // 且可见。失败不抛异常，由调用方决定回退策略。
+  const deadline = Date.now() + timeoutMs;
+  const expression = selector
+    ? `JSON.stringify({
+        ready: document.readyState === 'complete',
+        visible: !!Array.from(document.querySelectorAll(${JSON.stringify(selector)}))
+          .find((el) => el.offsetWidth > 0 && el.offsetHeight > 0)
+      })`
+    : `JSON.stringify({ ready: document.readyState === 'complete', visible: true })`;
+
+  while (Date.now() < deadline) {
+    try {
+      const state = await evaluateJson({ cdpClient, targetId, urlPrefix, expression });
+      if (state.ready && state.visible) {
+        return { ok: true, waitedMs: timeoutMs - (deadline - Date.now()) };
+      }
+    } catch (_) {
+      // 导航中文档暂不可用，下一轮再试
+    }
+    await new Promise((r) => setTimeout(r, pollIntervalMs));
+  }
+  return { ok: false, reason: 'navigation_ready_timeout', waitedMs: timeoutMs };
+}
+
 async function navigateTo({
   cdpClient,
   targetId,
   urlPrefix,
   url,
   timeoutMs = 30_000,
-  skipIfMatches = true
+  skipIfMatches = true,
+  waitForSelector = null,
+  readyTimeoutMs = 8_000
 } = {}) {
   if (!url) {
     throw new Error('boss_navigate_url_required');
@@ -1907,15 +1942,27 @@ async function navigateTo({
     timeoutMs
   });
 
-  // Wait for page to stabilize
-  await randomDelay(600, 1_500);
+  // 等页面真正就绪：先 poll readyState（+ 可选元素可见），到位就走，超时兜底。
+  // 比裸 sleep 1.5s 快得多（一般 200-800ms 就 ready），慢页面也不会被砍头。
+  const ready = await waitForPageReady({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    selector: waitForSelector,
+    timeoutMs: readyTimeoutMs
+  });
+
+  // 加一点人化抖动；ready 失败时给稍长一点（页面还在挣扎，多等一拍降低后续 race）。
+  await randomDelay(ready.ok ? 200 : 400, ready.ok ? 500 : 900);
 
   const currentUrl = await getUrl({ cdpClient, targetId, urlPrefix });
 
   return {
     ok: true,
     url: currentUrl,
-    skipped: false
+    skipped: false,
+    readyOk: ready.ok,
+    readyWaitedMs: ready.waitedMs
   };
 }
 
@@ -4054,6 +4101,7 @@ module.exports = {
   inspectVisibleChatList,
   clickChatRow,
   navigateTo,
+  waitForPageReady,
   clickRecommendPager,
   clickRecommendGreet,
   inspectRecommendState,

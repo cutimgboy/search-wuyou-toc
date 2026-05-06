@@ -308,8 +308,13 @@ class ChromeLauncher {
       '--disable-renderer-backgrounding',
       '--disable-features=CalculateNativeWinOcclusion',
       '--remote-allow-origins=*',
-      // 反检测：抑制 CDP 连接触发的 AutomationControlled blink 特性
-      '--disable-blink-features=AutomationControlled',
+      // 注意：刻意不加 --disable-blink-features=AutomationControlled。
+      // Chrome 在最新版本里会把它当 "unsupported flag"，启动后弹一条黄色提
+      // 示条（"您使用的是不受支持的命令行标记"），HR 能直接看到，且提示条
+      // 本身可能成为风控信号。AutomationControlled 这个 blink 特性的主要
+      // 副作用 (navigator.webdriver=true) 已经在 _injectStealthScripts
+      // 里通过 Page.addScriptToEvaluateOnNewDocument 显式 patch 掉，
+      // 这里不再重复加 flag。
       // 让 Accept-Language 与 navigator.languages 一致；不一致是常见指纹漏点。
       // accept-lang 必须是干净的 language tag 列表（无 q-weight）：Chrome 会自己
       // 衰减出 'zh-CN,zh;q=0.9,en;q=0.8'。如果传入已带 q-weight 的串，Chrome 会
