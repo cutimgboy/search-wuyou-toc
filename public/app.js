@@ -199,6 +199,9 @@ const state = {
       hrAccountId: '',
       errorType: ''
     },
+    page: 1,
+    pageSize: 20,
+    filteredTotal: 0,
     expandedEventId: null,
     screenshotViewer: { open: false, path: '', title: '' }
   },
@@ -6270,12 +6273,21 @@ async function loadDiagnostics() {
     const f = state.diagnostics.filters;
     const sinceHours = Math.max(1, Math.min(720, Number(f.sinceHours) || 24));
     const sinceIso = new Date(Date.now() - sinceHours * 60 * 60 * 1000).toISOString();
-    const params = new URLSearchParams({ since: sinceIso, page: '1', pageSize: '100' });
+    const page = Math.max(1, Number(state.diagnostics.page) || 1);
+    const pageSize = Math.max(1, Math.min(200, Number(state.diagnostics.pageSize) || 20));
+    const params = new URLSearchParams({
+      since: sinceIso,
+      page: String(page),
+      pageSize: String(pageSize)
+    });
     if (f.hrAccountId) params.set('hrAccountId', String(f.hrAccountId));
     if (f.errorType) params.set('errorType', f.errorType);
     const data = await fetchJson(`/api/admin/diagnostics/failed-runs?${params.toString()}`);
     state.diagnostics.items = Array.isArray(data?.items) ? data.items : [];
     state.diagnostics.aggregate = data?.aggregate || { total: 0, byErrorType: [], byHr: [] };
+    state.diagnostics.filteredTotal = Number.isFinite(Number(data?.filteredTotal))
+      ? Number(data.filteredTotal)
+      : (state.diagnostics.aggregate.total || 0);
     state.diagnostics.loaded = true;
   } catch (error) {
     state.diagnostics.error = error.message || '加载失败';
@@ -6287,6 +6299,28 @@ async function loadDiagnostics() {
 
 function updateDiagnosticsFilter(key, value) {
   state.diagnostics.filters[key] = value;
+  state.diagnostics.expandedEventId = null;
+  // 任何过滤条件变更都回到第一页，避免命中总数变小后停留在不存在的页码
+  state.diagnostics.page = 1;
+  loadDiagnostics();
+}
+
+function setDiagnosticsPage(targetPage) {
+  const total = Math.max(0, Number(state.diagnostics.filteredTotal) || 0);
+  const pageSize = Math.max(1, Number(state.diagnostics.pageSize) || 20);
+  const maxPage = Math.max(1, Math.ceil(total / pageSize));
+  const next = Math.max(1, Math.min(maxPage, Number(targetPage) || 1));
+  if (next === state.diagnostics.page) return;
+  state.diagnostics.page = next;
+  state.diagnostics.expandedEventId = null;
+  loadDiagnostics();
+}
+
+function setDiagnosticsPageSize(size) {
+  const next = Math.max(1, Math.min(200, Number(size) || 20));
+  if (next === state.diagnostics.pageSize) return;
+  state.diagnostics.pageSize = next;
+  state.diagnostics.page = 1;
   state.diagnostics.expandedEventId = null;
   loadDiagnostics();
 }
@@ -6436,6 +6470,7 @@ function renderAdminDiagnostics() {
       ${diag.loading && !diag.loaded ? '<div class="empty-state">加载中...</div>' : ''}
       ${!diag.loading && diag.loaded && items.length === 0 ? renderDiagnosticsEmptyState(filters) : ''}
       ${items.length > 0 ? renderDiagnosticsTable(items) : ''}
+      ${diag.loaded && (diag.filteredTotal > 0) ? renderDiagnosticsPagination(diag) : ''}
     </section>
 
     ${diag.screenshotViewer.open ? renderDiagnosticsScreenshotModal() : ''}
@@ -6569,7 +6604,7 @@ function renderDiagnosticsToolbar(diag, agg, filters) {
     <div class="card-header">
       <div>
         <p class="eyebrow">失败明细</p>
-        <h3 class="card-title">${diag.loaded ? `${(diag.items || []).length} 条结果` : '加载中…'}</h3>
+        <h3 class="card-title">${diag.loaded ? `${diag.filteredTotal || 0} 条结果` : '加载中…'}</h3>
         <p class="card-subtitle">${hasFilter ? '已应用过滤条件，下方仅显示符合条件的事件' : '展开行可查看现象解读、诊断字段与现场截图'}</p>
       </div>
       <div class="jobs-header-actions">
@@ -6631,6 +6666,44 @@ function renderDiagnosticsTable(items) {
         ${items.map((item) => renderDiagnosticsRow(item)).join('')}
       </tbody>
     </table>
+  `;
+}
+
+function renderDiagnosticsPagination(diag) {
+  const total = Math.max(0, Number(diag.filteredTotal) || 0);
+  const pageSize = Math.max(1, Number(diag.pageSize) || 20);
+  const page = Math.max(1, Number(diag.page) || 1);
+  const maxPage = Math.max(1, Math.ceil(total / pageSize));
+  const items = diag.items || [];
+  const startIdx = items.length === 0 ? 0 : (page - 1) * pageSize + 1;
+  const endIdx = items.length === 0 ? 0 : (page - 1) * pageSize + items.length;
+
+  const btnStyle = (disabled) => `padding:4px 10px;border-radius:4px;border:1px solid #d1d5db;background:${disabled ? '#f3f4f6' : '#fff'};color:${disabled ? '#9ca3af' : '#374151'};font-size:12px;cursor:${disabled ? 'not-allowed' : 'pointer'};`;
+  const isFirst = page <= 1;
+  const isLast = page >= maxPage;
+
+  const pageSizeOptions = [10, 20, 50, 100];
+
+  return `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;border-top:1px solid #e5e7eb;background:#fafafa;flex-wrap:wrap;">
+      <div class="muted" style="font-size:12px;">
+        显示 ${startIdx}-${endIdx} / 共 ${total} 条
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <label class="muted" style="font-size:12px;display:flex;align-items:center;gap:6px;">
+          每页
+          <select onchange="setDiagnosticsPageSize(this.value)" style="padding:2px 6px;border:1px solid #d1d5db;border-radius:4px;font-size:12px;">
+            ${pageSizeOptions.map((opt) => `<option value="${opt}" ${opt === pageSize ? 'selected' : ''}>${opt}</option>`).join('')}
+          </select>
+          条
+        </label>
+        <button style="${btnStyle(isFirst)}" ${isFirst ? 'disabled' : ''} onclick="setDiagnosticsPage(1)">«</button>
+        <button style="${btnStyle(isFirst)}" ${isFirst ? 'disabled' : ''} onclick="setDiagnosticsPage(${page - 1})">‹</button>
+        <span class="muted" style="font-size:12px;">第 ${page} / ${maxPage} 页</span>
+        <button style="${btnStyle(isLast)}" ${isLast ? 'disabled' : ''} onclick="setDiagnosticsPage(${page + 1})">›</button>
+        <button style="${btnStyle(isLast)}" ${isLast ? 'disabled' : ''} onclick="setDiagnosticsPage(${maxPage})">»</button>
+      </div>
+    </div>
   `;
 }
 

@@ -89,6 +89,43 @@ class DiagnosticsService {
     return result.rows.map(normalizeRow);
   }
 
+  // 与 listFailedRuns 同样的过滤条件（含 errorType / hrAccountId / departmentId）
+  // 下的总条数，用于分页。aggregateFailures 的 total 不带 errorType/hrAccountId
+  // 过滤，因此分页不能复用它。
+  async countFailedRuns({
+    since = null,
+    hrAccountId = null,
+    errorType = null,
+    departmentId = null
+  } = {}) {
+    const sinceTs = resolveSince(since);
+    const params = [sinceTs];
+    let where = `where e.event_type like '${FAILED_EVENT_TYPE_PATTERN}' escape '\\' and e.occurred_at >= $1`;
+
+    if (errorType) {
+      params.push(String(errorType));
+      where += ` and e.event_type = $${params.length}`;
+    }
+    if (hrAccountId) {
+      params.push(Number(hrAccountId));
+      where += ` and r.hr_account_id = $${params.length}`;
+    }
+    if (departmentId) {
+      params.push(Number(departmentId));
+      where += ` and ha.department_id = $${params.length}`;
+    }
+
+    const sql = `
+      select count(*)::int as total
+      from sourcing_run_events e
+      join sourcing_runs r on r.id = e.run_id
+      left join hr_accounts ha on ha.id = r.hr_account_id
+      ${where}
+    `;
+    const result = await this.pool.query(sql, params);
+    return result.rows[0]?.total || 0;
+  }
+
   // 聚合：过去时间窗内按错误类型 / 按 HR 计数。
   async aggregateFailures({ since = null, departmentId = null } = {}) {
     const sinceTs = resolveSince(since);

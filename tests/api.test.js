@@ -5132,11 +5132,16 @@ test('GET /api/admin/diagnostics/failed-runs requires admin role', async () => {
 test('GET /api/admin/diagnostics/failed-runs returns items + aggregate, dept_admin scope is enforced', async () => {
   let listCalled = null;
   let aggregateCalled = null;
+  let countCalled = null;
   const services = {
     diagnostics: {
       async listFailedRuns(opts) {
         listCalled = opts;
         return [{ eventId: 1, eventType: 'followup_loop_failed', screenshotPath: 'tmp/diag/x.jpg' }];
+      },
+      async countFailedRuns(opts) {
+        countCalled = opts;
+        return 1;
       },
       async aggregateFailures(opts) {
         aggregateCalled = opts;
@@ -5152,10 +5157,13 @@ test('GET /api/admin/diagnostics/failed-runs returns items + aggregate, dept_adm
   const response = await request(app).get('/api/admin/diagnostics/failed-runs?errorType=followup_loop_failed');
   assert.equal(response.status, 200);
   assert.equal(response.body.total, 1);
+  assert.equal(response.body.filteredTotal, 1);
   assert.equal(response.body.items[0].eventType, 'followup_loop_failed');
   assert.equal(listCalled.departmentId, 12);
   assert.equal(listCalled.errorType, 'followup_loop_failed');
   assert.equal(aggregateCalled.departmentId, 12);
+  assert.equal(countCalled.departmentId, 12);
+  assert.equal(countCalled.errorType, 'followup_loop_failed');
 });
 
 test('GET /api/admin/diagnostics/failed-runs system_admin sees all departments (departmentId=null)', async () => {
@@ -5163,6 +5171,7 @@ test('GET /api/admin/diagnostics/failed-runs system_admin sees all departments (
   const services = {
     diagnostics: {
       async listFailedRuns(opts) { listCalled = opts; return []; },
+      async countFailedRuns() { return 0; },
       async aggregateFailures() { return { total: 0, byErrorType: [], byHr: [] }; }
     }
   };

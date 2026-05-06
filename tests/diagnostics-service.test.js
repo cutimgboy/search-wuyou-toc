@@ -125,6 +125,31 @@ test('DiagnosticsService listFailedRuns parses string payload defensively', asyn
   assert.equal(item.screenshotPath, 'tmp/diag/x.jpg');
 });
 
+test('DiagnosticsService countFailedRuns mirrors listFailedRuns filters and returns total int', async () => {
+  const calls = [];
+  const pool = createPool(async (sql, params) => {
+    calls.push({ sql, params });
+    return { rows: [{ total: 47 }] };
+  });
+  const svc = new DiagnosticsService({ pool });
+  const total = await svc.countFailedRuns({
+    since: '2026-05-06T00:00:00.000Z',
+    hrAccountId: 7,
+    errorType: 'followup_loop_failed',
+    departmentId: 3
+  });
+  assert.equal(total, 47);
+  const call = calls[0];
+  assert.match(call.sql, /count\(\*\)::int as total/);
+  assert.match(call.sql, /e\.event_type like '%\\_failed' escape '\\'/);
+  assert.match(call.sql, /e\.event_type = \$2/);
+  assert.match(call.sql, /r\.hr_account_id = \$3/);
+  assert.match(call.sql, /ha\.department_id = \$4/);
+  assert.equal(call.params[1], 'followup_loop_failed');
+  assert.equal(call.params[2], 7);
+  assert.equal(call.params[3], 3);
+});
+
 test('DiagnosticsService aggregateFailures returns total + byErrorType + byHr', async () => {
   const sqls = [];
   const pool = createPool(async (sql) => {

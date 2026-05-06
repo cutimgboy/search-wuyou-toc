@@ -841,7 +841,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         }
       }
 
-      const [items, aggregate] = await Promise.all([
+      const [items, filteredTotal, aggregate] = await Promise.all([
         services.diagnostics.listFailedRuns({
           since,
           hrAccountId: requestedHrId,
@@ -850,6 +850,12 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
           limit: pageSize,
           offset
         }),
+        services.diagnostics.countFailedRuns({
+          since,
+          hrAccountId: requestedHrId,
+          errorType,
+          departmentId
+        }),
         services.diagnostics.aggregateFailures({ since, departmentId })
       ]);
 
@@ -857,6 +863,9 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         items,
         page,
         pageSize,
+        // filteredTotal: 当前 since/errorType/hrAccountId 过滤下的命中总数，
+        //                用于分页器；total 仍然给到 aggregate 总数以保持回退兼容。
+        filteredTotal,
         total: aggregate.total,
         aggregate
       });
