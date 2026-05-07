@@ -1,5 +1,29 @@
 const path = require('node:path');
 
+// 与 followup-loop 同款：错误消息里追加的 |details=<json> 段是诊断 payload，
+// 用来把"页面已被打回登录页 / 风控验证页"的信号回送给上层失败收口。
+const RECOMMEND_DETAILS_SEP = '|details=';
+
+function parseRecommendErrorDetails(error) {
+  if (error && error.details && typeof error.details === 'object') {
+    return error.details;
+  }
+  const message = error?.message || '';
+  const idx = message.indexOf(RECOMMEND_DETAILS_SEP);
+  if (idx === -1) return null;
+  try {
+    return JSON.parse(message.slice(idx + RECOMMEND_DETAILS_SEP.length));
+  } catch (_) {
+    return null;
+  }
+}
+
+function cleanRecommendErrorMessage(error) {
+  const message = error?.message || '';
+  const idx = message.indexOf(RECOMMEND_DETAILS_SEP);
+  return idx === -1 ? message : message.slice(0, idx);
+}
+
 function parseCardText(text) {
   const result = { name: '', city: '', education: '', experience: '', school: '' };
   if (!text) return result;
@@ -161,7 +185,7 @@ class SourceLoopService {
     // Phase 2: Wait for recommend iframe to load. Tolerant of transient
     // frame_unavailable caused by BOSS SPA re-renders; falls back to a forced
     // renavigate before giving up.
-    const iframeReady = await this.#ensureRecommendFrameAlive({
+    const frameAlive = await this.#ensureRecommendFrameAlive({
       runId,
       runner,
       jobContext,
@@ -169,8 +193,13 @@ class SourceLoopService {
       allowRenavigate: true,
       reason: 'phase2_initial_wait'
     });
-    if (!iframeReady) {
-      await this.#failRun(runId, 'recommend_state_failed:iframe_not_loaded_after_polling', stats, { runner });
+    if (!frameAlive.ready) {
+      await this.#failRun(
+        runId,
+        'recommend_state_failed:iframe_not_loaded_after_polling',
+        stats,
+        { runner, extraPayload: frameAlive.diagnostic ? { filterDetails: frameAlive.diagnostic } : null }
+      );
       return { ok: false, stats, reason: 'recommend_state_unavailable' };
     }
 
@@ -197,7 +226,14 @@ class SourceLoopService {
         }
       }
       if (!selectDone) {
-        await this.#failRun(runId, `recommend_job_select_failed:${selectError.message}`, stats, { runner });
+        const selectReason = cleanRecommendErrorMessage(selectError);
+        const selectDetails = parseRecommendErrorDetails(selectError);
+        await this.#failRun(
+          runId,
+          `recommend_job_select_failed:${selectReason}`,
+          stats,
+          { runner, extraPayload: selectDetails ? { filterDetails: selectDetails } : null }
+        );
         return { ok: false, stats, reason: 'recommend_job_select_failed' };
       }
     }
@@ -305,11 +341,21 @@ class SourceLoopService {
               allowRenavigate: true,
               reason: `phase3_list_attempt_${attempt + 1}`
             });
-            if (!recovered) break;
+            if (!recovered.ready) {
+              listError = listError || new Error('recommend_list_frame_lost');
+              if (recovered.diagnostic) listError.details = recovered.diagnostic;
+              break;
+            }
           }
         }
         if (!listDone) {
-          await this.#failRun(runId, `recommend_list_failed:${listError?.message || 'unknown'}`, stats, { runner });
+          const listDetails = parseRecommendErrorDetails(listError);
+          await this.#failRun(
+            runId,
+            `recommend_list_failed:${listError?.message || 'unknown'}`,
+            stats,
+            { runner, extraPayload: listDetails ? { filterDetails: listDetails } : null }
+          );
           return { ok: false, stats, reason: 'recommend_list_unavailable' };
         }
       }
@@ -1000,7 +1046,9 @@ class SourceLoopService {
     }
   }
 
-  // Returns true when the recommend iframe becomes (or already is) reachable.
+  // Returns { ready: true } when the recommend iframe becomes (or already is)
+  // reachable, otherwise { ready: false, diagnostic } with the latest top-page
+  // probe captured from inspectRecommendState (onLogin / onSafe / href / title).
   // Used by both the initial Phase-2 wait and mid-run recovery so that transient
   // `boss_recommend_frame_unavailable` (BOSS SPA re-render, brief contentDocument
   // null during list lazy-load) do not kill the whole run.
@@ -1012,11 +1060,15 @@ class SourceLoopService {
     allowRenavigate = true,
     reason = 'recover'
   } = {}) {
+    let lastDiagnostic = null;
     const pollOnce = async (deadline) => {
       while (Date.now() < deadline) {
         try {
           const state = await runner.inspectRecommendState({ runId });
           if (state?.ok) return true;
+          if (state?.diagnostic && typeof state.diagnostic === 'object') {
+            lastDiagnostic = state.diagnostic;
+          }
         } catch (_) {
           // transient — keep polling
         }
@@ -1027,11 +1079,11 @@ class SourceLoopService {
 
     const firstWindow = Math.min(totalTimeoutMs, 10_000);
     if (await pollOnce(Date.now() + firstWindow)) {
-      return true;
+      return { ready: true };
     }
 
     if (!allowRenavigate) {
-      return false;
+      return { ready: false, diagnostic: lastDiagnostic };
     }
 
     await this.#recordEvent(runId, {
@@ -1039,7 +1091,7 @@ class SourceLoopService {
       eventType: 'source_loop_warning',
       stage: 'source_loop',
       message: `recommend frame unavailable, forcing renavigate (${reason})`,
-      payload: { reason }
+      payload: { reason, diagnostic: lastDiagnostic }
     });
 
     try {
@@ -1051,7 +1103,8 @@ class SourceLoopService {
     }
 
     const secondWindow = Math.max(totalTimeoutMs - firstWindow, 10_000);
-    return pollOnce(Date.now() + secondWindow);
+    const ready = await pollOnce(Date.now() + secondWindow);
+    return ready ? { ready: true } : { ready: false, diagnostic: lastDiagnostic };
   }
 
   async #recordEvent(runId, { eventId, eventType, stage, message, payload }) {
