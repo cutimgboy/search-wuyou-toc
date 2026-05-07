@@ -23,6 +23,7 @@ const {
   inspectResumePreviewMeta,
   downloadResumeAttachment,
   closeResumeDetail,
+  closeRecommendPopup,
   buildRecommendQuotaStateExpression
 } = require('../src/services/boss-browser-commands');
 
@@ -1113,6 +1114,104 @@ test('closeResumeDetail closes resume preview iframe via evaluate', async () => 
   assert.equal(result.closed, true);
   assert.equal(calls.length, 1);
   assert.match(calls[0].expression, /attachment-iframe|preview4boss|dialog-wrap/);
+});
+
+// closeRecommendPopup 用一个 stateful 假 cdpClient：detail 状态由测试驱动，
+// 验证三招（close 按钮 → ESC → 再 close 按钮）按顺序生效，每一步关上后立刻短路。
+function makeClosePopupCdp({ closeOnAttempt }) {
+  // closeOnAttempt: 1=第一次 click 后关闭，2=ESC 后关闭，3=第二次 click 后关闭，0=永远关不上
+  let popupOpen = true;
+  let clickCount = 0;
+  let escCount = 0;
+  const calls = [];
+  return {
+    calls,
+    isOpen: () => popupOpen,
+    cdpClient: {
+      evaluate: async (payload) => {
+        calls.push({ type: 'evaluate', expression: payload.expression });
+        const expr = payload.expression || '';
+        if (expr.includes('.resume-detail-wrap') && !expr.includes('.boss-popup__close')) {
+          // checkResumeDetailOpen
+          return { type: 'string', value: JSON.stringify({ open: popupOpen }) };
+        }
+        if (expr.includes('.boss-popup__close')) {
+          // tryClickPopupClose
+          if (!popupOpen) return { type: 'string', value: JSON.stringify({ ok: false, reason: 'no_popup' }) };
+          return { type: 'string', value: JSON.stringify({ ok: true, x: 800, y: 100 }) };
+        }
+        return { type: 'string', value: JSON.stringify({}) };
+      },
+      dispatchMouseClick: async (opts) => {
+        calls.push({ type: 'click', x: opts.x, y: opts.y });
+        clickCount += 1;
+        if (clickCount === 1 && closeOnAttempt === 1) popupOpen = false;
+        if (clickCount === 2 && closeOnAttempt === 3) popupOpen = false;
+      },
+      dispatchKeyDown: async (opts) => {
+        calls.push({ type: 'key', kind: opts.type, key: opts.key });
+        if (opts.type === 'rawKeyDown' && opts.key === 'Escape') {
+          escCount += 1;
+          if (escCount === 1 && closeOnAttempt === 2) popupOpen = false;
+        }
+      }
+    }
+  };
+}
+
+test('closeRecommendPopup short-circuits when detail is already closed', async () => {
+  const cdpClient = {
+    evaluate: async () => ({ type: 'string', value: JSON.stringify({ open: false }) }),
+    dispatchMouseClick: async () => { throw new Error('should not be called'); },
+    dispatchKeyDown: async () => { throw new Error('should not be called'); }
+  };
+  const result = await closeRecommendPopup({ cdpClient, targetId: 'target-1' });
+  assert.equal(result.ok, true);
+  assert.equal(result.closed, true);
+  assert.equal(result.alreadyClosed, true);
+});
+
+test('closeRecommendPopup closes via close-button on first attempt', async () => {
+  const fixture = makeClosePopupCdp({ closeOnAttempt: 1 });
+  const result = await closeRecommendPopup({ cdpClient: fixture.cdpClient, targetId: 'target-1' });
+  assert.equal(result.ok, true);
+  assert.equal(result.closed, true);
+  assert.equal(result.method, 'close-button');
+  assert.equal(result.attempts, 1);
+  // 不应触发 ESC fallback
+  const escCall = fixture.calls.find((c) => c.type === 'key' && c.key === 'Escape');
+  assert.equal(escCall, undefined);
+});
+
+test('closeRecommendPopup falls back to ESC when first click misses', async () => {
+  const fixture = makeClosePopupCdp({ closeOnAttempt: 2 });
+  const result = await closeRecommendPopup({ cdpClient: fixture.cdpClient, targetId: 'target-1' });
+  assert.equal(result.ok, true);
+  assert.equal(result.closed, true);
+  assert.equal(result.method, 'esc');
+  assert.equal(result.attempts, 2);
+  // 应触发 ESC keyDown + keyUp
+  const keyCalls = fixture.calls.filter((c) => c.type === 'key');
+  assert.equal(keyCalls.length, 2);
+  assert.equal(keyCalls[0].kind, 'rawKeyDown');
+  assert.equal(keyCalls[1].kind, 'keyUp');
+});
+
+test('closeRecommendPopup retries close-button after ESC also fails', async () => {
+  const fixture = makeClosePopupCdp({ closeOnAttempt: 3 });
+  const result = await closeRecommendPopup({ cdpClient: fixture.cdpClient, targetId: 'target-1' });
+  assert.equal(result.ok, true);
+  assert.equal(result.closed, true);
+  assert.equal(result.method, 'close-button-retry');
+  assert.equal(result.attempts, 3);
+});
+
+test('closeRecommendPopup returns closed=false when all three attempts fail', async () => {
+  const fixture = makeClosePopupCdp({ closeOnAttempt: 0 });
+  const result = await closeRecommendPopup({ cdpClient: fixture.cdpClient, targetId: 'target-1' });
+  assert.equal(result.ok, false);
+  assert.equal(result.closed, false);
+  assert.ok(result.reason);
 });
 
 test('inspectResumeConsentState detects pending consent from notice bar', async () => {

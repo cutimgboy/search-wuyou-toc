@@ -11,6 +11,12 @@ function createMockBossCliRunner({
   let greetIndex = 0;
   let listIndex = 0;
   const calls = [];
+  // popup 状态由 clickAtCoords / closeRecommendPopup 驱动；inspectRecommendDetail
+  // 用 lastOpenedCandidate 拼出匹配身份，让 source-loop 的"detail 身份必须匹配 target"
+  // 校验在测试里能正常通过。
+  let popupOpen = false;
+  let lastList = [];
+  let lastOpenedCandidate = null;
   const runner = {
     calls,
     async bindTarget(opts) {
@@ -35,7 +41,26 @@ function createMockBossCliRunner({
     },
     async inspectRecommendState(opts) {
       calls.push({ command: 'inspectRecommendState', ...opts });
-      return { ok: true, detailOpen: true };
+      return { ok: true, detailOpen: popupOpen };
+    },
+    async inspectRecommendDetail(opts) {
+      calls.push({ command: 'inspectRecommendDetail', ...opts });
+      if (!popupOpen || !lastOpenedCandidate) {
+        return { ok: false, reason: 'boss_recommend_detail_not_open' };
+      }
+      const geekId = lastOpenedCandidate.geekId || '';
+      const name = lastOpenedCandidate.name || '';
+      return {
+        ok: true,
+        bossEncryptGeekId: geekId,
+        identityHints: geekId ? [geekId] : [],
+        name,
+        selectedCardName: name,
+        currentActionText: '打招呼',
+        hasExperienceSection: true,
+        hasEducationSection: true,
+        detailText: ''
+      };
     },
     async switchRecommendToLatest(opts) {
       calls.push({ command: 'switchRecommendToLatest', ...opts });
@@ -43,23 +68,30 @@ function createMockBossCliRunner({
     },
     async inspectRecommendList(opts) {
       calls.push({ command: 'inspectRecommendList', ...opts });
+      let result;
       if (typeof listResult === 'function') {
-        return listResult({ callIndex: listIndex++, opts });
-      }
-      if (Array.isArray(listResult)) {
-        const value = listResult[Math.min(listIndex, listResult.length - 1)];
+        result = listResult({ callIndex: listIndex++, opts });
+      } else if (Array.isArray(listResult)) {
+        result = listResult[Math.min(listIndex, listResult.length - 1)];
         listIndex += 1;
-        return value;
+      } else {
+        listIndex += 1;
+        result = listResult;
       }
-      listIndex += 1;
-      return listResult;
+      if (result?.ok && Array.isArray(result.candidates)) {
+        lastList = result.candidates;
+      }
+      return result;
     },
     async scrollCardIntoView(opts) {
       calls.push({ command: 'scrollCardIntoView', ...opts });
+      const idx = Number(opts?.cardIndex) || 0;
+      lastOpenedCandidate = lastList[idx] || null;
       return { ok: true, cardX: 300, cardY: 300 };
     },
     async clickAtCoords(opts) {
       calls.push({ command: 'clickAtCoords', ...opts });
+      popupOpen = true;
       return { ok: true };
     },
     async clickRecommendGreet(opts) {
@@ -68,6 +100,8 @@ function createMockBossCliRunner({
     },
     async closeRecommendPopup(opts) {
       calls.push({ command: 'closeRecommendPopup', ...opts });
+      popupOpen = false;
+      lastOpenedCandidate = null;
       return { ok: true, closed: true };
     },
     async setupResumeCanvasCapture(opts) {

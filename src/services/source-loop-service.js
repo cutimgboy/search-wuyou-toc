@@ -816,6 +816,14 @@ class SourceLoopService {
       return false;
     }
 
+    // Pre-flight：上一轮 closeRecommendPopup 偶发关不上（Linux/Xvfb click 落点失效），
+    // 残留的 .resume-detail-wrap 会让本轮 #waitForPopupOpen 立刻 detailOpen=true，
+    // 程序就误以为新卡片打开了，反复读同一份简历。所以这里强制确认上轮已经关闭。
+    const preflightOk = await this.#ensurePopupClosed({ runId, runner, bossEncryptGeekId, candidateName });
+    if (!preflightOk) {
+      return false;
+    }
+
     // Reset canvas captures before opening new candidate detail
     try {
       await runner.resetResumeCanvasCapture({ runId });
@@ -847,7 +855,25 @@ class SourceLoopService {
 
     // Poll inspectRecommendState until detailOpen=true，最多 1.5s。
     // 替代旧的固定 4-10s loadDelay：popup 实际打开通常 200-600ms，老逻辑等于平均空耗 5s+。
-    await this.#waitForPopupOpen({ runId, runner, timeoutMs: 1500, pollIntervalMs: 150 });
+    // 注意：要求详情身份匹配当前候选人（geekId / name），否则就是上轮 popup 的残留。
+    const popupReady = await this.#waitForPopupOpen({
+      runId,
+      runner,
+      targetGeekId: bossEncryptGeekId,
+      targetName: candidateName,
+      timeoutMs: 1500,
+      pollIntervalMs: 150
+    });
+    if (!popupReady) {
+      await this.#recordEvent(runId, {
+        eventId: `source-loop-popup-mismatch:${runId}:${bossEncryptGeekId}`,
+        eventType: 'source_loop_error',
+        stage: 'source_loop',
+        message: `popup did not open for target candidate: ${candidateName}`,
+        payload: { bossEncryptGeekId, candidateName }
+      });
+      return false;
+    }
 
     // Simulate human reading the resume detail.
     // 默认压到 800-2500ms：scrollAndReadResumeDetail 内部本身有 1-3s/段的滚动节奏，
@@ -860,17 +886,85 @@ class SourceLoopService {
     return true;
   }
 
-  async #waitForPopupOpen({ runId, runner, timeoutMs = 1500, pollIntervalMs = 150 }) {
+  // 确保进入新候选人前，上轮 popup 已经关闭。closeRecommendPopup 自身已带 ESC 重试，
+  // 这里只在它最终告诉我们"没关上"时记录诊断 + 返回 false 让 caller 跳过本轮。
+  async #ensurePopupClosed({ runId, runner, bossEncryptGeekId, candidateName }) {
+    let state;
+    try {
+      state = await runner.inspectRecommendState({ runId });
+    } catch (_) {
+      // 状态读不到时按"可能开着"处理，保险起见走一次关闭，不抛错。
+      state = { ok: true, detailOpen: true };
+    }
+    if (!state?.ok || !state.detailOpen) return true;
+
+    let result;
+    try {
+      result = await runner.closeRecommendPopup({ runId });
+    } catch (_) {
+      result = { ok: false, closed: false };
+    }
+    if (result?.closed) return true;
+
+    const screenshotPath = await this.#captureFailureScreenshot(runId, runner);
+    await this.#recordEvent(runId, {
+      eventId: `source-loop-popup-close-failed:${runId}:${bossEncryptGeekId}`,
+      eventType: 'source_loop_error',
+      stage: 'source_loop',
+      message: `popup close verification failed before opening ${candidateName}`,
+      payload: {
+        bossEncryptGeekId,
+        candidateName,
+        attempts: result?.attempts || 0,
+        reason: result?.reason || 'unknown',
+        ...(screenshotPath ? { screenshotPath } : {})
+      }
+    });
+    return false;
+  }
+
+  async #waitForPopupOpen({ runId, runner, targetGeekId = null, targetName = null, timeoutMs = 1500, pollIntervalMs = 150 }) {
     const deadline = Date.now() + timeoutMs;
+    let detailOpenSeen = false;
     while (Date.now() < deadline) {
       try {
         const state = await runner.inspectRecommendState({ runId });
-        if (state?.ok && state.detailOpen) return true;
+        if (state?.ok && state.detailOpen) {
+          detailOpenSeen = true;
+          // detailOpen=true 不够，BOSS 渲染进度有先 wrap 后填 geekId 的中间态，
+          // 也可能是上一轮残留。用 inspectRecommendDetail 确认身份匹配。
+          if (!targetGeekId && !targetName) return true;
+          if (await this.#detailMatchesTarget({ runner, runId, targetGeekId, targetName })) {
+            return true;
+          }
+        }
       } catch (_) {
         // transient — keep polling
       }
       await new Promise((r) => setTimeout(r, pollIntervalMs));
     }
+    // detailOpen 一直 true 但身份从未匹配 → 上轮残留。明确标识，让 caller 不当成功。
+    if (detailOpenSeen) return false;
+    return false;
+  }
+
+  async #detailMatchesTarget({ runner, runId, targetGeekId, targetName }) {
+    let detail;
+    try {
+      detail = await runner.inspectRecommendDetail({ runId });
+    } catch (_) {
+      return false;
+    }
+    if (!detail?.ok) return false;
+
+    if (targetGeekId) {
+      const hints = Array.isArray(detail.identityHints) ? detail.identityHints : [];
+      if (hints.includes(targetGeekId)) return true;
+      if (detail.bossEncryptGeekId && detail.bossEncryptGeekId === targetGeekId) return true;
+    }
+    // 兜底：geekId 偶尔 BOSS 不挂在 DOM 上，靠姓名匹配。
+    if (targetName && detail.name && String(detail.name).includes(String(targetName))) return true;
+    if (targetName && detail.selectedCardName && String(detail.selectedCardName).includes(String(targetName))) return true;
     return false;
   }
 

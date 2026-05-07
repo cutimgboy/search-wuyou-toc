@@ -2811,11 +2811,87 @@ async function clickAtCoords({
   return { ok: true, x, y };
 }
 
+// 关闭简历详情 popup，并校验关闭结果。Linux/Xvfb 下 click 偶发打不到，
+// 返回 { closed: false } 时上层应当截图 + 跳过本轮，否则会出现"幽灵 popup"
+// 把同一份简历反复读给后续候选人。
 async function closeRecommendPopup({
   cdpClient,
   targetId,
   urlPrefix
 } = {}) {
+  const initiallyOpen = await checkResumeDetailOpen({ cdpClient, targetId, urlPrefix });
+  if (!initiallyOpen) {
+    return { ok: true, closed: true, alreadyClosed: true };
+  }
+
+  // 第 1 招：点 .boss-popup__close。每轮重算坐标，避免 humanMouseMove 期间 reflow 导致落点偏。
+  const click1 = await tryClickPopupClose({ cdpClient, targetId, urlPrefix });
+  if (click1.clicked && await waitResumeDetailClosed({ cdpClient, targetId, urlPrefix, timeoutMs: 1000 })) {
+    return { ok: true, closed: true, attempts: 1, method: 'close-button' };
+  }
+
+  // 第 2 招：ESC 键。键盘事件路径不依赖 hit-test 坐标，对前一次坐标失效更稳。
+  try {
+    await cdpClient.dispatchKeyDown({
+      targetId, urlPrefix, type: 'rawKeyDown', key: 'Escape', code: 'Escape', keyCode: 27
+    });
+    await cdpClient.dispatchKeyDown({
+      targetId, urlPrefix, type: 'keyUp', key: 'Escape', code: 'Escape', keyCode: 27
+    });
+  } catch (_) {}
+  if (await waitResumeDetailClosed({ cdpClient, targetId, urlPrefix, timeoutMs: 800 })) {
+    return { ok: true, closed: true, attempts: 2, method: 'esc' };
+  }
+
+  // 第 3 招：再点一次 close 按钮（重新探测坐标）。BOSS 的 popup 容器有时被 mask 遮挡 100-300ms，
+  // 第一次 click 被 mask 吃掉后，第二次往往能命中。
+  const click2 = await tryClickPopupClose({ cdpClient, targetId, urlPrefix });
+  if (click2.clicked && await waitResumeDetailClosed({ cdpClient, targetId, urlPrefix, timeoutMs: 800 })) {
+    return { ok: true, closed: true, attempts: 3, method: 'close-button-retry' };
+  }
+
+  // 三招都失败：上层 ensurePopupClosed 会接住，记录截图诊断 + 跳过本轮候选人。
+  // ok=false 让 try/catch 形式的旧调用点不受影响（不抛错），但 closed 字段供精确判断。
+  return {
+    ok: false,
+    closed: false,
+    attempts: 3,
+    reason: click1?.reason || 'boss_recommend_popup_close_unverified'
+  };
+}
+
+async function checkResumeDetailOpen({ cdpClient, targetId, urlPrefix }) {
+  try {
+    const result = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: `(() => {
+        try {
+          const fr = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
+          const doc = fr?.contentDocument;
+          if (!fr || !doc) return JSON.stringify({ open: false });
+          return JSON.stringify({ open: !!doc.querySelector('.resume-detail-wrap') });
+        } catch (_) { return JSON.stringify({ open: false }); }
+      })()`
+    });
+    return Boolean(result?.open);
+  } catch (_) {
+    // 偶发 evaluate 失败按"未知 / 当作开着"处理，让上层走重试路径。
+    return true;
+  }
+}
+
+async function waitResumeDetailClosed({ cdpClient, targetId, urlPrefix, timeoutMs = 1000, pollIntervalMs = 120 }) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!(await checkResumeDetailOpen({ cdpClient, targetId, urlPrefix }))) return true;
+    await new Promise((r) => setTimeout(r, pollIntervalMs));
+  }
+  return false;
+}
+
+async function tryClickPopupClose({ cdpClient, targetId, urlPrefix }) {
   const target = await evaluateJson({
     cdpClient,
     targetId,
@@ -2840,13 +2916,14 @@ async function closeRecommendPopup({
     })()`
   });
 
-  if (!target?.ok) {
-    return { ok: true, closed: false, reason: target?.reason || 'no_popup' };
-  }
+  if (!target?.ok) return { clicked: false, reason: target?.reason || 'close_btn_not_found' };
 
-  await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: target.x, y: target.y });
-  await randomDelay(500, 1_000);
-  return { ok: true, closed: true };
+  try {
+    await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: target.x, y: target.y });
+  } catch (err) {
+    return { clicked: false, reason: 'click_dispatch_failed:' + (err?.message || String(err)) };
+  }
+  return { clicked: true };
 }
 
 async function switchRecommendToGridView({
