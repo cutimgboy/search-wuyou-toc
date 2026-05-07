@@ -3198,6 +3198,21 @@ exec node tunnel-client.js --server "$SERVER_URL"
       return;
     }
 
+    if (error.message === 'boss_auth_paused') {
+      const stateLabel = error.authState === 'login_required'
+        ? '该 BOSS 账号当前需重新登录'
+        : (error.authState === 'verifying' ? '该 BOSS 账号当前需完成安全验证' : '该 BOSS 账号当前已暂停');
+      res.status(409).json({
+        error: 'boss_auth_paused',
+        authState: error.authState || null,
+        authReason: error.authReason || null,
+        bossAccountId: error.bossAccountId || null,
+        hrAccountId: error.hrAccountId || null,
+        message: `${stateLabel}。请 HR 在 Chrome 中重新登录 / 完成验证后，由管理员到"资源管理 → 浏览器实例"点击"标记已恢复"再触发任务。`
+      });
+      return;
+    }
+
     if (error.code && error.status) {
       res.status(error.status).json({
         error: error.code,

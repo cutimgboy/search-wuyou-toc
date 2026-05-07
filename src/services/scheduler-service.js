@@ -657,6 +657,20 @@ class SchedulerService {
         throw err;
       }
     }
+    // 同款 defense-in-depth：手动 / API 触发也走 boss_auth_state 闸门，
+    // 避免在 HR 已被自动停摆的情况下管理员误点"立即执行"再制造一条失败。
+    if (this.bossAuthStateService && resolvedHrAccountId) {
+      const row = await this.bossAuthStateService.getStateByHr(resolvedHrAccountId).catch(() => null);
+      if (row) {
+        const err = new Error('boss_auth_paused');
+        err.reason = 'boss_auth_paused';
+        err.authState = row.state;
+        err.authReason = row.reason || null;
+        err.bossAccountId = row.boss_account_id || null;
+        err.hrAccountId = resolvedHrAccountId;
+        throw err;
+      }
+    }
     const startedAt = new Date().toISOString();
     const run = await this.agentService.createRun({
       runKey: `${taskType}:${jobKey}:${Date.now()}`,
