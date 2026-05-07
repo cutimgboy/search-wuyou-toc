@@ -853,20 +853,19 @@ class SourceLoopService {
       // Non-fatal: popup may still have opened
     }
 
-    // Poll inspectRecommendState until detailOpen=true，最多 1.5s。
-    // 替代旧的固定 4-10s loadDelay：popup 实际打开通常 200-600ms，老逻辑等于平均空耗 5s+。
-    // 注意：要求详情身份匹配当前候选人（geekId / name），否则就是上轮 popup 的残留。
+    // 等 detailOpen=true。timeout 拉到 4s 容忍 Linux/Xvfb 慢加载（之前 1.5s 太紧，
+    // BOSS 简历 iframe 偶尔 2-3s 才填好首批 fillText，超时会被误判为没开）。
+    // pre-flight 已经验证过上轮 popup 关闭，这里看到 detailOpen=true 必然是新 popup，
+    // 不再做硬性身份校验；身份不匹配只在打开后做一次软提醒，不阻断主流程。
     const popupReady = await this.#waitForPopupOpen({
       runId,
       runner,
-      targetGeekId: bossEncryptGeekId,
-      targetName: candidateName,
-      timeoutMs: 1500,
-      pollIntervalMs: 150
+      timeoutMs: 4000,
+      pollIntervalMs: 200
     });
     if (!popupReady) {
       await this.#recordEvent(runId, {
-        eventId: `source-loop-popup-mismatch:${runId}:${bossEncryptGeekId}`,
+        eventId: `source-loop-popup-not-open:${runId}:${bossEncryptGeekId}`,
         eventType: 'source_loop_error',
         stage: 'source_loop',
         message: `popup did not open for target candidate: ${candidateName}`,
@@ -874,6 +873,11 @@ class SourceLoopService {
       });
       return false;
     }
+
+    // 软身份校验：非阻断；如果 inspectRecommendDetail 已经能拿到稳定 identity 但
+    // 跟当前候选人不一致，把它记下来便于事后追查（典型场景：pre-flight 漏了某种
+    // 残留路径）。但不让它把"已经开好的真 popup"误判成失败。
+    this.#warnIfDetailMismatch({ runId, runner, bossEncryptGeekId, candidateName }).catch(() => {});
 
     // Simulate human reading the resume detail.
     // 默认压到 800-2500ms：scrollAndReadResumeDetail 内部本身有 1-3s/段的滚动节奏，
@@ -923,49 +927,55 @@ class SourceLoopService {
     return false;
   }
 
-  async #waitForPopupOpen({ runId, runner, targetGeekId = null, targetName = null, timeoutMs = 1500, pollIntervalMs = 150 }) {
+  async #waitForPopupOpen({ runId, runner, timeoutMs = 4000, pollIntervalMs = 200 }) {
     const deadline = Date.now() + timeoutMs;
-    let detailOpenSeen = false;
     while (Date.now() < deadline) {
       try {
         const state = await runner.inspectRecommendState({ runId });
-        if (state?.ok && state.detailOpen) {
-          detailOpenSeen = true;
-          // detailOpen=true 不够，BOSS 渲染进度有先 wrap 后填 geekId 的中间态，
-          // 也可能是上一轮残留。用 inspectRecommendDetail 确认身份匹配。
-          if (!targetGeekId && !targetName) return true;
-          if (await this.#detailMatchesTarget({ runner, runId, targetGeekId, targetName })) {
-            return true;
-          }
-        }
+        if (state?.ok && state.detailOpen) return true;
       } catch (_) {
         // transient — keep polling
       }
       await new Promise((r) => setTimeout(r, pollIntervalMs));
     }
-    // detailOpen 一直 true 但身份从未匹配 → 上轮残留。明确标识，让 caller 不当成功。
-    if (detailOpenSeen) return false;
     return false;
   }
 
-  async #detailMatchesTarget({ runner, runId, targetGeekId, targetName }) {
+  // 软身份校验：仅在能稳定拿到 identity 时才记录"不匹配"事件。inspectRecommendDetail
+  // 抛 boss_recommend_detail_empty / 还没填字段都属于"不可判定"，直接放过。
+  async #warnIfDetailMismatch({ runId, runner, bossEncryptGeekId, candidateName }) {
     let detail;
     try {
       detail = await runner.inspectRecommendDetail({ runId });
     } catch (_) {
-      return false;
+      return;
     }
-    if (!detail?.ok) return false;
+    if (!detail?.ok) return;
 
-    if (targetGeekId) {
+    if (bossEncryptGeekId) {
       const hints = Array.isArray(detail.identityHints) ? detail.identityHints : [];
-      if (hints.includes(targetGeekId)) return true;
-      if (detail.bossEncryptGeekId && detail.bossEncryptGeekId === targetGeekId) return true;
+      if (hints.includes(bossEncryptGeekId)) return;
+      if (detail.bossEncryptGeekId && detail.bossEncryptGeekId === bossEncryptGeekId) return;
     }
-    // 兜底：geekId 偶尔 BOSS 不挂在 DOM 上，靠姓名匹配。
-    if (targetName && detail.name && String(detail.name).includes(String(targetName))) return true;
-    if (targetName && detail.selectedCardName && String(detail.selectedCardName).includes(String(targetName))) return true;
-    return false;
+    if (candidateName && detail.name && String(detail.name).includes(String(candidateName))) return;
+    if (candidateName && detail.selectedCardName && String(detail.selectedCardName).includes(String(candidateName))) return;
+
+    // detail 里有可读身份，但跟目标对不上 → 真有可能是残留。日志记一笔，
+    // 流程不阻断（避免误报放大）；后续若该 candidate 走出异常 greet/skip 行为，
+    // 失败诊断里有这条事件可以回溯。
+    await this.#recordEvent(runId, {
+      eventId: `source-loop-detail-identity-mismatch:${runId}:${bossEncryptGeekId}`,
+      eventType: 'source_loop_warning',
+      stage: 'source_loop',
+      message: `detail identity differs from target ${candidateName}`,
+      payload: {
+        targetGeekId: bossEncryptGeekId,
+        targetName: candidateName,
+        detailGeekId: detail.bossEncryptGeekId || null,
+        detailName: detail.name || null,
+        detailSelectedCardName: detail.selectedCardName || null
+      }
+    }).catch(() => {});
   }
 
   async #greetInOpenPopup({ runId, jobKey, bossEncryptGeekId, candidateName, runner }) {
