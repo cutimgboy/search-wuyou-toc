@@ -62,7 +62,8 @@ class SourceLoopService {
     computeUsePushService = null,
     bossAuthStateService = null,
     targetCount = 5,
-    maxSkips = 30,
+    maxSkips = 200,
+    consecutiveSkipsLimit = 25,
     candidateDelayMin = 500,
     candidateDelayMax = 1_500,
     readingDelayMin,
@@ -77,10 +78,17 @@ class SourceLoopService {
     this.bossAuthStateService = bossAuthStateService;
     this.targetCount = targetCount;
     this.maxSkips = maxSkips;
+    // 连续 N 次 skip/error 才停摆，遇到 greet/alreadyChatting 重置；
+    // 用来替代旧的"累计 skip 到 30 立即停"硬阈值，让推荐池命中率低时也能跑满额度。
+    this.consecutiveSkipsLimit = Number.isFinite(consecutiveSkipsLimit) && consecutiveSkipsLimit > 0
+      ? consecutiveSkipsLimit
+      : 0;
     this.candidateDelayMin = candidateDelayMin;
     this.candidateDelayMax = candidateDelayMax;
-    this.readingDelayMin = readingDelayMin ?? (candidateDelayMin > 0 ? 3_000 : 0);
-    this.readingDelayMax = readingDelayMax ?? (candidateDelayMax > 0 ? 10_000 : 0);
+    // readingDelay 是"看起来像人"的尾段沉默；scroll-and-read 本身已经制造 1-3s/段的活动节奏，
+    // 不再用 3-10s 主导耗时。仍保留可见的随机分布，避免节奏完全恒定。
+    this.readingDelayMin = readingDelayMin ?? (candidateDelayMin > 0 ? 800 : 0);
+    this.readingDelayMax = readingDelayMax ?? (candidateDelayMax > 0 ? 2_500 : 0);
     this.maxRunMs = Number.isFinite(maxRunMs) && maxRunMs > 0 ? maxRunMs : 0;
     this.projectRoot = projectRoot;
   }
@@ -288,12 +296,18 @@ class SourceLoopService {
     // Phase 3: Refresh the visible list each round so list identity and detail traversal stay aligned
     const processedGeekIds = new Set();
     let sawAnyCandidate = false;
+    let consecutiveSkips = 0;
+    let stoppedByConsecutiveSkips = false;
 
     let deadlineExceeded = false;
     while (true) {
       if (signal?.aborted) break;
       if (stats.greeted >= effectiveTargetCount) break;
       if ((stats.skipped + stats.errors) >= this.maxSkips) break;
+      if (this.consecutiveSkipsLimit > 0 && consecutiveSkips >= this.consecutiveSkipsLimit) {
+        stoppedByConsecutiveSkips = true;
+        break;
+      }
       if (deadline && Date.now() > deadline) {
         deadlineExceeded = true;
         break;
@@ -315,9 +329,10 @@ class SourceLoopService {
         let listDone = false;
         for (let attempt = 0; attempt < maxListAttempts; attempt++) {
           try {
+            // 推荐页一屏渲染 15-20 张卡，多了也只是空读 DOM；50 足够覆盖滚动加载场景。
             listResult = await runner.inspectRecommendList({
               runId,
-              limit: effectiveTargetCount + this.maxSkips
+              limit: Math.min(50, effectiveTargetCount + this.consecutiveSkipsLimit + 5)
             });
             listDone = true;
             break;
@@ -375,6 +390,9 @@ class SourceLoopService {
         break;
       }
 
+      const greetedBefore = stats.greeted;
+      const alreadyChattingBefore = stats.alreadyChatting;
+
       const candidateResult = await this.#processCandidate({
         runId,
         jobKey,
@@ -401,6 +419,13 @@ class SourceLoopService {
       }
 
       stats.totalEvaluated += 1;
+      // 任何"前进"信号都重置连续跳过计数：成功打招呼、已在聊（说明卡片有效）。
+      // 只有 skip / error 才会让 consecutiveSkips 累加，触发"推荐池真的没料了"早停。
+      if (stats.greeted > greetedBefore || stats.alreadyChatting > alreadyChattingBefore) {
+        consecutiveSkips = 0;
+      } else {
+        consecutiveSkips += 1;
+      }
 
       await this.#recordEvent(runId, {
         eventId: `source-loop-checkpoint:${runId}:${stats.totalEvaluated}`,
@@ -481,10 +506,15 @@ class SourceLoopService {
     };
 
     if (stats.greeted < effectiveTargetCount) {
-      const nonGreeted = stats.skipped + stats.alreadyChatting + stats.errors;
-      summary.reason = nonGreeted >= this.maxSkips
-        ? 'max_skips_reached'
-        : 'candidate_pool_exhausted';
+      if (stoppedByConsecutiveSkips) {
+        summary.reason = 'consecutive_skips_limit_reached';
+        summary.consecutiveSkipsLimit = this.consecutiveSkipsLimit;
+      } else {
+        const nonGreeted = stats.skipped + stats.alreadyChatting + stats.errors;
+        summary.reason = nonGreeted >= this.maxSkips
+          ? 'max_skips_reached'
+          : 'candidate_pool_exhausted';
+      }
     }
 
     await this.#recordEvent(runId, {
@@ -815,17 +845,33 @@ class SourceLoopService {
       // Non-fatal: popup may still have opened
     }
 
-    // Wait for popup to load and simulate reading time
-    const loadDelayMs = this.candidateDelayMin + Math.random() * (this.candidateDelayMax - this.candidateDelayMin);
-    await new Promise((r) => setTimeout(r, loadDelayMs));
+    // Poll inspectRecommendState until detailOpen=true，最多 1.5s。
+    // 替代旧的固定 4-10s loadDelay：popup 实际打开通常 200-600ms，老逻辑等于平均空耗 5s+。
+    await this.#waitForPopupOpen({ runId, runner, timeoutMs: 1500, pollIntervalMs: 150 });
 
-    // Simulate human reading the resume detail
+    // Simulate human reading the resume detail.
+    // 默认压到 800-2500ms：scrollAndReadResumeDetail 内部本身有 1-3s/段的滚动节奏，
+    // 这里不再叠 3-10s 纯 sleep，反风控的"看起来像人"由滚动行为承担。
     if (this.readingDelayMin > 0) {
       const readingDelayMs = this.readingDelayMin + Math.random() * (this.readingDelayMax - this.readingDelayMin);
       await new Promise((r) => setTimeout(r, readingDelayMs));
     }
 
     return true;
+  }
+
+  async #waitForPopupOpen({ runId, runner, timeoutMs = 1500, pollIntervalMs = 150 }) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const state = await runner.inspectRecommendState({ runId });
+        if (state?.ok && state.detailOpen) return true;
+      } catch (_) {
+        // transient — keep polling
+      }
+      await new Promise((r) => setTimeout(r, pollIntervalMs));
+    }
+    return false;
   }
 
   async #greetInOpenPopup({ runId, jobKey, bossEncryptGeekId, candidateName, runner }) {

@@ -126,8 +126,10 @@ const sourceLoopService = (config.sourceLoopEnabled && bossCliRunner)
     computeUsePushService,
     bossAuthStateService,
     targetCount: config.sourceLoopTargetCount,
-    candidateDelayMin: config.loopDelayMin,
-    candidateDelayMax: config.loopDelayMax
+    maxSkips: config.sourceLoopMaxSkips,
+    consecutiveSkipsLimit: config.sourceLoopConsecutiveSkipsLimit,
+    candidateDelayMin: config.sourceCandidateDelayMin,
+    candidateDelayMax: config.sourceCandidateDelayMax
   })
   : null;
 

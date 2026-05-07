@@ -36,9 +36,15 @@ function buildConfig(env = process.env) {
     chromeDownloadDir: readOptionalEnv(env, 'CHROME_DOWNLOAD_DIR'),
     sourceLoopEnabled: readBooleanEnv(env, 'SOURCE_LOOP_ENABLED', false),
     sourceLoopTargetCount: Number(readOptionalEnv(env, 'SOURCE_LOOP_TARGET_COUNT') || 3),
+    sourceLoopMaxSkips: Number(readOptionalEnv(env, 'SOURCE_LOOP_MAX_SKIPS') || 200),
+    sourceLoopConsecutiveSkipsLimit: Number(readOptionalEnv(env, 'SOURCE_LOOP_CONSECUTIVE_SKIPS_LIMIT') || 25),
     followupLoopMaxThreads: Number(readOptionalEnv(env, 'FOLLOWUP_LOOP_MAX_THREADS') || 3),
     loopDelayMin: Number(readOptionalEnv(env, 'LOOP_DELAY_MIN') || 4000),
     loopDelayMax: Number(readOptionalEnv(env, 'LOOP_DELAY_MAX') || 10000),
+    // source 寻源专用节奏；显著低于 followup 是因为详情读全文已经天然产生 1-3s/段的滚动节奏，
+    // 不需要再叠 4-10s 候选间停顿。要做平台兼容时回落到 LOOP_DELAY_*。
+    sourceCandidateDelayMin: Number(readOptionalEnv(env, 'SOURCE_CANDIDATE_DELAY_MIN') || 1500),
+    sourceCandidateDelayMax: Number(readOptionalEnv(env, 'SOURCE_CANDIDATE_DELAY_MAX') || 4000),
     workHoursStart: readNumberEnv(env, 'WORK_HOURS_START'),
     workHoursEnd: readNumberEnv(env, 'WORK_HOURS_END'),
     llmApiBase: readOptionalEnv(env, 'LLM_API_BASE'),

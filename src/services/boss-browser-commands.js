@@ -3458,8 +3458,10 @@ async function resetResumeCanvasCapture({
 }
 
 const SCROLL_STEP = 500;
-const MAX_SCROLL_STEPS = 48;
-const MAX_EMPTY_STREAK = 3;
+// 实际 BOSS 简历最长约 6000-8000px，12 段 × 500 = 6000px 已够覆盖 95% 案例。
+// 旧值 48 段是为了对付极端长简历，但平均会拖到 30s+，不划算。
+const MAX_SCROLL_STEPS = 12;
+const MAX_EMPTY_STREAK = 2;
 
 async function scrollAndReadResumeDetail({
   cdpClient,
@@ -3590,9 +3592,11 @@ async function scrollAndReadResumeDetail({
     });
   })()`;
 
-  // Phase 1: Wait for canvas first render (up to 4s)
-  for (let i = 0; i < 8; i++) {
-    await new Promise((r) => setTimeout(r, 500));
+  // Phase 1: Wait for canvas first render (up to 1.6s).
+  // 旧逻辑 8 × 500ms 顶满 4s，但 canvas 首屏 fillText 通常 200-800ms 就过 50 字阈值，
+  // 多余的等待是空耗。退到阈值就 break，最长 1.6s 也比之前快 60%。
+  for (let i = 0; i < 4; i++) {
+    await new Promise((r) => setTimeout(r, 400));
     try {
       const r = await evaluateJson({ cdpClient, targetId, urlPrefix, expression: readCapturesExpr });
       if (r.n > 50) break;
@@ -3630,11 +3634,12 @@ async function scrollAndReadResumeDetail({
       await evaluateJson({ cdpClient, targetId, urlPrefix, expression: buildScrollApplyExpr(pos, specs) });
     } catch (_) {}
 
-    // Wait for rendering to stabilize
+    // Wait for rendering to stabilize (up to 1.2s/segment).
+    // 旧逻辑 8 × 400ms 顶满 3.2s/段；但 fillText 流通常 300-800ms 就稳定，多扫等于空耗。
     let prev = 0;
     let stable = 0;
-    for (let i = 0; i < 8; i++) {
-      await new Promise((r) => setTimeout(r, 400));
+    for (let i = 0; i < 4; i++) {
+      await new Promise((r) => setTimeout(r, 300));
       try {
         const r = await evaluateJson({ cdpClient, targetId, urlPrefix, expression: readCapturesExpr });
         if (r.n > 0 && r.n === prev) {
