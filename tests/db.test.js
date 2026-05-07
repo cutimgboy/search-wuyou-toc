@@ -10,7 +10,7 @@ const targetDatabase = process.env.DATABASE_URL || 'postgresql://coldxiangyu:col
 
 test('database schema includes job custom requirement column', async () => {
   const schema = fs.readFileSync(
-    path.join(__dirname, '../src/db/schema.sql'),
+    path.join(__dirname, '../src/db/migrations/001_initial_schema.sql'),
     'utf8'
   );
 
