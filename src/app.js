@@ -2490,11 +2490,14 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       let query = `
         select bi.*, ba.boss_login_name, ba.display_name as boss_display_name,
                ba.hr_account_id, ha.name as hr_account_name,
-               t.name as tunnel_name, t.enabled as tunnel_enabled, t.status as tunnel_status
+               t.name as tunnel_name, t.enabled as tunnel_enabled, t.status as tunnel_status,
+               s.state as boss_auth_state, s.reason as boss_auth_reason,
+               s.evidence as boss_auth_evidence, s.changed_at as boss_auth_changed_at
         from browser_instances bi
         left join boss_accounts ba on ba.id = bi.boss_account_id
         left join hr_accounts ha on ha.id = ba.hr_account_id
         left join tunnels t on t.id = bi.tunnel_id
+        left join boss_account_auth_state s on s.boss_account_id = ba.id
       `;
       if (!isSystemAdmin(req.user)) {
         values.push(req.user.department_id);
@@ -2594,6 +2597,50 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       }
       await pool?.query('delete from browser_instances where id = $1', [req.params.id]);
       res.json({ ok: true });
+    } catch (error) { next(error); }
+  });
+
+  // --- BOSS 账号停摆状态（登录失效 / 风控验证）---
+  app.get('/api/admin/boss-auth-state', async (req, res, next) => {
+    try {
+      if (!req.user || !isAdminRole(req.user)) {
+        return res.status(403).json({ error: 'forbidden' });
+      }
+      if (!services.bossAuthState) return res.json({ items: [] });
+      const departmentId = isSystemAdmin(req.user) ? null : (req.user.department_id || null);
+      const items = await services.bossAuthState.listPaused({ departmentId });
+      res.json({ items });
+    } catch (error) { next(error); }
+  });
+
+  // 管理员手动恢复：HR 已经在 Chrome 里重新登录 / 完成验证后调用，
+  // 解除停摆状态并触发一次 catch-up tick 重新派任务。
+  app.post('/api/admin/boss-accounts/:id/auth-state/clear', async (req, res, next) => {
+    try {
+      if (!req.user || !isAdminRole(req.user)) {
+        return res.status(403).json({ error: 'forbidden' });
+      }
+      if (!services.bossAuthState) return res.status(503).json({ error: 'service_unavailable' });
+      const bossAccountId = Number(req.params.id);
+      if (!Number.isFinite(bossAccountId) || bossAccountId <= 0) {
+        return res.status(400).json({ error: 'invalid_id' });
+      }
+      // dept_admin 只能清自己部门的账号
+      if (!isSystemAdmin(req.user)) {
+        const r = await pool?.query(
+          `select ha.department_id
+           from boss_accounts ba
+           left join hr_accounts ha on ha.id = ba.hr_account_id
+           where ba.id = $1`,
+          [bossAccountId]
+        );
+        const deptId = r?.rows?.[0]?.department_id;
+        if (!deptId || Number(deptId) !== Number(req.user.department_id)) {
+          return res.status(403).json({ error: 'forbidden' });
+        }
+      }
+      const cleared = await services.bossAuthState.clearByBossAccount(bossAccountId);
+      res.json({ ok: cleared });
     } catch (error) { next(error); }
   });
 

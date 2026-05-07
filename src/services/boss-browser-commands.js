@@ -1621,6 +1621,9 @@ function buildSelectChatJobFilterExpression({ jobName }) {
         const path = (location.pathname || '') + ' ' + (document.title || '');
         const onSafe = /safe|verify|captcha|risk|滑块|验证/i.test(path);
         const bodySample = (document.body && document.body.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 240);
+        // 风控验证有时是模态弹框，URL 仍停留在 chat 页；DOM/文案兜底识别。
+        const onSafeModal = !!document.querySelector('.dialog-wrap.safe, .safe-dialog, [class*="safe-verify"], [class*="captcha-modal"], .verify-mask')
+          || /安全验证|完成验证|滑动验证|请完成以下验证/.test(bodySample);
         const chatShellHints = {
           hasConversation: !!document.querySelector('.chat-conversation, .chat-conversation-list, .chat-im-frame'),
           hasFrame: !!document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]')
@@ -1635,6 +1638,7 @@ function buildSelectChatJobFilterExpression({ jobName }) {
             readyState: document.readyState,
             onLogin,
             onSafe,
+            onSafeModal,
             chatShell: chatShellHints,
             bodySample
           }

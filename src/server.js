@@ -25,6 +25,7 @@ const { ChromeLauncher } = require('./services/chrome-launcher');
 const { buildBrowserStartupTargets } = require('./services/browser-startup-plan');
 const { ComputeUsePushService } = require('./services/compute-use-push-service');
 const { DiagnosticsService } = require('./services/diagnostics-service');
+const { BossAuthStateService } = require('./services/boss-auth-state-service');
 
 // Tunnel subsystem is lazy-required only when explicitly enabled, so the
 // module can be safely stripped from customer delivery images.
@@ -115,12 +116,15 @@ const computeUsePushService = new ComputeUsePushService({
   timeoutMs: config.computeUsePushTimeoutMs
 });
 
+const bossAuthStateService = new BossAuthStateService({ pool });
+
 const sourceLoopService = (config.sourceLoopEnabled && bossCliRunner)
   ? new SourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: llmEvaluatorProxy,
     computeUsePushService,
+    bossAuthStateService,
     targetCount: config.sourceLoopTargetCount,
     candidateDelayMin: config.loopDelayMin,
     candidateDelayMax: config.loopDelayMax
@@ -133,6 +137,7 @@ const followupLoopService = (config.sourceLoopEnabled && bossCliRunner)
     agentService,
     llmEvaluator: llmEvaluatorProxy,
     computeUsePushService,
+    bossAuthStateService,
     maxThreads: config.followupLoopMaxThreads,
     threadDelayMin: config.loopDelayMin,
     threadDelayMax: config.loopDelayMax
@@ -159,7 +164,8 @@ const schedulerService = new SchedulerService({
   followupLoopService,
   taskLock,
   browserInstanceManager,
-  tunnelService
+  tunnelService,
+  bossAuthStateService
 });
 const jobService = new JobService({ pool, agentService });
 agentService.jobService = jobService;
@@ -174,7 +180,8 @@ const app = createApp({
     scheduler: schedulerService,
     taskLock,
     tunnel: tunnelService,
-    diagnostics: new DiagnosticsService({ pool })
+    diagnostics: new DiagnosticsService({ pool }),
+    bossAuthState: bossAuthStateService
   },
   config,
   pool

@@ -2670,14 +2670,23 @@ function renderSysAdminBossAndBrowser(bossAccounts, browserInstances, hrOptions,
               const tunnelCell = bi.tunnel_id
                 ? `${bi.tunnel_name || ('#' + bi.tunnel_id)} <span class="badge ${bi.tunnel_status === 'online' ? 'badge-success' : ''}" style="font-size:11px">${bi.tunnel_status === 'online' ? '在线' : '离线'}</span>`
                 : '<span style="color:var(--text-muted,#999)">未绑定</span>';
+              const authPaused = bi.boss_auth_state && bi.boss_auth_state !== 'active';
+              const authLabel = { login_required: '需重新登录', verifying: '需完成验证', unknown: '账号异常' }[bi.boss_auth_state] || bi.boss_auth_state;
+              const authPill = authPaused
+                ? `<div style="margin-top:4px"><span class="badge badge-danger" style="font-size:11px">${authLabel}</span></div>`
+                : '';
+              const recoverBtn = authPaused && bi.boss_account_id
+                ? `<button class="btn-sm" style="background:#fee2e2;color:#b91c1c;border-color:#fecaca" onclick="clearBossAuthState(${bi.boss_account_id})">标记已恢复</button>`
+                : '';
               return `<tr>
                 <td>${bi.id}</td><td>${bi.instance_name || '-'}</td>
                 <td><code style="font-size:12px">${bi.cdp_endpoint}</code></td>
                 <td>${bi.boss_display_name || bi.boss_login_name || '-'}</td>
                 <td>${bi.hr_account_name || '-'}</td>
                 <td>${tunnelCell}</td>
-                <td><span class="badge ${statusCls}">${statusText}</span></td>
+                <td><span class="badge ${statusCls}">${statusText}</span>${authPill}</td>
                 <td>
+                  ${recoverBtn}
                   <button class="btn-sm" onclick='editBrowserInstance(${JSON.stringify(bi).replace(/'/g, "&#39;")})'>编辑</button>
                   <button class="btn-sm" onclick="checkBrowserInstance(${bi.id})">检测</button>
                   <button class="btn-sm" onclick="openLiveView(${bi.id})">运行控制台</button>
@@ -3433,6 +3442,17 @@ async function deleteBrowserInstance(id) {
   if (!confirm('确定删除该浏览器实例？')) return;
   try {
     await fetchJson('/api/admin/browser-instances/' + id, { method: 'DELETE' });
+    await loadData();
+  } catch (err) { alert(err.message); }
+}
+
+// 解除 BOSS 账号自动停摆状态：HR 已经重新登录 / 完成验证后由管理员点击。
+// 后端会清除 boss_account_auth_state 行并触发一次 catch-up 派单。
+async function clearBossAuthState(bossAccountId) {
+  if (!bossAccountId) return;
+  if (!confirm('确认 HR 已经重新登录或完成验证？这会立即恢复对该账号派任务。')) return;
+  try {
+    await fetchJson(`/api/admin/boss-accounts/${bossAccountId}/auth-state/clear`, { method: 'POST' });
     await loadData();
   } catch (err) { alert(err.message); }
 }
@@ -6369,6 +6389,8 @@ const DIAG_SEVERITY_STYLE = {
 
 // 把 message 里的英文错误码翻成 HR/管理员能看懂的"现象"。
 const DIAG_MESSAGE_RULES = [
+  { match: /^paused_after_login_required:/,             label: '账号已自动停摆·登录失效',                hint: 'HR 需重新登录后由管理员"标记已恢复"才会再派任务' },
+  { match: /^paused_after_verifying:/,                  label: '账号已自动停摆·待完成验证',              hint: 'HR 需在 Chrome 中完成安全验证后由管理员"标记已恢复"' },
   { match: /boss_target_not_found/,                     label: '浏览器未连上 BOSS 目标 tab',           hint: '需要重启浏览器实例或检查 HR 是否登录' },
   { match: /browser_bind_failed/,                       label: '浏览器绑定失败',                          hint: '检查 Chrome 进程 / CDP 端口 / tunnel 状态' },
   { match: /boss_chat_job_dropdown_not_found/,          label: '聊天页职位下拉未渲染',                    hint: '常见于登录失效、风控页、SPA 慢加载' },
@@ -6423,9 +6445,17 @@ function diagBuildSignalTags(item) {
   const fd = item.filterDetails;
   if (fd) {
     if (fd.onLogin) tags.push({ label: '登录失效', tone: 'critical' });
-    if (fd.onSafe) tags.push({ label: '触发风控页', tone: 'critical' });
+    if (fd.onSafe || fd.onSafeModal) tags.push({ label: '触发风控页', tone: 'critical' });
     if (fd.chatShell && fd.chatShell.hasFrame === false) tags.push({ label: 'chat frame 缺失', tone: 'high' });
     if (fd.readyState && fd.readyState !== 'complete') tags.push({ label: `readyState=${fd.readyState}`, tone: 'medium' });
+  }
+  // 后端在失败收口处把账号停摆原因写入 payload.pausedReason；这一类失败之后
+  // 调度器不会再派任务，标记给 admin 看，避免误以为系统还在重复失败。
+  const pausedReason = item.payload && typeof item.payload === 'object' ? item.payload.pausedReason : null;
+  if (pausedReason === 'login_required') {
+    tags.push({ label: '已自动停摆·待重新登录', tone: 'critical' });
+  } else if (pausedReason === 'verifying') {
+    tags.push({ label: '已自动停摆·待完成验证', tone: 'critical' });
   }
   // payload 里可能有 reason 字段
   const reason = item.payload && typeof item.payload === 'object' ? item.payload.reason : null;

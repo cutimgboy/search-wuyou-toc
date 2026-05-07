@@ -36,6 +36,7 @@ class SourceLoopService {
     agentService,
     llmEvaluator,
     computeUsePushService = null,
+    bossAuthStateService = null,
     targetCount = 5,
     maxSkips = 30,
     candidateDelayMin = 500,
@@ -49,6 +50,7 @@ class SourceLoopService {
     this.agentService = agentService;
     this.llmEvaluator = llmEvaluator;
     this.computeUsePushService = computeUsePushService;
+    this.bossAuthStateService = bossAuthStateService;
     this.targetCount = targetCount;
     this.maxSkips = maxSkips;
     this.candidateDelayMin = candidateDelayMin;
@@ -945,17 +947,37 @@ class SourceLoopService {
     const basePayload = { ...stats, ...(extraPayload || {}) };
     if (screenshotPath) basePayload.screenshotPath = screenshotPath;
 
+    // 同 followup：登录失效 / 风控验证命中即把账号置为停摆，并贴标签。
+    let finalMessage = message;
+    if (this.bossAuthStateService && basePayload.filterDetails) {
+      try {
+        const hrAccountId = await this.agentService._resolveHrAccountIdFromRun(runId);
+        const decision = await this.bossAuthStateService.markIfDetected({
+          hrAccountId,
+          runId,
+          filterDetails: basePayload.filterDetails,
+          screenshotPath: basePayload.screenshotPath || null
+        });
+        if (decision) {
+          basePayload.pausedReason = decision.state;
+          finalMessage = `paused_after_${decision.state}:${message}`;
+        }
+      } catch (_) {
+        // Non-fatal
+      }
+    }
+
     await this.#recordEvent(runId, {
       eventId: `source-loop-fail:${runId}`,
       eventType: 'source_loop_failed',
       stage: 'source_loop',
-      message,
+      message: finalMessage,
       payload: basePayload
     });
 
     await this.agentService.failRun({
       runId,
-      message,
+      message: finalMessage,
       payload: {
         targetCount: this.targetCount,
         achievedCount: stats.greeted,

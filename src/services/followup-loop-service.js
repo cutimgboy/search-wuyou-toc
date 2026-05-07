@@ -26,6 +26,7 @@ class FollowupLoopService {
     agentService,
     llmEvaluator,
     computeUsePushService = null,
+    bossAuthStateService = null,
     projectRoot = path.resolve(__dirname, '..', '..'),
     maxThreads = 20,
     threadDelayMin = 600,
@@ -45,6 +46,7 @@ class FollowupLoopService {
     this.agentService = agentService;
     this.llmEvaluator = llmEvaluator;
     this.computeUsePushService = computeUsePushService;
+    this.bossAuthStateService = bossAuthStateService;
     this.projectRoot = projectRoot;
     this.maxThreads = maxThreads;
     this.threadDelayMin = threadDelayMin;
@@ -2328,15 +2330,36 @@ class FollowupLoopService {
     const payload = { ...stats, ...(extraPayload || {}) };
     if (screenshotPath && !payload.screenshotPath) payload.screenshotPath = screenshotPath;
 
+    // 失败收口处统一检测登录失效 / 风控验证：命中即把账号置为停摆，
+    // 并在错误消息上贴 paused_after_<state> 标签，让诊断页能直接归因。
+    let finalMessage = message;
+    if (this.bossAuthStateService && payload.filterDetails) {
+      try {
+        const hrAccountId = await this.agentService._resolveHrAccountIdFromRun(runId);
+        const decision = await this.bossAuthStateService.markIfDetected({
+          hrAccountId,
+          runId,
+          filterDetails: payload.filterDetails,
+          screenshotPath: payload.screenshotPath || null
+        });
+        if (decision) {
+          payload.pausedReason = decision.state;
+          finalMessage = `paused_after_${decision.state}:${message}`;
+        }
+      } catch (err) {
+        // Non-fatal: 检测/写入异常不应阻塞失败上报
+      }
+    }
+
     await this.#recordEvent(runId, {
       eventId: `followup-loop-fail:${runId}`,
       eventType: 'followup_loop_failed',
       stage: 'followup_loop',
-      message,
+      message: finalMessage,
       payload
     });
 
-    await this.agentService.failRun({ runId, message, payload });
+    await this.agentService.failRun({ runId, message: finalMessage, payload });
   }
 
   async #recordEvent(runId, { eventId, eventType, stage, message, payload }) {

@@ -9,6 +9,7 @@ class SchedulerService {
     taskLock = null,
     browserInstanceManager = null,
     tunnelService = null,
+    bossAuthStateService = null,
     staleLockMs = 30 * 60 * 1000
   }) {
     this.pool = pool;
@@ -18,6 +19,7 @@ class SchedulerService {
     this.taskLock = taskLock;
     this.browserInstanceManager = browserInstanceManager;
     this.tunnelService = tunnelService;
+    this.bossAuthStateService = bossAuthStateService;
     this._tickTimer = null;
     this._abortControllers = new Map();
     this._workConfigCache = new Map();
@@ -27,6 +29,8 @@ class SchedulerService {
       : 0;
     // Per-HR "offline notified" memory — so we log/alert only on status transitions.
     this._tunnelOfflineNotified = new Set();
+    // 同样的去抖思路：HR 只在跨越 active⇄paused 边界时 log 一次。
+    this._authPausedNotified = new Set();
     // When a tunnel comes back online, replay skipped tasks immediately.
     if (this.tunnelService && typeof this.tunnelService.on === 'function') {
       this.tunnelService.on('online', ({ tunnelId }) => {
@@ -39,6 +43,41 @@ class SchedulerService {
         console.warn(`[scheduler] tunnel ${tunnelId} went offline — HR tasks bound to this tunnel will be skipped until it reconnects`);
       });
     }
+    // 当 BOSS 账号停摆状态被管理员清掉时，立即触发一次 catch-up tick。
+    if (this.bossAuthStateService && typeof this.bossAuthStateService.on === 'function') {
+      this.bossAuthStateService.on('recovered', ({ hrAccountId }) => {
+        if (hrAccountId) this._authPausedNotified.delete(Number(hrAccountId));
+        console.log(`[scheduler] boss auth state cleared for hr ${hrAccountId || '?'} — triggering catch-up tick`);
+        Promise.resolve().then(() => this.#tick()).catch(() => {});
+      });
+    }
+  }
+
+  // 与 _ensureTunnelReady 对称的"BOSS 账号是否登录有效"闸门。
+  // 命中停摆状态返回 false，调度器据此跳过派单。
+  async _ensureBossAuthReady(hrAccountId, { contextLabel = 'task' } = {}) {
+    if (!this.bossAuthStateService || !hrAccountId) return true;
+    let row;
+    try {
+      row = await this.bossAuthStateService.getStateByHr(hrAccountId);
+    } catch (err) {
+      console.warn(`[scheduler] boss auth readiness check failed for hr_account ${hrAccountId}: ${err.message}`);
+      return true; // fail-open
+    }
+    const key = Number(hrAccountId);
+    if (!row) {
+      if (this._authPausedNotified.delete(key)) {
+        console.log(`[scheduler] boss auth for hr_account ${hrAccountId} recovered; resuming dispatch`);
+      }
+      return true;
+    }
+    if (!this._authPausedNotified.has(key)) {
+      this._authPausedNotified.add(key);
+      console.warn(
+        `[scheduler] skipping ${contextLabel} for hr_account ${hrAccountId}: boss_auth_state=${row.state} (${row.reason || 'no_reason'})`
+      );
+    }
+    return false;
   }
 
   // Returns true when safe to dispatch a run for hrAccountId.
@@ -282,6 +321,9 @@ class SchedulerService {
         // offline, skip dispatch entirely rather than creating a run that will fail.
         if (!(await this._ensureTunnelReady(hrAccountId, { contextLabel: 'queue dispatch' }))) continue;
 
+        // BOSS 登录失效 / 风控验证闸门：避免对同一 HR 反复派出注定失败的任务。
+        if (!(await this._ensureBossAuthReady(hrAccountId, { contextLabel: 'queue dispatch' }))) continue;
+
         const nextTask = await this.#pickNextTask(roster, hrAccountId, now);
         if (!nextTask) continue;
 
@@ -316,6 +358,7 @@ class SchedulerService {
 
         if (this.#shouldRunNow(schedule, now)) {
           if (!(await this._ensureTunnelReady(hrAccountId, { contextLabel: `schedule ${schedule.id}` }))) continue;
+          if (!(await this._ensureBossAuthReady(hrAccountId, { contextLabel: `schedule ${schedule.id}` }))) continue;
           try {
             await this.triggerSchedule(schedule.id);
           } catch (triggerError) {
