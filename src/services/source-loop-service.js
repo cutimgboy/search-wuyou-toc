@@ -838,45 +838,71 @@ class SourceLoopService {
       // Non-fatal
     }
 
-    // Scroll the card into view and get fresh coordinates
-    let clickX = candidate.cardX;
-    let clickY = candidate.cardY;
-    try {
-      const scrollResult = await runner.scrollCardIntoView({
-        runId,
-        cardIndex: candidate.index
-      });
-      if (scrollResult?.cardX && scrollResult?.cardY) {
-        clickX = scrollResult.cardX;
-        clickY = scrollResult.cardY;
+    // 单次 click+wait 偶发会 miss（卡片渲染挤压、广告条覆盖、点中 padding 装饰区），
+    // 6s 等不来 popup 后落 card-text fallback 浪费一整轮。重试 2 次：第 1 次维持原
+    // 落点（1/3 宽 × 中间高），第 2 次 re-scroll 后把落点上移 cardY-40px 偏向头像/
+    // 姓名区，避开"已查看"badge 等装饰元素。retry 不改变 pre-flight 假设：popup 没
+    // 开就一定没残留，重复 scroll+click 安全。
+    const clickAttempts = [
+      { yOffset: 0 },
+      { yOffset: -40 }
+    ];
+
+    let popupReady = false;
+    for (let attempt = 0; attempt < clickAttempts.length; attempt++) {
+      const { yOffset } = clickAttempts[attempt];
+
+      let clickX = candidate.cardX;
+      let clickY = candidate.cardY;
+      try {
+        const scrollResult = await runner.scrollCardIntoView({
+          runId,
+          cardIndex: candidate.index
+        });
+        if (scrollResult?.cardX && scrollResult?.cardY) {
+          clickX = scrollResult.cardX;
+          clickY = scrollResult.cardY;
+        }
+      } catch (error) {
+        // Fall back to original coordinates
       }
-    } catch (error) {
-      // Fall back to original coordinates
+
+      try {
+        await runner.clickAtCoords({ runId, x: clickX, y: clickY + yOffset });
+      } catch (error) {
+        // Non-fatal: popup may still have opened
+      }
+
+      // 等 detailOpen=true。timeout 4s 容忍 Linux/Xvfb 慢加载（BOSS 简历 iframe 偶尔
+      // 2-3s 才填好首批 fillText，超时会被误判为没开）。pre-flight 已经验证过上轮
+      // popup 关闭，这里看到 detailOpen=true 必然是新 popup，不再做硬性身份校验；
+      // 身份不匹配只在打开后做一次软提醒，不阻断主流程。
+      popupReady = await this.#waitForPopupOpen({
+        runId,
+        runner,
+        timeoutMs: 4000,
+        pollIntervalMs: 200
+      });
+      if (popupReady) break;
+
+      if (attempt < clickAttempts.length - 1) {
+        await this.#recordEvent(runId, {
+          eventId: `source-loop-popup-retry:${runId}:${bossEncryptGeekId}:${attempt + 1}`,
+          eventType: 'source_loop_warning',
+          stage: 'source_loop',
+          message: `popup did not open on attempt ${attempt + 1}, retrying with shifted click point: ${candidateName}`,
+          payload: { bossEncryptGeekId, candidateName, attempt: attempt + 1 }
+        });
+      }
     }
 
-    try {
-      await runner.clickAtCoords({ runId, x: clickX, y: clickY });
-    } catch (error) {
-      // Non-fatal: popup may still have opened
-    }
-
-    // 等 detailOpen=true。timeout 拉到 4s 容忍 Linux/Xvfb 慢加载（之前 1.5s 太紧，
-    // BOSS 简历 iframe 偶尔 2-3s 才填好首批 fillText，超时会被误判为没开）。
-    // pre-flight 已经验证过上轮 popup 关闭，这里看到 detailOpen=true 必然是新 popup，
-    // 不再做硬性身份校验；身份不匹配只在打开后做一次软提醒，不阻断主流程。
-    const popupReady = await this.#waitForPopupOpen({
-      runId,
-      runner,
-      timeoutMs: 4000,
-      pollIntervalMs: 200
-    });
     if (!popupReady) {
       await this.#recordEvent(runId, {
         eventId: `source-loop-popup-not-open:${runId}:${bossEncryptGeekId}`,
         eventType: 'source_loop_error',
         stage: 'source_loop',
         message: `popup did not open for target candidate: ${candidateName}`,
-        payload: { bossEncryptGeekId, candidateName }
+        payload: { bossEncryptGeekId, candidateName, attempts: clickAttempts.length }
       });
       return false;
     }
