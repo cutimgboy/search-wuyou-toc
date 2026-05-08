@@ -66,8 +66,6 @@ class SourceLoopService {
     consecutiveSkipsLimit = 25,
     candidateDelayMin = 500,
     candidateDelayMax = 1_500,
-    readingDelayMin,
-    readingDelayMax,
     maxRunMs = 60 * 60 * 1000,
     projectRoot = path.resolve(__dirname, '..', '..')
   }) {
@@ -85,10 +83,6 @@ class SourceLoopService {
       : 0;
     this.candidateDelayMin = candidateDelayMin;
     this.candidateDelayMax = candidateDelayMax;
-    // readingDelay 是"看起来像人"的尾段沉默；scroll-and-read 本身已经制造 1-3s/段的活动节奏，
-    // 不再用 3-10s 主导耗时。仍保留可见的随机分布，避免节奏完全恒定。
-    this.readingDelayMin = readingDelayMin ?? (candidateDelayMin > 0 ? 800 : 0);
-    this.readingDelayMax = readingDelayMax ?? (candidateDelayMax > 0 ? 2_500 : 0);
     this.maxRunMs = Number.isFinite(maxRunMs) && maxRunMs > 0 ? maxRunMs : 0;
     this.projectRoot = projectRoot;
   }
@@ -319,7 +313,7 @@ class SourceLoopService {
         const delayMs = this.candidateDelayMin + Math.random() * (this.candidateDelayMax - this.candidateDelayMin);
         await new Promise((resolve) => setTimeout(resolve, delayMs));
         // 注意：不再做"每 3-6 个 +8-23s 长 idle"。规律性的周期 stall 本身就是
-        // 行为指纹特征，节奏多样性已由 readingDelay 自然分布提供。
+        // 行为指纹特征，节奏多样性由 candidateDelay + 滚动节奏 + LLM 抖动自然提供。
       }
 
       let listResult;
@@ -912,14 +906,9 @@ class SourceLoopService {
     // 残留路径）。但不让它把"已经开好的真 popup"误判成失败。
     this.#warnIfDetailMismatch({ runId, runner, bossEncryptGeekId, candidateName }).catch(() => {});
 
-    // Simulate human reading the resume detail.
-    // 默认压到 800-2500ms：scrollAndReadResumeDetail 内部本身有 1-3s/段的滚动节奏，
-    // 这里不再叠 3-10s 纯 sleep，反风控的"看起来像人"由滚动行为承担。
-    if (this.readingDelayMin > 0) {
-      const readingDelayMs = this.readingDelayMin + Math.random() * (this.readingDelayMax - this.readingDelayMin);
-      await new Promise((r) => setTimeout(r, readingDelayMs));
-    }
-
+    // 早先这里有 800-2500ms 的"模拟人读简历"空等。但 scrollAndReadResumeDetail 内
+    // 自带的分段滚动 + canvas 稳定等待已经构成可见的人类阅读节奏，再叠一段纯 sleep
+    // 是双重买单。candidateDelay 仍保留候选人之间的间隔抖动，反风控覆盖足够。
     return true;
   }
 
