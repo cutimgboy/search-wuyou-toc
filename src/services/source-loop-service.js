@@ -361,6 +361,13 @@ class SourceLoopService {
               if (recovered.diagnostic) listError.details = recovered.diagnostic;
               break;
             }
+            // boss_recommend_no_cards 时 iframe 已经存在，ensureRecommendFrameAlive 立刻返回 true，
+            // 没等到 BOSS 把卡片 hydrate 完。这里给一段递增的 backoff，让真正"卡片还在加载"
+            // 的偶发情形拿到 ~3-7s 的喘息时间，而不是 1-2s 内连烧 3 次失败。
+            if (/boss_recommend_no_cards/.test(msg)) {
+              const backoffMs = 2_500 + attempt * 1_500;
+              await new Promise((r) => setTimeout(r, backoffMs));
+            }
           }
         }
         if (!listDone) {

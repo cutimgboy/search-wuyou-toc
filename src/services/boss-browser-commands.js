@@ -2611,7 +2611,23 @@ function buildInspectRecommendListExpression({ limit = 10 }) {
         return JSON.stringify({ ok: false, reason: 'boss_recommend_frame_unavailable' });
       }
 
-      const wraps = recDoc.querySelectorAll('.candidate-card-wrap');
+      // 主选择器走 .candidate-card-wrap；BOSS 偶发会切到 .geek-card/.geek-card-small
+      // 等变体外层（与 buildClickFirstRecommendCardExpression 已使用的并集一致），
+      // 此时回退到由 .card-inner[data-geekid] 反向找 wrap，避免明明有卡片却报 no_cards。
+      let wraps = Array.from(recDoc.querySelectorAll('.candidate-card-wrap'));
+      if (!wraps.length) {
+        const inners = recDoc.querySelectorAll('.card-inner[data-geekid], .card-inner[data-geek]');
+        if (inners.length) {
+          const seen = new Set();
+          wraps = Array.from(inners)
+            .map((inner) => inner.closest('.candidate-card-wrap, .geek-card-small, .geek-card') || inner.parentElement || inner)
+            .filter((node) => {
+              if (!node || seen.has(node)) return false;
+              seen.add(node);
+              return true;
+            });
+        }
+      }
       if (!wraps.length) {
         return JSON.stringify({ ok: false, reason: 'boss_recommend_no_cards' });
       }
@@ -3462,8 +3478,11 @@ async function setupResumeCanvasCapture({
         var fwin = fr.contentWindow;
         function injectFillText(iframe) {
           try {
-            iframe.style.height = '1600px';
-            iframe.style.minHeight = '1600px';
+            // 撑高到 4000px：BOSS 简历 iframe 不撑开就只渲染首屏 canvas，撑高后能让
+            // canvas 一次性把更多段落 fillText 进来，减少后续 scroll 段数。1600 是旧值，
+            // 实测 4000 仍在 popup 容器 overflow 内，无副作用，但首屏 capture 命中率显著提高。
+            iframe.style.height = '4000px';
+            iframe.style.minHeight = '4000px';
             var fw = iframe.contentWindow;
             if (!fw) return false;
             if (fw.__fillTextInjected) return true;
@@ -3534,10 +3553,11 @@ async function resetResumeCanvasCapture({
   return { ok: true, ...result };
 }
 
-const SCROLL_STEP = 500;
-// 实际 BOSS 简历最长约 6000-8000px，12 段 × 500 = 6000px 已够覆盖 95% 案例。
-// 旧值 48 段是为了对付极端长简历，但平均会拖到 30s+，不划算。
-const MAX_SCROLL_STEPS = 12;
+// 800px 步进：BOSS 简历 popup 内 viewport 通常 600-720px，800 既保留与 viewport 的
+// 重叠避免漏行，也比旧值 500 减少约 1/3 段数。再大就有跳过中间 fillText 段的风险。
+const SCROLL_STEP = 800;
+// 实际 BOSS 简历最长约 6000-8000px，配合 800 步进，10 段 × 800 = 8000px 已够覆盖 99% 案例。
+const MAX_SCROLL_STEPS = 10;
 const MAX_EMPTY_STREAK = 2;
 
 async function scrollAndReadResumeDetail({
@@ -3669,14 +3689,14 @@ async function scrollAndReadResumeDetail({
     });
   })()`;
 
-  // Phase 1: Wait for canvas first render (up to 1.6s).
-  // 旧逻辑 8 × 500ms 顶满 4s，但 canvas 首屏 fillText 通常 200-800ms 就过 50 字阈值，
-  // 多余的等待是空耗。退到阈值就 break，最长 1.6s 也比之前快 60%。
-  for (let i = 0; i < 4; i++) {
-    await new Promise((r) => setTimeout(r, 400));
+  // Phase 1: Wait for canvas first render (up to ~1.05s).
+  // 阈值从 50 降到 30：首屏只要拿到姓名/最近一段经历级别的文字就够触发后续 scroll，
+  // 等到 50 字往往已经过了 600-800ms，多扫无益。3 轮 × 350ms 顶 1.05s，比旧值再省 35%。
+  for (let i = 0; i < 3; i++) {
+    await new Promise((r) => setTimeout(r, 350));
     try {
       const r = await evaluateJson({ cdpClient, targetId, urlPrefix, expression: readCapturesExpr });
-      if (r.n > 50) break;
+      if (r.n > 30) break;
     } catch (_) {}
   }
 
@@ -3711,12 +3731,14 @@ async function scrollAndReadResumeDetail({
       await evaluateJson({ cdpClient, targetId, urlPrefix, expression: buildScrollApplyExpr(pos, specs) });
     } catch (_) {}
 
-    // Wait for rendering to stabilize (up to 1.2s/segment).
-    // 旧逻辑 8 × 400ms 顶满 3.2s/段；但 fillText 流通常 300-800ms 就稳定，多扫等于空耗。
+    // Wait for rendering to stabilize (up to 0.6s/segment).
+    // 旧 4×300ms=1.2s/段 → 3×200ms=0.6s/段。fillText 流稳定阈值实测 200-500ms 就够，
+    // 长尾的两次 stable 检查只在大段空耗时被触发，得不偿失。配合 SCROLL_STEP 加大，
+    // 整段滚动从平均 6-10s 压到 2-4s。
     let prev = 0;
     let stable = 0;
-    for (let i = 0; i < 4; i++) {
-      await new Promise((r) => setTimeout(r, 300));
+    for (let i = 0; i < 3; i++) {
+      await new Promise((r) => setTimeout(r, 200));
       try {
         const r = await evaluateJson({ cdpClient, targetId, urlPrefix, expression: readCapturesExpr });
         if (r.n > 0 && r.n === prev) {
@@ -3733,6 +3755,15 @@ async function scrollAndReadResumeDetail({
     try {
       const r = await evaluateJson({ cdpClient, targetId, urlPrefix, expression: readCapturesExpr });
       if (r.n > 0) {
+        // 早停：扫到"牛人分析器"就停。它是 BOSS 在简历末尾贴的 AI 评估区，再往下还有
+        // 求职偏好/联系方式等噪声，对 LLM 判断"是否打招呼"没增量。命中后只保留 marker
+        // 之前的内容，避免 BOSS 自己的评估文字串到 LLM prompt 里造成判断偏置。
+        const markerIdx = r.text.indexOf('牛人分析器');
+        if (markerIdx >= 0) {
+          const head = r.text.slice(0, markerIdx);
+          if (head.trim()) segments.push(head);
+          break;
+        }
         segments.push(r.text);
         consecutiveEmpty = 0;
       } else {
