@@ -66,8 +66,8 @@ class ComputeUsePushService {
     if (!payload) {
       return { ok: false, skipped: true, reason: 'empty_payload' };
     }
-    if (!payload.displayId) {
-      return { ok: false, skipped: true, reason: 'display_id_missing' };
+    if (!payload.sourcing_account || !payload.sourcing_job_code) {
+      return { ok: false, skipped: true, reason: 'sourcing_context_missing' };
     }
     return this.#send(payload, scene);
   }
@@ -76,23 +76,16 @@ class ComputeUsePushService {
     const url = `${this.apiBase}${this.path}`;
     const headers = {
       'Content-Type': 'application/json',
-      'Authorization': this.#normalizeAuthorization(this.authorization),
-      'X-Tenant-Uid': this.tenantUid,
-      'X-Member-Uid': this.memberUid
+      'Authorization': this.#normalizeAuthorization(this.authorization)
     };
-    if (this.userUid) headers['X-User-Uid'] = this.userUid;
-    if (this.memberDataScope) headers['X-Member-Data-Scope'] = this.memberDataScope;
+    if (payload.request_id) {
+      headers['X-Trace-Id'] = payload.request_id;
+    }
 
     const fetchOptions = {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        displayId: payload.displayId,
-        tenantId: this.tenantUid,
-        resumeData: typeof payload.resumeData === 'string'
-          ? payload.resumeData
-          : JSON.stringify(payload.resumeData)
-      })
+      body: JSON.stringify(payload)
     };
 
     if (this.timeoutMs > 0 && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
@@ -137,106 +130,123 @@ class ComputeUsePushService {
   }
 
   #buildSourcePayload({ jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText, decision } = {}) {
-    const displayId = resolveDisplayId(jobContext);
-    if (!displayId) return null;
+    const sourcingContext = resolveSourcingContext(jobContext);
+    if (!sourcingContext) return {};
 
-    const resumeData = {
-      resume_upload_source: 'boss_direct',
-      extra_data: safeStringify({
+    const name = normalizeText(candidateName) || normalizeText(parsedCard?.name);
+    const phone = normalizePhone(parsedCard?.phone);
+    const requestId = buildRequestId({
+      scene: 'source_loop_no_source',
+      sourcingAccount: sourcingContext.sourcingAccount,
+      sourcingJobCode: sourcingContext.sourcingJobCode,
+      bossEncryptGeekId,
+      phone
+    });
+
+    return stripEmptyFields({
+      request_id: requestId,
+      source_candidate_id: normalizeText(bossEncryptGeekId),
+      name,
+      phone,
+      city: normalizeText(parsedCard?.city),
+      education: normalizeText(parsedCard?.education),
+      experience: normalizeText(parsedCard?.experience),
+      sourcing_account: sourcingContext.sourcingAccount,
+      sourcing_job_code: sourcingContext.sourcingJobCode,
+      resume_text: fullResumeText ? String(fullResumeText).slice(0, 4000) : '',
+      extra: stripEmptyFields({
+        source: this.sourceLabel,
+        source_code: this.sourceCode,
+        channel_code: this.channelCode,
         scene: 'source_loop_no_source',
-        bossEncryptGeekId: bossEncryptGeekId || null,
-        decision: decision ? {
+        job_key: normalizeText(jobContext?.jobKey),
+        job_name: normalizeText(jobContext?.jobName),
+        boss_job_id: sourcingContext.sourcingJobCode,
+        hr_account_id: jobContext?.hrAccountId || null,
+        school: normalizeText(parsedCard?.school),
+        education: normalizeText(parsedCard?.education),
+        experience: normalizeText(parsedCard?.experience),
+        decision: decision ? stripEmptyFields({
           action: decision.action,
           tier: decision.tier,
           reason: decision.reason
-        } : null
-      }),
-      personal_info: {
-        name: candidateName || parsedCard?.name || '',
-        current_city_org: parsedCard?.city || '',
-        ...extractEducationFields(parsedCard?.education),
-        ...extractExperienceFields(parsedCard?.experience)
-      },
-      source: {
-        resume_source: this.sourceCode,
-        resume_source_org: this.sourceLabel,
-        resume_source_channel: this.channelCode
-      },
-      education_background: parsedCard?.school ? [{
-        school_name_org: parsedCard.school
-      }] : [],
-      self_description: fullResumeText ? {
-        description: String(fullResumeText).slice(0, 4000)
-      } : undefined
-    };
-
-    return { displayId, resumeData };
+        }) : null
+      })
+    });
   }
 
   #buildFollowupPayload({ jobContext, bossEncryptGeekId, sourceChannelId, candidateName, phone, wechat, resumePanel, attachment, occurredAt } = {}) {
-    const displayId = resolveDisplayId(jobContext);
-    if (!displayId) return null;
+    const sourcingContext = resolveSourcingContext(jobContext);
+    if (!sourcingContext) return {};
     if (!bossEncryptGeekId) return null;
 
-    const resumeData = {
-      resume_upload_source: 'boss_direct',
-      extra_data: safeStringify({
+    const normalizedPhone = normalizePhone(phone);
+    const requestId = buildRequestId({
+      scene: 'followup_loop_update',
+      sourcingAccount: sourcingContext.sourcingAccount,
+      sourcingJobCode: sourcingContext.sourcingJobCode,
+      bossEncryptGeekId,
+      phone: normalizedPhone
+    });
+
+    return stripEmptyFields({
+      request_id: requestId,
+      source_candidate_id: normalizeText(bossEncryptGeekId),
+      source_channel_id: normalizeIdValue(sourceChannelId),
+      name: normalizeText(candidateName) || normalizeText(resumePanel?.name),
+      phone: normalizedPhone,
+      wechat: normalizeText(wechat),
+      city: normalizeText(resumePanel?.city),
+      education: normalizeText(resumePanel?.degree),
+      experience: normalizeText(resumePanel?.experience),
+      sourcing_account: sourcingContext.sourcingAccount,
+      sourcing_job_code: sourcingContext.sourcingJobCode,
+      extra: stripEmptyFields({
+        source: this.sourceLabel,
+        source_code: this.sourceCode,
+        channel_code: this.channelCode,
         scene: 'followup_loop_update',
-        bossEncryptGeekId,
-        occurredAt: occurredAt || new Date().toISOString()
-      }),
-      personal_info: {
-        name: candidateName || resumePanel?.name || '',
-        phone: phone || '',
-        wechat: wechat || '',
-        current_city_org: resumePanel?.city || ''
-      },
-      source: {
-        resume_source: this.sourceCode,
-        resume_source_org: this.sourceLabel,
-        resume_source_channel: this.channelCode,
-        resume_source_channel_id: normalizeIdValue(sourceChannelId),
-        resume_source_channel_encode_id: bossEncryptGeekId
-      }
-    };
-
-    if (resumePanel?.degree) {
-      Object.assign(resumeData.personal_info, extractEducationFields(resumePanel.degree));
-    }
-    if (resumePanel?.experience) {
-      Object.assign(resumeData.personal_info, extractExperienceFields(resumePanel.experience));
-    }
-    if (resumePanel?.school) {
-      resumeData.education_background = [{ school_name_org: resumePanel.school }];
-    }
-
-    if (attachment && attachment.fileName) {
-      resumeData.attachment = [{
-        file_name: attachment.fileName,
-        url: attachment.url || '',
-        upload_time: formatDateTime(attachment.uploadTime || occurredAt || new Date()),
-        upload_type: 'primary',
-        source: 'candidate_upload',
-        file_type: attachment.fileType || 'application/pdf'
-      }];
-    }
-
-    // Strip empty personal_info fields to keep payload tidy
-    resumeData.personal_info = stripEmptyFields(resumeData.personal_info);
-
-    return { displayId, resumeData };
+        occurred_at: occurredAt || new Date().toISOString(),
+        job_key: normalizeText(jobContext?.jobKey),
+        job_name: normalizeText(jobContext?.jobName),
+        boss_job_id: sourcingContext.sourcingJobCode,
+        hr_account_id: jobContext?.hrAccountId || null,
+        school: normalizeText(resumePanel?.school),
+        attachment: buildAttachmentExtra(attachment, occurredAt)
+      })
+    });
   }
 }
 
-function resolveDisplayId(jobContext) {
-  if (!jobContext) return '';
-  return (
-    normalizeText(jobContext.jobName)
-    || jobContext.displayId
-    || jobContext.bossDisplayJobId
-    || jobContext.bossEncryptJobId
-    || ''
-  );
+function resolveSourcingContext(jobContext) {
+  const sourcingAccount = normalizeText(jobContext?.hrAccountName);
+  const sourcingJobCode = normalizeText(jobContext?.bossEncryptJobId);
+  if (!sourcingAccount || !sourcingJobCode) return null;
+  return { sourcingAccount, sourcingJobCode };
+}
+
+function buildRequestId({ scene, sourcingAccount, sourcingJobCode, bossEncryptGeekId, phone }) {
+  return [
+    normalizeText(scene),
+    normalizeText(sourcingAccount),
+    normalizeText(sourcingJobCode),
+    normalizeText(bossEncryptGeekId),
+    normalizePhone(phone)
+  ].filter(Boolean).join(':');
+}
+
+function normalizePhone(value) {
+  return normalizeText(value).replace(/\D/g, '');
+}
+
+function buildAttachmentExtra(attachment, occurredAt) {
+  if (!attachment || !attachment.fileName) return null;
+  return stripEmptyFields({
+    file_name: attachment.fileName,
+    url: attachment.url || '',
+    upload_time: formatDateTime(attachment.uploadTime || occurredAt || new Date()),
+    file_type: attachment.fileType || 'application/pdf'
+  });
 }
 
 function normalizeText(value) {
@@ -275,18 +285,6 @@ function formatDateTime(value) {
   return formatter.format(date).replace(',', '');
 }
 
-function extractEducationFields(value) {
-  const text = typeof value === 'string' ? value.trim() : '';
-  if (!text) return {};
-  return { education_org: text };
-}
-
-function extractExperienceFields(value) {
-  const text = typeof value === 'string' ? value.trim() : '';
-  if (!text) return {};
-  return { work_experience_org: text };
-}
-
 function stripEmptyFields(obj) {
   const result = {};
   for (const [key, value] of Object.entries(obj || {})) {
@@ -295,14 +293,6 @@ function stripEmptyFields(obj) {
     result[key] = value;
   }
   return result;
-}
-
-function safeStringify(value) {
-  try {
-    return JSON.stringify(value);
-  } catch (_) {
-    return '';
-  }
 }
 
 module.exports = {

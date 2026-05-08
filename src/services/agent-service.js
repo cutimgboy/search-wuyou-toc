@@ -1626,16 +1626,20 @@ class AgentService {
     const result = await this.pool.query(
       `
         select
-          job_name,
-          boss_encrypt_job_id,
-          city,
-          salary,
-          jd_text,
-          custom_requirement,
-          enterprise_knowledge,
-          recommend_filters
-        from jobs
-        where job_key = $1
+          j.job_key,
+          j.job_name,
+          j.boss_encrypt_job_id,
+          j.hr_account_id,
+          h.name as hr_account_name,
+          j.city,
+          j.salary,
+          j.jd_text,
+          j.custom_requirement,
+          j.enterprise_knowledge,
+          j.recommend_filters
+        from jobs j
+        left join hr_accounts h on h.id = j.hr_account_id
+        where j.job_key = $1
         limit 1
       `,
       [jobKey]
@@ -1647,8 +1651,11 @@ class AgentService {
 
     const row = result.rows[0];
     return {
+      jobKey: row.job_key || jobKey,
       jobName: row.job_name || '',
       bossEncryptJobId: row.boss_encrypt_job_id || '',
+      hrAccountId: row.hr_account_id || null,
+      hrAccountName: row.hr_account_name || '',
       city: row.city || '',
       salary: row.salary || '',
       jdText: row.jd_text || '',
