@@ -56,7 +56,7 @@ test('pushSourceResume skips when service disabled', async () => {
   assert.equal(fetchImpl.calls.length, 0);
 });
 
-test('pushSourceResume skips when displayId missing', async () => {
+test('pushSourceResume skips when sourcing context missing', async () => {
   const fetchImpl = makeMockFetch();
   const svc = baseService(fetchImpl);
   const result = await svc.pushSourceResume({
@@ -66,17 +66,25 @@ test('pushSourceResume skips when displayId missing', async () => {
   });
   assert.equal(result.ok, false);
   assert.equal(result.skipped, true);
-  assert.match(result.reason, /empty_payload|display_id_missing/);
+  assert.match(result.reason, /empty_payload|sourcing_context_missing/);
+  assert.equal(fetchImpl.calls.length, 0);
 });
 
-test('pushSourceResume builds no-source payload and calls API', async () => {
+test('pushSourceResume builds zhiliao sourcing candidate payload and calls API', async () => {
   const fetchImpl = makeMockFetch();
-  const svc = baseService(fetchImpl);
+  const svc = baseService(fetchImpl, { path: '/api/open/sourcing/candidates' });
   const result = await svc.pushSourceResume({
-    jobContext: { jobName: '健康顾问', bossEncryptJobId: 'JD-001' },
+    jobContext: {
+      jobKey: '健康顾问_BOSS001',
+      jobName: '健康顾问',
+      bossEncryptJobId: 'BOSS-JOB-001',
+      hrAccountId: 12,
+      hrAccountName: '重庆HR一组-王小红',
+      userEmail: 'wangxiaohong@example.com'
+    },
     bossEncryptGeekId: 'geek-1',
     candidateName: '张三',
-    parsedCard: { name: '张三', city: '北京', education: '本科', experience: '5年', school: '清华大学' },
+    parsedCard: { name: '张三', phone: '138 0013 8000', city: '北京', education: '本科', experience: '5年', school: '清华大学' },
     fullResumeText: '工作经历...',
     decision: { action: 'greet', tier: 'A', reason: '经验匹配' }
   });
@@ -85,30 +93,40 @@ test('pushSourceResume builds no-source payload and calls API', async () => {
   assert.equal(fetchImpl.calls.length, 1);
 
   const call = fetchImpl.calls[0];
-  assert.equal(call.url, 'http://example.com/api/v1/resume-process/compute-use-push');
+  assert.equal(call.url, 'http://example.com/api/open/sourcing/candidates');
   assert.equal(call.options.method, 'POST');
   assert.equal(call.options.headers['Authorization'], 'Bearer token-xyz');
-  assert.equal(call.options.headers['X-Tenant-Uid'], 'tenant_001');
-  assert.equal(call.options.headers['X-Member-Uid'], 'mem_001');
-  assert.equal(call.options.headers['X-User-Uid'], 'user_001');
-  assert.equal(call.options.headers['X-Member-Data-Scope'], 'all');
+  assert.equal(call.options.headers['X-Trace-Id'], 'source_loop_no_source:wangxiaohong@example.com:BOSS-JOB-001:geek-1:13800138000');
+  assert.equal(call.options.headers['X-Tenant-Uid'], undefined);
+  assert.equal(call.options.headers['X-Member-Uid'], undefined);
 
   const body = JSON.parse(call.options.body);
-  assert.equal(body.displayId, '健康顾问');
-  assert.equal(body.tenantId, 'tenant_001');
-  const resumeData = JSON.parse(body.resumeData);
-  assert.equal(resumeData.personal_info.name, '张三');
-  assert.equal(resumeData.source.resume_source_channel_id, undefined,
-    '无源简历不应带 resume_source_channel_id');
-  assert.equal(resumeData.source.resume_source, 'boss_zhipin');
-  assert.equal(resumeData.education_background[0].school_name_org, '清华大学');
+  assert.equal(body.phone, '13800138000');
+  assert.equal(body.name, '张三');
+  assert.equal(body.sourcing_account, 'wangxiaohong@example.com');
+  assert.equal(body.sourcing_job_code, 'BOSS-JOB-001');
+  assert.equal(body.request_id, 'source_loop_no_source:wangxiaohong@example.com:BOSS-JOB-001:geek-1:13800138000');
+  assert.equal(body.source_candidate_id, 'geek-1');
+  assert.equal(body.extra.source, 'Boss直聘');
+  assert.equal(body.extra.job_key, '健康顾问_BOSS001');
+  assert.equal(body.extra.boss_job_id, 'BOSS-JOB-001');
+  assert.equal(body.extra.hr_account_id, 12);
+  assert.equal(body.extra.education, '本科');
+  assert.equal(body.extra.school, '清华大学');
 });
 
-test('pushFollowupUpdate builds payload with channel id for upsert', async () => {
+test('pushFollowupUpdate builds zhiliao sourcing candidate payload with channel id', async () => {
   const fetchImpl = makeMockFetch();
-  const svc = baseService(fetchImpl);
+  const svc = baseService(fetchImpl, { path: '/api/open/sourcing/candidates' });
   const result = await svc.pushFollowupUpdate({
-    jobContext: { jobName: '健康顾问', bossEncryptJobId: 'JD-001' },
+    jobContext: {
+      jobKey: '健康顾问_BOSS001',
+      jobName: '健康顾问',
+      bossEncryptJobId: 'JD-001',
+      hrAccountId: 12,
+      hrAccountName: '重庆HR一组-王小红',
+      userEmail: 'wangxiaohong@example.com'
+    },
     bossEncryptGeekId: 'geek-42',
     sourceChannelId: '546910300',
     candidateName: '李四',
@@ -127,42 +145,50 @@ test('pushFollowupUpdate builds payload with channel id for upsert', async () =>
   assert.equal(result.ok, true);
   const call = fetchImpl.calls[0];
   const body = JSON.parse(call.options.body);
-  assert.equal(body.displayId, '健康顾问');
-  assert.equal(body.tenantId, 'tenant_001');
-  const resumeData = JSON.parse(body.resumeData);
-  assert.equal(resumeData.personal_info.phone, '13800138000');
-  assert.equal(resumeData.personal_info.wechat, 'wx_li4');
-  assert.equal(resumeData.personal_info.current_city_org, '上海');
-  assert.equal(resumeData.personal_info.education_org, '本科');
-  assert.equal(resumeData.personal_info.work_experience_org, '5年');
-  assert.equal(resumeData.source.resume_source_channel_id, '546910300');
-  assert.equal(resumeData.source.resume_source_channel_encode_id, 'geek-42');
-  assert.equal(resumeData.education_background[0].school_name_org, '复旦大学');
-  assert.equal(resumeData.attachment[0].file_name, 'li4.pdf');
-  assert.equal(resumeData.attachment[0].upload_time, '2026-04-20 18:00:00');
+  assert.equal(body.name, '李四');
+  assert.equal(body.phone, '13800138000');
+  assert.equal(body.wechat, 'wx_li4');
+  assert.equal(body.city, '上海');
+  assert.equal(body.education, '本科');
+  assert.equal(body.experience, '5年');
+  assert.equal(body.sourcing_account, 'wangxiaohong@example.com');
+  assert.equal(body.sourcing_job_code, 'JD-001');
+  assert.equal(body.request_id, 'followup_loop_update:wangxiaohong@example.com:JD-001:geek-42:13800138000');
+  assert.equal(body.source_candidate_id, 'geek-42');
+  assert.equal(body.source_channel_id, '546910300');
+  assert.equal(body.extra.source, 'Boss直聘');
+  assert.equal(body.extra.scene, 'followup_loop_update');
+  assert.equal(body.extra.job_key, '健康顾问_BOSS001');
+  assert.equal(body.extra.boss_job_id, 'JD-001');
+  assert.equal(body.extra.hr_account_id, 12);
+  assert.equal(body.extra.school, '复旦大学');
+  assert.equal(body.extra.attachment.file_name, 'li4.pdf');
+  assert.equal(body.displayId, undefined);
+  assert.equal(body.tenantId, undefined);
+  assert.equal(body.resumeData, undefined);
 });
 
-test('displayId falls back to bossEncryptJobId when jobName missing', async () => {
+test('pushSourceResume requires user email and BOSS job id', async () => {
   const fetchImpl = makeMockFetch();
   const svc = baseService(fetchImpl);
 
   const result = await svc.pushSourceResume({
-    jobContext: { bossEncryptJobId: 'JD-001' },
+    jobContext: { jobName: '健康顾问', bossEncryptJobId: 'JD-001' },
     bossEncryptGeekId: 'geek-1',
     candidateName: '张三'
   });
 
-  assert.equal(result.ok, true);
-  const body = JSON.parse(fetchImpl.calls[0].options.body);
-  assert.equal(body.displayId, 'JD-001');
-  assert.equal(body.tenantId, 'tenant_001');
+  assert.equal(result.ok, false);
+  assert.equal(result.skipped, true);
+  assert.match(result.reason, /sourcing_context_missing/);
+  assert.equal(fetchImpl.calls.length, 0);
 });
 
 test('pushFollowupUpdate skips when bossEncryptGeekId missing', async () => {
   const fetchImpl = makeMockFetch();
   const svc = baseService(fetchImpl);
   const result = await svc.pushFollowupUpdate({
-    jobContext: { bossEncryptJobId: 'JD-001' },
+    jobContext: { bossEncryptJobId: 'JD-001', userEmail: 'wangxiaohong@example.com' },
     candidateName: '李四',
     phone: '13800138000'
   });
@@ -175,7 +201,7 @@ test('push reports non-ok when API returns business error code', async () => {
   const fetchImpl = makeMockFetch({ ok: true, status: 200, code: '120005' });
   const svc = baseService(fetchImpl);
   const result = await svc.pushFollowupUpdate({
-    jobContext: { bossEncryptJobId: 'JD-001' },
+    jobContext: { bossEncryptJobId: 'JD-001', userEmail: 'wangxiaohong@example.com' },
     bossEncryptGeekId: 'geek-1',
     candidateName: '张三',
     phone: '13800138000'
@@ -188,7 +214,7 @@ test('authorization is not double-prefixed with Bearer', async () => {
   const fetchImpl = makeMockFetch();
   const svc = baseService(fetchImpl, { authorization: 'Bearer token-xyz' });
   await svc.pushFollowupUpdate({
-    jobContext: { bossEncryptJobId: 'JD-001' },
+    jobContext: { bossEncryptJobId: 'JD-001', userEmail: 'wangxiaohong@example.com' },
     bossEncryptGeekId: 'geek-1',
     candidateName: '张三',
     phone: '13800138000'

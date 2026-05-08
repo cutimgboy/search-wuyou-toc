@@ -6466,6 +6466,45 @@ test('PATCH /api/admin/users/:id rejects legacy enterprise_admin role with inval
   assert.equal(response.body.error, 'invalid_role');
 });
 
+
+test('AgentService job context includes HR account name and user email for candidate push', async () => {
+  const queries = [];
+  const pool = {
+    async query(sql, params = []) {
+      queries.push({ sql, params });
+      assert.match(sql, /left join hr_accounts/i);
+      assert.match(sql, /left join users/i);
+      return {
+        rows: [{
+          job_key: '健康顾问_BOSS001',
+          job_name: '健康顾问',
+          boss_encrypt_job_id: 'BOSS-JOB-001',
+          hr_account_id: 12,
+          hr_account_name: '重庆HR一组-王小红',
+          user_email: 'wangxiaohong@example.com',
+          city: '重庆',
+          salary: '8-10K',
+          jd_text: '负责客户咨询',
+          custom_requirement: '沟通能力强',
+          enterprise_knowledge: '企业知识',
+          recommend_filters: { active: 'recent' }
+        }]
+      };
+    }
+  };
+
+  const { AgentService } = require('../src/services/agent-service');
+  const service = new AgentService({ pool });
+  const context = await service._getJobNanobotContext('健康顾问_BOSS001');
+
+  assert.equal(context.jobKey, '健康顾问_BOSS001');
+  assert.equal(context.bossEncryptJobId, 'BOSS-JOB-001');
+  assert.equal(context.hrAccountId, 12);
+  assert.equal(context.hrAccountName, '重庆HR一组-王小红');
+  assert.equal(context.userEmail, 'wangxiaohong@example.com');
+  assert.deepEqual(queries[0].params, ['健康顾问_BOSS001']);
+});
+
 test('DELETE /api/admin/hr-accounts/:id removes work config before deleting HR account', async () => {
   const queries = [];
   const app = createAuthedApp({
