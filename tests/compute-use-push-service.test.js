@@ -79,7 +79,8 @@ test('pushSourceResume builds zhiliao sourcing candidate payload and calls API',
       jobName: '健康顾问',
       bossEncryptJobId: 'BOSS-JOB-001',
       hrAccountId: 12,
-      hrAccountName: '重庆HR一组-王小红'
+      hrAccountName: '重庆HR一组-王小红',
+      userEmail: 'wangxiaohong@example.com'
     },
     bossEncryptGeekId: 'geek-1',
     candidateName: '张三',
@@ -95,16 +96,16 @@ test('pushSourceResume builds zhiliao sourcing candidate payload and calls API',
   assert.equal(call.url, 'http://example.com/api/open/sourcing/candidates');
   assert.equal(call.options.method, 'POST');
   assert.equal(call.options.headers['Authorization'], 'Bearer token-xyz');
-  assert.equal(call.options.headers['X-Trace-Id'], 'source_loop_no_source:重庆HR一组-王小红:BOSS-JOB-001:geek-1:13800138000');
+  assert.equal(call.options.headers['X-Trace-Id'], 'source_loop_no_source:wangxiaohong@example.com:BOSS-JOB-001:geek-1:13800138000');
   assert.equal(call.options.headers['X-Tenant-Uid'], undefined);
   assert.equal(call.options.headers['X-Member-Uid'], undefined);
 
   const body = JSON.parse(call.options.body);
   assert.equal(body.phone, '13800138000');
   assert.equal(body.name, '张三');
-  assert.equal(body.sourcing_account, '重庆HR一组-王小红');
+  assert.equal(body.sourcing_account, 'wangxiaohong@example.com');
   assert.equal(body.sourcing_job_code, 'BOSS-JOB-001');
-  assert.equal(body.request_id, 'source_loop_no_source:重庆HR一组-王小红:BOSS-JOB-001:geek-1:13800138000');
+  assert.equal(body.request_id, 'source_loop_no_source:wangxiaohong@example.com:BOSS-JOB-001:geek-1:13800138000');
   assert.equal(body.source_candidate_id, 'geek-1');
   assert.equal(body.extra.source, 'Boss直聘');
   assert.equal(body.extra.job_key, '健康顾问_BOSS001');
@@ -123,7 +124,8 @@ test('pushFollowupUpdate builds zhiliao sourcing candidate payload with channel 
       jobName: '健康顾问',
       bossEncryptJobId: 'JD-001',
       hrAccountId: 12,
-      hrAccountName: '重庆HR一组-王小红'
+      hrAccountName: '重庆HR一组-王小红',
+      userEmail: 'wangxiaohong@example.com'
     },
     bossEncryptGeekId: 'geek-42',
     sourceChannelId: '546910300',
@@ -149,9 +151,9 @@ test('pushFollowupUpdate builds zhiliao sourcing candidate payload with channel 
   assert.equal(body.city, '上海');
   assert.equal(body.education, '本科');
   assert.equal(body.experience, '5年');
-  assert.equal(body.sourcing_account, '重庆HR一组-王小红');
+  assert.equal(body.sourcing_account, 'wangxiaohong@example.com');
   assert.equal(body.sourcing_job_code, 'JD-001');
-  assert.equal(body.request_id, 'followup_loop_update:重庆HR一组-王小红:JD-001:geek-42:13800138000');
+  assert.equal(body.request_id, 'followup_loop_update:wangxiaohong@example.com:JD-001:geek-42:13800138000');
   assert.equal(body.source_candidate_id, 'geek-42');
   assert.equal(body.source_channel_id, '546910300');
   assert.equal(body.extra.source, 'Boss直聘');
@@ -166,7 +168,7 @@ test('pushFollowupUpdate builds zhiliao sourcing candidate payload with channel 
   assert.equal(body.resumeData, undefined);
 });
 
-test('pushSourceResume requires HR account name and BOSS job id', async () => {
+test('pushSourceResume requires user email and BOSS job id', async () => {
   const fetchImpl = makeMockFetch();
   const svc = baseService(fetchImpl);
 
@@ -186,7 +188,7 @@ test('pushFollowupUpdate skips when bossEncryptGeekId missing', async () => {
   const fetchImpl = makeMockFetch();
   const svc = baseService(fetchImpl);
   const result = await svc.pushFollowupUpdate({
-    jobContext: { bossEncryptJobId: 'JD-001', hrAccountName: '重庆HR一组-王小红' },
+    jobContext: { bossEncryptJobId: 'JD-001', userEmail: 'wangxiaohong@example.com' },
     candidateName: '李四',
     phone: '13800138000'
   });
@@ -199,7 +201,7 @@ test('push reports non-ok when API returns business error code', async () => {
   const fetchImpl = makeMockFetch({ ok: true, status: 200, code: '120005' });
   const svc = baseService(fetchImpl);
   const result = await svc.pushFollowupUpdate({
-    jobContext: { bossEncryptJobId: 'JD-001', hrAccountName: '重庆HR一组-王小红' },
+    jobContext: { bossEncryptJobId: 'JD-001', userEmail: 'wangxiaohong@example.com' },
     bossEncryptGeekId: 'geek-1',
     candidateName: '张三',
     phone: '13800138000'
@@ -212,7 +214,7 @@ test('authorization is not double-prefixed with Bearer', async () => {
   const fetchImpl = makeMockFetch();
   const svc = baseService(fetchImpl, { authorization: 'Bearer token-xyz' });
   await svc.pushFollowupUpdate({
-    jobContext: { bossEncryptJobId: 'JD-001', hrAccountName: '重庆HR一组-王小红' },
+    jobContext: { bossEncryptJobId: 'JD-001', userEmail: 'wangxiaohong@example.com' },
     bossEncryptGeekId: 'geek-1',
     candidateName: '张三',
     phone: '13800138000'

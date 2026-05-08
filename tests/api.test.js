@@ -6467,12 +6467,13 @@ test('PATCH /api/admin/users/:id rejects legacy enterprise_admin role with inval
 });
 
 
-test('AgentService job context includes HR account name for candidate push', async () => {
+test('AgentService job context includes HR account name and user email for candidate push', async () => {
   const queries = [];
   const pool = {
     async query(sql, params = []) {
       queries.push({ sql, params });
       assert.match(sql, /left join hr_accounts/i);
+      assert.match(sql, /left join users/i);
       return {
         rows: [{
           job_key: '健康顾问_BOSS001',
@@ -6480,6 +6481,7 @@ test('AgentService job context includes HR account name for candidate push', asy
           boss_encrypt_job_id: 'BOSS-JOB-001',
           hr_account_id: 12,
           hr_account_name: '重庆HR一组-王小红',
+          user_email: 'wangxiaohong@example.com',
           city: '重庆',
           salary: '8-10K',
           jd_text: '负责客户咨询',
@@ -6499,6 +6501,7 @@ test('AgentService job context includes HR account name for candidate push', asy
   assert.equal(context.bossEncryptJobId, 'BOSS-JOB-001');
   assert.equal(context.hrAccountId, 12);
   assert.equal(context.hrAccountName, '重庆HR一组-王小红');
+  assert.equal(context.userEmail, 'wangxiaohong@example.com');
   assert.deepEqual(queries[0].params, ['健康顾问_BOSS001']);
 });
 

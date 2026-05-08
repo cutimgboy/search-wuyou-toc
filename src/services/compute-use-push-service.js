@@ -219,7 +219,7 @@ class ComputeUsePushService {
 }
 
 function resolveSourcingContext(jobContext) {
-  const sourcingAccount = normalizeText(jobContext?.hrAccountName);
+  const sourcingAccount = normalizeText(jobContext?.userEmail);
   const sourcingJobCode = normalizeText(jobContext?.bossEncryptJobId);
   if (!sourcingAccount || !sourcingJobCode) return null;
   return { sourcingAccount, sourcingJobCode };

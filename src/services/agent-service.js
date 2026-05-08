@@ -1631,6 +1631,7 @@ class AgentService {
           j.boss_encrypt_job_id,
           j.hr_account_id,
           h.name as hr_account_name,
+          u.email as user_email,
           j.city,
           j.salary,
           j.jd_text,
@@ -1639,6 +1640,7 @@ class AgentService {
           j.recommend_filters
         from jobs j
         left join hr_accounts h on h.id = j.hr_account_id
+        left join users u on u.id = h.user_id
         where j.job_key = $1
         limit 1
       `,
@@ -1656,6 +1658,7 @@ class AgentService {
       bossEncryptJobId: row.boss_encrypt_job_id || '',
       hrAccountId: row.hr_account_id || null,
       hrAccountName: row.hr_account_name || '',
+      userEmail: row.user_email || '',
       city: row.city || '',
       salary: row.salary || '',
       jdText: row.jd_text || '',
