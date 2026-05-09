@@ -3051,11 +3051,12 @@ function buildSelectRecommendJobExpression({ jobName, jobId = null }) {
       const targetName = ${JSON.stringify(jobName || '')};
       const targetJobId = ${JSON.stringify(jobId || '')};
 
-      // 在 .job-item 上抠稳定 ID。BOSS 的 DOM 结构在不同版本 / AB 实验下变过：
-      // 早期是 data-jobid，后来出现过 data-enc-job-id / data-encrypt-id / data-encryptjobid。
-      // a[href*="jobid="] 是兜底（侧栏 item 经常包一层 anchor 跳转）；Vue __vue__
-      // 实例上一般挂着完整 job 对象，最稳但不一定在所有页面都有。
-      const idAttrs = ['data-jobid', 'data-job-id', 'data-encjobid', 'data-enc-job-id', 'data-encryptjobid', 'data-encrypt-job-id', 'data-encryptid', 'data-encrypt-id'];
+      // 在 .job-item 上抠稳定 ID。实测 BOSS 当前版本用的是 **value** 属性（如
+      // value="731184f0097284910nV83Ni9FVFU"），而不是任何 data-*。idAttrs 把 value
+      // 放第一位；后面那串 data-* 候选保留是因为 BOSS 不同租户/AB 实验下 DOM 结构
+      // 历史上变过，作为防御性兜底。a[href*="jobid="] 与 __vue__ 实例数据是更老的
+      // 兜底路径。
+      const idAttrs = ['value', 'data-jobid', 'data-job-id', 'data-encjobid', 'data-enc-job-id', 'data-encryptjobid', 'data-encrypt-job-id', 'data-encryptid', 'data-encrypt-id'];
       function extractItemId(item) {
         for (const a of idAttrs) {
           const v = item.getAttribute(a);
