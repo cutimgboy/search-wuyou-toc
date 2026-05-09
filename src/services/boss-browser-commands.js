@@ -627,7 +627,6 @@ function buildRecommendDetailExpression() {
       'h1',
       'h2'
     ]);
-    const selectedCardName = resolveSelectedCardName(recDoc);
     // Look for greet/action button inside detailWrap first, then fallback to detail panel button
     let currentActionText = Array.from(detailWrap.querySelectorAll('button, a, .btn, .btn-v2'))
       .map((node) => (node.textContent || '').trim())
@@ -638,13 +637,16 @@ function buildRecommendDetailExpression() {
       currentActionText = panelBtn ? (panelBtn.textContent || '').trim() : null;
     }
 
+    // selectedCardName 之前在这里通过"找列表里 '继续沟通' 按钮的卡片"来回填身份——
+    // 但这等价于"上一个已 greet 的候选"，而不是"当前 detail 显示的候选"，
+    // 在 greet 完任何一个候选后会持续把 detail 误报成那张已 greet 的卡 → mismatch 误警。
+    // canvas 渲染下身份本来就拿不到，老实返回空，让上层把"无身份信号"当不可判定就好。
     return JSON.stringify({
       ok: true,
       bossEncryptGeekId: identityHints[0] || null,
-      name: detailName || selectedCardName,
+      name: detailName,
       detailFrameSrc,
       identityHints,
-      selectedCardName,
       currentActionText,
       hasExperienceSection: detailText.includes('工作经历'),
       hasEducationSection: detailText.includes('教育经历'),
@@ -661,31 +663,6 @@ function buildRecommendDetailExpression() {
       }
 
       return null;
-    }
-
-    function resolveSelectedCardName(doc) {
-      const highlighted = doc.querySelector('.similar-geek-wrap .title .font-hightlight, .similar-geek-wrap .title .font-highlight');
-      const highlightedText = (highlighted?.textContent || '').trim();
-      if (highlightedText) {
-        return highlightedText;
-      }
-
-      const continueButton = Array.from(doc.querySelectorAll('.card-list .btn, .card-list .btn-v2, .card-list button, .card-list a'))
-        .find((node) => (node.textContent || '').replace(/\\s+/g, ' ').trim() === '继续沟通');
-      if (!continueButton) {
-        return null;
-      }
-
-      const card = continueButton.closest('.candidate-card-wrap, .geek-card-small, .geek-card, .card-inner');
-      if (!card) {
-        return null;
-      }
-
-      return findFirstText(card, [
-        '.row.name-wrap .name',
-        '.name',
-        '[class*="name"]'
-      ]);
     }
 
     function collectIdentityHints({ detailSrc, directId }) {
@@ -2636,30 +2613,76 @@ function buildInspectRecommendListExpression({ limit = 10 }) {
       const candidates = [];
       const maxItems = Math.min(wraps.length, ${Number(limit)});
 
+      // 直接从 wrap 的结构化 DOM 拿字段：BOSS 推荐卡片把每个字段都放在独立 <span> 里
+      // （.base-info 行 4 个 span 用 <i.join-shape.line> 分隔，期望行同理用 <i.join-shape.dot> 分隔），
+      // 比起 innerText + 正则切割能稳定区分"年龄/经验/学历/在职状态"和"应届生 vs 26届"这种坑。
+      const trim = (s) => (s || '').replace(/\\s+/g, ' ').trim();
+      const directSpans = (root) => root
+        ? Array.from(root.children).filter((c) => c.tagName === 'SPAN').map((s) => trim(s.textContent))
+        : [];
+      const pickByPattern = (spans, regex) => spans.find((s) => regex.test(s)) || '';
+      const DEGREE_RE = /^(博士|硕士|本科|大专|高中|中专|中技|初中)$/;
+
       for (let i = 0; i < maxItems; i++) {
         const wrap = wraps[i];
         const inner = wrap.querySelector('.card-inner[data-geekid], .card-inner[data-geek]');
         const geekId = inner?.getAttribute('data-geekid') || inner?.getAttribute('data-geek') || '';
-        const text = (wrap.innerText || '').replace(/\\s+/g, ' ').trim();
+        const text = trim(wrap.innerText || '');
 
-        // Extract structured fields from DOM
-        const nameEl = wrap.querySelector('.name-wrap .name');
-        const name = nameEl ? (nameEl.textContent || '').trim() : '';
-        const salaryEl = wrap.querySelector('.salary-wrap span');
-        const salary = salaryEl ? (salaryEl.textContent || '').trim() : '';
-        const expectContent = wrap.querySelector('.expect-wrap .content');
-        const expectSpans = expectContent ? expectContent.querySelectorAll('span') : [];
-        const city = expectSpans.length ? (expectSpans[0].textContent || '').trim() : '';
-        const baseInfoEl = wrap.querySelector('.base-info');
-        const baseText = baseInfoEl ? (baseInfoEl.textContent || '').trim() : '';
-        const eduMatch = baseText.match(/(本科|大专|硕士|博士)/);
-        const education = eduMatch ? eduMatch[1] : '';
-        const expMatch = baseText.match(/(\\d+年(?:以上)?)/);
-        const experience = expMatch ? expMatch[1] : '';
+        const name = trim(wrap.querySelector('.name-wrap .name')?.textContent);
+        const activeText = trim(wrap.querySelector('.name-wrap .active-text')?.textContent);
+        const salary = trim(wrap.querySelector('.salary-wrap span')?.textContent);
+
+        // 性别走 svg use 的 xlink:href（icon-icon-man / icon-icon-women），无图标时留空。
+        let gender = '';
+        const genderUse = wrap.querySelector('.svg-icon.gender use, .avatar-wrap svg use');
+        if (genderUse) {
+          const href = genderUse.getAttribute('xlink:href') || genderUse.getAttribute('href') || '';
+          if (/woman|women/i.test(href)) gender = '女';
+          else if (/man/i.test(href)) gender = '男';
+        }
+
+        // 基础信息行：4 个 span 按 pattern 分类（避免依赖位置顺序）
+        const baseSpans = directSpans(wrap.querySelector('.join-text-wrap.base-info'));
+        const age = pickByPattern(baseSpans, /\\d+岁/);
+        let experience = pickByPattern(baseSpans, /\\d+年(?:以上)?|应届|在校/);
+        if (/应届|在校/.test(experience)) experience = '应届生';
+        const education = pickByPattern(baseSpans, DEGREE_RE);
+        const workStatus = baseSpans.find((s) => /在职|离职|失业|应届|随时到岗/.test(s) && !DEGREE_RE.test(s) && !/\\d+岁/.test(s) && !/\\d+年/.test(s)) || '';
+
+        // 期望行：城市 · 期望职位
+        const expectSpans = directSpans(wrap.querySelector('.expect-wrap .content .join-text-wrap'));
+        const city = expectSpans[0] || '';
+        const expectedPosition = expectSpans[1] || '';
+
+        const advantages = trim(wrap.querySelector('.geek-desc .content')?.textContent);
+        const tags = Array.from(wrap.querySelectorAll('.tags-wrap .tag-item'))
+          .map((t) => trim(t.textContent))
+          .filter(Boolean);
+
+        // 工作 / 教育经历：每条 timeline-item 含 .time 与 .content
+        const readTimeline = (selector) => Array.from(wrap.querySelectorAll(selector + ' .timeline-item'))
+          .map((item) => ({
+            time: trim(item.querySelector('.join-text-wrap.time')?.textContent),
+            content: trim(item.querySelector('.join-text-wrap.content')?.textContent)
+          }))
+          .filter((row) => row.time || row.content);
+        const workHistory = readTimeline('.timeline-wrap.work-exps');
+        const eduHistory = readTimeline('.timeline-wrap.edu-exps');
+
+        // 学校：取最近(=第一条)教育经历，"<学校> <专业> <学位>" 把末两段切掉就是学校。
+        // 极端只有 1-2 段时退化：1 段直接当学校，2 段第一段当学校。
+        let school = '';
+        if (eduHistory.length > 0) {
+          const parts = eduHistory[0].content.split(/\\s+/).filter(Boolean);
+          if (parts.length >= 3) school = parts.slice(0, parts.length - 2).join(' ');
+          else if (parts.length === 2) school = parts[0];
+          else if (parts.length === 1) school = parts[0];
+        }
 
         // Find greet button in the full wrap (not just card-inner)
         const greetBtn = wrap.querySelector('button.btn-greet, .btn-greet, .button-chat .btn-doc');
-        const greetBtnText = greetBtn ? (greetBtn.textContent || '').trim() : '';
+        const greetBtnText = trim(greetBtn?.textContent);
         const alreadyChatting = greetBtnText === '继续沟通';
         const hasGreetBtn = Boolean(greetBtn);
 
@@ -2681,9 +2704,19 @@ function buildInspectRecommendListExpression({ limit = 10 }) {
           geekId,
           name,
           salary,
-          city,
-          education,
+          gender,
+          activeText,
+          age,
           experience,
+          education,
+          workStatus,
+          city,
+          expectedPosition,
+          school,
+          advantages,
+          tags,
+          workHistory,
+          eduHistory,
           text: text.slice(0, 1500),
           alreadyChatting,
           hasGreetBtn,
@@ -4369,6 +4402,7 @@ module.exports = {
   clickFirstRecommendCard,
   switchRecommendToGridView,
   inspectRecommendList,
+  buildInspectRecommendListExpression,
   clickRecommendGreetByCoords,
   closeRecommendPopup,
   clickAtCoords,
