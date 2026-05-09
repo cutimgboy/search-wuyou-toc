@@ -3002,17 +3002,18 @@ async function selectRecommendJob({
   cdpClient,
   targetId,
   urlPrefix,
-  jobName
+  jobName,
+  jobId = null
 } = {}) {
-  if (!jobName) {
-    throw new Error('boss_recommend_job_name_required');
+  if (!jobName && !jobId) {
+    throw new Error('boss_recommend_job_identifier_required');
   }
 
   const result = await evaluateJson({
     cdpClient,
     targetId,
     urlPrefix,
-    expression: buildSelectRecommendJobExpression({ jobName })
+    expression: buildSelectRecommendJobExpression({ jobName, jobId })
   });
 
   if (!result?.ok) {
@@ -3029,7 +3030,7 @@ async function selectRecommendJob({
   return result;
 }
 
-function buildSelectRecommendJobExpression({ jobName }) {
+function buildSelectRecommendJobExpression({ jobName, jobId = null }) {
   return `(() => {
     try {
       const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
@@ -3047,27 +3048,116 @@ function buildSelectRecommendJobExpression({ jobName }) {
         return JSON.stringify({ ok: false, reason: 'boss_recommend_no_job_items' });
       }
 
-      const keyword = ${JSON.stringify(jobName)};
-      let target = null;
-      const available = [];
+      const targetName = ${JSON.stringify(jobName || '')};
+      const targetJobId = ${JSON.stringify(jobId || '')};
+
+      // 在 .job-item 上抠稳定 ID。BOSS 的 DOM 结构在不同版本 / AB 实验下变过：
+      // 早期是 data-jobid，后来出现过 data-enc-job-id / data-encrypt-id / data-encryptjobid。
+      // a[href*="jobid="] 是兜底（侧栏 item 经常包一层 anchor 跳转）；Vue __vue__
+      // 实例上一般挂着完整 job 对象，最稳但不一定在所有页面都有。
+      const idAttrs = ['data-jobid', 'data-job-id', 'data-encjobid', 'data-enc-job-id', 'data-encryptjobid', 'data-encrypt-job-id', 'data-encryptid', 'data-encrypt-id'];
+      function extractItemId(item) {
+        for (const a of idAttrs) {
+          const v = item.getAttribute(a);
+          if (v) return v;
+        }
+        const link = item.querySelector('a[href*="jobid="], a[href*="encryptId="], a[href*="encryptJobId="]');
+        if (link) {
+          const href = link.getAttribute('href') || '';
+          const m = href.match(/[?&](?:jobid|encryptId|encryptJobId)=([^&#]+)/i);
+          if (m) {
+            try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
+          }
+        }
+        try {
+          const v = item.__vue__;
+          if (v) {
+            const job = v.$props?.job || v.$data?.job || v.$props?.item || v.$data?.item || null;
+            if (job) {
+              const id = job.encryptId || job.encryptJobId || job.jobId || job.encJobId || '';
+              if (id) return String(id);
+            }
+          }
+        } catch (e) {}
+        return '';
+      }
+
+      const inventory = [];
       for (const item of items) {
         const text = (item.textContent || '').replace(/\\s+/g, ' ').trim();
-        available.push(text.slice(0, 80));
-        if (text.includes(keyword)) {
-          target = item;
+        inventory.push({ item, text, id: extractItemId(item) });
+      }
+      const available = inventory.map((row) => ({ text: row.text.slice(0, 80), id: row.id || null }));
+
+      let target = null;
+      let matchedBy = '';
+
+      // 1) 优先 jobId 精确匹配（强一致；DOM 顺序无关）
+      if (targetJobId) {
+        const idHit = inventory.find((row) => row.id && row.id === targetJobId);
+        if (idHit) {
+          target = idHit.item;
+          matchedBy = 'jobId';
+        }
+      }
+
+      // 2) 没拿到 ID 命中 → fallback 到 jobName 精确等值（不是 includes）；多于一个直接报 ambiguous，
+      //    防止"AI全栈工程师 / 高级AI全栈工程师"这类前后缀重叠误选。
+      if (!target && targetName) {
+        const exact = inventory.filter((row) => row.text === targetName);
+        if (exact.length === 1) {
+          target = exact[0].item;
+          matchedBy = 'exactText';
+        } else if (exact.length > 1) {
+          return JSON.stringify({
+            ok: false,
+            reason: 'boss_recommend_job_ambiguous_name',
+            jobName: targetName,
+            jobId: targetJobId || null,
+            count: exact.length,
+            available
+          });
+        }
+      }
+
+      // 3) 仍没命中 → 包含匹配，但要求**全局唯一**；多于一个仍按 ambiguous 报失败而不是覆盖式赋值。
+      //    旧实现就是栽在这里：includes + 循环覆盖，"全栈工程师" 关键词命中 4 个就把最后一个当目标。
+      if (!target && targetName) {
+        const sub = inventory.filter((row) => row.text.includes(targetName));
+        if (sub.length === 1) {
+          target = sub[0].item;
+          matchedBy = 'subText';
+        } else if (sub.length > 1) {
+          return JSON.stringify({
+            ok: false,
+            reason: 'boss_recommend_job_ambiguous_substring',
+            jobName: targetName,
+            jobId: targetJobId || null,
+            count: sub.length,
+            available
+          });
         }
       }
 
       if (!target) {
-        return JSON.stringify({ ok: false, reason: 'boss_recommend_job_not_found', available });
+        return JSON.stringify({
+          ok: false,
+          reason: 'boss_recommend_job_not_found',
+          jobName: targetName || null,
+          jobId: targetJobId || null,
+          available
+        });
       }
 
+      const selectedText = (target.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
+      const selectedId = extractItemId(target) || null;
+
       if (target.classList.contains('curr')) {
-        return JSON.stringify({ ok: true, alreadySelected: true, selected: (target.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 80) });
+        return JSON.stringify({ ok: true, alreadySelected: true, selected: selectedText, selectedId, matchedBy });
       }
 
       target.click();
-      return JSON.stringify({ ok: true, alreadySelected: false, selected: (target.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 80) });
+      return JSON.stringify({ ok: true, alreadySelected: false, selected: selectedText, selectedId, matchedBy });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_recommend_job_select_error:' + (err && err.message || String(err)) });
     }

@@ -280,14 +280,18 @@ class BossCliRunner {
     return this.#run(['recommend-switch-grid', '--run-id', String(runId)]);
   }
 
-  async selectRecommendJob({ runId, jobName }) {
-    return this.#run([
+  async selectRecommendJob({ runId, jobName, jobId = null }) {
+    const args = [
       'recommend-select-job',
       '--run-id',
       String(runId),
       '--job-name',
-      String(jobName)
-    ]);
+      String(jobName || '')
+    ];
+    if (jobId) {
+      args.push('--job-id', String(jobId));
+    }
+    return this.#run(args);
   }
 
   async clickFirstRecommendCard({ runId }) {

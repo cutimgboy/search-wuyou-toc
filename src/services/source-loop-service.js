@@ -212,7 +212,11 @@ class SourceLoopService {
       let selectDone = false;
       for (let attempt = 0; attempt < maxRetries; attempt++) {
         try {
-          const selectResult = await runner.selectRecommendJob({ runId, jobName: jobContext.jobName });
+          const selectResult = await runner.selectRecommendJob({
+            runId,
+            jobName: jobContext.jobName,
+            jobId: jobContext.bossEncryptJobId || null
+          });
           if (!selectResult.alreadySelected) {
             await new Promise((r) => setTimeout(r, 3_000));
           }
@@ -220,6 +224,11 @@ class SourceLoopService {
           break;
         } catch (error) {
           selectError = error;
+          // ambiguous_* 是同名/前缀岗位列表里命中了多个，重试也不会变好（DOM 不会换岗位列表），
+          // 直接 break 让上层带 available 列表 fail 出去，让操作者看到列表自行调整。
+          if (/ambiguous/.test(error.message)) {
+            break;
+          }
           if (/no_job_items|frame_unavailable/.test(error.message) && attempt < maxRetries - 1) {
             await new Promise((r) => setTimeout(r, 2_000));
             continue;
