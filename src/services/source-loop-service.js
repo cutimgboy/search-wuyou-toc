@@ -983,8 +983,18 @@ class SourceLoopService {
     }
     if (!detail?.ok) return;
 
+    // popup 外层 .resume-detail-wrap 比内层 c-resume iframe 早 0.5-2s 渲染，外层就含
+    // currentActionText（"立即沟通"按钮）让 inspectRecommendDetail 的 hasMeaningfulDetail
+    // 直接 ok=true，但此时 identityHints / name / selectedCardName 都还没 hydrate。
+    // 这种"内层身份字段全空"的状态是**不可判定**，不是 mismatch — 静默放过避免误报。
+    const hints = Array.isArray(detail.identityHints) ? detail.identityHints : [];
+    const hasIdentitySignal = hints.length > 0
+      || Boolean(detail.bossEncryptGeekId)
+      || Boolean(detail.name && String(detail.name).trim())
+      || Boolean(detail.selectedCardName && String(detail.selectedCardName).trim());
+    if (!hasIdentitySignal) return;
+
     if (bossEncryptGeekId) {
-      const hints = Array.isArray(detail.identityHints) ? detail.identityHints : [];
       if (hints.includes(bossEncryptGeekId)) return;
       if (detail.bossEncryptGeekId && detail.bossEncryptGeekId === bossEncryptGeekId) return;
     }
