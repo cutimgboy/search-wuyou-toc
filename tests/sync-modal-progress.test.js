@@ -12,10 +12,19 @@ const {
   buildSyncStages
 } = require('../public/sync-modal-progress');
 
+// Load public/i18n.js + public/locales/zh.js into a vm context so that any subsequent app.js
+// run inside it can resolve window.i18n.t(...) — keeps Chinese-string assertions stable.
+function preloadI18n(context) {
+  const i18nScript = fs.readFileSync(path.join(__dirname, '../public/i18n.js'), 'utf8');
+  const zhScript = fs.readFileSync(path.join(__dirname, '../public/locales/zh.js'), 'utf8');
+  vm.runInContext(i18nScript, context, { filename: 'i18n.js' });
+  vm.runInContext(zhScript, context, { filename: 'locales/zh.js' });
+}
+
 function createAppVmContext({ nodes, fetch = () => {}, consoleOverride = console } = {}) {
   const noop = () => {};
 
-  return vm.createContext({
+  const context = vm.createContext({
     window: {
       JobUiHelpers: {
         formatJobStatus: noop,
@@ -54,6 +63,9 @@ function createAppVmContext({ nodes, fetch = () => {}, consoleOverride = console
     module: undefined,
     console: consoleOverride
   });
+
+  preloadI18n(context);
+  return context;
 }
 
 function loadBrowserAppContext({ nodes } = {}) {
@@ -66,7 +78,9 @@ function loadBrowserAppContext({ nodes } = {}) {
     'utf8'
   );
 
+  // createAppVmContext already loads i18n + zh dictionary into the context.
   const context = createAppVmContext({ nodes });
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
   return context;
@@ -321,7 +335,8 @@ test('sync modal helper and app scripts can load together in a browser context',
   });
 
   assert.doesNotThrow(() => {
-    vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
+    preloadI18n(context);
+  vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
     vm.runInContext(appScript, context, { filename: 'app.js' });
   });
 });
@@ -374,6 +389,7 @@ test('openHrLiveView binds current active run instead of standby view', () => {
     console
   });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
   vm.runInContext(`
@@ -479,6 +495,7 @@ test('openHrLiveView refreshes dashboard summary to get latest active run when s
     console
   });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
   vm.runInContext(`
@@ -564,6 +581,7 @@ test('openHrLiveView stays in standby when refreshed dashboard summary has no ac
     console
   });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
   vm.runInContext(`
@@ -646,6 +664,7 @@ test('manageOverviewPolling starts realtime refresh on overview views only', () 
     console
   });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
   vm.runInContext(`
@@ -727,6 +746,7 @@ test('manageOverviewPolling pauses realtime refresh while runtime console live o
     console
   });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
   vm.runInContext(`
@@ -810,6 +830,7 @@ test('render mounts runtime console overlay inside app content instead of append
     console
   });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
   vm.runInContext(`
@@ -859,6 +880,7 @@ test('render live view footer includes manual typing controls for safe browser t
   };
   const context = createAppVmContext({ nodes });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
   vm.runInContext(`
@@ -921,6 +943,7 @@ test('hydrateSyncLiveOverlay binds wheel forwarding on the live-view image', () 
   };
   const context = createAppVmContext({ nodes });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
   vm.runInContext('hydrateSyncLiveOverlay()', context);
@@ -949,6 +972,7 @@ test('render mounts state-driven modal backdrops from root content shell instead
   };
   const context = createAppVmContext({ nodes });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
   vm.runInContext(scheduleHelperScript, context, { filename: 'automation-schedule-ux.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
@@ -1003,6 +1027,7 @@ test('renderAutomation shows simplified source fields and hides scheduling jargo
   };
   const context = createAppVmContext({ nodes });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
   vm.runInContext(scheduleHelperScript, context, { filename: 'automation-schedule-ux.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
@@ -1056,6 +1081,7 @@ test('renderCommandCenter surfaces click affordances and display-only labels', (
     }
   });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
 
@@ -1099,6 +1125,7 @@ test('renderScheduleModal keeps advanced scheduling fields hidden in view mode b
   };
   const context = createAppVmContext({ nodes });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
   vm.runInContext(scheduleHelperScript, context, { filename: 'automation-schedule-ux.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
@@ -1149,6 +1176,7 @@ test('schedule modal backdrop click does not close the modal', () => {
   };
   const context = createAppVmContext({ nodes });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
   vm.runInContext(scheduleHelperScript, context, { filename: 'automation-schedule-ux.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
@@ -1237,6 +1265,7 @@ test('render mounts legacy admin modals from root content shell and preserves op
     console
   });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
   vm.runInContext(`
@@ -1259,6 +1288,14 @@ test('render mounts legacy admin modals from root content shell and preserves op
 test('dept_admin copy uses department scope instead of global wording', () => {
   const helperScript = fs.readFileSync(
     path.join(__dirname, '../public/sync-modal-progress.js'),
+    'utf8'
+  );
+  const i18nScript = fs.readFileSync(
+    path.join(__dirname, '../public/i18n.js'),
+    'utf8'
+  );
+  const zhScript = fs.readFileSync(
+    path.join(__dirname, '../public/locales/zh.js'),
     'utf8'
   );
   const appScript = fs.readFileSync(
@@ -1313,7 +1350,10 @@ test('dept_admin copy uses department scope instead of global wording', () => {
     console
   });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
+  vm.runInContext(i18nScript, context, { filename: 'i18n.js' });
+  vm.runInContext(zhScript, context, { filename: 'locales/zh.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
   vm.runInContext(`
     state.currentUser = { role: 'dept_admin' };
@@ -1580,6 +1620,7 @@ test('showModal initializes admin modal state without depending on existing form
     console
   });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
   vm.runInContext(`
@@ -1672,6 +1713,7 @@ test('admin modal form values are rebuilt from state on rerender', () => {
     console
   });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
   vm.runInContext(`
@@ -1714,6 +1756,14 @@ test('admin modal form values are rebuilt from state on rerender', () => {
 test('dept_admin views render department-scoped copy instead of global wording', () => {
   const helperScript = fs.readFileSync(
     path.join(__dirname, '../public/sync-modal-progress.js'),
+    'utf8'
+  );
+  const i18nScript = fs.readFileSync(
+    path.join(__dirname, '../public/i18n.js'),
+    'utf8'
+  );
+  const zhScript = fs.readFileSync(
+    path.join(__dirname, '../public/locales/zh.js'),
     'utf8'
   );
   const appScript = fs.readFileSync(
@@ -1768,7 +1818,10 @@ test('dept_admin views render department-scoped copy instead of global wording',
     console
   });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
+  vm.runInContext(i18nScript, context, { filename: 'i18n.js' });
+  vm.runInContext(zhScript, context, { filename: 'locales/zh.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
 
   vm.runInContext(`
@@ -1906,6 +1959,7 @@ test('runtime console logs render as single terminal stream without summary chip
     console
   });
 
+  preloadI18n(context);
   vm.runInContext(helperScript, context, { filename: 'sync-modal-progress.js' });
   vm.runInContext(appScript, context, { filename: 'app.js' });
   vm.runInContext(`

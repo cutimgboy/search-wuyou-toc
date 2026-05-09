@@ -4,11 +4,39 @@
   const DEFAULT_RECHAT_MAX_SCAN_DAYS = 7;
   const DEFAULT_RECHAT_CONSECUTIVE_OUTBOUND_LIMIT = 3;
 
+  // Fallback dictionary (zh) used when window.i18n is unavailable (e.g. node test runner).
+  const FALLBACK_ZH = {
+    'pace.conservative': '保守',
+    'pace.standard': '标准',
+    'pace.aggressive': '激进',
+    'pace.custom': '已自定义',
+    'action.requestResume': '求简历',
+    'action.exchangePhone': '换电话',
+    'action.exchangeWechat': '换微信',
+    'automation.summary.separator': '、',
+    'automation.summary.tabLatest': '最新推荐',
+    'automation.summary.tabDefault': '默认推荐',
+    'automation.summary.source': '{pace} · 打招呼 {count} 人 · {tab}',
+    'automation.summary.followup': '{pace} · 处理 {count} 人 · {types}'
+  };
+  function interpolate(str, vars) {
+    if (!vars || typeof str !== 'string') return str;
+    return str.replace(/\{(\w+)\}/g, (_, k) => (vars[k] !== undefined ? String(vars[k]) : ''));
+  }
+  function t(key, vars) {
+    if (globalScope && globalScope.i18n && typeof globalScope.i18n.t === 'function') {
+      return globalScope.i18n.t(key, vars);
+    }
+    return interpolate(FALLBACK_ZH[key] != null ? FALLBACK_ZH[key] : key, vars);
+  }
+
+  // Pace options expose i18n keys via labelKey; consumers should resolve through t() at render time
+  // so label switches when the user changes locale.
   const PACE_OPTIONS = [
-    { value: 'conservative', label: '保守' },
-    { value: 'standard', label: '标准' },
-    { value: 'aggressive', label: '激进' },
-    { value: 'custom', label: '已自定义' }
+    { value: 'conservative', labelKey: 'pace.conservative', get label() { return t('pace.conservative'); } },
+    { value: 'standard', labelKey: 'pace.standard', get label() { return t('pace.standard'); } },
+    { value: 'aggressive', labelKey: 'pace.aggressive', get label() { return t('pace.aggressive'); } },
+    { value: 'custom', labelKey: 'pace.custom', get label() { return t('pace.custom'); } }
   ];
 
   const PRESET_CONFIG = {
@@ -155,16 +183,18 @@
   }
 
   function formatPaceLabel(pace) {
-    return PACE_OPTIONS.find((item) => item.value === pace)?.label || '标准';
+    const opt = PACE_OPTIONS.find((item) => item.value === pace);
+    return opt ? t(opt.labelKey) : t('pace.standard');
   }
 
   function formatInteractionTypes(types) {
-    const labelMap = {
-      request_resume: '求简历',
-      exchange_phone: '换电话',
-      exchange_wechat: '换微信'
+    const keyMap = {
+      request_resume: 'action.requestResume',
+      exchange_phone: 'action.exchangePhone',
+      exchange_wechat: 'action.exchangeWechat'
     };
-    return sanitizeInteractionTypes(types).map((item) => labelMap[item] || item).join('、');
+    const sep = t('automation.summary.separator');
+    return sanitizeInteractionTypes(types).map((item) => (keyMap[item] ? t(keyMap[item]) : item)).join(sep === 'automation.summary.separator' ? '、' : sep);
   }
 
   function buildSummaryLabel({ taskType, pace, payload = {} }) {
@@ -172,10 +202,11 @@
     const normalizedPayload = sanitizePayloadByTaskType(taskType, payload);
 
     if (taskType === 'source') {
-      return `${label} · 打招呼 ${normalizedPayload.targetCount} 人 · ${normalizedPayload.recommendTab === 'latest' ? '最新推荐' : '默认推荐'}`;
+      const tabKey = normalizedPayload.recommendTab === 'latest' ? 'automation.summary.tabLatest' : 'automation.summary.tabDefault';
+      return t('automation.summary.source', { pace: label, count: normalizedPayload.targetCount, tab: t(tabKey) });
     }
 
-    return `${label} · 处理 ${normalizedPayload.maxThreads} 人 · ${formatInteractionTypes(normalizedPayload.interactionTypes)}`;
+    return t('automation.summary.followup', { pace: label, count: normalizedPayload.maxThreads, types: formatInteractionTypes(normalizedPayload.interactionTypes) });
   }
 
   function pickNonTaskPayload(payload = {}) {

@@ -26,6 +26,7 @@ test('setup page exposes hybrid online activation before first-run setup can con
 
 test('authenticated app exposes activation and renewal controls only for system_admin', () => {
   const app = readPublic('app.js');
+  const zhLocale = readPublic('locales/zh.js');
 
   assert.match(app, /licenseStatus: null/);
   assert.match(app, /activationServerUrl: ''/);
@@ -33,7 +34,8 @@ test('authenticated app exposes activation and renewal controls only for system_
   assert.ok(app.includes("if (!isSysAdmin()) {\n    return '';\n  }"));
   assert.match(app, /id="license-management-card"/);
   assert.match(app, /id="app-activation-server-url"/);
-  assert.match(app, /SB-ACT-/);
+  // Activation-code placeholder lives in the locale dictionary now; check the zh value still references SB-ACT-.
+  assert.match(zhLocale, /SB-ACT-/);
   assert.match(app, /activationServerUrl/);
   assert.ok(app.includes("const fingerprint = isSysAdmin()\n      ? await fetchJson('/api/license/fingerprint')"));
   assert.match(app, /if \(!isSysAdmin\(\)\) return;/);
@@ -44,6 +46,7 @@ test('authenticated app exposes activation and renewal controls only for system_
 
 test('authenticated app exposes page based version update controls on system health page', () => {
   const app = readPublic('app.js');
+  const zhLocale = readPublic('locales/zh.js');
 
   assert.match(app, /updateCenter:/);
   assert.match(app, /function renderUpdateCenterCard\(\)/);
@@ -52,5 +55,6 @@ test('authenticated app exposes page based version update controls on system hea
   assert.match(app, /\/api\/admin\/system\/upgrade\/check/);
   assert.match(app, /\/api\/admin\/system\/upgrade\/start/);
   assert.match(app, /X-Search-Boss-Upgrade-Intent/);
-  assert.match(app, /页面在线升级/);
+  // Card title now lives in the locale dictionary.
+  assert.match(zhLocale, /页面在线升级/);
 });

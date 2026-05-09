@@ -3,8 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>登录 - BOSS 寻源管理系统</title>
+    <title data-i18n="login.title">登录 - BOSS 寻源管理系统</title>
     <link rel="stylesheet" href="styles.css" />
+    <script src="i18n.js"></script>
+    <script src="locales/zh.js"></script>
+    <script src="locales/en.js"></script>
     <style>
       :root {
         /* Design tokens aligned with UI规范/ui/src/styles/globals.css */
@@ -308,37 +311,41 @@
     </style>
   </head>
   <body>
+    <div id="locale-switcher-host"></div>
     <div class="login-wrapper">
       <div class="login-card">
         <div class="login-brand">
-          <div class="login-brand-mark" aria-hidden="true">聘</div>
+          <div class="login-brand-mark" aria-hidden="true" data-i18n="common.app.brandMark">聘</div>
           <div class="login-brand-text">
-            <span class="login-brand-eyebrow">招聘运营中台</span>
-            <h1 class="login-brand-title">BOSS 寻源管理系统</h1>
+            <span class="login-brand-eyebrow" data-i18n="common.app.eyebrow">招聘运营中台</span>
+            <h1 class="login-brand-title" data-i18n="common.app.name">BOSS 寻源管理系统</h1>
           </div>
         </div>
         <form class="login-form" id="login-form" onsubmit="handleLogin(event)">
           <div class="login-field">
-            <label for="email">邮箱</label>
-            <input type="email" id="email" name="email" required placeholder="请输入邮箱" autocomplete="username" />
+            <label for="email" data-i18n="login.email.label">邮箱</label>
+            <input type="email" id="email" name="email" required data-i18n-placeholder="login.email.placeholder" placeholder="请输入邮箱" autocomplete="username" />
           </div>
           <div class="login-field">
-            <label for="password">密码</label>
-            <input type="password" id="password" name="password" required placeholder="请输入密码" autocomplete="current-password" />
+            <label for="password" data-i18n="login.password.label">密码</label>
+            <input type="password" id="password" name="password" required data-i18n-placeholder="login.password.placeholder" placeholder="请输入密码" autocomplete="current-password" />
           </div>
           <div class="login-field hidden" id="captcha-field">
-            <label for="captcha">图形验证码</label>
+            <label for="captcha" data-i18n="login.captcha.label">图形验证码</label>
             <div class="login-captcha-row">
-              <input type="text" id="captcha" name="captcha" placeholder="请输入验证码" autocomplete="off" maxlength="6" />
-              <div class="login-captcha-image" id="captcha-image" title="点击刷新验证码" onclick="refreshCaptcha()"></div>
+              <input type="text" id="captcha" name="captcha" data-i18n-placeholder="login.captcha.placeholder" placeholder="请输入验证码" autocomplete="off" maxlength="6" />
+              <div class="login-captcha-image" id="captcha-image" data-i18n-title="login.captcha.refreshTitle" title="点击刷新验证码" onclick="refreshCaptcha()"></div>
             </div>
-            <p class="login-captcha-hint">看不清？点击图片刷新</p>
+            <p class="login-captcha-hint" data-i18n="login.captcha.hint">看不清？点击图片刷新</p>
           </div>
           <div class="login-error" id="login-error" role="alert" aria-live="polite"></div>
-          <button type="submit" class="login-btn" id="login-btn">登录</button>
+          <button type="submit" class="login-btn" id="login-btn" data-i18n="login.submit">登录</button>
         </form>
       </div>
     </div>
+    <script>
+      window.i18n.mountLocaleSwitcher(document.getElementById('locale-switcher-host'), { className: 'is-floating' });
+    </script>
     <script>
       const captchaField = document.getElementById('captcha-field');
       const captchaImage = document.getElementById('captcha-image');
@@ -368,7 +375,7 @@
         if (!captchaVisible) return;
         captchaInput.value = '';
         const img = new Image();
-        img.alt = '图形验证码';
+        img.alt = window.i18n.t('login.captcha.alt');
         img.src = apiUrl('/api/auth/captcha?t=' + Date.now());
         captchaImage.innerHTML = '';
         captchaImage.appendChild(img);
@@ -389,11 +396,12 @@
 
       async function handleLogin(e) {
         e.preventDefault();
+        const t = window.i18n.t;
         const btn = document.getElementById('login-btn');
         const errorEl = document.getElementById('login-error');
         errorEl.textContent = '';
         btn.disabled = true;
-        btn.textContent = '登录中...';
+        btn.textContent = t('login.submitting');
 
         try {
           const payload = {
@@ -421,28 +429,31 @@
             refreshCaptcha();
           }
 
-          const msgs = {
-            invalid_credentials: '邮箱或密码错误',
-            account_disabled: '账号已被禁用',
-            account_expired: '账号已过期，请联系管理员',
-            missing_credentials: '请输入邮箱和密码',
-            invalid_captcha: '验证码错误或已过期，请重试',
-            account_locked: '账号因多次登录失败已被临时锁定，请稍后再试',
-            too_many_attempts: '登录尝试过于频繁，请稍后再试'
+          const errKeyMap = {
+            invalid_credentials: 'login.error.invalidCredentials',
+            account_disabled: 'login.error.accountDisabled',
+            account_expired: 'login.error.accountExpired',
+            missing_credentials: 'login.error.missingCredentials',
+            invalid_captcha: 'login.error.invalidCaptcha',
+            account_locked: 'login.error.accountLocked',
+            too_many_attempts: 'login.error.tooManyAttempts'
           };
-          let msg = msgs[data.error] || data.message || '登录失败';
+          let msg;
           if (data.error === 'invalid_credentials' && typeof data.attemptsLeft === 'number') {
-            msg += '（剩余 ' + data.attemptsLeft + ' 次尝试）';
-          }
-          if (data.error === 'too_many_attempts' && data.retryAfter) {
-            msg += '（约 ' + data.retryAfter + ' 秒后可重试）';
+            msg = t('login.error.invalidCredentialsWithLeft', { n: data.attemptsLeft });
+          } else if (data.error === 'too_many_attempts' && data.retryAfter) {
+            msg = t('login.error.tooManyAttemptsWithRetry', { seconds: data.retryAfter });
+          } else if (errKeyMap[data.error]) {
+            msg = t(errKeyMap[data.error]);
+          } else {
+            msg = data.message || t('login.error.unknown');
           }
           errorEl.textContent = msg;
         } catch (err) {
-          errorEl.textContent = '网络错误，请重试';
+          errorEl.textContent = t('common.state.networkError');
         } finally {
           btn.disabled = false;
-          btn.textContent = '登录';
+          btn.textContent = t('login.submit');
         }
       }
     </script>

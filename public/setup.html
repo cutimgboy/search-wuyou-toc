@@ -3,8 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>初始化设置 - BOSS 寻源管理系统</title>
+  <title data-i18n="setup.title">初始化设置 - BOSS 寻源管理系统</title>
   <link rel="stylesheet" href="styles.css" />
+  <script src="i18n.js"></script>
+  <script src="locales/zh.js"></script>
+  <script src="locales/en.js"></script>
   <style>
     :root {
       --background: #f9f9f9;
@@ -492,79 +495,80 @@
   </style>
 </head>
 <body>
+  <div id="locale-switcher-host"></div>
   <div class="setup-container">
     <div class="setup-header">
       <div class="brand">
-        <div class="brand-mark">聘</div>
+        <div class="brand-mark" data-i18n="common.app.brandMark">聘</div>
         <div class="brand-text">
-          <h1>BOSS 寻源管理系统</h1>
-          <p>首次安装设置</p>
+          <h1 data-i18n="common.app.name">BOSS 寻源管理系统</h1>
+          <p data-i18n="setup.subtitle">首次安装设置</p>
         </div>
       </div>
     </div>
 
-    <div class="steps" id="steps" role="list" aria-label="设置进度">
-      <div class="step-dot active" data-label="环境检查" role="listitem"></div>
-      <div class="step-dot" data-label="创建管理员" role="listitem"></div>
-      <div class="step-dot" data-label="AI 配置" role="listitem"></div>
-      <div class="step-dot" data-label="浏览器" role="listitem"></div>
-      <div class="step-dot" data-label="完成" role="listitem"></div>
+    <div class="steps" id="steps" role="list" data-i18n-aria-label="setup.stepsLabel" aria-label="设置进度">
+      <div class="step-dot active" data-label="环境检查" data-label-key="setup.steps.envCheck" role="listitem"></div>
+      <div class="step-dot" data-label="创建管理员" data-label-key="setup.steps.createAdmin" role="listitem"></div>
+      <div class="step-dot" data-label="AI 配置" data-label-key="setup.steps.aiConfig" role="listitem"></div>
+      <div class="step-dot" data-label="浏览器" data-label-key="setup.steps.browser" role="listitem"></div>
+      <div class="step-dot" data-label="完成" data-label-key="setup.steps.done" role="listitem"></div>
     </div>
 
     <!-- Step 1: 环境检查 -->
     <div class="step-panel active" id="step-1">
       <div class="card">
-        <h2>Step 1 · 环境检查</h2>
-        <p class="subtitle">正在检测系统运行环境，确保所需服务已就绪</p>
+        <h2 data-i18n="setup.step1.heading">Step 1 · 环境检查</h2>
+        <p class="subtitle" data-i18n="setup.step1.subtitle">正在检测系统运行环境，确保所需服务已就绪</p>
         <div id="checks">
           <div class="check-item">
             <div class="check-icon wait" id="chk-api-icon">...</div>
             <div class="check-info">
-              <div class="name">后台服务</div>
-              <div class="detail" id="chk-api-detail">检测中</div>
+              <div class="name" data-i18n="setup.step1.api">后台服务</div>
+              <div class="detail" id="chk-api-detail" data-i18n="setup.step1.detecting">检测中</div>
             </div>
           </div>
           <div class="check-item">
             <div class="check-icon wait" id="chk-db-icon">...</div>
             <div class="check-info">
-              <div class="name">数据库</div>
-              <div class="detail" id="chk-db-detail">检测中</div>
+              <div class="name" data-i18n="setup.step1.db">数据库</div>
+              <div class="detail" id="chk-db-detail" data-i18n="setup.step1.detecting">检测中</div>
             </div>
           </div>
           <div class="check-item">
             <div class="check-icon wait" id="chk-license-icon">...</div>
             <div class="check-info">
-              <div class="name">授权状态</div>
-              <div class="detail" id="chk-license-detail">检测中</div>
+              <div class="name" data-i18n="setup.step1.license">授权状态</div>
+              <div class="detail" id="chk-license-detail" data-i18n="setup.step1.detecting">检测中</div>
             </div>
           </div>
         </div>
         <div class="activation-panel" id="license-activation-panel" aria-live="polite">
-          <h3>在线授权激活</h3>
-          <p>优先粘贴供应商发放的短激活码（如 SB-ACT-...）并在线换取本机签名授权；无法联网时，也可粘贴完整 signed license.key 字符串离线兜底。</p>
+          <h3 data-i18n="setup.step1.licenseHeading">在线授权激活</h3>
+          <p data-i18n="setup.step1.licenseDesc">优先粘贴供应商发放的短激活码（如 SB-ACT-...）并在线换取本机签名授权；无法联网时，也可粘贴完整 signed license.key 字符串离线兜底。</p>
           <div class="fingerprint-row">
-            <code id="license-fingerprint">正在获取本机指纹...</code>
-            <button class="btn btn-secondary" type="button" onclick="copyFingerprint()">复制指纹</button>
+            <code id="license-fingerprint" data-i18n="setup.step1.fingerprintLoading">正在获取本机指纹...</code>
+            <button class="btn btn-secondary" type="button" onclick="copyFingerprint()" data-i18n="setup.step1.copyFingerprint">复制指纹</button>
           </div>
           <div class="field">
-            <label for="activation-server-url">在线激活服务器地址（可选）</label>
+            <label for="activation-server-url" data-i18n="setup.step1.serverUrlLabel">在线激活服务器地址（可选）</label>
             <input id="activation-server-url" type="url" placeholder="https://license.example.com" autocomplete="url" />
-            <div class="hint">留空则使用交付方预置的 LICENSE_ACTIVATION_SERVER_URL；离线 signed license.key 兜底无需填写。</div>
+            <div class="hint" data-i18n="setup.step1.serverUrlHint">留空则使用交付方预置的 LICENSE_ACTIVATION_SERVER_URL；离线 signed license.key 兜底无需填写。</div>
           </div>
           <div class="field">
-            <label for="activation-code">激活码 / 离线授权</label>
-            <textarea id="activation-code" placeholder="粘贴短激活码 SB-ACT-...，或完整 signed license.key 内容"></textarea>
-            <div class="hint">短激活码会在线换取签名授权；完整 signed license.key 内容会直接离线校验并保存。</div>
+            <label for="activation-code" data-i18n="setup.step1.codeLabel">激活码 / 离线授权</label>
+            <textarea id="activation-code" data-i18n-placeholder="setup.step1.codePlaceholder" placeholder="粘贴短激活码 SB-ACT-...，或完整 signed license.key 内容"></textarea>
+            <div class="hint" data-i18n="setup.step1.codeHint">短激活码会在线换取签名授权；完整 signed license.key 内容会直接离线校验并保存。</div>
           </div>
           <div class="error-msg" id="activation-error"></div>
           <div class="btn-actions">
-            <button class="btn btn-secondary" type="button" onclick="loadFingerprint()">刷新指纹</button>
-            <button class="btn btn-primary" id="btn-activate-license" type="button" onclick="activateLicense()">在线激活/导入授权</button>
+            <button class="btn btn-secondary" type="button" onclick="loadFingerprint()" data-i18n="setup.step1.refreshFingerprint">刷新指纹</button>
+            <button class="btn btn-primary" id="btn-activate-license" type="button" onclick="activateLicense()" data-i18n="setup.step1.activateBtn">在线激活/导入授权</button>
           </div>
         </div>
         <div class="btn-row">
           <span></span>
-          <button class="btn btn-primary" id="btn-step1-next" disabled onclick="goStep(2)">下一步</button>
+          <button class="btn btn-primary" id="btn-step1-next" disabled onclick="goStep(2)" data-i18n="setup.step1.next">下一步</button>
         </div>
       </div>
     </div>
@@ -572,29 +576,29 @@
     <!-- Step 2: 创建管理员 -->
     <div class="step-panel" id="step-2">
       <div class="card">
-        <h2>Step 2 · 创建管理员账号</h2>
-        <p class="subtitle">设置系统管理员，用于登录管理后台</p>
+        <h2 data-i18n="setup.step2.heading">Step 2 · 创建管理员账号</h2>
+        <p class="subtitle" data-i18n="setup.step2.subtitle">设置系统管理员，用于登录管理后台</p>
         <div class="field">
-          <label>姓名</label>
-          <input type="text" id="admin-name" placeholder="管理员姓名" autocomplete="name" />
+          <label data-i18n="setup.step2.nameLabel">姓名</label>
+          <input type="text" id="admin-name" data-i18n-placeholder="setup.step2.namePlaceholder" placeholder="管理员姓名" autocomplete="name" />
         </div>
         <div class="field">
-          <label>邮箱</label>
+          <label data-i18n="setup.step2.emailLabel">邮箱</label>
           <input type="email" id="admin-email" placeholder="admin@company.com" autocomplete="email" />
-          <div class="hint">用于登录系统</div>
+          <div class="hint" data-i18n="setup.step2.emailHint">用于登录系统</div>
         </div>
         <div class="field">
-          <label>密码</label>
-          <input type="password" id="admin-password" placeholder="至少 6 位" autocomplete="new-password" />
+          <label data-i18n="setup.step2.passwordLabel">密码</label>
+          <input type="password" id="admin-password" data-i18n-placeholder="setup.step2.passwordPlaceholder" placeholder="至少 6 位" autocomplete="new-password" />
         </div>
         <div class="field">
-          <label>确认密码</label>
-          <input type="password" id="admin-password2" placeholder="再次输入密码" autocomplete="new-password" />
+          <label data-i18n="setup.step2.password2Label">确认密码</label>
+          <input type="password" id="admin-password2" data-i18n-placeholder="setup.step2.password2Placeholder" placeholder="再次输入密码" autocomplete="new-password" />
         </div>
         <div class="error-msg" id="admin-error"></div>
         <div class="btn-row">
-          <button class="btn btn-secondary" onclick="goStep(1)">上一步</button>
-          <button class="btn btn-primary" id="btn-create-admin" onclick="createAdmin()">创建管理员</button>
+          <button class="btn btn-secondary" onclick="goStep(1)" data-i18n="setup.step2.prev">上一步</button>
+          <button class="btn btn-primary" id="btn-create-admin" onclick="createAdmin()" data-i18n="setup.step2.submit">创建管理员</button>
         </div>
       </div>
     </div>
@@ -602,27 +606,27 @@
     <!-- Step 3: LLM 配置 -->
     <div class="step-panel" id="step-3">
       <div class="card">
-        <h2>Step 3 · AI 模型配置</h2>
-        <p class="subtitle">配置 LLM 接口，用于候选人智能评估</p>
+        <h2 data-i18n="setup.step3.heading">Step 3 · AI 模型配置</h2>
+        <p class="subtitle" data-i18n="setup.step3.subtitle">配置 LLM 接口，用于候选人智能评估</p>
         <div class="field">
-          <label>接口地址</label>
+          <label data-i18n="setup.step3.apiBaseLabel">接口地址</label>
           <input type="text" id="llm-api-base" placeholder="https://your-llm-endpoint.example.com/v1" />
-          <div class="hint">请填写客户自有、可控的 OpenAI 兼容接口地址，以 /v1 结尾</div>
+          <div class="hint" data-i18n="setup.step3.apiBaseHint">请填写客户自有、可控的 OpenAI 兼容接口地址，以 /v1 结尾</div>
         </div>
         <div class="field">
-          <label>接口密钥</label>
+          <label data-i18n="setup.step3.apiKeyLabel">接口密钥</label>
           <input type="password" id="llm-api-key" placeholder="sk-..." autocomplete="off" />
         </div>
         <div class="field">
-          <label>模型名称</label>
+          <label data-i18n="setup.step3.modelLabel">模型名称</label>
           <input type="text" id="llm-model" placeholder="your-model-name" />
         </div>
         <div class="error-msg" id="llm-error"></div>
         <div class="btn-row">
-          <button class="btn btn-secondary" onclick="goStep(2)">上一步</button>
+          <button class="btn btn-secondary" onclick="goStep(2)" data-i18n="setup.step2.prev">上一步</button>
           <div class="btn-actions">
-            <button class="btn btn-ghost" onclick="goStep(4)">稍后配置</button>
-            <button class="btn btn-primary" id="btn-save-llm" onclick="saveLlmConfig()">保存配置</button>
+            <button class="btn btn-ghost" onclick="goStep(4)" data-i18n="setup.step3.skip">稍后配置</button>
+            <button class="btn btn-primary" id="btn-save-llm" onclick="saveLlmConfig()" data-i18n="setup.step3.submit">保存配置</button>
           </div>
         </div>
       </div>
@@ -631,23 +635,23 @@
     <!-- Step 4: Chrome 状态 -->
     <div class="step-panel" id="step-4">
       <div class="card">
-        <h2>Step 4 · Chrome 浏览器状态</h2>
-        <p class="subtitle">Chrome 已内置在容器中，系统启动时自动运行</p>
+        <h2 data-i18n="setup.step4.heading">Step 4 · Chrome 浏览器状态</h2>
+        <p class="subtitle" data-i18n="setup.step4.subtitle">Chrome 已内置在容器中，系统启动时自动运行</p>
         <div class="check-item">
           <div class="check-icon wait" id="chk-chrome-icon">...</div>
           <div class="check-info">
-            <div class="name">Chrome 浏览器</div>
-            <div class="detail" id="chk-chrome-detail">正在检测...</div>
+            <div class="name" data-i18n="setup.step4.label">Chrome 浏览器</div>
+            <div class="detail" id="chk-chrome-detail" data-i18n="setup.step4.detecting">正在检测...</div>
           </div>
         </div>
-        <div class="info-box" id="chrome-login-hint" style="display:none;">
+        <div class="info-box" id="chrome-login-hint" style="display:none;" data-i18n-html="setup.step4.loginHint">
           <strong>下一步：</strong>进入系统后，在管理后台「浏览器管理」中打开 BOSS 直聘页面，用手机扫码完成登录。
         </div>
         <div class="btn-row">
-          <button class="btn btn-secondary" onclick="goStep(3)">上一步</button>
+          <button class="btn btn-secondary" onclick="goStep(3)" data-i18n="setup.step2.prev">上一步</button>
           <div class="btn-actions">
-            <button class="btn btn-ghost" onclick="goStep(5)">跳过</button>
-            <button class="btn btn-primary" id="btn-check-chrome" onclick="checkChrome()">检测连接</button>
+            <button class="btn btn-ghost" onclick="goStep(5)" data-i18n="setup.step4.skip">跳过</button>
+            <button class="btn btn-primary" id="btn-check-chrome" onclick="checkChrome()" data-i18n="setup.step4.submit">检测连接</button>
           </div>
         </div>
       </div>
@@ -658,23 +662,34 @@
       <div class="card">
         <div class="success-panel">
           <div class="success-icon">&#10003;</div>
-          <h2>设置完成</h2>
-          <p>系统已就绪，可以开始使用。</p>
-          <button class="btn btn-primary" onclick="window.location.href='login.html'">进入系统</button>
+          <h2 data-i18n="setup.step5.heading">设置完成</h2>
+          <p data-i18n="setup.step5.subtitle">系统已就绪，可以开始使用。</p>
+          <button class="btn btn-primary" onclick="window.location.href='login.html'" data-i18n="setup.step5.enter">进入系统</button>
         </div>
       </div>
     </div>
 
-    <div class="setup-footer">BOSS 寻源管理系统 · 企业版</div>
+    <div class="setup-footer" data-i18n="setup.footer">BOSS 寻源管理系统 · 企业版</div>
   </div>
 
 <script>
+const t = window.i18n.t;
 let currentStep = 1;
 let latestFingerprint = '';
 
 function apiUrl(path) {
   return String(path || '').replace(/^\/+/, '');
 }
+
+// Sync data-label on step dots from data-label-key so the CSS pseudo-element picks up the translation.
+function applyStepLabels() {
+  document.querySelectorAll('.step-dot[data-label-key]').forEach((dot) => {
+    dot.setAttribute('data-label', t(dot.getAttribute('data-label-key')));
+  });
+}
+
+window.i18n.mountLocaleSwitcher(document.getElementById('locale-switcher-host'), { className: 'is-floating' });
+applyStepLabels();
 
 function goStep(n) {
   document.querySelectorAll('.step-panel').forEach(el => el.classList.remove('active'));
@@ -709,10 +724,10 @@ async function loadFingerprint() {
     const res = await fetch(apiUrl('/api/license/fingerprint'), { cache: 'no-store' });
     const data = await res.json();
     latestFingerprint = data.fingerprint || '';
-    el.textContent = latestFingerprint || '无法获取本机指纹';
+    el.textContent = latestFingerprint || t('setup.step1.license.fingerprintUnavailable');
   } catch {
     latestFingerprint = '';
-    el.textContent = '当前服务未提供指纹接口，请联系交付方确认版本';
+    el.textContent = t('setup.step1.license.fingerprintNoAPI');
   }
 }
 
@@ -721,9 +736,9 @@ async function copyFingerprint() {
   if (!latestFingerprint) return;
   try {
     await navigator.clipboard.writeText(latestFingerprint);
-    document.getElementById('activation-error').textContent = '本机指纹已复制';
+    document.getElementById('activation-error').textContent = t('setup.step1.license.fingerprintCopied');
   } catch {
-    document.getElementById('activation-error').textContent = '复制失败，请手动选中指纹复制';
+    document.getElementById('activation-error').textContent = t('setup.step1.license.copyFailed');
   }
 }
 
@@ -736,12 +751,12 @@ async function activateLicense() {
   const activationServerUrl = serverUrlEl.value.trim();
   errorEl.textContent = '';
   if (!activationCode) {
-    errorEl.textContent = '请粘贴授权码';
+    errorEl.textContent = t('setup.step1.license.codeRequired');
     return;
   }
 
   btn.disabled = true;
-  btn.textContent = '激活中...';
+  btn.textContent = t('setup.step1.activating');
   try {
     const res = await fetch(apiUrl('/api/license/activate'), {
       method: 'POST',
@@ -750,17 +765,19 @@ async function activateLicense() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.valid) {
-      errorEl.textContent = data.message || data.error || '授权码无效';
+      errorEl.textContent = data.message || data.error || t('setup.step1.license.invalidCode');
       return;
     }
     codeEl.value = '';
-    errorEl.textContent = data.activationMode === 'online' ? '在线激活成功，可以继续安装设置' : '授权已导入，可以继续安装设置';
+    errorEl.textContent = data.activationMode === 'online'
+      ? t('setup.step1.license.activationOnlineOk')
+      : t('setup.step1.license.activationOfflineOk');
     await runChecks();
   } catch {
-    errorEl.textContent = '激活接口调用失败，请确认服务版本或稍后重试';
+    errorEl.textContent = t('setup.step1.license.activationCallFailed');
   } finally {
     btn.disabled = false;
-    btn.textContent = '在线激活/导入授权';
+    btn.textContent = t('setup.step1.activateBtn');
   }
 }
 
@@ -771,13 +788,13 @@ async function runChecks() {
     const res = await fetch('/health');
     const data = await res.json();
     if (data.status === 'ok') {
-      setCheck('chk-api', 'ok', '运行正常');
+      setCheck('chk-api', 'ok', t('setup.step1.api.ok'));
     } else {
-      setCheck('chk-api', 'fail', '异常');
+      setCheck('chk-api', 'fail', t('setup.step1.api.fail'));
       allOk = false;
     }
   } catch {
-    setCheck('chk-api', 'fail', '无法连接');
+    setCheck('chk-api', 'fail', t('setup.step1.api.unreachable'));
     allOk = false;
   }
 
@@ -785,16 +802,16 @@ async function runChecks() {
     const res = await fetch(apiUrl('/api/setup/status'));
     const data = await res.json();
     if (data.dbReady) {
-      setCheck('chk-db', 'ok', '已连接');
+      setCheck('chk-db', 'ok', t('setup.step1.db.ok'));
     } else {
-      setCheck('chk-db', 'fail', '未就绪');
+      setCheck('chk-db', 'fail', t('setup.step1.db.notReady'));
       allOk = false;
     }
     if (data.hasAdmin) {
-      setCheck('chk-db', 'ok', '已连接 (管理员已存在)');
+      setCheck('chk-db', 'ok', t('setup.step1.db.okWithAdmin'));
     }
   } catch {
-    setCheck('chk-db', 'fail', '检测失败');
+    setCheck('chk-db', 'fail', t('setup.step1.db.fail'));
     allOk = false;
   }
 
@@ -804,18 +821,18 @@ async function runChecks() {
     if (data.valid) {
       const info = data.warning
         ? data.warning.message
-        : '有效期至 ' + (data.expiresAt || '永久');
-      const label = (data.customer || '授权有效') + ' - ' + info;
+        : t('setup.step1.license.expiresAt', { date: data.expiresAt || t('setup.step1.license.permanent') });
+      const label = (data.customer || t('setup.step1.license.fallbackLabel')) + ' - ' + info;
       setCheck('chk-license', 'ok', label);
       setActivationPanel(false);
     } else {
-      setCheck('chk-license', 'fail', data.message || '授权无效');
+      setCheck('chk-license', 'fail', data.message || t('setup.step1.license.invalid'));
       setActivationPanel(true);
       await loadFingerprint();
       allOk = false;
     }
   } catch {
-    setCheck('chk-license', 'fail', '授权状态检测失败');
+    setCheck('chk-license', 'fail', t('setup.step1.license.fail'));
     setActivationPanel(true);
     allOk = false;
   }
@@ -832,13 +849,13 @@ async function createAdmin() {
   const btn = document.getElementById('btn-create-admin');
   errorEl.textContent = '';
 
-  if (!name) { errorEl.textContent = '请输入姓名'; return; }
-  if (!email) { errorEl.textContent = '请输入邮箱'; return; }
-  if (password.length < 6) { errorEl.textContent = '密码至少 6 位'; return; }
-  if (password !== password2) { errorEl.textContent = '两次密码不一致'; return; }
+  if (!name) { errorEl.textContent = t('setup.step2.errNameRequired'); return; }
+  if (!email) { errorEl.textContent = t('setup.step2.errEmailRequired'); return; }
+  if (password.length < 6) { errorEl.textContent = t('setup.step2.errPasswordTooShort'); return; }
+  if (password !== password2) { errorEl.textContent = t('setup.step2.errPasswordMismatch'); return; }
 
   btn.disabled = true;
-  btn.textContent = '创建中...';
+  btn.textContent = t('setup.step2.submitting');
 
   try {
     const res = await fetch(apiUrl('/api/setup/create-admin'), {
@@ -850,13 +867,13 @@ async function createAdmin() {
     if (data.ok) {
       goStep(3);
     } else {
-      errorEl.textContent = data.message || '创建失败';
+      errorEl.textContent = data.message || t('setup.step2.errCreateFailed');
     }
   } catch {
-    errorEl.textContent = '网络错误';
+    errorEl.textContent = t('common.state.networkError');
   } finally {
     btn.disabled = false;
-    btn.textContent = '创建管理员';
+    btn.textContent = t('setup.step2.submit');
   }
 }
 
@@ -869,12 +886,12 @@ async function saveLlmConfig() {
   errorEl.textContent = '';
 
   if (!apiBase || !apiKey || !model) {
-    errorEl.textContent = '请填写接口地址、接口密钥和模型名称';
+    errorEl.textContent = t('setup.step3.errAllRequired');
     return;
   }
 
   btn.disabled = true;
-  btn.textContent = '保存中...';
+  btn.textContent = t('setup.step3.submitting');
 
   try {
     const res = await fetch(apiUrl('/api/setup/save-config'), {
@@ -886,37 +903,37 @@ async function saveLlmConfig() {
     if (data.ok) {
       goStep(4);
     } else {
-      errorEl.textContent = data.message || '保存失败';
+      errorEl.textContent = data.message || t('setup.step3.errSaveFailed');
     }
   } catch {
-    errorEl.textContent = '网络错误';
+    errorEl.textContent = t('common.state.networkError');
   } finally {
     btn.disabled = false;
-    btn.textContent = '保存配置';
+    btn.textContent = t('setup.step3.submit');
   }
 }
 
 async function checkChrome() {
   const btn = document.getElementById('btn-check-chrome');
   btn.disabled = true;
-  btn.textContent = '检测中...';
-  setCheck('chk-chrome', 'wait', '正在检测...');
+  btn.textContent = t('setup.step4.submitting');
+  setCheck('chk-chrome', 'wait', t('setup.step4.detecting'));
 
   try {
     const res = await fetch(apiUrl('/api/setup/check-chrome'));
     const data = await res.json();
     if (data.ok) {
-      setCheck('chk-chrome', 'ok', 'Chrome ' + (data.browser || '') + ' 已就绪');
+      setCheck('chk-chrome', 'ok', t('setup.step4.ready', { version: data.browser || '' }));
       document.getElementById('chrome-login-hint').style.display = 'block';
       setTimeout(function() { goStep(5); }, 1200);
     } else {
-      setCheck('chk-chrome', 'fail', '正在启动中，请稍后重试');
+      setCheck('chk-chrome', 'fail', t('setup.step4.starting'));
     }
   } catch {
-    setCheck('chk-chrome', 'fail', '检测失败');
+    setCheck('chk-chrome', 'fail', t('setup.step4.fail'));
   } finally {
     btn.disabled = false;
-    btn.textContent = '检测连接';
+    btn.textContent = t('setup.step4.submit');
   }
 }
 

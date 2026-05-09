@@ -1,29 +1,45 @@
 (function attachJobUiHelpers(globalScope) {
+  // zh fallback used when window.i18n isn't available (e.g. node test runner).
+  const FALLBACK_ZH = {
+    'jobs.status.recruiting': '招聘中',
+    'jobs.status.closed': '已关闭',
+    'jobs.status.offline': '已下线',
+    'jobs.status.paused': '已暂停'
+  };
+  function t(key) {
+    if (globalScope && globalScope.i18n && typeof globalScope.i18n.t === 'function') {
+      return globalScope.i18n.t(key);
+    }
+    return FALLBACK_ZH[key] != null ? FALLBACK_ZH[key] : key;
+  }
+
   function normalizeJobStatus(status) {
     return String(status || '').trim().toLowerCase();
   }
 
   function formatJobStatus(status) {
     const normalized = normalizeJobStatus(status);
-    const statusMap = {
-      open: '招聘中',
-      active: '招聘中',
-      recruiting: '招聘中',
-      publishing: '招聘中',
-      online: '招聘中',
-      '开放中': '招聘中',
-      '招聘中': '招聘中',
-      closed: '已关闭',
-      offline: '已下线',
-      paused: '已暂停',
-      inactive: '已暂停',
-      '待开放': '已暂停',
-      '已关闭': '已关闭',
-      '已下线': '已下线',
-      '已暂停': '已暂停'
+    const keyMap = {
+      open: 'jobs.status.recruiting',
+      active: 'jobs.status.recruiting',
+      recruiting: 'jobs.status.recruiting',
+      publishing: 'jobs.status.recruiting',
+      online: 'jobs.status.recruiting',
+      '开放中': 'jobs.status.recruiting',
+      '招聘中': 'jobs.status.recruiting',
+      closed: 'jobs.status.closed',
+      offline: 'jobs.status.offline',
+      paused: 'jobs.status.paused',
+      inactive: 'jobs.status.paused',
+      '待开放': 'jobs.status.paused',
+      '已关闭': 'jobs.status.closed',
+      '已下线': 'jobs.status.offline',
+      '已暂停': 'jobs.status.paused'
     };
 
-    return statusMap[normalized] || status || '-';
+    const key = keyMap[normalized];
+    if (key) return t(key);
+    return status || '-';
   }
 
   function getJobStatusBadgeClass(status) {

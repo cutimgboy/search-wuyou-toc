@@ -1,48 +1,142 @@
 (function initCandidateUiHelpers(globalScope) {
-  const lifecycleLabels = {
-    discovered: '待处理',
-    skipped: '已跳过',
-    greeted: '已打招呼',
-    responded: '已回复',
-    resume_requested: '已索简历',
-    resume_received: '已收到简历',
-    resume_downloaded: '简历已下载'
+  // zh fallback used when window.i18n isn't available (e.g. node test runner).
+  const FALLBACK_ZH = {
+    'candidate.lifecycle.discovered': '待处理',
+    'candidate.lifecycle.skipped': '已跳过',
+    'candidate.lifecycle.greeted': '已打招呼',
+    'candidate.lifecycle.responded': '已回复',
+    'candidate.lifecycle.resumeRequested': '已索简历',
+    'candidate.lifecycle.resumeReceived': '已收到简历',
+    'candidate.lifecycle.resumeDownloaded': '简历已下载',
+    'candidate.resume.notRequested': '未索取',
+    'candidate.resume.requested': '已索取',
+    'candidate.resume.received': '已收到',
+    'candidate.resume.downloaded': '已下载',
+    'candidate.guard.active': '正常跟进',
+    'candidate.guard.manualHold': '人工接管',
+    'candidate.guard.doNotContact': '停止联系',
+    'candidate.guard.jobClosed': '岗位关闭',
+    'candidate.attachment.discovered': '已发现',
+    'candidate.attachment.received': '已收到',
+    'candidate.attachment.downloaded': '已下载',
+    'candidate.timelineTitle.attachmentReceived': '收到简历附件',
+    'candidate.timelineTitle.candidateReply': '候选人回复',
+    'candidate.timelineTitle.outboundMessage': '发送消息',
+    'candidate.timelineTitle.textMessage': '文本消息',
+    'candidate.timelineTitle.nonTextMessage': '非文本消息',
+    'candidate.action.resumeRequestSent': '已发送索简历消息',
+    'candidate.action.greetSent': '已发送招呼',
+    'candidate.action.manualTakeover': '转人工处理',
+    'candidate.action.followupSent': '已发送跟进消息',
+    'candidate.action.exchangeWechatSent': '已点击换微信',
+    'candidate.action.exchangeWechatCollected': '已收集微信号',
+    'candidate.action.exchangePhoneSent': '已点击换电话',
+    'candidate.action.exchangePhoneCollected': '已收集手机号',
+    'candidate.action.fallback': '操作记录',
+    'candidate.followupAction.reply': '继续回复',
+    'candidate.followupAction.requestResume': '索要简历',
+    'candidate.followupAction.skip': '跳过',
+    'candidate.followupAction.manualReview': '转人工接管',
+    'candidate.followupAction.stop': '停止跟进',
+    'candidate.followupAction.wait': '等待冷却',
+    'candidate.followupAction.greet': '打招呼',
+    'candidate.followupAction.unknown': '未知动作',
+    'candidate.followupReason.eligible': '满足条件',
+    'candidate.followupReason.cooldownActive': '冷却中',
+    'candidate.followupReason.resumeAlreadyReceived': '简历已收到',
+    'candidate.followupReason.manualHold': '人工接管中',
+    'candidate.followupReason.doNotContact': '已停止联系',
+    'candidate.followupReason.jobClosed': '岗位已关闭',
+    'candidate.followupReason.bossChatQuotaExhausted': 'BOSS 沟通额度已用尽',
+    'candidate.followupReason.llmError': 'LLM 评估异常：{rest}',
+    'candidate.action.systemLogged': '系统已记录该动作。',
+    'candidate.action.templateType': '模板类型：{type}',
+    'candidate.action.decisionGreet': '打招呼',
+    'candidate.action.decisionSkip': '跳过',
+    'candidate.attachment.unnamed': '未命名附件',
+    'candidate.stage.source_loop': '寻源阶段',
+    'candidate.stage.followup_loop': '跟进阶段',
+    'candidate.stage.chat': '沟通阶段',
+    'candidate.stage.download': '下载阶段',
+    'candidate.stage.sync': '同步阶段',
+    'candidate.stage.bootstrap': '初始化',
+    'candidate.stage.complete': '已完成',
+    'candidate.stage.attachment': '附件',
+    'candidate.stage.message': '消息',
+    'candidate.stage.action': '动作',
+    'candidate.eventType.source_loop_started': '寻源任务开始',
+    'candidate.eventType.source_loop_stopped': '寻源任务停止',
+    'candidate.eventType.source_loop_error': '寻源任务出错',
+    'candidate.eventType.followup_loop_started': '跟进任务开始',
+    'candidate.eventType.followup_loop_stopped': '跟进任务停止',
+    'candidate.eventType.followup_loop_warning': '跟进任务告警',
+    'candidate.eventType.followup_loop_empty': '跟进无候选人',
+    'candidate.eventType.followup_loop_threads_found': '发现待跟进会话',
+    'candidate.eventType.followup_loop_unread_filtered': '过滤已读会话',
+    'candidate.eventType.followup_loop_job_filtered': '岗位过滤完成',
+    'candidate.eventType.followup_loop_job_filter_retry': '岗位过滤重试',
+    'candidate.eventType.followup_checkpoint': '阶段性进度',
+    'candidate.eventType.candidate_evaluated': '候选人已评估',
+    'candidate.eventType.candidate_skipped': '候选人已跳过',
+    'candidate.eventType.candidate_upserted': '候选人已写入',
+    'candidate.eventType.greet_failed': '招呼失败',
+    'candidate.eventType.resume_request_sent': '已发送索简历',
+    'candidate.eventType.resume_downloaded': '已下载简历',
+    'candidate.eventType.resume_received': '已收到简历',
+    'candidate.eventType.attachment_recorded': '附件已记录',
+    'candidate.eventType.message_recorded': '消息已记录',
+    'candidate.eventType.recommend_filters_applied': '推荐筛选已应用'
   };
+  function interpolate(str, vars) {
+    if (!vars || typeof str !== 'string') return str;
+    return str.replace(/\{(\w+)\}/g, (_, k) => (vars[k] !== undefined ? String(vars[k]) : ''));
+  }
+  function t(key, vars) {
+    if (globalScope && globalScope.i18n && typeof globalScope.i18n.t === 'function') {
+      return globalScope.i18n.t(key, vars);
+    }
+    const raw = FALLBACK_ZH[key] != null ? FALLBACK_ZH[key] : key;
+    return interpolate(raw, vars);
+  }
 
-  const resumeStateLabels = {
-    not_requested: '未索取',
-    requested: '已索取',
-    received: '已收到',
-    downloaded: '已下载'
+  const lifecycleKeys = {
+    discovered: 'candidate.lifecycle.discovered',
+    skipped: 'candidate.lifecycle.skipped',
+    greeted: 'candidate.lifecycle.greeted',
+    responded: 'candidate.lifecycle.responded',
+    resume_requested: 'candidate.lifecycle.resumeRequested',
+    resume_received: 'candidate.lifecycle.resumeReceived',
+    resume_downloaded: 'candidate.lifecycle.resumeDownloaded'
   };
-
-  const guardStatusLabels = {
-    active: '正常跟进',
-    manual_hold: '人工接管',
-    do_not_contact: '停止联系',
-    job_closed: '岗位关闭'
+  const resumeStateKeys = {
+    not_requested: 'candidate.resume.notRequested',
+    requested: 'candidate.resume.requested',
+    received: 'candidate.resume.received',
+    downloaded: 'candidate.resume.downloaded'
   };
-
-  const attachmentStatusLabels = {
-    discovered: '已发现',
-    received: '已收到',
-    downloaded: '已下载'
+  const guardStatusKeys = {
+    active: 'candidate.guard.active',
+    manual_hold: 'candidate.guard.manualHold',
+    do_not_contact: 'candidate.guard.doNotContact',
+    job_closed: 'candidate.guard.jobClosed'
+  };
+  const attachmentStatusKeys = {
+    discovered: 'candidate.attachment.discovered',
+    received: 'candidate.attachment.received',
+    downloaded: 'candidate.attachment.downloaded'
   };
 
   function formatLifecycleStatus(value) {
-    return lifecycleLabels[value] || value || '-';
+    return lifecycleKeys[value] ? t(lifecycleKeys[value]) : (value || '-');
   }
-
   function formatResumeState(value) {
-    return resumeStateLabels[value] || value || '-';
+    return resumeStateKeys[value] ? t(resumeStateKeys[value]) : (value || '-');
   }
-
   function formatGuardStatus(value) {
-    return guardStatusLabels[value] || value || '-';
+    return guardStatusKeys[value] ? t(guardStatusKeys[value]) : (value || '-');
   }
-
   function formatAttachmentStatus(value) {
-    return attachmentStatusLabels[value] || value || '-';
+    return attachmentStatusKeys[value] ? t(attachmentStatusKeys[value]) : (value || '-');
   }
 
   function getLifecycleBadgeClass(value) {
@@ -84,8 +178,10 @@
     for (const attachment of detail.attachments || []) {
       events.push({
         type: 'attachment',
-        title: attachment.status === 'downloaded' ? '简历已下载' : '收到简历附件',
-        description: attachment.file_name || attachment.stored_path || '未命名附件',
+        title: attachment.status === 'downloaded'
+          ? t('candidate.lifecycle.resumeDownloaded')
+          : t('candidate.timelineTitle.attachmentReceived'),
+        description: attachment.file_name || attachment.stored_path || t('candidate.attachment.unnamed'),
         occurredAt: attachment.downloaded_at || attachment.created_at || null
       });
     }
@@ -93,8 +189,12 @@
     for (const message of detail.messages || []) {
       events.push({
         type: 'message',
-        title: message.direction === 'inbound' ? '候选人回复' : '发送消息',
-        description: message.content_text || (message.message_type === 'text' ? '文本消息' : '非文本消息'),
+        title: message.direction === 'inbound'
+          ? t('candidate.timelineTitle.candidateReply')
+          : t('candidate.timelineTitle.outboundMessage'),
+        description: message.content_text || (message.message_type === 'text'
+          ? t('candidate.timelineTitle.textMessage')
+          : t('candidate.timelineTitle.nonTextMessage')),
         occurredAt: message.sent_at || null
       });
     }
@@ -151,32 +251,32 @@
 
   function formatActionTitle(actionType) {
     const labels = {
-      resume_request_sent: '已发送索简历消息',
-      resume_downloaded: '简历已下载',
-      greet_sent: '已发送招呼',
-      manual_takeover: '转人工处理',
-      followup_sent: '已发送跟进消息',
-      exchange_wechat_sent: '已点击换微信',
-      exchange_wechat_collected: '已收集微信号',
-      exchange_phone_sent: '已点击换电话',
-      exchange_phone_collected: '已收集手机号'
+      resume_request_sent: 'candidate.action.resumeRequestSent',
+      resume_downloaded: 'candidate.lifecycle.resumeDownloaded',
+      greet_sent: 'candidate.action.greetSent',
+      manual_takeover: 'candidate.action.manualTakeover',
+      followup_sent: 'candidate.action.followupSent',
+      exchange_wechat_sent: 'candidate.action.exchangeWechatSent',
+      exchange_wechat_collected: 'candidate.action.exchangeWechatCollected',
+      exchange_phone_sent: 'candidate.action.exchangePhoneSent',
+      exchange_phone_collected: 'candidate.action.exchangePhoneCollected'
     };
 
-    return labels[actionType] || actionType || '操作记录';
+    return labels[actionType] ? t(labels[actionType]) : (actionType || t('candidate.action.fallback'));
   }
 
   function formatActionDescription(payload = {}) {
     if (!payload || typeof payload !== 'object') {
-      return '系统已记录该动作。';
+      return t('candidate.action.systemLogged');
     }
 
     if (payload.templateType) {
-      return `模板类型：${payload.templateType}`;
+      return t('candidate.action.templateType', { type: payload.templateType });
     }
 
     const firstEntry = Object.entries(payload).find(([, value]) => value !== null && value !== undefined && value !== '');
     if (!firstEntry) {
-      return '系统已记录该动作。';
+      return t('candidate.action.systemLogged');
     }
 
     return `${firstEntry[0]}：${String(firstEntry[1])}`;
@@ -210,7 +310,7 @@
     return {
       kind: 'source',
       action: profileMeta.decision,
-      label: profileMeta.decision === 'greet' ? '打招呼' : '跳过',
+      label: profileMeta.decision === 'greet' ? t('candidate.action.decisionGreet') : t('candidate.action.decisionSkip'),
       reason: profileMeta.reasoning || '-',
       priority: profileMeta.priority || '-',
       facts: profileMeta.facts || {}
@@ -219,83 +319,83 @@
 
   function formatFollowupActionLabel(action) {
     const labels = {
-      reply: '继续回复',
-      request_resume: '索要简历',
-      skip: '跳过',
-      manual_review: '转人工接管',
-      stop: '停止跟进',
-      wait: '等待冷却',
-      resume_request: '索要简历',
-      greet: '打招呼'
+      reply: 'candidate.followupAction.reply',
+      request_resume: 'candidate.followupAction.requestResume',
+      skip: 'candidate.followupAction.skip',
+      manual_review: 'candidate.followupAction.manualReview',
+      stop: 'candidate.followupAction.stop',
+      wait: 'candidate.followupAction.wait',
+      resume_request: 'candidate.followupAction.requestResume',
+      greet: 'candidate.followupAction.greet'
     };
 
-    return labels[action] || action || '未知动作';
+    return labels[action] ? t(labels[action]) : (action || t('candidate.followupAction.unknown'));
   }
 
-  const followupReasonLabels = {
-    eligible: '满足条件',
-    cooldown_active: '冷却中',
-    resume_already_received: '简历已收到',
-    manual_hold: '人工接管中',
-    do_not_contact: '已停止联系',
-    job_closed: '岗位已关闭',
-    boss_chat_quota_exhausted: 'BOSS 沟通额度已用尽'
+  const followupReasonLabelKeys = {
+    eligible: 'candidate.followupReason.eligible',
+    cooldown_active: 'candidate.followupReason.cooldownActive',
+    resume_already_received: 'candidate.followupReason.resumeAlreadyReceived',
+    manual_hold: 'candidate.followupReason.manualHold',
+    do_not_contact: 'candidate.followupReason.doNotContact',
+    job_closed: 'candidate.followupReason.jobClosed',
+    boss_chat_quota_exhausted: 'candidate.followupReason.bossChatQuotaExhausted'
   };
 
   function formatFollowupReason(reason) {
     if (!reason) return '-';
-    if (followupReasonLabels[reason]) return followupReasonLabels[reason];
+    if (followupReasonLabelKeys[reason]) return t(followupReasonLabelKeys[reason]);
     if (typeof reason === 'string' && reason.startsWith('llm_error:')) {
-      return `LLM 评估异常：${reason.slice('llm_error:'.length)}`;
+      return t('candidate.followupReason.llmError', { rest: reason.slice('llm_error:'.length) });
     }
     return reason;
   }
 
-  const stageLabels = {
-    source_loop: '寻源阶段',
-    followup_loop: '跟进阶段',
-    chat: '沟通阶段',
-    download: '下载阶段',
-    sync: '同步阶段',
-    bootstrap: '初始化',
-    complete: '已完成',
-    attachment: '附件',
-    message: '消息',
-    action: '动作'
+  const stageLabelKeys = {
+    source_loop: 'candidate.stage.source_loop',
+    followup_loop: 'candidate.stage.followup_loop',
+    chat: 'candidate.stage.chat',
+    download: 'candidate.stage.download',
+    sync: 'candidate.stage.sync',
+    bootstrap: 'candidate.stage.bootstrap',
+    complete: 'candidate.stage.complete',
+    attachment: 'candidate.stage.attachment',
+    message: 'candidate.stage.message',
+    action: 'candidate.stage.action'
   };
 
   function formatStageLabel(stage) {
-    return stageLabels[stage] || stage || '-';
+    return stageLabelKeys[stage] ? t(stageLabelKeys[stage]) : (stage || '-');
   }
 
-  const eventTypeLabels = {
-    source_loop_started: '寻源任务开始',
-    source_loop_stopped: '寻源任务停止',
-    source_loop_error: '寻源任务出错',
-    followup_loop_started: '跟进任务开始',
-    followup_loop_stopped: '跟进任务停止',
-    followup_loop_warning: '跟进任务告警',
-    followup_loop_empty: '跟进无候选人',
-    followup_loop_threads_found: '发现待跟进会话',
-    followup_loop_unread_filtered: '过滤已读会话',
-    followup_loop_job_filtered: '岗位过滤完成',
-    followup_loop_job_filter_retry: '岗位过滤重试',
-    followup_checkpoint: '阶段性进度',
-    candidate_evaluated: '候选人已评估',
-    candidate_skipped: '候选人已跳过',
-    candidate_upserted: '候选人已写入',
-    greet_sent: '已发送招呼',
-    greet_failed: '招呼失败',
-    resume_request_sent: '已发送索简历',
-    resume_downloaded: '已下载简历',
-    resume_received: '已收到简历',
-    attachment_recorded: '附件已记录',
-    message_recorded: '消息已记录',
-    recommend_filters_applied: '推荐筛选已应用'
+  const eventTypeLabelKeys = {
+    source_loop_started: 'candidate.eventType.source_loop_started',
+    source_loop_stopped: 'candidate.eventType.source_loop_stopped',
+    source_loop_error: 'candidate.eventType.source_loop_error',
+    followup_loop_started: 'candidate.eventType.followup_loop_started',
+    followup_loop_stopped: 'candidate.eventType.followup_loop_stopped',
+    followup_loop_warning: 'candidate.eventType.followup_loop_warning',
+    followup_loop_empty: 'candidate.eventType.followup_loop_empty',
+    followup_loop_threads_found: 'candidate.eventType.followup_loop_threads_found',
+    followup_loop_unread_filtered: 'candidate.eventType.followup_loop_unread_filtered',
+    followup_loop_job_filtered: 'candidate.eventType.followup_loop_job_filtered',
+    followup_loop_job_filter_retry: 'candidate.eventType.followup_loop_job_filter_retry',
+    followup_checkpoint: 'candidate.eventType.followup_checkpoint',
+    candidate_evaluated: 'candidate.eventType.candidate_evaluated',
+    candidate_skipped: 'candidate.eventType.candidate_skipped',
+    candidate_upserted: 'candidate.eventType.candidate_upserted',
+    greet_sent: 'candidate.action.greetSent',
+    greet_failed: 'candidate.eventType.greet_failed',
+    resume_request_sent: 'candidate.eventType.resume_request_sent',
+    resume_downloaded: 'candidate.eventType.resume_downloaded',
+    resume_received: 'candidate.eventType.resume_received',
+    attachment_recorded: 'candidate.eventType.attachment_recorded',
+    message_recorded: 'candidate.eventType.message_recorded',
+    recommend_filters_applied: 'candidate.eventType.recommend_filters_applied'
   };
 
   function formatEventType(eventType) {
-    return eventTypeLabels[eventType] || eventType || '-';
+    return eventTypeLabelKeys[eventType] ? t(eventTypeLabelKeys[eventType]) : (eventType || '-');
   }
 
   const api = {

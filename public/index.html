@@ -3,22 +3,25 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>BOSS 寻源管理系统</title>
+    <title data-i18n="common.app.name">BOSS 寻源管理系统</title>
     <link rel="stylesheet" href="styles.css" />
+    <script src="i18n.js"></script>
+    <script src="locales/zh.js"></script>
+    <script src="locales/en.js"></script>
   </head>
   <body>
     <div class="layout-shell">
-      <aside class="sidebar" aria-label="主导航">
+      <aside class="sidebar" data-i18n-aria-label="topbar.sidebarLabel" aria-label="主导航">
         <div class="brand">
-          <div class="brand-mark" aria-hidden="true">聘</div>
+          <div class="brand-mark" aria-hidden="true" data-i18n="common.app.brandMark">聘</div>
           <div class="brand-meta">
-            <p class="eyebrow">招聘运营中台</p>
-            <h1>BOSS 寻源管理系统</h1>
+            <p class="eyebrow" data-i18n="common.app.eyebrow">招聘运营中台</p>
+            <h1 data-i18n="common.app.name">BOSS 寻源管理系统</h1>
           </div>
         </div>
         <div class="sidebar-section">
-          <p class="sidebar-label">功能导航</p>
-          <nav class="nav" id="sidebar-nav" aria-label="功能菜单"></nav>
+          <p class="sidebar-label" data-i18n="topbar.functionNav">功能导航</p>
+          <nav class="nav" id="sidebar-nav" data-i18n-aria-label="topbar.menuLabel" aria-label="功能菜单"></nav>
         </div>
       </aside>
       <main class="main" id="main-scroll">
