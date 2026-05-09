@@ -116,7 +116,18 @@ function buildCandidateEvalPrompt({ jobRequirement, candidateDetail, customRequi
     ''
   );
 
+  // 结构化字段直接来自推荐卡片的 DOM（不是 canvas 还原文本，也不是 LLM 二次抽取），
+  // 是该候选人最可信的事实层。先把它渲染成独立段，让模型把后面的简历原文当作补充语境，
+  // 避免再去文本里猜城市/经验/学校/学历这种已经定死的字段。
+  const profileLines = renderProfileLines(candidateDetail.profile);
+  if (profileLines.length) {
+    lines.push('## 候选人画像（已结构化采集，权威字段，请优先信任）');
+    lines.push(...profileLines);
+    lines.push('');
+  }
+
   if (candidateDetail.detailText) {
+    lines.push('## 候选人简历原文（补充上下文）');
     lines.push(candidateDetail.detailText.slice(0, 2000), '');
   }
 
@@ -129,6 +140,54 @@ function buildCandidateEvalPrompt({ jobRequirement, candidateDetail, customRequi
   );
 
   return lines.join('\n');
+}
+
+function renderProfileLines(profile) {
+  if (!profile || typeof profile !== 'object') return [];
+  const lines = [];
+  const push = (label, value) => {
+    const v = typeof value === 'string' ? value.trim() : value;
+    if (v) lines.push(`- ${label}：${v}`);
+  };
+
+  push('年龄', profile.age);
+  push('工作经验', profile.experience);
+  push('学历', profile.education);
+  push('在职状态', profile.workStatus);
+  push('性别', profile.gender);
+  push('期望城市', profile.city);
+  push('期望职位', profile.expectedPosition);
+  push('期望薪资', profile.salary);
+  push('活跃度', profile.activeText);
+  push('最高学历就读院校', profile.school);
+
+  if (Array.isArray(profile.tags) && profile.tags.length) {
+    push('标签', profile.tags.filter(Boolean).join('、'));
+  }
+
+  if (Array.isArray(profile.workHistory) && profile.workHistory.length) {
+    lines.push('- 工作经历：');
+    for (const item of profile.workHistory) {
+      const time = (item?.time || '').trim();
+      const content = (item?.content || '').trim();
+      if (time || content) lines.push(`  - ${[time, content].filter(Boolean).join('  ')}`);
+    }
+  }
+
+  if (Array.isArray(profile.eduHistory) && profile.eduHistory.length) {
+    lines.push('- 教育经历：');
+    for (const item of profile.eduHistory) {
+      const time = (item?.time || '').trim();
+      const content = (item?.content || '').trim();
+      if (time || content) lines.push(`  - ${[time, content].filter(Boolean).join('  ')}`);
+    }
+  }
+
+  if (typeof profile.advantages === 'string' && profile.advantages.trim()) {
+    push('个人优势', profile.advantages.trim().slice(0, 600));
+  }
+
+  return lines;
 }
 
 function parseCandidateDecision(raw) {

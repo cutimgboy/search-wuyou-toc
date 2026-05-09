@@ -59,6 +59,55 @@ test('buildCandidateEvalPrompt includes job and candidate info', () => {
   assert.match(prompt, /营养师资格证/);
 });
 
+test('buildCandidateEvalPrompt includes structured profile block when profile is provided', () => {
+  // 这条契约：DOM 已经结构化拿到的字段必须以"权威字段"形式出现在 prompt 里，
+  // 不能让 LLM 再去 detailText 里二次抽取——那样既低效，也会复活"26届应届被读成26年"这种坑。
+  const prompt = buildCandidateEvalPrompt({
+    jobRequirement: '岗位名称：销售',
+    candidateDetail: {
+      name: '朱沛',
+      detailText: '简历正文……',
+      profile: {
+        age: '22岁',
+        experience: '应届生',
+        education: '本科',
+        workStatus: '应届生',
+        city: '大连',
+        expectedPosition: '销售',
+        salary: '6-7K',
+        school: '某大学',
+        tags: ['名企大厂经历'],
+        workHistory: [{ time: '2025.02 至今', content: '某公司 销售实习生' }],
+        eduHistory: [{ time: '2022 2026', content: '某大学 工商管理 本科' }]
+      }
+    },
+    customRequirement: null
+  });
+
+  assert.match(prompt, /候选人画像/);
+  assert.match(prompt, /权威字段/);
+  assert.match(prompt, /22岁/);
+  assert.match(prompt, /应届生/);
+  assert.match(prompt, /大连/);
+  assert.match(prompt, /某大学/);
+  assert.match(prompt, /6-7K/);
+  // 工作经历 / 教育经历应渲染成可读的 bullet
+  assert.match(prompt, /2025\.02 至今/);
+  assert.match(prompt, /某大学 工商管理 本科/);
+  // 简历原文还要在，作为补充上下文
+  assert.match(prompt, /简历原文/);
+});
+
+test('buildCandidateEvalPrompt omits profile section when profile is missing', () => {
+  // 没有 profile 时不能凭空写一个空段，否则 prompt 会带误导性的"权威"标题。
+  const prompt = buildCandidateEvalPrompt({
+    jobRequirement: '岗位',
+    candidateDetail: { name: '张三', detailText: '简历内容' },
+    customRequirement: null
+  });
+  assert.ok(!prompt.includes('候选人画像'));
+});
+
 test('buildCandidateEvalPrompt works without custom requirement', () => {
   const prompt = buildCandidateEvalPrompt({
     jobRequirement: '岗位名称：前端工程师',

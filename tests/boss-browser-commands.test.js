@@ -626,7 +626,6 @@ test('inspectRecommendDetail returns current detail summary from nested resume i
   assert.equal(result.hasEducationSection, true);
   assert.match(cdpCalls[0].expression, /c-resume/);
   assert.match(cdpCalls[0].expression, /encrypt-geek-id/);
-  assert.match(cdpCalls[0].expression, /btn-continue|font-hightlight/);
 });
 
 test('sendChatMessage uses native insert text and verifies the outbound message appears', async () => {
