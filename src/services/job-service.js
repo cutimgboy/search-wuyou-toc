@@ -262,10 +262,9 @@ class JobService {
   async #startSyncRun({ hrAccountId } = {}) {
     const timestamp = new Date().toISOString();
     const runKey = `sync_jobs:__all__:${timestamp}`;
-    const jobKey = await this.#resolveSyncAnchorJobKey();
     const run = await this.agentService.createRun({
       runKey,
-      jobKey,
+      jobKey: null,
       mode: 'sync_jobs',
       hrAccountId
     });
@@ -358,19 +357,6 @@ class JobService {
     );
 
     return Boolean(result.rows[0]);
-  }
-
-  async #resolveSyncAnchorJobKey() {
-    const result = await this.pool.query(
-      `
-        select job_key
-        from jobs
-        order by updated_at desc, id desc
-        limit 1
-      `
-    );
-
-    return result.rows[0]?.job_key || null;
   }
 
   async _resolveHrAccountIdFromRun(runId) {
