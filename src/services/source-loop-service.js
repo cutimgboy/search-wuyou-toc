@@ -832,14 +832,14 @@ class SourceLoopService {
       // Non-fatal
     }
 
-    // 单次 click+wait 偶发会 miss（卡片渲染挤压、广告条覆盖、点中 padding 装饰区），
-    // 6s 等不来 popup 后落 card-text fallback 浪费一整轮。重试 2 次：第 1 次维持原
-    // 落点（1/3 宽 × 中间高），第 2 次 re-scroll 后把落点上移 cardY-40px 偏向头像/
-    // 姓名区，避开"已查看"badge 等装饰元素。retry 不改变 pre-flight 假设：popup 没
-    // 开就一定没残留，重复 scroll+click 安全。
+    // click 落点：attempt 1 用上移 40px 瞄准头像/姓名锚点（BOSS 真正绑"打开 detail"
+    // 的区域），attempt 2 回退到中部（卡片很矮或上移落到卡外的少数布局兜底）。实测
+    // 中部落点偶发会落在"已查看"badge / 技能 tags / AI 解读入口等子元素上被截获
+    // click，上 1/3 区域命中率显著更高。retry 不改变 pre-flight 假设：popup 没开就
+    // 一定没残留，重复 scroll+click 安全。
     const clickAttempts = [
-      { yOffset: 0 },
-      { yOffset: -40 }
+      { yOffset: -40 },
+      { yOffset: 0 }
     ];
 
     let popupReady = false;
