@@ -1,0 +1,824 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent 排班 — 页面线框图 v3（精简版）</title>
+    <style>
+      :root {
+        --bg: #f9f9f9;
+        --fg: #171717;
+        --card: #ffffff;
+        --muted: #f3f3f3;
+        --muted-fg: #686868;
+        --border: #e5e5e5;
+        --border-strong: #d4d4d4;
+        --primary: #423eec;
+        --primary-soft: #ecf0fe;
+        --primary-border: #c0cdfc;
+        --success: #29bb54;
+        --success-soft: #effcf3;
+        --success-border: #b2e7c4;
+        --warning: #e8a900;
+        --warning-soft: #fff8e1;
+        --warning-border: #f5d48a;
+        --destructive: #ee3e34;
+        --destructive-soft: #fdf1f0;
+        --destructive-border: #fbc5c3;
+        --radius-sm: 6px;
+        --radius-md: 8px;
+        --radius-lg: 12px;
+        --radius-xl: 16px;
+        font-family: "PingFang SC", "SF Pro Text", "Helvetica Neue", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); }
+      body { font-size: 13px; line-height: 1.55; }
+
+      .page { max-width: 1320px; margin: 0 auto; padding: 32px 24px 96px; }
+      .page-header { margin-bottom: 24px; }
+      .page-header .eyebrow { color: var(--primary); font-size: 12px; letter-spacing: 0.08em; font-weight: 600; text-transform: uppercase; margin: 0 0 6px; }
+      .page-header h1 { font-size: 26px; margin: 0 0 6px; }
+      .page-header p { color: var(--muted-fg); margin: 0; max-width: 880px; }
+
+      .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0; padding: 6px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); position: sticky; top: 0; z-index: 30; box-shadow: 0 1px 0 rgba(0,0,0,0.02); }
+      .tab { appearance: none; background: transparent; border: 0; font: inherit; cursor: pointer; padding: 8px 14px; border-radius: var(--radius-md); color: var(--muted-fg); font-weight: 500; }
+      .tab:hover { background: var(--muted); color: var(--fg); }
+      .tab.is-active { background: var(--primary-soft); color: var(--primary); }
+      .panel { display: none; }
+      .panel.is-active { display: block; }
+
+      .mock { position: relative; border: 1px solid var(--border); border-radius: var(--radius-xl); overflow: hidden; background: var(--bg); }
+      .mock-shell { display: grid; grid-template-columns: 240px 1fr; min-height: 760px; background: var(--bg); }
+      .mock-sidebar { background: #fafafa; border-right: 1px solid var(--border); padding: 18px 12px; }
+      .mock-brand { font-weight: 600; font-size: 13px; padding: 0 8px 16px; border-bottom: 1px dashed var(--border); margin-bottom: 12px; }
+      .mock-brand small { color: var(--muted-fg); display: block; font-weight: 400; font-size: 11px; }
+      .mock-nav { display: flex; flex-direction: column; gap: 4px; }
+      .mock-nav-item { padding: 10px 12px; border-radius: var(--radius-md); color: var(--muted-fg); font-size: 13px; cursor: default; }
+      .mock-nav-item.is-active { background: var(--primary-soft); color: var(--primary); font-weight: 500; }
+      .mock-main { padding: 18px 22px; min-width: 0; }
+
+      .topbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 16px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); margin-bottom: 12px; }
+      .topbar-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      .acc-name { font-weight: 600; font-size: 15px; }
+      .topbar-right { display: flex; gap: 8px; }
+
+      .btn { appearance: none; font: inherit; cursor: pointer; background: var(--primary); color: #fff; border: 0; padding: 7px 13px; border-radius: var(--radius-sm); font-weight: 500; font-size: 13px; }
+      .btn--ghost { background: var(--card); color: var(--fg); border: 1px solid var(--border-strong); }
+      .btn--danger { background: var(--card); color: var(--destructive); border: 1px solid var(--destructive-border); }
+      .btn--sm { padding: 4px 10px; font-size: 12px; }
+
+      .pill { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--muted); color: var(--muted-fg); }
+      .pill--success { background: var(--success-soft); color: var(--success); border: 1px solid var(--success-border); }
+      .pill--warning { background: var(--warning-soft); color: var(--warning); border: 1px solid var(--warning-border); }
+      .pill--danger  { background: var(--destructive-soft); color: var(--destructive); border: 1px solid var(--destructive-border); }
+      .pill--primary { background: var(--primary-soft); color: var(--primary); border: 1px solid var(--primary-border); }
+      .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+      .dot--green { background: var(--success); }
+      .dot--gray  { background: var(--muted-fg); }
+      .dot--red   { background: var(--destructive); }
+
+      .section-block { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px 16px; margin-bottom: 12px; }
+      .section-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+      .section-title h3 { margin: 0; font-size: 14px; font-weight: 600; }
+      .section-title .label { color: var(--primary); font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
+      .section-title .actions { display: flex; gap: 8px; align-items: center; }
+
+      .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+      .stat { background: var(--muted); border-radius: var(--radius-sm); padding: 10px 12px; }
+      .stat .lbl { color: var(--muted-fg); font-size: 11px; }
+      .stat .val { font-size: 20px; font-weight: 600; margin-top: 2px; }
+      .stat .sub { color: var(--muted-fg); font-size: 11px; margin-top: 2px; }
+
+      /* ── Agent 工作时间 inline row ───────── */
+      .wh-inline {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 8px;
+      }
+      .wh-day-cell {
+        display: flex; align-items: center; gap: 6px;
+        padding: 8px 12px;
+        background: var(--muted);
+        border-radius: var(--radius-sm);
+        font-size: 12px;
+      }
+      .wh-day-cell.is-off {
+        background: repeating-linear-gradient(45deg, #f5f5f5, #f5f5f5 4px, #fff 4px, #fff 8px);
+        color: var(--muted-fg);
+      }
+      .wh-day-cell .day { font-weight: 600; min-width: 30px; }
+      .wh-day-cell .toggle { margin-left: auto; }
+      .wh-mini-input {
+        background: var(--card); border: 1px solid var(--border);
+        border-radius: 4px; padding: 3px 6px;
+        font-family: ui-monospace, monospace; font-size: 12px;
+      }
+
+      /* ── Slot list (grouped by applicable days) ───────── */
+      .group { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-sm); margin-bottom: 10px; overflow: hidden; }
+      .group-header { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: #fafbff; border-bottom: 1px solid var(--border); font-weight: 600; }
+      .group-header.is-active { background: var(--primary-soft); }
+      .group-header.is-off { background: repeating-linear-gradient(45deg, #f5f5f5, #f5f5f5 4px, #fff 4px, #fff 8px); color: var(--muted-fg); }
+      .group-header .badge { font-size: 11px; color: var(--muted-fg); font-weight: 400; }
+      .group-header.is-active .badge { color: var(--primary); }
+      .group-body { padding: 8px 10px; }
+      .group-body.is-empty { padding: 18px; text-align: center; color: var(--muted-fg); font-size: 12px; }
+
+      .slot-item { display: grid; grid-template-columns: 100px 80px 1fr 110px 90px; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); cursor: pointer; }
+      .slot-item + .slot-item { margin-top: 6px; }
+      .slot-item:hover { background: var(--primary-soft); border-color: var(--primary-border); }
+      .slot-item.is-running { background: var(--primary-soft); border-color: var(--primary); }
+      .slot-item.is-not-today { opacity: 0.55; }
+      .slot-item.is-not-today:hover { opacity: 1; }
+      .slot-item .time { font-weight: 600; font-family: ui-monospace, monospace; }
+      .slot-item .jobs { color: var(--muted-fg); font-size: 12px; }
+      .progress-bar { height: 5px; border-radius: 999px; background: var(--muted); overflow: hidden; }
+      .progress-bar > span { display: block; height: 100%; background: var(--primary); }
+
+      .add-slot-btn { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 4px; width: 100%; padding: 12px; background: transparent; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); color: var(--muted-fg); font: inherit; cursor: pointer; font-weight: 500; }
+      .add-slot-btn:hover { background: var(--muted); color: var(--primary); border-color: var(--primary-border); }
+
+      .danger-zone {
+        margin-top: 16px;
+        padding-top: 12px;
+        border-top: 1px solid var(--border);
+        display: flex; justify-content: flex-end;
+      }
+      .danger-link { color: var(--destructive); font-size: 12px; cursor: pointer; text-decoration: underline; }
+      .danger-link:hover { color: #c4332c; }
+
+      .banner { border-radius: var(--radius-sm); padding: 9px 12px; font-size: 12px; margin-bottom: 8px; display: flex; gap: 10px; align-items: center; }
+      .banner--warn { background: var(--warning-soft); border: 1px solid var(--warning-border); color: #92400e; }
+      .banner--info { background: var(--primary-soft); border: 1px solid var(--primary-border); color: var(--primary); }
+      .banner--danger { background: var(--destructive-soft); border: 1px solid var(--destructive-border); color: var(--destructive); }
+
+      /* ── Drawer ──────────────────────────── */
+      .with-drawer { position: relative; }
+      .drawer-overlay { position: absolute; inset: 0; background: rgba(15, 23, 42, 0.35); backdrop-filter: blur(2px); }
+      .drawer { position: absolute; top: 0; right: 0; width: 480px; height: 100%; background: var(--card); border-left: 1px solid var(--border-strong); box-shadow: -8px 0 32px rgba(0,0,0,0.08); display: flex; flex-direction: column; z-index: 10; }
+      .drawer-header { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+      .drawer-header h3 { margin: 0; font-size: 15px; font-weight: 600; }
+      .drawer-header .close { cursor: pointer; color: var(--muted-fg); font-size: 18px; padding: 4px 8px; border-radius: 4px; }
+      .drawer-header .close:hover { background: var(--muted); color: var(--fg); }
+      .drawer-body { flex: 1; overflow-y: auto; padding: 18px 20px; }
+      .drawer-footer { padding: 12px 20px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; background: #fafafa; }
+      .drawer-section + .drawer-section { margin-top: 18px; }
+      .drawer-section h4 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--muted-fg); text-transform: uppercase; letter-spacing: 0.05em; }
+
+      .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); overflow: hidden; }
+      .seg > div { padding: 6px 14px; font-size: 12px; cursor: pointer; }
+      .seg > div.is-active { background: var(--primary); color: #fff; }
+
+      .day-picker { display: flex; gap: 6px; flex-wrap: wrap; }
+      .day-pill { display: inline-flex; align-items: center; gap: 4px; padding: 6px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--card); font-size: 12px; cursor: pointer; }
+      .day-pill.is-active { background: var(--primary); color: #fff; border-color: var(--primary); }
+      .day-pill.is-disabled { background: var(--muted); color: var(--muted-fg); cursor: not-allowed; opacity: 0.55; border-style: dashed; }
+
+      .form-row { display: grid; grid-template-columns: 100px 1fr; gap: 12px; align-items: center; padding: 8px 0; }
+      .form-row .lbl { color: var(--muted-fg); font-size: 12px; }
+      .form-row .ctl { display: flex; gap: 8px; align-items: center; }
+      .input-mock { background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 6px 10px; font-family: ui-monospace, monospace; font-size: 13px; }
+
+      .wh-hint { margin-top: 8px; padding: 8px 10px; background: var(--muted); border-radius: var(--radius-sm); font-size: 11px; color: var(--muted-fg); line-height: 1.6; }
+      .wh-hint strong { color: var(--fg); }
+
+      .job-row { display: grid; grid-template-columns: 24px 1fr 110px 70px; gap: 8px; align-items: center; padding: 8px 10px; background: var(--muted); border-radius: var(--radius-sm); }
+      .job-row + .job-row { margin-top: 6px; }
+      .job-row .drag { color: var(--muted-fg); cursor: grab; text-align: center; }
+      .job-row .name { font-weight: 500; }
+
+      .dialog-mask { position: absolute; inset: 0; background: rgba(15, 23, 42, 0.4); display: flex; align-items: center; justify-content: center; }
+      .dialog { background: var(--card); border-radius: var(--radius-md); width: 480px; max-width: 90%; box-shadow: 0 16px 64px rgba(0,0,0,0.18); }
+      .dialog-header { padding: 16px 20px; border-bottom: 1px solid var(--border); }
+      .dialog-header h3 { margin: 0; font-size: 15px; font-weight: 600; }
+      .dialog-body { padding: 18px 20px; }
+      .dialog-footer { padding: 12px 20px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; background: #fafafa; }
+
+      .empty { background: var(--card); border: 2px dashed var(--border-strong); border-radius: var(--radius-md); padding: 50px 20px; text-align: center; }
+      .empty h3 { margin: 0 0 8px; font-size: 18px; }
+      .empty p { margin: 0 auto 18px; color: var(--muted-fg); max-width: 480px; }
+      .empty-actions { display: flex; gap: 8px; justify-content: center; }
+
+      .annot { background: #fff7ed; border: 1px dashed #fdba74; border-radius: var(--radius-sm); padding: 8px 12px; color: #9a3412; font-size: 12px; margin-top: 12px; }
+      .annot strong { color: #7c2d12; }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header class="page-header">
+        <p class="eyebrow">AGENT 排班 · 线框图 V3（精简版）</p>
+        <h1>Agent 排班 — 页面 + 交互模块线框图</h1>
+        <p>最新变化：去掉顶部"编辑计划▾"按钮（顶部仅"查看 / 暂停"两按钮）；Agent 工作时间 升级为页面内一个独立区块（行内可编辑）；周模板入口仅在空状态露出；废弃排班降为页面底部小链接。</p>
+      </header>
+
+      <div class="tabs">
+        <button class="tab is-active" data-target="p-main">① 主页面</button>
+        <button class="tab" data-target="p-edit-greet">② 抽屉 · 编辑打招呼时段</button>
+        <button class="tab" data-target="p-edit-follow">③ 抽屉 · 编辑复聊时段</button>
+        <button class="tab" data-target="p-new">④ 抽屉 · 新建时段</button>
+        <button class="tab" data-target="p-states">⑤ 特殊状态（空 Plan / Pause / 废弃确认）</button>
+      </div>
+
+      <!-- ─────────── ① 主页面 ─────────── -->
+      <section class="panel is-active" id="p-main">
+        <div class="mock">
+          <div class="mock-shell">
+            <aside class="mock-sidebar">
+              <div class="mock-brand">BOSS 寻源管理系统<small>招聘运营中台</small></div>
+              <nav class="mock-nav">
+                <div class="mock-nav-item">运营总览</div>
+                <div class="mock-nav-item is-active">Agent 排班</div>
+                <div class="mock-nav-item">职位管理</div>
+                <div class="mock-nav-item">候选人管理</div>
+                <div class="mock-nav-item">系统状态</div>
+              </nav>
+            </aside>
+            <main class="mock-main">
+
+              <!-- 顶部 -->
+              <div class="topbar">
+                <div class="topbar-left">
+                  <span class="dot dot--green"></span>
+                  <span class="acc-name">rachel · boss-001</span>
+                  <span class="pill pill--success">在线</span>
+                  <span class="pill pill--primary">运行中</span>
+                  <button class="btn btn--ghost btn--sm">⟳ 同步信息</button>
+                </div>
+                <div class="topbar-right">
+                  <button class="btn btn--ghost">查看</button>
+                  <button class="btn btn--danger">暂停</button>
+                </div>
+              </div>
+
+              <!-- 区块 1 · 账号总览 -->
+              <div class="section-block">
+                <div class="section-title">
+                  <h3>账号总览（今日）</h3>
+                  <span class="label">区块 1</span>
+                </div>
+                <div class="stats">
+                  <div class="stat"><div class="lbl">今日打招呼次数</div><div class="val">38 / 100</div><div class="sub">5 分钟前同步</div></div>
+                  <div class="stat"><div class="lbl">已分配（剩余时段）</div><div class="val">26</div><div class="sub">还有 1 个打招呼时段</div></div>
+                  <div class="stat"><div class="lbl">当前执行</div><div class="val" style="font-size:14px;color:var(--primary)">销售经理 · 复聊</div><div class="sub">14:00–16:00 时段</div></div>
+                  <div class="stat"><div class="lbl">候选人来信</div><div class="val" style="color:var(--warning)">2</div><div class="sub">处理中</div></div>
+                </div>
+              </div>
+
+              <!-- 区块 2 · Agent 工作时间 (NEW: in-page row) -->
+              <div class="section-block">
+                <div class="section-title">
+                  <h3>Agent 工作时间</h3>
+                  <span class="label">区块 2 · 7 天工作时段 · 行内可编辑</span>
+                </div>
+                <div class="wh-inline">
+                  <div class="wh-day-cell">
+                    <span class="day">周一</span>
+                    <span class="wh-mini-input">09:00</span>
+                    <span>–</span>
+                    <span class="wh-mini-input">21:00</span>
+                    <span class="toggle"><input type="checkbox" checked /></span>
+                  </div>
+                  <div class="wh-day-cell">
+                    <span class="day">周二</span>
+                    <span class="wh-mini-input">09:00</span>
+                    <span>–</span>
+                    <span class="wh-mini-input">21:00</span>
+                    <span class="toggle"><input type="checkbox" checked /></span>
+                  </div>
+                  <div class="wh-day-cell">
+                    <span class="day">周三</span>
+                    <span class="wh-mini-input">09:00</span>
+                    <span>–</span>
+                    <span class="wh-mini-input">21:00</span>
+                    <span class="toggle"><input type="checkbox" checked /></span>
+                  </div>
+                  <div class="wh-day-cell">
+                    <span class="day">周四</span>
+                    <span class="wh-mini-input">09:00</span>
+                    <span>–</span>
+                    <span class="wh-mini-input">21:00</span>
+                    <span class="toggle"><input type="checkbox" checked /></span>
+                  </div>
+                  <div class="wh-day-cell">
+                    <span class="day">周五</span>
+                    <span class="wh-mini-input">09:00</span>
+                    <span>–</span>
+                    <span class="wh-mini-input">21:00</span>
+                    <span class="toggle"><input type="checkbox" checked /></span>
+                  </div>
+                  <div class="wh-day-cell">
+                    <span class="day">周六</span>
+                    <span class="wh-mini-input">10:00</span>
+                    <span>–</span>
+                    <span class="wh-mini-input">18:00</span>
+                    <span class="toggle"><input type="checkbox" checked /></span>
+                  </div>
+                  <div class="wh-day-cell is-off">
+                    <span class="day">周日</span>
+                    <span style="opacity:0.4">--:--</span>
+                    <span style="opacity:0.4">–</span>
+                    <span style="opacity:0.4">--:--</span>
+                    <span class="toggle"><input type="checkbox" /></span>
+                  </div>
+                </div>
+                <div style="margin-top:10px;font-size:11px;color:var(--muted-fg)">
+                  改动后点保存：影响下一个时段。已存在的时段如超出新工作时间，提示 HR 调整。
+                </div>
+                <div style="margin-top:8px;display:flex;justify-content:flex-end;gap:6px">
+                  <button class="btn btn--ghost btn--sm">取消</button>
+                  <button class="btn btn--sm">保存工作时间</button>
+                </div>
+              </div>
+
+              <!-- 区块 3 · 排班列表 -->
+              <div class="section-block">
+                <div class="section-title">
+                  <h3>排班列表</h3>
+                  <span class="label">区块 3 · 按适用日分组 · 点击时段编辑</span>
+                </div>
+
+                <!-- Group 1: Mon-Fri (today is Wed) -->
+                <div class="group">
+                  <div class="group-header is-active">
+                    <span>📅 周一-周五（5 天相同）<span class="badge">· 今天周三 · 进行中</span></span>
+                    <span class="pill pill--primary">当前活跃</span>
+                  </div>
+                  <div class="group-body">
+                    <div class="slot-item">
+                      <div class="time">09:00–11:00</div>
+                      <div><span class="pill pill--primary">打招呼</span></div>
+                      <div class="jobs">销售经理 30 · 客户运营 20 · 数据分析师 10 · 总数 60</div>
+                      <div class="progress-bar"><span style="width:100%"></span></div>
+                      <div><span class="pill pill--success">今天已完成</span></div>
+                    </div>
+                    <div class="slot-item">
+                      <div class="time">11:00–12:30</div>
+                      <div><span class="pill pill--success">复聊</span></div>
+                      <div class="jobs">销售经理 → 客户运营 → 数据分析师</div>
+                      <div class="progress-bar"><span style="width:100%"></span></div>
+                      <div><span class="pill pill--success">今天已完成</span></div>
+                    </div>
+                    <div class="slot-item is-running">
+                      <div class="time">14:00–16:00</div>
+                      <div><span class="pill pill--success">复聊</span></div>
+                      <div class="jobs"><strong>销售经理</strong>（处理中）→ 客户运营 → 数据分析师</div>
+                      <div class="progress-bar"><span style="width:65%"></span></div>
+                      <div><span class="pill pill--primary">⚡ 进行中</span></div>
+                    </div>
+                    <div class="slot-item">
+                      <div class="time">16:00–18:00</div>
+                      <div><span class="pill pill--primary">打招呼</span></div>
+                      <div class="jobs">销售经理 20 · 客户运营 15 · 总数 35 · ⚑ 末段补打</div>
+                      <div class="progress-bar"></div>
+                      <div><span class="pill">今天待执行</span></div>
+                    </div>
+                    <div class="slot-item is-not-today">
+                      <div class="time">18:30–20:00</div>
+                      <div><span class="pill pill--success">复聊</span></div>
+                      <div class="jobs">数据分析师（已下架，自动跳过）</div>
+                      <div class="progress-bar"></div>
+                      <div><span class="pill pill--warning">已跳过</span></div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Group 2: Sat -->
+                <div class="group">
+                  <div class="group-header">
+                    <span>📅 周六（独立）<span class="badge">· 今天不适用</span></span>
+                    <span class="pill">下次周六</span>
+                  </div>
+                  <div class="group-body">
+                    <div class="slot-item is-not-today">
+                      <div class="time">10:00–13:00</div>
+                      <div><span class="pill pill--primary">打招呼</span></div>
+                      <div class="jobs">销售经理 15 · 总数 15 · ⚑ 末段补打</div>
+                      <div class="progress-bar"></div>
+                      <div><span class="pill">周六运行</span></div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Group 3: Sun (off) -->
+                <div class="group">
+                  <div class="group-header is-off">
+                    <span>📅 周日<span class="badge">· Agent 工作时间未设置（不上班）</span></span>
+                  </div>
+                  <div class="group-body is-empty">
+                    本日 Agent 不工作。先在区块 2 中为周日开启工作时间，再添加排班。
+                  </div>
+                </div>
+
+                <button class="add-slot-btn">+ 添加时段</button>
+
+                <div class="danger-zone">
+                  <span class="danger-link">🗑 废弃当前排班</span>
+                </div>
+              </div>
+
+              <!-- 区块 4 · 执行记录 -->
+              <div class="section-block">
+                <div class="section-title">
+                  <h3>执行记录（最近 50 条）</h3>
+                  <span class="label">区块 4 · 替代旧"任务列表"</span>
+                </div>
+                <table style="width:100%;font-size:12px;border-collapse:collapse">
+                  <thead style="background:var(--muted)">
+                    <tr style="text-align:left;color:var(--muted-fg)">
+                      <th style="padding:8px 10px">日期 · 时段</th><th style="padding:8px 10px">岗位</th><th style="padding:8px 10px">类型</th><th style="padding:8px 10px">结果</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr style="border-top:1px solid var(--border)"><td style="padding:8px 10px">周三 09:00–11:00</td><td style="padding:8px 10px">销售经理</td><td style="padding:8px 10px">打招呼</td><td style="padding:8px 10px"><span class="pill pill--success">30/30 完成</span></td></tr>
+                    <tr style="border-top:1px solid var(--border)"><td style="padding:8px 10px">周三 14:00–16:00</td><td style="padding:8px 10px">销售经理</td><td style="padding:8px 10px">复聊</td><td style="padding:8px 10px"><span class="pill pill--primary">进行中 · 18 已处理</span></td></tr>
+                    <tr style="border-top:1px solid var(--border)"><td style="padding:8px 10px">周二 16:00–18:00</td><td style="padding:8px 10px">销售经理</td><td style="padding:8px 10px">打招呼 · 末段补打</td><td style="padding:8px 10px"><span class="pill pill--success">+12 补打</span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <!-- 区块 5 · 异常 -->
+              <div class="section-block">
+                <div class="section-title">
+                  <h3>异常与中断</h3>
+                  <span class="label">区块 5</span>
+                </div>
+                <div class="banner banner--warn">⚠ 你的排班包含已下架岗位 <strong>数据分析师</strong>，建议尽快编辑</div>
+                <div class="banner banner--info">💬 当前 2 条候选人新消息正在处理</div>
+                <div class="banner banner--warn">📊 暂停期间跳过 2 个时段 / 损失 95 分钟（昨日 16:00–17:30）</div>
+              </div>
+
+            </main>
+          </div>
+        </div>
+
+        <div class="annot" style="margin-top:14px">
+          <strong>主页面要点（V3 改动）</strong>：
+          <br/>· 顶部右侧只剩 <strong>查看 / 暂停</strong> 两按钮；删除"编辑计划▾"
+          <br/>· 新增 <strong>区块 2 · Agent 工作时间</strong>：7 天工作时段在页面内行内可编辑（周一-周日各一个 cell，开始/结束时间 + 在线开关）
+          <br/>· "+ 添加时段"按钮在排班列表底部；旁边一个 <strong>小红字"🗑 废弃当前排班"</strong>链接（不在顶部按钮区，避免误点）
+          <br/>· "应用周模板"入口只出现在<strong>空 Plan 状态</strong>（首次进入时）；常规态不再露出
+          <br/>· "导出排班"暂不做（本期可选）
+        </div>
+      </section>
+
+      <!-- ─────────── ② 抽屉 · 编辑打招呼时段 ─────────── -->
+      <section class="panel" id="p-edit-greet">
+        <div class="mock with-drawer">
+          <div class="mock-shell" style="filter: brightness(0.94)">
+            <aside class="mock-sidebar">
+              <div class="mock-brand">BOSS 寻源管理系统</div>
+              <nav class="mock-nav"><div class="mock-nav-item is-active">Agent 排班</div></nav>
+            </aside>
+            <main class="mock-main">
+              <div class="topbar">
+                <div class="topbar-left"><span class="dot dot--green"></span><span class="acc-name">rachel · boss-001</span></div>
+                <div class="topbar-right"><button class="btn btn--ghost">查看</button><button class="btn btn--danger">暂停</button></div>
+              </div>
+              <div class="section-block" style="opacity:0.55"><div class="section-title"><h3>账号总览</h3></div></div>
+              <div class="section-block" style="opacity:0.55"><h4 style="margin:0;font-size:13px">Agent 工作时间 + 排班列表（背景）</h4></div>
+            </main>
+          </div>
+          <div class="drawer-overlay"></div>
+
+          <div class="drawer">
+            <div class="drawer-header">
+              <h3>编辑时段 · 09:00–11:00</h3>
+              <span class="close">✕</span>
+            </div>
+            <div class="drawer-body">
+              <div class="drawer-section">
+                <h4>类型</h4>
+                <div class="seg">
+                  <div class="is-active">打招呼</div>
+                  <div>复聊</div>
+                </div>
+              </div>
+
+              <div class="drawer-section">
+                <h4>适用日（多选）</h4>
+                <div class="day-picker">
+                  <span class="day-pill is-active">周一</span>
+                  <span class="day-pill is-active">周二</span>
+                  <span class="day-pill is-active">周三</span>
+                  <span class="day-pill is-active">周四</span>
+                  <span class="day-pill is-active">周五</span>
+                  <span class="day-pill">周六</span>
+                  <span class="day-pill is-disabled">周日（未设工作时间）</span>
+                </div>
+                <div class="wh-hint">
+                  <strong>已选日的 Agent 工作时间</strong>：<br/>
+                  · 周一 09:00–21:00 &nbsp;&nbsp;· 周二 09:00–21:00 &nbsp;&nbsp;· 周三 09:00–21:00<br/>
+                  · 周四 09:00–21:00 &nbsp;&nbsp;· 周五 09:00–21:00<br/>
+                  时段时间必须在每个已选日工作时间内。
+                </div>
+              </div>
+
+              <div class="drawer-section">
+                <h4>时间范围</h4>
+                <div class="form-row">
+                  <span class="lbl">开始</span>
+                  <div class="ctl"><span class="input-mock">09:00</span></div>
+                </div>
+                <div class="form-row">
+                  <span class="lbl">结束</span>
+                  <div class="ctl"><span class="input-mock">11:00</span></div>
+                </div>
+                <div class="wh-hint">可选范围：<strong>09:00–21:00</strong>（取决于已选日的 Agent 工作时间，目前是 5 个工作日的交集）</div>
+              </div>
+
+              <div class="drawer-section">
+                <h4>岗位与分配（按分配数从大到小自动排序）</h4>
+                <div class="job-row">
+                  <span class="drag">⋮⋮</span>
+                  <span class="name">销售经理</span>
+                  <div><span class="input-mock" style="width:50px;text-align:right">30</span> 个</div>
+                  <button class="btn btn--ghost btn--sm">移除</button>
+                </div>
+                <div class="job-row">
+                  <span class="drag">⋮⋮</span>
+                  <span class="name">客户运营</span>
+                  <div><span class="input-mock" style="width:50px;text-align:right">20</span> 个</div>
+                  <button class="btn btn--ghost btn--sm">移除</button>
+                </div>
+                <div class="job-row">
+                  <span class="drag">⋮⋮</span>
+                  <span class="name">数据分析师</span>
+                  <div><span class="input-mock" style="width:50px;text-align:right">10</span> 个</div>
+                  <button class="btn btn--ghost btn--sm">移除</button>
+                </div>
+                <button class="btn btn--ghost btn--sm" style="margin-top:8px">+ 添加岗位</button>
+
+                <div style="margin-top:12px;padding:10px;background:var(--primary-soft);border-radius:var(--radius-sm);font-size:12px;color:var(--primary)">
+                  <strong>本时段总数 60</strong> · 优先级：销售经理 → 客户运营 → 数据分析师 · 当为当日最后一个打招呼时段时触发末段补打
+                </div>
+              </div>
+
+              <div class="drawer-section">
+                <h4 style="color:var(--destructive)">危险操作</h4>
+                <button class="btn btn--danger" style="width:100%">🗑 删除此时段</button>
+              </div>
+            </div>
+            <div class="drawer-footer">
+              <button class="btn btn--ghost">取消</button>
+              <button class="btn">保存</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="annot" style="margin-top:14px">
+          <strong>抽屉行为</strong>：左侧主区在抽屉打开时半透明遮罩、不可点击但仍可见；底部"取消 / 保存"显式按钮；保存后 toast "本次修改将于下一时段生效"。
+        </div>
+      </section>
+
+      <!-- ─────────── ③ 抽屉 · 编辑复聊时段 ─────────── -->
+      <section class="panel" id="p-edit-follow">
+        <div class="mock with-drawer">
+          <div class="mock-shell" style="filter: brightness(0.94);min-height:520px">
+            <aside class="mock-sidebar"><div class="mock-brand">BOSS 寻源管理系统</div></aside>
+            <main class="mock-main"><div class="topbar"><div class="topbar-left"><span class="acc-name">rachel · boss-001</span></div><div class="topbar-right"><button class="btn btn--ghost">查看</button><button class="btn btn--danger">暂停</button></div></div></main>
+          </div>
+          <div class="drawer-overlay"></div>
+
+          <div class="drawer">
+            <div class="drawer-header">
+              <h3>编辑时段 · 14:00–16:00</h3>
+              <span class="close">✕</span>
+            </div>
+            <div class="drawer-body">
+              <div class="drawer-section">
+                <h4>类型</h4>
+                <div class="seg"><div>打招呼</div><div class="is-active">复聊</div></div>
+              </div>
+
+              <div class="drawer-section">
+                <h4>适用日（多选）</h4>
+                <div class="day-picker">
+                  <span class="day-pill is-active">周一</span>
+                  <span class="day-pill is-active">周二</span>
+                  <span class="day-pill is-active">周三</span>
+                  <span class="day-pill is-active">周四</span>
+                  <span class="day-pill is-active">周五</span>
+                  <span class="day-pill">周六</span>
+                  <span class="day-pill is-disabled">周日</span>
+                </div>
+              </div>
+
+              <div class="drawer-section">
+                <h4>时间范围</h4>
+                <div class="form-row"><span class="lbl">开始</span><div class="ctl"><span class="input-mock">14:00</span></div></div>
+                <div class="form-row"><span class="lbl">结束</span><div class="ctl"><span class="input-mock">16:00</span></div></div>
+                <div class="wh-hint">可选范围：<strong>09:00–21:00</strong>（已选日工作时间交集）</div>
+              </div>
+
+              <div class="drawer-section">
+                <h4>岗位顺序（拖拽调整 · 从上到下依次处理）</h4>
+                <div class="job-row" style="grid-template-columns: 24px 24px 1fr 70px">
+                  <span class="drag">⋮⋮</span>
+                  <span style="font-weight:600;color:var(--primary)">①</span>
+                  <span class="name">销售经理</span>
+                  <button class="btn btn--ghost btn--sm">移除</button>
+                </div>
+                <div class="job-row" style="grid-template-columns: 24px 24px 1fr 70px">
+                  <span class="drag">⋮⋮</span>
+                  <span style="font-weight:600;color:var(--primary)">②</span>
+                  <span class="name">客户运营</span>
+                  <button class="btn btn--ghost btn--sm">移除</button>
+                </div>
+                <div class="job-row" style="grid-template-columns: 24px 24px 1fr 70px">
+                  <span class="drag">⋮⋮</span>
+                  <span style="font-weight:600;color:var(--primary)">③</span>
+                  <span class="name">数据分析师</span>
+                  <button class="btn btn--ghost btn--sm">移除</button>
+                </div>
+                <button class="btn btn--ghost btn--sm" style="margin-top:8px">+ 添加岗位</button>
+
+                <div style="margin-top:12px;padding:10px;background:var(--success-soft);border-radius:var(--radius-sm);font-size:12px;color:#0d6e2c">
+                  <strong>复聊不限次数</strong> · 受岗位策略的"扫描天数 / 最大轮次 / cooldown"约束 · A 岗清空后转 B 岗，不回头
+                </div>
+              </div>
+
+              <div class="drawer-section">
+                <h4 style="color:var(--destructive)">危险操作</h4>
+                <button class="btn btn--danger" style="width:100%">🗑 删除此时段</button>
+              </div>
+            </div>
+            <div class="drawer-footer">
+              <button class="btn btn--ghost">取消</button>
+              <button class="btn">保存</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="annot" style="margin-top:14px">
+          <strong>对比打招呼抽屉</strong>：复聊抽屉没有 allocation 输入框、岗位有显式 ①②③ 序号、不显示"末段补打"。"适用日"和"时间范围"两段配置完全一致。
+        </div>
+      </section>
+
+      <!-- ─────────── ④ 抽屉 · 新建时段 ─────────── -->
+      <section class="panel" id="p-new">
+        <div class="mock with-drawer">
+          <div class="mock-shell" style="filter: brightness(0.94);min-height:520px">
+            <aside class="mock-sidebar"><div class="mock-brand">BOSS 寻源管理系统</div></aside>
+            <main class="mock-main"><div class="topbar"><div class="topbar-left"><span class="acc-name">rachel · boss-001</span></div><div class="topbar-right"><button class="btn btn--ghost">查看</button><button class="btn btn--danger">暂停</button></div></div></main>
+          </div>
+          <div class="drawer-overlay"></div>
+
+          <div class="drawer">
+            <div class="drawer-header">
+              <h3>新建时段</h3>
+              <span class="close">✕</span>
+            </div>
+            <div class="drawer-body">
+              <div class="annot">
+                <strong>来自：</strong>排班列表底部"+ 添加时段"按钮。所有字段需要 HR 填写。
+              </div>
+
+              <div class="drawer-section">
+                <h4>类型</h4>
+                <div class="seg"><div class="is-active">打招呼</div><div>复聊</div></div>
+              </div>
+
+              <div class="drawer-section">
+                <h4>适用日（多选 · 至少选 1）</h4>
+                <div class="day-picker">
+                  <span class="day-pill">周一</span>
+                  <span class="day-pill">周二</span>
+                  <span class="day-pill">周三</span>
+                  <span class="day-pill">周四</span>
+                  <span class="day-pill">周五</span>
+                  <span class="day-pill">周六</span>
+                  <span class="day-pill is-disabled">周日（未设工作时间）</span>
+                </div>
+                <div class="wh-hint">勾选适用日后，下方时间范围将根据这些日子的 Agent 工作时间交集自动收紧</div>
+              </div>
+
+              <div class="drawer-section">
+                <h4>时间范围</h4>
+                <div class="form-row"><span class="lbl">开始</span><div class="ctl"><span class="input-mock" style="opacity:0.5">--:--</span></div></div>
+                <div class="form-row"><span class="lbl">结束</span><div class="ctl"><span class="input-mock" style="opacity:0.5">--:--</span></div></div>
+                <div class="wh-hint" style="color:var(--warning);background:var(--warning-soft);border:1px solid var(--warning-border)">
+                  请先勾选至少一个适用日
+                </div>
+              </div>
+
+              <div class="drawer-section">
+                <h4>岗位与分配</h4>
+                <div style="padding:24px 12px;background:var(--muted);border-radius:var(--radius-sm);text-align:center;color:var(--muted-fg);font-size:12px">
+                  尚未添加岗位
+                </div>
+                <button class="btn btn--ghost btn--sm" style="margin-top:8px">+ 添加岗位</button>
+              </div>
+            </div>
+            <div class="drawer-footer">
+              <button class="btn btn--ghost">取消</button>
+              <button class="btn" style="opacity:0.5;cursor:not-allowed">保存（请完成所有必填项）</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="annot" style="margin-top:14px">
+          <strong>新建态行为</strong>：抽屉打开时所有字段为空。HR 先勾选适用日 → 时间范围下方提示消失 → 选时间 → 添加岗位 → 保存按钮亮起。
+        </div>
+      </section>
+
+      <!-- ─────────── ⑤ 特殊状态 ─────────── -->
+      <section class="panel" id="p-states">
+
+        <h2 style="font-size:15px;margin:0 0 8px">空 Plan 状态（首次进入）</h2>
+        <div class="mock">
+          <div class="mock-shell" style="min-height:540px">
+            <aside class="mock-sidebar"><div class="mock-brand">BOSS 寻源管理系统</div><nav class="mock-nav"><div class="mock-nav-item is-active">Agent 排班</div></nav></aside>
+            <main class="mock-main">
+              <div class="topbar">
+                <div class="topbar-left"><span class="dot dot--gray"></span><span class="acc-name">rachel · boss-001</span><span class="pill">未配置</span></div>
+                <div class="topbar-right"><button class="btn btn--ghost">查看</button><button class="btn btn--ghost" disabled style="opacity:0.5">暂停</button></div>
+              </div>
+
+              <div class="empty">
+                <div style="font-size:40px;margin-bottom:12px">📅</div>
+                <h3>当前 BOSS 账号还没有排班</h3>
+                <p>第一步先设置 Agent 工作时间（每天什么时候 Agent 可工作），然后添加排班时段。</p>
+                <div class="empty-actions">
+                  <button class="btn">⏰ 第一步 · 设置 Agent 工作时间</button>
+                  <button class="btn btn--ghost" disabled style="opacity:0.5">第二步 · 添加时段</button>
+                </div>
+                <p style="font-size:11px;margin-top:14px">或</p>
+                <button class="btn btn--ghost">📅 一键应用周模板（含工作时间预设）</button>
+              </div>
+            </main>
+          </div>
+        </div>
+
+        <div class="annot" style="margin-top:14px">
+          <strong>空 Plan 引导</strong>：周模板入口只在这里出现。点应用模板后页面进入正常态，区块 2（工作时间）+ 区块 3（排班列表）都被填上，HR 可继续微调。
+        </div>
+
+        <h2 style="font-size:15px;margin:24px 0 8px">Pause 状态</h2>
+        <div class="mock">
+          <div class="mock-shell" style="min-height:480px">
+            <aside class="mock-sidebar"><div class="mock-brand">BOSS 寻源管理系统</div><nav class="mock-nav"><div class="mock-nav-item is-active">Agent 排班</div></nav></aside>
+            <main class="mock-main">
+              <div class="topbar">
+                <div class="topbar-left"><span class="dot dot--red"></span><span class="acc-name">rachel · boss-001</span><span class="pill pill--danger">已暂停</span><span class="pill">浏览器已释放</span><button class="btn btn--ghost btn--sm" disabled style="opacity:0.5">⟳ 同步信息</button></div>
+                <div class="topbar-right"><button class="btn">查看（可接管）</button><button class="btn">恢复</button></div>
+              </div>
+
+              <div class="banner banner--danger" style="margin-bottom:12px">⏸ 已暂停 12 分钟 · 浏览器已交还给 HR · 候选人来信暂不响应（恢复时一次性清空积压）</div>
+
+              <div class="section-block" style="opacity:0.7">
+                <div class="section-title"><h3>账号总览（已暂停）</h3></div>
+                <div class="stats">
+                  <div class="stat"><div class="lbl">今日打招呼次数</div><div class="val">38 / 100</div><div class="sub">12 分钟前同步</div></div>
+                  <div class="stat"><div class="lbl">已分配</div><div class="val">26</div><div class="sub">恢复后继续</div></div>
+                  <div class="stat"><div class="lbl">当前执行</div><div class="val" style="font-size:14px;color:var(--muted-fg)">— 已暂停 —</div></div>
+                  <div class="stat"><div class="lbl">候选人来信</div><div class="val">2</div><div class="sub">恢复时统一回复</div></div>
+                </div>
+              </div>
+
+              <div class="annot"><strong>暂停态行为</strong>：账号总览置灰；Agent 工作时间 + 排班列表仍可点击编辑；查看按钮文案变"查看（可接管）"，HR 在 PIP 中可点击操作 BOSS。</div>
+            </main>
+          </div>
+        </div>
+
+        <h2 style="font-size:15px;margin:24px 0 8px">废弃当前排班 · 确认对话框</h2>
+        <div class="mock" style="position:relative">
+          <div class="mock-shell" style="min-height:300px"><aside class="mock-sidebar"><div class="mock-brand">…</div></aside><main class="mock-main"><div class="topbar"><div class="topbar-left"><span class="acc-name">rachel · boss-001</span></div></div></main></div>
+          <div class="dialog-mask">
+            <div class="dialog">
+              <div class="dialog-header"><h3 style="color:var(--destructive)">⚠ 废弃当前排班</h3></div>
+              <div class="dialog-body">
+                <p style="font-size:13px;margin:0 0 12px">此操作将删除整个排班，BOSS 账号进入<strong>无排班状态</strong>。</p>
+                <ul style="font-size:12px;color:var(--muted-fg);padding-left:18px;margin:0">
+                  <li>当前候选人沟通完成后系统退出</li>
+                  <li>之后不再打招呼 / 复聊（候选人来信仍按 Agent 工作时间响应）</li>
+                  <li>Agent 工作时间配置<strong>保留</strong>，仅排班时段被删除</li>
+                  <li>所有时段 / 适用日 / 岗位 / 分配数将丢失，<strong>无法恢复</strong></li>
+                </ul>
+                <div style="margin-top:14px"><label style="font-size:13px"><input type="checkbox" /> 我已确认，废弃整个排班</label></div>
+              </div>
+              <div class="dialog-footer"><button class="btn btn--ghost">取消</button><button class="btn btn--danger" style="background:var(--destructive);color:#fff;border:0">废弃</button></div>
+            </div>
+          </div>
+        </div>
+
+      </section>
+
+    </div>
+
+    <script>
+      const tabs = document.querySelectorAll('.tab');
+      const panels = document.querySelectorAll('.panel');
+      tabs.forEach((t) => {
+        t.addEventListener('click', () => {
+          tabs.forEach((x) => x.classList.remove('is-active'));
+          panels.forEach((p) => p.classList.remove('is-active'));
+          t.classList.add('is-active');
+          const target = document.getElementById(t.dataset.target);
+          if (target) target.classList.add('is-active');
+          window.scrollTo({ top: document.querySelector('.tabs').offsetTop - 12, behavior: 'smooth' });
+        });
+      });
+    </script>
+  </body>
+</html>

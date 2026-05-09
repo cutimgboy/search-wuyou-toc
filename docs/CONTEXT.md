@@ -19,10 +19,14 @@ The Chrome process / CDP endpoint bound 1:1 to a BOSS Account. The physical exec
 
 ### Orchestration
 
-**Recruitment Plan** (招聘安排 / 排班):
-The single living orchestration document for a BOSS Account. Structured as a **weekly grid**: each day-of-week (Mon-Sun) has its own ordered list of Slots. Persists across weeks — once HR sets it, the system keeps running it indefinitely until HR edits or discards it. No daily template / daily instance split. Daily counters reset every day; the plan itself does not. Each day's Slots must fit within that day's Work Hours; days with `null` Work Hours have no Slots.
+**Recruitment Plan** (HR-facing UI: **Agent 排班**):
+The single living orchestration document for a BOSS Account. Structured as a **flat list of Slots**, where each Slot carries an `applicable_days` set (a subset of Mon-Sun) declaring which days it runs on. Persists across weeks — once HR sets it, the system keeps running it indefinitely until HR edits or discards it. No daily template / daily instance split. Daily counters reset every day; the plan itself does not.
 
-UX requirement: HR must be able to copy one day's slot configuration to other days (or apply the same configuration to multiple days at once) to avoid configuring 7 days from scratch.
+A given day-of-week's "today plan" is derived: filter Slots where today's day-of-week ∈ `applicable_days`, then sort by time. Each Slot's time range must fit within Agent Work Hours for **every** day it applies to.
+
+The HR-facing tab is named **Agent 排班** (Agent Scheduling). "Recruitment Plan" is the internal / PRD term; UI surfaces should say "Agent 排班". "招聘安排" is acceptable as a synonym in PRD prose but not on UI labels.
+
+UX requirement: HR creates one Slot and ticks the days it applies to (Mon-Sun checkboxes). No separate "copy day" mechanism — creation IS the copy. To differentiate one specific day from a multi-day Slot (e.g., "Tuesday's allocation should be different"), HR uncchecks that day from the original Slot and creates a new Slot for it (manual split, no auto-split).
 
 _Avoid_: 时段计划 (use **Slot** for one entry on one day-of-week; the whole document is the **Recruitment Plan**).
 
@@ -45,10 +49,12 @@ On Resume:
 - If Pause spanned slot boundaries, the system **does not catch up** — missed slots are lost. Dashboard displays "暂停期间跳过 N 个时段 / M 分钟" so HR sees the loss.
 - Plan config snapshots: the slot active at resume uses the snapshot taken at *its own original slot start*, not at resume — unless the slot's original time has already passed.
 
-**Slot** (时段 / one entry inside a Recruitment Plan, attached to a specific day-of-week):
-A time range (e.g. 08:00-10:00) with a single Slot Type and a list of Jobs:
+**Slot** (时段 / one entry inside a Recruitment Plan):
+A time range (e.g. 08:00-10:00), a single Slot Type, an `applicable_days` set (subset of Mon-Sun), and a list of Jobs:
 - **Greeting Slot**: list of Jobs each with a Job Allocation. Priority is derived (allocation desc, tiebreak by UI add order); no separate "Slot Target" or "Job Order" field.
 - **Followup Slot**: an ordered list of Jobs (UI add order = priority). No allocation field.
+
+The same Slot runs on every day in `applicable_days` (e.g., a Mon-Fri Slot is one entity that runs five times per week, not five copies).
 
 _Avoid_: 时段计划 (the whole **Recruitment Plan** holds many **Slots**; one slot is just a slot).
 
@@ -245,8 +251,10 @@ _Avoid_: Chat (overloaded — `mode='chat'` exists separately).
 An inbound candidate message that lights up the BOSS UI. Preempts whatever Greeting / Followup work is in flight on that BOSS Account, with a target reaction time of **≤ 5 seconds** from appearance to skill action — **but only within the BOSS Account's Work Hours**. Red Dots accumulating outside Work Hours are cleared as a backlog at the next Work-Hours entry. This is a hard anti-fingerprinting constraint, not a perf preference: replying at 4am skews the account's activity-time distribution toward "bot".
 _Avoid_: Inbound, reply (those are general terms — Red Dot is the canonical name).
 
-**Work Hours** (工作时间):
+**Work Hours** (HR-facing UI: **Agent 工作时间**):
 The per-day-of-week window per BOSS Account during which all activity (Greeting, Followup, Red Dot response) is permitted. Configured as a 7-entry table (Mon-Sun); each entry is either a `{start, end}` range or `null` (off all day). **Hard kill-switch per day.** A day with `null` Work Hours = BOSS Account fully offline that day, equivalent to an automatic Pause for the day; on the next active day's Work-Hours entry the accumulated Red Dot backlog is cleared in one pass.
+
+UI labels surface this as **Agent 工作时间** to make the agent-vs-HR distinction explicit (this is when the agent runs, not when the HR is personally available). Slots reference this — creating a Slot that applies to a day requires that day's Agent 工作时间 to be set; the Slot's time range must fit within the work hours of every day it applies to.
 
 **Slot Constraints** (general rules):
 - Slots may not overlap (sequential within a day; gaps allowed — system idles in gaps but still watches Red Dots).
