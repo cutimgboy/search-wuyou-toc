@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { SourceLoopService, parseCardText } = require('../src/services/source-loop-service');
+const { buildInspectRecommendListExpression } = require('../src/services/boss-browser-commands');
 
 function createMockBossCliRunner({
   listResult = { ok: true, total: 0, candidates: [] },
@@ -48,6 +49,8 @@ function createMockBossCliRunner({
       if (!popupOpen || !lastOpenedCandidate) {
         return { ok: false, reason: 'boss_recommend_detail_not_open' };
       }
+      // 这里给一个"理想 BOSS 行为"的 mock：iframe src 带得出 geekId、c-resume body 也有姓名节点。
+      // 真实 BOSS 因 canvas 渲染拿不到这些，但单测里这样模拟可以覆盖"识别得到时身份匹配"的路径。
       const geekId = lastOpenedCandidate.geekId || '';
       const name = lastOpenedCandidate.name || '';
       return {
@@ -55,7 +58,6 @@ function createMockBossCliRunner({
         bossEncryptGeekId: geekId,
         identityHints: geekId ? [geekId] : [],
         name,
-        selectedCardName: name,
         currentActionText: '打招呼',
         hasExperienceSection: true,
         hasEducationSection: true,
@@ -187,9 +189,12 @@ function createMockAgentService() {
 
 function createMockLlmEvaluator(decisions = []) {
   let index = 0;
+  const calls = [];
 
   return {
-    async evaluateCandidate() {
+    calls,
+    async evaluateCandidate(payload) {
+      calls.push(payload);
       return decisions[index++] || { action: 'greet', tier: 'A', reason: 'good match', facts: {} };
     }
   };
@@ -204,9 +209,19 @@ function makeCandidateList(items) {
       geekId: item.geekId || `geek-${i + 1}`,
       name: item.name || `候选人${i + 1}`,
       salary: item.salary || '8-9K',
-      city: item.city || '重庆',
-      education: item.education || '本科',
+      gender: item.gender || '男',
+      activeText: item.activeText || '刚刚活跃',
+      age: item.age || '28岁',
       experience: item.experience || '3年',
+      education: item.education || '本科',
+      workStatus: item.workStatus || '在职-月内到岗',
+      city: item.city || '重庆',
+      expectedPosition: item.expectedPosition || '面点师',
+      school: 'school' in item ? item.school : '某大学',
+      advantages: item.advantages || '',
+      tags: item.tags || [],
+      workHistory: item.workHistory || [],
+      eduHistory: item.eduHistory || [],
       text: item.text || `8-9K ${item.name || `候选人${i + 1}`} 3年经验 重庆 面点师 工作经历 教育经历`,
       alreadyChatting: item.alreadyChatting || false,
       hasGreetBtn: item.hasGreetBtn !== false,
@@ -806,6 +821,315 @@ test('parseCardText: returns empty strings for null/undefined', () => {
   assert.deepStrictEqual(parseCardText(null), { name: '', city: '', education: '', experience: '', school: '' });
   assert.deepStrictEqual(parseCardText(undefined), { name: '', city: '', education: '', experience: '', school: '' });
 });
+
+test('SourceLoopService writes structured profile fields (incl. school) from scraper into upsertCandidate', async () => {
+  // 这是这次重构的核心契约：in-page scraper 用结构化 DOM 选择器把 school/experience 直接拿出来，
+  // source-loop 不再依赖 LLM 或正则二次解析。任何回归都会让 school 丢失或 experience 错位。
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      {
+        geekId: 'geek-dom-1',
+        name: '段翔',
+        city: '北京',
+        education: '本科',
+        experience: '10年以上',
+        school: '绵阳师范学院'
+      }
+    ])
+  });
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'ok', facts: {} }
+  ]);
+  const service = new SourceLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0
+  });
+
+  await service.run({ runId: 300, jobKey: '测试岗位_abc' });
+
+  assert.equal(agentService.candidates.length, 1);
+  const written = agentService.candidates[0];
+  assert.equal(written.city, '北京');
+  assert.equal(written.education, '本科');
+  assert.equal(written.experience, '10年以上');
+  assert.equal(written.school, '绵阳师范学院');
+});
+
+test('SourceLoopService silently retries on first boss_recommend_no_cards transient (no warning event)', async () => {
+  // 推荐页 iframe 已挂但卡片还没 hydrate 的瞬时空状态：第 1 次 inspect 失败、第 2 次成功。
+  // 这种"自愈 transient"在过去会刷一条 source_loop_warning，运营每次寻源都看到一条假警报。
+  // 修复后：attempt 1 静默重试；attempt 2+ 仍失败才记 warning。
+  let listAttempt = 0;
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: () => {
+      listAttempt += 1;
+      if (listAttempt === 1) throw new Error('boss_recommend_no_cards');
+      return makeCandidateList([{ geekId: 'g-noc-1', name: '安东' }]);
+    }
+  });
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'ok', facts: {} }
+  ]);
+  const service = new SourceLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0,
+    recommendNoCardsBackoffBaseMs: 0,
+    recommendNoCardsBackoffStepMs: 0
+  });
+
+  await service.run({ runId: 400, jobKey: '测试岗位_abc' });
+
+  // 关键断言：attempt 1 失败 → 不应该出现 source-loop-list-retry 这类 transient warning
+  const transientWarnings = agentService.events.filter(
+    (e) => e.eventType === 'source_loop_warning' && /recommend list transient error/.test(e.message || '')
+  );
+  assert.equal(transientWarnings.length, 0, `attempt 1 transient should be silent, got: ${JSON.stringify(transientWarnings)}`);
+  // 但寻源主流程必须照常推进
+  assert.equal(agentService.candidates.length, 1);
+});
+
+test('SourceLoopService logs warning when boss_recommend_no_cards persists across multiple attempts', async () => {
+  // 真持续不可恢复时（attempt 2 仍 no_cards）必须把 warning 暴露出来，否则诊断就丢了。
+  let listAttempt = 0;
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: () => {
+      listAttempt += 1;
+      if (listAttempt <= 2) throw new Error('boss_recommend_no_cards');
+      return makeCandidateList([{ geekId: 'g-noc-2', name: '林霖强' }]);
+    }
+  });
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'ok', facts: {} }
+  ]);
+  const service = new SourceLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0,
+    recommendNoCardsBackoffBaseMs: 0,
+    recommendNoCardsBackoffStepMs: 0
+  });
+
+  await service.run({ runId: 401, jobKey: '测试岗位_abc' });
+
+  const transientWarnings = agentService.events.filter(
+    (e) => e.eventType === 'source_loop_warning' && /recommend list transient error/.test(e.message || '')
+  );
+  // attempt 2 失败时记一条 warning（attempt 1 仍静默）
+  assert.equal(transientWarnings.length, 1);
+  assert.match(transientWarnings[0].message, /attempt 2/);
+});
+
+test('SourceLoopService does NOT warn identity mismatch when canvas hides identity (no signal)', async () => {
+  // 真实 BOSS 情况：detail 弹窗用 canvas 渲染，inspectRecommendDetail 拿不到 name/geekId
+  // （iframe.src 不带 geekId，c-resume body 是空 canvas）。这种"不可判定"必须静默，
+  // 否则每次 greet 之后下一个候选都会被误报。
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'g-canvas', name: '王晓伟' }])
+  });
+  const origInspect = bossCliRunner.inspectRecommendDetail.bind(bossCliRunner);
+  bossCliRunner.inspectRecommendDetail = async (opts) => {
+    await origInspect(opts);
+    // canvas 模式：没有任何身份信号
+    return {
+      ok: true,
+      bossEncryptGeekId: null,
+      identityHints: [],
+      name: null,
+      currentActionText: '打招呼',
+      hasExperienceSection: true,
+      hasEducationSection: true,
+      detailText: ''
+    };
+  };
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'skip', tier: 'C', reason: 'no match', facts: {} }
+  ]);
+  const service = new SourceLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0
+  });
+
+  await service.run({ runId: 402, jobKey: '测试岗位_abc' });
+
+  const mismatchWarnings = agentService.events.filter(
+    (e) => e.eventType === 'source_loop_warning' && /detail identity differs/.test(e.message || '')
+  );
+  assert.equal(mismatchWarnings.length, 0, 'canvas 隐藏身份时不应误报 mismatch');
+});
+
+test('SourceLoopService warns when detail identity is non-empty AND clearly disagrees with target', async () => {
+  // 当 BOSS 真的能给出身份信号、且与目标候选不一致时（残留状态），告警必须保留以便回溯。
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'g-mismatch-bad', name: '王晓伟' }])
+  });
+  const origInspect = bossCliRunner.inspectRecommendDetail.bind(bossCliRunner);
+  bossCliRunner.inspectRecommendDetail = async (opts) => {
+    await origInspect(opts);
+    return {
+      ok: true,
+      bossEncryptGeekId: 'g-stale-stuck',
+      identityHints: ['g-stale-stuck'],
+      name: '不是目标',
+      currentActionText: '立即沟通',
+      hasExperienceSection: true,
+      hasEducationSection: true,
+      detailText: ''
+    };
+  };
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'skip', tier: 'C', reason: 'no match', facts: {} }
+  ]);
+  const service = new SourceLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0
+  });
+
+  await service.run({ runId: 403, jobKey: '测试岗位_abc' });
+
+  const mismatchWarnings = agentService.events.filter(
+    (e) => e.eventType === 'source_loop_warning' && /detail identity differs/.test(e.message || '')
+  );
+  assert.equal(mismatchWarnings.length, 1);
+  assert.match(mismatchWarnings[0].message, /王晓伟/);
+});
+
+test('SourceLoopService does NOT warn when popup opens on first click attempt', async () => {
+  // 默认 mock 第一次 clickAtCoords 就让 popupOpen=true。这种正常路径不应该有 popup-retry warning。
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'g-popup-ok', name: '某甲' }])
+  });
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'skip', tier: 'C', reason: 'ok', facts: {} }
+  ]);
+  const service = new SourceLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0
+  });
+
+  await service.run({ runId: 410, jobKey: '测试岗位_abc' });
+
+  const popupRetries = agentService.events.filter(
+    (e) => e.eventType === 'source_loop_warning' && /popup did not open/.test(e.message || '')
+  );
+  assert.equal(popupRetries.length, 0);
+});
+
+test('SourceLoopService passes structured DOM profile to LlmEvaluator', async () => {
+  // 锁住 DOM-first 数据流的另一条边：scraper 拿到的结构化字段必须透传给 LLM，
+  // 让 LLM 把它们当作权威画像，而不是再从 canvas 还原文本里重新抽取。
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      {
+        geekId: 'geek-prof-1',
+        name: '段翔',
+        age: '33岁',
+        experience: '10年以上',
+        education: '本科',
+        workStatus: '离职-随时到岗',
+        city: '北京',
+        expectedPosition: '全栈工程师',
+        salary: '30-55K',
+        school: '绵阳师范学院',
+        tags: ['名企大厂经历', '分布式技术'],
+        workHistory: [{ time: '2025.02 2026.04', content: '马上消费 Java' }],
+        eduHistory: [{ time: '2011 2015', content: '绵阳师范学院 计算机科学与技术 本科' }],
+        advantages: '11年开发，善于在复杂业务场景中厘清需求'
+      }
+    ])
+  });
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'ok', facts: {} }
+  ]);
+  const service = new SourceLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0
+  });
+
+  await service.run({ runId: 302, jobKey: '测试岗位_abc' });
+
+  assert.equal(llmEvaluator.calls.length, 1);
+  const profile = llmEvaluator.calls[0].candidateDetail.profile;
+  assert.ok(profile, 'evaluator must receive structured profile');
+  assert.equal(profile.age, '33岁');
+  assert.equal(profile.experience, '10年以上');
+  assert.equal(profile.education, '本科');
+  assert.equal(profile.workStatus, '离职-随时到岗');
+  assert.equal(profile.city, '北京');
+  assert.equal(profile.expectedPosition, '全栈工程师');
+  assert.equal(profile.salary, '30-55K');
+  assert.equal(profile.school, '绵阳师范学院');
+  assert.deepEqual(profile.tags, ['名企大厂经历', '分布式技术']);
+  assert.deepEqual(profile.workHistory, [{ time: '2025.02 2026.04', content: '马上消费 Java' }]);
+  assert.deepEqual(profile.eduHistory, [{ time: '2011 2015', content: '绵阳师范学院 计算机科学与技术 本科' }]);
+});
+
+test('SourceLoopService persists experience="应届生" verbatim when scraper normalized it', async () => {
+  // 这一条用来锁住"22岁本科26届应届生在校" → experience='应届生' 这条规范化路径：
+  // scraper 不再把届别"26年"当工作年限，source-loop 也不能再覆盖回去。
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      {
+        geekId: 'geek-dom-2',
+        name: '朱沛',
+        city: '大连',
+        education: '本科',
+        experience: '应届生',
+        workStatus: '应届生',
+        school: '某大学'
+      }
+    ])
+  });
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'ok', facts: {} }
+  ]);
+  const service = new SourceLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0
+  });
+
+  await service.run({ runId: 301, jobKey: '测试岗位_abc' });
+
+  assert.equal(agentService.candidates[0].experience, '应届生');
+  assert.equal(agentService.candidates[0].school, '某大学');
+});
+
+test('buildInspectRecommendListExpression uses structured selectors, not innerText regex', () => {
+  // 字符串级 contract test：不开浏览器跑 JSDOM，但锁定关键选择器/字段在表达式里出现，
+  // 防止有人把字段提取改回 "wrap.innerText + 通用正则"——那样会复活 "22岁本科26届应届生"
+  // 被读成 "experience=26年" 的 bug，且 school 永远抓不到。
+  const expr = buildInspectRecommendListExpression({ limit: 5 });
+
+  // 基础信息行必须按 span 取，而不是 .base-info.textContent + 全行 regex
+  assert.match(expr, /\.join-text-wrap\.base-info/);
+  // 期望行同样要走结构化 span
+  assert.match(expr, /\.expect-wrap \.content \.join-text-wrap/);
+  // 教育经历必须独立读，school 才能拿到
+  assert.match(expr, /\.timeline-wrap\.edu-exps/);
+  assert.match(expr, /\.timeline-wrap\.work-exps/);
+  // 应届生归一化分支必须存在
+  assert.match(expr, /应届生/);
+  // 每条候选人输出必须包含 school / age / workStatus / expectedPosition
+  assert.match(expr, /school/);
+  assert.match(expr, /workStatus/);
+  assert.match(expr, /expectedPosition/);
+});
+
+test('parseCardText: 应届生在校时不把毕业届别（"26年"）当成工作年限', () => {
+  // 真实推荐卡片文案，过去会把"26年应届生"误识别为 experience="26年"。
+  const text = '6-7K 朱沛 22岁本科26年应届生在校 期望 大连 销售（行业）';
+  const result = parseCardText(text);
+  assert.equal(result.experience, '应届生');
+  assert.equal(result.education, '本科');
+  assert.equal(result.city, '大连');
+});
+
 
 test('SourceLoopService stops early when signal is aborted', async () => {
   const candidates = [

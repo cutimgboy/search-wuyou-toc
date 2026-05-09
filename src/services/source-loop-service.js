@@ -32,9 +32,15 @@ function parseCardText(text) {
   const nameMatch = text.replace(/^\d+-\d+K\s*/, '').split(/\s/)[0];
   if (nameMatch) result.name = nameMatch;
 
-  // Experience: "4年" or "10年以上"
-  const expMatch = text.match(/(\d+年(?:以上)?)/);
-  if (expMatch) result.experience = expMatch[1];
+  // Experience: "4年" or "10年以上".
+  // 如果卡片里出现"应届"/"在校"，那 "26年" 之类大概率是 "26届" 应届生（毕业年份），
+  // 而不是工作年限——直接归一为 "应届生"，避免毕业年被当成工作年。
+  if (/应届|在校/.test(text)) {
+    result.experience = '应届生';
+  } else {
+    const expMatch = text.match(/(\d+年(?:以上)?)/);
+    if (expMatch) result.experience = expMatch[1];
+  }
 
   // Education: 本科/大专/硕士/博士 (first occurrence in the header area)
   const eduMatch = text.match(/(?:^[^期]*?)(本科|大专|硕士|博士)/);
@@ -67,6 +73,8 @@ class SourceLoopService {
     candidateDelayMin = 500,
     candidateDelayMax = 1_500,
     maxRunMs = 60 * 60 * 1000,
+    recommendNoCardsBackoffBaseMs = 2_500,
+    recommendNoCardsBackoffStepMs = 1_500,
     projectRoot = path.resolve(__dirname, '..', '..')
   }) {
     this.bossCliRunner = bossCliRunner;
@@ -84,6 +92,12 @@ class SourceLoopService {
     this.candidateDelayMin = candidateDelayMin;
     this.candidateDelayMax = candidateDelayMax;
     this.maxRunMs = Number.isFinite(maxRunMs) && maxRunMs > 0 ? maxRunMs : 0;
+    this.recommendNoCardsBackoffBaseMs = Number.isFinite(recommendNoCardsBackoffBaseMs) && recommendNoCardsBackoffBaseMs >= 0
+      ? recommendNoCardsBackoffBaseMs
+      : 2_500;
+    this.recommendNoCardsBackoffStepMs = Number.isFinite(recommendNoCardsBackoffStepMs) && recommendNoCardsBackoffStepMs >= 0
+      ? recommendNoCardsBackoffStepMs
+      : 1_500;
     this.projectRoot = projectRoot;
   }
 
@@ -344,13 +358,18 @@ class SourceLoopService {
             const msg = error?.message || '';
             const transient = /boss_recommend_frame_unavailable|boss_recommend_state_unavailable|boss_recommend_no_cards/.test(msg);
             if (!transient || attempt === maxListAttempts - 1) break;
-            await this.#recordEvent(runId, {
-              eventId: `source-loop-list-retry:${runId}:${Date.now()}`,
-              eventType: 'source_loop_warning',
-              stage: 'source_loop',
-              message: `recommend list transient error (attempt ${attempt + 1}): ${msg}`,
-              payload: { attempt: attempt + 1, error: msg }
-            });
+            // 第一次 transient 静默重试：iframe 刚 hydrate 时 attempt 1 大概率撞上"卡片还没贴"
+            // 的瞬时空状态，attempt 2 在 backoff 后基本能恢复。这种自愈的 transient 没必要刷
+            // 一条 SOURCE_LOOP_WARNING 给运营看；只在 attempt 2+ 仍失败时才暴露给上层。
+            if (attempt > 0) {
+              await this.#recordEvent(runId, {
+                eventId: `source-loop-list-retry:${runId}:${Date.now()}`,
+                eventType: 'source_loop_warning',
+                stage: 'source_loop',
+                message: `recommend list transient error (attempt ${attempt + 1}): ${msg}`,
+                payload: { attempt: attempt + 1, error: msg }
+              });
+            }
             const recovered = await this.#ensureRecommendFrameAlive({
               runId,
               runner,
@@ -368,8 +387,8 @@ class SourceLoopService {
             // 没等到 BOSS 把卡片 hydrate 完。这里给一段递增的 backoff，让真正"卡片还在加载"
             // 的偶发情形拿到 ~3-7s 的喘息时间，而不是 1-2s 内连烧 3 次失败。
             if (/boss_recommend_no_cards/.test(msg)) {
-              const backoffMs = 2_500 + attempt * 1_500;
-              await new Promise((r) => setTimeout(r, backoffMs));
+              const backoffMs = this.recommendNoCardsBackoffBaseMs + attempt * this.recommendNoCardsBackoffStepMs;
+              if (backoffMs > 0) await new Promise((r) => setTimeout(r, backoffMs));
             }
           }
         }
@@ -660,11 +679,29 @@ class SourceLoopService {
 
     // Step 3: LLM evaluation based on full resume detail (fall back to the current list card text)
     const evaluationText = fullResumeText || candidateText;
+    // 卡片 DOM 已经结构化拿出来的字段（age/experience/education/workStatus/city/...）
+    // 直接当"权威画像"塞给 LLM，省得 LLM 从 canvas 还原文本里再猜一遍。
+    const candidateProfile = {
+      age: candidate.age,
+      experience: candidate.experience,
+      education: candidate.education,
+      workStatus: candidate.workStatus,
+      gender: candidate.gender,
+      city: candidate.city,
+      expectedPosition: candidate.expectedPosition,
+      salary: candidate.salary,
+      activeText: candidate.activeText,
+      school: candidate.school,
+      tags: candidate.tags,
+      workHistory: candidate.workHistory,
+      eduHistory: candidate.eduHistory,
+      advantages: candidate.advantages
+    };
     let decision;
     try {
       decision = await this.llmEvaluator.evaluateCandidate({
         jobRequirement,
-        candidateDetail: { name: candidateName, detailText: evaluationText },
+        candidateDetail: { name: candidateName, detailText: evaluationText, profile: candidateProfile },
         customRequirement,
         enterpriseKnowledge
       });
@@ -888,7 +925,10 @@ class SourceLoopService {
       });
       if (popupReady) break;
 
-      if (attempt < clickAttempts.length - 1) {
+      // 第一次没等到 popup 多半是 BOSS 列表卡尚未完成 hydrate / 点击落点轻微偏移，
+      // 后面的 yOffset shift 重试基本能命中。和 boss_recommend_no_cards 一样属于自愈 transient，
+      // attempt 1 静默重试；attempt 2+ 仍失败才暴露为 warning。
+      if (attempt > 0 && attempt < clickAttempts.length - 1) {
         await this.#recordEvent(runId, {
           eventId: `source-loop-popup-retry:${runId}:${bossEncryptGeekId}:${attempt + 1}`,
           eventType: 'source_loop_warning',
@@ -910,9 +950,8 @@ class SourceLoopService {
       return false;
     }
 
-    // 软身份校验：非阻断；如果 inspectRecommendDetail 已经能拿到稳定 identity 但
-    // 跟当前候选人不一致，把它记下来便于事后追查（典型场景：pre-flight 漏了某种
-    // 残留路径）。但不让它把"已经开好的真 popup"误判成失败。
+    // 软身份校验：非阻断；只在 inspectRecommendDetail 能给出明确身份信号时核对。
+    // canvas 渲染下身份多半为空，会被 #warnIfDetailMismatch 当不可判定静默放过。
     this.#warnIfDetailMismatch({ runId, runner, bossEncryptGeekId, candidateName }).catch(() => {});
 
     // 早先这里有 800-2500ms 的"模拟人读简历"空等。但 scrollAndReadResumeDetail 内
@@ -972,8 +1011,12 @@ class SourceLoopService {
     return false;
   }
 
-  // 软身份校验：仅在能稳定拿到 identity 时才记录"不匹配"事件。inspectRecommendDetail
-  // 抛 boss_recommend_detail_empty / 还没填字段都属于"不可判定"，直接放过。
+  // 软身份校验：BOSS 推荐详情面板的简历正文是 canvas 渲染，c-resume iframe body 没文字、
+  // detailFrame.src 也不带 geekId —— 所以打开任何候选时 detail.name / identityHints 都基本是空。
+  // 这是 BOSS 的反爬副产品，不是 hydrate 延迟，等多久也补不出身份信号。
+  // 因此这里只做一件事：**有身份信号就核对**，没身份信号 → 静默放过（不可判定）。
+  // 历史上的"残留上一个候选"误报源于 inspectRecommendDetail 用"列表里有'继续沟通'按钮的卡"
+  // 反推 detail 身份，那是错误的——已经在 buildRecommendDetailExpression 里拆掉了。
   async #warnIfDetailMismatch({ runId, runner, bossEncryptGeekId, candidateName }) {
     let detail;
     try {
@@ -983,15 +1026,10 @@ class SourceLoopService {
     }
     if (!detail?.ok) return;
 
-    // popup 外层 .resume-detail-wrap 比内层 c-resume iframe 早 0.5-2s 渲染，外层就含
-    // currentActionText（"立即沟通"按钮）让 inspectRecommendDetail 的 hasMeaningfulDetail
-    // 直接 ok=true，但此时 identityHints / name / selectedCardName 都还没 hydrate。
-    // 这种"内层身份字段全空"的状态是**不可判定**，不是 mismatch — 静默放过避免误报。
     const hints = Array.isArray(detail.identityHints) ? detail.identityHints : [];
     const hasIdentitySignal = hints.length > 0
       || Boolean(detail.bossEncryptGeekId)
-      || Boolean(detail.name && String(detail.name).trim())
-      || Boolean(detail.selectedCardName && String(detail.selectedCardName).trim());
+      || Boolean(detail.name && String(detail.name).trim());
     if (!hasIdentitySignal) return;
 
     if (bossEncryptGeekId) {
@@ -999,11 +1037,7 @@ class SourceLoopService {
       if (detail.bossEncryptGeekId && detail.bossEncryptGeekId === bossEncryptGeekId) return;
     }
     if (candidateName && detail.name && String(detail.name).includes(String(candidateName))) return;
-    if (candidateName && detail.selectedCardName && String(detail.selectedCardName).includes(String(candidateName))) return;
 
-    // detail 里有可读身份，但跟目标对不上 → 真有可能是残留。日志记一笔，
-    // 流程不阻断（避免误报放大）；后续若该 candidate 走出异常 greet/skip 行为，
-    // 失败诊断里有这条事件可以回溯。
     await this.#recordEvent(runId, {
       eventId: `source-loop-detail-identity-mismatch:${runId}:${bossEncryptGeekId}`,
       eventType: 'source_loop_warning',
@@ -1013,8 +1047,7 @@ class SourceLoopService {
         targetGeekId: bossEncryptGeekId,
         targetName: candidateName,
         detailGeekId: detail.bossEncryptGeekId || null,
-        detailName: detail.name || null,
-        detailSelectedCardName: detail.selectedCardName || null
+        detailName: detail.name || null
       }
     }).catch(() => {});
   }
