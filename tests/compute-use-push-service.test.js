@@ -197,6 +197,48 @@ test('pushFollowupUpdate skips when bossEncryptGeekId missing', async () => {
   assert.equal(fetchImpl.calls.length, 0);
 });
 
+test('pushSourceResume skips when phone missing (zhiliao schema requires phone)', async () => {
+  const fetchImpl = makeMockFetch();
+  const svc = baseService(fetchImpl);
+  const result = await svc.pushSourceResume({
+    jobContext: {
+      jobKey: '健康顾问_BOSS001',
+      jobName: '健康顾问',
+      bossEncryptJobId: 'BOSS-JOB-001',
+      hrAccountId: 12,
+      hrAccountName: '重庆HR一组-王小红',
+      userEmail: 'wangxiaohong@example.com'
+    },
+    bossEncryptGeekId: 'geek-1',
+    candidateName: '张三',
+    parsedCard: { name: '张三', city: '北京', education: '本科' }
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.skipped, true);
+  assert.equal(result.reason, 'empty_payload');
+  assert.equal(fetchImpl.calls.length, 0);
+});
+
+test('pushFollowupUpdate skips when phone missing', async () => {
+  const fetchImpl = makeMockFetch();
+  const svc = baseService(fetchImpl);
+  const result = await svc.pushFollowupUpdate({
+    jobContext: {
+      jobKey: '健康顾问_BOSS001',
+      jobName: '健康顾问',
+      bossEncryptJobId: 'JD-001',
+      hrAccountId: 12,
+      userEmail: 'wangxiaohong@example.com'
+    },
+    bossEncryptGeekId: 'geek-42',
+    candidateName: '李四'
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.skipped, true);
+  assert.equal(result.reason, 'empty_payload');
+  assert.equal(fetchImpl.calls.length, 0);
+});
+
 test('push reports non-ok when API returns business error code', async () => {
   const fetchImpl = makeMockFetch({ ok: true, status: 200, code: '120005' });
   const svc = baseService(fetchImpl);

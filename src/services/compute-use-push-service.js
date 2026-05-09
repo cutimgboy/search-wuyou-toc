@@ -135,6 +135,7 @@ class ComputeUsePushService {
 
     const name = normalizeText(candidateName) || normalizeText(parsedCard?.name);
     const phone = normalizePhone(parsedCard?.phone);
+    if (!phone) return null;
     const requestId = buildRequestId({
       scene: 'source_loop_no_source',
       sourcingAccount: sourcingContext.sourcingAccount,
@@ -181,6 +182,7 @@ class ComputeUsePushService {
     if (!bossEncryptGeekId) return null;
 
     const normalizedPhone = normalizePhone(phone);
+    if (!normalizedPhone) return null;
     const requestId = buildRequestId({
       scene: 'followup_loop_update',
       sourcingAccount: sourcingContext.sourcingAccount,
