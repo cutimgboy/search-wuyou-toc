@@ -117,13 +117,22 @@ function createMockBossCliRunner({
     async scrollAndReadResumeDetail(opts) {
       calls.push({ command: 'scrollAndReadResumeDetail', ...opts });
       return { ok: true, mode: 'canvas', fullText: '张三 28岁 4年 本科 工作经历 2020-2024 某公司 面点师 教育经历 2016-2020 某大学 食品科学 本科', segments: 3, textLength: 120 };
+    },
+    async markCandidateUnfit(opts) {
+      calls.push({ command: 'markCandidateUnfit', ...opts });
+      // 测试默认成功；个别 case 可在创建后用 runner.markCandidateUnfit = ... 覆盖
+      return { ok: true, clicked: true, context: opts.context, verified: true };
+    },
+    async applyRecommendFilters(opts) {
+      calls.push({ command: 'applyRecommendFilters', ...opts });
+      return { ok: true, applied: false };
     }
   };
 
   return runner;
 }
 
-function createMockAgentService() {
+function createMockAgentService(jobContextOverride = null) {
   const events = [];
   const candidates = [];
   const actions = [];
@@ -131,6 +140,7 @@ function createMockAgentService() {
   const failures = [];
   const stops = [];
   const pausedSourceSchedules = [];
+  const guardUnsuitableCalls = [];
 
   return {
     events,
@@ -140,7 +150,9 @@ function createMockAgentService() {
     failures,
     stops,
     pausedSourceSchedules,
+    guardUnsuitableCalls,
     async _getJobNanobotContext(jobKey) {
+      if (jobContextOverride) return jobContextOverride;
       return {
         jobName: '测试岗位',
         bossEncryptJobId: 'enc-job-1',
@@ -149,6 +161,10 @@ function createMockAgentService() {
         jdText: '面点师岗位描述',
         customRequirement: null
       };
+    },
+    async markGuardUnsuitable(payload) {
+      guardUnsuitableCalls.push(payload);
+      return { ok: true, jobCandidateId: 1, updated: 1 };
     },
     async recordRunEvent(payload) {
       events.push(payload);
@@ -269,6 +285,102 @@ test('SourceLoopService completes successfully with 3 greets', async () => {
 
   const evalEvents = agentService.events.filter((e) => e.eventType === 'candidate_evaluated');
   assert.equal(evalEvents.length, 3);
+});
+
+test('SourceLoopService 红点抢占:peekChatUnreadCount 返回 >0 时 break,reason=inbox_preempted', async () => {
+  // 候选池 5 个,允许全打。但第 1 个打完后 peek 返回 unread=4 → source loop 应 break。
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-1', name: '张三' },
+      { geekId: 'geek-2', name: '李四' },
+      { geekId: 'geek-3', name: '王五' },
+      { geekId: 'geek-4', name: '赵六' },
+      { geekId: 'geek-5', name: '钱七' }
+    ])
+  });
+  // 注入 peek probe:第 1 次返回 0(让起步过去),之后返回 4(触发抢占)
+  let peekCallCount = 0;
+  bossCliRunner.peekChatUnreadCount = async () => {
+    peekCallCount += 1;
+    return { ok: true, count: peekCallCount === 1 ? 0 : 4, probe: 'menu-chat-badge', raw: peekCallCount === 1 ? '' : '4' };
+  };
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} },
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} },
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} },
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} },
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+  ]);
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 5,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 200, jobKey: '测试岗位_abc' });
+
+  // source loop 主动让位,reason=inbox_preempted,run 当作 ok 收尾(BOSS 配额按实际 greeted 扣过)
+  assert.equal(result.ok, true);
+  assert.equal(result.reason, 'inbox_preempted');
+  assert.equal(result.stats.unreadCount, 4);
+  // peek 第 1 次返回 0(让起步过去),从第 2 次起返回 4 → 触发抢占。
+  // 抢占点可能落在:外层 boundary check / in-candidate checkpoint 1 (LLM 前) /
+  // checkpoint 2 (greet 前),取决于哪个 peek 是第 2 次调用。无论命中哪个,
+  // greeted 必定 < targetCount=5。
+  assert.ok(result.stats.greeted < 5,
+    `预期 greeted < 5(被抢占),实际 ${result.stats.greeted}`);
+
+  // 事件流里有 source_loop_inbox_preempted
+  const preemptEvents = agentService.events.filter((e) => e.eventType === 'source_loop_inbox_preempted');
+  assert.equal(preemptEvents.length, 1);
+  // run 走 completeRun 不是 failRun
+  assert.equal(agentService.completions.length, 1);
+  assert.equal(agentService.failures.length, 0);
+});
+
+test('SourceLoopService 红点抢占 in-candidate checkpoint:简历读完前 probe 命中 → 不调 LLM', async () => {
+  // 让 peek 立刻就 >0,验证 checkpoint 1 (LLM 前) 抢在 LLM 调用之前 break。
+  // 这是 in-candidate checkpoint 节省成本的核心契约。
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-1', name: '张三' }
+    ])
+  });
+  // peek 始终 >0 — 第一次进 checkpoint 就该 bail
+  bossCliRunner.peekChatUnreadCount = async () => ({ ok: true, count: 7, probe: 'menu-chat-badge', raw: '7' });
+
+  const agentService = createMockAgentService();
+  let llmCalled = 0;
+  const llmEvaluator = {
+    async evaluateCandidate() {
+      llmCalled += 1;
+      return { action: 'greet', tier: 'A', reason: 'good', facts: {} };
+    }
+  };
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 5,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 201, jobKey: '测试岗位_abc' });
+
+  assert.equal(result.reason, 'inbox_preempted');
+  // 关键契约:LLM 没被调过 — checkpoint 1 在 LLM 之前就 bail 了
+  assert.equal(llmCalled, 0, 'LLM 应该被 checkpoint 1 抢在前面,根本不调');
+  // 没打过招呼
+  assert.equal(result.stats.greeted, 0);
+  assert.equal(agentService.actions.length, 0);
 });
 
 test('SourceLoopService skips candidates when LLM says skip', async () => {
@@ -1191,4 +1303,401 @@ test('SourceLoopService stops early when signal is aborted', async () => {
 
   const stoppedEvent = agentService.events.find((e) => e.eventType === 'source_loop_stopped');
   assert.ok(stoppedEvent, 'should record source_loop_stopped event');
+});
+
+test('SourceLoopService B 层 tag filter 命中时跳过候选，不开 popup 不消耗配额', async () => {
+  // 三个候选：第 1 个 50 岁应被 B 层跳过；第 2 个期望职位含"实习"应被 B 层跳过；
+  // 第 3 个干净通过，正常打招呼。验证：B 层命中不会触发 clickAtCoords / scrollAndReadResumeDetail，
+  // 且 stats.skippedByTagFilter 为 2。
+  const list = makeCandidateList([
+    { geekId: 'geek-1', name: '老张', age: 50, expectPosition: '面点师' },
+    { geekId: 'geek-2', name: '小李', age: 22, expectPosition: 'Java 实习生' },
+    { geekId: 'geek-3', name: '王五', age: 28, expectPosition: '面点师' }
+  ]);
+  // makeCandidateList 不会传入 age / expectPosition，需要手动注入
+  list.candidates[0].age = 50;
+  list.candidates[0].expectPosition = '面点师';
+  list.candidates[1].age = 22;
+  list.candidates[1].expectPosition = 'Java 实习生';
+  list.candidates[2].age = 28;
+  list.candidates[2].expectPosition = '面点师';
+
+  const bossCliRunner = createMockBossCliRunner({ listResult: list });
+  const agentService = createMockAgentService();
+  // 注入 tagFilters：年龄 >= 40 跳过；期望职位含"实习"跳过
+  agentService._getJobNanobotContext = async () => ({
+    jobName: '测试岗位',
+    bossEncryptJobId: 'enc-job-1',
+    city: '重庆',
+    salary: '8-9K',
+    jdText: '面点师岗位描述',
+    customRequirement: null,
+    tagFilters: {
+      exclude_age_above: 40,
+      exclude_expect_position_keywords: ['实习']
+    }
+  });
+
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+  ]);
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 300, jobKey: '测试岗位_tag' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.greeted, 1);
+  assert.equal(result.stats.skippedByTagFilter, 2, 'B 层应跳过 2 个候选');
+
+  // 仅第 3 个候选应该走 LLM 评估 + clickAtCoords 开 popup
+  const evalEvents = agentService.events.filter((e) => e.eventType === 'candidate_evaluated');
+  assert.equal(evalEvents.length, 1, '只有未被 B 层拦截的候选才进入 LLM 评估');
+
+  const tagSkipEvents = agentService.events.filter((e) => e.eventType === 'tag_filter_skipped');
+  assert.equal(tagSkipEvents.length, 2);
+  assert.deepEqual(tagSkipEvents[0].payload.hits, ['exclude_age_above']);
+  assert.deepEqual(tagSkipEvents[1].payload.hits, ['exclude_expect_position_keywords']);
+
+  // B 层不点不合适按钮，不开 detail popup —— clickAtCoords 只对未被拦的候选触发
+  const clickCalls = bossCliRunner.calls.filter((c) => c.command === 'clickAtCoords');
+  assert.equal(clickCalls.length, 1, 'B 层命中时不应触发 clickAtCoords');
+});
+
+test('SourceLoopService B 层 tagFilters=null 时所有候选都正常进入主流程', async () => {
+  const list = makeCandidateList([
+    { geekId: 'geek-1', name: '张三' }
+  ]);
+  list.candidates[0].age = 50;
+  list.candidates[0].expectPosition = 'Java 实习生';
+
+  const bossCliRunner = createMockBossCliRunner({ listResult: list });
+  const agentService = createMockAgentService();
+  // 默认 _getJobNanobotContext 不返回 tagFilters，等价于 null
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+  ]);
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 301, jobKey: '测试岗位_no_tag' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.greeted, 1);
+  assert.equal(result.stats.skippedByTagFilter, 0);
+
+  const tagSkipEvents = agentService.events.filter((e) => e.eventType === 'tag_filter_skipped');
+  assert.equal(tagSkipEvents.length, 0);
+});
+
+test('SourceLoopService B 层连续命中不会触发 consecutiveSkipsLimit 早停（B 层算前进信号）', async () => {
+  // 场景：consecutiveSkipsLimit=3。前 5 个候选全都被 B 层 tag_filter 拦掉（年龄 50 岁），
+  // 第 6 个干净通过。如果 B 层被算成 skip，3 个连续 B 层命中就会触发 stoppedByConsecutiveSkips
+  // 早停 → 第 6 个永远拿不到。修复后 B 层应重置 consecutiveSkips → run 能跑到第 6 个并 greet。
+  const candidateItems = [
+    { geekId: 'geek-1', name: '老张1' },
+    { geekId: 'geek-2', name: '老张2' },
+    { geekId: 'geek-3', name: '老张3' },
+    { geekId: 'geek-4', name: '老张4' },
+    { geekId: 'geek-5', name: '老张5' },
+    { geekId: 'geek-6', name: '小王' }
+  ];
+  const list = makeCandidateList(candidateItems);
+  // 前 5 个 50 岁 → 触发 exclude_age_above:40；第 6 个 28 岁 → 通过
+  for (let i = 0; i < 5; i++) {
+    list.candidates[i].age = 50;
+  }
+  list.candidates[5].age = 28;
+
+  const bossCliRunner = createMockBossCliRunner({ listResult: list });
+  const agentService = createMockAgentService();
+  agentService._getJobNanobotContext = async () => ({
+    jobName: '测试岗位',
+    bossEncryptJobId: 'enc-job-1',
+    city: '重庆',
+    salary: '8-9K',
+    jdText: '面点师岗位描述',
+    customRequirement: null,
+    tagFilters: { exclude_age_above: 40 }
+  });
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+  ]);
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0,
+    consecutiveSkipsLimit: 3 // 紧到如果 B 层算 skip，第 4 个就会早停
+  });
+
+  const result = await service.run({ runId: 302, jobKey: '测试岗位_consec' });
+
+  assert.equal(result.ok, true, 'B 层连续命中后仍应跑通到第 6 个候选');
+  assert.equal(result.stats.greeted, 1, '第 6 个候选应被打招呼');
+  assert.equal(result.stats.skippedByTagFilter, 5, '前 5 个被 B 层拦掉');
+  assert.notEqual(result.stats.reason, 'consecutive_skips_limit_reached',
+    'B 层命中是廉价过滤，不应触发 consecutiveSkipsLimit 早停');
+});
+
+// ============================================================================
+// 4 层筛选 C/D 层 hook 集成（简历到手后）
+// ============================================================================
+
+test('SourceLoopService C 层命中（resumeKeywordFilters）→ markCandidateUnfit 被调用、guard 标记、不走 greet', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-1', name: '张三' }
+    ])
+  });
+  // 让 scrollAndReadResumeDetail 返回含 "应届生" 的简历文本，命中 C 层
+  bossCliRunner.scrollAndReadResumeDetail = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollAndReadResumeDetail', ...opts });
+    return { ok: true, mode: 'canvas', fullText: '本人是 2026 届应届生，本科', segments: 1, textLength: 30 };
+  };
+
+  const agentService = createMockAgentService();
+  agentService._getJobNanobotContext = async () => ({
+    jobName: '测试岗位',
+    bossEncryptJobId: 'enc-job-1',
+    city: '重庆',
+    salary: '8-9K',
+    jdText: '面点师岗位描述',
+    customRequirement: null,
+    resumeKeywordFilters: { exclude_resume_text_keywords: ['应届生'] }
+  });
+
+  const llmEvaluator = createMockLlmEvaluator([
+    // 这不应被消费——C 命中应在原 LLM evaluator 之前 short-circuit
+    { action: 'greet', tier: 'A', reason: 'never reached', facts: {} }
+  ]);
+  llmEvaluator.evaluateCandidateCalled = 0;
+  const orig = llmEvaluator.evaluateCandidate;
+  llmEvaluator.evaluateCandidate = async function (...args) {
+    llmEvaluator.evaluateCandidateCalled += 1;
+    return orig.apply(this, args);
+  };
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 401, jobKey: '测试岗位_cd_c' });
+
+  // C 命中 → 不走 greet
+  assert.equal(result.stats.greeted, 0);
+  assert.equal(result.stats.skippedByResumeStage, 1);
+  assert.equal(llmEvaluator.evaluateCandidateCalled, 0,
+    'C 命中后不应再调用原 LLM evaluator');
+
+  // markCandidateUnfit 应被调用一次
+  const unfitCalls = bossCliRunner.calls.filter((c) => c.command === 'markCandidateUnfit');
+  assert.equal(unfitCalls.length, 1);
+  assert.equal(unfitCalls[0].context, 'recommend_detail');
+
+  // guard_status 标记
+  assert.equal(agentService.guardUnsuitableCalls.length, 1);
+  assert.equal(agentService.guardUnsuitableCalls[0].bossEncryptGeekId, 'geek-1');
+  assert.match(agentService.guardUnsuitableCalls[0].reason, /^resume_stage_C:/);
+
+  // 跳过事件
+  const skipEvents = agentService.events.filter((e) => e.eventType === 'candidate_resume_stage_skipped');
+  assert.equal(skipEvents.length, 1);
+  assert.equal(skipEvents[0].payload.layer, 'C');
+});
+
+test('SourceLoopService C/D 都未命中 → 现有 LLM evaluator 仍走兜底', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-1', name: '张三' }
+    ])
+  });
+
+  const agentService = createMockAgentService();
+  agentService._getJobNanobotContext = async () => ({
+    jobName: '测试岗位',
+    bossEncryptJobId: 'enc-job-1',
+    city: '重庆',
+    salary: '8-9K',
+    jdText: '面点师岗位描述',
+    customRequirement: null,
+    // C 配置但 resumeText 不含 "应届生"，不会命中
+    resumeKeywordFilters: { exclude_resume_text_keywords: ['应届生'] },
+    // D 未配置
+    aiFilterConfig: null
+  });
+
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'good match', facts: {} }
+  ]);
+  llmEvaluator.evaluateCandidateCalled = 0;
+  const orig = llmEvaluator.evaluateCandidate;
+  llmEvaluator.evaluateCandidate = async function (...args) {
+    llmEvaluator.evaluateCandidateCalled += 1;
+    return orig.apply(this, args);
+  };
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 402, jobKey: '测试岗位_cd_pass' });
+
+  assert.equal(result.stats.greeted, 1);
+  assert.equal(result.stats.skippedByResumeStage, 0);
+  assert.equal(llmEvaluator.evaluateCandidateCalled, 1, 'C/D 未命中应走原兜底');
+
+  // markCandidateUnfit 不应被调用
+  const unfitCalls = bossCliRunner.calls.filter((c) => c.command === 'markCandidateUnfit');
+  assert.equal(unfitCalls.length, 0);
+
+  assert.equal(agentService.guardUnsuitableCalls.length, 0);
+});
+
+test('SourceLoopService markCandidateUnfit 失败时不让 run 失败、仍标 guard_status', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-1', name: '张三' }
+    ])
+  });
+  bossCliRunner.scrollAndReadResumeDetail = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollAndReadResumeDetail', ...opts });
+    return { ok: true, mode: 'canvas', fullText: '本人是 2026 届应届生', segments: 1, textLength: 20 };
+  };
+  // 让 markCandidateUnfit 返回 ok:false（模拟点击失败）
+  bossCliRunner.markCandidateUnfit = async (opts) => {
+    bossCliRunner.calls.push({ command: 'markCandidateUnfit', ...opts });
+    return { ok: false, reason: 'no_unfit_button_found' };
+  };
+
+  const agentService = createMockAgentService();
+  agentService._getJobNanobotContext = async () => ({
+    jobName: '测试岗位',
+    bossEncryptJobId: 'enc-job-1',
+    city: '重庆',
+    salary: '8-9K',
+    jdText: '面点师岗位描述',
+    customRequirement: null,
+    resumeKeywordFilters: { exclude_resume_text_keywords: ['应届生'] }
+  });
+
+  const llmEvaluator = createMockLlmEvaluator();
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 403, jobKey: '测试岗位_cd_unfit_fail' });
+
+  // run 不应失败
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.skippedByResumeStage, 1);
+
+  // guard_status 仍被标记（DB 状态不依赖浏览器点击成功）
+  assert.equal(agentService.guardUnsuitableCalls.length, 1);
+
+  // 失败事件被记录
+  const failEvents = agentService.events.filter((e) => e.eventType === 'source_unfit_click_failed');
+  assert.equal(failEvents.length, 1);
+  assert.equal(failEvents[0].payload.reason, 'no_unfit_button_found');
+});
+
+test('SourceLoopService 首次发现的 C 命中候选人：upsertCandidate 必须先于 markGuardUnsuitable（防止 guard 静默失活）', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-fresh-1', name: '李新人' }
+    ])
+  });
+  // C 命中：简历含"应届生"
+  bossCliRunner.scrollAndReadResumeDetail = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollAndReadResumeDetail', ...opts });
+    return { ok: true, mode: 'canvas', fullText: '本人是 2026 届应届生，本科', segments: 1, textLength: 30 };
+  };
+
+  const agentService = createMockAgentService();
+  agentService._getJobNanobotContext = async () => ({
+    jobName: '测试岗位',
+    bossEncryptJobId: 'enc-job-1',
+    city: '重庆',
+    salary: '8-9K',
+    jdText: '面点师岗位描述',
+    customRequirement: null,
+    resumeKeywordFilters: { exclude_resume_text_keywords: ['应届生'] }
+  });
+
+  // 关键：模拟"row 还不存在" —— markGuardUnsuitable 必须在 upsertCandidate 之后调用，
+  // 否则 lookup 找不到 job_candidates 行，DB 护栏会静默失活。
+  // 这里用 candidate row 是否已 upsert 来推断调用顺序。
+  let candidateRowExists = false;
+  const callOrder = [];
+  agentService.upsertCandidate = async (payload) => {
+    callOrder.push('upsertCandidate');
+    candidateRowExists = true;
+    agentService.candidates.push(payload);
+    return { ok: true, personId: 1, candidateId: 99 };
+  };
+  agentService.markGuardUnsuitable = async (payload) => {
+    callOrder.push('markGuardUnsuitable');
+    agentService.guardUnsuitableCalls.push(payload);
+    if (!candidateRowExists) {
+      // 真实 SQL 行为：找不到行返回 { ok:false, updated:0 }，DB 护栏没生效
+      return { ok: false, reason: 'candidate_not_found', updated: 0 };
+    }
+    return { ok: true, jobCandidateId: 99, updated: 1 };
+  };
+
+  const llmEvaluator = createMockLlmEvaluator();
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 404, jobKey: '测试岗位_cd_order' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.skippedByResumeStage, 1);
+
+  // 顺序断言：upsertCandidate 必须先调用
+  assert.deepEqual(callOrder, ['upsertCandidate', 'markGuardUnsuitable'],
+    'upsertCandidate 必须先于 markGuardUnsuitable，否则首次发现的 C/D 命中候选人 DB 护栏会静默失活');
+
+  // 既然按正确顺序调用，markGuardUnsuitable 应当成功 update（updated=1）
+  assert.equal(agentService.guardUnsuitableCalls.length, 1);
 });

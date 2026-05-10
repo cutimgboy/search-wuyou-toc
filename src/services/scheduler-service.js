@@ -10,6 +10,8 @@ class SchedulerService {
     browserInstanceManager = null,
     tunnelService = null,
     bossAuthStateService = null,
+    planService = null,
+    planDispatcher = null,
     staleLockMs = 30 * 60 * 1000
   }) {
     this.pool = pool;
@@ -20,6 +22,14 @@ class SchedulerService {
     this.browserInstanceManager = browserInstanceManager;
     this.tunnelService = tunnelService;
     this.bossAuthStateService = bossAuthStateService;
+    // Recruitment Plan v3 接入：dispatcher 在 tick 内用 planService.hasActivePlan()
+    // 决定该 hr_account 是否走 Plan-driven 调度。Plan 优先时，老 scheduled_jobs
+    // 的同 hr_account 任务全部跳过；没有 Plan 时回落到 cron 行为以保证现有客户
+    // 不受影响。注入为 null 等价于"全部走 legacy" —— 单元测试沿用旧路径。
+    this.planService = planService;
+    this.planDispatcher = planDispatcher;
+    // 反复 log 噪音控制：每个 hr 只在跨越 plan-active⇄inactive 边界时打一次
+    this._planActiveNotified = new Set();
     this._tickTimer = null;
     this._abortControllers = new Map();
     this._workConfigCache = new Map();
@@ -51,6 +61,30 @@ class SchedulerService {
         Promise.resolve().then(() => this.#tick()).catch(() => {});
       });
     }
+  }
+
+  // Plan-priority gate：当 HR 配置了非空 Recruitment Plan，本 tick 跳过其
+  // 所有 legacy scheduled_jobs。Plan dispatcher（独立循环）负责真正派单。
+  // 注入了 planService 才生效，未注入时永远返回 false（== 老行为）。
+  async _shouldDeferToPlan(hrAccountId) {
+    if (!this.planService || !hrAccountId) return false;
+    let active = false;
+    try {
+      active = await this.planService.hasActivePlan(hrAccountId);
+    } catch (err) {
+      console.warn(`[scheduler] hasActivePlan check failed for hr ${hrAccountId}: ${err.message}`);
+      return false; // fail-open：DB 抖动时不要锁死老调度
+    }
+    const key = Number(hrAccountId);
+    if (active) {
+      if (!this._planActiveNotified.has(key)) {
+        this._planActiveNotified.add(key);
+        console.log(`[scheduler] hr_account ${hrAccountId} 已启用 Recruitment Plan，跳过 legacy scheduled_jobs`);
+      }
+    } else if (this._planActiveNotified.delete(key)) {
+      console.log(`[scheduler] hr_account ${hrAccountId} Recruitment Plan 已清空，回落到 legacy 调度`);
+    }
+    return active;
   }
 
   // 与 _ensureTunnelReady 对称的"BOSS 账号是否登录有效"闸门。
@@ -285,6 +319,18 @@ class SchedulerService {
 
       await this.#refreshWorkConfigCache();
 
+      // Recruitment Plan v3 dispatcher：在处理 legacy scheduled_jobs 之前，
+      // 先把所有有 active plan 的 hr_account 推一步。dispatcher 自己负责
+      // 工作时间 / 当前 Slot 判定 / taskLock 检查，这里只触发 tick。
+      // 异常被 dispatcher 内部 catch 并按 hr 维度记日志，不会冒泡。
+      if (this.planDispatcher && typeof this.planDispatcher.tick === 'function') {
+        try {
+          await this.planDispatcher.tick(now);
+        } catch (err) {
+          console.error(`[scheduler] plan dispatcher tick failed: ${err.message}`);
+        }
+      }
+
       const schedules = await this.listSchedules();
 
       // Group schedules by hr_account_id
@@ -308,6 +354,11 @@ class SchedulerService {
       for (const [hrAccountId, roster] of byAccount) {
         const workConfig = this._workConfigCache.get(hrAccountId);
         if (!workConfig || !workConfig.enabled) continue;
+
+        // Plan-priority gate：HR 一旦配置了非空 Recruitment Plan，
+        // 旧 scheduled_jobs 的派单全部交给 Plan dispatcher（待续接入）。
+        // 当前阶段：Plan 存在则跳过老 cron，避免双轨重复打招呼。
+        if (await this._shouldDeferToPlan(hrAccountId)) continue;
 
         if (this.taskLock?.isBusy(hrAccountId)) {
           const holder = this.taskLock.getHolder(hrAccountId);
@@ -338,6 +389,7 @@ class SchedulerService {
       // Legacy mode: per-schedule independent timing
       for (const schedule of legacySchedules) {
         const hrAccountId = schedule.hr_account_id || null;
+        if (await this._shouldDeferToPlan(hrAccountId)) continue;
         if (this.taskLock?.isBusy(hrAccountId)) {
           const holder = this.taskLock.getHolder(hrAccountId);
           console.log(`[scheduler] schedule ${schedule.id} skipped: lock held by run ${holder?.runId} (${holder?.jobKey}/${holder?.taskType}) for hr_account ${hrAccountId || 'global'}`);
@@ -556,8 +608,29 @@ class SchedulerService {
     return { ok: true, runId, message: '已发送停止信号，任务将在当前步骤完成后停止' };
   }
 
+  // 已配置 Agent 排班(非空 Recruitment Plan) → 旧 scheduled_jobs 派单全停,
+  // 包括手动触发也不行(避免 plan / legacy 双轨执行混淆 audit、绕开 plan 配额管控)。
+  // 自动 tick 已经在 _shouldDeferToPlan 那一道挡住,这里给 3 个 manual 入口加同样的闸门。
+  // fail-open:planService 未注入 / 抛错时不阻塞老行为。
+  async #throwIfPlanActive(hrAccountId) {
+    if (!this.planService || !hrAccountId) return;
+    let active = false;
+    try {
+      active = await this.planService.hasActivePlan(hrAccountId);
+    } catch (err) {
+      console.warn(`[scheduler] hasActivePlan check failed for hr ${hrAccountId} (manual trigger): ${err.message}`);
+      return;
+    }
+    if (!active) return;
+    const error = new Error('plan_active_legacy_disabled');
+    error.code = 'plan_active_legacy_disabled';
+    error.hrAccountId = hrAccountId;
+    throw error;
+  }
+
   async triggerSchedule(id, { manualTrigger = false } = {}) {
     const schedule = await this.#findScheduleById(id);
+    await this.#throwIfPlanActive(schedule.hr_account_id);
     return this.#startJobTask({
       jobKey: schedule.job_key,
       taskType: schedule.task_type,
@@ -568,6 +641,7 @@ class SchedulerService {
 
   async triggerScheduleByJobTask(jobKey, taskType) {
     const schedule = await this.#findScheduleByJobTask(jobKey, taskType);
+    await this.#throwIfPlanActive(schedule.hr_account_id);
     return this.#startJobTask({
       jobKey: schedule.job_key,
       taskType: schedule.task_type,
@@ -577,13 +651,18 @@ class SchedulerService {
 
   async triggerJobTask(bossEncryptJobId, taskType, { hrAccountId } = {}) {
     const jobLookup = await this.pool.query(
-      `select job_key from jobs where boss_encrypt_job_id = $1 limit 1`,
+      `select job_key, hr_account_id from jobs where boss_encrypt_job_id = $1 limit 1`,
       [bossEncryptJobId]
     );
-    const jobKey = jobLookup.rows[0]?.job_key;
+    const jobRow = jobLookup.rows[0];
+    const jobKey = jobRow?.job_key;
     if (!jobKey) {
       throw new Error('job_not_found');
     }
+
+    // hrAccountId 优先用调用方传入(API 层来自 req.user),fallback 到 jobs 表的归属
+    const effectiveHrAccountId = hrAccountId || jobRow?.hr_account_id || null;
+    await this.#throwIfPlanActive(effectiveHrAccountId);
 
     const schedule = await this.#findScheduleByJobTask(jobKey, taskType, { required: false });
 
@@ -591,7 +670,7 @@ class SchedulerService {
       jobKey,
       taskType,
       schedule,
-      hrAccountId,
+      hrAccountId: effectiveHrAccountId,
       manualTrigger: true
     });
   }

@@ -340,6 +340,74 @@ test('BossCliRunner inspectExchangedContactValue forwards run id and contact typ
   assert.equal(payload.value, '15910405317');
 });
 
+test('BossCliRunner markCandidateUnfit forwards run id and context, parses result', async () => {
+  const calls = [];
+  const runner = new BossCliRunner({
+    executeCliImpl: async (argv) => {
+      calls.push(argv);
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          clicked: true,
+          context: 'recommend_detail',
+          verified: true
+        })
+      };
+    }
+  });
+
+  const payload = await runner.markCandidateUnfit({ runId: 42, context: 'recommend_detail' });
+
+  assert.deepEqual(calls[0], [
+    'mark-candidate-unfit',
+    '--run-id',
+    '42',
+    '--context',
+    'recommend_detail'
+  ]);
+  assert.equal(payload.ok, true);
+  assert.equal(payload.clicked, true);
+  assert.equal(payload.context, 'recommend_detail');
+});
+
+test('BossCliRunner markCandidateUnfit defaults context to recommend_detail when omitted', async () => {
+  const calls = [];
+  const runner = new BossCliRunner({
+    executeCliImpl: async (argv) => {
+      calls.push(argv);
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({ ok: true, clicked: true, context: 'recommend_detail' })
+      };
+    }
+  });
+
+  await runner.markCandidateUnfit({ runId: 42 });
+
+  assert.deepEqual(calls[0], [
+    'mark-candidate-unfit',
+    '--run-id',
+    '42',
+    '--context',
+    'recommend_detail'
+  ]);
+});
+
+test('BossCliRunner markCandidateUnfit propagates non-zero exit as thrown error', async () => {
+  const runner = new BossCliRunner({
+    executeCliImpl: async () => ({
+      exitCode: 1,
+      stderr: 'no_unfit_button_found'
+    })
+  });
+
+  await assert.rejects(
+    () => runner.markCandidateUnfit({ runId: 42, context: 'chat_dialog' }),
+    /no_unfit_button_found/
+  );
+});
+
 test('BossCliRunner closeResumeDetail forwards run id and parses result', async () => {
   const calls = [];
   const runner = new BossCliRunner({

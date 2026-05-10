@@ -6,11 +6,14 @@ const { createApp } = require('./app');
 const { config } = require('./config');
 const { pool } = require('./db/pool');
 const { DashboardService } = require('./services/dashboard-service');
+const { QuotaService } = require('./services/quota-service');
 const { JobService } = require('./services/job-service');
 const { CandidateService } = require('./services/candidate-service');
 const { AgentService } = require('./services/agent-service');
 const { AuthService } = require('./services/auth-service');
 const { SchedulerService } = require('./services/scheduler-service');
+const { PlanService } = require('./services/plan-service');
+const { PlanDispatcherService } = require('./services/plan-dispatcher-service');
 const { TaskLock } = require('./services/task-lock');
 const { BossCliRunner } = require('./services/boss-cli-runner');
 const { BossContextStore } = require('./services/boss-context-store');
@@ -26,6 +29,7 @@ const { buildBrowserStartupTargets } = require('./services/browser-startup-plan'
 const { ComputeUsePushService } = require('./services/compute-use-push-service');
 const { DiagnosticsService } = require('./services/diagnostics-service');
 const { BossAuthStateService } = require('./services/boss-auth-state-service');
+const { RuntimeStateService } = require('./services/runtime-state-service');
 
 // Tunnel subsystem is lazy-required only when explicitly enabled, so the
 // module can be safely stripped from customer delivery images.
@@ -159,6 +163,24 @@ if (config.enableTunnelSubsystem) {
   console.log('[startup] tunnel subsystem disabled (default)');
 }
 
+const planService = new PlanService({ pool });
+// dashboardService 先于 planDispatcher 实例化，让 quotaService 能注入。
+// quotaService 包装 dashboardService.syncRecruitData 并加 retry-then-skip。
+const dashboardService = new DashboardService({ pool, bossCliRunner, browserInstanceManager });
+const quotaService = new QuotaService({ pool, dashboardService });
+// PIP 三态 / read-only PIP 查看的运行态。dispatcher 注入 → tickForHr 在 paused
+// 或 pip_upserting 时直接 return false。
+const runtimeStateService = new RuntimeStateService({ pool });
+const planDispatcher = new PlanDispatcherService({
+  pool,
+  planService,
+  agentService,
+  sourceLoopService,
+  followupLoopService,
+  taskLock,
+  quotaService,
+  runtimeStateService
+});
 const schedulerService = new SchedulerService({
   pool,
   agentService,
@@ -167,7 +189,9 @@ const schedulerService = new SchedulerService({
   taskLock,
   browserInstanceManager,
   tunnelService,
-  bossAuthStateService
+  bossAuthStateService,
+  planService,
+  planDispatcher
 });
 const jobService = new JobService({ pool, agentService });
 agentService.jobService = jobService;
@@ -175,15 +199,18 @@ agentService.jobService = jobService;
 const app = createApp({
   services: {
     auth: new AuthService({ pool }),
-    dashboard: new DashboardService({ pool, bossCliRunner, browserInstanceManager }),
+    dashboard: dashboardService,
+    quota: quotaService,
     jobs: jobService,
     candidates: new CandidateService({ pool }),
     agent: agentService,
     scheduler: schedulerService,
+    plan: planService,
     taskLock,
     tunnel: tunnelService,
     diagnostics: new DiagnosticsService({ pool }),
-    bossAuthState: bossAuthStateService
+    bossAuthState: bossAuthStateService,
+    runtimeState: runtimeStateService
   },
   config,
   pool

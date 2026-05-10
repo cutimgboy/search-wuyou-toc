@@ -82,11 +82,18 @@ class CandidateService {
           jc.last_outbound_at,
           jc.resume_path,
           jc.notes,
-          coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) as last_activity_at
+          coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) as last_activity_at,
+          ps.slot_type as plan_slot_type,
+          ps.start_minute as plan_slot_start_minute,
+          ps.end_minute as plan_slot_end_minute,
+          psr.run_date as plan_slot_run_date
           ${hrSelect}
         from job_candidates jc
         join jobs j on j.id = jc.job_id
         join people p on p.id = jc.person_id
+        left join sourcing_runs sr on sr.id = jc.source_run_id
+        left join plan_slot_runs psr on psr.id = sr.plan_slot_run_id
+        left join plan_slots ps on ps.id = psr.slot_id
         ${hrJoin}
         ${whereClause}
         order by coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) desc, jc.id desc
@@ -138,10 +145,17 @@ class CandidateService {
           jc.next_followup_after,
           jc.notes,
           jc.workflow_metadata,
-          jc.hr_account_id
+          jc.hr_account_id,
+          ps.slot_type as plan_slot_type,
+          ps.start_minute as plan_slot_start_minute,
+          ps.end_minute as plan_slot_end_minute,
+          psr.run_date as plan_slot_run_date
         from job_candidates jc
         join jobs j on j.id = jc.job_id
         join people p on p.id = jc.person_id
+        left join sourcing_runs sr on sr.id = jc.source_run_id
+        left join plan_slot_runs psr on psr.id = sr.plan_slot_run_id
+        left join plan_slots ps on ps.id = psr.slot_id
         where jc.id = $1
         limit 1
       `,

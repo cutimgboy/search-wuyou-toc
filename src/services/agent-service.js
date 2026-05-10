@@ -36,10 +36,14 @@ class AgentService {
     }
     const run = await this.pool.query('select hr_account_id from sourcing_runs where id = $1', [runId]);
     const hrAccountId = run.rows[0]?.hr_account_id;
-    return this.browserInstanceManager.acquireRunner({ hrAccountId });
+    // 必须把 runId 透传给 acquireRunner —— 它会写 browser_instances.current_run_id。
+    // 这是 dashboard `activeRun` 查询的 join key（bi.current_run_id = sr.id），
+    // 漏传会让 plan-dispatcher 起的 run 从 dashboard summary 里彻底消失，
+    // 进而前端「查看（只读）」面板永远拿不到 active run、停在 standby。
+    return this.browserInstanceManager.acquireRunner({ hrAccountId, runId });
   }
 
-  async createRun({ runKey, jobKey, mode, hrAccountId }) {
+  async createRun({ runKey, jobKey, mode, hrAccountId, planSlotRunId = null }) {
     let jobId = null;
 
     if (jobKey) {
@@ -64,8 +68,8 @@ class AgentService {
 
     const runResult = await this.pool.query(
       `
-        insert into sourcing_runs (run_key, job_id, mode, status, hr_account_id)
-        values ($1, $2, $3, 'pending', $4)
+        insert into sourcing_runs (run_key, job_id, mode, status, hr_account_id, plan_slot_run_id)
+        values ($1, $2, $3, 'pending', $4, $5)
         on conflict (run_key) do update
         set mode = excluded.mode,
             hr_account_id = case
@@ -73,10 +77,11 @@ class AgentService {
               when exists (select 1 from hr_accounts where id = sourcing_runs.hr_account_id and status = 'active') then sourcing_runs.hr_account_id
               else excluded.hr_account_id
             end,
+            plan_slot_run_id = coalesce(sourcing_runs.plan_slot_run_id, excluded.plan_slot_run_id),
             updated_at = now()
         returning id, run_key as "runKey", status
       `,
-      [runKey, jobId, mode, resolvedHrAccountId]
+      [runKey, jobId, mode, resolvedHrAccountId, planSlotRunId]
     );
 
     return runResult.rows[0];
@@ -375,6 +380,68 @@ class AgentService {
     };
   }
 
+  // 把候选人 guard_status 标记为 'unsuitable'（4 层筛选 C/D 命中后调用）。
+  // - 不限制当前 lifecycle_status：unsuitable 是一道独立护栏，与生命周期无关；
+  //   即便候选人已经 greeted 也允许标，下一轮 followup 会因为 guard_status != 'active' 被过滤。
+  // - 通过 jobCandidateId 或 (jobKey, bossEncryptGeekId) 寻址。
+  // - reason 写入 notes 字段（与现有 candidate notes 共用一列），并记录 sourcing_run_event。
+  // - 幂等：再次调用同一 candidate 不报错，只更新 notes/updated_at。
+  async markGuardUnsuitable({
+    jobCandidateId,
+    jobKey,
+    bossEncryptGeekId,
+    reason,
+    runId,
+    eventId,
+    occurredAt
+  } = {}) {
+    let resolvedId = jobCandidateId || null;
+
+    if (!resolvedId && bossEncryptGeekId && jobKey) {
+      const lookup = await this.pool.query(
+        `
+          select jc.id
+          from job_candidates jc
+          join people p on p.id = jc.person_id
+          join jobs j on j.id = jc.job_id
+          where p.boss_encrypt_geek_id = $1
+            and j.job_key = $2
+          order by jc.updated_at desc
+          limit 1
+        `,
+        [bossEncryptGeekId, jobKey]
+      );
+      resolvedId = lookup.rows[0]?.id || null;
+    }
+
+    if (!resolvedId) {
+      return { ok: false, reason: 'candidate_not_found', updated: 0 };
+    }
+
+    const result = await this.pool.query(
+      `
+        update job_candidates
+        set guard_status = 'unsuitable',
+            notes = coalesce($2, notes),
+            updated_at = now()
+        where id = $1
+      `,
+      [resolvedId, reason || null]
+    );
+
+    await this.recordRunEvent({
+      runId,
+      eventId,
+      occurredAt,
+      eventType: 'candidate_marked_unsuitable',
+      stage: 'agent_service',
+      message: reason || 'candidate marked unsuitable',
+      payload: { jobCandidateId: resolvedId, reason: reason || null }
+    });
+
+    return { ok: true, jobCandidateId: resolvedId, updated: result.rowCount || 0 };
+  }
+
   // 将候选人标记为已跳过（仅当当前状态仍为 discovered 时才推进，
   // 已打招呼或更高生命周期状态保持不变）。
   async markCandidateSkipped({ jobKey, bossEncryptGeekId, reason, runId }) {
@@ -400,6 +467,28 @@ class AgentService {
         returning jc.id
       `,
       [bossEncryptGeekId, jobKey, reason || null, runId || null]
+    );
+    return { ok: true, updated: result.rowCount || 0 };
+  }
+
+  // pending → running 转换 + started_at = now。
+  // 旧 scheduler-service 的 markRunStarted 会做同样的事；plan-dispatcher 起的 run
+  // 之前没人调这个，整段执行期都停在 pending、started_at=NULL，
+  // 任务执行记录里的"开始时间"全是空。
+  // where status='pending' 防止 race 里把 completed/failed 行往回改。
+  async markRunStarted({ runId, occurredAt } = {}) {
+    if (!runId) return { ok: false, updated: 0 };
+    const startedAt = occurredAt || new Date().toISOString();
+    const result = await this.pool.query(
+      `
+        update sourcing_runs
+        set status = 'running',
+            started_at = coalesce(started_at, $2),
+            updated_at = now()
+        where id = $1
+          and status = 'pending'
+      `,
+      [runId, startedAt]
     );
     return { ok: true, updated: result.rowCount || 0 };
   }
@@ -1637,7 +1726,10 @@ class AgentService {
           j.jd_text,
           j.custom_requirement,
           j.enterprise_knowledge,
-          j.recommend_filters
+          j.recommend_filters,
+          j.tag_filters,
+          j.resume_keyword_filters,
+          j.ai_filter_config
         from jobs j
         left join hr_accounts h on h.id = j.hr_account_id
         left join users u on u.id = h.user_id
@@ -1664,7 +1756,10 @@ class AgentService {
       jdText: row.jd_text || '',
       customRequirement: normalizeJobRequirement(row.custom_requirement),
       enterpriseKnowledge: normalizeJobRequirement(row.enterprise_knowledge),
-      recommendFilters: row.recommend_filters || null
+      recommendFilters: row.recommend_filters || null,
+      tagFilters: row.tag_filters || null,
+      resumeKeywordFilters: row.resume_keyword_filters || null,
+      aiFilterConfig: row.ai_filter_config || null
     };
   }
 

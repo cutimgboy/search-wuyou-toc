@@ -1,5 +1,7 @@
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { evaluateResumeStageFilters } = require('./resume-stage-evaluator');
+const { AiFilterEvaluator } = require('./source-loop-ai-filter');
 
 const FOLLOWUP_UNSUPPORTED_FILTER_KEYS = ['notViewed', 'notExchanged', 'school', 'jobHopFrequency', 'jobIntent'];
 const ACTIVITY_RANKS = new Map([
@@ -25,6 +27,7 @@ class FollowupLoopService {
     bossCliRunner,
     agentService,
     llmEvaluator,
+    aiFilterEvaluator = null,
     computeUsePushService = null,
     bossAuthStateService = null,
     projectRoot = path.resolve(__dirname, '..', '..'),
@@ -45,6 +48,9 @@ class FollowupLoopService {
     this.bossCliRunner = bossCliRunner;
     this.agentService = agentService;
     this.llmEvaluator = llmEvaluator;
+    // D 层 AiFilterEvaluator：默认基于同一 llmEvaluator 构造（与 source-loop 保持一致）。
+    this.aiFilterEvaluator = aiFilterEvaluator
+      || (llmEvaluator ? new AiFilterEvaluator({ llmEvaluator }) : null);
     this.computeUsePushService = computeUsePushService;
     this.bossAuthStateService = bossAuthStateService;
     this.projectRoot = projectRoot;
@@ -115,6 +121,7 @@ class FollowupLoopService {
       messagesSynced: 0,
       rechatSent: 0,
       skipped: 0,
+      skippedByResumeStage: 0,
       errors: 0
     };
 
@@ -750,6 +757,35 @@ class FollowupLoopService {
       return;
     }
 
+    // Step 7b: 4 层筛选 C/D 层 — 进入 chat 对话框（覆盖候选人来信 / 未读列表 / 复聊中
+    // 三个时机；简历到手后会因 attachmentState.present 提前走 #executeResumeDownload，
+    // 那条路径里也会调用同一 helper 命中即清，下一轮该候选人会因 guard_status != 'active' 被过滤。
+    {
+      const skipped = await this.#applyResumeStageFilters({
+        runId,
+        jobKey,
+        jobContext,
+        encryptUid,
+        candidateId,
+        candidateName: thread.name,
+        threadId,
+        resumePanel,
+        resumeProfile,
+        runner,
+        unfitContext: 'chat_dialog',
+        eventTypeSkip: 'followup_resume_stage_skipped',
+        eventTypeUnfitFailed: 'followup_unfit_click_failed',
+        eventIdPrefixSkip: `followup-loop-resume-stage-skip:${runId}:${threadId}`,
+        eventIdPrefixGuard: `followup-loop-guard-unsuit:${runId}:${threadId}`,
+        eventIdPrefixUnfitFail: `followup-loop-unfit-click-failed:${runId}:${threadId}`,
+        stage: 'followup_loop',
+        stats
+      });
+      if (skipped) {
+        return;
+      }
+    }
+
     // Step 8: Check followup-decision from backend
     let followupDecision = null;
     if (candidateId) {
@@ -925,6 +961,112 @@ class FollowupLoopService {
         });
       }
     }
+  }
+
+  // PRD §6.3.2 / §6.4.4 4 层筛选 — 简历到手后命中 unsuit 的统一处理路径。
+  // 覆盖三条调用路径：未读 chat（#processOneThread）、简历到手分支（#executeResumeDownload）、
+  // 复聊（#processRechatThread）。三处都拿得到 resumePanel，逻辑等价；唯一差异是 unfitContext
+  // 与 event prefix。
+  // 返回 true 表示已经命中并完成 guard 标记 + 不合适按钮点击 + event 记录，调用方应当 return；
+  // 返回 false 表示未命中，调用方继续往下走原流程。
+  async #applyResumeStageFilters({
+    runId,
+    jobKey,
+    jobContext,
+    encryptUid,
+    candidateId,
+    candidateName,
+    threadId,
+    resumePanel,
+    resumeProfile = null,
+    runner,
+    unfitContext,
+    eventTypeSkip,
+    eventTypeUnfitFailed,
+    eventIdPrefixSkip,
+    eventIdPrefixGuard,
+    eventIdPrefixUnfitFail,
+    stage,
+    stats
+  }) {
+    const resumeTextForCD = buildResumeTextFromPanel(resumePanel);
+    let stageResult;
+    try {
+      stageResult = await evaluateResumeStageFilters({
+        resumeText: resumeTextForCD,
+        candidate: { ...(resumeProfile || {}), education: resumePanel?.degree || null },
+        jobContext,
+        aiFilterEvaluator: this.aiFilterEvaluator,
+        runId
+      });
+    } catch (error) {
+      stageResult = { skip: false, layer: null, error: error.message };
+    }
+
+    if (!stageResult?.skip) {
+      return false;
+    }
+
+    if (stats && typeof stats === 'object') {
+      stats.skippedByResumeStage = (stats.skippedByResumeStage || 0) + 1;
+    }
+    const layer = stageResult.layer || 'C';
+    const reason = stageResult.reason || `resume_stage_${layer}_unfit`;
+    const hits = Array.isArray(stageResult.hits) ? stageResult.hits : [];
+
+    await this.#recordEvent(runId, {
+      eventId: eventIdPrefixSkip,
+      eventType: eventTypeSkip,
+      stage,
+      message: `resume-stage ${layer} unfit: ${candidateName} - ${reason}`,
+      payload: {
+        encryptUid,
+        candidateName,
+        layer,
+        hits,
+        reason,
+        confidence: stageResult.confidence ?? null
+      }
+    });
+
+    // 先标 guard_status：DB 状态确定，浏览器点击是 effortful 但失败也不影响 DB 标记
+    try {
+      await this.agentService.markGuardUnsuitable({
+        jobCandidateId: candidateId || null,
+        jobKey,
+        bossEncryptGeekId: encryptUid,
+        reason: `resume_stage_${layer}:${reason}`,
+        runId,
+        eventId: eventIdPrefixGuard
+      });
+    } catch (_) {
+      // Non-fatal
+    }
+
+    // 点 chat 对话框 / 推荐详情 popup 里的 .btn-quxiao。失败时记 event，不抛错。
+    let unfitClick = null;
+    try {
+      unfitClick = await runner.markCandidateUnfit({ runId, context: unfitContext });
+    } catch (error) {
+      unfitClick = { ok: false, reason: `exception:${error.message}` };
+    }
+
+    if (!unfitClick?.ok) {
+      await this.#recordEvent(runId, {
+        eventId: eventIdPrefixUnfitFail,
+        eventType: eventTypeUnfitFailed,
+        stage,
+        message: `markCandidateUnfit failed: ${unfitClick?.reason || 'unknown'}`,
+        payload: {
+          encryptUid,
+          candidateName,
+          layer,
+          reason: unfitClick?.reason || 'unknown'
+        }
+      });
+    }
+
+    return true;
   }
 
   async #runRechatPhase({ runId, jobKey, jobContext, mode, effectiveMaxThreads, effectiveInteractionTypes, effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit, runner, signal, stats, processedUids, heartbeat }) {
@@ -1391,6 +1533,36 @@ class FollowupLoopService {
       candidateName: thread.name, messages
     });
     stats.messagesSynced += synced;
+
+    // PRD §6.4.4：复聊阶段同样需要跑 4 层筛选 C/D —— 命中 unsuit 立刻点 chat 对话框 .btn-quxiao
+    // 并标 guard_status='unsuitable'，下一轮该候选人会因 guard != 'active' 被过滤；不再继续生成
+    // 复聊回复消耗模型与配额。复用 #applyResumeStageFilters 与 #processOneThread 等价。
+    {
+      const resumeProfile = buildResumePanelProfile({ resumePanel, fallbackName: thread.name });
+      const skipped = await this.#applyResumeStageFilters({
+        runId,
+        jobKey,
+        jobContext,
+        encryptUid,
+        candidateId,
+        candidateName: thread.name,
+        threadId,
+        resumePanel,
+        resumeProfile,
+        runner,
+        unfitContext: 'chat_dialog',
+        eventTypeSkip: 'rechat_resume_stage_skipped',
+        eventTypeUnfitFailed: 'rechat_unfit_click_failed',
+        eventIdPrefixSkip: `rechat-resume-stage-skip:${runId}:${threadId}`,
+        eventIdPrefixGuard: `rechat-guard-unsuit:${runId}:${threadId}`,
+        eventIdPrefixUnfitFail: `rechat-unfit-click-failed:${runId}:${threadId}`,
+        stage: 'rechat',
+        stats
+      });
+      if (skipped) {
+        return false;
+      }
+    }
 
     // Count consecutive outbound messages
     const consecutiveOutbound = countConsecutiveOutbound(messages);
@@ -1859,6 +2031,38 @@ class FollowupLoopService {
   }
 
   async #executeResumeDownload({ runId, jobKey, jobContext = null, encryptUid, sourceChannelId = '', resumePanel = null, candidateName, candidateId, stats, runner }) {
+
+    // Step 0: 4 层筛选 C/D —— 简历到手是 PRD §6.3.2 明确要求的执行点。
+    // 调用方（#processOneThread / #processRechatThread）在 attachmentState.present 命中后直接走过来，
+    // 那条路径之前 didn't pass through Step 7b 的 chat 对话框 C/D；这里补上 ——
+    // 命中 unsuit 立即清出去，省掉 PDF 下载 + 后续上传，并标 guard_status='unsuitable'。
+    // 用 chat_dialog 作为 unfitContext —— 此时聊天面板是打开状态，.btn-quxiao 在右上角更多菜单里。
+    if (jobContext) {
+      const resumeProfile = buildResumePanelProfile({ resumePanel, fallbackName: candidateName });
+      const skipped = await this.#applyResumeStageFilters({
+        runId,
+        jobKey,
+        jobContext,
+        encryptUid,
+        candidateId,
+        candidateName,
+        threadId: encryptUid,
+        resumePanel,
+        resumeProfile,
+        runner,
+        unfitContext: 'chat_dialog',
+        eventTypeSkip: 'followup_resume_stage_skipped',
+        eventTypeUnfitFailed: 'followup_unfit_click_failed',
+        eventIdPrefixSkip: `followup-loop-resume-stage-skip-rd:${runId}:${encryptUid}`,
+        eventIdPrefixGuard: `followup-loop-guard-unsuit-rd:${runId}:${encryptUid}`,
+        eventIdPrefixUnfitFail: `followup-loop-unfit-click-failed-rd:${runId}:${encryptUid}`,
+        stage: 'followup_loop',
+        stats
+      });
+      if (skipped) {
+        return;
+      }
+    }
 
     // Step 1: Get preview metadata
     let previewMeta;
@@ -2613,6 +2817,43 @@ function buildFilterProfileEvidence(resumePanel) {
     school: extractSchoolName(resumePanel.education),
     jobChatting: normalizeString(resumePanel.jobChatting)
   };
+}
+
+// 把 chat 右栏 resume panel 拼成纯文本，喂给 4 层筛选 C/D 评估器（C 层做关键词扫，
+// D 层做 LLM 精筛）。chat 阶段没有 source-loop 那种 canvas 全文，但 panel 字段已含
+// 足够多关键词（工作经历 / 教育 / 期望职位 / 活跃度）支撑大多数关键词规则命中。
+// 没有任何字段时返回 null，C/D 评估器会 fail-open。
+function buildResumeTextFromPanel(resumePanel) {
+  if (!resumePanel || typeof resumePanel !== 'object') return null;
+  const parts = [];
+  const push = (label, value) => {
+    const s = normalizeString(value);
+    if (s) parts.push(`${label}: ${s}`);
+  };
+  push('姓名', resumePanel.name);
+  push('性别', resumePanel.gender);
+  push('年龄', resumePanel.age);
+  push('经验', resumePanel.experience);
+  push('学历', resumePanel.degree);
+  push('活跃度', resumePanel.activeTime);
+  push('期望', resumePanel.expect);
+  push('在聊岗位', resumePanel.jobChatting);
+  if (Array.isArray(resumePanel.workHistory) && resumePanel.workHistory.length > 0) {
+    parts.push('工作经历:');
+    for (const item of resumePanel.workHistory.slice(0, 10)) {
+      const s = normalizeString(item);
+      if (s) parts.push('  ' + s);
+    }
+  }
+  if (Array.isArray(resumePanel.education) && resumePanel.education.length > 0) {
+    parts.push('教育经历:');
+    for (const item of resumePanel.education.slice(0, 10)) {
+      const s = normalizeString(item);
+      if (s) parts.push('  ' + s);
+    }
+  }
+  if (parts.length === 0) return null;
+  return parts.join('\n');
 }
 
 function buildResumePanelProfile({ resumePanel, fallbackName, fallbackCity }) {
