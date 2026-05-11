@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const os = require('node:os');
 const fs = require('node:fs');
 
-const { ChromeLauncher, needsVirtualDisplay, findFreeDisplay, detectLinuxChromePath } = require('../src/services/chrome-launcher');
+const { ChromeLauncher, needsVirtualDisplay, findFreeDisplay, getDefaultDisplayRange, detectLinuxChromePath } = require('../src/services/chrome-launcher');
 
 test('ChromeLauncher constructor parses port from cdpEndpoint', () => {
   const launcher = new ChromeLauncher({ cdpEndpoint: 'http://127.0.0.1:9333' });
@@ -142,6 +142,83 @@ test('findFreeDisplay returns a number in expected range', () => {
   // Returns null only if every socket in the range exists AND every number is
   // claimed in-process; on a clean dev box at least :99 is free.
   assert.ok(display === null || (typeof display === 'number' && display >= 99 && display <= 199));
+});
+
+test('findFreeDisplay default pool spans :99-:9999 (≫ old 101-slot cap)', () => {
+  const origStart = process.env.XVFB_DISPLAY_START;
+  const origEnd = process.env.XVFB_DISPLAY_END;
+  try {
+    delete process.env.XVFB_DISPLAY_START;
+    delete process.env.XVFB_DISPLAY_END;
+    const range = getDefaultDisplayRange();
+    assert.equal(range.start, 99);
+    assert.equal(range.end, 9999);
+    // 不再被卡在 101 个槽位
+    assert.ok(range.end - range.start + 1 > 101);
+  } finally {
+    if (origStart === undefined) delete process.env.XVFB_DISPLAY_START; else process.env.XVFB_DISPLAY_START = origStart;
+    if (origEnd === undefined) delete process.env.XVFB_DISPLAY_END; else process.env.XVFB_DISPLAY_END = origEnd;
+  }
+});
+
+test('getDefaultDisplayRange honors XVFB_DISPLAY_START / XVFB_DISPLAY_END env overrides', () => {
+  const origStart = process.env.XVFB_DISPLAY_START;
+  const origEnd = process.env.XVFB_DISPLAY_END;
+  try {
+    process.env.XVFB_DISPLAY_START = '200';
+    process.env.XVFB_DISPLAY_END = '500';
+    const range = getDefaultDisplayRange();
+    assert.equal(range.start, 200);
+    assert.equal(range.end, 500);
+  } finally {
+    if (origStart === undefined) delete process.env.XVFB_DISPLAY_START; else process.env.XVFB_DISPLAY_START = origStart;
+    if (origEnd === undefined) delete process.env.XVFB_DISPLAY_END; else process.env.XVFB_DISPLAY_END = origEnd;
+  }
+});
+
+test('getDefaultDisplayRange falls back to defaults on garbage / out-of-bound env', () => {
+  const origStart = process.env.XVFB_DISPLAY_START;
+  const origEnd = process.env.XVFB_DISPLAY_END;
+  try {
+    // 非整数
+    process.env.XVFB_DISPLAY_START = 'abc';
+    process.env.XVFB_DISPLAY_END = '7.5';
+    let range = getDefaultDisplayRange();
+    assert.equal(range.start, 99);
+    assert.equal(range.end, 9999);
+
+    // 越界
+    process.env.XVFB_DISPLAY_START = '0';
+    process.env.XVFB_DISPLAY_END = '99999';
+    range = getDefaultDisplayRange();
+    assert.equal(range.start, 99);
+    assert.equal(range.end, 9999);
+
+    // start > end → 全部回退默认（避免空池）
+    process.env.XVFB_DISPLAY_START = '500';
+    process.env.XVFB_DISPLAY_END = '100';
+    range = getDefaultDisplayRange();
+    assert.equal(range.start, 99);
+    assert.equal(range.end, 9999);
+  } finally {
+    if (origStart === undefined) delete process.env.XVFB_DISPLAY_START; else process.env.XVFB_DISPLAY_START = origStart;
+    if (origEnd === undefined) delete process.env.XVFB_DISPLAY_END; else process.env.XVFB_DISPLAY_END = origEnd;
+  }
+});
+
+test('findFreeDisplay uses env-derived defaults when called without args', () => {
+  const origStart = process.env.XVFB_DISPLAY_START;
+  const origEnd = process.env.XVFB_DISPLAY_END;
+  try {
+    // 收窄到很小的范围方便断言；既验证 env 生效，又验证默认值取自 env
+    process.env.XVFB_DISPLAY_START = '300';
+    process.env.XVFB_DISPLAY_END = '310';
+    const display = findFreeDisplay();
+    assert.ok(display === null || (typeof display === 'number' && display >= 300 && display <= 310));
+  } finally {
+    if (origStart === undefined) delete process.env.XVFB_DISPLAY_START; else process.env.XVFB_DISPLAY_START = origStart;
+    if (origEnd === undefined) delete process.env.XVFB_DISPLAY_END; else process.env.XVFB_DISPLAY_END = origEnd;
+  }
 });
 
 test('_buildChildEnv overrides DISPLAY only when launcher owns a private one', () => {
