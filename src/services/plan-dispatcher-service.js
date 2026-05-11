@@ -924,8 +924,14 @@ class PlanDispatcherService {
         }
 
         const overrides = {};
-        // target = min(allocation, manualRemaining)（手动模式下 cap 一下避免超量）
-        const desired = Number(jobEntry.allocation_target || 0);
+        // Bug #2 修复支撑:被 inbox_preempted 后退回 pending 时,snapshot 里写了
+        // cumulative_greeted(累计已打数)。retry 时只追打 allocation - cumulative,
+        // 否则一个 slot 被 preempt 一次就可能打到 2x allocation,挤占其他 job 的
+        // BOSS chat quota。已打满(cumulative >= target)的情况由 preempt handler
+        // 提前判定为 completed,这里 desired=0 只可能在 allocation_target=0 时出现。
+        const allocationTarget = Number(jobEntry.allocation_target || 0);
+        const alreadyGreeted = Number(jobEntry.cumulative_greeted || 0);
+        const desired = Math.max(0, allocationTarget - alreadyGreeted);
         if (desired) overrides.targetCount = desired;
         if (manualRemaining != null) {
           overrides.targetCount = Math.min(overrides.targetCount || manualRemaining, manualRemaining);
@@ -989,23 +995,45 @@ class PlanDispatcherService {
         return false;
       }
 
-      // PRD §6.4.5 红点抢占:source loop 检测到未读 chat 主动 break,本次 source run
+      // PRD §6.4.5 红点抢占处理。source loop 检测到未读主动 break,本次 source run
       // 已经 completeRun 过 (BOSS 配额按实际 greeted 数扣过)。dispatcher 这里:
-      //   1) 把当前 source job 标 completed (剩余 allocation 让位给红点处理;损失的
-      //      由末段补打或下一个 slot 兜底)
-      //   2) 在 slot snapshot 里标 inbox_drain_pending = true,下一次 tick 进入时会优先
-      //      跑一次 inbox drain (#runInboxDrain),清完未读再继续后面的 pending job /
-      //      末段补打
+      //   1) 在 snapshot 里累加 cumulative_greeted(本次 achievedCount)
+      //   2) 决定 job 后续状态:
+      //      - 已打满 allocation (cumulative >= allocation_target)→ completed
+      //      - 否则 → 退回 pending,下个 tick drain 完后会再进 #runJobInSlot,
+      //        targetCount 自动减去 cumulative_greeted(见上方 desired 计算)
+      //   3) 在 slot snapshot 里标 inbox_drain_pending = true,下一 tick 优先
+      //      调 #runInboxDrain 清完未读再继续推进
+      // Bug #2 修复:历史版本是 markSnapshotJobStatus(... 'completed') —— 第一次
+      // preempt 就直接放弃 job 剩余 allocation,导致 slot 5 这种单 job slot 长时
+      // 间停留 greeted_count=0(今早 09:00-11:00 实际表现)。改为 pending+累计 retry
+      // 后,drain 完会重新进 source loop 把剩余打完。无 retry 上限是有意为之 ——
+      // Bug #1 修复让 drain 真的能把全局 badge 清零,不会陷入"drain 不动 badge → 反复
+      // preempt"的死循环;真正打不完 allocation 时 source loop 自己的 maxRunMs 兜底。
       // 不在本 tick 直接 drain:浏览器 instance 还没 release,而 followup loop 需要
       // 自己 acquire 一次。让下一 tick 走干净的 createRun → acquireRunner 流程。
       if (loopResult?.reason === 'inbox_preempted') {
+        const achieved = Number(loopResult.stats?.achievedCount ?? 0);
+        const prevCumulative = Number(jobEntry.cumulative_greeted || 0);
+        const nextCumulative = prevCumulative + achieved;
+        const allocationTarget = Number(jobEntry.allocation_target || 0);
+        const allocationMet = allocationTarget > 0 && nextCumulative >= allocationTarget;
+        const baseFields = {
+          run_id: runId,
+          inbox_preempted: true,
+          last_preempt_at: new Date().toISOString(),
+          cumulative_greeted: nextCumulative,
+          achieved_count: achieved
+        };
         const preemptSnap = {
-          ...markSnapshotJobStatus(startSnap, jobEntry.job_id, 'completed', {
-            finished_at: new Date().toISOString(),
-            run_id: runId,
-            inbox_preempted: true,
-            achieved_count: loopResult.stats?.achievedCount ?? 0
-          }),
+          ...markSnapshotJobStatus(
+            startSnap,
+            jobEntry.job_id,
+            allocationMet ? 'completed' : 'pending',
+            allocationMet
+              ? { ...baseFields, finished_at: new Date().toISOString(), preempt_give_up_reason: 'allocation_met' }
+              : baseFields
+          ),
           inbox_drain_pending: true,
           inbox_drain_pending_at: new Date().toISOString()
         };
