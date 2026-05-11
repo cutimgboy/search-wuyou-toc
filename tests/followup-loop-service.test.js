@@ -306,11 +306,10 @@ test('FollowupLoopService executes correct workflow: navigate, filter job, filte
   assert.equal(clickCall.index, 0);
 });
 
-test('Bug #1 修复 — FollowupLoopService inbox_drain 模式跳过 Phase 3 per-job filter,直接进 unread filter', async () => {
-  // 历史 bug:source-loop probe .menu-chat-badge 全局徽标(N=484),drain 走 per-job
-  // filter 只清当前 job 的 unread(可能 2),下次 probe 仍 482 → 死循环。
-  // 修复:inbox_drain 模式跳过 Phase 3,Phase 4 unread filter 看的就是全局视图,
-  // 跟 probe 对齐,clickChatRow 一条减一条全局徽标。
+test('inbox_drain = followup - rechat:per-job filter 行为完全一致(都调 selectChatJobFilter)', async () => {
+  // 设计契约:inbox_drain 复用 followup 的所有阶段,唯一差别是末尾不跑 rechat。
+  // per-job filter / unread filter / clickRow / 读消息 / LLM / 回复 / 求简历 / 换微信
+  // 全部按 followup 一样跑。
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
       { name: '张三', dataId: '123-0', index: 0, hasUnread: true }
@@ -332,45 +331,41 @@ test('Bug #1 修复 — FollowupLoopService inbox_drain 模式跳过 Phase 3 per
   const result = await service.run({
     runId: 999,
     jobKey: '面点师傅（B0038011）_8eca6cad',
-    mode: 'inbox_drain'  // 关键:模式
+    mode: 'inbox_drain'
   });
 
   assert.equal(result.ok, true);
-  // Phase 3 selectChatJobFilter 必须**没被调**
+  // per-job filter 必须被调,与 followup 行为一致
   const jobFilterCalls = bossCliRunner.calls.filter((c) => c.command === 'selectChatJobFilter');
-  assert.equal(jobFilterCalls.length, 0, 'inbox_drain mode 下不应调 selectChatJobFilter');
-  // Phase 4 selectChatUnreadFilter 必须被调(drain 仍要看 unread,只是看的是全局视图)
+  assert.equal(jobFilterCalls.length, 1, 'inbox_drain 应当跟 followup 一样调 per-job filter');
+  assert.equal(jobFilterCalls[0].jobName, '面点师傅', 'jobName 解析正确');
+  // unread filter 也调
   const unreadFilterCalls = bossCliRunner.calls.filter((c) => c.command === 'selectChatUnreadFilter');
-  assert.ok(unreadFilterCalls.length >= 1, '应当切到 unread filter');
-  // 事件流里有跳过 filter 的标记
-  const skipEvents = agentService.events.filter((e) => e.eventType === 'followup_loop_job_filter_skipped');
-  assert.equal(skipEvents.length, 1, '应记录 followup_loop_job_filter_skipped 事件');
+  assert.ok(unreadFilterCalls.length >= 1);
 });
 
-test('Bug #1 修复 — FollowupLoopService 默认 mode (followup) 仍调 selectChatJobFilter', async () => {
-  // 回归测试:确保普通 followup 路径行为不变,只是给 inbox_drain 开了豁免。
+test('inbox_drain = followup - rechat:不跑 rechat 阶段(唯一与 followup 的区别)', async () => {
+  // mode='inbox_drain' 走完未读处理后,不进 #runRechatPhase。
+  // 通过观察"没有 candidate 时"的事件流验证 —— followup 模式会走 rechat,drain 不会。
   const bossCliRunner = createMockBossCliRunner({
-    visibleThreads: [
-      { name: '张三', dataId: '123-0', index: 0, hasUnread: true }
-    ],
-    messageResults: {
-      '123-0': { ok: true, messages: [{ from: '张三', type: 'text', text: 'hi', time: '10:00' }] }
-    }
+    visibleThreads: []  // 空,触发"无未读"分支
   });
-
   const agentService = createMockAgentService();
-  const llmEvaluator = createMockLlmEvaluator([
-    { action: 'reply', replyText: '收到', reason: 'drain' }
-  ]);
+  const llmEvaluator = createMockLlmEvaluator([]);
   const service = new FollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
 
-  await service.run({ runId: 998, jobKey: '面点师傅（B0038011）_8eca6cad' });
-  // 默认 mode='followup' → selectChatJobFilter 必须被调
-  const jobFilterCalls = bossCliRunner.calls.filter((c) => c.command === 'selectChatJobFilter');
-  assert.equal(jobFilterCalls.length, 1, 'followup 模式下仍要调 per-job filter');
+  await service.run({
+    runId: 1001, jobKey: 'job_a', mode: 'inbox_drain'
+  });
+
+  // rechat 相关事件不该出现
+  const rechatEvents = agentService.events.filter((e) =>
+    /rechat/i.test(e.eventType || '')
+  );
+  assert.equal(rechatEvents.length, 0, 'inbox_drain 模式不应触发任何 rechat 事件');
 });
 
 test('FollowupLoopService passes job city context to LLM and forbids placeholder replies', async () => {

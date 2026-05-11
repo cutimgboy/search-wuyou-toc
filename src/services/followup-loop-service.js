@@ -187,71 +187,63 @@ class FollowupLoopService {
     }
 
     // Phase 3: Select job filter (with page refresh retry)
-    // Bug #1 修复:inbox_drain 模式下跳过 per-job filter,drain 全局未读 thread。
-    // 否则 source-loop 用 .menu-chat-badge 全局徽标 probe(N=484),drain 走 per-job
-    // 只清当前 top job 的 unread(可能 2),下次 probe 仍 482 → 立即又 preempt → 死循环
-    // (今早 09:00 slot 5 实际表现)。两侧语义必须对齐。
-    if (mode === 'inbox_drain') {
-      await this.#recordEvent(runId, {
-        eventId: `followup-loop-job-filter-skipped:${runId}`,
-        eventType: 'followup_loop_job_filter_skipped',
-        stage: 'followup_loop',
-        message: 'inbox_drain mode: skip per-job filter, drain all unread globally',
-        payload: { mode }
-      });
-    } else {
+    // 注:inbox_drain 模式跟 followup 共用同一个 per-job filter —— 设计意图是"drain
+    // 仅仅是 followup 减去 rechat 阶段,其他流程完全复用",所以这里不按 mode 分流。
+    // source-loop probe 看的是全局 .menu-chat-badge,drain 看的是 per-job filter
+    // 视图,两侧不严格对齐没关系:每次 preempt 至少把当前 job 的未读清掉、source loop
+    // 至少打过 1 个候选(stats.totalEvaluated > 0 才 probe);allocation 用 cumulative
+    // _greeted retry 兜底(见 plan-dispatcher #runJobInSlot Bug #2 修复),不会丢量。
+    try {
+      const jobNameShort = extractJobNameShort(jobContext.jobName);
+      let jobFilterOk = false;
+      let lastFilterError;
+
       try {
-        const jobNameShort = extractJobNameShort(jobContext.jobName);
-        let jobFilterOk = false;
-        let lastFilterError;
-
-        try {
-          await runner.selectChatJobFilter({ runId, jobName: jobNameShort });
-          jobFilterOk = true;
-        } catch (err) {
-          lastFilterError = err;
-        }
-
-        if (!jobFilterOk) {
-          const firstReason = cleanFilterErrorMessage(lastFilterError);
-          const firstDetails = parseFilterErrorDetails(lastFilterError);
-          await this.#recordEvent(runId, {
-            eventId: `followup-loop-job-filter-retry:${runId}`,
-            eventType: 'followup_loop_warning',
-            stage: 'followup_loop',
-            message: `job filter failed (${firstReason}), refreshing page and retrying`,
-            payload: { firstError: firstReason, firstDetails }
-          });
-
-          await runner.navigateTo({
-            runId,
-            url: 'https://www.zhipin.com/web/chat/index',
-            force: true
-          });
-          await this.sleep(3_000);
-
-          await runner.selectChatJobFilter({ runId, jobName: jobNameShort });
-        }
-
-        await this.#recordEvent(runId, {
-          eventId: `followup-loop-job-filtered:${runId}`,
-          eventType: 'followup_loop_job_filtered',
-          stage: 'followup_loop',
-          message: `job filter set to ${jobNameShort}`,
-          payload: { jobName: jobNameShort }
-        });
-      } catch (error) {
-        const reason = cleanFilterErrorMessage(error);
-        const details = parseFilterErrorDetails(error);
-        // 截图由 #failRun 内部统一捕获，避免和原显式调用重复落盘。
-        await this.#failRun(
-          runId,
-          `job_filter_failed:${reason}`,
-          stats,
-          { runner, extraPayload: { filterDetails: details } }
-        );
-        return { ok: false, stats, reason: 'job_filter_failed' };
+        await runner.selectChatJobFilter({ runId, jobName: jobNameShort });
+        jobFilterOk = true;
+      } catch (err) {
+        lastFilterError = err;
       }
+
+      if (!jobFilterOk) {
+        const firstReason = cleanFilterErrorMessage(lastFilterError);
+        const firstDetails = parseFilterErrorDetails(lastFilterError);
+        await this.#recordEvent(runId, {
+          eventId: `followup-loop-job-filter-retry:${runId}`,
+          eventType: 'followup_loop_warning',
+          stage: 'followup_loop',
+          message: `job filter failed (${firstReason}), refreshing page and retrying`,
+          payload: { firstError: firstReason, firstDetails }
+        });
+
+        await runner.navigateTo({
+          runId,
+          url: 'https://www.zhipin.com/web/chat/index',
+          force: true
+        });
+        await this.sleep(3_000);
+
+        await runner.selectChatJobFilter({ runId, jobName: jobNameShort });
+      }
+
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-job-filtered:${runId}`,
+        eventType: 'followup_loop_job_filtered',
+        stage: 'followup_loop',
+        message: `job filter set to ${jobNameShort}`,
+        payload: { jobName: jobNameShort }
+      });
+    } catch (error) {
+      const reason = cleanFilterErrorMessage(error);
+      const details = parseFilterErrorDetails(error);
+      // 截图由 #failRun 内部统一捕获，避免和原显式调用重复落盘。
+      await this.#failRun(
+        runId,
+        `job_filter_failed:${reason}`,
+        stats,
+        { runner, extraPayload: { filterDetails: details } }
+      );
+      return { ok: false, stats, reason: 'job_filter_failed' };
     }
 
     // Phase 4: Select unread filter
@@ -622,7 +614,10 @@ class FollowupLoopService {
     if (attachmentState.present && attachmentState.buttonEnabled) {
       stats.attachmentFound += 1;
 
-      if (mode === 'download' || mode === 'followup') {
+      // 设计:download / followup / inbox_drain 都走下载路径。
+      // inbox_drain = followup - rechat,所以附件处理跟 followup 完全一致。
+      // 'chat' 模式(单纯查看聊天,如手动调试)保留 noted-only 行为。
+      if (mode === 'download' || mode === 'followup' || mode === 'inbox_drain') {
         await this.#executeResumeDownload({
           runId,
           jobKey,
