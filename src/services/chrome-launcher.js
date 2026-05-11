@@ -84,8 +84,41 @@ function isXvfbInstalled() {
 // in-memory the moment we decide to use it.
 const _claimedDisplays = new Set();
 
-function findFreeDisplay(start = 99, end = 199) {
-  for (let n = start; n <= end; n++) {
+// 编号池上限分析：display N 只映射到 /tmp/.X11-unix/X<N> 这个 socket 文件名 + 文件
+// 系统无限制；Xvfb 自身是 `int` 类型；项目所有 Xvfb spawn 都带 -nolisten tcp，
+// 不占 TCP 6000+N 端口，所以 ephemeral port range 不构成约束。SSH X11 转发用
+// X11DisplayOffset=10 起的一段，避开 :0-:10 即可。这里把默认池放宽到 :99-:9999
+// （9901 个），实际同时活跃 Xvfb 数仍由 ulimit/RAM 限制，编号池只是地址空间。
+// 想进一步收窄/放宽，用 XVFB_DISPLAY_START / XVFB_DISPLAY_END 环境变量覆盖。
+const DEFAULT_DISPLAY_START = 99;
+const DEFAULT_DISPLAY_END = 9999;
+const ABSOLUTE_MIN_DISPLAY = 1;     // :0 留给真实 X server
+const ABSOLUTE_MAX_DISPLAY = 65535; // 远超任何实际部署需求
+
+function parseDisplayEnv(value, fallback) {
+  if (value == null || value === '') return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n) || !Number.isInteger(n)) return fallback;
+  if (n < ABSOLUTE_MIN_DISPLAY || n > ABSOLUTE_MAX_DISPLAY) return fallback;
+  return n;
+}
+
+function getDefaultDisplayRange() {
+  let start = parseDisplayEnv(process.env.XVFB_DISPLAY_START, DEFAULT_DISPLAY_START);
+  let end = parseDisplayEnv(process.env.XVFB_DISPLAY_END, DEFAULT_DISPLAY_END);
+  if (start > end) {
+    // env 配错（start > end）就忽略两端，回退默认，避免空池静默扼杀 Chrome
+    start = DEFAULT_DISPLAY_START;
+    end = DEFAULT_DISPLAY_END;
+  }
+  return { start, end };
+}
+
+function findFreeDisplay(start, end) {
+  const range = (start == null && end == null) ? getDefaultDisplayRange() : { start, end };
+  const lo = range.start ?? DEFAULT_DISPLAY_START;
+  const hi = range.end ?? DEFAULT_DISPLAY_END;
+  for (let n = lo; n <= hi; n++) {
     if (_claimedDisplays.has(n)) continue;
     try {
       execFileSync('test', ['-e', `/tmp/.X11-unix/X${n}`], { stdio: 'ignore' });
@@ -290,9 +323,10 @@ class ChromeLauncher {
     // 每个实例分配独立 display：跨 Chrome 进程不再共享同一个 X server，
     // Page.bringToFront 不会再跨实例抢焦，HR-A 的 insertText 不会因为
     // HR-B 把窗口顶到上层而丢焦。
-    const displayNum = findFreeDisplay();
+    const range = getDefaultDisplayRange();
+    const displayNum = findFreeDisplay(range.start, range.end);
     if (displayNum == null) {
-      console.warn('[chrome-launcher] No free Xvfb display in :99-:199; Chrome will share host DISPLAY');
+      console.warn(`[chrome-launcher] No free Xvfb display in :${range.start}-:${range.end}; Chrome will share host DISPLAY`);
       return;
     }
     _claimedDisplays.add(displayNum);
@@ -655,4 +689,11 @@ class ChromeLauncher {
   }
 }
 
-module.exports = { ChromeLauncher, needsVirtualDisplay, isXvfbInstalled, findFreeDisplay, detectLinuxChromePath };
+module.exports = {
+  ChromeLauncher,
+  needsVirtualDisplay,
+  isXvfbInstalled,
+  findFreeDisplay,
+  getDefaultDisplayRange,
+  detectLinuxChromePath
+};
