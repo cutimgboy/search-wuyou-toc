@@ -118,11 +118,11 @@ function findFreeDisplay(start, end) {
   const range = (start == null && end == null) ? getDefaultDisplayRange() : { start, end };
   const lo = range.start ?? DEFAULT_DISPLAY_START;
   const hi = range.end ?? DEFAULT_DISPLAY_END;
+  // 旧实现用 execFileSync('test','-e',...) 探每个 X 槽 → 每次 spawn 子进程 5-10ms。
+  // 池扩到 9901 后，最坏情况扫满要 50-100s。改 fs.existsSync 每次 ~10μs，整体 ~100ms。
   for (let n = lo; n <= hi; n++) {
     if (_claimedDisplays.has(n)) continue;
-    try {
-      execFileSync('test', ['-e', `/tmp/.X11-unix/X${n}`], { stdio: 'ignore' });
-    } catch {
+    if (!fs.existsSync(`/tmp/.X11-unix/X${n}`)) {
       return n;
     }
   }
