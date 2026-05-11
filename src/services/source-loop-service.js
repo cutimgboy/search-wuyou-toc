@@ -326,9 +326,16 @@ class SourceLoopService {
     let consecutiveSkips = 0;
     let stoppedByConsecutiveSkips = false;
 
-    // 红点抢占探针节流:每个候选人切换边界 probe 一次未读徽标,>0 时 break 让
-    // dispatcher 转去做 inbox drain。本机 CDP evaluate 单次 ~3ms,放心一轮一轮调。
-    // PRD §6.4.5 要求"在下一个候选人切换边界"暂停当前 Greeting/Followup 动作。
+    // 红点抢占检测(PRD §6.4.5)。**唯一探针点**:每次准备遍历下一个候选人之前。
+    // 简单粗暴 —— while 循环每轮顶部 probe 顶部 nav 的 .menu-chat-badge:
+    //   - >0 → break source loop,reason='inbox_preempted',让 dispatcher 起 inbox_drain
+    //   - 0 → 正常处理下一个候选人
+    // 设计原则:
+    //   - 起步阶段(stats.totalEvaluated === 0)不查,保证至少打过 1 个再可能退出
+    //   - 单次 CDP evaluate ~3ms,频次随候选人节奏自然控制,不需要额外节流
+    //   - 不在候选人内部(简历读完前/LLM 评估前/greet 前)再查 —— 保持 candidate 处理
+    //     原子性,代码也更简单。in-candidate 检查省下来的几秒 LLM 成本不值复杂度
+    //   - runner 没有 peekChatUnreadCount(老 runner / 测试 stub)时降级为不抢占
     let inboxPreempted = false;
     let inboxPreemptUnreadCount = 0;
 
@@ -346,9 +353,6 @@ class SourceLoopService {
         break;
       }
 
-      // 红点抢占检测:在 stats.totalEvaluated > 0 之后才做(第一个候选人前不查),
-      // 避免起步阶段就被打断。runner 没有 peekChatUnreadCount(老 runner / 测试 stub)
-      // 时降级为不抢占,保持原行为。
       if (stats.totalEvaluated > 0 && typeof runner.peekChatUnreadCount === 'function') {
         try {
           const peek = await runner.peekChatUnreadCount({ runId });
@@ -468,16 +472,6 @@ class SourceLoopService {
         stats,
         runner
       });
-
-      // 红点抢占内嵌检查点:#processCandidate 在 LLM 之前 / greet 之前 probe
-      // unread,>0 时返回 stopReason='inbox_preempted'。把外层 flag 置上,break 让
-      // 已有的 inbox preempt 收尾分支(completeRun + reason='inbox_preempted')处理。
-      // 不增 stats(本候选未真正处理,popup 已关,无 BOSS 副作用)。
-      if (candidateResult?.stopReason === 'inbox_preempted') {
-        inboxPreempted = true;
-        inboxPreemptUnreadCount = Number(candidateResult.unreadCount || 0);
-        break;
-      }
 
       if (candidateResult?.stopReason === 'boss_chat_quota_exhausted') {
         stats.totalEvaluated += 1;
@@ -682,25 +676,6 @@ class SourceLoopService {
       school: candidate.school || ''
     };
 
-    // 红点抢占内嵌检查点。在每个候选人内部的"长 phase"之间(简历读完前 / LLM 评估
-    // 完准备点 greet 前)各 probe 一次,把外层 boundary probe 的检测延迟从
-    // "一个 candidate 时间(15-30s)"压到 "phase 间隙(3-8s)"。
-    // 命中时:关掉打开的 detail popup → 返回 stopReason 让主循环走 inbox_preempt 出口。
-    const peekInboxOrBail = async ({ popupOpen }) => {
-      if (typeof runner.peekChatUnreadCount !== 'function') return null;
-      try {
-        const peek = await runner.peekChatUnreadCount({ runId });
-        const cnt = Number(peek?.count || 0);
-        if (Number.isFinite(cnt) && cnt > 0) {
-          if (popupOpen) {
-            try { await runner.closeRecommendPopup({ runId }); } catch (_) {}
-          }
-          return { stopReason: 'inbox_preempted', unreadCount: cnt };
-        }
-      } catch (_) { /* probe 失败不阻塞 */ }
-      return null;
-    };
-
     if (!bossEncryptGeekId) {
       stats.errors += 1;
       return;
@@ -826,13 +801,6 @@ class SourceLoopService {
       } catch (error) {
         // Non-fatal: fall back to card text for evaluation
       }
-    }
-
-    // 红点抢占检查点 1:简历读完后、C/D 层 + LLM 评估之前。这是单 candidate 内
-    // 最长的待入 phase(LLM 5-15s),抢在这里 break 能省掉绝大多数空跑成本。
-    {
-      const bail = await peekInboxOrBail({ popupOpen: popupOpened });
-      if (bail) return bail;
     }
 
     // Step 2b: 4 层筛选 C/D 层 — 简历到手后命中关键词规则 / LLM 精筛即 unsuitable，
@@ -1047,14 +1015,6 @@ class SourceLoopService {
       fullResumeText,
       decision
     });
-
-    // 红点抢占检查点 2:LLM 评估完、决定要 greet 之前。LLM 已经花掉了,但能省下
-    // greet click + BOSS quota 扣除。命中时本候选不增 stats,等下次 source loop
-    // 起来时(BOSS 推荐池里这位还在)重新评估即可。
-    if (decision.action === 'greet') {
-      const bail = await peekInboxOrBail({ popupOpen: popupOpened });
-      if (bail) return bail;
-    }
 
     // Step 4: Execute greet or skip (popup is already open)
     if (decision.action === 'greet' && popupOpened) {

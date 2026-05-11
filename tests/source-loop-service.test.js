@@ -344,15 +344,16 @@ test('SourceLoopService 红点抢占:peekChatUnreadCount 返回 >0 时 break,rea
   assert.equal(agentService.failures.length, 0);
 });
 
-test('SourceLoopService 红点抢占 in-candidate checkpoint:简历读完前 probe 命中 → 不调 LLM', async () => {
-  // 让 peek 立刻就 >0,验证 checkpoint 1 (LLM 前) 抢在 LLM 调用之前 break。
-  // 这是 in-candidate checkpoint 节省成本的核心契约。
+test('SourceLoopService 红点抢占:第一个候选必定处理完(boundary probe 不在起步阶段触发)', async () => {
+  // 设计契约:probe 在 stats.totalEvaluated > 0 才查,确保每次 source loop 至少
+  // 完整处理一个候选人,避免一起步就被红点抢走、整个 run 0 进度。
+  // 即便 peek 始终 >0,第一个候选还是会走完 LLM + greet 流程。
   const bossCliRunner = createMockBossCliRunner({
     listResult: makeCandidateList([
-      { geekId: 'geek-1', name: '张三' }
+      { geekId: 'geek-1', name: '张三' },
+      { geekId: 'geek-2', name: '李四' }
     ])
   });
-  // peek 始终 >0 — 第一次进 checkpoint 就该 bail
   bossCliRunner.peekChatUnreadCount = async () => ({ ok: true, count: 7, probe: 'menu-chat-badge', raw: '7' });
 
   const agentService = createMockAgentService();
@@ -375,12 +376,12 @@ test('SourceLoopService 红点抢占 in-candidate checkpoint:简历读完前 pro
 
   const result = await service.run({ runId: 201, jobKey: '测试岗位_abc' });
 
+  // 第一个候选完整处理 → LLM 被调 1 次
+  assert.equal(llmCalled, 1, '起步候选必须完整跑完,probe 不在第一个候选前触发');
+  // 第二个候选的边界 probe 命中 → 退出
   assert.equal(result.reason, 'inbox_preempted');
-  // 关键契约:LLM 没被调过 — checkpoint 1 在 LLM 之前就 bail 了
-  assert.equal(llmCalled, 0, 'LLM 应该被 checkpoint 1 抢在前面,根本不调');
-  // 没打过招呼
-  assert.equal(result.stats.greeted, 0);
-  assert.equal(agentService.actions.length, 0);
+  // 至少打过 1 个招呼(第一个候选)
+  assert.equal(result.stats.greeted, 1);
 });
 
 test('SourceLoopService skips candidates when LLM says skip', async () => {
