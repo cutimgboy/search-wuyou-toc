@@ -140,7 +140,7 @@ test('buildSnapshotJobs greeting 带 allocation_target，followup 为 null', () 
 
 // ── 服务级：tickForHr 关键路径 ─────────────────────────────────────────
 
-function makeFakePool({ activePlans = [], bossAccountId = 200, slotRunRow = null, jobsByJobId = new Map() } = {}) {
+function makeFakePool({ activePlans = [], bossAccountId = 200, slotRunRow = null, jobsByJobId = new Map(), hrActiveJobs = [] } = {}) {
   const calls = [];
   // mutable holder so tests can mutate snapshot via update statements (mirroring real pool)
   const state = { slotRunRow };
@@ -200,6 +200,10 @@ function makeFakePool({ activePlans = [], bossAccountId = 200, slotRunRow = null
         const jobId = Number(params[0]);
         const jobKey = jobsByJobId.get(jobId) || null;
         return { rows: jobKey ? [{ job_key: jobKey }] : [] };
+      }
+      // inbox_drain 用：列出该 HR 名下所有 active job
+      if (/^select id, job_key, boss_encrypt_job_id from jobs where hr_account_id/i.test(trimmed)) {
+        return { rows: hrActiveJobs };
       }
       throw new Error(`Unexpected SQL in test: ${trimmed}`);
     }
@@ -433,10 +437,10 @@ test('tickForHr:source loop 调用必须透传 taskLock heartbeat,防止 stale_l
 
 // ── 红点抢占 (PRD §6.4.5) ────────────────────────────────────────────────
 
-test('Bug #2 修复 — tickForHr 红点抢占:首次 preempt 且 allocation 未打满 → 退回 pending,累计 cumulative_greeted', async () => {
-  // 历史 bug:首次 preempt 立即 status=completed,丢掉剩余 allocation。
-  // 今早 slot 5 单 job 一次 preempt 就整个 slot 卡死 greeted_count=0。
-  // 修复后:退回 pending,等 drain 完成后下一 tick 再进 source loop 把剩余打完。
+test('v3.2 收尾 badge peek:source loop 跑完后 badge >0 → 标 inbox_drain_pending=true', async () => {
+  // v3.2 设计:source loop 不再 probe / 不再 preempt。dispatcher 在 #runJobInSlot
+  // 收尾时 peek 全局 .menu-chat-badge,>0 就标 inbox_drain_pending,下次 tick drain。
+  // 替代了 v3.1 的"source loop 主动 preempt"机制(在大积压场景下打 1 个就退,性能崩溃)。
   const todaySlot = {
     id: 10,
     slot_type: 'greeting',
@@ -460,9 +464,14 @@ test('Bug #2 修复 — tickForHr 红点抢占:首次 preempt 且 allocation 未
     async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
   };
   const pool = makeFakePool({ bossAccountId: 200, slotRunRow, jobsByJobId: new Map([[100, 'job_a']]) });
+  // mock _resolveRunnerForRun 让 dispatcher 拿到一个能 peek 的 runner
+  const fakeRunner = {
+    async peekChatUnreadCount() { return { ok: true, count: 445, probe: 'menu-chat-badge' }; }
+  };
   const sourceLoopService = {
     async run() {
-      return { ok: true, stats: { greeted: 3, achievedCount: 3 }, reason: 'inbox_preempted', unreadCount: 5 };
+      // source loop 正常跑完,greeted=20 全打满 allocation,不再返回 inbox_preempted
+      return { ok: true, stats: { greeted: 20, achievedCount: 20 } };
     }
   };
   const dispatcher = new PlanDispatcherService({
@@ -470,27 +479,27 @@ test('Bug #2 修复 — tickForHr 红点抢占:首次 preempt 且 allocation 未
     agentService: {
       async createRun() { return { id: 12345 }; },
       async recordRunEvent() {},
-      async markRunStarted() { return { ok: true, updated: 1 }; }
+      async markRunStarted() { return { ok: true, updated: 1 }; },
+      async _resolveRunnerForRun() { return { runner: fakeRunner, instanceId: null }; }
     },
     sourceLoopService,
     rng: () => 0.5
   });
   const handled = await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
-  assert.equal(handled, true, '红点抢占应当算"做事了"');
+  assert.equal(handled, true);
 
   const snapshotUpdates = pool.calls.filter((c) => /^update plan_slot_runs set snapshot/i.test(c.sql));
   const lastSnap = snapshotUpdates[snapshotUpdates.length - 1].params[1];
   const job = lastSnap.jobs.find((j) => j.job_id === 100);
-  assert.equal(job?.status, 'pending', '修复后:首次 preempt 且 allocation 未满 → 退回 pending,等 drain 完后 retry');
-  assert.equal(job?.inbox_preempted, true, '保留 preempt 标记便于审计');
-  assert.equal(job?.achieved_count, 3, '本次实际 greeted 数');
-  assert.equal(job?.cumulative_greeted, 3, '累计已打,下次 retry 时减扣 targetCount');
+  // job 正常 completed(source loop 跑完了)
+  assert.equal(job?.status, 'completed', 'source loop 跑完 allocation → completed');
+  // 但 badge 还有未读 → slot 标 inbox_drain_pending,下次 tick drain
   assert.equal(lastSnap.inbox_drain_pending, true);
+  assert.equal(lastSnap.inbox_drain_pending_residual, 445);
 });
 
-test('Bug #2 修复 — tickForHr 红点抢占:本次 preempt 让累计达到 allocation → job 标 completed (终态)', async () => {
-  // 已经累计打过 18 个,allocation_target=20。本次 preempt 又打了 2 个,累计 20=allocation。
-  // 不再 retry,标 completed。
+test('v3.2 收尾 badge peek:source loop 跑完后 badge=0 → 不标 inbox_drain_pending', async () => {
+  // badge=0 的常态:没新到消息 / 上一轮 drain 已清空。job 直接 completed,不触发 drain。
   const todaySlot = {
     id: 10,
     slot_type: 'greeting',
@@ -500,43 +509,41 @@ test('Bug #2 修复 — tickForHr 红点抢占:本次 preempt 让累计达到 al
     jobs: [{ job_id: 100, allocation: 20, position: 0 }]
   };
   const slotRunRow = {
-    id: 7780,
+    id: 7778,
     slot_id: 10,
     plan_id: 1,
     is_terminal: false,
     status: 'running',
     snapshot: {
       slot_type: 'greeting',
-      jobs: [{ job_id: 100, allocation_target: 20, position: 0, status: 'pending', cumulative_greeted: 18 }]
+      jobs: [{ job_id: 100, allocation_target: 20, position: 0, status: 'pending' }]
     }
   };
   const planService = {
     async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
   };
   const pool = makeFakePool({ bossAccountId: 200, slotRunRow, jobsByJobId: new Map([[100, 'job_a']]) });
-  const sourceLoopService = {
-    async run() {
-      return { ok: true, stats: { greeted: 2, achievedCount: 2 }, reason: 'inbox_preempted', unreadCount: 5 };
-    }
+  const fakeRunner = {
+    async peekChatUnreadCount() { return { ok: true, count: 0, probe: 'menu-chat-badge' }; }
   };
   const dispatcher = new PlanDispatcherService({
     pool, planService,
     agentService: {
-      async createRun() { return { id: 12399 }; },
+      async createRun() { return { id: 12346 }; },
       async recordRunEvent() {},
-      async markRunStarted() { return { ok: true, updated: 1 }; }
+      async markRunStarted() { return { ok: true, updated: 1 }; },
+      async _resolveRunnerForRun() { return { runner: fakeRunner, instanceId: null }; }
     },
-    sourceLoopService,
+    sourceLoopService: {
+      async run() { return { ok: true, stats: { greeted: 20, achievedCount: 20 } }; }
+    },
     rng: () => 0.5
   });
   await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
 
   const snapshotUpdates = pool.calls.filter((c) => /^update plan_slot_runs set snapshot/i.test(c.sql));
   const lastSnap = snapshotUpdates[snapshotUpdates.length - 1].params[1];
-  const job = lastSnap.jobs.find((j) => j.job_id === 100);
-  assert.equal(job?.status, 'completed', 'allocation 已打满 → completed,不再 retry');
-  assert.equal(job?.cumulative_greeted, 20);
-  assert.equal(job?.preempt_give_up_reason, 'allocation_met');
+  assert.equal(lastSnap.inbox_drain_pending, undefined, 'badge=0 时不标 drain');
 });
 
 test('Bug #2 修复 — tickForHr 红点抢占 retry:cumulative_greeted 减扣 targetCount', async () => {
@@ -587,7 +594,7 @@ test('Bug #2 修复 — tickForHr 红点抢占 retry:cumulative_greeted 减扣 t
   assert.equal(sourceCalls[0].targetCount, 13, 'retry targetCount = allocation_target - cumulative_greeted');
 });
 
-test('tickForHr 红点抢占:slot 上有 inbox_drain_pending → 优先调 followup loop drain,清完标记', async () => {
+test('tickForHr 红点抢占:slot 上有 inbox_drain_pending → 单次调 followup loop drain,注入 inboxDrainContext(跨 HR 全部 active job)', async () => {
   const todaySlot = {
     id: 10,
     slot_type: 'greeting',
@@ -612,7 +619,19 @@ test('tickForHr 红点抢占:slot 上有 inbox_drain_pending → 优先调 follo
   const planService = {
     async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
   };
-  const pool = makeFakePool({ bossAccountId: 200, slotRunRow, jobsByJobId: new Map([[100, 'job_a']]) });
+  // HR 名下 3 个 active job(注意比 slot 配的多 —— drain 现在跨 HR 全局,不只
+  // 看 slot snapshot;snapshot 只有 job 100,但 HR 还有 101 / 102 跑在别的 slot)。
+  const hrActiveJobs = [
+    { id: 100, job_key: 'job_a', boss_encrypt_job_id: 'enc-a' },
+    { id: 101, job_key: 'job_b', boss_encrypt_job_id: 'enc-b' },
+    { id: 102, job_key: 'job_c', boss_encrypt_job_id: 'enc-c' }
+  ];
+  const pool = makeFakePool({
+    bossAccountId: 200,
+    slotRunRow,
+    jobsByJobId: new Map([[100, 'job_a']]),
+    hrActiveJobs
+  });
   const followupCalls = [];
   const followupLoopService = {
     async run(args) {
@@ -628,7 +647,10 @@ test('tickForHr 红点抢占:slot 上有 inbox_drain_pending → 优先调 follo
     agentService: {
       async createRun(payload) { return { id: 22222, ...payload }; },
       async recordRunEvent() {},
-      async markRunStarted() { return { ok: true, updated: 1 }; }
+      async markRunStarted() { return { ok: true, updated: 1 }; },
+      async _getJobNanobotContext(jobKey) {
+        return { jobKey, jobName: jobKey, bossEncryptJobId: `enc-${jobKey.split('_')[1]}`, recommendFilters: null };
+      }
     },
     sourceLoopService,
     followupLoopService,
@@ -636,10 +658,17 @@ test('tickForHr 红点抢占:slot 上有 inbox_drain_pending → 优先调 follo
   });
   const handled = await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
   assert.equal(handled, true);
-  // followup loop 被调,mode=inbox_drain,jobKey 是 top job
+  // followup loop 被调一次,mode=inbox_drain,owner jobKey 是 top job
   assert.equal(followupCalls.length, 1);
   assert.equal(followupCalls[0].mode, 'inbox_drain');
-  assert.equal(followupCalls[0].jobKey, 'job_a');
+  assert.equal(followupCalls[0].jobKey, 'job_a', 'owner jobKey 仍是 top job(审计用)');
+  // 关键契约:inboxDrainContext 注入了 HR 全部 active job(不只 snapshot.jobs)
+  const ctx = followupCalls[0].inboxDrainContext;
+  assert.ok(ctx, '必须注入 inboxDrainContext');
+  assert.equal(ctx.jobsByEncryptId.size, 3, 'jobsByEncryptId 覆盖 HR 全部 3 个 active job');
+  assert.equal(ctx.jobsByEncryptId.get('enc-b').job_key, 'job_b', '非 snapshot 的 job 也在 cache 里');
+  assert.equal(ctx.jobContextByJobKey.size, 3, 'jobContext pre-cache 也覆盖 3 个');
+  assert.ok(ctx.jobContextByJobKey.has('job_c'));
   // source loop 本 tick 不动
   assert.equal(sourceCalled, 0, 'drain 优先,source loop 不在本 tick 跑');
 
@@ -648,6 +677,156 @@ test('tickForHr 红点抢占:slot 上有 inbox_drain_pending → 优先调 follo
   const lastSnap = snapshotUpdates[snapshotUpdates.length - 1].params[1];
   assert.equal(lastSnap.inbox_drain_pending, undefined, '清完应该把 pending 标记删掉');
   assert.ok(lastSnap.inbox_drain_last_at, '记录最近一次 drain 时间戳');
+});
+
+test('v3.2 drain 残留续命:drain 跑完 badge 仍 >0 → 保留 inbox_drain_pending,下次 tick 接着 drain', async () => {
+  // drain 单次有 maxThreads 上限(默认 100),大积压(>100)一次清不完。
+  // 必须保留 pending 让下次 tick 接着 drain,否则 source loop 一开门又被
+  // 标 inbox_drain_pending,陷入"打 0 个 → drain → 又标 → drain"oscillation。
+  const todaySlot = {
+    id: 10,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const slotRunRow = {
+    id: 6666,
+    slot_id: 10,
+    plan_id: 1,
+    is_terminal: false,
+    status: 'running',
+    snapshot: {
+      slot_type: 'greeting',
+      jobs: [{ job_id: 100, allocation_target: 20, position: 0, status: 'completed' }],
+      inbox_drain_pending: true,
+      inbox_drain_pending_at: '2026-01-07T02:30:00Z'
+    }
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
+  };
+  const hrActiveJobs = [
+    { id: 100, job_key: 'job_a', boss_encrypt_job_id: 'enc-a' }
+  ];
+  const pool = makeFakePool({ bossAccountId: 200, slotRunRow, jobsByJobId: new Map([[100, 'job_a']]), hrActiveJobs });
+  // drain 跑完后还剩 345 条未读(没清干净)
+  const fakeRunner = {
+    async peekChatUnreadCount() { return { ok: true, count: 345, probe: 'menu-chat-badge' }; }
+  };
+  const dispatcher = new PlanDispatcherService({
+    pool, planService,
+    agentService: {
+      async createRun() { return { id: 33333 }; },
+      async recordRunEvent() {},
+      async markRunStarted() { return { ok: true, updated: 1 }; },
+      async _getJobNanobotContext(jobKey) {
+        return { jobKey, jobName: jobKey, bossEncryptJobId: 'enc-a', recommendFilters: null };
+      },
+      async _resolveRunnerForRun() { return { runner: fakeRunner, instanceId: null }; }
+    },
+    followupLoopService: { async run() { return { ok: true, stats: { processed: 100 } }; } },
+    rng: () => 0.5
+  });
+  await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
+
+  const snapshotUpdates = pool.calls.filter((c) => /^update plan_slot_runs set snapshot/i.test(c.sql));
+  const lastSnap = snapshotUpdates[snapshotUpdates.length - 1].params[1];
+  // pending 必须保留,下次 tick 接着 drain
+  assert.equal(lastSnap.inbox_drain_pending, true);
+  assert.equal(lastSnap.inbox_drain_last_residual, 345);
+  assert.ok(lastSnap.inbox_drain_last_at);
+});
+
+test('v3.2 drain maxThreads 默认 100,可通过 inboxDrainMaxThreads 配置覆盖', async () => {
+  const todaySlot = {
+    id: 10,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const slotRunRow = {
+    id: 6667,
+    slot_id: 10,
+    plan_id: 1,
+    is_terminal: false,
+    status: 'running',
+    snapshot: {
+      slot_type: 'greeting',
+      jobs: [{ job_id: 100, allocation_target: 20, position: 0, status: 'completed' }],
+      inbox_drain_pending: true
+    }
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
+  };
+  const pool = makeFakePool({
+    bossAccountId: 200, slotRunRow,
+    jobsByJobId: new Map([[100, 'job_a']]),
+    hrActiveJobs: [{ id: 100, job_key: 'job_a', boss_encrypt_job_id: 'enc-a' }]
+  });
+  const followupCalls = [];
+  const dispatcher = new PlanDispatcherService({
+    pool, planService,
+    agentService: {
+      async createRun() { return { id: 44444 }; },
+      async recordRunEvent() {},
+      async markRunStarted() { return { ok: true, updated: 1 }; },
+      async _getJobNanobotContext(jobKey) { return { jobKey, jobName: jobKey, recommendFilters: null }; }
+    },
+    followupLoopService: { async run(args) { followupCalls.push(args); return { ok: true, stats: {} }; } },
+    inboxDrainMaxThreads: 250,  // 覆盖默认值
+    rng: () => 0.5
+  });
+  await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
+
+  assert.equal(followupCalls.length, 1);
+  assert.equal(followupCalls[0].maxThreads, 250, 'drain maxThreads 应该用 inboxDrainMaxThreads 覆盖值');
+});
+
+test('tickForHr 红点抢占:HR 名下没有 active job → drain 直接清标记退出,不卡死', async () => {
+  // 边界:plan 还在但 jobs 全部 archived / 配置异常。drain 必须清掉 pending,
+  // 避免下次 tick 又进 drain 又空跑。
+  const todaySlot = {
+    id: 10,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const slotRunRow = {
+    id: 7777,
+    slot_id: 10,
+    plan_id: 1,
+    is_terminal: false,
+    status: 'running',
+    snapshot: {
+      slot_type: 'greeting',
+      jobs: [{ job_id: 100, allocation_target: 20, position: 0, status: 'completed' }],
+      inbox_drain_pending: true
+    }
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
+  };
+  const pool = makeFakePool({ bossAccountId: 200, slotRunRow, hrActiveJobs: [] });
+  let followupCalled = 0;
+  const dispatcher = new PlanDispatcherService({
+    pool, planService,
+    agentService: {},
+    followupLoopService: { async run() { followupCalled += 1; return { ok: true }; } },
+    rng: () => 0.5
+  });
+  await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
+
+  assert.equal(followupCalled, 0, 'HR 没 active job → 不调 followup loop');
+  const snapshotUpdates = pool.calls.filter((c) => /^update plan_slot_runs set snapshot/i.test(c.sql));
+  const lastSnap = snapshotUpdates[snapshotUpdates.length - 1].params[1];
+  assert.equal(lastSnap.inbox_drain_pending, undefined, '清标记防卡死');
 });
 
 test('tickForHr 红点抢占:没注 followupLoopService → drain 标记被清掉,不卡死', async () => {

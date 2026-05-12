@@ -78,6 +78,7 @@ class FollowupLoopService {
     rechatMaxScanDays: overrideRechatMaxScanDays,
     rechatConsecutiveOutboundLimit: overrideRechatConsecutiveOutboundLimit,
     bossCliRunner: runnerOverride,
+    inboxDrainContext,
     signal,
     heartbeat
   } = {}) {
@@ -101,12 +102,13 @@ class FollowupLoopService {
       effectiveRechatMaxScanDays,
       effectiveRechatConsecutiveOutboundLimit,
       runner,
+      inboxDrainContext,
       signal,
       heartbeat
     });
   }
 
-  async #runImpl({ runId, jobKey, mode, effectiveMaxThreads, effectiveInteractionTypes, effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit, runner, signal, heartbeat }) {
+  async #runImpl({ runId, jobKey, mode, effectiveMaxThreads, effectiveInteractionTypes, effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit, runner, inboxDrainContext, signal, heartbeat }) {
     const safeHeartbeat = () => {
       if (typeof heartbeat !== 'function') return;
       try { heartbeat(); } catch (_) { /* non-fatal */ }
@@ -136,23 +138,38 @@ class FollowupLoopService {
       return { ok: true, stats, reason: 'outside_active_hours' };
     }
 
-    const jobContext = await this.agentService._getJobNanobotContext(jobKey);
+    // inbox_drain 模式不绑定单一 job context —— jobContext 在 for 循环里按
+    // 每条 thread 的 encryptJobId 从 inboxDrainContext.jobContextByJobKey 中现取。
+    // 顶层 jobContext / jobKey 仅用作 fallback 和 agent_runs 行的 owner 元数据。
+    const jobContext = mode === 'inbox_drain'
+      ? null
+      : await this.agentService._getJobNanobotContext(jobKey);
 
     await this.#recordEvent(runId, {
       eventId: `followup-loop-start:${runId}`,
       eventType: 'followup_loop_started',
       stage: 'followup_loop',
       message: 'deterministic followup loop started',
-      payload: { mode, jobKey, maxThreads: effectiveMaxThreads }
+      payload: {
+        mode,
+        jobKey,
+        maxThreads: effectiveMaxThreads,
+        ...(mode === 'inbox_drain' ? {
+          inboxDrainJobCacheSize: inboxDrainContext?.jobsByEncryptId?.size || 0,
+          inboxDrainContextCacheSize: inboxDrainContext?.jobContextByJobKey?.size || 0
+        } : {})
+      }
     });
 
     // Phase 1: Bind browser target (prefer chat page)
+    // inbox_drain 跨多个 job,不能 pin 到单一 jobId —— 否则 CDP session 元数据被限
+    // 死到 owner job,后续 thread 落到别的 job 时上下文不对齐
     try {
       await runner.bindTarget({
         runId,
         mode,
         jobKey,
-        jobId: jobContext.bossEncryptJobId || null
+        jobId: mode === 'inbox_drain' ? null : (jobContext?.bossEncryptJobId || null)
       });
     } catch (error) {
       await this.#failRun(runId, `browser_bind_failed:${error.message}`, stats, { runner });
@@ -187,66 +204,73 @@ class FollowupLoopService {
     }
 
     // Phase 3: Select job filter (with page refresh retry)
-    // 注:inbox_drain 模式跟 followup 共用同一个 per-job filter —— 设计意图是"drain
-    // 仅仅是 followup 减去 rechat 阶段,其他流程完全复用",所以这里不按 mode 分流。
-    // source-loop probe 看的是全局 .menu-chat-badge,drain 看的是 per-job filter
-    // 视图,两侧不严格对齐没关系:每次 preempt 至少把当前 job 的未读清掉、source loop
-    // 至少打过 1 个候选(stats.totalEvaluated > 0 才 probe);allocation 用 cumulative
-    // _greeted retry 兜底(见 plan-dispatcher #runJobInSlot Bug #2 修复),不会丢量。
-    try {
-      const jobNameShort = extractJobNameShort(jobContext.jobName);
-      let jobFilterOk = false;
-      let lastFilterError;
-
+    // inbox_drain **跳过** per-job filter —— 沟通页直接走全局未读列表,每条 thread
+    // 在 for 循环里按 dataSources 暴露的 encryptJobId 路由到对应 jobContext。
+    // 这样 source loop probe (.menu-chat-badge) 跟 drain 看到的池子严格对齐 ——
+    // drain 把 HR 全部 active job 的未读一次性清完,不会出现"drain 不动 badge → 反复
+    // preempt"的死循环。前提:dispatcher 已经 pre-cache 了 inboxDrainContext。
+    if (mode !== 'inbox_drain') {
       try {
-        await runner.selectChatJobFilter({ runId, jobName: jobNameShort });
-        jobFilterOk = true;
-      } catch (err) {
-        lastFilterError = err;
-      }
+        const jobNameShort = extractJobNameShort(jobContext.jobName);
+        let jobFilterOk = false;
+        let lastFilterError;
 
-      if (!jobFilterOk) {
-        const firstReason = cleanFilterErrorMessage(lastFilterError);
-        const firstDetails = parseFilterErrorDetails(lastFilterError);
+        try {
+          await runner.selectChatJobFilter({ runId, jobName: jobNameShort });
+          jobFilterOk = true;
+        } catch (err) {
+          lastFilterError = err;
+        }
+
+        if (!jobFilterOk) {
+          const firstReason = cleanFilterErrorMessage(lastFilterError);
+          const firstDetails = parseFilterErrorDetails(lastFilterError);
+          await this.#recordEvent(runId, {
+            eventId: `followup-loop-job-filter-retry:${runId}`,
+            eventType: 'followup_loop_warning',
+            stage: 'followup_loop',
+            message: `job filter failed (${firstReason}), refreshing page and retrying`,
+            payload: { firstError: firstReason, firstDetails }
+          });
+
+          await runner.navigateTo({
+            runId,
+            url: 'https://www.zhipin.com/web/chat/index',
+            force: true
+          });
+          await this.sleep(3_000);
+
+          await runner.selectChatJobFilter({ runId, jobName: jobNameShort });
+        }
+
         await this.#recordEvent(runId, {
-          eventId: `followup-loop-job-filter-retry:${runId}`,
-          eventType: 'followup_loop_warning',
+          eventId: `followup-loop-job-filtered:${runId}`,
+          eventType: 'followup_loop_job_filtered',
           stage: 'followup_loop',
-          message: `job filter failed (${firstReason}), refreshing page and retrying`,
-          payload: { firstError: firstReason, firstDetails }
+          message: `job filter set to ${jobNameShort}`,
+          payload: { jobName: jobNameShort }
         });
-
-        await runner.navigateTo({
+      } catch (error) {
+        const reason = cleanFilterErrorMessage(error);
+        const details = parseFilterErrorDetails(error);
+        // 截图由 #failRun 内部统一捕获，避免和原显式调用重复落盘。
+        await this.#failRun(
           runId,
-          url: 'https://www.zhipin.com/web/chat/index',
-          force: true
-        });
-        await this.sleep(3_000);
-
-        await runner.selectChatJobFilter({ runId, jobName: jobNameShort });
+          `job_filter_failed:${reason}`,
+          stats,
+          { runner, extraPayload: { filterDetails: details } }
+        );
+        return { ok: false, stats, reason: 'job_filter_failed' };
       }
-
-      await this.#recordEvent(runId, {
-        eventId: `followup-loop-job-filtered:${runId}`,
-        eventType: 'followup_loop_job_filtered',
-        stage: 'followup_loop',
-        message: `job filter set to ${jobNameShort}`,
-        payload: { jobName: jobNameShort }
-      });
-    } catch (error) {
-      const reason = cleanFilterErrorMessage(error);
-      const details = parseFilterErrorDetails(error);
-      // 截图由 #failRun 内部统一捕获，避免和原显式调用重复落盘。
-      await this.#failRun(
-        runId,
-        `job_filter_failed:${reason}`,
-        stats,
-        { runner, extraPayload: { filterDetails: details } }
-      );
-      return { ok: false, stats, reason: 'job_filter_failed' };
     }
 
     // Phase 4: Select unread filter
+    // drain 模式必须点 —— BOSS "全部" tab 的 dataSources 只装"按时间最新的 100 条 thread",
+    // 未读会话可能散落在更早的位置(实拍 run 401: badge=406 未读,但 "全部" tab dataSources
+    // 里 newMsgCount>0 的只有 1 条)。点 "未读" tab 后 BOSS 同步替换 dataSources 为最多 100
+    // 条全 unread(实测 click→<32ms 内 ready,不存在之前担心的异步重载 race)。
+    // 之前担心的"点击触发空读"实际不存在,真正问题是 nav 后 newMsgCount 字段 hydrate 慢,
+    // 这一点由 Phase 5a 的 6×800ms readiness 轮询处理。
     try {
       await runner.selectChatUnreadFilter({ runId });
 
@@ -276,14 +300,40 @@ class FollowupLoopService {
     // Phase 5a: Snapshot the full thread list from Vue dataSources for stable traversal order.
     // The list is sorted by lastTs desc at the time of snapshot. We freeze this order so that
     // thread reordering during processing does not cause us to revisit the same candidate.
+    //
+    // drain 模式额外按 unreadCount > 0 过滤 —— Phase 4 点完未读 tab 后,dataSources 通常
+    // 就只剩 unread。保留这个 filter 是防御性的:即使 BOSS 未来改成保留全 thread,我们也不
+    // 会点开已读会话。followup 模式保留原行为,rechat 阶段仍需要老 thread。
+    //
+    // drain 模式额外 readiness 轮询:实拍 BOSS Vue 在 navigateTo /chat/index 后,
+    // `encryptJobId` 字段 ~1s 即填充,但 `newMsgCount` 要 ~3s+ 才有值。Phase 4 点击 + 自身
+    // delay 已经覆盖大部分时间,但极端情况下还是可能在 hydrate 完之前读取,导致 fullThreadQueue
+    // 空 → Phase 5b DOM 兜底没 encryptJobId → 全部 skip(run 383 实证)。轮询 6 轮 × 800ms
+    // 做兜底保险。
     let fullThreadQueue = [];
-    try {
-      const dsResult = await runner.inspectFullChatDataSources({ runId });
-      if (dsResult?.ok && Array.isArray(dsResult.threads)) {
-        fullThreadQueue = dsResult.threads.filter((t) => t.encryptUid);
+    const dsAttempts = mode === 'inbox_drain' ? 6 : 1;
+    let lastDsTotal = 0;
+    for (let attempt = 0; attempt < dsAttempts; attempt++) {
+      if (attempt > 0) {
+        await this.sleep(800);
       }
-    } catch (_) {
-      // Non-fatal: fall back to DOM-only visible list below
+      try {
+        const dsResult = await runner.inspectFullChatDataSources({ runId });
+        if (dsResult?.ok && Array.isArray(dsResult.threads)) {
+          lastDsTotal = dsResult.threads.length;
+          fullThreadQueue = dsResult.threads.filter((t) => {
+            if (!t.encryptUid) return false;
+            if (mode === 'inbox_drain' && !(Number(t.unreadCount) > 0)) return false;
+            return true;
+          });
+          if (fullThreadQueue.length > 0) break;            // 有可处理的就出去
+          if (mode !== 'inbox_drain' && lastDsTotal > 0) break;  // 非 drain 不需要轮询
+          // drain + 0 unread + total=0:可能 page 还没 hydrate,继续轮询
+          // drain + 0 unread + total>0:已读会话已加载但未读 newMsgCount 字段还没到位,继续等
+        }
+      } catch (_) {
+        // Non-fatal: try next attempt or fall back to DOM-only visible list below
+      }
     }
 
     // Phase 5b: If dataSources unavailable, fall back to visible list
@@ -401,11 +451,53 @@ class FollowupLoopService {
       if (!thread.name && queuedThread.name) {
         thread.name = queuedThread.name;
       }
+      // 把 dataSources 上的 encryptJobId 透传给后续 per-thread 路由(visible list
+      // 重读时可能丢字段,以 queuedThread 为准)。
+      if (!thread.encryptJobId && queuedThread.encryptJobId) {
+        thread.encryptJobId = queuedThread.encryptJobId;
+      }
+
+      // inbox_drain 模式按 thread.encryptJobId 路由到正确的 jobKey/jobContext。
+      // 未知 encryptJobId(BOSS 有 job 但我们库里没有,或字段拿不到)→ skip 并记事件,
+      // 不点开不回复,避免用错的 jobContext 污染数据。前提:用户承诺 BOSS job 全部
+      // 已同步,unknown 是异常路径,持续出现需查同步链路。
+      let effectiveJobKey = jobKey;
+      let effectiveJobContext = jobContext;
+      if (mode === 'inbox_drain') {
+        const threadEncJobId = thread.encryptJobId || queuedThread.encryptJobId || '';
+        const matchedJob = threadEncJobId
+          ? inboxDrainContext?.jobsByEncryptId?.get(threadEncJobId)
+          : null;
+        const matchedCtx = matchedJob
+          ? inboxDrainContext?.jobContextByJobKey?.get(matchedJob.job_key)
+          : null;
+        if (!matchedJob || !matchedCtx) {
+          stats.skipped += 1;
+          processedUids.add(threadUid);
+          await this.#recordEvent(runId, {
+            eventId: `followup-loop-drain-unknown-job:${runId}:${threadUid}`,
+            eventType: 'inbox_drain_unknown_job_skipped',
+            stage: 'followup_loop',
+            message: `drain skipped thread with unknown encryptJobId`,
+            payload: {
+              encryptUid: thread.encryptUid || queuedThread.encryptUid || '',
+              encryptJobId: threadEncJobId,
+              jobName: thread.jobName || queuedThread.jobName || '',
+              candidateName: thread.name,
+              hasEncryptJobId: Boolean(threadEncJobId),
+              cacheKnown: matchedJob ? true : false
+            }
+          });
+          continue;
+        }
+        effectiveJobKey = matchedJob.job_key;
+        effectiveJobContext = matchedCtx;
+      }
 
       await this.#processOneThread({
         runId,
-        jobKey,
-        jobContext,
+        jobKey: effectiveJobKey,
+        jobContext: effectiveJobContext,
         thread,
         mode,
         interactionTypes: effectiveInteractionTypes,

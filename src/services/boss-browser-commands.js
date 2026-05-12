@@ -4773,6 +4773,10 @@ function buildInspectFullChatDataSourcesExpression() {
         uniqueId: s.uniqueId || '',
         name: s.friendName || s.name || '',
         jobName: s.jobName || '',
+        // 实拍 BOSS 沟通页 dataSources 稳定提供 encryptJobId（值即我们 jobs.boss_encrypt_job_id）。
+        // inbox_drain 模式靠这个字段把跨 job 的未读 thread 路由到正确的 jobContext，
+        // 避免再切 BOSS 的 per-job filter。兜底读 jobId/encryptId/encJobId 是历史命名容错。
+        encryptJobId: s.encryptJobId || s.jobId || s.encryptId || s.encJobId || '',
         lastTs: s.lastTS || s.lastTs || s.updateTime || 0,
         unreadCount: s.newMsgCount || s.unreadCount || 0
       }));

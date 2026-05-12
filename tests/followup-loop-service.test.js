@@ -306,18 +306,42 @@ test('FollowupLoopService executes correct workflow: navigate, filter job, filte
   assert.equal(clickCall.index, 0);
 });
 
-test('inbox_drain = followup - rechat:per-job filter 行为完全一致(都调 selectChatJobFilter)', async () => {
-  // 设计契约:inbox_drain 复用 followup 的所有阶段,唯一差别是末尾不跑 rechat。
-  // per-job filter / unread filter / clickRow / 读消息 / LLM / 回复 / 求简历 / 换微信
-  // 全部按 followup 一样跑。
+test('inbox_drain 跳过 per-job filter,按 encryptJobId 路由到正确 jobContext', async () => {
+  // 设计契约:drain 沟通页不切 per-job filter,只切未读 filter。dataSources 上每条
+  // thread 的 encryptJobId 在 dispatcher 注入的 inboxDrainContext.jobsByEncryptId
+  // 里查 jobKey,jobContextByJobKey 里查 jobContext —— per-thread 用正确的 job 上下文。
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
-      { name: '张三', dataId: '123-0', index: 0, hasUnread: true }
+      { name: '张三', dataId: '123-0', index: 0, hasUnread: true, encryptUid: 'uid-zhangsan' }
     ],
     messageResults: {
       '123-0': { ok: true, messages: [{ from: '张三', type: 'text', text: 'hi', time: '10:00' }] }
+    },
+    threadStates: {
+      '123-0': { ok: true, threadOpen: true, activeUid: 'uid-zhangsan', encryptUid: 'uid-zhangsan' }
     }
   });
+  // 注入 inspectFullChatDataSources 暴露 encryptJobId
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return {
+      ok: true,
+      threads: [{
+        index: 0,
+        encryptUid: 'uid-zhangsan',
+        uniqueId: '123-0',
+        name: '张三',
+        jobName: '面点师傅',
+        encryptJobId: 'enc-job-1',
+        lastTs: 1700000000000,
+        unreadCount: 1
+      }]
+    };
+  };
+  bossCliRunner.scrollChatListToUid = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatListToUid', ...opts });
+    return { ok: true };
+  };
 
   const agentService = createMockAgentService();
   const llmEvaluator = createMockLlmEvaluator([
@@ -328,43 +352,159 @@ test('inbox_drain = followup - rechat:per-job filter 行为完全一致(都调 s
     threadDelayMin: 0, threadDelayMax: 0
   });
 
+  const matchedJobContext = {
+    jobKey: 'job_face_master',
+    jobName: '面点师傅（B0038011）',
+    bossEncryptJobId: 'enc-job-1',
+    city: '重庆',
+    salary: '8-10K',
+    jdText: '负责门店面点。',
+    customRequirement: null,
+    recommendFilters: null
+  };
+  const inboxDrainContext = {
+    jobsByEncryptId: new Map([['enc-job-1', { id: 1, job_key: 'job_face_master', boss_encrypt_job_id: 'enc-job-1' }]]),
+    jobContextByJobKey: new Map([['job_face_master', matchedJobContext]])
+  };
+
   const result = await service.run({
     runId: 999,
-    jobKey: '面点师傅（B0038011）_8eca6cad',
-    mode: 'inbox_drain'
+    jobKey: 'owner_job_key',  // owner only,真实 jobKey 从 cache 取
+    mode: 'inbox_drain',
+    inboxDrainContext
   });
 
   assert.equal(result.ok, true);
-  // per-job filter 必须被调,与 followup 行为一致
+  // per-job filter 必须**不被调** —— drain 跨 job,不能 pin 单一 filter
   const jobFilterCalls = bossCliRunner.calls.filter((c) => c.command === 'selectChatJobFilter');
-  assert.equal(jobFilterCalls.length, 1, 'inbox_drain 应当跟 followup 一样调 per-job filter');
-  assert.equal(jobFilterCalls[0].jobName, '面点师傅', 'jobName 解析正确');
-  // unread filter 也调
+  assert.equal(jobFilterCalls.length, 0, 'inbox_drain 不应调用 selectChatJobFilter');
+  // unread filter **必须**调 —— BOSS "全部" tab dataSources 只装时间最新 100 条,大量 unread
+  // 散在后面读不到。点未读 tab 才能让 dataSources 切到全 unread(实证 run 401:badge=406 但
+  // 全部 tab dataSources 里只 1 条 newMsgCount>0)。之前担心的"点击触发异步重载"实测
+  // (<32ms 同步切换)并不存在。
   const unreadFilterCalls = bossCliRunner.calls.filter((c) => c.command === 'selectChatUnreadFilter');
-  assert.ok(unreadFilterCalls.length >= 1);
+  assert.equal(unreadFilterCalls.length, 1, 'drain 必须点未读 tab 才能让 dataSources 切到全 unread');
+  // bindTarget jobId 应为 null,避免 CDP session pin 到 owner job
+  const bindCall = bossCliRunner.calls.find((c) => c.command === 'bindTarget');
+  assert.equal(bindCall.jobId, null, 'drain 模式 bindTarget 不传 jobId');
+  // candidate upsert 必须用 cache 解析出的 effectiveJobKey,而非 owner jobKey
+  assert.ok(agentService.candidateUpserts.length >= 1);
+  assert.equal(agentService.candidateUpserts[0].jobKey, 'job_face_master',
+    'candidate 必须落到 encryptJobId 解析出的 jobKey,不是 owner jobKey');
 });
 
-test('inbox_drain = followup - rechat:不跑 rechat 阶段(唯一与 followup 的区别)', async () => {
-  // mode='inbox_drain' 走完未读处理后,不进 #runRechatPhase。
-  // 通过观察"没有 candidate 时"的事件流验证 —— followup 模式会走 rechat,drain 不会。
+test('inbox_drain encryptJobId 不在 cache → skip + 记 inbox_drain_unknown_job_skipped', async () => {
+  // 边界:BOSS 那边出现了我们库里没有的 job(同步漏洞),drain 不能用错的
+  // jobContext 去回复 —— 必须 skip 并发事件供运营排查。
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '王五', dataId: '999-0', index: 0, hasUnread: true, encryptUid: 'uid-wangwu' }
+    ]
+  });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return {
+      ok: true,
+      threads: [{
+        index: 0,
+        encryptUid: 'uid-wangwu',
+        uniqueId: '999-0',
+        name: '王五',
+        jobName: '未同步的岗位',
+        encryptJobId: 'enc-unsynced',
+        lastTs: 1700000000000,
+        unreadCount: 1
+      }]
+    };
+  };
+  bossCliRunner.scrollChatListToUid = async () => ({ ok: true });
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  const result = await service.run({
+    runId: 1500,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: {
+      jobsByEncryptId: new Map(),  // 空 cache,任何 encryptJobId 都查不到
+      jobContextByJobKey: new Map()
+    }
+  });
+
+  assert.equal(result.ok, true);
+  // 没有点开 thread / 没有 LLM 调用 / 没有 candidate upsert
+  const clicks = bossCliRunner.calls.filter((c) => c.command === 'clickChatRow');
+  assert.equal(clicks.length, 0, 'unknown job 不应点开 thread');
+  assert.equal(agentService.candidateUpserts.length, 0, 'unknown job 不应 upsert candidate');
+  // 事件流里有 inbox_drain_unknown_job_skipped
+  const skipEvents = agentService.events.filter((e) => e.eventType === 'inbox_drain_unknown_job_skipped');
+  assert.equal(skipEvents.length, 1);
+  assert.equal(skipEvents[0].payload.encryptJobId, 'enc-unsynced');
+  assert.equal(skipEvents[0].payload.jobName, '未同步的岗位');
+});
+
+test('inbox_drain 从 dataSources 过滤掉 unreadCount=0 的 thread', async () => {
+  // BOSS Vue dataSources 即使 UI 切到未读 tab 也包含已读会话。drain 必须自己
+  // 按 unreadCount > 0 过滤,否则会点开 100+ 已读会话,既慢又是行为指纹。
+  const bossCliRunner = createMockBossCliRunner({});
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return {
+      ok: true,
+      threads: [
+        { index: 0, encryptUid: 'uid-1', uniqueId: '1-0', name: '已读 A', jobName: 'j1', encryptJobId: 'enc-1', unreadCount: 0 },
+        { index: 1, encryptUid: 'uid-2', uniqueId: '2-0', name: '已读 B', jobName: 'j1', encryptJobId: 'enc-1', unreadCount: 0 }
+      ]
+    };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  const result = await service.run({
+    runId: 1600,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: {
+      jobsByEncryptId: new Map([['enc-1', { job_key: 'j1' }]]),
+      jobContextByJobKey: new Map([['j1', { jobName: 'j1', recommendFilters: null }]])
+    }
+  });
+
+  assert.equal(result.ok, true);
+  // 没有点开任何 thread —— 已读全被过滤
+  const clicks = bossCliRunner.calls.filter((c) => c.command === 'clickChatRow');
+  assert.equal(clicks.length, 0);
+});
+
+test('inbox_drain 不跑 rechat 阶段(唯一与 followup 的区别)', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: []  // 空,触发"无未读"分支
   });
   const agentService = createMockAgentService();
-  const llmEvaluator = createMockLlmEvaluator([]);
   const service = new FollowupLoopService({
-    bossCliRunner, agentService, llmEvaluator,
+    bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator([]),
     threadDelayMin: 0, threadDelayMax: 0
   });
 
   await service.run({
-    runId: 1001, jobKey: 'job_a', mode: 'inbox_drain'
+    runId: 1001,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: {
+      jobsByEncryptId: new Map(),
+      jobContextByJobKey: new Map()
+    }
   });
 
-  // rechat 相关事件不该出现
-  const rechatEvents = agentService.events.filter((e) =>
-    /rechat/i.test(e.eventType || '')
-  );
+  const rechatEvents = agentService.events.filter((e) => /rechat/i.test(e.eventType || ''));
   assert.equal(rechatEvents.length, 0, 'inbox_drain 模式不应触发任何 rechat 事件');
 });
 

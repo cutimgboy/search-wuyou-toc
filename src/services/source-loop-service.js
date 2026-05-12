@@ -326,19 +326,13 @@ class SourceLoopService {
     let consecutiveSkips = 0;
     let stoppedByConsecutiveSkips = false;
 
-    // 红点抢占检测(PRD §6.4.5)。**唯一探针点**:每次准备遍历下一个候选人之前。
-    // 简单粗暴 —— while 循环每轮顶部 probe 顶部 nav 的 .menu-chat-badge:
-    //   - >0 → break source loop,reason='inbox_preempted',让 dispatcher 起 inbox_drain
-    //   - 0 → 正常处理下一个候选人
-    // 设计原则:
-    //   - 起步阶段(stats.totalEvaluated === 0)不查,保证至少打过 1 个再可能退出
-    //   - 单次 CDP evaluate ~3ms,频次随候选人节奏自然控制,不需要额外节流
-    //   - 不在候选人内部(简历读完前/LLM 评估前/greet 前)再查 —— 保持 candidate 处理
-    //     原子性,代码也更简单。in-candidate 检查省下来的几秒 LLM 成本不值复杂度
-    //   - runner 没有 peekChatUnreadCount(老 runner / 测试 stub)时降级为不抢占
-    let inboxPreempted = false;
-    let inboxPreemptUnreadCount = 0;
-
+    // 红点抢占已下沉到 dispatcher(PRD §6.4.5 v3.2)。source loop **不再** probe
+    // .menu-chat-badge —— 历史方案的 `cnt > 0` 阈值在大积压场景下会让 source loop
+    // 每打 1 个就 preempt,基本无法推进。新设计:source loop 一直跑到 allocation
+    // 达成 / 时间用尽 / 推荐池耗尽,中途不被打断;dispatcher 在 #runJobInSlot 收尾
+    // 时 peek 一次 badge,>0 就标 inbox_drain_pending=true,下次 tick 自然 drain。
+    // 代价:新到消息的响应延迟从"≤5s"退化为"下一次 tick(≤60s)兜底",但换来 source
+    // loop 在积压期间仍能正常推进 allocation。
     let deadlineExceeded = false;
     while (true) {
       if (signal?.aborted) break;
@@ -351,20 +345,6 @@ class SourceLoopService {
       if (deadline && Date.now() > deadline) {
         deadlineExceeded = true;
         break;
-      }
-
-      if (stats.totalEvaluated > 0 && typeof runner.peekChatUnreadCount === 'function') {
-        try {
-          const peek = await runner.peekChatUnreadCount({ runId });
-          const cnt = Number(peek?.count || 0);
-          if (Number.isFinite(cnt) && cnt > 0) {
-            inboxPreempted = true;
-            inboxPreemptUnreadCount = cnt;
-            break;
-          }
-        } catch (_) {
-          // probe 失败不阻塞 source loop;下一轮再试
-        }
       }
 
       safeHeartbeat();
@@ -543,41 +523,6 @@ class SourceLoopService {
       });
 
       return { ok: false, stats: timeoutSummary, reason: 'max_runtime_exceeded' };
-    }
-
-    // 红点抢占退出:source loop 主动让位给 inbox drain。stats.greeted 已经是
-    // 实际打过的招呼数,run 当作 completed 收尾(BOSS 配额已经按 greeted 数扣过)。
-    // dispatcher 看到 reason='inbox_preempted' 会:
-    //   1) 把当前 source job 标 completed(剩余 allocation 让位)
-    //   2) 立刻调 followup loop drain unread
-    //   3) 下一次 tick 自然推进到下一个 pending job 或末段补打
-    if (inboxPreempted) {
-      const preemptSummary = {
-        targetCount: effectiveTargetCount,
-        achievedCount: stats.greeted,
-        ...stats,
-        reason: 'inbox_preempted',
-        unreadCount: inboxPreemptUnreadCount
-      };
-
-      await this.#recordEvent(runId, {
-        eventId: `source-loop-inbox-preempted:${runId}`,
-        eventType: 'source_loop_inbox_preempted',
-        stage: 'source_loop',
-        message: `source loop preempted by ${inboxPreemptUnreadCount} unread chat(s)`,
-        payload: preemptSummary
-      });
-
-      try {
-        await this.#resetRecommendPageAfterCompletion({ runId, runner, jobContext });
-      } catch (_) { /* non-fatal */ }
-
-      await this.agentService.completeRun({
-        runId,
-        payload: preemptSummary
-      });
-
-      return { ok: true, stats: preemptSummary, reason: 'inbox_preempted' };
     }
 
     // Handle manual stop

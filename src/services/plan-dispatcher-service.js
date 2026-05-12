@@ -153,6 +153,7 @@ class PlanDispatcherService {
     taskLock = null,
     quotaService = null,
     runtimeStateService = null,
+    inboxDrainMaxThreads = 100,
     rng = Math.random
   }) {
     this.pool = pool;
@@ -163,6 +164,7 @@ class PlanDispatcherService {
     this.taskLock = taskLock;
     this.quotaService = quotaService;
     this.runtimeStateService = runtimeStateService;
+    this.inboxDrainMaxThreads = inboxDrainMaxThreads;
     this.rng = rng;
   }
 
@@ -222,8 +224,7 @@ class PlanDispatcherService {
     if (!slotRun) {
       slotRun = await this.#enterSlot({ slot: currentSlot, todaySlots, plan, hrAccountId });
     }
-    // 进入失败（quota_sync_failed 时返回的是 status='skipped' 行）→ 本 tick 不再做事
-    if (!slotRun || slotRun.status !== 'running') return false;
+    if (!slotRun) return false;
 
     // 串行保护：如果 snapshot 里已有 job 处于 running 状态（上一 tick 启动后还没回写
     // completed/pending），本 tick 不再启动新 job —— 同一浏览器实例不能并发跑两个 loop，
@@ -233,13 +234,17 @@ class PlanDispatcherService {
       return false;
     }
 
-    // PRD §6.4.5 红点抢占:上一次 source loop 检测到未读把自己 break 出来,在 snapshot
-    // 里留了 inbox_drain_pending 标记。本 tick 优先跑一次 inbox drain,清完再继续打招呼。
+    // PRD §6.4.5 v3.2.1:drain 是 HR 全局任务,不绑定 slot 生命周期 —— 即便 slot_run
+    // 已被 #maybeRunTerminalAbsorb 标 completed(slot 内所有 job 跑完了),只要 snapshot
+    // 上有 inbox_drain_pending,本 tick 仍要清掉积压。否则积压会一直晾到下一时段。
     if (slotRun.snapshot?.inbox_drain_pending) {
       const drained = await this.#runInboxDrain({ slotRun, currentSlot, hrAccountId });
       // drain 不论成功失败都返回 true (本 tick 做事了);下一次 tick 再 pickNextPendingJob
       return drained;
     }
+
+    // slot_run 已 completed / skipped 且没 drain 任务 → 本 slot 已收尾,本 tick 不再做事
+    if (slotRun.status !== 'running') return false;
 
     const nextJob = pickNextPendingJob(slotRun.snapshot);
     if (!nextJob) {
@@ -314,6 +319,24 @@ class PlanDispatcherService {
       [jobId]
     );
     return result.rows[0]?.job_key || null;
+  }
+
+  // inbox_drain 用：列出该 HR 名下所有 active job。drain 不再按 snapshot.jobs 跑
+  // 当前 slot 那一小撮岗位，而是按 HR 全局岗位 pre-cache jobContext，配合
+  // followup-loop 里 per-thread encryptJobId 路由（PRD §6.4.5）。
+  //
+  // 注意：jobs 表 status 默认值是 'open'(不是 'active' —— 'active' 是 hr_accounts/
+  // boss_accounts/plans 的用法)。最初写错过一次，导致 drain 进入"无 active job"分支
+  // 默默清掉 inbox_drain_pending 标记,生产现场表现为"红点完全不消"。
+  async #listHrActiveJobs(hrAccountId) {
+    const result = await this.pool.query(
+      `select id, job_key, boss_encrypt_job_id
+         from jobs
+        where hr_account_id = $1 and status = 'open'
+        order by id asc`,
+      [hrAccountId]
+    );
+    return result.rows || [];
   }
 
   // ── 内部写 ─────────────────────────────────────────────────────────────
@@ -682,52 +705,79 @@ class PlanDispatcherService {
     return rows.length;
   }
 
-  // ── 红点抢占:inbox drain (PRD §6.4.5) ─────────────────────────────────
+  // ── 红点抢占:inbox drain (PRD §6.4.5 v3.2) ─────────────────────────────
   //
-  // 触发:source loop 在某个 candidate 切换边界 probe 到 .menu-chat-badge > 0,
-  //   主动 break 返回 reason='inbox_preempted',dispatcher 在 #runJobInSlot 末尾
-  //   把 slot snapshot 标 inbox_drain_pending=true。下一个 tick 进入 tickForHr
-  //   就走到这里。
+  // 触发:source / followup loop 收尾时 dispatcher peek 全局 .menu-chat-badge,
+  //   >0 就标 inbox_drain_pending=true。下一个 tick 进入 tickForHr 优先走这里。
+  //   source loop 自身**不再** probe / **不再** preempt(v3.1 历史方案在大积压
+  //   场景下 source loop 每打 1 个就被中断,基本无法推进)。新设计代价:新到消息
+  //   的响应延迟从"≤5s"退化为"下次 tick(≤60s)兜底"。
   //
-  // 行为:复用 followupLoopService 的 unread 处理路径(Phase 4-6),mode='inbox_drain'
-  //   告诉 followup loop 跳过 Phase 7 rechat 和附件下载,只把未读会话清掉就回。
-  //   jobKey 用 slot 当前的 top job(snapshot.jobs 已经按 priority 排过),
-  //   覆盖率最大 — 单 job slot 100% 覆盖,多 job slot 至少把当前优先级最高的
-  //   job 的未读处理掉。
+  // 行为:**不**在 BOSS 沟通页切 per-job filter,只切未读 filter,从 dataSources 拉
+  //   全局未读 thread 列表(可能跨多个 job),每条 thread 按 BOSS 暴露的 encryptJobId
+  //   路由到正确的 jobContext。dispatcher 一次性 pre-fetch 该 HR 名下所有 active job
+  //   的 jobContext 给 followup-loop 用,避免 loop 内 N 次查 DB。
   //
-  // 完成后清掉 inbox_drain_pending 标记,下一次 tick 自然推进到 pickNextPendingJob
-  // 或末段补打。
+  // 为什么不按 snapshot.jobs 跑:snapshot.jobs 只是**当前 slot**配置的子集,BOSS 那边
+  //   会有该 HR 其它 slot 的 job、甚至跨 slot 的旧未读,只跑 snapshot 子集 badge 清不
+  //   干净。前置约定:用户承诺所有 BOSS job 都同步进我们系统,encryptJobId →
+  //   jobs.boss_encrypt_job_id 一一对应。
+  //
+  // 续 drain:单次 drain 上限 maxThreads=100(>500 积压不可能一次清完)。drain 跑完
+  //   后 peek badge,>0 则保留 inbox_drain_pending,下次 tick 继续。直到 badge=0
+  //   才清标记,推进到 pickNextPendingJob。
   async #runInboxDrain({ slotRun, currentSlot, hrAccountId }) {
     const snap = slotRun.snapshot || {};
+
+    // 没 followup loop 服务 (旧 deployment / 测试) → 清标记直接退出,避免永远卡在
+    // inbox_drain_pending
+    if (!this.followupLoopService) {
+      const cleared = { ...snap };
+      delete cleared.inbox_drain_pending;
+      delete cleared.inbox_drain_pending_at;
+      await this.#updateSlotRunSnapshot(slotRun.id, cleared);
+      return true;
+    }
+
+    // Pre-cache:HR 名下所有 active job + 每个 job 的完整 jobContext。
+    // followup-loop drain 路径不再每条 thread 现查 DB,直接 Map lookup。
+    const hrJobs = await this.#listHrActiveJobs(hrAccountId);
+    if (hrJobs.length === 0) {
+      const cleared = { ...snap };
+      delete cleared.inbox_drain_pending;
+      delete cleared.inbox_drain_pending_at;
+      await this.#updateSlotRunSnapshot(slotRun.id, cleared);
+      return true;
+    }
+
+    const jobsByEncryptId = new Map();
+    const jobContextByJobKey = new Map();
+    for (const j of hrJobs) {
+      if (j.boss_encrypt_job_id) {
+        jobsByEncryptId.set(j.boss_encrypt_job_id, j);
+      }
+      try {
+        const ctx = await this.agentService._getJobNanobotContext(j.job_key);
+        jobContextByJobKey.set(j.job_key, ctx);
+      } catch (_) {
+        // job_not_found 等单 job 失败不阻塞整个 drain,该 job 的 thread 走 unknown 兜底
+      }
+    }
+
+    // Run record 的 owner jobKey:用 ordered 优先级最高的 job 占位(仅审计意义),
+    // 真正决定每条 thread 用哪个 jobContext 的是 inboxDrainContext.jobsByEncryptId。
     const ordered = computeJobOrder(snap.jobs || [], 'greeting');
-    const top = ordered[0] || null;
-
-    // 没 followup loop 服务 (旧 deployment / 测试) 或没 top job → 清标记直接退出,
-    // 避免永远卡在 inbox_drain_pending
-    if (!this.followupLoopService || !top) {
-      const cleared = { ...snap };
-      delete cleared.inbox_drain_pending;
-      delete cleared.inbox_drain_pending_at;
-      await this.#updateSlotRunSnapshot(slotRun.id, cleared);
-      return true;
-    }
-
-    const jobKey = await this.#findJobKey(top.job_id);
-    if (!jobKey) {
-      const cleared = { ...snap };
-      delete cleared.inbox_drain_pending;
-      delete cleared.inbox_drain_pending_at;
-      await this.#updateSlotRunSnapshot(slotRun.id, cleared);
-      return true;
-    }
+    const ownerJobKey = ordered[0]
+      ? await this.#findJobKey(ordered[0].job_id) || hrJobs[0].job_key
+      : hrJobs[0].job_key;
 
     let runId = null;
     let perInstanceRunner = null;
     let perInstanceId = null;
     try {
       const run = await this.agentService.createRun({
-        runKey: `plan:inbox_drain:${jobKey}:${slotRun.id}:${Date.now()}`,
-        jobKey,
+        runKey: `plan:inbox_drain:${ownerJobKey}:${slotRun.id}:${Date.now()}`,
+        jobKey: ownerJobKey,
         mode: 'inbox_drain',
         hrAccountId,
         planSlotRunId: slotRun.id
@@ -739,7 +789,7 @@ class PlanDispatcherService {
         perInstanceId = resolved?.instanceId || null;
       } catch (_) { /* fallback */ }
 
-      if (this.taskLock && !this.taskLock.tryAcquire({ runId, jobKey, taskType: 'inbox_drain', hrAccountId })) {
+      if (this.taskLock && !this.taskLock.tryAcquire({ runId, jobKey: ownerJobKey, taskType: 'inbox_drain', hrAccountId })) {
         throw new Error('task_already_running');
       }
 
@@ -751,19 +801,27 @@ class PlanDispatcherService {
         occurredAt: new Date().toISOString(),
         eventType: 'plan_inbox_drain_started',
         stage: 'plan_dispatcher',
-        message: `inbox drain triggered by source-loop preempt (slot_run ${slotRun.id})`,
+        message: `inbox drain started (slot_run ${slotRun.id})`,
         payload: {
           planSlotRunId: slotRun.id,
           slotId: slotRun.slot_id,
-          jobId: top.job_id
+          scope: 'cross_job',
+          ownerJobKey,
+          hrJobCount: hrJobs.length,
+          cachedJobContextCount: jobContextByJobKey.size
         }
       });
 
       const drainArgs = {
         runId,
-        jobKey,
+        jobKey: ownerJobKey,
         mode: 'inbox_drain',
-        bossCliRunner: perInstanceRunner
+        bossCliRunner: perInstanceRunner,
+        // 单次 drain 处理上限。drain 任务比 followup 重(走完 4 层筛选 + LLM + 简历下载),
+        // 100 条 ≈ 8-10 分钟,在 tick 间隔 60s 内多个 tick 接力清完。仍然不够的话(>500 积压),
+        // 后续 tick 看到 badge 还 >0 会自动续 drain,不丢量。
+        maxThreads: this.inboxDrainMaxThreads || 100,
+        inboxDrainContext: { jobsByEncryptId, jobContextByJobKey }
       };
       if (this.taskLock?.heartbeat) {
         drainArgs.heartbeat = () => this.taskLock.heartbeat(runId);
@@ -779,25 +837,60 @@ class PlanDispatcherService {
         return false;
       }
 
+      // 收尾再 peek 一次 badge。drain 单次 maxThreads 是上限,大积压(>100)清不完
+      // 一轮。badge 还 >0 → 不清 inbox_drain_pending,下次 tick 继续 drain;=0 → 清。
+      //
+      // Retry-on-zero(同 #runJobInSlot):drain 收尾时 followup loop 的 #resetChatPage
+      // 会触发 navigateTo,新页面 DOM 还在 hydrate,`.menu-chat-badge` 可能尚未渲染,
+      // 第一次 peek 容易拿到 null/0。实测 run 385 drain 处理了 22 条但收尾 peek=0,
+      // 而直接 CDP 探测 badge=429。retry 5 次 × 800ms 让页面完成 hydrate。
+      let badgeAfterDrain = 0;
+      let drainPeekAttempts = 0;
+      if (perInstanceRunner && typeof perInstanceRunner.peekChatUnreadCount === 'function') {
+        for (let attempt = 0; attempt < 5; attempt++) {
+          if (attempt > 0) {
+            await new Promise((r) => setTimeout(r, 800));
+          }
+          drainPeekAttempts = attempt + 1;
+          try {
+            const peek = await perInstanceRunner.peekChatUnreadCount({ runId });
+            badgeAfterDrain = Number(peek?.count || 0);
+            if (badgeAfterDrain > 0) break;
+          } catch (_) { /* peek 失败:下次尝试 */ }
+        }
+      }
+
       await this.agentService.recordRunEvent({
         runId,
         eventId: `plan-inbox-drain-done:${slotRun.id}`,
         occurredAt: new Date().toISOString(),
         eventType: 'plan_inbox_drain_completed',
         stage: 'plan_dispatcher',
-        message: `inbox drain done (slot_run ${slotRun.id})`,
+        message: badgeAfterDrain > 0
+          ? `inbox drain partial (slot_run ${slotRun.id}, residual=${badgeAfterDrain}, peekAttempts=${drainPeekAttempts})`
+          : `inbox drain done (slot_run ${slotRun.id}, peekAttempts=${drainPeekAttempts})`,
         payload: {
           planSlotRunId: slotRun.id,
           slotId: slotRun.slot_id,
-          stats: drainResult?.stats || null
+          scope: 'cross_job',
+          ownerJobKey,
+          stats: drainResult?.stats || null,
+          residualBadge: badgeAfterDrain,
+          drainPeekAttempts
         }
       });
 
-      // 清 inbox_drain_pending 标记,让下次 tick 推进到 pickNextPendingJob
       const cleared = { ...snap };
-      delete cleared.inbox_drain_pending;
-      delete cleared.inbox_drain_pending_at;
       cleared.inbox_drain_last_at = new Date().toISOString();
+      cleared.inbox_drain_last_residual = badgeAfterDrain;
+      if (badgeAfterDrain > 0) {
+        // 还没清完,保留 pending 给下次 tick 续 drain
+        cleared.inbox_drain_pending = true;
+        cleared.inbox_drain_pending_at = snap.inbox_drain_pending_at || new Date().toISOString();
+      } else {
+        delete cleared.inbox_drain_pending;
+        delete cleared.inbox_drain_pending_at;
+      }
       await this.#updateSlotRunSnapshot(slotRun.id, cleared);
       return true;
     } catch (err) {
@@ -924,11 +1017,9 @@ class PlanDispatcherService {
         }
 
         const overrides = {};
-        // Bug #2 修复支撑:被 inbox_preempted 后退回 pending 时,snapshot 里写了
-        // cumulative_greeted(累计已打数)。retry 时只追打 allocation - cumulative,
-        // 否则一个 slot 被 preempt 一次就可能打到 2x allocation,挤占其他 job 的
-        // BOSS chat quota。已打满(cumulative >= target)的情况由 preempt handler
-        // 提前判定为 completed,这里 desired=0 只可能在 allocation_target=0 时出现。
+        // v3.2 后 source loop 不再被 preempt 中断,cumulative_greeted 历史字段仍保留
+        // 兼容老 snapshot(已写入但还没消费完的旧数据)。新 run 走完即 completed,
+        // 不会出现"打了一半 retry"。desired = allocationTarget。
         const allocationTarget = Number(jobEntry.allocation_target || 0);
         const alreadyGreeted = Number(jobEntry.cumulative_greeted || 0);
         const desired = Math.max(0, allocationTarget - alreadyGreeted);
@@ -995,56 +1086,70 @@ class PlanDispatcherService {
         return false;
       }
 
-      // PRD §6.4.5 红点抢占处理。source loop 检测到未读主动 break,本次 source run
-      // 已经 completeRun 过 (BOSS 配额按实际 greeted 数扣过)。dispatcher 这里:
-      //   1) 在 snapshot 里累加 cumulative_greeted(本次 achievedCount)
-      //   2) 决定 job 后续状态:
-      //      - 已打满 allocation (cumulative >= allocation_target)→ completed
-      //      - 否则 → 退回 pending,下个 tick drain 完后会再进 #runJobInSlot,
-      //        targetCount 自动减去 cumulative_greeted(见上方 desired 计算)
-      //   3) 在 slot snapshot 里标 inbox_drain_pending = true,下一 tick 优先
-      //      调 #runInboxDrain 清完未读再继续推进
-      // Bug #2 修复:历史版本是 markSnapshotJobStatus(... 'completed') —— 第一次
-      // preempt 就直接放弃 job 剩余 allocation,导致 slot 5 这种单 job slot 长时
-      // 间停留 greeted_count=0(今早 09:00-11:00 实际表现)。改为 pending+累计 retry
-      // 后,drain 完会重新进 source loop 把剩余打完。无 retry 上限是有意为之 ——
-      // Bug #1 修复让 drain 真的能把全局 badge 清零,不会陷入"drain 不动 badge → 反复
-      // preempt"的死循环;真正打不完 allocation 时 source loop 自己的 maxRunMs 兜底。
-      // 不在本 tick 直接 drain:浏览器 instance 还没 release,而 followup loop 需要
-      // 自己 acquire 一次。让下一 tick 走干净的 createRun → acquireRunner 流程。
-      if (loopResult?.reason === 'inbox_preempted') {
-        const achieved = Number(loopResult.stats?.achievedCount ?? 0);
-        const prevCumulative = Number(jobEntry.cumulative_greeted || 0);
-        const nextCumulative = prevCumulative + achieved;
-        const allocationTarget = Number(jobEntry.allocation_target || 0);
-        const allocationMet = allocationTarget > 0 && nextCumulative >= allocationTarget;
-        const baseFields = {
-          run_id: runId,
-          inbox_preempted: true,
-          last_preempt_at: new Date().toISOString(),
-          cumulative_greeted: nextCumulative,
-          achieved_count: achieved
-        };
-        const preemptSnap = {
-          ...markSnapshotJobStatus(
-            startSnap,
-            jobEntry.job_id,
-            allocationMet ? 'completed' : 'pending',
-            allocationMet
-              ? { ...baseFields, finished_at: new Date().toISOString(), preempt_give_up_reason: 'allocation_met' }
-              : baseFields
-          ),
-          inbox_drain_pending: true,
-          inbox_drain_pending_at: new Date().toISOString()
-        };
-        await this.#updateSlotRunSnapshot(slotRun.id, preemptSnap);
-        return true;
+      // PRD §6.4.5 v3.2:source / followup loop 收尾时 peek 一次全局 badge。
+      // >0 表示沟通页还有未读会话,标 inbox_drain_pending=true,下一次 tick 走
+      // #runInboxDrain 清掉。source loop 自身不再 probe / 不再 preempt,所以
+      // 这里也没有 inbox_preempted handler,跑完 allocation 直接 completed。
+      //
+      // Retry-on-zero:source loop 末尾 #resetRecommendPageAfterCompletion 会立刻
+      // navigateTo 到 recommend 页面,新页面 DOM 还在加载、`.menu-chat-badge` 可能
+      // 尚未渲染。第一次 peek 容易拿到 null(被 peekChatUnreadCount 解读为 0)。
+      // 实测 run 384 → post-loop peek=0 但实际 badge=454。retry 5 次 × 800ms 让页面
+      // 完成 hydrate;若 5 次都是 0,认为真的没未读。
+      let residualBadge = 0;
+      let peekError = null;
+      let peekAttempts = 0;
+      if (perInstanceRunner && typeof perInstanceRunner.peekChatUnreadCount === 'function') {
+        const maxAttempts = 5;
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+          if (attempt > 0) {
+            await new Promise((r) => setTimeout(r, 800));
+          }
+          peekAttempts = attempt + 1;
+          try {
+            const peek = await perInstanceRunner.peekChatUnreadCount({ runId });
+            residualBadge = Number(peek?.count || 0);
+            peekError = null;
+            if (residualBadge > 0) break;             // 非 0 即可,无需继续
+          } catch (err) {
+            peekError = err?.message || String(err);
+            console.warn(`[plan-dispatcher] post-loop peek attempt ${peekAttempts} failed for run ${runId}: ${peekError}`);
+          }
+        }
+      } else {
+        peekError = 'no_runner_or_method';
       }
+      try {
+        await this.agentService.recordRunEvent({
+          runId,
+          eventId: `plan-postloop-peek:${runId}`,
+          occurredAt: new Date().toISOString(),
+          eventType: 'plan_postloop_badge_peek',
+          stage: 'plan_dispatcher',
+          message: peekError
+            ? `post-loop badge peek failed: ${peekError}`
+            : `post-loop badge peek: ${residualBadge} (attempts=${peekAttempts})`,
+          payload: {
+            planSlotRunId: slotRun.id,
+            slotType,
+            badge: residualBadge,
+            peekAttempts,
+            peekError: peekError || null,
+            hasRunner: Boolean(perInstanceRunner),
+            instanceId: perInstanceId
+          }
+        });
+      } catch (_) { /* event 失败不阻塞主流程 */ }
 
       const finalSnap = markSnapshotJobStatus(startSnap, jobEntry.job_id, 'completed', {
         finished_at: new Date().toISOString(),
         run_id: runId
       });
+      if (residualBadge > 0) {
+        finalSnap.inbox_drain_pending = true;
+        finalSnap.inbox_drain_pending_at = new Date().toISOString();
+        finalSnap.inbox_drain_pending_residual = residualBadge;
+      }
       await this.#updateSlotRunSnapshot(slotRun.id, finalSnap);
       return true;
     } catch (err) {
