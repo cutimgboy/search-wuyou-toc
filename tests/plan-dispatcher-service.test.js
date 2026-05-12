@@ -140,7 +140,7 @@ test('buildSnapshotJobs greeting 带 allocation_target，followup 为 null', () 
 
 // ── 服务级：tickForHr 关键路径 ─────────────────────────────────────────
 
-function makeFakePool({ activePlans = [], bossAccountId = 200, slotRunRow = null, jobsByJobId = new Map(), hrActiveJobs = [] } = {}) {
+function makeFakePool({ activePlans = [], bossAccountId = 200, slotRunRow = null, jobsByJobId = new Map(), hrActiveJobs = [], drainPendingCarry = null } = {}) {
   const calls = [];
   // mutable holder so tests can mutate snapshot via update statements (mirroring real pool)
   const state = { slotRunRow };
@@ -204,6 +204,10 @@ function makeFakePool({ activePlans = [], bossAccountId = 200, slotRunRow = null
       // inbox_drain 用：列出该 HR 名下所有 active job
       if (/^select id, job_key, boss_encrypt_job_id from jobs where hr_account_id/i.test(trimmed)) {
         return { rows: hrActiveJobs };
+      }
+      // 跨 slot 继承 drain_pending(#enterSlot 调用)
+      if (/^select snapshot from plan_slot_runs.*inbox_drain_pending/i.test(trimmed)) {
+        return { rows: drainPendingCarry ? [{ snapshot: drainPendingCarry }] : [] };
       }
       throw new Error(`Unexpected SQL in test: ${trimmed}`);
     }
@@ -737,6 +741,89 @@ test('v3.2 drain 残留续命:drain 跑完 badge 仍 >0 → 保留 inbox_drain_p
   assert.equal(lastSnap.inbox_drain_pending, true);
   assert.equal(lastSnap.inbox_drain_last_residual, 345);
   assert.ok(lastSnap.inbox_drain_last_at);
+});
+
+test('v3.2 drain 跨 slot 继承:slot 切换时新 slot_run 继承上一 slot 的 inbox_drain_pending', async () => {
+  // 实证 run 405→406:slot 8 drain 跑完 residual=270,slot 9 起 greeting 而不是
+  // 续 drain —— 因为新 slot_run 22 snapshot 里没有 drain_pending。drain 是 HR 全局
+  // 任务,不绑定 slot 生命周期,新 slot 进入时必须把当天还没清干净的 pending 带过来。
+  const newSlot = {
+    id: 11,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [true, true, true, true, true, true, true],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [newSlot] }; }
+  };
+  // 当前没 slot_run(新 slot 刚开始),carry 当天上一个 slot_run 的 pending
+  const pool = makeFakePool({
+    bossAccountId: 200,
+    slotRunRow: null,
+    jobsByJobId: new Map([[100, 'job_a']]),
+    drainPendingCarry: {
+      inbox_drain_pending: true,
+      inbox_drain_pending_at: '2026-01-07T02:30:00Z',
+      inbox_drain_pending_residual: 270
+    }
+  });
+  const dispatcher = new PlanDispatcherService({
+    pool, planService,
+    agentService: {
+      async createRun() { return { id: 1 }; },
+      async recordRunEvent() {},
+      async markRunStarted() { return { ok: true, updated: 1 }; }
+    },
+    quotaService: { async syncWithRetry() { return { ok: true }; } },
+    rng: () => 0.5
+  });
+  await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
+
+  // 新 slot_run insert 时 snapshot 必须带上 carry 过来的 drain_pending
+  const insertCall = pool.calls.find((c) => /^insert into plan_slot_runs/i.test(c.sql));
+  assert.ok(insertCall, 'enterSlot 必须 insert 新 slot_run');
+  const newSnap = insertCall.params[3];
+  assert.equal(newSnap.inbox_drain_pending, true, '新 slot_run 必须继承 pending');
+  assert.equal(newSnap.inbox_drain_pending_residual, 270);
+  assert.equal(newSnap.inbox_drain_pending_at, '2026-01-07T02:30:00Z',
+    '继承时保留原始 pending_at 时间戳,反映积压实际产生时间');
+});
+
+test('v3.2 drain 跨 slot 继承:上一 slot 已清干净 → 新 slot_run 不带 drain_pending', async () => {
+  const newSlot = {
+    id: 11,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [true, true, true, true, true, true, true],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [newSlot] }; }
+  };
+  const pool = makeFakePool({
+    bossAccountId: 200,
+    slotRunRow: null,
+    jobsByJobId: new Map([[100, 'job_a']]),
+    drainPendingCarry: null  // 上一个 slot 已经清干净
+  });
+  const dispatcher = new PlanDispatcherService({
+    pool, planService,
+    agentService: {
+      async createRun() { return { id: 1 }; },
+      async recordRunEvent() {},
+      async markRunStarted() { return { ok: true, updated: 1 }; }
+    },
+    quotaService: { async syncWithRetry() { return { ok: true }; } },
+    rng: () => 0.5
+  });
+  await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
+
+  const insertCall = pool.calls.find((c) => /^insert into plan_slot_runs/i.test(c.sql));
+  const newSnap = insertCall.params[3];
+  assert.equal(newSnap.inbox_drain_pending, undefined, '没有 carry 时不带 pending 标记');
 });
 
 test('v3.2 drain maxThreads 默认 100,可通过 inboxDrainMaxThreads 配置覆盖', async () => {

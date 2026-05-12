@@ -358,6 +358,29 @@ class PlanDispatcherService {
       jobs: ordered
     };
 
+    // PRD §6.4.5:inbox drain 是 HR 全局任务,不绑定 slot 生命周期。slot 切换时
+    // 把上一个 slot_run 上未清干净的 inbox_drain_pending 带到新 slot_run,
+    // 否则红点积压(residualBadge>0)会卡死在已过期的 slot_run 上,
+    // 新 slot 直接派 greeting 不会再 drain(实证 run 405→406:slot 8 drain 后
+    // residual=270,slot 9 起 greeting 而不是续 drain)。
+    const carryRes = await this.pool.query(
+      `select snapshot from plan_slot_runs
+        where plan_id = $1
+          and run_date = current_date
+          and snapshot @> '{"inbox_drain_pending": true}'
+        order by id desc
+        limit 1`,
+      [plan.id]
+    );
+    if (carryRes.rows[0]?.snapshot?.inbox_drain_pending) {
+      baseSnapshot.inbox_drain_pending = true;
+      baseSnapshot.inbox_drain_pending_at = carryRes.rows[0].snapshot.inbox_drain_pending_at
+        || new Date().toISOString();
+      if (carryRes.rows[0].snapshot.inbox_drain_pending_residual !== undefined) {
+        baseSnapshot.inbox_drain_pending_residual = carryRes.rows[0].snapshot.inbox_drain_pending_residual;
+      }
+    }
+
     // PRD §6.5.1 + §6.5.3：Greeting Slot 进入瞬间触发 Sync(retry-then-skip)。
     // 失败 → 写一行 status='skipped'、snapshot.skip_reason='quota_sync_failed' 的
     //   plan_slot_run，避免本 tick 反复重试，让审计可见。
