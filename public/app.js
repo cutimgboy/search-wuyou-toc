@@ -87,6 +87,8 @@ const state = {
     jobKey: '',
     status: '',
     resumeState: '',
+    phoneState: '',
+    wechatState: '',
     keyword: '',
     page: 1,
     pageSize: 20
@@ -966,6 +968,8 @@ async function fetchCandidates() {
     jobKey: state.candidateQuery.jobKey,
     status: state.candidateQuery.status,
     resumeState: state.candidateQuery.resumeState,
+    phoneState: state.candidateQuery.phoneState,
+    wechatState: state.candidateQuery.wechatState,
     keyword: state.candidateQuery.keyword.trim(),
     page: String(state.candidateQuery.page),
     pageSize: String(state.candidateQuery.pageSize)
@@ -4496,6 +4500,18 @@ function renderCandidates() {
             </select>
           </label>
           <label class="form-field">
+            <span class="form-label">${escapeHtml(tt('candidates.filter.phoneLabel'))}</span>
+            <select onchange="updateCandidateFilter('phoneState', this.value)">
+              ${renderCandidateSelectOptions(getContactStateOptions('phone'), state.candidateQuery.phoneState)}
+            </select>
+          </label>
+          <label class="form-field">
+            <span class="form-label">${escapeHtml(tt('candidates.filter.wechatLabel'))}</span>
+            <select onchange="updateCandidateFilter('wechatState', this.value)">
+              ${renderCandidateSelectOptions(getContactStateOptions('wechat'), state.candidateQuery.wechatState)}
+            </select>
+          </label>
+          <label class="form-field">
             <span class="form-label">${escapeHtml(tt('candidates.filter.keywordLabel'))}</span>
             <input
               type="text"
@@ -4550,6 +4566,26 @@ function getResumeStateOptions() {
   ];
 }
 
+function getContactStateOptions(type) {
+  const allKey = type === 'wechat' ? 'candidates.filter.allWechat' : 'candidates.filter.allPhone';
+  return [
+    { value: '', label: tt(allKey) },
+    { value: 'collected', label: tt('candidates.filter.contactCollected') },
+    { value: 'not_collected', label: tt('candidates.filter.contactNotCollected') }
+  ];
+}
+
+function formatContactStateFilter(type, value) {
+  const prefix = type === 'wechat' ? tt('candidates.filter.wechatLabel') : tt('candidates.filter.phoneLabel');
+  if (value === 'collected') {
+    return tt('candidates.filter.contactChip', { label: prefix, state: tt('candidates.filter.contactCollected') });
+  }
+  if (value === 'not_collected') {
+    return tt('candidates.filter.contactChip', { label: prefix, state: tt('candidates.filter.contactNotCollected') });
+  }
+  return '';
+}
+
 function isCandidateDownloadMode() {
   return state.candidateSelectionMode === 'download';
 }
@@ -4584,6 +4620,8 @@ function navigateToCandidates(filters) {
     jobKey: '',
     status: '',
     resumeState: '',
+    phoneState: '',
+    wechatState: '',
     keyword: '',
     page: 1,
     ...filters
@@ -4608,6 +4646,8 @@ function resetCandidateFilters() {
     jobKey: '',
     status: '',
     resumeState: isCandidateDownloadMode() ? 'downloaded' : '',
+    phoneState: '',
+    wechatState: '',
     keyword: '',
     page: 1
   };
@@ -4664,7 +4704,7 @@ function changeCandidatePageSize(pageSize) {
 }
 
 function renderCandidateListSummary() {
-  const { jobKey, status, resumeState, keyword } = state.candidateQuery;
+  const { jobKey, status, resumeState, phoneState, wechatState, keyword } = state.candidateQuery;
   const activeFilters = isCandidateDownloadMode() ? [tt('candidates.bulk.downloadMode')] : [];
 
   if (jobKey) {
@@ -4678,6 +4718,14 @@ function renderCandidateListSummary() {
 
   if (resumeState && !(isCandidateDownloadMode() && resumeState === 'downloaded')) {
     activeFilters.push(formatResumeState(resumeState));
+  }
+
+  if (phoneState) {
+    activeFilters.push(formatContactStateFilter('phone', phoneState));
+  }
+
+  if (wechatState) {
+    activeFilters.push(formatContactStateFilter('wechat', wechatState));
   }
 
   if (keyword.trim()) {

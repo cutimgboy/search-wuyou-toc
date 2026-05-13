@@ -3,7 +3,7 @@ class CandidateService {
     this.pool = pool;
   }
 
-  async listCandidates({ jobKey, status, resumeState, keyword, page = 1, pageSize = 20, hrAccountId, departmentId, includeHrName } = {}) {
+  async listCandidates({ jobKey, status, resumeState, phoneState, wechatState, keyword, page = 1, pageSize = 20, hrAccountId, departmentId, includeHrName } = {}) {
     const normalizedPage = Math.max(Number(page) || 1, 1);
     const normalizedPageSize = Math.min(Math.max(Number(pageSize) || 20, 1), 100);
     const offset = (normalizedPage - 1) * normalizedPageSize;
@@ -24,6 +24,9 @@ class CandidateService {
       values.push(resumeState);
       conditions.push(`jc.resume_state = $${values.length}`);
     }
+
+    addContactStateCondition(conditions, 'p.phone', 'p.phone_collected_at', phoneState);
+    addContactStateCondition(conditions, 'p.wechat', 'p.wechat_collected_at', wechatState);
 
     if (keyword) {
       values.push(`%${keyword.trim()}%`);
@@ -293,6 +296,14 @@ class CandidateService {
     );
 
     return result.rows;
+  }
+}
+
+function addContactStateCondition(conditions, valueColumn, collectedAtColumn, state) {
+  if (state === 'collected') {
+    conditions.push(`(nullif(btrim(${valueColumn}), '') is not null or ${collectedAtColumn} is not null)`);
+  } else if (state === 'not_collected') {
+    conditions.push(`(nullif(btrim(${valueColumn}), '') is null and ${collectedAtColumn} is null)`);
   }
 }
 

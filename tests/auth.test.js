@@ -275,6 +275,29 @@ test('CandidateService.listCandidates filters by hrAccountId', async () => {
   assert.ok(capturedSql.includes('hr_account_id'));
 });
 
+test('CandidateService.listCandidates filters by collected contact states', async () => {
+  const { CandidateService } = require('../src/services/candidate-service');
+  const capturedQueries = [];
+  const mockPool = {
+    query(sql, values) {
+      capturedQueries.push({ sql, values: values || [] });
+      if (sql.includes('count(*)')) {
+        return { rows: [{ total: 0 }] };
+      }
+      return { rows: [] };
+    }
+  };
+
+  const svc = new CandidateService({ pool: mockPool });
+  await svc.listCandidates({ phoneState: 'collected', wechatState: 'not_collected' });
+
+  const listSql = capturedQueries[capturedQueries.length - 1].sql;
+  assert.ok(listSql.includes("nullif(btrim(p.phone), '') is not null"));
+  assert.ok(listSql.includes('p.phone_collected_at is not null'));
+  assert.ok(listSql.includes("nullif(btrim(p.wechat), '') is null"));
+  assert.ok(listSql.includes('p.wechat_collected_at is null'));
+});
+
 test('SchedulerService.listSchedules filters by hrAccountId', async () => {
   const { SchedulerService } = require('../src/services/scheduler-service');
   let capturedSql = '';

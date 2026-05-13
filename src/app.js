@@ -1331,6 +1331,8 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         jobKey: req.query.jobKey,
         status: req.query.status,
         resumeState: req.query.resumeState,
+        phoneState: req.query.phoneState,
+        wechatState: req.query.wechatState,
         keyword: req.query.keyword,
         page: req.query.page ? Number(req.query.page) : undefined,
         pageSize: req.query.pageSize ? Number(req.query.pageSize) : undefined,

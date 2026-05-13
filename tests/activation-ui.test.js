@@ -58,3 +58,20 @@ test('authenticated app exposes page based version update controls on system hea
   // Card title now lives in the locale dictionary.
   assert.match(zhLocale, /页面在线升级/);
 });
+
+test('candidate list exposes phone and wechat acquisition filters', () => {
+  const app = readPublic('app.js');
+  const zhLocale = readPublic('locales/zh.js');
+  const enLocale = readPublic('locales/en.js');
+
+  assert.match(app, /phoneState: ''/);
+  assert.match(app, /wechatState: ''/);
+  assert.ok(app.includes("updateCandidateFilter('phoneState', this.value)"));
+  assert.ok(app.includes("updateCandidateFilter('wechatState', this.value)"));
+  assert.ok(app.includes("getContactStateOptions('phone')"));
+  assert.ok(app.includes("getContactStateOptions('wechat')"));
+  assert.ok(zhLocale.includes("'candidates.filter.phoneLabel': '手机号'"));
+  assert.ok(zhLocale.includes("'candidates.filter.wechatLabel': '微信号'"));
+  assert.ok(enLocale.includes("'candidates.filter.phoneLabel': 'Phone'"));
+  assert.ok(enLocale.includes("'candidates.filter.wechatLabel': 'WeChat'"));
+});

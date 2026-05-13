@@ -411,7 +411,7 @@ test('GET /api/candidates returns paginated candidate payload with filters', asy
   });
 
   const response = await request(app)
-    .get('/api/candidates?page=2&pageSize=20&jobKey=java_backend&status=responded&resumeState=received&keyword=%E5%BC%A0');
+    .get('/api/candidates?page=2&pageSize=20&jobKey=java_backend&status=responded&resumeState=received&phoneState=collected&wechatState=not_collected&keyword=%E5%BC%A0');
 
   assert.equal(response.status, 200);
   assert.equal(capturedFilters.page, 2);
@@ -419,6 +419,8 @@ test('GET /api/candidates returns paginated candidate payload with filters', asy
   assert.equal(capturedFilters.jobKey, 'java_backend');
   assert.equal(capturedFilters.status, 'responded');
   assert.equal(capturedFilters.resumeState, 'received');
+  assert.equal(capturedFilters.phoneState, 'collected');
+  assert.equal(capturedFilters.wechatState, 'not_collected');
   assert.equal(capturedFilters.keyword, '张');
   assert.equal(response.body.items[0].id, 101);
   assert.equal(response.body.items[0].phone, '13800138000');
