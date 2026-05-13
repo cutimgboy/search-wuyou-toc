@@ -279,13 +279,31 @@ const state = {
 // 周显示顺序：周一..周日 对应 dow 索引序列（与 JS Date.getDay() 一致）
 const PLAN_DOW_DISPLAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
+const PLAN_SLOT_INTERACTION_TYPES_ALLOWED = ['request_resume', 'exchange_phone', 'exchange_wechat'];
+
+function sanitizePlanSlotInteractionTypes(value) {
+  const seen = new Set();
+  const out = [];
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (PLAN_SLOT_INTERACTION_TYPES_ALLOWED.includes(item) && !seen.has(item)) {
+        seen.add(item);
+        out.push(item);
+      }
+    }
+  }
+  return out.length ? out : ['request_resume'];
+}
+
 function createEmptyPlanSlotDrawerForm() {
   return {
     slotType: 'greeting',
     applicableDays: [false, false, false, false, false, false, false],
     startTime: '',  // "HH:MM"
     endTime: '',    // "HH:MM"
-    jobs: []        // [{ jobId, allocation, position }]
+    // followup 时每行 job 携带 interactionTypes(['request_resume'|'exchange_phone'|'exchange_wechat']),
+    // greeting 时忽略 interactionTypes
+    jobs: []        // [{ jobId, allocation, position, interactionTypes? }]
   };
 }
 
@@ -8760,14 +8778,30 @@ function renderPlanSlotDrawer() {
         </div>
       `;
     }
-    // followup：拖拽手柄 + ①②③ 序号 + 名字 + 移除（无 allocation 输入）
+    // followup：拖拽手柄 + ①②③ 序号 + 名字 + 移除（无 allocation 输入），并在下一行显示交互方式 chips
     const circled = ['①','②','③','④','⑤','⑥','⑦','⑧','⑨','⑩'][idx] || `(${idx + 1})`;
+    const rowInteraction = sanitizePlanSlotInteractionTypes(row.interactionTypes);
+    const interactionOptions = [
+      { value: 'request_resume', labelKey: 'action.requestResume' },
+      { value: 'exchange_phone', labelKey: 'action.exchangePhone' },
+      { value: 'exchange_wechat', labelKey: 'action.exchangeWechat' }
+    ];
+    const chipsHtml = interactionOptions.map((opt) => {
+      const on = rowInteraction.includes(opt.value);
+      return `<span onclick="togglePlanSlotJobInteractionType(${idx}, '${opt.value}')" style="display:inline-flex;align-items:center;padding:4px 8px;margin-right:6px;border:1px solid ${on ? '#423eec' : '#d4d4d4'};background:${on ? '#423eec' : '#fff'};color:${on ? '#fff' : '#171717'};border-radius:4px;font-size:11px;cursor:pointer;">${escapeHtml(tt(opt.labelKey))}</span>`;
+    }).join('');
     return `
-      <div style="display:grid;grid-template-columns:24px 28px 1fr 70px;gap:8px;align-items:center;padding:8px 10px;background:#f3f3f3;border-radius:6px;margin-top:6px;">
-        <span style="color:#a1a1a1;text-align:center;cursor:grab;" title="${escapeHtml(tt('agentSchedule.drawer.dragHint'))}">⋮⋮</span>
-        <span style="font-weight:600;color:#423eec;text-align:center;">${circled}</span>
-        <span style="font-weight:500;">${escapeHtml(jobName)}</span>
-        <button class="button-secondary button-compact" onclick="removePlanSlotJob(${idx})">${escapeHtml(tt('common.action.remove'))}</button>
+      <div style="padding:8px 10px;background:#f3f3f3;border-radius:6px;margin-top:6px;">
+        <div style="display:grid;grid-template-columns:24px 28px 1fr 70px;gap:8px;align-items:center;">
+          <span style="color:#a1a1a1;text-align:center;cursor:grab;" title="${escapeHtml(tt('agentSchedule.drawer.dragHint'))}">⋮⋮</span>
+          <span style="font-weight:600;color:#423eec;text-align:center;">${circled}</span>
+          <span style="font-weight:500;">${escapeHtml(jobName)}</span>
+          <button class="button-secondary button-compact" onclick="removePlanSlotJob(${idx})">${escapeHtml(tt('common.action.remove'))}</button>
+        </div>
+        <div style="margin-top:6px;padding-left:60px;display:flex;align-items:center;flex-wrap:wrap;">
+          <span class="muted" style="font-size:11px;margin-right:8px;">${escapeHtml(tt('schedule.field.interactionTypes'))}:</span>
+          ${chipsHtml}
+        </div>
       </div>
     `;
   }).join('');
@@ -8803,6 +8837,7 @@ function renderPlanSlotDrawer() {
       <div style="margin-top:2px;font-size:11px;color:#686868;">${escapeHtml(tt('agentSchedule.drawer.jobs.followupFooterNote'))}</div>
     </div>`;
   }
+
 
   // 必填项校验：开始 < 结束 + 至少一个适用日 + 至少一个岗位（greeting 还需要 allocation > 0）
   const startMinValid = planHHMMToMinute(form.startTime);
@@ -8890,7 +8925,8 @@ function openPlanSlotDrawer(mode, slotId) {
         jobs: (slot.jobs || []).map((j, idx) => ({
           jobId: j.job_id,
           allocation: j.allocation || 0,
-          position: Number.isFinite(j.position) ? j.position : idx
+          position: Number.isFinite(j.position) ? j.position : idx,
+          interactionTypes: sanitizePlanSlotInteractionTypes(j.metadata?.interactionTypes)
         }))
       }
     };
@@ -8954,11 +8990,34 @@ function addPlanSlotJobFromSelect() {
   const jobId = Number(sel.value);
   const existing = state.planSlotDrawer.form.jobs;
   if (existing.some((j) => Number(j.jobId) === jobId)) return; // 去重
+  const isGreeting = state.planSlotDrawer.form.slotType === PLAN_SLOT_TYPE_GREETING;
   state.planSlotDrawer.form.jobs = existing.concat([{
     jobId,
-    allocation: state.planSlotDrawer.form.slotType === PLAN_SLOT_TYPE_GREETING ? 5 : 0,
-    position: existing.length
+    allocation: isGreeting ? 5 : 0,
+    position: existing.length,
+    interactionTypes: isGreeting ? undefined : ['request_resume']
   }]);
+  render();
+}
+
+function togglePlanSlotJobInteractionType(idx, value) {
+  if (!PLAN_SLOT_INTERACTION_TYPES_ALLOWED.includes(value)) return;
+  const jobs = state.planSlotDrawer.form.jobs.slice();
+  const row = jobs[idx];
+  if (!row) return;
+  const current = sanitizePlanSlotInteractionTypes(row.interactionTypes);
+  const pos = current.indexOf(value);
+  let next;
+  if (pos >= 0) {
+    next = current.slice();
+    next.splice(pos, 1);
+    // 至少保留一个,默认回落 request_resume
+    if (next.length === 0) next = ['request_resume'];
+  } else {
+    next = current.concat([value]);
+  }
+  jobs[idx] = { ...row, interactionTypes: next };
+  state.planSlotDrawer.form.jobs = jobs;
   render();
 }
 
@@ -9057,6 +9116,7 @@ async function saveSlot() {
     return;
   }
 
+  const isFollowup = form.slotType === PLAN_SLOT_TYPE_FOLLOWUP;
   const body = {
     slotType: form.slotType,
     startMinute,
@@ -9064,8 +9124,11 @@ async function saveSlot() {
     applicableDays: form.applicableDays,
     jobs: (form.jobs || []).map((j, idx) => ({
       jobId: Number(j.jobId),
-      allocation: form.slotType === PLAN_SLOT_TYPE_GREETING ? Number(j.allocation || 0) : null,
-      position: Number.isFinite(j.position) ? j.position : idx
+      allocation: isFollowup ? null : Number(j.allocation || 0),
+      position: Number.isFinite(j.position) ? j.position : idx,
+      metadata: isFollowup
+        ? { interactionTypes: sanitizePlanSlotInteractionTypes(j.interactionTypes) }
+        : {}
     }))
   };
 

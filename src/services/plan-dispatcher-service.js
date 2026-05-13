@@ -128,7 +128,12 @@ function buildSnapshotJobs({ slotJobs, slotType, rng = Math.random }) {
     allocation_original: slotType === 'greeting' ? Number(j.allocation || 0) : null,
     allocation_target: slotType === 'greeting' ? fluctuateAllocation(j.allocation, rng) : null,
     position: Number(j.position || 0),
-    status: 'pending'
+    status: 'pending',
+    // 冻结 plan_slot_jobs.metadata 进 snapshot,避免 slot/job 后续被改但本次 run 仍要按
+    // "进入瞬间的配置"执行。followup 用到 metadata.interactionTypes(每岗位独立交互方式)。
+    metadata: (j.metadata && typeof j.metadata === 'object' && !Array.isArray(j.metadata))
+      ? { ...j.metadata }
+      : {}
   }));
 }
 
@@ -1094,6 +1099,13 @@ class PlanDispatcherService {
         }
       } else if (slotType === 'followup' && this.followupLoopService) {
         const followupArgs = { runId, jobKey, mode: 'followup', bossCliRunner: perInstanceRunner };
+        // plan_slot_jobs.metadata.interactionTypes 已经在 buildSnapshotJobs 阶段冻进 jobEntry,
+        // 这里按"每岗位独立交互方式"透传给 followupLoopService。空/缺失时 followupLoopService
+        // 自己会兜底 ['request_resume'],跟自动化调度路径(scheduler-service 894)的行为对齐。
+        const jobInteraction = jobEntry?.metadata?.interactionTypes;
+        if (Array.isArray(jobInteraction) && jobInteraction.length > 0) {
+          followupArgs.interactionTypes = jobInteraction;
+        }
         if (this.taskLock?.heartbeat) {
           followupArgs.heartbeat = () => this.taskLock.heartbeat(runId);
         }

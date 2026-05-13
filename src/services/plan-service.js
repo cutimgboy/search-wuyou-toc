@@ -12,6 +12,23 @@
 //   value 为空数组表示该日不上班。
 
 const DOW_COUNT = 7;
+const SLOT_INTERACTION_TYPES_ALLOWED = ['request_resume', 'exchange_phone', 'exchange_wechat'];
+
+// followup slot 的 metadata.interactionTypes：去重 + 过滤非法值，至少保留一个，空兜底 request_resume。
+// greeting slot 不消费 interactionTypes，调用方应跳过本函数。
+function sanitizeSlotInteractionTypes(value) {
+  const seen = new Set();
+  const out = [];
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (SLOT_INTERACTION_TYPES_ALLOWED.includes(item) && !seen.has(item)) {
+        seen.add(item);
+        out.push(item);
+      }
+    }
+  }
+  return out.length ? out : ['request_resume'];
+}
 
 class PlanValidationError extends Error {
   constructor(code, message, details) {
@@ -148,6 +165,10 @@ class PlanService {
     const effectiveDays = isV31Mode ? [true, true, true, true, true, true, true] : applicableDays;
     this.#validateSlotShape({ slotType, startMinute, endMinute, applicableDays: effectiveDays, jobs });
 
+    // slot.metadata 透传(目前没字段消费,但保留扩展位)。
+    // interactionTypes 已迁移到 per-job (plan_slot_jobs.metadata),不再读 slot 级。
+    const effectiveSlotMetadata = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? { ...metadata } : {};
+
     if (workWindowsByDow) {
       if (isV31Mode) {
         this.#assertSlotReachable({ startMinute, endMinute, workWindowsByDow });
@@ -186,7 +207,7 @@ class PlanService {
             where id = $1
               and plan_id = $7
             returning *`,
-          [slotId, slotType, startMinute, endMinute, effectiveDays, metadata, planId]
+          [slotId, slotType, startMinute, endMinute, effectiveDays, effectiveSlotMetadata, planId]
         );
         if (!update.rows[0]) throw new PlanValidationError('slot_not_found');
         slotRow = update.rows[0];
@@ -197,21 +218,32 @@ class PlanService {
              (plan_id, slot_type, start_minute, end_minute, applicable_days, metadata)
            values ($1, $2, $3, $4, $5, $6)
            returning *`,
-          [planId, slotType, startMinute, endMinute, effectiveDays, metadata]
+          [planId, slotType, startMinute, endMinute, effectiveDays, effectiveSlotMetadata]
         );
         slotRow = insert.rows[0];
       }
 
       for (let i = 0; i < jobs.length; i += 1) {
         const job = jobs[i];
+        // followup 时 sanitize job.metadata.interactionTypes;greeting 时丢弃(不消费),
+        // 保持 plan_slot_jobs.metadata 干净。
+        const rawMeta = job.metadata && typeof job.metadata === 'object' && !Array.isArray(job.metadata)
+          ? { ...job.metadata }
+          : {};
+        if (slotType === 'followup') {
+          rawMeta.interactionTypes = sanitizeSlotInteractionTypes(rawMeta.interactionTypes);
+        } else if ('interactionTypes' in rawMeta) {
+          delete rawMeta.interactionTypes;
+        }
         await client.query(
-          `insert into plan_slot_jobs (slot_id, job_id, allocation, position)
-           values ($1, $2, $3, $4)`,
+          `insert into plan_slot_jobs (slot_id, job_id, allocation, position, metadata)
+           values ($1, $2, $3, $4, $5)`,
           [
             slotRow.id,
             job.jobId,
             slotType === 'greeting' ? Number(job.allocation || 0) : null,
-            Number.isFinite(job.position) ? Number(job.position) : i
+            Number.isFinite(job.position) ? Number(job.position) : i,
+            rawMeta
           ]
         );
       }
