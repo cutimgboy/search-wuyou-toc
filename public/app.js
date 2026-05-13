@@ -177,7 +177,8 @@ const state = {
     showLiveView: false,
     browserFocus: false,
     consoleTitle: '',
-    standbyMessage: ''
+    standbyMessage: '',
+    readOnly: false
   },
   adminModalOpenId: '',
   adminModalForms: {
@@ -243,8 +244,61 @@ const state = {
   taskRunsLoading: false,
   taskRunsLoaded: false,
   taskRunDetail: { open: false, runId: null, loading: false, error: '', events: [], run: null },
+  // ── Agent 排班（灵活化编排寻源 V3，骨架阶段）──────────────────────────
+  // 后端 PlanService + work-config-by-dow API 已就绪；UI 仅做最小骨架。
+  // dow 索引与 JS Date.getDay() 对齐：0=周日 .. 6=周六，本周展示按周一→周日。
+  plan: {
+    item: null,           // GET /api/plans/me 的 .item（含 slots）
+    bossAccountId: null,  // GET /api/plans/me 的 .bossAccountId
+    loading: false,
+    error: ''
+  },
+  // PIP 三态（PRD §6.6.3）：HR 主动控制的运行态。
+  // pause_state: 'running' | 'paused' | 'pip_upserting'
+  // view_mode:   'normal'  | 'read_only'
+  runtimeState: {
+    item: null,
+    busy: false,
+    error: ''
+  },
+  workConfigByDow: {
+    item: null,           // GET /api/work-config/by-dow 的 .item
+    saving: false,
+    error: ''
+  },
+  // PRD §6.5：BOSS 配额快照（含手动兜底字段）。chat 是打招呼配额，view 是看简历额度。
+  quotaState: { item: null, error: '' },
+  // PRD §6.4：当前正在执行的 Slot + Job（plan_slot_runs running 行 + snapshot.jobs[status=running]）
+  planCurrentRun: { item: null, error: '' },
+  // plan_slot_runs（最近 50 条）：用于推导每个 slot 今日运行态（pending/running/completed/skipped）
+  planExecutions: { items: [] },
+  planSlotDrawer: createEmptyPlanSlotDrawerState(),
   overviewPollTimer: null
 };
+
+// 周显示顺序：周一..周日 对应 dow 索引序列（与 JS Date.getDay() 一致）
+const PLAN_DOW_DISPLAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+
+function createEmptyPlanSlotDrawerForm() {
+  return {
+    slotType: 'greeting',
+    applicableDays: [false, false, false, false, false, false, false],
+    startTime: '',  // "HH:MM"
+    endTime: '',    // "HH:MM"
+    jobs: []        // [{ jobId, allocation, position }]
+  };
+}
+
+function createEmptyPlanSlotDrawerState() {
+  return {
+    open: false,
+    mode: 'create',     // 'create' | 'edit'
+    slotId: null,
+    saving: false,
+    error: '',
+    form: createEmptyPlanSlotDrawerForm()
+  };
+}
 
 const OVERVIEW_POLL_INTERVAL_MS = 5000;
 
@@ -462,6 +516,7 @@ const titleKeys = {
   'admin-diagnostics': ['page.adminDiagnostics.eyebrow', 'page.adminDiagnostics.title', 'page.adminDiagnostics.desc'],
   jobs: ['page.jobs.eyebrow', 'page.jobs.title', 'page.jobs.desc'],
   candidates: ['page.candidates.eyebrow', 'page.candidates.title', 'page.candidates.desc'],
+  'agent-schedule': ['page.agentSchedule.eyebrow', 'page.agentSchedule.title', 'page.agentSchedule.desc'],
   automation: ['page.automation.eyebrow', 'page.automation.title', 'page.automation.desc'],
   'task-runs': ['page.taskRuns.eyebrow', 'page.taskRuns.title', 'page.taskRuns.desc'],
   health: ['page.health.eyebrow', 'page.health.title', 'page.health.desc']
@@ -524,6 +579,7 @@ function getNavItems() {
     item('command', 'nav.command.title', 'nav.command.desc'),
     item('jobs', 'nav.jobs.title', 'nav.jobs.desc'),
     item('candidates', 'nav.candidates.title', 'nav.candidates.desc'),
+    item('agent-schedule', 'nav.agentSchedule.title', 'nav.agentSchedule.desc'),
     item('automation', 'nav.automation.title', 'nav.automation.desc'),
     item('task-runs', 'nav.taskRuns.title', 'nav.taskRuns.desc'),
     item('health', 'nav.health.title', 'nav.health.desc')
@@ -816,16 +872,37 @@ async function loadData() {
   render();
 
   try {
-    const [schedules, summary, jobs, candidates, workConfigResult] = await Promise.all([
+    const [schedules, summary, jobs, candidates, workConfigResult, planResult, workConfigByDowResult, runtimeStateResult, quotaStateResult, planCurrentRunResult, planExecutionsResult] = await Promise.all([
       fetchJson('/api/schedules'),
       fetchJson('/api/dashboard/summary'),
       fetchJson('/api/jobs'),
       fetchCandidates(),
-      fetchJson('/api/work-config').catch(() => ({ item: null }))
+      fetchJson('/api/work-config').catch(() => ({ item: null })),
+      // Agent 排班相关：失败时降级为空，避免阻塞主流程
+      fetchJson('/api/plans/me').catch(() => ({ item: null, bossAccountId: null })),
+      fetchJson('/api/work-config/by-dow').catch(() => ({ item: null })),
+      // PIP 三态：失败时降级为 null（旧 deployment / 没绑定 BOSS 账号）
+      fetchJson('/api/runtime-state/me').catch(() => ({ item: null })),
+      // 配额 + 当前执行 + plan_slot_runs（用于 slot 状态推导）：均失败兜底为空
+      fetchJson('/api/quota/state').catch(() => null),
+      fetchJson('/api/plans/me/current').catch(() => ({ item: null })),
+      fetchJson('/api/plans/me/executions?limit=50').catch(() => ({ items: [] }))
     ]);
 
     state.schedules = schedules.items;
     state.workConfig = workConfigResult.item;
+    state.plan.item = planResult?.item || null;
+    state.plan.bossAccountId = planResult?.bossAccountId || null;
+    state.plan.error = '';
+    state.workConfigByDow.item = workConfigByDowResult?.item || null;
+    state.workConfigByDow.error = '';
+    state.runtimeState.item = runtimeStateResult?.item || null;
+    state.runtimeState.error = '';
+    state.quotaState.item = quotaStateResult || null;
+    state.quotaState.error = '';
+    state.planCurrentRun.item = planCurrentRunResult?.item || null;
+    state.planCurrentRun.error = '';
+    state.planExecutions.items = planExecutionsResult?.items || [];
     state.summary = summary;
     state.jobs = jobs.items;
     state.candidates = candidates.items;
@@ -1742,6 +1819,10 @@ function dismissAllOverlays() {
     closeScheduleModal();
     return;
   }
+  if (state.planSlotDrawer.open) {
+    closePlanSlotDrawer();
+    return;
+  }
   if (state.taskRunDetail.open) {
     closeTaskRunDetail();
     return;
@@ -1809,6 +1890,12 @@ function renderInner() {
     return;
   }
 
+  if (state.view === 'agent-schedule') {
+    mountAppContent(app, renderAgentSchedule());
+    restoreSyncLogScroll(syncLogScrollSnapshot);
+    return;
+  }
+
   if (state.view === 'automation') {
     mountAppContent(app, renderAutomation());
     restoreSyncLogScroll(syncLogScrollSnapshot);
@@ -1863,6 +1950,7 @@ function renderNonLiveOverlays() {
     renderJobDetailModal(),
     renderCandidateDetailDrawer(),
     renderScheduleModal(),
+    renderPlanSlotDrawer(),
     renderTaskRunDetailModal(),
     renderLegacyAdminModals()
   ].join('');
@@ -1914,7 +2002,8 @@ function openSyncModal(taskType = 'sync_jobs') {
     showLiveView,
     browserFocus: false,
     consoleTitle: showLiveView ? tt('sync.modal.liveTitle') : '',
-    standbyMessage: ''
+    standbyMessage: '',
+    readOnly: false
   };
 
   if (showLiveView) {
@@ -1933,8 +2022,22 @@ function openSyncModal(taskType = 'sync_jobs') {
 function closeSyncModal() {
   stopSyncPolling();
   const hadLiveView = state.syncModal.showLiveView;
+  // 如果是从「查看」按钮打开的（read_only PIP），关闭时把服务端 view_mode 也复位
+  // 否则下次刷新页面 toggle 状态会跟实际 modal 状态错开
+  const wasReadOnlyView = state.syncModal.readOnly;
+  state.syncModal.readOnly = false;
   state.syncModal.open = false;
   state.syncModal.browserFocus = false;
+  if (wasReadOnlyView) {
+    fetchJson('/api/runtime-state/view-mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'normal' })
+    }).then((result) => {
+      state.runtimeState.item = result.item || null;
+      render();
+    }).catch(() => {});
+  }
 
   if (document.fullscreenElement) {
     document.exitFullscreen().catch(() => {});
@@ -2040,13 +2143,15 @@ function restoreSyncLogScroll(previousSnapshot) {
 
 function startSyncPolling() {
   stopSyncPolling();
-  if (!state.syncModal.runId) {
+  // 「查看」只读模式：即使当前没绑 runId 也要起 polling —— dispatcher 随时可能起新 run，
+  // 我们要追踪到它把日志拉过来。pollSyncEvents 里会处理 null/已完成 → 切到最新 activeRun。
+  if (!state.syncModal.runId && !state.syncModal.readOnly) {
     render();
     return;
   }
 
   pollSyncEvents();
-  state.syncModal.pollTimer = window.setInterval(pollSyncEvents, 1500);
+  state.syncModal.pollTimer = window.setInterval(pollSyncEvents, 2500);
 }
 
 function stopSyncPolling() {
@@ -2057,6 +2162,31 @@ function stopSyncPolling() {
 }
 
 async function pollSyncEvents() {
+  // 「查看」只读模式自动追踪最新 active run：
+  //   - 没绑 runId → 先去拿
+  //   - 当前 run 已 completed/failed → 切到 dashboard 报告的最新 active run（如果是新的）
+  if (state.syncModal.readOnly) {
+    const finishedStates = new Set(['completed', 'failed', 'stopped']);
+    const needFetchRun = !state.syncModal.runId || finishedStates.has(state.syncModal.status);
+    if (needFetchRun) {
+      try {
+        const latest = await fetchLatestActiveRunForConsole();
+        if (latest && latest.id && String(latest.id) !== String(state.syncModal.runId)) {
+          state.syncModal.runId = latest.id;
+          state.syncModal.status = latest.status || 'running';
+          state.syncModal.startedAt = latest.startedAt || latest.createdAt || new Date().toISOString();
+          state.syncModal.events = [];
+          state.syncModal.lastEventId = 0;
+          state.syncModal.error = '';
+          state.syncModal.taskType = latest.mode || 'browser_live';
+        } else if (!latest && !state.syncModal.runId) {
+          // 还没有 active run，下一轮再试
+          return;
+        }
+      } catch (_) { /* 拉不到不要紧，下一轮重试 */ }
+    }
+  }
+
   if (!state.syncModal.runId) {
     return;
   }
@@ -2168,7 +2298,8 @@ function openRuntimeConsole({
   useHrEndpoint = true,
   title = '',
   standbyMessage = '',
-  activeRun = null
+  activeRun = null,
+  readOnly = false
 } = {}) {
   stopSyncPolling();
   const taskType = activeRun?.mode || 'browser_live';
@@ -2188,7 +2319,8 @@ function openRuntimeConsole({
     showLiveView: true,
     browserFocus: false,
     consoleTitle: title,
-    standbyMessage
+    standbyMessage,
+    readOnly
   };
 
   liveView.open = true;
@@ -2202,12 +2334,14 @@ function openRuntimeConsole({
 
   render();
   startLiveViewPolling();
-  if (activeRun && (status === 'running' || status === 'pending')) {
+  // 「查看」只读模式：必启 sync polling，pollSyncEvents 内部会动态追踪最新 active run
+  // —— 哪怕开 modal 时还没 active run，dispatcher 后面起来了也能拉日志。
+  if (readOnly || (activeRun && (status === 'running' || status === 'pending'))) {
     startSyncPolling();
   }
 }
 
-async function openHrLiveView() {
+async function openHrLiveView({ readOnly = false } = {}) {
   let activeRun = normalizeRunForConsole(getSummaryActiveRun());
   if (!activeRun) {
     try {
@@ -2223,7 +2357,8 @@ async function openHrLiveView() {
     useHrEndpoint: true,
     title: tt('runtime.title.myBoss'),
     standbyMessage: tt('runtime.standby.message'),
-    activeRun
+    activeRun,
+    readOnly
   });
 }
 
@@ -3887,6 +4022,7 @@ function openLiveView(instanceId) {
 }
 
 async function restartLiveViewBrowser() {
+  if (state.syncModal.readOnly) return;
   const btn = document.getElementById('live-view-restart-btn');
   if (btn) {
     btn.disabled = true;
@@ -4009,6 +4145,10 @@ function updateLiveViewStatus() {
 }
 
 async function handleLiveViewClick(event) {
+  if (state.syncModal.readOnly) {
+    event.preventDefault();
+    return;
+  }
   const img = event.target;
   const rect = img.getBoundingClientRect();
   const targetWidth = liveView.viewportWidth || img.naturalWidth;
@@ -4046,6 +4186,10 @@ async function handleLiveViewClick(event) {
 }
 
 async function handleLiveViewWheel(event) {
+  if (state.syncModal.readOnly) {
+    event.preventDefault();
+    return;
+  }
   const img = event.target;
   const rect = img.getBoundingClientRect();
   const targetWidth = liveView.viewportWidth || img.naturalWidth;
@@ -4112,6 +4256,7 @@ function setLiveViewManualControlsDisabled(disabled) {
 }
 
 async function submitLiveViewTextInput() {
+  if (state.syncModal.readOnly) return;
   const input = getLiveViewTextInput();
   if (!input) return;
   const text = input.value || '';
@@ -4144,6 +4289,7 @@ function handleLiveViewTextInputKeydown(event) {
 
 async function sendLiveViewKey(key) {
   if (!key) return;
+  if (state.syncModal.readOnly) return;
   setLiveViewManualControlsDisabled(true);
   try {
     await fetchJson(`${getLiveViewActionBase()}/key`, {
@@ -4615,6 +4761,8 @@ function renderCandidateTable() {
             <th>${escapeHtml(tt('candidates.table.colLastInteraction'))}</th>
             <th>${escapeHtml(tt('candidates.table.colResumeRequests'))}</th>
             <th>${escapeHtml(tt('candidates.table.colGuard'))}</th>
+            <th>${escapeHtml(tt('candidates.table.colNextStep'))}</th>
+            <th>${escapeHtml(tt('candidates.table.colSourceSlot'))}</th>
             <th>${escapeHtml(tt('candidates.table.colActions'))}</th>
           </tr>
         </thead>
@@ -4659,6 +4807,8 @@ function renderCandidateTable() {
                   ${escapeHtml(formatGuardStatus(candidate.guard_status))}
                 </span>
               </td>
+              <td>${renderCandidateNextStepCell(candidate)}</td>
+              <td>${renderCandidateSourceSlotCell(candidate)}</td>
               <td>
                 <button
                   class="button-secondary button-compact"
@@ -4735,6 +4885,142 @@ function renderCandidateContactValue(value, emptyText = '-') {
     return `<span class="muted">${escapeHtml(emptyText)}</span>`;
   }
   return `<span class="candidate-contact-value">${escapeHtml(value)}</span>`;
+}
+
+// PRD §6.9：派生"下一步来源"标签 —— 不调新 API，仅用现有 candidate 字段。
+//   guard_status='unsuitable' 是终态：根据 workflow_metadata.unfit_layer 区分 B/C/D
+//   否则按 lifecycle 推断下一步将由 Plan / 候选人来信 / LLM 处理
+function deriveCandidateNextStep(candidate) {
+  const meta = candidate.workflow_metadata || {};
+  const guard = candidate.guard_status || 'active';
+
+  if (guard === 'unsuitable') {
+    const layer = meta.unfit_layer || meta.unfitLayer || null;
+    if (layer === 'B') return { key: 'tagFilter', tone: 'warning' };
+    if (layer === 'C') return { key: 'resumeKeyword', tone: 'warning' };
+    if (layer === 'D') return { key: 'aiFilter', tone: 'warning' };
+    return { key: 'unfitGeneric', tone: 'warning' };
+  }
+
+  // 候选人来信优先：last_inbound_at 比 last_outbound_at 新
+  const inboundAt = candidate.last_inbound_at ? new Date(candidate.last_inbound_at).getTime() : 0;
+  const outboundAt = candidate.last_outbound_at ? new Date(candidate.last_outbound_at).getTime() : 0;
+  if (inboundAt > 0 && inboundAt > outboundAt) {
+    return { key: 'inbound', tone: 'primary' };
+  }
+
+  const lifecycle = candidate.lifecycle_status || '';
+  if (lifecycle === 'discovered' || lifecycle === '') {
+    return { key: 'planSchedule', tone: 'muted' };
+  }
+  if (lifecycle.startsWith('greeted') || lifecycle.startsWith('contacted')) {
+    return { key: 'followup', tone: 'muted' };
+  }
+  if (lifecycle.startsWith('resume_')) {
+    return { key: 'resumeStage', tone: 'muted' };
+  }
+  return { key: 'planSchedule', tone: 'muted' };
+}
+
+function renderCandidateNextStepCell(candidate) {
+  const step = deriveCandidateNextStep(candidate);
+  const labelKey = `candidates.nextStep.${step.key}`;
+  const cls = step.tone === 'warning' ? 'badge badge-warning'
+    : step.tone === 'primary' ? 'badge badge-info'
+    : 'badge';
+  return `<span class="${cls}">${escapeHtml(tt(labelKey))}</span>`;
+}
+
+function formatPlanSlotMinute(minute) {
+  const m = Number(minute);
+  if (!Number.isFinite(m) || m < 0) return null;
+  const hh = String(Math.floor(m / 60)).padStart(2, '0');
+  const mm = String(m % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function formatPlanSlotRunDateLabel(runDate) {
+  if (!runDate) return null;
+  const d = new Date(runDate);
+  if (Number.isNaN(d.getTime())) return null;
+  const dowKeys = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+  const today = new Date();
+  const sameDay = d.getFullYear() === today.getFullYear()
+    && d.getMonth() === today.getMonth()
+    && d.getDate() === today.getDate();
+  const dowLabel = tt(`agentSchedule.dow.${dowKeys[d.getDay()]}`);
+  if (sameDay) return tt('candidates.sourceSlot.todayWithDow', { dow: dowLabel });
+  const md = `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+  return tt('candidates.sourceSlot.dateWithDow', { date: md, dow: dowLabel });
+}
+
+function renderCandidateSourceSlotCell(candidate) {
+  if (!candidate || !candidate.plan_slot_type) {
+    return `<span class="muted">-</span>`;
+  }
+  const start = formatPlanSlotMinute(candidate.plan_slot_start_minute);
+  const end = formatPlanSlotMinute(candidate.plan_slot_end_minute);
+  const typeKey = candidate.plan_slot_type === 'greeting'
+    ? 'agentSchedule.slot.typeGreeting'
+    : 'agentSchedule.slot.typeFollowup';
+  const typeLabel = tt(typeKey);
+  const dateLabel = formatPlanSlotRunDateLabel(candidate.plan_slot_run_date);
+  const timeLine = start && end ? `${start}–${end}` : '';
+  const lines = [
+    `<strong>${escapeHtml(typeLabel)}</strong>`,
+    timeLine ? `<div class="muted" style="font-size:12px;">${escapeHtml(timeLine)}</div>` : '',
+    dateLabel ? `<div class="muted" style="font-size:12px;">${escapeHtml(dateLabel)}</div>` : ''
+  ].filter(Boolean).join('');
+  return lines || `<span class="muted">-</span>`;
+}
+
+// PRD §6.9 详情：cooldown 倒计时 —— 静态分钟数 + "将于 HH:MM 解锁"提示
+function renderCooldownCountdown(remainingMinutes) {
+  const mins = Number(remainingMinutes ?? 0);
+  if (!Number.isFinite(mins) || mins <= 0) {
+    return `<span class="muted">${escapeHtml(tt('candidateDetail.cooldown.ready'))}</span>`;
+  }
+  const unlockAt = new Date(Date.now() + mins * 60 * 1000);
+  const hh = String(unlockAt.getHours()).padStart(2, '0');
+  const mm = String(unlockAt.getMinutes()).padStart(2, '0');
+  const display = mins >= 60
+    ? `${Math.floor(mins / 60)}h ${mins % 60}m`
+    : `${mins} ${tt('candidateDetail.followup.minutes')}`;
+  return `${escapeHtml(display)} <span class="muted">(${escapeHtml(tt('candidateDetail.cooldown.unlockAt', { time: `${hh}:${mm}` }))})</span>`;
+}
+
+// PRD §6.9 详情：最近一次"规则直接判断 vs LLM 建议"的来源链路。
+// 数据源：candidate.workflow_metadata（source-loop 在 upsertCandidate 写入的 decision/priority/reasoning）
+function renderDecisionProvenance(candidate) {
+  const meta = candidate.workflow_metadata || {};
+  const tier = meta.priority || meta.tier || null;        // 'A'/'B'/'C'/'D' 或 null
+  const decision = meta.decision || null;                 // 'greet' / 'skip' / ...
+  const reasoning = meta.reasoning || meta.reason || null;
+  const evaluationMode = meta.evaluationMode || null;
+  if (!tier && !decision && !reasoning) {
+    return `
+      <div class="status-box" style="grid-column:1/-1;">
+        <span class="muted">${escapeHtml(tt('candidateDetail.provenance.title'))}</span>
+        <span class="muted">${escapeHtml(tt('candidateDetail.provenance.none'))}</span>
+      </div>
+    `;
+  }
+  const isRuleHit = tier === 'A' || tier === 'B' || tier === 'C';
+  const sourceLabelKey = isRuleHit
+    ? 'candidateDetail.provenance.rule'
+    : (tier === 'D' ? 'candidateDetail.provenance.aiFilter' : 'candidateDetail.provenance.llm');
+  const tierLabel = tier ? `Tier ${tier}` : '';
+  const decisionLabel = decision || '—';
+  return `
+    <div class="status-box" style="grid-column:1/-1;">
+      <span class="muted">${escapeHtml(tt('candidateDetail.provenance.title'))}</span>
+      <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start;">
+        <span><span class="badge ${isRuleHit ? 'badge-warning' : 'badge-info'}">${escapeHtml(tt(sourceLabelKey))}</span> ${tierLabel ? `<span class="muted">· ${escapeHtml(tierLabel)}</span>` : ''}</span>
+        <span class="muted" style="font-size:12px;">${escapeHtml(tt('candidateDetail.provenance.decision'))}: <strong>${escapeHtml(decisionLabel)}</strong>${evaluationMode ? ` · ${escapeHtml(evaluationMode)}` : ''}</span>
+        ${reasoning ? `<span class="muted" style="font-size:12px;">${escapeHtml(tt('candidateDetail.provenance.reasoning'))}: ${escapeHtml(String(reasoning).slice(0, 200))}</span>` : ''}
+      </div>
+    </div>
+  `;
 }
 
 function toggleCandidateSelection(candidateId, checked) {
@@ -5029,8 +5315,17 @@ function renderCandidateDetailDrawer() {
                 </div>
                 <div class="status-box">
                   <span class="muted">${escapeHtml(tt('candidateDetail.followup.cooldownRemaining'))}</span>
-                  <strong>${item.followupDecision?.cooldownRemainingMinutes ?? 0} ${escapeHtml(tt('candidateDetail.followup.minutes'))}</strong>
+                  <strong>${renderCooldownCountdown(item.followupDecision?.cooldownRemainingMinutes)}</strong>
                 </div>
+                <div class="status-box">
+                  <span class="muted">${escapeHtml(tt('candidates.table.colNextStep'))}</span>
+                  <strong>${renderCandidateNextStepCell(item)}</strong>
+                </div>
+                <div class="status-box">
+                  <span class="muted">${escapeHtml(tt('candidates.table.colSourceSlot'))}</span>
+                  <strong>${renderCandidateSourceSlotCell(item)}</strong>
+                </div>
+                ${renderDecisionProvenance(item)}
               </div>
             </section>
             <section class="candidate-detail-section">
@@ -7126,6 +7421,58 @@ function metricCard(label, value, footnote, onclick) {
   `;
 }
 
+function deriveJobStrategySummary(item) {
+  if (!item) return null;
+  const cr = (item.custom_requirement || '').trim();
+  const ek = (item.enterprise_knowledge || '').trim();
+  const tagFilters = Array.isArray(item.tag_filters) ? item.tag_filters
+    : (item.tag_filters && typeof item.tag_filters === 'object' && Array.isArray(item.tag_filters.rules) ? item.tag_filters.rules : []);
+  const resumeKw = Array.isArray(item.resume_keyword_filters) ? item.resume_keyword_filters
+    : (item.resume_keyword_filters && typeof item.resume_keyword_filters === 'object' && Array.isArray(item.resume_keyword_filters.rules) ? item.resume_keyword_filters.rules : []);
+  const aiCfg = item.ai_filter_config && typeof item.ai_filter_config === 'object' ? item.ai_filter_config : null;
+  const aiEnabled = Boolean(aiCfg && (aiCfg.enabled === true || (Array.isArray(aiCfg.rules) && aiCfg.rules.length > 0)));
+  return {
+    customRequirementChars: cr.length,
+    enterpriseKnowledgeChars: ek.length,
+    tierBCount: tagFilters.length,
+    tierCCount: resumeKw.length,
+    tierDEnabled: aiEnabled
+  };
+}
+
+function deriveJobReadiness(item) {
+  const summary = deriveJobStrategySummary(item);
+  if (!summary) return { ready: false, missing: [] };
+  const missing = [];
+  if (summary.customRequirementChars < 20) missing.push('customRequirement');
+  if (!summary.tierBCount && !summary.tierCCount && !summary.tierDEnabled) missing.push('filters');
+  return { ready: missing.length === 0, missing, summary };
+}
+
+function renderJobReadinessBanner(item) {
+  const { ready, missing, summary } = deriveJobReadiness(item);
+  if (!summary) return '';
+  const summaryParts = [
+    `${escapeHtml(tt('jobDetail.readiness.summaryCustom'))}: <strong>${summary.customRequirementChars}</strong>`,
+    `${escapeHtml(tt('jobDetail.readiness.summaryKnowledge'))}: <strong>${summary.enterpriseKnowledgeChars}</strong>`,
+    `${escapeHtml(tt('jobDetail.readiness.summaryTierB'))}: <strong>${summary.tierBCount}</strong>`,
+    `${escapeHtml(tt('jobDetail.readiness.summaryTierC'))}: <strong>${summary.tierCCount}</strong>`,
+    `${escapeHtml(tt('jobDetail.readiness.summaryTierD'))}: <strong>${summary.tierDEnabled ? tt('jobDetail.readiness.tierDOn') : tt('jobDetail.readiness.tierDOff')}</strong>`
+  ].join(' · ');
+  if (ready) {
+    return `<div class="inline-status inline-status-success" style="margin-bottom:12px;">
+      <strong>${escapeHtml(tt('jobDetail.readiness.readyTitle'))}</strong>
+      <div style="font-size:12px;margin-top:4px;">${summaryParts}</div>
+    </div>`;
+  }
+  const missingLabels = missing.map((m) => tt(`jobDetail.readiness.missing.${m}`)).join('、');
+  return `<div class="inline-status inline-status-warning" style="margin-bottom:12px;">
+    <strong>${escapeHtml(tt('jobDetail.readiness.notReadyTitle'))}</strong>
+    <div style="font-size:12px;margin-top:4px;">${escapeHtml(tt('jobDetail.readiness.missingPrefix'))}: ${escapeHtml(missingLabels)}</div>
+    <div style="font-size:12px;margin-top:4px;">${summaryParts}</div>
+  </div>`;
+}
+
 function renderJobDetailModal() {
   if (!state.jobDetailModal.open) {
     return '';
@@ -7147,6 +7494,7 @@ function renderJobDetailModal() {
         </div>
         ${state.jobDetailModal.loading ? `<div class="empty-state">${escapeHtml(tt('jobDetail.loading'))}</div>` : ''}
         ${state.jobDetailModal.error ? `<div class="inline-status inline-status-error">${state.jobDetailModal.error}</div>` : ''}
+        ${item ? renderJobReadinessBanner(item) : ''}
         ${item ? `
           <div class="job-detail-grid">
             <div class="status-box">
@@ -7574,6 +7922,7 @@ document.addEventListener('keydown', (e) => {
   if (state.jobDetailModal.open) { closeJobDetailModal(); return; }
   if (state.candidateDetailDrawer.open) { closeCandidateDetailDrawer(); return; }
   if (state.scheduleModal.open) { closeScheduleModal(); return; }
+  if (state.planSlotDrawer.open) { closePlanSlotDrawer(); return; }
   if (state.taskRunDetail.open) { closeTaskRunDetail(); return; }
   if (state.adminModalOpenId) { closeModal(state.adminModalOpenId); return; }
   const visibleOverlay = document.querySelector('.modal-overlay[style*="flex"]');
@@ -7611,12 +7960,14 @@ function renderSyncLiveOverlay() {
           </div>
           <div class="runtime-console-toolbar">
             <span class="runtime-console-status-pill ${getRuntimeConsoleStatusClass()}" id="runtime-console-mode-badge">${escapeHtml(getSyncStatusLabel())}</span>
+            ${state.syncModal.readOnly ? `<span class="runtime-console-status-pill" style="background:#fff4e5;color:#b25b00;">${escapeHtml(tt('liveView.readOnly.badge'))}</span>` : ''}
             <button class="button-secondary" id="runtime-console-focus-btn" onclick="toggleRuntimeConsoleBrowserFocus()">${escapeHtml(state.syncModal.browserFocus ? tt('liveView.fullscreen.exit') : tt('liveView.fullscreen.enter'))}</button>
           </div>
         </div>
+        ${state.syncModal.readOnly ? `<div class="inline-status inline-status-warning" style="margin:8px 12px 0;">${escapeHtml(tt('liveView.readOnly.banner'))}</div>` : ''}
         <div class="runtime-console-browser-body">
           <div class="live-view-img-wrapper runtime-console-browser-frame">
-            <img id="live-view-img" class="live-view-img" alt="${escapeHtml(tt('liveView.imgAlt'))}" style="cursor:crosshair" />
+            <img id="live-view-img" class="live-view-img" alt="${escapeHtml(tt('liveView.imgAlt'))}" style="${state.syncModal.readOnly ? 'cursor:not-allowed' : 'cursor:crosshair'}" />
             <div id="live-view-click-indicator" class="live-view-click-indicator"></div>
           </div>
         </div>
@@ -7625,7 +7976,7 @@ function renderSyncLiveOverlay() {
             <span class="live-view-hint" id="runtime-console-browser-note">${escapeHtml(tt('liveView.note'))}</span>
             <span class="runtime-console-page-url" id="runtime-console-page-url">${escapeHtml(tt('liveView.pageUrlWaiting'))}</span>
           </div>
-          <div class="live-view-manual-controls">
+          ${state.syncModal.readOnly ? '' : `<div class="live-view-manual-controls">
             <label class="live-view-manual-label" for="live-view-text-input">${escapeHtml(tt('liveView.manual.label'))}</label>
             <div class="live-view-manual-row">
               <input
@@ -7641,10 +7992,10 @@ function renderSyncLiveOverlay() {
               <button class="button-secondary btn-sm" id="live-view-tab-btn" onclick="sendLiveViewKey('Tab')">Tab</button>
               <button class="button-secondary btn-sm" id="live-view-escape-btn" onclick="sendLiveViewKey('Escape')">Esc</button>
             </div>
-          </div>
+          </div>`}
           <div class="runtime-console-browser-actions">
-            <button class="button-secondary btn-sm" id="live-view-restart-btn" onclick="restartLiveViewBrowser()">${escapeHtml(tt('liveView.actions.restart'))}</button>
-            <button class="button-secondary btn-sm" onclick="closeSyncModal()">${escapeHtml(tt('common.action.close'))}</button>
+            ${state.syncModal.readOnly ? '' : `<button class="button-secondary btn-sm" id="live-view-restart-btn" onclick="restartLiveViewBrowser()">${escapeHtml(tt('liveView.actions.restart'))}</button>`}
+            <button class="button-secondary btn-sm" onclick="${state.syncModal.readOnly ? 'runtimeStateToggleView()' : 'closeSyncModal()'}">${escapeHtml(tt(state.syncModal.readOnly ? 'liveView.readOnly.exit' : 'common.action.close'))}</button>
           </div>
         </div>
       </div>
@@ -7741,4 +8092,1050 @@ function renderSyncLiveLogsContent() {
       </section>
     </div>
   `;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Agent 排班（灵活化编排寻源 V3） — UI 骨架
+//
+// 关于本块的设计约束（必读）：
+//   · 仅做骨架：5 区块 + 编辑抽屉 + 工作时间保存 + slot CRUD
+//   · 暂未实现 P1 项：末段补打展示、4 层筛选 UI、PIP 联动、候选人页联动
+//   · "+ 应用周模板"按钮仅在空 Plan 时显示，点击后只做 toast 占位（PRD-V3 后续再实现）
+//   · 旧"自动化调度"页 (`renderAutomation`) 一行未动，双轨兼容
+//   · dow 索引：0=周日 .. 6=周六（与 JS Date.getDay() 一致）；UI 按周一→周日展示
+// ─────────────────────────────────────────────────────────────────────────────
+
+const PLAN_SLOT_TYPE_GREETING = 'greeting';
+const PLAN_SLOT_TYPE_FOLLOWUP = 'followup';
+
+function planMinuteToHHMM(minute) {
+  if (!Number.isFinite(minute)) return '';
+  const m = Math.max(0, Math.min(1439, Math.floor(minute)));
+  const hh = String(Math.floor(m / 60)).padStart(2, '0');
+  const mm = String(m % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function planHHMMToMinute(hhmm) {
+  if (typeof hhmm !== 'string') return null;
+  const m = /^([0-2]?\d):([0-5]\d)$/.exec(hhmm.trim());
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (hh < 0 || hh > 23) return null;
+  return hh * 60 + mm;
+}
+
+// 与 PlanService.groupSlotsByApplicableDays() 同语义的纯 JS 实现，避免再发请求。
+function groupSlotsByApplicableDays(slots) {
+  const groups = new Map();
+  for (const slot of slots || []) {
+    const days = Array.isArray(slot.applicable_days) ? slot.applicable_days : [];
+    const key = days.map((b) => (b ? '1' : '0')).join('');
+    if (!groups.has(key)) {
+      groups.set(key, { applicable_days: days, slots: [] });
+    }
+    groups.get(key).slots.push(slot);
+  }
+  for (const group of groups.values()) {
+    group.slots.sort((a, b) => (a.start_minute || 0) - (b.start_minute || 0));
+  }
+  return Array.from(groups.values());
+}
+
+function planDowLabel(dow) {
+  // 以"周一..周日"中文习惯映射
+  const labels = ['agentSchedule.dow.sun', 'agentSchedule.dow.mon', 'agentSchedule.dow.tue',
+    'agentSchedule.dow.wed', 'agentSchedule.dow.thu', 'agentSchedule.dow.fri', 'agentSchedule.dow.sat'];
+  return tt(labels[dow] || labels[0]);
+}
+
+function planGroupHeaderLabel(applicableDays) {
+  if (!Array.isArray(applicableDays)) return '';
+  const onDows = PLAN_DOW_DISPLAY_ORDER.filter((d) => applicableDays[d]);
+  if (!onDows.length) return tt('agentSchedule.group.noneSelected');
+  return onDows.map((d) => planDowLabel(d)).join(tt('agentSchedule.dow.separator'));
+}
+
+// ───────────────────────── 主渲染 ─────────────────────────
+
+function renderAgentSchedule() {
+  return `
+    <div class="agent-schedule-page">
+      ${renderAgentScheduleBanners()}
+      ${renderAgentScheduleTopbar()}
+      ${renderAgentScheduleStats()}
+      ${renderAgentScheduleWorkHours()}
+      ${renderAgentScheduleSlots()}
+    </div>
+  `;
+}
+
+function renderAgentScheduleTopbar() {
+  const plan = state.plan.item;
+  const status = plan?.status || 'empty';
+  const statusLabelKey = status === 'active' ? 'agentSchedule.status.active'
+    : status === 'paused' ? 'agentSchedule.status.paused'
+    : 'agentSchedule.status.empty';
+
+  // PIP 三态：runtime-state 是真实的"系统在不在跑"，比 plan.status 更细粒度。
+  // 已经 paused / pip_upserting 时优先显示这条 pill；plan.status 只是 plan 的存在态。
+  const runtime = state.runtimeState.item || {};
+  const pauseState = runtime.pause_state || 'running';
+  const viewMode = runtime.view_mode || 'normal';
+  const isPaused = pauseState === 'paused';
+  const isPipUpserting = pauseState === 'pip_upserting';
+  const isReadOnly = viewMode === 'read_only';
+  const busy = !!state.runtimeState.busy;
+
+  let runtimePillKey = 'agentSchedule.runtimePill.running';
+  if (isPipUpserting) runtimePillKey = 'agentSchedule.runtimePill.pipUpserting';
+  else if (isPaused) runtimePillKey = 'agentSchedule.runtimePill.paused';
+
+  const viewBtnLabelKey = isReadOnly ? 'agentSchedule.topbar.viewActive' : 'agentSchedule.topbar.view';
+  const pauseBtnLabelKey = isPaused ? 'agentSchedule.topbar.resume' : 'agentSchedule.topbar.pause';
+  const pauseBtnHandler = isPaused ? 'runtimeStateResume()' : 'runtimeStateRequestPause()';
+  // pip_upserting 期间不让 HR 直接点 pause/resume —— 让它走 finishPipUpserting 流程
+  const pauseDisabled = busy || isPipUpserting;
+  // read_only 与系统是否运行无关；任何时候都允许切换
+  const viewDisabled = busy;
+
+  return `
+    <section class="card" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div>
+        <p class="eyebrow">${escapeHtml(tt('agentSchedule.topbar.eyebrow'))}</p>
+        <h3 class="card-title">${escapeHtml(tt('agentSchedule.topbar.title'))}</h3>
+        <p class="card-subtitle">
+          <span class="badge">${escapeHtml(tt(statusLabelKey))}</span>
+          <span class="badge" style="margin-left:6px;background:${isPaused || isPipUpserting ? '#fff4e5' : '#e6f4ea'};color:${isPaused || isPipUpserting ? '#b25b00' : '#0f5132'};">${escapeHtml(tt(runtimePillKey))}</span>
+          ${state.plan.bossAccountId ? `<span class="muted" style="margin-left:8px">boss_account_id=${escapeHtml(state.plan.bossAccountId)}</span>` : ''}
+          ${state.runtimeState.error ? `<span class="muted" style="margin-left:8px;color:#ee3e34;">${escapeHtml(state.runtimeState.error)}</span>` : ''}
+        </p>
+      </div>
+      <div class="jobs-header-actions">
+        <button class="button-secondary" ${viewDisabled ? 'disabled' : ''} onclick="runtimeStateToggleView()" title="${escapeHtml(tt('agentSchedule.topbar.viewHint'))}">${escapeHtml(tt(viewBtnLabelKey))}</button>
+        <button class="button-secondary" ${pauseDisabled ? 'disabled' : ''} onclick="${pauseBtnHandler}" title="${escapeHtml(tt('agentSchedule.topbar.pauseHint'))}">${escapeHtml(tt(pauseBtnLabelKey))}</button>
+      </div>
+    </section>
+  `;
+}
+
+async function runtimeStateRequestPause() {
+  if (state.runtimeState.busy) return;
+  state.runtimeState.busy = true;
+  state.runtimeState.error = '';
+  render();
+  try {
+    const result = await fetchJson('/api/runtime-state/pause', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    state.runtimeState.item = result.item || null;
+  } catch (err) {
+    state.runtimeState.error = err.message || tt('agentSchedule.runtimePill.error');
+  } finally {
+    state.runtimeState.busy = false;
+    render();
+  }
+}
+
+async function runtimeStateResume() {
+  if (state.runtimeState.busy) return;
+  state.runtimeState.busy = true;
+  state.runtimeState.error = '';
+  render();
+  try {
+    const result = await fetchJson('/api/runtime-state/resume', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    state.runtimeState.item = result.item || null;
+  } catch (err) {
+    state.runtimeState.error = err.message || tt('agentSchedule.runtimePill.error');
+  } finally {
+    state.runtimeState.busy = false;
+    render();
+  }
+}
+
+async function runtimeStateToggleView() {
+  if (state.runtimeState.busy) return;
+  const current = state.runtimeState.item?.view_mode || 'normal';
+  const next = current === 'read_only' ? 'normal' : 'read_only';
+  state.runtimeState.busy = true;
+  state.runtimeState.error = '';
+  render();
+  try {
+    const result = await fetchJson('/api/runtime-state/view-mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: next })
+    });
+    state.runtimeState.item = result.item || null;
+    // PRD §6.6.3：「查看」= 远程画中画只读模式，复用 openHrLiveView。
+    // read_only flag 在 syncModal 上做客户端禁用（click/wheel/键盘 / restart 全部 no-op），
+    // 服务端的 ensureViewModeWritable 是后备。
+    if (next === 'read_only') {
+      try {
+        await openHrLiveView({ readOnly: true });
+      } catch (e) {
+        state.runtimeState.error = e.message || tt('agentSchedule.runtimePill.error');
+      }
+    } else {
+      // 退出查看：关闭 live view modal
+      if (state.syncModal.open && state.syncModal.readOnly) {
+        state.syncModal.readOnly = false;
+        closeSyncModal();
+      }
+    }
+  } catch (err) {
+    state.runtimeState.error = err.message || tt('agentSchedule.runtimePill.error');
+  } finally {
+    state.runtimeState.busy = false;
+    render();
+  }
+}
+
+// ── 4 KPI builders（PRD §6.1.3 区块 1）──────────────────────────────────
+// 不直接渲染，返回 { label, value, sub }，由 renderAgentScheduleStats 统一渲染。
+
+function buildGreetingsTodayKpi() {
+  const label = tt('agentSchedule.stats.greetingsToday');
+  const q = state.quotaState.item;
+  if (!q || !q.chat) {
+    return { label, value: '—', sub: tt('agentSchedule.stats.noQuotaSync') };
+  }
+  // 手动兜底优先（PRD §6.5.4）：HR 输入"今日总配额"后本地扣减
+  if (q.manual_fallback_active && q.chat_manual_total != null) {
+    const used = Number(q.chat_manual_used || 0);
+    const total = Number(q.chat_manual_total);
+    return {
+      label,
+      value: `${used} / ${total}`,
+      sub: tt('agentSchedule.stats.manualFallback')
+    };
+  }
+  const used = Number(q.chat?.used ?? 0);
+  const total = Number(q.chat?.total ?? 0);
+  const ts = q.scraped_at ? new Date(q.scraped_at) : null;
+  let subText = tt('agentSchedule.stats.placeholder');
+  if (ts && !Number.isNaN(ts.getTime())) {
+    const minutesAgo = Math.max(0, Math.round((Date.now() - ts.getTime()) / 60000));
+    subText = tt('agentSchedule.stats.syncedMinutesAgo', { minutes: minutesAgo });
+  }
+  return { label, value: `${used} / ${total}`, sub: subText };
+}
+
+function buildAllocatedKpi() {
+  const label = tt('agentSchedule.stats.allocated');
+  const slots = state.plan.item?.slots || [];
+  if (!slots.length) {
+    return { label, value: '—', sub: tt('agentSchedule.stats.placeholder') };
+  }
+  const now = new Date();
+  const dow = now.getDay();
+  const minute = now.getHours() * 60 + now.getMinutes();
+  // 当天的 Greeting Slot，按 PRD：未结束的（end > now）算"剩余时段"
+  const todayGreeting = slots.filter((s) => s.slot_type === 'greeting' && s.applicable_days?.[dow]);
+  const remaining = todayGreeting.filter((s) => s.end_minute > minute);
+  if (remaining.length === 0) {
+    return { label, value: '0', sub: tt('agentSchedule.stats.allocatedAllDone') };
+  }
+  const totalAlloc = remaining.reduce((sum, s) => {
+    return sum + (s.jobs || []).reduce((acc, j) => acc + Number(j.allocation || 0), 0);
+  }, 0);
+  return {
+    label,
+    value: String(totalAlloc),
+    sub: tt('agentSchedule.stats.allocatedRemaining', { count: remaining.length })
+  };
+}
+
+function buildCurrentRunKpi() {
+  const label = tt('agentSchedule.stats.currentRun');
+  const cur = state.planCurrentRun.item;
+  if (!cur || !cur.slot_run) {
+    return { label, value: '—', sub: tt('agentSchedule.stats.notRunning') };
+  }
+  const job = cur.current_job || null;
+  const slot = cur.slot_run;
+  const startH = Math.floor(slot.start_minute / 60);
+  const startM = String(slot.start_minute % 60).padStart(2, '0');
+  const endH = Math.floor(slot.end_minute / 60);
+  const endM = String(slot.end_minute % 60).padStart(2, '0');
+  const slotTimeLabel = `${startH}:${startM}–${endH}:${endM}`;
+  const slotTypeLabel = slot.slot_type === 'greeting'
+    ? tt('agentSchedule.slot.typeGreeting')
+    : tt('agentSchedule.slot.typeFollowup');
+  if (!job) {
+    return {
+      label,
+      value: tt('agentSchedule.stats.currentRunIdle'),
+      sub: `${slotTimeLabel} · ${slotTypeLabel}`
+    };
+  }
+  const jobLabel = job.job_name || job.job_key || `job#${job.job_id}`;
+  return {
+    label,
+    value: `${jobLabel} · ${slotTypeLabel}`,
+    sub: `${slotTimeLabel} ${tt('agentSchedule.stats.currentRunSubFix')}`
+  };
+}
+
+function buildInboundMessagesKpi() {
+  const label = tt('agentSchedule.stats.inboundMessages');
+  const summary = state.summary || {};
+  // 复用 dashboard summary 已有的"待回复"字段；按现有数据形态兜底取 0
+  const inbound = Number(
+    summary.inboundUnread
+    ?? summary.candidatesInbound
+    ?? summary.inbound_messages
+    ?? 0
+  );
+  return {
+    label,
+    value: String(inbound),
+    sub: inbound > 0 ? tt('agentSchedule.stats.inboundProcessing') : tt('agentSchedule.stats.inboundNone')
+  };
+}
+
+function renderAgentScheduleStats() {
+  const cells = [
+    buildGreetingsTodayKpi(),
+    buildAllocatedKpi(),
+    buildCurrentRunKpi(),
+    buildInboundMessagesKpi()
+  ];
+  return `
+    <section class="card" style="margin-bottom:12px;">
+      <div class="card-header"><div>
+        <p class="eyebrow">${escapeHtml(tt('agentSchedule.stats.eyebrow'))}</p>
+        <h3 class="card-title">${escapeHtml(tt('agentSchedule.stats.title'))}</h3>
+      </div></div>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;">
+        ${cells.map((c) => `
+          <div style="background:#f3f3f3;border-radius:6px;padding:10px 12px;">
+            <div style="color:#686868;font-size:11px;">${escapeHtml(c.label)}</div>
+            <div style="font-size:20px;font-weight:600;margin-top:2px;">${escapeHtml(c.value)}</div>
+            <div style="color:#686868;font-size:11px;margin-top:2px;">${escapeHtml(c.sub)}</div>
+          </div>
+        `).join('')}
+      </div>
+    </section>
+  `;
+}
+
+function renderAgentScheduleWorkHours() {
+  const byDow = (state.workConfigByDow.item && state.workConfigByDow.item.work_windows_by_dow) || {};
+  const cells = PLAN_DOW_DISPLAY_ORDER.map((dow) => {
+    const arr = Array.isArray(byDow[String(dow)]) ? byDow[String(dow)] : [];
+    const win = arr[0] || null;
+    const enabled = !!win;
+    const start = win?.start || '';
+    const end = win?.end || '';
+    const cellBg = enabled
+      ? '#f3f3f3'
+      : 'repeating-linear-gradient(45deg, #f5f5f5, #f5f5f5 4px, #fff 4px, #fff 8px)';
+    const cellColor = enabled ? '#171717' : '#a1a1a1';
+    return `
+      <div class="wh-day-cell ${enabled ? '' : 'is-off'}" style="display:flex;align-items:center;gap:6px;padding:8px 12px;background:${cellBg};color:${cellColor};border-radius:6px;font-size:12px;">
+        <span class="day" style="font-weight:600;min-width:30px;">${escapeHtml(planDowLabel(dow))}</span>
+        <input type="time" value="${escapeHtml(start)}" ${enabled ? '' : 'disabled'} style="font-family:ui-monospace,monospace;font-size:12px;width:84px;" onchange="updatePlanWorkHourField(${dow}, 'start', this.value)" />
+        <span>–</span>
+        <input type="time" value="${escapeHtml(end)}" ${enabled ? '' : 'disabled'} style="font-family:ui-monospace,monospace;font-size:12px;width:84px;" onchange="updatePlanWorkHourField(${dow}, 'end', this.value)" />
+        <label style="margin-left:auto;cursor:pointer;">
+          <input type="checkbox" ${enabled ? 'checked' : ''} onchange="togglePlanWorkHourEnabled(${dow}, this.checked)" />
+        </label>
+      </div>
+    `;
+  }).join('');
+
+  return `
+    <section class="card" style="margin-bottom:12px;">
+      <div class="card-header"><div>
+        <p class="eyebrow">${escapeHtml(tt('agentSchedule.workHours.eyebrow'))}</p>
+        <h3 class="card-title">${escapeHtml(tt('agentSchedule.workHours.title'))}</h3>
+      </div></div>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;">${cells}</div>
+      <div style="margin-top:10px;font-size:11px;color:#686868;">${escapeHtml(tt('agentSchedule.workHours.hint'))}</div>
+      ${state.workConfigByDow.error ? `<div class="inline-status inline-status-error" style="margin-top:8px;">${escapeHtml(state.workConfigByDow.error)}</div>` : ''}
+      <div style="margin-top:8px;display:flex;justify-content:flex-end;gap:6px;">
+        <button class="button-secondary button-compact" onclick="saveWorkHoursByDow()" ${state.workConfigByDow.saving ? 'disabled' : ''}>
+          ${escapeHtml(state.workConfigByDow.saving ? tt('agentSchedule.workHours.saving') : tt('agentSchedule.workHours.save'))}
+        </button>
+      </div>
+    </section>
+  `;
+}
+
+// 末段补打候选：今天 applicable 的 greeting slots 中 start_minute 最大的那个 id（PRD §6.4.3）
+function findTerminalAbsorbSlotId(slots, today = new Date()) {
+  const dow = today.getDay();
+  const greetings = (slots || []).filter((s) =>
+    s.slot_type === PLAN_SLOT_TYPE_GREETING && Array.isArray(s.applicable_days) && s.applicable_days[dow]);
+  if (greetings.length === 0) return null;
+  let maxStart = -1;
+  let lastId = null;
+  for (const s of greetings) {
+    if ((s.start_minute || 0) > maxStart) {
+      maxStart = s.start_minute || 0;
+      lastId = s.id;
+    }
+  }
+  return lastId;
+}
+
+// 把 plan_slot_runs 按 slot_id 索引，方便 O(1) 查 today 的执行情况。
+// 只取 today 的 runs；同 slot 多 run（罕见，比如末段补打）取最新一条。
+function indexTodaysSlotRuns(executions, today = new Date()) {
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const map = new Map();
+  for (const it of executions || []) {
+    const runDateStr = (it.run_date || '').slice(0, 10);
+    if (runDateStr !== todayStr) continue;
+    const existing = map.get(String(it.slot_id));
+    if (!existing || (Number(it.id) || 0) > (Number(existing.id) || 0)) {
+      map.set(String(it.slot_id), it);
+    }
+  }
+  return map;
+}
+
+// 计算单个 slot 今日运行态。
+//   state ∈ 'running' | 'completed' | 'pending' | 'skipped' | 'not_today'
+function deriveSlotTodayState(slot, ctx) {
+  const dow = ctx.now.getDay();
+  const isApplicableToday = Array.isArray(slot.applicable_days) && !!slot.applicable_days[dow];
+  if (!isApplicableToday) {
+    return { state: 'not_today', progress: 0 };
+  }
+  const isCurrent = ctx.currentSlotId != null && String(ctx.currentSlotId) === String(slot.id);
+  if (isCurrent) {
+    const todayRun = ctx.todayRuns.get(String(slot.id));
+    const total = todayRun ? sumSlotJobsAllocation(todayRun) : sumPlanSlotJobsAllocation(slot);
+    const done = todayRun ? Number(todayRun.greeted_count || todayRun.followed_count || 0) : 0;
+    const progress = total > 0 ? Math.min(1, done / total) : 0.05;
+    return { state: 'running', progress, done, total };
+  }
+  const todayRun = ctx.todayRuns.get(String(slot.id));
+  if (todayRun) {
+    if (todayRun.status === 'completed') {
+      const total = sumSlotJobsAllocation(todayRun);
+      return { state: 'completed', progress: 1, done: total, total };
+    }
+    if (todayRun.status === 'skipped' || todayRun.status === 'aborted') {
+      return { state: 'skipped', progress: 0 };
+    }
+  }
+  return { state: 'pending', progress: 0 };
+}
+
+function sumSlotJobsAllocation(slotRun) {
+  return (slotRun?.jobs || []).reduce((acc, j) => acc + Number(j.allocation_target || 0), 0);
+}
+function sumPlanSlotJobsAllocation(slot) {
+  return (slot?.jobs || []).reduce((acc, j) => acc + Number(j.allocation || 0), 0);
+}
+
+// 渲染一行 slot 的岗位明细，例如 "销售经理 30 · 客户运营 20 · 总数 50"（greeting）
+// 或 "销售经理 → 客户运营 → 数据分析师"（followup）
+function renderSlotJobsCell(slot, openJobs) {
+  const jobs = (slot.jobs || []).slice().sort((a, b) => {
+    if (slot.slot_type === PLAN_SLOT_TYPE_FOLLOWUP) {
+      return (a.position || 0) - (b.position || 0);
+    }
+    return (Number(b.allocation || 0)) - (Number(a.allocation || 0));
+  });
+  if (jobs.length === 0) return `<span class="muted">${escapeHtml(tt('agentSchedule.slot.noJobs'))}</span>`;
+  if (slot.slot_type === PLAN_SLOT_TYPE_FOLLOWUP) {
+    return jobs.map((j) => {
+      const meta = openJobs.find((o) => String(o.id) === String(j.job_id));
+      return escapeHtml(meta?.job_name || `job#${j.job_id}`);
+    }).join(' → ');
+  }
+  const parts = jobs.map((j) => {
+    const meta = openJobs.find((o) => String(o.id) === String(j.job_id));
+    return `${escapeHtml(meta?.job_name || `job#${j.job_id}`)} ${Number(j.allocation || 0)}`;
+  });
+  const total = sumPlanSlotJobsAllocation(slot);
+  parts.push(`<span class="muted">${escapeHtml(tt('agentSchedule.slot.total', { n: total }))}</span>`);
+  return parts.join(' · ');
+}
+
+function renderSlotStatePill(stateInfo, isTerminalAbsorb) {
+  const labelKey = `agentSchedule.slot.statePill.${stateInfo.state}`;
+  const label = tt(labelKey);
+  const color = {
+    running: { bg: '#ecf0fe', fg: '#423eec', border: '#c0cdfc' },
+    completed: { bg: '#effcf3', fg: '#0d6e2c', border: '#b2e7c4' },
+    pending: { bg: '#f3f3f3', fg: '#686868', border: '#e5e5e5' },
+    skipped: { bg: '#fff8e1', fg: '#92400e', border: '#f5d48a' },
+    not_today: { bg: '#f3f3f3', fg: '#a1a1a1', border: '#e5e5e5' }
+  }[stateInfo.state] || { bg: '#f3f3f3', fg: '#686868', border: '#e5e5e5' };
+  const prefix = stateInfo.state === 'running' ? '⚡ ' : '';
+  const tail = isTerminalAbsorb ? ` <span style="margin-left:6px;font-size:10px;color:#92400e;" title="${escapeHtml(tt('agentSchedule.slot.terminalAbsorbHint'))}">⚑</span>` : '';
+  return `<span style="display:inline-flex;align-items:center;font-size:11px;padding:3px 8px;border-radius:999px;background:${color.bg};color:${color.fg};border:1px solid ${color.border};">${prefix}${escapeHtml(label)}${tail}</span>`;
+}
+
+function renderAgentScheduleSlots() {
+  const plan = state.plan.item;
+  const slots = plan?.slots || [];
+
+  if (!plan || slots.length === 0) {
+    // 空 Plan：露出"应用周模板"按钮（占位）+"+ 添加时段"按钮
+    return `
+      <section class="card" style="margin-bottom:12px;">
+        <div class="card-header"><div>
+          <p class="eyebrow">${escapeHtml(tt('agentSchedule.slots.eyebrow'))}</p>
+          <h3 class="card-title">${escapeHtml(tt('agentSchedule.slots.title'))}</h3>
+        </div></div>
+        <div class="empty-state">
+          <p>${escapeHtml(tt('agentSchedule.slots.emptyTitle'))}</p>
+          <p class="muted">${escapeHtml(tt('agentSchedule.slots.emptyDesc'))}</p>
+          <div style="margin-top:12px;display:flex;gap:8px;justify-content:center;">
+            <button class="button-secondary" onclick="openPlanSlotDrawer('create')">${escapeHtml(tt('agentSchedule.slots.addSlot'))}</button>
+            <button class="button-secondary" onclick="applyPlanWeeklyTemplate()">${escapeHtml(tt('agentSchedule.template.button'))}</button>
+          </div>
+        </div>
+      </section>
+    `;
+  }
+
+  const now = new Date();
+  const todayDow = now.getDay();
+  const ctx = {
+    now,
+    currentSlotId: state.planCurrentRun.item?.slot_run?.slot_id ?? null,
+    todayRuns: indexTodaysSlotRuns(state.planExecutions.items, now),
+    terminalAbsorbSlotId: findTerminalAbsorbSlotId(slots, now)
+  };
+  const openJobs = (state.jobs || []).filter((j) => j.status === 'open');
+
+  const groups = groupSlotsByApplicableDays(slots);
+  const groupHtml = groups.map((g) => {
+    const headerLabel = planGroupHeaderLabel(g.applicable_days);
+    const groupActiveToday = !!g.applicable_days[todayDow];
+    const headerSubLabel = groupActiveToday
+      ? tt('agentSchedule.group.todayActive', { dow: planDowLabel(todayDow) })
+      : tt('agentSchedule.group.notToday');
+    const headerBg = groupActiveToday ? '#ecf0fe' : '#fafbff';
+    const headerColor = groupActiveToday ? '#423eec' : '#686868';
+    const headerActivePill = groupActiveToday
+      ? `<span style="font-size:11px;padding:2px 8px;border-radius:999px;background:#ecf0fe;color:#423eec;border:1px solid #c0cdfc;">${escapeHtml(tt('agentSchedule.group.currentActive'))}</span>`
+      : '';
+    const items = g.slots.map((slot) => {
+      const typePillKey = slot.slot_type === PLAN_SLOT_TYPE_FOLLOWUP
+        ? 'agentSchedule.slot.typeFollowup' : 'agentSchedule.slot.typeGreeting';
+      const typePillColor = slot.slot_type === PLAN_SLOT_TYPE_FOLLOWUP
+        ? { bg: '#effcf3', fg: '#0d6e2c', border: '#b2e7c4' }
+        : { bg: '#ecf0fe', fg: '#423eec', border: '#c0cdfc' };
+      const stateInfo = deriveSlotTodayState(slot, ctx);
+      const isCurrent = stateInfo.state === 'running';
+      const isNotToday = stateInfo.state === 'not_today';
+      const isTerminalAbsorb = ctx.terminalAbsorbSlotId != null && String(ctx.terminalAbsorbSlotId) === String(slot.id);
+      const rowBg = isCurrent ? '#ecf0fe' : '#fff';
+      const rowBorder = isCurrent ? '#423eec' : '#e5e5e5';
+      const rowOpacity = isNotToday ? 0.55 : 1;
+      const progressWidth = Math.round((stateInfo.progress || 0) * 100);
+      const progressBar = `<div style="height:5px;border-radius:999px;background:#f3f3f3;overflow:hidden;"><div style="height:100%;background:#423eec;width:${progressWidth}%;"></div></div>`;
+      return `
+        <div class="slot-item slot-item-hoverable" onclick="openPlanSlotDrawer('edit', ${slot.id})"
+             style="display:grid;grid-template-columns:110px 80px 1fr 110px 100px 28px;gap:10px;align-items:center;padding:10px 12px;border:1px solid ${rowBorder};border-radius:6px;background:${rowBg};cursor:pointer;margin-top:6px;opacity:${rowOpacity};position:relative;">
+          <div style="font-weight:600;font-family:ui-monospace,monospace;">${escapeHtml(planMinuteToHHMM(slot.start_minute))}–${escapeHtml(planMinuteToHHMM(slot.end_minute))}</div>
+          <div><span style="font-size:11px;padding:3px 8px;border-radius:999px;background:${typePillColor.bg};color:${typePillColor.fg};border:1px solid ${typePillColor.border};">${escapeHtml(tt(typePillKey))}</span></div>
+          <div class="muted" style="font-size:12px;">${renderSlotJobsCell(slot, openJobs)}${isTerminalAbsorb && slot.slot_type === PLAN_SLOT_TYPE_GREETING ? ` · <span style="color:#92400e;" title="${escapeHtml(tt('agentSchedule.slot.terminalAbsorbHint'))}">⚑ ${escapeHtml(tt('agentSchedule.slot.terminalAbsorbLabel'))}</span>` : ''}</div>
+          <div>${progressBar}</div>
+          <div style="text-align:right;">${renderSlotStatePill(stateInfo)}</div>
+          <span class="slot-row-delete" onclick="event.stopPropagation();deleteSlot(${slot.id});" title="${escapeHtml(tt('agentSchedule.slots.deleteSlotHint'))}" style="opacity:0;transition:opacity 120ms;color:#ee3e34;font-size:14px;text-align:center;cursor:pointer;line-height:1;padding:4px;border-radius:4px;">🗑</span>
+        </div>
+      `;
+    }).join('');
+    return `
+      <div style="border:1px solid #e5e5e5;border-radius:6px;margin-top:10px;background:#fff;overflow:hidden;">
+        <div style="padding:10px 14px;background:${headerBg};border-bottom:1px solid #e5e5e5;font-weight:600;color:${headerColor};display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <span>📅 ${escapeHtml(headerLabel)} <span style="font-weight:400;font-size:11px;color:${groupActiveToday ? '#423eec' : '#a1a1a1'};">· ${escapeHtml(headerSubLabel)}</span></span>
+          ${headerActivePill}
+        </div>
+        <div style="padding:8px 10px;">${items}</div>
+      </div>
+    `;
+  }).join('');
+
+  return `
+    <section class="card" style="margin-bottom:12px;">
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <p class="eyebrow">${escapeHtml(tt('agentSchedule.slots.eyebrow'))}</p>
+          <h3 class="card-title">${escapeHtml(tt('agentSchedule.slots.title'))}</h3>
+        </div>
+      </div>
+      ${groupHtml}
+      <button onclick="openPlanSlotDrawer('create')" style="display:flex;align-items:center;justify-content:center;gap:6px;margin-top:10px;width:100%;padding:12px;background:transparent;border:1px dashed #d4d4d4;border-radius:6px;color:#686868;font:inherit;cursor:pointer;font-weight:500;">+ ${escapeHtml(tt('agentSchedule.slots.addSlot'))}</button>
+    </section>
+  `;
+}
+
+function renderAgentScheduleBanners() {
+  const banners = [];
+  if (state.plan.error) {
+    banners.push(`<div class="inline-status inline-status-error" style="margin-bottom:8px;">${escapeHtml(state.plan.error)}</div>`);
+  }
+  if (state.plan.loading) {
+    banners.push(`<div class="inline-status" style="margin-bottom:8px;">${escapeHtml(tt('common.state.loading'))}</div>`);
+  }
+  return banners.join('');
+}
+
+// ───────────────────────── 抽屉：编辑/新建时段 ─────────────────────────
+
+function renderPlanSlotDrawer() {
+  if (!state.planSlotDrawer.open) return '';
+  const { mode, form, saving, error, slotId } = state.planSlotDrawer;
+  const isGreeting = form.slotType === PLAN_SLOT_TYPE_GREETING;
+  // 标题：编辑态带时间区间「编辑时段 · 09:00–11:00」；新建态简称「新建时段」
+  const titleText = mode === 'edit'
+    ? tt('agentSchedule.drawer.editTitleWithTime', { start: form.startTime || '--:--', end: form.endTime || '--:--' })
+    : tt('agentSchedule.drawer.createTitle');
+
+  // 适用日 pills（按原型）：HR 多选 + 没工作时间的日子置灰禁用 + 已选日列出工作时间
+  // 时间范围下方提示：可选范围 = 已选日工作时间的交集
+  const workByDow = (state.workConfigByDow.item && state.workConfigByDow.item.work_windows_by_dow) || {};
+  const isWorkingDay = (dow) => Array.isArray(workByDow[String(dow)]) && workByDow[String(dow)].length > 0;
+  const dayPillsHtml = PLAN_DOW_DISPLAY_ORDER.map((dow) => {
+    const active = !!form.applicableDays[dow];
+    const working = isWorkingDay(dow);
+    if (!working) {
+      return `<span style="display:inline-flex;align-items:center;padding:6px 10px;margin-right:6px;border:1px dashed #d4d4d4;background:#f3f3f3;color:#a1a1a1;border-radius:6px;font-size:12px;cursor:not-allowed;opacity:0.6;" title="${escapeHtml(tt('agentSchedule.drawer.daysDisabledHint'))}">${escapeHtml(planDowLabel(dow))}<span style="margin-left:4px;font-size:10px;">${escapeHtml(tt('agentSchedule.drawer.daysOffMark'))}</span></span>`;
+    }
+    return `<span onclick="togglePlanSlotDay(${dow})" style="display:inline-flex;align-items:center;padding:6px 10px;margin-right:6px;border:1px solid ${active ? '#423eec' : '#d4d4d4'};background:${active ? '#423eec' : '#fff'};color:${active ? '#fff' : '#171717'};border-radius:6px;font-size:12px;cursor:pointer;">${escapeHtml(planDowLabel(dow))}</span>`;
+  }).join('');
+
+  // 已选日的工作时间清单（按原型 wh-hint）
+  const selectedDows = PLAN_DOW_DISPLAY_ORDER.filter((d) => form.applicableDays[d] && isWorkingDay(d));
+  const selectedDaysHint = selectedDows.length === 0
+    ? tt('agentSchedule.drawer.daysHintEmpty')
+    : selectedDows.map((d) => {
+        const w = workByDow[String(d)][0];
+        return `${planDowLabel(d)} ${w.start}–${w.end}`;
+      }).join(' · ');
+
+  // 时间范围可选区间：已选日工作时间的交集（max start, min end）
+  let timeRangeHint = tt('agentSchedule.drawer.timeRangeHintEmpty');
+  if (selectedDows.length > 0) {
+    let intersectStart = 0;
+    let intersectEnd = 1440;
+    let allHaveWindow = true;
+    for (const d of selectedDows) {
+      const w = workByDow[String(d)][0];
+      const ws = planHHMMToMinute(w.start);
+      const we = planHHMMToMinute(w.end);
+      if (ws == null || we == null) { allHaveWindow = false; break; }
+      if (ws > intersectStart) intersectStart = ws;
+      if (we < intersectEnd) intersectEnd = we;
+    }
+    if (allHaveWindow && intersectStart < intersectEnd) {
+      timeRangeHint = tt('agentSchedule.drawer.timeRangeHintRange', {
+        start: planMinuteToHHMM(intersectStart),
+        end: planMinuteToHHMM(intersectEnd)
+      });
+    } else {
+      timeRangeHint = tt('agentSchedule.drawer.timeRangeHintNoOverlap');
+    }
+  }
+
+  // 岗位列表 —— 加拖拽手柄 + 区分 greeting/followup 列布局
+  const openJobs = (state.jobs || []).filter((j) => j.status === 'open');
+  const jobsHtml = (form.jobs || []).map((row, idx) => {
+    const job = openJobs.find((j) => String(j.id) === String(row.jobId));
+    const jobName = job ? (job.job_name || job.job_key) : `job#${row.jobId}`;
+    if (isGreeting) {
+      return `
+        <div style="display:grid;grid-template-columns:24px 1fr 110px 70px;gap:8px;align-items:center;padding:8px 10px;background:#f3f3f3;border-radius:6px;margin-top:6px;">
+          <span style="color:#a1a1a1;text-align:center;cursor:grab;" title="${escapeHtml(tt('agentSchedule.drawer.dragHint'))}">⋮⋮</span>
+          <span style="font-weight:500;">${escapeHtml(jobName)}</span>
+          <div style="display:flex;align-items:center;gap:4px;"><input type="number" min="1" max="500" value="${row.allocation || 0}" style="width:60px;" onchange="updatePlanSlotJobAllocation(${idx}, this.value)" /><span class="muted" style="font-size:12px;">${escapeHtml(tt('unit.people'))}</span></div>
+          <button class="button-secondary button-compact" onclick="removePlanSlotJob(${idx})">${escapeHtml(tt('common.action.remove'))}</button>
+        </div>
+      `;
+    }
+    // followup：拖拽手柄 + ①②③ 序号 + 名字 + 移除（无 allocation 输入）
+    const circled = ['①','②','③','④','⑤','⑥','⑦','⑧','⑨','⑩'][idx] || `(${idx + 1})`;
+    return `
+      <div style="display:grid;grid-template-columns:24px 28px 1fr 70px;gap:8px;align-items:center;padding:8px 10px;background:#f3f3f3;border-radius:6px;margin-top:6px;">
+        <span style="color:#a1a1a1;text-align:center;cursor:grab;" title="${escapeHtml(tt('agentSchedule.drawer.dragHint'))}">⋮⋮</span>
+        <span style="font-weight:600;color:#423eec;text-align:center;">${circled}</span>
+        <span style="font-weight:500;">${escapeHtml(jobName)}</span>
+        <button class="button-secondary button-compact" onclick="removePlanSlotJob(${idx})">${escapeHtml(tt('common.action.remove'))}</button>
+      </div>
+    `;
+  }).join('');
+
+  // 候选岗位下拉（保留 select，因为需要让 HR 选择哪个 job）
+  const addJobSelect = `
+    <div style="margin-top:8px;display:flex;gap:6px;align-items:center;">
+      <select id="plan-slot-add-job-select" style="flex:1;padding:6px 10px;border:1px solid #d4d4d4;border-radius:4px;">
+        <option value="">${escapeHtml(tt('agentSchedule.drawer.jobs.addPlaceholder'))}</option>
+        ${openJobs.map((j) => `<option value="${escapeHtml(j.id)}">${escapeHtml(j.job_name || j.job_key)}</option>`).join('')}
+      </select>
+      <button class="button-secondary button-compact" onclick="addPlanSlotJobFromSelect()">+ ${escapeHtml(tt('common.action.add'))}</button>
+    </div>
+  `;
+
+  // 岗位 section 底部说明（greeting：总数 + 优先级 + 末段补打；followup：复聊不限次数）
+  let jobsFooterHint = '';
+  if (isGreeting && form.jobs && form.jobs.length > 0) {
+    const sorted = form.jobs.slice().sort((a, b) => Number(b.allocation || 0) - Number(a.allocation || 0));
+    const total = sorted.reduce((acc, j) => acc + Number(j.allocation || 0), 0);
+    const priority = sorted.map((j) => {
+      const meta = openJobs.find((o) => String(o.id) === String(j.jobId));
+      return meta?.job_name || `job#${j.jobId}`;
+    }).join(' → ');
+    jobsFooterHint = `<div style="margin-top:12px;padding:10px;background:#ecf0fe;border-radius:6px;font-size:12px;color:#423eec;line-height:1.6;">
+      <strong>${escapeHtml(tt('agentSchedule.drawer.jobs.greetingFooterTotal', { n: total }))}</strong>
+      <div style="margin-top:2px;">${escapeHtml(tt('agentSchedule.drawer.jobs.priorityLabel'))}: ${escapeHtml(priority)}</div>
+      <div style="margin-top:2px;font-size:11px;color:#686868;">${escapeHtml(tt('agentSchedule.drawer.jobs.terminalAbsorbNote'))}</div>
+    </div>`;
+  } else if (!isGreeting && form.jobs && form.jobs.length > 0) {
+    jobsFooterHint = `<div style="margin-top:12px;padding:10px;background:#effcf3;border-radius:6px;font-size:12px;color:#0d6e2c;line-height:1.6;">
+      <strong>${escapeHtml(tt('agentSchedule.drawer.jobs.followupFooterTitle'))}</strong>
+      <div style="margin-top:2px;font-size:11px;color:#686868;">${escapeHtml(tt('agentSchedule.drawer.jobs.followupFooterNote'))}</div>
+    </div>`;
+  }
+
+  // 必填项校验：开始 < 结束 + 至少一个适用日 + 至少一个岗位（greeting 还需要 allocation > 0）
+  const startMinValid = planHHMMToMinute(form.startTime);
+  const endMinValid = planHHMMToMinute(form.endTime);
+  const timeValid = startMinValid != null && endMinValid != null && startMinValid < endMinValid;
+  const daysValid = form.applicableDays.some(Boolean);
+  const jobsValid = (form.jobs || []).length > 0
+    && (!isGreeting || form.jobs.every((j) => Number(j.allocation || 0) > 0));
+  const formValid = timeValid && daysValid && jobsValid;
+
+  return `
+    <div class="modal-backdrop" style="display:flex;align-items:stretch;justify-content:flex-end;position:fixed;inset:0;padding:0;background:rgba(15,23,42,0.35);z-index:1100;" onclick="closePlanSlotDrawer()">
+      <div class="drawer" style="width:480px;max-width:100%;height:100vh;background:#fff;display:flex;flex-direction:column;" onclick="event.stopPropagation()">
+        <div style="padding:16px 20px;border-bottom:1px solid #e5e5e5;display:flex;justify-content:space-between;align-items:center;">
+          <h3 style="margin:0;font-size:15px;font-weight:600;">${escapeHtml(titleText)}</h3>
+          <span onclick="closePlanSlotDrawer()" style="cursor:pointer;color:#686868;font-size:18px;padding:4px 8px;border-radius:4px;line-height:1;">✕</span>
+        </div>
+        <div style="flex:1;overflow-y:auto;padding:18px 20px;">
+          ${mode === 'create' ? `<div style="margin-bottom:14px;padding:8px 12px;background:#fff7ed;border:1px dashed #fdba74;border-radius:6px;color:#9a3412;font-size:12px;">${escapeHtml(tt('agentSchedule.drawer.createIntro'))}</div>` : ''}
+
+          <div style="margin-bottom:18px;">
+            <h4 style="margin:0 0 8px;font-size:12px;font-weight:600;color:#686868;text-transform:uppercase;letter-spacing:0.05em;">${escapeHtml(tt('agentSchedule.drawer.section.type'))}</h4>
+            <div style="display:inline-flex;border:1px solid #d4d4d4;border-radius:6px;overflow:hidden;">
+              <div onclick="updatePlanSlotForm('slotType', '${PLAN_SLOT_TYPE_GREETING}')" style="padding:6px 14px;font-size:12px;cursor:pointer;background:${isGreeting ? '#423eec' : '#fff'};color:${isGreeting ? '#fff' : '#171717'};">${escapeHtml(tt('agentSchedule.slot.typeGreeting'))}</div>
+              <div onclick="updatePlanSlotForm('slotType', '${PLAN_SLOT_TYPE_FOLLOWUP}')" style="padding:6px 14px;font-size:12px;cursor:pointer;background:${!isGreeting ? '#423eec' : '#fff'};color:${!isGreeting ? '#fff' : '#171717'};border-left:1px solid #d4d4d4;">${escapeHtml(tt('agentSchedule.slot.typeFollowup'))}</div>
+            </div>
+          </div>
+
+          <div style="margin-bottom:18px;">
+            <h4 style="margin:0 0 8px;font-size:12px;font-weight:600;color:#686868;text-transform:uppercase;letter-spacing:0.05em;">${escapeHtml(tt('agentSchedule.drawer.section.days'))}</h4>
+            <div>${dayPillsHtml}</div>
+            <div style="margin-top:8px;padding:8px 10px;background:#f3f3f3;border-radius:6px;font-size:11px;color:#686868;line-height:1.6;"><strong>${escapeHtml(tt('agentSchedule.drawer.daysHintTitle'))}</strong>: ${escapeHtml(selectedDaysHint)}<br/><span style="font-size:10px;">${escapeHtml(tt('agentSchedule.drawer.daysHintTail'))}</span></div>
+          </div>
+
+          <div style="margin-bottom:18px;">
+            <h4 style="margin:0 0 8px;font-size:12px;font-weight:600;color:#686868;text-transform:uppercase;letter-spacing:0.05em;">${escapeHtml(tt('agentSchedule.drawer.section.timeRange'))}</h4>
+            <div style="display:flex;gap:12px;align-items:center;">
+              <label>${escapeHtml(tt('agentSchedule.drawer.startLabel'))} <input type="time" value="${escapeHtml(form.startTime)}" onchange="updatePlanSlotForm('startTime', this.value)" /></label>
+              <label>${escapeHtml(tt('agentSchedule.drawer.endLabel'))} <input type="time" value="${escapeHtml(form.endTime)}" onchange="updatePlanSlotForm('endTime', this.value)" /></label>
+            </div>
+            <div style="margin-top:8px;padding:8px 10px;background:#f3f3f3;border-radius:6px;font-size:11px;color:#686868;line-height:1.6;">${escapeHtml(timeRangeHint)}</div>
+          </div>
+
+          <div style="margin-bottom:18px;">
+            <h4 style="margin:0 0 8px;font-size:12px;font-weight:600;color:#686868;text-transform:uppercase;letter-spacing:0.05em;">${escapeHtml(isGreeting ? tt('agentSchedule.drawer.section.jobsGreeting') : tt('agentSchedule.drawer.section.jobsFollowup'))}</h4>
+            ${form.jobs && form.jobs.length ? jobsHtml : `<div class="muted" style="padding:12px;background:#f3f3f3;border-radius:6px;text-align:center;">${escapeHtml(tt('agentSchedule.drawer.jobs.empty'))}</div>`}
+            ${addJobSelect}
+            ${jobsFooterHint}
+          </div>
+
+          ${error ? `<div class="inline-status inline-status-error" style="margin-bottom:12px;">${escapeHtml(error)}</div>` : ''}
+        </div>
+        <div style="padding:12px 20px;border-top:1px solid #e5e5e5;display:flex;justify-content:flex-end;gap:8px;background:#fafafa;">
+          <button class="button-secondary button-muted" onclick="closePlanSlotDrawer()">${escapeHtml(tt('common.action.cancel'))}</button>
+          <button class="button-secondary" onclick="saveSlot()" ${(saving || !formValid) ? 'disabled' : ''} style="${(!formValid && !saving) ? 'opacity:0.5;cursor:not-allowed;' : ''}">
+            ${escapeHtml(saving ? tt('agentSchedule.drawer.saving') : (formValid ? tt('common.action.save') : tt('agentSchedule.drawer.saveDisabled')))}
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// ───────────────────────── 抽屉 state mutators ─────────────────────────
+
+function openPlanSlotDrawer(mode, slotId) {
+  if (mode === 'edit' && slotId) {
+    const slot = (state.plan.item?.slots || []).find((s) => Number(s.id) === Number(slotId));
+    if (!slot) {
+      // 数据丢了，直接刷新一次
+      reloadPlanData().catch(() => {});
+      return;
+    }
+    state.planSlotDrawer = {
+      open: true,
+      mode: 'edit',
+      slotId: Number(slotId),
+      saving: false,
+      error: '',
+      form: {
+        slotType: slot.slot_type || PLAN_SLOT_TYPE_GREETING,
+        applicableDays: Array.isArray(slot.applicable_days) ? slot.applicable_days.slice() : new Array(7).fill(false),
+        startTime: planMinuteToHHMM(slot.start_minute),
+        endTime: planMinuteToHHMM(slot.end_minute),
+        jobs: (slot.jobs || []).map((j, idx) => ({
+          jobId: j.job_id,
+          allocation: j.allocation || 0,
+          position: Number.isFinite(j.position) ? j.position : idx
+        }))
+      }
+    };
+  } else {
+    // 新建：默认勾选所有"已配 Agent 工作时间"的日子，避免 HR 又得手动逐个勾。
+    const workByDow = (state.workConfigByDow.item && state.workConfigByDow.item.work_windows_by_dow) || {};
+    const initialDays = [0, 1, 2, 3, 4, 5, 6].map((dow) =>
+      Array.isArray(workByDow[String(dow)]) && workByDow[String(dow)].length > 0
+    );
+    const form = createEmptyPlanSlotDrawerForm();
+    form.applicableDays = initialDays;
+    state.planSlotDrawer = {
+      open: true,
+      mode: 'create',
+      slotId: null,
+      saving: false,
+      error: '',
+      form
+    };
+  }
+  render();
+}
+
+function closePlanSlotDrawer() {
+  state.planSlotDrawer = createEmptyPlanSlotDrawerState();
+  render();
+}
+
+function updatePlanSlotForm(field, value) {
+  state.planSlotDrawer.form[field] = value;
+  render();
+}
+
+function togglePlanSlotDay(dow) {
+  const days = state.planSlotDrawer.form.applicableDays.slice();
+  days[dow] = !days[dow];
+  state.planSlotDrawer.form.applicableDays = days;
+  render();
+}
+
+function updatePlanSlotJobAllocation(idx, value) {
+  const jobs = state.planSlotDrawer.form.jobs.slice();
+  if (jobs[idx]) {
+    jobs[idx] = { ...jobs[idx], allocation: Number(value) || 0 };
+    state.planSlotDrawer.form.jobs = jobs;
+  }
+  render();
+}
+
+function removePlanSlotJob(idx) {
+  const jobs = state.planSlotDrawer.form.jobs.slice();
+  jobs.splice(idx, 1);
+  // 重新整理 position
+  state.planSlotDrawer.form.jobs = jobs.map((j, i) => ({ ...j, position: i }));
+  render();
+}
+
+function addPlanSlotJobFromSelect() {
+  const sel = document.getElementById('plan-slot-add-job-select');
+  if (!sel || !sel.value) return;
+  const jobId = Number(sel.value);
+  const existing = state.planSlotDrawer.form.jobs;
+  if (existing.some((j) => Number(j.jobId) === jobId)) return; // 去重
+  state.planSlotDrawer.form.jobs = existing.concat([{
+    jobId,
+    allocation: state.planSlotDrawer.form.slotType === PLAN_SLOT_TYPE_GREETING ? 5 : 0,
+    position: existing.length
+  }]);
+  render();
+}
+
+// ───────────────────────── 工作时间编辑 ─────────────────────────
+
+function ensureWorkConfigByDowItem() {
+  if (!state.workConfigByDow.item) {
+    state.workConfigByDow.item = { work_windows: [], work_windows_by_dow: {}, enabled: true };
+  }
+  if (!state.workConfigByDow.item.work_windows_by_dow) {
+    state.workConfigByDow.item.work_windows_by_dow = {};
+  }
+  return state.workConfigByDow.item;
+}
+
+function togglePlanWorkHourEnabled(dow, on) {
+  const item = ensureWorkConfigByDowItem();
+  const key = String(dow);
+  if (on) {
+    item.work_windows_by_dow[key] = [{ start: '09:00', end: '21:00' }];
+  } else {
+    item.work_windows_by_dow[key] = [];
+  }
+  render();
+}
+
+function updatePlanWorkHourField(dow, field, value) {
+  const item = ensureWorkConfigByDowItem();
+  const key = String(dow);
+  const arr = Array.isArray(item.work_windows_by_dow[key]) ? item.work_windows_by_dow[key] : [];
+  if (!arr[0]) arr[0] = { start: '09:00', end: '21:00' };
+  arr[0][field] = value;
+  item.work_windows_by_dow[key] = arr;
+  render();
+}
+
+async function saveWorkHoursByDow() {
+  state.workConfigByDow.saving = true;
+  state.workConfigByDow.error = '';
+  render();
+  try {
+    const item = ensureWorkConfigByDowItem();
+    // 规整：保证 7 个 key 全部存在（即便是空数组），后端按 [0-6] 校验
+    const payload = {};
+    for (let dow = 0; dow < 7; dow += 1) {
+      const arr = Array.isArray(item.work_windows_by_dow[String(dow)]) ? item.work_windows_by_dow[String(dow)] : [];
+      payload[String(dow)] = arr;
+    }
+    const result = await fetchJson('/api/work-config/by-dow', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workWindowsByDow: payload })
+    });
+    state.workConfigByDow.item = result.item || state.workConfigByDow.item;
+  } catch (err) {
+    state.workConfigByDow.error = err.message || tt('agentSchedule.workHours.saveFail');
+  } finally {
+    state.workConfigByDow.saving = false;
+    render();
+  }
+}
+
+// ───────────────────────── slot CRUD ─────────────────────────
+
+async function reloadPlanData() {
+  try {
+    const result = await fetchJson('/api/plans/me');
+    state.plan.item = result?.item || null;
+    state.plan.bossAccountId = result?.bossAccountId || null;
+    state.plan.error = '';
+  } catch (err) {
+    state.plan.error = err.message || tt('agentSchedule.plan.loadFail');
+  }
+  render();
+}
+
+async function saveSlot() {
+  const { mode, slotId, form } = state.planSlotDrawer;
+  state.planSlotDrawer.saving = true;
+  state.planSlotDrawer.error = '';
+  render();
+
+  // 客户端基本校验
+  const startMinute = planHHMMToMinute(form.startTime);
+  const endMinute = planHHMMToMinute(form.endTime);
+  if (startMinute == null || endMinute == null || startMinute >= endMinute) {
+    state.planSlotDrawer.saving = false;
+    state.planSlotDrawer.error = tt('agentSchedule.drawer.validate.timeRange');
+    render();
+    return;
+  }
+  if (!form.applicableDays.some(Boolean)) {
+    state.planSlotDrawer.saving = false;
+    state.planSlotDrawer.error = tt('agentSchedule.drawer.validate.daysEmpty');
+    render();
+    return;
+  }
+
+  const body = {
+    slotType: form.slotType,
+    startMinute,
+    endMinute,
+    applicableDays: form.applicableDays,
+    jobs: (form.jobs || []).map((j, idx) => ({
+      jobId: Number(j.jobId),
+      allocation: form.slotType === PLAN_SLOT_TYPE_GREETING ? Number(j.allocation || 0) : null,
+      position: Number.isFinite(j.position) ? j.position : idx
+    }))
+  };
+
+  try {
+    if (mode === 'edit' && slotId) {
+      await fetchJson(`/api/plans/me/slots/${slotId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+    } else {
+      await fetchJson('/api/plans/me/slots', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+    }
+    closePlanSlotDrawer();
+    await reloadPlanData();
+  } catch (err) {
+    state.planSlotDrawer.saving = false;
+    state.planSlotDrawer.error = err.message || tt('agentSchedule.drawer.saveFail');
+    render();
+  }
+}
+
+async function deleteSlot(slotId) {
+  if (!slotId) return;
+  if (!window.confirm(tt('agentSchedule.drawer.deleteConfirm'))) return;
+  state.planSlotDrawer.saving = true;
+  render();
+  try {
+    await fetchJson(`/api/plans/me/slots/${slotId}`, { method: 'DELETE' });
+    closePlanSlotDrawer();
+    await reloadPlanData();
+  } catch (err) {
+    state.planSlotDrawer.saving = false;
+    state.planSlotDrawer.error = err.message || tt('agentSchedule.drawer.deleteFail');
+    render();
+  }
+}
+
+async function discardPlan() {
+  if (!window.confirm(tt('agentSchedule.discard.confirm'))) return;
+  try {
+    await fetchJson('/api/plans/me/discard', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    await reloadPlanData();
+  } catch (err) {
+    state.plan.error = err.message || tt('agentSchedule.discard.fail');
+    render();
+  }
+}
+
+async function applyPlanWeeklyTemplate() {
+  if (!window.confirm(tt('agentSchedule.template.confirm'))) return;
+  try {
+    const res = await fetch('/api/plans/me/apply-template', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = body.message || tt('agentSchedule.template.failGeneric');
+      window.alert(msg);
+      return;
+    }
+    window.alert(tt('agentSchedule.template.success', { count: body.slots_created || 0 }));
+    await reloadPlanData();
+  } catch (err) {
+    window.alert((err && err.message) || tt('agentSchedule.template.failGeneric'));
+  }
 }

@@ -1680,6 +1680,60 @@ function buildSelectChatJobFilterExpression({ jobName }) {
   })()`;
 }
 
+// 读取 BOSS 全局 nav 上"沟通"菜单项的未读徽标(`.menu-chat-badge` 内的数字)。
+// 该徽标在所有页面常驻(包括 source loop 跑的 recommend 页),不需要切 tab。
+// 用途:source loop 在每个候选人切换边界轻量探测,有未读则 break + 让 dispatcher
+// 转去做 inbox drain(PRD §6.4.5 红点抢占)。
+//
+// 返回:
+//   { ok: true, count: number, raw?: string, probe: 'menu-chat-badge' }
+//   - count: 未读会话数;徽标不存在视为 0(BOSS 习惯:0 时不渲染徽标)
+//   - "99+" 之类的 sentinel 文本解析为 99(够大触发抢占即可)
+//   { ok: false, reason: '...' }  // 仅在 evaluate 本身抛错时
+async function peekChatUnreadCount({
+  cdpClient,
+  targetId,
+  urlPrefix
+} = {}) {
+  const result = await evaluateJson({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expression: buildPeekChatUnreadCountExpression()
+  });
+
+  if (!result?.ok) {
+    throw new Error(result?.reason || 'boss_chat_unread_peek_failed');
+  }
+
+  return result;
+}
+
+function buildPeekChatUnreadCountExpression() {
+  return `(() => {
+    try {
+      const badge = document.querySelector('.menu-chat-badge');
+      if (!badge) {
+        // 徽标未渲染 → 当作 0 未读(BOSS 在 0 时不渲染数字)
+        return JSON.stringify({ ok: true, count: 0, probe: 'menu-chat-badge', raw: null });
+      }
+      const raw = (badge.textContent || '').trim();
+      if (!raw) {
+        return JSON.stringify({ ok: true, count: 0, probe: 'menu-chat-badge', raw: '' });
+      }
+      // "99+" / "999+" 等 → 解析为 99(只需要"有/没有"的语义,大小不敏感)
+      if (/\\+\\s*$/.test(raw)) {
+        const n = parseInt(raw, 10);
+        return JSON.stringify({ ok: true, count: Number.isFinite(n) ? Math.max(99, n) : 99, probe: 'menu-chat-badge', raw });
+      }
+      const n = parseInt(raw, 10);
+      return JSON.stringify({ ok: true, count: Number.isFinite(n) ? n : 0, probe: 'menu-chat-badge', raw });
+    } catch (err) {
+      return JSON.stringify({ ok: false, reason: 'boss_chat_unread_peek_error:' + (err && err.message || String(err)) });
+    }
+  })()`;
+}
+
 async function selectChatUnreadFilter({
   cdpClient,
   targetId,
@@ -2644,7 +2698,13 @@ function buildInspectRecommendListExpression({ limit = 10 }) {
 
         // 基础信息行：4 个 span 按 pattern 分类（避免依赖位置顺序）
         const baseSpans = directSpans(wrap.querySelector('.join-text-wrap.base-info'));
+        // age 字符串："28岁" / "28-30岁";B 层 tag 筛选需要数字,见下方 ageNum
         const age = pickByPattern(baseSpans, /\\d+岁/);
+        // ageNum:数字版年龄,B 层 tag 筛选用("ageBelow"/"ageAbove" 阈值)。
+        // 区间形态("28-30岁")取下界,对 ">=" / "<" 阈值判定够用;无匹配则 null
+        // 让 B 层 fail-open。
+        const ageMatch = (age || '').match(/(\\d+)/);
+        const ageNum = ageMatch ? Number(ageMatch[1]) : null;
         let experience = pickByPattern(baseSpans, /\\d+年(?:以上)?|应届|在校/);
         if (/应届|在校/.test(experience)) experience = '应届生';
         const education = pickByPattern(baseSpans, DEGREE_RE);
@@ -2706,12 +2766,15 @@ function buildInspectRecommendListExpression({ limit = 10 }) {
           salary,
           gender,
           activeText,
-          age,
+          age,        // 字符串形态："28岁" / "28-30岁" / ""
+          ageNum,     // 数字形态:B 层 ageBelow/ageAbove 阈值用,无匹配 → null
           experience,
           education,
           workStatus,
           city,
           expectedPosition,
+          // alias:历史 B 层 tag 筛选用 candidate.expectPosition,这里同时透出避免下游修改
+          expectPosition: expectedPosition,
           school,
           advantages,
           tags,
@@ -2973,6 +3036,206 @@ async function tryClickPopupClose({ cdpClient, targetId, urlPrefix }) {
     return { clicked: false, reason: 'click_dispatch_failed:' + (err?.message || String(err)) };
   }
   return { clicked: true };
+}
+
+// 4 层筛选 C/D 命中后调用 BOSS 推荐详情 popup / 聊天对话框里的"不合适"按钮，
+// 把候选人从推荐列表 / chat 里清出去（PRD V3 §6.3.2）。
+//
+// context:
+//   - 'recommend_detail': 必查 recommendFrame iframe 内的 .btn-quxiao（详情 popup footer）
+//   - 'chat_dialog':       chat 不在 iframe，是 main document。实地验证（127.0.0.1:9223
+//                          BOSS chat 真实页面）确认 toolbar 不合适按钮 DOM 结构为
+//                          .toolbar-box .toolbar-box-right .operate-exchange-right
+//                            .not-fit-wrap .operate-icon-item .operate-btn → "不合适"。
+//                          注意 .more-label > li 下拉菜单里也有"不合适"文字但 rect 是
+//                          0×0 不可见——必须用 visibility 校验剔除，否则会误点。
+//
+// 失败时返回 { ok:false, reason:'no_unfit_button_found' | 'click_dispatch_failed:...' }
+// 而不是抛错——上游 C/D 已决定 skip，让点击失败级联成 run failure 不合理。
+async function markCandidateUnfit({
+  cdpClient,
+  targetId,
+  urlPrefix,
+  context = 'recommend_detail'
+} = {}) {
+  const isChat = context === 'chat_dialog';
+
+  // Step 1: 定位按钮，拿中心坐标（含 frame offset）
+  const findExpression = isChat
+    ? buildChatDialogUnfitButtonExpression()
+    : buildRecommendDetailUnfitButtonExpression();
+
+  let target;
+  try {
+    target = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: findExpression
+    });
+  } catch (err) {
+    return { ok: false, reason: 'evaluate_failed:' + (err?.message || String(err)) };
+  }
+
+  if (!target?.ok) {
+    return { ok: false, reason: target?.reason || 'no_unfit_button_found' };
+  }
+
+  // Step 2: 派发点击
+  try {
+    await cdpClient.dispatchMouseClick({
+      targetId,
+      urlPrefix,
+      x: target.x,
+      y: target.y
+    });
+  } catch (err) {
+    return { ok: false, reason: 'click_dispatch_failed:' + (err?.message || String(err)) };
+  }
+
+  // Step 3: 等 UI 反应（popup 关闭 / 候选人卡片消失）
+  await new Promise((resolve) => setTimeout(resolve, 800));
+
+  // Step 4: 验证（best-effort；recommend_detail 模式查 popup 是否消失，chat_dialog
+  // 模式没有同等通用 indicator，验证不强制）
+  let verified = null;
+  if (!isChat) {
+    try {
+      verified = !(await checkResumeDetailOpen({ cdpClient, targetId, urlPrefix }));
+    } catch (_) {
+      verified = null;
+    }
+  }
+
+  return {
+    ok: true,
+    clicked: true,
+    context,
+    matchedSelector: target.matchedSelector || null,
+    verified
+  };
+}
+
+function buildRecommendDetailUnfitButtonExpression() {
+  return `(() => {
+    try {
+      const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
+      const recDoc = recFrame?.contentDocument;
+      if (!recFrame || !recDoc) return JSON.stringify({ ok: false, reason: 'recommend_frame_unavailable' });
+      const btn = recDoc.querySelector('.dialog-footer .btn-quxiao, .btn-quxiao');
+      if (!btn || btn.offsetWidth === 0 || btn.offsetHeight === 0) {
+        return JSON.stringify({ ok: false, reason: 'no_unfit_button_found' });
+      }
+      const frameRect = recFrame.getBoundingClientRect();
+      const rect = btn.getBoundingClientRect();
+      return JSON.stringify({
+        ok: true,
+        matchedSelector: '.btn-quxiao',
+        x: frameRect.left + rect.left + rect.width / 2,
+        y: frameRect.top + rect.top + rect.height / 2
+      });
+    } catch (err) {
+      return JSON.stringify({ ok: false, reason: 'recommend_unfit_locate_error:' + (err && err.message || String(err)) });
+    }
+  })()`;
+}
+
+function buildChatDialogUnfitButtonExpression() {
+  // chat 不在 iframe，直接在 main document 查。实地验证（127.0.0.1:9223 BOSS 真实
+  // 页面）DOM 结构：.toolbar-box .toolbar-box-right .operate-exchange-right
+  // .not-fit-wrap .operate-icon-item .operate-btn → SPAN "不合适"。
+  //
+  // 关键陷阱：.more-label > li 下拉菜单里也有"不合适"文字，rect 是 0×0×0×0 不可见，
+  // 必须用 offsetWidth/offsetHeight + getBoundingClientRect width/height 双校验剔除，
+  // 否则会派发到 (0,0) 误点。
+  //
+  // selector 链按特异性递减（优先匹配最具体的）：
+  //   1. '.toolbar-box .not-fit-wrap .operate-btn'  - 主选择器，限定 toolbar 上下文
+  //   2. '.not-fit-wrap .operate-btn'                - 次选，去掉 toolbar 限定
+  //   3. '.not-fit-wrap'                             - 兜底，整个 wrap 也可点
+  //   4. 文案兜底 '.toolbar-box' 内 textContent === '不合适'  - 防 BOSS 改 class
+  //   5. 旧的 .btn-quxiao / .btn-text 文案兜底（chat shell 不该命中，最后兜底）
+  return `(() => {
+    try {
+      function isVisible(el) {
+        if (!el) return false;
+        if (!(el.offsetWidth > 0 && el.offsetHeight > 0)) return false;
+        const r = el.getBoundingClientRect();
+        if (!(r.width > 0 && r.height > 0)) return false;
+        return true;
+      }
+      const candidates = [
+        { sel: '.toolbar-box .not-fit-wrap .operate-btn', label: '.toolbar-box .not-fit-wrap .operate-btn' },
+        { sel: '.not-fit-wrap .operate-btn', label: '.not-fit-wrap .operate-btn' },
+        { sel: '.not-fit-wrap', label: '.not-fit-wrap' }
+      ];
+      for (const c of candidates) {
+        const nodes = document.querySelectorAll(c.sel);
+        for (const el of nodes) {
+          if (!isVisible(el)) continue;
+          const rect = el.getBoundingClientRect();
+          return JSON.stringify({
+            ok: true,
+            matchedSelector: c.label,
+            x: rect.left + rect.width / 2,
+            y: rect.top + rect.height / 2
+          });
+        }
+      }
+      // Fallback A: 文案匹配 "不合适"，但必须落在 .toolbar-box 内（避免选到
+      // .more-label 下拉里的隐藏 li，那个 rect 是 0×0）
+      const toolbarTextNodes = Array.from(document.querySelectorAll('.toolbar-box *'));
+      const toolbarHit = toolbarTextNodes.find((el) => {
+        const t = (el.textContent || '').trim();
+        return t === '不合适' && isVisible(el) && el.closest('.toolbar-box');
+      });
+      if (toolbarHit) {
+        const target = toolbarHit.closest('.not-fit-wrap') || toolbarHit.closest('.operate-btn') || toolbarHit;
+        const rect = target.getBoundingClientRect();
+        return JSON.stringify({
+          ok: true,
+          matchedSelector: '.toolbar-box *:contains("不合适")',
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2
+        });
+      }
+      // Fallback B（最低优先级，旧 chat shell 兜底；新 toolbar 不会命中）
+      const legacyCandidates = [
+        { sel: '.dialog-footer .btn-quxiao', label: '.dialog-footer .btn-quxiao' },
+        { sel: '.btn-quxiao', label: '.btn-quxiao' }
+      ];
+      for (const c of legacyCandidates) {
+        const el = document.querySelector(c.sel);
+        if (isVisible(el)) {
+          const rect = el.getBoundingClientRect();
+          return JSON.stringify({
+            ok: true,
+            matchedSelector: c.label,
+            x: rect.left + rect.width / 2,
+            y: rect.top + rect.height / 2
+          });
+        }
+      }
+      const textEls = Array.from(document.querySelectorAll('.btn-text'));
+      const legacyHit = textEls.find((el) => {
+        const t = (el.textContent || '').trim();
+        return t === '不合适' && isVisible(el);
+      });
+      if (legacyHit) {
+        const target = legacyHit.closest('.btn-quxiao') || legacyHit.parentElement || legacyHit;
+        const rect = target.getBoundingClientRect();
+        return JSON.stringify({
+          ok: true,
+          matchedSelector: '.btn-text:contains("不合适")',
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2
+        });
+      }
+      return JSON.stringify({ ok: false, reason: 'no_unfit_button_found' });
+    } catch (err) {
+      return JSON.stringify({ ok: false, reason: 'chat_unfit_locate_error:' + (err && err.message || String(err)) });
+    }
+  })()`;
 }
 
 async function switchRecommendToGridView({
@@ -4370,6 +4633,7 @@ module.exports = {
   evaluateJson,
   bossFetch,
   selectChatJobFilter,
+  peekChatUnreadCount,
   selectChatUnreadFilter,
   selectChatAllFilter,
   inspectVisibleChatList,
@@ -4414,6 +4678,7 @@ module.exports = {
   resetResumeCanvasCapture,
   scrollAndReadResumeDetail,
   applyRecommendFilters,
+  markCandidateUnfit,
   humanMouseMove,
   scrollChatList,
   inspectFullChatDataSources,
@@ -4508,6 +4773,10 @@ function buildInspectFullChatDataSourcesExpression() {
         uniqueId: s.uniqueId || '',
         name: s.friendName || s.name || '',
         jobName: s.jobName || '',
+        // 实拍 BOSS 沟通页 dataSources 稳定提供 encryptJobId（值即我们 jobs.boss_encrypt_job_id）。
+        // inbox_drain 模式靠这个字段把跨 job 的未读 thread 路由到正确的 jobContext，
+        // 避免再切 BOSS 的 per-job filter。兜底读 jobId/encryptId/encJobId 是历史命名容错。
+        encryptJobId: s.encryptJobId || s.jobId || s.encryptId || s.encJobId || '',
         lastTs: s.lastTS || s.lastTs || s.updateTime || 0,
         unreadCount: s.newMsgCount || s.unreadCount || 0
       }));

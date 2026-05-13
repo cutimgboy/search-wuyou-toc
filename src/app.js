@@ -799,6 +799,37 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     }
   });
 
+  // PRD V3 §6.5：配额状态机（自动 sync retry-then-skip + 手动兜底）
+  // /api/quota/state：HR 拉当前 quota 快照（含 manual fallback active flag）
+  // /api/quota/manual-total：HR 在 UI 输入今日总配额，激活本地扣减模式
+  app.get('/api/quota/state', async (req, res, next) => {
+    try {
+      if (!services.quota) return res.status(503).json({ error: 'quota_service_unavailable' });
+      const hrAccountId = req.user?.hr_account_id;
+      if (!hrAccountId) return res.status(400).json({ error: 'hr_account_id_required' });
+      const state = await services.quota.getQuotaState({ hrAccountId });
+      res.json(state);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/quota/manual-total', async (req, res, next) => {
+    try {
+      if (!services.quota) return res.status(503).json({ error: 'quota_service_unavailable' });
+      const hrAccountId = req.user?.hr_account_id;
+      if (!hrAccountId) return res.status(400).json({ error: 'hr_account_id_required' });
+      const total = Number(req.body?.total);
+      const result = await services.quota.setManualTotal({ hrAccountId, total });
+      res.json(result);
+    } catch (error) {
+      if (error?.message === 'invalid_total') {
+        return res.status(400).json({ error: 'invalid_total', message: 'total 必须是正整数' });
+      }
+      next(error);
+    }
+  });
+
   app.get('/api/admin/dashboard/hr-overview', async (req, res, next) => {
     try {
       if (!req.user || !isAdminRole(req.user)) {
@@ -937,7 +968,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
   async function findHrBrowserInstance(hrAccountId) {
     const bi = await pool?.query(`
-      select bi.id, bi.cdp_endpoint
+      select bi.id, bi.cdp_endpoint, bi.boss_account_id
       from browser_instances bi
       join boss_accounts ba on ba.id = bi.boss_account_id
       where ba.hr_account_id = $1
@@ -957,6 +988,30 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   function createBossCdpClient(endpoint) {
     const { BossCdpClient } = require('./services/boss-cdp-client');
     return new BossCdpClient({ endpoint });
+  }
+
+  // PIP 三态（PRD §6.6.3）：read-only PIP 模式下，admin live-view 的 4 个写入
+  // endpoint（click / type / key / scroll）必须返回 403。screenshot 路径仍允许，
+  // 因为 read-only 的语义就是"看，但不点"。
+  // 没注入 runtimeStateService 时 fail-open（保持向后兼容，便于既有单测不改）。
+  async function ensureViewModeWritable(req, res, browserInstance) {
+    if (!services.runtimeState) return true;
+    const bossAccountId = browserInstance?.boss_account_id;
+    if (!bossAccountId) return true;
+    try {
+      const state = await services.runtimeState.getState({ bossAccountId });
+      if (state && state.view_mode === 'read_only') {
+        res.status(403).json({
+          error: 'view_mode_read_only',
+          message: 'BOSS 账号当前为只读查看模式，无法操作浏览器'
+        });
+        return false;
+      }
+    } catch (err) {
+      // 读不到运行态不阻塞 live-view 操作；记 warn。
+      console.warn(`[runtime-state] ensureViewModeWritable failed: ${err.message}`);
+    }
+    return true;
   }
 
   app.get('/api/browser/screenshot', async (req, res, next) => {
@@ -1013,6 +1068,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (!browserInstance) {
         return res.status(404).json({ error: 'no_browser_instance', message: '未找到可用的浏览器实例' });
       }
+      if (!(await ensureViewModeWritable(req, res, browserInstance))) return;
       const client = createBossCdpClient(browserInstance.cdp_endpoint);
       const result = await client.clickOnAnyPage({ x, y });
       res.json(result);
@@ -1036,6 +1092,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (!browserInstance) {
         return res.status(404).json({ error: 'no_browser_instance', message: '未找到可用的浏览器实例' });
       }
+      if (!(await ensureViewModeWritable(req, res, browserInstance))) return;
       const client = createBossCdpClient(browserInstance.cdp_endpoint);
       const result = await client.typeTextOnAnyPage({ text });
       res.json(result);
@@ -1059,6 +1116,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (!browserInstance) {
         return res.status(404).json({ error: 'no_browser_instance', message: '未找到可用的浏览器实例' });
       }
+      if (!(await ensureViewModeWritable(req, res, browserInstance))) return;
       const client = createBossCdpClient(browserInstance.cdp_endpoint);
       const result = await client.pressKeyOnAnyPage(keyPayload);
       res.json(result);
@@ -1085,6 +1143,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (!browserInstance) {
         return res.status(404).json({ error: 'no_browser_instance', message: '未找到可用的浏览器实例' });
       }
+      if (!(await ensureViewModeWritable(req, res, browserInstance))) return;
       const client = createBossCdpClient(browserInstance.cdp_endpoint);
       const result = await client.scrollOnAnyPage({ x, y, deltaX, deltaY });
       res.json(result);
@@ -1571,6 +1630,12 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       const result = await services.scheduler.triggerSchedule(req.params.id, { manualTrigger: true });
       res.json(result);
     } catch (error) {
+      if (error.code === 'plan_active_legacy_disabled' || error.message === 'plan_active_legacy_disabled') {
+        return res.status(409).json({
+          error: 'plan_active_legacy_disabled',
+          message: '已启用 Agent 排班，旧自动化调度任务不可手动触发。请前往 Agent 排班配置时段。'
+        });
+      }
       next(error);
     }
   });
@@ -1635,6 +1700,570 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     }
   });
 
+  // --- Recruitment Plan v3 (灵活化编排) ---
+  //
+  // 单 HR : 1 BOSS 账号下，Plan 与 boss_account 1:1。HR 角色仅能操作自己的
+  // 那个 plan；管理员可以按 hrAccountId 指定。请求里不暴露 plan id —— 一律
+  // 通过 hrAccountId 解析对应的 boss_account_id 后再操作 PlanService。
+
+  async function resolveBossAccountForHr(hrAccountId) {
+    if (!hrAccountId || !pool) return null;
+    const result = await pool.query(
+      `select id from boss_accounts where hr_account_id = $1 and status = 'active' order by id asc limit 1`,
+      [Number(hrAccountId)]
+    );
+    return result.rows[0]?.id || null;
+  }
+
+  function resolvePlanHrAccountId(req, res) {
+    if (isSystemAdmin(req.user) && req.query.hrAccountId) {
+      return Number(req.query.hrAccountId) || null;
+    }
+    const hrAccountId = req.user?.hr_account_id || req.user?.hrAccountId || null;
+    if (!hrAccountId) {
+      res.status(400).json({ error: 'no_hr_account', message: '当前用户未绑定 HR 账号' });
+      return null;
+    }
+    return Number(hrAccountId);
+  }
+
+  function sendPlanValidationError(res, error) {
+    res.status(400).json({
+      error: error.code || 'plan_validation_failed',
+      message: error.message,
+      details: error.details || null
+    });
+  }
+
+  app.get('/api/plans/me', async (req, res, next) => {
+    try {
+      const hrAccountId = resolvePlanHrAccountId(req, res);
+      if (!hrAccountId) return;
+      const bossAccountId = await resolveBossAccountForHr(hrAccountId);
+      if (!bossAccountId) {
+        return res.json({ item: null, bossAccountId: null });
+      }
+      const plan = await services.plan.getPlanByBossAccountId(bossAccountId);
+      res.json({ item: plan, bossAccountId });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // 当前正在执行的 Slot + Job（PRD §6.1.3 区块 1 第 3 KPI 数据来源）
+  app.get('/api/plans/me/current', async (req, res, next) => {
+    try {
+      const hrAccountId = resolvePlanHrAccountId(req, res);
+      if (!hrAccountId) return;
+      const bossAccountId = await resolveBossAccountForHr(hrAccountId);
+      if (!bossAccountId || !pool) return res.json({ item: null });
+      const plan = await services.plan.getPlanByBossAccountId(bossAccountId);
+      if (!plan) return res.json({ item: null });
+      // 找今日 running 的 plan_slot_run（按 id desc 取最新）
+      const runRow = await pool.query(
+        `select * from plan_slot_runs
+          where plan_id = $1
+            and run_date = current_date
+            and status = 'running'
+          order by id desc limit 1`,
+        [plan.id]
+      );
+      if (!runRow.rows[0]) return res.json({ item: null });
+      const slotRun = runRow.rows[0];
+      // 在 snapshot.jobs 找 status='running' 的 job；若没有则返回"待机"语义（current_job=null）
+      const runningJob = (slotRun.snapshot?.jobs || []).find((j) => j.status === 'running') || null;
+      let currentJob = null;
+      if (runningJob) {
+        const jobLookup = await pool.query(
+          `select id, job_key, job_name from jobs where id = $1 limit 1`,
+          [runningJob.job_id]
+        );
+        const jobMeta = jobLookup.rows[0] || {};
+        currentJob = {
+          job_id: runningJob.job_id,
+          job_key: jobMeta.job_key || null,
+          job_name: jobMeta.job_name || null,
+          allocation_target: runningJob.allocation_target ?? null
+        };
+      }
+      res.json({
+        item: {
+          slot_run: {
+            id: slotRun.id,
+            slot_id: slotRun.slot_id,
+            slot_type: slotRun.snapshot?.slot_type || null,
+            start_minute: slotRun.snapshot?.start_minute,
+            end_minute: slotRun.snapshot?.end_minute,
+            is_terminal: slotRun.is_terminal,
+            started_at: slotRun.started_at
+          },
+          current_job: currentJob
+        }
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // 执行记录（最近 N 条 plan_slot_runs，逆序）
+  app.get('/api/plans/me/executions', async (req, res, next) => {
+    try {
+      const hrAccountId = resolvePlanHrAccountId(req, res);
+      if (!hrAccountId) return;
+      const bossAccountId = await resolveBossAccountForHr(hrAccountId);
+      if (!bossAccountId || !pool) return res.json({ items: [] });
+      const plan = await services.plan.getPlanByBossAccountId(bossAccountId);
+      if (!plan) return res.json({ items: [] });
+      const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+      const rows = await pool.query(
+        `select id, slot_id, run_date, status, is_terminal, snapshot,
+                started_at, finished_at
+           from plan_slot_runs
+          where plan_id = $1
+          order by started_at desc, id desc
+          limit $2`,
+        [plan.id, limit]
+      );
+      // 拼上 job 名（一次 lookup 所有涉及 jobId）避免 N+1
+      const jobIds = new Set();
+      for (const r of rows.rows) {
+        for (const j of (r.snapshot?.jobs || [])) {
+          if (j.job_id) jobIds.add(Number(j.job_id));
+        }
+      }
+      let jobNameById = new Map();
+      if (jobIds.size > 0) {
+        const jobsRows = await pool.query(
+          `select id, job_name from jobs where id = any($1::bigint[])`,
+          [Array.from(jobIds)]
+        );
+        for (const j of jobsRows.rows) jobNameById.set(Number(j.id), j.job_name);
+      }
+      const items = rows.rows.map((r) => ({
+        id: r.id,
+        slot_id: r.slot_id,
+        run_date: r.run_date,
+        status: r.status,
+        is_terminal: r.is_terminal,
+        slot_type: r.snapshot?.slot_type || null,
+        start_minute: r.snapshot?.start_minute ?? null,
+        end_minute: r.snapshot?.end_minute ?? null,
+        started_at: r.started_at,
+        finished_at: r.finished_at,
+        jobs: (r.snapshot?.jobs || []).map((j) => ({
+          job_id: j.job_id,
+          job_name: jobNameById.get(Number(j.job_id)) || null,
+          allocation_target: j.allocation_target ?? null,
+          status: j.status,
+          skip_reason: j.skip_reason || null
+        })),
+        terminal_absorb: r.snapshot?.terminal_absorb || null
+      }));
+      res.json({ items });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/plans/me/slots', async (req, res, next) => {
+    try {
+      const hrAccountId = resolvePlanHrAccountId(req, res);
+      if (!hrAccountId) return;
+      const bossAccountId = await resolveBossAccountForHr(hrAccountId);
+      if (!bossAccountId) {
+        return res.status(400).json({ error: 'no_boss_account', message: 'HR 未绑定 BOSS 账号' });
+      }
+      const plan = await services.plan.ensurePlan({ bossAccountId, hrAccountId });
+      const workConfig = await services.scheduler.getWorkConfig(hrAccountId);
+      const workWindowsByDow = workConfig?.work_windows_by_dow || null;
+      const slot = await services.plan.upsertSlot({
+        planId: plan.id,
+        slotType: req.body.slotType,
+        startMinute: Number(req.body.startMinute),
+        endMinute: Number(req.body.endMinute),
+        applicableDays: req.body.applicableDays,
+        jobs: req.body.jobs || [],
+        workWindowsByDow,
+        metadata: req.body.metadata || {}
+      });
+      res.json({ item: slot });
+    } catch (error) {
+      if (error?.name === 'PlanValidationError') return sendPlanValidationError(res, error);
+      next(error);
+    }
+  });
+
+  app.put('/api/plans/me/slots/:slotId', async (req, res, next) => {
+    try {
+      const hrAccountId = resolvePlanHrAccountId(req, res);
+      if (!hrAccountId) return;
+      const bossAccountId = await resolveBossAccountForHr(hrAccountId);
+      if (!bossAccountId) {
+        return res.status(400).json({ error: 'no_boss_account', message: 'HR 未绑定 BOSS 账号' });
+      }
+      const plan = await services.plan.getPlanByBossAccountId(bossAccountId);
+      if (!plan) return res.status(404).json({ error: 'plan_not_found' });
+      const slotId = Number(req.params.slotId);
+      const slotBelongsToPlan = (plan.slots || []).some((s) => Number(s.id) === slotId);
+      if (!slotBelongsToPlan) return res.status(404).json({ error: 'slot_not_found' });
+      const workConfig = await services.scheduler.getWorkConfig(hrAccountId);
+      const workWindowsByDow = workConfig?.work_windows_by_dow || null;
+      const slot = await services.plan.upsertSlot({
+        planId: plan.id,
+        slotId,
+        slotType: req.body.slotType,
+        startMinute: Number(req.body.startMinute),
+        endMinute: Number(req.body.endMinute),
+        applicableDays: req.body.applicableDays,
+        jobs: req.body.jobs || [],
+        workWindowsByDow,
+        metadata: req.body.metadata || {}
+      });
+      res.json({ item: slot });
+    } catch (error) {
+      if (error?.name === 'PlanValidationError') return sendPlanValidationError(res, error);
+      next(error);
+    }
+  });
+
+  app.delete('/api/plans/me/slots/:slotId', async (req, res, next) => {
+    try {
+      const hrAccountId = resolvePlanHrAccountId(req, res);
+      if (!hrAccountId) return;
+      const bossAccountId = await resolveBossAccountForHr(hrAccountId);
+      if (!bossAccountId) {
+        return res.status(400).json({ error: 'no_boss_account', message: 'HR 未绑定 BOSS 账号' });
+      }
+      const plan = await services.plan.getPlanByBossAccountId(bossAccountId);
+      if (!plan) return res.status(404).json({ error: 'plan_not_found' });
+      const slotId = Number(req.params.slotId);
+      const slotBelongsToPlan = (plan.slots || []).some((s) => Number(s.id) === slotId);
+      if (!slotBelongsToPlan) return res.status(404).json({ error: 'slot_not_found' });
+      const item = await services.plan.deleteSlot(slotId);
+      res.json({ ok: true, item });
+    } catch (error) {
+      if (error?.name === 'PlanValidationError') return sendPlanValidationError(res, error);
+      next(error);
+    }
+  });
+
+  // 一键应用周模板（PRD §7.4）：仅在空 Plan 状态可用，避免覆盖 HR 现有配置
+  app.post('/api/plans/me/apply-template', async (req, res, next) => {
+    try {
+      const hrAccountId = resolvePlanHrAccountId(req, res);
+      if (!hrAccountId) return;
+      const bossAccountId = await resolveBossAccountForHr(hrAccountId);
+      if (!bossAccountId) {
+        return res.status(400).json({ error: 'no_boss_account', message: 'HR 未绑定 BOSS 账号' });
+      }
+      const existingPlan = await services.plan.getPlanByBossAccountId(bossAccountId);
+      if (existingPlan && (existingPlan.slots || []).length > 0) {
+        return res.status(409).json({
+          error: 'plan_not_empty',
+          message: '当前已有排班时段，请先清空再应用模板'
+        });
+      }
+      // Step 1: 工作时间默认 Mon-Fri 09:00-21:00 + Sat 10:00-18:00（如果当前为空才写入）
+      const wcRes = await pool.query(
+        `select work_windows_by_dow from hr_account_work_config where hr_account_id = $1 limit 1`,
+        [hrAccountId]
+      );
+      const existingByDow = wcRes.rows[0]?.work_windows_by_dow || {};
+      const hasAnyByDow = Object.values(existingByDow).some((arr) => Array.isArray(arr) && arr.length > 0);
+      const defaultByDow = {
+        '0': [],
+        '1': [{ start: '09:00', end: '21:00' }],
+        '2': [{ start: '09:00', end: '21:00' }],
+        '3': [{ start: '09:00', end: '21:00' }],
+        '4': [{ start: '09:00', end: '21:00' }],
+        '5': [{ start: '09:00', end: '21:00' }],
+        '6': [{ start: '10:00', end: '18:00' }]
+      };
+      const finalByDow = hasAnyByDow ? existingByDow : defaultByDow;
+      const exists = wcRes.rows[0];
+      if (exists) {
+        await pool.query(
+          `update hr_account_work_config set work_windows_by_dow = $2, updated_at = now() where hr_account_id = $1`,
+          [hrAccountId, finalByDow]
+        );
+      } else {
+        await pool.query(
+          `insert into hr_account_work_config (hr_account_id, work_windows_by_dow) values ($1, $2)`,
+          [hrAccountId, finalByDow]
+        );
+      }
+      // Step 2: 取该 HR 的前 2 个 active jobs 作为示例 slot 的岗位
+      const jobsRes = await pool.query(
+        `select id, job_name from jobs where hr_account_id = $1 and status = 'open' order by id asc limit 2`,
+        [hrAccountId]
+      );
+      const sampleJobs = jobsRes.rows;
+      if (sampleJobs.length === 0) {
+        return res.status(400).json({
+          error: 'no_open_jobs',
+          message: '当前 HR 没有处于上架状态的岗位，无法生成示例 Slot'
+        });
+      }
+      // Step 3: 确保 Plan，写入 2 个示例 Slot（Greeting Mon-Fri 09-11 / Followup Mon-Fri 14-16）
+      const plan = await services.plan.ensurePlan({ bossAccountId, hrAccountId });
+      const monFri = [false, true, true, true, true, true, false];
+      const greetingJobs = sampleJobs.map((j, idx) => ({
+        jobId: j.id, allocation: 20 - idx * 5, position: idx
+      }));
+      const followupJobs = sampleJobs.map((j, idx) => ({
+        jobId: j.id, position: idx
+      }));
+      const greetingSlot = await services.plan.upsertSlot({
+        planId: plan.id, slotType: 'greeting',
+        startMinute: 9 * 60, endMinute: 11 * 60,
+        applicableDays: monFri, jobs: greetingJobs,
+        workWindowsByDow: finalByDow,
+        metadata: { from_template: 'standard_weekday' }
+      });
+      const followupSlot = await services.plan.upsertSlot({
+        planId: plan.id, slotType: 'followup',
+        startMinute: 14 * 60, endMinute: 16 * 60,
+        applicableDays: monFri, jobs: followupJobs,
+        workWindowsByDow: finalByDow,
+        metadata: { from_template: 'standard_weekday' }
+      });
+      res.json({
+        ok: true,
+        applied_template: 'standard_weekday',
+        slots_created: 2,
+        sample_jobs: sampleJobs.map((j) => j.job_name),
+        slot_ids: [greetingSlot.id, followupSlot.id]
+      });
+    } catch (error) {
+      if (error?.name === 'PlanValidationError') return sendPlanValidationError(res, error);
+      next(error);
+    }
+  });
+
+  app.post('/api/plans/me/discard', async (req, res, next) => {
+    try {
+      const hrAccountId = resolvePlanHrAccountId(req, res);
+      if (!hrAccountId) return;
+      const bossAccountId = await resolveBossAccountForHr(hrAccountId);
+      if (!bossAccountId) {
+        return res.status(400).json({ error: 'no_boss_account', message: 'HR 未绑定 BOSS 账号' });
+      }
+      const plan = await services.plan.getPlanByBossAccountId(bossAccountId);
+      if (!plan) return res.json({ ok: true });
+      await services.plan.discardPlan(plan.id, { reason: req.body?.reason || null });
+      res.json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // 7 天 work_windows_by_dow 读写：作为 hr_account_work_config 的扩展字段。
+  // 旧的 /api/work-config 仍然保留，新的 by-dow 字段独立路径，避免影响旧 UI。
+  app.get('/api/work-config/by-dow', async (req, res, next) => {
+    try {
+      const hrAccountId = req.user?.hr_account_id || req.user?.hrAccountId;
+      if (!hrAccountId) return res.json({ item: null });
+      const result = await pool.query(
+        `select work_windows, work_windows_by_dow, enabled from hr_account_work_config where hr_account_id = $1 limit 1`,
+        [Number(hrAccountId)]
+      );
+      res.json({ item: result.rows[0] || null });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/work-config/by-dow', async (req, res, next) => {
+    try {
+      const hrAccountId = req.user?.hr_account_id || req.user?.hrAccountId;
+      if (!hrAccountId) {
+        return res.status(400).json({ error: 'no_hr_account', message: '当前用户未绑定 HR 账号' });
+      }
+      const byDow = req.body?.workWindowsByDow || {};
+      // 形态：{ "0": [], "1": [{"start":"09:00","end":"21:00"}], ... }
+      // 简单形状校验：key 是 "0".."6"，value 是数组
+      for (const [k, v] of Object.entries(byDow)) {
+        if (!/^[0-6]$/.test(k)) {
+          return res.status(400).json({ error: 'invalid_dow_key', message: `非法 dow 键 ${k}` });
+        }
+        if (!Array.isArray(v)) {
+          return res.status(400).json({ error: 'invalid_windows_array' });
+        }
+      }
+      // upsert：保留旧 work_windows 不动（兼容回落）
+      const existing = await pool.query(
+        `select id from hr_account_work_config where hr_account_id = $1 limit 1`,
+        [Number(hrAccountId)]
+      );
+      if (existing.rows[0]) {
+        await pool.query(
+          `update hr_account_work_config
+              set work_windows_by_dow = $2, updated_at = now()
+            where hr_account_id = $1`,
+          [Number(hrAccountId), byDow]
+        );
+      } else {
+        await pool.query(
+          `insert into hr_account_work_config (hr_account_id, work_windows_by_dow)
+           values ($1, $2)`,
+          [Number(hrAccountId), byDow]
+        );
+      }
+      res.json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // ── PIP 三态：runtime-state（PRD §6.6.3）─────────────────────────────────
+  // pause_state（running/paused/pip_upserting）+ view_mode（normal/read_only）
+  // 都挂在 boss_account 上，本组路由是 HR scoped：拿当前用户绑定的 BOSS 账号。
+  function ensureRuntimeStateService(res) {
+    if (!services.runtimeState) {
+      res.status(503).json({ error: 'runtime_state_unavailable', message: 'runtime-state 服务未启用' });
+      return false;
+    }
+    return true;
+  }
+
+  async function resolveRuntimeStateBossAccount(req, res) {
+    const hrAccountId = req.user?.hr_account_id || req.user?.hrAccountId;
+    if (!hrAccountId) {
+      res.status(400).json({ error: 'no_hr_account', message: '当前用户未绑定 HR 账号' });
+      return null;
+    }
+    const bossAccountId = await resolveBossAccountForHr(hrAccountId);
+    if (!bossAccountId) {
+      res.status(400).json({ error: 'no_boss_account', message: 'HR 未绑定 BOSS 账号' });
+      return null;
+    }
+    return { hrAccountId: Number(hrAccountId), bossAccountId };
+  }
+
+  app.get('/api/runtime-state/me', async (req, res, next) => {
+    try {
+      if (!ensureRuntimeStateService(res)) return;
+      const ctx = await resolveRuntimeStateBossAccount(req, res);
+      if (!ctx) return;
+      const item = await services.runtimeState.getState({ bossAccountId: ctx.bossAccountId });
+      res.json({ item, bossAccountId: ctx.bossAccountId });
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/runtime-state/pause', async (req, res, next) => {
+    try {
+      if (!ensureRuntimeStateService(res)) return;
+      const ctx = await resolveRuntimeStateBossAccount(req, res);
+      if (!ctx) return;
+      const item = await services.runtimeState.pause({
+        bossAccountId: ctx.bossAccountId,
+        reason: req.body?.reason || null
+      });
+      res.json({ ok: true, item });
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/runtime-state/resume', async (req, res, next) => {
+    try {
+      if (!ensureRuntimeStateService(res)) return;
+      const ctx = await resolveRuntimeStateBossAccount(req, res);
+      if (!ctx) return;
+      const result = await services.runtimeState.resume({ bossAccountId: ctx.bossAccountId });
+      // PRD §6.6.3 候选人来信：Resume 时一次性走 selectChatUnreadFilter 清积压。
+      // 本期不主动触发——followup-loop 已支持 unread 模式，下次 dispatcher tick
+      // 进入 followup slot 时自然会走到。这里仅记 audit 标记。
+      if (result.pending_inbox_hint) {
+        result.runtime_state_resumed_with_pending_inbox = true;
+      }
+      res.json({
+        ok: true,
+        item: result.state,
+        paused_duration_ms: result.paused_duration_ms,
+        paused_started_at: result.paused_started_at,
+        runtime_state_resumed_with_pending_inbox: !!result.runtime_state_resumed_with_pending_inbox
+      });
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/runtime-state/view-mode', async (req, res, next) => {
+    try {
+      if (!ensureRuntimeStateService(res)) return;
+      const ctx = await resolveRuntimeStateBossAccount(req, res);
+      if (!ctx) return;
+      const mode = String(req.body?.mode || '').trim();
+      if (mode !== 'normal' && mode !== 'read_only') {
+        return res.status(400).json({ error: 'invalid_view_mode', message: 'mode 必须是 normal 或 read_only' });
+      }
+      const item = await services.runtimeState.setViewMode({ bossAccountId: ctx.bossAccountId, mode });
+      res.json({ ok: true, item });
+    } catch (error) { next(error); }
+  });
+
+  // PIP 上下架（PRD §6.6.3）：从岗位详情进入 → 自动 Pause + 跳 BOSS 职位管理 TAB。
+  // jobKey 用 boss_encrypt_job_id（与既有 /api/jobs/:bossEncryptJobId/* 保持一致）。
+  // 权限：当前 HR 必须拥有这个 job（hr_account_id 匹配；或 system_admin）。
+  async function loadJobForPipUpsert(req, res) {
+    const job = await services.jobs?.getJobDetail?.(req.params.jobKey);
+    if (!job) {
+      res.status(404).json({ error: 'job_not_found', message: '未找到对应职位' });
+      return null;
+    }
+    return job;
+  }
+
+  app.post('/api/jobs/:jobKey/pip-upsert/start', async (req, res, next) => {
+    try {
+      if (!ensureRuntimeStateService(res)) return;
+      const ctx = await resolveRuntimeStateBossAccount(req, res);
+      if (!ctx) return;
+      const job = await loadJobForPipUpsert(req, res);
+      if (!job) return;
+      // HR 仅能 PIP 自己名下的岗位；system_admin 不限。
+      if (!isSystemAdmin(req.user) && job.hr_account_id && Number(job.hr_account_id) !== ctx.hrAccountId) {
+        return res.status(403).json({ error: 'forbidden', message: '无权操作该岗位' });
+      }
+      const item = await services.runtimeState.startPipUpserting({ bossAccountId: ctx.bossAccountId });
+      res.json({
+        ok: true,
+        item,
+        pipUrl: 'https://www.zhipin.com/web/boss/job/list'
+      });
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/jobs/:jobKey/pip-upsert/finish', async (req, res, next) => {
+    try {
+      if (!ensureRuntimeStateService(res)) return;
+      const ctx = await resolveRuntimeStateBossAccount(req, res);
+      if (!ctx) return;
+      const job = await loadJobForPipUpsert(req, res);
+      if (!job) return;
+      if (!isSystemAdmin(req.user) && job.hr_account_id && Number(job.hr_account_id) !== ctx.hrAccountId) {
+        return res.status(403).json({ error: 'forbidden', message: '无权操作该岗位' });
+      }
+      const finishResult = await services.runtimeState.finishPipUpserting({ bossAccountId: ctx.bossAccountId });
+      // HR 在 PIP 内可能动了岗位上下架 → 立刻刷新本地岗位列表。
+      // sync 失败不阻塞 finish（HR 体感是"我已经回来了"），错误信息回写到响应。
+      let syncTriggered = false;
+      let syncError = null;
+      if (services.jobs?.triggerSync) {
+        try {
+          await services.jobs.triggerSync({ hrAccountId: ctx.hrAccountId });
+          syncTriggered = true;
+        } catch (err) {
+          syncError = err.message || String(err);
+        }
+      }
+      res.json({
+        ok: true,
+        item: finishResult.state,
+        pip_upserting_duration_ms: finishResult.pip_upserting_duration_ms,
+        syncTriggered,
+        syncError
+      });
+    } catch (error) { next(error); }
+  });
+
   app.post('/api/runs/:runId/stop', async (req, res, next) => {
     try {
       const runId = Number(req.params.runId);
@@ -1669,6 +2298,12 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
           message: '未找到对应职位。'
         });
         return;
+      }
+      if (error.code === 'plan_active_legacy_disabled' || error.message === 'plan_active_legacy_disabled') {
+        return res.status(409).json({
+          error: 'plan_active_legacy_disabled',
+          message: '已启用 Agent 排班，旧自动化调度任务不可手动触发。请前往 Agent 排班配置时段。'
+        });
       }
       next(error);
     }
@@ -2686,6 +3321,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       }
       const browserInstance = await findBrowserInstanceById(req.params.id);
       if (!browserInstance) return res.status(404).json({ error: 'not_found' });
+      if (!(await ensureViewModeWritable(req, res, browserInstance))) return;
       const client = createBossCdpClient(browserInstance.cdp_endpoint);
       const result = await client.clickOnAnyPage({ x, y });
       res.json(result);
@@ -2703,6 +3339,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       }
       const browserInstance = await findBrowserInstanceById(req.params.id);
       if (!browserInstance) return res.status(404).json({ error: 'not_found' });
+      if (!(await ensureViewModeWritable(req, res, browserInstance))) return;
       const client = createBossCdpClient(browserInstance.cdp_endpoint);
       const result = await client.typeTextOnAnyPage({ text });
       res.json(result);
@@ -2720,6 +3357,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       }
       const browserInstance = await findBrowserInstanceById(req.params.id);
       if (!browserInstance) return res.status(404).json({ error: 'not_found' });
+      if (!(await ensureViewModeWritable(req, res, browserInstance))) return;
       const client = createBossCdpClient(browserInstance.cdp_endpoint);
       const result = await client.pressKeyOnAnyPage(keyPayload);
       res.json(result);
@@ -2740,6 +3378,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       }
       const browserInstance = await findBrowserInstanceById(req.params.id);
       if (!browserInstance) return res.status(404).json({ error: 'not_found' });
+      if (!(await ensureViewModeWritable(req, res, browserInstance))) return;
       const client = createBossCdpClient(browserInstance.cdp_endpoint);
       const result = await client.scrollOnAnyPage({ x, y, deltaX, deltaY });
       res.json(result);

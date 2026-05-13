@@ -176,7 +176,11 @@ class BossCdpClient {
     if (!pages.length) {
       throw new Error('boss_no_page_target');
     }
-    return pages[0];
+    // 优先 BOSS 域名（zhipin.com）—— 同一个 Chrome 实例可能同时开着 search-boss
+    // 自己的 UI（http://localhost:3000）；如果按 Chrome /json 默认顺序取 [0]，
+    // 会把自己的 UI 截给「查看」用户看，导致画中画无限递归。
+    const bossPage = pages.find((p) => /zhipin\.com/i.test(p.url));
+    return bossPage || pages[0];
   }
 
   async _sendRaw(connection, method, params, timeoutMs = 15000) {

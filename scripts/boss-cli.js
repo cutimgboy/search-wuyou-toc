@@ -456,6 +456,20 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
     };
   }
 
+  if (options.command === 'chat-peek-unread') {
+    const session = await sessionStore.loadSession(options.runId);
+    const result = await browserCommands.peekChatUnreadCount({
+      cdpClient,
+      targetId: session.targetId,
+      urlPrefix: config.bossCdpTargetUrlPrefix
+    });
+
+    return {
+      ok: true,
+      ...result
+    };
+  }
+
   if (options.command === 'chat-select-all') {
     const session = await sessionStore.loadSession(options.runId);
     const result = await browserCommands.selectChatAllFilter({
@@ -968,6 +982,19 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
       filters
     });
     return { ok: true, ...result };
+  }
+
+  if (options.command === 'mark-candidate-unfit') {
+    const session = await sessionStore.loadSession(options.runId);
+    const result = await browserCommands.markCandidateUnfit({
+      cdpClient,
+      targetId: session.targetId,
+      urlPrefix: config.bossCdpTargetUrlPrefix,
+      context: options.context || 'recommend_detail'
+    });
+    // markCandidateUnfit 内部已经把失败包成 { ok:false, reason }，不抛错。
+    // 这里把它的结果原样透出（保留 ok 字段），让上层 runner adapter 直接拿到。
+    return result;
   }
 
   if (options.command === 'screenshot') {

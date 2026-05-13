@@ -115,7 +115,7 @@ V3 在 V2 基础上**进一步贴近真实使用场景**：
 | V1 | "本期默认作废，剩余量不转给其他岗位"| V2 起：替换为"末段补打"——top 优先级岗位吸收剩余配额 |
 | V1 | 时段层"生效周期"字段（工作日模板/指定日期/每周重复）| V2 起：周网格；**V3 起：Slot 列表 + applicable_days** |
 | V1 | 自动化调度页面"保留"| V2 起：完全替换 |
-| V1 | 红点"立即"插队 | V2 起：≤ 5 秒 SLA，且仅在工作时间内有效 |
+| V1 | 红点"立即"插队 | V2 起：≤ 5 秒 SLA；**V3.2：下次 tick 兜底（≤60 秒），换取 source loop 在积压下不被中断**|
 | V1 | 工作时间是单一时间窗 | V2 起：按 day-of-week 7 行配置 |
 | V2 | Plan = 7 天网格，每天独立 slot 列表 | **V3：Slot 列表，每个 Slot 自带 `applicable_days`（Mon-Sun 子集）**|
 | V2 | "复制日" UX | **V3：取消复制日；创建即勾选适用日**|
@@ -517,29 +517,63 @@ V1/V2 的 recommend_filters 即对应 V3 的 A 层（BOSS 筛选条件）。V3 �
 
 A → B 切换后，**不切回 A**。
 
-### 6.4.5 候选人来信抢占
+### 6.4.5 候选人来信抢占（v3.2 重构）
 
 #### SLA 与边界
 
-- **5 秒**：从 BOSS UI 出现新消息到 skill 开始处理 ≤ 5 秒
-- **仅在 Agent 工作时间内生效**
-- **工作时间外累积**：累积到下次进入工作时间时，一次走 `selectChatUnreadFilter` 清空
-- **时段间隙仍响应**：工作时间内、两时段之间的空挡，候选人来信仍按 5 秒 SLA 响应
+- **下次 tick 兜底（≤60 秒）**：v3.1 的"5 秒抢占"在大积压场景下让 source loop 每打
+  1 个就被中断，几乎无法推进 allocation。v3.2 把 SLA 让步给"下次 dispatcher tick
+  发现 badge >0 时 drain"——最坏 60 秒延迟，但 source loop 不再被打断
+- **仅在 Agent 工作时间内 drain**：源逻辑同前
+- **工作时间外累积**：累积到下次进入工作时间时，一次走 drain 清空
+- **时段间隙仍响应**：工作时间内、两时段之间的空挡，dispatcher tick 看到 badge >0
+  仍会触发 drain
 
-#### 抢占流程
+#### 触发流程
 
 ```
-1. 候选人来信 watcher 触发
-2. 暂停当前 Greeting / Followup 动作（在下一个候选人切换边界）
-3. 进入对话框：
-   a. 应用 4 层筛选 C/D 层 → 若命中，点不合适，不回复
-   b. 否则按候选人所属 Job 的策略，生成回复并发送
-4. 处理完毕 → 回到原岗位继续
-   - 若原时段仍未结束：恢复执行
-   - 若原时段已经结束：直接进入新时段计划
+1. 任何 source / followup loop 跑完 → dispatcher #runJobInSlot 收尾时 peek 一次
+   全局 .menu-chat-badge
+2. badge >0 → 在 slot snapshot 上标 inbox_drain_pending=true,
+   inbox_drain_pending_residual=<count>
+3. 下次 tickForHr 看到 inbox_drain_pending → 优先调 #runInboxDrain：
+   a. 一次性 pre-cache 该 HR 名下所有 active job 的 jobContext（recommendFilters、
+      JD、customRequirement 等），按 boss_encrypt_job_id 建索引
+   b. **跨 job** 处理沟通页：跳过 per-job filter，仅切未读 filter，从 BOSS
+      dataSources 读全部未读 thread
+   c. 每条 thread 按 dataSources 暴露的 encryptJobId 路由到对应 jobContext，
+      下游 4 层筛选 / LLM 回复 / 简历下载 / 候选人持久化全部用正确的 job 上下文
+   d. encryptJobId 不在 cache（BOSS job 我方未同步）→ skip 该 thread，emit
+      inbox_drain_unknown_job_skipped 事件供运营排查
+4. drain 收尾再 peek 一次：
+   - badge=0 → 清 inbox_drain_pending，下次 tick 推进 pickNextPendingJob
+   - badge>0（单次 maxThreads=100 没清完）→ 保留 inbox_drain_pending，下次 tick
+     继续 drain。直到清空为止
 ```
 
 候选人来信处理**不计入失败统计**。处理后**不切回原 Job**——即使来信候选人属于其他 Job。
+
+#### 实现要点
+
+- **source loop 不再 probe / 不再 preempt**：v3.1 的 `peekChatUnreadCount` boundary
+  探针在大积压（数百条历史未读）场景下让 source loop 每打 1 个就被中断（`cnt > 0`
+  阈值过激进），allocation 几乎无法推进。v3.2 删除这条探针，source loop 跑完
+  allocation / 时间用尽 / 推荐池耗尽才退出
+- **drain 触发点 = dispatcher 收尾 badge peek**：`#runJobInSlot` 在 source / followup
+  loop 完成后 peek 一次 badge，>0 写 `inbox_drain_pending=true`。loop 内部不再决定
+  是否要 drain，只管跑自己的活
+- **drain 范围 = HR 全部 active job**：dispatcher `#listHrActiveJobs(hrAccountId)`
+  拉全集，**不**按当前 slot 的 `snapshot.jobs` 子集跑。前提：用户承诺 BOSS 上所有
+  在用 job 都同步进我方系统，`encryptJobId ↔ jobs.boss_encrypt_job_id` 一一对应
+- **drain run 单条 agent_runs 记录**：owner jobKey 用 slot top-priority job 占位，
+  仅审计意义；真正决定每条 thread 用哪个 jobContext 的是 `inboxDrainContext.jobsByEncryptId`
+- **drain 单次容量 + 续命**：默认 `maxThreads=100`（可通过 `inboxDrainMaxThreads` 配置）。
+  跑完再 peek 一次 badge；>0 时**保留** `inbox_drain_pending=true`，下次 tick 接着
+  drain。大积压（>100）由多个 tick 接力清完，每次 ~5-10 分钟
+- **drain 自身过滤未读**：BOSS Vue dataSources 即使 UI 切到未读 tab 也保留全部 thread，
+  drain 必须按 `unreadCount > 0` 自过滤，否则会点开 100+ 已读会话（既慢又是行为指纹）
+- **allocation 不丢量**：source loop 跑完即 `completed`（v3.2 没有 preempt 中断），
+  `cumulative_greeted` 字段保留兼容老 snapshot，新 run 不再写入
 
 ### 6.4.6 时段切换
 

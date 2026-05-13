@@ -24,6 +24,7 @@ const {
   downloadResumeAttachment,
   closeResumeDetail,
   closeRecommendPopup,
+  markCandidateUnfit,
   buildRecommendQuotaStateExpression
 } = require('../src/services/boss-browser-commands');
 
@@ -1529,3 +1530,309 @@ function createFakeNode({
     }
   };
 }
+
+// markCandidateUnfit 测试 helper：宿主 cdpClient 用一组 evaluate 队列 + click recorder
+// 模拟 BOSS 浏览器侧；测试通过队列项控制每次 evaluateJson 的返回值。
+function makeUnfitCdpClient({ evalReturns = [], evaluateThrows = false } = {}) {
+  const calls = [];
+  const evalQueue = evalReturns.slice();
+  return {
+    calls,
+    evaluate: async (payload) => {
+      calls.push({ type: 'evaluate', payload });
+      if (evaluateThrows) throw new Error('evaluate_failed');
+      const next = evalQueue.shift();
+      const value = next === undefined
+        ? JSON.stringify({ ok: false, reason: 'no_more_eval_returns' })
+        : JSON.stringify(next);
+      return { type: 'string', value };
+    },
+    dispatchMouseClick: async (payload) => {
+      calls.push({ type: 'click', payload });
+    },
+    sendCommand: async (payload) => {
+      calls.push({ type: 'send', payload });
+      return null;
+    }
+  };
+}
+
+test('markCandidateUnfit recommend_detail: locates .btn-quxiao in iframe, dispatches click, returns ok', async () => {
+  const originalSetTimeout = global.setTimeout;
+  global.setTimeout = (fn) => { fn(); return 0; };
+
+  try {
+    const cdpClient = makeUnfitCdpClient({
+      evalReturns: [
+        // first evaluateJson: locate .btn-quxiao
+        { ok: true, matchedSelector: '.btn-quxiao', x: 540, y: 720 },
+        // second evaluateJson: checkResumeDetailOpen 验证 popup 已关闭
+        { open: false }
+      ]
+    });
+
+    const result = await markCandidateUnfit({
+      cdpClient,
+      targetId: 'tab-1',
+      context: 'recommend_detail'
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.clicked, true);
+    assert.equal(result.context, 'recommend_detail');
+    assert.equal(result.matchedSelector, '.btn-quxiao');
+    assert.equal(result.verified, true);
+
+    // 调用顺序：evaluate(locate) -> click -> evaluate(verify)
+    assert.equal(cdpClient.calls.length, 3);
+    assert.equal(cdpClient.calls[0].type, 'evaluate');
+    assert.match(cdpClient.calls[0].payload.expression, /recommendFrame/);
+    assert.match(cdpClient.calls[0].payload.expression, /\.btn-quxiao/);
+    assert.equal(cdpClient.calls[1].type, 'click');
+    assert.equal(cdpClient.calls[1].payload.x, 540);
+    assert.equal(cdpClient.calls[1].payload.y, 720);
+    assert.equal(cdpClient.calls[2].type, 'evaluate');
+  } finally {
+    global.setTimeout = originalSetTimeout;
+  }
+});
+
+// Case A：主选择器 .toolbar-box .not-fit-wrap .operate-btn 命中
+test('markCandidateUnfit chat_dialog (case A): primary .toolbar-box .not-fit-wrap .operate-btn hit dispatches click', async () => {
+  const originalSetTimeout = global.setTimeout;
+  global.setTimeout = (fn) => { fn(); return 0; };
+
+  try {
+    const cdpClient = makeUnfitCdpClient({
+      evalReturns: [
+        // chat_dialog 模式只跑一个 evaluate（不验证 popup 关闭）
+        {
+          ok: true,
+          matchedSelector: '.toolbar-box .not-fit-wrap .operate-btn',
+          x: 1361,
+          y: 592
+        }
+      ]
+    });
+
+    const result = await markCandidateUnfit({
+      cdpClient,
+      targetId: 'tab-1',
+      context: 'chat_dialog'
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.clicked, true);
+    assert.equal(result.context, 'chat_dialog');
+    assert.equal(result.verified, null);
+    assert.equal(result.matchedSelector, '.toolbar-box .not-fit-wrap .operate-btn');
+
+    // chat_dialog 模式应走 buildChatDialogUnfitButtonExpression（含新 selector + visibility 校验）
+    assert.equal(cdpClient.calls.length, 2);
+    assert.equal(cdpClient.calls[0].type, 'evaluate');
+    const expr = cdpClient.calls[0].payload.expression;
+    assert.match(expr, /\.toolbar-box \.not-fit-wrap \.operate-btn/);
+    assert.match(expr, /\.not-fit-wrap \.operate-btn/);
+    assert.match(expr, /\.not-fit-wrap/);
+    // 必须含 visibility 校验（offsetWidth + getBoundingClientRect 双校验）
+    assert.match(expr, /offsetWidth/);
+    assert.match(expr, /offsetHeight/);
+    assert.match(expr, /getBoundingClientRect/);
+    // 不应在 iframe 里查（chat 是 main document）
+    assert.doesNotMatch(expr, /recommendFrame/);
+    assert.equal(cdpClient.calls[1].type, 'click');
+    assert.equal(cdpClient.calls[1].payload.x, 1361);
+    assert.equal(cdpClient.calls[1].payload.y, 592);
+  } finally {
+    global.setTimeout = originalSetTimeout;
+  }
+});
+
+// Case B：第一个 selector miss，第二个 .not-fit-wrap .operate-btn 命中
+test('markCandidateUnfit chat_dialog (case B): falls back to .not-fit-wrap .operate-btn when primary misses', async () => {
+  const originalSetTimeout = global.setTimeout;
+  global.setTimeout = (fn) => { fn(); return 0; };
+
+  try {
+    // 这个 case 由浏览器侧 expression 完成 selector 链遍历，evaluateJson
+    // 收到的就是次选 selector 命中的最终结果 —— 我们只需断言：当返回的
+    // matchedSelector 是 .not-fit-wrap .operate-btn 时，仍能走到 click。
+    const cdpClient = makeUnfitCdpClient({
+      evalReturns: [
+        {
+          ok: true,
+          matchedSelector: '.not-fit-wrap .operate-btn',
+          x: 1340,
+          y: 580
+        }
+      ]
+    });
+
+    const result = await markCandidateUnfit({
+      cdpClient,
+      targetId: 'tab-1',
+      context: 'chat_dialog'
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.clicked, true);
+    assert.equal(result.matchedSelector, '.not-fit-wrap .operate-btn');
+    assert.equal(cdpClient.calls.filter((c) => c.type === 'click').length, 1);
+    assert.equal(cdpClient.calls[1].payload.x, 1340);
+    assert.equal(cdpClient.calls[1].payload.y, 580);
+
+    // 同时校验 expression 里这个 fallback selector 真的存在（防止改回归）
+    const expr = cdpClient.calls[0].payload.expression;
+    assert.match(expr, /\.not-fit-wrap \.operate-btn/);
+  } finally {
+    global.setTimeout = originalSetTimeout;
+  }
+});
+
+// Case C（防回归）：浏览器侧 expression 必须 skip rect 0×0 的隐藏 .more-label 项。
+// 我们没有真实 DOM，所以只能断言 expression 字符串里含必备的 visibility 校验逻辑：
+// offsetWidth/offsetHeight > 0 + getBoundingClientRect width/height > 0。
+// 这是杜绝 .more-label > li 隐藏"不合适"被误点（派发到 (0,0)）的关键。
+test('markCandidateUnfit chat_dialog (case C): expression contains visibility guards to skip hidden .more-label items', async () => {
+  const originalSetTimeout = global.setTimeout;
+  global.setTimeout = (fn) => { fn(); return 0; };
+
+  try {
+    const cdpClient = makeUnfitCdpClient({
+      evalReturns: [
+        // 模拟浏览器侧整条 selector 链遍历完都没命中可见元素的最终结果
+        { ok: false, reason: 'no_unfit_button_found' }
+      ]
+    });
+
+    const result = await markCandidateUnfit({
+      cdpClient,
+      targetId: 'tab-1',
+      context: 'chat_dialog'
+    });
+
+    // 隐藏的 .more-label > li 不应触发 click —— 浏览器侧 isVisible 把它过滤掉
+    // evaluateJson 最终返回 no_unfit_button_found。
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'no_unfit_button_found');
+    assert.equal(cdpClient.calls.filter((c) => c.type === 'click').length, 0);
+
+    // 关键断言：expression 必须含 visibility 校验
+    const expr = cdpClient.calls[0].payload.expression;
+    assert.match(expr, /offsetWidth\s*>\s*0/);
+    assert.match(expr, /offsetHeight\s*>\s*0/);
+    assert.match(expr, /getBoundingClientRect/);
+    assert.match(expr, /r\.width\s*>\s*0/);
+    assert.match(expr, /r\.height\s*>\s*0/);
+    // 文案兜底必须限定 .toolbar-box，避免选到下拉 .more-label 的 "不合适"
+    assert.match(expr, /\.toolbar-box/);
+    assert.match(expr, /closest\(['"]\.toolbar-box['"]\)/);
+  } finally {
+    global.setTimeout = originalSetTimeout;
+  }
+});
+
+// Case D：所有 selector 都没命中 → return { ok: false, reason: 'no_unfit_button_found' }，不抛错
+test('markCandidateUnfit chat_dialog (case D): no selector matches returns { ok:false, reason:no_unfit_button_found } without throwing', async () => {
+  const originalSetTimeout = global.setTimeout;
+  global.setTimeout = (fn) => { fn(); return 0; };
+
+  try {
+    const cdpClient = makeUnfitCdpClient({
+      evalReturns: [
+        { ok: false, reason: 'no_unfit_button_found' }
+      ]
+    });
+
+    let threw = false;
+    let result;
+    try {
+      result = await markCandidateUnfit({
+        cdpClient,
+        targetId: 'tab-1',
+        context: 'chat_dialog'
+      });
+    } catch (_) {
+      threw = true;
+    }
+
+    assert.equal(threw, false, 'must not throw');
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'no_unfit_button_found');
+    assert.equal(cdpClient.calls.filter((c) => c.type === 'click').length, 0);
+  } finally {
+    global.setTimeout = originalSetTimeout;
+  }
+});
+
+test('markCandidateUnfit returns { ok: false, reason } when no button found, does not throw', async () => {
+  const originalSetTimeout = global.setTimeout;
+  global.setTimeout = (fn) => { fn(); return 0; };
+
+  try {
+    const cdpClient = makeUnfitCdpClient({
+      evalReturns: [
+        { ok: false, reason: 'no_unfit_button_found' }
+      ]
+    });
+
+    const result = await markCandidateUnfit({
+      cdpClient,
+      targetId: 'tab-1',
+      context: 'recommend_detail'
+    });
+
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'no_unfit_button_found');
+    // 没有 click 调用
+    assert.equal(cdpClient.calls.filter((c) => c.type === 'click').length, 0);
+  } finally {
+    global.setTimeout = originalSetTimeout;
+  }
+});
+
+test('markCandidateUnfit handles evaluate throwing (CDP failure) without throwing', async () => {
+  const originalSetTimeout = global.setTimeout;
+  global.setTimeout = (fn) => { fn(); return 0; };
+
+  try {
+    const cdpClient = makeUnfitCdpClient({ evaluateThrows: true });
+
+    const result = await markCandidateUnfit({
+      cdpClient,
+      targetId: 'tab-1',
+      context: 'recommend_detail'
+    });
+
+    assert.equal(result.ok, false);
+    assert.match(result.reason, /^evaluate_failed/);
+  } finally {
+    global.setTimeout = originalSetTimeout;
+  }
+});
+
+test('markCandidateUnfit handles dispatchMouseClick throwing without throwing', async () => {
+  const originalSetTimeout = global.setTimeout;
+  global.setTimeout = (fn) => { fn(); return 0; };
+
+  try {
+    const cdpClient = {
+      evaluate: async () => ({
+        type: 'string',
+        value: JSON.stringify({ ok: true, matchedSelector: '.btn-quxiao', x: 100, y: 200 })
+      }),
+      dispatchMouseClick: async () => { throw new Error('cdp_disconnect'); }
+    };
+
+    const result = await markCandidateUnfit({
+      cdpClient,
+      targetId: 'tab-1',
+      context: 'recommend_detail'
+    });
+
+    assert.equal(result.ok, false);
+    assert.match(result.reason, /^click_dispatch_failed/);
+  } finally {
+    global.setTimeout = originalSetTimeout;
+  }
+});

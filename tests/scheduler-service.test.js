@@ -1064,3 +1064,101 @@ test('SchedulerService upsertSchedule keeps explicit raw execution fields unchan
   assert.equal(insertedParams[8], 2);
   assert.deepEqual(insertedParams[3], { maxThreads: 9 });
 });
+
+test('SchedulerService manual triggers 闸门:Plan active 时 triggerSchedule 抛 plan_active_legacy_disabled', async () => {
+  const pool = {
+    async query(sql) {
+      if (sql.includes('from scheduled_jobs') && sql.includes('where id = $1')) {
+        return { rows: [{ id: 99, hr_account_id: 42, job_key: 'job_a', task_type: 'source' }] };
+      }
+      throw new Error('unexpected query: ' + sql);
+    }
+  };
+  const planService = { async hasActivePlan(hrId) { return Number(hrId) === 42; } };
+  const scheduler = new SchedulerService({ pool, agentService: {}, planService });
+
+  await assert.rejects(
+    () => scheduler.triggerSchedule(99, { manualTrigger: true }),
+    (err) => {
+      assert.equal(err.code, 'plan_active_legacy_disabled');
+      assert.equal(err.hrAccountId, 42);
+      return true;
+    }
+  );
+});
+
+test('SchedulerService manual triggers 闸门:Plan active 时 triggerJobTask 抛 plan_active_legacy_disabled', async () => {
+  const pool = {
+    async query(sql) {
+      if (sql.includes('from jobs') && sql.includes('boss_encrypt_job_id = $1')) {
+        return { rows: [{ job_key: 'job_a', hr_account_id: 42 }] };
+      }
+      throw new Error('unexpected query: ' + sql);
+    }
+  };
+  const planService = { async hasActivePlan(hrId) { return Number(hrId) === 42; } };
+  const scheduler = new SchedulerService({ pool, agentService: {}, planService });
+
+  await assert.rejects(
+    () => scheduler.triggerJobTask('boss_enc_job_1', 'source'),
+    (err) => err.code === 'plan_active_legacy_disabled'
+  );
+});
+
+test('SchedulerService manual triggers 闸门:HR 没启用 Plan 时正常派单(不抛)', async () => {
+  // 不调任何下游(只看是否 reach 到 #startJobTask 之前的 plan gate)
+  let nanobotCalled = 0;
+  const pool = {
+    async query(sql) {
+      if (sql.includes('from jobs') && sql.includes('boss_encrypt_job_id = $1')) {
+        return { rows: [{ job_key: 'job_a', hr_account_id: 99 }] };
+      }
+      if (sql.includes('from scheduled_jobs') && sql.includes('job_key = $1')) {
+        return { rows: [] };
+      }
+      if (sql.includes('update sourcing_runs')) return { rows: [], rowCount: 1 };
+      throw new Error('unexpected query: ' + sql);
+    }
+  };
+  // hr=99 不在 plan,不应该被挡
+  const planService = { async hasActivePlan(hrId) { return Number(hrId) === 42; } };
+  let nextRun = 100;
+  const scheduler = new SchedulerService({
+    pool,
+    planService,
+    agentService: {
+      async createRun() { return { id: ++nextRun, status: 'pending' }; },
+      async recordRunEvent() {},
+      async runNanobotForSchedule() { nanobotCalled += 1; return { ok: true }; },
+      async getRunStatus() { return 'completed'; }
+    }
+  });
+  // 不应抛 plan_active_legacy_disabled (jobKey 找得到、plan 没启用)
+  await scheduler.triggerJobTask('boss_enc_job_2', 'followup');
+  assert.equal(nanobotCalled, 1, 'plan 未启用时,manual trigger 应正常进 #startJobTask');
+});
+
+test('SchedulerService _shouldDeferToPlan: 命中 hasActivePlan=true 时返回 true，fail-open，未注入时永远 false', async () => {
+  const pool = { async query() { return { rows: [] }; } };
+  const asks = [];
+  const planService = {
+    activeFor: new Set([42]),
+    async hasActivePlan(hrAccountId) {
+      asks.push(Number(hrAccountId));
+      return this.activeFor.has(Number(hrAccountId));
+    }
+  };
+  const scheduler = new SchedulerService({ pool, agentService: {}, planService });
+  assert.equal(await scheduler._shouldDeferToPlan(42), true);
+  assert.equal(await scheduler._shouldDeferToPlan(99), false);
+  assert.deepEqual(asks, [42, 99]);
+
+  // hasActivePlan 抛错时 fail-open 返回 false（DB 抖动不能锁死老调度）
+  const flaky = { async hasActivePlan() { throw new Error('db down'); } };
+  const scheduler2 = new SchedulerService({ pool, agentService: {}, planService: flaky });
+  assert.equal(await scheduler2._shouldDeferToPlan(7), false);
+
+  // 未注入 planService 时 gate 永远不命中（== 老行为）
+  const noPlan = new SchedulerService({ pool, agentService: {} });
+  assert.equal(await noPlan._shouldDeferToPlan(7), false);
+});

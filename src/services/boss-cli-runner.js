@@ -181,6 +181,16 @@ class BossCliRunner {
     ]);
   }
 
+  // 探测 BOSS 全局 nav 上"沟通"菜单项的未读徽标数。轻量(单次 CDP evaluate),
+  // 用于 source loop 红点抢占检测;不切 tab、不点击。
+  async peekChatUnreadCount({ runId }) {
+    return this.#run([
+      'chat-peek-unread',
+      '--run-id',
+      String(runId)
+    ]);
+  }
+
   async selectChatAllFilter({ runId }) {
     return this.#run([
       'chat-select-all',
@@ -489,6 +499,19 @@ class BossCliRunner {
       String(runId),
       '--filters',
       JSON.stringify(filters)
+    ]);
+  }
+
+  // C/D 层命中后调用 BOSS 推荐详情 popup / chat 对话框里的"不合适"按钮。
+  // context: 'recommend_detail' | 'chat_dialog'
+  // 返回 { ok:true, clicked:true, ...} 或 { ok:false, reason:... }（不抛错）
+  async markCandidateUnfit({ runId, context = 'recommend_detail' } = {}) {
+    return this.#run([
+      'mark-candidate-unfit',
+      '--run-id',
+      String(runId),
+      '--context',
+      String(context)
     ]);
   }
 

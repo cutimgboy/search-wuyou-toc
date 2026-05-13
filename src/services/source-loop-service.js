@@ -1,4 +1,7 @@
 const path = require('node:path');
+const { evaluateTagFilters } = require('./source-loop-tag-filter');
+const { evaluateResumeStageFilters } = require('./resume-stage-evaluator');
+const { AiFilterEvaluator } = require('./source-loop-ai-filter');
 
 // 与 followup-loop 同款：错误消息里追加的 |details=<json> 段是诊断 payload，
 // 用来把"页面已被打回登录页 / 风控验证页"的信号回送给上层失败收口。
@@ -65,6 +68,7 @@ class SourceLoopService {
     bossCliRunner,
     agentService,
     llmEvaluator,
+    aiFilterEvaluator = null,
     computeUsePushService = null,
     bossAuthStateService = null,
     targetCount = 5,
@@ -80,6 +84,10 @@ class SourceLoopService {
     this.bossCliRunner = bossCliRunner;
     this.agentService = agentService;
     this.llmEvaluator = llmEvaluator;
+    // D 层 AiFilterEvaluator：默认基于同一 llmEvaluator 构造，让调用方无需关心装配；
+    // 测试可注入自定义实例（包括 stub）来精准控制 D 层行为。
+    this.aiFilterEvaluator = aiFilterEvaluator
+      || (llmEvaluator ? new AiFilterEvaluator({ llmEvaluator }) : null);
     this.computeUsePushService = computeUsePushService;
     this.bossAuthStateService = bossAuthStateService;
     this.targetCount = targetCount;
@@ -117,6 +125,8 @@ class SourceLoopService {
     const stats = {
       greeted: 0,
       skipped: 0,
+      skippedByTagFilter: 0,
+      skippedByResumeStage: 0,
       alreadyChatting: 0,
       errors: 0,
       totalEvaluated: 0
@@ -316,6 +326,20 @@ class SourceLoopService {
     let consecutiveSkips = 0;
     let stoppedByConsecutiveSkips = false;
 
+    // 红点抢占探针(PRD §6.4.5 v3.3 复活)。drain 现在 30 chunk + Phase 4 点未读
+    // 后能稳定清掉,preempt 不再 oscillate。每候选人边界 probe `.menu-chat-badge`:
+    //   - >0 → break source loop,reason='inbox_preempted',让 dispatcher 起 drain
+    //   - 0  → 正常处理下一个候选人
+    // 设计原则:
+    //   - 起步阶段(stats.totalEvaluated === 0)不查,保证至少打过 1 个再可能退出
+    //   - 单次 CDP evaluate ~3ms,频次随候选人节奏自然控制,不需要额外节流
+    //   - 不在候选人内部(简历读完前/LLM 评估前/greet 前)再查 —— 保持 candidate 处理
+    //     原子性,代码更简单。in-candidate 检查省下来的几秒 LLM 成本不值复杂度
+    //   - runner 没有 peekChatUnreadCount(老 runner / 测试 stub)时降级为不抢占
+    //   - dispatcher 看到 reason='inbox_preempted' 把 job 退回 pending(累计 greeted
+    //     存进 cumulative_greeted) → drain 跑完下一 tick 同一个 job 续 greeting
+    let inboxPreempted = false;
+    let inboxPreemptUnreadCount = 0;
     let deadlineExceeded = false;
     while (true) {
       if (signal?.aborted) break;
@@ -328,6 +352,20 @@ class SourceLoopService {
       if (deadline && Date.now() > deadline) {
         deadlineExceeded = true;
         break;
+      }
+
+      if (stats.totalEvaluated > 0 && typeof runner.peekChatUnreadCount === 'function') {
+        try {
+          const peek = await runner.peekChatUnreadCount({ runId });
+          const cnt = Number(peek?.count || 0);
+          if (Number.isFinite(cnt) && cnt > 0) {
+            inboxPreempted = true;
+            inboxPreemptUnreadCount = cnt;
+            break;
+          }
+        } catch (_) {
+          // probe 失败不阻塞 source loop;下一轮再试
+        }
       }
 
       safeHeartbeat();
@@ -421,6 +459,7 @@ class SourceLoopService {
 
       const greetedBefore = stats.greeted;
       const alreadyChattingBefore = stats.alreadyChatting;
+      const tagSkippedBefore = stats.skippedByTagFilter;
 
       const candidateResult = await this.#processCandidate({
         runId,
@@ -448,9 +487,18 @@ class SourceLoopService {
       }
 
       stats.totalEvaluated += 1;
-      // 任何"前进"信号都重置连续跳过计数：成功打招呼、已在聊（说明卡片有效）。
+      // 任何"前进"信号都重置连续跳过计数：
+      //  - greeted / alreadyChatting：卡片有效、流程正常推进
+      //  - skippedByTagFilter：B 层是廉价过滤（不消耗 BOSS 配额、不点不合适按钮），
+      //    命中只意味着这一位候选人不合适，不代表"推荐池真的没料了"。如果 HR 配
+      //    了"只要北京"的 tag_filter 而推荐池里大量是别的城市，把 B 层算作 skip
+      //    会让 consecutiveSkipsLimit 在很短时间内被触发早停 —— 这是误杀。
       // 只有 skip / error 才会让 consecutiveSkips 累加，触发"推荐池真的没料了"早停。
-      if (stats.greeted > greetedBefore || stats.alreadyChatting > alreadyChattingBefore) {
+      if (
+        stats.greeted > greetedBefore ||
+        stats.alreadyChatting > alreadyChattingBefore ||
+        stats.skippedByTagFilter > tagSkippedBefore
+      ) {
         consecutiveSkips = 0;
       } else {
         consecutiveSkips += 1;
@@ -463,6 +511,39 @@ class SourceLoopService {
         message: `checkpoint after candidate ${stats.totalEvaluated}`,
         payload: { ...stats }
       });
+    }
+
+    // 红点抢占退出:source loop 主动让位给 inbox drain。stats.greeted 已经是
+    // 本 tick 实际打过的招呼数(BOSS 配额已经按 greeted 数扣过)。run 当作 completed
+    // 收尾,dispatcher 看到 reason='inbox_preempted' 把 job 回退 pending +
+    // cumulative_greeted += greeted,drain 跑完同一 job 接着 greeting 剩余 allocation。
+    if (inboxPreempted) {
+      const preemptSummary = {
+        targetCount: effectiveTargetCount,
+        achievedCount: stats.greeted,
+        ...stats,
+        reason: 'inbox_preempted',
+        unreadCount: inboxPreemptUnreadCount
+      };
+
+      await this.#recordEvent(runId, {
+        eventId: `source-loop-inbox-preempted:${runId}`,
+        eventType: 'source_loop_inbox_preempted',
+        stage: 'source_loop',
+        message: `source loop preempted by ${inboxPreemptUnreadCount} unread chat(s)`,
+        payload: preemptSummary
+      });
+
+      try {
+        await this.#resetRecommendPageAfterCompletion({ runId, runner, jobContext });
+      } catch (_) { /* non-fatal */ }
+
+      await this.agentService.completeRun({
+        runId,
+        payload: preemptSummary
+      });
+
+      return { ok: true, stats: preemptSummary, reason: 'inbox_preempted' };
     }
 
     // Handle global deadline exceeded (watchdog)
@@ -599,6 +680,9 @@ class SourceLoopService {
       return;
     }
 
+    // 加入 processedGeekIds 必须在所有 short-circuit 前面：
+    // alreadyChatting / B 层 tag_filter / DB dedup / detail popup 失败 等任意分支跳过后，
+    // 都不能让下一轮 inspectRecommendList 把同一位再捞回来形成死循环。
     processedGeekIds.add(bossEncryptGeekId);
 
     // Already chatting detection from button text
@@ -612,6 +696,47 @@ class SourceLoopService {
         payload: { bossEncryptGeekId, candidateName }
       });
       return;
+    }
+
+    // 4 层筛选 B 层：推荐列表卡片标签初筛。命中即"系统内跳过"——不打开
+    // detail popup、不消耗 BOSS 打招呼配额、不点不合适按钮（推荐列表 UI 没有该
+    // 按钮，硬规则）。fail-open：candidate 字段缺失则该规则跳过判定，避免误杀。
+    {
+      // BOSS 卡片字段:`age` 现在是字符串("28岁"),`ageNum` 是数字(28);B 层 tag
+      // 筛选用数字阈值,优先用 ageNum,fallback 到 age 字符串解析(兼容旧测试 fixture)。
+      const numericAge = (typeof candidate.ageNum === 'number' && Number.isFinite(candidate.ageNum))
+        ? candidate.ageNum
+        : (typeof candidate.age === 'number' ? candidate.age : (() => {
+            const m = String(candidate.age || '').match(/(\d+)/);
+            return m ? Number(m[1]) : null;
+          })());
+      const tagFilterResult = evaluateTagFilters(
+        {
+          age: numericAge,
+          city: candidate.city || '',
+          expectPosition: candidate.expectPosition || ''
+        },
+        jobContext?.tagFilters || null
+      );
+      if (tagFilterResult.skip) {
+        stats.skippedByTagFilter += 1;
+        // processedGeekIds 已在函数开头加入，这里不重复 add
+        await this.#recordEvent(runId, {
+          eventId: `source-loop-tag-filter-skip:${runId}:${bossEncryptGeekId}`,
+          eventType: 'tag_filter_skipped',
+          stage: 'source_loop',
+          message: `tag filter skipped: ${candidateName} [${tagFilterResult.hits.join(',')}]`,
+          payload: {
+            bossEncryptGeekId,
+            candidateName,
+            hits: tagFilterResult.hits,
+            candidateAge: numericAge,
+            candidateCity: candidate.city || '',
+            candidateExpectPosition: candidate.expectPosition || ''
+          }
+        });
+        return;
+      }
     }
 
     await this.#recordEvent(runId, {
@@ -677,8 +802,131 @@ class SourceLoopService {
       }
     }
 
-    // Step 3: LLM evaluation based on full resume detail (fall back to the current list card text)
+    // Step 2b: 4 层筛选 C/D 层 — 简历到手后命中关键词规则 / LLM 精筛即 unsuitable，
+    // 直接点 .btn-quxiao 把候选人从推荐列表清出去，不再消耗 BOSS 打招呼配额。
+    // C/D 都未命中时 fall through 到原有 LLM evaluator 兜底（PRD §6.3.2 边界原则）。
     const evaluationText = fullResumeText || candidateText;
+
+    // Step 2b: 4 层筛选 C/D 层(PRD §6.3.2)。命中即 unsuitable —— 顺序:upsert
+    // 候选人 → markGuardUnsuitable 翻 guard_status → 点 BOSS .btn-quxiao。
+    // 三步都失败也无副作用(下次不会重复打)。未命中 fall through 到 LLM 兜底。
+    {
+      let stageResult;
+      try {
+        stageResult = await evaluateResumeStageFilters({
+          resumeText: fullResumeText || null,
+          candidate: parsed,
+          jobContext,
+          aiFilterEvaluator: this.aiFilterEvaluator,
+          runId
+        });
+      } catch (error) {
+        // C/D 评估器不应抛错，但万一抛了别让它阻塞主流程；当作未命中走兜底
+        stageResult = { skip: false, layer: null, error: error.message };
+      }
+
+      if (stageResult?.skip) {
+        stats.skippedByResumeStage += 1;
+        const layer = stageResult.layer || 'C';
+        const reason = stageResult.reason || `resume_stage_${layer}_unfit`;
+        const hits = Array.isArray(stageResult.hits) ? stageResult.hits : [];
+
+        await this.#recordEvent(runId, {
+          eventId: `source-loop-resume-stage-skip:${runId}:${bossEncryptGeekId}`,
+          eventType: 'candidate_resume_stage_skipped',
+          stage: 'source_loop',
+          message: `resume-stage ${layer} unfit: ${candidateName} - ${reason}`,
+          payload: {
+            bossEncryptGeekId,
+            candidateName,
+            layer,
+            hits,
+            reason,
+            confidence: stageResult.confidence ?? null
+          }
+        });
+
+        // 顺序固定：先 upsertCandidate 把 job_candidates 行落库（默认 guard_status='active'），
+        // 再 markGuardUnsuitable 把它翻成 'unsuitable'。
+        // —— 反过来不行：首次发现的候选人 markGuardUnsuitable 通过 (jobKey, bossEncryptGeekId)
+        // 走 people / job_candidates join 找不到行，会静默返回 ok:false, updated:0；随后的
+        // upsertCandidate 又用默认 'active' 创建行，DB 护栏永远建不起来。
+        try {
+          await this.agentService.upsertCandidate({
+            runId,
+            eventId: `source-loop-candidate:${runId}:${bossEncryptGeekId}`,
+            occurredAt: new Date().toISOString(),
+            jobKey,
+            bossEncryptGeekId,
+            name: candidateName,
+            city: parsed.city,
+            education: parsed.education,
+            experience: parsed.experience,
+            school: parsed.school,
+            status: 'discovered',
+            metadata: {
+              decision: 'skip',
+              priority: layer,
+              reasoning: reason,
+              unfitLayer: layer,
+              unfitReason: reason,
+              unfitHits: hits,
+              unfitConfidence: stageResult.confidence ?? null,
+              evaluationMode: fullResumeText ? 'full_resume_detail' : 'list_card_fallback',
+              fullResumeText: fullResumeText ? fullResumeText.slice(0, 10000) : undefined,
+              resumeReadAt: fullResumeText ? new Date().toISOString() : undefined
+            }
+          });
+        } catch (_) {
+          // Non-fatal
+        }
+
+        // 候选人 row 落库后再翻 guard_status；即便后续 markCandidateUnfit 失败，DB 护栏已生效。
+        try {
+          await this.agentService.markGuardUnsuitable({
+            jobKey,
+            bossEncryptGeekId,
+            reason: `resume_stage_${layer}:${reason}`,
+            runId,
+            eventId: `source-loop-guard-unsuit:${runId}:${bossEncryptGeekId}`
+          });
+        } catch (_) {
+          // Non-fatal: guard_status 标记失败不阻塞后续点击
+        }
+
+        // 点 .btn-quxiao（推荐详情 popup）。失败时记 event 但不抛错。
+        let unfitClick = null;
+        try {
+          unfitClick = await runner.markCandidateUnfit({ runId, context: 'recommend_detail' });
+        } catch (error) {
+          unfitClick = { ok: false, reason: `exception:${error.message}` };
+        }
+
+        if (!unfitClick?.ok) {
+          await this.#recordEvent(runId, {
+            eventId: `source-loop-unfit-click-failed:${runId}:${bossEncryptGeekId}`,
+            eventType: 'source_unfit_click_failed',
+            stage: 'source_loop',
+            message: `markCandidateUnfit failed: ${unfitClick?.reason || 'unknown'}`,
+            payload: {
+              bossEncryptGeekId,
+              candidateName,
+              layer,
+              reason: unfitClick?.reason || 'unknown'
+            }
+          });
+        }
+
+        // 兜底关闭 popup（markCandidateUnfit 已点击的话 BOSS 一般会自动关闭，但失败/未关时显式收一次）
+        if (popupOpened) {
+          try { await runner.closeRecommendPopup({ runId }); } catch (_) {}
+        }
+
+        return;
+      }
+    }
+
+    // Step 3: LLM evaluation based on full resume detail (fall back to the current list card text)
     // 卡片 DOM 已经结构化拿出来的字段（age/experience/education/workStatus/city/...）
     // 直接当"权威画像"塞给 LLM，省得 LLM 从 canvas 还原文本里再猜一遍。
     const candidateProfile = {

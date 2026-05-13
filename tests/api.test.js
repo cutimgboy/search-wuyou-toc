@@ -192,6 +192,87 @@ test('POST /api/dashboard/sync-recruit-data stores recruit snapshot', async () =
   assert.equal(capturedPayload.quotas.chat.total, 50);
 });
 
+// ── P1-3: 配额状态机 HTTP 路由 ──────────────────────────────────────────
+
+test('GET /api/quota/state returns quota snapshot for authed HR', async () => {
+  const quota = {
+    async getQuotaState({ hrAccountId }) {
+      assert.equal(hrAccountId, 42);
+      return {
+        view: { used: 10, total: 100 },
+        chat: { used: 38, total: 100 },
+        chat_sync_failures: 0,
+        chat_manual_total: null,
+        chat_manual_used: 0,
+        chat_manual_started_at: null,
+        manual_fallback_active: false
+      };
+    }
+  };
+  const app = createAuthedApp({
+    user: { id: 1, hr_account_id: 42, role: 'hr' },
+    services: { quota }
+  });
+  const response = await request(app).get('/api/quota/state');
+  assert.equal(response.status, 200);
+  assert.equal(response.body.chat.used, 38);
+  assert.equal(response.body.manual_fallback_active, false);
+});
+
+test('GET /api/quota/state requires hr_account_id', async () => {
+  const app = createApp({
+    services: { quota: { async getQuotaState() { return {}; } } }
+  });
+  const response = await request(app).get('/api/quota/state');
+  assert.equal(response.status, 400);
+  assert.equal(response.body.error, 'hr_account_id_required');
+});
+
+test('GET /api/quota/state returns 503 when quota service unavailable', async () => {
+  const app = createApp({ services: {} });
+  const response = await request(app).get('/api/quota/state');
+  assert.equal(response.status, 503);
+  assert.equal(response.body.error, 'quota_service_unavailable');
+});
+
+test('POST /api/quota/manual-total writes manual total via QuotaService', async () => {
+  let captured = null;
+  const quota = {
+    async setManualTotal(args) {
+      captured = args;
+      return { ok: true };
+    }
+  };
+  const app = createAuthedApp({
+    user: { id: 1, hr_account_id: 42, role: 'hr' },
+    services: { quota }
+  });
+  const response = await request(app)
+    .post('/api/quota/manual-total')
+    .send({ total: 35 });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.ok, true);
+  assert.equal(captured.hrAccountId, 42);
+  assert.equal(captured.total, 35);
+});
+
+test('POST /api/quota/manual-total returns 400 on invalid total', async () => {
+  const quota = {
+    async setManualTotal() {
+      throw new Error('invalid_total');
+    }
+  };
+  const app = createAuthedApp({
+    user: { id: 1, hr_account_id: 42, role: 'hr' },
+    services: { quota }
+  });
+  const response = await request(app)
+    .post('/api/quota/manual-total')
+    .send({ total: -3 });
+  assert.equal(response.status, 400);
+  assert.equal(response.body.error, 'invalid_total');
+});
+
 test('GET /api/dashboard/summary includes bossRecruitData when available', async () => {
   const app = createApp({
     services: {
@@ -6535,4 +6616,387 @@ test('DELETE /api/admin/hr-accounts/:id removes work config before deleting HR a
   assert.ok(workConfigDeleteIndex < hrAccountDeleteIndex);
   assert.deepEqual(queries[workConfigDeleteIndex].params, ['9']);
   assert.deepEqual(queries[hrAccountDeleteIndex].params, ['9']);
+});
+
+// ── PIP 三态：runtime-state / pip-upsert / read-only live-view 拦截 ─────
+//
+// 这一组 6 个测试覆盖 PRD §6.6.3 的 HTTP 接口契约。runtimeState service 用
+// stub 实现而不是真 service —— 真 service 已在 runtime-state-service.test.js
+// 单测里覆盖；这里只验"路由把请求/参数正确转发到 service 并返回 service 输出"。
+
+function makeRuntimeStateServiceStub() {
+  const calls = { getState: [], pause: [], resume: [], setViewMode: [], startPip: [], finishPip: [] };
+  return {
+    calls,
+    async getState(args) { calls.getState.push(args); return { pause_state: 'running', view_mode: 'normal', boss_account_id: args.bossAccountId }; },
+    async pause(args) { calls.pause.push(args); return { pause_state: 'paused', view_mode: 'normal', boss_account_id: args.bossAccountId, pause_reason: args.reason || null }; },
+    async resume(args) {
+      calls.resume.push(args);
+      return {
+        state: { pause_state: 'running', view_mode: 'normal', boss_account_id: args.bossAccountId },
+        paused_duration_ms: 12345,
+        paused_started_at: '2026-05-09T10:00:00Z',
+        pending_inbox_hint: true
+      };
+    },
+    async setViewMode(args) { calls.setViewMode.push(args); return { pause_state: 'running', view_mode: args.mode, boss_account_id: args.bossAccountId }; },
+    async startPipUpserting(args) { calls.startPip.push(args); return { pause_state: 'pip_upserting', view_mode: 'normal', boss_account_id: args.bossAccountId }; },
+    async finishPipUpserting(args) {
+      calls.finishPip.push(args);
+      return {
+        state: { pause_state: 'running', view_mode: 'normal', boss_account_id: args.bossAccountId },
+        pip_upserting_duration_ms: 60000,
+        pip_upserting_started_at: '2026-05-09T10:00:00Z'
+      };
+    }
+  };
+}
+
+function makeRuntimeStatePool({ bossAccountId = 200, browserInstance = null, runtimeRow = null } = {}) {
+  return {
+    async query(sql, params = []) {
+      const trimmed = sql.replace(/\s+/g, ' ').trim();
+      if (/from boss_accounts/i.test(trimmed) && /where hr_account_id/i.test(trimmed)) {
+        return { rows: bossAccountId ? [{ id: bossAccountId }] : [] };
+      }
+      if (/from browser_instances/i.test(trimmed) && /where id/i.test(trimmed)) {
+        return { rows: browserInstance ? [browserInstance] : [] };
+      }
+      if (/from boss_account_runtime_state/i.test(trimmed)) {
+        return { rows: runtimeRow ? [runtimeRow] : [] };
+      }
+      return { rows: [] };
+    }
+  };
+}
+
+test('POST /api/runtime-state/pause → 200 + state 切换为 paused', async () => {
+  const runtimeState = makeRuntimeStateServiceStub();
+  const pool = makeRuntimeStatePool({ bossAccountId: 200 });
+  const app = createAuthedApp({
+    user: { id: 9, role: 'hr', hr_account_id: 42 },
+    pool,
+    services: { runtimeState }
+  });
+  const response = await request(app).post('/api/runtime-state/pause').send({ reason: 'lunch' });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.ok, true);
+  assert.equal(response.body.item.pause_state, 'paused');
+  assert.equal(runtimeState.calls.pause.length, 1);
+  assert.equal(runtimeState.calls.pause[0].bossAccountId, 200);
+  assert.equal(runtimeState.calls.pause[0].reason, 'lunch');
+});
+
+test('POST /api/runtime-state/resume → 200 + paused_duration_ms 返回', async () => {
+  const runtimeState = makeRuntimeStateServiceStub();
+  const pool = makeRuntimeStatePool({ bossAccountId: 200 });
+  const app = createAuthedApp({
+    user: { id: 9, role: 'hr', hr_account_id: 42 },
+    pool,
+    services: { runtimeState }
+  });
+  const response = await request(app).post('/api/runtime-state/resume').send({});
+  assert.equal(response.status, 200);
+  assert.equal(response.body.ok, true);
+  assert.equal(response.body.item.pause_state, 'running');
+  assert.equal(response.body.paused_duration_ms, 12345);
+  assert.equal(response.body.runtime_state_resumed_with_pending_inbox, true);
+});
+
+test('POST /api/runtime-state/view-mode 设 read_only', async () => {
+  const runtimeState = makeRuntimeStateServiceStub();
+  const pool = makeRuntimeStatePool({ bossAccountId: 200 });
+  const app = createAuthedApp({
+    user: { id: 9, role: 'hr', hr_account_id: 42 },
+    pool,
+    services: { runtimeState }
+  });
+  const response = await request(app).post('/api/runtime-state/view-mode').send({ mode: 'read_only' });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.item.view_mode, 'read_only');
+  assert.equal(runtimeState.calls.setViewMode.length, 1);
+  assert.equal(runtimeState.calls.setViewMode[0].mode, 'read_only');
+});
+
+test('POST /api/runtime-state/view-mode 拒绝非法 mode → 400', async () => {
+  const runtimeState = makeRuntimeStateServiceStub();
+  const pool = makeRuntimeStatePool({ bossAccountId: 200 });
+  const app = createAuthedApp({
+    user: { id: 9, role: 'hr', hr_account_id: 42 },
+    pool,
+    services: { runtimeState }
+  });
+  const response = await request(app).post('/api/runtime-state/view-mode').send({ mode: 'foo' });
+  assert.equal(response.status, 400);
+  assert.equal(response.body.error, 'invalid_view_mode');
+  assert.equal(runtimeState.calls.setViewMode.length, 0);
+});
+
+test('POST /api/admin/browser-instances/:id/click 在 view_mode=read_only 时 403', async () => {
+  const runtimeState = {
+    async getState({ bossAccountId }) {
+      return { pause_state: 'running', view_mode: 'read_only', boss_account_id: bossAccountId };
+    }
+  };
+  const pool = makeRuntimeStatePool({
+    browserInstance: {
+      id: 31, instance_name: 'b1', cdp_endpoint: 'http://127.0.0.1:9222',
+      boss_account_id: 200
+    }
+  });
+  const app = createAuthedApp({
+    user: { id: 1, role: 'system_admin' },
+    pool,
+    services: { runtimeState }
+  });
+  const response = await request(app)
+    .post('/api/admin/browser-instances/31/click')
+    .send({ x: 100, y: 200 });
+  assert.equal(response.status, 403);
+  assert.equal(response.body.error, 'view_mode_read_only');
+});
+
+test('POST /api/admin/browser-instances/:id/click 在 view_mode=normal 时通过到 CDP', async () => {
+  // 这个测试只验"read_only gate 不会误伤 normal 模式"。CDP 调用本身不可达
+  // 是预期的（没启 chrome），所以接受 200 / 502 / 500 都行——我们只验不是 403。
+  const runtimeState = {
+    async getState({ bossAccountId }) {
+      return { pause_state: 'running', view_mode: 'normal', boss_account_id: bossAccountId };
+    }
+  };
+  const pool = makeRuntimeStatePool({
+    browserInstance: {
+      id: 31, instance_name: 'b1', cdp_endpoint: 'http://127.0.0.1:1', // 不可达端口
+      boss_account_id: 200
+    }
+  });
+  const app = createAuthedApp({
+    user: { id: 1, role: 'system_admin' },
+    pool,
+    services: { runtimeState }
+  });
+  const response = await request(app)
+    .post('/api/admin/browser-instances/31/click')
+    .send({ x: 100, y: 200 });
+  assert.notEqual(response.status, 403);
+});
+
+test('POST /api/jobs/:jobKey/pip-upsert/start → 调 pause + 返回 pipUrl', async () => {
+  const runtimeState = makeRuntimeStateServiceStub();
+  const pool = makeRuntimeStatePool({ bossAccountId: 200 });
+  const services = {
+    runtimeState,
+    jobs: {
+      async getJobDetail() {
+        return { id: 7, hr_account_id: 42, boss_encrypt_job_id: 'enc123', job_key: 'sales_manager' };
+      }
+    }
+  };
+  const app = createAuthedApp({
+    user: { id: 9, role: 'hr', hr_account_id: 42 },
+    pool,
+    services
+  });
+  const response = await request(app).post('/api/jobs/enc123/pip-upsert/start').send({});
+  assert.equal(response.status, 200);
+  assert.equal(response.body.ok, true);
+  assert.equal(response.body.pipUrl, 'https://www.zhipin.com/web/boss/job/list');
+  assert.equal(runtimeState.calls.startPip.length, 1);
+  assert.equal(runtimeState.calls.startPip[0].bossAccountId, 200);
+});
+
+test('POST /api/jobs/:jobKey/pip-upsert/start 不允许 HR 操作他人岗位 → 403', async () => {
+  const runtimeState = makeRuntimeStateServiceStub();
+  const pool = makeRuntimeStatePool({ bossAccountId: 200 });
+  const services = {
+    runtimeState,
+    jobs: {
+      // 岗位归属其他 HR
+      async getJobDetail() {
+        return { id: 7, hr_account_id: 99, boss_encrypt_job_id: 'enc123', job_key: 'x' };
+      }
+    }
+  };
+  const app = createAuthedApp({
+    user: { id: 9, role: 'hr', hr_account_id: 42 },
+    pool,
+    services
+  });
+  const response = await request(app).post('/api/jobs/enc123/pip-upsert/start').send({});
+  assert.equal(response.status, 403);
+  assert.equal(runtimeState.calls.startPip.length, 0);
+});
+
+test('POST /api/jobs/:jobKey/pip-upsert/finish → 调 resume + 触发 sync_jobs', async () => {
+  const runtimeState = makeRuntimeStateServiceStub();
+  const pool = makeRuntimeStatePool({ bossAccountId: 200 });
+  let syncTriggeredFor = null;
+  const services = {
+    runtimeState,
+    jobs: {
+      async getJobDetail() {
+        return { id: 7, hr_account_id: 42, boss_encrypt_job_id: 'enc123', job_key: 'x' };
+      },
+      async triggerSync({ hrAccountId }) {
+        syncTriggeredFor = hrAccountId;
+        return { ok: true, runId: 999 };
+      }
+    }
+  };
+  const app = createAuthedApp({
+    user: { id: 9, role: 'hr', hr_account_id: 42 },
+    pool,
+    services
+  });
+  const response = await request(app).post('/api/jobs/enc123/pip-upsert/finish').send({});
+  assert.equal(response.status, 200);
+  assert.equal(response.body.ok, true);
+  assert.equal(response.body.syncTriggered, true);
+  assert.equal(response.body.pip_upserting_duration_ms, 60000);
+  assert.equal(runtimeState.calls.finishPip.length, 1);
+  assert.equal(syncTriggeredFor, 42);
+});
+
+test('GET /api/runtime-state/me 返回当前 BOSS 账号的运行态', async () => {
+  const runtimeState = makeRuntimeStateServiceStub();
+  const pool = makeRuntimeStatePool({ bossAccountId: 200 });
+  const app = createAuthedApp({
+    user: { id: 9, role: 'hr', hr_account_id: 42 },
+    pool,
+    services: { runtimeState }
+  });
+  const response = await request(app).get('/api/runtime-state/me');
+  assert.equal(response.status, 200);
+  assert.equal(response.body.bossAccountId, 200);
+  assert.equal(response.body.item.pause_state, 'running');
+  assert.equal(runtimeState.calls.getState.length, 1);
+});
+
+// JobService.getJobDetail 必须 SELECT j.hr_account_id —— 否则 PIP-upsert 路由的
+// "HR 仅能 PIP 自己名下的岗位"判断会因为 job.hr_account_id===undefined 直接短路
+// 通过，等于把 ownership 检查关掉了。这条单测把 SELECT 列表当成契约钉住。
+test('JobService.getJobDetail SELECT 包含 j.hr_account_id（PIP-upsert ownership 检查依赖）', async () => {
+  const queryCalls = [];
+  const pool = {
+    async query(sql, params = []) {
+      queryCalls.push({ sql, params });
+      return {
+        rows: [
+          {
+            id: 7,
+            job_key: 'sales_manager_abcd1234',
+            boss_encrypt_job_id: 'enc123',
+            job_name: '销售经理',
+            city: '上海',
+            salary: '20-30K',
+            status: 'open',
+            jd_text: 'jd',
+            hr_account_id: 42,
+            sync_metadata: {},
+            last_synced_at: '2026-05-09T00:00:00.000Z',
+            candidate_count: 0,
+            greeted_count: 0,
+            responded_count: 0,
+            resume_downloaded_count: 0
+          }
+        ]
+      };
+    }
+  };
+  const { JobService } = require('../src/services/job-service');
+  const service = new JobService({ pool, agentService: null });
+  const item = await service.getJobDetail('enc123');
+  assert.equal(item.hr_account_id, 42);
+  // SQL 字面量也需要包含 j.hr_account_id —— 防止 SELECT 被误删而单元测的 mock pool 无意中遮蔽。
+  assert.match(queryCalls[0].sql, /j\.hr_account_id/);
+});
+
+// PIP-upsert/start 跨 HR 拒绝（端到端 + 真 JobService）。本测试把 JobService
+// 的真实实现接到 mock pool —— 如果 SELECT 漏掉 hr_account_id，job 对象里就没
+// 这个字段，路由那里的 `job.hr_account_id && job.hr_account_id !== ctx.hrAccountId`
+// 会因为 falsy 短路通过，谁都能 PIP 谁的岗位。修复后此处必须 403。
+test('POST /api/jobs/:jobKey/pip-upsert/start：HR B 操作 HR A 的岗位 → 403（真 JobService + DB 列契约）', async () => {
+  const runtimeState = makeRuntimeStateServiceStub();
+  const pool = {
+    async query(sql, params = []) {
+      const trimmed = sql.replace(/\s+/g, ' ').trim();
+      // boss_accounts.hr_account_id = $1 → 解析 HR B 的 BOSS 账号
+      if (/from boss_accounts/i.test(trimmed) && /where hr_account_id/i.test(trimmed)) {
+        return { rows: [{ id: 201 }] };
+      }
+      // jobs.boss_encrypt_job_id = $1 → 走真实 getJobDetail SELECT
+      if (/from jobs j/i.test(trimmed) && /boss_encrypt_job_id\s*=\s*\$1/i.test(trimmed)) {
+        // 关键：返回的行里 hr_account_id 必须真的存在，并且属于 HR A（id=11），不是当前用户 HR B（id=42）
+        return {
+          rows: [
+            {
+              id: 7,
+              job_key: 'x',
+              boss_encrypt_job_id: 'enc123',
+              job_name: '销售经理',
+              city: '上海',
+              salary: '20-30K',
+              status: 'open',
+              jd_text: 'jd',
+              hr_account_id: 11,
+              sync_metadata: {},
+              last_synced_at: '2026-05-09T00:00:00.000Z',
+              candidate_count: 0,
+              greeted_count: 0,
+              responded_count: 0,
+              resume_downloaded_count: 0
+            }
+          ]
+        };
+      }
+      return { rows: [] };
+    }
+  };
+  const { JobService } = require('../src/services/job-service');
+  const services = {
+    runtimeState,
+    jobs: new JobService({ pool, agentService: null })
+  };
+  const app = createAuthedApp({
+    // 当前登录的是 HR B（hr_account_id=42），岗位归 HR A（11）
+    user: { id: 9, role: 'hr', hr_account_id: 42 },
+    pool,
+    services
+  });
+  const response = await request(app).post('/api/jobs/enc123/pip-upsert/start').send({});
+  assert.equal(response.status, 403, '跨 HR 必须 403，否则 ownership 检查是假的');
+  assert.equal(response.body.error, 'forbidden');
+  // 关键：runtimeState.startPipUpserting 一次都不能被调
+  assert.equal(runtimeState.calls.startPip.length, 0, '403 后不应触达 runtime-state service');
+});
+
+// HR 自己开了 read_only，再去 PIP 内点击 → 必须 403。
+// 4 个 HR-side endpoint（click/type/key/scroll）都共用 ensureViewModeWritable，
+// 这里挑 click 验一次，别的复用同一守卫。
+test('POST /api/browser/click（HR-side）在 view_mode=read_only 时 403', async () => {
+  const runtimeState = {
+    async getState({ bossAccountId }) {
+      return { pause_state: 'running', view_mode: 'read_only', boss_account_id: bossAccountId };
+    }
+  };
+  const pool = {
+    async query(sql, params = []) {
+      const trimmed = sql.replace(/\s+/g, ' ').trim();
+      // HR-side endpoint 通过 findHrBrowserInstance 解析浏览器实例，必须把 boss_account_id 带回来
+      if (/from browser_instances bi/i.test(trimmed) && /join boss_accounts ba/i.test(trimmed)) {
+        return { rows: [{ id: 31, cdp_endpoint: 'http://127.0.0.1:1', boss_account_id: 200 }] };
+      }
+      return { rows: [] };
+    }
+  };
+  const app = createAuthedApp({
+    user: { id: 9, role: 'hr', hr_account_id: 42 },
+    pool,
+    services: { runtimeState }
+  });
+  const response = await request(app)
+    .post('/api/browser/click')
+    .send({ x: 100, y: 200 });
+  assert.equal(response.status, 403);
+  assert.equal(response.body.error, 'view_mode_read_only');
 });
