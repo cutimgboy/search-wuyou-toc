@@ -620,7 +620,9 @@ class PlanDispatcherService {
       // 抛错）退回不传 → sourceLoop 走自身 targetCount 默认值，靠 BOSS 探测兜底。
       let absorbResult = null;
       if (this.sourceLoopService) {
-        const runArgs = { runId, jobKey, bossCliRunner: perInstanceRunner };
+        // inboxPreemptEnabled=true: 末段补打也由 dispatcher 接 inbox_preempted 起 drain,
+        // 与普通 greeting slot 同口径(scheduler-service 老调度路径默认 false)。
+        const runArgs = { runId, jobKey, bossCliRunner: perInstanceRunner, inboxPreemptEnabled: true };
         if (absorbTargetCount != null) runArgs.targetCount = absorbTargetCount;
         // taskLock heartbeat 必须透传 —— scheduler-service 的 reapStale 默认 30min
         // 静默就 mark stale_lock_reaped + failRun。source loop 一轮 candidate 5-30s，
@@ -1064,14 +1066,24 @@ class PlanDispatcherService {
         if (this.taskLock?.heartbeat) {
           overrides.heartbeat = () => this.taskLock.heartbeat(runId);
         }
-        loopResult = await this.sourceLoopService.run({ runId, jobKey, ...overrides, bossCliRunner: perInstanceRunner });
+        // inboxPreemptEnabled=true: dispatcher 看到 reason='inbox_preempted' 会把 job 退回 pending
+        // 并启动 inbox_drain。老 scheduler-service 路径不传(默认 false),避免老调度被 preempt 后
+        // 无人接手 drain、整 tick 0 greeted 空跑。
+        loopResult = await this.sourceLoopService.run({ runId, jobKey, ...overrides, bossCliRunner: perInstanceRunner, inboxPreemptEnabled: true });
 
-        // 手动模式：把实际打的 quota 计入本地 used。我们不知道 sourceLoop 实际打了多少
-        // （sourceLoop 不返回 achievedCount 给 dispatcher）—— 退而求其次按 targetCount
-        // 全量扣，宁可"过早耗尽"（保守、不会超 BOSS quota）也不能让本地用量永远不动。
-        if (manualRemaining != null && overrides.targetCount > 0) {
+        // 手动模式：把实际打的 quota 计入本地 used。sourceLoop 在所有返回路径上都填
+        // stats.greeted(包括 inbox_preempted / browser_bind_failed / recommend_list_empty
+        // 等 partial / 0-progress 情形),优先按实际 greeted 数扣;只有完全拿不到
+        // stats(stub 返回 undefined 等)才退回按 targetCount 全量扣作为保守兜底。
+        // 修这里的动机:plan v3.3 红点抢占后,sourceLoop 可能只打了 1-3 个就让位给 drain,
+        // 老代码按 targetCount 全量扣,会瞬间清空手动配额、误跳过后续 slot。
+        const greetedFromLoop = Number(loopResult?.stats?.greeted);
+        const manualConsumeCount = Number.isFinite(greetedFromLoop)
+          ? Math.max(0, Math.round(greetedFromLoop))
+          : overrides.targetCount;
+        if (manualRemaining != null && manualConsumeCount > 0) {
           try {
-            await this.quotaService.consumeManualQuota({ hrAccountId, count: overrides.targetCount });
+            await this.quotaService.consumeManualQuota({ hrAccountId, count: manualConsumeCount });
           } catch (e) {
             // not_in_manual_mode / quota_exhausted：罕见 race（manual mode 在
             // 调 sourceLoop 期间被关闭/耗尽）。不重抛，但要 trace —— M1：用

@@ -1828,6 +1828,119 @@ test('P1-3 手动模式下：剩余>0 时调 sourceLoop 并 consume', async () =
   assert.equal(quotaService.calls.consume[0].count, 7);
 });
 
+test('手动模式下：source loop 被红点抢占只打了 2 个 → consumeManualQuota 按实际 greeted 扣，不是 targetCount', async () => {
+  // 真实事故还原:HR 手动模式有剩余 10 配额,plan 派 sourceLoop target=10。
+  // sourceLoop 中途收到红点 8 条未读,inbox_preempt 返回 stats.greeted=2。
+  // 老代码按 overrides.targetCount=10 全量扣,本地配额瞬间清零,后续 slot 全部跳过。
+  // 修复后:按 loopResult.stats.greeted=2 扣,后续仍有 8 配额可用。
+  const todaySlot = {
+    id: 11,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const slotRunRow = {
+    id: 5700,
+    slot_id: 11,
+    plan_id: 1,
+    is_terminal: false,
+    status: 'running',
+    snapshot: {
+      slot_type: 'greeting',
+      is_terminal: false,
+      jobs: [{ job_id: 100, allocation_target: 20, position: 0, status: 'pending' }]
+    }
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
+  };
+  const pool = makeFakePool({
+    bossAccountId: 200,
+    slotRunRow,
+    jobsByJobId: new Map([[100, 'job_a']])
+  });
+  const quotaService = makeQuotaStub({
+    manualActive: true,
+    manualState: { chat_manual_total: 20, chat_manual_used: 10, chat_sync_failures: 3 }
+  });
+  const sourceCalls = [];
+  const dispatcher = new PlanDispatcherService({
+    pool,
+    planService,
+    agentService: {
+      async createRun() { return { id: 9 }; },
+      async recordRunEvent() {}
+    },
+    // sourceLoop 真实返回:inbox_preempted 后只 greeted 2 个
+    sourceLoopService: {
+      async run(a) {
+        sourceCalls.push(a);
+        return { ok: true, reason: 'inbox_preempted', stats: { greeted: 2, unreadCount: 8 } };
+      }
+    },
+    quotaService
+  });
+  const handled = await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
+  assert.equal(handled, true);
+  assert.equal(sourceCalls.length, 1);
+  assert.equal(sourceCalls[0].targetCount, 10, 'sourceLoop 被派 10 个 target');
+  // 关键断言:消费 = greeted 2,不是 targetCount 10
+  assert.equal(quotaService.calls.consume.length, 1);
+  assert.equal(quotaService.calls.consume[0].count, 2, '手动配额按实际 greeted 数扣,不是 targetCount');
+});
+
+test('手动模式下：source loop 返回 undefined(老 stub 兼容) → 退回按 targetCount 扣', async () => {
+  // sourceLoopService.run 不显式返回时,dispatcher 应该兜底按 targetCount 扣,
+  // 保持和 P1-3 旧用例同样的"过早耗尽"保守行为。
+  const todaySlot = {
+    id: 12,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const slotRunRow = {
+    id: 5800,
+    slot_id: 12,
+    plan_id: 1,
+    is_terminal: false,
+    status: 'running',
+    snapshot: {
+      slot_type: 'greeting',
+      is_terminal: false,
+      jobs: [{ job_id: 100, allocation_target: 20, position: 0, status: 'pending' }]
+    }
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
+  };
+  const pool = makeFakePool({
+    bossAccountId: 200,
+    slotRunRow,
+    jobsByJobId: new Map([[100, 'job_a']])
+  });
+  const quotaService = makeQuotaStub({
+    manualActive: true,
+    manualState: { chat_manual_total: 20, chat_manual_used: 10, chat_sync_failures: 3 }
+  });
+  const dispatcher = new PlanDispatcherService({
+    pool,
+    planService,
+    agentService: {
+      async createRun() { return { id: 9 }; },
+      async recordRunEvent() {}
+    },
+    sourceLoopService: { async run() { /* return undefined */ } },
+    quotaService
+  });
+  await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
+  assert.equal(quotaService.calls.consume.length, 1);
+  assert.equal(quotaService.calls.consume[0].count, 10, '拿不到 stats 时退回 targetCount=10');
+});
+
 // ── PIP 三态（PRD §6.6.3）──────────────────────────────────────────────
 //
 // runtimeStateService 注入后，tickForHr 在 pause_state != 'running' 时直接 return false，

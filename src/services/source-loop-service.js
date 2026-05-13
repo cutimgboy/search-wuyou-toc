@@ -109,14 +109,14 @@ class SourceLoopService {
     this.projectRoot = projectRoot;
   }
 
-  async run({ runId, jobKey, targetCount: overrideTargetCount, recommendTab, bossCliRunner: runnerOverride, signal, heartbeat } = {}) {
+  async run({ runId, jobKey, targetCount: overrideTargetCount, recommendTab, bossCliRunner: runnerOverride, signal, heartbeat, inboxPreemptEnabled = false } = {}) {
     const effectiveTargetCount = overrideTargetCount || this.targetCount;
     const effectiveRecommendTab = recommendTab || 'default';
     const runner = runnerOverride || this.bossCliRunner;
-    return this.#runImpl({ runId, jobKey, effectiveTargetCount, effectiveRecommendTab, runner, signal, heartbeat });
+    return this.#runImpl({ runId, jobKey, effectiveTargetCount, effectiveRecommendTab, runner, signal, heartbeat, inboxPreemptEnabled: Boolean(inboxPreemptEnabled) });
   }
 
-  async #runImpl({ runId, jobKey, effectiveTargetCount, effectiveRecommendTab, runner, signal, heartbeat }) {
+  async #runImpl({ runId, jobKey, effectiveTargetCount, effectiveRecommendTab, runner, signal, heartbeat, inboxPreemptEnabled }) {
     const safeHeartbeat = () => {
       if (typeof heartbeat !== 'function') return;
       try { heartbeat(); } catch (_) { /* non-fatal */ }
@@ -331,6 +331,9 @@ class SourceLoopService {
     //   - >0 → break source loop,reason='inbox_preempted',让 dispatcher 起 drain
     //   - 0  → 正常处理下一个候选人
     // 设计原则:
+    //   - opt-in: 只有 plan-dispatcher-service 这种"看得懂 inbox_preempted 并能起 drain"
+    //     的调用方才会传 inboxPreemptEnabled=true。老 scheduler-service 不传,默认 false,
+    //     避免老调度路径下被 preempt 后无人接手 drain、整 tick 0 greeted 空跑陷阱。
     //   - 起步阶段(stats.totalEvaluated === 0)不查,保证至少打过 1 个再可能退出
     //   - 单次 CDP evaluate ~3ms,频次随候选人节奏自然控制,不需要额外节流
     //   - 不在候选人内部(简历读完前/LLM 评估前/greet 前)再查 —— 保持 candidate 处理
@@ -354,7 +357,7 @@ class SourceLoopService {
         break;
       }
 
-      if (stats.totalEvaluated > 0 && typeof runner.peekChatUnreadCount === 'function') {
+      if (inboxPreemptEnabled && stats.totalEvaluated > 0 && typeof runner.peekChatUnreadCount === 'function') {
         try {
           const peek = await runner.peekChatUnreadCount({ runId });
           const cnt = Number(peek?.count || 0);

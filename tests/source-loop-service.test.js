@@ -316,7 +316,7 @@ test('SourceLoopService v3.3:候选人边界 probe 红点 >0 → break + reason=
     bossCliRunner, agentService, llmEvaluator,
     targetCount: 3, candidateDelayMin: 0, candidateDelayMax: 0
   });
-  const result = await service.run({ runId: 200, jobKey: '测试岗位_abc' });
+  const result = await service.run({ runId: 200, jobKey: '测试岗位_abc', inboxPreemptEnabled: true });
 
   assert.equal(result.ok, true);
   assert.equal(result.reason, 'inbox_preempted', '红点 > 0 应触发抢占退出');
@@ -348,7 +348,7 @@ test('SourceLoopService v3.3:probe 返回 0 → 不抢占,正常跑完 allocatio
     bossCliRunner, agentService, llmEvaluator,
     targetCount: 2, candidateDelayMin: 0, candidateDelayMax: 0
   });
-  const result = await service.run({ runId: 201, jobKey: '测试岗位_abc' });
+  const result = await service.run({ runId: 201, jobKey: '测试岗位_abc', inboxPreemptEnabled: true });
 
   assert.equal(result.ok, true);
   assert.notEqual(result.reason, 'inbox_preempted');
@@ -373,10 +373,43 @@ test('SourceLoopService v3.3:第 1 个候选人之前不 probe(totalEvaluated=0 
     bossCliRunner, agentService, llmEvaluator,
     targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0
   });
-  const result = await service.run({ runId: 202, jobKey: '测试岗位_abc' });
+  const result = await service.run({ runId: 202, jobKey: '测试岗位_abc', inboxPreemptEnabled: true });
 
   assert.equal(result.ok, true);
   assert.equal(result.stats.greeted, 1, '第 1 个必须能打成功,不被起步 probe 拦截');
+});
+
+test('SourceLoopService:inboxPreemptEnabled=false(默认) → 即使红点 >0 也不抢占', async () => {
+  // 老 scheduler-service 路径不能识别 reason=inbox_preempted,不传 inboxPreemptEnabled 时
+  // 走默认 false:候选边界完全不 probe,避免老调度被 preempt 后无人接手 drain、整 tick 0
+  // greeted 空跑陷阱(wudan 账号 2026-05-13 实证)。
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-1', name: '张三' },
+      { geekId: 'geek-2', name: '李四' }
+    ])
+  });
+  let peekCalled = 0;
+  bossCliRunner.peekChatUnreadCount = async () => {
+    peekCalled += 1;
+    return { ok: true, count: 999, probe: 'menu-chat-badge', raw: '999' };
+  };
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} },
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+  ]);
+  const service = new SourceLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    targetCount: 2, candidateDelayMin: 0, candidateDelayMax: 0
+  });
+  // 不传 inboxPreemptEnabled:走默认 false
+  const result = await service.run({ runId: 203, jobKey: '测试岗位_abc' });
+
+  assert.equal(result.ok, true);
+  assert.notEqual(result.reason, 'inbox_preempted', '默认关闭时即使 unread=999 也不应该抢占');
+  assert.equal(result.stats.greeted, 2, '应该跑完整个 allocation');
+  assert.equal(peekCalled, 0, '默认关闭时不应 probe peekChatUnreadCount');
 });
 
 test('SourceLoopService skips candidates when LLM says skip', async () => {
