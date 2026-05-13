@@ -326,6 +326,14 @@ class FollowupLoopService {
             if (mode === 'inbox_drain' && !(Number(t.unreadCount) > 0)) return false;
             return true;
           });
+          // drain 模式按 maxThreads 截断 queue —— 只处理 dataSources 顶部 N 条:
+          //   - top N 落在虚拟列表浅层,scrollChatListToUid 命中率高
+          //   - 深位 thread 触发 BOSS lazy load + 已读项实时清理,frozen snapshot 跟实时
+          //     dataSources 偏离,大量 silent skip(实证 run 409:146→34/112)
+          //   - 剩余积压 dispatcher post-peek 自动续 drain,每轮取新鲜 snapshot,不丢量
+          if (mode === 'inbox_drain' && fullThreadQueue.length > effectiveMaxThreads) {
+            fullThreadQueue = fullThreadQueue.slice(0, effectiveMaxThreads);
+          }
           if (fullThreadQueue.length > 0) break;            // 有可处理的就出去
           if (mode !== 'inbox_drain' && lastDsTotal > 0) break;  // 非 drain 不需要轮询
           // drain + 0 unread + total=0:可能 page 还没 hydrate,继续轮询

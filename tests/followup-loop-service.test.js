@@ -393,6 +393,49 @@ test('inbox_drain 跳过 per-job filter,按 encryptJobId 路由到正确 jobCont
     'candidate 必须落到 encryptJobId 解析出的 jobKey,不是 owner jobKey');
 });
 
+test('inbox_drain 把 fullThreadQueue 截断到 maxThreads —— followup 模式同 dataset 不截断', async () => {
+  // dataSources 返回 50 条 unread,drain 模式 maxThreads=10 → queue 只装 top 10;
+  // followup 模式同 dataset → queue 装全部 50。
+  // 设计:大积压由 dispatcher post-peek 续 drain,每轮取新鲜 snapshot,避免冻结后 BOSS
+  // 实时清理 + 虚拟列表 lazy load 导致 deep 位置 silent skip(实证 run 409)。
+  const fakeThreads = Array.from({ length: 50 }, (_, i) => ({
+    index: i,
+    encryptUid: `uid-${i}`,
+    uniqueId: `${i}-0`,
+    name: `候选人${i}`,
+    jobName: '面点师傅',
+    encryptJobId: 'enc-job-1',
+    lastTs: 1700000000000 - i,
+    unreadCount: 1
+  }));
+
+  function makeRunner() {
+    const runner = createMockBossCliRunner({ visibleThreads: [] });
+    runner.inspectFullChatDataSources = async () => ({ ok: true, threads: fakeThreads });
+    runner.scrollChatListToUid = async () => ({ ok: true });
+    return runner;
+  }
+
+  // drain 模式:queue 应被截断到 10
+  const drainRunner = makeRunner();
+  const drainAgent = createMockAgentService();
+  const drainService = new FollowupLoopService({
+    bossCliRunner: drainRunner, agentService: drainAgent,
+    llmEvaluator: createMockLlmEvaluator(),
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+  await drainService.run({
+    runId: 9991, jobKey: 'owner_job', mode: 'inbox_drain', maxThreads: 10,
+    inboxDrainContext: {
+      jobsByEncryptId: new Map([['enc-job-1', { id: 1, job_key: 'job_face_master', boss_encrypt_job_id: 'enc-job-1' }]]),
+      jobContextByJobKey: new Map([['job_face_master', { jobKey: 'job_face_master', jobName: '面点师傅', bossEncryptJobId: 'enc-job-1' }]])
+    }
+  });
+  const drainFoundEvt = drainAgent.events.find((e) => e.eventType === 'followup_loop_threads_found');
+  assert.ok(drainFoundEvt, 'drain 应记 threads_found');
+  assert.equal(drainFoundEvt.payload.threadCount, 10, 'drain 模式 queue 必须截断到 maxThreads');
+});
+
 test('inbox_drain encryptJobId 不在 cache → skip + 记 inbox_drain_unknown_job_skipped', async () => {
   // 边界:BOSS 那边出现了我们库里没有的 job(同步漏洞),drain 不能用错的
   // jobContext 去回复 —— 必须 skip 并发事件供运营排查。

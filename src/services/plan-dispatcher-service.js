@@ -153,7 +153,7 @@ class PlanDispatcherService {
     taskLock = null,
     quotaService = null,
     runtimeStateService = null,
-    inboxDrainMaxThreads = 100,
+    inboxDrainMaxThreads = 30,
     rng = Math.random
   }) {
     this.pool = pool;
@@ -840,10 +840,13 @@ class PlanDispatcherService {
         jobKey: ownerJobKey,
         mode: 'inbox_drain',
         bossCliRunner: perInstanceRunner,
-        // 单次 drain 处理上限。drain 任务比 followup 重(走完 4 层筛选 + LLM + 简历下载),
-        // 100 条 ≈ 8-10 分钟,在 tick 间隔 60s 内多个 tick 接力清完。仍然不够的话(>500 积压),
-        // 后续 tick 看到 badge 还 >0 会自动续 drain,不丢量。
-        maxThreads: this.inboxDrainMaxThreads || 100,
+        // 单次 drain 处理上限。30 是经验值:BOSS 虚拟列表稳定渲染 top ~15-20 行,深位
+        // 触发 lazy load + dataSources 被 BOSS 实时清理已读项,fullThreadQueue 冻结 100+
+        // 时 deep 位置的 scrollChatListToUid 大量 silent fail(实证 run 409:146 found /
+        // 34 processed / 112 silent skipped)。30 落在虚拟列表浅层 + dataSources hydrate
+        // 完整的稳定范围,scroll 命中率接近 100%。大积压(>30)由 dispatcher post-peek 自动
+        // 续 drain(每轮取新鲜 snapshot),slot 切换由 enterSlot carry-over 兜底,不丢量。
+        maxThreads: this.inboxDrainMaxThreads || 30,
         inboxDrainContext: { jobsByEncryptId, jobContextByJobKey }
       };
       if (this.taskLock?.heartbeat) {

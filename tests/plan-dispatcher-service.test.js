@@ -826,7 +826,10 @@ test('v3.2 drain 跨 slot 继承:上一 slot 已清干净 → 新 slot_run 不�
   assert.equal(newSnap.inbox_drain_pending, undefined, '没有 carry 时不带 pending 标记');
 });
 
-test('v3.2 drain maxThreads 默认 100,可通过 inboxDrainMaxThreads 配置覆盖', async () => {
+test('v3.2 drain maxThreads 默认 30,可通过 inboxDrainMaxThreads 配置覆盖', async () => {
+  // 30 是经验值:BOSS 虚拟列表稳定渲染浅层,深位 frozen-snapshot scrollToUid 大量
+  // silent fail(实证 run 409:146 found / 34 processed / 112 silent skipped)。
+  // 大积压由 post-peek + drain_pending 续 drain,每轮取新鲜 snapshot,不丢量。
   const todaySlot = {
     id: 10,
     slot_type: 'greeting',
