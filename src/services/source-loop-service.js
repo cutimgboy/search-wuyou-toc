@@ -752,17 +752,21 @@ class SourceLoopService {
       }
     });
 
-    // Step 1: Open detail popup by clicking on the freshly fetched candidate card
-    const popupOpened = await this.#openCandidateDetail({ runId, bossEncryptGeekId, candidateName, candidate, runner });
-
-    // DB dedup (scoped to current job)
+    // DB dedup (scoped to current job)：必须放在 #openCandidateDetail 之前。
+    // BOSS 每次"点开候选人详情"也是要扣权益的；如果一个 geekId 在 job 维度已经被
+    // skipped/greeted 过，本轮再点开看一眼只是浪费权益，且 LLM 用同一份简历不会改判。
+    // 历史 bug：早先 dedup 是先 openCandidateDetail 再 closeRecommendPopup，HR 在
+    // 屏幕上看到的就是"候选人详情被点开后秒关"。geekId 在 inspectRecommendList 阶段
+    // 已经拿到了，dedup 不依赖 popup。
     try {
       const existing = await this.agentService.findLatestCandidateByGeekId(bossEncryptGeekId, jobKey);
       if (existing && existing.lifecycleStatus && existing.lifecycleStatus !== 'discovered') {
         stats.alreadyChatting += 1;
-        if (popupOpened) {
-          try { await runner.closeRecommendPopup({ runId }); } catch (_) {}
-        }
+        // dedup 早返回绕开了 #openCandidateDetail 内部的 #ensurePopupClosed preflight。
+        // 上一位的 closeRecommendPopup 在 Linux/Xvfb 上偶发关不上，残留 popup 会跨越
+        // 多个连续 dedup 候选人，直到下一个非 dedup 候选人才被清掉 —— 期间 inspectRecommendDetail
+        // 仍读得到上一位的简历，体验上是一种延迟到下次才暴露的脏状态。这里显式收一次。
+        try { await this.#ensurePopupClosed({ runId, runner, bossEncryptGeekId, candidateName }); } catch (_) {}
         await this.#recordEvent(runId, {
           eventId: `source-loop-dedup:${runId}:${bossEncryptGeekId}`,
           eventType: 'candidate_already_chatting',
@@ -775,6 +779,9 @@ class SourceLoopService {
     } catch (error) {
       // Non-fatal
     }
+
+    // Step 1: Open detail popup by clicking on the freshly fetched candidate card
+    const popupOpened = await this.#openCandidateDetail({ runId, bossEncryptGeekId, candidateName, candidate, runner });
 
     // Step 2: Scroll through the full resume and read complete text
     let fullResumeText = '';

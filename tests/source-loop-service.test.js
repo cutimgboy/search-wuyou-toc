@@ -726,6 +726,53 @@ test('SourceLoopService DB dedup skips already-greeted candidates', async () => 
   assert.equal(result.ok, true);
   assert.equal(result.stats.alreadyChatting, 1);
   assert.equal(result.stats.greeted, 1);
+
+  // dedup 命中的候选人禁止打开 detail popup —— BOSS 点开候选人详情会扣权益。
+  // 历史 bug：先 openCandidateDetail 再 closeRecommendPopup，HR 在屏幕上看到的就是
+  // 候选人详情被点开后秒关。clickAtCoords 只能因为新候选人 geek-new 被触发一次。
+  const clickCalls = bossCliRunner.calls.filter((c) => c.command === 'clickAtCoords');
+  assert.equal(clickCalls.length, 1, 'dedup 命中的候选人不应该再被 clickAtCoords 点开详情');
+});
+
+test('SourceLoopService dedup early return 仍会兜底关闭上一位残留的 popup', async () => {
+  // 场景：上一位候选人 greet 后 closeRecommendPopup 偶发关不上（Linux/Xvfb 已知 transient），
+  // 残留 popup 滚到下一位 dedup 命中的候选人。dedup 提前到 #openCandidateDetail 之前后，
+  // 不能因为绕开 preflight 而把脏 popup 一直留着 —— 必须显式收一次。
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-existing', name: '已打招呼', cardX: 300, cardY: 100 }
+    ])
+  });
+  // 模拟"上一轮 popup 没关上"：inspectRecommendState 一直报 detailOpen=true。
+  bossCliRunner.inspectRecommendState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectRecommendState', ...opts });
+    return { ok: true, detailOpen: true };
+  };
+
+  const agentService = createMockAgentService();
+  agentService.findLatestCandidateByGeekId = async () => ({ lifecycleStatus: 'greeted' });
+
+  const llmEvaluator = createMockLlmEvaluator([]);
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 5,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 110, jobKey: '测试岗位_abc' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.alreadyChatting, 1);
+
+  const clickCalls = bossCliRunner.calls.filter((c) => c.command === 'clickAtCoords');
+  assert.equal(clickCalls.length, 0, 'dedup 命中时不应该点开候选人详情');
+
+  const closeCalls = bossCliRunner.calls.filter((c) => c.command === 'closeRecommendPopup');
+  assert.ok(closeCalls.length >= 1, 'dedup 命中且上一位 popup 残留时必须显式 closeRecommendPopup');
 });
 
 test('SourceLoopService opens detail, scrolls full resume, then evaluates with LLM', async () => {
