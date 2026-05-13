@@ -1112,6 +1112,30 @@ class PlanDispatcherService {
         return false;
       }
 
+      // PRD §6.4.5 v3.3:source loop 候选人边界 probe 红点 → preempt 让位给 drain。
+      // 本 tick 实际打了 stats.greeted 个,累加到 cumulative_greeted,job 退回 pending,
+      // 标 inbox_drain_pending=true。下一 tick:drain 跑(30 chunk),再下一 tick:
+      // pickNextPendingJob 拿到同一个 job(remaining = allocation - cumulative_greeted)
+      // 接着 greeting,不丢配额。
+      if (loopResult?.reason === 'inbox_preempted') {
+        const greetedThisRun = Number(loopResult.stats?.greeted || 0);
+        const prevCumulative = Number(jobEntry.cumulative_greeted || 0);
+        const nextCumulative = prevCumulative + greetedThisRun;
+        const preemptSnap = markSnapshotJobStatus(startSnap, jobEntry.job_id, 'pending', {
+          cumulative_greeted: nextCumulative,
+          last_preempted_at: new Date().toISOString(),
+          last_preempt_run_id: runId
+        });
+        const unreadCount = Number(loopResult.stats?.unreadCount || loopResult.unreadCount || 0);
+        preemptSnap.inbox_drain_pending = true;
+        preemptSnap.inbox_drain_pending_at = new Date().toISOString();
+        if (unreadCount > 0) {
+          preemptSnap.inbox_drain_pending_residual = unreadCount;
+        }
+        await this.#updateSlotRunSnapshot(slotRun.id, preemptSnap);
+        return true;
+      }
+
       // PRD §6.4.5 v3.2:source / followup loop 收尾时 peek 一次全局 badge。
       // >0 表示沟通页还有未读会话,标 inbox_drain_pending=true,下一次 tick 走
       // #runInboxDrain 清掉。source loop 自身不再 probe / 不再 preempt,所以

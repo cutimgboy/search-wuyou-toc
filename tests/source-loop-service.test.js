@@ -287,12 +287,10 @@ test('SourceLoopService completes successfully with 3 greets', async () => {
   assert.equal(evalEvents.length, 3);
 });
 
-test('SourceLoopService v3.2:source loop 不再 probe peekChatUnreadCount,跑完 allocation 才退出', async () => {
-  // v3.1 历史方案 source loop 在候选边界 probe `.menu-chat-badge`,>0 立刻 break。
-  // 在大积压场景(数百条历史未读)下,source loop 每打 1 个就被中断,几乎无法
-  // 推进 allocation。v3.2 把红点处理下沉到 dispatcher:source loop 不 probe、不
-  // preempt,跑完 allocation 即正常 completed;dispatcher 在 #runJobInSlot 收尾
-  // peek 一次 badge 决定要不要标 inbox_drain_pending。
+test('SourceLoopService v3.3:候选人边界 probe 红点 >0 → break + reason=inbox_preempted', async () => {
+  // v3.3 复活红点抢占:每次准备遍历下一个候选人之前 probe `.menu-chat-badge`,
+  // >0 立刻 break,让 dispatcher 起 drain。drain 30 chunk + Phase 4 已经能稳定
+  // 清掉,preempt 不再 oscillate。设计:打过第 1 个之后才开始 probe(totalEvaluated>0)。
   const bossCliRunner = createMockBossCliRunner({
     listResult: makeCandidateList([
       { geekId: 'geek-1', name: '张三' },
@@ -300,11 +298,11 @@ test('SourceLoopService v3.2:source loop 不再 probe peekChatUnreadCount,跑完
       { geekId: 'geek-3', name: '王五' }
     ])
   });
-  // 即便 mock 暴露 peek 且永远返回大数,source loop 也不该调它
+  // 第 2 次 probe 返回 >0(打过第 1 个之后),触发抢占
   let peekCalled = 0;
   bossCliRunner.peekChatUnreadCount = async () => {
     peekCalled += 1;
-    return { ok: true, count: 999, probe: 'menu-chat-badge', raw: '999' };
+    return { ok: true, count: 42, probe: 'menu-chat-badge', raw: '42' };
   };
 
   const agentService = createMockAgentService();
@@ -320,15 +318,65 @@ test('SourceLoopService v3.2:source loop 不再 probe peekChatUnreadCount,跑完
   });
   const result = await service.run({ runId: 200, jobKey: '测试岗位_abc' });
 
-  // source loop 完整跑完 3 个 allocation,不被 badge 中断
   assert.equal(result.ok, true);
-  assert.notEqual(result.reason, 'inbox_preempted', 'v3.2 不应再出现 inbox_preempted');
-  assert.equal(result.stats.greeted, 3, '完整打完 allocation');
-  // source loop 内部不再调 peekChatUnreadCount
-  assert.equal(peekCalled, 0, 'source loop 不应 probe peekChatUnreadCount');
-  // 也不该 emit source_loop_inbox_preempted 事件
+  assert.equal(result.reason, 'inbox_preempted', '红点 > 0 应触发抢占退出');
+  assert.equal(result.stats.greeted, 1, '抢占前已打过 1 个,greeted=1');
+  assert.equal(result.stats.unreadCount, 42, '抢占时 badge 计数透传给 dispatcher');
+  // probe 至少被调 1 次(第 1 个候选完成后)
+  assert.ok(peekCalled >= 1, 'source loop 必须 probe peekChatUnreadCount');
+  // 必须 emit source_loop_inbox_preempted 事件供运营定位
   const preemptEvents = agentService.events.filter((e) => e.eventType === 'source_loop_inbox_preempted');
-  assert.equal(preemptEvents.length, 0);
+  assert.equal(preemptEvents.length, 1);
+  assert.equal(preemptEvents[0].payload.unreadCount, 42);
+});
+
+test('SourceLoopService v3.3:probe 返回 0 → 不抢占,正常跑完 allocation', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-1', name: '张三' },
+      { geekId: 'geek-2', name: '李四' }
+    ])
+  });
+  bossCliRunner.peekChatUnreadCount = async () => ({ ok: true, count: 0, probe: 'menu-chat-badge', raw: '' });
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} },
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+  ]);
+  const service = new SourceLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    targetCount: 2, candidateDelayMin: 0, candidateDelayMax: 0
+  });
+  const result = await service.run({ runId: 201, jobKey: '测试岗位_abc' });
+
+  assert.equal(result.ok, true);
+  assert.notEqual(result.reason, 'inbox_preempted');
+  assert.equal(result.stats.greeted, 2);
+});
+
+test('SourceLoopService v3.3:第 1 个候选人之前不 probe(totalEvaluated=0 时跳过)', async () => {
+  // 起步保护:第 1 个候选还没处理时不 probe,避免一上来就被抢占完全跑不动
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-1', name: '张三' }])
+  });
+  const peekTimestamps = [];
+  bossCliRunner.peekChatUnreadCount = async () => {
+    peekTimestamps.push(Date.now());
+    return { ok: true, count: 999, probe: 'menu-chat-badge', raw: '999' };
+  };
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+  ]);
+  const service = new SourceLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0
+  });
+  const result = await service.run({ runId: 202, jobKey: '测试岗位_abc' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.greeted, 1, '第 1 个必须能打成功,不被起步 probe 拦截');
 });
 
 test('SourceLoopService skips candidates when LLM says skip', async () => {

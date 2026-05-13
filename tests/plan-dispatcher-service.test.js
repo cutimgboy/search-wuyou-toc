@@ -791,6 +791,68 @@ test('v3.2 drain 跨 slot 继承:slot 切换时新 slot_run 继承上一 slot �
     '继承时保留原始 pending_at 时间戳,反映积压实际产生时间');
 });
 
+test('v3.3 source loop preempt:reason=inbox_preempted → job 退回 pending + 累计 greeted + 标 drain_pending', async () => {
+  // v3.3 复活红点抢占。source loop 候选边界 probe >0 → exit reason=inbox_preempted,
+  // 携带本 tick 实际打过的 greeted。dispatcher 把 greeted 累计到 cumulative_greeted,
+  // job 退回 pending(下一 tick 同 job 继续 greeting),标 drain_pending=true(下一 tick
+  // 优先跑 drain 清掉触发的红点)。
+  const todaySlot = {
+    id: 10,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [true, true, true, true, true, true, true],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const slotRunRow = {
+    id: 9000,
+    slot_id: 10,
+    plan_id: 1,
+    is_terminal: false,
+    status: 'running',
+    snapshot: {
+      slot_type: 'greeting',
+      jobs: [{ job_id: 100, allocation_target: 20, position: 0, status: 'pending', cumulative_greeted: 5 }]
+    }
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
+  };
+  const pool = makeFakePool({ bossAccountId: 200, slotRunRow, jobsByJobId: new Map([[100, 'job_a']]) });
+  const sourceLoopService = {
+    async run() {
+      return {
+        ok: true,
+        stats: { greeted: 3, achievedCount: 3, unreadCount: 27 },
+        reason: 'inbox_preempted'
+      };
+    }
+  };
+  const dispatcher = new PlanDispatcherService({
+    pool, planService,
+    agentService: {
+      async createRun() { return { id: 13579 }; },
+      async recordRunEvent() {},
+      async markRunStarted() { return { ok: true, updated: 1 }; },
+      async _resolveRunnerForRun() { return { runner: null, instanceId: null }; }
+    },
+    sourceLoopService,
+    rng: () => 0.5
+  });
+  const handled = await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
+  assert.equal(handled, true);
+
+  const snapshotUpdates = pool.calls.filter((c) => /^update plan_slot_runs set snapshot/i.test(c.sql));
+  const lastSnap = snapshotUpdates[snapshotUpdates.length - 1].params[1];
+  const job = lastSnap.jobs.find((j) => j.job_id === 100);
+
+  assert.equal(job?.status, 'pending', '抢占后 job 退回 pending,下一 tick drain 完接着 greeting');
+  assert.equal(job.cumulative_greeted, 8, '累计 greeted: 5(已打) + 3(本 tick) = 8');
+  assert.ok(job.last_preempted_at, '记录抢占时间戳');
+  assert.equal(lastSnap.inbox_drain_pending, true, '必须标 drain_pending,下一 tick 跑 drain');
+  assert.equal(lastSnap.inbox_drain_pending_residual, 27, '透传抢占时 badge 数');
+});
+
 test('v3.2 drain 跨 slot 继承:上一 slot 已清干净 → 新 slot_run 不带 drain_pending', async () => {
   const newSlot = {
     id: 11,
