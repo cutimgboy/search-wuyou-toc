@@ -1815,8 +1815,14 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       const plan = await services.plan.getPlanByBossAccountId(bossAccountId);
       if (!plan) return res.json({ items: [] });
       const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+      // run_date 用 to_char 在 SQL 层格式化为 'YYYY-MM-DD' 字符串,绕过 node-pg 把
+      // DATE 解析成本地午夜 Date 对象再 JSON 序列化成 UTC ISO 的链路 —— 在 UTC+8 时区下
+      // 本地 2026-05-13 00:00 = UTC 2026-05-12 16:00,前端 .slice(0,10) 拿到的会变成
+      // 前一天,导致 indexTodaysSlotRuns 永远找不到今天的 slot_run,slot 状态永远显示
+      // "今天待执行"。
       const rows = await pool.query(
-        `select id, slot_id, run_date, status, is_terminal, snapshot,
+        `select id, slot_id, to_char(run_date, 'YYYY-MM-DD') as run_date,
+                status, is_terminal, snapshot,
                 started_at, finished_at
            from plan_slot_runs
           where plan_id = $1
