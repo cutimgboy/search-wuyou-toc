@@ -8442,9 +8442,9 @@ function renderAgentScheduleWorkHours() {
     return `
       <div class="wh-day-cell ${enabled ? '' : 'is-off'}" style="display:flex;align-items:center;gap:6px;padding:8px 12px;background:${cellBg};color:${cellColor};border-radius:6px;font-size:12px;">
         <span class="day" style="font-weight:600;min-width:30px;">${escapeHtml(planDowLabel(dow))}</span>
-        <input type="time" value="${escapeHtml(start)}" ${enabled ? '' : 'disabled'} style="font-family:ui-monospace,monospace;font-size:12px;width:84px;" onchange="updatePlanWorkHourField(${dow}, 'start', this.value)" />
+        <input type="time" value="${escapeHtml(start)}" ${enabled ? '' : 'disabled'} style="font-family:ui-monospace,monospace;font-size:12px;width:104px;" onchange="updatePlanWorkHourField(${dow}, 'start', this.value)" />
         <span>–</span>
-        <input type="time" value="${escapeHtml(end)}" ${enabled ? '' : 'disabled'} style="font-family:ui-monospace,monospace;font-size:12px;width:84px;" onchange="updatePlanWorkHourField(${dow}, 'end', this.value)" />
+        <input type="time" value="${escapeHtml(end)}" ${enabled ? '' : 'disabled'} style="font-family:ui-monospace,monospace;font-size:12px;width:104px;" onchange="updatePlanWorkHourField(${dow}, 'end', this.value)" />
         <label style="margin-left:auto;cursor:pointer;">
           <input type="checkbox" ${enabled ? 'checked' : ''} onchange="togglePlanWorkHourEnabled(${dow}, this.checked)" />
         </label>
@@ -8752,10 +8752,10 @@ function renderPlanSlotDrawer() {
     const jobName = job ? (job.job_name || job.job_key) : `job#${row.jobId}`;
     if (isGreeting) {
       return `
-        <div style="display:grid;grid-template-columns:24px 1fr 110px 70px;gap:8px;align-items:center;padding:8px 10px;background:#f3f3f3;border-radius:6px;margin-top:6px;">
+        <div style="display:grid;grid-template-columns:24px 1fr 130px 70px;gap:8px;align-items:center;padding:8px 10px;background:#f3f3f3;border-radius:6px;margin-top:6px;">
           <span style="color:#a1a1a1;text-align:center;cursor:grab;" title="${escapeHtml(tt('agentSchedule.drawer.dragHint'))}">⋮⋮</span>
           <span style="font-weight:500;">${escapeHtml(jobName)}</span>
-          <div style="display:flex;align-items:center;gap:4px;"><input type="number" min="1" max="500" value="${row.allocation || 0}" style="width:60px;" onchange="updatePlanSlotJobAllocation(${idx}, this.value)" /><span class="muted" style="font-size:12px;">${escapeHtml(tt('unit.people'))}</span></div>
+          <div style="display:flex;align-items:center;gap:4px;"><input type="number" min="1" max="500" value="${row.allocation || 0}" style="width:84px;" onchange="updatePlanSlotJobAllocation(${idx}, this.value)" /><span class="muted" style="font-size:12px;">${escapeHtml(tt('unit.people'))}</span></div>
           <button class="button-secondary button-compact" onclick="removePlanSlotJob(${idx})">${escapeHtml(tt('common.action.remove'))}</button>
         </div>
       `;
