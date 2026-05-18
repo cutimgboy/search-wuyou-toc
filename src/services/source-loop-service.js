@@ -2,6 +2,7 @@ const path = require('node:path');
 const { evaluateTagFilters } = require('./source-loop-tag-filter');
 const { evaluateResumeStageFilters } = require('./resume-stage-evaluator');
 const { AiFilterEvaluator } = require('./source-loop-ai-filter');
+const { evaluateListPrefilterPage } = require('./source-loop-list-prefilter');
 
 // 与 followup-loop 同款：错误消息里追加的 |details=<json> 段是诊断 payload，
 // 用来把"页面已被打回登录页 / 风控验证页"的信号回送给上层失败收口。
@@ -25,6 +26,23 @@ function cleanRecommendErrorMessage(error) {
   const message = error?.message || '';
   const idx = message.indexOf(RECOMMEND_DETAILS_SEP);
   return idx === -1 ? message : message.slice(0, idx);
+}
+
+// jobContext.recommendFilters JSONB 里挂着 V4 列表初筛配置:
+//   - expectCityWhitelist: 期望工作地白名单（字符串数组，exact match BOSS 城市）
+//   - expectPositionWhitelist: 期望岗位关键词白名单（substring match）
+//   - listPrefilterLlmPrompt: HR 自由文本，描述初筛标准（留空 = 不启用 LLM 兜底）
+// recommend_filters 同时还存 BOSS 推荐筛选条件（年龄 / 学历 / 经验等），所以这里
+// 只挑列表初筛相关的字段，并把企业知识库一并塞进来，作为 LLM systemPrompt 的背景。
+function buildListPrefilterConfig(jobContext) {
+  const rf = jobContext?.recommendFilters;
+  if (!rf || typeof rf !== 'object') return null;
+  return {
+    expectCityWhitelist: Array.isArray(rf.expectCityWhitelist) ? rf.expectCityWhitelist : [],
+    expectPositionWhitelist: Array.isArray(rf.expectPositionWhitelist) ? rf.expectPositionWhitelist : [],
+    llmPrompt: typeof rf.listPrefilterLlmPrompt === 'string' ? rf.listPrefilterLlmPrompt : '',
+    enterpriseKnowledge: typeof jobContext.enterpriseKnowledge === 'string' ? jobContext.enterpriseKnowledge : ''
+  };
 }
 
 function parseCardText(text) {
@@ -126,6 +144,7 @@ class SourceLoopService {
       greeted: 0,
       skipped: 0,
       skippedByTagFilter: 0,
+      skippedByListPrefilter: 0,
       skippedByResumeStage: 0,
       alreadyChatting: 0,
       errors: 0,
@@ -322,6 +341,11 @@ class SourceLoopService {
 
     // Phase 3: Refresh the visible list each round so list identity and detail traversal stay aligned
     const processedGeekIds = new Set();
+    // 列表初筛 verdict 缓存:跨外层 while 迭代常驻。每次 inspectRecommendList
+    // 拿到新一页后, 仅对"还没评过 + actionable"的 geekId 发一次 batch LLM,
+    // 已评候选人直接查表。一个 geekId 一生只被 LLM 评一次, source-loop
+    // refetch 节奏不变, cardX/cardY 始终新鲜。
+    const pageVerdictMap = new Map();
     let sawAnyCandidate = false;
     let consecutiveSkips = 0;
     let stoppedByConsecutiveSkips = false;
@@ -455,6 +479,18 @@ class SourceLoopService {
       }
 
       sawAnyCandidate = true;
+
+      // 在挑出 target candidate 之前, 先把本页里"还没评过 + actionable"的子集
+      // 一次性丢给 LLM 做 list 初筛, verdict 写入 pageVerdictMap。后续 per-card
+      // 处理就只查表, 不再调 LLM。
+      await this.#prefillListVerdicts({
+        runId,
+        candidates,
+        processedGeekIds,
+        pageVerdictMap,
+        jobContext
+      });
+
       const candidate = candidates.find((item) => item?.geekId && !processedGeekIds.has(item.geekId));
       if (!candidate) {
         break;
@@ -473,6 +509,7 @@ class SourceLoopService {
         enterpriseKnowledge,
         candidate,
         processedGeekIds,
+        pageVerdictMap,
         stats,
         runner
       });
@@ -666,7 +703,79 @@ class SourceLoopService {
     }
   }
 
-  async #processCandidate({ runId, jobKey, jobContext, jobRequirement, customRequirement, enterpriseKnowledge, candidate, processedGeekIds, stats, runner }) {
+  // 每次 inspectRecommendList 后调一次:把本页里"还没在 pageVerdictMap 里 + 还没在
+  // processedGeekIds 里 + 不是 alreadyChatting + 有 geekId"的子集打包丢给
+  // evaluateListPrefilterPage, 一次 LLM 评完所有未评候选人, verdict 写回 map。
+  // 一个 geekId 一生只被 LLM 评一次。
+  async #prefillListVerdicts({ runId, candidates, processedGeekIds, pageVerdictMap, jobContext }) {
+    if (!pageVerdictMap || !Array.isArray(candidates) || candidates.length === 0) return;
+    const listPrefilterConfig = buildListPrefilterConfig(jobContext);
+    if (!listPrefilterConfig) return;
+    const hasAnyRule = (listPrefilterConfig.expectCityWhitelist?.length || 0) > 0
+      || (listPrefilterConfig.expectPositionWhitelist?.length || 0) > 0
+      || (typeof listPrefilterConfig.llmPrompt === 'string' && listPrefilterConfig.llmPrompt.trim() !== '');
+    if (!hasAnyRule) return;
+
+    const unmapped = candidates.filter((c) => (
+      c?.geekId
+      && !pageVerdictMap.has(c.geekId)
+      && !processedGeekIds.has(c.geekId)
+      && !c.alreadyChatting
+    ));
+    if (!unmapped.length) return;
+
+    let result;
+    try {
+      result = await evaluateListPrefilterPage({
+        candidates: unmapped,
+        config: listPrefilterConfig,
+        llmEvaluator: this.llmEvaluator,
+        runId
+      });
+    } catch (error) {
+      // 防御性: page evaluator 不应抛错。万一抛了, 把这一批都打成 fall-pass
+      // 写入 map, 避免外层每次 refresh 都反复重跑相同的失败路径。
+      const msg = error?.message || String(error);
+      for (const c of unmapped) {
+        pageVerdictMap.set(c.geekId, {
+          skip: false,
+          source: 'fall-open',
+          verdict: 'pass',
+          reason: `evaluator_error:${msg}`
+        });
+      }
+      await this.#recordEvent(runId, {
+        eventId: `source-loop-list-prefilter-batch-error:${runId}:${Date.now()}`,
+        eventType: 'source_loop_warning',
+        stage: 'source_loop',
+        message: `list prefilter batch evaluator threw: ${msg}`,
+        payload: { evaluated: unmapped.length, error: msg }
+      });
+      return;
+    }
+
+    for (const [geekId, verdict] of result.map) {
+      pageVerdictMap.set(geekId, verdict);
+    }
+
+    await this.#recordEvent(runId, {
+      eventId: `source-loop-list-prefilter-batch:${runId}:${Date.now()}`,
+      eventType: 'candidate_list_prefilter_batch',
+      stage: 'source_loop',
+      message: `list prefilter batch evaluated ${unmapped.length} candidates`,
+      payload: {
+        evaluated: unmapped.length,
+        tagPass: result.stats?.tagPass || 0,
+        llmPass: result.stats?.llmPass || 0,
+        llmReject: result.stats?.llmReject || 0,
+        fallOpen: result.stats?.fallOpen || 0,
+        llmError: result.llmError || null,
+        llmParseError: result.llmParseError || null
+      }
+    });
+  }
+
+  async #processCandidate({ runId, jobKey, jobContext, jobRequirement, customRequirement, enterpriseKnowledge, candidate, processedGeekIds, pageVerdictMap, stats, runner }) {
     const bossEncryptGeekId = candidate.geekId;
     const candidateText = candidate.text || '';
     const candidateName = candidate.name || parseCardText(candidateText).name;
@@ -781,6 +890,34 @@ class SourceLoopService {
       }
     } catch (error) {
       // Non-fatal
+    }
+
+    // 列表初筛 verdict 查表 — 真正 LLM 调用已在外层 #prefillListVerdicts 完成,
+    // 这里只按 candidate.geekId 读 pageVerdictMap。
+    //   - reject → 跳过, 不打开 detail popup (节省 BOSS 权益), 记 skipped 事件
+    //   - pass → 静默通过, 不再单独刷一条 "passed" 事件
+    //     (默认行为不需要写日志; 紧接着的 candidate_card_read 已经表示该候选人在被处理)
+    if (pageVerdictMap) {
+      const prefilterResult = pageVerdictMap.get(bossEncryptGeekId);
+      if (prefilterResult?.skip) {
+        stats.skippedByListPrefilter += 1;
+        await this.#recordEvent(runId, {
+          eventId: `source-loop-list-prefilter-skip:${runId}:${bossEncryptGeekId}`,
+          eventType: 'candidate_list_prefilter_skipped',
+          stage: 'source_loop',
+          message: `list pre-filter skipped: ${candidateName} [${prefilterResult.source}/${prefilterResult.reason}]`,
+          payload: {
+            bossEncryptGeekId,
+            candidateName,
+            source: prefilterResult.source,
+            verdict: prefilterResult.verdict || 'reject',
+            reason: prefilterResult.reason,
+            candidateCity: candidate.city || '',
+            candidateExpectPosition: candidate.expectPosition || candidate.expectedPosition || ''
+          }
+        });
+        return;
+      }
     }
 
     // Step 1: Open detail popup by clicking on the freshly fetched candidate card

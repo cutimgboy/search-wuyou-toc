@@ -224,7 +224,10 @@ const state = {
     savingFiltersError: '',
     savingFiltersSuccess: '',
     filtersExpanded: false,
-    pendingFilters: null
+    pendingFilters: null,
+    cityPickerOpen: false,
+    cityPickerQuery: '',
+    cityPickerActiveProvince: ''
   },
   candidateDetailDrawer: {
     open: false,
@@ -1024,7 +1027,10 @@ async function openJobDetailModal(bossEncryptJobId) {
     savingFiltersError: '',
     savingFiltersSuccess: '',
     filtersExpanded: false,
-    pendingFilters: null
+    pendingFilters: null,
+    cityPickerOpen: false,
+    cityPickerQuery: '',
+    cityPickerActiveProvince: ''
   };
   render();
 
@@ -1066,7 +1072,10 @@ function closeJobDetailModal() {
     savingFiltersError: '',
     savingFiltersSuccess: '',
     filtersExpanded: false,
-    pendingFilters: null
+    pendingFilters: null,
+    cityPickerOpen: false,
+    cityPickerQuery: '',
+    cityPickerActiveProvince: ''
   };
   render();
 }
@@ -1194,11 +1203,16 @@ function getDefaultRecommendFilters() {
     jobIntent: [],
     degree: [],
     salary: '',
-    experience: []
+    experience: [],
+    expectCityWhitelist: [],
+    expectPositionWhitelist: [],
+    listPrefilterLlmPrompt: ''
   };
 }
 
 const MULTI_SELECT_FILTER_KEYS = ['jobIntent', 'degree', 'experience'];
+const TAG_LIST_FILTER_KEYS = ['expectCityWhitelist', 'expectPositionWhitelist'];
+const STRING_FILTER_KEYS = ['listPrefilterLlmPrompt'];
 // LOW_DEGREE_VALUES are canonical Chinese IDs that match the dropdown `value`s,
 // which are also persisted to recommend_filters JSON and consumed by backend
 // services (e.g. ACTIVITY_RANKS / followup-loop matchers). Keep as Chinese — only
@@ -1329,6 +1343,135 @@ function renderRecommendFiltersPanel(item) {
   const ageMax = filters.ageMax ?? 99;
   const ageLabel = ageMax >= 99 ? tt('jobs.filter.ageRangeUnlimited', { min: ageMin }) : `${ageMin} ~ ${ageMax}`;
 
+  function renderTagListRow(label, fieldName, placeholder, helper) {
+    const values = Array.isArray(filters[fieldName]) ? filters[fieldName] : [];
+    const inputId = `recommend-filter-token-input-${fieldName}`;
+    return `
+      <div class="recommend-filter-row">
+        <span class="recommend-filter-label">${label}<span class="recommend-filter-multi-tag">${tt('jobs.filter.multiAdd')}</span></span>
+        <div class="recommend-filter-options recommend-filter-chip-editor-wrap">
+          <div class="recommend-filter-chip-editor" onclick="(function(e){var i=e.currentTarget.querySelector('input');if(i)i.focus();})(event)">
+            ${values.map((v, i) => `
+              <span class="recommend-filter-token">
+                ${escapeHtml(v)}
+                <button type="button" class="recommend-filter-token-remove" onclick="event.stopPropagation();removeRecommendFilterToken('${fieldName}', ${i})" aria-label="remove">×</button>
+              </span>
+            `).join('')}
+            <input
+              id="${inputId}"
+              type="text"
+              class="recommend-filter-token-input"
+              placeholder="${escapeHtml(placeholder)}"
+              onkeydown="handleRecommendFilterTokenKeydown('${fieldName}', event)"
+            />
+          </div>
+          ${helper ? `<p class="recommend-filter-tag-helper">${escapeHtml(helper)}</p>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderCityPickerRow(label, placeholder) {
+    const fieldName = 'expectCityWhitelist';
+    const values = Array.isArray(filters[fieldName]) ? filters[fieldName] : [];
+    const selectedSet = new Set(values);
+    const open = state.jobDetailModal.cityPickerOpen === true;
+    const query = state.jobDetailModal.cityPickerQuery || '';
+
+    function escAttr(s) {
+      // For inline JS string args inside HTML attribute. escapeHtml already
+      // turns ' → &#39;; we additionally back-slash it for the JS literal.
+      return escapeHtml(s).replace(/'/g, "\\'");
+    }
+
+    let panelHtml = '';
+    if (open) {
+      if (query.trim()) {
+        // 搜索模式: 扁平结果, 按 province 分组
+        const flat = searchCityFlat(query, selectedSet);
+        if (!flat.length) {
+          panelHtml = `<div class="recommend-filter-city-picker-empty">${escapeHtml(tt('jobs.filter.tag.cityPicker.empty'))}</div>`;
+        } else {
+          const grouped = new Map();
+          for (const item of flat) {
+            if (!grouped.has(item.province)) grouped.set(item.province, []);
+            grouped.get(item.province).push(item);
+          }
+          const chunks = [];
+          for (const [prov, items] of grouped) {
+            chunks.push(`<div class="recommend-filter-city-picker-group">${escapeHtml(prov)}</div>`);
+            for (const it of items) {
+              chunks.push(`<div class="recommend-filter-city-picker-item" onmousedown="event.preventDefault();selectCityFromPicker('${escAttr(it.name)}')">${escapeHtml(it.label)}</div>`);
+            }
+          }
+          panelHtml = `<div class="recommend-filter-city-picker-flat">${chunks.join('')}</div>`;
+        }
+      } else {
+        // 级联模式: 2 列 — 省份 | 市
+        const groups = getProvinceGroups();
+        const activeProvince = state.jobDetailModal.cityPickerActiveProvince
+          || groups[0]?.province
+          || '';
+        const activeGroup = groups.find((g) => g.province === activeProvince) || groups[0];
+        const cityEntries = activeGroup?.cities || [];
+
+        const provincesHtml = groups.map((g) => `
+          <div class="recommend-filter-city-picker-province-item ${g.province === activeProvince ? 'is-active' : ''}"
+               onmousedown="event.preventDefault();setCityPickerActiveProvince('${escAttr(g.province)}')">
+            ${escapeHtml(g.province)}
+            <span class="recommend-filter-city-picker-province-arrow">›</span>
+          </div>
+        `).join('');
+
+        const visibleCities = cityEntries.filter((c) => !selectedSet.has(c.city));
+        const citiesHtml = visibleCities.length
+          ? visibleCities.map((c) => `
+              <div class="recommend-filter-city-picker-city-item"
+                   onmousedown="event.preventDefault();selectCityFromPicker('${escAttr(c.city)}')">
+                ${escapeHtml(c.city)}
+              </div>
+            `).join('')
+          : `<div class="recommend-filter-city-picker-empty">${escapeHtml(tt('jobs.filter.tag.cityPicker.allSelected'))}</div>`;
+
+        panelHtml = `
+          <div class="recommend-filter-city-picker-cascade">
+            <div class="recommend-filter-city-picker-col-province">${provincesHtml}</div>
+            <div class="recommend-filter-city-picker-col-city">${citiesHtml}</div>
+          </div>
+        `;
+      }
+    }
+
+    return `
+      <div class="recommend-filter-row">
+        <span class="recommend-filter-label">${label}<span class="recommend-filter-multi-tag">${tt('jobs.filter.multiAdd')}</span></span>
+        <div class="recommend-filter-options recommend-filter-chip-editor-wrap">
+          <div class="recommend-filter-chip-editor" onclick="(function(e){var i=e.currentTarget.querySelector('input');if(i)i.focus();})(event)">
+            ${values.map((v, i) => `
+              <span class="recommend-filter-token">
+                ${escapeHtml(v)}
+                <button type="button" class="recommend-filter-token-remove" onclick="event.stopPropagation();removeRecommendFilterToken('${fieldName}', ${i})" aria-label="remove">×</button>
+              </span>
+            `).join('')}
+            <div class="recommend-filter-city-picker">
+              <input
+                id="recommend-filter-city-picker-input"
+                type="text"
+                class="recommend-filter-token-input"
+                placeholder="${escapeHtml(placeholder)}"
+                value="${escapeHtml(query)}"
+                onfocus="openCityPicker()"
+                onblur="closeCityPicker()"
+                oninput="updateCityPickerQuery(this.value)"
+              />
+              ${open ? `<div class="recommend-filter-city-picker-panel">${panelHtml}</div>` : ''}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   return `
     <div class="recommend-filters-panel">
       <div class="recommend-filter-row">
@@ -1352,6 +1495,35 @@ function renderRecommendFiltersPanel(item) {
       ${renderMultiSelectRow(tt('jobs.filter.label.degree'), 'degree', opts.degree)}
       ${renderSingleSelectRow(tt('jobs.filter.label.salary'), 'salary', opts.salary)}
       ${renderMultiSelectRow(tt('jobs.filter.label.experience'), 'experience', opts.experience)}
+      <div class="recommend-filter-tag-group">
+        <div class="recommend-filter-tag-head">
+          <span class="recommend-filter-tag-marker">▸</span>
+          <span class="recommend-filter-tag-title">${escapeHtml(tt('jobs.filter.tag.subtitle'))}</span>
+          <span class="recommend-filter-tag-hint">${escapeHtml(tt('jobs.filter.tag.hint'))}</span>
+        </div>
+        ${renderCityPickerRow(
+          tt('jobs.filter.tag.label.expectCity'),
+          tt('jobs.filter.tag.placeholder.expectCity')
+        )}
+        ${renderTagListRow(
+          tt('jobs.filter.tag.label.expectPosition'),
+          'expectPositionWhitelist',
+          tt('jobs.filter.tag.placeholder.expectPosition'),
+          tt('jobs.filter.tag.helper.expectPosition')
+        )}
+        <div class="recommend-filter-tag-head" style="margin-top:8px">
+          <span class="recommend-filter-tag-marker">▸</span>
+          <span class="recommend-filter-tag-title">${escapeHtml(tt('jobs.filter.listLlm.subtitle'))}</span>
+          <span class="recommend-filter-tag-hint">${escapeHtml(tt('jobs.filter.listLlm.hint'))}</span>
+        </div>
+        <textarea
+          id="recommend-filter-list-llm-prompt"
+          class="recommend-filter-list-llm-textarea"
+          placeholder="${escapeHtml(tt('jobs.filter.listLlm.placeholder'))}"
+          oninput="updateListPrefilterPrompt(this.value)"
+        >${escapeHtml(filters.listPrefilterLlmPrompt || '')}</textarea>
+        <p class="recommend-filter-tag-helper">${escapeHtml(tt('jobs.filter.listLlm.helper'))}</p>
+      </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border,#e0e0e0)">
         <button class="button-secondary button-muted" onclick="resetRecommendFilters()">${tt('jobs.filter.action.clear')}</button>
         <button class="button-secondary" onclick="saveJobRecommendFilters()" ${state.jobDetailModal.savingFilters ? 'disabled' : ''}>${state.jobDetailModal.savingFilters ? tt('jobs.filter.action.saving') : tt('jobs.filter.action.save')}</button>
@@ -1373,18 +1545,24 @@ function restoreJobDetailModalScrollTop(scrollTop) {
 
 function renderPreservingModalScroll() {
   const scrollTop = getJobDetailModalScrollTop();
-  const textareaIds = ['job-custom-requirement-input', 'job-enterprise-knowledge-input'];
+  const draftInputIds = [
+    'job-custom-requirement-input',
+    'job-enterprise-knowledge-input',
+    'recommend-filter-token-input-expectPositionWhitelist',
+    'recommend-filter-city-picker-input',
+    'recommend-filter-list-llm-prompt'
+  ];
   const drafts = {};
   const focusInfo = (() => {
     const active = document.activeElement;
-    if (!active || !active.id || !textareaIds.includes(active.id)) return null;
+    if (!active || !active.id || !draftInputIds.includes(active.id)) return null;
     return {
       id: active.id,
       selectionStart: active.selectionStart ?? null,
       selectionEnd: active.selectionEnd ?? null
     };
   })();
-  for (const id of textareaIds) {
+  for (const id of draftInputIds) {
     const el = document.getElementById(id);
     if (el) drafts[id] = el.value;
   }
@@ -1411,6 +1589,17 @@ function normalizeFiltersForUI(raw) {
     if (!Array.isArray(filters[key])) {
       filters[key] = filters[key] ? [filters[key]] : [];
     }
+  }
+  for (const key of TAG_LIST_FILTER_KEYS) {
+    if (!Array.isArray(filters[key])) {
+      filters[key] = filters[key] && typeof filters[key] === 'string' ? [filters[key]] : [];
+    }
+    filters[key] = filters[key]
+      .map((v) => (typeof v === 'string' ? v.trim() : ''))
+      .filter(Boolean);
+  }
+  for (const key of STRING_FILTER_KEYS) {
+    filters[key] = typeof filters[key] === 'string' ? filters[key] : '';
   }
   return filters;
 }
@@ -1442,6 +1631,164 @@ function updateRecommendFilter(field, value) {
     state.jobDetailModal.pendingFilters[field] = value;
   }
   renderPreservingModalScroll();
+}
+
+function ensurePendingTagListField(field) {
+  if (!state.jobDetailModal.pendingFilters) {
+    const saved = state.jobDetailModal.item?.recommend_filters || {};
+    state.jobDetailModal.pendingFilters = normalizeFiltersForUI(saved);
+  }
+  if (!Array.isArray(state.jobDetailModal.pendingFilters[field])) {
+    state.jobDetailModal.pendingFilters[field] = [];
+  }
+  return state.jobDetailModal.pendingFilters[field];
+}
+
+function addRecommendFilterToken(field, rawValue) {
+  if (!TAG_LIST_FILTER_KEYS.includes(field)) return;
+  const value = typeof rawValue === 'string' ? rawValue.trim() : '';
+  if (!value) return;
+  const list = ensurePendingTagListField(field);
+  if (list.includes(value)) return;
+  list.push(value);
+  renderPreservingModalScroll();
+}
+
+function removeRecommendFilterToken(field, index) {
+  if (!TAG_LIST_FILTER_KEYS.includes(field)) return;
+  const list = ensurePendingTagListField(field);
+  if (index < 0 || index >= list.length) return;
+  list.splice(index, 1);
+  renderPreservingModalScroll();
+}
+
+function handleRecommendFilterTokenKeydown(field, event) {
+  if (!event) return;
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  const input = event.target;
+  if (!input || typeof input.value !== 'string') return;
+  const value = input.value;
+  input.value = '';
+  addRecommendFilterToken(field, value);
+}
+
+function updateListPrefilterPrompt(value) {
+  if (!state.jobDetailModal.pendingFilters) {
+    const saved = state.jobDetailModal.item?.recommend_filters || {};
+    state.jobDetailModal.pendingFilters = normalizeFiltersForUI(saved);
+  }
+  state.jobDetailModal.pendingFilters.listPrefilterLlmPrompt = typeof value === 'string' ? value : '';
+}
+
+function getProvinceGroups() {
+  // 优先用 3 级数据 (province → city → districts);若 china-cities.js 没加载,
+  // 退回扁平 CHINA_CITIES(此时 districts 全空)。结果按 markdown 原始顺序。
+  if (typeof window !== 'undefined' && Array.isArray(window.CHINA_PROVINCES)) {
+    return window.CHINA_PROVINCES;
+  }
+  const list = (typeof window !== 'undefined' && Array.isArray(window.CHINA_CITIES))
+    ? window.CHINA_CITIES
+    : [];
+  if (window.__cityProvinceGroupsCache && window.__cityProvinceGroupsCacheSize === list.length) {
+    return window.__cityProvinceGroupsCache;
+  }
+  const groups = [];
+  const idx = new Map();
+  for (const item of list) {
+    if (!idx.has(item.province)) {
+      idx.set(item.province, groups.length);
+      groups.push({ province: item.province, cities: [] });
+    }
+    groups[idx.get(item.province)].cities.push({ city: item.city, districts: [] });
+  }
+  window.__cityProvinceGroupsCache = groups;
+  window.__cityProvinceGroupsCacheSize = list.length;
+  return groups;
+}
+
+function findProvinceGroup(province) {
+  return getProvinceGroups().find((g) => g.province === province) || null;
+}
+
+function findCityEntry(province, city) {
+  const g = findProvinceGroup(province);
+  if (!g) return null;
+  return g.cities.find((c) => c.city === city) || null;
+}
+
+function openCityPicker() {
+  state.jobDetailModal.cityPickerOpen = true;
+  if (!state.jobDetailModal.cityPickerActiveProvince) {
+    const groups = getProvinceGroups();
+    state.jobDetailModal.cityPickerActiveProvince = groups[0]?.province || '';
+  }
+  renderPreservingModalScroll();
+}
+
+function closeCityPicker() {
+  setTimeout(() => {
+    if (!state.jobDetailModal.cityPickerOpen) return;
+    state.jobDetailModal.cityPickerOpen = false;
+    state.jobDetailModal.cityPickerQuery = '';
+    renderPreservingModalScroll();
+  }, 150);
+}
+
+function updateCityPickerQuery(value) {
+  state.jobDetailModal.cityPickerQuery = typeof value === 'string' ? value : '';
+  state.jobDetailModal.cityPickerOpen = true;
+  renderPreservingModalScroll();
+}
+
+function setCityPickerActiveProvince(province) {
+  state.jobDetailModal.cityPickerActiveProvince = province || '';
+  state.jobDetailModal.cityPickerOpen = true;
+  renderPreservingModalScroll();
+  const input = document.getElementById('recommend-filter-city-picker-input');
+  if (input) input.focus();
+}
+
+function selectCityFromPicker(cityName) {
+  if (!cityName) return;
+  const trimmed = String(cityName).trim();
+  if (!trimmed) return;
+  if (!state.jobDetailModal.pendingFilters) {
+    const saved = state.jobDetailModal.item?.recommend_filters || {};
+    state.jobDetailModal.pendingFilters = normalizeFiltersForUI(saved);
+  }
+  if (!Array.isArray(state.jobDetailModal.pendingFilters.expectCityWhitelist)) {
+    state.jobDetailModal.pendingFilters.expectCityWhitelist = [];
+  }
+  const list = state.jobDetailModal.pendingFilters.expectCityWhitelist;
+  if (!list.includes(trimmed)) list.push(trimmed);
+  state.jobDetailModal.cityPickerQuery = '';
+  state.jobDetailModal.cityPickerOpen = true;
+  const input = document.getElementById('recommend-filter-city-picker-input');
+  if (input) input.value = '';
+  renderPreservingModalScroll();
+  const refocused = document.getElementById('recommend-filter-city-picker-input');
+  if (refocused) refocused.focus();
+}
+
+function searchCityFlat(query, selectedSet) {
+  // 搜索模式:扁平展示匹配的市;省份名也能匹配。
+  const q = (query || '').trim().toLowerCase();
+  if (!q) return [];
+  const MAX = 60;
+  const out = [];
+  const groups = getProvinceGroups();
+  for (const g of groups) {
+    const provMatched = g.province.toLowerCase().includes(q);
+    for (const cityEntry of g.cities) {
+      if (selectedSet.has(cityEntry.city)) continue;
+      const cityLc = cityEntry.city.toLowerCase();
+      if (!provMatched && !cityLc.includes(q)) continue;
+      out.push({ name: cityEntry.city, label: cityEntry.city, province: g.province });
+      if (out.length >= MAX) return out;
+    }
+  }
+  return out;
 }
 
 function resetRecommendFilters() {
@@ -7590,6 +7937,19 @@ function renderJobDetailModal() {
           </div>
           <div class="job-detail-sections">
             <section class="job-detail-section">
+              <div class="card-header" style="cursor:pointer" onclick="toggleRecommendFilters()">
+                <div>
+                  <p class="eyebrow">${escapeHtml(tt('jobDetail.section.filters.eyebrow'))}</p>
+                  <h4 class="card-title job-detail-section-title">${escapeHtml(tt('jobDetail.section.filters.title'))}</h4>
+                </div>
+                <span style="font-size:12px;color:var(--text-muted,#999)">${escapeHtml(state.jobDetailModal.filtersExpanded ? tt('jobDetail.section.filters.collapse') : tt('jobDetail.section.filters.expand'))}</span>
+              </div>
+              <p class="card-subtitle job-detail-tip">${escapeHtml(tt('jobDetail.section.filters.tip'))}</p>
+              ${state.jobDetailModal.savingFiltersError ? `<div class="inline-status inline-status-error">${escapeHtml(state.jobDetailModal.savingFiltersError)}</div>` : ''}
+              ${state.jobDetailModal.savingFiltersSuccess ? `<div class="inline-status inline-status-success">${escapeHtml(state.jobDetailModal.savingFiltersSuccess)}</div>` : ''}
+              ${state.jobDetailModal.filtersExpanded ? renderRecommendFiltersPanel(item) : ''}
+            </section>
+            <section class="job-detail-section">
               <div class="card-header">
                 <div>
                   <p class="eyebrow">${escapeHtml(tt('jobDetail.section.customRequirement.eyebrow'))}</p>
@@ -7634,19 +7994,6 @@ function renderJobDetailModal() {
                 class="job-detail-textarea"
                 placeholder="${escapeHtml(tt('jobDetail.section.knowledge.placeholder'))}"
               >${escapeHtml(item.enterprise_knowledge || '')}</textarea>
-            </section>
-            <section class="job-detail-section">
-              <div class="card-header" style="cursor:pointer" onclick="toggleRecommendFilters()">
-                <div>
-                  <p class="eyebrow">${escapeHtml(tt('jobDetail.section.filters.eyebrow'))}</p>
-                  <h4 class="card-title job-detail-section-title">${escapeHtml(tt('jobDetail.section.filters.title'))}</h4>
-                </div>
-                <span style="font-size:12px;color:var(--text-muted,#999)">${escapeHtml(state.jobDetailModal.filtersExpanded ? tt('jobDetail.section.filters.collapse') : tt('jobDetail.section.filters.expand'))}</span>
-              </div>
-              <p class="card-subtitle job-detail-tip">${escapeHtml(tt('jobDetail.section.filters.tip'))}</p>
-              ${state.jobDetailModal.savingFiltersError ? `<div class="inline-status inline-status-error">${escapeHtml(state.jobDetailModal.savingFiltersError)}</div>` : ''}
-              ${state.jobDetailModal.savingFiltersSuccess ? `<div class="inline-status inline-status-success">${escapeHtml(state.jobDetailModal.savingFiltersSuccess)}</div>` : ''}
-              ${state.jobDetailModal.filtersExpanded ? renderRecommendFiltersPanel(item) : ''}
             </section>
             <section class="job-detail-section">
               <div class="card-header">

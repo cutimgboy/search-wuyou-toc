@@ -34,6 +34,8 @@
     followup_loop_failed: '跟进失败',
     source_checkpoint: '寻源检查点',
     followup_checkpoint: '跟进检查点',
+    candidate_list_prefilter_batch: '列表初筛批次',
+    candidate_list_prefilter_skipped: '列表初筛跳过',
     context_snapshot_captured: '已捕获上下文',
     boss_cli_command_started: '命令开始执行',
     boss_cli_command_succeeded: '命令执行成功',
@@ -44,6 +46,18 @@
   function normalize(value) {
     return String(value || '').trim();
   }
+
+  // 列表层 LLM 初筛 (打开候选人详情之前的 batch 决策)
+  const LIST_PREFILTER_TYPES = new Set([
+    'candidate_list_prefilter_batch',
+    'candidate_list_prefilter_skipped'
+  ]);
+
+  // 详情层 LLM 精筛 (打开 detail popup、读完简历后的逐张评判)
+  const DETAIL_LLM_TYPES = new Set([
+    'candidate_evaluated',
+    'candidate_resume_stage_skipped'
+  ]);
 
   function classifySeverity(eventType = '', message = '') {
     const type = normalize(eventType);
@@ -63,6 +77,14 @@
 
     if (['run_stopped', 'run_manually_stopped'].includes(type)) {
       return 'neutral';
+    }
+
+    // 让两条 LLM 判断链路在终端日志里独立配色,便于追溯每张候选人各层走到哪
+    if (LIST_PREFILTER_TYPES.has(type)) {
+      return 'list-prefilter';
+    }
+    if (DETAIL_LLM_TYPES.has(type)) {
+      return 'detail-llm';
     }
 
     return 'info';
