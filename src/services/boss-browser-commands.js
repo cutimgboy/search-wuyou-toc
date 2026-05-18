@@ -4323,6 +4323,25 @@ async function applyRecommendFilters({
     }
   }
 
+  // Step 2c: Toggle "只看第一学历" inside the 院校 row when requested
+  const schoolValues = Array.isArray(filters.school)
+    ? filters.school.filter((v) => v && v !== '' && v !== '不限')
+    : (filters.school && filters.school !== '' && filters.school !== '不限') ? [filters.school] : [];
+  if (filters.firstDegreeOnly === true && schoolValues.length > 0) {
+    const fdResult = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: buildClickFirstDegreeCheckboxExpr()
+    });
+    await randomDelay(300, 500);
+    if (fdResult?.ok && fdResult?.found && !fdResult?.alreadyChecked) {
+      await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: fdResult.x, y: fdResult.y });
+      applied.push({ key: 'firstDegreeOnly', label: '只看第一学历', value: 'on' });
+      await randomDelay(800, 1500);
+    }
+  }
+
   // Step 3: Click "确定" button (.btn with text 确定 inside filter panel)
   const confirmResult = await evaluateJson({
     cdpClient,
@@ -4416,6 +4435,38 @@ function buildClickFilterItemOptionExpr(filterLabel, optionText) {
       const frameRect = recFrame.getBoundingClientRect();
       const optRect = target.getBoundingClientRect();
       return JSON.stringify({ ok: true, found: true, x: frameRect.left + optRect.left + optRect.width / 2, y: frameRect.top + optRect.top + optRect.height / 2 });
+    } catch (err) { return JSON.stringify({ ok: false, reason: err.message }); }
+  })()`;
+}
+
+function buildClickFirstDegreeCheckboxExpr() {
+  return `(() => {
+    try {
+      const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
+      const recDoc = recFrame?.contentDocument;
+      if (!recFrame || !recDoc) return JSON.stringify({ ok: false, reason: 'frame_unavailable' });
+      const rows = Array.from(recDoc.querySelectorAll('.filter-item'));
+      const row = rows.find(r => {
+        const nameEl = r.querySelector('.name');
+        if (!nameEl) return false;
+        return (nameEl.textContent || '').trim().includes('院校');
+      });
+      if (!row) return JSON.stringify({ ok: false, found: false, reason: 'school_row_not_found' });
+      row.scrollIntoView({ behavior: 'auto', block: 'center' });
+      const wrap = row.querySelector('.first-degree-wrap');
+      if (!wrap || wrap.offsetWidth === 0) return JSON.stringify({ ok: false, found: false, reason: 'first_degree_wrap_not_found' });
+      const cb = wrap.querySelector('.check-box');
+      if (!cb) return JSON.stringify({ ok: false, found: false, reason: 'first_degree_check_box_not_found' });
+      const alreadyChecked = cb.classList.contains('checked');
+      const frameRect = recFrame.getBoundingClientRect();
+      const cbRect = cb.getBoundingClientRect();
+      return JSON.stringify({
+        ok: true,
+        found: true,
+        alreadyChecked,
+        x: frameRect.left + cbRect.left + cbRect.width / 2,
+        y: frameRect.top + cbRect.top + cbRect.height / 2
+      });
     } catch (err) { return JSON.stringify({ ok: false, reason: err.message }); }
   })()`;
 }

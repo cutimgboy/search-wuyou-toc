@@ -1198,7 +1198,8 @@ function getDefaultRecommendFilters() {
     gender: '',
     notViewed: '',
     notExchanged: '',
-    school: '',
+    school: [],
+    firstDegreeOnly: false,
     jobHopFrequency: '',
     jobIntent: [],
     degree: [],
@@ -1210,9 +1211,10 @@ function getDefaultRecommendFilters() {
   };
 }
 
-const MULTI_SELECT_FILTER_KEYS = ['jobIntent', 'degree', 'experience'];
+const MULTI_SELECT_FILTER_KEYS = ['jobIntent', 'degree', 'experience', 'school'];
 const TAG_LIST_FILTER_KEYS = ['expectCityWhitelist', 'expectPositionWhitelist'];
 const STRING_FILTER_KEYS = ['listPrefilterLlmPrompt'];
+const BOOL_FILTER_KEYS = ['firstDegreeOnly'];
 // LOW_DEGREE_VALUES are canonical Chinese IDs that match the dropdown `value`s,
 // which are also persisted to recommend_filters JSON and consumed by backend
 // services (e.g. ACTIVITY_RANKS / followup-loop matchers). Keep as Chinese — only
@@ -1285,6 +1287,7 @@ function getRecommendFilterOptions() {
     experience: [
       { value: '', label: tt('jobs.filter.option.any') },
       { value: '在校/应届', label: tt('jobs.filter.option.experience.studentOrFresh') },
+      ...getExperienceGradYearOptions(),
       { value: '1年以内', label: tt('jobs.filter.option.experience.within1Year') },
       { value: '1-3年', label: tt('jobs.filter.option.experience.1to3Years') },
       { value: '3-5年', label: tt('jobs.filter.option.experience.3to5Years') },
@@ -1292,6 +1295,20 @@ function getRecommendFilterOptions() {
       { value: '10年以上', label: tt('jobs.filter.option.experience.over10Years') }
     ]
   };
+}
+
+function getExperienceGradYearOptions() {
+  // BOSS renders three dynamic graduation-year buckets between "在校/应届" and "1年以内":
+  // last-year grads ("YY年毕业"), this-year grads ("YY年毕业"), and post-this-year ("YY年后毕业").
+  // The labels roll forward each calendar year, so we compute them off `now` rather than hardcode.
+  const yy = new Date().getFullYear() % 100;
+  const last = String((yy + 99) % 100).padStart(2, '0');
+  const cur = String(yy).padStart(2, '0');
+  return [
+    { value: `${last}年毕业`, label: tt('jobs.filter.option.experience.gradYearTpl', { year: last }) },
+    { value: `${cur}年毕业`, label: tt('jobs.filter.option.experience.gradYearTpl', { year: cur }) },
+    { value: `${cur}年后毕业`, label: tt('jobs.filter.option.experience.gradYearAfterTpl', { year: cur }) }
+  ];
 }
 
 function isSchoolDisabled(filters) {
@@ -1322,18 +1339,36 @@ function renderRecommendFiltersPanel(item) {
     `;
   }
 
-  function renderMultiSelectRow(label, fieldName, options) {
+  function renderMultiSelectRow(label, fieldName, options, disabled) {
     const currentValues = Array.isArray(filters[fieldName]) ? filters[fieldName] : [];
     return `
-      <div class="recommend-filter-row">
+      <div class="recommend-filter-row${disabled ? ' is-disabled' : ''}">
         <span class="recommend-filter-label">${label}<span class="recommend-filter-multi-tag">${tt('jobs.filter.multiSelect')}</span></span>
         <div class="recommend-filter-options">
           ${options.filter((opt) => opt.value !== '').map((opt) => `
             <button
               class="recommend-filter-chip ${currentValues.includes(opt.value) ? 'is-active' : ''}"
               onclick="updateRecommendFilter('${fieldName}', '${opt.value}')"
+              ${disabled ? 'disabled' : ''}
             >${opt.label}</button>
           `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderFirstDegreeOnlyRow() {
+    const schools = Array.isArray(filters.school) ? filters.school : [];
+    if (schools.length === 0) return '';
+    const checked = filters.firstDegreeOnly === true;
+    return `
+      <div class="recommend-filter-row recommend-filter-subrow">
+        <span class="recommend-filter-label"></span>
+        <div class="recommend-filter-options">
+          <label class="recommend-filter-inline-check">
+            <input type="checkbox" ${checked ? 'checked' : ''} onchange="updateRecommendFilter('firstDegreeOnly', this.checked)" />
+            <span>${tt('jobs.filter.option.school.firstDegreeOnly')}</span>
+          </label>
         </div>
       </div>
     `;
@@ -1489,7 +1524,8 @@ function renderRecommendFiltersPanel(item) {
       ${renderSingleSelectRow(tt('jobs.filter.label.gender'), 'gender', opts.gender)}
       ${renderSingleSelectRow(tt('jobs.filter.label.notViewed'), 'notViewed', opts.notViewed)}
       ${renderSingleSelectRow(tt('jobs.filter.label.notExchanged'), 'notExchanged', opts.notExchanged)}
-      ${renderSingleSelectRow(tt('jobs.filter.label.school'), 'school', opts.school, schoolDisabled)}
+      ${renderMultiSelectRow(tt('jobs.filter.label.school'), 'school', opts.school, schoolDisabled)}
+      ${schoolDisabled ? '' : renderFirstDegreeOnlyRow()}
       ${renderSingleSelectRow(tt('jobs.filter.label.jobHop'), 'jobHopFrequency', opts.jobHopFrequency)}
       ${renderMultiSelectRow(tt('jobs.filter.label.jobIntent'), 'jobIntent', opts.jobIntent)}
       ${renderMultiSelectRow(tt('jobs.filter.label.degree'), 'degree', opts.degree)}
@@ -1601,6 +1637,12 @@ function normalizeFiltersForUI(raw) {
   for (const key of STRING_FILTER_KEYS) {
     filters[key] = typeof filters[key] === 'string' ? filters[key] : '';
   }
+  for (const key of BOOL_FILTER_KEYS) {
+    filters[key] = filters[key] === true;
+  }
+  if (!Array.isArray(filters.school) || filters.school.length === 0) {
+    filters.firstDegreeOnly = false;
+  }
   return filters;
 }
 
@@ -1609,26 +1651,31 @@ function updateRecommendFilter(field, value) {
     const saved = state.jobDetailModal.item?.recommend_filters || {};
     state.jobDetailModal.pendingFilters = normalizeFiltersForUI(saved);
   }
+  const pending = state.jobDetailModal.pendingFilters;
   if (field === 'ageMin' || field === 'ageMax') {
-    state.jobDetailModal.pendingFilters[field] = Math.max(16, Math.min(99, parseInt(value) || 16));
+    pending[field] = Math.max(16, Math.min(99, parseInt(value) || 16));
+  } else if (BOOL_FILTER_KEYS.includes(field)) {
+    pending[field] = value === true || value === 'true';
   } else if (MULTI_SELECT_FILTER_KEYS.includes(field)) {
-    if (!Array.isArray(state.jobDetailModal.pendingFilters[field])) {
-      state.jobDetailModal.pendingFilters[field] = state.jobDetailModal.pendingFilters[field]
-        ? [state.jobDetailModal.pendingFilters[field]]
-        : [];
+    if (!Array.isArray(pending[field])) {
+      pending[field] = pending[field] ? [pending[field]] : [];
     }
-    const arr = state.jobDetailModal.pendingFilters[field];
+    const arr = pending[field];
     const idx = arr.indexOf(value);
     if (idx >= 0) {
       arr.splice(idx, 1);
     } else {
       arr.push(value);
     }
-    if (field === 'degree' && isSchoolDisabled(state.jobDetailModal.pendingFilters)) {
-      state.jobDetailModal.pendingFilters.school = '';
+    if (field === 'degree' && isSchoolDisabled(pending)) {
+      pending.school = [];
+      pending.firstDegreeOnly = false;
+    }
+    if (field === 'school' && (!Array.isArray(pending.school) || pending.school.length === 0)) {
+      pending.firstDegreeOnly = false;
     }
   } else {
-    state.jobDetailModal.pendingFilters[field] = value;
+    pending[field] = value;
   }
   renderPreservingModalScroll();
 }
