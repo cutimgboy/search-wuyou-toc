@@ -378,6 +378,55 @@ test('tickForHr：所有 job 都 completed 时把 slot_run 标记 completed', as
   assert.ok(updateMarkCompleted, '应该把 slot_run 标记 completed');
 });
 
+test('tickForHr：followup 时段内所有 job completed 后重置为下一轮 pending，不关闭 slot_run', async () => {
+  const todaySlot = {
+    id: 20,
+    slot_type: 'followup',
+    start_minute: 600,
+    end_minute: 720,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [
+      { job_id: 100, allocation: null, position: 0 },
+      { job_id: 101, allocation: null, position: 1 }
+    ]
+  };
+  const slotRunRow = {
+    id: 188,
+    slot_id: 20,
+    plan_id: 1,
+    is_terminal: false,
+    status: 'running',
+    snapshot: {
+      slot_type: 'followup',
+      followup_loop_round: 1,
+      jobs: [
+        { job_id: 100, position: 0, status: 'completed', run_id: 9001 },
+        { job_id: 101, position: 1, status: 'completed', run_id: 9002 }
+      ]
+    }
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
+  };
+  const pool = makeFakePool({ bossAccountId: 200, slotRunRow });
+  const dispatcher = new PlanDispatcherService({ pool, planService, agentService: {} });
+
+  const handled = await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
+
+  assert.equal(handled, true);
+  const markCompleted = pool.calls.some((c) =>
+    /^update plan_slot_runs/i.test(c.sql) && /completed/i.test(c.sql) && c.params[0] === 188
+  );
+  assert.equal(markCompleted, false, 'followup 时段内跑完一轮后不应关闭 slot_run');
+
+  const snapshotUpdates = pool.calls.filter((c) => /^update plan_slot_runs set snapshot/i.test(c.sql));
+  assert.equal(snapshotUpdates.length, 1);
+  const nextSnapshot = snapshotUpdates[0].params[1];
+  assert.deepEqual(nextSnapshot.jobs.map((j) => j.status), ['pending', 'pending']);
+  assert.equal(nextSnapshot.followup_loop_round, 2);
+  assert.ok(nextSnapshot.followup_loop_last_reset_at, '应记录复聊循环重置时间');
+});
+
 test('tickForHr:source loop 调用必须透传 taskLock heartbeat,防止 stale_lock_reaped 误杀', async () => {
   // 漏传 heartbeat → source loop 主循环里的 safeHeartbeat() no-op → taskLock
   // heartbeatAtMs 永远停在 acquire 时刻 → 30min 后被 scheduler.reapStale 误杀。

@@ -253,6 +253,10 @@ class PlanDispatcherService {
 
     const nextJob = pickNextPendingJob(slotRun.snapshot);
     if (!nextJob) {
+      if (currentSlot.slot_type === 'followup' && (slotRun.snapshot?.jobs || []).length > 0) {
+        await this.#resetFollowupSlotForNextRound(slotRun.id, slotRun.snapshot);
+        return true;
+      }
       // 所有普通 allocation 都跑完了。是否需要末段补打？
       const handled = await this.#maybeRunTerminalAbsorb({
         slotRun,
@@ -434,6 +438,28 @@ class PlanDispatcherService {
         where id = $1`,
       [slotRunId]
     );
+  }
+
+  // Followup Slot 是"时段内持续处理"语义：一轮内所有岗位都 completed/skipped 后，
+  // 只要当前 tick 仍命中该 Slot，就不关闭 plan_slot_run，而是把岗位快照重置为
+  // pending，下一 tick 继续从 position 最小的岗位开始跑新一轮。时段结束由
+  // tickForHr 的 currentSlot=null 分支统一 close stale running slot_run。
+  async #resetFollowupSlotForNextRound(slotRunId, snapshot) {
+    const currentRound = Number(snapshot?.followup_loop_round || 1);
+    const nextSnapshot = {
+      ...snapshot,
+      followup_loop_round: currentRound + 1,
+      followup_loop_last_reset_at: new Date().toISOString(),
+      jobs: (snapshot?.jobs || []).map((job) => {
+        const nextJob = { ...job, status: 'pending' };
+        delete nextJob.started_at;
+        delete nextJob.finished_at;
+        delete nextJob.run_id;
+        delete nextJob.skip_reason;
+        return nextJob;
+      })
+    };
+    await this.#updateSlotRunSnapshot(slotRunId, nextSnapshot);
   }
 
   // ── 末段补打（Terminal Greeting Slot Absorb，PRD 6.4.3）─────────────────
