@@ -739,6 +739,24 @@ class FollowupLoopService {
           payload: { encryptUid, candidateName: thread.name }
         });
       }
+
+      // 简历、电话、微信是三条独立的候选人线索:简历到手不代表
+      // 这轮 followup 结束,配置的其它交互方式(换微信 / 换电话)
+      // 在合格且尚未收集时仍要在同一轮里点出去。
+      await this.#pursueExtraInteractionsAfterResume({
+        runId,
+        jobKey,
+        jobContext,
+        encryptUid,
+        candidateName: thread.name,
+        candidateId,
+        resumePanel,
+        interactionTypes,
+        contactInfo,
+        mode,
+        stats,
+        runner
+      });
       return;
     }
 
@@ -784,12 +802,32 @@ class FollowupLoopService {
         return;
       }
     } else {
-      // Normal followup: skip if last message is not from candidate
+      // Normal followup: skip if last message is not from candidate.
+      // 例外:右栏 exchange 弹窗已经能看到 phone / wechat 任一线索时,
+      // 视为候选人通过 exchange 流程 engaged ——继续跑 extras pursuit,
+      // 把配置里还没收齐的交互方式(如 exchange_wechat)在同一轮里点出去。
       const lastMessage = messages[messages.length - 1];
       const lastMessageFromCandidate = lastMessage && lastMessage.from !== 'me';
 
       if (!lastMessageFromCandidate) {
-        stats.skipped += 1;
+        if (contactInfo?.phone || contactInfo?.wechat) {
+          await this.#pursueExtraInteractionsAfterResume({
+            runId,
+            jobKey,
+            jobContext,
+            encryptUid,
+            candidateName: thread.name,
+            candidateId,
+            resumePanel,
+            interactionTypes,
+            contactInfo,
+            mode,
+            stats,
+            runner
+          });
+        } else {
+          stats.skipped += 1;
+        }
         return;
       }
     }
@@ -1460,6 +1498,14 @@ class FollowupLoopService {
       resumePanel = null;
     }
 
+    // "required info" 从 interactionTypes 派生 —— 配置 [exchange_wechat] 时,
+    // 必收线索就只有 wechat;简历已下载 ≠ 收齐了,仍要继续往下走点 换微信。
+    // 兜底:interactionTypes 为空时退回到旧的 instance 默认。
+    const fromInteraction = interactionTypesToRequiredInfo(interactionTypes);
+    const rechatRequiredInfo = fromInteraction.length > 0
+      ? fromInteraction
+      : (Array.isArray(this.rechatRequiredInfo) ? this.rechatRequiredInfo : []);
+
     // Step 3: Check required info collection status
     const collectedInfo = await this.#inspectRequiredInfoState({ runId, runner });
     if (collectedInfo?.phone || collectedInfo?.wechat) {
@@ -1493,7 +1539,7 @@ class FollowupLoopService {
         stage: 'rechat'
       });
     }
-    if (isRequiredInfoCollected(collectedInfo, this.rechatRequiredInfo, this.rechatRequiredInfoLogic)) {
+    if (rechatRequiredInfo.length > 0 && isRequiredInfoCollected(collectedInfo, rechatRequiredInfo, 'all')) {
       let resumeDownloadStatus = 'no_resume_on_page';
 
       if (collectedInfo.resume) {
@@ -1692,7 +1738,9 @@ class FollowupLoopService {
     const lastReadStatus = lastOutboundMsg?.readStatus || '';
 
     // Step 7: Determine missing required info for prompt context
-    const missingInfo = getMissingRequiredInfo(collectedInfo, this.rechatRequiredInfo);
+    // 用 interactionTypes 派生出来的 rechatRequiredInfo,确保 LLM 拿到
+    // 的"缺什么"跟实际要追的目标(微信/电话/简历)一致。
+    const missingInfo = getMissingRequiredInfo(collectedInfo, rechatRequiredInfo);
 
     // Step 8: Generate re-chat message via LLM
     let decision;
@@ -2431,6 +2479,68 @@ class FollowupLoopService {
         stage: 'followup_loop',
         message: `${actionText} failed for ${candidateName}: ${error.message}`,
         payload: { encryptUid, candidateName, actionType, error: error.message }
+      });
+    }
+  }
+
+  // 在 chat 主流程会提前 return 的两个分支(简历到手 / 候选人无新消息但已交换电话或微信)
+  // 之后调用:如果配置里还有 exchange_wechat / exchange_phone 这类"主动索要"动作
+  // 且对应线索尚未收集,就在同一轮 followup 里继续点出去。仅在 followup / inbox_drain
+  // 模式下启用 —— download 模式只下简历,chat 模式只观察。
+  async #pursueExtraInteractionsAfterResume({
+    runId,
+    jobKey,
+    jobContext,
+    encryptUid,
+    candidateName,
+    candidateId,
+    resumePanel,
+    interactionTypes,
+    contactInfo,
+    mode,
+    stats,
+    runner
+  }) {
+    if (mode !== 'followup' && mode !== 'inbox_drain') return;
+    const extras = Array.isArray(interactionTypes)
+      ? interactionTypes.filter((t) => t !== 'request_resume')
+      : [];
+    if (extras.length === 0) return;
+
+    const pending = extras.filter((actionType) => {
+      if (actionType === 'exchange_phone') return !contactInfo?.phone;
+      if (actionType === 'exchange_wechat') return !contactInfo?.wechat;
+      return true;
+    });
+    if (pending.length === 0) return;
+
+    if (jobContext && hasResumePanelContent(resumePanel)) {
+      const filterGate = evaluateRecommendFilters(jobContext.recommendFilters, resumePanel);
+      if (filterGate.definitiveMismatch) {
+        await this.#recordEvent(runId, {
+          eventId: `followup-loop-extras-filter-skip:${runId}:${encryptUid}`,
+          eventType: 'followup_extra_interactions_skipped',
+          stage: 'followup_loop',
+          message: `skipped extra interactions for ${candidateName}: ${filterGate.reasons.join(',')}`,
+          payload: { encryptUid, candidateName, pending, reasons: filterGate.reasons }
+        });
+        return;
+      }
+    }
+
+    for (let ei = 0; ei < pending.length; ei++) {
+      const actionType = pending[ei];
+      const actionGap = this.threadDelayMin + Math.random() * (this.threadDelayMax - this.threadDelayMin);
+      await new Promise((resolve) => setTimeout(resolve, actionGap));
+      await this.#executeExchangeAction({
+        runId,
+        jobKey,
+        encryptUid,
+        candidateName,
+        candidateId,
+        actionType,
+        stats,
+        runner
       });
     }
   }
@@ -3356,6 +3466,26 @@ function getMissingRequiredInfo(collectedInfo, requiredInfo) {
   return requiredInfo.filter((key) => !collectedInfo[key]);
 }
 
+// 把 interactionTypes 映射成对应的"线索 key",用于 rechat 判定"配置要追的
+// 线索是否都已收齐"。返回去重后的 [resume?, phone?, wechat?] 子集。
+function interactionTypesToRequiredInfo(interactionTypes) {
+  const map = {
+    request_resume: 'resume',
+    exchange_phone: 'phone',
+    exchange_wechat: 'wechat'
+  };
+  const seen = new Set();
+  const result = [];
+  for (const t of Array.isArray(interactionTypes) ? interactionTypes : []) {
+    const key = map[t];
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      result.push(key);
+    }
+  }
+  return result;
+}
+
 module.exports = {
   FollowupLoopService,
   parseChatDecision,
@@ -3367,5 +3497,6 @@ module.exports = {
   isWithinActiveHours,
   isRequiredInfoCollected,
   getMissingRequiredInfo,
+  interactionTypesToRequiredInfo,
   normalizeContactValue
 };

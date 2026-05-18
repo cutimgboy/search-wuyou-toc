@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { FollowupLoopService, parseChatDecision, extractJobNameShort, normalizeContactValue } = require('../src/services/followup-loop-service');
+const { FollowupLoopService, parseChatDecision, extractJobNameShort, normalizeContactValue, interactionTypesToRequiredInfo } = require('../src/services/followup-loop-service');
 
 function createMockBossCliRunner({
   visibleThreads = [],
@@ -1073,6 +1073,183 @@ test('FollowupLoopService downloads resume when attachment present in followup m
   assert.equal(closeCalls.length, 1, 'should close resume detail page after download');
 });
 
+test('FollowupLoopService still pursues exchange_wechat after auto-downloading resume in same pass', async () => {
+  // 简历到手 ≠ 终止 followup。配置里有 exchange_wechat 但还没换到微信时,
+  // 同一轮内仍要点"换微信"。这是 wudan@starcore.com run 489 暴露出的缺陷。
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: 'Miya', dataId: 'mia-0', index: 0, hasUnread: true }
+    ],
+    consentStateMap: {
+      'mia-0': { ok: true, consentPending: true, source: 'notice_bar' }
+    },
+    attachmentStates: {
+      'mia-0': { ok: true, present: true, buttonEnabled: true, fileName: 'Miya.pdf' }
+    },
+    resumePanels: {
+      'mia-0': {
+        ok: true,
+        resume: {
+          name: 'Miya', city: '北京', degree: '本科',
+          experience: '5年', school: '某大学'
+        }
+      }
+    }
+  });
+  bossCliRunner.clickExchangeAction = async (opts) => {
+    bossCliRunner.calls.push({ command: 'clickExchangeAction', ...opts });
+    return { ok: true, confirmed: true, requested: true };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  const result = await service.run({
+    runId: 489,
+    jobKey: 'AI全栈工程师_731184f0',
+    mode: 'followup',
+    interactionTypes: ['exchange_wechat']
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.resumeDownloaded, 1, 'resume still downloaded');
+  const exchangeCalls = bossCliRunner.calls.filter((c) => c.command === 'clickExchangeAction');
+  assert.equal(exchangeCalls.length, 1, 'should also click 换微信 in same pass');
+  assert.equal(exchangeCalls[0].actionText, '换微信');
+});
+
+test('FollowupLoopService pursues exchange_wechat when phone is collected via popover even without fresh candidate reply', async () => {
+  // 候选人只点了"同意电话交换",没在 chat 里发新消息,Step 6 原本会 skip。
+  // 但右栏弹窗已显示电话线索 = 候选人已 engaged,配置的 exchange_wechat
+  // 仍应在同一轮里点出去。
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '张三', dataId: 'zs-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'zs-0': {
+        ok: true,
+        messages: [
+          { from: 'me', type: 'text', text: '你好，有空聊聊吗？', time: '14:00' }
+        ]
+      }
+    },
+    contactExchangeStates: {
+      'zs-0': {
+        ok: true,
+        phone: { found: true, collected: true, value: '13800001111' },
+        wechat: { found: true, collected: false, value: '' }
+      }
+    }
+  });
+  bossCliRunner.clickExchangeAction = async (opts) => {
+    bossCliRunner.calls.push({ command: 'clickExchangeAction', ...opts });
+    return { ok: true, confirmed: true, requested: true };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  await service.run({
+    runId: 491,
+    jobKey: 'AI全栈工程师_731184f0',
+    mode: 'followup',
+    interactionTypes: ['exchange_wechat']
+  });
+
+  // 电话照常保存
+  const phoneCollected = agentService.actions.find((a) => a.actionType === 'exchange_phone_collected');
+  assert.ok(phoneCollected, 'phone should be saved passively');
+
+  // 同一轮里继续点换微信
+  const exchangeCalls = bossCliRunner.calls.filter((c) => c.command === 'clickExchangeAction');
+  assert.equal(exchangeCalls.length, 1, 'should still click 换微信');
+  assert.equal(exchangeCalls[0].actionText, '换微信');
+});
+
+test('FollowupLoopService skips when no candidate reply and no contact collected', async () => {
+  // 反向用例:右栏没有任何线索 + chat 最后一条仍是 bot 自己 → 保持原 skip 行为,
+  // 避免在纯系统通知(如"对方查看了你")场景里乱点 换微信。
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '李四', dataId: 'ls-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'ls-0': {
+        ok: true,
+        messages: [
+          { from: 'me', type: 'text', text: '你好', time: '14:00' }
+        ]
+      }
+    }
+  });
+  bossCliRunner.clickExchangeAction = async (opts) => {
+    bossCliRunner.calls.push({ command: 'clickExchangeAction', ...opts });
+    return { ok: true, confirmed: true, requested: true };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  const result = await service.run({
+    runId: 492,
+    jobKey: 'AI全栈工程师_731184f0',
+    mode: 'followup',
+    interactionTypes: ['exchange_wechat']
+  });
+
+  const exchangeCalls = bossCliRunner.calls.filter((c) => c.command === 'clickExchangeAction');
+  assert.equal(exchangeCalls.length, 0, 'no engagement signal → no 换微信');
+  assert.equal(result.stats.skipped, 1);
+});
+
+test('FollowupLoopService skips post-resume exchange when contact already collected', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: 'Miya', dataId: 'mia-0', index: 0, hasUnread: true }
+    ],
+    attachmentStates: {
+      'mia-0': { ok: true, present: true, buttonEnabled: true, fileName: 'Miya.pdf' }
+    },
+    contactExchangeStates: {
+      'mia-0': {
+        ok: true,
+        phone: { found: true, collected: false, value: '' },
+        wechat: { found: true, collected: true, value: 'miya_wx' }
+      }
+    }
+  });
+  bossCliRunner.clickExchangeAction = async (opts) => {
+    bossCliRunner.calls.push({ command: 'clickExchangeAction', ...opts });
+    return { ok: true, confirmed: true, requested: true };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  await service.run({
+    runId: 490,
+    jobKey: 'AI全栈工程师_731184f0',
+    mode: 'followup',
+    interactionTypes: ['exchange_wechat']
+  });
+
+  const exchangeCalls = bossCliRunner.calls.filter((c) => c.command === 'clickExchangeAction');
+  assert.equal(exchangeCalls.length, 0, 'wechat already collected → no re-click');
+});
+
 test('FollowupLoopService passes plain uid to compute_use push when chat thread state exposes it', async () => {
   const pushes = [];
   const bossCliRunner = createMockBossCliRunner({
@@ -1780,6 +1957,20 @@ test('FollowupLoopService skips consent when not pending', async () => {
 
   const acceptCalls = bossCliRunner.calls.filter((c) => c.command === 'acceptResumeConsent');
   assert.equal(acceptCalls.length, 0, 'should not call acceptResumeConsent when not pending');
+});
+
+test('interactionTypesToRequiredInfo maps each configured action to its lead key, dedup + drop unknowns', () => {
+  assert.deepEqual(interactionTypesToRequiredInfo(['request_resume']), ['resume']);
+  assert.deepEqual(interactionTypesToRequiredInfo(['exchange_wechat']), ['wechat']);
+  assert.deepEqual(interactionTypesToRequiredInfo(['exchange_phone']), ['phone']);
+  assert.deepEqual(
+    interactionTypesToRequiredInfo(['request_resume', 'exchange_wechat', 'exchange_phone']),
+    ['resume', 'wechat', 'phone']
+  );
+  assert.deepEqual(interactionTypesToRequiredInfo(['exchange_wechat', 'exchange_wechat']), ['wechat']);
+  assert.deepEqual(interactionTypesToRequiredInfo(['unknown_action']), []);
+  assert.deepEqual(interactionTypesToRequiredInfo([]), []);
+  assert.deepEqual(interactionTypesToRequiredInfo(null), []);
 });
 
 test('parseChatDecision parses valid reply', () => {
