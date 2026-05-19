@@ -6420,7 +6420,8 @@ function formatTaskType(taskType) {
     download: 'taskRuns.mode.download',
     sync_jobs: 'taskRuns.mode.syncJobs',
     greeting: 'taskRuns.mode.greeting',
-    inbox_drain: 'taskRuns.mode.inboxDrain'
+    inbox_drain: 'taskRuns.mode.inboxDrain',
+    reconcile: 'taskRuns.mode.reconcile'
   };
   return keyMap[taskType] ? tt(keyMap[taskType]) : taskType;
 }

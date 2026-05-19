@@ -484,6 +484,24 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
     };
   }
 
+  if (options.command === 'chat-select-label') {
+    const session = await sessionStore.loadSession(options.runId);
+    if (!options.label) {
+      throw new Error('Missing value for --label');
+    }
+    const result = await browserCommands.selectChatLabelFilter({
+      cdpClient,
+      targetId: session.targetId,
+      urlPrefix: config.bossCdpTargetUrlPrefix,
+      labelText: options.label
+    });
+
+    return {
+      ok: true,
+      ...result
+    };
+  }
+
   if (options.command === 'chat-visible-list') {
     const session = await sessionStore.loadSession(options.runId);
     const result = await browserCommands.inspectVisibleChatList({

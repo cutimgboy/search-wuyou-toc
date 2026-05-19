@@ -1311,6 +1311,7 @@ window.i18n.registerLocale('en', {
   'taskRuns.mode.syncJobs': 'Job sync',
   'taskRuns.mode.greeting': 'Scheduled greet',
   'taskRuns.mode.inboxDrain': 'Inbox drain',
+  'taskRuns.mode.reconcile': 'End-of-day reconcile',
   'taskRuns.duration.seconds': '{n}s',
   'taskRuns.duration.minutesSeconds': '{m}m {s}s',
   'taskRuns.duration.hoursMinutes': '{h}h {m}m',

@@ -155,6 +155,7 @@ class PlanDispatcherService {
     agentService,
     sourceLoopService = null,
     followupLoopService = null,
+    reconcileLoopService = null,
     taskLock = null,
     quotaService = null,
     runtimeStateService = null,
@@ -166,6 +167,7 @@ class PlanDispatcherService {
     this.agentService = agentService;
     this.sourceLoopService = sourceLoopService;
     this.followupLoopService = followupLoopService;
+    this.reconcileLoopService = reconcileLoopService;
     this.taskLock = taskLock;
     this.quotaService = quotaService;
     this.runtimeStateService = runtimeStateService;
@@ -491,16 +493,23 @@ class PlanDispatcherService {
 
     const absorb = snap.terminal_absorb || null;
 
-    // 已经完成：可以关 slot_run 了
+    // 已经完成：跑末段查漏补缺（reconcile），完成后再关 slot_run。
+    // reconcile 是 best-effort 的"扫尾"，按「已获取简历 / 已交换电话 / 已交换微信」
+    // 三个标签把当日新交换的简历/手机/微信补进数据库；reconcile 失败也照样关 slot_run。
     if (absorb && absorb.status === 'completed') {
-      await this.#markSlotRunCompleted(slotRun.id);
-      return true;
+      const handled = await this.#maybeRunReconcile({ slotRun, hrAccountId });
+      // handled=false 表示 reconcile 正在跑，本 tick 不重入，等下次 tick 看到 completed
+      // 再 markSlotRunCompleted。
+      return handled;
     }
 
     // 跳过（当前任务范围不实现 quota_sync_failed，这里仅作为占位防御）
     if (absorb && absorb.status === 'skipped') {
-      await this.#markSlotRunCompleted(slotRun.id);
-      return true;
+      // 末段 absorb 被 skipped 时（quota_sync_failed / quota_already_exhausted /
+      // job_not_found_or_offline）也要跑查漏补缺 —— 即便 absorb 没打到新招呼，
+      // BOSS 今天通过其他途径（如 HR 手动操作）拿到的简历/电话/微信也需要回库。
+      const handled = await this.#maybeRunReconcile({ slotRun, hrAccountId });
+      return handled;
     }
 
     // 已经在跑：本次 tick 不重入。等 sourceLoop 那边完成后下一次 tick 再 mark completed。
@@ -519,9 +528,10 @@ class PlanDispatcherService {
     const ordered = computeJobOrder(snap.jobs || [], 'greeting');
     const top = ordered[0] || null;
     if (!top) {
-      // snapshot.jobs 为空 —— 没什么可补打的，直接收尾
-      await this.#markSlotRunCompleted(slotRun.id);
-      return true;
+      // snapshot.jobs 为空 —— 没什么可补打的,直接进入末段查漏补缺收尾。
+      // 即使 absorb 没东西可打,今天 BOSS 沟通页上可能有用户手动交换的简历/电话/微信
+      // 需要回填,所以仍然走 reconcile 这条路。
+      return await this.#maybeRunReconcile({ slotRun, hrAccountId, snapOverride: snap });
     }
 
     // PRD §6.5.2 + §6.5.3：末段补打前再同步一次配额（retry-then-skip）。
@@ -539,8 +549,7 @@ class PlanDispatcherService {
           }
         };
         await this.#updateSlotRunSnapshot(slotRun.id, skippedSnap);
-        await this.#markSlotRunCompleted(slotRun.id);
-        return true;
+        return await this.#maybeRunReconcile({ slotRun, hrAccountId, snapOverride: skippedSnap });
       }
     }
 
@@ -552,8 +561,7 @@ class PlanDispatcherService {
         terminal_absorb: { status: 'skipped', skip_reason: 'job_not_found_or_offline' }
       };
       await this.#updateSlotRunSnapshot(slotRun.id, skippedSnap);
-      await this.#markSlotRunCompleted(slotRun.id);
-      return true;
+      return await this.#maybeRunReconcile({ slotRun, hrAccountId, snapOverride: skippedSnap });
     }
 
     // PRD §6.4.3：末段补打目标 = 把 BOSS 剩余 chat 配额吃掉。
@@ -584,8 +592,7 @@ class PlanDispatcherService {
               }
             };
             await this.#updateSlotRunSnapshot(slotRun.id, exhaustedSnap);
-            await this.#markSlotRunCompleted(slotRun.id);
-            return true;
+            return await this.#maybeRunReconcile({ slotRun, hrAccountId, snapOverride: exhaustedSnap });
           }
           absorbTargetCount = remaining;
         }
@@ -695,8 +702,10 @@ class PlanDispatcherService {
         }
       };
       await this.#updateSlotRunSnapshot(slotRun.id, completedSnap);
-      await this.#markSlotRunCompleted(slotRun.id);
-      return true;
+      // absorb 成功 → 紧接着跑末段查漏补缺(reconcile),完成后再关 slot_run。
+      // reconcile 内部会自己 acquireRunner / tryAcquire 走它自己的 run 生命周期,
+      // 不复用 absorb 的 taskLock(finally 块里 release 顺序保证)。
+      return await this.#maybeRunReconcile({ slotRun, hrAccountId, snapOverride: completedSnap });
     } catch (err) {
       // 可重试错误：本次 tick 还没真正调过 sourceLoop（BOSS bind / 锁竞争 / 登录态等
       // 基础设施类失败），重试不会有重复打招呼的副作用。
@@ -728,8 +737,16 @@ class PlanDispatcherService {
         }
       };
       await this.#updateSlotRunSnapshot(slotRun.id, failedSnap);
-      // 失败后仍然关 slot_run（避免永远卡住）；P1-3 才会引入 retry-then-skip 的更细致策略
-      await this.#markSlotRunCompleted(slotRun.id);
+      // 失败后仍然关 slot_run(避免永远卡住);先试着跑 reconcile 把当日 BOSS 端已交换
+      // 的简历/电话/微信回填,reconcile 自身失败也不阻塞 slot_run 收尾。
+      // 整体返回 false 保留"absorb 真正失败"的语义,reconcile 是 best-effort 收尾,
+      // 不应改写这个返回值。
+      try {
+        await this.#maybeRunReconcile({ slotRun, hrAccountId, snapOverride: failedSnap });
+      } catch (reconcileErr) {
+        console.error(`[plan-dispatcher] reconcile after absorb failure (slot_run ${slotRun.id}) crashed:`, reconcileErr);
+        try { await this.#markSlotRunCompleted(slotRun.id); } catch (_) { /* idempotent */ }
+      }
       return false;
     } finally {
       if (this.taskLock && runId) {
@@ -739,6 +756,167 @@ class PlanDispatcherService {
         try { await this.agentService.browserInstanceManager.releaseInstance(perInstanceId); } catch (_) { /* idempotent */ }
       }
     }
+  }
+
+  // 末段查漏补缺（reconcile）状态机:
+  //   absorb.status='completed' 后才进入这里。snapshot.reconcile 状态机:
+  //     pending(隐式,缺字段) → running → completed | skipped | failed
+  //   - 没注入 reconcileLoopService → 视作 skipped,直接 markSlotRunCompleted（向后兼容）
+  //   - completed/skipped → markSlotRunCompleted 收尾，本 tick 完成
+  //   - running → 本 tick 不重入，下次 tick 再看
+  //   - 缺字段 → 启动 reconcile,标 running,落 sourcing_runs + recordRunEvent
+  //   - reconcile 失败 → 标 failed 但仍然 markSlotRunCompleted（best-effort，不阻塞收尾）
+  // 返回 true 表示本 tick 已处理（含已经收尾），false 表示 reconcile 仍在跑等下次 tick。
+  //
+  // snapOverride 给 #runTerminalAbsorb 用：absorb 刚把 terminal_absorb='completed'/'skipped'
+  // 写到 plan_slot_runs.snapshot 但本地 slotRun.snapshot 还是旧的;直接拿 slotRun.snapshot
+  // 会把 absorb 终态当成"还没跑"，进而被 reconcile 自己的写 snapshot 操作覆盖掉。
+  async #maybeRunReconcile({ slotRun, hrAccountId, snapOverride = null }) {
+    const snap = snapOverride || slotRun.snapshot || {};
+
+    // 旧 deployment / 单元测试里不提供 reconcileLoopService — 直接收尾,行为同改造前。
+    if (!this.reconcileLoopService) {
+      await this.#markSlotRunCompleted(slotRun.id);
+      return true;
+    }
+
+    const reconcile = snap.reconcile || null;
+    if (reconcile && reconcile.status === 'completed') {
+      await this.#markSlotRunCompleted(slotRun.id);
+      return true;
+    }
+    if (reconcile && (reconcile.status === 'skipped' || reconcile.status === 'failed')) {
+      // failed 视同 best-effort 完成 —— absorb 已经做完了正事,reconcile 只是扫尾,
+      // 强制关 slot 避免明天又被当成"没收尾"反复 retry。
+      await this.#markSlotRunCompleted(slotRun.id);
+      return true;
+    }
+    if (reconcile && reconcile.status === 'running') {
+      return false;
+    }
+
+    // 启动 reconcile
+    const runningSnap = {
+      ...snap,
+      reconcile: { status: 'running', started_at: new Date().toISOString() }
+    };
+    await this.#updateSlotRunSnapshot(slotRun.id, runningSnap);
+
+    let runId = null;
+    let perInstanceRunner = null;
+    let perInstanceId = null;
+    try {
+      // reconcile 不锁特定 jobKey —— 它跨整个 HR 沟通页所有 job 跑;mode='sync_jobs'
+      // 可以绕过 createRun 内"无 jobKey 必报 job_not_found"的硬约束,但更直观的口径
+      // 是直接挑 snapshot.jobs[0] 当 owner 占位(同 inbox_drain)。
+      const ownerJobKey = await this.#pickReconcileOwnerJobKey({ snap, hrAccountId });
+      const run = await this.agentService.createRun({
+        runKey: `plan:reconcile:${ownerJobKey || 'no-job'}:${slotRun.id}:${Date.now()}`,
+        jobKey: ownerJobKey,
+        mode: 'reconcile',
+        hrAccountId,
+        planSlotRunId: slotRun.id
+      });
+      runId = run.id;
+      try {
+        const resolved = await this.agentService._resolveRunnerForRun(runId);
+        perInstanceRunner = resolved?.runner || null;
+        perInstanceId = resolved?.instanceId || null;
+      } catch (_) { /* fallback to default runner */ }
+
+      if (this.taskLock && !this.taskLock.tryAcquire({ runId, jobKey: ownerJobKey, taskType: 'reconcile', hrAccountId })) {
+        throw new Error('task_already_running');
+      }
+
+      await this.agentService.markRunStarted?.({ runId });
+
+      await this.agentService.recordRunEvent({
+        runId,
+        eventId: `plan-reconcile-start:${slotRun.id}`,
+        occurredAt: new Date().toISOString(),
+        eventType: 'plan_reconcile_started',
+        stage: 'plan_dispatcher',
+        message: `end-of-day reconcile started (slot_run ${slotRun.id})`,
+        payload: {
+          planSlotRunId: slotRun.id,
+          slotId: slotRun.slot_id,
+          hrAccountId
+        }
+      });
+
+      const runArgs = {
+        runId,
+        hrAccountId,
+        bossCliRunner: perInstanceRunner
+      };
+      if (this.taskLock?.heartbeat) {
+        runArgs.heartbeat = () => this.taskLock.heartbeat(runId);
+      }
+      const result = await this.reconcileLoopService.run(runArgs);
+
+      await this.agentService.recordRunEvent({
+        runId,
+        eventId: `plan-reconcile-done:${slotRun.id}`,
+        occurredAt: new Date().toISOString(),
+        eventType: 'plan_reconcile_completed',
+        stage: 'plan_dispatcher',
+        message: `end-of-day reconcile done (slot_run ${slotRun.id})`,
+        payload: {
+          planSlotRunId: slotRun.id,
+          slotId: slotRun.slot_id,
+          runId,
+          stats: result?.stats || null,
+          ok: result?.ok !== false
+        }
+      });
+
+      const completedSnap = {
+        ...runningSnap,
+        reconcile: {
+          status: result?.ok === false ? 'failed' : 'completed',
+          run_id: runId,
+          finished_at: new Date().toISOString(),
+          ...(result?.stats ? { stats: result.stats } : {}),
+          ...(result?.reason ? { reason: result.reason } : {})
+        }
+      };
+      await this.#updateSlotRunSnapshot(slotRun.id, completedSnap);
+      await this.#markSlotRunCompleted(slotRun.id);
+      return true;
+    } catch (err) {
+      console.error(`[plan-dispatcher] reconcile for slot_run ${slotRun.id} failed:`, err);
+      const failedSnap = {
+        ...runningSnap,
+        reconcile: {
+          status: 'failed',
+          run_id: runId,
+          reason: err.message || String(err)
+        }
+      };
+      try { await this.#updateSlotRunSnapshot(slotRun.id, failedSnap); } catch (_) { /* ignore */ }
+      // best-effort —— 不阻塞 slot_run 收尾
+      await this.#markSlotRunCompleted(slotRun.id);
+      return true;
+    } finally {
+      if (this.taskLock && runId) {
+        try { this.taskLock.release(runId); } catch (_) { /* idempotent */ }
+      }
+      if (perInstanceId && this.agentService?.browserInstanceManager) {
+        try { await this.agentService.browserInstanceManager.releaseInstance(perInstanceId); } catch (_) { /* idempotent */ }
+      }
+    }
+  }
+
+  async #pickReconcileOwnerJobKey({ snap, hrAccountId }) {
+    // 优先用 snapshot 里今天 absorb / greeting 时已经在跑的 job 当 owner（保持 run
+    // 关联与 absorb 一致，方便排查）；都没有就退回 HR 名下第一个 active job。
+    const ordered = computeJobOrder(snap.jobs || [], 'greeting');
+    if (ordered[0]?.job_id) {
+      const key = await this.#findJobKey(ordered[0].job_id);
+      if (key) return key;
+    }
+    const hrJobs = await this.#listHrActiveJobs(hrAccountId);
+    return hrJobs[0]?.job_key || null;
   }
 
   // 时段已结束的兜底：把今天 Greeting/Followup 中仍 running 的 slot_run 关掉。

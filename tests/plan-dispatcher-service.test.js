@@ -1304,6 +1304,194 @@ test('tickForHr 末段补打：terminal_absorb 已经 completed → 直接 markS
   assert.ok(markCompleted);
 });
 
+test('tickForHr 末段查漏补缺：absorb completed + 注入 reconcileLoopService → 触发 reconcile 并 mark completed', async () => {
+  const todaySlot = {
+    id: 10,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const slotRunRow = {
+    id: 8881,
+    slot_id: 10,
+    plan_id: 1,
+    is_terminal: true,
+    status: 'running',
+    snapshot: {
+      slot_type: 'greeting',
+      is_terminal: true,
+      jobs: [{ job_id: 100, allocation_target: 20, position: 0, status: 'completed' }],
+      terminal_absorb: { status: 'completed', run_id: 5555 }
+    }
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
+  };
+  const jobsByJobId = new Map([[100, 'JOB_KEY_A']]);
+  const pool = makeFakePool({ bossAccountId: 200, slotRunRow, jobsByJobId });
+
+  const reconcileRunCalls = [];
+  const agentService = {
+    async createRun(args) { return { id: 6001, runKey: args.runKey }; },
+    async recordRunEvent() {},
+    async markRunStarted() {},
+    async _resolveRunnerForRun() { return { runner: null, instanceId: null }; }
+  };
+  const reconcileLoopService = {
+    async run(args) {
+      reconcileRunCalls.push(args);
+      return { ok: true, stats: { labelsVisited: 3, threadsScanned: 5 } };
+    }
+  };
+
+  const dispatcher = new PlanDispatcherService({
+    pool, planService, agentService, reconcileLoopService
+  });
+  const handled = await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
+  assert.equal(handled, true);
+  assert.equal(reconcileRunCalls.length, 1, 'reconcile 应被调用一次');
+  assert.equal(reconcileRunCalls[0].runId, 6001);
+  assert.equal(reconcileRunCalls[0].hrAccountId, 42);
+
+  // snapshot.reconcile.status 应该是 completed
+  const lastUpdate = pool.calls.filter((c) => /^update plan_slot_runs set snapshot/i.test(c.sql)).slice(-1)[0];
+  const finalSnap = lastUpdate?.params?.[1];
+  assert.equal(finalSnap?.reconcile?.status, 'completed');
+  assert.equal(finalSnap?.reconcile?.run_id, 6001);
+  // slot_run 收尾
+  const markCompleted = pool.calls.some((c) =>
+    /^update plan_slot_runs set status = 'completed'/i.test(c.sql) && c.params[0] === 8881
+  );
+  assert.ok(markCompleted);
+});
+
+test('tickForHr 末段查漏补缺：reconcile.status=running → 本 tick 不重入', async () => {
+  const todaySlot = {
+    id: 10,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const slotRunRow = {
+    id: 8882,
+    slot_id: 10,
+    plan_id: 1,
+    is_terminal: true,
+    status: 'running',
+    snapshot: {
+      slot_type: 'greeting',
+      is_terminal: true,
+      jobs: [{ job_id: 100, allocation_target: 20, position: 0, status: 'completed' }],
+      terminal_absorb: { status: 'completed', run_id: 5555 },
+      reconcile: { status: 'running', started_at: '2026-01-07T10:25:00Z' }
+    }
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
+  };
+  const pool = makeFakePool({ bossAccountId: 200, slotRunRow });
+  const reconcileRunCalls = [];
+  const reconcileLoopService = { async run(args) { reconcileRunCalls.push(args); return { ok: true }; } };
+  const agentService = { async createRun() { return { id: 1 }; }, async recordRunEvent() {} };
+
+  const dispatcher = new PlanDispatcherService({
+    pool, planService, agentService, reconcileLoopService
+  });
+  const handled = await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
+  // running → 本 tick 不处理,返回 false
+  assert.equal(handled, false);
+  assert.equal(reconcileRunCalls.length, 0);
+  // 不应 mark slot_run completed
+  const markCompleted = pool.calls.some((c) =>
+    /^update plan_slot_runs set status = 'completed'/i.test(c.sql) && c.params[0] === 8882
+  );
+  assert.equal(markCompleted, false);
+});
+
+test('tickForHr 末段查漏补缺：reconcile.status=completed → 直接 markSlotRunCompleted', async () => {
+  const todaySlot = {
+    id: 10,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const slotRunRow = {
+    id: 8883,
+    slot_id: 10,
+    plan_id: 1,
+    is_terminal: true,
+    status: 'running',
+    snapshot: {
+      slot_type: 'greeting',
+      is_terminal: true,
+      jobs: [{ job_id: 100, allocation_target: 20, position: 0, status: 'completed' }],
+      terminal_absorb: { status: 'completed', run_id: 5555 },
+      reconcile: { status: 'completed', run_id: 6001, finished_at: '2026-01-07T10:30:00Z' }
+    }
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
+  };
+  const pool = makeFakePool({ bossAccountId: 200, slotRunRow });
+  const reconcileRunCalls = [];
+  const reconcileLoopService = { async run(args) { reconcileRunCalls.push(args); return { ok: true }; } };
+  const agentService = { async createRun() { return { id: 1 }; }, async recordRunEvent() {} };
+
+  const dispatcher = new PlanDispatcherService({
+    pool, planService, agentService, reconcileLoopService
+  });
+  const handled = await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
+  assert.equal(handled, true);
+  assert.equal(reconcileRunCalls.length, 0, 'reconcile 已经 completed,不应重跑');
+  const markCompleted = pool.calls.some((c) =>
+    /^update plan_slot_runs set status = 'completed'/i.test(c.sql) && c.params[0] === 8883
+  );
+  assert.ok(markCompleted);
+});
+
+test('tickForHr 末段查漏补缺：未注入 reconcileLoopService → 直接 markSlotRunCompleted (向后兼容)', async () => {
+  const todaySlot = {
+    id: 10,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const slotRunRow = {
+    id: 8884,
+    slot_id: 10,
+    plan_id: 1,
+    is_terminal: true,
+    status: 'running',
+    snapshot: {
+      slot_type: 'greeting',
+      is_terminal: true,
+      jobs: [{ job_id: 100, allocation_target: 20, position: 0, status: 'completed' }],
+      terminal_absorb: { status: 'completed', run_id: 5555 }
+    }
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
+  };
+  const pool = makeFakePool({ bossAccountId: 200, slotRunRow });
+  const agentService = { async createRun() { return { id: 1 }; }, async recordRunEvent() {} };
+
+  const dispatcher = new PlanDispatcherService({ pool, planService, agentService });
+  const handled = await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
+  assert.equal(handled, true);
+  const markCompleted = pool.calls.some((c) =>
+    /^update plan_slot_runs set status = 'completed'/i.test(c.sql) && c.params[0] === 8884
+  );
+  assert.ok(markCompleted);
+});
+
 test('tickForHr 末段补打：terminal_absorb 已经 running → 本次 tick 不重复启动', async () => {
   const todaySlot = {
     id: 10,

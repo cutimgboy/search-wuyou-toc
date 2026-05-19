@@ -199,6 +199,16 @@ class BossCliRunner {
     ]);
   }
 
+  async selectChatLabelFilter({ runId, labelText }) {
+    return this.#run([
+      'chat-select-label',
+      '--run-id',
+      String(runId),
+      '--label',
+      String(labelText)
+    ]);
+  }
+
   async inspectVisibleChatList({ runId, limit = 30 }) {
     return this.#run([
       'chat-visible-list',

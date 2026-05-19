@@ -1312,6 +1312,7 @@ window.i18n.registerLocale('zh', {
   'taskRuns.mode.syncJobs': '职位同步',
   'taskRuns.mode.greeting': '排班打招呼',
   'taskRuns.mode.inboxDrain': '回信处理',
+  'taskRuns.mode.reconcile': '末段查漏补缺',
   'taskRuns.duration.seconds': '{n} 秒',
   'taskRuns.duration.minutesSeconds': '{m} 分 {s} 秒',
   'taskRuns.duration.hoursMinutes': '{h} 时 {m} 分',

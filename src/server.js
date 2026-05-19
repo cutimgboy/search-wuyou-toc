@@ -21,6 +21,7 @@ const { RunOrchestrator } = require('./services/run-orchestrator');
 const { DeterministicContextService } = require('./services/deterministic-context-service');
 const { SourceLoopService } = require('./services/source-loop-service');
 const { FollowupLoopService } = require('./services/followup-loop-service');
+const { ReconcileLoopService } = require('./services/reconcile-loop-service');
 const { LlmEvaluator } = require('./services/llm-evaluator');
 const { BrowserInstanceManager } = require('./services/browser-instance-manager');
 const { BrowserHealthTracker } = require('./services/browser-health-tracker');
@@ -150,6 +151,17 @@ const followupLoopService = (config.sourceLoopEnabled && bossCliRunner)
   })
   : null;
 
+// 末段查漏补缺：BossCliRunner 在,就实例化。Plan dispatcher 末段补打完成后驱动这个
+// service 把当日新交换的简历/手机/微信回填数据库。空依赖时 dispatcher 自动退回
+// 直接 markSlotRunCompleted —— 不会因此 break 已有 plan v3 流程。
+const reconcileLoopService = bossCliRunner
+  ? new ReconcileLoopService({
+    bossCliRunner,
+    agentService,
+    pool
+  })
+  : null;
+
 const taskLock = new TaskLock();
 
 let tunnelService = null;
@@ -177,6 +189,7 @@ const planDispatcher = new PlanDispatcherService({
   agentService,
   sourceLoopService,
   followupLoopService,
+  reconcileLoopService,
   taskLock,
   quotaService,
   runtimeStateService

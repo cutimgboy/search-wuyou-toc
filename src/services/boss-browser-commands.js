@@ -1800,6 +1800,57 @@ async function selectChatAllFilter({
   return result;
 }
 
+// BOSS 沟通页顶部除「全部 / 未读」之外，还有一行 .chat-label-item 标签:
+// 「全部 / 新招呼 / 沟通中 / 已约面 / 已获取简历 / 已交换电话 / 已交换微信 / ...」
+// 末段查漏补缺需要逐个进入「已获取简历 / 已交换电话 / 已交换微信」这三个二级标签,
+// 把当日新获取的简历 / 手机号 / 微信号回写到数据库。
+// labelText 必须与 BOSS UI 文案完全一致 (不能去空白也不能改成员)。点中后 BOSS 会在
+// .chat-label-item 上加 selected class；已经处于该状态会快速 short-circuit 返回。
+async function selectChatLabelFilter({
+  cdpClient,
+  targetId,
+  urlPrefix,
+  labelText
+} = {}) {
+  if (!labelText || typeof labelText !== 'string') {
+    throw new Error('boss_chat_label_filter_label_required');
+  }
+  const result = await evaluateJson({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expression: buildSelectChatLabelFilterExpression({ labelText })
+  });
+
+  if (!result?.ok) {
+    throw new Error(result?.reason || 'boss_chat_label_filter_failed');
+  }
+
+  await randomDelay(600, 1_200);
+  return result;
+}
+
+function buildSelectChatLabelFilterExpression({ labelText }) {
+  return `(() => {
+    try {
+      const target = ${JSON.stringify(labelText)};
+      const items = Array.from(document.querySelectorAll('.chat-label-item'));
+      // 不做 trim/whitespace 容错: BOSS 文案稳定,严格匹配反而能让上游早发现误传。
+      const match = items.find((el) => (el.textContent || '').trim() === target);
+      if (!match) {
+        return JSON.stringify({ ok: false, reason: 'boss_chat_label_not_found', label: target });
+      }
+      if (match.classList && match.classList.contains('selected')) {
+        return JSON.stringify({ ok: true, alreadyActive: true, label: target });
+      }
+      match.click();
+      return JSON.stringify({ ok: true, alreadyActive: false, label: target });
+    } catch (err) {
+      return JSON.stringify({ ok: false, reason: 'boss_chat_label_filter_error:' + (err && err.message || String(err)) });
+    }
+  })()`;
+}
+
 function buildSelectChatAllFilterExpression() {
   return `(() => {
     try {
@@ -4687,6 +4738,7 @@ module.exports = {
   peekChatUnreadCount,
   selectChatUnreadFilter,
   selectChatAllFilter,
+  selectChatLabelFilter,
   inspectVisibleChatList,
   clickChatRow,
   navigateTo,
