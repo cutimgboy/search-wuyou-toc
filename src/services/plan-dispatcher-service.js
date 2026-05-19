@@ -218,13 +218,23 @@ class PlanDispatcherService {
     const todaySlots = selectTodaySlots(plan.slots, dow);
     const currentSlot = selectCurrentSlot(todaySlots, minute);
 
-    // 时段已结束（now 不再属于任何 Slot）：
-    //   - 不再启动末段补打（PRD 6.4.3）
-    //   - 但如果今天的某个 Greeting Slot 还有 running 的 plan_slot_run，
-    //     需要兜底关掉它，避免永远停留在 running 态。
+    // 每 tick 兜底关掉已经过 end_minute 但仍 'running' 的 plan_slot_run。
+    //   - 最常见是复聊(followup)slot：#resetFollowupSlotForNextRound 不会主动
+    //     mark completed，整段只能靠这里收尾。
+    //   - 末段补打(greeting + is_terminal)若跨过 end_minute 还没跑完，也走这里。
+    // 通过 end_minute <= minute 过滤天然排除 currentSlot（其 end_minute > minute），
+    // 因此即便 currentSlot 还在跑也不会被误关。
+    // 修复前这段只在 currentSlot=null 时触发，导致复聊时段过去后，它的 slot_run
+    // 直到当天所有 slot 都结束才被关；期间 /api/plans/me/current 始终把它当
+    // current 返回，前端高亮成"进行中"——视觉上排在后续已完成的招呼 slot 上方。
+    const endedSlots = todaySlots.filter((s) => s.end_minute <= minute);
+    const closedStale = endedSlots.length > 0
+      ? await this.#closeStaleRunningSlotRuns(endedSlots)
+      : 0;
+
     if (!currentSlot) {
-      const closed = await this.#closeStaleRunningSlotRuns(todaySlots);
-      return closed > 0; // 关掉了陈旧 slot_run 也算"做过事"
+      // 整日 slot 全部结束或还未开始：本 tick 没别的事可做。
+      return closedStale > 0;
     }
 
     let slotRun = await this.#findTodaySlotRun(currentSlot.id);
@@ -444,8 +454,10 @@ class PlanDispatcherService {
 
   // Followup Slot 是"时段内持续处理"语义：一轮内所有岗位都 completed/skipped 后，
   // 只要当前 tick 仍命中该 Slot，就不关闭 plan_slot_run，而是把岗位快照重置为
-  // pending，下一 tick 继续从 position 最小的岗位开始跑新一轮。时段结束由
-  // tickForHr 的 currentSlot=null 分支统一 close stale running slot_run。
+  // pending，下一 tick 继续从 position 最小的岗位开始跑新一轮。时段结束后由
+  // tickForHr 入口的 #closeStaleRunningSlotRuns(endedSlots) 兜底 mark completed
+  // —— 不需要等到当天所有 slot 都结束，只要 followup slot 自己的 end_minute 过了
+  // 就会在下一 tick 被关掉。
   async #resetFollowupSlotForNextRound(slotRunId, snapshot) {
     const currentRound = Number(snapshot?.followup_loop_round || 1);
     const nextSnapshot = {

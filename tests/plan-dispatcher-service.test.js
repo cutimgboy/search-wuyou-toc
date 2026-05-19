@@ -1256,6 +1256,80 @@ test('tickForHr：is_terminal=true 但当前已不在 Slot 内 → closeStaleRun
   assert.ok(markCompleted, '应该把 slot_run 标记 completed');
 });
 
+// 回归：复聊(followup)slot 结束后,只要 currentSlot 切到下一个时段,上一时段卡在
+// 'running' 的 slot_run 必须在每 tick 入口被 closeStaleRunningSlotRuns 关掉。
+// 旧实现把这个兜底只放在 currentSlot=null 分支,导致整个工作日里复聊 slot_run 一直
+// running → /api/plans/me/current 永远返回它 → 前端把它高亮成"进行中"且排在已完成
+// 的后续招呼 slot 上方,出现"上面进行中、下面已完成"的视觉倒挂。
+test('tickForHr：复聊时段已过 + 当前在下一个 Slot → 入口 close 兜底关掉已结束 slot 的 running slot_run', async () => {
+  // 复聊 12:00-14:00 (id=10),招呼 14:00-16:00 (id=20)
+  const followupSlot = {
+    id: 10, slot_type: 'followup', start_minute: 720, end_minute: 840,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: []
+  };
+  const greetingSlot = {
+    id: 20, slot_type: 'greeting', start_minute: 840, end_minute: 960,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const planService = {
+    async getPlanByBossAccountId() {
+      return { id: 1, status: 'active', slots: [followupSlot, greetingSlot] };
+    }
+  };
+  const calls = [];
+  const pool = {
+    calls,
+    async query(sql, params = []) {
+      const trimmed = sql.replace(/\s+/g, ' ').trim();
+      calls.push({ sql: trimmed, params });
+      if (/^select id from boss_accounts/i.test(trimmed)) return { rows: [{ id: 200 }] };
+      // closeStaleRunningSlotRuns 的 probe:slot 10 还有 running slot_run id=70
+      if (/^select id from plan_slot_runs/i.test(trimmed) && /status = 'running'/.test(trimmed)) {
+        const ids = params[0] || [];
+        return { rows: ids.includes(10) ? [{ id: 70 }] : [] };
+      }
+      // findTodaySlotRun(slot 20):没找到 → 触发 enterSlot
+      if (/^select \* from plan_slot_runs/i.test(trimmed)) return { rows: [] };
+      // 跨 slot 继承 drain pending
+      if (/^select snapshot from plan_slot_runs/i.test(trimmed)) return { rows: [] };
+      // enterSlot insert(我们只关心 close-stale 的副作用,enterSlot 后续 pickNextPendingJob
+      // 会走 job 不存在 → 标 skipped 的路径,本测试不去管)
+      if (/^insert into plan_slot_runs/i.test(trimmed)) {
+        return { rows: [{
+          id: 80, slot_id: params[0], plan_id: params[1],
+          run_date: '2026-01-07', is_terminal: params[2],
+          status: 'running', snapshot: params[3]
+        }] };
+      }
+      if (/^update plan_slot_runs/i.test(trimmed)) return { rows: [], rowCount: 1 };
+      if (/^select job_key from jobs/i.test(trimmed)) return { rows: [] };
+      throw new Error(`Unexpected SQL: ${trimmed}`);
+    }
+  };
+
+  const dispatcher = new PlanDispatcherService({
+    pool, planService, agentService: {}, rng: () => 0.5
+  });
+  // 周三 14:30:在 slot 20 内,slot 10 已结束 30 分钟
+  await dispatcher.tickForHr(42, new Date(2026, 0, 7, 14, 30));
+
+  // 断言 1:close-stale 探测只针对已结束的 slot 10,不含 currentSlot 20
+  const closeStaleQ = calls.find((c) =>
+    /^select id from plan_slot_runs/i.test(c.sql) && /status = 'running'/.test(c.sql)
+  );
+  assert.ok(closeStaleQ, '应该调用 closeStaleRunningSlotRuns 查询');
+  assert.deepEqual(closeStaleQ.params[0], [10],
+    'endedSlots 只能含 slot 10(end_minute=840 <= 870),不含 currentSlot 20(end_minute=960 > 870)');
+
+  // 断言 2:slot 10 的 stale slot_run 70 被 mark completed
+  const markedRun70 = calls.some((c) =>
+    /^update plan_slot_runs/i.test(c.sql) && /completed/i.test(c.sql) && Number(c.params[0]) === 70
+  );
+  assert.ok(markedRun70, 'slot 10 的 stale slot_run 70 应该被 mark completed');
+});
+
 test('tickForHr 末段补打：terminal_absorb 已经 completed → 直接 markSlotRunCompleted', async () => {
   const todaySlot = {
     id: 10,
