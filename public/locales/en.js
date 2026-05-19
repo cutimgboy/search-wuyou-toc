@@ -1309,6 +1309,8 @@ window.i18n.registerLocale('en', {
   'taskRuns.mode.chat': 'Chat',
   'taskRuns.mode.download': 'Resume download',
   'taskRuns.mode.syncJobs': 'Job sync',
+  'taskRuns.mode.greeting': 'Scheduled greet',
+  'taskRuns.mode.inboxDrain': 'Inbox drain',
   'taskRuns.duration.seconds': '{n}s',
   'taskRuns.duration.minutesSeconds': '{m}m {s}s',
   'taskRuns.duration.hoursMinutes': '{h}h {m}m',

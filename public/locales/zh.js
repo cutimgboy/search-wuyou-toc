@@ -1310,6 +1310,8 @@ window.i18n.registerLocale('zh', {
   'taskRuns.mode.chat': '主动沟通',
   'taskRuns.mode.download': '简历下载',
   'taskRuns.mode.syncJobs': '职位同步',
+  'taskRuns.mode.greeting': '排班打招呼',
+  'taskRuns.mode.inboxDrain': '回信处理',
   'taskRuns.duration.seconds': '{n} 秒',
   'taskRuns.duration.minutesSeconds': '{m} 分 {s} 秒',
   'taskRuns.duration.hoursMinutes': '{h} 时 {m} 分',

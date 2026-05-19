@@ -6418,7 +6418,9 @@ function formatTaskType(taskType) {
     followup: 'taskRuns.mode.followup',
     chat: 'taskRuns.mode.chat',
     download: 'taskRuns.mode.download',
-    sync_jobs: 'taskRuns.mode.syncJobs'
+    sync_jobs: 'taskRuns.mode.syncJobs',
+    greeting: 'taskRuns.mode.greeting',
+    inbox_drain: 'taskRuns.mode.inboxDrain'
   };
   return keyMap[taskType] ? tt(keyMap[taskType]) : taskType;
 }
