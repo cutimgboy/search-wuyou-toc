@@ -466,9 +466,10 @@ class FollowupLoopService {
       }
 
       // inbox_drain 模式按 thread.encryptJobId 路由到正确的 jobKey/jobContext。
-      // 未知 encryptJobId(BOSS 有 job 但我们库里没有,或字段拿不到)→ skip 并记事件,
-      // 不点开不回复,避免用错的 jobContext 污染数据。前提:用户承诺 BOSS job 全部
-      // 已同步,unknown 是异常路径,持续出现需查同步链路。
+      // 未知 encryptJobId(BOSS 有 job 但我们库里没有,或字段拿不到)→ 只点开消红点,
+      // 不入库不回复,避免用错的 jobContext 污染数据,也避免红点永远残留导致
+      // dispatcher 反复 drain 同一条 thread 把后续 greeting 卡死(实测同一 encryptJobId
+      // 一天被 skip 178 次,residual=1 永不归零)。
       let effectiveJobKey = jobKey;
       let effectiveJobContext = jobContext;
       if (mode === 'inbox_drain') {
@@ -482,18 +483,36 @@ class FollowupLoopService {
         if (!matchedJob || !matchedCtx) {
           stats.skipped += 1;
           processedUids.add(threadUid);
+
+          let clicked = false;
+          let clickError = '';
+          try {
+            await runner.clickChatRow({
+              runId,
+              index: thread.index,
+              dataId: thread.dataId
+            });
+            clicked = true;
+          } catch (error) {
+            clickError = error?.message || String(error);
+          }
+
           await this.#recordEvent(runId, {
             eventId: `followup-loop-drain-unknown-job:${runId}:${threadUid}`,
             eventType: 'inbox_drain_unknown_job_skipped',
             stage: 'followup_loop',
-            message: `drain skipped thread with unknown encryptJobId`,
+            message: clicked
+              ? `drain clicked unknown-encryptJobId thread to clear red dot`
+              : `drain skipped thread with unknown encryptJobId (click failed: ${clickError})`,
             payload: {
               encryptUid: thread.encryptUid || queuedThread.encryptUid || '',
               encryptJobId: threadEncJobId,
               jobName: thread.jobName || queuedThread.jobName || '',
               candidateName: thread.name,
               hasEncryptJobId: Boolean(threadEncJobId),
-              cacheKnown: matchedJob ? true : false
+              cacheKnown: matchedJob ? true : false,
+              clickedToClearRedDot: clicked,
+              clickError
             }
           });
           continue;
