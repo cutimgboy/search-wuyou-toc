@@ -1012,6 +1012,7 @@ class SourceLoopService {
             school: parsed.school,
             status: 'discovered',
             metadata: {
+              age: candidate.age || '',
               decision: 'skip',
               priority: layer,
               reasoning: reason,
@@ -1138,6 +1139,7 @@ class SourceLoopService {
         school: parsed.school,
         status: 'discovered',
         metadata: {
+          age: candidate.age || '',
           decision: decision.action,
           priority: decision.tier,
           facts: decision.facts,

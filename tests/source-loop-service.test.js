@@ -1777,3 +1777,31 @@ test('SourceLoopService 首次发现的 C 命中候选人：upsertCandidate 必�
   // 既然按正确顺序调用，markGuardUnsuitable 应当成功 update（updated=1）
   assert.equal(agentService.guardUnsuitableCalls.length, 1);
 });
+
+test('SourceLoopService upsertCandidate metadata includes age from candidate card', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-1', name: '张三', age: '32岁' }
+    ])
+  });
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+  ]);
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  await service.run({ runId: 200, jobKey: '测试岗位_abc' });
+
+  assert.ok(agentService.candidates.length >= 1, 'should have upserted at least one candidate');
+  const upserted = agentService.candidates[0];
+  assert.equal(upserted.metadata.age, '32岁', 'metadata should contain age from candidate card');
+});

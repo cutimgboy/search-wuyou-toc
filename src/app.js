@@ -5,6 +5,7 @@ const express = require('express');
 const session = require('express-session');
 const PgStore = require('connect-pg-simple')(session);
 const { authMiddleware, requireRole, resolveHrScope, isSystemAdmin, isAdminRole } = require('./middleware/auth');
+const { buildCandidateExportWorkbook } = require('./services/excel-candidate-export');
 const { assertSupportedUserRole } = require('./services/auth-service');
 const { createLoginRateLimit } = require('./middleware/login-rate-limit');
 const { createLoginAttemptTracker } = require('./services/login-attempt-tracker');
@@ -470,7 +471,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     });
   }
 
-  app.use(express.static('public'));
+  app.use(express.static('public', { maxAge: 0, etag: false }));
 
   // --- Setup routes (first-run wizard, no auth required) ---
   if (pool) {
@@ -1355,6 +1356,9 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         phoneState: req.query.phoneState,
         wechatState: req.query.wechatState,
         keyword: req.query.keyword,
+        dateField: req.query.dateField,
+        dateFrom: req.query.dateFrom,
+        dateTo: req.query.dateTo,
         page: req.query.page ? Number(req.query.page) : undefined,
         pageSize: req.query.pageSize ? Number(req.query.pageSize) : undefined,
         hrAccountId: scope.hrAccountId,
@@ -1376,6 +1380,28 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       }
 
       res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/candidates/ids', async (req, res, next) => {
+    try {
+      const scope = resolveHrScope(req) || {};
+      const result = await services.candidates.listCandidateIds({
+        jobKey: req.query.jobKey,
+        status: req.query.status,
+        resumeState: req.query.resumeState,
+        phoneState: req.query.phoneState,
+        wechatState: req.query.wechatState,
+        keyword: req.query.keyword,
+        dateField: req.query.dateField,
+        dateFrom: req.query.dateFrom,
+        dateTo: req.query.dateTo,
+        hrAccountId: scope.hrAccountId,
+        departmentId: scope.departmentId
+      });
+      res.json(result || { ids: [], total: 0 });
     } catch (error) {
       next(error);
     }
@@ -1565,6 +1591,53 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       res.set('X-Resume-Bundle-Count', String(bundleFiles.length));
       res.set('X-Resume-Bundle-Skipped', String(skippedCount));
       res.send(archive);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/candidates/export', async (req, res, next) => {
+    try {
+      const candidateIds = normalizeCandidateIds(req.body?.ids);
+
+      if (!candidateIds.length) {
+        res.status(400).json({
+          error: 'candidate_ids_required',
+          message: '请先选择需要导出的候选人。'
+        });
+        return;
+      }
+
+      if (candidateIds.length > 5000) {
+        res.status(400).json({
+          error: 'candidate_ids_too_many',
+          message: '单次最多支持导出 5000 条候选人，请收紧筛选条件后重试。'
+        });
+        return;
+      }
+
+      const scope = resolveHrScope(req) || {};
+      const includeHrName = Boolean(req.user && isAdminRole(req.user));
+
+      const records = await services.candidates.listCandidatesForExport({
+        candidateIds,
+        hrAccountId: scope.hrAccountId,
+        departmentId: scope.departmentId,
+        includeHrName
+      });
+
+      const buffer = await buildCandidateExportWorkbook({
+        records,
+        includeHrName,
+        timezone: 'Asia/Shanghai'
+      });
+
+      const fileName = buildCandidateExportFileName();
+
+      res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.set('Content-Length', String(buffer.length));
+      res.set('Content-Disposition', buildAttachmentDisposition(fileName, 'candidate-list.xlsx'));
+      res.send(buffer);
     } catch (error) {
       next(error);
     }
@@ -4062,6 +4135,18 @@ function buildResumeBundleEntryName(candidate, resumePath, usedEntryNames) {
 
   usedEntryNames.add(entryName);
   return entryName;
+}
+
+function buildCandidateExportFileName(now = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  // Use Asia/Shanghai locale-derived parts; in test environments TZ may differ
+  // but the filename is informational, not semantically time-stamped.
+  const y = now.getFullYear();
+  const m = pad(now.getMonth() + 1);
+  const d = pad(now.getDate());
+  const hh = pad(now.getHours());
+  const mm = pad(now.getMinutes());
+  return `候选人列表_${y}${m}${d}-${hh}${mm}.xlsx`;
 }
 
 function buildResumeBundleArchiveName(now = new Date()) {

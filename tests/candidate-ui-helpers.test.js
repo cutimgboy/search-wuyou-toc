@@ -9,8 +9,196 @@ const {
   buildCandidateEvaluation,
   buildResumePreviewUrl,
   isResumeDownloadable,
-  buildCandidateDownloadQuery
+  buildCandidateDownloadQuery,
+  describeCandidateExportButtonState,
+  describeCandidatePageCheckboxState,
+  describeExportSelectionBreakdown,
+  shouldShowSelectAllFilteredChip,
+  getCandidateNameColumnStickyClass,
+  computeCandidateDateRange
 } = require('../public/candidate-ui-helpers');
+
+test('shouldShowSelectAllFilteredChip: hides when current page is not fully selected', () => {
+  assert.equal(shouldShowSelectAllFilteredChip({
+    visiblePageIds: [1, 2, 3],
+    selectedIds: [1],
+    filteredTotal: 1000
+  }), false);
+});
+
+test('shouldShowSelectAllFilteredChip: shows when current page is fully selected AND selection < filteredTotal', () => {
+  assert.equal(shouldShowSelectAllFilteredChip({
+    visiblePageIds: [1, 2, 3],
+    selectedIds: [1, 2, 3],
+    filteredTotal: 1000
+  }), true);
+});
+
+test('shouldShowSelectAllFilteredChip: hides when user already has selected the full filter set', () => {
+  assert.equal(shouldShowSelectAllFilteredChip({
+    visiblePageIds: [1, 2, 3],
+    selectedIds: [1, 2, 3],
+    filteredTotal: 3
+  }), false);
+});
+
+test('shouldShowSelectAllFilteredChip: hides when no visible rows or unknown filteredTotal', () => {
+  assert.equal(shouldShowSelectAllFilteredChip({ visiblePageIds: [], selectedIds: [], filteredTotal: 100 }), false);
+  assert.equal(shouldShowSelectAllFilteredChip({ visiblePageIds: [1], selectedIds: [1], filteredTotal: 0 }), false);
+});
+
+test('describeExportSelectionBreakdown counts inside / outside current filter set', () => {
+  const b = describeExportSelectionBreakdown({
+    selectedIds: [1, 2, 3, 99],
+    filterIds: [1, 2, 5, 6]
+  });
+  assert.equal(b.total, 4);
+  assert.equal(b.insideFilter, 2);   // 1, 2
+  assert.equal(b.outsideFilter, 2);  // 3, 99
+});
+
+test('describeExportSelectionBreakdown treats unknown filterIds (not loaded yet) as: outside=0', () => {
+  const b = describeExportSelectionBreakdown({
+    selectedIds: [1, 2, 3],
+    filterIds: null
+  });
+  assert.equal(b.total, 3);
+  assert.equal(b.insideFilter, 0);
+  assert.equal(b.outsideFilter, 0);
+  assert.equal(b.filterKnown, false);
+});
+
+test('describeExportSelectionBreakdown reports filterKnown=true when filterIds is an empty array', () => {
+  const b = describeExportSelectionBreakdown({
+    selectedIds: [1, 2],
+    filterIds: []
+  });
+  assert.equal(b.filterKnown, true);
+  assert.equal(b.outsideFilter, 2);
+});
+
+test('describeCandidatePageCheckboxState reports unchecked when nothing on page is selected', () => {
+  const s = describeCandidatePageCheckboxState({
+    visibleIds: [1, 2, 3],
+    selectedIds: [99]
+  });
+  assert.deepEqual(s, { checked: false, indeterminate: false, disabled: false });
+});
+
+test('describeCandidatePageCheckboxState reports indeterminate when some visible rows are selected', () => {
+  const s = describeCandidatePageCheckboxState({
+    visibleIds: [1, 2, 3],
+    selectedIds: [2, 99]
+  });
+  assert.deepEqual(s, { checked: false, indeterminate: true, disabled: false });
+});
+
+test('describeCandidatePageCheckboxState reports checked when every visible row is selected', () => {
+  const s = describeCandidatePageCheckboxState({
+    visibleIds: [1, 2, 3],
+    selectedIds: [1, 2, 3, 99]
+  });
+  assert.deepEqual(s, { checked: true, indeterminate: false, disabled: false });
+});
+
+test('describeCandidatePageCheckboxState disables when the page is empty', () => {
+  const s = describeCandidatePageCheckboxState({
+    visibleIds: [],
+    selectedIds: [1, 2, 3]
+  });
+  assert.equal(s.disabled, true);
+  assert.equal(s.checked, false);
+  assert.equal(s.indeterminate, false);
+});
+
+test('getCandidateNameColumnStickyClass shifts the name column right of the select cell when the select column is present', () => {
+  // Without this, both the select <th> and the name <th> anchor at left:0 and overlap
+  // when the table scrolls horizontally — the name column slides under the checkbox.
+  assert.equal(
+    getCandidateNameColumnStickyClass({ selectColumnVisible: true }),
+    'sticky-col-left-2'
+  );
+});
+
+test('getCandidateNameColumnStickyClass anchors the name column at the left edge when there is no select column', () => {
+  assert.equal(
+    getCandidateNameColumnStickyClass({ selectColumnVisible: false }),
+    'sticky-col-left'
+  );
+});
+
+test('computeCandidateDateRange returns Asia/Shanghai-local today regardless of UTC clock', () => {
+  // 2026-05-19T20:30:00Z is 2026-05-20 04:30 in Asia/Shanghai. Previously, the picker used
+  // new Date().toISOString().slice(0,10) which returned UTC date ('2026-05-19'), so clicking
+  // "今日" in the early hours of Shanghai morning filtered yesterday's data.
+  const range = computeCandidateDateRange({
+    preset: 'today',
+    now: new Date('2026-05-19T20:30:00Z'),
+    timeZone: 'Asia/Shanghai'
+  });
+  assert.deepEqual(range, { dateFrom: '2026-05-20', dateTo: '2026-05-20' });
+});
+
+test('computeCandidateDateRange "3d" spans Shanghai-local today and the two preceding days', () => {
+  const range = computeCandidateDateRange({
+    preset: '3d',
+    now: new Date('2026-05-19T20:30:00Z'),
+    timeZone: 'Asia/Shanghai'
+  });
+  assert.deepEqual(range, { dateFrom: '2026-05-18', dateTo: '2026-05-20' });
+});
+
+test('computeCandidateDateRange "7d" spans Shanghai-local today and the six preceding days', () => {
+  const range = computeCandidateDateRange({
+    preset: '7d',
+    now: new Date('2026-05-20T06:00:00Z'),  // = 2026-05-20 14:00 Shanghai
+    timeZone: 'Asia/Shanghai'
+  });
+  assert.deepEqual(range, { dateFrom: '2026-05-14', dateTo: '2026-05-20' });
+});
+
+test('computeCandidateDateRange afternoon-Shanghai is unaffected (control)', () => {
+  // Sanity check that the helper does not regress for times where the buggy
+  // UTC-based code happened to produce the correct date string.
+  const range = computeCandidateDateRange({
+    preset: 'today',
+    now: new Date('2026-05-20T06:00:00Z'),  // = 2026-05-20 14:00 Shanghai
+    timeZone: 'Asia/Shanghai'
+  });
+  assert.deepEqual(range, { dateFrom: '2026-05-20', dateTo: '2026-05-20' });
+});
+
+test('computeCandidateDateRange falls back to today for an unknown preset', () => {
+  const range = computeCandidateDateRange({
+    preset: '__unknown__',
+    now: new Date('2026-05-20T06:00:00Z'),
+    timeZone: 'Asia/Shanghai'
+  });
+  assert.deepEqual(range, { dateFrom: '2026-05-20', dateTo: '2026-05-20' });
+});
+
+test('describeCandidateExportButtonState disables when 0 selected', () => {
+  const s = describeCandidateExportButtonState({ selectedCount: 0, limit: 5000 });
+  assert.equal(s.disabled, true);
+  assert.equal(s.reason, 'empty');
+});
+
+test('describeCandidateExportButtonState disables and reports the limit when over cap', () => {
+  const s = describeCandidateExportButtonState({ selectedCount: 5001, limit: 5000 });
+  assert.equal(s.disabled, true);
+  assert.equal(s.reason, 'over_limit');
+});
+
+test('describeCandidateExportButtonState enables when 1<=N<=limit', () => {
+  assert.deepEqual(
+    describeCandidateExportButtonState({ selectedCount: 1, limit: 5000 }),
+    { disabled: false, reason: null }
+  );
+  assert.deepEqual(
+    describeCandidateExportButtonState({ selectedCount: 5000, limit: 5000 }),
+    { disabled: false, reason: null }
+  );
+});
 
 test('candidate UI helpers format lifecycle and resume labels', () => {
   assert.equal(formatLifecycleStatus('responded'), '已回复');

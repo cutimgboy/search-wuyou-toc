@@ -896,6 +896,14 @@ input[type="radio"] {
   box-shadow: var(--shadow-surface);
 }
 
+/* Allow .table-scroll inside .table-card to own the horizontal overflow.
+   Without min-width:0 the grid item's intrinsic min-content (the wide
+   max-content table) pushes the whole grid track past the viewport, the
+   body scrolls instead, and sticky columns appear stuck in place. */
+.table-card {
+  min-width: 0;
+}
+
 .card-header {
   display: flex;
   justify-content: space-between;
@@ -1288,7 +1296,50 @@ tbody tr:last-child td {
 }
 
 .table-scroll table {
-  min-width: 1160px;
+  width: max-content;
+  min-width: 100%;
+}
+
+.table-scroll table td,
+.table-scroll table th {
+  white-space: nowrap;
+}
+
+.table-scroll .sticky-col-left {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--card);
+  box-shadow: 2px 0 4px -2px rgba(0, 0, 0, 0.06);
+}
+
+.table-scroll .sticky-col-left-2 {
+  position: sticky;
+  left: 52px;
+  z-index: 2;
+  background: var(--card);
+  box-shadow: 2px 0 4px -2px rgba(0, 0, 0, 0.06);
+}
+
+.table-scroll .sticky-col-right {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  background: var(--card);
+  box-shadow: -2px 0 4px -2px rgba(0, 0, 0, 0.06);
+}
+
+.table-scroll thead .sticky-col-left,
+.table-scroll thead .sticky-col-left-2,
+.table-scroll thead .sticky-col-right {
+  z-index: 3;
+  background: var(--secondary);
+}
+
+.table-scroll tr:hover .sticky-col-left,
+.table-scroll tr:hover .sticky-col-left-2,
+.table-scroll tr:hover .sticky-col-right {
+  background: var(--primary-soft);
 }
 
 .table-actions {
@@ -1431,6 +1482,7 @@ tbody tr:last-child td {
  * -------------------------------------------------------------------------- */
 .candidate-filter-bar {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--space-4);
   margin-top: var(--space-5);
@@ -1446,6 +1498,61 @@ tbody tr:last-child td {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: var(--space-3);
+}
+
+.candidate-filter-date-row {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: flex-end;
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-4);
+}
+
+.candidate-date-btn-group {
+  display: inline-flex;
+  border-radius: var(--corner-sm);
+  overflow: hidden;
+  border: 1px solid var(--input);
+  height: var(--control-height-xs);
+}
+
+.candidate-date-btn {
+  padding: 0 var(--space-4);
+  border: none;
+  border-right: 1px solid var(--input);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.15s;
+  height: 100%;
+}
+
+.candidate-date-btn:last-child {
+  border-right: none;
+}
+
+.candidate-date-btn:hover {
+  background: var(--secondary);
+}
+
+.candidate-date-btn.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.candidate-date-sep {
+  display: flex;
+  align-items: center;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  height: var(--control-height-xs);
+  padding: 0 2px;
 }
 
 .candidate-filter-actions {
@@ -1477,6 +1584,39 @@ tbody tr:last-child td {
 
 .candidate-bulk-checkbox {
   flex-shrink: 0;
+}
+
+/* Inline yellow chip that floats above the table when the entire current page is
+   selected but the user might want to extend to "all filtered". Variant A from
+   docs/prds/candidate-list-export/prototype.html. */
+.candidate-export-chip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--corner-sm);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-border);
+  color: #8a6500;
+  font-size: 13px;
+}
+.candidate-export-chip-sep {
+  color: var(--muted-foreground);
+}
+.candidate-export-chip-link {
+  background: none;
+  border: none;
+  color: var(--primary);
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 13px;
+  padding: 0;
+}
+.candidate-export-chip-link:hover {
+  text-decoration: underline;
 }
 
 .candidate-chip-row {

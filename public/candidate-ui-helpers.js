@@ -249,6 +249,88 @@
     };
   }
 
+  function describeCandidateExportButtonState({ selectedCount, limit }) {
+    const n = Number(selectedCount) || 0;
+    const cap = Number(limit) || 0;
+    if (n <= 0) return { disabled: true, reason: 'empty' };
+    if (cap > 0 && n > cap) return { disabled: true, reason: 'over_limit' };
+    return { disabled: false, reason: null };
+  }
+
+  function shouldShowSelectAllFilteredChip({ visiblePageIds = [], selectedIds = [], filteredTotal = 0 } = {}) {
+    if (!visiblePageIds.length) return false;
+    if (!filteredTotal || filteredTotal <= 0) return false;
+    const selectedSet = new Set(selectedIds);
+    const allPageSelected = visiblePageIds.every((id) => selectedSet.has(id));
+    if (!allPageSelected) return false;
+    return selectedIds.length < filteredTotal;
+  }
+
+  function describeExportSelectionBreakdown({ selectedIds = [], filterIds = null } = {}) {
+    const total = selectedIds.length;
+    if (filterIds === null || filterIds === undefined) {
+      return { total, insideFilter: 0, outsideFilter: 0, filterKnown: false };
+    }
+    const filterSet = new Set(filterIds);
+    let inside = 0;
+    for (const id of selectedIds) {
+      if (filterSet.has(id)) inside += 1;
+    }
+    return {
+      total,
+      insideFilter: inside,
+      outsideFilter: total - inside,
+      filterKnown: true
+    };
+  }
+
+  function getCandidateNameColumnStickyClass({ selectColumnVisible } = {}) {
+    return selectColumnVisible ? 'sticky-col-left-2' : 'sticky-col-left';
+  }
+
+  const DATE_QUICK_OFFSETS = { today: 0, '3d': 2, '7d': 6 };
+
+  function formatDateInTimeZone(date, timeZone) {
+    const fmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    });
+    const parts = fmt.formatToParts(date).reduce((acc, p) => {
+      if (p.type !== 'literal') acc[p.type] = p.value;
+      return acc;
+    }, {});
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  }
+
+  function computeCandidateDateRange({ preset, now, timeZone = 'Asia/Shanghai' } = {}) {
+    const ref = now instanceof Date ? now : new Date();
+    const todayStr = formatDateInTimeZone(ref, timeZone);
+    const offset = DATE_QUICK_OFFSETS[preset] ?? 0;
+    // Anchor todayStr in UTC purely as a date arithmetic vehicle — the YYYY-MM-DD value
+    // is calendar-local; subtracting whole days via UTC math never crosses a DST boundary
+    // (and Asia/Shanghai has no DST since 1991 anyway).
+    const anchor = new Date(`${todayStr}T00:00:00Z`);
+    anchor.setUTCDate(anchor.getUTCDate() - offset);
+    const fromStr = anchor.toISOString().slice(0, 10);
+    return { dateFrom: fromStr, dateTo: todayStr };
+  }
+
+  function describeCandidatePageCheckboxState({ visibleIds = [], selectedIds = [] } = {}) {
+    if (!visibleIds.length) {
+      return { checked: false, indeterminate: false, disabled: true };
+    }
+    const selectedSet = new Set(selectedIds);
+    let hits = 0;
+    for (const id of visibleIds) {
+      if (selectedSet.has(id)) hits += 1;
+    }
+    if (hits === 0) return { checked: false, indeterminate: false, disabled: false };
+    if (hits === visibleIds.length) return { checked: true, indeterminate: false, disabled: false };
+    return { checked: false, indeterminate: true, disabled: false };
+  }
+
   function formatActionTitle(actionType) {
     const labels = {
       resume_request_sent: 'candidate.action.resumeRequestSent',
@@ -414,7 +496,13 @@
     buildCandidateEvaluation,
     buildResumePreviewUrl,
     isResumeDownloadable,
-    buildCandidateDownloadQuery
+    buildCandidateDownloadQuery,
+    describeCandidateExportButtonState,
+    describeCandidatePageCheckboxState,
+    describeExportSelectionBreakdown,
+    shouldShowSelectAllFilteredChip,
+    getCandidateNameColumnStickyClass,
+    computeCandidateDateRange
   };
 
   if (typeof module !== 'undefined' && module.exports) {

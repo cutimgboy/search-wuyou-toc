@@ -1,0 +1,174 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const ExcelJS = require('exceljs');
+
+const { buildCandidateExportWorkbook } = require('../src/services/excel-candidate-export');
+
+const SAMPLE_RECORD = {
+  id: 42,
+  name: '张三',
+  boss_encrypt_geek_id: 'enc_a1b2c3',
+  job_name: 'Java高级后端工程师',
+  age: '28岁',
+  education: '本科',
+  experience: '5年',
+  city: '北京',
+  lifecycle_status: 'responded',
+  phone: '138****8001',
+  wechat: 'zhangsan01',
+  created_at: '2026-05-18T01:32:00.000Z',
+  last_activity_at: '2026-05-20T06:21:00.000Z',
+  resume_received_at: '2026-05-19T08:45:00.000Z',
+  resume_request_count: 2,
+  guard_status: 'active',
+  plan_slot_type: 'greeting',
+  plan_slot_start_minute: 480,
+  plan_slot_end_minute: 600,
+  plan_slot_run_date: '2026-05-20',
+  hr_name: '王招聘'
+};
+
+async function readWorkbook(buffer) {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+  const sheet = wb.worksheets[0];
+  const headerRow = sheet.getRow(1).values.slice(1);
+  const firstDataRow = sheet.getRow(2).values.slice(1);
+  return { sheet, headerRow, firstDataRow };
+}
+
+test('produces a non-empty xlsx buffer', async () => {
+  const buffer = await buildCandidateExportWorkbook({
+    records: [SAMPLE_RECORD],
+    includeHrName: false,
+    timezone: 'Asia/Shanghai'
+  });
+  assert.ok(Buffer.isBuffer(buffer), 'should return a Buffer');
+  // xlsx magic bytes: PK\x03\x04 (zip header)
+  assert.equal(buffer[0], 0x50);
+  assert.equal(buffer[1], 0x4b);
+  assert.equal(buffer[2], 0x03);
+  assert.equal(buffer[3], 0x04);
+});
+
+test('includeHrName prepends "负责 HR" column at index 0', async () => {
+  const buffer = await buildCandidateExportWorkbook({
+    records: [SAMPLE_RECORD],
+    includeHrName: true,
+    timezone: 'Asia/Shanghai'
+  });
+  const { headerRow, firstDataRow } = await readWorkbook(buffer);
+  assert.equal(headerRow[0], '负责 HR');
+  assert.equal(firstDataRow[0], '王招聘');
+  // The candidate name should now be at index 1
+  assert.equal(headerRow[1], '候选人');
+  assert.equal(firstDataRow[1], '张三');
+});
+
+test('null / undefined / missing fields render as empty string (not "-" / "null")', async () => {
+  const sparseRecord = {
+    name: '李四',
+    boss_encrypt_geek_id: 'enc_x',
+    job_name: '面点师傅',
+    // age / education / experience / city / phone / wechat all missing
+    lifecycle_status: 'greeted',
+    guard_status: 'active',
+    resume_request_count: 0
+    // created_at / last_activity_at / resume_received_at all missing
+    // plan_slot_type missing => source_slot empty
+  };
+  const buffer = await buildCandidateExportWorkbook({
+    records: [sparseRecord],
+    includeHrName: false,
+    timezone: 'Asia/Shanghai'
+  });
+  const { sheet } = await readWorkbook(buffer);
+  const row = sheet.getRow(2);
+  // ExcelJS leaves undefined cells truly empty; reading them gives null/undefined.
+  // We accept empty string OR null/undefined (representing "no value written").
+  const isEmpty = (v) => v === '' || v === null || v === undefined;
+  // age (col 4), education (col 5), experience (col 6), city (col 7)
+  assert.ok(isEmpty(row.getCell(4).value), `age expected empty, got ${JSON.stringify(row.getCell(4).value)}`);
+  assert.ok(isEmpty(row.getCell(5).value));
+  assert.ok(isEmpty(row.getCell(6).value));
+  assert.ok(isEmpty(row.getCell(7).value));
+  // phone (col 9), wechat (col 10)
+  assert.ok(isEmpty(row.getCell(9).value));
+  assert.ok(isEmpty(row.getCell(10).value));
+  // 入库时间 (col 11), 最近互动 (col 12), 获得简历 (col 13)
+  assert.ok(isEmpty(row.getCell(11).value));
+  assert.ok(isEmpty(row.getCell(12).value));
+  assert.ok(isEmpty(row.getCell(13).value));
+  // 来源时段 (col 17)
+  assert.ok(isEmpty(row.getCell(17).value));
+  // resume_request_count = 0 stays as 0, not blank
+  assert.equal(row.getCell(14).value, 0);
+});
+
+test('empty records array produces a workbook with only the header row', async () => {
+  const buffer = await buildCandidateExportWorkbook({
+    records: [],
+    includeHrName: false,
+    timezone: 'Asia/Shanghai'
+  });
+  const { sheet, headerRow } = await readWorkbook(buffer);
+  assert.equal(headerRow[0], '候选人');
+  // No data rows beyond header
+  assert.equal(sheet.actualRowCount, 1);
+});
+
+test('data row carries every visible field intact and in order', async () => {
+  const buffer = await buildCandidateExportWorkbook({
+    records: [SAMPLE_RECORD],
+    includeHrName: false,
+    timezone: 'Asia/Shanghai'
+  });
+  const { firstDataRow } = await readWorkbook(buffer);
+  assert.deepEqual(firstDataRow, [
+    '张三',
+    'enc_a1b2c3',
+    'Java高级后端工程师',
+    '28岁',
+    '本科',
+    '5年',
+    '北京',
+    '已回复',                       // lifecycle_status localized (matches list page)
+    '138****8001',
+    'zhangsan01',
+    '2026/5/18 09:32:00',           // created_at in Asia/Shanghai, toLocaleString('zh-CN') format
+    '2026/5/20 14:21:00',           // last_activity_at
+    '2026/5/19 16:45:00',           // resume_received_at
+    2,
+    '正常',                         // guard_status localized
+    'Plan 调度',                    // next_step derivation for responded
+    '打招呼 08:00-10:00'            // source_slot: typeLabel + minutes range
+  ]);
+});
+
+test('header row matches list-page column order (non-admin)', async () => {
+  const buffer = await buildCandidateExportWorkbook({
+    records: [SAMPLE_RECORD],
+    includeHrName: false,
+    timezone: 'Asia/Shanghai'
+  });
+  const { headerRow } = await readWorkbook(buffer);
+  assert.deepEqual(headerRow, [
+    '候选人',
+    'Geek ID',
+    '当前岗位',
+    '年龄',
+    '最高学历',
+    '工作经验',
+    '期望城市',
+    '流程阶段',
+    '电话',
+    '微信',
+    '入库时间',
+    '最近互动时间',
+    '获得简历时间',
+    '索简历次数',
+    '风险标记',
+    '下一步来源',
+    '来源时段'
+  ]);
+});
