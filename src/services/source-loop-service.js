@@ -88,6 +88,7 @@ class SourceLoopService {
     llmEvaluator,
     aiFilterEvaluator = null,
     computeUsePushService = null,
+    portalIngestPushService = null,
     bossAuthStateService = null,
     targetCount = 5,
     maxSkips = 200,
@@ -107,6 +108,7 @@ class SourceLoopService {
     this.aiFilterEvaluator = aiFilterEvaluator
       || (llmEvaluator ? new AiFilterEvaluator({ llmEvaluator }) : null);
     this.computeUsePushService = computeUsePushService;
+    this.portalIngestPushService = portalIngestPushService;
     this.bossAuthStateService = bossAuthStateService;
     this.targetCount = targetCount;
     this.maxSkips = maxSkips;
@@ -1183,6 +1185,18 @@ class SourceLoopService {
 
       if (greetResult.greeted) {
         stats.greeted += 1;
+        // 打招呼成功立即异步推 portal sourcing-events:event_type=greet_sent。
+        // 智聊老链路没有这条事件类型,不重复推。
+        this.#asyncPushPortalGreetEvent({
+          runId,
+          jobContext,
+          bossEncryptGeekId,
+          candidateName,
+          parsedCard: parsed,
+          fullResumeText,
+          decision,
+          greetResult
+        });
       } else if (greetResult.alreadyChatting) {
         stats.alreadyChatting += 1;
       } else {
@@ -1784,6 +1798,54 @@ class SourceLoopService {
               stage: 'source_loop',
               message: `compute-use push succeeded: ${candidateName}`,
               payload: { bossEncryptGeekId, candidateName, scene: 'no_source_resume' }
+            }).catch(() => {});
+          }
+        })
+        .catch(() => { /* already logged inside service */ });
+    });
+  }
+
+  #asyncPushPortalGreetEvent({ runId, jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText, decision, greetResult }) {
+    if (!this.portalIngestPushService || typeof this.portalIngestPushService.pushGreetEvent !== 'function') {
+      return;
+    }
+    if (!this.portalIngestPushService.isEnabled?.()) {
+      return;
+    }
+    setImmediate(() => {
+      Promise.resolve()
+        .then(() => this.portalIngestPushService.pushGreetEvent({
+          jobContext,
+          bossEncryptGeekId,
+          candidateName,
+          parsedCard,
+          fullResumeText,
+          decision,
+          greetResult
+        }))
+        .then((result) => {
+          if (result && result.ok === false && !result.skipped) {
+            this.#recordEvent(runId, {
+              eventId: `source-loop-portal-greet-warn:${runId}:${bossEncryptGeekId}`,
+              eventType: 'source_loop_warning',
+              stage: 'source_loop',
+              message: `portal greet push failed: ${result.reason || result.message || result.code || 'unknown'}`,
+              payload: {
+                bossEncryptGeekId,
+                candidateName,
+                status: result.status || null,
+                code: result.code || null,
+                message: result.message || null,
+                reason: result.reason || null
+              }
+            }).catch(() => {});
+          } else if (result && result.ok === true) {
+            this.#recordEvent(runId, {
+              eventId: `source-loop-portal-greet-ok:${runId}:${bossEncryptGeekId}`,
+              eventType: 'portal_ingest_push_succeeded',
+              stage: 'source_loop',
+              message: `portal greet push succeeded: ${candidateName}`,
+              payload: { bossEncryptGeekId, candidateName, scene: 'greet_sent' }
             }).catch(() => {});
           }
         })

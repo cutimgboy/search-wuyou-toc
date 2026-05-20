@@ -59,6 +59,16 @@ function buildConfig(env = process.env) {
     computeUsePushUserUid: readOptionalEnv(env, 'COMPUTE_USE_PUSH_USER_UID'),
     computeUsePushMemberDataScope: readOptionalEnv(env, 'COMPUTE_USE_PUSH_MEMBER_DATA_SCOPE'),
     computeUsePushTimeoutMs: readNumberEnv(env, 'COMPUTE_USE_PUSH_TIMEOUT_MS', 10_000),
+    // Portal ingest 推送(/open/sourcing-events 单 endpoint),与智聊 compute_use 并行可独立开关。
+    // greet_sent/contact_collected/resume_downloaded 都走 sourcing-events;portal 收到
+    // contact_collected + 含联系方式时自动 fanout 到 intake 建档,不需要单独推 /open/applications。
+    portalIngestPushEnabled: readBooleanEnv(env, 'PORTAL_INGEST_PUSH_ENABLED', false),
+    portalIngestPushApiBase: readOptionalEnv(env, 'PORTAL_INGEST_PUSH_API_BASE'),
+    portalIngestPushEventsPath:
+      readOptionalEnv(env, 'PORTAL_INGEST_PUSH_EVENTS_PATH') || '/open/sourcing-events',
+    portalIngestPushAuthorization: readOptionalEnv(env, 'PORTAL_INGEST_PUSH_AUTHORIZATION'),
+    portalIngestPushTenantUid: readOptionalEnv(env, 'PORTAL_INGEST_PUSH_TENANT_UID'),
+    portalIngestPushTimeoutMs: readNumberEnv(env, 'PORTAL_INGEST_PUSH_TIMEOUT_MS', 10_000),
     // Tunnel subsystem (reverse SOCKS5 / cloud-browser egress).
     // Not part of first-pass customer delivery; stripped from packaged images.
     // Only set to true in supplier internal testing environments.

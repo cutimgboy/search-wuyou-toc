@@ -28,6 +28,7 @@ const { BrowserHealthTracker } = require('./services/browser-health-tracker');
 const { ChromeLauncher } = require('./services/chrome-launcher');
 const { buildBrowserStartupTargets } = require('./services/browser-startup-plan');
 const { ComputeUsePushService } = require('./services/compute-use-push-service');
+const { PortalIngestPushService } = require('./services/portal-ingest-push-service');
 const { DiagnosticsService } = require('./services/diagnostics-service');
 const { BossAuthStateService } = require('./services/boss-auth-state-service');
 const { RuntimeStateService } = require('./services/runtime-state-service');
@@ -121,6 +122,15 @@ const computeUsePushService = new ComputeUsePushService({
   timeoutMs: config.computeUsePushTimeoutMs
 });
 
+const portalIngestPushService = new PortalIngestPushService({
+  enabled: config.portalIngestPushEnabled,
+  apiBase: config.portalIngestPushApiBase,
+  eventsPath: config.portalIngestPushEventsPath,
+  authorization: config.portalIngestPushAuthorization,
+  tenantUid: config.portalIngestPushTenantUid,
+  timeoutMs: config.portalIngestPushTimeoutMs
+});
+
 const bossAuthStateService = new BossAuthStateService({ pool });
 
 const sourceLoopService = (config.sourceLoopEnabled && bossCliRunner)
@@ -129,6 +139,7 @@ const sourceLoopService = (config.sourceLoopEnabled && bossCliRunner)
     agentService,
     llmEvaluator: llmEvaluatorProxy,
     computeUsePushService,
+    portalIngestPushService,
     bossAuthStateService,
     targetCount: config.sourceLoopTargetCount,
     maxSkips: config.sourceLoopMaxSkips,
@@ -144,6 +155,7 @@ const followupLoopService = (config.sourceLoopEnabled && bossCliRunner)
     agentService,
     llmEvaluator: llmEvaluatorProxy,
     computeUsePushService,
+    portalIngestPushService,
     bossAuthStateService,
     maxThreads: config.followupLoopMaxThreads,
     threadDelayMin: config.loopDelayMin,
