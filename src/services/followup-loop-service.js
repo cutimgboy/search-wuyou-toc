@@ -472,6 +472,9 @@ class FollowupLoopService {
       // 一天被 skip 178 次,residual=1 永不归零)。
       let effectiveJobKey = jobKey;
       let effectiveJobContext = jobContext;
+      // 寻源定制:drain 跨 job,interactionTypes 必须按 thread 落到的 job 走自己的
+      // 配置;没匹配上(unknown encryptJobId / job 没配)就回到顶层 effective 默认。
+      let perThreadInteractionTypes = effectiveInteractionTypes;
       if (mode === 'inbox_drain') {
         const threadEncJobId = thread.encryptJobId || queuedThread.encryptJobId || '';
         const matchedJob = threadEncJobId
@@ -519,6 +522,13 @@ class FollowupLoopService {
         }
         effectiveJobKey = matchedJob.job_key;
         effectiveJobContext = matchedCtx;
+        const jobSourcing = inboxDrainContext?.sourcingByJobKey?.get(matchedJob.job_key);
+        const jobInteraction = jobSourcing && Array.isArray(jobSourcing.interactionTypes)
+          ? jobSourcing.interactionTypes.filter((t) => typeof t === 'string')
+          : null;
+        if (jobInteraction && jobInteraction.length > 0) {
+          perThreadInteractionTypes = jobInteraction;
+        }
       }
 
       await this.#processOneThread({
@@ -527,7 +537,7 @@ class FollowupLoopService {
         jobContext: effectiveJobContext,
         thread,
         mode,
-        interactionTypes: effectiveInteractionTypes,
+        interactionTypes: perThreadInteractionTypes,
         stats,
         runner
       });

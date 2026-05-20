@@ -1229,6 +1229,27 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     }
   });
 
+  app.patch('/api/jobs/:bossEncryptJobId/sourcing-customization', async (req, res, next) => {
+    try {
+      const item = await services.jobs.updateJobSourcingCustomization(
+        req.params.bossEncryptJobId,
+        req.body?.sourcingCustomization
+      );
+
+      if (!item) {
+        res.status(404).json({
+          error: 'job_not_found',
+          message: '未找到对应职位。'
+        });
+        return;
+      }
+
+      res.json({ item });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.patch('/api/jobs/:bossEncryptJobId/recommend-filters', async (req, res, next) => {
     try {
       const item = await services.jobs.updateJobRecommendFilters(

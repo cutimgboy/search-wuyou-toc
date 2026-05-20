@@ -225,6 +225,10 @@ const state = {
     savingFiltersSuccess: '',
     filtersExpanded: false,
     pendingFilters: null,
+    savingSourcing: false,
+    savingSourcingError: '',
+    savingSourcingSuccess: '',
+    pendingSourcing: null,
     cityPickerOpen: false,
     cityPickerQuery: '',
     cityPickerActiveProvince: ''
@@ -1028,6 +1032,10 @@ async function openJobDetailModal(bossEncryptJobId) {
     savingFiltersSuccess: '',
     filtersExpanded: false,
     pendingFilters: null,
+    savingSourcing: false,
+    savingSourcingError: '',
+    savingSourcingSuccess: '',
+    pendingSourcing: null,
     cityPickerOpen: false,
     cityPickerQuery: '',
     cityPickerActiveProvince: ''
@@ -1043,6 +1051,7 @@ async function openJobDetailModal(bossEncryptJobId) {
     state.jobDetailModal.loading = false;
     state.jobDetailModal.item = result.item;
     state.jobDetailModal.pendingFilters = normalizeFiltersForUI(result.item.recommend_filters || {});
+    state.jobDetailModal.pendingSourcing = normalizeSourcingForUI(result.item.sourcing_customization || {});
     render();
   } catch (error) {
     if (state.jobDetailModal.bossEncryptJobId !== bossEncryptJobId) {
@@ -1073,6 +1082,10 @@ function closeJobDetailModal() {
     savingFiltersSuccess: '',
     filtersExpanded: false,
     pendingFilters: null,
+    savingSourcing: false,
+    savingSourcingError: '',
+    savingSourcingSuccess: '',
+    pendingSourcing: null,
     cityPickerOpen: false,
     cityPickerQuery: '',
     cityPickerActiveProvince: ''
@@ -1878,6 +1891,82 @@ async function saveJobRecommendFilters() {
     state.jobDetailModal.savingFiltersError = error.message;
   } finally {
     state.jobDetailModal.savingFilters = false;
+    renderPreservingModalScroll();
+  }
+}
+
+const JOB_SOURCING_INTERACTION_ALLOWED = ['request_resume', 'exchange_phone', 'exchange_wechat'];
+
+function normalizeSourcingForUI(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const types = Array.isArray(src.interactionTypes)
+    ? src.interactionTypes.filter((t) => JOB_SOURCING_INTERACTION_ALLOWED.includes(t))
+    : [];
+  return {
+    interactionTypes: types,
+    rechatMaxScanDays: Number.isFinite(Number(src.rechatMaxScanDays)) ? Number(src.rechatMaxScanDays) : 7,
+    rechatConsecutiveOutboundLimit: Number.isFinite(Number(src.rechatConsecutiveOutboundLimit))
+      ? Number(src.rechatConsecutiveOutboundLimit)
+      : 3
+  };
+}
+
+function toggleJobSourcingInteractionType(type, checked) {
+  if (!JOB_SOURCING_INTERACTION_ALLOWED.includes(type)) return;
+  if (!state.jobDetailModal.pendingSourcing) {
+    state.jobDetailModal.pendingSourcing = normalizeSourcingForUI(state.jobDetailModal.item?.sourcing_customization || {});
+  }
+  const types = new Set(state.jobDetailModal.pendingSourcing.interactionTypes || []);
+  if (checked) types.add(type); else types.delete(type);
+  state.jobDetailModal.pendingSourcing.interactionTypes = JOB_SOURCING_INTERACTION_ALLOWED.filter((t) => types.has(t));
+  renderPreservingModalScroll();
+}
+
+function updateJobSourcingNumber(field, value) {
+  if (!state.jobDetailModal.pendingSourcing) {
+    state.jobDetailModal.pendingSourcing = normalizeSourcingForUI(state.jobDetailModal.item?.sourcing_customization || {});
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num)) return;
+  state.jobDetailModal.pendingSourcing[field] = num;
+}
+
+async function saveJobSourcingCustomization() {
+  if (!state.jobDetailModal.item || state.jobDetailModal.savingSourcing) {
+    return;
+  }
+  const pending = state.jobDetailModal.pendingSourcing || normalizeSourcingForUI({});
+  const payload = {
+    interactionTypes: Array.isArray(pending.interactionTypes)
+      ? pending.interactionTypes.filter((t) => JOB_SOURCING_INTERACTION_ALLOWED.includes(t))
+      : [],
+    rechatMaxScanDays: Number(pending.rechatMaxScanDays),
+    rechatConsecutiveOutboundLimit: Number(pending.rechatConsecutiveOutboundLimit)
+  };
+
+  state.jobDetailModal.savingSourcing = true;
+  state.jobDetailModal.savingSourcingError = '';
+  state.jobDetailModal.savingSourcingSuccess = '';
+  renderPreservingModalScroll();
+
+  try {
+    const result = await fetchJson(
+      `/api/jobs/${encodeURIComponent(state.jobDetailModal.bossEncryptJobId)}/sourcing-customization`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sourcingCustomization: payload })
+      }
+    );
+
+    state.jobDetailModal.item = result.item;
+    state.jobDetailModal.pendingSourcing = normalizeSourcingForUI(result.item.sourcing_customization || {});
+    state.jobDetailModal.savingSourcingSuccess = tt('toast.save.success');
+    setTimeout(() => { state.jobDetailModal.savingSourcingSuccess = ''; renderPreservingModalScroll(); }, 2000);
+  } catch (error) {
+    state.jobDetailModal.savingSourcingError = error.message;
+  } finally {
+    state.jobDetailModal.savingSourcing = false;
     renderPreservingModalScroll();
   }
 }
@@ -7936,13 +8025,63 @@ function renderJobReadinessBanner(item) {
   </div>`;
 }
 
+function renderJobSourcingCustomizationPanel(item) {
+  const pending = state.jobDetailModal.pendingSourcing
+    || normalizeSourcingForUI(item?.sourcing_customization || {});
+  const types = pending.interactionTypes || [];
+  const saving = state.jobDetailModal.savingSourcing;
+  return `
+    <section class="job-detail-section">
+      <div class="card-header">
+        <div>
+          <p class="eyebrow">${escapeHtml(tt('jobDetail.section.sourcing.eyebrow'))}</p>
+          <h4 class="card-title job-detail-section-title">${escapeHtml(tt('jobDetail.section.sourcing.title'))}</h4>
+        </div>
+        <button class="button-secondary" onclick="saveJobSourcingCustomization()" ${saving ? 'disabled' : ''}>
+          ${escapeHtml(saving ? tt('schedule.action.saving') : tt('jobDetail.section.sourcing.save'))}
+        </button>
+      </div>
+      <p class="card-subtitle job-detail-tip">${escapeHtml(tt('jobDetail.section.sourcing.tip'))}</p>
+      ${state.jobDetailModal.savingSourcingError ? `<div class="inline-status inline-status-error">${escapeHtml(state.jobDetailModal.savingSourcingError)}</div>` : ''}
+      ${state.jobDetailModal.savingSourcingSuccess ? `<div class="inline-status inline-status-success">${escapeHtml(state.jobDetailModal.savingSourcingSuccess)}</div>` : ''}
+      <div class="sm-field" style="margin-top:10px">
+        <span class="sm-label">${escapeHtml(tt('schedule.field.interactionTypes'))}</span>
+        <div class="checkbox-group" style="margin-top:6px">
+          <label class="checkbox-label"><input type="checkbox" ${types.includes('request_resume') ? 'checked' : ''} onchange="toggleJobSourcingInteractionType('request_resume', this.checked)" /> ${escapeHtml(tt('action.requestResume'))}</label>
+          <label class="checkbox-label"><input type="checkbox" ${types.includes('exchange_phone') ? 'checked' : ''} onchange="toggleJobSourcingInteractionType('exchange_phone', this.checked)" /> ${escapeHtml(tt('action.exchangePhone'))}</label>
+          <label class="checkbox-label"><input type="checkbox" ${types.includes('exchange_wechat') ? 'checked' : ''} onchange="toggleJobSourcingInteractionType('exchange_wechat', this.checked)" /> ${escapeHtml(tt('action.exchangeWechat'))}</label>
+        </div>
+      </div>
+      <div class="sm-row" style="margin-top:10px">
+        <label class="sm-field">
+          <span class="sm-label">${escapeHtml(tt('schedule.field.rechatScanDays'))}</span>
+          <div class="sm-input-group">
+            <input class="sm-input" type="number" min="1" max="30" value="${pending.rechatMaxScanDays ?? 7}"
+              onchange="updateJobSourcingNumber('rechatMaxScanDays', Number(this.value))" />
+            <span class="sm-input-suffix">${escapeHtml(tt('unit.days'))}</span>
+          </div>
+          <span class="sm-hint">${escapeHtml(tt('schedule.hint.rechatScan'))}</span>
+        </label>
+        <label class="sm-field">
+          <span class="sm-label">${escapeHtml(tt('schedule.field.rechatLimit'))}</span>
+          <div class="sm-input-group">
+            <input class="sm-input" type="number" min="1" max="10" value="${pending.rechatConsecutiveOutboundLimit ?? 3}"
+              onchange="updateJobSourcingNumber('rechatConsecutiveOutboundLimit', Number(this.value))" />
+            <span class="sm-input-suffix">${escapeHtml(tt('unit.times'))}</span>
+          </div>
+          <span class="sm-hint">${escapeHtml(tt('schedule.hint.rechatLimit'))}</span>
+        </label>
+      </div>
+    </section>
+  `;
+}
+
 function renderJobDetailModal() {
   if (!state.jobDetailModal.open) {
     return '';
   }
 
   const item = state.jobDetailModal.item;
-  const metadataEntries = item ? getJobMetadataEntries(item.sync_metadata) : [];
 
   return `
     <div class="modal-backdrop" onclick="closeJobDetailModal()">
@@ -7999,6 +8138,7 @@ function renderJobDetailModal() {
               ${state.jobDetailModal.savingFiltersSuccess ? `<div class="inline-status inline-status-success">${escapeHtml(state.jobDetailModal.savingFiltersSuccess)}</div>` : ''}
               ${state.jobDetailModal.filtersExpanded ? renderRecommendFiltersPanel(item) : ''}
             </section>
+            ${renderJobSourcingCustomizationPanel(item)}
             <section class="job-detail-section">
               <div class="card-header">
                 <div>
@@ -8054,55 +8194,11 @@ function renderJobDetailModal() {
               </div>
               <div class="job-detail-jd">${escapeHtml(item.jd_text || tt('jobDetail.section.jd.empty'))}</div>
             </section>
-            <section class="job-detail-section">
-              <div class="card-header">
-                <div>
-                  <p class="eyebrow">${escapeHtml(tt('jobDetail.section.metadata.eyebrow'))}</p>
-                  <h4 class="card-title job-detail-section-title">${escapeHtml(tt('jobDetail.section.metadata.title'))}</h4>
-                </div>
-              </div>
-              ${metadataEntries.length ? `
-                <div class="job-meta-grid">
-                  ${metadataEntries.map((entry) => `
-                    <div class="job-meta-item">
-                      <span class="muted">${entry.label}</span>
-                      <strong>${escapeHtml(entry.value)}</strong>
-                    </div>
-                  `).join('')}
-                </div>
-              ` : `<div class="empty-state">${escapeHtml(tt('jobDetail.section.metadata.empty'))}</div>`}
-            </section>
           </div>
         ` : ''}
       </section>
     </div>
   `;
-}
-
-function getJobMetadataEntries(metadata = {}) {
-  return Object.entries(metadata || {})
-    .filter(([, value]) => value !== null && value !== undefined && value !== '')
-    .map(([key, value]) => ({
-      label: formatMetadataLabel(key),
-      value: typeof value === 'string' ? value : JSON.stringify(value)
-    }));
-}
-
-function formatMetadataLabel(key) {
-  const keyMap = {
-    bossBrandName: 'jobDetail.metaField.brandName',
-    brandName: 'jobDetail.metaField.brandName',
-    experienceRequirement: 'jobDetail.metaField.experienceRequirement',
-    degreeRequirement: 'jobDetail.metaField.degreeRequirement',
-    recruiterName: 'jobDetail.metaField.recruiterName',
-    bossJobType: 'jobDetail.metaField.bossJobType',
-    bossDepartment: 'jobDetail.metaField.bossDepartment',
-    address: 'jobDetail.metaField.address',
-    keywords: 'jobDetail.metaField.keywords',
-    welfareTags: 'jobDetail.metaField.welfareTags'
-  };
-
-  return keyMap[key] ? tt(keyMap[key]) : key;
 }
 
 function escapeHtml(value) {

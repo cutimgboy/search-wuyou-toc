@@ -349,9 +349,19 @@ class PlanDispatcherService {
   // 注意：jobs 表 status 默认值是 'open'(不是 'active' —— 'active' 是 hr_accounts/
   // boss_accounts/plans 的用法)。最初写错过一次，导致 drain 进入"无 active job"分支
   // 默默清掉 inbox_drain_pending 标记,生产现场表现为"红点完全不消"。
+  async #getJobSourcingCustomization(jobId) {
+    if (!jobId) return null;
+    const result = await this.pool.query(
+      'select sourcing_customization from jobs where id = $1 limit 1',
+      [jobId]
+    );
+    const value = result.rows[0]?.sourcing_customization;
+    return value && typeof value === 'object' ? value : null;
+  }
+
   async #listHrActiveJobs(hrAccountId) {
     const result = await this.pool.query(
-      `select id, job_key, boss_encrypt_job_id
+      `select id, job_key, boss_encrypt_job_id, sourcing_customization
          from jobs
         where hr_account_id = $1 and status = 'open'
         order by id asc`,
@@ -998,6 +1008,10 @@ class PlanDispatcherService {
 
     const jobsByEncryptId = new Map();
     const jobContextByJobKey = new Map();
+    // 寻源定制：drain 跨 job,interactionTypes 必须按 thread 落到的 job 走自己的
+    // 配置(在 followup-loop per-thread 路由后查 Map)。没有定制的 job 由 loop
+    // 里兜底 ['request_resume'](与现状一致)。
+    const sourcingByJobKey = new Map();
     for (const j of hrJobs) {
       if (j.boss_encrypt_job_id) {
         jobsByEncryptId.set(j.boss_encrypt_job_id, j);
@@ -1007,6 +1021,9 @@ class PlanDispatcherService {
         jobContextByJobKey.set(j.job_key, ctx);
       } catch (_) {
         // job_not_found 等单 job 失败不阻塞整个 drain,该 job 的 thread 走 unknown 兜底
+      }
+      if (j.sourcing_customization && typeof j.sourcing_customization === 'object') {
+        sourcingByJobKey.set(j.job_key, j.sourcing_customization);
       }
     }
 
@@ -1070,7 +1087,7 @@ class PlanDispatcherService {
         // 完整的稳定范围,scroll 命中率接近 100%。大积压(>30)由 dispatcher post-peek 自动
         // 续 drain(每轮取新鲜 snapshot),slot 切换由 enterSlot carry-over 兜底,不丢量。
         maxThreads: this.inboxDrainMaxThreads || 30,
-        inboxDrainContext: { jobsByEncryptId, jobContextByJobKey }
+        inboxDrainContext: { jobsByEncryptId, jobContextByJobKey, sourcingByJobKey }
       };
       if (this.taskLock?.heartbeat) {
         drainArgs.heartbeat = () => this.taskLock.heartbeat(runId);
@@ -1328,11 +1345,26 @@ class PlanDispatcherService {
       } else if (slotType === 'followup' && this.followupLoopService) {
         const followupArgs = { runId, jobKey, mode: 'followup', bossCliRunner: perInstanceRunner };
         // plan_slot_jobs.metadata.interactionTypes 已经在 buildSnapshotJobs 阶段冻进 jobEntry,
-        // 这里按"每岗位独立交互方式"透传给 followupLoopService。空/缺失时 followupLoopService
-        // 自己会兜底 ['request_resume'],跟自动化调度路径(scheduler-service 894)的行为对齐。
-        const jobInteraction = jobEntry?.metadata?.interactionTypes;
-        if (Array.isArray(jobInteraction) && jobInteraction.length > 0) {
+        // 这里按"每岗位独立交互方式"透传给 followupLoopService。slot 没单独配 → 回落到
+        // 岗位寻源定制(jobs.sourcing_customization),再缺 → followupLoopService 自己兜底
+        // ['request_resume']/默认 rechat 配置,跟自动化调度路径(scheduler-service 894)对齐。
+        const jobSourcing = await this.#getJobSourcingCustomization(jobEntry.job_id);
+        const slotInteraction = jobEntry?.metadata?.interactionTypes;
+        const jobInteraction = jobSourcing && Array.isArray(jobSourcing.interactionTypes)
+          ? jobSourcing.interactionTypes
+          : null;
+        if (Array.isArray(slotInteraction) && slotInteraction.length > 0) {
+          followupArgs.interactionTypes = slotInteraction;
+        } else if (jobInteraction && jobInteraction.length > 0) {
           followupArgs.interactionTypes = jobInteraction;
+        }
+        if (jobSourcing) {
+          if (Number.isFinite(Number(jobSourcing.rechatMaxScanDays))) {
+            followupArgs.rechatMaxScanDays = Number(jobSourcing.rechatMaxScanDays);
+          }
+          if (Number.isFinite(Number(jobSourcing.rechatConsecutiveOutboundLimit))) {
+            followupArgs.rechatConsecutiveOutboundLimit = Number(jobSourcing.rechatConsecutiveOutboundLimit);
+          }
         }
         if (this.taskLock?.heartbeat) {
           followupArgs.heartbeat = () => this.taskLock.heartbeat(runId);

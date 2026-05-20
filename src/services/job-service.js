@@ -66,6 +66,7 @@ class JobService {
           j.tag_filters,
           j.resume_keyword_filters,
           j.ai_filter_config,
+          j.sourcing_customization,
           j.sync_metadata,
           j.last_synced_at,
           count(jc.id)::int as candidate_count,
@@ -215,6 +216,39 @@ class JobService {
           custom_requirement,
           enterprise_knowledge,
           recommend_filters,
+          sync_metadata,
+          last_synced_at
+      `,
+      [bossEncryptJobId, normalized ? JSON.stringify(normalized) : null]
+    );
+
+    return result.rows[0] || null;
+  }
+
+  async updateJobSourcingCustomization(bossEncryptJobId, customization) {
+    const normalized = sanitizeSourcingCustomization(customization);
+    const result = await this.pool.query(
+      `
+        update jobs
+        set sourcing_customization = $2,
+            updated_at = now()
+        where boss_encrypt_job_id = $1
+        returning
+          id,
+          job_key,
+          boss_encrypt_job_id,
+          job_name,
+          city,
+          salary,
+          status,
+          jd_text,
+          custom_requirement,
+          enterprise_knowledge,
+          recommend_filters,
+          tag_filters,
+          resume_keyword_filters,
+          ai_filter_config,
+          sourcing_customization,
           sync_metadata,
           last_synced_at
       `,
@@ -429,4 +463,42 @@ function normalizeCustomRequirement(value) {
 
   const normalized = String(value).trim();
   return normalized || null;
+}
+
+const SOURCING_INTERACTION_TYPES_ALLOWED = new Set([
+  'request_resume',
+  'exchange_phone',
+  'exchange_wechat'
+]);
+
+// 边界值与前端 schedule modal 对齐：min/max 校验在那边做了，service 层只保留
+// 数值合理性兜底，避免脏数据穿到 followup-loop 里把 BOSS 端弄崩。
+const SOURCING_RECHAT_SCAN_DAYS_MIN = 1;
+const SOURCING_RECHAT_SCAN_DAYS_MAX = 30;
+const SOURCING_RECHAT_LIMIT_MIN = 1;
+const SOURCING_RECHAT_LIMIT_MAX = 10;
+
+function sanitizeSourcingCustomization(value) {
+  if (!value || typeof value !== 'object') return null;
+  const out = {};
+  if (Array.isArray(value.interactionTypes)) {
+    const seen = new Set();
+    const types = [];
+    for (const t of value.interactionTypes) {
+      if (SOURCING_INTERACTION_TYPES_ALLOWED.has(t) && !seen.has(t)) {
+        seen.add(t);
+        types.push(t);
+      }
+    }
+    if (types.length) out.interactionTypes = types;
+  }
+  const scan = Number(value.rechatMaxScanDays);
+  if (Number.isFinite(scan) && scan >= SOURCING_RECHAT_SCAN_DAYS_MIN && scan <= SOURCING_RECHAT_SCAN_DAYS_MAX) {
+    out.rechatMaxScanDays = Math.round(scan);
+  }
+  const limit = Number(value.rechatConsecutiveOutboundLimit);
+  if (Number.isFinite(limit) && limit >= SOURCING_RECHAT_LIMIT_MIN && limit <= SOURCING_RECHAT_LIMIT_MAX) {
+    out.rechatConsecutiveOutboundLimit = Math.round(limit);
+  }
+  return Object.keys(out).length ? out : null;
 }
