@@ -29,6 +29,7 @@ class FollowupLoopService {
     llmEvaluator,
     aiFilterEvaluator = null,
     computeUsePushService = null,
+    portalIngestPushService = null,
     bossAuthStateService = null,
     projectRoot = path.resolve(__dirname, '..', '..'),
     maxThreads = 20,
@@ -52,6 +53,7 @@ class FollowupLoopService {
     this.aiFilterEvaluator = aiFilterEvaluator
       || (llmEvaluator ? new AiFilterEvaluator({ llmEvaluator }) : null);
     this.computeUsePushService = computeUsePushService;
+    this.portalIngestPushService = portalIngestPushService;
     this.bossAuthStateService = bossAuthStateService;
     this.projectRoot = projectRoot;
     this.maxThreads = maxThreads;
@@ -1961,7 +1963,10 @@ class FollowupLoopService {
         });
       }
 
-      // Async push contact info to external platform (fire-and-forget)
+      // Async push contact info to external platform (fire-and-forget)。
+      // 两条链路并行:智聊老接口仍走 #asyncPushFollowupUpdate;portal 改走
+      // /open/sourcing-events 的 contact_collected,portal 内部会自动 fanout 到
+      // intake 完成 candidate + application 建档。
       if (phoneValue || wechatValue) {
         this.#asyncPushFollowupUpdate({
           runId,
@@ -1973,6 +1978,17 @@ class FollowupLoopService {
           phone: phoneValue || '',
           wechat: wechatValue || '',
           scene: phoneValue && wechatValue ? 'contact_both' : (phoneValue ? 'contact_phone' : 'contact_wechat'),
+          stage
+        });
+        this.#asyncPushPortalContactCollected({
+          runId,
+          jobContext,
+          bossEncryptGeekId: encryptUid,
+          sourceChannelId,
+          resumePanel,
+          candidateName,
+          phone: phoneValue || '',
+          wechat: wechatValue || '',
           stage
         });
       }
@@ -2359,7 +2375,9 @@ class FollowupLoopService {
       }
     });
 
-    // Async push resume download info to external platform (fire-and-forget)
+    // Async push resume download info to external platform (fire-and-forget)。
+    // 智聊侧带 attachment 拼成 followup update;portal 侧只推 contact_collected
+    // (附件路径未来另起 endpoint,这里不强行塞)。
     this.#asyncPushFollowupUpdate({
       runId,
       jobContext,
@@ -2375,6 +2393,19 @@ class FollowupLoopService {
       scene: 'resume_downloaded',
       stage: 'followup_loop'
     });
+    if (resumePanel?.phone || resumePanel?.wechat || resumePanel?.email) {
+      this.#asyncPushPortalContactCollected({
+        runId,
+        jobContext,
+        bossEncryptGeekId: encryptUid,
+        sourceChannelId,
+        resumePanel,
+        candidateName,
+        phone: resumePanel?.phone || '',
+        wechat: resumePanel?.wechat || '',
+        stage: 'followup_loop'
+      });
+    }
 
     // Step 7: Close resume detail page after successful download
     await this.#waitBeforeClosingResumePreview();
@@ -2914,6 +2945,58 @@ class FollowupLoopService {
               stage,
               message: `compute-use push succeeded (${scene}): ${candidateName}`,
               payload: { bossEncryptGeekId, candidateName, scene }
+            }).catch(() => {});
+          }
+        })
+        .catch(() => { /* already logged inside service */ });
+    });
+  }
+
+  #asyncPushPortalContactCollected({ runId, jobContext, bossEncryptGeekId, sourceChannelId = '', resumePanel = null, candidateName, phone = '', wechat = '', stage = 'followup_loop' }) {
+    if (!this.portalIngestPushService || typeof this.portalIngestPushService.pushContactCollected !== 'function') {
+      return;
+    }
+    if (!this.portalIngestPushService.isEnabled?.()) {
+      return;
+    }
+    if (!jobContext) {
+      return;
+    }
+    setImmediate(() => {
+      Promise.resolve()
+        .then(() => this.portalIngestPushService.pushContactCollected({
+          jobContext,
+          bossEncryptGeekId,
+          sourceChannelId,
+          resumePanel,
+          candidateName,
+          phone,
+          wechat,
+          occurredAt: new Date().toISOString()
+        }))
+        .then((result) => {
+          if (result && result.ok === false && !result.skipped) {
+            this.#recordEvent(runId, {
+              eventId: `followup-portal-contact-warn:${runId}:${bossEncryptGeekId}`,
+              eventType: 'followup_loop_warning',
+              stage,
+              message: `portal contact_collected push failed: ${result.reason || result.message || result.code || 'unknown'}`,
+              payload: {
+                bossEncryptGeekId,
+                candidateName,
+                status: result.status || null,
+                code: result.code || null,
+                message: result.message || null,
+                reason: result.reason || null
+              }
+            }).catch(() => {});
+          } else if (result && result.ok === true) {
+            this.#recordEvent(runId, {
+              eventId: `followup-portal-contact-ok:${runId}:${bossEncryptGeekId}`,
+              eventType: 'portal_ingest_push_succeeded',
+              stage,
+              message: `portal contact_collected push succeeded: ${candidateName}`,
+              payload: { bossEncryptGeekId, candidateName, scene: 'contact_collected' }
             }).catch(() => {});
           }
         })
