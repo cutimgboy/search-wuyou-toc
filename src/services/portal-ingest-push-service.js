@@ -1,0 +1,359 @@
+const DEFAULT_TIMEOUT_MS = 10_000;
+const DEFAULT_SOURCE_LABEL = 'Boss直聘';
+const DEFAULT_SOURCE_CODE = 'boss_zhipin';
+const DEFAULT_CHANNEL_CODE = 'boss_app';
+
+// Portal /open/sourcing-events 推送服务。与老智聊 ComputeUsePushService 并行,
+// 单 endpoint 承接打招呼 + 拿到联系方式两类事件:
+//   - greet_sent: 打招呼成功(无联系方式,仅记流水)
+//   - contact_collected: 拿到联系方式(portal 自动 fanout 到 intake 建档,
+//     创建 candidate + application + 回填 SourcingLead/SourcingEvent ids)
+//
+// Portal 端 fanout 条件:event_type=contact_collected + candidate.name 非空 +
+// 至少含 phone/email/wechat 之一 + payload 不带 candidate_id/application_id。
+class PortalIngestPushService {
+  constructor({
+    enabled = false,
+    apiBase,
+    eventsPath = '/open/sourcing-events',
+    authorization,
+    tenantUid,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    sourceLabel = DEFAULT_SOURCE_LABEL,
+    sourceCode = DEFAULT_SOURCE_CODE,
+    channelCode = DEFAULT_CHANNEL_CODE,
+    requestImpl = fetch,
+    logger = console
+  } = {}) {
+    this.enabled = Boolean(enabled);
+    this.apiBase = typeof apiBase === 'string' ? apiBase.replace(/\/+$/, '') : '';
+    this.eventsPath = ensureLeadingSlash(eventsPath);
+    this.authorization = authorization || '';
+    this.tenantUid = tenantUid || '';
+    this.timeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS;
+    this.sourceLabel = sourceLabel || DEFAULT_SOURCE_LABEL;
+    this.sourceCode = sourceCode || DEFAULT_SOURCE_CODE;
+    this.channelCode = channelCode || DEFAULT_CHANNEL_CODE;
+    this.requestImpl = requestImpl;
+    this.logger = logger || { warn: () => {}, info: () => {}, error: () => {} };
+  }
+
+  isEnabled() {
+    if (!this.enabled) return false;
+    if (!this.apiBase) return false;
+    if (!this.authorization) return false;
+    if (!this.tenantUid) return false;
+    return true;
+  }
+
+  pushGreetEvent(input) {
+    return this.#dispatch('portal_greet', () => this.#buildGreetEventPayload(input));
+  }
+
+  pushContactCollected(input) {
+    return this.#dispatch('portal_contact_collected', () => this.#buildContactPayload(input));
+  }
+
+  async #dispatch(scene, buildPayload) {
+    if (!this.isEnabled()) {
+      return { ok: false, skipped: true, reason: 'portal_ingest_push_disabled' };
+    }
+    let payload;
+    try {
+      payload = buildPayload();
+    } catch (error) {
+      this.#logWarn(`${scene}_payload_build_failed: ${error.message}`);
+      return { ok: false, reason: `payload_build_failed:${error.message}` };
+    }
+    if (!payload) {
+      return { ok: false, skipped: true, reason: 'empty_payload' };
+    }
+    if (!payload.external_account_login || !payload.external_position_code) {
+      return { ok: false, skipped: true, reason: 'sourcing_context_missing' };
+    }
+    return this.#send(payload, scene);
+  }
+
+  async #send(payload, scene) {
+    const url = `${this.apiBase}${this.eventsPath}`;
+    const headers = {
+      'Content-Type': 'application/json',
+      'Authorization': this.#normalizeAuthorization(this.authorization)
+    };
+    if (payload.request_id) {
+      headers['X-Trace-Id'] = payload.request_id;
+    }
+
+    const fetchOptions = {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload)
+    };
+
+    if (this.timeoutMs > 0 && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+      fetchOptions.signal = AbortSignal.timeout(this.timeoutMs);
+    }
+
+    try {
+      const response = await this.requestImpl(url, fetchOptions);
+      if (!response.ok) {
+        const text = await response.text().catch(() => '');
+        this.#logWarn(`${scene}_push_non_ok: status=${response.status} body=${text.slice(0, 200)}`);
+        return { ok: false, status: response.status, reason: 'non_ok_response' };
+      }
+      let body = null;
+      try { body = await response.json(); } catch (_) { body = null; }
+      if (body && body.code !== undefined && body.code !== null && String(body.code) !== '0') {
+        this.#logWarn(`${scene}_push_business_error: code=${body.code} message=${body.message || ''}`);
+        return { ok: false, status: response.status, code: body.code, message: body.message };
+      }
+      if (body && body.success === false) {
+        this.#logWarn(`${scene}_push_business_error: success=false message=${body.message || body.msg || ''}`);
+        return { ok: false, status: response.status, message: body.message || body.msg || 'success_false' };
+      }
+      return { ok: true, status: response.status, body };
+    } catch (error) {
+      this.#logWarn(`${scene}_push_request_failed: ${error.message}`);
+      return { ok: false, reason: `request_failed:${error.message}` };
+    }
+  }
+
+  #normalizeAuthorization(value) {
+    const trimmed = String(value || '').trim();
+    if (!trimmed) return '';
+    if (/^bearer\s+/i.test(trimmed)) return trimmed;
+    return `Bearer ${trimmed}`;
+  }
+
+  #logWarn(message) {
+    try {
+      (this.logger.warn || this.logger.info || (() => {})).call(this.logger, `[portal-ingest-push] ${message}`);
+    } catch (_) { /* ignore */ }
+  }
+
+  #buildGreetEventPayload({ jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText, decision, greetResult, occurredAt } = {}) {
+    const sourcingContext = resolveSourcingContext(jobContext);
+    if (!sourcingContext) return {};
+
+    const name = normalizeText(candidateName) || normalizeText(parsedCard?.name);
+    if (!name && !bossEncryptGeekId) return null;
+    // greet 事件没有联系方式作为去重 key,用 bossEncryptGeekId 兜底;只有名字时退化为 name 前缀
+    const candidateKey = normalizeText(bossEncryptGeekId) || `name:${name}`;
+    const eventTime = occurredAt || greetResult?.occurredAt || new Date().toISOString();
+    const requestId = buildRequestId({
+      scene: 'source_loop_greet_sent',
+      externalAccountLogin: sourcingContext.externalAccountLogin,
+      externalPositionCode: sourcingContext.externalPositionCode,
+      bossEncryptGeekId: candidateKey,
+      contactKey: ''
+    });
+
+    return stripEmptyFields({
+      request_id: requestId,
+      tenant_id: this.tenantUid,
+      platform: 'boss',
+      external_account_login: sourcingContext.externalAccountLogin,
+      external_position_code: sourcingContext.externalPositionCode,
+      external_position_title: normalizeText(jobContext?.jobName),
+      external_position_city: normalizeText(jobContext?.city),
+      external_position_salary: normalizeText(jobContext?.salary),
+      source_external_candidate_id: normalizeText(bossEncryptGeekId),
+      event_type: 'greet_sent',
+      event_time: eventTime,
+      candidate: stripEmptyFields({
+        name,
+        city: normalizeText(parsedCard?.city),
+        education: normalizeText(parsedCard?.education),
+        current_company: normalizeText(parsedCard?.company),
+        current_position: normalizeText(parsedCard?.position),
+        experience: normalizeText(parsedCard?.experience)
+      }),
+      extra: stripEmptyFields({
+        source: this.sourceLabel,
+        source_code: this.sourceCode,
+        channel_code: this.channelCode,
+        scene: 'source_loop_greet_sent',
+        occurred_at: eventTime,
+        job_key: normalizeText(jobContext?.jobKey),
+        job_name: normalizeText(jobContext?.jobName),
+        boss_job_id: sourcingContext.externalPositionCode,
+        hr_account_id: jobContext?.hrAccountId || null,
+        hr_account_name: normalizeText(jobContext?.hrAccountName),
+        boss_login_name: normalizeText(jobContext?.bossLoginName),
+        school: normalizeText(parsedCard?.school),
+        education: normalizeText(parsedCard?.education),
+        experience: normalizeText(parsedCard?.experience),
+        resume_text: fullResumeText ? String(fullResumeText).slice(0, 4000) : '',
+        greet_result: greetResult ? stripEmptyFields({
+          greeted: greetResult.greeted === true,
+          already_chatting: greetResult.alreadyChatting === true,
+          result_text: normalizeText(greetResult.resultText),
+          reason: normalizeText(greetResult.reason)
+        }) : null,
+        decision: decision ? stripEmptyFields({
+          action: decision.action,
+          tier: decision.tier,
+          reason: decision.reason
+        }) : null
+      })
+    });
+  }
+
+  #buildContactPayload({ jobContext, bossEncryptGeekId, sourceChannelId, candidateName, phone, wechat, resumePanel, attachment, occurredAt } = {}) {
+    const sourcingContext = resolveSourcingContext(jobContext);
+    if (!sourcingContext) return {};
+    if (!bossEncryptGeekId) return null;
+
+    const normalizedPhone = normalizePhone(phone);
+    const normalizedEmail = normalizeText(resumePanel?.email);
+    const normalizedWechat = normalizeText(wechat) || normalizeText(resumePanel?.wechat);
+    const name = normalizeText(candidateName) || normalizeText(resumePanel?.name);
+    if (!name) return null;
+    // portal fanout 需要 candidate 含 phone/email/wechat 至少一项;否则推过去也不会建档
+    const hasContact = Boolean(normalizedPhone || normalizedEmail || normalizedWechat);
+    if (!hasContact) return null;
+
+    const contactKey = normalizedPhone
+      ? `phone:${normalizedPhone}`
+      : normalizedEmail
+        ? `email:${normalizedEmail}`
+        : `wechat:${normalizedWechat}`;
+    const eventTime = occurredAt || new Date().toISOString();
+    const requestId = buildRequestId({
+      scene: 'contact_collected',
+      externalAccountLogin: sourcingContext.externalAccountLogin,
+      externalPositionCode: sourcingContext.externalPositionCode,
+      bossEncryptGeekId,
+      contactKey
+    });
+
+    return stripEmptyFields({
+      request_id: requestId,
+      tenant_id: this.tenantUid,
+      platform: 'boss',
+      external_account_login: sourcingContext.externalAccountLogin,
+      external_position_code: sourcingContext.externalPositionCode,
+      external_position_title: normalizeText(jobContext?.jobName),
+      external_position_city: normalizeText(jobContext?.city),
+      external_position_salary: normalizeText(jobContext?.salary),
+      source_external_candidate_id: normalizeText(bossEncryptGeekId),
+      event_type: 'contact_collected',
+      event_time: eventTime,
+      candidate: stripEmptyFields({
+        name,
+        phone: normalizedPhone,
+        email: normalizedEmail,
+        wechat: normalizedWechat,
+        city: normalizeText(resumePanel?.city),
+        education: normalizeText(resumePanel?.degree),
+        current_company: normalizeText(resumePanel?.company),
+        current_position: normalizeText(resumePanel?.position),
+        experience: normalizeText(resumePanel?.experience)
+      }),
+      extra: stripEmptyFields({
+        source: this.sourceLabel,
+        source_code: this.sourceCode,
+        channel_code: this.channelCode,
+        scene: 'followup_loop_contact_collected',
+        occurred_at: eventTime,
+        job_key: normalizeText(jobContext?.jobKey),
+        job_name: normalizeText(jobContext?.jobName),
+        boss_job_id: sourcingContext.externalPositionCode,
+        hr_account_id: jobContext?.hrAccountId || null,
+        hr_account_name: normalizeText(jobContext?.hrAccountName),
+        boss_login_name: normalizeText(jobContext?.bossLoginName),
+        source_channel_id: normalizeIdValue(sourceChannelId),
+        school: normalizeText(resumePanel?.school),
+        attachment: buildAttachmentExtra(attachment, occurredAt)
+      })
+    });
+  }
+}
+
+function ensureLeadingSlash(p) {
+  return typeof p === 'string' && p.startsWith('/') ? p : `/${p || ''}`;
+}
+
+function resolveSourcingContext(jobContext) {
+  const externalAccountLogin = normalizeText(jobContext?.externalAccountLogin)
+    || normalizeText(jobContext?.bossLoginName)
+    || normalizeText(jobContext?.bossAccountLogin)
+    || normalizeText(jobContext?.userEmail);
+  const externalPositionCode = normalizeText(jobContext?.bossEncryptJobId);
+  if (!externalAccountLogin || !externalPositionCode) return null;
+  return { externalAccountLogin, externalPositionCode };
+}
+
+function buildRequestId({ scene, externalAccountLogin, externalPositionCode, bossEncryptGeekId, contactKey }) {
+  return [
+    normalizeText(scene),
+    normalizeText(externalAccountLogin),
+    normalizeText(externalPositionCode),
+    normalizeText(bossEncryptGeekId),
+    normalizeText(contactKey)
+  ].filter(Boolean).join(':');
+}
+
+function normalizePhone(value) {
+  return normalizeText(value).replace(/\D/g, '');
+}
+
+function buildAttachmentExtra(attachment, occurredAt) {
+  if (!attachment || !attachment.fileName) return null;
+  return stripEmptyFields({
+    file_name: attachment.fileName,
+    url: attachment.url || '',
+    upload_time: formatDateTime(attachment.uploadTime || occurredAt || new Date()),
+    file_type: attachment.fileType || 'application/pdf'
+  });
+}
+
+function normalizeText(value) {
+  if (typeof value !== 'string') return '';
+  return value.trim();
+}
+
+function normalizeIdValue(value) {
+  if (value === undefined || value === null) return '';
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? String(value) : '';
+  }
+  if (typeof value === 'string') {
+    return value.trim();
+  }
+  return '';
+}
+
+function formatDateTime(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return typeof value === 'string' ? value.trim() : '';
+  }
+
+  const formatter = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  });
+
+  return formatter.format(date).replace(',', '');
+}
+
+function stripEmptyFields(obj) {
+  const result = {};
+  for (const [key, value] of Object.entries(obj || {})) {
+    if (value === undefined || value === null) continue;
+    if (typeof value === 'string' && value.trim() === '') continue;
+    result[key] = value;
+  }
+  return result;
+}
+
+module.exports = {
+  PortalIngestPushService
+};
