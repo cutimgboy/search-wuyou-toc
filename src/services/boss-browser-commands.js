@@ -3133,6 +3133,25 @@ async function markCandidateUnfit({
   }
 
   // Step 2: 派发点击
+  // chat_dialog 模式下,BOSS 的 .not-fit-wrap 是 hover-展开的二次面板(实地探测:
+  // 内层 .not-fit-wrap[style="display:none"] 在 mouseenter 后才 transition 出可点击
+  // 区域)。dispatchMouseClick 把 mouseMoved + mousePressed + mouseReleased 背靠背
+  // 发出去,Vue 的 @mouseenter handler 还没跑完 click 就来了,实测候选人不会被标。
+  // 解决:hover 后等 700ms 让 Vue transition 完成,再 dispatchMouseClick。
+  // recommend_detail 不需要这步:那是个静态 dialog,btn-quxiao 在 .dialog-footer 上一直
+  // 可点,加 hover delay 只会拖慢推荐流。
+  if (isChat) {
+    try {
+      await cdpClient.sendCommand({
+        targetId,
+        urlPrefix,
+        method: 'Input.dispatchMouseEvent',
+        params: { type: 'mouseMoved', x: target.x, y: target.y, button: 'none' }
+      });
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    } catch (_) { /* hover 失败不阻塞,继续按 best-effort 点 */ }
+  }
+
   try {
     await cdpClient.dispatchMouseClick({
       targetId,
