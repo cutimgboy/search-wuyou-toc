@@ -31,6 +31,7 @@ const { BossContextStore } = require('../src/services/boss-context-store');
 const { BrowserInstanceManager } = require('../src/services/browser-instance-manager');
 const { FollowupLoopService } = require('../src/services/followup-loop-service');
 const { LlmEvaluator } = require('../src/services/llm-evaluator');
+const { PortalIngestPushService } = require('../src/services/portal-ingest-push-service');
 
 function parseArgs(argv) {
   const args = { dryRun: false };
@@ -51,6 +52,8 @@ const NEW_EVENTS = new Set([
   'followup_skipped_no_engagement',
   'followup_skipped_nothing_to_do',
   'followup_request_resume_blocked',
+  'portal_ingest_push_succeeded',
+  'followup_loop_warning',
   'candidate_evaluated' // action 字段值是新的 reply_with_actions / closing_reply
 ]);
 
@@ -129,10 +132,20 @@ async function main() {
     browserInstanceManager
   });
   const llmEvaluator = await loadLlmEvaluator();
+  const portalIngestPushService = new PortalIngestPushService({
+    enabled: !dryRun && config.portalIngestPushEnabled,
+    apiBase: config.portalIngestPushApiBase,
+    eventsPath: config.portalIngestPushEventsPath,
+    authorization: config.portalIngestPushAuthorization,
+    tenantUid: config.portalIngestPushTenantUid,
+    timeoutMs: config.portalIngestPushTimeoutMs
+  });
+  console.log(`[dev-drain] Portal ingest push: ${portalIngestPushService.isEnabled() ? 'enabled' : 'disabled'}${dryRun ? ' (dry-run)' : ''}`);
   const followupLoopService = new FollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
+    portalIngestPushService,
     maxThreads,
     threadDelayMin: 0,
     threadDelayMax: 0

@@ -30,6 +30,7 @@ const { BossContextStore } = require('../src/services/boss-context-store');
 const { BrowserInstanceManager } = require('../src/services/browser-instance-manager');
 const { SourceLoopService } = require('../src/services/source-loop-service');
 const { LlmEvaluator } = require('../src/services/llm-evaluator');
+const { PortalIngestPushService } = require('../src/services/portal-ingest-push-service');
 
 function parseArgs(argv) {
   const args = { dryRun: false };
@@ -51,6 +52,8 @@ const HIGHLIGHT_EVENTS = new Map([
   ['greet_sent', '★'],
   ['greet_failed', '★'],
   ['greet_confirmed_by_state', '★'],
+  ['portal_ingest_push_succeeded', '★'],
+  ['source_loop_warning', '★'],
   ['candidate_evaluated', '★'],
   ['candidate_resume_stage_skipped', '★'],
   ['candidate_list_prefilter_skipped', '★'],
@@ -156,10 +159,20 @@ async function main() {
     browserInstanceManager
   });
   const llmEvaluator = await loadLlmEvaluator();
+  const portalIngestPushService = new PortalIngestPushService({
+    enabled: !dryRun && config.portalIngestPushEnabled,
+    apiBase: config.portalIngestPushApiBase,
+    eventsPath: config.portalIngestPushEventsPath,
+    authorization: config.portalIngestPushAuthorization,
+    tenantUid: config.portalIngestPushTenantUid,
+    timeoutMs: config.portalIngestPushTimeoutMs
+  });
+  console.log(`[dev-source] Portal ingest push: ${portalIngestPushService.isEnabled() ? 'enabled' : 'disabled'}${dryRun ? ' (dry-run)' : ''}`);
   const sourceLoopService = new SourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
+    portalIngestPushService,
     targetCount,
     candidateDelayMin: 500,
     candidateDelayMax: 1_500
