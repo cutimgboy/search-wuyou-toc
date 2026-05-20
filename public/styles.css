@@ -3069,6 +3069,35 @@ select.sm-input {
   border-color: var(--primary-border-hover);
 }
 
+.recommend-filter-chip-editor-city {
+  padding: 7px 10px;
+  gap: 7px 8px;
+  border-color: color-mix(in srgb, var(--input, #d4d4d8) 82%, transparent);
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(250, 251, 255, 0.96));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.recommend-filter-chip-editor-city:focus-within {
+  border-color: color-mix(in srgb, var(--primary-border-hover, #4f46e5) 72%, #ffffff);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--primary-soft, #eef2ff) 88%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.recommend-filter-chip-editor-city .recommend-filter-token {
+  height: 28px;
+  padding-left: 10px;
+  border-color: #dbe3ee;
+  border-radius: 999px;
+  background: #f8fafc;
+}
+
+.recommend-filter-chip-editor-city .recommend-filter-token-remove {
+  background: transparent;
+}
+
 .recommend-filter-token {
   display: inline-flex;
   align-items: center;
@@ -3130,7 +3159,26 @@ select.sm-input {
 .recommend-filter-city-picker {
   position: relative;
   flex: 1;
-  min-width: 240px;
+  min-width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.recommend-filter-city-picker .recommend-filter-token-input {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 2px;
+  font-size: 14px;
+  line-height: 28px;
+}
+
+.recommend-filter-city-input-hint {
+  min-height: 16px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted-foreground);
 }
 
 .recommend-filter-city-picker-panel {

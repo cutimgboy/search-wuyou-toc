@@ -1398,7 +1398,7 @@ function renderRecommendFiltersPanel(item) {
       <div class="recommend-filter-row">
         <span class="recommend-filter-label">${label}<span class="recommend-filter-multi-tag">${tt('jobs.filter.multiAdd')}</span></span>
         <div class="recommend-filter-options recommend-filter-chip-editor-wrap">
-          <div class="recommend-filter-chip-editor" onclick="(function(e){var i=e.currentTarget.querySelector('input');if(i)i.focus();})(event)">
+          <div class="recommend-filter-chip-editor recommend-filter-chip-editor-city" onclick="(function(e){var i=e.currentTarget.querySelector('input');if(i)i.focus();})(event)">
             ${values.map((v, i) => `
               <span class="recommend-filter-token">
                 ${escapeHtml(v)}
@@ -1423,72 +1423,8 @@ function renderRecommendFiltersPanel(item) {
     const fieldName = 'expectCityWhitelist';
     const values = Array.isArray(filters[fieldName]) ? filters[fieldName] : [];
     const selectedSet = new Set(values);
-    const open = state.jobDetailModal.cityPickerOpen === true;
     const query = state.jobDetailModal.cityPickerQuery || '';
-
-    function escAttr(s) {
-      // For inline JS string args inside HTML attribute. escapeHtml already
-      // turns ' → &#39;; we additionally back-slash it for the JS literal.
-      return escapeHtml(s).replace(/'/g, "\\'");
-    }
-
-    let panelHtml = '';
-    if (open) {
-      if (query.trim()) {
-        // 搜索模式: 扁平结果, 按 province 分组
-        const flat = searchCityFlat(query, selectedSet);
-        if (!flat.length) {
-          panelHtml = `<div class="recommend-filter-city-picker-empty">${escapeHtml(tt('jobs.filter.tag.cityPicker.empty'))}</div>`;
-        } else {
-          const grouped = new Map();
-          for (const item of flat) {
-            if (!grouped.has(item.province)) grouped.set(item.province, []);
-            grouped.get(item.province).push(item);
-          }
-          const chunks = [];
-          for (const [prov, items] of grouped) {
-            chunks.push(`<div class="recommend-filter-city-picker-group">${escapeHtml(prov)}</div>`);
-            for (const it of items) {
-              chunks.push(`<div class="recommend-filter-city-picker-item" onmousedown="event.preventDefault();selectCityFromPicker('${escAttr(it.name)}')">${escapeHtml(it.label)}</div>`);
-            }
-          }
-          panelHtml = `<div class="recommend-filter-city-picker-flat">${chunks.join('')}</div>`;
-        }
-      } else {
-        // 级联模式: 2 列 — 省份 | 市
-        const groups = getProvinceGroups();
-        const activeProvince = state.jobDetailModal.cityPickerActiveProvince
-          || groups[0]?.province
-          || '';
-        const activeGroup = groups.find((g) => g.province === activeProvince) || groups[0];
-        const cityEntries = activeGroup?.cities || [];
-
-        const provincesHtml = groups.map((g) => `
-          <div class="recommend-filter-city-picker-province-item ${g.province === activeProvince ? 'is-active' : ''}"
-               onmousedown="event.preventDefault();setCityPickerActiveProvince('${escAttr(g.province)}')">
-            ${escapeHtml(g.province)}
-            <span class="recommend-filter-city-picker-province-arrow">›</span>
-          </div>
-        `).join('');
-
-        const visibleCities = cityEntries.filter((c) => !selectedSet.has(c.city));
-        const citiesHtml = visibleCities.length
-          ? visibleCities.map((c) => `
-              <div class="recommend-filter-city-picker-city-item"
-                   onmousedown="event.preventDefault();selectCityFromPicker('${escAttr(c.city)}')">
-                ${escapeHtml(c.city)}
-              </div>
-            `).join('')
-          : `<div class="recommend-filter-city-picker-empty">${escapeHtml(tt('jobs.filter.tag.cityPicker.allSelected'))}</div>`;
-
-        panelHtml = `
-          <div class="recommend-filter-city-picker-cascade">
-            <div class="recommend-filter-city-picker-col-province">${provincesHtml}</div>
-            <div class="recommend-filter-city-picker-col-city">${citiesHtml}</div>
-          </div>
-        `;
-      }
-    }
+    const hint = getCityPickerInputHint(query, selectedSet);
 
     return `
       <div class="recommend-filter-row">
@@ -1508,11 +1444,10 @@ function renderRecommendFiltersPanel(item) {
                 class="recommend-filter-token-input"
                 placeholder="${escapeHtml(placeholder)}"
                 value="${escapeHtml(query)}"
-                onfocus="openCityPicker()"
-                onblur="closeCityPicker()"
+                onkeydown="handleCityPickerKeydown(event)"
                 oninput="updateCityPickerQuery(this.value)"
               />
-              ${open ? `<div class="recommend-filter-city-picker-panel">${panelHtml}</div>` : ''}
+              <div id="recommend-filter-city-input-hint" class="recommend-filter-city-input-hint">${escapeHtml(hint)}</div>
             </div>
           </div>
         </div>
@@ -1777,6 +1712,89 @@ function findCityEntry(province, city) {
   return g.cities.find((c) => c.city === city) || null;
 }
 
+function resolveCityInputMatch(rawValue) {
+  const helper = typeof window !== 'undefined' ? window.CityMatchHelper : null;
+  if (helper && typeof helper.resolveCanonicalCityInput === 'function') {
+    return helper.resolveCanonicalCityInput(rawValue, getProvinceGroups());
+  }
+
+  const query = String(rawValue || '').trim().replace(/市$/, '');
+  if (!query) return { status: 'empty', city: '', matches: [] };
+  const cities = getProvinceGroups().flatMap((g) => (g.cities || []).map((c) => c.city));
+  const exact = cities.filter((city) => city === query);
+  if (exact.length === 1) return { status: 'unique', city: exact[0], matches: exact };
+  return { status: exact.length > 1 ? 'ambiguous' : 'none', city: '', matches: exact };
+}
+
+function getCityPickerInputHint(query, selectedSet) {
+  const match = resolveCityInputMatch(query);
+  if (match.status === 'empty') return '输入城市名，按 Enter 添加（必须匹配城市库）';
+  if (match.status === 'unique') {
+    return selectedSet && selectedSet.has(match.city)
+      ? `已添加：${match.city}`
+      : `按 Enter 添加：${match.city}`;
+  }
+  if (match.status === 'ambiguous') {
+    return `匹配到多个城市：${match.matches.slice(0, 6).join(' / ')}，请继续输入`;
+  }
+  return '未匹配城市库，请输入城市名';
+}
+
+function getCurrentCitySelectedSet() {
+  const filters = state.jobDetailModal.pendingFilters
+    || state.jobDetailModal.item?.recommend_filters
+    || {};
+  return new Set(Array.isArray(filters.expectCityWhitelist) ? filters.expectCityWhitelist : []);
+}
+
+function refreshCityPickerInputHint() {
+  const hint = document.getElementById('recommend-filter-city-input-hint');
+  if (!hint) return;
+  hint.textContent = getCityPickerInputHint(
+    state.jobDetailModal.cityPickerQuery || '',
+    getCurrentCitySelectedSet()
+  );
+}
+
+function shouldCommitCityInputKey(event) {
+  const helper = typeof window !== 'undefined' ? window.CityMatchHelper : null;
+  if (helper && typeof helper.shouldCommitCityInputKey === 'function') {
+    return helper.shouldCommitCityInputKey(event);
+  }
+  return !!event
+    && event.key === 'Enter'
+    && event.isComposing !== true
+    && event.keyCode !== 229;
+}
+
+function handleCityPickerKeydown(event) {
+  if (!shouldCommitCityInputKey(event)) return;
+  event.preventDefault();
+
+  const input = event.target;
+  const match = resolveCityInputMatch(input && typeof input.value === 'string' ? input.value : '');
+  if (match.status !== 'unique') {
+    refreshCityPickerInputHint();
+    return;
+  }
+
+  if (!state.jobDetailModal.pendingFilters) {
+    const saved = state.jobDetailModal.item?.recommend_filters || {};
+    state.jobDetailModal.pendingFilters = normalizeFiltersForUI(saved);
+  }
+  if (!Array.isArray(state.jobDetailModal.pendingFilters.expectCityWhitelist)) {
+    state.jobDetailModal.pendingFilters.expectCityWhitelist = [];
+  }
+
+  const list = state.jobDetailModal.pendingFilters.expectCityWhitelist;
+  if (!list.includes(match.city)) {
+    list.push(match.city);
+  }
+  state.jobDetailModal.cityPickerQuery = '';
+  if (input) input.value = '';
+  renderPreservingModalScroll();
+}
+
 function openCityPicker() {
   state.jobDetailModal.cityPickerOpen = true;
   if (!state.jobDetailModal.cityPickerActiveProvince) {
@@ -1797,8 +1815,7 @@ function closeCityPicker() {
 
 function updateCityPickerQuery(value) {
   state.jobDetailModal.cityPickerQuery = typeof value === 'string' ? value : '';
-  state.jobDetailModal.cityPickerOpen = true;
-  renderPreservingModalScroll();
+  refreshCityPickerInputHint();
 }
 
 function setCityPickerActiveProvince(province) {
