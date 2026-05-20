@@ -1720,6 +1720,8 @@ class AgentService {
           j.boss_encrypt_job_id,
           j.hr_account_id,
           h.name as hr_account_name,
+          ba.boss_login_name,
+          ba.display_name as boss_display_name,
           u.email as user_email,
           j.city,
           j.salary,
@@ -1732,6 +1734,14 @@ class AgentService {
           j.ai_filter_config
         from jobs j
         left join hr_accounts h on h.id = j.hr_account_id
+        left join lateral (
+          select boss_login_name, display_name
+          from boss_accounts
+          where hr_account_id = j.hr_account_id
+            and status = 'active'
+          order by id desc
+          limit 1
+        ) ba on true
         left join users u on u.id = h.user_id
         where j.job_key = $1
         limit 1
@@ -1750,6 +1760,12 @@ class AgentService {
       bossEncryptJobId: row.boss_encrypt_job_id || '',
       hrAccountId: row.hr_account_id || null,
       hrAccountName: row.hr_account_name || '',
+      // portal sourcing-events 需要 boss_login_name 作为 external_account_login,
+      // 老智聊推送只用 user_email;两套链路依据自己优先级 resolve(见 portal-ingest 的
+      // resolveSourcingContext)。
+      bossLoginName: row.boss_login_name || '',
+      bossDisplayName: row.boss_display_name || '',
+      externalAccountLogin: row.boss_login_name || row.user_email || '',
       userEmail: row.user_email || '',
       city: row.city || '',
       salary: row.salary || '',
