@@ -23,7 +23,7 @@ function baseService(fetchImpl, overrides = {}) {
     enabled: true,
     apiBase: 'http://portal.example.com',
     authorization: 'portal-token-xyz',
-    tenantUid: 'tenant_portal_001',
+    tenantCode: 'taiying_test',
     requestImpl: fetchImpl,
     logger: { warn: () => {} },
     ...overrides
@@ -40,8 +40,8 @@ test('isEnabled returns false when apiBase missing', () => {
   assert.equal(svc.isEnabled(), false);
 });
 
-test('isEnabled returns false when tenantUid missing', () => {
-  const svc = baseService(makeMockFetch(), { tenantUid: '' });
+test('isEnabled returns false when tenantCode missing', () => {
+  const svc = baseService(makeMockFetch(), { tenantCode: '' });
   assert.equal(svc.isEnabled(), false);
 });
 
@@ -100,7 +100,7 @@ test('pushGreetEvent builds sourcing-events payload with greet_sent type', async
   assert.equal(call.options.headers['Authorization'], 'Bearer portal-token-xyz');
 
   const body = JSON.parse(call.options.body);
-  assert.equal(body.tenant_id, 'tenant_portal_001');
+  assert.equal(body.tenant_code, 'taiying_test');
   assert.equal(body.platform, 'boss');
   assert.equal(body.external_account_login, 'boss-hr');
   assert.equal(body.external_position_code, 'BOSS-JOB-001');
@@ -181,7 +181,7 @@ test('pushContactCollected builds sourcing-events payload with contact_collected
   assert.equal(body.candidate.city, '上海');
   assert.equal(body.candidate.education, '本科');
   assert.equal(body.source_external_candidate_id, 'geek-42');
-  assert.equal(body.tenant_id, 'tenant_portal_001');
+  assert.equal(body.tenant_code, 'taiying_test');
   assert.equal(body.extra.source_channel_id, '546910300');
   assert.equal(body.extra.attachment.file_name, 'li4.pdf');
   assert.equal(

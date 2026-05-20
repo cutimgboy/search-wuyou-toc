@@ -17,7 +17,7 @@ class PortalIngestPushService {
     apiBase,
     eventsPath = '/open/sourcing-events',
     authorization,
-    tenantUid,
+    tenantCode,
     timeoutMs = DEFAULT_TIMEOUT_MS,
     sourceLabel = DEFAULT_SOURCE_LABEL,
     sourceCode = DEFAULT_SOURCE_CODE,
@@ -29,7 +29,7 @@ class PortalIngestPushService {
     this.apiBase = typeof apiBase === 'string' ? apiBase.replace(/\/+$/, '') : '';
     this.eventsPath = ensureLeadingSlash(eventsPath);
     this.authorization = authorization || '';
-    this.tenantUid = tenantUid || '';
+    this.tenantCode = tenantCode || '';
     this.timeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS;
     this.sourceLabel = sourceLabel || DEFAULT_SOURCE_LABEL;
     this.sourceCode = sourceCode || DEFAULT_SOURCE_CODE;
@@ -42,7 +42,7 @@ class PortalIngestPushService {
     if (!this.enabled) return false;
     if (!this.apiBase) return false;
     if (!this.authorization) return false;
-    if (!this.tenantUid) return false;
+    if (!this.tenantCode) return false;
     return true;
   }
 
@@ -150,7 +150,7 @@ class PortalIngestPushService {
 
     return stripEmptyFields({
       request_id: requestId,
-      tenant_id: this.tenantUid,
+      tenant_code: this.tenantCode,
       platform: 'boss',
       external_account_login: sourcingContext.externalAccountLogin,
       external_position_code: sourcingContext.externalPositionCode,
@@ -229,7 +229,7 @@ class PortalIngestPushService {
 
     return stripEmptyFields({
       request_id: requestId,
-      tenant_id: this.tenantUid,
+      tenant_code: this.tenantCode,
       platform: 'boss',
       external_account_login: sourcingContext.externalAccountLogin,
       external_position_code: sourcingContext.externalPositionCode,

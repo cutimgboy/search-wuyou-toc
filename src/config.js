@@ -67,7 +67,7 @@ function buildConfig(env = process.env) {
     portalIngestPushEventsPath:
       readOptionalEnv(env, 'PORTAL_INGEST_PUSH_EVENTS_PATH') || '/open/sourcing-events',
     portalIngestPushAuthorization: readOptionalEnv(env, 'PORTAL_INGEST_PUSH_AUTHORIZATION'),
-    portalIngestPushTenantUid: readOptionalEnv(env, 'PORTAL_INGEST_PUSH_TENANT_UID'),
+    portalIngestPushTenantCode: readOptionalEnv(env, 'PORTAL_INGEST_PUSH_TENANT_CODE'),
     portalIngestPushTimeoutMs: readNumberEnv(env, 'PORTAL_INGEST_PUSH_TIMEOUT_MS', 10_000),
     // Tunnel subsystem (reverse SOCKS5 / cloud-browser egress).
     // Not part of first-pass customer delivery; stripped from packaged images.
