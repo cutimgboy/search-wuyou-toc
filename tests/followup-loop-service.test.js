@@ -479,15 +479,17 @@ test('inbox_drain encryptJobId 不在 cache → skip + 记 inbox_drain_unknown_j
   });
 
   assert.equal(result.ok, true);
-  // 没有点开 thread / 没有 LLM 调用 / 没有 candidate upsert
+  // 4d0e867 之后的行为:unknown encryptJobId 仍点开 thread 以消红点(避免 drain 死循环),
+  // 但不入库、不进 LLM。
   const clicks = bossCliRunner.calls.filter((c) => c.command === 'clickChatRow');
-  assert.equal(clicks.length, 0, 'unknown job 不应点开 thread');
+  assert.equal(clicks.length, 1, 'unknown job 仍要点开 thread 消红点');
   assert.equal(agentService.candidateUpserts.length, 0, 'unknown job 不应 upsert candidate');
-  // 事件流里有 inbox_drain_unknown_job_skipped
+  // 事件流里有 inbox_drain_unknown_job_skipped,且 clickedToClearRedDot=true
   const skipEvents = agentService.events.filter((e) => e.eventType === 'inbox_drain_unknown_job_skipped');
   assert.equal(skipEvents.length, 1);
   assert.equal(skipEvents[0].payload.encryptJobId, 'enc-unsynced');
   assert.equal(skipEvents[0].payload.jobName, '未同步的岗位');
+  assert.equal(skipEvents[0].payload.clickedToClearRedDot, true);
 });
 
 test('inbox_drain 从 dataSources 过滤掉 unreadCount=0 的 thread', async () => {
@@ -597,15 +599,18 @@ test('FollowupLoopService passes job city context to LLM and forbids placeholder
   assert.match(prompts[0].userPrompt, /岗位说明：负责门店面点制作与出品。/);
   assert.match(prompts[0].userPrompt, /岗位附加要求（内部参考）\n需要接受夜班/);
   assert.match(prompts[0].userPrompt, /requirementEvidence/);
-  assert.match(prompts[0].userPrompt, /必须明确说明依据了哪些岗位要求、附加条件或候选人画像信号/);
+  assert.match(prompts[0].userPrompt, /requirementEvidence 用 1-3 条短句说明依据/);
   assert.match(prompts[0].userPrompt, /BOSS直聘聊天口吻/);
+  // 新流程下 LLM prompt 一定包含"代码即将执行的 BOSS 操作"上下文段
+  assert.match(prompts[0].userPrompt, /本轮代码即将执行的 BOSS 操作/);
+  assert.match(prompts[0].userPrompt, /已收集到的信息/);
   assert.match(prompts[0].userPrompt, /避免“从您的表达来看”/);
   assert.match(prompts[0].userPrompt, /“匹配度”/);
   assert.match(prompts[0].userPrompt, /“沟通意愿较强”/);
   assert.match(prompts[0].userPrompt, /禁止输出`\[工作地点\]`、`\[薪资\]`这类占位符/);
 });
 
-test('FollowupLoopService skips reply when resume panel definitively mismatches recommend filters', async () => {
+test('FollowupLoopService B-layer recommend_filter mismatch → 点不合适 + markGuardUnsuitable + 不进 LLM', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
       { name: '张三', dataId: '123-0', index: 0, hasUnread: true }
@@ -673,16 +678,18 @@ test('FollowupLoopService skips reply when resume panel definitively mismatches 
   assert.equal(result.stats.resumeRequested, 0);
   assert.equal(llmCalls.length, 0);
   assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatMessage'), false);
-  assert.ok(agentService.events.some((event) => event.eventType === 'followup_filter_skipped'));
-  const evalEvent = agentService.events.find((event) => event.eventType === 'candidate_evaluated');
-  assert.ok(evalEvent);
-  assert.equal(evalEvent.payload.action, 'skip');
-  assert.equal(evalEvent.payload.source, 'recommend_filters');
+  // 新流程:B 层命中 → 与 C/D 一致地点不合适 + markGuardUnsuitable
+  assert.ok(agentService.events.some((event) => event.eventType === 'followup_filter_unfit'));
+  const unfitCalls = bossCliRunner.calls.filter((c) => c.command === 'markCandidateUnfit');
+  assert.equal(unfitCalls.length, 1);
+  assert.equal(unfitCalls[0].context, 'chat_dialog');
+  assert.equal(agentService.guardUnsuitableCalls.length, 1);
+  assert.match(agentService.guardUnsuitableCalls[0].reason, /^recommend_filter:/);
   assert.ok(agentService.candidateUpserts.some((item) =>
     item.metadata?.resumePanel?.degree === '大专'
     && item.metadata?.profile?.gender === '男'
     && item.metadata?.profile?.activeTime === '本周活跃'
-    && item.metadata?.followupDecision?.action === 'skip'
+    && item.metadata?.followupDecision?.action === 'unfit'
     && item.metadata?.followupDecision?.source === 'recommend_filters'
   ));
 });
@@ -738,7 +745,11 @@ test('FollowupLoopService stores resume detail, user portrait, and model decisio
   const result = await service.run({ runId: 3004, jobKey: '面点师傅（B0038011）_8eca6cad', interactionTypes: [] });
 
   assert.equal(result.ok, true);
-  const persisted = agentService.candidateUpserts.find((item) => item.metadata?.followupDecision?.action === 'reply');
+  // 新流程:interactionTypes=[] → missing=[] → action 标 'closing_reply'
+  const persisted = agentService.candidateUpserts.find((item) =>
+    item.metadata?.followupDecision?.action === 'closing_reply'
+    || item.metadata?.followupDecision?.action === 'reply_with_actions'
+  );
   assert.ok(persisted);
   assert.equal(persisted.education, '本科');
   assert.equal(persisted.experience, '3-5年');
@@ -757,9 +768,9 @@ test('FollowupLoopService stores resume detail, user portrait, and model decisio
 
   const evalEvent = agentService.events.find((event) => event.eventType === 'candidate_evaluated');
   assert.ok(evalEvent);
-  assert.match(evalEvent.message, /LLM reply: 李四/);
+  assert.match(evalEvent.message, /LLM (?:closing_reply|reply_with_actions): 李四/);
   assert.match(evalEvent.message, /依据: 3-5年经验符合岗位要求；今日活跃且明确表达兴趣；接受夜班要求可继续沟通/);
-  assert.equal(evalEvent.payload.action, 'reply');
+  assert.ok(['closing_reply', 'reply_with_actions'].includes(evalEvent.payload.action));
   assert.equal(evalEvent.payload.reason, '候选人与岗位画像匹配');
   assert.deepEqual(evalEvent.payload.requirementEvidence, [
     '3-5年经验符合岗位要求',
@@ -1984,9 +1995,13 @@ test('parseChatDecision parses request_resume', () => {
   assert.equal(result.action, 'request_resume');
 });
 
-test('parseChatDecision defaults to skip on bad JSON', () => {
+test('parseChatDecision defaults to reply with empty text on bad JSON', () => {
+  // 新流程下 action 字段已被 #processOneThread 忽略 —— 但 parseChatDecision 仍要
+  // 给一个合理默认,避免下游 if 分支 crash。replyText 留空 + reason 标 parse_failed,
+  // 调用方会把空 replyText 视为"不发消息"。
   const result = parseChatDecision('not json');
-  assert.equal(result.action, 'skip');
+  assert.equal(result.action, 'reply');
+  assert.equal(result.replyText, '');
   assert.match(result.reason, /parse_failed/);
 });
 

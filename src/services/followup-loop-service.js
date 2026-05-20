@@ -704,7 +704,7 @@ class FollowupLoopService {
       resumePanel = null;
     }
 
-    // Step 2d: Persist any newly-visible exchanged phone / wechat values
+    // Step 2d: Probe phone / wechat exchange state (右栏 exchange popover 渲染状态)
     let contactInfo = { phone: false, wechat: false, phoneValue: '', wechatValue: '' };
     try {
       const exchangeState = await runner.inspectContactExchangeState({ runId });
@@ -727,11 +727,9 @@ class FollowupLoopService {
         runner,
         stage: 'followup_loop'
       });
-    } catch (_) {
-      // Non-fatal: contact persistence is best-effort and must not block the followup flow.
-    }
+    } catch (_) { /* non-fatal: contact persistence is best-effort */ }
 
-    // Step 3: Check attachment state (after consent handling so newly appeared attachments are detected)
+    // Step 2e: Inspect attachment state (UI 上候选人是否已主动给简历)
     let attachmentState;
     try {
       attachmentState = await runner.inspectAttachmentState({ runId });
@@ -739,57 +737,7 @@ class FollowupLoopService {
       attachmentState = { present: false, buttonEnabled: false, fileName: '' };
     }
 
-    // Step 4: Branch on attachment state
-    if (attachmentState.present && attachmentState.buttonEnabled) {
-      stats.attachmentFound += 1;
-
-      // 设计:download / followup / inbox_drain 都走下载路径。
-      // inbox_drain = followup - rechat,所以附件处理跟 followup 完全一致。
-      // 'chat' 模式(单纯查看聊天,如手动调试)保留 noted-only 行为。
-      if (mode === 'download' || mode === 'followup' || mode === 'inbox_drain') {
-        await this.#executeResumeDownload({
-          runId,
-          jobKey,
-          jobContext,
-          encryptUid,
-          sourceChannelId,
-          resumePanel,
-          candidateName: thread.name,
-          candidateId,
-          stats,
-          runner
-        });
-      } else {
-        await this.#recordEvent(runId, {
-          eventId: `followup-loop-attachment-noted:${runId}:${threadId}`,
-          eventType: 'attachment_discovered',
-          stage: 'followup_loop',
-          message: `attachment found for ${thread.name} (chat mode, noted only)`,
-          payload: { encryptUid, candidateName: thread.name }
-        });
-      }
-
-      // 简历、电话、微信是三条独立的候选人线索:简历到手不代表
-      // 这轮 followup 结束,配置的其它交互方式(换微信 / 换电话)
-      // 在合格且尚未收集时仍要在同一轮里点出去。
-      await this.#pursueExtraInteractionsAfterResume({
-        runId,
-        jobKey,
-        jobContext,
-        encryptUid,
-        candidateName: thread.name,
-        candidateId,
-        resumePanel,
-        interactionTypes,
-        contactInfo,
-        mode,
-        stats,
-        runner
-      });
-      return;
-    }
-
-    // Step 5: No attachment — read visible messages from the open right panel
+    // Step 3: Read messages from right panel + sync to DB
     let messages;
     try {
       const msgResult = await runner.readOpenThreadMessages({ runId, limit: 50 });
@@ -799,68 +747,22 @@ class FollowupLoopService {
       return;
     }
 
-    if (messages.length === 0) {
-      stats.skipped += 1;
-      return;
+    // 历史代码:messages.length === 0 时直接 skipped。新流程仍要走匹配度 + 可能仍然
+    // 要点 BOSS 操作(比如 thread 是被自动 popup 拉起的、消息列表暂时没渲染),所以这里
+    // 不再早返回 —— 让 missing 计算和后续 gate 自己决定。
+    if (messages.length > 0) {
+      const synced = await this.#syncAllThreadMessages({
+        runId,
+        jobKey,
+        encryptUid,
+        candidateId,
+        candidateName: thread.name,
+        messages
+      });
+      stats.messagesSynced += synced;
     }
 
-    // Step 5b: Sync all visible messages to DB
-    const synced = await this.#syncAllThreadMessages({
-      runId,
-      jobKey,
-      encryptUid,
-      candidateId,
-      candidateName: thread.name,
-      messages
-    });
-    stats.messagesSynced += synced;
-
-    // Step 6: Check message direction eligibility
-    if (rechat) {
-      // Re-chat mode: skip if last N messages are all outbound with no reply
-      const limit = this.rechatConsecutiveOutboundLimit;
-      if (hasConsecutiveUnrepliedMessages(messages, limit)) {
-        stats.skipped += 1;
-        await this.#recordEvent(runId, {
-          eventId: `rechat-consecutive-skip:${runId}:${encryptUid}`,
-          eventType: 'rechat_consecutive_skip',
-          stage: 'rechat',
-          message: `skipped ${thread.name}: ${limit} consecutive outbound messages without reply`,
-          payload: { encryptUid, candidateName: thread.name, threshold: limit }
-        });
-        return;
-      }
-    } else {
-      // Normal followup: skip if last message is not from candidate.
-      // 例外:右栏 exchange 弹窗已经能看到 phone / wechat 任一线索时,
-      // 视为候选人通过 exchange 流程 engaged ——继续跑 extras pursuit,
-      // 把配置里还没收齐的交互方式(如 exchange_wechat)在同一轮里点出去。
-      const lastMessage = messages[messages.length - 1];
-      const lastMessageFromCandidate = lastMessage && lastMessage.from !== 'me';
-
-      if (!lastMessageFromCandidate) {
-        if (contactInfo?.phone || contactInfo?.wechat) {
-          await this.#pursueExtraInteractionsAfterResume({
-            runId,
-            jobKey,
-            jobContext,
-            encryptUid,
-            candidateName: thread.name,
-            candidateId,
-            resumePanel,
-            interactionTypes,
-            contactInfo,
-            mode,
-            stats,
-            runner
-          });
-        } else {
-          stats.skipped += 1;
-        }
-        return;
-      }
-    }
-
+    // Step 4: Build resumeProfile + persist (匹配度判断之前要落档,失败也不阻塞)
     const resumeProfile = buildResumePanelProfile({ resumePanel, fallbackName: thread.name });
     if (hasResumePanelContent(resumePanel) || resumeProfile) {
       candidateId = await this.#persistFollowupCandidateProfile({
@@ -875,7 +777,11 @@ class FollowupLoopService {
       }) || candidateId;
     }
 
-    const filterGate = evaluateRecommendFilters(jobContext.recommendFilters, hasResumePanelContent(resumePanel) ? resumePanel : null);
+    // Step 5a: B 层(recommend_filters)匹配度 gate —— 与 C/D 行为对齐:命中即点不合适
+    const filterGate = evaluateRecommendFilters(
+      jobContext.recommendFilters,
+      hasResumePanelContent(resumePanel) ? resumePanel : null
+    );
     if (filterGate.definitiveMismatch) {
       candidateId = await this.#persistFollowupCandidateProfile({
         runId,
@@ -887,55 +793,29 @@ class FollowupLoopService {
         resumePanel,
         resumeProfile,
         filterGate,
-      followupDecision: {
-        action: 'skip',
-        reason: filterGate.reasons.join(', '),
-        requirementEvidence: filterGate.reasons,
-        source: 'recommend_filters'
-      }
-    }) || candidateId;
-      stats.skipped += 1;
-      await this.#recordEvent(runId, {
-        eventId: `followup-loop-filter-skip:${runId}:${threadId}`,
-        eventType: 'followup_filter_skipped',
-        stage: 'followup_loop',
-        message: `filter mismatch skipped: ${filterGate.reasons.join(', ')}`,
-        payload: {
-          encryptUid,
-          candidateName: thread.name,
-          reasons: filterGate.reasons,
-          unsupportedFilters: filterGate.unsupportedFilters,
-          profile: buildFilterProfileEvidence(resumePanel)
-        }
-      });
-      await this.#recordEvent(runId, {
-        eventId: `followup-loop-filter-eval:${runId}:${threadId}`,
-        eventType: 'candidate_evaluated',
-        stage: 'followup_loop',
-        message: buildLlmEvaluationMessage({
-          action: 'skip',
-          candidateName: thread.name,
+        followupDecision: {
+          action: 'unfit',
           reason: filterGate.reasons.join(', '),
-          requirementEvidence: filterGate.reasons
-        }),
-        payload: {
-          encryptUid,
-          candidateName: thread.name,
-          action: 'skip',
-          reason: filterGate.reasons.join(', '),
-          replyText: '',
           requirementEvidence: filterGate.reasons,
-          source: 'recommend_filters',
-          profile: resumeProfile,
-          unsupportedFilters: filterGate.unsupportedFilters
+          source: 'recommend_filters'
         }
+      }) || candidateId;
+      await this.#applyRecommendFilterUnfit({
+        runId,
+        jobKey,
+        encryptUid,
+        candidateId,
+        candidateName: thread.name,
+        threadId,
+        filterGate,
+        resumePanel,
+        runner,
+        stats
       });
       return;
     }
 
-    // Step 7b: 4 层筛选 C/D 层 — 进入 chat 对话框（覆盖候选人来信 / 未读列表 / 复聊中
-    // 三个时机；简历到手后会因 attachmentState.present 提前走 #executeResumeDownload，
-    // 那条路径里也会调用同一 helper 命中即清，下一轮该候选人会因 guard_status != 'active' 被过滤。
+    // Step 5b: C/D 层 —— 只在 resumePanel 有简历内容时跑;命中即 markGuardUnsuitable + 点不合适
     {
       const skipped = await this.#applyResumeStageFilters({
         runId,
@@ -962,32 +842,127 @@ class FollowupLoopService {
       }
     }
 
-    // Step 8: Check followup-decision from backend
+    // Step 6: 信息预检 + 算 missing = interactionTypes - collected
+    const { collected, missing: rawMissing } = this.#computeCollectedAndMissing({
+      attachmentState,
+      contactInfo,
+      interactionTypes
+    });
+    let missing = rawMissing;
+
+    // Step 7: 后端配额 gate —— 仅过滤 request_resume(防超 BOSS 索要配额)
     let followupDecision = null;
-    if (candidateId) {
+    let canRequestResume = false;
+    if (missing.includes('request_resume') && candidateId) {
       try {
         followupDecision = await this.agentService.getFollowupDecision(candidateId);
-      } catch (error) {
-        // Non-fatal
+      } catch (_) { /* non-fatal */ }
+      canRequestResume = followupDecision?.allowed === true
+        && followupDecision?.recommendedAction === 'resume_request'
+        && !attachmentState.present;
+      if (!canRequestResume) {
+        missing = missing.filter((t) => t !== 'request_resume');
+        await this.#recordEvent(runId, {
+          eventId: `followup-loop-request-resume-blocked:${runId}:${threadId}`,
+          eventType: 'followup_request_resume_blocked',
+          stage: 'followup_loop',
+          message: `request_resume blocked by quota gate`,
+          payload: {
+            encryptUid,
+            candidateName: thread.name,
+            allowed: followupDecision?.allowed ?? null,
+            recommendedAction: followupDecision?.recommendedAction ?? null,
+            attachmentAlreadyPresent: Boolean(attachmentState.present)
+          }
+        });
       }
     }
 
-    const canRequestResume = followupDecision?.allowed === true
-      && followupDecision?.recommendedAction === 'resume_request'
-      && !attachmentState.present;
+    // Step 8: 会话节奏 gate —— 两条短路,避免把"我们已经发过、对方没动"当成
+    // 要追的会话:
+    //   (a) 我们最后说话 + 没有任何 engagement(无简历 / 无 phone / 无 wechat)
+    //       → 纯"对方查看了你"风格的 unread,不点 BOSS 操作,直接 skip
+    //   (b) 我们最后说话 + 有 engagement,但 missing 已空 → 也跳过,信息齐了不打扰
+    const lastMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+    const lastFromMe = lastMessage && lastMessage.from === 'me';
+    const hasFreshEngagement = Boolean(
+      contactInfo?.phone || contactInfo?.wechat || attachmentState?.present
+    );
+    if (lastFromMe && !hasFreshEngagement) {
+      stats.skipped += 1;
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-no-engagement:${runId}:${threadId}`,
+        eventType: 'followup_skipped_no_engagement',
+        stage: 'followup_loop',
+        message: `skipped ${thread.name}: last message from me and no engagement signal`,
+        payload: {
+          encryptUid,
+          candidateName: thread.name,
+          missing,
+          configuredInteractionTypes: Array.isArray(interactionTypes) ? interactionTypes : []
+        }
+      });
+      return;
+    }
+    if (lastFromMe && missing.length === 0) {
+      stats.skipped += 1;
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-nothing-to-do:${runId}:${threadId}`,
+        eventType: 'followup_skipped_nothing_to_do',
+        stage: 'followup_loop',
+        message: `nothing to do for ${thread.name}: last message from me and all interactions satisfied`,
+        payload: {
+          encryptUid,
+          candidateName: thread.name,
+          collected,
+          configuredInteractionTypes: Array.isArray(interactionTypes) ? interactionTypes : []
+        }
+      });
+      return;
+    }
 
-    // Step 9: LLM decides what to do
+    // Step 9: 附件下载 —— 候选人已主动给简历:即便不再 request_resume,也要把附件
+    // 落到本地;#executeResumeDownload 里会再跑一次 C/D 兜底(markGuardUnsuitable 幂等)
+    if (attachmentState.present && attachmentState.buttonEnabled
+        && (mode === 'download' || mode === 'followup' || mode === 'inbox_drain')) {
+      stats.attachmentFound += 1;
+      await this.#executeResumeDownload({
+        runId,
+        jobKey,
+        jobContext,
+        encryptUid,
+        sourceChannelId,
+        resumePanel,
+        candidateName: thread.name,
+        candidateId,
+        stats,
+        runner
+      });
+    } else if (attachmentState.present && attachmentState.buttonEnabled && mode === 'chat') {
+      // 调试模式只记不下
+      stats.attachmentFound += 1;
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-attachment-noted:${runId}:${threadId}`,
+        eventType: 'attachment_discovered',
+        stage: 'followup_loop',
+        message: `attachment found for ${thread.name} (chat mode, noted only)`,
+        payload: { encryptUid, candidateName: thread.name }
+      });
+    }
+
+    // Step 10: LLM 生成回复文本(不再决定 action) —— 把 collected / missing 一并喂入
     let decision;
     try {
       const recentMessages = messages.slice(-10).map((m) =>
         `${m.from === 'me' ? '我' : thread.name || '对方'}：${m.text}`
       ).join('\n');
 
-      decision = await this.#decideChatReply({
+      decision = await this.#generateReplyForActions({
         jobContext,
         candidateName: thread.name,
         recentMessages,
-        canRequestResume
+        collected,
+        missing
       });
     } catch (error) {
       stats.errors += 1;
@@ -995,12 +970,13 @@ class FollowupLoopService {
         eventId: `followup-loop-llm-error:${runId}:${threadId}`,
         eventType: 'followup_loop_error',
         stage: 'followup_loop',
-        message: `llm decision failed: ${error.message}`,
+        message: `llm reply generation failed: ${error.message}`,
         payload: { error: error.message, encryptUid, threadId }
       });
       return;
     }
 
+    const evaluationActionLabel = missing.length > 0 ? 'reply_with_actions' : 'closing_reply';
     candidateId = await this.#persistFollowupCandidateProfile({
       runId,
       jobKey,
@@ -1012,11 +988,13 @@ class FollowupLoopService {
       resumeProfile,
       filterGate,
       followupDecision: {
-        action: decision.action,
+        action: evaluationActionLabel,
         reason: decision.reason,
         replyText: decision.replyText,
         requirementEvidence: decision.requirementEvidence,
-        source: 'llm'
+        source: 'llm',
+        collected,
+        missing
       }
     }) || candidateId;
 
@@ -1025,7 +1003,7 @@ class FollowupLoopService {
       eventType: 'candidate_evaluated',
       stage: 'followup_loop',
       message: buildLlmEvaluationMessage({
-        action: decision.action,
+        action: evaluationActionLabel,
         candidateName: thread.name,
         reason: decision.reason,
         requirementEvidence: decision.requirementEvidence
@@ -1033,82 +1011,42 @@ class FollowupLoopService {
       payload: {
         encryptUid,
         candidateName: thread.name,
-        action: decision.action,
+        action: evaluationActionLabel,
         reason: decision.reason,
         replyText: decision.replyText || '',
+        collected,
+        missing,
         requirementEvidence: decision.requirementEvidence,
         profile: resumeProfile,
         unsupportedFilters: filterGate.unsupportedFilters
       }
     });
 
-    // Step 10: Execute decision
-    if (decision.action === 'skip') {
-      stats.skipped += 1;
-      await this.#recordEvent(runId, {
-        eventId: `followup-loop-skip:${runId}:${threadId}`,
-        eventType: 'candidate_skipped',
-        stage: 'followup_loop',
-        message: `skipped: ${decision.reason}`,
-        payload: { encryptUid, candidateName: thread.name, reason: decision.reason }
-      });
-      return;
-    }
-
-    // Step 10a: Handle request_resume action (execute all configured interaction types)
-    if (decision.action === 'request_resume') {
-      const hasResumeRequest = interactionTypes.includes('request_resume');
-      if (hasResumeRequest) {
-        await this.#requestResumeWhenReady({
-          runId,
-          jobKey,
-          encryptUid,
-          candidateName: thread.name,
-          candidateId,
-          replyText: decision.replyText,
-          allowWarmupReply: true,
-          stats,
-          runner
-        });
-      } else if (decision.replyText) {
-        await this.#executeSendMessage({
-          runId, jobKey, encryptUid,
-          candidateName: thread.name, candidateId,
-          text: decision.replyText, stats, runner
-        });
-      }
-      const extraTypes = interactionTypes.filter((t) => t !== 'request_resume');
-      for (let ei = 0; ei < extraTypes.length; ei++) {
-        const actionType = extraTypes[ei];
-        const alreadyCollected =
-          (actionType === 'exchange_phone' && contactInfo?.phone) ||
-          (actionType === 'exchange_wechat' && contactInfo?.wechat);
-        if (alreadyCollected) continue;
-        const actionGap = this.threadDelayMin + Math.random() * (this.threadDelayMax - this.threadDelayMin);
-        await new Promise((resolve) => setTimeout(resolve, actionGap));
-        await this.#executeExchangeAction({
-          runId, jobKey, encryptUid,
-          candidateName: thread.name, candidateId,
-          actionType, stats, runner
-        });
-      }
-      return;
-    }
-
-    // Step 10b: Send reply
+    // Step 11: Send reply
     let replySent = true;
     if (decision.replyText) {
       replySent = await this.#executeSendMessage({
-        runId, jobKey, encryptUid,
-        candidateName: thread.name, candidateId,
-        text: decision.replyText, stats, runner
+        runId,
+        jobKey,
+        encryptUid,
+        candidateName: thread.name,
+        candidateId,
+        text: decision.replyText,
+        stats,
+        runner
       });
     }
 
-    // Step 10c: Execute configured interaction types after reply
-    if (replySent && !attachmentState.present) {
-      const hasResumeRequest = interactionTypes.includes('request_resume');
-      if (hasResumeRequest && canRequestResume) {
+    // Step 12: 按 missing 顺序执行 BOSS 交互
+    if (!replySent || missing.length === 0) {
+      return;
+    }
+    for (const actionType of missing) {
+      const actionGap = this.threadDelayMin + Math.random() * (this.threadDelayMax - this.threadDelayMin);
+      await new Promise((resolve) => setTimeout(resolve, actionGap));
+      if (actionType === 'request_resume') {
+        // 通常 step 11 已经发过 LLM 回复,此处只点按钮;但 LLM 没生成 replyText 时
+        // (新 prompt 兜不住)按钮可能仍是 disabled,允许 warmup 模板兜底。
         await this.#requestResumeWhenReady({
           runId,
           jobKey,
@@ -1120,20 +1058,16 @@ class FollowupLoopService {
           stats,
           runner
         });
-      }
-      const extraTypes = interactionTypes.filter((t) => t !== 'request_resume');
-      for (let ei = 0; ei < extraTypes.length; ei++) {
-        const actionType = extraTypes[ei];
-        const alreadyCollected =
-          (actionType === 'exchange_phone' && contactInfo?.phone) ||
-          (actionType === 'exchange_wechat' && contactInfo?.wechat);
-        if (alreadyCollected) continue;
-        const actionGap = this.threadDelayMin + Math.random() * (this.threadDelayMax - this.threadDelayMin);
-        await new Promise((resolve) => setTimeout(resolve, actionGap));
+      } else {
         await this.#executeExchangeAction({
-          runId, jobKey, encryptUid,
-          candidateName: thread.name, candidateId,
-          actionType, stats, runner
+          runId,
+          jobKey,
+          encryptUid,
+          candidateName: thread.name,
+          candidateId,
+          actionType,
+          stats,
+          runner
         });
       }
     }
@@ -1243,6 +1177,100 @@ class FollowupLoopService {
     }
 
     return true;
+  }
+
+  // B 层 (recommend_filters) 命中时的统一处理:与 #applyResumeStageFilters (C/D 层)
+  // 对齐 —— markGuardUnsuitable + markCandidateUnfit('chat_dialog') + 记事件。
+  // 调用方:#processOneThread 在 B 层 evaluateRecommendFilters 命中时调。
+  // 返回 true 表示已经命中并执行了 unfit,调用方应 return。
+  async #applyRecommendFilterUnfit({
+    runId,
+    jobKey,
+    encryptUid,
+    candidateId,
+    candidateName,
+    threadId,
+    filterGate,
+    resumePanel,
+    runner,
+    stats
+  }) {
+    if (!filterGate?.definitiveMismatch) return false;
+
+    if (stats && typeof stats === 'object') {
+      stats.skipped = (stats.skipped || 0) + 1;
+    }
+    const reasons = Array.isArray(filterGate.reasons) ? filterGate.reasons : [];
+    const reasonText = reasons.join(', ') || 'recommend_filter_mismatch';
+
+    await this.#recordEvent(runId, {
+      eventId: `followup-loop-filter-unfit:${runId}:${threadId}`,
+      eventType: 'followup_filter_unfit',
+      stage: 'followup_loop',
+      message: `B-layer recommend_filter unfit: ${candidateName} - ${reasonText}`,
+      payload: {
+        encryptUid,
+        candidateName,
+        layer: 'B',
+        reasons,
+        unsupportedFilters: filterGate.unsupportedFilters || [],
+        profile: buildFilterProfileEvidence(resumePanel)
+      }
+    });
+
+    try {
+      await this.agentService.markGuardUnsuitable({
+        jobCandidateId: candidateId || null,
+        jobKey,
+        bossEncryptGeekId: encryptUid,
+        reason: `recommend_filter:${reasonText}`,
+        runId,
+        eventId: `followup-loop-guard-unsuit-b:${runId}:${threadId}`
+      });
+    } catch (_) { /* non-fatal */ }
+
+    let unfitClick = null;
+    try {
+      unfitClick = await runner.markCandidateUnfit({ runId, context: 'chat_dialog' });
+    } catch (error) {
+      unfitClick = { ok: false, reason: `exception:${error.message}` };
+    }
+
+    if (!unfitClick?.ok) {
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-filter-unfit-click-failed:${runId}:${threadId}`,
+        eventType: 'followup_unfit_click_failed',
+        stage: 'followup_loop',
+        message: `markCandidateUnfit (B layer) failed: ${unfitClick?.reason || 'unknown'}`,
+        payload: {
+          encryptUid,
+          candidateName,
+          layer: 'B',
+          reason: unfitClick?.reason || 'unknown'
+        }
+      });
+    }
+
+    return true;
+  }
+
+  // 已收集信息 vs 岗位 interactionTypes 做差集,得到本轮需要点的 BOSS 操作集合。
+  // collected 来自 UI 实时探测(attachmentState / contactInfo),不查 DB —— DB 里
+  // resume_state/people.phone 等是长期信号,但 UI 当下可能还没渲染完。
+  #computeCollectedAndMissing({ attachmentState, contactInfo, interactionTypes }) {
+    const collected = {
+      resume: Boolean(attachmentState?.present),
+      phone: Boolean(contactInfo?.phone),
+      wechat: Boolean(contactInfo?.wechat)
+    };
+    const types = Array.isArray(interactionTypes) ? interactionTypes : [];
+    const missing = [];
+    for (const t of types) {
+      if (t === 'request_resume' && !collected.resume) missing.push(t);
+      else if (t === 'exchange_phone' && !collected.phone) missing.push(t);
+      else if (t === 'exchange_wechat' && !collected.wechat) missing.push(t);
+    }
+    return { collected, missing };
   }
 
   async #runRechatPhase({ runId, jobKey, jobContext, mode, effectiveMaxThreads, effectiveInteractionTypes, effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit, runner, signal, stats, processedUids, heartbeat }) {
@@ -2027,15 +2055,32 @@ class FollowupLoopService {
     });
   }
 
-  async #decideChatReply({ jobContext, candidateName, recentMessages, canRequestResume }) {
+  // 新流程下 LLM 只负责生成回复文本,不再决定 action(skip/reply/request_resume)。
+  // 代码先算出 collected(已收集)与 missing(还要点的 BOSS 交互),把信息塞进 prompt:
+  //   - missing.length > 0 → 让 LLM 写一句引导候选人补 missing 项的回复(代码随后会
+  //     点对应的 BOSS 按钮,LLM 的文本只用来"软化"接下来的交互动作)
+  //   - missing.length === 0 → 让 LLM 写一句"信息齐全,等后续通知"风格的礼貌句
+  //     (此时代码不会再点任何 BOSS 操作)
+  // 返回:{ replyText, reason, requirementEvidence }
+  async #generateReplyForActions({ jobContext, candidateName, recentMessages, collected, missing }) {
     const systemPrompt = [
-      '你是一个招聘顾问，正在跟进候选人的聊天回复。',
-      '根据对话上下文决定下一步动作。只输出纯 JSON，不要添加任何解释文字。'
+      '你是一个招聘顾问，正在 BOSS 直聘上跟进候选人的聊天回复。',
+      '代码已经决定了下一步要不要点击"索要简历/换电话/换微信"按钮，你只负责生成那段口语化的中文回复文本。只输出纯 JSON。'
     ].join('\n');
 
-    const actions = ['reply', 'skip'];
-    if (canRequestResume) {
-      actions.push('request_resume');
+    const missingLabelMap = { request_resume: '简历', exchange_phone: '电话', exchange_wechat: '微信' };
+    const missingLabels = (missing || []).map((t) => missingLabelMap[t] || t).filter(Boolean);
+    const collectedLabels = [];
+    if (collected?.resume) collectedLabels.push('简历');
+    if (collected?.phone) collectedLabels.push('电话');
+    if (collected?.wechat) collectedLabels.push('微信');
+
+    const guidanceLines = [];
+    if (missingLabels.length > 0) {
+      guidanceLines.push(`代码随后会自动点击"索要 ${missingLabels.join(' / ')}"。你的回复要自然铺垫这个动作,不要让候选人感到被流程化追问。`);
+      guidanceLines.push('不要在回复里再次重复索要(BOSS 按钮已经会带提示),你只是把对话气氛接续上,简单介绍 / 推进一步即可。');
+    } else {
+      guidanceLines.push('信息已齐全,本轮不再点任何 BOSS 交互。给一句得体的告知(如"信息我都收到了,后续有进展会主动联系")收尾,不要再追问。');
     }
 
     const userPrompt = [
@@ -2050,11 +2095,14 @@ class FollowupLoopService {
       '## 最近对话',
       recentMessages,
       '',
-      '## 判断要求',
-      `可选动作：${actions.join(', ')}`,
-      '- reply：需要回复候选人（附带 replyText，简洁专业）',
-      canRequestResume ? '- request_resume：候选人态度积极且已有实质沟通，可以索要简历；如果选择这个动作，replyText 也必须提供，先发一条自然回复再索要简历' : '',
-      '- skip：不需要回复（对方只是已读、表情、或无实质内容）',
+      '## 已收集到的信息',
+      collectedLabels.length > 0 ? collectedLabels.join('、') : '(暂无)',
+      '',
+      '## 本轮代码即将执行的 BOSS 操作',
+      missingLabels.length > 0 ? `点击索要：${missingLabels.join('、')}` : '不点任何按钮(等候选人后续动作)',
+      '',
+      '## 回复要求',
+      ...guidanceLines.map((l) => `- ${l}`),
       '- 回复必须使用 BOSS直聘聊天口吻，像真人招聘顾问即时沟通，不要写成正式邮件、分析报告或客服话术。',
       '- 优先短句、口语化、自然推进沟通，避免过度包装和空泛赞美。',
       '- 避免“从您的表达来看”“匹配度”“沟通意愿较强”“初步评估”“综合判断”等 AI/书面分析腔。',
@@ -2062,13 +2110,12 @@ class FollowupLoopService {
       '- 只能使用上面明确提供的岗位信息；如果缺少地点、薪资、班次等信息，就不要写。',
       '- 岗位附加要求仅用于内部判断回复策略，不要机械复述给候选人。',
       '- 若附加要求属于内部筛选口径或不适合直接对外表达，回复时要转化为自然、合规的话术，或避免直接提及。',
-      '- 必须明确说明依据了哪些岗位要求、附加条件或候选人画像信号做出该决定。',
-      '- requirementEvidence 需要用 1-3 条短句列出关键依据，例如经验、活跃度、附加要求、沟通意愿等。',
+      '- requirementEvidence 用 1-3 条短句说明依据(经验、活跃度、附加要求、对话信号等)。',
       '- 禁止输出`[工作地点]`、`[薪资]`这类占位符，也不要自行脑补未提供的信息。',
       '- 永远不要主动提及"知识库""配置""我没有相关资料""暂未配置"等系统/内部用语；信息不足时按招聘顾问口吻自然带过或转交人工。',
-      '- 如果候选人明确提出某项硬性条件（如必须双休、最低薪资、不出差等），先严格对照本岗位「岗位附加要求」与岗位说明判断；不满足时在 reason 标注 "candidate_condition_unmet" 并选择 skip 或转人工，不得对外承诺也不得忽略条件。',
+      '- 如果候选人明确提出某项硬性条件（如必须双休、最低薪资、不出差等），先严格对照本岗位「岗位附加要求」与岗位说明判断；不满足时在 reason 标注 "candidate_condition_unmet"，replyText 给一句不承诺的转交人工话术。',
       '',
-      '返回纯 JSON：{"action":"reply"|"request_resume"|"skip","replyText":"回复内容(reply 和 request_resume 时需要)","reason":"简要原因","requirementEvidence":["依据1","依据2"]}'
+      '返回纯 JSON：{"replyText":"中文回复","reason":"简要说明你写这条回复的依据","requirementEvidence":["依据1","依据2"]}'
     ].filter(Boolean).join('\n');
 
     const raw = await this.llmEvaluator.chat({ systemPrompt, userPrompt });
@@ -2508,68 +2555,6 @@ class FollowupLoopService {
         stage: 'followup_loop',
         message: `${actionText} failed for ${candidateName}: ${error.message}`,
         payload: { encryptUid, candidateName, actionType, error: error.message }
-      });
-    }
-  }
-
-  // 在 chat 主流程会提前 return 的两个分支(简历到手 / 候选人无新消息但已交换电话或微信)
-  // 之后调用:如果配置里还有 exchange_wechat / exchange_phone 这类"主动索要"动作
-  // 且对应线索尚未收集,就在同一轮 followup 里继续点出去。仅在 followup / inbox_drain
-  // 模式下启用 —— download 模式只下简历,chat 模式只观察。
-  async #pursueExtraInteractionsAfterResume({
-    runId,
-    jobKey,
-    jobContext,
-    encryptUid,
-    candidateName,
-    candidateId,
-    resumePanel,
-    interactionTypes,
-    contactInfo,
-    mode,
-    stats,
-    runner
-  }) {
-    if (mode !== 'followup' && mode !== 'inbox_drain') return;
-    const extras = Array.isArray(interactionTypes)
-      ? interactionTypes.filter((t) => t !== 'request_resume')
-      : [];
-    if (extras.length === 0) return;
-
-    const pending = extras.filter((actionType) => {
-      if (actionType === 'exchange_phone') return !contactInfo?.phone;
-      if (actionType === 'exchange_wechat') return !contactInfo?.wechat;
-      return true;
-    });
-    if (pending.length === 0) return;
-
-    if (jobContext && hasResumePanelContent(resumePanel)) {
-      const filterGate = evaluateRecommendFilters(jobContext.recommendFilters, resumePanel);
-      if (filterGate.definitiveMismatch) {
-        await this.#recordEvent(runId, {
-          eventId: `followup-loop-extras-filter-skip:${runId}:${encryptUid}`,
-          eventType: 'followup_extra_interactions_skipped',
-          stage: 'followup_loop',
-          message: `skipped extra interactions for ${candidateName}: ${filterGate.reasons.join(',')}`,
-          payload: { encryptUid, candidateName, pending, reasons: filterGate.reasons }
-        });
-        return;
-      }
-    }
-
-    for (let ei = 0; ei < pending.length; ei++) {
-      const actionType = pending[ei];
-      const actionGap = this.threadDelayMin + Math.random() * (this.threadDelayMax - this.threadDelayMin);
-      await new Promise((resolve) => setTimeout(resolve, actionGap));
-      await this.#executeExchangeAction({
-        runId,
-        jobKey,
-        encryptUid,
-        candidateName,
-        candidateId,
-        actionType,
-        stats,
-        runner
       });
     }
   }
@@ -3370,6 +3355,9 @@ function deepMergeObjects(...values) {
   return result;
 }
 
+// 解析 LLM 返回。新流程下只关心 replyText / reason / requirementEvidence;
+// 老 fixture(含 action 字段)仍能被解析,action 字段保留但在新主路径里被忽略 ——
+// 仅 #decideRechatReply 仍可能产生 action 形式的输出。
 function parseChatDecision(raw) {
   const cleaned = raw
     .replace(/^```json\s*/i, '')
@@ -3379,19 +3367,15 @@ function parseChatDecision(raw) {
   try {
     const decision = JSON.parse(cleaned);
     const action = String(decision.action || '').toLowerCase();
-
-    if (!['reply', 'request_resume', 'skip'].includes(action)) {
-      return { action: 'skip', replyText: '', reason: 'invalid_action', requirementEvidence: [] };
-    }
-
+    const replyText = String(decision.replyText || '');
     return {
-      action,
-      replyText: String(decision.replyText || ''),
+      action: ['reply', 'request_resume', 'skip'].includes(action) ? action : 'reply',
+      replyText,
       reason: String(decision.reason || ''),
       requirementEvidence: normalizeRequirementEvidence(decision.requirementEvidence)
     };
   } catch (error) {
-    return { action: 'skip', replyText: '', reason: `parse_failed:${error.message}`, requirementEvidence: [] };
+    return { action: 'reply', replyText: '', reason: `parse_failed:${error.message}`, requirementEvidence: [] };
   }
 }
 

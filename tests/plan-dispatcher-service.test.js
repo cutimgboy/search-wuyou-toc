@@ -201,9 +201,13 @@ function makeFakePool({ activePlans = [], bossAccountId = 200, slotRunRow = null
         const jobKey = jobsByJobId.get(jobId) || null;
         return { rows: jobKey ? [{ job_key: jobKey }] : [] };
       }
-      // inbox_drain 用：列出该 HR 名下所有 active job
-      if (/^select id, job_key, boss_encrypt_job_id from jobs where hr_account_id/i.test(trimmed)) {
+      // inbox_drain 用：列出该 HR 名下所有 active job(含 sourcing_customization 一并 SELECT)
+      if (/^select id, job_key, boss_encrypt_job_id(, sourcing_customization)? from jobs where hr_account_id/i.test(trimmed)) {
         return { rows: hrActiveJobs };
+      }
+      // followup slot path 回落到 jobs.sourcing_customization 时单独查一行
+      if (/^select sourcing_customization from jobs where id = \$1/i.test(trimmed)) {
+        return { rows: [{ sourcing_customization: null }] };
       }
       // 跨 slot 继承 drain_pending(#enterSlot 调用)
       if (/^select snapshot from plan_slot_runs.*inbox_drain_pending/i.test(trimmed)) {
