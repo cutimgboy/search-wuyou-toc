@@ -242,7 +242,8 @@ function wrapDryRun(runner) {
     'clickExchangeAction',
     'markCandidateUnfit',
     'resumeDownload',
-    'acceptResumeConsent'
+    'acceptResumeConsent',
+    'acceptContactRequestConsent'
   ]);
   const wrapped = Object.create(runner);
   for (const m of writeMethods) {
@@ -256,6 +257,7 @@ function wrapDryRun(runner) {
         if (m === 'markCandidateUnfit') return { ok: true, clicked: true, context: args[0]?.context };
         if (m === 'resumeDownload') return { ok: true, fileName: 'dry-run.pdf', sha256: null };
         if (m === 'acceptResumeConsent') return { ok: true, accepted: true };
+        if (m === 'acceptContactRequestConsent') return { ok: true, accepted: true, contactType: null, exchangeCollected: false };
         return { ok: true };
       };
     }

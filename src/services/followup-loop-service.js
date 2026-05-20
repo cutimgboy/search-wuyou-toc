@@ -696,6 +696,12 @@ class FollowupLoopService {
     // Step 2c: Check and accept resume consent if pending
     const consentResult = await this.#handleResumeConsentIfNeeded({ runId, encryptUid, candidateName: thread.name, stats, runner });
 
+    // Step 2c-bis: 候选人主动发起的电话/微信交换请求 —— 与简历 consent 对称处理。
+    // 不点这里的话,LLM 会把卡片文字"想要和您交换微信"当成聊天上下文,生成"同意"
+    // 作为聊天文本发出去(用户实际反馈过这个 bug)。点完后,后续 step 2d 的
+    // inspectContactExchangeState 会探到 collected=true,#persistExchangedContacts 落库。
+    await this.#handleContactRequestConsentIfNeeded({ runId, encryptUid, candidateName: thread.name, stats, runner });
+
     let resumePanel = null;
     try {
       const panelResult = await runner.getResumePanel({ runId, uid: encryptUid });
@@ -2114,6 +2120,7 @@ class FollowupLoopService {
       '- 禁止输出`[工作地点]`、`[薪资]`这类占位符，也不要自行脑补未提供的信息。',
       '- 永远不要主动提及"知识库""配置""我没有相关资料""暂未配置"等系统/内部用语；信息不足时按招聘顾问口吻自然带过或转交人工。',
       '- 如果候选人明确提出某项硬性条件（如必须双休、最低薪资、不出差等），先严格对照本岗位「岗位附加要求」与岗位说明判断；不满足时在 reason 标注 "candidate_condition_unmet"，replyText 给一句不承诺的转交人工话术。',
+      '- ⚠️ 对话历史里如果出现 BOSS 系统卡片文字(例如「想要和您交换微信」「想要和您交换电话」「想发送附件简历给您」「想与你交换联系方式」「拒绝同意」等),这些是 BOSS 协议卡片,系统已经在后台自动点击同意/拒绝按钮处理。replyText 里**严禁**回复"同意"/"同意交换"/"接受"/"好的同意"等协议性确认文字 —— 这只是聊天文本,不会触发 BOSS 真正的交换协议。该回复请聚焦于业务沟通本身(介绍岗位、了解候选人情况等)。',
       '',
       '返回纯 JSON：{"replyText":"中文回复","reason":"简要说明你写这条回复的依据","requirementEvidence":["依据1","依据2"]}'
     ].filter(Boolean).join('\n');
@@ -2218,6 +2225,56 @@ class FollowupLoopService {
       return upsertResult?.candidateId || candidateId || null;
     } catch (error) {
       return candidateId || null;
+    }
+  }
+
+  // 候选人通过 BOSS"换电话/微信"协议主动发起交换请求时,UI 上会出现 consent 卡
+  // (底部 .notice-list 横条 + 聊天内 .message-card-wrap.boss-green)。这里跟简历
+  // consent 完全对称,在 inbox_drain / followup 流程进入 thread 后第一时间点同意,
+  // 避免 LLM 看到聊天历史里的卡片文字 → 把"同意"作为聊天文本误回复出去。
+  // 点同意后,后续 step 2d 的 inspectContactExchangeState 会拿到 collected=true,
+  // #persistExchangedContacts 会把电话/微信落库。
+  async #handleContactRequestConsentIfNeeded({ runId, encryptUid, candidateName, stats, runner }) {
+    if (typeof runner?.inspectContactRequestConsentState !== 'function'
+      || typeof runner?.acceptContactRequestConsent !== 'function') {
+      return { accepted: false };
+    }
+    let consentState;
+    try {
+      consentState = await runner.inspectContactRequestConsentState({ runId });
+    } catch (_) {
+      return { accepted: false };
+    }
+    if (!consentState?.consentPending) {
+      return { accepted: false };
+    }
+
+    try {
+      const result = await runner.acceptContactRequestConsent({ runId });
+      stats.contactConsentAccepted = (stats.contactConsentAccepted || 0) + 1;
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-contact-consent-accepted:${runId}:${encryptUid}`,
+        eventType: 'contact_request_consent_accepted',
+        stage: 'followup_loop',
+        message: `accepted contact-exchange consent (${consentState.contactType || 'unknown'}) from ${candidateName}`,
+        payload: {
+          encryptUid,
+          candidateName,
+          contactType: consentState.contactType || result?.contactType || 'unknown',
+          source: consentState.source,
+          exchangeCollected: Boolean(result?.exchangeCollected)
+        }
+      });
+      return { accepted: true, contactType: result?.contactType || consentState.contactType };
+    } catch (error) {
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-contact-consent-error:${runId}:${encryptUid}`,
+        eventType: 'followup_loop_warning',
+        stage: 'followup_loop',
+        message: `contact-exchange consent accept failed: ${error.message}`,
+        payload: { error: error.message, encryptUid, candidateName, contactType: consentState.contactType || null }
+      });
+      return { accepted: false };
     }
   }
 

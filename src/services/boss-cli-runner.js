@@ -444,6 +444,22 @@ class BossCliRunner {
     ]);
   }
 
+  async inspectContactRequestConsentState({ runId }) {
+    return this.#run([
+      'contact-request-consent-state',
+      '--run-id',
+      String(runId)
+    ]);
+  }
+
+  async acceptContactRequestConsent({ runId }) {
+    return this.#run([
+      'contact-request-accept-consent',
+      '--run-id',
+      String(runId)
+    ]);
+  }
+
   async resumeDownload({ runId, outputPath }) {
     return this.#run([
       'resume-download',

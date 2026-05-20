@@ -3919,6 +3919,229 @@ function buildAcceptResumeConsentTargetExpression() {
   })()`;
 }
 
+// 候选人通过 BOSS"换电话/换微信"协议主动发起交换请求时,招聘方端会出现:
+//   (a) 底部 .notice-list 横条:"我想要和您交换联系方式，您是否同意 拒绝 同意"
+//   (b) 聊天历史里 .message-card-wrap.boss-green 绿色卡片:"我想要和您交换微信，您是否同意"
+//                                                       或 "...电话..." (同意/拒绝按钮)
+// 跟简历 consent 形态完全对称。代码原本只处理简历,这里补"电话/微信"的双向检测,
+// 让 inbox_drain 主流程能自动点同意,而不是让 LLM 误把"同意"作为聊天文本发出去。
+//
+// 返回:
+//   { ok: true, consentPending: false }                                  // 没卡片
+//   { ok: true, consentPending: true,                                    // 找到 pending
+//     contactType: 'phone' | 'wechat' | 'unknown',                       // 卡片明确为微信/电话;
+//                                                                        // notice_bar 上"联系方式"泛指 → 'unknown'
+//     source: 'notice_bar' | 'message_card' }
+async function inspectContactRequestConsentState({
+  cdpClient,
+  targetId,
+  urlPrefix
+} = {}) {
+  const result = await evaluateJson({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expression: buildContactRequestConsentStateExpression()
+  });
+  if (!result?.ok) {
+    throw new Error(result?.reason || 'boss_contact_request_consent_state_unavailable');
+  }
+  return result;
+}
+
+function buildContactRequestConsentStateExpression() {
+  return `(() => {
+    try {
+      const threadPane = document.querySelector('.chat-conversation, .conversation-box, .chat-message-list, .conversation-message');
+      if (!threadPane) {
+        return JSON.stringify({ ok: true, consentPending: false, source: null });
+      }
+
+      const normalize = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+      // 关键:必须排除"附件简历"(防止误命中简历 consent;那条已经被
+      // inspectResumeConsentState 处理),只匹配电话/微信/联系方式
+      const isContactRequest = (text) => {
+        if (!text || !text.includes('同意')) return false;
+        if (text.includes('附件简历')) return false;
+        return /交换(?:联系方式|电话|微信|手机号)|想要和您交换|想与您交换|想.*与.*你.*交换/.test(text);
+      };
+      const deriveContactType = (text) => {
+        if (/微信/.test(text)) return 'wechat';
+        if (/电话|手机号/.test(text)) return 'phone';
+        return 'unknown';
+      };
+
+      // 1. 底部 notice bar (最稳定:fixed 在底部,一直可见)
+      const noticeBar = threadPane.querySelector('.notice-list');
+      if (noticeBar && noticeBar.offsetWidth > 0) {
+        const barText = normalize(noticeBar.textContent || '');
+        if (isContactRequest(barText)) {
+          const acceptLink = noticeBar.querySelector('a.btn');
+          if (acceptLink && acceptLink.offsetWidth > 0) {
+            return JSON.stringify({
+              ok: true,
+              consentPending: true,
+              contactType: deriveContactType(barText),
+              source: 'notice_bar'
+            });
+          }
+        }
+      }
+
+      // 2. 聊天内绿色卡片(实地 9223 BOSS:换微信卡用 .message-card-wrap.green;
+      //    简历那张是 .boss-green —— 都覆盖)
+      // 注意:同意 notice_bar 后,聊天内的"换X"卡片仍会保留(BOSS 不移除历史卡),
+      // 而卡内"同意"按钮仍 visible 但点了无效。所以这里要再排除"对应类型已经
+      // collected"的卡 —— 用招聘方操作区"查看电话"/"查看微信"文本作为已 collected
+      // 标志,跟 inspectContactExchangeState 的判定口径一致。
+      const operateText = (() => {
+        const op = document.querySelector('.conversation-operate');
+        return normalize(op?.textContent || '');
+      })();
+      const phoneAlreadyCollected = operateText.includes('查看电话');
+      const wechatAlreadyCollected = operateText.includes('查看微信');
+      const cards = threadPane.querySelectorAll('.message-card-wrap.boss-green, .message-card-wrap.green');
+      for (const card of cards) {
+        const text = normalize(card.textContent || '');
+        if (isContactRequest(text)) {
+          const contactType = deriveContactType(text);
+          if (contactType === 'phone' && phoneAlreadyCollected) continue;
+          if (contactType === 'wechat' && wechatAlreadyCollected) continue;
+          const acceptBtn = Array.from(card.querySelectorAll('.card-btn'))
+            .find((btn) => (btn.textContent || '').trim() === '同意' && btn.offsetWidth > 0);
+          if (acceptBtn) {
+            return JSON.stringify({
+              ok: true,
+              consentPending: true,
+              contactType,
+              source: 'message_card'
+            });
+          }
+        }
+      }
+
+      return JSON.stringify({ ok: true, consentPending: false, source: null });
+    } catch (err) {
+      return JSON.stringify({ ok: false, reason: 'boss_contact_request_consent_state_error:' + (err && err.message || String(err)) });
+    }
+  })()`;
+}
+
+async function acceptContactRequestConsent({
+  cdpClient,
+  targetId,
+  urlPrefix
+} = {}) {
+  // Step 1: 定位 accept button
+  const target = await evaluateJson({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expression: buildAcceptContactRequestConsentTargetExpression()
+  });
+  if (!target?.ok || !target?.found) {
+    throw new Error(target?.reason || 'boss_contact_request_consent_accept_button_not_found');
+  }
+
+  // Step 2: click
+  await cdpClient.dispatchMouseClick({
+    targetId,
+    urlPrefix,
+    x: target.x,
+    y: target.y
+  });
+
+  // Step 3: poll inspectContactExchangeState 等 collected=true(对照简历的 attachmentState poll)
+  // —— BOSS 同意 → server roundtrip → 招聘方操作区按钮文本从"换电话"→"查看电话"
+  // 需要时间。3 次 × 1s 跟简历 consent 节奏一致。
+  let collected = false;
+  let detectedContactType = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    try {
+      const state = await inspectContactExchangeState({ cdpClient, targetId, urlPrefix });
+      if (state?.phone?.collected) { collected = true; detectedContactType = 'phone'; break; }
+      if (state?.wechat?.collected) { collected = true; detectedContactType = 'wechat'; break; }
+    } catch (_) { /* transient */ }
+  }
+
+  return {
+    ok: true,
+    accepted: true,
+    source: target.source,
+    contactType: target.contactType || detectedContactType || null,
+    exchangeCollected: collected
+  };
+}
+
+function buildAcceptContactRequestConsentTargetExpression() {
+  return `(() => {
+    try {
+      const threadPane = document.querySelector('.chat-conversation, .conversation-box, .chat-message-list, .conversation-message');
+      if (!threadPane) {
+        return JSON.stringify({ ok: true, found: false, reason: 'no_thread_pane' });
+      }
+      const normalize = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+      const isContactRequest = (text) => {
+        if (!text || !text.includes('同意')) return false;
+        if (text.includes('附件简历')) return false;
+        return /交换(?:联系方式|电话|微信|手机号)|想要和您交换|想与您交换|想.*与.*你.*交换/.test(text);
+      };
+      const deriveContactType = (text) => {
+        if (/微信/.test(text)) return 'wechat';
+        if (/电话|手机号/.test(text)) return 'phone';
+        return 'unknown';
+      };
+
+      // 1. notice bar accept button
+      const noticeBar = threadPane.querySelector('.notice-list');
+      if (noticeBar && noticeBar.offsetWidth > 0) {
+        const barText = normalize(noticeBar.textContent || '');
+        if (isContactRequest(barText)) {
+          const acceptLink = noticeBar.querySelector('a.btn');
+          if (acceptLink && acceptLink.offsetWidth > 0) {
+            const rect = acceptLink.getBoundingClientRect();
+            return JSON.stringify({
+              ok: true,
+              found: true,
+              source: 'notice_bar',
+              contactType: deriveContactType(barText),
+              x: rect.x + rect.width / 2,
+              y: rect.y + rect.height / 2
+            });
+          }
+        }
+      }
+
+      // 2. message card accept button(对照 inspectContactRequestConsentState 的注释:
+      //    换微信卡 .green、简历卡 .boss-green —— 都覆盖)
+      const cards = threadPane.querySelectorAll('.message-card-wrap.boss-green, .message-card-wrap.green');
+      for (const card of cards) {
+        const text = normalize(card.textContent || '');
+        if (isContactRequest(text)) {
+          const acceptBtn = Array.from(card.querySelectorAll('.card-btn'))
+            .find((btn) => (btn.textContent || '').trim() === '同意' && btn.offsetWidth > 0);
+          if (acceptBtn) {
+            const rect = acceptBtn.getBoundingClientRect();
+            return JSON.stringify({
+              ok: true,
+              found: true,
+              source: 'message_card',
+              contactType: deriveContactType(text),
+              x: rect.x + rect.width / 2,
+              y: rect.y + rect.height / 2
+            });
+          }
+        }
+      }
+
+      return JSON.stringify({ ok: true, found: false, reason: 'no_contact_consent_accept_button' });
+    } catch (err) {
+      return JSON.stringify({ ok: false, reason: 'boss_contact_request_consent_target_error:' + (err && err.message || String(err)) });
+    }
+  })()`;
+}
+
 async function setupResumeCanvasCapture({
   cdpClient,
   targetId,
@@ -4772,6 +4995,8 @@ module.exports = {
   inspectAttachmentState,
   inspectResumeConsentState,
   acceptResumeConsent,
+  inspectContactRequestConsentState,
+  acceptContactRequestConsent,
   inspectResumePreviewMeta,
   downloadResumeAttachment,
   bringToFront,

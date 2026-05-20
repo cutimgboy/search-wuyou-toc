@@ -882,6 +882,26 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
     };
   }
 
+  if (options.command === 'contact-request-consent-state') {
+    const session = await sessionStore.loadSession(options.runId);
+    const result = await browserCommands.inspectContactRequestConsentState({
+      cdpClient,
+      targetId: session.targetId,
+      urlPrefix: config.bossCdpTargetUrlPrefix
+    });
+    return { ok: true, ...result };
+  }
+
+  if (options.command === 'contact-request-accept-consent') {
+    const session = await sessionStore.loadSession(options.runId);
+    const result = await browserCommands.acceptContactRequestConsent({
+      cdpClient,
+      targetId: session.targetId,
+      urlPrefix: config.bossCdpTargetUrlPrefix
+    });
+    return { ok: true, ...result };
+  }
+
   if (options.command === 'resume-preview-meta') {
     const session = await sessionStore.loadSession(options.runId);
     const result = await browserCommands.inspectResumePreviewMeta({
