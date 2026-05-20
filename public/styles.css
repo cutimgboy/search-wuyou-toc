@@ -1313,6 +1313,14 @@ tbody tr:last-child td {
   box-shadow: 2px 0 4px -2px rgba(0, 0, 0, 0.06);
 }
 
+.table-scroll .sticky-col-left-2 {
+  position: sticky;
+  left: 52px;
+  z-index: 2;
+  background: var(--card);
+  box-shadow: 2px 0 4px -2px rgba(0, 0, 0, 0.06);
+}
+
 .table-scroll .sticky-col-right {
   position: sticky;
   right: 0;
@@ -1322,12 +1330,14 @@ tbody tr:last-child td {
 }
 
 .table-scroll thead .sticky-col-left,
+.table-scroll thead .sticky-col-left-2,
 .table-scroll thead .sticky-col-right {
   z-index: 3;
   background: var(--secondary);
 }
 
 .table-scroll tr:hover .sticky-col-left,
+.table-scroll tr:hover .sticky-col-left-2,
 .table-scroll tr:hover .sticky-col-right {
   background: var(--primary-soft);
 }

@@ -284,6 +284,39 @@
     };
   }
 
+  function getCandidateNameColumnStickyClass({ selectColumnVisible } = {}) {
+    return selectColumnVisible ? 'sticky-col-left-2' : 'sticky-col-left';
+  }
+
+  const DATE_QUICK_OFFSETS = { today: 0, '3d': 2, '7d': 6 };
+
+  function formatDateInTimeZone(date, timeZone) {
+    const fmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    });
+    const parts = fmt.formatToParts(date).reduce((acc, p) => {
+      if (p.type !== 'literal') acc[p.type] = p.value;
+      return acc;
+    }, {});
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  }
+
+  function computeCandidateDateRange({ preset, now, timeZone = 'Asia/Shanghai' } = {}) {
+    const ref = now instanceof Date ? now : new Date();
+    const todayStr = formatDateInTimeZone(ref, timeZone);
+    const offset = DATE_QUICK_OFFSETS[preset] ?? 0;
+    // Anchor todayStr in UTC purely as a date arithmetic vehicle — the YYYY-MM-DD value
+    // is calendar-local; subtracting whole days via UTC math never crosses a DST boundary
+    // (and Asia/Shanghai has no DST since 1991 anyway).
+    const anchor = new Date(`${todayStr}T00:00:00Z`);
+    anchor.setUTCDate(anchor.getUTCDate() - offset);
+    const fromStr = anchor.toISOString().slice(0, 10);
+    return { dateFrom: fromStr, dateTo: todayStr };
+  }
+
   function describeCandidatePageCheckboxState({ visibleIds = [], selectedIds = [] } = {}) {
     if (!visibleIds.length) {
       return { checked: false, indeterminate: false, disabled: true };
@@ -467,7 +500,9 @@
     describeCandidateExportButtonState,
     describeCandidatePageCheckboxState,
     describeExportSelectionBreakdown,
-    shouldShowSelectAllFilteredChip
+    shouldShowSelectAllFilteredChip,
+    getCandidateNameColumnStickyClass,
+    computeCandidateDateRange
   };
 
   if (typeof module !== 'undefined' && module.exports) {

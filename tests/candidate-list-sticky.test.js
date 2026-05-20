@@ -21,6 +21,35 @@ test('.sticky-col-left pins to the left of the scroll container', () => {
   assert.match(rule.body, /left:\s*0/);
 });
 
+test('.sticky-col-left-2 anchors at the select column width so it sits to the right of .sticky-col-left without overlap', () => {
+  // The select-column cell uses .sticky-col-left {left:0}. When the name column also pins at
+  // left:0, both stick to the scroll container's left edge and visually overlap. The name column
+  // must instead pin at left = select-column width (52px, defined in .candidate-select-column).
+  const rule = findRuleBlock(stylesCss, '\\.table-scroll\\s+\\.sticky-col-left-2');
+  assert.ok(rule, '.table-scroll .sticky-col-left-2 rule should exist');
+  assert.match(rule.body, /position:\s*sticky/);
+  assert.match(rule.body, /left:\s*52px/);
+});
+
+test('thead and hover overrides also cover .sticky-col-left-2 to avoid color seams', () => {
+  // The original thead/hover rules only mention .sticky-col-left and .sticky-col-right.
+  // When the name column switches to .sticky-col-left-2, it would inherit the default
+  // body background (--card) and leak a white seam against the gray header / hover band.
+  const theadBodies = collectRuleBodies(
+    stylesCss,
+    '\\.table-scroll\\s+thead\\s+\\.sticky-col-left-2'
+  );
+  assert.ok(theadBodies.length > 0, 'thead .sticky-col-left-2 rule should exist');
+  assert.match(theadBodies.join('\n'), /background:\s*var\(--secondary\)/);
+
+  const hoverBodies = collectRuleBodies(
+    stylesCss,
+    '\\.table-scroll\\s+tr:hover\\s+\\.sticky-col-left-2'
+  );
+  assert.ok(hoverBodies.length > 0, 'tr:hover .sticky-col-left-2 rule should exist');
+  assert.match(hoverBodies.join('\n'), /background:\s*var\(--primary-soft\)/);
+});
+
 test('.sticky-col-right pins to the right of the scroll container', () => {
   const rule = findRuleBlock(stylesCss, '\\.table-scroll\\s+\\.sticky-col-right');
   assert.ok(rule, '.table-scroll .sticky-col-right rule should exist');

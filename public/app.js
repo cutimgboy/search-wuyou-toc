@@ -5115,14 +5115,12 @@ function updateCandidateFilter(field, value) {
 
 function pickCandidateDateQuick(preset) {
   state.candidateQuery.dateQuick = preset;
-  const now = new Date();
-  const today = now.toISOString().slice(0, 10);
-  state.candidateQuery.dateTo = today;
-  const days = { today: 0, '3d': 2, '7d': 6 };
-  const offset = days[preset] || 0;
-  const from = new Date(now);
-  from.setDate(from.getDate() - offset);
-  state.candidateQuery.dateFrom = from.toISOString().slice(0, 10);
+  const { dateFrom, dateTo } = CandidateUiHelpers.computeCandidateDateRange({
+    preset,
+    now: new Date()
+  });
+  state.candidateQuery.dateFrom = dateFrom;
+  state.candidateQuery.dateTo = dateTo;
   state.candidateQuery.page = 1;
   loadCandidates();
 }
@@ -5523,6 +5521,9 @@ function renderCandidateTable() {
         selectedIds: state.selectedCandidateIds
       })
     : { checked: false, indeterminate: false, disabled: true };
+  const nameStickyClass = CandidateUiHelpers.getCandidateNameColumnStickyClass({
+    selectColumnVisible: selectionMode
+  });
   return `
     <div class="table-scroll">
       <table>
@@ -5550,7 +5551,7 @@ function renderCandidateTable() {
                 />
               </th>
             ` : ''}
-            <th class="sticky-col-left">${escapeHtml(tt('candidates.table.colCandidate'))}</th>
+            <th class="${nameStickyClass}">${escapeHtml(tt('candidates.table.colCandidate'))}</th>
             ${admin ? `<th>${escapeHtml(tt('candidates.table.colHr'))}</th>` : ''}
             <th>${escapeHtml(tt('candidates.table.colCurrentJob'))}</th>
             <th>${escapeHtml(tt('candidates.table.colAge'))}</th>
@@ -5600,7 +5601,7 @@ function renderCandidateTable() {
                   />
                 </td>
               ` : ''}
-              <td class="sticky-col-left">
+              <td class="${nameStickyClass}">
                 ${escapeHtml(candidate.name || '-')}
                 <div class="muted">${escapeHtml(candidate.boss_encrypt_geek_id || '-')}</div>
               </td>

@@ -13,7 +13,9 @@ const {
   describeCandidateExportButtonState,
   describeCandidatePageCheckboxState,
   describeExportSelectionBreakdown,
-  shouldShowSelectAllFilteredChip
+  shouldShowSelectAllFilteredChip,
+  getCandidateNameColumnStickyClass,
+  computeCandidateDateRange
 } = require('../public/candidate-ui-helpers');
 
 test('shouldShowSelectAllFilteredChip: hides when current page is not fully selected', () => {
@@ -107,6 +109,72 @@ test('describeCandidatePageCheckboxState disables when the page is empty', () =>
   assert.equal(s.disabled, true);
   assert.equal(s.checked, false);
   assert.equal(s.indeterminate, false);
+});
+
+test('getCandidateNameColumnStickyClass shifts the name column right of the select cell when the select column is present', () => {
+  // Without this, both the select <th> and the name <th> anchor at left:0 and overlap
+  // when the table scrolls horizontally — the name column slides under the checkbox.
+  assert.equal(
+    getCandidateNameColumnStickyClass({ selectColumnVisible: true }),
+    'sticky-col-left-2'
+  );
+});
+
+test('getCandidateNameColumnStickyClass anchors the name column at the left edge when there is no select column', () => {
+  assert.equal(
+    getCandidateNameColumnStickyClass({ selectColumnVisible: false }),
+    'sticky-col-left'
+  );
+});
+
+test('computeCandidateDateRange returns Asia/Shanghai-local today regardless of UTC clock', () => {
+  // 2026-05-19T20:30:00Z is 2026-05-20 04:30 in Asia/Shanghai. Previously, the picker used
+  // new Date().toISOString().slice(0,10) which returned UTC date ('2026-05-19'), so clicking
+  // "今日" in the early hours of Shanghai morning filtered yesterday's data.
+  const range = computeCandidateDateRange({
+    preset: 'today',
+    now: new Date('2026-05-19T20:30:00Z'),
+    timeZone: 'Asia/Shanghai'
+  });
+  assert.deepEqual(range, { dateFrom: '2026-05-20', dateTo: '2026-05-20' });
+});
+
+test('computeCandidateDateRange "3d" spans Shanghai-local today and the two preceding days', () => {
+  const range = computeCandidateDateRange({
+    preset: '3d',
+    now: new Date('2026-05-19T20:30:00Z'),
+    timeZone: 'Asia/Shanghai'
+  });
+  assert.deepEqual(range, { dateFrom: '2026-05-18', dateTo: '2026-05-20' });
+});
+
+test('computeCandidateDateRange "7d" spans Shanghai-local today and the six preceding days', () => {
+  const range = computeCandidateDateRange({
+    preset: '7d',
+    now: new Date('2026-05-20T06:00:00Z'),  // = 2026-05-20 14:00 Shanghai
+    timeZone: 'Asia/Shanghai'
+  });
+  assert.deepEqual(range, { dateFrom: '2026-05-14', dateTo: '2026-05-20' });
+});
+
+test('computeCandidateDateRange afternoon-Shanghai is unaffected (control)', () => {
+  // Sanity check that the helper does not regress for times where the buggy
+  // UTC-based code happened to produce the correct date string.
+  const range = computeCandidateDateRange({
+    preset: 'today',
+    now: new Date('2026-05-20T06:00:00Z'),  // = 2026-05-20 14:00 Shanghai
+    timeZone: 'Asia/Shanghai'
+  });
+  assert.deepEqual(range, { dateFrom: '2026-05-20', dateTo: '2026-05-20' });
+});
+
+test('computeCandidateDateRange falls back to today for an unknown preset', () => {
+  const range = computeCandidateDateRange({
+    preset: '__unknown__',
+    now: new Date('2026-05-20T06:00:00Z'),
+    timeZone: 'Asia/Shanghai'
+  });
+  assert.deepEqual(range, { dateFrom: '2026-05-20', dateTo: '2026-05-20' });
 });
 
 test('describeCandidateExportButtonState disables when 0 selected', () => {
