@@ -428,6 +428,42 @@ test('GET /api/candidates returns paginated candidate payload with filters', asy
   assert.equal(response.body.pagination.totalPages, 3);
 });
 
+test('GET /api/candidates passes dateFrom and dateTo query params to service', async () => {
+  let capturedFilters = null;
+
+  const app = createApp({
+    services: {
+      dashboard: {
+        async getSummary() {
+          return { kpis: {}, queues: {}, health: {} };
+        }
+      },
+      jobs: {
+        async listJobs() {
+          return [];
+        }
+      },
+      candidates: {
+        async listCandidates(filters) {
+          capturedFilters = filters;
+          return {
+            items: [],
+            pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 }
+          };
+        }
+      }
+    }
+  });
+
+  const response = await request(app)
+    .get('/api/candidates?dateField=created_at&dateFrom=2026-05-01&dateTo=2026-05-20');
+
+  assert.equal(response.status, 200);
+  assert.equal(capturedFilters.dateField, 'created_at');
+  assert.equal(capturedFilters.dateFrom, '2026-05-01');
+  assert.equal(capturedFilters.dateTo, '2026-05-20');
+});
+
 test('GET /api/candidates/:candidateId returns candidate detail payload', async () => {
   const app = createApp({
     services: {
@@ -7001,4 +7037,174 @@ test('POST /api/browser/click（HR-side）在 view_mode=read_only 时 403', asyn
     .send({ x: 100, y: 200 });
   assert.equal(response.status, 403);
   assert.equal(response.body.error, 'view_mode_read_only');
+});
+
+test('POST /api/candidates/export returns 400 when ids is empty', async () => {
+  const app = createApp({
+    services: {
+      dashboard: { async getSummary() { return {}; } },
+      jobs: { async listJobs() { return []; } },
+      candidates: {
+        async listCandidates() { return { items: [], pagination: {} }; }
+      }
+    }
+  });
+  const response = await request(app)
+    .post('/api/candidates/export')
+    .send({ ids: [] });
+  assert.equal(response.status, 400);
+  assert.equal(response.body.error, 'candidate_ids_required');
+});
+
+test('POST /api/candidates/export returns 400 when ids exceed 5000 limit', async () => {
+  const app = createApp({
+    services: {
+      dashboard: { async getSummary() { return {}; } },
+      jobs: { async listJobs() { return []; } },
+      candidates: {
+        async listCandidates() { return { items: [], pagination: {} }; }
+      }
+    }
+  });
+  const oversized = Array.from({ length: 5001 }, (_, i) => i + 1);
+  const response = await request(app)
+    .post('/api/candidates/export')
+    .send({ ids: oversized });
+  assert.equal(response.status, 400);
+  assert.equal(response.body.error, 'candidate_ids_too_many');
+  assert.ok(response.body.message.includes('5000'), 'error message should mention the limit');
+});
+
+test('POST /api/candidates/export streams an xlsx file with correct headers and magic bytes', async () => {
+  let capturedFilters = null;
+  const app = createApp({
+    services: {
+      dashboard: { async getSummary() { return {}; } },
+      jobs: { async listJobs() { return []; } },
+      candidates: {
+        async listCandidates() { return { items: [], pagination: {} }; },
+        async listCandidatesForExport(filters) {
+          capturedFilters = filters;
+          return [
+            {
+              id: 1,
+              name: '张三',
+              boss_encrypt_geek_id: 'enc_a',
+              job_name: 'Java 工程师',
+              age: '28岁',
+              education: '本科',
+              experience: '5年',
+              city: '北京',
+              lifecycle_status: 'responded',
+              guard_status: 'active',
+              phone: '138****1234',
+              wechat: 'zs',
+              created_at: '2026-05-18T01:32:00.000Z',
+              last_activity_at: '2026-05-20T06:21:00.000Z',
+              resume_received_at: null,
+              resume_request_count: 0,
+              plan_slot_type: 'greeting',
+              plan_slot_start_minute: 480,
+              plan_slot_end_minute: 600,
+              plan_slot_run_date: '2026-05-20',
+              last_inbound_at: null,
+              last_outbound_at: null,
+              workflow_metadata: {}
+            }
+          ];
+        }
+      }
+    }
+  });
+
+  const response = await request(app)
+    .post('/api/candidates/export')
+    .buffer(true)
+    .parse(binaryParser)
+    .send({ ids: [1] });
+
+  assert.equal(response.status, 200);
+  assert.match(
+    response.headers['content-type'],
+    /application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet/
+  );
+  assert.match(response.headers['content-disposition'], /attachment;/);
+  // .xlsx is a zip -> PK\\x03\\x04 magic
+  const body = response.body;
+  assert.equal(body[0], 0x50);
+  assert.equal(body[1], 0x4b);
+  assert.equal(body[2], 0x03);
+  assert.equal(body[3], 0x04);
+  assert.deepEqual(capturedFilters.candidateIds, [1]);
+});
+
+test('POST /api/candidates/export passes HR scope through to the service', async () => {
+  let capturedFilters = null;
+  const app = createAuthedApp({
+    user: { id: 9, role: 'hr', hr_account_id: 9 },
+    services: {
+      dashboard: { async getSummary() { return {}; } },
+      jobs: { async listJobs() { return []; } },
+      candidates: {
+        async listCandidates() { return { items: [], pagination: {} }; },
+        async listCandidatesForExport(filters) {
+          capturedFilters = filters;
+          return [];
+        }
+      }
+    }
+  });
+
+  await request(app)
+    .post('/api/candidates/export')
+    .buffer(true)
+    .parse(binaryParser)
+    .send({ ids: [1, 2, 3] });
+
+  assert.equal(capturedFilters.hrAccountId, 9, 'HR scope must be forwarded to the service');
+});
+
+test('GET /api/candidates/ids returns ids+total from the service with filter passthrough', async () => {
+  let capturedFilters = null;
+  const app = createApp({
+    services: {
+      dashboard: { async getSummary() { return {}; } },
+      jobs: { async listJobs() { return []; } },
+      candidates: {
+        async listCandidates() { return { items: [], pagination: {} }; },
+        async listCandidateIds(filters) {
+          capturedFilters = filters;
+          return { ids: [10, 20, 30], total: 3 };
+        }
+      }
+    }
+  });
+  const response = await request(app)
+    .get('/api/candidates/ids')
+    .query({ jobKey: 'JK-1', status: 'responded', keyword: 'java' });
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, { ids: [10, 20, 30], total: 3 });
+  assert.equal(capturedFilters.jobKey, 'JK-1');
+  assert.equal(capturedFilters.status, 'responded');
+  assert.equal(capturedFilters.keyword, 'java');
+});
+
+test('GET /api/candidates/ids passes HR scope through to the service', async () => {
+  let capturedFilters = null;
+  const app = createAuthedApp({
+    user: { id: 9, role: 'hr', hr_account_id: 9 },
+    services: {
+      dashboard: { async getSummary() { return {}; } },
+      jobs: { async listJobs() { return []; } },
+      candidates: {
+        async listCandidates() { return { items: [], pagination: {} }; },
+        async listCandidateIds(filters) {
+          capturedFilters = filters;
+          return { ids: [], total: 0 };
+        }
+      }
+    }
+  });
+  await request(app).get('/api/candidates/ids');
+  assert.equal(capturedFilters.hrAccountId, 9, 'HR scope must be forwarded');
 });

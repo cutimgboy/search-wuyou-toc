@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PROTOTYPE — 候选人列表增强 Demo</title>
+<style>
+/* ── Design tokens (from styles.css) ── */
+:root {
+  --font-sans: "PingFang SC", "SF Pro Text", "Helvetica Neue", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: "SFMono-Regular", "JetBrains Mono", "Consolas", monospace;
+  --background: #f9f9f9;
+  --foreground: #171717;
+  --card: #ffffff;
+  --card-foreground: #171717;
+  --primary: #423eec;
+  --primary-hover: #717ffc;
+  --primary-foreground: #ffffff;
+  --primary-soft: #ecf0fe;
+  --primary-soft-hover: #dce4fd;
+  --primary-border: #c0cdfc;
+  --secondary: #f3f3f3;
+  --secondary-foreground: #171717;
+  --muted: #f3f3f3;
+  --muted-foreground: #686868;
+  --border: #e1e1e1;
+  --input: #e1e1e1;
+  --ring: #9aacfd;
+  --success: #29bb54;
+  --success-soft: #effcf3;
+  --success-border: #b2e7c4;
+  --warning: #e8a900;
+  --warning-soft: #fefbe7;
+  --warning-border: #fdec87;
+  --info: #1c58f2;
+  --info-soft: #edf4fe;
+  --info-border: #b9d6fc;
+  --destructive: #ee3e34;
+  --destructive-soft: #fdf1f0;
+  --destructive-border: #fbc5c3;
+  --corner-xs: 4px;
+  --corner-sm: 6px;
+  --corner-md: 8px;
+  --corner-lg: 12px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --control-height-xs: 32px;
+  --control-height-md: 40px;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  color: var(--foreground);
+  background: var(--background);
+  line-height: 1.5;
+}
+
+/* ── Page layout ── */
+.page { max-width: 100%; padding: var(--space-6); }
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: var(--space-4);
+}
+.page-header h2 { font-size: 18px; font-weight: 600; }
+.page-header .meta { display: flex; gap: var(--space-2); align-items: center; }
+
+/* ── Badges ── */
+.badge {
+  display: inline-block;
+  padding: 2px 10px;
+  font-size: 12px;
+  border-radius: 999px;
+  font-weight: 500;
+}
+.badge-muted { background: var(--muted); color: var(--muted-foreground); }
+.badge-primary { background: var(--primary-soft); color: var(--primary); border: 1px solid var(--primary-border); }
+.badge-success { background: var(--success-soft); color: #1a7a38; border: 1px solid var(--success-border); }
+.badge-warning { background: var(--warning-soft); color: #8a6500; border: 1px solid var(--warning-border); }
+.badge-info { background: var(--info-soft); color: var(--info); border: 1px solid var(--info-border); }
+.badge-danger { background: var(--destructive-soft); color: var(--destructive); border: 1px solid var(--destructive-border); }
+
+/* ── Filter bar ── */
+.filter-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--corner-md);
+  padding: var(--space-4);
+  margin-bottom: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: flex-end;
+}
+.filter-field { display: flex; flex-direction: column; gap: var(--space-1); }
+.filter-field label {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+.filter-field select,
+.filter-field input[type="text"],
+.filter-field input[type="date"] {
+  height: var(--control-height-xs);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--input);
+  border-radius: var(--corner-sm);
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--foreground);
+  background: var(--card);
+  outline: none;
+  min-width: 120px;
+}
+.filter-field select:focus,
+.filter-field input:focus {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 2px var(--primary-soft);
+}
+
+/* ── Buttons ── */
+.btn {
+  height: var(--control-height-xs);
+  padding: 0 var(--space-4);
+  border-radius: var(--corner-sm);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  font-family: inherit;
+  transition: all 0.15s;
+}
+.btn:hover { background: var(--secondary); }
+.btn-primary {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: var(--primary);
+}
+.btn-primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+.btn-muted { color: var(--muted-foreground); }
+
+/* ── Date quick-pick button group ── */
+.btn-group {
+  display: inline-flex;
+  border-radius: var(--corner-sm);
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.btn-group .btn-pick {
+  height: var(--control-height-xs);
+  padding: 0 var(--space-4);
+  border: none;
+  border-right: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.15s;
+}
+.btn-group .btn-pick:last-child { border-right: none; }
+.btn-group .btn-pick:hover { background: var(--secondary); }
+.btn-group .btn-pick.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.date-sep {
+  display: flex;
+  align-items: center;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  padding: 0 2px;
+  height: var(--control-height-xs);
+}
+
+/* ── Table ── */
+.table-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--corner-md);
+  overflow: hidden;
+}
+.table-scroll {
+  overflow-x: auto;
+  width: 100%;
+}
+table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+thead th {
+  background: var(--secondary);
+  font-weight: 600;
+  text-align: left;
+  padding: var(--space-3) var(--space-4);
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+tbody td {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  color: var(--foreground);
+}
+tbody tr { cursor: pointer; transition: background 0.1s; }
+tbody tr:hover { background: #f5f5ff; }
+tbody tr:hover .sticky-left,
+tbody tr:hover .sticky-right { background: #f5f5ff; }
+
+/* sticky columns */
+.sticky-left {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--card);
+}
+.sticky-right {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  background: var(--card);
+}
+thead .sticky-left,
+thead .sticky-right {
+  z-index: 3;
+  background: var(--secondary);
+}
+/* shadow hint when scrolled */
+.sticky-left { box-shadow: 2px 0 4px -2px rgba(0,0,0,0.06); }
+.sticky-right { box-shadow: -2px 0 4px -2px rgba(0,0,0,0.06); }
+
+.cell-muted { color: var(--muted-foreground); font-size: 12px; }
+.cell-empty { color: #c0c0c0; }
+.cell-name { font-weight: 500; }
+
+/* ── Pagination ── */
+.pagination {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--space-3) var(--space-4);
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.pagination .page-btns { display: flex; gap: var(--space-1); }
+.pagination .page-btns button {
+  width: 32px; height: 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--corner-sm);
+  background: var(--card);
+  cursor: pointer;
+  font-size: 13px;
+  font-family: inherit;
+}
+.pagination .page-btns button.active {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: var(--primary);
+}
+
+/* ── Prototype watermark ── */
+.proto-banner {
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-border);
+  color: #8a6500;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--corner-sm);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+  margin-bottom: var(--space-4);
+}
+</style>
+</head>
+<body>
+
+<div class="page">
+  <div class="proto-banner">PROTOTYPE — 候选人列表增强 Demo（仅供评审，非真实数据）</div>
+
+  <!-- Header -->
+  <div class="page-header">
+    <div>
+      <p style="font-size:12px; color:var(--muted-foreground); font-weight:500;">候选人管理</p>
+      <h2>候选人列表</h2>
+      <p style="font-size:13px; color:var(--muted-foreground);">查看和管理所有候选人的状态与信息</p>
+    </div>
+    <div class="meta">
+      <span class="badge badge-muted">共 1,247 人</span>
+      <span class="badge badge-muted">第 1 / 63 页</span>
+      <button class="btn">批量下载简历</button>
+    </div>
+  </div>
+
+  <!-- Filter card -->
+  <div class="filter-card">
+    <!-- Row 1: existing filters -->
+    <div class="filter-row">
+      <div class="filter-field">
+        <label>岗位</label>
+        <select>
+          <option>全部岗位</option>
+          <option>Java高级后端工程师(B0038011)</option>
+          <option>面点师傅(B0041022)</option>
+          <option>前端开发(B0039015)</option>
+        </select>
+      </div>
+      <div class="filter-field">
+        <label>流程阶段</label>
+        <select>
+          <option>全部</option>
+          <option>已发现</option>
+          <option>已打招呼</option>
+          <option>已回复</option>
+          <option>已索简历</option>
+          <option>已收简历</option>
+          <option>已下载简历</option>
+        </select>
+      </div>
+      <div class="filter-field">
+        <label>简历状态</label>
+        <select>
+          <option>全部</option>
+          <option>未索取</option>
+          <option>已索取</option>
+          <option>已收到</option>
+          <option>已下载</option>
+        </select>
+      </div>
+      <div class="filter-field">
+        <label>电话</label>
+        <select>
+          <option>全部</option>
+          <option>已收集</option>
+          <option>未收集</option>
+        </select>
+      </div>
+      <div class="filter-field">
+        <label>微信号</label>
+        <select>
+          <option>全部</option>
+          <option>已收集</option>
+          <option>未收集</option>
+        </select>
+      </div>
+      <div class="filter-field">
+        <label>关键词</label>
+        <input type="text" placeholder="姓名 / Geek ID / 岗位" style="min-width:180px;" />
+      </div>
+    </div>
+
+    <!-- Row 2: date filter — flat layout -->
+    <div class="filter-row" style="border-top:1px solid var(--border); padding-top:var(--space-4);">
+      <div class="filter-field">
+        <label>日期类型</label>
+        <select id="dateTypeSelect" onchange="onDateTypeChange()">
+          <option value="last_activity">最近互动时间</option>
+          <option value="created_at">候选人入库时间</option>
+          <option value="resume_received_at">获得简历时间</option>
+        </select>
+      </div>
+      <div class="filter-field">
+        <label>快捷选择</label>
+        <div class="btn-group">
+          <button class="btn-pick active" onclick="pickQuick(this, 0)">今日</button>
+          <button class="btn-pick" onclick="pickQuick(this, 3)">近 3 天</button>
+          <button class="btn-pick" onclick="pickQuick(this, 7)">近 7 天</button>
+        </div>
+      </div>
+      <div class="filter-field">
+        <label>开始日期</label>
+        <input type="date" id="dateFrom" value="2026-05-20" />
+      </div>
+      <div class="date-sep">~</div>
+      <div class="filter-field">
+        <label>结束日期</label>
+        <input type="date" id="dateTo" value="2026-05-20" />
+      </div>
+      <button class="btn btn-primary" style="align-self:flex-end;">查询</button>
+      <button class="btn btn-muted" style="align-self:flex-end;">重置</button>
+    </div>
+  </div>
+
+  <!-- Table -->
+  <div class="table-card">
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th class="sticky-left">候选人</th>
+            <th>当前岗位</th>
+            <th>年龄</th>
+            <th>最高学历</th>
+            <th>工作经验</th>
+            <th>期望城市</th>
+            <th>流程阶段</th>
+            <th>电话</th>
+            <th>微信</th>
+            <th>入库时间</th>
+            <th>最近互动</th>
+            <th>获得简历</th>
+            <th>索简历次数</th>
+            <th>风险标记</th>
+            <th>下一步来源</th>
+            <th>来源时段</th>
+            <th class="sticky-right">操作</th>
+          </tr>
+        </thead>
+        <tbody id="tableBody"></tbody>
+      </table>
+    </div>
+
+    <!-- Pagination -->
+    <div class="pagination">
+      <span>共 1,247 条记录</span>
+      <div class="page-btns">
+        <button>&lt;</button>
+        <button class="active">1</button>
+        <button>2</button>
+        <button>3</button>
+        <button>...</button>
+        <button>63</button>
+        <button>&gt;</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── Mock data ──
+const candidates = [
+  { name: '张三', geekId: 'enc_a1b2c3', job: 'Java高级后端工程师(B0038011)', age: '28岁', edu: '本科', exp: '5年', city: '北京', stage: 'responded', phone: '138****8001', wechat: 'zhangsan01', createdAt: '2026-05-18 09:32', lastActivity: '2026-05-20 14:21', resumeAt: '2026-05-19 16:45', resumeReq: 2, guard: 'active', nextStep: '复聊', slot: '08:00-10:00 打招呼' },
+  { name: '李四', geekId: 'enc_d4e5f6', job: '面点师傅(B0041022)', age: '32岁', edu: '大专', exp: '8年', city: '重庆', stage: 'resume_received', phone: '139****8002', wechat: '', createdAt: '2026-05-17 11:15', lastActivity: '2026-05-20 10:05', resumeAt: '2026-05-20 10:05', resumeReq: 1, guard: 'active', nextStep: '下载简历', slot: '10:00-12:00 打招呼' },
+  { name: '王五', geekId: 'enc_g7h8i9', job: 'Java高级后端工程师(B0038011)', age: '26岁', edu: '硕士', exp: '3年', city: '上海', stage: 'greeted', phone: '', wechat: '', createdAt: '2026-05-20 08:41', lastActivity: '2026-05-20 08:41', resumeAt: '', resumeReq: 0, guard: 'active', nextStep: '等待回复', slot: '08:00-10:00 打招呼' },
+  { name: '赵六', geekId: 'enc_j0k1l2', job: '前端开发(B0039015)', age: '30岁', edu: '本科', exp: '6年', city: '深圳', stage: 'resume_downloaded', phone: '137****8004', wechat: 'zhaoliu_wx', createdAt: '2026-05-15 14:20', lastActivity: '2026-05-19 17:38', resumeAt: '2026-05-18 09:12', resumeReq: 1, guard: 'active', nextStep: '已完成', slot: '14:00-16:00 复聊' },
+  { name: '孙七', geekId: 'enc_m3n4o5', job: '面点师傅(B0041022)', age: '24岁', edu: '中专', exp: '2年', city: '成都', stage: 'discovered', phone: '', wechat: '', createdAt: '2026-05-20 09:15', lastActivity: '', resumeAt: '', resumeReq: 0, guard: 'unsuitable', nextStep: '-', slot: '08:00-10:00 打招呼' },
+  { name: '周八', geekId: 'enc_p6q7r8', job: 'Java高级后端工程师(B0038011)', age: '', edu: '本科', exp: '4年', city: '杭州', stage: 'resume_requested', phone: '136****8006', wechat: '', createdAt: '2026-05-16 10:30', lastActivity: '2026-05-20 11:22', resumeAt: '', resumeReq: 3, guard: 'active', nextStep: '等待简历', slot: '10:00-12:00 打招呼' },
+  { name: '吴九', geekId: 'enc_s9t0u1', job: '前端开发(B0039015)', age: '28-30岁', edu: '本科', exp: '5年', city: '广州', stage: 'responded', phone: '135****8007', wechat: 'wujiu_dev', createdAt: '2026-05-14 16:48', lastActivity: '2026-05-20 09:33', resumeAt: '', resumeReq: 0, guard: 'active', nextStep: '索取简历', slot: '14:00-16:00 复聊' },
+  { name: '郑十', geekId: 'enc_v2w3x4', job: '面点师傅(B0041022)', age: '35岁', edu: '高中', exp: '10年以上', city: '重庆', stage: 'greeted', phone: '', wechat: '', createdAt: '2026-05-19 15:20', lastActivity: '2026-05-19 15:20', resumeAt: '', resumeReq: 0, guard: 'active', nextStep: '等待回复', slot: '08:00-10:00 打招呼' },
+];
+
+const stageLabels = {
+  discovered: '已发现',
+  greeted: '已打招呼',
+  responded: '已回复',
+  resume_requested: '已索简历',
+  resume_received: '已收简历',
+  resume_downloaded: '已下载简历'
+};
+const stageBadge = {
+  discovered: 'badge-muted',
+  greeted: 'badge-info',
+  responded: 'badge-primary',
+  resume_requested: 'badge-warning',
+  resume_received: 'badge-success',
+  resume_downloaded: 'badge-success'
+};
+const guardLabels = { active: '正常', unsuitable: '不合适' };
+const guardBadge = { active: 'badge-muted', unsuitable: 'badge-danger' };
+
+function esc(s) {
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML;
+}
+
+function renderTable() {
+  const tbody = document.getElementById('tableBody');
+  tbody.innerHTML = candidates.map(c => `
+    <tr>
+      <td class="sticky-left">
+        <div class="cell-name">${esc(c.name)}</div>
+        <div class="cell-muted">${esc(c.geekId)}</div>
+      </td>
+      <td>${esc(c.job)}</td>
+      <td>${c.age ? esc(c.age) : '<span class="cell-empty">-</span>'}</td>
+      <td>${c.edu ? esc(c.edu) : '<span class="cell-empty">-</span>'}</td>
+      <td>${c.exp ? esc(c.exp) : '<span class="cell-empty">-</span>'}</td>
+      <td>${c.city ? esc(c.city) : '<span class="cell-empty">-</span>'}</td>
+      <td><span class="badge ${stageBadge[c.stage] || 'badge-muted'}">${esc(stageLabels[c.stage] || c.stage)}</span></td>
+      <td>${c.phone ? esc(c.phone) : '<span class="cell-muted">未收集</span>'}</td>
+      <td>${c.wechat ? esc(c.wechat) : '<span class="cell-muted">未收集</span>'}</td>
+      <td>${c.createdAt ? esc(c.createdAt) : '<span class="cell-empty">-</span>'}</td>
+      <td>${c.lastActivity ? esc(c.lastActivity) : '<span class="cell-empty">-</span>'}</td>
+      <td>${c.resumeAt ? esc(c.resumeAt) : '<span class="cell-empty">-</span>'}</td>
+      <td>${c.resumeReq}</td>
+      <td><span class="badge ${guardBadge[c.guard] || 'badge-muted'}">${esc(guardLabels[c.guard] || c.guard)}</span></td>
+      <td>${esc(c.nextStep)}</td>
+      <td>${esc(c.slot)}</td>
+      <td class="sticky-right"><button class="btn" style="font-size:12px; height:28px; padding:0 12px;">查看详情</button></td>
+    </tr>
+  `).join('');
+}
+
+// ── Quick-pick logic ──
+function pickQuick(btn, days) {
+  document.querySelectorAll('.btn-group .btn-pick').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+
+  const now = new Date();
+  const to = formatDate(now);
+  const from = new Date(now);
+  from.setDate(from.getDate() - (days > 0 ? days - 1 : 0));
+
+  document.getElementById('dateFrom').value = formatDate(from);
+  document.getElementById('dateTo').value = to;
+}
+
+function formatDate(d) {
+  return d.toISOString().slice(0, 10);
+}
+
+function onDateTypeChange() {
+  // In real impl, this would change which DB field is filtered.
+  // For prototype, just visual feedback.
+}
+
+// Initial render
+renderTable();
+</script>
+</body>
+</html>

@@ -3,49 +3,15 @@ class CandidateService {
     this.pool = pool;
   }
 
-  async listCandidates({ jobKey, status, resumeState, phoneState, wechatState, keyword, page = 1, pageSize = 20, hrAccountId, departmentId, includeHrName } = {}) {
+  async listCandidates({ jobKey, status, resumeState, phoneState, wechatState, keyword, dateField, dateFrom, dateTo, page = 1, pageSize = 20, hrAccountId, departmentId, includeHrName } = {}) {
     const normalizedPage = Math.max(Number(page) || 1, 1);
     const normalizedPageSize = Math.min(Math.max(Number(pageSize) || 20, 1), 100);
     const offset = (normalizedPage - 1) * normalizedPageSize;
-    const values = [];
-    const conditions = [];
 
-    if (jobKey) {
-      values.push(jobKey);
-      conditions.push(`j.job_key = $${values.length}`);
-    }
-
-    if (status) {
-      values.push(status);
-      conditions.push(`jc.lifecycle_status = $${values.length}`);
-    }
-
-    if (resumeState) {
-      values.push(resumeState);
-      conditions.push(`jc.resume_state = $${values.length}`);
-    }
-
-    addContactStateCondition(conditions, 'p.phone', 'p.phone_collected_at', phoneState);
-    addContactStateCondition(conditions, 'p.wechat', 'p.wechat_collected_at', wechatState);
-
-    if (keyword) {
-      values.push(`%${keyword.trim()}%`);
-      conditions.push(`(
-        coalesce(p.name, '') ilike $${values.length}
-        or p.boss_encrypt_geek_id ilike $${values.length}
-        or coalesce(j.job_name, '') ilike $${values.length}
-      )`);
-    }
-
-    if (hrAccountId) {
-      values.push(hrAccountId);
-      conditions.push(`jc.hr_account_id = $${values.length}`);
-    } else if (departmentId) {
-      values.push(departmentId);
-      conditions.push(`jc.hr_account_id in (select id from hr_accounts where department_id = $${values.length})`);
-    }
-
-    const whereClause = conditions.length ? `where ${conditions.join(' and ')}` : '';
+    const { values, whereClause } = buildCandidateListWhere({
+      jobKey, status, resumeState, phoneState, wechatState, keyword,
+      dateField, dateFrom, dateTo, hrAccountId, departmentId
+    });
 
     const countResult = await this.pool.query(
       `
@@ -75,6 +41,7 @@ class CandidateService {
           p.education,
           p.experience,
           p.school,
+          p.profile_metadata->>'age' as age,
           jc.lifecycle_status,
           jc.guard_status,
           jc.resume_state,
@@ -84,7 +51,9 @@ class CandidateService {
           jc.last_inbound_at,
           jc.last_outbound_at,
           jc.resume_path,
+          jc.resume_received_at,
           jc.notes,
+          jc.created_at,
           coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) as last_activity_at,
           ps.slot_type as plan_slot_type,
           ps.start_minute as plan_slot_start_minute,
@@ -244,6 +213,110 @@ class CandidateService {
     };
   }
 
+  async listCandidateIds({
+    jobKey, status, resumeState, phoneState, wechatState, keyword,
+    dateField, dateFrom, dateTo, hrAccountId, departmentId
+  } = {}) {
+    const { values, whereClause } = buildCandidateListWhere({
+      jobKey, status, resumeState, phoneState, wechatState, keyword,
+      dateField, dateFrom, dateTo, hrAccountId, departmentId
+    });
+
+    const result = await this.pool.query(
+      `
+        select jc.id
+        from job_candidates jc
+        join jobs j on j.id = jc.job_id
+        join people p on p.id = jc.person_id
+        ${whereClause}
+        order by coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) desc, jc.id desc
+      `,
+      values
+    );
+
+    const ids = result.rows.map((row) => Number(row.id));
+    return { ids, total: ids.length };
+  }
+
+  async listCandidatesForExport({
+    candidateIds,
+    hrAccountId,
+    departmentId,
+    includeHrName = false
+  } = {}) {
+    const normalizedCandidateIds = [...new Set(
+      (Array.isArray(candidateIds) ? candidateIds : [])
+        .map((candidateId) => Number(candidateId))
+        .filter((candidateId) => Number.isInteger(candidateId) && candidateId > 0)
+    )];
+
+    if (!normalizedCandidateIds.length) {
+      return [];
+    }
+
+    const values = [normalizedCandidateIds];
+    const conditions = ['jc.id = any($1::int[])'];
+
+    if (hrAccountId) {
+      values.push(hrAccountId);
+      conditions.push(`jc.hr_account_id = $${values.length}`);
+    } else if (departmentId) {
+      values.push(departmentId);
+      conditions.push(`jc.hr_account_id in (select id from hr_accounts where department_id = $${values.length})`);
+    }
+
+    const hrJoin = includeHrName ? 'left join hr_accounts ha on ha.id = jc.hr_account_id' : '';
+    const hrSelect = includeHrName ? ', ha.name as hr_name' : '';
+
+    const result = await this.pool.query(
+      `
+        select
+          jc.id,
+          j.job_key,
+          j.job_name,
+          p.boss_encrypt_geek_id,
+          p.name,
+          p.city,
+          p.phone,
+          p.wechat,
+          p.education,
+          p.experience,
+          p.school,
+          p.profile_metadata->>'age' as age,
+          jc.lifecycle_status,
+          jc.guard_status,
+          jc.resume_state,
+          jc.resume_request_count,
+          jc.last_resume_requested_at,
+          jc.last_inbound_at,
+          jc.last_outbound_at,
+          jc.resume_path,
+          jc.resume_received_at,
+          jc.notes,
+          jc.workflow_metadata,
+          jc.created_at,
+          coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) as last_activity_at,
+          ps.slot_type as plan_slot_type,
+          ps.start_minute as plan_slot_start_minute,
+          ps.end_minute as plan_slot_end_minute,
+          psr.run_date as plan_slot_run_date
+          ${hrSelect}
+        from job_candidates jc
+        join jobs j on j.id = jc.job_id
+        join people p on p.id = jc.person_id
+        left join sourcing_runs sr on sr.id = jc.source_run_id
+        left join plan_slot_runs psr on psr.id = sr.plan_slot_run_id
+        left join plan_slots ps on ps.id = psr.slot_id
+        ${hrJoin}
+        where ${conditions.join(' and ')}
+        order by coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) desc, jc.id desc
+      `,
+      values
+    );
+
+    return result.rows;
+  }
+
   async listResumeBundleCandidates({ candidateIds, hrAccountId, departmentId } = {}) {
     const normalizedCandidateIds = [...new Set(
       (Array.isArray(candidateIds) ? candidateIds : [])
@@ -305,6 +378,62 @@ function addContactStateCondition(conditions, valueColumn, collectedAtColumn, st
   } else if (state === 'not_collected') {
     conditions.push(`(nullif(btrim(${valueColumn}), '') is null and ${collectedAtColumn} is null)`);
   }
+}
+
+function buildCandidateListWhere({
+  jobKey, status, resumeState, phoneState, wechatState, keyword,
+  dateField, dateFrom, dateTo, hrAccountId, departmentId
+} = {}) {
+  const values = [];
+  const conditions = [];
+
+  if (jobKey) {
+    values.push(jobKey);
+    conditions.push(`j.job_key = $${values.length}`);
+  }
+  if (status) {
+    values.push(status);
+    conditions.push(`jc.lifecycle_status = $${values.length}`);
+  }
+  if (resumeState) {
+    values.push(resumeState);
+    conditions.push(`jc.resume_state = $${values.length}`);
+  }
+  addContactStateCondition(conditions, 'p.phone', 'p.phone_collected_at', phoneState);
+  addContactStateCondition(conditions, 'p.wechat', 'p.wechat_collected_at', wechatState);
+  if (keyword) {
+    values.push(`%${keyword.trim()}%`);
+    conditions.push(`(
+      coalesce(p.name, '') ilike $${values.length}
+      or p.boss_encrypt_geek_id ilike $${values.length}
+      or coalesce(j.job_name, '') ilike $${values.length}
+    )`);
+  }
+  if (hrAccountId) {
+    values.push(hrAccountId);
+    conditions.push(`jc.hr_account_id = $${values.length}`);
+  } else if (departmentId) {
+    values.push(departmentId);
+    conditions.push(`jc.hr_account_id in (select id from hr_accounts where department_id = $${values.length})`);
+  }
+  if (dateFrom || dateTo) {
+    const dateExpressions = {
+      created_at: 'jc.created_at',
+      resume_received_at: 'jc.resume_received_at'
+    };
+    const dateExpr = dateExpressions[dateField] || 'coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at)';
+    if (dateFrom) {
+      values.push(dateFrom);
+      conditions.push(`${dateExpr} >= $${values.length}::date`);
+    }
+    if (dateTo) {
+      values.push(dateTo);
+      conditions.push(`${dateExpr} < ($${values.length}::date + interval '1 day')`);
+    }
+  }
+
+  const whereClause = conditions.length ? `where ${conditions.join(' and ')}` : '';
+  return { values, conditions, whereClause };
 }
 
 module.exports = {

@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PROTOTYPE — 候选人列表 · 导出数据交互 Demo</title>
+<style>
+/* === 设计 tokens（与现有 prototype.html 对齐）=== */
+:root {
+  --font-sans: "PingFang SC", "SF Pro Text", "Helvetica Neue", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --background: #f9f9f9;
+  --foreground: #171717;
+  --card: #ffffff;
+  --primary: #423eec;
+  --primary-hover: #717ffc;
+  --primary-foreground: #ffffff;
+  --primary-soft: #ecf0fe;
+  --primary-soft-hover: #dce4fd;
+  --primary-border: #c0cdfc;
+  --secondary: #f3f3f3;
+  --muted: #f3f3f3;
+  --muted-foreground: #686868;
+  --border: #e1e1e1;
+  --input: #e1e1e1;
+  --ring: #9aacfd;
+  --success: #29bb54;
+  --success-soft: #effcf3;
+  --success-border: #b2e7c4;
+  --warning: #e8a900;
+  --warning-soft: #fefbe7;
+  --warning-border: #fdec87;
+  --info: #1c58f2;
+  --info-soft: #edf4fe;
+  --info-border: #b9d6fc;
+  --destructive: #ee3e34;
+  --destructive-soft: #fdf1f0;
+  --destructive-border: #fbc5c3;
+  --corner-sm: 6px;
+  --corner-md: 8px;
+  --corner-lg: 12px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --control-height-xs: 32px;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  color: var(--foreground);
+  background: var(--background);
+  line-height: 1.5;
+  padding-bottom: 120px; /* 给底部 variant 切换栏留位 */
+}
+
+.page { max-width: 100%; padding: var(--space-6); }
+
+.proto-banner {
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-border);
+  color: #8a6500;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--corner-sm);
+  font-size: 12px;
+  text-align: center;
+  margin-bottom: var(--space-4);
+}
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: var(--space-4);
+}
+.page-header h2 { font-size: 18px; font-weight: 600; }
+.page-header .meta { display: flex; gap: var(--space-2); align-items: center; }
+
+.badge { display: inline-block; padding: 2px 10px; font-size: 12px; border-radius: 999px; font-weight: 500; }
+.badge-muted { background: var(--muted); color: var(--muted-foreground); }
+.badge-primary { background: var(--primary-soft); color: var(--primary); border: 1px solid var(--primary-border); }
+.badge-success { background: var(--success-soft); color: #1a7a38; border: 1px solid var(--success-border); }
+.badge-warning { background: var(--warning-soft); color: #8a6500; border: 1px solid var(--warning-border); }
+.badge-info { background: var(--info-soft); color: var(--info); border: 1px solid var(--info-border); }
+
+.btn {
+  height: var(--control-height-xs);
+  padding: 0 var(--space-4);
+  border-radius: var(--corner-sm);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  font-family: inherit;
+  transition: all .15s;
+}
+.btn:hover { background: var(--secondary); }
+.btn:disabled { opacity: .45; cursor: not-allowed; background: var(--card); }
+.btn-primary {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: var(--primary);
+}
+.btn-primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+.btn-primary:disabled { background: var(--primary); border-color: var(--primary); }
+.btn-active {
+  background: var(--primary-soft);
+  color: var(--primary);
+  border-color: var(--primary-border);
+}
+.btn-link {
+  background: transparent;
+  border: none;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 0;
+  font-family: inherit;
+}
+.btn-link:hover { color: var(--primary-hover); text-decoration: underline; }
+
+/* === 筛选栏（折叠呈现，复用 token）=== */
+.filter-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--corner-md);
+  padding: var(--space-4);
+  margin-bottom: var(--space-4);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  background: var(--secondary);
+  border-radius: 999px;
+  color: var(--foreground);
+}
+.filter-chip strong { font-weight: 600; }
+
+/* === 表格 === */
+.table-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--corner-md);
+  overflow: hidden;
+}
+.table-scroll { overflow-x: auto; }
+table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 13px; }
+thead th {
+  background: var(--secondary);
+  font-weight: 600;
+  text-align: left;
+  padding: var(--space-3) var(--space-4);
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+tbody td {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  color: var(--foreground);
+}
+tbody tr { transition: background .1s; }
+tbody tr:hover { background: #f5f5ff; }
+tbody tr.row-checked { background: var(--primary-soft); }
+
+.sticky-left { position: sticky; left: 0; z-index: 2; background: var(--card); }
+.sticky-right { position: sticky; right: 0; z-index: 2; background: var(--card); }
+thead .sticky-left, thead .sticky-right { z-index: 3; background: var(--secondary); }
+.sticky-left { box-shadow: 2px 0 4px -2px rgba(0,0,0,.06); }
+.sticky-right { box-shadow: -2px 0 4px -2px rgba(0,0,0,.06); }
+tbody tr.row-checked .sticky-left,
+tbody tr.row-checked .sticky-right { background: var(--primary-soft); }
+tbody tr:hover .sticky-left,
+tbody tr:hover .sticky-right { background: #f5f5ff; }
+
+.cell-muted { color: var(--muted-foreground); font-size: 12px; }
+.cell-empty { color: #c0c0c0; }
+.cell-name { font-weight: 500; }
+
+.row-checkbox { width: 16px; height: 16px; cursor: pointer; }
+
+/* === 批量操作栏（公共 base，三个变体各自微调）=== */
+.batch-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  background: var(--primary-soft);
+  font-size: 13px;
+}
+.batch-bar .left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 1;
+}
+.batch-bar .count {
+  font-weight: 600;
+  color: var(--primary);
+}
+.batch-bar .cross-notice {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.batch-bar .right {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+/* ============================================ */
+/* === 变体 A：Gmail 式临时条幅 === */
+/* ============================================ */
+body[data-variant="A"] .batch-bar { display: none; } /* A 不用顶部固定 bar */
+body[data-variant="A"] .sidekick-link { display: none; }
+body[data-variant="A"] .floating-panel { display: none; }
+
+.inline-chip {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  background: var(--warning-soft);
+  border-bottom: 1px solid var(--warning-border);
+  color: #8a6500;
+  font-size: 13px;
+}
+body[data-variant="A"] .inline-chip.is-active { display: flex; }
+.inline-chip .chip-link {
+  color: var(--primary);
+  font-weight: 600;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 13px;
+  font-family: inherit;
+}
+.inline-chip .chip-link:hover { text-decoration: underline; }
+
+/* A 模式下：把 export action bar 平时塞到表格上方一行（只显示"导出 N 条"+清空，不显示全选） */
+body[data-variant="A"] .a-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+}
+body[data-variant="A"] .a-action-row .info { color: var(--muted-foreground); font-size: 13px; }
+body[data-variant="A"] .a-action-row .info strong { color: var(--primary); font-weight: 600; }
+body:not([data-variant="A"]) .a-action-row { display: none; }
+
+/* ============================================ */
+/* === 变体 B：thead 持续工具链 + 顶部常驻 bar === */
+/* ============================================ */
+body[data-variant="B"] .inline-chip { display: none; }
+body[data-variant="B"] .floating-panel { display: none; }
+body[data-variant="B"] .a-action-row { display: none; }
+
+.sidekick-link {
+  margin-left: var(--space-2);
+  font-size: 12px;
+  color: var(--primary);
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.sidekick-link:hover { text-decoration: underline; }
+
+body[data-variant="B"] thead .sticky-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* ============================================ */
+/* === 变体 C：底部悬浮面板 === */
+/* ============================================ */
+body[data-variant="C"] .batch-bar { display: none; }
+body[data-variant="C"] .inline-chip { display: none; }
+body[data-variant="C"] .sidekick-link { display: none; }
+body[data-variant="C"] .a-action-row { display: none; }
+
+.floating-panel {
+  display: none;
+  position: fixed;
+  bottom: 72px; /* 上方留位避开 variant 切换栏 */
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 540px;
+  max-width: 90vw;
+  background: #1a1a1a;
+  color: #fff;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--corner-md);
+  box-shadow: 0 8px 24px rgba(0,0,0,.18);
+  align-items: center;
+  gap: var(--space-3);
+  font-size: 13px;
+  z-index: 50;
+}
+body[data-variant="C"] .floating-panel.is-active { display: flex; }
+.floating-panel .fp-info { flex: 1; }
+.floating-panel .fp-count { font-weight: 600; }
+.floating-panel .fp-cross { color: #b0b0b0; font-size: 12px; margin-left: var(--space-2); }
+.floating-panel .fp-actions { display: flex; gap: var(--space-2); }
+.floating-panel .btn-dark {
+  background: rgba(255,255,255,.1);
+  color: #fff;
+  border-color: rgba(255,255,255,.15);
+}
+.floating-panel .btn-dark:hover { background: rgba(255,255,255,.18); }
+
+/* === 变体切换栏 === */
+.variant-switcher {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: var(--space-2);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: var(--space-2);
+  box-shadow: 0 4px 12px rgba(0,0,0,.08);
+  z-index: 100;
+}
+.variant-switcher .vs-btn {
+  height: 32px;
+  padding: 0 var(--space-3);
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+.variant-switcher .vs-btn.active {
+  background: var(--primary);
+  color: #fff;
+}
+.variant-switcher .vs-sep {
+  width: 1px;
+  background: var(--border);
+  margin: 4px 0;
+}
+.variant-switcher .vs-info {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-3);
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.variant-switcher .vs-info strong { color: var(--foreground); font-weight: 600; margin-right: 4px; }
+</style>
+</head>
+
+<body data-variant="A">
+
+<div class="page">
+  <div class="proto-banner">PROTOTYPE — 候选人列表 · 导出数据交互 Demo（底部切换变体 A / B / C）</div>
+
+  <div class="page-header">
+    <div>
+      <p style="font-size:12px; color:var(--muted-foreground); font-weight:500;">候选人管理</p>
+      <h2>候选人列表</h2>
+      <p style="font-size:13px; color:var(--muted-foreground);">导出模式：可勾选候选人导出为 Excel，跨页跨筛选保留选中</p>
+    </div>
+    <div class="meta">
+      <span class="badge badge-muted">共 1,247 人</span>
+      <span class="badge badge-muted">第 1 / 63 页</span>
+      <button class="btn btn-active" id="btn-export-mode">导出数据</button>
+      <button class="btn" id="btn-download-mode" disabled title="导出模式与下载模式互斥">下载简历</button>
+    </div>
+  </div>
+
+  <!-- 折叠的筛选栏（仅示意，prototype-export 不重做筛选 UI） -->
+  <div class="filter-card">
+    <span style="font-weight:600; color:var(--foreground);">当前筛选：</span>
+    <span class="filter-chip">岗位 <strong>Java高级后端工程师</strong></span>
+    <span class="filter-chip">流程阶段 <strong>已回复</strong></span>
+    <span class="filter-chip">日期 <strong>2026-05-13 ~ 2026-05-20（最近互动）</strong></span>
+    <span class="filter-chip" style="margin-left:auto; background:transparent;">命中 <strong style="color:var(--primary)">1,247</strong> 条</span>
+  </div>
+
+  <!-- 表格卡片 -->
+  <div class="table-card">
+
+    <!-- 通用顶部批量操作栏（B 用）-->
+    <div class="batch-bar" id="batch-bar">
+      <div class="left">
+        <span class="count">已选 <span data-bind="selected-count">20</span> 条</span>
+        <span class="cross-notice" data-bind="cross-notice" hidden>· 其中 <span data-bind="cross-count">5</span> 条不在当前筛选内</span>
+        <button class="btn-link" data-action="clear">清空</button>
+      </div>
+      <div class="right">
+        <span class="cell-muted" style="font-size:12px;">上限 5,000 条 / 次</span>
+        <button class="btn btn-primary" data-action="export" id="btn-export">导出 .xlsx</button>
+      </div>
+    </div>
+
+    <!-- 变体 A 专用：表格上方常驻一行（只展示"导出 N 条 · 清空 · 导出按钮"，全选交给临时 chip）-->
+    <div class="a-action-row">
+      <div class="info">
+        已勾选 <strong data-bind="selected-count">20</strong> 条
+        <span data-bind="cross-notice" hidden>· 其中 <span data-bind="cross-count">5</span> 条不在当前筛选内</span>
+        ·
+        <button class="btn-link" data-action="clear">清空</button>
+      </div>
+      <div>
+        <span class="cell-muted" style="font-size:12px; margin-right:8px;">上限 5,000 条 / 次</span>
+        <button class="btn btn-primary" data-action="export">导出 .xlsx</button>
+      </div>
+    </div>
+
+    <!-- 变体 A 专用：内联条幅（当前页全选后才出现）-->
+    <div class="inline-chip" id="inline-chip">
+      <span>已选当前页 <strong>20</strong> 条</span>
+      <span>·</span>
+      <button class="chip-link" data-action="select-all-filtered">全选筛选结果 1,247 条</button>
+    </div>
+
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th class="sticky-left">
+              <input type="checkbox" class="row-checkbox" id="thead-checkbox" />
+              <!-- 变体 B 在 thead 复选框旁挂个常驻文字链接 -->
+              <button class="sidekick-link" data-action="select-all-filtered">全选筛选结果 (1,247)</button>
+            </th>
+            <th>候选人</th>
+            <th>当前岗位</th>
+            <th>年龄</th>
+            <th>最高学历</th>
+            <th>工作经验</th>
+            <th>期望城市</th>
+            <th>流程阶段</th>
+            <th>电话</th>
+            <th>微信</th>
+            <th>入库时间</th>
+            <th>最近互动</th>
+            <th class="sticky-right">操作</th>
+          </tr>
+        </thead>
+        <tbody id="tableBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- 变体 C 专用：底部悬浮面板 -->
+<div class="floating-panel" id="floating-panel">
+  <div class="fp-info">
+    <span class="fp-count">已选 <span data-bind="selected-count">20</span> 条</span>
+    <span class="fp-cross" data-bind="cross-notice" hidden>· 其中 <span data-bind="cross-count">5</span> 条不在当前筛选内</span>
+  </div>
+  <div class="fp-actions">
+    <button class="btn btn-dark" data-action="select-all-filtered">全选筛选结果 1,247</button>
+    <button class="btn btn-dark" data-action="clear">清空</button>
+    <button class="btn btn-primary" data-action="export">导出 .xlsx</button>
+  </div>
+</div>
+
+<!-- 底部变体切换栏 -->
+<div class="variant-switcher">
+  <button class="vs-btn active" data-variant="A">变体 A · 内联条幅</button>
+  <button class="vs-btn" data-variant="B">变体 B · 持续工具链</button>
+  <button class="vs-btn" data-variant="C">变体 C · 悬浮面板</button>
+  <div class="vs-sep"></div>
+  <div class="vs-info">已选 <strong id="vs-count">0</strong> / 1,247</div>
+</div>
+
+<script>
+// === Mock 数据：8 行候选人（截取自现有 prototype.html）===
+const candidates = [
+  { id: 1, name: '张三', geekId: 'enc_a1b2c3', job: 'Java高级后端工程师', age: '28岁', edu: '本科', exp: '5年', city: '北京', stage: 'responded', phone: '138****8001', wechat: 'zhangsan01', createdAt: '2026-05-18 09:32', lastActivity: '2026-05-20 14:21' },
+  { id: 2, name: '李四', geekId: 'enc_d4e5f6', job: '面点师傅', age: '32岁', edu: '大专', exp: '8年', city: '重庆', stage: 'resume_received', phone: '139****8002', wechat: '', createdAt: '2026-05-17 11:15', lastActivity: '2026-05-20 10:05' },
+  { id: 3, name: '王五', geekId: 'enc_g7h8i9', job: 'Java高级后端工程师', age: '26岁', edu: '硕士', exp: '3年', city: '上海', stage: 'greeted', phone: '', wechat: '', createdAt: '2026-05-20 08:41', lastActivity: '2026-05-20 08:41' },
+  { id: 4, name: '赵六', geekId: 'enc_j0k1l2', job: '前端开发', age: '30岁', edu: '本科', exp: '6年', city: '深圳', stage: 'resume_downloaded', phone: '137****8004', wechat: 'zhaoliu_wx', createdAt: '2026-05-15 14:20', lastActivity: '2026-05-19 17:38' },
+  { id: 5, name: '孙七', geekId: 'enc_m3n4o5', job: '面点师傅', age: '24岁', edu: '中专', exp: '2年', city: '成都', stage: 'discovered', phone: '', wechat: '', createdAt: '2026-05-20 09:15', lastActivity: '' },
+  { id: 6, name: '周八', geekId: 'enc_p6q7r8', job: 'Java高级后端工程师', age: '', edu: '本科', exp: '4年', city: '杭州', stage: 'resume_requested', phone: '136****8006', wechat: '', createdAt: '2026-05-16 10:30', lastActivity: '2026-05-20 11:22' },
+  { id: 7, name: '吴九', geekId: 'enc_s9t0u1', job: '前端开发', age: '28-30岁', edu: '本科', exp: '5年', city: '广州', stage: 'responded', phone: '135****8007', wechat: 'wujiu_dev', createdAt: '2026-05-14 16:48', lastActivity: '2026-05-20 09:33' },
+  { id: 8, name: '郑十', geekId: 'enc_v2w3x4', job: '面点师傅', age: '35岁', edu: '高中', exp: '10年以上', city: '重庆', stage: 'greeted', phone: '', wechat: '', createdAt: '2026-05-19 15:20', lastActivity: '2026-05-19 15:20' },
+];
+const stageLabels = { discovered: '已发现', greeted: '已打招呼', responded: '已回复', resume_requested: '已索简历', resume_received: '已收简历', resume_downloaded: '已下载简历' };
+const stageBadge = { discovered: 'badge-muted', greeted: 'badge-info', responded: 'badge-primary', resume_requested: 'badge-warning', resume_received: 'badge-success', resume_downloaded: 'badge-success' };
+
+const TOTAL_FILTERED = 1247;
+const EXPORT_LIMIT = 5000;
+
+// === 状态 ===
+const state = {
+  selectedIds: new Set(),      // 全部已选（跨页）
+  filterIds: new Set([1,2,3,4,5,6,7,8]),  // 当前 filter 命中可见行（mock：前 8 行）
+  filteredTotal: TOTAL_FILTERED,
+};
+
+function esc(s) {
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML;
+}
+
+function renderTable() {
+  const tbody = document.getElementById('tableBody');
+  tbody.innerHTML = candidates.map(c => {
+    const checked = state.selectedIds.has(c.id);
+    return `
+      <tr class="${checked ? 'row-checked' : ''}">
+        <td class="sticky-left">
+          <input type="checkbox" class="row-checkbox" data-id="${c.id}" ${checked ? 'checked' : ''} onchange="toggleRow(${c.id}, this.checked)" />
+        </td>
+        <td>
+          <div class="cell-name">${esc(c.name)}</div>
+          <div class="cell-muted">${esc(c.geekId)}</div>
+        </td>
+        <td>${esc(c.job)}</td>
+        <td>${c.age ? esc(c.age) : '<span class="cell-empty">-</span>'}</td>
+        <td>${esc(c.edu)}</td>
+        <td>${esc(c.exp)}</td>
+        <td>${esc(c.city)}</td>
+        <td><span class="badge ${stageBadge[c.stage]}">${esc(stageLabels[c.stage] || c.stage)}</span></td>
+        <td>${c.phone ? esc(c.phone) : '<span class="cell-muted">未收集</span>'}</td>
+        <td>${c.wechat ? esc(c.wechat) : '<span class="cell-muted">未收集</span>'}</td>
+        <td>${c.createdAt ? esc(c.createdAt) : '<span class="cell-empty">-</span>'}</td>
+        <td>${c.lastActivity ? esc(c.lastActivity) : '<span class="cell-empty">-</span>'}</td>
+        <td class="sticky-right"><button class="btn" style="font-size:12px; height:28px; padding:0 12px;">查看详情</button></td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function updateThead() {
+  const cb = document.getElementById('thead-checkbox');
+  const visibleIds = candidates.map(c => c.id);
+  const visibleSelected = visibleIds.filter(id => state.selectedIds.has(id));
+  cb.checked = visibleSelected.length === visibleIds.length;
+  cb.indeterminate = visibleSelected.length > 0 && visibleSelected.length < visibleIds.length;
+}
+
+function updateBindings() {
+  const selectedCount = state.selectedIds.size;
+  // visible filter set = filterIds (mock 模拟当前 filter 命中)
+  const crossCount = [...state.selectedIds].filter(id => !state.filterIds.has(id)).length;
+
+  document.querySelectorAll('[data-bind="selected-count"]').forEach(el => {
+    el.textContent = selectedCount.toLocaleString();
+  });
+  document.querySelectorAll('[data-bind="cross-count"]').forEach(el => {
+    el.textContent = crossCount.toLocaleString();
+  });
+  document.querySelectorAll('[data-bind="cross-notice"]').forEach(el => {
+    el.hidden = crossCount === 0;
+  });
+
+  // 计数栏顶部
+  document.getElementById('vs-count').textContent = selectedCount.toLocaleString();
+
+  // 各变体特定可见性
+  const variant = document.body.dataset.variant;
+
+  // 变体 A：当前页是否全选 → 决定 inline-chip 是否出现
+  const chip = document.getElementById('inline-chip');
+  const visibleIds = candidates.map(c => c.id);
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => state.selectedIds.has(id));
+  // chip 出现条件：(1) 当前页全选 (2) selectedIds 还没覆盖整个 filter（即还没"全选筛选结果"）
+  const alreadyAllFiltered = state.selectedIds.size >= state.filteredTotal;
+  chip.classList.toggle('is-active', variant === 'A' && allVisibleSelected && !alreadyAllFiltered);
+
+  // 变体 B：batch-bar 在 mode 内常驻；变体 A/C 不用
+  const bar = document.getElementById('batch-bar');
+  if (variant === 'B') {
+    bar.style.display = 'flex';
+  } else {
+    bar.style.display = 'none';
+  }
+
+  // 变体 C：底部悬浮面板（已选 > 0 才出现）
+  const fp = document.getElementById('floating-panel');
+  fp.classList.toggle('is-active', variant === 'C' && selectedCount > 0);
+
+  // 上限校验
+  const exceeded = selectedCount > EXPORT_LIMIT;
+  document.querySelectorAll('[data-action="export"]').forEach(btn => {
+    btn.disabled = selectedCount === 0 || exceeded;
+    btn.title = exceeded ? `超过单次导出上限 ${EXPORT_LIMIT}，请收紧筛选条件` : '';
+  });
+}
+
+function rerender() {
+  renderTable();
+  updateThead();
+  updateBindings();
+}
+
+// === 行为 ===
+window.toggleRow = function(id, checked) {
+  if (checked) state.selectedIds.add(id);
+  else state.selectedIds.delete(id);
+  rerender();
+};
+
+document.getElementById('thead-checkbox').addEventListener('change', (e) => {
+  const checked = e.target.checked;
+  candidates.forEach(c => {
+    if (checked) state.selectedIds.add(c.id);
+    else state.selectedIds.delete(c.id);
+  });
+  rerender();
+});
+
+document.querySelectorAll('[data-action="select-all-filtered"]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    // mock：把 filter 命中的"全部 1247 个 id"灌入（用合成 id）
+    // 真实实现是 GET /api/candidates/ids?<filter> 拿真 id
+    state.selectedIds.clear();
+    for (let i = 1; i <= state.filteredTotal; i++) state.selectedIds.add(i);
+    // 注入一点跨 filter 选中（mock："之前在别的 filter 下勾的 5 个"）
+    for (let i = 9000; i < 9005; i++) state.selectedIds.add(i);
+    rerender();
+  });
+});
+
+document.querySelectorAll('[data-action="clear"]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    state.selectedIds.clear();
+    rerender();
+  });
+});
+
+document.querySelectorAll('[data-action="export"]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const n = state.selectedIds.size;
+    if (!n) return;
+    if (n > EXPORT_LIMIT) {
+      alert(`超过单次导出上限 ${EXPORT_LIMIT} 条，请收紧筛选条件后重试`);
+      return;
+    }
+    alert(`[PROTOTYPE] 即将 POST /api/candidates/export，ids.length=${n}，文件名 候选人列表_20260520-1530.xlsx`);
+  });
+});
+
+// === 变体切换 ===
+function setVariant(v) {
+  document.body.dataset.variant = v;
+  document.querySelectorAll('.vs-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.variant === v);
+  });
+  // URL search param 同步
+  const url = new URL(location.href);
+  url.searchParams.set('variant', v);
+  history.replaceState(null, '', url);
+  updateBindings();
+}
+
+document.querySelectorAll('.vs-btn').forEach(b => {
+  b.addEventListener('click', () => setVariant(b.dataset.variant));
+});
+
+// 从 URL 初始化
+const urlVariant = new URL(location.href).searchParams.get('variant');
+if (urlVariant && ['A','B','C'].includes(urlVariant)) {
+  setVariant(urlVariant);
+}
+
+// 初始化 mock：默认勾 3 个
+state.selectedIds.add(1);
+state.selectedIds.add(3);
+state.selectedIds.add(7);
+rerender();
+</script>
+</body>
+</html>

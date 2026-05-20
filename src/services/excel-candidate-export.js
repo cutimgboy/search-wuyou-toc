@@ -1,0 +1,175 @@
+const ExcelJS = require('exceljs');
+
+const DEFAULT_TIMEZONE = 'Asia/Shanghai';
+
+const LIFECYCLE_LABEL = {
+  discovered: '已发现',
+  greeted: '已打招呼',
+  contacted: '已沟通',
+  responded: '已回复',
+  resume_requested: '已索简历',
+  resume_received: '已收简历',
+  resume_downloaded: '已下载简历'
+};
+
+const GUARD_LABEL = {
+  active: '正常',
+  unsuitable: '不合适'
+};
+
+const NEXT_STEP_LABEL = {
+  tagFilter: 'B 层 标签初筛',
+  resumeKeyword: 'C 层 关键词',
+  aiFilter: 'D 层 AI 精筛',
+  unfitGeneric: '已标不合适',
+  inbound: '候选人来信',
+  followup: 'Plan 复聊',
+  resumeStage: '简历到手 → C/D',
+  planSchedule: 'Plan 调度'
+};
+
+const SLOT_TYPE_LABEL = {
+  greeting: '打招呼',
+  followup: '复聊'
+};
+
+function buildColumns(includeHrName) {
+  const cols = [
+    { header: '候选人', key: 'name' },
+    { header: 'Geek ID', key: 'geek_id' },
+    { header: '当前岗位', key: 'job_name' },
+    { header: '年龄', key: 'age' },
+    { header: '最高学历', key: 'education' },
+    { header: '工作经验', key: 'experience' },
+    { header: '期望城市', key: 'city' },
+    { header: '流程阶段', key: 'lifecycle_status' },
+    { header: '电话', key: 'phone' },
+    { header: '微信', key: 'wechat' },
+    { header: '入库时间', key: 'created_at' },
+    { header: '最近互动时间', key: 'last_activity_at' },
+    { header: '获得简历时间', key: 'resume_received_at' },
+    { header: '索简历次数', key: 'resume_request_count' },
+    { header: '风险标记', key: 'guard_status' },
+    { header: '下一步来源', key: 'next_step' },
+    { header: '来源时段', key: 'source_slot' }
+  ];
+  if (includeHrName) {
+    cols.unshift({ header: '负责 HR', key: 'hr_name' });
+  }
+  return cols;
+}
+
+function formatDateTime(value, timezone) {
+  if (value === null || value === undefined || value === '') return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('zh-CN', { hour12: false, timeZone: timezone });
+}
+
+function formatLifecycle(value) {
+  if (!value) return '';
+  return LIFECYCLE_LABEL[value] || value;
+}
+
+function formatGuard(value) {
+  if (!value) return '';
+  return GUARD_LABEL[value] || value;
+}
+
+function deriveNextStepKey(record) {
+  const meta = record.workflow_metadata || {};
+  const guard = record.guard_status || 'active';
+
+  if (guard === 'unsuitable') {
+    const layer = meta.unfit_layer || meta.unfitLayer || null;
+    if (layer === 'B') return 'tagFilter';
+    if (layer === 'C') return 'resumeKeyword';
+    if (layer === 'D') return 'aiFilter';
+    return 'unfitGeneric';
+  }
+
+  const inboundAt = record.last_inbound_at ? new Date(record.last_inbound_at).getTime() : 0;
+  const outboundAt = record.last_outbound_at ? new Date(record.last_outbound_at).getTime() : 0;
+  if (inboundAt > 0 && inboundAt > outboundAt) return 'inbound';
+
+  const lifecycle = record.lifecycle_status || '';
+  if (lifecycle === 'discovered' || lifecycle === '') return 'planSchedule';
+  if (lifecycle.startsWith('greeted') || lifecycle.startsWith('contacted')) return 'followup';
+  if (lifecycle.startsWith('resume_')) return 'resumeStage';
+  return 'planSchedule';
+}
+
+function formatNextStep(record) {
+  const key = deriveNextStepKey(record);
+  return NEXT_STEP_LABEL[key] || '';
+}
+
+function formatPlanSlotMinute(minute) {
+  const m = Number(minute);
+  if (!Number.isFinite(m) || m < 0) return null;
+  const hh = String(Math.floor(m / 60)).padStart(2, '0');
+  const mm = String(m % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function formatSourceSlot(record) {
+  if (!record || !record.plan_slot_type) return '';
+  const typeLabel = SLOT_TYPE_LABEL[record.plan_slot_type] || record.plan_slot_type;
+  const start = formatPlanSlotMinute(record.plan_slot_start_minute);
+  const end = formatPlanSlotMinute(record.plan_slot_end_minute);
+  if (start && end) return `${typeLabel} ${start}-${end}`;
+  return typeLabel;
+}
+
+function plain(value) {
+  if (value === null || value === undefined) return '';
+  return value;
+}
+
+function recordToRow(record, includeHrName, timezone) {
+  const row = {
+    name: plain(record.name),
+    geek_id: plain(record.boss_encrypt_geek_id),
+    job_name: plain(record.job_name),
+    age: plain(record.age),
+    education: plain(record.education),
+    experience: plain(record.experience),
+    city: plain(record.city),
+    lifecycle_status: formatLifecycle(record.lifecycle_status),
+    phone: plain(record.phone),
+    wechat: plain(record.wechat),
+    created_at: formatDateTime(record.created_at, timezone),
+    last_activity_at: formatDateTime(record.last_activity_at, timezone),
+    resume_received_at: formatDateTime(record.resume_received_at, timezone),
+    resume_request_count: record.resume_request_count ?? 0,
+    guard_status: formatGuard(record.guard_status),
+    next_step: formatNextStep(record),
+    source_slot: formatSourceSlot(record)
+  };
+  if (includeHrName) {
+    row.hr_name = plain(record.hr_name);
+  }
+  return row;
+}
+
+async function buildCandidateExportWorkbook({
+  records = [],
+  includeHrName = false,
+  timezone = DEFAULT_TIMEZONE
+} = {}) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('候选人');
+  sheet.columns = buildColumns(includeHrName).map(({ header, key }) => ({ header, key }));
+
+  for (const record of records) {
+    sheet.addRow(recordToRow(record, includeHrName, timezone));
+  }
+
+  const arrayBuffer = await workbook.xlsx.writeBuffer();
+  return Buffer.from(arrayBuffer);
+}
+
+module.exports = {
+  buildCandidateExportWorkbook,
+  _internals: { deriveNextStepKey, formatSourceSlot }
+};

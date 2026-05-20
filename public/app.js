@@ -90,6 +90,10 @@ const state = {
     phoneState: '',
     wechatState: '',
     keyword: '',
+    dateField: 'last_activity',
+    dateQuick: '',
+    dateFrom: '',
+    dateTo: '',
     page: 1,
     pageSize: 20
   },
@@ -107,6 +111,13 @@ const state = {
     error: '',
     success: ''
   },
+  candidateExport: {
+    loading: false,
+    error: '',
+    success: ''
+  },
+  candidateFilterIds: null,        // null = not loaded yet; array = list of ids matching current filter
+  candidateFilterIdsLoading: false,
   candidateListLoading: false,
   candidateListError: '',
   schedules: [],
@@ -965,6 +976,39 @@ async function loadData() {
   }
 }
 
+function buildCandidateFilterParams() {
+  const params = new URLSearchParams();
+  const entries = {
+    jobKey: state.candidateQuery.jobKey,
+    status: state.candidateQuery.status,
+    resumeState: state.candidateQuery.resumeState,
+    phoneState: state.candidateQuery.phoneState,
+    wechatState: state.candidateQuery.wechatState,
+    keyword: state.candidateQuery.keyword.trim(),
+    dateField: state.candidateQuery.dateField,
+    dateFrom: state.candidateQuery.dateFrom,
+    dateTo: state.candidateQuery.dateTo
+  };
+  for (const [k, v] of Object.entries(entries)) {
+    if (v) params.set(k, v);
+  }
+  return params;
+}
+
+async function loadCandidateFilterIds() {
+  state.candidateFilterIdsLoading = true;
+  try {
+    const params = buildCandidateFilterParams();
+    const res = await fetchJson(`/api/candidates/ids?${params.toString()}`);
+    state.candidateFilterIds = Array.isArray(res?.ids) ? res.ids : [];
+  } catch (_) {
+    // Best-effort: leave the previous set in place; UI degrades to "no cross-filter notice"
+  } finally {
+    state.candidateFilterIdsLoading = false;
+    render();
+  }
+}
+
 async function fetchCandidates() {
   const searchParams = new URLSearchParams();
   const entries = {
@@ -974,6 +1018,9 @@ async function fetchCandidates() {
     phoneState: state.candidateQuery.phoneState,
     wechatState: state.candidateQuery.wechatState,
     keyword: state.candidateQuery.keyword.trim(),
+    dateField: state.candidateQuery.dateField,
+    dateFrom: state.candidateQuery.dateFrom,
+    dateTo: state.candidateQuery.dateTo,
     page: String(state.candidateQuery.page),
     pageSize: String(state.candidateQuery.pageSize)
   };
@@ -1001,7 +1048,16 @@ async function loadCandidates() {
       total: state.candidates.length,
       totalPages: state.candidates.length ? 1 : 0
     };
-    resetCandidateBulkDownloadState();
+    // Reset transient bulk-action status flags only — keep selectedCandidateIds intact so
+    // selection survives pagination and filter changes (Issue #2 / #3 contract).
+    state.candidateBulkDownload = { loading: false, error: '', success: '' };
+    state.candidateExport = { loading: false, error: '', success: '' };
+    // Refresh filter id set in export mode so "全选筛选结果 X" + 跨 filter 提示 stay accurate.
+    if (isCandidateExportMode()) {
+      loadCandidateFilterIds();
+    } else {
+      state.candidateFilterIds = null;
+    }
   } catch (error) {
     state.candidateListError = error.message;
   } finally {
@@ -2197,10 +2253,18 @@ async function startOnlineUpgradeFromApp() {
 function render() {
   try {
     renderInner();
+    syncIndeterminateCheckboxes();
   } catch (err) {
     console.error('[render] ' + tt('log.renderFail') + ':', err);
     dismissAllOverlays();
   }
+}
+
+function syncIndeterminateCheckboxes() {
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
+  document.querySelectorAll('input[type="checkbox"][data-indeterminate]').forEach((el) => {
+    el.indeterminate = el.dataset.indeterminate === '1';
+  });
 }
 
 function dismissAllOverlays() {
@@ -4851,6 +4915,15 @@ function renderCandidates() {
   const page = state.candidatePagination.page || state.candidateQuery.page;
   const totalPages = state.candidatePagination.totalPages || 0;
   const downloadMode = isCandidateDownloadMode();
+  const exportMode = isCandidateExportMode();
+
+  const exportButton = exportMode
+    ? `<button class="button-secondary button-primary-tint" onclick="exitCandidateExportMode()">${escapeHtml(tt('candidates.button.exitExport'))}</button>`
+    : `<button class="button-secondary" onclick="enterCandidateExportMode()" ${downloadMode ? 'disabled title="' + escapeHtml(tt('candidates.button.modeMutex')) + '"' : ''}>${escapeHtml(tt('candidates.button.enterExport'))}</button>`;
+
+  const downloadButton = downloadMode
+    ? `<button class="button-secondary" onclick="exitCandidateDownloadMode()">${escapeHtml(tt('candidates.button.exitDownload'))}</button>`
+    : `<button class="button-secondary" onclick="enterCandidateDownloadMode()" ${exportMode ? 'disabled title="' + escapeHtml(tt('candidates.button.modeMutex')) + '"' : ''}>${escapeHtml(tt('candidates.button.enterDownload'))}</button>`;
 
   return `
     <section class="table-card">
@@ -4863,9 +4936,8 @@ function renderCandidates() {
         <div class="jobs-header-actions">
           <span class="badge">${escapeHtml(tt('candidates.section.countBadge', { n: state.candidatePagination.total }))}</span>
           <span class="status-chip">${escapeHtml(tt('candidates.section.pageBadge', { page, total: Math.max(totalPages, 1) }))}</span>
-          ${downloadMode
-            ? `<button class="button-secondary" onclick="exitCandidateDownloadMode()">${escapeHtml(tt('candidates.button.exitDownload'))}</button>`
-            : `<button class="button-secondary" onclick="enterCandidateDownloadMode()">${escapeHtml(tt('candidates.button.enterDownload'))}</button>`}
+          ${exportButton}
+          ${downloadButton}
         </div>
       </div>
       <div class="candidate-filter-bar">
@@ -4916,13 +4988,40 @@ function renderCandidates() {
             />
           </label>
         </div>
-        <div class="candidate-filter-actions">
-          <button class="button-secondary" onclick="applyCandidateFilters()">${escapeHtml(tt('candidates.filter.search'))}</button>
-          <button class="button-secondary button-muted" onclick="resetCandidateFilters()">${escapeHtml(tt('candidates.filter.reset'))}</button>
+        <div class="candidate-filter-date-row">
+          <label class="form-field">
+            <span class="form-label">${escapeHtml(tt('candidates.filter.dateFieldLabel'))}</span>
+            <select onchange="updateCandidateFilter('dateField', this.value)">
+              <option value="last_activity" ${state.candidateQuery.dateField === 'last_activity' || !state.candidateQuery.dateField ? 'selected' : ''}>${escapeHtml(tt('candidates.filter.dateFieldLastActivity'))}</option>
+              <option value="created_at" ${state.candidateQuery.dateField === 'created_at' ? 'selected' : ''}>${escapeHtml(tt('candidates.filter.dateFieldCreatedAt'))}</option>
+              <option value="resume_received_at" ${state.candidateQuery.dateField === 'resume_received_at' ? 'selected' : ''}>${escapeHtml(tt('candidates.filter.dateFieldResumeReceived'))}</option>
+            </select>
+          </label>
+          <div class="form-field">
+            <span class="form-label">${escapeHtml(tt('candidates.filter.dateQuickLabel'))}</span>
+            <div class="candidate-date-btn-group">
+              <button class="candidate-date-btn ${state.candidateQuery.dateQuick === 'today' ? 'active' : ''}" onclick="pickCandidateDateQuick('today')">${escapeHtml(tt('candidates.filter.dateToday'))}</button>
+              <button class="candidate-date-btn ${state.candidateQuery.dateQuick === '3d' ? 'active' : ''}" onclick="pickCandidateDateQuick('3d')">${escapeHtml(tt('candidates.filter.date3d'))}</button>
+              <button class="candidate-date-btn ${state.candidateQuery.dateQuick === '7d' ? 'active' : ''}" onclick="pickCandidateDateQuick('7d')">${escapeHtml(tt('candidates.filter.date7d'))}</button>
+            </div>
+          </div>
+          <label class="form-field">
+            <span class="form-label">${escapeHtml(tt('candidates.filter.dateFromLabel'))}</span>
+            <input type="date" value="${escapeHtml(state.candidateQuery.dateFrom)}" onchange="updateCandidateFilter('dateFrom', this.value)" />
+          </label>
+          <span class="candidate-date-sep">~</span>
+          <label class="form-field">
+            <span class="form-label">${escapeHtml(tt('candidates.filter.dateToLabel'))}</span>
+            <input type="date" value="${escapeHtml(state.candidateQuery.dateTo)}" onchange="updateCandidateFilter('dateTo', this.value)" />
+          </label>
+          <button class="button-secondary" style="align-self:flex-end" onclick="applyCandidateFilters()">${escapeHtml(tt('candidates.filter.search'))}</button>
+          <button class="button-secondary button-muted" style="align-self:flex-end" onclick="resetCandidateFilters()">${escapeHtml(tt('candidates.filter.reset'))}</button>
         </div>
       </div>
       ${state.candidateListError ? `<div class="inline-status inline-status-error">${escapeHtml(state.candidateListError)}</div>` : ''}
       ${downloadMode ? renderCandidateBulkActions() : ''}
+      ${exportMode ? renderCandidateExportActions() : ''}
+      ${exportMode ? renderCandidateExportInlineChip() : ''}
       ${state.candidateListLoading ? `<div class="empty-state">${escapeHtml(tt('candidates.list.loading'))}</div>` : renderCandidateTable()}
       ${renderCandidateListSummary()}
       ${renderCandidatePagination()}
@@ -4984,6 +5083,14 @@ function isCandidateDownloadMode() {
   return state.candidateSelectionMode === 'download';
 }
 
+function isCandidateExportMode() {
+  return state.candidateSelectionMode === 'export';
+}
+
+function isCandidateSelectionMode() {
+  return isCandidateDownloadMode() || isCandidateExportMode();
+}
+
 function resetCandidateBulkDownloadState() {
   state.selectedCandidateIds = [];
   state.candidateBulkDownload = {
@@ -4993,8 +5100,31 @@ function resetCandidateBulkDownloadState() {
   };
 }
 
+function resetCandidateExportState() {
+  state.selectedCandidateIds = [];
+  state.candidateExport = {
+    loading: false,
+    error: '',
+    success: ''
+  };
+}
+
 function updateCandidateFilter(field, value) {
   state.candidateQuery[field] = value;
+}
+
+function pickCandidateDateQuick(preset) {
+  state.candidateQuery.dateQuick = preset;
+  const now = new Date();
+  const today = now.toISOString().slice(0, 10);
+  state.candidateQuery.dateTo = today;
+  const days = { today: 0, '3d': 2, '7d': 6 };
+  const offset = days[preset] || 0;
+  const from = new Date(now);
+  from.setDate(from.getDate() - offset);
+  state.candidateQuery.dateFrom = from.toISOString().slice(0, 10);
+  state.candidateQuery.page = 1;
+  loadCandidates();
 }
 
 function handleCandidateKeywordKeydown(event) {
@@ -5043,6 +5173,10 @@ function resetCandidateFilters() {
     phoneState: '',
     wechatState: '',
     keyword: '',
+    dateField: 'last_activity',
+    dateQuick: '',
+    dateFrom: '',
+    dateTo: '',
     page: 1
   };
   loadCandidates();
@@ -5073,6 +5207,115 @@ async function exitCandidateDownloadMode() {
   }
 
   render();
+}
+
+async function enterCandidateExportMode() {
+  if (isCandidateExportMode()) {
+    return;
+  }
+
+  state.candidateSelectionMode = 'export';
+  resetCandidateExportState();
+  // Export mode does NOT lock any filter (unlike download mode which locks resumeState='downloaded')
+  // Trigger an ids fetch so the chip + cross-filter notice have data immediately.
+  loadCandidateFilterIds();
+  render();
+}
+
+async function exitCandidateExportMode() {
+  state.candidateSelectionMode = 'none';
+  resetCandidateExportState();
+  state.candidateFilterIds = null;
+  render();
+}
+
+function toggleCandidateExportSelection(candidateId, checked) {
+  if (!isCandidateExportMode()) {
+    return;
+  }
+  const set = new Set(state.selectedCandidateIds);
+  if (checked) {
+    set.add(candidateId);
+  } else {
+    set.delete(candidateId);
+  }
+  state.selectedCandidateIds = Array.from(set);
+  state.candidateExport.error = '';
+  state.candidateExport.success = '';
+  render();
+}
+
+async function selectAllFilteredCandidates() {
+  if (!isCandidateExportMode()) return;
+
+  const filteredTotal = state.candidatePagination.total || 0;
+  if (filteredTotal >= 1000) {
+    const proceed = window.confirm(
+      tt('candidates.export.confirmSelectAll', { n: filteredTotal })
+    );
+    if (!proceed) return;
+  }
+
+  // Ensure filter ids are up-to-date, then merge union (no replace) into selectedCandidateIds.
+  if (state.candidateFilterIds === null) {
+    await loadCandidateFilterIds();
+  }
+  const ids = state.candidateFilterIds || [];
+  const set = new Set(state.selectedCandidateIds);
+  for (const id of ids) set.add(id);
+  state.selectedCandidateIds = Array.from(set);
+  state.candidateExport.error = '';
+  state.candidateExport.success = '';
+  render();
+}
+
+async function bulkExportCandidates() {
+  if (!isCandidateExportMode() || !state.selectedCandidateIds.length || state.candidateExport.loading) {
+    return;
+  }
+
+  state.candidateExport.loading = true;
+  state.candidateExport.error = '';
+  state.candidateExport.success = '';
+  render();
+
+  try {
+    const response = await fetch(apiUrl('/api/candidates/export'), {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: state.selectedCandidateIds })
+    });
+
+    if (!response.ok) {
+      let payload = {};
+      try { payload = await response.json(); } catch (_) {}
+      throw new Error(payload.message || tt('candidates.export.failGeneric'));
+    }
+
+    const blob = await response.blob();
+    const cd = response.headers.get('Content-Disposition') || '';
+    const match = cd.match(/filename\*=UTF-8''([^;]+)/);
+    const fileName = match
+      ? decodeURIComponent(match[1])
+      : `candidate-list-${Date.now()}.xlsx`;
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+
+    state.candidateExport.success = tt('candidates.export.success', { n: state.selectedCandidateIds.length });
+  } catch (error) {
+    state.candidateExport.error = error.message;
+  } finally {
+    state.candidateExport.loading = false;
+    render();
+  }
 }
 
 function goToCandidatePage(page) {
@@ -5187,6 +5430,81 @@ function renderCandidateBulkActions() {
   `;
 }
 
+function renderCandidateExportActions() {
+  const selectedCount = state.selectedCandidateIds.length;
+  const limit = 5000;
+  const btnState = describeCandidateExportButtonState({ selectedCount, limit });
+  const { loading, error, success } = state.candidateExport;
+
+  const breakdown = CandidateUiHelpers.describeExportSelectionBreakdown({
+    selectedIds: state.selectedCandidateIds,
+    filterIds: state.candidateFilterIds
+  });
+  const crossNotice = (breakdown.filterKnown && breakdown.outsideFilter > 0)
+    ? `<span class="muted" style="font-size:12px;">· ${escapeHtml(tt('candidates.export.crossFilterNotice', { m: breakdown.outsideFilter }))}</span>`
+    : '';
+
+  return `
+    <div class="candidate-bulk-toolbar">
+      <div class="muted">
+        ${escapeHtml(selectedCount
+          ? tt('candidates.export.hintWithCount', { n: selectedCount })
+          : tt('candidates.export.hintEmpty'))}
+        ${crossNotice}
+      </div>
+      <div class="muted" style="margin-left:auto; font-size:12px;">
+        ${escapeHtml(tt('candidates.export.limitNote', { limit }))}
+      </div>
+      <div class="table-actions">
+        <button
+          class="button-secondary button-compact"
+          onclick="clearCandidateSelection()"
+          ${selectedCount && !loading ? '' : 'disabled'}
+        >
+          ${escapeHtml(tt('candidates.bulk.clear'))}
+        </button>
+        <button
+          class="button-secondary button-compact"
+          onclick="bulkExportCandidates()"
+          ${btnState.disabled || loading ? 'disabled' : ''}
+          ${btnState.reason === 'over_limit' ? 'title="' + escapeHtml(tt('candidates.export.overLimitTooltip', { limit })) + '"' : ''}
+        >
+          ${escapeHtml(loading ? tt('candidates.export.packing') : tt('candidates.export.bulkExport'))}
+        </button>
+      </div>
+    </div>
+    ${error ? `<div class="inline-status inline-status-error">${escapeHtml(error)}</div>` : ''}
+    ${!error && success ? `<div class="inline-status inline-status-success">${escapeHtml(success)}</div>` : ''}
+  `;
+}
+
+function renderCandidateExportInlineChip() {
+  if (!isCandidateExportMode()) return '';
+  const filteredTotal = state.candidatePagination.total || 0;
+  const visiblePageIds = state.candidates.map((c) => c.id);
+  const show = CandidateUiHelpers.shouldShowSelectAllFilteredChip({
+    visiblePageIds,
+    selectedIds: state.selectedCandidateIds,
+    filteredTotal
+  });
+  if (!show) return '';
+
+  const pageSelectedCount = visiblePageIds.filter((id) => state.selectedCandidateIds.includes(id)).length;
+  return `
+    <div class="candidate-export-chip">
+      <span>${escapeHtml(tt('candidates.export.chipCurrentPage', { n: pageSelectedCount }))}</span>
+      <span class="candidate-export-chip-sep">·</span>
+      <button class="candidate-export-chip-link" onclick="selectAllFilteredCandidates()">
+        ${escapeHtml(tt('candidates.export.chipSelectAllFiltered', { n: filteredTotal }))}
+      </button>
+    </div>
+  `;
+}
+
+function describeCandidateExportButtonState({ selectedCount, limit }) {
+  return CandidateUiHelpers.describeCandidateExportButtonState({ selectedCount, limit });
+}
+
 function renderCandidateTable() {
   if (!state.candidates.length) {
     return `<div class="empty-state">${escapeHtml(tt('candidates.table.empty'))}</div>`;
@@ -5194,16 +5512,24 @@ function renderCandidateTable() {
 
   const admin = isAdmin();
   const downloadMode = isCandidateDownloadMode();
+  const exportMode = isCandidateExportMode();
+  const selectionMode = downloadMode || exportMode;
   const selectableCandidates = state.candidates.filter((candidate) => isResumeDownloadable(candidate));
   const allVisibleSelected = selectableCandidates.length > 0
     && selectableCandidates.every((candidate) => state.selectedCandidateIds.includes(candidate.id));
+  const exportHeaderState = exportMode
+    ? CandidateUiHelpers.describeCandidatePageCheckboxState({
+        visibleIds: state.candidates.map((c) => c.id),
+        selectedIds: state.selectedCandidateIds
+      })
+    : { checked: false, indeterminate: false, disabled: true };
   return `
     <div class="table-scroll">
       <table>
         <thead>
           <tr>
             ${downloadMode ? `
-              <th class="candidate-select-column">
+              <th class="candidate-select-column sticky-col-left">
                 <input
                   type="checkbox"
                   ${allVisibleSelected ? 'checked' : ''}
@@ -5212,18 +5538,36 @@ function renderCandidateTable() {
                 />
               </th>
             ` : ''}
-            <th>${escapeHtml(tt('candidates.table.colCandidate'))}</th>
+            ${exportMode ? `
+              <th class="candidate-select-column sticky-col-left">
+                <input
+                  type="checkbox"
+                  class="candidate-export-thead-checkbox"
+                  ${exportHeaderState.checked ? 'checked' : ''}
+                  ${exportHeaderState.disabled ? 'disabled' : ''}
+                  data-indeterminate="${exportHeaderState.indeterminate ? '1' : '0'}"
+                  onchange="toggleCandidateExportPageSelection(this.checked)"
+                />
+              </th>
+            ` : ''}
+            <th class="sticky-col-left">${escapeHtml(tt('candidates.table.colCandidate'))}</th>
             ${admin ? `<th>${escapeHtml(tt('candidates.table.colHr'))}</th>` : ''}
             <th>${escapeHtml(tt('candidates.table.colCurrentJob'))}</th>
+            <th>${escapeHtml(tt('candidates.table.colAge'))}</th>
+            <th>${escapeHtml(tt('candidates.table.colEducation'))}</th>
+            <th>${escapeHtml(tt('candidates.table.colExperience'))}</th>
+            <th>${escapeHtml(tt('candidates.table.colExpectedCity'))}</th>
             <th>${escapeHtml(tt('candidates.table.colStage'))}</th>
             <th>${escapeHtml(tt('candidates.table.colPhone'))}</th>
             <th>${escapeHtml(tt('candidates.table.colWechat'))}</th>
+            <th>${escapeHtml(tt('candidates.table.colCreatedAt'))}</th>
             <th>${escapeHtml(tt('candidates.table.colLastInteraction'))}</th>
+            <th>${escapeHtml(tt('candidates.table.colResumeReceivedAt'))}</th>
             <th>${escapeHtml(tt('candidates.table.colResumeRequests'))}</th>
             <th>${escapeHtml(tt('candidates.table.colGuard'))}</th>
             <th>${escapeHtml(tt('candidates.table.colNextStep'))}</th>
             <th>${escapeHtml(tt('candidates.table.colSourceSlot'))}</th>
-            <th>${escapeHtml(tt('candidates.table.colActions'))}</th>
+            <th class="sticky-col-right">${escapeHtml(tt('candidates.table.colActions'))}</th>
           </tr>
         </thead>
         <tbody>
@@ -5236,7 +5580,7 @@ function renderCandidateTable() {
             return `
             <tr class="table-row-action" onclick='openCandidateDetailDrawer(${JSON.stringify(candidate.id)})'>
               ${downloadMode ? `
-                <td class="candidate-select-column" onclick="event.stopPropagation()">
+                <td class="candidate-select-column sticky-col-left" onclick="event.stopPropagation()">
                   <input
                     type="checkbox"
                     ${state.selectedCandidateIds.includes(candidate.id) ? 'checked' : ''}
@@ -5246,12 +5590,26 @@ function renderCandidateTable() {
                   />
                 </td>
               ` : ''}
-              <td>
+              ${exportMode ? `
+                <td class="candidate-select-column sticky-col-left" onclick="event.stopPropagation()">
+                  <input
+                    type="checkbox"
+                    ${state.selectedCandidateIds.includes(candidate.id) ? 'checked' : ''}
+                    onclick="event.stopPropagation()"
+                    onchange="toggleCandidateExportSelection(${JSON.stringify(candidate.id)}, this.checked)"
+                  />
+                </td>
+              ` : ''}
+              <td class="sticky-col-left">
                 ${escapeHtml(candidate.name || '-')}
                 <div class="muted">${escapeHtml(candidate.boss_encrypt_geek_id || '-')}</div>
               </td>
               ${admin ? `<td>${escapeHtml(candidate.hr_name || tt('candidates.table.hrUnassigned'))}</td>` : ''}
               <td>${escapeHtml(candidate.job_name || '-')}</td>
+              <td>${escapeHtml(candidate.age || '-')}</td>
+              <td>${escapeHtml(candidate.education || '-')}</td>
+              <td>${escapeHtml(candidate.experience || '-')}</td>
+              <td>${escapeHtml(candidate.city || '-')}</td>
               <td>
                 <span class="${getLifecycleBadgeClass(candidate.lifecycle_status)}">
                   ${escapeHtml(formatLifecycleStatus(candidate.lifecycle_status))}
@@ -5260,7 +5618,9 @@ function renderCandidateTable() {
               </td>
               <td class="candidate-contact-cell">${renderCandidateContactValue(candidate.phone, tt('candidates.table.contactNotCollected'))}</td>
               <td class="candidate-contact-cell">${renderCandidateContactValue(candidate.wechat, tt('candidates.table.contactNotCollected'))}</td>
+              <td>${formatDateTime(candidate.created_at)}</td>
               <td>${formatDateTime(candidate.last_activity_at || candidate.last_inbound_at || candidate.last_outbound_at)}</td>
+              <td>${formatDateTime(candidate.resume_received_at)}</td>
               <td>${candidate.resume_request_count ?? 0}</td>
               <td>
                 <span class="${getGuardBadgeClass(candidate.guard_status)}">
@@ -5269,7 +5629,7 @@ function renderCandidateTable() {
               </td>
               <td>${renderCandidateNextStepCell(candidate)}</td>
               <td>${renderCandidateSourceSlotCell(candidate)}</td>
-              <td>
+              <td class="sticky-col-right">
                 <button
                   class="button-secondary button-compact"
                   onclick='event.stopPropagation(); openCandidateDetailDrawer(${JSON.stringify(candidate.id)})'
@@ -5534,6 +5894,28 @@ function clearCandidateSelection() {
   state.selectedCandidateIds = [];
   state.candidateBulkDownload.error = '';
   state.candidateBulkDownload.success = '';
+  state.candidateExport.error = '';
+  state.candidateExport.success = '';
+  render();
+}
+
+function toggleCandidateExportPageSelection(checked) {
+  if (!isCandidateExportMode()) {
+    return;
+  }
+
+  const set = new Set(state.selectedCandidateIds);
+  for (const candidate of state.candidates) {
+    if (checked) {
+      set.add(candidate.id);
+    } else {
+      set.delete(candidate.id);
+    }
+  }
+
+  state.selectedCandidateIds = Array.from(set);
+  state.candidateExport.error = '';
+  state.candidateExport.success = '';
   render();
 }
 

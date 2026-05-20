@@ -9,8 +9,128 @@ const {
   buildCandidateEvaluation,
   buildResumePreviewUrl,
   isResumeDownloadable,
-  buildCandidateDownloadQuery
+  buildCandidateDownloadQuery,
+  describeCandidateExportButtonState,
+  describeCandidatePageCheckboxState,
+  describeExportSelectionBreakdown,
+  shouldShowSelectAllFilteredChip
 } = require('../public/candidate-ui-helpers');
+
+test('shouldShowSelectAllFilteredChip: hides when current page is not fully selected', () => {
+  assert.equal(shouldShowSelectAllFilteredChip({
+    visiblePageIds: [1, 2, 3],
+    selectedIds: [1],
+    filteredTotal: 1000
+  }), false);
+});
+
+test('shouldShowSelectAllFilteredChip: shows when current page is fully selected AND selection < filteredTotal', () => {
+  assert.equal(shouldShowSelectAllFilteredChip({
+    visiblePageIds: [1, 2, 3],
+    selectedIds: [1, 2, 3],
+    filteredTotal: 1000
+  }), true);
+});
+
+test('shouldShowSelectAllFilteredChip: hides when user already has selected the full filter set', () => {
+  assert.equal(shouldShowSelectAllFilteredChip({
+    visiblePageIds: [1, 2, 3],
+    selectedIds: [1, 2, 3],
+    filteredTotal: 3
+  }), false);
+});
+
+test('shouldShowSelectAllFilteredChip: hides when no visible rows or unknown filteredTotal', () => {
+  assert.equal(shouldShowSelectAllFilteredChip({ visiblePageIds: [], selectedIds: [], filteredTotal: 100 }), false);
+  assert.equal(shouldShowSelectAllFilteredChip({ visiblePageIds: [1], selectedIds: [1], filteredTotal: 0 }), false);
+});
+
+test('describeExportSelectionBreakdown counts inside / outside current filter set', () => {
+  const b = describeExportSelectionBreakdown({
+    selectedIds: [1, 2, 3, 99],
+    filterIds: [1, 2, 5, 6]
+  });
+  assert.equal(b.total, 4);
+  assert.equal(b.insideFilter, 2);   // 1, 2
+  assert.equal(b.outsideFilter, 2);  // 3, 99
+});
+
+test('describeExportSelectionBreakdown treats unknown filterIds (not loaded yet) as: outside=0', () => {
+  const b = describeExportSelectionBreakdown({
+    selectedIds: [1, 2, 3],
+    filterIds: null
+  });
+  assert.equal(b.total, 3);
+  assert.equal(b.insideFilter, 0);
+  assert.equal(b.outsideFilter, 0);
+  assert.equal(b.filterKnown, false);
+});
+
+test('describeExportSelectionBreakdown reports filterKnown=true when filterIds is an empty array', () => {
+  const b = describeExportSelectionBreakdown({
+    selectedIds: [1, 2],
+    filterIds: []
+  });
+  assert.equal(b.filterKnown, true);
+  assert.equal(b.outsideFilter, 2);
+});
+
+test('describeCandidatePageCheckboxState reports unchecked when nothing on page is selected', () => {
+  const s = describeCandidatePageCheckboxState({
+    visibleIds: [1, 2, 3],
+    selectedIds: [99]
+  });
+  assert.deepEqual(s, { checked: false, indeterminate: false, disabled: false });
+});
+
+test('describeCandidatePageCheckboxState reports indeterminate when some visible rows are selected', () => {
+  const s = describeCandidatePageCheckboxState({
+    visibleIds: [1, 2, 3],
+    selectedIds: [2, 99]
+  });
+  assert.deepEqual(s, { checked: false, indeterminate: true, disabled: false });
+});
+
+test('describeCandidatePageCheckboxState reports checked when every visible row is selected', () => {
+  const s = describeCandidatePageCheckboxState({
+    visibleIds: [1, 2, 3],
+    selectedIds: [1, 2, 3, 99]
+  });
+  assert.deepEqual(s, { checked: true, indeterminate: false, disabled: false });
+});
+
+test('describeCandidatePageCheckboxState disables when the page is empty', () => {
+  const s = describeCandidatePageCheckboxState({
+    visibleIds: [],
+    selectedIds: [1, 2, 3]
+  });
+  assert.equal(s.disabled, true);
+  assert.equal(s.checked, false);
+  assert.equal(s.indeterminate, false);
+});
+
+test('describeCandidateExportButtonState disables when 0 selected', () => {
+  const s = describeCandidateExportButtonState({ selectedCount: 0, limit: 5000 });
+  assert.equal(s.disabled, true);
+  assert.equal(s.reason, 'empty');
+});
+
+test('describeCandidateExportButtonState disables and reports the limit when over cap', () => {
+  const s = describeCandidateExportButtonState({ selectedCount: 5001, limit: 5000 });
+  assert.equal(s.disabled, true);
+  assert.equal(s.reason, 'over_limit');
+});
+
+test('describeCandidateExportButtonState enables when 1<=N<=limit', () => {
+  assert.deepEqual(
+    describeCandidateExportButtonState({ selectedCount: 1, limit: 5000 }),
+    { disabled: false, reason: null }
+  );
+  assert.deepEqual(
+    describeCandidateExportButtonState({ selectedCount: 5000, limit: 5000 }),
+    { disabled: false, reason: null }
+  );
+});
 
 test('candidate UI helpers format lifecycle and resume labels', () => {
   assert.equal(formatLifecycleStatus('responded'), '已回复');

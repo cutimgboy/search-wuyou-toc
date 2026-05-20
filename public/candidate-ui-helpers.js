@@ -249,6 +249,55 @@
     };
   }
 
+  function describeCandidateExportButtonState({ selectedCount, limit }) {
+    const n = Number(selectedCount) || 0;
+    const cap = Number(limit) || 0;
+    if (n <= 0) return { disabled: true, reason: 'empty' };
+    if (cap > 0 && n > cap) return { disabled: true, reason: 'over_limit' };
+    return { disabled: false, reason: null };
+  }
+
+  function shouldShowSelectAllFilteredChip({ visiblePageIds = [], selectedIds = [], filteredTotal = 0 } = {}) {
+    if (!visiblePageIds.length) return false;
+    if (!filteredTotal || filteredTotal <= 0) return false;
+    const selectedSet = new Set(selectedIds);
+    const allPageSelected = visiblePageIds.every((id) => selectedSet.has(id));
+    if (!allPageSelected) return false;
+    return selectedIds.length < filteredTotal;
+  }
+
+  function describeExportSelectionBreakdown({ selectedIds = [], filterIds = null } = {}) {
+    const total = selectedIds.length;
+    if (filterIds === null || filterIds === undefined) {
+      return { total, insideFilter: 0, outsideFilter: 0, filterKnown: false };
+    }
+    const filterSet = new Set(filterIds);
+    let inside = 0;
+    for (const id of selectedIds) {
+      if (filterSet.has(id)) inside += 1;
+    }
+    return {
+      total,
+      insideFilter: inside,
+      outsideFilter: total - inside,
+      filterKnown: true
+    };
+  }
+
+  function describeCandidatePageCheckboxState({ visibleIds = [], selectedIds = [] } = {}) {
+    if (!visibleIds.length) {
+      return { checked: false, indeterminate: false, disabled: true };
+    }
+    const selectedSet = new Set(selectedIds);
+    let hits = 0;
+    for (const id of visibleIds) {
+      if (selectedSet.has(id)) hits += 1;
+    }
+    if (hits === 0) return { checked: false, indeterminate: false, disabled: false };
+    if (hits === visibleIds.length) return { checked: true, indeterminate: false, disabled: false };
+    return { checked: false, indeterminate: true, disabled: false };
+  }
+
   function formatActionTitle(actionType) {
     const labels = {
       resume_request_sent: 'candidate.action.resumeRequestSent',
@@ -414,7 +463,11 @@
     buildCandidateEvaluation,
     buildResumePreviewUrl,
     isResumeDownloadable,
-    buildCandidateDownloadQuery
+    buildCandidateDownloadQuery,
+    describeCandidateExportButtonState,
+    describeCandidatePageCheckboxState,
+    describeExportSelectionBreakdown,
+    shouldShowSelectAllFilteredChip
   };
 
   if (typeof module !== 'undefined' && module.exports) {
