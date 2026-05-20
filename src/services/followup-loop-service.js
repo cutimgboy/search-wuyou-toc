@@ -2252,20 +2252,30 @@ class FollowupLoopService {
     try {
       const result = await runner.acceptContactRequestConsent({ runId });
       stats.contactConsentAccepted = (stats.contactConsentAccepted || 0) + 1;
+      // notice_bar"交换联系方式"泛指时 consentState.contactType='unknown',但同意
+      // 后 acceptContactRequestConsent 内部已经 poll 出真实类型(实测韩孟桀:'unknown'
+      // → 'phone')。result.contactType 优先,只有它为空/'unknown' 才回退到
+      // consentState.contactType。
+      const isMeaningful = (t) => t && t !== 'unknown';
+      const resolvedContactType = (isMeaningful(result?.contactType) ? result.contactType : null)
+        || (isMeaningful(consentState.contactType) ? consentState.contactType : null)
+        || result?.contactType
+        || consentState.contactType
+        || 'unknown';
       await this.#recordEvent(runId, {
         eventId: `followup-loop-contact-consent-accepted:${runId}:${encryptUid}`,
         eventType: 'contact_request_consent_accepted',
         stage: 'followup_loop',
-        message: `accepted contact-exchange consent (${consentState.contactType || 'unknown'}) from ${candidateName}`,
+        message: `accepted contact-exchange consent (${resolvedContactType}) from ${candidateName}`,
         payload: {
           encryptUid,
           candidateName,
-          contactType: consentState.contactType || result?.contactType || 'unknown',
+          contactType: resolvedContactType,
           source: consentState.source,
           exchangeCollected: Boolean(result?.exchangeCollected)
         }
       });
-      return { accepted: true, contactType: result?.contactType || consentState.contactType };
+      return { accepted: true, contactType: resolvedContactType };
     } catch (error) {
       await this.#recordEvent(runId, {
         eventId: `followup-loop-contact-consent-error:${runId}:${encryptUid}`,

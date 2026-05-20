@@ -3930,7 +3930,8 @@ function buildAcceptResumeConsentTargetExpression() {
 //   { ok: true, consentPending: false }                                  // 没卡片
 //   { ok: true, consentPending: true,                                    // 找到 pending
 //     contactType: 'phone' | 'wechat' | 'unknown',                       // 卡片明确为微信/电话;
-//                                                                        // notice_bar 上"联系方式"泛指 → 'unknown'
+//                                                                        // 注:'联系方式' 在 BOSS 上等于 phone(见 deriveContactType),
+//                                                                        // 'unknown' 仅在 BOSS 未来改文案时才出现
 //     source: 'notice_bar' | 'message_card' }
 async function inspectContactRequestConsentState({
   cdpClient,
@@ -3967,7 +3968,9 @@ function buildContactRequestConsentStateExpression() {
       };
       const deriveContactType = (text) => {
         if (/微信/.test(text)) return 'wechat';
-        if (/电话|手机号/.test(text)) return 'phone';
+        // "联系方式"在 BOSS 上一直是手机号(产品语义,实地确认 + 用户确认)。
+        // 兜底:'电话' / '手机号' 明文也归 phone。
+        if (/电话|手机号|联系方式/.test(text)) return 'phone';
         return 'unknown';
       };
 
@@ -4007,6 +4010,10 @@ function buildContactRequestConsentStateExpression() {
           const contactType = deriveContactType(text);
           if (contactType === 'phone' && phoneAlreadyCollected) continue;
           if (contactType === 'wechat' && wechatAlreadyCollected) continue;
+          // 泛指"联系方式"卡片 contactType='unknown':无法精确判定对应哪种,但 BOSS
+          // 同一 thread 一次只能有一个 pending exchange,只要 phone 或 wechat 任一
+          // 已 collected,这张卡就是历史卡(已被处理过的那个)。跳过避免重复触发。
+          if (contactType === 'unknown' && (phoneAlreadyCollected || wechatAlreadyCollected)) continue;
           const acceptBtn = Array.from(card.querySelectorAll('.card-btn'))
             .find((btn) => (btn.textContent || '').trim() === '同意' && btn.offsetWidth > 0);
           if (acceptBtn) {
@@ -4065,11 +4072,19 @@ async function acceptContactRequestConsent({
     } catch (_) { /* transient */ }
   }
 
+  // "联系方式"已经在 deriveContactType 里映射成 'phone',正常路径下 target.contactType
+  // 直接就是 'phone' 或 'wechat'。这里仍保留 detectedContactType 优先 + 'unknown'
+  // 视为信息缺失的逻辑作为防御性兜底,以防 BOSS 未来改文案出现新的泛指。
+  const resolvedContactType = detectedContactType
+    || (target.contactType && target.contactType !== 'unknown' ? target.contactType : null)
+    || target.contactType
+    || null;
+
   return {
     ok: true,
     accepted: true,
     source: target.source,
-    contactType: target.contactType || detectedContactType || null,
+    contactType: resolvedContactType,
     exchangeCollected: collected
   };
 }
@@ -4089,7 +4104,9 @@ function buildAcceptContactRequestConsentTargetExpression() {
       };
       const deriveContactType = (text) => {
         if (/微信/.test(text)) return 'wechat';
-        if (/电话|手机号/.test(text)) return 'phone';
+        // "联系方式"在 BOSS 上一直是手机号(产品语义,实地确认 + 用户确认)。
+        // 兜底:'电话' / '手机号' 明文也归 phone。
+        if (/电话|手机号|联系方式/.test(text)) return 'phone';
         return 'unknown';
       };
 
