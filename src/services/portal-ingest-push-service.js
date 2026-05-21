@@ -80,10 +80,6 @@ class PortalIngestPushService {
       'Content-Type': 'application/json',
       'Authorization': this.#normalizeAuthorization(this.authorization)
     };
-    if (payload.request_id) {
-      headers['X-Trace-Id'] = payload.request_id;
-    }
-
     const fetchOptions = {
       method: 'POST',
       headers,
@@ -142,7 +138,6 @@ class PortalIngestPushService {
     const eventTime = occurredAt || greetResult?.occurredAt || new Date().toISOString();
     const requestId = buildRequestId({
       scene: 'source_loop_greet_sent',
-      externalAccountLogin: sourcingContext.externalAccountLogin,
       externalPositionCode: sourcingContext.externalPositionCode,
       bossEncryptGeekId: candidateKey,
       contactKey: ''
@@ -221,7 +216,6 @@ class PortalIngestPushService {
     const eventTime = occurredAt || new Date().toISOString();
     const requestId = buildRequestId({
       scene: 'contact_collected',
-      externalAccountLogin: sourcingContext.externalAccountLogin,
       externalPositionCode: sourcingContext.externalPositionCode,
       bossEncryptGeekId,
       contactKey
@@ -284,10 +278,9 @@ function resolveSourcingContext(jobContext) {
   return { externalAccountLogin, externalPositionCode };
 }
 
-function buildRequestId({ scene, externalAccountLogin, externalPositionCode, bossEncryptGeekId, contactKey }) {
+function buildRequestId({ scene, externalPositionCode, bossEncryptGeekId, contactKey }) {
   return [
     normalizeText(scene),
-    normalizeText(externalAccountLogin),
     normalizeText(externalPositionCode),
     normalizeText(bossEncryptGeekId),
     normalizeText(contactKey)
