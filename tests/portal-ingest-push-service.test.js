@@ -186,7 +186,7 @@ test('pushContactCollected builds sourcing-events payload with contact_collected
   assert.equal(body.extra.attachment.file_name, 'li4.pdf');
   assert.equal(
     body.request_id,
-    'contact_collected:boss-hr:JD-001:geek-42:phone:13800138000'
+    'contact_collected:JD-001:geek-42:phone:13800138000'
   );
 });
 
@@ -203,6 +203,24 @@ test('pushContactCollected uses email contactKey when phone absent', async () =>
   const body = JSON.parse(fetchImpl.calls[0].options.body);
   assert.equal(body.candidate.email, 'wangwu@example.com');
   assert.match(body.request_id, /email:wangwu@example.com$/);
+});
+
+test('pushContactCollected keeps account name out of request_id and headers', async () => {
+  const fetchImpl = makeMockFetch();
+  const svc = baseService(fetchImpl);
+  const result = await svc.pushContactCollected({
+    jobContext: { bossEncryptJobId: 'JD-003', bossLoginName: '杜老师' },
+    bossEncryptGeekId: 'geek-88',
+    candidateName: '赵六',
+    phone: '13800138001'
+  });
+  assert.equal(result.ok, true);
+
+  const call = fetchImpl.calls[0];
+  const body = JSON.parse(call.options.body);
+  assert.equal(body.external_account_login, '杜老师');
+  assert.equal(body.request_id, 'contact_collected:JD-003:geek-88:phone:13800138001');
+  assert.equal(call.options.headers['X-Trace-Id'], undefined);
 });
 
 test('push reports non-ok when API returns business error code', async () => {
