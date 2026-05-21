@@ -304,6 +304,13 @@
     return `${parts.year}-${parts.month}-${parts.day}`;
   }
 
+  function buildCandidateSelectionOnChangeAttr(handlerName, candidateId) {
+    // Single-quoted outer attribute: JSON.stringify of a string id yields literal double
+    // quotes (BIGSERIAL ids arrive as strings from pg). A double-quoted outer would be
+    // terminated by those inner quotes, silently breaking the handler binding.
+    return `onchange='${handlerName}(${JSON.stringify(candidateId)}, this.checked)'`;
+  }
+
   function computeCandidateDateRange({ preset, now, timeZone = 'Asia/Shanghai' } = {}) {
     const ref = now instanceof Date ? now : new Date();
     const todayStr = formatDateInTimeZone(ref, timeZone);
@@ -502,7 +509,8 @@
     describeExportSelectionBreakdown,
     shouldShowSelectAllFilteredChip,
     getCandidateNameColumnStickyClass,
-    computeCandidateDateRange
+    computeCandidateDateRange,
+    buildCandidateSelectionOnChangeAttr
   };
 
   if (typeof module !== 'undefined' && module.exports) {
