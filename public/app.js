@@ -5693,7 +5693,7 @@ function renderCandidateTable() {
                     ${state.selectedCandidateIds.includes(candidate.id) ? 'checked' : ''}
                     ${isResumeDownloadable(candidate) ? '' : 'disabled'}
                     onclick="event.stopPropagation()"
-                    onchange="toggleCandidateSelection(${JSON.stringify(candidate.id)}, this.checked)"
+                    ${CandidateUiHelpers.buildCandidateSelectionOnChangeAttr('toggleCandidateSelection', candidate.id)}
                   />
                 </td>
               ` : ''}
@@ -5703,7 +5703,7 @@ function renderCandidateTable() {
                     type="checkbox"
                     ${state.selectedCandidateIds.includes(candidate.id) ? 'checked' : ''}
                     onclick="event.stopPropagation()"
-                    onchange="toggleCandidateExportSelection(${JSON.stringify(candidate.id)}, this.checked)"
+                    ${CandidateUiHelpers.buildCandidateSelectionOnChangeAttr('toggleCandidateExportSelection', candidate.id)}
                   />
                 </td>
               ` : ''}

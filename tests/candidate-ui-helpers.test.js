@@ -15,7 +15,8 @@ const {
   describeExportSelectionBreakdown,
   shouldShowSelectAllFilteredChip,
   getCandidateNameColumnStickyClass,
-  computeCandidateDateRange
+  computeCandidateDateRange,
+  buildCandidateSelectionOnChangeAttr
 } = require('../public/candidate-ui-helpers');
 
 test('shouldShowSelectAllFilteredChip: hides when current page is not fully selected', () => {
@@ -166,6 +167,16 @@ test('computeCandidateDateRange afternoon-Shanghai is unaffected (control)', () 
     timeZone: 'Asia/Shanghai'
   });
   assert.deepEqual(range, { dateFrom: '2026-05-20', dateTo: '2026-05-20' });
+});
+
+test('buildCandidateSelectionOnChangeAttr wraps a string candidate id so JSON.stringify quotes do not terminate the HTML attribute', () => {
+  // pg returns BIGSERIAL ids as strings. JSON.stringify("12345") yields `"12345"` (with
+  // literal double quotes). If the rendered attribute uses double-quoted outer, the HTML
+  // parser closes the attribute at the first inner ", and the onchange handler is
+  // truncated — the per-row checkbox visually flips on click but state never updates,
+  // so the bulk-action button stays disabled.
+  const attr = buildCandidateSelectionOnChangeAttr('toggleCandidateExportSelection', '12345');
+  assert.equal(attr, `onchange='toggleCandidateExportSelection("12345", this.checked)'`);
 });
 
 test('computeCandidateDateRange falls back to today for an unknown preset', () => {
