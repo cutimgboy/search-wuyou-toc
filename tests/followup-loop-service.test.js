@@ -105,6 +105,10 @@ function createMockBossCliRunner({
       calls.push({ command: 'sendChatMessage', ...opts });
       return { ok: true, sent: true, verified: true };
     },
+    async sendChatImage(opts) {
+      calls.push({ command: 'sendChatImage', ...opts });
+      return { ok: true, sent: true, clickedSend: true, verified: true };
+    },
     async clickRequestResume(opts) {
       calls.push({ command: 'clickRequestResume', ...opts });
       return { ok: true, requested: true, confirmed: true };
@@ -2182,6 +2186,207 @@ test('FollowupLoopService falls back to popover value read when message card sca
   const collectedAction = agentService.actions.find((a) => a.actionType === 'exchange_phone_collected');
   assert.ok(collectedAction, 'should record exchange_phone_collected action');
   assert.equal(collectedAction.payload.value, '15910405317');
+});
+
+test('FollowupLoopService records no-image skip after actual contact value collection', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '王明', dataId: 'img-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'img-0': { ok: true, messages: [{ from: '王明', type: 'text', text: '微信 wx_abc123', time: '10:20' }] }
+    },
+    contactExchangeStates: {
+      'img-0': {
+        ok: true,
+        phone: { found: true, collected: false, value: '' },
+        wechat: { found: true, collected: true, value: 'wx_abc123' }
+      }
+    }
+  });
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'already collected' }]),
+    followupImageService: {
+      async getImageForJobKey(jobKey) {
+        assert.equal(jobKey, 'test-job');
+        return null;
+      }
+    },
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 603, jobKey: 'test-job' });
+  assert.equal(result.ok, true);
+  assert.ok(agentService.events.some((e) => e.eventType === 'followup_image_skipped_no_image'));
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatImage'), false);
+});
+
+test('FollowupLoopService sends configured followup image once after contact collection', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '赵敏', dataId: 'img-1', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'img-1': { ok: true, messages: [{ from: '赵敏', type: 'text', text: '电话 13912345678', time: '10:20' }] }
+    },
+    contactExchangeStates: {
+      'img-1': {
+        ok: true,
+        phone: { found: true, collected: true, value: '13912345678' },
+        wechat: { found: true, collected: false, value: '' }
+      }
+    }
+  });
+  const marks = [];
+  const followupImageService = {
+    async getImageForJobKey() {
+      return { storedPath: 'job/a.png', mimeType: 'image/png', sha256: 'sha' };
+    },
+    async claimSend(payload) {
+      assert.equal(payload.jobKey, 'test-job');
+      assert.equal(payload.bossEncryptGeekId, 'img-1');
+      assert.equal(payload.jobCandidateId, 100);
+      return { claimed: true, claimToken: 'claim-1' };
+    },
+    resolveImagePath(metadata) {
+      assert.equal(metadata.sha256, 'sha');
+      return '/tmp/followup.png';
+    },
+    async markSent(payload) {
+      marks.push({ type: 'sent', payload });
+      return { ok: true };
+    }
+  };
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'already collected' }]),
+    followupImageService,
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 604, jobKey: 'test-job' });
+  assert.equal(result.ok, true);
+  const imageCall = bossCliRunner.calls.find((c) => c.command === 'sendChatImage');
+  assert.ok(imageCall);
+  assert.equal(imageCall.imagePath, '/tmp/followup.png');
+  assert.equal(marks.length, 1);
+  assert.equal(marks[0].payload.claimToken, 'claim-1');
+  assert.ok(agentService.actions.some((a) => a.actionType === 'followup_image_sent'));
+});
+
+test('FollowupLoopService records unknown_after_click when image click is unverified', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '周芷若', dataId: 'img-unknown', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'img-unknown': { ok: true, messages: [{ from: '周芷若', type: 'text', text: '电话 13800001111', time: '10:25' }] }
+    },
+    contactExchangeStates: {
+      'img-unknown': {
+        ok: true,
+        phone: { found: true, collected: true, value: '13800001111' },
+        wechat: { found: true, collected: false, value: '' }
+      }
+    }
+  });
+  bossCliRunner.sendChatImage = async (opts) => {
+    bossCliRunner.calls.push({ command: 'sendChatImage', ...opts });
+    return {
+      ok: true,
+      sent: true,
+      clickedSend: true,
+      verified: false,
+      reason: 'message_read_failed'
+    };
+  };
+
+  const marks = [];
+  const followupImageService = {
+    async getImageForJobKey() {
+      return { storedPath: 'job/a.png', mimeType: 'image/png', sha256: 'sha-unknown' };
+    },
+    async claimSend() {
+      return { claimed: true, claimToken: 'claim-unknown' };
+    },
+    resolveImagePath() {
+      return '/tmp/followup-unknown.png';
+    },
+    async markUnknownAfterClick(payload) {
+      marks.push({ type: 'unknown', payload });
+      return { ok: true };
+    },
+    async markSent() {
+      throw new Error('markSent should not be called for unverified image sends');
+    },
+    async markFailed() {
+      throw new Error('markFailed should not be called after a clicked image send');
+    }
+  };
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'already collected' }]),
+    followupImageService,
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 606, jobKey: 'test-job' });
+  assert.equal(result.ok, true);
+  assert.equal(marks.length, 1);
+  assert.equal(marks[0].type, 'unknown');
+  assert.equal(marks[0].payload.claimToken, 'claim-unknown');
+  assert.equal(marks[0].payload.lastError, 'message_read_failed');
+  assert.ok(agentService.actions.some((a) => a.actionType === 'followup_image_unknown_after_click'));
+  assert.ok(agentService.events.some((e) => e.eventType === 'followup_image_unknown_after_click'));
+});
+
+test('FollowupLoopService skips configured image when terminal send row already exists', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '李雷', dataId: 'img-2', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'img-2': { ok: true, messages: [{ from: '李雷', type: 'text', text: '微信 abc', time: '10:20' }] }
+    },
+    contactExchangeStates: {
+      'img-2': {
+        ok: true,
+        phone: { found: true, collected: false, value: '' },
+        wechat: { found: true, collected: true, value: 'abc' }
+      }
+    }
+  });
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'already collected' }]),
+    followupImageService: {
+      async getImageForJobKey() {
+        return { storedPath: 'job/a.png', mimeType: 'image/png', sha256: 'sha' };
+      },
+      async claimSend() {
+        return { claimed: false, reason: 'sent' };
+      }
+    },
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 605, jobKey: 'test-job' });
+  assert.equal(result.ok, true);
+  assert.ok(agentService.events.some((e) => e.eventType === 'followup_image_skipped_duplicate'));
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatImage'), false);
 });
 
 test('FollowupLoopService skips re-sending exchange when contact already collected', async () => {

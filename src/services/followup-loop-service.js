@@ -31,6 +31,7 @@ class FollowupLoopService {
     computeUsePushService = null,
     portalIngestPushService = null,
     bossAuthStateService = null,
+    followupImageService = null,
     projectRoot = path.resolve(__dirname, '..', '..'),
     maxThreads = 20,
     threadDelayMin = 600,
@@ -55,6 +56,7 @@ class FollowupLoopService {
     this.computeUsePushService = computeUsePushService;
     this.portalIngestPushService = portalIngestPushService;
     this.bossAuthStateService = bossAuthStateService;
+    this.followupImageService = followupImageService;
     this.projectRoot = projectRoot;
     this.maxThreads = maxThreads;
     this.threadDelayMin = threadDelayMin;
@@ -2036,6 +2038,18 @@ class FollowupLoopService {
           stage
         });
       }
+
+      await this.#sendFollowupImageAfterContact({
+        runId,
+        jobKey,
+        encryptUid,
+        candidateId,
+        candidateName,
+        phoneValue,
+        wechatValue,
+        runner,
+        stage
+      });
     } catch (error) {
       await this.#recordEvent(runId, {
         eventId: `contact-persist-error:${runId}:${encryptUid}`,
@@ -2045,6 +2059,199 @@ class FollowupLoopService {
         payload: { encryptUid, candidateName, error: error.message }
       });
     }
+  }
+
+  async #sendFollowupImageAfterContact({
+    runId,
+    jobKey,
+    encryptUid,
+    candidateId,
+    candidateName,
+    phoneValue,
+    wechatValue,
+    runner,
+    stage
+  }) {
+    if (!this.followupImageService || !jobKey || !encryptUid || (!phoneValue && !wechatValue)) {
+      return;
+    }
+
+    let image = null;
+    try {
+      image = await this.followupImageService.getImageForJobKey(jobKey);
+    } catch (error) {
+      await this.#recordEvent(runId, {
+        eventId: `followup-image-metadata-error:${runId}:${encryptUid}`,
+        eventType: 'followup_image_failed',
+        stage,
+        message: `followup image metadata lookup failed: ${error.message}`,
+        payload: { jobKey, bossEncryptGeekId: encryptUid, candidateName, error: error.message }
+      });
+      return;
+    }
+
+    if (!image) {
+      await this.#recordEvent(runId, {
+        eventId: `followup-image-skip-no-image:${runId}:${encryptUid}`,
+        eventType: 'followup_image_skipped_no_image',
+        stage,
+        message: `no followup image configured for ${candidateName || encryptUid}`,
+        payload: {
+          jobKey,
+          bossEncryptGeekId: encryptUid,
+          candidateName,
+          collectedTypes: [
+            ...(phoneValue ? ['phone'] : []),
+            ...(wechatValue ? ['wechat'] : [])
+          ]
+        }
+      });
+      return;
+    }
+
+    let claim;
+    try {
+      claim = await this.followupImageService.claimSend({
+        jobKey,
+        bossEncryptGeekId: encryptUid,
+        jobCandidateId: candidateId || null,
+        imageSha256: image.sha256 || null
+      });
+    } catch (error) {
+      await this.#recordEvent(runId, {
+        eventId: `followup-image-claim-error:${runId}:${encryptUid}`,
+        eventType: 'followup_image_failed',
+        stage,
+        message: `followup image send claim failed: ${error.message}`,
+        payload: { jobKey, bossEncryptGeekId: encryptUid, candidateName, error: error.message }
+      });
+      return;
+    }
+    if (!claim.claimed) {
+      const eventType = claim.reason === 'sent' || claim.reason === 'unknown_after_click'
+        ? 'followup_image_skipped_duplicate'
+        : 'followup_image_skipped_in_progress';
+      await this.#recordEvent(runId, {
+        eventId: `${eventType}:${runId}:${encryptUid}`,
+        eventType,
+        stage,
+        message: `followup image send skipped (${claim.reason || 'claim_conflict'}) for ${candidateName || encryptUid}`,
+        payload: { jobKey, bossEncryptGeekId: encryptUid, candidateName, reason: claim.reason || 'claim_conflict' }
+      });
+      return;
+    }
+
+    let imagePath = '';
+    try {
+      imagePath = this.followupImageService.resolveImagePath(image);
+      const sendResult = await runner.sendChatImage({ runId, imagePath });
+      const payload = {
+        jobKey,
+        bossEncryptGeekId: encryptUid,
+        candidateName,
+        candidateId,
+        imageSha256: image.sha256 || null,
+        result: sendResult
+      };
+
+      if (sendResult?.sent && sendResult?.verified) {
+        await this.followupImageService.markSent({
+          jobKey,
+          bossEncryptGeekId: encryptUid,
+          claimToken: claim.claimToken,
+          resultPayload: sendResult
+        });
+        await this.#recordFollowupImageActionSafe({
+          runId,
+          candidateId,
+          encryptUid,
+          jobKey,
+          actionType: 'followup_image_sent',
+          payload,
+          stage
+        });
+        return;
+      }
+
+      if (sendResult?.sent || sendResult?.clickedSend) {
+        await this.followupImageService.markUnknownAfterClick({
+          jobKey,
+          bossEncryptGeekId: encryptUid,
+          claimToken: claim.claimToken,
+          resultPayload: sendResult,
+          lastError: sendResult?.reason || 'clicked_but_unverified'
+        });
+        await this.#recordFollowupImageActionSafe({
+          runId,
+          candidateId,
+          encryptUid,
+          jobKey,
+          actionType: 'followup_image_unknown_after_click',
+          payload,
+          stage
+        });
+        return;
+      }
+
+      await this.followupImageService.markFailed({
+        jobKey,
+        bossEncryptGeekId: encryptUid,
+        claimToken: claim.claimToken,
+        resultPayload: sendResult,
+        lastError: sendResult?.reason || 'not_sent'
+      });
+      await this.#recordEvent(runId, {
+        eventId: `followup-image-failed:${runId}:${encryptUid}`,
+        eventType: 'followup_image_failed',
+        stage,
+        message: `followup image send failed for ${candidateName || encryptUid}: ${sendResult?.reason || 'not_sent'}`,
+        payload
+      });
+    } catch (error) {
+      await this.followupImageService.markFailed({
+        jobKey,
+        bossEncryptGeekId: encryptUid,
+        claimToken: claim.claimToken,
+        resultPayload: { error: error.message, imagePath },
+        lastError: error.message
+      }).catch(() => null);
+      await this.#recordEvent(runId, {
+        eventId: `followup-image-error:${runId}:${encryptUid}`,
+        eventType: 'followup_image_failed',
+        stage,
+        message: `followup image send error for ${candidateName || encryptUid}: ${error.message}`,
+        payload: { jobKey, bossEncryptGeekId: encryptUid, candidateName, candidateId, error: error.message }
+      });
+    }
+  }
+
+  async #recordFollowupImageActionSafe({ runId, candidateId, encryptUid, jobKey, actionType, payload, stage }) {
+    try {
+      if (candidateId) {
+        await this.agentService.recordAction({
+          runId,
+          candidateId,
+          eventId: `${actionType}:${runId}:${encryptUid}`,
+          occurredAt: new Date().toISOString(),
+          actionType,
+          dedupeKey: `${actionType}:${jobKey}:${encryptUid}`,
+          jobKey,
+          bossEncryptGeekId: encryptUid,
+          payload
+        });
+      }
+    } catch (_) {
+      // Non-fatal: action recording is best-effort.
+    }
+    await this.#recordEvent(runId, {
+      eventId: `${actionType}-event:${runId}:${encryptUid}`,
+      eventType: actionType,
+      stage,
+      message: actionType === 'followup_image_sent'
+        ? `followup image sent to ${payload.candidateName || encryptUid}`
+        : `followup image clicked but unverified for ${payload.candidateName || encryptUid}`,
+      payload
+    });
   }
 
   async #recordContactActionSafe({ runId, candidateId, encryptUid, jobKey, actionType, candidateName, value, persistResult, stage }) {

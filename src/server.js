@@ -32,6 +32,7 @@ const { PortalIngestPushService } = require('./services/portal-ingest-push-servi
 const { DiagnosticsService } = require('./services/diagnostics-service');
 const { BossAuthStateService } = require('./services/boss-auth-state-service');
 const { RuntimeStateService } = require('./services/runtime-state-service');
+const { FollowupImageService } = require('./services/followup-image-service');
 
 // Tunnel subsystem is lazy-required only when explicitly enabled, so the
 // module can be safely stripped from customer delivery images.
@@ -132,6 +133,7 @@ const portalIngestPushService = new PortalIngestPushService({
 });
 
 const bossAuthStateService = new BossAuthStateService({ pool });
+const followupImageService = new FollowupImageService({ pool, rootDir: config.followupImageRoot });
 
 const sourceLoopService = (config.sourceLoopEnabled && bossCliRunner)
   ? new SourceLoopService({
@@ -157,6 +159,7 @@ const followupLoopService = (config.sourceLoopEnabled && bossCliRunner)
     computeUsePushService,
     portalIngestPushService,
     bossAuthStateService,
+    followupImageService,
     maxThreads: config.followupLoopMaxThreads,
     threadDelayMin: config.loopDelayMin,
     threadDelayMax: config.loopDelayMax
@@ -235,7 +238,8 @@ const app = createApp({
     tunnel: tunnelService,
     diagnostics: new DiagnosticsService({ pool }),
     bossAuthState: bossAuthStateService,
-    runtimeState: runtimeStateService
+    runtimeState: runtimeStateService,
+    followupImageService
   },
   config,
   pool

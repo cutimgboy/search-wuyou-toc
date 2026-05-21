@@ -62,6 +62,17 @@ test('default initial migration is a materialized immutable baseline', async () 
   assert.doesNotMatch(migrations[0].sql, /@include/);
 });
 
+test('followup image migration adds job metadata and send tracking idempotency table', async () => {
+  const migrations = await listMigrations();
+  const migration = migrations.find((item) => item.filename === '006_followup_image.sql');
+
+  assert.ok(migration, '006_followup_image.sql should be present');
+  assert.match(migration.sql, /add column if not exists followup_image jsonb/);
+  assert.match(migration.sql, /create table if not exists followup_image_sends/);
+  assert.match(migration.sql, /unique \(job_key, boss_encrypt_geek_id\)/);
+  assert.match(migration.sql, /unknown_after_click/);
+});
+
 test('applyMigrations creates metadata table and applies only pending migrations in transactions', async () => {
   const dir = await makeTempMigrations({
     '001_initial.sql': 'create table one(id bigint);',

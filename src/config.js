@@ -39,6 +39,8 @@ function buildConfig(env = process.env) {
     sourceLoopMaxSkips: Number(readOptionalEnv(env, 'SOURCE_LOOP_MAX_SKIPS') || 200),
     sourceLoopConsecutiveSkipsLimit: Number(readOptionalEnv(env, 'SOURCE_LOOP_CONSECUTIVE_SKIPS_LIMIT') || 25),
     followupLoopMaxThreads: Number(readOptionalEnv(env, 'FOLLOWUP_LOOP_MAX_THREADS') || 3),
+    followupImageRoot: readOptionalEnv(env, 'FOLLOWUP_IMAGE_ROOT'),
+    followupImageMaxBytes: readOptionalEnv(env, 'FOLLOWUP_IMAGE_MAX_BYTES') || '8mb',
     loopDelayMin: Number(readOptionalEnv(env, 'LOOP_DELAY_MIN') || 4000),
     loopDelayMax: Number(readOptionalEnv(env, 'LOOP_DELAY_MAX') || 10000),
     // source 寻源专用节奏；显著低于 followup 是因为详情读全文已经天然产生 1-3s/段的滚动节奏，

@@ -21,6 +21,7 @@ const {
 } = require('./services/license-activation-client');
 const { UpdateService } = require('./services/update-service');
 const { buildZipArchive } = require('./services/zip-builder');
+const { JobFollowupImageStore } = require('./services/job-followup-image-store');
 const { sanitizePayloadByTaskType } = require('../public/automation-schedule-ux');
 const packageJson = require('../package.json');
 
@@ -182,6 +183,13 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     enabled: config.selfUpgradeEnabled === true,
     clientContextProvider: () => buildUpdateClientContext(licenseService)
   });
+  const followupImageStore = services.followupImageStore || new JobFollowupImageStore({
+    rootDir: config.followupImageRoot || process.env.FOLLOWUP_IMAGE_ROOT || path.join(REPO_ROOT, 'tmp', 'followup-images')
+  });
+  const followupImageRawParser = express.raw({
+    type: ['image/png', 'image/jpeg'],
+    limit: config.followupImageMaxBytes || '8mb'
+  });
 
 
   const loginSecurityOptions = config.loginSecurity || {};
@@ -310,6 +318,55 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       hrAccountId: row.hr_account_id,
       departmentId: row.department_id
     };
+  }
+
+  function canAccessJob(user, job) {
+    if (!user || !job) return false;
+    if (isSystemAdmin(user)) return true;
+    if (user.role === 'dept_admin') {
+      if (!job.department_id) return false;
+      return String(user.department_id) === String(job.department_id);
+    }
+    if (user.role === 'hr') {
+      if (!job.hr_account_id) return false;
+      return String(user.hr_account_id) === String(job.hr_account_id);
+    }
+    return false;
+  }
+
+  function publicImageMetadata(metadata) {
+    if (!metadata || typeof metadata !== 'object') return null;
+    return {
+      mimeType: metadata.mimeType || '',
+      originalName: metadata.originalName || '',
+      sizeBytes: Number(metadata.sizeBytes) || 0,
+      sha256: metadata.sha256 || '',
+      uploadedAt: metadata.uploadedAt || '',
+      updatedAt: metadata.updatedAt || ''
+    };
+  }
+
+  function decodeHeaderFileName(value) {
+    const raw = String(value || '');
+    if (!raw) return '';
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  }
+
+  async function loadFollowupImageJob(req, res) {
+    const job = await services.jobs?.getFollowupImage?.(req.params.bossEncryptJobId);
+    if (!job) {
+      res.status(404).json({ error: 'job_not_found', message: '未找到对应职位。' });
+      return null;
+    }
+    if (!canAccessJob(req.user, job)) {
+      res.status(403).json({ error: 'forbidden', message: '无权访问该职位图片。' });
+      return null;
+    }
+    return job;
   }
 
   function requireSystemAdminUser(req, res) {
@@ -1172,8 +1229,88 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         });
         return;
       }
+      if (pool && !canAccessJob(req.user, item)) {
+        res.status(403).json({
+          error: 'forbidden',
+          message: '无权访问该职位。'
+        });
+        return;
+      }
 
       res.json({ item });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/jobs/:bossEncryptJobId/followup-image', async (req, res, next) => {
+    try {
+      const job = await loadFollowupImageJob(req, res);
+      if (!job) return;
+      res.json({ image: publicImageMetadata(job.followup_image) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/jobs/:bossEncryptJobId/followup-image', followupImageRawParser, async (req, res, next) => {
+    try {
+      const job = await loadFollowupImageJob(req, res);
+      if (!job) return;
+
+      const metadata = await followupImageStore.writeImage({
+        bossEncryptJobId: req.params.bossEncryptJobId,
+        buffer: Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0),
+        contentType: req.get('content-type'),
+        originalName: decodeHeaderFileName(req.get('x-file-name') || req.query?.fileName || '')
+      });
+      const updated = await services.jobs.setFollowupImage(req.params.bossEncryptJobId, metadata);
+      if (!updated) {
+        await followupImageStore.deleteImage(metadata).catch(() => false);
+        res.status(404).json({ error: 'job_not_found', message: '未找到对应职位。' });
+        return;
+      }
+      await followupImageStore.deleteImage(job.followup_image).catch(() => false);
+      res.json({ image: publicImageMetadata(updated.followup_image) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/jobs/:bossEncryptJobId/followup-image/file', async (req, res, next) => {
+    try {
+      const job = await loadFollowupImageJob(req, res);
+      if (!job) return;
+      if (!job.followup_image?.storedPath) {
+        res.status(404).json({ error: 'followup_image_not_found', message: '未配置跟进图片。' });
+        return;
+      }
+      const { absolutePath, stat } = await followupImageStore.statImage(job.followup_image);
+      res.type(job.followup_image.mimeType);
+      res.set('Content-Length', String(stat.size));
+      res.set('Cache-Control', 'private, max-age=60');
+      res.set('X-Content-Type-Options', 'nosniff');
+      createReadStream(absolutePath).on('error', next).pipe(res);
+    } catch (error) {
+      if (error.code === 'ENOENT') {
+        res.status(404).json({ error: 'followup_image_file_missing', message: '跟进图片文件不存在。' });
+        return;
+      }
+      next(error);
+    }
+  });
+
+  app.delete('/api/jobs/:bossEncryptJobId/followup-image', async (req, res, next) => {
+    try {
+      const job = await loadFollowupImageJob(req, res);
+      if (!job) return;
+      const updated = await services.jobs.clearFollowupImage(req.params.bossEncryptJobId);
+      if (!updated) {
+        res.status(404).json({ error: 'job_not_found', message: '未找到对应职位。' });
+        return;
+      }
+      await followupImageStore.deleteImage(job.followup_image).catch(() => false);
+      res.json({ image: null });
     } catch (error) {
       next(error);
     }

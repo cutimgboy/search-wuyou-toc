@@ -242,7 +242,11 @@ const state = {
     pendingSourcing: null,
     cityPickerOpen: false,
     cityPickerQuery: '',
-    cityPickerActiveProvince: ''
+    cityPickerActiveProvince: '',
+    followupImageUploading: false,
+    followupImageDeleting: false,
+    followupImageError: '',
+    followupImageSuccess: ''
   },
   candidateDetailDrawer: {
     open: false,
@@ -1094,7 +1098,11 @@ async function openJobDetailModal(bossEncryptJobId) {
     pendingSourcing: null,
     cityPickerOpen: false,
     cityPickerQuery: '',
-    cityPickerActiveProvince: ''
+    cityPickerActiveProvince: '',
+    followupImageUploading: false,
+    followupImageDeleting: false,
+    followupImageError: '',
+    followupImageSuccess: ''
   };
   render();
 
@@ -1118,6 +1126,75 @@ async function openJobDetailModal(bossEncryptJobId) {
     state.jobDetailModal.error = error.message;
     render();
   }
+}
+
+async function uploadJobFollowupImage(input) {
+  if (!state.jobDetailModal.item || state.jobDetailModal.followupImageUploading) return;
+  const file = input?.files?.[0];
+  if (!file) return;
+
+  state.jobDetailModal.followupImageUploading = true;
+  state.jobDetailModal.followupImageError = '';
+  state.jobDetailModal.followupImageSuccess = '';
+  renderPreservingModalScroll();
+
+  try {
+    const result = await fetchJson(
+      `/api/jobs/${encodeURIComponent(state.jobDetailModal.bossEncryptJobId)}/followup-image`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': file.type || 'application/octet-stream',
+          'X-File-Name': encodeURIComponent(file.name || 'followup-image')
+        },
+        body: file
+      }
+    );
+    if (state.jobDetailModal.item) {
+      state.jobDetailModal.item = {
+        ...state.jobDetailModal.item,
+        followup_image: result.image || null
+      };
+    }
+    state.jobDetailModal.followupImageSuccess = tt('jobDetail.section.followupImage.uploaded');
+  } catch (error) {
+    state.jobDetailModal.followupImageError = error.message;
+  } finally {
+    state.jobDetailModal.followupImageUploading = false;
+    renderPreservingModalScroll();
+  }
+}
+
+async function deleteJobFollowupImage() {
+  if (!state.jobDetailModal.item || state.jobDetailModal.followupImageDeleting) return;
+
+  state.jobDetailModal.followupImageDeleting = true;
+  state.jobDetailModal.followupImageError = '';
+  state.jobDetailModal.followupImageSuccess = '';
+  renderPreservingModalScroll();
+
+  try {
+    await fetchJson(`/api/jobs/${encodeURIComponent(state.jobDetailModal.bossEncryptJobId)}/followup-image`, { method: 'DELETE' });
+    if (state.jobDetailModal.item) {
+      state.jobDetailModal.item = {
+        ...state.jobDetailModal.item,
+        followup_image: null
+      };
+    }
+    state.jobDetailModal.followupImageSuccess = tt('jobDetail.section.followupImage.deleted');
+  } catch (error) {
+    state.jobDetailModal.followupImageError = error.message;
+  } finally {
+    state.jobDetailModal.followupImageDeleting = false;
+    renderPreservingModalScroll();
+  }
+}
+
+function formatBytes(value) {
+  const bytes = Number(value) || 0;
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
 }
 
 function closeJobDetailModal() {
@@ -1144,7 +1221,11 @@ function closeJobDetailModal() {
     pendingSourcing: null,
     cityPickerOpen: false,
     cityPickerQuery: '',
-    cityPickerActiveProvince: ''
+    cityPickerActiveProvince: '',
+    followupImageUploading: false,
+    followupImageDeleting: false,
+    followupImageError: '',
+    followupImageSuccess: ''
   };
   render();
 }
@@ -8476,6 +8557,47 @@ function renderJobSourcingCustomizationPanel(item) {
   `;
 }
 
+function renderJobFollowupImagePanel(item) {
+  const image = item?.followup_image || null;
+  const busy = state.jobDetailModal.followupImageUploading || state.jobDetailModal.followupImageDeleting;
+  const version = image?.sha256 || image?.updatedAt || Date.now();
+  const previewUrl = image
+    ? apiUrl(`/api/jobs/${encodeURIComponent(state.jobDetailModal.bossEncryptJobId)}/followup-image/file?v=${encodeURIComponent(version)}`)
+    : '';
+
+  return `
+    <section class="job-detail-section job-followup-image-section">
+      <div class="card-header">
+        <div>
+          <p class="eyebrow">${escapeHtml(tt('jobDetail.section.followupImage.eyebrow'))}</p>
+          <h4 class="card-title job-detail-section-title">${escapeHtml(tt('jobDetail.section.followupImage.title'))}</h4>
+        </div>
+        ${image ? `<button class="button-secondary" onclick="deleteJobFollowupImage()" ${busy ? 'disabled' : ''}>${escapeHtml(state.jobDetailModal.followupImageDeleting ? tt('schedule.action.saving') : tt('jobDetail.section.followupImage.delete'))}</button>` : ''}
+      </div>
+      <p class="card-subtitle job-detail-tip">${escapeHtml(tt('jobDetail.section.followupImage.tip'))}</p>
+      ${state.jobDetailModal.followupImageError ? `<div class="inline-status inline-status-error">${escapeHtml(state.jobDetailModal.followupImageError)}</div>` : ''}
+      ${state.jobDetailModal.followupImageSuccess ? `<div class="inline-status inline-status-success">${escapeHtml(state.jobDetailModal.followupImageSuccess)}</div>` : ''}
+      ${image ? `
+        <div class="job-followup-image-preview">
+          <img src="${escapeHtml(previewUrl)}" alt="${escapeHtml(tt('jobDetail.section.followupImage.previewAlt'))}" />
+          <div class="job-followup-image-meta">
+            <strong>${escapeHtml(image.originalName || tt('jobDetail.section.followupImage.defaultName'))}</strong>
+            <span>${escapeHtml(image.mimeType || '')} · ${escapeHtml(formatBytes(image.sizeBytes))}</span>
+            <span>${escapeHtml(tt('jobDetail.section.followupImage.updatedAt'))}: ${escapeHtml(formatDateTime(image.updatedAt || image.uploadedAt))}</span>
+          </div>
+        </div>
+      ` : `<div class="empty-state">${escapeHtml(tt('jobDetail.section.followupImage.empty'))}</div>`}
+      <div class="job-followup-image-actions">
+        <label class="button-secondary ${busy ? 'disabled' : ''}">
+          ${escapeHtml(image ? tt('jobDetail.section.followupImage.replace') : tt('jobDetail.section.followupImage.upload'))}
+          <input type="file" accept="image/png,image/jpeg" onchange="uploadJobFollowupImage(this)" ${busy ? 'disabled' : ''} style="display:none" />
+        </label>
+        <span class="muted">${escapeHtml(tt('jobDetail.section.followupImage.limit'))}</span>
+      </div>
+    </section>
+  `;
+}
+
 function renderJobDetailModal() {
   if (!state.jobDetailModal.open) {
     return '';
@@ -8539,6 +8661,7 @@ function renderJobDetailModal() {
               ${state.jobDetailModal.filtersExpanded ? renderRecommendFiltersPanel(item) : ''}
             </section>
             ${renderJobSourcingCustomizationPanel(item)}
+            ${renderJobFollowupImagePanel(item)}
             <section class="job-detail-section">
               <div class="card-header">
                 <div>

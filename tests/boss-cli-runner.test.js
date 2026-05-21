@@ -77,6 +77,24 @@ test('BossCliRunner bindTarget forwards run-scoped metadata to the CLI', async (
   ]);
 });
 
+test('BossCliRunner sendChatImage forwards run id and image path', async () => {
+  const calls = [];
+  const runner = new BossCliRunner({
+    executeCliImpl: async (argv) => {
+      calls.push(argv);
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({ ok: true, sent: true, verified: true })
+      };
+    }
+  });
+
+  const payload = await runner.sendChatImage({ runId: 42, imagePath: '/tmp/followup.png' });
+
+  assert.deepEqual(calls[0], ['chat-send-image', '--run-id', '42', '--image-path', '/tmp/followup.png']);
+  assert.equal(payload.sent, true);
+});
+
 test('BossCliRunner listRecommendations forwards limit and parses result', async () => {
   const calls = [];
   const runner = new BossCliRunner({

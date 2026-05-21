@@ -1890,6 +1890,48 @@ tbody tr:last-child td {
   font-size: 13px;
 }
 
+.job-followup-image-preview {
+  display: grid;
+  grid-template-columns: minmax(120px, 220px) 1fr;
+  gap: var(--space-4);
+  align-items: center;
+  margin-top: var(--space-4);
+}
+
+.job-followup-image-preview img {
+  max-width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--corner-md);
+  background: var(--secondary);
+}
+
+.job-followup-image-meta {
+  display: grid;
+  gap: var(--space-2);
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+
+.job-followup-image-meta strong {
+  color: var(--foreground);
+  font-size: 14px;
+}
+
+.job-followup-image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  margin-top: var(--space-4);
+}
+
+.job-followup-image-actions .disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
 .job-meta-item {
   padding: var(--space-3) var(--space-4);
   border-radius: var(--corner-md);

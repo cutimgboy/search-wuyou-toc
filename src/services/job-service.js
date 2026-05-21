@@ -30,6 +30,7 @@ class JobService {
           coalesce(j.custom_requirement, null) as custom_requirement,
           coalesce(j.enterprise_knowledge, null) as enterprise_knowledge,
           j.recommend_filters,
+          case when j.followup_image is null then null else j.followup_image - 'storedPath' end as followup_image,
         j.last_synced_at,
         count(jc.id)::int as candidate_count,
         count(*) filter (where jc.lifecycle_status = 'greeted')::int as greeted_count,
@@ -67,6 +68,7 @@ class JobService {
           j.resume_keyword_filters,
           j.ai_filter_config,
           j.sourcing_customization,
+          case when j.followup_image is null then null else j.followup_image - 'storedPath' end as followup_image,
           j.sync_metadata,
           j.last_synced_at,
           count(jc.id)::int as candidate_count,
@@ -283,6 +285,64 @@ class JobService {
       [bossEncryptJobId, normalized]
     );
 
+    return result.rows[0] || null;
+  }
+
+  async getFollowupImage(bossEncryptJobId) {
+    const result = await this.pool.query(
+      `
+        select
+          j.id,
+          j.job_key,
+          j.boss_encrypt_job_id,
+          j.hr_account_id,
+          ha.department_id,
+          j.followup_image
+        from jobs j
+        left join hr_accounts ha on ha.id = j.hr_account_id
+        where j.boss_encrypt_job_id = $1
+        limit 1
+      `,
+      [bossEncryptJobId]
+    );
+    return result.rows[0] || null;
+  }
+
+  async setFollowupImage(bossEncryptJobId, metadata) {
+    const result = await this.pool.query(
+      `
+        update jobs
+        set followup_image = $2::jsonb,
+            updated_at = now()
+        where boss_encrypt_job_id = $1
+        returning
+          id,
+          job_key,
+          boss_encrypt_job_id,
+          hr_account_id,
+          followup_image
+      `,
+      [bossEncryptJobId, JSON.stringify(metadata || null)]
+    );
+    return result.rows[0] || null;
+  }
+
+  async clearFollowupImage(bossEncryptJobId) {
+    const result = await this.pool.query(
+      `
+        update jobs
+        set followup_image = null,
+            updated_at = now()
+        where boss_encrypt_job_id = $1
+        returning
+          id,
+          job_key,
+          boss_encrypt_job_id,
+          hr_account_id,
+          followup_image
+      `,
+      [bossEncryptJobId]
+    );
     return result.rows[0] || null;
   }
 

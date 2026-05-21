@@ -377,6 +377,16 @@ class BossCliRunner {
     ]);
   }
 
+  async sendChatImage({ runId, imagePath }) {
+    return this.#run([
+      'chat-send-image',
+      '--run-id',
+      String(runId),
+      '--image-path',
+      String(imagePath)
+    ]);
+  }
+
   async clickRequestResume({ runId }) {
     return this.#run([
       'chat-request-resume',

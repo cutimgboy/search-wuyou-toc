@@ -1,6 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 
 const {
   getUrl,
@@ -20,6 +23,7 @@ const {
   inspectResumeRequestState,
   acceptResumeConsent,
   sendChatMessage,
+  sendChatImage,
   inspectResumePreviewMeta,
   downloadResumeAttachment,
   closeResumeDetail,
@@ -673,6 +677,111 @@ test('sendChatMessage uses native insert text and verifies the outbound message 
   // BOSS 服务器不接收 keystroke 流，客户端 SDK 只检查 input 事件是否触发，
   // 一次 Input.insertText 已经触发一次真实 input 事件足够。
   assert.deepEqual(cdpClient.inserted, ['测试消息']);
+});
+
+test('sendChatImage writes image to clipboard, pastes, clicks send, and returns evidence', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'search-boss-browser-image-'));
+  const imagePath = path.join(dir, 'followup.png');
+  await fs.writeFile(imagePath, Buffer.from(
+    '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6360000002000100ffff03000006000557bfabd40000000049454e44ae426082',
+    'hex'
+  ));
+  const evaluateResponses = [
+    { ok: true, messages: [{ from: 'other', text: '您好', time: '10:00', type: 'text' }], total: 1 },
+    { ok: true },
+    { ok: true, bytes: 67, mimeType: 'image/png' },
+    { ok: true, hasImage: true, submitActive: true, submitVisible: true },
+    { clicked: true },
+    { ok: true, len: 0, hasImage: false, submitActive: false },
+    {
+      ok: true,
+      messages: [
+        { from: 'other', text: '您好', time: '10:00', type: 'text' },
+        { from: 'me', text: '[图片]', time: '10:01', type: 'image' }
+      ],
+      total: 2
+    }
+  ];
+  const commands = [];
+  const cdpClient = {
+    evaluate: async () => ({
+      type: 'string',
+      value: JSON.stringify(evaluateResponses.shift())
+    }),
+    sendCommand: async (payload) => {
+      commands.push(payload);
+      return {};
+    }
+  };
+
+  const result = await sendChatImage({
+    cdpClient,
+    targetId: 'target-1',
+    imagePath,
+    mimeType: 'image/png'
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.sent, true);
+  assert.equal(result.clickedSend, true);
+  assert.equal(result.verified, true);
+  assert.equal(result.messageType, 'image');
+  assert.ok(commands.some((c) => c.method === 'Input.dispatchKeyEvent' && c.params.commands?.includes('Paste')));
+});
+
+test('sendChatImage does not verify from editor-cleared evidence when message read fails', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'search-boss-browser-image-'));
+  const imagePath = path.join(dir, 'followup.png');
+  await fs.writeFile(imagePath, Buffer.from(
+    '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6360000002000100ffff03000006000557bfabd40000000049454e44ae426082',
+    'hex'
+  ));
+  const evaluateResponses = [
+    { ok: true, messages: [{ from: 'other', text: '您好', time: '10:00', type: 'text' }], total: 1 },
+    { ok: true },
+    { ok: true, bytes: 67, mimeType: 'image/png' },
+    { ok: true, hasImage: true, submitActive: true, submitVisible: true },
+    { clicked: true },
+    { ok: true, len: 0, hasImage: false, submitActive: false },
+    { ok: true, len: 0, hasImage: false, submitActive: false },
+    { ok: true, len: 0, hasImage: false, submitActive: false },
+    { ok: true, len: 0, hasImage: false, submitActive: false },
+    { ok: true, len: 0, hasImage: false, submitActive: false },
+    { ok: true, len: 0, hasImage: false, submitActive: false },
+    { ok: true, len: 0, hasImage: false, submitActive: false },
+    { ok: true, len: 0, hasImage: false, submitActive: false },
+    { ok: true, len: 0, hasImage: false, submitActive: false },
+    { ok: true, len: 0, hasImage: false, submitActive: false }
+  ];
+  let evaluateCall = 0;
+  const cdpClient = {
+    evaluate: async () => {
+      evaluateCall += 1;
+      // After the click, sendChatImage alternates editor-state checks with
+      // message-list reads. Simulate the message-list reads failing while the
+      // editor looks cleared so editor-cleared evidence cannot become verified.
+      if (evaluateCall >= 7 && evaluateCall % 2 === 1) {
+        throw new Error('message_read_failed');
+      }
+      return {
+        type: 'string',
+        value: JSON.stringify(evaluateResponses.shift())
+      };
+    },
+    sendCommand: async () => ({})
+  };
+
+  const result = await sendChatImage({
+    cdpClient,
+    targetId: 'target-1',
+    imagePath,
+    mimeType: 'image/png'
+  });
+
+  assert.equal(result.sent, true);
+  assert.equal(result.clickedSend, true);
+  assert.equal(result.verified, false);
+  assert.equal(result.evidence.editorCleared, true);
 });
 
 test('inspectResumeRequestState reads disabled hint from the request button area', async () => {
@@ -1628,7 +1737,7 @@ test('markCandidateUnfit chat_dialog (case A): primary .toolbar-box .not-fit-wra
     assert.equal(result.matchedSelector, '.toolbar-box .not-fit-wrap .operate-btn');
 
     // chat_dialog 模式应走 buildChatDialogUnfitButtonExpression（含新 selector + visibility 校验）
-    assert.equal(cdpClient.calls.length, 2);
+    assert.equal(cdpClient.calls.length, 3);
     assert.equal(cdpClient.calls[0].type, 'evaluate');
     const expr = cdpClient.calls[0].payload.expression;
     assert.match(expr, /\.toolbar-box \.not-fit-wrap \.operate-btn/);
@@ -1640,9 +1749,11 @@ test('markCandidateUnfit chat_dialog (case A): primary .toolbar-box .not-fit-wra
     assert.match(expr, /getBoundingClientRect/);
     // 不应在 iframe 里查（chat 是 main document）
     assert.doesNotMatch(expr, /recommendFrame/);
-    assert.equal(cdpClient.calls[1].type, 'click');
-    assert.equal(cdpClient.calls[1].payload.x, 1361);
-    assert.equal(cdpClient.calls[1].payload.y, 592);
+    assert.equal(cdpClient.calls[1].type, 'send');
+    assert.equal(cdpClient.calls[1].payload.method, 'Input.dispatchMouseEvent');
+    assert.equal(cdpClient.calls[2].type, 'click');
+    assert.equal(cdpClient.calls[2].payload.x, 1361);
+    assert.equal(cdpClient.calls[2].payload.y, 592);
   } finally {
     global.setTimeout = originalSetTimeout;
   }
@@ -1678,8 +1789,9 @@ test('markCandidateUnfit chat_dialog (case B): falls back to .not-fit-wrap .oper
     assert.equal(result.clicked, true);
     assert.equal(result.matchedSelector, '.not-fit-wrap .operate-btn');
     assert.equal(cdpClient.calls.filter((c) => c.type === 'click').length, 1);
-    assert.equal(cdpClient.calls[1].payload.x, 1340);
-    assert.equal(cdpClient.calls[1].payload.y, 580);
+    const clickCall = cdpClient.calls.find((c) => c.type === 'click');
+    assert.equal(clickCall.payload.x, 1340);
+    assert.equal(clickCall.payload.y, 580);
 
     // 同时校验 expression 里这个 fallback selector 真的存在（防止改回归）
     const expr = cdpClient.calls[0].payload.expression;

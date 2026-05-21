@@ -6,6 +6,13 @@ const path = require('node:path');
 
 const { executeCli, parseArgs } = require('../scripts/boss-cli');
 
+function tinyPngForCli() {
+  return Buffer.from(
+    '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6360000002000100ffff03000006000557bfabd40000000049454e44ae426082',
+    'hex'
+  );
+}
+
 test('parseArgs requires a command group and subcommand', () => {
   assert.throws(
     () => parseArgs([]),
@@ -139,6 +146,47 @@ test('target inspect returns the bound session plus the current url', async () =
   assert.equal(result.exitCode, 0);
   assert.equal(payload.session.targetId, 'boss-1');
   assert.equal(payload.currentUrl, 'https://www.zhipin.com/web/chat/index');
+});
+
+test('chat-send-image validates image and calls browser command', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'search-boss-cli-image-'));
+  const imagePath = path.join(dir, 'followup.png');
+  fs.writeFileSync(imagePath, tinyPngForCli());
+  const calls = [];
+  const stdout = createWritable();
+
+  const result = await executeCli(['chat-send-image', '--run-id', '41', '--image-path', imagePath], {
+    stdout,
+    env: {
+      DATABASE_URL: 'postgresql://example',
+      AGENT_TOKEN: 'token',
+      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
+    },
+    dependencies: {
+      sessionStore: {
+        loadSession: async () => ({
+          runId: '41',
+          targetId: 'boss-1',
+          epoch: 3,
+          lastOwner: 'chrome-devtools'
+        })
+      },
+      browserCommands: {
+        sendChatImage: async (payload) => {
+          calls.push(payload);
+          return { sent: true, verified: true, messageType: 'image' };
+        }
+      }
+    }
+  });
+
+  const payload = JSON.parse(stdout.output);
+  assert.equal(result.exitCode, 0);
+  assert.equal(payload.sent, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].targetId, 'boss-1');
+  assert.equal(calls[0].imagePath, imagePath);
+  assert.equal(calls[0].mimeType, 'image/png');
 });
 
 test('joblist reads all jobs through data/list API using the bound target', async () => {

@@ -5,6 +5,7 @@ const browserCommands = require('../src/services/boss-browser-commands');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { detectImageMimeType } = require('../src/services/job-followup-image-store');
 
 async function executeCli(
   argv,
@@ -745,6 +746,36 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
       targetId: session.targetId,
       urlPrefix: config.bossCdpTargetUrlPrefix,
       text: options.text
+    });
+
+    return {
+      ok: true,
+      ...result
+    };
+  }
+
+  if (options.command === 'chat-send-image') {
+    const session = await sessionStore.loadSession(options.runId);
+    if (!options.imagePath) {
+      throw new Error('Missing value for --image-path');
+    }
+    const imagePath = path.resolve(options.imagePath);
+    const stat = fs.statSync(imagePath);
+    if (!stat.isFile()) {
+      throw new Error('boss_chat_image_path_not_file');
+    }
+    const buffer = fs.readFileSync(imagePath);
+    const mimeType = detectImageMimeType(buffer);
+    if (!mimeType) {
+      throw new Error('boss_chat_image_unsupported_type');
+    }
+
+    const result = await browserCommands.sendChatImage({
+      cdpClient,
+      targetId: session.targetId,
+      urlPrefix: config.bossCdpTargetUrlPrefix,
+      imagePath,
+      mimeType
     });
 
     return {

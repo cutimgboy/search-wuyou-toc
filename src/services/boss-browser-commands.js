@@ -1,3 +1,5 @@
+const fs = require('node:fs/promises');
+
 function randomDelay(minMs, maxMs) {
   const ms = minMs + Math.random() * (maxMs - minMs);
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -2349,6 +2351,257 @@ async function sendChatMessage({
     editorCleared,
     textLength: text.length,
     method: messageAppeared ? method : `${method}_unverified`
+  };
+}
+
+async function sendChatImage({
+  cdpClient,
+  targetId,
+  urlPrefix,
+  imagePath,
+  mimeType = 'image/png'
+} = {}) {
+  if (!imagePath) {
+    throw new Error('boss_chat_image_path_required');
+  }
+  const buffer = await fs.readFile(imagePath);
+  const base64 = buffer.toString('base64');
+  const normalizedMimeType = String(mimeType || 'image/png').split(';')[0].trim().toLowerCase();
+
+  let beforeMessages = [];
+  try {
+    const beforeState = await readOpenThreadMessages({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      limit: 20
+    });
+    beforeMessages = Array.isArray(beforeState?.messages) ? beforeState.messages : [];
+  } catch (_) {
+    // best-effort verification only
+  }
+
+  const focusResult = await evaluateJson({
+    cdpClient, targetId, urlPrefix,
+    expression: `(() => {
+      const editor = document.querySelector('.boss-chat-editor-input[contenteditable="true"], .boss-chat-editor-input, .chat-editor [contenteditable="true"], .chat-input [contenteditable="true"], .message-editor [contenteditable="true"], .chat-conversation [contenteditable="true"], [contenteditable="true"], textarea');
+      if (!editor || editor.offsetParent === null) return JSON.stringify({ ok: false, reason: 'boss_chat_editor_not_found' });
+      editor.focus();
+      return JSON.stringify({ ok: true });
+    })()`
+  });
+  if (!focusResult?.ok) {
+    throw new Error(focusResult?.reason || 'boss_chat_editor_not_found');
+  }
+
+  try {
+    await cdpClient.sendCommand({
+      targetId,
+      urlPrefix,
+      method: 'Browser.grantPermissions',
+      params: {
+        origin: 'https://www.zhipin.com',
+        permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite']
+      }
+    });
+  } catch (_) {
+    // Some CDP targets do not allow Browser.grantPermissions here; the page
+    // may still already have clipboard permission in the logged-in browser.
+  }
+
+  const clipboardResult = await evaluateJson({
+    cdpClient, targetId, urlPrefix,
+    expression: `(async () => {
+      try {
+        if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
+          return JSON.stringify({ ok: false, reason: 'clipboard_api_unavailable' });
+        }
+        const binary = atob(${JSON.stringify(base64)});
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+        const blob = new Blob([bytes], { type: ${JSON.stringify(normalizedMimeType)} });
+        await navigator.clipboard.write([new ClipboardItem({ [${JSON.stringify(normalizedMimeType)}]: blob })]);
+        return JSON.stringify({ ok: true, bytes: bytes.length, mimeType: ${JSON.stringify(normalizedMimeType)} });
+      } catch (error) {
+        return JSON.stringify({ ok: false, reason: error.message || String(error) });
+      }
+    })()`
+  });
+  if (!clipboardResult?.ok) {
+    return {
+      ok: true,
+      sent: false,
+      clickedSend: false,
+      verified: false,
+      messageType: 'image',
+      method: 'clipboard_paste_send',
+      reason: clipboardResult?.reason || 'clipboard_write_failed',
+      evidence: { clipboard: clipboardResult || null }
+    };
+  }
+
+  await cdpClient.sendCommand({
+    targetId,
+    urlPrefix,
+    method: 'Input.dispatchKeyEvent',
+    params: {
+      type: 'rawKeyDown',
+      key: 'v',
+      code: 'KeyV',
+      windowsVirtualKeyCode: 86,
+      nativeVirtualKeyCode: 86,
+      modifiers: 2,
+      commands: ['Paste']
+    }
+  });
+  await cdpClient.sendCommand({
+    targetId,
+    urlPrefix,
+    method: 'Input.dispatchKeyEvent',
+    params: {
+      type: 'keyUp',
+      key: 'v',
+      code: 'KeyV',
+      windowsVirtualKeyCode: 86,
+      nativeVirtualKeyCode: 86,
+      modifiers: 2
+    }
+  });
+
+  let pasteReady = false;
+  let pasteState = null;
+  for (let attempt = 0; attempt < 12; attempt++) {
+    pasteState = await evaluateJson({
+      cdpClient, targetId, urlPrefix,
+      expression: `(() => {
+        const editor = document.querySelector('.boss-chat-editor-input[contenteditable="true"], .boss-chat-editor-input, .chat-editor [contenteditable="true"], .chat-input [contenteditable="true"], .message-editor [contenteditable="true"], .chat-conversation [contenteditable="true"], [contenteditable="true"], textarea');
+        const btn = document.querySelector('.conversation-editor .submit')
+                 || document.querySelector('.submit-content .submit')
+                 || document.querySelector('.conversation-operate .submit');
+        const hasImage = Boolean(editor && (editor.querySelector('img') || editor.querySelector('[class*="image"], [class*="upload"], [class*="pic"]')) );
+        return JSON.stringify({
+          ok: Boolean(editor),
+          hasImage,
+          submitActive: Boolean(btn && btn.classList.contains('active')),
+          submitVisible: Boolean(btn && btn.offsetParent !== null)
+        });
+      })()`
+    });
+    if (pasteState?.hasImage || pasteState?.submitActive) {
+      pasteReady = true;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+
+  if (!pasteReady) {
+    return {
+      ok: true,
+      sent: false,
+      clickedSend: false,
+      verified: false,
+      messageType: 'image',
+      method: 'clipboard_paste_send',
+      reason: 'image_paste_not_detected',
+      evidence: { clipboard: clipboardResult, pasteState }
+    };
+  }
+
+  let clickedSend = false;
+  let clickMethod = 'all_methods_failed';
+  try {
+    const clickResult = await evaluateJson({
+      cdpClient, targetId, urlPrefix,
+      expression: `(() => {
+        const btn = document.querySelector('.conversation-editor .submit')
+                 || document.querySelector('.submit-content .submit')
+                 || document.querySelector('.conversation-operate .submit');
+        if (btn && btn.offsetParent !== null && btn.classList.contains('active')) {
+          btn.click();
+          return JSON.stringify({ clicked: true });
+        }
+        return JSON.stringify({ clicked: false });
+      })()`
+    });
+    if (clickResult?.clicked) {
+      clickedSend = true;
+      clickMethod = 'button_click';
+    }
+  } catch (_) {
+    // fallback below
+  }
+  if (!clickedSend) {
+    try {
+      await realClick({ cdpClient, targetId, urlPrefix, selector: '.conversation-editor .submit, .submit-content .submit, .conversation-operate .submit' });
+      clickedSend = true;
+      clickMethod = 'real_click';
+    } catch (_) {
+      // fallback below
+    }
+  }
+  if (!clickedSend) {
+    return {
+      ok: true,
+      sent: false,
+      clickedSend: false,
+      verified: false,
+      messageType: 'image',
+      method: 'clipboard_paste_send',
+      reason: 'send_button_not_clicked',
+      evidence: { clipboard: clipboardResult, pasteState }
+    };
+  }
+
+  await randomDelay(600, 1_200);
+
+  let verified = false;
+  let editorCleared = false;
+  let afterMessagesCount = null;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const postCheck = await evaluateJson({
+      cdpClient, targetId, urlPrefix,
+      expression: `(() => {
+        const editor = document.querySelector('.boss-chat-editor-input[contenteditable="true"], .boss-chat-editor-input, .chat-editor [contenteditable="true"], .chat-input [contenteditable="true"], .message-editor [contenteditable="true"], .chat-conversation [contenteditable="true"], [contenteditable="true"], textarea');
+        const btn = document.querySelector('.conversation-editor .submit')
+                 || document.querySelector('.submit-content .submit')
+                 || document.querySelector('.conversation-operate .submit');
+        const text = editor && (editor.tagName === 'TEXTAREA' || editor.tagName === 'INPUT') ? (editor.value || '') : (editor?.textContent || '');
+        const hasImage = Boolean(editor && (editor.querySelector('img') || editor.querySelector('[class*="image"], [class*="upload"], [class*="pic"]')) );
+        return JSON.stringify({ ok: Boolean(editor), len: text.length, hasImage, submitActive: Boolean(btn && btn.classList.contains('active')) });
+      })()`
+    });
+    editorCleared = postCheck?.ok && postCheck.len === 0 && postCheck.hasImage === false && postCheck.submitActive === false;
+    try {
+      const afterState = await readOpenThreadMessages({ cdpClient, targetId, urlPrefix, limit: 20 });
+      const afterMessages = Array.isArray(afterState?.messages) ? afterState.messages : [];
+      afterMessagesCount = afterMessages.length;
+      verified = afterMessages.length > beforeMessages.length;
+    } catch (_) {
+      // A cleared editor is useful evidence that the click may have submitted,
+      // but it is not proof that BOSS accepted an outbound image message.
+      // The service layer records clicked-but-unverified sends as
+      // unknown_after_click to avoid duplicate automatic retries.
+      verified = false;
+    }
+    if (verified) break;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+
+  return {
+    ok: true,
+    sent: true,
+    clickedSend: true,
+    verified,
+    messageType: 'image',
+    method: 'clipboard_paste_send',
+    evidence: {
+      clipboard: clipboardResult,
+      pasteReady,
+      clickMethod,
+      editorCleared,
+      beforeMessagesCount: beforeMessages.length,
+      afterMessagesCount
+    }
   };
 }
 
@@ -5020,6 +5273,7 @@ module.exports = {
   realClick,
   realClickByText,
   sendChatMessage,
+  sendChatImage,
   clickRequestResume,
   clickExchangeAction,
   inspectResumeRequestState,

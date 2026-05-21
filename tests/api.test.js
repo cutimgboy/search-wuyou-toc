@@ -63,6 +63,68 @@ function binaryParser(res, callback) {
   res.on('end', () => callback(null, Buffer.concat(chunks)));
 }
 
+const tinyPng = Buffer.from(
+  '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6360000002000100ffff03000006000557bfabd40000000049454e44ae426082',
+  'hex'
+);
+
+function createFollowupImagePool({ hrAccountId = 42, departmentId = 7 } = {}) {
+  let followupImage = null;
+  const queries = [];
+  return {
+    queries,
+    get followupImage() {
+      return followupImage;
+    },
+    async query(sql, params = []) {
+      queries.push({ sql, params });
+      const compact = sql.replace(/\s+/g, ' ');
+      if (compact.includes('select j.id, j.job_key, j.boss_encrypt_job_id') && compact.includes('j.followup_image')) {
+        return {
+          rows: [{
+            id: 1,
+            job_key: 'job-1',
+            boss_encrypt_job_id: params[0] || 'enc-job-1',
+            hr_account_id: hrAccountId,
+            department_id: departmentId,
+            followup_image: followupImage
+          }]
+        };
+      }
+      if (compact.includes('update jobs') && compact.includes('set followup_image = $2::jsonb')) {
+        followupImage = JSON.parse(params[1]);
+        return {
+          rows: [{
+            id: 1,
+            job_key: 'job-1',
+            boss_encrypt_job_id: params[0],
+            hr_account_id: hrAccountId,
+            followup_image: followupImage
+          }],
+          rowCount: 1
+        };
+      }
+      if (compact.includes('update jobs') && compact.includes('set followup_image = null')) {
+        followupImage = null;
+        return {
+          rows: [{
+            id: 1,
+            job_key: 'job-1',
+            boss_encrypt_job_id: params[0],
+            hr_account_id: hrAccountId,
+            followup_image: null
+          }],
+          rowCount: 1
+        };
+      }
+      if (compact.includes('connect_pg_simple') || compact.includes('"session"')) {
+        return { rows: [] };
+      }
+      return { rows: [] };
+    }
+  };
+}
+
 function parseZipEntries(buffer) {
   const endOfCentralDirectorySignature = 0x06054b50;
   const centralDirectorySignature = 0x02014b50;
@@ -152,6 +214,77 @@ test('GET /api/dashboard/summary returns dashboard payload', async () => {
   assert.equal(response.body.kpis.greetedToday, 9);
   assert.equal(response.body.queues.followup, 5);
   assert.equal(response.body.health.api, 'ok');
+});
+
+test('job followup image API uploads, streams metadata-safe file, and deletes', async () => {
+  const os = require('node:os');
+  const { JobService } = require('../src/services/job-service');
+  const pool = createFollowupImagePool();
+  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'search-boss-followup-image-'));
+  const app = createAuthedApp({
+    user: { id: 9, role: 'hr', hr_account_id: 42 },
+    pool,
+    services: {
+      jobs: new JobService({ pool, agentService: null }),
+      followupImageStore: new (require('../src/services/job-followup-image-store').JobFollowupImageStore)({ rootDir })
+    }
+  });
+
+  const uploadResponse = await request(app)
+    .post('/api/jobs/enc-job-1/followup-image')
+    .set('Content-Type', 'image/png')
+    .set('X-File-Name', encodeURIComponent('跟进图.png'))
+    .send(tinyPng);
+
+  assert.equal(uploadResponse.status, 200);
+  assert.equal(uploadResponse.body.image.mimeType, 'image/png');
+  assert.equal(uploadResponse.body.image.originalName, '跟进图.png');
+  assert.equal(uploadResponse.body.image.sizeBytes, tinyPng.length);
+  assert.equal(uploadResponse.body.image.storedPath, undefined, 'API must not expose storedPath');
+  assert.ok(pool.followupImage.storedPath, 'DB metadata keeps generated storedPath');
+
+  const metaResponse = await request(app).get('/api/jobs/enc-job-1/followup-image');
+  assert.equal(metaResponse.status, 200);
+  assert.equal(metaResponse.body.image.sha256, uploadResponse.body.image.sha256);
+  assert.equal(metaResponse.body.image.storedPath, undefined);
+
+  const fileResponse = await request(app)
+    .get('/api/jobs/enc-job-1/followup-image/file')
+    .buffer()
+    .parse(binaryParser);
+  assert.equal(fileResponse.status, 200);
+  assert.equal(fileResponse.headers['content-type'], 'image/png');
+  assert.deepEqual(fileResponse.body, tinyPng);
+
+  const deleteResponse = await request(app).delete('/api/jobs/enc-job-1/followup-image');
+  assert.equal(deleteResponse.status, 200);
+  assert.equal(deleteResponse.body.image, null);
+  assert.equal(pool.followupImage, null);
+});
+
+test('job followup image API rejects invalid image magic bytes', async () => {
+  const os = require('node:os');
+  const { JobService } = require('../src/services/job-service');
+  const { JobFollowupImageStore } = require('../src/services/job-followup-image-store');
+  const pool = createFollowupImagePool();
+  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'search-boss-followup-image-'));
+  const app = createAuthedApp({
+    user: { id: 9, role: 'hr', hr_account_id: 42 },
+    pool,
+    services: {
+      jobs: new JobService({ pool, agentService: null }),
+      followupImageStore: new JobFollowupImageStore({ rootDir })
+    }
+  });
+
+  const response = await request(app)
+    .post('/api/jobs/enc-job-1/followup-image')
+    .set('Content-Type', 'image/png')
+    .send(Buffer.from('not a png'));
+
+  assert.equal(response.status, 400);
+  assert.equal(response.body.error, 'followup_image_invalid_magic');
+  assert.equal(pool.followupImage, null);
 });
 
 test('POST /api/dashboard/sync-recruit-data stores recruit snapshot', async () => {
@@ -757,6 +890,39 @@ test('GET /api/jobs/:bossEncryptJobId returns job detail payload', async () => {
   assert.equal(response.body.item.jd_text, '负责客户跟进和健康产品咨询');
   assert.equal(response.body.item.custom_requirement, '优先有电销经验');
   assert.equal(response.body.item.sync_metadata.bossBrandName, '百融云创');
+});
+
+test('GET /api/jobs/:bossEncryptJobId rejects cross-HR job detail access', async () => {
+  const pool = {
+    async query(sql) {
+      if (sql.includes('connect_pg_simple') || sql.includes('"session"')) {
+        return { rows: [] };
+      }
+      return { rows: [] };
+    }
+  };
+  const app = createAuthedApp({
+    user: { id: 9, role: 'hr', hr_account_id: 42 },
+    pool,
+    services: {
+      jobs: {
+        async getJobDetail(bossEncryptJobId) {
+          return {
+            job_key: 'other-job',
+            boss_encrypt_job_id: bossEncryptJobId,
+            job_name: '其他岗位',
+            hr_account_id: 11,
+            followup_image: { mimeType: 'image/png', originalName: 'secret.png' }
+          };
+        }
+      }
+    }
+  });
+
+  const response = await request(app).get('/api/jobs/other-job');
+
+  assert.equal(response.status, 403);
+  assert.equal(response.body.error, 'forbidden');
 });
 
 test('PATCH /api/jobs/:bossEncryptJobId/custom-requirement updates custom requirement payload', async () => {
