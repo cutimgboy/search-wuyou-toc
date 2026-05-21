@@ -1872,8 +1872,38 @@ class FollowupLoopService {
       text: decision.replyText, stats, runner
     });
 
-    // Step 9: Execute configured interaction types after rechat reply
+    // Step 9: Execute configured interaction types after rechat reply.
+    // BOSS protocol buttons such as "索要简历/换电话/换微信" are only useful after
+    // the candidate has actually engaged. For pure one-sided rechat nudges, the
+    // platform keeps these buttons unavailable (for example "双方回复后可用"), so
+    // clicking them only creates noisy warnings and unnatural behavior.
     if (sent) {
+      const pendingInteractionTypes = interactionTypes.filter((actionType) => {
+        if (actionType === 'request_resume') return !collectedInfo.resume;
+        if (actionType === 'exchange_phone') return !collectedInfo.phone;
+        if (actionType === 'exchange_wechat') return !collectedInfo.wechat;
+        return false;
+      });
+      const hasCandidateEngagement = hasCandidateInboundMessage(messages)
+        || Boolean(collectedInfo.resume || collectedInfo.phone || collectedInfo.wechat);
+
+      if (pendingInteractionTypes.length > 0 && !hasCandidateEngagement) {
+        await this.#recordEvent(runId, {
+          eventId: `rechat-interactions-skip-no-candidate-reply:${runId}:${encryptUid}`,
+          eventType: 'rechat_interactions_skipped_no_candidate_reply',
+          stage: 'rechat',
+          message: `skipped BOSS protocol buttons for ${thread.name}: candidate has not replied yet`,
+          payload: {
+            encryptUid,
+            candidateName: thread.name,
+            pendingInteractionTypes,
+            consecutiveOutbound,
+            lastReadStatus
+          }
+        });
+        return sent;
+      }
+
       const hasResumeRequest = interactionTypes.includes('request_resume');
       if (hasResumeRequest && !collectedInfo.resume) {
         await this.#requestResumeWhenReady({
@@ -3807,6 +3837,15 @@ function countConsecutiveOutbound(messages) {
     }
   }
   return count;
+}
+
+function hasCandidateInboundMessage(messages) {
+  if (!Array.isArray(messages)) return false;
+  return messages.some((message) => {
+    const from = normalizeString(message?.from);
+    if (!from || from === 'me') return false;
+    return !['system', '系统', 'boss'].includes(from.toLowerCase());
+  });
 }
 
 function findLastOutboundMessage(messages) {

@@ -2695,6 +2695,80 @@ test('FollowupLoopService markCandidateUnfit 失败时不让 run 失败、仍标
   assert.equal(failEvents[0].payload.reason, 'no_unfit_button_found');
 });
 
+test('FollowupLoopService rechat skips BOSS resume/contact buttons when candidate never replied', async () => {
+  const rechatThread = {
+    name: '赵静宇', dataId: 'silent-0', index: 0, encryptUid: 'enc-silent', lastTime: '昨天'
+  };
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [],
+    threadStates: {
+      'silent-0': { ok: true, threadOpen: true, activeUid: 'enc-silent', encryptUid: 'enc-silent' }
+    },
+    messageResults: {
+      'silent-0': {
+        ok: true,
+        messages: [
+          { from: 'me', type: 'text', text: '您好，看到您对岗位感兴趣，方便聊聊吗？', time: '昨天', readStatus: '未读' }
+        ]
+      }
+    }
+  });
+  bossCliRunner.selectChatAllFilter = async (opts) => {
+    bossCliRunner.calls.push({ command: 'selectChatAllFilter', ...opts });
+    return { ok: true };
+  };
+  bossCliRunner.scrollChatList = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatList', ...opts });
+    return { ok: true };
+  };
+  bossCliRunner.scrollChatListToUid = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatListToUid', ...opts });
+    return { ok: true };
+  };
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return { ok: true, threads: [] };
+  };
+
+  let listCall = 0;
+  bossCliRunner.inspectVisibleChatList = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectVisibleChatList', ...opts });
+    listCall += 1;
+    if (listCall === 1) return { ok: true, threads: [], total: 0 };
+    if (listCall === 2) return { ok: true, threads: [rechatThread], total: 1 };
+    if (listCall === 3) {
+      return { ok: true, threads: [{ name: '老候选人', dataId: 'old-0', index: 1, encryptUid: 'enc-old', lastTime: '01月01日' }], total: 1 };
+    }
+    return { ok: true, threads: [rechatThread], total: 1 };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([
+      { action: 'reply', replyText: '您好，方便的话可以简单回复一下，我再给您介绍岗位情况。', reason: 'silent_candidate_nudge_only' }
+    ]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    rechatActiveHoursStart: 0,
+    rechatActiveHoursEnd: 24
+  });
+
+  const result = await service.run({
+    runId: 5005,
+    jobKey: '面点师傅（B0038011）_silent_rechat',
+    interactionTypes: ['request_resume', 'exchange_wechat', 'exchange_phone']
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.rechatSent, 1);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatMessage'), true);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'clickRequestResume'), false, '单方面打招呼未获回复时不应点索要简历');
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'clickExchangeAction'), false, '单方面打招呼未获回复时不应点换电话/换微信');
+  assert.ok(agentService.events.some((e) => e.eventType === 'rechat_interactions_skipped_no_candidate_reply'));
+});
+
 test('FollowupLoopService 复聊阶段 C 层命中 → markCandidateUnfit chat_dialog + guard 标记 + 不进 decideRechatReply (PRD §6.4.4)', async () => {
   // 复聊阶段：unread 列表为空 → 走 #runRechatPhase → 候选人含 "应届生" → C 层命中
   const rechatThread = {
