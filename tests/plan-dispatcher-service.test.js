@@ -701,7 +701,7 @@ test('tickForHr 工作时间空挡:定时触发 HR 级 inbox_drain', async () =>
   const dispatcher = new PlanDispatcherService({
     pool,
     planService,
-    periodicInboxDrainIntervalMs: 5 * 60_000,
+    periodicInboxDrainIntervalMs: 60_000,
     agentService: {
       async createRun(payload) { createRunPayloads.push(payload); return { id: 44444, ...payload }; },
       async recordRunEvent(event) { events.push(event); },
@@ -729,7 +729,60 @@ test('tickForHr 工作时间空挡:定时触发 HR 级 inbox_drain', async () =>
   assert.equal(events.find((e) => e.eventType === 'plan_inbox_drain_started')?.payload.trigger, 'periodic');
 });
 
-test('tickForHr 工作时间内 periodic inbox_drain 按间隔节流', async () => {
+test('tickForHr periodic inbox_drain 前置预检:无未读则不进入 followup loop', async () => {
+  const todaySlot = {
+    id: 10,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
+  };
+  const pool = makeFakePool({
+    bossAccountId: 200,
+    jobsByJobId: new Map([[100, 'job_a']]),
+    hrActiveJobs: [{ id: 100, job_key: 'job_a', boss_encrypt_job_id: 'enc-a' }],
+    workConfig: {
+      enabled: true,
+      work_windows: [{ start: '09:00', end: '18:00' }],
+      work_windows_by_dow: { '3': [{ start: '09:00', end: '21:00' }] }
+    }
+  });
+  let peekCalled = 0;
+  let createRunCalled = 0;
+  const followupCalls = [];
+  const dispatcher = new PlanDispatcherService({
+    pool,
+    planService,
+    periodicInboxDrainIntervalMs: 60_000,
+    agentService: {
+      async peekHrChatUnreadCount() {
+        peekCalled += 1;
+        return { ok: true, count: 0, probe: 'menu-chat-badge', raw: null };
+      },
+      async createRun() { createRunCalled += 1; return { id: 66666 }; },
+      async recordRunEvent() {},
+      async markRunStarted() { return { ok: true, updated: 1 }; },
+      async _getJobNanobotContext(jobKey) { return { jobKey, jobName: jobKey, bossEncryptJobId: 'enc-a' }; }
+    },
+    followupLoopService: {
+      async run(args) { followupCalls.push(args); return { ok: true, stats: { processed: 0 } }; }
+    },
+    rng: () => 0.5
+  });
+
+  const handled = await dispatcher.tickForHr(42, new Date(2026, 0, 7, 12, 0));
+
+  assert.equal(handled, true);
+  assert.equal(peekCalled, 1, '必须先轻量读取沟通红点');
+  assert.equal(createRunCalled, 0, '无未读时不创建 inbox_drain run');
+  assert.equal(followupCalls.length, 0, '无未读时不跳转沟通页跑消红点');
+});
+
+test('tickForHr 工作时间内 periodic inbox_drain 按 1 分钟间隔节流', async () => {
   const todaySlot = {
     id: 10,
     slot_type: 'greeting',
@@ -755,7 +808,7 @@ test('tickForHr 工作时间内 periodic inbox_drain 按间隔节流', async () 
   const dispatcher = new PlanDispatcherService({
     pool,
     planService,
-    periodicInboxDrainIntervalMs: 5 * 60_000,
+    periodicInboxDrainIntervalMs: 60_000,
     agentService: {
       async createRun(payload) { return { id: 55555, ...payload }; },
       async recordRunEvent() {},
@@ -768,10 +821,10 @@ test('tickForHr 工作时间内 periodic inbox_drain 按间隔节流', async () 
     rng: () => 0.5
   });
 
-  assert.equal(await dispatcher.tickForHr(42, new Date(2026, 0, 7, 12, 0)), true);
-  assert.equal(await dispatcher.tickForHr(42, new Date(2026, 0, 7, 12, 1)), false);
-  assert.equal(followupCalls.length, 1, '5 分钟间隔内不重复 drain');
-  assert.equal(await dispatcher.tickForHr(42, new Date(2026, 0, 7, 12, 5)), true);
+  assert.equal(await dispatcher.tickForHr(42, new Date(2026, 0, 7, 12, 0, 0)), true);
+  assert.equal(await dispatcher.tickForHr(42, new Date(2026, 0, 7, 12, 0, 30)), false);
+  assert.equal(followupCalls.length, 1, '1 分钟间隔内不重复 drain');
+  assert.equal(await dispatcher.tickForHr(42, new Date(2026, 0, 7, 12, 1, 0)), true);
   assert.equal(followupCalls.length, 2, '到达间隔后再次 drain');
 });
 

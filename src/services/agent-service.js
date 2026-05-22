@@ -43,6 +43,39 @@ class AgentService {
     return this.browserInstanceManager.acquireRunner({ hrAccountId, runId });
   }
 
+  async peekHrChatUnreadCount({ hrAccountId }) {
+    const probeRunId = `inbox-precheck-${hrAccountId || 'default'}-${Date.now()}`;
+    let runner = this.bossCliRunner;
+    let instanceId = null;
+
+    try {
+      if (this.browserInstanceManager) {
+        const resolved = await this.browserInstanceManager.acquireRunner({ hrAccountId, runId: null });
+        runner = resolved?.runner || runner;
+        instanceId = resolved?.instanceId || null;
+      }
+
+      if (!runner || typeof runner.peekChatUnreadCount !== 'function') {
+        throw new Error('boss_chat_unread_precheck_unavailable');
+      }
+
+      if (typeof runner.bindTarget === 'function') {
+        await runner.bindTarget({
+          runId: probeRunId,
+          mode: 'inbox_drain',
+          jobKey: null,
+          jobId: null
+        });
+      }
+
+      return await runner.peekChatUnreadCount({ runId: probeRunId });
+    } finally {
+      if (instanceId && this.browserInstanceManager) {
+        await this.browserInstanceManager.releaseInstance(instanceId);
+      }
+    }
+  }
+
   async createRun({ runKey, jobKey, mode, hrAccountId, planSlotRunId = null }) {
     let jobId = null;
 

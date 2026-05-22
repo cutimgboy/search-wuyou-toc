@@ -180,7 +180,7 @@ class PlanDispatcherService {
     quotaService = null,
     runtimeStateService = null,
     inboxDrainMaxThreads = 30,
-    periodicInboxDrainIntervalMs = 5 * 60_000,
+    periodicInboxDrainIntervalMs = 60_000,
     rng = Math.random
   }) {
     this.pool = pool;
@@ -378,7 +378,8 @@ class PlanDispatcherService {
     const interval = Number(this.periodicInboxDrainIntervalMs || 0);
     if (!Number.isFinite(interval) || interval <= 0) return false;
     const lastAt = Number(this._periodicInboxDrainLastAt.get(Number(hrAccountId)) || 0);
-    return !lastAt || now.getTime() - lastAt >= interval;
+    const schedulerJitterMs = 1000;
+    return !lastAt || now.getTime() - lastAt >= Math.max(0, interval - schedulerJitterMs);
   }
 
   async #maybeRunPeriodicInboxDrain({ hrAccountId, now, slotRun = null, currentSlot = null }) {
@@ -1054,6 +1055,20 @@ class PlanDispatcherService {
   async #runInboxDrain({ slotRun = null, currentSlot = null, hrAccountId, trigger = 'pending' }) {
     const snap = slotRun?.snapshot || {};
 
+    const precheck = await this.#peekInboxDrainUnread({ hrAccountId, trigger });
+    if (precheck && precheck.count <= 0) {
+      if (slotRun) {
+        const cleared = { ...snap };
+        delete cleared.inbox_drain_pending;
+        delete cleared.inbox_drain_pending_at;
+        cleared.inbox_drain_last_at = new Date().toISOString();
+        cleared.inbox_drain_last_residual = 0;
+        cleared.inbox_drain_last_skip_reason = 'no_unread_precheck';
+        await this.#updateSlotRunSnapshot(slotRun.id, cleared);
+      }
+      return true;
+    }
+
     // 没 followup loop 服务 (旧 deployment / 测试) → 清标记直接退出,避免永远卡在
     // inbox_drain_pending
     if (!this.followupLoopService) {
@@ -1268,6 +1283,26 @@ class PlanDispatcherService {
       if (perInstanceId && this.agentService?.browserInstanceManager) {
         try { await this.agentService.browserInstanceManager.releaseInstance(perInstanceId); } catch (_) { /* idempotent */ }
       }
+    }
+  }
+
+  async #peekInboxDrainUnread({ hrAccountId, trigger }) {
+    if (!this.agentService || typeof this.agentService.peekHrChatUnreadCount !== 'function') {
+      return null;
+    }
+    try {
+      const peek = await this.agentService.peekHrChatUnreadCount({ hrAccountId });
+      const count = Number(peek?.count || 0);
+      return {
+        ok: true,
+        count: Number.isFinite(count) ? count : 0,
+        raw: peek?.raw ?? null,
+        probe: peek?.probe || 'menu-chat-badge'
+      };
+    } catch (err) {
+      console.warn(`[plan-dispatcher] inbox drain ${trigger || 'unknown'} precheck failed for hr_account ${hrAccountId}: ${err.message}`);
+      // fail-open:预检失败时继续走原 drain 流程,避免漏处理真实未读。
+      return null;
     }
   }
 

@@ -85,7 +85,7 @@ function resolvePeriodicInboxDrainIntervalMs(env) {
     return Math.max(0, explicitMs);
   }
 
-  const minutes = readNumberEnv(env, 'PERIODIC_INBOX_DRAIN_INTERVAL_MINUTES', 5);
+  const minutes = readNumberEnv(env, 'PERIODIC_INBOX_DRAIN_INTERVAL_MINUTES', 1);
   return Math.max(0, minutes * 60_000);
 }
 
