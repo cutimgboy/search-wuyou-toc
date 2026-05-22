@@ -8,6 +8,26 @@ const { ensureDatabaseSchema } = require('../src/db/init');
 
 const targetDatabase = process.env.DATABASE_URL || 'postgresql://coldxiangyu:coldxiangyu@127.0.0.1:5432/search_boss_ops_20260324';
 
+function quoteIdentifier(value) {
+  return `"${String(value).replace(/"/g, '""')}"`;
+}
+
+async function withIsolatedSchema(callback) {
+  const client = new Client({ connectionString: targetDatabase });
+  const schemaName = `test_schema_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+  const schemaIdent = quoteIdentifier(schemaName);
+  await client.connect();
+
+  try {
+    await client.query(`create schema ${schemaIdent}`);
+    await client.query(`set search_path to ${schemaIdent}`);
+    await callback(client);
+  } finally {
+    await client.query(`drop schema if exists ${schemaIdent} cascade`).catch(() => {});
+    await client.end();
+  }
+}
+
 test('database schema includes job custom requirement column', async () => {
   const schema = fs.readFileSync(
     path.join(__dirname, '../src/db/migrations/001_initial_schema.sql'),
@@ -18,10 +38,7 @@ test('database schema includes job custom requirement column', async () => {
 });
 
 test('database bootstrap creates required tables', async () => {
-  const client = new Client({ connectionString: targetDatabase });
-  await client.connect();
-
-  try {
+  await withIsolatedSchema(async (client) => {
     await ensureDatabaseSchema(client);
     const result = await client.query(`
       select table_name
@@ -61,16 +78,11 @@ test('database bootstrap creates required tables', async () => {
         'sourcing_runs'
       ]
     );
-  } finally {
-    await client.end();
-  }
+  });
 });
 
 test('database bootstrap creates agent callback indexes', async () => {
-  const client = new Client({ connectionString: targetDatabase });
-  await client.connect();
-
-  try {
+  await withIsolatedSchema(async (client) => {
     await ensureDatabaseSchema(client);
     const result = await client.query(`
       select indexname
@@ -90,7 +102,5 @@ test('database bootstrap creates agent callback indexes', async () => {
         'candidate_attachments_sha256_unique'
       ]
     );
-  } finally {
-    await client.end();
-  }
+  });
 });
