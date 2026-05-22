@@ -2137,6 +2137,65 @@ test('FollowupLoopService persists exchanged phone/wechat when visible in unread
   assert.equal(collectedAction.dedupeKey, 'exchange_wechat_collected:432-0');
 });
 
+test('FollowupLoopService does not push Portal when collected contact action is duplicate', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '王五', dataId: 'dup-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'dup-0': {
+        ok: true,
+        messages: [
+          { from: '王五', type: 'text', text: '微信 15163828257', time: '10:20' }
+        ]
+      }
+    },
+    contactExchangeStates: {
+      'dup-0': {
+        ok: true,
+        phone: { found: true, collected: false, value: '' },
+        wechat: { found: true, collected: true, value: '15163828257' }
+      }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  agentService.recordAction = async (payload) => {
+    agentService.actions.push(payload);
+    if (payload.actionType === 'exchange_wechat_collected') {
+      return { ok: true, actionId: null, duplicated: true };
+    }
+    return { ok: true, actionId: agentService.actions.length, duplicated: false };
+  };
+
+  const portalPushes = [];
+  const portalIngestPushService = {
+    isEnabled() { return true; },
+    async pushContactCollected(payload) {
+      portalPushes.push(payload);
+      return { ok: true, status: 200 };
+    }
+  };
+
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([
+      { action: 'skip', reason: 'already exchanged wechat' }
+    ]),
+    portalIngestPushService,
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 602, jobKey: 'test-job' });
+  assert.equal(result.ok, true);
+
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(portalPushes.length, 0, 'duplicate contact action must not trigger another Portal push');
+});
+
 test('FollowupLoopService falls back to popover value read when message card scan misses', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [

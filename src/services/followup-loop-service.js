@@ -2012,8 +2012,9 @@ class FollowupLoopService {
         })
         : null;
 
+      let shouldPushPortalContact = false;
       if (phoneValue) {
-        await this.#recordContactActionSafe({
+        const phoneActionResult = await this.#recordContactActionSafe({
           runId,
           candidateId,
           encryptUid,
@@ -2024,9 +2025,10 @@ class FollowupLoopService {
           persistResult,
           stage
         });
+        if (phoneActionResult.created) shouldPushPortalContact = true;
       }
       if (wechatValue) {
-        await this.#recordContactActionSafe({
+        const wechatActionResult = await this.#recordContactActionSafe({
           runId,
           candidateId,
           encryptUid,
@@ -2037,12 +2039,15 @@ class FollowupLoopService {
           persistResult,
           stage
         });
+        if (wechatActionResult.created) shouldPushPortalContact = true;
       }
 
       // Async push contact info to external platform (fire-and-forget)。
       // 两条链路并行:智聊老接口仍走 #asyncPushFollowupUpdate;portal 改走
       // /open/sourcing-events 的 contact_collected,portal 内部会自动 fanout 到
-      // intake 完成 candidate + application 建档。
+      // intake 完成 candidate + application 建档。Portal 推送只在本次新记录到联系方式
+      // action 时触发;如果 candidate_actions dedupe 命中,说明这是历史已收集联系方式,
+      // 不再重复 POST Portal。
       if (phoneValue || wechatValue) {
         this.#asyncPushFollowupUpdate({
           runId,
@@ -2056,17 +2061,19 @@ class FollowupLoopService {
           scene: phoneValue && wechatValue ? 'contact_both' : (phoneValue ? 'contact_phone' : 'contact_wechat'),
           stage
         });
-        this.#asyncPushPortalContactCollected({
-          runId,
-          jobContext,
-          bossEncryptGeekId: encryptUid,
-          sourceChannelId,
-          resumePanel,
-          candidateName,
-          phone: phoneValue || '',
-          wechat: wechatValue || '',
-          stage
-        });
+        if (shouldPushPortalContact) {
+          this.#asyncPushPortalContactCollected({
+            runId,
+            jobContext,
+            bossEncryptGeekId: encryptUid,
+            sourceChannelId,
+            resumePanel,
+            candidateName,
+            phone: phoneValue || '',
+            wechat: wechatValue || '',
+            stage
+          });
+        }
       }
 
       await this.#sendFollowupImageAfterContact({
@@ -2285,8 +2292,9 @@ class FollowupLoopService {
   }
 
   async #recordContactActionSafe({ runId, candidateId, encryptUid, jobKey, actionType, candidateName, value, persistResult, stage }) {
+    let actionResult = null;
     try {
-      await this.agentService.recordAction({
+      actionResult = await this.agentService.recordAction({
         runId,
         candidateId,
         eventId: `${actionType}:${runId}:${encryptUid}`,
@@ -2312,6 +2320,12 @@ class FollowupLoopService {
       message: `${actionType === 'exchange_phone_collected' ? '手机号' : '微信号'} collected from ${candidateName}`,
       payload: { encryptUid, candidateName, value, persisted: Boolean(persistResult?.ok) }
     });
+    return {
+      ok: Boolean(actionResult?.ok),
+      actionId: actionResult?.actionId || null,
+      duplicated: actionResult?.duplicated === true,
+      created: Boolean(actionResult) && actionResult?.duplicated !== true
+    };
   }
 
   // 新流程下 LLM 只负责生成回复文本,不再决定 action(skip/reply/request_resume)。
