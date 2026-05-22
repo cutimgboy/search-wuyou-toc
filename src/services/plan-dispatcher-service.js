@@ -64,6 +64,26 @@ function selectCurrentSlot(todaySlots, currentMinute) {
   return todaySlots.find((s) => s.start_minute <= currentMinute && currentMinute < s.end_minute) || null;
 }
 
+function isInWindows(windows, minute) {
+  if (!Array.isArray(windows) || windows.length === 0) return false;
+  return windows.some((win) => {
+    const start = parseHHMMMinute(win?.start);
+    const end = parseHHMMMinute(win?.end);
+    if (start == null || end == null) return false;
+    return start <= minute && minute < end;
+  });
+}
+
+function isInAgentWorkWindow(workConfig, now) {
+  if (!workConfig || workConfig.enabled === false) return false;
+  const minute = now.getHours() * 60 + now.getMinutes();
+  const byDow = workConfig.work_windows_by_dow;
+  if (byDow && typeof byDow === 'object' && !Array.isArray(byDow)) {
+    return isInWindows(byDow[String(now.getDay())] || [], minute);
+  }
+  return isInWindows(workConfig.work_windows || [], minute);
+}
+
 // "今天最后一个 Greeting Slot"判定 —— 用于末段补打。
 // PRD 6.4.3：判定时机锁死在每个 Greeting Slot 进入瞬间；HR 中途插更晚的 Slot
 // 不回头修改已经进入的 Slot 的 is_terminal。
@@ -160,6 +180,7 @@ class PlanDispatcherService {
     quotaService = null,
     runtimeStateService = null,
     inboxDrainMaxThreads = 30,
+    periodicInboxDrainIntervalMs = 5 * 60_000,
     rng = Math.random
   }) {
     this.pool = pool;
@@ -172,6 +193,8 @@ class PlanDispatcherService {
     this.quotaService = quotaService;
     this.runtimeStateService = runtimeStateService;
     this.inboxDrainMaxThreads = inboxDrainMaxThreads;
+    this.periodicInboxDrainIntervalMs = periodicInboxDrainIntervalMs;
+    this._periodicInboxDrainLastAt = new Map();
     this.rng = rng;
   }
 
@@ -213,9 +236,15 @@ class PlanDispatcherService {
     const plan = await this.planService.getPlanByBossAccountId(bossAccountId);
     if (!plan || plan.status !== 'active' || (plan.slots || []).length === 0) return false;
 
+    const workConfig = await this.#fetchWorkConfig(hrAccountId);
+    const workWindowsByDow = workConfig?.work_windows_by_dow != null
+      ? workConfig.work_windows_by_dow
+      : undefined;
+    const inAgentWorkWindow = isInAgentWorkWindow(workConfig, now);
+
     const dow = now.getDay();
     const minute = now.getHours() * 60 + now.getMinutes();
-    const todaySlots = selectTodaySlots(plan.slots, dow);
+    const todaySlots = selectTodaySlots(plan.slots, dow, workWindowsByDow);
     const currentSlot = selectCurrentSlot(todaySlots, minute);
 
     // 每 tick 兜底关掉已经过 end_minute 但仍 'running' 的 plan_slot_run。
@@ -233,7 +262,17 @@ class PlanDispatcherService {
       : 0;
 
     if (!currentSlot) {
-      // 整日 slot 全部结束或还未开始：本 tick 没别的事可做。
+      // 整日 slot 全部结束或还未开始：如果仍处于 Agent 工作时间内，按 HR 维度
+      // 周期性跑一次 inbox_drain，避免没有 Slot 的空挡期间红点持续积压。
+      if (inAgentWorkWindow) {
+        const drained = await this.#maybeRunPeriodicInboxDrain({
+          hrAccountId,
+          now,
+          slotRun: null,
+          currentSlot: null
+        });
+        if (drained) return true;
+      }
       return closedStale > 0;
     }
 
@@ -255,9 +294,19 @@ class PlanDispatcherService {
     // 已被 #maybeRunTerminalAbsorb 标 completed(slot 内所有 job 跑完了),只要 snapshot
     // 上有 inbox_drain_pending,本 tick 仍要清掉积压。否则积压会一直晾到下一时段。
     if (slotRun.snapshot?.inbox_drain_pending) {
-      const drained = await this.#runInboxDrain({ slotRun, currentSlot, hrAccountId });
+      const drained = await this.#runInboxDrain({ slotRun, currentSlot, hrAccountId, trigger: 'pending' });
       // drain 不论成功失败都返回 true (本 tick 做事了);下一次 tick 再 pickNextPendingJob
       return drained;
+    }
+
+    if (inAgentWorkWindow) {
+      const drained = await this.#maybeRunPeriodicInboxDrain({
+        hrAccountId,
+        now,
+        slotRun,
+        currentSlot
+      });
+      if (drained) return true;
     }
 
     // slot_run 已 completed / skipped 且没 drain 任务 → 本 slot 已收尾,本 tick 不再做事
@@ -308,19 +357,39 @@ class PlanDispatcherService {
     return result.rows[0]?.id || null;
   }
 
-  // PRD V3.1：Slot 不再带 applicable_days，dispatcher 直接看 Agent 工作时间。
+  // PRD V3.1：Slot / HR 级 periodic drain 都以 Agent 工作时间为准。
   // fail-soft：work_config 表查询失败（旧测试 / 未启用新 schema）时返回 null，
-  // 让上层 tickForHr 回退到旧的 applicable_days 模式，保持向后兼容。
-  async #fetchWorkWindowsByDow(hrAccountId) {
+  // 让上层 tickForHr 回退到旧的 applicable_days 模式，并禁用 periodic drain。
+  async #fetchWorkConfig(hrAccountId) {
     try {
       const result = await this.pool.query(
-        `select work_windows_by_dow from hr_account_work_config where hr_account_id = $1 limit 1`,
+        `select work_windows, work_windows_by_dow, enabled
+           from hr_account_work_config
+          where hr_account_id = $1 limit 1`,
         [hrAccountId]
       );
-      return result.rows[0]?.work_windows_by_dow || null;
+      return result.rows[0] || null;
     } catch (err) {
       return null;
     }
+  }
+
+  #isPeriodicInboxDrainDue(hrAccountId, now) {
+    const interval = Number(this.periodicInboxDrainIntervalMs || 0);
+    if (!Number.isFinite(interval) || interval <= 0) return false;
+    const lastAt = Number(this._periodicInboxDrainLastAt.get(Number(hrAccountId)) || 0);
+    return !lastAt || now.getTime() - lastAt >= interval;
+  }
+
+  async #maybeRunPeriodicInboxDrain({ hrAccountId, now, slotRun = null, currentSlot = null }) {
+    if (!this.#isPeriodicInboxDrainDue(hrAccountId, now)) return false;
+    this._periodicInboxDrainLastAt.set(Number(hrAccountId), now.getTime());
+    return await this.#runInboxDrain({
+      slotRun,
+      currentSlot,
+      hrAccountId,
+      trigger: 'periodic'
+    });
   }
 
   async #findTodaySlotRun(slotId) {
@@ -982,16 +1051,18 @@ class PlanDispatcherService {
   // 续 drain:单次 drain 上限 maxThreads=100(>500 积压不可能一次清完)。drain 跑完
   //   后 peek badge,>0 则保留 inbox_drain_pending,下次 tick 继续。直到 badge=0
   //   才清标记,推进到 pickNextPendingJob。
-  async #runInboxDrain({ slotRun, currentSlot, hrAccountId }) {
-    const snap = slotRun.snapshot || {};
+  async #runInboxDrain({ slotRun = null, currentSlot = null, hrAccountId, trigger = 'pending' }) {
+    const snap = slotRun?.snapshot || {};
 
     // 没 followup loop 服务 (旧 deployment / 测试) → 清标记直接退出,避免永远卡在
     // inbox_drain_pending
     if (!this.followupLoopService) {
-      const cleared = { ...snap };
-      delete cleared.inbox_drain_pending;
-      delete cleared.inbox_drain_pending_at;
-      await this.#updateSlotRunSnapshot(slotRun.id, cleared);
+      if (slotRun) {
+        const cleared = { ...snap };
+        delete cleared.inbox_drain_pending;
+        delete cleared.inbox_drain_pending_at;
+        await this.#updateSlotRunSnapshot(slotRun.id, cleared);
+      }
       return true;
     }
 
@@ -999,10 +1070,12 @@ class PlanDispatcherService {
     // followup-loop drain 路径不再每条 thread 现查 DB,直接 Map lookup。
     const hrJobs = await this.#listHrActiveJobs(hrAccountId);
     if (hrJobs.length === 0) {
-      const cleared = { ...snap };
-      delete cleared.inbox_drain_pending;
-      delete cleared.inbox_drain_pending_at;
-      await this.#updateSlotRunSnapshot(slotRun.id, cleared);
+      if (slotRun) {
+        const cleared = { ...snap };
+        delete cleared.inbox_drain_pending;
+        delete cleared.inbox_drain_pending_at;
+        await this.#updateSlotRunSnapshot(slotRun.id, cleared);
+      }
       return true;
     }
 
@@ -1039,11 +1112,11 @@ class PlanDispatcherService {
     let perInstanceId = null;
     try {
       const run = await this.agentService.createRun({
-        runKey: `plan:inbox_drain:${ownerJobKey}:${slotRun.id}:${Date.now()}`,
+        runKey: `plan:inbox_drain:${ownerJobKey}:${slotRun ? slotRun.id : `hr:${hrAccountId}`}:${Date.now()}`,
         jobKey: ownerJobKey,
         mode: 'inbox_drain',
         hrAccountId,
-        planSlotRunId: slotRun.id
+        planSlotRunId: slotRun?.id || null
       });
       runId = run.id;
       try {
@@ -1060,14 +1133,15 @@ class PlanDispatcherService {
 
       await this.agentService.recordRunEvent({
         runId,
-        eventId: `plan-inbox-drain-start:${slotRun.id}`,
+        eventId: `plan-inbox-drain-start:${slotRun ? slotRun.id : `hr:${hrAccountId}`}:${runId}`,
         occurredAt: new Date().toISOString(),
         eventType: 'plan_inbox_drain_started',
         stage: 'plan_dispatcher',
-        message: `inbox drain started (slot_run ${slotRun.id})`,
+        message: slotRun ? `inbox drain started (slot_run ${slotRun.id})` : `periodic inbox drain started (hr_account ${hrAccountId})`,
         payload: {
-          planSlotRunId: slotRun.id,
-          slotId: slotRun.slot_id,
+          planSlotRunId: slotRun?.id || null,
+          slotId: slotRun?.slot_id || currentSlot?.id || null,
+          trigger,
           scope: 'cross_job',
           ownerJobKey,
           hrJobCount: hrJobs.length,
@@ -1098,7 +1172,7 @@ class PlanDispatcherService {
       const retryableReasons = new Set(['browser_bind_failed', 'job_filter_failed']);
       if (drainResult && drainResult.ok === false && retryableReasons.has(drainResult.reason)) {
         console.warn(
-          `[plan-dispatcher] inbox drain for slot_run ${slotRun.id} deferred: loop returned ${drainResult.reason}`
+          `[plan-dispatcher] inbox drain for ${slotRun ? `slot_run ${slotRun.id}` : `hr_account ${hrAccountId}`} deferred: loop returned ${drainResult.reason}`
         );
         return false;
       }
@@ -1128,16 +1202,17 @@ class PlanDispatcherService {
 
       await this.agentService.recordRunEvent({
         runId,
-        eventId: `plan-inbox-drain-done:${slotRun.id}`,
+        eventId: `plan-inbox-drain-done:${slotRun ? slotRun.id : `hr:${hrAccountId}`}:${runId}`,
         occurredAt: new Date().toISOString(),
         eventType: 'plan_inbox_drain_completed',
         stage: 'plan_dispatcher',
         message: badgeAfterDrain > 0
-          ? `inbox drain partial (slot_run ${slotRun.id}, residual=${badgeAfterDrain}, peekAttempts=${drainPeekAttempts})`
-          : `inbox drain done (slot_run ${slotRun.id}, peekAttempts=${drainPeekAttempts})`,
+          ? `inbox drain partial (${slotRun ? `slot_run ${slotRun.id}` : `hr_account ${hrAccountId}`}, residual=${badgeAfterDrain}, peekAttempts=${drainPeekAttempts})`
+          : `inbox drain done (${slotRun ? `slot_run ${slotRun.id}` : `hr_account ${hrAccountId}`}, peekAttempts=${drainPeekAttempts})`,
         payload: {
-          planSlotRunId: slotRun.id,
-          slotId: slotRun.slot_id,
+          planSlotRunId: slotRun?.id || null,
+          slotId: slotRun?.slot_id || currentSlot?.id || null,
+          trigger,
           scope: 'cross_job',
           ownerJobKey,
           stats: drainResult?.stats || null,
@@ -1146,18 +1221,20 @@ class PlanDispatcherService {
         }
       });
 
-      const cleared = { ...snap };
-      cleared.inbox_drain_last_at = new Date().toISOString();
-      cleared.inbox_drain_last_residual = badgeAfterDrain;
-      if (badgeAfterDrain > 0) {
-        // 还没清完,保留 pending 给下次 tick 续 drain
-        cleared.inbox_drain_pending = true;
-        cleared.inbox_drain_pending_at = snap.inbox_drain_pending_at || new Date().toISOString();
-      } else {
-        delete cleared.inbox_drain_pending;
-        delete cleared.inbox_drain_pending_at;
+      if (slotRun) {
+        const cleared = { ...snap };
+        cleared.inbox_drain_last_at = new Date().toISOString();
+        cleared.inbox_drain_last_residual = badgeAfterDrain;
+        if (badgeAfterDrain > 0) {
+          // 还没清完,保留 pending 给下次 tick 续 drain
+          cleared.inbox_drain_pending = true;
+          cleared.inbox_drain_pending_at = snap.inbox_drain_pending_at || new Date().toISOString();
+        } else {
+          delete cleared.inbox_drain_pending;
+          delete cleared.inbox_drain_pending_at;
+        }
+        await this.#updateSlotRunSnapshot(slotRun.id, cleared);
       }
-      await this.#updateSlotRunSnapshot(slotRun.id, cleared);
       return true;
     } catch (err) {
       const msg = String(err?.message || '');
@@ -1169,18 +1246,20 @@ class PlanDispatcherService {
         || msg.startsWith('boss_session_');
       if (isRetryable) {
         console.warn(
-          `[plan-dispatcher] inbox drain for slot_run ${slotRun.id} deferred: ${msg}`
+          `[plan-dispatcher] inbox drain for ${slotRun ? `slot_run ${slotRun.id}` : `hr_account ${hrAccountId}`} deferred: ${msg}`
         );
         return false;
       }
-      console.error(`[plan-dispatcher] inbox drain for slot_run ${slotRun.id} failed:`, err);
+      console.error(`[plan-dispatcher] inbox drain for ${slotRun ? `slot_run ${slotRun.id}` : `hr_account ${hrAccountId}`} failed:`, err);
       // 真错误:清掉 pending 标记避免无限循环卡死,但记录失败原因
-      const cleared = { ...snap };
-      delete cleared.inbox_drain_pending;
-      delete cleared.inbox_drain_pending_at;
-      cleared.inbox_drain_last_error = err.message;
-      cleared.inbox_drain_last_at = new Date().toISOString();
-      await this.#updateSlotRunSnapshot(slotRun.id, cleared);
+      if (slotRun) {
+        const cleared = { ...snap };
+        delete cleared.inbox_drain_pending;
+        delete cleared.inbox_drain_pending_at;
+        cleared.inbox_drain_last_error = err.message;
+        cleared.inbox_drain_last_at = new Date().toISOString();
+        await this.#updateSlotRunSnapshot(slotRun.id, cleared);
+      }
       return false;
     } finally {
       if (this.taskLock && runId) {
@@ -1519,6 +1598,7 @@ module.exports = {
   // pure helpers exported for tests
   selectTodaySlots,
   selectCurrentSlot,
+  isInAgentWorkWindow,
   isTerminalGreetingSlot,
   fluctuateAllocation,
   computeJobOrder,

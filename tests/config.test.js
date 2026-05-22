@@ -54,12 +54,29 @@ test('buildConfig applies default BOSS CLI settings when optional env vars are a
   assert.equal(config.bossCdpTargetUrlPrefix, 'https://www.zhipin.com/');
   assert.equal(config.bossCliSessionDir, path.join(repoRoot, 'tmp'));
   assert.equal(config.bossCliEnabled, false);
+  assert.equal(config.periodicInboxDrainIntervalMs, 5 * 60 * 1000);
   assert.equal(config.workHoursStart, null);
   assert.equal(config.workHoursEnd, null);
   assert.equal(config.llmApiBase, null);
   assert.equal(config.llmApiKey, null);
   assert.equal(config.llmModel, null);
   assert.equal(config.licenseActivationServerUrl, null);
+});
+
+test('buildConfig reads periodic inbox drain interval overrides', () => {
+  const baseEnv = {
+    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
+    AGENT_TOKEN: 'runtime-agent-token'
+  };
+
+  assert.equal(
+    buildConfig({ ...baseEnv, PERIODIC_INBOX_DRAIN_INTERVAL_MINUTES: '2' }).periodicInboxDrainIntervalMs,
+    2 * 60 * 1000
+  );
+  assert.equal(
+    buildConfig({ ...baseEnv, PERIODIC_INBOX_DRAIN_INTERVAL_MS: '30000' }).periodicInboxDrainIntervalMs,
+    30_000
+  );
 });
 
 test('buildConfig ignores vendor license-server environment settings in customer repo', () => {

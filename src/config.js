@@ -39,6 +39,7 @@ function buildConfig(env = process.env) {
     sourceLoopMaxSkips: Number(readOptionalEnv(env, 'SOURCE_LOOP_MAX_SKIPS') || 200),
     sourceLoopConsecutiveSkipsLimit: Number(readOptionalEnv(env, 'SOURCE_LOOP_CONSECUTIVE_SKIPS_LIMIT') || 25),
     followupLoopMaxThreads: Number(readOptionalEnv(env, 'FOLLOWUP_LOOP_MAX_THREADS') || 3),
+    periodicInboxDrainIntervalMs: resolvePeriodicInboxDrainIntervalMs(env),
     followupImageRoot: readOptionalEnv(env, 'FOLLOWUP_IMAGE_ROOT'),
     followupImageMaxBytes: readOptionalEnv(env, 'FOLLOWUP_IMAGE_MAX_BYTES') || '8mb',
     loopDelayMin: Number(readOptionalEnv(env, 'LOOP_DELAY_MIN') || 4000),
@@ -76,6 +77,16 @@ function buildConfig(env = process.env) {
     // Only set to true in supplier internal testing environments.
     enableTunnelSubsystem: readBooleanEnv(env, 'ENABLE_TUNNEL_SUBSYSTEM', false)
   };
+}
+
+function resolvePeriodicInboxDrainIntervalMs(env) {
+  const explicitMs = readNumberEnv(env, 'PERIODIC_INBOX_DRAIN_INTERVAL_MS');
+  if (Number.isFinite(explicitMs)) {
+    return Math.max(0, explicitMs);
+  }
+
+  const minutes = readNumberEnv(env, 'PERIODIC_INBOX_DRAIN_INTERVAL_MINUTES', 5);
+  return Math.max(0, minutes * 60_000);
 }
 
 function deriveUpdateCheckUrl(activationServerUrl) {

@@ -207,7 +207,8 @@ const planDispatcher = new PlanDispatcherService({
   reconcileLoopService,
   taskLock,
   quotaService,
-  runtimeStateService
+  runtimeStateService,
+  periodicInboxDrainIntervalMs: config.periodicInboxDrainIntervalMs
 });
 const schedulerService = new SchedulerService({
   pool,

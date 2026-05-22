@@ -5,6 +5,7 @@ const {
   PlanDispatcherService,
   selectTodaySlots,
   selectCurrentSlot,
+  isInAgentWorkWindow,
   isTerminalGreetingSlot,
   fluctuateAllocation,
   computeJobOrder,
@@ -40,6 +41,21 @@ test('selectCurrentSlot 半开区间 [start, end) 命中', () => {
   assert.equal(selectCurrentSlot(todaySlots, 700).id, 2);
   assert.equal(selectCurrentSlot(todaySlots, 800), null); // 空挡
   assert.equal(selectCurrentSlot(todaySlots, 0), null);   // 上班前
+});
+
+test('isInAgentWorkWindow 优先按 work_windows_by_dow 判断 Agent 工作时间', () => {
+  const workConfig = {
+    enabled: true,
+    work_windows: [{ start: '09:00', end: '18:00' }],
+    work_windows_by_dow: {
+      '3': [{ start: '10:00', end: '21:00' }]
+    }
+  };
+  assert.equal(isInAgentWorkWindow(workConfig, new Date(2026, 0, 7, 9, 30)), false);
+  assert.equal(isInAgentWorkWindow(workConfig, new Date(2026, 0, 7, 10, 0)), true);
+  assert.equal(isInAgentWorkWindow(workConfig, new Date(2026, 0, 7, 20, 59)), true);
+  assert.equal(isInAgentWorkWindow(workConfig, new Date(2026, 0, 7, 21, 0)), false);
+  assert.equal(isInAgentWorkWindow({ ...workConfig, enabled: false }, new Date(2026, 0, 7, 12, 0)), false);
 });
 
 test('isTerminalGreetingSlot 只对 greeting 类型生效，且选最后一个', () => {
@@ -140,7 +156,7 @@ test('buildSnapshotJobs greeting 带 allocation_target，followup 为 null', () 
 
 // ── 服务级：tickForHr 关键路径 ─────────────────────────────────────────
 
-function makeFakePool({ activePlans = [], bossAccountId = 200, slotRunRow = null, jobsByJobId = new Map(), hrActiveJobs = [], drainPendingCarry = null } = {}) {
+function makeFakePool({ activePlans = [], bossAccountId = 200, slotRunRow = null, jobsByJobId = new Map(), hrActiveJobs = [], drainPendingCarry = null, workConfig = null } = {}) {
   const calls = [];
   // mutable holder so tests can mutate snapshot via update statements (mirroring real pool)
   const state = { slotRunRow };
@@ -155,6 +171,9 @@ function makeFakePool({ activePlans = [], bossAccountId = 200, slotRunRow = null
       }
       if (/^select id from boss_accounts/i.test(trimmed)) {
         return { rows: bossAccountId ? [{ id: bossAccountId }] : [] };
+      }
+      if (/^select work_windows, work_windows_by_dow, enabled from hr_account_work_config/i.test(trimmed)) {
+        return { rows: workConfig ? [workConfig] : [] };
       }
       if (/^select \* from plan_slot_runs/i.test(trimmed)) {
         return { rows: state.slotRunRow ? [state.slotRunRow] : [] };
@@ -649,6 +668,111 @@ test('Bug #2 修复 — tickForHr 红点抢占 retry:cumulative_greeted 减扣 t
 
   assert.equal(sourceCalls.length, 1);
   assert.equal(sourceCalls[0].targetCount, 13, 'retry targetCount = allocation_target - cumulative_greeted');
+});
+
+test('tickForHr 工作时间空挡:定时触发 HR 级 inbox_drain', async () => {
+  const todaySlot = {
+    id: 10,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
+  };
+  const hrActiveJobs = [
+    { id: 100, job_key: 'job_a', boss_encrypt_job_id: 'enc-a' }
+  ];
+  const pool = makeFakePool({
+    bossAccountId: 200,
+    jobsByJobId: new Map([[100, 'job_a']]),
+    hrActiveJobs,
+    workConfig: {
+      enabled: true,
+      work_windows: [{ start: '09:00', end: '18:00' }],
+      work_windows_by_dow: { '3': [{ start: '09:00', end: '21:00' }] }
+    }
+  });
+  const followupCalls = [];
+  const createRunPayloads = [];
+  const events = [];
+  const dispatcher = new PlanDispatcherService({
+    pool,
+    planService,
+    periodicInboxDrainIntervalMs: 5 * 60_000,
+    agentService: {
+      async createRun(payload) { createRunPayloads.push(payload); return { id: 44444, ...payload }; },
+      async recordRunEvent(event) { events.push(event); },
+      async markRunStarted() { return { ok: true, updated: 1 }; },
+      async _getJobNanobotContext(jobKey) {
+        return { jobKey, jobName: jobKey, bossEncryptJobId: 'enc-a', recommendFilters: null };
+      }
+    },
+    followupLoopService: {
+      async run(args) { followupCalls.push(args); return { ok: true, stats: { processed: 1 } }; }
+    },
+    rng: () => 0.5
+  });
+
+  // 周三 12:00 不在任何 slot 内(10:00-11:00 已结束)，但仍在 Agent 工作时间 09:00-21:00。
+  const handled = await dispatcher.tickForHr(42, new Date(2026, 0, 7, 12, 0));
+
+  assert.equal(handled, true);
+  assert.equal(followupCalls.length, 1);
+  assert.equal(followupCalls[0].mode, 'inbox_drain');
+  assert.equal(followupCalls[0].jobKey, 'job_a');
+  assert.equal(createRunPayloads[0].mode, 'inbox_drain');
+  assert.equal(createRunPayloads[0].planSlotRunId, null, 'HR 级 periodic drain 不绑定 slot_run');
+  assert.match(createRunPayloads[0].runKey, /^plan:inbox_drain:job_a:hr:42:/);
+  assert.equal(events.find((e) => e.eventType === 'plan_inbox_drain_started')?.payload.trigger, 'periodic');
+});
+
+test('tickForHr 工作时间内 periodic inbox_drain 按间隔节流', async () => {
+  const todaySlot = {
+    id: 10,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
+  };
+  const pool = makeFakePool({
+    bossAccountId: 200,
+    jobsByJobId: new Map([[100, 'job_a']]),
+    hrActiveJobs: [{ id: 100, job_key: 'job_a', boss_encrypt_job_id: 'enc-a' }],
+    workConfig: {
+      enabled: true,
+      work_windows: [{ start: '09:00', end: '18:00' }],
+      work_windows_by_dow: { '3': [{ start: '09:00', end: '21:00' }] }
+    }
+  });
+  const followupCalls = [];
+  const dispatcher = new PlanDispatcherService({
+    pool,
+    planService,
+    periodicInboxDrainIntervalMs: 5 * 60_000,
+    agentService: {
+      async createRun(payload) { return { id: 55555, ...payload }; },
+      async recordRunEvent() {},
+      async markRunStarted() { return { ok: true, updated: 1 }; },
+      async _getJobNanobotContext(jobKey) { return { jobKey, jobName: jobKey, bossEncryptJobId: 'enc-a' }; }
+    },
+    followupLoopService: {
+      async run(args) { followupCalls.push(args); return { ok: true, stats: { processed: 0 } }; }
+    },
+    rng: () => 0.5
+  });
+
+  assert.equal(await dispatcher.tickForHr(42, new Date(2026, 0, 7, 12, 0)), true);
+  assert.equal(await dispatcher.tickForHr(42, new Date(2026, 0, 7, 12, 1)), false);
+  assert.equal(followupCalls.length, 1, '5 分钟间隔内不重复 drain');
+  assert.equal(await dispatcher.tickForHr(42, new Date(2026, 0, 7, 12, 5)), true);
+  assert.equal(followupCalls.length, 2, '到达间隔后再次 drain');
 });
 
 test('tickForHr 红点抢占:slot 上有 inbox_drain_pending → 单次调 followup loop drain,注入 inboxDrainContext(跨 HR 全部 active job)', async () => {
