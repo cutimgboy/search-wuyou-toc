@@ -3037,7 +3037,7 @@ function buildLoadMoreRecommendCandidatesExpression() {
         afterScrollHeight,
         beforeLastGeekId,
         afterLastGeekId,
-        grew: afterTotal > beforeTotal
+        grew: afterTotal > beforeTotal || (!!afterLastGeekId && afterLastGeekId !== beforeLastGeekId)
       });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_recommend_load_more_error:' + (err && err.message || String(err)) });

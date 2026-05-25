@@ -22,6 +22,7 @@ const {
   inspectResumeConsentState,
   inspectResumeRequestState,
   acceptResumeConsent,
+  loadMoreRecommendCandidates,
   sendChatMessage,
   sendChatImage,
   inspectResumePreviewMeta,
@@ -831,6 +832,93 @@ test('inspectRecommendDetail fails when the detail iframe payload is structurall
     }),
     /boss_recommend_detail_empty/
   );
+});
+
+test('loadMoreRecommendCandidates treats same-count last-id changes as growth', async () => {
+  const makeCard = (geekId) => {
+    const inner = createFakeNode({
+      className: 'card-inner',
+      attributes: { 'data-geekid': geekId }
+    });
+    const wrap = createFakeNode({
+      className: 'candidate-card-wrap',
+      querySelectorMap: {
+        '.card-inner[data-geekid], .card-inner[data-geek]': inner
+      }
+    });
+    wrap.scrollIntoView = () => {};
+    return wrap;
+  };
+
+  const beforeCards = [makeCard('old-1'), makeCard('old-2')];
+  const afterCards = [makeCard('new-1'), makeCard('new-2')];
+  let queryCount = 0;
+  const scroller = { scrollTop: 0, scrollHeight: 1000 };
+  const recDoc = {
+    scrollingElement: scroller,
+    documentElement: scroller,
+    body: scroller,
+    querySelectorAll(selector) {
+      if (selector === '.candidate-card-wrap') {
+        queryCount += 1;
+        return queryCount === 1 ? beforeCards : afterCards;
+      }
+      return [];
+    },
+    dispatchEvent() {}
+  };
+  const mainDocument = {
+    querySelector(selector) {
+      if (selector === 'iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]') {
+        return {
+          contentDocument: recDoc,
+          contentWindow: { dispatchEvent() {} }
+        };
+      }
+      return null;
+    }
+  };
+  const cdpClient = {
+    evaluate: async (payload) => {
+      const context = vm.createContext({
+        document: mainDocument,
+        JSON,
+        Array,
+        Object,
+        String,
+        Number,
+        Boolean,
+        RegExp,
+        Set,
+        Map,
+        Promise,
+        WheelEvent: function WheelEvent(type, init) {
+          return { type, ...init };
+        },
+        setTimeout(fn) {
+          fn();
+          return 1;
+        },
+        clearTimeout() {}
+      });
+      return {
+        type: 'string',
+        value: await vm.runInContext(payload.expression, context)
+      };
+    }
+  };
+
+  const result = await loadMoreRecommendCandidates({
+    cdpClient,
+    targetId: 'target-1'
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.beforeTotal, 2);
+  assert.equal(result.afterTotal, 2);
+  assert.equal(result.beforeLastGeekId, 'old-2');
+  assert.equal(result.afterLastGeekId, 'new-2');
+  assert.equal(result.grew, true);
 });
 
 test('openChatThread uses a stable chat row selector instead of generic data-uid nodes', async () => {
