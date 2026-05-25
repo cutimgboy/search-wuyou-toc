@@ -3639,7 +3639,7 @@ function evaluateRecommendFilters(filters, resumePanel) {
   }
 
   const experienceFilters = normalizeFilterArray(filters.experience);
-  if (experienceFilters.length > 0 && profile.experience && !experienceFilters.includes(profile.experience)) {
+  if (experienceFilters.length > 0 && profile.experience && !matchesExperienceFilters(profile.experience, experienceFilters)) {
     reasons.push('experience_mismatch');
   }
 
@@ -3682,6 +3682,76 @@ function hasMeaningfulFilterValue(value) {
 
 function normalizeString(value) {
   return String(value || '').trim();
+}
+
+function matchesExperienceFilters(actualExperience, experienceFilters) {
+  return experienceFilters.some((filterValue) => matchesExperienceFilter(actualExperience, filterValue));
+}
+
+function matchesExperienceFilter(actualExperience, filterValue) {
+  const actual = normalizeString(actualExperience);
+  const filter = normalizeString(filterValue);
+  if (!actual || !filter || filter === '不限' || filter === '经验不限') {
+    return true;
+  }
+  if (actual === filter) {
+    return true;
+  }
+
+  const actualRange = parseExperienceRange(actual);
+  const filterRange = parseExperienceRange(filter);
+  if (!actualRange || !filterRange) {
+    return false;
+  }
+  if (actualRange.tag || filterRange.tag) {
+    return actualRange.tag && actualRange.tag === filterRange.tag;
+  }
+
+  if (actualRange.kind === 'single') {
+    return actualRange.min >= filterRange.min && actualRange.min <= filterRange.max;
+  }
+
+  return actualRange.min >= filterRange.min && actualRange.max <= filterRange.max;
+}
+
+function parseExperienceRange(text) {
+  const normalized = normalizeString(text);
+  if (!normalized) return null;
+  if (/应届|在校/.test(normalized)) {
+    return { tag: 'student' };
+  }
+
+  const rangeMatch = normalized.match(/(\d+)\s*-\s*(\d+)\s*年/);
+  if (rangeMatch) {
+    const min = Number(rangeMatch[1]);
+    const max = Number(rangeMatch[2]);
+    if (Number.isFinite(min) && Number.isFinite(max)) {
+      return { kind: 'range', min: Math.min(min, max), max: Math.max(min, max) };
+    }
+  }
+
+  const overMatch = normalized.match(/(\d+)\s*年\s*(?:以上|\+)/);
+  if (overMatch) {
+    const min = Number(overMatch[1]);
+    if (Number.isFinite(min)) {
+      return { kind: 'range', min, max: Number.POSITIVE_INFINITY };
+    }
+  }
+
+  const withinMatch = normalized.match(/(?:1\s*年\s*以内|不到\s*1\s*年|少于\s*1\s*年)/);
+  if (withinMatch) {
+    return { kind: 'range', min: 0, max: 1 };
+  }
+
+  const singleYearMatch = normalized.match(/(\d+)\s*年/);
+  if (singleYearMatch) {
+    const years = Number(singleYearMatch[1]);
+    if (Number.isFinite(years)) {
+      return { kind: 'single', min: years, max: years };
+    }
+  }
+
+  return null;
 }
 
 function parseAge(text) {

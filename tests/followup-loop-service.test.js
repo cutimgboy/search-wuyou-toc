@@ -2828,6 +2828,114 @@ test('FollowupLoopService rechat skips BOSS resume/contact buttons when candidat
   assert.ok(agentService.events.some((e) => e.eventType === 'rechat_interactions_skipped_no_candidate_reply'));
 });
 
+test('FollowupLoopService rechat treats single-year experience as matching configured experience ranges', async () => {
+  const rechatThread = {
+    name: '李运营', dataId: 'range-0', index: 0, encryptUid: 'enc-range', lastTime: '昨天'
+  };
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [],
+    threadStates: {
+      'range-0': { ok: true, threadOpen: true, activeUid: 'enc-range', encryptUid: 'enc-range' }
+    },
+    messageResults: {
+      'range-0': {
+        ok: true,
+        messages: [
+          { from: '李运营', type: 'text', text: '你好，可以了解一下', time: '昨天' }
+        ]
+      }
+    },
+    resumePanels: {
+      'range-0': {
+        ok: true,
+        resume: {
+          name: '李运营',
+          gender: '女',
+          age: '25岁',
+          experience: '4年',
+          degree: '本科',
+          activeTime: '本周活跃',
+          workHistory: ['2021-2025 某传媒公司 新媒体运营'],
+          education: ['2017-2021 某大学 本科'],
+          jobChatting: '新媒体运营',
+          expect: '北京 8-12K'
+        }
+      }
+    }
+  });
+  bossCliRunner.selectChatAllFilter = async (opts) => {
+    bossCliRunner.calls.push({ command: 'selectChatAllFilter', ...opts });
+    return { ok: true };
+  };
+  bossCliRunner.scrollChatList = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatList', ...opts });
+    return { ok: true };
+  };
+  bossCliRunner.scrollChatListToUid = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatListToUid', ...opts });
+    return { ok: true };
+  };
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return { ok: true, threads: [] };
+  };
+
+  let listCall = 0;
+  bossCliRunner.inspectVisibleChatList = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectVisibleChatList', ...opts });
+    listCall += 1;
+    if (listCall === 1) return { ok: true, threads: [], total: 0 };
+    if (listCall === 2) return { ok: true, threads: [rechatThread], total: 1 };
+    if (listCall === 3) {
+      return { ok: true, threads: [{ name: '老候选人', dataId: 'old-0', index: 1, encryptUid: 'enc-old', lastTime: '01月01日' }], total: 1 };
+    }
+    return { ok: true, threads: [rechatThread], total: 1 };
+  };
+
+  const agentService = createMockAgentService();
+  agentService._getJobNanobotContext = async () => ({
+    jobName: '新媒体运营',
+    bossEncryptJobId: 'enc-job-1',
+    city: '北京',
+    salary: '8-12K',
+    jdText: '负责新媒体内容运营。',
+    customRequirement: null,
+    recommendFilters: {
+      gender: '女',
+      ageMin: 24,
+      ageMax: 27,
+      experience: ['3-5年', '1-3年', '5-10年']
+    }
+  });
+
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([
+      { action: 'reply', replyText: '您好，可以的，我给您简单介绍下岗位情况。', reason: 'matched_rechat' }
+    ]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    rechatActiveHoursStart: 0,
+    rechatActiveHoursEnd: 24
+  });
+
+  const result = await service.run({
+    runId: 5010,
+    jobKey: '新媒体运营_101191',
+    interactionTypes: ['request_resume']
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.rechatSent, 1);
+  assert.equal(result.stats.skipped, 0);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatMessage'), true);
+  assert.equal(agentService.events.some((event) =>
+    event.eventType === 'rechat_filter_skipped'
+    && event.payload?.reasons?.includes('experience_mismatch')
+  ), false);
+});
+
 test('FollowupLoopService 复聊阶段 C 层命中 → markCandidateUnfit chat_dialog + guard 标记 + 不进 decideRechatReply (PRD §6.4.4)', async () => {
   // 复聊阶段：unread 列表为空 → 走 #runRechatPhase → 候选人含 "应届生" → C 层命中
   const rechatThread = {
