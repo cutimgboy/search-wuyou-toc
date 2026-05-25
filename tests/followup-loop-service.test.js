@@ -698,6 +698,78 @@ test('FollowupLoopService B-layer recommend_filter mismatch → 点不合适 + m
   ));
 });
 
+test('FollowupLoopService recommend filters match grouped degree and graduation-year experience', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '应届运营', dataId: 'grad-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'grad-0': {
+        ok: true,
+        messages: [
+          { from: '应届运营', type: 'text', text: '您好，我想了解一下岗位', time: '10:00' }
+        ]
+      }
+    },
+    resumePanels: {
+      'grad-0': {
+        ok: true,
+        resume: {
+          name: '应届运营',
+          gender: '女',
+          age: '22岁',
+          experience: '26年应届生',
+          degree: '中专',
+          activeTime: '今日活跃',
+          workHistory: ['2025-2026 某公司 新媒体实习'],
+          education: ['2023-2026 某中专 新媒体 中专'],
+          jobChatting: '新媒体运营',
+          expect: '北京 5-10K'
+        }
+      }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  agentService._getJobNanobotContext = async () => ({
+    jobName: '新媒体运营',
+    bossEncryptJobId: 'enc-job-1',
+    city: '北京',
+    salary: '5-10K',
+    jdText: '负责新媒体内容运营。',
+    customRequirement: null,
+    recommendFilters: {
+      gender: '女',
+      degree: ['中专/中技'],
+      experience: ['26年毕业']
+    }
+  });
+
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([
+      { action: 'reply', replyText: '您好，可以的，我给您介绍一下岗位。', reason: 'matched_recommend_filters' }
+    ]),
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 3004, jobKey: '新媒体运营_grad_degree' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.skipped, 0);
+  assert.equal(result.stats.replied, 1);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatMessage'), true);
+  assert.equal(agentService.events.some((event) =>
+    event.eventType === 'followup_filter_unfit'
+    && (
+      event.payload?.reasons?.includes('degree_mismatch')
+      || event.payload?.reasons?.includes('experience_mismatch')
+    )
+  ), false);
+});
+
 test('FollowupLoopService stores resume detail, user portrait, and model decision on reply path', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [

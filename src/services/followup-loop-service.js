@@ -3634,7 +3634,7 @@ function evaluateRecommendFilters(filters, resumePanel) {
   }
 
   const degreeFilters = normalizeFilterArray(filters.degree);
-  if (degreeFilters.length > 0 && profile.degree && !degreeFilters.includes(profile.degree)) {
+  if (degreeFilters.length > 0 && profile.degree && !matchesDegreeFilters(profile.degree, degreeFilters)) {
     reasons.push('degree_mismatch');
   }
 
@@ -3684,6 +3684,30 @@ function normalizeString(value) {
   return String(value || '').trim();
 }
 
+function matchesDegreeFilters(actualDegree, degreeFilters) {
+  return degreeFilters.some((filterValue) => matchesDegreeFilter(actualDegree, filterValue));
+}
+
+function matchesDegreeFilter(actualDegree, filterValue) {
+  const actual = normalizeString(actualDegree);
+  const filter = normalizeString(filterValue);
+  if (!actual || !filter || filter === '不限') {
+    return true;
+  }
+  if (actual === filter) {
+    return true;
+  }
+
+  if (filter === '中专/中技') {
+    return actual === '中专' || actual === '中技' || actual === '中专/中技';
+  }
+  if (filter === '初中及以下') {
+    return ['初中及以下', '初中', '小学', '大专以下'].includes(actual);
+  }
+
+  return filter.split(/[、/]/).map(normalizeString).filter(Boolean).includes(actual);
+}
+
 function matchesExperienceFilters(actualExperience, experienceFilters) {
   return experienceFilters.some((filterValue) => matchesExperienceFilter(actualExperience, filterValue));
 }
@@ -3704,7 +3728,16 @@ function matchesExperienceFilter(actualExperience, filterValue) {
     return false;
   }
   if (actualRange.tag || filterRange.tag) {
-    return actualRange.tag && actualRange.tag === filterRange.tag;
+    if (!actualRange.tag || actualRange.tag !== filterRange.tag) {
+      return false;
+    }
+    if (filterRange.gradAfterYear !== undefined) {
+      return actualRange.gradYear !== undefined && actualRange.gradYear > filterRange.gradAfterYear;
+    }
+    if (filterRange.gradYear !== undefined) {
+      return actualRange.gradYear !== undefined && actualRange.gradYear === filterRange.gradYear;
+    }
+    return true;
   }
 
   if (actualRange.kind === 'single') {
@@ -3717,6 +3750,17 @@ function matchesExperienceFilter(actualExperience, filterValue) {
 function parseExperienceRange(text) {
   const normalized = normalizeString(text);
   if (!normalized) return null;
+
+  const graduationAfterMatch = normalized.match(/(\d{2,4})\s*年\s*后\s*毕业/);
+  if (graduationAfterMatch) {
+    return { tag: 'student', gradAfterYear: normalizeGraduationYear(graduationAfterMatch[1]) };
+  }
+
+  const graduationYearMatch = normalized.match(/(\d{2,4})\s*年\s*(?:毕业|应届)/);
+  if (graduationYearMatch) {
+    return { tag: 'student', gradYear: normalizeGraduationYear(graduationYearMatch[1]) };
+  }
+
   if (/应届|在校/.test(normalized)) {
     return { tag: 'student' };
   }
@@ -3752,6 +3796,12 @@ function parseExperienceRange(text) {
   }
 
   return null;
+}
+
+function normalizeGraduationYear(value) {
+  const year = Number(value);
+  if (!Number.isFinite(year)) return undefined;
+  return year >= 1000 ? year % 100 : year;
 }
 
 function parseAge(text) {
