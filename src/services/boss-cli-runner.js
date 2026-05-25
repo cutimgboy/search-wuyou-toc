@@ -259,6 +259,14 @@ class BossCliRunner {
     ]);
   }
 
+  async loadMoreRecommendCandidates({ runId }) {
+    return this.#run([
+      'recommend-load-more',
+      '--run-id',
+      String(runId)
+    ]);
+  }
+
   async clickRecommendGreetByCoords({ runId, x, y }) {
     return this.#run([
       'recommend-greet-coords',

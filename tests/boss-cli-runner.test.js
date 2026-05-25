@@ -121,6 +121,24 @@ test('BossCliRunner listRecommendations forwards limit and parses result', async
   assert.equal(payload.candidates[0].name, '张三');
 });
 
+test('BossCliRunner loadMoreRecommendCandidates forwards run id', async () => {
+  const calls = [];
+  const runner = new BossCliRunner({
+    executeCliImpl: async (argv) => {
+      calls.push(argv);
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({ ok: true, grew: true, beforeTotal: 15, afterTotal: 30 })
+      };
+    }
+  });
+
+  const payload = await runner.loadMoreRecommendCandidates({ runId: 42 });
+
+  assert.deepEqual(calls[0], ['recommend-load-more', '--run-id', '42']);
+  assert.equal(payload.grew, true);
+});
+
 test('BossCliRunner listJobs parses structured job list result', async () => {
   const calls = [];
   const runner = new BossCliRunner({

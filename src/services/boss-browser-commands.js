@@ -2937,6 +2937,114 @@ async function inspectRecommendList({
   return result;
 }
 
+async function loadMoreRecommendCandidates({
+  cdpClient,
+  targetId,
+  urlPrefix
+} = {}) {
+  const result = await evaluateJson({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expression: buildLoadMoreRecommendCandidatesExpression()
+  });
+
+  if (!result?.ok) {
+    throw new Error(result?.reason || 'boss_recommend_load_more_failed');
+  }
+
+  return result;
+}
+
+function buildLoadMoreRecommendCandidatesExpression() {
+  return `(async () => {
+    try {
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
+      const recDoc = recFrame?.contentDocument;
+      const recWin = recFrame?.contentWindow;
+      if (!recFrame || !recDoc) {
+        return JSON.stringify({ ok: false, reason: 'boss_recommend_frame_unavailable' });
+      }
+
+      const getCards = () => {
+        let wraps = Array.from(recDoc.querySelectorAll('.candidate-card-wrap'));
+        if (!wraps.length) {
+          const inners = recDoc.querySelectorAll('.card-inner[data-geekid], .card-inner[data-geek]');
+          if (inners.length) {
+            const seen = new Set();
+            wraps = Array.from(inners)
+              .map((inner) => inner.closest('.candidate-card-wrap, .geek-card-small, .geek-card') || inner.parentElement || inner)
+              .filter((node) => {
+                if (!node || seen.has(node)) return false;
+                seen.add(node);
+                return true;
+              });
+          }
+        }
+        return wraps.filter((wrap) => wrap.querySelector('.card-inner[data-geekid], .card-inner[data-geek]'));
+      };
+
+      const scroller = recDoc.scrollingElement || recDoc.documentElement || recDoc.body;
+      const beforeCards = getCards();
+      const beforeTotal = beforeCards.length;
+      const beforeScrollTop = scroller?.scrollTop || 0;
+      const beforeScrollHeight = scroller?.scrollHeight || 0;
+      const beforeLastGeekId = beforeCards[beforeCards.length - 1]
+        ?.querySelector('.card-inner[data-geekid], .card-inner[data-geek]')
+        ?.getAttribute('data-geekid')
+        || beforeCards[beforeCards.length - 1]
+          ?.querySelector('.card-inner[data-geekid], .card-inner[data-geek]')
+          ?.getAttribute('data-geek')
+        || '';
+
+      const last = beforeCards[beforeCards.length - 1];
+      if (last && typeof last.scrollIntoView === 'function') {
+        last.scrollIntoView({ block: 'end', behavior: 'auto' });
+      }
+      if (scroller) {
+        scroller.scrollTop = scroller.scrollHeight;
+      }
+      const wheel = new WheelEvent('wheel', { deltaY: 1400, bubbles: true, cancelable: true });
+      recDoc.dispatchEvent(wheel);
+      recWin?.dispatchEvent?.(wheel);
+
+      let afterCards = beforeCards;
+      let afterScrollHeight = beforeScrollHeight;
+      for (let i = 0; i < 8; i += 1) {
+        await sleep(500);
+        afterCards = getCards();
+        afterScrollHeight = scroller?.scrollHeight || 0;
+        if (afterCards.length > beforeTotal) break;
+      }
+
+      const afterTotal = afterCards.length;
+      const afterLastGeekId = afterCards[afterCards.length - 1]
+        ?.querySelector('.card-inner[data-geekid], .card-inner[data-geek]')
+        ?.getAttribute('data-geekid')
+        || afterCards[afterCards.length - 1]
+          ?.querySelector('.card-inner[data-geekid], .card-inner[data-geek]')
+          ?.getAttribute('data-geek')
+        || '';
+
+      return JSON.stringify({
+        ok: true,
+        beforeTotal,
+        afterTotal,
+        beforeScrollTop,
+        afterScrollTop: scroller?.scrollTop || 0,
+        beforeScrollHeight,
+        afterScrollHeight,
+        beforeLastGeekId,
+        afterLastGeekId,
+        grew: afterTotal > beforeTotal
+      });
+    } catch (err) {
+      return JSON.stringify({ ok: false, reason: 'boss_recommend_load_more_error:' + (err && err.message || String(err)) });
+    }
+  })()`;
+}
+
 function buildInspectRecommendListExpression({ limit = 10 }) {
   return `(() => {
     try {
@@ -5284,6 +5392,7 @@ module.exports = {
   clickFirstRecommendCard,
   switchRecommendToGridView,
   inspectRecommendList,
+  loadMoreRecommendCandidates,
   buildInspectRecommendListExpression,
   clickRecommendGreetByCoords,
   closeRecommendPopup,

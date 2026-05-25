@@ -582,6 +582,16 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
     return { ok: true, ...result };
   }
 
+  if (options.command === 'recommend-load-more') {
+    const session = await sessionStore.loadSession(options.runId);
+    const result = await browserCommands.loadMoreRecommendCandidates({
+      cdpClient,
+      targetId: session.targetId,
+      urlPrefix: config.bossCdpTargetUrlPrefix
+    });
+    return { ok: true, ...result };
+  }
+
   if (options.command === 'recommend-greet-coords') {
     const session = await sessionStore.loadSession(options.runId);
     if (!options.x || !options.y) {

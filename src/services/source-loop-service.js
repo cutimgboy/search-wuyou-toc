@@ -351,6 +351,11 @@ class SourceLoopService {
     let sawAnyCandidate = false;
     let consecutiveSkips = 0;
     let stoppedByConsecutiveSkips = false;
+    let noGrowthLoadMoreAttempts = 0;
+    let loadMoreAttempts = 0;
+    let lastRecommendListTotal = 0;
+    let lastInspectLimit = 0;
+    const maxNoGrowthLoadMoreAttempts = 3;
 
     // 红点抢占探针(PRD §6.4.5 v3.3 复活)。drain 现在 30 chunk + Phase 4 点未读
     // 后能稳定清掉,preempt 不再 oscillate。每候选人边界 probe `.menu-chat-badge`:
@@ -411,12 +416,21 @@ class SourceLoopService {
         const maxListAttempts = 3;
         let listError = null;
         let listDone = false;
+        const inspectLimit = Math.min(
+          300,
+          Math.max(
+            effectiveTargetCount + this.consecutiveSkipsLimit + 5,
+            processedGeekIds.size + effectiveTargetCount + 20
+          )
+        );
+        lastInspectLimit = inspectLimit;
         for (let attempt = 0; attempt < maxListAttempts; attempt++) {
           try {
-            // 推荐页一屏渲染 15-20 张卡，多了也只是空读 DOM；50 足够覆盖滚动加载场景。
+            // 推荐页一屏渲染 15-20 张卡；红点/补打返回后可能先看到旧列表，
+            // 所以 limit 随 processedGeekIds 增长，避免只读前 50 个就误判池子耗尽。
             listResult = await runner.inspectRecommendList({
               runId,
-              limit: Math.min(50, effectiveTargetCount + this.consecutiveSkipsLimit + 5)
+              limit: inspectLimit
             });
             listDone = true;
             break;
@@ -472,10 +486,24 @@ class SourceLoopService {
       }
 
       const candidates = listResult.candidates || [];
+      lastRecommendListTotal = Number(listResult.total ?? candidates.length) || candidates.length;
       if (!candidates.length) {
         if (!sawAnyCandidate) {
           await this.#failRun(runId, 'recommend_list_empty', stats, { runner });
           return { ok: false, stats, reason: 'recommend_list_empty' };
+        }
+        const loaded = await this.#tryLoadMoreRecommendCandidates({
+          runId,
+          runner,
+          noGrowthLoadMoreAttempts,
+          maxNoGrowthLoadMoreAttempts
+        });
+        if (loaded.attempted) {
+          loadMoreAttempts += 1;
+          noGrowthLoadMoreAttempts = loaded.grew ? 0 : noGrowthLoadMoreAttempts + 1;
+          if (loaded.grew || noGrowthLoadMoreAttempts < maxNoGrowthLoadMoreAttempts) {
+            continue;
+          }
         }
         break;
       }
@@ -495,8 +523,22 @@ class SourceLoopService {
 
       const candidate = candidates.find((item) => item?.geekId && !processedGeekIds.has(item.geekId));
       if (!candidate) {
+        const loaded = await this.#tryLoadMoreRecommendCandidates({
+          runId,
+          runner,
+          noGrowthLoadMoreAttempts,
+          maxNoGrowthLoadMoreAttempts
+        });
+        if (loaded.attempted) {
+          loadMoreAttempts += 1;
+          noGrowthLoadMoreAttempts = loaded.grew ? 0 : noGrowthLoadMoreAttempts + 1;
+          if (loaded.grew || noGrowthLoadMoreAttempts < maxNoGrowthLoadMoreAttempts) {
+            continue;
+          }
+        }
         break;
       }
+      noGrowthLoadMoreAttempts = 0;
 
       const greetedBefore = stats.greeted;
       const alreadyChattingBefore = stats.alreadyChatting;
@@ -667,6 +709,16 @@ class SourceLoopService {
           ? 'max_skips_reached'
           : 'candidate_pool_exhausted';
       }
+      if (summary.reason === 'candidate_pool_exhausted') {
+        summary.poolExhaustionProbe = {
+          loadedTotal: lastRecommendListTotal,
+          inspectedLimit: lastInspectLimit,
+          processedGeekIds: processedGeekIds.size,
+          loadMoreAttempts,
+          noGrowthLoadMoreAttempts,
+          maxNoGrowthLoadMoreAttempts
+        };
+      }
     }
 
     await this.#recordEvent(runId, {
@@ -703,6 +755,42 @@ class SourceLoopService {
         payload: { error: error.message }
       });
     }
+  }
+
+  async #tryLoadMoreRecommendCandidates({
+    runId,
+    runner,
+    noGrowthLoadMoreAttempts,
+    maxNoGrowthLoadMoreAttempts
+  }) {
+    if (!runner || typeof runner.loadMoreRecommendCandidates !== 'function') {
+      return { attempted: false, grew: false, reason: 'runner_unsupported' };
+    }
+
+    let result;
+    try {
+      result = await runner.loadMoreRecommendCandidates({ runId });
+    } catch (error) {
+      result = { ok: false, grew: false, reason: error.message || 'load_more_failed' };
+    }
+
+    const grew = Boolean(result?.grew);
+    await this.#recordEvent(runId, {
+      eventId: `source-loop-load-more:${runId}:${Date.now()}:${noGrowthLoadMoreAttempts}`,
+      eventType: 'source_loop_load_more',
+      stage: 'source_loop',
+      message: grew
+        ? 'recommend list loaded more candidates'
+        : 'recommend list did not grow',
+      payload: {
+        ...(result || {}),
+        grew,
+        noGrowthLoadMoreAttemptsBefore: noGrowthLoadMoreAttempts,
+        maxNoGrowthLoadMoreAttempts
+      }
+    });
+
+    return { attempted: true, grew, result };
   }
 
   // 每次 inspectRecommendList 后调一次:把本页里"还没在 pageVerdictMap 里 + 还没在

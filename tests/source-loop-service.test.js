@@ -1447,6 +1447,59 @@ test('SourceLoopService B 层 tag filter 命中时跳过候选，不开 popup �
   assert.equal(clickCalls.length, 1, 'B 层命中时不应触发 clickAtCoords');
 });
 
+test('SourceLoopService 当前已加载候选都处理过时先下拉加载更多再判定候选池耗尽', async () => {
+  let expanded = false;
+  let loadMoreCalls = 0;
+  const firstPage = [
+    { geekId: 'old-1', name: '已沟通1', alreadyChatting: true },
+    { geekId: 'old-2', name: '已沟通2', alreadyChatting: true }
+  ];
+  const secondPage = [
+    ...firstPage,
+    { geekId: 'new-1', name: '新候选' }
+  ];
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: () => makeCandidateList(expanded ? secondPage : firstPage)
+  });
+  bossCliRunner.loadMoreRecommendCandidates = async (opts) => {
+    bossCliRunner.calls.push({ command: 'loadMoreRecommendCandidates', ...opts });
+    loadMoreCalls += 1;
+    expanded = true;
+    return {
+      ok: true,
+      beforeTotal: 2,
+      afterTotal: 3,
+      beforeScrollHeight: 1000,
+      afterScrollHeight: 1200,
+      grew: true
+    };
+  };
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'loaded more candidate', facts: {} }
+  ]);
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 303, jobKey: '测试岗位_load_more' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.greeted, 1, '下拉加载出的新候选应继续被处理并打招呼');
+  assert.equal(loadMoreCalls, 1, '当前列表无新候选时应触发一次 load more');
+
+  const loadMoreEvents = agentService.events.filter((e) => e.eventType === 'source_loop_load_more');
+  assert.equal(loadMoreEvents.length, 1, '应记录 load-more 诊断事件');
+  assert.equal(loadMoreEvents[0].payload.grew, true);
+});
+
 test('SourceLoopService B 层 tagFilters=null 时所有候选都正常进入主流程', async () => {
   const list = makeCandidateList([
     { geekId: 'geek-1', name: '张三' }
