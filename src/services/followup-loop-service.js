@@ -704,7 +704,7 @@ class FollowupLoopService {
     // 不点这里的话,LLM 会把卡片文字"想要和您交换微信"当成聊天上下文,生成"同意"
     // 作为聊天文本发出去(用户实际反馈过这个 bug)。点完后,后续 step 2d 的
     // inspectContactExchangeState 会探到 collected=true,#persistExchangedContacts 落库。
-    await this.#handleContactRequestConsentIfNeeded({ runId, encryptUid, candidateName: thread.name, stats, runner });
+    await this.#handleContactRequestConsentIfNeeded({ runId, encryptUid, candidateName: thread.name, stats, runner, interactionTypes });
 
     let resumePanel = null;
     try {
@@ -2501,7 +2501,7 @@ class FollowupLoopService {
   // 避免 LLM 看到聊天历史里的卡片文字 → 把"同意"作为聊天文本误回复出去。
   // 点同意后,后续 step 2d 的 inspectContactExchangeState 会拿到 collected=true,
   // #persistExchangedContacts 会把电话/微信落库。
-  async #handleContactRequestConsentIfNeeded({ runId, encryptUid, candidateName, stats, runner }) {
+  async #handleContactRequestConsentIfNeeded({ runId, encryptUid, candidateName, stats, runner, interactionTypes }) {
     if (typeof runner?.inspectContactRequestConsentState !== 'function'
       || typeof runner?.acceptContactRequestConsent !== 'function') {
       return { accepted: false };
@@ -2514,6 +2514,43 @@ class FollowupLoopService {
     }
     if (!consentState?.consentPending) {
       return { accepted: false };
+    }
+
+    // 岗位 interactionTypes 不允许换电话/微信时,不要主动同意候选人发起的卡片 ——
+    // 否则 inspectContactExchangeState 立刻翻成 collected=true,#persistExchangedContacts
+    // 就会无视配置把电话/微信落库 + 推 portal。让卡片留在 pending 状态,Step 10 LLM
+    // prompt 里也已经被 missing 框住,不会把"同意"作为聊天文本回。
+    // 兼容:未传 interactionTypes(老调用方)时按"全允许"放行,保留旧行为。
+    const configuredTypes = Array.isArray(interactionTypes) ? interactionTypes : null;
+    if (configuredTypes) {
+      const allowsPhone = configuredTypes.includes('exchange_phone');
+      const allowsWechat = configuredTypes.includes('exchange_wechat');
+      const requestedType = consentState.contactType;
+      // unknown / 缺省:contactType 要等 acceptContactRequestConsent 内部 poll 后才能拿到,
+      // 所以这里看不到真实类型。要保守 —— 只在 phone+wechat 都允许时才接受 unknown 卡,
+      // 否则可能 poll 出来发现是被禁的那种,落库 + 推 portal 就违反 interactionTypes 配置了。
+      // 副作用:只允许一种时 unknown 卡会留 pending;候选人后续走 BOSS UI 明确按钮(换电话/
+      // 换微信)再发一次,contactType 就不是 unknown 了,gate 能正确放行。
+      const isAllowedType =
+        (requestedType === 'phone' && allowsPhone) ||
+        (requestedType === 'wechat' && allowsWechat) ||
+        ((requestedType === 'unknown' || !requestedType) && allowsPhone && allowsWechat);
+      if (!isAllowedType) {
+        await this.#recordEvent(runId, {
+          eventId: `followup-loop-contact-consent-skipped:${runId}:${encryptUid}`,
+          eventType: 'contact_request_consent_skipped',
+          stage: 'followup_loop',
+          message: `skipped contact-exchange consent (${requestedType || 'unknown'}) — not in interactionTypes`,
+          payload: {
+            encryptUid,
+            candidateName,
+            contactType: requestedType || null,
+            source: consentState.source || null,
+            interactionTypes: configuredTypes
+          }
+        });
+        return { accepted: false, skipped: true };
+      }
     }
 
     try {
