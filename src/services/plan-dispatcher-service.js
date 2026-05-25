@@ -157,6 +157,14 @@ function buildSnapshotJobs({ slotJobs, slotType, rng = Math.random }) {
   }));
 }
 
+function normalizeConcurrency(value, defaultValue) {
+  const parsed = Math.floor(Number(value));
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return defaultValue;
+  }
+  return parsed;
+}
+
 // ── Service ───────────────────────────────────────────────────────────────
 
 // TODO(P1-3): #runTerminalAbsorb 与 #runJobInSlot 故意保留 ~90% 的重复结构，
@@ -179,6 +187,7 @@ class PlanDispatcherService {
     taskLock = null,
     quotaService = null,
     runtimeStateService = null,
+    hrConcurrency = 10,
     inboxDrainMaxThreads = 30,
     periodicInboxDrainIntervalMs = 60_000,
     rng = Math.random
@@ -192,6 +201,7 @@ class PlanDispatcherService {
     this.taskLock = taskLock;
     this.quotaService = quotaService;
     this.runtimeStateService = runtimeStateService;
+    this.hrConcurrency = normalizeConcurrency(hrConcurrency, 10);
     this.inboxDrainMaxThreads = inboxDrainMaxThreads;
     this.periodicInboxDrainIntervalMs = periodicInboxDrainIntervalMs;
     this._periodicInboxDrainLastAt = new Map();
@@ -202,14 +212,21 @@ class PlanDispatcherService {
   async tick(now = new Date()) {
     const hrAccounts = await this.#listHrAccountsWithActivePlan();
     let processed = 0;
-    for (const hrAccountId of hrAccounts) {
-      try {
-        const handled = await this.tickForHr(hrAccountId, now);
-        if (handled) processed += 1;
-      } catch (err) {
-        console.error(`[plan-dispatcher] tickForHr ${hrAccountId} failed: ${err.message}`);
+    let nextIndex = 0;
+    const workerCount = Math.min(this.hrConcurrency, hrAccounts.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (nextIndex < hrAccounts.length) {
+        const hrAccountId = hrAccounts[nextIndex];
+        nextIndex += 1;
+        try {
+          const handled = await this.tickForHr(hrAccountId, now);
+          if (handled) processed += 1;
+        } catch (err) {
+          console.error(`[plan-dispatcher] tickForHr ${hrAccountId} failed: ${err.message}`);
+        }
       }
-    }
+    });
+    await Promise.all(workers);
     return processed;
   }
 

@@ -39,6 +39,7 @@ function buildConfig(env = process.env) {
     sourceLoopMaxSkips: Number(readOptionalEnv(env, 'SOURCE_LOOP_MAX_SKIPS') || 200),
     sourceLoopConsecutiveSkipsLimit: Number(readOptionalEnv(env, 'SOURCE_LOOP_CONSECUTIVE_SKIPS_LIMIT') || 25),
     followupLoopMaxThreads: Number(readOptionalEnv(env, 'FOLLOWUP_LOOP_MAX_THREADS') || 3),
+    planDispatcherHrConcurrency: readNumberEnv(env, 'PLAN_DISPATCHER_HR_CONCURRENCY', 10),
     periodicInboxDrainIntervalMs: resolvePeriodicInboxDrainIntervalMs(env),
     followupImageRoot: readOptionalEnv(env, 'FOLLOWUP_IMAGE_ROOT'),
     followupImageMaxBytes: readOptionalEnv(env, 'FOLLOWUP_IMAGE_MAX_BYTES') || '8mb',

@@ -208,6 +208,7 @@ const planDispatcher = new PlanDispatcherService({
   taskLock,
   quotaService,
   runtimeStateService,
+  hrConcurrency: config.planDispatcherHrConcurrency,
   periodicInboxDrainIntervalMs: config.periodicInboxDrainIntervalMs
 });
 const schedulerService = new SchedulerService({

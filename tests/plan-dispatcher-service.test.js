@@ -251,6 +251,46 @@ function makeFakePool({ activePlans = [], bossAccountId = 200, slotRunRow = null
   };
 }
 
+test('tick：默认按最多 10 个 HR 并发推进，避免不同 HR 长任务全局串行等待', async () => {
+  const pool = makeFakePool({ activePlans: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] });
+  const dispatcher = new PlanDispatcherService({ pool, planService: {}, agentService: {} });
+  let active = 0;
+  let maxActive = 0;
+
+  dispatcher.tickForHr = async () => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    active -= 1;
+    return true;
+  };
+
+  const processed = await dispatcher.tick(new Date(2026, 0, 7, 10, 30));
+
+  assert.equal(processed, 12);
+  assert.equal(maxActive, 10);
+});
+
+test('tick：支持配置 HR 并发上限', async () => {
+  const pool = makeFakePool({ activePlans: [1, 2, 3, 4, 5] });
+  const dispatcher = new PlanDispatcherService({ pool, planService: {}, agentService: {}, hrConcurrency: 2 });
+  let active = 0;
+  let maxActive = 0;
+
+  dispatcher.tickForHr = async () => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    active -= 1;
+    return true;
+  };
+
+  const processed = await dispatcher.tick(new Date(2026, 0, 7, 10, 30));
+
+  assert.equal(processed, 5);
+  assert.equal(maxActive, 2);
+});
+
 test('tickForHr：空挡（当前不在任何 Slot 内）不派单', async () => {
   const planService = {
     async getPlanByBossAccountId() {
