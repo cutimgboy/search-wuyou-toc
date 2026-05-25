@@ -282,6 +282,14 @@ class PlanDispatcherService {
     }
     if (!slotRun) return false;
 
+    // 服务重启/进程被杀时，in-memory taskLock 会丢失，但 DB snapshot 可能仍停在
+    // job/terminal_absorb/reconcile = running。此时如果直接按下面的串行保护 return false，
+    // 当前 slot 会一直卡住（典型：run 556），后续任务也不会再派发。
+    // 只有注入 taskLock 且当前 HR 没有 holder 时才恢复；没有 taskLock 的旧部署无法判断
+    // “真的还在跑”还是“进程已丢”，保持原行为更安全。
+    const recoveredStaleTask = await this.#recoverStaleRunningSnapshotTasks({ slotRun, hrAccountId });
+    if (recoveredStaleTask) return true;
+
     // 串行保护：如果 snapshot 里已有 job 处于 running 状态（上一 tick 启动后还没回写
     // completed/pending），本 tick 不再启动新 job —— 同一浏览器实例不能并发跑两个 loop，
     // 否则会互相抢 BOSS tab 焦点。等下一 tick 再看。
@@ -704,6 +712,18 @@ class PlanDispatcherService {
     let runId = null;
     let perInstanceRunner = null;
     let perInstanceId = null;
+    let terminalLockReleased = false;
+    let terminalInstanceReleased = false;
+    const releaseTerminalResources = async () => {
+      if (!terminalLockReleased && this.taskLock && runId) {
+        try { this.taskLock.release(runId); } catch (_) { /* idempotent */ }
+        terminalLockReleased = true;
+      }
+      if (!terminalInstanceReleased && perInstanceId && this.agentService?.browserInstanceManager) {
+        try { await this.agentService.browserInstanceManager.releaseInstance(perInstanceId); } catch (_) { /* idempotent */ }
+        terminalInstanceReleased = true;
+      }
+    };
     try {
       const run = await this.agentService.createRun({
         runKey: `plan:terminal_absorb:${jobKey}:${slotRun.id}:${Date.now()}`,
@@ -796,7 +816,9 @@ class PlanDispatcherService {
       await this.#updateSlotRunSnapshot(slotRun.id, completedSnap);
       // absorb 成功 → 紧接着跑末段查漏补缺(reconcile),完成后再关 slot_run。
       // reconcile 内部会自己 acquireRunner / tryAcquire 走它自己的 run 生命周期,
-      // 不复用 absorb 的 taskLock(finally 块里 release 顺序保证)。
+      // 因此必须先释放 absorb 的 taskLock / browser instance,否则 reconcile 会立刻
+      // task_already_running,并留下 pending reconcile run。
+      await releaseTerminalResources();
       return await this.#maybeRunReconcile({ slotRun, hrAccountId, snapOverride: completedSnap });
     } catch (err) {
       // 可重试错误：本次 tick 还没真正调过 sourceLoop（BOSS bind / 锁竞争 / 登录态等
@@ -834,6 +856,7 @@ class PlanDispatcherService {
       // 整体返回 false 保留"absorb 真正失败"的语义,reconcile 是 best-effort 收尾,
       // 不应改写这个返回值。
       try {
+        await releaseTerminalResources();
         await this.#maybeRunReconcile({ slotRun, hrAccountId, snapOverride: failedSnap });
       } catch (reconcileErr) {
         console.error(`[plan-dispatcher] reconcile after absorb failure (slot_run ${slotRun.id}) crashed:`, reconcileErr);
@@ -841,10 +864,10 @@ class PlanDispatcherService {
       }
       return false;
     } finally {
-      if (this.taskLock && runId) {
+      if (!terminalLockReleased && this.taskLock && runId) {
         try { this.taskLock.release(runId); } catch (_) { /* idempotent */ }
       }
-      if (perInstanceId && this.agentService?.browserInstanceManager) {
+      if (!terminalInstanceReleased && perInstanceId && this.agentService?.browserInstanceManager) {
         try { await this.agentService.browserInstanceManager.releaseInstance(perInstanceId); } catch (_) { /* idempotent */ }
       }
     }
@@ -977,6 +1000,24 @@ class PlanDispatcherService {
       return true;
     } catch (err) {
       console.error(`[plan-dispatcher] reconcile for slot_run ${slotRun.id} failed:`, err);
+      if (runId && typeof this.agentService.failRun === 'function') {
+        try {
+          await this.agentService.failRun({
+            runId,
+            eventId: `plan-reconcile-fail:${slotRun.id}:${runId}`,
+            occurredAt: new Date().toISOString(),
+            message: err.message || String(err),
+            payload: {
+              planSlotRunId: slotRun.id,
+              slotId: slotRun.slot_id,
+              hrAccountId,
+              reason: err.message || String(err)
+            }
+          });
+        } catch (failErr) {
+          console.warn(`[plan-dispatcher] failRun for reconcile run ${runId} failed: ${failErr.message}`);
+        }
+      }
       const failedSnap = {
         ...runningSnap,
         reconcile: {
@@ -1009,6 +1050,234 @@ class PlanDispatcherService {
     }
     const hrJobs = await this.#listHrActiveJobs(hrAccountId);
     return hrJobs[0]?.job_key || null;
+  }
+
+  async #recoverStaleRunningSnapshotTasks({ slotRun, hrAccountId }) {
+    if (!this.taskLock || !slotRun?.snapshot) return false;
+
+    const snap = slotRun.snapshot;
+    const runningJobs = (snap.jobs || []).filter((j) => j.status === 'running');
+    const runningMarkers = [
+      ...runningJobs.map((job) => ({
+        type: 'job',
+        job,
+        runId: Number(job.run_id || 0)
+      })),
+      ...(snap.terminal_absorb?.status === 'running'
+        ? [{ type: 'terminal_absorb', runId: Number(snap.terminal_absorb.run_id || 0) }]
+        : []),
+      ...(snap.reconcile?.status === 'running'
+        ? [{ type: 'reconcile', runId: Number(snap.reconcile.run_id || 0) }]
+        : [])
+    ];
+    if (runningMarkers.length === 0) return false;
+
+    const activeRuns = runningMarkers.some((m) => !Number.isFinite(m.runId) || m.runId <= 0)
+      ? await this.#fetchActiveRunsForSlot(slotRun.id)
+      : [];
+    const resolvedMarkers = runningMarkers.map((marker) => ({
+      ...marker,
+      runId: marker.runId > 0
+        ? marker.runId
+        : this.#resolveStaleMarkerRunId({ marker, snap, activeRuns })
+    }));
+    const runIds = [...new Set(resolvedMarkers.map((m) => m.runId).filter((id) => Number.isFinite(id) && id > 0))];
+    const statuses = new Map(activeRuns.map((row) => [Number(row.id), row.status]));
+    const fetchedStatuses = await this.#fetchRunStatuses(runIds);
+    for (const [runId, status] of fetchedStatuses.entries()) {
+      statuses.set(runId, status);
+    }
+    const recoveredAt = new Date().toISOString();
+    const reason = 'server_restarted_or_process_lost';
+    let changed = false;
+    const jobMarkersByJobId = new Map(resolvedMarkers
+      .filter((m) => m.type === 'job')
+      .map((m) => [Number(m.job?.job_id), m]));
+
+    const nextSnap = {
+      ...snap,
+      jobs: (snap.jobs || []).map((job) => {
+        if (job.status !== 'running') return job;
+        const marker = jobMarkersByJobId.get(Number(job.job_id)) || {};
+        const runId = Number(marker.runId || job.run_id || 0);
+        const status = statuses.get(runId) || null;
+        if (status === 'completed') {
+          changed = true;
+          return {
+            ...job,
+            status: 'completed',
+            run_id: runId || undefined,
+            finished_at: job.finished_at || recoveredAt,
+            last_stale_recovered_at: recoveredAt,
+            last_stale_recover_reason: reason
+          };
+        }
+        changed = true;
+        return {
+          ...this.#clearRunningJobFields(job),
+          status: 'pending',
+          last_stale_run_id: runId || null,
+          last_stale_run_status: status || 'missing',
+          last_stale_recovered_at: recoveredAt,
+          last_stale_recover_reason: reason
+        };
+      })
+    };
+
+    for (const marker of resolvedMarkers) {
+      const status = statuses.get(marker.runId) || null;
+      if (marker.runId > 0 && (status === 'pending' || status === 'running' || !status)) {
+        await this.#failStaleRecoveredRun({
+          runId: marker.runId,
+          slotRun,
+          hrAccountId,
+          taskType: marker.type,
+          runStatus: status || 'missing',
+          reason
+        });
+      }
+    }
+
+    if (snap.terminal_absorb?.status === 'running') {
+      const terminalMarker = resolvedMarkers.find((m) => m.type === 'terminal_absorb') || {};
+      const runId = Number(terminalMarker.runId || snap.terminal_absorb.run_id || 0);
+      const status = statuses.get(runId) || null;
+      changed = true;
+      if (status === 'completed') {
+        nextSnap.terminal_absorb = {
+          ...snap.terminal_absorb,
+          status: 'completed',
+          run_id: runId || undefined,
+          finished_at: snap.terminal_absorb.finished_at || recoveredAt,
+          last_stale_recovered_at: recoveredAt,
+          last_stale_recover_reason: reason
+        };
+      } else {
+        delete nextSnap.terminal_absorb;
+        nextSnap.terminal_absorb_last_stale_run_id = runId || null;
+        nextSnap.terminal_absorb_last_stale_run_status = status || 'missing';
+        nextSnap.terminal_absorb_last_stale_recovered_at = recoveredAt;
+        nextSnap.terminal_absorb_last_stale_recover_reason = reason;
+      }
+    }
+
+    if (snap.reconcile?.status === 'running') {
+      const reconcileMarker = resolvedMarkers.find((m) => m.type === 'reconcile') || {};
+      const runId = Number(reconcileMarker.runId || snap.reconcile.run_id || 0);
+      const status = statuses.get(runId) || null;
+      changed = true;
+      if (status === 'completed') {
+        nextSnap.reconcile = {
+          ...snap.reconcile,
+          status: 'completed',
+          run_id: runId || undefined,
+          finished_at: snap.reconcile.finished_at || recoveredAt,
+          last_stale_recovered_at: recoveredAt,
+          last_stale_recover_reason: reason
+        };
+      } else {
+        nextSnap.reconcile = {
+          ...snap.reconcile,
+          status: 'failed',
+          run_id: runId || null,
+          reason: 'stale_running_recovered',
+          run_status: status || 'missing',
+          recovered_at: recoveredAt,
+          recover_reason: reason
+        };
+      }
+    }
+
+    if (!changed) return false;
+    await this.#updateSlotRunSnapshot(slotRun.id, nextSnap);
+    console.warn(`[plan-dispatcher] recovered stale running snapshot task(s) for slot_run ${slotRun.id}`);
+    return true;
+  }
+
+  async #fetchActiveRunsForSlot(slotRunId) {
+    if (!slotRunId) return [];
+    const result = await this.pool.query(
+      `select id, status, mode, job_id
+       from sourcing_runs
+       where plan_slot_run_id = $1
+         and status in ('pending', 'running')
+       order by id desc`,
+      [slotRunId]
+    );
+    return (result.rows || []).map((row) => ({
+      id: Number(row.id),
+      status: row.status,
+      mode: row.mode,
+      job_id: row.job_id == null ? null : Number(row.job_id)
+    }));
+  }
+
+  async #fetchRunStatuses(runIds) {
+    if (!runIds || runIds.length === 0) return new Map();
+    const result = await this.pool.query(
+      `select id, status from sourcing_runs where id = any($1::bigint[])`,
+      [runIds]
+    );
+    return new Map((result.rows || []).map((row) => [Number(row.id), row.status]));
+  }
+
+  #resolveStaleMarkerRunId({ marker, snap, activeRuns }) {
+    if (!marker || !activeRuns || activeRuns.length === 0) return 0;
+    if (marker.type === 'job') {
+      const jobId = Number(marker.job?.job_id || 0);
+      const slotType = snap.slot_type;
+      const exact = activeRuns.find((row) =>
+        Number(row.job_id) === jobId && (!slotType || row.mode === slotType)
+      );
+      if (exact) return Number(exact.id);
+      const byJob = activeRuns.find((row) => Number(row.job_id) === jobId);
+      return byJob ? Number(byJob.id) : 0;
+    }
+    if (marker.type === 'reconcile') {
+      const reconcile = activeRuns.find((row) => row.mode === 'reconcile');
+      return reconcile ? Number(reconcile.id) : 0;
+    }
+    if (marker.type === 'terminal_absorb') {
+      const ordered = computeJobOrder(snap.jobs || [], 'greeting');
+      const ownerJobId = Number(ordered[0]?.job_id || 0);
+      const byOwner = activeRuns.find((row) =>
+        row.mode !== 'reconcile' && (!ownerJobId || Number(row.job_id) === ownerJobId)
+      );
+      if (byOwner) return Number(byOwner.id);
+      const nonReconcile = activeRuns.find((row) => row.mode !== 'reconcile');
+      return nonReconcile ? Number(nonReconcile.id) : 0;
+    }
+    return 0;
+  }
+
+  #clearRunningJobFields(job) {
+    const next = { ...job };
+    delete next.run_id;
+    delete next.started_at;
+    delete next.finished_at;
+    return next;
+  }
+
+  async #failStaleRecoveredRun({ runId, slotRun, hrAccountId, taskType, runStatus, reason }) {
+    if (!runId || typeof this.agentService?.failRun !== 'function') return;
+    try {
+      await this.agentService.failRun({
+        runId,
+        eventId: `plan-stale-running-recovered:${slotRun.id}:${taskType}:${runId}`,
+        occurredAt: new Date().toISOString(),
+        message: 'stale_running_recovered_after_restart',
+        payload: {
+          planSlotRunId: slotRun.id,
+          slotId: slotRun.slot_id,
+          hrAccountId,
+          taskType,
+          runStatus,
+          reason
+        }
+      });
+    } catch (err) {
+      console.warn(`[plan-dispatcher] failRun for stale ${taskType} run ${runId} failed: ${err.message}`);
+    }
   }
 
   // 时段已结束的兜底：把今天 Greeting/Followup 中仍 running 的 slot_run 关掉。
@@ -1066,7 +1335,10 @@ class PlanDispatcherService {
         cleared.inbox_drain_last_skip_reason = 'no_unread_precheck';
         await this.#updateSlotRunSnapshot(slotRun.id, cleared);
       }
-      return true;
+      // periodic drain 是 opportunistic 预检：无未读时不能吃掉当前 tick，
+      // 否则 greeting slot 会每分钟被“无红点预检”短路，直到时段结束仍没打招呼。
+      // pending drain 则仍返回 true，因为本 tick 的职责就是清掉抢占标记。
+      return trigger !== 'periodic';
     }
 
     // 没 followup loop 服务 (旧 deployment / 测试) → 清标记直接退出,避免永远卡在

@@ -156,7 +156,7 @@ test('buildSnapshotJobs greeting 带 allocation_target，followup 为 null', () 
 
 // ── 服务级：tickForHr 关键路径 ─────────────────────────────────────────
 
-function makeFakePool({ activePlans = [], bossAccountId = 200, slotRunRow = null, jobsByJobId = new Map(), hrActiveJobs = [], drainPendingCarry = null, workConfig = null } = {}) {
+function makeFakePool({ activePlans = [], bossAccountId = 200, slotRunRow = null, jobsByJobId = new Map(), hrActiveJobs = [], drainPendingCarry = null, workConfig = null, sourcingRunsById = new Map(), activeRunsBySlotRunId = new Map() } = {}) {
   const calls = [];
   // mutable holder so tests can mutate snapshot via update statements (mirroring real pool)
   const state = { slotRunRow };
@@ -177,6 +177,20 @@ function makeFakePool({ activePlans = [], bossAccountId = 200, slotRunRow = null
       }
       if (/^select \* from plan_slot_runs/i.test(trimmed)) {
         return { rows: state.slotRunRow ? [state.slotRunRow] : [] };
+      }
+      if (/^select id, status from sourcing_runs where id = any/i.test(trimmed)) {
+        const ids = params[0] || [];
+        return {
+          rows: ids
+            .map((id) => {
+              const status = sourcingRunsById.get(Number(id));
+              return status ? { id: Number(id), status } : null;
+            })
+            .filter(Boolean)
+        };
+      }
+      if (/^select id, status, mode, job_id from sourcing_runs where plan_slot_run_id/i.test(trimmed)) {
+        return { rows: activeRunsBySlotRunId.get(Number(params[0])) || [] };
       }
       // closeStaleRunningSlotRuns 的探测查询
       if (/^select id from plan_slot_runs/i.test(trimmed)) {
@@ -305,6 +319,70 @@ test('tickForHr：taskLock 已被占用时直接 return false', async () => {
   const taskLock = { isBusy: () => true };
   const dispatcher = new PlanDispatcherService({ pool, planService, agentService: {}, taskLock });
   assert.equal(await dispatcher.tickForHr(42, new Date()), false);
+});
+
+test('tickForHr：服务重启后恢复 snapshot 中遗留 running job，避免卡住后续任务', async () => {
+  const todaySlot = {
+    id: 10,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [{ job_id: 100, allocation: 6, position: 0 }]
+  };
+  const slotRunRow = {
+    id: 5560,
+    slot_id: 10,
+    plan_id: 1,
+    is_terminal: true,
+    status: 'running',
+    snapshot: {
+      slot_type: 'greeting',
+      is_terminal: true,
+      jobs: [
+        {
+          job_id: 100,
+          allocation_target: 6,
+          allocation_original: 5,
+          position: 0,
+          status: 'running',
+          started_at: '2026-05-25T06:20:10.739Z'
+        }
+      ]
+    }
+  };
+  const planService = {
+    async getPlanByBossAccountId() {
+      return { id: 1, status: 'active', slots: [todaySlot] };
+    }
+  };
+  const failedRuns = [];
+  const agentService = {
+    async failRun(args) { failedRuns.push(args); return { ok: true, status: 'failed' }; }
+  };
+  const taskLock = {
+    isBusy: () => false
+  };
+  const pool = makeFakePool({
+    bossAccountId: 200,
+    slotRunRow,
+    activeRunsBySlotRunId: new Map([[5560, [
+      { id: 556, status: 'running', mode: 'greeting', job_id: 100 }
+    ]]])
+  });
+  const dispatcher = new PlanDispatcherService({ pool, planService, agentService, taskLock });
+
+  const handled = await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
+
+  assert.equal(handled, true, '本 tick 应只做恢复，下一 tick 再继续派单');
+  assert.equal(failedRuns.length, 1);
+  assert.equal(failedRuns[0].runId, 556);
+  assert.match(failedRuns[0].message, /stale_running_recovered/);
+  const recoveredJob = pool.state.slotRunRow.snapshot.jobs[0];
+  assert.equal(recoveredJob.status, 'pending');
+  assert.equal(recoveredJob.run_id, undefined);
+  assert.equal(recoveredJob.last_stale_run_id, 556);
+  assert.equal(recoveredJob.last_stale_recover_reason, 'server_restarted_or_process_lost');
 });
 
 test('tickForHr：传入正在 running 的 slot_run，pending 的 job 会被推进', async () => {
@@ -729,7 +807,7 @@ test('tickForHr 工作时间空挡:定时触发 HR 级 inbox_drain', async () =>
   assert.equal(events.find((e) => e.eventType === 'plan_inbox_drain_started')?.payload.trigger, 'periodic');
 });
 
-test('tickForHr periodic inbox_drain 前置预检:无未读则不进入 followup loop', async () => {
+test('tickForHr periodic inbox_drain 前置预检:无未读则不进入 followup loop,并继续执行打招呼', async () => {
   const todaySlot = {
     id: 10,
     slot_type: 'greeting',
@@ -752,8 +830,9 @@ test('tickForHr periodic inbox_drain 前置预检:无未读则不进入 followup
     }
   });
   let peekCalled = 0;
-  let createRunCalled = 0;
+  const createRunPayloads = [];
   const followupCalls = [];
+  const sourceCalls = [];
   const dispatcher = new PlanDispatcherService({
     pool,
     planService,
@@ -763,10 +842,13 @@ test('tickForHr periodic inbox_drain 前置预检:无未读则不进入 followup
         peekCalled += 1;
         return { ok: true, count: 0, probe: 'menu-chat-badge', raw: null };
       },
-      async createRun() { createRunCalled += 1; return { id: 66666 }; },
+      async createRun(payload) { createRunPayloads.push(payload); return { id: 66666, ...payload }; },
       async recordRunEvent() {},
       async markRunStarted() { return { ok: true, updated: 1 }; },
       async _getJobNanobotContext(jobKey) { return { jobKey, jobName: jobKey, bossEncryptJobId: 'enc-a' }; }
+    },
+    sourceLoopService: {
+      async run(args) { sourceCalls.push(args); return { ok: true, stats: { greeted: 1 } }; }
     },
     followupLoopService: {
       async run(args) { followupCalls.push(args); return { ok: true, stats: { processed: 0 } }; }
@@ -774,12 +856,14 @@ test('tickForHr periodic inbox_drain 前置预检:无未读则不进入 followup
     rng: () => 0.5
   });
 
-  const handled = await dispatcher.tickForHr(42, new Date(2026, 0, 7, 12, 0));
+  const handled = await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
 
   assert.equal(handled, true);
   assert.equal(peekCalled, 1, '必须先轻量读取沟通红点');
-  assert.equal(createRunCalled, 0, '无未读时不创建 inbox_drain run');
   assert.equal(followupCalls.length, 0, '无未读时不跳转沟通页跑消红点');
+  assert.equal(sourceCalls.length, 1, '无未读预检不能吃掉本 tick,应该继续执行打招呼');
+  assert.equal(createRunPayloads.length, 1, '只应创建 source run,不应创建 inbox_drain run');
+  assert.equal(createRunPayloads[0].mode, 'greeting');
 });
 
 test('tickForHr 工作时间内 periodic inbox_drain 按 1 分钟间隔节流', async () => {
@@ -1620,6 +1704,153 @@ test('tickForHr 末段查漏补缺：absorb completed + 注入 reconcileLoopServ
     /^update plan_slot_runs set status = 'completed'/i.test(c.sql) && c.params[0] === 8881
   );
   assert.ok(markCompleted);
+});
+
+test('tickForHr 末段补打完成后先释放锁再启动末段查漏补缺', async () => {
+  const todaySlot = {
+    id: 10,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const slotRunRow = {
+    id: 8891,
+    slot_id: 10,
+    plan_id: 1,
+    is_terminal: true,
+    status: 'running',
+    snapshot: {
+      slot_type: 'greeting',
+      is_terminal: true,
+      jobs: [{ job_id: 100, allocation_target: 20, position: 0, status: 'completed' }]
+    }
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
+  };
+  const pool = makeFakePool({
+    bossAccountId: 200,
+    slotRunRow,
+    jobsByJobId: new Map([[100, 'JOB_KEY_A']])
+  });
+
+  let nextRunId = 7000;
+  const reconcileRunCalls = [];
+  const lockEvents = [];
+  let lockHolder = null;
+  const taskLock = {
+    isBusy: () => false,
+    tryAcquire({ runId, taskType }) {
+      lockEvents.push(`acquire:${taskType}:${runId}:holder=${lockHolder || ''}`);
+      if (lockHolder) return false;
+      lockHolder = runId;
+      return true;
+    },
+    release(runId) {
+      lockEvents.push(`release:${runId}`);
+      if (lockHolder === runId) lockHolder = null;
+    },
+    heartbeat: () => true
+  };
+  const agentService = {
+    async createRun(args) { return { id: ++nextRunId, runKey: args.runKey }; },
+    async recordRunEvent() {},
+    async markRunStarted() {},
+    async _resolveRunnerForRun() { return { runner: null, instanceId: null }; }
+  };
+  const sourceLoopService = {
+    async run() { return { ok: true, stats: { greeted: 0 } }; }
+  };
+  const reconcileLoopService = {
+    async run(args) {
+      reconcileRunCalls.push(args);
+      return { ok: true, stats: { labelsVisited: 1 } };
+    }
+  };
+
+  const dispatcher = new PlanDispatcherService({
+    pool,
+    planService,
+    agentService,
+    sourceLoopService,
+    reconcileLoopService,
+    taskLock
+  });
+  const handled = await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
+
+  assert.equal(handled, true);
+  assert.equal(reconcileRunCalls.length, 1, 'terminal_absorb 释放锁后 reconcile 应能立即启动');
+  assert.ok(
+    lockEvents.indexOf('release:7001') < lockEvents.findIndex((e) => e.startsWith('acquire:reconcile:7002')),
+    `expected absorb lock release before reconcile acquire, got ${JSON.stringify(lockEvents)}`
+  );
+  const lastUpdate = pool.calls.filter((c) => /^update plan_slot_runs set snapshot/i.test(c.sql)).slice(-1)[0];
+  assert.equal(lastUpdate?.params?.[1]?.reconcile?.status, 'completed');
+});
+
+test('tickForHr 末段查漏补缺：创建 run 后抢锁失败必须标记 run failed', async () => {
+  const todaySlot = {
+    id: 10,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const slotRunRow = {
+    id: 8892,
+    slot_id: 10,
+    plan_id: 1,
+    is_terminal: true,
+    status: 'running',
+    snapshot: {
+      slot_type: 'greeting',
+      is_terminal: true,
+      jobs: [{ job_id: 100, allocation_target: 20, position: 0, status: 'completed' }],
+      terminal_absorb: { status: 'completed', run_id: 5555 }
+    }
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
+  };
+  const pool = makeFakePool({
+    bossAccountId: 200,
+    slotRunRow,
+    jobsByJobId: new Map([[100, 'JOB_KEY_A']])
+  });
+
+  const failedRuns = [];
+  const agentService = {
+    async createRun(args) { return { id: 6002, runKey: args.runKey }; },
+    async recordRunEvent() {},
+    async markRunStarted() {},
+    async failRun(args) { failedRuns.push(args); return { ok: true, status: 'failed' }; },
+    async _resolveRunnerForRun() { return { runner: null, instanceId: null }; }
+  };
+  const reconcileLoopService = {
+    async run() { throw new Error('should_not_run_without_lock'); }
+  };
+  const taskLock = {
+    isBusy: () => false,
+    tryAcquire: () => false,
+    release: () => {}
+  };
+
+  const dispatcher = new PlanDispatcherService({
+    pool,
+    planService,
+    agentService,
+    reconcileLoopService,
+    taskLock
+  });
+  const handled = await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
+
+  assert.equal(handled, true, 'reconcile 是 best-effort，抢锁失败也应收尾 slot');
+  assert.equal(failedRuns.length, 1, '创建出的 reconcile run 不能停留 pending');
+  assert.equal(failedRuns[0].runId, 6002);
+  assert.equal(failedRuns[0].message, 'task_already_running');
 });
 
 test('tickForHr 末段查漏补缺：reconcile.status=running → 本 tick 不重入', async () => {
