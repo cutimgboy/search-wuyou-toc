@@ -9,9 +9,12 @@ const {
   getUrl,
   evaluateJson,
   bossFetch,
+  selectChatUnreadFilter,
   clickRecommendPager,
   clickRecommendGreet,
   clickRecommendGreetByCoords,
+  selectRecommendJob,
+  applyRecommendFilters,
   inspectRecommendState,
   inspectRecommendDetail,
   openChatThread,
@@ -32,6 +35,19 @@ const {
   markCandidateUnfit,
   buildRecommendQuotaStateExpression
 } = require('../src/services/boss-browser-commands');
+
+async function withImmediateTimers(fn) {
+  const originalSetTimeout = global.setTimeout;
+  global.setTimeout = (callback, _ms, ...args) => {
+    callback(...args);
+    return 0;
+  };
+  try {
+    return await fn();
+  } finally {
+    global.setTimeout = originalSetTimeout;
+  }
+}
 
 test('getUrl reads the current URL from the bound target', async () => {
   const calls = [];
@@ -67,6 +83,90 @@ test('evaluateJson parses JSON returned from Runtime.evaluate', async () => {
   });
 
   assert.deepEqual(result, { ok: true, count: 2 });
+});
+
+test('applyRecommendFilters verifies the confirm click collapses the filter panel', async () => {
+  const clicks = [];
+  const panelStates = [{ ok: true, expanded: false }];
+  const cdpClient = {
+    evaluate: async ({ expression }) => {
+      let payload;
+      if (expression.includes('filter_label_not_found') && expression.includes('.filter-label')) {
+        payload = { ok: true, x: 100, y: 40 };
+      } else if (expression.includes("const items = recDoc?.querySelectorAll('.filter-item')")) {
+        payload = { ok: true, itemCount: 13 };
+      } else if (expression.includes('row_not_found')) {
+        payload = { ok: true, found: true, x: 120, y: 240 };
+      } else if (expression.includes('recommend_filter_confirm_find_error')) {
+        payload = { ok: true, found: true, x: 220, y: 320 };
+      } else if (expression.includes('recommend_filter_panel_state_error')) {
+        payload = panelStates.shift();
+      } else {
+        throw new Error(`unexpected expression: ${expression.slice(0, 120)}`);
+      }
+      return { type: 'string', value: JSON.stringify(payload) };
+    },
+    dispatchMouseClick: async (payload) => {
+      clicks.push(payload);
+    }
+  };
+
+  const result = await withImmediateTimers(() => applyRecommendFilters({
+    cdpClient,
+    targetId: 'target-1',
+    filters: { degree: '大专' }
+  }));
+
+  assert.equal(result.ok, true);
+  assert.equal(result.confirm.verifiedClosed, true);
+  assert.equal(result.confirm.fallbackUsed, false);
+  assert.equal(clicks.length, 3);
+  assert.deepEqual(clicks[2], { targetId: 'target-1', urlPrefix: undefined, x: 220, y: 320 });
+});
+
+test('applyRecommendFilters throws and closes panel when confirm click is not verified', async () => {
+  const clicks = [];
+  const panelStates = [
+    { ok: true, expanded: true },
+    { ok: true, expanded: true }
+  ];
+  const cdpClient = {
+    evaluate: async ({ expression }) => {
+      let payload;
+      if (expression.includes('recommend_filter_panel_close_probe_error')) {
+        payload = { ok: true, alreadyClosed: false, x: 88, y: 44 };
+      } else if (expression.includes('filter_label_not_found') && expression.includes('.filter-label')) {
+        payload = { ok: true, x: 100, y: 40 };
+      } else if (expression.includes("const items = recDoc?.querySelectorAll('.filter-item')")) {
+        payload = { ok: true, itemCount: 13 };
+      } else if (expression.includes('row_not_found')) {
+        payload = { ok: true, found: true, x: 120, y: 240 };
+      } else if (expression.includes('recommend_filter_confirm_find_error')) {
+        payload = { ok: true, found: true, x: 220, y: 320 };
+      } else if (expression.includes('recommend_filter_panel_state_error')) {
+        payload = panelStates.shift();
+      } else if (expression.includes('recommend_filter_confirm_dom_click_error')) {
+        payload = { ok: true, clicked: true };
+      } else {
+        throw new Error(`unexpected expression: ${expression.slice(0, 120)}`);
+      }
+      return { type: 'string', value: JSON.stringify(payload) };
+    },
+    dispatchMouseClick: async (payload) => {
+      clicks.push(payload);
+    }
+  };
+
+  await assert.rejects(
+    () => withImmediateTimers(() => applyRecommendFilters({
+      cdpClient,
+      targetId: 'target-1',
+      filters: { degree: '大专' }
+    })),
+    /recommend_filter_confirm_unverified/
+  );
+
+  assert.deepEqual(clicks.at(-1), { targetId: 'target-1', urlPrefix: undefined, x: 88, y: 44 });
 });
 
 test('bossFetch returns the structured browser payload on success', async () => {
@@ -171,6 +271,44 @@ test('bossFetch normalizes timeout errors', async () => {
     }),
     /boss_api_timeout/
   );
+});
+
+test('selectChatUnreadFilter surfaces unverified click state instead of assuming success', async () => {
+  let expression = '';
+  const cdpClient = {
+    evaluate: async (payload) => {
+      expression = payload.expression;
+      return {
+        type: 'string',
+        value: JSON.stringify({ ok: false, reason: 'boss_chat_unread_filter_unverified' })
+      };
+    }
+  };
+
+  await assert.rejects(
+    () => selectChatUnreadFilter({ cdpClient, targetId: 'target-1' }),
+    /boss_chat_unread_filter_unverified/
+  );
+  assert.match(expression, /classList\.contains\('active'\)/);
+});
+
+test('selectRecommendJob surfaces unverified selection state instead of assuming success', async () => {
+  let expression = '';
+  const cdpClient = {
+    evaluate: async (payload) => {
+      expression = payload.expression;
+      return {
+        type: 'string',
+        value: JSON.stringify({ ok: false, reason: 'boss_recommend_job_select_unverified' })
+      };
+    }
+  };
+
+  await assert.rejects(
+    () => selectRecommendJob({ cdpClient, targetId: 'target-1', jobName: '客服' }),
+    /boss_recommend_job_select_unverified/
+  );
+  assert.match(expression, /classList\.contains\('curr'\)/);
 });
 
 test('clickRecommendPager dispatches a real mouse click at the detected pager center', async () => {

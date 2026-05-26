@@ -1675,7 +1675,31 @@ function buildSelectChatJobFilterExpression({ jobName }) {
       }
 
       match.click();
-      return JSON.stringify({ ok: true, selected: (match.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60) });
+
+      let verified = false;
+      for (let i = 0; i < 10; i++) {
+        await new Promise((r) => setTimeout(r, 200));
+        const currentLabel = (label?.textContent || chatTopJob.querySelector('.ui-dropmenu-label')?.textContent || '').replace(/\\s+/g, ' ').trim();
+        const selectedItem = Array.from(chatTopJob.querySelectorAll('.ui-dropmenu-list li')).find((li) => {
+          const cls = li.className || '';
+          return /active|curr|selected/.test(cls) && (li.textContent || '').replace(/\\s+/g, ' ').trim().includes(targetJobName);
+        });
+        if ((targetJobName && currentLabel.includes(targetJobName)) || selectedItem) {
+          verified = true;
+          break;
+        }
+      }
+
+      if (!verified) {
+        return JSON.stringify({
+          ok: false,
+          reason: 'boss_chat_job_filter_unverified',
+          selected: (match.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60),
+          label: (label?.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 80)
+        });
+      }
+
+      return JSON.stringify({ ok: true, selected: (match.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60), verified: true });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_chat_job_filter_error:' + (err && err.message || String(err)) });
     }
@@ -1757,7 +1781,7 @@ async function selectChatUnreadFilter({
 }
 
 function buildSelectChatUnreadFilterExpression() {
-  return `(() => {
+  return `(async () => {
     try {
       const filterLeft = document.querySelector('.chat-message-filter-left');
       if (!filterLeft) {
@@ -1775,7 +1799,13 @@ function buildSelectChatUnreadFilterExpression() {
       }
 
       unreadSpan.click();
-      return JSON.stringify({ ok: true, alreadyActive: false });
+      for (let i = 0; i < 10; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        if (unreadSpan.classList.contains('active')) {
+          return JSON.stringify({ ok: true, alreadyActive: false, verified: true });
+        }
+      }
+      return JSON.stringify({ ok: false, reason: 'boss_chat_unread_filter_unverified' });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_chat_unread_filter_error:' + (err && err.message || String(err)) });
     }
@@ -1833,7 +1863,7 @@ async function selectChatLabelFilter({
 }
 
 function buildSelectChatLabelFilterExpression({ labelText }) {
-  return `(() => {
+  return `(async () => {
     try {
       const target = ${JSON.stringify(labelText)};
       const items = Array.from(document.querySelectorAll('.chat-label-item'));
@@ -1846,7 +1876,13 @@ function buildSelectChatLabelFilterExpression({ labelText }) {
         return JSON.stringify({ ok: true, alreadyActive: true, label: target });
       }
       match.click();
-      return JSON.stringify({ ok: true, alreadyActive: false, label: target });
+      for (let i = 0; i < 10; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        if (match.classList && match.classList.contains('selected')) {
+          return JSON.stringify({ ok: true, alreadyActive: false, label: target, verified: true });
+        }
+      }
+      return JSON.stringify({ ok: false, reason: 'boss_chat_label_filter_unverified', label: target });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_chat_label_filter_error:' + (err && err.message || String(err)) });
     }
@@ -1854,7 +1890,7 @@ function buildSelectChatLabelFilterExpression({ labelText }) {
 }
 
 function buildSelectChatAllFilterExpression() {
-  return `(() => {
+  return `(async () => {
     try {
       const filterLeft = document.querySelector('.chat-message-filter-left');
       if (!filterLeft) {
@@ -1872,7 +1908,13 @@ function buildSelectChatAllFilterExpression() {
       }
 
       allSpan.click();
-      return JSON.stringify({ ok: true, alreadyActive: false });
+      for (let i = 0; i < 10; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        if (allSpan.classList.contains('active')) {
+          return JSON.stringify({ ok: true, alreadyActive: false, verified: true });
+        }
+      }
+      return JSON.stringify({ ok: false, reason: 'boss_chat_all_filter_unverified' });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_chat_all_filter_error:' + (err && err.message || String(err)) });
     }
@@ -3758,7 +3800,7 @@ async function selectRecommendJob({
 }
 
 function buildSelectRecommendJobExpression({ jobName, jobId = null }) {
-  return `(() => {
+  return `(async () => {
     try {
       const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
       const recDoc = recFrame?.contentDocument;
@@ -3885,7 +3927,20 @@ function buildSelectRecommendJobExpression({ jobName, jobId = null }) {
       }
 
       target.click();
-      return JSON.stringify({ ok: true, alreadySelected: false, selected: selectedText, selectedId, matchedBy });
+      for (let i = 0; i < 10; i++) {
+        await new Promise((r) => setTimeout(r, 150));
+        if (target.classList.contains('curr')) {
+          return JSON.stringify({ ok: true, alreadySelected: false, selected: selectedText, selectedId, matchedBy, verified: true });
+        }
+      }
+
+      return JSON.stringify({
+        ok: false,
+        reason: 'boss_recommend_job_select_unverified',
+        selected: selectedText,
+        selectedId,
+        matchedBy
+      });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_recommend_job_select_error:' + (err && err.message || String(err)) });
     }
@@ -5013,8 +5068,145 @@ async function applyRecommendFilters({
     }
   }
 
-  // Step 3: Click "确定" button (.btn with text 确定 inside filter panel)
+  // Step 3: Click "确定" button and verify the filter panel actually collapsed.
+  // Production failure mode (Linux/Xvfb): the coordinate click can miss while
+  // applyRecommendFilters still returned success, leaving .filter-panel over the
+  // candidate list; the next candidate click then reports "popup not opened".
   const confirmResult = await evaluateJson({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expression: buildFindRecommendFilterConfirmExpr()
+  });
+
+  if (!confirmResult?.ok || !confirmResult?.found) {
+    await closeRecommendFilterPanelBestEffort({ cdpClient, targetId, urlPrefix });
+    throw new Error(confirmResult?.reason || 'recommend_filter_confirm_not_found');
+  }
+
+  await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: confirmResult.x, y: confirmResult.y });
+  await randomDelay(800, 1200);
+
+  let panelState = await inspectRecommendFilterPanelState({ cdpClient, targetId, urlPrefix });
+  let confirmFallbackUsed = false;
+  if (panelState?.expanded) {
+    const fallbackResult = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: buildDomClickRecommendFilterConfirmExpr()
+    });
+    confirmFallbackUsed = true;
+    if (fallbackResult?.ok && fallbackResult?.clicked) {
+      await randomDelay(800, 1200);
+      panelState = await inspectRecommendFilterPanelState({ cdpClient, targetId, urlPrefix });
+    }
+  }
+
+  if (panelState?.expanded) {
+    await closeRecommendFilterPanelBestEffort({ cdpClient, targetId, urlPrefix });
+    throw new Error('recommend_filter_confirm_unverified');
+  }
+
+  // Wait for candidate list to refresh after filter apply.
+  await randomDelay(1700, 2800);
+
+  return {
+    ok: true,
+    applied: true,
+    filters: applied,
+    confirm: {
+      verifiedClosed: true,
+      fallbackUsed: confirmFallbackUsed
+    }
+  };
+}
+
+function buildFindRecommendFilterConfirmExpr() {
+  return `(() => {
+    try {
+      const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
+      const recDoc = recFrame?.contentDocument;
+      if (!recFrame || !recDoc) return JSON.stringify({ ok: false, reason: 'frame_unavailable' });
+      const panel = recDoc.querySelector('.filter-panel')
+        || recDoc.querySelector('.fl.recommend-filter.op-filter')
+        || recDoc.querySelector('.recommend-filter');
+      if (!panel) return JSON.stringify({ ok: false, found: false, reason: 'recommend_filter_confirm_panel_gone' });
+      const btns = Array.from(panel.querySelectorAll('.btn'));
+      const confirm = btns.find((b) => {
+        const text = (b.textContent || '').replace(/\\s+/g, '').trim();
+        return (text === '确定' || text === '确认') && b.offsetWidth > 0 && b.offsetHeight > 0;
+      });
+      if (!confirm) {
+        return JSON.stringify({
+          ok: false,
+          found: false,
+          reason: 'recommend_filter_confirm_btn_not_found',
+          buttons: btns.map((b) => ({
+            text: (b.textContent || '').replace(/\\s+/g, '').trim(),
+            width: b.offsetWidth,
+            height: b.offsetHeight,
+            className: b.className || ''
+          })).slice(0, 8)
+        });
+      }
+      confirm.scrollIntoView({ behavior: 'auto', block: 'center' });
+      const frameRect = recFrame.getBoundingClientRect();
+      const btnRect = confirm.getBoundingClientRect();
+      const x = btnRect.left + btnRect.width / 2;
+      const y = btnRect.top + btnRect.height / 2;
+      const hit = recDoc.elementFromPoint(x, y);
+      if (hit && hit !== confirm && !confirm.contains(hit) && !hit.contains(confirm)) {
+        return JSON.stringify({
+          ok: false,
+          found: true,
+          reason: 'recommend_filter_confirm_obscured',
+          hitText: (hit.textContent || '').replace(/\\s+/g, '').trim().slice(0, 80),
+          hitClass: hit.className || ''
+        });
+      }
+      return JSON.stringify({
+        ok: true,
+        found: true,
+        x: frameRect.left + x,
+        y: frameRect.top + y
+      });
+    } catch (err) {
+      return JSON.stringify({ ok: false, reason: 'recommend_filter_confirm_find_error:' + (err && err.message || String(err)) });
+    }
+  })()`;
+}
+
+function buildDomClickRecommendFilterConfirmExpr() {
+  return `(() => {
+    try {
+      const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
+      const recDoc = recFrame?.contentDocument;
+      if (!recFrame || !recDoc) return JSON.stringify({ ok: false, reason: 'frame_unavailable' });
+      const panel = recDoc.querySelector('.filter-panel')
+        || recDoc.querySelector('.fl.recommend-filter.op-filter')
+        || recDoc.querySelector('.recommend-filter');
+      if (!panel) return JSON.stringify({ ok: false, reason: 'recommend_filter_confirm_panel_gone' });
+      const confirm = Array.from(panel.querySelectorAll('.btn')).find((b) => {
+        const text = (b.textContent || '').replace(/\\s+/g, '').trim();
+        return (text === '确定' || text === '确认') && b.offsetWidth > 0 && b.offsetHeight > 0;
+      });
+      if (!confirm) return JSON.stringify({ ok: false, reason: 'recommend_filter_confirm_btn_not_found' });
+      confirm.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true, view: recDoc.defaultView }));
+      confirm.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, view: recDoc.defaultView }));
+      confirm.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: recDoc.defaultView, button: 0 }));
+      confirm.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: recDoc.defaultView, button: 0 }));
+      confirm.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: recDoc.defaultView, button: 0 }));
+      confirm.click();
+      return JSON.stringify({ ok: true, clicked: true });
+    } catch (err) {
+      return JSON.stringify({ ok: false, reason: 'recommend_filter_confirm_dom_click_error:' + (err && err.message || String(err)) });
+    }
+  })()`;
+}
+
+async function inspectRecommendFilterPanelState({ cdpClient, targetId, urlPrefix } = {}) {
+  return evaluateJson({
     cdpClient,
     targetId,
     urlPrefix,
@@ -5022,30 +5214,60 @@ async function applyRecommendFilters({
       try {
         const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
         const recDoc = recFrame?.contentDocument;
-        if (!recFrame || !recDoc) return JSON.stringify({ ok: false, reason: 'frame_unavailable' });
-        const panel = recDoc.querySelector('.fl.recommend-filter.op-filter') || recDoc.querySelector('.recommend-filter');
-        if (!panel) return JSON.stringify({ ok: false, found: false, reason: 'panel_gone' });
-        const btns = Array.from(panel.querySelectorAll('.btn'));
-        const confirm = btns.find(b => (b.textContent || '').trim() === '确定' && b.offsetWidth > 0);
-        if (!confirm) return JSON.stringify({ ok: false, found: false, reason: 'confirm_btn_not_found' });
-        confirm.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        const frameRect = recFrame.getBoundingClientRect();
-        const btnRect = confirm.getBoundingClientRect();
-        return JSON.stringify({ ok: true, found: true, x: frameRect.left + btnRect.left + btnRect.width / 2, y: frameRect.top + btnRect.top + btnRect.height / 2 });
-      } catch (err) { return JSON.stringify({ ok: false, reason: err.message }); }
+        if (!recFrame || !recDoc) return JSON.stringify({ ok: false, reason: 'frame_unavailable', expanded: false });
+        const panel = recDoc.querySelector('.filter-panel');
+        const expanded = !!(panel && panel.offsetWidth > 0 && panel.offsetHeight > 0 && recDoc.querySelectorAll('.filter-item').length > 0);
+        return JSON.stringify({ ok: true, expanded });
+      } catch (err) {
+        return JSON.stringify({ ok: false, reason: 'recommend_filter_panel_state_error:' + (err && err.message || String(err)), expanded: false });
+      }
     })()`
   });
+}
 
-  // Wait for scrollIntoView to settle before clicking confirm
-  await randomDelay(300, 500);
-
-  if (confirmResult?.ok && confirmResult?.found) {
-    await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: confirmResult.x, y: confirmResult.y });
-    // Wait for candidate list to refresh after filter apply
-    await randomDelay(2500, 4000);
+async function closeRecommendFilterPanelBestEffort({ cdpClient, targetId, urlPrefix } = {}) {
+  let closePoint = null;
+  try {
+    closePoint = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: `(() => {
+        try {
+          const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
+          const recDoc = recFrame?.contentDocument;
+          if (!recFrame || !recDoc) return JSON.stringify({ ok: false, reason: 'frame_unavailable' });
+          const panel = recDoc.querySelector('.filter-panel');
+          if (!panel || panel.offsetWidth <= 0 || panel.offsetHeight <= 0) return JSON.stringify({ ok: true, alreadyClosed: true });
+          const label = recDoc.querySelector('.filter-label');
+          if (!label || label.offsetWidth <= 0 || label.offsetHeight <= 0) return JSON.stringify({ ok: false, reason: 'filter_label_not_found' });
+          const frameRect = recFrame.getBoundingClientRect();
+          const labelRect = label.getBoundingClientRect();
+          return JSON.stringify({
+            ok: true,
+            alreadyClosed: false,
+            x: frameRect.left + labelRect.left + labelRect.width / 2,
+            y: frameRect.top + labelRect.top + labelRect.height / 2
+          });
+        } catch (err) {
+          return JSON.stringify({ ok: false, reason: 'recommend_filter_panel_close_probe_error:' + (err && err.message || String(err)) });
+        }
+      })()`
+    });
+  } catch (_) {
+    return { ok: false };
   }
 
-  return { ok: true, applied: true, filters: applied };
+  if (closePoint?.ok && !closePoint.alreadyClosed && Number.isFinite(closePoint.x) && Number.isFinite(closePoint.y)) {
+    try {
+      await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: closePoint.x, y: closePoint.y });
+      await randomDelay(300, 500);
+      return { ok: true, clicked: true };
+    } catch (_) {
+      return { ok: false };
+    }
+  }
+  return { ok: !!closePoint?.ok, alreadyClosed: !!closePoint?.alreadyClosed };
 }
 
 function buildApplyAgeFilterExpr(ageMin, ageMax) {
