@@ -1654,6 +1654,8 @@ window.i18n.registerLocale('en', {
   'agentSchedule.slot.total': 'Total {n}',
   'agentSchedule.slot.terminalAbsorbLabel': 'terminal absorb',
   'agentSchedule.slot.terminalAbsorbHint': 'Last greeting slot today — absorbs remaining quota',
+  'agentSchedule.slot.runningEditLocked': 'This slot is currently running. Edit core settings after it finishes.',
+  'agentSchedule.slot.runningDeleteLocked': 'This slot has a running task. Delete it after the task finishes.',
   'agentSchedule.slot.statePill.running': 'In progress',
   'agentSchedule.slot.statePill.completed': 'Done today',
   'agentSchedule.slot.statePill.pending': 'Pending today',

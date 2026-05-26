@@ -9729,17 +9729,23 @@ function renderAgentScheduleSlots() {
       const rowBg = isCurrent ? '#ecf0fe' : '#fff';
       const rowBorder = isCurrent ? '#423eec' : '#e5e5e5';
       const rowOpacity = isNotToday ? 0.55 : 1;
+      const rowCursor = isCurrent ? 'not-allowed' : 'pointer';
+      const rowTitle = isCurrent ? escapeHtml(tt('agentSchedule.slot.runningEditLocked')) : '';
+      const deleteTitle = isCurrent
+        ? escapeHtml(tt('agentSchedule.slot.runningDeleteLocked'))
+        : escapeHtml(tt('agentSchedule.slots.deleteSlotHint'));
+      const deleteColor = isCurrent ? '#a1a1a1' : '#ee3e34';
       const progressWidth = Math.round((stateInfo.progress || 0) * 100);
       const progressBar = `<div style="height:5px;border-radius:999px;background:#f3f3f3;overflow:hidden;"><div style="height:100%;background:#423eec;width:${progressWidth}%;"></div></div>`;
       return `
-        <div class="slot-item slot-item-hoverable" onclick="openPlanSlotDrawer('edit', ${slot.id})"
-             style="display:grid;grid-template-columns:110px 80px 1fr 110px 100px 28px;gap:10px;align-items:center;padding:10px 12px;border:1px solid ${rowBorder};border-radius:6px;background:${rowBg};cursor:pointer;margin-top:6px;opacity:${rowOpacity};position:relative;">
+        <div class="slot-item slot-item-hoverable" onclick="handlePlanSlotRowClick(${slot.id}, ${isCurrent ? 'true' : 'false'})" title="${rowTitle}"
+             style="display:grid;grid-template-columns:110px 80px 1fr 110px 100px 28px;gap:10px;align-items:center;padding:10px 12px;border:1px solid ${rowBorder};border-radius:6px;background:${rowBg};cursor:${rowCursor};margin-top:6px;opacity:${rowOpacity};position:relative;">
           <div style="font-weight:600;font-family:ui-monospace,monospace;">${escapeHtml(planMinuteToHHMM(slot.start_minute))}–${escapeHtml(planMinuteToHHMM(slot.end_minute))}</div>
           <div><span style="font-size:11px;padding:3px 8px;border-radius:999px;background:${typePillColor.bg};color:${typePillColor.fg};border:1px solid ${typePillColor.border};">${escapeHtml(tt(typePillKey))}</span></div>
           <div class="muted" style="font-size:12px;">${renderSlotJobsCell(slot, openJobs)}${isTerminalAbsorb && slot.slot_type === PLAN_SLOT_TYPE_GREETING ? ` · <span style="color:#92400e;" title="${escapeHtml(tt('agentSchedule.slot.terminalAbsorbHint'))}">⚑ ${escapeHtml(tt('agentSchedule.slot.terminalAbsorbLabel'))}</span>` : ''}</div>
           <div>${progressBar}</div>
           <div style="text-align:right;">${renderSlotStatePill(stateInfo)}</div>
-          <span class="slot-row-delete" onclick="event.stopPropagation();deleteSlot(${slot.id});" title="${escapeHtml(tt('agentSchedule.slots.deleteSlotHint'))}" style="opacity:0;transition:opacity 120ms;color:#ee3e34;font-size:14px;text-align:center;cursor:pointer;line-height:1;padding:4px;border-radius:4px;">🗑</span>
+          <span class="slot-row-delete" onclick="handlePlanSlotDeleteClick(event, ${slot.id}, ${isCurrent ? 'true' : 'false'});" title="${deleteTitle}" style="opacity:0;transition:opacity 120ms;color:${deleteColor};font-size:14px;text-align:center;cursor:${rowCursor};line-height:1;padding:4px;border-radius:4px;">🗑</span>
         </div>
       `;
     }).join('');
@@ -10154,6 +10160,23 @@ async function saveWorkHoursByDow() {
 }
 
 // ───────────────────────── slot CRUD ─────────────────────────
+
+function handlePlanSlotRowClick(slotId, locked = false) {
+  if (locked) {
+    alert(tt('agentSchedule.slot.runningEditLocked'));
+    return;
+  }
+  openPlanSlotDrawer('edit', slotId);
+}
+
+function handlePlanSlotDeleteClick(event, slotId, locked = false) {
+  event.stopPropagation();
+  if (locked) {
+    alert(tt('agentSchedule.slot.runningDeleteLocked'));
+    return;
+  }
+  deleteSlot(slotId);
+}
 
 async function reloadPlanData() {
   try {

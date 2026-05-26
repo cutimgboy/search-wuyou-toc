@@ -816,6 +816,62 @@ test('Bug #2 修复 — tickForHr 红点抢占 retry:cumulative_greeted 减扣 t
   assert.equal(sourceCalls[0].targetCount, 13, 'retry targetCount = allocation_target - cumulative_greeted');
 });
 
+test('tickForHr：当天 slot 从 followup 改为 greeting 时重建旧快照并按 allocation 传 targetCount', async () => {
+  const todaySlot = {
+    id: 10,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [{ job_id: 100, allocation: 50, position: 0 }]
+  };
+  const staleSlotRunRow = {
+    id: 1501,
+    slot_id: 10,
+    plan_id: 1,
+    is_terminal: false,
+    status: 'running',
+    snapshot: {
+      slot_type: 'followup',
+      start_minute: 600,
+      end_minute: 660,
+      jobs: [{ job_id: 100, allocation_target: null, allocation_original: null, position: 0, status: 'pending' }]
+    }
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
+  };
+  const pool = makeFakePool({
+    bossAccountId: 200,
+    slotRunRow: staleSlotRunRow,
+    jobsByJobId: new Map([[100, 'job_a']])
+  });
+  const sourceCalls = [];
+  const dispatcher = new PlanDispatcherService({
+    pool,
+    planService,
+    agentService: {
+      async createRun() { return { id: 12349 }; },
+      async recordRunEvent() {},
+      async markRunStarted() { return { ok: true, updated: 1 }; }
+    },
+    sourceLoopService: {
+      async run(args) {
+        sourceCalls.push(args);
+        return { ok: true, stats: { greeted: 50, achievedCount: 50 } };
+      }
+    },
+    rng: () => 0.5
+  });
+
+  await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
+
+  assert.equal(pool.state.slotRunRow.snapshot.slot_type, 'greeting');
+  assert.equal(pool.state.slotRunRow.snapshot.jobs[0].allocation_target, 50);
+  assert.equal(sourceCalls.length, 1);
+  assert.equal(sourceCalls[0].targetCount, 50);
+});
+
 test('tickForHr 工作时间空挡:定时触发 HR 级 inbox_drain', async () => {
   const todaySlot = {
     id: 10,

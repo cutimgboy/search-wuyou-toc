@@ -1655,6 +1655,8 @@ window.i18n.registerLocale('zh', {
   'agentSchedule.slot.total': '总数 {n}',
   'agentSchedule.slot.terminalAbsorbLabel': '末段补打',
   'agentSchedule.slot.terminalAbsorbHint': '今天最后一个打招呼时段：会吸收剩余配额',
+  'agentSchedule.slot.runningEditLocked': '当前时段正在执行中，核心配置需等任务结束后再修改',
+  'agentSchedule.slot.runningDeleteLocked': '当前有任务执行中，需等到任务结束后再删除',
   'agentSchedule.slot.statePill.running': '进行中',
   'agentSchedule.slot.statePill.completed': '今天已完成',
   'agentSchedule.slot.statePill.pending': '今天待执行',

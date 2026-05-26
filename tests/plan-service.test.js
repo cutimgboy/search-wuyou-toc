@@ -186,6 +186,22 @@ test('upsertSlot 不重叠：applicable_days 无交集即使时间区间相交�
   );
 });
 
+test('upsertSlot 拒绝修改正在执行中的 slot', async () => {
+  const planService = new PlanService({ pool: makePool({ runningSlot: true }) });
+  await assert.rejects(
+    () => planService.upsertSlot({
+      planId: 1,
+      slotId: 123,
+      slotType: 'greeting',
+      startMinute: 540,
+      endMinute: 600,
+      applicableDays: [false, true, false, false, false, false, false],
+      jobs: [{ jobId: 1, allocation: 5 }]
+    }),
+    (err) => err instanceof PlanValidationError && err.code === 'slot_running'
+  );
+});
+
 test('upsertSlot 拒绝时段超出工作时间', async () => {
   const planService = new PlanService({ pool: makePool() });
   await assert.rejects(

@@ -177,6 +177,10 @@ class PlanService {
       }
     }
 
+    if (slotId) {
+      await this.#assertSlotNotRunning(slotId, '当前时段正在执行中，核心配置需等任务结束后再修改');
+    }
+
     const overlapping = await this.#findOverlappingSlots({
       planId,
       excludeSlotId: slotId,
@@ -261,16 +265,7 @@ class PlanService {
 
   async deleteSlot(slotId) {
     if (!slotId) throw new PlanValidationError('missing_slot_id');
-    // 拒绝删除有正在执行的 plan_slot_run 的 slot
-    const running = await this.pool.query(
-      `select 1 from plan_slot_runs
-        where slot_id = $1 and status = 'running'
-        limit 1`,
-      [slotId]
-    );
-    if (running.rows[0]) {
-      throw new PlanValidationError('slot_running', '当前有任务执行中，需等到任务结束后再删除');
-    }
+    await this.#assertSlotNotRunning(slotId, '当前有任务执行中，需等到任务结束后再删除');
     const result = await this.pool.query(
       `delete from plan_slots where id = $1 returning id`,
       [slotId]
@@ -292,6 +287,18 @@ class PlanService {
   }
 
   // ── 内部 ───────────────────────────────────────────────────────────────
+
+  async #assertSlotNotRunning(slotId, message) {
+    const running = await this.pool.query(
+      `select 1 from plan_slot_runs
+        where slot_id = $1 and status = 'running'
+        limit 1`,
+      [slotId]
+    );
+    if (running.rows[0]) {
+      throw new PlanValidationError('slot_running', message);
+    }
+  }
 
   async #loadSlotsForPlan(planId) {
     const slots = await this.pool.query(

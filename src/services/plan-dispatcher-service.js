@@ -160,6 +160,48 @@ function buildSnapshotJobs({ slotJobs, slotType, rng = Math.random }) {
   }));
 }
 
+function shouldRebuildSlotRunForSlot(slotRun, slot) {
+  const snap = slotRun?.snapshot;
+  if (!snap || typeof snap !== 'object') return true;
+  if (snap.slot_type !== slot?.slot_type) return true;
+  if (snap.start_minute !== undefined && Number(snap.start_minute) !== Number(slot?.start_minute)) return true;
+  if (snap.end_minute !== undefined && Number(snap.end_minute) !== Number(slot?.end_minute)) return true;
+  if (Array.isArray(snap.applicable_days)
+    && JSON.stringify(normalizeApplicableDays(snap.applicable_days)) !== JSON.stringify(normalizeApplicableDays(slot?.applicable_days))) {
+    return true;
+  }
+  const snapshotJobs = Array.isArray(snap.jobs) ? snap.jobs : [];
+  const canCompareJobConfig = snapshotJobs.every((job) => Object.prototype.hasOwnProperty.call(job, 'allocation_original'));
+  if (!canCompareJobConfig) return false;
+  return JSON.stringify(snapshotJobConfigSignature(snap)) !== JSON.stringify(slotJobConfigSignature(slot));
+}
+
+function normalizeApplicableDays(days) {
+  return Array.from({ length: DOW_COUNT }, (_, index) => Boolean(days?.[index]));
+}
+
+function slotJobConfigSignature(slot) {
+  const slotType = slot?.slot_type;
+  return (slot?.jobs || [])
+    .map((job) => ({
+      job_id: Number(job.job_id),
+      position: Number(job.position || 0),
+      allocation_original: slotType === 'greeting' ? Number(job.allocation || 0) : null
+    }))
+    .sort((a, b) => a.job_id - b.job_id);
+}
+
+function snapshotJobConfigSignature(snapshot) {
+  const slotType = snapshot?.slot_type;
+  return (snapshot?.jobs || [])
+    .map((job) => ({
+      job_id: Number(job.job_id),
+      position: Number(job.position || 0),
+      allocation_original: slotType === 'greeting' ? Number(job.allocation_original || 0) : null
+    }))
+    .sort((a, b) => a.job_id - b.job_id);
+}
+
 function normalizeConcurrency(value, defaultValue) {
   const parsed = Math.floor(Number(value));
   if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -316,6 +358,22 @@ class PlanDispatcherService {
     const hasRunningJob = (slotRun.snapshot?.jobs || []).some((j) => j.status === 'running');
     if (hasRunningJob) {
       return false;
+    }
+
+    // 同一天已经生成过 plan_slot_runs 后，HR 可能把当前 slot 从 followup 改成
+    // greeting（或改 allocation / 岗位列表）。旧逻辑会复用旧 snapshot.jobs，
+    // 但执行类型却用 currentSlot.slot_type，形成“greeting + allocation_target=null”
+    // 的混合态，sourceLoop 只能回落到默认 targetCount=3。这里在没有正在跑的
+    // job 时废弃旧快照并按当前 slot 重新进入，保证执行类型和 allocation 同源。
+    if (shouldRebuildSlotRunForSlot(slotRun, currentSlot)) {
+      slotRun = await this.#replaceSlotRunForCurrentConfig({
+        slotRun,
+        slot: currentSlot,
+        todaySlots,
+        plan,
+        hrAccountId
+      });
+      if (!slotRun) return false;
     }
 
     // PRD §6.4.5 v3.2.1:drain 是 HR 全局任务,不绑定 slot 生命周期 —— 即便 slot_run
@@ -542,6 +600,23 @@ class PlanDispatcherService {
       [slot.id, plan.id, isTerminal, baseSnapshot]
     );
     return result.rows[0];
+  }
+
+  async #replaceSlotRunForCurrentConfig({ slotRun, slot, todaySlots, plan, hrAccountId }) {
+    const replacedSnapshot = {
+      ...(slotRun.snapshot || {}),
+      replaced_by_current_slot_config: true,
+      replaced_at: new Date().toISOString(),
+      replacement_reason: 'slot_config_changed_after_slot_run_created',
+      current_slot_type: slot.slot_type
+    };
+    await this.pool.query(
+      `update plan_slot_runs
+          set status = 'aborted', snapshot = $2, finished_at = now(), updated_at = now()
+        where id = $1`,
+      [slotRun.id, replacedSnapshot]
+    );
+    return await this.#enterSlot({ slot, todaySlots, plan, hrAccountId });
   }
 
   async #updateSlotRunSnapshot(slotRunId, nextSnapshot) {
