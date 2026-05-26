@@ -7,6 +7,8 @@ const {
   formatGuardStatus,
   buildCandidateTimeline,
   buildCandidateEvaluation,
+  buildCandidateSourceProfileRows,
+  buildResumeTextSections,
   buildResumePreviewUrl,
   isResumeDownloadable,
   buildCandidateDownloadQuery,
@@ -286,6 +288,47 @@ test('candidate UI helpers normalize followup model evaluation from workflow met
     '今日活跃且明确表达兴趣'
   ]);
   assert.deepEqual(evaluation.unsupportedFilters, ['jobIntent']);
+});
+
+test('candidate UI helpers expose list-card source profile rows for traceability', () => {
+  const rows = buildCandidateSourceProfileRows({
+    profile_metadata: {
+      sourceProfile: {
+        age: '24岁',
+        city: '北京',
+        expectedPosition: '服务（行业）',
+        salary: '1-6K',
+        tags: ['211院校'],
+        eduHistory: [{ time: '2020 - 2025', content: '北京中医药大学 中医学 本科' }]
+      }
+    }
+  });
+
+  assert.deepEqual(
+    rows.map((row) => [row.key, row.label, row.value, row.layout]),
+    [
+      ['age', '年龄', '24岁', 'compact'],
+      ['city', '期望城市', '北京', 'compact'],
+      ['expectedPosition', '期望职位', '服务（行业）', 'compact'],
+      ['salary', '期望薪资', '1-6K', 'compact'],
+      ['tags', '标签', '211院校', 'wide'],
+      ['eduHistory', '教育经历', '2020 - 2025  北京中医药大学 中医学 本科', 'wide']
+    ]
+  );
+});
+
+test('candidate UI helpers structure resume text and keep empty resume noise separate', () => {
+  const sections = buildResumeTextSections([
+    '期望职位 北京 服务（行业） 1-6K',
+    '教育经历',
+    '北京中医药大学 中医学 本科',
+    '其他名校毕业的牛人',
+    '卢** 期望职位：医疗健康'
+  ].join('\n'));
+
+  assert.equal(sections[0].title, '期望职位');
+  assert.match(sections[0].body, /北京/);
+  assert.equal(sections.some((section) => /其他名校/.test(section.body)), false);
 });
 
 test('candidate UI helpers build preview urls only for stored resumes paths', () => {

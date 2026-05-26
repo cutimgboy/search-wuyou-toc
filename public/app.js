@@ -368,6 +368,8 @@ const {
   getGuardBadgeClass,
   buildCandidateTimeline,
   buildCandidateEvaluation,
+  buildCandidateSourceProfileRows,
+  buildResumeTextSections,
   buildResumePreviewUrl,
   isResumeDownloadable,
   buildCandidateDownloadQuery
@@ -6013,7 +6015,7 @@ function renderDecisionProvenance(candidate) {
       </div>
     `;
   }
-  const isRuleHit = tier === 'A' || tier === 'B' || tier === 'C';
+  const isRuleHit = Boolean(meta.unfitLayer) && (tier === 'A' || tier === 'B' || tier === 'C');
   const sourceLabelKey = isRuleHit
     ? 'candidateDetail.provenance.rule'
     : (tier === 'D' ? 'candidateDetail.provenance.aiFilter' : 'candidateDetail.provenance.llm');
@@ -6305,24 +6307,7 @@ function renderCandidateDetailDrawer() {
                 </div>
               </div>
             </section>
-            <section class="candidate-detail-section">
-              <div class="card-header">
-                <div>
-                  <p class="eyebrow">${escapeHtml(tt('candidateDetail.section.basics'))}</p>
-                  <h4 class="card-title job-detail-section-title">${escapeHtml(tt('candidateDetail.section.profile'))}</h4>
-                </div>
-              </div>
-              <div class="candidate-facts-grid">
-                ${renderCandidateFact(tt('candidateDetail.fact.city'), item.city)}
-                ${renderCandidateFact(tt('candidateDetail.fact.phone'), item.phone)}
-                ${renderCandidateFact(tt('candidateDetail.fact.wechat'), item.wechat)}
-                ${renderCandidateFact(tt('candidateDetail.fact.education'), item.education)}
-                ${renderCandidateFact(tt('candidateDetail.fact.experience'), item.experience)}
-                ${renderCandidateFact(tt('candidateDetail.fact.school'), item.school)}
-                ${renderCandidateFact(tt('candidateDetail.fact.resumePath'), item.resume_path, { href: apiUrl(buildResumePreviewUrl(item.resume_path)) })}
-                ${renderCandidateFact(tt('candidateDetail.fact.notes'), item.notes)}
-              </div>
-            </section>
+            ${renderSourceProfileSection(item)}
             <section class="candidate-detail-section">
               <div class="card-header">
                 <div>
@@ -6463,10 +6448,36 @@ function renderLlmEvaluationSection(item) {
   `;
 }
 
+function renderSourceProfileSection(item) {
+  const rows = buildCandidateSourceProfileRows(item);
+  if (!rows.length) return '';
+
+  return `
+    <section class="candidate-detail-section source-profile-section">
+      <div class="card-header">
+        <div>
+          <p class="eyebrow">${escapeHtml(tt('candidateDetail.sourceProfile.eyebrow'))}</p>
+          <h4 class="card-title job-detail-section-title">${escapeHtml(tt('candidateDetail.sourceProfile.title'))}</h4>
+          <p class="card-subtitle">${escapeHtml(tt('candidateDetail.sourceProfile.subtitle'))}</p>
+        </div>
+      </div>
+      <div class="source-profile-grid">
+        ${rows.map((row) => `
+          <div class="source-profile-item source-profile-item-${escapeHtml(row.layout || 'compact')}">
+            <span class="muted">${escapeHtml(row.label)}</span>
+            <strong>${escapeHtml(row.value)}</strong>
+          </div>
+        `).join('')}
+      </div>
+    </section>
+  `;
+}
+
 function renderFullResumeSection(item) {
   const meta = item.profile_metadata || {};
   const text = meta.fullResumeText;
   if (!text) return '';
+  const sections = buildResumeTextSections(text);
 
   const readAt = meta.resumeReadAt ? formatDateTime(meta.resumeReadAt) : '';
   const mode = meta.evaluationMode || '';
@@ -6484,23 +6495,21 @@ function renderFullResumeSection(item) {
           ${subtitle ? `<p class="card-subtitle">${escapeHtml(subtitle)}</p>` : ''}
         </div>
       </div>
-      <div class="candidate-resume-text">
-        <pre class="candidate-resume-text-pre">${escapeHtml(text)}</pre>
-      </div>
+      ${sections.length ? `
+        <div class="candidate-resume-section-list">
+          ${sections.map((section) => `
+            <div class="candidate-resume-section-block">
+              <p class="candidate-resume-section-title">${escapeHtml(section.title)}</p>
+              <pre class="candidate-resume-text-pre">${escapeHtml(section.body)}</pre>
+            </div>
+          `).join('')}
+        </div>
+      ` : `
+        <div class="candidate-resume-text">
+          <pre class="candidate-resume-text-pre">${escapeHtml(text)}</pre>
+        </div>
+      `}
     </section>
-  `;
-}
-
-function renderCandidateFact(label, value, options = {}) {
-  const content = options.href
-    ? `<a href="${escapeHtml(options.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(value || '-')}</a>`
-    : escapeHtml(value || '-');
-
-  return `
-    <div class="job-meta-item">
-      <span class="muted">${escapeHtml(label)}</span>
-      <strong>${content}</strong>
-    </div>
   `;
 }
 

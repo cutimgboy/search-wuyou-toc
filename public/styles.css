@@ -1767,6 +1767,64 @@ tbody tr:last-child td {
   overflow: auto;
 }
 
+.candidate-resume-section-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.candidate-resume-section-block {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--corner-md);
+  background: var(--card);
+}
+
+.candidate-resume-section-title {
+  margin: 0 0 var(--space-2);
+  font-weight: 700;
+  color: var(--foreground);
+}
+
+.source-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.source-profile-item {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--corner-md);
+  background: var(--card);
+}
+
+.source-profile-item-wide {
+  grid-column: 1 / -1;
+}
+
+.source-profile-item strong {
+  display: block;
+  margin-top: var(--space-1);
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.55;
+}
+
+@media (max-width: 960px) {
+  .source-profile-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .source-profile-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* -----------------------------------------------------------------------------
  * 13. Job detail / schedule modals
  * -------------------------------------------------------------------------- */
@@ -1946,6 +2004,7 @@ tbody tr:last-child td {
   font-size: 14px;
   font-weight: 600;
   line-height: 1.55;
+  white-space: pre-wrap;
   word-break: break-word;
 }
 

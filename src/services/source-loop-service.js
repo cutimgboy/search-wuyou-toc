@@ -1019,7 +1019,7 @@ class SourceLoopService {
       try {
         const resumeResult = await runner.scrollAndReadResumeDetail({ runId });
         if (resumeResult?.ok && resumeResult.fullText) {
-          fullResumeText = resumeResult.fullText;
+          fullResumeText = normalizeFullResumeText(resumeResult.fullText);
           await this.#recordEvent(runId, {
             eventId: `source-loop-resume-read:${runId}:${bossEncryptGeekId}`,
             eventType: 'resume_detail_read',
@@ -1029,6 +1029,7 @@ class SourceLoopService {
               bossEncryptGeekId,
               candidateName,
               textLength: fullResumeText.length,
+              rawTextLength: String(resumeResult.fullText || '').length,
               segments: resumeResult.segments,
               mode: resumeResult.mode
             }
@@ -1089,6 +1090,7 @@ class SourceLoopService {
         // 走 people / job_candidates join 找不到行，会静默返回 ok:false, updated:0；随后的
         // upsertCandidate 又用默认 'active' 创建行，DB 护栏永远建不起来。
         try {
+          const sourceProfile = buildCandidateSourceProfile(candidate);
           await this.agentService.upsertCandidate({
             runId,
             eventId: `source-loop-candidate:${runId}:${bossEncryptGeekId}`,
@@ -1110,6 +1112,7 @@ class SourceLoopService {
               unfitReason: reason,
               unfitHits: hits,
               unfitConfidence: stageResult.confidence ?? null,
+              sourceProfile,
               evaluationMode: fullResumeText ? 'full_resume_detail' : 'list_card_fallback',
               fullResumeText: fullResumeText ? fullResumeText.slice(0, 10000) : undefined,
               resumeReadAt: fullResumeText ? new Date().toISOString() : undefined
@@ -1167,22 +1170,7 @@ class SourceLoopService {
     // Step 3: LLM evaluation based on full resume detail (fall back to the current list card text)
     // 卡片 DOM 已经结构化拿出来的字段（age/experience/education/workStatus/city/...）
     // 直接当"权威画像"塞给 LLM，省得 LLM 从 canvas 还原文本里再猜一遍。
-    const candidateProfile = {
-      age: candidate.age,
-      experience: candidate.experience,
-      education: candidate.education,
-      workStatus: candidate.workStatus,
-      gender: candidate.gender,
-      city: candidate.city,
-      expectedPosition: candidate.expectedPosition,
-      salary: candidate.salary,
-      activeText: candidate.activeText,
-      school: candidate.school,
-      tags: candidate.tags,
-      workHistory: candidate.workHistory,
-      eduHistory: candidate.eduHistory,
-      advantages: candidate.advantages
-    };
+    const candidateProfile = buildCandidateSourceProfile(candidate);
     let decision;
     try {
       decision = await this.llmEvaluator.evaluateCandidate({
@@ -1234,6 +1222,7 @@ class SourceLoopService {
           priority: decision.tier,
           facts: decision.facts,
           reasoning: decision.reason,
+          sourceProfile: candidateProfile,
           evaluationMode: fullResumeText ? 'full_resume_detail' : 'list_card_fallback',
           fullResumeText: fullResumeText ? fullResumeText.slice(0, 10000) : undefined,
           resumeReadAt: fullResumeText ? new Date().toISOString() : undefined
@@ -1981,7 +1970,79 @@ function nextLocalDayStartIso(referenceDate = new Date()) {
   return next.toISOString();
 }
 
+function buildCandidateSourceProfile(candidate = {}) {
+  const profile = {
+    age: candidate.age,
+    experience: candidate.experience,
+    education: candidate.education,
+    workStatus: candidate.workStatus,
+    gender: candidate.gender,
+    city: candidate.city,
+    expectedPosition: candidate.expectedPosition || candidate.expectPosition,
+    salary: candidate.salary,
+    activeText: candidate.activeText,
+    school: candidate.school,
+    tags: Array.isArray(candidate.tags) ? candidate.tags.filter(Boolean) : [],
+    workHistory: normalizeTimeline(candidate.workHistory),
+    eduHistory: normalizeTimeline(candidate.eduHistory),
+    advantages: candidate.advantages
+  };
+
+  return Object.fromEntries(
+    Object.entries(profile).filter(([, value]) => {
+      if (Array.isArray(value)) return value.length > 0;
+      return value !== null && value !== undefined && String(value).trim() !== '';
+    })
+  );
+}
+
+function normalizeTimeline(items) {
+  if (!Array.isArray(items)) return [];
+  return items
+    .map((item) => ({
+      time: typeof item?.time === 'string' ? item.time.trim() : '',
+      content: typeof item?.content === 'string' ? item.content.trim() : ''
+    }))
+    .filter((item) => item.time || item.content);
+}
+
+function normalizeFullResumeText(text) {
+  const raw = String(text || '').replace(/\r\n?/g, '\n');
+  if (!raw.trim()) return '';
+
+  const cutMarkers = [
+    /\n\s*其他[^\n]*毕业的牛人\s*(?:\n|$)/,
+    /\n\s*相似候选人\s*(?:\n|$)/,
+    /\n\s*推荐候选人\s*(?:\n|$)/
+  ];
+
+  let cutAt = raw.length;
+  for (const marker of cutMarkers) {
+    const match = marker.exec(raw);
+    if (match && match.index >= 0) {
+      cutAt = Math.min(cutAt, match.index);
+    }
+  }
+
+  return raw
+    .slice(0, cutAt)
+    .split('\n')
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter((line) => line && !isResumeChromeNoiseLine(line))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function isResumeChromeNoiseLine(line) {
+  return /^(收藏|转发|举报|不合适|打招呼)$/.test(line)
+    || /^为妥善保护牛人在BOSS直聘平台/.test(line)
+    || /^未经BOSS直聘及牛人本人书面授权/.test(line);
+}
+
 module.exports = {
   SourceLoopService,
-  parseCardText
+  parseCardText,
+  normalizeFullResumeText,
+  buildCandidateSourceProfile
 };

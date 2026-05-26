@@ -85,7 +85,22 @@
     'candidate.eventType.resume_received': '已收到简历',
     'candidate.eventType.attachment_recorded': '附件已记录',
     'candidate.eventType.message_recorded': '消息已记录',
-    'candidate.eventType.recommend_filters_applied': '推荐筛选已应用'
+    'candidate.eventType.recommend_filters_applied': '推荐筛选已应用',
+    'candidate.sourceProfile.age': '年龄',
+    'candidate.sourceProfile.experience': '工作经验',
+    'candidate.sourceProfile.education': '学历',
+    'candidate.sourceProfile.workStatus': '在职状态',
+    'candidate.sourceProfile.gender': '性别',
+    'candidate.sourceProfile.city': '期望城市',
+    'candidate.sourceProfile.expectedPosition': '期望职位',
+    'candidate.sourceProfile.salary': '期望薪资',
+    'candidate.sourceProfile.activeText': '活跃度',
+    'candidate.sourceProfile.school': '最高学历就读院校',
+    'candidate.sourceProfile.tags': '标签',
+    'candidate.sourceProfile.advantages': '个人优势',
+    'candidate.sourceProfile.workHistory': '工作经历',
+    'candidate.sourceProfile.eduHistory': '教育经历',
+    'candidate.resumeSection.full': '完整内容'
   };
   function interpolate(str, vars) {
     if (!vars || typeof str !== 'string') return str;
@@ -406,6 +421,96 @@
     };
   }
 
+  function buildCandidateSourceProfileRows(detail = {}) {
+    const profile = detail.profile_metadata?.sourceProfile || detail.workflow_metadata?.sourceProfile || {};
+    if (!profile || typeof profile !== 'object') return [];
+
+    const rows = [];
+    const wideKeys = new Set(['tags', 'advantages', 'workHistory', 'eduHistory']);
+    const push = (key, label, value) => {
+      const formatted = formatProfileValue(value);
+      if (formatted) {
+        rows.push({ key, label, value: formatted, layout: wideKeys.has(key) ? 'wide' : 'compact' });
+      }
+    };
+
+    push('age', t('candidate.sourceProfile.age'), profile.age);
+    push('experience', t('candidate.sourceProfile.experience'), profile.experience);
+    push('education', t('candidate.sourceProfile.education'), profile.education);
+    push('workStatus', t('candidate.sourceProfile.workStatus'), profile.workStatus);
+    push('gender', t('candidate.sourceProfile.gender'), profile.gender);
+    push('city', t('candidate.sourceProfile.city'), profile.city);
+    push('expectedPosition', t('candidate.sourceProfile.expectedPosition'), profile.expectedPosition || profile.expectPosition);
+    push('salary', t('candidate.sourceProfile.salary'), profile.salary);
+    push('activeText', t('candidate.sourceProfile.activeText'), profile.activeText);
+    push('school', t('candidate.sourceProfile.school'), profile.school);
+    push('tags', t('candidate.sourceProfile.tags'), profile.tags);
+    push('advantages', t('candidate.sourceProfile.advantages'), profile.advantages);
+    push('workHistory', t('candidate.sourceProfile.workHistory'), profile.workHistory);
+    push('eduHistory', t('candidate.sourceProfile.eduHistory'), profile.eduHistory);
+
+    return rows;
+  }
+
+  function formatProfileValue(value) {
+    if (Array.isArray(value)) {
+      if (!value.length) return '';
+      if (value.every((item) => item && typeof item === 'object')) {
+        return value
+          .map((item) => [item.time, item.content].filter(Boolean).join('  '))
+          .filter(Boolean)
+          .join('\n');
+      }
+      return value.filter(Boolean).join('、');
+    }
+    const text = value === null || value === undefined ? '' : String(value).trim();
+    return text;
+  }
+
+  function buildResumeTextSections(text) {
+    const cleaned = cleanResumeTextForDisplay(text);
+    if (!cleaned) return [];
+
+    const sections = [];
+    let current = null;
+    for (const line of cleaned.split('\n').map((item) => item.trim()).filter(Boolean)) {
+      const parsed = parseResumeSectionHeader(line);
+      if (parsed) {
+        current = { title: parsed.title, body: parsed.body || '' };
+        sections.push(current);
+      } else if (current) {
+        current.body = [current.body, line].filter(Boolean).join('\n');
+      } else {
+        current = { title: t('candidate.resumeSection.full'), body: line };
+        sections.push(current);
+      }
+    }
+
+    return sections.filter((section) => section.body && section.body.trim());
+  }
+
+  function cleanResumeTextForDisplay(text) {
+    const raw = String(text || '').replace(/\r\n?/g, '\n');
+    let cutAt = raw.length;
+    for (const marker of [/\n\s*其他[^\n]*毕业的牛人\s*(?:\n|$)/, /\n\s*相似候选人\s*(?:\n|$)/, /\n\s*推荐候选人\s*(?:\n|$)/]) {
+      const match = marker.exec(raw);
+      if (match) cutAt = Math.min(cutAt, match.index);
+    }
+    return raw
+      .slice(0, cutAt)
+      .split('\n')
+      .map((line) => line.replace(/\s+/g, ' ').trim())
+      .filter((line) => line && !/^(收藏|转发|举报|不合适|打招呼)$/.test(line))
+      .join('\n')
+      .trim();
+  }
+
+  function parseResumeSectionHeader(line) {
+    const inline = line.match(/^(期望职位|教育经历|工作经历|项目经历|个人优势|求职期望|资格证书|培训经历|社交主页|作品集)\s*[:：]?\s*(.*)$/);
+    if (inline) return { title: inline[1], body: inline[2] || '' };
+    return null;
+  }
+
   function formatFollowupActionLabel(action) {
     const labels = {
       reply: 'candidate.followupAction.reply',
@@ -501,6 +606,8 @@
     getGuardBadgeClass,
     buildCandidateTimeline,
     buildCandidateEvaluation,
+    buildCandidateSourceProfileRows,
+    buildResumeTextSections,
     buildResumePreviewUrl,
     isResumeDownloadable,
     buildCandidateDownloadQuery,

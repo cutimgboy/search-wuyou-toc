@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { SourceLoopService, parseCardText } = require('../src/services/source-loop-service');
+const { SourceLoopService, parseCardText, normalizeFullResumeText } = require('../src/services/source-loop-service');
 const { buildInspectRecommendListExpression } = require('../src/services/boss-browser-commands');
 
 function createMockBossCliRunner({
@@ -873,6 +873,85 @@ test('SourceLoopService opens detail, scrolls full resume, then evaluates with L
   const candidateRecord = agentService.candidates[0];
   assert.equal(candidateRecord.metadata.evaluationMode, 'full_resume_detail');
   assert.ok(candidateRecord.metadata.fullResumeText);
+});
+
+test('SourceLoopService stores list-card profile and removes recommendation garbage from captured resume', async () => {
+  const garbageResumeText = [
+    '收藏',
+    '转发',
+    '举报',
+    '不合适',
+    '打招呼',
+    '期望职位 北京 服务（行业） 1-6K',
+    '教育经历 北京中医药大学 中医学 本科 2020 - 2025',
+    '其他名校毕业的牛人',
+    '卢** 期望职位：医疗健康',
+    '夏** 期望职位：保健理疗'
+  ].join('\n');
+
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{
+      geekId: 'geek-profile-1',
+      name: '求职者',
+      age: '24岁',
+      experience: '25年应届生',
+      education: '本科',
+      workStatus: '在校-月内到岗',
+      city: '北京',
+      expectedPosition: '服务（行业）',
+      salary: '1-6K',
+      activeText: '本月活跃',
+      school: '北京中医药大学',
+      advantages: '沟通能力强',
+      tags: ['211院校'],
+      eduHistory: [{ time: '2020 - 2025', content: '北京中医药大学 中医学 本科' }],
+      cardX: 300,
+      cardY: 100
+    }])
+  });
+  bossCliRunner.scrollAndReadResumeDetail = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollAndReadResumeDetail', ...opts });
+    return { ok: true, mode: 'scroll', fullText: garbageResumeText, segments: 2, textLength: garbageResumeText.length };
+  };
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = {
+    async evaluateCandidate({ candidateDetail }) {
+      assert.equal(candidateDetail.profile.expectedPosition, '服务（行业）');
+      assert.equal(candidateDetail.detailText.includes('其他名校毕业的牛人'), false);
+      return { action: 'skip', tier: 'C', reason: '岗位方向不匹配', facts: {} };
+    }
+  };
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 5,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  await service.run({ runId: 509, jobKey: '测试岗位_abc' });
+
+  const candidateRecord = agentService.candidates[0];
+  assert.equal(candidateRecord.metadata.sourceProfile.expectedPosition, '服务（行业）');
+  assert.equal(candidateRecord.metadata.sourceProfile.salary, '1-6K');
+  assert.deepEqual(candidateRecord.metadata.sourceProfile.tags, ['211院校']);
+  assert.equal(candidateRecord.metadata.fullResumeText.includes('其他名校毕业的牛人'), false);
+});
+
+test('normalizeFullResumeText cuts BOSS similar-candidate recommendation blocks', () => {
+  const text = normalizeFullResumeText([
+    '期望职位 北京 服务（行业） 1-6K',
+    '教育经历 北京中医药大学 中医学 本科',
+    '其他名校毕业的牛人',
+    '卢** 期望职位：医疗健康'
+  ].join('\n'));
+
+  assert.match(text, /期望职位 北京 服务/);
+  assert.doesNotMatch(text, /其他名校毕业的牛人/);
+  assert.doesNotMatch(text, /卢\*\*/);
 });
 
 test('SourceLoopService refreshes visible list each round instead of consuming one stale snapshot', async () => {
