@@ -698,6 +698,81 @@ test('FollowupLoopService B-layer recommend_filter mismatch → 点不合适 + m
   ));
 });
 
+test('FollowupLoopService experience-only recommend_filter mismatch does not block followup', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '经验不符候选人', dataId: 'exp-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'exp-0': {
+        ok: true,
+        messages: [
+          { from: '经验不符候选人', type: 'text', text: '您好，我想了解岗位', time: '10:00' }
+        ]
+      }
+    },
+    resumePanels: {
+      'exp-0': {
+        ok: true,
+        resume: {
+          name: '经验不符候选人',
+          gender: '女',
+          age: '28岁',
+          experience: '1年',
+          degree: '本科',
+          activeTime: '今日活跃',
+          workHistory: ['2024-2025 某公司 运营'],
+          education: ['2018-2022 某大学 本科'],
+          jobChatting: '新媒体运营',
+          expect: '北京 8-12K'
+        }
+      }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  agentService._getJobNanobotContext = async () => ({
+    jobName: '新媒体运营',
+    bossEncryptJobId: 'enc-job-1',
+    city: '北京',
+    salary: '8-12K',
+    jdText: '负责新媒体内容运营。',
+    customRequirement: null,
+    recommendFilters: {
+      experience: ['5-10年']
+    },
+    resumeKeywordFilters: null,
+    aiFilterConfig: null
+  });
+
+  const llmCalls = [];
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: {
+      async chat(payload) {
+        llmCalls.push(payload);
+        return JSON.stringify({ action: 'reply', replyText: '您好，可以的，我给您介绍一下岗位。', reason: 'experience_filter_not_hard_blocking' });
+      }
+    },
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 3005, jobKey: '新媒体运营_exp_only' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.skipped, 0);
+  assert.equal(result.stats.replied, 1);
+  assert.equal(llmCalls.length, 1);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatMessage'), true);
+  assert.equal(agentService.events.some((event) =>
+    event.eventType === 'followup_filter_unfit'
+    && event.payload?.reasons?.includes('experience_mismatch')
+  ), false);
+  assert.equal(agentService.guardUnsuitableCalls.length, 0);
+});
+
 test('FollowupLoopService recommend filters match grouped degree and graduation-year experience', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
@@ -2882,8 +2957,8 @@ test('FollowupLoopService rechat skips BOSS resume/contact buttons when candidat
     ]),
     threadDelayMin: 0,
     threadDelayMax: 0,
-    rechatActiveHoursStart: 0,
-    rechatActiveHoursEnd: 24
+    rechatActiveMinutesStart: 0,
+    rechatActiveMinutesEnd: 1440
   });
 
   const result = await service.run({
@@ -2900,7 +2975,7 @@ test('FollowupLoopService rechat skips BOSS resume/contact buttons when candidat
   assert.ok(agentService.events.some((e) => e.eventType === 'rechat_interactions_skipped_no_candidate_reply'));
 });
 
-test('FollowupLoopService rechat treats single-year experience as matching configured experience ranges', async () => {
+test('FollowupLoopService rechat does not hard-block experience-only recommend_filter mismatch', async () => {
   const rechatThread = {
     name: '李运营', dataId: 'range-0', index: 0, encryptUid: 'enc-range', lastTime: '昨天'
   };
@@ -2976,7 +3051,7 @@ test('FollowupLoopService rechat treats single-year experience as matching confi
       gender: '女',
       ageMin: 24,
       ageMax: 27,
-      experience: ['3-5年', '1-3年', '5-10年']
+      experience: ['5-10年']
     }
   });
 
@@ -2988,8 +3063,8 @@ test('FollowupLoopService rechat treats single-year experience as matching confi
     ]),
     threadDelayMin: 0,
     threadDelayMax: 0,
-    rechatActiveHoursStart: 0,
-    rechatActiveHoursEnd: 24
+    rechatActiveMinutesStart: 0,
+    rechatActiveMinutesEnd: 1440
   });
 
   const result = await service.run({
@@ -3104,7 +3179,7 @@ test('FollowupLoopService 复聊阶段 C 层命中 → markCandidateUnfit chat_d
   const service = new FollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0,
-    rechatActiveHoursStart: 0, rechatActiveHoursEnd: 24  // bypass active-hours gate
+    rechatActiveMinutesStart: 0, rechatActiveMinutesEnd: 1440  // bypass active-hours gate
   });
 
   const result = await service.run({ runId: 5004, jobKey: '面点师傅（B0038011）_rechat_c' });

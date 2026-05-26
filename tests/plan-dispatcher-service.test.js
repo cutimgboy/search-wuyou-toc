@@ -2290,6 +2290,8 @@ test('P1-3 enterSlot followup：不调 sync（followup 不消耗 chat 配额）'
   await dispatcher.tickForHr(42, new Date(2026, 0, 7, 10, 30));
   assert.equal(quotaService.calls.sync.length, 0, 'followup slot 不应触发 quota sync');
   assert.equal(followupCalls.length, 1);
+  assert.equal(followupCalls[0].rechatActiveMinutesStart, 600, '排班复聊应使用 slot 起始分钟覆盖默认 rechat gate');
+  assert.equal(followupCalls[0].rechatActiveMinutesEnd, 660, '排班复聊应使用 slot 结束分钟覆盖默认 rechat gate');
 });
 
 test('P1-3 末段补打前 sync 失败 → terminal_absorb.status=skipped, skip_reason=quota_sync_failed, slot_run completed', async () => {

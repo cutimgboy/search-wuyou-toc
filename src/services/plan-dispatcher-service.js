@@ -1769,6 +1769,14 @@ class PlanDispatcherService {
             followupArgs.rechatConsecutiveOutboundLimit = Number(jobSourcing.rechatConsecutiveOutboundLimit);
           }
         }
+        // Plan 复聊时段本身就是用户配置的允许触达窗口；用 slot 窗口覆盖
+        // FollowupLoopService 的默认 9:00-21:00 rechat gate，避免晚间复聊排班被内部默认值短路。
+        // 直接透传分钟精度——slot 支持非整点配置（如 10:30-10:45），按小时取整会让 rechat
+        // 在 slot 结束后最多多发 59 分钟。
+        if (Number.isFinite(Number(slotRun.snapshot?.start_minute)) && Number.isFinite(Number(slotRun.snapshot?.end_minute))) {
+          followupArgs.rechatActiveMinutesStart = Number(slotRun.snapshot.start_minute);
+          followupArgs.rechatActiveMinutesEnd = Number(slotRun.snapshot.end_minute);
+        }
         if (this.taskLock?.heartbeat) {
           followupArgs.heartbeat = () => this.taskLock.heartbeat(runId);
         }

@@ -3,7 +3,10 @@ const crypto = require('node:crypto');
 const { evaluateResumeStageFilters } = require('./resume-stage-evaluator');
 const { AiFilterEvaluator } = require('./source-loop-ai-filter');
 
-const FOLLOWUP_UNSUPPORTED_FILTER_KEYS = ['notViewed', 'notExchanged', 'school', 'jobHopFrequency', 'jobIntent'];
+// experience 只记录为 unsupported：BOSS 卡片上的 "5年" / "应届" / "26年毕业" 写法
+// 与 filter 配置值（区间 / 数组 / 毕业年）真实组合过多，误杀面太大；
+// followup/rechat 的 B 层不按 recommendFilters.experience 做硬拦截。
+const FOLLOWUP_UNSUPPORTED_FILTER_KEYS = ['notViewed', 'notExchanged', 'school', 'jobHopFrequency', 'jobIntent', 'experience'];
 const ACTIVITY_RANKS = new Map([
   ['刚刚活跃', 1],
   ['今日活跃', 2],
@@ -17,8 +20,8 @@ const SALARY_ABOVE_PATTERN = /(\d+)\s*K以上/;
 const RECHAT_MAX_SCAN_DAYS = 7;
 const RECHAT_CONSECUTIVE_OUTBOUND_LIMIT = 3;
 const RECHAT_MAX_PER_DAY = 50;
-const RECHAT_ACTIVE_HOURS_START = 9;
-const RECHAT_ACTIVE_HOURS_END = 21;
+const RECHAT_ACTIVE_MINUTES_START = 9 * 60;
+const RECHAT_ACTIVE_MINUTES_END = 21 * 60;
 const RECHAT_REQUIRED_INFO = ['resume'];
 const RECHAT_REQUIRED_INFO_LOGIC = 'any';
 
@@ -41,8 +44,8 @@ class FollowupLoopService {
     rechatMaxScanDays = RECHAT_MAX_SCAN_DAYS,
     rechatMaxPerDay = RECHAT_MAX_PER_DAY,
     rechatConsecutiveOutboundLimit = RECHAT_CONSECUTIVE_OUTBOUND_LIMIT,
-    rechatActiveHoursStart = RECHAT_ACTIVE_HOURS_START,
-    rechatActiveHoursEnd = RECHAT_ACTIVE_HOURS_END,
+    rechatActiveMinutesStart = RECHAT_ACTIVE_MINUTES_START,
+    rechatActiveMinutesEnd = RECHAT_ACTIVE_MINUTES_END,
     rechatRequiredInfo = RECHAT_REQUIRED_INFO,
     rechatRequiredInfoLogic = RECHAT_REQUIRED_INFO_LOGIC,
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -66,8 +69,8 @@ class FollowupLoopService {
     this.rechatMaxScanDays = rechatMaxScanDays;
     this.rechatMaxPerDay = rechatMaxPerDay;
     this.rechatConsecutiveOutboundLimit = rechatConsecutiveOutboundLimit;
-    this.rechatActiveHoursStart = rechatActiveHoursStart;
-    this.rechatActiveHoursEnd = rechatActiveHoursEnd;
+    this.rechatActiveMinutesStart = rechatActiveMinutesStart;
+    this.rechatActiveMinutesEnd = rechatActiveMinutesEnd;
     this.rechatRequiredInfo = rechatRequiredInfo;
     this.rechatRequiredInfoLogic = rechatRequiredInfoLogic;
     this.sleep = sleep;
@@ -81,6 +84,8 @@ class FollowupLoopService {
     interactionTypes,
     rechatMaxScanDays: overrideRechatMaxScanDays,
     rechatConsecutiveOutboundLimit: overrideRechatConsecutiveOutboundLimit,
+    rechatActiveMinutesStart: overrideRechatActiveMinutesStart,
+    rechatActiveMinutesEnd: overrideRechatActiveMinutesEnd,
     bossCliRunner: runnerOverride,
     inboxDrainContext,
     signal,
@@ -97,6 +102,12 @@ class FollowupLoopService {
     const effectiveRechatConsecutiveOutboundLimit = Number.isFinite(Number(overrideRechatConsecutiveOutboundLimit)) && Number(overrideRechatConsecutiveOutboundLimit) > 0
       ? Math.round(Number(overrideRechatConsecutiveOutboundLimit))
       : this.rechatConsecutiveOutboundLimit;
+    const effectiveRechatActiveMinutesStart = Number.isFinite(Number(overrideRechatActiveMinutesStart))
+      ? Number(overrideRechatActiveMinutesStart)
+      : this.rechatActiveMinutesStart;
+    const effectiveRechatActiveMinutesEnd = Number.isFinite(Number(overrideRechatActiveMinutesEnd))
+      ? Number(overrideRechatActiveMinutesEnd)
+      : this.rechatActiveMinutesEnd;
     return this.#runImpl({
       runId,
       jobKey,
@@ -105,6 +116,8 @@ class FollowupLoopService {
       effectiveInteractionTypes,
       effectiveRechatMaxScanDays,
       effectiveRechatConsecutiveOutboundLimit,
+      effectiveRechatActiveMinutesStart,
+      effectiveRechatActiveMinutesEnd,
       runner,
       inboxDrainContext,
       signal,
@@ -112,7 +125,7 @@ class FollowupLoopService {
     });
   }
 
-  async #runImpl({ runId, jobKey, mode, effectiveMaxThreads, effectiveInteractionTypes, effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit, runner, inboxDrainContext, signal, heartbeat }) {
+  async #runImpl({ runId, jobKey, mode, effectiveMaxThreads, effectiveInteractionTypes, effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit, effectiveRechatActiveMinutesStart, effectiveRechatActiveMinutesEnd, runner, inboxDrainContext, signal, heartbeat }) {
     const safeHeartbeat = () => {
       if (typeof heartbeat !== 'function') return;
       try { heartbeat(); } catch (_) { /* non-fatal */ }
@@ -134,7 +147,7 @@ class FollowupLoopService {
     // Pre-check: active hours only gate rechat-only runs. Followup / download
     // should still process unread threads regardless of hour, and the inner
     // #runRechatPhase applies the hour gate itself for the re-chat phase.
-    if (mode === 'rechat' && !isWithinActiveHours(this.rechatActiveHoursStart, this.rechatActiveHoursEnd)) {
+    if (mode === 'rechat' && !isWithinActiveMinutes(effectiveRechatActiveMinutesStart, effectiveRechatActiveMinutesEnd)) {
       await this.agentService.completeRun({
         runId,
         payload: { ...stats, reason: 'outside_active_hours' }
@@ -383,6 +396,7 @@ class FollowupLoopService {
           runId, jobKey, jobContext, mode,
           effectiveMaxThreads, effectiveInteractionTypes,
           effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit,
+          effectiveRechatActiveMinutesStart, effectiveRechatActiveMinutesEnd,
           runner, signal, stats,
           processedUids,
           heartbeat
@@ -588,6 +602,7 @@ class FollowupLoopService {
         runId, jobKey, jobContext, mode,
         effectiveMaxThreads, effectiveInteractionTypes,
         effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit,
+        effectiveRechatActiveMinutesStart, effectiveRechatActiveMinutesEnd,
         runner, signal, stats,
         processedUids,
         heartbeat
@@ -1283,7 +1298,7 @@ class FollowupLoopService {
     return { collected, missing };
   }
 
-  async #runRechatPhase({ runId, jobKey, jobContext, mode, effectiveMaxThreads, effectiveInteractionTypes, effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit, runner, signal, stats, processedUids, heartbeat }) {
+  async #runRechatPhase({ runId, jobKey, jobContext, mode, effectiveMaxThreads, effectiveInteractionTypes, effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit, effectiveRechatActiveMinutesStart, effectiveRechatActiveMinutesEnd, runner, signal, stats, processedUids, heartbeat }) {
     const safeHeartbeat = () => {
       if (typeof heartbeat !== 'function') return;
       try { heartbeat(); } catch (_) { /* non-fatal */ }
@@ -1292,15 +1307,15 @@ class FollowupLoopService {
     const rechatConsecutiveOutboundLimit = effectiveRechatConsecutiveOutboundLimit || this.rechatConsecutiveOutboundLimit;
 
     // Pre-check: active hours only gate the re-chat phase, not the unread-thread followup.
-    if (!isWithinActiveHours(this.rechatActiveHoursStart, this.rechatActiveHoursEnd)) {
+    if (!isWithinActiveMinutes(effectiveRechatActiveMinutesStart, effectiveRechatActiveMinutesEnd)) {
       await this.#recordEvent(runId, {
         eventId: `rechat-skipped-off-hours:${runId}`,
         eventType: 'rechat_skipped_off_hours',
         stage: 'rechat',
-        message: `rechat phase skipped: outside active hours ${this.rechatActiveHoursStart}-${this.rechatActiveHoursEnd}`,
+        message: `rechat phase skipped: outside active window ${formatMinuteRange(effectiveRechatActiveMinutesStart, effectiveRechatActiveMinutesEnd)}`,
         payload: {
-          activeHoursStart: this.rechatActiveHoursStart,
-          activeHoursEnd: this.rechatActiveHoursEnd
+          activeMinutesStart: effectiveRechatActiveMinutesStart,
+          activeMinutesEnd: effectiveRechatActiveMinutesEnd
         }
       });
       return;
@@ -3638,11 +3653,6 @@ function evaluateRecommendFilters(filters, resumePanel) {
     reasons.push('degree_mismatch');
   }
 
-  const experienceFilters = normalizeFilterArray(filters.experience);
-  if (experienceFilters.length > 0 && profile.experience && !matchesExperienceFilters(profile.experience, experienceFilters)) {
-    reasons.push('experience_mismatch');
-  }
-
   const activityFilter = normalizeString(filters.activity);
   if (activityFilter && profile.activeTime && !matchesActivityFilter(profile.activeTime, activityFilter)) {
     reasons.push('activity_mismatch');
@@ -3706,102 +3716,6 @@ function matchesDegreeFilter(actualDegree, filterValue) {
   }
 
   return filter.split(/[、/]/).map(normalizeString).filter(Boolean).includes(actual);
-}
-
-function matchesExperienceFilters(actualExperience, experienceFilters) {
-  return experienceFilters.some((filterValue) => matchesExperienceFilter(actualExperience, filterValue));
-}
-
-function matchesExperienceFilter(actualExperience, filterValue) {
-  const actual = normalizeString(actualExperience);
-  const filter = normalizeString(filterValue);
-  if (!actual || !filter || filter === '不限' || filter === '经验不限') {
-    return true;
-  }
-  if (actual === filter) {
-    return true;
-  }
-
-  const actualRange = parseExperienceRange(actual);
-  const filterRange = parseExperienceRange(filter);
-  if (!actualRange || !filterRange) {
-    return false;
-  }
-  if (actualRange.tag || filterRange.tag) {
-    if (!actualRange.tag || actualRange.tag !== filterRange.tag) {
-      return false;
-    }
-    if (filterRange.gradAfterYear !== undefined) {
-      return actualRange.gradYear !== undefined && actualRange.gradYear > filterRange.gradAfterYear;
-    }
-    if (filterRange.gradYear !== undefined) {
-      return actualRange.gradYear !== undefined && actualRange.gradYear === filterRange.gradYear;
-    }
-    return true;
-  }
-
-  if (actualRange.kind === 'single') {
-    return actualRange.min >= filterRange.min && actualRange.min <= filterRange.max;
-  }
-
-  return actualRange.min >= filterRange.min && actualRange.max <= filterRange.max;
-}
-
-function parseExperienceRange(text) {
-  const normalized = normalizeString(text);
-  if (!normalized) return null;
-
-  const graduationAfterMatch = normalized.match(/(\d{2,4})\s*年\s*后\s*毕业/);
-  if (graduationAfterMatch) {
-    return { tag: 'student', gradAfterYear: normalizeGraduationYear(graduationAfterMatch[1]) };
-  }
-
-  const graduationYearMatch = normalized.match(/(\d{2,4})\s*年\s*(?:毕业|应届)/);
-  if (graduationYearMatch) {
-    return { tag: 'student', gradYear: normalizeGraduationYear(graduationYearMatch[1]) };
-  }
-
-  if (/应届|在校/.test(normalized)) {
-    return { tag: 'student' };
-  }
-
-  const rangeMatch = normalized.match(/(\d+)\s*-\s*(\d+)\s*年/);
-  if (rangeMatch) {
-    const min = Number(rangeMatch[1]);
-    const max = Number(rangeMatch[2]);
-    if (Number.isFinite(min) && Number.isFinite(max)) {
-      return { kind: 'range', min: Math.min(min, max), max: Math.max(min, max) };
-    }
-  }
-
-  const overMatch = normalized.match(/(\d+)\s*年\s*(?:以上|\+)/);
-  if (overMatch) {
-    const min = Number(overMatch[1]);
-    if (Number.isFinite(min)) {
-      return { kind: 'range', min, max: Number.POSITIVE_INFINITY };
-    }
-  }
-
-  const withinMatch = normalized.match(/(?:1\s*年\s*以内|不到\s*1\s*年|少于\s*1\s*年)/);
-  if (withinMatch) {
-    return { kind: 'range', min: 0, max: 1 };
-  }
-
-  const singleYearMatch = normalized.match(/(\d+)\s*年/);
-  if (singleYearMatch) {
-    const years = Number(singleYearMatch[1]);
-    if (Number.isFinite(years)) {
-      return { kind: 'single', min: years, max: years };
-    }
-  }
-
-  return null;
-}
-
-function normalizeGraduationYear(value) {
-  const year = Number(value);
-  if (!Number.isFinite(year)) return undefined;
-  return year >= 1000 ? year % 100 : year;
 }
 
 function parseAge(text) {
@@ -4027,10 +3941,19 @@ function findLastOutboundMessage(messages) {
   return null;
 }
 
-function isWithinActiveHours(startHour, endHour) {
+function isWithinActiveMinutes(startMinute, endMinute) {
   const now = new Date();
-  const hour = now.getHours();
-  return hour >= startHour && hour < endHour;
+  const minuteOfDay = now.getHours() * 60 + now.getMinutes();
+  return minuteOfDay >= startMinute && minuteOfDay < endMinute;
+}
+
+function formatMinuteRange(startMinute, endMinute) {
+  const fmt = (m) => {
+    const h = String(Math.floor(m / 60)).padStart(2, '0');
+    const mm = String(m % 60).padStart(2, '0');
+    return `${h}:${mm}`;
+  };
+  return `${fmt(startMinute)}-${fmt(endMinute)}`;
 }
 
 function isRequiredInfoCollected(collectedInfo, requiredInfo, logic) {
@@ -4074,7 +3997,7 @@ module.exports = {
   hasConsecutiveUnrepliedMessages,
   countConsecutiveOutbound,
   findLastOutboundMessage,
-  isWithinActiveHours,
+  isWithinActiveMinutes,
   isRequiredInfoCollected,
   getMissingRequiredInfo,
   interactionTypesToRequiredInfo,
