@@ -30,3 +30,14 @@ test('candidate detail drawer keeps recommendation-card profile in its original 
   assert.match(source, /source-profile-grid/);
   assert.match(source, /source-profile-item-\$\{escapeHtml\(row\.layout/);
 });
+
+test('candidate detail drawer labels chat-panel profile separately from recommendation-card profile', () => {
+  const appSource = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  const sourceStart = appSource.indexOf('function renderSourceProfileSection');
+  const sourceEnd = appSource.indexOf('function renderFullResumeSection', sourceStart);
+  const source = appSource.slice(sourceStart, sourceEnd);
+
+  assert.match(source, /sourceProfileSource/);
+  assert.match(source, /candidateDetail\.sourceProfile\.chatTitle/);
+  assert.match(source, /candidateDetail\.sourceProfile\.chatSubtitle/);
+});

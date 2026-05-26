@@ -391,6 +391,8 @@ window.i18n.registerLocale('en', {
   'candidateDetail.sourceProfile.eyebrow': 'List profile',
   'candidateDetail.sourceProfile.title': 'Recommendation card fields',
   'candidateDetail.sourceProfile.subtitle': 'These fields come from the BOSS recommendation card and are part of the model input.',
+  'candidateDetail.sourceProfile.chatTitle': 'Chat panel fields',
+  'candidateDetail.sourceProfile.chatSubtitle': 'These fields come from the BOSS chat-panel candidate card and trace inbound candidates consistently.',
   'candidate.sourceProfile.age': 'Age',
   'candidate.sourceProfile.experience': 'Experience',
   'candidate.sourceProfile.education': 'Education',

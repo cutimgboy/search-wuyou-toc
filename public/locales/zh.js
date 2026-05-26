@@ -392,6 +392,8 @@ window.i18n.registerLocale('zh', {
   'candidateDetail.sourceProfile.eyebrow': '列表画像',
   'candidateDetail.sourceProfile.title': '推荐列表采集字段',
   'candidateDetail.sourceProfile.subtitle': '这些字段来自 BOSS 推荐列表卡片，也是模型判断输入的一部分。',
+  'candidateDetail.sourceProfile.chatTitle': '沟通面板采集字段',
+  'candidateDetail.sourceProfile.chatSubtitle': '这些字段来自 BOSS 沟通面板候选人卡片，用于补齐主动沟通候选人的画像追溯。',
   'candidate.sourceProfile.age': '年龄',
   'candidate.sourceProfile.experience': '工作经验',
   'candidate.sourceProfile.education': '学历',

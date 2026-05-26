@@ -3607,6 +3607,12 @@ function buildFollowupCandidateMetadata({ existing, resumePanel, resumeProfile, 
       expect: normalizeString(resumePanel.expect),
       resumeReadAt: new Date().toISOString()
     };
+    const sourceProfile = buildChatPanelSourceProfile(resumePanel);
+    if (Object.keys(sourceProfile).length > 0
+      && (!metadata.sourceProfile || metadata.sourceProfileSource === 'chat_panel')) {
+      metadata.sourceProfile = sourceProfile;
+      metadata.sourceProfileSource = 'chat_panel';
+    }
   }
 
   if (filterGate) {
@@ -3622,6 +3628,79 @@ function buildFollowupCandidateMetadata({ existing, resumePanel, resumeProfile, 
   }
 
   return metadata;
+}
+
+function buildChatPanelSourceProfile(resumePanel) {
+  if (!resumePanel || typeof resumePanel !== 'object') return {};
+  const expected = parseExpectedPositionAndSalary(resumePanel.expect);
+  const profile = {
+    age: normalizeString(resumePanel.age),
+    experience: normalizeString(resumePanel.experience),
+    education: normalizeString(resumePanel.degree),
+    gender: normalizeString(resumePanel.gender),
+    city: expected.city || normalizeString(resumePanel.city),
+    expectedPosition: expected.position,
+    salary: expected.salary,
+    activeText: normalizeString(resumePanel.activeTime),
+    school: extractSchoolName(resumePanel.education),
+    workHistory: normalizeTimelineRows(resumePanel.workHistory),
+    eduHistory: normalizeTimelineRows(resumePanel.education)
+  };
+  return Object.fromEntries(
+    Object.entries(profile).filter(([, value]) => {
+      if (Array.isArray(value)) return value.length > 0;
+      return value !== null && value !== undefined && String(value).trim() !== '';
+    })
+  );
+}
+
+function parseExpectedPositionAndSalary(value) {
+  const text = normalizeString(value);
+  if (!text) return { city: '', position: '', salary: '' };
+  const parts = text.split('·').map((part) => normalizeString(part)).filter(Boolean);
+  const city = parts[0] || '';
+  const salaryPattern = /(?:\d+\s*-\s*\d+\s*K|\d+\s*K(?:以下|以上)?|面议)/i;
+  let salary = '';
+  const positionParts = [];
+  for (const part of parts.slice(1)) {
+    const match = part.match(salaryPattern);
+    if (match && !salary) {
+      salary = normalizeString(match[0]);
+    }
+    const position = normalizeString(part.replace(salaryPattern, ''));
+    if (position) {
+      positionParts.push(position);
+    }
+  }
+  return {
+    city,
+    position: positionParts.join(' · '),
+    salary
+  };
+}
+
+function normalizeTimelineRows(items) {
+  if (!Array.isArray(items)) return [];
+  return items
+    .map((item) => {
+      if (item && typeof item === 'object') {
+        return {
+          time: normalizeString(item.time),
+          content: normalizeString(item.content)
+        };
+      }
+      const text = normalizeString(item);
+      if (!text) return { time: '', content: '' };
+      const match = text.match(/^([12]\d{3}(?:[./-]\d{1,2})?\s*(?:-|–|—|至)\s*(?:[12]\d{3}(?:[./-]\d{1,2})?|至今|现在|今)?)(?:\s+|$)(.*)$/);
+      if (match) {
+        return {
+          time: normalizeString(match[1]),
+          content: normalizeString(match[2])
+        };
+      }
+      return { time: '', content: text };
+    })
+    .filter((item) => item.time || item.content);
 }
 
 function hasResumePanelContent(resumePanel) {

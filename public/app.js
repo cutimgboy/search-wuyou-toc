@@ -6451,14 +6451,24 @@ function renderLlmEvaluationSection(item) {
 function renderSourceProfileSection(item) {
   const rows = buildCandidateSourceProfileRows(item);
   if (!rows.length) return '';
+  const sourceProfileSource = item.profile_metadata?.sourceProfileSource
+    || item.workflow_metadata?.sourceProfileSource
+    || '';
+  const isChatPanelProfile = sourceProfileSource === 'chat_panel';
+  const titleKey = isChatPanelProfile
+    ? 'candidateDetail.sourceProfile.chatTitle'
+    : 'candidateDetail.sourceProfile.title';
+  const subtitleKey = isChatPanelProfile
+    ? 'candidateDetail.sourceProfile.chatSubtitle'
+    : 'candidateDetail.sourceProfile.subtitle';
 
   return `
     <section class="candidate-detail-section source-profile-section">
       <div class="card-header">
         <div>
           <p class="eyebrow">${escapeHtml(tt('candidateDetail.sourceProfile.eyebrow'))}</p>
-          <h4 class="card-title job-detail-section-title">${escapeHtml(tt('candidateDetail.sourceProfile.title'))}</h4>
-          <p class="card-subtitle">${escapeHtml(tt('candidateDetail.sourceProfile.subtitle'))}</p>
+          <h4 class="card-title job-detail-section-title">${escapeHtml(tt(titleKey))}</h4>
+          <p class="card-subtitle">${escapeHtml(tt(subtitleKey))}</p>
         </div>
       </div>
       <div class="source-profile-grid">

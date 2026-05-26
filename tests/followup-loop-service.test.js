@@ -967,7 +967,12 @@ test('FollowupLoopService merges existing metadata instead of overwriting it', a
 
   const agentService = createMockAgentService();
   agentService.existingCandidatePersistence = {
-    profileMetadata: { legacyProfile: true, sourceTier: 'A' },
+    profileMetadata: {
+      legacyProfile: true,
+      sourceTier: 'A',
+      sourceProfileSource: 'recommend_list',
+      sourceProfile: { expectedPosition: '推荐列表职位', salary: '8-10K' }
+    },
     workflowMetadata: { legacyWorkflow: true, previousDecision: 'greet' }
   };
   const llmEvaluator = createMockLlmEvaluator([
@@ -986,6 +991,8 @@ test('FollowupLoopService merges existing metadata instead of overwriting it', a
   assert.equal(merged.metadata.legacyProfile, true);
   assert.equal(merged.metadata.legacyWorkflow, true);
   assert.equal(merged.metadata.previousDecision, 'greet');
+  assert.equal(merged.metadata.sourceProfileSource, 'recommend_list');
+  assert.equal(merged.metadata.sourceProfile.expectedPosition, '推荐列表职位');
 });
 
 test('FollowupLoopService does not overwrite stored profile metadata with source-only upserts', async () => {
@@ -1038,6 +1045,18 @@ test('FollowupLoopService does not overwrite stored profile metadata with source
   assert.equal(profileUpsert.city, '北京');
   assert.equal(profileUpsert.experience, '9年');
   assert.equal(profileUpsert.education, '本科');
+  assert.equal(profileUpsert.metadata.sourceProfileSource, 'chat_panel');
+  assert.equal(profileUpsert.metadata.sourceProfile.age, '30岁');
+  assert.equal(profileUpsert.metadata.sourceProfile.education, '本科');
+  assert.equal(profileUpsert.metadata.sourceProfile.city, '北京');
+  assert.equal(profileUpsert.metadata.sourceProfile.expectedPosition, 'Java');
+  assert.equal(profileUpsert.metadata.sourceProfile.salary, '30-45K');
+  assert.deepEqual(profileUpsert.metadata.sourceProfile.workHistory, [
+    { time: '2022.04-至今', content: '博思软件 · Java' }
+  ]);
+  assert.deepEqual(profileUpsert.metadata.sourceProfile.eduHistory, [
+    { time: '2013-2017', content: '石家庄学院 · 软件工程 · 本科' }
+  ]);
 });
 
 test('FollowupLoopService does not write job city as candidate city when resume panel is unavailable', async () => {
