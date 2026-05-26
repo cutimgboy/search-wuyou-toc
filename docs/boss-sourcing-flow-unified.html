@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BOSS 寻源统一优先级流程图</title>
+  <style>
+    :root {
+      --bg: #f6f2e8;
+      --ink: #182320;
+      --muted: #65706c;
+      --line: #bfb4a0;
+      --paper: #fffdf7;
+      --green: #2e7655;
+      --blue: #2b6687;
+      --gold: #a97622;
+      --red: #a6403b;
+      --violet: #66558d;
+      --lane: rgba(255, 253, 247, .74);
+      --shadow: 0 18px 42px rgba(24, 35, 32, .12);
+      --sidebar-width: 248px;
+      --content-max: 1700px;
+      --content-pad: clamp(20px, 3vw, 40px);
+      --diagram-width: 1100px;
+      --diagram-min-width: 1020px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background:
+        linear-gradient(90deg, rgba(24, 35, 32, .045) 1px, transparent 1px) 0 0 / 24px 24px,
+        linear-gradient(rgba(24, 35, 32, .035) 1px, transparent 1px) 0 0 / 24px 24px,
+        var(--bg);
+      font: 15px/1.55 "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+      letter-spacing: 0;
+    }
+    code {
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: #214d66;
+      background: rgba(43, 102, 135, .12);
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: .92em;
+    }
+    .shell {
+      display: grid;
+      grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+      min-height: 100vh;
+    }
+    aside {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      padding: 22px 18px;
+      border-right: 1px solid var(--line);
+      background: rgba(246, 242, 232, .92);
+      backdrop-filter: blur(12px);
+      overflow: auto;
+    }
+    aside h1 { margin: 0; font-size: 24px; line-height: 1.18; }
+    aside p { margin: 8px 0 18px; color: var(--muted); font-size: 13px; }
+    .nav {
+      display: grid;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid var(--line);
+    }
+    .nav a {
+      display: grid;
+      grid-template-columns: 30px 1fr;
+      align-items: center;
+      gap: 9px;
+      padding: 10px 9px;
+      color: var(--muted);
+      border-radius: 7px;
+      text-decoration: none;
+      font-weight: 800;
+    }
+    .nav a:hover,
+    .nav a.active { color: var(--ink); background: var(--paper); box-shadow: inset 4px 0 0 var(--green); }
+    .nav b {
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      border: 1px solid var(--line);
+      border-radius: 50%;
+      background: var(--paper);
+      font-size: 12px;
+    }
+    .legend { display: grid; gap: 8px; margin-top: 18px; }
+    .legend span { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; font-weight: 700; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); }
+    .dot.blue { background: var(--blue); }
+    .dot.gold { background: var(--gold); }
+    .dot.red { background: var(--red); }
+    .dot.violet { background: var(--violet); }
+
+    main { min-width: 0; padding: 32px var(--content-pad) 68px; }
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 360px;
+      gap: 24px;
+      align-items: end;
+      max-width: var(--content-max);
+      margin-inline: auto;
+      padding-bottom: 25px;
+      border-bottom: 2px solid var(--ink);
+    }
+    .hero h2 {
+      margin: 0;
+      max-width: 960px;
+      font: 850 clamp(34px, 4.8vw, 66px)/1.04 "Songti SC", "Noto Serif CJK SC", "SimSun", serif;
+      letter-spacing: 0;
+    }
+    .hero p { margin: 14px 0 0; max-width: 840px; color: var(--muted); font-size: 16px; }
+    .hero-card { padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); box-shadow: var(--shadow); }
+    .hero-card strong { display: block; font-size: 18px; }
+    .hero-card span { display: block; margin-top: 6px; color: var(--muted); font-size: 13px; }
+
+    section { max-width: var(--content-max); margin-inline: auto; padding-top: 44px; scroll-margin-top: 22px; }
+    .section-head { display: grid; grid-template-columns: minmax(0, 430px) minmax(0, 1fr); gap: 24px; align-items: end; margin-bottom: 18px; }
+    .section-head h3 { margin: 0; font: 850 31px/1.12 "Songti SC", "Noto Serif CJK SC", "SimSun", serif; }
+    .section-head p { margin: 0; color: var(--muted); }
+    .diagram-wrap {
+      width: 100%;
+      max-width: calc(var(--diagram-width) + 18px);
+      margin: 0 auto;
+      padding: 8px 0;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: rgba(255, 253, 247, .74);
+      box-shadow: var(--shadow);
+      overflow: auto;
+    }
+    svg { display: block; min-width: var(--diagram-min-width); width: min(100%, var(--diagram-width)); height: auto; margin: 0 auto; }
+    .lane { fill: var(--lane); stroke: #d8cfbd; stroke-width: 1; }
+    .lane-title { font: 800 17px "PingFang SC", "Microsoft YaHei", sans-serif; fill: var(--ink); }
+    .node-shape { fill: var(--paper); stroke: #b7ad99; stroke-width: 1.5; filter: drop-shadow(0 5px 9px rgba(24, 35, 32, .10)); }
+    .node-shape.proc { stroke: var(--blue); }
+    .node-shape.db { stroke: var(--violet); }
+    .node-shape.warn { stroke: var(--gold); }
+    .node-shape.fail { stroke: var(--red); }
+    .node-shape.start,
+    .node-shape.end { fill: #eaf5ed; stroke: var(--green); stroke-width: 2; }
+    .diamond { fill: #fff8e8; stroke: var(--gold); stroke-width: 2; filter: drop-shadow(0 5px 9px rgba(24, 35, 32, .10)); }
+    .arrow { fill: none; stroke: #615f58; stroke-width: 2.2; marker-end: url(#arrow); }
+    .arrow.green { stroke: var(--green); }
+    .arrow.blue { stroke: var(--blue); }
+    .arrow.gold { stroke: var(--gold); }
+    .arrow.red { stroke: var(--red); }
+    .arrow.violet { stroke: var(--violet); }
+    .arrow.loop { stroke-dasharray: 7 7; }
+    .edge-label { font: 800 12px "PingFang SC", "Microsoft YaHei", sans-serif; fill: var(--muted); }
+    .label { height: 100%; display: grid; align-content: center; justify-items: center; text-align: center; font-family: "PingFang SC", "Microsoft YaHei", sans-serif; color: var(--ink); }
+    .label.left { justify-items: start; text-align: left; }
+    .box-title { font-size: 15px; font-weight: 900; line-height: 1.25; }
+    .box-sub { margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1.35; }
+    .box-code { display: inline-block; margin-top: 6px; padding: 2px 5px; border-radius: 4px; background: rgba(43, 102, 135, .12); color: #214d66; font: 12px "SFMono-Regular", Consolas, monospace; }
+    svg .box-title { font-size: 16px; }
+    svg .box-sub { font-size: 13px; }
+    svg .box-code { font-size: 13px; }
+    svg .edge-label { font-size: 13px; }
+    .diagram-with-notes { display: grid; grid-template-columns: minmax(0, calc(var(--diagram-width) + 18px)) minmax(300px, 1fr); gap: 16px 22px; align-items: start; }
+    .diagram-with-notes .diagram-wrap { max-width: calc(var(--diagram-width) + 18px); margin: 0; }
+    .diagram-with-notes svg { min-width: var(--diagram-min-width); width: min(100%, var(--diagram-width)); }
+    .side-notes { display: grid; grid-template-columns: 1fr; gap: 10px; }
+    .side-note { padding: 12px; border: 1px solid var(--line); border-left: 5px solid var(--green); border-radius: 8px; background: var(--paper); box-shadow: var(--shadow); }
+    .side-note.blue { border-left-color: var(--blue); }
+    .side-note.gold { border-left-color: var(--gold); }
+    .side-note.red { border-left-color: var(--red); }
+    .side-note.violet { border-left-color: var(--violet); }
+    .side-note strong { display: block; font-size: 15px; }
+    .side-note p { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+    .callout-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+    .callout { padding: 13px; border: 1px solid var(--line); border-left: 5px solid var(--green); border-radius: 8px; background: var(--paper); box-shadow: var(--shadow); }
+    .callout.blue { border-left-color: var(--blue); }
+    .callout.gold { border-left-color: var(--gold); }
+    .callout.red { border-left-color: var(--red); }
+    .callout.violet { border-left-color: var(--violet); }
+    .callout strong { display: block; font-size: 15px; }
+    .callout p { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+    .source-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .source { padding: 13px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--muted); box-shadow: var(--shadow); font-size: 13px; }
+    .source strong { display: block; margin-bottom: 6px; color: var(--ink); font-size: 15px; }
+    .source p { margin: 7px 0 0; color: var(--muted); }
+    table { width: 100%; border-collapse: collapse; background: var(--paper); border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+    th, td { padding: 12px 14px; border-bottom: 1px solid rgba(191, 180, 160, .65); text-align: left; vertical-align: top; }
+    th { background: rgba(46, 118, 85, .08); font-weight: 900; }
+    tr:last-child td { border-bottom: 0; }
+    @media (max-width: 1180px) {
+      .shell { grid-template-columns: 1fr; }
+      aside { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+      .hero { grid-template-columns: 1fr; }
+      .hero,
+      .section-head,
+      .diagram-with-notes,
+      .callout-grid,
+      .source-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside>
+      <h1>BOSS 寻源<br>统一流程图</h1>
+      <p>替代复杂 Slot 排班：单一工作时间优先级循环。</p>
+      <nav class="nav">
+        <a href="#overview" class="active"><b>01</b><span>总览</span></a>
+        <a href="#priority"><b>02</b><span>优先级决策</span></a>
+        <a href="#state"><b>03</b><span>状态与停止</span></a>
+        <a href="#mapping"><b>04</b><span>代码落点</span></a>
+      </nav>
+      <div class="legend">
+        <span><i class="dot"></i>正常推进</span>
+        <span><i class="dot blue"></i>执行器</span>
+        <span><i class="dot gold"></i>配置 / 权益</span>
+        <span><i class="dot red"></i>停止 / 阻断</span>
+        <span><i class="dot violet"></i>状态落库</span>
+      </div>
+    </aside>
+
+    <main>
+      <div class="hero">
+        <div>
+          <h2>BOSS 寻源统一优先级流程图</h2>
+          <p>核心规则：红点最高优先级；无红点再消耗岗位打招呼权益；权益用完后执行 rechat-only；没有可复聊候选人后本轮停止。底层继续复用现有 BOSS CLI、SourceLoop、FollowupLoop 和 PostgreSQL 事实落库。</p>
+        </div>
+        <div class="hero-card">
+          <strong>阅读顺序</strong>
+          <span>01 统一寻源总流程 → 02 优先级决策细节 → 03 状态与停止。所有图都可以横向滚动查看完整箭头。</span>
+        </div>
+      </div>
+
+      <section id="overview">
+        <div class="section-head">
+          <h3>01. 统一寻源总流程</h3>
+          <p>Scheduler 只负责定时唤醒；Unified Orchestrator 负责每个 HR 当前应该做的唯一下一步。</p>
+        </div>
+        <div class="diagram-with-notes">
+          <div class="diagram-wrap">
+            <svg viewBox="0 0 1500 1760" role="img" aria-label="BOSS 统一寻源总流程图">
+              <defs>
+                <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="#615f58"></path>
+                </marker>
+              </defs>
+
+              <rect class="lane" x="24" y="24" width="1452" height="1688" rx="8"></rect>
+              <text class="lane-title" x="78" y="78">入口 / 工作时间</text>
+              <text class="lane-title" x="78" y="506">优先级决策</text>
+              <text class="lane-title" x="78" y="1116">执行器复用</text>
+              <text class="lane-title" x="78" y="1396">PostgreSQL / 状态</text>
+
+              <rect class="node-shape start" x="610" y="58" width="280" height="66" rx="33"></rect>
+              <foreignObject x="634" y="69" width="232" height="44"><div class="label"><div class="box-title">Scheduler tick</div><div class="box-sub">唤醒 HR 统一编排器</div></div></foreignObject>
+
+              <polygon class="diamond" points="750,174 872,246 750,318 628,246"></polygon>
+              <foreignObject x="674" y="218" width="152" height="58"><div class="label"><div class="box-title">工作时间?</div><div class="box-code">work_windows</div></div></foreignObject>
+
+              <rect class="node-shape fail" x="1010" y="208" width="260" height="78" rx="8"></rect>
+              <foreignObject x="1030" y="222" width="220" height="52"><div class="label"><div class="box-title">本次不执行</div><div class="box-code">outside_work_hours</div></div></foreignObject>
+
+              <rect class="node-shape proc" x="610" y="366" width="280" height="78" rx="8"></rect>
+              <foreignObject x="632" y="379" width="236" height="54"><div class="label"><div class="box-title">读取全局红点</div><div class="box-code">peekHrChatUnreadCount</div></div></foreignObject>
+
+              <polygon class="diamond" points="750,500 872,572 750,644 628,572"></polygon>
+              <foreignObject x="674" y="545" width="152" height="58"><div class="label"><div class="box-title">有红点?</div></div></foreignObject>
+
+              <rect class="node-shape proc" x="210" y="532" width="280" height="90" rx="8"></rect>
+              <foreignObject x="232" y="546" width="236" height="62"><div class="label"><div class="box-title">消红点</div><div class="box-sub">跨岗位未读消息</div><div class="box-code">inbox_drain</div></div></foreignObject>
+
+              <polygon class="diamond" points="750,714 892,786 750,858 608,786"></polygon>
+              <foreignObject x="672" y="750" width="156" height="72"><div class="label"><div class="box-title">还有岗位权益?</div><div class="box-sub">per-job quota</div></div></foreignObject>
+
+              <rect class="node-shape proc" x="1010" y="746" width="280" height="90" rx="8"></rect>
+              <foreignObject x="1032" y="760" width="236" height="62"><div class="label"><div class="box-title">打招呼寻源</div><div class="box-sub">按实际 greeted 扣减</div><div class="box-code">SourceLoop</div></div></foreignObject>
+
+              <polygon class="diamond" points="750,930 892,1002 750,1074 608,1002"></polygon>
+              <foreignObject x="672" y="966" width="156" height="72"><div class="label"><div class="box-title">可复聊?</div><div class="box-sub">rechat queue</div></div></foreignObject>
+
+              <rect class="node-shape fail" x="210" y="962" width="280" height="82" rx="8"></rect>
+              <foreignObject x="232" y="976" width="236" height="54"><div class="label"><div class="box-title">本轮停止</div><div class="box-code">rechat_empty / idle</div></div></foreignObject>
+
+              <rect class="node-shape proc" x="1010" y="962" width="280" height="90" rx="8"></rect>
+              <foreignObject x="1032" y="976" width="236" height="62"><div class="label"><div class="box-title">复聊</div><div class="box-sub">不清未读，只扫历史</div><div class="box-code">rechat-only</div></div></foreignObject>
+
+              <rect class="node-shape proc" x="210" y="1180" width="280" height="78" rx="8"></rect>
+              <foreignObject x="232" y="1193" width="236" height="54"><div class="label"><div class="box-title">FollowupLoop</div><div class="box-sub">仅 unread drain</div></div></foreignObject>
+
+              <rect class="node-shape proc" x="610" y="1180" width="280" height="78" rx="8"></rect>
+              <foreignObject x="632" y="1193" width="236" height="54"><div class="label"><div class="box-title">SourceLoop</div><div class="box-sub">筛选 + 打招呼</div></div></foreignObject>
+
+              <rect class="node-shape proc" x="1010" y="1180" width="280" height="78" rx="8"></rect>
+              <foreignObject x="1032" y="1193" width="236" height="54"><div class="label"><div class="box-title">RechatExecutor</div><div class="box-sub">历史会话复聊</div></div></foreignObject>
+
+              <rect class="node-shape db" x="210" y="1432" width="280" height="78" rx="8"></rect>
+              <foreignObject x="232" y="1445" width="236" height="54"><div class="label"><div class="box-title">运行事实</div><div class="box-sub">runs / events / candidates</div></div></foreignObject>
+
+              <rect class="node-shape warn" x="610" y="1432" width="280" height="78" rx="8"></rect>
+              <foreignObject x="632" y="1445" width="236" height="54"><div class="label"><div class="box-title">权益进度</div><div class="box-sub">configured / used today</div></div></foreignObject>
+
+              <rect class="node-shape db" x="1010" y="1432" width="280" height="78" rx="8"></rect>
+              <foreignObject x="1032" y="1445" width="236" height="54"><div class="label"><div class="box-title">统一终态</div><div class="box-sub">idle / stopped / failed</div></div></foreignObject>
+
+              <rect class="node-shape start" x="610" y="1582" width="280" height="66" rx="33"></rect>
+              <foreignObject x="634" y="1593" width="232" height="44"><div class="label"><div class="box-title">结束本 tick</div><div class="box-sub">下一 tick 从红点开始</div></div></foreignObject>
+
+              <path class="arrow" d="M750 124 V174"></path>
+              <path class="arrow green" d="M750 318 V366"></path><text class="edge-label" x="770" y="344">是</text>
+              <path class="arrow red" d="M872 246 H1010"></path><text class="edge-label" x="918" y="232">否</text>
+              <path class="arrow" d="M750 444 V500"></path>
+              <path class="arrow green" d="M628 572 H490"></path><text class="edge-label" x="548" y="558">有</text>
+              <path class="arrow gold" d="M750 644 V714"></path><text class="edge-label" x="770" y="684">无</text>
+              <path class="arrow green" d="M892 786 H1010"></path><text class="edge-label" x="936" y="772">有</text>
+              <path class="arrow gold" d="M750 858 V930"></path><text class="edge-label" x="770" y="902">无</text>
+              <path class="arrow red" d="M608 1002 H490"></path><text class="edge-label" x="548" y="988">无</text>
+              <path class="arrow green" d="M892 1002 H1010"></path><text class="edge-label" x="936" y="988">有</text>
+              <path class="arrow blue" d="M350 622 V1180"></path>
+              <path class="arrow blue" d="M1150 836 V1102 H750 V1180"></path>
+              <path class="arrow blue" d="M1150 1052 V1180"></path>
+              <path class="arrow violet" d="M350 1258 V1432"></path>
+              <path class="arrow violet" d="M750 1258 V1432"></path>
+              <path class="arrow violet" d="M1150 1258 V1432"></path>
+              <path class="arrow green" d="M750 1510 V1582"></path>
+            </svg>
+          </div>
+          <div class="side-notes">
+            <div class="side-note"><strong>主干保持自上而下</strong><p>和原流程图一致：入口、门禁、决策、执行、落库按纵向主线阅读；左右只承载分支动作。</p></div>
+            <div class="side-note blue"><strong>执行器仍是独立模块</strong><p>消红点、打招呼、复聊分别复用现有 FollowupLoop / SourceLoop / Rechat 逻辑，不把浏览器动作揉进编排器。</p></div>
+            <div class="side-note gold"><strong>岗位权益是本地编排约束</strong><p>岗位配置“要打多少个”，运行时按 SourceLoop 实际 greeted 数扣减；平台总 quota 与岗位 quota 分开。</p></div>
+            <div class="side-note red"><strong>idle 是正常终态</strong><p>无红点、无权益、无可复聊候选人时停止等待，不按失败处理。</p></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="priority">
+        <div class="section-head">
+          <h3>02. 优先级决策细节</h3>
+          <p>这一张图和总览保持一致：左侧是主流程图，右侧是阅读说明；每个 tick 只选择一个动作，避免箭头回流和浏览器状态交叉。</p>
+        </div>
+        <div class="diagram-with-notes">
+          <div class="diagram-wrap">
+            <svg viewBox="0 0 1500 1540" role="img" aria-label="统一优先级决策细节图">
+              <rect class="lane" x="24" y="24" width="1452" height="270" rx="8"></rect>
+              <rect class="lane" x="24" y="322" width="1452" height="600" rx="8"></rect>
+              <rect class="lane" x="24" y="950" width="1452" height="510" rx="8"></rect>
+              <text class="lane-title" x="78" y="78">1. 门禁</text>
+              <text class="lane-title" x="78" y="376">2. 严格优先级：红点 → 打招呼 → 复聊</text>
+              <text class="lane-title" x="78" y="1004">3. 记录结果并结束本 tick</text>
+
+              <rect class="node-shape start" x="610" y="88" width="280" height="66" rx="33"></rect>
+              <foreignObject x="634" y="99" width="232" height="44"><div class="label"><div class="box-title">tickForHr</div><div class="box-sub">同一 HR 串行执行</div></div></foreignObject>
+
+              <polygon class="diamond" points="750,196 872,268 750,340 628,268"></polygon>
+              <foreignObject x="674" y="240" width="152" height="58"><div class="label"><div class="box-title">工作时间?</div><div class="box-code">work_windows</div></div></foreignObject>
+              <rect class="node-shape fail" x="1010" y="230" width="260" height="78" rx="8"></rect>
+              <foreignObject x="1030" y="244" width="220" height="52"><div class="label"><div class="box-title">等待下次 tick</div><div class="box-code">outside_work_hours</div></div></foreignObject>
+
+              <rect class="node-shape proc" x="610" y="410" width="280" height="78" rx="8"></rect>
+              <foreignObject x="632" y="423" width="236" height="54"><div class="label"><div class="box-title">读取全局红点</div><div class="box-code">peek unread badge</div></div></foreignObject>
+              <polygon class="diamond" points="750,538 872,610 750,682 628,610"></polygon>
+              <foreignObject x="674" y="582" width="152" height="58"><div class="label"><div class="box-title">unread &gt; 0?</div></div></foreignObject>
+
+              <rect class="node-shape proc" x="180" y="570" width="280" height="90" rx="8"></rect>
+              <foreignObject x="202" y="584" width="236" height="62"><div class="label"><div class="box-title">InboxDrainExecutor</div><div class="box-sub">清理所有岗位红点</div><div class="box-code">inbox_drain</div></div></foreignObject>
+
+              <polygon class="diamond" points="750,726 892,798 750,870 608,798"></polygon>
+              <foreignObject x="672" y="762" width="156" height="72"><div class="label"><div class="box-title">岗位权益剩余?</div><div class="box-sub">按岗位配置排序</div></div></foreignObject>
+              <rect class="node-shape proc" x="1010" y="758" width="280" height="90" rx="8"></rect>
+              <foreignObject x="1032" y="772" width="236" height="62"><div class="label"><div class="box-title">GreetingExecutor</div><div class="box-sub">只消耗本岗位额度</div><div class="box-code">SourceLoop targetCount</div></div></foreignObject>
+
+              <rect class="node-shape db" x="180" y="1016" width="280" height="72" rx="8"></rect>
+              <foreignObject x="202" y="1028" width="236" height="48"><div class="label"><div class="box-title">记录 drain 结果</div><div class="box-sub">结束本 tick</div></div></foreignObject>
+              <rect class="node-shape warn" x="1010" y="1016" width="280" height="72" rx="8"></rect>
+              <foreignObject x="1032" y="1028" width="236" height="48"><div class="label"><div class="box-title">按 greeted 扣减</div><div class="box-sub">结束本 tick</div></div></foreignObject>
+
+              <polygon class="diamond" points="750,968 892,1040 750,1112 608,1040"></polygon>
+              <foreignObject x="672" y="1004" width="156" height="72"><div class="label"><div class="box-title">rechat 队列?</div><div class="box-sub">仅历史会话</div></div></foreignObject>
+              <rect class="node-shape proc" x="1010" y="1170" width="280" height="90" rx="8"></rect>
+              <foreignObject x="1032" y="1184" width="236" height="62"><div class="label"><div class="box-title">RechatExecutor</div><div class="box-sub">不切 unread filter</div><div class="box-code">rechat-only</div></div></foreignObject>
+              <rect class="node-shape fail" x="180" y="1170" width="280" height="90" rx="8"></rect>
+              <foreignObject x="202" y="1184" width="236" height="62"><div class="label"><div class="box-title">进入 idle</div><div class="box-sub">无红点 / 无权益 / 无复聊</div><div class="box-code">rechat_empty</div></div></foreignObject>
+
+              <rect class="node-shape db" x="1010" y="1320" width="280" height="72" rx="8"></rect>
+              <foreignObject x="1032" y="1332" width="236" height="48"><div class="label"><div class="box-title">记录 rechat 结果</div><div class="box-sub">结束本 tick</div></div></foreignObject>
+              <rect class="node-shape db" x="180" y="1320" width="280" height="72" rx="8"></rect>
+              <foreignObject x="202" y="1332" width="236" height="48"><div class="label"><div class="box-title">记录 idle 状态</div><div class="box-sub">结束本 tick</div></div></foreignObject>
+              <rect class="node-shape start" x="610" y="1388" width="280" height="66" rx="33"></rect>
+              <foreignObject x="634" y="1399" width="232" height="44"><div class="label"><div class="box-title">下一 tick</div><div class="box-sub">重新从红点判断</div></div></foreignObject>
+
+              <path class="arrow" d="M750 154 V196"></path>
+              <path class="arrow green" d="M750 340 V410"></path><text class="edge-label" x="770" y="372">是</text>
+              <path class="arrow red" d="M872 268 H1010"></path><text class="edge-label" x="918" y="254">否</text>
+              <path class="arrow" d="M750 488 V538"></path>
+              <path class="arrow green" d="M628 610 H460"></path><text class="edge-label" x="540" y="596">有</text>
+              <path class="arrow blue" d="M320 660 V1016"></path>
+              <path class="arrow gold" d="M750 682 V726"></path><text class="edge-label" x="770" y="706">无</text>
+              <path class="arrow green" d="M892 798 H1010"></path><text class="edge-label" x="936" y="784">有</text>
+              <path class="arrow violet" d="M1150 848 V1016"></path>
+              <path class="arrow gold" d="M750 870 V968"></path><text class="edge-label" x="770" y="920">无</text>
+              <path class="arrow green" d="M892 1040 H936 V1215 H1010"></path><text class="edge-label" x="936" y="1026">有</text>
+              <path class="arrow red" d="M608 1040 H548 V1215 H460"></path><text class="edge-label" x="548" y="1026">无</text>
+              <path class="arrow violet" d="M1150 1260 V1320"></path>
+              <path class="arrow violet" d="M320 1260 V1320"></path>
+              <text class="edge-label" x="674" y="1354">以上路径均结束本 tick</text>
+            </svg>
+          </div>
+          <div class="side-notes">
+            <div class="side-note"><strong>左右结构跟原图一致</strong><p>左侧只放流程主图；右侧承载解释、约束和实现注意事项，避免把说明文字塞进箭头路径里。</p></div>
+            <div class="side-note blue"><strong>红点拥有绝对优先级</strong><p>任何 tick 先读全局红点；只要 unread &gt; 0，就只执行消红点，本 tick 不打招呼、不复聊。</p></div>
+            <div class="side-note gold"><strong>打招呼权益按岗位配置</strong><p>选择仍可沿用现有岗位优先级和筛选逻辑；扣减以 SourceLoop 返回的实际 greeted 数为准。</p></div>
+            <div class="side-note violet"><strong>rechat-only 是独立动作</strong><p>复聊只扫描历史会话池，不负责清未读。复聊完成或无候选人后，本 tick 结束并等待下一次唤醒。</p></div>
+            <div class="side-note red"><strong>减少回流箭头</strong><p>图上不画跨层回跳；语义统一为“动作执行完即结束本 tick，下一 tick 从红点重新判断”。</p></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="state">
+        <div class="section-head">
+          <h3>03. 状态模型与停止条件</h3>
+          <p>新流程把“配置”和“今日运行进度”分开：岗位配置长期保存，今日 used / idle 状态按日期滚动。</p>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>状态 / 配置</th>
+              <th>建议语义</th>
+              <th>来源 / 落点</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>work_windows_by_dow</code></td>
+              <td>HR 账号的工作时间；只有工作时间内才主动执行 drain/source/rechat。</td>
+              <td><code>hr_account_work_config</code></td>
+            </tr>
+            <tr>
+              <td><code>dailyGreetingQuota</code></td>
+              <td>每个岗位当天计划消耗的打招呼权益数量。</td>
+              <td><code>jobs.sourcing_customization</code> 或新配置表</td>
+            </tr>
+            <tr>
+              <td><code>greetingUsedToday</code></td>
+              <td>按实际 <code>stats.greeted</code> 累计；跨日自动归零。</td>
+              <td>建议新建每日进度表，避免写回配置 JSON</td>
+            </tr>
+            <tr>
+              <td><code>rechatCursor / rechatEmptyAt</code></td>
+              <td>记录本轮复聊是否已无候选人；出现新红点或次日可重新进入。</td>
+              <td>统一 orchestrator runtime state</td>
+            </tr>
+            <tr>
+              <td><code>idle</code></td>
+              <td>无红点、无 greeting quota、无可复聊候选人；本轮停止等待下次 tick。</td>
+              <td><code>sourcing_runs</code> event / runtime state</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="callout-grid">
+          <div class="callout"><strong>停止不是失败</strong><p><code>rechat_empty</code> / <code>idle</code> 应作为正常完成状态，避免触发失败告警。</p></div>
+          <div class="callout blue"><strong>平台 quota 与岗位 quota 分离</strong><p>BOSS 总权益耗尽是平台状态；岗位权益用完是本地编排状态，二者不能混用。</p></div>
+          <div class="callout gold"><strong>每日进度独立</strong><p>岗位配置是长期事实，今日 used 是运行事实；分表更易审计和重置。</p></div>
+        </div>
+      </section>
+
+      <section id="mapping">
+        <div class="section-head">
+          <h3>04. 建议代码落点</h3>
+          <p>保留执行器，替换复杂编排器。迁移期可让 Scheduler 只唤醒新 orchestrator。</p>
+        </div>
+        <div class="source-grid">
+          <div class="source"><strong>新增统一编排器</strong><code>src/services/unified-sourcing-orchestrator.js</code><p>实现 tickForHr：工作时间判断、红点预检、岗位权益选择、rechat-only、idle 终态。</p></div>
+          <div class="source"><strong>消红点执行器</strong><code>FollowupLoopService.run({ mode: 'inbox_drain' })</code><p>继续复用现有跨岗位 unread drain；保持最高优先级。</p></div>
+          <div class="source"><strong>打招呼执行器</strong><code>SourceLoopService.run({ targetCount })</code><p>复用筛选、详情读取、LLM、打招呼、动作落库；外层只控制本轮 target。</p></div>
+          <div class="source"><strong>复聊执行器</strong><code>FollowupLoopService.run({ mode: 'rechat' })</code><p>需要改成真正 rechat-only：不选择未读 filter，不处理 unread thread。</p></div>
+          <div class="source"><strong>旧排班收敛</strong><code>PlanDispatcherService</code> / <code>scheduled_jobs</code><p>短期保留迁移兼容；生产新路径只通过 unified orchestrator。</p></div>
+          <div class="source"><strong>文档同步</strong><code>docs/boss-sourcing-flow.html</code><p>确认方案后可用本文件替换旧流程图，或并列保留作为“统一版”。</p></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const links = Array.from(document.querySelectorAll('.nav a'));
+    const sections = Array.from(document.querySelectorAll('section[id]'));
+    function updateNav() {
+      let current = sections[0];
+      for (const section of sections) {
+        if (section.getBoundingClientRect().top <= 150) current = section;
+      }
+      links.forEach((link) => {
+        link.classList.toggle('active', link.getAttribute('href') === '#' + current.id);
+      });
+    }
+    window.addEventListener('scroll', updateNav, { passive: true });
+    updateNav();
+  </script>
+</body>
+</html>
