@@ -2651,6 +2651,27 @@ class FollowupLoopService {
 
   async #executeResumeDownload({ runId, jobKey, jobContext = null, encryptUid, sourceChannelId = '', resumePanel = null, candidateName, candidateId, stats, runner }) {
 
+    // 已经下载过的简历不再重复抓取。BOSS 沟通页会长期保留附件按钮；
+    // inbox_drain 每次消红点都会再次看到 attachmentState.present=true，
+    // 所以必须用 DB 里的 downloaded attachment 状态做幂等闸门，而不是只看 UI。
+    try {
+      if (typeof this.agentService.hasDownloadedAttachment === 'function') {
+        const alreadyDownloaded = await this.agentService.hasDownloadedAttachment(encryptUid, jobKey);
+        if (alreadyDownloaded) {
+          await this.#recordEvent(runId, {
+            eventId: `followup-loop-download-skipped-existing:${runId}:${encryptUid}`,
+            eventType: 'resume_download_skipped',
+            stage: 'followup_loop',
+            message: `resume already downloaded for ${candidateName}`,
+            payload: { encryptUid, candidateName, jobKey, reason: 'already_downloaded' }
+          });
+          return;
+        }
+      }
+    } catch (_) {
+      // Fail open: 去重探测失败时沿用旧下载路径，避免漏收新简历。
+    }
+
     // Step 0: 4 层筛选 C/D —— 简历到手是 PRD §6.3.2 明确要求的执行点。
     // 调用方（#processOneThread / #processRechatThread）在 attachmentState.present 命中后直接走过来，
     // 那条路径之前 didn't pass through Step 7b 的 chat 对话框 C/D；这里补上 ——

@@ -222,6 +222,9 @@ function createMockAgentService() {
       attachments.push(payload);
       return { ok: true, attachmentId: attachments.length };
     },
+    async hasDownloadedAttachment() {
+      return false;
+    },
     async getFollowupDecision(candidateId) {
       return { candidateId, allowed: true, reason: 'eligible', cooldownRemainingMinutes: 0, recommendedAction: 'resume_request' };
     },
@@ -1233,6 +1236,86 @@ test('FollowupLoopService downloads resume when attachment present in followup m
 
   const closeCalls = bossCliRunner.calls.filter((c) => c.command === 'closeResumeDetail');
   assert.equal(closeCalls.length, 1, 'should close resume detail page after download');
+});
+
+test('FollowupLoopService does not re-download an already downloaded resume during inbox drain', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '李四', dataId: '456-0', index: 0, hasUnread: true, encryptUid: 'uid-lisi' }
+    ],
+    attachmentStates: {
+      '456-0': { ok: true, present: true, buttonEnabled: true, fileName: '李四.pdf' }
+    },
+    threadStates: {
+      '456-0': { ok: true, threadOpen: true, activeUid: 'uid-lisi', encryptUid: 'uid-lisi' }
+    }
+  });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return {
+      ok: true,
+      threads: [{
+        index: 0,
+        encryptUid: 'uid-lisi',
+        uniqueId: '456-0',
+        name: '李四',
+        jobName: '面点师傅',
+        encryptJobId: 'enc-job-1',
+        lastTs: 1700000000000,
+        unreadCount: 1
+      }]
+    };
+  };
+  bossCliRunner.scrollChatListToUid = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatListToUid', ...opts });
+    return { ok: true };
+  };
+
+  const agentService = createMockAgentService();
+  agentService.hasDownloadedAttachment = async (bossEncryptGeekId, jobKey) => {
+    assert.equal(bossEncryptGeekId, 'uid-lisi');
+    assert.equal(jobKey, 'job_face_master');
+    return true;
+  };
+
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  const inboxDrainContext = {
+    jobsByEncryptId: new Map([['enc-job-1', { id: 1, job_key: 'job_face_master', boss_encrypt_job_id: 'enc-job-1' }]]),
+    jobContextByJobKey: new Map([['job_face_master', {
+      jobKey: 'job_face_master',
+      jobName: '面点师傅（B0038011）',
+      bossEncryptJobId: 'enc-job-1',
+      city: '重庆',
+      salary: '8-10K',
+      jdText: '负责门店面点。',
+      customRequirement: null,
+      recommendFilters: null
+    }]])
+  };
+
+  const result = await service.run({
+    runId: 304,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.attachmentFound, 1);
+  assert.equal(result.stats.resumeDownloaded, 0);
+  assert.equal(agentService.attachments.length, 0);
+  assert.equal(agentService.actions.some((a) => a.actionType === 'resume_downloaded'), false);
+
+  const dlCalls = bossCliRunner.calls.filter((c) => c.command === 'getResumePreviewMeta' || c.command === 'resumeDownload');
+  assert.equal(dlCalls.length, 0, 'already downloaded resume should skip preview and download');
+
+  const skipEvent = agentService.events.find((e) => e.eventType === 'resume_download_skipped');
+  assert.ok(skipEvent, 'should record an explicit skip event');
+  assert.equal(skipEvent.payload.reason, 'already_downloaded');
 });
 
 test('FollowupLoopService still pursues exchange_wechat after auto-downloading resume in same pass', async () => {
