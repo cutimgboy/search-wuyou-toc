@@ -30,6 +30,34 @@ test('selectTodaySlots 过滤 dow + 按 start_minute 升序', () => {
   assert.deepEqual(selectTodaySlots(slots, 0), []);
 });
 
+test('selectTodaySlots 在 work_windows_by_dow 模式仍过滤 applicable_days', () => {
+  const slots = [
+    {
+      id: 147,
+      start_minute: 630,
+      end_minute: 660,
+      applicable_days: [true, false, false, true, true, true, true]
+    },
+    {
+      id: 148,
+      start_minute: 660,
+      end_minute: 690,
+      applicable_days: [true, false, false, true, true, true, true]
+    },
+    {
+      id: 200,
+      start_minute: 690,
+      end_minute: 720,
+      applicable_days: [false, false, true, false, false, false, false]
+    }
+  ];
+  const workWindowsByDow = {
+    '2': [{ start: '08:00', end: '23:58' }]
+  };
+
+  assert.deepEqual(selectTodaySlots(slots, 2, workWindowsByDow).map((s) => s.id), [200]);
+});
+
 test('selectCurrentSlot 半开区间 [start, end) 命中', () => {
   const todaySlots = [
     { id: 1, start_minute: 540, end_minute: 660, slot_type: 'greeting' },

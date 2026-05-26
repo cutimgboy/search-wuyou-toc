@@ -22,7 +22,9 @@ const DOW_COUNT = 7;
 
 // 当日的有效 Slot：
 // - PRD V3.1（生产路径）：传入 workWindowsByDow，按"当天 Agent 工作 + slot 时间落入工作时间窗"过滤
-// - 兼容路径（workWindowsByDow=undefined 显式不传）：回退到旧的 applicable_days[dow] 过滤
+// - 生产路径（workWindowsByDow 已知）：applicable_days 先决定“今天是否适用”，
+//   work_windows_by_dow 再决定“今天工作时间是否覆盖该 slot”。
+// - 兼容路径（workWindowsByDow=undefined 显式不传）：仅按 applicable_days[dow] 过滤。
 // 目的：现存调用方/测试不带 work hours 时仍按老语义工作；生产 tickForHr 一定带。
 // workWindowsByDow=null 视为"虽然知道工作时间但今天没排班" → 仍按工作时间路径返回空。
 function selectTodaySlots(slots, dow, workWindowsByDow) {
@@ -33,6 +35,7 @@ function selectTodaySlots(slots, dow, workWindowsByDow) {
       : null;
     return (slots || [])
       .filter((s) => {
+        if (!s.applicable_days?.[dow]) return false;
         if (!windows || windows.length === 0) return false;
         return windows.some((w) => {
           const ws = parseHHMMMinute(w?.start);
