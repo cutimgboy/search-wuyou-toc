@@ -2823,24 +2823,7 @@ class FollowupLoopService {
       }
     });
 
-    // Async push resume download info to external platform (fire-and-forget)。
-    // 智聊侧带 attachment 拼成 followup update;portal 侧只推 contact_collected
-    // (附件路径未来另起 endpoint,这里不强行塞)。
-    this.#asyncPushFollowupUpdate({
-      runId,
-      jobContext,
-      bossEncryptGeekId: encryptUid,
-      sourceChannelId,
-      resumePanel,
-      candidateName,
-      attachment: {
-        fileName: downloadResult?.fileName || fileName,
-        fileType: 'application/pdf',
-        uploadTime: new Date().toISOString()
-      },
-      scene: 'resume_downloaded',
-      stage: 'followup_loop'
-    });
+    // 智聊只接联系方式（已在 #persistExchangedContacts 推过），此处只补 Portal contact_collected。
     if (resumePanel?.phone || resumePanel?.wechat || resumePanel?.email) {
       this.#asyncPushPortalContactCollected({
         runId,

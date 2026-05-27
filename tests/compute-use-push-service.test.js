@@ -219,7 +219,7 @@ test('pushSourceResume skips when phone missing (zhiliao schema requires phone)'
   assert.equal(fetchImpl.calls.length, 0);
 });
 
-test('pushFollowupUpdate skips when phone missing', async () => {
+test('pushFollowupUpdate skips when both phone and wechat missing', async () => {
   const fetchImpl = makeMockFetch();
   const svc = baseService(fetchImpl);
   const result = await svc.pushFollowupUpdate({
@@ -237,6 +237,30 @@ test('pushFollowupUpdate skips when phone missing', async () => {
   assert.equal(result.skipped, true);
   assert.equal(result.reason, 'empty_payload');
   assert.equal(fetchImpl.calls.length, 0);
+});
+
+test('pushFollowupUpdate pushes wechat-only contact with wechat as request_id tail', async () => {
+  const fetchImpl = makeMockFetch();
+  const svc = baseService(fetchImpl, { path: '/api/open/sourcing/candidates' });
+  const result = await svc.pushFollowupUpdate({
+    jobContext: {
+      jobKey: '健康顾问_BOSS001',
+      jobName: '健康顾问',
+      bossEncryptJobId: 'JD-001',
+      hrAccountId: 12,
+      userEmail: 'wangxiaohong@example.com'
+    },
+    bossEncryptGeekId: 'geek-42',
+    candidateName: '李四',
+    wechat: 'wx_li4'
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(fetchImpl.calls.length, 1);
+  const body = JSON.parse(fetchImpl.calls[0].options.body);
+  assert.equal(body.phone, undefined);
+  assert.equal(body.wechat, 'wx_li4');
+  assert.equal(body.request_id, 'followup_loop_update:wangxiaohong@example.com:JD-001:geek-42:wx_li4');
 });
 
 test('push reports non-ok when API returns business error code', async () => {

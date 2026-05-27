@@ -1541,6 +1541,13 @@ test('FollowupLoopService passes plain uid to compute_use push when chat thread 
         }
       }
     },
+    contactExchangeStates: {
+      '456-0': {
+        ok: true,
+        phone: { found: true, collected: true, value: '13800138000' },
+        wechat: { found: false, collected: false, value: '' }
+      }
+    },
     attachmentStates: {
       '456-0': { ok: true, present: true, buttonEnabled: true, fileName: '李四.pdf' }
     }
@@ -1572,6 +1579,7 @@ test('FollowupLoopService passes plain uid to compute_use push when chat thread 
   assert.equal(pushes.length, 1);
   assert.equal(pushes[0].bossEncryptGeekId, 'enc-uid-1');
   assert.equal(pushes[0].sourceChannelId, '546910300');
+  assert.equal(pushes[0].phone, '13800138000');
   assert.equal(pushes[0].resumePanel?.city, '上海');
   assert.equal(pushes[0].resumePanel?.degree, '本科');
   assert.equal(pushes[0].resumePanel?.experience, '5年');

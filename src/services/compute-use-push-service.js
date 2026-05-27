@@ -182,13 +182,15 @@ class ComputeUsePushService {
     if (!bossEncryptGeekId) return null;
 
     const normalizedPhone = normalizePhone(phone);
-    if (!normalizedPhone) return null;
+    const normalizedWechat = normalizeText(wechat);
+    if (!normalizedPhone && !normalizedWechat) return null;
     const requestId = buildRequestId({
       scene: 'followup_loop_update',
       sourcingAccount: sourcingContext.sourcingAccount,
       sourcingJobCode: sourcingContext.sourcingJobCode,
       bossEncryptGeekId,
-      phone: normalizedPhone
+      phone: normalizedPhone,
+      wechat: normalizedWechat
     });
 
     return stripEmptyFields({
@@ -197,7 +199,7 @@ class ComputeUsePushService {
       source_channel_id: normalizeIdValue(sourceChannelId),
       name: normalizeText(candidateName) || normalizeText(resumePanel?.name),
       phone: normalizedPhone,
-      wechat: normalizeText(wechat),
+      wechat: normalizedWechat,
       city: normalizeText(resumePanel?.city),
       education: normalizeText(resumePanel?.degree),
       experience: normalizeText(resumePanel?.experience),
@@ -227,13 +229,14 @@ function resolveSourcingContext(jobContext) {
   return { sourcingAccount, sourcingJobCode };
 }
 
-function buildRequestId({ scene, sourcingAccount, sourcingJobCode, bossEncryptGeekId, phone }) {
+function buildRequestId({ scene, sourcingAccount, sourcingJobCode, bossEncryptGeekId, phone, wechat }) {
+  const contactSegment = normalizePhone(phone) || normalizeText(wechat);
   return [
     normalizeText(scene),
     normalizeText(sourcingAccount),
     normalizeText(sourcingJobCode),
     normalizeText(bossEncryptGeekId),
-    normalizePhone(phone)
+    contactSegment
   ].filter(Boolean).join(':');
 }
 
