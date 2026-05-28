@@ -208,12 +208,14 @@ class FollowupLoopService {
       // Non-fatal
     }
 
-    // Phase 2: Always reset to chat initial URL to clear stale thread state
+    // Phase 2: Reset to chat initial URL. 默认 skipIfMatches:true 在已经在
+    // /web/chat/index 时短路;hard reload 到 SPA 深层路由是 BOSS 风控指纹,
+    // 没必要每轮都付。残留 thread state 由后面的 selectChatJobFilter
+    // 失败重试路径(同文件 #~253)兜底强刷。
     try {
       await runner.navigateTo({
         runId,
-        url: 'https://www.zhipin.com/web/chat/index',
-        force: true
+        url: 'https://www.zhipin.com/web/chat/index'
       });
     } catch (error) {
       await this.#failRun(runId, `chat_page_navigation_failed:${error.message}`, stats, { runner });

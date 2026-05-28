@@ -102,8 +102,7 @@ class ReconcileLoopService {
     try {
       await runner.navigateTo({
         runId,
-        url: 'https://www.zhipin.com/web/chat/index',
-        force: true
+        url: 'https://www.zhipin.com/web/chat/index'
       });
     } catch (error) {
       await this.#failRun(runId, `chat_page_navigation_failed:${error.message}`, stats);

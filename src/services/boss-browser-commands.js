@@ -2071,32 +2071,42 @@ async function navigateTo({
   timeoutMs = 30_000,
   skipIfMatches = true,
   waitForSelector = null,
-  readyTimeoutMs = 8_000
+  readyTimeoutMs = 8_000,
+  referrer = null
 } = {}) {
   if (!url) {
     throw new Error('boss_navigate_url_required');
   }
 
-  if (skipIfMatches) {
-    try {
-      const existingUrl = await getUrl({ cdpClient, targetId, urlPrefix });
-      if (existingUrl && isSameNavigationUrl(existingUrl, url)) {
-        return {
-          ok: true,
-          url: existingUrl,
-          skipped: true
-        };
-      }
-    } catch (_) {
-      // Fall through and perform navigation anyway
-    }
+  let existingUrl = '';
+  try {
+    existingUrl = await getUrl({ cdpClient, targetId, urlPrefix });
+  } catch (_) {
+    // best-effort; navigate even if we can't read current URL
   }
+
+  if (skipIfMatches && existingUrl && isSameNavigationUrl(existingUrl, url)) {
+    return {
+      ok: true,
+      url: existingUrl,
+      skipped: true
+    };
+  }
+
+  // CDP Page.navigate 默认不发 Referer 头,这是高优先级的 bot 指纹。真实
+  // 用户绝大多数 navigation 都带 Referer,缺失等于在请求里挂"我是脚本"的牌子。
+  // 如果当前已经在 zhipin.com 站内,复用当前 URL 当 Referer (最贴近真实 SPA
+  // 跳转的语义);否则用站内首页兜底,既避免泄露 about:blank / chrome://
+  // 这类开发态 URL,也比空 Referer 自然得多。
+  const navParams = { url };
+  const referer = referrer || deriveBossReferer(existingUrl);
+  if (referer) navParams.referrer = referer;
 
   await cdpClient.sendCommand({
     targetId,
     urlPrefix,
     method: 'Page.navigate',
-    params: { url },
+    params: navParams,
     timeoutMs
   });
 
@@ -2142,6 +2152,19 @@ function isSameNavigationUrl(currentUrl, targetUrl) {
   } catch (_) {
     return currentUrl === targetUrl;
   }
+}
+
+function deriveBossReferer(currentUrl) {
+  if (!currentUrl) return 'https://www.zhipin.com/';
+  try {
+    const u = new URL(currentUrl);
+    if (u.hostname.endsWith('zhipin.com')) {
+      return currentUrl;
+    }
+  } catch (_) {
+    // about:blank / chrome:// 之类 new URL 会丢
+  }
+  return 'https://www.zhipin.com/';
 }
 
 async function sendChatMessage({

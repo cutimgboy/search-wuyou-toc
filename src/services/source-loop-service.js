@@ -198,7 +198,11 @@ class SourceLoopService {
       // Non-fatal
     }
 
-    // Phase 1c: Always reset to recommend initial URL to clear stale tab state
+    // Phase 1c: Reset to recommend URL. 默认 skipIfMatches:true 在 jobid 一致时
+    // 短路掉,这是有意的——hard reload 到深层 SPA 路由是 BOSS 风控的强指纹,
+    // 一旦命中会回 loading-only 降级页 (boss_recommend_no_job_items)。残留状态
+    // 由 Phase 2 的 #ensureRecommendFrameAlive 兜底,iframe 真挂了才会强制
+    // renavigate (`navigateTo({ force: true })`)。
     {
       const recommendUrl = buildRecommendInitialUrl(jobContext.bossEncryptJobId);
       const maxNavRetries = 3;
@@ -206,7 +210,7 @@ class SourceLoopService {
       let navDone = false;
       for (let attempt = 0; attempt < maxNavRetries; attempt++) {
         try {
-          await runner.navigateTo({ runId, url: recommendUrl, force: true });
+          await runner.navigateTo({ runId, url: recommendUrl });
           navDone = true;
           break;
         } catch (error) {
