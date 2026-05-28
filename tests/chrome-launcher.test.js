@@ -50,40 +50,22 @@ test('detectLinuxChromePath supports ungoogled-chromium path', () => {
 });
 
 test('ChromeLauncher isRunning returns true when Chrome responds', async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => ({ ok: true });
-  try {
-    const launcher = new ChromeLauncher({});
-    const result = await launcher.isRunning();
-    assert.equal(result, true);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  const launcher = new ChromeLauncher({ fetchImpl: async () => ({ ok: true }) });
+  const result = await launcher.isRunning();
+  assert.equal(result, true);
 });
 
 test('ChromeLauncher isRunning returns false when Chrome is unreachable', async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => { throw new Error('connection refused'); };
-  try {
-    const launcher = new ChromeLauncher({});
-    const result = await launcher.isRunning();
-    assert.equal(result, false);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  const launcher = new ChromeLauncher({ fetchImpl: async () => { throw new Error('connection refused'); } });
+  const result = await launcher.isRunning();
+  assert.equal(result, false);
 });
 
 test('ChromeLauncher ensureRunning skips launch when already running', async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => ({ ok: true });
-  try {
-    const launcher = new ChromeLauncher({});
-    const result = await launcher.ensureRunning();
-    assert.equal(result.started, false);
-    assert.equal(result.alreadyRunning, true);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  const launcher = new ChromeLauncher({ fetchImpl: async () => ({ ok: true }) });
+  const result = await launcher.ensureRunning();
+  assert.equal(result.started, false);
+  assert.equal(result.alreadyRunning, true);
 });
 
 test('ChromeLauncher ensureRunning injects stealth scripts when already running', async () => {

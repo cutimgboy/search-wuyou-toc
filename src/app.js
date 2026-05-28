@@ -23,12 +23,23 @@ const { UpdateService } = require('./services/update-service');
 const { buildZipArchive } = require('./services/zip-builder');
 const { JobFollowupImageStore } = require('./services/job-followup-image-store');
 const { sanitizePayloadByTaskType } = require('../public/automation-schedule-ux');
+const { cdpFetch } = require('./services/cdp-fetch');
 const packageJson = require('../package.json');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const RESUMES_ROOT = path.join(REPO_ROOT, 'resumes');
-const BROWSER_BINDING_HOST = '127.0.0.1';
 const BROWSER_PORT_START = 9222;
+
+// 浏览器实例 cdp_endpoint 的默认 host 必须跟 BOSS_CDP_ENDPOINT 对齐:
+// server-amd64-prod = 容器内 Chrome,默认 127.0.0.1;local-arm-dev = 走宿主 Chrome,
+// 默认 host.docker.internal。写死 127.0.0.1 会让 local-arm-dev 永远 offline。
+function deriveBrowserBindingHost(bossCdpEndpoint) {
+  try {
+    return new URL(bossCdpEndpoint || 'http://127.0.0.1:9222').hostname;
+  } catch {
+    return '127.0.0.1';
+  }
+}
 
 function canAccessRun(user, runScope) {
   if (!user || !runScope) {
@@ -120,14 +131,14 @@ function parseCdpEndpointPort(endpoint) {
   }
 }
 
-function buildGeneratedBrowserBinding(account, debugPort) {
+function buildGeneratedBrowserBinding(account, debugPort, host = '127.0.0.1') {
   const accountKey = sanitizeBrowserAccountKey(account);
   return {
-    cdpEndpoint: `http://${BROWSER_BINDING_HOST}:${debugPort}`,
+    cdpEndpoint: `http://${host}:${debugPort}`,
     userDataDir: `~/.chrome-boss-profiles/${accountKey}`,
     downloadDir: `~/.chrome-boss-downloads/${accountKey}`,
     debugPort,
-    host: BROWSER_BINDING_HOST
+    host
   };
 }
 
@@ -169,6 +180,7 @@ function buildUpdateClientContext(licenseService) {
 
 function createApp({ services = {}, config = {}, pool = null } = {}) {
   const app = express();
+  const browserBindingHost = deriveBrowserBindingHost(config.bossCdpEndpoint);
   const licenseService = services.licenseService || new LicenseService({
     licensePath: config.licenseFile,
     publicKey: config.licensePublicKey,
@@ -617,7 +629,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       try {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 5000);
-        const resp = await fetch(`${endpoint}/json/version`, { signal: controller.signal });
+        const resp = await cdpFetch(`${endpoint}/json/version`, { signal: controller.signal });
         clearTimeout(timeout);
         const data = await resp.json();
         res.json({ ok: true, browser: data.Browser || 'unknown', endpoint });
@@ -3379,7 +3391,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       }
       query += ' order by bi.id';
       const result = await pool?.query(query, values) || { rows: [] };
-      res.json({ items: result.rows });
+      res.json({ items: result.rows, bindingHost: browserBindingHost });
     } catch (error) { next(error); }
   });
 
@@ -3401,7 +3413,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         if (!account) {
           return res.status(404).json({ error: 'boss_account_not_found', message: '未找到关联的 BOSS 账号' });
         }
-        const binding = buildGeneratedBrowserBinding(account, await getNextBrowserDebugPort(pool));
+        const binding = buildGeneratedBrowserBinding(account, await getNextBrowserDebugPort(pool), browserBindingHost);
         const result = await pool?.query(`
           insert into browser_instances (boss_account_id, instance_name, cdp_endpoint, user_data_dir, download_dir, debug_port, host, tunnel_id)
           values ($1, $2, $3, $4, $5, $6, $7, $8) returning *
@@ -3633,7 +3645,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (!bi.rows[0]) return res.status(404).json({ error: 'not_found' });
       const endpoint = bi.rows[0].cdp_endpoint;
       try {
-        const resp = await fetch(`${endpoint}/json/version`);
+        const resp = await cdpFetch(`${endpoint}/json/version`);
         const data = await resp.json();
         // Also report the Chrome process's actual command line (Linux only)
         // so admin can visually confirm --proxy-server is present. This is

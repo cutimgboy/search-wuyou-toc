@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const WebSocket = require('ws');
+const { cdpFetch, cdpWebSocket, alignCdpWebSocketUrl } = require('./cdp-fetch');
 
 const LINUX_CHROME_CANDIDATES = [
   '/usr/bin/google-chrome-stable',
@@ -138,9 +139,11 @@ class ChromeLauncher {
     proxyPacUrl,
     proxyServer,
     proxyBypassList,
-    remoteDebuggingAddress
+    remoteDebuggingAddress,
+    fetchImpl
   } = {}) {
     this.cdpEndpoint = cdpEndpoint || 'http://127.0.0.1:9222';
+    this._fetch = fetchImpl || cdpFetch;
     this.chromePath = chromePath || DEFAULT_CHROME_PATHS[os.platform()]
       || (os.platform() === 'linux' ? detectLinuxChromePath() : 'google-chrome');
     this.userDataDir = userDataDir || path.join(os.homedir(), '.chrome-boss-profile');
@@ -167,7 +170,7 @@ class ChromeLauncher {
 
   async isRunning() {
     try {
-      const response = await fetch(`${this.cdpEndpoint}/json/version`, {
+      const response = await this._fetch(`${this.cdpEndpoint}/json/version`, {
         signal: AbortSignal.timeout(3000)
       });
       return response.ok;
@@ -211,14 +214,14 @@ class ChromeLauncher {
   async _killViaCdp() {
     // Strategy 1: Browser.close via DevTools WebSocket (graceful)
     try {
-      const resp = await fetch(`${this.cdpEndpoint}/json/version`, {
+      const resp = await this._fetch(`${this.cdpEndpoint}/json/version`, {
         signal: AbortSignal.timeout(2000)
       });
       if (resp.ok) {
         const data = await resp.json().catch(() => ({}));
         const wsUrl = data.webSocketDebuggerUrl;
         if (wsUrl) {
-          await this._sendBrowserClose(wsUrl).catch(() => {});
+          await this._sendBrowserClose(alignCdpWebSocketUrl(wsUrl, this.cdpEndpoint)).catch(() => {});
         }
       }
     } catch {}
@@ -252,7 +255,7 @@ class ChromeLauncher {
       let done = false;
       const finish = () => { if (!done) { done = true; resolve(); } };
       let ws;
-      try { ws = new WebSocket(wsUrl); } catch { return finish(); }
+      try { ws = cdpWebSocket(wsUrl); } catch { return finish(); }
       const t = setTimeout(finish, 3000);
       ws.on('open', () => {
         try {
@@ -491,7 +494,7 @@ class ChromeLauncher {
 
   async _injectStealthScripts() {
     try {
-      const response = await fetch(`${this.cdpEndpoint}/json`);
+      const response = await this._fetch(`${this.cdpEndpoint}/json`);
       if (!response.ok) return;
       const targets = await response.json();
       const pages = (Array.isArray(targets) ? targets : []).filter((t) => t.type === 'page');
@@ -574,7 +577,7 @@ class ChromeLauncher {
     const alreadyRegistered = this._stealthRegisteredTargets.has(page.id);
     let ws;
     try {
-      ws = new WebSocket(wsUrl);
+      ws = cdpWebSocket(alignCdpWebSocketUrl(wsUrl, this.cdpEndpoint));
       await new Promise((resolve, reject) => {
         ws.addEventListener('open', resolve, { once: true });
         ws.addEventListener('error', () => reject(new Error('ws_error')), { once: true });
@@ -622,7 +625,7 @@ class ChromeLauncher {
   async _ensureBossPage() {
     const bossUrl = 'https://www.zhipin.com/';
     try {
-      const response = await fetch(`${this.cdpEndpoint}/json`);
+      const response = await this._fetch(`${this.cdpEndpoint}/json`);
       if (!response.ok) return;
       const targets = await response.json();
       const pages = (Array.isArray(targets) ? targets : []).filter(
@@ -643,7 +646,7 @@ class ChromeLauncher {
         // 在 BOSS 风控脚本第一次执行前注册到这个新 target 上，再 navigate。
         // 直接 /json/new?bossUrl 会让新 tab 在未注入 stealth 的状态下加载 BOSS。
         console.log('[chrome-launcher] No page target, creating about:blank tab');
-        const newRes = await fetch(`${this.cdpEndpoint}/json/new?about:blank`);
+        const newRes = await this._fetch(`${this.cdpEndpoint}/json/new?about:blank`);
         if (!newRes.ok) return;
         target = await newRes.json();
         await this._injectStealthScripts();
@@ -651,7 +654,7 @@ class ChromeLauncher {
 
       const wsUrl = target.webSocketDebuggerUrl;
       if (!wsUrl) return;
-      const ws = new WebSocket(wsUrl);
+      const ws = cdpWebSocket(alignCdpWebSocketUrl(wsUrl, this.cdpEndpoint));
       await new Promise((resolve, reject) => {
         ws.addEventListener('open', resolve, { once: true });
         ws.addEventListener('error', () => reject(new Error('ws_connect_failed')), { once: true });

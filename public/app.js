@@ -59,17 +59,17 @@ function createBossAccountAdminModalForm() {
   };
 }
 
-function createBrowserInstanceAdminModalForm(nextPort = 9223) {
+function createBrowserInstanceAdminModalForm(nextPort = 9223, host = '127.0.0.1') {
   return {
     editId: '',
     title: tt('adminModal.bi.titleNew'),
     bossAccountId: '',
     instanceName: '',
-    cdpEndpoint: 'http://127.0.0.1:' + nextPort,
+    cdpEndpoint: 'http://' + host + ':' + nextPort,
     userDataDir: tt('adminModal.bi.userdataPath'),
     downloadDir: tt('adminModal.bi.downloadPath'),
     debugPort: String(nextPort),
-    host: '127.0.0.1',
+    host,
     status: 'idle',
     tunnelId: '',
     bossDisabled: false,
@@ -261,6 +261,7 @@ const state = {
   adminHrAccounts: [],
   adminBossAccounts: [],
   adminBrowserInstances: [],
+  adminBrowserBindingHost: '127.0.0.1',
   adminTunnels: [],
   taskRuns: [],
   taskRunsPagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 },
@@ -976,6 +977,7 @@ async function loadData() {
       state.adminHrAccounts = hrAccounts?.items || [];
       state.adminBossAccounts = bossAccounts?.items || [];
       state.adminBrowserInstances = browserInstances?.items || [];
+      state.adminBrowserBindingHost = browserInstances?.bindingHost || '127.0.0.1';
       state.adminTunnels = tunnels?.items || [];
     }
   } catch (err) {
@@ -4051,7 +4053,7 @@ function showModal(id) {
     updateAdminModalForm('ba', createBossAccountAdminModalForm());
   }
   if (id === 'bi-modal') {
-    updateAdminModalForm('bi', createBrowserInstanceAdminModalForm(getNextBrowserInstancePort()));
+    updateAdminModalForm('bi', createBrowserInstanceAdminModalForm(getNextBrowserInstancePort(), state.adminBrowserBindingHost));
   }
   openExistingAdminModal(id);
 }
@@ -4326,13 +4328,14 @@ function onBiAccountChange(baId) {
   const label = ba.display_name || ba.boss_login_name || '';
   const key = (ba.boss_login_name || '').replace(/^boss_/, '') || 'account' + ba.id;
   const port = state.adminModalForms.bi.debugPort || '9222';
+  const host = state.adminBrowserBindingHost || '127.0.0.1';
   updateAdminModalForm('bi', {
     bossAccountId: baId || '',
     instanceName: 'Chrome-' + label.replace(/BOSS$/, '').trim(),
     userDataDir: '~/.chrome-boss-profiles/' + key,
     downloadDir: '~/.chrome-boss-downloads/' + key,
-    cdpEndpoint: 'http://127.0.0.1:' + port,
-    host: '127.0.0.1'
+    cdpEndpoint: 'http://' + host + ':' + port,
+    host
   });
   render();
 }

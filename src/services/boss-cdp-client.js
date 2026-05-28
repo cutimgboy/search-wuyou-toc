@@ -1,13 +1,19 @@
+const { cdpFetch, cdpConnectWebSocket, alignCdpWebSocketUrl } = require('./cdp-fetch');
+
 class BossCdpClient {
   constructor({
     endpoint = 'http://127.0.0.1:9222',
-    requestImpl = fetch,
-    connectImpl = connectWebSocket
+    requestImpl = cdpFetch,
+    connectImpl = cdpConnectWebSocket
   } = {}) {
     this.endpoint = endpoint.replace(/\/+$/, '');
     this.requestImpl = requestImpl;
     this.connectImpl = connectImpl;
     this.nextMessageId = 1;
+  }
+
+  _alignWsUrl(wsUrl) {
+    return alignCdpWebSocketUrl(wsUrl, this.endpoint);
   }
 
   async listTargets() {
@@ -95,7 +101,7 @@ class BossCdpClient {
           throw new Error('boss_target_websocket_missing');
         }
 
-        connection = await this.connectImpl(websocketUrl);
+        connection = await this.connectImpl(this._alignWsUrl(websocketUrl));
         const messageId = this.nextMessageId;
         this.nextMessageId += 1;
 
@@ -201,7 +207,7 @@ class BossCdpClient {
 
   async captureAnyScreenshot({ endpoint, format = 'jpeg', quality = 60, includeViewport = false } = {}) {
     const target = await this._resolveFirstPage({ endpoint });
-    const connection = await this.connectImpl(target.webSocketDebuggerUrl);
+    const connection = await this.connectImpl(this._alignWsUrl(target.webSocketDebuggerUrl));
     try {
       const result = await this._sendRaw(connection, 'Page.captureScreenshot', { format, quality });
       if (!result?.data) {
@@ -235,7 +241,7 @@ class BossCdpClient {
     }
 
     const target = await this._resolveFirstPage({ endpoint });
-    const connection = await this.connectImpl(target.webSocketDebuggerUrl);
+    const connection = await this.connectImpl(this._alignWsUrl(target.webSocketDebuggerUrl));
     try {
       await this._sendRaw(connection, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: normalizedX, y: normalizedY, button: 'none' });
       await this._sendRaw(connection, 'Input.dispatchMouseEvent', { type: 'mousePressed', x: normalizedX, y: normalizedY, button: 'left', clickCount: 1 });
@@ -252,7 +258,7 @@ class BossCdpClient {
     }
 
     const target = await this._resolveFirstPage({ endpoint });
-    const connection = await this.connectImpl(target.webSocketDebuggerUrl);
+    const connection = await this.connectImpl(this._alignWsUrl(target.webSocketDebuggerUrl));
     try {
       await this._sendRaw(connection, 'Page.bringToFront', {});
       await this._sendRaw(connection, 'Input.insertText', { text });
@@ -269,7 +275,7 @@ class BossCdpClient {
 
     const normalizedKeyCode = Number(keyCode);
     const target = await this._resolveFirstPage({ endpoint });
-    const connection = await this.connectImpl(target.webSocketDebuggerUrl);
+    const connection = await this.connectImpl(this._alignWsUrl(target.webSocketDebuggerUrl));
     try {
       await this._sendRaw(connection, 'Page.bringToFront', {});
       await this._sendRaw(connection, 'Input.dispatchKeyEvent', {
@@ -316,7 +322,7 @@ class BossCdpClient {
     }
 
     const target = await this._resolveFirstPage({ endpoint });
-    const connection = await this.connectImpl(target.webSocketDebuggerUrl);
+    const connection = await this.connectImpl(this._alignWsUrl(target.webSocketDebuggerUrl));
     try {
       await this._sendRaw(connection, 'Page.bringToFront', {});
       await this._sendRaw(connection, 'Input.dispatchMouseEvent', {
