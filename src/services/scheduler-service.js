@@ -1,5 +1,16 @@
 const { config } = require('../config');
 
+// 反 BOSS 风控：tick 间隔 = base + 随机偏移，让起跑时刻不再吸附整分钟和固定秒数。
+// jitterMs=0 时退化为旧的固定 baseMs 行为，单测沿用即可。
+function computeNextTickDelayMs({ baseMs, jitterMs = 0, rng = Math.random } = {}) {
+  const base = Number(baseMs);
+  if (!Number.isFinite(base) || base <= 0) return 0;
+  const j = Math.max(0, Number(jitterMs) || 0);
+  if (j === 0) return base;
+  const delta = Math.round((rng() * 2 - 1) * j);
+  return Math.max(1_000, base + delta);
+}
+
 class SchedulerService {
   constructor({
     pool,
@@ -12,7 +23,10 @@ class SchedulerService {
     bossAuthStateService = null,
     planService = null,
     planDispatcher = null,
-    staleLockMs = 30 * 60 * 1000
+    staleLockMs = 30 * 60 * 1000,
+    tickIntervalMs = 60_000,
+    tickJitterMs = 0,
+    rng = Math.random
   }) {
     this.pool = pool;
     this.agentService = agentService;
@@ -31,6 +45,13 @@ class SchedulerService {
     // 反复 log 噪音控制：每个 hr 只在跨越 plan-active⇄inactive 边界时打一次
     this._planActiveNotified = new Set();
     this._tickTimer = null;
+    this._tickerStarted = false;
+    this._tickerStopped = false;
+    this._tickIntervalMs = Number.isFinite(Number(tickIntervalMs)) && Number(tickIntervalMs) > 0
+      ? Number(tickIntervalMs)
+      : 60_000;
+    this._tickJitterMs = Math.max(0, Number(tickJitterMs) || 0);
+    this._rng = typeof rng === 'function' ? rng : Math.random;
     this._abortControllers = new Map();
     this._workConfigCache = new Map();
     this._workConfigCacheTime = 0;
@@ -260,16 +281,36 @@ class SchedulerService {
   // --- Tick logic (dual mode: queue + legacy) ---
 
   startTicker() {
-    if (this._tickTimer) return;
-    this._tickTimer = setInterval(() => this.#tick(), 60_000);
-    this.#tick();
+    if (this._tickerStarted) return;
+    this._tickerStarted = true;
+    this._tickerStopped = false;
+    // 立即跑第一拍（与旧 setInterval+立即触发的行为一致，保持现有测试在 20ms 内可断言）。
+    this.#tick().catch(() => {});
+    this.#scheduleNextTick();
   }
 
   stopTicker() {
+    this._tickerStarted = false;
+    this._tickerStopped = true;
     if (this._tickTimer) {
-      clearInterval(this._tickTimer);
+      clearTimeout(this._tickTimer);
       this._tickTimer = null;
     }
+  }
+
+  #scheduleNextTick() {
+    if (this._tickerStopped) return;
+    const delay = computeNextTickDelayMs({
+      baseMs: this._tickIntervalMs,
+      jitterMs: this._tickJitterMs,
+      rng: this._rng
+    });
+    this._tickTimer = setTimeout(() => {
+      this._tickTimer = null;
+      if (this._tickerStopped) return;
+      this.#tick().catch(() => {});
+      this.#scheduleNextTick();
+    }, delay);
   }
 
   async #tick() {
@@ -1184,5 +1225,6 @@ function isSourceScheduleBlocked(schedule, now = new Date()) {
 module.exports = {
   SchedulerService,
   matchesCronExpression,
-  isInWorkWindow
+  isInWorkWindow,
+  computeNextTickDelayMs
 };

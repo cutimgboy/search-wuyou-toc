@@ -1036,6 +1036,60 @@ test('tickForHr 工作时间内 periodic inbox_drain 按 1 分钟间隔节流', 
   assert.equal(followupCalls.length, 2, '到达间隔后再次 drain');
 });
 
+test('tickForHr periodic inbox_drain 加 jitter 后 nextDue=base+rng*jitter，散开整分钟节奏', async () => {
+  // 反 BOSS 风控：jitter=60s + rng=()=>0.5 时，nextDue 应该是 base(60s) + 30s = 90s
+  const todaySlot = {
+    id: 10,
+    slot_type: 'greeting',
+    start_minute: 600,
+    end_minute: 660,
+    applicable_days: [false, false, false, true, false, false, false],
+    jobs: [{ job_id: 100, allocation: 20, position: 0 }]
+  };
+  const planService = {
+    async getPlanByBossAccountId() { return { id: 1, status: 'active', slots: [todaySlot] }; }
+  };
+  const pool = makeFakePool({
+    bossAccountId: 200,
+    jobsByJobId: new Map([[100, 'job_a']]),
+    hrActiveJobs: [{ id: 100, job_key: 'job_a', boss_encrypt_job_id: 'enc-a' }],
+    workConfig: {
+      enabled: true,
+      work_windows: [{ start: '09:00', end: '18:00' }],
+      work_windows_by_dow: { '3': [{ start: '09:00', end: '21:00' }] }
+    }
+  });
+  const followupCalls = [];
+  const dispatcher = new PlanDispatcherService({
+    pool,
+    planService,
+    periodicInboxDrainIntervalMs: 60_000,
+    periodicInboxDrainIntervalJitterMs: 60_000,
+    agentService: {
+      async createRun(payload) { return { id: 77777, ...payload }; },
+      async recordRunEvent() {},
+      async markRunStarted() { return { ok: true, updated: 1 }; },
+      async _getJobNanobotContext(jobKey) { return { jobKey, jobName: jobKey, bossEncryptJobId: 'enc-a' }; }
+    },
+    followupLoopService: {
+      async run(args) { followupCalls.push(args); return { ok: true, stats: { processed: 0 } }; }
+    },
+    rng: () => 0.5
+  });
+
+  // t=12:00:00 首次必触发（nextDue 未设）。触发后 nextDue = 12:00:00 + 60s + floor(0.5*60s) = 12:01:30。
+  assert.equal(await dispatcher.tickForHr(42, new Date(2026, 0, 7, 12, 0, 0)), true);
+  assert.equal(followupCalls.length, 1);
+
+  // t=12:01:00，nextDue=12:01:30，未到点（连 1s 容差也不够）→ 不触发。
+  assert.equal(await dispatcher.tickForHr(42, new Date(2026, 0, 7, 12, 1, 0)), false);
+  assert.equal(followupCalls.length, 1, 'jitter 把 nextDue 推到 base+30s，整分钟节拍上不再每次都触发');
+
+  // t=12:01:30，正好到点，触发。
+  assert.equal(await dispatcher.tickForHr(42, new Date(2026, 0, 7, 12, 1, 30)), true);
+  assert.equal(followupCalls.length, 2);
+});
+
 test('tickForHr 红点抢占:slot 上有 inbox_drain_pending → 单次调 followup loop drain,注入 inboxDrainContext(跨 HR 全部 active job)', async () => {
   const todaySlot = {
     id: 10,

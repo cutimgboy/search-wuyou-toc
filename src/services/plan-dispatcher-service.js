@@ -235,6 +235,7 @@ class PlanDispatcherService {
     hrConcurrency = 10,
     inboxDrainMaxThreads = 30,
     periodicInboxDrainIntervalMs = 60_000,
+    periodicInboxDrainIntervalJitterMs = 0,
     rng = Math.random
   }) {
     this.pool = pool;
@@ -249,7 +250,13 @@ class PlanDispatcherService {
     this.hrConcurrency = normalizeConcurrency(hrConcurrency, 10);
     this.inboxDrainMaxThreads = inboxDrainMaxThreads;
     this.periodicInboxDrainIntervalMs = periodicInboxDrainIntervalMs;
-    this._periodicInboxDrainLastAt = new Map();
+    this.periodicInboxDrainIntervalJitterMs = Math.max(
+      0,
+      Number(periodicInboxDrainIntervalJitterMs) || 0
+    );
+    // 改为存"下次允许触发的绝对时刻"，写入时叠加 [0, jitter] 的非负随机量。
+    // 旧字段 _periodicInboxDrainLastAt 改名后语义更准确。
+    this._periodicInboxDrainNextDueAt = new Map();
     this.rng = rng;
   }
 
@@ -463,14 +470,20 @@ class PlanDispatcherService {
   #isPeriodicInboxDrainDue(hrAccountId, now) {
     const interval = Number(this.periodicInboxDrainIntervalMs || 0);
     if (!Number.isFinite(interval) || interval <= 0) return false;
-    const lastAt = Number(this._periodicInboxDrainLastAt.get(Number(hrAccountId)) || 0);
-    const schedulerJitterMs = 1000;
-    return !lastAt || now.getTime() - lastAt >= Math.max(0, interval - schedulerJitterMs);
+    const nextDueAt = Number(this._periodicInboxDrainNextDueAt.get(Number(hrAccountId)) || 0);
+    // 保留 1s scheduler 容差 —— tick 可能在 nextDue 前一点点的位置触发。
+    const schedulerSlackMs = 1000;
+    return !nextDueAt || now.getTime() >= nextDueAt - schedulerSlackMs;
   }
 
   async #maybeRunPeriodicInboxDrain({ hrAccountId, now, slotRun = null, currentSlot = null }) {
     if (!this.#isPeriodicInboxDrainDue(hrAccountId, now)) return false;
-    this._periodicInboxDrainLastAt.set(Number(hrAccountId), now.getTime());
+    const interval = Number(this.periodicInboxDrainIntervalMs || 0);
+    // jitter 永远非负，保证最小间隔不会比 baseline 更激进，但上限随机散开。
+    const extra = this.periodicInboxDrainIntervalJitterMs > 0
+      ? Math.floor(this.rng() * this.periodicInboxDrainIntervalJitterMs)
+      : 0;
+    this._periodicInboxDrainNextDueAt.set(Number(hrAccountId), now.getTime() + interval + extra);
     return await this.#runInboxDrain({
       slotRun,
       currentSlot,

@@ -209,7 +209,8 @@ const planDispatcher = new PlanDispatcherService({
   quotaService,
   runtimeStateService,
   hrConcurrency: config.planDispatcherHrConcurrency,
-  periodicInboxDrainIntervalMs: config.periodicInboxDrainIntervalMs
+  periodicInboxDrainIntervalMs: config.periodicInboxDrainIntervalMs,
+  periodicInboxDrainIntervalJitterMs: config.periodicInboxDrainIntervalJitterMs
 });
 const schedulerService = new SchedulerService({
   pool,
@@ -221,7 +222,9 @@ const schedulerService = new SchedulerService({
   tunnelService,
   bossAuthStateService,
   planService,
-  planDispatcher
+  planDispatcher,
+  tickIntervalMs: config.schedulerTickIntervalMs,
+  tickJitterMs: config.schedulerTickJitterMs
 });
 const jobService = new JobService({ pool, agentService });
 agentService.jobService = jobService;
