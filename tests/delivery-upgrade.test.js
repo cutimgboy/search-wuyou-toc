@@ -13,16 +13,56 @@ test('compose uses stable project identity and explicit customer data directorie
 
   assert.match(compose, /^name: \$\{COMPOSE_PROJECT_NAME:-search-boss\}/m);
   assert.match(envTemplate, /^COMPOSE_PROJECT_NAME=search-boss$/m);
-  assert.match(compose, /\.\/data\/postgres:\/var\/lib\/postgresql\/data/);
+  assert.match(compose, /pgdata:\/var\/lib\/postgresql\/data/);
+  assert.doesNotMatch(compose, /\.\/data\/postgres:\/var\/lib\/postgresql\/data/);
   assert.match(compose, /\.\/data\/resumes:\/app\/resumes/);
   assert.match(compose, /\.\/data\/license:\/app\/license/);
   assert.match(compose, /\.\/data\/chrome-profile:\/app\/\.chrome-profile/);
   assert.match(compose, /\.\/data\/chrome-downloads:\/app\/\.chrome-downloads/);
-  assert.doesNotMatch(compose, /^volumes:\n\s+pgdata:/m);
+  assert.match(compose, /^volumes:\n(?:\s*#.*\n)*\s+pgdata:/m);
 
-  assert.match(pack, /mkdir -p "\$\{PACK_DIR\}\/data\/postgres"/);
+  assert.doesNotMatch(pack, /mkdir -p "\$\{PACK_DIR\}\/data\/postgres"/);
   assert.match(pack, /mkdir -p "\$\{PACK_DIR\}\/data\/license"/);
   assert.match(pack, /mkdir -p "\$\{PACK_DIR\}\/data\/resumes"/);
+});
+
+test('postgres uses a named volume and migrates legacy bind-mount data into it', () => {
+  const compose = read('docker-compose.yml');
+  const install = read('install.sh');
+
+  // 数据落具名卷,且不再有宿主 bind 挂载 PGDATA
+  assert.match(compose, /- pgdata:\/var\/lib\/postgresql\/data/);
+  assert.doesNotMatch(compose, /\.\/data\/postgres:\/var\/lib\/postgresql\/data/);
+  assert.match(compose, /^volumes:\n(?:\s*#.*\n)*\s+pgdata:/m);
+
+  // 迁移函数存在,并在 up 之前(经 migrate_legacy_compose_volumes)被调用
+  assert.match(install, /migrate_pgdata_to_named_volume\(\)/);
+  assert.match(install, /migrate_legacy_compose_volumes\(\)/);
+  assert.match(install, /pgdata_volume_name\(\)/);
+  // 仅在目标卷为空时迁移,避免覆盖既有数据
+  assert.match(install, /docker_volume_is_empty/);
+  // 来源①:历史 bind 目录 data/postgres(以 PG_VERSION 判定有效 cluster)
+  assert.match(install, /data\/postgres\/PG_VERSION/);
+  // 来源②:更老的具名卷(保留 label 探测)
+  assert.match(install, /docker volume ls -q --filter label=com\.docker\.compose\.volume=pgdata/);
+  // 迁移成功后保留旧目录以便回滚
+  assert.match(install, /data\/postgres\.migrated-/);
+});
+
+test('upgrade path migrates pgdata before bringing the stack up', () => {
+  const install = read('install.sh');
+
+  // 真正的升级起服务函数(被 offline tar 升级与在线更新共用)必须在 up 之前迁移,
+  // 否则会用空的新具名卷起一个空库
+  assert.match(
+    install,
+    /start_services_after_upgrade\(\)\s*\{[\s\S]*?migrate_legacy_compose_volumes\s*\n\s*docker compose up -d/
+  );
+
+  // 提供一次性迁移命令(从 1.0.0 bind 升级后修复空库),含 --force 覆盖与回滚保留
+  assert.match(install, /migrate_pgdata_command\(\)/);
+  assert.match(install, /migrate-pgdata\) shift; migrate_pgdata_command/);
+  assert.match(install, /migrate-pgdata \[--force\]/);
 });
 
 test('install.sh exposes guarded backup restore upgrade rollback and doctor flows', () => {

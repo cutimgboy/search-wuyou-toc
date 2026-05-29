@@ -41,7 +41,7 @@ npm start
 客户交付包采用 Docker Compose + `install.sh`，详见 `DEPLOY.md`。关键约束：
 
 - 固定 `COMPOSE_PROJECT_NAME=search-boss`，避免同一包解压到不同目录后生成不同 Docker 资源。
-- 持久化数据统一放在 `data/`：`data/postgres/`、`data/resumes/`、`data/license/`、`data/chrome-profile/`、`data/chrome-downloads/`。
+- PostgreSQL 数据用 Docker 具名卷 `<project>_pgdata`(由 Docker 管理属主,规避宿主 FS 属主不匹配);其余持久化数据放在 `data/`：`data/resumes/`、`data/license/`、`data/chrome-profile/`、`data/chrome-downloads/`。从旧版 `./data/postgres` 升级会自动迁移进卷。
 - 常用运维命令：`./install.sh setup`、`backup`、`restore DIR`、`upgrade`、`update-online VERSION`、`rollback DIR`、`doctor`。
 - 在线更新必须使用明确版本号；生产环境不要使用 `latest`。供应商发码、吊销、私钥签名和授权服务器管理能力不在客户包内。
 

@@ -1,12 +1,43 @@
+# 国内构建加速:apt 源、Node 二进制、npm registry 默认走阿里云/npmmirror 镜像。
+# 海外或不需要镜像时:docker build --build-arg USE_CN_MIRROR=false ...
+# Node 版本固定以保证可复现;需要时 --build-arg NODE_VERSION=22.x.y 覆盖。
+ARG USE_CN_MIRROR=true
+ARG NODE_VERSION=22.14.0
+
 # ---- Stage 1: Install dependencies ----
 FROM ubuntu:24.04 AS deps
+ARG USE_CN_MIRROR
+ARG NODE_VERSION
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      curl ca-certificates gnupg \
- && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
- && apt-get install -y --no-install-recommends nodejs \
- && rm -rf /var/lib/apt/lists/*
+# 装系统依赖 + Node 22。Node 直接下官方二进制(国内走 npmmirror),彻底不依赖
+# deb.nodesource.com(国内无镜像、慢且不稳)。
+RUN set -eux; \
+    if [ "$USE_CN_MIRROR" = "true" ]; then \
+      NODE_BASE="https://registry.npmmirror.com/-/binary/node"; \
+      NPM_REG="https://registry.npmmirror.com"; \
+      for f in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do \
+        [ -f "$f" ] && sed -i -E \
+          -e 's@https?://([a-z0-9.-]+\.)?(archive|security)\.ubuntu\.com/ubuntu@http://mirrors.aliyun.com/ubuntu@g' \
+          -e 's@https?://ports\.ubuntu\.com/ubuntu-ports@http://mirrors.aliyun.com/ubuntu-ports@g' \
+          "$f" || true; \
+      done; \
+    else \
+      NODE_BASE="https://nodejs.org/dist"; \
+      NPM_REG="https://registry.npmjs.org"; \
+    fi; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends curl ca-certificates gnupg; \
+    NODE_ARCH="$(dpkg --print-architecture)"; \
+    case "$NODE_ARCH" in amd64) NODE_ARCH=x64 ;; arm64) NODE_ARCH=arm64 ;; *) echo "unsupported arch: $NODE_ARCH" >&2; exit 1 ;; esac; \
+    curl -fsSL --retry 5 --retry-delay 3 --retry-connrefused \
+      "${NODE_BASE}/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.gz" -o /tmp/node.tar.gz; \
+    tar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1; \
+    rm -f /tmp/node.tar.gz; \
+    node -e "const m=Number(process.versions.node.split('.')[0]); if(m!==22){throw new Error('expected Node.js 22, got '+process.version);}"; \
+    npm -v; \
+    npm config set registry "$NPM_REG"; \
+    rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -71,17 +102,39 @@ ARG BROWSER_PROFILE=server-amd64-prod
 ARG GOOGLE_CHROME_VERSION=147.0.7727.116-1
 ARG CHROME_AUTO_START_DEFAULT=true
 ARG BOSS_CDP_ENDPOINT_DEFAULT=http://127.0.0.1:9222
+ARG USE_CN_MIRROR
+ARG NODE_VERSION
 
 # Chrome 安装策略：从本地 vendor/chrome/ 离线安装，不再依赖 dl.google.com 的 apt 索引。
 # 该索引只保留最新一档版本，钉死历史版本会随 Google 推新版而失效。
 # pack.sh 在 docker build 之前会调用 scripts/fetch-chrome-deb.sh 把 deb 拉到 vendor/chrome/。
 COPY vendor/chrome/ /tmp/chrome-pkgs/
 
-RUN apt-get update \
+RUN if [ "$USE_CN_MIRROR" = "true" ]; then \
+      NODE_BASE="https://registry.npmmirror.com/-/binary/node"; \
+      NPM_REG="https://registry.npmmirror.com"; \
+      for f in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do \
+        [ -f "$f" ] && sed -i -E \
+          -e 's@https?://([a-z0-9.-]+\.)?(archive|security)\.ubuntu\.com/ubuntu@http://mirrors.aliyun.com/ubuntu@g' \
+          -e 's@https?://ports\.ubuntu\.com/ubuntu-ports@http://mirrors.aliyun.com/ubuntu-ports@g' \
+          "$f" || true; \
+      done; \
+    else \
+      NODE_BASE="https://nodejs.org/dist"; \
+      NPM_REG="https://registry.npmjs.org"; \
+    fi \
+ && apt-get update \
  && apt-get install -y --no-install-recommends \
       curl ca-certificates gnupg wget \
- && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
- && apt-get install -y --no-install-recommends nodejs \
+ && NODE_ARCH="$(dpkg --print-architecture)" \
+ && case "$NODE_ARCH" in amd64) NODE_ARCH=x64 ;; arm64) NODE_ARCH=arm64 ;; *) echo "unsupported arch: $NODE_ARCH" >&2; exit 1 ;; esac \
+ && curl -fsSL --retry 5 --retry-delay 3 --retry-connrefused \
+      "${NODE_BASE}/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.gz" -o /tmp/node.tar.gz \
+ && tar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1 \
+ && rm -f /tmp/node.tar.gz \
+ && node -e "const m=Number(process.versions.node.split('.')[0]); if(m!==22){throw new Error('expected Node.js 22, got '+process.version);}" \
+ && npm -v \
+ && npm config set registry "$NPM_REG" \
  && if [ "$BROWSER_PROFILE" = "server-amd64-prod" ]; then \
       if [ "$(dpkg --print-architecture)" != "amd64" ]; then \
         echo "server-amd64-prod requires an amd64 build host/image"; \

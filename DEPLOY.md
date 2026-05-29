@@ -495,16 +495,18 @@ grep -E '^(LLM_API_BASE|COMPUTE_USE_PUSH_ENABLED|COMPUTE_USE_PUSH_API_BASE)=' .e
 
 ## 数据目录
 
-| 目录 | 用途 | 说明 |
+| 目录 / 资源 | 用途 | 说明 |
 | ---- | ---- | ---- |
-| `data/postgres/` | 数据库文件 | 明确 bind mount；不会因解压目录名变化而新建空库 |
+| Docker 卷 `${COMPOSE_PROJECT_NAME:-search-boss}_pgdata` | 数据库文件 | 改用 Docker 具名卷(不在 `data/` 下);由 Docker 管理属主/权限,规避宿主 bind 目录在 Docker Desktop / 共享或网络 FS / SELinux 下属主不匹配导致 `42501 Permission denied`。从旧版 `./data/postgres` 升级时会自动迁移进卷(详见下文) |
 | `data/resumes/` | 简历文件 | 挂载到容器 `/app/resumes`，容器删除不丢失 |
 | `data/license/` | 授权文件 | 可写挂载到容器 `/app/license`；后台激活会写入 `license.key` |
 | `data/chrome-profile/` | Chrome 用户数据 | 保留登录态与浏览器 profile |
 | `data/chrome-downloads/` | Chrome 下载目录 | 保留浏览器下载文件 |
 | `backups/` | 备份文件 | 宿主机本地；建议放客户受控磁盘/加密卷/NAS |
 
-`docker-compose.yml` 固定 `name: ${COMPOSE_PROJECT_NAME:-search-boss}`，`.env.template` 默认 `COMPOSE_PROJECT_NAME=search-boss`。请勿在升级时随意改名，否则 Docker 资源名会变化，可能导致误连新目录或新 volume。旧版 `resumes/`、`license/` 和 Docker named volume 会在启动时尽量非破坏性迁移到 `data/`，目标目录非空时不会覆盖。
+`docker-compose.yml` 固定 `name: ${COMPOSE_PROJECT_NAME:-search-boss}`，`.env.template` 默认 `COMPOSE_PROJECT_NAME=search-boss`。请勿在升级时随意改名，否则 Docker 资源名(含具名卷 `<project>_pgdata`)会变化，可能导致误连新空库或新 volume。旧版 `resumes/`、`license/` 会在启动时尽量非破坏性迁移到 `data/`，目标目录非空时不会覆盖。
+
+**PostgreSQL 数据从 bind mount 迁移到具名卷(自动)**:旧版把数据库放在宿主 `./data/postgres`，新版改用 Docker 具名卷 `<project>_pgdata`。升级时 `install.sh`(`migrate_pgdata_to_named_volume`)会在 `docker compose up` 之前检查:若目标卷为空且检测到旧 `./data/postgres`(含 `PG_VERSION`)有效集群,则自动把数据拷入具名卷,并将原目录改名保留为 `data/postgres.migrated-<时间戳>` 以便回滚;若迁移失败会中止启动而非以空库覆盖。最早一代使用的同名 Docker 卷会被 compose 直接复用,无需迁移。**确认应用数据正常后,可手工删除 `data/postgres.migrated-*` 释放磁盘。**
 
 ## 支持边界（首轮）
 
@@ -682,26 +684,35 @@ chrome --remote-debugging-port=9224 --user-data-dir=$HOME/.chrome-boss-c
 
 ## 离线升级（默认交付包）
 
-推荐把新版本 tar.gz 解压到原安装目录旁边，然后复制旧 `.env` 和整个 `data/` 目录；Compose 项目名固定为 `search-boss`，不会因为目录名不同而切换到另一套 Docker 资源。
+推荐在**原安装目录就地升级**：`./install.sh upgrade <新包.tar.gz>` 会自动备份、导入包内 `images/`、用新包覆盖 `docker-compose.yml`/`install.sh`/`.env.template`/`DEPLOY.md`、并重建容器。Compose 项目名固定为 `search-boss`，不会因目录名不同切换到另一套 Docker 资源。
 
 ```bash
-# 1. 在旧版本目录先做本地备份
+# 1. 先做本地备份（自动 pg_dump + 文件归档）
 ./install.sh backup
 
-# 2. 解压新版本并继承客户配置与持久化数据
-tar xzf search-boss-enterprise-v1.1.0.tar.gz
-cp /old/search-boss-enterprise-v1.0.0/.env search-boss-enterprise-v1.1.0/
-cp -a /old/search-boss-enterprise-v1.0.0/data search-boss-enterprise-v1.1.0/
-cd search-boss-enterprise-v1.1.0
+# 2. 就地导入新离线包并重建容器
+./install.sh upgrade search-boss-enterprise-v1.1.0.tar.gz
 
-# 3. 执行离线升级：自动备份、导入 images/、重建容器
-./install.sh upgrade
-
-# 4. 查看/执行数据库版本化迁移
+# 3. 查看/执行数据库版本化迁移
 ./install.sh db-status
 ./install.sh db-migrate
 ./install.sh doctor
 ```
+
+> PostgreSQL 数据改用 Docker 具名卷 `<project>_pgdata`，升级会复用同一个卷，数据随升级保留；`data/resumes`、`data/license`、`data/chrome-*` 仍是宿主 bind 目录，就地升级天然继承。
+
+### ⚠ 一次性：从使用 bind 挂载的早期版本升级到具名卷版本
+
+早期版本把数据库放在宿主 `./data/postgres`，现版本改用 Docker 具名卷。如果客户机器上是这种早期安装，`./install.sh upgrade` **由客户机器上已冻结的旧 `install.sh` 驱动，它会在跑任何新逻辑前就用新 compose 起一个空的具名卷库**（数据不会丢：仍完整保留在 `./data/postgres` 与升级前 `backups/<时间戳>/database.sql` 内）。升级后若系统显示为空，按下面一次性修复：
+
+```bash
+./install.sh upgrade <新包.tar.gz>     # 旧脚本：替换文件 + 起一个空具名卷库
+./install.sh migrate-pgdata --force    # 新脚本：删掉空库卷，把 ./data/postgres 搬进卷并重启
+./install.sh db-migrate                # 在迁移回来的数据上补跑新版迁移
+./install.sh doctor
+```
+
+`migrate-pgdata` 会把原 `./data/postgres` 改名保留为 `data/postgres.migrated-<时间戳>` 以便回滚；确认数据正常后可删除释放磁盘。**现版本及以后的版本间升级无需此步**（具名卷持久化，`upgrade` 会自动复用）；全新安装也不涉及此步。
 
 ## 在线更新（可选 registry 通道）
 
@@ -784,11 +795,13 @@ UPDATE_CHECK_URL=https://license.example.com/api/updates/search-boss
 # 第七部分：卸载
 
 ```bash
-# 停止服务
+# 停止服务并删除容器
 ./install.sh stop
 
-# 彻底清除数据库（不可逆）
-rm -rf data/postgres
+# 彻底清除数据库（不可逆）：数据库已改用 Docker 具名卷,需删卷而非删目录
+docker volume rm "${COMPOSE_PROJECT_NAME:-search-boss}_pgdata"
+# 或一并清除本项目全部卷： docker compose down -v
+# 如曾从旧版迁移,残留备份目录可一并清理： rm -rf data/postgres.migrated-*
 ```
 
 `data/resumes/` 和 `data/license/` 目录保留在宿主机，不随容器删除。

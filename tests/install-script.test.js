@@ -57,17 +57,19 @@ test('compose delivery uses stable project name and explicit data directories', 
 
   assert.match(compose, /^name: \$\{COMPOSE_PROJECT_NAME:-search-boss\}/m);
   assert.match(compose, /image: \$\{IMAGE_REGISTRY:-\}\$\{IMAGE_REPOSITORY:-search-boss\}:\$\{IMAGE_TAG:-\$\{APP_VERSION:-1\.0\.0\}\}/);
-  assert.match(compose, /- \.\/data\/postgres:\/var\/lib\/postgresql\/data/);
+  assert.match(compose, /- pgdata:\/var\/lib\/postgresql\/data/);
+  assert.doesNotMatch(compose, /- \.\/data\/postgres:\/var\/lib\/postgresql\/data/);
   assert.match(compose, /- \.\/data\/resumes:\/app\/resumes/);
   assert.match(compose, /- \.\/data\/license:\/app\/license/);
   assert.match(compose, /- \.\/data\/chrome-profile:\/app\/\.chrome-profile/);
   assert.match(compose, /- \.\/data\/chrome-downloads:\/app\/\.chrome-downloads/);
-  assert.doesNotMatch(compose, /^volumes:/m);
+  assert.match(compose, /^volumes:\n(?:\s*#.*\n)*\s+pgdata:/m);
   assert.match(envTemplate, /COMPOSE_PROJECT_NAME=search-boss/);
   assert.match(envTemplate, /IMAGE_REPOSITORY=search-boss/);
   assert.match(envTemplate, /^IMAGE_TAG=$/m);
   assert.match(envTemplate, /UPDATE_CHANNEL=stable/);
-  assert.match(pack, /data\/postgres/);
+  assert.match(pack, /data\/resumes/);
+  assert.doesNotMatch(pack, /mkdir -p "\$\{PACK_DIR\}\/data\/postgres"/);
   assert.match(pack, /data\/chrome-downloads/);
 });
 

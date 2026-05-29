@@ -152,8 +152,21 @@ if [ "$PACK_PROFILE" = "server-amd64-prod" ]; then
   GOOGLE_CHROME_VERSION="$GOOGLE_CHROME_VERSION" bash ./scripts/fetch-chrome-deb.sh
 fi
 
-docker build --no-cache --platform "linux/${BUILD_ARCH}" \
+# 默认复用 Docker 层缓存以加速构建:源码/依赖变化时对应层会自动失效重建,
+# 系统依赖层(apt 装 nodejs、npm ci 等)在未变动时直接命中缓存,不再每次重下重装。
+# 正式纯净发版可用 NO_CACHE=true 强制全量重建。
+NO_CACHE="${NO_CACHE:-false}"
+CACHE_FLAG=""
+if [ "$NO_CACHE" = "true" ]; then
+  CACHE_FLAG="--no-cache"
+  log_warn "NO_CACHE=true —— 全量纯净构建(不使用缓存),耗时较长"
+else
+  log_info "复用 Docker 层缓存加速构建(改了源码会自动重编译;正式纯净发版用 NO_CACHE=true)"
+fi
+
+docker build ${CACHE_FLAG} --platform "linux/${BUILD_ARCH}" \
   --build-arg "WITH_TUNNEL=${WITH_TUNNEL}" \
+  --build-arg "USE_CN_MIRROR=${USE_CN_MIRROR:-true}" \
   --build-arg "BROWSER_PROFILE=${PACK_PROFILE}" \
   --build-arg "GOOGLE_CHROME_VERSION=${GOOGLE_CHROME_VERSION}" \
   --build-arg "CHROME_AUTO_START_DEFAULT=${CHROME_AUTO_START_DEFAULT}" \
@@ -166,7 +179,7 @@ log_info "  search-boss:${VERSION} (${BUILD_ARCH}, ${PACK_PROFILE}) 构建完成
 log_info "[2/4] 准备交付目录..."
 rm -rf "${PACK_DIR}"
 mkdir -p "${PACK_DIR}/images"
-mkdir -p "${PACK_DIR}/data/postgres"
+# 数据库改用 Docker 具名卷,不再在交付包预置数据库空目录。
 mkdir -p "${PACK_DIR}/data/license"
 mkdir -p "${PACK_DIR}/data/resumes"
 mkdir -p "${PACK_DIR}/data/chrome-profile"

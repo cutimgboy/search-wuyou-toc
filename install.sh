@@ -168,7 +168,8 @@ detect_host_machine_id() {
 }
 
 ensure_data_dirs() {
-  mkdir -p data/postgres data/resumes data/license data/chrome-profile data/chrome-downloads backups
+  # PostgreSQL 数据已改用 Docker 具名卷,不再在宿主建 data/postgres。
+  mkdir -p data/resumes data/license data/chrome-profile data/chrome-downloads backups
 
   if [ -d resumes ] && is_dir_empty "data/resumes" && [ -n "$(find resumes -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
     cp -a resumes/. data/resumes/
@@ -203,6 +204,82 @@ copy_legacy_volume_if_empty() {
   fi
 }
 
+pgdata_volume_name() {
+  local proj
+  proj="$(get_env_value COMPOSE_PROJECT_NAME)"
+  proj="${proj:-$DEFAULT_COMPOSE_PROJECT_NAME}"
+  printf '%s_pgdata\n' "$proj"
+}
+
+docker_volume_exists() {
+  docker volume inspect "$1" >/dev/null 2>&1
+}
+
+# 卷不存在或内容为空都返回成功(0)
+docker_volume_is_empty() {
+  if ! docker_volume_exists "$1"; then
+    return 0
+  fi
+  local found
+  found="$(docker run --rm -v "$1:/v:ro" "${POSTGRES_IMAGE}" \
+    sh -c 'find /v -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null' 2>/dev/null)"
+  [ -z "$found" ]
+}
+
+# PostgreSQL 数据已从宿主 bind mount(./data/postgres)迁到 Docker 具名卷。
+# 启动前把历史数据迁移进具名卷,仅当目标卷为空(或不存在)时才迁,避免覆盖既有数据。
+# 来源优先级:① 中间一代的宿主目录 ./data/postgres;② 更早一代的(异名)具名卷。
+# 注:最早一代若卷名与目标一致(同 project + pgdata),compose 会直接复用,无需迁移。
+migrate_pgdata_to_named_volume() {
+  if ! command -v docker &>/dev/null || ! docker info &>/dev/null 2>&1; then
+    return
+  fi
+
+  local vol
+  vol="$(pgdata_volume_name)"
+
+  # 目标卷已有数据:可能是同名具名卷被直接复用,或上次已迁完,直接跳过
+  if ! docker_volume_is_empty "$vol"; then
+    return
+  fi
+
+  # 来源 ①:历史 bind 目录 ./data/postgres(以 PG_VERSION 判定为有效 cluster)
+  if [ -f data/postgres/PG_VERSION ]; then
+    log_info "检测到旧 bind 挂载数据 ./data/postgres,正在迁移到具名卷 ${vol}..."
+    docker volume create "$vol" >/dev/null
+    if docker run --rm \
+      -v "${SCRIPT_DIR}/data/postgres:/from:ro" \
+      -v "${vol}:/to" \
+      "${POSTGRES_IMAGE}" \
+      sh -c 'cp -a /from/. /to/' \
+      && ! docker_volume_is_empty "$vol"; then
+      mv data/postgres "data/postgres.migrated-$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true
+      log_info "已迁移 PostgreSQL 数据: ./data/postgres -> 具名卷 ${vol}（原目录保留为 data/postgres.migrated-* 以便回滚）"
+    else
+      log_error "迁移 ./data/postgres 到具名卷 ${vol} 失败；为避免覆盖成空库已中止。请人工检查后重试"
+      exit 1
+    fi
+    return
+  fi
+
+  # 来源 ②:更早一代由 compose 创建、且与目标不同名的具名卷
+  local legacy
+  legacy="$(docker volume ls -q --filter label=com.docker.compose.volume=pgdata 2>/dev/null | head -1)"
+  if [ -n "$legacy" ] && [ "$legacy" != "$vol" ]; then
+    log_info "检测到旧 Docker 卷 ${legacy},正在迁移到具名卷 ${vol}..."
+    docker volume create "$vol" >/dev/null
+    if docker run --rm \
+      -v "${legacy}:/from:ro" \
+      -v "${vol}:/to" \
+      "${POSTGRES_IMAGE}" \
+      sh -c 'cp -a /from/. /to/'; then
+      log_info "已迁移 PostgreSQL 数据: ${legacy} -> ${vol}"
+    else
+      log_warn "迁移旧卷 ${legacy} 失败；如为存量客户,请人工迁移后再启动"
+    fi
+  fi
+}
+
 migrate_legacy_compose_volumes() {
   local volume
 
@@ -210,11 +287,8 @@ migrate_legacy_compose_volumes() {
     return
   fi
 
-  while IFS= read -r volume; do
-    [ -n "$volume" ] || continue
-    copy_legacy_volume_if_empty "$volume" "data/postgres" "PostgreSQL 数据"
-    break
-  done < <(docker volume ls -q --filter label=com.docker.compose.volume=pgdata 2>/dev/null || true)
+  # PostgreSQL 数据已改用具名卷:把历史 bind 目录或更老的具名卷迁移进来
+  migrate_pgdata_to_named_volume
 
   while IFS= read -r volume; do
     [ -n "$volume" ] || continue
@@ -449,6 +523,13 @@ release_app_container_for_upgrade() {
 
 start_services_after_upgrade() {
   release_app_container_for_upgrade
+  # 起库前先把早期版本遗留的宿主 bind 数据(./data/postgres)迁进具名卷,否则
+  # compose 会用空的新具名卷起一个空库。
+  # ⚠ 注意:若从"使用 bind 挂载的早期版本"升级,这一步由客户机器上已冻结的旧
+  # install.sh 执行——旧脚本没有此迁移逻辑,会直接 up 出一个空库(数据仍安全保留在
+  # ./data/postgres 与升级前 pg_dump 里),该场景请改用 `./install.sh migrate-pgdata`
+  # 完成一次性迁移(详见 DEPLOY.md)。本版及以后的版本间升级走此路径会自动迁移。
+  migrate_legacy_compose_volumes
   docker compose up -d
   docker compose exec search-boss node scripts/setup-db.js
 }
@@ -1103,13 +1184,21 @@ doctor() {
   docker compose config >/dev/null
   log_info "Compose 配置校验通过"
 
-  for dir in data/postgres data/resumes data/license data/chrome-profile data/chrome-downloads; do
+  for dir in data/resumes data/license data/chrome-profile data/chrome-downloads; do
     if [ -d "$dir" ]; then
       log_info "数据目录存在: $dir"
     else
       log_warn "数据目录缺失: $dir"
     fi
   done
+
+  local pgvol
+  pgvol="$(pgdata_volume_name)"
+  if docker volume inspect "$pgvol" >/dev/null 2>&1; then
+    log_info "PostgreSQL 具名卷存在: $pgvol"
+  else
+    log_warn "PostgreSQL 具名卷缺失: $pgvol（首次 setup 时会自动创建）"
+  fi
 
   port="$(get_env_value PORT)"
   port="${port:-3000}"
@@ -1153,6 +1242,49 @@ rollback() {
   docker compose up -d
   log_info "回滚流程完成: $backup_dir"
   status
+}
+
+# 一次性把早期版本遗留的宿主 bind 数据 ./data/postgres 迁移到 Docker 具名卷,然后启动服务。
+# 主要用于「从使用 bind 挂载的早期版本升级到具名卷版本后系统显示为空库」的修复:此时
+# 客户机器上冻结的旧 install.sh 已用空卷起过一次库,需用本命令把真实数据搬进卷。
+#   ./install.sh migrate-pgdata          # 仅当目标卷为空时迁移(安全默认)
+#   ./install.sh migrate-pgdata --force  # 目标卷已是空库时,删卷后用 ./data/postgres 覆盖
+migrate_pgdata_command() {
+  local force="${1:-}"
+  local vol
+
+  check_docker
+  init_env
+  vol="$(pgdata_volume_name)"
+
+  if [ ! -f data/postgres/PG_VERSION ]; then
+    log_error "未发现旧 bind 挂载数据 ./data/postgres(无 PG_VERSION),无需迁移"
+    exit 1
+  fi
+
+  log_info "停止服务以安全迁移数据库数据..."
+  docker compose down >/dev/null 2>&1 || true
+
+  if ! docker_volume_is_empty "$vol"; then
+    if [ "$force" = "--force" ]; then
+      log_warn "--force:目标具名卷 ${vol} 已有数据(多为升级后自动生成的空库),将删除后用 ./data/postgres 覆盖"
+      docker volume rm "$vol" >/dev/null 2>&1 || true
+    else
+      log_error "目标具名卷 ${vol} 已有数据,已中止以防覆盖。"
+      log_error "若该卷是升级时自动建的空库、需用旧 bind 数据覆盖,请执行: ./install.sh migrate-pgdata --force"
+      log_error "若旧数据已无用,也可改用升级前备份恢复: ./install.sh restore backups/<升级前时间戳>"
+      exit 1
+    fi
+  fi
+
+  migrate_pgdata_to_named_volume
+  if docker_volume_is_empty "$vol"; then
+    log_error "迁移后具名卷 ${vol} 仍为空,迁移未成功;请检查 ./data/postgres 是否为有效集群"
+    exit 1
+  fi
+
+  log_info "数据库数据已迁移到具名卷 ${vol}。正在启动服务..."
+  start
 }
 
 open_admin_url() {
@@ -1236,6 +1368,7 @@ usage() {
   echo "  update [版本]   在线拉取明确版本镜像并升级（也可由 UPDATE_CHECK_URL 获取版本）"
   echo "  update-online [版本]  同 update，兼容旧命令名"
   echo "  upgrade [版本|tar.gz] 无参数=使用当前包内离线镜像升级；tar.gz=导入新离线包；版本=在线升级"
+  echo "  migrate-pgdata [--force] 把早期 bind 挂载的 ./data/postgres 一次性迁移到具名卷(升级后修复空库用)"
   echo "  rollback DIR   从备份目录回滚并重建容器"
   echo "  doctor         检查 Docker、Compose、数据目录和健康状态"
   echo ""
@@ -1259,6 +1392,7 @@ case "${1:-}" in
   update)         shift; online_update "${1:-}" ;;
   update-online)  shift; online_update "${1:-}" ;;
   upgrade)        shift; upgrade "${1:-}" ;;
+  migrate-pgdata) shift; migrate_pgdata_command "${1:-}" ;;
   rollback)       shift; rollback "${1:-}" ;;
   doctor)         doctor ;;
   *)              usage ;;

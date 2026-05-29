@@ -53,7 +53,11 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD}
       POSTGRES_DB: ${DB_NAME:-search_boss_ops}
     volumes:
-      - ./data/postgres:/var/lib/postgresql/data
+      # PostgreSQL 数据用 Docker 具名卷(实际名 ${COMPOSE_PROJECT_NAME:-search-boss}_pgdata)。
+      # 不要改回宿主 bind mount：在 Docker Desktop / 共享或网络 FS / SELinux 等环境下,
+      # bind 目录的属主无法投射成容器内 postgres(UID 70),会导致服务端 open() 数据文件
+      # 报 42501 "could not open file ... Permission denied"。具名卷由 Docker 管理属主,规避此问题。
+      - pgdata:/var/lib/postgresql/data
     ports:
       - "${DB_PORT:-5432}:5432"
     healthcheck:
@@ -61,3 +65,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+volumes:
+  # 仅 PostgreSQL 数据用具名卷;resumes/license/chrome 仍走 bind mount(由应用以 root 读写,
+  # 不存在 UID 70 属主问题,且便于客户直接在宿主查看/备份这些文件)。
+  pgdata:

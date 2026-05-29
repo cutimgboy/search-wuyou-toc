@@ -26,6 +26,16 @@ test('Dockerfile builds Ubuntu images with server Chrome and local external-brow
   assert.doesNotMatch(dockerfile, /snapshot\.debian\.org/);
   assert.doesNotMatch(dockerfile, /debian:trixie-slim/);
   assert.doesNotMatch(dockerfile, /chromium=\$\{CHROMIUM_VERSION\}/);
+  // Node 22 改为从镜像直接下官方二进制(国内走 npmmirror),不再依赖 deb.nodesource.com apt 源
+  assert.doesNotMatch(dockerfile, /deb\.nodesource\.com\/node_22\.x/);
+  assert.match(dockerfile, /ARG NODE_VERSION=22\./);
+  assert.match(dockerfile, /node-v\$\{NODE_VERSION\}-linux-\$\{NODE_ARCH\}\.tar\.gz/);
+  assert.match(dockerfile, /ARG USE_CN_MIRROR/);
+  assert.match(dockerfile, /registry\.npmmirror\.com/);
+  assert.match(dockerfile, /mirrors\.aliyun\.com/);
+  assert.match(dockerfile, /expected Node\.js 22/);
+  assert.match(dockerfile, /npm -v/);
+  assert.doesNotMatch(dockerfile, /setup_22\.x/);
 });
 
 test('pack.sh selects host-browser local ARM profile and AMD64 server profile explicitly', () => {
@@ -60,7 +70,8 @@ test('compose and env template expose browser profile runtime overrides', () => 
   assert.match(compose, /SEARCH_BOSS_MACHINE_ID: \"?\$\{SEARCH_BOSS_MACHINE_ID:-\}\"?/);
   assert.match(compose, /^name: \$\{COMPOSE_PROJECT_NAME:-search-boss\}/m);
   assert.match(compose, /data\/license:\/app\/license/);
-  assert.match(compose, /data\/postgres:\/var\/lib\/postgresql\/data/);
+  assert.match(compose, /pgdata:\/var\/lib\/postgresql\/data/);
+  assert.doesNotMatch(compose, /data\/postgres:\/var\/lib\/postgresql\/data/);
   assert.doesNotMatch(compose, /LICENSE_SERVER_/);
   assert.match(envTemplate, /IMAGE_REGISTRY=/);
   assert.match(envTemplate, /IMAGE_REPOSITORY=search-boss/);
