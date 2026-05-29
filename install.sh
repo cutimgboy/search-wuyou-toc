@@ -706,7 +706,9 @@ ensure_profile_defaults() {
   case "$profile" in
     local-arm-dev)
       local current_cdp_endpoint
+      local current_debug_range
       current_cdp_endpoint="$(get_env_value BOSS_CDP_ENDPOINT)"
+      current_debug_range="$(get_env_value CHROME_DEBUG_PORT_RANGE)"
       set_env_value "PACK_PROFILE" "local-arm-dev"
       set_env_value "CHROME_AUTO_START" "false"
       if [ -z "$current_cdp_endpoint" ] \
@@ -714,12 +716,21 @@ ensure_profile_defaults() {
         || [ "$current_cdp_endpoint" = "http://127.0.0.1:9222" ]; then
         set_env_value "BOSS_CDP_ENDPOINT" "http://host.docker.internal:9222"
       fi
+      # local-arm-dev uses the host Mac Chrome on 9222. Do not let Docker
+      # publish the container CDP range on the same host ports, or Docker will
+      # grab 127.0.0.1:9222 and Chrome cannot auto-start with remote debugging.
+      if [ -z "$current_debug_range" ] \
+        || [[ "$current_debug_range" == *"请替换"* ]] \
+        || [ "$current_debug_range" = "9222-9999" ]; then
+        set_env_value "CHROME_DEBUG_PORT_RANGE" "19222-19999"
+      fi
       set_env_value "LICENSE_FILE" "/app/license/license.key"
       ;;
     server-amd64-prod)
       set_env_value "PACK_PROFILE" "server-amd64-prod"
       set_env_value "CHROME_AUTO_START" "true"
       set_env_value "BOSS_CDP_ENDPOINT" "http://127.0.0.1:9222"
+      set_env_value "CHROME_DEBUG_PORT_RANGE" "9222-9999"
       set_env_value "LICENSE_FILE" "/app/license/license.key"
       ;;
     *)
@@ -1020,8 +1031,10 @@ status() {
   elif [ "$profile" != "local-arm-dev" ] \
     && docker compose exec -T search-boss node -e "fetch('${cdp_endpoint}/json/version').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))" >/dev/null 2>&1; then
     log_info "Chrome CDP: 在线"
+  elif [ "$profile" = "local-arm-dev" ]; then
+    log_warn "Chrome CDP: 离线 (local-arm-dev 会自动拉起宿主机 Chrome；若仍离线，请执行 ./install.sh restart 并检查 /tmp/search-boss-chrome.log)"
   else
-    log_warn "Chrome CDP: 离线 (local-arm-dev 请确保宿主机 Chrome 已启动；server-amd64-prod 请检查容器日志)"
+    log_warn "Chrome CDP: 离线 (server-amd64-prod 请检查容器日志: docker compose logs search-boss)"
   fi
 }
 

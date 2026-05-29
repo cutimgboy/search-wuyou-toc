@@ -62,7 +62,7 @@ test('compose and env template expose browser profile runtime overrides', () => 
   assert.match(compose, /image: \${IMAGE_REGISTRY:-}\${IMAGE_REPOSITORY:-search-boss}:\${IMAGE_TAG:-\${APP_VERSION:-1\.0\.0}}/);
   assert.doesNotMatch(compose, /APP_VERSION:-latest/);
   assert.match(compose, /BOSS_CDP_ENDPOINT: \"?\$\{BOSS_CDP_ENDPOINT:-http:\/\/127\.0\.0\.1:9222\}\"?/);
-  assert.match(compose, /CHROME_AUTO_START: \"?\$\{CHROME_AUTO_START:-true\}\"?/);
+  assert.match(compose, /CHROME_AUTO_START: \"?\$\{CHROME_AUTO_START:-false\}\"?/);
   assert.match(compose, /CHROME_REMOTE_DEBUGGING_ADDRESS: "?\$\{CHROME_REMOTE_DEBUGGING_ADDRESS:-0\.0\.0\.0\}"?/);
   assert.match(compose, /\$\{CHROME_DEBUG_PORT_BIND:-127\.0\.0\.1\}:\$\{CHROME_DEBUG_PORT_RANGE:-9222-9999\}:\$\{CHROME_DEBUG_PORT_RANGE:-9222-9999\}/);
   assert.match(compose, /LICENSE_FILE: "?\$\{LICENSE_FILE:-\/app\/license\/license\.key\}"?/);
@@ -95,6 +95,8 @@ test('compose and env template expose browser profile runtime overrides', () => 
   assert.match(envTemplate, /^CHROME_DEBUG_PORT_RANGE=9222-9999$/m);
   assert.match(envTemplate, /PACK_PROFILE=local-arm-dev/);
   assert.match(envTemplate, /BOSS_CDP_ENDPOINT.*http:\/\/host\.docker\.internal:9222/);
+  assert.match(envTemplate, /CHROME_DEBUG_PORT_RANGE=19222-19999/);
+  assert.match(envTemplate, /安装脚本会自动.*remote-debugging-port=9222.*Chrome/);
 });
 
 

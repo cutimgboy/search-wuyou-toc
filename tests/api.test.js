@@ -5535,6 +5535,186 @@ test('GET /api/admin/diagnostics/screenshot returns 404 when file is missing', a
   assert.equal(response.body.error, 'screenshot_not_found');
 });
 
+
+function createBrowserRestartPool({ instance, mode = 'admin' }) {
+  const queries = [];
+  return {
+    queries,
+    async query(sql, params = []) {
+      queries.push({ sql, params });
+      const compact = sql.replace(/\s+/g, ' ').trim().toLowerCase();
+      if (mode === 'admin' && compact.includes('select * from browser_instances where id = $1')) {
+        return { rows: [instance] };
+      }
+      if (mode === 'hr' && compact.includes('from browser_instances bi') && compact.includes('join boss_accounts ba')) {
+        return { rows: [instance] };
+      }
+      if (compact.includes('connect_pg_simple') || compact.includes('"session"')) {
+        return { rows: [] };
+      }
+      return { rows: [] };
+    }
+  };
+}
+
+test('POST /api/admin/browser-instances/:id/restart reconnects external local-arm browser instead of relaunching', async (t) => {
+  const { ChromeLauncher } = require('../src/services/chrome-launcher');
+  const originalIsRunning = ChromeLauncher.prototype.isRunning;
+  const originalEnsureRunning = ChromeLauncher.prototype.ensureRunning;
+  const originalConnectExisting = ChromeLauncher.prototype.connectExisting;
+  const originalRestart = ChromeLauncher.prototype.restart;
+  const originalClearHealthBackoff = global.__clearHealthBackoff;
+  let connectedEndpoint = null;
+  let restartCalled = false;
+  let clearedId = null;
+
+  ChromeLauncher.prototype.isRunning = async function isRunningStub() { return true; };
+  ChromeLauncher.prototype.ensureRunning = async function ensureRunningStub() {
+    throw new Error('should not ensureRunning for externally managed Chrome');
+  };
+  ChromeLauncher.prototype.connectExisting = async function connectExistingStub() {
+    connectedEndpoint = this.cdpEndpoint;
+    return { started: false, alreadyRunning: true };
+  };
+  ChromeLauncher.prototype.restart = async function restartStub() {
+    restartCalled = true;
+    throw new Error('should not restart externally managed Chrome');
+  };
+  global.__clearHealthBackoff = (id) => { clearedId = id; };
+  t.after(() => {
+    ChromeLauncher.prototype.isRunning = originalIsRunning;
+    ChromeLauncher.prototype.ensureRunning = originalEnsureRunning;
+    ChromeLauncher.prototype.connectExisting = originalConnectExisting;
+    ChromeLauncher.prototype.restart = originalRestart;
+    if (originalClearHealthBackoff === undefined) delete global.__clearHealthBackoff;
+    else global.__clearHealthBackoff = originalClearHealthBackoff;
+  });
+
+  const instance = {
+    id: 31,
+    status: 'idle',
+    cdp_endpoint: 'http://192.168.5.2:9222',
+    user_data_dir: '/profiles/hr-a',
+    download_dir: '/downloads/hr-a'
+  };
+  const pool = createBrowserRestartPool({ instance });
+  const app = createAuthedApp({
+    user: { id: 1, role: 'system_admin' },
+    pool,
+    config: { chromeAutoStart: false }
+  });
+
+  const response = await request(app)
+    .post('/api/admin/browser-instances/31/restart')
+    .send({});
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.ok, true);
+  assert.equal(response.body.externalBrowser, true);
+  assert.match(response.body.message, /重新连接/);
+  assert.equal(connectedEndpoint, 'http://192.168.5.2:9222');
+  assert.equal(restartCalled, false);
+  assert.equal(clearedId, 31);
+  assert.ok(pool.queries.some((q) => /set status = 'idle'/i.test(q.sql)), 'should mark browser idle after reconnect');
+});
+
+test('POST /api/admin/browser-instances/:id/restart reports external Chrome offline without spawning Chrome', async (t) => {
+  const { ChromeLauncher } = require('../src/services/chrome-launcher');
+  const originalIsRunning = ChromeLauncher.prototype.isRunning;
+  const originalEnsureRunning = ChromeLauncher.prototype.ensureRunning;
+  const originalConnectExisting = ChromeLauncher.prototype.connectExisting;
+  const originalRestart = ChromeLauncher.prototype.restart;
+  let ensureRunningCalled = false;
+  let connectExistingCalled = false;
+  let restartCalled = false;
+
+  ChromeLauncher.prototype.isRunning = async function isRunningStub() { return false; };
+  ChromeLauncher.prototype.ensureRunning = async function ensureRunningStub() { ensureRunningCalled = true; };
+  ChromeLauncher.prototype.connectExisting = async function connectExistingStub() { connectExistingCalled = true; };
+  ChromeLauncher.prototype.restart = async function restartStub() { restartCalled = true; };
+  t.after(() => {
+    ChromeLauncher.prototype.isRunning = originalIsRunning;
+    ChromeLauncher.prototype.ensureRunning = originalEnsureRunning;
+    ChromeLauncher.prototype.connectExisting = originalConnectExisting;
+    ChromeLauncher.prototype.restart = originalRestart;
+  });
+
+  const instance = {
+    id: 32,
+    status: 'idle',
+    cdp_endpoint: 'http://192.168.5.2:9222',
+    user_data_dir: '/profiles/hr-b',
+    download_dir: '/downloads/hr-b'
+  };
+  const pool = createBrowserRestartPool({ instance });
+  const app = createAuthedApp({
+    user: { id: 1, role: 'system_admin' },
+    pool,
+    config: { chromeAutoStart: false }
+  });
+
+  const response = await request(app)
+    .post('/api/admin/browser-instances/32/restart')
+    .send({});
+
+  assert.equal(response.status, 502);
+  assert.equal(response.body.error, 'external_browser_offline');
+  assert.match(response.body.message, /\.\/install\.sh restart/);
+  assert.equal(ensureRunningCalled, false);
+  assert.equal(connectExistingCalled, false);
+  assert.equal(restartCalled, false);
+});
+
+test('POST /api/browser/restart reconnects HR external browser instead of relaunching', async (t) => {
+  const { ChromeLauncher } = require('../src/services/chrome-launcher');
+  const originalIsRunning = ChromeLauncher.prototype.isRunning;
+  const originalEnsureRunning = ChromeLauncher.prototype.ensureRunning;
+  const originalConnectExisting = ChromeLauncher.prototype.connectExisting;
+  const originalRestart = ChromeLauncher.prototype.restart;
+  let restartCalled = false;
+  let connectedEndpoint = null;
+
+  ChromeLauncher.prototype.isRunning = async function isRunningStub() { return true; };
+  ChromeLauncher.prototype.ensureRunning = async function ensureRunningStub() {
+    throw new Error('should not ensureRunning for externally managed Chrome');
+  };
+  ChromeLauncher.prototype.connectExisting = async function connectExistingStub() {
+    connectedEndpoint = this.cdpEndpoint;
+    return { started: false, alreadyRunning: true };
+  };
+  ChromeLauncher.prototype.restart = async function restartStub() { restartCalled = true; };
+  t.after(() => {
+    ChromeLauncher.prototype.isRunning = originalIsRunning;
+    ChromeLauncher.prototype.ensureRunning = originalEnsureRunning;
+    ChromeLauncher.prototype.connectExisting = originalConnectExisting;
+    ChromeLauncher.prototype.restart = originalRestart;
+  });
+
+  const instance = {
+    id: 41,
+    status: 'idle',
+    cdp_endpoint: 'http://192.168.5.2:9222',
+    user_data_dir: '/profiles/hr-c',
+    download_dir: '/downloads/hr-c'
+  };
+  const pool = createBrowserRestartPool({ instance, mode: 'hr' });
+  const app = createAuthedApp({
+    user: { id: 9, role: 'hr', hr_account_id: 101 },
+    pool,
+    config: { chromeAutoStart: false }
+  });
+
+  const response = await request(app)
+    .post('/api/browser/restart')
+    .send({});
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.ok, true);
+  assert.equal(response.body.externalBrowser, true);
+  assert.equal(connectedEndpoint, 'http://192.168.5.2:9222');
+  assert.equal(restartCalled, false);
+});
+
 test('POST /api/admin/browser-instances maps unique_violation to a 409 duplicate_instance', async () => {
   const pool = {
     query() {

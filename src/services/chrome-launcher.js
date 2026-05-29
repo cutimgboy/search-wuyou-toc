@@ -179,13 +179,25 @@ class ChromeLauncher {
     }
   }
 
+  async _attachToRunning() {
+    console.log(`[chrome-launcher] Chrome already running at ${this.cdpEndpoint}`);
+    await this._injectStealthScripts();
+    await this._ensureBossPage();
+    return { started: false, alreadyRunning: true };
+  }
+
+  async connectExisting() {
+    const running = await this.isRunning();
+    if (!running) {
+      throw new Error(`Chrome is not running at ${this.cdpEndpoint}`);
+    }
+    return this._attachToRunning();
+  }
+
   async ensureRunning() {
     const running = await this.isRunning();
     if (running) {
-      console.log(`[chrome-launcher] Chrome already running at ${this.cdpEndpoint}`);
-      await this._injectStealthScripts();
-      await this._ensureBossPage();
-      return { started: false, alreadyRunning: true };
+      return this._attachToRunning();
     }
 
     console.log(`[chrome-launcher] Chrome not detected at ${this.cdpEndpoint}, starting...`);

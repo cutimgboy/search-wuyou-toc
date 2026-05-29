@@ -222,11 +222,15 @@ set_env_default "${PACK_DIR}/.env.template" "PACK_PROFILE" "${PACK_PROFILE}"
 if [ "$PACK_PROFILE" = "local-arm-dev" ]; then
   set_env_default "${PACK_DIR}/.env.template" "CHROME_AUTO_START" "false"
   set_env_default "${PACK_DIR}/.env.template" "BOSS_CDP_ENDPOINT" "http://host.docker.internal:9222"
+  # local-arm-dev connects to host Chrome on 9222. Keep Docker's unused
+  # container-CDP publication away from 9222 so it cannot block host Chrome.
+  set_env_default "${PACK_DIR}/.env.template" "CHROME_DEBUG_PORT_RANGE" "19222-19999"
   set_env_default "${PACK_DIR}/.env.template" "LICENSE_FILE" "/app/license/license.key"
   set_env_default "${PACK_DIR}/.env.template" "LICENSE_ACTIVATION_SERVER_URL" ""
 else
   set_env_default "${PACK_DIR}/.env.template" "CHROME_AUTO_START" "true"
   set_env_default "${PACK_DIR}/.env.template" "BOSS_CDP_ENDPOINT" "http://127.0.0.1:9222"
+  set_env_default "${PACK_DIR}/.env.template" "CHROME_DEBUG_PORT_RANGE" "9222-9999"
   set_env_default "${PACK_DIR}/.env.template" "LICENSE_FILE" "/app/license/license.key"
   set_env_default "${PACK_DIR}/.env.template" "LICENSE_ACTIVATION_SERVER_URL" ""
 fi

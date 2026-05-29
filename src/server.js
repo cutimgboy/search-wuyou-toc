@@ -390,19 +390,23 @@ async function checkBrowserInstancesHealth() {
       const haveSig = launchedProxySignatures.get(instance.id) || 'direct';
       if (running) {
         if (wantSig !== haveSig && instance.status !== 'busy') {
-          console.warn(`[health] ${label}: proxy drift detected (running with ${haveSig}, should be ${wantSig}), restarting Chrome`);
-          try {
-            await launcher.restart();
-            launchedProxySignatures.set(instance.id, wantSig);
-            await pool.query(
-              "update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1",
-              [instance.id]
-            );
-            console.log(`[health] ${label}: restarted to apply new proxy (${wantSig})`);
-          } catch (err) {
-            console.error(`[health] ${label}: restart for proxy change failed - ${err.message}`);
+          if (config.chromeAutoStart) {
+            console.warn(`[health] ${label}: proxy drift detected (running with ${haveSig}, should be ${wantSig}), restarting Chrome`);
+            try {
+              await launcher.restart();
+              launchedProxySignatures.set(instance.id, wantSig);
+              await pool.query(
+                "update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1",
+                [instance.id]
+              );
+              console.log(`[health] ${label}: restarted to apply new proxy (${wantSig})`);
+            } catch (err) {
+              console.error(`[health] ${label}: restart for proxy change failed - ${err.message}`);
+            }
+            continue;
           }
-          continue;
+
+          console.warn(`[health] ${label}: proxy drift detected (running with ${haveSig}, should be ${wantSig}), but CHROME_AUTO_START=false; external browser restart skipped`);
         }
         if (healthTracker.recordSuccess(instance.id)) {
           console.log(`[health] ${label}: back online`);
@@ -425,6 +429,18 @@ async function checkBrowserInstancesHealth() {
           }
           continue;
         }
+
+        if (!config.chromeAutoStart) {
+          const reason = `external browser offline at ${instance.cdp_endpoint}; CHROME_AUTO_START=false so container auto-restart is disabled`;
+          healthTracker.recordFailure(instance.id, reason);
+          await pool.query(
+            "update browser_instances set status = 'offline', updated_at = now() where id = $1",
+            [instance.id]
+          );
+          console.warn(`[health] ${label} (${instance.cdp_endpoint}): offline; external browser mode, skip container restart`);
+          continue;
+        }
+
         console.warn(`[health] ${label} (${instance.cdp_endpoint}): offline, restarting...`);
         try {
           await launcher.ensureRunning();

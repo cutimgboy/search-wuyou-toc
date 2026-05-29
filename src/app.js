@@ -41,6 +41,43 @@ function deriveBrowserBindingHost(bossCdpEndpoint) {
   }
 }
 
+function isExternallyManagedBrowser(config = {}) {
+  // local-arm-dev 使用宿主机 Chrome。此时容器只能连接/校验 CDP，不能
+  // kill 后再从容器内拉起宿主机上的 Chrome。
+  return config.chromeAutoStart === false;
+}
+
+function buildExternalBrowserOfflinePayload(endpoint) {
+  return {
+    error: 'external_browser_offline',
+    message: `外部浏览器离线，无法从服务容器内重启宿主机 Chrome。请在客户机安装目录执行 ./install.sh restart，或检查宿主机 Chrome CDP: ${endpoint}`
+  };
+}
+
+async function reconnectExternallyManagedBrowser({ launcher, pool, instanceId, endpoint, clearHealthBackoff }) {
+  const running = await launcher.isRunning();
+  if (!running) {
+    await pool?.query("update browser_instances set status = 'offline', updated_at = now() where id = $1", [instanceId]);
+    return {
+      ok: false,
+      status: 502,
+      payload: buildExternalBrowserOfflinePayload(endpoint)
+    };
+  }
+
+  // 外部浏览器模式只允许连接已有 Chrome；即使检查后瞬间离线也不能回退到 spawn。
+  await launcher.connectExisting();
+  if (clearHealthBackoff && typeof global.__clearHealthBackoff === 'function') {
+    global.__clearHealthBackoff(instanceId);
+  }
+  await pool?.query("update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1", [instanceId]);
+  return {
+    ok: true,
+    status: 200,
+    payload: { ok: true, message: '外部浏览器已重新连接', externalBrowser: true }
+  };
+}
+
 function canAccessRun(user, runScope) {
   if (!user || !runScope) {
     return false;
@@ -3720,6 +3757,17 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         proxyBypassList: proxyConfig?.bypass || null
       });
       try {
+        if (isExternallyManagedBrowser(config)) {
+          const result = await reconnectExternallyManagedBrowser({
+            launcher,
+            pool,
+            instanceId: instance.id,
+            endpoint: instance.cdp_endpoint,
+            clearHealthBackoff: true
+          });
+          return res.status(result.status).json({ ...result.payload, proxy: proxyConfig });
+        }
+
         await launcher.restart();
         if (typeof global.__clearHealthBackoff === 'function') {
           global.__clearHealthBackoff(instance.id);
@@ -3767,6 +3815,16 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         downloadDir: instance.download_dir
       });
       try {
+        if (isExternallyManagedBrowser(config)) {
+          const result = await reconnectExternallyManagedBrowser({
+            launcher,
+            pool,
+            instanceId: instance.id,
+            endpoint: instance.cdp_endpoint
+          });
+          return res.status(result.status).json(result.payload);
+        }
+
         await launcher.restart();
         await pool?.query("update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1", [instance.id]);
         res.json({ ok: true, message: '浏览器已重启' });

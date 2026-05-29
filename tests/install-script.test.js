@@ -14,9 +14,11 @@ test('install.sh has one-command setup for local ARM host Chrome profile', () =>
   assert.match(install, /setup_common "local-arm-dev"/);
   assert.match(install, /CHROME_AUTO_START" "false"/);
   assert.match(install, /BOSS_CDP_ENDPOINT" "http:\/\/host\.docker\.internal:9222"/);
+  assert.match(install, /CHROME_DEBUG_PORT_RANGE" "19222-19999"/);
   assert.match(install, /ensure_env_value "CHROME_REMOTE_DEBUGGING_ADDRESS" "0\.0\.0\.0"/);
   assert.match(install, /ensure_env_value "CHROME_DEBUG_PORT_BIND" "127\.0\.0\.1"/);
   assert.match(install, /ensure_env_value "CHROME_DEBUG_PORT_RANGE" "9222-9999"/);
+  assert.match(install, /Docker[\s\S]*publish the container CDP range on the same host ports/);
   assert.doesNotMatch(install, /LICENSE_FILE" ""/);
   assert.match(install, /LICENSE_FILE" "\/app\/license\/license\.key"/);
   assert.doesNotMatch(install, /LICENSE_SERVER_/);
@@ -69,6 +71,7 @@ test('compose delivery uses stable project name and explicit data directories', 
   assert.match(envTemplate, /^IMAGE_TAG=$/m);
   assert.match(envTemplate, /UPDATE_CHANNEL=stable/);
   assert.match(pack, /data\/resumes/);
+  assert.match(pack, /CHROME_DEBUG_PORT_RANGE"\s+"19222-19999"/);
   assert.doesNotMatch(pack, /mkdir -p "\$\{PACK_DIR\}\/data\/postgres"/);
   assert.match(pack, /data\/chrome-downloads/);
 });

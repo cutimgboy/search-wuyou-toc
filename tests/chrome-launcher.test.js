@@ -68,6 +68,42 @@ test('ChromeLauncher ensureRunning skips launch when already running', async () 
   assert.equal(result.alreadyRunning, true);
 });
 
+
+test('ChromeLauncher connectExisting attaches to a running browser without launching', async () => {
+  const launcher = new ChromeLauncher({});
+  const calls = [];
+
+  launcher.isRunning = async () => true;
+  launcher._attachToRunning = async () => {
+    calls.push('attach');
+    return { started: false, alreadyRunning: true };
+  };
+  launcher._launch = async () => {
+    calls.push('launch');
+    return { started: true };
+  };
+
+  const result = await launcher.connectExisting();
+
+  assert.equal(result.started, false);
+  assert.equal(result.alreadyRunning, true);
+  assert.deepEqual(calls, ['attach']);
+});
+
+test('ChromeLauncher connectExisting fails instead of launching when browser is offline', async () => {
+  const launcher = new ChromeLauncher({ cdpEndpoint: 'http://192.168.5.2:9222' });
+  let launched = false;
+
+  launcher.isRunning = async () => false;
+  launcher._launch = async () => { launched = true; };
+
+  await assert.rejects(
+    () => launcher.connectExisting(),
+    /Chrome is not running at http:\/\/192\.168\.5\.2:9222/
+  );
+  assert.equal(launched, false);
+});
+
 test('ChromeLauncher ensureRunning injects stealth scripts when already running', async () => {
   const launcher = new ChromeLauncher({});
   const calls = [];
