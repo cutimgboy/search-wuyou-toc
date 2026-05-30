@@ -1,0 +1,619 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1180, initial-scale=1" />
+  <meta name="color-scheme" content="light" />
+  <meta name="description" content="寻源助手 — 在本机驱动 Chrome 自动在 BOSS 直聘寻源:自动打招呼、要简历、跟进、AI 评分候选人。单用户、本地数据。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/app.css" />
+  <title>解锁(本机 PIN) · 寻源助手</title>
+
+  <style>
+    /* ── 全屏锁屏外壳:无侧边栏,居中安静布局 ───────────────────────── */
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+      overflow: hidden;
+    }
+
+    /* 顶部留一条极薄的可拖拽标题栏(macOS 窗口语义),不放任何内容 */
+    .lock-titlebar {
+      height: var(--titlebar-h);
+      display: flex;
+      align-items: center;
+      gap: var(--space-2);
+      padding: 0 var(--space-3);
+      -webkit-app-region: drag;
+      user-select: none;
+      flex-shrink: 0;
+    }
+    .lock-titlebar .traffic { padding-left: 2px; }
+
+    /* 主体居中区 */
+    .lock-stage {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: var(--space-8) var(--space-6);
+      /* 极轻的径向提亮,而非彩色渐变 —— 只用中性 surface,保持安静 */
+      background:
+        radial-gradient(120% 90% at 50% 28%, var(--surface) 0%, var(--bg) 62%);
+    }
+
+    .lock-card {
+      width: 100%;
+      max-width: 392px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+
+    /* App 图标 —— 单色蓝方块 + monoline 雷达/搜索标记 */
+    .lock-mark {
+      width: 56px;
+      height: 56px;
+      border-radius: 14px;
+      background: var(--accent);
+      color: var(--on-accent);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow:
+        var(--shadow-md),
+        inset 0 1px 0 rgba(255, 255, 255, 0.16);
+      flex-shrink: 0;
+    }
+    .lock-mark .icon { width: 30px; height: 30px; }
+
+    .lock-name {
+      margin-top: var(--space-4);
+      font-size: var(--text-xl);
+      font-weight: var(--weight-announce);
+      color: var(--fg);
+      letter-spacing: -0.015em;
+      line-height: 1.2;
+    }
+    .lock-sub {
+      margin-top: var(--space-2);
+      font-size: var(--text-sm);
+      color: var(--muted);
+    }
+    .lock-sub .status-dot { font-size: var(--text-sm); }
+
+    /* 提示句 */
+    .lock-prompt {
+      margin-top: var(--space-8);
+      font-size: var(--text-base);
+      font-weight: var(--weight-emphasis);
+      color: var(--fg-2);
+    }
+
+    /* ── 6 方格 PIN 输入 ──────────────────────────────────────────────── */
+    .pin {
+      margin-top: var(--space-4);
+      display: flex;
+      gap: var(--space-2);
+      justify-content: center;
+    }
+    /* 真正接收输入的隐藏 input —— 覆盖整组方格,系统/密码管理器友好 */
+    .pin-proxy {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      top: 0; left: 0;
+      opacity: 0;
+      border: 0;
+      background: transparent;
+      /* 让光标完全不可见,避免影响视觉 */
+      color: transparent;
+      caret-color: transparent;
+      letter-spacing: 999px;
+      cursor: pointer;
+    }
+    .pin-wrap { position: relative; }
+
+    .pin-cell {
+      width: 46px;
+      height: 56px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      box-shadow: var(--shadow-xs);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 24px;
+      font-weight: var(--weight-announce);
+      color: var(--fg);
+      font-variant-numeric: tabular-nums;
+      transition:
+        border-color var(--motion-fast) var(--ease-standard),
+        box-shadow var(--motion-fast) var(--ease-standard),
+        background-color var(--motion-fast) var(--ease-standard),
+        transform var(--motion-instant) var(--ease-standard);
+    }
+    /* 已填:实心圆点(隐藏真实数字,锁屏隐私) */
+    .pin-cell .dot-fill {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--fg);
+      opacity: 0;
+      transform: scale(0.4);
+      transition:
+        opacity var(--motion-fast) var(--ease-standard),
+        transform var(--motion-base) var(--ease-out);
+    }
+    .pin-cell.is-filled .dot-fill { opacity: 1; transform: scale(1); }
+
+    /* 当前活动格:聚焦环 + caret 指示 */
+    .pin-cell.is-active {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-ring);
+    }
+    .pin-cell.is-active::after {
+      content: "";
+      width: 2px;
+      height: 24px;
+      background: var(--accent);
+      border-radius: 1px;
+      animation: caret-blink 1.1s step-end infinite;
+    }
+    .pin-cell.is-active.is-filled::after { display: none; }
+    @keyframes caret-blink { 50% { opacity: 0; } }
+
+    /* 校验中:轻微暗化 + 不可交互 */
+    .pin.is-verifying .pin-cell { opacity: 0.7; }
+
+    /* 成功:绿勾 + 上浮一下 */
+    .pin.is-success .pin-cell {
+      border-color: color-mix(in srgb, var(--success-fill) 60%, var(--border-strong));
+      background: var(--success-weak);
+    }
+    .pin.is-success .pin-cell .dot-fill { background: var(--success); }
+
+    /* ── 错误态:方格变红 + 整组 shake ───────────────────────────────── */
+    .pin.is-error .pin-cell {
+      border-color: var(--danger);
+      background: var(--danger-weak);
+    }
+    .pin.is-error .pin-cell .dot-fill { background: var(--danger); }
+    .pin.is-error {
+      animation: pin-shake 360ms var(--ease-standard);
+    }
+    @keyframes pin-shake {
+      0%, 100% { transform: translateX(0); }
+      15% { transform: translateX(-7px); }
+      30% { transform: translateX(6px); }
+      45% { transform: translateX(-5px); }
+      60% { transform: translateX(4px); }
+      75% { transform: translateX(-2px); }
+    }
+
+    /* 错误提示行 —— 固定高度占位,避免布局跳动 */
+    .pin-status {
+      margin-top: var(--space-4);
+      min-height: 20px;
+      font-size: var(--text-sm);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      justify-content: center;
+    }
+    .pin-status .icon { width: 14px; height: 14px; }
+    .pin-status.is-error { color: var(--danger); }
+    .pin-status.is-verifying { color: var(--muted); }
+    .pin-status.is-success { color: var(--success); }
+    .pin-status .spinner { width: 14px; height: 14px; }
+
+    /* 解锁主按钮(键盘可达;鼠标也可点)*/
+    .lock-actions {
+      margin-top: var(--space-5);
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: var(--space-3);
+    }
+
+    .lock-foot-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: var(--text-sm);
+      color: var(--muted);
+      background: transparent;
+      border: 0;
+      cursor: pointer;
+      padding: 4px var(--space-2);
+      border-radius: var(--radius-sm);
+      transition: color var(--motion-fast) var(--ease-standard),
+                  background-color var(--motion-fast) var(--ease-standard);
+    }
+    .lock-foot-link:hover { color: var(--fg-2); background: var(--surface-hover); text-decoration: none; }
+    .lock-foot-link:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+    .lock-foot-link .icon { width: 14px; height: 14px; }
+
+    /* ── 锁屏底部:版本号 + 开通/到期 ─────────────────────────────────── */
+    .lock-bottom {
+      flex-shrink: 0;
+      padding: var(--space-5) var(--space-6) var(--space-6);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: var(--space-3);
+      font-size: var(--text-xs);
+      color: var(--meta);
+    }
+    .lock-bottom .mono-meta { font-size: var(--text-xs); }
+    .lock-bottom .lic {
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .lock-bottom .lic .dot {
+      width: 5px; height: 5px; border-radius: 50%;
+      background: var(--success-fill);
+      flex-shrink: 0;
+    }
+
+    /* 重置确认弹窗里的步骤 */
+    .reset-steps { display: flex; flex-direction: column; gap: var(--space-3); }
+    .reset-step {
+      display: flex; gap: var(--space-3); align-items: flex-start;
+    }
+    .reset-step .num {
+      width: 20px; height: 20px; flex-shrink: 0;
+      border-radius: 50%;
+      background: var(--accent-weak);
+      color: var(--accent-text);
+      font-size: 11px;
+      font-weight: var(--weight-announce);
+      display: inline-flex; align-items: center; justify-content: center;
+      font-variant-numeric: tabular-nums;
+    }
+    .reset-step .step-body { font-size: var(--text-sm); color: var(--fg-2); line-height: var(--leading-snug); }
+    .reset-step .step-body strong { color: var(--fg); font-weight: var(--weight-emphasis); }
+
+    /* 大写小标题字距已由 .eyebrow 处理(0.07em ≥ 0.06em)*/
+
+    @media (prefers-reduced-motion: reduce) {
+      .pin.is-error { animation: none; }
+      .pin-cell.is-active::after { animation: none; }
+    }
+  </style>
+</head>
+
+<body data-page="unlock">
+  <!-- 极薄可拖拽标题栏(锁屏仅保留窗口红绿灯,不放导航) -->
+  <div class="lock-titlebar">
+    <div class="traffic" aria-hidden="true">
+      <span class="dot close"></span>
+      <span class="dot min"></span>
+      <span class="dot max"></span>
+    </div>
+  </div>
+
+  <main class="lock-stage">
+    <div class="lock-card">
+      <!-- App 图标:雷达扫描(寻源)monoline -->
+      <div class="lock-mark" aria-hidden="true">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="7" />
+          <path d="M11 11 L11 5" opacity="0.55" />
+          <path d="M11 11 L16 13.5" />
+          <path d="m20 20-3.2-3.2" />
+        </svg>
+      </div>
+
+      <div class="lock-name">寻源助手</div>
+      <div class="lock-sub">
+        <span class="status-dot stopped">已锁定 · 王超 的 Mac</span>
+      </div>
+
+      <div class="lock-prompt" id="pin-prompt">输入本机 PIN 解锁</div>
+
+      <!-- 6 方格 PIN -->
+      <div class="pin-wrap">
+        <div class="pin" id="pin" role="group" aria-label="本机 PIN 码,6 位数字">
+          <div class="pin-cell" data-i="0"><span class="dot-fill"></span></div>
+          <div class="pin-cell" data-i="1"><span class="dot-fill"></span></div>
+          <div class="pin-cell" data-i="2"><span class="dot-fill"></span></div>
+          <div class="pin-cell" data-i="3"><span class="dot-fill"></span></div>
+          <div class="pin-cell" data-i="4"><span class="dot-fill"></span></div>
+          <div class="pin-cell" data-i="5"><span class="dot-fill"></span></div>
+        </div>
+        <!-- 真正接收键盘/粘贴/自动填充的输入 -->
+        <input
+          class="pin-proxy"
+          id="pin-input"
+          type="password"
+          inputmode="numeric"
+          autocomplete="off"
+          maxlength="6"
+          pattern="[0-9]*"
+          aria-label="输入 6 位本机 PIN"
+          autofocus
+        />
+      </div>
+
+      <!-- 状态行:错误 / 校验中 / 成功(固定高度占位)-->
+      <div class="pin-status" id="pin-status" role="status" aria-live="polite"></div>
+
+      <div class="lock-actions">
+        <button class="btn btn-primary btn-lg btn-block" id="unlock-btn" disabled>
+          解锁
+        </button>
+
+        <button class="lock-foot-link" type="button" data-open-modal="reset-modal">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 3-6.7" />
+            <path d="M3 4v4h4" />
+          </svg>
+          忘记 PIN?重置
+        </button>
+      </div>
+    </div>
+  </main>
+
+  <!-- 锁屏底部:版本 + 授权状态 -->
+  <footer class="lock-bottom">
+    <span class="mono-meta">寻源助手 v1.4.2 (build 2026.05.21)</span>
+    <span class="dot-sep" aria-hidden="true">·</span>
+    <span class="lic">
+      <span class="dot" aria-hidden="true"></span>
+      已开通 · 到期 2026-11-30
+    </span>
+  </footer>
+
+  <!-- ── 重置 PIN 确认弹窗 ──────────────────────────────────────────────── -->
+  <div class="modal-overlay" id="reset-modal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="reset-title">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="modal-title">
+          <h3 id="reset-title">重置本机 PIN</h3>
+          <p class="modal-desc">PIN 仅保存在本机,无法找回,只能重置。</p>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="banner banner-warn" style="margin-bottom: var(--space-4);">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10.3 3.3 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.3a2 2 0 0 0-3.4 0Z" />
+            <path d="M12 9v4" />
+            <path d="M12 17h.01" />
+          </svg>
+          <div class="banner-body">
+            <div class="banner-title">重置会清掉本机安全凭证</div>
+            <span class="text-sm">候选人、寻源计划、简历等本地数据不受影响;但需要重新登录 BOSS 直聘账号一次。</span>
+          </div>
+        </div>
+
+        <div class="reset-steps">
+          <div class="reset-step">
+            <span class="num">1</span>
+            <div class="step-body">点击下方 <strong>发送重置邮件</strong>,我们会向开通时绑定的邮箱发送验证链接。</div>
+          </div>
+          <div class="reset-step">
+            <span class="num">2</span>
+            <div class="step-body">邮箱:<strong>w***@brz.com.cn</strong>(开通授权时填写,链接 10 分钟内有效)。</div>
+          </div>
+          <div class="reset-step">
+            <span class="num">3</span>
+            <div class="step-body">点开链接后回到本应用,设置一个新的 6 位 PIN,并重新登录一次 BOSS。</div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close-modal>取消</button>
+        <button class="btn btn-primary" id="send-reset-btn">发送重置邮件</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="../assets/app.js" defer></script>
+  <script>
+    (function () {
+      "use strict";
+
+      // 演示用正确 PIN(真实产品里由本机安全凭证校验)
+      const CORRECT_PIN = "204815";
+      const PIN_LEN = 6;
+      const MAX_ATTEMPTS = 5;
+
+      const pinEl = document.getElementById("pin");
+      const inputEl = document.getElementById("pin-input");
+      const statusEl = document.getElementById("pin-status");
+      const promptEl = document.getElementById("pin-prompt");
+      const unlockBtn = document.getElementById("unlock-btn");
+      const cells = Array.from(pinEl.querySelectorAll(".pin-cell"));
+
+      let locked = false;       // 校验中 / 成功后锁住输入
+      let attempts = 0;
+
+      function focusInput() {
+        if (!locked) inputEl.focus();
+      }
+
+      // 点击任意方格 / 舞台空白都聚焦输入
+      pinEl.addEventListener("mousedown", function (e) { e.preventDefault(); focusInput(); });
+      document.querySelector(".lock-stage").addEventListener("mousedown", function (e) {
+        // 不抢走按钮 / 链接的点击
+        if (e.target.closest("button, a, .lock-foot-link")) return;
+        focusInput();
+      });
+
+      function sanitize() {
+        // 只留数字,最多 6 位
+        const v = inputEl.value.replace(/\D/g, "").slice(0, PIN_LEN);
+        if (v !== inputEl.value) inputEl.value = v;
+        return v;
+      }
+
+      function render() {
+        const v = inputEl.value;
+        const focused = document.activeElement === inputEl && !locked;
+        cells.forEach((cell, i) => {
+          const filled = i < v.length;
+          cell.classList.toggle("is-filled", filled);
+          // 活动格 = 下一个待输入位;满 6 位时高亮最后一格
+          const activeIdx = Math.min(v.length, PIN_LEN - 1);
+          cell.classList.toggle("is-active", focused && i === activeIdx && v.length < PIN_LEN);
+        });
+        unlockBtn.disabled = v.length !== PIN_LEN || locked;
+      }
+
+      function clearError() {
+        pinEl.classList.remove("is-error");
+        statusEl.className = "pin-status";
+        statusEl.textContent = "";
+      }
+
+      function setStatus(kind, html) {
+        statusEl.className = "pin-status is-" + kind;
+        statusEl.innerHTML = html;
+      }
+
+      function showError(msg) {
+        pinEl.classList.add("is-error");
+        const remain = MAX_ATTEMPTS - attempts;
+        const tail = remain > 0 && remain <= 3 ? `(还可尝试 ${remain} 次)` : "";
+        setStatus(
+          "error",
+          `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5"/><path d="M12 16h.01"/></svg>` +
+          `<span>${msg} ${tail}</span>`
+        );
+        // shake 结束后,清空并允许重输(保留红色直到再次输入)
+        window.setTimeout(() => {
+          pinEl.classList.remove("is-error");
+          inputEl.value = "";
+          locked = false;
+          render();
+          focusInput();
+        }, 460);
+      }
+
+      function lockout() {
+        locked = true;
+        unlockBtn.disabled = true;
+        inputEl.disabled = true;
+        promptEl.textContent = "尝试次数过多,已临时锁定";
+        setStatus(
+          "error",
+          `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>` +
+          `<span id="lockout-msg">请 30 秒后再试,或点「忘记 PIN?重置」。</span>`
+        );
+        let left = 30;
+        const tick = window.setInterval(() => {
+          left -= 1;
+          const m = document.getElementById("lockout-msg");
+          if (m) m.textContent = `请 ${left} 秒后再试,或点「忘记 PIN?重置」。`;
+          if (left <= 0) {
+            window.clearInterval(tick);
+            locked = false;
+            inputEl.disabled = false;
+            attempts = 0;
+            promptEl.textContent = "输入本机 PIN 解锁";
+            clearError();
+            focusInput();
+          }
+        }, 1000);
+      }
+
+      function verify() {
+        if (locked || inputEl.value.length !== PIN_LEN) return;
+        locked = true;
+        unlockBtn.disabled = true;
+        pinEl.classList.add("is-verifying");
+        setStatus("verifying", `<span class="spinner" aria-hidden="true"></span><span>正在校验…</span>`);
+
+        // 模拟本机凭证校验延时
+        window.setTimeout(() => {
+          pinEl.classList.remove("is-verifying");
+          if (inputEl.value === CORRECT_PIN) {
+            attempts = 0;
+            pinEl.classList.add("is-success");
+            promptEl.textContent = "已解锁,正在进入…";
+            setStatus(
+              "success",
+              `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>` +
+              `<span>验证通过,进入今日战报…</span>`
+            );
+            unlockBtn.textContent = "进入中…";
+            // 真实产品在此跳转主界面;演示里 1.1s 后复位以便反复体验
+            window.setTimeout(() => {
+              pinEl.classList.remove("is-success");
+              inputEl.value = "";
+              locked = false;
+              unlockBtn.textContent = "解锁";
+              promptEl.textContent = "输入本机 PIN 解锁";
+              clearError();
+              render();
+              focusInput();
+            }, 1300);
+          } else {
+            attempts += 1;
+            if (attempts >= MAX_ATTEMPTS) {
+              lockout();
+            } else {
+              showError("PIN 不正确");
+            }
+          }
+        }, 620);
+      }
+
+      // 输入事件:清错 → 重绘 → 满 6 位自动校验
+      inputEl.addEventListener("input", function () {
+        if (locked) return;
+        if (pinEl.classList.contains("is-error")) clearError();
+        sanitize();
+        render();
+        if (inputEl.value.length === PIN_LEN) {
+          // 略等一拍让最后一格的圆点动画落定,再校验
+          window.setTimeout(verify, 140);
+        }
+      });
+
+      inputEl.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          if (inputEl.value.length === PIN_LEN) verify();
+        }
+      });
+
+      inputEl.addEventListener("focus", render);
+      inputEl.addEventListener("blur", render);
+
+      unlockBtn.addEventListener("click", function () {
+        if (inputEl.value.length === PIN_LEN) verify();
+        else focusInput();
+      });
+
+      // 重置弹窗:发送邮件按钮 → loading → 完成
+      const sendBtn = document.getElementById("send-reset-btn");
+      sendBtn.addEventListener("click", function () {
+        if (sendBtn.disabled) return;
+        sendBtn.disabled = true;
+        sendBtn.innerHTML = `<span class="spinner" aria-hidden="true"></span> 发送中…`;
+        window.setTimeout(() => {
+          sendBtn.innerHTML = `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> 已发送`;
+          window.setTimeout(() => {
+            // 复位以便重复体验
+            sendBtn.disabled = false;
+            sendBtn.textContent = "发送重置邮件";
+          }, 2600);
+        }, 900);
+      });
+
+      // 初始聚焦 + 首次渲染
+      render();
+      window.requestAnimationFrame(focusInput);
+    })();
+  </script>
+</body>
+</html>

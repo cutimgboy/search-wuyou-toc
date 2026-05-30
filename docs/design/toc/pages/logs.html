@@ -1,0 +1,996 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1180, initial-scale=1" />
+  <meta name="color-scheme" content="light" />
+  <meta name="description" content="寻源助手 — 在本机驱动 Chrome 自动在 BOSS 直聘寻源:自动打招呼、要简历、跟进、AI 评分候选人。单用户、本地数据。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/app.css" />
+  <title>日志 · 寻源助手</title>
+
+  <style>
+    /* ── 页面专属:寻源日志 master-detail 布局 ──────────────────────────
+       颜色 / 间距 / 圆角全部取 app.css 的 CSS 变量,不引入新色板。 */
+
+    /* 让主区铺满高度,内部自行滚动(双栏各自独立滚动) */
+    .logs-shell {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 0;
+      height: 100%;
+      min-height: 0;
+    }
+    .logs-main { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+    .logs-main .page-body {
+      flex: 1 1 auto; min-height: 0; padding: 0; overflow: hidden;
+    }
+
+    /* ── 工具条(日期范围 + 类型筛选 + 搜索) ── */
+    .logs-toolbar {
+      display: flex; align-items: center; gap: var(--space-2);
+      padding: var(--space-3) var(--space-8);
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-2);
+      flex-wrap: wrap;
+    }
+    .logs-toolbar .toolbar-search { width: 200px; margin-left: auto; }
+    .logs-toolbar .seg-divider { width: 1px; height: 20px; background: var(--border); margin: 0 var(--space-1); }
+
+    /* ── 双栏 ── */
+    .logs-split { display: grid; grid-template-columns: 360px 1fr; min-height: 0; height: 100%; }
+
+    /* 左:run 列表 */
+    .runlist {
+      border-right: 1px solid var(--border);
+      background: var(--surface);
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .runlist-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: var(--space-3) var(--space-4);
+      border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; background: var(--surface); z-index: 1;
+    }
+    .runlist-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+
+    .run-day-label {
+      padding: var(--space-3) var(--space-4) var(--space-1);
+      font-size: 11px; font-weight: var(--weight-emphasis);
+      color: var(--meta); text-transform: uppercase; letter-spacing: 0.07em;
+    }
+
+    .run-card {
+      display: block; width: 100%; text-align: left;
+      padding: var(--space-3) var(--space-4);
+      border: 0; border-left: 2px solid transparent;
+      border-bottom: 1px solid var(--border-soft);
+      background: transparent; cursor: pointer;
+      transition: background-color var(--motion-fast) var(--ease-standard),
+                  border-color var(--motion-fast) var(--ease-standard);
+    }
+    .run-card:hover { background: var(--surface-hover); }
+    .run-card:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: 0; }
+    .run-card.is-active { background: var(--accent-weak); border-left-color: var(--accent); }
+    .run-card .run-top { display: flex; align-items: center; gap: var(--space-2); margin-bottom: 5px; }
+    .run-card .run-time { font-size: var(--text-xs); color: var(--meta); font-variant-numeric: tabular-nums; margin-left: auto; }
+    .run-card .run-job { font-size: var(--text-base); font-weight: var(--weight-emphasis); color: var(--fg); margin-bottom: 3px; }
+    .run-card.is-active .run-job { color: var(--accent-text); }
+    .run-card .run-summary { font-size: var(--text-sm); color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .run-card .run-summary .num-strong { color: var(--fg-2); font-weight: var(--weight-emphasis); font-variant-numeric: tabular-nums; }
+
+    /* 类型徽章微缩 */
+    .type-pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      height: 19px; padding: 0 7px; border-radius: var(--radius-pill);
+      font-size: 11px; font-weight: var(--weight-emphasis); line-height: 1;
+      border: 1px solid var(--border);
+    }
+    .type-pill .icon { width: 11px; height: 11px; }
+    .type-source  { background: var(--accent-weak); color: var(--accent-text); border-color: transparent; }
+    .type-follow  { background: var(--bg-sunken);  color: var(--fg-2); }
+    .type-recon   { background: var(--bg-sunken);  color: var(--muted); }
+
+    /* 右:事件流详情 */
+    .detail {
+      background: var(--bg);
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .detail-head {
+      padding: var(--space-5) var(--space-6) var(--space-4);
+      border-bottom: 1px solid var(--border);
+      background: color-mix(in srgb, var(--bg) 86%, transparent);
+      backdrop-filter: saturate(140%) blur(8px);
+      position: sticky; top: 0; z-index: 2;
+    }
+    .detail-head h2 { font-size: var(--text-lg); }
+    .detail-head .detail-meta {
+      display: flex; align-items: center; gap: var(--space-3); margin-top: 6px;
+      font-size: var(--text-sm); color: var(--muted); flex-wrap: wrap;
+    }
+    .detail-head .detail-meta .icon { width: 14px; height: 14px; }
+    .detail-metrics { display: flex; gap: var(--space-6); margin-top: var(--space-4); flex-wrap: wrap; }
+    .metric { display: flex; flex-direction: column; gap: 2px; }
+    .metric .m-value { font-size: var(--text-xl); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; line-height: 1.1; }
+    .metric .m-value.danger { color: var(--danger); }
+    .metric .m-label { font-size: var(--text-xs); color: var(--muted); }
+
+    .detail-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--space-6); }
+
+    /* 事件时间线 */
+    .timeline { position: relative; padding-left: 28px; }
+    .timeline::before {
+      content: ""; position: absolute; left: 9px; top: 6px; bottom: 6px;
+      width: 2px; background: var(--border); border-radius: 2px;
+    }
+    .ev {
+      position: relative; padding: 0 0 var(--space-5) 0;
+    }
+    .ev:last-child { padding-bottom: 0; }
+    .ev-node {
+      position: absolute; left: -28px; top: 1px;
+      width: 20px; height: 20px; border-radius: 50%;
+      background: var(--surface); border: 2px solid var(--border-strong);
+      display: inline-flex; align-items: center; justify-content: center;
+      color: var(--muted); z-index: 1;
+    }
+    .ev-node .icon { width: 11px; height: 11px; }
+    .ev.is-ok    .ev-node { border-color: var(--success-fill); color: var(--success); background: var(--success-weak); }
+    .ev.is-info  .ev-node { border-color: var(--accent); color: var(--accent-text); background: var(--accent-weak); }
+    .ev.is-skip  .ev-node { border-color: var(--border-strong); color: var(--muted); }
+    .ev.is-error .ev-node { border-color: var(--danger-fill); color: var(--danger); background: var(--danger-weak); }
+
+    .ev-head { display: flex; align-items: baseline; gap: var(--space-2); }
+    .ev-stage {
+      font-size: 11px; font-weight: var(--weight-emphasis); letter-spacing: 0.02em;
+      color: var(--muted); flex-shrink: 0;
+      display: inline-flex; align-items: center; height: 18px; padding: 0 6px;
+      border-radius: var(--radius-xs); background: var(--bg-sunken); border: 1px solid var(--border-soft);
+    }
+    .ev.is-error .ev-stage { background: var(--danger-weak); color: var(--danger); border-color: transparent; }
+    .ev.is-ok .ev-stage    { background: var(--success-weak); color: var(--success); border-color: transparent; }
+    .ev-title { font-size: var(--text-base); color: var(--fg); font-weight: var(--weight-emphasis); }
+    .ev-time { margin-left: auto; font-size: var(--text-xs); color: var(--meta); font-variant-numeric: tabular-nums; flex-shrink: 0; font-family: var(--font-mono); }
+    .ev-sub { font-size: var(--text-sm); color: var(--muted); margin-top: 3px; line-height: var(--leading-snug); }
+    .ev-sub .who { color: var(--fg-2); font-weight: var(--weight-emphasis); }
+
+    /* 失败事件可展开 */
+    .ev-fail {
+      margin-top: var(--space-3);
+      border: 1px solid var(--danger-weak);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      background: color-mix(in srgb, var(--danger-weak) 45%, var(--surface));
+    }
+    .ev-fail-toggle {
+      display: flex; align-items: center; gap: var(--space-2); width: 100%;
+      padding: var(--space-2) var(--space-3);
+      background: transparent; border: 0; cursor: pointer;
+      font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--danger);
+      text-align: left;
+    }
+    .ev-fail-toggle:hover { background: var(--danger-weak); }
+    .ev-fail-toggle:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent-ring); }
+    .ev-fail-toggle .icon { width: 14px; height: 14px; }
+    .ev-fail-toggle .chev { margin-left: auto; transition: transform var(--motion-base) var(--ease-standard); }
+    .ev-fail-toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
+    .ev-fail-body {
+      padding: var(--space-3); border-top: 1px solid var(--danger-weak);
+      font-size: var(--text-sm); color: var(--fg-2); line-height: var(--leading-body);
+      display: flex; gap: var(--space-3); align-items: flex-start;
+    }
+    .ev-fail-body[hidden] { display: none; }
+    .ev-fail-reason { flex: 1 1 auto; min-width: 0; }
+    .ev-fail-reason .reason-code {
+      font-family: var(--font-mono); font-size: var(--text-xs); color: var(--danger);
+      background: var(--surface); border: 1px solid var(--danger-weak);
+      border-radius: var(--radius-xs); padding: 1px 6px;
+    }
+    .ev-fail-reason p { margin-top: var(--space-2); }
+
+    /* 截图占位 */
+    .shot {
+      width: 160px; flex-shrink: 0;
+      border: 1px solid var(--border); border-radius: var(--radius-sm);
+      background: var(--bg-sunken); overflow: hidden;
+    }
+    .shot-canvas {
+      height: 96px;
+      background:
+        linear-gradient(180deg, color-mix(in srgb, var(--fg) 4%, transparent), transparent 40%),
+        repeating-linear-gradient(135deg, transparent 0 9px, color-mix(in srgb, var(--fg) 3%, transparent) 9px 10px);
+      display: flex; align-items: center; justify-content: center;
+      color: var(--meta);
+    }
+    .shot-canvas .icon { width: 22px; height: 22px; }
+    .shot-foot {
+      display: flex; align-items: center; gap: 5px;
+      padding: 5px 8px; border-top: 1px solid var(--border);
+      font-size: 11px; color: var(--meta);
+    }
+    .shot-foot .icon { width: 12px; height: 12px; }
+
+    /* 进行中:当前活动事件脉冲 */
+    .ev.is-active .ev-node {
+      border-color: var(--accent); color: var(--accent-text); background: var(--accent-weak);
+    }
+    .ev.is-active .ev-node::after {
+      content: ""; position: absolute; inset: -4px; border-radius: 50%;
+      border: 2px solid var(--accent); opacity: 0.5;
+      animation: ev-pulse 1.8s var(--ease-standard) infinite;
+    }
+    @keyframes ev-pulse {
+      0%   { transform: scale(0.85); opacity: 0.55; }
+      70%  { transform: scale(1.25); opacity: 0; }
+      100% { transform: scale(1.25); opacity: 0; }
+    }
+    .ev.is-active .ev-title::after {
+      content: ""; display: inline-block; width: 5px; height: 5px; margin-left: 7px;
+      border-radius: 50%; background: var(--accent);
+      vertical-align: middle;
+      animation: dot-blink 1.4s ease-in-out infinite;
+    }
+    @keyframes dot-blink { 0%,100% { opacity: 1; } 50% { opacity: 0.25; } }
+
+    /* 加载更多 */
+    .load-more-row { padding: var(--space-3) var(--space-4); text-align: center; }
+
+    /* 进行中条幅 */
+    .running-strip {
+      display: flex; align-items: center; gap: var(--space-2);
+      margin-bottom: var(--space-5);
+      padding: var(--space-2) var(--space-3);
+      border-radius: var(--radius-md);
+      background: var(--accent-weak); color: var(--accent-text);
+      font-size: var(--text-sm); font-weight: var(--weight-emphasis);
+    }
+    .running-strip .icon { width: 15px; height: 15px; }
+    .running-strip .grow { color: var(--accent-text); }
+
+    @media (prefers-reduced-motion: reduce) {
+      .ev.is-active .ev-node::after,
+      .ev.is-active .ev-title::after { animation: none; }
+    }
+
+    /* 窄窗:列表与详情垂直堆叠时简单回退(本应用固定 1180,作兜底) */
+    @media (max-width: 980px) {
+      .logs-split { grid-template-columns: 280px 1fr; }
+    }
+  </style>
+</head>
+<body data-page="logs">
+  <div class="app">
+    <!-- ── 标题栏 ── -->
+    <header class="titlebar">
+      <div class="traffic" aria-hidden="true">
+        <span class="dot close"></span><span class="dot min"></span><span class="dot max"></span>
+      </div>
+      <div class="titlebar-title">寻源助手 — 寻源日志</div>
+      <div class="titlebar-right">
+        <button class="icon-btn" type="button" aria-label="控制台(查看 Chrome 实况)" title="控制台">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
+        </button>
+        <button class="icon-btn" type="button" aria-label="设置" title="设置">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- ── 侧边栏 ── -->
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </span>
+        <span class="grow">
+          <span class="brand-name" style="display:block">寻源助手</span>
+          <span class="brand-sub">BOSS 自动寻源</span>
+        </span>
+      </div>
+
+      <nav class="nav" aria-label="主导航">
+        <a class="nav-item" data-nav="report" href="home.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h4l2 5 4-12 2 7h6"/></svg>
+          <span>今日战报</span>
+        </a>
+        <a class="nav-item" data-nav="jobs" href="jobs.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+          <span>职位</span>
+          <span class="nav-count">6</span>
+        </a>
+        <a class="nav-item" data-nav="candidates" href="candidates.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
+          <span>候选人</span>
+          <span class="nav-count">128</span>
+        </a>
+        <a class="nav-item" data-nav="plans" href="plan.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20V4"/></svg>
+          <span>寻源计划</span>
+          <span class="nav-dot" aria-label="有更新"></span>
+        </a>
+        <a class="nav-item" data-nav="logs" href="logs.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          <span>日志</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-spacer"></div>
+
+      <div class="sidebar-foot">
+        <button class="account" type="button">
+          <span class="avatar avatar-sm c1">王</span>
+          <span class="grow">
+            <span class="account-name">王超</span>
+            <span class="account-meta">BOSS · 已连接</span>
+          </span>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- ── 主内容区 ── -->
+    <main class="main logs-main" id="page">
+      <div class="page-head">
+        <div class="page-title">
+          <h1>寻源日志</h1>
+          <span class="page-sub">每一次自动寻源 / 跟进 / 对账的完整事件记录 · 全部存于本机</span>
+        </div>
+        <div class="page-actions">
+          <span class="status-dot running">1 个任务进行中</span>
+          <button class="btn btn-secondary btn-sm" type="button" id="emptyDemoBtn">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+            清空演示
+          </button>
+        </div>
+      </div>
+
+      <!-- 工具条:日期范围 + 类型筛选 + 搜索 -->
+      <div class="logs-toolbar">
+        <div class="segmented" id="rangeSeg" role="group" aria-label="日期范围">
+          <button type="button" class="is-active">今天</button>
+          <button type="button">近 7 天</button>
+          <button type="button">近 30 天</button>
+        </div>
+        <span class="seg-divider" aria-hidden="true"></span>
+        <button type="button" class="chip is-active" data-type="all">
+          全部 <span class="tabular" style="color:var(--meta)">18</span>
+        </button>
+        <button type="button" class="chip" data-type="source">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          寻源
+        </button>
+        <button type="button" class="chip" data-type="follow">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z"/></svg>
+          跟进
+        </button>
+        <button type="button" class="chip" data-type="recon">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-5"/></svg>
+          对账
+        </button>
+        <div class="input-icon toolbar-search">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input class="input" type="search" id="runSearch" placeholder="搜岗位 / 候选人…" aria-label="搜索日志" />
+        </div>
+      </div>
+
+      <div class="page-body">
+        <div class="logs-split">
+          <!-- ── 左:run 列表 ── -->
+          <section class="runlist" aria-label="寻源任务列表">
+            <div class="runlist-head">
+              <span class="section-label">任务记录</span>
+              <span class="text-meta text-xs tabular" id="runCount">18 条</span>
+            </div>
+            <div class="runlist-scroll" id="runScroll">
+
+              <div class="run-day-label">今天 · 5 月 30 日</div>
+
+              <!-- 进行中 run -->
+              <button class="run-card is-active" type="button" data-run="r1" data-type="source">
+                <div class="run-top">
+                  <span class="type-pill type-source">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                    寻源
+                  </span>
+                  <span class="status-dot running" style="font-size:11px"></span>
+                  <span class="run-time">14:30 开始</span>
+                </div>
+                <div class="run-job">高级前端工程师 · 上海</div>
+                <div class="run-summary">
+                  <span><span class="num-strong">14</span> 打招呼</span><span class="dot-sep">·</span>
+                  <span><span class="num-strong">3</span> 要简历</span><span class="dot-sep">·</span>
+                  <span class="text-accent w-medium">进行中</span>
+                </div>
+              </button>
+
+              <button class="run-card" type="button" data-run="r2" data-type="follow">
+                <div class="run-top">
+                  <span class="type-pill type-follow">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z"/></svg>
+                    跟进
+                  </span>
+                  <span class="run-time">13:10</span>
+                </div>
+                <div class="run-job">跟进 · 24h 未回消息</div>
+                <div class="run-summary">
+                  <span><span class="num-strong">9</span> 二次触达</span><span class="dot-sep">·</span>
+                  <span class="text-success w-medium">成功</span>
+                </div>
+              </button>
+
+              <button class="run-card" type="button" data-run="r3" data-type="source">
+                <div class="run-top">
+                  <span class="type-pill type-source">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                    寻源
+                  </span>
+                  <span class="run-time">11:05</span>
+                </div>
+                <div class="run-job">资深 Java 开发 · 杭州</div>
+                <div class="run-summary">
+                  <span><span class="num-strong">20</span> 打招呼</span><span class="dot-sep">·</span>
+                  <span><span class="num-strong">5</span> 要简历</span><span class="dot-sep">·</span>
+                  <span class="text-warn w-medium">部分失败</span>
+                </div>
+              </button>
+
+              <button class="run-card" type="button" data-run="r4" data-type="recon">
+                <div class="run-top">
+                  <span class="type-pill type-recon">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-5"/></svg>
+                    对账
+                  </span>
+                  <span class="run-time">09:00</span>
+                </div>
+                <div class="run-job">每日对账 · 沟通状态同步</div>
+                <div class="run-summary">
+                  <span><span class="num-strong">42</span> 条会话核对</span><span class="dot-sep">·</span>
+                  <span class="text-success w-medium">成功</span>
+                </div>
+              </button>
+
+              <div class="run-day-label">昨天 · 5 月 29 日</div>
+
+              <button class="run-card" type="button" data-run="r5" data-type="source">
+                <div class="run-top">
+                  <span class="type-pill type-source">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                    寻源
+                  </span>
+                  <span class="run-time">16:48</span>
+                </div>
+                <div class="run-job">产品经理(B 端)· 深圳</div>
+                <div class="run-summary">
+                  <span><span class="num-strong">18</span> 打招呼</span><span class="dot-sep">·</span>
+                  <span><span class="num-strong">6</span> 要简历</span><span class="dot-sep">·</span>
+                  <span class="text-success w-medium">成功</span>
+                </div>
+              </button>
+
+              <button class="run-card" type="button" data-run="r6" data-type="source">
+                <div class="run-top">
+                  <span class="type-pill type-source">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                    寻源
+                  </span>
+                  <span class="run-time">10:22</span>
+                </div>
+                <div class="run-job">高级前端工程师 · 上海</div>
+                <div class="run-summary">
+                  <span><span class="num-strong">25</span> 打招呼</span><span class="dot-sep">·</span>
+                  <span><span class="num-strong">8</span> 要简历</span><span class="dot-sep">·</span>
+                  <span class="text-success w-medium">成功</span>
+                </div>
+              </button>
+
+              <button class="run-card" type="button" data-run="r7" data-type="follow">
+                <div class="run-top">
+                  <span class="type-pill type-follow">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z"/></svg>
+                    跟进
+                  </span>
+                  <span class="run-time">09:30</span>
+                </div>
+                <div class="run-job">跟进 · 已收简历未评分</div>
+                <div class="run-summary">
+                  <span><span class="num-strong">4</span> 催评分</span><span class="dot-sep">·</span>
+                  <span class="text-success w-medium">成功</span>
+                </div>
+              </button>
+
+              <div class="load-more-row">
+                <button class="btn btn-ghost btn-sm" type="button" id="loadMoreBtn">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
+                  加载更早的记录
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- ── 右:事件流详情 ── -->
+          <section class="detail" aria-label="任务事件详情">
+            <!-- 详情头 -->
+            <div class="detail-head" id="detailHead">
+              <div class="row-between">
+                <div class="grow">
+                  <div class="row" style="gap:var(--space-2)">
+                    <span class="type-pill type-source">
+                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                      寻源
+                    </span>
+                    <h2 id="detailTitle">高级前端工程师 · 上海</h2>
+                  </div>
+                  <div class="detail-meta" id="detailMeta">
+                    <span class="row" style="gap:5px">
+                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                      今天 14:30 开始 · 已运行 6 分 12 秒
+                    </span>
+                    <span class="dot-sep">·</span>
+                    <span class="row" style="gap:5px">
+                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                      本机 Chrome · 真人节奏
+                    </span>
+                  </div>
+                </div>
+                <div class="row" style="gap:var(--space-2)">
+                  <button class="btn btn-secondary btn-sm" type="button" data-open-modal="rawModal">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                    原始日志
+                  </button>
+                  <button class="btn btn-danger btn-sm" type="button" id="stopRunBtn">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                    停止
+                  </button>
+                </div>
+              </div>
+
+              <div class="detail-metrics" id="detailMetrics">
+                <div class="metric"><span class="m-value">14</span><span class="m-label">已打招呼</span></div>
+                <div class="metric"><span class="m-value">3</span><span class="m-label">已要简历</span></div>
+                <div class="metric"><span class="m-value">5</span><span class="m-label">筛选跳过</span></div>
+                <div class="metric"><span class="m-value danger">1</span><span class="m-label">失败</span></div>
+              </div>
+            </div>
+
+            <!-- 事件时间线 -->
+            <div class="detail-scroll" id="detailScroll">
+
+              <div class="running-strip" id="runningStrip">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                <span class="grow">任务正在运行 — 已处理 19 / 约 30 人,正按真人节奏继续打招呼</span>
+                <span class="text-xs" style="opacity:.8">每 8–22 秒一步</span>
+              </div>
+
+              <div class="timeline" id="timeline">
+
+                <!-- 进行中:当前活动事件 -->
+                <div class="ev is-active">
+                  <span class="ev-node">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                  </span>
+                  <div class="ev-head">
+                    <span class="ev-stage">打招呼</span>
+                    <span class="ev-title">正在向 <span class="who">林惠雯</span> 打招呼</span>
+                    <span class="ev-time">14:36:09</span>
+                  </div>
+                  <div class="ev-sub">字节跳动 · 5 年前端 · React/TypeScript · 期望 30–40K。已发送开场白,等待 BOSS 返回送达回执。</div>
+                </div>
+
+                <!-- 失败事件(可展开 + 截图占位) -->
+                <div class="ev is-error">
+                  <span class="ev-node">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                  </span>
+                  <div class="ev-head">
+                    <span class="ev-stage">要简历</span>
+                    <span class="ev-title">向 <span class="who">周锦程</span> 要简历失败</span>
+                    <span class="ev-time">14:35:41</span>
+                  </div>
+                  <div class="ev-sub">点击「求简历」后未弹出确认框,重试 2 次仍超时。已自动跳过,稍后归入待人工。</div>
+
+                  <div class="ev-fail">
+                    <button class="ev-fail-toggle" type="button" aria-expanded="false">
+                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                      展开失败原因与截图
+                      <svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                    </button>
+                    <div class="ev-fail-body" hidden>
+                      <div class="ev-fail-reason">
+                        <span class="reason-code">ERR_DIALOG_TIMEOUT</span>
+                        <p>「求简历」按钮点击后 8 秒内未出现确认弹窗。常见原因:对方今日简历请求已达上限,或页面被风控临时降级。系统已记录,不计入今日要简历配额。</p>
+                        <p class="text-meta text-xs" style="margin-top:var(--space-2)">建议:在控制台手动确认该候选人页面状态,必要时改为人工沟通。</p>
+                      </div>
+                      <div class="shot">
+                        <div class="shot-canvas">
+                          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/></svg>
+                        </div>
+                        <div class="shot-foot">
+                          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                          失败瞬间截图 · 14:35:41
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="ev is-ok">
+                  <span class="ev-node">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                  </span>
+                  <div class="ev-head">
+                    <span class="ev-stage">收到简历</span>
+                    <span class="ev-title">已收到 <span class="who">陈思远</span> 的简历</span>
+                    <span class="ev-time">14:34:58</span>
+                  </div>
+                  <div class="ev-sub">蚂蚁集团 · 6 年 · 浙江大学 · 已自动下载至本地,排队等待 AI 评分。</div>
+                </div>
+
+                <div class="ev is-info">
+                  <span class="ev-node">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                  </span>
+                  <div class="ev-head">
+                    <span class="ev-stage">要简历</span>
+                    <span class="ev-title">向 <span class="who">陈思远</span> 索要简历</span>
+                    <span class="ev-time">14:33:20</span>
+                  </div>
+                  <div class="ev-sub">对方回复积极,符合「主动回复即要简历」规则,已发送求简历请求。</div>
+                </div>
+
+                <div class="ev is-info">
+                  <span class="ev-node">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                  </span>
+                  <div class="ev-head">
+                    <span class="ev-stage">打招呼</span>
+                    <span class="ev-title">向 <span class="who">张明轩</span> 打招呼</span>
+                    <span class="ev-time">14:32:47</span>
+                  </div>
+                  <div class="ev-sub">美团 · 4 年前端 · Vue/React。使用「岗位匹配」开场白模板,已送达。</div>
+                </div>
+
+                <div class="ev is-skip">
+                  <span class="ev-node">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                  </span>
+                  <div class="ev-head">
+                    <span class="ev-stage">筛选</span>
+                    <span class="ev-title">按规则跳过 5 人</span>
+                    <span class="ev-time">14:31:52</span>
+                  </div>
+                  <div class="ev-sub">3 人「7 日内已打招呼」、1 人薪资期望超 45K 上限、1 人活跃度为「半年前」。详见命中规则。</div>
+                </div>
+
+                <div class="ev is-info">
+                  <span class="ev-node">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                  </span>
+                  <div class="ev-head">
+                    <span class="ev-stage">打开列表</span>
+                    <span class="ev-title">进入「高级前端工程师」推荐牛人列表</span>
+                    <span class="ev-time">14:30:38</span>
+                  </div>
+                  <div class="ev-sub">命中筛选项:上海 · 3–5 年 · React。共加载 30 位候选人,开始逐人处理。</div>
+                </div>
+
+                <div class="ev is-ok">
+                  <span class="ev-node">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                  </span>
+                  <div class="ev-head">
+                    <span class="ev-stage">开始</span>
+                    <span class="ev-title">任务启动 · 配额检查通过</span>
+                    <span class="ev-time">14:30:00</span>
+                  </div>
+                  <div class="ev-sub">今日打招呼余额 86 / 100,要简历余额 22 / 30,在安全阈值内。Chrome 会话有效,已就绪。</div>
+                </div>
+
+              </div>
+            </div>
+          </section>
+
+          <!-- ── 空态(默认隐藏,清空演示时显示;替换整个 split 内容) ── -->
+        </div>
+
+        <!-- 空态容器:覆盖在 split 之上,默认隐藏 -->
+        <div class="logs-split hidden" id="emptyState" style="grid-template-columns:1fr;">
+          <div class="empty" style="grid-column:1/-1; margin:auto;">
+            <span class="empty-icon">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+            </span>
+            <h3>这段时间还没有寻源记录</h3>
+            <p>开启任意寻源计划后,每一次自动打招呼、要简历、跟进都会在这里留下完整的事件流。也可以放宽日期范围看看更早的记录。</p>
+            <div class="empty-actions">
+              <button class="btn btn-primary btn-sm" type="button" onclick="window.location.href='plans.html'">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 9-14 9V3z"/></svg>
+                去开启寻源计划
+              </button>
+              <button class="btn btn-secondary btn-sm" type="button" id="restoreDemoBtn">恢复演示数据</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- ── 原始日志模态 ── -->
+  <div class="modal-overlay" id="rawModal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="rawModalTitle">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <div class="modal-title">
+          <h3 id="rawModalTitle">原始日志 · 高级前端工程师 · 上海</h3>
+          <div class="modal-desc">机器可读的逐行记录(本机文件 ~/Library/search-boss/logs/run-9f3a.log)</div>
+        </div>
+        <button class="icon-btn" type="button" data-close-modal aria-label="关闭">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body" style="padding-top:0">
+        <div class="card" style="box-shadow:none; background:var(--bg-sunken)">
+          <div class="log-line ok"><span class="log-time">14:30:00</span><span class="log-tag">OK</span><span class="log-msg">run.start id=9f3a job="高级前端工程师" quota_greet=86/100 quota_resume=22/30</span></div>
+          <div class="log-line info"><span class="log-time">14:30:38</span><span class="log-tag">INFO</span><span class="log-msg">list.open filters=[上海, 3-5y, React] loaded=30</span></div>
+          <div class="log-line warn"><span class="log-time">14:31:52</span><span class="log-tag">SKIP</span><span class="log-msg">filter.skip count=5 reasons=[greeted_7d:3, salary_gt_45k:1, inactive_180d:1]</span></div>
+          <div class="log-line info"><span class="log-time">14:32:47</span><span class="log-tag">INFO</span><span class="log-msg">greet.send to="张明轩" company="美团" template="岗位匹配" status=delivered</span></div>
+          <div class="log-line info"><span class="log-time">14:33:20</span><span class="log-tag">INFO</span><span class="log-msg">resume.request to="陈思远" trigger="active_reply"</span></div>
+          <div class="log-line ok"><span class="log-time">14:34:58</span><span class="log-tag">OK</span><span class="log-msg">resume.received from="陈思远" company="蚂蚁集团" saved=local queued=ai_score</span></div>
+          <div class="log-line error"><span class="log-time">14:35:41</span><span class="log-tag">ERROR</span><span class="log-msg">resume.request to="周锦程" err=ERR_DIALOG_TIMEOUT retries=2 action=skip</span></div>
+          <div class="log-line info"><span class="log-time">14:36:09</span><span class="log-tag">INFO</span><span class="log-msg">greet.send to="林惠雯" company="字节跳动" status=pending</span></div>
+        </div>
+        <p class="text-meta text-xs" style="margin-top:var(--space-3)">仅本机保存,不上传任何服务器。可在设置中开启自动清理(默认保留 30 天)。</p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-secondary btn-sm" type="button" data-close-modal>关闭</button>
+        <button class="btn btn-primary btn-sm" type="button" data-close-modal>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          导出 .log
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="../assets/app.js" defer></script>
+  <script>
+    /* ── 页面专属交互:run 切换 / 失败展开 / 类型筛选 / 加载更多 / 空态演示 ── */
+    (function () {
+      "use strict";
+
+      /* 每个 run 的详情数据(切换右侧用)。进行中 run = r1,默认展示。 */
+      var RUNS = {
+        r1: { type: "source", typeLabel: "寻源", title: "高级前端工程师 · 上海", running: true,
+              meta: "今天 14:30 开始 · 已运行 6 分 12 秒",
+              metrics: [["14","已打招呼",""],["3","已要简历",""],["5","筛选跳过",""],["1","失败","danger"]] },
+        r2: { type: "follow", typeLabel: "跟进", title: "跟进 · 24h 未回消息", running: false,
+              meta: "今天 13:10 · 用时 2 分 04 秒 · 成功",
+              metrics: [["9","二次触达",""],["7","已送达",""],["2","对方在线",""],["0","失败",""]] },
+        r3: { type: "source", typeLabel: "寻源", title: "资深 Java 开发 · 杭州", running: false,
+              meta: "今天 11:05 · 用时 8 分 37 秒 · 部分失败",
+              metrics: [["20","已打招呼",""],["5","已要简历",""],["7","筛选跳过",""],["3","失败","danger"]] },
+        r4: { type: "recon", typeLabel: "对账", title: "每日对账 · 沟通状态同步", running: false,
+              meta: "今天 09:00 · 用时 1 分 12 秒 · 成功",
+              metrics: [["42","会话核对",""],["6","状态更新",""],["3","已收简历",""],["0","失败",""]] },
+        r5: { type: "source", typeLabel: "寻源", title: "产品经理(B 端)· 深圳", running: false,
+              meta: "昨天 16:48 · 用时 9 分 50 秒 · 成功",
+              metrics: [["18","已打招呼",""],["6","已要简历",""],["4","筛选跳过",""],["0","失败",""]] },
+        r6: { type: "source", typeLabel: "寻源", title: "高级前端工程师 · 上海", running: false,
+              meta: "昨天 10:22 · 用时 11 分 03 秒 · 成功",
+              metrics: [["25","已打招呼",""],["8","已要简历",""],["6","筛选跳过",""],["0","失败",""]] },
+        r7: { type: "follow", typeLabel: "跟进", title: "跟进 · 已收简历未评分", running: false,
+              meta: "昨天 09:30 · 用时 0 分 48 秒 · 成功",
+              metrics: [["4","催评分",""],["4","已触发",""],["0","跳过",""],["0","失败",""]] }
+      };
+
+      var TYPE_CLASS = { source: "type-source", follow: "type-follow", recon: "type-recon" };
+      var TYPE_ICON = {
+        source: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+        follow: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z"/></svg>',
+        recon: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-5"/></svg>'
+      };
+
+      var detailTitle = document.getElementById("detailTitle");
+      var detailMeta = document.getElementById("detailMeta");
+      var detailMetrics = document.getElementById("detailMetrics");
+      var runningStrip = document.getElementById("runningStrip");
+      var detailScroll = document.getElementById("detailScroll");
+      var detailHeadPill = document.querySelector("#detailHead .type-pill");
+
+      /* run 切换 —— 仅更新头部数据(时间线为 r1 的演示,切换非 r1 时给出占位提示) */
+      function selectRun(id, btn) {
+        var data = RUNS[id];
+        if (!data) return;
+        document.querySelectorAll(".run-card").forEach(function (c) {
+          c.classList.toggle("is-active", c === btn);
+        });
+
+        detailTitle.textContent = data.title;
+        detailHeadPill.className = "type-pill " + TYPE_CLASS[data.type];
+        detailHeadPill.innerHTML = TYPE_ICON[data.type] + data.typeLabel;
+
+        detailMeta.innerHTML =
+          '<span class="row" style="gap:5px">' +
+          '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>' +
+          data.meta + '</span>' +
+          '<span class="dot-sep">·</span>' +
+          '<span class="row" style="gap:5px"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>本机 Chrome · 真人节奏</span>';
+
+        detailMetrics.innerHTML = data.metrics.map(function (m) {
+          return '<div class="metric"><span class="m-value ' + (m[2] || "") +
+                 '">' + m[0] + '</span><span class="m-label">' + m[1] + '</span></div>';
+        }).join("");
+
+        runningStrip.classList.toggle("hidden", !data.running);
+
+        /* 切到非进行中且非 r1 的 run,事件流给出真实占位说明(避免编造同一份时间线) */
+        var tl = document.getElementById("timeline");
+        if (id !== "r1") {
+          // 把活动事件的脉冲/进行中样式去掉
+          var act = tl.querySelector(".ev.is-active");
+          if (act) act.classList.remove("is-active");
+          // 在顶部插一条该 run 的「已结束」摘要(若尚未插入)
+          if (!tl.querySelector(".ev.synthetic")) {
+            var ev = document.createElement("div");
+            ev.className = "ev is-ok synthetic";
+            ev.innerHTML =
+              '<span class="ev-node"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>' +
+              '<div class="ev-head"><span class="ev-stage">结束</span><span class="ev-title">任务已结束 · ' + data.title + '</span><span class="ev-time">见下方</span></div>' +
+              '<div class="ev-sub">已切换到该任务。下方为该次运行的完整事件流(演示中沿用同一份示例时间线)。</div>';
+            tl.insertBefore(ev, tl.firstChild);
+          }
+        } else {
+          var syn = tl.querySelector(".ev.synthetic");
+          if (syn) syn.remove();
+          var first = tl.querySelector(".ev");
+          if (first && first.querySelector(".ev-stage") && first.querySelector(".ev-stage").textContent === "打招呼") {
+            first.classList.add("is-active");
+          }
+        }
+        detailScroll.scrollTop = 0;
+      }
+
+      document.querySelectorAll(".run-card").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          selectRun(btn.getAttribute("data-run"), btn);
+        });
+      });
+
+      /* 失败项展开 / 收起 */
+      document.addEventListener("click", function (e) {
+        var t = e.target.closest(".ev-fail-toggle");
+        if (!t) return;
+        var open = t.getAttribute("aria-expanded") === "true";
+        t.setAttribute("aria-expanded", String(!open));
+        var body = t.nextElementSibling;
+        if (body) body.hidden = open;
+      });
+
+      /* 类型筛选 chip —— 过滤左侧 run 列表 */
+      var chips = document.querySelectorAll(".chip[data-type]");
+      var runCount = document.getElementById("runCount");
+      chips.forEach(function (chip) {
+        chip.addEventListener("click", function () {
+          chips.forEach(function (c) { c.classList.remove("is-active"); });
+          chip.classList.add("is-active");
+          var type = chip.getAttribute("data-type");
+          var shown = 0;
+          document.querySelectorAll(".run-card").forEach(function (card) {
+            var match = type === "all" || card.getAttribute("data-type") === type;
+            card.style.display = match ? "" : "none";
+            if (match) shown++;
+          });
+          /* 日期分组标签:若该组下无可见卡片则隐藏 */
+          document.querySelectorAll(".run-day-label").forEach(function (label) {
+            var sib = label.nextElementSibling, anyVisible = false;
+            while (sib && sib.classList.contains("run-card")) {
+              if (sib.style.display !== "none") anyVisible = true;
+              sib = sib.nextElementSibling;
+            }
+            label.style.display = anyVisible ? "" : "none";
+          });
+          runCount.textContent = shown + " 条";
+        });
+      });
+
+      /* 搜索 —— 按岗位 / 摘要文本过滤 */
+      var search = document.getElementById("runSearch");
+      search.addEventListener("input", function () {
+        var q = search.value.trim().toLowerCase();
+        var shown = 0;
+        document.querySelectorAll(".run-card").forEach(function (card) {
+          var typeOk = card.style.display !== "none" ||
+                       document.querySelector(".chip.is-active").getAttribute("data-type") === "all";
+          var activeType = document.querySelector(".chip.is-active").getAttribute("data-type");
+          var typeMatch = activeType === "all" || card.getAttribute("data-type") === activeType;
+          var text = card.textContent.toLowerCase();
+          var match = typeMatch && (q === "" || text.indexOf(q) !== -1);
+          card.style.display = match ? "" : "none";
+          if (match) shown++;
+        });
+        runCount.textContent = shown + " 条";
+      });
+
+      /* 加载更多 —— loading → 追加更早记录 */
+      var loadBtn = document.getElementById("loadMoreBtn");
+      var loaded = false;
+      loadBtn.addEventListener("click", function () {
+        if (loaded) return;
+        loadBtn.disabled = true;
+        loadBtn.innerHTML = '<span class="spinner"></span> 加载中…';
+        setTimeout(function () {
+          var scroll = document.getElementById("runScroll");
+          var label = document.createElement("div");
+          label.className = "run-day-label";
+          label.textContent = "5 月 28 日";
+          var older = [
+            { type: "source", typeLabel: "寻源", job: "前端架构师 · 北京", time: "15:12", summary: '<span><span class="num-strong">16</span> 打招呼</span><span class="dot-sep">·</span><span><span class="num-strong">4</span> 要简历</span><span class="dot-sep">·</span><span class="text-success w-medium">成功</span>' },
+            { type: "recon", typeLabel: "对账", job: "每日对账 · 沟通状态同步", time: "09:00", summary: '<span><span class="num-strong">38</span> 条会话核对</span><span class="dot-sep">·</span><span class="text-success w-medium">成功</span>' }
+          ];
+          var frag = document.createDocumentFragment();
+          frag.appendChild(label);
+          older.forEach(function (o, i) {
+            var b = document.createElement("button");
+            b.className = "run-card";
+            b.type = "button";
+            b.setAttribute("data-run", "older" + i);
+            b.setAttribute("data-type", o.type);
+            b.innerHTML =
+              '<div class="run-top"><span class="type-pill ' + TYPE_CLASS[o.type] + '">' + TYPE_ICON[o.type] + o.typeLabel + '</span>' +
+              '<span class="run-time">' + o.time + '</span></div>' +
+              '<div class="run-job">' + o.job + '</div>' +
+              '<div class="run-summary">' + o.summary + '</div>';
+            b.addEventListener("click", function () {
+              document.querySelectorAll(".run-card").forEach(function (c) { c.classList.remove("is-active"); });
+              b.classList.add("is-active");
+            });
+            frag.appendChild(b);
+          });
+          var row = loadBtn.closest(".load-more-row");
+          scroll.insertBefore(frag, row);
+          loadBtn.parentNode.removeChild(loadBtn);
+          loaded = true;
+          var rc = document.getElementById("runCount");
+          rc.textContent = "20 条";
+        }, 900);
+      });
+
+      /* 空态演示:清空 / 恢复 */
+      var emptyBtn = document.getElementById("emptyDemoBtn");
+      var restoreBtn = document.getElementById("restoreDemoBtn");
+      var emptyState = document.getElementById("emptyState");
+      var split = document.querySelector(".logs-split:not(#emptyState)");
+      emptyBtn.addEventListener("click", function () {
+        split.classList.add("hidden");
+        emptyState.classList.remove("hidden");
+      });
+      restoreBtn.addEventListener("click", function () {
+        emptyState.classList.add("hidden");
+        split.classList.remove("hidden");
+      });
+
+      /* 停止进行中 run —— 演示状态切换 */
+      var stopBtn = document.getElementById("stopRunBtn");
+      stopBtn.addEventListener("click", function () {
+        runningStrip.classList.add("hidden");
+        var act = document.querySelector(".ev.is-active");
+        if (act) {
+          act.classList.remove("is-active");
+          act.classList.add("is-skip");
+          var title = act.querySelector(".ev-title");
+          if (title) title.innerHTML = '已被手动停止 · <span class="who">林惠雯</span> 打招呼未完成';
+        }
+        var dot = document.querySelector(".page-actions .status-dot");
+        if (dot) { dot.className = "status-dot stopped"; dot.textContent = "已手动停止"; }
+        var r1card = document.querySelector('.run-card[data-run="r1"]');
+        if (r1card) {
+          var s = r1card.querySelector(".run-summary");
+          if (s) s.innerHTML = '<span><span class="num-strong">14</span> 打招呼</span><span class="dot-sep">·</span><span><span class="num-strong">3</span> 要简历</span><span class="dot-sep">·</span><span class="text-meta w-medium">已停止</span>';
+          var sd = r1card.querySelector(".status-dot.running");
+          if (sd) sd.className = "status-dot stopped";
+        }
+        stopBtn.disabled = true;
+        stopBtn.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> 已停止';
+      });
+    })();
+  </script>
+</body>
+</html>

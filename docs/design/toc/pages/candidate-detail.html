@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1180, initial-scale=1" />
+  <meta name="color-scheme" content="light" />
+  <meta name="description" content="寻源助手 — 在本机驱动 Chrome 自动在 BOSS 直聘寻源:自动打招呼、要简历、跟进、AI 评分候选人。单用户、本地数据。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/app.css" />
+  <title>候选人详情 · 寻源助手</title>
+
+  <style>
+    /* ── 页面专属:全部色值/间距/圆角走 app.css 变量 ── */
+
+    /* 面包屑 */
+    .crumb { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--muted); margin-bottom: var(--space-4); }
+    .crumb a { color: var(--muted); font-weight: var(--weight-emphasis); display: inline-flex; align-items: center; gap: 5px; }
+    .crumb a:hover { color: var(--fg); text-decoration: none; }
+    .crumb a .icon { width: 15px; height: 15px; }
+    .crumb .sep { color: var(--border-strong); }
+    .crumb .crumb-cur { color: var(--fg); font-weight: var(--weight-emphasis); }
+
+    /* 详情两栏布局 */
+    .detail-grid {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: var(--space-5);
+      align-items: start;
+    }
+    @media (max-width: 1100px) { .detail-grid { grid-template-columns: 1fr; } }
+
+    .col-left { position: sticky; top: calc(var(--space-6) + 56px); display: flex; flex-direction: column; gap: var(--space-4); }
+    @media (max-width: 1100px) { .col-left { position: static; } }
+
+    /* 候选人卡头部 */
+    .cand-id { display: flex; align-items: flex-start; gap: var(--space-3); }
+    .cand-id .avatar-lg { width: 52px; height: 52px; font-size: var(--text-lg); border-radius: var(--radius-md); }
+    .cand-name-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+    .cand-name-row h2 { font-size: var(--text-xl); }
+    .cand-attrs { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: var(--space-2); font-size: var(--text-sm); color: var(--fg-2); }
+    .cand-attrs .attr { display: inline-flex; align-items: center; gap: 5px; }
+    .cand-attrs .attr .icon { width: 14px; height: 14px; color: var(--meta); }
+    .cand-attrs .vsep { width: 1px; height: 12px; background: var(--border); align-self: center; }
+
+    /* 信息行(应聘岗位/联系方式) */
+    .info-row { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; font-size: var(--text-sm); border-top: 1px solid var(--border-soft); }
+    .info-row:first-of-type { border-top: 0; }
+    .info-row .info-k { color: var(--muted); width: 64px; flex-shrink: 0; }
+    .info-row .info-v { color: var(--fg); font-weight: var(--weight-emphasis); display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+    .masked { font-family: var(--font-mono); letter-spacing: 0.04em; color: var(--fg-2); }
+
+    /* AI 评分区 */
+    .score-block { display: flex; align-items: center; gap: var(--space-5); }
+    .ring-wrap { position: relative; width: 92px; height: 92px; flex-shrink: 0; }
+    .ring-wrap svg { transform: rotate(-90deg); }
+    .ring-wrap .ring-bg { stroke: var(--bg-sunken); }
+    .ring-wrap .ring-fg { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset var(--motion-base) var(--ease-standard); }
+    .ring-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; }
+    .ring-center .ring-num { font-size: var(--text-2xl); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.02em; line-height: 1; font-variant-numeric: tabular-nums; }
+    .ring-center .ring-cap { font-size: 10px; color: var(--meta); letter-spacing: 0.06em; text-transform: uppercase; margin-top: 2px; }
+    .score-dims { flex: 1; display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+    .dim-row .dim-top { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 5px; }
+    .dim-row .dim-label { font-size: var(--text-sm); color: var(--fg-2); font-weight: var(--weight-emphasis); }
+    .dim-row .dim-val { font-size: var(--text-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+    .dim-bar { height: 5px; background: var(--bg-sunken); border-radius: var(--radius-pill); overflow: hidden; }
+    .dim-bar > i { display: block; height: 100%; border-radius: var(--radius-pill); background: var(--accent); }
+    .dim-bar.warn > i { background: var(--warn-fill); }
+    .dim-bar.muted > i { background: var(--meta); }
+
+    .ai-note { font-size: var(--text-sm); color: var(--fg-2); line-height: var(--leading-body); background: var(--bg-sunken); border-radius: var(--radius-sm); padding: var(--space-3); }
+    .ai-note .ai-note-head { display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--muted); font-weight: var(--weight-emphasis); margin-bottom: 5px; letter-spacing: 0.01em; }
+    .ai-note .ai-note-head .icon { width: 13px; height: 13px; color: var(--accent-text); }
+
+    /* 操作区 */
+    .act-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
+    .act-grid .btn-block { width: 100%; }
+
+    /* 备注内联输入 */
+    .note-add { margin-top: var(--space-3); }
+    .note-add .note-trigger { width: 100%; justify-content: flex-start; color: var(--muted); }
+    .note-editor { display: none; }
+    .note-editor.is-open { display: block; }
+    .note-list { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); }
+    .note-item { background: var(--bg-sunken); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); font-size: var(--text-sm); color: var(--fg-2); line-height: var(--leading-snug); }
+    .note-item .note-meta { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--meta); margin-top: 4px; }
+
+    /* ── 右栏:沟通时间线 ── */
+    .col-right { display: flex; flex-direction: column; gap: var(--space-4); }
+
+    .timeline-wrap { display: flex; flex-direction: column; }
+    .timeline-scroll { max-height: 560px; overflow-y: auto; padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-4); }
+
+    /* 日期分隔 */
+    .tl-day { display: flex; align-items: center; gap: var(--space-3); margin: var(--space-1) 0; }
+    .tl-day::before, .tl-day::after { content: ""; height: 1px; background: var(--border-soft); flex: 1; }
+    .tl-day span { font-size: var(--text-xs); color: var(--meta); font-weight: var(--weight-emphasis); }
+
+    /* 气泡通用 */
+    .msg { display: flex; gap: var(--space-3); max-width: 86%; }
+    .msg .msg-av { flex-shrink: 0; }
+    .msg-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .msg-head { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--meta); }
+    .msg-who { font-weight: var(--weight-emphasis); color: var(--fg-2); }
+    .bubble {
+      padding: var(--space-3);
+      border-radius: var(--radius-md);
+      font-size: var(--text-base);
+      line-height: var(--leading-body);
+      color: var(--fg-2);
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    .msg-time { font-size: 11px; color: var(--meta); font-variant-numeric: tabular-nums; }
+
+    /* 系统自动消息(左,带蓝 accent 标识) */
+    .msg.is-auto .bubble { background: var(--bg-sunken); border-color: var(--border-soft); }
+    .auto-flag { display: inline-flex; align-items: center; gap: 4px; height: 16px; padding: 0 5px; border-radius: var(--radius-xs); font-size: 10px; font-weight: var(--weight-emphasis); background: var(--accent-weak); color: var(--accent-text); letter-spacing: 0.02em; }
+    .auto-flag .icon { width: 11px; height: 11px; }
+    .manual-flag { display: inline-flex; align-items: center; gap: 4px; height: 16px; padding: 0 5px; border-radius: var(--radius-xs); font-size: 10px; font-weight: var(--weight-emphasis); background: var(--bg-sunken); color: var(--muted); border: 1px solid var(--border-soft); }
+    .manual-flag .icon { width: 11px; height: 11px; }
+
+    /* 候选人回复(右对齐) */
+    .msg.is-them { margin-left: auto; flex-direction: row-reverse; }
+    .msg.is-them .msg-col { align-items: flex-end; }
+    .msg.is-them .bubble { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+    .msg.is-them .msg-head { flex-direction: row-reverse; }
+
+    /* 简历附件卡 */
+    .attach {
+      display: flex; align-items: center; gap: var(--space-3);
+      padding: var(--space-3);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: var(--surface);
+      max-width: 320px;
+    }
+    .attach .file-ic {
+      width: 38px; height: 38px; flex-shrink: 0;
+      border-radius: var(--radius-sm);
+      background: var(--accent-weak);
+      color: var(--accent-text);
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .attach .file-ic .icon { width: 19px; height: 19px; }
+    .attach .file-main { min-width: 0; flex: 1; }
+    .attach .file-name { font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--fg); }
+    .attach .file-sub { font-size: 11px; color: var(--meta); margin-top: 1px; }
+    .attach-actions { flex-shrink: 0; }
+
+    /* 系统状态行(timeline 内的灰色提示) */
+    .tl-system { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: var(--text-xs); color: var(--meta); }
+    .tl-system .icon { width: 13px; height: 13px; }
+
+    /* 简历预览折叠 */
+    .resume-head { cursor: pointer; user-select: none; }
+    .resume-head .chev { transition: transform var(--motion-base) var(--ease-standard); color: var(--muted); }
+    .resume-panel[hidden] { display: none; }
+    .resume-head[aria-expanded="true"] .chev { transform: rotate(180deg); }
+
+    .resume-body { padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-5); }
+    .rs-section .rs-section-title { display: flex; align-items: center; gap: 7px; font-size: var(--text-xs); color: var(--muted); font-weight: var(--weight-emphasis); text-transform: uppercase; letter-spacing: 0.07em; margin-bottom: var(--space-3); }
+    .rs-section .rs-section-title .icon { width: 14px; height: 14px; }
+    .rs-entry { display: flex; gap: var(--space-3); padding-bottom: var(--space-4); position: relative; }
+    .rs-entry:last-child { padding-bottom: 0; }
+    .rs-entry .rs-rail { position: relative; width: 9px; flex-shrink: 0; }
+    .rs-entry .rs-rail::before { content: ""; position: absolute; left: 3px; top: 5px; width: 3px; height: 3px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); z-index: 1; }
+    .rs-entry .rs-rail::after { content: ""; position: absolute; left: 4px; top: 5px; bottom: -8px; width: 1px; background: var(--border); }
+    .rs-entry:last-child .rs-rail::after { display: none; }
+    .rs-entry-main { flex: 1; min-width: 0; }
+    .rs-entry-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
+    .rs-entry-title { font-size: var(--text-base); font-weight: var(--weight-emphasis); color: var(--fg); }
+    .rs-entry-org { font-size: var(--text-sm); color: var(--fg-2); margin-top: 1px; }
+    .rs-entry-date { font-size: var(--text-xs); color: var(--meta); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
+    .rs-entry-desc { font-size: var(--text-sm); color: var(--fg-2); line-height: var(--leading-body); margin-top: 6px; }
+    .rs-entry-desc li { margin: 2px 0; }
+    .rs-skills { display: flex; flex-wrap: wrap; gap: 6px; }
+
+    /* loading 下载态 */
+    .dl-row { display: inline-flex; align-items: center; gap: 6px; }
+
+    /* 控制台浮动提示行 */
+    .live-hint { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--meta); }
+    .live-hint .icon { width: 13px; height: 13px; }
+  </style>
+</head>
+
+<body data-page="candidates">
+  <div class="app">
+    <!-- ── 标题栏 ── -->
+    <header class="titlebar">
+      <div class="traffic" aria-hidden="true">
+        <span class="dot close"></span><span class="dot min"></span><span class="dot max"></span>
+      </div>
+      <div class="titlebar-title">寻源助手 — 候选人详情</div>
+      <div class="titlebar-right">
+        <button class="icon-btn" type="button" aria-label="控制台(查看 Chrome 实况)" title="控制台">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
+        </button>
+        <button class="icon-btn" type="button" aria-label="设置" title="设置">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- ── 侧边栏 ── -->
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </span>
+        <span class="grow">
+          <span class="brand-name" style="display:block">寻源助手</span>
+          <span class="brand-sub">BOSS 自动寻源</span>
+        </span>
+      </div>
+
+      <nav class="nav" aria-label="主导航">
+        <a class="nav-item" data-nav="report" href="home.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h4l2 5 4-12 2 7h6"/></svg>
+          <span>今日战报</span>
+        </a>
+        <a class="nav-item" data-nav="jobs" href="jobs.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+          <span>职位</span>
+          <span class="nav-count">6</span>
+        </a>
+        <a class="nav-item" data-nav="candidates" href="candidates.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
+          <span>候选人</span>
+          <span class="nav-count">128</span>
+        </a>
+        <a class="nav-item" data-nav="plans" href="plan.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20V4"/></svg>
+          <span>寻源计划</span>
+          <span class="nav-dot" aria-label="有更新"></span>
+        </a>
+        <a class="nav-item" data-nav="logs" href="logs.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          <span>日志</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-spacer"></div>
+
+      <div class="sidebar-foot">
+        <button class="account" type="button">
+          <span class="avatar avatar-sm c1">王</span>
+          <span class="grow">
+            <span class="account-name">王超</span>
+            <span class="account-meta">BOSS · 已连接</span>
+          </span>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- ── 主内容区 ── -->
+    <main class="main" id="page">
+      <div class="page-head">
+        <div class="page-title">
+          <h1>张晓宇</h1>
+          <span class="page-sub">应聘「高级前端工程师」 · 已收到简历 · 来自寻源计划「前端 P6 北京」</span>
+        </div>
+        <div class="page-actions">
+          <span class="badge badge-success"><span class="dot"></span>已要到简历</span>
+          <button class="btn btn-secondary btn-sm" type="button" id="prevCandBtn" title="上一位候选人">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <button class="btn btn-secondary btn-sm" type="button" id="nextCandBtn" title="下一位候选人">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="page-body">
+        <!-- 面包屑 -->
+        <nav class="crumb" aria-label="面包屑">
+          <a href="candidates.html"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>候选人</a>
+          <span class="sep">/</span>
+          <span class="crumb-cur">张晓宇</span>
+        </nav>
+
+        <div class="detail-grid">
+          <!-- ══════════ 左栏:候选人卡 ══════════ -->
+          <div class="col-left">
+
+            <!-- 身份卡 -->
+            <section class="card">
+              <div class="card-pad">
+                <div class="cand-id">
+                  <span class="avatar avatar-lg c3" aria-hidden="true">张</span>
+                  <div class="grow">
+                    <div class="cand-name-row">
+                      <h2>张晓宇</h2>
+                      <span class="badge badge-neutral">男</span>
+                    </div>
+                    <div class="cand-attrs">
+                      <span class="attr"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>29 岁</span>
+                      <span class="vsep"></span>
+                      <span class="attr"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10L12 5 2 10l10 5 10-5z"/><path d="M6 12v5c0 1 2.5 2.5 6 2.5s6-1.5 6-2.5v-5"/></svg>本科 · 北京邮电大学</span>
+                      <span class="vsep"></span>
+                      <span class="attr"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>6 年经验</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="info-row">
+                  <span class="info-k">应聘岗位</span>
+                  <span class="info-v grow truncate">高级前端工程师 <span class="text-muted w-medium" style="font-weight:var(--weight-read)">· 25-35K·14薪</span></span>
+                </div>
+                <div class="info-row">
+                  <span class="info-k">当前公司</span>
+                  <span class="info-v grow truncate">某中型 SaaS 公司 · 前端负责人</span>
+                </div>
+                <div class="info-row">
+                  <span class="info-k">所在地</span>
+                  <span class="info-v">北京 · 海淀区</span>
+                </div>
+                <div class="info-row">
+                  <span class="info-k">联系方式</span>
+                  <span class="info-v">
+                    <span class="masked">138••••6052</span>
+                    <span class="tooltip">
+                      <button class="btn btn-ghost btn-icon btn-sm" type="button" aria-label="查看完整号码(扣 1 次配额)" id="revealPhone">
+                        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+                      </button>
+                      <span class="tip">查看完整号码 · 扣 1 次曝光配额</span>
+                    </span>
+                  </span>
+                </div>
+              </div>
+            </section>
+
+            <!-- AI 评分卡 -->
+            <section class="card">
+              <div class="card-head">
+                <h3>AI 匹配评分</h3>
+                <span class="card-head-actions">
+                  <span class="badge badge-accent">综合 87</span>
+                </span>
+              </div>
+              <div class="card-body stack-4">
+                <div class="score-block">
+                  <div class="ring-wrap" role="img" aria-label="AI 综合评分 87 分,满分 100">
+                    <svg width="92" height="92" viewBox="0 0 92 92">
+                      <circle class="ring-bg" cx="46" cy="46" r="40" stroke-width="8" fill="none"/>
+                      <circle class="ring-fg" cx="46" cy="46" r="40" stroke-width="8" fill="none"
+                              stroke-dasharray="251.3" stroke-dashoffset="32.7" id="scoreRing"/>
+                    </svg>
+                    <div class="ring-center">
+                      <span class="ring-num">87</span>
+                      <span class="ring-cap">综合</span>
+                    </div>
+                  </div>
+
+                  <div class="score-dims">
+                    <div class="dim-row">
+                      <div class="dim-top"><span class="dim-label">岗位匹配</span><span class="dim-val">92</span></div>
+                      <div class="dim-bar"><i style="width:92%"></i></div>
+                    </div>
+                    <div class="dim-row">
+                      <div class="dim-top"><span class="dim-label">经验深度</span><span class="dim-val">88</span></div>
+                      <div class="dim-bar"><i style="width:88%"></i></div>
+                    </div>
+                    <div class="dim-row">
+                      <div class="dim-top"><span class="dim-label">学历背景</span><span class="dim-val">80</span></div>
+                      <div class="dim-bar muted"><i style="width:80%"></i></div>
+                    </div>
+                    <div class="dim-row">
+                      <div class="dim-top"><span class="dim-label">活跃度</span><span class="dim-val">71</span></div>
+                      <div class="dim-bar warn"><i style="width:71%"></i></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="ai-note">
+                  <div class="ai-note-head">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2 4 4 .5-3 3 .8 4-3.8-2-3.8 2 .8-4-3-3 4-.5z"/></svg>
+                    AI 点评
+                  </div>
+                  React + TypeScript 技术栈高度对口,有中型团队前端负责人经历,主导过组件库与性能优化,核心要求全部命中。活跃度偏低(近 14 天未刷新简历),建议尽快跟进。
+                </div>
+              </div>
+            </section>
+
+            <!-- 操作区 -->
+            <section class="card">
+              <div class="card-body">
+                <div class="act-grid">
+                  <button class="btn btn-primary btn-block" type="button" id="greetBtn">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                    打招呼
+                  </button>
+                  <button class="btn btn-secondary btn-block" type="button" data-open-modal="resumeModal" id="askResumeBtn">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                    要简历
+                  </button>
+                  <button class="btn btn-danger btn-block" type="button" id="rejectBtn">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                    标记不合适
+                  </button>
+                  <button class="btn btn-secondary btn-block" type="button" id="noteToggle" aria-expanded="false" aria-controls="noteEditor">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>
+                    加备注
+                  </button>
+                </div>
+
+                <!-- 内联备注编辑器 -->
+                <div class="note-add">
+                  <div class="note-editor" id="noteEditor">
+                    <textarea class="textarea" id="noteInput" rows="3" placeholder="例如:已电话约面,周四下午两点一面。约定提前发笔试题…"></textarea>
+                    <div class="row-between" style="margin-top:var(--space-2)">
+                      <span class="text-xs text-meta">仅保存在本地,不会同步到 BOSS</span>
+                      <span class="row" style="gap:var(--space-2)">
+                        <button class="btn btn-ghost btn-sm" type="button" id="noteCancel">取消</button>
+                        <button class="btn btn-primary btn-sm" type="button" id="noteSave">保存备注</button>
+                      </span>
+                    </div>
+                  </div>
+
+                  <div class="note-list" id="noteList">
+                    <div class="note-item">
+                      简历技术栈对口,优先跟进;活跃度低,先打招呼带一句岗位亮点。
+                      <div class="note-meta">
+                        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:12px;height:12px"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                        王超 · 今天 09:42
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+          </div>
+
+          <!-- ══════════ 右栏:沟通时间线 + 简历预览 ══════════ -->
+          <div class="col-right">
+
+            <!-- 沟通时间线 -->
+            <section class="card timeline-wrap">
+              <div class="card-head">
+                <h3>沟通时间线</h3>
+                <span class="card-head-actions">
+                  <span class="live-hint">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
+                    BOSS 私聊 · 自动同步
+                  </span>
+                </span>
+              </div>
+
+              <div class="timeline-scroll" id="timeline">
+                <div class="tl-day"><span>5 月 28 日 周三</span></div>
+
+                <!-- 系统自动打招呼 -->
+                <div class="msg is-auto">
+                  <span class="avatar avatar-sm c1 msg-av" aria-hidden="true">源</span>
+                  <div class="msg-col">
+                    <div class="msg-head">
+                      <span class="msg-who">寻源助手</span>
+                      <span class="auto-flag"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>自动</span>
+                    </div>
+                    <div class="bubble">你好,我们在招高级前端工程师,做 B 端低代码平台,React + TS 技术栈,组件库和渲染引擎都在快速迭代。看你做过组件库和性能优化,挺契合的,方便聊一下吗?</div>
+                    <span class="msg-time">5/28 10:12</span>
+                  </div>
+                </div>
+
+                <!-- 候选人回复 -->
+                <div class="msg is-them">
+                  <span class="avatar avatar-sm c3 msg-av" aria-hidden="true">张</span>
+                  <div class="msg-col">
+                    <div class="msg-head"><span class="msg-who">张晓宇</span></div>
+                    <div class="bubble">你好,可以的。我目前在看新机会,主要做前端架构和团队带人这块,贵司的低代码方向我比较感兴趣。</div>
+                    <span class="msg-time">5/28 14:36</span>
+                  </div>
+                </div>
+
+                <!-- 系统自动要简历 -->
+                <div class="msg is-auto">
+                  <span class="avatar avatar-sm c1 msg-av" aria-hidden="true">源</span>
+                  <div class="msg-col">
+                    <div class="msg-head">
+                      <span class="msg-who">寻源助手</span>
+                      <span class="auto-flag"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>自动</span>
+                    </div>
+                    <div class="bubble">那太好了,方便先发一份最新简历吗?我这边同步给团队评估,合适的话尽快约个时间。</div>
+                    <span class="msg-time">5/28 14:38</span>
+                  </div>
+                </div>
+
+                <div class="tl-day"><span>5 月 29 日 周四</span></div>
+
+                <!-- 候选人发来简历(附件卡) -->
+                <div class="msg is-them">
+                  <span class="avatar avatar-sm c3 msg-av" aria-hidden="true">张</span>
+                  <div class="msg-col">
+                    <div class="msg-head"><span class="msg-who">张晓宇</span></div>
+                    <div class="bubble" style="padding:var(--space-2)">
+                      <div class="attach" style="background:transparent;border-color:rgba(255,255,255,0.35)">
+                        <span class="file-ic" style="background:rgba(255,255,255,0.18);color:#fff">
+                          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                        </span>
+                        <div class="file-main">
+                          <div class="file-name" style="color:#fff">张晓宇-高级前端.pdf</div>
+                          <div class="file-sub" style="color:rgba(255,255,255,0.75)">PDF · 2.4 MB</div>
+                        </div>
+                        <div class="attach-actions" id="dlSlot">
+                          <button class="btn btn-sm" type="button" id="dlBtn" style="background:rgba(255,255,255,0.18);color:#fff;border-color:transparent">
+                            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                            下载
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                    <span class="msg-time">5/29 09:21</span>
+                  </div>
+                </div>
+
+                <!-- 系统状态:已存到本地 -->
+                <div class="tl-system">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+                  寻源助手已把简历保存到本地 · 触发 AI 评分(87)
+                </div>
+
+                <!-- 手动消息(用户自己发的,区分自动) -->
+                <div class="msg is-auto">
+                  <span class="avatar avatar-sm c6 msg-av" aria-hidden="true">王</span>
+                  <div class="msg-col">
+                    <div class="msg-head">
+                      <span class="msg-who">王超</span>
+                      <span class="manual-flag"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>手动</span>
+                    </div>
+                    <div class="bubble">收到简历啦,我们这边评估下来很匹配。你方便的话,这周四或周五下午做个一面?线上腾讯会议就行。</div>
+                    <span class="msg-time">5/29 11:05</span>
+                  </div>
+                </div>
+
+              </div>
+
+              <!-- 时间线底部:快速回复条(说明这是自动/手动混合) -->
+              <div class="card-foot">
+                <span class="text-xs text-meta grow">由「自动跟进」托管中 · 候选人回复会自动接续要简历/约面</span>
+                <button class="btn btn-secondary btn-sm" type="button" id="manualReply">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>
+                  手动接管回复
+                </button>
+              </div>
+            </section>
+
+            <!-- 简历预览(可折叠) -->
+            <section class="card">
+              <div class="card-head resume-head" id="resumeHead" role="button" tabindex="0" aria-expanded="true" aria-controls="resumePanel">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;color:var(--muted)"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                <h3>简历预览</h3>
+                <span class="card-head-actions">
+                  <span class="tag">已下载到本地</span>
+                  <svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px"><polyline points="6 9 12 15 18 9"/></svg>
+                </span>
+              </div>
+
+              <div class="resume-panel" id="resumePanel">
+                <div class="resume-body">
+
+                  <!-- 教育经历 -->
+                  <div class="rs-section">
+                    <div class="rs-section-title">
+                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10L12 5 2 10l10 5 10-5z"/><path d="M6 12v5c0 1 2.5 2.5 6 2.5s6-1.5 6-2.5v-5"/></svg>
+                      教育经历
+                    </div>
+                    <div class="rs-entry">
+                      <div class="rs-rail"></div>
+                      <div class="rs-entry-main">
+                        <div class="rs-entry-top">
+                          <div>
+                            <div class="rs-entry-title">北京邮电大学</div>
+                            <div class="rs-entry-org">计算机科学与技术 · 本科</div>
+                          </div>
+                          <span class="rs-entry-date">2014 — 2018</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="divider"></div>
+
+                  <!-- 工作经历 -->
+                  <div class="rs-section">
+                    <div class="rs-section-title">
+                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                      工作经历
+                    </div>
+
+                    <div class="rs-entry">
+                      <div class="rs-rail"></div>
+                      <div class="rs-entry-main">
+                        <div class="rs-entry-top">
+                          <div>
+                            <div class="rs-entry-title">前端负责人</div>
+                            <div class="rs-entry-org">某中型 SaaS 公司 · 企业服务</div>
+                          </div>
+                          <span class="rs-entry-date">2021.03 — 至今</span>
+                        </div>
+                        <ul class="rs-entry-desc">
+                          <li>带 6 人前端团队,负责 B 端低代码搭建平台的前端架构与技术选型;</li>
+                          <li>主导自研组件库(40+ 组件),沉淀为公司级设计系统,接入 3 条产品线;</li>
+                          <li>推动首屏性能优化,核心页面 LCP 从 3.2s 降到 1.4s,白屏率下降 60%。</li>
+                        </ul>
+                      </div>
+                    </div>
+
+                    <div class="rs-entry">
+                      <div class="rs-rail"></div>
+                      <div class="rs-entry-main">
+                        <div class="rs-entry-top">
+                          <div>
+                            <div class="rs-entry-title">高级前端工程师</div>
+                            <div class="rs-entry-org">某互联网公司 · 在线教育</div>
+                          </div>
+                          <span class="rs-entry-date">2018.07 — 2021.02</span>
+                        </div>
+                        <ul class="rs-entry-desc">
+                          <li>负责直播课堂 Web 端开发,支撑单场万人级并发互动;</li>
+                          <li>用 React + Redux 重构老旧 jQuery 课程后台,迭代效率提升明显;</li>
+                          <li>搭建前端监控与埋点体系,线上异常可在 5 分钟内定位。</li>
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="divider"></div>
+
+                  <!-- 技能标签 -->
+                  <div class="rs-section">
+                    <div class="rs-section-title">
+                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+                      技能 / 关键词
+                    </div>
+                    <div class="rs-skills">
+                      <span class="badge badge-outline">React</span>
+                      <span class="badge badge-outline">TypeScript</span>
+                      <span class="badge badge-outline">Vite</span>
+                      <span class="badge badge-outline">微前端</span>
+                      <span class="badge badge-outline">组件库</span>
+                      <span class="badge badge-outline">性能优化</span>
+                      <span class="badge badge-outline">Node.js</span>
+                      <span class="badge badge-outline">团队管理</span>
+                    </div>
+                  </div>
+
+                </div>
+              </div>
+            </section>
+
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- ══════════ 要简历确认模态 ══════════ -->
+  <div class="modal-overlay" id="resumeModal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="resumeModalTitle">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="modal-title">
+          <h3 id="resumeModalTitle">向张晓宇要简历</h3>
+          <p class="modal-desc">将以你的口吻自动发送一条要简历的话术,候选人回复后自动接收附件。</p>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label for="askMsg">发送话术</label>
+          <textarea class="textarea" id="askMsg" rows="3">看你的背景挺匹配的,方便先发一份最新简历吗?我同步给团队评估,合适尽快约时间。</textarea>
+          <span class="field-hint">本次操作将消耗 1 次「主动沟通」配额(今日剩余 38 次)。</span>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" type="button" data-close-modal>取消</button>
+        <button class="btn btn-primary" type="button" id="confirmAsk" data-close-modal>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></svg>
+          确认发送
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════ 标记不合适确认模态 ══════════ -->
+  <div class="modal-overlay" id="rejectModal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="rejectModalTitle">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="modal-title">
+          <h3 id="rejectModalTitle">标记「张晓宇」为不合适?</h3>
+          <p class="modal-desc">标记后将停止对该候选人的自动跟进,并从待办列表移除。可随时在候选人列表恢复。</p>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label for="rejectReason">原因(可选,仅本地)</label>
+          <select class="select" id="rejectReason">
+            <option>薪资预期不匹配</option>
+            <option>技术栈不符</option>
+            <option>地点 / 通勤不合适</option>
+            <option>已读未回 · 暂不跟进</option>
+            <option>其他</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" type="button" data-close-modal>取消</button>
+        <button class="btn btn-danger" type="button" id="confirmReject" data-close-modal>确认标记</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="../assets/app.js" defer></script>
+
+  <!-- ── 页面专属交互(原生 JS,无外部依赖) ── -->
+  <script>
+    (function () {
+      "use strict";
+
+      /* ── 评分大环:进场时根据分数计算 dashoffset(无障碍/演示) ── */
+      var ring = document.getElementById("scoreRing");
+      if (ring) {
+        var R = 40, C = 2 * Math.PI * R;     // ≈ 251.3
+        var score = 87;
+        ring.setAttribute("stroke-dasharray", C.toFixed(1));
+        // 初始满偏移 → 下一帧填充到目标,触发过渡动画
+        ring.setAttribute("stroke-dashoffset", C.toFixed(1));
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () {
+            ring.setAttribute("stroke-dashoffset", (C * (1 - score / 100)).toFixed(1));
+          });
+        });
+      }
+
+      /* ── 简历预览折叠展开 ── */
+      var resumeHead = document.getElementById("resumeHead");
+      var resumePanel = document.getElementById("resumePanel");
+      function toggleResume() {
+        var open = resumeHead.getAttribute("aria-expanded") === "true";
+        resumeHead.setAttribute("aria-expanded", String(!open));
+        resumePanel.hidden = open;
+      }
+      if (resumeHead) {
+        resumeHead.addEventListener("click", toggleResume);
+        resumeHead.addEventListener("keydown", function (e) {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleResume(); }
+        });
+      }
+
+      /* ── 加备注:内联编辑器开关 + 保存 ── */
+      var noteToggle = document.getElementById("noteToggle");
+      var noteEditor = document.getElementById("noteEditor");
+      var noteInput = document.getElementById("noteInput");
+      var noteCancel = document.getElementById("noteCancel");
+      var noteSave = document.getElementById("noteSave");
+      var noteList = document.getElementById("noteList");
+
+      function openNote() {
+        noteEditor.classList.add("is-open");
+        noteToggle.setAttribute("aria-expanded", "true");
+        noteInput.focus();
+      }
+      function closeNote() {
+        noteEditor.classList.remove("is-open");
+        noteToggle.setAttribute("aria-expanded", "false");
+        noteInput.value = "";
+      }
+      if (noteToggle) {
+        noteToggle.addEventListener("click", function () {
+          noteEditor.classList.contains("is-open") ? closeNote() : openNote();
+        });
+      }
+      if (noteCancel) noteCancel.addEventListener("click", closeNote);
+      if (noteSave) {
+        noteSave.addEventListener("click", function () {
+          var v = (noteInput.value || "").trim();
+          if (!v) { noteInput.setAttribute("aria-invalid", "true"); noteInput.focus(); return; }
+          noteInput.removeAttribute("aria-invalid");
+          var item = document.createElement("div");
+          item.className = "note-item";
+          var now = new Date();
+          var hh = String(now.getHours()).padStart(2, "0");
+          var mm = String(now.getMinutes()).padStart(2, "0");
+          item.innerHTML =
+            esc(v) +
+            '<div class="note-meta">' +
+            '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:12px;height:12px"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>' +
+            '王超 · 今天 ' + hh + ':' + mm + '</div>';
+          noteList.insertBefore(item, noteList.firstChild);
+          closeNote();
+        });
+      }
+      function esc(s) {
+        return s.replace(/[&<>"]/g, function (c) {
+          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+        });
+      }
+
+      /* ── 简历下载:loading → 完成 状态演示 ── */
+      var dlBtn = document.getElementById("dlBtn");
+      var dlSlot = document.getElementById("dlSlot");
+      if (dlBtn) {
+        dlBtn.addEventListener("click", function () {
+          dlSlot.innerHTML =
+            '<span class="dl-row" style="color:#fff;font-size:var(--text-sm);font-weight:var(--weight-emphasis)">' +
+            '<span class="spinner" style="border-color:rgba(255,255,255,0.4);border-top-color:#fff"></span>下载中…</span>';
+          setTimeout(function () {
+            dlSlot.innerHTML =
+              '<span class="dl-row" style="color:#fff;font-size:var(--text-sm);font-weight:var(--weight-emphasis)">' +
+              '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px"><path d="M20 6L9 17l-5-5"/></svg>已保存</span>';
+          }, 1400);
+        });
+      }
+
+      /* ── 打招呼:即时反馈(已打招呼,禁用) ── */
+      var greetBtn = document.getElementById("greetBtn");
+      if (greetBtn) {
+        greetBtn.addEventListener("click", function () {
+          greetBtn.disabled = true;
+          greetBtn.innerHTML =
+            '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>已打招呼';
+        });
+      }
+
+      /* ── 要简历确认 → 时间线追加一条「自动要简历」 ── */
+      var confirmAsk = document.getElementById("confirmAsk");
+      var timeline = document.getElementById("timeline");
+      if (confirmAsk && timeline) {
+        confirmAsk.addEventListener("click", function () {
+          var msg = document.createElement("div");
+          msg.className = "msg is-auto";
+          msg.innerHTML =
+            '<span class="avatar avatar-sm c1 msg-av" aria-hidden="true">源</span>' +
+            '<div class="msg-col">' +
+            '<div class="msg-head"><span class="msg-who">寻源助手</span>' +
+            '<span class="auto-flag"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>自动</span></div>' +
+            '<div class="bubble">看你的背景挺匹配的,方便先发一份最新简历吗?我同步给团队评估,合适尽快约时间。</div>' +
+            '<span class="msg-time">刚刚</span></div>';
+          timeline.appendChild(msg);
+          timeline.scrollTop = timeline.scrollHeight;
+        });
+      }
+
+      /* ── 标记不合适:复用模态(按钮直接挂 open) ── */
+      var rejectBtn = document.getElementById("rejectBtn");
+      if (rejectBtn) {
+        rejectBtn.addEventListener("click", function () {
+          if (window.AppShell) window.AppShell.openModal("rejectModal");
+        });
+      }
+      var confirmReject = document.getElementById("confirmReject");
+      if (confirmReject) {
+        confirmReject.addEventListener("click", function () {
+          var badge = document.querySelector(".page-actions .badge");
+          if (badge) {
+            badge.className = "badge badge-neutral";
+            badge.innerHTML = '<span class="dot"></span>已标记不合适';
+          }
+        });
+      }
+
+      /* ── 查看完整号码:打码 → 揭示(演示曝光配额扣减) ── */
+      var revealPhone = document.getElementById("revealPhone");
+      if (revealPhone) {
+        revealPhone.addEventListener("click", function () {
+          var masked = document.querySelector(".masked");
+          if (masked) { masked.textContent = "138 8627 6052"; }
+          revealPhone.disabled = true;
+        });
+      }
+
+      /* ── 上一位 / 下一位:轻量反馈(演示位) ── */
+      ["prevCandBtn", "nextCandBtn"].forEach(function (id) {
+        var b = document.getElementById(id);
+        if (b) b.addEventListener("click", function () {
+          b.animate(
+            [{ transform: "scale(1)" }, { transform: "scale(0.94)" }, { transform: "scale(1)" }],
+            { duration: 180, easing: "ease-out" }
+          );
+        });
+      });
+
+      /* ── 手动接管回复:聚焦时间线底部说明(占位反馈) ── */
+      var manualReply = document.getElementById("manualReply");
+      if (manualReply) {
+        manualReply.addEventListener("click", function () {
+          manualReply.disabled = true;
+          manualReply.innerHTML =
+            '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>已暂停自动 · 由你接管';
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

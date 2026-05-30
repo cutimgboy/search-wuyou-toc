@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>寻源助手 · toC 原型画廊</title>
+  <link rel="stylesheet" href="assets/app.css" />
+  <style>
+    /* ───────────────────────────────────────────────────────────────────
+     * Design gallery (table of contents) — reuses assets/app.css tokens.
+     * This page is NOT an app window; it's a documentation surface, so it
+     * runs in scroll-flow rather than the fixed .app grid.
+     * ─────────────────────────────────────────────────────────────────── */
+
+    body {
+      background:
+        radial-gradient(1200px 520px at 50% -180px, rgba(37, 99, 235, 0.06), transparent 70%),
+        var(--bg);
+      min-height: 100vh;
+      overflow-y: auto;
+    }
+
+    .toc {
+      max-width: 1160px;
+      margin-inline: auto;
+      padding: var(--space-12) var(--space-8) var(--space-12);
+    }
+    @media (max-width: 760px) {
+      .toc { padding: var(--space-8) var(--space-5); }
+    }
+
+    /* ── Masthead ─────────────────────────────────────────────────────── */
+    .masthead { display: flex; flex-direction: column; gap: var(--space-4); }
+    .masthead-mark {
+      display: inline-flex; align-items: center; gap: var(--space-3);
+    }
+    .masthead-mark .brand-mark { width: 30px; height: 30px; border-radius: 8px; }
+    .masthead-mark .brand-mark .icon { width: 17px; height: 17px; }
+    .masthead-mark .kicker {
+      font-size: var(--text-xs); font-weight: var(--weight-emphasis);
+      color: var(--meta); text-transform: uppercase; letter-spacing: 0.08em;
+    }
+    .masthead h1 {
+      font-size: var(--text-3xl);
+      letter-spacing: -0.025em;
+      line-height: 1.08;
+    }
+    .masthead h1 .dim { color: var(--muted); font-weight: var(--weight-emphasis); }
+    .masthead .tagline {
+      font-size: var(--text-md);
+      color: var(--fg-2);
+      max-width: 64ch;
+      line-height: var(--leading-body);
+    }
+
+    /* Visual-direction meta chips */
+    .direction { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+    .dchip {
+      display: inline-flex; align-items: center; gap: 7px;
+      height: 26px; padding: 0 11px;
+      border-radius: var(--radius-pill);
+      font-size: var(--text-xs); font-weight: var(--weight-emphasis);
+      color: var(--fg-2);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-xs);
+    }
+    .dchip .swatch { width: 11px; height: 11px; border-radius: 3px; flex-shrink: 0; }
+    .dchip code { font-size: 11px; color: var(--muted); letter-spacing: 0; }
+
+    /* ── Design-notes panel ───────────────────────────────────────────── */
+    .notes {
+      margin-top: var(--space-8);
+      padding: var(--space-6);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sm);
+    }
+    .notes > h2 {
+      font-size: var(--text-md);
+      display: flex; align-items: center; gap: var(--space-2);
+      margin-bottom: var(--space-2);
+    }
+    .notes > h2 .icon { width: 17px; height: 17px; color: var(--accent-text); }
+    .notes > p.lead { margin-bottom: var(--space-5); max-width: 70ch; }
+    .principles {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(232px, 1fr));
+      gap: var(--space-4) var(--space-5);
+    }
+    .principle { display: flex; gap: var(--space-3); }
+    .principle .p-no {
+      flex-shrink: 0;
+      width: 24px; height: 24px;
+      border-radius: var(--radius-sm);
+      background: var(--accent-weak);
+      color: var(--accent-text);
+      font-size: 11px; font-weight: var(--weight-announce);
+      font-variant-numeric: tabular-nums;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .principle .p-title {
+      font-size: var(--text-base); font-weight: var(--weight-emphasis);
+      color: var(--fg); margin-bottom: 2px;
+    }
+    .principle .p-desc { font-size: var(--text-sm); color: var(--muted); line-height: var(--leading-snug); }
+
+    /* ── Gallery section header ───────────────────────────────────────── */
+    .gallery-head {
+      margin-top: var(--space-12);
+      margin-bottom: var(--space-5);
+      display: flex; align-items: baseline; gap: var(--space-3);
+    }
+    .gallery-head h2 { font-size: var(--text-xl); }
+    .gallery-head .count {
+      font-size: var(--text-sm); color: var(--meta);
+      font-variant-numeric: tabular-nums;
+    }
+    .flow-hint {
+      margin-left: auto;
+      font-size: var(--text-xs); color: var(--meta);
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .flow-hint .icon { width: 13px; height: 13px; }
+
+    /* ── Gallery grid of window-thumbnail cards ───────────────────────── */
+    .gallery {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+      gap: var(--space-6);
+    }
+    @media (max-width: 520px) {
+      .gallery { grid-template-columns: 1fr; }
+    }
+
+    .shot {
+      display: flex; flex-direction: column;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+      transition: box-shadow var(--motion-base) var(--ease-standard),
+                  border-color var(--motion-base) var(--ease-standard),
+                  transform var(--motion-base) var(--ease-out);
+    }
+    .shot:hover {
+      box-shadow: var(--shadow-lg);
+      border-color: var(--border-strong);
+      transform: translateY(-3px);
+    }
+
+    /* macOS window chrome on the thumbnail */
+    .shot-chrome {
+      display: flex; align-items: center; gap: var(--space-2);
+      height: 30px;
+      padding: 0 var(--space-3);
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--border);
+    }
+    .shot-chrome .dots { display: flex; gap: 7px; }
+    .shot-chrome .dots i {
+      width: 11px; height: 11px; border-radius: 50%;
+      border: 0.5px solid rgba(0, 0, 0, 0.12);
+      display: inline-block;
+    }
+    .shot-chrome .dots i:nth-child(1) { background: #FF5F57; }
+    .shot-chrome .dots i:nth-child(2) { background: #FEBC2E; }
+    .shot-chrome .dots i:nth-child(3) { background: #28C840; }
+    .shot-chrome .chrome-title {
+      flex: 1; text-align: center;
+      font-size: 11px; font-weight: var(--weight-emphasis);
+      color: var(--meta);
+      letter-spacing: -0.005em;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      padding-right: 34px; /* visually re-center past the dots */
+    }
+
+    /* Live iframe preview — page renders at 1180px and is scaled to fit */
+    .shot-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1180 / 740;
+      background: var(--bg-sunken);
+      overflow: hidden;
+      border-bottom: 1px solid var(--border);
+    }
+    .shot-frame iframe {
+      position: absolute;
+      top: 0; left: 0;
+      width: 1180px;
+      height: 740px;
+      border: 0;
+      transform-origin: top left;
+      /* JS sets the precise scale; this fallback keeps it sane before JS runs */
+      transform: scale(0.288);
+      pointer-events: none;
+      background: var(--bg);
+    }
+    /* Transparent click-catcher → opens full page in a new tab */
+    .shot-frame .open-overlay {
+      position: absolute; inset: 0;
+      display: block;
+      z-index: 2;
+      background: transparent;
+      transition: background-color var(--motion-base) var(--ease-standard);
+    }
+    .shot:hover .shot-frame .open-overlay {
+      background: rgba(37, 99, 235, 0.05);
+    }
+    .shot-frame .open-hint {
+      position: absolute;
+      right: var(--space-3); bottom: var(--space-3);
+      z-index: 3;
+      display: inline-flex; align-items: center; gap: 6px;
+      height: 26px; padding: 0 10px;
+      border-radius: var(--radius-pill);
+      background: rgba(11, 12, 14, 0.82);
+      color: #fff;
+      font-size: var(--text-xs); font-weight: var(--weight-emphasis);
+      box-shadow: var(--shadow-md);
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity var(--motion-base) var(--ease-out),
+                  transform var(--motion-base) var(--ease-out);
+      pointer-events: none;
+    }
+    .shot:hover .shot-frame .open-hint { opacity: 1; transform: translateY(0); }
+    .shot-frame .open-hint .icon { width: 13px; height: 13px; }
+
+    /* Card caption */
+    .shot-meta {
+      display: flex; flex-direction: column; gap: 5px;
+      padding: var(--space-4) var(--space-4) var(--space-3);
+    }
+    .shot-meta .step-row { display: flex; align-items: center; gap: var(--space-2); }
+    .shot-meta .step {
+      font-size: 11px; font-weight: var(--weight-emphasis);
+      color: var(--meta); font-variant-numeric: tabular-nums;
+      letter-spacing: 0.04em;
+    }
+    .shot-meta h3 { font-size: var(--text-md); letter-spacing: -0.008em; }
+    .shot-meta .shot-desc {
+      font-size: var(--text-sm); color: var(--muted);
+      line-height: var(--leading-snug);
+    }
+    .shot-foot {
+      display: flex; align-items: center; gap: var(--space-2);
+      padding: var(--space-2) var(--space-4) var(--space-4);
+      margin-top: auto;
+    }
+    .shot-foot .filename {
+      font-family: var(--font-mono); font-size: 11px; color: var(--meta);
+      letter-spacing: 0;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .shot-foot .btn { margin-left: auto; }
+
+    /* ── Footer ───────────────────────────────────────────────────────── */
+    .toc-foot {
+      margin-top: var(--space-12);
+      padding-top: var(--space-6);
+      border-top: 1px solid var(--border);
+      display: flex; align-items: center; gap: var(--space-3);
+      flex-wrap: wrap;
+      font-size: var(--text-sm); color: var(--muted);
+    }
+    .toc-foot .dot-sep { color: var(--border-strong); }
+  </style>
+</head>
+<body>
+  <main class="toc">
+
+    <!-- ════════════════════════════ Masthead ════════════════════════════ -->
+    <header class="masthead">
+      <div class="masthead-mark">
+        <span class="brand-mark">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"></circle>
+            <path d="M21 21l-4.3-4.3"></path>
+          </svg>
+        </span>
+        <span class="kicker">寻源助手 · 设计画廊</span>
+      </div>
+
+      <h1>寻源助手 <span class="dim">· toC 原型</span></h1>
+
+      <p class="tagline">
+        面向个人猎头 / 个体 HR 的桌面寻源助手。它在你本机驱动 Chrome,自动在 BOSS 直聘打招呼、要简历、跟进、下载、AI 评分候选人——
+        单用户、单账号、数据全在本地。开关一开就自动跑,省心、安全、像真人在操作。
+      </p>
+
+      <div class="direction" aria-label="视觉方向">
+        <span class="dchip"><span class="swatch" style="background:#FCFCFD;border:1px solid var(--border-strong)"></span>Linear 浅色风</span>
+        <span class="dchip"><span class="swatch" style="background:#2563EB"></span>蓝强调 <code>#2563EB</code></span>
+        <span class="dchip"><span class="swatch" style="background:linear-gradient(135deg,#0B0C0E,#6B7077)"></span>Inter · cv01 / ss03</span>
+        <span class="dchip">桌面窗口 ~1180px · 固定侧边栏 ~220px</span>
+        <span class="dchip">基于本地 open-design <code>linear-app</code> + <code>craft</code> 规则</span>
+      </div>
+    </header>
+
+    <!-- ════════════════════════ Design notes ════════════════════════════ -->
+    <section class="notes" aria-labelledby="notes-title">
+      <h2 id="notes-title">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"></path>
+        </svg>
+        设计说明
+      </h2>
+      <p class="lead">
+        全套原型共用一份 <code>assets/app.css</code>(Linear 浅色基底,单一蓝强调,Inter 三档字重)。
+        每个页面都渲染成同一个 macOS 桌面窗口:左侧固定侧边栏 + 主内容区,右上角是设置(齿轮)与控制台(查看 Chrome 实况)。围绕以下五条原则展开:
+      </p>
+
+      <div class="principles">
+        <div class="principle">
+          <span class="p-no">1</span>
+          <div>
+            <div class="p-title">单用户傻瓜化</div>
+            <p class="p-desc">单人、单 BOSS 账号、数据全在本地。没有团队、权限、多租户的复杂度,默认值能直接跑。</p>
+          </div>
+        </div>
+        <div class="principle">
+          <span class="p-no">2</span>
+          <div>
+            <div class="p-title">开关即用</div>
+            <p class="p-desc">寻源计划一个开关就启停,主界面随时可见「正在跑 / 已暂停」。省心是第一交互目标。</p>
+          </div>
+        </div>
+        <div class="principle">
+          <span class="p-no">3</span>
+          <div>
+            <div class="p-title">配额 / 风控安全感</div>
+            <p class="p-desc">每日打招呼、要简历配额清晰可见,节奏带 jitter、像真人。任何风控信号都第一时间提示。</p>
+          </div>
+        </div>
+        <div class="principle">
+          <span class="p-no">4</span>
+          <div>
+            <div class="p-title">真人操作质感</div>
+            <p class="p-desc">控制台可看 Chrome 实况;动作有节奏、有停顿、有 Referer,而不是机械的批量请求。</p>
+          </div>
+        </div>
+        <div class="principle">
+          <span class="p-no">5</span>
+          <div>
+            <div class="p-title">状态完整</div>
+            <p class="p-desc">空态、加载、暂停、风控告警、配额耗尽都有对应界面——不让用户面对一片空白去猜。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════════════════════ Gallery ══════════════════════════════ -->
+    <div class="gallery-head">
+      <h2>页面画廊</h2>
+      <span class="count">9 个页面</span>
+      <span class="flow-hint">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 12h14M13 6l6 6-6 6"></path>
+        </svg>
+        按使用流程排序
+      </span>
+    </div>
+
+    <section class="gallery" id="gallery">
+      <!-- Cards injected here from the manifest below -->
+    </section>
+
+    <footer class="toc-foot">
+      <span>search-boss · 寻源助手</span>
+      <span class="dot-sep">·</span>
+      <span>toC 桌面原型(Electron)</span>
+      <span class="dot-sep">·</span>
+      <span>共用基底 <code class="mono">assets/app.css</code></span>
+      <span class="dot-sep">·</span>
+      <span>Linear 浅色 / #2563EB / Inter</span>
+    </footer>
+  </main>
+
+  <script>
+    // ── Page manifest, ordered by user flow ──────────────────────────────
+    const PAGES = [
+      {
+        file: 'onboarding.html',
+        chrome: '首次启动向导 · 寻源助手',
+        title: '首次启动向导',
+        desc: '全屏 6 步引导:连接本机 Chrome、登录 BOSS、设职位与配额,首次就把助手跑起来。',
+      },
+      {
+        file: 'unlock.html',
+        chrome: '解锁(本机 PIN) · 寻源助手',
+        title: '解锁(本机 PIN)',
+        desc: '每次开 App 用本机 PIN 解锁。数据在本地加密,只有你能打开。',
+      },
+      {
+        file: 'home.html',
+        chrome: '今日战报 · 寻源助手',
+        title: '今日战报',
+        desc: '主页:今日打招呼 / 要简历 / 新简历的战报卡、运行状态、配额进度与最近动作。',
+      },
+      {
+        file: 'jobs.html',
+        chrome: '职位 · 寻源助手',
+        title: '职位',
+        desc: '管理在招职位与各自的筛选条件、寻源开关与配额,逐个职位地控制助手在跑什么。',
+      },
+      {
+        file: 'candidates.html',
+        chrome: '候选人 · 寻源助手',
+        title: '候选人',
+        desc: '候选人列表:AI 评分、沟通阶段、简历状态一栏看全,可批量跟进与下载。',
+      },
+      {
+        file: 'candidate-detail.html',
+        chrome: '候选人详情 · 寻源助手',
+        title: '候选人详情',
+        desc: '单个候选人:AI 评分拆解、简历预览、与 BOSS 的完整沟通时间线和下一步动作。',
+      },
+      {
+        file: 'plan.html',
+        chrome: '寻源计划 · 寻源助手',
+        title: '寻源计划',
+        desc: '一个总开关控制自动寻源:每日配额、活跃时段、打招呼节奏与风控阈值。',
+      },
+      {
+        file: 'logs.html',
+        chrome: '寻源日志 · 寻源助手',
+        title: '寻源日志',
+        desc: '逐条记录助手做过的每个动作与结果,出问题时按时间线回溯排查。',
+      },
+      {
+        file: 'settings.html',
+        chrome: '设置 · 寻源助手',
+        title: '设置',
+        desc: 'Chrome 连接、BOSS 账号、AI 模型、本地数据与 PIN、风控策略的全局配置。',
+      },
+    ];
+
+    const FRAME_W = 1180;   // page viewport width (matches each page's meta)
+    const gallery = document.getElementById('gallery');
+
+    const svgOpen =
+      '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M7 17 17 7M9 7h8v8"></path></svg>';
+
+    PAGES.forEach((p, i) => {
+      const href = 'pages/' + p.file;
+      const card = document.createElement('article');
+      card.className = 'shot';
+      card.innerHTML = `
+        <div class="shot-chrome">
+          <span class="dots"><i></i><i></i><i></i></span>
+          <span class="chrome-title">${p.chrome}</span>
+        </div>
+        <div class="shot-frame">
+          <iframe loading="lazy" scrolling="no" tabindex="-1" title="${p.title} 预览" src="${href}"></iframe>
+          <a class="open-overlay" href="${href}" target="_blank" rel="noopener" aria-label="打开 ${p.title} 完整页面"></a>
+          <span class="open-hint">${svgOpen}打开完整页</span>
+        </div>
+        <div class="shot-meta">
+          <div class="step-row">
+            <span class="step">流程 ${String(i + 1).padStart(2, '0')} / ${String(PAGES.length).padStart(2, '0')}</span>
+          </div>
+          <h3>${p.title}</h3>
+          <p class="shot-desc">${p.desc}</p>
+        </div>
+        <div class="shot-foot">
+          <span class="filename">pages/${p.file}</span>
+          <a class="btn btn-secondary btn-sm" href="${href}" target="_blank" rel="noopener">
+            ${svgOpen}打开
+          </a>
+        </div>
+      `;
+      gallery.appendChild(card);
+    });
+
+    // ── Scale each iframe so the 1180px page fits its card width ──────────
+    function fitFrames() {
+      document.querySelectorAll('.shot-frame').forEach((frame) => {
+        const iframe = frame.querySelector('iframe');
+        if (!iframe) return;
+        const scale = frame.clientWidth / FRAME_W;
+        iframe.style.transform = 'scale(' + scale + ')';
+        // Make the scaled iframe tall enough to fill the card's aspect-ratio box.
+        iframe.style.height = (frame.clientHeight / scale) + 'px';
+      });
+    }
+
+    window.addEventListener('load', fitFrames);
+    window.addEventListener('resize', () => {
+      // rAF debounce — keep resize cheap
+      window.requestAnimationFrame(fitFrames);
+    });
+    // Run once immediately too (cards exist synchronously above)
+    fitFrames();
+  </script>
+</body>
+</html>
