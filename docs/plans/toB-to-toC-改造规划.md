@@ -1,7 +1,9 @@
 # search-boss 寻源系统 toB → toC 改造规划
 
-> 版本：v1.0　|　日期：2026-05-30　|　作者：产品架构（综合 8 维度分析）
+> 版本：v1.1　|　日期：2026-05-31　|　作者：产品架构（综合 8 维度分析）
 > 适用范围：search-boss / 「寻源管理系统」从「企业多租户 Docker 交付」到「个人单机 App 交付」的完整改造
+>
+> **v1.1 变更**：据多智能体设计审查（原型 ⨯ 规划 ⨯ 现状代码三方对照，66 条经校验发现）订正——新增 §4.4「原型 ↔ 后端能力边界订正」；修正多处对现状代码的陈旧引用（`_ensureBossPage`、鉴权面计数、admin 路由数、`/api/runs`）；校准配额三层口径与 §8.1 伪代码；标注原型须订正的存储/价格文案。
 
 ---
 
@@ -94,6 +96,8 @@ search-boss 是一套基于 Node.js + Express 5 的 BOSS 直聘寻源自动化�
 
 定价锚点：月付 ¥149；年付 ¥999（折合 ¥83/月，主推转化）；≥3 账号回退 toB 私有报价。**订阅权益定义为「功能使用权」而非「次数」**——次数受 BOSS 平台配额支配（见第九章 quota-service），产品不应以打招呼次数计费。
 
+> **原型订正**：`docs/design/toc/pages/settings.html` 订阅卡把续费价标为 ¥599，与此处锚点冲突——原型须统一为 **¥999/年（¥149/月）**。
+
 ### 3.3 激活模型：下单即开通 + 静默设备绑定（无激活码）
 
 **核心决策：toC 删除「手动激活码」整个概念，改为「注册账号 → 下单 → 自动开通」。** 用户全程看不到激活码、看不到「在线激活服务器地址」——这些是 toB 企业采购的摩擦，toC 不要。
@@ -151,7 +155,7 @@ search-boss 是一套基于 Node.js + Express 5 的 BOSS 直聘寻源自动化�
 |---|---|---|---|
 | 三大寻源 Loop | `source-loop-service.js`、`followup-loop-service.js`、`reconcile-loop-service.js` | **保留** | 产品核心，仅去 `hrAccountId` 多账号路由选择 |
 | CDP 操作原语 | `boss-browser-commands.js`、`boss-cdp-client.js` | **保留** | 初始化简化为单实例 |
-| 4 层筛选 | `jobs.recommend_filters/tag_filters/resume_keyword_filters/ai_filter_config`、`source-loop-*-filter.js`、`llm-evaluator.js` | **保留** | 核心差异化，UI 可合并 B/C 入口，后端不动 |
+| 4 层筛选 | `jobs.recommend_filters/tag_filters/resume_keyword_filters/ai_filter_config`、`source-loop-*-filter.js`、`llm-evaluator.js` | **保留（后端需补写接口）** | 核心差异化，UI 可合并 B/C 入口。**后端当前只有 A 层 `PATCH /api/jobs/:id/recommend-filters`（app.js:1440）一个写接口；B/C/D 三层（tag/resume_keyword/ai_filter）无写入路由——原型把四层都画成可编辑 Tab 属超卖，详见 §4.4** |
 | 简历下载/Excel 导出/预览 | `/api/candidates/bulk-resume-download`、`/api/candidates/export`、`excel-candidate-export.js`、`zip-builder.js` | **保留** | 导出去掉 `hr_name` 列 |
 | 候选人生命周期 | `job_candidates.lifecycle_status/guard_status` | **保留** | — |
 | 跟进图片 | `followup-image-service.js` | **保留** | — |
@@ -165,7 +169,7 @@ search-boss 是一套基于 Node.js + Express 5 的 BOSS 直聘寻源自动化�
 | 登录 | `public/login.html`、`/api/auth/login` | **简化** | 降为本地 PIN / 自动 session |
 | 多 HR 总览 | `/api/admin/dashboard/hr-overview`、`renderAdminOverview()` | **删除** | 单用户首页已覆盖 |
 | 多租户管理 | `/api/admin/departments`、`/api/admin/users`、`/api/admin/hr-accounts` | **删除** | 见 4.2 |
-| 多浏览器管理 | `/api/admin/browser-instances/*`（~12 条）、`browser-instance-manager.js` | **删除管理 UI/降级单实例** | 保留 `POST /api/browser/restart`（无 id） |
+| 多浏览器管理 | `/api/admin/browser-instances/*`（11 条，经核实）、`browser-instance-manager.js` | **删除管理 UI/降级单实例** | 保留 `POST /api/browser/restart`（无 id） |
 | 旧 cron 调度 | `scheduler-service.js`、`scheduled_jobs`、`/api/schedules/*`（5 条） | **删除** | Plan 单轨替代（需验证覆盖） |
 | 隧道子系统 | tunnel-service/tunnel-server/socks5-server、`/tunnel/*`、`/api/admin/tunnels/*`、`tunnels` 表、`public/tunnel-setup.html` | **删除** | 见第九章 |
 | 在线升级 | `update-service.js`、`/api/admin/system/upgrade/*`（4 条） | **删除** | electron-updater 替代 |
@@ -184,7 +188,7 @@ search-boss 是一套基于 Node.js + Express 5 的 BOSS 直聘寻源自动化�
 | P0 | `nanobot-runner.js`、`nanobot-execution-service.js` | 实验无 CLI | 小 |
 | P0 | `update-service.js`、`/api/admin/system/upgrade/*`（4 条） | App 框架更新替代 | 小 |
 | P1 | `scheduler-service.js`、`/api/schedules/*`（5 条） | Plan 单轨替代旧 cron | 中（需验证 Plan 完整覆盖） |
-| P1 | `/api/admin/departments/*`、`/api/admin/users/*`、`/api/admin/hr-accounts/*`（共约 18 条） | 多租户管理 | 中（需清理 auth 中间件） |
+| P1 | `/api/admin/departments/*`、`/api/admin/users/*`、`/api/admin/hr-accounts/*`（共 14 条，经核实：departments 4 / users 6 / hr-accounts 4） | 多租户管理 | 中（需清理 auth 中间件） |
 | P1 | `/api/admin/dashboard/hr-overview`、`renderAdminOverview()` | 多账号总览 | 小 |
 | P2 | `plan-dispatcher-service.js` 内多账号并发锁逻辑 | 单账号精简 | 大（需细读） |
 | P2 | `browser-instance-manager.js` 多实例逻辑 | 降级单实例 | 中 |
@@ -202,6 +206,21 @@ search-boss 是一套基于 Node.js + Express 5 的 BOSS 直聘寻源自动化�
 | 系统通知/托盘 | 寻源完成、简历收到、登录过期 OS 级通知 + 托盘 | 小 |
 | 无账号本地鉴权 | 127.0.0.1 绑定 + 可选 PIN | 小 |
 | 风控安全模式开关 | 注入更保守的延迟/上限参数 | 中 |
+
+### 4.4 原型 ↔ 后端能力边界订正（P0，实现前必读）
+
+原型在多处把「纸面 UI」当成现成能力来画，而第四、五章又把它们误标为「保留/微调/小」。下表是经代码核实的能力鸿沟，每项须在动工前二选一：**（降级）** 把 UI 改到现状真实能力，或 **（新增）** 正式列入 §4.3 并计工作量。否则落地时主操作会静默丢数据、或整块功能无法兑现。
+
+| 原型呈现 | 后端现状（已核实） | 鸿沟 | 决策建议 |
+|---|---|---|---|
+| 候选人 AI **0–100 分 + 四维拆解** | `llm-evaluator.js:139/215` 仅产出 `tier:A/B/C` + `reason` + `facts{matchPoints,redFlags}`，存 `job_candidates.workflow_metadata` JSONB | 无数值分、无维度 | **降级**为 tier A/B/C 徽章 + reason + 命中点/红旗；若坚持数值分则改 prompt 输出维度分并新增类型化列（按 §4.3 新增计） |
+| jobs **B/C/D 三层可编辑筛选 Tab** | 仅 A 层有写接口 `PATCH /api/jobs/:id/recommend-filters`（app.js:1440）；tag/resume_keyword/ai_filter 三层无写入路由 | 一个「保存筛选」按钮会静默丢弃 3/4 输入 | **新增**三层 PATCH 写接口（或扩展 recommend-filters 同时收三层），扩 `job-service` SET 子句；否则 B/C/D 退化为只读策略摘要 |
+| home 右列 **智能建议（可点「应用」）** | 无任何后端落点，动作纯前端表演 | 整块无支撑 | **新增**（移入 §4.3），或 MVP 降级为可直接算的确定性提示（「N 个聊天超 24h 未跟进」从 `last_inbound_at` 算、「今日 0 简历岗位」从 `daily_job_stats` 算），每条标数据源 + 落点 API |
+| 候选人详情 **结构化简历时间线 / 正文解析** | 简历下载仅返回原始 PDF 流；已结构化的是 BOSS 卡片画像 `profile_metadata` | 无简历正文结构化 | **降级**：预览改内嵌 PDF，或展示 `profile_metadata`（须标注是「BOSS 卡片画像」而非简历正文解析） |
+| 详情「**查看完整号码**（扣曝光配额）」 | `phone` 本就明文存储，不存在「曝光配额」机制 | 虚构机制 | **删除**该机制文案（或正式新建曝光配额维度，不建议） |
+| 设置页 **LLM 配置即时保存 + 测试连通** | 仅 setup 期写入，无更新路由、无连通性自检路由 | 无更新/测试端点 | **新增**单字段更新端点 + `resetLlmEvaluator` + 连通性自检端点（按 §4.3 新增计） |
+
+> **同步影响数据模型**：AI 决策散在 `workflow_metadata` JSONB 未类型化，且 `agent-service.js:383` 的覆盖型 upsert 会让 followup/reconcile 清掉寻源期写入的 AI 决策——降级或新增评分时一并修（提类型化列 `ai_tier/ai_reason/ai_facts` 或独立 `candidate_evaluations` 表），并为无 decision 的候选人（discovered / 手动 / followup-only）补「尚无 AI 评估」空态。
 
 ---
 
@@ -240,13 +259,14 @@ toC 把三套坍缩为**单一视角**：所有 `isAdmin()` / `isSysAdmin()` / `
 | `setup.html` | 5 步向导 | **重构为 6 步** | 环境检查（去隧道）→ 激活授权（独立步）→ 创建账号（去「管理员」字眼）→ 连 Chrome → 同步职位 → 一键开跑（见第八章） | 大 |
 | `login.html` | email+密码+captcha | **简化** | 启动自动检测 session，过期才弹 overlay；captcha 保留但放宽阈值；去多语言浮窗 | 小 |
 | `tunnel-setup.html` | 隧道引导 | **删除** | 随隧道整体裁掉 | 小 |
-| `command` 今日战报 | `renderCommandCenter()` L3036 | **强化** | 保留 KPI 4 卡 / BOSS 数据面板 / 智能建议；系统健康改「Chrome 连接状态」一行；BOSS 登录卡改「我的 BOSS 账号」；**新增「自动寻源 开/暂停」大开关**（调 `/api/runtime-state/pause/resume`）+「立即寻源一次」按钮（调 `/api/runs`） | 中 |
-| `jobs` 职位 | `renderJobs()` L4992 | **微调** | 删「HR 账号」列、删 admin 只读分支；「同步职位」改「从 BOSS 同步」；保留 4 层筛选 Modal（`renderRecommendFiltersPanel()`）；偿还 `recommend_filters` JSONB 混装债务（迁 `tag_filters` 列） | 小 |
-| `candidates` 候选人 | `renderCandidates()` L5106 | **微调** | 删 `isAdmin()` 跨 HR 分支；保留批量下载/导出/LLM 评估区（凸显「AI 智能评分」）/冷却倒计时 | 小 |
+| `command` 今日战报 | `renderCommandCenter()` L3036 | **强化** | 保留 KPI 4 卡 / BOSS 数据面板；系统健康改「Chrome 连接状态」一行；BOSS 登录卡改「我的 BOSS 账号」；**新增「自动寻源 开/暂停」大开关**（调 `/api/runtime-state/pause/resume`）+「立即寻源一次」按钮。**注意:① 智能建议无后端支撑,按 §4.4 降级为确定性提示;② `POST /api/runs` 不存在——「立即寻源」真实路径是逐 job `POST /api/jobs/:id/tasks/:taskType/trigger`(app.js:2574),或新建聚合触发端点并入 §4.3(删 `/api/schedules` 后 `:id/trigger` 一并消失,须确认替代)** | 中 |
+| `jobs` 职位 | `renderJobs()` L4992 | **微调 + 后端补接口** | 删「HR 账号」列、删 admin 只读分支；「同步职位」改「从 BOSS 同步」；偿还 `recommend_filters` JSONB 混装债务（迁 `tag_filters` 列）。**4 层筛选 Modal：A 层(`renderRecommendFiltersPanel()`)可直接保留;B/C/D 三层若要可编辑须先补写接口(§4.4),工作量从「小」上修** | 小→中 |
+| `candidates` 候选人 | `renderCandidates()` L5106 | **微调** | 删 `isAdmin()` 跨 HR 分支；保留批量下载/导出/冷却倒计时。**LLM 评估区「AI 智能评分」须按 §4.4 降级为 tier A/B/C 徽章(后端无 0–100 分);列表分段命名对齐后端真实 `lifecycle_status` 枚举** | 小 |
+| `candidate-detail` 候选人详情 | SPA 抽屉 → 新原型独立两栏页 | **新建/中** | 现状是 SPA 抽屉,新原型是独立两栏页,非 candidates 的「微调」可覆盖。AI 评分拆解 / 简历预览 / 「查看完整号码」均须按 §4.4 对齐后端;补无简历 / 无评分 / 时间线空 / 评分中·失败 等降级态 | 中 |
 | `agent-schedule` 寻源计划 | `renderAgentSchedule()` L9266 | **升格+重命名** | 改名「自动寻源计划」；运行时状态 pill 保留；暂停/恢复提到首页；工作时段改「每天几点到几点」直观选择器；`pip_upserting` 中间态加文字说明；去「只读/查看」模式概念 | 中 |
 | `automation` 旧调度 | `renderAutomation()` L6686 | **合并/下线** | 短期折叠进寻源计划「高级」区；长期随 `scheduler-service.js` 下线；`renderWorkConfigPanel()` 与 `renderAgentScheduleWorkHours()` 工作时段重叠，合并为一处 | 中 |
 | `task-runs` 日志 | `renderTaskRuns()` L7465 | **重命名** | 改「寻源日志」；去 dept_admin 副标题；id 列改「第 N 次/时间戳」；保留事件流详情 | 小 |
-| `health` → 设置 | `renderHealth()` L8372 | **重组** | License 卡/升级中心去 `isSysAdmin()` 守卫下放（升级改 App 原生）；API+DB 徽章合并「应用运行状态」+ Chrome 连接；删 Roadmap；**新增 BOSS 账号绑定 / LLM 配置 / 数据目录路径** | 中 |
+| `health` → 设置 | `renderHealth()` L8372 | **重组** | License 卡/升级中心去 `isSysAdmin()` 守卫下放（升级改 App 原生）；API+DB 徽章合并「应用运行状态」+ Chrome 连接；删 Roadmap；**新增 BOSS 账号绑定 / LLM 配置 / 数据目录路径**。**原型订正:settings/onboarding 把本地库标为「SQLite/data.db」,须改为「内置 Postgres / pgdata 目录」(§7.2);LLM 配置的保存/测连通端点见 §4.4;订阅心跳/离线宽限/试用/过期/设备满等非 happy-path 态须补(阶段3)** | 中 |
 | `admin-overview` | `renderAdminOverview()` L3274 | **删除** | 首页已覆盖个人 KPI；删 5s 轮询分支 | 小 |
 | `admin-org` | `renderAdminOrg()` L3466 | **删除+替换** | 替为「账号设置」微页：改昵称/密码（`/api/auth/me`）+ 绑 BOSS 账号 | 小 |
 | `admin-resources` | `renderAdminResources()` L3707 / `renderSysAdminBossAndBrowser()` L3582 | **拆分** | BOSS 账号表→「我的 BOSS 账号」1 条移设置页；浏览器实例表→「Chrome 连接」1 行；隧道表删除；CDP 端点藏「高级设置」默认 `localhost:9222`；保留「检测连接」「打开控制台」；BOSS auth 暂停改 Banner 警告 | 中 |
@@ -270,7 +290,9 @@ KPI 4 格：今日浏览 / 被浏览 / 打招呼 / 收到简历
 
 ### 6.1 多租户链条坍缩（与第四、五章一致）
 
-现状五层链 `departments → users(三角色) → hr_accounts → boss_accounts → browser_instances`，业务表挂 `hr_account_id`（`src/app.js` 约 71 处 `hr_account_id` 引用、27 处 `resolveHrScope/requireRole`）。`src/middleware/auth.js` 的 `resolveHrScope()` 把角色映射为 `{scope:'all'}` / `{scope:'department'}` / `{scope:'self'}`。
+现状五层链 `departments → users(三角色) → hr_accounts → boss_accounts → browser_instances`，业务表挂 `hr_account_id`（`src/app.js` 约 71 处 `hr_account_id` 引用，精确）。`src/middleware/auth.js` 的 `resolveHrScope()` 把角色映射为 `{scope:'all'}` / `{scope:'department'}` / `{scope:'self'}`。
+
+> **鉴权面计数订正（原「27 处 resolveHrScope/requireRole」严重偏低）**：经核实，`src/app.js` 中 `resolveHrScope` 实际调用 **8 处**；角色守卫（`isAdminRole` / `isSystemAdmin` / 本地闭包 `requireSystemAdminUser`）约 **85 处**；`requireRole` 在 src/ 全库 **0 调用**，系 `src/app.js:7` 的死 import，坍缩时连同 `auth.js` 的定义可直接删。鉴权坍缩的真实工作面应按「约 85 处守卫 + 71 处 hr_account_id 过滤」重估，比原「27」锚点大约一个数量级——这是「大」工作量的真实来源。
 
 | 层 | toC 处置 | 工作量 |
 |---|---|---|
@@ -412,10 +434,10 @@ Step 6 · 开始自动寻源   ← 新建，触发默认计划
 
 **Step 3（本机 PIN，区别于 Step 2 云端账号）**：Step 2 的账号是云端身份（计费/授权），Step 3 仅设一个 4–6 位本机 PIN 锁住本地 App（防同事乱点），哈希存 `system_config(app_pin_hash)`；可勾选「不设 PIN」跳过。复用原 create-admin 端点改造或新建 `/api/setup/set-pin`。（小）
 
-**Step 4（核心，须新增 3 端点）**：复用 `chrome-launcher.js` 的 `_openBossPage()`（已能导航 zhipin.com）和 `boss-auth-state-service.js` 的 `classify()`（URL 模式判登录态）。
+**Step 4（核心，须新增 3 端点）**：复用 `chrome-launcher.js` 的 `_ensureBossPage()`（已能导航 zhipin.com，`chrome-launcher.js:637`；**私有方法，需导出或加公开包装后才能被 `/api/setup/boss-login/*` 端点直接调用**）和 `boss-auth-state-service.js` 的 `classify()`（URL 模式判登录态）。
 
 ```
-POST /api/setup/boss-login/start   → 触发 _openBossPage()，已登录则返回 {alreadyLoggedIn:true}
+POST /api/setup/boss-login/start   → 触发 _ensureBossPage()，已登录则返回 {alreadyLoggedIn:true}
 GET  /api/setup/boss-login/status  → CDP 取 URL/title，classify() 判登录，提取 boss_login_name 写 boss_accounts+browser_instances，返回 {loggedIn, bossLoginName}
 POST /api/setup/boss-login/finish  → 确认绑定（toC 下 hr_account 即 admin 自身；cdp_endpoint 固定 config.bossCdpEndpoint；tunnel_id=NULL）
 ```
@@ -428,8 +450,8 @@ POST /api/setup/boss-login/finish  → 确认绑定（toC 下 hr_account 即 adm
 
 ```
 recruitment_plans { boss_account_id, status:'active' }
-plan_slots { slot_type:'greeting', start:'09:00', end:'18:00', days:[1-5], max_greetings:30 }
-plan_slot_jobs ← Step 5 勾选职位
+plan_slots { slot_type:'greeting', start:'09:00', end:'18:00', days:[1-5] }
+plan_slot_jobs ← Step 5 勾选职位，每条 allocation:<打招呼配额>  // 注:plan_slots 无 max_greetings 列,打招呼数靠 plan_slot_jobs.allocation 表达(migration 003)
 jobs 4 层筛选默认全关（ai_filter_config.enabled:false），保证有初始产出
 ```
 
@@ -480,6 +502,10 @@ toC 建议默认值（注入构造函数）：
 
 **安全模式开关**（App 偏好）：`candidateDelay 3000/8000ms`、每日上限 25、`tickInterval 120s`、时段 10:00–20:00。`consecutiveSkipsLimit=25`/`maxSkips=200` 是保护性退出，保留不变。
 
+**配额三层口径（必须在 UI/规划统一，避免双写与自相矛盾）**：实际生效的打招呼上限 = 三者取最小——① **用户自设每日上限**（plan 页滑块，= 各 `plan_slot_jobs.allocation` 之和）；② **App 层硬阀 50/天**（封顶常量，安全模式 25）；③ **BOSS 平台单日配额** `quota.chat`（约 100，由 `quota-service` 同步）。UI 须把①②两条线分别标注，并点明「先撞到哪个停哪个」。
+
+> **原型订正**：`plan.html` 滑块默认 30 可保留，但**封顶须从 80 收到 ≤50**（80 直接违反 App 硬阀 50）；安全模式落点改 **25**（而非 20）以对齐本节。两处「剩余次数」（原型 `7` 与 `3` 自相矛盾）须取**同一数据源**。
+
 ### 9.3 配额感知 quota-service 必须保留
 
 BOSS 平台级每日主动沟通硬配额（`quota.chat`），超出触发风控。`quota-service.js` 的 `syncWithRetry()` 在 Greeting Slot 入口和末段补打前同步剩余配额存 `boss_recruit_snapshots.quotas`，`isManualActive()` 自动 sync 失败 3 次后由用户手填兜底。**toC 保留**（个人账号超配额代价远高于企业），`hrAccountId` 固定单值；UI 把配额余量显示在主界面显眼处，不足 20% 橙色 banner，耗尽自动停当日 sourcing。
@@ -513,7 +539,7 @@ toC 特有：macOS/Windows 休眠后 Chrome 活但 CDP 断。`BossCdpClient.send
 | Config 改造 | `src/config.js`、`src/runtime-env.js`（从 userData 读、自动生成 AGENT_TOKEN、findFreePort） | 打包后可配置 | 中 |
 | Server 入口改造 | `src/server.js`（绑 127.0.0.1、去 tunnel 分支、单实例 ensureBrowserInstances） | 单机常驻 | 小 |
 | 隧道整体删除 | tunnel-service/server、socks5-server、tunnel-client.js、`/tunnel/*`、`/api/admin/tunnels/*`、`tunnels` 表、`tunnel-setup.html`、scheduler 注入 | 子系统清零 | 中 |
-| 多租户应用层坍缩 | `src/app.js`（删 `/api/admin/departments|users|hr-accounts`，约 18 条；清 hr_account_id 过滤约 71 处）、`src/middleware/auth.js`、`src/services/auth-service.js` | 单视角后端 | 大 |
+| 多租户应用层坍缩 | `src/app.js`（删 `/api/admin/departments|users|hr-accounts` 14 条；清 hr_account_id 过滤约 71 处 + 角色守卫约 85 处）、`src/middleware/auth.js`、`src/services/auth-service.js` | 单视角后端 | 大 |
 | 鉴权简化 | `src/app.js:265`（MemoryStore 替 PgStore）、登录改 PIN/自动 session、captcha/限速禁用 | 本地鉴权 | 中 |
 | schema 坍缩 migration | 新 migration：删 departments/users/hr_accounts/tunnels/auth_state/runtime_state 表，boss_accounts/browser_instances 单行内联，业务表去 hr_account_id | toC 精简 schema | 中 |
 | 前端单视角化 | `public/app.js`（`getNavItems` 固定 5 项，删 isAdmin/isSysAdmin/isDeptAdmin 分支与 admin-* 渲染函数，i18n 单套 key） | 5 项导航 SPA | 大 |
@@ -526,7 +552,7 @@ toC 特有：macOS/Windows 休眠后 Chrome 活但 CDP 断。`BossCdpClient.send
 | 任务 | 改哪些文件/模块 | 产出物 | 量级 |
 |---|---|---|---|
 | Setup 6 步向导 | `public/setup.html`、新增 `/api/setup/boss-login/{start,status,finish}`、`/api/setup/activate-sourcing` | 端到端首启向导 | 中 |
-| BOSS 登录态轮询 | 复用 `chrome-launcher._openBossPage()`、`boss-auth-state-service.classify()` | 扫码自动绑定 | 中 |
+| BOSS 登录态轮询 | 复用 `chrome-launcher._ensureBossPage()`、`boss-auth-state-service.classify()` | 扫码自动绑定 | 中 |
 | 设置页聚合 | `public/app.js` 新增设置页（账号/BOSS/Chrome/LLM/License/更新/数据目录），重组 `renderHealth()` | 统一设置入口 | 中 |
 | 今日战报强化 | `renderCommandCenter()` 加自动寻源大开关 + 立即寻源按钮 + 配额显眼化 | toC 首页 | 中 |
 | 寻源计划升格 | `renderAgentSchedule()` 重命名/简化工作时段选择器；automation 折叠 | 直观计划页 | 中 |
@@ -559,7 +585,7 @@ toC 特有：macOS/Windows 休眠后 Chrome 活但 CDP 断。`BossCdpClient.send
 | **Postgres vs SQLite** | SQLite 迁移 4–8 周、高风险（10+ JSONB 列 + `@>` + 全量 SQL 重写 + connect-pg-simple 替换） | **不迁**；如需极致轻量/移动端再单独立项 |
 | **封号合规** | 个人账号封禁极敏感，「软件害的」直接退款差评 | 免责前置（P0）+ 每日硬上限（P0）+ 时段锁（P0）+ 安全模式（P1）+ 连续风控自动暂停 24h（P2）；不承诺「绝不封号」 |
 | **`public/app.js` 单文件 10313 行裁剪** | admin 与业务渲染混在同一组件树，回归面广 | 分模块按视图删除，先删整块 admin-* 渲染函数，再逐条核查 isAdmin 分支；保留快照/手测回归 |
-| **app.js 71 处 hr_account_id + 27 处 resolveHrScope** | 过滤逻辑 inline 散落，无统一封装 | 逐路由核查；可先让 `resolveHrScope` 恒返回单账号过渡，再逐步删字段 |
+| **app.js 71 处 hr_account_id + ~85 处角色守卫（resolveHrScope 仅 8 处调用）** | 过滤逻辑 inline 散落，无统一封装；原「27 处」锚点低估约一个数量级 | 逐路由核查；可先让 `resolveHrScope` 恒返回单账号过渡，再逐步删字段；`requireRole` 死 import 可直接删 |
 | **BOSS 登录态 DOM 提取脆弱** | `boss_login_name` 提取依赖 BOSS 前端结构 | 必须有手填兜底；`classify()` 仅靠 URL 模式更稳 |
 | **Plan 单轨是否完整覆盖旧 cron** | 删 scheduler-service 前需确认无功能缺口 | 阶段 1 末验证 Plan 覆盖全部 scheduled_jobs 用例再下线 |
 | **一号多机分享（toC 主要漏收风险）** | 本地数据无共享冲突，账号极易被多人分享 | 保留设备指纹绑定，1 订阅 ≤ 1–2 设备 + 自助迁移；这是 toC 仍保留 license 机器（而非纯账号登录）的核心理由 |

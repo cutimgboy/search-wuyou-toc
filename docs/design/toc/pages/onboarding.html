@@ -266,7 +266,7 @@
         <span class="dot close"></span><span class="dot min"></span><span class="dot max"></span>
       </div>
       <div class="titlebar-title">首次启动向导 · 寻源助手</div>
-      <button class="onb-chrome-skip" type="button" data-action="skip-all">稍后设置</button>
+      <button class="onb-chrome-skip" type="button" data-action="skip-all" id="skipAllBtn" hidden>稍后设置</button>
     </div>
 
     <div class="onb-scroll">
@@ -282,8 +282,42 @@
           </span>
         </div>
 
+        <!-- ── 免责声明前置闸门(P0:先于向导,勾选才放行,「稍后设置」也挡住)── -->
+        <section class="card" id="disclaimerGate" aria-labelledby="discTitle" style="padding: var(--space-8); max-width: 640px; margin-inline: auto;">
+          <div style="display:flex; flex-direction:column; gap: var(--space-4);">
+            <span aria-hidden="true" style="width:44px;height:44px;border-radius:var(--radius-md);background:var(--warn-weak);color:var(--warn);display:grid;place-items:center">
+              <svg class="icon" style="width:24px;height:24px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="13"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            </span>
+            <div>
+              <h1 id="discTitle" style="font-size:var(--text-2xl); margin-bottom:6px;">开始前,请先了解</h1>
+              <p class="text-md text-muted" style="line-height:var(--leading-body)">寻源助手是一个<b class="text-fg">辅助你操作</b>的本地自动化工具,所有动作与数据都在你本机进行。开始设置前请确认:</p>
+            </div>
+            <ul style="display:flex; flex-direction:column; gap:var(--space-3); margin:0; padding:0; list-style:none;">
+              <li class="row" style="gap:var(--space-2); align-items:flex-start;">
+                <span style="width:5px;height:5px;border-radius:50%;background:var(--meta);margin-top:9px;flex-shrink:0"></span>
+                <span class="text-sm text-2">本工具会模拟真人在 BOSS 直聘操作,已尽力用保守节奏降低风险,但<b class="text-fg">不保证绝不触发平台风控或封号</b>。</span>
+              </li>
+              <li class="row" style="gap:var(--space-2); align-items:flex-start;">
+                <span style="width:5px;height:5px;border-radius:50%;background:var(--meta);margin-top:9px;flex-shrink:0"></span>
+                <span class="text-sm text-2">你需遵守 BOSS 直聘平台规则;因使用本工具产生的账号风险与后果,由你<b class="text-fg">自行承担</b>。</span>
+              </li>
+              <li class="row" style="gap:var(--space-2); align-items:flex-start;">
+                <span style="width:5px;height:5px;border-radius:50%;background:var(--meta);margin-top:9px;flex-shrink:0"></span>
+                <span class="text-sm text-2">建议开启「安全模式」、设置合理的每日打招呼上限,账号出现异常提示时及时暂停。</span>
+              </li>
+            </ul>
+            <label class="checkbox" style="display:flex; gap:var(--space-2); align-items:flex-start; padding:var(--space-3); border:1px solid var(--border); border-radius:var(--radius-sm);">
+              <input type="checkbox" id="discAgree" />
+              <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+              <span class="text-sm text-fg">我已阅读并同意上述说明,理解并<b>自行承担</b>账号使用风险。</span>
+            </label>
+            <button class="btn btn-primary btn-block" id="discContinue" type="button" disabled>同意并开始设置</button>
+            <p class="text-xs text-meta" style="text-align:center; margin:0;">勾选同意后才能进入设置 · 此声明在每次全新安装首次启动时出现</p>
+          </div>
+        </section>
+
         <!-- ── Stepper ─────────────────────────────────────────── -->
-        <nav class="stepper" id="stepper" aria-label="设置进度">
+        <nav class="stepper" id="stepper" aria-label="设置进度" hidden>
           <button class="step is-current" type="button" data-step="0" aria-current="step">
             <span class="step-dot">
               <span class="step-num">1</span>
@@ -314,7 +348,7 @@
         </nav>
 
         <!-- ── 步内容卡 ───────────────────────────────────────── -->
-        <div class="card onb-card">
+        <div class="card onb-card" id="wizardCard" hidden>
 
           <!-- ① 环境检查 ───────────────────────────────────────── -->
           <section class="panel-step" data-panel-step="0">
@@ -1140,6 +1174,26 @@
     onEnterStep(0);
     renderStepper();
   })();
+  </script>
+  <script>
+    /* 免责声明前置闸门:勾选才放行;放行后才显示向导(stepper + 内容卡)与「稍后设置」 */
+    (function () {
+      var agree = document.getElementById("discAgree");
+      var cont = document.getElementById("discContinue");
+      var gate = document.getElementById("disclaimerGate");
+      var stepper = document.getElementById("stepper");
+      var wizard = document.getElementById("wizardCard");
+      var skipBtn = document.getElementById("skipAllBtn");
+      if (!agree || !cont || !gate) return;
+      agree.addEventListener("change", function () { cont.disabled = !agree.checked; });
+      cont.addEventListener("click", function () {
+        if (agree.checked !== true) return;
+        gate.hidden = true;
+        if (stepper) stepper.hidden = false;
+        if (wizard) wizard.hidden = false;
+        if (skipBtn) skipBtn.hidden = false;
+      });
+    })();
   </script>
 </body>
 </html>

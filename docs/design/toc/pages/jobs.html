@@ -198,7 +198,7 @@
     </div>
     <div class="titlebar-title">寻源助手 — 职位</div>
     <div class="titlebar-right">
-      <button class="icon-btn" type="button" aria-label="控制台(查看 Chrome 实况)" title="控制台">
+      <button class="icon-btn" type="button" aria-label="控制台(助手动作时间线)" title="控制台">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
       </button>
       <button class="icon-btn" type="button" aria-label="设置" title="设置">
@@ -237,7 +237,6 @@
       <a class="nav-item" data-nav="plans" href="plan.html">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20V4"/></svg>
         <span>寻源计划</span>
-        <span class="nav-dot" aria-label="有更新"></span>
       </a>
       <a class="nav-item" data-nav="logs" href="logs.html">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
@@ -768,7 +767,7 @@
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;color:var(--accent-text)"><path d="M12 2a3 3 0 0 0-3 3v1a3 3 0 0 0-3 3 3 3 0 0 0 0 6 3 3 0 0 0 3 3v1a3 3 0 0 0 6 0v-1a3 3 0 0 0 3-3 3 3 0 0 0 0-6 3 3 0 0 0-3-3V5a3 3 0 0 0-3-3z"/></svg>
             <span class="grow">
               <span class="w-medium text-fg">启用 AI 精筛</span>
-              <span class="text-xs text-meta">对通过前 3 层的候选人调用大模型逐份打分,只对达标者要简历 / 自动跟进。</span>
+              <span class="text-xs text-meta">对通过前 3 层的候选人调用大模型逐份评级(A/B/C),只对达标者要简历 / 自动跟进。</span>
             </span>
             <label class="switch lg">
               <input type="checkbox" id="aiEnable" checked aria-label="启用 AI 精筛" />
@@ -778,19 +777,21 @@
 
           <div class="ai-fieldset" id="aiFieldset">
             <div class="field" style="margin-bottom:var(--space-4)">
-              <label class="field-label" for="aiPrompt">AI 评分提示词</label>
-              <textarea class="textarea" id="aiPrompt" rows="5" style="min-height:118px">你是资深 Java 技术面试官。请基于候选人简历,判断其与「Java 开发工程师(上海,3–5 年)」的匹配度,重点考察:① 是否有 Spring Boot / 微服务 实战项目;② 是否有高并发或分布式系统经验;③ 学校与项目质量。给出 0–100 分及一句话理由,8 分及格线以下直接淘汰。</textarea>
-              <span class="field-hint">提示词决定 AI 评分口径。变量 {{职位}} {{城市}} 会在运行时自动替换。</span>
+              <label class="field-label" for="aiPrompt">AI 评级提示词</label>
+              <textarea class="textarea" id="aiPrompt" rows="5" style="min-height:118px">你是资深 Java 技术面试官。请基于候选人简历,判断其与「Java 开发工程师(上海,3–5 年)」的匹配度,重点考察:① 是否有 Spring Boot / 微服务 实战项目;② 是否有高并发或分布式系统经验;③ 学校与项目质量。给出 A / B / C 评级、一句话理由,以及命中点与红旗;C 级直接淘汰。</textarea>
+              <span class="field-hint">提示词决定 AI 评级口径。变量 {{职位}} {{城市}} 会在运行时自动替换。</span>
             </div>
 
             <div class="field">
-              <label class="field-label" for="aiThreshold">达标分数阈值</label>
+              <label class="field-label" for="aiThreshold">达标评级</label>
               <div class="slider-row">
-                <input type="range" class="range" id="aiThreshold" min="60" max="95" value="80" step="1" aria-label="AI 达标分数阈值" />
-                <span class="threshold-badge" id="aiThresholdVal">80</span>
+                <select class="select" id="aiThreshold" aria-label="AI 达标评级" style="width:220px">
+                  <option value="A">仅 A 级 · 强匹配(最省时间)</option>
+                  <option value="B" selected>B 级及以上 · 均衡</option>
+                  <option value="C">全部保留 · C 级也跟进</option>
+                </select>
               </div>
-              <div class="threshold-scale"><span>宽松 60</span><span>均衡 78</span><span>严格 95</span></div>
-              <span class="field-hint" style="margin-top:var(--space-2)">仅对 AI 评分 ≥ <strong id="aiThresholdEcho" class="text-accent">80</strong> 分的候选人自动要简历并跟进。阈值越高越省时间,但触达更少。</span>
+              <span class="field-hint" style="margin-top:var(--space-2)">仅对 AI 评级达到 <strong id="aiThresholdEcho" class="text-accent">B 级及以上</strong> 的候选人自动要简历并跟进。要求越高越省时间,但触达更少。</span>
             </div>
 
             <div class="banner banner-info" style="margin-top:var(--space-4)">
@@ -1056,13 +1057,14 @@
     aiEnable.addEventListener("change", syncAi);
     syncAi();
 
-    const slider   = document.getElementById("aiThreshold");
-    const valBadge = document.getElementById("aiThresholdVal");
-    const echo     = document.getElementById("aiThresholdEcho");
-    slider.addEventListener("input", function () {
-      valBadge.textContent = slider.value;
-      echo.textContent = slider.value;
-    });
+    const aiThr = document.getElementById("aiThreshold");
+    const echo  = document.getElementById("aiThresholdEcho");
+    if (aiThr && echo) {
+      const TIER_TEXT = { A: "A 级", B: "B 级及以上", C: "C 级(全部保留)" };
+      aiThr.addEventListener("change", function () {
+        echo.textContent = TIER_TEXT[aiThr.value] || "B 级及以上";
+      });
+    }
 
     /* 10. 保存:校验(城市至少 1 个) → loading → 关闭 ──────────────── */
     const saveBtn   = document.getElementById("saveFilters");

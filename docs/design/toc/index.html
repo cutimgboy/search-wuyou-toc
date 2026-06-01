@@ -310,7 +310,7 @@
       </h2>
       <p class="lead">
         全套原型共用一份 <code>assets/app.css</code>(Linear 浅色基底,单一蓝强调,Inter 三档字重)。
-        每个页面都渲染成同一个 macOS 桌面窗口:左侧固定侧边栏 + 主内容区,右上角是设置(齿轮)与控制台(查看 Chrome 实况)。围绕以下五条原则展开:
+        每个页面都渲染成同一个 macOS 桌面窗口:左侧固定侧边栏 + 主内容区,右上角是设置(齿轮)与控制台(助手动作时间线)。围绕以下五条原则展开:
       </p>
 
       <div class="principles">
@@ -355,7 +355,7 @@
     <!-- ═══════════════════════════ Gallery ══════════════════════════════ -->
     <div class="gallery-head">
       <h2>页面画廊</h2>
-      <span class="count">9 个页面</span>
+      <span class="count">10 个页面</span>
       <span class="flow-hint">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M5 12h14M13 6l6 6-6 6"></path>
@@ -398,7 +398,7 @@
         file: 'home.html',
         chrome: '今日战报 · 寻源助手',
         title: '今日战报',
-        desc: '主页:今日打招呼 / 要简历 / 新简历的战报卡、运行状态、配额进度与最近动作。',
+        desc: '主页:打招呼 / 新简历 / 高分 / 待跟进 战报四数、常驻账号安全一行、今日新候选人速览,一个大开关启停自动寻源。',
       },
       {
         file: 'jobs.html',
@@ -410,31 +410,37 @@
         file: 'candidates.html',
         chrome: '候选人 · 寻源助手',
         title: '候选人',
-        desc: '候选人列表:AI 评分、沟通阶段、简历状态一栏看全,可批量跟进与下载。',
+        desc: '候选人批量列表:AI 评级(A/B/C 徽章 + 命中点/红旗)、沟通阶段、简历状态一栏看全,可批量下载 / 导出 / 跟进。',
       },
       {
         file: 'candidate-detail.html',
         chrome: '候选人详情 · 寻源助手',
         title: '候选人详情',
-        desc: '单个候选人:AI 评分拆解、简历预览、与 BOSS 的完整沟通时间线和下一步动作。',
+        desc: '单个候选人:AI 评级与命中点/红旗、BOSS 候选人画像与原始简历 PDF、完整沟通时间线和下一步动作。',
       },
       {
         file: 'plan.html',
         chrome: '寻源计划 · 寻源助手',
         title: '寻源计划',
-        desc: '一个总开关控制自动寻源:每日配额、活跃时段、打招呼节奏与风控阈值。',
+        desc: '自动寻源计划:可视化工作时段、每日上限滑块(配额三层口径)、各岗位配额分配与安全模式开关。开/暂停在今日战报。',
       },
       {
         file: 'logs.html',
         chrome: '寻源日志 · 寻源助手',
         title: '寻源日志',
-        desc: '逐条记录助手做过的每个动作与结果,出问题时按时间线回溯排查。',
+        desc: '逐条文字动作时间线记录助手每个动作与结果,含运行问题排查(错误类型分布 + 失败截图),按时间线回溯。',
       },
       {
         file: 'settings.html',
         chrome: '设置 · 寻源助手',
         title: '设置',
-        desc: 'Chrome 连接、BOSS 账号、AI 模型、本地数据与 PIN、风控策略的全局配置。',
+        desc: 'BOSS 账号、Chrome 连接、AI 模型(评级)、订阅与授权(离线宽限)、本地数据(pgdata)与 PIN 的全局配置。',
+      },
+      {
+        file: 'membership.html',
+        chrome: '会员 · 寻源助手',
+        title: '会员',
+        desc: '用量见顶引导:免费版功能全开(每周 100 次免费打招呼额度),到量提示升级;免费 vs 专业版对比 + 年付 ¥999 / 月付 ¥149,微信 / 支付宝下单即开通。',
       },
     ];
 

@@ -51,23 +51,25 @@
     .info-row .info-v { color: var(--fg); font-weight: var(--weight-emphasis); display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
     .masked { font-family: var(--font-mono); letter-spacing: 0.04em; color: var(--fg-2); }
 
-    /* AI 评分区 */
-    .score-block { display: flex; align-items: center; gap: var(--space-5); }
-    .ring-wrap { position: relative; width: 92px; height: 92px; flex-shrink: 0; }
-    .ring-wrap svg { transform: rotate(-90deg); }
-    .ring-wrap .ring-bg { stroke: var(--bg-sunken); }
-    .ring-wrap .ring-fg { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset var(--motion-base) var(--ease-standard); }
-    .ring-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; }
-    .ring-center .ring-num { font-size: var(--text-2xl); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.02em; line-height: 1; font-variant-numeric: tabular-nums; }
-    .ring-center .ring-cap { font-size: 10px; color: var(--meta); letter-spacing: 0.06em; text-transform: uppercase; margin-top: 2px; }
-    .score-dims { flex: 1; display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
-    .dim-row .dim-top { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 5px; }
-    .dim-row .dim-label { font-size: var(--text-sm); color: var(--fg-2); font-weight: var(--weight-emphasis); }
-    .dim-row .dim-val { font-size: var(--text-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
-    .dim-bar { height: 5px; background: var(--bg-sunken); border-radius: var(--radius-pill); overflow: hidden; }
-    .dim-bar > i { display: block; height: 100%; border-radius: var(--radius-pill); background: var(--accent); }
-    .dim-bar.warn > i { background: var(--warn-fill); }
-    .dim-bar.muted > i { background: var(--meta); }
+    /* AI 评级区(后端真实产出:tier A/B/C + reason + 命中点/红旗,无 0–100 数值分、无维度分) */
+    .tier-block { display: flex; align-items: center; gap: var(--space-4); }
+    .tier-lg { width: 56px; height: 52px; border-radius: var(--radius-md); display: grid; place-items: center; font-size: var(--text-2xl); font-weight: var(--weight-announce); letter-spacing: -0.02em; flex-shrink: 0; }
+    .tier-lg.a { background: var(--success-weak); color: var(--success); }
+    .tier-lg.b { background: var(--accent-weak); color: var(--accent-text); }
+    .tier-lg.c { background: var(--surface-active); color: var(--muted); }
+    .tier-meta { min-width: 0; }
+    .tier-label { font-size: var(--text-md); font-weight: var(--weight-announce); }
+    .tier-label.t-high { color: var(--success); }
+    .tier-label.t-mid  { color: var(--accent-text); }
+    .tier-label.t-low  { color: var(--muted); }
+    .tier-sub { font-size: var(--text-xs); color: var(--meta); margin-top: 2px; }
+    /* 命中点 / 红旗 列表 */
+    .fact-group { display: flex; flex-direction: column; gap: var(--space-2); }
+    .fact-row { display: flex; align-items: flex-start; gap: 8px; font-size: var(--text-sm); color: var(--fg-2); line-height: var(--leading-snug); }
+    .fact-row .fic { width: 18px; height: 18px; border-radius: var(--radius-xs); display: grid; place-items: center; flex-shrink: 0; margin-top: 1px; }
+    .fact-row .fic .icon { width: 12px; height: 12px; }
+    .fact-row.hit .fic { background: var(--success-weak); color: var(--success); }
+    .fact-row.flag .fic { background: var(--warn-weak); color: var(--warn); }
 
     .ai-note { font-size: var(--text-sm); color: var(--fg-2); line-height: var(--leading-body); background: var(--bg-sunken); border-radius: var(--radius-sm); padding: var(--space-3); }
     .ai-note .ai-note-head { display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--muted); font-weight: var(--weight-emphasis); margin-bottom: 5px; letter-spacing: 0.01em; }
@@ -195,7 +197,7 @@
       </div>
       <div class="titlebar-title">寻源助手 — 候选人详情</div>
       <div class="titlebar-right">
-        <button class="icon-btn" type="button" aria-label="控制台(查看 Chrome 实况)" title="控制台">
+        <button class="icon-btn" type="button" aria-label="控制台(助手动作时间线)" title="控制台">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
         </button>
         <button class="icon-btn" type="button" aria-label="设置" title="设置">
@@ -234,7 +236,6 @@
         <a class="nav-item" data-nav="plans" href="plan.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20V4"/></svg>
           <span>寻源计划</span>
-          <span class="nav-dot" aria-label="有更新"></span>
         </a>
         <a class="nav-item" data-nav="logs" href="logs.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
@@ -325,10 +326,10 @@
                   <span class="info-v">
                     <span class="masked">138••••6052</span>
                     <span class="tooltip">
-                      <button class="btn btn-ghost btn-icon btn-sm" type="button" aria-label="查看完整号码(扣 1 次配额)" id="revealPhone">
+                      <button class="btn btn-ghost btn-icon btn-sm" type="button" aria-label="显示完整号码" id="revealPhone">
                         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
                       </button>
-                      <span class="tip">查看完整号码 · 扣 1 次曝光配额</span>
+                      <span class="tip">显示完整号码 · 仅本地隐私遮罩</span>
                     </span>
                   </span>
                 </div>
@@ -338,42 +339,32 @@
             <!-- AI 评分卡 -->
             <section class="card">
               <div class="card-head">
-                <h3>AI 匹配评分</h3>
+                <h3>AI 匹配评级</h3>
                 <span class="card-head-actions">
-                  <span class="badge badge-accent">综合 87</span>
+                  <span class="badge badge-success">A 级</span>
                 </span>
               </div>
               <div class="card-body stack-4">
-                <div class="score-block">
-                  <div class="ring-wrap" role="img" aria-label="AI 综合评分 87 分,满分 100">
-                    <svg width="92" height="92" viewBox="0 0 92 92">
-                      <circle class="ring-bg" cx="46" cy="46" r="40" stroke-width="8" fill="none"/>
-                      <circle class="ring-fg" cx="46" cy="46" r="40" stroke-width="8" fill="none"
-                              stroke-dasharray="251.3" stroke-dashoffset="32.7" id="scoreRing"/>
-                    </svg>
-                    <div class="ring-center">
-                      <span class="ring-num">87</span>
-                      <span class="ring-cap">综合</span>
-                    </div>
+                <div class="tier-block">
+                  <span class="tier-lg a" role="img" aria-label="AI 评级 A,强烈推荐">A</span>
+                  <div class="tier-meta">
+                    <div class="tier-label t-high">强匹配 · 强烈推荐</div>
+                    <div class="tier-sub">基于 BOSS 候选人画像与岗位要求评估</div>
                   </div>
+                </div>
 
-                  <div class="score-dims">
-                    <div class="dim-row">
-                      <div class="dim-top"><span class="dim-label">岗位匹配</span><span class="dim-val">92</span></div>
-                      <div class="dim-bar"><i style="width:92%"></i></div>
-                    </div>
-                    <div class="dim-row">
-                      <div class="dim-top"><span class="dim-label">经验深度</span><span class="dim-val">88</span></div>
-                      <div class="dim-bar"><i style="width:88%"></i></div>
-                    </div>
-                    <div class="dim-row">
-                      <div class="dim-top"><span class="dim-label">学历背景</span><span class="dim-val">80</span></div>
-                      <div class="dim-bar muted"><i style="width:80%"></i></div>
-                    </div>
-                    <div class="dim-row">
-                      <div class="dim-top"><span class="dim-label">活跃度</span><span class="dim-val">71</span></div>
-                      <div class="dim-bar warn"><i style="width:71%"></i></div>
-                    </div>
+                <div class="fact-group">
+                  <div class="fact-row hit">
+                    <span class="fic"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+                    React + TypeScript 技术栈高度对口,核心要求全部命中
+                  </div>
+                  <div class="fact-row hit">
+                    <span class="fic"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+                    中型团队前端负责人,主导过组件库与性能优化
+                  </div>
+                  <div class="fact-row flag">
+                    <span class="fic"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
+                    活跃度偏低,近 14 天未刷新简历
                   </div>
                 </div>
 
@@ -522,7 +513,7 @@
                 <!-- 系统状态:已存到本地 -->
                 <div class="tl-system">
                   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
-                  寻源助手已把简历保存到本地 · 触发 AI 评分(87)
+                  寻源助手已把简历保存到本地 · AI 评级 A
                 </div>
 
                 <!-- 手动消息(用户自己发的,区分自动) -->
@@ -553,16 +544,36 @@
             <!-- 简历预览(可折叠) -->
             <section class="card">
               <div class="card-head resume-head" id="resumeHead" role="button" tabindex="0" aria-expanded="true" aria-controls="resumePanel">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;color:var(--muted)"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                <h3>简历预览</h3>
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;color:var(--muted)"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
+                <h3>候选人画像</h3>
                 <span class="card-head-actions">
-                  <span class="tag">已下载到本地</span>
+                  <span class="tag">来自 BOSS 卡片</span>
                   <svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px"><polyline points="6 9 12 15 18 9"/></svg>
                 </span>
               </div>
 
               <div class="resume-panel" id="resumePanel">
                 <div class="resume-body">
+
+                  <!-- 原始简历 PDF:后端只存原始文件,不解析正文;以下结构化内容来自 BOSS 候选人卡片画像 -->
+                  <div class="attach" style="max-width:none">
+                    <span class="file-ic">
+                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                    </span>
+                    <div class="file-main">
+                      <div class="file-name">张晓宇-高级前端.pdf</div>
+                      <div class="file-sub">PDF · 2.4 MB · 已存到本地 ~/简历库</div>
+                    </div>
+                    <div class="attach-actions">
+                      <button class="btn btn-secondary btn-sm" type="button" id="openPdfBtn">
+                        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                        打开 PDF
+                      </button>
+                    </div>
+                  </div>
+                  <p class="text-xs text-meta" style="margin:0">下方为 BOSS 候选人卡片的结构化画像字段,<b>非简历 PDF 正文解析</b>;完整内容请打开上方 PDF。</p>
+
+                  <div class="divider"></div>
 
                   <!-- 教育经历 -->
                   <div class="rs-section">
@@ -721,21 +732,6 @@
     (function () {
       "use strict";
 
-      /* ── 评分大环:进场时根据分数计算 dashoffset(无障碍/演示) ── */
-      var ring = document.getElementById("scoreRing");
-      if (ring) {
-        var R = 40, C = 2 * Math.PI * R;     // ≈ 251.3
-        var score = 87;
-        ring.setAttribute("stroke-dasharray", C.toFixed(1));
-        // 初始满偏移 → 下一帧填充到目标,触发过渡动画
-        ring.setAttribute("stroke-dashoffset", C.toFixed(1));
-        requestAnimationFrame(function () {
-          requestAnimationFrame(function () {
-            ring.setAttribute("stroke-dashoffset", (C * (1 - score / 100)).toFixed(1));
-          });
-        });
-      }
-
       /* ── 简历预览折叠展开 ── */
       var resumeHead = document.getElementById("resumeHead");
       var resumePanel = document.getElementById("resumePanel");
@@ -863,7 +859,7 @@
         });
       }
 
-      /* ── 查看完整号码:打码 → 揭示(演示曝光配额扣减) ── */
+      /* ── 显示完整号码:本地隐私遮罩切换(号码本就明文存于本地,不扣任何配额) ── */
       var revealPhone = document.getElementById("revealPhone");
       if (revealPhone) {
         revealPhone.addEventListener("click", function () {

@@ -268,7 +268,7 @@
       </div>
       <div class="titlebar-title">寻源助手 — 寻源计划</div>
       <div class="titlebar-right">
-        <button class="icon-btn" type="button" aria-label="控制台(查看 Chrome 实况)" title="控制台">
+        <button class="icon-btn" type="button" aria-label="控制台(助手动作时间线)" title="控制台">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
         </button>
         <button class="icon-btn" type="button" aria-label="设置" title="设置">
@@ -307,7 +307,6 @@
         <a class="nav-item" data-nav="plans" href="plan.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20V4"/></svg>
           <span>寻源计划</span>
-          <span class="nav-dot" aria-label="有更新"></span>
         </a>
         <a class="nav-item" data-nav="logs" href="logs.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
@@ -341,10 +340,10 @@
             <span class="run-pill-dot" aria-hidden="true"></span>
             <span id="runPillText">运行中</span>
           </span>
-          <button class="btn btn-secondary" id="toggleRunBtn" type="button">
-            <svg class="icon" id="toggleRunIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
-            <span id="toggleRunLabel">暂停</span>
-          </button>
+          <a class="btn btn-ghost btn-sm" href="home.html" title="自动寻源的开 / 暂停统一在今日战报控制">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h4l2 5 4-12 2 7h6"/></svg>
+            去今日战报开 / 暂停
+          </a>
         </div>
       </div>
 
@@ -353,8 +352,8 @@
         <div class="banner banner-warn" id="quotaBanner" style="margin-bottom: var(--space-5);" role="alert">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           <div class="banner-body">
-            <div class="banner-title">配额接近用完 · 今日剩余 7 次打招呼</div>
-            <div class="text-sm">BOSS 单日主动打招呼上限约 100 次。助手已为你留出安全余量,达到上限后会自动停手,明早按时段恢复。</div>
+            <div class="banner-title">今日打招呼配额接近上限 · 剩余 3 次</div>
+            <div class="text-sm">你设定的每日上限 30 次即将用完(已打招呼 27);BOSS 平台日配额约 100 次仍有余量——<b>先撞到哪个就停哪个</b>。达到上限后助手自动停手,明早按时段恢复。</div>
           </div>
           <div class="banner-actions">
             <button class="btn btn-sm btn-secondary" type="button" id="openSafeFromBanner">开启安全模式</button>
@@ -563,12 +562,15 @@
                   </div>
                   <div class="limit-row">
                     <input class="slider" type="range" id="limitSlider"
-                           min="5" max="80" step="5" value="30"
+                           min="5" max="50" step="5" value="30"
                            aria-labelledby="limitLabel" aria-valuetext="30 次每天" />
                   </div>
                   <div class="row-between text-meta text-xs" style="margin-top: 6px;">
                     <span class="tabular">5</span>
-                    <span id="limitCeiling" class="tabular">上限 80</span>
+                    <span id="limitCeiling" class="tabular">上限 50 · App 安全硬阀</span>
+                  </div>
+                  <div class="text-xs text-meta" style="margin-top: var(--space-2); line-height: var(--leading-snug);">
+                    实际打招呼上限取三者最小:① 你设的每日上限(此滑块,= 各岗位分配之和)· ② App 安全硬阀 50/天 · ③ BOSS 平台日配额约 100。<b>先撞到哪个就停哪个。</b>
                   </div>
                 </div>
 
@@ -586,7 +588,7 @@
                       </label>
                     </div>
                     <p class="text-sm text-muted" id="safeDesc">
-                      开启后采用更保守的参数:延迟更长、每日上限更低、工作时段更短,降低 BOSS 风控指纹。新账号或近期被限流时建议开启。
+                      开启后采用更保守的参数:打招呼间隔翻倍、每日上限下调到 25 次、页面停留更长,降低 BOSS 风控指纹。新账号或近期被限流时建议开启。
                     </p>
                   </div>
                 </div>
@@ -921,35 +923,8 @@
       const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
       const body = document.body;
 
-      /* ── 1. 全局暂停 / 恢复 ───────────────────────────────────────── */
-      const runPill = $("#runPill");
-      const runText = $("#runPillText");
-      const runBtn = $("#toggleRunBtn");
-      const runLabel = $("#toggleRunLabel");
-      const runIcon = $("#toggleRunIcon");
-      const asideStatus = $("#asideStatus");
-      const ICON_PAUSE = '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>';
-      const ICON_PLAY = '<polygon points="6 4 20 12 6 20 6 4"/>';
-      let running = true;
-
-      function renderRun() {
-        if (running) {
-          runPill.dataset.state = "running";
-          runText.textContent = "运行中";
-          runLabel.textContent = "暂停";
-          runIcon.innerHTML = ICON_PAUSE;
-          asideStatus.className = "status-dot running";
-          asideStatus.textContent = "寻源中";
-        } else {
-          runPill.dataset.state = "paused";
-          runText.textContent = "已暂停";
-          runLabel.textContent = "恢复";
-          runIcon.innerHTML = ICON_PLAY;
-          asideStatus.className = "status-dot paused";
-          asideStatus.textContent = "已暂停";
-        }
-      }
-      runBtn.addEventListener("click", () => { running = !running; renderRun(); });
+      /* ── 1. 运行状态 pill:只读镜像 ──────────────────────────────────
+         开 / 暂停主开关统一在「今日战报」,此处 pill 仅反映 /api/runtime-state,不在本页操作。*/
 
       /* ── 2. 每日上限滑块 ──────────────────────────────────────────── */
       const slider = $("#limitSlider");
@@ -1032,17 +1007,17 @@
       function applySafe(on) {
         body.classList.toggle("is-safe", on);
         if (on) {
-          // 收紧:上限封顶 40,延迟翻倍,午间静默更长(文案已在 safe-note 体现)
+          // 安全模式(§9.2):每日上限下调到 25,打招呼间隔翻倍,页面停留更长
           limitBeforeSafe = +slider.value;
-          slider.max = "40";
-          limitCeiling.textContent = "上限 40";
-          if (+slider.value > 20) slider.value = "20";
+          slider.max = "25";
+          limitCeiling.textContent = "上限 25 · 安全模式";
+          if (+slider.value > 25) slider.value = "25";
           advGap.textContent = "180 – 360 秒";
           advHourly.textContent = "4 次";
           advDwell.textContent = "8 – 15 秒";
         } else {
-          slider.max = "80";
-          limitCeiling.textContent = "上限 80";
+          slider.max = "50";
+          limitCeiling.textContent = "上限 50 · App 安全硬阀";
           slider.value = String(limitBeforeSafe);
           advGap.textContent = "90 – 180 秒";
           advHourly.textContent = "8 次";
@@ -1154,7 +1129,6 @@
       });
 
       /* ── 初始绘制 ───────────────────────────────────────────────── */
-      renderRun();
       paintSlider();
     })();
   </script>

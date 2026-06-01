@@ -248,7 +248,7 @@
       </div>
       <div class="titlebar-title">寻源助手 — 设置</div>
       <div class="titlebar-right">
-        <button class="icon-btn" type="button" aria-label="控制台(查看 Chrome 实况)" title="控制台">
+        <button class="icon-btn" type="button" aria-label="控制台(助手动作时间线)" title="控制台">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
         </button>
         <button class="icon-btn" type="button" aria-label="设置" title="设置" aria-current="page">
@@ -287,7 +287,6 @@
         <a class="nav-item" data-nav="plans" href="plan.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20V4"/></svg>
           <span>寻源计划</span>
-          <span class="nav-dot" aria-label="有更新"></span>
         </a>
         <a class="nav-item" data-nav="logs" href="logs.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
@@ -578,7 +577,7 @@
             <!-- ── 智能筛选 / LLM ────────────────────────────────────── -->
             <section class="settings-panel" data-spanel="llm" aria-label="智能筛选与 LLM 设置">
               <h2>智能筛选 / LLM</h2>
-              <p class="panel-lead">用大模型给候选人打分、判断是否匹配岗位。Key 仅保存在本机,请求直连模型服务商,不经过寻源助手服务器。</p>
+              <p class="panel-lead">用大模型给候选人评级(A / B / C)、判断是否匹配岗位。Key 仅保存在本机,请求直连模型服务商,不经过寻源助手服务器。</p>
 
               <div class="panel set-card">
                 <div class="set-card-head">
@@ -647,8 +646,8 @@
                 </div>
                 <div class="set-row">
                   <div class="set-main">
-                    <div class="set-label">抓到简历后自动评分</div>
-                    <div class="set-desc">每份新简历自动调用模型打 0–100 分并给出匹配理由。</div>
+                    <div class="set-label">抓到简历后自动评级</div>
+                    <div class="set-desc">每份新简历自动调用模型评 A / B / C 级,并给出命中点与红旗。</div>
                   </div>
                   <div class="set-aside">
                     <label class="switch">
@@ -659,12 +658,15 @@
                 </div>
                 <div class="set-row">
                   <div class="set-main">
-                    <div class="set-label">低于此分不再继续跟进</div>
-                    <div class="set-desc">分数低于阈值的候选人标记为"暂不合适",不自动要简历 / 跟进。</div>
+                    <div class="set-label">低于此评级不再继续跟进</div>
+                    <div class="set-desc">评级低于阈值的候选人标记为"暂不合适",不自动要简历 / 跟进。</div>
                   </div>
                   <div class="set-aside">
-                    <input class="input" type="number" value="60" min="0" max="100" style="width: 84px; text-align: center" aria-label="评分阈值" />
-                    <span class="text-muted text-sm">分</span>
+                    <select class="select" style="width: 140px" aria-label="评级阈值">
+                      <option>仅跟进 A 级</option>
+                      <option selected>B 级及以上</option>
+                      <option>全部跟进</option>
+                    </select>
                   </div>
                 </div>
               </div>
@@ -704,6 +706,26 @@
                   <div>
                     <div class="smg-label">订单号</div>
                     <div class="smg-value mono" style="font-size: var(--text-sm)">XYZS-2026-0517</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel set-card">
+                <div class="set-card-head">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+                  <span class="section-label">授权校验</span>
+                  <div class="head-aside">
+                    <span class="badge badge-success"><span class="dot"></span>已校验</span>
+                  </div>
+                </div>
+                <div class="set-row">
+                  <div class="set-main">
+                    <div class="set-label">联网校验授权</div>
+                    <div class="set-desc">每 24 小时静默校验一次订阅状态。断网也能继续用,最多离线 7 天;超过后降级为「只读历史」(候选人可看、自动寻源暂停),联网后立即恢复。</div>
+                  </div>
+                  <div class="set-aside" style="text-align:right">
+                    <div class="text-sm w-medium text-fg">上次校验 2 小时前</div>
+                    <div class="text-xs text-meta" style="margin-top:2px">离线宽限剩余 7 天</div>
                   </div>
                 </div>
               </div>
@@ -835,7 +857,7 @@
             <!-- ── 数据与隐私 ─────────────────────────────────────────── -->
             <section class="settings-panel" data-spanel="data" aria-label="数据与隐私设置">
               <h2>数据与隐私</h2>
-              <p class="panel-lead">候选人、简历、寻源计划全部存在你本机的 SQLite 数据库里,不上传云端。你完全掌控这些数据。</p>
+              <p class="panel-lead">候选人、简历、寻源计划全部存在你本机的内置数据库(pgdata 目录)里,不上传云端。你完全掌控这些数据。</p>
 
               <div class="panel set-card">
                 <div class="set-card-head">
@@ -854,7 +876,7 @@
                   <div class="row text-meta text-xs" style="gap: var(--space-4)">
                     <span class="row" style="gap: 5px"><span class="w-medium text-2">候选人</span> 128</span>
                     <span class="row" style="gap: 5px"><span class="w-medium text-2">简历文件</span> 96 份 · 214 MB</span>
-                    <span class="row" style="gap: 5px"><span class="w-medium text-2">数据库</span> 38 MB</span>
+                    <span class="row" style="gap: 5px"><span class="w-medium text-2">数据库(pgdata)</span> 38 MB</span>
                   </div>
                 </div>
               </div>
@@ -876,7 +898,7 @@
                 <div class="set-row">
                   <div class="set-main">
                     <div class="set-label">完整备份</div>
-                    <div class="set-desc">打包数据库与简历文件为 <span class="mono">.sbk</span> 备份包,换电脑时一键恢复。</div>
+                    <div class="set-desc">打包 pgdata 与简历文件为 <span class="mono">.sbk</span> 归档,用于本机存档或导入到新机(换机授权另走「自助迁移」)。</div>
                   </div>
                   <div class="set-aside">
                     <button class="btn btn-secondary btn-sm" id="backup" type="button">导出备份</button>
