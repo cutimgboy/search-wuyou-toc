@@ -1,0 +1,885 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1180, initial-scale=1" />
+  <meta name="color-scheme" content="light" />
+  <meta name="description" content="个人中心 — 账号、会员与权益、用量、订单与发票、设备都在这里。云端账号(手机号)统一承载会员与计费。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/app.css" />
+  <title>个人中心 · 寻源助手</title>
+
+  <style>
+    /* ── 页面专属:仅排布 / 锚点定位,颜色·间距·圆角全部走 app.css 变量 ── */
+
+    /* 锚点滚动定位:留出标题栏 + 锚点 tabs 的高度,避免被遮 */
+    [id="account"], [id="membership"], [id="usage"], [id="orders"], [id="devices"] { scroll-margin-top: var(--space-8); }
+
+    /* 锚点 tabs 顶部吸附,跟随主内容滚动 */
+    .acc-anchors { position: sticky; top: 0; z-index: 10; background: var(--bg); margin-bottom: var(--space-1); }
+    .acc-anchors .tab { text-decoration: none; }
+
+    /* 左主列分区之间的纵向节奏 */
+    .acc-main { display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }
+    .sec-title { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); }
+    .sec-title h2 { font-size: var(--text-lg); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.01em; }
+
+    /* 账号信息卡:头像 + 身份 + 操作 */
+    .acc-id-row { display: flex; align-items: center; gap: var(--space-4); }
+    .acc-id-row .acc-id-main { min-width: 0; flex: 1; }
+    .acc-id-name { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+    .acc-id-phone { color: var(--muted); font-weight: var(--weight-regular); font-size: var(--text-base); }
+    .acc-id-sub { font-size: var(--text-sm); color: var(--meta); margin-top: 4px; }
+
+    /* 7 日迷你用量条(.spark 在 app.css 未定义,页面内实现;视觉走变量)*/
+    .spark { display: flex; align-items: flex-end; gap: 5px; height: 44px; margin-top: var(--space-3); }
+    .spark .spark-bar { flex: 1; min-width: 8px; border-radius: 3px 3px 0 0; background: var(--accent-weak-2); transition: background var(--motion-fast) var(--ease-standard); }
+    .spark .spark-bar.is-today { background: var(--accent); }
+    .spark .spark-bar.is-warn { background: var(--warn-fill); }
+    .spark-legend { display: flex; justify-content: space-between; margin-top: 6px; font-size: 11px; color: var(--meta); }
+    .spark-legend span { flex: 1; text-align: center; }
+
+    /* 设备空槽位(虚线,呼应 settings)*/
+    .device-slot { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px dashed var(--border-strong); border-radius: var(--radius-md); color: var(--meta); margin: var(--space-2) var(--space-4) 0; }
+    .device-slot .icon { width: 18px; height: 18px; color: var(--meta); flex-shrink: 0; }
+    .device-ico { width: 36px; height: 36px; border-radius: var(--radius-md); display: grid; place-items: center; background: var(--bg-sunken); color: var(--muted); flex-shrink: 0; }
+    .device-ico .icon { width: 18px; height: 18px; }
+    .device-main { min-width: 0; flex: 1; }
+    .device-name { font-size: var(--text-base); font-weight: var(--weight-emphasis); color: var(--fg); }
+    .device-meta { font-size: var(--text-sm); color: var(--muted); margin-top: 2px; }
+
+    /* 危险/数据区:中性边框,克制 */
+    .danger-zone { border-color: var(--border-strong); }
+    .danger-row { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-5); }
+    .danger-row + .danger-row { border-top: 1px solid var(--border-soft); }
+    .danger-row .dr-text { min-width: 0; flex: 1; }
+    .danger-row .dr-title { font-size: var(--text-base); font-weight: var(--weight-emphasis); color: var(--fg); }
+    .danger-row .dr-sub { font-size: var(--text-sm); color: var(--muted); margin-top: 2px; line-height: var(--leading-snug); }
+
+    /* 右栏摘要卡内部排布 */
+    .summary-head { display: flex; align-items: center; gap: var(--space-3); }
+    .summary-head .sh-main { min-width: 0; }
+    .summary-head .sh-name { font-size: var(--text-base); font-weight: var(--weight-announce); color: var(--fg); }
+    .summary-metric + .summary-metric { margin-top: var(--space-4); }
+
+    /* details 折叠「查看权益明细」(专业版)— 走变量,无新色 */
+    .benefit-fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--accent-text); padding: var(--space-2) 0; }
+    .benefit-fold > summary::-webkit-details-marker { display: none; }
+    .benefit-fold > summary .chev { width: 15px; height: 15px; transition: transform var(--motion-fast) var(--ease-standard); }
+    .benefit-fold[open] > summary .chev { transform: rotate(180deg); }
+
+    /* 价格卡说明删除线 */
+    .co-was { text-decoration: line-through; color: var(--meta); font-size: var(--text-sm); margin-left: var(--space-2); font-variant-numeric: tabular-nums; }
+
+    /* 顶部 plan 演示切换(原型用:免费版 / 专业版 两态)*/
+    .plan-toggle { display: inline-flex; gap: 2px; padding: 3px; background: var(--bg-sunken); border-radius: var(--radius-md); }
+    .plan-toggle button { border: 0; background: transparent; height: 26px; padding: 0 var(--space-3); border-radius: var(--radius-sm); font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--muted); cursor: pointer; }
+    .plan-toggle button.is-active { background: var(--surface); color: var(--fg); box-shadow: var(--shadow-xs); }
+
+    /* 仅在对应方案显示 */
+    body[data-tier="free"] .pro-only { display: none; }
+    body[data-tier="pro"]  .free-only { display: none; }
+
+    /* 轻量 toast(app.css 无 .toast,页面专属)*/
+    .toast { position: fixed; left: 50%; bottom: var(--space-6); transform: translateX(-50%) translateY(12px); display: flex; align-items: center; gap: var(--space-2); max-width: 420px; padding: var(--space-3) var(--space-4); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-lg, var(--shadow-md)); color: var(--fg); font-size: var(--text-sm); opacity: 0; pointer-events: none; z-index: 60; transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out); }
+    .toast.is-show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .toast .toast-ic { width: 18px; height: 18px; flex-shrink: 0; color: var(--success); }
+  </style>
+</head>
+<body data-page="account" data-tier="free">
+  <div class="app">
+    <!-- ── macOS 标题栏 ── -->
+    <header class="titlebar">
+      <div class="traffic" aria-hidden="true">
+        <span class="dot close"></span><span class="dot min"></span><span class="dot max"></span>
+      </div>
+      <div class="titlebar-title">寻源助手 — 个人中心</div>
+      <div class="titlebar-right">
+        <button class="icon-btn" type="button" aria-label="控制台(助手动作时间线)" title="控制台">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
+        </button>
+        <a class="icon-btn" href="settings.html" aria-label="设置" title="设置">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </a>
+      </div>
+    </header>
+
+    <!-- ── 侧边栏 ── -->
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </span>
+        <span class="grow">
+          <span class="brand-name" style="display:block">寻源助手</span>
+          <span class="brand-sub">帮你在 BOSS 自动找人</span>
+        </span>
+      </div>
+
+      <nav class="nav" aria-label="主导航">
+        <a class="nav-item" data-nav="report" href="home.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h4l2 5 4-12 2 7h6"/></svg>
+          <span>今日战报</span>
+        </a>
+        <a class="nav-item" data-nav="jobs" href="jobs.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+          <span>职位</span>
+          <span class="nav-count">6</span>
+        </a>
+        <a class="nav-item" data-nav="candidates" href="candidates.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
+          <span>候选人</span>
+          <span class="nav-count">128</span>
+        </a>
+        <a class="nav-item" data-nav="plans" href="plan.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20V4"/></svg>
+          <span>寻源计划</span>
+        </a>
+        <a class="nav-item" data-nav="logs" href="logs.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          <span>运行记录</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-spacer"></div>
+
+      <div class="sidebar-foot" style="position:relative">
+        <!-- 进入个人中心时该行高亮:.account 无 .is-active 样式,页面内用 accent-weak 直接点亮 -->
+        <a class="account is-active" href="account.html" aria-current="page" aria-label="个人中心(当前页)" style="text-decoration:none;background:var(--accent-weak);border-color:transparent">
+          <span class="avatar avatar-sm c1">王</span>
+          <span class="grow">
+            <span class="account-name">王超</span>
+            <span class="account-meta free-only">免费版 · 本周 92/100</span>
+            <span class="account-meta pro-only">专业版 · 不限额度</span>
+          </span>
+          <button class="btn btn-ghost btn-icon" type="button" id="accountMenuBtn" aria-label="账号菜单" aria-haspopup="true" aria-expanded="false" style="padding:4px;margin:-4px -2px -4px 0">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
+          </button>
+        </a>
+        <div class="menu" id="accountMenu" hidden role="menu" style="position:absolute;left:var(--space-3);right:var(--space-3);bottom:calc(100% + var(--space-1));z-index:30">
+          <a class="menu-item" href="account.html" role="menuitem">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            个人中心
+          </a>
+          <a class="menu-item" href="account.html#membership" role="menuitem">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            会员与权益
+          </a>
+          <div class="menu-sep"></div>
+          <button class="menu-item danger" type="button" data-open-modal="logoutModal" role="menuitem">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            退出登录
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ── 主内容区 ── -->
+    <main class="main" id="page">
+      <div class="page-head">
+        <div class="page-title">
+          <h1>个人中心</h1>
+          <span class="page-sub">账号、会员与用量都在这里</span>
+        </div>
+        <div class="page-actions">
+          <!-- 原型演示用:切换免费版 / 专业版两态(真实环境由云端会员状态决定)-->
+          <div class="plan-toggle" role="group" aria-label="演示:方案状态切换">
+            <button type="button" class="is-active" data-set-tier="free">免费版视角</button>
+            <button type="button" data-set-tier="pro">专业版视角</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 用量见顶 banner:仅免费版接近上限时出现(从 membership 迁来)-->
+      <div class="page-body" style="display:flex;flex-direction:column;gap:0">
+        <div class="banner banner-warn free-only" role="status" style="margin-bottom:var(--space-5)">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <div class="banner-body">
+            <div class="banner-title">本周免费额度快用完了 · 还剩 8 次打招呼</div>
+            <span class="text-sm text-2">用完后本周自动寻源会暂停打招呼(其它功能照常用),下周一 00:00 自动恢复。升级专业版即刻解除上限。</span>
+          </div>
+          <div class="banner-actions">
+            <a class="btn btn-sm btn-secondary" href="#membership">升级专业版</a>
+          </div>
+        </div>
+
+        <!-- ── 主体:左主列 + 右摘要栏 ── -->
+        <div class="acc-grid">
+
+          <!-- ════ 左主列 ════ -->
+          <div class="acc-main">
+
+            <!-- 锚点导航(既有 .tabs,点击平滑滚动定位)-->
+            <div class="acc-anchors">
+              <nav class="tabs" aria-label="个人中心分区">
+                <a class="tab is-active" href="#account" data-anchor="account">账号</a>
+                <a class="tab" href="#membership" data-anchor="membership">会员权益</a>
+                <a class="tab" href="#usage" data-anchor="usage">用量</a>
+                <a class="tab" href="#orders" data-anchor="orders">订单与发票</a>
+                <a class="tab" href="#devices" data-anchor="devices">设备</a>
+              </nav>
+            </div>
+
+            <!-- ① 账号信息 -->
+            <section id="account" aria-label="账号信息">
+              <div class="card card-pad">
+                <div class="acc-id-row">
+                  <span class="avatar avatar-xl avatar-round avatar-ring c1" aria-hidden="true">王</span>
+                  <span class="acc-id-main">
+                    <span class="acc-id-name">
+                      <span class="text-lg w-strong text-fg">王超</span>
+                      <span class="acc-id-phone tabular">138****6621</span>
+                      <span class="badge badge-accent free-only">免费版</span>
+                      <span class="badge badge-accent pro-only">专业版</span>
+                    </span>
+                    <span class="acc-id-sub">注册于 2025-08 · 云端账号,跨设备同步会员与计费</span>
+                  </span>
+                  <button class="btn btn-secondary" type="button" data-open-modal="rebindModal">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+                    修改手机号
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <!-- ② 会员与权益(迁自 membership)-->
+            <section id="membership" aria-label="会员与权益">
+              <div class="sec-title">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;color:var(--accent)"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                <h2>会员与权益</h2>
+              </div>
+
+              <!-- 用量 hero -->
+              <section class="card usage-hero card-pad" style="margin-bottom:var(--space-4)">
+                <div class="usage-top">
+                  <span class="row" style="gap:var(--space-3);align-items:center">
+                    <span class="avatar avatar-lg avatar-round c1" aria-hidden="true">王</span>
+                    <span class="grow">
+                      <span class="text-md w-strong text-fg free-only">免费版</span>
+                      <span class="text-md w-strong text-fg pro-only">专业版</span>
+                      <div class="text-sm text-muted free-only" style="margin-top:2px">功能全开,无时间限制 · 每周有 100 次免费打招呼额度</div>
+                      <div class="text-sm text-muted pro-only" style="margin-top:2px">不限打招呼额度(受 BOSS 平台每日上限) · 有效期至 2027-05-30</div>
+                    </span>
+                  </span>
+                  <span class="badge badge-neutral free-only">免费</span>
+                  <span class="badge badge-accent pro-only">专业版 · 生效中</span>
+                </div>
+
+                <!-- 免费版:用量大数字 + 进度 -->
+                <div class="free-only">
+                  <div class="usage-figures">
+                    <span class="uf-num">92</span>
+                    <span class="uf-den">/ 100</span>
+                    <span class="uf-cap" style="margin-left:var(--space-2)">本周免费打招呼 · 仅剩 8 次</span>
+                  </div>
+                  <div class="progress warn" role="progressbar" aria-valuenow="92" aria-valuemin="0" aria-valuemax="100" aria-label="本周免费额度已用 92%" style="margin-top:var(--space-2)">
+                    <span class="bar" style="width:92%"></span>
+                  </div>
+                  <div class="text-xs text-meta" style="margin-top:6px">额度每周一 00:00 重置 · 已自动放慢节奏以留出安全余量</div>
+                </div>
+
+                <!-- 专业版:自动续费开关 + 续费/升级 -->
+                <div class="pro-only">
+                  <div class="row" style="justify-content:space-between;gap:var(--space-4);flex-wrap:wrap">
+                    <span class="text-sm text-2">已是专业版 · 有效期至 <b class="text-fg tabular">2027-05-30</b></span>
+                    <label class="switch" for="autoRenew">
+                      <input type="checkbox" id="autoRenew" checked />
+                      <span class="track"><span class="thumb"></span></span>
+                      <span class="switch-label">到期自动续费</span>
+                    </label>
+                  </div>
+                </div>
+
+                <!-- 不锁功能说明条(改蓝调)-->
+                <div class="nolock">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;color:var(--accent);flex-shrink:0;margin-top:1px"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span class="nl-text"><b>免费版不锁任何功能</b>:寻源、AI 评级、批量下载、导出全都能用。免费版只是每周有 100 次打招呼额度;升级后这个上限解除,其余完全一样。</span>
+                </div>
+
+                <div class="row" style="gap:var(--space-3)">
+                  <a class="btn btn-primary free-only" href="#planPrice">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                    升级专业版,解除额度上限
+                  </a>
+                  <button class="btn btn-soft pro-only" type="button" data-open-modal="renewModal">续费 / 升级</button>
+                </div>
+              </section>
+
+              <!-- 免费版:完整对比表 -->
+              <section class="card free-only" id="planCompare">
+                <div class="card-head"><h3>免费版 vs 专业版</h3></div>
+                <div class="card-body" style="padding:0">
+                  <table class="compare">
+                    <thead>
+                      <tr>
+                        <th>能力</th>
+                        <th class="col-c">免费版</th>
+                        <th class="col-pro">专业版</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td class="feat">每周打招呼额度</td>
+                        <td class="col-c">100 次/周</td>
+                        <td class="col-pro">不限(受 BOSS 平台每日上限)</td>
+                      </tr>
+                      <tr>
+                        <td class="feat">在招职位数</td>
+                        <td class="col-c">3 个</td>
+                        <td class="col-pro">不限</td>
+                      </tr>
+                      <tr>
+                        <td class="feat">AI 评级(A/B/C)</td>
+                        <td class="col-c"><span class="ic-yes"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px"><polyline points="20 6 9 17 4 12"/></svg></span></td>
+                        <td class="col-pro"><span class="ic-yes"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px"><polyline points="20 6 9 17 4 12"/></svg></span></td>
+                      </tr>
+                      <tr>
+                        <td class="feat">简历下载 / Excel 导出</td>
+                        <td class="col-c"><span class="ic-yes"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px"><polyline points="20 6 9 17 4 12"/></svg></span></td>
+                        <td class="col-pro"><span class="ic-yes"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px"><polyline points="20 6 9 17 4 12"/></svg></span></td>
+                      </tr>
+                      <tr>
+                        <td class="feat">同时登录设备</td>
+                        <td class="col-c">1 台</td>
+                        <td class="col-pro">2 台</td>
+                      </tr>
+                      <tr>
+                        <td class="feat">客服</td>
+                        <td class="col-c">社群</td>
+                        <td class="col-pro">优先 1v1</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <!-- 免费版:定价卡(年付推荐)-->
+              <section class="price-card is-rec free-only" id="planPrice" style="margin-top:var(--space-4)">
+                <div class="row" style="justify-content:space-between;align-items:flex-start;margin-bottom:var(--space-3)">
+                  <span class="grow">
+                    <div class="row" style="gap:var(--space-2)">
+                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;color:var(--accent-text)"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                      <span class="w-strong text-fg" style="font-size:var(--text-md)">升级专业版</span>
+                    </div>
+                    <p class="text-sm text-2" style="margin-top:4px">解除每周打招呼额度上限,功能与免费版一致,只是跑得更尽兴。</p>
+                  </span>
+                  <span class="price-tag">最受欢迎</span>
+                </div>
+
+                <div class="price-cycle" id="priceCycle">
+                  <div class="cycle-opt is-active" data-cycle="year" role="button" tabindex="0" aria-pressed="true">
+                    <span class="grow">
+                      <span class="co-cycle">年付</span>
+                      <div class="co-sub">折合 ¥83/月 · 一次省两个月</div>
+                    </span>
+                    <span class="row" style="align-items:baseline">
+                      <span class="co-price">¥999</span>
+                      <span class="co-was">原价 ¥1788</span>
+                    </span>
+                  </div>
+                  <div class="cycle-opt" data-cycle="month" role="button" tabindex="0" aria-pressed="false">
+                    <span class="grow">
+                      <span class="co-cycle">月付</span>
+                      <div class="co-sub">按月续费,随时可停</div>
+                    </span>
+                    <span class="co-price">¥149</span>
+                  </div>
+                </div>
+
+                <div class="pay-row" style="margin-top:var(--space-4)">
+                  <button class="pay-pill is-wechat" type="button" data-pay="wechat">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px"><path d="M9 11a4 4 0 1 0-3.5-6"/><circle cx="15" cy="14" r="6"/></svg>
+                    微信支付
+                  </button>
+                  <button class="pay-pill" type="button" data-pay="alipay">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 11h7M14 15s2-3 4-3 3 2 0 2-4-2-4-2"/></svg>
+                    支付宝
+                  </button>
+                </div>
+                <div class="text-xs text-meta" style="margin-top:var(--space-3);text-align:center">下单即开通,无需激活码 · 7 天无理由退款 · 订阅制让我们持续守护账号安全节奏,让助手稳稳帮你跑</div>
+              </section>
+
+              <!-- 专业版:对比表降为可折叠「查看权益明细」-->
+              <details class="card card-pad benefit-fold pro-only">
+                <summary>
+                  <svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                  查看权益明细
+                </summary>
+                <table class="compare" style="margin-top:var(--space-3)">
+                  <thead>
+                    <tr><th>能力</th><th class="col-c">免费版</th><th class="col-pro">你的专业版</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr><td class="feat">每周打招呼额度</td><td class="col-c">100 次/周</td><td class="col-pro">不限</td></tr>
+                    <tr><td class="feat">在招职位数</td><td class="col-c">3 个</td><td class="col-pro">不限</td></tr>
+                    <tr><td class="feat">同时登录设备</td><td class="col-c">1 台</td><td class="col-pro">2 台</td></tr>
+                    <tr><td class="feat">客服</td><td class="col-c">社群</td><td class="col-pro">优先 1v1</td></tr>
+                  </tbody>
+                </table>
+              </details>
+            </section>
+
+            <!-- ③ 用量 -->
+            <section id="usage" aria-label="用量">
+              <div class="sec-title">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;color:var(--accent)"><path d="M3 13h4l2 5 4-12 2 7h6"/></svg>
+                <h2>用量</h2>
+              </div>
+              <div class="card card-pad">
+                <!-- 免费版用量 -->
+                <div class="free-only">
+                  <div class="progress-row">
+                    <span class="progress-label">本周免费打招呼</span>
+                    <span class="progress-value"><b style="color:var(--fg)">92</b> / 100</span>
+                  </div>
+                  <div class="progress warn" role="progressbar" aria-valuenow="92" aria-valuemin="0" aria-valuemax="100" aria-label="本周打招呼用量">
+                    <span class="bar" style="width:92%"></span>
+                  </div>
+                  <div class="text-xs text-meta" style="margin-top:6px">每周一 00:00 重置 · 用完后其它功能照常,仅暂停自动打招呼</div>
+                </div>
+                <!-- 专业版用量 -->
+                <div class="pro-only">
+                  <div class="row" style="align-items:baseline;gap:var(--space-2)">
+                    <span class="text-2xl w-strong text-fg tabular" style="letter-spacing:-0.02em">1,840</span>
+                    <span class="text-sm text-muted">次 · 本月打招呼</span>
+                    <span class="badge badge-accent" style="margin-left:var(--space-2)">不限额度</span>
+                  </div>
+                  <div class="text-xs text-meta" style="margin-top:6px">专业版无每周上限,实际节奏仍受 BOSS 平台每日上限与安全策略约束</div>
+                </div>
+
+                <!-- 7 日迷你用量条(.spark)-->
+                <div style="margin-top:var(--space-5)">
+                  <div class="text-sm text-2 w-medium">近 7 日打招呼</div>
+                  <div class="spark" aria-hidden="true">
+                    <span class="spark-bar" style="height:38%"></span>
+                    <span class="spark-bar" style="height:62%"></span>
+                    <span class="spark-bar" style="height:50%"></span>
+                    <span class="spark-bar" style="height:78%"></span>
+                    <span class="spark-bar" style="height:46%"></span>
+                    <span class="spark-bar" style="height:70%"></span>
+                    <span class="spark-bar is-today" style="height:92%"></span>
+                  </div>
+                  <div class="spark-legend"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>今</span></div>
+                </div>
+              </div>
+            </section>
+
+            <!-- ④ 订单与发票 -->
+            <section id="orders" aria-label="订单与发票">
+              <div class="sec-title">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;color:var(--accent)"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="13" y2="17"/></svg>
+                <h2>订单与发票</h2>
+              </div>
+
+              <!-- 专业版:有订单 -->
+              <div class="card pro-only">
+                <div class="table-wrap">
+                  <table class="table">
+                    <thead>
+                      <tr>
+                        <th>日期</th>
+                        <th>商品</th>
+                        <th class="num">金额</th>
+                        <th>支付方式</th>
+                        <th>状态</th>
+                        <th style="text-align:right">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td class="tabular">2026-05-30</td>
+                        <td class="cell-strong">专业版 · 年付</td>
+                        <td class="num tabular">¥999.00</td>
+                        <td><span class="tag">微信</span></td>
+                        <td><span class="badge badge-success">已支付</span></td>
+                        <td style="text-align:right"><button class="btn btn-sm btn-ghost" type="button">申请发票</button></td>
+                      </tr>
+                      <tr>
+                        <td class="tabular">2025-05-30</td>
+                        <td class="cell-strong">专业版 · 年付</td>
+                        <td class="num tabular">¥999.00</td>
+                        <td><span class="tag">支付宝</span></td>
+                        <td><span class="badge badge-success">已支付</span></td>
+                        <td style="text-align:right"><button class="btn btn-sm btn-ghost" type="button">已开票</button></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- 免费版:空态 -->
+              <div class="card free-only">
+                <div class="empty">
+                  <span class="empty-icon">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                  </span>
+                  <h3>还没有订单</h3>
+                  <p>升级专业版后,这里会显示你的订单记录,支持随时申请电子发票。</p>
+                  <div class="empty-actions">
+                    <a class="btn btn-primary btn-sm" href="#planPrice">去升级</a>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- ⑤ 设备 -->
+            <section id="devices" aria-label="设备">
+              <div class="sec-title">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;color:var(--accent)"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                <h2>设备</h2>
+              </div>
+              <div class="card">
+                <div class="card-head">
+                  <h3>已登录设备</h3>
+                  <span class="text-meta text-xs" style="margin-left:auto"><span class="free-only">免费版可登录 1 台</span><span class="pro-only">专业版可同时登录 2 台</span></span>
+                </div>
+                <div class="list">
+                  <div class="device-row list-item">
+                    <span class="device-ico" aria-hidden="true">
+                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                    </span>
+                    <span class="device-main">
+                      <span class="device-name">王超 的 Mac <span class="badge badge-accent" style="margin-left:6px">本机</span></span>
+                      <span class="device-meta">macOS 15.2 · 最近活跃:刚刚</span>
+                    </span>
+                    <span class="text-xs text-meta">当前设备</span>
+                  </div>
+                  <div class="device-row list-item pro-only">
+                    <span class="device-ico" aria-hidden="true">
+                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                    </span>
+                    <span class="device-main">
+                      <span class="device-name">工作室台式机</span>
+                      <span class="device-meta">Windows 11 · 最近活跃:昨天 18:24</span>
+                    </span>
+                    <button class="btn btn-sm btn-ghost" type="button" data-remove-device>移除</button>
+                  </div>
+                </div>
+                <!-- 虚线空槽位(呼应 settings)-->
+                <div class="device-slot free-only" style="margin-bottom:var(--space-4)">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+                  <span class="text-sm">升级专业版可再绑定 1 台设备</span>
+                </div>
+              </div>
+            </section>
+
+            <!-- ⑥ 底部数据区:退出登录 / 重置 PIN -->
+            <section aria-label="账号与本机安全">
+              <div class="card danger-zone">
+                <div class="danger-row">
+                  <span class="dr-text">
+                    <span class="dr-title">退出登录</span>
+                    <span class="dr-sub">退出云端账号(手机号)。本地候选人 / 简历不受影响,仅退出账号,下次用手机号 + 验证码重新登录即可。</span>
+                  </span>
+                  <button class="btn btn-secondary" type="button" data-open-modal="logoutModal">退出登录</button>
+                </div>
+                <div class="danger-row">
+                  <span class="dr-text">
+                    <span class="dr-title">忘记 PIN?重置本机 PIN</span>
+                    <span class="dr-sub">PIN 是本机隐私锁,只在这台电脑、防他人翻看。忘记时用云端账号重新设置,不影响已保存的数据。</span>
+                  </span>
+                  <a class="btn btn-ghost" href="unlock.html?reset=1">重置本机 PIN</a>
+                </div>
+              </div>
+            </section>
+
+          </div>
+
+          <!-- ════ 右栏:320px sticky 摘要卡 ════ -->
+          <aside class="acc-summary">
+            <section class="card card-pad">
+              <div class="summary-head">
+                <span class="avatar avatar-lg avatar-round avatar-ring c1" aria-hidden="true">王</span>
+                <span class="sh-main">
+                  <span class="sh-name">王超</span>
+                  <div style="margin-top:4px">
+                    <span class="badge badge-neutral free-only">免费版</span>
+                    <span class="badge badge-accent pro-only">专业版</span>
+                  </div>
+                </span>
+              </div>
+
+              <!-- 免费版:本周用量小进度 + 升级 CTA(常驻)-->
+              <div class="free-only">
+                <div class="summary-metric" style="margin-top:var(--space-5)">
+                  <div class="progress-row">
+                    <span class="progress-label">本周免费打招呼</span>
+                    <span class="progress-value tabular">92 / 100</span>
+                  </div>
+                  <div class="progress warn" role="progressbar" aria-valuenow="92" aria-valuemin="0" aria-valuemax="100" aria-label="本周免费额度">
+                    <span class="bar" style="width:92%"></span>
+                  </div>
+                  <div class="text-xs text-meta" style="margin-top:6px">每周一重置 · 仅剩 8 次</div>
+                </div>
+                <a class="btn btn-primary btn-block" href="#planPrice" style="margin-top:var(--space-5)">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                  升级专业版
+                </a>
+                <div class="text-xs text-meta" style="margin-top:var(--space-2);text-align:center">年付 ¥999 · 解除额度上限</div>
+              </div>
+
+              <!-- 专业版:权益概览 + 续费(收敛)-->
+              <div class="pro-only">
+                <div class="summary-metric" style="margin-top:var(--space-5)">
+                  <div class="row" style="justify-content:space-between">
+                    <span class="text-sm text-2">本月打招呼</span>
+                    <span class="text-sm w-strong text-fg tabular">1,840 次</span>
+                  </div>
+                  <div class="row" style="justify-content:space-between;margin-top:var(--space-2)">
+                    <span class="text-sm text-2">有效期至</span>
+                    <span class="text-sm w-strong text-fg tabular">2027-05-30</span>
+                  </div>
+                  <div class="row" style="justify-content:space-between;margin-top:var(--space-2)">
+                    <span class="text-sm text-2">自动续费</span>
+                    <span class="text-sm w-strong" style="color:var(--success)">已开启</span>
+                  </div>
+                </div>
+                <button class="btn btn-soft btn-block" type="button" data-open-modal="renewModal" style="margin-top:var(--space-5)">续费 / 升级</button>
+              </div>
+            </section>
+          </aside>
+
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- ════ 修改手机号 modal(验证码换绑,复用 .code-btn / .code-row)════ -->
+  <div class="modal-overlay" id="rebindModal" hidden aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="rebindTitle">
+      <div class="modal-head">
+        <div class="modal-title">
+          <h3 id="rebindTitle">修改手机号</h3>
+          <p class="modal-desc">先验证新手机号,验证通过后即完成换绑。会员与订单跟随账号迁移。</p>
+        </div>
+        <button class="btn btn-ghost btn-icon" type="button" aria-label="关闭" data-close-modal>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="field" style="margin-bottom:var(--space-4)">
+          <label for="newPhone">新手机号</label>
+          <input class="input" id="newPhone" type="tel" inputmode="numeric" placeholder="请输入新手机号" autocomplete="tel" />
+        </div>
+        <div class="field">
+          <label for="rebindCode">短信验证码</label>
+          <div class="code-row">
+            <input class="input" id="rebindCode" type="text" inputmode="numeric" maxlength="6" placeholder="6 位验证码" autocomplete="one-time-code" />
+            <button class="btn btn-secondary code-btn" type="button" id="sendCodeBtn">获取验证码</button>
+          </div>
+          <span class="field-hint">验证码将发送至新手机号,60 秒内有效</span>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" type="button" data-close-modal style="margin-right:auto">取消</button>
+        <button class="btn btn-primary" type="button" data-close-modal>确认换绑</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ════ 退出登录二次确认 modal ════ -->
+  <div class="modal-overlay" id="logoutModal" hidden aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="logoutTitle">
+      <div class="modal-head">
+        <div class="modal-title">
+          <h3 id="logoutTitle">退出登录?</h3>
+          <p class="modal-desc">本地候选人 / 简历不受影响,仅退出账号。</p>
+        </div>
+        <button class="btn btn-ghost btn-icon" type="button" aria-label="关闭" data-close-modal>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="nolock" style="background:var(--bg-sunken)">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;color:var(--muted);flex-shrink:0;margin-top:1px"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span class="nl-text">退出后这台电脑上已保存的<b>候选人、简历、运行记录都保留</b>。下次用手机号 + 验证码重新登录,会员状态会自动恢复。</span>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" type="button" data-close-modal style="margin-right:auto">再想想</button>
+        <a class="btn btn-secondary" href="auth.html">退出登录</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- ════ 续费 / 升级 modal(专业版)════ -->
+  <div class="modal-overlay" id="renewModal" hidden aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="renewTitle">
+      <div class="modal-head">
+        <div class="modal-title">
+          <h3 id="renewTitle">续费 / 升级</h3>
+          <p class="modal-desc">当前有效期至 2027-05-30,续费将在到期后顺延。</p>
+        </div>
+        <button class="btn btn-ghost btn-icon" type="button" aria-label="关闭" data-close-modal>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="price-cycle">
+          <div class="cycle-opt is-active" role="button" tabindex="0" aria-pressed="true">
+            <span class="grow"><span class="co-cycle">续费一年</span><div class="co-sub">折合 ¥83/月</div></span>
+            <span class="row" style="align-items:baseline"><span class="co-price">¥999</span><span class="co-was">原价 ¥1788</span></span>
+          </div>
+        </div>
+        <div class="pay-row" style="margin-top:var(--space-4)">
+          <button class="pay-pill is-wechat" type="button">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px"><path d="M9 11a4 4 0 1 0-3.5-6"/><circle cx="15" cy="14" r="6"/></svg>
+            微信支付
+          </button>
+          <button class="pay-pill" type="button">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 11h7"/></svg>
+            支付宝
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="../assets/app.js" defer></script>
+  <script>
+    /* ── 页面专属交互(原生 JS,无依赖;modal / tabs 由 app.js 兜底)── */
+    (function () {
+      "use strict";
+      const $ = (s, r) => (r || document).querySelector(s);
+      const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+
+      /* ── 轻量 toast ── */
+      let toastTimer = null;
+      function toast(msg) {
+        let el = $("#pageToast");
+        if (!el) {
+          el = document.createElement("div");
+          el.id = "pageToast"; el.className = "toast";
+          el.setAttribute("role", "status"); el.setAttribute("aria-live", "polite");
+          document.body.appendChild(el);
+        }
+        el.innerHTML = '<svg class="icon toast-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg><span>' + msg + '</span>';
+        requestAnimationFrame(function () { el.classList.add("is-show"); });
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () { el.classList.remove("is-show"); }, 3000);
+      }
+
+      /* ── 1. 演示用方案切换:免费版 / 专业版(切 body[data-tier])── */
+      $$("[data-set-tier]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var tier = btn.getAttribute("data-set-tier");
+          document.body.setAttribute("data-tier", tier);
+          $$("[data-set-tier]").forEach(function (b) { b.classList.toggle("is-active", b === btn); });
+          // 同步侧边栏账号副标题已由 .free-only/.pro-only 控制,无需手动改文案
+        });
+      });
+
+      /* ── 2. 锚点 tabs:平滑滚动 + 滚动时同步高亮(IntersectionObserver)── */
+      var anchorTabs = $$(".acc-anchors .tab");
+      anchorTabs.forEach(function (tab) {
+        tab.addEventListener("click", function (e) {
+          e.preventDefault();
+          var id = tab.getAttribute("data-anchor");
+          var target = document.getElementById(id);
+          if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+          anchorTabs.forEach(function (t) { t.classList.toggle("is-active", t === tab); });
+        });
+      });
+      // 滚动时根据可见分区同步锚点高亮
+      var sections = ["account", "membership", "usage", "orders", "devices"]
+        .map(function (id) { return document.getElementById(id); })
+        .filter(Boolean);
+      if ("IntersectionObserver" in window && sections.length) {
+        var io = new IntersectionObserver(function (entries) {
+          entries.forEach(function (en) {
+            if (!en.isIntersecting) return;
+            var id = en.target.id;
+            anchorTabs.forEach(function (t) { t.classList.toggle("is-active", t.getAttribute("data-anchor") === id); });
+          });
+        }, { rootMargin: "-20% 0px -70% 0px", threshold: 0 });
+        sections.forEach(function (s) { io.observe(s); });
+      }
+
+      /* ── 3. 计费周期切换(price-card + 续费 modal 通用)── */
+      $$(".price-cycle").forEach(function (cycle) {
+        cycle.addEventListener("click", function (e) {
+          var opt = e.target.closest(".cycle-opt");
+          if (!opt) return;
+          cycle.querySelectorAll(".cycle-opt").forEach(function (o) {
+            var on = o === opt;
+            o.classList.toggle("is-active", on);
+            o.setAttribute("aria-pressed", String(on));
+          });
+        });
+      });
+
+      /* ── 4. 支付按钮:演示态反馈 ── */
+      $$("[data-pay]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          var sel = $(".cycle-opt.is-active");
+          var price = sel ? (sel.querySelector(".co-price") || {}).textContent || "" : "";
+          var orig = b.innerHTML;
+          b.disabled = true;
+          b.innerHTML = '<span class="spinner" aria-hidden="true" style="width:14px;height:14px"></span> 生成 ' + price + ' 收款码…';
+          setTimeout(function () { b.disabled = false; b.innerHTML = orig; }, 1500);
+        });
+      });
+
+      /* ── 5. 修改手机号:验证码倒计时(.code-btn / .is-counting)── */
+      var sendBtn = $("#sendCodeBtn");
+      if (sendBtn) {
+        sendBtn.addEventListener("click", function () {
+          if (sendBtn.disabled) return;
+          var left = 60;
+          sendBtn.disabled = true;
+          sendBtn.classList.add("is-counting");
+          sendBtn.textContent = left + "s 后重发";
+          var timer = setInterval(function () {
+            left -= 1;
+            if (left <= 0) {
+              clearInterval(timer);
+              sendBtn.disabled = false;
+              sendBtn.classList.remove("is-counting");
+              sendBtn.textContent = "获取验证码";
+            } else {
+              sendBtn.textContent = left + "s 后重发";
+            }
+          }, 1000);
+        });
+      }
+
+      /* ── 6. 移除设备:演示态 ── */
+      $$("[data-remove-device]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          var row = b.closest(".device-row");
+          if (row) row.remove();
+          toast("已移除该设备,下次需在该设备重新登录");
+        });
+      });
+
+      /* ── 7. 账号菜单下拉(侧边栏底部 chevron)── */
+      (function wireAccountMenu() {
+        var btn = $("#accountMenuBtn");
+        var menu = $("#accountMenu");
+        if (!btn || !menu) return;
+        function close() {
+          menu.hidden = true;
+          btn.setAttribute("aria-expanded", "false");
+          document.removeEventListener("click", onDoc, true);
+          document.removeEventListener("keydown", onKey, true);
+        }
+        function open() {
+          menu.hidden = false;
+          btn.setAttribute("aria-expanded", "true");
+          document.addEventListener("click", onDoc, true);
+          document.addEventListener("keydown", onKey, true);
+        }
+        function onDoc(e) { if (!menu.contains(e.target) && !btn.contains(e.target)) close(); }
+        function onKey(e) { if (e.key === "Escape") { close(); btn.focus(); } }
+        btn.addEventListener("click", function (e) {
+          e.preventDefault(); e.stopPropagation();
+          menu.hidden ? open() : close();
+        });
+        menu.addEventListener("click", function (e) { if (e.target.closest(".menu-item")) close(); });
+      })();
+    })();
+  </script>
+</body>
+</html>

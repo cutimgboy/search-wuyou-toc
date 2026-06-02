@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../assets/app.css" />
-  <title>日志 · 寻源助手</title>
+  <title>运行记录 · 寻源助手</title>
 
   <style>
     /* ── 页面专属:寻源日志 master-detail 布局 ──────────────────────────
@@ -18,7 +18,7 @@
     /* 让主区铺满高度,内部自行滚动(双栏各自独立滚动) */
     .logs-shell {
       display: grid;
-      grid-template-columns: 360px 1fr;
+      grid-template-columns: 300px 1fr;
       gap: 0;
       height: 100%;
       min-height: 0;
@@ -36,11 +36,11 @@
       background: var(--surface-2);
       flex-wrap: wrap;
     }
-    .logs-toolbar .toolbar-search { width: 200px; margin-left: auto; }
+    .logs-toolbar .toolbar-search { width: 160px; margin-left: auto; }
     .logs-toolbar .seg-divider { width: 1px; height: 20px; background: var(--border); margin: 0 var(--space-1); }
 
     /* ── 双栏 ── */
-    .logs-split { display: grid; grid-template-columns: 360px 1fr; min-height: 0; height: 100%; }
+    .logs-split { display: grid; grid-template-columns: 300px 1fr; min-height: 0; height: 100%; }
 
     /* 左:run 列表 */
     .runlist {
@@ -49,17 +49,26 @@
       display: flex; flex-direction: column; min-height: 0;
     }
     .runlist-head {
-      display: flex; align-items: center; justify-content: space-between;
       padding: var(--space-3) var(--space-4);
       border-bottom: 1px solid var(--border);
       position: sticky; top: 0; background: var(--surface); z-index: 1;
     }
+    .runlist-head-top {
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    /* 类型筛选 chip 下沉到列表头(主工具条只留日期 + 搜索) */
+    .runlist-types {
+      display: flex; align-items: center; gap: var(--space-1);
+      margin-top: var(--space-3); flex-wrap: wrap;
+    }
+    .runlist-types .chip { height: 26px; padding: 0 var(--space-2); font-size: var(--text-xs); }
+    .runlist-types .chip .icon { width: 13px; height: 13px; }
     .runlist-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 
     .run-day-label {
       padding: var(--space-3) var(--space-4) var(--space-1);
-      font-size: 11px; font-weight: var(--weight-emphasis);
-      color: var(--meta); text-transform: uppercase; letter-spacing: 0.07em;
+      font-size: var(--text-xs); font-weight: var(--weight-emphasis);
+      color: var(--meta); letter-spacing: 0.01em;
     }
 
     .run-card {
@@ -93,29 +102,31 @@
     .type-follow  { background: var(--bg-sunken);  color: var(--fg-2); }
     .type-recon   { background: var(--bg-sunken);  color: var(--muted); }
 
-    /* 右:事件流详情 */
+    /* 右:事件流详情(暖底,C 端亲和) */
     .detail {
-      background: var(--bg);
+      background: var(--bg-warm);
       display: flex; flex-direction: column; min-height: 0;
     }
+    /* 详情头压到 ~72px:仅留岗位标题 + 核心指标(已打招呼/已要简历) */
     .detail-head {
-      padding: var(--space-5) var(--space-6) var(--space-4);
+      padding: var(--space-4) var(--space-6) var(--space-3);
       border-bottom: 1px solid var(--border);
-      background: color-mix(in srgb, var(--bg) 86%, transparent);
+      background: color-mix(in srgb, var(--bg-warm) 88%, transparent);
       backdrop-filter: saturate(140%) blur(8px);
       position: sticky; top: 0; z-index: 2;
     }
     .detail-head h2 { font-size: var(--text-lg); }
     .detail-head .detail-meta {
-      display: flex; align-items: center; gap: var(--space-3); margin-top: 6px;
+      display: flex; align-items: center; gap: var(--space-3); margin-top: 5px;
       font-size: var(--text-sm); color: var(--muted); flex-wrap: wrap;
     }
     .detail-head .detail-meta .icon { width: 14px; height: 14px; }
-    .detail-metrics { display: flex; gap: var(--space-6); margin-top: var(--space-4); flex-wrap: wrap; }
+    /* 核心指标条:只放「已打招呼 / 已要简历」,放大突出 */
+    .detail-metrics { display: flex; gap: var(--space-6); margin-top: var(--space-3); flex-wrap: wrap; }
     .metric { display: flex; flex-direction: column; gap: 2px; }
-    .metric .m-value { font-size: var(--text-xl); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; line-height: 1.1; }
-    .metric .m-value.danger { color: var(--danger); }
+    .metric .m-value { font-size: var(--text-2xl); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; line-height: 1.1; }
     .metric .m-label { font-size: var(--text-xs); color: var(--muted); }
+    /* 次要指标(筛选跳过/失败)已降权迁到时间线顶部 banner(#secondaryStrip) */
 
     .detail-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--space-6); }
 
@@ -143,14 +154,17 @@
     .ev.is-error .ev-node { border-color: var(--danger-fill); color: var(--danger); background: var(--danger-weak); }
 
     .ev-head { display: flex; align-items: baseline; gap: var(--space-2); }
+    /* 阶段标签:大圆角 pill,去 border,按阶段着色底 */
     .ev-stage {
       font-size: 11px; font-weight: var(--weight-emphasis); letter-spacing: 0.02em;
-      color: var(--muted); flex-shrink: 0;
-      display: inline-flex; align-items: center; height: 18px; padding: 0 6px;
-      border-radius: var(--radius-xs); background: var(--bg-sunken); border: 1px solid var(--border-soft);
+      color: var(--accent-text); flex-shrink: 0;
+      display: inline-flex; align-items: center; height: 19px; padding: 0 9px;
+      border-radius: var(--radius-pill); background: var(--accent-weak); border: 0;
     }
-    .ev.is-error .ev-stage { background: var(--danger-weak); color: var(--danger); border-color: transparent; }
-    .ev.is-ok .ev-stage    { background: var(--success-weak); color: var(--success); border-color: transparent; }
+    /* 收到简历 → 暖绿;失败 → 暖红;跳过/中性 → 灰底 */
+    .ev.is-ok .ev-stage    { background: var(--success-weak); color: var(--success); }
+    .ev.is-error .ev-stage { background: var(--danger-weak); color: var(--danger); }
+    .ev.is-skip .ev-stage  { background: var(--bg-sunken); color: var(--muted); }
     .ev-title { font-size: var(--text-base); color: var(--fg); font-weight: var(--weight-emphasis); }
     .ev-time { margin-left: auto; font-size: var(--text-xs); color: var(--meta); font-variant-numeric: tabular-nums; flex-shrink: 0; font-family: var(--font-mono); }
     .ev-sub { font-size: var(--text-sm); color: var(--muted); margin-top: 3px; line-height: var(--leading-snug); }
@@ -183,21 +197,22 @@
     }
     .ev-fail-body[hidden] { display: none; }
     .ev-fail-reason { flex: 1 1 auto; min-width: 0; }
+    /* 自然语言原因优先;错误码降为末尾灰字小标签 */
+    .ev-fail-reason .reason-text { color: var(--fg-2); }
     .ev-fail-reason .reason-code {
-      font-family: var(--font-mono); font-size: var(--text-xs); color: var(--danger);
-      background: var(--surface); border: 1px solid var(--danger-weak);
-      border-radius: var(--radius-xs); padding: 1px 6px;
+      display: inline-block; margin-top: var(--space-2);
+      font-family: var(--font-mono); font-size: 11px; color: var(--meta);
     }
     .ev-fail-reason p { margin-top: var(--space-2); }
 
-    /* 截图占位 */
+    /* 现场截图占位 */
     .shot {
-      width: 160px; flex-shrink: 0;
+      width: 120px; flex-shrink: 0;
       border: 1px solid var(--border); border-radius: var(--radius-sm);
       background: var(--bg-sunken); overflow: hidden;
     }
     .shot-canvas {
-      height: 96px;
+      height: 76px;
       background:
         linear-gradient(180deg, color-mix(in srgb, var(--fg) 4%, transparent), transparent 40%),
         repeating-linear-gradient(135deg, transparent 0 9px, color-mix(in srgb, var(--fg) 3%, transparent) 9px 10px);
@@ -237,6 +252,12 @@
     /* 加载更多 */
     .load-more-row { padding: var(--space-3) var(--space-4); text-align: center; }
 
+    /* 时间线底部:原始记录入口(低权重) */
+    .timeline-foot {
+      margin-top: var(--space-5); padding-top: var(--space-4);
+      border-top: 1px solid var(--border-soft); text-align: center;
+    }
+
     /* 进行中条幅 */
     .running-strip {
       display: flex; align-items: center; gap: var(--space-2);
@@ -249,11 +270,11 @@
     .running-strip .icon { width: 15px; height: 15px; }
     .running-strip .grow { color: var(--accent-text); }
 
-    /* 错误类型分布(运行问题排查 modal) */
+    /* 错误类型分布(问题排查 modal):人话升为主标题,错误码降为灰小字 */
     .err-dist { display: flex; flex-direction: column; gap: var(--space-3); }
     .err-row { display: grid; grid-template-columns: minmax(0,1fr) 96px 36px; align-items: center; gap: var(--space-3); }
-    .err-row .er-code { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--danger); }
-    .err-row .er-desc { font-size: var(--text-sm); color: var(--fg-2); margin-top: 1px; }
+    .err-row .er-desc { font-size: var(--text-base); color: var(--fg); }
+    .err-row .er-code { display: block; font-family: var(--font-mono); font-size: 11px; color: var(--meta); margin-top: 2px; }
     .err-row .er-count { text-align: right; font-variant-numeric: tabular-nums; font-weight: var(--weight-announce); color: var(--fg); }
 
     @media (prefers-reduced-motion: reduce) {
@@ -274,8 +295,11 @@
       <div class="traffic" aria-hidden="true">
         <span class="dot close"></span><span class="dot min"></span><span class="dot max"></span>
       </div>
-      <div class="titlebar-title">寻源助手 — 寻源日志</div>
+      <div class="titlebar-title">寻源助手 — 运行记录</div>
       <div class="titlebar-right">
+        <button class="icon-btn" type="button" id="emptyDemoBtn" aria-label="清空演示数据" title="清空演示数据">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+        </button>
         <button class="icon-btn" type="button" aria-label="控制台(助手动作时间线)" title="控制台">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
         </button>
@@ -293,7 +317,7 @@
         </span>
         <span class="grow">
           <span class="brand-name" style="display:block">寻源助手</span>
-          <span class="brand-sub">BOSS 自动寻源</span>
+          <span class="brand-sub">帮你在 BOSS 自动找人</span>
         </span>
       </div>
 
@@ -316,23 +340,40 @@
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20V4"/></svg>
           <span>寻源计划</span>
         </a>
-        <a class="nav-item" data-nav="logs" href="logs.html">
+        <a class="nav-item is-active" data-nav="logs" href="logs.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-          <span>日志</span>
+          <span>运行记录</span>
         </a>
       </nav>
 
       <div class="sidebar-spacer"></div>
 
-      <div class="sidebar-foot">
-        <button class="account" type="button">
+      <div class="sidebar-foot" style="position:relative">
+        <a class="account" href="account.html" aria-label="打开个人中心" style="text-decoration:none">
           <span class="avatar avatar-sm c1">王</span>
           <span class="grow">
             <span class="account-name">王超</span>
-            <span class="account-meta">BOSS · 已连接</span>
+            <span class="account-meta">免费版 · 本周 92/100</span>
           </span>
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
-        </button>
+          <button class="btn btn-ghost btn-icon" type="button" id="accountMenuBtn" aria-label="账号菜单" aria-haspopup="true" aria-expanded="false" style="padding:4px;margin:-4px -2px -4px 0">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
+          </button>
+        </a>
+        <div class="menu" id="accountMenu" hidden role="menu" style="position:absolute;left:var(--space-3);right:var(--space-3);bottom:calc(100% + var(--space-1));z-index:30">
+          <a class="menu-item" href="account.html" role="menuitem">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            个人中心
+          </a>
+          <a class="menu-item" href="account.html#membership" role="menuitem">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            会员与权益
+          </a>
+          <div class="menu-sep"></div>
+          <a class="menu-item danger" href="auth.html" role="menuitem">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            退出登录
+          </a>
+        </div>
       </div>
     </aside>
 
@@ -340,48 +381,29 @@
     <main class="main logs-main" id="page">
       <div class="page-head">
         <div class="page-title">
-          <h1>寻源日志</h1>
-          <span class="page-sub">每一次自动寻源 / 跟进 / 对账的完整事件记录 · 全部存于本机</span>
+          <h1>运行记录</h1>
+          <span class="page-sub">每次自动寻源的完整过程 · 全部存于本机</span>
         </div>
         <div class="page-actions">
           <span class="status-dot running">1 个任务进行中</span>
-          <button class="btn btn-secondary btn-sm" type="button" data-open-modal="errorModal">
+          <!-- 「查看哪里出了问题」:仅近 N 天有失败时渲染,低权重 btn-ghost;全部成功时由脚本移除 -->
+          <button class="btn btn-ghost btn-sm" type="button" id="troubleBtn" data-open-modal="errorModal">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-            问题排查
-          </button>
-          <button class="btn btn-ghost btn-sm" type="button" id="emptyDemoBtn">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
-            清空演示
+            看看哪里没成
           </button>
         </div>
       </div>
 
-      <!-- 工具条:日期范围 + 类型筛选 + 搜索 -->
+      <!-- 主工具条:精简为「日期范围 + 搜索」,类型筛选下沉到左栏列表头 -->
       <div class="logs-toolbar">
-        <div class="segmented" id="rangeSeg" role="group" aria-label="日期范围">
+        <div class="segmented" id="rangeSeg" role="group" aria-label="时间范围">
           <button type="button" class="is-active">今天</button>
           <button type="button">近 7 天</button>
           <button type="button">近 30 天</button>
         </div>
-        <span class="seg-divider" aria-hidden="true"></span>
-        <button type="button" class="chip is-active" data-type="all">
-          全部 <span class="tabular" style="color:var(--meta)">18</span>
-        </button>
-        <button type="button" class="chip" data-type="source">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          寻源
-        </button>
-        <button type="button" class="chip" data-type="follow">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z"/></svg>
-          跟进
-        </button>
-        <button type="button" class="chip" data-type="recon">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-5"/></svg>
-          对账
-        </button>
         <div class="input-icon toolbar-search">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input class="input" type="search" id="runSearch" placeholder="搜岗位 / 候选人…" aria-label="搜索日志" />
+          <input class="input" type="search" id="runSearch" placeholder="搜岗位 / 候选人…" aria-label="搜索运行记录" />
         </div>
       </div>
 
@@ -390,8 +412,27 @@
           <!-- ── 左:run 列表 ── -->
           <section class="runlist" aria-label="寻源任务列表">
             <div class="runlist-head">
-              <span class="section-label">任务记录</span>
-              <span class="text-meta text-xs tabular" id="runCount">18 条</span>
+              <div class="runlist-head-top">
+                <span class="section-label">运行记录</span>
+                <span class="text-meta text-xs tabular" id="runCount">18 条</span>
+              </div>
+              <div class="runlist-types" role="group" aria-label="按类型筛选">
+                <button type="button" class="chip is-active" data-type="all">
+                  全部 <span class="tabular" style="color:var(--meta)">18</span>
+                </button>
+                <button type="button" class="chip" data-type="source">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                  寻源
+                </button>
+                <button type="button" class="chip" data-type="follow">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z"/></svg>
+                  跟进
+                </button>
+                <button type="button" class="chip" data-type="recon">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-5"/></svg>
+                  对账
+                </button>
+              </div>
             </div>
             <div class="runlist-scroll" id="runScroll">
 
@@ -423,10 +464,10 @@
                   </span>
                   <span class="run-time">13:10</span>
                 </div>
-                <div class="run-job">跟进 · 24h 未回消息</div>
+                <div class="run-job">跟进 · 24 小时没回消息</div>
                 <div class="run-summary">
-                  <span><span class="num-strong">9</span> 二次触达</span><span class="dot-sep">·</span>
-                  <span class="text-success w-medium">成功</span>
+                  <span><span class="num-strong">9</span> 再次问候</span><span class="dot-sep">·</span>
+                  <span class="text-success w-medium">完成</span>
                 </div>
               </button>
 
@@ -442,7 +483,7 @@
                 <div class="run-summary">
                   <span><span class="num-strong">20</span> 打招呼</span><span class="dot-sep">·</span>
                   <span><span class="num-strong">5</span> 要简历</span><span class="dot-sep">·</span>
-                  <span class="text-warn w-medium">部分失败</span>
+                  <span class="text-warn w-medium">部分没成</span>
                 </div>
               </button>
 
@@ -457,7 +498,7 @@
                 <div class="run-job">每日对账 · 沟通状态同步</div>
                 <div class="run-summary">
                   <span><span class="num-strong">42</span> 条会话核对</span><span class="dot-sep">·</span>
-                  <span class="text-success w-medium">成功</span>
+                  <span class="text-success w-medium">完成</span>
                 </div>
               </button>
 
@@ -475,7 +516,7 @@
                 <div class="run-summary">
                   <span><span class="num-strong">18</span> 打招呼</span><span class="dot-sep">·</span>
                   <span><span class="num-strong">6</span> 要简历</span><span class="dot-sep">·</span>
-                  <span class="text-success w-medium">成功</span>
+                  <span class="text-success w-medium">完成</span>
                 </div>
               </button>
 
@@ -491,7 +532,7 @@
                 <div class="run-summary">
                   <span><span class="num-strong">25</span> 打招呼</span><span class="dot-sep">·</span>
                   <span><span class="num-strong">8</span> 要简历</span><span class="dot-sep">·</span>
-                  <span class="text-success w-medium">成功</span>
+                  <span class="text-success w-medium">完成</span>
                 </div>
               </button>
 
@@ -503,10 +544,10 @@
                   </span>
                   <span class="run-time">09:30</span>
                 </div>
-                <div class="run-job">跟进 · 已收简历未评分</div>
+                <div class="run-job">跟进 · 已收简历待打分</div>
                 <div class="run-summary">
-                  <span><span class="num-strong">4</span> 催评分</span><span class="dot-sep">·</span>
-                  <span class="text-success w-medium">成功</span>
+                  <span><span class="num-strong">4</span> 催打分</span><span class="dot-sep">·</span>
+                  <span class="text-success w-medium">完成</span>
                 </div>
               </button>
 
@@ -537,18 +578,9 @@
                       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
                       今天 14:30 开始 · 已运行 6 分 12 秒
                     </span>
-                    <span class="dot-sep">·</span>
-                    <span class="row" style="gap:5px">
-                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                      本机 Chrome · 真人节奏
-                    </span>
                   </div>
                 </div>
                 <div class="row" style="gap:var(--space-2)">
-                  <button class="btn btn-secondary btn-sm" type="button" data-open-modal="rawModal">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-                    原始日志
-                  </button>
                   <button class="btn btn-danger btn-sm" type="button" id="stopRunBtn">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
                     停止
@@ -556,11 +588,10 @@
                 </div>
               </div>
 
+              <!-- 核心指标只留「已打招呼 / 已要简历」并放大;跳过/失败下沉到时间线顶部 banner -->
               <div class="detail-metrics" id="detailMetrics">
                 <div class="metric"><span class="m-value">14</span><span class="m-label">已打招呼</span></div>
                 <div class="metric"><span class="m-value">3</span><span class="m-label">已要简历</span></div>
-                <div class="metric"><span class="m-value">5</span><span class="m-label">筛选跳过</span></div>
-                <div class="metric"><span class="m-value danger">1</span><span class="m-label">失败</span></div>
               </div>
             </div>
 
@@ -569,8 +600,15 @@
 
               <div class="running-strip" id="runningStrip">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-                <span class="grow">任务正在运行 — 已处理 19 / 约 30 人,正按真人节奏继续打招呼</span>
-                <span class="text-xs" style="opacity:.8">每 8–22 秒一步</span>
+                <span class="grow">正在帮你打招呼 · 19 / 30 位候选人</span>
+              </div>
+
+              <!-- 次要指标:筛选跳过 / 失败,降权放到时间线顶部 banner -->
+              <div class="banner banner-warn" id="secondaryStrip" style="margin-bottom:var(--space-5)">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <div class="banner-body">
+                  <div class="text-sm">本次有 <b>5</b> 人按你的条件跳过、<b>1</b> 人没成(已自动跳过,不影响其他候选人)。下面是完整过程。</div>
+                </div>
               </div>
 
               <div class="timeline" id="timeline">
@@ -585,7 +623,7 @@
                     <span class="ev-title">正在向 <span class="who">林惠雯</span> 打招呼</span>
                     <span class="ev-time">14:36:09</span>
                   </div>
-                  <div class="ev-sub">字节跳动 · 5 年前端 · React/TypeScript · 期望 30–40K。已发送开场白,等待 BOSS 返回送达回执。</div>
+                  <div class="ev-sub">字节跳动 · 5 年前端 · React/TypeScript · 期望 30–40K。开场白已发出,正在等对方页面确认送达。</div>
                 </div>
 
                 <!-- 失败事件(可展开 + 截图占位) -->
@@ -598,19 +636,19 @@
                     <span class="ev-title">向 <span class="who">周锦程</span> 要简历失败</span>
                     <span class="ev-time">14:35:41</span>
                   </div>
-                  <div class="ev-sub">点击「求简历」后未弹出确认框,重试 2 次仍超时。已自动跳过,稍后归入待人工。</div>
+                  <div class="ev-sub">点了「要简历」对方一直没回应,试了 2 次还是没成。已跳过,不影响其他候选人。</div>
 
                   <div class="ev-fail">
                     <button class="ev-fail-toggle" type="button" aria-expanded="false">
-                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                      展开失败原因与截图
+                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+                      查看原因
                       <svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
                     </button>
                     <div class="ev-fail-body" hidden>
                       <div class="ev-fail-reason">
+                        <p class="reason-text">点「要简历」后一直没收到对方确认,等了 8 秒也没动静。多半是对方今天收到的简历请求太多、暂时收不了,不算占用你今天的要简历次数。</p>
+                        <p class="text-meta text-xs" style="margin-top:var(--space-2)">可以稍后再试,或直接进 BOSS 手动跟这位候选人聊。</p>
                         <span class="reason-code">ERR_DIALOG_TIMEOUT</span>
-                        <p>「求简历」按钮点击后 8 秒内未出现确认弹窗。常见原因:对方今日简历请求已达上限,或页面被风控临时降级。系统已记录,不计入今日要简历配额。</p>
-                        <p class="text-meta text-xs" style="margin-top:var(--space-2)">建议:在控制台手动确认该候选人页面状态,必要时改为人工沟通。</p>
                       </div>
                       <div class="shot">
                         <div class="shot-canvas">
@@ -618,7 +656,7 @@
                         </div>
                         <div class="shot-foot">
                           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-                          失败瞬间截图 · 14:35:41
+                          现场截图 · 14:35:41
                         </div>
                       </div>
                     </div>
@@ -634,7 +672,7 @@
                     <span class="ev-title">已收到 <span class="who">陈思远</span> 的简历</span>
                     <span class="ev-time">14:34:58</span>
                   </div>
-                  <div class="ev-sub">蚂蚁集团 · 6 年 · 浙江大学 · 已自动下载至本地,排队等待 AI 评分。</div>
+                  <div class="ev-sub">蚂蚁集团 · 6 年 · 浙江大学 · 简历已存到本机,正排队让 AI 打分。</div>
                 </div>
 
                 <div class="ev is-info">
@@ -646,7 +684,7 @@
                     <span class="ev-title">向 <span class="who">陈思远</span> 索要简历</span>
                     <span class="ev-time">14:33:20</span>
                   </div>
-                  <div class="ev-sub">对方回复积极,符合「主动回复即要简历」规则,已发送求简历请求。</div>
+                  <div class="ev-sub">对方主动回了消息,按你设的「回复就要简历」,已经替你发出要简历请求。</div>
                 </div>
 
                 <div class="ev is-info">
@@ -658,7 +696,7 @@
                     <span class="ev-title">向 <span class="who">张明轩</span> 打招呼</span>
                     <span class="ev-time">14:32:47</span>
                   </div>
-                  <div class="ev-sub">美团 · 4 年前端 · Vue/React。使用「岗位匹配」开场白模板,已送达。</div>
+                  <div class="ev-sub">美团 · 4 年前端 · Vue/React。用「岗位匹配」开场白发出,已送达。</div>
                 </div>
 
                 <div class="ev is-skip">
@@ -667,10 +705,10 @@
                   </span>
                   <div class="ev-head">
                     <span class="ev-stage">筛选</span>
-                    <span class="ev-title">按规则跳过 5 人</span>
+                    <span class="ev-title">按你的条件跳过 5 人</span>
                     <span class="ev-time">14:31:52</span>
                   </div>
-                  <div class="ev-sub">3 人「7 日内已打招呼」、1 人薪资期望超 45K 上限、1 人活跃度为「半年前」。详见命中规则。</div>
+                  <div class="ev-sub">3 人最近 7 天已经打过招呼、1 人期望薪资超过 45K、1 人半年没上线。都按你设的条件自动跳过了。</div>
                 </div>
 
                 <div class="ev is-info">
@@ -679,10 +717,10 @@
                   </span>
                   <div class="ev-head">
                     <span class="ev-stage">打开列表</span>
-                    <span class="ev-title">进入「高级前端工程师」推荐牛人列表</span>
+                    <span class="ev-title">打开「高级前端工程师」的推荐候选人</span>
                     <span class="ev-time">14:30:38</span>
                   </div>
-                  <div class="ev-sub">命中筛选项:上海 · 3–5 年 · React。共加载 30 位候选人,开始逐人处理。</div>
+                  <div class="ev-sub">按你设的条件:上海 · 3–5 年 · React。一共找到 30 位,开始一个个看。</div>
                 </div>
 
                 <div class="ev is-ok">
@@ -691,12 +729,20 @@
                   </span>
                   <div class="ev-head">
                     <span class="ev-stage">开始</span>
-                    <span class="ev-title">任务启动 · 配额检查通过</span>
+                    <span class="ev-title">开始帮你找人</span>
                     <span class="ev-time">14:30:00</span>
                   </div>
-                  <div class="ev-sub">今日打招呼余额 86 / 100,要简历余额 22 / 30,在安全阈值内。Chrome 会话有效,已就绪。</div>
+                  <div class="ev-sub">今天还能打招呼 86 次、要简历 22 次,额度充足。一切就绪,这就开始。</div>
                 </div>
 
+              </div>
+
+              <!-- 原始逐行记录降级:从详情头移到时间线底部,供需要时查看 -->
+              <div class="timeline-foot">
+                <button class="btn btn-ghost btn-sm" type="button" data-open-modal="rawModal">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                  查看逐行原始记录
+                </button>
               </div>
             </div>
           </section>
@@ -710,10 +756,10 @@
             <span class="empty-icon">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
             </span>
-            <h3>这段时间还没有寻源记录</h3>
-            <p>开启任意寻源计划后,每一次自动打招呼、要简历、跟进都会在这里留下完整的事件流。也可以放宽日期范围看看更早的记录。</p>
+            <h3>这段时间还没有运行记录</h3>
+            <p>开启任意寻源计划后,每次帮你打招呼、要简历、跟进都会在这里留下完整过程。也可以把时间范围放宽,看看更早的记录。</p>
             <div class="empty-actions">
-              <button class="btn btn-primary btn-sm" type="button" onclick="window.location.href='plans.html'">
+              <button class="btn btn-primary btn-sm" type="button" onclick="window.location.href='plan.html'">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 9-14 9V3z"/></svg>
                 去开启寻源计划
               </button>
@@ -725,13 +771,13 @@
     </main>
   </div>
 
-  <!-- ── 原始日志模态 ── -->
+  <!-- ── 原始记录模态(逐行明细) ── -->
   <div class="modal-overlay" id="rawModal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="rawModalTitle">
     <div class="modal modal-lg">
       <div class="modal-head">
         <div class="modal-title">
-          <h3 id="rawModalTitle">原始日志 · 高级前端工程师 · 上海</h3>
-          <div class="modal-desc">机器可读的逐行记录(本机文件 ~/Library/search-boss/logs/run-9f3a.log)</div>
+          <h3 id="rawModalTitle">原始记录 · 高级前端工程师 · 上海</h3>
+          <div class="modal-desc">这次运行的逐行明细 · 保存于本机,不上传任何服务器</div>
         </div>
         <button class="icon-btn" type="button" data-close-modal aria-label="关闭">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -739,34 +785,38 @@
       </div>
       <div class="modal-body" style="padding-top:0">
         <div class="card" style="box-shadow:none; background:var(--bg-sunken)">
-          <div class="log-line ok"><span class="log-time">14:30:00</span><span class="log-tag">OK</span><span class="log-msg">run.start id=9f3a job="高级前端工程师" quota_greet=86/100 quota_resume=22/30</span></div>
-          <div class="log-line info"><span class="log-time">14:30:38</span><span class="log-tag">INFO</span><span class="log-msg">list.open filters=[上海, 3-5y, React] loaded=30</span></div>
-          <div class="log-line warn"><span class="log-time">14:31:52</span><span class="log-tag">SKIP</span><span class="log-msg">filter.skip count=5 reasons=[greeted_7d:3, salary_gt_45k:1, inactive_180d:1]</span></div>
-          <div class="log-line info"><span class="log-time">14:32:47</span><span class="log-tag">INFO</span><span class="log-msg">greet.send to="张明轩" company="美团" template="岗位匹配" status=delivered</span></div>
-          <div class="log-line info"><span class="log-time">14:33:20</span><span class="log-tag">INFO</span><span class="log-msg">resume.request to="陈思远" trigger="active_reply"</span></div>
-          <div class="log-line ok"><span class="log-time">14:34:58</span><span class="log-tag">OK</span><span class="log-msg">resume.received from="陈思远" company="蚂蚁集团" saved=local queued=ai_score</span></div>
-          <div class="log-line error"><span class="log-time">14:35:41</span><span class="log-tag">ERROR</span><span class="log-msg">resume.request to="周锦程" err=ERR_DIALOG_TIMEOUT retries=2 action=skip</span></div>
-          <div class="log-line info"><span class="log-time">14:36:09</span><span class="log-tag">INFO</span><span class="log-msg">greet.send to="林惠雯" company="字节跳动" status=pending</span></div>
+          <div class="log-line ok"><span class="log-time">14:30:00</span><span class="log-tag">开始</span><span class="log-msg">开始处理「高级前端工程师」,今天还能打招呼 86 次、要简历 22 次</span></div>
+          <div class="log-line info"><span class="log-time">14:30:38</span><span class="log-tag">列表</span><span class="log-msg">打开候选人列表(上海 · 3–5 年 · React),共找到 30 人</span></div>
+          <div class="log-line warn"><span class="log-time">14:31:52</span><span class="log-tag">跳过</span><span class="log-msg">按条件跳过 5 人:3 人近 7 天已打过招呼、1 人期望薪资超 45K、1 人半年没上线</span></div>
+          <div class="log-line info"><span class="log-time">14:32:47</span><span class="log-tag">打招呼</span><span class="log-msg">向张明轩(美团)用「岗位匹配」开场白打招呼,已送达</span></div>
+          <div class="log-line info"><span class="log-time">14:33:20</span><span class="log-tag">要简历</span><span class="log-msg">陈思远主动回复,按规则向其要简历</span></div>
+          <div class="log-line ok"><span class="log-time">14:34:58</span><span class="log-tag">收简历</span><span class="log-msg">收到陈思远(蚂蚁集团)的简历,已存到本机并排队让 AI 打分</span></div>
+          <div class="log-line error"><span class="log-time">14:35:41</span><span class="log-tag">没成</span><span class="log-msg">向周锦程要简历没成功,等了 8 秒对方没确认,试了 2 次后跳过</span></div>
+          <div class="log-line info"><span class="log-time">14:36:09</span><span class="log-tag">打招呼</span><span class="log-msg">正在向林惠雯(字节跳动)打招呼,等待送达</span></div>
         </div>
-        <p class="text-meta text-xs" style="margin-top:var(--space-3)">仅本机保存,不上传任何服务器。可在设置中开启自动清理(默认保留 30 天)。</p>
+        <p class="text-meta text-xs" style="margin-top:var(--space-3)">这些记录只存在你的电脑里,不会上传任何服务器。可在设置中开启自动清理(默认保留 30 天)。</p>
       </div>
       <div class="modal-foot">
         <button class="btn btn-secondary btn-sm" type="button" data-close-modal>关闭</button>
+        <button class="btn btn-secondary btn-sm" type="button" data-close-modal>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          在访达中查看
+        </button>
         <button class="btn btn-primary btn-sm" type="button" data-close-modal>
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          导出 .log
+          导出记录
         </button>
       </div>
     </div>
   </div>
 
-  <!-- ── 运行问题排查 · 错误类型分布 modal ── -->
+  <!-- ── 看看哪里没成 · 失败归类 modal ── -->
   <div class="modal-overlay" id="errorModal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="errorModalTitle">
     <div class="modal">
       <div class="modal-head">
         <div class="modal-title">
-          <h3 id="errorModalTitle">运行问题排查 · 错误类型分布</h3>
-          <div class="modal-desc">近 7 天自动寻源中各类失败的归类统计 · 每条的失败原因与瞬间截图在对应任务事件流里展开查看</div>
+          <h3 id="errorModalTitle">看看哪里没成</h3>
+          <div class="modal-desc">近 7 天没成功的情况都归在这里 · 每条的具体原因和现场截图,可在对应运行记录里展开查看</div>
         </div>
         <button class="icon-btn" type="button" data-close-modal aria-label="关闭">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -774,41 +824,41 @@
       </div>
       <div class="modal-body stack-4">
         <div class="row-between">
-          <span class="section-label" style="margin:0">近 7 天共 <b class="text-fg">6</b> 次失败</span>
-          <span class="text-xs text-meta">约占全部动作 1.4% · 均已自动跳过并记录</span>
+          <span class="section-label" style="margin:0">近 7 天有 <b class="text-fg">6</b> 次没成</span>
+          <span class="text-xs text-meta">约占全部动作 1.4% · 都已自动跳过,没有影响其他候选人</span>
         </div>
 
         <div class="err-dist">
           <div class="err-row">
             <div class="er-main">
+              <div class="er-desc">点「要简历」后对方一直没确认</div>
               <span class="er-code">ERR_DIALOG_TIMEOUT</span>
-              <div class="er-desc">点「求简历」后确认框超时未弹出</div>
             </div>
             <div class="progress warn"><span class="bar" style="width:100%"></span></div>
             <span class="er-count">3</span>
           </div>
           <div class="err-row">
             <div class="er-main">
+              <div class="er-desc">动作太快,对方今日已达上限</div>
               <span class="er-code">ERR_RATE_LIMITED</span>
-              <div class="er-desc">操作过快触发频率限制(疑似风控)</div>
             </div>
-            <div class="progress"><span class="bar" style="width:33%"></span></div>
+            <div class="progress warn"><span class="bar" style="width:33%"></span></div>
             <span class="er-count">1</span>
           </div>
           <div class="err-row">
             <div class="er-main">
+              <div class="er-desc">BOSS 登录过期,需要重新扫码</div>
               <span class="er-code">ERR_LOGIN_REQUIRED</span>
-              <div class="er-desc">BOSS 登录态失效,需重新扫码</div>
             </div>
-            <div class="progress"><span class="bar" style="width:33%"></span></div>
+            <div class="progress warn"><span class="bar" style="width:33%"></span></div>
             <span class="er-count">1</span>
           </div>
           <div class="err-row">
             <div class="er-main">
+              <div class="er-desc">这位候选人已被对方撤下</div>
               <span class="er-code">ERR_TARGET_GONE</span>
-              <div class="er-desc">候选人卡片已被对方撤下或失效</div>
             </div>
-            <div class="progress"><span class="bar" style="width:33%"></span></div>
+            <div class="progress warn"><span class="bar" style="width:33%"></span></div>
             <span class="er-count">1</span>
           </div>
         </div>
@@ -816,12 +866,12 @@
         <div class="banner banner-info" style="margin:0">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
           <div class="banner-body">
-            <div class="text-sm">占比最高的是「确认框超时」,多因对方今日简历请求已达上限或页面被风控降级。若频繁出现,建议在<a href="plan.html">寻源计划</a>开启安全模式放慢节奏。</div>
+            <div class="text-sm">最常见的是「对方一直没确认」,多半是对方今天收到的简历请求太多。如果经常碰到,可以在<a href="plan.html">寻源计划</a>里开启安全模式,放慢节奏。</div>
           </div>
         </div>
       </div>
       <div class="modal-foot">
-        <span class="text-meta text-xs" style="margin-right:auto">失败截图仅存本机 ~/Library/search-boss/diag</span>
+        <span class="text-meta text-xs" style="margin-right:auto">截图只存在你的电脑里,不上传服务器</span>
         <button class="btn btn-secondary btn-sm" type="button" data-close-modal>关闭</button>
       </div>
     </div>
@@ -837,25 +887,25 @@
       var RUNS = {
         r1: { type: "source", typeLabel: "寻源", title: "高级前端工程师 · 上海", running: true,
               meta: "今天 14:30 开始 · 已运行 6 分 12 秒",
-              metrics: [["14","已打招呼",""],["3","已要简历",""],["5","筛选跳过",""],["1","失败","danger"]] },
-        r2: { type: "follow", typeLabel: "跟进", title: "跟进 · 24h 未回消息", running: false,
-              meta: "今天 13:10 · 用时 2 分 04 秒 · 成功",
-              metrics: [["9","二次触达",""],["7","已送达",""],["2","对方在线",""],["0","失败",""]] },
+              metrics: [["14","已打招呼"],["3","已要简历"],["5","跳过"],["1","没成"]] },
+        r2: { type: "follow", typeLabel: "跟进", title: "跟进 · 24 小时没回消息", running: false,
+              meta: "今天 13:10 · 用时 2 分 04 秒 · 完成",
+              metrics: [["9","再次问候"],["7","已送达"],["0","跳过"],["0","没成"]] },
         r3: { type: "source", typeLabel: "寻源", title: "资深 Java 开发 · 杭州", running: false,
-              meta: "今天 11:05 · 用时 8 分 37 秒 · 部分失败",
-              metrics: [["20","已打招呼",""],["5","已要简历",""],["7","筛选跳过",""],["3","失败","danger"]] },
+              meta: "今天 11:05 · 用时 8 分 37 秒 · 部分没成",
+              metrics: [["20","已打招呼"],["5","已要简历"],["7","跳过"],["3","没成"]] },
         r4: { type: "recon", typeLabel: "对账", title: "每日对账 · 沟通状态同步", running: false,
-              meta: "今天 09:00 · 用时 1 分 12 秒 · 成功",
-              metrics: [["42","会话核对",""],["6","状态更新",""],["3","已收简历",""],["0","失败",""]] },
+              meta: "今天 09:00 · 用时 1 分 12 秒 · 完成",
+              metrics: [["42","核对会话"],["6","更新状态"],["0","跳过"],["0","没成"]] },
         r5: { type: "source", typeLabel: "寻源", title: "产品经理(B 端)· 深圳", running: false,
-              meta: "昨天 16:48 · 用时 9 分 50 秒 · 成功",
-              metrics: [["18","已打招呼",""],["6","已要简历",""],["4","筛选跳过",""],["0","失败",""]] },
+              meta: "昨天 16:48 · 用时 9 分 50 秒 · 完成",
+              metrics: [["18","已打招呼"],["6","已要简历"],["4","跳过"],["0","没成"]] },
         r6: { type: "source", typeLabel: "寻源", title: "高级前端工程师 · 上海", running: false,
-              meta: "昨天 10:22 · 用时 11 分 03 秒 · 成功",
-              metrics: [["25","已打招呼",""],["8","已要简历",""],["6","筛选跳过",""],["0","失败",""]] },
-        r7: { type: "follow", typeLabel: "跟进", title: "跟进 · 已收简历未评分", running: false,
-              meta: "昨天 09:30 · 用时 0 分 48 秒 · 成功",
-              metrics: [["4","催评分",""],["4","已触发",""],["0","跳过",""],["0","失败",""]] }
+              meta: "昨天 10:22 · 用时 11 分 03 秒 · 完成",
+              metrics: [["25","已打招呼"],["8","已要简历"],["6","跳过"],["0","没成"]] },
+        r7: { type: "follow", typeLabel: "跟进", title: "跟进 · 已收简历待打分", running: false,
+              meta: "昨天 09:30 · 用时 0 分 48 秒 · 完成",
+              metrics: [["4","催打分"],["4","已触发"],["0","跳过"],["0","没成"]] }
       };
 
       var TYPE_CLASS = { source: "type-source", follow: "type-follow", recon: "type-recon" };
@@ -869,8 +919,16 @@
       var detailMeta = document.getElementById("detailMeta");
       var detailMetrics = document.getElementById("detailMetrics");
       var runningStrip = document.getElementById("runningStrip");
+      var secondaryStrip = document.getElementById("secondaryStrip");
       var detailScroll = document.getElementById("detailScroll");
       var detailHeadPill = document.querySelector("#detailHead .type-pill");
+
+      /* 「看看哪里没成」仅在近 N 天有失败时才存在;全部成功则移除入口,避免制造焦虑 */
+      var RECENT_FAILURES = 6; // 演示:近 7 天有 6 次没成
+      var troubleBtn = document.getElementById("troubleBtn");
+      if (troubleBtn && RECENT_FAILURES === 0) {
+        troubleBtn.parentNode.removeChild(troubleBtn);
+      }
 
       /* run 切换 —— 仅更新头部数据(时间线为 r1 的演示,切换非 r1 时给出占位提示) */
       function selectRun(id, btn) {
@@ -887,14 +945,27 @@
         detailMeta.innerHTML =
           '<span class="row" style="gap:5px">' +
           '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>' +
-          data.meta + '</span>' +
-          '<span class="dot-sep">·</span>' +
-          '<span class="row" style="gap:5px"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>本机 Chrome · 真人节奏</span>';
+          data.meta + '</span>';
 
-        detailMetrics.innerHTML = data.metrics.map(function (m) {
-          return '<div class="metric"><span class="m-value ' + (m[2] || "") +
-                 '">' + m[0] + '</span><span class="m-label">' + m[1] + '</span></div>';
+        /* 详情头只放前两个核心指标(已打招呼/已要简历) */
+        detailMetrics.innerHTML = data.metrics.slice(0, 2).map(function (m) {
+          return '<div class="metric"><span class="m-value">' + m[0] +
+                 '</span><span class="m-label">' + m[1] + '</span></div>';
         }).join("");
+
+        /* 次要指标(跳过 / 没成)迁到时间线顶部 banner;全为 0 时隐藏 */
+        var skip = data.metrics[2] ? data.metrics[2][0] : "0";
+        var fail = data.metrics[3] ? data.metrics[3][0] : "0";
+        var skipLabel = data.metrics[2] ? data.metrics[2][1] : "跳过";
+        if (secondaryStrip) {
+          var hasNote = (skip !== "0" && skip !== "") || (fail !== "0" && fail !== "");
+          secondaryStrip.classList.toggle("hidden", !hasNote);
+          if (hasNote) {
+            secondaryStrip.querySelector(".banner-body").innerHTML =
+              '<div class="text-sm">本次有 <b>' + skip + '</b> 人' + skipLabel +
+              '、<b>' + fail + '</b> 人没成(已自动跳过,不影响其他候选人)。下面是完整过程。</div>';
+          }
+        }
 
         runningStrip.classList.toggle("hidden", !data.running);
 
@@ -999,8 +1070,8 @@
           label.className = "run-day-label";
           label.textContent = "5 月 28 日";
           var older = [
-            { type: "source", typeLabel: "寻源", job: "前端架构师 · 北京", time: "15:12", summary: '<span><span class="num-strong">16</span> 打招呼</span><span class="dot-sep">·</span><span><span class="num-strong">4</span> 要简历</span><span class="dot-sep">·</span><span class="text-success w-medium">成功</span>' },
-            { type: "recon", typeLabel: "对账", job: "每日对账 · 沟通状态同步", time: "09:00", summary: '<span><span class="num-strong">38</span> 条会话核对</span><span class="dot-sep">·</span><span class="text-success w-medium">成功</span>' }
+            { type: "source", typeLabel: "寻源", job: "前端架构师 · 北京", time: "15:12", summary: '<span><span class="num-strong">16</span> 打招呼</span><span class="dot-sep">·</span><span><span class="num-strong">4</span> 要简历</span><span class="dot-sep">·</span><span class="text-success w-medium">完成</span>' },
+            { type: "recon", typeLabel: "对账", job: "每日对账 · 沟通状态同步", time: "09:00", summary: '<span><span class="num-strong">38</span> 条会话核对</span><span class="dot-sep">·</span><span class="text-success w-medium">完成</span>' }
           ];
           var frag = document.createDocumentFragment();
           frag.appendChild(label);
@@ -1067,6 +1138,20 @@
         stopBtn.disabled = true;
         stopBtn.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> 已停止';
       });
+    })();
+  </script>
+  <script>
+    /* 账号菜单(侧边栏左下角)统一下拉 — 与 home.html 一致 */
+    (function () {
+      var btn = document.getElementById("accountMenuBtn");
+      var menu = document.getElementById("accountMenu");
+      if (!btn || !menu) return;
+      function close() { menu.hidden = true; btn.setAttribute("aria-expanded", "false"); document.removeEventListener("click", onDoc, true); document.removeEventListener("keydown", onKey, true); }
+      function open() { menu.hidden = false; btn.setAttribute("aria-expanded", "true"); document.addEventListener("click", onDoc, true); document.addEventListener("keydown", onKey, true); }
+      function onDoc(e) { if (!menu.contains(e.target) && !btn.contains(e.target)) close(); }
+      function onKey(e) { if (e.key === "Escape") { close(); btn.focus(); } }
+      btn.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); menu.hidden ? open() : close(); });
+      menu.addEventListener("click", function (e) { if (e.target.closest(".menu-item")) close(); });
     })();
   </script>
 </body>

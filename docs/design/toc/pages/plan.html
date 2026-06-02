@@ -14,7 +14,7 @@
   <style>
     /* ── 页面专属样式:全部用 app.css 的 CSS 变量,不引入新色板 ───────────── */
 
-    /* 运行状态 pill(页头) */
+    /* 运行状态 pill(页头,只读镜像今日战报开关) */
     .run-pill {
       display: inline-flex; align-items: center; gap: var(--space-2);
       height: 30px; padding: 0 var(--space-2) 0 var(--space-3);
@@ -34,115 +34,22 @@
     .run-pill[data-state="paused"] .run-pill-dot { background: var(--warn-fill); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn-fill) 16%, transparent); animation: none; }
     @media (prefers-reduced-motion: reduce) { .run-pill .run-pill-dot { animation: none; } }
 
-    /* 主布局:左侧时段+岗位,右侧今日进度粘性卡 */
+    /* 主布局:左侧两卡,右侧今日进度粘性卡 */
     .plan-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--space-5); align-items: start; }
     @media (max-width: 1100px) { .plan-layout { grid-template-columns: 1fr; } }
     .plan-aside { position: sticky; top: calc(var(--space-5) + 2px); display: flex; flex-direction: column; gap: var(--space-4); }
     @media (max-width: 1100px) { .plan-aside { position: static; } }
 
-    /* ── 工作时段选择器:7 天行 + 时间刻度轨道 ─────────────────────────── */
-    .week { display: flex; flex-direction: column; }
-    .week-scale {
-      display: grid;
-      grid-template-columns: 56px 1fr;
-      align-items: end;
-      padding: 0 var(--space-5) var(--space-2);
-    }
-    .week-scale-track { position: relative; height: 16px; }
-    .scale-tick {
-      position: absolute; top: 0; transform: translateX(-50%);
-      font-size: 11px; color: var(--meta); font-variant-numeric: tabular-nums;
-      letter-spacing: 0;
-    }
-    .scale-tick::before {
-      content: ""; position: absolute; left: 50%; top: 16px; width: 1px; height: 4px;
-      background: var(--border); transform: translateX(-50%);
-    }
+    /* ── 工作时段:一行起止时间 ───────────────────────────────────────── */
+    .time-range { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+    .time-range .time-input { width: 116px; text-align: center; font-variant-numeric: tabular-nums; font-size: var(--text-base); }
+    .time-range .tr-sep { font-size: var(--text-sm); color: var(--muted); }
+    .time-hint { font-size: var(--text-sm); color: var(--muted); }
+    .time-hint .th-num { font-weight: var(--weight-emphasis); color: var(--fg); font-variant-numeric: tabular-nums; }
+    .time-hint.is-bad { color: var(--warn); }
 
-    .day-row {
-      display: grid; grid-template-columns: 56px 1fr;
-      align-items: center; gap: var(--space-3);
-      padding: 7px var(--space-5);
-      border-top: 1px solid var(--border-soft);
-    }
-    .day-row:first-of-type { border-top: 0; }
-    .day-row.is-off .day-track { opacity: 0.55; }
-    .day-name { display: flex; flex-direction: column; gap: 1px; }
-    .day-name .dn { font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--fg); }
-    .day-name .dn-sub { font-size: 11px; color: var(--meta); }
-    .day-row.is-off .day-name .dn { color: var(--muted); }
-
-    .day-track {
-      position: relative; height: 30px;
-      background: var(--bg-sunken);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      overflow: hidden;
-    }
-    /* 背景刻度网格线(隐性 hint 工作日栅格) */
-    .day-track::before {
-      content: ""; position: absolute; inset: 0;
-      background-image: repeating-linear-gradient(
-        to right,
-        transparent 0,
-        transparent calc(100% / 16 - 1px),
-        var(--border-soft) calc(100% / 16 - 1px),
-        var(--border-soft) calc(100% / 16)
-      );
-      pointer-events: none;
-    }
-    /* 高亮工作时段段 */
-    .day-seg {
-      position: absolute; top: 3px; bottom: 3px;
-      background: var(--accent-weak-2);
-      border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
-      border-radius: var(--radius-xs);
-      display: flex; align-items: center; justify-content: center;
-      cursor: pointer;
-      transition: background-color var(--motion-fast) var(--ease-standard),
-                  border-color var(--motion-fast) var(--ease-standard),
-                  box-shadow var(--motion-fast) var(--ease-standard);
-    }
-    .day-seg:hover { background: color-mix(in srgb, var(--accent) 22%, var(--accent-weak)); border-color: var(--accent); }
-    .day-seg:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-    .day-seg-label {
-      font-size: 11px; font-weight: var(--weight-emphasis);
-      color: var(--accent-text); font-variant-numeric: tabular-nums;
-      letter-spacing: 0; white-space: nowrap;
-      pointer-events: none;
-    }
-    /* 拖拽把手(示意可调整起止) */
-    .day-seg .handle {
-      position: absolute; top: 0; bottom: 0; width: 7px;
-      display: flex; align-items: center; justify-content: center;
-      cursor: ew-resize; opacity: 0;
-      transition: opacity var(--motion-fast) var(--ease-standard);
-    }
-    .day-seg .handle::after { content: ""; width: 2px; height: 12px; border-radius: 1px; background: var(--accent); }
-    .day-seg .handle.l { left: 0; }
-    .day-seg .handle.r { right: 0; }
-    .day-seg:hover .handle, .day-seg:focus-visible .handle { opacity: 1; }
-    .day-track.is-empty-track { display: flex; align-items: center; }
-    .day-rest {
-      font-size: 11px; color: var(--meta); padding-left: var(--space-3);
-      font-weight: var(--weight-emphasis);
-    }
-
-    .day-row .day-toggle { display: flex; align-items: center; }
-
-    /* 时段编辑 popover(hover/点击段后出现的小卡片) */
-    .seg-pop {
-      position: fixed; z-index: 30;
-      width: 220px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-md);
-      box-shadow: var(--shadow-pop);
-      padding: var(--space-3);
-    }
-    .seg-pop[hidden] { display: none; }
-    .seg-pop .seg-pop-row { display: flex; align-items: center; gap: var(--space-2); }
-    .seg-pop .time-input { width: 78px; text-align: center; font-variant-numeric: tabular-nums; }
+    /* 生效星期:7 个圆角 chip(.day-chip 来自 app.css) */
+    .day-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 
     /* ── 每日上限滑块 ──────────────────────────────────────────────────── */
     .limit-row { display: flex; align-items: center; gap: var(--space-4); }
@@ -180,33 +87,6 @@
     .limit-value .lv-num { font-size: var(--text-xl); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.01em; }
     .limit-value .lv-unit { font-size: var(--text-sm); color: var(--muted); font-weight: var(--weight-emphasis); margin-left: 3px; }
 
-    /* ── 岗位分配行 ────────────────────────────────────────────────────── */
-    .job-row {
-      display: flex; align-items: center; gap: var(--space-3);
-      padding: var(--space-3) var(--space-5);
-      border-top: 1px solid var(--border-soft);
-      transition: background-color var(--motion-fast) var(--ease-standard);
-    }
-    .job-row:first-of-type { border-top: 0; }
-    .job-row:hover { background: var(--surface-hover); }
-    .job-row.is-off { opacity: 0.6; }
-    .job-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-    .job-title { font-size: var(--text-base); font-weight: var(--weight-emphasis); color: var(--fg); }
-    .job-sub { font-size: var(--text-xs); color: var(--muted); }
-    .job-alloc { margin-left: auto; display: flex; align-items: center; gap: var(--space-4); flex-shrink: 0; }
-    .job-alloc-num {
-      display: flex; flex-direction: column; align-items: flex-end; gap: 1px;
-      min-width: 64px;
-    }
-    .job-alloc-num .jan { font-size: var(--text-md); font-weight: var(--weight-announce); color: var(--fg); font-variant-numeric: tabular-nums; }
-    .job-alloc-num .jan-label { font-size: 11px; color: var(--meta); }
-    .alloc-bar { width: 84px; }
-
-    /* 安全模式开启时的"更保守"参数标注 */
-    .safe-note { display: none; }
-    body.is-safe .safe-note { display: inline-flex; }
-    .safe-strike { text-decoration: line-through; color: var(--meta); }
-
     /* 今日进度卡(右侧) */
     .ring-wrap { display: flex; align-items: center; gap: var(--space-4); }
     .ring { position: relative; width: 76px; height: 76px; flex-shrink: 0; }
@@ -223,28 +103,8 @@
     .mini-stat .ms-label { font-size: var(--text-sm); color: var(--muted); }
     .mini-stat .ms-value { font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--fg); font-variant-numeric: tabular-nums; }
 
-    .next-slot {
-      display: flex; align-items: center; gap: var(--space-2);
-      padding: var(--space-3);
-      background: var(--accent-weak);
-      border-radius: var(--radius-sm);
-    }
-    .next-slot .icon { width: 16px; height: 16px; color: var(--accent-text); flex-shrink: 0; }
-
-    /* 折叠区(高级:延迟参数)轻量样式 */
-    .adv-summary {
-      display: flex; align-items: center; gap: var(--space-2);
-      cursor: pointer; user-select: none; list-style: none;
-      font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--fg-2);
-    }
-    .adv-summary::-webkit-details-marker { display: none; }
-    .adv-summary .chev { transition: transform var(--motion-fast) var(--ease-standard); color: var(--muted); width: 15px; height: 15px; }
-    details[open] .adv-summary .chev { transform: rotate(90deg); }
-    .adv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3) var(--space-5); margin-top: var(--space-3); }
-    .adv-item .ai-label { font-size: var(--text-xs); color: var(--muted); }
-    .adv-item .ai-val { font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--fg); font-variant-numeric: tabular-nums; }
-
-    /* 安全模式卡 */
+    /* ── 安全模式卡(active 态由 app.css 的 body.is-safe .safe-card 接管:
+          background success-weak + border-left 4px + 图标 success-glow)──── */
     .safe-card { display: flex; align-items: flex-start; gap: var(--space-3); }
     .safe-card .safe-icon {
       width: 34px; height: 34px; flex-shrink: 0;
@@ -252,7 +112,9 @@
       border-radius: var(--radius-sm);
       background: var(--bg-sunken); color: var(--muted);
       border: 1px solid var(--border);
-      transition: background-color var(--motion-base) var(--ease-standard), color var(--motion-base) var(--ease-standard);
+      transition: background-color var(--motion-base) var(--ease-standard),
+                  color var(--motion-base) var(--ease-standard),
+                  box-shadow var(--motion-base) var(--ease-standard);
     }
     body.is-safe .safe-card .safe-icon { background: var(--success-weak); color: var(--success); border-color: transparent; }
     .safe-card .safe-icon .icon { width: 18px; height: 18px; }
@@ -285,7 +147,7 @@
         </span>
         <span class="grow">
           <span class="brand-name" style="display:block">寻源助手</span>
-          <span class="brand-sub">BOSS 自动寻源</span>
+          <span class="brand-sub">帮你在 BOSS 自动找人</span>
         </span>
       </div>
 
@@ -310,21 +172,38 @@
         </a>
         <a class="nav-item" data-nav="logs" href="logs.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-          <span>日志</span>
+          <span>运行记录</span>
         </a>
       </nav>
 
       <div class="sidebar-spacer"></div>
 
-      <div class="sidebar-foot">
-        <button class="account" type="button">
+      <div class="sidebar-foot" style="position:relative">
+        <a class="account" href="account.html" aria-label="打开个人中心" style="text-decoration:none">
           <span class="avatar avatar-sm c1">王</span>
           <span class="grow">
             <span class="account-name">王超</span>
-            <span class="account-meta">BOSS · 已连接</span>
+            <span class="account-meta">免费版 · 本周 92/100</span>
           </span>
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
-        </button>
+          <button class="btn btn-ghost btn-icon" type="button" id="accountMenuBtn" aria-label="账号菜单" aria-haspopup="true" aria-expanded="false" style="padding:4px;margin:-4px -2px -4px 0">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
+          </button>
+        </a>
+        <div class="menu" id="accountMenu" hidden role="menu" style="position:absolute;left:var(--space-3);right:var(--space-3);bottom:calc(100% + var(--space-1));z-index:30">
+          <a class="menu-item" href="account.html" role="menuitem">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            个人中心
+          </a>
+          <a class="menu-item" href="account.html#membership" role="menuitem">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            会员与权益
+          </a>
+          <div class="menu-sep"></div>
+          <a class="menu-item danger" href="auth.html" role="menuitem">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            退出登录
+          </a>
+        </div>
       </div>
     </aside>
 
@@ -333,7 +212,7 @@
       <div class="page-head">
         <div class="page-title">
           <h1>寻源计划</h1>
-          <span class="page-sub">设定每天上班时段与打招呼节奏,助手按计划在 BOSS 自动寻源</span>
+          <span class="page-sub">告诉助手每天什么时候上线、打招呼快还是慢,它就照着帮你找人</span>
         </div>
         <div class="page-actions">
           <span class="run-pill" id="runPill" data-state="running" role="status" aria-live="polite">
@@ -348,12 +227,12 @@
       </div>
 
       <div class="page-body">
-        <!-- 配额接近用完 warning banner -->
+        <!-- 今日次数快用完 warning banner -->
         <div class="banner banner-warn" id="quotaBanner" style="margin-bottom: var(--space-5);" role="alert">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           <div class="banner-body">
-            <div class="banner-title">今日打招呼配额接近上限 · 剩余 3 次</div>
-            <div class="text-sm">你设定的每日上限 30 次即将用完(已打招呼 27);BOSS 平台日配额约 100 次仍有余量——<b>先撞到哪个就停哪个</b>。达到上限后助手自动停手,明早按时段恢复。</div>
+            <div class="banner-title">今天还能打招呼 3 次</div>
+            <div class="text-sm">你设的每日上限 <b>30 次</b>即将用完(已打 27)。用完后助手会自动停手,明天按你设的时段继续——想多打几次,可以把上限调高一点。</div>
           </div>
           <div class="banner-actions">
             <button class="btn btn-sm btn-secondary" type="button" id="openSafeFromBanner">开启安全模式</button>
@@ -363,186 +242,57 @@
         <div class="plan-layout">
           <!-- ───────── 左主列 ───────── -->
           <div class="stack-4">
-            <!-- 工作时段选择器 -->
+            <!-- 卡 1:工作时段 -->
             <section class="card">
               <div class="card-head">
                 <h3>工作时段</h3>
-                <span class="text-sm text-muted">每天几点到几点像真人一样在线寻源</span>
-                <div class="card-head-actions">
-                  <button class="btn btn-sm btn-ghost" type="button" id="applyWeekdaysBtn">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
-                    工作日统一
-                  </button>
-                </div>
+                <span class="text-sm text-muted">每天什么时候上线找人,过了点就自动收工</span>
               </div>
 
-              <!-- 时间刻度 -->
-              <div class="week-scale" aria-hidden="true">
-                <span></span>
-                <div class="week-scale-track">
-                  <span class="scale-tick" style="left: 0%">07</span>
-                  <span class="scale-tick" style="left: 18.75%">10</span>
-                  <span class="scale-tick" style="left: 37.5%">13</span>
-                  <span class="scale-tick" style="left: 56.25%">16</span>
-                  <span class="scale-tick" style="left: 75%">19</span>
-                  <span class="scale-tick" style="left: 93.75%">22</span>
+              <div class="card-body stack-6">
+                <!-- 起止时间一行 -->
+                <div>
+                  <div class="field-label">每天几点到几点</div>
+                  <div class="time-range" style="margin-top: var(--space-2);">
+                    <input class="input time-input" id="startTime" type="time" step="900" value="09:00" aria-label="开始时间">
+                    <span class="tr-sep">到</span>
+                    <input class="input time-input" id="endTime" type="time" step="900" value="18:00" aria-label="结束时间">
+                    <span class="time-hint" id="timeHint">每天工作约 <span class="th-num" id="hoursNum">9</span> 小时</span>
+                  </div>
                 </div>
-              </div>
 
-              <!-- 7 天行(轨道 07:00–23:00 → 16h 跨度;left/width 以 16h 计算) -->
-              <div class="week" id="week">
-                <!-- 周一 09:00–18:00 -->
-                <div class="day-row" data-day="周一" data-on="1">
-                  <div class="day-name"><span class="dn">周一</span><span class="dn-sub">9 小时</span></div>
-                  <div class="day-track">
-                    <button class="day-seg" type="button"
-                            style="left:12.5%; width:56.25%"
-                            data-start="09:00" data-end="18:00"
-                            aria-label="周一工作时段 09:00 至 18:00,点击编辑">
-                      <span class="handle l" aria-hidden="true"></span>
-                      <span class="day-seg-label">09:00 – 18:00</span>
-                      <span class="handle r" aria-hidden="true"></span>
+                <!-- 生效星期 chip + 工作日快捷 -->
+                <div>
+                  <div class="row-between" style="margin-bottom: var(--space-2);">
+                    <span class="field-label">哪几天上线</span>
+                    <button class="btn btn-sm btn-ghost" type="button" id="weekdaysBtn">
+                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                      工作日(一~五)
                     </button>
                   </div>
-                  <div class="day-toggle">
-                    <label class="switch" title="周一是否寻源">
-                      <input type="checkbox" checked aria-label="周一启用">
-                      <span class="track"><span class="thumb"></span></span>
-                    </label>
-                  </div>
-                </div>
-
-                <!-- 周二 09:00–18:00 -->
-                <div class="day-row" data-day="周二" data-on="1">
-                  <div class="day-name"><span class="dn">周二</span><span class="dn-sub">9 小时</span></div>
-                  <div class="day-track">
-                    <button class="day-seg" type="button"
-                            style="left:12.5%; width:56.25%"
-                            data-start="09:00" data-end="18:00"
-                            aria-label="周二工作时段 09:00 至 18:00,点击编辑">
-                      <span class="handle l" aria-hidden="true"></span>
-                      <span class="day-seg-label">09:00 – 18:00</span>
-                      <span class="handle r" aria-hidden="true"></span>
-                    </button>
-                  </div>
-                  <div class="day-toggle">
-                    <label class="switch" title="周二是否寻源">
-                      <input type="checkbox" checked aria-label="周二启用">
-                      <span class="track"><span class="thumb"></span></span>
-                    </label>
-                  </div>
-                </div>
-
-                <!-- 周三 09:30–18:30 -->
-                <div class="day-row" data-day="周三" data-on="1">
-                  <div class="day-name"><span class="dn">周三</span><span class="dn-sub">9 小时</span></div>
-                  <div class="day-track">
-                    <button class="day-seg" type="button"
-                            style="left:15.625%; width:56.25%"
-                            data-start="09:30" data-end="18:30"
-                            aria-label="周三工作时段 09:30 至 18:30,点击编辑">
-                      <span class="handle l" aria-hidden="true"></span>
-                      <span class="day-seg-label">09:30 – 18:30</span>
-                      <span class="handle r" aria-hidden="true"></span>
-                    </button>
-                  </div>
-                  <div class="day-toggle">
-                    <label class="switch" title="周三是否寻源">
-                      <input type="checkbox" checked aria-label="周三启用">
-                      <span class="track"><span class="thumb"></span></span>
-                    </label>
-                  </div>
-                </div>
-
-                <!-- 周四 09:00–18:00 -->
-                <div class="day-row" data-day="周四" data-on="1">
-                  <div class="day-name"><span class="dn">周四</span><span class="dn-sub">9 小时</span></div>
-                  <div class="day-track">
-                    <button class="day-seg" type="button"
-                            style="left:12.5%; width:56.25%"
-                            data-start="09:00" data-end="18:00"
-                            aria-label="周四工作时段 09:00 至 18:00,点击编辑">
-                      <span class="handle l" aria-hidden="true"></span>
-                      <span class="day-seg-label">09:00 – 18:00</span>
-                      <span class="handle r" aria-hidden="true"></span>
-                    </button>
-                  </div>
-                  <div class="day-toggle">
-                    <label class="switch" title="周四是否寻源">
-                      <input type="checkbox" checked aria-label="周四启用">
-                      <span class="track"><span class="thumb"></span></span>
-                    </label>
-                  </div>
-                </div>
-
-                <!-- 周五 09:00–17:00(周五早走) -->
-                <div class="day-row" data-day="周五" data-on="1">
-                  <div class="day-name"><span class="dn">周五</span><span class="dn-sub">8 小时</span></div>
-                  <div class="day-track">
-                    <button class="day-seg" type="button"
-                            style="left:12.5%; width:50%"
-                            data-start="09:00" data-end="17:00"
-                            aria-label="周五工作时段 09:00 至 17:00,点击编辑">
-                      <span class="handle l" aria-hidden="true"></span>
-                      <span class="day-seg-label">09:00 – 17:00</span>
-                      <span class="handle r" aria-hidden="true"></span>
-                    </button>
-                  </div>
-                  <div class="day-toggle">
-                    <label class="switch" title="周五是否寻源">
-                      <input type="checkbox" checked aria-label="周五启用">
-                      <span class="track"><span class="thumb"></span></span>
-                    </label>
-                  </div>
-                </div>
-
-                <!-- 周六 10:00–14:00 -->
-                <div class="day-row" data-day="周六" data-on="1">
-                  <div class="day-name"><span class="dn">周六</span><span class="dn-sub">4 小时</span></div>
-                  <div class="day-track">
-                    <button class="day-seg" type="button"
-                            style="left:18.75%; width:25%"
-                            data-start="10:00" data-end="14:00"
-                            aria-label="周六工作时段 10:00 至 14:00,点击编辑">
-                      <span class="handle l" aria-hidden="true"></span>
-                      <span class="day-seg-label">10:00 – 14:00</span>
-                      <span class="handle r" aria-hidden="true"></span>
-                    </button>
-                  </div>
-                  <div class="day-toggle">
-                    <label class="switch" title="周六是否寻源">
-                      <input type="checkbox" checked aria-label="周六启用">
-                      <span class="track"><span class="thumb"></span></span>
-                    </label>
-                  </div>
-                </div>
-
-                <!-- 周日 休息 -->
-                <div class="day-row is-off" data-day="周日" data-on="0">
-                  <div class="day-name"><span class="dn">周日</span><span class="dn-sub">休息</span></div>
-                  <div class="day-track is-empty-track">
-                    <span class="day-rest">休息日 · 不寻源</span>
-                  </div>
-                  <div class="day-toggle">
-                    <label class="switch" title="周日是否寻源">
-                      <input type="checkbox" aria-label="周日启用">
-                      <span class="track"><span class="thumb"></span></span>
-                    </label>
+                  <div class="day-chips" id="dayChips" role="group" aria-label="生效星期">
+                    <button class="day-chip" type="button" data-day="1" aria-pressed="true">一</button>
+                    <button class="day-chip" type="button" data-day="2" aria-pressed="true">二</button>
+                    <button class="day-chip" type="button" data-day="3" aria-pressed="true">三</button>
+                    <button class="day-chip" type="button" data-day="4" aria-pressed="true">四</button>
+                    <button class="day-chip" type="button" data-day="5" aria-pressed="true">五</button>
+                    <button class="day-chip" type="button" data-day="6" aria-pressed="false">六</button>
+                    <button class="day-chip" type="button" data-day="0" aria-pressed="false">日</button>
                   </div>
                 </div>
               </div>
 
               <div class="card-foot">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;color:var(--muted)"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l2.5 1.5"/></svg>
-                <span class="text-sm text-muted">悬停时段条可微调起止时间;非工作日开关关闭即不寻源。</span>
+                <span class="text-sm text-muted">没选中的日子助手会休息,不会去打扰候选人。</span>
               </div>
             </section>
 
-            <!-- 打招呼节奏配置 -->
+            <!-- 卡 2:打招呼节奏 -->
             <section class="card">
               <div class="card-head">
                 <h3>打招呼节奏</h3>
-                <span class="text-sm text-muted">控制每天主动打招呼的总量与各岗位分配</span>
+                <span class="text-sm text-muted">每天最多主动打多少次招呼</span>
               </div>
 
               <div class="card-body stack-6">
@@ -550,11 +300,8 @@
                 <div>
                   <div class="row-between" style="margin-bottom: var(--space-3);">
                     <div>
-                      <div class="field-label" id="limitLabel">每日打招呼上限</div>
-                      <div class="field-hint">
-                        分配到全部岗位的当日总次数
-                        <span class="safe-note badge badge-success" style="margin-left:6px"><span class="dot"></span>安全模式 · 上限已下调</span>
-                      </div>
+                      <div class="field-label" id="limitLabel">每天最多打招呼</div>
+                      <div class="field-hint">分配给所有职位的当日总次数</div>
                     </div>
                     <div class="limit-value">
                       <span class="lv-num" id="limitNum">30</span><span class="lv-unit">次/天</span>
@@ -567,14 +314,12 @@
                   </div>
                   <div class="row-between text-meta text-xs" style="margin-top: 6px;">
                     <span class="tabular">5</span>
-                    <span id="limitCeiling" class="tabular">上限 50 · App 安全硬阀</span>
+                    <span id="limitCeiling" class="tabular">最多 50</span>
                   </div>
-                  <div class="text-xs text-meta" style="margin-top: var(--space-2); line-height: var(--leading-snug);">
-                    实际打招呼上限取三者最小:① 你设的每日上限(此滑块,= 各岗位分配之和)· ② App 安全硬阀 50/天 · ③ BOSS 平台日配额约 100。<b>先撞到哪个就停哪个。</b>
-                  </div>
+                  <div class="field-hint" style="margin-top: var(--space-2);">建议 20–30 次,助手会自动避开平台限制,稳一点更安心。</div>
                 </div>
 
-                <!-- 安全模式开关(联动) -->
+                <!-- 安全模式开关(联动,active 态由 app.css body.is-safe .safe-card 接管) -->
                 <div class="card-pad safe-card" style="background:var(--surface-2); border:1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-4);">
                   <span class="safe-icon" aria-hidden="true">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
@@ -588,172 +333,21 @@
                       </label>
                     </div>
                     <p class="text-sm text-muted" id="safeDesc">
-                      开启后采用更保守的参数:打招呼间隔翻倍、每日上限下调到 25 次、页面停留更长,降低 BOSS 风控指纹。新账号或近期被限流时建议开启。
+                      开启后助手会更悠着点:打招呼放慢、每天上限自动降到 25 次,更不容易被平台盯上。刚换号或最近被限过的话,建议先开着。
                     </p>
                   </div>
                 </div>
-
-                <!-- 参与岗位列表 -->
-                <div>
-                  <div class="row-between" style="margin-bottom: var(--space-2);">
-                    <span class="section-label">参与岗位 · 配额分配</span>
-                    <span class="text-xs text-meta">已分配 <span id="allocSum" class="tabular w-medium text-2">30</span> / <span id="allocTotal" class="tabular">30</span></span>
-                  </div>
-
-                  <div class="panel" id="jobList">
-                    <!-- 岗位 1 -->
-                    <div class="job-row" data-alloc="12">
-                      <label class="switch" title="启用岗位">
-                        <input type="checkbox" class="job-toggle" checked aria-label="Java 后端开发 参与寻源">
-                        <span class="track"><span class="thumb"></span></span>
-                      </label>
-                      <div class="job-meta">
-                        <span class="job-title">Java 后端开发(社招)</span>
-                        <span class="job-sub">25–40K · 杭州 · 候选 326 人未读</span>
-                      </div>
-                      <div class="job-alloc">
-                        <div class="alloc-bar progress"><span class="bar" style="width:40%"></span></div>
-                        <div class="job-alloc-num">
-                          <span class="jan tabular">12</span>
-                          <span class="jan-label">次/天</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <!-- 岗位 2 -->
-                    <div class="job-row" data-alloc="8">
-                      <label class="switch" title="启用岗位">
-                        <input type="checkbox" class="job-toggle" checked aria-label="前端开发工程师 参与寻源">
-                        <span class="track"><span class="thumb"></span></span>
-                      </label>
-                      <div class="job-meta">
-                        <span class="job-title">前端开发工程师(React)</span>
-                        <span class="job-sub">20–35K · 杭州 · 候选 184 人未读</span>
-                      </div>
-                      <div class="job-alloc">
-                        <div class="alloc-bar progress"><span class="bar" style="width:27%"></span></div>
-                        <div class="job-alloc-num">
-                          <span class="jan tabular">8</span>
-                          <span class="jan-label">次/天</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <!-- 岗位 3 -->
-                    <div class="job-row" data-alloc="6">
-                      <label class="switch" title="启用岗位">
-                        <input type="checkbox" class="job-toggle" checked aria-label="算法工程师 参与寻源">
-                        <span class="track"><span class="thumb"></span></span>
-                      </label>
-                      <div class="job-meta">
-                        <span class="job-title">算法工程师(推荐方向)</span>
-                        <span class="job-sub">30–55K · 上海 · 候选 97 人未读</span>
-                      </div>
-                      <div class="job-alloc">
-                        <div class="alloc-bar progress"><span class="bar" style="width:20%"></span></div>
-                        <div class="job-alloc-num">
-                          <span class="jan tabular">6</span>
-                          <span class="jan-label">次/天</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <!-- 岗位 4 -->
-                    <div class="job-row" data-alloc="4">
-                      <label class="switch" title="启用岗位">
-                        <input type="checkbox" class="job-toggle" checked aria-label="产品经理 参与寻源">
-                        <span class="track"><span class="thumb"></span></span>
-                      </label>
-                      <div class="job-meta">
-                        <span class="job-title">产品经理(B 端 SaaS)</span>
-                        <span class="job-sub">22–38K · 杭州 · 候选 142 人未读</span>
-                      </div>
-                      <div class="job-alloc">
-                        <div class="alloc-bar progress"><span class="bar" style="width:13%"></span></div>
-                        <div class="job-alloc-num">
-                          <span class="jan tabular">4</span>
-                          <span class="jan-label">次/天</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <!-- 岗位 5 已暂停 -->
-                    <div class="job-row is-off" data-alloc="0">
-                      <label class="switch" title="启用岗位">
-                        <input type="checkbox" class="job-toggle" aria-label="测试开发工程师 参与寻源">
-                        <span class="track"><span class="thumb"></span></span>
-                      </label>
-                      <div class="job-meta">
-                        <span class="job-title">测试开发工程师(自动化)</span>
-                        <span class="job-sub">18–30K · 杭州 · 候选 61 人未读</span>
-                      </div>
-                      <div class="job-alloc">
-                        <span class="badge badge-neutral">已暂停</span>
-                        <div class="job-alloc-num">
-                          <span class="jan tabular text-muted">0</span>
-                          <span class="jan-label">次/天</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div class="row" style="margin-top: var(--space-3);">
-                    <button class="btn btn-secondary btn-sm" type="button" id="addJobBtn">
-                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                      加入岗位
-                    </button>
-                    <button class="btn btn-ghost btn-sm" type="button" id="autoBalanceBtn">
-                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
-                      按未读量自动均衡
-                    </button>
-                  </div>
-                </div>
-
-                <!-- 高级:节奏与延迟(折叠) -->
-                <details>
-                  <summary class="adv-summary">
-                    <svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
-                    高级 · 节奏与延迟参数
-                  </summary>
-                  <div class="adv-grid">
-                    <div class="adv-item">
-                      <div class="ai-label">两次打招呼间隔</div>
-                      <div class="ai-val">
-                        <span id="advGap">90 – 180 秒</span>
-                        <span class="safe-note text-success text-xs" style="margin-left:6px">→ 180 – 360 秒</span>
-                      </div>
-                    </div>
-                    <div class="adv-item">
-                      <div class="ai-label">单小时打招呼上限</div>
-                      <div class="ai-val">
-                        <span id="advHourly">8 次</span>
-                        <span class="safe-note text-success text-xs" style="margin-left:6px">→ 4 次</span>
-                      </div>
-                    </div>
-                    <div class="adv-item">
-                      <div class="ai-label">页面停留(拟真浏览)</div>
-                      <div class="ai-val">
-                        <span id="advDwell">4 – 9 秒</span>
-                        <span class="safe-note text-success text-xs" style="margin-left:6px">→ 8 – 15 秒</span>
-                      </div>
-                    </div>
-                    <div class="adv-item">
-                      <div class="ai-label">午间静默</div>
-                      <div class="ai-val">12:00 – 13:30</div>
-                    </div>
-                  </div>
-                </details>
               </div>
             </section>
           </div>
 
-          <!-- ───────── 右侧粘性列 ───────── -->
+          <!-- ───────── 右侧粘性列:仅今日进度卡 ───────── -->
           <aside class="plan-aside">
-            <!-- 今日进度卡 -->
+            <!-- 今日进度卡(环分母绑每日上限) -->
             <section class="card card-pad stack-4">
               <div class="row-between">
                 <span class="eyebrow">今日进度</span>
-                <span class="status-dot running" id="asideStatus">寻源中</span>
+                <span class="status-dot running" id="asideStatus">找人中</span>
               </div>
 
               <div class="ring-wrap">
@@ -766,7 +360,7 @@
                   </svg>
                   <div class="ring-center">
                     <span class="rc-num" id="ringNum">27</span>
-                    <span class="rc-sub">/ 30 次</span>
+                    <span class="rc-sub">/ <span id="ringDen">30</span> 次</span>
                   </div>
                 </div>
                 <div class="grow stack-2">
@@ -785,53 +379,10 @@
                 </div>
               </div>
 
-              <div class="progress warn" aria-label="今日配额已用 90%">
+              <div class="progress warn" aria-label="今日次数已用 90%">
                 <span class="bar" id="quotaBar" style="width:90%"></span>
               </div>
-              <div class="text-xs text-meta">今日剩余 <span class="w-medium text-warn">3</span> 次 · 触达上限后自动停手</div>
-
-              <div class="next-slot">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-                <div class="grow">
-                  <div class="text-sm w-medium text-fg">下一时段 14:30</div>
-                  <div class="text-xs text-muted">午间静默结束,自动恢复打招呼</div>
-                </div>
-              </div>
-            </section>
-
-            <!-- 今日时间线小卡 -->
-            <section class="card card-pad stack-3">
-              <span class="eyebrow">今日时间线</span>
-              <div class="stack-3">
-                <div class="row" style="gap: var(--space-3); align-items: flex-start;">
-                  <span class="status-dot stopped" style="margin-top:3px"></span>
-                  <div class="grow">
-                    <div class="text-sm w-medium text-fg">09:00 开工</div>
-                    <div class="text-xs text-meta">按周五时段启动,打招呼 18 次</div>
-                  </div>
-                </div>
-                <div class="row" style="gap: var(--space-3); align-items: flex-start;">
-                  <span class="status-dot paused" style="margin-top:3px"></span>
-                  <div class="grow">
-                    <div class="text-sm w-medium text-fg">12:00 午间静默</div>
-                    <div class="text-xs text-meta">暂停打招呼,仅跟进已回复候选人</div>
-                  </div>
-                </div>
-                <div class="row" style="gap: var(--space-3); align-items: flex-start;">
-                  <span class="status-dot running" style="margin-top:3px"></span>
-                  <div class="grow">
-                    <div class="text-sm w-medium text-fg">13:30 恢复(当前)</div>
-                    <div class="text-xs text-meta">本时段已打招呼 9 次</div>
-                  </div>
-                </div>
-                <div class="row" style="gap: var(--space-3); align-items: flex-start;">
-                  <span class="status-dot stopped" style="margin-top:3px"></span>
-                  <div class="grow">
-                    <div class="text-sm text-muted">17:00 收工</div>
-                    <div class="text-xs text-meta">周五时段结束</div>
-                  </div>
-                </div>
-              </div>
+              <div class="text-xs text-meta">今天还能打 <span class="w-medium text-warn">3</span> 次 · 打满后助手会自动歇手</div>
             </section>
           </aside>
         </div>
@@ -842,77 +393,15 @@
             <span class="empty-icon">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20V4"/></svg>
             </span>
-            <h3>还没有寻源计划</h3>
-            <p>加入至少一个职位,设定每天的工作时段与打招呼上限,助手就会按计划在 BOSS 自动寻源。</p>
+            <h3>还没设好寻源计划</h3>
+            <p>选好每天上线的时段和打招呼的节奏,助手就会照着帮你在 BOSS 自动找人。</p>
             <div class="empty-actions">
-              <button class="btn btn-primary" type="button" id="emptyAddBtn">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                加入第一个岗位
-              </button>
-              <button class="btn btn-ghost" type="button" id="emptyBackBtn">返回已有计划</button>
+              <button class="btn btn-ghost" type="button" id="emptyBackBtn">返回我的计划</button>
             </div>
           </div>
         </section>
       </div>
     </main>
-  </div>
-
-  <!-- ── 时段编辑 popover(点击/hover 时段段出现) ── -->
-  <div class="seg-pop" id="segPop" hidden role="dialog" aria-label="编辑工作时段">
-    <div class="stack-3">
-      <div class="row-between">
-        <span class="section-label" id="segPopDay">周一</span>
-        <button class="icon-btn" type="button" data-seg-close aria-label="关闭">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </div>
-      <div class="seg-pop-row">
-        <input class="input time-input" id="segStart" type="time" step="900" value="09:00" aria-label="开始时间">
-        <span class="text-muted">→</span>
-        <input class="input time-input" id="segEnd" type="time" step="900" value="18:00" aria-label="结束时间">
-      </div>
-      <div class="row" style="justify-content: flex-end; gap: var(--space-2);">
-        <button class="btn btn-sm btn-ghost" type="button" data-seg-close>取消</button>
-        <button class="btn btn-sm btn-primary" type="button" id="segApply">应用</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ── 加入岗位 modal ── -->
-  <div class="modal-overlay" id="addJobModal" hidden aria-hidden="true">
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="addJobTitle">
-      <div class="modal-head">
-        <div class="modal-title">
-          <h3 id="addJobTitle">加入岗位到寻源计划</h3>
-          <p class="modal-desc">勾选要纳入自动寻源的在招职位,助手会按当日上限分配打招呼次数。</p>
-        </div>
-        <button class="icon-btn" type="button" data-close-modal aria-label="关闭">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </div>
-      <div class="modal-body stack-2">
-        <label class="checkbox" style="display:flex; padding: var(--space-3); border:1px solid var(--border); border-radius: var(--radius-sm);">
-          <input type="checkbox">
-          <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
-          <span class="grow">
-            <span class="li-title text-fg w-medium" style="display:block">测试开发工程师(自动化)</span>
-            <span class="text-xs text-muted">18–30K · 杭州 · 候选 61 人未读</span>
-          </span>
-        </label>
-        <label class="checkbox" style="display:flex; padding: var(--space-3); border:1px solid var(--border); border-radius: var(--radius-sm);">
-          <input type="checkbox">
-          <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
-          <span class="grow">
-            <span class="li-title text-fg w-medium" style="display:block">运维开发工程师(SRE)</span>
-            <span class="text-xs text-muted">25–42K · 上海 · 候选 38 人未读</span>
-          </span>
-        </label>
-      </div>
-      <div class="modal-foot">
-        <button class="btn btn-secondary" type="button" data-close-modal>取消</button>
-        <button class="btn btn-primary" type="button" data-close-modal>加入计划</button>
-      </div>
-    </div>
   </div>
 
   <script src="../assets/app.js" defer></script>
@@ -923,13 +412,13 @@
       const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
       const body = document.body;
 
-      /* ── 1. 运行状态 pill:只读镜像 ──────────────────────────────────
-         开 / 暂停主开关统一在「今日战报」,此处 pill 仅反映 /api/runtime-state,不在本页操作。*/
+      /* ── 1. 运行状态 pill:只读镜像今日战报开关 ──────────────────────
+         开 / 暂停主开关统一在「今日战报」,此处 pill 仅反映运行状态,不在本页操作。*/
 
-      /* ── 2. 每日上限滑块 ──────────────────────────────────────────── */
+      /* ── 2. 每日上限滑块(填充 + 大数字 + 右侧今日进度环分母联动)── */
       const slider = $("#limitSlider");
       const limitNum = $("#limitNum");
-      const allocTotal = $("#allocTotal");
+      const ringDen = $("#ringDen");
 
       function paintSlider() {
         const min = +slider.min, max = +slider.max, val = +slider.value;
@@ -937,91 +426,26 @@
         slider.style.setProperty("--fill", pct + "%");
         slider.setAttribute("aria-valuetext", val + " 次每天");
         limitNum.textContent = val;
-        allocTotal.textContent = val;
-        rebalance();
+        if (ringDen) ringDen.textContent = val;   // 右侧进度环分母跟着上限走
       }
       slider.addEventListener("input", paintSlider);
 
-      /* ── 3. 岗位 toggle + 配额按权重再分配 ───────────────────────── */
-      // 权重来自各岗位初始 data-alloc(反映未读量),关闭的岗位权重为 0。
-      const jobRows = $$(".job-row");
-      function jobWeight(row) {
-        const on = row.querySelector(".job-toggle").checked;
-        return on ? (+row.dataset.weight || +row.dataset.alloc || 1) : 0;
-      }
-      // 锁定初始权重,避免后续被覆写
-      jobRows.forEach((r) => { r.dataset.weight = r.dataset.alloc || "1"; });
-
-      function rebalance() {
-        const total = +slider.value;
-        const active = jobRows.filter((r) => r.querySelector(".job-toggle").checked);
-        const sumW = active.reduce((a, r) => a + jobWeight(r), 0) || 1;
-        let assigned = 0;
-        const portions = active.map((r) => {
-          const raw = (jobWeight(r) / sumW) * total;
-          const n = Math.floor(raw);
-          assigned += n;
-          return { row: r, n, frac: raw - n };
-        });
-        // 把余数按小数部分从大到小补足
-        let remain = total - assigned;
-        portions.sort((a, b) => b.frac - a.frac);
-        for (let i = 0; i < portions.length && remain > 0; i++, remain--) portions[i].n++;
-
-        let liveSum = 0;
-        jobRows.forEach((r) => {
-          const p = portions.find((x) => x.row === r);
-          const numEl = r.querySelector(".jan");
-          const bar = r.querySelector(".alloc-bar .bar");
-          const badge = r.querySelector(".job-alloc .badge");
-          if (p && p.n > 0) {
-            r.classList.remove("is-off");
-            numEl.textContent = p.n;
-            numEl.classList.remove("text-muted");
-            if (badge) badge.remove();
-            if (bar) bar.style.width = Math.round((p.n / Math.max(total, 1)) * 100) + "%";
-            liveSum += p.n;
-          } else {
-            const off = !r.querySelector(".job-toggle").checked;
-            r.classList.toggle("is-off", off);
-            numEl.textContent = "0";
-            numEl.classList.add("text-muted");
-            if (bar) bar.style.width = "0%";
-          }
-        });
-        $("#allocSum").textContent = liveSum;
-      }
-
-      jobRows.forEach((row) => {
-        row.querySelector(".job-toggle").addEventListener("change", rebalance);
-      });
-
-      /* ── 4. 安全模式联动:更保守参数 ─────────────────────────────── */
+      /* ── 3. 安全模式联动:更悠着点(上限自动降到 25)──────────────── */
       const safeSwitch = $("#safeSwitch");
-      const advGap = $("#advGap");
-      const advHourly = $("#advHourly");
-      const advDwell = $("#advDwell");
       const limitCeiling = $("#limitCeiling");
-      let limitBeforeSafe = 30;
+      let limitBeforeSafe = +slider.value;
 
       function applySafe(on) {
         body.classList.toggle("is-safe", on);
         if (on) {
-          // 安全模式(§9.2):每日上限下调到 25,打招呼间隔翻倍,页面停留更长
           limitBeforeSafe = +slider.value;
           slider.max = "25";
-          limitCeiling.textContent = "上限 25 · 安全模式";
+          limitCeiling.textContent = "最多 25 · 安全模式";
           if (+slider.value > 25) slider.value = "25";
-          advGap.textContent = "180 – 360 秒";
-          advHourly.textContent = "4 次";
-          advDwell.textContent = "8 – 15 秒";
         } else {
           slider.max = "50";
-          limitCeiling.textContent = "上限 50 · App 安全硬阀";
+          limitCeiling.textContent = "最多 50";
           slider.value = String(limitBeforeSafe);
-          advGap.textContent = "90 – 180 秒";
-          advHourly.textContent = "8 次";
-          advDwell.textContent = "4 – 9 秒";
         }
         paintSlider();
       }
@@ -1031,97 +455,46 @@
         safeSwitch.scrollIntoView({ behavior: "smooth", block: "center" });
       });
 
-      /* ── 5. 工作日统一 ───────────────────────────────────────────── */
-      $("#applyWeekdaysBtn").addEventListener("click", () => {
-        ["周一", "周二", "周三", "周四", "周五"].forEach((d) => {
-          const row = $(`.day-row[data-day="${d}"]`);
-          if (!row) return;
-          row.classList.remove("is-off");
-          row.querySelector(".switch input").checked = true;
-          setSeg(row, "09:00", "18:00");
+      /* ── 4. 工作时段 input:活文案「每天工作约 N 小时」+ 校验 ──────── */
+      const startTime = $("#startTime");
+      const endTime = $("#endTime");
+      const timeHint = $("#timeHint");
+
+      function toMin(t) {
+        const [h, m] = (t || "").split(":").map(Number);
+        return Number.isFinite(h) ? h * 60 + (m || 0) : NaN;
+      }
+      function paintHours() {
+        const s = toMin(startTime.value), e = toMin(endTime.value);
+        if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) {
+          timeHint.classList.add("is-bad");
+          timeHint.textContent = "结束时间要晚于开始时间";
+          return;
+        }
+        timeHint.classList.remove("is-bad");
+        const hrs = (e - s) / 60;
+        const txt = Number.isInteger(hrs) ? hrs : hrs.toFixed(1);
+        timeHint.innerHTML = '每天工作约 <span class="th-num" id="hoursNum">' + txt + "</span> 小时";
+      }
+      startTime.addEventListener("input", paintHours);
+      endTime.addEventListener("input", paintHours);
+
+      /* ── 5. 生效星期 chip toggle + 工作日(一~五)快捷 ──────────────── */
+      const chips = $$(".day-chip");
+      chips.forEach((chip) => {
+        chip.addEventListener("click", () => {
+          const on = chip.getAttribute("aria-pressed") === "true";
+          chip.setAttribute("aria-pressed", on ? "false" : "true");
+        });
+      });
+      $("#weekdaysBtn").addEventListener("click", () => {
+        chips.forEach((chip) => {
+          const d = chip.dataset.day;             // 0=周日 … 6=周六;一~五为 1–5
+          chip.setAttribute("aria-pressed", (d >= "1" && d <= "5") ? "true" : "false");
         });
       });
 
-      /* ── 6. 时段段编辑 popover ──────────────────────────────────── */
-      const segPop = $("#segPop");
-      const segStart = $("#segStart");
-      const segEnd = $("#segEnd");
-      const segPopDay = $("#segPopDay");
-      let activeSeg = null;
-
-      function timeToPct(t) {
-        // 轨道范围 07:00(0%) – 23:00(100%),共 16h
-        const [h, m] = t.split(":").map(Number);
-        return ((h + m / 60 - 7) / 16) * 100;
-      }
-      function diffHours(s, e) {
-        const [sh, sm] = s.split(":").map(Number);
-        const [eh, em] = e.split(":").map(Number);
-        return ((eh + em / 60) - (sh + sm / 60));
-      }
-      function setSeg(row, start, end) {
-        const seg = row.querySelector(".day-seg");
-        if (!seg) return;
-        const left = timeToPct(start);
-        const width = timeToPct(end) - left;
-        seg.style.left = left + "%";
-        seg.style.width = width + "%";
-        seg.dataset.start = start;
-        seg.dataset.end = end;
-        seg.querySelector(".day-seg-label").textContent = `${start} – ${end}`;
-        seg.setAttribute("aria-label", `${row.dataset.day}工作时段 ${start} 至 ${end},点击编辑`);
-        const hrs = diffHours(start, end);
-        row.querySelector(".dn-sub").textContent = (Number.isInteger(hrs) ? hrs : hrs.toFixed(1)) + " 小时";
-      }
-
-      function openSegPop(seg) {
-        activeSeg = seg;
-        const row = seg.closest(".day-row");
-        segPopDay.textContent = row.dataset.day + " · 工作时段";
-        segStart.value = seg.dataset.start;
-        segEnd.value = seg.dataset.end;
-        segPop.hidden = false;
-        const r = seg.getBoundingClientRect();
-        let top = r.bottom + 8;
-        let left = Math.min(r.left, window.innerWidth - 232);
-        if (top + 150 > window.innerHeight) top = r.top - 158;
-        segPop.style.top = top + "px";
-        segPop.style.left = Math.max(8, left) + "px";
-        segStart.focus();
-      }
-      function closeSegPop() { segPop.hidden = true; activeSeg = null; }
-
-      $("#week").addEventListener("click", (e) => {
-        const seg = e.target.closest(".day-seg");
-        if (seg) { e.stopPropagation(); openSegPop(seg); }
-      });
-      $("#segApply").addEventListener("click", () => {
-        if (activeSeg && segStart.value && segEnd.value && segEnd.value > segStart.value) {
-          setSeg(activeSeg.closest(".day-row"), segStart.value, segEnd.value);
-        }
-        closeSegPop();
-      });
-      $$("[data-seg-close]").forEach((b) => b.addEventListener("click", closeSegPop));
-      document.addEventListener("click", (e) => {
-        if (!segPop.hidden && !segPop.contains(e.target) && !e.target.closest(".day-seg")) closeSegPop();
-      });
-      document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !segPop.hidden) closeSegPop(); });
-
-      // 周天 toggle 直接联动整行外观
-      $$(".day-row").forEach((row) => {
-        const sw = row.querySelector(".day-toggle .switch input");
-        if (!sw) return;
-        sw.addEventListener("change", () => row.classList.toggle("is-off", !sw.checked));
-      });
-
-      /* ── 7. 加入岗位 modal(复用 app.js data-open-modal,这里仅绑触发)── */
-      $("#addJobBtn").addEventListener("click", () => window.AppShell.openModal("addJobModal"));
-      $("#emptyAddBtn").addEventListener("click", () => window.AppShell.openModal("addJobModal"));
-
-      /* ── 8. 按未读量自动均衡(即按初始权重重排)─────────────────── */
-      $("#autoBalanceBtn").addEventListener("click", rebalance);
-
-      /* ── 9. empty 态演示切换(返回已有计划)──────────────────────── */
+      /* ── 6. empty 态演示切换(返回我的计划)──────────────────────── */
       $("#emptyBackBtn").addEventListener("click", () => {
         $("#emptyState").hidden = true;
         $(".plan-layout").style.display = "";
@@ -1130,6 +503,21 @@
 
       /* ── 初始绘制 ───────────────────────────────────────────────── */
       paintSlider();
+      paintHours();
+    })();
+  </script>
+  <script>
+    /* 账号菜单(侧边栏左下角)统一下拉 — 与 home.html 一致 */
+    (function () {
+      var btn = document.getElementById("accountMenuBtn");
+      var menu = document.getElementById("accountMenu");
+      if (!btn || !menu) return;
+      function close() { menu.hidden = true; btn.setAttribute("aria-expanded", "false"); document.removeEventListener("click", onDoc, true); document.removeEventListener("keydown", onKey, true); }
+      function open() { menu.hidden = false; btn.setAttribute("aria-expanded", "true"); document.addEventListener("click", onDoc, true); document.addEventListener("keydown", onKey, true); }
+      function onDoc(e) { if (!menu.contains(e.target) && !btn.contains(e.target)) close(); }
+      function onKey(e) { if (e.key === "Escape") { close(); btn.focus(); } }
+      btn.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); menu.hidden ? open() : close(); });
+      menu.addEventListener("click", function (e) { if (e.target.closest(".menu-item")) close(); });
     })();
   </script>
 </body>

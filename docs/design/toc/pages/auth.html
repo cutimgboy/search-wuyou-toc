@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1180, initial-scale=1" />
+  <meta name="color-scheme" content="light" />
+  <meta name="description" content="寻源助手 — 手机号一键登录,未注册将自动创建账号。云端产品账号承载会员与权益,数据安全留在你本机。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/app.css" />
+  <title>登录 · 寻源助手</title>
+
+  <style>
+    /* ── 全屏窗口外壳:无侧边栏,仅一条可拖拽的 macOS 标题栏 ─────────── */
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+      overflow: hidden;
+    }
+
+    /* 顶部 macOS 标题栏:红黄绿三点 + 居中标题,整条可拖拽 */
+    .auth-titlebar {
+      height: var(--titlebar-h);
+      display: flex;
+      align-items: center;
+      gap: var(--space-3);
+      padding: 0 var(--space-3);
+      -webkit-app-region: drag;
+      user-select: none;
+      flex-shrink: 0;
+    }
+    .auth-titlebar .titlebar-title { flex: 1; text-align: center; }
+    /* 右侧占位,抵消左侧红绿灯宽度,让标题真正居中 */
+    .auth-titlebar .titlebar-spacer { width: 52px; flex-shrink: 0; }
+
+    /* ── 卡片内排版微调(仅排版,不引入新色板) ─────────────────────── */
+    .auth-head { text-align: center; margin-top: var(--space-4); }
+    .auth-title {
+      font-size: var(--text-xl);
+      font-weight: var(--weight-announce);
+      color: var(--fg);
+      letter-spacing: -0.015em;
+      line-height: var(--leading-snug);
+    }
+    .auth-sub {
+      margin-top: 6px;
+      font-size: var(--text-sm);
+      color: var(--muted);
+      line-height: var(--leading-body);
+    }
+
+    .auth-form { margin-top: var(--space-6); display: flex; flex-direction: column; gap: var(--space-4); }
+    /* 验证码方块化大字间距,贴近输入手感 */
+    .auth-form .input { font-variant-numeric: tabular-nums; }
+
+    /* 主按钮与表单之间留一点呼吸 */
+    .auth-submit { margin-top: var(--space-2); }
+
+    /* 微信扫码:绿色描边幽灵按钮(复用 .btn-ghost 形态,叠加品牌绿) */
+    .btn-wechat {
+      border: 1px solid color-mix(in srgb, #07C160 35%, var(--border-strong));
+      color: #07C160;
+    }
+    .btn-wechat:hover { background: color-mix(in srgb, #07C160 6%, var(--surface)); color: #07C160; }
+    .btn-wechat .icon { width: 18px; height: 18px; }
+
+    /* 协议行 */
+    .auth-agree {
+      margin-top: var(--space-5);
+      text-align: center;
+      line-height: var(--leading-body);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .auth-stage { background: var(--bg); }
+    }
+  </style>
+</head>
+
+<body data-page="auth">
+  <!-- macOS 窗口外壳:可拖拽标题栏 + 红黄绿三点 + 居中标题 -->
+  <div class="auth-titlebar">
+    <div class="traffic" aria-hidden="true">
+      <span class="dot close"></span>
+      <span class="dot min"></span>
+      <span class="dot max"></span>
+    </div>
+    <div class="titlebar-title">寻源助手</div>
+    <div class="titlebar-spacer" aria-hidden="true"></div>
+  </div>
+
+  <main class="auth-stage">
+    <section class="auth-card" aria-labelledby="authTitle">
+      <!-- ① 品牌标记:蓝底圆角 + 雷达/搜索 monoline(复用 unlock 标记) -->
+      <div class="auth-mark" aria-hidden="true">
+        <svg class="icon" style="width:30px;height:30px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="7" />
+          <path d="M11 11 L11 5" opacity="0.55" />
+          <path d="M11 11 L16 13.5" />
+          <path d="m20 20-3.2-3.2" />
+        </svg>
+      </div>
+
+      <!-- ② 标题 + 副标题 -->
+      <header class="auth-head">
+        <h1 class="auth-title" id="authTitle">登录寻源助手</h1>
+        <p class="auth-sub lead text-muted">手机号一键登录,未注册将自动创建账号</p>
+      </header>
+
+      <!-- ③ 表单:手机号 + 验证码 + 主按钮 -->
+      <form class="auth-form" id="authForm" novalidate>
+        <!-- 手机号 -->
+        <div class="field">
+          <label class="field-label" for="phone">手机号</label>
+          <input
+            class="input"
+            id="phone"
+            name="phone"
+            type="tel"
+            inputmode="numeric"
+            autocomplete="tel"
+            maxlength="11"
+            placeholder="请输入手机号"
+            aria-describedby="phoneHint"
+            autofocus
+          />
+          <span class="field-hint" id="phoneHint" hidden>请输入 11 位手机号</span>
+        </div>
+
+        <!-- 验证码:输入 + 倒计时按钮 -->
+        <div class="field">
+          <label class="field-label" for="code">验证码</label>
+          <div class="code-row">
+            <input
+              class="input"
+              id="code"
+              name="code"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="6"
+              placeholder="6 位短信验证码"
+            />
+            <button class="btn btn-secondary code-btn" type="button" id="codeBtn" disabled>
+              获取验证码
+            </button>
+          </div>
+        </div>
+
+        <!-- 主按钮:登录 / 注册 -->
+        <button class="btn btn-primary btn-lg btn-block auth-submit" type="submit" id="submitBtn" disabled>
+          登录 / 注册
+        </button>
+      </form>
+
+      <!-- ④ 其他方式:微信扫码 -->
+      <div class="seg-or">其他方式</div>
+      <button class="btn btn-ghost btn-block btn-wechat" type="button" id="wechatBtn">
+        <svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M8.7 3.2C4.9 3.2 1.8 5.8 1.8 9c0 1.8 1 3.4 2.6 4.5l-.5 1.7c-.1.2.1.4.3.3l2-1.1c.6.1 1.2.2 1.8.2h.5a4.8 4.8 0 0 1-.1-1c0-3 2.9-5.4 6.5-5.4h.4C15.4 5 12.4 3.2 8.7 3.2Zm-2.5 4a.9.9 0 1 1 0-1.8.9.9 0 0 1 0 1.8Zm5 0a.9.9 0 1 1 0-1.8.9.9 0 0 1 0 1.8Z" />
+          <path d="M22.2 13.7c0-2.7-2.7-4.9-6-4.9s-6 2.2-6 4.9 2.7 4.9 6 4.9c.7 0 1.4-.1 2-.3l1.7.9c.2.1.4-.1.3-.3l-.4-1.4c1.4-.9 2.4-2.2 2.4-3.8Zm-8-1a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5Zm4 0a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5Z" />
+        </svg>
+        微信扫码登录
+      </button>
+
+      <!-- ⑤ 协议链接 -->
+      <p class="auth-agree text-xs text-meta">
+        登录即代表同意
+        <a href="#" id="tos">服务协议</a>
+        与
+        <a href="#" id="privacy">隐私政策</a>
+      </p>
+    </section>
+  </main>
+
+  <script src="../assets/app.js" defer></script>
+  <script>
+    (function () {
+      "use strict";
+
+      const PHONE_LEN = 11;
+      const CODE_LEN = 6;
+      const COUNTDOWN = 60;
+
+      const form = document.getElementById("authForm");
+      const phoneEl = document.getElementById("phone");
+      const codeEl = document.getElementById("code");
+      const codeBtn = document.getElementById("codeBtn");
+      const submitBtn = document.getElementById("submitBtn");
+      const phoneHint = document.getElementById("phoneHint");
+      const wechatBtn = document.getElementById("wechatBtn");
+
+      let timer = null;
+      let submitting = false;
+
+      // 演示用:把任意手机号都当作「新用户」走 onboarding;真实产品由后端判定
+      // const KNOWN_USERS = new Set(["13800000000"]);
+
+      function onlyDigits(v) { return v.replace(/\D/g, ""); }
+
+      function phoneValid() { return phoneEl.value.length === PHONE_LEN; }
+      function codeValid() { return codeEl.value.length === CODE_LEN; }
+
+      // 手机号有效且未在倒计时 → 允许获取验证码
+      function syncCodeBtn() {
+        const counting = codeBtn.classList.contains("is-counting");
+        codeBtn.disabled = counting || !phoneValid();
+      }
+      // 手机号 + 验证码都满位 → 启用主按钮
+      function syncSubmit() {
+        submitBtn.disabled = submitting || !(phoneValid() && codeValid());
+      }
+
+      // ── 手机号:仅数字,最多 11 位 ──────────────────────────────
+      phoneEl.addEventListener("input", function () {
+        const v = onlyDigits(phoneEl.value).slice(0, PHONE_LEN);
+        if (v !== phoneEl.value) phoneEl.value = v;
+        phoneHint.hidden = true;
+        phoneEl.removeAttribute("aria-invalid");
+        syncCodeBtn();
+        syncSubmit();
+      });
+      phoneEl.addEventListener("blur", function () {
+        if (phoneEl.value.length > 0 && !phoneValid()) {
+          phoneHint.hidden = false;
+          phoneEl.setAttribute("aria-invalid", "true");
+        }
+      });
+
+      // ── 验证码:仅数字,最多 6 位;满 6 位自动提交 ───────────────
+      codeEl.addEventListener("input", function () {
+        const v = onlyDigits(codeEl.value).slice(0, CODE_LEN);
+        if (v !== codeEl.value) codeEl.value = v;
+        syncSubmit();
+        if (codeValid() && phoneValid()) {
+          // 略等一拍,让用户看到最后一位落定再提交
+          window.setTimeout(function () {
+            if (codeValid() && phoneValid()) submit();
+          }, 160);
+        }
+      });
+
+      // ── 获取验证码:倒计时 60s ──────────────────────────────────
+      function startCountdown() {
+        let left = COUNTDOWN;
+        codeBtn.classList.add("is-counting");
+        codeBtn.disabled = true;
+        codeBtn.textContent = left + "s 后重发";
+        codeEl.focus();
+        timer = window.setInterval(function () {
+          left -= 1;
+          if (left <= 0) {
+            window.clearInterval(timer);
+            timer = null;
+            codeBtn.classList.remove("is-counting");
+            codeBtn.textContent = "重新获取";
+            syncCodeBtn();
+          } else {
+            codeBtn.textContent = left + "s 后重发";
+          }
+        }, 1000);
+      }
+
+      codeBtn.addEventListener("click", function () {
+        if (codeBtn.disabled || !phoneValid()) return;
+        // 真实产品在此请求后端下发短信;演示直接进入倒计时
+        startCountdown();
+      });
+
+      // ── 提交:登录 / 注册 ───────────────────────────────────────
+      function submit() {
+        if (submitting || !(phoneValid() && codeValid())) return;
+        submitting = true;
+        submitBtn.disabled = true;
+        submitBtn.innerHTML =
+          '<span class="spinner" aria-hidden="true" style="border-color:rgba(255,255,255,.45);border-top-color:#fff;"></span> 正在登录…';
+
+        // 模拟云端校验验证码 + 识别产品账号 / 拉取会员权益
+        window.setTimeout(function () {
+          submitBtn.innerHTML =
+            '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> 登录成功,正在进入…';
+          // 新用户 → 首启向导;老用户 → 主界面(此处演示走 onboarding)
+          // const isNew = !KNOWN_USERS.has(phoneEl.value);
+          window.setTimeout(function () {
+            location.href = "onboarding.html";
+          }, 600);
+        }, 800);
+      }
+
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        submit();
+      });
+
+      // Enter:手机号框回车跳到验证码框;验证码框回车直接提交
+      phoneEl.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          if (phoneValid()) codeEl.focus();
+        }
+      });
+
+      // ── 微信扫码登录(演示占位) ─────────────────────────────────
+      wechatBtn.addEventListener("click", function () {
+        if (wechatBtn.disabled) return;
+        const orig = wechatBtn.innerHTML;
+        wechatBtn.disabled = true;
+        wechatBtn.innerHTML = '<span class="spinner" aria-hidden="true"></span> 正在打开微信扫码…';
+        window.setTimeout(function () {
+          wechatBtn.disabled = false;
+          wechatBtn.innerHTML = orig;
+        }, 1400);
+      });
+
+      // 协议链接:演示阻止跳转
+      document.getElementById("tos").addEventListener("click", function (e) { e.preventDefault(); });
+      document.getElementById("privacy").addEventListener("click", function (e) { e.preventDefault(); });
+
+      // 初始态
+      syncCodeBtn();
+      syncSubmit();
+      window.requestAnimationFrame(function () { phoneEl.focus(); });
+    })();
+  </script>
+</body>
+</html>

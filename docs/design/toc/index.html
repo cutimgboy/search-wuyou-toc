@@ -287,16 +287,16 @@
       <h1>寻源助手 <span class="dim">· toC 原型</span></h1>
 
       <p class="tagline">
-        面向个人猎头 / 个体 HR 的桌面寻源助手。它在你本机驱动 Chrome,自动在 BOSS 直聘打招呼、要简历、跟进、下载、AI 评分候选人——
-        单用户、单账号、数据全在本地。开关一开就自动跑,省心、安全、像真人在操作。
+        面向个人猎头 / 个体 HR 的桌面助手。手机号登录就是你的账号,会员权益一处可见;开关一开,
+        它在你本机自动帮你在 BOSS 打招呼、要简历、跟进、AI 评分候选人——省心、安全、像真人在操作。
       </p>
 
       <div class="direction" aria-label="视觉方向">
         <span class="dchip"><span class="swatch" style="background:#FCFCFD;border:1px solid var(--border-strong)"></span>Linear 浅色风</span>
         <span class="dchip"><span class="swatch" style="background:#2563EB"></span>蓝强调 <code>#2563EB</code></span>
         <span class="dchip"><span class="swatch" style="background:linear-gradient(135deg,#0B0C0E,#6B7077)"></span>Inter · cv01 / ss03</span>
+        <span class="dchip">账号化:手机号登录 + 个人中心权益</span>
         <span class="dchip">桌面窗口 ~1180px · 固定侧边栏 ~220px</span>
-        <span class="dchip">基于本地 open-design <code>linear-app</code> + <code>craft</code> 规则</span>
       </div>
     </header>
 
@@ -310,43 +310,43 @@
       </h2>
       <p class="lead">
         全套原型共用一份 <code>assets/app.css</code>(Linear 浅色基底,单一蓝强调,Inter 三档字重)。
-        每个页面都渲染成同一个 macOS 桌面窗口:左侧固定侧边栏 + 主内容区,右上角是设置(齿轮)与控制台(助手动作时间线)。围绕以下五条原则展开:
+        每个页面都渲染成同一个 macOS 桌面窗口:左侧固定侧边栏(左下角常驻个人中心入口)+ 主内容区,右上角是设置(齿轮)与控制台(助手动作时间线)。围绕以下五条 C 端原则展开:
       </p>
 
       <div class="principles">
         <div class="principle">
           <span class="p-no">1</span>
           <div>
-            <div class="p-title">单用户傻瓜化</div>
-            <p class="p-desc">单人、单 BOSS 账号、数据全在本地。没有团队、权限、多租户的复杂度,默认值能直接跑。</p>
+            <div class="p-title">账号化</div>
+            <p class="p-desc">手机号登录就是你的账号,会员、用量、订单都在个人中心。跨设备识别身份,权益一处可见。</p>
           </div>
         </div>
         <div class="principle">
           <span class="p-no">2</span>
           <div>
             <div class="p-title">开关即用</div>
-            <p class="p-desc">寻源计划一个开关就启停,主界面随时可见「正在跑 / 已暂停」。省心是第一交互目标。</p>
+            <p class="p-desc">一个开关就启停自动寻源,主界面随时可见「正在跑 / 已暂停」。省心是第一交互目标。</p>
           </div>
         </div>
         <div class="principle">
           <span class="p-no">3</span>
           <div>
-            <div class="p-title">配额 / 风控安全感</div>
-            <p class="p-desc">每日打招呼、要简历配额清晰可见,节奏带 jitter、像真人。任何风控信号都第一时间提示。</p>
+            <div class="p-title">文案亲和去术语</div>
+            <p class="p-desc">没有配额、风控、CDP 这些黑话,只说人话——告诉你它做了什么、结果如何、下一步该干嘛。</p>
           </div>
         </div>
         <div class="principle">
           <span class="p-no">4</span>
           <div>
-            <div class="p-title">真人操作质感</div>
-            <p class="p-desc">控制台可看 Chrome 实况;动作有节奏、有停顿、有 Referer,而不是机械的批量请求。</p>
+            <div class="p-title">视觉温暖省心</div>
+            <p class="p-desc">暖化的中性色、圆形头像、成果数字染色,让桌面助手看起来可亲、可信,而不是冷冰冰的后台工具。</p>
           </div>
         </div>
         <div class="principle">
           <span class="p-no">5</span>
           <div>
             <div class="p-title">状态完整</div>
-            <p class="p-desc">空态、加载、暂停、风控告警、配额耗尽都有对应界面——不让用户面对一片空白去猜。</p>
+            <p class="p-desc">空态、加载、暂停、到量都有对应界面——不让用户面对一片空白去猜。</p>
           </div>
         </div>
       </div>
@@ -355,7 +355,7 @@
     <!-- ═══════════════════════════ Gallery ══════════════════════════════ -->
     <div class="gallery-head">
       <h2>页面画廊</h2>
-      <span class="count">10 个页面</span>
+      <span class="count">11 个页面</span>
       <span class="flow-hint">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M5 12h14M13 6l6 6-6 6"></path>
@@ -375,7 +375,7 @@
       <span class="dot-sep">·</span>
       <span>共用基底 <code class="mono">assets/app.css</code></span>
       <span class="dot-sep">·</span>
-      <span>Linear 浅色 / #2563EB / Inter</span>
+      <span>Linear 浅色 / #2563EB / Inter · C 端账号化</span>
     </footer>
   </main>
 
@@ -383,64 +383,70 @@
     // ── Page manifest, ordered by user flow ──────────────────────────────
     const PAGES = [
       {
+        file: 'auth.html',
+        chrome: '登录 · 寻源助手',
+        title: '登录 / 注册',
+        desc: '手机号一键登录,未注册自动创建账号;微信扫码可选。这是你的云端账号,承载会员与权益。',
+      },
+      {
         file: 'onboarding.html',
         chrome: '首次启动向导 · 寻源助手',
         title: '首次启动向导',
-        desc: '全屏 6 步引导:连接本机 Chrome、登录 BOSS、设职位与配额,首次就把助手跑起来。',
+        desc: '首次启动 5 步引导:绑定 BOSS、设职位与上限,首次就把助手跑起来(登录已在上一步完成)。',
       },
       {
         file: 'unlock.html',
         chrome: '解锁(本机 PIN) · 寻源助手',
         title: '解锁(本机 PIN)',
-        desc: '每次开 App 用本机 PIN 解锁。数据在本地加密,只有你能打开。',
+        desc: '日常用 6 位解锁密码打开 App,数据在本地,只有你能看。忘记可用云端账号重置。',
       },
       {
         file: 'home.html',
         chrome: '今日战报 · 寻源助手',
         title: '今日战报',
-        desc: '主页:打招呼 / 新简历 / 高分 / 待跟进 战报四数、常驻账号安全一行、今日新候选人速览,一个大开关启停自动寻源。',
+        desc: '主页:战报四数(打招呼 / 新简历 / 高分 / 待跟进)在最上,一句今日成果小结,一个大开关启停自动寻源。',
       },
       {
         file: 'jobs.html',
         chrome: '职位 · 寻源助手',
         title: '职位',
-        desc: '管理在招职位与各自的筛选条件、寻源开关与配额,逐个职位地控制助手在跑什么。',
+        desc: '管理在招职位与各自的筛选条件、寻源开关与每日上限,逐个职位地控制助手在帮你找什么。',
       },
       {
         file: 'candidates.html',
         chrome: '候选人 · 寻源助手',
         title: '候选人',
-        desc: '候选人批量列表:AI 评级(A/B/C 徽章 + 命中点/红旗)、沟通阶段、简历状态一栏看全,可批量下载 / 导出 / 跟进。',
+        desc: '候选人批量列表:AI 评级(A/B/C 徽章 + 命中点 / 红旗)、沟通阶段、简历状态一栏看全,可批量下载 / 导出 / 跟进。',
       },
       {
         file: 'candidate-detail.html',
         chrome: '候选人详情 · 寻源助手',
         title: '候选人详情',
-        desc: '单个候选人:AI 评级与命中点/红旗、BOSS 候选人画像与原始简历 PDF、完整沟通时间线和下一步动作。',
+        desc: '单个候选人:AI 评级与命中点 / 红旗、候选人画像与原始简历 PDF、完整沟通时间线和下一步动作。',
       },
       {
         file: 'plan.html',
         chrome: '寻源计划 · 寻源助手',
         title: '寻源计划',
-        desc: '自动寻源计划:可视化工作时段、每日上限滑块(配额三层口径)、各岗位配额分配与安全模式开关。开/暂停在今日战报。',
+        desc: '自动寻源计划极简版:工作时段(起止时间 + 生效星期)、每日打招呼上限滑块、安全模式开关。开 / 暂停在今日战报。',
       },
       {
         file: 'logs.html',
-        chrome: '寻源日志 · 寻源助手',
-        title: '寻源日志',
-        desc: '逐条文字动作时间线记录助手每个动作与结果,含运行问题排查(错误类型分布 + 失败截图),按时间线回溯。',
+        chrome: '运行记录 · 寻源助手',
+        title: '运行记录',
+        desc: '逐条文字时间线记录助手每个动作与结果,失败原因说人话,可回溯排查。',
       },
       {
         file: 'settings.html',
         chrome: '设置 · 寻源助手',
         title: '设置',
-        desc: 'BOSS 账号、Chrome 连接、AI 模型(评级)、订阅与授权(离线宽限)、本地数据(pgdata)与 PIN 的全局配置。',
+        desc: 'BOSS 数据源、Chrome 连接、AI 评级模型、本地数据与解锁密码的全局配置。',
       },
       {
-        file: 'membership.html',
-        chrome: '会员 · 寻源助手',
-        title: '会员',
-        desc: '用量见顶引导:免费版功能全开(每周 100 次免费打招呼额度),到量提示升级;免费 vs 专业版对比 + 年付 ¥999 / 月付 ¥149,微信 / 支付宝下单即开通。',
+        file: 'account.html',
+        chrome: '个人中心 · 寻源助手',
+        title: '个人中心',
+        desc: '账号信息、会员与权益(免费 / 专业对比 + 升级)、用量、订单发票、登录设备,全在这里。从侧边栏左下角进入。',
       },
     ];
 

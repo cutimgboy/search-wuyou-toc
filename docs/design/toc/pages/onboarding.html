@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=1180, initial-scale=1" />
   <meta name="color-scheme" content="light" />
-  <meta name="description" content="寻源助手 — 在本机驱动 Chrome 自动在 BOSS 直聘寻源:自动打招呼、要简历、跟进、AI 评分候选人。单用户、本地数据。" />
+  <meta name="description" content="寻源助手 — 帮你在 BOSS 自动找人:自动打招呼、要简历、跟进、AI 帮你看候选人。数据都在你的 Mac 上。" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -149,30 +149,8 @@
     .check-mark { width: 18px; height: 18px; color: var(--success); opacity: 0; transform: scale(0.6); transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out); }
     .check-row.is-ok .check-mark { opacity: 1; transform: scale(1); }
 
-    /* ── ② 登录/开通 ────────────────────────────────────────────────── */
-    .seg-or { display: flex; align-items: center; gap: var(--space-3); margin: var(--space-5) 0; color: var(--meta); font-size: var(--text-xs); }
-    .seg-or::before, .seg-or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
-    .pay-card {
-      border: 1px solid var(--border); border-radius: var(--radius-md);
-      padding: var(--space-4) var(--space-5); background: var(--surface-2);
-    }
-    .pay-head { display: flex; align-items: baseline; gap: var(--space-2); margin-bottom: 4px; }
-    .pay-price { font-size: var(--text-2xl); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-    .pay-price .pay-cur { font-size: var(--text-lg); margin-right: 1px; }
-    .pay-price .pay-cycle { font-size: var(--text-sm); color: var(--muted); font-weight: var(--weight-emphasis); }
-    .pay-methods { display: flex; gap: var(--space-2); margin-top: var(--space-4); }
-    .pay-pill {
-      display: inline-flex; align-items: center; gap: 7px;
-      height: 36px; padding: 0 var(--space-4);
-      border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
-      background: var(--surface); color: var(--fg); font-weight: var(--weight-emphasis);
-      font-size: var(--text-sm); cursor: pointer;
-      transition: background-color var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard);
-    }
-    .pay-pill:hover { background: var(--surface-hover); }
-    .pay-pill:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-    .pay-pill .icon { width: 16px; height: 16px; color: var(--muted); }
-    .pay-pill.is-wechat .icon { color: var(--success); }
+    /* ── ② 绑定 BOSS 数据源:二维码 + 说明 ─────────────────────────── */
+    /* 二维码与 BOSS 网格样式见下方「BOSS 登录 / 二维码」区块,本步复用 */
 
     /* ── ③ PIN 输入格 ───────────────────────────────────────────────── */
     .pin-grid { display: flex; gap: var(--space-2); }
@@ -241,24 +219,25 @@
     .job-title { font-size: var(--text-md); font-weight: var(--weight-announce); color: var(--fg); }
     .job-meta { font-size: var(--text-sm); color: var(--muted); display: flex; align-items: center; gap: 0; flex-wrap: wrap; }
 
-    /* ── ⑥ 策略摘要 ─────────────────────────────────────────────────── */
-    .summary-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--space-3); }
-    @media (max-width: 600px) { .summary-grid { grid-template-columns: 1fr; } }
+    /* ── ⑤ 策略摘要:竖向卡片流 + 人话解释 ─────────────────────────── */
+    .summary-grid { display: flex; flex-direction: column; gap: var(--space-3); }
     .summary-item {
       display: flex; align-items: flex-start; gap: var(--space-3);
-      padding: var(--space-3) var(--space-4);
+      padding: var(--space-4);
       border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2);
     }
-    .summary-item .si-icon { width: 32px; height: 32px; border-radius: var(--radius-sm); background: var(--accent-weak); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-    .summary-item .si-icon .icon { width: 17px; height: 17px; }
+    .summary-item .si-icon { width: 34px; height: 34px; border-radius: var(--radius-sm); background: var(--accent-weak); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .summary-item .si-icon .icon { width: 18px; height: 18px; }
+    .summary-item > div { min-width: 0; }
     .si-label { font-size: var(--text-xs); color: var(--muted); font-weight: var(--weight-emphasis); }
     .si-value { font-size: var(--text-base); color: var(--fg); font-weight: var(--weight-emphasis); margin-top: 1px; }
+    .si-say { font-size: var(--text-sm); color: var(--muted); margin-top: 3px; line-height: var(--leading-body); }
     .go-block { text-align: center; margin-top: var(--space-6); }
     .go-block .btn-lg { height: 46px; padding-inline: var(--space-8); font-size: var(--text-md); }
   </style>
 </head>
 
-<body>
+<body data-page="onboarding">
   <div class="onb">
     <!-- macOS chrome 条 -->
     <div class="onb-chrome">
@@ -278,41 +257,42 @@
           </span>
           <span>
             <span class="onb-brand-name" style="display:block;">寻源助手</span>
-            <span class="onb-brand-sub">本地运行 · 单 BOSS 账号 · 数据全在本机</span>
+            <span class="onb-brand-sub">帮你在 BOSS 自动找人</span>
           </span>
         </div>
 
-        <!-- ── 免责声明前置闸门(P0:先于向导,勾选才放行,「稍后设置」也挡住)── -->
-        <section class="card" id="disclaimerGate" aria-labelledby="discTitle" style="padding: var(--space-8); max-width: 640px; margin-inline: auto;">
+        <!-- ── 先认识一下我(正向前置说明,勾选才放行,「稍后设置」也挡住)── -->
+        <section class="card" id="disclaimerGate" aria-labelledby="discTitle" style="padding: var(--space-8); max-width: 480px; margin-inline: auto; margin-top: var(--space-12);">
           <div style="display:flex; flex-direction:column; gap: var(--space-4);">
-            <span aria-hidden="true" style="width:44px;height:44px;border-radius:var(--radius-md);background:var(--warn-weak);color:var(--warn);display:grid;place-items:center">
-              <svg class="icon" style="width:24px;height:24px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="13"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            <span aria-hidden="true" style="width:44px;height:44px;border-radius:var(--radius-md);background:var(--accent-weak);color:var(--accent-text);display:grid;place-items:center">
+              <svg class="icon" style="width:24px;height:24px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5h.01"/></svg>
             </span>
             <div>
-              <h1 id="discTitle" style="font-size:var(--text-2xl); margin-bottom:6px;">开始前,请先了解</h1>
-              <p class="text-md text-muted" style="line-height:var(--leading-body)">寻源助手是一个<b class="text-fg">辅助你操作</b>的本地自动化工具,所有动作与数据都在你本机进行。开始设置前请确认:</p>
+              <h1 id="discTitle" style="font-size:var(--text-2xl); margin-bottom:6px;">先认识一下我</h1>
+              <p class="text-md text-muted" style="line-height:var(--leading-body)">我是你的寻源小助手,会在你的电脑上,<b class="text-fg">帮你在 BOSS 自动找人</b>。开始之前,先说说我们帮你做的事:</p>
             </div>
             <ul style="display:flex; flex-direction:column; gap:var(--space-3); margin:0; padding:0; list-style:none;">
               <li class="row" style="gap:var(--space-2); align-items:flex-start;">
-                <span style="width:5px;height:5px;border-radius:50%;background:var(--meta);margin-top:9px;flex-shrink:0"></span>
-                <span class="text-sm text-2">本工具会模拟真人在 BOSS 直聘操作,已尽力用保守节奏降低风险,但<b class="text-fg">不保证绝不触发平台风控或封号</b>。</span>
+                <span aria-hidden="true" style="color:var(--accent-text);margin-top:1px;flex-shrink:0;display:inline-flex"><svg class="icon" style="width:17px;height:17px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
+                <span class="text-sm text-2">助手在你的 Chrome 里操作,<b class="text-fg">动作轻柔有节奏</b>,像真人一样慢慢来。</span>
               </li>
               <li class="row" style="gap:var(--space-2); align-items:flex-start;">
-                <span style="width:5px;height:5px;border-radius:50%;background:var(--meta);margin-top:9px;flex-shrink:0"></span>
-                <span class="text-sm text-2">你需遵守 BOSS 直聘平台规则;因使用本工具产生的账号风险与后果,由你<b class="text-fg">自行承担</b>。</span>
+                <span aria-hidden="true" style="color:var(--accent-text);margin-top:1px;flex-shrink:0;display:inline-flex"><svg class="icon" style="width:17px;height:17px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
+                <span class="text-sm text-2">账号登录态只存你本机,<b class="text-fg">我们看不到</b>,数据安全存在你的 Mac 上。</span>
               </li>
               <li class="row" style="gap:var(--space-2); align-items:flex-start;">
-                <span style="width:5px;height:5px;border-radius:50%;background:var(--meta);margin-top:9px;flex-shrink:0"></span>
-                <span class="text-sm text-2">建议开启「安全模式」、设置合理的每日打招呼上限,账号出现异常提示时及时暂停。</span>
+                <span aria-hidden="true" style="color:var(--accent-text);margin-top:1px;flex-shrink:0;display:inline-flex"><svg class="icon" style="width:17px;height:17px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
+                <span class="text-sm text-2">遇到平台异常,你<b class="text-fg">随时可以一键暂停</b>,主动权在你手里。</span>
               </li>
             </ul>
+            <p class="text-xs text-meta" style="margin:0; line-height:var(--leading-body)">使用前请遵守 BOSS 直聘平台规则;因使用本工具产生的账号风险与后果由你自行承担,我们已尽力用保守节奏降低风险。</p>
             <label class="checkbox" style="display:flex; gap:var(--space-2); align-items:flex-start; padding:var(--space-3); border:1px solid var(--border); border-radius:var(--radius-sm);">
               <input type="checkbox" id="discAgree" />
               <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
-              <span class="text-sm text-fg">我已阅读并同意上述说明,理解并<b>自行承担</b>账号使用风险。</span>
+              <span class="text-sm text-fg">好的,我知道了,开始设置。</span>
             </label>
-            <button class="btn btn-primary btn-block" id="discContinue" type="button" disabled>同意并开始设置</button>
-            <p class="text-xs text-meta" style="text-align:center; margin:0;">勾选同意后才能进入设置 · 此声明在每次全新安装首次启动时出现</p>
+            <button class="btn btn-primary btn-block" id="discContinue" type="button" disabled>好的,我知道了,开始设置</button>
+            <p class="text-xs text-meta" style="text-align:center; margin:0;">勾选后即可开始 · 此说明仅在第一次启动时出现</p>
           </div>
         </section>
 
@@ -323,11 +303,11 @@
               <span class="step-num">1</span>
               <svg class="check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>
             </span>
-            <span class="step-label">环境检查</span>
+            <span class="step-label">准备就绪</span>
           </button>
           <button class="step" type="button" data-step="1">
             <span class="step-dot"><span class="step-num">2</span><svg class="check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
-            <span class="step-label">登录开通</span>
+            <span class="step-label">绑定 BOSS</span>
           </button>
           <button class="step" type="button" data-step="2">
             <span class="step-dot"><span class="step-num">3</span><svg class="check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
@@ -335,14 +315,10 @@
           </button>
           <button class="step" type="button" data-step="3">
             <span class="step-dot"><span class="step-num">4</span><svg class="check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
-            <span class="step-label">登录 BOSS</span>
+            <span class="step-label">同步职位</span>
           </button>
           <button class="step" type="button" data-step="4">
             <span class="step-dot"><span class="step-num">5</span><svg class="check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
-            <span class="step-label">同步职位</span>
-          </button>
-          <button class="step" type="button" data-step="5">
-            <span class="step-dot"><span class="step-num">6</span><svg class="check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
             <span class="step-label">开始寻源</span>
           </button>
         </nav>
@@ -353,9 +329,9 @@
           <!-- ① 环境检查 ───────────────────────────────────────── -->
           <section class="panel-step" data-panel-step="0">
             <header class="step-head">
-              <span class="eyebrow">第 1 步 · 共 6 步</span>
-              <h1>正在检查运行环境</h1>
-              <p class="step-desc">寻源助手在你本机后台运行,所有动作与数据都不出本地。先确认三项基础组件就绪。</p>
+              <span class="eyebrow">步骤 1 / 5</span>
+              <h1>正在为你做准备</h1>
+              <p class="step-desc">助手在你的电脑上运行,所有动作与数据都留在本机。稍等一下,我们检查几样东西就好。</p>
             </header>
 
             <div class="check-list" id="checkList">
@@ -364,8 +340,8 @@
                   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg>
                 </span>
                 <div class="check-main">
-                  <span class="check-title">后台服务</span>
-                  <span class="check-sub">调度引擎与本地 API 端口 (127.0.0.1:7321)</span>
+                  <span class="check-title">助手正在准备中</span>
+                  <span class="check-sub">让寻源小助手在你的电脑上待命</span>
                 </div>
                 <div class="check-state">
                   <span class="state-wait"><span class="spinner" style="vertical-align:-2px;"></span> 检测中</span>
@@ -378,8 +354,8 @@
                   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg>
                 </span>
                 <div class="check-main">
-                  <span class="check-title">本地数据库</span>
-                  <span class="check-sub">候选人、职位与日志存于 ~/Library/search-boss/data.db</span>
+                  <span class="check-title">本地数据空间</span>
+                  <span class="check-sub">候选人数据安全存在你的 Mac 上</span>
                 </div>
                 <div class="check-state">
                   <span class="state-wait"><span class="spinner" style="vertical-align:-2px;"></span> 检测中</span>
@@ -389,11 +365,11 @@
 
               <div class="check-row" data-check="2">
                 <span class="check-icon">
-                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.5 9h17M3.5 15h17M12 3a14 14 0 0 1 0 18A14 14 0 0 1 12 3Z"/></svg>
                 </span>
                 <div class="check-main">
-                  <span class="check-title">已开通授权</span>
-                  <span class="check-sub">读取本机授权许可与有效期</span>
+                  <span class="check-title">浏览器已就位</span>
+                  <span class="check-sub">助手会用你电脑里的 Chrome 打开 BOSS</span>
                 </div>
                 <div class="check-state">
                   <span class="state-wait"><span class="spinner" style="vertical-align:-2px;"></span> 检测中</span>
@@ -405,13 +381,13 @@
             <div class="banner banner-info" style="margin-top:var(--space-5);" id="checkBanner" hidden>
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5h.01"/></svg>
               <div class="banner-body">
-                <div class="banner-title">三项自检全部通过</div>
-                环境就绪,可以继续登录与开通了。
+                <div class="banner-title">都准备好啦</div>
+                一切就绪,接下来绑定你的 BOSS 账号就能开始。
               </div>
             </div>
 
             <footer class="onb-foot">
-              <span class="foot-meta" id="checkFootMeta">正在检测本机环境…</span>
+              <span class="foot-meta" id="checkFootMeta">正在为你准备…</span>
               <span class="grow" style="margin-left:auto; justify-content:flex-end;">
                 <button class="btn btn-primary" type="button" data-next disabled id="checkNext">
                   下一步
@@ -421,166 +397,19 @@
             </footer>
           </section>
 
-          <!-- ② 登录 / 开通 ───────────────────────────────────── -->
+          <!-- ② 绑定 BOSS 数据源 ───────────────────────────────── -->
           <section class="panel-step" data-panel-step="1" hidden>
             <header class="step-head">
-              <span class="eyebrow">第 2 步 · 共 6 步</span>
-              <h1>登录与开通</h1>
-              <p class="step-desc">这是寻源助手的云端账号,用于身份识别与服务有效期。无需激活码,扫码下单即开通。</p>
-            </header>
-
-            <!-- 未开通态 -->
-            <div id="actView">
-              <div class="grid grid-2" style="align-items:start;">
-                <!-- 注册/登录 -->
-                <div class="stack-4">
-                  <div class="field">
-                    <label for="phoneInput">手机号</label>
-                    <input class="input" id="phoneInput" type="tel" inputmode="numeric" maxlength="11" placeholder="请输入 11 位手机号" autocomplete="tel" />
-                    <p class="field-error" id="phoneErr" role="alert" hidden>
-                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
-                      请输入正确的 11 位手机号
-                    </p>
-                  </div>
-                  <div class="field">
-                    <label for="codeInput">短信验证码</label>
-                    <div class="field-row">
-                      <input class="input" id="codeInput" type="text" inputmode="numeric" maxlength="6" placeholder="6 位验证码" autocomplete="one-time-code" />
-                      <button class="btn btn-secondary" type="button" id="sendCodeBtn" style="flex-shrink:0;">获取验证码</button>
-                    </div>
-                  </div>
-                  <button class="btn btn-secondary btn-block" type="button" id="loginBtn">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="M10 17l5-5-5-5M15 12H3"/></svg>
-                    注册 / 登录
-                  </button>
-
-                  <div class="seg-or">或使用微信</div>
-                  <button class="btn btn-ghost btn-block" type="button" id="wechatLoginBtn">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="var(--success)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4C5.13 4 2 6.69 2 10c0 1.9 1.03 3.6 2.65 4.7L4 17l2.7-1.35c.74.23 1.5.35 2.3.35"/><path d="M22 15c0-2.76-2.69-5-6-5s-6 2.24-6 5 2.69 5 6 5c.66 0 1.3-.09 1.9-.26L20 21l-.4-1.7C21.06 18.4 22 16.8 22 15Z"/></svg>
-                    微信扫码登录
-                  </button>
-                </div>
-
-                <!-- 下单开通卡 -->
-                <div class="pay-card">
-                  <div class="row-between" style="margin-bottom:var(--space-3);">
-                    <span class="section-label">开通寻源服务</span>
-                    <span class="badge badge-accent"><span class="dot"></span>个人版</span>
-                  </div>
-                  <div class="pay-head">
-                    <span class="pay-price"><span class="pay-cur">¥</span>299<span class="pay-cycle"> / 年</span></span>
-                  </div>
-                  <p class="text-sm text-muted">单 BOSS 账号 · 每日寻源上限 30 · AI 评分不限量 · 本地数据永久保留</p>
-
-                  <div class="pay-methods">
-                    <button class="pay-pill is-wechat" type="button" data-open-modal="payModal">
-                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4C5.13 4 2 6.69 2 10c0 1.9 1.03 3.6 2.65 4.7L4 17l2.7-1.35c.74.23 1.5.35 2.3.35"/><path d="M22 15c0-2.76-2.69-5-6-5s-6 2.24-6 5 2.69 5 6 5c.66 0 1.3-.09 1.9-.26L20 21l-.4-1.7C21.06 18.4 22 16.8 22 15Z"/></svg>
-                      微信支付
-                    </button>
-                    <button class="pay-pill" type="button" data-open-modal="payModal">
-                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 14c3.5 1.5 7 1.5 10-1"/><path d="M3 9h6M13 9h2"/></svg>
-                      支付宝
-                    </button>
-                  </div>
-                  <p class="text-xs text-meta" style="margin-top:var(--space-3);">扫码支付后自动开通,无需输入激活码。</p>
-                </div>
-              </div>
-            </div>
-
-            <!-- 已开通态 -->
-            <div id="activatedView" hidden>
-              <div class="banner banner-success">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12.5l2 2 4-4.5"/><circle cx="12" cy="12" r="9"/></svg>
-                <div class="banner-body">
-                  <div class="banner-title">已开通 · 个人版</div>
-                  账号 <span class="w-medium text-fg">138****6621</span> · 服务有效期至 <span class="w-medium text-fg tabular">2027-05-30</span>
-                </div>
-              </div>
-              <div class="grid grid-3" style="margin-top:var(--space-4);">
-                <div class="card card-pad stack-1">
-                  <span class="section-label">套餐</span>
-                  <span class="text-lg w-strong text-fg">个人版 / 年</span>
-                </div>
-                <div class="card card-pad stack-1">
-                  <span class="section-label">每日上限</span>
-                  <span class="text-lg w-strong text-fg tabular">30 <span class="text-sm text-muted">人 / 天</span></span>
-                </div>
-                <div class="card card-pad stack-1">
-                  <span class="section-label">剩余</span>
-                  <span class="text-lg w-strong text-fg tabular">365 <span class="text-sm text-muted">天</span></span>
-                </div>
-              </div>
-            </div>
-
-            <footer class="onb-foot">
-              <button class="btn btn-ghost" type="button" data-prev>
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
-                上一步
-              </button>
-              <span class="grow" style="margin-left:auto; justify-content:flex-end;">
-                <button class="btn btn-primary" type="button" data-next id="actNext" disabled>
-                  下一步
-                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-                </button>
-              </span>
-            </footer>
-          </section>
-
-          <!-- ③ 本机 PIN ─────────────────────────────────────── -->
-          <section class="panel-step" data-panel-step="2" hidden>
-            <header class="step-head">
-              <span class="eyebrow">第 3 步 · 共 6 步(可选)</span>
-              <h1>设置本机 PIN</h1>
-              <p class="step-desc">PIN 用于打开本机 App 时解锁,防止他人翻看候选人与简历。它只保存在本机,与第 2 步的云端账号无关。</p>
-            </header>
-
-            <div class="field" style="margin-bottom:var(--space-5);">
-              <span class="field-label">设置 4–6 位数字 PIN</span>
-              <div class="pin-grid" id="pinGrid" role="group" aria-label="PIN 输入">
-                <input class="pin-cell" inputmode="numeric" maxlength="1" aria-label="第 1 位" />
-                <input class="pin-cell" inputmode="numeric" maxlength="1" aria-label="第 2 位" />
-                <input class="pin-cell" inputmode="numeric" maxlength="1" aria-label="第 3 位" />
-                <input class="pin-cell" inputmode="numeric" maxlength="1" aria-label="第 4 位" />
-                <input class="pin-cell" inputmode="numeric" maxlength="1" aria-label="第 5 位(可选)" />
-                <input class="pin-cell" inputmode="numeric" maxlength="1" aria-label="第 6 位(可选)" />
-              </div>
-              <p class="field-hint" id="pinHint">输入至少 4 位即可。忘记 PIN 可用云端账号重置。</p>
-            </div>
-
-            <label class="checkbox" style="margin-bottom:var(--space-4);">
-              <input type="checkbox" id="pinBiometric" />
-              <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
-              同时启用 Touch ID 快速解锁
-            </label>
-
-            <footer class="onb-foot">
-              <button class="btn btn-ghost" type="button" data-prev>
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
-                上一步
-              </button>
-              <span class="foot-meta"><a href="#" data-skip-pin>不设 PIN 跳过</a></span>
-              <span class="grow" style="margin-left:auto; justify-content:flex-end;">
-                <button class="btn btn-primary" type="button" data-next id="pinNext" disabled>
-                  设置并继续
-                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-                </button>
-              </span>
-            </footer>
-          </section>
-
-          <!-- ④ 登录 BOSS 直聘 ───────────────────────────────── -->
-          <section class="panel-step" data-panel-step="3" hidden>
-            <header class="step-head">
-              <span class="eyebrow">第 4 步 · 共 6 步(最关键)</span>
-              <h1>登录 BOSS 直聘</h1>
-              <p class="step-desc">寻源助手会用你本机的 Chrome 像真人一样操作 BOSS。请用你的 BOSS App 扫码登录,登录态只保存在本机浏览器里。</p>
+              <span class="eyebrow">步骤 2 / 5</span>
+              <h1>绑定你的 BOSS 账号</h1>
+              <p class="step-desc">助手要用你电脑里的 Chrome,像真人一样登录 BOSS 帮你找人。请用你的 BOSS App 扫码登录,登录态只留在你本机的浏览器里。</p>
             </header>
 
             <div class="banner banner-warn" style="margin-bottom:var(--space-5);">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.8 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></svg>
               <div class="banner-body">
-                <div class="banner-title">请使用招聘者本人账号</div>
-                务必用发布职位的 BOSS 账号扫码,否则无法同步你的职位与沟通记录。
+                <div class="banner-title">请用你自己的招聘账号</div>
+                记得用平时发布职位的那个 BOSS 账号扫码,这样才能同步到你的职位和沟通记录。
               </div>
             </div>
 
@@ -592,13 +421,13 @@
                   打开 BOSS 登录页
                 </button>
                 <ul class="stack-2" style="list-style:none; padding:0; margin:0;">
-                  <li class="row text-sm text-2"><span class="badge badge-neutral" style="width:22px; justify-content:center;">1</span> 点击上方按钮,本机 Chrome 会自动打开 BOSS 登录页</li>
-                  <li class="row text-sm text-2"><span class="badge badge-neutral" style="width:22px; justify-content:center;">2</span> 打开手机 BOSS App,扫描右侧二维码</li>
-                  <li class="row text-sm text-2"><span class="badge badge-neutral" style="width:22px; justify-content:center;">3</span> 在手机上确认登录,回到本窗口即可</li>
+                  <li class="row text-sm text-2"><span class="badge badge-neutral" style="width:22px; justify-content:center;">1</span> 点上方按钮,助手会用你的 Chrome 打开 BOSS 登录页</li>
+                  <li class="row text-sm text-2"><span class="badge badge-neutral" style="width:22px; justify-content:center;">2</span> 打开手机 BOSS App,扫一扫右边的二维码</li>
+                  <li class="row text-sm text-2"><span class="badge badge-neutral" style="width:22px; justify-content:center;">3</span> 在手机上点确认,再回到这个窗口就好</li>
                 </ul>
                 <div class="row text-xs text-meta" style="gap:6px;">
                   <svg class="icon" style="width:14px;height:14px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-                  登录后我们只保存浏览器会话,不会记录你的 BOSS 密码。
+                  我们只保存浏览器登录态,看不到也不会记录你的 BOSS 密码。
                 </div>
               </div>
 
@@ -618,19 +447,18 @@
               </div>
             </div>
 
-            <!-- 登录成功:手机号确认兜底 -->
+            <!-- 绑定成功:自动识别 BOSS 招聘身份(按招聘者/公司,不暴露手机号) -->
             <div id="bossConfirm" hidden style="margin-top:var(--space-5);">
               <div class="banner banner-success" style="margin-bottom:var(--space-4);">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12.5l2 2 4-4.5"/><circle cx="12" cy="12" r="9"/></svg>
                 <div class="banner-body">
-                  <div class="banner-title">已登录 BOSS:<span class="tabular">138****6621</span></div>
-                  请确认下方手机号正确;若识别有误可手动修改。
+                  <div class="banner-title">绑定成功啦</div>
+                  已连上你的 BOSS 招聘账号:<span class="w-medium text-fg">王超 · 杭州某科技有限公司</span>。
                 </div>
               </div>
-              <div class="field measure">
-                <label for="bossPhone">BOSS 登录手机号</label>
-                <input class="input" id="bossPhone" type="tel" inputmode="numeric" maxlength="11" value="138****6621" />
-                <p class="field-hint">自动从页面提取。若提取失败或显示有误,请手动填写完整手机号作为兜底。</p>
+              <div class="row text-sm text-2" style="gap:var(--space-2); align-items:center;">
+                <span>就是这个账号吗?</span>
+                <a href="#" id="notMyAccount">不是这个?换一个登录</a>
               </div>
             </div>
 
@@ -648,12 +476,54 @@
             </footer>
           </section>
 
-          <!-- ⑤ 同步职位 ─────────────────────────────────────── -->
-          <section class="panel-step" data-panel-step="4" hidden>
+          <!-- ③ 本机 PIN ─────────────────────────────────────── -->
+          <section class="panel-step" data-panel-step="2" hidden>
             <header class="step-head">
-              <span class="eyebrow">第 5 步 · 共 6 步</span>
-              <h1>同步你的职位</h1>
-              <p class="step-desc">从 BOSS 拉取你正在招聘的职位,挑选要交给助手自动寻源的岗位。后续可在「职位」页随时调整。</p>
+              <span class="eyebrow">步骤 3 / 5(可选)</span>
+              <h1>设置一个解锁密码(可选)</h1>
+              <p class="step-desc">设一个解锁密码,可保护招聘记录不被他人翻看,随时可跳过。它只存在你这台电脑上。</p>
+            </header>
+
+            <div class="field" style="margin-bottom:var(--space-5);">
+              <span class="field-label">设置 4–6 位数字密码</span>
+              <div class="pin-grid" id="pinGrid" role="group" aria-label="PIN 输入">
+                <input class="pin-cell" inputmode="numeric" maxlength="1" aria-label="第 1 位" />
+                <input class="pin-cell" inputmode="numeric" maxlength="1" aria-label="第 2 位" />
+                <input class="pin-cell" inputmode="numeric" maxlength="1" aria-label="第 3 位" />
+                <input class="pin-cell" inputmode="numeric" maxlength="1" aria-label="第 4 位" />
+                <input class="pin-cell" inputmode="numeric" maxlength="1" aria-label="第 5 位(可选)" />
+                <input class="pin-cell" inputmode="numeric" maxlength="1" aria-label="第 6 位(可选)" />
+              </div>
+              <p class="field-hint" id="pinHint">输入至少 4 位即可。忘记了可以用云端账号重置。</p>
+            </div>
+
+            <label class="checkbox" style="margin-bottom:var(--space-4);">
+              <input type="checkbox" id="pinBiometric" />
+              <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
+              用 Touch ID 打开 App
+            </label>
+
+            <footer class="onb-foot">
+              <button class="btn btn-ghost" type="button" data-prev>
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+                上一步
+              </button>
+              <span class="foot-meta"><a href="#" data-skip-pin>先不设,跳过</a></span>
+              <span class="grow" style="margin-left:auto; justify-content:flex-end;">
+                <button class="btn btn-primary" type="button" data-next id="pinNext" disabled>
+                  设置并继续
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+                </button>
+              </span>
+            </footer>
+          </section>
+
+          <!-- ④ 同步在招职位 ─────────────────────────────────── -->
+          <section class="panel-step" data-panel-step="3" hidden>
+            <header class="step-head">
+              <span class="eyebrow">步骤 4 / 5</span>
+              <h1>同步你的在招职位</h1>
+              <p class="step-desc">从 BOSS 拉取你正在招聘的职位,选几个交给助手帮你找人。之后在「职位」页随时能改。</p>
             </header>
 
             <!-- 同步前:空态 -->
@@ -663,11 +533,11 @@
                   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
                 </span>
                 <h3>还没有同步职位</h3>
-                <p>点击下方按钮,从 BOSS 直聘拉取你账号下正在招聘的职位列表。</p>
+                <p>点下面的按钮,把你 BOSS 账号下正在招聘的职位拉过来。</p>
                 <div class="empty-actions">
                   <button class="btn btn-primary" type="button" id="syncJobsBtn">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v4h-4"/></svg>
-                    从 BOSS 同步
+                    拉取我的在招职位
                   </button>
                 </div>
               </div>
@@ -768,50 +638,64 @@
             </footer>
           </section>
 
-          <!-- ⑥ 开始自动寻源 ─────────────────────────────────── -->
-          <section class="panel-step" data-panel-step="5" hidden>
+          <!-- ⑤ 开始寻源 ─────────────────────────────────────── -->
+          <section class="panel-step" data-panel-step="4" hidden>
             <header class="step-head">
-              <span class="eyebrow">第 6 步 · 共 6 步</span>
-              <h1>一切就绪,开始寻源</h1>
-              <p class="step-desc">助手将按下面的策略在工作时段自动寻源。默认筛选全部关闭,先小步跑起来,你随时可以暂停。</p>
+              <span class="eyebrow">步骤 5 / 5</span>
+              <h1>都设置好啦,开始找人</h1>
+              <p class="step-desc">下面是助手帮你跑起来的方式,先小步试试,随时可以暂停。</p>
             </header>
 
             <div class="summary-grid">
               <div class="summary-item">
                 <span class="si-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
-                <div><div class="si-label">运行时段</div><div class="si-value">工作日 09:00 – 18:00</div></div>
+                <div>
+                  <div class="si-label">什么时候帮你找</div>
+                  <div class="si-value">工作日 09:00 – 18:00</div>
+                  <div class="si-say">只在上班时段悄悄帮你跑,下班自动歇着。</div>
+                </div>
               </div>
               <div class="summary-item">
                 <span class="si-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.5A10 10 0 1 1 12 2"/><path d="M12 12 17 7"/><path d="M16 2.5 22 4l-1.5 6"/></svg></span>
-                <div><div class="si-label">每日上限</div><div class="si-value">30 人 / 天 · 打招呼 + 要简历</div></div>
+                <div>
+                  <div class="si-label">每天找多少人</div>
+                  <div class="si-value">每天最多 30 人</div>
+                  <div class="si-say">帮你打招呼、要简历,数量稳着来,不给账号添麻烦。</div>
+                </div>
               </div>
               <div class="summary-item">
                 <span class="si-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M7 12h10M10 18h4"/></svg></span>
-                <div><div class="si-label">初筛过滤</div><div class="si-value">默认全部关闭 · 全量寻源</div></div>
+                <div>
+                  <div class="si-label">怎么挑人</div>
+                  <div class="si-value">先全部都看看</div>
+                  <div class="si-say">默认不设门槛,先广撒网,后面想精挑随时能加条件。</div>
+                </div>
               </div>
               <div class="summary-item">
                 <span class="si-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></span>
-                <div><div class="si-label">参与职位</div><div class="si-value" id="summaryJobs">3 个 · Java / 产品经理 / 销售代表</div></div>
+                <div>
+                  <div class="si-label">帮哪些职位找</div>
+                  <div class="si-value" id="summaryJobs">3 个 · Java / 产品经理 / 销售代表</div>
+                  <div class="si-say">就是你刚才选中的这几个岗位。</div>
+                </div>
               </div>
             </div>
 
             <div class="banner banner-info" style="margin-top:var(--space-5);">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4.5 12.5h6L11 22l8.5-10.5h-6L13 2Z"/></svg>
               <div class="banner-body">
-                <div class="banner-title">像真人一样、稳着跑</div>
-                助手会在动作间加入随机停顿与节奏抖动以贴近真人操作,优先保账号安全。
+                <div class="banner-title">像真人一样,稳稳地帮你跑</div>
+                助手动作之间会自然停顿,节奏轻柔,优先把你的账号护好。
               </div>
             </div>
 
             <div class="go-block">
               <button class="btn btn-primary btn-lg" type="button" id="startBtn">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5l12 7-12 7V5Z"/></svg>
-                现在开始自动寻源
+                开始帮我找人
               </button>
               <div style="margin-top:var(--space-3);">
-                <a href="#" id="advancedLink">高级设置</a>
-                <span class="dot-sep">·</span>
-                <span class="text-xs text-meta">约 5 分钟后可在「候选人」页看到第一批结果</span>
+                <span class="text-xs text-meta">大约 5 分钟后,去候选人页看第一批结果</span>
               </div>
             </div>
           </section>
@@ -819,45 +703,8 @@
         </div><!-- /onb-card -->
 
         <p class="text-xs text-meta" style="text-align:center; margin-top:var(--space-6);">
-          寻源助手 · 个人版 · 所有数据保存在你的本机,卸载即清除
+          寻源助手 · 数据都在你的 Mac 上,卸载即清除
         </p>
-      </div>
-    </div>
-  </div>
-
-  <!-- ── 支付模态(微信扫码下单 → 开通成功) ─────────────────────────── -->
-  <div class="modal-overlay" id="payModal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="payModalTitle">
-    <div class="modal">
-      <div class="modal-head">
-        <div class="modal-title">
-          <h3 id="payModalTitle">微信扫码支付</h3>
-          <p class="modal-desc">个人版 / 年 · 应付 ¥299.00</p>
-        </div>
-        <button class="icon-btn" type="button" data-close-modal aria-label="关闭">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
-        </button>
-      </div>
-      <div class="modal-body">
-        <!-- 待支付 -->
-        <div id="payWaiting" style="text-align:center;">
-          <div class="qr-box" id="payQrBox" style="margin:0 auto var(--space-4); width:180px; height:180px;"></div>
-          <div class="qr-status" style="justify-content:center;">
-            <span class="spinner"></span> 请用微信扫码并完成支付…
-          </div>
-          <p class="text-xs text-meta" style="margin-top:var(--space-2);">支付完成后将自动开通,无需手动输入激活码</p>
-          <button class="btn btn-ghost btn-sm" type="button" id="simulatePayBtn" style="margin-top:var(--space-3);">（演示）模拟支付成功</button>
-        </div>
-        <!-- 支付成功 -->
-        <div id="paySuccess" hidden style="text-align:center; padding:var(--space-4) 0;">
-          <span class="qr-success-overlay" style="position:static; background:transparent;">
-            <span class="ok-circle"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
-          </span>
-          <h3 style="margin-top:var(--space-3);">开通成功</h3>
-          <p class="text-sm text-muted" style="margin-top:4px;">个人版已开通,有效期至 <span class="w-medium text-fg tabular">2027-05-30</span></p>
-        </div>
-      </div>
-      <div class="modal-foot">
-        <button class="btn btn-secondary" type="button" data-close-modal id="payDoneBtn">完成</button>
       </div>
     </div>
   </div>
@@ -902,9 +749,9 @@
     paintQr($("#qrBox"));
 
     /* ════════════════ Stepper 状态机 ════════════════ */
-    const TOTAL = 6;
+    const TOTAL = 5;
     let current = 0;
-    const reached = [true, false, false, false, false, false]; // 已解锁到达过的步
+    const reached = [true, false, false, false, false]; // 已解锁到达过的步
     const stepBtns = $$(".step");
     const panels = $$("[data-panel-step]");
 
@@ -917,7 +764,7 @@
       });
     }
     // 每步是否“完成”(用于打勾)
-    const completed = [false, false, false, false, false, false];
+    const completed = [false, false, false, false, false];
 
     function showStep(i) {
       if (i < 0 || i >= TOTAL) return;
@@ -948,10 +795,10 @@
     });
 
     /* ════════════════ 各步进入时的行为 ════════════════ */
-    let envStarted = false, qrStarted = false;
+    let envStarted = false;
     function onEnterStep(i) {
       if (i === 0 && !envStarted) { envStarted = true; runEnvChecks(); }
-      if (i === 3 && !qrStarted)  { /* 等用户点“打开 BOSS 登录页” */ }
+      // 步骤 1(绑定 BOSS):等用户点“打开 BOSS 登录页”
     }
 
     /* ── ① 环境检查:逐项 检测中 → 通过 ─────────────────────────── */
@@ -978,75 +825,46 @@
       });
     }
 
-    /* ── ② 登录 / 开通 ─────────────────────────────────────────── */
-    const phoneInput = $("#phoneInput");
-    const phoneErr = $("#phoneErr");
-    const actNext = $("#actNext");
+    /* ── ② 绑定 BOSS:打开 → 等待扫码 → 成功 → 识别招聘身份(非手机号) ───── */
+    const qrStatus = $("#qrStatus");
+    const qrScanLine = $("#qrScanLine");
+    function setQrStatus(html) { qrStatus.innerHTML = html; }
 
-    function validPhone(v) { return /^1[3-9]\d{9}$/.test(v); }
-
-    $("#sendCodeBtn").addEventListener("click", function () {
-      const v = phoneInput.value.trim();
-      if (!validPhone(v)) {
-        phoneInput.setAttribute("aria-invalid", "true");
-        phoneErr.hidden = false;
-        phoneInput.focus();
-        return;
-      }
-      phoneInput.removeAttribute("aria-invalid");
-      phoneErr.hidden = true;
-      let n = 60; const btn = this;
-      btn.disabled = true;
-      const orig = btn.textContent;
-      btn.textContent = `${n}s 后重发`;
-      const t = setInterval(() => {
-        n -= 1;
-        btn.textContent = `${n}s 后重发`;
-        if (n <= 0) { clearInterval(t); btn.disabled = false; btn.textContent = orig; }
-      }, 1000);
+    $("#openBossBtn").addEventListener("click", function () {
+      this.disabled = true;
+      const orig = this.innerHTML;
+      this.innerHTML = '<span class="spinner" style="border-top-color:#fff;border-color:rgba(255,255,255,.4);border-top-color:#fff;"></span> 正在打开 Chrome…';
+      // 1) 打开中
+      setTimeout(() => {
+        this.innerHTML = orig;
+        this.disabled = false;
+        // 2) 等待扫码(轮询指示器)
+        setQrStatus('<span class="spinner"></span> <span class="w-medium">等待扫码…</span>');
+        // 3) 扫码成功
+        setTimeout(() => {
+          $("#qrBox").classList.add("is-scanned");
+          $("#qrSuccess").hidden = false;
+          if (qrScanLine) qrScanLine.style.display = "none";
+          setQrStatus('<span class="status-dot running" style="font-weight:var(--weight-emphasis);">手机已确认</span>');
+          $("#bossConfirm").hidden = false;
+          $("#bossNext").disabled = false;
+          completed[1] = true;
+          renderStepper();
+        }, reduce ? 200 : 2600);
+      }, reduce ? 100 : 900);
     });
 
-    phoneInput.addEventListener("input", () => {
-      phoneInput.value = phoneInput.value.replace(/\D/g, "").slice(0, 11);
-      if (validPhone(phoneInput.value)) { phoneInput.removeAttribute("aria-invalid"); phoneErr.hidden = true; }
-    });
-
-    function activateAccount() {
-      $("#actView").hidden = true;
-      $("#activatedView").hidden = false;
-      actNext.disabled = false;
-      completed[1] = true;
+    // “不是我的账号?换一个”:重置二维码,允许重新扫码
+    $("#notMyAccount").addEventListener("click", function (e) {
+      e.preventDefault();
+      $("#qrBox").classList.remove("is-scanned");
+      $("#qrSuccess").hidden = true;
+      if (qrScanLine) qrScanLine.style.display = "";
+      $("#bossConfirm").hidden = true;
+      $("#bossNext").disabled = true;
+      completed[1] = false;
+      setQrStatus('<span class="status-dot stopped" style="font-weight:var(--weight-emphasis);">请重新扫码登录</span>');
       renderStepper();
-    }
-
-    // 注册/登录 与 微信登录:走简单校验 → 进入“已登录但未开通”→ 实际上演示直接当作开通
-    $("#loginBtn").addEventListener("click", () => {
-      const v = phoneInput.value.trim();
-      const code = $("#codeInput").value.trim();
-      if (!validPhone(v)) { phoneInput.setAttribute("aria-invalid", "true"); phoneErr.hidden = false; phoneInput.focus(); return; }
-      if (code.length < 6) { $("#codeInput").setAttribute("aria-invalid", "true"); $("#codeInput").focus(); return; }
-      $("#codeInput").removeAttribute("aria-invalid");
-      activateAccount();
-    });
-    $("#wechatLoginBtn").addEventListener("click", activateAccount);
-
-    /* 支付模态:模拟支付成功 → 开通 */
-    $("#simulatePayBtn").addEventListener("click", () => {
-      $("#payWaiting").hidden = true;
-      $("#paySuccess").hidden = false;
-    });
-    $("#payDoneBtn").addEventListener("click", () => {
-      // 若已支付成功则开通账号
-      if (!$("#paySuccess").hidden) activateAccount();
-    });
-    // 打开支付模态时绘制二维码
-    document.addEventListener("click", (e) => {
-      if (e.target.closest('[data-open-modal="payModal"]')) {
-        setTimeout(() => paintQr($("#payQrBox")), 30);
-        // 重置为待支付态
-        $("#payWaiting").hidden = false;
-        $("#paySuccess").hidden = true;
-      }
     });
 
     /* ── ③ 本机 PIN ───────────────────────────────────────────── */
@@ -1078,41 +896,7 @@
       showStep(3);
     });
 
-    /* ── ④ 登录 BOSS:打开 → 等待扫码 → 成功 → 确认手机号 ───────── */
-    const qrStatus = $("#qrStatus");
-    const qrScanLine = $("#qrScanLine");
-    function setQrStatus(html) { qrStatus.innerHTML = html; }
-
-    $("#openBossBtn").addEventListener("click", function () {
-      this.disabled = true;
-      const orig = this.innerHTML;
-      this.innerHTML = '<span class="spinner" style="border-top-color:#fff;border-color:rgba(255,255,255,.4);border-top-color:#fff;"></span> 正在打开 Chrome…';
-      // 1) 打开中
-      setTimeout(() => {
-        this.innerHTML = orig;
-        this.disabled = false;
-        // 2) 等待扫码(轮询指示器)
-        setQrStatus('<span class="spinner"></span> <span class="w-medium">等待扫码…</span>');
-        // 3) 扫码成功
-        setTimeout(() => {
-          $("#qrBox").classList.add("is-scanned");
-          $("#qrSuccess").hidden = false;
-          if (qrScanLine) qrScanLine.style.display = "none";
-          setQrStatus('<span class="status-dot running" style="font-weight:var(--weight-emphasis);">手机已确认</span>');
-          $("#bossConfirm").hidden = false;
-          $("#bossNext").disabled = false;
-          completed[3] = true;
-          renderStepper();
-        }, reduce ? 200 : 2600);
-      }, reduce ? 100 : 900);
-    });
-
-    // 兜底手机号格式
-    $("#bossPhone").addEventListener("input", function () {
-      this.value = this.value.replace(/[^\d*]/g, "").slice(0, 11);
-    });
-
-    /* ── ⑤ 同步职位 ──────────────────────────────────────────── */
+    /* ── ④ 同步职位 ──────────────────────────────────────────── */
     function runSync() {
       $("#jobEmpty").hidden = true;
       $("#jobResult").hidden = true;
@@ -1122,7 +906,7 @@
         $("#jobResult").hidden = false;
         recountJobs();
         $("#jobNext").disabled = false;
-        completed[4] = true;
+        completed[3] = true;
         renderStepper();
       }, reduce ? 200 : 1400);
     }
@@ -1137,7 +921,7 @@
       const on = $$(".job-toggle").filter(t => t.checked);
       $("#jobSelCount").textContent = on.length;
       $("#jobNext").disabled = on.length === 0;
-      // 同步到第六步摘要
+      // 同步到最后一步摘要
       const names = on.map(t => {
         const card = t.closest(".job-card");
         return $(".job-title", card).textContent.replace(/[(（].*$/,"").trim();
@@ -1152,15 +936,16 @@
       recountJobs();
     }));
 
-    /* ── ⑥ 开始 ─────────────────────────────────────────────── */
+    /* ── ⑤ 开始 ─────────────────────────────────────────────── */
     $("#startBtn").addEventListener("click", function () {
       this.disabled = true;
-      this.innerHTML = '<span class="spinner" style="border-color:rgba(255,255,255,.4);border-top-color:#fff;"></span> 正在启动调度…';
+      this.innerHTML = '<span class="spinner" style="border-color:rgba(255,255,255,.4);border-top-color:#fff;"></span> 正在帮你启动…';
       setTimeout(() => {
-        this.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg> 已开始 · 即将进入今日战报';
+        this.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg> 开始啦 · 马上进入今日战报';
+        // 完成后进入主界面
+        setTimeout(() => { location.href = "home.html"; }, reduce ? 200 : 900);
       }, reduce ? 200 : 1100);
     });
-    $("#advancedLink").addEventListener("click", (e) => e.preventDefault());
 
     /* ── 顶部“稍后设置” ──────────────────────────────────────── */
     $('[data-action="skip-all"]').addEventListener("click", () => {

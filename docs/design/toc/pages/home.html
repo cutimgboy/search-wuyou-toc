@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=1180, initial-scale=1" />
   <meta name="color-scheme" content="light" />
-  <meta name="description" content="寻源助手 — 在本机驱动 Chrome 自动在 BOSS 直聘寻源:自动打招呼、要简历、跟进、AI 评分候选人。单用户、本地数据。" />
+  <meta name="description" content="寻源助手 — 每天自动帮你在 BOSS 找人:自动打招呼、要简历、跟进,并用 AI 给候选人打分,你只看好结果。" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -15,42 +15,51 @@
     .report-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: var(--space-5); align-items: start; }
     @media (max-width: 1080px) { .report-grid { grid-template-columns: 1fr; } }
 
-    /* 顶部控制大卡 */
-    .control-card { display: flex; align-items: center; gap: var(--space-6); padding: var(--space-5) var(--space-6); }
-    .control-account { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
-    .control-account .acc-id { font-size: var(--text-lg); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.01em; }
-    .control-account .acc-meta { font-size: var(--text-sm); color: var(--muted); margin-top: 1px; }
-    .control-spacer { flex: 1 1 auto; min-width: var(--space-4); }
-    .control-actions { display: flex; align-items: center; gap: var(--space-5); flex-shrink: 0; }
-    .run-block { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-1); }
+    /* ── 顶部问候区(头像暖化:圆形大头像 + accent-weak 圆角包裹)── */
+    .greeting { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--accent-weak); }
+    .greeting .greet-text { min-width: 0; }
+    .greeting .greet-hi { font-size: var(--text-lg); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.01em; }
+    .greeting .greet-sub { font-size: var(--text-sm); color: var(--fg-2); margin-top: 2px; }
+
+    /* ── 控制行(自动寻源开关下移,收成紧凑行)── */
+    .control-card { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-5); }
+    .control-lead { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+    .control-lead .ctrl-hint { font-size: var(--text-sm); color: var(--muted); margin-top: 2px; line-height: var(--leading-snug); }
+    .run-block { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
     .run-state { font-size: var(--text-sm); color: var(--muted); font-variant-numeric: tabular-nums; min-height: 18px; }
     .run-state b { color: var(--fg); font-weight: var(--weight-emphasis); }
-    .vsep { width: 1px; align-self: stretch; background: var(--border); margin: 2px 0; }
+    .control-spacer { flex: 1 1 auto; min-width: var(--space-4); }
+    .control-actions { position: relative; display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; }
 
-    /* ★ 常驻安全一行(主动展示克制)— 平时安静的绿,接近上限/风控时加 .is-warn 变橙 */
-    .safety-bar { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-5); }
-    .safety-bar .sb-icon { width: 30px; height: 30px; border-radius: var(--radius-sm); display: grid; place-items: center; background: var(--success-weak); color: var(--success); flex-shrink: 0; }
-    .safety-bar .sb-icon .icon { width: 16px; height: 16px; }
+    /* ── 安全一行(次级)— 平时安静的绿,接近上限/风控时加 .is-warn 变橙 ── */
+    .safety-bar { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); }
+    .safety-bar .sb-icon { width: 36px; height: 36px; border-radius: var(--radius-md); display: grid; place-items: center; background: var(--success-weak); color: var(--success); flex-shrink: 0; box-shadow: var(--success-glow); }
+    .safety-bar .sb-icon .icon { width: 18px; height: 18px; }
     .safety-bar .sb-text { font-size: var(--text-sm); color: var(--fg-2); min-width: 0; }
     .safety-bar .sb-text b { color: var(--fg); font-weight: var(--weight-emphasis); font-variant-numeric: tabular-nums; }
     .safety-bar .sb-sep { color: var(--border-strong); margin: 0 2px; }
-    .safety-bar.is-warn .sb-icon { background: var(--warn-weak); color: var(--warn); }
+    .safety-bar.is-warn .sb-icon { background: var(--warn-weak); color: var(--warn); box-shadow: 0 0 0 4px var(--warn-weak); }
     .safety-bar .sb-link { margin-left: auto; flex-shrink: 0; }
 
-    /* KPI 行(战报四数) */
+    /* ── KPI 行(战报四数,最高权重 · .card-elevated 常态 shadow-md)── */
     .kpi-card { transition: transform var(--motion-fast) var(--ease-out), box-shadow var(--motion-base) var(--ease-standard), border-color var(--motion-base) var(--ease-standard); }
-    .kpi-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: var(--border-strong); }
+    .kpi-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg, var(--shadow-md)); border-color: var(--border-strong); }
     .kpi-card:focus-within { box-shadow: var(--focus-ring); }
     a.kpi-card { text-decoration: none; color: inherit; display: block; }
+    /* 成果数字染色 + 轻弹入场(取消 0 起跳计数)*/
+    .stat-value.is-accent { color: var(--accent); }
+    .stat-value.is-success { color: var(--success); }
+    @media (prefers-reduced-motion: no-preference) {
+      .stat-value { animation: statPop var(--motion-base) var(--ease-out) both; }
+    }
+    @keyframes statPop { from { transform: scale(0.96); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 
-    /* 今日新候选人速览(AI 评分 = tier 徽章 + 命中点/红旗,对齐后端真实产出) */
+    /* ── 今日新候选人速览(AI 评分 = tier 徽章 + 命中点/红旗)── */
     .cand-list { display: flex; flex-direction: column; }
-    .cand-row { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) 0; border-bottom: 1px solid var(--border-soft); }
+    .cand-row { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3); border-radius: var(--radius-md); border-bottom: 1px solid var(--border-soft); cursor: pointer; transition: background var(--motion-fast) var(--ease-out); }
+    .cand-row:hover { background: var(--surface-hover); }
     .cand-row:last-child { border-bottom: 0; }
     .tier { width: 26px; height: 22px; border-radius: var(--radius-sm); display: inline-grid; place-items: center; font-size: var(--text-xs); font-weight: var(--weight-announce); flex-shrink: 0; margin-top: 1px; }
-    .tier.a { background: var(--success-weak); color: var(--success); }
-    .tier.b { background: var(--accent-weak); color: var(--accent-text); }
-    .tier.c { background: var(--surface-active); color: var(--muted); }
     .cand-id { min-width: 0; flex: 1; }
     .cand-name { font-size: var(--text-base); font-weight: var(--weight-emphasis); color: var(--fg); }
     .cand-name .cand-pos { font-weight: var(--weight-regular); color: var(--muted); font-size: var(--text-sm); }
@@ -61,22 +70,27 @@
     .chip-hit .icon, .chip-flag .icon { width: 11px; height: 11px; }
     .cand-go { align-self: center; color: var(--meta); flex-shrink: 0; width: 18px; height: 18px; }
 
-    /* BOSS 数据小格 */
-    .data-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
-    .data-cell { padding: var(--space-3) var(--space-4); background: var(--surface-2); border: 1px solid var(--border-soft); border-radius: var(--radius-sm); }
-    .data-cell .dc-label { font-size: var(--text-xs); color: var(--muted); font-weight: var(--weight-emphasis); display: flex; align-items: center; gap: 6px; }
-    .data-cell .dc-label .icon { width: 13px; height: 13px; color: var(--meta); }
-    .data-cell .dc-value { font-size: var(--text-xl); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.02em; margin-top: 3px; font-variant-numeric: tabular-nums; }
-    .data-cell .dc-sub { font-size: var(--text-xs); color: var(--meta); margin-top: 1px; }
+    /* ── 今日进度(招呼配额进度 + 待跟进)── */
+    .prog-block { display: flex; flex-direction: column; gap: var(--space-4); }
+    .prog-stat { display: flex; align-items: baseline; gap: var(--space-2); }
+    .prog-stat .ps-num { font-size: var(--text-2xl); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+    .prog-stat .ps-label { font-size: var(--text-sm); color: var(--muted); }
+    .ai-recap { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--accent-weak); }
+    .ai-recap .icon { width: 16px; height: 16px; color: var(--accent); flex-shrink: 0; margin-top: 2px; }
+    .ai-recap .ar-text { font-size: var(--text-sm); color: var(--fg-2); line-height: var(--leading-snug); }
+    .ai-recap .ar-text b { color: var(--fg); font-weight: var(--weight-emphasis); }
 
-    /* Chrome 连接行 */
-    .conn-bar { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-5); }
-    .conn-bar .mono-meta { color: var(--meta); }
-    .conn-latency { display: inline-flex; align-items: center; gap: 5px; }
-    .conn-latency .spark { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
-    .conn-latency .spark i { width: 3px; background: var(--success-fill); border-radius: 1px; opacity: 0.85; }
+    /* ── 页内轻 toast(app.css 无 .toast,页面专属实现;视觉走 surface + shadow)── */
+    .toast { position: fixed; left: 50%; bottom: var(--space-6); transform: translateX(-50%) translateY(12px); display: flex; align-items: center; gap: var(--space-2); max-width: 420px; padding: var(--space-3) var(--space-4); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-lg, var(--shadow-md)); color: var(--fg); font-size: var(--text-sm); opacity: 0; pointer-events: none; z-index: 60; transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out); }
+    .toast.is-show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .toast .toast-ic { width: 18px; height: 18px; flex-shrink: 0; }
+    .toast.is-on .toast-ic { color: var(--success); }
+    .toast.is-off .toast-ic { color: var(--muted); }
 
-    /* ★ 控制台 = 文字动作时间线(按需展开;不嵌 Chrome 实况画面)*/
+    /* ── 过期 banner(默认不渲染,仅 JS 注入到 page-head 下方,sticky)── */
+    #bannerSlot { position: sticky; top: 0; z-index: 20; }
+
+    /* ── 控制台 = 文字动作时间线(按需展开;不嵌 Chrome 实况画面)── */
     .tl { position: relative; padding-left: var(--space-2); }
     .tl::before { content: ""; position: absolute; left: 6px; top: 8px; bottom: 8px; width: 2px; background: var(--border); }
     .tl-item { position: relative; padding: 0 0 var(--space-4) var(--space-6); }
@@ -89,10 +103,8 @@
     .tl-text b { color: var(--fg); font-weight: var(--weight-emphasis); }
     .tl-wait { color: var(--meta); }
     @media (prefers-reduced-motion: no-preference) {
-      .conn-latency .spark i { animation: sparkPulse 2.4s ease-in-out infinite; }
       .tl-item.is-now .tl-dot { animation: nowPulse 1.8s var(--ease-out) infinite; }
     }
-    @keyframes sparkPulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.9; } }
     @keyframes nowPulse { 0% { box-shadow: 0 0 0 0 var(--success-weak); } 70%, 100% { box-shadow: 0 0 0 6px transparent; } }
   </style>
 </head>
@@ -105,6 +117,7 @@
       </div>
       <div class="titlebar-title">寻源助手 — 今日战报</div>
       <div class="titlebar-right">
+        <span class="status-dot running" title="Chrome 已连接,正常工作中" aria-label="Chrome 已连接" role="img" style="font-size:0;gap:0;margin:0 var(--space-2) 0 var(--space-1)"></span>
         <button class="icon-btn" type="button" aria-label="控制台(助手动作时间线)" title="控制台" data-open-modal="liveModal">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
         </button>
@@ -122,7 +135,7 @@
         </span>
         <span class="grow">
           <span class="brand-name" style="display:block">寻源助手</span>
-          <span class="brand-sub">BOSS 自动寻源</span>
+          <span class="brand-sub">帮你在 BOSS 自动找人</span>
         </span>
       </div>
 
@@ -147,21 +160,38 @@
         </a>
         <a class="nav-item" data-nav="logs" href="logs.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-          <span>日志</span>
+          <span>运行记录</span>
         </a>
       </nav>
 
       <div class="sidebar-spacer"></div>
 
-      <div class="sidebar-foot">
-        <button class="account" type="button">
+      <div class="sidebar-foot" style="position:relative">
+        <a class="account" href="account.html" aria-label="打开个人中心" style="text-decoration:none">
           <span class="avatar avatar-sm c1">王</span>
           <span class="grow">
             <span class="account-name">王超</span>
-            <span class="account-meta">BOSS · 已连接</span>
+            <span class="account-meta">免费版 · 本周 92/100</span>
           </span>
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
-        </button>
+          <button class="btn btn-ghost btn-icon" type="button" id="accountMenuBtn" aria-label="账号菜单" aria-haspopup="true" aria-expanded="false" style="padding:4px;margin:-4px -2px -4px 0">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
+          </button>
+        </a>
+        <div class="menu" id="accountMenu" hidden role="menu" style="position:absolute;left:var(--space-3);right:var(--space-3);bottom:calc(100% + var(--space-1));z-index:30">
+          <a class="menu-item" href="account.html" role="menuitem">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            个人中心
+          </a>
+          <a class="menu-item" href="account.html#membership" role="menuitem">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            会员与权益
+          </a>
+          <div class="menu-sep"></div>
+          <a class="menu-item danger" href="auth.html" role="menuitem">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            退出登录
+          </a>
+        </div>
       </div>
     </aside>
 
@@ -177,128 +207,71 @@
         </div>
       </div>
 
+      <!-- 过期 banner 占位:默认不渲染,仅 JS 检测会话过期时注入(sticky,紧贴 page-head 下方) -->
+      <div id="bannerSlot" aria-live="polite"></div>
+
       <div class="page-body" style="display:flex;flex-direction:column;gap:var(--space-5)">
 
-        <!-- ════ 顶部控制大卡 ════ -->
-        <section class="card control-card" aria-label="账号与自动寻源控制">
-          <div class="control-account">
-            <span class="avatar c1" aria-hidden="true">王</span>
-            <span>
-              <span class="row" style="gap:var(--space-2)">
-                <span class="acc-id">138****6621</span>
-                <span class="status-dot running" style="font-size:var(--text-sm)">在线</span>
-              </span>
-              <span class="acc-meta">我的 BOSS 账号 · 北京 · 寻源助手 工作台</span>
-            </span>
-          </div>
-
-          <div class="control-spacer"></div>
-
-          <div class="control-actions">
-            <div class="run-block">
-              <label class="switch lg" for="autoRun">
-                <input type="checkbox" id="autoRun" checked aria-describedby="runState" />
-                <span class="track"><span class="thumb"></span></span>
-                <span class="switch-label">自动寻源</span>
-              </label>
-              <span class="run-state" id="runState" aria-live="polite">运行中 · 下一轮 <b>14:32</b></span>
-            </div>
-            <span class="vsep" aria-hidden="true"></span>
-            <button class="btn btn-secondary" type="button" id="runOnce">
-              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-              立即寻源一次
-            </button>
-          </div>
-        </section>
-
-        <!-- ════ ★ 常驻安全一行(主动展示克制)════ -->
-        <section class="card safety-bar" id="safetyBar" aria-label="账号安全与节奏">
-          <span class="sb-icon" aria-hidden="true">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
-          </span>
-          <span class="sb-text">
-            <b>节奏正常</b><span class="sb-sep">·</span>账号安全,正像真人一样放慢节奏<span class="sb-sep">·</span>今日还可打招呼 <b>22</b> 次 / 上限 50
-          </span>
-          <a class="btn btn-sm btn-ghost sb-link" href="plan.html">节奏与上限设置</a>
-        </section>
-
-        <!-- ════ 提示 banner(可关闭;此处示意 BOSS 登录过期 warning)════ -->
-        <div id="bannerSlot">
-          <div class="banner banner-warn" role="status" id="loginBanner">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-            <div class="banner-body">
-              <div class="banner-title">BOSS 登录已过期</div>
-              <span class="text-sm text-2">自动寻源已暂停打招呼动作。请重新扫码登录后,助手会自动续跑当前计划。</span>
-            </div>
-            <div class="banner-actions">
-              <button class="btn btn-sm btn-secondary" type="button">重新登录</button>
-              <button class="btn btn-sm btn-ghost btn-icon" type="button" aria-label="关闭提示" data-dismiss-banner>
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- ════ 战报四数(成果导向:今天帮你做了什么)════ -->
+        <!-- ════ ① 战报四数(成果优先 · 最高权重 · .card-elevated 常态 shadow-md)════ -->
         <section aria-label="今日成果">
           <div class="grid grid-4">
-            <a class="card card-pad stat kpi-card" href="candidates.html">
+            <a class="card card-pad stat kpi-card card-elevated" href="candidates.html">
               <div class="stat-head">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-                <span class="stat-label">打招呼</span>
+                <span class="stat-label">已替你打招呼</span>
               </div>
-              <div class="stat-value"><span data-count-to="28">0</span><span class="unit">人</span></div>
+              <div class="stat-value num-soft is-accent">28<span class="unit">人</span></div>
               <div class="stat-foot">
                 <span class="stat-delta up"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 14 12 8 18 14"/></svg>+5</span>
-                <span class="stat-note">较昨日同时段</span>
+                <span class="stat-note">比昨天这时候更多</span>
               </div>
             </a>
 
-            <a class="card card-pad stat kpi-card" href="candidates.html">
+            <a class="card card-pad stat kpi-card card-elevated" href="candidates.html">
               <div class="stat-head">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/></svg>
-                <span class="stat-label">新简历</span>
+                <span class="stat-label">收到新简历</span>
               </div>
-              <div class="stat-value"><span data-count-to="6">0</span><span class="unit">份</span></div>
+              <div class="stat-value num-soft">6<span class="unit">份</span></div>
               <div class="stat-foot">
                 <span class="stat-delta up"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 14 12 8 18 14"/></svg>+2</span>
-                <span class="stat-note">已自动下载入库</span>
+                <span class="stat-note">已自动帮你存好</span>
               </div>
             </a>
 
-            <a class="card card-pad stat kpi-card" href="candidates.html?tier=A">
+            <a class="card card-pad stat kpi-card card-elevated" href="candidates.html?tier=A">
               <div class="stat-head">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                <span class="stat-label">高分候选</span>
+                <span class="stat-label">值得优先看</span>
               </div>
-              <div class="stat-value"><span data-count-to="3">0</span><span class="unit">人</span></div>
+              <div class="stat-value num-soft is-success">3<span class="unit">人</span></div>
               <div class="stat-foot">
-                <span class="stat-note" style="margin-left:0">AI 评为 <b style="color:var(--success)">A 级</b>,建议优先看</span>
+                <span class="stat-note" style="margin-left:0">AI 评为 <b style="color:var(--success)">A 级</b>,建议先看</span>
               </div>
             </a>
 
-            <a class="card card-pad stat kpi-card" href="candidates.html?stage=followup">
+            <a class="card card-pad stat kpi-card card-elevated" href="candidates.html?stage=followup">
               <div class="stat-head">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                <span class="stat-label">待跟进</span>
+                <span class="stat-label">等你跟进</span>
               </div>
-              <div class="stat-value"><span data-count-to="5">0</span><span class="unit">人</span></div>
+              <div class="stat-value num-soft">5<span class="unit">人</span></div>
               <div class="stat-foot">
-                <span class="stat-note" style="margin-left:0">含 2 人超 24h 未回</span>
+                <span class="stat-note" style="margin-left:0">其中 2 人超过一天没回</span>
               </div>
             </a>
           </div>
         </section>
 
-        <!-- ════ 左右两列:今日新候选人(主) + BOSS 数据(辅)════ -->
+        <!-- ════ ② 今日新候选人速览(主) + 今日进度(辅)════ -->
         <div class="report-grid">
 
-          <!-- 左列:今日新候选人速览 — 战报→候选人的动线;AI 评分用 tier+命中点/红旗 -->
+          <!-- 左列(主):今日新候选人速览 — 战报→候选人的动线;AI 评分用 tier+命中点/红旗 -->
           <section class="card" aria-label="今日新候选人">
             <div class="card-head">
-              <h3>今日新候选人</h3>
-              <span class="badge badge-accent" style="margin-left:var(--space-2)"><span class="dot"></span>6 个新增</span>
-              <span class="text-meta text-xs" style="margin-left:auto">按 AI 评分排序</span>
+              <h3>今天帮你找到的人</h3>
+              <span class="badge badge-accent" style="margin-left:var(--space-2)"><span class="dot"></span>6 位新增</span>
+              <span class="text-meta text-xs" style="margin-left:auto">AI 评分高的排在前面</span>
             </div>
             <div class="card-body">
               <div class="cand-list">
@@ -344,51 +317,39 @@
             </div>
             <div class="card-foot">
               <a class="btn btn-primary btn-block" href="candidates.html">
-                查看全部 128 个候选人
+                查看全部 128 位候选人
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
               </a>
             </div>
           </section>
 
-          <!-- 右列:BOSS 数据(真实、honest)-->
-          <section class="card" aria-label="BOSS 数据">
+          <!-- 右列(辅):今日进度 — 招呼配额 + 待跟进 2 指标 + AI 成果小结 -->
+          <section class="card" aria-label="今日进度">
             <div class="card-head">
-              <h3>BOSS 数据</h3>
-              <span class="text-meta text-xs" style="margin-left:auto">同步于 2 分钟前</span>
+              <h3>今日进度</h3>
+              <span class="text-meta text-xs" style="margin-left:auto">刚刚更新</span>
             </div>
             <div class="card-body">
-              <div class="data-grid">
-                <div class="data-cell">
-                  <span class="dc-label">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-                    进行中聊天
-                  </span>
-                  <span class="dc-value">42</span>
-                  <span class="dc-sub">9 个待回复</span>
+              <div class="prog-block">
+                <div>
+                  <div class="progress-row">
+                    <span class="progress-label">今日打招呼</span>
+                    <span class="progress-value"><b style="color:var(--fg)">28</b> / 你设的上限 50</span>
+                  </div>
+                  <div class="progress success" role="progressbar" aria-valuenow="28" aria-valuemin="0" aria-valuemax="50" aria-label="今日打招呼进度">
+                    <span class="bar" style="width:56%"></span>
+                  </div>
+                  <p class="text-meta text-xs" style="margin-top:6px">余量充足,助手会按节奏慢慢用</p>
                 </div>
-                <div class="data-cell">
-                  <span class="dc-label">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                    已下载简历
-                  </span>
-                  <span class="dc-value">6</span>
-                  <span class="dc-sub">本地 ~/简历库 · 已入库</span>
+
+                <div class="prog-stat">
+                  <span class="ps-num">9</span>
+                  <span class="ps-label">人等你回复消息</span>
                 </div>
-                <div class="data-cell">
-                  <span class="dc-label">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-                    今日打招呼
-                  </span>
-                  <span class="dc-value">28 <span class="text-sm text-meta" style="font-weight:var(--weight-emphasis)">/ 上限 50</span></span>
-                  <span class="dc-sub">余量充足 · BOSS 平台日配额 100</span>
-                </div>
-                <div class="data-cell">
-                  <span class="dc-label">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                    本轮用时
-                  </span>
-                  <span class="dc-value">3<span class="unit" style="font-size:var(--text-md)">分</span>12<span class="unit" style="font-size:var(--text-md)">秒</span></span>
-                  <span class="dc-sub">下一轮 14:32</span>
+
+                <div class="ai-recap">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                  <span class="ar-text">今天触达 <b>28</b> 位候选人,<b>3</b> 位高潜值等你查看。</span>
                 </div>
               </div>
             </div>
@@ -402,21 +363,53 @@
 
         </div>
 
-        <!-- ════ 底部:Chrome 连接状态行 ════ -->
-        <section class="card conn-bar" aria-label="Chrome 连接状态">
-          <span class="status-dot running" style="font-size:var(--text-sm)">Chrome 已连接</span>
-          <span class="dot-sep" aria-hidden="true">·</span>
-          <span class="mono-meta">localhost:9222</span>
-          <span class="dot-sep" aria-hidden="true">·</span>
-          <span class="conn-latency text-meta text-sm" title="近 10 次心跳延迟">
-            延迟 36ms
-            <span class="spark" aria-hidden="true">
-              <i style="height:5px"></i><i style="height:8px"></i><i style="height:6px"></i><i style="height:10px"></i><i style="height:7px"></i><i style="height:9px"></i>
-            </span>
+        <!-- ════ ③ 控制行(自动寻源开关下移,收成紧凑行)════ -->
+        <section class="card control-card" aria-label="自动寻源控制">
+          <div class="control-lead">
+            <div class="run-block">
+              <label class="switch lg" for="autoRun">
+                <input type="checkbox" id="autoRun" checked aria-describedby="autoHint" />
+                <span class="track"><span class="thumb"></span></span>
+                <span class="switch-label">自动寻源</span>
+              </label>
+              <span class="run-state" id="runState" aria-live="polite">运行中 · 下一轮 <b>14:32</b></span>
+            </div>
+          </div>
+
+          <div class="control-spacer"></div>
+
+          <span class="text-sm text-meta" id="autoHint" style="max-width:260px;text-align:right;line-height:var(--leading-snug)">已启动,每日自动在 BOSS 寻源,无需手动操作</span>
+
+          <div class="control-actions">
+            <button class="btn btn-ghost btn-icon" type="button" id="moreBtn" aria-label="更多操作" aria-haspopup="true" aria-expanded="false">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
+            </button>
+            <div class="menu" id="moreMenu" hidden role="menu" style="position:absolute;top:calc(100% + var(--space-2));right:0;min-width:208px;z-index:30">
+              <button class="menu-item" type="button" id="runOnce" role="menuitem">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                立即寻源一次
+              </button>
+              <a class="menu-item" href="plan.html" role="menuitem">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20V4"/></svg>
+                工作时段与上限
+              </a>
+              <button class="menu-item" type="button" data-open-modal="liveModal" role="menuitem">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
+                看助手此刻在做什么
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ════ ④ 安全一行(次级)════ -->
+        <section class="card safety-bar" id="safetyBar" aria-label="账号安全与节奏">
+          <span class="sb-icon" aria-hidden="true">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
           </span>
-          <span class="grow"></span>
-          <span class="tag">本地驱动</span>
-          <button class="btn btn-sm btn-ghost" type="button" data-open-modal="liveModal">打开控制台</button>
+          <span class="sb-text">
+            <b>节奏正常</b><span class="sb-sep">·</span>账号很安全,助手像真人一样慢慢来<span class="sb-sep">·</span>今日还可打招呼 <b>22</b> 次 / 你设的每日上限 50
+          </span>
+          <a class="btn btn-soft btn-sm sb-link" href="plan.html">工作时段与上限</a>
         </section>
 
       </div>
@@ -461,7 +454,7 @@
           <div class="tl-item is-wait">
             <span class="tl-dot" aria-hidden="true"></span>
             <div class="tl-time">14:30:18</div>
-            <div class="tl-text"><span class="tl-wait">发出打招呼后等待 3 秒,避免连续操作触发风控</span></div>
+            <div class="tl-text"><span class="tl-wait">发出打招呼后稍等几秒,让节奏更自然、更像真人</span></div>
           </div>
           <div class="tl-item">
             <span class="tl-dot" aria-hidden="true"></span>
@@ -476,8 +469,8 @@
         </div>
       </div>
       <div class="modal-foot">
-        <span class="text-meta text-sm" style="margin-right:auto">本轮已打招呼 28 / 上限 50 · 节奏正常</span>
-        <a class="btn btn-secondary" href="logs.html">查看完整日志</a>
+        <span class="text-meta text-sm" style="margin-right:auto">本轮已打招呼 28 / 你设的上限 50 · 节奏正常</span>
+        <a class="btn btn-secondary" href="logs.html">查看完整运行记录</a>
         <button class="btn btn-primary" type="button" data-close-modal>知道了</button>
       </div>
     </div>
@@ -491,14 +484,36 @@
       const $ = (s, r) => (r || document).querySelector(s);
       const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 
-      /* 1. 自动寻源大开关:真实切换 + 状态文案 + 头部状态点 */
+      /* ── 轻量 toast(app.css 无 .toast,页面专属实现)── */
+      let toastTimer = null;
+      function toast(msg, kind) {
+        let el = $("#pageToast");
+        if (!el) {
+          el = document.createElement("div");
+          el.id = "pageToast";
+          el.className = "toast";
+          el.setAttribute("role", "status");
+          el.setAttribute("aria-live", "polite");
+          document.body.appendChild(el);
+        }
+        el.classList.remove("is-on", "is-off");
+        if (kind) el.classList.add(kind === "on" ? "is-on" : "is-off");
+        const ic = kind === "on"
+          ? '<polyline points="20 6 9 17 4 12"/>'
+          : '<circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>';
+        el.innerHTML = '<svg class="icon toast-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + ic + '</svg><span>' + msg + '</span>';
+        requestAnimationFrame(function () { el.classList.add("is-show"); });
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () { el.classList.remove("is-show"); }, 3200);
+      }
+
+      /* ── 1. 自动寻源大开关:唯一开/暂停入口 + 完整 toast + 头部状态点 ── */
       const autoRun = $("#autoRun");
       const runState = $("#runState");
       const headStatus = $("#headStatus");
-      const runOnce = $("#runOnce");
 
       function nextTick() {
-        // 给下一轮时间加 jitter,贴近真实风控节奏
+        // 给下一轮时间加 jitter,贴近真实节奏
         const d = new Date(Date.now() + (8 + Math.floor(Math.random() * 10)) * 60000);
         return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
       }
@@ -513,36 +528,102 @@
           headStatus.textContent = "已暂停";
         }
       }
-      autoRun.addEventListener("change", renderRun);
+      autoRun.addEventListener("change", function () {
+        renderRun();
+        if (autoRun.checked) {
+          toast("自动寻源已开启,助手会按你的节奏继续帮你找人", "on");
+        } else {
+          toast("自动寻源已暂停,不会再发起新的打招呼", "off");
+        }
+      });
       renderRun();
 
-      /* 2. 立即寻源一次:loading → 完成 的状态演示 */
-      runOnce.addEventListener("click", function () {
-        if (runOnce.disabled) return;
-        const original = runOnce.innerHTML;
-        runOnce.disabled = true;
-        runOnce.setAttribute("aria-busy", "true");
-        runOnce.innerHTML = '<span class="spinner" aria-hidden="true" style="width:14px;height:14px"></span> 寻源中…';
-        setTimeout(function () {
-          runOnce.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> 已触达 8 人';
+      /* ── 2. 通用轻量下拉菜单(⋯ / 账号)── */
+      function wireMenu(btnId, menuId) {
+        const btn = $("#" + btnId);
+        const menu = $("#" + menuId);
+        if (!btn || !menu) return;
+        function close() {
+          menu.hidden = true;
+          btn.setAttribute("aria-expanded", "false");
+          document.removeEventListener("click", onDoc, true);
+          document.removeEventListener("keydown", onKey, true);
+        }
+        function open() {
+          menu.hidden = false;
+          btn.setAttribute("aria-expanded", "true");
+          document.addEventListener("click", onDoc, true);
+          document.addEventListener("keydown", onKey, true);
+        }
+        function onDoc(e) {
+          if (!menu.contains(e.target) && !btn.contains(e.target)) close();
+        }
+        function onKey(e) { if (e.key === "Escape") { close(); btn.focus(); } }
+        btn.addEventListener("click", function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          menu.hidden ? open() : close();
+        });
+        // 选中菜单项后自动收起(不拦截链接默认跳转)
+        menu.addEventListener("click", function (e) {
+          if (e.target.closest(".menu-item")) close();
+        });
+        return { close: close };
+      }
+      const moreMenu = wireMenu("moreBtn", "moreMenu");
+      wireMenu("accountMenuBtn", "accountMenu");
+      // 账号菜单按钮在 <a class="account"> 内,点击它不应触发整行跳转
+      const accountMenuBtn = $("#accountMenuBtn");
+      if (accountMenuBtn) accountMenuBtn.addEventListener("click", function (e) { e.preventDefault(); });
+
+      /* ── 3. 立即寻源一次(收入 ⋯ 菜单):loading → 完成 演示 ── */
+      const runOnce = $("#runOnce");
+      if (runOnce) {
+        runOnce.addEventListener("click", function () {
+          if (runOnce.disabled) return;
+          const original = runOnce.innerHTML;
+          runOnce.disabled = true;
+          runOnce.setAttribute("aria-busy", "true");
+          runOnce.innerHTML = '<span class="spinner" aria-hidden="true" style="width:14px;height:14px"></span> 寻源中…';
+          if (moreMenu) moreMenu.close();
+          toast("正在为你立即寻源一次…");
           setTimeout(function () {
             runOnce.disabled = false;
             runOnce.removeAttribute("aria-busy");
             runOnce.innerHTML = original;
-            if (autoRun.checked) renderRun();
-          }, 1600);
-        }, 1500);
-      });
-
-      /* 3. 可关闭 banner */
-      $$("[data-dismiss-banner]").forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          const slot = $("#bannerSlot");
-          slot.style.transition = "opacity 180ms ease-out";
-          slot.style.opacity = "0";
-          setTimeout(function () { slot.remove(); }, 190);
+            toast("这一轮帮你触达了 8 位新候选人", "on");
+          }, 1800);
         });
-      });
+      }
+
+      /* ── 4. 过期 banner:默认不渲染,仅在 JS 检测到会话过期时注入 ── */
+      // 演示开关:把 SESSION_EXPIRED 置为 true 即可看到 sticky 提示注入到 page-head 下方。
+      const SESSION_EXPIRED = false;
+      function renderExpiredBanner() {
+        if (!SESSION_EXPIRED) return;
+        const slot = $("#bannerSlot");
+        if (!slot) return;
+        slot.innerHTML =
+          '<div class="banner banner-warn" role="status" style="margin:0 var(--space-8) var(--space-4)">' +
+            '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>' +
+            '<div class="banner-body">' +
+              '<div class="banner-title">BOSS 登录过期了</div>' +
+              '<span class="text-sm text-2">自动打招呼先暂停了。重新扫码登录后,助手会自动接着帮你跑。</span>' +
+            '</div>' +
+            '<div class="banner-actions">' +
+              '<button class="btn btn-sm btn-secondary" type="button">重新登录</button>' +
+              '<button class="btn btn-sm btn-ghost btn-icon" type="button" aria-label="关闭提示" data-dismiss-banner><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>' +
+            '</div>' +
+          '</div>';
+        slot.addEventListener("click", function (e) {
+          if (e.target.closest("[data-dismiss-banner]")) {
+            slot.style.transition = "opacity 180ms ease-out";
+            slot.style.opacity = "0";
+            setTimeout(function () { slot.innerHTML = ""; slot.style.opacity = ""; }, 190);
+          }
+        });
+      }
+      renderExpiredBanner();
     })();
   </script>
 </body>

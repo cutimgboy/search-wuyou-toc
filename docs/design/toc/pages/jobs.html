@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=1180, initial-scale=1" />
   <meta name="color-scheme" content="light" />
-  <meta name="description" content="寻源助手 — 在本机驱动 Chrome 自动在 BOSS 直聘寻源:自动打招呼、要简历、跟进、AI 评分候选人。单用户、本地数据。" />
+  <meta name="description" content="寻源助手 — 帮你在 BOSS 自动找人:自动打招呼、要简历、跟进、AI 帮你打分。你只看好苗子。" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -21,27 +21,40 @@
       margin-bottom: var(--space-4);
     }
     .jobs-toolbar .input-icon { width: 280px; }
-    .jobs-toolbar .filter-segment { margin-left: auto; }
+    /* 动线:状态过滤紧跟搜索框;同步入口推到最右 */
+    .jobs-toolbar .filter-segment { margin-left: 0; }
+    .jobs-toolbar .toolbar-sync { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-3); }
     .sync-note { font-size: var(--text-xs); color: var(--meta); display: inline-flex; align-items: center; gap: 5px; }
     .sync-note .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--success-fill); }
+
+    /* page-head 温度:在招徽标 + 动态副标题 */
+    .jobs-head-badge { margin-left: var(--space-2); vertical-align: middle; }
 
     /* 离线横幅:账号离线时显示 */
     .offline-banner { margin-bottom: var(--space-4); }
 
     /* 职位表格定制:让数值列、控件列对齐 */
     .jobs-table th, .jobs-table td { white-space: nowrap; }
-    .jobs-table td.col-title { white-space: normal; }
+    .jobs-table th.col-title, .jobs-table td.col-title { white-space: normal; width: 46%; min-width: 280px; }
+    .jobs-table .job-title-cell .jt-name { line-height: var(--leading-snug); }
     .jobs-table .job-title-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
     .jobs-table .job-title-cell .jt-name { font-size: var(--text-base); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.005em; }
     .jobs-table .job-title-cell .jt-meta { font-size: var(--text-xs); color: var(--meta); display: flex; align-items: center; gap: 6px; }
     .jobs-table .jt-meta .icon { width: 12px; height: 12px; color: var(--meta); }
-    .jobs-table .col-salary { color: var(--fg); font-weight: var(--weight-emphasis); font-variant-numeric: tabular-nums; }
-    .jobs-table .col-num { text-align: right; font-variant-numeric: tabular-nums; }
-    .jobs-table .col-num .num-strong { color: var(--fg); font-weight: var(--weight-emphasis); }
-    .jobs-table .col-num .num-zero { color: var(--meta); }
+    /* 第三行进展 meta:今日打招呼 · 简历(合并原两数值列) */
+    .jobs-table .jt-progress { color: var(--fg-2); }
+    .jobs-table .jt-progress .num-strong { color: var(--fg); font-weight: var(--weight-emphasis); font-variant-numeric: tabular-nums; }
+    .jobs-table .jt-progress .num-zero { color: var(--meta); font-variant-numeric: tabular-nums; }
+    .jobs-table .jt-progress .dot-sep { color: var(--border-strong); }
     .jobs-table td.col-switch { width: 1%; }
     .jobs-table .cell-actions { text-align: right; }
-    .jobs-table tbody tr.is-off td:not(.col-switch):not(.cell-actions) { opacity: 0.62; }
+    /* 休眠态:整行降透明 + 暖灰底,营造「打盹」而非「坏掉」 */
+    .jobs-table tbody tr.is-off { background: var(--bg-sunken); }
+    .jobs-table tbody tr.is-off td:not(.col-switch):not(.cell-actions) { opacity: 0.5; }
+    /* 开关旁「未开启」小字 */
+    .switch-cell { display: inline-flex; align-items: center; gap: var(--space-2); }
+    .switch-cell .sleep-hint { font-size: var(--text-xs); color: var(--meta); white-space: nowrap; }
+    .jobs-table tbody tr:not(.is-off) .switch-cell .sleep-hint { display: none; }
 
     /* 控件单元格内的图标按钮组 */
     .row-tools { display: inline-flex; align-items: center; gap: var(--space-1); justify-content: flex-end; }
@@ -52,9 +65,6 @@
     }
     .more-menu[hidden] { display: none; }
 
-    /* 开关被禁用时给个提示包裹 */
-    .switch-cell { display: inline-flex; align-items: center; }
-
     /* ── 4 层筛选 Modal 内部布局 ── */
     .filter-modal { max-width: 760px; }
     .filter-tabs { padding: 0 var(--space-5); }
@@ -62,12 +72,47 @@
     .filter-tabs .tab .step-num {
       display: inline-flex; align-items: center; justify-content: center;
       width: 18px; height: 18px; border-radius: 50%;
-      background: var(--bg-sunken); color: var(--muted);
+      background: var(--accent-weak); color: var(--accent-text);
       font-size: 11px; font-weight: var(--weight-announce);
       margin-right: 6px; font-variant-numeric: tabular-nums;
       transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
     }
     .filter-tabs .tab.is-active .step-num { background: var(--accent); color: var(--on-accent); }
+    /* tab 底部指示线加粗到 3px(更明确的当前层) */
+    .filter-tabs .tab[aria-selected="true"]::after,
+    .filter-tabs .tab.is-active::after { height: 3px; }
+
+    /* 「一键用推荐设置」快捷入口 banner */
+    .reco-banner {
+      display: flex; align-items: center; gap: var(--space-3);
+      padding: var(--space-3) var(--space-4); margin: 0 0 var(--space-4);
+      background: var(--accent-weak); border-radius: var(--radius-md);
+    }
+    .reco-banner .icon { width: 18px; height: 18px; color: var(--accent-text); flex-shrink: 0; }
+    .reco-banner .grow { display: flex; flex-direction: column; gap: 1px; }
+    .reco-banner .rb-title { font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--accent-text); }
+    .reco-banner .rb-sub { font-size: var(--text-xs); color: var(--muted); }
+
+    /* D 层:自动提示词折叠区 */
+    .auto-prompt {
+      display: flex; align-items: flex-start; gap: var(--space-2);
+      padding: var(--space-3) var(--space-4); border-radius: var(--radius-md);
+      background: var(--accent-weak); margin-bottom: var(--space-3);
+    }
+    .auto-prompt .icon { width: 16px; height: 16px; color: var(--accent-text); flex-shrink: 0; margin-top: 1px; }
+    .auto-prompt .ap-body { display: flex; flex-direction: column; gap: 3px; }
+    .auto-prompt .ap-title { font-size: var(--text-sm); color: var(--fg); }
+    .auto-prompt .ap-title b { font-weight: var(--weight-announce); }
+    .prompt-advanced { margin-top: var(--space-2); }
+    .prompt-advanced > summary {
+      list-style: none; cursor: pointer; user-select: none;
+      font-size: var(--text-sm); color: var(--accent-text); font-weight: var(--weight-emphasis);
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .prompt-advanced > summary::-webkit-details-marker { display: none; }
+    .prompt-advanced > summary .chev { width: 14px; height: 14px; transition: transform var(--motion-fast) var(--ease-standard); }
+    .prompt-advanced[open] > summary .chev { transform: rotate(90deg); }
+    .prompt-advanced .field { margin-top: var(--space-3); }
 
     .filter-panels { padding: var(--space-5); min-height: 320px; }
     .filter-panel[hidden] { display: none; }
@@ -215,7 +260,7 @@
       </span>
       <span class="grow">
         <span class="brand-name" style="display:block">寻源助手</span>
-        <span class="brand-sub">BOSS 自动寻源</span>
+        <span class="brand-sub">帮你在 BOSS 自动找人</span>
       </span>
     </div>
 
@@ -240,21 +285,38 @@
       </a>
       <a class="nav-item" data-nav="logs" href="logs.html">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-        <span>日志</span>
+        <span>运行记录</span>
       </a>
     </nav>
 
     <div class="sidebar-spacer"></div>
 
-    <div class="sidebar-foot">
-      <button class="account" type="button">
+    <div class="sidebar-foot" style="position:relative">
+      <a class="account" href="account.html" aria-label="打开个人中心" style="text-decoration:none">
         <span class="avatar avatar-sm c1">王</span>
         <span class="grow">
           <span class="account-name">王超</span>
-          <span class="account-meta">BOSS · 已连接</span>
+          <span class="account-meta">免费版 · 本周 92/100</span>
         </span>
-        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
-      </button>
+        <button class="btn btn-ghost btn-icon" type="button" id="accountMenuBtn" aria-label="账号菜单" aria-haspopup="true" aria-expanded="false" style="padding:4px;margin:-4px -2px -4px 0">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
+        </button>
+      </a>
+      <div class="menu" id="accountMenu" hidden role="menu" style="position:absolute;left:var(--space-3);right:var(--space-3);bottom:calc(100% + var(--space-1));z-index:30">
+        <a class="menu-item" href="account.html" role="menuitem">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          个人中心
+        </a>
+        <a class="menu-item" href="account.html#membership" role="menuitem">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          会员与权益
+        </a>
+        <div class="menu-sep"></div>
+        <a class="menu-item danger" href="auth.html" role="menuitem">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          退出登录
+        </a>
+      </div>
     </div>
   </aside>
 
@@ -262,15 +324,8 @@
   <main class="main" id="page">
     <div class="page-head">
       <div class="page-title">
-        <h1>职位</h1>
-        <span class="page-sub">为每个在招职位配置寻源筛选,开关一开自动在 BOSS 寻人</span>
-      </div>
-      <div class="page-actions">
-        <span class="sync-note" id="syncNote"><span class="dot"></span>已同步 · 今天 09:12</span>
-        <button class="btn btn-secondary" id="syncBtn" type="button">
-          <svg class="icon" id="syncIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
-          <span id="syncLabel">从 BOSS 同步</span>
-        </button>
+        <h1>职位<span class="badge badge-accent jobs-head-badge" id="activeBadge">5 个招聘中</span></h1>
+        <span class="page-sub" id="jobsSub">今日已打招呼 126 次,收到 30 份简历</span>
       </div>
     </div>
 
@@ -296,7 +351,14 @@
         <div class="segmented filter-segment" role="tablist" aria-label="按状态筛选">
           <button type="button" class="is-active" data-status="all" role="tab" aria-selected="true">全部 <span class="tabular">6</span></button>
           <button type="button" data-status="active" role="tab" aria-selected="false">招聘中 <span class="tabular">5</span></button>
-          <button type="button" data-status="paused" role="tab" aria-selected="false">暂停 <span class="tabular">1</span></button>
+          <button type="button" data-status="paused" role="tab" aria-selected="false" title="你在 BOSS 上把这个职位下线了,助手暂时不会再为它找人">BOSS 已下线 <span class="tabular">1</span></button>
+        </div>
+        <div class="toolbar-sync">
+          <span class="sync-note" id="syncNote"><span class="dot"></span>已同步 · 今天 09:12</span>
+          <button class="btn btn-secondary" id="syncBtn" type="button">
+            <svg class="icon" id="syncIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
+            <span id="syncLabel">从 BOSS 同步</span>
+          </button>
         </div>
       </div>
 
@@ -324,10 +386,8 @@
                   <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
                 </label>
               </th>
-              <th class="col-title">职位</th>
+              <th class="col-title">职位与进展</th>
               <th>状态</th>
-              <th class="num">今日打招呼</th>
-              <th class="num">收到简历</th>
               <th>自动寻源</th>
               <th></th>
             </tr>
@@ -343,19 +403,18 @@
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 6-9 12-9 12s-9-6-9-12a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
                     上海 · 浦东新区<span class="dot-sep">·</span>3–5 年
                   </span>
+                  <span class="jt-meta jt-progress">今日 <span class="num-strong">42</span> 打招呼 <span class="dot-sep">·</span> <span class="num-strong">11</span> 简历</span>
                 </div>
               </td>
               <td><span class="badge badge-success"><span class="dot"></span>招聘中</span></td>
-              <td class="col-num"><span class="num-strong">42</span></td>
-              <td class="col-num"><span class="num-strong">11</span></td>
               <td class="col-switch">
-                <span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" checked aria-label="Java开发工程师 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label></span>
+                <span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" checked aria-label="Java开发工程师 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label><span class="sleep-hint">未开启</span></span>
               </td>
               <td class="cell-actions">
                 <div class="row-tools">
-                  <button class="btn btn-sm btn-secondary" type="button" data-open-modal="filterModal" data-job="Java 开发工程师">
+                  <button class="btn btn-sm btn-soft" type="button" title="设置该职位的候选人筛选规则" data-open-modal="filterModal" data-job="Java 开发工程师">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/></svg>
-                    筛选设置
+                    配置寻源
                   </button>
                   <div class="more-wrap">
                     <button class="btn btn-sm btn-icon btn-ghost more-btn" type="button" aria-label="更多操作" aria-haspopup="menu">
@@ -383,19 +442,18 @@
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 6-9 12-9 12s-9-6-9-12a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
                     北京 · 海淀区<span class="dot-sep">·</span>5–10 年
                   </span>
+                  <span class="jt-meta jt-progress">今日 <span class="num-strong">38</span> 打招呼 <span class="dot-sep">·</span> <span class="num-strong">9</span> 简历</span>
                 </div>
               </td>
               <td><span class="badge badge-success"><span class="dot"></span>招聘中</span></td>
-              <td class="col-num"><span class="num-strong">38</span></td>
-              <td class="col-num"><span class="num-strong">9</span></td>
               <td class="col-switch">
-                <span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" checked aria-label="高级产品经理 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label></span>
+                <span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" checked aria-label="高级产品经理 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label><span class="sleep-hint">未开启</span></span>
               </td>
               <td class="cell-actions">
                 <div class="row-tools">
-                  <button class="btn btn-sm btn-secondary" type="button" data-open-modal="filterModal" data-job="高级产品经理">
+                  <button class="btn btn-sm btn-soft" type="button" title="设置该职位的候选人筛选规则" data-open-modal="filterModal" data-job="高级产品经理">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/></svg>
-                    筛选设置
+                    配置寻源
                   </button>
                   <div class="more-wrap">
                     <button class="btn btn-sm btn-icon btn-ghost more-btn" type="button" aria-label="更多操作" aria-haspopup="menu">
@@ -423,19 +481,18 @@
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 6-9 12-9 12s-9-6-9-12a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
                     杭州 · 余杭区<span class="dot-sep">·</span>3–5 年
                   </span>
+                  <span class="jt-meta jt-progress">今日 <span class="num-strong">27</span> 打招呼 <span class="dot-sep">·</span> <span class="num-strong">6</span> 简历</span>
                 </div>
               </td>
               <td><span class="badge badge-success"><span class="dot"></span>招聘中</span></td>
-              <td class="col-num"><span class="num-strong">27</span></td>
-              <td class="col-num"><span class="num-strong">6</span></td>
               <td class="col-switch">
-                <span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" checked aria-label="前端工程师 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label></span>
+                <span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" checked aria-label="前端工程师 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label><span class="sleep-hint">未开启</span></span>
               </td>
               <td class="cell-actions">
                 <div class="row-tools">
-                  <button class="btn btn-sm btn-secondary" type="button" data-open-modal="filterModal" data-job="前端工程师">
+                  <button class="btn btn-sm btn-soft" type="button" title="设置该职位的候选人筛选规则" data-open-modal="filterModal" data-job="前端工程师">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/></svg>
-                    筛选设置
+                    配置寻源
                   </button>
                   <div class="more-wrap">
                     <button class="btn btn-sm btn-icon btn-ghost more-btn" type="button" aria-label="更多操作" aria-haspopup="menu">
@@ -463,19 +520,18 @@
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 6-9 12-9 12s-9-6-9-12a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
                     深圳 · 南山区<span class="dot-sep">·</span>1–3 年
                   </span>
+                  <span class="jt-meta jt-progress">今日 <span class="num-zero">0</span> 打招呼 <span class="dot-sep">·</span> <span class="num-zero">0</span> 简历</span>
                 </div>
               </td>
               <td><span class="badge badge-success"><span class="dot"></span>招聘中</span></td>
-              <td class="col-num"><span class="num-zero">0</span></td>
-              <td class="col-num"><span class="num-zero">0</span></td>
               <td class="col-switch">
-                <span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" aria-label="销售代表 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label></span>
+                <span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" aria-label="销售代表 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label><span class="sleep-hint">未开启</span></span>
               </td>
               <td class="cell-actions">
                 <div class="row-tools">
-                  <button class="btn btn-sm btn-secondary" type="button" data-open-modal="filterModal" data-job="销售代表">
+                  <button class="btn btn-sm btn-soft" type="button" title="设置该职位的候选人筛选规则" data-open-modal="filterModal" data-job="销售代表">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/></svg>
-                    筛选设置
+                    配置寻源
                   </button>
                   <div class="more-wrap">
                     <button class="btn btn-sm btn-icon btn-ghost more-btn" type="button" aria-label="更多操作" aria-haspopup="menu">
@@ -503,19 +559,18 @@
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 6-9 12-9 12s-9-6-9-12a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
                     广州 · 天河区<span class="dot-sep">·</span>3–5 年
                   </span>
+                  <span class="jt-meta jt-progress">今日 <span class="num-strong">19</span> 打招呼 <span class="dot-sep">·</span> <span class="num-strong">4</span> 简历</span>
                 </div>
               </td>
               <td><span class="badge badge-success"><span class="dot"></span>招聘中</span></td>
-              <td class="col-num"><span class="num-strong">19</span></td>
-              <td class="col-num"><span class="num-strong">4</span></td>
               <td class="col-switch">
-                <span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" checked aria-label="HRBP 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label></span>
+                <span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" checked aria-label="HRBP 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label><span class="sleep-hint">未开启</span></span>
               </td>
               <td class="cell-actions">
                 <div class="row-tools">
-                  <button class="btn btn-sm btn-secondary" type="button" data-open-modal="filterModal" data-job="HRBP">
+                  <button class="btn btn-sm btn-soft" type="button" title="设置该职位的候选人筛选规则" data-open-modal="filterModal" data-job="HRBP">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/></svg>
-                    筛选设置
+                    配置寻源
                   </button>
                   <div class="more-wrap">
                     <button class="btn btn-sm btn-icon btn-ghost more-btn" type="button" aria-label="更多操作" aria-haspopup="menu">
@@ -543,19 +598,18 @@
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 6-9 12-9 12s-9-6-9-12a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
                     成都 · 高新区<span class="dot-sep">·</span>5–10 年
                   </span>
+                  <span class="jt-meta jt-progress">今日 <span class="num-zero">0</span> 打招呼 <span class="dot-sep">·</span> <span class="num-strong">7</span> 简历</span>
                 </div>
               </td>
-              <td><span class="badge badge-warning"><span class="dot"></span>已暂停</span></td>
-              <td class="col-num"><span class="num-zero">0</span></td>
-              <td class="col-num"><span class="num-strong">7</span></td>
+              <td><span class="badge badge-warning" title="你在 BOSS 上把这个职位下线了,助手暂时不会再为它找人"><span class="dot"></span>BOSS 已下线</span></td>
               <td class="col-switch">
-                <span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" disabled aria-label="财务主管 参与自动寻源(职位已暂停)" /><span class="track"><span class="thumb"></span></span></label></span>
+                <span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" disabled aria-label="财务主管 参与自动寻源(职位已在 BOSS 下线)" /><span class="track"><span class="thumb"></span></span></label><span class="sleep-hint">已下线</span></span>
               </td>
               <td class="cell-actions">
                 <div class="row-tools">
-                  <button class="btn btn-sm btn-secondary" type="button" data-open-modal="filterModal" data-job="财务主管">
+                  <button class="btn btn-sm btn-soft" type="button" title="设置该职位的候选人筛选规则" data-open-modal="filterModal" data-job="财务主管">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/></svg>
-                    筛选设置
+                    配置寻源
                   </button>
                   <div class="more-wrap">
                     <button class="btn btn-sm btn-icon btn-ghost more-btn" type="button" aria-label="更多操作" aria-haspopup="menu">
@@ -592,7 +646,7 @@
       <!-- 同步加载骨架(默认隐藏,同步时替换表格) -->
       <div class="table-wrap" id="syncSkeleton" hidden>
         <div class="card-body stack-4" style="padding:var(--space-5)">
-          <div class="row" style="gap:var(--space-3)"><span class="spinner"></span><span class="text-sm text-muted">正在从 BOSS 拉取在招职位与今日数据…</span></div>
+          <div class="row" style="gap:var(--space-3)"><span class="spinner"></span><span class="text-sm text-muted" id="syncProgressText">正在连接你的 BOSS 账号…</span></div>
           <div class="skeleton skeleton-line w-60"></div>
           <div class="skeleton skeleton-line w-40"></div>
           <div class="skeleton skeleton-line w-60"></div>
@@ -606,8 +660,8 @@
           <span class="empty-icon">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
           </span>
-          <h3>还没有在招职位</h3>
-          <p>寻源助手只能为 BOSS 上「招聘中」的职位寻人。先去 BOSS 直聘发布职位,再回来点「从 BOSS 同步」。</p>
+          <h3>欢迎使用寻源助手 👋</h3>
+          <p>你还没有在招职位。去 BOSS 发布后点「从 BOSS 同步」就能让我帮你自动找人啦。</p>
           <div class="empty-actions">
             <button class="btn btn-primary" type="button">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg>
@@ -633,8 +687,8 @@
   <div class="modal modal-lg filter-modal">
     <div class="modal-head">
       <div class="modal-title">
-        <h3 id="filterModalTitle">筛选设置 · <span id="filterJobName" class="text-accent">职位</span></h3>
-        <p class="modal-desc">寻源会按以下 4 层顺序逐级过滤候选人,层级越靠后越精准、越省配额。</p>
+        <h3 id="filterModalTitle">配置寻源 · <span id="filterJobName" class="text-accent">职位</span></h3>
+        <p class="modal-desc">告诉助手你想要什么样的人,它会按下面 4 步层层把关,越往后越精准,只把好苗子留给你。</p>
       </div>
       <button class="icon-btn" type="button" data-close-modal aria-label="关闭">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
@@ -642,20 +696,29 @@
     </div>
 
     <!-- 4 个分层标签页 -->
-    <div class="tabs filter-tabs" role="tablist" aria-label="筛选层级">
-      <button class="tab is-active" role="tab" aria-selected="true" data-tab="A"><span class="step-num">1</span>推荐硬筛</button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="B"><span class="step-num">2</span>列表标签初筛</button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="C"><span class="step-num">3</span>简历关键词</button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="D"><span class="step-num">4</span>AI 精筛</button>
+    <div class="tabs filter-tabs" role="tablist" aria-label="筛选步骤">
+      <button class="tab is-active" role="tab" aria-selected="true" data-tab="A"><span class="step-num">1</span>找谁</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="B"><span class="step-num">2</span>看标签先筛</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="C"><span class="step-num">3</span>看简历关键词</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="D"><span class="step-num">4</span>AI 帮你打分</button>
     </div>
 
     <div class="modal-body" style="padding:0">
       <div class="filter-panels">
+        <!-- 一键用推荐设置:降门槛快捷入口 -->
+        <div class="reco-banner">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l1.5 4L11 8.5 6.5 10 5 14l-1.5-4L-1 8.5 3.5 7 5 3z" transform="translate(4 1)"/><path d="M18 13l.9 2.4L21 16l-2.1.6L18 19l-.9-2.4L15 16l2.1-.6L18 13z"/></svg>
+          <span class="grow">
+            <span class="rb-title">不想一项项填?一键用推荐设置</span>
+            <span class="rb-sub">助手会根据这个职位的城市、经验、行业,自动帮你填好这 4 步,填完你再微调就行。</span>
+          </span>
+          <button class="btn btn-sm btn-primary" type="button" id="useRecoBtn">一键用推荐设置</button>
+        </div>
         <!-- ── A: 推荐硬筛 ── -->
         <div class="filter-panel" data-panel="A">
           <div class="panel-lead">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
-            打开 BOSS「推荐牛人」列表时直接套用的硬性条件,不满足的候选人不会被打招呼。
+            告诉 BOSS 你要找谁:不符合的人我们直接跳过不打招呼。
           </div>
 
           <div class="filter-group">
@@ -698,11 +761,11 @@
         <div class="filter-panel" data-panel="B" hidden>
           <div class="panel-lead">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
-            候选人列表卡片上 BOSS 直接展示的标签;不下载简历就能初筛,最省配额。命中任一「必须排除」即跳过。
+            看卡片就能筛,这些标签不用下简历,省你额度。命中任一「必须排除」就直接跳过。
           </div>
 
           <div class="filter-group">
-            <div class="fg-head"><span class="fg-title">优先(命中加权)</span><span class="fg-count" data-count-for="prefer">已选 3</span></div>
+            <div class="fg-head"><span class="fg-title">这些人优先(有这些标签更靠前)</span><span class="fg-count" data-count-for="prefer">已选 3</span></div>
             <div class="chip-row" data-chip-group="prefer">
               <button type="button" class="chip is-active">在职-看机会</button>
               <button type="button" class="chip is-active">本科及以上</button>
@@ -734,11 +797,11 @@
         <div class="filter-panel" data-panel="C" hidden>
           <div class="panel-lead">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="13" y2="17"/></svg>
-            要到简历后,对简历全文做关键词匹配。回车或逗号添加,点 × 删除。
+            拿到简历后只留有这些关键词的人。回车或逗号添加,点 × 删除。
           </div>
 
           <div class="filter-group">
-            <div class="fg-head"><span class="fg-title">命中关键词(满足下方逻辑才进入 AI 精筛)</span></div>
+            <div class="fg-head"><span class="fg-title">想看到的关键词(按下面的规则命中才往下走)</span></div>
             <div class="kw-field" id="kwField">
               <span class="kw-tag" data-kw>Spring Boot <button type="button" aria-label="删除 Spring Boot"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span>
               <span class="kw-tag" data-kw>微服务 <button type="button" aria-label="删除 微服务"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span>
@@ -761,43 +824,60 @@
           </div>
         </div>
 
-        <!-- ── D: AI 精筛 ── -->
+        <!-- ── D: AI 帮你打分 ── -->
         <div class="filter-panel" data-panel="D" hidden>
+          <div class="panel-lead">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v1a3 3 0 0 0-3 3 3 3 0 0 0 0 6 3 3 0 0 0 3 3v1a3 3 0 0 0 6 0v-1a3 3 0 0 0 3-3 3 3 0 0 0 0-6 3 3 0 0 0-3-3V5a3 3 0 0 0-3-3z"/></svg>
+            让 AI 帮你打分,只跟进 A/B 级的人。
+          </div>
           <div class="ai-toggle-row">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;color:var(--accent-text)"><path d="M12 2a3 3 0 0 0-3 3v1a3 3 0 0 0-3 3 3 3 0 0 0 0 6 3 3 0 0 0 3 3v1a3 3 0 0 0 6 0v-1a3 3 0 0 0 3-3 3 3 0 0 0 0-6 3 3 0 0 0-3-3V5a3 3 0 0 0-3-3z"/></svg>
             <span class="grow">
-              <span class="w-medium text-fg">启用 AI 精筛</span>
-              <span class="text-xs text-meta">对通过前 3 层的候选人调用大模型逐份评级(A/B/C),只对达标者要简历 / 自动跟进。</span>
+              <span class="w-medium text-fg">让 AI 帮你打分</span>
+              <span class="text-xs text-meta">前 3 步留下来的人,AI 会逐份看一遍打个 A/B/C,只对达标的人自动要简历、帮你跟进。</span>
             </span>
             <label class="switch lg">
-              <input type="checkbox" id="aiEnable" checked aria-label="启用 AI 精筛" />
+              <input type="checkbox" id="aiEnable" checked aria-label="让 AI 帮你打分" />
               <span class="track"><span class="thumb"></span></span>
             </label>
           </div>
 
           <div class="ai-fieldset" id="aiFieldset">
-            <div class="field" style="margin-bottom:var(--space-4)">
-              <label class="field-label" for="aiPrompt">AI 评级提示词</label>
-              <textarea class="textarea" id="aiPrompt" rows="5" style="min-height:118px">你是资深 Java 技术面试官。请基于候选人简历,判断其与「Java 开发工程师(上海,3–5 年)」的匹配度,重点考察:① 是否有 Spring Boot / 微服务 实战项目;② 是否有高并发或分布式系统经验;③ 学校与项目质量。给出 A / B / C 评级、一句话理由,以及命中点与红旗;C 级直接淘汰。</textarea>
-              <span class="field-hint">提示词决定 AI 评级口径。变量 {{职位}} {{城市}} 会在运行时自动替换。</span>
+            <div class="auto-prompt">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+              <span class="ap-body">
+                <span class="ap-title"><b>系统已为该职位自动生成打分标准</b></span>
+                <span class="text-xs text-meta">它会结合职位、城市、你前面填的条件来判断,不用你自己写。想看就点下面预览。</span>
+              </span>
             </div>
+            <details class="prompt-advanced">
+              <summary>
+                <svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+                自定义(高级)· 预览自动打分标准
+              </summary>
+              <div class="field">
+                <label class="field-label" for="aiPrompt">打分标准(可自定义)</label>
+                <textarea class="textarea" id="aiPrompt" rows="5" style="min-height:118px">你是资深 Java 技术面试官。请基于候选人简历,判断其与「Java 开发工程师(上海,3–5 年)」的匹配度,重点考察:① 是否有 Spring Boot / 微服务 实战项目;② 是否有高并发或分布式系统经验;③ 学校与项目质量。给出 A / B / C 评级、一句话理由,以及命中点与红旗;C 级直接淘汰。</textarea>
+                <span class="field-hint">这是系统自动生成的标准,你可以改成自己的口径。变量 {{职位}} {{城市}} 会在运行时自动替换。</span>
+              </div>
+            </details>
 
             <div class="field">
-              <label class="field-label" for="aiThreshold">达标评级</label>
+              <label class="field-label" for="aiThreshold">跟进哪几级</label>
               <div class="slider-row">
-                <select class="select" id="aiThreshold" aria-label="AI 达标评级" style="width:220px">
-                  <option value="A">仅 A 级 · 强匹配(最省时间)</option>
-                  <option value="B" selected>B 级及以上 · 均衡</option>
-                  <option value="C">全部保留 · C 级也跟进</option>
+                <select class="select" id="aiThreshold" aria-label="跟进哪几级" style="width:240px">
+                  <option value="A">只跟进 A 级 · 最优中的最优</option>
+                  <option value="B" selected>跟进 A/B 级 · 又好又够多(推荐)</option>
+                  <option value="C">A/B/C 都跟进 · 一个不漏</option>
                 </select>
               </div>
-              <span class="field-hint" style="margin-top:var(--space-2)">仅对 AI 评级达到 <strong id="aiThresholdEcho" class="text-accent">B 级及以上</strong> 的候选人自动要简历并跟进。要求越高越省时间,但触达更少。</span>
+              <span class="field-hint" style="margin-top:var(--space-2)">只对 AI 打到 <strong id="aiThresholdEcho" class="text-accent">A/B 级</strong> 的人自动要简历、帮你跟进。要求越高越省你时间,但联系到的人会少一些。</span>
             </div>
 
             <div class="banner banner-info" style="margin-top:var(--space-4)">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
               <div class="banner-body">
-                按当前阈值,预计每 100 位进入 AI 精筛的候选人约 <strong>34 位</strong>达标。AI 调用消耗本地配额,与 BOSS 风控无关。
+                按现在的要求,AI 看过的人里大约每 100 位有 <strong>34 位</strong>会被留下来帮你跟进。
               </div>
             </div>
           </div>
@@ -808,11 +888,11 @@
     <div class="modal-foot">
       <span class="save-error" id="saveError" hidden>
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
-        <span id="saveErrorMsg">请至少选择一个期望城市</span>
+        <span id="saveErrorMsg">先选一个想找人的城市吧</span>
       </span>
       <button class="btn btn-secondary" type="button" data-close-modal>取消</button>
       <button class="btn btn-primary" type="button" id="saveFilters">
-        <span id="saveLabel">保存筛选</span>
+        <span id="saveLabel">保存设置</span>
       </button>
     </div>
   </div>
@@ -836,6 +916,13 @@
     const tableWrap = document.getElementById("tableWrap");
     const skeleton  = document.getElementById("syncSkeleton");
 
+    const SYNC_STEPS = [
+      "正在连接你的 BOSS 账号…",
+      "正在读取你在招的职位…",
+      "正在算今天帮你打了多少招呼…",
+    ];
+    let syncStepTimer = null;
+
     syncBtn.addEventListener("click", function () {
       if (syncBtn.disabled) return;
       syncBtn.disabled = true;
@@ -844,7 +931,18 @@
       tableWrap.hidden = true;
       skeleton.hidden = false;
 
+      // 骨架进度文案轮换
+      const stepEl = document.getElementById("syncProgressText");
+      let stepIdx = 0;
+      if (stepEl) stepEl.textContent = SYNC_STEPS[0];
+      clearInterval(syncStepTimer);
+      syncStepTimer = setInterval(function () {
+        stepIdx = (stepIdx + 1) % SYNC_STEPS.length;
+        if (stepEl) stepEl.textContent = SYNC_STEPS[stepIdx];
+      }, 550);
+
       setTimeout(function () {
+        clearInterval(syncStepTimer);
         skeleton.hidden = true;
         tableWrap.hidden = false;
         const ic = document.getElementById("syncIcon");
@@ -992,6 +1090,29 @@
       });
     });
 
+    /* 6b. 「一键用推荐设置」:回到第一步 + 轻反馈 ─────────────────────── */
+    const useRecoBtn = document.getElementById("useRecoBtn");
+    if (useRecoBtn) {
+      useRecoBtn.addEventListener("click", function () {
+        // 回到第一步,让用户看到被填好的内容
+        document.querySelectorAll(".filter-tabs .tab").forEach(function (t, i) {
+          t.classList.toggle("is-active", i === 0);
+          t.setAttribute("aria-selected", String(i === 0));
+        });
+        document.querySelectorAll(".filter-panel").forEach(function (p) {
+          p.hidden = p.getAttribute("data-panel") !== "A";
+        });
+        document.getElementById("saveError").hidden = true;
+        const old = useRecoBtn.textContent;
+        useRecoBtn.disabled = true;
+        useRecoBtn.textContent = "已帮你填好 ✓";
+        setTimeout(function () {
+          useRecoBtn.textContent = old;
+          useRecoBtn.disabled = false;
+        }, 1400);
+      });
+    }
+
     /* 7. Modal 内多选 chip 切换 + 计数 ─────────────────────────────── */
     document.querySelectorAll("[data-chip-group]").forEach(function (group) {
       const key = group.getAttribute("data-chip-group");
@@ -1060,9 +1181,9 @@
     const aiThr = document.getElementById("aiThreshold");
     const echo  = document.getElementById("aiThresholdEcho");
     if (aiThr && echo) {
-      const TIER_TEXT = { A: "A 级", B: "B 级及以上", C: "C 级(全部保留)" };
+      const TIER_TEXT = { A: "A 级", B: "A/B 级", C: "A/B/C 级(全部)" };
       aiThr.addEventListener("change", function () {
-        echo.textContent = TIER_TEXT[aiThr.value] || "B 级及以上";
+        echo.textContent = TIER_TEXT[aiThr.value] || "A/B 级";
       });
     }
 
@@ -1082,7 +1203,7 @@
         document.querySelectorAll(".filter-panel").forEach(function (p) {
           p.hidden = p.getAttribute("data-panel") !== "A";
         });
-        document.getElementById("saveErrorMsg").textContent = "请至少选择一个期望城市";
+        document.getElementById("saveErrorMsg").textContent = "先选一个想找人的城市吧";
         saveError.hidden = false;
         return;
       }
@@ -1090,7 +1211,7 @@
       saveBtn.disabled = true;
       saveLabel.innerHTML = '<span class="spinner" style="border-top-color:#fff;border-color:rgba(255,255,255,.4);border-top-color:#fff"></span> 保存中…';
       setTimeout(function () {
-        saveLabel.textContent = "保存筛选";
+        saveLabel.textContent = "保存设置";
         saveBtn.disabled = false;
         if (window.AppShell) window.AppShell.closeModal(document.getElementById("filterModal"));
       }, 900);
@@ -1127,10 +1248,44 @@
       });
     });
 
+    /* 12. page-head 温度:在招徽标 + 今日动态副标题 ──────────────────── */
+    const activeBadge = document.getElementById("activeBadge");
+    const jobsSub     = document.getElementById("jobsSub");
+    function refreshHead() {
+      const allRows = Array.from(document.querySelectorAll("#jobsBody tr"));
+      // 招聘中 = data-status=active 的职位
+      const activeCount = allRows.filter(function (r) { return r.getAttribute("data-status") === "active"; }).length;
+      let greet = 0, cv = 0;
+      allRows.forEach(function (r) {
+        const nums = r.querySelectorAll(".jt-progress .num-strong, .jt-progress .num-zero");
+        if (nums.length >= 2) {
+          greet += parseInt(nums[0].textContent, 10) || 0;
+          cv    += parseInt(nums[1].textContent, 10) || 0;
+        }
+      });
+      if (activeBadge) activeBadge.textContent = activeCount + " 个招聘中";
+      if (jobsSub) jobsSub.textContent = "今日已打招呼 " + greet + " 次,收到 " + cv + " 份简历";
+    }
+    refreshHead();
+
     // 初始同步批量条状态
     syncBulk();
   });
 })();
 </script>
+  <script>
+    /* 账号菜单(侧边栏左下角)统一下拉 — 与 home.html 一致 */
+    (function () {
+      var btn = document.getElementById("accountMenuBtn");
+      var menu = document.getElementById("accountMenu");
+      if (!btn || !menu) return;
+      function close() { menu.hidden = true; btn.setAttribute("aria-expanded", "false"); document.removeEventListener("click", onDoc, true); document.removeEventListener("keydown", onKey, true); }
+      function open() { menu.hidden = false; btn.setAttribute("aria-expanded", "true"); document.addEventListener("click", onDoc, true); document.addEventListener("keydown", onKey, true); }
+      function onDoc(e) { if (!menu.contains(e.target) && !btn.contains(e.target)) close(); }
+      function onKey(e) { if (e.key === "Escape") { close(); btn.focus(); } }
+      btn.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); menu.hidden ? open() : close(); });
+      menu.addEventListener("click", function (e) { if (e.target.closest(".menu-item")) close(); });
+    })();
+  </script>
 </body>
 </html>

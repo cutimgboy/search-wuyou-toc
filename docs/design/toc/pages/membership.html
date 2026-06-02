@@ -4,301 +4,32 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=1180, initial-scale=1" />
   <meta name="color-scheme" content="light" />
-  <meta name="description" content="寻源助手 — 会员与用量。免费版功能全开,每周有免费打招呼额度;升级专业版解除额度上限。" />
+  <meta name="description" content="会员与权益已并入「个人中心」。正在前往 account.html#membership。" />
+  <!-- 会员页已下线,内容并入个人中心。立即重定向,保旧链接 / 收藏不 404 -->
+  <meta http-equiv="refresh" content="0; url=account.html#membership" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../assets/app.css" />
-  <title>会员 · 寻源助手</title>
-
-  <style>
-    /* ── 页面专属:全部走 app.css 变量,不引入新色板 ── */
-    .mem-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: var(--space-5); align-items: start; }
-    @media (max-width: 1080px) { .mem-grid { grid-template-columns: 1fr; } }
-
-    /* 用量 hero */
-    .usage-hero { padding: var(--space-5) var(--space-6); }
-    .usage-top { display: flex; align-items: center; gap: var(--space-3); }
-    .usage-top .plan-name { font-size: var(--text-lg); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.01em; }
-    .usage-figures { display: flex; align-items: baseline; gap: var(--space-2); margin: var(--space-4) 0 var(--space-2); }
-    .usage-figures .uf-num { font-size: var(--text-3xl); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1; }
-    .usage-figures .uf-den { font-size: var(--text-md); color: var(--muted); font-weight: var(--weight-emphasis); }
-    .usage-figures .uf-cap { margin-left: auto; font-size: var(--text-sm); color: var(--warn); font-weight: var(--weight-emphasis); }
-
-    /* 功能不锁:说明条 */
-    .nolock { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-3); background: var(--success-weak); border-radius: var(--radius-sm); }
-    .nolock .icon { width: 16px; height: 16px; color: var(--success); flex-shrink: 0; margin-top: 1px; }
-    .nolock .nl-text { font-size: var(--text-sm); color: var(--fg-2); line-height: var(--leading-snug); }
-
-    /* 方案对比表 */
-    .compare { width: 100%; border-collapse: collapse; }
-    .compare th, .compare td { padding: var(--space-3) var(--space-4); text-align: left; border-top: 1px solid var(--border-soft); font-size: var(--text-sm); }
-    .compare thead th { border-top: 0; font-weight: var(--weight-emphasis); color: var(--muted); font-size: var(--text-xs); }
-    .compare tbody td { color: var(--fg-2); }
-    .compare .feat { color: var(--fg); }
-    .compare .col-c { text-align: center; width: 96px; }
-    .compare .col-pro { text-align: center; width: 110px; background: var(--accent-weak-2); }
-    .compare thead .col-pro { color: var(--accent-text); font-weight: var(--weight-announce); }
-    .compare .ic-yes { color: var(--success); }
-    .compare .ic-no { color: var(--meta); }
-    .compare .ic-yes .icon, .compare .ic-no .icon { width: 15px; height: 15px; }
-
-    /* 定价卡 */
-    .price-card { padding: var(--space-5) var(--space-6); position: relative; }
-    .price-card.is-rec { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow-sm); }
-    .price-tag { position: absolute; top: -10px; right: var(--space-5); }
-    .price-cycle { display: flex; gap: var(--space-2); margin-bottom: var(--space-4); }
-    .cycle-opt { flex: 1; cursor: pointer; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); text-align: center; transition: border-color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard); }
-    .cycle-opt.is-active { border-color: var(--accent); background: var(--accent-weak); }
-    .cycle-opt .co-cycle { font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--fg); }
-    .cycle-opt .co-price { font-size: var(--text-xl); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.01em; margin-top: 3px; font-variant-numeric: tabular-nums; }
-    .cycle-opt .co-sub { font-size: 11px; color: var(--meta); margin-top: 2px; }
-    .pay-row { display: flex; gap: var(--space-2); }
-    .pay-row .btn { flex: 1; }
-  </style>
+  <title>前往个人中心 · 寻源助手</title>
 </head>
-<body data-page="membership">
-  <div class="app">
-    <!-- ── 标题栏 ── -->
-    <header class="titlebar">
-      <div class="traffic" aria-hidden="true">
-        <span class="dot close"></span><span class="dot min"></span><span class="dot max"></span>
-      </div>
-      <div class="titlebar-title">寻源助手 — 会员</div>
-      <div class="titlebar-right">
-        <button class="icon-btn" type="button" aria-label="控制台(助手动作时间线)" title="控制台">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
-        </button>
-        <button class="icon-btn" type="button" aria-label="设置" title="设置">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        </button>
-      </div>
-    </header>
-
-    <!-- ── 侧边栏 ── -->
-    <aside class="sidebar">
-      <div class="brand">
-        <span class="brand-mark">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        </span>
-        <span class="grow">
-          <span class="brand-name" style="display:block">寻源助手</span>
-          <span class="brand-sub">BOSS 自动寻源</span>
-        </span>
-      </div>
-
-      <nav class="nav" aria-label="主导航">
-        <a class="nav-item" data-nav="report" href="home.html">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h4l2 5 4-12 2 7h6"/></svg>
-          <span>今日战报</span>
-        </a>
-        <a class="nav-item" data-nav="jobs" href="jobs.html">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-          <span>职位</span>
-          <span class="nav-count">6</span>
-        </a>
-        <a class="nav-item" data-nav="candidates" href="candidates.html">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
-          <span>候选人</span>
-          <span class="nav-count">128</span>
-        </a>
-        <a class="nav-item" data-nav="plans" href="plan.html">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20V4"/></svg>
-          <span>寻源计划</span>
-        </a>
-        <a class="nav-item" data-nav="logs" href="logs.html">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-          <span>日志</span>
-        </a>
-      </nav>
-
-      <div class="sidebar-spacer"></div>
-
-      <div class="sidebar-foot">
-        <button class="account" type="button">
-          <span class="avatar avatar-sm c1">王</span>
-          <span class="grow">
-            <span class="account-name">王超</span>
-            <span class="account-meta">免费版 · 本周 92/100</span>
-          </span>
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
-        </button>
-      </div>
-    </aside>
-
-    <!-- ── 主内容区 ── -->
-    <main class="main" id="page">
-      <div class="page-head">
-        <div class="page-title">
-          <h1>会员</h1>
-          <span class="page-sub">免费版功能全开 · 每周有免费打招呼额度 · 升级解除额度上限</span>
-        </div>
-      </div>
-
-      <div class="page-body" style="display:flex;flex-direction:column;gap:var(--space-5)">
-
-        <!-- 用量见顶 banner(接近免费额度上限时出现)-->
-        <div class="banner banner-warn" role="status">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-          <div class="banner-body">
-            <div class="banner-title">本周免费额度快用完了 · 还剩 8 次打招呼</div>
-            <span class="text-sm text-2">用完后本周自动寻源会暂停打招呼(其它功能照常用),下周一恢复。升级专业版即刻解除上限。</span>
-          </div>
-        </div>
-
-        <div class="mem-grid">
-          <!-- 左:用量 + 方案对比 -->
-          <div style="display:flex;flex-direction:column;gap:var(--space-5)">
-
-            <!-- 当前方案与用量 -->
-            <section class="card usage-hero">
-              <div class="usage-top">
-                <span class="avatar c1" aria-hidden="true">王</span>
-                <span class="grow">
-                  <span class="plan-name">免费版</span>
-                  <div class="text-sm text-muted" style="margin-top:2px">王超 · 138****6621 · 功能全开,无时间限制</div>
-                </span>
-                <span class="badge badge-neutral">免费</span>
-              </div>
-
-              <div class="usage-figures">
-                <span class="uf-num">92</span>
-                <span class="uf-den">/ 100 次 本周免费打招呼</span>
-                <span class="uf-cap">仅剩 8 次</span>
-              </div>
-              <div class="progress warn" role="progressbar" aria-valuenow="92" aria-valuemin="0" aria-valuemax="100" aria-label="本周免费额度已用 92%">
-                <span class="bar" style="width:92%"></span>
-              </div>
-              <div class="text-xs text-meta" style="margin-top:6px">额度每周一 00:00 重置 · 已自动放慢节奏以留出安全余量</div>
-
-              <div class="nolock" style="margin-top:var(--space-4)">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-                <span class="nl-text"><b>免费版不锁任何功能</b>:寻源、AI 评级、批量下载、导出全都能用。免费版只是每周有 100 次打招呼额度;升级后这个上限解除,其余完全一样。</span>
-              </div>
-            </section>
-
-            <!-- 方案对比 -->
-            <section class="card">
-              <div class="card-head"><h3>免费版 vs 专业版</h3></div>
-              <div class="card-body" style="padding:0">
-                <table class="compare">
-                  <thead>
-                    <tr>
-                      <th>能力</th>
-                      <th class="col-c">免费版</th>
-                      <th class="col-pro">专业版</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td class="feat">每周打招呼额度</td>
-                      <td class="col-c">100 次/周</td>
-                      <td class="col-pro">不限(受 BOSS 平台配额)</td>
-                    </tr>
-                    <tr>
-                      <td class="feat">在招职位数</td>
-                      <td class="col-c">3 个</td>
-                      <td class="col-pro">不限</td>
-                    </tr>
-                    <tr>
-                      <td class="feat">AI 评级(A/B/C)</td>
-                      <td class="col-c"><span class="ic-yes"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span></td>
-                      <td class="col-pro"><span class="ic-yes"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span></td>
-                    </tr>
-                    <tr>
-                      <td class="feat">简历下载 / Excel 导出</td>
-                      <td class="col-c"><span class="ic-yes"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span></td>
-                      <td class="col-pro"><span class="ic-yes"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span></td>
-                    </tr>
-                    <tr>
-                      <td class="feat">同时登录设备</td>
-                      <td class="col-c">1 台</td>
-                      <td class="col-pro">2 台</td>
-                    </tr>
-                    <tr>
-                      <td class="feat">客服</td>
-                      <td class="col-c">社群</td>
-                      <td class="col-pro">优先 1v1</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          </div>
-
-          <!-- 右:升级定价 -->
-          <aside style="position:sticky;top:var(--space-5);display:flex;flex-direction:column;gap:var(--space-4)">
-            <section class="card price-card is-rec">
-              <span class="badge badge-accent price-tag">最受欢迎</span>
-              <div class="row" style="gap:var(--space-2);margin-bottom:var(--space-2)">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;color:var(--accent-text)"><path d="M12 3l2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 8.7l5.4-.8Z"/></svg>
-                <span class="w-strong text-fg" style="font-size:var(--text-md)">升级专业版</span>
-              </div>
-              <p class="text-sm text-muted" style="margin-bottom:var(--space-4)">解除每周打招呼额度上限,功能与免费版一致,只是跑得更尽兴。</p>
-
-              <div class="price-cycle" id="priceCycle">
-                <div class="cycle-opt is-active" data-cycle="year">
-                  <div class="co-cycle">年付</div>
-                  <div class="co-price">¥999</div>
-                  <div class="co-sub">折合 ¥83/月</div>
-                </div>
-                <div class="cycle-opt" data-cycle="month">
-                  <div class="co-cycle">月付</div>
-                  <div class="co-price">¥149</div>
-                  <div class="co-sub">按月续费</div>
-                </div>
-              </div>
-
-              <div class="pay-row">
-                <button class="btn btn-primary" type="button" id="payWx">
-                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11a4 4 0 1 0-3.5-6"/><circle cx="15" cy="14" r="6"/></svg>
-                  微信支付
-                </button>
-                <button class="btn btn-secondary" type="button" id="payAli">支付宝</button>
-              </div>
-              <div class="text-xs text-meta" style="margin-top:var(--space-3);text-align:center">下单即开通,无需激活码 · 7 天无理由退款</div>
-            </section>
-
-            <section class="card card-pad">
-              <div class="row" style="gap:var(--space-2);margin-bottom:6px">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px;color:var(--meta)"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
-                <span class="text-sm w-medium text-fg">为什么不是买断?</span>
-              </div>
-              <p class="text-sm text-muted">BOSS 平台与风控策略一直在变,订阅制让我们能持续适配、及时修复,保证你账号的安全节奏。不满意随时停。</p>
-            </section>
-          </aside>
-        </div>
-      </div>
-    </main>
+<body data-page="membership" style="min-height:100vh;display:flex;flex-direction:column;background:var(--bg);overflow:hidden;">
+  <!-- macOS 窗口外壳:仅保留可拖拽红黄绿三点标题栏,防裸跳;复用 app.css 的 .titlebar / .traffic -->
+  <div class="titlebar" style="height:var(--titlebar-h);flex-shrink:0;">
+    <div class="traffic" aria-hidden="true">
+      <span class="dot close"></span><span class="dot min"></span><span class="dot max"></span>
+    </div>
   </div>
 
-  <script src="../assets/app.js" defer></script>
+  <!-- 居中提示:会员内容已迁入个人中心,留人工入口兜底 -->
+  <main style="flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--space-3);padding:var(--space-8) var(--space-6);text-align:center;">
+    <p class="lead">正在前往个人中心…</p>
+    <a href="account.html#membership" style="font-weight:var(--weight-emphasis);">立即前往</a>
+  </main>
+
   <script>
-    (function () {
-      "use strict";
-      // 计费周期切换
-      var cycle = document.getElementById("priceCycle");
-      if (cycle) {
-        cycle.addEventListener("click", function (e) {
-          var opt = e.target.closest(".cycle-opt");
-          if (!opt) return;
-          cycle.querySelectorAll(".cycle-opt").forEach(function (o) { o.classList.toggle("is-active", o === opt); });
-        });
-      }
-      // 支付按钮:演示反馈
-      ["payWx", "payAli"].forEach(function (id) {
-        var b = document.getElementById(id);
-        if (!b) return;
-        b.addEventListener("click", function () {
-          var sel = document.querySelector(".cycle-opt.is-active");
-          var price = sel ? sel.querySelector(".co-price").textContent : "";
-          var orig = b.innerHTML;
-          b.disabled = true;
-          b.innerHTML = '<span class="spinner" aria-hidden="true" style="width:14px;height:14px"></span> 生成 ' + price + ' 收款码…';
-          setTimeout(function () { b.disabled = false; b.innerHTML = orig; }, 1500);
-        });
-      });
-    })();
+    // 兜底:meta refresh 之外再跳一次,确保旧链接 / 收藏 / 向导入口平滑落到个人中心会员分区
+    location.replace("account.html#membership");
   </script>
 </body>
 </html>

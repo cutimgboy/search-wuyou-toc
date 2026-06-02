@@ -20,13 +20,13 @@
  * ────────────────────────────────────────────────────────────────────────── */
 
 :root {
-  /* ─── Surface (light canvas, luminance stepping upward) ──────────────── */
-  --bg:             #FCFCFD;   /* app canvas — near-white, not pure #fff */
-  --bg-sunken:      #F6F7F9;   /* recessed wells, table header, code */
-  --surface:        #FFFFFF;   /* cards, panels, popovers */
-  --surface-2:      #FBFBFC;   /* sidebar, subtle raised rows */
-  --surface-hover:  #F4F5F7;   /* hover fill on rows / ghost buttons */
-  --surface-active: #ECEEF1;   /* pressed fill */
+  /* ─── Surface (light canvas, luminance stepping upward — warmed ~0.5%) ── */
+  --bg:             #FCFBFA;   /* app canvas — near-white with faint warmth */
+  --bg-sunken:      #F6F5F2;   /* recessed wells, table header, code (warm gray) */
+  --surface:        #FFFFFF;   /* cards, panels, popovers (kept pure for contrast) */
+  --surface-2:      #FAF9F7;   /* sidebar, subtle raised rows (warm) */
+  --surface-hover:  #F4F2EF;   /* hover fill on rows / ghost buttons (warm) */
+  --surface-active: #EDEAE5;   /* pressed fill (warm) */
 
   /* ─── Foreground ────────────────────────────────────────────────────── */
   --fg:    #0B0C0E;   /* primary text — near-black, not pure #000 */
@@ -126,6 +126,21 @@
   --motion-base:    200ms;
   --ease-standard:  cubic-bezier(0.2, 0, 0, 1);   /* M3 standard — front-loaded */
   --ease-out:       cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* ─── C-end warmth & semantic additions (new — opt-in, no page change) ── */
+  --bg-warm:     #FBF8F4;   /* detail/login warm ground (logs .detail, auth stage) */
+  --accent-grad: linear-gradient(135deg, #EBF1FE 0%, #FFFFFF 70%);   /* benefit/recommend card gradient */
+  --accent-glow: 0 0 0 4px var(--accent-weak);    /* avatar / security icon glow */
+  --success-glow: 0 0 0 4px var(--success-weak);  /* safe-mode active glow */
+  --tier-a-bg: #D1FAE5; --tier-a-fg: #065F46;   /* AI A-grade warm green */
+  --tier-b-bg: #DBEAFE; --tier-b-fg: #1E40AF;   /* AI B-grade */
+  --tier-c-bg: #F3F4F6; --tier-c-fg: #6B7280;   /* AI C-grade */
+  --radius-card-lg: 14px;   /* benefit / login cards — rounder */
+  --radius-avatar:  50%;    /* round avatar option */
+
+  /* Warm elevation — for benefit/login cards (slightly warmer than shadow-md) */
+  --shadow-warm: 0 2px 8px rgba(60, 40, 20, 0.06),
+                 0 1px 2px rgba(11, 12, 14, 0.04);
 }
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -688,6 +703,17 @@ p  { margin: 0; }
 .avatar.c5 { background: #BE3A6B; }
 .avatar.c6 { background: #4B5563; }
 
+/* Avatar enhancements (C-end account/identity) — modifiers, additive.
+   Palette convention on C-end pages: default to .c1 (brand blue) and
+   .c6 (neutral gray); candidate lists stay uniform blue to avoid noise. */
+.avatar-round { border-radius: 50%; }
+.avatar-ring  { outline: 2px solid var(--accent-weak-2); outline-offset: 1px; }
+.avatar-xl {
+  width: 56px; height: 56px;
+  font-size: var(--text-lg);
+  border-radius: 50%;
+}
+
 /* ════════════════════════════════════════════════════════════════════════
  * Inputs & fields
  * ════════════════════════════════════════════════════════════════════════ */
@@ -1170,6 +1196,231 @@ th.sortable:hover { color: var(--fg-2); }
   background: var(--bg-sunken);
   color: var(--muted);
   border: 1px solid var(--border-soft);
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * C-end shared components (new) — warmth, identity, membership, scheduling
+ *   All additive. Lifted from membership/onboarding/unlock per design spec
+ *   so auth.html / account.html / plan.html can reuse without per-page CSS.
+ * ════════════════════════════════════════════════════════════════════════ */
+
+/* ── Elevation & numeric tone modifiers ────────────────────────────────── */
+.card-elevated { box-shadow: var(--shadow-md); }   /* home 战报 stat steady lift */
+.num-soft { letter-spacing: -0.01em; }             /* big numbers, less severe */
+
+/* ── AI rating tier (candidates / detail unified) — recolor only ───────── */
+.tier.a { background: var(--tier-a-bg); color: var(--tier-a-fg); }
+.tier.b { background: var(--tier-b-bg); color: var(--tier-b-fg); }
+.tier.c { background: var(--tier-c-bg); color: var(--tier-c-fg); }
+
+/* ── Login / verification (auth.html) ──────────────────────────────────── */
+.auth-stage {
+  position: relative;
+  min-height: calc(100vh - var(--titlebar-h));
+  display: grid; place-items: center;
+  background: radial-gradient(ellipse 80% 60% at 50% 30%, #F0F4FF 0%, var(--bg) 70%);
+  padding: var(--space-8);
+}
+.auth-card {
+  width: 100%; max-width: 392px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card-lg);
+  box-shadow: var(--shadow-warm);
+  padding: var(--space-8) var(--space-6) var(--space-6);
+}
+.auth-mark {
+  width: 56px; height: 56px;
+  border-radius: 16px;
+  background: var(--accent);
+  color: var(--on-accent);
+  display: grid; place-items: center;
+  margin-inline: auto;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+.code-row { display: flex; gap: var(--space-2); }
+/* 验证码倒计时按钮 — built on .btn-secondary; .is-counting mutes during count */
+.code-btn { flex-shrink: 0; white-space: nowrap; }
+.code-btn.is-counting { color: var(--muted); }
+/* Centered "or" divider, lifted from onboarding */
+.seg-or {
+  display: flex; align-items: center; gap: var(--space-3);
+  color: var(--meta);
+  font-size: var(--text-xs);
+  margin: var(--space-4) 0;
+}
+.seg-or::before, .seg-or::after {
+  content: ""; flex: 1; height: 1px; background: var(--border);
+}
+/* Unified pay entry (WeChat / Alipay), lifted from onboarding */
+.pay-pill {
+  display: inline-flex; align-items: center; justify-content: center;
+  gap: var(--space-2);
+  height: 44px; flex: 1;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  font-weight: var(--weight-emphasis);
+  background: var(--surface);
+  color: var(--fg);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-standard),
+              border-color var(--motion-fast) var(--ease-standard);
+}
+.pay-pill:hover { background: var(--surface-hover); }
+.pay-pill.is-wechat {
+  color: #07C160;
+  border-color: color-mix(in srgb, #07C160 35%, var(--border-strong));
+}
+
+/* ── Personal center layout (account.html) ─────────────────────────────── */
+.acc-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: var(--space-6);
+  align-items: start;
+}
+.acc-summary { position: sticky; top: var(--space-6); }
+/* Device row — extends .list-item ergonomics */
+.device-row {
+  display: flex; align-items: center; gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+
+/* ── Membership / benefits (lifted from membership → account.html) ─────── */
+/* Current plan + usage big-number layout */
+.usage-hero {
+  display: flex; flex-direction: column; gap: var(--space-4);
+}
+.usage-top {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: var(--space-4);
+}
+.usage-figures { display: flex; align-items: baseline; gap: var(--space-1); }
+.uf-num {
+  font-size: var(--text-3xl);
+  font-weight: var(--weight-announce);
+  color: var(--fg);
+  letter-spacing: -0.02em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "cv01", "ss03", "tnum";
+}
+.uf-den { font-size: var(--text-lg); font-weight: var(--weight-emphasis); color: var(--muted); font-variant-numeric: tabular-nums; }
+.uf-cap { font-size: var(--text-sm); color: var(--meta); }
+/* "no lock-in" reassurance strip — re-toned to blue (was cold green) */
+.nolock {
+  display: flex; gap: var(--space-2); align-items: flex-start;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--accent-weak);
+}
+.nolock .nl-text { font-size: var(--text-sm); color: var(--fg-2); }
+.nolock .nl-text b { font-weight: var(--weight-announce); color: var(--fg); }
+/* Free vs Pro comparison table */
+.compare {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+.compare th, .compare td {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border-soft);
+  text-align: left;
+}
+.compare .feat { color: var(--fg-2); font-weight: var(--weight-emphasis); }
+.compare .col-c   { text-align: center; color: var(--muted); }
+.compare .col-pro { text-align: center; background: var(--accent-weak); color: var(--accent-text); font-weight: var(--weight-emphasis); }
+.compare .ic-yes { color: var(--success); }
+.compare .ic-no  { color: var(--meta); }
+/* Price cards */
+.price-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card-lg);
+  padding: var(--space-5);
+  box-shadow: var(--shadow-warm);
+  background: var(--surface);
+}
+.price-card.is-rec {
+  background: var(--accent-grad);
+  border-color: var(--accent);
+}
+/* "最受欢迎" pill — accent fill + soft lift */
+.price-tag {
+  display: inline-flex; align-items: center;
+  height: 22px; padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-emphasis);
+  box-shadow: var(--shadow-xs);
+}
+/* Billing-cycle chooser */
+.price-cycle { display: flex; flex-direction: column; gap: var(--space-2); }
+.cycle-opt {
+  display: flex; align-items: center; gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-left: 3px solid transparent;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-standard),
+              border-color var(--motion-fast) var(--ease-standard);
+}
+.cycle-opt:hover { background: var(--surface-hover); }
+.cycle-opt.is-active {
+  background: var(--accent-weak);
+  border-left: 3px solid var(--accent);
+}
+.co-cycle { font-size: var(--text-base); font-weight: var(--weight-emphasis); color: var(--fg); }
+.co-price {
+  font-size: var(--text-3xl);
+  font-weight: var(--weight-announce);
+  color: var(--fg);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.co-sub { font-size: var(--text-sm); color: var(--muted); }
+.pay-row { display: flex; gap: var(--space-3); }
+
+/* ── Scheduling weekday chip (plan.html) ───────────────────────────────── */
+.day-chip {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 30px; min-width: 38px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-emphasis);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--fg-2);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-standard),
+              border-color var(--motion-fast) var(--ease-standard),
+              color var(--motion-fast) var(--ease-standard);
+}
+.day-chip:hover { background: var(--surface-hover); }
+.day-chip[aria-pressed="true"] {
+  background: var(--accent-weak);
+  color: var(--accent-text);
+  border-color: transparent;
+}
+
+/* ── Safe-mode activation linkage (consumed by plan.html) ──────────────── */
+/* Tokens (success-weak / success-fill / success-glow) all sourced from :root.
+   .safe-card markup lives in plan.html; this provides the shared active state. */
+body.is-safe .safe-card {
+  background: var(--success-weak);
+  border-left: 4px solid var(--success-fill);
+}
+body.is-safe .safe-card .safe-icon {
+  box-shadow: var(--success-glow);
+}
+
+/* ── Responsive: personal-center grid collapses earlier than the shell ─── */
+@media (max-width: 1080px) {
+  .acc-grid { grid-template-columns: 1fr; }
+  .acc-summary { position: static; }
 }
 
 /* ════════════════════════════════════════════════════════════════════════
