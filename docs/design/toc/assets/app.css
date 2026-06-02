@@ -124,6 +124,7 @@
   /* ─── Layout chrome ────────────────────────────────────────────────── */
   --titlebar-h: 38px;
   --sidebar-w:  220px;
+  --content-max: 1200px;   /* 宽屏内容最大宽度;窄屏自动回落到正常边距 */
 
   /* ─── Motion ───────────────────────────────────────────────────────── */
   --motion-instant: 90ms;
@@ -474,7 +475,8 @@ p  { margin: 0; }
 .page-head {
   position: sticky; top: 0; z-index: 5;
   display: flex; align-items: center; gap: var(--space-3);
-  padding: var(--space-5) var(--space-8);
+  /* 宽屏:内容约束进居中的最大宽列;毛玻璃头与分隔线仍满宽贯穿 */
+  padding: var(--space-5) max(var(--space-8), calc((100% - var(--content-max)) / 2));
   background: color-mix(in srgb, var(--bg) 86%, transparent);
   backdrop-filter: saturate(140%) blur(8px);
   border-bottom: 1px solid var(--border);
@@ -484,7 +486,7 @@ p  { margin: 0; }
 .page-head .page-sub { font-size: var(--text-sm); color: var(--muted); }
 .page-head .page-actions { margin-left: auto; display: flex; align-items: center; gap: var(--space-2); }
 
-.page-body { padding: var(--space-6) var(--space-8) var(--space-12); }
+.page-body { padding: var(--space-6) max(var(--space-8), calc((100% - var(--content-max)) / 2)) var(--space-12); }
 
 /* Frosted sticky header utility — page-internal sub-headers (lists / detail
    panes). Parameterized by --glass-bg; logs warm version sets it to --bg-warm.
