@@ -81,11 +81,15 @@
                   border-color var(--motion-fast) var(--ease-standard);
     }
     .run-card:hover { background: var(--surface-hover); }
-    .run-card:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: 0; }
+    /* 满宽卡:用 inset 焦点环,避免外发光被列表 overflow 裁切 */
+    .run-card:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent-ring); }
+    .run-card:active { background: var(--surface-active); }
     .run-card.is-active { background: var(--accent-weak); border-left-color: var(--accent); }
-    .run-card .run-top { display: flex; align-items: center; gap: var(--space-2); margin-bottom: 5px; }
+    .run-card[aria-selected="true"] { background: var(--accent-weak); border-left-color: var(--accent); }
+    .run-card .run-top { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-1); }
     .run-card .run-time { font-size: var(--text-xs); color: var(--meta); font-variant-numeric: tabular-nums; margin-left: auto; }
-    .run-card .run-job { font-size: var(--text-base); font-weight: var(--weight-emphasis); color: var(--fg); margin-bottom: 3px; }
+    /* 列表标题升一档(15px / snug)与 13px 事件正文拉开,确立「列表标题 > 事件标题 > 正文」三档 */
+    .run-card .run-job { font-size: var(--text-md); line-height: var(--leading-snug); font-weight: var(--weight-emphasis); color: var(--fg); margin-bottom: var(--space-1); }
     .run-card.is-active .run-job { color: var(--accent-text); }
     .run-card .run-summary { font-size: var(--text-sm); color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .run-card .run-summary .num-strong { color: var(--fg-2); font-weight: var(--weight-emphasis); font-variant-numeric: tabular-nums; }
@@ -94,7 +98,7 @@
     .type-pill {
       display: inline-flex; align-items: center; gap: 4px;
       height: 19px; padding: 0 7px; border-radius: var(--radius-pill);
-      font-size: 11px; font-weight: var(--weight-emphasis); line-height: 1;
+      font-size: var(--text-2xs); font-weight: var(--weight-emphasis); line-height: 1;
       border: 1px solid var(--border);
     }
     .type-pill .icon { width: 11px; height: 11px; }
@@ -126,7 +130,7 @@
     .metric { display: flex; flex-direction: column; gap: 2px; }
     .metric .m-value { font-size: var(--text-2xl); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; line-height: 1.1; }
     .metric .m-label { font-size: var(--text-xs); color: var(--muted); }
-    /* 次要指标(筛选跳过/失败)已降权迁到时间线顶部 banner(#secondaryStrip) */
+    /* 次要指标(筛选跳过/失败)已降权迁到时间线顶部中性条(#secondaryStrip · .skip-strip) */
 
     .detail-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--space-6); }
 
@@ -156,7 +160,7 @@
     .ev-head { display: flex; align-items: baseline; gap: var(--space-2); }
     /* 阶段标签:大圆角 pill,去 border,按阶段着色底 */
     .ev-stage {
-      font-size: 11px; font-weight: var(--weight-emphasis); letter-spacing: 0.02em;
+      font-size: var(--text-2xs); font-weight: var(--weight-emphasis); letter-spacing: 0.02em;
       color: var(--accent-text); flex-shrink: 0;
       display: inline-flex; align-items: center; height: 19px; padding: 0 9px;
       border-radius: var(--radius-pill); background: var(--accent-weak); border: 0;
@@ -186,7 +190,7 @@
       text-align: left;
     }
     .ev-fail-toggle:hover { background: var(--danger-weak); }
-    .ev-fail-toggle:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent-ring); }
+    .ev-fail-toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); }
     .ev-fail-toggle .icon { width: 14px; height: 14px; }
     .ev-fail-toggle .chev { margin-left: auto; transition: transform var(--motion-base) var(--ease-standard); }
     .ev-fail-toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
@@ -201,7 +205,7 @@
     .ev-fail-reason .reason-text { color: var(--fg-2); }
     .ev-fail-reason .reason-code {
       display: inline-block; margin-top: var(--space-2);
-      font-family: var(--font-mono); font-size: 11px; color: var(--meta);
+      font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--meta);
     }
     .ev-fail-reason p { margin-top: var(--space-2); }
 
@@ -223,7 +227,7 @@
     .shot-foot {
       display: flex; align-items: center; gap: 5px;
       padding: 5px 8px; border-top: 1px solid var(--border);
-      font-size: 11px; color: var(--meta);
+      font-size: var(--text-2xs); color: var(--meta);
     }
     .shot-foot .icon { width: 12px; height: 12px; }
 
@@ -258,10 +262,10 @@
       border-top: 1px solid var(--border-soft); text-align: center;
     }
 
-    /* 进行中条幅 */
+    /* 进行中条幅 —— 全屏唯一彩色焦点(蓝) */
     .running-strip {
       display: flex; align-items: center; gap: var(--space-2);
-      margin-bottom: var(--space-5);
+      margin-bottom: var(--space-3);
       padding: var(--space-2) var(--space-3);
       border-radius: var(--radius-md);
       background: var(--accent-weak); color: var(--accent-text);
@@ -270,16 +274,36 @@
     .running-strip .icon { width: 15px; height: 15px; }
     .running-strip .grow { color: var(--accent-text); }
 
+    /* 次要指标条:中性降权(灰底/灰文/漏斗),不与进行中蓝条争夺焦点 */
+    .skip-strip {
+      display: flex; align-items: flex-start; gap: var(--space-2);
+      margin-bottom: var(--space-5);
+      padding: var(--space-2) var(--space-3);
+      border-radius: var(--radius-md);
+      background: var(--bg-sunken);
+      font-size: var(--text-sm); color: var(--muted);
+      line-height: var(--leading-snug);
+    }
+    .skip-strip .icon { width: 15px; height: 15px; flex-shrink: 0; margin-top: 1px; color: var(--muted); }
+    .skip-strip b { color: var(--fg-2); font-weight: var(--weight-emphasis); font-variant-numeric: tabular-nums; }
+    /* 仅「N 人没成」半句在确有失败时标红,其余维持中性 */
+    .skip-strip .fail-clause { color: var(--warn); }
+    .skip-strip .fail-clause b { color: var(--warn); }
+
     /* 错误类型分布(问题排查 modal):人话升为主标题,错误码降为灰小字 */
     .err-dist { display: flex; flex-direction: column; gap: var(--space-3); }
-    .err-row { display: grid; grid-template-columns: minmax(0,1fr) 96px 36px; align-items: center; gap: var(--space-3); }
+    /* 进度条补百分比标签:列 = 描述 | 条 | 百分比 | 次数 */
+    .err-row { display: grid; grid-template-columns: minmax(0,1fr) 84px 40px 28px; align-items: center; gap: var(--space-3); }
     .err-row .er-desc { font-size: var(--text-base); color: var(--fg); }
-    .err-row .er-code { display: block; font-family: var(--font-mono); font-size: 11px; color: var(--meta); margin-top: 2px; }
+    .err-row .er-code { display: block; font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--meta); margin-top: 2px; }
+    .err-row .er-pct { text-align: right; font-variant-numeric: tabular-nums; font-size: var(--text-xs); color: var(--muted); }
     .err-row .er-count { text-align: right; font-variant-numeric: tabular-nums; font-weight: var(--weight-announce); color: var(--fg); }
 
     @media (prefers-reduced-motion: reduce) {
       .ev.is-active .ev-node::after,
-      .ev.is-active .ev-title::after { animation: none; }
+      .ev.is-active .ev-title::after,
+      .status-dot.running::before { animation: none; }
+      .ev-fail-toggle .chev { transition: none; }
     }
 
     /* 窄窗:列表与详情垂直堆叠时简单回退(本应用固定 1180,作兜底) */
@@ -297,15 +321,15 @@
       </div>
       <div class="titlebar-title">寻源助手 — 运行记录</div>
       <div class="titlebar-right">
-        <button class="icon-btn" type="button" id="emptyDemoBtn" aria-label="清空演示数据" title="清空演示数据">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+        <button class="icon-btn" type="button" id="emptyDemoBtn" aria-label="切换到空态预览(可一键恢复)" title="切换到空态预览(可一键恢复)">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
         </button>
         <button class="icon-btn" type="button" aria-label="控制台(助手动作时间线)" title="控制台">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
         </button>
-        <button class="icon-btn" type="button" aria-label="设置" title="设置">
+        <a class="icon-btn" aria-label="设置" title="设置" href="settings.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        </button>
+        </a>
       </div>
     </header>
 
@@ -434,12 +458,12 @@
                 </button>
               </div>
             </div>
-            <div class="runlist-scroll" id="runScroll">
+            <div class="runlist-scroll" id="runScroll" role="listbox" aria-label="运行记录">
 
               <div class="run-day-label">今天 · 5 月 30 日</div>
 
               <!-- 进行中 run -->
-              <button class="run-card is-active" type="button" data-run="r1" data-type="source">
+              <button class="run-card is-active" type="button" data-run="r1" data-type="source" role="option" aria-selected="true" aria-controls="detailPanel">
                 <div class="run-top">
                   <span class="type-pill type-source">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -456,7 +480,7 @@
                 </div>
               </button>
 
-              <button class="run-card" type="button" data-run="r2" data-type="follow">
+              <button class="run-card" type="button" data-run="r2" data-type="follow" role="option" aria-selected="false" aria-controls="detailPanel">
                 <div class="run-top">
                   <span class="type-pill type-follow">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z"/></svg>
@@ -471,7 +495,7 @@
                 </div>
               </button>
 
-              <button class="run-card" type="button" data-run="r3" data-type="source">
+              <button class="run-card" type="button" data-run="r3" data-type="source" role="option" aria-selected="false" aria-controls="detailPanel">
                 <div class="run-top">
                   <span class="type-pill type-source">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -487,7 +511,7 @@
                 </div>
               </button>
 
-              <button class="run-card" type="button" data-run="r4" data-type="recon">
+              <button class="run-card" type="button" data-run="r4" data-type="recon" role="option" aria-selected="false" aria-controls="detailPanel">
                 <div class="run-top">
                   <span class="type-pill type-recon">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-5"/></svg>
@@ -504,7 +528,7 @@
 
               <div class="run-day-label">昨天 · 5 月 29 日</div>
 
-              <button class="run-card" type="button" data-run="r5" data-type="source">
+              <button class="run-card" type="button" data-run="r5" data-type="source" role="option" aria-selected="false" aria-controls="detailPanel">
                 <div class="run-top">
                   <span class="type-pill type-source">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -520,7 +544,7 @@
                 </div>
               </button>
 
-              <button class="run-card" type="button" data-run="r6" data-type="source">
+              <button class="run-card" type="button" data-run="r6" data-type="source" role="option" aria-selected="false" aria-controls="detailPanel">
                 <div class="run-top">
                   <span class="type-pill type-source">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -536,7 +560,7 @@
                 </div>
               </button>
 
-              <button class="run-card" type="button" data-run="r7" data-type="follow">
+              <button class="run-card" type="button" data-run="r7" data-type="follow" role="option" aria-selected="false" aria-controls="detailPanel">
                 <div class="run-top">
                   <span class="type-pill type-follow">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z"/></svg>
@@ -561,7 +585,7 @@
           </section>
 
           <!-- ── 右:事件流详情 ── -->
-          <section class="detail" aria-label="任务事件详情">
+          <section class="detail" id="detailPanel" aria-label="任务事件详情">
             <!-- 详情头 -->
             <div class="detail-head" id="detailHead">
               <div class="row-between">
@@ -603,12 +627,10 @@
                 <span class="grow">正在帮你打招呼 · 19 / 30 位候选人</span>
               </div>
 
-              <!-- 次要指标:筛选跳过 / 失败,降权放到时间线顶部 banner -->
-              <div class="banner banner-warn" id="secondaryStrip" style="margin-bottom:var(--space-5)">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                <div class="banner-body">
-                  <div class="text-sm">本次有 <b>5</b> 人按你的条件跳过、<b>1</b> 人没成(已自动跳过,不影响其他候选人)。下面是完整过程。</div>
-                </div>
+              <!-- 次要指标:筛选跳过 / 失败 —— 中性降权(漏斗 + 灰),不与进行中蓝条争焦点;仅「没成」半句在确有失败时标红 -->
+              <div class="skip-strip" id="secondaryStrip">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+                <div class="skip-body">本次按你的条件跳过 <b>5</b> 人,<span class="fail-clause">其中 <b>1</b> 人没成</span>(已自动跳过,不影响其他候选人)。下面是完整过程。</div>
               </div>
 
               <div class="timeline" id="timeline">
@@ -732,7 +754,7 @@
                     <span class="ev-title">开始帮你找人</span>
                     <span class="ev-time">14:30:00</span>
                   </div>
-                  <div class="ev-sub">今天还能打招呼 86 次、要简历 22 次,额度充足。一切就绪,这就开始。</div>
+                  <div class="ev-sub">今天的额度还很充足,会按你设的节奏慢慢来。一切就绪,这就开始。</div>
                 </div>
 
               </div>
@@ -785,7 +807,7 @@
       </div>
       <div class="modal-body" style="padding-top:0">
         <div class="card" style="box-shadow:none; background:var(--bg-sunken)">
-          <div class="log-line ok"><span class="log-time">14:30:00</span><span class="log-tag">开始</span><span class="log-msg">开始处理「高级前端工程师」,今天还能打招呼 86 次、要简历 22 次</span></div>
+          <div class="log-line ok"><span class="log-time">14:30:00</span><span class="log-tag">开始</span><span class="log-msg">开始处理「高级前端工程师」,今天额度充足,按设定的节奏开始</span></div>
           <div class="log-line info"><span class="log-time">14:30:38</span><span class="log-tag">列表</span><span class="log-msg">打开候选人列表(上海 · 3–5 年 · React),共找到 30 人</span></div>
           <div class="log-line warn"><span class="log-time">14:31:52</span><span class="log-tag">跳过</span><span class="log-msg">按条件跳过 5 人:3 人近 7 天已打过招呼、1 人期望薪资超 45K、1 人半年没上线</span></div>
           <div class="log-line info"><span class="log-time">14:32:47</span><span class="log-tag">打招呼</span><span class="log-msg">向张明轩(美团)用「岗位匹配」开场白打招呼,已送达</span></div>
@@ -802,7 +824,7 @@
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
           在访达中查看
         </button>
-        <button class="btn btn-primary btn-sm" type="button" data-close-modal>
+        <button class="btn btn-secondary btn-sm" type="button" data-close-modal>
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           导出记录
         </button>
@@ -834,7 +856,8 @@
               <div class="er-desc">点「要简历」后对方一直没确认</div>
               <span class="er-code">ERR_DIALOG_TIMEOUT</span>
             </div>
-            <div class="progress warn"><span class="bar" style="width:100%"></span></div>
+            <div class="progress warn" role="img" aria-label="占没成情况 50%"><span class="bar" style="width:100%"></span></div>
+            <span class="er-pct">50%</span>
             <span class="er-count">3</span>
           </div>
           <div class="err-row">
@@ -842,7 +865,8 @@
               <div class="er-desc">动作太快,对方今日已达上限</div>
               <span class="er-code">ERR_RATE_LIMITED</span>
             </div>
-            <div class="progress warn"><span class="bar" style="width:33%"></span></div>
+            <div class="progress warn" role="img" aria-label="占没成情况 17%"><span class="bar" style="width:33%"></span></div>
+            <span class="er-pct">17%</span>
             <span class="er-count">1</span>
           </div>
           <div class="err-row">
@@ -850,7 +874,8 @@
               <div class="er-desc">BOSS 登录过期,需要重新扫码</div>
               <span class="er-code">ERR_LOGIN_REQUIRED</span>
             </div>
-            <div class="progress warn"><span class="bar" style="width:33%"></span></div>
+            <div class="progress warn" role="img" aria-label="占没成情况 17%"><span class="bar" style="width:33%"></span></div>
+            <span class="er-pct">17%</span>
             <span class="er-count">1</span>
           </div>
           <div class="err-row">
@@ -858,7 +883,8 @@
               <div class="er-desc">这位候选人已被对方撤下</div>
               <span class="er-code">ERR_TARGET_GONE</span>
             </div>
-            <div class="progress warn"><span class="bar" style="width:33%"></span></div>
+            <div class="progress warn" role="img" aria-label="占没成情况 17%"><span class="bar" style="width:33%"></span></div>
+            <span class="er-pct">17%</span>
             <span class="er-count">1</span>
           </div>
         </div>
@@ -877,11 +903,75 @@
     </div>
   </div>
 
+  <!-- ── 停止运行 · 二次确认 modal(不可逆动作 + 后果说明) ── -->
+  <div class="modal-overlay" id="stopModal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="stopModalTitle" aria-describedby="stopModalDesc">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="modal-title">
+          <h3 id="stopModalTitle">确定停止这次寻源吗?</h3>
+        </div>
+        <button class="icon-btn" type="button" data-close-modal aria-label="关闭">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="stopModalDesc" class="text-sm" style="color:var(--fg-2);line-height:var(--leading-body)">已完成的 14 次打招呼、3 份简历会保留;剩余 11 位本次不再处理,可稍后重新开启计划。</p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-secondary btn-sm" type="button" data-close-modal>继续运行</button>
+        <button class="btn btn-danger btn-sm" type="button" id="stopConfirmBtn">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+          停止
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 全局 toast(空态预览撤销 / 停止确认) ── -->
+  <div class="toast" id="logsToast" role="status" aria-live="polite">
+    <span class="toast-ic"></span>
+    <span class="toast-msg"></span>
+    <button class="toast-undo" type="button" hidden style="margin-left:var(--space-2);background:none;border:0;color:#fff;font-weight:var(--weight-announce);text-decoration:underline;cursor:pointer;padding:0;font:inherit">点此恢复</button>
+  </div>
+
   <script src="../assets/app.js" defer></script>
   <script>
     /* ── 页面专属交互:run 切换 / 失败展开 / 类型筛选 / 加载更多 / 空态演示 ── */
     (function () {
       "use strict";
+
+      /* ── toast(共用):msg + 图标变体 + 可选撤销回调 ── */
+      var toastEl = document.getElementById("logsToast");
+      var toastMsg = toastEl ? toastEl.querySelector(".toast-msg") : null;
+      var toastIc = toastEl ? toastEl.querySelector(".toast-ic") : null;
+      var toastUndo = toastEl ? toastEl.querySelector(".toast-undo") : null;
+      var toastTimer = null;
+      var ICON_INFO = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>';
+
+      function hideToast() {
+        if (!toastEl) return;
+        toastEl.classList.remove("is-show");
+        if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+      }
+      function showToast(msg, variant, onUndo) {
+        if (!toastEl) return;
+        toastEl.classList.remove("is-on", "is-off", "is-warn", "is-danger");
+        if (variant) toastEl.classList.add(variant);
+        if (toastIc) toastIc.innerHTML = ICON_INFO;
+        if (toastMsg) toastMsg.textContent = msg;
+        if (toastUndo) {
+          if (typeof onUndo === "function") {
+            toastUndo.hidden = false;
+            toastUndo.onclick = function () { onUndo(); hideToast(); };
+          } else {
+            toastUndo.hidden = true;
+            toastUndo.onclick = null;
+          }
+        }
+        toastEl.classList.add("is-show");
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(hideToast, onUndo ? 6000 : 3200);
+      }
 
       /* 每个 run 的详情数据(切换右侧用)。进行中 run = r1,默认展示。 */
       var RUNS = {
@@ -935,7 +1025,9 @@
         var data = RUNS[id];
         if (!data) return;
         document.querySelectorAll(".run-card").forEach(function (c) {
-          c.classList.toggle("is-active", c === btn);
+          var on = c === btn;
+          c.classList.toggle("is-active", on);
+          if (c.hasAttribute("aria-selected")) c.setAttribute("aria-selected", String(on));
         });
 
         detailTitle.textContent = data.title;
@@ -953,17 +1045,23 @@
                  '</span><span class="m-label">' + m[1] + '</span></div>';
         }).join("");
 
-        /* 次要指标(跳过 / 没成)迁到时间线顶部 banner;全为 0 时隐藏 */
+        /* 次要指标(跳过 / 没成)迁到时间线顶部中性条;全为 0 时隐藏。
+           仅「没成」半句在 fail>0 时标红,跳过维持中性。 */
         var skip = data.metrics[2] ? data.metrics[2][0] : "0";
         var fail = data.metrics[3] ? data.metrics[3][0] : "0";
-        var skipLabel = data.metrics[2] ? data.metrics[2][1] : "跳过";
+        var hasSkip = skip !== "0" && skip !== "";
+        var hasFail = fail !== "0" && fail !== "";
         if (secondaryStrip) {
-          var hasNote = (skip !== "0" && skip !== "") || (fail !== "0" && fail !== "");
+          var hasNote = hasSkip || hasFail;
           secondaryStrip.classList.toggle("hidden", !hasNote);
-          if (hasNote) {
-            secondaryStrip.querySelector(".banner-body").innerHTML =
-              '<div class="text-sm">本次有 <b>' + skip + '</b> 人' + skipLabel +
-              '、<b>' + fail + '</b> 人没成(已自动跳过,不影响其他候选人)。下面是完整过程。</div>';
+          var body = secondaryStrip.querySelector(".skip-body");
+          if (hasNote && body) {
+            var html = "本次按你的条件跳过 <b>" + (hasSkip ? skip : "0") + "</b> 人";
+            if (hasFail) {
+              html += ',<span class="fail-clause">其中 <b>' + fail + "</b> 人没成</span>";
+            }
+            html += "(已自动跳过,不影响其他候选人)。下面是完整过程。";
+            body.innerHTML = html;
           }
         }
 
@@ -975,14 +1073,17 @@
           // 把活动事件的脉冲/进行中样式去掉
           var act = tl.querySelector(".ev.is-active");
           if (act) act.classList.remove("is-active");
-          // 在顶部插一条该 run 的「已结束」摘要(若尚未插入)
+          // 在顶部插一条该 run 的「已结束」摘要(若尚未插入)。
+          // 用 meta 里的结束时间做得体占位,不出现「演示 / 示例」字样。
           if (!tl.querySelector(".ev.synthetic")) {
+            var endTime = (data.meta.match(/(\d{1,2}:\d{2})/) || [])[1] || "";
             var ev = document.createElement("div");
             ev.className = "ev is-ok synthetic";
             ev.innerHTML =
               '<span class="ev-node"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>' +
-              '<div class="ev-head"><span class="ev-stage">结束</span><span class="ev-title">任务已结束 · ' + data.title + '</span><span class="ev-time">见下方</span></div>' +
-              '<div class="ev-sub">已切换到该任务。下方为该次运行的完整事件流(演示中沿用同一份示例时间线)。</div>';
+              '<div class="ev-head"><span class="ev-stage">结束</span><span class="ev-title">任务已结束 · ' + data.title + '</span>' +
+              (endTime ? '<span class="ev-time">' + endTime + '</span>' : '') + '</div>' +
+              '<div class="ev-sub">这次运行已结束,下面是它的完整过程。</div>';
             tl.insertBefore(ev, tl.firstChild);
           }
         } else {
@@ -1015,47 +1116,47 @@
       /* 类型筛选 chip —— 过滤左侧 run 列表 */
       var chips = document.querySelectorAll(".chip[data-type]");
       var runCount = document.getElementById("runCount");
+
+      function activeType() {
+        var a = document.querySelector(".chip.is-active");
+        return a ? a.getAttribute("data-type") : "all";
+      }
+      /* 共用:按当前激活 chip(可叠加搜索词)过滤全部 run-card,隐藏空日期标签,
+         返回可见条数 —— 供 chip / 搜索 / 加载更多 三处共用,runCount 实时算而非写死。 */
+      function applyFilter() {
+        var type = activeType();
+        var q = (search ? search.value : "").trim().toLowerCase();
+        var shown = 0;
+        document.querySelectorAll(".run-card").forEach(function (card) {
+          var typeMatch = type === "all" || card.getAttribute("data-type") === type;
+          var textMatch = q === "" || card.textContent.toLowerCase().indexOf(q) !== -1;
+          var match = typeMatch && textMatch;
+          card.style.display = match ? "" : "none";
+          if (match) shown++;
+        });
+        document.querySelectorAll(".run-day-label").forEach(function (label) {
+          var sib = label.nextElementSibling, anyVisible = false;
+          while (sib && sib.classList.contains("run-card")) {
+            if (sib.style.display !== "none") anyVisible = true;
+            sib = sib.nextElementSibling;
+          }
+          label.style.display = anyVisible ? "" : "none";
+        });
+        runCount.textContent = shown + " 条";
+        return shown;
+      }
+
       chips.forEach(function (chip) {
         chip.addEventListener("click", function () {
           chips.forEach(function (c) { c.classList.remove("is-active"); });
           chip.classList.add("is-active");
-          var type = chip.getAttribute("data-type");
-          var shown = 0;
-          document.querySelectorAll(".run-card").forEach(function (card) {
-            var match = type === "all" || card.getAttribute("data-type") === type;
-            card.style.display = match ? "" : "none";
-            if (match) shown++;
-          });
-          /* 日期分组标签:若该组下无可见卡片则隐藏 */
-          document.querySelectorAll(".run-day-label").forEach(function (label) {
-            var sib = label.nextElementSibling, anyVisible = false;
-            while (sib && sib.classList.contains("run-card")) {
-              if (sib.style.display !== "none") anyVisible = true;
-              sib = sib.nextElementSibling;
-            }
-            label.style.display = anyVisible ? "" : "none";
-          });
-          runCount.textContent = shown + " 条";
+          applyFilter();
         });
       });
 
-      /* 搜索 —— 按岗位 / 摘要文本过滤 */
+      /* 搜索 —— 按岗位 / 摘要文本过滤(复用 applyFilter,与类型 chip 叠加) */
       var search = document.getElementById("runSearch");
-      search.addEventListener("input", function () {
-        var q = search.value.trim().toLowerCase();
-        var shown = 0;
-        document.querySelectorAll(".run-card").forEach(function (card) {
-          var typeOk = card.style.display !== "none" ||
-                       document.querySelector(".chip.is-active").getAttribute("data-type") === "all";
-          var activeType = document.querySelector(".chip.is-active").getAttribute("data-type");
-          var typeMatch = activeType === "all" || card.getAttribute("data-type") === activeType;
-          var text = card.textContent.toLowerCase();
-          var match = typeMatch && (q === "" || text.indexOf(q) !== -1);
-          card.style.display = match ? "" : "none";
-          if (match) shown++;
-        });
-        runCount.textContent = shown + " 条";
-      });
+      search.addEventListener("input", applyFilter);
 
       /* 加载更多 —— loading → 追加更早记录 */
       var loadBtn = document.getElementById("loadMoreBtn");
@@ -1081,14 +1182,21 @@
             b.type = "button";
             b.setAttribute("data-run", "older" + i);
             b.setAttribute("data-type", o.type);
+            b.setAttribute("role", "option");
+            b.setAttribute("aria-selected", "false");
+            b.setAttribute("aria-controls", "detailPanel");
             b.innerHTML =
               '<div class="run-top"><span class="type-pill ' + TYPE_CLASS[o.type] + '">' + TYPE_ICON[o.type] + o.typeLabel + '</span>' +
               '<span class="run-time">' + o.time + '</span></div>' +
               '<div class="run-job">' + o.job + '</div>' +
               '<div class="run-summary">' + o.summary + '</div>';
             b.addEventListener("click", function () {
-              document.querySelectorAll(".run-card").forEach(function (c) { c.classList.remove("is-active"); });
+              document.querySelectorAll(".run-card").forEach(function (c) {
+                c.classList.remove("is-active");
+                if (c.hasAttribute("aria-selected")) c.setAttribute("aria-selected", "false");
+              });
               b.classList.add("is-active");
+              b.setAttribute("aria-selected", "true");
             });
             frag.appendChild(b);
           });
@@ -1096,28 +1204,43 @@
           scroll.insertBefore(frag, row);
           loadBtn.parentNode.removeChild(loadBtn);
           loaded = true;
-          var rc = document.getElementById("runCount");
-          rc.textContent = "20 条";
+          /* 新卡继承当前激活 chip 的过滤,runCount 实时计算(不写死 20) */
+          applyFilter();
         }, 900);
       });
 
-      /* 空态演示:清空 / 恢复 */
+      /* 空态预览:切到空态 / 恢复(非破坏性,toast 给撤销出路) */
       var emptyBtn = document.getElementById("emptyDemoBtn");
       var restoreBtn = document.getElementById("restoreDemoBtn");
       var emptyState = document.getElementById("emptyState");
       var split = document.querySelector(".logs-split:not(#emptyState)");
-      emptyBtn.addEventListener("click", function () {
+
+      function showEmpty() {
         split.classList.add("hidden");
         emptyState.classList.remove("hidden");
-      });
-      restoreBtn.addEventListener("click", function () {
+      }
+      function restore() {
         emptyState.classList.add("hidden");
         split.classList.remove("hidden");
+      }
+      emptyBtn.addEventListener("click", function () {
+        showEmpty();
+        showToast("已切到空态预览", "is-off", restore);
+      });
+      restoreBtn.addEventListener("click", function () {
+        restore();
+        hideToast();
       });
 
-      /* 停止进行中 run —— 演示状态切换 */
+      /* 停止进行中 run —— 走二次确认 modal,确认后才真正停止(不可逆动作 + 后果说明) */
       var stopBtn = document.getElementById("stopRunBtn");
+      var stopConfirmBtn = document.getElementById("stopConfirmBtn");
+
       stopBtn.addEventListener("click", function () {
+        if (window.AppShell && window.AppShell.openModal) window.AppShell.openModal("stopModal");
+      });
+
+      function doStopRun() {
         runningStrip.classList.add("hidden");
         var act = document.querySelector(".ev.is-active");
         if (act) {
@@ -1137,7 +1260,17 @@
         }
         stopBtn.disabled = true;
         stopBtn.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> 已停止';
-      });
+      }
+
+      if (stopConfirmBtn) {
+        stopConfirmBtn.addEventListener("click", function () {
+          if (window.AppShell && window.AppShell.closeModal) {
+            window.AppShell.closeModal(document.getElementById("stopModal"));
+          }
+          doStopRun();
+          showToast("已停止这次寻源 · 完成的成果已保留", "is-off");
+        });
+      }
     })();
   </script>
   <script>

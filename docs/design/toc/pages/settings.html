@@ -24,7 +24,7 @@
     /* 二级竖排导航 —— 不与左侧主侧边栏混淆,克制的文字按钮 */
     .settings-nav {
       position: sticky;
-      top: calc(var(--space-6) + 4px);
+      top: var(--sticky-top);
       display: flex;
       flex-direction: column;
       gap: 1px;
@@ -58,13 +58,16 @@
     .snav-item .icon { width: 16px; height: 16px; color: var(--muted); flex-shrink: 0; transition: color var(--motion-fast) var(--ease-standard); }
     .snav-item:hover { background: var(--surface-hover); color: var(--fg); }
     .snav-item:hover .icon { color: var(--fg-2); }
+    .snav-item:active { background: var(--surface-active); transition-duration: var(--motion-instant); }
     .snav-item:focus-visible { outline: none; box-shadow: var(--focus-ring); }
     .snav-item .snav-flag {
       margin-left: auto;
       width: 6px; height: 6px; border-radius: 50%;
       background: var(--danger-fill);
       flex-shrink: 0;
+      transition: opacity var(--motion-base) var(--ease-standard);
     }
+    .snav-item .snav-flag.is-cleared { opacity: 0; }
     .snav-item.is-active {
       background: var(--accent-weak);
       color: var(--accent-text);
@@ -74,17 +77,27 @@
     /* 内容面板:每个 tab 一段 */
     .settings-panel { display: none; }
     .settings-panel.is-active { display: block; animation: panel-fade var(--motion-base) var(--ease-out); }
+    /* tabpanel 获得焦点时不画默认框,靠面板内首个可交互元素承载焦点 */
+    .settings-panel:focus { outline: none; }
+    .settings-panel:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--radius-sm); }
     @keyframes panel-fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+    @media (prefers-reduced-motion: reduce) {
+      .settings-panel.is-active { animation: none; }
+    }
 
     .settings-panel > h2 {
       font-size: var(--text-lg);
       margin-bottom: 3px;
     }
+    /* 面板导语:比行级 .set-desc 拉开一档 —— 略大字号 + 更深前景 */
     .panel-lead {
-      font-size: var(--text-sm);
-      color: var(--muted);
+      font-size: var(--text-md);
+      color: var(--fg-2);
+      line-height: var(--leading-snug);
       margin-bottom: var(--space-5);
+      max-width: 64ch;
     }
+    .panel-lead .link { font-size: inherit; }
 
     /* 设置组:白底面板 + 分隔行 —— 增呼吸感 */
     .set-card { margin-bottom: var(--space-6); }
@@ -100,6 +113,11 @@
     .set-row .set-label { font-size: var(--text-base); font-weight: var(--weight-emphasis); color: var(--fg); display: flex; align-items: center; gap: var(--space-2); }
     .set-row .set-desc { font-size: var(--text-sm); color: var(--muted); margin-top: 3px; line-height: var(--leading-snug); }
     .set-row .set-aside { flex-shrink: 0; display: flex; align-items: center; gap: var(--space-2); }
+    /* 整行承载开关:行 hover 轻反馈,label 包住主区把点击转发给开关 */
+    .set-row.is-toggle-row { cursor: pointer; transition: background-color var(--motion-fast) var(--ease-standard); }
+    .set-row.is-toggle-row:hover { background: var(--surface-hover); }
+    .set-row.is-toggle-row .set-main { cursor: pointer; }
+    .set-row.is-toggle-row .set-aside { cursor: pointer; }
 
     /* 卡片小标题条 —— 去灰底,仅留下边线 */
     .set-card-head {
@@ -113,20 +131,20 @@
       color: var(--fg); font-size: var(--text-base);
       text-transform: none; letter-spacing: 0;
     }
-    /* 16px 彩色图标 —— 与侧边 avatar c1/c2/c3 调色对齐 */
+    /* 卡头图标统一中性 —— 单一规则,靠 section-label 文字分组(更 Linear)。
+       仅保留两处真·领域语义破例:BOSS 绿 / AI 紫,集中收口到 app.css 的 --c-boss / --c-ai;
+       账号、数据等一律 --muted,消除「数据位置」误用账号蓝的问题。 */
     .set-card-head .icon { width: 16px; height: 16px; color: var(--muted); }
-    .set-card-head.ic-account .icon { color: var(--accent); }     /* 账号蓝 = c1 */
-    .set-card-head.ic-boss    .icon { color: #16A34A; }            /* BOSS 绿 = c2 */
-    .set-card-head.ic-ai      .icon { color: #7C3AED; }            /* AI 紫  = c3 */
+    .set-card-head.ic-boss .icon { color: var(--c-boss); }   /* BOSS 来源域:绿 */
+    .set-card-head.ic-ai   .icon { color: var(--c-ai); }     /* AI 评分域:紫 */
     .set-card-head .head-aside { margin-left: auto; display: flex; align-items: center; gap: var(--space-2); }
 
-    /* 头像编辑块 */
-    .avatar-edit { display: flex; align-items: center; gap: var(--space-4); }
+    /* 昵称行左侧头像小预览 —— 随首字母自动取色,与输入框等高对齐 */
     .avatar-xl {
-      width: 56px; height: 56px; border-radius: var(--radius-md);
-      font-size: var(--text-xl); font-weight: var(--weight-announce);
+      width: 34px; height: 34px; border-radius: var(--radius-md);
+      font-size: var(--text-md); font-weight: var(--weight-announce);
       display: inline-flex; align-items: center; justify-content: center;
-      color: #fff; flex-shrink: 0; user-select: none;
+      color: var(--on-accent); flex-shrink: 0; user-select: none;
     }
 
     /* 字段宽度约束 */
@@ -156,6 +174,30 @@
     .inline-status.ok { color: var(--success); }
     .inline-status.err { color: var(--danger); }
     .inline-status.busy { color: var(--muted); }
+
+    /* 自动保存内联状态(昵称行)—— 替代显式「保存」按钮 */
+    .save-inline {
+      display: inline-flex; align-items: center; gap: 5px;
+      font-size: var(--text-sm); font-weight: var(--weight-emphasis);
+      min-width: 64px;
+      opacity: 0;
+      transition: opacity var(--motion-base) var(--ease-standard);
+    }
+    .save-inline.is-show { opacity: 1; }
+    .save-inline .icon { width: 14px; height: 14px; }
+    .save-inline.ok    { color: var(--success); }
+    .save-inline.busy  { color: var(--muted); }
+    .save-inline.retry { color: var(--danger); cursor: pointer; }
+    .save-inline.retry:hover { text-decoration: underline; text-underline-offset: 2px; }
+    .save-inline .spinner { width: 13px; height: 13px; }
+
+    /* 复制成功:迁移码容器短暂高亮 */
+    .path-box.copy-hit {
+      border-color: var(--success);
+      background: var(--success-weak);
+      transition: border-color var(--motion-base) var(--ease-standard),
+                  background-color var(--motion-base) var(--ease-standard);
+    }
 
     /* 折叠"高级"块 */
     .advanced { border-top: 1px solid var(--border-soft); }
@@ -196,13 +238,15 @@
     /* 迁移码仍用等宽强调可读性 */
     .path-box.is-code { font-family: var(--font-mono); }
 
-    /* 设备列表项 */
+    /* 设备列表项 —— 纵向 padding 对齐 .set-row(14px),节律统一 */
     .device-row {
       display: flex; align-items: center; gap: var(--space-3);
-      padding: var(--space-3) var(--space-5);
+      padding: 14px var(--space-5);
       border-bottom: 1px solid var(--border-soft);
     }
     .device-row:last-child { border-bottom: 0; }
+    /* 承载信息的设备/系统元信息提到 --muted(达 AA),纯装饰 hint 仍可留 --meta */
+    .device-row .text-meta { color: var(--muted); }
     .device-ico {
       width: 36px; height: 36px; border-radius: var(--radius-md);
       display: inline-flex; align-items: center; justify-content: center;
@@ -232,7 +276,8 @@
     }
     .sub-meta-grid > div { padding: var(--space-4) var(--space-5); border-right: 1px solid var(--border-soft); }
     .sub-meta-grid > div:last-child { border-right: 0; }
-    .sub-meta-grid .smg-label { font-size: var(--text-xs); color: var(--meta); margin-bottom: 4px; }
+    /* 承载信息的标签(到期日 / 剩余 / 订单号)提到 --muted 达 AA(4.6:1) */
+    .sub-meta-grid .smg-label { font-size: var(--text-xs); color: var(--muted); margin-bottom: 4px; }
     .sub-meta-grid .smg-value { font-size: var(--text-md); font-weight: var(--weight-announce); color: var(--fg); font-variant-numeric: tabular-nums; }
 
     /* 更新进度区 */
@@ -259,14 +304,12 @@
     .link { color: var(--accent-text); font-weight: var(--weight-emphasis); }
     .link:hover { text-decoration: underline; text-underline-offset: 2px; }
 
-    /* 「在个人中心管理会员」入口条 */
-    .manage-membership-link {
-      display: inline-flex; align-items: center; gap: 6px;
-      font-size: var(--text-sm); color: var(--accent-text);
-      font-weight: var(--weight-emphasis); text-decoration: none;
-    }
-    .manage-membership-link:hover { text-decoration: underline; }
-    .manage-membership-link .icon { width: 14px; height: 14px; }
+    /* 「上次校验」时间等承载信息的弱文本提到 --muted 达 AA */
+    .meta-info { color: var(--muted) !important; }
+
+    /* 原型演示开关:仅 body[data-proto] 下显示,生产构建去掉属性即隐藏 */
+    .proto-only { display: none; }
+    body[data-proto] .proto-only { display: flex; }
 
     @media (max-width: 920px) {
       .settings { grid-template-columns: 1fr; gap: var(--space-5); }
@@ -276,7 +319,7 @@
   </style>
 </head>
 
-<body data-page="settings">
+<body data-page="settings" data-proto>
   <div class="app">
     <!-- ── macOS 标题栏 ── -->
     <header class="titlebar">
@@ -288,9 +331,9 @@
         <button class="icon-btn" type="button" aria-label="控制台(助手动作时间线)" title="控制台">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
         </button>
-        <button class="icon-btn" type="button" aria-label="设置" title="设置" aria-current="page">
+        <a class="icon-btn" aria-label="设置" title="设置" aria-current="page" href="settings.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        </button>
+        </a>
       </div>
     </header>
 
@@ -368,43 +411,37 @@
       <div class="page-head">
         <div class="page-title">
           <h1>设置</h1>
-          <span class="page-sub">改动自动保存,无需手动确认</span>
-        </div>
-        <div class="page-actions">
-          <a class="manage-membership-link" href="account.html#membership">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 8.7l5.4-.8Z"/></svg>
-            在个人中心管理会员
-          </a>
+          <span class="page-sub">改动自动保存 · 部分操作需在弹窗中确认</span>
         </div>
       </div>
 
       <div class="page-body">
         <div class="settings">
-          <!-- ── 二级竖排导航(订阅提至第三位,压到 5 个) ── -->
-          <nav class="settings-nav" aria-label="设置分类">
-            <div class="snav-group">账号</div>
-            <button class="snav-item is-active" type="button" data-stab="account">
+          <!-- ── 二级竖排导航 = 真 tablist(订阅提至第三位,压到 5 个) ── -->
+          <nav class="settings-nav" role="tablist" aria-orientation="vertical" aria-label="设置分类">
+            <div class="snav-group" role="presentation">账号</div>
+            <button class="snav-item is-active" type="button" role="tab" id="stab-account" data-stab="account" aria-controls="spanel-account" aria-selected="true" tabindex="0">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-3.3 3.6-5 8-5s8 1.7 8 5"/></svg>
               账号
             </button>
-            <button class="snav-item" type="button" data-stab="boss">
+            <button class="snav-item" type="button" role="tab" id="stab-boss" data-stab="boss" aria-controls="spanel-boss" aria-selected="false" tabindex="-1">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 4l9 5.5"/><path d="M5 11v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/><path d="M9 19v-5h6v5"/></svg>
               BOSS 账号
             </button>
-            <button class="snav-item" type="button" data-stab="sub">
+            <button class="snav-item" type="button" role="tab" id="stab-sub" data-stab="sub" aria-controls="spanel-sub" aria-selected="false" tabindex="-1">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 8.7l5.4-.8Z"/></svg>
               订阅与授权
             </button>
 
-            <div class="snav-group">智能与系统</div>
-            <button class="snav-item" type="button" data-stab="llm">
+            <div class="snav-group" role="presentation">智能与系统</div>
+            <button class="snav-item" type="button" role="tab" id="stab-llm" data-stab="llm" aria-controls="spanel-llm" aria-selected="false" tabindex="-1">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a4 4 0 0 0-4 4 3.5 3.5 0 0 0-2 6.4A3.5 3.5 0 0 0 9 19a3 3 0 0 0 6 0 3.5 3.5 0 0 0 3-5.6A3.5 3.5 0 0 0 16 7a4 4 0 0 0-4-4Z"/><path d="M12 7v12"/></svg>
               AI 评分
             </button>
-            <button class="snav-item" type="button" data-stab="data">
+            <button class="snav-item" type="button" role="tab" id="stab-data" data-stab="data" aria-controls="spanel-data" aria-selected="false" tabindex="-1">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
               数据与更新
-              <span class="snav-flag" aria-label="有新版本"></span>
+              <span class="snav-flag" id="snav-flag-data" aria-label="有新版本"></span>
             </button>
           </nav>
 
@@ -414,37 +451,27 @@
           <div class="settings-content">
 
             <!-- ── 账号 ──────────────────────────────────────────────── -->
-            <section class="settings-panel is-active" data-spanel="account" aria-label="账号设置">
+            <section class="settings-panel is-active" id="spanel-account" data-spanel="account" role="tabpanel" aria-labelledby="stab-account" tabindex="0" aria-label="账号设置">
               <h2>账号</h2>
               <p class="panel-lead">这是你的云端产品账号(手机号),用来承载会员与跨设备同步,与 BOSS 直聘账号相互独立。</p>
 
               <div class="panel set-card">
-                <div class="set-card-head ic-account">
+                <div class="set-card-head">
                   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-3.3 3.6-5 8-5s8 1.7 8 5"/></svg>
                   <span class="section-label">个人资料</span>
                 </div>
 
-                <div class="set-row">
-                  <div class="set-main">
-                    <div class="set-label">头像</div>
-                    <div class="set-desc">用首字母色块,清爽又好认。</div>
-                  </div>
-                  <div class="set-aside">
-                    <div class="avatar-edit">
-                      <span class="avatar-xl avatar-round c1" id="avatar-preview">王</span>
-                    </div>
-                  </div>
-                </div>
-
+                <!-- 头像降级:不单列,作为昵称行左侧小预览(随首字母自动取色) -->
                 <div class="set-row">
                   <div class="set-main">
                     <div class="set-label">昵称</div>
-                    <div class="set-desc">显示在侧边栏与战报标题里。</div>
+                    <div class="set-desc">显示在侧边栏与战报标题里。头像用昵称首字母自动生成,改完即存。</div>
                   </div>
                   <div class="set-aside">
-                    <div class="row" style="gap: var(--space-2)">
-                      <input class="input w-input-md" id="nickname" type="text" value="王超" aria-label="昵称" />
-                      <button class="btn btn-secondary btn-sm" id="save-nick" type="button">保存</button>
+                    <div class="row" style="gap: var(--space-3)">
+                      <span class="avatar-xl avatar-round c1" id="avatar-preview" aria-hidden="true">王</span>
+                      <input class="input w-input-md" id="nickname" type="text" value="王超" aria-label="昵称" autocomplete="off" />
+                      <span class="save-inline" id="nick-saved" role="status" aria-live="polite"></span>
                     </div>
                   </div>
                 </div>
@@ -475,7 +502,7 @@
             </section>
 
             <!-- ── BOSS 账号(含 Chrome 连接) ──────────────────────── -->
-            <section class="settings-panel" data-spanel="boss" aria-label="BOSS 账号与连接设置">
+            <section class="settings-panel" id="spanel-boss" data-spanel="boss" role="tabpanel" aria-labelledby="stab-boss" tabindex="0" aria-label="BOSS 账号与连接设置">
               <h2>BOSS 账号</h2>
               <p class="panel-lead">寻源助手在你这台 Mac 的 Chrome 里,以你登录的 BOSS 身份操作。登录态由 BOSS 管理,异常时这里会提示。</p>
 
@@ -534,8 +561,8 @@
                 </div>
               </div>
 
-              <!-- 演示:模拟掉线/恢复 -->
-              <div class="text-meta text-xs row" style="gap: 6px; padding-left: 2px">
+              <!-- 演示:模拟掉线/恢复(原型专用,data-proto 隔离) -->
+              <div class="proto-only text-meta text-xs row" style="gap: 6px; padding-left: 2px">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:13px;height:13px"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
                 演示用:<button class="btn btn-ghost btn-sm" id="boss-toggle-state" type="button" style="height:auto;padding:2px 6px">切换"掉线 / 在线"状态</button>
               </div>
@@ -622,7 +649,7 @@
             </section>
 
             <!-- ── AI 评分 ───────────────────────────────────────────── -->
-            <section class="settings-panel" data-spanel="llm" aria-label="AI 评分设置">
+            <section class="settings-panel" id="spanel-llm" data-spanel="llm" role="tabpanel" aria-labelledby="stab-llm" tabindex="0" aria-label="AI 评分设置">
               <h2>AI 评分</h2>
               <p class="panel-lead">用 AI 给候选人评级(A / B / C)、判断是否匹配岗位。密钥只存在你这台 Mac 上,请求直连模型服务商,不经过我们的服务器。</p>
 
@@ -700,7 +727,7 @@
                   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m9 11 3 3 8-8"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
                   <span class="section-label">评分行为</span>
                 </div>
-                <div class="set-row">
+                <div class="set-row is-toggle-row" data-toggle-row>
                   <div class="set-main">
                     <div class="set-label">抓到简历后自动评级</div>
                     <div class="set-desc">每份新简历自动调用模型评 A / B / C 级,并给出命中点与红旗。</div>
@@ -729,7 +756,7 @@
             </section>
 
             <!-- ── 订阅与授权 ─────────────────────────────────────────── -->
-            <section class="settings-panel" data-spanel="sub" aria-label="订阅与授权设置">
+            <section class="settings-panel" id="spanel-sub" data-spanel="sub" role="tabpanel" aria-labelledby="stab-sub" tabindex="0" aria-label="订阅与授权设置">
               <h2>订阅与授权</h2>
               <p class="panel-lead">寻源助手按账号订阅,无需手动填激活码。最多在 2 台设备上登录同一授权。完整会员权益与对比可在<a class="link" href="account.html#membership">个人中心</a>查看。</p>
 
@@ -791,7 +818,7 @@
                   </div>
                   <div class="set-aside" style="text-align:right">
                     <div class="text-sm w-medium text-fg">上次校验</div>
-                    <div class="text-xs text-meta" style="margin-top:2px">2 小时前</div>
+                    <div class="text-xs meta-info" style="margin-top:2px">2 小时前</div>
                   </div>
                 </div>
               </div>
@@ -831,7 +858,7 @@
               </div>
 
               <div class="panel set-card">
-                <div class="set-row">
+                <div class="set-row is-toggle-row" data-toggle-row>
                   <div class="set-main">
                     <div class="set-label">到期前自动续费</div>
                     <div class="set-desc">到期前 3 天用绑定的支付方式自动续一年,避免寻源中断。可随时关闭。</div>
@@ -847,7 +874,7 @@
             </section>
 
             <!-- ── 数据与更新(合并 检查更新 + 数据与隐私) ─────────── -->
-            <section class="settings-panel" data-spanel="data" aria-label="数据与更新设置">
+            <section class="settings-panel" id="spanel-data" data-spanel="data" role="tabpanel" aria-labelledby="stab-data" tabindex="0" aria-label="数据与更新设置">
               <h2>数据与更新</h2>
               <p class="panel-lead">你的数据存在这台 Mac 上,不上传云端,完全由你掌控。应用更新会在后台悄悄检查。</p>
 
@@ -894,7 +921,7 @@
               </div>
 
               <div class="panel set-card">
-                <div class="set-row">
+                <div class="set-row is-toggle-row" data-toggle-row>
                   <div class="set-main">
                     <div class="set-label">自动下载更新</div>
                     <div class="set-desc">有新版本时静默下载好,下次重启应用时安装。</div>
@@ -906,7 +933,7 @@
                     </label>
                   </div>
                 </div>
-                <div class="set-row">
+                <div class="set-row is-toggle-row" data-toggle-row>
                   <div class="set-main">
                     <div class="set-label">接收测试版(Beta)</div>
                     <div class="set-desc">抢先体验新功能,稳定性可能略低。不建议日常寻源开启。</div>
@@ -922,7 +949,7 @@
 
               <div class="group-label">本机数据</div>
               <div class="panel set-card">
-                <div class="set-card-head ic-account">
+                <div class="set-card-head">
                   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
                   <span class="section-label">数据位置</span>
                 </div>
@@ -942,7 +969,7 @@
                       打开目录
                     </button>
                   </div>
-                  <div class="row text-meta text-xs" style="gap: var(--space-4)">
+                  <div class="row meta-info text-xs" style="gap: var(--space-4)">
                     <span class="row" style="gap: 5px"><span class="w-medium text-2">候选人</span> 128</span>
                     <span class="row" style="gap: 5px"><span class="w-medium text-2">简历文件</span> 96 份 · 214 MB</span>
                     <span class="row" style="gap: 5px"><span class="w-medium text-2">本地数据库</span> 38 MB</span>
@@ -1102,9 +1129,9 @@
         </div>
         <div class="field">
           <span class="field-label">迁移码</span>
-          <div class="path-box" style="font-size: var(--text-md); letter-spacing: 0.12em; justify-content: space-between">
-            <span class="grow text-fg w-strong" id="migrate-code" style="overflow: visible">7Q4K · 2BMP · 9XJ8</span>
-            <button class="btn btn-ghost btn-sm" id="copy-migrate" type="button">
+          <div class="path-box is-code" id="migrate-code-box" style="font-size: var(--text-md); letter-spacing: 0.12em; justify-content: space-between">
+            <span class="grow text-fg w-strong mono" id="migrate-code" style="overflow: visible">7Q4K · 2BMP · 9XJ8</span>
+            <button class="btn btn-secondary btn-sm" id="copy-migrate" type="button">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
               复制
             </button>
@@ -1195,18 +1222,66 @@
       const $ = (sel, root) => (root || document).querySelector(sel);
       const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
 
-      /* ── 二级 tab 切换 ─────────────────────────────────────────────── */
+      /* ── 二级导航 = 真 tablist(WAI-ARIA Authoring Practices) ───────── */
       const stabs = $$(".snav-item");
       const spanels = $$(".settings-panel");
-      function activateTab(key) {
-        stabs.forEach((t) => t.classList.toggle("is-active", t.getAttribute("data-stab") === key));
-        spanels.forEach((p) => p.classList.toggle("is-active", p.getAttribute("data-spanel") === key));
+      const dataFlag = $("#snav-flag-data");
+
+      function activateTab(key, opts) {
+        opts = opts || {};
+        stabs.forEach((t) => {
+          const on = t.getAttribute("data-stab") === key;
+          t.classList.toggle("is-active", on);
+          t.setAttribute("aria-selected", String(on));
+          t.tabIndex = on ? 0 : -1;
+          if (on && opts.focus) t.focus();
+        });
+        spanels.forEach((p) =>
+          p.classList.toggle("is-active", p.getAttribute("data-spanel") === key)
+        );
+        // 进入「数据与更新」即视为已查看新版本提示,淡出红点
+        if (key === "data" && dataFlag && !dataFlag.classList.contains("is-cleared")) {
+          dataFlag.classList.add("is-cleared");
+          dataFlag.removeAttribute("aria-label");
+        }
         const main = $(".main");
         if (main) main.scrollTop = 0;
       }
+
       stabs.forEach((t) =>
         t.addEventListener("click", () => activateTab(t.getAttribute("data-stab")))
       );
+
+      // 键盘:上/下移动并激活,Home/End 跳首尾(竖排 tablist 约定)
+      function focusTabByIndex(idx) {
+        const i = (idx + stabs.length) % stabs.length;
+        activateTab(stabs[i].getAttribute("data-stab"), { focus: true });
+      }
+      stabs.forEach((t, i) => {
+        t.addEventListener("keydown", (e) => {
+          let handled = true;
+          switch (e.key) {
+            case "ArrowDown": case "ArrowRight": focusTabByIndex(i + 1); break;
+            case "ArrowUp":   case "ArrowLeft":  focusTabByIndex(i - 1); break;
+            case "Home": focusTabByIndex(0); break;
+            case "End":  focusTabByIndex(stabs.length - 1); break;
+            default: handled = false;
+          }
+          if (handled) e.preventDefault();
+        });
+      });
+
+      /* ── 整行可点:把行点击转发到内部开关(忽略落在开关自身上的点击) ── */
+      $$("[data-toggle-row]").forEach((row) => {
+        const cb = row.querySelector('input[type="checkbox"]');
+        if (!cb) return;
+        row.addEventListener("click", (e) => {
+          // 点在 label/input 上时浏览器已原生切换,避免双切回
+          if (e.target.closest("label,input,button,a")) return;
+          cb.checked = !cb.checked;
+          cb.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+      });
 
       /* ── 通用:按钮 loading → 完成,然后复位 ──────────────────────── */
       function withLoading(btn, loadingText, doneText, opts) {
@@ -1234,19 +1309,56 @@
         }, opts.delay || 1100);
       }
       const okMark = `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`;
+      const warnMark = `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5"/><path d="M12 16h.01"/></svg>`;
 
-      /* ── 账号:保存昵称 ───────────────────────────────────────────── */
+      /* ── 账号:昵称自动保存(blur / 输入停顿即存,内联状态)──────── */
       const nickInput = $("#nickname");
-      $("#save-nick").addEventListener("click", function () {
-        withLoading(this, "保存中", `${okMark} 已保存`, {
-          delay: 700, doneHold: 1400,
-          onDone: () => {
-            const v = (nickInput.value || "王超").trim();
-            $("#avatar-preview").textContent = v.charAt(0) || "王";
-            const acc = $(".account-name");
-            if (acc) acc.textContent = v;
-          },
-        });
+      const nickSaved = $("#nick-saved");
+      let lastSavedNick = nickInput.value.trim();
+      let nickTimer = null;
+      let nickSaveSeq = 0;
+
+      function setNickStatus(state, html) {
+        nickSaved.className = "save-inline is-show " + state;
+        nickSaved.innerHTML = html;
+      }
+      function applyNick(v) {
+        const name = v || "王超";
+        $("#avatar-preview").textContent = name.charAt(0) || "王";
+        const acc = $(".account-name");
+        if (acc) acc.textContent = name;
+      }
+      function saveNick() {
+        const v = nickInput.value.trim();
+        if (v === lastSavedNick) return;               // 无变化不打扰
+        const seq = ++nickSaveSeq;
+        setNickStatus("busy", `<span class="spinner" aria-hidden="true"></span> 保存中`);
+        // 模拟本地写入(失败演示:留空昵称视为失败)
+        window.setTimeout(() => {
+          if (seq !== nickSaveSeq) return;             // 已被更晚一次保存取代
+          if (!v) {
+            setNickStatus("retry", `${warnMark} 未保存,点此重试`);
+            nickSaved.onclick = saveNick;
+            return;
+          }
+          nickSaved.onclick = null;
+          lastSavedNick = v;
+          applyNick(v);
+          setNickStatus("ok", `${okMark} 已保存`);
+          window.setTimeout(() => {
+            if (seq === nickSaveSeq) nickSaved.classList.remove("is-show");
+          }, 2200);
+        }, 600);
+      }
+      // 输入停顿 800ms 自动存;失焦立即存
+      nickInput.addEventListener("input", () => {
+        applyNick(nickInput.value.trim());            // 头像/侧栏即时跟随,存盘节流
+        window.clearTimeout(nickTimer);
+        nickTimer = window.setTimeout(saveNick, 800);
+      });
+      nickInput.addEventListener("blur", () => {
+        window.clearTimeout(nickTimer);
+        saveNick();
       });
 
       /* ── BOSS:模拟掉线 / 在线切换 ───────────────────────────────── */
@@ -1387,13 +1499,18 @@
         });
       });
 
-      /* ── 订阅:迁移码复制 ────────────────────────────────────────── */
+      /* ── 订阅:迁移码复制(按钮反馈 + 容器短暂高亮) ─────────────── */
+      const migrateBox = $("#migrate-code-box");
       $("#copy-migrate").addEventListener("click", function () {
         const code = $("#migrate-code").textContent.replace(/\s|·/g, "");
         if (navigator.clipboard) navigator.clipboard.writeText(code).catch(() => {});
         const orig = this.innerHTML;
         this.innerHTML = `${okMark} 已复制`;
-        window.setTimeout(() => { this.innerHTML = orig; }, 1600);
+        if (migrateBox) migrateBox.classList.add("copy-hit");
+        window.setTimeout(() => {
+          this.innerHTML = orig;
+          if (migrateBox) migrateBox.classList.remove("copy-hit");
+        }, 1600);
       });
 
       /* ── 检查更新:无更新 → 有更新 → 下载进度 → 重启 ─────────────── */
@@ -1413,6 +1530,11 @@
           checkBtn.innerHTML = orig;
           checkBtn.disabled = false;
           checkBtn.dataset.busy = "0";
+          // 检查更新完成即视为已知晓,清掉导航红点
+          if (dataFlag && !dataFlag.classList.contains("is-cleared")) {
+            dataFlag.classList.add("is-cleared");
+            dataFlag.removeAttribute("aria-label");
+          }
           if (!updateFound) {
             updateFound = true;
             updateStatus.className = "inline-status";

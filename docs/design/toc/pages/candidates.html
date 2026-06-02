@@ -58,20 +58,25 @@
     }
     .lifecycle button[data-stage="contacted"] .stage-dot { background: var(--muted); }
     .lifecycle button[data-stage="replied"]   .stage-dot { background: var(--accent); }
-    .lifecycle button[data-stage="requested"] .stage-dot { background: #B45309; }
+    .lifecycle button[data-stage="requested"] .stage-dot { background: var(--warn); }
     .lifecycle button[data-stage="received"]  .stage-dot { background: var(--success); }
     .lifecycle button .seg-count {
-      font-size: 11px; color: var(--meta); font-variant-numeric: tabular-nums;
+      font-size: var(--text-2xs); color: var(--muted); font-variant-numeric: tabular-nums;
       min-width: 14px; text-align: right;
     }
     .lifecycle button.is-active .seg-count { color: var(--accent-text); }
+    /* 禁用态(无符合该阶段候选人时)— 与 .btn 一致 */
+    .lifecycle button[disabled], .lifecycle button[aria-disabled="true"] { opacity: .5; cursor: not-allowed; pointer-events: none; }
+    .view-toggle button[disabled] { opacity: .5; cursor: not-allowed; pointer-events: none; }
 
     /* 批量操作条(选中后出现)— 固定在 main 底部,不再占据列表上方 */
     .bulkbar {
       position: sticky; bottom: 0; z-index: 5;
       display: flex; align-items: center; gap: var(--space-3);
       padding: var(--space-3) var(--space-4);
-      margin: var(--space-4) calc(-1 * var(--space-6)) calc(-1 * var(--space-6));
+      /* 负 margin 对齐 page-body 实际横向 padding(--space-8),消除底栏出血;
+         920/620 断点同步收紧为 --space-5 / --space-4 */
+      margin: var(--space-4) calc(-1 * var(--space-8)) calc(-1 * var(--space-6));
       background: var(--accent-weak);
       border-top: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
       box-shadow: 0 -2px 12px rgba(11, 12, 14, 0.06);
@@ -95,13 +100,37 @@
       align-items: center;
       gap: var(--space-3);
       padding: var(--space-3) var(--space-4);
+      /* 预留左 3px 槽位:A 级行用色边填充,其余级行用透明边占位避免文字横跳 */
+      border-left: 3px solid transparent;
       border-bottom: 1px solid var(--border-soft);
-      transition: background-color var(--motion-fast) var(--ease-standard);
+      transition: background-color var(--motion-fast) var(--ease-standard), transform var(--motion-instant) var(--ease-standard);
     }
     .cand-row:last-child { border-bottom: 0; }
     .cand-row:hover { background: var(--surface-hover); }
+    .cand-row:active { transform: translateY(0.5px); }
     .cand-row.is-selected { background: var(--accent-weak); }
     .cand-row.is-open { background: var(--surface-hover); border-bottom-color: transparent; }
+
+    /* ① 让 A 级『跳出来』:克制左侧 tier-a 色边 + 极淡暖绿晕染。
+       强调只给 A,其余级保持中性,避免每级上色回到噪声。 */
+    .cand-row.is-tier-a { border-left-color: var(--tier-a-fg); background: color-mix(in srgb, var(--tier-a-bg) 24%, var(--surface)); }
+    .cand-row.is-tier-a:hover { background: color-mix(in srgb, var(--tier-a-bg) 38%, var(--surface)); }
+    .cand-row.is-tier-a.is-selected { background: var(--accent-weak); }
+
+    /* 分组 micro 标:A 级『可优先跟进』与『其余候选人』之间的一条轻分隔 */
+    .group-label {
+      grid-column: 1 / -1;
+      display: flex; align-items: center; gap: var(--space-2);
+      padding: var(--space-2) var(--space-4);
+      font-size: var(--text-2xs); font-weight: var(--weight-emphasis);
+      letter-spacing: 0.04em; text-transform: none;
+      color: var(--muted);
+      background: var(--bg-sunken);
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .group-label.is-priority { color: var(--tier-a-fg); }
+    .group-label .gl-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: currentColor; }
+    .group-label .gl-count { color: var(--meta); font-weight: var(--weight-read); font-variant-numeric: tabular-nums; }
 
     /* 姓名 + 应聘岗位合并为一列 */
     .cand-id { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -115,15 +144,15 @@
     /* AI 评级 — tier 徽章 + 点击展开(对齐后端真实产出:tier A/B/C + reason + facts,无 0–100 数值分) */
     .ai-cell { display: flex; align-items: center; gap: var(--space-2); min-width: 0; cursor: pointer; user-select: none; }
     .ai-cell:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--radius-sm); }
-    .tier { width: 26px; height: 22px; border-radius: var(--radius-sm); display: inline-grid; place-items: center; font-size: var(--text-xs); font-weight: var(--weight-announce); flex-shrink: 0; }
-    /* .tier.a/.b/.c 颜色来自 app.css 新 tier token(A 暖绿) */
+    /* .tier 几何 + A/B/C 配色全部来自 app.css(已沉),本页不再私写徽章尺寸 */
     .ai-meta { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-    .ai-tier { font-size: 11px; font-weight: var(--weight-emphasis); letter-spacing: 0.01em; }
-    .ai-tier.t-high { color: var(--tier-a-fg); }
-    .ai-tier.t-mid  { color: var(--accent-text); }
+    /* ⑤ 评级结论标签走中性递减:『颜色=等级』职责只交左侧 .tier 徽章,
+       避免 B 级蓝字被选中态 accent-weak 蓝底吞掉。① 字号/字重上一档先被读到。 */
+    .ai-tier { font-size: var(--text-sm); font-weight: var(--weight-announce); letter-spacing: 0.01em; color: var(--fg); }
+    .ai-tier.t-mid  { color: var(--fg-2); }
     .ai-tier.t-low  { color: var(--muted); }
     .ai-comment-trigger {
-      font-size: 11px; color: var(--muted);
+      font-size: var(--text-2xs); color: var(--muted);
       display: inline-flex; align-items: center; gap: 3px;
     }
     .ai-comment-trigger .icon { width: 12px; height: 12px; color: var(--meta); transition: transform var(--motion-fast) var(--ease-standard); }
@@ -150,12 +179,9 @@
     .ai-expand-comment { font-size: var(--text-sm); color: var(--fg-2); line-height: var(--leading-snug); }
     .ai-expand-comment .ai-expand-label { font-weight: var(--weight-announce); color: var(--fg); }
 
-    /* 命中点 / 红旗 chips(展开区 / 卡片里内联展开) */
+    /* 命中点 / 红旗 chips — 几何与配色全部来自 app.css 沉淀的 .chip-hit/.chip-flag
+       (命中=success 体系,红旗=var(--warn)),本页仅排布容器 */
     .ai-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-    .chip-hit, .chip-flag { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: var(--radius-pill); font-size: 12px; font-weight: var(--weight-emphasis); }
-    .chip-hit { background: var(--tier-a-bg); color: var(--tier-a-fg); }
-    .chip-flag { background: var(--warn-weak); color: #92400E; }
-    .chip-hit .icon, .chip-flag .icon { width: 12px; height: 12px; }
 
     /* 冷却倒计时(行内展开 / 卡片用)— 中性口吻,色降为 muted、归零变 success */
     .cooldown { display: inline-flex; align-items: center; gap: 5px; font-size: var(--text-xs); color: var(--muted); font-weight: var(--weight-emphasis); }
@@ -167,7 +193,17 @@
     /* 最近消息(展开区 / 卡片用) */
     .cand-msg { min-width: 0; }
     .cand-msg .msg-text { font-size: var(--text-sm); color: var(--fg-2); }
-    .cand-msg .msg-time { font-size: 11px; color: var(--meta); font-variant-numeric: tabular-nums; }
+    .cand-msg .msg-time { font-size: var(--text-2xs); color: var(--meta); font-variant-numeric: tabular-nums; }
+
+    /* ④ 头像柔化:列表/卡片头像饱和降一档,避免清一色高饱和抢戏(数据驱动 c1–c6) */
+    .cand-row .avatar, .cand-card .avatar { filter: saturate(0.86); }
+
+    /* ⑧ 卡片视图 AI 评语:2 行 line-clamp,与列表信息对等 */
+    .cand-card .cc-comment {
+      font-size: var(--text-sm); color: var(--fg-2); line-height: var(--leading-snug);
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    .cand-card .cc-comment .cc-comment-label { font-weight: var(--weight-emphasis); color: var(--muted); }
 
     .cand-actions { display: flex; align-items: center; gap: var(--space-2); justify-content: flex-end; }
 
@@ -214,16 +250,38 @@
     /* 导出中 toast */
     .exporting-row { display: inline-flex; align-items: center; gap: var(--space-2); }
 
-    /* 工具条计数小字 */
-    .result-count { font-size: var(--text-sm); color: var(--muted); }
-    .result-count b { color: var(--fg); font-weight: var(--weight-emphasis); font-variant-numeric: tabular-nums; }
-
     /* 窄窗:岗位文字折回第二行,grid 自动收紧;6 列结构本身已足够紧凑 */
     @media (max-width: 1080px) {
       .cand-row, .cand-list-head, .skel-row { grid-template-columns: 22px 36px minmax(160px, 1.6fr) 104px 110px 72px; }
       .cand-grid { grid-template-columns: 22px 36px minmax(160px, 1.6fr) 104px 110px 72px; }
       .cand-name-line .cand-job-inline { display: block; width: 100%; }
       .cand-name-line .cand-job-inline .sep { display: none; }
+    }
+
+    /* ② bulkbar 出血:负 margin 随 page-body 横向 padding 在断点处同步收紧 */
+    @media (max-width: 920px) {
+      .bulkbar { margin-inline: calc(-1 * var(--space-5)); }
+      /* 窄窗:岗位下拉占满一行先让位,视图切换换到下一行靠右 */
+      .cand-toolbar .toolbar-right { width: 100%; margin-left: 0; flex-wrap: wrap; }
+      .cand-toolbar .field { order: 1; flex: 1 1 100%; min-width: 0; }
+      .cand-toolbar .job-select { width: 100%; min-width: 0; }
+      .cand-toolbar .view-toggle { order: 2; margin-left: auto; }
+    }
+    @media (max-width: 620px) {
+      .bulkbar { margin-inline: calc(-1 * var(--space-4)); }
+    }
+
+    /* toast 内「打开文件夹」出路按钮:深底上用半透明白底而非默认 ghost 灰 */
+    #toast .btn { color: var(--on-accent); }
+    #toast .btn:hover { background: color-mix(in srgb, var(--on-accent) 16%, transparent); }
+
+    /* ⑩ 冷却归零 crossfade:textContent/classList 切换时给一帧软过渡 */
+    .cooldown { transition: color var(--motion-base) var(--ease-standard); }
+    .cooldown .cd-time, .cooldown > span:last-child { transition: opacity 150ms var(--ease-standard); }
+    .cooldown.cd-fade .cd-time, .cooldown.cd-fade > span:last-child { opacity: 0; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .cand-row, .cooldown, .cooldown .cd-time, .cooldown > span:last-child { transition: none; }
     }
   </style>
 </head>
@@ -240,9 +298,9 @@
       <button class="icon-btn" type="button" aria-label="控制台(助手动作时间线)" title="控制台">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
       </button>
-      <button class="icon-btn" type="button" aria-label="设置" title="设置">
+      <a class="icon-btn" aria-label="设置" title="设置" href="settings.html">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-      </button>
+      </a>
     </div>
   </header>
 
@@ -319,7 +377,7 @@
     <div class="page-head">
       <div class="page-title">
         <h1>候选人</h1>
-        <span class="page-sub" id="page-sub">共 128 位候选人 · A 级 4 位可优先跟进</span>
+        <span class="page-sub" id="page-sub">共 9 位候选人 · A 级 5 位可优先跟进</span>
       </div>
       <div class="page-actions">
         <span class="status-dot running">寻源中</span>
@@ -343,7 +401,6 @@
         </div>
 
         <div class="toolbar-right">
-          <span class="result-count"><b id="result-count">9</b> 位</span>
           <div class="field" style="gap:0">
             <label class="sr-only" for="job-filter">按岗位筛选</label>
             <select class="select job-select" id="job-filter" aria-label="按岗位筛选候选人">
@@ -446,6 +503,42 @@
 
     </div>
   </main>
+</div>
+
+<!-- ── 批量下载确认 modal(高成本动作防错:显示后果 + 出路) ── -->
+<div class="modal-overlay" id="download-modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="dl-title" aria-describedby="dl-desc">
+    <div class="modal-head">
+      <span class="modal-title">
+        <h3 id="dl-title">批量下载简历</h3>
+        <p class="modal-desc" id="dl-desc">下载会消耗 BOSS 简历配额,确认下再开始。</p>
+      </span>
+    </div>
+    <div class="modal-body">
+      <div class="banner banner-warn" style="margin-bottom:var(--space-3)">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        <div>
+          <div class="banner-title">将下载 <b id="dl-count" class="tabular">0</b> 份简历 · 消耗 <b id="dl-cost" class="tabular">0</b> 次配额</div>
+          <div class="banner-text" style="font-size:var(--text-sm);color:var(--muted);margin-top:2px">本周简历配额剩 <b id="dl-remain" class="tabular">8</b> 次,下载后剩 <b id="dl-after" class="tabular">8</b> 次。</div>
+        </div>
+      </div>
+      <p style="font-size:var(--text-sm);color:var(--muted)">简历会存到你电脑本地的下载文件夹,只存在你的电脑上。</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost btn-sm" type="button" id="dl-cancel">再想想</button>
+      <button class="btn btn-primary btn-sm" type="button" id="dl-confirm">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/></svg>
+        确认下载
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ── toast(导出/下载完成确认,role=status,引用 app.css 沉淀) ── -->
+<div class="toast" id="toast" role="status" aria-live="polite">
+  <span class="toast-ic"></span>
+  <span id="toast-msg"></span>
+  <button class="btn btn-ghost btn-sm" type="button" id="toast-action" hidden style="margin-left:var(--space-2);color:var(--on-accent)">打开文件夹</button>
 </div>
 
 <script src="../assets/app.js" defer></script>
@@ -589,9 +682,11 @@
   const bulkCountEl = document.getElementById("bulk-count");
   const bulkMaster = document.getElementById("bulk-master");
   const headMaster = document.getElementById("head-master");
-  const resultCountEl = document.getElementById("result-count");
   const jobFilter = document.getElementById("job-filter");
   const pageSubEl = document.getElementById("page-sub");
+  const btnExport = document.getElementById("btn-export");
+  const btnDownload = document.getElementById("btn-download");
+  const RESUME_QUOTA_LEFT = 8; // 本周简历配额剩余(下载消耗)— 镜像账号层,仅用于防错后果展示
 
   /* ── 状态 ── */
   let stage = "all";
@@ -645,15 +740,16 @@
     const st = STAGE[d.stage];
     const isSel = selected.has(d.id);
     const isOpen = openIds.has(d.id);
+    const isA = d.tier === "high";
     const nHit = facts(d.pros).length, nFlag = facts(d.cons).length;
 
     return `
-      <div class="cand-row${isSel ? " is-selected" : ""}${isOpen ? " is-open" : ""}" role="row" data-id="${d.id}">
+      <div class="cand-row${isA ? " is-tier-a" : ""}${isSel ? " is-selected" : ""}${isOpen ? " is-open" : ""}" role="row" data-id="${d.id}">
         <label class="checkbox" role="cell">
           <input type="checkbox" class="row-check" name="sel-${d.id}" data-id="${d.id}" ${isSel ? "checked" : ""} aria-label="选择 ${escapeHtml(d.name)}" />
           <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
         </label>
-        <span role="cell"><span class="avatar avatar-round c1">${d.initial}</span></span>
+        <span role="cell"><span class="avatar avatar-round ${d.color}">${d.initial}</span></span>
         <span class="cand-id" role="cell">
           <span class="cand-name-line">
             <span class="cand-name">${escapeHtml(d.name)}</span>
@@ -679,7 +775,7 @@
           </a>
         </span>
       </div>
-      <div class="ai-expand${isOpen ? " is-open" : ""}" data-expand="${d.id}" role="region" aria-label="${escapeHtml(d.name)} 的 AI 评语">
+      <div class="ai-expand${isOpen ? " is-open" : ""}" data-expand="${d.id}" role="region" tabindex="-1" aria-label="${escapeHtml(d.name)} 的 AI 评语"${isOpen ? "" : " inert"}>
         <div class="ai-expand-inner">
           <div class="ai-expand-comment"><span class="ai-expand-label">AI 评语 · </span>${escapeHtml(d.comment)}</div>
           <div class="ai-chips">${chipsHtml(d)}</div>
@@ -708,7 +804,7 @@
           </label>
         </span>
         <div class="cc-top">
-          <span class="avatar avatar-lg avatar-round c1">${d.initial}</span>
+          <span class="avatar avatar-lg avatar-round ${d.color}">${d.initial}</span>
           <div class="cc-id">
             <div class="cc-name">${escapeHtml(d.name)}</div>
             <div class="cc-attrs">${escapeHtml(d.attrs)}</div>
@@ -723,6 +819,7 @@
           </div>
           <span class="badge ${st.badge}">${st.label}</span>
         </div>
+        <div class="cc-comment"><span class="cc-comment-label">AI 评语 · </span>${escapeHtml(d.comment)}</div>
         <div class="cc-foot">
           ${cooldownHtml(d)}
           <a class="btn btn-soft btn-sm" href="candidate-detail.html?id=${d.id}">
@@ -742,10 +839,47 @@
       : `共 ${total} 位候选人`;
   }
 
+  /* ── 分组 micro 标:A 级『可优先跟进』与『其余候选人』之间插一条轻分隔。
+     仅在「全部沟通进展」视图(stage==='all')且同时存在 A 与非 A 时插入,
+     避免单一阶段筛选下分组无意义。 ── */
+  function groupLabelHtml(text, count, priority) {
+    return `<div class="group-label${priority ? " is-priority" : ""}" role="row" aria-hidden="true">` +
+      (priority ? `<span class="gl-dot"></span>` : ``) +
+      `<span>${text}</span><span class="gl-count">${count}</span></div>`;
+  }
+  function rowsWithGroups(rows) {
+    const aRows = rows.filter((d) => d.tier === "high");
+    const restRows = rows.filter((d) => d.tier !== "high");
+    if (stage !== "all" || aRows.length === 0 || restRows.length === 0) {
+      return rows.map(rowHtml).join("");
+    }
+    return groupLabelHtml("可优先跟进", aRows.length, true) +
+      aRows.map(rowHtml).join("") +
+      groupLabelHtml("其余候选人", restRows.length, false) +
+      restRows.map(rowHtml).join("");
+  }
+
+  /* ── 刷新生命周期分段计数 + 见底禁用(当前岗位筛选下重算) ── */
+  function refreshLifecycleCounts() {
+    const pool = DATA.filter((d) => jobKey === "all" || d.jobKey === jobKey);
+    const byStage = { all: pool.length, contacted: 0, replied: 0, requested: 0, received: 0 };
+    pool.forEach((d) => { byStage[d.stage] = (byStage[d.stage] || 0) + 1; });
+    document.querySelectorAll(".lifecycle button[data-stage]").forEach((b) => {
+      const s = b.getAttribute("data-stage");
+      const c = byStage[s] || 0;
+      const cEl = b.querySelector(".seg-count");
+      if (cEl) cEl.textContent = c;
+      // 该阶段当前无人 → 禁用(但不禁用「全部」,也不禁用当前已选中阶段以免卡死)
+      const disable = s !== "all" && c === 0 && s !== stage;
+      b.toggleAttribute("disabled", disable);
+      b.setAttribute("aria-disabled", String(disable));
+    });
+  }
+
   /* ── 主渲染 ── */
   function render() {
     const rows = filtered();
-    resultCountEl.textContent = rows.length;
+    refreshLifecycleCounts();
     updatePageSub();
 
     // 空态:当前筛选无结果
@@ -767,11 +901,11 @@
     if (view === "list") {
       listView.hidden = false;
       cardView.hidden = true;
-      // 保留表头,重渲染行
+      // 保留表头,重渲染行(含分组 micro 标)
       const head = listEl.querySelector(".cand-list-head");
       listEl.innerHTML = "";
       listEl.appendChild(head);
-      listEl.insertAdjacentHTML("beforeend", rows.map(rowHtml).join(""));
+      listEl.insertAdjacentHTML("beforeend", rowsWithGroups(rows));
     } else {
       listView.hidden = true;
       cardView.hidden = false;
@@ -787,6 +921,10 @@
     const n = selected.size;
     bulkbar.hidden = n === 0;
     bulkCountEl.textContent = n;
+
+    // size===0 时禁用下载/导出,消除「0 份」文案出现的可能(导出走 toast 时不重置 disabled)
+    if (btnDownload && !btnDownload.hasAttribute("aria-busy")) btnDownload.disabled = n === 0;
+    if (btnExport && !btnExport.hasAttribute("aria-busy")) btnExport.disabled = n === 0;
 
     // 主复选框反映当前页全选状态
     const allOnPage = rows.length > 0 && visibleSelected === rows.length;
@@ -819,8 +957,18 @@
     const cell = row ? row.querySelector(".ai-cell") : null;
     const open = openIds.has(id);
     if (row) row.classList.toggle("is-open", open);
-    if (exp) exp.classList.toggle("is-open", open);
     if (cell) cell.setAttribute("aria-expanded", String(open));
+    if (exp) {
+      exp.classList.toggle("is-open", open);
+      // ⑦ 收起态把展开区设 inert(焦点不会掉进隐藏区);展开后把焦点移到区域首
+      if (open) {
+        exp.removeAttribute("inert");
+        // 等过渡起步后聚焦 region 容器(tabindex=-1),不抢走滚动
+        requestAnimationFrame(() => { try { exp.focus({ preventScroll: true }); } catch (_) {} });
+      } else {
+        exp.setAttribute("inert", "");
+      }
+    }
   }
   document.addEventListener("click", (e) => {
     const cell = e.target.closest(".ai-cell[data-ai-toggle]");
@@ -915,6 +1063,9 @@
   const reloadBtn = document.getElementById("btn-reload");
   reloadBtn.addEventListener("click", () => {
     if (reloadBtn.disabled) return;
+    // ⑨ 进入 loading:清空选择 + 收起评语 + 隐藏批量条,避免刷新后选中失效 id 的悬空态
+    selected.clear();
+    openIds.clear();
     // 进入 loading
     buildSkeletons();
     listView.hidden = true;
@@ -933,43 +1084,116 @@
     }, 1400);
   });
 
-  /* ── 导出中 / 批量下载 状态演示 ── */
-  function runJob(btn, busyLabel, doneLabel) {
+  /* ── toast(引用 app.css 沉淀)─ 可选「打开文件夹」出路 ── */
+  const toastEl = document.getElementById("toast");
+  const toastMsgEl = document.getElementById("toast-msg");
+  const toastIcEl = toastEl.querySelector(".toast-ic");
+  const toastActionEl = document.getElementById("toast-action");
+  const DONE_SVG = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+  let toastTimer = null;
+  function showToast(msg, withFolder) {
+    toastMsgEl.textContent = msg;
+    toastIcEl.innerHTML = DONE_SVG;
+    toastEl.classList.add("is-on");
+    toastActionEl.hidden = !withFolder;
+    toastEl.classList.add("is-show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toastEl.classList.remove("is-show"); }, withFolder ? 4200 : 2600);
+  }
+  toastActionEl.addEventListener("click", () => {
+    // 原型:打开本地下载文件夹的出路(真实环境调系统文件管理器)
+    toastEl.classList.remove("is-show");
+  });
+
+  /* ── 导出 / 批量下载 状态演示 ── */
+  function runJob(btn, busyLabel, doneToast, withFolder, after) {
     if (btn.disabled) return;
     const original = btn.innerHTML;
     btn.disabled = true;
     btn.setAttribute("aria-busy", "true");
-    btn.innerHTML = `<span class="exporting-row"><span class="spinner" aria-hidden="true"></span> ${busyLabel}</span>`;
+    btn.innerHTML = `<span class="exporting-row"><span class="spinner on-accent" aria-hidden="true"></span> ${busyLabel}</span>`;
     setTimeout(() => {
-      btn.innerHTML = `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> ${doneLabel}`;
-      setTimeout(() => {
-        btn.disabled = false;
-        btn.removeAttribute("aria-busy");
-        btn.innerHTML = original;
-      }, 1300);
+      btn.disabled = false;
+      btn.removeAttribute("aria-busy");
+      btn.innerHTML = original;
+      showToast(doneToast, withFolder);
+      if (typeof after === "function") after();
+      updateBulk(); // 恢复按钮后按当前选择重算 disabled
     }, 1600);
   }
-  document.getElementById("btn-export").addEventListener("click", function () {
-    runJob(this, `导出 ${selected.size} 位中`, "已导出");
-  });
-  document.getElementById("btn-download").addEventListener("click", function () {
-    runJob(this, `下载 ${selected.size} 份中`, "已下载");
+  btnExport.addEventListener("click", function () {
+    if (selected.size === 0) return;
+    runJob(this, `导出 ${selected.size} 位中`, `已导出 ${selected.size} 位候选人`, false);
   });
 
-  /* ── 冷却倒计时(每秒递减,文案行动化:「2小时后可再发消息」→ 归零「现在可发消息」) ── */
+  /* ── 批量下载:高成本动作走确认 modal(显示后果 + 完成给出路) ── */
+  const dlModal = document.getElementById("download-modal");
+  const dlCancel = document.getElementById("dl-cancel");
+  const dlConfirm = document.getElementById("dl-confirm");
+  let dlLastFocus = null;
+  function openDlModal() {
+    const n = selected.size;
+    if (n === 0) return;
+    document.getElementById("dl-count").textContent = n;
+    document.getElementById("dl-cost").textContent = n;
+    document.getElementById("dl-remain").textContent = RESUME_QUOTA_LEFT;
+    document.getElementById("dl-after").textContent = Math.max(0, RESUME_QUOTA_LEFT - n);
+    dlLastFocus = document.activeElement;
+    dlModal.hidden = false;
+    requestAnimationFrame(() => dlConfirm.focus());
+    document.addEventListener("keydown", dlKey, true);
+  }
+  function closeDlModal() {
+    dlModal.hidden = true;
+    document.removeEventListener("keydown", dlKey, true);
+    if (dlLastFocus && dlLastFocus.focus) dlLastFocus.focus();
+  }
+  function dlKey(e) {
+    if (e.key === "Escape") { e.preventDefault(); closeDlModal(); return; }
+    if (e.key === "Tab") {
+      // 焦点陷阱:仅在 cancel / confirm 间循环
+      const f = [dlCancel, dlConfirm];
+      const i = f.indexOf(document.activeElement);
+      if (e.shiftKey && (i <= 0)) { e.preventDefault(); dlConfirm.focus(); }
+      else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); dlCancel.focus(); }
+    }
+  }
+  btnDownload.addEventListener("click", openDlModal);
+  dlCancel.addEventListener("click", closeDlModal);
+  dlModal.addEventListener("click", (e) => { if (e.target === dlModal) closeDlModal(); });
+  dlConfirm.addEventListener("click", () => {
+    const n = selected.size;
+    closeDlModal();
+    runJob(btnDownload, `下载 ${n} 份中`, `已下载 ${n} 份简历到本地`, true);
+  });
+
+  /* ── 冷却倒计时:每秒递减,文案行动化(「2小时后可再发消息」→ 归零「现在可发消息」)。
+     用 textContent + classList 增量更新(不整段 innerHTML);归零给 150ms crossfade。
+     reduced-motion 下仍每秒更新数值,只是不做跳动/淡入动画。 ── */
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function setReady(cd) {
+    if (cd.classList.contains("ready")) return;
+    const finish = () => {
+      cd.classList.add("ready");
+      const ic = cd.querySelector(".icon");
+      if (ic) ic.outerHTML = READY_SVG;        // 时钟 → 对勾(仅换图标,不重建整段)
+      const tEl = cd.querySelector(".cd-time");
+      if (tEl) { tEl.removeAttribute("data-cd"); tEl.textContent = "现在可发消息"; }
+      cd.classList.remove("cd-fade");
+    };
+    if (reduce) { finish(); return; }
+    cd.classList.add("cd-fade");              // 先淡出旧文案
+    setTimeout(finish, 150);                  // 150ms 后换内容并淡入
+  }
   function tickCooldowns() {
     document.querySelectorAll(".cd-time[data-cd]").forEach((el) => {
-      let v = el.getAttribute("data-cd");
+      const v = el.getAttribute("data-cd");
       const parts = v.split(":").map(Number);
       if (parts.length !== 3) return;
-      let total = parts[0] * 3600 + parts[1] * 60 + parts[2] - 1;
+      const total = parts[0] * 3600 + parts[1] * 60 + parts[2] - 1;
       if (total < 0) {
-        // 倒计时归零 → 切换为「现在可发消息」(success 态)
         const cd = el.closest(".cooldown");
-        if (cd) {
-          cd.classList.add("ready");
-          cd.innerHTML = READY_SVG + '<span>现在可发消息</span>';
-        }
+        if (cd) setReady(cd);
         return;
       }
       const h = String(Math.floor(total / 3600)).padStart(2, "0");
@@ -977,11 +1201,11 @@
       const s = String(total % 60).padStart(2, "0");
       const t = `${h}:${m}:${s}`;
       el.setAttribute("data-cd", t);
-      el.textContent = humanCd(t);
+      el.textContent = humanCd(t);            // 只改文本节点,不动图标
     });
   }
-  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (!reduce) setInterval(tickCooldowns, 1000);
+  // reduced-motion 下也要更新数值(只是无跳动动画),故无条件起 interval
+  setInterval(tickCooldowns, 1000);
 
   /* ── 初始渲染 ── */
   render();
