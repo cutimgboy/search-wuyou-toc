@@ -717,28 +717,28 @@ test('TOC settings open directory button reveals the local data directory', () =
 
 
 
-test('TOC settings migration controls do not expose a fake device migration code', () => {
-  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
-  const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('async function hydrateAccount'));
-
-  assert.ok(settingsSection.includes('wireSettingsMigrationUnavailable'));
-  assert.ok(settingsSection.includes("'#migrate-btn, #copy-migrate, #migrate-modal .btn-primary'"));
-  assert.ok(settingsSection.includes('当前本机版本不提供自助设备迁移'));
-  assert.ok(settingsSection.includes('event.stopImmediatePropagation();'));
-  assert.ok(settingsSection.includes('capture: true'));
-});
-
-test('TOC settings subscription controls block prototype renewal success', () => {
+test('TOC settings page keeps account entitlements in personal center', () => {
   const settings = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/settings.html'), 'utf8');
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('async function hydrateAccount'));
 
-  assert.doesNotMatch(settings, /已续费一年|正在唤起支付/);
-  assert.ok(settingsSection.includes('wireSettingsSubscriptionUnavailable'));
-  assert.ok(settingsSection.includes("'#renew-confirm, #renew-pay, #autorenew, #renew-autorenew'"));
-  assert.ok(settingsSection.includes('当前版本不提供应用内续费'));
-  assert.ok(settingsSection.includes('event.stopImmediatePropagation();'));
-  assert.ok(settingsSection.includes('capture: true'));
+  assert.match(settings, /本机偏好/);
+  assert.match(settings, /BOSS 连接/);
+  assert.match(settings, /href="account\.html#membership">打开个人中心/);
+  assert.doesNotMatch(settings, /stab-sub|spanel-sub|订阅与授权|migrate-code|renew-pay|autorenew/);
+  assert.doesNotMatch(settingsSection, /wireSettingsSubscriptionUnavailable|wireSettingsMigrationUnavailable|renew-pay|migrate-btn/);
+});
+
+test('TOC top-right gear is labeled as system settings to distinguish it from personal center', () => {
+  const pagesDir = path.resolve(__dirname, '..', 'public/toc-app/pages');
+  const pageFiles = ['home.html', 'jobs.html', 'candidates.html', 'candidate-detail.html', 'plan.html', 'logs.html', 'account.html', 'settings.html'];
+
+  for (const file of pageFiles) {
+    const content = fs.readFileSync(path.join(pagesDir, file), 'utf8');
+    assert.match(content, /aria-label="系统设置"/, file);
+    assert.match(content, /title="系统设置"/, file);
+    assert.doesNotMatch(content, /aria-label="设置" title="设置"/, file);
+  }
 });
 
 test('TOC settings update controls call real local update endpoints', () => {

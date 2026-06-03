@@ -324,7 +324,7 @@
         <button class="icon-btn" type="button" aria-label="控制台(助手动作时间线)" title="控制台">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
         </button>
-        <a class="icon-btn" aria-label="设置" title="设置" aria-current="page" href="settings.html">
+        <a class="icon-btn" aria-label="系统设置" title="系统设置" aria-current="page" href="settings.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </a>
       </div>
@@ -410,20 +410,16 @@
 
       <div class="page-body">
         <div class="settings">
-          <!-- ── 二级竖排导航 = 真 tablist(订阅提至第三位,压到 5 个) ── -->
+          <!-- ── 二级竖排导航 = 真 tablist(系统配置聚合,账号权益留给个人中心) ── -->
           <nav class="settings-nav" role="tablist" aria-orientation="vertical" aria-label="设置分类">
-            <div class="snav-group" role="presentation">账号</div>
+            <div class="snav-group" role="presentation">本机与连接</div>
             <button class="snav-item is-active" type="button" role="tab" id="stab-account" data-stab="account" aria-controls="spanel-account" aria-selected="true" tabindex="0">
-              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-3.3 3.6-5 8-5s8 1.7 8 5"/></svg>
-              账号
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5 7h14"/><path d="M7 12h10"/><path d="M9 17h6"/></svg>
+              本机偏好
             </button>
             <button class="snav-item" type="button" role="tab" id="stab-boss" data-stab="boss" aria-controls="spanel-boss" aria-selected="false" tabindex="-1">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 4l9 5.5"/><path d="M5 11v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/><path d="M9 19v-5h6v5"/></svg>
-              BOSS 账号
-            </button>
-            <button class="snav-item" type="button" role="tab" id="stab-sub" data-stab="sub" aria-controls="spanel-sub" aria-selected="false" tabindex="-1">
-              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 8.7l5.4-.8Z"/></svg>
-              订阅与授权
+              BOSS 连接
             </button>
 
             <div class="snav-group" role="presentation">智能与系统</div>
@@ -443,15 +439,15 @@
                ════════════════════════════════════════════════════════════ -->
           <div class="settings-content">
 
-            <!-- ── 账号 ──────────────────────────────────────────────── -->
-            <section class="settings-panel is-active" id="spanel-account" data-spanel="account" role="tabpanel" aria-labelledby="stab-account" tabindex="0" aria-label="账号设置">
-              <h2>账号</h2>
-              <p class="panel-lead">这是你的云端产品账号(手机号),用来承载会员与跨设备同步,与 BOSS 直聘账号相互独立。</p>
+            <!-- ── 本机偏好 ──────────────────────────────────────────────── -->
+            <section class="settings-panel is-active" id="spanel-account" data-spanel="account" role="tabpanel" aria-labelledby="stab-account" tabindex="0" aria-label="本机偏好设置">
+              <h2>本机偏好</h2>
+              <p class="panel-lead">这里只放影响本机使用体验的偏好。账号、会员、用量、订单和设备授权统一在左下角「个人中心」查看。</p>
 
               <div class="panel set-card">
                 <div class="set-card-head">
                   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-3.3 3.6-5 8-5s8 1.7 8 5"/></svg>
-                  <span class="section-label">个人资料</span>
+                  <span class="section-label">显示与安全</span>
                 </div>
 
                 <!-- 头像降级:不单列,作为昵称行左侧小预览(随首字母自动取色) -->
@@ -472,10 +468,20 @@
                 <div class="set-row">
                   <div class="set-main">
                     <div class="set-label">本机 PIN</div>
-                    <div class="set-desc">每次打开应用时验证身份,只存在这台 Mac 上。忘记 PIN 可通过手机号重置。</div>
+                    <div class="set-desc">每次打开应用时验证身份,只存在这台 Mac 上。忘记 PIN 请联系交付人员清理本机凭据。</div>
                   </div>
                   <div class="set-aside">
                     <button class="btn btn-secondary btn-sm" type="button" data-open-modal="pin-modal">修改 PIN</button>
+                  </div>
+                </div>
+
+                <div class="set-row">
+                  <div class="set-main">
+                    <div class="set-label">账号、会员与用量</div>
+                    <div class="set-desc">这些属于你的身份和权益，不再放在系统设置里，避免和个人中心重复。</div>
+                  </div>
+                  <div class="set-aside">
+                    <a class="btn btn-secondary btn-sm" href="account.html#membership">打开个人中心</a>
                   </div>
                 </div>
               </div>
@@ -750,124 +756,6 @@
               </div>
             </section>
 
-            <!-- ── 订阅与授权 ─────────────────────────────────────────── -->
-            <section class="settings-panel" id="spanel-sub" data-spanel="sub" role="tabpanel" aria-labelledby="stab-sub" tabindex="0" aria-label="订阅与授权设置">
-              <h2>订阅与授权</h2>
-              <p class="panel-lead">寻源助手按账号订阅,无需手动填激活码。最多在 2 台设备上登录同一授权。完整会员权益与对比可在<a class="link" href="account.html#membership">个人中心</a>查看。</p>
-
-              <div class="panel set-card">
-                <div class="sub-hero">
-                  <span class="sub-badge-mark">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 8.7l5.4-.8Z"/></svg>
-                  </span>
-                  <div class="grow">
-                    <div class="row" style="gap: var(--space-2)">
-                      <span class="w-strong text-fg" style="font-size: var(--text-md)">专业版</span>
-                      <span class="badge badge-success"><span class="dot"></span>已开通</span>
-                    </div>
-                    <div class="text-sm text-muted" style="margin-top: 2px">无限职位 · AI 评分 · 多设备同步 · 优先客服</div>
-                  </div>
-                  <button class="btn btn-primary btn-sm" id="renew-btn" type="button">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>
-                    续费
-                  </button>
-                </div>
-                <div class="sub-meta-grid">
-                  <div>
-                    <div class="smg-label">到期日</div>
-                    <div class="smg-value">2027-05-30</div>
-                  </div>
-                  <div>
-                    <div class="smg-label">剩余</div>
-                    <div class="smg-value">365 天</div>
-                    <div class="sub-remaining">
-                      <div class="progress success"><div class="bar" style="width: 100%"></div></div>
-                    </div>
-                  </div>
-                  <div>
-                    <div class="smg-label">订单号</div>
-                    <div class="smg-value mono" style="font-size: var(--text-sm)">XYZS-2026-0517</div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="panel set-card">
-                <div class="set-card-head">
-                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
-                  <span class="section-label">授权校验</span>
-                  <div class="head-aside">
-                    <span class="badge badge-success"><span class="dot"></span>已校验</span>
-                  </div>
-                </div>
-                <div class="set-row">
-                  <div class="set-main">
-                    <div class="set-label">联网校验授权</div>
-                    <div class="set-desc">每天自动悄悄校验一次,你无需操心。断网也能照常用,最多离线 7 天,联网后立即恢复。</div>
-                    <div class="sub-remaining" style="margin-top:var(--space-3)">
-                      <div class="progress-row">
-                        <span class="progress-label">离线宽限剩余</span>
-                        <span class="progress-value">7 / 7 天</span>
-                      </div>
-                      <div class="progress"><div class="bar" style="width: 100%"></div></div>
-                    </div>
-                  </div>
-                  <div class="set-aside" style="text-align:right">
-                    <div class="text-sm w-medium text-fg">上次校验</div>
-                    <div class="text-xs meta-info" style="margin-top:2px">2 小时前</div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="panel set-card">
-                <div class="set-card-head">
-                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 21v-4h6v4"/></svg>
-                  <span class="section-label">设备管理</span>
-                  <div class="head-aside">
-                    <span class="badge badge-neutral">已用 1 / 2 台设备</span>
-                  </div>
-                </div>
-
-                <div class="device-row">
-                  <span class="device-ico">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/><path d="M9 16v4M15 16v4"/></svg>
-                  </span>
-                  <div class="grow">
-                    <div class="row" style="gap: var(--space-2)">
-                      <span class="w-medium text-fg">本机 Mac</span>
-                      <span class="badge badge-accent">本机</span>
-                    </div>
-                    <div class="text-xs text-meta" style="margin-top: 2px">macOS 14.4 · MacBook Pro 14" · 当前正在使用</div>
-                  </div>
-                </div>
-
-                <div class="device-row">
-                  <span class="device-ico" style="border-style: dashed">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
-                  </span>
-                  <div class="grow">
-                    <div class="w-medium text-muted">还可在 1 台设备上登录</div>
-                    <div class="text-xs text-meta" style="margin-top: 2px">换新电脑?在新设备登录即可,或先在此迁移授权。</div>
-                  </div>
-                  <button class="btn btn-secondary btn-sm" id="migrate-btn" type="button" data-open-modal="migrate-modal">自助迁移</button>
-                </div>
-              </div>
-
-              <div class="panel set-card">
-                <div class="set-row is-toggle-row" data-toggle-row>
-                  <div class="set-main">
-                    <div class="set-label">到期前自动续费</div>
-                    <div class="set-desc">到期前 3 天用绑定的支付方式自动续一年,避免寻源中断。可随时关闭。</div>
-                  </div>
-                  <div class="set-aside">
-                    <label class="switch">
-                      <input type="checkbox" id="autorenew" aria-label="自动续费" />
-                      <span class="track"><span class="thumb"></span></span>
-                    </label>
-                  </div>
-                </div>
-              </div>
-            </section>
-
             <!-- ── 数据与更新(合并 检查更新 + 数据与隐私) ─────────── -->
             <section class="settings-panel" id="spanel-data" data-spanel="data" role="tabpanel" aria-labelledby="stab-data" tabindex="0" aria-label="数据与更新设置">
               <h2>数据与更新</h2>
@@ -1102,75 +990,6 @@
       <div class="modal-foot">
         <button class="btn btn-ghost" data-close-modal>取消</button>
         <button class="btn btn-danger" id="unbind-confirm" type="button">确认解绑</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 模态:自助迁移设备 -->
-  <div class="modal-overlay" id="migrate-modal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="migrate-title">
-    <div class="modal">
-      <div class="modal-head">
-        <div class="modal-title">
-          <h3 id="migrate-title">迁移到新设备</h3>
-          <p class="modal-desc">在新电脑上生成迁移码,这台设备的授权占用会自动释放。</p>
-        </div>
-      </div>
-      <div class="modal-body stack-4">
-        <div class="banner banner-info">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16v-5"/><path d="M12 8h.01"/><circle cx="12" cy="12" r="9"/></svg>
-          <div class="banner-body">
-            <span class="text-sm">在新电脑安装寻源助手 → 登录页选「从旧设备迁移」→ 输入下方迁移码。10 分钟内有效。</span>
-          </div>
-        </div>
-        <div class="field">
-          <span class="field-label">迁移码</span>
-          <div class="path-box is-code" id="migrate-code-box" style="font-size: var(--text-md); letter-spacing: 0.12em; justify-content: space-between">
-            <span class="grow text-fg w-strong mono" id="migrate-code" style="overflow: visible">7Q4K · 2BMP · 9XJ8</span>
-            <button class="btn btn-secondary btn-sm" id="copy-migrate" type="button">
-              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
-              复制
-            </button>
-          </div>
-          <span class="field-hint">迁移完成后,本机将退出登录并回到锁屏。</span>
-        </div>
-      </div>
-      <div class="modal-foot">
-        <button class="btn btn-ghost" data-close-modal>稍后再说</button>
-        <button class="btn btn-primary" data-close-modal>我已在新设备输入</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 模态:续费 -->
-  <div class="modal-overlay" id="renew-modal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="renew-title">
-    <div class="modal">
-      <div class="modal-head">
-        <div class="modal-title">
-          <h3 id="renew-title">续费专业版</h3>
-          <p class="modal-desc">当前到期 2027-05-30,续费后顺延一年。</p>
-        </div>
-      </div>
-      <div class="modal-body stack-4">
-        <div class="panel">
-          <div class="set-row">
-            <div class="set-main">
-              <div class="set-label">专业版 · 一年</div>
-              <div class="set-desc">续费后到期 2028-05-30</div>
-            </div>
-            <div class="set-aside">
-              <span class="w-strong text-fg" style="font-size: var(--text-lg)">¥ 599</span>
-            </div>
-          </div>
-        </div>
-        <label class="checkbox">
-          <input type="checkbox" id="renew-autorenew" checked />
-          <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
-          同时开启到期前自动续费
-        </label>
-      </div>
-      <div class="modal-foot">
-        <button class="btn btn-ghost" data-close-modal>取消</button>
-        <button class="btn btn-primary" id="renew-pay" type="button">去支付 ¥599</button>
       </div>
     </div>
   </div>
@@ -1419,29 +1238,6 @@
           llmTestResult.className = "inline-status warn";
           llmTestResult.innerHTML = `${warnMark} 请等待本机接口完成真实 LLM 连通性测试`;
         }, 500);
-      });
-
-      /* ── 订阅:续费 modal ────────────────────────────────────────── */
-      $("#renew-btn").addEventListener("click", () => window.AppShell.openModal("renew-modal"));
-      $("#renew-pay").addEventListener("click", function () {
-        withLoading(this, "检查授权…", `${warnMark} 当前版本不提供应用内续费`, {
-          delay: 500, doneHold: 1800,
-          onReset: () => window.AppShell.closeModal($("#renew-modal")),
-        });
-      });
-
-      /* ── 订阅:迁移码复制(按钮反馈 + 容器短暂高亮) ─────────────── */
-      const migrateBox = $("#migrate-code-box");
-      $("#copy-migrate").addEventListener("click", function () {
-        const code = $("#migrate-code").textContent.replace(/\s|·/g, "");
-        if (navigator.clipboard) navigator.clipboard.writeText(code).catch(() => {});
-        const orig = this.innerHTML;
-        this.innerHTML = `${okMark} 已复制`;
-        if (migrateBox) migrateBox.classList.add("copy-hit");
-        window.setTimeout(() => {
-          this.innerHTML = orig;
-          if (migrateBox) migrateBox.classList.remove("copy-hit");
-        }, 1600);
       });
 
       /* ── 检查更新:静态兜底不伪造更新结果 ───────────────────────── */

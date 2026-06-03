@@ -1516,8 +1516,6 @@
     wireSettingsBrowserDownload();
     wireSettingsBossUnbind();
     wireSettingsUpdates();
-    wireSettingsMigrationUnavailable('#migrate-btn, #copy-migrate, #migrate-modal .btn-primary', '当前本机版本不提供自助设备迁移；如需换机，请先导出本机备份并联系交付人员处理授权。');
-    wireSettingsSubscriptionUnavailable();
     wireSettingsLlmTest();
     wireSettingsCandidateExport();
     wireSettingsDataDirectory();
@@ -1655,40 +1653,6 @@
     return version;
   }
 
-
-  function wireSettingsMigrationUnavailable(selector = '#migrate-btn, #copy-migrate, #migrate-modal .btn-primary', blockedMessage = '当前本机版本不提供自助设备迁移；如需换机，请先导出本机备份并联系交付人员处理授权。') {
-    $$(selector).forEach((control) => {
-      if (!control || control.dataset.tocMigrationBound) return;
-      control.dataset.tocMigrationBound = '1';
-      control.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        const message = blockedMessage;
-        const modal = $('#migrate-modal');
-        if (window.AppShell?.closeModal && modal) window.AppShell.closeModal(modal);
-        else if (modal) modal.hidden = true;
-        const code = $('#migrate-code');
-        if (code) code.textContent = '当前不可用';
-        setInlineStatus('#update-status', 'warn', message);
-        if (control.id === 'migrate-btn') control.textContent = '请联系交付';
-      }, { capture: true });
-    });
-  }
-
-  function wireSettingsSubscriptionUnavailable() {
-    $$('#renew-confirm, #renew-pay, #autorenew, #renew-autorenew').forEach((control) => {
-      if (!control || control.dataset.tocSubscriptionBound) return;
-      control.dataset.tocSubscriptionBound = '1';
-      control.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (control.type === 'checkbox') control.checked = false;
-        const modal = $('#renew-modal');
-        if (window.AppShell?.closeModal && modal) window.AppShell.closeModal(modal);
-        setInlineStatus('#update-status', 'warn', '当前版本不提供应用内续费；如需调整授权，请联系交付人员。');
-      }, { capture: true });
-    });
-  }
 
   function wireSettingsUpdates() {
     const check = $('#check-update');
