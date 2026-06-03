@@ -250,6 +250,33 @@ function makeCandidateList(items) {
   };
 }
 
+test('SourceLoopService honors targetCount=0 as a no-greet real-browser smoke path', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-1', name: '张三' }])
+  });
+  const agentService = createMockAgentService();
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    targetCount: 3,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 99, jobKey: '测试岗位_abc', targetCount: 0 });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.targetCount, 0);
+  assert.equal(result.stats.achievedCount, 0);
+  assert.equal(result.stats.greeted, 0);
+  assert.equal(agentService.actions.length, 0);
+  assert.equal(agentService.candidates.length, 0);
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'bindTarget'), true);
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'navigateTo'), true);
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'inspectRecommendList'), false);
+});
+
 test('SourceLoopService completes successfully with 3 greets', async () => {
   const bossCliRunner = createMockBossCliRunner({
     listResult: makeCandidateList([

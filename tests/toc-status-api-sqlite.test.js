@@ -1,0 +1,87 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const request = require('supertest');
+
+const { createApp } = require('../src/app');
+const { createSqlitePool } = require('../src/db/sqlite-pool');
+const { ensureDatabaseSchema } = require('../src/db/init');
+const { JobService } = require('../src/services/job-service');
+const { CandidateService } = require('../src/services/candidate-service');
+const { AgentService } = require('../src/services/agent-service');
+const { PlanService } = require('../src/services/plan-service');
+const { RuntimeStateService } = require('../src/services/runtime-state-service');
+
+function licenseService() {
+  return {
+    validate: () => ({ valid: true }),
+    getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
+    getLicenseProof: () => 'test-proof'
+  };
+}
+
+async function createTocApp() {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+  const candidates = new CandidateService({ pool });
+  const plan = new PlanService({ pool });
+  const runtimeState = new RuntimeStateService({ pool });
+  await jobs.upsertJobsBatch({ jobs: [{ bossEncryptJobId: 'job-status', jobKey: 'boss:job-status', jobName: '后端工程师' }] });
+  const run = await agent.createRun({ runKey: 'source:boss:job-status:1', jobKey: 'boss:job-status', mode: 'source' });
+  await agent.upsertCandidate({ runId: run.id, jobKey: 'boss:job-status', bossEncryptGeekId: 'geek-status', name: '李四' });
+  const planRow = await plan.ensurePlan({ bossAccountId: 1, hrAccountId: null });
+  const jobRows = await pool.query('select id from jobs limit 1');
+  await plan.upsertSlot({
+    planId: planRow.id,
+    slotType: 'greeting',
+    startMinute: 9 * 60,
+    endMinute: 10 * 60,
+    applicableDays: [true, true, true, true, true, true, true],
+    jobs: [{ jobId: jobRows.rows[0].id, allocation: 5 }]
+  });
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: { agent, jobs, candidates, plan, runtimeState, licenseService: licenseService() }
+  });
+  return { app, pool };
+}
+
+test('GET /api/toc/status returns single-user SQLite app status', async () => {
+  const { app, pool } = await createTocApp();
+  try {
+    const res = await request(app).get('/api/toc/status').expect(200);
+    assert.equal(res.body.mode, 'toc-sqlite');
+    assert.equal(res.body.bossAccount.id, 1);
+    assert.equal(res.body.browserInstance.id, 1);
+    assert.equal(res.body.browserInstance.cdp_endpoint, 'http://127.0.0.1:9223');
+    assert.equal(res.body.runtime.pause_state, 'running');
+    assert.deepEqual(res.body.counts, { jobs: 1, candidates: 1, planSlots: 1, runs: 1 });
+  } finally {
+    await pool.end();
+  }
+});
+
+test('PATCH /api/toc/settings upserts local app_settings values', async () => {
+  const { app, pool } = await createTocApp();
+  try {
+    await request(app)
+      .patch('/api/toc/settings')
+      .send({ llm_provider: 'openai-compatible', daily_limit: 25, safe_mode: true })
+      .expect(200);
+
+    const res = await request(app).get('/api/toc/status').expect(200);
+    assert.deepEqual(res.body.settings, {
+      llm_provider: 'openai-compatible',
+      daily_limit: 25,
+      safe_mode: true
+    });
+  } finally {
+    await pool.end();
+  }
+});

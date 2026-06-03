@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1180, initial-scale=1" />
+  <meta name="color-scheme" content="light" />
+  <meta name="description" content="会员与权益已并入「个人中心」。正在前往 account.html#membership。" />
+  <!-- 会员页已下线,内容并入个人中心。立即重定向,保旧链接 / 收藏不 404 -->
+  <meta http-equiv="refresh" content="0; url=account.html#membership" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/app.css" />
+  <title>前往个人中心 · 寻源助手</title>
+</head>
+<body data-page="membership" style="min-height:100vh;display:flex;flex-direction:column;background:var(--bg);overflow:hidden;">
+  <!-- Electron 工具栏外壳:仅保留可拖拽区域,不绘制伪窗口按钮;复用 app.css 的 .titlebar -->
+  <div class="titlebar" style="height:var(--titlebar-h);flex-shrink:0;">
+  </div>
+
+  <!-- 居中提示:会员内容已迁入个人中心,留人工入口兜底 -->
+  <main style="flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--space-3);padding:var(--space-8) var(--space-6);text-align:center;">
+    <p class="lead">正在前往个人中心…</p>
+    <a href="account.html#membership" style="font-weight:var(--weight-emphasis);">立即前往</a>
+  </main>
+
+  <script>
+    // 兜底:meta refresh 之外再跳一次,确保旧链接 / 收藏 / 向导入口平滑落到个人中心会员分区
+    location.replace("account.html#membership");
+  </script>
+  <script src="../assets/toc-api.js" defer></script>
+</body>
+</html>

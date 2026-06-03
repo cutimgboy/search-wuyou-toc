@@ -1,5 +1,7 @@
 'use strict';
 
+const { isSqlitePool } = require('../db/sqlite-pool');
+
 // RuntimeStateService — PIP 三态 / read-only 查看 的运行态读写
 //
 // 设计意图（PRD V3 §6.6.3）：
@@ -45,11 +47,16 @@ class RuntimeStateService {
       throw new Error('RuntimeStateService requires a pool');
     }
     this.pool = pool;
+    this.isSqlite = isSqlitePool(pool);
   }
 
   // 读：无行返回默认 running/normal。不主动写入空行，避免读放大。
   async getState({ bossAccountId }) {
     const id = normalizeBossAccountId(bossAccountId);
+    if (this.isSqlite) {
+      return this.#getStateSqlite(id);
+    }
+
     const result = await this.pool.query(
       `select boss_account_id, pause_state, view_mode, pause_started_at, pause_reason,
               pip_upserting_started_at, updated_at
@@ -67,6 +74,33 @@ class RuntimeStateService {
   // 进入 paused。已经 paused 时只更新 reason，不改 pause_started_at（幂等）。
   async pause({ bossAccountId, reason = null } = {}) {
     const id = normalizeBossAccountId(bossAccountId);
+    if (this.isSqlite) {
+      const now = new Date().toISOString();
+      const result = await this.pool.query(
+        `
+          update boss_accounts
+          set pause_state = 'paused',
+              pause_reason = $2,
+              pause_started_at = case
+                when pause_state = 'paused' then pause_started_at
+                else $3
+              end,
+              updated_at = current_timestamp
+          where id = $1
+          returning
+            id as boss_account_id,
+            pause_state,
+            view_mode,
+            pause_started_at,
+            pause_reason,
+            pip_upserting_started_at,
+            updated_at
+        `,
+        [id, reason, now]
+      );
+      return result.rows[0] || { ...DEFAULT_STATE, boss_account_id: id };
+    }
+
     const result = await this.pool.query(
       `insert into boss_account_runtime_state
          (boss_account_id, pause_state, pause_started_at, pause_reason, updated_at)
@@ -91,6 +125,35 @@ class RuntimeStateService {
     const id = normalizeBossAccountId(bossAccountId);
     const before = await this.getState({ bossAccountId: id });
     const startedAt = before.pause_started_at;
+    if (this.isSqlite) {
+      const result = await this.pool.query(
+        `
+          update boss_accounts
+          set pause_state = 'running',
+              pause_started_at = null,
+              pause_reason = null,
+              updated_at = current_timestamp
+          where id = $1
+          returning
+            id as boss_account_id,
+            pause_state,
+            view_mode,
+            pause_started_at,
+            pause_reason,
+            pip_upserting_started_at,
+            updated_at
+        `,
+        [id]
+      );
+      const pausedDurationMs = startedAt ? Math.max(0, Date.now() - new Date(startedAt).getTime()) : 0;
+      return {
+        state: result.rows[0] || { ...DEFAULT_STATE, boss_account_id: id },
+        paused_duration_ms: pausedDurationMs,
+        paused_started_at: startedAt,
+        pending_inbox_hint: before.pause_state === 'paused'
+      };
+    }
+
     const result = await this.pool.query(
       `insert into boss_account_runtime_state
          (boss_account_id, pause_state, pause_started_at, pause_reason, updated_at)
@@ -119,6 +182,27 @@ class RuntimeStateService {
       err.code = 'invalid_view_mode';
       throw err;
     }
+    if (this.isSqlite) {
+      const result = await this.pool.query(
+        `
+          update boss_accounts
+          set view_mode = $2,
+              updated_at = current_timestamp
+          where id = $1
+          returning
+            id as boss_account_id,
+            pause_state,
+            view_mode,
+            pause_started_at,
+            pause_reason,
+            pip_upserting_started_at,
+            updated_at
+        `,
+        [id, mode]
+      );
+      return result.rows[0] || { ...DEFAULT_STATE, boss_account_id: id, view_mode: mode };
+    }
+
     const result = await this.pool.query(
       `insert into boss_account_runtime_state
          (boss_account_id, view_mode, updated_at)
@@ -136,6 +220,33 @@ class RuntimeStateService {
   // 与 pause() 区分：dashboard 后续可以分别统计"主动暂停"vs"PIP 上下架占用"。
   async startPipUpserting({ bossAccountId } = {}) {
     const id = normalizeBossAccountId(bossAccountId);
+    if (this.isSqlite) {
+      const now = new Date().toISOString();
+      const result = await this.pool.query(
+        `
+          update boss_accounts
+          set pause_state = 'pip_upserting',
+              pause_reason = 'pip_upsert',
+              pip_upserting_started_at = case
+                when pause_state = 'pip_upserting' then pip_upserting_started_at
+                else $2
+              end,
+              updated_at = current_timestamp
+          where id = $1
+          returning
+            id as boss_account_id,
+            pause_state,
+            view_mode,
+            pause_started_at,
+            pause_reason,
+            pip_upserting_started_at,
+            updated_at
+        `,
+        [id, now]
+      );
+      return result.rows[0] || { ...DEFAULT_STATE, boss_account_id: id };
+    }
+
     const result = await this.pool.query(
       `insert into boss_account_runtime_state
          (boss_account_id, pause_state, pip_upserting_started_at, pause_reason, updated_at)
@@ -159,6 +270,34 @@ class RuntimeStateService {
     const id = normalizeBossAccountId(bossAccountId);
     const before = await this.getState({ bossAccountId: id });
     const startedAt = before.pip_upserting_started_at;
+    if (this.isSqlite) {
+      const result = await this.pool.query(
+        `
+          update boss_accounts
+          set pause_state = 'running',
+              pip_upserting_started_at = null,
+              pause_reason = null,
+              updated_at = current_timestamp
+          where id = $1
+          returning
+            id as boss_account_id,
+            pause_state,
+            view_mode,
+            pause_started_at,
+            pause_reason,
+            pip_upserting_started_at,
+            updated_at
+        `,
+        [id]
+      );
+      const durationMs = startedAt ? Math.max(0, Date.now() - new Date(startedAt).getTime()) : 0;
+      return {
+        state: result.rows[0] || { ...DEFAULT_STATE, boss_account_id: id },
+        pip_upserting_duration_ms: durationMs,
+        pip_upserting_started_at: startedAt
+      };
+    }
+
     const result = await this.pool.query(
       `insert into boss_account_runtime_state
          (boss_account_id, pause_state, pip_upserting_started_at, pause_reason, updated_at)
@@ -177,6 +316,29 @@ class RuntimeStateService {
       pip_upserting_duration_ms: durationMs,
       pip_upserting_started_at: startedAt
     };
+  }
+
+  async #getStateSqlite(id) {
+    const result = await this.pool.query(
+      `
+        select
+          id as boss_account_id,
+          pause_state,
+          view_mode,
+          pause_started_at,
+          pause_reason,
+          pip_upserting_started_at,
+          updated_at
+        from boss_accounts
+        where id = $1
+        limit 1
+      `,
+      [id]
+    );
+    if (!result.rows[0]) {
+      return { ...DEFAULT_STATE, boss_account_id: id };
+    }
+    return result.rows[0];
   }
 }
 

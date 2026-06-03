@@ -1,0 +1,783 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const request = require('supertest');
+
+const { createApp } = require('../src/app');
+const { createSqlitePool } = require('../src/db/sqlite-pool');
+const { ensureDatabaseSchema } = require('../src/db/init');
+
+function licenseService() {
+  return {
+    validate: () => ({ valid: true }),
+    getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
+    getLicenseProof: () => 'test-proof'
+  };
+}
+
+test('TOC app static pages are served with the real API binding script', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: { licenseService: licenseService() }
+  });
+
+  try {
+    for (const page of ['home', 'jobs', 'candidates', 'candidate-detail', 'plan', 'logs', 'account']) {
+      const res = await request(app).get(`/toc-app/pages/${page}.html`).expect(200);
+      assert.match(res.text, /\.\.\/assets\/toc-api\.js/);
+      assert.match(res.text, /寻源助手/);
+    }
+
+    const js = await request(app).get('/toc-app/assets/toc-api.js').expect(200);
+    assert.match(js.text, /\/api\/jobs/);
+    assert.match(js.text, /\/api\/candidates/);
+    assert.match(js.text, /\/api\/plans\/me/);
+    assert.match(js.text, /\/api\/runs/);
+    assert.match(js.text, /\/api\/toc\/status/);
+    assert.match(js.text, /\/api\/toc\/jobs\/sync/);
+    assert.match(js.text, /\/api\/toc\/source\/run-once/);
+    assert.match(js.text, /\/api\/setup\/boss-login\/start/);
+    assert.match(js.text, /\/api\/setup\/activate-sourcing/);
+  } finally {
+    await pool.end();
+  }
+});
+
+
+test('TOC Electron pages do not draw fake macOS traffic-light controls inside content', () => {
+  const pagesDir = path.resolve(__dirname, '..', 'public/toc-app/pages');
+  const pageFiles = fs.readdirSync(pagesDir).filter((file) => file.endsWith('.html'));
+  for (const file of pageFiles) {
+    const content = fs.readFileSync(path.join(pagesDir, file), 'utf8');
+    assert.doesNotMatch(content, /class="traffic"|dot close|dot min|dot max|红黄绿|红绿灯|macOS chrome|macOS 标题栏/, file);
+  }
+
+  const css = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/app.css'), 'utf8');
+  assert.doesNotMatch(css, /\.traffic|#FF5F57|#FEBC2E|#28C840/);
+  assert.match(css, /grid-template-columns:\s*minmax\(0, 1fr\) auto minmax\(0, 1fr\)/);
+});
+
+test('TOC SQLite app first launch is not blocked by the legacy enterprise license gate', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      licenseService: {
+        validate: () => ({ valid: false, error: 'license_file_not_found', message: '未找到授权文件' }),
+        getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
+        getLicenseProof: () => ''
+      }
+    }
+  });
+
+  try {
+    const page = await request(app).get('/toc-app/pages/onboarding.html').expect(200);
+    assert.match(page.text, /toc-api\.js/);
+
+    const status = await request(app).get('/api/toc/status').expect(200);
+    assert.equal(status.body.mode, 'toc-sqlite');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC static assets are served from repo root even when process cwd changes', async () => {
+  const previousCwd = process.cwd();
+  const tempCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'toc-static-cwd-'));
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+
+  try {
+    process.chdir(tempCwd);
+    const app = createApp({
+      pool,
+      config: {
+        bossCdpEndpoint: 'http://127.0.0.1:9223',
+        selfUpgradeEnabled: false,
+        loginSecurity: { ipRateLimitDisabled: true }
+      },
+      services: { licenseService: licenseService() }
+    });
+
+    const page = await request(app).get('/toc-app/pages/home.html').expect(200);
+    assert.match(page.text, /toc-api\.js/);
+  } finally {
+    process.chdir(previousCwd);
+    await pool.end();
+    fs.rmSync(tempCwd, { recursive: true, force: true });
+  }
+});
+
+test('TOC logs page does not ship fake run records before API hydration', () => {
+  const logs = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/logs.html'), 'utf8');
+
+  assert.doesNotMatch(logs, /高级前端工程师 · 上海|林惠雯|周锦程|陈思远|张明轩|ERR_DIALOG_TIMEOUT|RECENT_FAILURES = 6/);
+  assert.doesNotMatch(logs, /var RUNS = \{|data-run="r1"|5 月 30 日|14:35:41/);
+  assert.match(logs, /暂无运行记录/);
+});
+
+test('TOC account page does not ship fake cloud billing success branches', () => {
+  const account = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/account.html'), 'utf8');
+
+  assert.doesNotMatch(account, /收款码已生成|已移除该设备|手机号已更新|续费成功/);
+  assert.doesNotMatch(account, /原型预览|验证码将发送|手机号 \+ 验证码|云端账号重新设置|会员状态会自动恢复/);
+  assert.match(account, /当前本机版本不提供应用内续费/);
+  assert.match(account, /当前本机版本不提供云端换绑或设备移除/);
+  assert.match(account, /当前本机版本不提供手机号换绑或短信验证码流程/);
+  assert.match(account, /本机版不会发送短信验证码/);
+});
+
+test('TOC home page does not ship fake live-run results before API hydration', () => {
+  const home = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/home.html'), 'utf8');
+
+  assert.doesNotMatch(home, /张磊|陈晓|触达了 8 位|14:30:31|今日已打招呼 <span class="tabular">27<\/span>/);
+  assert.doesNotMatch(home, /模拟真人浏览节奏|演示开关|CAND_EMPTY \? 0 : 6/);
+});
+
+test('TOC candidates page does not ship embedded prototype candidate records', () => {
+  const candidates = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/candidates.html'), 'utf8');
+
+  assert.doesNotMatch(candidates, /陈志远|林婉清|赵伟杰|孙雅琳|周建国|吴梦琪|郑浩然|黄一帆|刘思彤/);
+  assert.doesNotMatch(candidates, /const DATA = \[\s*{/);
+});
+
+test('TOC candidates static fallback does not fake export or resume-download success', () => {
+  const candidates = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/candidates.html'), 'utf8');
+
+  assert.doesNotMatch(candidates, /loading 状态演示|导出 \/ 批量下载 状态演示|原型:打开本地下载文件夹/);
+  assert.doesNotMatch(candidates, /已导出 .*候选人|已下载 .*简历到本地/);
+  assert.match(candidates, /请等待本机接口返回真实导出\/下载结果/);
+});
+
+test('TOC production pages do not expose prototype-only demo controls', () => {
+  const jobs = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/jobs.html'), 'utf8');
+  const logs = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/logs.html'), 'utf8');
+  const settings = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/settings.html'), 'utf8');
+
+  assert.doesNotMatch(jobs, /demo-zone|仅设计稿|状态演示|demoOffline|demoEmpty|data-demo-restore/);
+  assert.doesNotMatch(logs, /emptyDemoBtn|restoreDemoBtn|恢复演示数据|切换到空态预览/);
+  assert.doesNotMatch(settings, /<body[^>]*data-proto|proto-only|演示用:|boss-toggle-state/);
+});
+
+test('TOC API binding suppresses onboarding prototype handlers for real setup actions', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+
+  assert.ok(apiScript.includes("openBoss.addEventListener('click', async (event) =>"));
+  assert.ok(apiScript.includes("bossNext.addEventListener('click', async (event) =>"));
+  assert.ok(apiScript.includes("start.addEventListener('click', async (event) =>"));
+  const onboardingSection = apiScript.slice(apiScript.indexOf('function hydrateOnboarding'), apiScript.indexOf('async function hydrateSettings'));
+  assert.ok(onboardingSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(onboardingSection.includes('capture: true'));
+});
+
+test('TOC job sync waits for the async run to finish before reading jobs', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const syncSection = apiScript.slice(apiScript.indexOf('function wireJobSync'), apiScript.indexOf('function wireOnboardingEnvironment'));
+
+  assert.ok(apiScript.includes('async function waitForTocRun'));
+  assert.ok(apiScript.includes('/api/runs/${encodeURIComponent(runId)}'));
+  assert.ok(syncSection.includes("const result = await api('/api/toc/jobs/sync'"));
+  assert.ok(syncSection.includes('const run = await waitForTocRun(result.runId);'));
+  assert.ok(syncSection.indexOf('await waitForTocRun(result.runId)') < syncSection.indexOf("await api('/api/jobs')"));
+});
+
+
+test('TOC candidates filters and card view render from real backend candidates', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const candidatesSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidates'), apiScript.indexOf('function selectedCandidateIds'));
+
+  assert.ok(candidatesSection.includes('renderCandidateViews'));
+  assert.ok(candidatesSection.includes('wireCandidateFilters'));
+  assert.ok(candidatesSection.includes("'#cand-cards'"));
+  assert.ok(candidatesSection.includes("'#view-card'"));
+  assert.ok(candidatesSection.includes("'#job-filter'"));
+  assert.ok(candidatesSection.includes("'.lifecycle button[data-stage]'"));
+  assert.ok(candidatesSection.includes('data-stage="${html(candidateStage(c))}"'));
+  assert.ok(candidatesSection.includes("data-job-key=\"${html(c.job_key || '')}\""));
+  assert.ok(candidatesSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(candidatesSection.includes('capture: true'));
+});
+
+test('TOC candidates page export and resume download use real backend endpoints', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+
+  assert.ok(apiScript.includes('/api/candidates/export'));
+  assert.ok(apiScript.includes('/api/candidates/bulk-resume-download'));
+  assert.ok(apiScript.includes('function downloadBlob'));
+  assert.ok(apiScript.includes('wireCandidateDownloads'));
+  const downloadSection = apiScript.slice(apiScript.indexOf('function wireCandidateDownloads'), apiScript.indexOf('async function hydrateCandidateDetail'));
+  assert.ok(downloadSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(downloadSection.includes('capture: true'));
+});
+
+
+test('TOC candidates refresh reloads real backend data and suppresses prototype skeleton refresh', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const candidatesSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidates'), apiScript.indexOf('function selectedCandidateIds'));
+
+  assert.ok(candidatesSection.includes('wireCandidateRefresh'));
+  assert.ok(candidatesSection.includes("'#btn-reload'"));
+  assert.ok(candidatesSection.includes("api('/api/candidates?pageSize=50')"));
+  assert.ok(candidatesSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(candidatesSection.includes('capture: true'));
+});
+
+test('TOC plan page saves work window and daily limit to the real plan API', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+
+  assert.ok(apiScript.includes('wirePlanSave'));
+  assert.ok(apiScript.includes('collectPlanSlotPayload'));
+  assert.ok(apiScript.includes('/api/plans/me/slots'));
+  assert.ok(apiScript.includes("method: existingSlotId ? 'PUT' : 'POST'"));
+  const planSection = apiScript.slice(apiScript.indexOf('async function hydratePlan'), apiScript.indexOf('function minuteText'));
+  assert.ok(planSection.includes("api('/api/jobs')"));
+});
+
+
+test('TOC plan allocation never exceeds the chosen daily limit when jobs outnumber quota', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const planSection = apiScript.slice(apiScript.indexOf('function collectPlanSlotPayload'), apiScript.indexOf('function parsePlanTime'));
+
+  assert.ok(planSection.includes('const selectedJobs = activeJobs.slice(0, limit);'));
+  assert.ok(planSection.includes('Math.min(remaining, Math.ceil(remaining / jobsLeft))'));
+  assert.ok(planSection.includes("throw new Error('plan_limit_exhausted')"));
+});
+
+
+test('TOC settings BOSS relogin and Chrome detect use real local endpoints', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('async function hydrateAccount'));
+
+  assert.ok(settingsSection.includes('wireSettingsBossConnection'));
+  assert.ok(settingsSection.includes('wireSettingsBossUnbind'));
+  assert.ok(settingsSection.includes("api('/api/setup/boss-login/start'"));
+  assert.ok(settingsSection.includes("api('/api/setup/boss-login/unbind'"));
+  assert.ok(settingsSection.includes("api('/api/toc/status')"));
+  assert.ok(settingsSection.includes("'#boss-relogin, #boss-fix'"));
+  assert.ok(settingsSection.includes("'#unbind-confirm'"));
+  assert.ok(settingsSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(settingsSection.includes('capture: true'));
+});
+
+test('TOC settings nickname save persists through the real local settings API', () => {
+  const settings = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/settings.html'), 'utf8');
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('async function hydrateAccount'));
+
+  assert.doesNotMatch(settings, /模拟本地写入\(失败演示|lastSavedNick|function saveNick\(\)/);
+  assert.ok(settingsSection.includes('wireSettingsNicknameSave'));
+  assert.ok(settingsSection.includes('saveSettings({ nickname: value }'));
+  assert.ok(settingsSection.includes("api('/api/toc/settings'"));
+  assert.ok(settingsSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(settingsSection.includes('capture: true'));
+  assert.ok(settingsSection.includes('applySettingsNickname'));
+});
+
+test('TOC settings built-in browser download does not fake a successful install', () => {
+  const settings = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/settings.html'), 'utf8');
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('async function hydrateAccount'));
+
+  assert.doesNotMatch(settings, /下载内置浏览器\(进度演示\)|Math\.random\(\) \* 14|已就绪/);
+  assert.match(settings, /不会伪造内置浏览器下载完成/);
+  assert.ok(settingsSection.includes('wireSettingsBrowserDownload'));
+  assert.ok(settingsSection.includes("'#dl-chromium'"));
+  assert.ok(settingsSection.includes("/api/toc/status"));
+  assert.ok(settingsSection.includes('当前版本不提供内置浏览器下载'));
+  assert.ok(settingsSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(settingsSection.includes('capture: true'));
+});
+
+test('TOC account page locks locally and blocks prototype billing success', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const accountSection = apiScript.slice(apiScript.indexOf('async function hydrateAccount'), apiScript.indexOf('async function hydratePlan'));
+
+  assert.ok(accountSection.includes('wireAccountLocalLock'));
+  assert.ok(accountSection.includes('wireAccountBillingUnavailable'));
+  assert.ok(accountSection.includes('wireAccountCloudActionsUnavailable'));
+  assert.ok(accountSection.includes("'#sendCodeBtn, #rebindConfirmBtn, [data-remove-device]'"));
+  assert.ok(accountSection.includes('当前本机版本不提供云端换绑或设备移除'));
+  assert.ok(accountSection.includes('当前本机版本不提供短信验证码换绑'));
+  assert.ok(accountSection.includes("/api/toc/pin/status"));
+  assert.ok(accountSection.includes("'#logoutModal a[href=\"auth.html\"]'"));
+  assert.ok(accountSection.includes("'[data-pay], [data-renew-pay]'"));
+  assert.ok(accountSection.includes('本机锁定'));
+  assert.ok(accountSection.includes('当前版本不提供应用内续费'));
+  assert.ok(accountSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(accountSection.includes('capture: true'));
+});
+
+
+
+
+test('TOC candidate detail sidebar replaces prototype company and source fields with real metadata', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const detailSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidateDetail'), apiScript.indexOf('function hydrateOnboarding'));
+
+  assert.ok(detailSection.includes('renderCandidateDetailSummary'));
+  assert.ok(detailSection.includes('profile_metadata'));
+  assert.ok(detailSection.includes('workflow_metadata'));
+  assert.ok(detailSection.includes('sourceProfile'));
+  assert.ok(detailSection.includes("k.includes('当前公司')"));
+  assert.ok(detailSection.includes("k.includes('来源')"));
+});
+
+test('TOC candidate detail pager navigates through real candidate ids', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const detailSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidateDetail'), apiScript.indexOf('function hydrateOnboarding'));
+
+  assert.ok(detailSection.includes('wireCandidateDetailPager'));
+  assert.ok(detailSection.includes('/api/candidates?pageSize=500'));
+  assert.ok(detailSection.includes("'#prevCandBtn'"));
+  assert.ok(detailSection.includes("'#nextCandBtn'"));
+  assert.ok(detailSection.includes("'#candPos'"));
+  assert.ok(detailSection.includes('location.href = `candidate-detail.html?id=${encodeURIComponent(target.id)}`'));
+  assert.ok(detailSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(detailSection.includes('capture: true'));
+});
+
+
+test('TOC candidate detail manual reply does not append prototype chat messages', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const detailSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidateDetail'), apiScript.indexOf('function hydrateOnboarding'));
+
+  assert.ok(detailSection.includes('wireCandidateDetailManualReplyUnavailable'));
+  assert.ok(detailSection.includes("'#manualReply, #manualSend'"));
+  assert.ok(detailSection.includes('当前详情页不支持手动发送 BOSS 消息'));
+  assert.ok(detailSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(detailSection.includes('capture: true'));
+});
+
+test('TOC candidate detail resume buttons use real attachment endpoints', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const detailSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidateDetail'), apiScript.indexOf('function hydrateOnboarding'));
+
+  assert.ok(detailSection.includes('wireCandidateDetailResumeActions'));
+  assert.ok(detailSection.includes('wireCandidateDetailManualActions'));
+  assert.ok(detailSection.includes("'#confirmGreet, #confirmAsk, #confirmReject'"));
+  assert.ok(detailSection.includes('请通过自动寻源/跟进流程执行'));
+  assert.ok(detailSection.includes('/api/candidates/bulk-resume-download'));
+  assert.ok(detailSection.includes('/api/resume-preview?path='));
+  assert.ok(detailSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(detailSection.includes('capture: true'));
+});
+
+test('TOC candidate detail static fallback does not fake BOSS actions or downloads', () => {
+  const detail = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/candidate-detail.html'), 'utf8');
+
+  assert.doesNotMatch(detail, /下载中…|已保存到你的电脑|正在打招呼…|已打招呼|已向候选人发出招呼/);
+  assert.doesNotMatch(detail, /var POS = 3, TOTAL = 12|appendSelfMsg\(|goCand\(|13886276052|号码已复制到剪贴板/);
+  assert.doesNotMatch(detail, /时间线追加一条|状态演示|演示位|手动接管回复:展开内联输入/);
+  assert.match(detail, /不会伪造下载成功/);
+  assert.match(detail, /不会伪造聊天记录/);
+  assert.match(detail, /本机详情/);
+});
+
+test('TOC candidate detail page does not ship embedded prototype person profile before API hydration', () => {
+  const detail = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/candidate-detail.html'), 'utf8');
+
+  assert.doesNotMatch(detail, /张晓宇|高级前端工程师|北京邮电大学|某中型 SaaS|某互联网公司/);
+  assert.doesNotMatch(detail, /138••••6052|5 月 28|5\/28|5\/29|2014 — 2018|2021\.03|2018\.07/);
+  assert.doesNotMatch(detail, /已收到简历|PDF · 2\.4 MB · 已存到你的电脑|LCP 从 3\.2s/);
+  assert.match(detail, /等待 BOSS 同步简历附件/);
+  assert.match(detail, /暂无沟通记录；真实 BOSS 消息与动作回调同步后会显示在这里/);
+  assert.match(detail, /暂无画像资料/);
+});
+
+
+test('TOC unlock and settings PIN flows use real local PIN endpoints', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+
+  assert.ok(apiScript.includes('hydrateUnlock'));
+  assert.ok(apiScript.includes('wireSettingsPin'));
+  assert.ok(apiScript.includes("/api/toc/pin/status"));
+  assert.ok(apiScript.includes("/api/toc/pin/set"));
+  assert.ok(apiScript.includes("/api/toc/pin/verify"));
+
+  const unlockSection = apiScript.slice(apiScript.indexOf('function hydrateUnlock'), apiScript.indexOf('async function hydrateHome'));
+  assert.ok(unlockSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(unlockSection.includes('capture: true'));
+
+  const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('async function hydrateAccount'));
+  assert.ok(settingsSection.includes('wireSettingsPin'));
+  assert.ok(settingsSection.includes('event.stopImmediatePropagation();'));
+});
+
+
+test('TOC unlock reset does not fake SMS-based PIN recovery', () => {
+  const unlock = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/unlock.html'), 'utf8');
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const unlockSection = apiScript.slice(apiScript.indexOf('function hydrateUnlock'), apiScript.indexOf('async function hydrateHome'));
+
+  assert.doesNotMatch(unlock, /验证码将发至|138\*\*\*\*8888|验证码 10 分钟|发送中…|>已发送<|id="send-reset-btn">发送验证码/);
+  assert.match(unlock, /本机 PIN 不走短信或云端账号找回/);
+  assert.match(unlock, /不会发送验证码/);
+  assert.ok(unlockSection.includes('wireUnlockResetUnavailable'));
+  assert.ok(unlockSection.includes("'#send-reset-btn'"));
+  assert.ok(unlockSection.includes('当前本机版本不提供短信重置'));
+  assert.ok(unlockSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(unlockSection.includes('capture: true'));
+});
+
+test('TOC unlock page does not ship a prototype fallback PIN verifier', () => {
+  const unlock = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/unlock.html'), 'utf8');
+
+  assert.doesNotMatch(unlock, /CORRECT_PIN|204815|模拟本机凭证|演示用正确|解锁成功,正在进入|复位以便重复体验/);
+  assert.match(unlock, /正在等待本机 PIN 接口校验/);
+  assert.match(unlock, /toc-api\.js/);
+});
+
+test('TOC onboarding PIN copy does not promise cloud account reset', () => {
+  const onboarding = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/onboarding.html'), 'utf8');
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const onboardingPinSection = apiScript.slice(apiScript.indexOf('function wireOnboardingPin'), apiScript.indexOf('async function hydrateSettings'));
+
+  assert.doesNotMatch(onboarding, /忘记了可以用云端账号重置/);
+  assert.doesNotMatch(onboardingPinSection, /忘记了可以用云端账号重置/);
+  assert.ok(onboarding.includes('忘记时请联系交付人员处理'));
+  assert.ok(onboardingPinSection.includes('忘记时请联系交付人员处理'));
+});
+
+test('TOC auth page does not run prototype SMS login in local desktop mode', () => {
+  const auth = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/auth.html'), 'utf8');
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const authSection = apiScript.slice(apiScript.indexOf('async function hydrateAuth'), apiScript.indexOf('async function hydrateUnlock'));
+
+  assert.doesNotMatch(auth, /手机号一键登录|验证码|微信扫码登录|WRONG_CODE|RISK_CODE|演示失败分支|演示用|演示直接|自动注册|href="#"|window\.setTimeout\(function/);
+  assert.match(auth, /本机 SQLite/);
+  assert.match(auth, /不使用短信或微信登录/);
+  assert.ok(apiScript.includes('hydrateAuth'));
+  assert.ok(authSection.includes("/api/toc/pin/status"));
+  assert.ok(authSection.includes("location.replace(pin.enabled ? 'unlock.html' : 'home.html')"));
+});
+
+test('TOC pages do not ship prototype account holder names', () => {
+  const pagesDir = path.resolve(__dirname, '..', 'public/toc-app/pages');
+  for (const file of fs.readdirSync(pagesDir).filter((name) => name.endsWith('.html'))) {
+    const content = fs.readFileSync(path.join(pagesDir, file), 'utf8');
+    assert.doesNotMatch(content, /王超|杭州某科技有限公司/, file);
+  }
+});
+
+test('TOC home auto-run switch uses runtime-state API and suppresses prototype toggle handler', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
+
+  assert.ok(homeSection.includes("'#autoRun'"));
+  assert.ok(homeSection.includes("/api/runtime-state/me"));
+  assert.ok(homeSection.includes("/api/runtime-state/pause"));
+  assert.ok(homeSection.includes("/api/runtime-state/resume"));
+  assert.ok(homeSection.includes('home-toggle'));
+  assert.ok(homeSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(homeSection.includes('capture: true'));
+  assert.doesNotMatch(homeSection, /once:\\s*true/);
+});
+
+
+
+
+test('TOC home live timeline never leaves prototype people or job names when no run exists', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
+
+  assert.ok(homeSection.includes("'#liveModal .modal-desc'"));
+  assert.ok(homeSection.includes('本机运行记录'));
+  assert.ok(homeSection.includes('暂无运行记录'));
+  assert.ok(homeSection.includes('runItems.length'));
+  assert.doesNotMatch(homeSection, /张磊|陈晓|Java 后端开发/);
+});
+
+test('TOC home run-once buttons both call the real source API', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const runOnceSection = apiScript.slice(apiScript.indexOf('function wireRunOnce'), apiScript.indexOf('async function hydrateJobs'));
+
+  assert.ok(runOnceSection.includes("'#runOnce, #emptyRunOnce, [data-run-once]'"));
+  assert.ok(runOnceSection.includes('/api/toc/source/run-once'));
+  assert.ok(runOnceSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(runOnceSection.includes('capture: true'));
+});
+
+test('TOC onboarding PIN step persists the first local PIN before advancing', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const onboardingSection = apiScript.slice(apiScript.indexOf('function hydrateOnboarding'), apiScript.indexOf('async function hydrateSettings'));
+
+  assert.ok(onboardingSection.includes('wireOnboardingPin'));
+  assert.ok(onboardingSection.includes("'#pinNext'"));
+  assert.ok(onboardingSection.includes("/api/toc/pin/status"));
+  assert.ok(onboardingSection.includes("/api/toc/pin/set"));
+  assert.ok(onboardingSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(onboardingSection.includes('capture: true'));
+  assert.ok(onboardingSection.includes('pinNext.click();'));
+});
+
+test('TOC onboarding job sync renders real SQLite jobs before allowing activation', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const onboardingSection = apiScript.slice(apiScript.indexOf('function hydrateOnboarding'), apiScript.indexOf('async function hydrateSettings'));
+  const syncSection = apiScript.slice(apiScript.indexOf('function wireJobSync'), apiScript.indexOf('async function hydrateCandidates'));
+
+  assert.ok(onboardingSection.includes("api('/api/setup/boss-login/status')"));
+  assert.ok(onboardingSection.includes('loginStatus?.loggedIn'));
+  assert.ok(onboardingSection.includes('尚未检测到登录后的 BOSS 页面'));
+  assert.ok(onboardingSection.includes('wireJobSync'));
+  assert.ok(syncSection.includes('renderOnboardingJobs'));
+  assert.ok(syncSection.includes("api('/api/jobs')"));
+  assert.ok(syncSection.includes("'#jobResult'"));
+  assert.ok(syncSection.includes("'#jobNext'"));
+  assert.ok(syncSection.includes("'#summaryJobs'"));
+  assert.ok(syncSection.includes("'#jobEmpty'"));
+  assert.ok(syncSection.includes('data-job-index'));
+  assert.ok(syncSection.includes("const toggles = $$('.job-toggle', root);"));
+  assert.ok(syncSection.includes('const count = toggles.length ? selected.length : jobs.length;'));
+  assert.ok(syncSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(syncSection.includes('capture: true'));
+  assert.doesNotMatch(syncSection, /location\\.reload\\(\\)/);
+});
+
+test('TOC onboarding environment check uses real local status instead of static pass-through', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const onboarding = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/onboarding.html'), 'utf8');
+  const onboardingSection = apiScript.slice(apiScript.indexOf('function hydrateOnboarding'), apiScript.indexOf('async function hydrateSettings'));
+  const envSection = apiScript.slice(apiScript.indexOf('function wireOnboardingEnvironment'), apiScript.indexOf('function renderOnboardingJobs'));
+
+  assert.ok(onboardingSection.includes('wireOnboardingEnvironment'));
+  assert.ok(envSection.includes("api('/api/toc/status')"));
+  assert.ok(envSection.includes("'#checkNext'"));
+  assert.ok(envSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(envSection.includes('capture: true'));
+  assert.doesNotMatch(onboarding, /FAIL_CHECK|全部就绪 · 可以开始|演示开关/);
+  assert.doesNotMatch(onboarding, /已检查 .* 3 项/);
+  assert.match(onboarding, /正在等待本机状态接口/);
+});
+
+test('TOC onboarding static fallback does not fake BOSS login, jobs, or activation', () => {
+  const onboarding = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/onboarding.html'), 'utf8');
+
+  assert.doesNotMatch(onboarding, /王超|杭州某科技有限公司|扫码成功|手机已确认|OPEN_FAIL|QR_EXPIRE/);
+  assert.doesNotMatch(onboarding, /Java 开发工程师|高级产品经理|销售代表|前端工程师|HRBP/);
+  assert.doesNotMatch(onboarding, /JOB_RESULT|开始啦 · 马上进入今日战报|setup=incomplete/);
+  assert.doesNotMatch(onboarding, /已同步 <span class="w-medium text-fg">5<\/span>/);
+  assert.doesNotMatch(onboarding, /确定性伪随机|看起来像真二维码|Math\\.random/);
+  assert.match(onboarding, /等待本机接口确认招聘身份/);
+  assert.match(onboarding, /等待本机接口返回真实职位/);
+  assert.match(onboarding, /当前版本不能跳过真实职位同步/);
+  assert.match(onboarding, /当前版本需要完成真实 BOSS 登录和职位同步后才能开启寻源/);
+});
+
+
+test('TOC onboarding cannot bypass real BOSS login and job sync with prototype skip buttons', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const onboardingSection = apiScript.slice(apiScript.indexOf('function hydrateOnboarding'), apiScript.indexOf('async function hydrateSettings'));
+
+  assert.ok(onboardingSection.includes('wireOnboardingSkipUnavailable'));
+  assert.ok(onboardingSection.includes("'#zeroSkipBtn, #errSkipBtn, #skipAllBtn'"));
+  assert.ok(onboardingSection.includes('当前版本需要完成真实 BOSS 登录和职位同步'));
+  assert.ok(onboardingSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(onboardingSection.includes('capture: true'));
+});
+
+
+test('TOC jobs reconnect button starts the real BOSS login flow instead of prototype navigation', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const jobsSection = apiScript.slice(apiScript.indexOf('async function hydrateJobs'), apiScript.indexOf('async function hydrateCandidates'));
+
+  assert.ok(jobsSection.includes('wireJobsReconnect'));
+  assert.ok(jobsSection.includes("'#reconnectBtn'"));
+  assert.ok(jobsSection.includes("api('/api/setup/boss-login/start'"));
+  assert.ok(jobsSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(jobsSection.includes('capture: true'));
+});
+
+test('TOC jobs page real rows keep config sourcing and persist the prompt to backend', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const jobsSection = apiScript.slice(apiScript.indexOf('async function hydrateJobs'), apiScript.indexOf('async function hydrateCandidates'));
+
+  assert.ok(jobsSection.includes('wireJobFilterConfig'));
+  assert.ok(jobsSection.includes('data-toc-config-job'));
+  assert.ok(jobsSection.includes('boss_encrypt_job_id'));
+  assert.ok(jobsSection.includes("'#filterModal'"));
+  assert.ok(jobsSection.includes("'#filterJobName'"));
+  assert.ok(jobsSection.includes("'#aiPrompt'"));
+  assert.ok(jobsSection.includes("'#saveFilters'"));
+  assert.ok(jobsSection.includes('/api/jobs/${encodeURIComponent(bossJobId)}/custom-requirement'));
+  assert.ok(jobsSection.includes('customRequirement'));
+  assert.ok(jobsSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(jobsSection.includes('capture: true'));
+});
+
+test('TOC logs page stop run calls the real run stop API instead of prototype stopping', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const logsSection = apiScript.slice(apiScript.indexOf('async function hydrateLogs'), apiScript.indexOf('async function boot'));
+
+  assert.ok(logsSection.includes('wireLogsStopRun'));
+  assert.ok(logsSection.includes("'#stopRunBtn'"));
+  assert.ok(logsSection.includes("'#stopConfirmBtn'"));
+  assert.ok(logsSection.includes('/api/runs/${encodeURIComponent(runId)}/stop'));
+  assert.ok(logsSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(logsSection.includes('capture: true'));
+});
+
+
+
+test('TOC logs page blocks prototype empty preview and static load-more previews', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const logsSection = apiScript.slice(apiScript.indexOf('async function hydrateLogs'), apiScript.indexOf('async function boot'));
+
+  assert.ok(logsSection.includes('wireLogsStaticPreviewControlsUnavailable'));
+  assert.ok(logsSection.includes("'#loadMoreBtn'"));
+  assert.ok(logsSection.includes('当前页面只展示本机真实运行记录'));
+  assert.ok(logsSection.includes('不能加载静态预览内容'));
+  assert.doesNotMatch(logsSection, /原型假数据|tocPrototypeBound/);
+  assert.ok(logsSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(logsSection.includes('capture: true'));
+});
+
+test('TOC logs raw-record modal uses real local actions instead of close-only fake buttons', () => {
+  const logs = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/logs.html'), 'utf8');
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const logsSection = apiScript.slice(apiScript.indexOf('async function hydrateLogs'), apiScript.indexOf('async function boot'));
+
+  assert.match(logs, /id="rawRecordsBody"/);
+  assert.match(logs, /id="openRunDirBtn"/);
+  assert.match(logs, /id="exportRunBtn"/);
+  assert.doesNotMatch(logs, /id="openRunDirBtn"[^>]*data-close-modal/);
+  assert.doesNotMatch(logs, /id="exportRunBtn"[^>]*data-close-modal/);
+  assert.ok(logsSection.includes('wireLogsRawActions'));
+  assert.ok(logsSection.includes("api('/api/toc/data/reveal'"));
+  assert.ok(logsSection.includes('downloadJson(`toc-run-${runId}.json`, currentRunExport)'));
+});
+
+test('TOC settings backup button downloads a real local data backup', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('async function hydrateAccount'));
+
+  assert.ok(settingsSection.includes('wireSettingsDataBackup'));
+  assert.ok(settingsSection.includes("'#backup'"));
+  assert.ok(settingsSection.includes("/api/toc/data/backup"));
+  assert.ok(settingsSection.includes('downloadBlob'));
+  assert.ok(settingsSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(settingsSection.includes('capture: true'));
+});
+
+test('TOC settings Excel export button downloads all local candidates', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('async function hydrateAccount'));
+
+  assert.ok(settingsSection.includes('wireSettingsCandidateExport'));
+  assert.ok(settingsSection.includes("'#export-xlsx'"));
+  assert.ok(settingsSection.includes("/api/toc/data/export-xlsx"));
+  assert.ok(settingsSection.includes('downloadBlob'));
+  assert.ok(settingsSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(settingsSection.includes('capture: true'));
+});
+
+test('TOC settings open directory button reveals the local data directory', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('async function hydrateAccount'));
+
+  assert.ok(settingsSection.includes('wireSettingsDataDirectory'));
+  assert.ok(settingsSection.includes("'#open-dir'"));
+  assert.ok(settingsSection.includes("/api/toc/data/reveal"));
+  assert.ok(settingsSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(settingsSection.includes('capture: true'));
+});
+
+
+
+test('TOC settings migration controls do not expose a fake device migration code', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('async function hydrateAccount'));
+
+  assert.ok(settingsSection.includes('wireSettingsMigrationUnavailable'));
+  assert.ok(settingsSection.includes("'#migrate-btn, #copy-migrate, #migrate-modal .btn-primary'"));
+  assert.ok(settingsSection.includes('当前本机版本不提供自助设备迁移'));
+  assert.ok(settingsSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(settingsSection.includes('capture: true'));
+});
+
+test('TOC settings subscription controls block prototype renewal success', () => {
+  const settings = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/settings.html'), 'utf8');
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('async function hydrateAccount'));
+
+  assert.doesNotMatch(settings, /已续费一年|正在唤起支付/);
+  assert.ok(settingsSection.includes('wireSettingsSubscriptionUnavailable'));
+  assert.ok(settingsSection.includes("'#renew-confirm, #renew-pay, #autorenew, #renew-autorenew'"));
+  assert.ok(settingsSection.includes('当前版本不提供应用内续费'));
+  assert.ok(settingsSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(settingsSection.includes('capture: true'));
+});
+
+test('TOC settings update controls call real local update endpoints', () => {
+  const settings = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/settings.html'), 'utf8');
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('async function hydrateAccount'));
+
+  assert.doesNotMatch(settings, /updateFound|Math\.random\(\) \* 11|正在连接更新服务器|已是最新可下载版本|下载完成,准备安装|重启以更新/);
+  assert.match(settings, /不会伪造更新下载完成/);
+  assert.ok(settingsSection.includes('wireSettingsUpdates'));
+  assert.ok(settingsSection.includes("'#check-update'"));
+  assert.ok(settingsSection.includes("'#download-update'"));
+  assert.ok(settingsSection.includes("/api/toc/update/status"));
+  assert.ok(settingsSection.includes("/api/toc/update/check"));
+  assert.ok(settingsSection.includes("/api/toc/update/start"));
+  assert.ok(settingsSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(settingsSection.includes('capture: true'));
+});
+
+test('TOC settings LLM test button calls the real local LLM test endpoint', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('async function hydrateAccount'));
+  const settingsHtml = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/settings.html'), 'utf8');
+
+  assert.doesNotMatch(settingsHtml, /连通正常 · 响应 0\.9s|正在请求 DeepSeek/);
+  assert.ok(settingsSection.includes('wireSettingsLlmTest'));
+  assert.ok(settingsSection.includes("'#llm-test'"));
+  assert.ok(settingsSection.includes("'#api-key'"));
+  assert.ok(settingsSection.includes("'#llm-base'"));
+  assert.ok(settingsSection.includes("'#llm-model'"));
+  assert.ok(settingsSection.includes("/api/toc/llm/test"));
+  assert.ok(settingsSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(settingsSection.includes('capture: true'));
+  assert.doesNotMatch(settingsHtml, /value="sk-/);
+});
+
+test('TOC settings wipe button calls the protected local data wipe API', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('async function hydrateAccount'));
+
+  assert.ok(settingsSection.includes('wireSettingsDataWipe'));
+  assert.ok(settingsSection.includes("'#wipe-confirm'"));
+  assert.ok(settingsSection.includes("/api/toc/data/wipe"));
+  assert.ok(settingsSection.includes('confirmation'));
+  assert.ok(settingsSection.includes('acknowledged'));
+  assert.ok(settingsSection.includes('event.stopImmediatePropagation();'));
+  assert.ok(settingsSection.includes('capture: true'));
+});
+
+test('TOC settings static fallback does not claim local action success without API evidence', () => {
+  const settings = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/settings.html'), 'utf8');
+
+  assert.doesNotMatch(settings, /已重新登录|连接正常 · 往返 18ms|Chrome 124\.0\.6367\.93|当前 3 个标签页/);
+  assert.doesNotMatch(settings, /已在访达打开|已保存到桌面|备份已生成|PIN 已更新/);
+  assert.doesNotMatch(settings, /演示用|状态演示|失败演示|进度演示/);
+  assert.match(settings, /请等待本机状态接口返回 Chrome\/CDP 检测结果/);
+  assert.match(settings, /请等待本机目录接口返回/);
+  assert.match(settings, /请等待本机导出接口返回/);
+  assert.match(settings, /请等待本机备份接口返回/);
+  assert.match(settings, /请等待本机 PIN 接口保存/);
+});

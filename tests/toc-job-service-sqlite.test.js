@@ -1,0 +1,122 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { createSqlitePool } = require('../src/db/sqlite-pool');
+const { ensureDatabaseSchema } = require('../src/db/init');
+const { JobService } = require('../src/services/job-service');
+
+async function withJobService(callback) {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const events = [];
+  const service = new JobService({
+    pool,
+    agentService: {
+      recordRunEvent: async (event) => {
+        events.push(event);
+        return { ok: true };
+      }
+    }
+  });
+
+  try {
+    await callback({ pool, service, events });
+  } finally {
+    await pool.end();
+  }
+}
+
+test('JobService upsertJobsBatch writes BOSS jobs into toC SQLite', async () => {
+  await withJobService(async ({ service, events }) => {
+    const result = await service.upsertJobsBatch({
+      runId: 12,
+      eventId: 'jobs:12',
+      sequence: 2,
+      occurredAt: '2026-06-02T08:00:00.000Z',
+      jobs: [
+        {
+          bossEncryptJobId: 'job-a',
+          jobKey: 'boss:job-a',
+          jobName: 'Node.js 工程师',
+          city: '上海',
+          salary: '20-35K',
+          jdText: '负责招聘系统开发',
+          metadata: { source: 'boss-cli' }
+        }
+      ]
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.syncedCount, 1);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].eventType, 'jobs_batch_synced');
+
+    const jobs = await service.listJobs();
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0].boss_encrypt_job_id, 'job-a');
+    assert.equal(jobs[0].candidate_count, 0);
+    assert.equal(jobs[0].responded_count, 0);
+  });
+});
+
+test('JobService SQLite detail aggregates candidate lifecycle counts', async () => {
+  await withJobService(async ({ pool, service }) => {
+    await service.upsertJobsBatch({
+      jobs: [
+        { bossEncryptJobId: 'job-a', jobName: 'Node.js 工程师' }
+      ]
+    });
+    await pool.query(
+      'insert into people (boss_encrypt_geek_id, name, profile_metadata) values ($1, $2, $3)',
+      ['geek-1', '张三', {}]
+    );
+    await pool.query(
+      'insert into people (boss_encrypt_geek_id, name, profile_metadata) values ($1, $2, $3)',
+      ['geek-2', '李四', {}]
+    );
+    await pool.query(
+      `
+        insert into job_candidates (job_id, person_id, lifecycle_status, resume_state)
+        select j.id, p.id, $3, $4 from jobs j, people p
+        where j.boss_encrypt_job_id = $1 and p.boss_encrypt_geek_id = $2
+      `,
+      ['job-a', 'geek-1', 'greeted', 'not_requested']
+    );
+    await pool.query(
+      `
+        insert into job_candidates (job_id, person_id, lifecycle_status, resume_state)
+        select j.id, p.id, $3, $4 from jobs j, people p
+        where j.boss_encrypt_job_id = $1 and p.boss_encrypt_geek_id = $2
+      `,
+      ['job-a', 'geek-2', 'resume_received', 'downloaded']
+    );
+
+    const detail = await service.getJobDetail('job-a');
+    assert.equal(detail.job_name, 'Node.js 工程师');
+    assert.equal(detail.candidate_count, 2);
+    assert.equal(detail.greeted_count, 1);
+    assert.equal(detail.responded_count, 1);
+    assert.equal(detail.resume_downloaded_count, 1);
+  });
+});
+
+test('JobService SQLite updates toC filter configuration fields', async () => {
+  await withJobService(async ({ service }) => {
+    await service.upsertJobsBatch({
+      jobs: [
+        { bossEncryptJobId: 'job-a', jobName: 'Node.js 工程师' }
+      ]
+    });
+
+    const updated = await service.updateJobRecommendFilters('job-a', {
+      city: ['上海'],
+      experience: '3-5年'
+    });
+
+    assert.equal(updated.boss_encrypt_job_id, 'job-a');
+    assert.deepEqual(JSON.parse(updated.recommend_filters), {
+      city: ['上海'],
+      experience: '3-5年'
+    });
+  });
+});

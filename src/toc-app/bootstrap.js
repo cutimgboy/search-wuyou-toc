@@ -1,0 +1,98 @@
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const DEFAULT_BACKEND_HOST = '127.0.0.1';
+const DEFAULT_BACKEND_PORT = 45871;
+const DEFAULT_BOSS_CDP_ENDPOINT = 'http://127.0.0.1:9223';
+
+function buildTocAppPaths({ userDataPath, repoRoot = path.resolve(__dirname, '..', '..') } = {}) {
+  if (!userDataPath) {
+    throw new Error('userDataPath is required');
+  }
+  const dataDir = path.join(userDataPath, 'data');
+  return {
+    userDataPath,
+    repoRoot,
+    dataDir,
+    sqlitePath: path.join(dataDir, 'search-boss-toc.sqlite'),
+    chromeUserDataDir: path.join(userDataPath, 'chrome-profile'),
+    downloadDir: path.join(userDataPath, 'downloads'),
+    followupImageRoot: path.join(userDataPath, 'followup-images'),
+    backendEntry: path.join(repoRoot, 'src', 'server.js'),
+    tocHomePath: path.join(repoRoot, 'public', 'toc-app', 'pages', 'home.html')
+  };
+}
+
+function buildBackendEnv({
+  baseEnv = process.env,
+  paths,
+  port = DEFAULT_BACKEND_PORT,
+  agentToken = createAgentToken(),
+  bossCdpEndpoint = DEFAULT_BOSS_CDP_ENDPOINT
+} = {}) {
+  if (!paths) throw new Error('paths is required');
+  return {
+    ...baseEnv,
+    PORT: String(port),
+    DATABASE_URL: `sqlite:${paths.sqlitePath}`,
+    AGENT_TOKEN: agentToken,
+    BOSS_CLI_ENABLED: 'true',
+    SOURCE_LOOP_ENABLED: 'true',
+    CHROME_AUTO_START: 'false',
+    BOSS_CDP_ENDPOINT: bossCdpEndpoint,
+    CHROME_USER_DATA_DIR: paths.chromeUserDataDir,
+    CHROME_DOWNLOAD_DIR: paths.downloadDir,
+    FOLLOWUP_IMAGE_ROOT: paths.followupImageRoot,
+    ENABLE_TUNNEL_SUBSYSTEM: 'false',
+    SELF_UPGRADE_ENABLED: 'false'
+  };
+}
+
+function buildBackendSpawnOptions({ paths, env } = {}) {
+  if (!paths) throw new Error('paths is required');
+  return {
+    command: process.execPath,
+    args: [paths.backendEntry],
+    options: {
+      cwd: resolveBackendCwd(paths.repoRoot),
+      env: {
+        ...env,
+        // In a packaged Electron app, process.execPath points at the Electron
+        // binary, not a standalone node binary. This flag makes the child run
+        // src/server.js as a Node process instead of trying to launch another
+        // Electron app instance.
+        ELECTRON_RUN_AS_NODE: '1'
+      },
+      stdio: 'inherit'
+    }
+  };
+}
+
+function resolveBackendCwd(repoRoot) {
+  const asarIndex = String(repoRoot || '').indexOf('.asar');
+  if (asarIndex >= 0) {
+    return path.dirname(repoRoot.slice(0, asarIndex + '.asar'.length));
+  }
+  return repoRoot;
+}
+
+function buildTocAppUrl({ port = DEFAULT_BACKEND_PORT, page = 'home' } = {}) {
+  const safePage = /^[a-z0-9-]+$/i.test(page) ? page : 'home';
+  return `http://${DEFAULT_BACKEND_HOST}:${Number(port) || DEFAULT_BACKEND_PORT}/toc-app/pages/${safePage}.html`;
+}
+
+function createAgentToken() {
+  return crypto.randomBytes(24).toString('hex');
+}
+
+module.exports = {
+  DEFAULT_BACKEND_HOST,
+  DEFAULT_BACKEND_PORT,
+  DEFAULT_BOSS_CDP_ENDPOINT,
+  buildTocAppPaths,
+  buildBackendEnv,
+  buildBackendSpawnOptions,
+  buildTocAppUrl,
+  createAgentToken,
+  resolveBackendCwd
+};

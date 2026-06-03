@@ -1,0 +1,128 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { createSqlitePool } = require('../src/db/sqlite-pool');
+const { ensureDatabaseSchema } = require('../src/db/init');
+const { JobService } = require('../src/services/job-service');
+const { AgentService } = require('../src/services/agent-service');
+const { PlanService } = require('../src/services/plan-service');
+const { RuntimeStateService } = require('../src/services/runtime-state-service');
+const { TocAutomationService } = require('../src/services/toc-automation-service');
+
+async function withAutomation(callback) {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+  agent.jobService = jobs;
+  const plan = new PlanService({ pool });
+  const runtimeState = new RuntimeStateService({ pool });
+  const sourceCalls = [];
+  const sourceLoopService = {
+    async run(payload) {
+      sourceCalls.push(payload);
+      const browser = await pool.query('select status, current_run_id from browser_instances where id = 1');
+      assert.equal(browser.rows[0].status, 'busy');
+      assert.equal(browser.rows[0].current_run_id, payload.runId);
+      await agent.recordRunEvent({
+        runId: payload.runId,
+        eventType: 'source_loop_stubbed',
+        stage: 'source_loop',
+        message: 'stubbed source loop completed',
+        payload: { jobKey: payload.jobKey, targetCount: Number.isFinite(Number(payload.targetCount)) ? Number(payload.targetCount) : null }
+      });
+      return { ok: true, stats: { greeted: Number.isFinite(Number(payload.targetCount)) ? Number(payload.targetCount) : 1 } };
+    }
+  };
+  const automation = new TocAutomationService({
+    pool,
+    agentService: agent,
+    jobService: jobs,
+    planService: plan,
+    runtimeStateService: runtimeState,
+    sourceLoopService,
+    nowProvider: () => new Date('2026-06-02T10:15:00+08:00')
+  });
+
+  try {
+    await callback({ pool, agent, jobs, plan, runtimeState, automation, sourceCalls });
+  } finally {
+    await pool.end();
+  }
+}
+
+test('TocAutomationService starts a one-off source run through AgentService and SourceLoopService', async () => {
+  await withAutomation(async ({ pool, jobs, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+
+    const result = await automation.startSourceOnce({ targetCount: 2 });
+    assert.equal(result.ok, true);
+    assert.equal(result.status, 'running');
+    assert.equal(result.jobKey, 'boss:job-a');
+    await result.finished;
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(sourceCalls[0].jobKey, 'boss:job-a');
+    assert.equal(sourceCalls[0].targetCount, 2);
+
+    const run = await pool.query('select status, started_at, completed_at from sourcing_runs where id = $1', [result.runId]);
+    assert.equal(run.rows[0].status, 'completed');
+    assert.ok(run.rows[0].started_at);
+    assert.ok(run.rows[0].completed_at);
+    const browser = await pool.query('select status, current_run_id from browser_instances where id = 1');
+    assert.equal(browser.rows[0].status, 'idle');
+    assert.equal(browser.rows[0].current_run_id, null);
+  });
+});
+
+test('TocAutomationService preserves targetCount=0 for safe real-browser smoke runs', async () => {
+  await withAutomation(async ({ jobs, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+
+    const result = await automation.startSourceOnce({ targetCount: 0, reason: 'real_e2e_smoke' });
+    assert.equal(result.ok, true);
+    await result.finished;
+
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(sourceCalls[0].jobKey, 'boss:job-a');
+    assert.equal(sourceCalls[0].targetCount, 0);
+  });
+});
+
+test('TocAutomationService SQLite plan tick runs the current slot once per day', async () => {
+  await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 7, position: 0 }]
+    });
+
+    const first = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(first.ok, true);
+    assert.equal(first.handled, true);
+    assert.equal(first.runId > 0, true);
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(sourceCalls[0].targetCount, 7);
+    await first.finished;
+
+    const second = await automation.tick(new Date('2026-06-02T10:30:00+08:00'));
+    assert.equal(second.handled, false);
+    assert.equal(second.reason, 'slot_already_handled');
+    assert.equal(sourceCalls.length, 1);
+
+    const slotRuns = await pool.query('select status, snapshot from plan_slot_runs');
+    assert.equal(slotRuns.rows.length, 1);
+    assert.equal(slotRuns.rows[0].status, 'completed');
+    assert.equal(JSON.parse(slotRuns.rows[0].snapshot).jobKey, 'boss:job-a');
+  });
+});

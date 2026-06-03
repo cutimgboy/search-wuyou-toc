@@ -1,0 +1,139 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const request = require('supertest');
+
+const { createApp } = require('../src/app');
+const { createSqlitePool } = require('../src/db/sqlite-pool');
+const { ensureDatabaseSchema } = require('../src/db/init');
+const { JobService } = require('../src/services/job-service');
+const { PlanService } = require('../src/services/plan-service');
+
+async function withPlan(callback) {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const jobs = new JobService({ pool });
+  const plans = new PlanService({ pool });
+  await jobs.upsertJobsBatch({
+    jobs: [
+      { bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: 'Node.js 工程师' }
+    ]
+  });
+  const jobRows = await pool.query('select id from jobs where boss_encrypt_job_id = $1', ['job-a']);
+
+  try {
+    await callback({ pool, plans, jobId: jobRows.rows[0].id });
+  } finally {
+    await pool.end();
+  }
+}
+
+test('PlanService SQLite creates and reads a single-account plan with slots', async () => {
+  await withPlan(async ({ plans, jobId }) => {
+    const plan = await plans.ensurePlan({ bossAccountId: 1, hrAccountId: null });
+    assert.equal(plan.id, 1);
+    assert.equal(plan.boss_account_id, 1);
+    assert.equal(plan.status, 'active');
+
+    const slot = await plans.upsertSlot({
+      planId: plan.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 18 * 60,
+      applicableDays: [false, true, true, true, true, true, false],
+      jobs: [{ jobId, allocation: 30, position: 0 }]
+    });
+
+    assert.equal(slot.slot_type, 'greeting');
+    assert.equal(slot.jobs.length, 1);
+    assert.equal(slot.jobs[0].allocation, 30);
+
+    const loaded = await plans.getPlanByBossAccountId(1);
+    assert.equal(loaded.slots.length, 1);
+    assert.deepEqual(loaded.slots[0].applicable_days, [false, true, true, true, true, true, false]);
+    assert.equal(loaded.slots[0].jobs[0].job_id, jobId);
+  });
+});
+
+test('PlanService SQLite hasActivePlan uses the single toC account', async () => {
+  await withPlan(async ({ plans, jobId }) => {
+    assert.equal(await plans.hasActivePlan(null), false);
+    const plan = await plans.ensurePlan({ bossAccountId: 1, hrAccountId: null });
+    await plans.upsertSlot({
+      planId: plan.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 10 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId, allocation: 5 }]
+    });
+    assert.equal(await plans.hasActivePlan(null), true);
+  });
+});
+
+test('Express plan routes use single account in SQLite toC mode', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const jobs = new JobService({ pool });
+  const plans = new PlanService({ pool });
+  await jobs.upsertJobsBatch({
+    jobs: [
+      { bossEncryptJobId: 'job-route', jobKey: 'boss:job-route', jobName: '前端工程师' }
+    ]
+  });
+  const jobRows = await pool.query('select id from jobs where boss_encrypt_job_id = $1', ['job-route']);
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      job: jobs,
+      plan: plans,
+      scheduler: {
+        getWorkConfig: async () => ({
+          work_windows_by_dow: {
+            '0': [],
+            '1': [{ start: '09:00', end: '18:00' }],
+            '2': [{ start: '09:00', end: '18:00' }],
+            '3': [{ start: '09:00', end: '18:00' }],
+            '4': [{ start: '09:00', end: '18:00' }],
+            '5': [{ start: '09:00', end: '18:00' }],
+            '6': []
+          }
+        })
+      },
+      licenseService: {
+        validate: () => ({ valid: true }),
+        getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
+        getLicenseProof: () => 'test-proof'
+      }
+    }
+  });
+
+  try {
+    const empty = await request(app).get('/api/plans/me').expect(200);
+    assert.equal(empty.body.bossAccountId, 1);
+    assert.equal(empty.body.item, null);
+
+    const created = await request(app)
+      .post('/api/plans/me/slots')
+      .send({
+        slotType: 'greeting',
+        startMinute: 9 * 60,
+        endMinute: 10 * 60,
+        applicableDays: [false, true, true, true, true, true, false],
+        jobs: [{ jobId: jobRows.rows[0].id, allocation: 8 }]
+      })
+      .expect(200);
+    assert.equal(created.body.item.jobs[0].allocation, 8);
+
+    const loaded = await request(app).get('/api/plans/me').expect(200);
+    assert.equal(loaded.body.item.id, 1);
+    assert.equal(loaded.body.item.slots.length, 1);
+    assert.deepEqual(loaded.body.item.slots[0].applicable_days, [false, true, true, true, true, true, false]);
+  } finally {
+    await pool.end();
+  }
+});

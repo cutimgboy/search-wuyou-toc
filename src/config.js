@@ -38,6 +38,7 @@ function buildConfig(env = process.env) {
     sourceLoopTargetCount: Number(readOptionalEnv(env, 'SOURCE_LOOP_TARGET_COUNT') || 3),
     sourceLoopMaxSkips: Number(readOptionalEnv(env, 'SOURCE_LOOP_MAX_SKIPS') || 200),
     sourceLoopConsecutiveSkipsLimit: Number(readOptionalEnv(env, 'SOURCE_LOOP_CONSECUTIVE_SKIPS_LIMIT') || 25),
+    tocPlanTickIntervalMs: readNumberEnv(env, 'TOC_PLAN_TICK_INTERVAL_MS', 60_000),
     followupLoopMaxThreads: Number(readOptionalEnv(env, 'FOLLOWUP_LOOP_MAX_THREADS') || 3),
     planDispatcherHrConcurrency: readNumberEnv(env, 'PLAN_DISPATCHER_HR_CONCURRENCY', 10),
     periodicInboxDrainIntervalMs: resolvePeriodicInboxDrainIntervalMs(env),

@@ -130,7 +130,8 @@ class SourceLoopService {
   }
 
   async run({ runId, jobKey, targetCount: overrideTargetCount, recommendTab, bossCliRunner: runnerOverride, signal, heartbeat, inboxPreemptEnabled = false } = {}) {
-    const effectiveTargetCount = overrideTargetCount || this.targetCount;
+    const parsedOverrideTargetCount = Number(overrideTargetCount);
+    const effectiveTargetCount = Number.isFinite(parsedOverrideTargetCount) ? parsedOverrideTargetCount : this.targetCount;
     const effectiveRecommendTab = recommendTab || 'default';
     const runner = runnerOverride || this.bossCliRunner;
     return this.#runImpl({ runId, jobKey, effectiveTargetCount, effectiveRecommendTab, runner, signal, heartbeat, inboxPreemptEnabled: Boolean(inboxPreemptEnabled) });

@@ -330,6 +330,7 @@ function licenseMiddleware(licenseService) {
       || req.path === '/api/license/reload'
       || req.path === '/api/license/activate'
       || req.path.startsWith('/api/setup/')
+      || req.path.startsWith('/api/toc/')
       || req.path === '/setup.html'
       || req.path === '/login.html'
       || ['css', 'js', 'png', 'jpg', 'svg', 'ico', 'woff', 'woff2'].includes(ext)) {

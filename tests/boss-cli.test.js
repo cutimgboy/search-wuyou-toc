@@ -1085,6 +1085,10 @@ test('resume-panel extracts city from current chat expectation block', async () 
   const stdout = [];
   const result = await executeCli(['resume-panel', '--run-id', '42'], {
     stdout: { write: (chunk) => stdout.push(chunk) },
+    env: {
+      DATABASE_URL: 'postgresql://example',
+      AGENT_TOKEN: 'token'
+    },
     dependencies: {
       sessionStore: {
         async loadSession() {
@@ -1122,6 +1126,10 @@ test('resume-panel parses work and education from current candidate chat panel',
   const stdout = [];
   const result = await executeCli(['resume-panel', '--run-id', '43'], {
     stdout: { write: (chunk) => stdout.push(chunk) },
+    env: {
+      DATABASE_URL: 'postgresql://example',
+      AGENT_TOKEN: 'token'
+    },
     dependencies: {
       sessionStore: {
         async loadSession() {

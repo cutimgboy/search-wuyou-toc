@@ -1,0 +1,209 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const request = require('supertest');
+
+const { createApp } = require('../src/app');
+const {
+  createSqlitePool,
+  normalizeSqliteDatabasePath
+} = require('../src/db/sqlite-pool');
+const { ensureDatabaseSchema } = require('../src/db/init');
+const { ensureTocSqliteSchema } = require('../src/db/toc-sqlite-schema');
+
+test('normalizeSqliteDatabasePath resolves app sqlite urls and memory databases', () => {
+  assert.equal(normalizeSqliteDatabasePath('sqlite::memory:'), ':memory:');
+  assert.equal(normalizeSqliteDatabasePath('sqlite:///tmp/search-boss.db'), '/tmp/search-boss.db');
+  assert.equal(normalizeSqliteDatabasePath('sqlite:relative.db'), 'relative.db');
+});
+
+test('toC SQLite schema creates single-user BOSS automation tables', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+
+  try {
+    await ensureTocSqliteSchema(pool);
+
+    const tables = await pool.query(`
+      select name
+      from sqlite_master
+      where type = 'table'
+        and name in (
+          'app_settings',
+          'boss_accounts',
+          'browser_instances',
+          'jobs',
+          'people',
+          'job_candidates',
+          'candidate_messages',
+          'candidate_actions',
+          'candidate_attachments',
+          'sourcing_runs',
+          'sourcing_run_events',
+          'recruitment_plans',
+          'plan_slots',
+          'plan_slot_jobs',
+          'plan_slot_runs',
+          'boss_recruit_snapshots',
+          'followup_image_sends'
+        )
+      order by name
+    `);
+
+    assert.deepEqual(
+      tables.rows.map((row) => row.name),
+      [
+        'app_settings',
+        'boss_accounts',
+        'boss_recruit_snapshots',
+        'browser_instances',
+        'candidate_actions',
+        'candidate_attachments',
+        'candidate_messages',
+        'followup_image_sends',
+        'job_candidates',
+        'jobs',
+        'people',
+        'plan_slot_jobs',
+        'plan_slot_runs',
+        'plan_slots',
+        'recruitment_plans',
+        'sourcing_run_events',
+        'sourcing_runs'
+      ]
+    );
+  } finally {
+    await pool.end();
+  }
+});
+
+test('toC SQLite schema defaults and migrates browser CDP endpoint to port 9223', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+
+  try {
+    await ensureTocSqliteSchema(pool);
+    let browser = await pool.query('select cdp_endpoint from browser_instances where id = 1');
+    assert.equal(browser.rows[0].cdp_endpoint, 'http://127.0.0.1:9223');
+
+    await pool.query(
+      `update browser_instances
+          set cdp_endpoint = $1
+        where id = 1`,
+      ['http://127.0.0.1:9222']
+    );
+    await ensureTocSqliteSchema(pool);
+
+    browser = await pool.query('select cdp_endpoint from browser_instances where id = 1');
+    assert.equal(browser.rows[0].cdp_endpoint, 'http://127.0.0.1:9223');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('toC SQLite pool supports parameterized JSON writes for core job data', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+
+  try {
+    await ensureTocSqliteSchema(pool);
+    await pool.query(
+      `
+        insert into jobs (
+          job_key,
+          boss_encrypt_job_id,
+          job_name,
+          city,
+          salary,
+          recommend_filters,
+          tag_filters,
+          ai_filter_config
+        )
+        values ($1, $2, $3, $4, $5, $6, $7, $8)
+      `,
+      [
+        'boss:job-1',
+        'job-1',
+        'Node.js 工程师',
+        '上海',
+        '20-35K',
+        { city: ['上海'] },
+        { exclude_age_above: 45 },
+        { enabled: false }
+      ]
+    );
+
+    const result = await pool.query(
+      `
+        select
+          job_key,
+          job_name,
+          json_extract(recommend_filters, '$.city[0]') as filter_city,
+          json_extract(tag_filters, '$.exclude_age_above') as max_age,
+          json_extract(ai_filter_config, '$.enabled') as ai_enabled
+        from jobs
+        where boss_encrypt_job_id = $1
+      `,
+      ['job-1']
+    );
+
+    assert.deepEqual(result.rows, [
+      {
+        job_key: 'boss:job-1',
+        job_name: 'Node.js 工程师',
+        filter_city: '上海',
+        max_age: 45,
+        ai_enabled: 0
+      }
+    ]);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('ensureDatabaseSchema delegates to the toC SQLite schema for sqlite pools', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+
+  try {
+    await ensureDatabaseSchema(pool);
+    const result = await pool.query(`
+      select count(*) as count
+      from sqlite_master
+      where type = 'table'
+        and name in ('jobs', 'boss_accounts', 'browser_instances', 'app_settings')
+    `);
+
+    assert.equal(result.rows[0].count, 4);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('Express app can boot against a toC SQLite pool without PgStore', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+
+  try {
+    await ensureDatabaseSchema(pool);
+    const app = createApp({
+      pool,
+      config: {
+        bossCdpEndpoint: 'http://127.0.0.1:9223',
+        selfUpgradeEnabled: false,
+        loginSecurity: { ipRateLimitDisabled: true }
+      },
+      services: {
+        licenseService: {
+          validate: () => ({ valid: true }),
+          getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
+          getLicenseProof: () => 'test-proof'
+        }
+      }
+    });
+
+    const health = await request(app).get('/health');
+    assert.equal(health.status, 200);
+    assert.equal(health.body.status, 'ok');
+
+    const setup = await request(app).get('/api/setup/status');
+    assert.equal(setup.status, 200);
+    assert.equal(setup.body.setupRequired, true);
+  } finally {
+    await pool.end();
+  }
+});

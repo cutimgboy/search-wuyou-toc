@@ -1,0 +1,45 @@
+appId: com.searchboss.toc
+productName: 寻源助手
+artifactName: "${productName}-${version}-${os}-${arch}.${ext}"
+electronDist: node_modules/electron/dist
+extraMetadata:
+  main: src/toc-app/electron-main.js
+files:
+  - package.json
+  - src/**
+  - public/toc-app/**
+  - scripts/boss-cli.js
+  - public/automation-schedule-ux.js
+  - public/candidate-ui-helpers.js
+  - public/job-ui-helpers.js
+  - public/china-cities.js
+  - public/city-match-helper.js
+  - node_modules/**
+  - "!**/.worktrees/**"
+  - "!data/**"
+  - "!tmp/**"
+  - "!tests/**"
+  - "!docs/**"
+  - "!resumes/**"
+  - "!**/*.map"
+directories:
+  output: release/toc
+mac:
+  category: public.app-category.business
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  target:
+    - dmg
+    - zip
+  extendInfo:
+    LSUIElement: false
+    NSHumanReadableCopyright: "Copyright © 2026 Search Boss"
+dmg:
+  sign: false
+win:
+  target:
+    - nsis
+linux:
+  target:
+    - AppImage
+publish: null

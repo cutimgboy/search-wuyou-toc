@@ -1,5 +1,26 @@
 const { config } = require('../config');
 
+function readOptionalNumberEnv(key) {
+  const value = process.env[key];
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function getConfiguredWorkHours() {
+  try {
+    return {
+      workStart: config.workHoursStart,
+      workEnd: config.workHoursEnd
+    };
+  } catch (error) {
+    if (!/Missing required environment variables/.test(error.message || '')) throw error;
+    return {
+      workStart: readOptionalNumberEnv('WORK_HOURS_START'),
+      workEnd: readOptionalNumberEnv('WORK_HOURS_END')
+    };
+  }
+}
 // 反 BOSS 风控：tick 间隔 = base + 随机偏移，让起跑时刻不再吸附整分钟和固定秒数。
 // jitterMs=0 时退化为旧的固定 baseMs 行为，单测沿用即可。
 function computeNextTickDelayMs({ baseMs, jitterMs = 0, rng = Math.random } = {}) {
@@ -352,8 +373,7 @@ class SchedulerService {
 
       const now = new Date();
       const currentHour = now.getHours();
-      const workStart = config.workHoursStart;
-      const workEnd = config.workHoursEnd;
+      const { workStart, workEnd } = getConfiguredWorkHours();
       if (Number.isFinite(workStart) && Number.isFinite(workEnd) && (currentHour < workStart || currentHour >= workEnd)) {
         return;
       }

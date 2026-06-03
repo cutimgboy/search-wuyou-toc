@@ -499,16 +499,20 @@ test('SchedulerService ticker still triggers another HR account when one HR lock
 test('SchedulerService ticker skips schedules outside explicitly configured work hours', async () => {
   const originalStart = process.env.WORK_HOURS_START;
   const originalEnd = process.env.WORK_HOURS_END;
+  const originalDatabaseUrl = process.env.DATABASE_URL;
+  const originalAgentToken = process.env.AGENT_TOKEN;
   const currentHour = new Date().getHours();
   const nextStart = currentHour < 22 ? currentHour + 1 : 0;
   const nextEnd = currentHour < 21 ? currentHour + 2 : 1;
   const triggeredScheduleIds = [];
 
-  process.env.WORK_HOURS_START = String(nextStart);
-  process.env.WORK_HOURS_END = String(nextEnd);
-  reloadConfig();
-
   try {
+    process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgresql://scheduler-test';
+    process.env.AGENT_TOKEN = process.env.AGENT_TOKEN || 'scheduler-test-token';
+    process.env.WORK_HOURS_START = String(nextStart);
+    process.env.WORK_HOURS_END = String(nextEnd);
+    reloadConfig();
+
     const scheduler = new SchedulerService({
       pool: { async query() { return { rows: [] }; } },
       agentService: {}
@@ -540,7 +544,21 @@ test('SchedulerService ticker skips schedules outside explicitly configured work
       process.env.WORK_HOURS_END = originalEnd;
     }
 
+    process.env.DATABASE_URL = originalDatabaseUrl || 'postgresql://scheduler-test';
+    process.env.AGENT_TOKEN = originalAgentToken || 'scheduler-test-token';
     reloadConfig();
+
+    if (originalDatabaseUrl === undefined) {
+      delete process.env.DATABASE_URL;
+    } else {
+      process.env.DATABASE_URL = originalDatabaseUrl;
+    }
+
+    if (originalAgentToken === undefined) {
+      delete process.env.AGENT_TOKEN;
+    } else {
+      process.env.AGENT_TOKEN = originalAgentToken;
+    }
   }
 });
 

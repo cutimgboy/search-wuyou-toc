@@ -5,6 +5,8 @@ if (typeof globalThis.WebSocket === 'undefined') {
 const { createApp } = require('./app');
 const { config } = require('./config');
 const { pool } = require('./db/pool');
+const { ensureDatabaseSchema } = require('./db/init');
+const { isSqlitePool } = require('./db/sqlite-pool');
 const { DashboardService } = require('./services/dashboard-service');
 const { QuotaService } = require('./services/quota-service');
 const { JobService } = require('./services/job-service');
@@ -33,6 +35,7 @@ const { DiagnosticsService } = require('./services/diagnostics-service');
 const { BossAuthStateService } = require('./services/boss-auth-state-service');
 const { RuntimeStateService } = require('./services/runtime-state-service');
 const { FollowupImageService } = require('./services/followup-image-service');
+const { TocAutomationService } = require('./services/toc-automation-service');
 
 // Tunnel subsystem is lazy-required only when explicitly enabled, so the
 // module can be safely stripped from customer delivery images.
@@ -228,6 +231,14 @@ const schedulerService = new SchedulerService({
 });
 const jobService = new JobService({ pool, agentService });
 agentService.jobService = jobService;
+const tocAutomationService = new TocAutomationService({
+  pool,
+  agentService,
+  jobService,
+  planService,
+  runtimeStateService,
+  sourceLoopService
+});
 
 const app = createApp({
   services: {
@@ -243,8 +254,10 @@ const app = createApp({
     tunnel: tunnelService,
     diagnostics: new DiagnosticsService({ pool }),
     bossAuthState: bossAuthStateService,
+    bossCliRunner,
     runtimeState: runtimeStateService,
-    followupImageService
+    followupImageService,
+    tocAutomation: tocAutomationService
   },
   config,
   pool
@@ -361,6 +374,20 @@ async function ensureBrowserInstances() {
 }
 
 const HEALTH_CHECK_INTERVAL_MS = 15_000;
+let tocPlanTicker = null;
+
+function startTocPlanTicker() {
+  if (tocPlanTicker || !tocAutomationService || !sourceLoopService) return;
+  const intervalMs = Math.max(5_000, Number(config.tocPlanTickIntervalMs) || 60_000);
+  const tick = () => {
+    tocAutomationService.tick(new Date()).catch((err) => {
+      console.error(`[toc-plan] tick failed: ${err.message}`);
+    });
+  };
+  tocPlanTicker = setInterval(tick, intervalMs);
+  tick();
+  console.log(`[toc-plan] SQLite plan ticker every ${intervalMs / 1000}s`);
+}
 
 async function checkBrowserInstancesHealth() {
   try {
@@ -467,6 +494,8 @@ async function checkBrowserInstancesHealth() {
 }
 
 async function start() {
+  await ensureDatabaseSchema(pool);
+
   if (tunnelService) {
     try {
       await tunnelService.reconcile();
@@ -485,9 +514,14 @@ async function start() {
 
   const httpServer = app.listen(port, () => {
     console.log(`search-boss listening on ${port}`);
-    schedulerService.startTicker();
-    setInterval(() => checkBrowserInstancesHealth(), HEALTH_CHECK_INTERVAL_MS);
-    console.log(`[health] Browser health check every ${HEALTH_CHECK_INTERVAL_MS / 1000}s`);
+    if (isSqlitePool(pool)) {
+      console.log('[startup] TOC SQLite mode: legacy scheduler/browser health ticker disabled');
+      startTocPlanTicker();
+    } else {
+      schedulerService.startTicker();
+      setInterval(() => checkBrowserInstancesHealth(), HEALTH_CHECK_INTERVAL_MS);
+      console.log(`[health] Browser health check every ${HEALTH_CHECK_INTERVAL_MS / 1000}s`);
+    }
   });
 
   if (tunnelService) {

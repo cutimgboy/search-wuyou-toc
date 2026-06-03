@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1180, initial-scale=1" />
+  <meta name="color-scheme" content="light" />
+  <meta name="description" content="寻源助手 — 本机 C 端入口。应用会读取本机 SQLite 状态，并进入解锁页或主界面。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/app.css" />
+  <title>正在进入 · 寻源助手</title>
+  <style>
+    body { min-height: 100vh; display: flex; flex-direction: column; background: var(--bg); overflow: hidden; }
+    .titlebar.is-bare { flex-shrink: 0; }
+    .auth-local-shell {
+      flex: 1 1 auto;
+      display: grid;
+      place-items: center;
+      padding: var(--space-8);
+      background:
+        radial-gradient(circle at 50% 24%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 34%),
+        var(--bg);
+    }
+    .auth-local-card {
+      width: min(440px, 100%);
+      padding: var(--space-8);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xl);
+      background: var(--surface);
+      box-shadow: var(--shadow-lg);
+      text-align: center;
+    }
+    .auth-local-mark {
+      width: 64px;
+      height: 64px;
+      margin: 0 auto var(--space-5);
+      border-radius: 24px;
+      display: grid;
+      place-items: center;
+      color: var(--accent-text);
+      background: var(--accent-weak);
+    }
+    .auth-local-mark .icon { width: 32px; height: 32px; }
+    .auth-local-title { font-size: var(--text-xl); font-weight: var(--weight-announce); color: var(--fg); }
+    .auth-local-copy { margin-top: var(--space-2); color: var(--muted); font-size: var(--text-sm); line-height: var(--leading-body); }
+    .auth-local-status { margin-top: var(--space-6); display: inline-flex; align-items: center; gap: var(--space-2); color: var(--fg-2); font-size: var(--text-sm); }
+    .auth-local-actions { margin-top: var(--space-6); display: flex; justify-content: center; gap: var(--space-3); flex-wrap: wrap; }
+  </style>
+</head>
+<body data-page="auth">
+  <div class="titlebar is-bare">
+    <div class="titlebar-title">寻源助手</div>
+      </div>
+
+  <main class="auth-local-shell">
+    <section class="auth-local-card" aria-labelledby="authTitle">
+      <div class="auth-local-mark" aria-hidden="true">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="7" />
+          <path d="M11 11 L11 5" opacity="0.55" />
+          <path d="M11 11 L16 13.5" />
+          <path d="m20 20-3.2-3.2" />
+        </svg>
+      </div>
+      <h1 class="auth-local-title" id="authTitle">正在读取本机状态</h1>
+      <p class="auth-local-copy">寻源助手是单用户本机应用，不使用短信或微信登录。应用会读取本机 SQLite 设置，并自动进入解锁页或主界面。</p>
+      <div class="auth-local-status" id="submitReason" role="status" aria-live="polite">
+        <span class="spinner" aria-hidden="true"></span>
+        正在连接本机服务…
+      </div>
+      <div class="auth-local-actions">
+        <a class="btn btn-secondary btn-sm" href="unlock.html">前往解锁</a>
+        <a class="btn btn-primary btn-sm" href="home.html">进入主界面</a>
+      </div>
+    </section>
+  </main>
+
+  <script src="../assets/app.js" defer></script>
+  <script src="../assets/toc-api.js" defer></script>
+</body>
+</html>

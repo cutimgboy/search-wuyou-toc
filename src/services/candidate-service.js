@@ -1,9 +1,19 @@
+const { isSqlitePool } = require('../db/sqlite-pool');
+
 class CandidateService {
   constructor({ pool }) {
     this.pool = pool;
+    this.isSqlite = isSqlitePool(pool);
   }
 
   async listCandidates({ jobKey, status, resumeState, phoneState, wechatState, keyword, dateField, dateFrom, dateTo, page = 1, pageSize = 20, hrAccountId, departmentId, includeHrName } = {}) {
+    if (this.isSqlite) {
+      return this.#listCandidatesSqlite({
+        jobKey, status, resumeState, phoneState, wechatState, keyword,
+        dateField, dateFrom, dateTo, page, pageSize
+      });
+    }
+
     const normalizedPage = Math.max(Number(page) || 1, 1);
     const normalizedPageSize = Math.min(Math.max(Number(pageSize) || 20, 1), 100);
     const offset = (normalizedPage - 1) * normalizedPageSize;
@@ -89,6 +99,10 @@ class CandidateService {
   }
 
   async getCandidateDetail(candidateId) {
+    if (this.isSqlite) {
+      return this.#getCandidateDetailSqlite(candidateId);
+    }
+
     const candidateResult = await this.pool.query(
       `
         select
@@ -217,6 +231,15 @@ class CandidateService {
     jobKey, status, resumeState, phoneState, wechatState, keyword,
     dateField, dateFrom, dateTo, hrAccountId, departmentId
   } = {}) {
+    if (this.isSqlite) {
+      const result = await this.#listCandidatesSqlite({
+        jobKey, status, resumeState, phoneState, wechatState, keyword,
+        dateField, dateFrom, dateTo, page: 1, pageSize: 100
+      });
+      const ids = result.items.map((row) => Number(row.id));
+      return { ids, total: result.pagination.total };
+    }
+
     const { values, whereClause } = buildCandidateListWhere({
       jobKey, status, resumeState, phoneState, wechatState, keyword,
       dateField, dateFrom, dateTo, hrAccountId, departmentId
@@ -244,6 +267,10 @@ class CandidateService {
     departmentId,
     includeHrName = false
   } = {}) {
+    if (this.isSqlite) {
+      return this.#listCandidatesForExportSqlite({ candidateIds });
+    }
+
     const normalizedCandidateIds = [...new Set(
       (Array.isArray(candidateIds) ? candidateIds : [])
         .map((candidateId) => Number(candidateId))
@@ -317,6 +344,65 @@ class CandidateService {
     return result.rows;
   }
 
+  async #listCandidatesForExportSqlite({ candidateIds } = {}) {
+    const normalizedCandidateIds = [...new Set(
+      (Array.isArray(candidateIds) ? candidateIds : [])
+        .map((candidateId) => Number(candidateId))
+        .filter((candidateId) => Number.isInteger(candidateId) && candidateId > 0)
+    )];
+
+    if (!normalizedCandidateIds.length) {
+      return [];
+    }
+
+    const placeholders = normalizedCandidateIds.map((_, index) => `$${index + 1}`).join(', ');
+    const result = await this.pool.query(
+      `
+        select
+          jc.id,
+          j.job_key,
+          j.job_name,
+          p.boss_encrypt_geek_id,
+          p.name,
+          p.city,
+          p.phone,
+          p.wechat,
+          p.education,
+          p.experience,
+          p.school,
+          json_extract(p.profile_metadata, '$.age') as age,
+          jc.lifecycle_status,
+          jc.guard_status,
+          jc.resume_state,
+          jc.resume_request_count,
+          jc.last_resume_requested_at,
+          jc.last_inbound_at,
+          jc.last_outbound_at,
+          jc.resume_path,
+          jc.resume_received_at,
+          jc.notes,
+          jc.workflow_metadata,
+          jc.created_at,
+          coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) as last_activity_at,
+          ps.slot_type as plan_slot_type,
+          ps.start_minute as plan_slot_start_minute,
+          ps.end_minute as plan_slot_end_minute,
+          psr.run_date as plan_slot_run_date
+        from job_candidates jc
+        join jobs j on j.id = jc.job_id
+        join people p on p.id = jc.person_id
+        left join sourcing_runs sr on sr.id = jc.source_run_id
+        left join plan_slot_runs psr on psr.id = sr.plan_slot_run_id
+        left join plan_slots ps on ps.id = psr.slot_id
+        where jc.id in (${placeholders})
+        order by coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) desc, jc.id desc
+      `,
+      normalizedCandidateIds
+    );
+
+    return result.rows;
+  }
+
   async listResumeBundleCandidates({ candidateIds, hrAccountId, departmentId } = {}) {
     const normalizedCandidateIds = [...new Set(
       (Array.isArray(candidateIds) ? candidateIds : [])
@@ -369,6 +455,212 @@ class CandidateService {
     );
 
     return result.rows;
+  }
+
+  async #listCandidatesSqlite({
+    jobKey, status, resumeState, phoneState, wechatState, keyword,
+    dateField, dateFrom, dateTo, page = 1, pageSize = 20
+  } = {}) {
+    const normalizedPage = Math.max(Number(page) || 1, 1);
+    const normalizedPageSize = Math.min(Math.max(Number(pageSize) || 20, 1), 100);
+    const offset = (normalizedPage - 1) * normalizedPageSize;
+    const { values, whereClause } = buildCandidateListWhereSqlite({
+      jobKey, status, resumeState, phoneState, wechatState, keyword,
+      dateField, dateFrom, dateTo
+    });
+
+    const countResult = await this.pool.query(
+      `
+        select count(*) as total
+        from job_candidates jc
+        join jobs j on j.id = jc.job_id
+        join people p on p.id = jc.person_id
+        ${whereClause}
+      `,
+      values
+    );
+
+    const result = await this.pool.query(
+      `
+        select
+          jc.id,
+          j.job_key,
+          j.job_name,
+          p.boss_encrypt_geek_id,
+          p.name,
+          p.city,
+          p.phone,
+          p.wechat,
+          p.education,
+          p.experience,
+          p.school,
+          json_extract(p.profile_metadata, '$.age') as age,
+          jc.lifecycle_status,
+          jc.guard_status,
+          jc.resume_state,
+          jc.resume_request_count,
+          jc.id as candidate_id,
+          jc.last_resume_requested_at,
+          jc.last_inbound_at,
+          jc.last_outbound_at,
+          jc.resume_path,
+          jc.resume_received_at,
+          jc.notes,
+          jc.created_at,
+          coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) as last_activity_at,
+          ps.slot_type as plan_slot_type,
+          ps.start_minute as plan_slot_start_minute,
+          ps.end_minute as plan_slot_end_minute,
+          psr.run_date as plan_slot_run_date
+        from job_candidates jc
+        join jobs j on j.id = jc.job_id
+        join people p on p.id = jc.person_id
+        left join sourcing_runs sr on sr.id = jc.source_run_id
+        left join plan_slot_runs psr on psr.id = sr.plan_slot_run_id
+        left join plan_slots ps on ps.id = psr.slot_id
+        ${whereClause}
+        order by coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) desc, jc.id desc
+        limit $${values.length + 1}
+        offset $${values.length + 2}
+      `,
+      [...values, normalizedPageSize, offset]
+    );
+
+    const total = Number(countResult.rows[0]?.total || 0);
+    return {
+      items: result.rows,
+      pagination: {
+        page: normalizedPage,
+        pageSize: normalizedPageSize,
+        total,
+        totalPages: total ? Math.ceil(total / normalizedPageSize) : 0
+      }
+    };
+  }
+
+  async #getCandidateDetailSqlite(candidateId) {
+    const candidateResult = await this.pool.query(
+      `
+        select
+          jc.id,
+          j.job_key,
+          j.job_name,
+          p.boss_encrypt_geek_id,
+          p.name,
+          p.city,
+          p.phone,
+          p.wechat,
+          p.education,
+          p.experience,
+          p.school,
+          p.profile_metadata,
+          jc.lifecycle_status,
+          jc.guard_status,
+          jc.resume_state,
+          jc.resume_request_count,
+          jc.last_resume_requested_at,
+          jc.last_inbound_at,
+          jc.last_outbound_at,
+          jc.resume_received_at,
+          jc.resume_downloaded_at,
+          jc.resume_path,
+          jc.next_followup_after,
+          jc.notes,
+          jc.workflow_metadata,
+          null as hr_account_id,
+          ps.slot_type as plan_slot_type,
+          ps.start_minute as plan_slot_start_minute,
+          ps.end_minute as plan_slot_end_minute,
+          psr.run_date as plan_slot_run_date
+        from job_candidates jc
+        join jobs j on j.id = jc.job_id
+        join people p on p.id = jc.person_id
+        left join sourcing_runs sr on sr.id = jc.source_run_id
+        left join plan_slot_runs psr on psr.id = sr.plan_slot_run_id
+        left join plan_slots ps on ps.id = psr.slot_id
+        where jc.id = $1
+        limit 1
+      `,
+      [candidateId]
+    );
+
+    const item = candidateResult.rows[0];
+    if (!item) {
+      return null;
+    }
+
+    const [messagesResult, actionsResult, attachmentsResult, relatedJobsResult] = await Promise.all([
+      this.pool.query(
+        `
+          select
+            id,
+            direction,
+            message_type,
+            content_text,
+            sent_at
+          from candidate_messages
+          where job_candidate_id = $1
+          order by sent_at is null, sent_at desc, id desc
+        `,
+        [candidateId]
+      ),
+      this.pool.query(
+        `
+          select
+            id,
+            action_type,
+            payload,
+            created_at
+          from candidate_actions
+          where job_candidate_id = $1
+          order by created_at desc, id desc
+        `,
+        [candidateId]
+      ),
+      this.pool.query(
+        `
+          select
+            id,
+            file_name,
+            mime_type,
+            file_size,
+            sha256,
+            stored_path,
+            status,
+            downloaded_at,
+            created_at
+          from candidate_attachments
+          where job_candidate_id = $1
+          order by created_at desc, id desc
+        `,
+        [candidateId]
+      ),
+      this.pool.query(
+        `
+          select
+            other.id,
+            jobs.job_key,
+            jobs.job_name,
+            other.lifecycle_status,
+            other.resume_state,
+            other.updated_at
+          from job_candidates current_candidate
+          join job_candidates other on other.person_id = current_candidate.person_id and other.id <> current_candidate.id
+          join jobs on jobs.id = other.job_id
+          where current_candidate.id = $1
+          order by other.updated_at desc, other.id desc
+        `,
+        [candidateId]
+      )
+    ]);
+
+    return {
+      ...item,
+      messages: messagesResult.rows,
+      actions: actionsResult.rows,
+      attachments: attachmentsResult.rows,
+      relatedJobs: relatedJobsResult.rows
+    };
   }
 }
 
@@ -434,6 +726,63 @@ function buildCandidateListWhere({
 
   const whereClause = conditions.length ? `where ${conditions.join(' and ')}` : '';
   return { values, conditions, whereClause };
+}
+
+function buildCandidateListWhereSqlite({
+  jobKey, status, resumeState, phoneState, wechatState, keyword,
+  dateField, dateFrom, dateTo
+} = {}) {
+  const values = [];
+  const conditions = [];
+
+  if (jobKey) {
+    values.push(jobKey);
+    conditions.push(`j.job_key = $${values.length}`);
+  }
+  if (status) {
+    values.push(status);
+    conditions.push(`jc.lifecycle_status = $${values.length}`);
+  }
+  if (resumeState) {
+    values.push(resumeState);
+    conditions.push(`jc.resume_state = $${values.length}`);
+  }
+  addContactStateConditionSqlite(conditions, 'p.phone', 'p.phone_collected_at', phoneState);
+  addContactStateConditionSqlite(conditions, 'p.wechat', 'p.wechat_collected_at', wechatState);
+  if (keyword) {
+    values.push(`%${String(keyword).trim().toLowerCase()}%`);
+    conditions.push(`(
+      lower(coalesce(p.name, '')) like $${values.length}
+      or lower(p.boss_encrypt_geek_id) like $${values.length}
+      or lower(coalesce(j.job_name, '')) like $${values.length}
+    )`);
+  }
+  if (dateFrom || dateTo) {
+    const dateExpressions = {
+      created_at: 'jc.created_at',
+      resume_received_at: 'jc.resume_received_at'
+    };
+    const dateExpr = dateExpressions[dateField] || 'coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at)';
+    if (dateFrom) {
+      values.push(dateFrom);
+      conditions.push(`date(${dateExpr}) >= date($${values.length})`);
+    }
+    if (dateTo) {
+      values.push(dateTo);
+      conditions.push(`date(${dateExpr}) <= date($${values.length})`);
+    }
+  }
+
+  const whereClause = conditions.length ? `where ${conditions.join(' and ')}` : '';
+  return { values, conditions, whereClause };
+}
+
+function addContactStateConditionSqlite(conditions, valueColumn, collectedAtColumn, state) {
+  if (state === 'collected') {
+    conditions.push(`(nullif(trim(${valueColumn}), '') is not null or ${collectedAtColumn} is not null)`);
+  } else if (state === 'not_collected') {
+    conditions.push(`(nullif(trim(${valueColumn}), '') is null and ${collectedAtColumn} is null)`);
+  }
 }
 
 module.exports = {

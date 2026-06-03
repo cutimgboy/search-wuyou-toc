@@ -10,7 +10,14 @@
     "db:migrate": "node scripts/setup-db.js",
     "db:status": "node scripts/setup-db.js --status",
     "db:bootstrap-real": "node scripts/bootstrap-real-data.js",
-    "db:export-job-execution": "node scripts/export-job-execution-data.js"
+    "db:export-job-execution": "node scripts/export-job-execution-data.js",
+    "toc:server": "DATABASE_URL=sqlite:./data/search-boss-toc.sqlite AGENT_TOKEN=toc-local-dev BOSS_CDP_ENDPOINT=http://127.0.0.1:9223 BOSS_CLI_ENABLED=true SOURCE_LOOP_ENABLED=true node src/server.js",
+    "toc:electron": "electron src/toc-app/electron-main.js",
+    "toc:package:dir": "electron-builder --dir --config electron-builder.toc.yml",
+    "toc:package": "electron-builder --config electron-builder.toc.yml",
+    "toc:preflight": "node scripts/toc-delivery-preflight.js",
+    "toc:e2e:probe": "node scripts/toc-real-e2e-probe.js",
+    "toc:packaged-smoke": "node scripts/toc-packaged-smoke.js"
   },
   "keywords": [],
   "author": "",
@@ -27,6 +34,8 @@
     "ws": "^8.20.0"
   },
   "devDependencies": {
+    "electron": "^42.3.1",
+    "electron-builder": "^26.0.12",
     "supertest": "^7.2.2"
   }
 }

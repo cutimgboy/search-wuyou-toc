@@ -1,10 +1,17 @@
+const { isSqlitePool } = require('../db/sqlite-pool');
+
 class JobService {
   constructor({ pool, agentService }) {
     this.pool = pool;
     this.agentService = agentService;
+    this.isSqlite = isSqlitePool(pool);
   }
 
   async listJobs({ hrAccountId, departmentId, includeHrName } = {}) {
+    if (this.isSqlite) {
+      return this.#listJobsSqlite();
+    }
+
     const values = [];
     let whereClause = '';
     if (hrAccountId) {
@@ -49,6 +56,10 @@ class JobService {
   }
 
   async getJobDetail(bossEncryptJobId) {
+    if (this.isSqlite) {
+      return this.#getJobDetailSqlite(bossEncryptJobId);
+    }
+
     const result = await this.pool.query(
       `
         select
@@ -88,6 +99,10 @@ class JobService {
   }
 
   async upsertJobsBatch({ runId, eventId, sequence, occurredAt, jobs = [], hrAccountId }) {
+    if (this.isSqlite) {
+      return this.#upsertJobsBatchSqlite({ runId, eventId, sequence, occurredAt, jobs });
+    }
+
     const syncedAt = occurredAt || new Date().toISOString();
 
     let resolvedHrAccountId = hrAccountId || null;
@@ -169,6 +184,10 @@ class JobService {
   }
 
   async updateJobCustomRequirement(bossEncryptJobId, customRequirement) {
+    if (this.isSqlite) {
+      return this.#updateJobTextFieldSqlite(bossEncryptJobId, 'custom_requirement', normalizeCustomRequirement(customRequirement));
+    }
+
     const normalizedRequirement = normalizeCustomRequirement(customRequirement);
     const result = await this.pool.query(
       `
@@ -197,6 +216,13 @@ class JobService {
   }
 
   async updateJobRecommendFilters(bossEncryptJobId, recommendFilters) {
+    if (this.isSqlite) {
+      const normalized = recommendFilters && typeof recommendFilters === 'object'
+        ? JSON.stringify(recommendFilters)
+        : null;
+      return this.#updateJobTextFieldSqlite(bossEncryptJobId, 'recommend_filters', normalized);
+    }
+
     const normalized = recommendFilters && typeof recommendFilters === 'object'
       ? recommendFilters
       : null;
@@ -228,6 +254,15 @@ class JobService {
   }
 
   async updateJobSourcingCustomization(bossEncryptJobId, customization) {
+    if (this.isSqlite) {
+      const normalized = sanitizeSourcingCustomization(customization);
+      return this.#updateJobTextFieldSqlite(
+        bossEncryptJobId,
+        'sourcing_customization',
+        normalized ? JSON.stringify(normalized) : null
+      );
+    }
+
     const normalized = sanitizeSourcingCustomization(customization);
     const result = await this.pool.query(
       `
@@ -261,6 +296,10 @@ class JobService {
   }
 
   async updateJobEnterpriseKnowledge(bossEncryptJobId, enterpriseKnowledge) {
+    if (this.isSqlite) {
+      return this.#updateJobTextFieldSqlite(bossEncryptJobId, 'enterprise_knowledge', normalizeCustomRequirement(enterpriseKnowledge));
+    }
+
     const normalized = normalizeCustomRequirement(enterpriseKnowledge);
     const result = await this.pool.query(
       `
@@ -289,6 +328,25 @@ class JobService {
   }
 
   async getFollowupImage(bossEncryptJobId) {
+    if (this.isSqlite) {
+      const result = await this.pool.query(
+        `
+          select
+            j.id,
+            j.job_key,
+            j.boss_encrypt_job_id,
+            null as hr_account_id,
+            null as department_id,
+            j.followup_image
+          from jobs j
+          where j.boss_encrypt_job_id = $1
+          limit 1
+        `,
+        [bossEncryptJobId]
+      );
+      return result.rows[0] || null;
+    }
+
     const result = await this.pool.query(
       `
         select
@@ -309,6 +367,14 @@ class JobService {
   }
 
   async setFollowupImage(bossEncryptJobId, metadata) {
+    if (this.isSqlite) {
+      return this.#updateJobTextFieldSqlite(
+        bossEncryptJobId,
+        'followup_image',
+        metadata ? JSON.stringify(metadata) : null
+      );
+    }
+
     const result = await this.pool.query(
       `
         update jobs
@@ -328,6 +394,10 @@ class JobService {
   }
 
   async clearFollowupImage(bossEncryptJobId) {
+    if (this.isSqlite) {
+      return this.#updateJobTextFieldSqlite(bossEncryptJobId, 'followup_image', null);
+    }
+
     const result = await this.pool.query(
       `
         update jobs
@@ -382,7 +452,7 @@ class JobService {
         update sourcing_runs
         set status = 'running',
             started_at = $2,
-            updated_at = now()
+            updated_at = ${this.isSqlite ? 'current_timestamp' : 'now()'}
         where id = $1
       `,
       [run.id, timestamp]
@@ -457,6 +527,183 @@ class JobService {
     return Boolean(result.rows[0]);
   }
 
+  async #listJobsSqlite() {
+    const result = await this.pool.query(`
+      select
+        j.id,
+        j.job_key,
+        j.boss_encrypt_job_id,
+        j.job_name,
+        j.city,
+        j.salary,
+        j.status,
+        j.custom_requirement,
+        j.enterprise_knowledge,
+        j.recommend_filters,
+        case
+          when j.followup_image is null then null
+          else json_remove(j.followup_image, '$.storedPath')
+        end as followup_image,
+        j.last_synced_at,
+        count(jc.id) as candidate_count,
+        sum(case when jc.lifecycle_status = 'greeted' then 1 else 0 end) as greeted_count,
+        sum(case when jc.lifecycle_status in ('responded', 'resume_requested', 'resume_received', 'resume_downloaded') then 1 else 0 end) as responded_count,
+        sum(case when jc.resume_state = 'downloaded' then 1 else 0 end) as resume_downloaded_count
+      from jobs j
+      left join job_candidates jc on jc.job_id = j.id
+      group by j.id
+      order by j.updated_at desc, j.id desc
+    `);
+
+    return result.rows.map(normalizeSqliteJobCounts);
+  }
+
+  async #getJobDetailSqlite(bossEncryptJobId) {
+    const result = await this.pool.query(
+      `
+        select
+          j.id,
+          j.job_key,
+          j.boss_encrypt_job_id,
+          j.job_name,
+          j.city,
+          j.salary,
+          j.status,
+          j.jd_text,
+          null as hr_account_id,
+          j.custom_requirement,
+          j.enterprise_knowledge,
+          j.recommend_filters,
+          j.tag_filters,
+          j.resume_keyword_filters,
+          j.ai_filter_config,
+          j.sourcing_customization,
+          case
+            when j.followup_image is null then null
+            else json_remove(j.followup_image, '$.storedPath')
+          end as followup_image,
+          j.sync_metadata,
+          j.last_synced_at,
+          count(jc.id) as candidate_count,
+          sum(case when jc.lifecycle_status = 'greeted' then 1 else 0 end) as greeted_count,
+          sum(case when jc.lifecycle_status in ('responded', 'resume_requested', 'resume_received', 'resume_downloaded') then 1 else 0 end) as responded_count,
+          sum(case when jc.resume_state = 'downloaded' then 1 else 0 end) as resume_downloaded_count
+        from jobs j
+        left join job_candidates jc on jc.job_id = j.id
+        where j.boss_encrypt_job_id = $1
+        group by j.id
+        limit 1
+      `,
+      [bossEncryptJobId]
+    );
+
+    const row = result.rows[0];
+    return row ? normalizeSqliteJobCounts(row) : null;
+  }
+
+  async #upsertJobsBatchSqlite({ runId, eventId, sequence, occurredAt, jobs = [] }) {
+    const syncedAt = occurredAt || new Date().toISOString();
+
+    for (const job of jobs) {
+      const resolvedJobKey = resolveJobKey(job);
+      await this.pool.query(
+        `
+          insert into jobs (
+            job_key,
+            boss_encrypt_job_id,
+            job_name,
+            city,
+            salary,
+            status,
+            source,
+            jd_text,
+            sync_metadata,
+            last_synced_at,
+            updated_at
+          )
+          values ($1, $2, $3, $4, $5, $6, 'boss', $7, $8, $9, current_timestamp)
+          on conflict (boss_encrypt_job_id) do update
+          set job_key = excluded.job_key,
+              job_name = excluded.job_name,
+              city = excluded.city,
+              salary = excluded.salary,
+              status = excluded.status,
+              source = excluded.source,
+              jd_text = excluded.jd_text,
+              sync_metadata = excluded.sync_metadata,
+              last_synced_at = excluded.last_synced_at,
+              updated_at = current_timestamp
+        `,
+        [
+          resolvedJobKey,
+          job.encryptJobId || job.bossEncryptJobId || null,
+          job.jobName,
+          job.city || null,
+          job.salary || null,
+          job.status || 'open',
+          job.jdText || job.jd_text || null,
+          job.metadata || {},
+          syncedAt
+        ]
+      );
+    }
+
+    if (runId && this.agentService) {
+      await this.agentService.recordRunEvent({
+        runId,
+        eventId: eventId || `jobs-batch:${runId}:${syncedAt}`,
+        sequence,
+        occurredAt: syncedAt,
+        eventType: 'jobs_batch_synced',
+        stage: 'sync',
+        message: `synced ${jobs.length} jobs to local database`,
+        payload: { syncedCount: jobs.length }
+      });
+    }
+
+    return {
+      ok: true,
+      syncedCount: jobs.length,
+      syncedAt
+    };
+  }
+
+  async #updateJobTextFieldSqlite(bossEncryptJobId, fieldName, value) {
+    if (!SQLITE_JOB_UPDATE_FIELDS.has(fieldName)) {
+      throw new Error(`unsupported_sqlite_job_field:${fieldName}`);
+    }
+    const result = await this.pool.query(
+      `
+        update jobs
+        set ${fieldName} = $2,
+            updated_at = current_timestamp
+        where boss_encrypt_job_id = $1
+        returning
+          id,
+          job_key,
+          boss_encrypt_job_id,
+          job_name,
+          city,
+          salary,
+          status,
+          jd_text,
+          custom_requirement,
+          enterprise_knowledge,
+          recommend_filters,
+          tag_filters,
+          resume_keyword_filters,
+          ai_filter_config,
+          sourcing_customization,
+          followup_image,
+          sync_metadata,
+          last_synced_at
+      `,
+      [bossEncryptJobId, value]
+    );
+
+    return result.rows[0] || null;
+  }
+
   async _resolveHrAccountIdFromRun(runId) {
     if (!runId) return null;
     try {
@@ -490,6 +737,24 @@ function detectJobsBatchSyncedFromOutput(syncResult) {
 
 function isTerminalRunStatus(status) {
   return status === 'completed' || status === 'failed';
+}
+
+const SQLITE_JOB_UPDATE_FIELDS = new Set([
+  'custom_requirement',
+  'enterprise_knowledge',
+  'recommend_filters',
+  'sourcing_customization',
+  'followup_image'
+]);
+
+function normalizeSqliteJobCounts(row) {
+  return {
+    ...row,
+    candidate_count: Number(row.candidate_count || 0),
+    greeted_count: Number(row.greeted_count || 0),
+    responded_count: Number(row.responded_count || 0),
+    resume_downloaded_count: Number(row.resume_downloaded_count || 0)
+  };
 }
 
 function resolveJobKey(job) {

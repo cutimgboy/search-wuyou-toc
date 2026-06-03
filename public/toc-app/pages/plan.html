@@ -1,0 +1,748 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1180, initial-scale=1" />
+  <meta name="color-scheme" content="light" />
+  <meta name="description" content="寻源助手 — 在本机驱动 Chrome 自动在 BOSS 直聘寻源:自动打招呼、要简历、跟进、AI 评分候选人。单用户、本地数据。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/app.css" />
+  <title>寻源计划 · 寻源助手</title>
+
+  <style>
+    /* ── 页面专属样式:全部用 app.css 的 CSS 变量,不引入新色板 ───────────── */
+
+    /* page-actions 一行控件等高居中(run-pill / 保存状态 / 去战报按钮都 28px) */
+    .page-head .page-actions { gap: var(--space-3); }
+
+    /* 运行状态 pill(页头,只读镜像今日战报开关) */
+    .run-pill {
+      display: inline-flex; align-items: center; gap: var(--space-2);
+      height: 28px; padding: 0 var(--space-3) 0 10px;
+      border-radius: var(--radius-pill);
+      background: var(--success-weak);
+      border: 1px solid transparent;
+      font-size: var(--text-sm); font-weight: var(--weight-emphasis);
+      color: var(--success);
+      transition: background-color var(--motion-base) var(--ease-standard), color var(--motion-base) var(--ease-standard);
+    }
+    .run-pill[data-state="paused"] { background: var(--warn-weak); color: var(--warn); }
+    .run-pill .run-pill-dot {
+      width: 7px; height: 7px; border-radius: 50%; background: var(--success-fill);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--success-fill) 16%, transparent);
+      animation: pulse-ring 2.4s var(--ease-standard) infinite;
+    }
+    .run-pill[data-state="paused"] .run-pill-dot { background: var(--warn-fill); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn-fill) 16%, transparent); animation: none; }
+    @media (prefers-reduced-motion: reduce) { .run-pill .run-pill-dot { animation: none; } }
+
+    /* 保存状态:低调灰字,跟着 run-pill 一排等高居中 */
+    .save-state {
+      display: inline-flex; align-items: center; gap: 5px; height: 28px;
+      font-size: var(--text-sm); color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .save-state .ss-dot {
+      width: 6px; height: 6px; border-radius: 50%; background: var(--success-fill); flex-shrink: 0;
+      transition: background-color var(--motion-base) var(--ease-standard);
+    }
+    .save-state .ss-spin {
+      width: 12px; height: 12px; flex-shrink: 0; border-radius: 50%;
+      border: 2px solid var(--border-strong); border-top-color: var(--accent);
+      animation: ss-spin 0.7s linear infinite;
+    }
+    .save-state[data-state="saving"] { color: var(--muted); }
+    .save-state[data-state="error"] { color: var(--warn); }
+    .save-state[data-state="error"] .ss-dot { background: var(--warn-fill); }
+    @keyframes ss-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .save-state .ss-spin { animation: none; } }
+
+    /* 主布局:左侧两卡,右侧今日进度粘性卡 */
+    /* 卡级竖向间距统一到单一档 20px(--space-5),与右栏 aside gap 对齐 */
+    .plan-main-col > * + * { margin-block-start: var(--space-5); }
+    .plan-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--space-5); align-items: start; }
+    @media (max-width: 1100px) { .plan-layout { grid-template-columns: 1fr; } }
+    .plan-aside { position: sticky; top: var(--sticky-top); display: flex; flex-direction: column; gap: var(--space-5); }
+    @media (max-width: 1100px) { .plan-aside { position: static; } }
+
+    /* ── 工作时段:一行起止时间 ───────────────────────────────────────── */
+    .time-range { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+    .time-range .time-input { width: 116px; text-align: center; font-variant-numeric: tabular-nums; font-size: var(--text-base); }
+    .time-range .tr-sep { font-size: var(--text-sm); color: var(--muted); }
+    .time-hint { font-size: var(--text-sm); color: var(--muted); }
+    .time-hint .th-num { font-weight: var(--weight-emphasis); color: var(--fg); font-variant-numeric: tabular-nums; }
+    .time-hint.is-bad { color: var(--warn); }
+
+    /* 生效星期:7 个圆角 chip(.day-chip 来自 app.css) */
+    .day-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+
+    /* ── 每日上限滑块 ──────────────────────────────────────────────────── */
+    .limit-row { display: flex; align-items: center; gap: var(--space-4); }
+    .slider {
+      -webkit-appearance: none; appearance: none;
+      width: 100%; height: 6px; border-radius: var(--radius-pill);
+      background: var(--bg-sunken);
+      outline: none; cursor: pointer;
+      --fill: 60%;
+      background-image: linear-gradient(var(--accent), var(--accent));
+      background-repeat: no-repeat;
+      background-size: var(--fill) 100%;
+    }
+    .slider::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none;
+      width: 18px; height: 18px; border-radius: 50%;
+      background: var(--surface);
+      border: 1.5px solid var(--accent);
+      box-shadow: var(--shadow-sm);
+      cursor: pointer;
+      transition: transform var(--motion-fast) var(--ease-standard);
+    }
+    .slider::-webkit-slider-thumb:hover { transform: scale(1.08); }
+    .slider::-webkit-slider-thumb:active { transform: scale(1.14); box-shadow: var(--shadow-sm), 0 0 0 5px color-mix(in srgb, var(--accent) 14%, transparent); }
+    .slider::-moz-range-thumb {
+      width: 18px; height: 18px; border-radius: 50%;
+      background: var(--surface); border: 1.5px solid var(--accent);
+      box-shadow: var(--shadow-sm); cursor: pointer;
+      transition: transform var(--motion-fast) var(--ease-standard);
+    }
+    .slider::-moz-range-thumb:active { transform: scale(1.14); box-shadow: var(--shadow-sm), 0 0 0 5px color-mix(in srgb, var(--accent) 14%, transparent); }
+    /* 滑块填充 / thumb 边框随紧张程度变色(与环、底部进度条全页一致) */
+    .slider.is-warn { background-image: linear-gradient(var(--warn-fill), var(--warn-fill)); }
+    .slider.is-warn::-webkit-slider-thumb { border-color: var(--warn-fill); }
+    .slider.is-warn::-moz-range-thumb { border-color: var(--warn-fill); }
+    .slider.is-full { background-image: linear-gradient(var(--danger-fill), var(--danger-fill)); }
+    .slider.is-full::-webkit-slider-thumb { border-color: var(--danger-fill); }
+    .slider.is-full::-moz-range-thumb { border-color: var(--danger-fill); }
+    .slider:focus-visible { box-shadow: var(--focus-ring); }
+    .slider:disabled { opacity: 0.55; cursor: not-allowed; }
+    .limit-value {
+      min-width: 92px; text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    .limit-value .lv-num {
+      display: inline-block; font-size: var(--text-xl); font-weight: var(--weight-announce);
+      color: var(--fg); letter-spacing: -0.01em;
+      transition: transform 120ms var(--ease-out), color var(--motion-base) var(--ease-standard);
+    }
+    .limit-value .lv-num.bump { transform: translateY(-2px); }
+    .limit-value .lv-unit { font-size: var(--text-sm); color: var(--muted); font-weight: var(--weight-emphasis); margin-left: 3px; }
+    @media (prefers-reduced-motion: reduce) { .limit-value .lv-num { transition: color var(--motion-base) var(--ease-standard); } .limit-value .lv-num.bump { transform: none; } }
+
+    /* 安全模式播报小字(aria-live):淡入一行,定性安抚 */
+    .safe-explain {
+      display: none; align-items: center; gap: 6px; margin-top: var(--space-2);
+      font-size: var(--text-xs);
+      opacity: 0; transform: translateY(-2px);
+      transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
+    }
+    .safe-explain.is-show { display: inline-flex; opacity: 1; transform: translateY(0); }
+    .safe-explain.is-down { color: var(--success); }
+    .safe-explain.is-up { color: var(--accent-text); }
+    .safe-explain .icon { width: 13px; height: 13px; flex-shrink: 0; }
+    @media (prefers-reduced-motion: reduce) { .safe-explain { transition: opacity var(--motion-base) linear; transform: none; } .safe-explain.is-show { transform: none; } }
+
+    /* 星期防错提示 + 对称的全选/清空 */
+    .day-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-2); min-height: 18px; }
+    .day-error { display: none; align-items: center; gap: 5px; font-size: var(--text-xs); color: var(--warn); }
+    .day-error.is-show { display: inline-flex; }
+    .day-error .icon { width: 13px; height: 13px; flex-shrink: 0; }
+    .day-toggle-all { display: inline-flex; gap: 2px; margin-left: auto; }
+
+    /* 今日进度卡(右侧) */
+    .ring-wrap { display: flex; align-items: center; gap: var(--space-4); }
+    .ring { position: relative; width: 76px; height: 76px; flex-shrink: 0; }
+    .ring svg { width: 76px; height: 76px; transform: rotate(-90deg); }
+    .ring #ringBar { transition: stroke-dashoffset var(--motion-base) var(--ease-standard), stroke var(--motion-base) var(--ease-standard); }
+    @media (prefers-reduced-motion: reduce) { .ring #ringBar { transition: stroke var(--motion-base) var(--ease-standard); } }
+    .ring-center {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 1px;
+    }
+    .ring-center .rc-num { font-size: var(--text-lg); font-weight: var(--weight-announce); color: var(--fg); line-height: 1; font-variant-numeric: tabular-nums; }
+    .ring-center .rc-sub { font-size: var(--text-xs); color: var(--muted); line-height: 1; font-variant-numeric: tabular-nums; }
+
+    .mini-stat { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); }
+    .mini-stat + .mini-stat { margin-top: var(--space-2); }
+    .mini-stat .ms-label { font-size: var(--text-sm); color: var(--muted); }
+    .mini-stat .ms-value { font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--fg); font-variant-numeric: tabular-nums; }
+
+    /* ── 安全模式卡(active 态由 app.css 的 body.is-safe .safe-card 接管:
+          background success-weak + border-left 4px + 图标 success-glow)──── */
+    .safe-card { display: flex; align-items: flex-start; gap: var(--space-3); }
+    .safe-card .safe-icon {
+      width: 34px; height: 34px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      border-radius: var(--radius-sm);
+      background: var(--bg-sunken); color: var(--muted);
+      border: 1px solid var(--border);
+      transition: background-color var(--motion-base) var(--ease-standard),
+                  color var(--motion-base) var(--ease-standard),
+                  box-shadow var(--motion-base) var(--ease-standard);
+    }
+    body.is-safe .safe-card .safe-icon { background: var(--success-weak); color: var(--success); border-color: transparent; }
+    .safe-card .safe-icon .icon { width: 18px; height: 18px; }
+  </style>
+</head>
+
+<body data-page="plans">
+  <div class="app">
+    <!-- ── Electron 应用工具栏 ── -->
+    <header class="titlebar">
+      <div class="titlebar-title">寻源助手 — 寻源计划</div>
+      <div class="titlebar-right">
+        <button class="icon-btn" type="button" aria-label="控制台(助手动作时间线)" title="控制台">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
+        </button>
+        <a class="icon-btn" aria-label="设置" title="设置" href="settings.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </a>
+      </div>
+    </header>
+
+    <!-- ── 侧边栏 ── -->
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </span>
+        <span class="grow">
+          <span class="brand-name" style="display:block">寻源助手</span>
+          <span class="brand-sub">帮你在 BOSS 自动找人</span>
+        </span>
+      </div>
+
+      <nav class="nav" aria-label="主导航">
+        <a class="nav-item" data-nav="report" href="home.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h4l2 5 4-12 2 7h6"/></svg>
+          <span>今日战报</span>
+        </a>
+        <a class="nav-item" data-nav="jobs" href="jobs.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+          <span>职位</span>
+          <span class="nav-count">6</span>
+        </a>
+        <a class="nav-item" data-nav="candidates" href="candidates.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
+          <span>候选人</span>
+          <span class="nav-count">128</span>
+        </a>
+        <a class="nav-item" data-nav="plans" href="plan.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20V4"/></svg>
+          <span>寻源计划</span>
+        </a>
+        <a class="nav-item" data-nav="logs" href="logs.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          <span>运行记录</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-spacer"></div>
+
+      <div class="sidebar-foot" style="position:relative">
+        <a class="account" href="account.html" aria-label="打开个人中心" style="text-decoration:none">
+          <span class="avatar avatar-sm c1">本</span>
+          <span class="grow">
+            <span class="account-name">本机用户</span>
+            <span class="account-meta">免费版 · 本周 92/100</span>
+          </span>
+          <button class="btn btn-ghost btn-icon" type="button" id="accountMenuBtn" aria-label="账号菜单" aria-haspopup="true" aria-expanded="false" style="padding:4px;margin:-4px -2px -4px 0">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
+          </button>
+        </a>
+        <div class="menu" id="accountMenu" hidden role="menu" style="position:absolute;left:var(--space-3);right:var(--space-3);bottom:calc(100% + var(--space-1));z-index:30">
+          <a class="menu-item" href="account.html" role="menuitem">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            个人中心
+          </a>
+          <a class="menu-item" href="account.html#membership" role="menuitem">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            会员与权益
+          </a>
+          <div class="menu-sep"></div>
+          <a class="menu-item danger" href="auth.html" role="menuitem">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            退出登录
+          </a>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ── 主内容区 ── -->
+    <main class="main" id="page">
+      <div class="page-head">
+        <div class="page-title">
+          <h1>寻源计划</h1>
+          <span class="page-sub">告诉助手每天什么时候上线、打招呼快还是慢,它就照着帮你找人</span>
+        </div>
+        <div class="page-actions">
+          <span class="save-state" id="saveState" data-state="saved" aria-live="polite">
+            <span class="ss-dot" aria-hidden="true"></span>
+            <span id="saveStateText">已自动保存 · 刚刚</span>
+          </span>
+          <span class="run-pill" id="runPill" data-state="running" title="运行中 — 开 / 暂停统一在今日战报控制">
+            <span class="run-pill-dot" aria-hidden="true"></span>
+            <span id="runPillText">运行中</span>
+          </span>
+          <a class="btn btn-ghost btn-sm" href="home.html" title="自动寻源的开 / 暂停统一在今日战报控制">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h4l2 5 4-12 2 7h6"/></svg>
+            去今日战报开 / 暂停
+          </a>
+        </div>
+      </div>
+
+      <div class="page-body">
+        <!-- 今日次数快用完 banner:仅真实接近上限(剩余 ≤10%)才由 JS 渲染,role=status 不强打断 -->
+        <div class="banner banner-warn" id="quotaBanner" style="margin-bottom: var(--space-5);" role="status" hidden>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <div class="banner-body">
+            <div class="banner-title" id="quotaBannerTitle">今天快打满了</div>
+            <div class="text-sm" id="quotaBannerText">用完后助手会自动停手,明天按你设的时段继续——想多打几次,可以把上限调高一点。</div>
+          </div>
+          <div class="banner-actions">
+            <button class="btn btn-sm btn-secondary" type="button" id="openSafeFromBanner">开启安全模式</button>
+          </div>
+        </div>
+
+        <div class="plan-layout">
+          <!-- ───────── 左主列 ───────── -->
+          <div class="plan-main-col">
+            <!-- 卡 1:工作时段 -->
+            <section class="card">
+              <div class="card-head">
+                <h3>工作时段</h3>
+                <span class="text-sm text-muted">每天什么时候上线找人,过了点就自动收工</span>
+              </div>
+
+              <div class="card-body stack-6">
+                <!-- 起止时间一行 -->
+                <div>
+                  <div class="field-label">每天几点到几点</div>
+                  <div class="time-range" style="margin-top: var(--space-2);">
+                    <input class="input time-input" id="startTime" type="time" step="900" value="09:00" aria-label="开始时间">
+                    <span class="tr-sep">到</span>
+                    <input class="input time-input" id="endTime" type="time" step="900" value="18:00" aria-label="结束时间">
+                    <span class="time-hint" id="timeHint">每天工作约 <span class="th-num" id="hoursNum">9</span> 小时</span>
+                  </div>
+                </div>
+
+                <!-- 生效星期 chip + 工作日快捷 -->
+                <div>
+                  <div class="row-between" style="margin-bottom: var(--space-2);">
+                    <span class="field-label">哪几天上线</span>
+                    <button class="btn btn-sm btn-ghost" type="button" id="weekdaysBtn">
+                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                      工作日(一~五)
+                    </button>
+                  </div>
+                  <div class="day-chips" id="dayChips" role="group" aria-label="生效星期">
+                    <button class="day-chip" type="button" data-day="1" aria-pressed="true">一</button>
+                    <button class="day-chip" type="button" data-day="2" aria-pressed="true">二</button>
+                    <button class="day-chip" type="button" data-day="3" aria-pressed="true">三</button>
+                    <button class="day-chip" type="button" data-day="4" aria-pressed="true">四</button>
+                    <button class="day-chip" type="button" data-day="5" aria-pressed="true">五</button>
+                    <button class="day-chip" type="button" data-day="6" aria-pressed="false">六</button>
+                    <button class="day-chip" type="button" data-day="0" aria-pressed="false">日</button>
+                  </div>
+                  <div class="day-foot">
+                    <span class="day-error" id="dayError" role="status" aria-live="polite">
+                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                      至少选 1 天,否则助手不会上线
+                    </span>
+                    <span class="day-toggle-all">
+                      <button class="btn btn-sm btn-ghost" type="button" id="daysAllBtn">全选</button>
+                      <button class="btn btn-sm btn-ghost" type="button" id="daysNoneBtn">清空</button>
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card-foot">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;color:var(--muted)"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l2.5 1.5"/></svg>
+                <span class="text-sm text-muted">没选中的日子助手会休息,不会去打扰候选人。</span>
+              </div>
+            </section>
+
+            <!-- 卡 2:每日招呼量 -->
+            <section class="card">
+              <div class="card-head">
+                <h3>每日招呼量</h3>
+                <span class="text-sm text-muted">每天最多主动打多少次招呼 · 快慢由下方安全模式控制</span>
+              </div>
+
+              <div class="card-body stack-6">
+                <!-- 每日上限滑块 -->
+                <div>
+                  <div class="row-between" style="margin-bottom: var(--space-3);">
+                    <div>
+                      <div class="field-label" id="limitLabel">每天最多打招呼</div>
+                      <div class="field-hint">分配给所有职位的当日总次数</div>
+                    </div>
+                    <div class="limit-value" id="limitValue" role="status" aria-live="polite">
+                      <span class="lv-num" id="limitNum">30</span><span class="lv-unit">次/天</span>
+                    </div>
+                  </div>
+                  <div class="limit-row">
+                    <input class="slider" type="range" id="limitSlider"
+                           min="5" max="50" step="5" value="30"
+                           aria-labelledby="limitLabel" aria-valuetext="30 次每天" />
+                  </div>
+                  <div class="row-between text-muted text-xs" style="margin-top: 6px;">
+                    <span class="tabular">5</span>
+                    <span id="limitCeiling" class="tabular">最多 50</span>
+                  </div>
+                  <!-- 安全模式播报(aria-live):上限变动时淡入一行定性安抚 -->
+                  <span class="safe-explain" id="safeExplain" role="status" aria-live="polite" aria-hidden="true">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                    <span id="safeExplainText"></span>
+                  </span>
+                  <div class="field-hint" style="margin-top: var(--space-2);">建议 20–30 次,助手会自动避开平台限制,稳一点更安心。</div>
+                </div>
+
+                <!-- 安全模式开关(联动,active 态由 app.css body.is-safe .safe-card 接管) -->
+                <div class="card-pad safe-card" style="background:var(--surface-2); border:1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-4);">
+                  <span class="safe-icon" aria-hidden="true">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                  </span>
+                  <div class="grow stack-1">
+                    <div class="row-between">
+                      <span class="w-strong text-fg">安全模式</span>
+                      <label class="switch" title="安全模式">
+                        <input type="checkbox" id="safeSwitch" aria-describedby="safeDesc">
+                        <span class="track"><span class="thumb"></span></span>
+                      </label>
+                    </div>
+                    <p class="text-sm text-muted" id="safeDesc">
+                      开启后助手会更悠着点:打招呼放慢、每天上限自动降到 25 次,更不容易被平台盯上。刚换号或最近被限过的话,建议先开着。
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- ───────── 右侧粘性列:仅今日进度卡 ───────── -->
+          <aside class="plan-aside">
+            <!-- 今日进度卡(环分母绑每日上限) -->
+            <section class="card card-pad stack-4">
+              <div class="row-between">
+                <span class="eyebrow">今日进度</span>
+                <span class="status-dot running" id="asideStatus">找人中</span>
+              </div>
+
+              <div class="ring-wrap">
+                <div class="ring">
+                  <svg viewBox="0 0 76 76" aria-hidden="true">
+                    <circle cx="38" cy="38" r="32" fill="none" stroke="var(--bg-sunken)" stroke-width="7"/>
+                    <circle id="ringBar" cx="38" cy="38" r="32" fill="none" stroke="var(--accent)" stroke-width="7"
+                            stroke-linecap="round"
+                            stroke-dasharray="201.06" stroke-dashoffset="20.11"/>
+                  </svg>
+                  <div class="ring-center">
+                    <span class="rc-num" id="ringNum">27</span>
+                    <span class="rc-sub">/ <span id="ringDen">30</span> 次</span>
+                  </div>
+                </div>
+                <div class="grow stack-2">
+                  <div class="mini-stat">
+                    <span class="ms-label">已打招呼</span>
+                    <span class="ms-value text-accent" id="greetDone">27</span>
+                  </div>
+                  <div class="mini-stat">
+                    <span class="ms-label">收到回复</span>
+                    <span class="ms-value">9</span>
+                  </div>
+                  <div class="mini-stat">
+                    <span class="ms-label">已要简历</span>
+                    <span class="ms-value">5</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="progress" id="quotaProgress" aria-hidden="true">
+                <span class="bar" id="quotaBar" style="width:90%"></span>
+              </div>
+              <div class="text-xs text-muted" id="quotaText">今天还能打 <span class="w-medium" id="quotaRemain">3</span> 次 · 打满后助手会自动歇手</div>
+            </section>
+          </aside>
+        </div>
+
+        <!-- ── 计划为空 empty(默认隐藏,未设工作时段时由 JS 渲染)── -->
+        <section class="card" id="emptyState" hidden style="margin-top: var(--space-5);">
+          <div class="empty">
+            <span class="empty-icon">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20V4"/></svg>
+            </span>
+            <h3>还没设好寻源计划</h3>
+            <p>选好每天上线的时段和打招呼的节奏,助手就会照着帮你在 BOSS 自动找人。</p>
+            <div class="empty-actions">
+              <button class="btn btn-primary" type="button" id="emptyGoSetupBtn">去设置工作时段</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="../assets/app.js" defer></script>
+  <script>
+    (function () {
+      "use strict";
+      const $ = (s, r = document) => r.querySelector(s);
+      const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+      const body = document.body;
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      /* ── 运行状态 pill 是只读镜像今日战报开关,本页不操作开 / 暂停。
+         自洽样例数据(单一真相源):
+           运行层「今日打招呼」= 已打 27,上限由滑块(默认 30)决定;
+           账号层「本周会员额度 92/100」只在侧边栏 / 个人中心,不在本页。 */
+      const GREETED_TODAY = 27;
+
+      const slider = $("#limitSlider");
+      const limitNum = $("#limitNum");
+      const ringDen = $("#ringDen");
+      const ringBar = $("#ringBar");
+      const quotaBar = $("#quotaBar");
+      const quotaProgress = $("#quotaProgress");
+      const quotaText = $("#quotaText");
+      const quotaBanner = $("#quotaBanner");
+      const quotaBannerTitle = $("#quotaBannerTitle");
+      const quotaBannerText = $("#quotaBannerText");
+
+      const RADIUS = 32;
+      const CIRC = 2 * Math.PI * RADIUS;            // 周长 ≈ 201.06
+      ringBar.setAttribute("stroke-dasharray", CIRC.toFixed(2));
+
+      /* ── 1. 签名动作:活的配额仪表 ───────────────────────────────────
+         den = 当前上限,num = 已打(27),pct = min(num/den,1)。
+         环 / 底部进度条 / 滑块 / 「还能打 N 次」全用同一组 den-num 重算,
+         颜色随紧张程度统一切换(<80% accent,≥80% warn,=100% danger)。*/
+      function paintQuota() {
+        const den = +slider.value;
+        const num = GREETED_TODAY;
+        const pct = den > 0 ? Math.min(num / den, 1) : 0;
+        const remain = Math.max(den - num, 0);
+        const pctInt = Math.round(pct * 100);
+
+        // 环 stroke-dashoffset
+        ringBar.setAttribute("stroke-dashoffset", (CIRC * (1 - pct)).toFixed(2));
+        if (ringDen) ringDen.textContent = den;
+
+        // 底部进度条宽度
+        quotaBar.style.width = pctInt + "%";
+
+        // 阈值色:环 stroke + 进度条 + 滑块 全页一致
+        let stroke;
+        slider.classList.remove("is-warn", "is-full");
+        quotaProgress.classList.remove("warn", "danger");
+        if (pct >= 1) {
+          stroke = "var(--danger-fill)";
+          slider.classList.add("is-full");
+          quotaProgress.classList.add("danger");
+        } else if (pct >= 0.8) {
+          stroke = "var(--warn-fill)";
+          slider.classList.add("is-warn");
+          quotaProgress.classList.add("warn");
+        } else {
+          stroke = "var(--accent)";
+        }
+        ringBar.setAttribute("stroke", stroke);
+
+        // 「今天还能打 N 次」单源文案 + 见顶态
+        if (remain <= 0) {
+          quotaText.innerHTML = "今天已打满 · 助手已自动歇手,明天按你设的时段继续";
+        } else {
+          const cls = pct >= 1 ? "text-danger" : (pct >= 0.8 ? "text-warn" : "");
+          quotaText.innerHTML = '今天还能打 <span class="w-medium ' + cls + '">' +
+            remain + "</span> 次 · 打满后助手会自动歇手";
+        }
+
+        // §7 banner 条件渲染:仅剩余 ≤10% 才出现,role=status 不强打断
+        const nearFull = den > 0 && remain <= Math.max(1, Math.ceil(den * 0.1));
+        if (nearFull) {
+          if (remain <= 0) {
+            quotaBannerTitle.textContent = "今天已经打满了";
+            quotaBannerText.innerHTML = "助手已自动停手,明天按你设的时段继续——想多打几次,可以把上限调高一点。";
+          } else {
+            quotaBannerTitle.textContent = "今天还能打招呼 " + remain + " 次";
+            quotaBannerText.innerHTML = "你设的每日上限 <b>" + den + " 次</b>快用完了(已打 " + num +
+              ")。用完后助手会自动停手,明天按你设的时段继续——想多打几次,可以把上限调高一点。";
+          }
+          quotaBanner.hidden = false;
+        } else {
+          quotaBanner.hidden = true;
+        }
+      }
+
+      /* ── 2. 每日上限滑块:填充 + 大数字微动 + 联动配额仪表 ─────────── */
+      function paintSlider(opts) {
+        const min = +slider.min, max = +slider.max, val = +slider.value;
+        const pct = ((val - min) / (max - min)) * 100;
+        slider.style.setProperty("--fill", pct + "%");
+        slider.setAttribute("aria-valuetext", val + " 次每天");
+        if (limitNum.textContent !== String(val)) {
+          limitNum.textContent = val;
+          if (!reduceMotion && opts && opts.bump) {
+            limitNum.classList.remove("bump");
+            void limitNum.offsetWidth;             // 重放微动
+            limitNum.classList.add("bump");
+            setTimeout(() => limitNum.classList.remove("bump"), 140);
+          }
+        }
+        paintQuota();
+      }
+      slider.addEventListener("input", () => { paintSlider(); markDirty(); });
+      slider.addEventListener("change", save);
+
+      /* ── 3. 安全模式联动:更悠着点(上限自动降到 25)+ 可见播报 ──────── */
+      const safeSwitch = $("#safeSwitch");
+      const limitCeiling = $("#limitCeiling");
+      const safeExplain = $("#safeExplain");
+      const safeExplainText = $("#safeExplainText");
+      const SAFE_MAX = 25, FULL_MAX = 50;
+      let limitBeforeSafe = +slider.value;
+      let safeExplainTimer = null;
+
+      function announceSafe(text, dir) {
+        safeExplainText.textContent = text;
+        safeExplain.classList.remove("is-down", "is-up");
+        safeExplain.classList.add(dir === "down" ? "is-down" : "is-up", "is-show");
+        safeExplain.setAttribute("aria-hidden", "false");
+        clearTimeout(safeExplainTimer);
+        safeExplainTimer = setTimeout(() => {
+          safeExplain.classList.remove("is-show");
+          safeExplain.setAttribute("aria-hidden", "true");
+        }, 6000);
+      }
+
+      function applySafe(on, announce) {
+        body.classList.toggle("is-safe", on);
+        if (on) {
+          limitBeforeSafe = +slider.value;
+          slider.max = String(SAFE_MAX);
+          limitCeiling.textContent = "最多 " + SAFE_MAX + " · 安全模式";
+          if (+slider.value > SAFE_MAX) slider.value = String(SAFE_MAX);
+          paintSlider({ bump: true });
+          if (announce) announceSafe("安全模式已把上限降到 " + SAFE_MAX + " 次,放慢节奏更稳", "down");
+        } else {
+          slider.max = String(FULL_MAX);
+          limitCeiling.textContent = "最多 " + FULL_MAX;
+          slider.value = String(limitBeforeSafe);
+          paintSlider({ bump: true });
+          if (announce) announceSafe("已恢复到 " + limitBeforeSafe + " 次", "up");
+        }
+      }
+      safeSwitch.addEventListener("change", () => { applySafe(safeSwitch.checked, true); markDirty(); save(); });
+      $("#openSafeFromBanner").addEventListener("click", () => {
+        if (!safeSwitch.checked) { safeSwitch.checked = true; applySafe(true, true); markDirty(); save(); }
+        document.querySelector(".safe-card").scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+
+      /* ── 4. 工作时段 input:活文案「每天工作约 N 小时」+ 校验 + aria-invalid ── */
+      const startTime = $("#startTime");
+      const endTime = $("#endTime");
+      const timeHint = $("#timeHint");
+
+      function toMin(t) {
+        const [h, m] = (t || "").split(":").map(Number);
+        return Number.isFinite(h) ? h * 60 + (m || 0) : NaN;
+      }
+      function timeValid() {
+        const s = toMin(startTime.value), e = toMin(endTime.value);
+        return Number.isFinite(s) && Number.isFinite(e) && e > s;
+      }
+      function paintHours() {
+        const ok = timeValid();
+        startTime.setAttribute("aria-invalid", ok ? "false" : "true");
+        endTime.setAttribute("aria-invalid", ok ? "false" : "true");
+        if (!ok) {
+          timeHint.classList.add("is-bad");
+          timeHint.textContent = "结束时间要晚于开始时间";
+          return;
+        }
+        timeHint.classList.remove("is-bad");
+        const hrs = (toMin(endTime.value) - toMin(startTime.value)) / 60;
+        const txt = Number.isInteger(hrs) ? hrs : hrs.toFixed(1);
+        timeHint.innerHTML = '每天工作约 <span class="th-num" id="hoursNum">' + txt + "</span> 小时";
+      }
+      startTime.addEventListener("input", () => { paintHours(); markDirty(); });
+      startTime.addEventListener("change", save);
+      endTime.addEventListener("input", () => { paintHours(); markDirty(); });
+      endTime.addEventListener("change", save);
+
+      /* ── 5. 生效星期 chip toggle + 工作日 / 全选 / 清空 + 防错 ──────── */
+      const chips = $$(".day-chip");
+      const dayError = $("#dayError");
+      function daysPicked() { return chips.filter((c) => c.getAttribute("aria-pressed") === "true").length; }
+      function paintDays() { dayError.classList.toggle("is-show", daysPicked() === 0); }
+      function setDays(fn) { chips.forEach(fn); paintDays(); markDirty(); save(); }
+
+      chips.forEach((chip) => {
+        chip.addEventListener("click", () => {
+          const on = chip.getAttribute("aria-pressed") === "true";
+          chip.setAttribute("aria-pressed", on ? "false" : "true");
+          paintDays(); markDirty(); save();
+        });
+      });
+      $("#weekdaysBtn").addEventListener("click", () => setDays((chip) => {
+        const d = chip.dataset.day;                 // 0=周日 … 6=周六;一~五为 1–5
+        chip.setAttribute("aria-pressed", (d >= "1" && d <= "5") ? "true" : "false");
+      }));
+      $("#daysAllBtn").addEventListener("click", () => setDays((chip) => chip.setAttribute("aria-pressed", "true")));
+      $("#daysNoneBtn").addEventListener("click", () => setDays((chip) => chip.setAttribute("aria-pressed", "false")));
+
+      /* ── 6. 自动保存反馈闭环:input → 保存中… → 已保存 HH:MM ────────── */
+      const saveState = $("#saveState");
+      const saveStateText = $("#saveStateText");
+      let saveTimer = null;
+      function fmtNow() {
+        const d = new Date();
+        return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+      }
+      function isValid() { return daysPicked() > 0 && timeValid(); }
+      function markDirty() {
+        clearTimeout(saveTimer);
+        if (!isValid()) { saveState.dataset.state = "error"; saveStateText.textContent = "设置有误,未保存"; return; }
+        saveState.dataset.state = "saving"; saveStateText.textContent = "保存中…";
+      }
+      function save() {
+        clearTimeout(saveTimer);
+        if (!isValid()) { saveState.dataset.state = "error"; saveStateText.textContent = "设置有误,未保存"; return; }
+        saveTimer = setTimeout(() => {
+          saveState.dataset.state = "saved";
+          saveStateText.textContent = "已保存 " + fmtNow();
+        }, 420);
+      }
+
+      /* ── 7. empty 态:未设工作时段(时间非法)时主操作回卡 1 ─────────── */
+      $("#emptyGoSetupBtn").addEventListener("click", () => {
+        $("#emptyState").hidden = true;
+        $(".plan-layout").style.display = "";
+        startTime.scrollIntoView({ behavior: "smooth", block: "center" });
+        setTimeout(() => startTime.focus(), 320);
+      });
+
+      /* ── 初始绘制 ───────────────────────────────────────────────── */
+      paintSlider();
+      paintHours();
+      paintDays();
+    })();
+  </script>
+  <script>
+    /* 账号菜单(侧边栏左下角)统一下拉 — 与 home.html 一致 */
+    (function () {
+      var btn = document.getElementById("accountMenuBtn");
+      var menu = document.getElementById("accountMenu");
+      if (!btn || !menu) return;
+      function close() { menu.hidden = true; btn.setAttribute("aria-expanded", "false"); document.removeEventListener("click", onDoc, true); document.removeEventListener("keydown", onKey, true); }
+      function open() { menu.hidden = false; btn.setAttribute("aria-expanded", "true"); document.addEventListener("click", onDoc, true); document.addEventListener("keydown", onKey, true); }
+      function onDoc(e) { if (!menu.contains(e.target) && !btn.contains(e.target)) close(); }
+      function onKey(e) { if (e.key === "Escape") { close(); btn.focus(); } }
+      btn.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); menu.hidden ? open() : close(); });
+      menu.addEventListener("click", function (e) { if (e.target.closest(".menu-item")) close(); });
+    })();
+  </script>
+  <script src="../assets/toc-api.js" defer></script>
+</body>
+</html>

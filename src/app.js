@@ -1,4 +1,6 @@
 const { createReadStream } = require('node:fs');
+const { spawn } = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const express = require('express');
@@ -24,11 +26,13 @@ const { buildZipArchive } = require('./services/zip-builder');
 const { JobFollowupImageStore } = require('./services/job-followup-image-store');
 const { sanitizePayloadByTaskType } = require('../public/automation-schedule-ux');
 const { cdpFetch } = require('./services/cdp-fetch');
+const { isSqlitePool } = require('./db/sqlite-pool');
 const packageJson = require('../package.json');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const RESUMES_ROOT = path.join(REPO_ROOT, 'resumes');
 const BROWSER_PORT_START = 9222;
+const TOC_DEFAULT_BOSS_CDP_ENDPOINT = 'http://127.0.0.1:9223';
 
 // 浏览器实例 cdp_endpoint 的默认 host 必须跟 BOSS_CDP_ENDPOINT 对齐:
 // server-amd64-prod = 容器内 Chrome,默认 127.0.0.1;local-arm-dev = 走宿主 Chrome,
@@ -52,6 +56,47 @@ function buildExternalBrowserOfflinePayload(endpoint) {
     error: 'external_browser_offline',
     message: `外部浏览器离线，无法从服务容器内重启宿主机 Chrome。请在客户机安装目录执行 ./install.sh restart，或检查宿主机 Chrome CDP: ${endpoint}`
   };
+}
+
+function isBossLoginTarget(target = {}) {
+  const url = String(target.url || '');
+  const title = String(target.title || '');
+  return url.includes('/web/user') || title.includes('注册登录');
+}
+
+async function readTocBossLoginStatus(endpoint, fetchCdp = cdpFetch) {
+  const targetEndpoint = endpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const resp = await fetchCdp(`${targetEndpoint}/json/list`, { signal: controller.signal });
+    const targets = await resp.json();
+    const bossTargets = (Array.isArray(targets) ? targets : [])
+      .filter((target) => String(target.url || '').includes('zhipin.com'));
+    const loggedInTarget = bossTargets.find((target) => !isBossLoginTarget(target));
+    const loginTarget = bossTargets.find((target) => isBossLoginTarget(target));
+    const target = loggedInTarget || loginTarget || null;
+    return {
+      ok: true,
+      endpoint: targetEndpoint,
+      loggedIn: Boolean(loggedInTarget),
+      state: loggedInTarget ? 'active' : 'login_required',
+      bossTargetCount: bossTargets.length,
+      target
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      endpoint: targetEndpoint,
+      loggedIn: false,
+      state: 'unknown',
+      bossTargetCount: 0,
+      target: null,
+      error: error?.message || 'cdp_status_unavailable'
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 async function reconnectExternallyManagedBrowser({ launcher, pool, instanceId, endpoint, clearHealthBackoff }) {
@@ -80,7 +125,11 @@ async function reconnectExternallyManagedBrowser({ launcher, pool, instanceId, e
 
 function canAccessRun(user, runScope) {
   if (!user || !runScope) {
-    return false;
+    return Boolean(runScope?.tocSqlite);
+  }
+
+  if (runScope.tocSqlite) {
+    return true;
   }
 
   if (isSystemAdmin(user)) {
@@ -117,6 +166,290 @@ function normalizeExpiresAt(value) {
 
 function rejectLegacyRole(res, role) {
   return res.status(400).json(invalidRolePayload(role));
+}
+
+function decodeAppSettings(rows = []) {
+  const settings = {};
+  for (const row of rows) {
+    if (!row || !row.key) continue;
+    try {
+      settings[row.key] = row.value == null ? null : JSON.parse(row.value);
+    } catch (_error) {
+      settings[row.key] = row.value;
+    }
+  }
+  return settings;
+}
+
+function isSecretAppSettingKey(key) {
+  const value = String(key || '');
+  return value.startsWith('local_pin_') || value === 'llm_api_key';
+}
+
+function decodePublicAppSettings(rows = []) {
+  return Object.fromEntries(
+    Object.entries(decodeAppSettings(rows))
+      .filter(([key]) => !isSecretAppSettingKey(key))
+  );
+}
+
+function normalizePin(value) {
+  const pin = typeof value === 'string' ? value.trim() : '';
+  return /^\d{6}$/.test(pin) ? pin : null;
+}
+
+function createPinHash(pin, { salt = crypto.randomBytes(16).toString('hex'), iterations = 120000 } = {}) {
+  const hash = crypto.pbkdf2Sync(pin, salt, iterations, 32, 'sha256').toString('hex');
+  return { hash, salt, iterations };
+}
+
+async function getAppSetting(pool, key) {
+  const result = await pool.query('select value from app_settings where key = $1 limit 1', [key]);
+  if (!result.rows[0]) return null;
+  try {
+    return result.rows[0].value == null ? null : JSON.parse(result.rows[0].value);
+  } catch (_error) {
+    return result.rows[0].value;
+  }
+}
+
+async function setAppSetting(pool, key, value) {
+  await pool.query(
+    `insert into app_settings (key, value, updated_at)
+     values ($1, $2, current_timestamp)
+     on conflict (key) do update
+       set value = excluded.value,
+           updated_at = current_timestamp`,
+    [key, JSON.stringify(value)]
+  );
+}
+
+function createPublicError(code, message, status) {
+  return Object.assign(new Error(message), { code, status });
+}
+
+function normalizeNonEmptyString(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text || null;
+}
+
+function buildOpenAiCompatibleChatCompletionsUrl(apiBase) {
+  const url = new URL(apiBase);
+  const pathName = url.pathname.replace(/\/+$/, '');
+  if (!/\/chat\/completions$/i.test(pathName)) {
+    url.pathname = `${pathName || ''}/chat/completions`;
+  }
+  url.search = '';
+  return url.toString();
+}
+
+async function testOpenAiCompatibleLlmConnection({ apiBase, apiKey, model, fetchImpl = global.fetch }) {
+  if (!fetchImpl) {
+    throw createPublicError('llm_fetch_unavailable', '当前运行时不支持 fetch，无法测试 LLM 连通性。', 500);
+  }
+
+  let url;
+  try {
+    url = buildOpenAiCompatibleChatCompletionsUrl(apiBase);
+  } catch (_error) {
+    throw createPublicError('invalid_llm_api_base', 'LLM 接口地址格式不正确。', 400);
+  }
+
+  const started = Date.now();
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
+  let response;
+  try {
+    response = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`
+      },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'user', content: 'ping' }],
+        max_tokens: 1,
+        temperature: 0
+      }),
+      signal: controller?.signal
+    });
+  } catch (error) {
+    if (error.name === 'AbortError') {
+      throw createPublicError('llm_test_timeout', 'LLM 连通性测试超时。', 504);
+    }
+    throw createPublicError('llm_test_failed', `LLM 连通性测试失败：${error.message}`, 502);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+
+  if (!response.ok) {
+    let text = '';
+    try { text = await response.text(); } catch {}
+    throw createPublicError('llm_test_failed', `LLM 连通性测试失败：${response.status}${text ? ` ${text.slice(0, 200)}` : ''}`, 502);
+  }
+
+  let payload = {};
+  try { payload = await response.json(); } catch {}
+  return {
+    ok: true,
+    model: payload.model || model,
+    latencyMs: Date.now() - started,
+    endpoint: url
+  };
+}
+
+async function getLocalPinRecord(pool) {
+  const [hash, salt, iterations] = await Promise.all([
+    getAppSetting(pool, 'local_pin_hash'),
+    getAppSetting(pool, 'local_pin_salt'),
+    getAppSetting(pool, 'local_pin_iterations')
+  ]);
+  if (!hash || !salt) return null;
+  return {
+    hash: String(hash),
+    salt: String(salt),
+    iterations: Number(iterations) || 120000
+  };
+}
+
+function verifyLocalPin(pin, record) {
+  if (!record?.hash || !record?.salt) return false;
+  const expected = Buffer.from(record.hash, 'hex');
+  const actual = Buffer.from(createPinHash(pin, {
+    salt: record.salt,
+    iterations: record.iterations
+  }).hash, 'hex');
+  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+}
+
+async function buildTocSqliteBackupFiles(pool) {
+  const tableResult = await pool.query(`
+    select name
+    from sqlite_master
+    where type = 'table'
+      and name not like 'sqlite_%'
+    order by name asc
+  `);
+  const tableNames = tableResult.rows.map((row) => row.name).filter(Boolean);
+  const files = [];
+
+  for (const tableName of tableNames) {
+    const quotedName = `"${String(tableName).replace(/"/g, '""')}"`;
+    const result = await pool.query(`select * from ${quotedName}`);
+    const rows = tableName === 'app_settings'
+      ? Object.entries(decodePublicAppSettings(result.rows))
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, value]) => ({ key, value }))
+      : result.rows;
+    files.push({
+      name: `tables/${tableName}.json`,
+      data: JSON.stringify(rows, null, 2)
+    });
+  }
+
+  files.unshift({
+    name: 'manifest.json',
+    data: JSON.stringify({
+      product: 'search-boss',
+      mode: 'toc-sqlite',
+      generatedAt: new Date().toISOString(),
+      tables: tableNames
+    }, null, 2)
+  });
+
+  return files;
+}
+
+async function getTocBusinessCounts(pool) {
+  const [jobs, candidates, runs, planSlots] = await Promise.all([
+    pool.query('select count(*) as count from jobs'),
+    pool.query('select count(*) as count from job_candidates'),
+    pool.query('select count(*) as count from sourcing_runs'),
+    pool.query('select count(*) as count from plan_slots')
+  ]);
+  return {
+    jobs: Number(jobs.rows[0]?.count || 0),
+    candidates: Number(candidates.rows[0]?.count || 0),
+    runs: Number(runs.rows[0]?.count || 0),
+    planSlots: Number(planSlots.rows[0]?.count || 0)
+  };
+}
+
+const TOC_WIPE_TABLES = [
+  'followup_image_sends',
+  'candidate_attachments',
+  'candidate_actions',
+  'candidate_messages',
+  'job_candidates',
+  'people',
+  'sourcing_run_events',
+  'sourcing_runs',
+  'daily_job_stats',
+  'boss_recruit_snapshots',
+  'plan_slot_jobs',
+  'plan_slot_runs',
+  'plan_slots',
+  'recruitment_plans',
+  'jobs'
+];
+
+async function wipeTocBusinessData(pool) {
+  await pool.exec('begin immediate');
+  try {
+    for (const tableName of TOC_WIPE_TABLES) {
+      await pool.query(`delete from ${tableName}`);
+    }
+    await pool.query(
+      `update browser_instances
+          set current_run_id = null,
+              status = 'idle',
+              updated_at = current_timestamp
+        where id = 1`
+    );
+    await pool.query(
+      `update boss_accounts
+          set pause_state = 'running',
+              pause_started_at = null,
+              pause_reason = null,
+              pip_upserting_started_at = null,
+              view_mode = 'normal',
+              updated_at = current_timestamp
+        where id = 1`
+    );
+    await pool.exec('commit');
+  } catch (error) {
+    await pool.exec('rollback').catch(() => {});
+    throw error;
+  }
+}
+
+function resolveTocDataDirectory(pool, config = {}) {
+  if (config.tocDataDir) {
+    return path.resolve(config.tocDataDir);
+  }
+  if (pool?.databasePath && pool.databasePath !== ':memory:') {
+    return path.dirname(path.resolve(pool.databasePath));
+  }
+  return path.resolve(process.cwd(), 'data');
+}
+
+async function openLocalPath(targetPath) {
+  const resolvedPath = path.resolve(targetPath);
+  const [command, args] = process.platform === 'darwin'
+    ? ['open', [resolvedPath]]
+    : process.platform === 'win32'
+      ? ['explorer', [resolvedPath]]
+      : ['xdg-open', [resolvedPath]];
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { detached: true, stdio: 'ignore' });
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      resolve({ ok: true, command });
+    });
+  });
 }
 
 function normalizeScheduleUpsertInput(body = {}) {
@@ -259,11 +592,13 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
   app.use(express.json());
 
-  app.use(licenseMiddleware(licenseService));
+  if (!isSqlitePool(pool)) {
+    app.use(licenseMiddleware(licenseService));
+  }
 
   if (pool) {
     app.use(session({
-      store: new PgStore({ pool, createTableIfMissing: true }),
+      store: isSqlitePool(pool) ? undefined : new PgStore({ pool, createTableIfMissing: true }),
       secret: process.env.SESSION_SECRET || 'search-boss-dev-secret',
       resave: false,
       saveUninitialized: false,
@@ -322,6 +657,14 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   async function getRunScope(runId) {
     if (!pool) {
       return null;
+    }
+    if (isSqlitePool(pool)) {
+      const result = await pool.query(
+        'select id from sourcing_runs where id = $1 limit 1',
+        [Number(runId)]
+      );
+      if (!result.rows[0]) return null;
+      return { hrAccountId: null, departmentId: null, tocSqlite: true };
     }
 
     const result = await pool.query(
@@ -549,6 +892,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   if (pool) {
     app.use(async (req, _res, next) => {
       if (req.path.startsWith('/api/')
+        || req.path.startsWith('/toc-app/')
         || req.path === '/setup.html'
         || req.path === '/health'
         || req.path.endsWith('.css')
@@ -577,7 +921,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     });
   }
 
-  app.use(express.static('public', { maxAge: 0, etag: false }));
+  app.use(express.static(path.join(REPO_ROOT, 'public'), { maxAge: 0, etag: false }));
 
   // --- Setup routes (first-run wizard, no auth required) ---
   if (pool) {
@@ -662,7 +1006,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     });
 
     app.get('/api/setup/check-chrome', async (req, res) => {
-      const endpoint = config.bossCdpEndpoint || 'http://127.0.0.1:9222';
+      const endpoint = config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
       try {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 5000);
@@ -672,6 +1016,217 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         res.json({ ok: true, browser: data.Browser || 'unknown', endpoint });
       } catch {
         res.json({ ok: false, message: `无法连接 Chrome (${endpoint})`, endpoint });
+      }
+    });
+
+    app.post('/api/setup/boss-login/start', async (_req, res, next) => {
+      try {
+        if (!isSqlitePool(pool)) {
+          return res.status(404).json({ error: 'toc_sqlite_only' });
+        }
+        const endpoint = config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
+        await pool.query(
+          `update browser_instances
+              set cdp_endpoint = $1,
+                  status = 'connecting',
+                  updated_at = current_timestamp
+            where id = 1`,
+          [endpoint]
+        );
+        const result = await pool.query(
+          `update boss_accounts
+              set auth_state = 'verifying',
+                  auth_reason = 'setup_boss_login_started',
+                  auth_evidence = $1,
+                  updated_at = current_timestamp
+            where id = 1
+            returning *`,
+          [{ endpoint }]
+        );
+        const loginUrl = 'https://www.zhipin.com/web/user/';
+        let loginNavigation = null;
+        if (services.bossCliRunner?.bindTarget && services.bossCliRunner?.navigateTo) {
+          try {
+            await services.bossCliRunner.bindTarget({ runId: 'toc-boss-login', mode: 'login' });
+            loginNavigation = await services.bossCliRunner.navigateTo({
+              runId: 'toc-boss-login',
+              url: loginUrl,
+              force: true
+            });
+            await pool.query(
+              `update browser_instances
+                  set status = 'idle',
+                      last_seen_at = current_timestamp,
+                      updated_at = current_timestamp
+                where id = 1`
+            );
+          } catch (error) {
+            loginNavigation = { ok: false, error: error.message };
+          }
+        }
+        const browser = await pool.query('select * from browser_instances where id = 1 limit 1');
+        res.json({
+          ok: true,
+          item: result.rows[0],
+          browserInstance: browser.rows[0] || null,
+          loginUrl,
+          loginNavigation
+        });
+      } catch (error) {
+        next(error);
+      }
+    });
+
+    app.get('/api/setup/boss-login/status', async (_req, res, next) => {
+      try {
+        if (!isSqlitePool(pool)) {
+          return res.status(404).json({ error: 'toc_sqlite_only' });
+        }
+        const boss = await pool.query('select * from boss_accounts where id = 1 limit 1');
+        const browser = await pool.query('select * from browser_instances where id = 1 limit 1');
+        const endpoint = browser.rows[0]?.cdp_endpoint || config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
+        const loginStatus = await readTocBossLoginStatus(endpoint, services.cdpFetch || cdpFetch);
+        res.json({
+          ok: true,
+          item: boss.rows[0] || null,
+          browserInstance: browser.rows[0] || null,
+          loginStatus
+        });
+      } catch (error) {
+        next(error);
+      }
+    });
+
+    app.post('/api/setup/boss-login/finish', async (req, res, next) => {
+      try {
+        if (!isSqlitePool(pool)) {
+          return res.status(404).json({ error: 'toc_sqlite_only' });
+        }
+        const browserBefore = await pool.query('select * from browser_instances where id = 1 limit 1');
+        const endpoint = browserBefore.rows[0]?.cdp_endpoint || config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
+        const loginStatus = await readTocBossLoginStatus(endpoint, services.cdpFetch || cdpFetch);
+        if (!loginStatus.loggedIn) {
+          await pool.query(
+            `update boss_accounts
+                set auth_state = 'verifying',
+                    auth_reason = 'boss_login_not_verified',
+                    auth_evidence = $1,
+                    updated_at = current_timestamp
+              where id = 1`,
+            [loginStatus]
+          );
+          return res.status(409).json({
+            error: 'boss_login_not_verified',
+            message: '尚未检测到登录后的 BOSS 页面，请扫码登录完成后再继续。',
+            loginStatus
+          });
+        }
+
+        const result = await pool.query(
+          `update boss_accounts
+              set boss_login_name = coalesce($1, boss_login_name),
+                  display_name = coalesce($2, display_name),
+                  auth_state = 'active',
+                  auth_reason = null,
+                  auth_evidence = $3,
+                  last_login_at = current_timestamp,
+                  updated_at = current_timestamp
+            where id = 1
+            returning *`,
+          [req.body?.bossLoginName || null, req.body?.displayName || null, loginStatus]
+        );
+        await pool.query(
+          `update browser_instances
+              set status = 'idle',
+                  last_seen_at = current_timestamp,
+                  updated_at = current_timestamp
+            where id = 1`
+        );
+        const browser = await pool.query('select * from browser_instances where id = 1 limit 1');
+        res.json({ ok: true, item: result.rows[0], browserInstance: browser.rows[0] || null, loginStatus });
+      } catch (error) {
+        next(error);
+      }
+    });
+
+    app.post('/api/setup/boss-login/unbind', async (_req, res, next) => {
+      try {
+        if (!isSqlitePool(pool)) {
+          return res.status(404).json({ error: 'toc_sqlite_only' });
+        }
+
+        const counts = await getTocBusinessCounts(pool);
+        const result = await pool.query(
+          `update boss_accounts
+              set boss_login_name = null,
+                  display_name = '未绑定 BOSS 账号',
+                  auth_state = 'login_required',
+                  auth_reason = 'boss_account_unbound',
+                  auth_evidence = $1,
+                  pause_state = 'running',
+                  pause_started_at = null,
+                  pause_reason = null,
+                  pip_upserting_started_at = null,
+                  view_mode = 'normal',
+                  last_login_at = null,
+                  updated_at = current_timestamp
+            where id = 1
+            returning *`,
+          [{ reason: 'user_unbound', at: new Date().toISOString() }]
+        );
+        await pool.query(
+          `update browser_instances
+              set status = 'idle',
+                  current_run_id = null,
+                  updated_at = current_timestamp
+            where id = 1`
+        );
+        const browser = await pool.query('select * from browser_instances where id = 1 limit 1');
+        res.json({
+          ok: true,
+          item: result.rows[0],
+          browserInstance: browser.rows[0] || null,
+          counts
+        });
+      } catch (error) {
+        next(error);
+      }
+    });
+
+    app.post('/api/setup/activate-sourcing', async (_req, res, next) => {
+      try {
+        if (!isSqlitePool(pool)) {
+          return res.status(404).json({ error: 'toc_sqlite_only' });
+        }
+        if (!services.plan || !services.jobs) {
+          return res.status(503).json({ error: 'toc_services_unavailable' });
+        }
+        const plan = await services.plan.ensurePlan({ bossAccountId: 1, hrAccountId: null });
+        const existingPlan = await services.plan.getPlanByBossAccountId(1);
+        if (existingPlan?.slots?.length) {
+          return res.json({ ok: true, plan: existingPlan, slots: existingPlan.slots, reused: true });
+        }
+        const jobs = await services.jobs.listJobs();
+        if (!jobs.length) {
+          return res.status(400).json({ error: 'no_jobs', message: '请先同步 BOSS 职位' });
+        }
+        const slot = await services.plan.upsertSlot({
+          planId: plan.id,
+          slotType: 'greeting',
+          startMinute: 9 * 60,
+          endMinute: 11 * 60,
+          applicableDays: [false, true, true, true, true, true, false],
+          jobs: jobs.slice(0, 3).map((job, index) => ({
+            jobId: job.id,
+            allocation: Math.max(5, 20 - index * 5),
+            position: index
+          })),
+          metadata: { from_setup: 'toc_activate_sourcing' }
+        });
+        res.json({ ok: true, plan, slots: [slot] });
+      } catch (error) {
+        if (error?.name === 'PlanValidationError') return sendPlanValidationError(res, error);
+        next(error);
       }
     });
 
@@ -831,12 +1386,378 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (req.path.startsWith('/auth/') || req.path.startsWith('/agent/')) {
         return next();
       }
+      if (isSqlitePool(pool)) {
+        return next();
+      }
       if (!req.user) {
         return res.status(401).json({ error: 'unauthorized' });
       }
       next();
     });
   }
+
+  // --- TOC local app status/settings (single-user SQLite mode) ---
+  app.get('/api/toc/pin/status', async (_req, res, next) => {
+    try {
+      if (!isSqlitePool(pool)) {
+        return res.status(404).json({ error: 'toc_sqlite_only' });
+      }
+      const record = await getLocalPinRecord(pool);
+      res.json({ ok: true, enabled: Boolean(record) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/toc/pin/set', async (req, res, next) => {
+    try {
+      if (!isSqlitePool(pool)) {
+        return res.status(404).json({ error: 'toc_sqlite_only' });
+      }
+
+      const pin = normalizePin(req.body?.pin);
+      if (!pin) {
+        return res.status(400).json({ error: 'invalid_pin_shape' });
+      }
+
+      const existing = await getLocalPinRecord(pool);
+      if (existing) {
+        const oldPin = normalizePin(req.body?.oldPin);
+        if (!oldPin) {
+          return res.status(400).json({ error: 'old_pin_required' });
+        }
+        if (!verifyLocalPin(oldPin, existing)) {
+          return res.status(401).json({ error: 'invalid_old_pin' });
+        }
+      }
+
+      const nextPin = createPinHash(pin);
+      await Promise.all([
+        setAppSetting(pool, 'local_pin_hash', nextPin.hash),
+        setAppSetting(pool, 'local_pin_salt', nextPin.salt),
+        setAppSetting(pool, 'local_pin_iterations', nextPin.iterations)
+      ]);
+      res.json({ ok: true, enabled: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/toc/pin/verify', async (req, res, next) => {
+    try {
+      if (!isSqlitePool(pool)) {
+        return res.status(404).json({ error: 'toc_sqlite_only' });
+      }
+
+      const record = await getLocalPinRecord(pool);
+      if (!record) {
+        return res.json({ ok: true, unlocked: true });
+      }
+
+      const pin = normalizePin(req.body?.pin);
+      if (!pin || !verifyLocalPin(pin, record)) {
+        return res.status(401).json({ error: 'invalid_pin' });
+      }
+
+      res.json({ ok: true, unlocked: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/toc/status', async (_req, res, next) => {
+    try {
+      if (!isSqlitePool(pool)) {
+        return res.status(404).json({ error: 'toc_sqlite_only' });
+      }
+
+      const [
+        bossAccount,
+        browserInstance,
+        settings,
+        jobCount,
+        candidateCount,
+        planSlotCount,
+        runCount
+      ] = await Promise.all([
+        pool.query('select * from boss_accounts where id = 1 limit 1'),
+        pool.query('select * from browser_instances where id = 1 limit 1'),
+        pool.query('select key, value from app_settings order by key asc'),
+        pool.query('select count(*) as count from jobs'),
+        pool.query('select count(*) as count from job_candidates'),
+        pool.query('select count(*) as count from plan_slots'),
+        pool.query('select count(*) as count from sourcing_runs')
+      ]);
+
+      const runtime = services.runtimeState?.getState
+        ? await services.runtimeState.getState({ bossAccountId: 1 })
+        : {
+            boss_account_id: 1,
+            pause_state: bossAccount.rows[0]?.pause_state || 'running',
+            view_mode: bossAccount.rows[0]?.view_mode || 'normal'
+          };
+
+      res.json({
+        mode: 'toc-sqlite',
+        bossAccount: bossAccount.rows[0] || null,
+        browserInstance: browserInstance.rows[0] || null,
+        runtime,
+        settings: decodePublicAppSettings(settings.rows),
+        counts: {
+          jobs: Number(jobCount.rows[0]?.count || 0),
+          candidates: Number(candidateCount.rows[0]?.count || 0),
+          planSlots: Number(planSlotCount.rows[0]?.count || 0),
+          runs: Number(runCount.rows[0]?.count || 0)
+        }
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/toc/update/status', async (_req, res, next) => {
+    try {
+      if (!isSqlitePool(pool)) {
+        return res.status(404).json({ error: 'toc_sqlite_only' });
+      }
+
+      const status = await updateService.getStatus();
+      res.json(status);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/toc/update/check', async (_req, res, next) => {
+    try {
+      if (!isSqlitePool(pool)) {
+        return res.status(404).json({ error: 'toc_sqlite_only' });
+      }
+
+      const update = await updateService.checkForUpdate();
+      res.json(update);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/toc/update/start', async (req, res, next) => {
+    try {
+      if (!isSqlitePool(pool)) {
+        return res.status(404).json({ error: 'toc_sqlite_only' });
+      }
+
+      const version = req.body?.version || req.body?.targetVersion;
+      if (!version) {
+        return res.status(400).json({
+          error: 'target_version_required',
+          message: '请先检查更新并指定明确目标版本。'
+        });
+      }
+
+      const job = await updateService.startOnlineUpgrade(version);
+      res.status(202).json(job);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/toc/llm/test', async (req, res, next) => {
+    try {
+      if (!isSqlitePool(pool)) {
+        return res.status(404).json({ error: 'toc_sqlite_only' });
+      }
+
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      const [savedBase, savedKey, savedModel] = await Promise.all([
+        getAppSetting(pool, 'llm_base_url'),
+        getAppSetting(pool, 'llm_api_key'),
+        getAppSetting(pool, 'llm_model')
+      ]);
+      const apiBase = normalizeNonEmptyString(body.apiBase) || normalizeNonEmptyString(savedBase);
+      const apiKey = normalizeNonEmptyString(body.apiKey) || normalizeNonEmptyString(savedKey);
+      const model = normalizeNonEmptyString(body.model) || normalizeNonEmptyString(savedModel);
+
+      if (!apiBase || !apiKey || !model) {
+        return res.status(400).json({
+          error: 'llm_config_required',
+          message: '请填写 LLM 接口地址、模型名称和 API Key 后再测试。'
+        });
+      }
+
+      const tester = services.llmConnectivityTester?.testConnection
+        ? services.llmConnectivityTester
+        : { testConnection: testOpenAiCompatibleLlmConnection };
+      const result = await tester.testConnection({ apiBase, apiKey, model });
+      res.json({ ok: true, ...result });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.patch('/api/toc/settings', async (req, res, next) => {
+    try {
+      if (!isSqlitePool(pool)) {
+        return res.status(404).json({ error: 'toc_sqlite_only' });
+      }
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      const entries = Object.entries(body)
+        .filter(([key]) => /^[a-zA-Z0-9_.:-]{1,80}$/.test(key) && !String(key).startsWith('local_pin_'));
+      for (const [key, value] of entries) {
+        await setAppSetting(pool, key, value);
+      }
+      const settings = await pool.query('select key, value from app_settings order by key asc');
+      res.json({ ok: true, settings: decodePublicAppSettings(settings.rows) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/toc/data/backup', async (_req, res, next) => {
+    try {
+      if (!isSqlitePool(pool)) {
+        return res.status(404).json({ error: 'toc_sqlite_only' });
+      }
+
+      const files = await buildTocSqliteBackupFiles(pool);
+      const archive = buildZipArchive(files);
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '-');
+      const fileName = `search-boss-toc-backup-${stamp}.zip`;
+
+      res.type('application/zip');
+      res.set('Content-Length', String(archive.length));
+      res.set('Content-Disposition', buildAttachmentDisposition(fileName, 'search-boss-toc-backup.zip'));
+      res.send(archive);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/toc/data/export-xlsx', async (_req, res, next) => {
+    try {
+      if (!isSqlitePool(pool)) {
+        return res.status(404).json({ error: 'toc_sqlite_only' });
+      }
+      if (!services.candidates?.listCandidatesForExport) {
+        return res.status(503).json({ error: 'candidate_service_unavailable' });
+      }
+
+      const idResult = await pool.query(
+        `select jc.id
+           from job_candidates jc
+          order by coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) desc, jc.id desc
+          limit 5001`
+      );
+      const candidateIds = idResult.rows.map((row) => Number(row.id)).filter(Boolean);
+
+      if (candidateIds.length > 5000) {
+        return res.status(400).json({
+          error: 'candidate_export_too_many',
+          message: '单次最多支持导出 5000 条候选人，请先清理或筛选后再导出。'
+        });
+      }
+
+      const records = await services.candidates.listCandidatesForExport({ candidateIds });
+      const buffer = await buildCandidateExportWorkbook({
+        records,
+        includeHrName: false,
+        timezone: 'Asia/Shanghai'
+      });
+      const fileName = buildCandidateExportFileName();
+
+      res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.set('Content-Length', String(buffer.length));
+      res.set('Content-Disposition', buildAttachmentDisposition(fileName, 'candidate-list.xlsx'));
+      res.set('X-Candidate-Export-Count', String(records.length));
+      res.send(buffer);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/toc/data/reveal', async (_req, res, next) => {
+    try {
+      if (!isSqlitePool(pool)) {
+        return res.status(404).json({ error: 'toc_sqlite_only' });
+      }
+
+      const dataDir = resolveTocDataDirectory(pool, config);
+      await fs.mkdir(dataDir, { recursive: true });
+      const opener = services.localFileOpener?.openPath
+        ? services.localFileOpener
+        : { openPath: openLocalPath };
+      const openResult = await opener.openPath(dataDir);
+      res.json({
+        ok: true,
+        path: dataDir,
+        opened: openResult?.ok !== false
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/toc/data/wipe', async (req, res, next) => {
+    try {
+      if (!isSqlitePool(pool)) {
+        return res.status(404).json({ error: 'toc_sqlite_only' });
+      }
+
+      if (req.body?.confirmation !== '清空数据' || req.body?.acknowledged !== true) {
+        return res.status(400).json({
+          error: 'wipe_confirmation_required',
+          message: '清空本地数据需要输入确认文本并勾选不可撤销确认。'
+        });
+      }
+
+      const counts = await getTocBusinessCounts(pool);
+      await wipeTocBusinessData(pool);
+      res.json({ ok: true, counts });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/toc/jobs/sync', async (_req, res, next) => {
+    try {
+      if (!isSqlitePool(pool)) {
+        return res.status(404).json({ error: 'toc_sqlite_only' });
+      }
+      if (!services.tocAutomation?.startJobSync) {
+        return res.status(501).json({ error: 'toc_automation_not_configured' });
+      }
+      const result = await services.tocAutomation.startJobSync();
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/toc/source/run-once', async (req, res, next) => {
+    try {
+      if (!isSqlitePool(pool)) {
+        return res.status(404).json({ error: 'toc_sqlite_only' });
+      }
+      if (!services.tocAutomation?.startSourceOnce) {
+        return res.status(501).json({ error: 'toc_automation_not_configured' });
+      }
+      const result = await services.tocAutomation.startSourceOnce({
+        jobKey: req.body?.jobKey || null,
+        targetCount: Number.isFinite(Number(req.body?.targetCount)) ? Number(req.body.targetCount) : null,
+        reason: 'manual'
+      });
+      const { finished: _finished, ...payload } = result;
+      res.json(payload);
+    } catch (error) {
+      if (error.message === 'job_not_found') {
+        return res.status(404).json({ error: 'job_not_found', message: '请先同步 BOSS 职位。' });
+      }
+      if (error.message === 'source_loop_not_configured') {
+        return res.status(503).json({ error: 'source_loop_not_configured', message: 'BOSS 自动化未启用。' });
+      }
+      next(error);
+    }
+  });
 
   app.get('/api/dashboard/summary', async (req, res, next) => {
     try {
@@ -1989,6 +2910,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   // 通过 hrAccountId 解析对应的 boss_account_id 后再操作 PlanService。
 
   async function resolveBossAccountForHr(hrAccountId) {
+    if (isSqlitePool(pool)) return 1;
     if (!hrAccountId || !pool) return null;
     const result = await pool.query(
       `select id from boss_accounts where hr_account_id = $1 and status = 'active' order by id asc limit 1`,
@@ -1998,6 +2920,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   }
 
   function resolvePlanHrAccountId(req, res) {
+    if (isSqlitePool(pool)) return 1;
     if (isSystemAdmin(req.user) && req.query.hrAccountId) {
       return Number(req.query.hrAccountId) || null;
     }
@@ -2415,6 +3338,9 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   }
 
   async function resolveRuntimeStateBossAccount(req, res) {
+    if (isSqlitePool(pool)) {
+      return { hrAccountId: null, bossAccountId: 1 };
+    }
     const hrAccountId = req.user?.hr_account_id || req.user?.hrAccountId;
     if (!hrAccountId) {
       res.status(400).json({ error: 'no_hr_account', message: '当前用户未绑定 HR 账号' });
@@ -2564,7 +3490,9 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         return res.status(403).json({ error: 'forbidden', message: '无权停止该任务' });
       }
 
-      const result = await services.scheduler.stopRun(runId);
+      const result = isSqlitePool(pool) && services.tocAutomation?.stopRun
+        ? await services.tocAutomation.stopRun(runId)
+        : await services.scheduler.stopRun(runId);
       res.json(result);
     } catch (error) {
       next(error);

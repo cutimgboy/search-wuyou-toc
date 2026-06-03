@@ -1,0 +1,124 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const request = require('supertest');
+
+const { createApp } = require('../src/app');
+const { createSqlitePool } = require('../src/db/sqlite-pool');
+const { ensureDatabaseSchema } = require('../src/db/init');
+const { JobService } = require('../src/services/job-service');
+const { AgentService } = require('../src/services/agent-service');
+const { PlanService } = require('../src/services/plan-service');
+
+function licenseService() {
+  return {
+    validate: () => ({ valid: true }),
+    getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
+    getLicenseProof: () => 'test-proof'
+  };
+}
+
+async function createSeededTocApp() {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+  const plan = new PlanService({ pool });
+
+  await jobs.upsertJobsBatch({ jobs: [{ bossEncryptJobId: 'job-wipe', jobKey: 'boss:job-wipe', jobName: '后端工程师' }] });
+  const run = await agent.createRun({ runKey: 'source:boss:job-wipe:1', jobKey: 'boss:job-wipe', mode: 'source' });
+  await agent.upsertCandidate({ runId: run.id, jobKey: 'boss:job-wipe', bossEncryptGeekId: 'geek-wipe', name: '赵六' });
+  await agent.recordRunEvent({ runId: run.id, eventType: 'checkpoint', eventId: 'event-wipe', message: 'seed' });
+  const planRow = await plan.ensurePlan({ bossAccountId: 1, hrAccountId: null });
+  const jobRows = await pool.query('select id from jobs limit 1');
+  await plan.upsertSlot({
+    planId: planRow.id,
+    slotType: 'greeting',
+    startMinute: 9 * 60,
+    endMinute: 10 * 60,
+    applicableDays: [true, true, true, true, true, true, true],
+    jobs: [{ jobId: jobRows.rows[0].id, allocation: 5 }]
+  });
+
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: { agent, jobs, plan, licenseService: licenseService() }
+  });
+  return { app, pool };
+}
+
+async function countTable(pool, table) {
+  const result = await pool.query(`select count(*) as count from ${table}`);
+  return Number(result.rows[0].count || 0);
+}
+
+test('POST /api/toc/data/wipe requires explicit confirmation before deleting local data', async () => {
+  const { app, pool } = await createSeededTocApp();
+  try {
+    await request(app)
+      .post('/api/toc/data/wipe')
+      .send({ confirmation: 'delete', acknowledged: true })
+      .expect(400)
+      .expect((res) => assert.equal(res.body.error, 'wipe_confirmation_required'));
+
+    assert.equal(await countTable(pool, 'jobs'), 1);
+    assert.equal(await countTable(pool, 'job_candidates'), 1);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('POST /api/toc/data/wipe clears business data but preserves local settings and browser binding', async () => {
+  const { app, pool } = await createSeededTocApp();
+  try {
+    await request(app).post('/api/toc/pin/set').send({ pin: '654321' }).expect(200);
+    await request(app).patch('/api/toc/settings').send({ nickname: '本机用户' }).expect(200);
+
+    const res = await request(app)
+      .post('/api/toc/data/wipe')
+      .send({ confirmation: '清空数据', acknowledged: true })
+      .expect(200);
+
+    assert.equal(res.body.ok, true);
+    assert.equal(res.body.counts.jobs, 1);
+    assert.equal(res.body.counts.candidates, 1);
+    assert.equal(res.body.counts.runs, 1);
+    assert.equal(res.body.counts.planSlots, 1);
+
+    for (const table of [
+      'candidate_attachments',
+      'candidate_actions',
+      'candidate_messages',
+      'job_candidates',
+      'people',
+      'sourcing_run_events',
+      'sourcing_runs',
+      'daily_job_stats',
+      'boss_recruit_snapshots',
+      'plan_slot_jobs',
+      'plan_slot_runs',
+      'plan_slots',
+      'recruitment_plans',
+      'followup_image_sends',
+      'jobs'
+    ]) {
+      assert.equal(await countTable(pool, table), 0, `${table} should be empty`);
+    }
+
+    assert.equal(await countTable(pool, 'boss_accounts'), 1);
+    assert.equal(await countTable(pool, 'browser_instances'), 1);
+
+    const settings = await request(app).get('/api/toc/status').expect(200);
+    assert.deepEqual(settings.body.counts, { jobs: 0, candidates: 0, planSlots: 0, runs: 0 });
+    assert.equal(settings.body.settings.nickname, '本机用户');
+    assert.equal(settings.body.settings.local_pin_hash, undefined);
+
+    await request(app).post('/api/toc/pin/verify').send({ pin: '654321' }).expect(200);
+  } finally {
+    await pool.end();
+  }
+});

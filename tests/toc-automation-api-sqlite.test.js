@@ -1,0 +1,206 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const request = require('supertest');
+
+const { createApp } = require('../src/app');
+const { createSqlitePool } = require('../src/db/sqlite-pool');
+const { ensureDatabaseSchema } = require('../src/db/init');
+const { JobService } = require('../src/services/job-service');
+const { AgentService } = require('../src/services/agent-service');
+const { TocAutomationService } = require('../src/services/toc-automation-service');
+
+function licenseService() {
+  return {
+    validate: () => ({ valid: true }),
+    getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
+    getLicenseProof: () => 'test-proof'
+  };
+}
+
+test('POST /api/toc/source/run-once triggers the real AgentService source run path in SQLite mode', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+  agent.jobService = jobs;
+  const sourceCalls = [];
+  const automation = new TocAutomationService({
+    pool,
+    agentService: agent,
+    jobService: jobs,
+    sourceLoopService: {
+      async run(payload) {
+        sourceCalls.push(payload);
+        return { ok: true, stats: { greeted: payload.targetCount || 1 } };
+      }
+    },
+    nowProvider: () => new Date('2026-06-02T09:30:00+08:00')
+  });
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: { agent, jobs, tocAutomation: automation, licenseService: licenseService() }
+  });
+
+  try {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+
+    const response = await request(app)
+      .post('/api/toc/source/run-once')
+      .send({ targetCount: 3 })
+      .expect(200);
+
+    assert.equal(response.body.ok, true);
+    assert.equal(response.body.jobKey, 'boss:job-a');
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(sourceCalls[0].runId, response.body.runId);
+    assert.equal(sourceCalls[0].targetCount, 3);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('POST /api/toc/source/run-once preserves targetCount=0 for safe real-browser smoke', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+  agent.jobService = jobs;
+  const sourceCalls = [];
+  const automation = new TocAutomationService({
+    pool,
+    agentService: agent,
+    jobService: jobs,
+    sourceLoopService: {
+      async run(payload) {
+        sourceCalls.push(payload);
+        return { ok: true, stats: { greeted: 0 } };
+      }
+    },
+    nowProvider: () => new Date('2026-06-02T09:30:00+08:00')
+  });
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: { agent, jobs, tocAutomation: automation, licenseService: licenseService() }
+  });
+
+  try {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+
+    const response = await request(app)
+      .post('/api/toc/source/run-once')
+      .send({ targetCount: 0 })
+      .expect(200);
+
+    assert.equal(response.body.ok, true);
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(sourceCalls[0].targetCount, 0);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('POST /api/toc/jobs/sync starts a SQLite sync run without Postgres now()', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+  agent.jobService = jobs;
+  agent.runNanobotForJobSync = async ({ runId }) => {
+    await agent.recordRunEvent({
+      runId,
+      eventType: 'jobs_batch_synced',
+      stage: 'sync',
+      message: 'stubbed sync completed',
+      payload: { syncedCount: 0 }
+    });
+    return { ok: true, jobs: [] };
+  };
+  const automation = new TocAutomationService({
+    pool,
+    agentService: agent,
+    jobService: jobs
+  });
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: { agent, jobs, tocAutomation: automation, licenseService: licenseService() }
+  });
+
+  try {
+    const response = await request(app)
+      .post('/api/toc/jobs/sync')
+      .send({})
+      .expect(200);
+
+    assert.equal(response.body.ok, true);
+    assert.equal(response.body.status, 'running');
+    const runId = response.body.runId;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const run = await pool.query('select status, started_at from sourcing_runs where id = $1', [runId]);
+    assert.equal(run.rows[0].status, 'completed');
+    assert.ok(run.rows[0].started_at);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('POST /api/runs/:runId/stop stops a SQLite TOC run without Postgres HR scope', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+  agent.jobService = jobs;
+  const automation = new TocAutomationService({
+    pool,
+    agentService: agent,
+    jobService: jobs,
+    sourceLoopService: { async run() { return { ok: true }; } }
+  });
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: { agent, jobs, tocAutomation: automation, licenseService: licenseService() }
+  });
+
+  try {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-stop', jobKey: 'boss:job-stop', jobName: '停止测试职位' }]
+    });
+    const run = await agent.createRun({ runKey: 'source:test-stop', jobKey: 'boss:job-stop', mode: 'source' });
+    await agent.markRunStarted({ runId: run.id, occurredAt: '2026-06-02T09:30:00.000Z' });
+
+    const response = await request(app)
+      .post(`/api/runs/${run.id}/stop`)
+      .send({})
+      .expect(200);
+
+    assert.equal(response.body.ok, true);
+    const row = await pool.query('select status, completed_at from sourcing_runs where id = $1', [run.id]);
+    assert.equal(row.rows[0].status, 'stopped');
+    assert.ok(row.rows[0].completed_at);
+  } finally {
+    await pool.end();
+  }
+});
