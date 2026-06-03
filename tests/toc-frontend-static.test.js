@@ -638,6 +638,10 @@ test('TOC logs page stop run calls the real run stop API instead of prototype st
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const logsSection = apiScript.slice(apiScript.indexOf('async function hydrateLogs'), apiScript.indexOf('async function boot'));
 
+  assert.ok(apiScript.includes('function selectInitialLogRun'));
+  assert.ok(apiScript.includes("items.find((item) => !isTerminalRunStatus(item.status)) || items[0] || null"));
+  assert.ok(logsSection.includes('const selectedRun = selectInitialLogRun(items);'));
+  assert.ok(logsSection.includes('if (selectedRun) await renderRunDetail(selectedRun.id);'));
   assert.ok(logsSection.includes('wireLogsStopRun'));
   assert.ok(logsSection.includes("'#stopRunBtn'"));
   assert.ok(logsSection.includes("'#stopConfirmBtn'"));

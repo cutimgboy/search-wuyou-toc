@@ -145,6 +145,10 @@
     return 'badge-neutral';
   }
 
+  function isTerminalRunStatus(status) {
+    return ['completed', 'failed', 'stopped'].includes(status);
+  }
+
   function formatDate(value) {
     if (!value) return '—';
     const d = new Date(value);
@@ -2402,19 +2406,34 @@
     wireLogsRawActions();
     const runs = await api('/api/runs?pageSize=50');
     const items = runs.items || [];
+    const selectedRun = selectInitialLogRun(items);
     setText('#runCount', `${items.length} 条`);
     const scroll = $('#runScroll');
     if (scroll) {
-      scroll.innerHTML = '<div class="run-day-label">本机运行记录</div>' + items.map((r, i) => `<button class="run-card ${i === 0 ? 'is-active' : ''}" type="button" data-run-id="${r.id}" aria-selected="${i === 0}"><div class="run-top"><span class="badge ${badgeClass(r.status)}">${html(statusLabel(r.status))}</span><span class="run-time">${html(formatDate(r.created_at))}</span></div><div class="run-job">${html(r.job_name || r.mode || r.run_key)}</div><div class="run-summary"><span class="num-strong">${Number(r.event_count || 0)}</span> 事件 · <span class="num-strong">${Number(r.candidate_count || 0)}</span> 候选人</div></button>`).join('') || '<div class="empty"><h3>暂无运行记录</h3><p>BOSS 自动化回调后会显示在这里。</p></div>';
+      scroll.innerHTML = '<div class="run-day-label">本机运行记录</div>' + items.map((r) => {
+        const active = String(r.id) === String(selectedRun?.id);
+        return `<button class="run-card ${active ? 'is-active' : ''}" type="button" data-run-id="${r.id}" aria-selected="${active}"><div class="run-top"><span class="badge ${badgeClass(r.status)}">${html(statusLabel(r.status))}</span><span class="run-time">${html(formatDate(r.created_at))}</span></div><div class="run-job">${html(r.job_name || r.mode || r.run_key)}</div><div class="run-summary"><span class="num-strong">${Number(r.event_count || 0)}</span> 事件 · <span class="num-strong">${Number(r.candidate_count || 0)}</span> 候选人</div></button>`;
+      }).join('') || '<div class="empty"><h3>暂无运行记录</h3><p>BOSS 自动化回调后会显示在这里。</p></div>';
       scroll.addEventListener('click', async (event) => {
         const card = event.target.closest('[data-run-id]');
         if (!card) return;
         $$('.run-card', scroll).forEach((el) => el.classList.toggle('is-active', el === card));
+        $$('.run-card', scroll).forEach((el) => el.setAttribute('aria-selected', String(el === card)));
         await renderRunDetail(card.dataset.runId);
       });
     }
-    if (items[0]) await renderRunDetail(items[0].id);
+    if (selectedRun) await renderRunDetail(selectedRun.id);
     wireLogsStopRun();
+  }
+
+  function selectInitialLogRun(items = []) {
+    const params = new URLSearchParams(location.search || '');
+    const requestedRunId = params.get('runId');
+    if (requestedRunId) {
+      const requested = items.find((item) => String(item.id) === String(requestedRunId));
+      if (requested) return requested;
+    }
+    return items.find((item) => !isTerminalRunStatus(item.status)) || items[0] || null;
   }
 
   function wireLogsStaticPreviewControlsUnavailable(selector = '#emptyDemoBtn, #loadMoreBtn', blockedMessage = '当前页面只展示本机真实运行记录，不能加载静态预览内容。') {
@@ -2445,7 +2464,7 @@
     const [run, events] = await Promise.all([api(`/api/runs/${runId}`), api(`/api/runs/${runId}/events`)]);
     const item = run.item || run;
     const normalizedRunId = item.id || runId;
-    const terminal = ['completed', 'failed', 'stopped'].includes(item.status);
+    const terminal = isTerminalRunStatus(item.status);
     setText('#detailTitle', item.jobName || item.job_name || item.mode || item.runKey || '运行详情');
     setText('#detailMeta', `${statusLabel(item.status)} · ${formatDate(item.createdAt || item.created_at)}`);
     const stop = $('#stopRunBtn');
