@@ -224,6 +224,30 @@ async function setAppSetting(pool, key, value) {
   );
 }
 
+function mapTocRuntimeSetting(key, value) {
+  const runtimeKeyMap = {
+    llm_base_url: 'llm_api_base',
+    llm_api_base: 'llm_api_base',
+    llm_api_key: 'llm_api_key',
+    llm_model: 'llm_model'
+  };
+  const runtimeKey = runtimeKeyMap[key];
+  if (!runtimeKey) return null;
+  const normalizedValue = typeof value === 'string' ? value.trim() : value;
+  return { key: runtimeKey, value: normalizedValue };
+}
+
+async function setRuntimeConfig(pool, key, value) {
+  await pool.query(
+    `insert into system_config (key, value, updated_at)
+     values ($1, $2, current_timestamp)
+     on conflict (key) do update
+       set value = excluded.value,
+           updated_at = current_timestamp`,
+    [key, value == null ? '' : String(value)]
+  );
+}
+
 function createPublicError(code, message, status) {
   return Object.assign(new Error(message), { code, status });
 }
@@ -1603,8 +1627,17 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
       const entries = Object.entries(body)
         .filter(([key]) => /^[a-zA-Z0-9_.:-]{1,80}$/.test(key) && !String(key).startsWith('local_pin_'));
+      let llmRuntimeChanged = false;
       for (const [key, value] of entries) {
         await setAppSetting(pool, key, value);
+        const runtimeSetting = mapTocRuntimeSetting(key, value);
+        if (runtimeSetting) {
+          await setRuntimeConfig(pool, runtimeSetting.key, runtimeSetting.value);
+          llmRuntimeChanged = true;
+        }
+      }
+      if (llmRuntimeChanged && typeof services.onLlmSettingsChanged === 'function') {
+        services.onLlmSettingsChanged();
       }
       const settings = await pool.query('select key, value from app_settings order by key asc');
       res.json({ ok: true, settings: decodePublicAppSettings(settings.rows) });

@@ -5,6 +5,12 @@ create table if not exists app_settings (
   updated_at text not null default current_timestamp
 );
 
+create table if not exists system_config (
+  key text primary key,
+  value text,
+  updated_at text not null default current_timestamp
+);
+
 create table if not exists boss_accounts (
   id integer primary key check (id = 1),
   boss_login_name text,
@@ -328,6 +334,47 @@ async function ensureTocSqliteSchema(pool) {
     throw new Error('ensureTocSqliteSchema requires a SQLite pool with exec(sql)');
   }
   await pool.exec(TOC_SQLITE_SCHEMA);
+  await migrateTocLlmRuntimeConfig(pool);
+}
+
+function decodeStoredSetting(value) {
+  if (value == null) return null;
+  try {
+    return JSON.parse(value);
+  } catch (_error) {
+    return value;
+  }
+}
+
+function normalizeStoredText(value) {
+  const text = typeof value === 'string' ? value.trim() : String(value ?? '').trim();
+  return text || null;
+}
+
+async function migrateTocLlmRuntimeConfig(pool) {
+  if (!pool || typeof pool.query !== 'function') return;
+  const mappings = [
+    ['llm_base_url', 'llm_api_base'],
+    ['llm_api_base', 'llm_api_base'],
+    ['llm_api_key', 'llm_api_key'],
+    ['llm_model', 'llm_model']
+  ];
+  for (const [settingKey, runtimeKey] of mappings) {
+    const result = await pool.query(
+      'select value from app_settings where key = $1 limit 1',
+      [settingKey]
+    );
+    const value = normalizeStoredText(decodeStoredSetting(result.rows[0]?.value));
+    if (!value) continue;
+    await pool.query(
+      `insert into system_config (key, value, updated_at)
+       values ($1, $2, current_timestamp)
+       on conflict (key) do update
+         set value = excluded.value,
+             updated_at = current_timestamp`,
+      [runtimeKey, value]
+    );
+  }
 }
 
 module.exports = {

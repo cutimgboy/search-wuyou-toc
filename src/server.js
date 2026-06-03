@@ -257,7 +257,8 @@ const app = createApp({
     bossCliRunner,
     runtimeState: runtimeStateService,
     followupImageService,
-    tocAutomation: tocAutomationService
+    tocAutomation: tocAutomationService,
+    onLlmSettingsChanged: resetLlmEvaluator
   },
   config,
   pool

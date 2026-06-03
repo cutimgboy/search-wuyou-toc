@@ -119,6 +119,16 @@
     if (candidatesCount && candidates !== null) candidatesCount.textContent = String(Number(candidates || 0));
   }
 
+  function normalizeLlmModelName(value) {
+    const model = String(value || '').trim();
+    const aliases = {
+      'deepseek-v3': 'deepseek-chat',
+      'deepseek-r1': 'deepseek-reasoner',
+      'moonshot-128k': 'moonshot-v1-128k'
+    };
+    return aliases[model] || model;
+  }
+
   function statusLabel(status) {
     const map = {
       open: '招聘中', active: '招聘中', paused: '已暂停', closed: '已关闭', offline: 'BOSS 已下线',
@@ -1492,9 +1502,9 @@
     if (nick && (settings.nickname || boss.display_name || boss.boss_login_name)) nick.value = settings.nickname || boss.display_name || boss.boss_login_name;
     applySettingsNickname(nick?.value || settings.nickname || boss.display_name || boss.boss_login_name || '');
     const llmModel = $('#llm-model');
-    if (llmModel && settings.llm_model) llmModel.value = settings.llm_model;
+    if (llmModel && settings.llm_model) llmModel.value = normalizeLlmModelName(settings.llm_model);
     const llmBase = $('#llm-base');
-    if (llmBase && settings.llm_base_url) llmBase.value = settings.llm_base_url;
+    if (llmBase && (settings.llm_base_url || settings.llm_api_base)) llmBase.value = settings.llm_base_url || settings.llm_api_base;
     const dataPanel = $('#spanel-data .set-desc');
     if (dataPanel) dataPanel.textContent = `本机 SQLite：${status.counts.jobs} 个职位、${status.counts.candidates} 位候选人、${status.counts.runs} 条运行记录。`;
     wireSettingsSave();
@@ -1521,7 +1531,7 @@
     const llmModel = $('#llm-model');
     if (llmModel && !llmModel.dataset.tocBound) {
       llmModel.dataset.tocBound = '1';
-      llmModel.addEventListener('change', () => saveSettings({ llm_model: llmModel.value }));
+      llmModel.addEventListener('change', () => saveSettings({ llm_model: normalizeLlmModelName(llmModel.value) }));
     }
     const llmBase = $('#llm-base');
     if (llmBase && !llmBase.dataset.tocBound) {
@@ -1779,7 +1789,7 @@
       const payload = {
         apiBase: llmBase?.value?.trim() || undefined,
         apiKey: apiKey?.value?.trim() || undefined,
-        model: llmModel?.value?.trim() || undefined
+        model: normalizeLlmModelName(llmModel?.value) || undefined
       };
       try {
         const result = await api('/api/toc/llm/test', {

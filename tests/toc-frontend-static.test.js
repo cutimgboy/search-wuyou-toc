@@ -174,6 +174,21 @@ test('TOC production pages do not expose prototype-only demo controls', () => {
   assert.doesNotMatch(settings, /<body[^>]*data-proto|proto-only|演示用:|boss-toggle-state/);
 });
 
+test('TOC settings page exposes LLM configuration and maps it to runtime settings', () => {
+  const settings = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/settings.html'), 'utf8');
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const llmSection = settings.slice(settings.indexOf('id="spanel-llm"'), settings.indexOf('id="spanel-data"'));
+
+  assert.match(llmSection, /LLM 配置/);
+  assert.match(llmSection, /id="llm-base"/);
+  assert.match(llmSection, /id="llm-model"/);
+  assert.match(llmSection, /id="api-key"/);
+  assert.match(llmSection, /deepseek-chat/);
+  assert.ok(apiScript.includes('function normalizeLlmModelName'));
+  assert.ok(apiScript.includes("llm_base_url: payload.apiBase"));
+  assert.ok(apiScript.includes("llm_model: payload.model"));
+});
+
 test('TOC API binding suppresses onboarding prototype handlers for real setup actions', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
 

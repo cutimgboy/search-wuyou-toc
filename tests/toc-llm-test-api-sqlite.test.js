@@ -61,6 +61,7 @@ test('TOC LLM test can use saved settings without exposing the saved API key in 
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
   const calls = [];
+  let resetCount = 0;
   const app = createApp({
     pool,
     config: {
@@ -75,7 +76,8 @@ test('TOC LLM test can use saved settings without exposing the saved API key in 
           calls.push(payload);
           return { ok: true, model: payload.model, latencyMs: 8 };
         }
-      }
+      },
+      onLlmSettingsChanged: () => { resetCount += 1; }
     }
   });
 
@@ -89,10 +91,21 @@ test('TOC LLM test can use saved settings without exposing the saved API key in 
       })
       .expect(200);
     assert.equal(patched.body.settings.llm_api_key, undefined);
+    assert.equal(resetCount, 1);
 
     const status = await request(app).get('/api/toc/status').expect(200);
     assert.equal(status.body.settings.llm_api_key, undefined);
     assert.equal(status.body.settings.llm_base_url, 'https://saved-llm.example.com/v1');
+
+    const runtimeConfig = await pool.query(
+      'select key, value from system_config where key like $1 order by key asc',
+      ['llm_%']
+    );
+    assert.deepEqual(runtimeConfig.rows, [
+      { key: 'llm_api_base', value: 'https://saved-llm.example.com/v1' },
+      { key: 'llm_api_key', value: 'sk-saved' },
+      { key: 'llm_model', value: 'qwen-max' }
+    ]);
 
     await request(app)
       .post('/api/toc/llm/test')

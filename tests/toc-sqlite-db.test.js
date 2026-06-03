@@ -28,6 +28,7 @@ test('toC SQLite schema creates single-user BOSS automation tables', async () =>
       where type = 'table'
         and name in (
           'app_settings',
+          'system_config',
           'boss_accounts',
           'browser_instances',
           'jobs',
@@ -67,9 +68,47 @@ test('toC SQLite schema creates single-user BOSS automation tables', async () =>
         'plan_slots',
         'recruitment_plans',
         'sourcing_run_events',
-        'sourcing_runs'
+        'sourcing_runs',
+        'system_config'
       ]
     );
+  } finally {
+    await pool.end();
+  }
+});
+
+test('toC SQLite schema mirrors saved LLM app settings into runtime system_config', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+
+  try {
+    await ensureTocSqliteSchema(pool);
+    await pool.query(
+      `insert into app_settings (key, value)
+       values
+         ($1, $2),
+         ($3, $4),
+         ($5, $6)`,
+      [
+        'llm_base_url',
+        JSON.stringify('https://saved-llm.example.com/v1'),
+        'llm_api_key',
+        JSON.stringify('sk-saved'),
+        'llm_model',
+        JSON.stringify('deepseek-chat')
+      ]
+    );
+
+    await ensureTocSqliteSchema(pool);
+    const result = await pool.query(
+      'select key, value from system_config where key like $1 order by key asc',
+      ['llm_%']
+    );
+
+    assert.deepEqual(result.rows, [
+      { key: 'llm_api_base', value: 'https://saved-llm.example.com/v1' },
+      { key: 'llm_api_key', value: 'sk-saved' },
+      { key: 'llm_model', value: 'deepseek-chat' }
+    ]);
   } finally {
     await pool.end();
   }
