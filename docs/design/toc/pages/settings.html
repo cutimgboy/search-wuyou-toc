@@ -758,40 +758,17 @@
             <!-- ── 订阅与授权 ─────────────────────────────────────────── -->
             <section class="settings-panel" id="spanel-sub" data-spanel="sub" role="tabpanel" aria-labelledby="stab-sub" tabindex="0" aria-label="订阅与授权设置">
               <h2>订阅与授权</h2>
-              <p class="panel-lead">寻源助手按账号订阅,无需手动填激活码。最多在 2 台设备上登录同一授权。完整会员权益与对比可在<a class="link" href="account.html#membership">个人中心</a>查看。</p>
+              <p class="panel-lead">寻源助手按账号订阅,无需手动填激活码。续费、权益对比与订单发票请到<a class="link" href="account.html#membership">个人中心 · 会员与权益</a>;这里负责授权校验、设备授权与自动续费等系统设置。最多在 2 台设备上登录同一授权。</p>
 
+              <!-- 订阅状态收敛为一行只读 + 跳转(权益/到期进度/订单号/续费 CTA 全部收回个人中心,避免与 account 三处重复)-->
               <div class="panel set-card">
-                <div class="sub-hero">
-                  <span class="sub-badge-mark">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 8.7l5.4-.8Z"/></svg>
-                  </span>
-                  <div class="grow">
-                    <div class="row" style="gap: var(--space-2)">
-                      <span class="w-strong text-fg" style="font-size: var(--text-md)">专业版</span>
-                      <span class="badge badge-success"><span class="dot"></span>已开通</span>
-                    </div>
-                    <div class="text-sm text-muted" style="margin-top: 2px">无限职位 · AI 评分 · 多设备同步 · 优先客服</div>
+                <div class="set-row">
+                  <div class="set-main">
+                    <div class="set-label">专业版 <span class="badge badge-success"><span class="dot"></span>生效中</span></div>
+                    <div class="set-desc">有效期至 2027-05-30 · 续费、权益与订单发票在个人中心管理</div>
                   </div>
-                  <button class="btn btn-primary btn-sm" id="renew-btn" type="button">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>
-                    续费
-                  </button>
-                </div>
-                <div class="sub-meta-grid">
-                  <div>
-                    <div class="smg-label">到期日</div>
-                    <div class="smg-value">2027-05-30</div>
-                  </div>
-                  <div>
-                    <div class="smg-label">剩余</div>
-                    <div class="smg-value">365 天</div>
-                    <div class="sub-remaining">
-                      <div class="progress success"><div class="bar" style="width: 100%"></div></div>
-                    </div>
-                  </div>
-                  <div>
-                    <div class="smg-label">订单号</div>
-                    <div class="smg-value mono" style="font-size: var(--text-sm)">XYZS-2026-0517</div>
+                  <div class="set-aside">
+                    <a class="link" href="account.html#membership">在个人中心管理 ›</a>
                   </div>
                 </div>
               </div>
@@ -1146,39 +1123,7 @@
     </div>
   </div>
 
-  <!-- 模态:续费 -->
-  <div class="modal-overlay" id="renew-modal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="renew-title">
-    <div class="modal">
-      <div class="modal-head">
-        <div class="modal-title">
-          <h3 id="renew-title">续费专业版</h3>
-          <p class="modal-desc">当前到期 2027-05-30,续费后顺延一年。</p>
-        </div>
-      </div>
-      <div class="modal-body stack-4">
-        <div class="panel">
-          <div class="set-row">
-            <div class="set-main">
-              <div class="set-label">专业版 · 一年</div>
-              <div class="set-desc">续费后到期 2028-05-30</div>
-            </div>
-            <div class="set-aside">
-              <span class="w-strong text-fg" style="font-size: var(--text-lg)">¥ 599</span>
-            </div>
-          </div>
-        </div>
-        <label class="checkbox">
-          <input type="checkbox" id="renew-autorenew" checked />
-          <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
-          同时开启到期前自动续费
-        </label>
-      </div>
-      <div class="modal-foot">
-        <button class="btn btn-ghost" data-close-modal>取消</button>
-        <button class="btn btn-primary" id="renew-pay" type="button">去支付 ¥599</button>
-      </div>
-    </div>
-  </div>
+  <!-- 续费 modal 已移除:续费 / 会员价值统一收敛到个人中心 account.html#membership -->
 
   <!-- 模态:清空本地数据(危险,二次确认 + 输入校验) -->
   <div class="modal-overlay" id="wipe-modal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="wipe-title">
@@ -1487,17 +1432,7 @@
         }, 1500);
       });
 
-      /* ── 订阅:续费 modal ────────────────────────────────────────── */
-      $("#renew-btn").addEventListener("click", () => window.AppShell.openModal("renew-modal"));
-      $("#renew-pay").addEventListener("click", function () {
-        withLoading(this, "正在唤起支付", `${okMark} 已续费一年`, {
-          delay: 1300, doneHold: 1600,
-          onDone: () => {
-            if ($("#renew-autorenew").checked) $("#autorenew").checked = true;
-          },
-          onReset: () => window.AppShell.closeModal($("#renew-modal")),
-        });
-      });
+      /* 续费 modal 及其处理已移除:续费收敛到个人中心 account.html#membership */
 
       /* ── 订阅:迁移码复制(按钮反馈 + 容器短暂高亮) ─────────────── */
       const migrateBox = $("#migrate-code-box");
