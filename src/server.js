@@ -237,7 +237,9 @@ const tocAutomationService = new TocAutomationService({
   jobService,
   planService,
   runtimeStateService,
-  sourceLoopService
+  sourceLoopService,
+  followupLoopService,
+  bossCliRunner
 });
 
 const app = createApp({

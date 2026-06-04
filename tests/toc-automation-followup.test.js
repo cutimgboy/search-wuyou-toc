@@ -1,0 +1,241 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { createSqlitePool } = require('../src/db/sqlite-pool');
+const { ensureDatabaseSchema } = require('../src/db/init');
+const { JobService } = require('../src/services/job-service');
+const { AgentService } = require('../src/services/agent-service');
+const { PlanService } = require('../src/services/plan-service');
+const { RuntimeStateService } = require('../src/services/runtime-state-service');
+const { TocAutomationService, buildInboxDrainMaps } = require('../src/services/toc-automation-service');
+
+// 真 in-memory SQLite + 真 service(验证 SQL 在 SQLite 跑通);只 stub 浏览器侧 loop/runner。
+// peekSeq:bossCliRunner.peekChatUnreadCount 的返回序列(每元素 {count} 或 'throw');
+//   不传 bossCliRunner 时(peekSeq=null) #peekResidualBadge 立即返回 0、不 retry(测 rechat-only 用)。
+async function withFollowupAutomation(callback, { peekSeq = null } = {}) {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+  agent.jobService = jobs;
+  const plan = new PlanService({ pool });
+  const runtimeState = new RuntimeStateService({ pool });
+
+  const sourceCalls = [];
+  const sourceLoopService = {
+    async run(payload) {
+      sourceCalls.push(payload);
+      await agent.recordRunEvent({
+        runId: payload.runId, eventType: 'source_loop_stubbed', stage: 'source_loop',
+        message: 'stubbed source', payload: {}
+      });
+      return { ok: true, stats: { greeted: 1 } };
+    }
+  };
+
+  const followupCalls = [];
+  const followupLoopService = {
+    async run(payload) {
+      followupCalls.push(payload);
+      // 复刻 source stub:loop 跑时浏览器应 busy 于本 run
+      const browser = await pool.query('select status, current_run_id from browser_instances where id = 1');
+      assert.equal(browser.rows[0].status, 'busy');
+      assert.equal(Number(browser.rows[0].current_run_id), Number(payload.runId));
+      await agent.recordRunEvent({
+        runId: payload.runId, eventType: 'followup_loop_stubbed', stage: 'followup_loop',
+        message: `stubbed ${payload.mode}`, payload: { mode: payload.mode }
+      });
+      return { ok: true, stats: { mode: payload.mode } };
+    }
+  };
+
+  let bossCliRunner = null;
+  if (Array.isArray(peekSeq)) {
+    let i = 0;
+    bossCliRunner = {
+      async peekChatUnreadCount() {
+        const v = peekSeq[Math.min(i, peekSeq.length - 1)];
+        i += 1;
+        if (v === 'throw') throw new Error('peek boom');
+        return v;
+      }
+    };
+  }
+
+  const automation = new TocAutomationService({
+    pool, agentService: agent, jobService: jobs, planService: plan,
+    runtimeStateService: runtimeState, sourceLoopService, followupLoopService, bossCliRunner,
+    nowProvider: () => new Date('2026-06-02T10:15:00+08:00')
+  });
+
+  try {
+    await callback({ pool, agent, jobs, plan, runtimeState, automation, sourceCalls, followupCalls });
+  } finally {
+    await pool.end();
+  }
+}
+
+// 建一个 greeting slot + 一个 job,可选设 slot.metadata 与 job.sourcing_customization。
+async function seedPlan({ pool, jobs, plan }, { metadata = null, sourcing = null } = {}) {
+  await jobs.upsertJobsBatch({ jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }] });
+  const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+  await plan.upsertSlot({
+    planId: planRow.id, slotType: 'greeting', startMinute: 9 * 60, endMinute: 11 * 60,
+    applicableDays: [true, true, true, true, true, true, true],
+    jobs: [{ jobId: 1, allocation: 7, position: 0 }]
+  });
+  if (metadata) await pool.query('update plan_slots set metadata = $1 where plan_id = $2', [JSON.stringify(metadata), planRow.id]);
+  if (sourcing) await pool.query('update jobs set sourcing_customization = $1 where id = 1', [JSON.stringify(sourcing)]);
+  return planRow;
+}
+
+// ── T1/T2:tick greeting 收尾后,rechatEnabled=true 触发 rechat,参数取自 sourcing_customization ──
+test('tick: greeting 收尾后 rechatEnabled=true 触发 mode=rechat,参数取自 sourcing_customization', async () => {
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, sourceCalls, followupCalls } = ctx;
+    await seedPlan(ctx, {
+      metadata: { rechatEnabled: true },
+      sourcing: { interactionTypes: ['request_resume', 'exchange_wechat'], rechatMaxScanDays: 14, rechatConsecutiveOutboundLimit: 5 }
+    });
+
+    const res = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(res.handled, true);
+    await res.finished;
+
+    assert.equal(sourceCalls.length, 1, 'source 跑了一次');
+    assert.equal(followupCalls.length, 1, 'rechat 跑了一次');
+    const rechat = followupCalls[0];
+    assert.equal(rechat.mode, 'rechat');
+    assert.deepEqual(rechat.interactionTypes, ['request_resume', 'exchange_wechat']);
+    assert.equal(rechat.rechatMaxScanDays, 14);
+    assert.equal(rechat.rechatConsecutiveOutboundLimit, 5);
+  }, { peekSeq: null });   // bossCliRunner=null → peek 返回 0、不触发 drain、不慢 retry
+});
+
+// ── T3:rechatEnabled 缺省 → 不触发 rechat;source 零回归 ──
+test('tick: 无 rechatEnabled 不触发 rechat,source 路径零回归', async () => {
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, sourceCalls, followupCalls } = ctx;
+    await seedPlan(ctx, { metadata: null, sourcing: null });
+
+    const res = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(res.handled, true);
+    await res.finished;
+
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(followupCalls.length, 0, '无 followup/rechat 调用');
+    const slotRun = await ctx.pool.query('select status from plan_slot_runs');
+    assert.equal(slotRun.rows[0].status, 'completed');
+  }, { peekSeq: null });
+});
+
+// ── T6:残留 badge>0 → 新建 inbox_drain run,带 maxThreads:30 与三 Map context ──
+test('tick: 收尾 peek badge>0 触发 mode=inbox_drain,带 inboxDrainContext', async () => {
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls } = ctx;
+    await seedPlan(ctx, { metadata: null, sourcing: { interactionTypes: ['request_resume'] } });
+
+    const res = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    await res.finished;
+
+    const drain = followupCalls.find((c) => c.mode === 'inbox_drain');
+    assert.ok(drain, '触发了 inbox_drain');
+    assert.equal(drain.maxThreads, 30);
+    assert.ok(drain.inboxDrainContext, '带 inboxDrainContext');
+    assert.ok(drain.inboxDrainContext.jobsByEncryptId.has('job-a'), 'jobsByEncryptId 含 job-a');
+    assert.equal(drain.inboxDrainContext.sourcingByJobKey.get('boss:job-a').interactionTypes[0], 'request_resume');
+  }, { peekSeq: [{ count: 5 }] });   // 首次 peek=5,立即 break
+});
+
+// ── peek retry:第1次抛错、第2次 count=3 → 仍触发 drain(retry-on-error 生效) ──
+test('peek retry: 首次抛错、次回 count>0 → 仍触发 inbox_drain', async () => {
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls } = ctx;
+    await seedPlan(ctx);
+
+    const res = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    await res.finished;
+
+    assert.ok(followupCalls.some((c) => c.mode === 'inbox_drain'), 'retry 后触发 drain');
+  }, { peekSeq: ['throw', { count: 3 }] });
+});
+
+// ── 无 bossCliRunner → peek 返回 0 → 不触发 drain ──
+test('无 bossCliRunner: 不触发 inbox_drain', async () => {
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls } = ctx;
+    await seedPlan(ctx);
+    const res = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    await res.finished;
+    assert.equal(followupCalls.filter((c) => c.mode === 'inbox_drain').length, 0);
+  }, { peekSeq: null });
+});
+
+// ── T7:buildInboxDrainMaps 纯函数 —— key 映射 / JSON 字符串解析 / ctx 抛错不阻塞 ──
+test('buildInboxDrainMaps: 三 Map 映射正确,单 job ctx 抛错不阻塞', async () => {
+  const rows = [
+    { id: 1, job_key: 'k1', boss_encrypt_job_id: 'e1', sourcing_customization: '{"interactionTypes":["exchange_phone"]}' },
+    { id: 2, job_key: 'k2', boss_encrypt_job_id: 'e2', sourcing_customization: null },
+    { id: 3, job_key: 'k3', boss_encrypt_job_id: '', sourcing_customization: '{"rechatMaxScanDays":7}' }
+  ];
+  const maps = await buildInboxDrainMaps(rows, {
+    resolveJobContext: async (jobKey) => { if (jobKey === 'k2') throw new Error('ctx boom'); return { jobKey }; },
+    parseJson: (v, fb) => (typeof v === 'string' ? JSON.parse(v) : (v || fb))
+  });
+  assert.ok(maps.jobsByEncryptId.has('e1'));
+  assert.ok(!maps.jobsByEncryptId.has(''), '空 encryptId 不入 Map');
+  assert.equal(maps.jobContextByJobKey.has('k2'), false, 'k2 ctx 抛错被吞,不入 Map');
+  assert.ok(maps.jobContextByJobKey.has('k1'));
+  assert.deepEqual(maps.sourcingByJobKey.get('k1'), { interactionTypes: ['exchange_phone'] });
+  assert.equal(maps.sourcingByJobKey.has('k2'), false, 'null sourcing 不入 Map');
+});
+
+// ── T10:startFollowupOnce 直接调用 —— mode/参数透传 + abortController 注册 ──
+test('startFollowupOnce: 透传 mode/interactionTypes,注册 abortController,可 stop', async () => {
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls } = ctx;
+    await ctx.jobs.upsertJobsBatch({ jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: 'x' }] });
+
+    const started = await automation.startFollowupOnce({
+      jobKey: 'boss:job-a', mode: 'followup', interactionTypes: ['request_resume', 'exchange_phone'], reason: 'manual'
+    });
+    assert.equal(started.ok, true);
+    await started.finished;
+
+    assert.equal(followupCalls.length, 1);
+    assert.equal(followupCalls[0].mode, 'followup');
+    assert.deepEqual(followupCalls[0].interactionTypes, ['request_resume', 'exchange_phone']);
+
+    const run = await ctx.pool.query('select status from sourcing_runs where id = $1', [started.runId]);
+    assert.equal(run.rows[0].status, 'completed', '#executeLoopRun 终态守卫:run 自动 complete');
+  }, { peekSeq: null });
+});
+
+// ── T8:runtime pause → tick 不启动任何 run ──
+test('tick: runtime 非 running 时不启动', async () => {
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, runtimeState, sourceCalls, followupCalls } = ctx;
+    await seedPlan(ctx, { metadata: { rechatEnabled: true } });
+    await runtimeState.pause({ bossAccountId: 1 });
+
+    const res = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(res.handled, false);
+    assert.equal(sourceCalls.length, 0);
+    assert.equal(followupCalls.length, 0);
+  }, { peekSeq: null });
+});
+
+// ── T9:已有活跃 run → tick run_already_active,不并发 ──
+test('tick: 已有活跃 run 时退出 run_already_active', async () => {
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, agent } = ctx;
+    await seedPlan(ctx, { metadata: { rechatEnabled: true } });
+    // 制造一个 running run
+    const active = await agent.createRun({ runKey: 'manual:active', jobKey: 'boss:job-a', mode: 'source' });
+    await agent.markRunStarted({ runId: active.id });
+
+    const res = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(res.handled, false);
+    assert.equal(res.reason, 'run_already_active');
+  }, { peekSeq: null });
+});

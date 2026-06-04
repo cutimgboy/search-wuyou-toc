@@ -22,6 +22,27 @@ function safeJson(value, fallback = {}) {
   }
 }
 
+// 逐 job 填 inbox_drain 三 Map(供 followup-loop drain 路径按 thread.encryptJobId 路由)。
+// 抽成纯函数:dispatcher(PG,sourcing_customization 是对象)与 toC(SQLite,是 JSON 字符串)各自
+// 提供 jobRows / resolveJobContext / parseJson,避免两份 Map 逻辑各自演化。
+async function buildInboxDrainMaps(jobRows, { resolveJobContext, parseJson }) {
+  const jobsByEncryptId = new Map();
+  const jobContextByJobKey = new Map();
+  const sourcingByJobKey = new Map();
+  for (const j of jobRows || []) {
+    if (j.boss_encrypt_job_id) jobsByEncryptId.set(j.boss_encrypt_job_id, j);
+    try {
+      const ctx = await resolveJobContext(j.job_key);
+      if (ctx) jobContextByJobKey.set(j.job_key, ctx);
+    } catch (_) {
+      // 单 job 失败不阻塞整体 drain;该 thread 在 followup-loop 里走 unknown 兜底(仅消红点)
+    }
+    const sc = parseJson(j.sourcing_customization, null);
+    if (sc && typeof sc === 'object') sourcingByJobKey.set(j.job_key, sc);
+  }
+  return { jobsByEncryptId, jobContextByJobKey, sourcingByJobKey };
+}
+
 class TocAutomationService {
   constructor({
     pool,
@@ -30,6 +51,8 @@ class TocAutomationService {
     planService = null,
     runtimeStateService = null,
     sourceLoopService = null,
+    followupLoopService = null,
+    bossCliRunner = null,
     nowProvider = () => new Date()
   }) {
     this.pool = pool;
@@ -38,6 +61,8 @@ class TocAutomationService {
     this.planService = planService;
     this.runtimeStateService = runtimeStateService;
     this.sourceLoopService = sourceLoopService;
+    this.followupLoopService = followupLoopService;
+    this.bossCliRunner = bossCliRunner;
     this.nowProvider = nowProvider;
     this.isSqlite = isSqlitePool(pool);
     this.abortControllers = new Map();
@@ -189,86 +214,294 @@ class TocAutomationService {
       [slot.id, plan.id, dateOnly(now), snapshot, now.toISOString()]
     );
     const slotRun = inserted.rows[0];
-    const source = await this.startSourceOnce({
+    const slotType = slot.slot_type;          // 方案 B' 下恒为 'greeting'
+    const started = await this.startSourceOnce({
       jobKey: job.job_key,
-      targetCount: slot.slot_type === 'greeting' ? slotJob.allocation : null,
+      targetCount: slotType === 'greeting' ? slotJob.allocation : null,
       planSlotRunId: slotRun.id,
       reason: 'plan_tick'
     });
-    const finished = source.finished.then(async (result) => {
-      const status = result?.ok === false ? 'skipped' : 'completed';
-      const latest = await this.#findSlotRunById(slotRun.id);
-      const nextSnapshot = {
-        ...safeJson(latest?.snapshot, snapshot),
-        finishedAt: new Date().toISOString(),
-        runId: source.runId,
-        result: result || null
-      };
-      await this.pool.query(
-        `update plan_slot_runs
-            set status = $2,
-                snapshot = $3,
-                finished_at = current_timestamp,
-                updated_at = current_timestamp
-          where id = $1`,
-        [slotRun.id, status, nextSnapshot]
-      );
-      return result;
-    }).catch(async (error) => {
-      const latest = await this.#findSlotRunById(slotRun.id);
-      await this.pool.query(
-        `update plan_slot_runs
-            set status = 'skipped',
-                snapshot = $2,
-                finished_at = current_timestamp,
-                updated_at = current_timestamp
-          where id = $1`,
-        [slotRun.id, { ...safeJson(latest?.snapshot, snapshot), error: error.message }]
-      );
-      throw error;
-    });
+
+    const finished = started.finished
+      // 1) in-run peek:复用刚跑完、session 仍存活的 source runId 读全局未读 badge(BLOCKER 修复)
+      .then(async (result) => {
+        const residualBadge = await this.#peekResidualBadge(started.runId);
+        return { result, residualBadge };
+      })
+      // 2) plan_slot_runs 收尾
+      .then(async ({ result, residualBadge }) => {
+        const status = result?.ok === false ? 'skipped' : 'completed';
+        const latest = await this.#findSlotRunById(slotRun.id);
+        const nextSnapshot = {
+          ...safeJson(latest?.snapshot, snapshot),
+          finishedAt: new Date().toISOString(),
+          runId: started.runId,
+          residualBadge,
+          result: result || null
+        };
+        await this.pool.query(
+          `update plan_slot_runs
+              set status = $2,
+                  snapshot = $3,
+                  finished_at = current_timestamp,
+                  updated_at = current_timestamp
+            where id = $1`,
+          [slotRun.id, status, nextSnapshot]
+        );
+        return { result, residualBadge };
+      })
+      // 3) 方案 B' 主动复聊触发链:greeting slot.metadata.rechatEnabled 时对该 job 追加 rechat
+      .then(async ({ result, residualBadge }) => {
+        try {
+          await this.#maybeRunRechat(slot, job, now);
+        } catch (e) {
+          console.warn(`[toc-automation] rechat after greeting failed: ${e.message}`);
+        }
+        return { result, residualBadge };
+      })
+      // 4) 收尾 inbox_drain:残留 badge>0 才新建 drain run(该 run 由 followup-loop 自行 bindTarget)
+      .then(async ({ result, residualBadge }) => {
+        try {
+          await this.#maybeDrainInbox({ residualBadge, now });
+        } catch (e) {
+          console.warn(`[toc-automation] inbox_drain after run failed: ${e.message}`);
+        }
+        return result;
+      })
+      .catch(async (error) => {
+        const latest = await this.#findSlotRunById(slotRun.id);
+        await this.pool.query(
+          `update plan_slot_runs
+              set status = 'skipped',
+                  snapshot = $2,
+                  finished_at = current_timestamp,
+                  updated_at = current_timestamp
+            where id = $1`,
+          [slotRun.id, { ...safeJson(latest?.snapshot, snapshot), error: error.message }]
+        );
+        throw error;
+      });
 
     return {
       ok: true,
       handled: true,
-      runId: source.runId,
+      runId: started.runId,
       slotRunId: slotRun.id,
       jobKey: job.job_key,
       finished
     };
   }
 
-  async #executeSourceRun({ runId, jobKey, targetCount, signal }) {
+  // 通用 loop run 执行器:source / followup / inbox_drain 三处共用三段式
+  // (markBrowserBusy → loopService.run → 终态守卫 → finally releaseBrowser),避免守卫逻辑漂移。
+  // 不传 bossCliRunner —— 各 loopService 用注入 singleton(对齐原 source 行为)。
+  async #executeLoopRun({ runId, loopService, runOpts, eventPrefix }) {
     try {
       await this.#markBrowserBusy(runId);
-      const result = await this.sourceLoopService.run({
-        runId,
-        jobKey,
-        signal,
-        ...(Number.isFinite(Number(targetCount)) ? { targetCount: Number(targetCount) } : {})
-      });
+      const result = await loopService.run({ runId, signal: runOpts.signal, ...runOpts.options });
       const status = await this.agentService.getRunStatus?.(runId);
-      if (!['completed', 'failed', 'stopped'].includes(status)) {
+      if (!this.#isTerminalStatus(status)) {
         await this.agentService.completeRun({
           runId,
-          eventId: `toc-source-complete:${runId}`,
+          eventId: `${eventPrefix}-complete:${runId}`,
           payload: result?.stats || result || {}
         });
       }
       return result || { ok: true };
     } catch (error) {
       const status = await this.agentService.getRunStatus?.(runId);
-      if (!['completed', 'failed', 'stopped'].includes(status)) {
+      if (!this.#isTerminalStatus(status)) {
         await this.agentService.failRun({
           runId,
-          eventId: `toc-source-fail:${runId}`,
-          message: error.message || 'source run failed',
-          payload: { reason: error.message || 'source_run_failed' }
+          eventId: `${eventPrefix}-fail:${runId}`,
+          message: error.message || `${eventPrefix} run failed`,
+          payload: { reason: error.message || `${eventPrefix}_run_failed` }
         });
       }
       throw error;
     } finally {
       await this.#releaseBrowser(runId);
+    }
+  }
+
+  #isTerminalStatus(status) {
+    return ['completed', 'failed', 'stopped'].includes(status);
+  }
+
+  async #executeSourceRun({ runId, jobKey, targetCount, signal }) {
+    return this.#executeLoopRun({
+      runId,
+      loopService: this.sourceLoopService,
+      eventPrefix: 'toc-source',
+      runOpts: {
+        signal,
+        options: {
+          jobKey,
+          ...(Number.isFinite(Number(targetCount)) ? { targetCount: Number(targetCount) } : {})
+        }
+      }
+    });
+  }
+
+  // followup(未读处理 + 末尾复聊) / rechat(仅主动复聊) 入口,与 startSourceOnce 同构。
+  async startFollowupOnce({
+    jobKey,
+    mode = 'followup',
+    interactionTypes = null,
+    rechatMaxScanDays = null,
+    rechatConsecutiveOutboundLimit = null,
+    planSlotRunId = null,
+    reason = 'manual'
+  } = {}) {
+    if (!this.followupLoopService?.run) throw new Error('followup_loop_not_configured');
+    const job = await this.#findJobByKey(jobKey);
+    if (!job) throw new Error('job_not_found');
+
+    const timestamp = this.nowProvider().toISOString();
+    const run = await this.agentService.createRun({
+      runKey: `${mode}:${job.job_key}:${timestamp}`,
+      jobKey: job.job_key,
+      mode,
+      planSlotRunId
+    });
+    await this.agentService.markRunStarted({ runId: run.id, occurredAt: timestamp });
+    await this.agentService.recordRunEvent({
+      runId: run.id,
+      eventId: `toc-followup-start:${run.id}`,
+      occurredAt: timestamp,
+      eventType: 'toc_followup_run_started',
+      stage: 'bootstrap',
+      message: `TOC ${mode} run started`,
+      payload: { reason, mode, jobKey: job.job_key, interactionTypes, planSlotRunId: planSlotRunId || null }
+    });
+
+    const controller = new AbortController();
+    this.abortControllers.set(Number(run.id), controller);
+    const finished = this.#executeFollowupRun({
+      runId: run.id,
+      jobKey: job.job_key,
+      mode,
+      interactionTypes,
+      rechatMaxScanDays,
+      rechatConsecutiveOutboundLimit,
+      signal: controller.signal
+    }).catch((error) => {
+      console.error(`[toc-automation] ${mode} run ${run.id} failed: ${error.message}`);
+      return { ok: false, error: error.message };
+    }).finally(() => {
+      this.abortControllers.delete(Number(run.id));
+    });
+
+    return { ok: true, runId: run.id, runKey: run.runKey, jobKey: job.job_key, status: 'running', finished };
+  }
+
+  async #executeFollowupRun({ runId, jobKey, mode = 'followup', interactionTypes, rechatMaxScanDays, rechatConsecutiveOutboundLimit, signal }) {
+    return this.#executeLoopRun({
+      runId,
+      loopService: this.followupLoopService,
+      eventPrefix: 'toc-followup',
+      runOpts: {
+        signal,
+        options: {
+          jobKey,
+          mode,
+          ...(Array.isArray(interactionTypes) && interactionTypes.length ? { interactionTypes } : {}),
+          ...(Number.isFinite(Number(rechatMaxScanDays)) ? { rechatMaxScanDays: Number(rechatMaxScanDays) } : {}),
+          ...(Number.isFinite(Number(rechatConsecutiveOutboundLimit)) ? { rechatConsecutiveOutboundLimit: Number(rechatConsecutiveOutboundLimit) } : {})
+        }
+      }
+    });
+  }
+
+  // BLOCKER 修复:复用刚跑完的 source/followup runId(其 CLI session 仍在、targetId 可读)读全局
+  // 未读 badge。绝不在无 session 的新 run 上 peek。retry 5×800ms 等 recommend 页 .menu-chat-badge
+  // hydrate(对照 plan-dispatcher post-loop peek:导航回 recommend 后 badge 可能尚未渲染)。
+  async #peekResidualBadge(runId) {
+    if (!this.bossCliRunner?.peekChatUnreadCount || !runId) return 0;
+    const maxAttempts = 5;
+    let badge = 0;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 800));
+      try {
+        const peek = await this.bossCliRunner.peekChatUnreadCount({ runId });
+        badge = Number(peek?.count || 0);
+        if (badge > 0) break;
+      } catch (err) {
+        console.warn(`[toc-automation] peek attempt ${attempt + 1} failed for run ${runId}: ${err.message}`);
+      }
+    }
+    return badge;
+  }
+
+  // 方案 B' 主动复聊触发链:greeting slot.metadata.rechatEnabled 时,在 source run 收尾后
+  // (浏览器已 release)显式起一个 mode='rechat' run(只跑主动复聊阶段:沉默者顶一下/到上限停)。
+  // 这是 toC 中唯一、明确的复聊触发链 —— source 走 sourceLoopService,根本不进 followup-loop。
+  async #maybeRunRechat(slot, job, now = this.nowProvider()) {
+    if (!this.followupLoopService?.run) return { ok: true, skipped: 'not_configured' };
+    const slotMeta = safeJson(slot?.metadata, {});
+    if (!slotMeta.rechatEnabled) return { ok: true, skipped: 'rechat_disabled' };
+
+    const sc = safeJson(job?.sourcing_customization, {});
+    const started = await this.startFollowupOnce({
+      jobKey: job.job_key,
+      mode: 'rechat',
+      interactionTypes: Array.isArray(sc.interactionTypes) ? sc.interactionTypes : null,
+      rechatMaxScanDays: sc.rechatMaxScanDays ?? null,
+      rechatConsecutiveOutboundLimit: sc.rechatConsecutiveOutboundLimit ?? null,
+      planSlotRunId: null,
+      reason: 'plan_tick_rechat'
+    });
+    return await started.finished;   // 串行:在 source run 已 release 之后才起,不双占浏览器
+  }
+
+  // 残留未读 badge>0 时新建 inbox_drain run(跨所有 active job 清未读,复用 followup-loop)。
+  // toC 单账号,省掉 dispatcher 的 inbox_drain_pending/carry/snapshot 标记:maxThreads 截断单次,
+  // 下一 tick 的 greeting 收尾 peek 会再发现残留并续 drain,单调收敛。
+  async #maybeDrainInbox({ residualBadge, now = this.nowProvider() } = {}) {
+    if (!this.isSqlite || !this.followupLoopService?.run) return { ok: true, skipped: 'not_configured' };
+    if (Number(residualBadge || 0) <= 0) return { ok: true, drained: false, count: 0 };
+
+    const inboxDrainContext = await this.#buildInboxDrainContext();
+    // owner jobKey 仅作 run 的审计占位(createRun 在 SQLite 按 job_key 查 job,需有效值);
+    // 真正的 per-thread 路由由 inboxDrainContext.jobsByEncryptId 决定(对齐 dispatcher ownerJobKey)。
+    // 无 active job 则不 drain。
+    const ownerJob = inboxDrainContext.jobsByEncryptId.values().next().value || (await this.#findFirstOpenJob());
+    if (!ownerJob?.job_key) return { ok: true, drained: false, count: 0, skipped: 'no_active_job' };
+
+    const timestamp = now.toISOString();
+    const run = await this.agentService.createRun({
+      runKey: `inbox_drain:auto:${timestamp}`,
+      jobKey: ownerJob.job_key,
+      mode: 'inbox_drain',
+      planSlotRunId: null
+    });
+    await this.agentService.markRunStarted({ runId: run.id, occurredAt: timestamp });
+    await this.agentService.recordRunEvent({
+      runId: run.id,
+      eventId: `toc-inbox-drain-start:${run.id}`,
+      occurredAt: timestamp,
+      eventType: 'toc_inbox_drain_run_started',
+      stage: 'bootstrap',
+      message: 'TOC inbox drain started',
+      payload: { reason: 'post_run_peek', badge: Number(residualBadge) }
+    });
+
+    const controller = new AbortController();
+    this.abortControllers.set(Number(run.id), controller);
+    try {
+      // run() 内部对此新 run 自行 bindTarget(mode=inbox_drain → prefer-chat),无需在此预先 bindTarget。
+      const result = await this.#executeLoopRun({
+        runId: run.id,
+        loopService: this.followupLoopService,
+        eventPrefix: 'toc-inbox-drain',
+        runOpts: {
+          signal: controller.signal,
+          options: { jobKey: null, mode: 'inbox_drain', maxThreads: 30, inboxDrainContext }
+        }
+      });
+      return { ok: true, drained: true, count: Number(residualBadge), result };
+    } finally {
+      this.abortControllers.delete(Number(run.id));
     }
   }
 
@@ -311,7 +544,7 @@ class TocAutomationService {
 
   async #findJobByKey(jobKey) {
     const result = await this.pool.query(
-      `select id, job_key, boss_encrypt_job_id, job_name
+      `select id, job_key, boss_encrypt_job_id, job_name, sourcing_customization
          from jobs
         where job_key = $1
         limit 1`,
@@ -322,7 +555,7 @@ class TocAutomationService {
 
   async #findJobById(jobId) {
     const result = await this.pool.query(
-      `select id, job_key, boss_encrypt_job_id, job_name
+      `select id, job_key, boss_encrypt_job_id, job_name, sourcing_customization
          from jobs
         where id = $1
         limit 1`,
@@ -361,8 +594,24 @@ class TocAutomationService {
     );
     return result.rows[0] || null;
   }
+
+  // inbox_drain context:跨该(单)账号所有 active job 预取 job 行 + nanobot context + sourcing。
+  // SQLite 友好:status not in (...) + safeJson(sourcing_customization 读回是 JSON 字符串);
+  // 严禁照搬 dispatcher #runInboxDrain 的 PG SQL(now()/@>/any($1::bigint[])/hr_account 维度)。
+  async #buildInboxDrainContext() {
+    const result = await this.pool.query(
+      `select id, job_key, boss_encrypt_job_id, sourcing_customization
+         from jobs
+        where status not in ('closed', 'offline')`
+    );
+    return buildInboxDrainMaps(result.rows || [], {
+      resolveJobContext: (jobKey) => this.agentService._getJobNanobotContext(jobKey),
+      parseJson: (value, fallback) => safeJson(value, fallback)
+    });
+  }
 }
 
 module.exports = {
-  TocAutomationService
+  TocAutomationService,
+  buildInboxDrainMaps
 };
