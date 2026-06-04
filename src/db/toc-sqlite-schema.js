@@ -62,6 +62,19 @@ update browser_instances
  where id = 1
    and cdp_endpoint = 'http://127.0.0.1:9222';
 
+create table if not exists hr_account_work_config (
+  id integer primary key autoincrement,
+  hr_account_id integer not null unique,
+  work_windows text not null default '[{"start":"09:00","end":"18:00"}]',
+  queue_mode text not null default 'priority',
+  enabled integer not null default 1,
+  work_windows_by_dow text,
+  created_at text not null default current_timestamp,
+  updated_at text not null default current_timestamp,
+  check (json_valid(work_windows)),
+  check (work_windows_by_dow is null or json_valid(work_windows_by_dow))
+);
+
 create table if not exists jobs (
   id integer primary key autoincrement,
   job_key text not null unique,

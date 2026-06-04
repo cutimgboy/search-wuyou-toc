@@ -3227,7 +3227,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       const exists = wcRes.rows[0];
       if (exists) {
         await pool.query(
-          `update hr_account_work_config set work_windows_by_dow = $2, updated_at = now() where hr_account_id = $1`,
+          `update hr_account_work_config set work_windows_by_dow = $2, updated_at = current_timestamp where hr_account_id = $1`,
           [hrAccountId, finalByDow]
         );
       } else {
@@ -3342,7 +3342,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (existing.rows[0]) {
         await pool.query(
           `update hr_account_work_config
-              set work_windows_by_dow = $2, updated_at = now()
+              set work_windows_by_dow = $2, updated_at = current_timestamp
             where hr_account_id = $1`,
           [Number(hrAccountId), byDow]
         );

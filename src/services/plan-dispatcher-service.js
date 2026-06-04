@@ -77,6 +77,26 @@ function isInWindows(windows, minute) {
   });
 }
 
+function parseJsonCell(value, fallback) {
+  if (value == null || value === '') return fallback;
+  if (typeof value !== 'string') return value;
+  try {
+    return JSON.parse(value);
+  } catch (_error) {
+    return fallback;
+  }
+}
+
+function normalizeWorkConfigRow(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    work_windows: parseJsonCell(row.work_windows, []),
+    work_windows_by_dow: parseJsonCell(row.work_windows_by_dow, null),
+    enabled: row.enabled === 0 ? false : (row.enabled === 1 ? true : row.enabled)
+  };
+}
+
 function isInAgentWorkWindow(workConfig, now) {
   if (!workConfig || workConfig.enabled === false) return false;
   const minute = now.getHours() * 60 + now.getMinutes();
@@ -461,7 +481,7 @@ class PlanDispatcherService {
           where hr_account_id = $1 limit 1`,
         [hrAccountId]
       );
-      return result.rows[0] || null;
+      return normalizeWorkConfigRow(result.rows[0]);
     } catch (err) {
       return null;
     }

@@ -2301,6 +2301,15 @@
       const st = $('#startTime'); if (st) st.value = start;
       const et = $('#endTime'); if (et) et.value = end;
       const limit = first.jobs?.reduce((n, j) => n + Number(j.allocation || 0), 0) || 30;
+      const slider = $('#limitSlider');
+      if (slider) {
+        slider.value = String(limit);
+        const min = Number(slider.min) || 0;
+        const max = Number(slider.max) || 100;
+        const pct = max > min ? ((limit - min) / (max - min)) * 100 : 0;
+        slider.style.setProperty('--fill', `${Math.max(0, Math.min(100, pct))}%`);
+        slider.setAttribute('aria-valuetext', `${limit} 次每天`);
+      }
       setText('#limitNum', limit);
       setText('#ringDen', limit);
       setText('#saveStateText', `已加载 ${slots.length} 个计划时段`);
@@ -2339,7 +2348,8 @@
     if (!activeJobs.length) {
       throw new Error('plan_jobs_required');
     }
-    return activeJobs.slice(0, limit);
+    const selectedJobs = activeJobs.slice(0, limit);
+    return selectedJobs;
   }
 
   // 列表 job 行恒为 snake_case boss_encrypt_job_id;camel 仅防御性兜底。
@@ -2368,7 +2378,11 @@
     const startMinute = parsePlanTime($('#startTime')?.value);
     const endMinute = parsePlanTime($('#endTime')?.value);
     const limit = Math.max(1, Number($('#limitSlider')?.value || $('#limitNum')?.textContent || 30));
-    const selectedJobs = selectPlanJobs(jobs);
+    const activeJobs = (jobs || []).filter((job) => job.id && !['closed', 'offline'].includes(job.status));
+    if (!activeJobs.length) {
+      throw new Error('plan_jobs_required');
+    }
+    const selectedJobs = activeJobs.slice(0, limit);
     let remaining = limit;
     const slotJobs = selectedJobs.map((job, index) => {
       const jobsLeft = selectedJobs.length - index;

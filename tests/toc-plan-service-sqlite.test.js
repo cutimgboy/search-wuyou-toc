@@ -7,6 +7,7 @@ const { createSqlitePool } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
 const { JobService } = require('../src/services/job-service');
 const { PlanService } = require('../src/services/plan-service');
+const { SchedulerService } = require('../src/services/scheduler-service');
 
 async function withPlan(callback) {
   const pool = createSqlitePool('sqlite::memory:');
@@ -133,6 +134,88 @@ test('Express plan routes use single account in SQLite toC mode', async () => {
     assert.equal(loaded.body.item.id, 1);
     assert.equal(loaded.body.item.slots.length, 1);
     assert.deepEqual(loaded.body.item.slots[0].applicable_days, [false, true, true, true, true, true, false]);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('Express plan slot update in SQLite can change greeting allocation with work config table present', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const jobs = new JobService({ pool });
+  const plans = new PlanService({ pool });
+  const scheduler = new SchedulerService({ pool });
+  await jobs.upsertJobsBatch({
+    jobs: [
+      { bossEncryptJobId: 'job-plan-a', jobKey: 'boss:job-plan-a', jobName: '前端工程师' },
+      { bossEncryptJobId: 'job-plan-b', jobKey: 'boss:job-plan-b', jobName: '后端工程师' }
+    ]
+  });
+  const jobRows = await pool.query('select id from jobs order by id asc');
+  await pool.query(
+    `insert into hr_account_work_config (hr_account_id, work_windows_by_dow)
+     values ($1, $2)`,
+    [1, {
+      '0': [],
+      '1': [{ start: '09:00', end: '18:00' }],
+      '2': [{ start: '09:00', end: '18:00' }],
+      '3': [{ start: '09:00', end: '18:00' }],
+      '4': [{ start: '09:00', end: '18:00' }],
+      '5': [{ start: '09:00', end: '18:00' }],
+      '6': []
+    }]
+  );
+  const plan = await plans.ensurePlan({ bossAccountId: 1, hrAccountId: 1 });
+  const slot = await plans.upsertSlot({
+    planId: plan.id,
+    slotType: 'greeting',
+    startMinute: 9 * 60,
+    endMinute: 18 * 60,
+    applicableDays: [false, true, true, true, true, true, false],
+    jobs: [
+      { jobId: jobRows.rows[0].id, allocation: 20, position: 0 },
+      { jobId: jobRows.rows[1].id, allocation: 10, position: 1 }
+    ]
+  });
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      job: jobs,
+      plan: plans,
+      scheduler,
+      licenseService: {
+        validate: () => ({ valid: true }),
+        getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
+        getLicenseProof: () => 'test-proof'
+      }
+    }
+  });
+
+  try {
+    const updated = await request(app)
+      .put(`/api/plans/me/slots/${slot.id}`)
+      .send({
+        slotType: 'greeting',
+        startMinute: 9 * 60,
+        endMinute: 18 * 60,
+        applicableDays: [false, true, true, true, true, true, false],
+        jobs: [
+          { jobId: jobRows.rows[0].id, allocation: 18, position: 0 },
+          { jobId: jobRows.rows[1].id, allocation: 17, position: 1 }
+        ],
+        metadata: { source: 'toc-plan-page', dailyLimit: 35 }
+      })
+      .expect(200);
+
+    assert.deepEqual(
+      updated.body.item.jobs.map((job) => job.allocation),
+      [18, 17]
+    );
   } finally {
     await pool.end();
   }

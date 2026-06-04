@@ -1,5 +1,25 @@
 const { config } = require('../config');
 
+function parseJsonCell(value, fallback) {
+  if (value == null || value === '') return fallback;
+  if (typeof value !== 'string') return value;
+  try {
+    return JSON.parse(value);
+  } catch (_error) {
+    return fallback;
+  }
+}
+
+function normalizeWorkConfigRow(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    work_windows: parseJsonCell(row.work_windows, []),
+    work_windows_by_dow: parseJsonCell(row.work_windows_by_dow, null),
+    enabled: row.enabled === 0 ? false : (row.enabled === 1 ? true : row.enabled)
+  };
+}
+
 function readOptionalNumberEnv(key) {
   const value = process.env[key];
   if (typeof value !== 'string' || !value.trim()) return null;
@@ -280,7 +300,7 @@ class SchedulerService {
       'select * from hr_account_work_config where hr_account_id = $1 limit 1',
       [hrAccountId]
     );
-    return result.rows[0] || null;
+    return normalizeWorkConfigRow(result.rows[0]);
   }
 
   async upsertWorkConfig({ hrAccountId, workWindows, queueMode, enabled }) {
@@ -291,12 +311,12 @@ class SchedulerService {
        set work_windows = excluded.work_windows,
            queue_mode = excluded.queue_mode,
            enabled = excluded.enabled,
-           updated_at = now()
+           updated_at = current_timestamp
        returning *`,
       [hrAccountId, JSON.stringify(workWindows), queueMode || 'priority', enabled !== false]
     );
     this._workConfigCache.delete(hrAccountId);
-    return result.rows[0];
+    return normalizeWorkConfigRow(result.rows[0]);
   }
 
   // --- Tick logic (dual mode: queue + legacy) ---
