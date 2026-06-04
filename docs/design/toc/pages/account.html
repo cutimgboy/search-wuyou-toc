@@ -17,7 +17,7 @@
 
     /* 锚点 tabs 与 page-head 双层吸顶:page-head≈62、tabs≈34。
        分区滚动定位需让出两者高度(约 96px),避免标题被玻璃头遮住。 */
-    [id="account"], [id="membership"], [id="usage"], [id="orders"], [id="devices"], [id="security"] { scroll-margin-top: 96px; }
+    [id="account"], [id="membership"], [id="usage"], [id="orders"], [id="devices"] { scroll-margin-top: 96px; }
 
     /* 锚点 tabs 稳定停在玻璃 page-head 之下(page-head sticky top:0 / z-index:5)。
        离顶滚动时补一道阴影做层叠分层,1px 下边框保证与内容拉开。 */
@@ -71,10 +71,7 @@
     .danger-row .dr-title { font-size: var(--text-base); font-weight: var(--weight-emphasis); color: var(--fg); }
     .danger-row .dr-sub { font-size: var(--text-sm); color: var(--muted); margin-top: 2px; line-height: var(--leading-snug); }
 
-    /* 右栏摘要卡内部排布 */
-    .summary-head { display: flex; align-items: center; gap: var(--space-3); }
-    .summary-head .sh-main { min-width: 0; }
-    .summary-head .sh-name { font-size: var(--text-base); font-weight: var(--weight-announce); color: var(--fg); }
+    /* 右栏摘要卡内部排布(summary-head 头像块已随「去身份」移除,死样式一并清理)*/
     .summary-metric + .summary-metric { margin-top: var(--space-4); }
 
     /* details 折叠「查看权益明细」(专业版)— 走变量,无新色 */
@@ -116,6 +113,13 @@
       repeating-conic-gradient(var(--bg-sunken) 0% 25%, var(--surface) 0% 50%) 50% / 16px 16px;
       border: 1px solid var(--border); }
     .qr-stub .qr-cap { font-size: var(--text-sm); color: var(--muted); }
+
+    /* 右栏摘要卡头:去身份后的轻量小标题(右栏退回「速览 + 行动」辅助层级,不再是第二张名片)*/
+    .summary-cap { font-size: var(--text-sm); font-weight: var(--weight-announce); color: var(--meta); letter-spacing: 0.02em; }
+    /* 会员区:克制的升级引导文字链,替代 hero 内的强按钮(升级 CTA 已收敛到右栏常驻 + 定价卡两处)*/
+    .upsell-link { display: inline-flex; align-items: center; font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--accent-text); text-decoration: none; }
+    .upsell-link:hover { text-decoration: underline; }
+    .upsell-link:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--radius-xs); }
 
     @media (prefers-reduced-motion: reduce) {
       .acc-anchors { transition: none; }
@@ -229,18 +233,9 @@
         </div>
       </div>
 
-      <!-- 用量见顶 banner:仅免费版接近上限时出现(从 membership 迁来)-->
       <div class="page-body" style="display:flex;flex-direction:column;gap:0">
-        <div class="banner banner-warn free-only" role="status" style="margin-bottom:var(--space-5)">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-          <div class="banner-body">
-            <div class="banner-title">本周免费额度快用完了</div>
-            <span class="text-sm text-2">用完后自动寻源会暂停打招呼(其它功能照常用),下周一 00:00 自动恢复。想现在就接着跑,升级专业版即可解除上限。</span>
-          </div>
-          <div class="banner-actions">
-            <a class="btn btn-sm btn-secondary" href="#membership">升级专业版</a>
-          </div>
-        </div>
+        <!-- 额度预警 banner 已下线常驻 free-only 渲染:92/100 是写死演示态,常驻会把「还早」误报成「快用完」,且与会员区 usage-hero、右栏速览构成第三/第四处额度复述。
+             真实环境应由 JS 仅在本周剩余 ≤10% 时插入一条 .banner-warn,只讲「快用完 + 后果(暂停打招呼,周一恢复)」,不重复数字与重置说明——额度权威源统一落在会员区 usage-hero(强)与右栏速览(镜像)。-->
 
         <!-- ── 主体:左主列 + 右摘要栏 ── -->
         <div class="acc-grid">
@@ -251,17 +246,16 @@
             <!-- 锚点导航(既有 .tabs,点击平滑滚动定位)-->
             <div class="acc-anchors">
               <nav class="tabs" aria-label="个人中心分区">
-                <a class="tab is-active" href="#account" data-anchor="account">账号</a>
+                <a class="tab is-active" href="#account" data-anchor="account" aria-current="true">账号与安全</a>
                 <a class="tab" href="#membership" data-anchor="membership">会员权益</a>
                 <a class="tab" href="#usage" data-anchor="usage">用量</a>
                 <a class="tab" href="#orders" data-anchor="orders">订单与发票</a>
                 <a class="tab" href="#devices" data-anchor="devices">设备</a>
-                <a class="tab" href="#security" data-anchor="security">安全</a>
               </nav>
             </div>
 
-            <!-- ① 账号信息 -->
-            <section id="account" aria-label="账号信息">
+            <!-- ① 账号与安全(原「账号」+「安全」两区合并:手机号、退出登录、重置解锁密码同属账号生命周期,合并后锚点颗粒度更均衡)-->
+            <section id="account" aria-label="账号与安全">
               <div class="card card-pad">
                 <div class="acc-id-row">
                   <span class="avatar avatar-xl avatar-round avatar-ring c1" aria-hidden="true">王</span>
@@ -278,6 +272,24 @@
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
                     修改手机号
                   </button>
+                </div>
+              </div>
+
+              <!-- 账号与本机安全(合并自原「⑥ 安全」区)-->
+              <div class="card danger-zone" style="margin-top:var(--space-4)">
+                <div class="danger-row">
+                  <span class="dr-text">
+                    <span class="dr-title">退出登录</span>
+                    <span class="dr-sub">退出云端账号(手机号)。本地候选人 / 简历不受影响,仅退出账号,下次用手机号 + 验证码重新登录即可。</span>
+                  </span>
+                  <button class="btn btn-secondary" type="button" data-open-modal="logoutModal">退出登录</button>
+                </div>
+                <div class="danger-row">
+                  <span class="dr-text">
+                    <span class="dr-title">重置本机解锁密码</span>
+                    <span class="dr-sub">解锁密码是本机隐私锁,只在这台电脑、防他人翻看。忘记时用云端账号重新设置,不影响已保存的数据。</span>
+                  </span>
+                  <a class="btn btn-ghost" href="unlock.html?reset=1">重置解锁密码</a>
                 </div>
               </div>
             </section>
@@ -309,10 +321,10 @@
                     <span class="uf-den">/ 100</span>
                     <span class="uf-cap" style="margin-left:var(--space-2)">本周免费打招呼 · 剩余 8 次</span>
                   </div>
-                  <div class="progress warn" role="progressbar" aria-valuenow="92" aria-valuemin="0" aria-valuemax="100" aria-label="本周免费额度已用 92%" style="margin-top:var(--space-2)">
+                  <div class="progress warn" role="progressbar" aria-valuenow="92" aria-valuemin="0" aria-valuemax="100" aria-valuetext="已用 92 次,共 100 次,剩余 8 次" aria-label="本周免费额度" style="margin-top:var(--space-2)">
                     <span class="bar" style="width:92%"></span>
                   </div>
-                  <div class="text-xs text-muted" style="margin-top:var(--space-2)">额度每周一 00:00 重置 · 已自动放慢节奏以留出安全余量</div>
+                  <div class="text-xs text-muted" style="margin-top:var(--space-2)">额度每周一 00:00 重置 · 自动寻源按你设的每日上限 30 次/天 稳稳在跑</div>
                 </div>
 
                 <!-- 专业版:自动续费开关 + 续费/升级 -->
@@ -327,26 +339,27 @@
                   </div>
                 </div>
 
-                <!-- 不锁功能说明条(改蓝调)-->
-                <div class="nolock">
-                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;color:var(--accent);flex-shrink:0;margin-top:1px"><polyline points="20 6 9 17 4 12"/></svg>
-                  <span class="nl-text"><b>免费版不锁任何功能</b>:寻源、AI 评级、批量下载、导出全都能用。免费版只是每周有 100 次打招呼额度;升级后这个上限解除,其余完全一样。</span>
+                <!-- 升级引导:免费版降为克制文字链(强升级 CTA 已收敛到右栏常驻 + 定价卡两处);专业版保留续费入口 -->
+                <div class="row free-only">
+                  <a class="upsell-link" href="#planPrice">额度不够用?了解专业版 →</a>
                 </div>
-
-                <div class="row" style="gap:var(--space-3)">
-                  <a class="btn btn-primary free-only" href="#planPrice">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                    升级专业版
-                  </a>
-                  <button class="btn btn-soft pro-only" type="button" data-open-modal="renewModal">续费 / 升级</button>
+                <div class="row pro-only" style="gap:var(--space-3)">
+                  <button class="btn btn-soft" type="button" data-open-modal="renewModal">续费 / 升级</button>
                 </div>
               </section>
+
+              <!-- 不锁功能说明条:从 usage-hero 移到对比表上方作表头注释(它本就是在解释「免费 vs 专业」的差异,语义更贴)-->
+              <div class="nolock free-only" style="margin-top:var(--space-4)">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;color:var(--accent);flex-shrink:0;margin-top:1px"><polyline points="20 6 9 17 4 12"/></svg>
+                <span class="nl-text"><b>免费版不锁任何功能</b>:寻源、AI 评级、批量下载、导出全都能用。免费版只是每周有 100 次打招呼额度;升级后这个上限解除,其余完全一样。</span>
+              </div>
 
               <!-- 免费版:完整对比表 -->
               <section class="card free-only" id="planCompare">
                 <div class="card-head"><h3>免费版 vs 专业版</h3></div>
                 <div class="card-body" style="padding:0">
                   <table class="compare">
+                    <colgroup><col style="width:40%" /><col style="width:30%" /><col style="width:30%" /></colgroup>
                     <thead>
                       <tr>
                         <th>能力</th>
@@ -398,23 +411,23 @@
                       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;color:var(--accent-text)"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
                       <span class="w-strong text-fg" style="font-size:var(--text-md)">升级专业版</span>
                     </div>
-                    <p class="text-sm text-2" style="margin-top:4px">解除每周打招呼额度上限,功能与免费版一致,只是跑得更尽兴。</p>
+                    <p class="text-sm text-2" style="margin-top:4px">升级后解除每周打招呼上限,其余功能与免费版完全一致。</p>
                   </span>
-                  <span class="price-tag">最受欢迎</span>
+                  <span class="price-tag">推荐年付</span>
                 </div>
 
                 <div class="price-cycle" id="priceCycle" role="radiogroup" aria-label="选择计费周期">
-                  <div class="cycle-opt is-active" data-cycle="year" role="radio" tabindex="0" aria-checked="true">
+                  <div class="cycle-opt is-active" data-cycle="year" role="radio" tabindex="0" aria-checked="true" aria-label="年付 999 元,原价 1788 元,折合每月 83 元,一次省两个月">
                     <span class="grow">
                       <span class="co-cycle">年付</span>
                       <div class="co-sub">折合 ¥83/月 · 一次省两个月</div>
                     </span>
                     <span class="row" style="align-items:baseline">
                       <span class="co-price">¥999</span>
-                      <span class="co-was">原价 ¥1788</span>
+                      <span class="co-was" aria-hidden="true">原价 ¥1788</span>
                     </span>
                   </div>
-                  <div class="cycle-opt" data-cycle="month" role="radio" tabindex="-1" aria-checked="false">
+                  <div class="cycle-opt" data-cycle="month" role="radio" tabindex="-1" aria-checked="false" aria-label="月付 149 元,按月续费随时可停">
                     <span class="grow">
                       <span class="co-cycle">月付</span>
                       <div class="co-sub">按月续费,随时可停</div>
@@ -438,7 +451,7 @@
                   <div class="qr-box" aria-hidden="true"></div>
                   <div class="qr-cap">收款码已生成,请用 <b id="payQrChannel" class="text-fg">微信</b> 扫码支付 <span id="payQrPrice" class="tabular">¥999</span></div>
                 </div>
-                <div class="text-xs text-muted" style="margin-top:var(--space-3);text-align:center">下单即开通,无需激活码 · 7 天无理由退款 · 订阅制让我们持续守护账号安全节奏,让助手稳稳帮你跑</div>
+                <div class="text-xs text-muted" style="margin-top:var(--space-3);text-align:center">下单即开通,无需激活码 · 支持 7 天无理由退款</div>
               </section>
 
               <!-- 专业版:对比表降为可折叠「查看权益明细」-->
@@ -448,6 +461,7 @@
                   查看权益明细
                 </summary>
                 <table class="compare" style="margin-top:var(--space-3)">
+                  <colgroup><col style="width:40%" /><col style="width:30%" /><col style="width:30%" /></colgroup>
                   <thead>
                     <tr><th>能力</th><th class="col-c">免费版</th><th class="col-pro">你的专业版</th></tr>
                   </thead>
@@ -472,8 +486,8 @@
                 <!-- 免费版:本周 vs 上周对比 -->
                 <div class="free-only">
                   <div class="row" style="align-items:baseline;gap:var(--space-2)">
-                    <span class="text-2xl w-strong text-fg tabular" style="letter-spacing:-0.02em">442</span>
-                    <span class="text-sm text-muted">次 · 近 7 日打招呼</span>
+                    <span class="w-strong text-fg tabular" style="font-size:var(--text-xl);letter-spacing:-0.02em">442</span>
+                    <span class="text-sm text-muted">次 · 近 7 日打招呼总数(含额度外)</span>
                     <span class="badge badge-success" style="margin-left:var(--space-2)">较上周 +12%</span>
                   </div>
                   <div class="text-xs text-muted" style="margin-top:var(--space-2)">上周同期 395 次 · 按你设的节奏稳稳在跑</div>
@@ -481,7 +495,7 @@
                 <!-- 专业版用量 -->
                 <div class="pro-only">
                   <div class="row" style="align-items:baseline;gap:var(--space-2)">
-                    <span class="text-2xl w-strong text-fg tabular" style="letter-spacing:-0.02em">1,840</span>
+                    <span class="w-strong text-fg tabular" style="font-size:var(--text-xl);letter-spacing:-0.02em">1,840</span>
                     <span class="text-sm text-muted">次 · 本月打招呼</span>
                     <span class="badge badge-accent" style="margin-left:var(--space-2)">不限额度</span>
                   </div>
@@ -557,7 +571,7 @@
                   <h3>还没有订单</h3>
                   <p>升级专业版后,这里会显示你的订单记录,支持随时申请电子发票。</p>
                   <div class="empty-actions">
-                    <a class="btn btn-primary btn-sm" href="#planPrice">去升级</a>
+                    <a class="btn btn-ghost btn-sm" href="#planPrice">了解专业版</a>
                   </div>
                 </div>
               </div>
@@ -599,31 +613,7 @@
                 <!-- 虚线空槽位(呼应 settings)-->
                 <div class="device-slot free-only" style="margin-bottom:var(--space-4)">
                   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
-                  <span class="text-sm">升级专业版可再绑定 1 台设备</span>
-                </div>
-              </div>
-            </section>
-
-            <!-- ⑥ 底部:账号与本机安全(与上 5 区统一 sec-title 节奏,纳入锚点)-->
-            <section id="security" aria-label="账号与本机安全">
-              <div class="sec-title">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                <h2>账号与本机安全</h2>
-              </div>
-              <div class="card danger-zone">
-                <div class="danger-row">
-                  <span class="dr-text">
-                    <span class="dr-title">退出登录</span>
-                    <span class="dr-sub">退出云端账号(手机号)。本地候选人 / 简历不受影响,仅退出账号,下次用手机号 + 验证码重新登录即可。</span>
-                  </span>
-                  <button class="btn btn-secondary" type="button" data-open-modal="logoutModal">退出登录</button>
-                </div>
-                <div class="danger-row">
-                  <span class="dr-text">
-                    <span class="dr-title">重置本机解锁密码</span>
-                    <span class="dr-sub">解锁密码是本机隐私锁,只在这台电脑、防他人翻看。忘记时用云端账号重新设置,不影响已保存的数据。</span>
-                  </span>
-                  <a class="btn btn-ghost" href="unlock.html?reset=1">重置解锁密码</a>
+                  <span class="text-sm">免费版可登录 1 台设备 · 专业版 2 台</span>
                 </div>
               </div>
             </section>
@@ -633,25 +623,18 @@
           <!-- ════ 右栏:320px sticky 摘要卡 ════ -->
           <aside class="acc-summary">
             <section class="card card-pad">
-              <div class="summary-head">
-                <span class="avatar avatar-lg avatar-round avatar-ring c1" aria-hidden="true">王</span>
-                <span class="sh-main">
-                  <span class="sh-name">王超</span>
-                  <div style="margin-top:4px">
-                    <span class="badge badge-neutral free-only">免费版</span>
-                    <span class="badge badge-accent pro-only">专业版</span>
-                  </div>
-                </span>
-              </div>
+              <!-- 右栏 =「速览 + 行动」卡:去身份头像(身份唯一权威落点在左侧账号卡),退回辅助层级,不再是与左主列并列的「第二张名片」-->
+              <div class="summary-cap free-only">本周速览</div>
+              <div class="summary-cap pro-only">我的专业版</div>
 
-              <!-- 免费版:本周用量小进度 + 升级 CTA(常驻,价值随时可见)-->
+              <!-- 免费版:本周额度「中性镜像」(权威强焦点在会员区 usage-hero;此处不带 warn 描色,只作随滚动可见的速览)+ 常驻升级 CTA -->
               <div class="free-only">
-                <div class="summary-metric quota--warn" style="margin-top:var(--space-5)">
+                <div class="summary-metric" style="margin-top:var(--space-3)">
                   <div class="progress-row">
                     <span class="progress-label">本周免费打招呼</span>
                     <span class="progress-value tabular">92 / 100</span>
                   </div>
-                  <div class="progress warn" role="progressbar" aria-valuenow="92" aria-valuemin="0" aria-valuemax="100" aria-label="本周免费额度">
+                  <div class="progress" aria-hidden="true">
                     <span class="bar" style="width:92%"></span>
                   </div>
                   <div class="text-xs text-muted" style="margin-top:var(--space-2)">每周一重置 · 剩余 8 次</div>
@@ -665,7 +648,7 @@
 
               <!-- 专业版:权益概览 + 续费(收敛)-->
               <div class="pro-only">
-                <div class="summary-metric" style="margin-top:var(--space-5)">
+                <div class="summary-metric" style="margin-top:var(--space-3)">
                   <div class="row" style="justify-content:space-between">
                     <span class="text-sm text-2">本月打招呼</span>
                     <span class="text-sm w-strong text-fg tabular">1,840 次</span>
@@ -761,9 +744,9 @@
       </div>
       <div class="modal-body">
         <div class="price-cycle" role="radiogroup" aria-label="选择续费周期">
-          <div class="cycle-opt is-active" role="radio" tabindex="0" aria-checked="true">
+          <div class="cycle-opt is-active" role="radio" tabindex="0" aria-checked="true" aria-label="续费一年 999 元,原价 1788 元,折合每月 83 元">
             <span class="grow"><span class="co-cycle">续费一年</span><div class="co-sub">折合 ¥83/月</div></span>
-            <span class="row" style="align-items:baseline"><span class="co-price">¥999</span><span class="co-was">原价 ¥1788</span></span>
+            <span class="row" style="align-items:baseline"><span class="co-price">¥999</span><span class="co-was" aria-hidden="true">原价 ¥1788</span></span>
           </div>
         </div>
         <div class="pay-row" style="margin-top:var(--space-4)">
@@ -836,7 +819,11 @@
           var id = tab.getAttribute("data-anchor");
           var target = document.getElementById(id);
           if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
-          anchorTabs.forEach(function (t) { t.classList.toggle("is-active", t === tab); });
+          anchorTabs.forEach(function (t) {
+            var on = t === tab;
+            t.classList.toggle("is-active", on);
+            if (on) t.setAttribute("aria-current", "true"); else t.removeAttribute("aria-current");
+          });
         });
       });
       // 锚点离顶吸附时补一道阴影做层叠分层(玻璃 page-head 之下)
@@ -859,7 +846,7 @@
       }
 
       // 滚动时根据可见分区同步锚点高亮
-      var sections = ["account", "membership", "usage", "orders", "devices", "security"]
+      var sections = ["account", "membership", "usage", "orders", "devices"]
         .map(function (id) { return document.getElementById(id); })
         .filter(Boolean);
       if ("IntersectionObserver" in window && sections.length) {
@@ -867,7 +854,11 @@
           entries.forEach(function (en) {
             if (!en.isIntersecting) return;
             var id = en.target.id;
-            anchorTabs.forEach(function (t) { t.classList.toggle("is-active", t.getAttribute("data-anchor") === id); });
+            anchorTabs.forEach(function (t) {
+              var on = t.getAttribute("data-anchor") === id;
+              t.classList.toggle("is-active", on);
+              if (on) t.setAttribute("aria-current", "true"); else t.removeAttribute("aria-current");
+            });
           });
         }, { rootMargin: "-20% 0px -70% 0px", threshold: 0 });
         sections.forEach(function (s) { io.observe(s); });
@@ -980,7 +971,12 @@
           setTimeout(function () {
             b.disabled = false; b.innerHTML = orig;
             var modal = b.closest(".modal-overlay");
-            if (modal) { modal.hidden = true; modal.setAttribute("aria-hidden", "true"); }
+            // 复用 app.js 的 closeModal:恢复触发焦点 + 解绑 keydown 监听(避免焦点陷阱泄漏)
+            if (modal && window.AppShell && typeof window.AppShell.closeModal === "function") {
+              window.AppShell.closeModal(modal);
+            } else if (modal) {
+              modal.hidden = true; modal.setAttribute("aria-hidden", "true");
+            }
             toast("续费成功,有效期顺延至 2028-05-30", "on");
           }, 1200);
         });

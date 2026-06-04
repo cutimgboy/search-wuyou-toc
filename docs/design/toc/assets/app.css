@@ -1483,15 +1483,21 @@ th.sortable:hover { color: var(--fg-2); }
   width: 100%;
   border-collapse: collapse;
   font-size: var(--text-sm);
+  table-layout: fixed;
 }
 .compare th, .compare td {
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--border-soft);
   text-align: left;
+  vertical-align: middle; /* 长值换行(如「不限(受 BOSS 平台每日上限)」)时与同行单行单元格垂直居中对齐 */
 }
 .compare .feat { color: var(--fg-2); font-weight: var(--weight-emphasis); }
 .compare .col-c   { text-align: center; color: var(--muted); }
-.compare .col-pro { text-align: center; background: var(--accent-weak); color: var(--accent-text); font-weight: var(--weight-emphasis); }
+.compare .col-pro { text-align: center; background: var(--accent-weak); color: var(--accent-text); font-weight: var(--weight-emphasis); line-height: var(--leading-snug); }
+/* 勾/叉:用块级 flex + justify-content:center 把 block SVG(全局 svg{display:block})钉在单元格水平中点。
+   不依赖 td 的 text-align:center(inline-flex 方案在某些渲染下仍会左偏),这是最稳的居中方式。 */
+.compare .ic-yes,
+.compare .ic-no  { display: flex; align-items: center; justify-content: center; }
 .compare .ic-yes { color: var(--success); }
 .compare .ic-no  { color: var(--meta); }
 /* Price cards */
@@ -1587,7 +1593,8 @@ body.is-safe .safe-card .safe-icon {
 /* ── Responsive: personal-center grid collapses earlier than the shell ─── */
 @media (max-width: 1080px) {
   .acc-grid { grid-template-columns: 1fr; }
-  .acc-summary { position: static; }
+  /* 右栏「速览」去身份后,内容 = 会员区 usage-hero 的镜像;单列塌缩时若堆到正文末尾会与 hero 额度条上下重复,故隐藏(额度权威源由 hero 承载)。固定 1180 viewport 下此断点基本不触发,属防御性收口。 */
+  .acc-summary { display: none; }
 }
 
 /* ════════════════════════════════════════════════════════════════════════
