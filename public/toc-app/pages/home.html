@@ -86,6 +86,18 @@
     .ai-recap .ar-text { font-size: var(--text-sm); color: var(--fg-2); line-height: var(--leading-snug); }
     .ai-recap .ar-text b { color: var(--fg); font-weight: var(--weight-emphasis); }
 
+    /* ── 自动复聊小结(口径独立于打招呼配额:复聊每天上限 50,不进打招呼进度环;真实今日聚合待 toc-api 注入)── */
+    .rechat-recap { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface-2); text-decoration: none; transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-base) var(--ease-standard); }
+    .rechat-recap:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+    .rechat-recap .rr-icon { width: 30px; height: 30px; flex-shrink: 0; border-radius: var(--radius-sm); background: var(--accent-weak); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center; }
+    .rechat-recap .rr-icon .icon { width: 16px; height: 16px; }
+    .rechat-recap .rr-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .rechat-recap .rr-title { font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--fg-2); }
+    .rechat-recap .rr-line { font-size: var(--text-sm); color: var(--fg-2); }
+    .rechat-recap .rr-line b { color: var(--fg); font-weight: var(--weight-emphasis); font-variant-numeric: tabular-nums; }
+    .rechat-recap .rr-sub { font-size: var(--text-xs); color: var(--meta); }
+    .rechat-recap .rr-go { width: 16px; height: 16px; color: var(--muted); flex-shrink: 0; align-self: center; }
+
     /* ── 过期 banner(默认不渲染,仅 JS 注入到 page-head 下方,sticky)── */
     #bannerSlot { position: sticky; top: 0; z-index: 20; }
 
@@ -365,6 +377,20 @@
                   </div>
                   <p class="text-muted text-xs quota-text" id="quotaHint" style="margin-top:6px">余量充足,助手会按节奏慢慢用</p>
                 </div>
+
+                <!-- 自动复聊小结:真实今日聚合(今天顶了N人/M人到上限停/拿简历K)待 toc-api 从 rechat_* 事件聚合后
+                     注入 #rechatRecapLine;当前降级文案不显示假数字,与「等你回复」人工口径分开。 -->
+                <a class="rechat-recap" href="logs.html">
+                  <span class="rr-icon" aria-hidden="true">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+                  </span>
+                  <span class="rr-main">
+                    <span class="rr-title">自动复聊 · 替你盯没回的人</span>
+                    <span class="rr-line" id="rechatRecapLine">聊过、一直没回的人,助手会按你设的节奏自动再顶几次,到上限就停。</span>
+                    <span class="rr-sub">明细看运行记录 →</span>
+                  </span>
+                  <svg class="icon rr-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                </a>
 
                 <div class="prog-stat">
                   <span class="ps-num">0</span>

@@ -2490,6 +2490,36 @@
     let title = readableEventType(type);
     let kind = 'info';
 
+    // 复聊/消红点事件:rechat_* 与 inbox_drain 翻成人话。必须 early return —— 否则下方
+    // key.includes('resume')/'skip'/'candidate' 泛化分支会吞掉它们。(candidate_evaluated/
+    // candidate_skipped 非 rechat_ 前缀,仍由 candidate 泛化分支处理为「发现候选人」,符合预期。)
+    if (key.startsWith('rechat_') || key.includes('inbox_drain')) {
+      let rcStage = '复聊';
+      let rcTitle = '复聊处理';
+      let rcKind = 'active';
+      if (key.includes('phase_started') || key.includes('queue_built')) { rcTitle = '开始复聊'; rcKind = 'active'; }
+      else if (key.includes('phase_completed')) { rcTitle = '复聊完成'; rcKind = 'ok'; }
+      else if (key.includes('consecutive_skip')) { rcTitle = '已连续顶到上限，先停'; rcKind = 'skip'; }
+      else if (key.includes('interactions_skipped_no_candidate_reply')) { rcTitle = '还没回的人只先顶一下，不催简历'; rcKind = 'skip'; }
+      else if (key.includes('info_collected_skip') || key.includes('filter_skipped')) { rcTitle = '已拿到信息，跳过'; rcKind = 'skip'; }
+      else if (key.includes('skipped_off_hours')) { rcTitle = '非活跃时段，暂不复聊'; rcKind = 'skip'; }
+      else if (key.includes('daily_limit_reached')) { rcTitle = '今日复聊已到上限'; rcKind = 'skip'; }
+      else if (key.includes('max_threads_reached')) { rcTitle = '本轮处理量已满，下次继续'; rcKind = 'skip'; }
+      else if (key.includes('resume_not_downloaded') || key.includes('resume_attachment_not_ready')) { rcTitle = '简历还没到，稍后再看'; rcKind = 'skip'; }
+      else if (key.includes('unknown_job_skipped')) { rcStage = '处理新回复'; rcTitle = '未知职位会话，仅消红点'; rcKind = 'skip'; }
+      else if (key.includes('empty')) { rcTitle = '本轮没有需要复聊的人'; rcKind = 'info'; }
+      else if (key.includes('error')) { rcTitle = '复聊执行异常'; rcKind = 'error'; }
+      else if (key.includes('checkpoint') || key.includes('warning')) { rcTitle = '复聊进行中'; rcKind = 'info'; }
+      return {
+        className: `is-${rcKind}`,
+        icon: rcKind === 'error' ? '!' : rcKind === 'skip' ? '–' : rcKind === 'active' ? '•' : '✓',
+        stage: rcStage,
+        title: rcTitle,
+        subtitle: summary.text || '暂无更多说明，可打开原始记录查看本机事件明细。',
+        reason: summary.reason
+      };
+    }
+
     if (key.includes('llm_error') || (key.includes('llm') && (key.includes('error') || key.includes('fail')))) {
       stage = 'AI';
       title = 'AI 判断失败';
@@ -2610,6 +2640,17 @@
     setText('#runTypeAllCount', String(items.length));
   }
 
+  // run-card 标题:followup/inbox_drain → 处理新回复;rechat → 复聊;reconcile → 对账;
+  // source 等显示岗位名。live run-card 无 type-pill,故把 mode 语义并进标题(规格 §5 mode 映射红线);
+  // inbox_drain 的 job_name 是占位 ownerJob,故对这些 mode 让标签优先于 job_name。
+  function runCardLabel(r) {
+    const m = String(r?.mode || '').toLowerCase();
+    if (m === 'followup' || m === 'inbox_drain') return '处理新回复';
+    if (m === 'rechat') return '复聊 · 替你盯没回的人';
+    if (m === 'reconcile') return '对账';
+    return r?.job_name || r?.run_key || '寻源';
+  }
+
   async function hydrateLogs() {
     if (page !== 'logs') return;
     wireLogsStaticPreviewControlsUnavailable('#loadMoreBtn', '当前页面只展示本机真实运行记录，不能加载静态预览内容。');
@@ -2623,7 +2664,7 @@
     if (scroll) {
       scroll.innerHTML = '<div class="run-day-label">本机运行记录</div>' + items.map((r) => {
         const active = String(r.id) === String(selectedRun?.id);
-        return `<button class="run-card ${active ? 'is-active' : ''}" type="button" data-run-id="${r.id}" aria-selected="${active}"><div class="run-top"><span class="badge ${badgeClass(r.status)}">${html(statusLabel(r.status))}</span><span class="run-time">${html(formatDate(r.created_at))}</span></div><div class="run-job">${html(r.job_name || r.mode || r.run_key)}</div><div class="run-summary"><span class="num-strong">${Number(r.event_count || 0)}</span> 事件 · <span class="num-strong">${Number(r.candidate_count || 0)}</span> 候选人</div></button>`;
+        return `<button class="run-card ${active ? 'is-active' : ''}" type="button" data-run-id="${r.id}" aria-selected="${active}"><div class="run-top"><span class="badge ${badgeClass(r.status)}">${html(statusLabel(r.status))}</span><span class="run-time">${html(formatDate(r.created_at))}</span></div><div class="run-job">${html(runCardLabel(r))}</div><div class="run-summary"><span class="num-strong">${Number(r.event_count || 0)}</span> 事件 · <span class="num-strong">${Number(r.candidate_count || 0)}</span> 候选人</div></button>`;
       }).join('') || '<div class="empty"><h3>暂无运行记录</h3><p>BOSS 自动化回调后会显示在这里。</p></div>';
       scroll.addEventListener('click', async (event) => {
         const card = event.target.closest('[data-run-id]');

@@ -418,6 +418,51 @@
                     </p>
                   </div>
                 </div>
+
+                <!-- 自动复聊:并进同一条自动循环(原 toB followup-loop 的「最多连续复聊次数 / 复聊扫描天数」收进 toC)。串行浏览器下批量扫沟通页跑,不逐个手点候选人。 -->
+                <div class="card-pad safe-card" style="background:var(--surface-2); border:1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-4);">
+                  <span class="safe-icon" aria-hidden="true">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                  </span>
+                  <div class="grow stack-1">
+                    <div class="row-between">
+                      <span class="w-strong text-fg">自动复聊没回的人</span>
+                      <label class="switch" title="自动复聊">
+                        <input type="checkbox" id="rechatSwitch" checked aria-describedby="rechatDesc">
+                        <span class="track"><span class="thumb"></span></span>
+                      </label>
+                    </div>
+                    <p class="text-sm text-muted" id="rechatDesc">
+                      聊过但一直没回的候选人,助手会在你设的天数内、按同一条安全节奏自动再跟几次;到次数上限就停,绝不刷屏骚扰。
+                    </p>
+                    <div class="row" style="gap:var(--space-5); flex-wrap:wrap; margin-top:var(--space-2)">
+                      <div class="stack-1">
+                        <span class="field-label">最多连续复聊</span>
+                        <div class="row" style="gap:var(--space-2); align-items:baseline">
+                          <select class="select" id="rechatRounds" aria-label="最多连续复聊次数" style="width:auto">
+                            <option>1</option><option>2</option><option selected>3</option><option>5</option>
+                          </select>
+                          <span class="text-sm text-muted">次后停</span>
+                        </div>
+                      </div>
+                      <div class="stack-1">
+                        <span class="field-label">复聊扫描范围</span>
+                        <div class="row" style="gap:var(--space-2); align-items:baseline">
+                          <span class="text-sm text-muted">最近</span>
+                          <select class="select" id="rechatDays" aria-label="复聊扫描天数" style="width:auto">
+                            <option>3</option><option selected>7</option><option>14</option><option>30</option>
+                          </select>
+                          <span class="text-sm text-muted">天内没回的</span>
+                        </div>
+                      </div>
+                    </div>
+                    <!-- 诚实交代不可配置的常量(每日上限50/同时段/沉默者只顶不催简历),与后端 followup-loop 行为对齐 -->
+                    <p class="text-xs text-muted" style="margin-top:var(--space-3); display:flex; align-items:flex-start; gap:6px; line-height:var(--leading-snug)">
+                      <svg class="icon" style="width:14px;height:14px;flex-shrink:0;margin-top:1px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+                      <span>复聊和找人在你设的同一时间段里跑,每天最多 50 条;具体要简历 / 换电话 / 换微信,在每个职位的「配置寻源 · 拿到人之后」里设。不占用上面「每天找人」的额度。</span>
+                    </p>
+                  </div>
+                </div>
               </div>
             </section>
           </div>
