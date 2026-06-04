@@ -180,13 +180,30 @@ test('TOC settings page exposes LLM configuration and maps it to runtime setting
   const llmSection = settings.slice(settings.indexOf('id="spanel-llm"'), settings.indexOf('id="spanel-data"'));
 
   assert.match(llmSection, /LLM 配置/);
+  assert.match(llmSection, /沿用首次安装的 AI 模型配置/);
   assert.match(llmSection, /id="llm-base"/);
   assert.match(llmSection, /id="llm-model"/);
   assert.match(llmSection, /id="api-key"/);
-  assert.match(llmSection, /deepseek-chat/);
+  assert.match(llmSection, /https:\/\/your-llm-endpoint\.example\.com\/v1/);
+  assert.match(llmSection, /your-model-name/);
+  assert.match(llmSection, /留空则沿用已保存密钥/);
+  assert.match(llmSection, /测试并保存/);
+  assert.doesNotMatch(llmSection, /DeepSeek V3|deepseek-chat\\(推荐\\)|platform\\.deepseek\\.com/);
   assert.ok(apiScript.includes('function normalizeLlmModelName'));
   assert.ok(apiScript.includes("llm_base_url: payload.apiBase"));
   assert.ok(apiScript.includes("llm_model: payload.model"));
+});
+
+test('TOC settings LLM fields save only through explicit test-and-save action', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const saveSection = apiScript.slice(apiScript.indexOf('function wireSettingsSave'), apiScript.indexOf('function applySettingsNickname'));
+  const testSection = apiScript.slice(apiScript.indexOf('function wireSettingsLlmTest'), apiScript.indexOf('function wireSettingsBossConnection'));
+
+  assert.equal(saveSection.includes("llmModel.addEventListener('change'"), false);
+  assert.equal(saveSection.includes("llmBase.addEventListener('change'"), false);
+  assert.equal(saveSection.includes("apiKey.addEventListener('change'"), false);
+  assert.ok(testSection.includes('测试并保存中…'));
+  assert.ok(testSection.includes('保存后会用于自动寻源评分'));
 });
 
 test('TOC API binding suppresses onboarding prototype handlers for real setup actions', () => {

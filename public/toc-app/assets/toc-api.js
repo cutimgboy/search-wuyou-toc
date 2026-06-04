@@ -1542,6 +1542,7 @@
     if (llmModel && settings.llm_model) llmModel.value = normalizeLlmModelName(settings.llm_model);
     const llmBase = $('#llm-base');
     if (llmBase && (settings.llm_base_url || settings.llm_api_base)) llmBase.value = settings.llm_base_url || settings.llm_api_base;
+    updateSettingsLlmSummary(settings);
     const dataPanel = $('#settings-data-summary');
     if (dataPanel) dataPanel.textContent = `本机 SQLite：${status.counts.jobs} 个职位、${status.counts.candidates} 位候选人、${status.counts.runs} 条运行记录。`;
     setText('#data-candidate-count', status.counts.candidates || 0);
@@ -1564,24 +1565,21 @@
       nick.dataset.tocBound = '1';
       wireSettingsNicknameSave(nick);
     }
-    const llmModel = $('#llm-model');
-    if (llmModel && !llmModel.dataset.tocBound) {
-      llmModel.dataset.tocBound = '1';
-      llmModel.addEventListener('change', () => saveSettings({ llm_model: normalizeLlmModelName(llmModel.value) }));
+  }
+
+  function updateSettingsLlmSummary(settings = {}) {
+    const summary = $('#llm-config-summary');
+    if (!summary) return;
+    const apiBase = settings.llm_base_url || settings.llm_api_base || '';
+    const model = settings.llm_model || '';
+    if (!apiBase && !model) {
+      summary.textContent = '尚未读取到已保存配置，请按首次安装 Step 3 的信息填写后测试并保存。';
+      return;
     }
-    const llmBase = $('#llm-base');
-    if (llmBase && !llmBase.dataset.tocBound) {
-      llmBase.dataset.tocBound = '1';
-      llmBase.addEventListener('change', () => saveSettings({ llm_base_url: llmBase.value }));
-    }
-    const apiKey = $('#api-key');
-    if (apiKey && !apiKey.dataset.tocBound) {
-      apiKey.dataset.tocBound = '1';
-      apiKey.addEventListener('change', () => {
-        const value = apiKey.value.trim();
-        if (value) saveSettings({ llm_api_key: value });
-      });
-    }
+    const parts = [];
+    if (model) parts.push(`模型 ${model}`);
+    if (apiBase) parts.push(`接口 ${apiBase}`);
+    summary.textContent = `已沿用首次配置：${parts.join(' · ')}。如需更换，只修改下面字段并点击测试并保存。`;
   }
 
   function applySettingsNickname(value) {
@@ -1786,8 +1784,8 @@
       event.stopImmediatePropagation();
       const oldText = button.textContent;
       button.disabled = true;
-      button.textContent = '测试中…';
-      setInlineStatus('#llm-test-result', 'busy', '正在发送真实连通性测试…');
+      button.textContent = '测试并保存中…';
+      setInlineStatus('#llm-test-result', 'busy', '正在发送真实连通性测试，成功后保存到本机…');
       const payload = {
         apiBase: llmBase?.value?.trim() || undefined,
         apiKey: apiKey?.value?.trim() || undefined,
@@ -1807,7 +1805,11 @@
           method: 'PATCH',
           body: JSON.stringify(settingsToSave)
         });
-        setInlineStatus('#llm-test-result', 'ok', `连通正常 · ${result.model || payload.model}${result.latencyMs ? ` · ${result.latencyMs}ms` : ''}`);
+        updateSettingsLlmSummary({
+          llm_base_url: payload.apiBase,
+          llm_model: payload.model
+        });
+        setInlineStatus('#llm-test-result', 'ok', `连通正常 · ${result.model || payload.model}${result.latencyMs ? ` · ${result.latencyMs}ms` : ''} · 保存后会用于自动寻源评分`);
       } catch (error) {
         console.warn('[toc-api] llm test failed', error);
         setInlineStatus('#llm-test-result', 'warn', '测试失败，请检查接口地址、模型和密钥');

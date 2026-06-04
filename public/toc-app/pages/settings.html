@@ -404,7 +404,7 @@
       <div class="page-head">
         <div class="page-title">
           <h1>设置</h1>
-          <span class="page-sub">改动自动保存 · 部分操作需在弹窗中确认</span>
+          <span class="page-sub">昵称自动保存 · LLM 需测试后保存 · 敏感操作需确认</span>
         </div>
       </div>
 
@@ -646,53 +646,50 @@
             <!-- ── LLM 配置 / AI 评分 ─────────────────────────────────── -->
             <section class="settings-panel" id="spanel-llm" data-spanel="llm" role="tabpanel" aria-labelledby="stab-llm" tabindex="0" aria-label="LLM 配置与 AI 评分设置">
               <h2>LLM 配置</h2>
-              <p class="panel-lead">先在这里填写模型接口、模型名和 API Key。自动打招呼会用 LLM 判断候选人是否匹配；未配置时不会继续发送招呼。</p>
+              <p class="panel-lead">沿用首次安装的 AI 模型配置。这里只做查看、修改和连通性验证；自动寻源会使用同一套 LLM 接口评估候选人。</p>
 
               <div class="panel set-card">
                 <div class="set-card-head ic-ai">
                   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a4 4 0 0 0-4 4 3.5 3.5 0 0 0-2 6.4A3.5 3.5 0 0 0 9 19a3 3 0 0 0 6 0 3.5 3.5 0 0 0 3-5.6A3.5 3.5 0 0 0 16 7a4 4 0 0 0-4-4Z"/></svg>
-                  <span class="section-label">接口、模型与密钥</span>
+                  <span class="section-label">首次设置中的 AI 模型配置</span>
+                </div>
+                <div class="banner banner-info" style="margin:0 0 var(--space-3)">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16v-5"/><path d="M12 8h.01"/><circle cx="12" cy="12" r="9"/></svg>
+                  <div class="banner-body">
+                    <strong>当前配置</strong>
+                    <span class="text-sm" id="llm-config-summary">正在读取本机已保存的 LLM 配置…</span>
+                  </div>
                 </div>
 
                 <div class="set-row">
                   <div class="set-main">
                     <div class="set-label">接口地址</div>
-                    <div class="set-desc">填写 OpenAI 兼容接口地址。DeepSeek 默认使用官方地址；如果走代理或自建网关,改这里。</div>
+                    <div class="set-desc">与首次安装 Step 3 一致：请填写客户自有、可控的 OpenAI 兼容接口地址，以 /v1 结尾。</div>
                   </div>
                   <div class="set-aside">
-                    <input class="input w-input-lg" id="llm-base" type="text" value="https://api.deepseek.com/v1" aria-label="LLM 接口地址" />
+                    <input class="input w-input-lg" id="llm-base" type="text" placeholder="https://your-llm-endpoint.example.com/v1" aria-label="LLM 接口地址" />
                   </div>
                 </div>
 
                 <div class="set-row">
                   <div class="set-main">
-                    <div class="set-label">评分模型</div>
-                    <div class="set-desc">推荐 DeepSeek V3。也可以直接输入或选择你的服务商支持的 OpenAI 兼容模型名。</div>
+                    <div class="set-label">模型名称</div>
+                    <div class="set-desc">填写首次安装时使用的模型名，或你的 OpenAI 兼容服务商提供的模型名。</div>
                   </div>
                   <div class="set-aside">
-                    <select class="select w-input-md" id="llm-model" aria-label="选择评分模型">
-                      <option value="deepseek-chat" selected>DeepSeek V3 / deepseek-chat(推荐)</option>
-                      <option value="deepseek-reasoner">DeepSeek R1 / deepseek-reasoner</option>
-                      <option value="qwen-max">通义千问 / qwen-max</option>
-                      <option value="glm-4-plus">智谱 / glm-4-plus</option>
-                      <option value="moonshot-v1-128k">Kimi / moonshot-v1-128k</option>
-                      <option value="gpt-4o-mini">OpenAI GPT-4o mini</option>
-                    </select>
+                    <input class="input w-input-md" id="llm-model" type="text" placeholder="your-model-name" aria-label="模型名称" />
                   </div>
                 </div>
 
                 <div class="set-row">
                   <div class="set-main">
-                    <div class="set-label">模型密钥</div>
-                    <div class="set-desc">
-                      <a class="link" href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">从服务商网站获取</a>。
-                      加密保存在你这台 Mac 的钥匙串里。
-                    </div>
+                    <div class="set-label">接口密钥</div>
+                    <div class="set-desc">密钥只保存在本机。已经配置过时可以留空，测试并保存会沿用已保存密钥；需要更换时再输入新密钥。</div>
                   </div>
                   <div class="set-aside">
                     <div class="secret-field">
-                      <input class="input" id="api-key" type="password" placeholder="输入 API Key" aria-label="模型密钥" autocomplete="off" />
-                      <button class="secret-toggle" id="api-key-toggle" type="button" aria-label="显示 / 隐藏 模型密钥" aria-pressed="false">
+                      <input class="input" id="api-key" type="password" placeholder="留空则沿用已保存密钥" aria-label="接口密钥" autocomplete="off" />
+                      <button class="secret-toggle" id="api-key-toggle" type="button" aria-label="显示 / 隐藏 接口密钥" aria-pressed="false">
                         <svg class="icon" id="eye-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
                       </button>
                     </div>
@@ -702,12 +699,12 @@
                 <!-- 连通性测试上移紧贴密钥行,结果内联 -->
                 <div class="set-row">
                   <div class="set-main">
-                    <div class="set-label">连通性测试</div>
-                    <div class="set-desc">发一条最小请求,验证密钥能不能用,不消耗评分额度。</div>
+                    <div class="set-label">测试并保存</div>
+                    <div class="set-desc">发一条最小请求验证接口。测试通过后才写入本机设置，避免误改后直接影响自动寻源。</div>
                   </div>
                   <div class="set-aside">
                     <span class="inline-status" id="llm-test-result" role="status" aria-live="polite"></span>
-                    <button class="btn btn-secondary btn-sm" id="llm-test" type="button">测试一下</button>
+                    <button class="btn btn-primary btn-sm" id="llm-test" type="button">测试并保存</button>
                   </div>
                 </div>
 
@@ -718,7 +715,7 @@
                     OpenAI 兼容接口说明
                   </button>
                   <div class="advanced-body" id="llm-adv-body" hidden>
-                    <p class="field-hint">接口需要兼容 OpenAI Chat Completions；系统会请求 <code>/chat/completions</code>。保存前请点“测试一下”，测试通过后配置会写入本机运行时。</p>
+                    <p class="field-hint">接口需要兼容 OpenAI Chat Completions；系统会请求 <code>/chat/completions</code>。如果你的网关地址已经包含 <code>/v1</code>，这里保持和首次安装时一致即可。</p>
                   </div>
                 </div>
               </div>
