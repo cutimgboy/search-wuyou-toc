@@ -1142,8 +1142,7 @@
         .map((e) => `<div class="msg system"><span class="msg-time">${html(formatDate(e.t))}</span><div>${html(e.text)}</div></div>`).join('') || '<div class="msg system">暂无沟通记录</div>';
     }
     wireCandidateDetailResumeActions(item, detail.attachments || []);
-    wireCandidateDetailManualActions();
-    wireCandidateDetailManualReplyUnavailable('#manualReply, #manualSend', '当前详情页不支持手动发送 BOSS 消息；请通过自动跟进流程或 BOSS 工作台完成真实回复。');
+    /* 打招呼/要简历/手动接管已从详情页移除(归 source/followup 自动循环);标记不合适的桩提示由页面内联 JS 处理,真接线待 guard-status 后端就绪 */
     await wireCandidateDetailPager(id);
   }
 

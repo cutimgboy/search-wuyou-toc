@@ -1477,15 +1477,20 @@ th.sortable:hover { color: var(--fg-2); }
   width: 100%;
   border-collapse: collapse;
   font-size: var(--text-sm);
+  table-layout: fixed; /* 配合 colgroup 让两数据列等宽,长文换行不撑列 */
 }
 .compare th, .compare td {
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--border-soft);
   text-align: left;
+  vertical-align: middle; /* 长值换行时与同行单行单元格垂直居中对齐 */
 }
 .compare .feat { color: var(--fg-2); font-weight: var(--weight-emphasis); }
 .compare .col-c   { text-align: center; color: var(--muted); }
-.compare .col-pro { text-align: center; background: var(--accent-weak); color: var(--accent-text); font-weight: var(--weight-emphasis); }
+.compare .col-pro { text-align: center; background: var(--accent-weak); color: var(--accent-text); font-weight: var(--weight-emphasis); line-height: var(--leading-snug); }
+/* 勾/叉:用 flex 居中 block SVG(全局 svg{display:block} 否则脱离 inline 流左偏) */
+.compare .ic-yes,
+.compare .ic-no  { display: flex; align-items: center; justify-content: center; }
 .compare .ic-yes { color: var(--success); }
 .compare .ic-no  { color: var(--meta); }
 /* Price cards */
@@ -1581,7 +1586,8 @@ body.is-safe .safe-card .safe-icon {
 /* ── Responsive: personal-center grid collapses earlier than the shell ─── */
 @media (max-width: 1080px) {
   .acc-grid { grid-template-columns: 1fr; }
-  .acc-summary { position: static; }
+  /* 右栏速览在单列下与会员区重复,隐藏(固定 1180 viewport 基本不触发,防御性) */
+  .acc-summary { display: none; }
 }
 
 /* ════════════════════════════════════════════════════════════════════════
