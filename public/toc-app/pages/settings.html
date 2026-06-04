@@ -350,12 +350,12 @@
         <a class="nav-item" data-nav="jobs" href="jobs.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
           <span>职位</span>
-          <span class="nav-count">6</span>
+          <span class="nav-count">0</span>
         </a>
         <a class="nav-item" data-nav="candidates" href="candidates.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
           <span>候选人</span>
-          <span class="nav-count">128</span>
+          <span class="nav-count">0</span>
         </a>
         <a class="nav-item" data-nav="plans" href="plan.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20V4"/></svg>
@@ -375,7 +375,7 @@
           <span class="avatar avatar-sm avatar-round c1">本</span>
           <span class="grow">
             <span class="account-name">本机用户</span>
-            <span class="account-meta">免费版 · 本周 92/100</span>
+            <span class="account-meta">本机版 · 本地数据</span>
           </span>
           <button class="icon-btn" id="account-menu-btn" type="button" aria-label="账号菜单" aria-haspopup="true" aria-expanded="false" style="width:24px;height:24px" onclick="event.preventDefault();event.stopPropagation();">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
@@ -511,10 +511,10 @@
                   <span class="avatar avatar-lg c2">招</span>
                   <div class="grow">
                     <div class="row" style="gap: var(--space-2)">
-                      <span class="w-strong text-fg" style="font-size: var(--text-md)">招聘者 · 138****6621</span>
+                      <span class="w-strong text-fg" style="font-size: var(--text-md)">BOSS 账号</span>
                       <span class="status-dot running">在线</span>
                     </div>
-                    <div class="text-sm text-muted" style="margin-top: 2px">百融云创信息科技 · 上海 · 上次活跃 2 分钟前</div>
+                    <div class="text-sm text-muted" style="margin-top: 2px">等待本机 BOSS 状态</div>
                   </div>
                   <span class="badge badge-accent"><span class="dot"></span>已绑定</span>
                 </div>
@@ -552,7 +552,7 @@
                 <div class="set-row">
                   <div class="set-main">
                     <div class="set-label text-danger">BOSS 登录已失效</div>
-                    <div class="set-desc">检测到 138****6621 在 14:02 掉线(可能是在别的地方登录了)。自动寻源已暂停,重新登录即可恢复。</div>
+                    <div class="set-desc">当前未检测到可用 BOSS 登录态。自动寻源会暂停，重新登录即可恢复。</div>
                   </div>
                   <div class="set-aside">
                     <button class="btn btn-primary btn-sm" id="boss-fix" type="button">立即重新登录</button>
@@ -771,7 +771,7 @@
                 <div class="set-row">
                   <div class="set-main">
                     <div class="set-label">当前版本</div>
-                    <div class="set-desc">寻源助手 <span class="mono">v1.4.2</span> · build 2026.05.21 · 通道:稳定版</div>
+                    <div class="set-desc">寻源助手本机版 · 版本信息随应用发布包提供</div>
                   </div>
                   <div class="set-aside" id="update-action">
                     <span class="inline-status" id="update-status" role="status" aria-live="polite"></span>
@@ -786,9 +786,9 @@
                 <div class="set-row" id="update-found-row" hidden>
                   <div class="set-main grow">
                     <div class="set-label">
-                      发现新版本 <span class="badge badge-accent">v1.5.0</span>
+                      发现可用更新 <span class="badge badge-accent" id="update-version">待确认</span>
                     </div>
-                    <div class="set-desc">新增:候选人批量 AI 复评、BOSS 沟通话术模板库;修复:夜间窗口偶发重连。约 92 MB。</div>
+                    <div class="set-desc">更新详情将从本机更新接口返回后展示。</div>
                     <div class="update-progress" id="update-progress-wrap" hidden>
                       <div class="progress-row">
                         <span class="progress-label" id="update-progress-label">正在下载…</span>
@@ -839,13 +839,13 @@
                 <div class="set-row" style="flex-direction: column; align-items: stretch; gap: var(--space-3)">
                   <div class="path-note">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
-                    你的数据存在这台 Mac 上
+                    <span id="settings-data-summary">你的数据存在这台 Mac 上</span>
                   </div>
                   <div class="path-box">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px;color:var(--muted);flex-shrink:0"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
                     <span class="tooltip grow">
                       <span class="path-short">~/Library/Application Support/search-boss</span>
-                      <span class="tip">/Users/wangchao/Library/Application Support/search-boss</span>
+                      <span class="tip">~/Library/Application Support/search-boss</span>
                     </span>
                     <button class="btn btn-secondary btn-sm" id="open-dir" type="button">
                       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7"/><path d="M9 7h8v8"/></svg>
@@ -853,9 +853,9 @@
                     </button>
                   </div>
                   <div class="row meta-info text-xs" style="gap: var(--space-4)">
-                    <span class="row" style="gap: 5px"><span class="w-medium text-2">候选人</span> 128</span>
-                    <span class="row" style="gap: 5px"><span class="w-medium text-2">简历文件</span> 96 份 · 214 MB</span>
-                    <span class="row" style="gap: 5px"><span class="w-medium text-2">本地数据库</span> 38 MB</span>
+                    <span class="row" style="gap: 5px"><span class="w-medium text-2">候选人</span> <span id="data-candidate-count">0</span></span>
+                    <span class="row" style="gap: 5px"><span class="w-medium text-2">简历文件</span> <span id="data-resume-count">待统计</span></span>
+                    <span class="row" style="gap: 5px"><span class="w-medium text-2">本地数据库</span> <span id="data-db-size">待统计</span></span>
                   </div>
                 </div>
               </div>
@@ -975,7 +975,7 @@
       <div class="modal-head">
         <div class="modal-title">
           <h3 id="unbind-title">解绑 BOSS 账号</h3>
-          <p class="modal-desc">将清除本机保存的 138****6621 登录态。已下载的简历不受影响。</p>
+          <p class="modal-desc">将清除本机保存的 BOSS 登录态。已下载的简历不受影响。</p>
         </div>
       </div>
       <div class="modal-body">
@@ -1008,7 +1008,7 @@
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.3 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.3a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
           <div class="banner-body">
             <div class="banner-title">将永久删除</div>
-            <span class="text-sm">128 位候选人 · 96 份简历(214 MB) · 6 个寻源计划 · 全部 AI 评分。建议先「导出备份」。</span>
+            <span class="text-sm">本机候选人、简历、寻源计划与 AI 评分都会被清空。建议先「导出备份」。</span>
           </div>
         </div>
         <div class="field">

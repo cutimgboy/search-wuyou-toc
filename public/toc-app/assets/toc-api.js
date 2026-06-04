@@ -119,6 +119,31 @@
     if (candidatesCount && candidates !== null) candidatesCount.textContent = String(Number(candidates || 0));
   }
 
+  let tocStatusPromise = null;
+
+  function getTocStatus() {
+    if (!tocStatusPromise) {
+      tocStatusPromise = api('/api/toc/status').catch((error) => {
+        tocStatusPromise = null;
+        throw error;
+      });
+    }
+    return tocStatusPromise;
+  }
+
+  async function hydrateShellStatus() {
+    if (!$('.sidebar')) return;
+    const status = await getTocStatus();
+    const counts = status.counts || {};
+    updateNavCounts({ jobs: counts.jobs, candidates: counts.candidates });
+    const boss = status.bossAccount || {};
+    const name = boss.display_name || boss.boss_login_name || status.settings?.nickname || '本机用户';
+    applySettingsNickname(name);
+    $$('.account-meta').forEach((el) => {
+      el.textContent = '本机版 · 本地数据';
+    });
+  }
+
   function normalizeLlmModelName(value) {
     const model = String(value || '').trim();
     const aliases = {
@@ -319,6 +344,9 @@
     const jobItems = Array.isArray(jobs.value) ? jobs.value : (jobs.value?.items || []);
     const runItems = runs.value?.items || [];
     const running = state.pause_state !== 'paused';
+    const nowText = new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
+    const shellName = $('.account-name')?.textContent || '本机用户';
+    setText('#homeSub', `${nowText} · 早上好，${shellName}`);
 
     const autoRun = $('#autoRun');
     if (autoRun) {
@@ -486,7 +514,12 @@
         <td class="cell-actions"><div class="row-tools"><button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-toc-config-job="${html(bossJobId)}" data-job-name="${html(job.job_name || job.job_key || '职位')}">配置寻源</button><a class="btn btn-sm btn-secondary" href="candidates.html?jobKey=${encodeURIComponent(job.job_key || '')}">查看候选人</a></div></td>
       </tr>`;
     }).join('') || '<tr><td colspan="5"><div class="empty"><h3>还没有职位</h3><p>从 BOSS 同步后会在这里展示。</p></div></td></tr>';
-    setText('#activeBadge', `${items.filter((j) => j.status !== 'closed' && j.status !== 'offline').length} 个招聘中`);
+    const activeCount = items.filter((j) => j.status !== 'closed' && j.status !== 'offline' && j.status !== 'paused').length;
+    const offlineCount = items.filter((j) => j.status === 'closed' || j.status === 'offline' || j.status === 'paused').length;
+    setText('#activeBadge', `${activeCount} 个招聘中`);
+    setText('[data-job-count="all"]', items.length);
+    setText('[data-job-count="active"]', activeCount);
+    setText('[data-job-count="paused"]', offlineCount);
     updateNavCounts({ jobs: items.length });
     setText('#jobsSub', `累计 ${items.reduce((n, j) => n + Number(j.greeted_count || 0), 0)} 次打招呼，${items.reduce((n, j) => n + Number(j.resume_downloaded_count || 0), 0)} 份简历`);
     const syncNote = $('#syncNote');
@@ -1487,7 +1520,7 @@
 
   async function hydrateSettings() {
     if (page !== 'settings') return;
-    const status = await api('/api/toc/status');
+    const status = await getTocStatus();
     const boss = status.bossAccount || {};
     const browser = status.browserInstance || {};
     const settings = status.settings || {};
@@ -1509,8 +1542,9 @@
     if (llmModel && settings.llm_model) llmModel.value = normalizeLlmModelName(settings.llm_model);
     const llmBase = $('#llm-base');
     if (llmBase && (settings.llm_base_url || settings.llm_api_base)) llmBase.value = settings.llm_base_url || settings.llm_api_base;
-    const dataPanel = $('#spanel-data .set-desc');
+    const dataPanel = $('#settings-data-summary');
     if (dataPanel) dataPanel.textContent = `本机 SQLite：${status.counts.jobs} 个职位、${status.counts.candidates} 位候选人、${status.counts.runs} 条运行记录。`;
+    setText('#data-candidate-count', status.counts.candidates || 0);
     wireSettingsSave();
     wireSettingsBossConnection();
     wireSettingsBrowserDownload();
@@ -1790,6 +1824,13 @@
     const bossErr = $('#boss-err');
     if (bossOk) bossOk.classList.toggle('hidden', needsLogin);
     if (bossErr) bossErr.classList.toggle('hidden', !needsLogin);
+
+    const identity = $('#boss-ok .sub-hero .w-strong');
+    if (identity) identity.textContent = boss.display_name || boss.boss_login_name || 'BOSS 账号';
+    const meta = $('#boss-ok .sub-hero .text-muted');
+    if (meta) meta.textContent = `状态：${statusLabel(boss.auth_state || boss.status || 'active')} · Chrome ${browser.status || 'unknown'}`;
+    const bindBadge = $('#boss-ok .sub-hero .badge');
+    if (bindBadge) bindBadge.innerHTML = `<span class="dot"></span>${needsLogin ? '需登录' : '已绑定'}`;
 
     const okDesc = $('#boss-ok .set-desc');
     if (okDesc) okDesc.textContent = `BOSS 账号状态：${statusLabel(boss.auth_state || boss.status || 'active')} · 风险等级 ${boss.risk_level || 'normal'}`;
@@ -2567,6 +2608,11 @@
     try {
       await hydrateAuth();
       await hydrateUnlock();
+      try {
+        await hydrateShellStatus();
+      } catch (error) {
+        console.warn('[toc-api] shell status hydrate failed', error);
+      }
       if (page === 'report') await hydrateHome();
       if (page === 'jobs') await hydrateJobs();
       if (page === 'candidates') await hydrateCandidates();

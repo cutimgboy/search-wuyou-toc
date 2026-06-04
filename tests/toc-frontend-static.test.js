@@ -800,3 +800,39 @@ test('TOC settings static fallback does not claim local action success without A
   assert.match(settings, /请等待本机备份接口返回/);
   assert.match(settings, /请等待本机 PIN 接口保存/);
 });
+
+test('TOC app shell does not ship fake sidebar account or navigation counts', () => {
+  const pagesDir = path.resolve(__dirname, '..', 'public/toc-app/pages');
+  const shellPages = ['home.html', 'jobs.html', 'candidates.html', 'candidate-detail.html', 'plan.html', 'logs.html', 'settings.html', 'account.html'];
+
+  for (const file of shellPages) {
+    const content = fs.readFileSync(path.join(pagesDir, file), 'utf8');
+    assert.doesNotMatch(content, /<span class="nav-count">(?:6|128)<\/span>/, file);
+    assert.doesNotMatch(content, /免费版 · 本周 92\/100|专业版 · 不限额度/, file);
+  }
+});
+
+test('TOC app pages do not ship remaining prototype business data before API hydration', () => {
+  const pagesDir = path.resolve(__dirname, '..', 'public/toc-app/pages');
+  const pageText = (file) => fs.readFileSync(path.join(pagesDir, file), 'utf8');
+
+  assert.doesNotMatch(pageText('home.html'), /2026年5月30日 周六/);
+  assert.doesNotMatch(pageText('jobs.html'), /今日已打招呼 126 次|Java 开发工程师|高级产品经理|销售代表|你是资深 Java 技术面试官/);
+  assert.doesNotMatch(pageText('candidates.html'), /共 9 位候选人|全部岗位\(6\)|RESUME_QUOTA_LEFT\s*=\s*8/);
+  assert.doesNotMatch(pageText('settings.html'), /138\*\*\*\*6621|百融云创信息科技 · 上海|v1\.4\.2|build 2026\.05\.21|候选人<\/span> 128|简历文件<\/span> 96 份 · 214 MB/);
+  assert.doesNotMatch(pageText('account.html'), /138\*\*\*\*6621|注册于 2025-08|2027-05-30|¥999|¥1788|442|1,840|2026-05-30|2025-05-30/);
+  assert.doesNotMatch(pageText('unlock.html'), /服务有效期至 2026 年 11 月/);
+});
+
+test('TOC API hydrates shared shell data from toc status on every app page', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const shellSection = apiScript.slice(apiScript.indexOf('async function hydrateShellStatus'), apiScript.indexOf('async function hydrateHome'));
+  const bootSection = apiScript.slice(apiScript.indexOf('async function boot'), apiScript.length);
+
+  assert.ok(apiScript.includes("api('/api/toc/status')"));
+  assert.ok(shellSection.includes('getTocStatus()'));
+  assert.ok(shellSection.includes('updateNavCounts'));
+  assert.ok(shellSection.includes("'.account-meta'"));
+  assert.ok(shellSection.includes('applySettingsNickname'));
+  assert.ok(bootSection.includes('await hydrateShellStatus();'));
+});

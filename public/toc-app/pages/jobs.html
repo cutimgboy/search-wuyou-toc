@@ -306,12 +306,12 @@
       <a class="nav-item" data-nav="jobs" href="jobs.html">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
         <span>职位</span>
-        <span class="nav-count">6</span>
+        <span class="nav-count">0</span>
       </a>
       <a class="nav-item" data-nav="candidates" href="candidates.html">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
         <span>候选人</span>
-        <span class="nav-count">128</span>
+        <span class="nav-count">0</span>
       </a>
       <a class="nav-item" data-nav="plans" href="plan.html">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20V4"/></svg>
@@ -330,7 +330,7 @@
         <span class="avatar avatar-sm c1">本</span>
         <span class="grow">
           <span class="account-name">本机用户</span>
-          <span class="account-meta">免费版 · 本周 92/100</span>
+          <span class="account-meta">本机版 · 本地数据</span>
         </span>
         <button class="btn btn-ghost btn-icon" type="button" id="accountMenuBtn" aria-label="账号菜单" aria-haspopup="true" aria-expanded="false" style="padding:4px;margin:-4px -2px -4px 0">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
@@ -358,8 +358,8 @@
   <main class="main" id="page">
     <div class="page-head">
       <div class="page-title">
-        <h1>职位<span class="badge badge-neutral jobs-head-badge" id="activeBadge">5 个招聘中</span></h1>
-        <span class="page-sub" id="jobsSub">今日已打招呼 126 次,收到 30 份简历</span>
+        <h1>职位<span class="badge badge-neutral jobs-head-badge" id="activeBadge">0 个招聘中</span></h1>
+        <span class="page-sub" id="jobsSub">正在读取本机职位数据</span>
       </div>
     </div>
 
@@ -383,12 +383,12 @@
           <input class="input" type="search" id="jobSearch" placeholder="搜索职位 / 城市…" aria-label="搜索职位" />
         </div>
         <div class="segmented filter-segment" role="tablist" aria-label="按状态筛选">
-          <button type="button" class="is-active" data-status="all" role="tab" aria-selected="true">全部 <span class="tabular">6</span></button>
-          <button type="button" data-status="active" role="tab" aria-selected="false">招聘中 <span class="tabular">5</span></button>
-          <button type="button" data-status="paused" role="tab" aria-selected="false" title="你在 BOSS 上把这个职位下线了,助手暂时不会再为它找人">BOSS 已下线 <span class="tabular">1</span></button>
+          <button type="button" class="is-active" data-status="all" role="tab" aria-selected="true">全部 <span class="tabular" data-job-count="all">0</span></button>
+          <button type="button" data-status="active" role="tab" aria-selected="false">招聘中 <span class="tabular" data-job-count="active">0</span></button>
+          <button type="button" data-status="paused" role="tab" aria-selected="false" title="你在 BOSS 上把这个职位下线了,助手暂时不会再为它找人">BOSS 已下线 <span class="tabular" data-job-count="paused">0</span></button>
         </div>
         <div class="toolbar-sync">
-          <span class="sync-note" id="syncNote"><span class="dot"></span>已同步 · 今天 09:12</span>
+          <span class="sync-note" id="syncNote"><span class="dot"></span>等待本机数据</span>
           <button class="btn btn-secondary" id="syncBtn" type="button">
             <svg class="icon" id="syncIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
             <span id="syncLabel">从 BOSS 同步</span>
@@ -416,223 +416,8 @@
             </tr>
           </thead>
           <tbody id="jobsBody">
-            <!-- 行 1 -->
-            <tr data-status="active" data-name="Java开发工程师 上海">
-              <td class="col-check"><label class="checkbox"><input type="checkbox" class="row-check" aria-label="选择 Java开发工程师" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span></label></td>
-              <td class="col-title">
-                <div class="job-title-cell">
-                  <span class="jt-name">Java 开发工程师</span>
-                  <span class="jt-meta">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 6-9 12-9 12s-9-6-9-12a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-                    上海 · 浦东新区<span class="dot-sep">·</span>3–5 年
-                  </span>
-                  <span class="jt-meta jt-progress">今日 <span class="num-strong">42</span> 打招呼 <span class="dot-sep">·</span> <span class="num-strong">11</span> 简历</span>
-                </div>
-              </td>
-              <td><span class="badge badge-success"><span class="dot"></span>招聘中</span></td>
-              <td class="col-switch">
-                <span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" checked aria-label="Java开发工程师 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label><span class="sleep-hint">未开启</span></span>
-              </td>
-              <td class="cell-actions">
-                <div class="row-tools">
-                  <button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-open-modal="filterModal" data-job="Java 开发工程师">配置寻源</button>
-                  <div class="more-wrap">
-                    <button class="btn btn-sm btn-icon btn-ghost more-btn" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">
-                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
-                    </button>
-                    <div class="menu more-menu" role="menu" hidden>
-                      <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg>在 BOSS 打开</button>
-                      <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>查看候选人</button>
-                      <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>复制筛选到其他职位</button>
-                      <div class="menu-sep"></div>
-                      <button class="menu-item danger" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>停止该职位寻源</button>
-                    </div>
-                  </div>
-                </div>
-              </td>
-            </tr>
-
-            <!-- 行 2 -->
-            <tr data-status="active" data-name="高级产品经理 北京">
-              <td class="col-check"><label class="checkbox"><input type="checkbox" class="row-check" aria-label="选择 高级产品经理" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span></label></td>
-              <td class="col-title">
-                <div class="job-title-cell">
-                  <span class="jt-name">高级产品经理</span>
-                  <span class="jt-meta">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 6-9 12-9 12s-9-6-9-12a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-                    北京 · 海淀区<span class="dot-sep">·</span>5–10 年
-                  </span>
-                  <span class="jt-meta jt-progress">今日 <span class="num-strong">38</span> 打招呼 <span class="dot-sep">·</span> <span class="num-strong">9</span> 简历</span>
-                </div>
-              </td>
-              <td><span class="badge badge-success"><span class="dot"></span>招聘中</span></td>
-              <td class="col-switch">
-                <span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" checked aria-label="高级产品经理 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label><span class="sleep-hint">未开启</span></span>
-              </td>
-              <td class="cell-actions">
-                <div class="row-tools">
-                  <button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-open-modal="filterModal" data-job="高级产品经理">配置寻源</button>
-                  <div class="more-wrap">
-                    <button class="btn btn-sm btn-icon btn-ghost more-btn" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">
-                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
-                    </button>
-                    <div class="menu more-menu" role="menu" hidden>
-                      <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg>在 BOSS 打开</button>
-                      <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>查看候选人</button>
-                      <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>复制筛选到其他职位</button>
-                      <div class="menu-sep"></div>
-                      <button class="menu-item danger" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>停止该职位寻源</button>
-                    </div>
-                  </div>
-                </div>
-              </td>
-            </tr>
-
-            <!-- 行 3 -->
-            <tr data-status="active" data-name="前端工程师 杭州">
-              <td class="col-check"><label class="checkbox"><input type="checkbox" class="row-check" aria-label="选择 前端工程师" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span></label></td>
-              <td class="col-title">
-                <div class="job-title-cell">
-                  <span class="jt-name">前端工程师</span>
-                  <span class="jt-meta">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 6-9 12-9 12s-9-6-9-12a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-                    杭州 · 余杭区<span class="dot-sep">·</span>3–5 年
-                  </span>
-                  <span class="jt-meta jt-progress">今日 <span class="num-strong">27</span> 打招呼 <span class="dot-sep">·</span> <span class="num-strong">6</span> 简历</span>
-                </div>
-              </td>
-              <td><span class="badge badge-success"><span class="dot"></span>招聘中</span></td>
-              <td class="col-switch">
-                <span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" checked aria-label="前端工程师 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label><span class="sleep-hint">未开启</span></span>
-              </td>
-              <td class="cell-actions">
-                <div class="row-tools">
-                  <button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-open-modal="filterModal" data-job="前端工程师">配置寻源</button>
-                  <div class="more-wrap">
-                    <button class="btn btn-sm btn-icon btn-ghost more-btn" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">
-                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
-                    </button>
-                    <div class="menu more-menu" role="menu" hidden>
-                      <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg>在 BOSS 打开</button>
-                      <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>查看候选人</button>
-                      <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>复制筛选到其他职位</button>
-                      <div class="menu-sep"></div>
-                      <button class="menu-item danger" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>停止该职位寻源</button>
-                    </div>
-                  </div>
-                </div>
-              </td>
-            </tr>
-
-            <!-- 行 4(用户主动暂停:在招 + 寻源已暂停) -->
-            <tr data-status="active" data-name="销售代表 深圳" class="is-paused">
-              <td class="col-check"><label class="checkbox"><input type="checkbox" class="row-check" aria-label="选择 销售代表" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span></label></td>
-              <td class="col-title">
-                <div class="job-title-cell">
-                  <span class="jt-name">销售代表</span>
-                  <span class="jt-meta">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 6-9 12-9 12s-9-6-9-12a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-                    深圳 · 南山区<span class="dot-sep">·</span>1–3 年
-                  </span>
-                  <span class="jt-meta jt-progress">今日 <span class="num-zero">0</span> 打招呼 <span class="dot-sep">·</span> <span class="num-zero">0</span> 简历</span>
-                </div>
-              </td>
-              <td><span class="badge badge-success"><span class="dot"></span>招聘中</span></td>
-              <td class="col-switch">
-                <span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" aria-label="销售代表 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label><span class="sleep-hint">寻源已暂停</span></span>
-              </td>
-              <td class="cell-actions">
-                <div class="row-tools">
-                  <button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-open-modal="filterModal" data-job="销售代表">配置寻源</button>
-                  <div class="more-wrap">
-                    <button class="btn btn-sm btn-icon btn-ghost more-btn" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">
-                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
-                    </button>
-                    <div class="menu more-menu" role="menu" hidden>
-                      <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg>在 BOSS 打开</button>
-                      <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>查看候选人</button>
-                      <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>复制筛选到其他职位</button>
-                      <div class="menu-sep"></div>
-                      <button class="menu-item danger" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>停止该职位寻源</button>
-                    </div>
-                  </div>
-                </div>
-              </td>
-            </tr>
-
-            <!-- 行 5 -->
-            <tr data-status="active" data-name="HRBP 广州">
-              <td class="col-check"><label class="checkbox"><input type="checkbox" class="row-check" aria-label="选择 HRBP" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span></label></td>
-              <td class="col-title">
-                <div class="job-title-cell">
-                  <span class="jt-name">HRBP（人力资源业务伙伴）</span>
-                  <span class="jt-meta">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 6-9 12-9 12s-9-6-9-12a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-                    广州 · 天河区<span class="dot-sep">·</span>3–5 年
-                  </span>
-                  <span class="jt-meta jt-progress">今日 <span class="num-strong">19</span> 打招呼 <span class="dot-sep">·</span> <span class="num-strong">4</span> 简历</span>
-                </div>
-              </td>
-              <td><span class="badge badge-success"><span class="dot"></span>招聘中</span></td>
-              <td class="col-switch">
-                <span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" checked aria-label="HRBP 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label><span class="sleep-hint">未开启</span></span>
-              </td>
-              <td class="cell-actions">
-                <div class="row-tools">
-                  <button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-open-modal="filterModal" data-job="HRBP">配置寻源</button>
-                  <div class="more-wrap">
-                    <button class="btn btn-sm btn-icon btn-ghost more-btn" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">
-                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
-                    </button>
-                    <div class="menu more-menu" role="menu" hidden>
-                      <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg>在 BOSS 打开</button>
-                      <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>查看候选人</button>
-                      <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>复制筛选到其他职位</button>
-                      <div class="menu-sep"></div>
-                      <button class="menu-item danger" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>停止该职位寻源</button>
-                    </div>
-                  </div>
-                </div>
-              </td>
-            </tr>
-
-            <!-- 行 6(BOSS 已下线) -->
-            <tr data-status="paused" data-name="财务主管 成都" class="is-offline">
-              <td class="col-check"><label class="checkbox"><input type="checkbox" class="row-check" aria-label="选择 财务主管" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span></label></td>
-              <td class="col-title">
-                <div class="job-title-cell">
-                  <span class="jt-name">财务主管</span>
-                  <span class="jt-meta">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 6-9 12-9 12s-9-6-9-12a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-                    成都 · 高新区<span class="dot-sep">·</span>5–10 年
-                  </span>
-                  <span class="jt-meta jt-progress">今日 <span class="num-zero">0</span> 打招呼 <span class="dot-sep">·</span> <span class="num-strong">7</span> 简历</span>
-                </div>
-              </td>
-              <td><span class="badge badge-warning"><span class="dot"></span>BOSS 已下线</span></td>
-              <td class="col-switch">
-                <span class="switch-cell tooltip">
-                  <label class="switch"><input type="checkbox" class="job-toggle" disabled aria-label="财务主管 参与自动寻源(职位已在 BOSS 下线)" aria-describedby="offlineTip6" /><span class="track"><span class="thumb"></span></span></label>
-                  <span class="sleep-hint" tabindex="0">已下线</span>
-                  <span class="tip" id="offlineTip6" role="tooltip">你在 BOSS 上把这个职位下线了,助手暂时不会再为它找人。在 BOSS 重新开放后,这个开关会恢复可用。</span>
-                </span>
-              </td>
-              <td class="cell-actions">
-                <div class="row-tools">
-                  <button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-open-modal="filterModal" data-job="财务主管">配置寻源</button>
-                  <div class="more-wrap">
-                    <button class="btn btn-sm btn-icon btn-ghost more-btn" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">
-                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
-                    </button>
-                    <div class="menu more-menu" role="menu" hidden>
-                      <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 9-14 9V3z"/></svg>在 BOSS 重新开放</button>
-                      <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>查看候选人</button>
-                      <div class="menu-sep"></div>
-                      <button class="menu-item danger" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>停止该职位寻源</button>
-                    </div>
-                  </div>
-                </div>
-              </td>
+            <tr>
+              <td colspan="5"><div class="empty"><h3>正在读取本机职位</h3><p>从 BOSS 同步后的真实职位会显示在这里。</p></div></td>
             </tr>
           </tbody>
         </table>
@@ -875,7 +660,7 @@
               </summary>
               <div class="field">
                 <label class="field-label" for="aiPrompt">打分标准(可自定义)</label>
-                <textarea class="textarea" id="aiPrompt" rows="5" style="min-height:118px">你是资深 Java 技术面试官。请基于候选人简历,判断其与「Java 开发工程师(上海,3–5 年)」的匹配度,重点考察:① 是否有 Spring Boot / 微服务 实战项目;② 是否有高并发或分布式系统经验;③ 学校与项目质量。给出 A / B / C 评级、一句话理由,以及命中点与红旗;C 级直接淘汰。</textarea>
+                <textarea class="textarea" id="aiPrompt" rows="5" style="min-height:118px">请基于该职位的真实要求和候选人简历，输出 A / B / C 评级、一句话理由、命中点与风险点。</textarea>
                 <span class="field-hint">这是系统自动生成的标准,你可以改成自己的口径。变量 {{职位}} {{城市}} 会在运行时自动替换。</span>
               </div>
             </details>
@@ -1330,7 +1115,7 @@
         }
       });
       if (activeBadge) activeBadge.textContent = activeCount + " 个招聘中";
-      if (jobsSub) jobsSub.textContent = "今日已打招呼 " + greet + " 次,收到 " + cv + " 份简历";
+      if (jobsSub) jobsSub.textContent = "累计 " + greet + " 次打招呼，" + cv + " 份简历";
     }
     refreshHead();
 

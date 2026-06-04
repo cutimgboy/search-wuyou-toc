@@ -321,12 +321,12 @@
       <a class="nav-item" data-nav="jobs" href="jobs.html">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
         <span>职位</span>
-        <span class="nav-count">6</span>
+        <span class="nav-count">0</span>
       </a>
       <a class="nav-item" data-nav="candidates" href="candidates.html">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
         <span>候选人</span>
-        <span class="nav-count">128</span>
+        <span class="nav-count">0</span>
       </a>
       <a class="nav-item" data-nav="plans" href="plan.html">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20V4"/></svg>
@@ -345,7 +345,7 @@
         <span class="avatar avatar-sm c1">本</span>
         <span class="grow">
           <span class="account-name">本机用户</span>
-          <span class="account-meta">免费版 · 本周 92/100</span>
+          <span class="account-meta">本机版 · 本地数据</span>
         </span>
         <button class="btn btn-ghost btn-icon" type="button" id="accountMenuBtn" aria-label="账号菜单" aria-haspopup="true" aria-expanded="false" style="padding:4px;margin:-4px -2px -4px 0">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
@@ -374,7 +374,7 @@
     <div class="page-head">
       <div class="page-title">
         <h1>候选人</h1>
-        <span class="page-sub" id="page-sub">共 9 位候选人 · A 级 5 位可优先跟进</span>
+        <span class="page-sub" id="page-sub">正在读取本机候选人</span>
       </div>
       <div class="page-actions">
         <span class="status-dot running">寻源中</span>
@@ -390,24 +390,18 @@
       <!-- ── 单行工具条:左生命周期分段 · 右岗位下拉 + 视图切换 + 计数 ── -->
       <div class="cand-toolbar">
         <div class="lifecycle" role="tablist" aria-label="按沟通进展筛选">
-          <button type="button" role="tab" class="is-active" data-stage="all" aria-selected="true">全部 <span class="seg-count">9</span></button>
-          <button type="button" role="tab" data-stage="contacted" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>已联系 <span class="seg-count">3</span></button>
-          <button type="button" role="tab" data-stage="replied" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>有回音 <span class="seg-count">2</span></button>
-          <button type="button" role="tab" data-stage="requested" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>要了简历 <span class="seg-count">2</span></button>
-          <button type="button" role="tab" data-stage="received" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>已收到 <span class="seg-count">2</span></button>
+          <button type="button" role="tab" class="is-active" data-stage="all" aria-selected="true">全部 <span class="seg-count">0</span></button>
+          <button type="button" role="tab" data-stage="contacted" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>已联系 <span class="seg-count">0</span></button>
+          <button type="button" role="tab" data-stage="replied" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>有回音 <span class="seg-count">0</span></button>
+          <button type="button" role="tab" data-stage="requested" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>要了简历 <span class="seg-count">0</span></button>
+          <button type="button" role="tab" data-stage="received" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>已收到 <span class="seg-count">0</span></button>
         </div>
 
         <div class="toolbar-right">
           <div class="field" style="gap:0">
             <label class="sr-only" for="job-filter">按岗位筛选</label>
             <select class="select job-select" id="job-filter" aria-label="按岗位筛选候选人">
-              <option value="all">全部岗位(6)</option>
-              <option value="java">Java 高级开发工程师 · 杭州</option>
-              <option value="algo">推荐算法工程师 · 上海</option>
-              <option value="fe">前端开发工程师(React) · 深圳</option>
-              <option value="pm">B 端产品经理 · 北京</option>
-              <option value="dataeng">数据开发工程师 · 杭州</option>
-              <option value="qa">测试开发工程师 · 远程</option>
+              <option value="all">全部岗位</option>
             </select>
           </div>
           <div class="view-toggle" role="group" aria-label="视图切换">
@@ -583,7 +577,7 @@
   const pageSubEl = document.getElementById("page-sub");
   const btnExport = document.getElementById("btn-export");
   const btnDownload = document.getElementById("btn-download");
-  const RESUME_QUOTA_LEFT = 8; // 本周简历配额剩余(下载消耗)— 镜像账号层,仅用于防错后果展示
+  const resumeQuotaLeft = null; // 由真实账号/授权接口接入后再展示剩余额度
 
   /* ── 状态 ── */
   let stage = "all";
@@ -1033,8 +1027,8 @@
     if (n === 0) return;
     document.getElementById("dl-count").textContent = n;
     document.getElementById("dl-cost").textContent = n;
-    document.getElementById("dl-remain").textContent = RESUME_QUOTA_LEFT;
-    document.getElementById("dl-after").textContent = Math.max(0, RESUME_QUOTA_LEFT - n);
+    document.getElementById("dl-remain").textContent = resumeQuotaLeft == null ? "—" : resumeQuotaLeft;
+    document.getElementById("dl-after").textContent = resumeQuotaLeft == null ? "—" : Math.max(0, resumeQuotaLeft - n);
     dlLastFocus = document.activeElement;
     dlModal.hidden = false;
     requestAnimationFrame(() => dlConfirm.focus());
