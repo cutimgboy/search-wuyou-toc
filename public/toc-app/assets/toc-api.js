@@ -2287,7 +2287,7 @@
 
   async function hydratePlan() {
     if (page !== 'plan' && page !== 'plans') return;
-    const [runtime, plan, jobsData] = await Promise.all([api('/api/runtime-state/me'), api('/api/plans/me'), api('/api/jobs')]);
+    const [runtime, plan, jobsData, candidates] = await Promise.all([api('/api/runtime-state/me'), api('/api/plans/me'), api('/api/jobs'), api('/api/candidates?pageSize=50')]);
     const running = runtime.item?.pause_state !== 'paused';
     const pill = $('#runPill');
     if (pill) pill.dataset.state = running ? 'running' : 'paused';
@@ -2308,6 +2308,22 @@
       setText('#saveStateText', '还没有计划，保存后写入本机 SQLite');
     }
     const jobItems = Array.isArray(jobsData) ? jobsData : (jobsData.items || []);
+
+    // 今日进度环:真实数据(与 home hydrateHome 同源口径)替换原静态 27/9/5。
+    // greeted = 各 job 的 greeted_count 累计(BOSS 回调真实累计);responded/resumes 从 candidates 算。
+    const candItems = candidates?.items || [];
+    const greeted = jobItems.reduce((n, j) => n + Number(j.greeted_count || 0), 0);
+    const responded = candItems.filter((c) => ['responded', 'resume_requested', 'resume_received', 'resume_downloaded'].includes(c.lifecycle_status)).length;
+    const resumes = candItems.filter((c) => ['received', 'downloaded'].includes(c.resume_state)).length;
+    // 环中心数字 + 三指标(paintQuota 不管这几个,直接 setText 真实值)
+    setText('#ringNum', greeted);
+    setText('#greetDone', greeted);
+    setText('#respondedDone', responded);
+    setText('#resumeDone', resumes);
+    // 环弧/进度条/还能打文案/接近上限 banner 由 plan.html paintQuota 统一用真实 greeted 重绘
+    // (替代页面内原 GREETED_TODAY=27 演示值,单一真相源;slider 联动也用真实值)
+    if (window.__tocSetGreetedToday) window.__tocSetGreetedToday(greeted);
+
     wirePlanSave({
       existingSlotId: first?.id || null,
       jobs: jobItems

@@ -482,33 +482,33 @@
                     <circle cx="38" cy="38" r="32" fill="none" stroke="var(--bg-sunken)" stroke-width="7"/>
                     <circle id="ringBar" cx="38" cy="38" r="32" fill="none" stroke="var(--accent)" stroke-width="7"
                             stroke-linecap="round"
-                            stroke-dasharray="201.06" stroke-dashoffset="20.11"/>
+                            stroke-dasharray="201.06" stroke-dashoffset="201.06"/>
                   </svg>
                   <div class="ring-center">
-                    <span class="rc-num" id="ringNum">27</span>
+                    <span class="rc-num" id="ringNum">0</span>
                     <span class="rc-sub">/ <span id="ringDen">30</span> 次</span>
                   </div>
                 </div>
                 <div class="grow stack-2">
                   <div class="mini-stat">
                     <span class="ms-label">已打招呼</span>
-                    <span class="ms-value text-accent" id="greetDone">27</span>
+                    <span class="ms-value text-accent" id="greetDone">0</span>
                   </div>
                   <div class="mini-stat">
                     <span class="ms-label">收到回复</span>
-                    <span class="ms-value">9</span>
+                    <span class="ms-value" id="respondedDone">0</span>
                   </div>
                   <div class="mini-stat">
                     <span class="ms-label">已要简历</span>
-                    <span class="ms-value">5</span>
+                    <span class="ms-value" id="resumeDone">0</span>
                   </div>
                 </div>
               </div>
 
               <div class="progress" id="quotaProgress" aria-hidden="true">
-                <span class="bar" id="quotaBar" style="width:90%"></span>
+                <span class="bar" id="quotaBar" style="width:0%"></span>
               </div>
-              <div class="text-xs text-muted" id="quotaText">今天还能打 <span class="w-medium" id="quotaRemain">3</span> 次 · 打满后助手会自动歇手</div>
+              <div class="text-xs text-muted" id="quotaText">今天还能打 <span class="w-medium" id="quotaRemain">30</span> 次 · 打满后助手会自动歇手</div>
             </section>
           </aside>
         </div>
@@ -541,9 +541,9 @@
 
       /* ── 运行状态 pill 是只读镜像今日战报开关,本页不操作开 / 暂停。
          自洽样例数据(单一真相源):
-           运行层「今日打招呼」= 已打 27,上限由滑块(默认 30)决定;
-           账号层「本周会员额度 92/100」只在侧边栏 / 个人中心,不在本页。 */
-      const GREETED_TODAY = 27;
+           今日已打招呼数为真实值,默认 0,由 toc-api hydratePlan 注入(window.__tocSetGreetedToday)
+           并触发 paintQuota 统一重绘(环/弧/进度条/还能打文案/接近上限 banner 全用它,单一真相源)。 */
+      let greetedToday = 0;
 
       const slider = $("#limitSlider");
       const limitNum = $("#limitNum");
@@ -566,7 +566,7 @@
          颜色随紧张程度统一切换(<80% accent,≥80% warn,=100% danger)。*/
       function paintQuota() {
         const den = +slider.value;
-        const num = GREETED_TODAY;
+        const num = greetedToday;
         const pct = den > 0 ? Math.min(num / den, 1) : 0;
         const remain = Math.max(den - num, 0);
         const pctInt = Math.round(pct * 100);
@@ -620,6 +620,13 @@
           quotaBanner.hidden = true;
         }
       }
+
+      // 真实今日已打招呼数由 toc-api 注入并触发重绘 —— 单一真相源:环/弧/进度条/还能打文案/banner 全用它,
+      // slider 联动也基于真实值。注入前默认 0(banner 不显示假预警)。
+      window.__tocSetGreetedToday = function (n) {
+        greetedToday = Math.max(0, Number(n) || 0);
+        paintQuota();
+      };
 
       /* ── 2. 每日上限滑块:填充 + 大数字微动 + 联动配额仪表 ─────────── */
       function paintSlider(opts) {
