@@ -232,6 +232,13 @@
     .manual-composer { display: none; gap: var(--space-2); width: 100%; align-items: flex-end; margin-top: var(--space-2); }
     .manual-composer.is-open { display: flex; }
     .manual-composer .textarea { flex: 1; min-height: 38px; }
+    /* 时间线底部:自动复聊只读状态条(替代旧手动接管),诚实呈现 顶X/Y次 + 截至上次寻源 */
+    .rechat-status { display: flex; align-items: flex-start; gap: 7px; font-size: var(--text-xs); color: var(--fg-2); line-height: var(--leading-snug); }
+    .rechat-status > .icon { width: 14px; height: 14px; color: var(--accent-text); flex-shrink: 0; margin-top: 1px; }
+    .rechat-status b { color: var(--fg); font-weight: var(--weight-emphasis); font-variant-numeric: tabular-nums; }
+    .rechat-status .rechat-asof { display: block; color: var(--meta); margin-top: 2px; }
+    /* 复聊徽标:复用 .auto-flag 但更"轻"(中性底),区分首轮自动跟进(accent 实底),呼应"只是顶一下"的低打扰 */
+    .auto-flag.is-rechat { background: var(--surface); color: var(--fg-2); border: 1px solid var(--border); }
 
     /* 手机号内联展开:复制按钮走标准 .btn-ghost.btn-sm(键盘可达 + focus-ring 继承自 app.css) */
     .phone-reveal { display: inline-flex; align-items: center; gap: 4px; }
@@ -610,11 +617,45 @@
                   </div>
                 </div>
 
+                <!-- 候选人约面后已读未回 → 助手按节奏自动复聊「顶一下」(🔁 复聊徽标,比首轮 accent 实底更轻);演示态①进行中,到上限自动停 -->
+                <div class="tl-day"><span>6 月 1 日 周一</span></div>
+                <div class="msg is-self">
+                  <span class="avatar avatar-sm c1 msg-av" aria-hidden="true">源</span>
+                  <div class="msg-col">
+                    <div class="msg-head">
+                      <span class="msg-who">寻源助手</span>
+                      <span class="auto-flag is-rechat"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>复聊 · 第 1 次</span>
+                    </div>
+                    <div class="bubble">张晓宇您好,上次聊到的一面您看这周哪天方便?随时帮您约,线上就行。</div>
+                    <span class="msg-time">6/1 10:08</span>
+                  </div>
+                </div>
+
+                <div class="tl-day"><span>6 月 3 日 周三</span></div>
+                <div class="msg is-self">
+                  <span class="avatar avatar-sm c1 msg-av" aria-hidden="true">源</span>
+                  <div class="msg-col">
+                    <div class="msg-head">
+                      <span class="msg-who">寻源助手</span>
+                      <span class="auto-flag is-rechat"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>复聊 · 第 2 次</span>
+                    </div>
+                    <div class="bubble">还想跟您确认下这个机会是否还在看~如果近期不方便也没关系,回我一句就行。</div>
+                    <span class="msg-time">6/3 14:20</span>
+                  </div>
+                </div>
+
               </div>
 
-              <!-- 时间线底部:只读托管状态(回复 / 复聊由自动循环按节奏跑,详情页不逐个手动发消息)-->
+              <!-- 时间线底部:只读复聊状态条(详情页不逐个手动发消息;数字=当前连续未回条数,对方一回即归零,非历史总数) -->
+              <!-- 此处演示态①进行中;另有 ②已停·到上限 / ③已停·已达成 / ④降级(by-candidate 检索未就绪时导流 logs) 三态,见 docs/plans/toc-rechat-design.md §5.1 -->
               <div class="card-foot">
-                <span class="takeover-status grow" id="takeoverStatus">自动复聊跟进中 · 他沉默时会按节奏自动再跟几次、到上限自动停;回复后自动接着要简历、约面</span>
+                <span class="rechat-status grow" id="takeoverStatus">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+                  <span>
+                    <b>自动复聊进行中</b> · 已连续顶 <b>2 / 3</b> 次他还没回,下次会在你设的时段内继续
+                    <span class="rechat-asof">截至上次寻源 · 本机快照不会自动刷新</span>
+                  </span>
+                </span>
               </div>
             </section>
 

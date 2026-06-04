@@ -1,5 +1,7 @@
 # 复聊(自动再触达)在 toC 原型中的设计方案 · 终版
 
+> **2026-06-04 修订(交互方式 interactionTypes 重大更正)**:初版把 `interactionTypes`(求简历/换电话/换微信)当复聊次要参数、还决定「MVP 固定 request_resume 不出 UI」——**这是错的**。经复核 `automation-schedule-ux.js:139-150` 与 dispatcher:它是 **followup(跟进+复聊)任务级的核心配置、per-job**,`source` 任务不带;dispatcher **优先读该职位 slot metadata.interactionTypes**(`plan-dispatcher-service.js:1846`),回落 `jobs.sourcing_customization`。正确落点是 **jobs.html「配置寻源」modal 第 5 步「拿到人之后」**(已落原型),不是 plan 复聊卡。下文 §3.1 写入路径段、§7 映射表对应行已据此更正(初稿「三项全走 sourcing_customization」中 interactionTypes 部分作废)。
+>
 > 由「后端语义 / 原型现状 / 旧版+规划」三路只读分析 + 综合设计 + 对照后端能力评审 workflow 产出(2026-06-04)。已逐条复核到当前代码。**本文是设计依据,尚未执行。**
 >
 > 设计依据(已逐条复核到当前代码):
@@ -65,12 +67,13 @@
 | `#rechatRounds`(最多连续复聊次数) | `1/2/3`,默认 **2** | `rechatConsecutiveOutboundLimit`,sanitize `[1,10]`,桌面端默认 **3** | 选项 `1/2/3/5`,**默认改 3**,与桌面端 `DEFAULT_RECHAT_CONSECUTIVE_OUTBOUND_LIMIT` 一致 |
 | `#rechatDays`(扫描天数) | `3/7/14`,默认 7 | `rechatMaxScanDays`,sanitize `[1,30]`,默认 **7** | 保留 `3/7/14`,默认 7 ✅;加 `30` 放出上限 |
 | `#rechatSwitch`(开关) | 默认 checked,无后端字段 | 无 `rechatEnabled`;映射为「是否创建 followup slot」 | **见 3.3,采用方案 A,首次开启即整对象 PATCH 默认值** |
-| interactionTypes(追什么) | 未暴露 | 白名单 `request_resume/exchange_phone/exchange_wechat`,默认 `['request_resume']` | **MVP 固定 `request_resume`,不出 UI**;文案按 §6 区分「沉默者只顶 / 回过的人才要简历」 |
+| interactionTypes(求简历/换电话/换微信) | 未暴露(已补) | followup 级·**per-job**,白名单 `request_resume/exchange_phone/exchange_wechat`,默认 `['request_resume']` | **落 jobs「配置寻源」第 5 步「拿到人之后」多选(已做),非复聊卡**;文案按 §6 区分「沉默者只顶 / 回过的人才执行」 |
 
-**写入路径(关键修正,逐条对齐 dispatcher):**
-- `rechatMaxScanDays` / `rechatConsecutiveOutboundLimit` / `interactionTypes` 三项**全部**经 `PATCH /api/jobs/:bossEncryptJobId/sourcing-customization` 写入 **`jobs.sourcing_customization`** —— 这是 dispatcher followup 分支唯一读天数/次数的来源(`:1855-1862`)。**绝不写进 slot metadata**(slot metadata 只被读 `interactionTypes`,且天数/次数 dispatcher 根本不看 slot)。
-- 因 `sanitizeSourcingCustomization` 是**整对象重建**(`:541-564`):每次 PATCH **必须带齐这三项**,否则未带的键被抹掉。实现上 = **先 GET 当前 `sourcing_customization`,在内存合并这三项,再整对象 PATCH 回去**。
-- 这三项需对**当前 plan 里选中的每个 active job** 都写一遍(dispatcher 按 jobId 逐岗位读)。
+**写入路径(关键修正,逐条对齐 dispatcher;交互方式与天数/次数走不同 store):**
+- **天数 / 次数**(`rechatMaxScanDays` / `rechatConsecutiveOutboundLimit`):经 `PATCH /api/jobs/:bossEncryptJobId/sourcing-customization` 写 **`jobs.sourcing_customization`** —— dispatcher followup 分支唯一从这读天数/次数(`:1855-1862`)。
+- **交互方式**(`interactionTypes`,求简历/换电话/换微信):dispatcher **优先读该职位 slot metadata.interactionTypes**(`plan_slot_jobs.metadata`,buildSnapshotJobs 冻进 jobEntry,`:1846-1853`),回落 `jobs.sourcing_customization.interactionTypes`。toC 走「每职位配置寻源」,把它写进**该职位 followup slot job 的 metadata** 最直接;暂无 per-job slot 时,先写 `sourcing_customization` 作回落也能生效。
+- 因 `sanitizeSourcingCustomization` 是**整对象重建**(`:541-564`):每次 PATCH `sourcing_customization` **必须带齐已有字段**(天数/次数/interactionTypes/recommend_filters 等),否则未带的键被抹掉。实现 = **先 GET 当前值,内存合并,再整对象 PATCH**。
+- 以上对**每个选中的 active job** 各写一遍(dispatcher 按 jobId 逐岗位读)。
 
 **不可配置、但要在文案里诚实交代的常量(不做控件):**
 - 每日复聊上限 = **50**(`RECHAT_MAX_PER_DAY`),无覆盖入口 → 前端**改不了**,文案提一句。注意与首页进度环「打招呼/寻源每日上限 30」是**两个口径**,环分母**不含**复聊。
@@ -248,7 +251,7 @@ home 是默认落地页,放**一张复聊状态条**,与现有「等你跟进」
 | 最多连续复聊次数 | `#rechatRounds` | `rechatConsecutiveOutboundLimit` | `[1,10]`,默认 3 | **`jobs.sourcing_customization`**(GET 合并后整对象 PATCH);dispatcher 从 `#getJobSourcingCustomization` 读(`:1859-1860`) | ✅ 真可配 |
 | 复聊扫描范围 | `#rechatDays` | `rechatMaxScanDays` | `[1,30]`,默认 7 | 同上(`:1856-1857`) | ✅ 真可配 |
 | 自动复聊开关 | `#rechatSwitch` | 无字段 → **映射为是否存在 followup slot** | — | 开=POST 创建 followup slot(记 `followupSlotId`);关=DELETE。**结构性改造,见 §8** | ⚠️ 需实现方案 A(非小改) |
-| 追什么(简历) | (MVP 不出 UI) | `interactionTypes` | 白名单3项,默认 `['request_resume']` | **`jobs.sourcing_customization`**(与天数/次数同一整对象 PATCH);slot.metadata 亦可传但 toC 统一走 sourcing_customization | ✅ 真可配,先固定默认 |
+| 交互方式(求简历/换电话/换微信) | jobs「配置寻源」第5步 `data-panel="E"` · `data-chip-group="actions"` | `interactionTypes` | followup 级·**per-job**,白名单3项,默认 `['request_resume']` | dispatcher **优先该职位 slot metadata.interactionTypes**(`:1846`),回落 `sourcing_customization` | ✅ 真可配·已落原型 |
 | 每天最多 50 条 | plan 卡文案 ⓘ | `RECHAT_MAX_PER_DAY` | 常量 50,无覆盖入口 | — | ❌ 只读文案 |
 | 同时段内跑 | plan 卡文案 ⓘ | `rechatActiveMinutesStart/End` | 默认 540/1260,**被 followup slot start/end_minute 覆盖** | followup slot 的 start/end_minute(跟随寻源时段)→ dispatcher `:1867-1869` | ◐ 派生,跟随寻源时段 |
 | 沉默者不要简历 | plan 卡 + logs + 详情文案 | `hasCandidateEngagement` 门槛 | — | dispatcher 行为(`:1904-1922`),前端只如实描述 | ❌ 只读行为,文案对齐 |
@@ -281,7 +284,7 @@ home 是默认落地页,放**一张复聊状态条**,与现有「等你跟进」
 
 ### 后置(能力扩展,非信任必需)
 
-7. **interactionTypes UI(换电话/换微信复选):** MVP 固定 `request_resume`;放出 UI 时必须配「只对回过你的人生效」文案(`hasCandidateEngagement` 门槛)。
+7. **交互方式(求简历/换电话/换微信)已提前落 jobs 配置第5步(per-job):** 原列为后置,但经复核它是 followup 级核心配置、不是复聊次要参数,已做进 jobs「配置寻源 · 拿到人之后」多选;配套「只对回过你的人执行」文案(`hasCandidateEngagement` 门槛)已在该步 banner 落地。剩余:把多选值写进该职位 followup slot job metadata(见 §3.1 写入路径)。
 8. **candidates.html 复聊生命周期分段(§2 第④层):** 仅做「近 N 天联系过但未回(可能被复聊)」这种**派生口径并标注非后端真实状态**,**不造「等待复聊」这种后端无对应确定语义的精确分类**(候选人只是恰好落在扫描窗口,要到 phase 跑时才知道)。批量转人工是 nice-to-have。
 
 ### 明确不做(后端做不到 / 违背收敛)

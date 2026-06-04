@@ -733,7 +733,7 @@
     <div class="modal-head">
       <div class="modal-title">
         <h3 id="filterModalTitle">配置寻源 · <span id="filterJobName" class="text-accent">职位</span></h3>
-        <p class="modal-desc">告诉助手你想要什么样的人,它会按下面 4 步层层把关,越往后越精准,只把好苗子留给你。</p>
+        <p class="modal-desc">告诉助手你想要什么样的人:前 4 步层层把关、越往后越精准地挑出好苗子,第 5 步定下助手拿到人后替你做哪些动作(求简历/换电话/换微信)。</p>
       </div>
       <button class="icon-btn" type="button" data-close-modal aria-label="关闭">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
@@ -746,6 +746,7 @@
       <button class="tab" role="tab" aria-selected="false" data-tab="B" data-done="yes"><span class="step-num">2</span>看标签先筛<span class="done-dot" aria-hidden="true"></span></button>
       <button class="tab" role="tab" aria-selected="false" data-tab="C" data-done="yes"><span class="step-num">3</span>看简历关键词<span class="done-dot" aria-hidden="true"></span></button>
       <button class="tab" role="tab" aria-selected="false" data-tab="D" data-done="yes"><span class="step-num">4</span>AI 帮你打分<span class="done-dot" aria-hidden="true"></span></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="E" data-done="yes"><span class="step-num">5</span>拿到人之后<span class="done-dot" aria-hidden="true"></span></button>
     </div>
 
     <div class="modal-body" style="padding:0">
@@ -924,6 +925,31 @@
               <div class="banner-body">
                 按现在的要求,AI 看过的人里大约每 100 位有 <strong>34 位</strong>会被留下来帮你跟进。
               </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ── E: 拿到人之后做什么(交互方式 interactionTypes·followup 级·per-job;dispatcher 优先读该职位 slot metadata,回落 sourcing_customization) ── -->
+        <div class="filter-panel" data-panel="E" hidden>
+          <div class="panel-lead">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+            留下来的人,助手替你做哪些动作 —— 自动跟进和自动复聊时都按这套来,可以每个职位单独设。
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">拿到候选人后,自动帮你</span><span class="fg-count" data-count-for="actions">已选 1</span></div>
+            <div class="chip-row" data-chip-group="actions">
+              <button type="button" class="chip is-active">求简历</button>
+              <button type="button" class="chip">换电话</button>
+              <button type="button" class="chip">换微信</button>
+            </div>
+            <div class="field-hint" style="margin-top:var(--space-2)">「求简历」是基础动作,建议保留;换电话 / 换微信更进一步拿到联系方式。不选就只默认求简历。</div>
+          </div>
+
+          <div class="banner banner-info" style="margin-top:var(--space-4)">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+            <div class="banner-body">
+              这些动作只对<strong>回过你消息</strong>的候选人执行;还没回的人,自动复聊只会礼貌顶一下,不会催简历或要联系方式 —— 不打扰、也更安全。
             </div>
           </div>
         </div>
