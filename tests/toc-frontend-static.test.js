@@ -680,6 +680,43 @@ test('TOC logs raw-record modal uses real local actions instead of close-only fa
   assert.ok(logsSection.includes('downloadJson(`toc-run-${runId}.json`, currentRunExport)'));
 });
 
+test('TOC logs run detail renders readable event timeline instead of payload JSON', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const runDetailSection = apiScript.slice(apiScript.indexOf('async function renderRunDetail'), apiScript.indexOf('function renderRawRunRecords'));
+
+  assert.ok(apiScript.includes('function formatRunEventForTimeline'));
+  assert.ok(apiScript.includes('function summarizeRunEventPayload'));
+  assert.ok(runDetailSection.includes('formatRunEventForTimeline(e)'));
+  assert.ok(runDetailSection.includes('ev-title'));
+  assert.ok(runDetailSection.includes('ev-sub'));
+  assert.ok(runDetailSection.includes('ev-stage'));
+  assert.doesNotMatch(runDetailSection, /JSON\.stringify\(e\.payload/);
+  assert.doesNotMatch(runDetailSection, /\.slice\(0,\s*140\)/);
+});
+
+test('TOC logs keep raw JSON only inside the explicit raw-record modal', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const formatterSection = apiScript.slice(apiScript.indexOf('function formatRunEventForTimeline'), apiScript.indexOf('async function hydrateLogs'));
+  const rawSection = apiScript.slice(apiScript.indexOf('function renderRawRunRecords'), apiScript.indexOf('function wireLogsRawActions'));
+
+  assert.ok(formatterSection.includes('candidate_upserted'));
+  assert.ok(formatterSection.includes('llm_error'));
+  assert.ok(formatterSection.includes('boss_action'));
+  assert.doesNotMatch(formatterSection, /JSON\.stringify/);
+  assert.ok(rawSection.includes('JSON.stringify(event.payload || {}, null, 2)'));
+});
+
+test('TOC logs timeline formatter accepts SQLite camelCase events and string payloads', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const formatterSection = apiScript.slice(apiScript.indexOf('function formatRunEventForTimeline'), apiScript.indexOf('async function hydrateLogs'));
+  const runDetailSection = apiScript.slice(apiScript.indexOf('async function renderRunDetail'), apiScript.indexOf('function renderRawRunRecords'));
+
+  assert.ok(formatterSection.includes('event.eventType'));
+  assert.ok(formatterSection.includes('parseRunEventPayload(event.payload)'));
+  assert.ok(formatterSection.includes('JSON.parse'));
+  assert.ok(runDetailSection.includes('e.occurredAt'));
+});
+
 test('TOC settings backup button downloads a real local data backup', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('async function hydrateAccount'));

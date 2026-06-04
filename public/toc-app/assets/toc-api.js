@@ -2405,6 +2405,131 @@
     return `${h}:${m}`;
   }
 
+  function formatRunEventForTimeline(event = {}) {
+    const type = String(event.event_type || event.eventType || event.type || 'event');
+    const key = type.toLowerCase();
+    const payload = parseRunEventPayload(event.payload);
+    const summary = summarizeRunEventPayload(payload);
+    let stage = '事件';
+    let title = readableEventType(type);
+    let kind = 'info';
+
+    if (key.includes('llm_error') || (key.includes('llm') && (key.includes('error') || key.includes('fail')))) {
+      stage = 'AI';
+      title = 'AI 判断失败';
+      kind = 'error';
+    } else if (key.includes('error') || key.includes('failed') || key.includes('fail')) {
+      stage = '异常';
+      title = summary.reason ? '执行失败' : title;
+      kind = 'error';
+    } else if (key.includes('candidate_upserted') || key.includes('candidate')) {
+      stage = '候选人';
+      title = key.includes('upsert') ? '候选人已更新' : '发现候选人';
+      kind = 'ok';
+    } else if (key.includes('boss_action') || key.includes('greet') || key.includes('message') || key.includes('resume')) {
+      stage = '动作';
+      title = readableActionTitle(payload.action_type || payload.actionType || payload.action || type);
+      kind = key.includes('skip') || String(payload.result || payload.status || '').toLowerCase().includes('skip') ? 'skip' : 'ok';
+    } else if (key.includes('job') || key.includes('sync')) {
+      stage = '职位';
+      title = key.includes('sync') ? '同步职位' : '职位处理';
+      kind = 'info';
+    } else if (key.includes('started') || key.includes('start')) {
+      stage = '开始';
+      title = '开始执行';
+      kind = 'active';
+    } else if (key.includes('completed') || key.includes('complete') || key.includes('done')) {
+      stage = '完成';
+      title = '运行完成';
+      kind = 'ok';
+    } else if (key.includes('stopped') || key.includes('stop')) {
+      stage = '停止';
+      title = '已手动停止';
+      kind = 'skip';
+    } else if (key.includes('skip')) {
+      stage = '跳过';
+      title = '已跳过';
+      kind = 'skip';
+    }
+
+    const subtitle = summary.text || '暂无更多说明，可打开原始记录查看本机事件明细。';
+    return {
+      className: `is-${kind}`,
+      icon: kind === 'error' ? '!' : kind === 'skip' ? '–' : kind === 'active' ? '•' : '✓',
+      stage,
+      title,
+      subtitle,
+      reason: summary.reason
+    };
+  }
+
+  function parseRunEventPayload(payload) {
+    if (!payload) return {};
+    if (typeof payload === 'object') return payload;
+    if (typeof payload !== 'string') return {};
+    const text = payload.trim();
+    if (!text || (text[0] !== '{' && text[0] !== '[')) return { message: text };
+    try {
+      const parsed = JSON.parse(text);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (error) {
+      return { message: text };
+    }
+  }
+
+  function summarizeRunEventPayload(payload = {}) {
+    const candidate = firstText(payload, [
+      'candidateName', 'candidate_name', 'geekName', 'geek_name', 'name',
+      'bossEncryptGeekId', 'boss_encrypt_geek_id', 'candidateId', 'candidate_id'
+    ]);
+    const job = firstText(payload, [
+      'jobName', 'job_name', 'positionName', 'position_name', 'bossJobName',
+      'boss_job_name', 'jobKey', 'job_key', 'bossEncryptJobId', 'boss_encrypt_job_id'
+    ]);
+    const action = firstText(payload, ['actionLabel', 'action_label', 'action_type', 'actionType', 'action']);
+    const status = firstText(payload, ['statusLabel', 'status_label', 'status', 'result']);
+    const count = firstText(payload, ['count', 'total', 'eventCount', 'event_count', 'candidateCount', 'candidate_count']);
+    const message = firstText(payload, ['message', 'msg', 'summary', 'note', 'content', 'text']);
+    const reason = firstText(payload, ['reason', 'error', 'errorMessage', 'error_message', 'details', 'code']);
+    const parts = [];
+    if (candidate) parts.push(`候选人：${candidate}`);
+    if (job) parts.push(`职位：${job}`);
+    if (action) parts.push(`动作：${readableActionTitle(action)}`);
+    if (status) parts.push(`结果：${status}`);
+    if (count) parts.push(`数量：${count}`);
+    if (message) parts.push(message);
+    if (reason && !parts.includes(reason)) parts.push(`原因：${reason}`);
+    return {
+      text: parts.slice(0, 4).join(' · '),
+      reason
+    };
+  }
+
+  function firstText(source, keys) {
+    for (const key of keys) {
+      const value = source?.[key];
+      if (value === null || value === undefined || value === '') continue;
+      if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value);
+    }
+    return '';
+  }
+
+  function readableActionTitle(value = '') {
+    const key = String(value || '').toLowerCase();
+    if (key.includes('greet') || key.includes('hello')) return '已打招呼';
+    if (key.includes('resume')) return '已要简历';
+    if (key.includes('message') || key.includes('chat') || key.includes('reply')) return '已发送消息';
+    if (key.includes('skip')) return '已跳过';
+    if (key.includes('open')) return '打开候选人';
+    return readableEventType(String(value || 'BOSS 动作'));
+  }
+
+  function readableEventType(type = '') {
+    const text = String(type || 'event').replace(/[_-]+/g, ' ').trim();
+    if (!text || text === 'event') return '运行事件';
+    return text.replace(/\b\w/g, (char) => char.toUpperCase());
+  }
+
   async function hydrateLogs() {
     if (page !== 'logs') return;
     wireLogsStaticPreviewControlsUnavailable('#loadMoreBtn', '当前页面只展示本机真实运行记录，不能加载静态预览内容。');
@@ -2486,7 +2611,13 @@
     if (metrics[0]) metrics[0].textContent = String(rows.length);
     if (metrics[1]) metrics[1].textContent = String(Number(item.candidate_count || item.candidateCount || 0));
     if (timeline) {
-      timeline.innerHTML = rows.map((e) => `<div class="tl-item"><span class="tl-dot"></span><div class="tl-time">${html(formatDate(e.occurred_at || e.created_at))}</div><div class="tl-text"><b>${html(e.event_type || e.type || 'event')}</b> · ${html(JSON.stringify(e.payload || {}).slice(0, 140))}</div></div>`).join('') || '<div class="empty"><p>暂无事件。</p></div>';
+      timeline.innerHTML = rows.map((e) => {
+        const view = formatRunEventForTimeline(e);
+        const reason = view.className.includes('is-error') && view.reason
+          ? `<div class="ev-fail"><div class="ev-fail-body"><div class="ev-fail-reason"><span class="reason-text">${html(view.reason)}</span></div></div></div>`
+          : '';
+        return `<div class="ev ${html(view.className)}"><span class="ev-node" aria-hidden="true">${html(view.icon)}</span><div class="ev-head"><span class="ev-stage">${html(view.stage)}</span><span class="ev-title">${html(view.title)}</span><span class="ev-time">${html(formatDate(e.occurred_at || e.occurredAt || e.created_at || e.createdAt))}</span></div><div class="ev-sub">${html(view.subtitle)}</div>${reason}</div>`;
+      }).join('') || '<div class="empty"><p>暂无事件。</p></div>';
     }
     renderRawRunRecords(item, rows);
   }
