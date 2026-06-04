@@ -677,3 +677,23 @@ mock:`pool`(固定行)、`agentService`(stub `createRun`/`markRunStarted`/`recor
 - **「沉默者不催简历」是后端硬行为**(`hasCandidateEngagement` gate);UI 文案如实(「还没回的人只先顶一下,不催简历」),**不可在前端承诺沉默者会被自动要简历**。
 
 **关键 file:line 速查**:注入 `server.js`(`TocAutomationService` 实例化处)+ `toc-automation-service.js:25-44`;tick `:146-239`;source 范式 `:53-108,241-273`;browser 锁 `:275-299`;`#findJobById` `:323-332`;`run()` 契约 `followup-loop-service.js:79-126`;`#runImpl` bindTarget `:185`;peek 原子 `boss-cli-runner.js:186`;bindTarget `boss-cli-runner.js:14`;chat-peek-unread CLI `scripts/boss-cli.js:460`;dispatcher post-loop peek(retry 范式)`plan-dispatcher:1923-1945`;dispatcher inbox_drain maps `plan-dispatcher:1466-1496`;sanitize `job-service.js:806-829`(bounds 常量 `:801-804`);列表 `job-service.js:530`;详情 `:561`;detail 路由 `app.js:2225`(`{item}`);PATCH 路由 `app.js:2373`(`sourcingCustomization`);`_getJobNanobotContext` SQLite `agent-service.js:2623`;`slot_type` schema `toc-sqlite-schema.js:256`;`#findOverlappingSlots` `plan-service.js:542`;配置接线 `toc-api.js:557-626,2302-2334`;logs 注入 `toc-api.js:2409-2467,2551`;candidate-detail 注入 `toc-api.js:1123-1144,1156-1174,1240-1259`(live 页 `candidate-detail.html:230-231,525`)。
+---
+
+## 9. 实现落地状态(2026-06-04)
+
+按 §7 顺序落地,4 笔提交:
+- **后端调度(步骤1-6)** `367eb1e`:注入/`#executeLoopRun` 三段式复用/followup/rechat/peek/drain/tick。`tests/toc-automation-followup.test.js` 9/9 + source 回归 3/3;单测暴露并修正规格 §3(c) 的 `jobKey:null` 漏洞。
+- **配置层(步骤7)** `3ba67f4`:`selectPlanJobs`/`resolveBossJobId`/`patchSourcingCustomization`(GET-合并-PATCH)/`metadata.rechatEnabled`/复聊参数防抖并发/interactionTypes(守卫防 port 前覆盖)。
+- **UI port plan/jobs/home/logs(步骤8-9)** `f75409d`:plan 复聊卡(无头截图验证 1:1)、jobs 第5步、home 降级复聊条、toc-api logs 渲染(`formatRunEventForTimeline` rechat 分支 early-return + `runCardLabel` mode 映射)。
+- **candidate-detail(步骤10)** 同批:`#takeoverStatus` 复聊降级文案 + 导流 logs + 诚实标注。**未触碰 toc-api 致命点**(`#timeline` 重建/`.textContent` 改写/`.info-row` 子串匹配均未动)。
+
+### 待后端 D3 接口(per-candidate 复聊状态检索)的降级项
+完整版需后端新增「按 candidate(encryptUid)查最近 rechat 事件」检索(toc-rechat-design §9 D3);当前降级:
+- candidate-detail 富状态条(已连续顶 X/Y 次三态)+ 时间线复聊气泡 🔁 → 降级为单行文案导流 logs。
+- home 复聊小结(今天顶 N 人/M 人到上限停)→ 降级文案,留 `#rechatRecapLine` 待注入。
+
+### e2e 真机验证清单(本地无法自动化,需真机)
+1. plan 开复聊开关 → greeting slot.metadata.rechatEnabled=true 落库;调旋钮 → 每个 active job 的 sourcing_customization 写入 rechat 两键(GET-合并不抹 interactionTypes)。
+2. jobs 第5步勾换微信 → 保存 → 该 job sourcing_customization.interactionTypes 含 exchange_wechat。
+3. 真实 BOSS:greeting slot 收尾 in-run peek → rechatEnabled 追加 rechat run → badge>0 起 inbox_drain;logs 显示「复聊」/「处理新回复」、事件翻译正确。
+4. candidate-detail 时间线显示复聊消息;takeoverStatus 降级文案与 logs 链路通。
