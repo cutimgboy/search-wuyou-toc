@@ -2530,6 +2530,10 @@
     return text.replace(/\b\w/g, (char) => char.toUpperCase());
   }
 
+  function updateLogTypeCounts(items = []) {
+    setText('#runTypeAllCount', String(items.length));
+  }
+
   async function hydrateLogs() {
     if (page !== 'logs') return;
     wireLogsStaticPreviewControlsUnavailable('#loadMoreBtn', '当前页面只展示本机真实运行记录，不能加载静态预览内容。');
@@ -2538,6 +2542,7 @@
     const items = runs.items || [];
     const selectedRun = selectInitialLogRun(items);
     setText('#runCount', `${items.length} 条`);
+    updateLogTypeCounts(items);
     const scroll = $('#runScroll');
     if (scroll) {
       scroll.innerHTML = '<div class="run-day-label">本机运行记录</div>' + items.map((r) => {

@@ -665,6 +665,18 @@ test('TOC logs page blocks prototype empty preview and static load-more previews
   assert.ok(logsSection.includes('capture: true'));
 });
 
+test('TOC logs type filter counts are hydrated from real run records', () => {
+  const logs = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/logs.html'), 'utf8');
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const logsSection = apiScript.slice(apiScript.indexOf('async function hydrateLogs'), apiScript.indexOf('async function boot'));
+
+  assert.match(logs, /id="runTypeAllCount"/);
+  assert.doesNotMatch(logs, /全部\s*<span[^>]*>18<\/span>/);
+  assert.ok(apiScript.includes('function updateLogTypeCounts'));
+  assert.ok(logsSection.includes('updateLogTypeCounts(items);'));
+  assert.ok(apiScript.includes("setText('#runTypeAllCount', String(items.length));"));
+});
+
 test('TOC logs raw-record modal uses real local actions instead of close-only fake buttons', () => {
   const logs = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/logs.html'), 'utf8');
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
