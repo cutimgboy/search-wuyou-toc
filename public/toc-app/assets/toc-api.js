@@ -1573,13 +1573,13 @@
     const apiBase = settings.llm_base_url || settings.llm_api_base || '';
     const model = settings.llm_model || '';
     if (!apiBase && !model) {
-      summary.textContent = '尚未读取到已保存配置，请按首次安装 Step 3 的信息填写后测试并保存。';
+      summary.textContent = '未配置 · 填写接口、模型和密钥后测试保存。';
       return;
     }
     const parts = [];
-    if (model) parts.push(`模型 ${model}`);
-    if (apiBase) parts.push(`接口 ${apiBase}`);
-    summary.textContent = `已沿用首次配置：${parts.join(' · ')}。如需更换，只修改下面字段并点击测试并保存。`;
+    if (model) parts.push(`模型 ${normalizeLlmModelName(model)}`);
+    if (apiBase) parts.push('接口已配置');
+    summary.textContent = parts.join(' · ');
   }
 
   function applySettingsNickname(value) {

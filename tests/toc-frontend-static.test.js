@@ -178,9 +178,13 @@ test('TOC settings page exposes LLM configuration and maps it to runtime setting
   const settings = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/settings.html'), 'utf8');
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const llmSection = settings.slice(settings.indexOf('id="spanel-llm"'), settings.indexOf('id="spanel-data"'));
+  const llmConfigCard = settings.slice(settings.indexOf('class="panel set-card llm-config-card"'), settings.indexOf('class="panel set-card llm-behavior-card"'));
 
   assert.match(llmSection, /LLM 配置/);
   assert.match(llmSection, /沿用首次安装的 AI 模型配置/);
+  assert.match(llmConfigCard, /llm-hero/);
+  assert.match(llmConfigCard, /llm-field-grid/);
+  assert.match(llmConfigCard, /llm-action-bar/);
   assert.match(llmSection, /id="llm-base"/);
   assert.match(llmSection, /id="llm-model"/);
   assert.match(llmSection, /id="api-key"/);
@@ -188,6 +192,7 @@ test('TOC settings page exposes LLM configuration and maps it to runtime setting
   assert.match(llmSection, /your-model-name/);
   assert.match(llmSection, /留空则沿用已保存密钥/);
   assert.match(llmSection, /测试并保存/);
+  assert.doesNotMatch(llmConfigCard, /banner banner-info|class="set-row"/);
   assert.doesNotMatch(llmSection, /DeepSeek V3|deepseek-chat\\(推荐\\)|platform\\.deepseek\\.com/);
   assert.ok(apiScript.includes('function normalizeLlmModelName'));
   assert.ok(apiScript.includes("llm_base_url: payload.apiBase"));
