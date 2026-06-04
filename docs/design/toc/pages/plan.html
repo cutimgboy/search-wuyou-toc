@@ -400,6 +400,7 @@
                     <span id="safeExplainText"></span>
                   </span>
                   <div class="field-hint" style="margin-top: var(--space-2);">建议 20–30 次,助手会自动避开平台限制,稳一点更安心。</div>
+                  <div class="field-hint" style="margin-top: var(--space-1);">这是每天的安全节奏上限;会员额度按周计——免费版每周 100 次(本周已用 92,周一重置)。</div>
                 </div>
 
                 <!-- 安全模式开关(联动,active 态由 app.css body.is-safe .safe-card 接管) -->
@@ -418,6 +419,46 @@
                     <p class="text-sm text-muted" id="safeDesc">
                       开启后助手会更悠着点:打招呼放慢、每天上限自动降到 25 次,更不容易被平台盯上。刚换号或最近被限过的话,建议先开着。
                     </p>
+                  </div>
+                </div>
+
+                <!-- 自动复聊:并进同一条自动循环(原 toB followup-loop 的「最多连续复聊次数 / 复聊扫描天数」收进 toC)。串行浏览器下批量扫沟通页跑,不逐个手点候选人。 -->
+                <div class="card-pad safe-card" style="background:var(--surface-2); border:1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-4);">
+                  <span class="safe-icon" aria-hidden="true">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                  </span>
+                  <div class="grow stack-1">
+                    <div class="row-between">
+                      <span class="w-strong text-fg">自动复聊没回的人</span>
+                      <label class="switch" title="自动复聊">
+                        <input type="checkbox" id="rechatSwitch" checked aria-describedby="rechatDesc">
+                        <span class="track"><span class="thumb"></span></span>
+                      </label>
+                    </div>
+                    <p class="text-sm text-muted" id="rechatDesc">
+                      聊过但一直没回的候选人,助手会在你设的天数内、按同一条安全节奏自动再跟几次;到次数上限就停,绝不刷屏骚扰。
+                    </p>
+                    <div class="row" style="gap:var(--space-5); flex-wrap:wrap; margin-top:var(--space-2)">
+                      <div class="stack-1">
+                        <span class="field-label">最多连续复聊</span>
+                        <div class="row" style="gap:var(--space-2); align-items:baseline">
+                          <select class="select" id="rechatRounds" aria-label="最多连续复聊次数" style="width:auto">
+                            <option>1</option><option selected>2</option><option>3</option>
+                          </select>
+                          <span class="text-sm text-muted">次后停</span>
+                        </div>
+                      </div>
+                      <div class="stack-1">
+                        <span class="field-label">复聊扫描范围</span>
+                        <div class="row" style="gap:var(--space-2); align-items:baseline">
+                          <span class="text-sm text-muted">最近</span>
+                          <select class="select" id="rechatDays" aria-label="复聊扫描天数" style="width:auto">
+                            <option>3</option><option selected>7</option><option>14</option>
+                          </select>
+                          <span class="text-sm text-muted">天内没回的</span>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
