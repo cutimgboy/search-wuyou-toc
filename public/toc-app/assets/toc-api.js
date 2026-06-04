@@ -606,6 +606,21 @@
           body: JSON.stringify({ customRequirement })
         });
         const updated = result.item || result;
+        // jobs 第5步「拿到人之后」交互方式 → sourcing_customization.interactionTypes(与 custom-requirement
+        // 不同 store;失败只 warn,不回滚已存的 custom-requirement 成功态)。followup-loop 默认 ['request_resume']。
+        try {
+          // 仅当第5步「拿到人之后」UI 已 port(actions chip 区存在)时才写 —— 避免 port 前
+          // 无条件写 ['request_resume'] 覆盖掉用户已有的 interactionTypes。
+          const actionsGroup = $('#filterModal [data-chip-group="actions"]');
+          if (actionsGroup) {
+            const labelToType = { '求简历': 'request_resume', '换电话': 'exchange_phone', '换微信': 'exchange_wechat' };
+            const picked = $$('#filterModal [data-chip-group="actions"] .chip.is-active')
+              .map((c) => labelToType[(c.textContent || '').trim()]).filter(Boolean);
+            await patchSourcingCustomization(bossJobId, { interactionTypes: picked.length ? picked : ['request_resume'] });
+          }
+        } catch (interactionErr) {
+          console.warn('[toc-api] save interactionTypes failed', interactionErr);
+        }
         const job = modal._tocJobsById?.get(bossJobId);
         if (job) job.custom_requirement = updated.custom_requirement ?? customRequirement;
         if (saveLabel) saveLabel.textContent = '已保存到本机';
@@ -2299,15 +2314,45 @@
     });
   }
 
-  function collectPlanSlotPayload({ jobs }) {
-    const startMinute = parsePlanTime($('#startTime')?.value);
-    const endMinute = parsePlanTime($('#endTime')?.value);
+  // 选出进 plan 的 job 集(active ∩ 前 limit 个)。抽成纯函数:复聊参数写入(scheduleRechatSave)
+  // 复用它,保证「写复聊参数的 job」==「进 greeting slot 的 job」(否则两处 job 集不一致 → 部分岗位
+  // 复聊配置写不到正在跑的 job 上)。
+  function selectPlanJobs(jobs) {
     const limit = Math.max(1, Number($('#limitSlider')?.value || $('#limitNum')?.textContent || 30));
     const activeJobs = (jobs || []).filter((job) => job.id && !['closed', 'offline'].includes(job.status));
     if (!activeJobs.length) {
       throw new Error('plan_jobs_required');
     }
-    const selectedJobs = activeJobs.slice(0, limit);
+    return activeJobs.slice(0, limit);
+  }
+
+  // 列表 job 行恒为 snake_case boss_encrypt_job_id;camel 仅防御性兜底。
+  function resolveBossJobId(job) {
+    return job?.boss_encrypt_job_id || job?.bossEncryptJobId || '';
+  }
+
+  // sourcing_customization 写入:sanitizeSourcingCustomization 是整对象重建(漏键被抹),故必须
+  // GET 详情(列表不含该字段)→ 解析(SQLite 下是 JSON 字符串)→ 合并 partial → 整对象 PATCH。
+  // 复聊参数(rechat 两键)与交互方式(interactionTypes)键集不相交,各自走本函数 GET-合并不互抹。
+  async function patchSourcingCustomization(bossJobId, partial) {
+    const detail = await api(`/api/jobs/${encodeURIComponent(bossJobId)}`);
+    const job = detail.item || detail;
+    let current = {};
+    const raw = job?.sourcing_customization;
+    if (raw && typeof raw === 'object') current = raw;
+    else if (typeof raw === 'string') { try { current = JSON.parse(raw) || {}; } catch (_) { current = {}; } }
+    const merged = { ...current, ...partial };
+    return api(`/api/jobs/${encodeURIComponent(bossJobId)}/sourcing-customization`, {
+      method: 'PATCH',
+      body: JSON.stringify({ sourcingCustomization: merged })
+    });
+  }
+
+  function collectPlanSlotPayload({ jobs }) {
+    const startMinute = parsePlanTime($('#startTime')?.value);
+    const endMinute = parsePlanTime($('#endTime')?.value);
+    const limit = Math.max(1, Number($('#limitSlider')?.value || $('#limitNum')?.textContent || 30));
+    const selectedJobs = selectPlanJobs(jobs);
     let remaining = limit;
     const slotJobs = selectedJobs.map((job, index) => {
       const jobsLeft = selectedJobs.length - index;
@@ -2329,7 +2374,9 @@
       metadata: {
         source: 'toc-plan-page',
         dailyLimit: limit,
-        safetyMode: Boolean($('#safeSwitch')?.checked)
+        safetyMode: Boolean($('#safeSwitch')?.checked),
+        // 方案 B':复聊开关落 greeting slot.metadata.rechatEnabled(TocAutomationService.#maybeRunRechat 读它)
+        rechatEnabled: Boolean($('#rechatSwitch')?.checked)
       }
     };
   }
@@ -2386,12 +2433,40 @@
       timer = setTimeout(persistPlanSlot, 500);
     }
 
-    ['#startTime', '#endTime', '#limitSlider', '#safeSwitch'].forEach((selector) => {
+    // #rechatSwitch 随 slot 走:rechatEnabled 在 collectPlanSlotPayload.metadata,scheduleSave 即 PUT slot。
+    ['#startTime', '#endTime', '#limitSlider', '#safeSwitch', '#rechatSwitch'].forEach((selector) => {
       const el = $(selector);
       if (el) el.addEventListener('change', () => setTimeout(scheduleSave, 0));
     });
     $$('.day-chip, #weekdaysBtn, #daysAllBtn, #daysNoneBtn').forEach((el) => {
       el.addEventListener('click', () => setTimeout(scheduleSave, 0));
+    });
+
+    // 复聊次数/天数 → 每个进 plan 的 job 的 sourcing_customization(GET-合并-PATCH,并发,防抖 400ms)。
+    // 写入 job 集复用 selectPlanJobs,与 greeting slot 完全一致。失败可见(不静默)。
+    let rechatSaveTimer = null;
+    async function scheduleRechatSave() {
+      const rounds = Math.min(10, Math.max(1, Number($('#rechatRounds')?.value || 3)));
+      const days = Math.min(30, Math.max(1, Number($('#rechatDays')?.value || 7)));
+      let selectedJobs;
+      try { selectedJobs = selectPlanJobs(jobs); } catch (_) { return; }
+      const results = await Promise.allSettled(selectedJobs.map((job) => {
+        const bossJobId = resolveBossJobId(job);
+        if (!bossJobId) return Promise.resolve({ skipped: true });
+        return patchSourcingCustomization(bossJobId, {
+          rechatConsecutiveOutboundLimit: rounds,
+          rechatMaxScanDays: days
+        }).then(() => ({ ok: true })).catch(() => ({ ok: false }));
+      }));
+      const failed = results.filter((r) => r.value && (r.value.ok === false || r.value.skipped)).length;
+      if (failed > 0) setPlanSaveState('error', `${failed} 个职位未保存复聊设置`);
+    }
+    ['#rechatRounds', '#rechatDays'].forEach((selector) => {
+      const el = $(selector);
+      if (el) el.addEventListener('change', () => {
+        clearTimeout(rechatSaveTimer);
+        rechatSaveTimer = setTimeout(scheduleRechatSave, 400);
+      });
     });
   }
 
