@@ -18,6 +18,7 @@ class TocAutomationService {
     jobService,
     planService = null,
     runtimeStateService = null,
+    taskLock = null,
     sourceLoopService = null,
     followupLoopService = null,
     bossCliRunner = null,
@@ -29,6 +30,7 @@ class TocAutomationService {
     this.jobService = jobService;
     this.planService = planService;
     this.runtimeStateService = runtimeStateService;
+    this.taskLock = taskLock;
     this.sourceLoopService = sourceLoopService;
     this.followupLoopService = followupLoopService;
     this.bossCliRunner = bossCliRunner;
@@ -60,38 +62,64 @@ class TocAutomationService {
     if (!this.sourceLoopService?.run) {
       throw new Error('source_loop_not_configured');
     }
+    if (this.isSqlite && reason === 'manual') {
+      const active = await this.repository.findActiveRun();
+      if (active) {
+        const error = new Error('run_already_active');
+        error.runId = active.id;
+        throw error;
+      }
+    }
     const job = jobKey ? await this.repository.findJobByKey(jobKey) : await this.repository.findFirstOpenJob();
     if (!job) {
       throw new Error('job_not_found');
     }
 
     const normalizedTarget = Number.isFinite(Number(targetCount)) ? Number(targetCount) : null;
-    return this.launcher.start({
-      runKey: `source:${job.job_key}:${this.nowProvider().toISOString()}`,
-      jobKey: job.job_key,
-      mode: 'source',
-      planSlotRunId,
-      startEventPrefix: 'toc-source-start',
-      startEventType: 'toc_source_run_started',
-      startStage: 'bootstrap',
-      startMessage: 'TOC source run started',
-      startPayload: {
-        reason,
+    const lockRunId = reason === 'manual' && this.taskLock
+      ? `toc-source-manual:${Date.now()}:${Math.random().toString(36).slice(2)}`
+      : null;
+    if (lockRunId && !this.taskLock.tryAcquire({ runId: lockRunId, jobKey: job.job_key, taskType: 'source', hrAccountId: null })) {
+      throw new Error('task_already_running');
+    }
+
+    try {
+      const started = await this.launcher.start({
+        runKey: `source:${job.job_key}:${this.nowProvider().toISOString()}`,
         jobKey: job.job_key,
-        targetCount: normalizedTarget,
-        planSlotRunId: planSlotRunId || null
-      },
-      loopService: this.sourceLoopService,
-      runOptions: {
-        jobKey: job.job_key,
-        ...(Number.isFinite(Number(targetCount)) ? { targetCount: Number(targetCount) } : {})
-      },
-      eventPrefix: 'toc-source',
-      onError: (error, runId) => {
-        console.error(`[toc-automation] source run ${runId} failed: ${error.message}`);
-        return { ok: false, error: error.message };
+        mode: 'source',
+        planSlotRunId,
+        startEventPrefix: 'toc-source-start',
+        startEventType: 'toc_source_run_started',
+        startStage: 'bootstrap',
+        startMessage: 'TOC source run started',
+        startPayload: {
+          reason,
+          jobKey: job.job_key,
+          targetCount: normalizedTarget,
+          planSlotRunId: planSlotRunId || null
+        },
+        loopService: this.sourceLoopService,
+        runOptions: {
+          jobKey: job.job_key,
+          ...(Number.isFinite(Number(targetCount)) ? { targetCount: Number(targetCount) } : {}),
+          ...(lockRunId && this.taskLock?.heartbeat ? { heartbeat: () => this.taskLock.heartbeat(lockRunId) } : {})
+        },
+        eventPrefix: 'toc-source',
+        onError: (error, runId) => {
+          console.error(`[toc-automation] source run ${runId} failed: ${error.message}`);
+          return { ok: false, error: error.message };
+        }
+      });
+      if (lockRunId) {
+        const finished = started.finished;
+        started.finished = finished.finally(() => this.taskLock.release(lockRunId));
       }
-    });
+      return started;
+    } catch (error) {
+      if (lockRunId) this.taskLock.release(lockRunId);
+      throw error;
+    }
   }
 
   // followup(未读处理 + 末尾复聊) / rechat(仅主动复聊) 入口,与 startSourceOnce 同构。

@@ -1937,6 +1937,13 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       if (error.message === 'job_not_found') {
         return res.status(404).json({ error: 'job_not_found', message: '请先同步 BOSS 职位。' });
       }
+      if (error.message === 'run_already_active') {
+        return res.status(409).json({
+          error: 'run_already_active',
+          runId: error.runId || null,
+          message: '当前已有寻源/跟进任务在执行，请等待完成后再发起新的手动寻源。'
+        });
+      }
       if (error.message === 'source_loop_not_configured') {
         return res.status(503).json({ error: 'source_loop_not_configured', message: 'BOSS 自动化未启用。' });
       }

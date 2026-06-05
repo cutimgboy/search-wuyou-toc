@@ -7,9 +7,10 @@ const { JobService } = require('../src/services/job-service');
 const { AgentService } = require('../src/services/agent-service');
 const { PlanService } = require('../src/services/plan-service');
 const { RuntimeStateService } = require('../src/services/runtime-state-service');
+const { TaskLock } = require('../src/services/task-lock');
 const { TocAutomationService } = require('../src/services/toc-automation-service');
 
-async function withAutomation(callback) {
+async function withAutomation(callback, options = {}) {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
   const agent = new AgentService({ pool });
@@ -40,6 +41,7 @@ async function withAutomation(callback) {
     jobService: jobs,
     planService: plan,
     runtimeStateService: runtimeState,
+    taskLock: options.taskLock || null,
     sourceLoopService,
     nowProvider: () => new Date('2026-06-02T10:15:00+08:00')
   });
@@ -74,6 +76,26 @@ test('TocAutomationService starts a one-off source run through AgentService and 
     assert.equal(browser.rows[0].status, 'idle');
     assert.equal(browser.rows[0].current_run_id, null);
   });
+});
+
+test('TocAutomationService manual source run respects the shared task lock', async () => {
+  const taskLock = new TaskLock();
+  await withAutomation(async ({ pool, jobs, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    assert.equal(taskLock.tryAcquire({ runId: 'existing-run', jobKey: 'boss:other', taskType: 'source' }), true);
+
+    await assert.rejects(
+      () => automation.startSourceOnce({ targetCount: 2 }),
+      /task_already_running/
+    );
+
+    const runs = await pool.query('select id from sourcing_runs');
+    assert.equal(runs.rows.length, 0);
+    assert.equal(sourceCalls.length, 0);
+    taskLock.release('existing-run');
+  }, { taskLock });
 });
 
 test('TocAutomationService preserves targetCount=0 for safe real-browser smoke runs', async () => {

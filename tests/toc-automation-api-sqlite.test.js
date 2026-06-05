@@ -72,6 +72,55 @@ test('POST /api/toc/source/run-once rejects before starting when LLM is not conf
   }
 });
 
+test('POST /api/toc/source/run-once rejects when another TOC run is active', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+  agent.jobService = jobs;
+  let sourceStarted = false;
+  const automation = new TocAutomationService({
+    pool,
+    agentService: agent,
+    jobService: jobs,
+    sourceLoopService: {
+      async run() {
+        sourceStarted = true;
+        return { ok: true };
+      }
+    },
+    nowProvider: () => new Date('2026-06-02T09:30:00+08:00')
+  });
+  const app = createApp({
+    pool,
+    config: tocConfig(),
+    services: { agent, jobs, tocAutomation: automation, licenseService: licenseService() }
+  });
+
+  try {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const active = await agent.createRun({
+      runKey: 'source:already-active',
+      jobKey: 'boss:job-a',
+      mode: 'source'
+    });
+    await agent.markRunStarted({ runId: active.id, occurredAt: '2026-06-02T09:00:00.000Z' });
+
+    const response = await request(app)
+      .post('/api/toc/source/run-once')
+      .send({ targetCount: 3 })
+      .expect(409);
+
+    assert.equal(response.body.error, 'run_already_active');
+    assert.equal(response.body.runId, active.id);
+    assert.equal(sourceStarted, false);
+  } finally {
+    await pool.end();
+  }
+});
+
 test('POST /api/toc/source/run-once triggers the real AgentService source run path in SQLite mode', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);

@@ -237,6 +237,7 @@ const tocAutomationService = new TocAutomationService({
   jobService,
   planService,
   runtimeStateService,
+  taskLock,
   sourceLoopService,
   followupLoopService,
   bossCliRunner
