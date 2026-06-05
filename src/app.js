@@ -258,6 +258,55 @@ function normalizeNonEmptyString(value) {
   return text || null;
 }
 
+function hasCompleteLlmConfig(values = {}) {
+  return Boolean(
+    normalizeNonEmptyString(values.apiBase)
+    && normalizeNonEmptyString(values.apiKey)
+    && normalizeNonEmptyString(values.model)
+  );
+}
+
+async function hasTocLlmConfig({ pool, config = {} }) {
+  if (hasCompleteLlmConfig({
+    apiBase: config.llmApiBase,
+    apiKey: config.llmApiKey,
+    model: config.llmModel
+  })) {
+    return true;
+  }
+
+  if (!pool?.query) return false;
+
+  try {
+    const result = await pool.query(
+      "select key, value from system_config where key in ('llm_api_base','llm_api_key','llm_model')"
+    );
+    const runtimeConfig = Object.fromEntries(result.rows.map((row) => [row.key, row.value]));
+    if (hasCompleteLlmConfig({
+      apiBase: runtimeConfig.llm_api_base,
+      apiKey: runtimeConfig.llm_api_key,
+      model: runtimeConfig.llm_model
+    })) {
+      return true;
+    }
+  } catch (_error) {}
+
+  try {
+    const [savedBase, savedKey, savedModel] = await Promise.all([
+      getAppSetting(pool, 'llm_base_url'),
+      getAppSetting(pool, 'llm_api_key'),
+      getAppSetting(pool, 'llm_model')
+    ]);
+    return hasCompleteLlmConfig({
+      apiBase: savedBase,
+      apiKey: savedKey,
+      model: savedModel
+    });
+  } catch (_error) {
+    return false;
+  }
+}
+
 function buildOpenAiCompatibleChatCompletionsUrl(apiBase) {
   const url = new URL(apiBase);
   const pathName = url.pathname.replace(/\/+$/, '');
@@ -1870,6 +1919,12 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       }
       if (!services.tocAutomation?.startSourceOnce) {
         return res.status(501).json({ error: 'toc_automation_not_configured' });
+      }
+      if (!await hasTocLlmConfig({ pool, config })) {
+        return res.status(400).json({
+          error: 'llm_config_required',
+          message: '请先在设置中完成 LLM 接口地址、模型名称和 API Key 配置并测试保存，再发起寻源。'
+        });
       }
       const result = await services.tocAutomation.startSourceOnce({
         jobKey: req.body?.jobKey || null,
