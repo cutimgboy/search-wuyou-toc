@@ -158,6 +158,7 @@
     const map = {
       open: '招聘中', active: '招聘中', paused: '已暂停', closed: '已关闭', offline: 'BOSS 已下线',
       running: '运行中', completed: '已完成', failed: '失败', stopped: '已停止', pending: '等待中',
+      discovered: '待处理', skipped: '已跳过',
       greeted: '已打招呼', responded: '已回复', resume_requested: '已要简历', resume_received: '已收简历', resume_downloaded: '简历已下载', new: '新候选人'
     };
     return map[status] || status || '未知';
@@ -182,13 +183,40 @@
   }
 
   function candidateTier(row) {
-    const meta = row.workflow_metadata || row.profile_metadata || {};
-    const raw = meta.ai_tier || meta.tier || meta.scoreTier || '';
+    const profile = metadataObject(row.profile_metadata);
+    const workflow = metadataObject(row.workflow_metadata);
+    const ai = metadataObject(workflow.ai || profile.ai);
+    const raw = profile.priority || profile.tier || profile.ai_tier || profile.scoreTier
+      || workflow.priority || workflow.tier || workflow.ai_tier || workflow.scoreTier
+      || ai.priority || ai.tier || ai.ai_tier || ai.scoreTier || '';
     const val = String(raw).toLowerCase();
     if (['a', 'high', 'strong'].includes(val)) return 'A';
     if (['b', 'medium', 'mid'].includes(val)) return 'B';
     if (['c', 'low', 'weak'].includes(val)) return 'C';
-    return row.resume_state === 'downloaded' || row.resume_state === 'received' ? 'A' : row.lifecycle_status === 'responded' ? 'B' : 'C';
+    return '';
+  }
+
+  function candidateTierRank(row) {
+    const tier = candidateTier(row);
+    const rank = { A: 0, B: 1, C: 2 };
+    return rank[tier] ?? 3;
+  }
+
+  function candidateTierLabel(tier) {
+    if (tier === 'A') return '优先';
+    if (tier === 'B') return '可跟进';
+    if (tier === 'C') return '观察';
+    return '待评级';
+  }
+
+  function candidateTierClass(tier) {
+    return tier === 'A' ? 'high' : tier === 'B' ? 'mid' : tier === 'C' ? 'low' : 'unknown';
+  }
+
+  function renderCandidateTierBadge(tier) {
+    return tier
+      ? `<span class="tier ${tier.toLowerCase()}">${tier}</span>`
+      : '<span class="tier unknown">—</span>';
   }
 
   function attrs(row) {
@@ -861,7 +889,7 @@
     return state.items
       .filter((c) => state.stage === 'all' || candidateStage(c) === state.stage)
       .filter((c) => state.jobKey === 'all' || c.job_key === state.jobKey)
-      .sort((a, b) => ['A', 'B', 'C'].indexOf(candidateTier(a)) - ['A', 'B', 'C'].indexOf(candidateTier(b)));
+      .sort((a, b) => candidateTierRank(a) - candidateTierRank(b));
   }
 
   function renderCandidateRow(c) {
@@ -871,7 +899,7 @@
       <label class="checkbox" role="cell"><input type="checkbox" class="row-check" data-id="${c.id}" ${candidateState().selected.has(String(c.id)) ? 'checked' : ''} aria-label="选择 ${html(c.name || '候选人')}" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg></span></label>
       <span role="cell"><span class="avatar avatar-round c1">${html(String(c.name || '候').slice(0, 2))}</span></span>
       <span class="cand-id" role="cell"><span class="cand-name-line"><span class="cand-name">${html(c.name || c.boss_encrypt_geek_id || '候选人')}</span><span class="cand-job-inline">${html(c.job_name || '未关联职位')}<span class="sep">·</span>${html(c.city || '')}</span></span><span class="cand-attrs">${html(attrs(c))}</span></span>
-      <span class="ai-cell" role="cell"><span class="tier ${tier.toLowerCase()}">${tier}</span><span class="ai-meta"><span class="ai-tier t-${tier === 'A' ? 'high' : tier === 'B' ? 'mid' : 'low'}">${tier === 'A' ? '优先' : tier === 'B' ? '可跟进' : '观察'}</span><span class="ai-comment-trigger">真实数据</span></span></span>
+      <span class="ai-cell" role="cell">${renderCandidateTierBadge(tier)}<span class="ai-meta"><span class="ai-tier t-${candidateTierClass(tier)}">${html(candidateTierLabel(tier))}</span><span class="ai-comment-trigger">${tier ? '真实数据' : '未评级'}</span></span></span>
       <span role="cell"><span class="badge ${badgeClass(stage)}">${html(statusLabel(stage))}</span></span>
       <span class="cand-actions" role="cell"><a class="btn btn-soft btn-sm" href="${candidateHref(c)}">查看<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 18l6-6-6-6"/></svg></a></span>
     </div>`;
@@ -884,7 +912,7 @@
       <span class="cc-check"><label class="checkbox"><input type="checkbox" class="row-check" data-id="${c.id}" ${candidateState().selected.has(String(c.id)) ? 'checked' : ''} aria-label="选择 ${html(c.name || '候选人')}" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg></span></label></span>
       <div class="cc-top"><span class="avatar avatar-lg avatar-round c1">${html(String(c.name || '候').slice(0, 2))}</span><div class="cc-id"><div class="cc-name">${html(c.name || c.boss_encrypt_geek_id || '候选人')}</div><div class="cc-attrs">${html(attrs(c))}</div></div></div>
       <div class="cc-job"><b>${html(c.job_name || '未关联职位')}</b> · ${html(c.city || '资料待同步')}</div>
-      <div class="row" style="gap: var(--space-3); align-items:flex-start"><span class="tier ${tier.toLowerCase()}">${tier}</span><div class="grow" style="min-width:0"><span class="ai-tier t-${tier === 'A' ? 'high' : tier === 'B' ? 'mid' : 'low'}">AI 评级 ${tier} · 真实数据</span></div><span class="badge ${badgeClass(stage)}">${html(statusLabel(stage))}</span></div>
+      <div class="row" style="gap: var(--space-3); align-items:flex-start">${renderCandidateTierBadge(tier)}<div class="grow" style="min-width:0"><span class="ai-tier t-${candidateTierClass(tier)}">${tier ? `AI 评级 ${tier} · 真实数据` : 'AI 评级待生成'}</span></div><span class="badge ${badgeClass(stage)}">${html(statusLabel(stage))}</span></div>
       <div class="cc-comment"><span class="cc-comment-label">最近状态 · </span>${html(c.notes || c.resume_state || c.lifecycle_status || '来自 BOSS 自动化回调')}</div>
       <div class="cc-foot"><span class="cooldown ready"><span>本机记录</span></span><a class="btn btn-soft btn-sm" href="${candidateHref(c)}">查看<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 18l6-6-6-6"/></svg></a></div>
     </div>`;

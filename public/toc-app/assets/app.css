@@ -1352,6 +1352,7 @@ th.sortable:hover { color: var(--fg-2); }
 .tier.a { background: var(--tier-a-bg); color: var(--tier-a-fg); }
 .tier.b { background: var(--tier-b-bg); color: var(--tier-b-fg); }
 .tier.c { background: var(--tier-c-bg); color: var(--tier-c-fg); }
+.tier.unknown { background: var(--surface-active); color: var(--muted); }
 
 /* ── Hit point / flag chips (home + candidates unified) ────────────────── */
 /* .chip-hit = matched signal (success system); .chip-flag = caution (warn).

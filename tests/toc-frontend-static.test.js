@@ -156,12 +156,33 @@ test('TOC candidates page does not ship embedded prototype candidate records', (
   assert.doesNotMatch(candidates, /const DATA = \[\s*{/);
 });
 
+test('TOC candidates page does not ship prototype lifecycle filtering script that can fight real hydration', () => {
+  const candidates = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/candidates.html'), 'utf8');
+
+  assert.doesNotMatch(candidates, /const DATA = \[\];/);
+  assert.doesNotMatch(candidates, /function refreshLifecycleCounts\(\)/);
+  assert.doesNotMatch(candidates, /document\.querySelector\("\\.lifecycle"\)\.addEventListener\("click"/);
+  assert.doesNotMatch(candidates, /\/\* ── 初始渲染 ── \*\/\s*render\(\);/);
+});
+
 test('TOC candidates static fallback does not fake export or resume-download success', () => {
   const candidates = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/candidates.html'), 'utf8');
 
   assert.doesNotMatch(candidates, /loading 状态演示|导出 \/ 批量下载 状态演示|原型:打开本地下载文件夹/);
   assert.doesNotMatch(candidates, /已导出 .*候选人|已下载 .*简历到本地/);
-  assert.match(candidates, /请等待本机接口返回真实导出\/下载结果/);
+  assert.match(candidates, /toc-api\.js/);
+});
+
+test('TOC candidate list hydrator uses detail metadata for AI tier and localizes discovered status', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const tierSection = apiScript.slice(apiScript.indexOf('function candidateTier'), apiScript.indexOf('function attrs'));
+  const statusSection = apiScript.slice(apiScript.indexOf('function statusLabel'), apiScript.indexOf('function badgeClass'));
+
+  assert.match(statusSection, /discovered:\s*'待处理'/);
+  assert.match(tierSection, /profile_metadata/);
+  assert.match(tierSection, /priority/);
+  assert.match(tierSection, /workflow_metadata/);
+  assert.doesNotMatch(tierSection, /resume_state === 'downloaded'[\s\S]*lifecycle_status === 'responded'/);
 });
 
 test('TOC production pages do not expose prototype-only demo controls', () => {
