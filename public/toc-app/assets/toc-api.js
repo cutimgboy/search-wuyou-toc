@@ -545,9 +545,16 @@
         button.disabled = true;
         button.textContent = '正在发起真实寻源…';
         try {
+          // 招呼数读寻源计划里配的 manual_once_greet_count(默认 3),不再硬编码
+          let targetCount = 3;
+          try {
+            const status = await getTocStatus();
+            const once = Number(status?.settings?.manual_once_greet_count);
+            if (Number.isFinite(once) && once > 0) targetCount = Math.min(20, Math.max(1, once));
+          } catch (_) {}
           const result = await api('/api/toc/source/run-once', {
             method: 'POST',
-            body: JSON.stringify({ targetCount: 3 })
+            body: JSON.stringify({ targetCount })
           });
           button.textContent = `已发起 Run #${result.runId}`;
           setTimeout(() => { location.href = `logs.html?runId=${encodeURIComponent(result.runId)}`; }, 600);
@@ -3000,6 +3007,14 @@
     // (替代页面内原 GREETED_TODAY=27 演示值,单一真相源;slider 联动也用真实值)
     if (window.__tocSetGreetedToday) window.__tocSetGreetedToday(greeted);
 
+    // 立即寻源一次招呼数:全局偏好存 app_settings.manual_once_greet_count(run-once 读它,默认 3)
+    try {
+      const status = await getTocStatus();
+      const once = Number(status?.settings?.manual_once_greet_count);
+      const onceSel = $('#onceCount');
+      if (onceSel && Number.isFinite(once) && once > 0) onceSel.value = String(once);
+    } catch (_) {}
+
     wirePlanSave({
       existingSlotId: first?.id || null,
       jobs: jobItems
@@ -3164,6 +3179,20 @@
         clearTimeout(rechatSaveTimer);
         rechatSaveTimer = setTimeout(scheduleRechatSave, 400);
       });
+    });
+
+    // 立即寻源一次招呼数 → app_settings.manual_once_greet_count(全局偏好,home 的 run-once 读它)
+    const onceSel = $('#onceCount');
+    if (onceSel) onceSel.addEventListener('change', async () => {
+      const n = Math.min(20, Math.max(1, Number(onceSel.value) || 3));
+      setPlanSaveState('saving', '保存中…');
+      try {
+        await saveSettings({ manual_once_greet_count: n }, { silent: true });
+        setPlanSaveState('saved', `已保存 ${formatClock(new Date())}`);
+      } catch (error) {
+        console.warn('[toc-api] manual once save failed', error);
+        setPlanSaveState('error', '保存失败，请稍后重试');
+      }
     });
   }
 

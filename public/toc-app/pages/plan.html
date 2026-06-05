@@ -465,6 +465,36 @@
                 </div>
               </div>
             </section>
+
+            <!-- 卡 3:立即寻源一次(手动 run-once 的招呼数 → app_settings.manual_once_greet_count,默认 3) -->
+            <section class="card">
+              <div class="card-head">
+                <h3>立即寻源一次</h3>
+                <span class="text-sm text-muted">不想等下一轮?在首页点一下,助手立刻跑一轮帮你找人</span>
+              </div>
+              <div class="card-body">
+                <div class="row-between" style="gap: var(--space-4); flex-wrap: wrap; align-items: flex-start;">
+                  <div class="stack-1" style="min-width: 0; flex: 1;">
+                    <span class="field-label">点一次,最多打招呼</span>
+                    <span class="field-hint">在首页或候选人空态手动点「立即寻源一次」,助手立刻跑这一轮,最多主动打这么多个招呼。</span>
+                  </div>
+                  <div class="row" style="gap: var(--space-2); align-items: baseline; flex-shrink: 0;">
+                    <select class="select" id="onceCount" aria-label="立即寻源一次每次打招呼数" style="width: auto;">
+                      <option value="1">1</option>
+                      <option value="2">2</option>
+                      <option value="3" selected>3</option>
+                      <option value="5">5</option>
+                      <option value="10">10</option>
+                    </select>
+                    <span class="text-sm text-muted">个</span>
+                  </div>
+                </div>
+              </div>
+              <div class="card-foot">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;color:var(--muted)"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                <span class="text-sm text-muted">手动这一轮和自动寻源用同一条安全节奏,招呼之间有停顿,更像真人。</span>
+              </div>
+            </section>
           </div>
 
           <!-- ───────── 右侧粘性列:仅今日进度卡 ───────── -->
