@@ -109,6 +109,10 @@ test('tick: greeting 收尾后 rechatEnabled=true 触发 mode=rechat,参数取�
     assert.deepEqual(rechat.interactionTypes, ['request_resume', 'exchange_wechat']);
     assert.equal(rechat.rechatMaxScanDays, 14);
     assert.equal(rechat.rechatConsecutiveOutboundLimit, 5);
+    // fu-4:rechat 必须带上 slot 的活跃时段窗(startMinute=9*60 / endMinute=11*60),
+    // 不再回落到 loop 默认 9:00-21:00。
+    assert.equal(rechat.rechatActiveMinutesStart, 9 * 60);
+    assert.equal(rechat.rechatActiveMinutesEnd, 11 * 60);
   }, { peekSeq: null });   // bossCliRunner=null → peek 返回 0、不触发 drain、不慢 retry
 });
 
@@ -237,5 +241,60 @@ test('tick: 已有活跃 run 时退出 run_already_active', async () => {
     const res = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
     assert.equal(res.handled, false);
     assert.equal(res.reason, 'run_already_active');
+  }, { peekSeq: null });
+});
+
+// 两个 slot(9:00-10:00 / 11:00-12:00)中间留 10:00-11:00 空档,用于 drain-5:
+// 空档时刻无 current slot,但整体工作窗 [9:00,12:00) 仍覆盖该时刻。
+async function seedPlanWithGap(ctx) {
+  const { pool, jobs, plan } = ctx;
+  await jobs.upsertJobsBatch({ jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }] });
+  const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+  await plan.upsertSlot({
+    planId: planRow.id, slotType: 'greeting', startMinute: 9 * 60, endMinute: 10 * 60,
+    applicableDays: [true, true, true, true, true, true, true],
+    jobs: [{ jobId: 1, allocation: 7, position: 0 }]
+  });
+  await plan.upsertSlot({
+    planId: planRow.id, slotType: 'greeting', startMinute: 11 * 60, endMinute: 12 * 60,
+    applicableDays: [true, true, true, true, true, true, true],
+    jobs: [{ jobId: 1, allocation: 7, position: 0 }]
+  });
+  return planRow;
+}
+
+// ── drain-5:空档期(无 current slot 但仍在当日工作窗内)→ 触发 periodic inbox_drain ──
+test('tick: 空档期且仍在工作窗内 → 触发 periodic inbox_drain', async () => {
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, sourceCalls, followupCalls } = ctx;
+    await seedPlanWithGap(ctx);
+
+    // 10:30 落在 10:00-11:00 空档:无 current slot,但仍 ∈ [9:00,12:00) 工作窗。
+    const res = await automation.tick(new Date('2026-06-02T10:30:00+08:00'));
+    assert.equal(res.handled, true);
+    assert.equal(res.reason, 'periodic_inbox_drain');
+    await res.finished;
+
+    assert.equal(sourceCalls.length, 0, '空档期不跑 source');
+    const drain = followupCalls.find((c) => c.mode === 'inbox_drain');
+    assert.ok(drain, '触发了 inbox_drain');
+    assert.equal(drain.maxThreads, 30);
+    assert.ok(drain.inboxDrainContext, '带 inboxDrainContext');
+  }, { peekSeq: null });
+});
+
+// ── drain-5 反例:窗外(早于最早 start_minute)→ 不 drain,返回 no_current_slot ──
+test('tick: 窗外(早于最早 slot)→ 不 drain,no_current_slot', async () => {
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, sourceCalls, followupCalls } = ctx;
+    await seedPlanWithGap(ctx);
+
+    // 08:30 早于最早 start_minute(9:00):窗外,不 drain。
+    const res = await automation.tick(new Date('2026-06-02T08:30:00+08:00'));
+    assert.equal(res.handled, false);
+    assert.equal(res.reason, 'no_current_slot');
+
+    assert.equal(sourceCalls.length, 0);
+    assert.equal(followupCalls.filter((c) => c.mode === 'inbox_drain').length, 0, '窗外不 drain');
   }, { peekSeq: null });
 });

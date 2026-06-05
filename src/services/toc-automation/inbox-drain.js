@@ -1,0 +1,113 @@
+const { buildInboxDrainMaps, safeJson } = require('./helpers');
+
+class TocInboxDrainCoordinator {
+  constructor({
+    repository,
+    agentService,
+    followupLoopService,
+    bossCliRunner,
+    launcher,
+    nowProvider,
+    isSqlite,
+    periodicInboxDrainIntervalMs
+  }) {
+    this.repository = repository;
+    this.agentService = agentService;
+    this.followupLoopService = followupLoopService;
+    this.bossCliRunner = bossCliRunner;
+    this.launcher = launcher;
+    this.nowProvider = nowProvider;
+    this.isSqlite = isSqlite;
+    this.periodicInboxDrainIntervalMs = periodicInboxDrainIntervalMs;
+    this._periodicDrainNextDueAt = 0;
+  }
+
+  // BLOCKER 修复:复用刚跑完的 source/followup runId(其 CLI session 仍在、targetId 可读)读全局
+  // 未读 badge。绝不在无 session 的新 run 上 peek。retry 5×800ms 等 recommend 页 .menu-chat-badge
+  // hydrate(对照 plan-dispatcher post-loop peek:导航回 recommend 后 badge 可能尚未渲染)。
+  async peekResidualBadge(runId) {
+    if (!this.bossCliRunner?.peekChatUnreadCount || !runId) return 0;
+    const maxAttempts = 5;
+    let badge = 0;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 800));
+      try {
+        const peek = await this.bossCliRunner.peekChatUnreadCount({ runId });
+        badge = Number(peek?.count || 0);
+        if (badge > 0) break;
+      } catch (err) {
+        console.warn(`[toc-automation] peek attempt ${attempt + 1} failed for run ${runId}: ${err.message}`);
+      }
+    }
+    return badge;
+  }
+
+  // inbox_drain context:跨该(单)账号所有 active job 预取 job 行 + nanobot context + sourcing。
+  async buildContext() {
+    const rows = await this.repository.listActiveJobsForDrain();
+    return buildInboxDrainMaps(rows || [], {
+      resolveJobContext: (jobKey) => this.agentService._getJobNanobotContext(jobKey),
+      parseJson: (value, fallback) => safeJson(value, fallback)
+    });
+  }
+
+  async launchDrainRun({ reason, badge = null, now }) {
+    const context = await this.buildContext();
+    // owner jobKey 仅作 run 的审计占位(createRun 在 SQLite 按 job_key 查 job,需有效值);
+    // 真正的 per-thread 路由由 inboxDrainContext.jobsByEncryptId 决定(对齐 dispatcher ownerJobKey)。
+    // 无 active job 则不 drain。
+    const ownerJob = context.jobsByEncryptId.values().next().value || (await this.repository.findFirstOpenJob());
+    if (!ownerJob?.job_key) return { ok: true, drained: false, count: 0, skipped: 'no_active_job' };
+
+    const timestamp = now.toISOString();
+    const started = await this.launcher.start({
+      runKey: `inbox_drain:auto:${timestamp}`,
+      jobKey: ownerJob.job_key,
+      mode: 'inbox_drain',
+      planSlotRunId: null,
+      startEventPrefix: 'toc-inbox-drain-start',
+      startEventType: 'toc_inbox_drain_run_started',
+      startStage: 'bootstrap',
+      startMessage: 'TOC inbox drain started',
+      startPayload: { reason, badge },
+      loopService: this.followupLoopService,
+      runOptions: { jobKey: null, mode: 'inbox_drain', maxThreads: 30, inboxDrainContext: context },
+      eventPrefix: 'toc-inbox-drain',
+      // drain run 的 finished 可能被 maybePeriodicDrain 透传到 tick 而不被 await,
+      // 故必须自带 onError 让其 resolve,杜绝周期 drain 失败时的 unhandled rejection。
+      onError: (error, runId) => {
+        console.warn(`[toc-automation] inbox_drain run ${runId} failed: ${error.message}`);
+        return { ok: false, error: error.message };
+      }
+    });
+    return { ok: true, drained: true, runId: started.runId, finished: started.finished };
+  }
+
+  // 收尾 inbox_drain:残留未读 badge>0 时新建 drain run(跨所有 active job 清未读,复用 followup-loop)。
+  // toC 单账号,省掉 dispatcher 的 inbox_drain_pending/carry/snapshot 标记:maxThreads 截断单次,
+  // 下一 tick 的 greeting 收尾 peek 会再发现残留并续 drain,单调收敛。
+  async maybeDrainInbox({ residualBadge, now }) {
+    if (!this.isSqlite || !this.followupLoopService?.run) return { ok: true, skipped: 'not_configured' };
+    if (Number(residualBadge || 0) <= 0) return { ok: true, drained: false, count: 0 };
+
+    const started = await this.launchDrainRun({ reason: 'post_run_peek', badge: Number(residualBadge), now });
+    if (!started.drained) return started;
+    const result = await started.finished;
+    return { ok: true, drained: true, count: Number(residualBadge), result };
+  }
+
+  // 空档期消红点:当前无 slot 但仍在当日工作窗内,due 门控(默认 5min)起一次 drain。
+  // drain run 自门控:followup-loop inbox_drain 无未读时返回 no_unread_threads,无需预 peek
+  // (空档期没有存活 CLI session 可 peek)。不 await finished —— 让 tick() 立即返回。
+  async maybePeriodicDrain({ now }) {
+    if (!this.isSqlite || !this.followupLoopService?.run) return { drained: false, reason: 'not_configured' };
+    const interval = Number(this.periodicInboxDrainIntervalMs || 0);
+    if (!(interval > 0)) return { drained: false, reason: 'disabled' };
+    if (now.getTime() < this._periodicDrainNextDueAt) return { drained: false, reason: 'not_due' };
+    this._periodicDrainNextDueAt = now.getTime() + interval;
+    const started = await this.launchDrainRun({ reason: 'periodic_gap', badge: null, now });
+    return started;
+  }
+}
+
+module.exports = { TocInboxDrainCoordinator };

@@ -410,7 +410,17 @@ class SourceLoopService {
       safeHeartbeat();
 
       if (stats.totalEvaluated > 0) {
-        const delayMs = this.candidateDelayMin + Math.random() * (this.candidateDelayMax - this.candidateDelayMin);
+        // 候选人间隔:从「固定区间均匀分布」改为「右偏 + 偶发长停顿」的拟人分布。
+        // BOSS 对固定/规律间隔有高可信检测(均匀分布在大量样本上方差特征明显),
+        // 改后形状更像真人(多数较短的连续浏览 + 偶尔分神长停顿),但期望值与原
+        // [min,max] 均匀分布基本一致(≈1013ms vs 1000ms),吞吐不受影响。
+        //   base : min(rand,rand) 取小值 → 偏向短端,期望 ≈ min + span/3;
+        //   pause: ~12% 概率叠加长停顿,期望 ≈ span/3,正好补回 base 偏短的量;
+        //   上界 : 硬顶 max + 3*span,杜绝极端值拖垮节奏或触发上游超时。
+        const span = Math.max(0, this.candidateDelayMax - this.candidateDelayMin);
+        const base = this.candidateDelayMin + Math.min(Math.random(), Math.random()) * span;
+        const pause = Math.random() < 0.12 ? span * (0.5 + Math.random() * 2) : 0;
+        const delayMs = Math.min(base + pause, this.candidateDelayMax + span * 3);
         await new Promise((resolve) => setTimeout(resolve, delayMs));
         // 注意：不再做"每 3-6 个 +8-23s 长 idle"。规律性的周期 stall 本身就是
         // 行为指纹特征，节奏多样性由 candidateDelay + 滚动节奏 + LLM 抖动自然提供。
