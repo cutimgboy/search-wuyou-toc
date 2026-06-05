@@ -117,6 +117,18 @@
       .tl-item.is-now .tl-dot { animation: nowPulse 1.8s var(--ease-out) infinite; }
     }
     @keyframes nowPulse { 0% { box-shadow: 0 0 0 0 var(--success-weak); } 70%, 100% { box-shadow: 0 0 0 6px transparent; } }
+
+    /* ── 「立即寻源」前置:AI 评分未配置提醒弹层 ── */
+    .llm-req-badge {
+      width: 40px; height: 40px; border-radius: var(--radius-md);
+      display: inline-flex; align-items: center; justify-content: center;
+      background: color-mix(in srgb, var(--c-ai) 14%, transparent);
+      color: var(--c-ai); margin-bottom: var(--space-3);
+    }
+    .llm-req-badge .icon { width: 22px; height: 22px; }
+    .llm-req-points { list-style: none; margin: var(--space-1) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+    .llm-req-points li { display: flex; align-items: flex-start; gap: var(--space-2); font-size: var(--text-sm); color: var(--fg-2); line-height: var(--leading-snug); }
+    .llm-req-points li .icon { width: 16px; height: 16px; color: var(--c-ai); flex-shrink: 0; margin-top: 1px; }
   </style>
 </head>
 <body data-page="report">
@@ -457,6 +469,38 @@
         <span class="text-muted text-sm" style="margin-right:auto">只展示本机真实运行记录</span>
         <a class="btn btn-secondary" href="logs.html">查看完整运行记录</a>
         <button class="btn btn-primary" type="button" data-close-modal>知道了</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── AI 评分(LLM)未配置提醒:点「立即寻源一次」时,后端返回 llm_config_required → toc-api 打开此弹层 ── -->
+  <div class="modal-overlay" id="llmRequiredModal" hidden aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="llmReqTitle" aria-describedby="llmReqDesc">
+      <div class="modal-head">
+        <div class="modal-title">
+          <span class="llm-req-badge" aria-hidden="true">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.6L18.5 9.4l-4.7 1.8L12 16l-1.8-4.8L5.5 9.4l4.7-1.8L12 3z"/><path d="M19 13.5l.7 1.9 2 .7-2 .7-.7 1.9-.7-1.9-2-.7 2-.7.7-1.9z"/></svg>
+          </span>
+          <h3 id="llmReqTitle">先开启 AI 评分,寻源才好用</h3>
+          <p class="modal-desc" id="llmReqDesc">「立即寻源」时,助手会用 AI 给找到的每个人评级、把值得先看的人排在前面。现在还没连上 AI,先花 1 分钟配一下吧。</p>
+        </div>
+        <button class="btn btn-ghost btn-icon" type="button" aria-label="关闭" data-close-modal>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <ul class="llm-req-points">
+          <li><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>自动判断匹配度,给出 A / B / C 评级</li>
+          <li><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>把值得优先跟进的人排在最前面</li>
+          <li><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>密钥只存在你这台 Mac 上,不经过我们的服务器</li>
+        </ul>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" type="button" data-close-modal>以后再说</button>
+        <a class="btn btn-primary" href="settings.html#llm">
+          去配置 · 约 1 分钟
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+        </a>
       </div>
     </div>
   </div>

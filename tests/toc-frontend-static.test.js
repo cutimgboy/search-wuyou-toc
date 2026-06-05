@@ -765,6 +765,24 @@ test('TOC home run-once buttons both call the real source API', () => {
   assert.ok(runOnceSection.includes('capture: true'));
 });
 
+test('TOC home run-once surfaces LLM configuration errors from the API', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const apiSection = apiScript.slice(apiScript.indexOf('async function api'), apiScript.indexOf('function sleep'));
+  const runOnceSection = apiScript.slice(apiScript.indexOf('function wireRunOnce'), apiScript.indexOf('async function hydrateJobs'));
+
+  assert.ok(apiSection.includes('error.publicMessage'));
+  assert.ok(apiSection.includes('JSON.parse(text)'));
+  assert.ok(runOnceSection.includes('error.publicMessage'));
+  // LLM 未配置 → 检测后端权威错误码并弹 C 端引导弹层(而非只闪一下按钮文案)
+  assert.ok(runOnceSection.includes('llm_config_required'));
+  assert.ok(runOnceSection.includes("openModal('llmRequiredModal')"));
+
+  // home 必须随附该引导弹层,且主 CTA 深链到 settings 的「AI 评分」tab
+  const home = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/home.html'), 'utf8');
+  assert.ok(home.includes('id="llmRequiredModal"'));
+  assert.ok(home.includes('settings.html#llm'));
+});
+
 test('TOC onboarding PIN step persists the first local PIN before advancing', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const onboardingSection = apiScript.slice(apiScript.indexOf('function hydrateOnboarding'), apiScript.indexOf('async function hydrateSettings'));

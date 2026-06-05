@@ -1085,6 +1085,14 @@
         t.addEventListener("click", () => activateTab(t.getAttribute("data-stab")))
       );
 
+      // 深链:支持 settings.html#<tab>(如 #llm 直达「AI 评分」),并响应 hash 变化
+      function activateFromHash() {
+        const key = (location.hash || "").replace(/^#/, "");
+        if (key && Array.from(stabs).some((t) => t.getAttribute("data-stab") === key)) activateTab(key);
+      }
+      activateFromHash();
+      window.addEventListener("hashchange", activateFromHash);
+
       // 键盘:上/下移动并激活,Home/End 跳首尾(竖排 tablist 约定)
       function focusTabByIndex(idx) {
         const i = (idx + stabs.length) % stabs.length;

@@ -18,7 +18,14 @@
     });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
-      throw new Error(`${path} ${res.status} ${text}`.trim());
+      let payload = null;
+      try { payload = text ? JSON.parse(text) : null; } catch {}
+      const publicMessage = payload?.message || '';
+      const error = new Error(`${path} ${res.status} ${publicMessage || text}`.trim());
+      error.status = res.status;
+      error.payload = payload;
+      error.publicMessage = publicMessage;
+      throw error;
     }
     return res.json();
   }
@@ -546,8 +553,26 @@
           setTimeout(() => { location.href = `logs.html?runId=${encodeURIComponent(result.runId)}`; }, 600);
         } catch (error) {
           console.warn('[toc-api] run once failed', error);
-          button.textContent = '请先同步职位 / 登录 BOSS';
-          setTimeout(() => { button.textContent = label; button.disabled = false; }, 1600);
+          // LLM 未配置:后端权威返回 llm_config_required(API Key 不回传前端,无法在前端预检,
+          // 故以后端判定为准)→ 弹 C 端引导弹层「去配置 AI 评分」,而非只闪一下按钮文案。
+          // 先复位按钮,用户关闭弹层后状态正常。
+          if (error.payload?.error === 'llm_config_required') {
+            button.textContent = label;
+            button.disabled = false;
+            if (window.AppShell?.openModal && document.getElementById('llmRequiredModal')) {
+              window.AppShell.openModal('llmRequiredModal');
+            } else {
+              const tip = error.publicMessage || '请先在设置中配置 AI 评分后再发起寻源';
+              button.textContent = tip;
+              button.title = tip;
+              setTimeout(() => { button.textContent = label; button.removeAttribute('title'); }, 2400);
+            }
+            return;
+          }
+          const message = error.publicMessage || '请先同步职位 / 登录 BOSS';
+          button.textContent = message;
+          button.title = message;
+          setTimeout(() => { button.textContent = label; button.disabled = false; button.removeAttribute('title'); }, 2400);
         }
       }, { capture: true });
     });
