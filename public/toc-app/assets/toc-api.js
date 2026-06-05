@@ -1148,6 +1148,10 @@
     const avatar = $('.avatar-xl');
     if (avatar) avatar.textContent = String(item.name || '候选人').slice(0, 2);
     renderCandidateDetailSummary(item);
+    renderCandidateDetailIdentity(item);
+    renderCandidateDetailPortrait(item);
+    applyCandClamp($('#aiNote'), 6);
+    $$('#portraitSlot .rs-longtext').forEach((el) => applyCandClamp(el, 5));
     const timeline = $('#timeline');
     if (timeline) {
       const messages = detail.messages || [];
@@ -1155,6 +1159,11 @@
       timeline.innerHTML = [...messages.map((m) => ({ t: m.sent_at || m.created_at, text: `${m.direction === 'inbound' ? '候选人' : '助手'}：${m.content || m.message_text || ''}` })), ...actions.map((a) => ({ t: a.occurred_at || a.created_at, text: `${statusLabel(a.action_type)} · ${a.result || ''}` }))]
         .sort((a, b) => new Date(a.t || 0) - new Date(b.t || 0))
         .map((e) => `<div class="msg system"><span class="msg-time">${html(formatDate(e.t))}</span><div>${html(e.text)}</div></div>`).join('') || '<div class="msg system">暂无沟通记录</div>';
+      // 空时间线压缩 takeoverStatus 长降级文案,把右列焦点让给最丰富的候选人画像
+      const takeover = $('#takeoverStatus');
+      if (takeover && !messages.length && !actions.length) {
+        takeover.textContent = '还没有沟通记录。助手会按寻源计划自动打招呼、跟进、复聊;有回复后会显示在这里。';
+      }
     }
     wireCandidateDetailResumeActions(item, detail.attachments || []);
     /* 打招呼/要简历/手动接管已从详情页移除(归 source/followup 自动循环);标记不合适的桩提示由页面内联 JS 处理,真接线待 guard-status 后端就绪 */
@@ -1188,6 +1197,179 @@
       if (k.includes('来源')) v.textContent = sourceText;
       if (k.includes('联系方式')) v.textContent = contactText;
     });
+  }
+
+  // ── 候选人详情:补全身份卡 attr / AI 评级结论 / 命中证据 / AI 点评 / 候选人画像 ──
+  // 数据全部来自接口(profile_metadata + 招呼卡 sourceProfile);任一字段缺失则保留页面诚实占位,绝不造假。
+  const CAND_TIER_LABELS = { A: '强匹配 · 优先沟通', B: '较匹配 · 可沟通', C: '匹配一般', D: '匹配度低' };
+  const CAND_ATTR_ICONS = {
+    age: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+    education: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10L12 5 2 10l10 5 10-5z"/><path d="M6 12v5c0 1 2.5 2.5 6 2.5s6-1.5 6-2.5v-5"/></svg>',
+    experience: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>'
+  };
+  const CAND_HIT_ICON = '<span class="fic"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>';
+  const CAND_FLAG_ICON = '<span class="fic"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>';
+  // facts 值归一化:数组取非空项;LLM 偶发把数组漂成字符串时收敛为单元素;否则空数组
+  function candFactList(value) {
+    if (Array.isArray(value)) return value.map((x) => String(x).trim()).filter(Boolean);
+    const text = String(value === null || value === undefined ? '' : value).trim();
+    return text ? [text] : [];
+  }
+  // 画像短标量(label 左 / 值右,两列网格);长内容(技能/优势/工作/教育)单独成块
+  const CAND_PORTRAIT_SCALARS = [
+    ['age', '年龄'], ['experience', '工作经验'], ['education', '学历'],
+    ['workStatus', '求职状态'], ['gender', '性别'], ['city', '所在地'],
+    ['expectedPosition', '期望岗位'], ['salary', '期望薪资'],
+    ['activeText', '活跃度'], ['school', '学校']
+  ];
+
+  function candidateSourceProfile(item) {
+    const profile = metadataObject(item.profile_metadata);
+    const workflow = metadataObject(item.workflow_metadata);
+    return metadataObject(workflow.sourceProfile || profile.sourceProfile);
+  }
+
+  // 与原 toB candidate-ui-helpers.formatProfileValue 等价:数组→顿号拼接;{time,content}[]→逐行
+  function formatSourceProfileValue(value) {
+    if (Array.isArray(value)) {
+      if (!value.length) return '';
+      if (value.every((it) => it && typeof it === 'object')) {
+        return value.map((it) => [it.time, it.content].filter(Boolean).join('  ')).filter(Boolean).join('\n');
+      }
+      return value.filter(Boolean).join('、');
+    }
+    return value === null || value === undefined ? '' : String(value).trim();
+  }
+
+  function renderCandidateDetailIdentity(item) {
+    const profile = metadataObject(item.profile_metadata);
+    const sp = candidateSourceProfile(item);
+
+    // 顶部 attr:年龄/学历/经验 —— 招呼卡(sourceProfile)优先,简历解析列(p.education/experience)回落
+    const attrs = $('#candAttrs');
+    if (attrs) {
+      const age = sp.age || profile.age;
+      const education = item.education || sp.education;
+      const experience = item.experience || sp.experience;
+      attrs.innerHTML = [
+        `<span class="attr">${CAND_ATTR_ICONS.age}${html(age ? `${age} 岁` : '年龄待同步')}</span>`,
+        '<span class="vsep"></span>',
+        `<span class="attr">${CAND_ATTR_ICONS.education}${html(education || '学历待同步')}</span>`,
+        '<span class="vsep"></span>',
+        `<span class="attr">${CAND_ATTR_ICONS.experience}${html(experience || '经验待同步')}</span>`
+      ].join('');
+    }
+
+    // facts 形状由 LLM prompt 钉死:{city,experience,education,matchPoints:[],redFlags:[]}。
+    // 按已知 schema 二分,只取「判断」(命中/风险),客观字段 city/experience/education 不在此复述
+    // (它们已在顶部 attr 与右列画像有权威位置);redFlags 必须走风险样式,绝不画成命中。
+    const facts = profile.facts && typeof profile.facts === 'object' ? profile.facts : {};
+    const matchPoints = candFactList(facts.matchPoints);
+    const redFlags = candFactList(facts.redFlags);
+
+    // AI 评级:tier → 大徽标 + 姓名旁小徽标 + 结论文案 + 命中/风险计数 + 建议动作
+    const tier = String(profile.priority || profile.tier || '').trim().toUpperCase();
+    const decision = profile.decision || '';
+    const reasoning = String(profile.reasoning || '').trim();
+    if (tier) {
+      const lower = tier.toLowerCase();
+      const big = $('#tierBadge');
+      if (big) { big.textContent = tier; big.className = `tier ${lower} tier-lg`; big.setAttribute('aria-label', `AI 评级 ${tier}`); }
+      const small = $('#nameTier');
+      if (small) { small.textContent = tier; small.className = `tier ${lower}`; }
+      const label = $('#tierLabel');
+      if (label) label.textContent = CAND_TIER_LABELS[tier] || `Tier ${tier}`;
+      const sub = $('#tierSub');
+      if (sub) {
+        const parts = [];
+        if (matchPoints.length) parts.push(`<b>${matchPoints.length}</b> 项命中`);
+        if (redFlags.length) parts.push(`<b style="color:var(--warn)">${redFlags.length}</b> 项风险`);
+        if (decision) parts.push(`AI 建议${decision === 'greet' ? '打招呼' : '跳过'}`);
+        sub.innerHTML = parts.length ? parts.join(' · ') : 'AI 已评级';
+      }
+    }
+
+    // 命中点(✓ 绿)/ 风险点(⚠ 橙)逐条成行;两者皆空则保留页面诚实占位,不编造
+    const factGroup = $('#factGroup');
+    if (factGroup && (matchPoints.length || redFlags.length)) {
+      const row = (cls, icon, text) => `<div class="fact-row ${cls}">${icon}<span>${html(text)}</span></div>`;
+      factGroup.innerHTML = [
+        ...matchPoints.map((t) => row('hit', CAND_HIT_ICON, t)),
+        ...redFlags.map((t) => row('flag', CAND_FLAG_ICON, t))
+      ].join('');
+    }
+
+    // AI 点评:profile_metadata.reasoning;无则保留占位
+    const aiNote = $('#aiNote');
+    if (aiNote && reasoning) aiNote.textContent = reasoning;
+  }
+
+  // 工作/教育经历:{time,content}[] → rs-entry 时间线;非结构化字符串则回退长文块
+  function candPortraitTimeline(title, value) {
+    const entries = (Array.isArray(value) ? value : []).map((it) => {
+      if (it && typeof it === 'object') return { time: String(it.time || '').trim(), content: String(it.content || '').trim() };
+      const text = String(it || '').trim();
+      return text ? { time: '', content: text } : null;
+    }).filter((e) => e && (e.time || e.content));
+    if (!entries.length) {
+      const text = formatSourceProfileValue(value);
+      return text ? `<div class="rs-block"><div class="rs-block-h">${html(title)}</div><div class="rs-longtext">${html(text).replace(/\n/g, '<br>')}</div></div>` : '';
+    }
+    const rows = entries.map((e) => `<div class="rs-entry"><span class="rs-rail"></span><div class="rs-entry-main"><div class="rs-entry-top"><span class="rs-entry-title">${html(e.content)}</span>${e.time ? `<span class="rs-entry-date">${html(e.time)}</span>` : ''}</div></div></div>`).join('');
+    return `<div class="rs-block"><div class="rs-block-h">${html(title)}</div><div class="rs-timeline">${rows}</div></div>`;
+  }
+
+  function renderCandidateDetailPortrait(item) {
+    const slot = $('#portraitSlot');
+    if (!slot) return;
+    const sp = candidateSourceProfile(item);
+    const blocks = [];
+
+    // 1) 短标量:两列网格 label 左 / 值右
+    const scalars = [];
+    for (const [key, label] of CAND_PORTRAIT_SCALARS) {
+      const raw = key === 'expectedPosition' ? (sp.expectedPosition || sp.expectPosition) : sp[key];
+      const value = formatSourceProfileValue(raw);
+      if (value) scalars.push(`<div class="rs-kv"><span class="rs-kv-k">${html(label)}</span><span class="rs-kv-v">${html(value)}</span></div>`);
+    }
+    if (scalars.length) blocks.push(`<div class="rs-grid">${scalars.join('')}</div>`);
+
+    // 2) 技能标签:chip 流式
+    const tags = Array.isArray(sp.tags) ? sp.tags.map((x) => String(x).trim()).filter(Boolean) : candFactList(sp.tags);
+    if (tags.length) blocks.push(`<div class="rs-block"><div class="rs-block-h">技能标签</div><div class="rs-chips">${tags.map((t) => `<span class="rs-chip">${html(t)}</span>`).join('')}</div></div>`);
+
+    // 3) 个人优势:小标题在上、整幅在下
+    const advantages = formatSourceProfileValue(sp.advantages);
+    if (advantages) blocks.push(`<div class="rs-block"><div class="rs-block-h">个人优势</div><div class="rs-longtext">${html(advantages).replace(/\n/g, '<br>')}</div></div>`);
+
+    // 4) 工作经历 / 教育经历:时间线条目
+    blocks.push(candPortraitTimeline('工作经历', sp.workHistory));
+    blocks.push(candPortraitTimeline('教育经历', sp.eduHistory));
+
+    const filled = blocks.filter(Boolean);
+    if (!filled.length) return;   // 无招呼卡画像数据 → 保留诚实「暂无画像资料」占位
+    slot.classList.remove('empty');
+    slot.innerHTML = filled.join('');
+  }
+
+  // 长文夹紧:超过 maxLines 行才夹紧并追加「展开全文/收起」;不长则不动、不加按钮
+  function applyCandClamp(el, maxLines) {
+    if (!el || el.dataset.clampDone || !el.textContent.trim()) return;
+    el.dataset.clampDone = '1';
+    el.style.setProperty('--cand-clamp-lines', String(maxLines));
+    el.classList.add('cand-clamp');
+    if (el.scrollHeight - el.clientHeight <= 2) { el.classList.remove('cand-clamp'); return; }
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cand-clamp-toggle';
+    btn.textContent = '展开全文';
+    btn.setAttribute('aria-expanded', 'false');
+    btn.addEventListener('click', () => {
+      const clamped = el.classList.toggle('cand-clamp');
+      btn.textContent = clamped ? '展开全文' : '收起';
+      btn.setAttribute('aria-expanded', String(!clamped));
+    });
+    el.insertAdjacentElement('afterend', btn);
   }
 
   async function wireCandidateDetailPager(currentId) {
@@ -1304,12 +1486,18 @@
 
   function wireCandidateDetailResumeActions(candidate, attachments) {
     const attachment = (attachments || []).find((row) => row.status === 'downloaded' && row.stored_path) || (attachments || [])[0] || null;
-    const fileName = attachment?.file_name || (candidate.resume_path ? candidate.resume_path.split('/').pop() : '') || '候选人简历.pdf';
-    $$('.file-name').forEach((el) => { if (el.textContent.includes('.pdf') || el.textContent.includes('简历')) el.textContent = fileName; });
+    const resumePath = attachment?.stored_path || candidate.resume_path || '';
+    const realName = attachment?.file_name || (resumePath ? resumePath.split('/').pop() : '');
+    const hasResume = Boolean(attachment || resumePath);
+    // 只有真有附件/简历路径才显示文件名;否则保留诚实占位「等待 BOSS 同步简历附件」,绝不编造文件名
+    if (realName) {
+      $$('.file-name').forEach((el) => { if (el.textContent.includes('.pdf') || el.textContent.includes('简历')) el.textContent = realName; });
+    }
     const fileSub = $('.file-sub');
     if (fileSub && attachment) fileSub.textContent = `${attachment.mime_type || 'PDF'} · ${formatFileSize(attachment.file_size)} · ${statusLabel(attachment.status)}`;
 
     const dlBtn = $('#dlBtn');
+    if (dlBtn) dlBtn.disabled = !hasResume;   // 无真实简历则禁用下载,不给「点了才说没有」的假按钮
     if (dlBtn && !dlBtn.dataset.tocDetailDownloadBound) {
       dlBtn.dataset.tocDetailDownloadBound = '1';
       dlBtn.addEventListener('click', async (event) => {

@@ -178,21 +178,25 @@ test('TOC settings page exposes LLM configuration and maps it to runtime setting
   const settings = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/settings.html'), 'utf8');
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const llmSection = settings.slice(settings.indexOf('id="spanel-llm"'), settings.indexOf('id="spanel-data"'));
-  const llmConfigCard = settings.slice(settings.indexOf('class="panel set-card llm-config-card"'), settings.indexOf('class="panel set-card llm-behavior-card"'));
+  const llmConfigCard = llmSection.slice(0, llmSection.indexOf('llm-behavior-card'));
 
-  assert.match(llmSection, /LLM 配置/);
-  assert.match(llmSection, /沿用首次安装的 AI 模型配置/);
-  assert.match(llmConfigCard, /llm-hero/);
-  assert.match(llmConfigCard, /llm-field-grid/);
-  assert.match(llmConfigCard, /llm-action-bar/);
+  // 对齐原型「AI 评分」:set-card + set-row 结构(非旧的 hero/field-grid 后台表单感)
+  assert.match(llmSection, /<h2>AI 评分<\/h2>/);
+  assert.match(llmSection, /不经过我们的服务器/);
+  assert.match(llmConfigCard, /<span class="section-label">模型与密钥<\/span>/);
+  assert.match(llmConfigCard, /class="set-row"/);
+  assert.match(llmConfigCard, /连通性测试/);
+  // 保留企业自有网关的真实功能契约:自由填模型名 + 显眼必填接口地址 + 测试并保存
   assert.match(llmSection, /id="llm-base"/);
   assert.match(llmSection, /id="llm-model"/);
   assert.match(llmSection, /id="api-key"/);
+  assert.match(llmSection, /id="llm-config-summary"/);
   assert.match(llmSection, /https:\/\/your-llm-endpoint\.example\.com\/v1/);
   assert.match(llmSection, /your-model-name/);
   assert.match(llmSection, /留空则沿用已保存密钥/);
   assert.match(llmSection, /测试并保存/);
-  assert.doesNotMatch(llmConfigCard, /banner banner-info|class="set-row"/);
+  // 未退回旧后台表单结构
+  assert.doesNotMatch(llmSection, /llm-hero|llm-field-grid|llm-action-bar|llm-config-card/);
   assert.doesNotMatch(llmSection, /DeepSeek V3|deepseek-chat\\(推荐\\)|platform\\.deepseek\\.com/);
   assert.ok(apiScript.includes('function normalizeLlmModelName'));
   assert.ok(apiScript.includes("llm_base_url: payload.apiBase"));
@@ -374,6 +378,34 @@ test('TOC candidate detail sidebar replaces prototype company and source fields 
   assert.ok(detailSection.includes("k.includes('来源')"));
 });
 
+test('TOC candidate detail hydrates attrs, AI tier and BOSS-card portrait from real metadata', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const detailSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidateDetail'), apiScript.indexOf('function hydrateOnboarding'));
+  const detailHtml = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/candidate-detail.html'), 'utf8');
+
+  // 三块新 hydration 都接上(年龄/学历/经验 + AI 评级 + 招呼卡画像)
+  assert.ok(detailSection.includes('renderCandidateDetailIdentity(item)'));
+  assert.ok(detailSection.includes('renderCandidateDetailPortrait(item)'));
+  // 取自真实 metadata 字段,非伪造
+  assert.ok(detailSection.includes('#candAttrs'));
+  assert.ok(detailSection.includes('profile.priority || profile.tier'));
+  assert.ok(detailSection.includes('profile.reasoning'));
+  assert.ok(detailSection.includes('candidateSourceProfile'));
+  assert.ok(detailSection.includes('#portraitSlot'));
+  // P0:facts 按已知 schema 二分,redFlags 必须走风险样式(flag),绝不画成命中(hit)
+  assert.ok(detailSection.includes('candFactList(facts.redFlags)'));
+  assert.ok(detailSection.includes('CAND_FLAG_ICON'), '需有独立的风险图标常量');
+  assert.ok(detailSection.includes("row('flag', CAND_FLAG_ICON"), 'redFlags 必须渲染为 fact-row flag');
+  assert.ok(!detailSection.includes('Object.entries(facts)'), 'facts 不应再被无差别遍历成命中行');
+  // tierSub 兑现命中/风险计数承诺
+  assert.ok(detailSection.includes('项命中') && detailSection.includes('项风险'));
+  // 页面暴露 hook,且诚实占位仍在(无真数据时 JS 不替换、不造假)
+  for (const id of ['candAttrs', 'tierBadge', 'tierLabel', 'factGroup', 'aiNote', 'portraitSlot']) {
+    assert.ok(detailHtml.includes(`id="${id}"`), `candidate-detail.html should expose #${id} hook`);
+  }
+  assert.match(detailHtml, /暂无画像资料/);
+});
+
 test('TOC candidate detail pager navigates through real candidate ids', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const detailSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidateDetail'), apiScript.indexOf('function hydrateOnboarding'));
@@ -412,6 +444,10 @@ test('TOC candidate detail resume buttons use real attachment endpoints', () => 
   assert.ok(detailSection.includes('/api/resume-preview?path='));
   assert.ok(detailSection.includes('event.stopImmediatePropagation();'));
   assert.ok(detailSection.includes('capture: true'));
+  // 不得硬编码兜底假简历文件名;无真实附件/路径时保留诚实占位并禁用下载
+  assert.ok(!detailSection.includes("'候选人简历.pdf'"), '不应硬编码兜底假简历文件名');
+  assert.ok(detailSection.includes('const hasResume'));
+  assert.ok(detailSection.includes('dlBtn.disabled = !hasResume'));
 });
 
 test('TOC candidate detail static fallback does not fake BOSS actions or downloads', () => {

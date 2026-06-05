@@ -213,6 +213,24 @@
     .rs-entry-date { font-size: var(--text-xs); color: var(--meta); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
     .rs-entry-desc { font-size: var(--text-sm); color: var(--fg-2); line-height: var(--leading-body); margin-top: 6px; }
     .rs-entry-desc li { margin: 2px 0; }
+
+    /* 画像数据注入块:短标量两列网格 / 长内容堆叠块 / 技能 chip / 工作教育时间线 */
+    .rs-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px var(--space-5); }
+    .rs-kv { display: flex; justify-content: space-between; gap: var(--space-3); font-size: var(--text-sm); min-width: 0; }
+    .rs-kv-k { color: var(--muted); flex-shrink: 0; }
+    .rs-kv-v { color: var(--fg-2); text-align: right; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+    .rs-block { margin-top: var(--space-4); }
+    .rs-block-h { font-size: var(--text-xs); font-weight: var(--weight-emphasis); color: var(--muted); margin-bottom: var(--space-2); letter-spacing: 0.02em; }
+    .rs-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .rs-chip { padding: 3px 9px; border-radius: 999px; background: var(--bg-sunken); color: var(--fg-2); font-size: var(--text-xs); line-height: 1.5; }
+    .rs-longtext { font-size: var(--text-sm); color: var(--fg-2); line-height: var(--leading-body); }
+    @media (max-width: 1080px) { .rs-grid { grid-template-columns: 1fr; } }
+
+    /* 长文夹紧 + 展开/收起(命中/风险已逐条短行,主要作用于 AI 点评与个人优势长段) */
+    .cand-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--cand-clamp-lines, 6); overflow: hidden; }
+    .cand-clamp-toggle { margin-top: 6px; padding: 0; background: none; border: 0; color: var(--accent-text); font-size: var(--text-xs); font-weight: var(--weight-emphasis); cursor: pointer; }
+    .cand-clamp-toggle:hover { text-decoration: underline; }
+    .cand-clamp-toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--radius-xs); }
     .rs-skills { display: flex; flex-wrap: wrap; gap: 6px; }
 
     /* loading 下载态 */
@@ -366,10 +384,10 @@
                     <div class="cand-name-row">
                       <h2>候选人</h2>
                       <!-- 姓名旁只留小 tier 徽标做识别(结论文案见下方结论卡,故 aria-hidden 避免连读两遍) -->
-                      <span class="name-tier"><span class="tier" aria-hidden="true">—</span></span>
+                      <span class="name-tier"><span class="tier" id="nameTier" aria-hidden="true">—</span></span>
                       <span class="badge badge-neutral">待同步</span>
                     </div>
-                    <div class="cand-attrs">
+                    <div class="cand-attrs" id="candAttrs">
                       <span class="attr"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>年龄待同步</span>
                       <span class="vsep"></span>
                       <span class="attr"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10L12 5 2 10l10 5 10-5z"/><path d="M6 12v5c0 1 2.5 2.5 6 2.5s6-1.5 6-2.5v-5"/></svg>学历待同步</span>
@@ -381,18 +399,18 @@
 
                 <!-- AI 评级「结论卡」:唯一评级结论权威表达 -->
                 <div class="tier-block">
-                  <span class="tier a tier-lg" role="img" aria-label="AI 评级 A,强匹配,值得优先沟通">A</span>
+                  <span class="tier a tier-lg" id="tierBadge" role="img" aria-label="AI 评级 A,强匹配,值得优先沟通">A</span>
                   <div class="tier-meta">
-                    <div class="tier-label">等待真实 AI 评级</div>
+                    <div class="tier-label" id="tierLabel">等待真实 AI 评级</div>
                     <!-- 可量化锚点:把 fact-group 命中统计前置,不再空泛「综合评估」 -->
-                    <div class="tier-sub">
+                    <div class="tier-sub" id="tierSub">
                       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
                       同步候选人后显示命中项、风险点与建议动作
                     </div>
                   </div>
                 </div>
 
-                <div class="fact-group">
+                <div class="fact-group" id="factGroup">
                   <div class="fact-row hit">
                     <span class="fic"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
                     真实候选人同步后显示技能命中依据
@@ -413,7 +431,7 @@
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2 4 4 .5-3 3 .8 4-3.8-2-3.8 2 .8-4-3-3 4-.5z"/></svg>
                     AI 点评
                   </div>
-                  同步真实候选人后，这里会展示本机 AI 评估、匹配理由和下一步建议。
+                  <div class="ai-note-body" id="aiNote">同步真实候选人后，这里会展示本机 AI 评估、匹配理由和下一步建议。</div>
                 </div>
 
                 <div class="divider"></div>
@@ -575,7 +593,7 @@
                       </div>
                       <span class="rs-cardsrc-note">来自真实 BOSS 候选人卡片，非 PDF 正文解析</span>
                     </div>
-                    <div class="empty"><h3>暂无画像资料</h3><p>同步真实候选人后，会在这里显示教育、经历、技能标签和 AI 评估依据。</p></div>
+                    <div class="empty" id="portraitSlot"><h3>暂无画像资料</h3><p>同步真实候选人后，会在这里显示教育、经历、技能标签和 AI 评估依据。</p></div>
                   </div>
 
                 </div>

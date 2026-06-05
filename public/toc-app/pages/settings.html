@@ -139,167 +139,33 @@
     .set-card-head.ic-ai   .icon { color: var(--c-ai); }     /* AI 评分域:紫 */
     .set-card-head .head-aside { margin-left: auto; display: flex; align-items: center; gap: var(--space-2); }
 
-    /* LLM 配置:去掉后台表单感,用本机设置页的「摘要 + 字段组 + 主动作」结构 */
-    .llm-config-card {
-      overflow: hidden;
-      border-color: rgba(124, 91, 214, 0.14);
-      background: linear-gradient(180deg, #FFFFFF 0%, #FCFBFF 100%);
-    }
-    .llm-hero {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) 230px;
-      gap: var(--space-5);
-      align-items: stretch;
-      padding: 22px var(--space-6) 20px;
-      border-bottom: 1px solid var(--border-soft);
-      background:
-        radial-gradient(circle at 0% 0%, rgba(124, 91, 214, 0.10), transparent 34%),
-        linear-gradient(135deg, rgba(235, 241, 254, 0.76), rgba(255, 255, 255, 0.92) 58%);
-    }
-    .llm-kicker {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      width: fit-content;
-      padding: 3px 8px;
-      border-radius: 999px;
-      background: rgba(124, 91, 214, 0.10);
-      color: var(--c-ai);
-      font-size: var(--text-xs);
-      font-weight: var(--weight-announce);
-      margin-bottom: var(--space-3);
-    }
-    .llm-kicker .icon { width: 14px; height: 14px; }
-    .llm-hero-title {
-      font-size: 22px;
-      line-height: 1.16;
-      margin: 0 0 var(--space-2);
-      letter-spacing: -0.02em;
-    }
-    .llm-hero-copy {
-      max-width: 56ch;
-      margin: 0;
-      color: var(--fg-2);
-      font-size: var(--text-sm);
-      line-height: var(--leading-body);
-    }
-    .llm-status-card {
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      gap: 6px;
-      padding: var(--space-4);
-      border: 1px solid rgba(124, 91, 214, 0.14);
-      border-radius: var(--radius-lg);
-      background: rgba(255, 255, 255, 0.78);
-      box-shadow: 0 12px 28px rgba(34, 27, 71, 0.06);
-    }
-    .llm-status-card strong {
-      color: var(--fg);
-      font-size: var(--text-base);
-      letter-spacing: -0.01em;
-    }
-    .llm-status-card #llm-config-summary {
+    /* AI 评分:沿用设置页 set-card + set-row 结构(对齐原型),保留企业自有网关功能 */
+    .llm-behavior-card .set-card-head { border-bottom-color: var(--border-soft); }
+    .set-card-head .head-aside #llm-config-summary {
       color: var(--muted);
       font-size: var(--text-xs);
       line-height: var(--leading-snug);
+      max-width: 320px;
+      text-align: right;
       word-break: break-word;
     }
-    .llm-field-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
-      gap: var(--space-4);
-      padding: var(--space-6);
-      background: var(--surface);
-    }
-    .llm-field {
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
-      min-width: 0;
-      padding: var(--space-4);
-      border: 1px solid var(--border-soft);
-      border-radius: var(--radius-lg);
-      background: var(--surface);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
-    }
-    .llm-field.is-wide { grid-column: 1 / -1; }
-    .llm-field-label {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: var(--space-2);
-      color: var(--fg);
-      font-size: var(--text-sm);
-      font-weight: var(--weight-announce);
-    }
-    .llm-field-badge {
+    #spanel-llm .set-row .set-label .tag {
       padding: 2px 7px;
       border-radius: 999px;
       color: var(--muted);
       background: var(--bg-sunken);
-      border-color: transparent;
       font-size: 11px;
       font-weight: var(--weight-emphasis);
     }
-    .llm-field-hint {
-      min-height: 28px;
-      color: var(--muted);
-      font-size: var(--text-xs);
-      line-height: var(--leading-snug);
-    }
-    .llm-field .input,
-    .llm-field .secret-field {
-      max-width: none;
-      width: 100%;
-    }
-    .llm-field .secret-field .input { width: 100%; }
-    .llm-action-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: var(--space-4);
-      padding: var(--space-4) var(--space-6);
-      border-top: 1px solid var(--border-soft);
-      background: var(--bg-sunken);
-    }
-    .llm-action-copy {
-      min-width: 0;
-      color: var(--muted);
-      font-size: var(--text-sm);
-      line-height: var(--leading-snug);
-    }
-    .llm-action-copy strong {
-      display: block;
-      color: var(--fg);
-      font-size: var(--text-base);
-      margin-bottom: 2px;
-    }
-    .llm-action-main {
-      display: flex;
-      align-items: center;
-      gap: var(--space-3);
-      flex-shrink: 0;
-    }
-    .llm-action-main .inline-status {
-      max-width: 280px;
+    #spanel-llm .set-aside .inline-status {
+      max-width: 300px;
       justify-content: flex-end;
       text-align: right;
       line-height: var(--leading-snug);
     }
-    .llm-behavior-card .set-card-head { border-bottom-color: var(--border-soft); }
-    @media (max-width: 900px) {
-      .llm-hero,
-      .llm-field-grid {
-        grid-template-columns: 1fr;
-      }
-      .llm-action-bar {
-        align-items: stretch;
-        flex-direction: column;
-      }
-      .llm-action-main {
-        justify-content: flex-end;
-      }
+    @media (max-width: 760px) {
+      #spanel-llm .set-card-head .head-aside { display: none; }
+      #spanel-llm .set-aside .inline-status { max-width: 200px; }
     }
 
     /* 昵称行左侧头像小预览 —— 随首字母自动取色,与输入框等高对齐 */
@@ -567,7 +433,7 @@
       <div class="page-head">
         <div class="page-title">
           <h1>设置</h1>
-          <span class="page-sub">昵称自动保存 · LLM 需测试后保存 · 敏感操作需确认</span>
+          <span class="page-sub">昵称自动保存 · AI 评分需测试后保存 · 敏感操作需确认</span>
         </div>
       </div>
 
@@ -588,7 +454,7 @@
             <div class="snav-group" role="presentation">智能与系统</div>
             <button class="snav-item" type="button" role="tab" id="stab-llm" data-stab="llm" aria-controls="spanel-llm" aria-selected="false" tabindex="-1">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a4 4 0 0 0-4 4 3.5 3.5 0 0 0-2 6.4A3.5 3.5 0 0 0 9 19a3 3 0 0 0 6 0 3.5 3.5 0 0 0 3-5.6A3.5 3.5 0 0 0 16 7a4 4 0 0 0-4-4Z"/><path d="M12 7v12"/></svg>
-              LLM 配置
+              AI 评分
             </button>
             <button class="snav-item" type="button" role="tab" id="stab-data" data-stab="data" aria-controls="spanel-data" aria-selected="false" tabindex="-1">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
@@ -806,47 +672,44 @@
               </div>
             </section>
 
-            <!-- ── LLM 配置 / AI 评分 ─────────────────────────────────── -->
-            <section class="settings-panel" id="spanel-llm" data-spanel="llm" role="tabpanel" aria-labelledby="stab-llm" tabindex="0" aria-label="LLM 配置与 AI 评分设置">
-              <h2>LLM 配置</h2>
-              <p class="panel-lead">模型接口只保存在本机；改配置前先测试，避免影响自动寻源评分。</p>
+            <!-- ── AI 评分 ─────────────────────────────────────────────── -->
+            <section class="settings-panel" id="spanel-llm" data-spanel="llm" role="tabpanel" aria-labelledby="stab-llm" tabindex="0" aria-label="AI 评分设置">
+              <h2>AI 评分</h2>
+              <p class="panel-lead">用 AI 给候选人评级(A / B / C)、判断是否匹配岗位。密钥只存在你这台 Mac 上，直连你配置的接口，不经过我们的服务器。</p>
 
-              <div class="panel set-card llm-config-card">
-                <div class="llm-hero">
-                  <div>
-                    <span class="llm-kicker">
-                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a4 4 0 0 0-4 4 3.5 3.5 0 0 0-2 6.4A3.5 3.5 0 0 0 9 19a3 3 0 0 0 6 0 3.5 3.5 0 0 0 3-5.6A3.5 3.5 0 0 0 16 7a4 4 0 0 0-4-4Z"/></svg>
-                      首次安装配置
-                    </span>
-                    <h3 class="llm-hero-title">候选人评分模型</h3>
-                    <p class="llm-hero-copy">沿用首次安装的 AI 模型配置。自动寻源会用这套接口判断候选人是否匹配；修改后必须先测试，通过才保存。</p>
+              <div class="panel set-card">
+                <div class="set-card-head ic-ai">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a4 4 0 0 0-4 4 3.5 3.5 0 0 0-2 6.4A3.5 3.5 0 0 0 9 19a3 3 0 0 0 6 0 3.5 3.5 0 0 0 3-5.6A3.5 3.5 0 0 0 16 7a4 4 0 0 0-4-4Z"/></svg>
+                  <span class="section-label">模型与密钥</span>
+                  <span class="head-aside"><span id="llm-config-summary">正在读取本机已保存的 LLM 配置…</span></span>
+                </div>
+
+                <div class="set-row">
+                  <div class="set-main">
+                    <div class="set-label">接口地址 <span class="tag">OpenAI compatible</span></div>
+                    <div class="set-desc">填写你自有、可控的兼容接口地址，和首次安装 Step 3 保持一致，通常以 /v1 结尾。</div>
                   </div>
-                  <div class="llm-status-card">
-                    <span class="status-dot running">已接入本机设置</span>
-                    <strong>沿用首次配置</strong>
-                    <span id="llm-config-summary">正在读取本机已保存的 LLM 配置…</span>
+                  <div class="set-aside">
+                    <input class="input w-input-lg" id="llm-base" type="text" placeholder="https://your-llm-endpoint.example.com/v1" aria-label="LLM 接口地址" />
                   </div>
                 </div>
 
-                <div class="llm-field-grid" aria-label="LLM 接口配置">
-                  <div class="llm-field is-wide">
-                    <label class="llm-field-label" for="llm-base">
-                      接口地址
-                      <span class="llm-field-badge">OpenAI compatible</span>
-                    </label>
-                    <span class="llm-field-hint">填写客户自有、可控的兼容接口地址，和首次安装 Step 3 保持一致，通常以 /v1 结尾。</span>
-                    <input class="input" id="llm-base" type="text" placeholder="https://your-llm-endpoint.example.com/v1" aria-label="LLM 接口地址" />
+                <div class="set-row">
+                  <div class="set-main">
+                    <div class="set-label">模型名称</div>
+                    <div class="set-desc">填写首次安装时使用的模型名，或网关提供的模型名。</div>
                   </div>
-
-                  <div class="llm-field">
-                    <label class="llm-field-label" for="llm-model">模型名称</label>
-                    <span class="llm-field-hint">填写首次安装时使用的模型名，或网关提供的模型名。</span>
-                    <input class="input" id="llm-model" type="text" placeholder="your-model-name" aria-label="模型名称" />
+                  <div class="set-aside">
+                    <input class="input w-input-md" id="llm-model" type="text" placeholder="your-model-name" aria-label="模型名称" />
                   </div>
+                </div>
 
-                  <div class="llm-field">
-                    <label class="llm-field-label" for="api-key">接口密钥</label>
-                    <span class="llm-field-hint">密钥只保存在本机；不更换密钥时可留空。</span>
+                <div class="set-row">
+                  <div class="set-main">
+                    <div class="set-label">模型密钥</div>
+                    <div class="set-desc">密钥只保存在本机；不更换密钥时可留空。</div>
+                  </div>
+                  <div class="set-aside">
                     <span class="secret-field">
                       <input class="input" id="api-key" type="password" placeholder="留空则沿用已保存密钥" aria-label="接口密钥" autocomplete="off" />
                       <button class="secret-toggle" id="api-key-toggle" type="button" aria-label="显示 / 隐藏 接口密钥" aria-pressed="false">
@@ -856,18 +719,18 @@
                   </div>
                 </div>
 
-                <div class="llm-action-bar">
-                  <div class="llm-action-copy">
-                    <strong>测试通过后才会保存</strong>
-                    发一条最小请求验证接口，避免误改后直接影响自动寻源。
+                <div class="set-row">
+                  <div class="set-main">
+                    <div class="set-label">连通性测试</div>
+                    <div class="set-desc">发一条最小请求验证接口，通过后才保存，避免误改直接影响自动寻源评分。</div>
                   </div>
-                  <div class="llm-action-main">
+                  <div class="set-aside">
                     <span class="inline-status" id="llm-test-result" role="status" aria-live="polite"></span>
                     <button class="btn btn-primary btn-sm" id="llm-test" type="button">测试并保存</button>
                   </div>
                 </div>
 
-                <!-- 进阶说明 -->
+                <!-- 接口地址默认即够用,网关细节下沉进阶 -->
                 <div class="advanced">
                   <button class="advanced-toggle" id="llm-adv" type="button" aria-expanded="false" aria-controls="llm-adv-body">
                     <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
