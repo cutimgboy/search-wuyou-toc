@@ -4,12 +4,12 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=1180, initial-scale=1" />
   <meta name="color-scheme" content="light" />
-  <meta name="description" content="寻源助手 — 帮你在 BOSS 自动找人:自动打招呼、要简历、跟进、AI 帮你看候选人。数据都在你的 Mac 上。" />
+  <meta name="description" content="寻源助手 — 两步连上 BOSS、选好职位就开始帮你找人。数据都在你的 Mac 上。" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../assets/app.css" />
-  <title>首次启动向导 · 寻源助手</title>
+  <title>首次启动 · 寻源助手</title>
 
   <style>
     /* ── 全屏向导外壳(无侧边栏):仅用 token,不引入新色板 ───────────── */
@@ -30,7 +30,9 @@
       border-bottom: 1px solid var(--border);
       background: var(--surface-2);
       flex-shrink: 0;
+      -webkit-app-region: drag;
     }
+    .onb-chrome .traffic, .onb-chrome .onb-chrome-skip { -webkit-app-region: no-drag; }
     .onb-chrome .titlebar-title { flex: 1; text-align: center; }
     .onb-chrome-skip {
       font-size: var(--text-sm); color: var(--meta);
@@ -40,7 +42,7 @@
     .onb-chrome-skip:hover { color: var(--fg-2); background: var(--surface-hover); }
     .onb-chrome-skip:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-    /* 内容滚动区,垂直居中卡片 */
+    /* 内容滚动区 */
     .onb-scroll { flex: 1; overflow-y: auto; }
     .onb-wrap {
       max-width: 720px;
@@ -55,58 +57,6 @@
     .onb-brand-name { font-size: var(--text-md); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.01em; }
     .onb-brand-sub { font-size: var(--text-2xs); color: var(--meta); letter-spacing: 0.02em; }
 
-    /* ── Stepper(6 步进度条) ─────────────────────────────────────────── */
-    .stepper { display: flex; align-items: flex-start; gap: 0; margin-bottom: var(--space-8); }
-    .step {
-      flex: 1; display: flex; flex-direction: column; align-items: center; gap: 7px;
-      position: relative; cursor: pointer; background: transparent; border: 0;
-      padding: 0; min-width: 0;
-    }
-    .step:focus-visible { outline: none; }
-    .step:focus-visible .step-dot { box-shadow: var(--focus-ring); }
-    /* 连接线 */
-    .step::before, .step::after {
-      content: ""; position: absolute; top: 13px; height: 2px;
-      background: var(--border-strong); border-radius: 2px; z-index: 0;
-      transition: background-color var(--motion-base) var(--ease-standard);
-    }
-    .step::before { left: 0; right: 50%; }
-    .step::after  { left: 50%; right: 0; }
-    .step:first-child::before { display: none; }
-    .step:last-child::after { display: none; }
-    .step-dot {
-      position: relative; z-index: 1;
-      width: 28px; height: 28px; border-radius: 50%;
-      display: inline-flex; align-items: center; justify-content: center;
-      background: var(--surface); border: 1.5px solid var(--border-strong);
-      color: var(--muted); font-size: var(--text-sm); font-weight: var(--weight-announce);
-      font-variant-numeric: tabular-nums; flex-shrink: 0;
-      transition: background-color var(--motion-base) var(--ease-standard),
-                  border-color var(--motion-base) var(--ease-standard),
-                  color var(--motion-base) var(--ease-standard);
-    }
-    .step-dot .icon { width: 15px; height: 15px; }
-    .step-dot .check-svg { width: 14px; height: 14px; opacity: 0; transform: scale(0.7); transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out); }
-    .step-label {
-      font-size: var(--text-2xs); font-weight: var(--weight-emphasis); color: var(--meta);
-      text-align: center; line-height: 1.25; max-width: 11ch;
-      transition: color var(--motion-base) var(--ease-standard);
-    }
-    /* 当前步 */
-    .step.is-current .step-dot { border-color: var(--accent); color: var(--accent-text); background: var(--accent-weak); }
-    .step.is-current .step-label { color: var(--fg); }
-    /* 已完成 */
-    .step.is-done .step-dot { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-    .step.is-done .step-dot .step-num { display: none; }
-    .step.is-done .step-dot .check-svg { opacity: 1; transform: scale(1); }
-    .step.is-done .step-label { color: var(--fg-2); }
-    .step.is-done::before, .step.is-done::after,
-    .step.is-current::before { background: var(--accent); }
-    /* 未解锁(还没到达过的)步:不可点、不变色、标签更弱 */
-    .step[aria-disabled="true"] { cursor: default; }
-    .step[aria-disabled="true"] .step-label { color: var(--meta); }
-    .step[aria-disabled="true"]:hover .step-dot { border-color: var(--border-strong); color: var(--muted); background: var(--surface); }
-
     /* ── 步面板容器 ───────────────────────────────────────────────────── */
     .onb-card { padding: var(--space-8); }
     .panel-step[hidden] { display: none; }
@@ -119,68 +69,21 @@
     .step-head h1 { font-size: var(--text-2xl); margin-bottom: 6px; }
     .step-head .step-desc { font-size: var(--text-md); color: var(--muted); line-height: var(--leading-body); }
 
-    /* 卡片底部导航 */
-    .onb-foot {
-      display: flex; align-items: center; gap: var(--space-3);
-      margin-top: var(--space-8); padding-top: var(--space-5);
-      border-top: 1px solid var(--border);
-    }
-    .onb-foot .foot-meta { font-size: var(--text-sm); color: var(--meta); }
-    .onb-foot .grow { display: flex; align-items: center; gap: var(--space-2); }
-
-    /* ── ① 环境检查:自检行 ──────────────────────────────────────────── */
-    .check-list { display: flex; flex-direction: column; gap: var(--space-2); }
-    .check-row {
-      display: flex; align-items: center; gap: var(--space-3);
-      padding: var(--space-3) var(--space-4);
-      border: 1px solid var(--border); border-radius: var(--radius-md);
-      background: var(--surface);
-      transition: border-color var(--motion-base) var(--ease-standard), background-color var(--motion-base) var(--ease-standard);
-    }
-    .check-row.is-ok { border-color: color-mix(in srgb, var(--success-fill) 30%, var(--border)); background: color-mix(in srgb, var(--success-weak) 40%, var(--surface)); }
-    .check-row.is-error { border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); background: color-mix(in srgb, var(--danger-weak) 40%, var(--surface)); }
-    .check-icon {
-      width: 30px; height: 30px; border-radius: var(--radius-sm); flex-shrink: 0;
-      display: inline-flex; align-items: center; justify-content: center;
-      background: var(--bg-sunken); color: var(--muted);
-    }
-    .check-icon .icon { width: 17px; height: 17px; }
-    .check-row.is-ok .check-icon { background: var(--success-weak); color: var(--success); }
-    .check-row.is-error .check-icon { background: var(--danger-weak); color: var(--danger); }
-    .check-row.is-error .check-fix {
-      margin-left: auto; flex-shrink: 0;
-      font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--danger);
-      background: transparent; border: 0; cursor: pointer; padding: 4px 8px;
-      border-radius: var(--radius-sm); text-decoration: underline; text-underline-offset: 2px;
-    }
-    .check-row.is-error .check-fix:hover { background: var(--surface-hover); }
-    .check-row.is-error .check-fix:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-    .check-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-    .check-title { font-size: var(--text-base); font-weight: var(--weight-emphasis); color: var(--fg); }
-    .check-sub { font-size: var(--text-sm); color: var(--muted); }
-    .check-state { margin-left: auto; display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
-    .check-state .state-wait { color: var(--meta); font-size: var(--text-sm); }
-    .check-mark { width: 18px; height: 18px; color: var(--success); opacity: 0; transform: scale(0.6); transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out); }
-    .check-row.is-ok .check-mark { opacity: 1; transform: scale(1); }
-
-    /* ── ② 绑定 BOSS 数据源:二维码 + 说明 ─────────────────────────── */
-    /* 二维码与 BOSS 网格样式见下方「BOSS 登录 / 二维码」区块,本步复用 */
-
-    /* ── ③ PIN 输入格 ───────────────────────────────────────────────── */
-    .pin-grid { display: flex; gap: var(--space-2); }
-    .pin-cell {
-      width: 48px; height: 56px; text-align: center;
-      font-size: var(--text-xl); font-weight: var(--weight-announce); color: var(--fg);
-      background: var(--surface); border: 1.5px solid var(--border-strong);
-      border-radius: var(--radius-md); caret-color: var(--accent);
-      font-variant-numeric: tabular-nums; transition: border-color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard);
-    }
-    .pin-cell:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
-    .pin-cell.is-filled { border-color: var(--accent); }
-
-    /* ── ④ BOSS 登录 / 二维码 ───────────────────────────────────────── */
-    .boss-grid { display: grid; grid-template-columns: 1fr 220px; gap: var(--space-6); align-items: stretch; }
+    /* ── 同步职位 / 二维码 网格 ─────────────────────────────────────── */
+    .boss-grid { display: grid; grid-template-columns: 1fr 220px; gap: var(--space-6); align-items: start; }
     @media (max-width: 680px) { .boss-grid { grid-template-columns: 1fr; } }
+
+    /* 同意条 —— 折在「打开 BOSS 登录页」正上方 */
+    .consent-box {
+      display: flex; gap: var(--space-2); align-items: flex-start;
+      padding: var(--space-3);
+      border: 1px solid var(--border); border-radius: var(--radius-sm);
+      background: var(--surface-2);
+      transition: border-color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard);
+    }
+    .consent-box.is-checked { border-color: color-mix(in srgb, var(--accent) 26%, var(--border)); background: var(--accent-weak); }
+
+    /* 二维码 */
     .qr-wrap {
       display: flex; flex-direction: column; align-items: center; gap: var(--space-3);
       padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md);
@@ -188,16 +91,17 @@
     }
     .qr-box {
       position: relative; width: 168px; height: 168px; border-radius: var(--radius-sm);
-      background:
-        linear-gradient(var(--fg) 0 0) padding-box;
       display: grid;
       grid-template-columns: repeat(13, 1fr);
       grid-template-rows: repeat(13, 1fr);
       gap: 0; padding: 12px; background: var(--surface);
       box-shadow: inset 0 0 0 1px var(--border);
       overflow: hidden;
+      transition: filter var(--motion-base) var(--ease-standard), opacity var(--motion-base) var(--ease-standard);
     }
     .qr-box .qr-cell { background: var(--fg); border-radius: 1px; }
+    /* graft A:同意未勾时半灰/未激活态 —— 把「同意 → 授权」因果用视觉表达 */
+    .qr-box.is-idle { filter: grayscale(1) opacity(0.32); }
     .qr-box.is-scanned { filter: blur(2px) grayscale(1); opacity: 0.5; }
     .qr-scan-line {
       position: absolute; left: 12px; right: 12px; height: 2px;
@@ -207,7 +111,7 @@
     }
     @keyframes qr-scan { 0% { top: 14px; } 50% { top: 152px; } 100% { top: 14px; } }
     @media (prefers-reduced-motion: reduce) { .qr-scan-line { animation: none; top: 84px; } }
-    .qr-status { display: flex; align-items: center; gap: 7px; font-size: var(--text-sm); color: var(--muted); }
+    .qr-status { display: flex; align-items: center; gap: 7px; font-size: var(--text-sm); color: var(--muted); text-align: center; }
     .qr-success-overlay {
       position: absolute; inset: 0; display: flex; flex-direction: column;
       align-items: center; justify-content: center; gap: var(--space-2);
@@ -218,7 +122,6 @@
       color: var(--success); display: inline-flex; align-items: center; justify-content: center;
     }
     .qr-success-overlay .ok-circle .icon { width: 24px; height: 24px; }
-    /* 二维码过期覆盖态 —— 点一下刷新 */
     .qr-expired-overlay {
       position: absolute; inset: 0; display: flex; flex-direction: column;
       align-items: center; justify-content: center; gap: var(--space-2);
@@ -234,7 +137,7 @@
     .qr-expired-overlay:focus-visible { outline: none; box-shadow: var(--focus-ring); }
     .qr-box.is-expired .qr-cell { opacity: 0.35; }
 
-    /* ── ⑤ 职位卡 ───────────────────────────────────────────────────── */
+    /* ── 职位卡 ─────────────────────────────────────────────────────── */
     .job-list { display: flex; flex-direction: column; gap: var(--space-3); }
     .job-card {
       display: flex; align-items: center; gap: var(--space-4);
@@ -248,8 +151,28 @@
     .job-title { font-size: var(--text-md); font-weight: var(--weight-announce); color: var(--fg); }
     .job-meta { font-size: var(--text-sm); color: var(--muted); display: flex; align-items: center; gap: 0; flex-wrap: wrap; }
 
-    /* ── ⑤ 策略摘要:竖向卡片流 + 人话解释 ─────────────────────────── */
-    .summary-grid { display: flex; flex-direction: column; gap: var(--space-3); }
+    /* ── 折叠策略条 ─────────────────────────────────────────────────── */
+    .plan-strip {
+      display: flex; align-items: center; gap: var(--space-3);
+      padding: var(--space-3) var(--space-4);
+      border-radius: var(--radius-md);
+      background: var(--accent-weak); border: 1px solid transparent;
+      font-size: var(--text-sm); color: var(--fg-2);
+    }
+    .plan-strip .ps-icon { color: var(--accent-text); flex-shrink: 0; display: inline-flex; }
+    .plan-strip .ps-icon .icon { width: 16px; height: 16px; }
+    .plan-strip .ps-toggle {
+      margin-left: auto; flex-shrink: 0;
+      font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--accent-text);
+      background: transparent; border: 0; cursor: pointer; padding: 2px 6px; border-radius: var(--radius-xs);
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    .plan-strip .ps-toggle:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+    .plan-strip .ps-toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+    .plan-strip .ps-toggle .icon { width: 14px; height: 14px; transition: transform var(--motion-fast) var(--ease-standard); }
+    .plan-strip.is-open .ps-toggle .icon { transform: rotate(180deg); }
+
+    .summary-grid { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-3); }
     .summary-item {
       display: flex; align-items: flex-start; gap: var(--space-3);
       padding: var(--space-4);
@@ -261,8 +184,19 @@
     .si-label { font-size: var(--text-xs); color: var(--muted); font-weight: var(--weight-emphasis); }
     .si-value { font-size: var(--text-base); color: var(--fg); font-weight: var(--weight-emphasis); margin-top: 1px; }
     .si-say { font-size: var(--text-sm); color: var(--muted); margin-top: 3px; line-height: var(--leading-body); }
+
+    /* ── 开跑块 ─────────────────────────────────────────────────────── */
     .go-block { text-align: center; margin-top: var(--space-6); }
     .go-block .btn-lg { height: 46px; padding-inline: var(--space-8); font-size: var(--text-md); }
+    .go-note { font-size: var(--text-xs); color: var(--meta); margin-top: var(--space-3); display: block; }
+
+    /* graft A:步骤2 内部局部生长区块 —— 随动作向下展开 */
+    .grow-region[hidden] { display: none; }
+    .grow-region { animation: step-in var(--motion-base) var(--ease-out); }
+    @media (prefers-reduced-motion: reduce) { .grow-region { animation: none; } }
+
+    /* 隐私锚点 meta 常驻 */
+    .onb-foot-meta { text-align: center; margin-top: var(--space-6); }
   </style>
 </head>
 
@@ -273,13 +207,14 @@
       <div class="traffic">
         <span class="dot close"></span><span class="dot min"></span><span class="dot max"></span>
       </div>
-      <div class="titlebar-title">首次启动向导 · 寻源助手</div>
-      <button class="onb-chrome-skip" type="button" data-action="skip-all" id="skipAllBtn" hidden>稍后设置</button>
+      <div class="titlebar-title">寻源助手</div>
+      <!-- 逃生口:从第一步起就常驻可见 -->
+      <button class="onb-chrome-skip" type="button" data-action="skip-all" id="skipAllBtn">稍后设置</button>
     </div>
 
     <div class="onb-scroll">
       <div class="onb-wrap">
-        <!-- 品牌头 -->
+        <!-- 品牌头(常驻) -->
         <div class="onb-brand">
           <span class="brand-mark" aria-hidden="true">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
@@ -290,190 +225,68 @@
           </span>
         </div>
 
-        <!-- ── 先认识一下我(正向前置说明,勾选才放行,「稍后设置」也挡住)── -->
-        <section class="card panel-step" id="disclaimerGate" aria-labelledby="discTitle" style="padding: var(--space-8); max-width: 560px; margin-inline: auto; margin-top: var(--space-8);">
-          <div style="display:flex; flex-direction:column; gap: var(--space-4);">
-            <span aria-hidden="true" style="width:44px;height:44px;border-radius:var(--radius-md);background:var(--accent-weak);color:var(--accent-text);display:grid;place-items:center">
-              <svg class="icon" style="width:24px;height:24px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5h.01"/></svg>
-            </span>
-            <div>
-              <h1 id="discTitle" style="font-size:var(--text-2xl); margin-bottom:6px;">先认识一下我</h1>
-              <p class="text-md text-muted" style="line-height:var(--leading-body)">我是你的寻源小助手,会在你的电脑上,<b class="text-fg">帮你在 BOSS 自动找人</b>。开始之前,先说说我们帮你做的事:</p>
-            </div>
-            <ul style="display:flex; flex-direction:column; gap:var(--space-3); margin:0; padding:0; list-style:none;">
-              <li class="row" style="gap:var(--space-2); align-items:flex-start;">
-                <span aria-hidden="true" style="color:var(--accent-text);margin-top:1px;flex-shrink:0;display:inline-flex"><svg class="icon" style="width:17px;height:17px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
-                <span class="text-sm text-2">助手在你的 Chrome 里操作,<b class="text-fg">动作轻柔有节奏</b>,像真人一样慢慢来。</span>
-              </li>
-              <li class="row" style="gap:var(--space-2); align-items:flex-start;">
-                <span aria-hidden="true" style="color:var(--accent-text);margin-top:1px;flex-shrink:0;display:inline-flex"><svg class="icon" style="width:17px;height:17px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
-                <span class="text-sm text-2">账号登录态只存你本机,<b class="text-fg">我们看不到</b>,数据安全存在你的 Mac 上。</span>
-              </li>
-              <li class="row" style="gap:var(--space-2); align-items:flex-start;">
-                <span aria-hidden="true" style="color:var(--accent-text);margin-top:1px;flex-shrink:0;display:inline-flex"><svg class="icon" style="width:17px;height:17px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
-                <span class="text-sm text-2">遇到平台异常,你<b class="text-fg">随时可以一键暂停</b>,主动权在你手里。</span>
-              </li>
-            </ul>
-            <p class="text-xs text-meta" style="margin:0; line-height:var(--leading-body)">使用前请遵守 BOSS 直聘平台规则;因使用本工具产生的账号风险与后果由你自行承担,我们已尽力用保守节奏降低风险。</p>
-            <label class="checkbox" style="display:flex; gap:var(--space-2); align-items:flex-start; padding:var(--space-3); border:1px solid var(--border); border-radius:var(--radius-sm);">
-              <input type="checkbox" id="discAgree" />
-              <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
-              <span class="text-sm text-fg">我已阅读并理解上述说明,愿意自行承担账号风险。</span>
-            </label>
-            <button class="btn btn-primary btn-block" id="discContinue" type="button" disabled>好的,开始设置</button>
-            <p class="text-xs text-meta" style="text-align:center; margin:0;">勾选后即可开始 · 此说明仅在第一次启动时出现</p>
-          </div>
-        </section>
-
-        <!-- ── Stepper ─────────────────────────────────────────── -->
-        <nav class="stepper" id="stepper" aria-label="设置进度" hidden>
-          <button class="step is-current" type="button" data-step="0" aria-current="step">
-            <span class="step-dot">
-              <span class="step-num">1</span>
-              <svg class="check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>
-            </span>
-            <span class="step-label">准备就绪</span>
-          </button>
-          <button class="step" type="button" data-step="1">
-            <span class="step-dot"><span class="step-num">2</span><svg class="check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
-            <span class="step-label">绑定 BOSS</span>
-          </button>
-          <button class="step" type="button" data-step="2">
-            <span class="step-dot"><span class="step-num">3</span><svg class="check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
-            <span class="step-label">解锁密码</span>
-          </button>
-          <button class="step" type="button" data-step="3">
-            <span class="step-dot"><span class="step-num">4</span><svg class="check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
-            <span class="step-label">同步职位</span>
-          </button>
-          <button class="step" type="button" data-step="4">
-            <span class="step-dot"><span class="step-num">5</span><svg class="check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
-            <span class="step-label">开始寻源</span>
-          </button>
-        </nav>
-
         <!-- ── 步内容卡 ───────────────────────────────────────── -->
-        <div class="card onb-card" id="wizardCard" hidden>
+        <div class="card onb-card" id="wizardCard">
 
-          <!-- ① 环境检查 ───────────────────────────────────────── -->
+          <!-- ① 步骤 1 / 2:连上你的 BOSS 账号 ─────────────────── -->
           <section class="panel-step" data-panel-step="0">
             <header class="step-head">
-              <span class="eyebrow">步骤 1 / 5</span>
-              <h1>正在为你做准备</h1>
-              <p class="step-desc">助手在你的电脑上运行,所有动作与数据都留在本机。稍等一下,我们检查几样东西就好。</p>
+              <span class="eyebrow">步骤 1 · 2</span>
+              <h1>连上 BOSS,5 分钟后看到第一批候选人</h1>
+              <p class="step-desc">助手用你电脑里的 Chrome,像真人一样登录 BOSS 帮你找人;登录态只留在你本机,我们看不到。</p>
             </header>
 
-            <div class="check-list" id="checkList">
-              <div class="check-row" data-check="0">
-                <span class="check-icon">
-                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg>
-                </span>
-                <div class="check-main">
-                  <span class="check-title">助手正在准备中</span>
-                  <span class="check-sub">让寻源小助手在你的电脑上待命</span>
-                </div>
-                <div class="check-state">
-                  <span class="state-wait"><span class="spinner" style="vertical-align:-2px;"></span> 检测中</span>
-                  <svg class="check-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>
-                </div>
-              </div>
-
-              <div class="check-row" data-check="1">
-                <span class="check-icon">
-                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg>
-                </span>
-                <div class="check-main">
-                  <span class="check-title">本地数据空间</span>
-                  <span class="check-sub">候选人数据安全存在你的 Mac 上</span>
-                </div>
-                <div class="check-state">
-                  <span class="state-wait"><span class="spinner" style="vertical-align:-2px;"></span> 检测中</span>
-                  <svg class="check-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>
-                </div>
-              </div>
-
-              <div class="check-row" data-check="2">
-                <span class="check-icon">
-                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.5 9h17M3.5 15h17M12 3a14 14 0 0 1 0 18A14 14 0 0 1 12 3Z"/></svg>
-                </span>
-                <div class="check-main">
-                  <span class="check-title">浏览器已就位</span>
-                  <span class="check-sub">助手会用你电脑里的 Chrome 打开 BOSS</span>
-                </div>
-                <div class="check-state">
-                  <span class="state-wait"><span class="spinner" style="vertical-align:-2px;"></span> 检测中</span>
-                  <svg class="check-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>
-                </div>
-              </div>
-            </div>
-
-            <div class="banner banner-info" style="margin-top:var(--space-5);" id="checkBanner" hidden>
-              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5h.01"/></svg>
-              <div class="banner-body">
-                <div class="banner-title">全部就绪,可以开始</div>
-                接下来绑定你的 BOSS 账号就能开始帮你找人。
-              </div>
-            </div>
-
-            <!-- 自检失败:整体出路 banner(单项失败时显示) -->
-            <div class="banner banner-warn" style="margin-top:var(--space-5);" id="checkErrorBanner" hidden>
+            <!-- 环境自检真失败时,内联升起(默认沉后台) -->
+            <div class="banner banner-warn" style="margin-bottom:var(--space-5);" id="envWarn" hidden aria-live="polite">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.8 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></svg>
               <div class="banner-body">
-                <div class="banner-title">有一项还没就绪</div>
-                按上面那项的提示处理一下,处理好后点「重试」就能继续。
+                <div class="banner-title">需要先装好 Chrome — 助手要用它登录 BOSS</div>
+                装好后点这里重试就能继续。
               </div>
-            </div>
-
-            <footer class="onb-foot">
-              <span class="foot-meta" id="checkFootMeta" aria-live="polite">正在为你准备…</span>
-              <span class="grow" style="margin-left:auto; justify-content:flex-end;">
-                <button class="btn btn-primary" type="button" data-next disabled id="checkNext">
-                  下一步
-                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-                </button>
-              </span>
-            </footer>
-          </section>
-
-          <!-- ② 绑定 BOSS 数据源 ───────────────────────────────── -->
-          <section class="panel-step" data-panel-step="1" hidden>
-            <header class="step-head">
-              <span class="eyebrow">步骤 2 / 5</span>
-              <h1>绑定你的 BOSS 账号</h1>
-              <p class="step-desc">助手要用你电脑里的 Chrome,像真人一样登录 BOSS 帮你找人。请用你的 BOSS App 扫码登录,登录态只留在你本机的浏览器里。</p>
-            </header>
-
-            <div class="banner banner-warn" style="margin-bottom:var(--space-5);">
-              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.8 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></svg>
-              <div class="banner-body">
-                <div class="banner-title">请用你自己的招聘账号</div>
-                记得用平时发布职位的那个 BOSS 账号扫码,这样才能同步到你的职位和沟通记录。
+              <div class="banner-actions">
+                <button class="btn btn-secondary btn-sm" type="button" id="envInstall">去安装</button>
+                <button class="btn btn-ghost btn-sm" type="button" id="envRetry">重试</button>
               </div>
             </div>
 
             <div class="boss-grid">
-              <!-- 左:操作说明 + 大按钮 -->
+              <!-- 左:同意 → 大按钮 → 三步说明 -->
               <div class="stack-4">
-                <button class="btn btn-primary btn-lg btn-block" type="button" id="openBossBtn">
+                <!-- ① 风险提示 + 法务同意(折在打开按钮正上方) -->
+                <div class="stack-2">
+                  <label class="checkbox consent-box" id="consentBox">
+                    <input type="checkbox" id="discAgree" />
+                    <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+                    <span class="text-sm text-fg">我已阅读并理解,愿意自行承担账号风险。</span>
+                  </label>
+                  <p class="text-xs text-meta" style="margin:0; line-height:var(--leading-body);">使用前请遵守 BOSS 直聘平台规则;因使用本工具产生的账号风险与后果由你自行承担。</p>
+                </div>
+
+                <!-- ② 大按钮 -->
+                <button class="btn btn-primary btn-lg btn-block" type="button" id="openBossBtn" disabled title="勾选后即可开始">
                   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.5 9h17M3.5 15h17M12 3a14 14 0 0 1 0 18A14 14 0 0 1 12 3Z"/></svg>
                   打开 BOSS 登录页
                 </button>
+
+                <!-- ③ 三步说明 -->
                 <ul class="stack-2" style="list-style:none; padding:0; margin:0;">
                   <li class="row text-sm text-2"><span class="badge badge-neutral" style="width:22px; justify-content:center;">1</span> 点上方按钮,助手会用你的 Chrome 打开 BOSS 登录页</li>
                   <li class="row text-sm text-2"><span class="badge badge-neutral" style="width:22px; justify-content:center;">2</span> 打开手机 BOSS App,扫一扫右边的二维码</li>
                   <li class="row text-sm text-2"><span class="badge badge-neutral" style="width:22px; justify-content:center;">3</span> 在手机上点确认,再回到这个窗口就好</li>
                 </ul>
+
+                <!-- ④ 锁形隐私说明 -->
                 <div class="row text-xs text-meta" style="gap:6px;">
                   <svg class="icon" style="width:14px;height:14px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-                  我们只保存浏览器登录态,看不到也不会记录你的 BOSS 密码。
+                  只保存浏览器登录态,看不到也不记录你的 BOSS 密码。
                 </div>
               </div>
 
               <!-- 右:二维码 -->
               <div class="qr-wrap" id="qrWrap">
-                <div class="qr-box" id="qrBox" aria-label="BOSS 登录二维码占位">
+                <div class="qr-box is-idle" id="qrBox" aria-label="BOSS 登录二维码占位">
                   <!-- 二维码格子由 JS 生成 -->
-                  <div class="qr-scan-line" id="qrScanLine"></div>
+                  <div class="qr-scan-line" id="qrScanLine" hidden></div>
                   <div class="qr-success-overlay" id="qrSuccess" hidden aria-live="polite">
                     <span class="ok-circle"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
                     <span class="text-sm w-medium text-success">扫码成功</span>
@@ -485,7 +298,7 @@
                   </div>
                 </div>
                 <div class="qr-status" id="qrStatus">
-                  <span class="status-dot stopped" style="font-weight:var(--weight-emphasis);">等待打开登录页</span>
+                  <span class="status-dot stopped" style="font-weight:var(--weight-emphasis);">勾选同意后打开登录页</span>
                 </div>
               </div>
             </div>
@@ -499,106 +312,31 @@
               </div>
             </div>
 
-            <!-- 绑定成功:系统回写已识别的招聘身份(按招聘者/公司,不暴露手机号) -->
+            <!-- 绑定成功:回写招聘身份 + 换号出口 -->
             <div id="bossConfirm" hidden style="margin-top:var(--space-5);" aria-live="polite">
-              <div class="banner banner-success" style="margin-bottom:var(--space-4);">
+              <div class="banner banner-success">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12.5l2 2 4-4.5"/><circle cx="12" cy="12" r="9"/></svg>
                 <div class="banner-body">
-                  <div class="banner-title">已连上你的招聘账号</div>
-                  <div class="w-medium text-fg" style="margin-top:2px;">王超<span class="dot-sep">·</span>杭州某科技有限公司</div>
-                </div>
-              </div>
-              <div class="row text-sm text-2" style="gap:var(--space-2); align-items:center;">
-                <span>就是这个账号吗?</span>
-                <a href="#" id="notMyAccount">不是这个?换一个登录</a>
-              </div>
-            </div>
-
-            <footer class="onb-foot">
-              <button class="btn btn-ghost" type="button" data-prev>
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
-                上一步
-              </button>
-              <span class="grow" style="margin-left:auto; justify-content:flex-end;">
-                <button class="btn btn-primary" type="button" data-next id="bossNext" disabled>
-                  下一步
-                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-                </button>
-              </span>
-            </footer>
-          </section>
-
-          <!-- ③ 解锁密码 ───────────────────────────────────────── -->
-          <section class="panel-step" data-panel-step="2" hidden>
-            <header class="step-head">
-              <span class="eyebrow">步骤 3 / 5(可选)</span>
-              <h1>设置一个解锁密码(可选)</h1>
-              <p class="step-desc">设一个解锁密码,可保护招聘记录不被他人翻看,随时可跳过。它只存在你这台电脑上。</p>
-            </header>
-
-            <div class="field" style="margin-bottom:var(--space-5);">
-              <span class="field-label">设置 6 位数字解锁密码</span>
-              <div class="pin-grid" id="pinGrid" role="group" aria-label="解锁密码,6 位数字">
-                <input class="pin-cell" inputmode="numeric" maxlength="6" aria-label="第 1 位" />
-                <input class="pin-cell" inputmode="numeric" maxlength="1" aria-label="第 2 位" />
-                <input class="pin-cell" inputmode="numeric" maxlength="1" aria-label="第 3 位" />
-                <input class="pin-cell" inputmode="numeric" maxlength="1" aria-label="第 4 位" />
-                <input class="pin-cell" inputmode="numeric" maxlength="1" aria-label="第 5 位" />
-                <input class="pin-cell" inputmode="numeric" maxlength="1" aria-label="第 6 位" />
-              </div>
-              <p class="field-hint" id="pinHint">输入 6 位数字即可。忘记了可以用云端账号重置。</p>
-            </div>
-
-            <label class="checkbox" style="margin-bottom:var(--space-4);">
-              <input type="checkbox" id="pinBiometric" />
-              <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
-              用 Touch ID 打开 App
-            </label>
-
-            <footer class="onb-foot">
-              <button class="btn btn-ghost" type="button" data-prev>
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
-                上一步
-              </button>
-              <span class="foot-meta"><a href="#" data-skip-pin>先不设,跳过</a></span>
-              <span class="grow" style="margin-left:auto; justify-content:flex-end;">
-                <button class="btn btn-primary" type="button" data-next id="pinNext" disabled>
-                  设置并继续
-                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-                </button>
-              </span>
-            </footer>
-          </section>
-
-          <!-- ④ 同步在招职位 ─────────────────────────────────── -->
-          <section class="panel-step" data-panel-step="3" hidden>
-            <header class="step-head">
-              <span class="eyebrow">步骤 4 / 5</span>
-              <h1>同步你的在招职位</h1>
-              <p class="step-desc">从 BOSS 拉取你正在招聘的职位,选几个交给助手帮你找人。之后在「职位」页随时能改。</p>
-            </header>
-
-            <!-- 同步前:空态 -->
-            <div id="jobEmpty">
-              <div class="empty" style="padding:var(--space-10) var(--space-6);">
-                <span class="empty-icon">
-                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                </span>
-                <h3>还没有同步职位</h3>
-                <p>点下面的按钮,把你 BOSS 账号下正在招聘的职位拉过来。</p>
-                <div class="empty-actions">
-                  <button class="btn btn-primary" type="button" id="syncJobsBtn">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v4h-4"/></svg>
-                    拉取我的在招职位
-                  </button>
+                  <div class="banner-title">已连上招聘账号 · 王超<span class="dot-sep">·</span>杭州某科技</div>
+                  <div class="text-sm" style="margin-top:2px;">就要进入下一步,选职位开始帮你找人。 <a href="#" id="notMyAccount">不是这个?换一个登录</a></div>
                 </div>
               </div>
             </div>
+          </section>
 
-            <!-- 同步中:骨架 -->
-            <div id="jobLoading" hidden>
+          <!-- ② 步骤 2 / 2:选职位,选完即开跑 ─────────────────── -->
+          <section class="panel-step" data-panel-step="1" hidden>
+            <header class="step-head">
+              <span class="eyebrow">步骤 2 · 2</span>
+              <h1>选几个职位,这就开始帮你找</h1>
+              <p class="step-desc">从 BOSS 拉到的在招职位,默认帮你选好热门几个,改完点下面就开跑。</p>
+            </header>
+
+            <!-- 区块①职位列表 -->
+            <!-- 拉取中:骨架 -->
+            <div id="jobLoading">
               <div class="row text-sm text-muted" style="margin-bottom:var(--space-4);">
-                <span class="spinner"></span> 正在从 BOSS 拉取职位列表…
+                <span class="spinner"></span> 正在从 BOSS 拉取职位…
               </div>
               <div class="job-list">
                 <div class="job-card" style="display:block;"><div class="skeleton skeleton-line w-40"></div><div class="skeleton skeleton-line w-60"></div></div>
@@ -607,43 +345,42 @@
               </div>
             </div>
 
-            <!-- 同步返回 0 条:空态 + 出路 -->
+            <!-- 返回 0 条:空态(不给 0 职位开跑的口子) -->
             <div id="jobZero" hidden>
               <div class="empty" style="padding:var(--space-10) var(--space-6);">
                 <span class="empty-icon">
                   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
                 </span>
                 <h3>这个账号下暂无在招职位</h3>
-                <p>去 BOSS 发布职位后再回来同步;也可以先跳过,稍后在「职位」页同步。</p>
+                <p>去 BOSS 发布职位后回来,有职位才能开始帮你找人。</p>
                 <div class="empty-actions">
-                  <button class="btn btn-ghost btn-sm" type="button" id="zeroResyncBtn">
+                  <button class="btn btn-primary btn-sm" type="button" id="zeroResyncBtn">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v4h-4"/></svg>
                     重新同步
                   </button>
-                  <button class="btn btn-primary btn-sm" type="button" id="zeroSkipBtn">先跳过,稍后再同步</button>
                 </div>
               </div>
             </div>
 
-            <!-- 同步失败:出路 banner -->
+            <!-- 拉取失败:出路 -->
             <div id="jobSyncError" hidden>
               <div class="empty is-error" style="padding:var(--space-10) var(--space-6);">
                 <span class="empty-icon">
                   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.8 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></svg>
                 </span>
                 <h3>没能同步到职位</h3>
-                <p>可能是网络或登录态掉了。重试一下,或先跳过,稍后在「职位」页同步。</p>
+                <p>可能是网络或登录态掉了,重试一下;或检查一下 BOSS 登录态还在不在。</p>
                 <div class="empty-actions">
-                  <button class="btn btn-primary btn-sm" type="button" id="errRetryBtn">重试同步</button>
-                  <button class="btn btn-ghost btn-sm" type="button" id="errSkipBtn">先跳过</button>
+                  <button class="btn btn-primary btn-sm" type="button" id="errRetryBtn">重试</button>
+                  <button class="btn btn-ghost btn-sm" type="button" id="errCheckLogin">检查登录态</button>
                 </div>
               </div>
             </div>
 
-            <!-- 同步后:职位卡 -->
+            <!-- 拉取成功:职位卡 + 后续生长区 -->
             <div id="jobResult" hidden>
               <div class="row-between" style="margin-bottom:var(--space-4);">
-                <span class="text-sm text-muted">已同步 <span class="w-medium text-fg">5</span> 个在招职位 · 已选 <span class="w-medium text-accent" id="jobSelCount">3</span> 个参与寻源</span>
+                <span class="text-sm text-muted">已同步 <span class="w-medium text-fg" id="jobSyncCount">5</span> 个 · 已选 <span class="w-medium text-accent" id="jobSelCount">3</span> 个参与寻源</span>
                 <button class="btn btn-ghost btn-sm" type="button" id="resyncBtn">
                   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v4h-4"/></svg>
                   重新同步
@@ -651,147 +388,93 @@
               </div>
 
               <div class="job-list">
-                <!-- Java -->
                 <div class="job-card is-on">
                   <div class="grow job-card-main">
-                    <div class="job-title-row">
-                      <span class="job-title">Java 开发工程师</span>
-                      <span class="badge badge-neutral">25–40K·14薪</span>
-                    </div>
+                    <div class="job-title-row"><span class="job-title">Java 开发工程师</span><span class="badge badge-neutral">25–40K·14薪</span></div>
                     <span class="job-meta">杭州 · 余杭区<span class="dot-sep">·</span>5–10 年<span class="dot-sep">·</span>本科<span class="dot-sep">·</span>在招 2 人</span>
                   </div>
                   <label class="switch"><input type="checkbox" class="job-toggle" checked /><span class="track"><span class="thumb"></span></span></label>
                 </div>
-                <!-- 产品经理 -->
                 <div class="job-card is-on">
                   <div class="grow job-card-main">
-                    <div class="job-title-row">
-                      <span class="job-title">高级产品经理(B 端)</span>
-                      <span class="badge badge-neutral">20–35K</span>
-                    </div>
+                    <div class="job-title-row"><span class="job-title">高级产品经理(B 端)</span><span class="badge badge-neutral">20–35K</span></div>
                     <span class="job-meta">杭州 · 滨江区<span class="dot-sep">·</span>3–5 年<span class="dot-sep">·</span>本科<span class="dot-sep">·</span>在招 1 人</span>
                   </div>
                   <label class="switch"><input type="checkbox" class="job-toggle" checked /><span class="track"><span class="thumb"></span></span></label>
                 </div>
-                <!-- 销售代表 -->
                 <div class="job-card is-on">
                   <div class="grow job-card-main">
-                    <div class="job-title-row">
-                      <span class="job-title">销售代表(SaaS)</span>
-                      <span class="badge badge-neutral">8–15K·提成</span>
-                    </div>
+                    <div class="job-title-row"><span class="job-title">销售代表(SaaS)</span><span class="badge badge-neutral">8–15K·提成</span></div>
                     <span class="job-meta">杭州 · 西湖区<span class="dot-sep">·</span>1–3 年<span class="dot-sep">·</span>大专<span class="dot-sep">·</span>在招 5 人</span>
                   </div>
                   <label class="switch"><input type="checkbox" class="job-toggle" checked /><span class="track"><span class="thumb"></span></span></label>
                 </div>
-                <!-- 前端 -->
                 <div class="job-card">
                   <div class="grow job-card-main">
-                    <div class="job-title-row">
-                      <span class="job-title">前端工程师(React)</span>
-                      <span class="badge badge-neutral">18–30K</span>
-                    </div>
+                    <div class="job-title-row"><span class="job-title">前端工程师(React)</span><span class="badge badge-neutral">18–30K</span></div>
                     <span class="job-meta">杭州 · 余杭区<span class="dot-sep">·</span>3–5 年<span class="dot-sep">·</span>本科<span class="dot-sep">·</span>在招 1 人</span>
                   </div>
                   <label class="switch"><input type="checkbox" class="job-toggle" /><span class="track"><span class="thumb"></span></span></label>
                 </div>
-                <!-- HRBP -->
                 <div class="job-card">
                   <div class="grow job-card-main">
-                    <div class="job-title-row">
-                      <span class="job-title">HRBP / 招聘专员</span>
-                      <span class="badge badge-neutral">10–16K</span>
-                    </div>
+                    <div class="job-title-row"><span class="job-title">HRBP / 招聘专员</span><span class="badge badge-neutral">10–16K</span></div>
                     <span class="job-meta">杭州 · 滨江区<span class="dot-sep">·</span>3–5 年<span class="dot-sep">·</span>本科<span class="dot-sep">·</span>在招 1 人</span>
                   </div>
                   <label class="switch"><input type="checkbox" class="job-toggle" /><span class="track"><span class="thumb"></span></span></label>
                 </div>
               </div>
-            </div>
 
-            <footer class="onb-foot">
-              <button class="btn btn-ghost" type="button" data-prev>
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
-                上一步
-              </button>
-              <span class="grow" style="margin-left:auto; justify-content:flex-end;">
-                <button class="btn btn-primary" type="button" data-next id="jobNext" disabled>
-                  下一步
-                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+              <!-- 区块②折叠策略条(局部生长) -->
+              <div class="grow-region" id="growPlan" style="margin-top:var(--space-4);">
+                <div class="plan-strip" id="planStrip">
+                  <span class="ps-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+                  <span>工作日 09:00–18:00 · 每天最多 30 人 · 先全部都看看 · 已选 <span class="w-medium text-fg" id="planSelCount">3</span> 个职位</span>
+                  <button class="ps-toggle" type="button" id="planToggle" aria-expanded="false">展开调整
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                  </button>
+                </div>
+                <div class="summary-grid" id="planDetail" hidden>
+                  <div class="summary-item">
+                    <span class="si-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+                    <div><div class="si-label">什么时候帮你找</div><div class="si-value">工作日 09:00 – 18:00</div><div class="si-say">只在上班时段悄悄帮你跑,下班自动歇着。</div></div>
+                  </div>
+                  <div class="summary-item">
+                    <span class="si-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.5A10 10 0 1 1 12 2"/><path d="M12 12 17 7"/><path d="M16 2.5 22 4l-1.5 6"/></svg></span>
+                    <div><div class="si-label">每天找多少人</div><div class="si-value">每天最多 30 人</div><div class="si-say">帮你打招呼、要简历,数量稳着来,不给账号添麻烦。</div></div>
+                  </div>
+                  <div class="summary-item">
+                    <span class="si-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M7 12h10M10 18h4"/></svg></span>
+                    <div><div class="si-label">怎么挑人</div><div class="si-value">先全部都看看</div><div class="si-say">默认不设门槛,先广撒网,后面想精挑随时能加条件。</div></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 区块④开跑块 -->
+              <div class="grow-region go-block" id="growGo">
+                <button class="btn btn-primary btn-lg" type="button" id="startBtn" disabled>
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5l12 7-12 7V5Z"/></svg>
+                  开始帮我找人
                 </button>
-              </span>
-            </footer>
-          </section>
-
-          <!-- ⑤ 开始寻源 ─────────────────────────────────────── -->
-          <section class="panel-step" data-panel-step="4" hidden>
-            <header class="step-head">
-              <span class="eyebrow">步骤 5 / 5</span>
-              <h1>都设置好啦,开始找人</h1>
-              <p class="step-desc">下面是助手帮你跑起来的方式,先小步试试,随时可以暂停。</p>
-            </header>
-
-            <div class="summary-grid">
-              <div class="summary-item">
-                <span class="si-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
-                <div>
-                  <div class="si-label">什么时候帮你找</div>
-                  <div class="si-value">工作日 09:00 – 18:00</div>
-                  <div class="si-say">只在上班时段悄悄帮你跑,下班自动歇着。</div>
-                </div>
-              </div>
-              <div class="summary-item">
-                <span class="si-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.5A10 10 0 1 1 12 2"/><path d="M12 12 17 7"/><path d="M16 2.5 22 4l-1.5 6"/></svg></span>
-                <div>
-                  <div class="si-label">每天找多少人</div>
-                  <div class="si-value">每天最多 30 人</div>
-                  <div class="si-say">帮你打招呼、要简历,数量稳着来,不给账号添麻烦。</div>
-                </div>
-              </div>
-              <div class="summary-item">
-                <span class="si-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M7 12h10M10 18h4"/></svg></span>
-                <div>
-                  <div class="si-label">怎么挑人</div>
-                  <div class="si-value">先全部都看看</div>
-                  <div class="si-say">默认不设门槛,先广撒网,后面想精挑随时能加条件。</div>
-                </div>
-              </div>
-              <div class="summary-item">
-                <span class="si-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></span>
-                <div>
-                  <div class="si-label">帮哪些职位找</div>
-                  <div class="si-value" id="summaryJobs">3 个 · Java / 产品经理 / 销售代表</div>
-                  <div class="si-say">就是你刚才选中的这几个岗位。</div>
-                </div>
-              </div>
-            </div>
-
-            <div class="banner banner-info" style="margin-top:var(--space-5);">
-              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4.5 12.5h6L11 22l8.5-10.5h-6L13 2Z"/></svg>
-              <div class="banner-body">
-                <div class="banner-title">像真人一样,稳稳地帮你跑</div>
-                助手动作之间会自然停顿,节奏轻柔,优先把你的账号护好。
-              </div>
-            </div>
-
-            <div class="go-block">
-              <button class="btn btn-primary btn-lg" type="button" id="startBtn">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5l12 7-12 7V5Z"/></svg>
-                开始帮我找人
-              </button>
-              <div style="margin-top:var(--space-3);">
-                <span class="text-xs text-meta">大约 5 分钟后,去候选人页看第一批结果</span>
+                <span class="go-note" id="goNote">大约 5 分钟后,去候选人页看第一批结果</span>
               </div>
             </div>
           </section>
 
         </div><!-- /onb-card -->
 
-        <p class="text-xs text-meta" style="text-align:center; margin-top:var(--space-6);">
+        <!-- 隐私锚点(常驻) -->
+        <p class="text-xs text-meta onb-foot-meta">
           寻源助手 · 数据都在你的 Mac 上,卸载即清除
         </p>
       </div>
     </div>
+  </div>
+
+  <!-- 一次性 PIN 轻提示(非阻断;后置项落点,非首启主干) -->
+  <div class="toast" id="pinToast" role="status" hidden>
+    <span class="toast-ic"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span>
+    <span>想给招聘记录加把锁?去「账户」随时设解锁密码 / Touch ID。</span>
   </div>
 
   <script src="../assets/app.js" defer></script>
@@ -802,11 +485,20 @@
     const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+    /* ── 演示开关(切换各出路) ────────────────────────────────────────
+       ENV_FAIL  : 环境自检真失败(缺 Chrome)→ 步骤1顶部升 banner-warn
+       OPEN_FAIL : 打开 Chrome 失败 → 左列下方 banner-danger
+       QR_EXPIRE : 二维码过期 → 覆盖态,点一下刷新
+       JOB_RESULT: "ok" | "zero" | "error" → 步骤2 三态出路 */
+    let ENV_FAIL  = false;
+    const OPEN_FAIL = false;
+    const QR_EXPIRE = false;
+    const JOB_RESULT = "ok";
+
     /* ── 生成确定性二维码占位(纯 CSS 格子,无图床) ───────────────── */
     function paintQr(box) {
       if (!box || box.dataset.painted) return;
       const N = 13; const cells = [];
-      // 用确定性伪随机填充 + 三个定位角,看起来像真二维码
       let seed = 1337;
       const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
       const isFinder = (r, c) => (r < 3 && c < 3) || (r < 3 && c > N - 4) || (r > N - 4 && c < 3);
@@ -815,14 +507,10 @@
           const div = document.createElement("div");
           let on;
           if (isFinder(r, c)) {
-            const rr = r % (N - 3 <= r ? 1 : N), cc = c;
             const lr = r < 3 ? r : r - (N - 3);
             const lc = c < 3 ? c : c - (N - 3);
-            on = (lr === 0 || lr === 2 || lc === 0 || lc === 2) || (lr === 1 && lc === 1) ? false : true;
-            on = !( (lr === 1 && (lc === 0 || lc === 2)) || (lc === 1 && (lr === 0 || lr === 2)) );
-          } else {
-            on = rnd() > 0.52;
-          }
+            on = !((lr === 1 && (lc === 0 || lc === 2)) || (lc === 1 && (lr === 0 || lr === 2)));
+          } else { on = rnd() > 0.52; }
           div.className = "qr-cell";
           if (!on) div.style.background = "transparent";
           cells.push(div);
@@ -833,206 +521,126 @@
     }
     paintQr($("#qrBox"));
 
-    /* ════════════════ Stepper 状态机 ════════════════ */
-    const TOTAL = 5;
+    /* ════════════════ 两面板状态机(替代 5 屏 stepper) ════════════════ */
+    const TOTAL = 2;
     let current = 0;
-    const reached = [true, false, false, false, false]; // 已解锁到达过的步
-    const stepBtns = $$(".step");
     const panels = $$("[data-panel-step]");
-
-    function renderStepper() {
-      stepBtns.forEach((b, i) => {
-        b.classList.toggle("is-current", i === current);
-        b.classList.toggle("is-done", i < current || (reached[i] && i !== current && completed[i]));
-        if (i === current) b.setAttribute("aria-current", "step");
-        else b.removeAttribute("aria-current");
-        // 可点 = 已到达过,或是「当前的下一步且当前已完成」;否则锁定
-        const unlockable = reached[i] || (i === current + 1 && completed[current]);
-        if (unlockable) {
-          b.removeAttribute("aria-disabled");
-          b.tabIndex = 0;
-        } else {
-          b.setAttribute("aria-disabled", "true");
-          b.tabIndex = -1;
-        }
-      });
-    }
-    // 每步是否“完成”(用于打勾)
-    const completed = [false, false, false, false, false];
+    let jobsLoaded = false;
 
     function showStep(i) {
       if (i < 0 || i >= TOTAL) return;
-      // 只能跳到已到达过的步
       current = i;
-      reached[i] = true;
       panels.forEach(p => { p.hidden = Number(p.dataset.panelStep) !== i; });
-      renderStepper();
-      $("#onb-scroll-top") || window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
+      $(".onb-scroll").scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
       onEnterStep(i);
     }
-
-    // 点 stepper 圆点:仅允许回到已到达过的步,或下一步(若当前已完成)
-    stepBtns.forEach((b, i) => b.addEventListener("click", () => {
-      if (reached[i] || (i === current + 1 && completed[current])) showStep(i);
-    }));
-
-    // 通用 上一步 / 下一步
-    document.addEventListener("click", (e) => {
-      const next = e.target.closest("[data-next]");
-      const prev = e.target.closest("[data-prev]");
-      if (next && !next.disabled) {
-        completed[current] = true;
-        if (current < TOTAL - 1) showStep(current + 1);
-      } else if (prev) {
-        showStep(Math.max(0, current - 1));
-      }
-    });
-
-    /* ════════════════ 各步进入时的行为 ════════════════ */
-    let envStarted = false;
     function onEnterStep(i) {
-      if (i === 0 && !envStarted) { envStarted = true; runEnvChecks(); }
-      // 步骤 1(绑定 BOSS):等用户点“打开 BOSS 登录页”
+      if (i === 1 && !jobsLoaded) { jobsLoaded = true; runSync(); }   // 进入步骤2 即自动拉取
+      // 聚焦每步唯一主 CTA
+      setTimeout(() => {
+        if (i === 0) { const b = $("#openBossBtn"); if (b && !b.disabled) b.focus(); }
+      }, reduce ? 0 : 220);
     }
 
-    /* ── ① 环境检查:逐项 检测中 → 通过(末项可演示失败出路) ────────── */
-    // 演示开关:把 FAIL_CHECK 设为 2 可看到「浏览器未就位」的错误态与修复指引。
-    const FAIL_CHECK = -1;
-    function markCheckOk(row, idx, rows) {
-      row.classList.remove("is-error");
-      row.classList.add("is-ok");
-      const wait = $(".state-wait", row);
-      if (wait) wait.innerHTML = '<span class="text-success w-medium">通过</span>';
-      const oldFix = $(".check-fix", row);
-      if (oldFix) oldFix.remove();
-    }
-    function markCheckError(row) {
-      row.classList.remove("is-ok");
-      row.classList.add("is-error");
-      const wait = $(".state-wait", row);
-      if (wait) wait.innerHTML = '<span class="text-danger w-medium">未就位</span>';
-      if (!$(".check-fix", row)) {
-        const fix = document.createElement("button");
-        fix.type = "button";
-        fix.className = "check-fix";
-        fix.textContent = "去安装 Chrome";
-        row.appendChild(fix);
-      }
-    }
-    function runEnvChecks() {
-      const rows = $$("#checkList .check-row");
-      const delays = reduce ? [0, 0, 0] : [700, 1500, 2400];
-      rows.forEach((row, idx) => {
-        setTimeout(() => {
-          const failed = idx === FAIL_CHECK;
-          if (failed) {
-            markCheckError(row);
-          } else {
-            markCheckOk(row, idx, rows);
-          }
-          const anyError = $$("#checkList .check-row.is-error").length > 0;
-          if (idx === rows.length - 1) {
-            if (anyError) {
-              $("#checkNext").disabled = true;
-              $("#checkBanner").hidden = true;
-              $("#checkErrorBanner").hidden = false;
-              $("#checkFootMeta").textContent = "有一项还没就绪,按提示处理后重试";
-              completed[0] = false;
-            } else {
-              $("#checkNext").disabled = false;
-              $("#checkBanner").hidden = false;
-              $("#checkErrorBanner").hidden = true;
-              $("#checkFootMeta").textContent = "全部就绪 · 可以开始";
-              completed[0] = true;
-            }
-            renderStepper();
-          } else {
-            $("#checkFootMeta").textContent = `已检查 ${idx + 1} / 3 项…`;
-          }
-        }, delays[idx]);
-      });
-    }
-    // 自检失败行的「去安装 Chrome」+ 整体「重试」入口(均重跑自检)
-    $("#checkList").addEventListener("click", (e) => {
-      if (e.target.closest(".check-fix")) retryEnvChecks();
-    });
-    function retryEnvChecks() {
-      const rows = $$("#checkList .check-row");
-      rows.forEach((row) => {
-        row.classList.remove("is-ok", "is-error");
-        const fix = $(".check-fix", row);
-        if (fix) fix.remove();
-        const wait = $(".state-wait", row);
-        if (wait) wait.innerHTML = '<span class="spinner" style="vertical-align:-2px;"></span> 检测中';
-      });
-      $("#checkErrorBanner").hidden = true;
-      $("#checkFootMeta").textContent = "正在重新检查…";
-      runEnvChecks();
-    }
-
-    /* ── ② 绑定 BOSS:打开 → 等待扫码 → 成功 → 识别招聘身份(非手机号) ───── */
-    const qrStatus = $("#qrStatus");
-    const qrScanLine = $("#qrScanLine");
-    function setQrStatus(html) { qrStatus.innerHTML = html; }
-
-    // 演示开关:OPEN_FAIL=true 可看到「打开 Chrome 失败」出路;QR_EXPIRE=true 可看到二维码过期覆盖态。
-    const OPEN_FAIL = false;
-    const QR_EXPIRE = false;
+    /* ════════════════ 步骤1:同意 → 打开登录页 → 扫码 → 自动切步骤2 ════════════════ */
+    const discAgree   = $("#discAgree");
     const openBossBtn = $("#openBossBtn");
     const openBossOrig = openBossBtn.innerHTML;
+    const qrBox     = $("#qrBox");
+    const qrStatus  = $("#qrStatus");
+    const qrScanLine = $("#qrScanLine");
+    const consentBox = $("#consentBox");
+    function setQrStatus(html) { qrStatus.innerHTML = html; }
+
+    // 同意硬前置:仅控制 openBossBtn,并记录同意时间戳留痕(net-new)
+    discAgree.addEventListener("change", function () {
+      const on = discAgree.checked;
+      openBossBtn.disabled = !on;
+      consentBox.classList.toggle("is-checked", on);
+      if (on) {
+        // 留痕:同意时间戳写本机持久化
+        try { localStorage.setItem("xs_consentAt", String(Date.now())); } catch (e) {}
+        qrBox.classList.remove("is-idle");
+        setQrStatus('<span class="status-dot stopped" style="font-weight:var(--weight-emphasis);">可以打开登录页了</span>');
+        openBossBtn.focus();
+      } else {
+        try { localStorage.removeItem("xs_consentAt"); } catch (e) {}
+        qrBox.classList.add("is-idle");
+        setQrStatus('<span class="status-dot stopped" style="font-weight:var(--weight-emphasis);">勾选同意后打开登录页</span>');
+      }
+    });
+
+    // 后台静默并行环境自检(无屏、无假延迟):仅真失败浮出
+    let envChecked = false;
+    function runEnvChecks() {
+      // 复用「check-fix」式自检逻辑:正常路径用户无感知;失败才升 banner-warn
+      envChecked = true;
+      if (ENV_FAIL) {
+        $("#envWarn").hidden = false;
+        openBossBtn.disabled = true;   // 修复条不阻断读条款/勾同意,但置灰开按钮直到通过
+        setQrStatus('<span class="status-dot error" style="font-weight:var(--weight-emphasis);">环境没就绪</span>');
+      }
+    }
+    $("#envInstall").addEventListener("click", () => { /* 去安装 Chrome(占位) */ });
+    $("#envRetry").addEventListener("click", retryEnvChecks);
+    function retryEnvChecks() {
+      ENV_FAIL = false;   // 演示:重试即通过
+      $("#envWarn").hidden = true;
+      openBossBtn.disabled = !discAgree.checked;
+      if (discAgree.checked) setQrStatus('<span class="status-dot stopped" style="font-weight:var(--weight-emphasis);">可以打开登录页了</span>');
+    }
 
     function openBossFlow() {
-      const btn = openBossBtn;
-      btn.disabled = true;
-      btn.innerHTML = '<span class="spinner on-accent"></span> 正在打开 Chrome…';
+      if (openBossBtn.disabled) return;
+      // 点「打开登录页」= 后台并行跑环境自检
+      if (!envChecked) runEnvChecks();
+      if (ENV_FAIL) return;   // 自检真失败:不放行,已升 banner-warn
+
+      openBossBtn.disabled = true;
+      openBossBtn.innerHTML = '<span class="spinner on-accent"></span> 正在打开 Chrome…';
       $("#bossOpenError").hidden = true;
-      // 1) 打开中
       setTimeout(() => {
         if (OPEN_FAIL) {
-          // 打开 Chrome 失败:给出路
-          btn.innerHTML = openBossOrig;
-          btn.disabled = false;
+          openBossBtn.innerHTML = openBossOrig;
+          openBossBtn.disabled = false;
           $("#bossOpenError").hidden = false;
           setQrStatus('<span class="status-dot stopped" style="font-weight:var(--weight-emphasis);">打开失败,请重试</span>');
           return;
         }
-        btn.innerHTML = openBossOrig;
-        btn.disabled = false;
-        // 2) 等待扫码(轮询指示器)
+        openBossBtn.innerHTML = openBossOrig;
+        // 等待扫码
+        qrScanLine.hidden = false;
         setQrStatus('<span class="spinner"></span> <span class="w-medium">等待扫码…</span>');
         if (QR_EXPIRE) {
-          // 二维码过期:覆盖态,点一下刷新
           setTimeout(() => {
             $("#qrExpired").hidden = false;
-            if (qrScanLine) qrScanLine.style.display = "none";
-            $("#qrBox").classList.add("is-expired");
+            qrScanLine.hidden = true;
+            qrBox.classList.add("is-expired");
             setQrStatus('<span class="status-dot stopped" style="font-weight:var(--weight-emphasis);">二维码已过期</span>');
           }, reduce ? 200 : 1800);
           return;
         }
-        // 3) 扫码成功
-        setTimeout(() => {
-          $("#qrBox").classList.add("is-scanned");
-          $("#qrSuccess").hidden = false;
-          if (qrScanLine) qrScanLine.style.display = "none";
-          setQrStatus('<span class="status-dot running" style="font-weight:var(--weight-emphasis);">手机已确认</span>');
-          $("#bossConfirm").hidden = false;
-          $("#bossNext").disabled = false;
-          completed[1] = true;
-          renderStepper();
-        }, reduce ? 200 : 2600);
+        // 扫码成功
+        setTimeout(onScanSuccess, reduce ? 200 : 2600);
       }, reduce ? 100 : 900);
     }
+    function onScanSuccess() {
+      qrBox.classList.add("is-scanned");
+      $("#qrSuccess").hidden = false;
+      qrScanLine.hidden = true;
+      setQrStatus('<span class="status-dot running" style="font-weight:var(--weight-emphasis);">手机已确认</span>');
+      $("#bossConfirm").hidden = false;
+      // 成功态短暂停留 → 自动切步骤2(省一次「下一步」)
+      setTimeout(() => showStep(1), reduce ? 300 : 1100);
+    }
     openBossBtn.addEventListener("click", openBossFlow);
+    $("#bossRetryOpen").addEventListener("click", (e) => { e.preventDefault(); openBossBtn.disabled = false; openBossFlow(); });
 
-    // 打开失败 banner 的「重试」
-    $("#bossRetryOpen").addEventListener("click", (e) => { e.preventDefault(); openBossFlow(); });
-
-    // 二维码过期覆盖态:点击 / 回车刷新,重新进入等待扫码
+    // 二维码过期:点击 / 回车刷新
     function refreshQr() {
       $("#qrExpired").hidden = true;
-      $("#qrBox").classList.remove("is-expired");
-      if (qrScanLine) qrScanLine.style.display = "";
+      qrBox.classList.remove("is-expired");
+      qrScanLine.hidden = false;
       setQrStatus('<span class="spinner"></span> <span class="w-medium">等待扫码…</span>');
     }
     $("#qrExpired").addEventListener("click", refreshQr);
@@ -1040,69 +648,19 @@
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); refreshQr(); }
     });
 
-    // “不是我的账号?换一个”:重置二维码,允许重新扫码
+    // 换一个账号:重置二维码,允许重新扫码
     $("#notMyAccount").addEventListener("click", function (e) {
       e.preventDefault();
-      $("#qrBox").classList.remove("is-scanned");
+      qrBox.classList.remove("is-scanned");
       $("#qrSuccess").hidden = true;
-      if (qrScanLine) qrScanLine.style.display = "";
+      qrScanLine.hidden = false;
       $("#bossConfirm").hidden = true;
-      $("#bossNext").disabled = true;
-      completed[1] = false;
       setQrStatus('<span class="status-dot stopped" style="font-weight:var(--weight-emphasis);">请重新扫码登录</span>');
-      renderStepper();
     });
 
-    /* ── ③ 解锁密码 ─────────────────────────────────────────────── */
-    const pinCells = $$("#pinGrid .pin-cell");
-    const pinNext = $("#pinNext");
-    const PIN_LEN = 6; // 与 unlock.html 端到端一致:固定 6 位
-    function pinValue() { return pinCells.map(c => c.value).join(""); }
-    function syncPin() {
-      pinCells.forEach(c => c.classList.toggle("is-filled", !!c.value));
-      pinNext.disabled = pinValue().length < PIN_LEN;
-    }
-    // 整串数字粘贴 → 逐格填充(任意格触发,优先用第一格)
-    function fillFromString(str, startIdx) {
-      const digits = (str || "").replace(/\D/g, "").slice(0, PIN_LEN - startIdx).split("");
-      digits.forEach((d, i) => { if (pinCells[startIdx + i]) pinCells[startIdx + i].value = d; });
-      const next = Math.min(startIdx + digits.length, pinCells.length - 1);
-      pinCells[next].focus();
-      syncPin();
-    }
-    pinCells.forEach((cell, idx) => {
-      cell.addEventListener("input", () => {
-        // 第一格 maxlength=6,可承接整串(自动填充/手动连打);其余逐格
-        if (cell.value.length > 1) { fillFromString(cell.value, idx); return; }
-        cell.value = cell.value.replace(/\D/g, "").slice(0, 1);
-        if (cell.value && idx < pinCells.length - 1) pinCells[idx + 1].focus();
-        syncPin();
-      });
-      cell.addEventListener("paste", (e) => {
-        e.preventDefault();
-        const text = (e.clipboardData || window.clipboardData).getData("text");
-        fillFromString(text, idx);
-      });
-      cell.addEventListener("keydown", (e) => {
-        if (e.key === "Backspace" && !cell.value && idx > 0) { pinCells[idx - 1].focus(); }
-        if (e.key === "ArrowLeft" && idx > 0) pinCells[idx - 1].focus();
-        if (e.key === "ArrowRight" && idx < pinCells.length - 1) pinCells[idx + 1].focus();
-      });
-    });
-    // 跳过 PIN
-    $("[data-skip-pin]").addEventListener("click", (e) => {
-      e.preventDefault();
-      pinCells.forEach(c => { c.value = ""; });
-      syncPin();
-      completed[2] = true;
-      showStep(3);
-    });
-
-    /* ── ④ 同步职位 ──────────────────────────────────────────── */
-    // 演示开关:JOB_RESULT 取 "ok" | "zero" | "error" 切换三种返回。
-    const JOB_RESULT = "ok";
+    /* ════════════════ 步骤2:拉取职位 → 生长 → 开跑 ════════════════ */
     function hideAllJobStates() {
-      $("#jobEmpty").hidden = true;
+      $("#jobLoading").hidden = true;
       $("#jobResult").hidden = true;
       $("#jobZero").hidden = true;
       $("#jobSyncError").hidden = true;
@@ -1114,97 +672,87 @@
         $("#jobLoading").hidden = true;
         if (JOB_RESULT === "zero") {
           $("#jobZero").hidden = false;
-          $("#jobNext").disabled = true;
         } else if (JOB_RESULT === "error") {
           $("#jobSyncError").hidden = false;
-          $("#jobNext").disabled = true;
         } else {
           $("#jobResult").hidden = false;
           recountJobs();
-          $("#jobNext").disabled = false;
-          completed[3] = true;
-          renderStepper();
+          // graft A:局部生长 + 自动滚动锚定到 AI 区块
+          if (!reduce) {
+            const go = $("#growGo");
+            if (go) setTimeout(() => go.scrollIntoView({ behavior: "smooth", block: "nearest" }), 260);
+          }
         }
       }, reduce ? 200 : 1400);
     }
-    $("#syncJobsBtn").addEventListener("click", runSync);
     $("#resyncBtn").addEventListener("click", () => {
       $("#jobResult").hidden = true;
       $("#jobLoading").hidden = false;
       setTimeout(() => { $("#jobLoading").hidden = true; $("#jobResult").hidden = false; }, reduce ? 150 : 900);
     });
-    // 0 条 / 失败:重试 与「先跳过,稍后在职位页同步」出路
     $("#zeroResyncBtn").addEventListener("click", runSync);
     $("#errRetryBtn").addEventListener("click", runSync);
-    function skipJobSync() {
-      // 不选职位也能继续:标记完成,进入最后一步;摘要给出诚实文案
-      completed[3] = true;
-      $("#summaryJobs").textContent = "暂未选职位 · 稍后在「职位」页同步";
-      showStep(4);
-    }
-    $("#zeroSkipBtn").addEventListener("click", skipJobSync);
-    $("#errSkipBtn").addEventListener("click", skipJobSync);
+    $("#errCheckLogin").addEventListener("click", runSync);
 
     function recountJobs() {
       const on = $$(".job-toggle").filter(t => t.checked);
-      $("#jobSelCount").textContent = on.length;
-      $("#jobNext").disabled = on.length === 0;
-      // 同步到最后一步摘要
-      const names = on.map(t => {
-        const card = t.closest(".job-card");
-        return $(".job-title", card).textContent.replace(/[(（].*$/,"").trim();
-      });
-      const short = names.map(n => n.replace("开发工程师","").replace("高级","").replace("(B 端)","").replace("(SaaS)","").trim() || n);
-      $("#summaryJobs").textContent = `${on.length} 个 · ${short.slice(0,3).join(" / ")}${on.length>3?" …":""}`;
+      const n = on.length;
+      $("#jobSelCount").textContent = n;
+      $("#planSelCount").textContent = n;
+      // 0 职位硬门槛:大按钮 disabled + 旁注,确保 0 职位永不放行开跑
+      const start = $("#startBtn");
+      const note = $("#goNote");
+      if (n === 0) {
+        start.disabled = true;
+        note.textContent = "至少选 1 个职位才能开始";
+        note.classList.add("text-warn");
+      } else {
+        start.disabled = false;
+        note.textContent = "大约 5 分钟后,去候选人页看第一批结果";
+        note.classList.remove("text-warn");
+      }
     }
-
-    // 职位开关:更新卡片高亮 + 计数
     $$(".job-toggle").forEach(t => t.addEventListener("change", function () {
       this.closest(".job-card").classList.toggle("is-on", this.checked);
       recountJobs();
     }));
 
-    /* ── ⑤ 开始 ─────────────────────────────────────────────── */
+    // 折叠策略条:展开 / 收起 summary-grid
+    $("#planToggle").addEventListener("click", function () {
+      const detail = $("#planDetail");
+      const open = detail.hidden;
+      detail.hidden = !open;
+      $("#planStrip").classList.toggle("is-open", open);
+      this.setAttribute("aria-expanded", String(open));
+      this.childNodes[0].textContent = open ? "收起" : "展开调整";
+    });
+
+    /* ── 开始帮我找人 = 触发激活事件 ── */
     $("#startBtn").addEventListener("click", function () {
+      if (this.disabled) return;
+      try { localStorage.setItem("xs_setup_done", "true"); } catch (e) {}
       this.disabled = true;
       this.innerHTML = '<span class="spinner on-accent"></span> 正在帮你启动…';
       setTimeout(() => {
-        this.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg> 开始啦 · 马上进入今日战报';
-        // 完成后进入主界面
+        this.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg> 开始啦 · 进入今日战报';
         setTimeout(() => { location.href = "home.html"; }, reduce ? 200 : 900);
       }, reduce ? 200 : 1100);
     });
 
-    /* ── 顶部“稍后设置”:真出路 —— 二次确认后进入主界面,home 端提示设置未完成 ── */
+    /* ── 顶部「稍后设置」逃生口:二次确认 → home 端显著提示设置未完成 ── */
     $('[data-action="skip-all"]').addEventListener("click", () => {
       const ok = window.confirm("未完成设置将无法开始寻源,确认稍后再设置吗?\n你可以随时回到设置向导补完。");
       if (ok) location.href = "home.html?setup=incomplete";
     });
 
-    /* 初始进入第 1 步,启动环境检查 */
-    onEnterStep(0);
-    renderStepper();
+    /* ── 后置项:PIN 一次性轻提示(非阻断 toast,dismiss 后不再弹) ──
+       首启不展示 PIN 屏;迁到激活后 / 账户页。这里仅在用户尚未见过时,
+       开跑后在 home 端弹;为原型可见,此处保留 toast 元素与逻辑入口。 */
+    // (toast 由 home 端在激活后触发;此页不弹,避免打断首启。)
+
+    /* 初始进入步骤1 */
+    showStep(0);
   })();
-  </script>
-  <script>
-    /* 免责声明前置闸门:勾选才放行;放行后才显示向导(stepper + 内容卡)与「稍后设置」 */
-    (function () {
-      var agree = document.getElementById("discAgree");
-      var cont = document.getElementById("discContinue");
-      var gate = document.getElementById("disclaimerGate");
-      var stepper = document.getElementById("stepper");
-      var wizard = document.getElementById("wizardCard");
-      var skipBtn = document.getElementById("skipAllBtn");
-      if (!agree || !cont || !gate) return;
-      agree.addEventListener("change", function () { cont.disabled = !agree.checked; });
-      cont.addEventListener("click", function () {
-        if (agree.checked !== true) return;
-        gate.hidden = true;
-        if (stepper) stepper.hidden = false;
-        if (wizard) wizard.hidden = false;
-        if (skipBtn) skipBtn.hidden = false;
-      });
-    })();
   </script>
 </body>
 </html>
