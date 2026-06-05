@@ -712,24 +712,27 @@ p  { margin: 0; }
   font-size: var(--text-sm);
   font-weight: var(--weight-announce);
   color: #fff;
-  background: var(--accent);
+  background: var(--avatar-bg, var(--accent));
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.22), 0 6px 14px -11px var(--avatar-shadow, rgba(37,99,235,.48));
   flex-shrink: 0;
   letter-spacing: 0;
+  text-shadow: 0 1px 1px rgba(15,23,42,.18);
   user-select: none;
 }
 .avatar-sm { width: 24px; height: 24px; font-size: 11px; border-radius: var(--radius-xs); }
 .avatar-lg { width: 40px; height: 40px; font-size: var(--text-md); border-radius: var(--radius-md); }
-/* Deterministic color blocks — assign via .avatar.c1 … .c6 */
-.avatar.c1 { background: #2563EB; }
-.avatar.c2 { background: #0E9488; }
-.avatar.c3 { background: #7C5BD6; }
-.avatar.c4 { background: #C2570C; }
-.avatar.c5 { background: #BE3A6B; }
-.avatar.c6 { background: #4B5563; }
+/* Deterministic C-end avatar colors — assign via .avatar.c1 … .c6.
+   Lower-saturation, app-like solids: scannable but not noisy. */
+.avatar.c1 { --avatar-bg: #3B76F6; --avatar-shadow: rgba(59,118,246,.46); }
+.avatar.c2 { --avatar-bg: #18A899; --avatar-shadow: rgba(24,168,153,.42); }
+.avatar.c3 { --avatar-bg: #7567D9; --avatar-shadow: rgba(117,103,217,.42); }
+.avatar.c4 { --avatar-bg: #D9823B; --avatar-shadow: rgba(217,130,59,.40); }
+.avatar.c5 { --avatar-bg: #D75F8D; --avatar-shadow: rgba(215,95,141,.40); }
+.avatar.c6 { --avatar-bg: #5E7FA3; --avatar-shadow: rgba(94,127,163,.38); }
 
 /* Avatar enhancements (C-end account/identity) — modifiers, additive.
-   Palette convention on C-end pages: default to .c1 (brand blue) and
-   .c6 (neutral gray); candidate lists stay uniform blue to avoid noise. */
+   Palette convention on C-end pages: deterministic soft solids keep identity
+   scannable without returning to noisy random solids. */
 .avatar-round { border-radius: 50%; }
 .avatar-ring  { outline: 2px solid var(--accent-weak-2); outline-offset: 1px; }
 .avatar-xl {
@@ -1356,8 +1359,9 @@ th.sortable:hover { color: var(--fg-2); }
 
 /* ── Hit point / flag chips (home + candidates unified) ────────────────── */
 /* .chip-hit = matched signal (success system); .chip-flag = caution (warn).
+   .chip-muted = honest placeholder when evidence is not yet synced.
    Replaces home's 20px/11px copies and candidates' #92400E fork. */
-.chip-hit, .chip-flag {
+.chip-hit, .chip-flag, .chip-muted {
   display: inline-flex; align-items: center; gap: 4px;
   height: 22px; padding: 0 8px;
   border-radius: var(--radius-pill);
@@ -1368,7 +1372,8 @@ th.sortable:hover { color: var(--fg-2); }
 }
 .chip-hit  { background: var(--success-weak); color: var(--success); }
 .chip-flag { background: var(--warn-weak);    color: var(--warn); }
-.chip-hit .icon, .chip-flag .icon { width: 12px; height: 12px; }
+.chip-muted { background: var(--bg-sunken); color: var(--muted); }
+.chip-hit .icon, .chip-flag .icon, .chip-muted .icon { width: 12px; height: 12px; }
 
 /* ── Login / verification (auth.html) ──────────────────────────────────── */
 .auth-stage {

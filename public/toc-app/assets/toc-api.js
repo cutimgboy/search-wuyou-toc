@@ -172,6 +172,16 @@
     return map[status] || status || '未知';
   }
 
+  function resumeStateLabel(state) {
+    const map = {
+      not_requested: '未索取',
+      requested: '已索取',
+      received: '已收到',
+      downloaded: '已下载'
+    };
+    return map[state] || state || '简历未知';
+  }
+
   function badgeClass(status) {
     if (['open', 'active', 'running', 'completed', 'resume_received', 'resume_downloaded'].includes(status)) return 'badge-success';
     if (['paused', 'pending', 'greeted', 'resume_requested'].includes(status)) return 'badge-warning';
@@ -479,11 +489,22 @@
           <span class="cand-id">
             <span class="cand-name">${html(c.name || c.boss_encrypt_geek_id || '候选人')}</span>
             <span class="cand-meta">${html(c.job_name || '未关联职位')} · ${html(attrs(c))}</span>
-            <span class="cand-chips"><span class="chip-hit">${html(statusLabel(c.lifecycle_status))}</span><span class="chip-flag">${html(c.resume_state || 'resume_unknown')}</span></span>
+            <span class="cand-chips"><span class="chip-hit">${html(statusLabel(c.lifecycle_status))}</span><span class="chip-flag">${html(resumeStateLabel(c.resume_state))}</span></span>
           </span>
           <svg class="cand-go icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
         </a>`).join('') || '<div class="empty cand-empty"><h3>还没有候选人</h3><p>同步职位并开启计划后，BOSS 回调数据会显示在这里。</p></div>';
     }
+    const candList = $('#candList');
+    const candEmpty = $('#candEmpty');
+    const candSkel = $('#candSkel');
+    const newBadge = $('#newBadge');
+    if (candSkel) {
+      candSkel.hidden = true;
+      candSkel.removeAttribute('aria-busy');
+    }
+    if (candEmpty) candEmpty.hidden = candItems.length > 0 || totalCandidates > 0;
+    if (candList) candList.hidden = candItems.length === 0 && totalCandidates === 0;
+    if (newBadge) newBadge.hidden = totalCandidates === 0;
     const firstRun = runItems[0] || null;
     setText('#liveModal .modal-desc', firstRun
       ? `本机运行记录 · ${statusLabel(firstRun.status)} · ${firstRun.job_name || firstRun.mode || firstRun.run_key || '自动化任务'}`
@@ -896,11 +917,12 @@
 
   function candidateState() {
     if (!window.__tocCandidateState) {
-      window.__tocCandidateState = { items: [], jobs: [], total: 0, stage: 'all', jobKey: 'all', view: 'list', selected: new Set(), currentPage: 1, pageSize: 20, downloadLastFocus: null };
+      window.__tocCandidateState = { items: [], jobs: [], total: 0, stage: 'all', jobKey: 'all', view: 'list', selected: new Set(), openAi: new Set(), currentPage: 1, pageSize: 20, downloadLastFocus: null };
     }
     window.__tocCandidateState.currentPage = Math.max(1, Number(window.__tocCandidateState.currentPage) || 1);
     window.__tocCandidateState.pageSize = [20, 50, 100].includes(Number(window.__tocCandidateState.pageSize)) ? Number(window.__tocCandidateState.pageSize) : 20;
     if (!(window.__tocCandidateState.selected instanceof Set)) window.__tocCandidateState.selected = new Set(window.__tocCandidateState.selected || []);
+    if (!(window.__tocCandidateState.openAi instanceof Set)) window.__tocCandidateState.openAi = new Set(window.__tocCandidateState.openAi || []);
     return window.__tocCandidateState;
   }
 
@@ -910,6 +932,83 @@
     if (['resume_requested', 'requested'].includes(raw)) return 'requested';
     if (['responded', 'replied'].includes(raw)) return 'replied';
     return 'contacted';
+  }
+
+  function candidateAvatarClass(candidate) {
+    const seed = String(candidate.name || candidate.boss_encrypt_geek_id || candidate.id || 'candidate');
+    let hash = 0;
+    for (let index = 0; index < seed.length; index += 1) {
+      hash = ((hash << 5) - hash + seed.charCodeAt(index)) | 0;
+    }
+    return `c${Math.abs(hash) % 6 + 1}`;
+  }
+
+  function candidateAvatarText(candidate) {
+    const value = String(candidate.name || candidate.boss_encrypt_geek_id || '候').trim();
+    return value.slice(0, 1) || '候';
+  }
+
+  function candidateFactList(value) {
+    if (Array.isArray(value)) return value.map((item) => String(item || '').trim()).filter(Boolean);
+    return String(value || '').split(/[·,，、;；]/).map((item) => item.trim()).filter(Boolean);
+  }
+
+  function candidateAiProfile(candidate) {
+    const profile = metadataObject(candidate.profile_metadata);
+    const workflow = metadataObject(candidate.workflow_metadata);
+    const ai = metadataObject(workflow.ai || profile.ai);
+    const facts = metadataObject(ai.facts || workflow.facts || profile.facts);
+    const hits = candidateFactList(ai.matchPoints || ai.match_points || facts.matchPoints || facts.match_points || workflow.matchPoints || workflow.match_points || profile.matchPoints || profile.match_points);
+    const flags = candidateFactList(ai.redFlags || ai.red_flags || facts.redFlags || facts.red_flags || workflow.redFlags || workflow.red_flags || profile.redFlags || profile.red_flags);
+    const comment = ai.reason || ai.comment || ai.summary || ai.reasoning || workflow.ai_reason || workflow.reasoning || workflow.reason || profile.ai_reason || profile.reasoning || profile.reason || 'AI 评语待同步';
+    return { hits, flags, comment };
+  }
+
+  function renderCandidateAiChips(candidate) {
+    const ai = candidateAiProfile(candidate);
+    if (!ai.hits.length && !ai.flags.length) return '<span class="chip-muted">AI 证据待同步</span>';
+    const hitHtml = ai.hits.map((hit) => `<span class="chip-hit">${html(hit)}</span>`);
+    const flagHtml = ai.flags.map((flag) => `<span class="chip-flag">${html(flag)}</span>`);
+    return hitHtml.concat(flagHtml).join('');
+  }
+
+  function renderCandidateCooldown() {
+    return '<span class="cooldown ready"><span>现在可发消息</span></span>';
+  }
+
+  function candidateRecentStatus(candidate) {
+    if (candidate.notes) return candidate.notes;
+    return statusLabel(candidate.lifecycle_status || candidateStage(candidate));
+  }
+
+  function candidateGroupLabelHtml(text, count, priority, total) {
+    const countText = total != null && total > count ? `本页 ${count} · 共 ${total}` : String(count);
+    return `<div class="group-label${priority ? ' is-priority' : ''}" role="row" aria-hidden="true">${priority ? '<span class="gl-dot"></span>' : ''}<span>${text}</span><span class="gl-count">${countText}</span></div>`;
+  }
+
+  function renderCandidateRowsWithGroups(pageItems, allRows) {
+    const state = candidateState();
+    if (state.stage !== 'all') return pageItems.map(renderCandidateRow).join('');
+    const aTotal = allRows.filter((candidate) => candidateTier(candidate) === 'A').length;
+    const restTotal = allRows.length - aTotal;
+    if (aTotal === 0 || restTotal === 0) return pageItems.map(renderCandidateRow).join('');
+    const aRows = pageItems.filter((candidate) => candidateTier(candidate) === 'A');
+    const restRows = pageItems.filter((candidate) => candidateTier(candidate) !== 'A');
+    let output = '';
+    if (aRows.length) output += candidateGroupLabelHtml('可优先跟进', aRows.length, true, aTotal);
+    output += aRows.map(renderCandidateRow).join('');
+    if (restRows.length) output += candidateGroupLabelHtml('其余候选人', restRows.length, false, restTotal);
+    output += restRows.map(renderCandidateRow).join('');
+    return output;
+  }
+
+  function toggleCandidateAi(candidateId) {
+    const state = candidateState();
+    const id = String(candidateId || '');
+    if (!id) return;
+    if (state.openAi.has(id)) state.openAi.delete(id);
+    else state.openAi.add(id);
+    renderCandidateViews();
   }
 
   function filteredRealCandidates() {
@@ -999,6 +1098,7 @@
       return;
     }
     state.currentPage = next;
+    state.openAi.clear();
     renderCandidateViews();
     const start = (state.currentPage - 1) * state.pageSize + 1;
     const end = Math.min(state.currentPage * state.pageSize, rows.length);
@@ -1008,26 +1108,42 @@
   function renderCandidateRow(c) {
     const tier = candidateTier(c);
     const stage = c.lifecycle_status || 'new';
-    return `<div class="cand-row${tier === 'A' ? ' is-tier-a' : ''}" role="row" data-id="${c.id}" data-stage="${html(candidateStage(c))}" data-job-key="${html(c.job_key || '')}">
-      <label class="checkbox" role="cell"><input type="checkbox" class="row-check" data-id="${c.id}" ${candidateState().selected.has(String(c.id)) ? 'checked' : ''} aria-label="选择 ${html(c.name || '候选人')}" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg></span></label>
-      <span role="cell"><span class="avatar avatar-round c1">${html(String(c.name || '候').slice(0, 2))}</span></span>
+    const state = candidateState();
+    const id = String(c.id);
+    const selected = state.selected.has(id);
+    const open = state.openAi.has(id);
+    const ai = candidateAiProfile(c);
+    const hitCount = ai.hits.length || (tier ? 1 : 0);
+    const flagCount = ai.flags.length || (!tier ? 1 : 0);
+    return `<div class="cand-row${tier === 'A' ? ' is-tier-a' : ''}${candidateState().selected.has(String(c.id)) ? ' is-selected' : ''}${open ? ' is-open' : ''}" role="row" data-id="${c.id}" data-stage="${html(candidateStage(c))}" data-job-key="${html(c.job_key || '')}">
+      <label class="checkbox" role="cell"><input type="checkbox" class="row-check" data-id="${c.id}" ${selected ? 'checked' : ''} aria-label="选择 ${html(c.name || '候选人')}" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg></span></label>
+      <span role="cell"><span class="avatar avatar-round ${candidateAvatarClass(c)}">${html(candidateAvatarText(c))}</span></span>
       <span class="cand-id" role="cell"><span class="cand-name-line"><span class="cand-name">${html(c.name || c.boss_encrypt_geek_id || '候选人')}</span><span class="cand-job-inline">${html(c.job_name || '未关联职位')}<span class="sep">·</span>${html(c.city || '')}</span></span><span class="cand-attrs">${html(attrs(c))}</span></span>
-      <span class="ai-cell" role="cell">${renderCandidateTierBadge(tier)}<span class="ai-meta"><span class="ai-tier t-${candidateTierClass(tier)}">${html(candidateTierLabel(tier))}</span><span class="ai-comment-trigger">${tier ? '真实数据' : '未评级'}</span></span></span>
+      <span class="ai-cell" role="cell" tabindex="0" data-ai-toggle="${c.id}" aria-expanded="${open ? 'true' : 'false'}" aria-label="AI 评级 ${html(tier || '待评级')} · ${html(candidateTierLabel(tier))},点击展开评语">${renderCandidateTierBadge(tier)}<span class="ai-meta"><span class="ai-tier t-${candidateTierClass(tier)}">${html(candidateTierLabel(tier))}</span><span class="ai-comment-trigger">${hitCount} 命中 · ${flagCount} 提示<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg></span></span></span>
       <span role="cell"><span class="badge ${badgeClass(stage)}">${html(statusLabel(stage))}</span></span>
       <span class="cand-actions" role="cell"><a class="btn btn-soft btn-sm" href="${candidateHref(c)}">查看<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 18l6-6-6-6"/></svg></a></span>
+    </div>
+    <div class="ai-expand${open ? ' is-open' : ''}" data-expand="${c.id}" role="region" tabindex="-1" aria-label="${html(c.name || '候选人')} 的 AI 评语"${open ? '' : ' inert'}>
+      <div class="ai-expand-inner">
+        <div class="ai-expand-comment"><span class="ai-expand-label">AI 评语 · </span>${html(ai.comment)}</div>
+        <div class="ai-chips">${renderCandidateAiChips(c)}</div>
+        <div class="row" style="gap: var(--space-4); align-items:center; flex-wrap:wrap">${renderCandidateCooldown()}<span class="cand-msg" style="min-width:0"><span class="msg-text">最近状态:${html(candidateRecentStatus(c))}</span></span></div>
+      </div>
     </div>`;
   }
 
   function renderCandidateCard(c) {
     const tier = candidateTier(c);
     const stage = c.lifecycle_status || 'new';
-    return `<div class="card cand-card card-hover" data-id="${c.id}" data-stage="${html(candidateStage(c))}" data-job-key="${html(c.job_key || '')}">
-      <span class="cc-check"><label class="checkbox"><input type="checkbox" class="row-check" data-id="${c.id}" ${candidateState().selected.has(String(c.id)) ? 'checked' : ''} aria-label="选择 ${html(c.name || '候选人')}" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg></span></label></span>
-      <div class="cc-top"><span class="avatar avatar-lg avatar-round c1">${html(String(c.name || '候').slice(0, 2))}</span><div class="cc-id"><div class="cc-name">${html(c.name || c.boss_encrypt_geek_id || '候选人')}</div><div class="cc-attrs">${html(attrs(c))}</div></div></div>
+    const selected = candidateState().selected.has(String(c.id));
+    const ai = candidateAiProfile(c);
+    return `<div class="card cand-card card-hover${candidateState().selected.has(String(c.id)) ? ' is-selected' : ''}" data-id="${c.id}" data-stage="${html(candidateStage(c))}" data-job-key="${html(c.job_key || '')}">
+      <span class="cc-check"><label class="checkbox"><input type="checkbox" class="row-check" data-id="${c.id}" ${selected ? 'checked' : ''} aria-label="选择 ${html(c.name || '候选人')}" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg></span></label></span>
+      <div class="cc-top"><span class="avatar avatar-lg avatar-round ${candidateAvatarClass(c)}">${html(candidateAvatarText(c))}</span><div class="cc-id"><div class="cc-name">${html(c.name || c.boss_encrypt_geek_id || '候选人')}</div><div class="cc-attrs">${html(attrs(c))}</div></div></div>
       <div class="cc-job"><b>${html(c.job_name || '未关联职位')}</b> · ${html(c.city || '资料待同步')}</div>
-      <div class="row" style="gap: var(--space-3); align-items:flex-start">${renderCandidateTierBadge(tier)}<div class="grow" style="min-width:0"><span class="ai-tier t-${candidateTierClass(tier)}">${tier ? `AI 评级 ${tier} · 真实数据` : 'AI 评级待生成'}</span></div><span class="badge ${badgeClass(stage)}">${html(statusLabel(stage))}</span></div>
-      <div class="cc-comment"><span class="cc-comment-label">最近状态 · </span>${html(c.notes || c.resume_state || c.lifecycle_status || '来自 BOSS 自动化回调')}</div>
-      <div class="cc-foot"><span class="cooldown ready"><span>本机记录</span></span><a class="btn btn-soft btn-sm" href="${candidateHref(c)}">查看<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 18l6-6-6-6"/></svg></a></div>
+      <div class="row" style="gap: var(--space-3); align-items:flex-start">${renderCandidateTierBadge(tier)}<div class="grow" style="min-width:0"><span class="ai-tier t-${candidateTierClass(tier)}">${tier ? `AI 评级 ${tier} · ${candidateTierLabel(tier)}` : 'AI 评级待生成'}</span><div class="ai-chips" style="margin-top:5px">${renderCandidateAiChips(c)}</div></div><span class="badge ${badgeClass(stage)}">${html(statusLabel(stage))}</span></div>
+      <div class="cc-comment"><span class="cc-comment-label">AI 评语 · </span>${html(ai.comment)}</div>
+      <div class="cc-foot">${renderCandidateCooldown()}<a class="btn btn-soft btn-sm" href="${candidateHref(c)}">查看<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 18l6-6-6-6"/></svg></a></div>
     </div>`;
   }
 
@@ -1063,7 +1179,7 @@
 
     if (list) {
       const head = $('.cand-list-head', list)?.outerHTML || '';
-      list.innerHTML = head + pageItems.map(renderCandidateRow).join('');
+      list.innerHTML = head + renderCandidateRowsWithGroups(pageItems, rows);
     }
     if (cards) cards.innerHTML = pageItems.map(renderCandidateCard).join('');
 
@@ -1147,6 +1263,7 @@
           if (button.disabled) return;
           state.stage = button.getAttribute('data-stage') || 'all';
           state.currentPage = 1;
+          state.openAi.clear();
           renderCandidateViews();
         }, { capture: true });
       });
@@ -1155,6 +1272,7 @@
         event.stopImmediatePropagation();
         state.jobKey = event.target.value || 'all';
         state.currentPage = 1;
+        state.openAi.clear();
         renderCandidateViews();
       }, { capture: true });
       $('#empty-reset')?.addEventListener('click', (event) => {
@@ -1163,6 +1281,7 @@
         state.jobKey = 'all';
         state.stage = 'all';
         state.currentPage = 1;
+        state.openAi.clear();
         const select = $('#job-filter');
         if (select) select.value = 'all';
         renderCandidateViews();
@@ -1175,6 +1294,8 @@
         if (!id) return;
         if (checkbox.checked) state.selected.add(id);
         else state.selected.delete(id);
+        $(`.cand-row[data-id="${CSS.escape(id)}"]`)?.classList.toggle('is-selected', checkbox.checked);
+        $(`.cand-card[data-id="${CSS.escape(id)}"]`)?.classList.toggle('is-selected', checkbox.checked);
         updateCandidateBulk();
       }, { capture: true });
       document.addEventListener('change', (event) => {
@@ -1183,6 +1304,21 @@
         event.stopImmediatePropagation();
         toggleCandidateMasterSelection(master.checked);
         renderCandidateViews();
+      }, { capture: true });
+      document.addEventListener('click', (event) => {
+        const cell = event.target.closest('.ai-cell[data-ai-toggle]');
+        if (!cell) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        toggleCandidateAi(cell.getAttribute('data-ai-toggle'));
+      }, { capture: true });
+      document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        const cell = event.target.closest('.ai-cell[data-ai-toggle]');
+        if (!cell) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        toggleCandidateAi(cell.getAttribute('data-ai-toggle'));
       }, { capture: true });
       $('#bulkbar')?.addEventListener('click', (event) => {
         const action = event.target.closest('[data-bulk]')?.getAttribute('data-bulk');
@@ -1220,6 +1356,7 @@
         event.stopImmediatePropagation();
         state.pageSize = [20, 50, 100].includes(Number(event.target.value)) ? Number(event.target.value) : 20;
         state.currentPage = 1;
+        state.openAi.clear();
         renderCandidateViews();
         announceCandidatePage(`每页 ${state.pageSize} 条，共 ${Math.max(1, Math.ceil(filteredRealCandidates().length / state.pageSize))} 页`);
       }, { capture: true });

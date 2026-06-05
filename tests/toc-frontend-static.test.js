@@ -186,6 +186,87 @@ test('TOC candidate list hydrator uses detail metadata for AI tier and localizes
 });
 
 
+
+
+test('TOC shared avatar colors use restrained C-end solid tokens', () => {
+  const css = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/app.css'), 'utf8');
+  const avatarSection = css.slice(css.indexOf(' * Avatars / color blocks'), css.indexOf(' * Inputs & fields'));
+
+  assert.match(avatarSection, /--avatar-bg/);
+  assert.match(avatarSection, /background: var\(--avatar-bg, var\(--accent\)\)/);
+  assert.match(avatarSection, /box-shadow: inset 0 0 0 1px rgba\(255,255,255,\.22\)/);
+  assert.match(avatarSection, /text-shadow: 0 1px 1px rgba\(15,23,42,\.18\)/);
+  assert.match(avatarSection, /\.avatar\.c1 \{ --avatar-bg:/);
+  assert.match(avatarSection, /\.avatar\.c6 \{ --avatar-bg:/);
+  assert.doesNotMatch(avatarSection, /linear-gradient/);
+  assert.doesNotMatch(avatarSection, /\.avatar\.c1 \{ background: #[0-9A-Fa-f]{6}; \}/);
+});
+
+test('TOC candidates real hydrator mirrors prototype row grouping, AI expansion, selected highlight, and avatar colors', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const candidatesSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidates'), apiScript.indexOf('async function hydrateCandidateDetail'));
+
+  assert.match(candidatesSection, /function candidateAvatarClass/);
+  assert.match(candidatesSection, /function candidateAvatarText/);
+  assert.match(candidatesSection, /value\.slice\(0, 1\)/);
+  assert.match(candidatesSection, /avatar avatar-round \$\{candidateAvatarClass\(c\)\}">\$\{html\(candidateAvatarText\(c\)\)\}/);
+  assert.match(candidatesSection, /avatar avatar-lg avatar-round \$\{candidateAvatarClass\(c\)\}">\$\{html\(candidateAvatarText\(c\)\)\}/);
+  assert.doesNotMatch(candidatesSection, /String\(c\.name \|\| '候'\)\.slice\(0, 2\)/);
+  assert.doesNotMatch(candidatesSection, /avatar avatar-(?:lg avatar-)?round c1/);
+
+  assert.match(candidatesSection, /function renderCandidateRowsWithGroups/);
+  assert.match(candidatesSection, /class="group-label/);
+  assert.match(candidatesSection, /可优先跟进/);
+  assert.match(candidatesSection, /其余候选人/);
+  assert.match(candidatesSection, /renderCandidateRowsWithGroups\(pageItems, rows\)/);
+
+  assert.match(candidatesSection, /class="cand-row\$\{tier === 'A' \? ' is-tier-a' : ''\}\$\{candidateState\(\)\.selected\.has\(String\(c\.id\)\) \? ' is-selected' : ''\}/);
+  assert.match(candidatesSection, /class="card cand-card card-hover\$\{candidateState\(\)\.selected\.has\(String\(c\.id\)\) \? ' is-selected' : ''\}/);
+
+  assert.match(candidatesSection, /data-ai-toggle="\$\{c\.id\}"/);
+  assert.match(candidatesSection, /class="ai-expand/);
+  assert.match(candidatesSection, /function toggleCandidateAi/);
+  assert.match(candidatesSection, /closest\('\.ai-cell\[data-ai-toggle\]'\)/);
+  assert.match(candidatesSection, /event\.key !== 'Enter' && event\.key !== ' '/);
+  assert.match(candidatesSection, /AI 评语/);
+  assert.match(candidatesSection, /ai-chips/);
+});
+
+test('TOC candidate list AI expansion uses real AI metadata instead of internal workflow states', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const css = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/app.css'), 'utf8');
+  const aiProfileSection = apiScript.slice(apiScript.indexOf('function candidateAiProfile'), apiScript.indexOf('function renderCandidateAiChips'));
+  const aiChipsSection = apiScript.slice(apiScript.indexOf('function renderCandidateAiChips'), apiScript.indexOf('function renderCandidateCooldown'));
+  const rowSection = apiScript.slice(apiScript.indexOf('function renderCandidateRow'), apiScript.indexOf('function renderCandidateCard'));
+
+  assert.match(aiProfileSection, /profile\.facts/);
+  assert.match(aiProfileSection, /facts\.matchPoints/);
+  assert.match(aiProfileSection, /facts\.redFlags/);
+  assert.match(aiProfileSection, /profile\.reasoning/);
+  assert.match(aiProfileSection, /AI 评语待同步/);
+  assert.doesNotMatch(aiProfileSection, /candidate\.resume_state/);
+  assert.doesNotMatch(aiProfileSection, /candidate\.lifecycle_status/);
+  assert.doesNotMatch(aiProfileSection, /candidate\.notes/);
+  assert.match(aiChipsSection, /AI 证据待同步/);
+  assert.match(css, /\.chip-muted/);
+  assert.doesNotMatch(aiChipsSection, /真实数据/);
+  assert.match(rowSection, /最近状态:\$\{html\(candidateRecentStatus\(c\)\)\}/);
+  assert.doesNotMatch(rowSection, /最近状态:\$\{html\(c\.notes \|\| c\.resume_state \|\| c\.lifecycle_status/);
+});
+
+test('TOC candidates priority follow-up group uses a visible but restrained background wash', () => {
+  const candidatesPage = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/candidates.html'), 'utf8');
+  const prioritySection = candidatesPage.slice(candidatesPage.indexOf('可优先跟进区域'), candidatesPage.indexOf('姓名 + 应聘岗位合并为一列'));
+
+  assert.match(prioritySection, /\.cand-row\.is-tier-a \{ border-left-color: var\(--tier-a-fg\); background: color-mix\(in srgb, var\(--tier-a-bg\) 18%, var\(--surface\)\); \}/);
+  assert.match(prioritySection, /\.cand-row\.is-tier-a:hover \{ background: color-mix\(in srgb, var\(--tier-a-bg\) 26%, var\(--surface\)\); \}/);
+  assert.match(prioritySection, /\.group-label\.is-priority \{/);
+  assert.match(prioritySection, /background: color-mix\(in srgb, var\(--tier-a-bg\) 22%, var\(--surface\)\);/);
+  assert.doesNotMatch(prioritySection, /var\(--tier-a-bg\) 10%/);
+  assert.doesNotMatch(prioritySection, /var\(--tier-a-bg\) 24%/);
+  assert.doesNotMatch(prioritySection, /var\(--tier-a-bg\) 38%/);
+});
+
 test('TOC candidates page ships prototype-aligned pagination and cross-page bulk-selection shell', () => {
   const candidates = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/candidates.html'), 'utf8');
 
@@ -649,6 +730,29 @@ test('TOC home live timeline never leaves prototype people or job names when no 
   assert.ok(homeSection.includes('暂无运行记录'));
   assert.ok(homeSection.includes('runItems.length'));
   assert.doesNotMatch(homeSection, /张磊|陈晓|Java 后端开发/);
+});
+
+test('TOC home candidate preview hydration overrides prototype empty state', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
+
+  assert.ok(homeSection.includes("'#candEmpty'"));
+  assert.ok(homeSection.includes("'#candSkel'"));
+  assert.ok(homeSection.includes("'#newBadge'"));
+  assert.match(homeSection, /candEmpty\.hidden = candItems\.length > 0 \|\| totalCandidates > 0/);
+  assert.match(homeSection, /candList\.hidden = candItems\.length === 0 && totalCandidates === 0/);
+  assert.match(homeSection, /newBadge\.hidden = totalCandidates === 0/);
+});
+
+test('TOC home candidate preview localizes resume state chips', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const labelSection = apiScript.slice(apiScript.indexOf('function resumeStateLabel'), apiScript.indexOf('function badgeClass'));
+  const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
+
+  assert.match(labelSection, /not_requested:\s*'未索取'/);
+  assert.match(labelSection, /downloaded:\s*'已下载'/);
+  assert.match(homeSection, /resumeStateLabel\(c\.resume_state\)/);
+  assert.doesNotMatch(homeSection, /html\(c\.resume_state \|\| 'resume_unknown'\)/);
 });
 
 test('TOC home run-once buttons both call the real source API', () => {
