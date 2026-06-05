@@ -844,16 +844,33 @@
     }
   }
 
+  async function loadAllCandidatePages() {
+    const first = await api('/api/candidates?page=1&pageSize=100');
+    const firstItems = first.items || [];
+    const pagination = first.pagination || {};
+    const totalPages = Math.max(1, Number(pagination.totalPages) || 1);
+    if (totalPages <= 1) {
+      return { items: firstItems, total: pagination.total ?? firstItems.length };
+    }
+
+    const items = firstItems.slice();
+    for (let page = 2; page <= totalPages; page += 1) {
+      const result = await api(`/api/candidates?page=${page}&pageSize=100`);
+      items.push(...(result.items || []));
+    }
+    return { items, total: pagination.total ?? items.length };
+  }
+
   async function hydrateCandidates() {
     if (!$('#cand-list')) return;
     wireCandidateRefresh('#btn-reload');
-    const [candidates, jobs] = await Promise.all([api('/api/candidates?pageSize=50'), api('/api/jobs')]);
+    const [candidates, jobs] = await Promise.all([loadAllCandidatePages(), api('/api/jobs')]);
     const items = candidates.items || [];
     const jobItems = Array.isArray(jobs) ? jobs : (jobs.items || []);
     const state = candidateState();
     state.items = items;
     state.jobs = jobItems;
-    state.total = candidates.pagination?.total ?? items.length;
+    state.total = candidates.total ?? items.length;
     state.jobKey = new URLSearchParams(location.search).get('jobKey') || state.jobKey || 'all';
 
     const select = $('#job-filter');
@@ -871,8 +888,11 @@
 
   function candidateState() {
     if (!window.__tocCandidateState) {
-      window.__tocCandidateState = { items: [], jobs: [], total: 0, stage: 'all', jobKey: 'all', view: 'list', selected: new Set() };
+      window.__tocCandidateState = { items: [], jobs: [], total: 0, stage: 'all', jobKey: 'all', view: 'list', selected: new Set(), currentPage: 1, pageSize: 20, downloadLastFocus: null };
     }
+    window.__tocCandidateState.currentPage = Math.max(1, Number(window.__tocCandidateState.currentPage) || 1);
+    window.__tocCandidateState.pageSize = [20, 50, 100].includes(Number(window.__tocCandidateState.pageSize)) ? Number(window.__tocCandidateState.pageSize) : 20;
+    if (!(window.__tocCandidateState.selected instanceof Set)) window.__tocCandidateState.selected = new Set(window.__tocCandidateState.selected || []);
     return window.__tocCandidateState;
   }
 
@@ -890,6 +910,91 @@
       .filter((c) => state.stage === 'all' || candidateStage(c) === state.stage)
       .filter((c) => state.jobKey === 'all' || c.job_key === state.jobKey)
       .sort((a, b) => candidateTierRank(a) - candidateTierRank(b));
+  }
+
+  function candidatePageItems(rows = filteredRealCandidates()) {
+    const state = candidateState();
+    const totalPages = Math.max(1, Math.ceil(rows.length / state.pageSize));
+    state.currentPage = Math.min(Math.max(1, state.currentPage), totalPages);
+    const offset = (state.currentPage - 1) * state.pageSize;
+    return rows.slice(offset, offset + state.pageSize);
+  }
+
+  function candidatePageList(currentPage, totalPages) {
+    const set = new Set([1, totalPages, currentPage, currentPage - 1, currentPage + 1]);
+    const pages = Array.from(set).filter((page) => page >= 1 && page <= totalPages).sort((a, b) => a - b);
+    const result = [];
+    let previous = 0;
+    pages.forEach((page) => {
+      if (page - previous > 1) result.push('…');
+      result.push(page);
+      previous = page;
+    });
+    return result;
+  }
+
+  function announceCandidatePage(message) {
+    const live = $('#pager-live');
+    if (live) live.textContent = message;
+  }
+
+  function renderCandidatePager(rows, shownCount) {
+    const state = candidateState();
+    const pager = $('#cand-pager');
+    if (!pager) return;
+    const count = $('#pager-count');
+    const nav = $('#pager-nav');
+    const size = $('#pager-size');
+    const jump = $('#pager-jump-input');
+    const total = rows.length;
+    if (total === 0) {
+      pager.hidden = true;
+      if (nav) nav.innerHTML = '';
+      if (count) count.textContent = '';
+      return;
+    }
+
+    const totalPages = Math.max(1, Math.ceil(total / state.pageSize));
+    state.currentPage = Math.min(Math.max(1, state.currentPage), totalPages);
+    const offset = (state.currentPage - 1) * state.pageSize;
+    pager.hidden = false;
+    if (count) count.textContent = `第 ${offset + 1}–${offset + shownCount} 位 · 共 ${total} 位`;
+    if (size && size.value !== String(state.pageSize)) size.value = String(state.pageSize);
+    if (jump) {
+      jump.max = String(totalPages);
+      jump.value = '';
+      jump.placeholder = String(state.currentPage);
+    }
+    if (!nav) return;
+    if (totalPages <= 1) {
+      nav.innerHTML = '';
+      return;
+    }
+    const buttons = [`<button type="button" class="pager-edge" data-go="${state.currentPage - 1}" ${state.currentPage === 1 ? 'disabled' : ''} aria-label="上一页">‹</button>`];
+    candidatePageList(state.currentPage, totalPages).forEach((page) => {
+      if (page === '…') buttons.push('<span class="pager-gap" aria-hidden="true">…</span>');
+      else buttons.push(`<button type="button" class="pager-num" data-go="${page}" ${page === state.currentPage ? 'aria-current="page"' : ''} aria-label="第 ${page} 页">${page}</button>`);
+    });
+    buttons.push(`<button type="button" class="pager-edge" data-go="${state.currentPage + 1}" ${state.currentPage === totalPages ? 'disabled' : ''} aria-label="下一页">›</button>`);
+    nav.innerHTML = buttons.join('');
+  }
+
+  function goCandidatePage(value) {
+    const state = candidateState();
+    const rows = filteredRealCandidates();
+    const totalPages = Math.max(1, Math.ceil(rows.length / state.pageSize));
+    const requested = parseInt(value, 10) || 1;
+    const next = Math.min(Math.max(1, requested), totalPages);
+    const clamped = requested !== next;
+    if (next === state.currentPage) {
+      if (clamped) announceCandidatePage(`已停留在第 ${state.currentPage} 页`);
+      return;
+    }
+    state.currentPage = next;
+    renderCandidateViews();
+    const start = (state.currentPage - 1) * state.pageSize + 1;
+    const end = Math.min(state.currentPage * state.pageSize, rows.length);
+    announceCandidatePage(`第 ${state.currentPage} 页，共 ${totalPages} 页，显示第 ${start}–${end} 位${clamped ? '（已到边界）' : ''}`);
   }
 
   function renderCandidateRow(c) {
@@ -921,6 +1026,7 @@
   function renderCandidateViews() {
     const state = candidateState();
     const rows = filteredRealCandidates();
+    const pageItems = candidatePageItems(rows);
     const listView = $('#list-view');
     const cardView = $('#card-view');
     const emptyView = $('#empty-view');
@@ -949,14 +1055,15 @@
 
     if (list) {
       const head = $('.cand-list-head', list)?.outerHTML || '';
-      list.innerHTML = head + rows.map(renderCandidateRow).join('');
+      list.innerHTML = head + pageItems.map(renderCandidateRow).join('');
     }
-    if (cards) cards.innerHTML = rows.map(renderCandidateCard).join('');
+    if (cards) cards.innerHTML = pageItems.map(renderCandidateCard).join('');
 
     $('#view-list')?.classList.toggle('is-active', state.view === 'list');
     $('#view-card')?.classList.toggle('is-active', state.view === 'card');
     $('#view-list')?.setAttribute('aria-pressed', String(state.view === 'list'));
     $('#view-card')?.setAttribute('aria-pressed', String(state.view === 'card'));
+    renderCandidatePager(rows, pageItems.length);
     updateCandidateBulk();
   }
 
@@ -971,14 +1078,55 @@
     if (exportBtn) exportBtn.disabled = count === 0;
     if (downloadBtn) downloadBtn.disabled = count === 0;
     const allVisible = filteredRealCandidates();
-    const checkedVisible = allVisible.filter((candidate) => state.selected.has(String(candidate.id))).length;
+    const pageItems = candidatePageItems(allVisible);
+    const checkedVisible = pageItems.filter((candidate) => state.selected.has(String(candidate.id))).length;
+    const allOnPage = pageItems.length > 0 && checkedVisible === pageItems.length;
     ['#head-master', '#bulk-master'].forEach((selector) => {
       const master = $(selector);
       if (!master) return;
-      master.checked = allVisible.length > 0 && checkedVisible === allVisible.length;
-      master.indeterminate = checkedVisible > 0 && checkedVisible < allVisible.length;
+      master.checked = allOnPage;
+      master.indeterminate = checkedVisible > 0 && !allOnPage;
     });
+    const hint = $('#bulk-allhint');
+    if (hint) {
+      const crossPage = allVisible.length > state.pageSize;
+      const allFilteredSelected = allVisible.length > 0 && allVisible.every((candidate) => state.selected.has(String(candidate.id)));
+      let message = '';
+      if (allFilteredSelected && crossPage) {
+        message = `已选全部 ${allVisible.length} 位 · <button type="button" class="linkbtn" data-bulk="page-only">仅保留本页</button>`;
+      } else if (allOnPage && crossPage) {
+        message = `本页已全选 · <button type="button" class="linkbtn" data-bulk="all-filtered">选择全部 ${allVisible.length} 位候选人</button>`;
+      } else if (count > 0 && crossPage) {
+        const selectedPages = new Set();
+        allVisible.forEach((candidate, index) => {
+          if (state.selected.has(String(candidate.id))) selectedPages.add(Math.floor(index / state.pageSize));
+        });
+        if (selectedPages.size > 1) message = `· 跨 ${selectedPages.size} 页`;
+      }
+      hint.innerHTML = message;
+      hint.hidden = !message;
+    }
   }
+
+  function toggleCandidateMasterSelection(checked) {
+    const state = candidateState();
+    const allVisible = filteredRealCandidates();
+    const pageItems = candidatePageItems(allVisible);
+    const allFilteredSelected = allVisible.length > 0 && allVisible.every((candidate) => state.selected.has(String(candidate.id)));
+
+    if (checked) {
+      pageItems.forEach((candidate) => state.selected.add(String(candidate.id)));
+      return;
+    }
+
+    if (allFilteredSelected) {
+      state.selected.clear();
+      return;
+    }
+
+    pageItems.forEach((candidate) => state.selected.delete(String(candidate.id)));
+  }
+
 
   function wireCandidateFilters() {
     const state = candidateState();
@@ -990,6 +1138,7 @@
           event.stopImmediatePropagation();
           if (button.disabled) return;
           state.stage = button.getAttribute('data-stage') || 'all';
+          state.currentPage = 1;
           renderCandidateViews();
         }, { capture: true });
       });
@@ -997,6 +1146,7 @@
         event.preventDefault();
         event.stopImmediatePropagation();
         state.jobKey = event.target.value || 'all';
+        state.currentPage = 1;
         renderCandidateViews();
       }, { capture: true });
       $('#empty-reset')?.addEventListener('click', (event) => {
@@ -1004,6 +1154,7 @@
         event.stopImmediatePropagation();
         state.jobKey = 'all';
         state.stage = 'all';
+        state.currentPage = 1;
         const select = $('#job-filter');
         if (select) select.value = 'all';
         renderCandidateViews();
@@ -1018,18 +1169,63 @@
         else state.selected.delete(id);
         updateCandidateBulk();
       }, { capture: true });
-      ['#head-master', '#bulk-master'].forEach((selector) => {
-        $(selector)?.addEventListener('change', (event) => {
-          event.stopImmediatePropagation();
-          const checked = event.target.checked;
-          filteredRealCandidates().forEach((candidate) => {
-            const id = String(candidate.id);
-            if (checked) state.selected.add(id);
-            else state.selected.delete(id);
+      document.addEventListener('change', (event) => {
+        const master = event.target.closest('#head-master, #bulk-master');
+        if (!master) return;
+        event.stopImmediatePropagation();
+        toggleCandidateMasterSelection(master.checked);
+        renderCandidateViews();
+      }, { capture: true });
+      $('#bulkbar')?.addEventListener('click', (event) => {
+        const action = event.target.closest('[data-bulk]')?.getAttribute('data-bulk');
+        if (!action) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const rows = filteredRealCandidates();
+        if (action === 'all-filtered') {
+          rows.forEach((candidate) => state.selected.add(String(candidate.id)));
+          announceCandidatePage(`已选择全部 ${rows.length} 位候选人`);
+        } else if (action === 'page-only') {
+          const pageIds = new Set(candidatePageItems(rows).map((candidate) => String(candidate.id)));
+          Array.from(state.selected).forEach((id) => {
+            if (!pageIds.has(String(id))) state.selected.delete(id);
           });
-          renderCandidateViews();
-        }, { capture: true });
-      });
+          announceCandidatePage(`已收窄为仅本页 ${pageIds.size} 位`);
+        }
+        renderCandidateViews();
+      }, { capture: true });
+      $('#bulk-clear')?.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        state.selected.clear();
+        renderCandidateViews();
+      }, { capture: true });
+      $('#pager-nav')?.addEventListener('click', (event) => {
+        const button = event.target.closest('button[data-go]');
+        if (!button || button.disabled) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        goCandidatePage(button.getAttribute('data-go'));
+      }, { capture: true });
+      $('#pager-size')?.addEventListener('change', (event) => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        state.pageSize = [20, 50, 100].includes(Number(event.target.value)) ? Number(event.target.value) : 20;
+        state.currentPage = 1;
+        renderCandidateViews();
+        announceCandidatePage(`每页 ${state.pageSize} 条，共 ${Math.max(1, Math.ceil(filteredRealCandidates().length / state.pageSize))} 页`);
+      }, { capture: true });
+      $('#pager-jump-go')?.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        goCandidatePage($('#pager-jump-input')?.value);
+      }, { capture: true });
+      $('#pager-jump-input')?.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        goCandidatePage(event.target.value);
+      }, { capture: true });
       $('#view-list')?.addEventListener('click', (event) => {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -1085,6 +1281,49 @@
   function closeDownloadModal() {
     const modal = $('#download-modal');
     if (modal) modal.hidden = true;
+    document.removeEventListener('keydown', trapCandidateDownloadModal, true);
+    const state = candidateState();
+    if (state.downloadLastFocus?.focus) state.downloadLastFocus.focus();
+    state.downloadLastFocus = null;
+  }
+
+  function trapCandidateDownloadModal(event) {
+    const modal = $('#download-modal');
+    if (!modal || modal.hidden) return;
+    const cancel = $('#dl-cancel');
+    const confirm = $('#dl-confirm');
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeDownloadModal();
+      return;
+    }
+    if (event.key !== 'Tab' || !cancel || !confirm) return;
+    const focusables = [cancel, confirm];
+    const index = focusables.indexOf(document.activeElement);
+    if (event.shiftKey && index <= 0) {
+      event.preventDefault();
+      confirm.focus();
+    } else if (!event.shiftKey && index === focusables.length - 1) {
+      event.preventDefault();
+      cancel.focus();
+    }
+  }
+
+  function openCandidateDownloadModal() {
+    const ids = selectedCandidateIds();
+    if (!ids.length) return;
+    const modal = $('#download-modal');
+    if (!modal) return;
+    const remain = Math.max(0, Number($('#dl-remain')?.textContent) || 8);
+    setText('#dl-count', ids.length);
+    setText('#dl-cost', ids.length);
+    setText('#dl-remain', remain);
+    setText('#dl-after', Math.max(0, remain - ids.length));
+    const state = candidateState();
+    state.downloadLastFocus = document.activeElement;
+    modal.hidden = false;
+    document.addEventListener('keydown', trapCandidateDownloadModal, true);
+    requestAnimationFrame(() => $('#dl-confirm')?.focus());
   }
 
   function setButtonBusy(button, busy, label) {
@@ -1133,6 +1372,36 @@
         } finally {
           setButtonBusy(exportBtn, false);
         }
+      }, { capture: true });
+    }
+
+    const downloadOpenBtn = $('#btn-download');
+    if (downloadOpenBtn && !downloadOpenBtn.dataset.tocDownloadBound) {
+      downloadOpenBtn.dataset.tocDownloadBound = '1';
+      downloadOpenBtn.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        openCandidateDownloadModal();
+      }, { capture: true });
+    }
+
+    const cancelBtn = $('#dl-cancel');
+    if (cancelBtn && !cancelBtn.dataset.tocDownloadBound) {
+      cancelBtn.dataset.tocDownloadBound = '1';
+      cancelBtn.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        closeDownloadModal();
+      }, { capture: true });
+    }
+    const modal = $('#download-modal');
+    if (modal && !modal.dataset.tocDownloadBound) {
+      modal.dataset.tocDownloadBound = '1';
+      modal.addEventListener('click', (event) => {
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        closeDownloadModal();
       }, { capture: true });
     }
 

@@ -284,6 +284,69 @@
     @media (prefers-reduced-motion: reduce) {
       .cand-row, .cooldown, .cooldown .cd-time, .cooldown > span:last-child { transition: none; }
     }
+
+    /* ── 分页栏(列表 / 卡片视图共用) ── */
+    .cand-pager {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: var(--space-3); margin-top: var(--space-4);
+      padding: var(--space-3) var(--space-4);
+      background: var(--bg-sunken);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-md);
+      font-size: var(--text-sm); color: var(--fg-2);
+    }
+    .cand-pager[hidden] { display: none; }
+    .pager-count { font-size: var(--text-xs); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .pager-nav { display: flex; align-items: center; gap: var(--space-1); flex-wrap: wrap; justify-content: center; }
+    .pager-nav:empty { display: none; }
+    .pager-nav button {
+      min-width: 32px; height: 32px; padding: 0 var(--space-2);
+      display: inline-flex; align-items: center; justify-content: center;
+      border: 1px solid transparent; border-radius: var(--radius-xs);
+      background: transparent; color: var(--fg-2); cursor: pointer;
+      font-size: var(--text-sm); font-variant-numeric: tabular-nums;
+      transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+    }
+    .pager-nav button:hover:not(:disabled) { background: var(--accent-weak); color: var(--accent-text); }
+    .pager-nav button[aria-current="page"] { background: var(--accent-weak); color: var(--accent-text); font-weight: var(--weight-emphasis); }
+    .pager-nav button:disabled { opacity: .45; cursor: default; }
+    .pager-nav button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+    .pager-nav .pager-gap { color: var(--meta); padding: 0 2px; pointer-events: none; user-select: none; }
+    .pager-tail { display: flex; align-items: center; gap: var(--space-3); white-space: nowrap; }
+    .pager-size, .pager-jump { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--muted); }
+    .pager-size .select { height: 30px; min-width: 0; }
+    .pager-jump input {
+      width: 52px; height: 30px; padding: 0 var(--space-2);
+      border: 1px solid var(--border); border-radius: var(--radius-xs);
+      background: var(--surface); color: var(--fg);
+      font-size: var(--text-sm); font-variant-numeric: tabular-nums; text-align: center;
+    }
+    .pager-jump input:focus-visible { outline: none; box-shadow: var(--focus-ring); border-color: var(--accent); }
+
+    /* bulkbar 内『跨页 / 双层全选』提示 */
+    .bulk-allhint { font-size: var(--text-xs); color: var(--accent-text); display: inline-flex; align-items: center; gap: var(--space-1); }
+    .bulk-allhint[hidden] { display: none; }
+    .bulk-allhint .linkbtn {
+      background: none; border: 0; padding: 0; cursor: pointer;
+      color: var(--accent-text); font-weight: var(--weight-emphasis);
+      font-size: var(--text-xs); text-decoration: underline; text-underline-offset: 2px;
+    }
+    .bulk-allhint .linkbtn:hover { opacity: .85; }
+    .bulk-allhint .linkbtn:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--radius-xs); }
+
+    @media (max-width: 1080px) {
+      .cand-pager .pager-jump { display: none; }
+    }
+    @media (max-width: 920px) {
+      .cand-pager { flex-wrap: wrap; row-gap: var(--space-3); }
+      .pager-count { order: 1; }
+      .pager-tail { order: 2; margin-left: auto; }
+      .pager-nav { order: 3; flex-basis: 100%; }
+    }
+    @media (max-width: 620px) {
+      .pager-nav button.pager-num:not([aria-current="page"]) { display: none; }
+    }
+
   </style>
 </head>
 <body data-page="candidates">
@@ -473,6 +536,32 @@
         </div>
       </section>
 
+      <!-- ── 分页栏(列表 / 卡片视图共用;随内容流,不 sticky) ── -->
+      <nav class="cand-pager" id="cand-pager" role="navigation" aria-label="候选人列表分页" hidden>
+        <span class="pager-count" id="pager-count"></span>
+        <div class="pager-nav" id="pager-nav"></div>
+        <div class="pager-tail">
+          <label class="pager-size">每页
+            <select class="select" id="pager-size" aria-label="每页显示条数">
+              <option value="20">20</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+            </select>
+            条
+          </label>
+          <span class="pager-jump">跳至
+            <input id="pager-jump-input" type="number" inputmode="numeric" min="1" aria-label="跳至页码" />
+            页
+            <button class="btn btn-ghost btn-sm" type="button" id="pager-jump-go">前往</button>
+          </span>
+        </div>
+      </nav>
+
+
+      <!-- 分页 / 选择状态的 sr-only 播报区(与 toast 分离) -->
+      <div class="sr-only" id="pager-live" role="status" aria-live="polite"></div>
+
+
       <!-- ── 批量操作条(默认隐藏,选中后从底部升起;固定 main 底部) ── -->
       <div class="bulkbar" id="bulkbar" hidden>
         <label class="checkbox">
@@ -480,6 +569,7 @@
           <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
         </label>
         <span class="bulk-count">已选 <span id="bulk-count">0</span> 位</span>
+        <span class="bulk-allhint" id="bulk-allhint" hidden></span>
         <div class="bulk-actions">
           <button class="btn btn-ghost btn-sm" type="button" id="bulk-clear">取消选择</button>
           <button class="btn btn-ghost btn-sm" type="button" id="btn-export">

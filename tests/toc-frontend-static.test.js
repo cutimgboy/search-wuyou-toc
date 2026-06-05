@@ -185,6 +185,59 @@ test('TOC candidate list hydrator uses detail metadata for AI tier and localizes
   assert.doesNotMatch(tierSection, /resume_state === 'downloaded'[\s\S]*lifecycle_status === 'responded'/);
 });
 
+
+test('TOC candidates page ships prototype-aligned pagination and cross-page bulk-selection shell', () => {
+  const candidates = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/candidates.html'), 'utf8');
+
+  assert.match(candidates, /id="cand-pager"/);
+  assert.match(candidates, /aria-label="候选人列表分页"/);
+  assert.match(candidates, /id="pager-count"/);
+  assert.match(candidates, /id="pager-nav"/);
+  assert.match(candidates, /id="pager-size"/);
+  assert.match(candidates, /<option value="20">20<\/option>/);
+  assert.match(candidates, /<option value="50">50<\/option>/);
+  assert.match(candidates, /<option value="100">100<\/option>/);
+  assert.match(candidates, /id="pager-jump-input"/);
+  assert.match(candidates, /id="pager-live"/);
+  assert.match(candidates, /id="bulk-allhint"/);
+});
+
+test('TOC candidates hydrator paginates candidates and treats master checkbox as page-only selection', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const candidatesSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidates'), apiScript.indexOf('async function hydrateCandidateDetail'));
+
+  assert.match(candidatesSection, /pageSize:\s*20/);
+  assert.match(candidatesSection, /function candidatePageItems/);
+  assert.match(candidatesSection, /function renderCandidatePager/);
+  assert.match(candidatesSection, /function candidatePageList/);
+  assert.match(candidatesSection, /function goCandidatePage/);
+  assert.match(candidatesSection, /#pager-size/);
+  assert.match(candidatesSection, /#pager-jump-input/);
+  assert.match(candidatesSection, /data-bulk="all-filtered"/);
+  assert.match(candidatesSection, /data-bulk="page-only"/);
+  assert.match(candidatesSection, /function toggleCandidateMasterSelection/);
+  assert.match(candidatesSection, /document\.addEventListener\('change'[\s\S]*#head-master, #bulk-master/);
+  assert.doesNotMatch(candidatesSection, /\['#head-master', '#bulk-master'\]\.forEach\(\(selector\) => \{\s*\$\(selector\)\?\.addEventListener\('change'/);
+  assert.match(candidatesSection, /const pageItems = candidatePageItems\(allVisible\)/);
+  assert.match(candidatesSection, /pageItems\.forEach/);
+  assert.match(candidatesSection, /allFilteredSelected/);
+  assert.match(candidatesSection, /state\.selected\.clear\(\)/);
+  assert.doesNotMatch(candidatesSection, /filteredRealCandidates\(\)\.forEach\(\(candidate\) => \{\s*const id = String\(candidate\.id\);\s*if \(checked\) state\.selected\.add\(id\);\s*else state\.selected\.delete\(id\);\s*\}\);/);
+});
+
+
+test('TOC candidates bulk resume download opens the confirmation modal before the real download API call', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const downloadSection = apiScript.slice(apiScript.indexOf('function wireCandidateDownloads'), apiScript.indexOf('async function hydrateCandidateDetail'));
+
+  assert.match(downloadSection, /openCandidateDownloadModal/);
+  assert.match(downloadSection, /#btn-download/);
+  assert.match(downloadSection, /#dl-confirm/);
+  assert.ok(downloadSection.indexOf("$('#btn-download')") < downloadSection.indexOf("$('#dl-confirm')"));
+  assert.match(downloadSection, /candidateIds:\s*ids/);
+  assert.match(downloadSection, /\/api\/candidates\/bulk-resume-download/);
+});
+
 test('TOC production pages do not expose prototype-only demo controls', () => {
   const jobs = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/jobs.html'), 'utf8');
   const logs = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/logs.html'), 'utf8');
@@ -294,7 +347,9 @@ test('TOC candidates refresh reloads real backend data and suppresses prototype 
 
   assert.ok(candidatesSection.includes('wireCandidateRefresh'));
   assert.ok(candidatesSection.includes("'#btn-reload'"));
-  assert.ok(candidatesSection.includes("api('/api/candidates?pageSize=50')"));
+  assert.ok(apiScript.includes('async function loadAllCandidatePages'));
+  assert.ok(apiScript.includes("api('/api/candidates?page=1&pageSize=100')"));
+  assert.ok(candidatesSection.includes('loadAllCandidatePages()'));
   assert.ok(candidatesSection.includes('event.stopImmediatePropagation();'));
   assert.ok(candidatesSection.includes('capture: true'));
 });
@@ -383,8 +438,6 @@ test('TOC account page locks locally and blocks prototype billing success', () =
   assert.ok(accountSection.includes('event.stopImmediatePropagation();'));
   assert.ok(accountSection.includes('capture: true'));
 });
-
-
 
 
 test('TOC candidate detail sidebar replaces prototype company and source fields with real metadata', () => {
@@ -583,8 +636,6 @@ test('TOC home auto-run switch uses runtime-state API and suppresses prototype t
 });
 
 
-
-
 test('TOC home live timeline never leaves prototype people or job names when no run exists', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
@@ -729,8 +780,6 @@ test('TOC logs page stop run calls the real run stop API instead of prototype st
   assert.ok(logsSection.includes('capture: true'));
 });
 
-
-
 test('TOC logs page blocks prototype empty preview and static load-more previews', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const logsSection = apiScript.slice(apiScript.indexOf('async function hydrateLogs'), apiScript.indexOf('async function boot'));
@@ -842,8 +891,6 @@ test('TOC settings open directory button reveals the local data directory', () =
   assert.ok(settingsSection.includes('event.stopImmediatePropagation();'));
   assert.ok(settingsSection.includes('capture: true'));
 });
-
-
 
 test('TOC settings page keeps account entitlements in personal center', () => {
   const settings = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/settings.html'), 'utf8');

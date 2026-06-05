@@ -283,6 +283,68 @@
     @media (prefers-reduced-motion: reduce) {
       .cand-row, .cooldown, .cooldown .cd-time, .cooldown > span:last-child { transition: none; }
     }
+
+    /* ── 分页栏(列表 / 卡片视图共用) ── */
+    .cand-pager {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: var(--space-3); margin-top: var(--space-4);
+      padding: var(--space-3) var(--space-4);
+      background: var(--bg-sunken);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-md);
+      font-size: var(--text-sm); color: var(--fg-2);
+    }
+    .cand-pager[hidden] { display: none; }
+    .pager-count { font-size: var(--text-xs); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .pager-nav { display: flex; align-items: center; gap: var(--space-1); flex-wrap: wrap; justify-content: center; }
+    .pager-nav:empty { display: none; }
+    .pager-nav button {
+      min-width: 32px; height: 32px; padding: 0 var(--space-2);
+      display: inline-flex; align-items: center; justify-content: center;
+      border: 1px solid transparent; border-radius: var(--radius-xs);
+      background: transparent; color: var(--fg-2); cursor: pointer;
+      font-size: var(--text-sm); font-variant-numeric: tabular-nums;
+      transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+    }
+    .pager-nav button:hover:not(:disabled) { background: var(--accent-weak); color: var(--accent-text); }
+    .pager-nav button[aria-current="page"] { background: var(--accent-weak); color: var(--accent-text); font-weight: var(--weight-emphasis); }
+    .pager-nav button:disabled { opacity: .45; cursor: default; }
+    .pager-nav button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+    .pager-nav .pager-gap { color: var(--meta); padding: 0 2px; pointer-events: none; user-select: none; }
+    .pager-tail { display: flex; align-items: center; gap: var(--space-3); white-space: nowrap; }
+    .pager-size, .pager-jump { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--muted); }
+    .pager-size .select { height: 30px; min-width: 0; }
+    .pager-jump input {
+      width: 52px; height: 30px; padding: 0 var(--space-2);
+      border: 1px solid var(--border); border-radius: var(--radius-xs);
+      background: var(--surface); color: var(--fg);
+      font-size: var(--text-sm); font-variant-numeric: tabular-nums; text-align: center;
+    }
+    .pager-jump input:focus-visible { outline: none; box-shadow: var(--focus-ring); border-color: var(--accent); }
+
+    /* bulkbar 内『跨页 / 双层全选』提示 */
+    .bulk-allhint { font-size: var(--text-xs); color: var(--accent-text); display: inline-flex; align-items: center; gap: var(--space-1); }
+    .bulk-allhint[hidden] { display: none; }
+    .bulk-allhint .linkbtn {
+      background: none; border: 0; padding: 0; cursor: pointer;
+      color: var(--accent-text); font-weight: var(--weight-emphasis);
+      font-size: var(--text-xs); text-decoration: underline; text-underline-offset: 2px;
+    }
+    .bulk-allhint .linkbtn:hover { opacity: .85; }
+    .bulk-allhint .linkbtn:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--radius-xs); }
+
+    @media (max-width: 1080px) {
+      .cand-pager .pager-jump { display: none; }
+    }
+    @media (max-width: 920px) {
+      .cand-pager { flex-wrap: wrap; row-gap: var(--space-3); }
+      .pager-count { order: 1; }
+      .pager-tail { order: 2; margin-left: auto; }
+      .pager-nav { order: 3; flex-basis: 100%; }
+    }
+    @media (max-width: 620px) {
+      .pager-nav button.pager-num:not([aria-current="page"]) { display: none; }
+    }
   </style>
 </head>
 <body data-page="candidates">
@@ -481,6 +543,30 @@
         </div>
       </section>
 
+      <!-- ── 分页栏(列表 / 卡片视图共用;随内容流,不 sticky) ── -->
+      <nav class="cand-pager" id="cand-pager" role="navigation" aria-label="候选人列表分页" hidden>
+        <span class="pager-count" id="pager-count"></span>
+        <div class="pager-nav" id="pager-nav"></div>
+        <div class="pager-tail">
+          <label class="pager-size">每页
+            <select class="select" id="pager-size" aria-label="每页显示条数">
+              <option value="20">20</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+            </select>
+            条
+          </label>
+          <span class="pager-jump">跳至
+            <input id="pager-jump-input" type="number" inputmode="numeric" min="1" aria-label="跳至页码" />
+            页
+            <button class="btn btn-ghost btn-sm" type="button" id="pager-jump-go">前往</button>
+          </span>
+        </div>
+      </nav>
+
+      <!-- 分页 / 选择状态的 sr-only 播报区(与 toast 分离) -->
+      <div class="sr-only" id="pager-live" role="status" aria-live="polite"></div>
+
       <!-- ── 批量操作条(默认隐藏,选中后从底部升起;固定 main 底部) ── -->
       <div class="bulkbar" id="bulkbar" hidden>
         <label class="checkbox">
@@ -488,6 +574,7 @@
           <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
         </label>
         <span class="bulk-count">已选 <span id="bulk-count">0</span> 位</span>
+        <span class="bulk-allhint" id="bulk-allhint" hidden></span>
         <div class="bulk-actions">
           <button class="btn btn-ghost btn-sm" type="button" id="bulk-clear">取消选择</button>
           <button class="btn btn-ghost btn-sm" type="button" id="btn-export">
@@ -662,6 +749,69 @@
     },
   ];
 
+  /* ── 原型演示数据扩充:真实 app 的候选人来自本机库,会随自动寻源累积到几百上千条。
+     设计原型默认只有 9 条假数据不足以触发分页,这里按岗位补到 33 条,
+     仅为让分页 / 跨页选择 / 页内分组在原型里可被验证;真实 app 不需要这段。 ── */
+  (function expandDemoData() {
+    const JOB_META = {
+      java:    { job: "Java 高级开发工程师",     city: "杭州", sal: ["25-40K", "28-45K", "30-48K"] },
+      algo:    { job: "推荐算法工程师",          city: "上海", sal: ["35-55K", "40-60K", "30-50K"] },
+      fe:      { job: "前端开发工程师(React)",  city: "深圳", sal: ["22-35K", "25-40K", "20-32K"] },
+      pm:      { job: "B 端产品经理",            city: "北京", sal: ["25-38K", "28-42K", "22-35K"] },
+      dataeng: { job: "数据开发工程师",          city: "杭州", sal: ["24-38K", "26-42K", "22-36K"] },
+      qa:      { job: "测试开发工程师",          city: "远程", sal: ["20-32K", "22-35K", "18-30K"] },
+    };
+    const TIER_TEXT = {
+      high: [
+        { c: "主导过核心系统从 0 到 1,架构与稳定性意识强,深度与广度兼具,建议优先安排沟通。", p: "核心系统主导 · 架构深度", n: "薪资预期偏高" },
+        { c: "同类业务有完整落地经验,技术选型判断成熟,Owner 意识明显,匹配度高。",            p: "完整落地 · Owner 意识", n: "到岗周期待确认" },
+        { c: "技术栈高度吻合,过往业绩可量化,沟通顺畅且稳定性好,是该岗位的强候选。",          p: "业绩可量化 · 稳定",     n: "现公司有竞业约束" },
+      ],
+      mid: [
+        { c: "整体匹配,基础扎实,主航道经验充分,个别细分方向稍浅,可进一步沟通确认。", p: "基础扎实 · 沟通顺畅", n: "细分经验待确认" },
+        { c: "经验年限达标,做过相关模块但非主导,潜力不错,需评估成长空间。",          p: "潜力可培养",          n: "非核心主导" },
+        { c: "背景与岗位基本契合,技术面表现中规中矩,稳定性尚可,值得跟进。",          p: "背景契合 · 稳定尚可", n: "亮点不突出" },
+      ],
+      low: [
+        { c: "经验年限或方向匹配度偏弱,项目以中小规模为主,需重点评估真实工程深度。", p: "学习意愿强",   n: "匹配度偏弱 · 经验偏短" },
+        { c: "技术栈部分重叠,核心场景缺乏实战,基础面有待夯实,谨慎评估。",          p: "基础面尚可",   n: "核心实战不足" },
+        { c: "跨方向背景,相关经验有限,需较长适应期,优先级可适当靠后。",            p: "跨界视角",     n: "相关经验有限 · 适应期长" },
+      ],
+    };
+    const NAMES = ["陈嘉树","周明远","吴清越","郑书宁","孙岚","马少卿","朱予安","胡晚晴","郭怀瑾","何疏桐","高珩","林杭","罗时雨","宋知行","唐砚","许文澜","邓允中","冯亦舟","韩沐","曹云祥","彭乐山","曾照","萧屹","谢临"];
+    const TIERS = ["high","mid","low","high","mid","low","high","mid","high","mid","low","high","mid","low","high","mid","mid","low","high","mid","low","high","mid","low"];
+    const JOB_KEYS = ["java","algo","fe","pm","dataeng","qa"];
+    const STAGES = ["contacted","contacted","replied","requested","received"];
+    const EDU = ["本科","硕士","本科","硕士","博士"];
+    const SCHOOLS = ["浙江大学","上海交通大学","华中科技大学","电子科技大学","南京大学","北京邮电大学","西安电子科技大学","哈尔滨工业大学","中山大学","同济大学","武汉大学","四川大学"];
+    const MSGS = [
+      "你好,看到您在求职,方便聊两句吗?",
+      "您好,我们有个岗位和您背景挺契合,想约个时间沟通下。",
+      "Hi,看了您的经历挺感兴趣,现在方便简单聊聊吗?",
+      "您好,这边有个机会想和您同步下,期待您的回复。",
+    ];
+    const extra = NAMES.map((name, i) => {
+      const tier = TIERS[i];
+      const jobKey = JOB_KEYS[i % JOB_KEYS.length];
+      const meta = JOB_META[jobKey];
+      const t = TIER_TEXT[tier][i % 3];
+      const age = 24 + (i * 7) % 15;
+      const years = 2 + (i * 5) % 11;
+      const cd = i % 4 === 0
+        ? ""
+        : `0${1 + i % 5}:${String((i * 11) % 60).padStart(2, "0")}:${String((i * 23) % 60).padStart(2, "0")}`;
+      return {
+        id: `g${i + 1}`, name, initial: name[0], color: `c${(i % 6) + 1}`,
+        attrs: `${age} 岁 · ${EDU[i % EDU.length]} · ${SCHOOLS[i % SCHOOLS.length]} · ${years} 年`,
+        jobKey, job: meta.job, salary: `${meta.sal[i % 3]} · ${meta.city}`,
+        tier, comment: t.c, pros: t.p, cons: t.n,
+        stage: STAGES[i % STAGES.length], msg: MSGS[i % MSGS.length],
+        msgTime: `09:${String((i * 17) % 60).padStart(2, "0")}`, cooldown: cd,
+      };
+    });
+    DATA.push(...extra);
+  })();
+
   /* ── AI 评级:后端真实产出 = tier A/B/C + reason + 命中点/红旗(无 0–100 数值分) ── */
   const TIER_LETTER = { high: "A", mid: "B", low: "C" };
   const TIER_LABEL  = { high: "强匹配", mid: "可跟进", low: "需评估" };
@@ -686,12 +836,22 @@
   const pageSubEl = document.getElementById("page-sub");
   const btnExport = document.getElementById("btn-export");
   const btnDownload = document.getElementById("btn-download");
+  const pagerEl = document.getElementById("cand-pager");
+  const pagerCountEl = document.getElementById("pager-count");
+  const pagerNavEl = document.getElementById("pager-nav");
+  const pagerSizeSel = document.getElementById("pager-size");
+  const pagerJumpInput = document.getElementById("pager-jump-input");
+  const pagerJumpGo = document.getElementById("pager-jump-go");
+  const pagerLiveEl = document.getElementById("pager-live");
+  const bulkAllHint = document.getElementById("bulk-allhint");
   const RESUME_QUOTA_LEFT = 8; // 本周简历配额剩余(下载消耗)— 镜像账号层,仅用于防错后果展示
 
   /* ── 状态 ── */
   let stage = "all";
   let jobKey = "all";
   let view = "list";
+  let currentPage = 1;          // 当前页(1-based)
+  let pageSize = 20;            // 每页条数:20 / 50 / 100
   const selected = new Set();
   const openIds = new Set(); // 行内 AI 评语已展开的候选人 id
 
@@ -842,21 +1002,86 @@
   /* ── 分组 micro 标:A 级『可优先跟进』与『其余候选人』之间插一条轻分隔。
      仅在「全部沟通进展」视图(stage==='all')且同时存在 A 与非 A 时插入,
      避免单一阶段筛选下分组无意义。 ── */
-  function groupLabelHtml(text, count, priority) {
+  function groupLabelHtml(text, count, priority, total) {
+    // 分页后:当本页只展示了该组的一部分时,用「本页 N · 共 M」让用户知道该组在后续页延续
+    const countTxt = (total != null && total > count) ? `本页 ${count} · 共 ${total}` : String(count);
     return `<div class="group-label${priority ? " is-priority" : ""}" role="row" aria-hidden="true">` +
       (priority ? `<span class="gl-dot"></span>` : ``) +
-      `<span>${text}</span><span class="gl-count">${count}</span></div>`;
+      `<span>${text}</span><span class="gl-count">${countTxt}</span></div>`;
   }
-  function rowsWithGroups(rows) {
+  // rows = 当前页切片;all = 当前筛选全集(用于「共 M」与判断是否需要分组)
+  function rowsWithGroups(rows, all) {
+    if (stage !== "all") return rows.map(rowHtml).join("");
+    const aTotal = all.filter((d) => d.tier === "high").length;
+    const restTotal = all.length - aTotal;
+    // 全集只有单一档位 → 无需分组
+    if (aTotal === 0 || restTotal === 0) return rows.map(rowHtml).join("");
     const aRows = rows.filter((d) => d.tier === "high");
     const restRows = rows.filter((d) => d.tier !== "high");
-    if (stage !== "all" || aRows.length === 0 || restRows.length === 0) {
-      return rows.map(rowHtml).join("");
-    }
-    return groupLabelHtml("可优先跟进", aRows.length, true) +
-      aRows.map(rowHtml).join("") +
-      groupLabelHtml("其余候选人", restRows.length, false) +
-      restRows.map(rowHtml).join("");
+    // 整页全 A / 整页全非 A 时也保留一条页内锚标,让用户知道本页性质
+    let html = "";
+    if (aRows.length) html += groupLabelHtml("可优先跟进", aRows.length, true, aTotal);
+    html += aRows.map(rowHtml).join("");
+    if (restRows.length) html += groupLabelHtml("其余候选人", restRows.length, false, restTotal);
+    html += restRows.map(rowHtml).join("");
+    return html;
+  }
+
+  /* ── 分页:派生当前页切片(并就地 clamp currentPage,防越界空白页) ── */
+  function getPageItems(all) {
+    all = all || filtered();
+    const totalPages = Math.max(1, Math.ceil(all.length / pageSize));
+    if (currentPage > totalPages) currentPage = totalPages;
+    if (currentPage < 1) currentPage = 1;
+    const offset = (currentPage - 1) * pageSize;
+    return all.slice(offset, offset + pageSize);
+  }
+  function announce(msg) { if (pagerLiveEl) pagerLiveEl.textContent = msg; }
+
+  /* ── 分页栏:经典『1 … 邻 [当前] 邻 … N』省略算法 ── */
+  function pageList(cur, total) {
+    const set = new Set([1, total, cur, cur - 1, cur + 1]);
+    const ps = [...set].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
+    const out = []; let prev = 0;
+    ps.forEach((p) => { if (p - prev > 1) out.push("…"); out.push(p); prev = p; });
+    return out;
+  }
+  function renderPager(total, totalPages, offset, shown) {
+    if (total === 0) { pagerEl.hidden = true; return; }
+    pagerEl.hidden = false;
+    pagerCountEl.textContent = `第 ${offset + 1}–${offset + shown} 位 · 共 ${total} 位`;
+    if (pagerSizeSel.value !== String(pageSize)) pagerSizeSel.value = String(pageSize);
+    pagerJumpInput.max = String(totalPages);
+    pagerJumpInput.value = "";
+    pagerJumpInput.placeholder = String(currentPage);
+    // 单页:不渲染页码带(只留计数 + 每页条数),避免孤零零一个『1』
+    if (totalPages <= 1) { pagerNavEl.innerHTML = ""; return; }
+    const parts = [`<button type="button" class="pager-edge" data-go="${currentPage - 1}" ${currentPage === 1 ? "disabled" : ""} aria-label="上一页">‹</button>`];
+    pageList(currentPage, totalPages).forEach((p) => {
+      if (p === "…") parts.push(`<span class="pager-gap" aria-hidden="true">…</span>`);
+      else parts.push(`<button type="button" class="pager-num" data-go="${p}" ${p === currentPage ? 'aria-current="page"' : ""} aria-label="第 ${p} 页">${p}</button>`);
+    });
+    parts.push(`<button type="button" class="pager-edge" data-go="${currentPage + 1}" ${currentPage === totalPages ? "disabled" : ""} aria-label="下一页">›</button>`);
+    pagerNavEl.innerHTML = parts.join("");
+  }
+  function goPage(p) {
+    const all = filtered();
+    const totalPages = Math.max(1, Math.ceil(all.length / pageSize));
+    const want = parseInt(p, 10) || 1;
+    const next = Math.min(Math.max(1, want), totalPages);
+    const clamped = want !== next;
+    if (next === currentPage) { if (clamped) announce(`已停留在第 ${currentPage} 页`); return; }
+    currentPage = next;
+    openIds.clear();
+    render();
+    // 焦点送到新当前页按钮(带 aria-current,读屏会读『第 X 页 当前页』,既不丢焦点又给位置反馈)
+    requestAnimationFrame(() => {
+      const cur = pagerNavEl.querySelector('[aria-current="page"]');
+      if (cur) cur.focus();
+    });
+    const start = (currentPage - 1) * pageSize + 1;
+    const end = Math.min(currentPage * pageSize, all.length);
+    announce(`第 ${currentPage} 页,共 ${totalPages} 页,显示第 ${start}–${end} 位${clamped ? "(已到边界)" : ""}`);
   }
 
   /* ── 刷新生命周期分段计数 + 见底禁用(当前岗位筛选下重算) ── */
@@ -876,19 +1101,25 @@
     });
   }
 
-  /* ── 主渲染 ── */
+  /* ── 主渲染(分页:只渲染当前页切片) ── */
   function render() {
-    const rows = filtered();
+    const all = filtered();
     refreshLifecycleCounts();
     updatePageSub();
 
+    const total = all.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const pageItems = getPageItems(all);          // 内部已 clamp currentPage
+    const offset = (currentPage - 1) * pageSize;
+
     // 空态:当前筛选无结果
-    const empty = rows.length === 0;
+    const empty = total === 0;
     emptyView.hidden = !empty;
 
     if (empty) {
       listView.hidden = true;
       cardView.hidden = true;
+      pagerEl.hidden = true;
       // 清掉上一次渲染留下的行/卡片,避免空态下残留 DOM
       const head = listEl.querySelector(".cand-list-head");
       listEl.innerHTML = "";
@@ -901,23 +1132,24 @@
     if (view === "list") {
       listView.hidden = false;
       cardView.hidden = true;
-      // 保留表头,重渲染行(含分组 micro 标)
+      // 保留表头,重渲染当前页行(含页内分组 micro 标)
       const head = listEl.querySelector(".cand-list-head");
       listEl.innerHTML = "";
       listEl.appendChild(head);
-      listEl.insertAdjacentHTML("beforeend", rowsWithGroups(rows));
+      listEl.insertAdjacentHTML("beforeend", rowsWithGroups(pageItems, all));
     } else {
       listView.hidden = true;
       cardView.hidden = false;
-      cardsEl.innerHTML = rows.map(cardHtml).join("");
+      cardsEl.innerHTML = pageItems.map(cardHtml).join("");
     }
+    renderPager(total, totalPages, offset, pageItems.length);
     updateBulk();
   }
 
-  /* ── 批量条状态 ── */
+  /* ── 批量条状态(分页:主复选框 = 全选本页;另给跨页 / 全选全部 N 的双层语义) ── */
   function updateBulk() {
-    const rows = filtered();
-    const visibleSelected = rows.filter((d) => selected.has(d.id)).length;
+    const all = filtered();
+    const pageItems = getPageItems(all);
     const n = selected.size;
     bulkbar.hidden = n === 0;
     bulkCountEl.textContent = n;
@@ -926,13 +1158,35 @@
     if (btnDownload && !btnDownload.hasAttribute("aria-busy")) btnDownload.disabled = n === 0;
     if (btnExport && !btnExport.hasAttribute("aria-busy")) btnExport.disabled = n === 0;
 
-    // 主复选框反映当前页全选状态
-    const allOnPage = rows.length > 0 && visibleSelected === rows.length;
+    // 第一层:主复选框反映「本页」全选状态(基准 = 当前页切片,而非全集)
+    const visibleSelected = pageItems.filter((d) => selected.has(d.id)).length;
+    const allOnPage = pageItems.length > 0 && visibleSelected === pageItems.length;
     [bulkMaster, headMaster].forEach((cb) => {
       if (!cb) return;
       cb.checked = allOnPage;
       cb.indeterminate = visibleSelected > 0 && !allOnPage;
     });
+
+    // 第二层:跨页提示 + 「选择全部 N / 仅保留本页」
+    if (bulkAllHint) {
+      const total = all.length;
+      const crossPage = total > pageSize;
+      const allFilteredSelected = total > 0 && all.every((d) => selected.has(d.id));
+      let html = "", show = false;
+      if (allFilteredSelected && crossPage) {
+        html = `已选全部 ${total} 位 · <button type="button" class="linkbtn" data-bulk="page-only">仅保留本页</button>`;
+        show = true;
+      } else if (allOnPage && crossPage) {
+        html = `本页已全选 · <button type="button" class="linkbtn" data-bulk="all-filtered">选择全部 ${total} 位候选人</button>`;
+        show = true;
+      } else if (n > 0 && crossPage) {
+        const pages = new Set();
+        all.forEach((d, i) => { if (selected.has(d.id)) pages.add(Math.floor(i / pageSize)); });
+        if (pages.size > 1) { html = `· 跨 ${pages.size} 页`; show = true; }
+      }
+      bulkAllHint.innerHTML = html;
+      bulkAllHint.hidden = !show;
+    }
   }
 
   /* ── 事件:行复选框(委托) ── */
@@ -983,15 +1237,37 @@
     toggleAi(cell.getAttribute("data-ai-toggle"));
   });
 
-  /* ── 全选 / 取消全选(本页) ── */
+  /* ── 第一层全选:主复选框 = 全选 / 取消全选『本页』 ── */
   function toggleAll(check) {
-    filtered().forEach((d) => { if (check) selected.add(d.id); else selected.delete(d.id); });
+    getPageItems().forEach((d) => { if (check) selected.add(d.id); else selected.delete(d.id); });
     render();
   }
   [headMaster, bulkMaster].forEach((cb) => {
     if (!cb) return;
     cb.addEventListener("change", () => toggleAll(cb.checked));
   });
+
+  /* ── 第二层全选:选择全部 N(跨页)/ 仅保留本页 ── */
+  function selectAllFiltered() {
+    const all = filtered();
+    all.forEach((d) => selected.add(d.id));
+    render();
+    announce(`已选择全部 ${all.length} 位候选人`);
+  }
+  function keepPageOnly() {
+    const pageIds = new Set(getPageItems().map((d) => d.id));
+    Array.from(selected).forEach((id) => { if (!pageIds.has(id)) selected.delete(id); });
+    render();
+    announce(`已收窄为仅本页 ${pageIds.size} 位`);
+  }
+  bulkbar.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-bulk]");
+    if (!btn) return;
+    const act = btn.getAttribute("data-bulk");
+    if (act === "all-filtered") selectAllFiltered();
+    else if (act === "page-only") keepPageOnly();
+  });
+
   document.getElementById("bulk-clear").addEventListener("click", () => {
     selected.clear();
     render();
@@ -1010,12 +1286,14 @@
     if (!btn) return;
     stage = btn.getAttribute("data-stage");
     setStageActive(stage);
+    currentPage = 1; openIds.clear();   // 切筛选 → 回第 1 页
     render();
   });
 
   /* ── 岗位下拉筛选 ── */
   jobFilter.addEventListener("change", () => {
     jobKey = jobFilter.value;
+    currentPage = 1; openIds.clear();   // 切筛选 → 回第 1 页
     render();
   });
   // 空态里的「查看全部岗位」
@@ -1023,7 +1301,26 @@
     jobKey = "all"; stage = "all";
     jobFilter.value = "all";
     setStageActive("all");
+    currentPage = 1; openIds.clear();
     render();
+  });
+
+  /* ── 分页栏事件:翻页 / 每页条数 / 跳页 ── */
+  pagerNavEl.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-go]");
+    if (!btn || btn.disabled) return;
+    goPage(btn.getAttribute("data-go"));
+  });
+  pagerSizeSel.addEventListener("change", () => {
+    pageSize = parseInt(pagerSizeSel.value, 10) || 20;
+    currentPage = 1; openIds.clear();
+    render();
+    const totalPages = Math.max(1, Math.ceil(filtered().length / pageSize));
+    announce(`每页 ${pageSize} 条,共 ${totalPages} 页`);
+  });
+  pagerJumpGo.addEventListener("click", () => goPage(pagerJumpInput.value));
+  pagerJumpInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); goPage(pagerJumpInput.value); }
   });
 
   /* ── 视图切换 ── */
@@ -1066,12 +1363,14 @@
     // ⑨ 进入 loading:清空选择 + 收起评语 + 隐藏批量条,避免刷新后选中失效 id 的悬空态
     selected.clear();
     openIds.clear();
+    currentPage = 1;
     // 进入 loading
     buildSkeletons();
     listView.hidden = true;
     cardView.hidden = true;
     emptyView.hidden = true;
     bulkbar.hidden = true;
+    pagerEl.hidden = true;
     loadingView.hidden = false;
     reloadBtn.disabled = true;
     const original = reloadBtn.innerHTML;
