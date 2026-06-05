@@ -41,6 +41,14 @@
     return { id: runId, status: 'running', timedOut: true };
   }
 
+  async function saveLocalCandidateExport(ids) {
+    const payload = Array.isArray(ids) ? { ids } : {};
+    return api('/api/toc/candidates/export-xlsx/save', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  }
+
   async function downloadBlob(path, { body, fallbackName }) {
     const res = await fetch(path, {
       method: 'POST',
@@ -1361,11 +1369,17 @@
         if (!ids.length) return;
         setButtonBusy(exportBtn, true, `导出 ${ids.length} 位中…`);
         try {
-          const result = await downloadBlob('/api/candidates/export', {
-            body: { ids },
-            fallbackName: 'candidate-list.xlsx'
-          });
-          showCandidateDownloadToast(`已导出 ${ids.length} 位候选人：${result.fileName}`);
+          let result;
+          try {
+            result = await saveLocalCandidateExport(ids);
+          } catch (localError) {
+            console.warn('[toc-api] local candidate export save failed, falling back to browser download', localError);
+            result = await downloadBlob('/api/candidates/export', {
+              body: { ids },
+              fallbackName: 'candidate-list.xlsx'
+            });
+          }
+          showCandidateDownloadToast(`已导出 ${ids.length} 位候选人：${result.fileName || result.path}`);
         } catch (error) {
           console.warn('[toc-api] candidate export failed', error);
           showCandidateDownloadToast('导出失败，请稍后重试');
@@ -2502,11 +2516,17 @@
       button.disabled = true;
       button.textContent = '正在导出 Excel…';
       try {
-        const result = await downloadBlob('/api/toc/data/export-xlsx', {
-          method: 'POST',
-          fallbackName: 'candidate-list.xlsx'
-        });
-        button.textContent = `已导出 ${result.fileName}`;
+        let result;
+        try {
+          result = await saveLocalCandidateExport();
+        } catch (localError) {
+          console.warn('[toc-api] local candidate export save failed, falling back to browser download', localError);
+          result = await downloadBlob('/api/toc/data/export-xlsx', {
+            method: 'POST',
+            fallbackName: 'candidate-list.xlsx'
+          });
+        }
+        button.textContent = `已导出 ${result.fileName || result.path}`;
       } catch (error) {
         console.warn('[toc-api] candidate export failed', error);
         button.textContent = '导出失败，重试';

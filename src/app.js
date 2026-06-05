@@ -1,5 +1,6 @@
 const { createReadStream } = require('node:fs');
 const { spawn } = require('node:child_process');
+const os = require('node:os');
 const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -456,6 +457,42 @@ function resolveTocDataDirectory(pool, config = {}) {
     return path.dirname(path.resolve(pool.databasePath));
   }
   return path.resolve(process.cwd(), 'data');
+}
+
+function resolveTocExportDirectory(pool, config = {}) {
+  if (config.tocExportDir) {
+    return path.resolve(config.tocExportDir);
+  }
+  const homeDir = os.homedir && os.homedir();
+  if (homeDir) {
+    return path.join(homeDir, 'Downloads');
+  }
+  return path.join(resolveTocDataDirectory(pool, config), 'exports');
+}
+
+async function resolveUniqueFilePath(directory, fileName) {
+  const ext = path.extname(fileName);
+  const base = path.basename(fileName, ext);
+  let candidatePath = path.join(directory, fileName);
+  for (let suffix = 2; suffix < 1000; suffix += 1) {
+    try {
+      await fs.access(candidatePath);
+      candidatePath = path.join(directory, `${base}_${suffix}${ext}`);
+    } catch (error) {
+      if (error && error.code === 'ENOENT') return candidatePath;
+      throw error;
+    }
+  }
+  return path.join(directory, `${base}_${Date.now()}${ext}`);
+}
+
+async function removeMacQuarantine(filePath) {
+  if (process.platform !== 'darwin') return false;
+  return new Promise((resolve) => {
+    const child = spawn('xattr', ['-d', 'com.apple.quarantine', filePath], { stdio: 'ignore' });
+    child.once('error', () => resolve(false));
+    child.once('exit', (code) => resolve(code === 0));
+  });
 }
 
 async function openLocalPath(targetPath) {
@@ -1703,6 +1740,66 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       res.set('Content-Disposition', buildAttachmentDisposition(fileName, 'candidate-list.xlsx'));
       res.set('X-Candidate-Export-Count', String(records.length));
       res.send(buffer);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/toc/candidates/export-xlsx/save', async (req, res, next) => {
+    try {
+      if (!isSqlitePool(pool)) {
+        return res.status(404).json({ error: 'toc_sqlite_only' });
+      }
+      if (!services.candidates?.listCandidatesForExport) {
+        return res.status(503).json({ error: 'candidate_service_unavailable' });
+      }
+
+      let candidateIds;
+      if (Object.prototype.hasOwnProperty.call(req.body || {}, 'ids')) {
+        candidateIds = normalizeCandidateIds(req.body?.ids);
+        if (!candidateIds.length) {
+          return res.status(400).json({
+            error: 'candidate_ids_required',
+            message: '请先选择需要导出的候选人。'
+          });
+        }
+      } else {
+        const idResult = await pool.query(
+          `select jc.id
+             from job_candidates jc
+            order by coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) desc, jc.id desc
+            limit 5001`
+        );
+        candidateIds = idResult.rows.map((row) => Number(row.id)).filter(Boolean);
+      }
+
+      if (candidateIds.length > 5000) {
+        return res.status(400).json({
+          error: 'candidate_ids_too_many',
+          message: '单次最多支持导出 5000 条候选人，请收紧筛选条件后重试。'
+        });
+      }
+
+      const records = await services.candidates.listCandidatesForExport({ candidateIds });
+      const buffer = await buildCandidateExportWorkbook({
+        records,
+        includeHrName: false,
+        timezone: 'Asia/Shanghai'
+      });
+      const exportDir = resolveTocExportDirectory(pool, config);
+      await fs.mkdir(exportDir, { recursive: true });
+      const fileName = buildCandidateExportFileName();
+      const filePath = await resolveUniqueFilePath(exportDir, fileName);
+      await fs.writeFile(filePath, buffer);
+      const quarantineRemoved = await removeMacQuarantine(filePath);
+
+      res.json({
+        ok: true,
+        path: filePath,
+        fileName: path.basename(filePath),
+        count: records.length,
+        quarantineRemoved
+      });
     } catch (error) {
       next(error);
     }

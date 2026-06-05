@@ -328,14 +328,18 @@ test('TOC candidates filters and card view render from real backend candidates',
   assert.ok(candidatesSection.includes('capture: true'));
 });
 
-test('TOC candidates page export and resume download use real backend endpoints', () => {
+test('TOC candidates page export saves Excel through the local backend and keeps browser download as fallback', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
 
+  assert.ok(apiScript.includes('/api/toc/candidates/export-xlsx/save'));
   assert.ok(apiScript.includes('/api/candidates/export'));
   assert.ok(apiScript.includes('/api/candidates/bulk-resume-download'));
+  assert.ok(apiScript.includes('function saveLocalCandidateExport'));
   assert.ok(apiScript.includes('function downloadBlob'));
   assert.ok(apiScript.includes('wireCandidateDownloads'));
   const downloadSection = apiScript.slice(apiScript.indexOf('function wireCandidateDownloads'), apiScript.indexOf('async function hydrateCandidateDetail'));
+  assert.ok(downloadSection.includes('await saveLocalCandidateExport(ids)'));
+  assert.ok(downloadSection.indexOf('await saveLocalCandidateExport(ids)') < downloadSection.indexOf("downloadBlob('/api/candidates/export'"));
   assert.ok(downloadSection.includes('event.stopImmediatePropagation();'));
   assert.ok(downloadSection.includes('capture: true'));
 });
@@ -869,14 +873,17 @@ test('TOC settings backup button downloads a real local data backup', () => {
   assert.ok(settingsSection.includes('capture: true'));
 });
 
-test('TOC settings Excel export button downloads all local candidates', () => {
+test('TOC settings Excel export button saves all local candidates without Chrome download quarantine', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('async function hydrateAccount'));
 
   assert.ok(settingsSection.includes('wireSettingsCandidateExport'));
   assert.ok(settingsSection.includes("'#export-xlsx'"));
+  assert.ok(apiScript.includes("/api/toc/candidates/export-xlsx/save"));
+  assert.ok(settingsSection.includes('saveLocalCandidateExport()'));
   assert.ok(settingsSection.includes("/api/toc/data/export-xlsx"));
   assert.ok(settingsSection.includes('downloadBlob'));
+  assert.ok(settingsSection.indexOf('saveLocalCandidateExport()') < settingsSection.indexOf("downloadBlob('/api/toc/data/export-xlsx'"));
   assert.ok(settingsSection.includes('event.stopImmediatePropagation();'));
   assert.ok(settingsSection.includes('capture: true'));
 });

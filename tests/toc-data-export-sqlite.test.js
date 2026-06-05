@@ -1,5 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const ExcelJS = require('exceljs');
 const request = require('supertest');
 
 const { createApp } = require('../src/app');
@@ -17,7 +21,7 @@ function licenseService() {
   };
 }
 
-async function createTocApp() {
+async function createTocApp({ exportDir } = {}) {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
   const agent = new AgentService({ pool });
@@ -38,7 +42,8 @@ async function createTocApp() {
     config: {
       bossCdpEndpoint: 'http://127.0.0.1:9223',
       selfUpgradeEnabled: false,
-      loginSecurity: { ipRateLimitDisabled: true }
+      loginSecurity: { ipRateLimitDisabled: true },
+      tocExportDir: exportDir
     },
     services: { agent, jobs, candidates, licenseService: licenseService() }
   });
@@ -65,5 +70,33 @@ test('POST /api/toc/data/export-xlsx downloads all local candidates as xlsx', as
     assert.ok(res.body.length > 1024);
   } finally {
     await pool.end();
+  }
+});
+
+test('POST /api/toc/candidates/export-xlsx/save writes a local xlsx without quarantine', async () => {
+  const exportDir = await fs.mkdtemp(path.join(os.tmpdir(), 'toc-candidate-export-'));
+  const { app, pool } = await createTocApp({ exportDir });
+  try {
+    const res = await request(app)
+      .post('/api/toc/candidates/export-xlsx/save')
+      .send({ ids: [1] })
+      .expect(200);
+
+    assert.equal(res.body.ok, true);
+    assert.equal(res.body.count, 1);
+    assert.match(path.basename(res.body.path), /^候选人列表_\d{8}-\d{4}\.xlsx$/);
+    assert.equal(path.dirname(res.body.path), exportDir);
+
+    const buffer = await fs.readFile(res.body.path);
+    assert.equal(buffer.subarray(0, 4).toString('binary'), 'PK\u0003\u0004');
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buffer);
+    assert.equal(workbook.worksheets[0].getRow(2).getCell(1).value, '赵六');
+
+    const attrs = await fs.lstat(res.body.path);
+    assert.ok(attrs.size > 1024);
+  } finally {
+    await pool.end();
+    await fs.rm(exportDir, { recursive: true, force: true });
   }
 });
