@@ -89,8 +89,9 @@
     }
     .more-menu button.menu-item.danger { color: var(--danger); }
 
-    /* ── 4 层筛选 Modal 内部布局 ── */
-    .filter-modal { max-width: 760px; }
+    /* ── 配置寻源 Modal 内部布局 ── */
+    .filter-modal { max-width: 760px; max-height: calc(100vh - 64px); display: flex; flex-direction: column; }
+    .filter-modal .modal-body { flex: 1; overflow-y: auto; min-height: 0; }
     .filter-tabs { padding: 0 var(--space-5); }
     .filter-tabs .tab { padding-top: var(--space-3); padding-bottom: var(--space-3); }
     .filter-tabs .tab .step-num {
@@ -116,17 +117,6 @@
     }
     .filter-tabs .tab[data-done="yes"] .done-dot { background: var(--success-fill); border-color: var(--success-fill); }
     .filter-tabs .tab[data-done="warn"] .done-dot { background: var(--warn-fill); border-color: var(--warn-fill); }
-
-    /* 「一键用推荐设置」快捷入口 banner */
-    .reco-banner {
-      display: flex; align-items: center; gap: var(--space-3);
-      padding: var(--space-3) var(--space-4); margin: 0 0 var(--space-4);
-      background: var(--accent-weak); border-radius: var(--radius-md);
-    }
-    .reco-banner .icon { width: 18px; height: 18px; color: var(--accent-text); flex-shrink: 0; }
-    .reco-banner .grow { display: flex; flex-direction: column; gap: 1px; }
-    .reco-banner .rb-title { font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--accent-text); }
-    .reco-banner .rb-sub { font-size: var(--text-xs); color: var(--muted); }
 
     /* D 层:自动提示词折叠区 */
     .auto-prompt {
@@ -167,6 +157,7 @@
     .filter-group .fg-title { font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--fg); }
     .filter-group .fg-count { font-size: var(--text-xs); color: var(--meta); font-variant-numeric: tabular-nums; }
     .chip-row { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+    .chip-row.is-disabled { opacity: 0.45; pointer-events: none; }
     .chip.chip-sm { height: 26px; padding: 0 10px; font-size: var(--text-xs); }
     .chip .chip-x { display: inline-flex; }
     .chip .chip-x .icon { width: 12px; height: 12px; }
@@ -727,163 +718,226 @@
   </main>
 </div>
 
-<!-- ════════════════ 4 层筛选 Modal ════════════════ -->
+<!-- ════════════════ 配置寻源 Modal（3 步：BOSS 筛选 → AI 评估 → 跟进动作）═══════════════ -->
 <div class="modal-overlay" id="filterModal" hidden role="dialog" aria-modal="true" aria-labelledby="filterModalTitle">
   <div class="modal modal-lg filter-modal">
     <div class="modal-head">
       <div class="modal-title">
         <h3 id="filterModalTitle">配置寻源 · <span id="filterJobName" class="text-accent">职位</span></h3>
-        <p class="modal-desc">告诉助手你想要什么样的人:前 4 步层层把关、越往后越精准地挑出好苗子,第 5 步定下助手拿到人后替你做哪些动作(求简历/换电话/换微信)。</p>
+        <p class="modal-desc">告诉助手你想要什么样的人。<b>第 1 步影响 BOSS 实际搜索范围</b>，第 2 步用 AI 评估候选人质量，第 3 步定下跟进动作。</p>
       </div>
       <button class="icon-btn" type="button" data-close-modal aria-label="关闭">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
       </button>
     </div>
 
-    <!-- 4 个分层标签页 -->
+    <!-- 3 个分层标签页 -->
     <div class="tabs filter-tabs" role="tablist" aria-label="筛选步骤">
-      <button class="tab is-active" role="tab" aria-selected="true" data-tab="A" data-done="yes"><span class="step-num">1</span>找谁<span class="done-dot" aria-hidden="true"></span></button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="B" data-done="yes"><span class="step-num">2</span>看标签先筛<span class="done-dot" aria-hidden="true"></span></button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="C" data-done="yes"><span class="step-num">3</span>看简历关键词<span class="done-dot" aria-hidden="true"></span></button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="D" data-done="yes"><span class="step-num">4</span>AI 帮你打分<span class="done-dot" aria-hidden="true"></span></button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="E" data-done="yes"><span class="step-num">5</span>拿到人之后<span class="done-dot" aria-hidden="true"></span></button>
+      <button class="tab is-active" role="tab" aria-selected="true" data-tab="A" data-done="yes"><span class="step-num">1</span>BOSS 推荐筛选<span class="done-dot" aria-hidden="true"></span></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="D" data-done="yes"><span class="step-num">2</span>AI 评估<span class="done-dot" aria-hidden="true"></span></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="E" data-done="no"><span class="step-num">3</span>跟进动作<span class="done-dot" aria-hidden="true"></span></button>
     </div>
 
     <div class="modal-body" style="padding:0">
       <div class="filter-panels">
-        <!-- 一键用推荐设置:降门槛快捷入口 -->
-        <div class="reco-banner">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l1.5 4L11 8.5 6.5 10 5 14l-1.5-4L-1 8.5 3.5 7 5 3z" transform="translate(4 1)"/><path d="M18 13l.9 2.4L21 16l-2.1.6L18 19l-.9-2.4L15 16l2.1-.6L18 13z"/></svg>
-          <span class="grow">
-            <span class="rb-title">不想一项项填?一键用推荐设置</span>
-            <span class="rb-sub">助手会根据这个职位的城市、经验、行业,自动帮你填好这 4 步,填完你再微调就行。</span>
-          </span>
-          <button class="btn btn-sm btn-primary" type="button" id="useRecoBtn">一键用推荐设置</button>
-        </div>
-        <!-- ── A: 推荐硬筛 ── -->
+        <!-- ════════════ A: BOSS 推荐页筛选（真实影响 BOSS 搜索范围）════════════ -->
         <div class="filter-panel" data-panel="A">
-          <div class="panel-lead">
+          <div class="banner banner-info" style="margin-bottom:var(--space-5)">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
-            告诉 BOSS 你要找谁:不符合的人我们直接跳过不打招呼。
+            <div class="banner-body">
+              <b>这些条件会在 BOSS 推荐页上实时筛选</b>，直接缩小 BOSS 返回的候选人范围。系统会在每次寻源时自动打开 BOSS 筛选面板，逐一勾选你设置的条件。
+            </div>
           </div>
 
+          <!-- ── 基础要求 ── -->
           <div class="filter-group">
-            <div class="fg-head"><span class="fg-title">期望城市</span><span class="fg-count" data-count-for="city">已选 2</span></div>
-            <div class="chip-row" data-chip-group="city">
-              <button type="button" class="chip is-active">上海</button>
-              <button type="button" class="chip is-active">杭州</button>
-              <button type="button" class="chip">北京</button>
-              <button type="button" class="chip">深圳</button>
-              <button type="button" class="chip">广州</button>
-              <button type="button" class="chip">苏州</button>
-              <button type="button" class="chip">南京</button>
+            <div class="fg-head"><span class="fg-title">年龄范围</span><span class="fg-count" data-count-for="age" id="ageCount">16–99 岁</span></div>
+            <div style="display:flex;align-items:center;gap:var(--space-2);padding:0 var(--space-1)">
+              <input type="number" class="input" id="ageMinInput" value="16" min="16" max="99" style="width:64px" aria-label="最小年龄" />
+              <span class="text-sm text-meta">–</span>
+              <input type="number" class="input" id="ageMaxInput" value="99" min="16" max="99" style="width:64px" aria-label="最大年龄" />
+              <span class="text-xs text-meta">岁（留空 = 不限）</span>
             </div>
           </div>
 
           <div class="filter-group">
-            <div class="fg-head"><span class="fg-title">工作经验</span><span class="fg-count" data-count-for="exp">已选 2</span></div>
-            <div class="chip-row" data-chip-group="exp">
-              <button type="button" class="chip">应届</button>
-              <button type="button" class="chip">1 年以内</button>
-              <button type="button" class="chip is-active">3–5 年</button>
-              <button type="button" class="chip is-active">5–10 年</button>
-              <button type="button" class="chip">10 年以上</button>
+            <div class="fg-head"><span class="fg-title">性别</span><span class="fg-count" data-count-for="gender">不限</span></div>
+            <div class="chip-row" data-chip-group="gender" data-single>
+              <button type="button" class="chip" data-value="">不限</button>
+              <button type="button" class="chip" data-value="男">男</button>
+              <button type="button" class="chip" data-value="女">女</button>
             </div>
           </div>
 
           <div class="filter-group">
-            <div class="fg-head"><span class="fg-title">最低学历</span><span class="fg-count" data-count-for="edu">已选 1</span></div>
-            <div class="chip-row" data-chip-group="edu">
-              <button type="button" class="chip">不限</button>
-              <button type="button" class="chip">大专</button>
-              <button type="button" class="chip is-active">本科</button>
-              <button type="button" class="chip">硕士</button>
-              <button type="button" class="chip">博士</button>
+            <div class="fg-head"><span class="fg-title">学历要求</span><span class="fg-count" data-count-for="degree">已选 1</span></div>
+            <div class="chip-row" data-chip-group="degree">
+              <button type="button" class="chip is-active" data-value="本科">本科</button>
+              <button type="button" class="chip" data-value="初中及以下">初中及以下</button>
+              <button type="button" class="chip" data-value="中专/中技">中专/中技</button>
+              <button type="button" class="chip" data-value="高中">高中</button>
+              <button type="button" class="chip" data-value="大专">大专</button>
+              <button type="button" class="chip" data-value="硕士">硕士</button>
+              <button type="button" class="chip" data-value="博士">博士</button>
             </div>
           </div>
-        </div>
 
-        <!-- ── B: 列表标签初筛 ── -->
-        <div class="filter-panel" data-panel="B" hidden>
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">经验要求</span><span class="fg-count" data-count-for="experience">已选 2</span></div>
+            <div class="chip-row" data-chip-group="experience">
+              <button type="button" class="chip is-active" data-value="3-5年">3–5 年</button>
+              <button type="button" class="chip is-active" data-value="5-10年">5–10 年</button>
+              <button type="button" class="chip" data-value="在校/应届">在校/应届</button>
+              <button type="button" class="chip" data-value="1年以内">1 年以内</button>
+              <button type="button" class="chip" data-value="1-3年">1–3 年</button>
+              <button type="button" class="chip" data-value="10年以上">10 年以上</button>
+            </div>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">薪资待遇</span><span class="fg-count" data-count-for="salary">不限</span></div>
+            <div class="chip-row" data-chip-group="salary" data-single>
+              <button type="button" class="chip" data-value="">不限</button>
+              <button type="button" class="chip" data-value="3K以下">3K 以下</button>
+              <button type="button" class="chip" data-value="3-5K">3–5K</button>
+              <button type="button" class="chip" data-value="5-10K">5–10K</button>
+              <button type="button" class="chip" data-value="10-20K">10–20K</button>
+              <button type="button" class="chip" data-value="20-50K">20–50K</button>
+              <button type="button" class="chip" data-value="50K以上">50K 以上</button>
+            </div>
+          </div>
+
+          <div class="divider" style="margin:var(--space-5) 0"></div>
+
+          <!-- ── 院校与背景 ── -->
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">院校要求</span><span class="fg-count" data-count-for="school">已选 1</span></div>
+            <div class="chip-row" data-chip-group="school">
+              <button type="button" class="chip is-active" data-value="211">211</button>
+              <button type="button" class="chip" data-value="985">985</button>
+              <button type="button" class="chip" data-value="双一流院校">双一流院校</button>
+              <button type="button" class="chip" data-value="留学">留学</button>
+              <button type="button" class="chip" data-value="国内外名校">国内外名校</button>
+              <button type="button" class="chip" data-value="公办本科">公办本科</button>
+            </div>
+          </div>
+
+          <div id="firstDegreeRow" style="margin-top:var(--space-2)">
+            <label class="switch">
+              <input type="checkbox" id="firstDegreeOnly" />
+              <span class="track"><span class="thumb"></span></span>
+              <span class="switch-label">只看第一学历</span>
+            </label>
+            <span class="field-hint" style="margin-top:4px;margin-left:0">仅在选了院校要求时可开启。勾选后只匹配第一学历符合院校要求的人。</span>
+          </div>
+
+          <div class="divider" style="margin:var(--space-5) 0"></div>
+
+          <!-- ── 活跃度与意向 ── -->
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">活跃度</span><span class="fg-count" data-count-for="activity">不限</span></div>
+            <div class="chip-row" data-chip-group="activity" data-single>
+              <button type="button" class="chip" data-value="">不限</button>
+              <button type="button" class="chip" data-value="刚刚活跃">刚刚活跃</button>
+              <button type="button" class="chip" data-value="今日活跃">今日活跃</button>
+              <button type="button" class="chip" data-value="3日内活跃">3 日内活跃</button>
+              <button type="button" class="chip" data-value="本周活跃">本周活跃</button>
+              <button type="button" class="chip" data-value="本月活跃">本月活跃</button>
+            </div>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">跳槽频率</span><span class="fg-count" data-count-for="jobHop">不限</span></div>
+            <div class="chip-row" data-chip-group="jobHop" data-single>
+              <button type="button" class="chip" data-value="">不限</button>
+              <button type="button" class="chip" data-value="5年少于3份">5 年少于 3 份</button>
+              <button type="button" class="chip" data-value="平均每份工作大于1年">平均每份工作 &gt; 1 年</button>
+            </div>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">求职意向</span><span class="fg-count" data-count-for="jobIntent">已选 1</span></div>
+            <div class="chip-row" data-chip-group="jobIntent">
+              <button type="button" class="chip is-active" data-value="离职-随时到岗">离职-随时到岗</button>
+              <button type="button" class="chip" data-value="在职-考虑机会">在职-考虑机会</button>
+              <button type="button" class="chip" data-value="在职-月内到岗">在职-月内到岗</button>
+              <button type="button" class="chip" data-value="在职-暂不考虑">在职-暂不考虑</button>
+            </div>
+          </div>
+
+          <div class="divider" style="margin:var(--space-5) 0"></div>
+
+          <!-- ── 排除条件 ── -->
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">近期没有看过</span><span class="fg-count" data-count-for="notViewed">不限</span></div>
+            <div class="chip-row" data-chip-group="notViewed" data-single>
+              <button type="button" class="chip" data-value="">不限</button>
+              <button type="button" class="chip" data-value="近14天没有">近 14 天没有看过</button>
+            </div>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">是否与同事交换简历</span><span class="fg-count" data-count-for="notExchanged">不限</span></div>
+            <div class="chip-row" data-chip-group="notExchanged" data-single>
+              <button type="button" class="chip" data-value="">不限</button>
+              <button type="button" class="chip" data-value="近一个月没有">近一个月没有交换过</button>
+            </div>
+          </div>
+
+          <div class="divider" style="margin:var(--space-5) 0"></div>
+
+          <!-- 列表初筛（本地后置，不影响 BOSS 搜索范围） -->
           <div class="panel-lead">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
-            看卡片就能筛,这些标签不用下简历,省你额度。命中任一「必须排除」就直接跳过。
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+            <b>列表初筛（本地后置过滤）</b>：这些条件不影响 BOSS 搜索范围，在拿到推荐列表后才执行。
           </div>
 
           <div class="filter-group">
-            <div class="fg-head"><span class="fg-title">这些人优先(有这些标签更靠前)</span><span class="fg-count" data-count-for="prefer">已选 3</span></div>
-            <div class="chip-row" data-chip-group="prefer">
-              <button type="button" class="chip is-active">在职-看机会</button>
-              <button type="button" class="chip is-active">本科及以上</button>
-              <button type="button" class="chip is-active">211/985</button>
-              <button type="button" class="chip">大厂背景</button>
-              <button type="button" class="chip">本地求职</button>
-              <button type="button" class="chip">3 天内活跃</button>
+            <div class="fg-head"><span class="fg-title">期望工作地</span></div>
+            <div class="kw-field" id="cityKwField">
+              <span class="kw-tag" data-kw>上海 <button type="button" aria-label="删除 上海"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span>
+              <span class="kw-tag" data-kw>杭州 <button type="button" aria-label="删除 杭州"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span>
+              <input type="text" id="cityKwInput" placeholder="输入城市名后回车…" aria-label="添加期望城市" />
             </div>
+            <span class="field-hint" style="margin-top:var(--space-1)">留空 = 不限制。在候选人卡片「期望城市」字段做精确匹配。</span>
           </div>
 
           <div class="filter-group">
-            <div class="fg-head"><span class="fg-title">必须排除(命中即跳过)</span><span class="fg-count" data-count-for="exclude">已选 2</span></div>
-            <div class="chip-row" data-chip-group="exclude">
-              <button type="button" class="chip is-active">离职-随时到岗（频繁跳槽）</button>
-              <button type="button" class="chip is-active">异地无搬迁意愿</button>
-              <button type="button" class="chip">仅看远程</button>
-              <button type="button" class="chip">应届实习</button>
+            <div class="fg-head"><span class="fg-title">期望岗位关键词</span></div>
+            <div class="kw-field" id="positionKwField">
+              <input type="text" id="positionKwInput" placeholder="输入岗位关键词后回车…" aria-label="添加期望岗位" />
             </div>
-          </div>
-
-          <label class="switch" style="margin-top:var(--space-2)">
-            <input type="checkbox" checked />
-            <span class="track"><span class="thumb"></span></span>
-            <span class="switch-label">跳过 7 天内已打过招呼的候选人</span>
-          </label>
-        </div>
-
-        <!-- ── C: 简历关键词 ── -->
-        <div class="filter-panel" data-panel="C" hidden>
-          <div class="panel-lead">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="13" y2="17"/></svg>
-            拿到简历后只留有这些关键词的人。回车或逗号添加,点 × 删除。
+            <span class="field-hint" style="margin-top:var(--space-1)">留空 = 不限制。在候选人卡片文本中做子串匹配。</span>
           </div>
 
           <div class="filter-group">
-            <div class="fg-head"><span class="fg-title">想看到的关键词(按下面的规则命中才往下走)</span></div>
-            <div class="kw-field" id="kwField">
-              <span class="kw-tag" data-kw>Spring Boot <button type="button" aria-label="删除 Spring Boot"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span>
-              <span class="kw-tag" data-kw>微服务 <button type="button" aria-label="删除 微服务"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span>
-              <span class="kw-tag" data-kw>MySQL <button type="button" aria-label="删除 MySQL"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span>
-              <span class="kw-tag" data-kw>分布式 <button type="button" aria-label="删除 分布式"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span>
-              <input type="text" id="kwInput" placeholder="输入关键词后回车…" aria-label="添加关键词" />
-            </div>
-            <div class="kw-mode" role="radiogroup" aria-label="关键词匹配逻辑">
-              <label class="checkbox"><input type="radio" name="kwMode" checked /><span class="box"></span> 命中任一即可</label>
-              <label class="checkbox"><input type="radio" name="kwMode" /><span class="box"></span> 必须全部命中</label>
-            </div>
-          </div>
-
-          <div class="filter-group">
-            <div class="fg-head"><span class="fg-title">屏蔽关键词(命中即淘汰)</span></div>
-            <div class="kw-field" id="kwBlockField">
-              <span class="kw-tag" data-kw style="background:var(--danger-weak);color:var(--danger)">外包 <button type="button" aria-label="删除 外包" style="color:var(--danger)"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span>
-              <input type="text" id="kwBlockInput" placeholder="如:培训班、外包…" aria-label="添加屏蔽关键词" />
-            </div>
+            <div class="fg-head"><span class="fg-title">AI 初筛标准（可选）</span></div>
+            <textarea class="textarea" id="listLlmPrompt" rows="3" style="min-height:72px" placeholder="用自然语言描述初筛要求，留空 = 不启用。例如：只看有电商项目经验的人"></textarea>
+            <span class="field-hint" style="margin-top:var(--space-1)">启用后每位候选人都需要调用 LLM，会增加耗时和 AI 额度消耗。</span>
           </div>
         </div>
 
-        <!-- ── D: AI 帮你打分 ── -->
+        <!-- ════════════ D: AI 评估（后置 LLM 评级，不影响 BOSS 搜索）════════════ -->
         <div class="filter-panel" data-panel="D" hidden>
+          <div class="banner banner-info" style="margin-bottom:var(--space-4)">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+            <div class="banner-body">
+              <b>AI 在拿到候选人简历后才评估</b>，不会缩小 BOSS 搜索范围。评估结果是 A / B / C 三个等级（不输出具体分数），只对被选中的等级继续跟进。每位评估消耗 AI 额度。
+            </div>
+          </div>
+
           <div class="panel-lead">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v1a3 3 0 0 0-3 3 3 3 0 0 0 0 6 3 3 0 0 0 3 3v1a3 3 0 0 0 6 0v-1a3 3 0 0 0 3-3 3 3 0 0 0 0-6 3 3 0 0 0-3-3V5a3 3 0 0 0-3-3z"/></svg>
-            让 AI 帮你打分,只跟进 A/B 级的人。
+            让 AI 给你评级，只跟进你选中的等级。
           </div>
           <div class="ai-toggle-row">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;color:var(--accent-text)"><path d="M12 2a3 3 0 0 0-3 3v1a3 3 0 0 0-3 3 3 3 0 0 0 0 6 3 3 0 0 0 3 3v1a3 3 0 0 0 6 0v-1a3 3 0 0 0 3-3 3 3 0 0 0 0-6 3 3 0 0 0-3-3V5a3 3 0 0 0-3-3z"/></svg>
             <span class="grow">
-              <span class="w-medium text-fg">让 AI 帮你打分</span>
-              <span class="text-xs text-meta">前 3 步留下来的人,AI 会逐份看一遍打个 A/B/C,只对达标的人自动要简历、帮你跟进。</span>
+              <span class="w-medium text-fg">让 AI 帮你评级</span>
+              <span class="text-xs text-meta">前 2 步筛选后留到的人，AI 会逐份评估给出 <b>A / B / C</b> 三级评级 + 理由 + 命中点/红旗（不输出 0–100 分数），只对达标的人自动跟进。</span>
             </span>
             <label class="switch lg">
-              <input type="checkbox" id="aiEnable" checked aria-label="让 AI 帮你打分" />
+              <input type="checkbox" id="aiEnable" checked aria-label="让 AI 帮你评级" />
               <span class="track"><span class="thumb"></span></span>
             </label>
           </div>
@@ -892,19 +946,19 @@
             <div class="auto-prompt">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
               <span class="ap-body">
-                <span class="ap-title"><b>系统已为该职位自动生成打分标准</b></span>
-                <span class="text-xs text-meta">它会结合职位、城市、你前面填的条件来判断,不用你自己写。想看就点下面预览。</span>
+                <span class="ap-title"><b>系统已为该职位自动生成评估标准</b></span>
+                <span class="text-xs text-meta">它会结合职位、城市、你前面填的条件来判断，不用你自己写。想看就点下面预览。</span>
               </span>
             </div>
             <details class="prompt-advanced">
               <summary>
                 <svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
-                自定义(高级)· 预览自动打分标准
+                自定义（高级）· 预览自动评估标准
               </summary>
               <div class="field">
-                <label class="field-label" for="aiPrompt">打分标准(可自定义)</label>
-                <textarea class="textarea" id="aiPrompt" rows="5" style="min-height:118px">你是资深 Java 技术面试官。请基于候选人简历,判断其与「Java 开发工程师(上海,3–5 年)」的匹配度,重点考察:① 是否有 Spring Boot / 微服务 实战项目;② 是否有高并发或分布式系统经验;③ 学校与项目质量。给出 A / B / C 评级、一句话理由,以及命中点与红旗;C 级直接淘汰。</textarea>
-                <span class="field-hint">这是系统自动生成的标准,你可以改成自己的口径。变量 {{职位}} {{城市}} 会在运行时自动替换。</span>
+                <label class="field-label" for="aiPrompt">评估标准（可自定义）</label>
+                <textarea class="textarea" id="aiPrompt" rows="5" style="min-height:118px">你是资深 Java 技术面试官。请基于候选人简历，判断其与「Java 开发工程师（上海，3–5 年）」的匹配度，重点考察：① 是否有 Spring Boot / 微服务 实战项目；② 是否有高并发或分布式系统经验；③ 学校与项目质量。给出 A / B / C 评级、一句话理由，以及命中点与红旗；C 级直接淘汰。</textarea>
+                <span class="field-hint">这是系统自动生成的标准，你可以改成自己的口径。变量 {{职位}} {{城市}} 会在运行时自动替换。</span>
               </div>
             </details>
 
@@ -912,28 +966,28 @@
               <label class="field-label" for="aiThreshold">跟进哪几级</label>
               <div class="slider-row">
                 <select class="select" id="aiThreshold" aria-label="跟进哪几级" style="width:240px">
-                  <option value="A">只跟进 A 级 · 最优中的最优</option>
-                  <option value="B" selected>跟进 A/B 级 · 又好又够多(推荐)</option>
-                  <option value="C">A/B/C 都跟进 · 一个不漏</option>
+                  <option value="A">只跟进 A 级（AI 评为最优）</option>
+                  <option value="B" selected>跟进 A+B 级（推荐 · 质量和数量兼顾）</option>
+                  <option value="C">A/B/C 全跟进（不依赖 AI 做筛选）</option>
                 </select>
               </div>
-              <span class="field-hint" style="margin-top:var(--space-2)">只对 AI 打到 <strong id="aiThresholdEcho" class="text-accent">A/B 级</strong> 的人自动要简历、帮你跟进。要求越高越省你时间,但联系到的人会少一些。</span>
+              <span class="field-hint" style="margin-top:var(--space-2)">只对 AI 评到 <strong id="aiThresholdEcho" class="text-accent">A+B 级</strong> 的人自动要简历、帮你跟进。要求越高越省你时间，但联系到的人会少一些。</span>
             </div>
 
             <div class="banner banner-info" style="margin-top:var(--space-4)">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
               <div class="banner-body">
-                按现在的要求,AI 看过的人里大约每 100 位有 <strong>34 位</strong>会被留下来帮你跟进。
+                AI 评级结果在候选人列表里显示为等级徽章（<span class="badge badge-success" style="display:inline-flex;vertical-align:middle;font-size:10px;height:18px">A</span> <span class="badge badge-accent" style="display:inline-flex;vertical-align:middle;font-size:10px;height:18px">B</span> <span class="badge badge-neutral" style="display:inline-flex;vertical-align:middle;font-size:10px;height:18px">C</span>），点击可查看评估理由和命中点/红旗。不含 0–100 的数值分数。
               </div>
             </div>
           </div>
         </div>
 
-        <!-- ── E: 拿到人之后做什么(交互方式 interactionTypes·followup 级·per-job;dispatcher 优先读该职位 slot metadata,回落 sourcing_customization) ── -->
+        <!-- ════════════ E: 跟进动作（拿到人之后做什么）════════════ -->
         <div class="filter-panel" data-panel="E" hidden>
           <div class="panel-lead">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
-            留下来的人,助手替你做哪些动作 —— 自动跟进和自动复聊时都按这套来,可以每个职位单独设。
+            通过前面 2 步筛选留下来的人，助手替你做这些动作 —— 自动跟进和自动复聊时都按这套来，可以每个职位单独设。
           </div>
 
           <div class="filter-group">
@@ -1219,61 +1273,56 @@
       });
     });
 
-    /* 6b. 「一键用推荐设置」:回到第一步 + 轻反馈 ─────────────────────── */
-    const useRecoBtn = document.getElementById("useRecoBtn");
-    if (useRecoBtn) {
-      useRecoBtn.addEventListener("click", function () {
-        // 回到第一步,让用户看到被填好的内容
-        document.querySelectorAll(".filter-tabs .tab").forEach(function (t, i) {
-          t.classList.toggle("is-active", i === 0);
-          t.setAttribute("aria-selected", String(i === 0));
-        });
-        document.querySelectorAll(".filter-panel").forEach(function (p) {
-          p.hidden = p.getAttribute("data-panel") !== "A";
-        });
-        document.getElementById("saveError").hidden = true;
-        const old = useRecoBtn.textContent;
-        useRecoBtn.disabled = true;
-        useRecoBtn.textContent = "已帮你填好 ✓";
-        setTimeout(function () {
-          useRecoBtn.textContent = old;
-          useRecoBtn.disabled = false;
-        }, 1400);
-      });
-    }
-
-    /* 7. Modal 内多选 chip 切换 + 计数 + 完成度点同步 ───────────────── */
+    /* 7. Modal 内 chip 切换（多选 + 单选）+ 计数 + 完成度点同步 ────────── */
     function setTabDone(tabKey, state) {
       const tab = document.querySelector('.filter-tabs .tab[data-tab="' + tabKey + '"]');
       if (tab) tab.setAttribute("data-done", state); // yes / warn / no
     }
     function refreshADone() {
-      const cityGroup = document.querySelector('[data-chip-group="city"]');
-      const cityCount = cityGroup ? cityGroup.querySelectorAll(".chip.is-active").length : 0;
-      setTabDone("A", cityCount > 0 ? "yes" : "warn"); // 城市必填,未填标 warn
+      // A 层：只要有任何非默认筛选项即标记已配置
+      const degreeGroup = document.querySelector('[data-chip-group="degree"]');
+      const expGroup    = document.querySelector('[data-chip-group="experience"]');
+      const schoolGroup = document.querySelector('[data-chip-group="school"]');
+      const hasDegree = degreeGroup ? degreeGroup.querySelectorAll(".chip.is-active").length > 0 : false;
+      const hasExp    = expGroup    ? expGroup.querySelectorAll(".chip.is-active").length > 0 : false;
+      const hasSchool = schoolGroup ? schoolGroup.querySelectorAll(".chip.is-active").length > 0 : false;
+      const hasAny = hasDegree || hasExp || hasSchool;
+      setTabDone("A", hasAny ? "yes" : "warn");
     }
     document.querySelectorAll("[data-chip-group]").forEach(function (group) {
-      const key = group.getAttribute("data-chip-group");
+      const key     = group.getAttribute("data-chip-group");
       const counter = document.querySelector('[data-count-for="' + key + '"]');
+      const isSingle = group.hasAttribute("data-single");
       group.querySelectorAll(".chip").forEach(function (chip) {
         chip.addEventListener("click", function () {
-          chip.classList.toggle("is-active");
-          if (counter) {
-            const n = group.querySelectorAll(".chip.is-active").length;
-            counter.textContent = "已选 " + n;
-          }
-          // 城市校验:有选中就清错误,并刷新 A 步完成度点
-          if (key === "city") {
-            refreshADone();
-            if (group.querySelectorAll(".chip.is-active").length > 0) {
-              document.getElementById("saveError").hidden = true;
+          if (isSingle) {
+            // Radio-style: deactivate all siblings, toggle self
+            const wasActive = chip.classList.contains("is-active");
+            group.querySelectorAll(".chip.is-active").forEach(function (c) { c.classList.remove("is-active"); });
+            if (!wasActive) chip.classList.add("is-active");
+            // Update counter to show selected label or "不限"
+            if (counter) {
+              const active = group.querySelector(".chip.is-active");
+              counter.textContent = active && active.getAttribute("data-value") !== ""
+                ? active.textContent.trim()
+                : "不限";
             }
+          } else {
+            chip.classList.toggle("is-active");
+            if (counter) {
+              const n = group.querySelectorAll(".chip.is-active").length;
+              counter.textContent = n > 0 ? "已选 " + n : "不限";
+            }
+          }
+          // 刷新 A 步完成度
+          if (key === "degree" || key === "experience" || key === "school") {
+            refreshADone();
           }
         });
       });
     });
 
-    /* 8. C 层:关键词 tag 输入(增删) ──────────────────────────────── */
+    /* 8. B 层:关键词 tag 输入（增删）──────────────────────────────── */
     function wireKwField(fieldId, inputId, tagColor) {
       const field = document.getElementById(fieldId);
       const input = document.getElementById(inputId);
@@ -1309,10 +1358,10 @@
         if (x) { e.stopPropagation(); x.closest(".kw-tag").remove(); }
       });
     }
-    wireKwField("kwField", "kwInput", false);
-    wireKwField("kwBlockField", "kwBlockInput", true);
+    wireKwField("cityKwField", "cityKwInput", false);
+    wireKwField("positionKwField", "positionKwInput", false);
 
-    /* 9. D 层:AI 开关启用/禁用字段集 + 阈值滑块 ───────────────────── */
+    /* 9. D 层:AI 开关启用/禁用字段集 + 阈值选择 ───────────────────── */
     const aiEnable   = document.getElementById("aiEnable");
     const aiFieldset = document.getElementById("aiFieldset");
     function syncAi() { aiFieldset.classList.toggle("ai-disabled", !aiEnable.checked); }
@@ -1322,33 +1371,85 @@
     const aiThr = document.getElementById("aiThreshold");
     const echo  = document.getElementById("aiThresholdEcho");
     if (aiThr && echo) {
-      const TIER_TEXT = { A: "A 级", B: "A/B 级", C: "A/B/C 级(全部)" };
+      const TIER_TEXT = { A: "A 级", B: "A+B 级", C: "A/B/C 级（全部）" };
       aiThr.addEventListener("change", function () {
         echo.textContent = TIER_TEXT[aiThr.value] || "A/B 级";
       });
     }
 
-    /* 10. 保存:校验(城市至少 1 个) → loading → 关闭 ──────────────── */
+    /* 9b. isSchoolDisabled：低学历禁用院校（与 BOSS 平台限制一致）─────── */
+    var LOW_DEGREE_VALUES = ['初中及以下', '中专/中技', '高中', '大专'];
+    function isSchoolDisabled() {
+      var degreeGroup = document.querySelector('[data-chip-group="degree"]');
+      if (!degreeGroup) return false;
+      var activeChips = degreeGroup.querySelectorAll('.chip.is-active');
+      for (var i = 0; i < activeChips.length; i++) {
+        var v = activeChips[i].getAttribute('data-value') || '';
+        if (LOW_DEGREE_VALUES.indexOf(v) >= 0) return true;
+      }
+      return false;
+    }
+
+    /* 9c. 年龄输入联动：max >= 99 时显示 "X 岁以上" ───────────────────── */
+    var ageMinInput = document.getElementById("ageMinInput");
+    var ageMaxInput = document.getElementById("ageMaxInput");
+    var ageCount    = document.getElementById("ageCount");
+    function updateAgeDisplay() {
+      var min = ageMinInput ? (Number(ageMinInput.value) || 16) : 16;
+      var max = ageMaxInput ? (Number(ageMaxInput.value) || 99) : 99;
+      if (ageCount) {
+        ageCount.textContent = max >= 99 ? min + ' 岁以上' : min + '–' + max + ' 岁';
+      }
+    }
+    if (ageMinInput) ageMinInput.addEventListener("input", updateAgeDisplay);
+    if (ageMaxInput) ageMaxInput.addEventListener("input", updateAgeDisplay);
+
+    /* 9d. firstDegreeOnly：无院校选中时隐藏整行 ───────────────────────── */
+    var fdCheckbox = document.getElementById("firstDegreeOnly");
+    var fdRow      = document.getElementById("firstDegreeRow");
+    var schoolGroup = document.querySelector('[data-chip-group="school"]');
+    function updateFirstDegreeRow() {
+      if (!fdRow || !schoolGroup) return;
+      var hasSchool = schoolGroup.querySelectorAll(".chip.is-active").length > 0;
+      var disabled  = isSchoolDisabled();
+      fdRow.hidden = !hasSchool || disabled;
+      if ((!hasSchool || disabled) && fdCheckbox) fdCheckbox.checked = false;
+    }
+    if (schoolGroup && fdRow) {
+      schoolGroup.addEventListener("click", function () {
+        setTimeout(updateFirstDegreeRow, 50);
+      });
+      updateFirstDegreeRow();
+    }
+
+    /* 9e. degree 变更 → 低学历时清空 school + firstDegreeOnly ─────────── */
+    var degreeGroup = document.querySelector('[data-chip-group="degree"]');
+    function applySchoolDisabledState() {
+      var disabled = isSchoolDisabled();
+      if (schoolGroup) {
+        schoolGroup.classList.toggle("is-disabled", disabled);
+        if (disabled) {
+          schoolGroup.querySelectorAll(".chip.is-active").forEach(function (c) { c.classList.remove("is-active"); });
+          if (fdCheckbox) fdCheckbox.checked = false;
+          var schoolCounter = document.querySelector('[data-count-for="school"]');
+          if (schoolCounter) schoolCounter.textContent = "不限";
+        }
+      }
+      updateFirstDegreeRow();
+      refreshADone();
+    }
+    if (degreeGroup) {
+      degreeGroup.addEventListener("click", function () {
+        setTimeout(applySchoolDisabledState, 50);
+      });
+      applySchoolDisabledState();
+    }
+
+    /* 10. 保存:loading → 关闭 ───────────────────────────────────── */
     const saveBtn   = document.getElementById("saveFilters");
     const saveLabel = document.getElementById("saveLabel");
     const saveError = document.getElementById("saveError");
     saveBtn.addEventListener("click", function () {
-      const cityGroup = document.querySelector('[data-chip-group="city"]');
-      const cityCount = cityGroup.querySelectorAll(".chip.is-active").length;
-      if (cityCount === 0) {
-        // 跳到 A 层并报错
-        document.querySelectorAll(".filter-tabs .tab").forEach(function (t, i) {
-          t.classList.toggle("is-active", i === 0);
-          t.setAttribute("aria-selected", String(i === 0));
-        });
-        document.querySelectorAll(".filter-panel").forEach(function (p) {
-          p.hidden = p.getAttribute("data-panel") !== "A";
-        });
-        document.getElementById("saveErrorMsg").textContent = "先选一个想找人的城市吧";
-        saveError.hidden = false;
-        setTabDone("A", "warn");
-        return;
-      }
       saveError.hidden = true;
       saveBtn.disabled = true;
       saveLabel.innerHTML = '<span class="spinner on-accent"></span> 保存中…';
