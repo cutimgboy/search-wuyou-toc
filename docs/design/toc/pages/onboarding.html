@@ -328,8 +328,8 @@
           <section class="panel-step" data-panel-step="1" hidden>
             <header class="step-head">
               <span class="eyebrow">步骤 2 · 2</span>
-              <h1>选几个职位,这就开始帮你找</h1>
-              <p class="step-desc">从 BOSS 拉到的在招职位,默认帮你选好热门几个,改完点下面就开跑。</p>
+              <h1>选择参与寻源的职位</h1>
+              <p class="step-desc">从 BOSS 拉到的在招职位,默认帮你选好热门几个,改完点确认,直接进入主页面。</p>
             </header>
 
             <!-- 区块①职位列表 -->
@@ -450,21 +450,13 @@
                 </div>
               </div>
 
-              <!-- 区块④开跑块 -->
+              <!-- 区块④确认块 -->
               <div class="grow-region go-block" id="growGo">
-                <!-- 未配 AI 评分:开跑硬门槛(没 LLM 助手只看不打招呼,还浪费权益) -->
-                <div class="banner banner-info" id="aiGateNote" hidden style="text-align:left; margin-bottom:var(--space-4);">
-                  <span class="ai-gate-ic" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5 5.3.4-4 3.5 1.2 5.2L12 19l-4.7 2.6 1.2-5.2-4-3.5 5.3-.4L12 3Z"/></svg></span>
-                  <div class="banner-body">
-                    <div class="banner-title">还差一步:先开启 AI 评分</div>
-                    寻源靠 AI 评分判断该给谁打招呼;没开启的话,助手只会看人、不会打招呼,还白费 BOSS 权益。花 1 分钟开启就能开跑。
-                  </div>
-                </div>
-                <button class="btn btn-primary btn-lg" type="button" id="startBtn" data-mode="start" disabled>
-                  <svg class="icon" id="startBtnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5l12 7-12 7V5Z"/></svg>
-                  <span id="startBtnLabel">开始帮我找人</span>
+                <button class="btn btn-primary btn-lg" type="button" id="startBtn" disabled>
+                  <svg class="icon" id="startBtnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg>
+                  <span id="startBtnLabel">开始寻源</span>
                 </button>
-                <span class="go-note" id="goNote">大约 5 分钟后,去候选人页看第一批结果</span>
+                <span class="go-note" id="goNote">确认后直接进入主页面</span>
               </div>
             </div>
           </section>
@@ -502,10 +494,6 @@
     const OPEN_FAIL = false;
     const QR_EXPIRE = false;
     const JOB_RESULT = "ok";
-    // LLM_CONFIGURED：是否已配置 AI 评分。寻源靠 LLM 判断该给谁打招呼,没配=只看不打招呼
-    // 还浪费 BOSS 权益,所以它是「开跑」的硬门槛。演示默认 false 展示门槛态;改 true 看正常开跑。
-    let LLM_CONFIGURED = false;
-
     /* ── 生成确定性二维码占位(纯 CSS 格子,无图床) ───────────────── */
     function paintQr(box) {
       if (!box || box.dataset.painted) return;
@@ -688,7 +676,7 @@
         } else {
           $("#jobResult").hidden = false;
           recountJobs();
-          // graft A:局部生长 + 自动滚动锚定到 AI 区块
+          // graft A:局部生长 + 自动滚动锚定到确认区块
           if (!reduce) {
             const go = $("#growGo");
             if (go) setTimeout(() => go.scrollIntoView({ behavior: "smooth", block: "nearest" }), 260);
@@ -714,34 +702,19 @@
       const note = $("#goNote");
       const label = $("#startBtnLabel");
       const icon = $("#startBtnIcon");
-      const gate = $("#aiGateNote");
-      // 门槛优先级:① 0 职位 → 至少选 1;② 未配 AI 评分 → 先去开启(开跑硬前提);③ 正常开跑
       if (n === 0) {
-        gate.hidden = true;
         start.disabled = true;
-        start.dataset.mode = "start";
-        label.textContent = "开始帮我找人";
+        label.textContent = "开始寻源";
         icon.hidden = false;
-        note.textContent = "至少选 1 个职位才能开始";
+        note.textContent = "至少选 1 个职位才能继续";
         note.classList.add("text-warn");
         return;
       }
       note.classList.remove("text-warn");
-      if (!LLM_CONFIGURED) {
-        gate.hidden = false;
-        start.disabled = false;
-        start.dataset.mode = "config";
-        label.textContent = "先开启 AI 评分 · 约 1 分钟";
-        icon.hidden = true;   // 配置态不显示「播放」图标,避免误读为开跑
-        note.textContent = "开启后回到这里,一键开跑";
-      } else {
-        gate.hidden = true;
-        start.disabled = false;
-        start.dataset.mode = "start";
-        label.textContent = "开始帮我找人";
-        icon.hidden = false;
-        note.textContent = "大约 5 分钟后,去候选人页看第一批结果";
-      }
+      start.disabled = false;
+      label.textContent = "开始寻源";
+      icon.hidden = false;
+      note.textContent = "确认后直接进入主页面";
     }
     $$(".job-toggle").forEach(t => t.addEventListener("change", function () {
       this.closest(".job-card").classList.toggle("is-on", this.checked);
@@ -758,21 +731,11 @@
       this.childNodes[0].textContent = open ? "收起" : "展开调整";
     });
 
-    /* ── 开始帮我找人 = 触发激活事件(未配 AI 评分则先去开启) ── */
+    /* ── 开始寻源 = 完成首启并直接进入主页面 ── */
     $("#startBtn").addEventListener("click", function () {
       if (this.disabled) return;
-      // 开跑硬门槛:未配 AI 评分 → 去 settings#llm 开启(复用现有 AI 评分设置面板),配完回来再开跑
-      if (this.dataset.mode === "config") {
-        location.href = "settings.html#llm";
-        return;
-      }
       try { localStorage.setItem("xs_setup_done", "true"); } catch (e) {}
-      this.disabled = true;
-      this.innerHTML = '<span class="spinner on-accent"></span> 正在帮你启动…';
-      setTimeout(() => {
-        this.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg> 开始啦 · 进入今日战报';
-        setTimeout(() => { location.href = "home.html"; }, reduce ? 200 : 900);
-      }, reduce ? 200 : 1100);
+      location.href = "home.html";
     });
 
     /* ── 顶部「稍后设置」逃生口:二次确认 → home 端显著提示设置未完成 ── */
