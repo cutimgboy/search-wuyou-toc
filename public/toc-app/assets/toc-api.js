@@ -790,6 +790,62 @@
   }
 
   function wireOnboardingEnvironment() {
+    const warn = $('#envWarn');
+    const retry = $('#envRetry');
+    const install = $('#envInstall');
+    const openBoss = $('#openBossBtn');
+    const warnText = $('#envWarnText');
+    if (!warn && !$('#checkNext')) return;
+
+    function setEnvBlocked(blocked, message = '') {
+      if (warn) warn.hidden = !blocked;
+      if (warnText && message) warnText.textContent = message;
+      if (openBoss) {
+        openBoss.dataset.envBlocked = blocked ? '1' : '0';
+        const consentOk = !$('#discAgree') || $('#discAgree')?.checked;
+        openBoss.disabled = blocked || !consentOk;
+      }
+      const status = $('#qrStatus');
+      if (status && blocked) status.textContent = message || '本机环境还没就绪，请处理后重试。';
+      if (status && !blocked && $('#discAgree')?.checked) status.textContent = '可以打开登录页了';
+    }
+
+    async function runInlineCheck(event) {
+      if (event) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+      try {
+        const status = await api('/api/toc/status');
+        const browser = status.browserInstance || {};
+        const appReady = status.mode === 'toc-sqlite';
+        const dataReady = !!status.counts;
+        const browserReady = !!browser.cdp_endpoint && browser.status !== 'offline';
+        const allReady = appReady && dataReady && browserReady;
+        setEnvBlocked(!allReady, browserReady ? '本机状态还没就绪，处理后重试就能继续。' : 'Chrome 接口未就绪，请确认 Chrome 可用后重试。');
+      } catch (error) {
+        console.warn('[toc-api] onboarding env check failed', error);
+        setEnvBlocked(true, '本机状态接口不可用，请稍后重试。');
+      }
+    }
+
+    if (warn) {
+      if (retry && !retry.dataset.tocEnvBound) {
+        retry.dataset.tocEnvBound = '1';
+        retry.addEventListener('click', runInlineCheck, { capture: true });
+      }
+      if (install && !install.dataset.tocEnvBound) {
+        install.dataset.tocEnvBound = '1';
+        install.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setEnvBlocked(true, '请先安装或打开 Chrome，再回到这里重试。');
+        }, { capture: true });
+      }
+      runInlineCheck();
+      return;
+    }
+
     const next = $('#checkNext');
     if (!next || next.dataset.tocEnvBound) return;
     next.dataset.tocEnvBound = '1';
@@ -903,6 +959,13 @@
       ? selected.map((toggle) => jobs[Number(toggle.dataset.jobIndex)]).filter(Boolean)
       : jobs;
     if (selectedCount) selectedCount.textContent = String(count);
+    const planCount = $('#planSelCount');
+    if (planCount) planCount.textContent = String(count);
+    const goNote = $('#goNote');
+    if (goNote) {
+      goNote.textContent = count === 0 ? '至少选 1 个职位才能继续' : '确认后直接进入主页面';
+      goNote.classList.toggle('text-warn', count === 0);
+    }
     if (next) next.disabled = count === 0;
   }
 
@@ -2055,7 +2118,6 @@
     if (page !== 'onboarding') return;
     wireOnboardingEnvironment();
     wireJobSync();
-    wireOnboardingPin();
     wireOnboardingSkipUnavailable('#zeroSkipBtn, #errSkipBtn, #skipAllBtn', '当前版本需要完成真实 BOSS 登录和职位同步后才能开启寻源，不能使用原型跳过流程。');
     const openBoss = $('#openBossBtn');
     if (openBoss && !openBoss.dataset.tocBound) {
@@ -2102,7 +2164,7 @@
           }
           const displayName = live.item?.display_name || live.loginStatus?.target?.title || '本机用户';
           await api('/api/setup/boss-login/finish', { method: 'POST', body: JSON.stringify({ displayName }) });
-          if (status) status.textContent = '已确认 BOSS 登录，继续设置本机 PIN。';
+          if (status) status.textContent = '已确认 BOSS 登录，继续选择参与寻源的职位。';
           bossNext.disabled = false;
           bossNext.textContent = oldText;
           bossNext.dataset.tocFinishBypass = '1';
@@ -2145,72 +2207,6 @@
         }
       }, { capture: true });
     }
-  }
-
-  function wireOnboardingPin() {
-    const pinNext = $('#pinNext');
-    if (!pinNext || pinNext.dataset.tocPinBound) return;
-    pinNext.dataset.tocPinBound = '1';
-    const pinCells = $$('#pinGrid .pin-cell');
-    const pinHint = $('#pinHint');
-
-    function onboardingPinValue() {
-      return pinCells.map((cell) => String(cell.value || '').replace(/\D/g, '')).join('').slice(0, 6);
-    }
-
-    function showOnboardingPinError(message) {
-      if (pinHint) {
-        pinHint.textContent = message;
-        pinHint.style.color = 'var(--danger)';
-      }
-      pinCells.forEach((cell) => cell.setAttribute('aria-invalid', 'true'));
-      pinCells[0]?.focus();
-    }
-
-    pinCells.forEach((cell) => {
-      cell.addEventListener('input', () => {
-        cell.removeAttribute('aria-invalid');
-        if (pinHint) {
-          pinHint.textContent = '输入 6 位数字即可。忘记时请联系交付人员处理。';
-          pinHint.style.color = '';
-        }
-      });
-    });
-
-    pinNext.addEventListener('click', async (event) => {
-      if (pinNext.dataset.tocPinBypass === '1') return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-
-      const pin = onboardingPinValue();
-      if (!/^\d{6}$/.test(pin)) {
-        showOnboardingPinError('请输入 6 位数字 PIN');
-        return;
-      }
-
-      const oldText = pinNext.textContent;
-      pinNext.disabled = true;
-      pinNext.textContent = '正在保存…';
-      try {
-        const status = await api('/api/toc/pin/status');
-        if (!status.enabled) {
-          await api('/api/toc/pin/set', { method: 'POST', body: JSON.stringify({ pin }) });
-        }
-        if (pinHint) {
-          pinHint.textContent = status.enabled ? '本机 PIN 已存在，继续下一步。' : 'PIN 已保存到本机。';
-          pinHint.style.color = 'var(--success)';
-        }
-        pinNext.dataset.tocPinBypass = '1';
-        pinNext.disabled = false;
-        pinNext.click();
-        delete pinNext.dataset.tocPinBypass;
-      } catch (error) {
-        console.warn('[toc-api] onboarding pin save failed', error);
-        showOnboardingPinError('PIN 保存失败，请重试');
-        pinNext.disabled = false;
-        pinNext.textContent = oldText;
-      }
-    }, { capture: true });
   }
 
   async function hydrateSettings() {

@@ -677,15 +677,35 @@ test('TOC unlock page does not ship a prototype fallback PIN verifier', () => {
   assert.match(unlock, /toc-api\.js/);
 });
 
-test('TOC onboarding PIN copy does not promise cloud account reset', () => {
+
+test('TOC onboarding applies the compact two-step prototype in the real Electron page', () => {
+  const onboarding = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/onboarding.html'), 'utf8');
+
+  assert.match(onboarding, /连上 BOSS,5 分钟后看到第一批候选人/);
+  assert.match(onboarding, /步骤 1 · 2/);
+  assert.match(onboarding, /步骤 2 · 2/);
+  assert.match(onboarding, /选择参与寻源的职位/);
+  assert.match(onboarding, /id="bossNext"/);
+  assert.match(onboarding, /id="jobNext"/);
+  assert.match(onboarding, /id="planStrip"/);
+  assert.match(onboarding, /id="planToggle"/);
+  assert.match(onboarding, /id="growGo"/);
+  assert.match(onboarding, /开始寻源/);
+  assert.match(onboarding, /jobsAutoStarted/);
+  assert.match(onboarding, /sync\.click\(\)/);
+  assert.match(onboarding, /id="jobEmpty" hidden/);
+  assert.doesNotMatch(onboarding, /先认识一下我|好的,开始设置|正在为你做准备|设置一个解锁密码\(可选\)/);
+  assert.doesNotMatch(onboarding, /id="discContinue"|id="checkNext"|id="pinNext"|id="pinGrid"|class="stepper"/);
+  assert.doesNotMatch(onboarding, />3\s*解锁密码<|>4\s*同步职位</);
+});
+
+test('TOC onboarding no longer exposes local PIN setup in the first-launch wizard', () => {
   const onboarding = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/onboarding.html'), 'utf8');
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
-  const onboardingPinSection = apiScript.slice(apiScript.indexOf('function wireOnboardingPin'), apiScript.indexOf('async function hydrateSettings'));
+  const onboardingSection = apiScript.slice(apiScript.indexOf('function hydrateOnboarding'), apiScript.indexOf('async function hydrateSettings'));
 
-  assert.doesNotMatch(onboarding, /忘记了可以用云端账号重置/);
-  assert.doesNotMatch(onboardingPinSection, /忘记了可以用云端账号重置/);
-  assert.ok(onboarding.includes('忘记时请联系交付人员处理'));
-  assert.ok(onboardingPinSection.includes('忘记时请联系交付人员处理'));
+  assert.doesNotMatch(onboarding, /忘记了可以用云端账号重置|忘记时请联系交付人员处理|设置一个解锁密码|pinGrid|pinNext/);
+  assert.doesNotMatch(onboardingSection, /wireOnboardingPin\(|#pinNext|\/api\/toc\/pin\/set/);
 });
 
 test('TOC auth page does not run prototype SMS login in local desktop mode', () => {
@@ -809,17 +829,15 @@ test('TOC home run-once surfaces LLM configuration errors from the API', () => {
   assert.ok(home.includes('settings.html#llm'));
 });
 
-test('TOC onboarding PIN step persists the first local PIN before advancing', () => {
+test('TOC onboarding boss login confirmation advances directly to job selection', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const onboardingSection = apiScript.slice(apiScript.indexOf('function hydrateOnboarding'), apiScript.indexOf('async function hydrateSettings'));
 
-  assert.ok(onboardingSection.includes('wireOnboardingPin'));
-  assert.ok(onboardingSection.includes("'#pinNext'"));
-  assert.ok(onboardingSection.includes("/api/toc/pin/status"));
-  assert.ok(onboardingSection.includes("/api/toc/pin/set"));
-  assert.ok(onboardingSection.includes('event.stopImmediatePropagation();'));
-  assert.ok(onboardingSection.includes('capture: true'));
-  assert.ok(onboardingSection.includes('pinNext.click();'));
+  assert.ok(onboardingSection.includes("api('/api/setup/boss-login/status')"));
+  assert.ok(onboardingSection.includes("api('/api/setup/boss-login/finish'"));
+  assert.ok(onboardingSection.includes('已确认 BOSS 登录，继续选择参与寻源的职位。'));
+  assert.ok(onboardingSection.includes('bossNext.click();'));
+  assert.doesNotMatch(onboardingSection, /继续设置本机 PIN|wireOnboardingPin\(|#pinNext/);
 });
 
 test('TOC onboarding job sync renders real SQLite jobs before allowing activation', () => {
@@ -848,7 +866,7 @@ test('TOC onboarding job sync renders real SQLite jobs before allowing activatio
   assert.doesNotMatch(syncSection, /location\\.reload\\(\\)/);
 });
 
-test('TOC onboarding environment check uses real local status instead of static pass-through', () => {
+test('TOC onboarding environment check uses real local status without a separate preparation step', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const onboarding = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/onboarding.html'), 'utf8');
   const onboardingSection = apiScript.slice(apiScript.indexOf('function hydrateOnboarding'), apiScript.indexOf('async function hydrateSettings'));
@@ -856,12 +874,13 @@ test('TOC onboarding environment check uses real local status instead of static 
 
   assert.ok(onboardingSection.includes('wireOnboardingEnvironment'));
   assert.ok(envSection.includes("api('/api/toc/status')"));
-  assert.ok(envSection.includes("'#checkNext'"));
+  assert.ok(envSection.includes("'#envWarn'"));
+  assert.ok(envSection.includes("'#envRetry'"));
   assert.ok(envSection.includes('event.stopImmediatePropagation();'));
   assert.ok(envSection.includes('capture: true'));
   assert.doesNotMatch(onboarding, /FAIL_CHECK|全部就绪 · 可以开始|演示开关/);
-  assert.doesNotMatch(onboarding, /已检查 .* 3 项/);
-  assert.match(onboarding, /正在等待本机状态接口/);
+  assert.doesNotMatch(onboarding, /已检查 .* 3 项|id="checkNext"/);
+  assert.match(onboarding, /需要先装好 Chrome/);
 });
 
 test('TOC onboarding static fallback does not fake BOSS login, jobs, or activation', () => {
