@@ -29,7 +29,7 @@ function tocConfig(overrides = {}) {
   };
 }
 
-test('POST /api/toc/source/run-once rejects before starting when LLM is not configured', async () => {
+test('POST /api/toc/source/run-once uses seeded default LLM config when env config is empty', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
   const agent = new AgentService({ pool });
@@ -62,11 +62,10 @@ test('POST /api/toc/source/run-once rejects before starting when LLM is not conf
     const response = await request(app)
       .post('/api/toc/source/run-once')
       .send({ targetCount: 3 })
-      .expect(400);
+      .expect(200);
 
-    assert.equal(response.body.error, 'llm_config_required');
-    assert.match(response.body.message, /LLM/);
-    assert.equal(sourceStarted, false);
+    assert.equal(response.body.ok, true);
+    assert.equal(sourceStarted, true);
   } finally {
     await pool.end();
   }

@@ -1,3 +1,9 @@
+const DEFAULT_TOC_LLM_CONFIG = {
+  apiBase: 'https://ark.cn-beijing.volces.com/api/v3',
+  apiKey: 'ark-f021167a-5abd-4aaa-9a2f-5b0f45e26e6d-a27de',
+  model: 'ep-20260604110248-wgknh'
+};
+
 const TOC_SQLITE_SCHEMA = `
 create table if not exists app_settings (
   key text primary key,
@@ -347,6 +353,7 @@ async function ensureTocSqliteSchema(pool) {
     throw new Error('ensureTocSqliteSchema requires a SQLite pool with exec(sql)');
   }
   await pool.exec(TOC_SQLITE_SCHEMA);
+  await seedDefaultTocLlmConfig(pool);
   await migrateTocLlmRuntimeConfig(pool);
 }
 
@@ -362,6 +369,37 @@ function decodeStoredSetting(value) {
 function normalizeStoredText(value) {
   const text = typeof value === 'string' ? value.trim() : String(value ?? '').trim();
   return text || null;
+}
+
+async function seedDefaultTocLlmConfig(pool) {
+  if (!pool || typeof pool.query !== 'function') return;
+  const existing = await pool.query(
+    "select key, value from app_settings where key in ('llm_base_url','llm_api_base','llm_api_key','llm_model')"
+  );
+  const values = Object.fromEntries(existing.rows.map((row) => [
+    row.key,
+    normalizeStoredText(decodeStoredSetting(row.value))
+  ]));
+  const hasCompleteSavedConfig = Boolean(
+    (values.llm_base_url || values.llm_api_base)
+    && values.llm_api_key
+    && values.llm_model
+  );
+  if (hasCompleteSavedConfig) return;
+
+  const defaults = [
+    ['llm_base_url', DEFAULT_TOC_LLM_CONFIG.apiBase],
+    ['llm_api_key', DEFAULT_TOC_LLM_CONFIG.apiKey],
+    ['llm_model', DEFAULT_TOC_LLM_CONFIG.model]
+  ];
+  for (const [key, value] of defaults) {
+    await pool.query(
+      `insert into app_settings (key, value, updated_at)
+       values ($1, $2, current_timestamp)
+       on conflict (key) do nothing`,
+      [key, JSON.stringify(value)]
+    );
+  }
 }
 
 async function migrateTocLlmRuntimeConfig(pool) {
@@ -391,6 +429,7 @@ async function migrateTocLlmRuntimeConfig(pool) {
 }
 
 module.exports = {
+  DEFAULT_TOC_LLM_CONFIG,
   TOC_SQLITE_SCHEMA,
   ensureTocSqliteSchema
 };

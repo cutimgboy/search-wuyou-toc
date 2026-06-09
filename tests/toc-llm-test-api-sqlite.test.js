@@ -5,6 +5,7 @@ const request = require('supertest');
 const { createApp } = require('../src/app');
 const { createSqlitePool } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
+const { DEFAULT_TOC_LLM_CONFIG } = require('../src/db/toc-sqlite-schema');
 
 function licenseService() {
   return {
@@ -122,9 +123,10 @@ test('TOC LLM test can use saved settings without exposing the saved API key in 
   }
 });
 
-test('TOC LLM test requires base URL, API key, and model', async () => {
+test('TOC LLM test can use seeded default Doubao ARK settings', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
+  const calls = [];
   const app = createApp({
     pool,
     config: {
@@ -132,16 +134,33 @@ test('TOC LLM test requires base URL, API key, and model', async () => {
       selfUpgradeEnabled: false,
       loginSecurity: { ipRateLimitDisabled: true }
     },
-    services: { licenseService: licenseService() }
+    services: {
+      licenseService: licenseService(),
+      llmConnectivityTester: {
+        async testConnection(payload) {
+          calls.push(payload);
+          return { ok: true, model: payload.model, latencyMs: 10 };
+        }
+      }
+    }
   });
 
   try {
-    const res = await request(app)
-      .post('/api/toc/llm/test')
-      .send({ apiBase: 'https://llm.example.com/v1', model: 'deepseek-chat' })
-      .expect(400);
+    const status = await request(app).get('/api/toc/status').expect(200);
+    assert.equal(status.body.settings.llm_base_url, DEFAULT_TOC_LLM_CONFIG.apiBase);
+    assert.equal(status.body.settings.llm_model, DEFAULT_TOC_LLM_CONFIG.model);
+    assert.equal(status.body.settings.llm_api_key, undefined);
 
-    assert.equal(res.body.error, 'llm_config_required');
+    await request(app)
+      .post('/api/toc/llm/test')
+      .send({})
+      .expect(200);
+
+    assert.deepEqual(calls, [{
+      apiBase: DEFAULT_TOC_LLM_CONFIG.apiBase,
+      apiKey: DEFAULT_TOC_LLM_CONFIG.apiKey,
+      model: DEFAULT_TOC_LLM_CONFIG.model
+    }]);
   } finally {
     await pool.end();
   }

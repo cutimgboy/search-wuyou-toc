@@ -8,7 +8,7 @@ const {
   normalizeSqliteDatabasePath
 } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
-const { ensureTocSqliteSchema } = require('../src/db/toc-sqlite-schema');
+const { DEFAULT_TOC_LLM_CONFIG, ensureTocSqliteSchema } = require('../src/db/toc-sqlite-schema');
 
 test('normalizeSqliteDatabasePath resolves app sqlite urls and memory databases', () => {
   assert.equal(normalizeSqliteDatabasePath('sqlite::memory:'), ':memory:');
@@ -87,7 +87,9 @@ test('toC SQLite schema mirrors saved LLM app settings into runtime system_confi
        values
          ($1, $2),
          ($3, $4),
-         ($5, $6)`,
+         ($5, $6)
+       on conflict (key) do update
+         set value = excluded.value`,
       [
         'llm_base_url',
         JSON.stringify('https://saved-llm.example.com/v1'),
@@ -108,6 +110,34 @@ test('toC SQLite schema mirrors saved LLM app settings into runtime system_confi
       { key: 'llm_api_base', value: 'https://saved-llm.example.com/v1' },
       { key: 'llm_api_key', value: 'sk-saved' },
       { key: 'llm_model', value: 'deepseek-chat' }
+    ]);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('toC SQLite schema seeds default Doubao ARK LLM config for first launch', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+
+  try {
+    await ensureTocSqliteSchema(pool);
+    const settings = await pool.query(
+      "select key, value from app_settings where key in ('llm_base_url','llm_api_key','llm_model') order by key asc"
+    );
+    assert.deepEqual(settings.rows, [
+      { key: 'llm_api_key', value: JSON.stringify(DEFAULT_TOC_LLM_CONFIG.apiKey) },
+      { key: 'llm_base_url', value: JSON.stringify(DEFAULT_TOC_LLM_CONFIG.apiBase) },
+      { key: 'llm_model', value: JSON.stringify(DEFAULT_TOC_LLM_CONFIG.model) }
+    ]);
+
+    const runtime = await pool.query(
+      'select key, value from system_config where key like $1 order by key asc',
+      ['llm_%']
+    );
+    assert.deepEqual(runtime.rows, [
+      { key: 'llm_api_base', value: DEFAULT_TOC_LLM_CONFIG.apiBase },
+      { key: 'llm_api_key', value: DEFAULT_TOC_LLM_CONFIG.apiKey },
+      { key: 'llm_model', value: DEFAULT_TOC_LLM_CONFIG.model }
     ]);
   } finally {
     await pool.end();

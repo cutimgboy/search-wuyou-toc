@@ -5,6 +5,7 @@ const request = require('supertest');
 const { createApp } = require('../src/app');
 const { createSqlitePool } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
+const { DEFAULT_TOC_LLM_CONFIG } = require('../src/db/toc-sqlite-schema');
 const { JobService } = require('../src/services/job-service');
 const { CandidateService } = require('../src/services/candidate-service');
 const { AgentService } = require('../src/services/agent-service');
@@ -62,6 +63,9 @@ test('GET /api/toc/status returns single-user SQLite app status', async () => {
     assert.equal(res.body.browserInstance.cdp_endpoint, 'http://127.0.0.1:9223');
     assert.equal(res.body.runtime.pause_state, 'running');
     assert.deepEqual(res.body.counts, { jobs: 1, candidates: 1, planSlots: 1, runs: 1 });
+    assert.equal(res.body.settings.llm_base_url, DEFAULT_TOC_LLM_CONFIG.apiBase);
+    assert.equal(res.body.settings.llm_model, DEFAULT_TOC_LLM_CONFIG.model);
+    assert.equal(res.body.settings.llm_api_key, undefined);
   } finally {
     await pool.end();
   }
@@ -76,11 +80,12 @@ test('PATCH /api/toc/settings upserts local app_settings values', async () => {
       .expect(200);
 
     const res = await request(app).get('/api/toc/status').expect(200);
-    assert.deepEqual(res.body.settings, {
-      llm_provider: 'openai-compatible',
-      daily_limit: 25,
-      safe_mode: true
-    });
+    assert.equal(res.body.settings.llm_provider, 'openai-compatible');
+    assert.equal(res.body.settings.daily_limit, 25);
+    assert.equal(res.body.settings.safe_mode, true);
+    assert.equal(res.body.settings.llm_base_url, DEFAULT_TOC_LLM_CONFIG.apiBase);
+    assert.equal(res.body.settings.llm_model, DEFAULT_TOC_LLM_CONFIG.model);
+    assert.equal(res.body.settings.llm_api_key, undefined);
   } finally {
     await pool.end();
   }

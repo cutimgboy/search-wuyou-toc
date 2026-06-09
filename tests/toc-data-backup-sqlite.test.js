@@ -5,6 +5,7 @@ const request = require('supertest');
 const { createApp } = require('../src/app');
 const { createSqlitePool } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
+const { DEFAULT_TOC_LLM_CONFIG } = require('../src/db/toc-sqlite-schema');
 const { JobService } = require('../src/services/job-service');
 const { AgentService } = require('../src/services/agent-service');
 
@@ -104,8 +105,15 @@ test('POST /api/toc/data/backup downloads a SQLite TOC backup zip without local 
     assert.equal(jobs[0].job_name, '后端工程师');
 
     const settings = JSON.parse(files['tables/app_settings.json']);
-    assert.deepEqual(settings, [{ key: 'nickname', value: '本机用户' }]);
-    assert.doesNotMatch(files['tables/app_settings.json'], /local_pin_hash|local_pin_salt|123456/);
+    assert.deepEqual(settings, [
+      { key: 'llm_base_url', value: DEFAULT_TOC_LLM_CONFIG.apiBase },
+      { key: 'llm_model', value: DEFAULT_TOC_LLM_CONFIG.model },
+      { key: 'nickname', value: '本机用户' }
+    ]);
+    assert.doesNotMatch(
+      files['tables/app_settings.json'],
+      /llm_api_key|local_pin_hash|local_pin_salt|123456|ark-f021167a-5abd-4aaa-9a2f-5b0f45e26e6d-a27de/
+    );
   } finally {
     await pool.end();
   }
