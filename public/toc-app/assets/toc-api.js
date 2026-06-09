@@ -207,6 +207,12 @@
     return d.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
   }
 
+  function formatLocalDate(date) {
+    const d = date instanceof Date ? date : new Date(date);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
   function candidateTier(row) {
     const profile = metadataObject(row.profile_metadata);
     const workflow = metadataObject(row.workflow_metadata);
@@ -386,16 +392,21 @@
 
   async function hydrateHome() {
     if (!$('#candList')) return;
-    const [runtime, candidates, jobs, runs] = await Promise.allSettled([
+    const reportDate = formatLocalDate(new Date());
+    const [runtime, candidates, jobs, runs, reportStats, tocStatus] = await Promise.allSettled([
       api('/api/runtime-state/me'),
-      api('/api/candidates?pageSize=6'),
+      api(`/api/candidates?dateField=created_at&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}&pageSize=100`),
       api('/api/jobs'),
-      api('/api/runs?pageSize=5')
+      api(`/api/runs?pageSize=5&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}`),
+      api(`/api/toc/report-stats?date=${encodeURIComponent(reportDate)}`),
+      getTocStatus()
     ]);
     const state = runtime.value?.item || {};
     const candItems = candidates.value?.items || [];
     const jobItems = Array.isArray(jobs.value) ? jobs.value : (jobs.value?.items || []);
     const runItems = runs.value?.items || [];
+    const stats = reportStats.value?.stats || {};
+    const tocCounts = tocStatus.value?.counts || {};
     const running = state.pause_state !== 'paused';
     const nowText = new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
     const shellName = $('.account-name')?.textContent || '本机用户';
@@ -451,21 +462,22 @@
       setText('#autoHint', isRunning ? '已开启，按你设的工作时段自动跑' : '暂停中，Chrome 仍保持连接');
     }
 
-    const totalCandidates = candidates.value?.pagination?.total ?? candItems.length;
-    updateNavCounts({ jobs: jobItems.length, candidates: totalCandidates });
-    const resumes = candItems.filter((c) => ['received', 'downloaded'].includes(c.resume_state)).length;
-    const responded = candItems.filter((c) => ['responded', 'resume_requested', 'resume_received', 'resume_downloaded'].includes(c.lifecycle_status)).length;
+    const todayCandidates = Number(stats.newCandidates ?? candidates.value?.pagination?.total ?? candItems.length);
+    const allCandidatesTotal = Number(tocCounts.candidates ?? todayCandidates);
+    updateNavCounts({ jobs: tocCounts.jobs ?? jobItems.length, candidates: tocCounts.candidates });
+    const resumes = Number(stats.resumes ?? candItems.filter((c) => ['received', 'downloaded'].includes(c.resume_state)).length);
+    const responded = Number(stats.responded ?? candItems.filter((c) => ['responded', 'resume_requested', 'resume_received', 'resume_downloaded'].includes(c.lifecycle_status)).length);
     const highPotential = candItems.filter((c) => candidateTier(c) === 'A').length;
-    const greeted = jobItems.reduce((n, j) => n + Number(j.greeted_count || 0), 0);
-    const needsFollowup = Math.max(0, totalCandidates - responded);
+    const greeted = Number(stats.greeted ?? 0);
+    const needsFollowup = Number(stats.needsFollowup ?? Math.max(0, todayCandidates - responded));
     setStatValues([greeted, resumes, highPotential, needsFollowup]);
     $$('.stat-delta').forEach((el) => { el.textContent = '—'; el.classList.remove('up'); el.classList.add('flat'); });
     const notes = $$('.kpi-card .stat-note');
-    if (notes[0]) notes[0].textContent = '来自 BOSS 回调的真实累计';
-    if (notes[1]) notes[1].textContent = '已自动帮你存到本机';
+    if (notes[0]) notes[0].textContent = '仅统计今天真实打招呼';
+    if (notes[1]) notes[1].textContent = '今天已自动帮你存到本机';
     if (notes[2]) notes[2].innerHTML = 'AI 评为 <b style="color:var(--success)">A 级</b>，建议先看';
     if (notes[3]) notes[3].textContent = needsFollowup > 0 ? '建议按计划继续跟进' : '暂无待跟进候选人';
-    setText('#newBadgeNum', totalCandidates);
+    setText('#newBadgeNum', todayCandidates);
     setText('#quotaUsed', greeted);
     const quotaCap = Math.max(30, greeted);
     setText('#quotaCap', quotaCap);
@@ -509,9 +521,9 @@
       candSkel.hidden = true;
       candSkel.removeAttribute('aria-busy');
     }
-    if (candEmpty) candEmpty.hidden = candItems.length > 0 || totalCandidates > 0;
-    if (candList) candList.hidden = candItems.length === 0 && totalCandidates === 0;
-    if (newBadge) newBadge.hidden = totalCandidates === 0;
+    if (candEmpty) candEmpty.hidden = candItems.length > 0 || todayCandidates > 0;
+    if (candList) candList.hidden = candItems.length === 0 && todayCandidates === 0;
+    if (newBadge) newBadge.hidden = todayCandidates === 0;
     const firstRun = runItems[0] || null;
     setText('#liveModal .modal-desc', firstRun
       ? `本机运行记录 · ${statusLabel(firstRun.status)} · ${firstRun.job_name || firstRun.mode || firstRun.run_key || '自动化任务'}`
@@ -529,7 +541,7 @@
     const allCandidatesLink = $('a[href="candidates.html"][style*="margin-inline"]');
     if (allCandidatesLink) {
       const icon = allCandidatesLink.querySelector('svg')?.outerHTML || '';
-      allCandidatesLink.innerHTML = `查看全部 ${Number(totalCandidates || 0)} 位候选人${icon}`;
+      allCandidatesLink.innerHTML = `查看全部 ${Number(allCandidatesTotal || 0)} 位候选人${icon}`;
     }
     wireRunOnce();
   }

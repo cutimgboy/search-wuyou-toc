@@ -2211,9 +2211,9 @@ class AgentService {
     return result.rows[0]?.status || null;
   }
 
-  async listRuns({ hrAccountId, departmentId, status, mode, page = 1, pageSize = 20 } = {}) {
+  async listRuns({ hrAccountId, departmentId, status, mode, dateFrom, dateTo, page = 1, pageSize = 20 } = {}) {
     if (this.isSqlite) {
-      return this.#listRunsSqlite({ status, mode, page, pageSize });
+      return this.#listRunsSqlite({ status, mode, dateFrom, dateTo, page, pageSize });
     }
 
     const conditions = [];
@@ -2233,6 +2233,14 @@ class AgentService {
     if (mode) {
       values.push(mode);
       conditions.push(`sr.mode = $${values.length}`);
+    }
+    if (dateFrom) {
+      values.push(dateFrom);
+      conditions.push(`sr.created_at >= $${values.length}::date`);
+    }
+    if (dateTo) {
+      values.push(dateTo);
+      conditions.push(`sr.created_at < ($${values.length}::date + interval '1 day')`);
     }
 
     const whereClause = conditions.length ? 'where ' + conditions.join(' and ') : '';
@@ -2287,7 +2295,7 @@ class AgentService {
     };
   }
 
-  async #listRunsSqlite({ status, mode, page = 1, pageSize = 20 } = {}) {
+  async #listRunsSqlite({ status, mode, dateFrom, dateTo, page = 1, pageSize = 20 } = {}) {
     const normalizedPage = Math.max(1, Number(page) || 1);
     const normalizedPageSize = Math.min(100, Math.max(1, Number(pageSize) || 20));
     const conditions = [];
@@ -2300,6 +2308,14 @@ class AgentService {
     if (mode) {
       values.push(mode);
       conditions.push(`sr.mode = $${values.length}`);
+    }
+    if (dateFrom) {
+      values.push(dateFrom);
+      conditions.push(`date(sr.created_at) >= date($${values.length})`);
+    }
+    if (dateTo) {
+      values.push(dateTo);
+      conditions.push(`date(sr.created_at) <= date($${values.length})`);
     }
 
     const whereClause = conditions.length ? 'where ' + conditions.join(' and ') : '';

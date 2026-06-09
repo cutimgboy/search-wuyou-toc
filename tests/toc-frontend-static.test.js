@@ -739,9 +739,32 @@ test('TOC home candidate preview hydration overrides prototype empty state', () 
   assert.ok(homeSection.includes("'#candEmpty'"));
   assert.ok(homeSection.includes("'#candSkel'"));
   assert.ok(homeSection.includes("'#newBadge'"));
-  assert.match(homeSection, /candEmpty\.hidden = candItems\.length > 0 \|\| totalCandidates > 0/);
-  assert.match(homeSection, /candList\.hidden = candItems\.length === 0 && totalCandidates === 0/);
-  assert.match(homeSection, /newBadge\.hidden = totalCandidates === 0/);
+  assert.match(homeSection, /candEmpty\.hidden = candItems\.length > 0 \|\| todayCandidates > 0/);
+  assert.match(homeSection, /candList\.hidden = candItems\.length === 0 && todayCandidates === 0/);
+  assert.match(homeSection, /newBadge\.hidden = todayCandidates === 0/);
+});
+
+test('TOC home report hydrates only the current local date', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
+
+  assert.ok(apiScript.includes('function formatLocalDate'));
+  assert.ok(homeSection.includes('const reportDate = formatLocalDate(new Date())'));
+  assert.ok(homeSection.includes('/api/toc/report-stats?date=${encodeURIComponent(reportDate)}'));
+  assert.ok(homeSection.includes('/api/candidates?dateField=created_at&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}'));
+  assert.ok(homeSection.includes('/api/runs?pageSize=5&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}'));
+  assert.equal(homeSection.includes("api('/api/candidates?pageSize=6')"), false);
+  assert.equal(homeSection.includes("api('/api/runs?pageSize=5')"), false);
+});
+
+test('TOC home keeps sidebar candidate count on all-candidates scope', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
+
+  assert.ok(homeSection.includes('const allCandidatesTotal = Number(tocCounts.candidates ?? todayCandidates)'));
+  assert.ok(homeSection.includes('updateNavCounts({ jobs: tocCounts.jobs ?? jobItems.length, candidates: tocCounts.candidates })'));
+  assert.ok(homeSection.includes('查看全部 ${Number(allCandidatesTotal || 0)} 位候选人'));
+  assert.equal(homeSection.includes('updateNavCounts({ jobs: jobItems.length, candidates: todayCandidates })'), false);
 });
 
 test('TOC home candidate preview localizes resume state chips', () => {

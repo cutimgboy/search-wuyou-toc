@@ -5333,6 +5333,71 @@ test('GET /api/runs supports status and mode filters', async () => {
   assert.equal(capturedParams.mode, 'source');
 });
 
+test('GET /api/runs supports dateFrom and dateTo filters', async () => {
+  let capturedParams = null;
+
+  const app = createApp({
+    services: {
+      dashboard: { async getSummary() { return { kpis: {}, queues: {}, health: {} }; } },
+      jobs: { async listJobs() { return []; } },
+      candidates: { async listCandidates() { return []; } },
+      scheduler: { async listSchedules() { return []; } },
+      agent: {
+        async listRuns(params) {
+          capturedParams = params;
+          return { items: [], pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 } };
+        },
+        async recordAction() { return { ok: true }; },
+        async getFollowupDecision() { return {}; },
+        async recordMessage() { return { ok: true }; },
+        async recordAttachment() { return { ok: true }; }
+      }
+    },
+    config: { agentToken: 'test' }
+  });
+
+  const response = await request(app).get('/api/runs?dateFrom=2026-06-09&dateTo=2026-06-09');
+
+  assert.equal(response.status, 200);
+  assert.equal(capturedParams.dateFrom, '2026-06-09');
+  assert.equal(capturedParams.dateTo, '2026-06-09');
+});
+
+test('GET /api/toc/report-stats returns local daily report stats for requested date', async () => {
+  let capturedParams = null;
+
+  const app = createApp({
+    services: {
+      dashboard: { async getSummary() { return { kpis: {}, queues: {}, health: {} }; } },
+      jobs: { async listJobs() { return []; } },
+      candidates: {
+        async listCandidates() { return []; },
+        async getDailyReportStats(params) {
+          capturedParams = params;
+          return { date: params.date, greeted: 2, resumes: 1, newCandidates: 3, needsFollowup: 1, responded: 2 };
+        }
+      },
+      scheduler: { async listSchedules() { return []; } },
+      agent: {
+        async listRuns() { return { items: [], pagination: {} }; },
+        async recordAction() { return { ok: true }; },
+        async getFollowupDecision() { return {}; },
+        async recordMessage() { return { ok: true }; },
+        async recordAttachment() { return { ok: true }; }
+      }
+    },
+    config: { agentToken: 'test' }
+  });
+
+  const response = await request(app).get('/api/toc/report-stats?date=2026-06-09');
+
+  assert.equal(response.status, 200);
+  assert.equal(capturedParams.date, '2026-06-09');
+  assert.equal(response.body.stats.greeted, 2);
+  assert.equal(response.body.stats.resumes, 1);
+  assert.equal(response.body.stats.newCandidates, 3);
+});
+
 test('GET /api/admin/departments scopes dept_admin to current department', async () => {
   let capturedSql = '';
   let capturedParams = [];

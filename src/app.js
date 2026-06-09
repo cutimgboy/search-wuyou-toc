@@ -1625,6 +1625,23 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     }
   });
 
+  app.get('/api/toc/report-stats', async (req, res, next) => {
+    try {
+      if (!services.candidates?.getDailyReportStats) {
+        return res.status(501).json({ error: 'report_stats_unavailable' });
+      }
+      const scope = resolveHrScope(req) || {};
+      const stats = await services.candidates.getDailyReportStats({
+        date: req.query.date,
+        hrAccountId: scope.hrAccountId,
+        departmentId: scope.departmentId
+      });
+      res.json({ stats });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.get('/api/toc/update/status', async (_req, res, next) => {
     try {
       if (!isSqlitePool(pool)) {
@@ -2596,6 +2613,8 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         departmentId: scope.departmentId,
         status: req.query.status || '',
         mode: req.query.mode || '',
+        dateFrom: req.query.dateFrom,
+        dateTo: req.query.dateTo,
         page,
         pageSize
       });

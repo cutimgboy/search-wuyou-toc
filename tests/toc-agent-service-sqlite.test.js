@@ -285,3 +285,104 @@ test('AgentService SQLite lists runs and run events for logs page', async () => 
     assert.deepEqual(JSON.parse(events.items[0].payload), { jobKey: 'boss:job-a' });
   });
 });
+
+test('AgentService SQLite listRuns honors dateFrom and dateTo filters', async () => {
+  await withServices(async ({ pool, agentService }) => {
+    const yesterday = await agentService.createRun({
+      runKey: 'source:boss:job-a:yesterday',
+      jobKey: 'boss:job-a',
+      mode: 'source'
+    });
+    const today = await agentService.createRun({
+      runKey: 'source:boss:job-a:today',
+      jobKey: 'boss:job-a',
+      mode: 'source'
+    });
+    await pool.query('update sourcing_runs set created_at = $1, updated_at = $1 where id = $2', ['2026-06-08 23:10:00', yesterday.id]);
+    await pool.query('update sourcing_runs set created_at = $1, updated_at = $1 where id = $2', ['2026-06-09 09:00:00', today.id]);
+
+    const runs = await agentService.listRuns({ dateFrom: '2026-06-09', dateTo: '2026-06-09', page: 1, pageSize: 10 });
+
+    assert.equal(runs.pagination.total, 1);
+    assert.equal(runs.items[0].run_key, 'source:boss:job-a:today');
+  });
+});
+
+test('CandidateService SQLite daily report stats exclude yesterday activity', async () => {
+  await withServices(async ({ pool, agentService, candidateService }) => {
+    const yesterdayRun = await agentService.createRun({
+      runKey: 'source:boss:job-a:daily-yesterday',
+      jobKey: 'boss:job-a',
+      mode: 'source'
+    });
+    const todayRun = await agentService.createRun({
+      runKey: 'source:boss:job-a:daily-today',
+      jobKey: 'boss:job-a',
+      mode: 'source'
+    });
+    const yesterdayCandidate = await agentService.upsertCandidate({
+      runId: yesterdayRun.id,
+      eventId: 'candidate:yesterday',
+      occurredAt: '2026-06-08T09:00:00.000Z',
+      jobKey: 'boss:job-a',
+      bossEncryptGeekId: 'geek-yesterday',
+      name: '昨天候选人',
+      status: 'discovered'
+    });
+    const todayCandidate = await agentService.upsertCandidate({
+      runId: todayRun.id,
+      eventId: 'candidate:today',
+      occurredAt: '2026-06-09T09:00:00.000Z',
+      jobKey: 'boss:job-a',
+      bossEncryptGeekId: 'geek-today',
+      name: '今天候选人',
+      status: 'discovered'
+    });
+    await pool.query('update job_candidates set created_at = $1, updated_at = $1 where id = $2', ['2026-06-08 09:00:00', yesterdayCandidate.candidateId]);
+    await pool.query('update job_candidates set created_at = $1, updated_at = $1 where id = $2', ['2026-06-09 09:00:00', todayCandidate.candidateId]);
+    await agentService.recordAction({
+      runId: yesterdayRun.id,
+      candidateId: yesterdayCandidate.candidateId,
+      eventId: 'greet:yesterday',
+      occurredAt: '2026-06-08T09:01:00.000Z',
+      actionType: 'greet_sent',
+      dedupeKey: 'daily:greet:yesterday',
+      payload: {}
+    });
+    await agentService.recordAction({
+      runId: todayRun.id,
+      candidateId: todayCandidate.candidateId,
+      eventId: 'greet:today',
+      occurredAt: '2026-06-09T09:01:00.000Z',
+      actionType: 'greet_sent',
+      dedupeKey: 'daily:greet:today',
+      payload: {}
+    });
+    await pool.query('update candidate_actions set created_at = $1 where dedupe_key = $2', ['2026-06-08 09:01:00', 'daily:greet:yesterday']);
+    await pool.query('update candidate_actions set created_at = $1 where dedupe_key = $2', ['2026-06-09 09:01:00', 'daily:greet:today']);
+    await agentService.recordAttachment({
+      runId: yesterdayRun.id,
+      candidateId: yesterdayCandidate.candidateId,
+      eventId: 'attachment:yesterday',
+      occurredAt: '2026-06-08T09:02:00.000Z',
+      bossAttachmentId: 'daily-att-yesterday',
+      fileName: 'yesterday.pdf',
+      status: 'downloaded'
+    });
+    await agentService.recordAttachment({
+      runId: todayRun.id,
+      candidateId: todayCandidate.candidateId,
+      eventId: 'attachment:today',
+      occurredAt: '2026-06-09T09:02:00.000Z',
+      bossAttachmentId: 'daily-att-today',
+      fileName: 'today.pdf',
+      status: 'downloaded'
+    });
+
+    const stats = await candidateService.getDailyReportStats({ date: '2026-06-09' });
+
+    assert.equal(stats.greeted, 1);
+    assert.equal(stats.resumes, 1);
+    assert.equal(stats.newCandidates, 1);
+  });
+});

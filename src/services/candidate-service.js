@@ -100,6 +100,96 @@ class CandidateService {
     };
   }
 
+  async getDailyReportStats({ date, hrAccountId, departmentId } = {}) {
+    const reportDate = normalizeDateOnly(date);
+    if (this.isSqlite) {
+      return this.#getDailyReportStatsSqlite({ date: reportDate });
+    }
+
+    const values = [reportDate];
+    const scopeConditions = [];
+    if (hrAccountId) {
+      values.push(hrAccountId);
+      scopeConditions.push(`jc.hr_account_id = $${values.length}`);
+    } else if (departmentId) {
+      values.push(departmentId);
+      scopeConditions.push(`jc.hr_account_id in (select id from hr_accounts where department_id = $${values.length})`);
+    }
+    const scopeClause = scopeConditions.length ? `and ${scopeConditions.join(' and ')}` : '';
+
+    const result = await this.pool.query(
+      `
+        select
+          (select count(*)::int
+           from candidate_actions ca
+           join job_candidates jc on jc.id = ca.job_candidate_id
+           where ca.action_type = 'greet_sent'
+             and ca.created_at >= $1::date
+             and ca.created_at < ($1::date + interval '1 day')
+             ${scopeClause}) as greeted,
+          (select count(*)::int
+           from candidate_attachments cat
+           join job_candidates jc on jc.id = cat.job_candidate_id
+           where cat.status = 'downloaded'
+             and cat.downloaded_at >= $1::date
+             and cat.downloaded_at < ($1::date + interval '1 day')
+             ${scopeClause}) as resumes,
+          (select count(*)::int
+           from job_candidates jc
+           where jc.created_at >= $1::date
+             and jc.created_at < ($1::date + interval '1 day')
+             ${scopeClause}) as new_candidates,
+          (select count(*)::int
+           from job_candidates jc
+           where jc.created_at >= $1::date
+             and jc.created_at < ($1::date + interval '1 day')
+             and jc.lifecycle_status in ('responded', 'resume_requested', 'resume_received', 'resume_downloaded')
+             ${scopeClause}) as responded,
+          (select count(*)::int
+           from job_candidates jc
+           where jc.created_at >= $1::date
+             and jc.created_at < ($1::date + interval '1 day')
+             and jc.lifecycle_status not in ('responded', 'resume_requested', 'resume_received', 'resume_downloaded')
+             ${scopeClause}) as needs_followup
+      `,
+      values
+    );
+
+    return normalizeDailyReportStatsRow(reportDate, result.rows[0] || {});
+  }
+
+  async #getDailyReportStatsSqlite({ date }) {
+    const result = await this.pool.query(
+      `
+        select
+          (select count(*)
+           from candidate_actions ca
+           join job_candidates jc on jc.id = ca.job_candidate_id
+           where ca.action_type = 'greet_sent'
+             and date(ca.created_at) = date($1)) as greeted,
+          (select count(*)
+           from candidate_attachments cat
+           join job_candidates jc on jc.id = cat.job_candidate_id
+           where cat.status = 'downloaded'
+             and date(cat.downloaded_at) = date($1)) as resumes,
+          (select count(*)
+           from job_candidates jc
+           where date(jc.created_at) = date($1)) as new_candidates,
+          (select count(*)
+           from job_candidates jc
+           where date(jc.created_at) = date($1)
+             and jc.lifecycle_status in ('responded', 'resume_requested', 'resume_received', 'resume_downloaded')) as responded,
+          (select count(*)
+           from job_candidates jc
+           where date(jc.created_at) = date($1)
+             and jc.lifecycle_status not in ('responded', 'resume_requested', 'resume_received', 'resume_downloaded')) as needs_followup
+      `,
+      [date]
+    );
+
+    return normalizeDailyReportStatsRow(date, result.rows[0] || {});
+  }
+
   async getCandidateDetail(candidateId) {
     if (this.isSqlite) {
       return this.#getCandidateDetailSqlite(candidateId);
@@ -788,6 +878,28 @@ function addContactStateConditionSqlite(conditions, valueColumn, collectedAtColu
   } else if (state === 'not_collected') {
     conditions.push(`(nullif(trim(${valueColumn}), '') is null and ${collectedAtColumn} is null)`);
   }
+}
+
+function normalizeDateOnly(value) {
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const d = value ? new Date(value) : new Date();
+  if (Number.isNaN(d.getTime())) return formatLocalDate(new Date());
+  return formatLocalDate(d);
+}
+
+function formatLocalDate(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function normalizeDailyReportStatsRow(date, row) {
+  return {
+    date,
+    greeted: Number(row.greeted || 0),
+    resumes: Number(row.resumes || 0),
+    newCandidates: Number(row.new_candidates || row.newCandidates || 0),
+    responded: Number(row.responded || 0),
+    needsFollowup: Number(row.needs_followup || row.needsFollowup || 0)
+  };
 }
 
 module.exports = {
