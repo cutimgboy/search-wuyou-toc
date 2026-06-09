@@ -375,7 +375,10 @@ test('TOC API binding suppresses onboarding prototype handlers for real setup ac
 
   assert.ok(apiScript.includes("openBoss.addEventListener('click', async (event) =>"));
   assert.ok(apiScript.includes("bossNext.addEventListener('click', async (event) =>"));
-  assert.ok(apiScript.includes("start.addEventListener('click', async (event) =>"));
+  assert.ok(apiScript.includes("jobNext.addEventListener('click', async (event) =>"));
+  assert.ok(apiScript.includes("'#jobNext'"));
+  assert.ok(apiScript.includes('selectedJobIds'));
+  assert.ok(apiScript.includes('body: JSON.stringify({ jobIds: selectedJobIds })'));
   const onboardingSection = apiScript.slice(apiScript.indexOf('function hydrateOnboarding'), apiScript.indexOf('async function hydrateSettings'));
   assert.ok(onboardingSection.includes('event.stopImmediatePropagation();'));
   assert.ok(onboardingSection.includes('capture: true'));
@@ -832,11 +835,14 @@ test('TOC onboarding job sync renders real SQLite jobs before allowing activatio
   assert.ok(syncSection.includes("api('/api/jobs')"));
   assert.ok(syncSection.includes("'#jobResult'"));
   assert.ok(syncSection.includes("'#jobNext'"));
-  assert.ok(syncSection.includes("'#summaryJobs'"));
   assert.ok(syncSection.includes("'#jobEmpty'"));
   assert.ok(syncSection.includes('data-job-index'));
+  assert.ok(syncSection.includes('data-job-id'));
   assert.ok(syncSection.includes("const toggles = $$('.job-toggle', root);"));
   assert.ok(syncSection.includes('const count = toggles.length ? selected.length : jobs.length;'));
+  assert.ok(onboardingSection.includes('selectedJobIds'));
+  assert.ok(onboardingSection.includes('activate-sourcing'));
+  assert.ok(onboardingSection.includes('jobIds: selectedJobIds'));
   assert.ok(syncSection.includes('event.stopImmediatePropagation();'));
   assert.ok(syncSection.includes('capture: true'));
   assert.doesNotMatch(syncSection, /location\\.reload\\(\\)/);

@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=1180, initial-scale=1" />
   <meta name="color-scheme" content="light" />
-  <meta name="description" content="寻源助手 — 帮你在 BOSS 自动找人:自动打招呼、要简历、跟进、AI 帮你看候选人。数据都在你的 Mac 上。" />
+  <meta name="description" content="寻源助手 — 帮你在 BOSS 自动找人：自动打招呼、要简历、跟进候选人。数据都在你的 Mac 上。" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -58,7 +58,7 @@
     .onb-brand-name { font-size: var(--text-md); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.01em; }
     .onb-brand-sub { font-size: var(--text-2xs); color: var(--meta); letter-spacing: 0.02em; }
 
-    /* ── Stepper(6 步进度条) ─────────────────────────────────────────── */
+    /* ── Stepper(4 步进度条) ─────────────────────────────────────────── */
     .stepper { display: flex; align-items: flex-start; gap: 0; margin-bottom: var(--space-8); }
     .step {
       flex: 1; display: flex; flex-direction: column; align-items: center; gap: 7px;
@@ -251,21 +251,6 @@
     .job-title { font-size: var(--text-md); font-weight: var(--weight-announce); color: var(--fg); }
     .job-meta { font-size: var(--text-sm); color: var(--muted); display: flex; align-items: center; gap: 0; flex-wrap: wrap; }
 
-    /* ── ⑤ 策略摘要:竖向卡片流 + 人话解释 ─────────────────────────── */
-    .summary-grid { display: flex; flex-direction: column; gap: var(--space-3); }
-    .summary-item {
-      display: flex; align-items: flex-start; gap: var(--space-3);
-      padding: var(--space-4);
-      border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2);
-    }
-    .summary-item .si-icon { width: 34px; height: 34px; border-radius: var(--radius-sm); background: var(--accent-weak); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-    .summary-item .si-icon .icon { width: 18px; height: 18px; }
-    .summary-item > div { min-width: 0; }
-    .si-label { font-size: var(--text-xs); color: var(--muted); font-weight: var(--weight-emphasis); }
-    .si-value { font-size: var(--text-base); color: var(--fg); font-weight: var(--weight-emphasis); margin-top: 1px; }
-    .si-say { font-size: var(--text-sm); color: var(--muted); margin-top: 3px; line-height: var(--leading-body); }
-    .go-block { text-align: center; margin-top: var(--space-6); }
-    .go-block .btn-lg { height: 46px; padding-inline: var(--space-8); font-size: var(--text-md); }
   </style>
 </head>
 
@@ -345,12 +330,7 @@
           <button class="step" type="button" data-step="3">
             <span class="step-dot"><span class="step-num">4</span><svg class="check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
             <span class="step-label">同步职位</span>
-          </button>
-          <button class="step" type="button" data-step="4">
-            <span class="step-dot"><span class="step-num">5</span><svg class="check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
-            <span class="step-label">开始寻源</span>
-          </button>
-        </nav>
+          </button>        </nav>
 
         <!-- ── 步内容卡 ───────────────────────────────────────── -->
         <div class="card onb-card" id="wizardCard" hidden>
@@ -358,7 +338,7 @@
           <!-- ① 环境检查 ───────────────────────────────────────── -->
           <section class="panel-step" data-panel-step="0">
             <header class="step-head">
-              <span class="eyebrow">步骤 1 / 5</span>
+              <span class="eyebrow">步骤 1 / 4</span>
               <h1>正在为你做准备</h1>
               <p class="step-desc">助手在你的电脑上运行,所有动作与数据都留在本机。稍等一下,我们检查几样东西就好。</p>
             </header>
@@ -438,7 +418,7 @@
           <!-- ② 绑定 BOSS 数据源 ───────────────────────────────── -->
           <section class="panel-step" data-panel-step="1" hidden>
             <header class="step-head">
-              <span class="eyebrow">步骤 2 / 5</span>
+              <span class="eyebrow">步骤 2 / 4</span>
               <h1>绑定你的 BOSS 账号</h1>
               <p class="step-desc">助手要用你电脑里的 Chrome,像真人一样登录 BOSS 帮你找人。请用你的 BOSS App 扫码登录,登录态只留在你本机的浏览器里。</p>
             </header>
@@ -531,7 +511,7 @@
           <!-- ③ 解锁密码 ───────────────────────────────────────── -->
           <section class="panel-step" data-panel-step="2" hidden>
             <header class="step-head">
-              <span class="eyebrow">步骤 3 / 5(可选)</span>
+              <span class="eyebrow">步骤 3 / 4(可选)</span>
               <h1>设置一个解锁密码(可选)</h1>
               <p class="step-desc">设一个解锁密码,可保护招聘记录不被他人翻看,随时可跳过。它只存在你这台电脑上。</p>
             </header>
@@ -573,9 +553,9 @@
           <!-- ④ 同步在招职位 ─────────────────────────────────── -->
           <section class="panel-step" data-panel-step="3" hidden>
             <header class="step-head">
-              <span class="eyebrow">步骤 4 / 5</span>
-              <h1>同步你的在招职位</h1>
-              <p class="step-desc">从 BOSS 拉取你正在招聘的职位,选几个交给助手帮你找人。之后在「职位」页随时能改。</p>
+              <span class="eyebrow">步骤 4 / 4</span>
+              <h1>确认参与寻源的职位</h1>
+              <p class="step-desc">从 BOSS 拉取你正在招聘的职位，勾选本次要交给助手寻源的职位。确认后直接进入 App 主页面，之后在「职位」页随时能改。</p>
             </header>
 
             <!-- 同步前:空态 -->
@@ -657,7 +637,7 @@
                       <span class="job-title">等待同步真实 BOSS 职位</span>
                       <span class="badge badge-neutral">本机接口</span>
                     </div>
-                    <span class="job-meta">同步成功后会由 /api/jobs 渲染真实职位，不预置原型岗位。</span>
+                    <span class="job-meta">同步成功后会由 /api/jobs 渲染真实职位，勾选后即可确认进入主页。</span>
                   </div>
                 </div>
               </div>
@@ -670,73 +650,11 @@
               </button>
               <span class="grow" style="margin-left:auto; justify-content:flex-end;">
                 <button class="btn btn-primary" type="button" data-next id="jobNext" disabled>
-                  下一步
+                  确认并进入主页
                   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
                 </button>
               </span>
             </footer>
-          </section>
-
-          <!-- ⑤ 开始寻源 ─────────────────────────────────────── -->
-          <section class="panel-step" data-panel-step="4" hidden>
-            <header class="step-head">
-              <span class="eyebrow">步骤 5 / 5</span>
-              <h1>都设置好啦,开始找人</h1>
-              <p class="step-desc">下面是助手帮你跑起来的方式,先小步试试,随时可以暂停。</p>
-            </header>
-
-            <div class="summary-grid">
-              <div class="summary-item">
-                <span class="si-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
-                <div>
-                  <div class="si-label">什么时候帮你找</div>
-                  <div class="si-value">工作日 09:00 – 18:00</div>
-                  <div class="si-say">只在上班时段悄悄帮你跑,下班自动歇着。</div>
-                </div>
-              </div>
-              <div class="summary-item">
-                <span class="si-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.5A10 10 0 1 1 12 2"/><path d="M12 12 17 7"/><path d="M16 2.5 22 4l-1.5 6"/></svg></span>
-                <div>
-                  <div class="si-label">每天找多少人</div>
-                  <div class="si-value">每天最多 30 人</div>
-                  <div class="si-say">帮你打招呼、要简历,数量稳着来,不给账号添麻烦。</div>
-                </div>
-              </div>
-              <div class="summary-item">
-                <span class="si-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M7 12h10M10 18h4"/></svg></span>
-                <div>
-                  <div class="si-label">怎么挑人</div>
-                  <div class="si-value">先全部都看看</div>
-                  <div class="si-say">默认不设门槛,先广撒网,后面想精挑随时能加条件。</div>
-                </div>
-              </div>
-              <div class="summary-item">
-                <span class="si-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></span>
-                <div>
-                  <div class="si-label">帮哪些职位找</div>
-                  <div class="si-value" id="summaryJobs">等待同步真实职位</div>
-                  <div class="si-say">同步并选择真实 BOSS 职位后才会开启寻源。</div>
-                </div>
-              </div>
-            </div>
-
-            <div class="banner banner-info" style="margin-top:var(--space-5);">
-              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4.5 12.5h6L11 22l8.5-10.5h-6L13 2Z"/></svg>
-              <div class="banner-body">
-                <div class="banner-title">像真人一样,稳稳地帮你跑</div>
-                助手动作之间会自然停顿,节奏轻柔,优先把你的账号护好。
-              </div>
-            </div>
-
-            <div class="go-block">
-              <button class="btn btn-primary btn-lg" type="button" id="startBtn">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5l12 7-12 7V5Z"/></svg>
-                开始帮我找人
-              </button>
-              <div style="margin-top:var(--space-3);">
-                <span class="text-xs text-meta">大约 5 分钟后,去候选人页看第一批结果</span>
-              </div>
-            </div>
           </section>
 
         </div><!-- /onb-card -->
@@ -773,9 +691,9 @@
     paintQr($("#qrBox"));
 
     /* ════════════════ Stepper 状态机 ════════════════ */
-    const TOTAL = 5;
+    const TOTAL = 4;
     let current = 0;
-    const reached = [true, false, false, false, false]; // 已解锁到达过的步
+    const reached = [true, false, false, false]; // 已解锁到达过的步
     const stepBtns = $$(".step");
     const panels = $$("[data-panel-step]");
 
@@ -797,7 +715,7 @@
       });
     }
     // 每步是否“完成”(用于打勾)
-    const completed = [false, false, false, false, false];
+    const completed = [false, false, false, false];
 
     function showStep(i) {
       if (i < 0 || i >= TOTAL) return;
@@ -1015,7 +933,6 @@
     function skipJobSync() {
       $("#jobSyncError").hidden = false;
       $("#jobNext").disabled = true;
-      $("#summaryJobs").textContent = "需要先同步真实 BOSS 职位";
       completed[3] = false;
       renderStepper();
     }
@@ -1026,13 +943,6 @@
       const on = $$(".job-toggle").filter(t => t.checked);
       $("#jobSelCount").textContent = on.length;
       $("#jobNext").disabled = on.length === 0;
-      // 同步到最后一步摘要
-      const names = on.map(t => {
-        const card = t.closest(".job-card");
-        return $(".job-title", card).textContent.replace(/[(（].*$/,"").trim();
-      });
-      const short = names.map(n => n.replace("开发工程师","").replace("高级","").replace("(B 端)","").replace("(SaaS)","").trim() || n);
-      $("#summaryJobs").textContent = `${on.length} 个 · ${short.slice(0,3).join(" / ")}${on.length>3?" …":""}`;
     }
 
     // 职位开关:更新卡片高亮 + 计数
@@ -1041,14 +951,15 @@
       recountJobs();
     }));
 
-    /* ── ⑤ 开始 ─────────────────────────────────────────────── */
-    $("#startBtn").addEventListener("click", function () {
+    /* ── ④ 确认职位后进入主页：真实激活由 toc-api.js 接管 ───────────── */
+    $("#jobNext").addEventListener("click", function (event) {
+      if (this.disabled || current !== TOTAL - 1) return;
+      event.preventDefault();
+      event.stopPropagation();
+      completed[current] = true;
       this.disabled = true;
-      this.innerHTML = '<span class="spinner on-accent"></span> 正在帮你启动…';
-      setTimeout(() => {
-        this.innerHTML = '请等待本机接口开启寻源';
-        this.disabled = false;
-      }, reduce ? 200 : 500);
+      this.innerHTML = '<span class="spinner on-accent"></span> 正在进入主页…';
+      setTimeout(() => { location.href = 'home.html?setup=done'; }, reduce ? 80 : 240);
     });
 
     /* ── 顶部“稍后设置”:静态兜底不绕过真实设置 ─────────────────── */

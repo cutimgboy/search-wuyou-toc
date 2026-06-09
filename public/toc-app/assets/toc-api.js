@@ -856,7 +856,6 @@
     const empty = $('#jobZero');
     const error = $('#jobSyncError');
     const next = $('#jobNext');
-    const summary = $('#summaryJobs');
     const list = result?.querySelector('.job-list') || result;
     if (before) before.hidden = true;
     if (loading) loading.hidden = true;
@@ -867,9 +866,6 @@
       if (result) result.hidden = true;
       if (empty) empty.hidden = false;
       if (next) next.disabled = true;
-      if (summary) summary.textContent = syncResult.runId
-        ? `同步任务 Run #${syncResult.runId} 已发起，暂未读到招聘中职位`
-        : '暂未读到招聘中职位';
       return;
     }
 
@@ -883,7 +879,7 @@
             <div class="job-meta">${html([job.city, job.salary].filter(Boolean).join(' · ') || '来自 BOSS 的真实职位')}</div>
           </div>
           <span class="switch">
-            <input type="checkbox" class="job-toggle" data-job-index="${index}" ${index < 3 ? 'checked' : ''} aria-label="选择 ${html(job.job_name || job.job_key || '职位')}" />
+            <input type="checkbox" class="job-toggle" data-job-index="${index}" data-job-id="${html(job.id || '')}" ${index < 3 ? 'checked' : ''} aria-label="选择 ${html(job.job_name || job.job_key || '职位')}" />
             <span class="track"><span class="thumb"></span></span>
           </span>
         </label>`).join('');
@@ -902,19 +898,12 @@
     const selected = toggles.filter((toggle) => toggle.checked);
     const count = toggles.length ? selected.length : jobs.length;
     const next = $('#jobNext');
-    const summary = $('#summaryJobs');
     const selectedCount = $('#jobSelCount');
     const selectedJobs = toggles.length
       ? selected.map((toggle) => jobs[Number(toggle.dataset.jobIndex)]).filter(Boolean)
       : jobs;
     if (selectedCount) selectedCount.textContent = String(count);
     if (next) next.disabled = count === 0;
-    if (summary) {
-      const names = (selectedJobs || []).slice(0, Math.min(count, 3)).map((job) => job.job_name || job.job_key || '职位');
-      summary.textContent = count
-        ? `${count} 个 · ${names.map((name) => String(name).replace('开发工程师', '').replace('高级', '').trim() || name).join(' / ')}${count > 3 ? ' …' : ''}`
-        : '0 个 · 请选择至少 1 个职位';
-    }
   }
 
   async function loadAllCandidatePages() {
@@ -2127,20 +2116,32 @@
         }
       }, { capture: true });
     }
-    const start = $('#startBtn');
-    if (start && !start.dataset.tocBound) {
-      start.dataset.tocBound = '1';
-      start.addEventListener('click', async (event) => {
+    const jobNext = $('#jobNext');
+    if (jobNext && !jobNext.dataset.tocActivateBound) {
+      jobNext.dataset.tocActivateBound = '1';
+      jobNext.addEventListener('click', async (event) => {
         event.preventDefault();
         event.stopImmediatePropagation();
-        start.disabled = true;
+        const oldText = jobNext.textContent;
+        const selectedJobIds = $$('.job-toggle')
+          .filter((toggle) => toggle.checked && toggle.dataset.jobId)
+          .map((toggle) => Number(toggle.dataset.jobId))
+          .filter((id) => Number.isFinite(id) && id > 0);
+        jobNext.disabled = true;
+        jobNext.textContent = '正在进入主页…';
         try {
-          await api('/api/setup/activate-sourcing', { method: 'POST', body: '{}' });
+          await api('/api/setup/activate-sourcing', {
+            method: 'POST',
+            body: JSON.stringify({ jobIds: selectedJobIds })
+          });
           location.href = 'home.html?setup=done';
         } catch (error) {
           console.warn('[toc-api] activate sourcing failed', error);
-          start.textContent = '请先同步职位，再开启';
-          start.disabled = false;
+          jobNext.textContent = error?.data?.message || '请先同步职位，再进入';
+          setTimeout(() => {
+            jobNext.textContent = oldText;
+            jobNext.disabled = false;
+          }, 1600);
         }
       }, { capture: true });
     }
