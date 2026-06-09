@@ -12,7 +12,7 @@ const { TocAutomationService, buildInboxDrainMaps } = require('../src/services/t
 // 真 in-memory SQLite + 真 service(验证 SQL 在 SQLite 跑通);只 stub 浏览器侧 loop/runner。
 // peekSeq:bossCliRunner.peekChatUnreadCount 的返回序列(每元素 {count} 或 'throw');
 //   不传 bossCliRunner 时(peekSeq=null) #peekResidualBadge 立即返回 0、不 retry(测 rechat-only 用)。
-async function withFollowupAutomation(callback, { peekSeq = null } = {}) {
+async function withFollowupAutomation(callback, { peekSeq = null, llmConfigChecker = null } = {}) {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
   const agent = new AgentService({ pool });
@@ -65,6 +65,7 @@ async function withFollowupAutomation(callback, { peekSeq = null } = {}) {
   const automation = new TocAutomationService({
     pool, agentService: agent, jobService: jobs, planService: plan,
     runtimeStateService: runtimeState, sourceLoopService, followupLoopService, bossCliRunner,
+    llmConfigChecker,
     nowProvider: () => new Date('2026-06-02T10:15:00+08:00')
   });
 
@@ -297,4 +298,47 @@ test('tick: 窗外(早于最早 slot)→ 不 drain,no_current_slot', async () =>
     assert.equal(sourceCalls.length, 0);
     assert.equal(followupCalls.filter((c) => c.mode === 'inbox_drain').length, 0, '窗外不 drain');
   }, { peekSeq: null });
+});
+
+// ── LLM 门槛:未配 AI 评分 → tick 整体跳过,不裸跑寻源(避免只看不打招呼、白费权益) ──
+test('tick: 未配 LLM(checker→false)整体跳过,不跑 source', async () => {
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, sourceCalls, followupCalls } = ctx;
+    await seedPlan(ctx, { metadata: { rechatEnabled: true }, sourcing: null });
+
+    const res = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(res.handled, false);
+    assert.equal(res.reason, 'llm_not_configured');
+
+    assert.equal(sourceCalls.length, 0, '未配 LLM 不启动寻源');
+    assert.equal(followupCalls.length, 0, '未配 LLM 不启动复聊/消红点');
+    const slotRun = await ctx.pool.query('select count(*) as n from plan_slot_runs');
+    assert.equal(Number(slotRun.rows[0].n), 0, '不留 slot_run(在建 run 前就跳过)');
+  }, { peekSeq: null, llmConfigChecker: async () => false });
+});
+
+// ── LLM 门槛:已配(checker→true)正常跑 source,零回归 ──
+test('tick: 已配 LLM(checker→true)正常跑 source,零回归', async () => {
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, sourceCalls } = ctx;
+    await seedPlan(ctx, { metadata: null, sourcing: null });
+
+    const res = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(res.handled, true);
+    await res.finished;
+    assert.equal(sourceCalls.length, 1, '已配 LLM 照常寻源');
+  }, { peekSeq: null, llmConfigChecker: async () => true });
+});
+
+// ── LLM 门槛:checker 抛错 → fail-open,不误停已配置用户 ──
+test('tick: llmConfigChecker 抛错 → fail-open 照常跑 source', async () => {
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, sourceCalls } = ctx;
+    await seedPlan(ctx, { metadata: null, sourcing: null });
+
+    const res = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(res.handled, true);
+    await res.finished;
+    assert.equal(sourceCalls.length, 1, 'checker 异常时 fail-open,不误停');
+  }, { peekSeq: null, llmConfigChecker: async () => { throw new Error('db boom'); } });
 });

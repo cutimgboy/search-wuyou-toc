@@ -2,7 +2,7 @@ if (typeof globalThis.WebSocket === 'undefined') {
   globalThis.WebSocket = require('ws');
 }
 
-const { createApp } = require('./app');
+const { createApp, hasTocLlmConfig } = require('./app');
 const { config } = require('./config');
 const { pool } = require('./db/pool');
 const { ensureDatabaseSchema } = require('./db/init');
@@ -240,7 +240,9 @@ const tocAutomationService = new TocAutomationService({
   taskLock,
   sourceLoopService,
   followupLoopService,
-  bossCliRunner
+  bossCliRunner,
+  // 调度层 LLM 硬门槛:未配 AI 评分时 tick 整体跳过,避免裸跑空转浪费 BOSS 权益。
+  llmConfigChecker: () => hasTocLlmConfig({ pool, config })
 });
 
 const app = createApp({

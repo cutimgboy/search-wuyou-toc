@@ -5510,5 +5510,6 @@ function buildAttachmentDisposition(fileName, fallbackName) {
 }
 
 module.exports = {
-  createApp
+  createApp,
+  hasTocLlmConfig
 };

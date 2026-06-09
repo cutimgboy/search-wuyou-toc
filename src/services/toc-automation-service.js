@@ -22,6 +22,7 @@ class TocAutomationService {
     sourceLoopService = null,
     followupLoopService = null,
     bossCliRunner = null,
+    llmConfigChecker = null,
     nowProvider = () => new Date(),
     periodicInboxDrainIntervalMs = 300000
   }) {
@@ -34,6 +35,8 @@ class TocAutomationService {
     this.sourceLoopService = sourceLoopService;
     this.followupLoopService = followupLoopService;
     this.bossCliRunner = bossCliRunner;
+    // 注入式 LLM 配置校验(async ()=>bool)。缺省 null = 不加闸,保持既有测试与构造方零侵入。
+    this.llmConfigChecker = llmConfigChecker;
     this.nowProvider = nowProvider;
     this.isSqlite = isSqlitePool(pool);
 
@@ -211,6 +214,23 @@ class TocAutomationService {
       : { pause_state: 'running' };
     if (runtime && runtime.pause_state !== 'running') {
       return { ok: true, handled: false, reason: 'paused' };
+    }
+
+    // LLM 硬门槛:未配 AI 评分时,寻源会点开每个候选人详情却恒判 skip、一个招呼都不打
+    // (source-loop #processCandidate:llmEvaluator 缺失→evaluateCandidate 抛错→action='skip'),
+    // 白费 BOSS 点开权益、形成"大量看人零互动"风控可疑模式;复聊/消红点同样依赖 LLM 生成内容。
+    // 故未配置时整个 tick 跳过,不空跑。缺省无 checker = 不加闸(测试与既有构造零侵入)。
+    if (this.llmConfigChecker) {
+      let llmReady = true;
+      try {
+        llmReady = await this.llmConfigChecker();
+      } catch (_) {
+        // checker 异常 → fail-open:不因瞬时校验错误误停已配置用户;source-loop 自身仍有 skip 兜底。
+        llmReady = true;
+      }
+      if (!llmReady) {
+        return { ok: true, handled: false, reason: 'llm_not_configured' };
+      }
     }
 
     const active = await this.repository.findActiveRun();
