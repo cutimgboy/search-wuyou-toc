@@ -1,11 +1,13 @@
 const { isSqlitePool } = require('../db/sqlite-pool');
 const {
   dateOnly,
+  minuteOfDay,
   safeJson,
   buildInboxDrainMaps,
   isTerminalRunStatus,
   resolveCurrentSlot,
-  pickSlotJob
+  pickSlotJob,
+  computeSlotWarmupOffsetMinutes
 } = require('./toc-automation/helpers');
 const { TocAutomationRepository } = require('./toc-automation/repository');
 const { TocRunLauncher } = require('./toc-automation/run-launcher');
@@ -24,7 +26,10 @@ class TocAutomationService {
     bossCliRunner = null,
     llmConfigChecker = null,
     nowProvider = () => new Date(),
-    periodicInboxDrainIntervalMs = 300000
+    periodicInboxDrainIntervalMs = 300000,
+    periodicInboxDrainIntervalJitterMs = 0,
+    // 反风控 slot 起跑 warm-up:全 0 = 零侵入(整点即跑,旧行为);生产由 server.js 注入非零量级。
+    slotWarmup = { firstMinMinutes: 0, firstMaxMinutes: 0, subsequentMaxMinutes: 0 }
   }) {
     this.pool = pool;
     this.agentService = agentService;
@@ -39,6 +44,7 @@ class TocAutomationService {
     this.llmConfigChecker = llmConfigChecker;
     this.nowProvider = nowProvider;
     this.isSqlite = isSqlitePool(pool);
+    this.slotWarmup = slotWarmup || {};
 
     this.repository = new TocAutomationRepository({ pool, isSqlite: this.isSqlite });
     this.launcher = new TocRunLauncher({ agentService, repository: this.repository, nowProvider });
@@ -50,7 +56,8 @@ class TocAutomationService {
       launcher: this.launcher,
       nowProvider,
       isSqlite: this.isSqlite,
-      periodicInboxDrainIntervalMs
+      periodicInboxDrainIntervalMs,
+      periodicInboxDrainIntervalJitterMs
     });
   }
 
@@ -239,8 +246,8 @@ class TocAutomationService {
     const plan = await this.planService.getPlanByBossAccountId(1);
     if (!plan || plan.status !== 'active') return { ok: true, handled: false, reason: 'plan_not_active' };
 
-    // slot 选择策略剥离到 helpers.resolveCurrentSlot(纯函数):当前生效 slot + 是否仍在当日工作窗内。
-    const { slot, withinWindow } = resolveCurrentSlot(plan, now);
+    // slot 选择策略剥离到 helpers.resolveCurrentSlot(纯函数):当前生效 slot + 当日适用 slot 集 + 是否仍在当日工作窗内。
+    const { slot, todaysSlots, withinWindow } = resolveCurrentSlot(plan, now);
     if (!slot) {
       // 空档期消红点(drain-5):当前无 slot,但仍在当日整体工作窗内时,due 门控起一次
       // periodic inbox_drain。窗外(首 slot 前 / 末 slot 后)夜间单账号空闲,不 drain。
@@ -256,7 +263,18 @@ class TocAutomationService {
       return { ok: true, handled: false, reason: 'no_current_slot' };
     }
 
-    const already = await this.repository.findSlotRunForDate(slot.id, dateOnly(now));
+    // 反 BOSS 风控 warm-up:slot 命中后不在 start_minute 整点硬起跑,而是延后一个按
+    // (slotId, 当天) 确定性派生的偏移(首个 slot 模拟上班热身、偏移更大)。这样跨多天看,
+    // 每日首次寻源的起跑时刻不再聚集在同一分钟。
+    // 关键:warm-up 期只是"还没到点",绝不 insertSlotRun —— 否则会被下面的
+    // findSlotRunForDate 当成 slot_already_handled,当天就再也不会跑。
+    const runDate = dateOnly(now);
+    const warmupOffset = computeSlotWarmupOffsetMinutes(slot, todaysSlots, runDate, this.slotWarmup);
+    if (warmupOffset > 0 && minuteOfDay(now) < slot.start_minute + warmupOffset) {
+      return { ok: true, handled: false, reason: 'slot_warmup_pending', slotId: slot.id, warmupOffset };
+    }
+
+    const already = await this.repository.findSlotRunForDate(slot.id, runDate);
     if (already) return { ok: true, handled: false, reason: 'slot_already_handled', slotRunId: already.id };
 
     const slotJob = pickSlotJob(slot);
@@ -275,7 +293,7 @@ class TocAutomationService {
     const slotRun = await this.repository.insertSlotRun({
       slotId: slot.id,
       planId: plan.id,
-      runDate: dateOnly(now),
+      runDate,
       snapshot,
       startedAt: now.toISOString()
     });

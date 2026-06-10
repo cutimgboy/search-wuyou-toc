@@ -39,6 +39,13 @@ function buildConfig(env = process.env) {
     sourceLoopMaxSkips: Number(readOptionalEnv(env, 'SOURCE_LOOP_MAX_SKIPS') || 200),
     sourceLoopConsecutiveSkipsLimit: Number(readOptionalEnv(env, 'SOURCE_LOOP_CONSECUTIVE_SKIPS_LIMIT') || 25),
     tocPlanTickIntervalMs: readNumberEnv(env, 'TOC_PLAN_TICK_INTERVAL_MS', 60_000),
+    // 反 BOSS 风控:toC plan ticker 节拍抖动,消除 setInterval 固定相位(否则起跑吸附每分钟固定秒)。
+    tocPlanTickJitterMs: readNumberEnv(env, 'TOC_PLAN_TICK_JITTER_MS', 20_000),
+    // slot 起跑 warm-up 偏移(分钟):当天首个 slot 在 [first_min, first_max] 内随机延后(模拟上班
+    // 热身),后续 slot 在 [0, subsequent_max] 内延后。偏移按 (slotId, 当天) 确定性派生,跨天散开。
+    tocSlotWarmupFirstMinMinutes: readNumberEnv(env, 'TOC_SLOT_WARMUP_FIRST_MIN_MINUTES', 5),
+    tocSlotWarmupFirstMaxMinutes: readNumberEnv(env, 'TOC_SLOT_WARMUP_FIRST_MAX_MINUTES', 25),
+    tocSlotWarmupSubsequentMaxMinutes: readNumberEnv(env, 'TOC_SLOT_WARMUP_SUBSEQUENT_MAX_MINUTES', 8),
     followupLoopMaxThreads: Number(readOptionalEnv(env, 'FOLLOWUP_LOOP_MAX_THREADS') || 3),
     planDispatcherHrConcurrency: readNumberEnv(env, 'PLAN_DISPATCHER_HR_CONCURRENCY', 10),
     periodicInboxDrainIntervalMs: resolvePeriodicInboxDrainIntervalMs(env),

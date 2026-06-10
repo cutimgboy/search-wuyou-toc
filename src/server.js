@@ -13,7 +13,7 @@ const { JobService } = require('./services/job-service');
 const { CandidateService } = require('./services/candidate-service');
 const { AgentService } = require('./services/agent-service');
 const { AuthService } = require('./services/auth-service');
-const { SchedulerService } = require('./services/scheduler-service');
+const { SchedulerService, computeNextTickDelayMs } = require('./services/scheduler-service');
 const { PlanService } = require('./services/plan-service');
 const { PlanDispatcherService } = require('./services/plan-dispatcher-service');
 const { TaskLock } = require('./services/task-lock');
@@ -242,7 +242,14 @@ const tocAutomationService = new TocAutomationService({
   followupLoopService,
   bossCliRunner,
   // 调度层 LLM 硬门槛:未配 AI 评分时 tick 整体跳过,避免裸跑空转浪费 BOSS 权益。
-  llmConfigChecker: () => hasTocLlmConfig({ pool, config })
+  llmConfigChecker: () => hasTocLlmConfig({ pool, config }),
+  // 反风控节奏:slot 起跑 warm-up 偏移 + 周期消红点 jitter,抹平整点/固定周期机器特征。
+  periodicInboxDrainIntervalJitterMs: config.periodicInboxDrainIntervalJitterMs,
+  slotWarmup: {
+    firstMinMinutes: config.tocSlotWarmupFirstMinMinutes,
+    firstMaxMinutes: config.tocSlotWarmupFirstMaxMinutes,
+    subsequentMaxMinutes: config.tocSlotWarmupSubsequentMaxMinutes
+  }
 });
 
 const app = createApp({
@@ -384,15 +391,26 @@ let tocPlanTicker = null;
 
 function startTocPlanTicker() {
   if (tocPlanTicker || !tocAutomationService || !sourceLoopService) return;
-  const intervalMs = Math.max(5_000, Number(config.tocPlanTickIntervalMs) || 60_000);
+  // 反 BOSS 风控:用 setTimeout 自递归 + jitter 取代固定 setInterval。
+  // setInterval 的相位被进程启动时刻锁死(进程在 :17 秒起,tick 永远落在每分钟 :17),
+  // 会让 slot 起跑吸附到固定的秒;base±jitter 抖动后每拍触发时刻随机散开。
+  const baseMs = Math.max(5_000, Number(config.tocPlanTickIntervalMs) || 60_000);
+  const jitterMs = Math.max(0, Number(config.tocPlanTickJitterMs) || 0);
   const tick = () => {
     tocAutomationService.tick(new Date()).catch((err) => {
       console.error(`[toc-plan] tick failed: ${err.message}`);
     });
   };
-  tocPlanTicker = setInterval(tick, intervalMs);
+  const scheduleNext = () => {
+    const delay = computeNextTickDelayMs({ baseMs, jitterMs });
+    tocPlanTicker = setTimeout(() => {
+      tick();
+      scheduleNext();
+    }, delay);
+  };
   tick();
-  console.log(`[toc-plan] SQLite plan ticker every ${intervalMs / 1000}s`);
+  scheduleNext();
+  console.log(`[toc-plan] SQLite plan ticker ~${baseMs / 1000}s ±${jitterMs / 1000}s`);
 }
 
 async function checkBrowserInstancesHealth() {

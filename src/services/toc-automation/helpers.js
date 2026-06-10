@@ -46,6 +46,45 @@ function pickSlotJob(slot) {
   return (slot?.jobs || []).slice().sort((a, b) => Number(a.position || 0) - Number(b.position || 0))[0] || null;
 }
 
+// 确定性字符串 hash(FNV-1a 32-bit)→ [0,1) 浮点。
+// warm-up 偏移必须对「同一 slot + 同一天」恒定,否则每个 tick 重摇会让 effectiveStart
+// 抖来抖去、要么永远跨不过去、要么抖动毫无意义。这里用纯函数派生而非 Math.random()。
+function deterministicUnitFloat(seedStr) {
+  let h = 2166136261;
+  const s = String(seedStr);
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 1_000_000) / 1_000_000;
+}
+
+// slot 起跑 warm-up 偏移(分钟)。反 BOSS 风控:不在 start_minute 整点硬起跑,而是
+// 延后一个按 (slotId, 当天) 确定性派生的偏移 —— 当天第一个 slot 用更大区间(模拟真人
+// 上班后看消息/喝水的热身延迟,让每日首次活动时刻浮动十几到几十分钟),后续 slot 用小区间。
+// 跨天因 runDate 进种子而自然变化,跨天看起跑时刻不再聚集在同一分钟。
+// 三个量级全 0 时恒返回 0(零侵入:不配置 = 旧的整点即跑行为,现有单测无需改动)。
+function computeSlotWarmupOffsetMinutes(slot, todaysSlots, runDate, warmup = {}) {
+  if (!slot) return 0;
+  const firstMin = Math.max(0, Number(warmup.firstMinMinutes) || 0);
+  const firstMax = Math.max(firstMin, Number(warmup.firstMaxMinutes) || 0);
+  const subsequentMax = Math.max(0, Number(warmup.subsequentMaxMinutes) || 0);
+  if (firstMax === 0 && subsequentMax === 0) return 0;
+
+  const sorted = (todaysSlots || []).slice()
+    .sort((a, b) => a.start_minute - b.start_minute || a.id - b.id);
+  const isFirst = sorted.length > 0 && sorted[0].id === slot.id;
+  const unit = deterministicUnitFloat(`${slot.id}:${runDate}`);
+  const offset = isFirst
+    ? firstMin + unit * (firstMax - firstMin)
+    : unit * subsequentMax;
+
+  // clamp:effectiveStart 不能越过 slot 自身可用窗口(留 1min 余量),
+  // 否则极端配置(偏移 > slot 时长)会让该 slot 当天永远跑不了。
+  const span = Math.max(0, slot.end_minute - slot.start_minute - 1);
+  return Math.min(Math.round(offset), span);
+}
+
 // 逐 job 填 inbox_drain 三 Map(供 followup-loop drain 路径按 thread.encryptJobId 路由)。
 // 抽成纯函数:dispatcher(PG,sourcing_customization 是对象)与 toC(SQLite,是 JSON 字符串)各自
 // 提供 jobRows / resolveJobContext / parseJson,避免两份 Map 逻辑各自演化。
@@ -75,5 +114,7 @@ module.exports = {
   TERMINAL_RUN_STATUSES,
   isTerminalRunStatus,
   resolveCurrentSlot,
-  pickSlotJob
+  pickSlotJob,
+  deterministicUnitFloat,
+  computeSlotWarmupOffsetMinutes
 };

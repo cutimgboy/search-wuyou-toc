@@ -9,7 +9,8 @@ class TocInboxDrainCoordinator {
     launcher,
     nowProvider,
     isSqlite,
-    periodicInboxDrainIntervalMs
+    periodicInboxDrainIntervalMs,
+    periodicInboxDrainIntervalJitterMs = 0
   }) {
     this.repository = repository;
     this.agentService = agentService;
@@ -19,6 +20,7 @@ class TocInboxDrainCoordinator {
     this.nowProvider = nowProvider;
     this.isSqlite = isSqlite;
     this.periodicInboxDrainIntervalMs = periodicInboxDrainIntervalMs;
+    this.periodicInboxDrainIntervalJitterMs = Math.max(0, Number(periodicInboxDrainIntervalJitterMs) || 0);
     this._periodicDrainNextDueAt = 0;
   }
 
@@ -104,7 +106,12 @@ class TocInboxDrainCoordinator {
     const interval = Number(this.periodicInboxDrainIntervalMs || 0);
     if (!(interval > 0)) return { drained: false, reason: 'disabled' };
     if (now.getTime() < this._periodicDrainNextDueAt) return { drained: false, reason: 'not_due' };
-    this._periodicDrainNextDueAt = now.getTime() + interval;
+    // 反风控:下次 due 时刻 = now + interval + [0, jitter) 非负随机,散开周期消红点的节拍,
+    // 不让 drain 永远卡在固定 5min 整步。jitter 非负保证最小间隔不低于 interval。
+    const jitter = this.periodicInboxDrainIntervalJitterMs > 0
+      ? Math.floor(Math.random() * this.periodicInboxDrainIntervalJitterMs)
+      : 0;
+    this._periodicDrainNextDueAt = now.getTime() + interval + jitter;
     const started = await this.launchDrainRun({ reason: 'periodic_gap', badge: null, now });
     return started;
   }

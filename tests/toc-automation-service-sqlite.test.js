@@ -43,7 +43,8 @@ async function withAutomation(callback, options = {}) {
     runtimeStateService: runtimeState,
     taskLock: options.taskLock || null,
     sourceLoopService,
-    nowProvider: () => new Date('2026-06-02T10:15:00+08:00')
+    nowProvider: () => new Date('2026-06-02T10:15:00+08:00'),
+    ...(options.slotWarmup ? { slotWarmup: options.slotWarmup } : {})
   });
 
   try {
@@ -147,4 +148,37 @@ test('TocAutomationService SQLite plan tick runs the current slot once per day',
     assert.equal(slotRuns.rows[0].status, 'completed');
     assert.equal(JSON.parse(slotRuns.rows[0].snapshot).jobKey, 'boss:job-a');
   });
+});
+
+test('TocAutomationService warm-up 延后首个 slot 起跑,延迟期不写 slot_run', async () => {
+  await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 7, position: 0 }]
+    });
+
+    // warm-up 固定 30min(firstMin=firstMax 消除随机)→ effectiveStart = 9:30。
+    // 9:10 仍在 warm-up 期:不跑、且绝不写 slot_run(否则当天会被当成 already_handled)。
+    const pending = await automation.tick(new Date('2026-06-02T09:10:00+08:00'));
+    assert.equal(pending.handled, false);
+    assert.equal(pending.reason, 'slot_warmup_pending');
+    assert.equal(sourceCalls.length, 0);
+    const noRuns = await pool.query('select count(*) as c from plan_slot_runs');
+    assert.equal(Number(noRuns.rows[0].c), 0);
+
+    // 9:35 越过 effectiveStart → 正常起跑。
+    const started = await automation.tick(new Date('2026-06-02T09:35:00+08:00'));
+    assert.equal(started.handled, true);
+    assert.equal(started.runId > 0, true);
+    assert.equal(sourceCalls.length, 1);
+    await started.finished;
+  }, { slotWarmup: { firstMinMinutes: 30, firstMaxMinutes: 30, subsequentMaxMinutes: 0 } });
 });
