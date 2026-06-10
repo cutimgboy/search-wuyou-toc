@@ -161,6 +161,46 @@ test('AgentService SQLite builds deterministic BOSS job context without toB HR t
   });
 });
 
+test('AgentService SQLite parses job filter JSON before building source loop context', async () => {
+  await withServices(async ({ pool, jobService, agentService }) => {
+    await jobService.updateJobRecommendFilters('job-a', {
+      degree: ['本科'],
+      experience: ['3-5年'],
+      ageMin: 24,
+      ageMax: 35,
+      expectCityWhitelist: ['上海']
+    });
+    await pool.query(
+      `
+        update jobs
+        set tag_filters = $2,
+            resume_keyword_filters = $3,
+            ai_filter_config = $4
+        where boss_encrypt_job_id = $1
+      `,
+      [
+        'job-a',
+        { exclude_age_above: 40 },
+        { exclude_resume_text_keywords: ['应届生'] },
+        { enabled: true, criteria: '淘汰转行候选人' }
+      ]
+    );
+
+    const context = await agentService._getJobNanobotContext('boss:job-a');
+
+    assert.deepEqual(context.recommendFilters, {
+      degree: ['本科'],
+      experience: ['3-5年'],
+      ageMin: 24,
+      ageMax: 35,
+      expectCityWhitelist: ['上海']
+    });
+    assert.deepEqual(context.tagFilters, { exclude_age_above: 40 });
+    assert.deepEqual(context.resumeKeywordFilters, { exclude_resume_text_keywords: ['应届生'] });
+    assert.deepEqual(context.aiFilterConfig, { enabled: true, criteria: '淘汰转行候选人' });
+  });
+});
+
 test('Express /api/agent callbacks persist to SQLite services', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);

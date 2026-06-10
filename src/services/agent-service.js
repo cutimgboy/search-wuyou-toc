@@ -2683,10 +2683,10 @@ class AgentService {
         jdText: row.jd_text || '',
         customRequirement: normalizeJobRequirement(row.custom_requirement),
         enterpriseKnowledge: normalizeJobRequirement(row.enterprise_knowledge),
-        recommendFilters: row.recommend_filters || null,
-        tagFilters: row.tag_filters || null,
-        resumeKeywordFilters: row.resume_keyword_filters || null,
-        aiFilterConfig: row.ai_filter_config || null
+        recommendFilters: parseSqliteJsonField(row.recommend_filters),
+        tagFilters: parseSqliteJsonField(row.tag_filters),
+        resumeKeywordFilters: parseSqliteJsonField(row.resume_keyword_filters),
+        aiFilterConfig: parseSqliteJsonField(row.ai_filter_config)
       };
     }
 
@@ -2775,6 +2775,18 @@ class AgentService {
 function normalizeJobRequirement(value) {
   const normalized = String(value || '').trim();
   return normalized || null;
+}
+
+function parseSqliteJsonField(value) {
+  if (!value) return null;
+  if (typeof value === 'object') return value;
+  if (typeof value !== 'string') return null;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (_error) {
+    return null;
+  }
 }
 
 const VALID_LIFECYCLE_STATUSES = [
