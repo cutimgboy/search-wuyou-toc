@@ -46,6 +46,11 @@ function buildConfig(env = process.env) {
     tocSlotWarmupFirstMinMinutes: readNumberEnv(env, 'TOC_SLOT_WARMUP_FIRST_MIN_MINUTES', 5),
     tocSlotWarmupFirstMaxMinutes: readNumberEnv(env, 'TOC_SLOT_WARMUP_FIRST_MAX_MINUTES', 25),
     tocSlotWarmupSubsequentMaxMinutes: readNumberEnv(env, 'TOC_SLOT_WARMUP_SUBSEQUENT_MAX_MINUTES', 8),
+    // 每日目标量反规整:工作日按确定性比例回撤,周末进一步降频,并允许低概率整天跳过。
+    tocDailyTargetPullbackRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_PULLBACK_RATIO', 0.15),
+    tocDailyTargetMinRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_MIN_RATIO', 0.7),
+    tocDailyTargetWeekendRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_WEEKEND_RATIO', 0.6),
+    tocDailyTargetWeekendSkipRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_WEEKEND_SKIP_RATIO', 0.08),
     followupLoopMaxThreads: Number(readOptionalEnv(env, 'FOLLOWUP_LOOP_MAX_THREADS') || 3),
     planDispatcherHrConcurrency: readNumberEnv(env, 'PLAN_DISPATCHER_HR_CONCURRENCY', 10),
     periodicInboxDrainIntervalMs: resolvePeriodicInboxDrainIntervalMs(env),

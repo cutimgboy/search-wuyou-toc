@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 
 const {
   deterministicUnitFloat,
-  computeSlotWarmupOffsetMinutes
+  computeSlotWarmupOffsetMinutes,
+  computeDailyTargetCount,
+  isDailySkipDay
 } = require('../src/services/toc-automation/helpers');
 
 const FIRST = { id: 1, start_minute: 9 * 60, end_minute: 11 * 60 };
@@ -47,4 +49,50 @@ test('computeSlotWarmupOffsetMinutes: slot 为空时返回 0', () => {
   assert.equal(computeSlotWarmupOffsetMinutes(null, TODAYS, '2026-06-02', {
     firstMinMinutes: 5, firstMaxMinutes: 25, subsequentMaxMinutes: 8
   }), 0);
+});
+
+
+test('computeDailyTargetCount: 按 runDate/job/slot 确定性回撤每日目标且不低于 minRatio', () => {
+  const jitter = { pullbackRatio: 0.3, minRatio: 0.7 };
+  const a = computeDailyTargetCount(10, { slotId: 1, jobId: 7, runDate: '2026-06-02', jitter });
+  const b = computeDailyTargetCount(10, { slotId: 1, jobId: 7, runDate: '2026-06-02', jitter });
+  const c = computeDailyTargetCount(10, { slotId: 1, jobId: 7, runDate: '2026-06-03', jitter });
+
+  assert.equal(a, b);
+  assert.equal(a >= 7 && a <= 10, true);
+  assert.notEqual(a, c);
+});
+
+test('computeDailyTargetCount: 周末降频在每日回撤后继续降低但至少保留 1 个', () => {
+  const weekday = computeDailyTargetCount(10, {
+    slotId: 1,
+    jobId: 7,
+    runDate: '2026-06-02',
+    dayOfWeek: 2,
+    jitter: { pullbackRatio: 0, minRatio: 1, weekendRatio: 0.5 }
+  });
+  const weekend = computeDailyTargetCount(10, {
+    slotId: 1,
+    jobId: 7,
+    runDate: '2026-06-06',
+    dayOfWeek: 6,
+    jitter: { pullbackRatio: 0, minRatio: 1, weekendRatio: 0.5 }
+  });
+
+  assert.equal(weekday, 10);
+  assert.equal(weekend, 5);
+  assert.equal(computeDailyTargetCount(1, {
+    slotId: 1,
+    jobId: 7,
+    runDate: '2026-06-06',
+    dayOfWeek: 6,
+    jitter: { pullbackRatio: 0, minRatio: 1, weekendRatio: 0.1 }
+  }), 1);
+});
+
+test('isDailySkipDay: 只在周末按确定性概率偶发跳过', () => {
+  const jitter = { weekendSkipRatio: 1 };
+  assert.equal(isDailySkipDay({ slotId: 1, jobId: 7, runDate: '2026-06-02', dayOfWeek: 2, jitter }), false);
+  assert.equal(isDailySkipDay({ slotId: 1, jobId: 7, runDate: '2026-06-06', dayOfWeek: 6, jitter }), true);
+  assert.equal(isDailySkipDay({ slotId: 1, jobId: 7, runDate: '2026-06-06', dayOfWeek: 6, jitter }), true);
 });

@@ -9,6 +9,7 @@ const { PlanService } = require('../src/services/plan-service');
 const { RuntimeStateService } = require('../src/services/runtime-state-service');
 const { TaskLock } = require('../src/services/task-lock');
 const { TocAutomationService } = require('../src/services/toc-automation-service');
+const { computeDailyTargetCount } = require('../src/services/toc-automation/helpers');
 
 async function withAutomation(callback, options = {}) {
   const pool = createSqlitePool('sqlite::memory:');
@@ -44,7 +45,8 @@ async function withAutomation(callback, options = {}) {
     taskLock: options.taskLock || null,
     sourceLoopService,
     nowProvider: () => new Date('2026-06-02T10:15:00+08:00'),
-    ...(options.slotWarmup ? { slotWarmup: options.slotWarmup } : {})
+    ...(options.slotWarmup ? { slotWarmup: options.slotWarmup } : {}),
+    ...(options.dailyTargetJitter ? { dailyTargetJitter: options.dailyTargetJitter } : {})
   });
 
   try {
@@ -181,4 +183,61 @@ test('TocAutomationService warm-up 延后首个 slot 起跑,延迟期不写 slot
     assert.equal(sourceCalls.length, 1);
     await started.finished;
   }, { slotWarmup: { firstMinMinutes: 30, firstMaxMinutes: 30, subsequentMaxMinutes: 0 } });
+});
+
+
+test('TocAutomationService dailyTargetJitter 确定性回撤 greeting targetCount', async () => {
+  await withAutomation(async ({ jobs, plan, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    const slot = await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 10, position: 0 }]
+    });
+
+    const first = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(first.handled, true);
+    await first.finished;
+
+    const expected = computeDailyTargetCount(10, {
+      slotId: slot.id,
+      jobId: 1,
+      runDate: '2026-06-02',
+      dayOfWeek: 2,
+      jitter: { pullbackRatio: 0.3, minRatio: 0.7 }
+    });
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(sourceCalls[0].targetCount, expected);
+    assert.equal(sourceCalls[0].targetCount >= 7 && sourceCalls[0].targetCount <= 10, true);
+  }, { dailyTargetJitter: { pullbackRatio: 0.3, minRatio: 0.7 } });
+});
+
+test('TocAutomationService dailyTargetJitter 周末跳过日不写 slot_run', async () => {
+  await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 10, position: 0 }]
+    });
+
+    const skipped = await automation.tick(new Date('2026-06-06T10:15:00+08:00'));
+    assert.equal(skipped.handled, false);
+    assert.equal(skipped.reason, 'daily_skip_day');
+    assert.equal(sourceCalls.length, 0);
+    const slotRuns = await pool.query('select count(*) as c from plan_slot_runs');
+    assert.equal(Number(slotRuns.rows[0].c), 0);
+  }, { dailyTargetJitter: { weekendSkipRatio: 1 } });
 });

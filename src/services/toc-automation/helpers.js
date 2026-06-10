@@ -85,6 +85,57 @@ function computeSlotWarmupOffsetMinutes(slot, todaysSlots, runDate, warmup = {})
   return Math.min(Math.round(offset), span);
 }
 
+function clampRatio(value, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(1, n));
+}
+
+function isWeekendDow(dayOfWeek) {
+  return dayOfWeek === 0 || dayOfWeek === 6;
+}
+
+function resolveDayOfWeek(runDate, dayOfWeek) {
+  const explicit = Number(dayOfWeek);
+  if (Number.isInteger(explicit) && explicit >= 0 && explicit <= 6) return explicit;
+  const d = new Date(`${runDate}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) ? null : d.getUTCDay();
+}
+
+// 每日目标量确定性回撤。目标是让“同一个 slot 每天打满同一个 allocation”的机器特征
+// 变成按 (slot, job, date) 稳定派生的当日目标:同一天重试不变,跨天自然变化。
+// 默认配置零侵入:pullbackRatio=0,weekendRatio=1,weekendSkipRatio=0。
+function computeDailyTargetCount(allocation, { slotId, jobId, runDate, dayOfWeek, jitter = {} } = {}) {
+  const base = Math.max(0, Math.floor(Number(allocation) || 0));
+  if (base <= 0) return base;
+
+  const pullbackRatio = clampRatio(jitter.pullbackRatio, 0);
+  const minRatio = clampRatio(jitter.minRatio, Math.max(0, 1 - pullbackRatio));
+  const unit = deterministicUnitFloat(`daily-target:${slotId || 'slot'}:${jobId || 'job'}:${runDate || 'date'}`);
+  const weekdayFactor = Math.max(minRatio, 1 - unit * pullbackRatio);
+  let target = Math.max(1, Math.round(base * weekdayFactor));
+
+  const dow = resolveDayOfWeek(runDate, dayOfWeek);
+  if (isWeekendDow(dow)) {
+    const weekendRatio = clampRatio(jitter.weekendRatio, 1);
+    target = Math.max(1, Math.round(target * weekendRatio));
+  }
+
+  return Math.min(base, target);
+}
+
+// 周末偶发跳过日:只作用于周末,且按同一 (slot, job, date) 确定性派生,避免同一天
+// 每个 tick 重摇导致一会儿跳过一会儿又启动。
+function isDailySkipDay({ slotId, jobId, runDate, dayOfWeek, jitter = {} } = {}) {
+  const dow = resolveDayOfWeek(runDate, dayOfWeek);
+  if (!isWeekendDow(dow)) return false;
+  const skipRatio = clampRatio(jitter.weekendSkipRatio, 0);
+  if (skipRatio <= 0) return false;
+  if (skipRatio >= 1) return true;
+  const unit = deterministicUnitFloat(`daily-skip:${slotId || 'slot'}:${jobId || 'job'}:${runDate || 'date'}`);
+  return unit < skipRatio;
+}
+
 // 逐 job 填 inbox_drain 三 Map(供 followup-loop drain 路径按 thread.encryptJobId 路由)。
 // 抽成纯函数:dispatcher(PG,sourcing_customization 是对象)与 toC(SQLite,是 JSON 字符串)各自
 // 提供 jobRows / resolveJobContext / parseJson,避免两份 Map 逻辑各自演化。
@@ -116,5 +167,7 @@ module.exports = {
   resolveCurrentSlot,
   pickSlotJob,
   deterministicUnitFloat,
-  computeSlotWarmupOffsetMinutes
+  computeSlotWarmupOffsetMinutes,
+  computeDailyTargetCount,
+  isDailySkipDay
 };

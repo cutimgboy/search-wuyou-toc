@@ -252,7 +252,9 @@ const tocAutomationService = new TocAutomationService({
   },
   dailyTargetJitter: {
     pullbackRatio: config.tocDailyTargetPullbackRatio,
-    minRatio: config.tocDailyTargetMinRatio
+    minRatio: config.tocDailyTargetMinRatio,
+    weekendRatio: config.tocDailyTargetWeekendRatio,
+    weekendSkipRatio: config.tocDailyTargetWeekendSkipRatio
   }
 });
 

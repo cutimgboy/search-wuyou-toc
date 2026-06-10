@@ -92,6 +92,31 @@ test('buildConfig reads plan dispatcher HR concurrency override', () => {
   );
 });
 
+test('buildConfig reads TOC daily target anti-risk defaults and overrides', () => {
+  const baseEnv = {
+    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
+    AGENT_TOKEN: 'runtime-agent-token'
+  };
+
+  const defaults = buildConfig(baseEnv);
+  assert.equal(defaults.tocDailyTargetPullbackRatio, 0.15);
+  assert.equal(defaults.tocDailyTargetMinRatio, 0.7);
+  assert.equal(defaults.tocDailyTargetWeekendRatio, 0.6);
+  assert.equal(defaults.tocDailyTargetWeekendSkipRatio, 0.08);
+
+  const configured = buildConfig({
+    ...baseEnv,
+    TOC_DAILY_TARGET_PULLBACK_RATIO: '0.25',
+    TOC_DAILY_TARGET_MIN_RATIO: '0.65',
+    TOC_DAILY_TARGET_WEEKEND_RATIO: '0.4',
+    TOC_DAILY_TARGET_WEEKEND_SKIP_RATIO: '0.12'
+  });
+  assert.equal(configured.tocDailyTargetPullbackRatio, 0.25);
+  assert.equal(configured.tocDailyTargetMinRatio, 0.65);
+  assert.equal(configured.tocDailyTargetWeekendRatio, 0.4);
+  assert.equal(configured.tocDailyTargetWeekendSkipRatio, 0.12);
+});
+
 test('buildConfig ignores vendor license-server environment settings in customer repo', () => {
   const config = buildConfig({
     DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',

@@ -7,7 +7,9 @@ const {
   isTerminalRunStatus,
   resolveCurrentSlot,
   pickSlotJob,
-  computeSlotWarmupOffsetMinutes
+  computeSlotWarmupOffsetMinutes,
+  computeDailyTargetCount,
+  isDailySkipDay
 } = require('./toc-automation/helpers');
 const { TocAutomationRepository } = require('./toc-automation/repository');
 const { TocRunLauncher } = require('./toc-automation/run-launcher');
@@ -29,7 +31,9 @@ class TocAutomationService {
     periodicInboxDrainIntervalMs = 300000,
     periodicInboxDrainIntervalJitterMs = 0,
     // 反风控 slot 起跑 warm-up:全 0 = 零侵入(整点即跑,旧行为);生产由 server.js 注入非零量级。
-    slotWarmup = { firstMinMinutes: 0, firstMaxMinutes: 0, subsequentMaxMinutes: 0 }
+    slotWarmup = { firstMinMinutes: 0, firstMaxMinutes: 0, subsequentMaxMinutes: 0 },
+    // 每日目标量抖动/周末降频:默认全零侵入,server.js 生产配置注入后生效。
+    dailyTargetJitter = { pullbackRatio: 0, minRatio: 1, weekendRatio: 1, weekendSkipRatio: 0 }
   }) {
     this.pool = pool;
     this.agentService = agentService;
@@ -45,6 +49,7 @@ class TocAutomationService {
     this.nowProvider = nowProvider;
     this.isSqlite = isSqlitePool(pool);
     this.slotWarmup = slotWarmup || {};
+    this.dailyTargetJitter = dailyTargetJitter || {};
 
     this.repository = new TocAutomationRepository({ pool, isSqlite: this.isSqlite });
     this.launcher = new TocRunLauncher({ agentService, repository: this.repository, nowProvider });
@@ -282,12 +287,36 @@ class TocAutomationService {
     const job = await this.repository.findJobById(slotJob.job_id);
     if (!job) return { ok: true, handled: false, reason: 'slot_job_not_found' };
 
+    const dayOfWeek = now.getDay();
+    if (isDailySkipDay({
+      slotId: slot.id,
+      jobId: job.id,
+      runDate,
+      dayOfWeek,
+      jitter: this.dailyTargetJitter
+    })) {
+      return { ok: true, handled: false, reason: 'daily_skip_day', slotId: slot.id, jobKey: job.job_key };
+    }
+
+    const allocation = Number.isFinite(Number(slotJob.allocation)) ? Number(slotJob.allocation) : null;
+    const targetCount = slot.slot_type === 'greeting' && allocation !== null
+      ? computeDailyTargetCount(allocation, {
+        slotId: slot.id,
+        jobId: job.id,
+        runDate,
+        dayOfWeek,
+        jitter: this.dailyTargetJitter
+      })
+      : null;
+
     const snapshot = {
       source: 'toc-plan-runner',
       slotType: slot.slot_type,
       jobId: job.id,
       jobKey: job.job_key,
       allocation: slotJob.allocation || null,
+      targetCount,
+      dailyTargetJitter: this.dailyTargetJitter,
       startedAt: now.toISOString()
     };
     const slotRun = await this.repository.insertSlotRun({
@@ -300,7 +329,7 @@ class TocAutomationService {
     const slotType = slot.slot_type;          // 方案 B' 下恒为 'greeting'
     const started = await this.startSourceOnce({
       jobKey: job.job_key,
-      targetCount: slotType === 'greeting' ? slotJob.allocation : null,
+      targetCount: slotType === 'greeting' ? targetCount : null,
       planSlotRunId: slotRun.id,
       reason: 'plan_tick'
     });
