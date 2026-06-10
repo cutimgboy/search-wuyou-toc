@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="寻源助手 small icon">
+  <!-- 小尺寸专用极简字形:纯色蓝磁贴 + 加粗白色放大镜 + 金色手柄。
+       去掉了 1024 主图里的人物节点与寻源星 —— 那些细节在 16/32px 会糊成一团。
+       全部用 fill 几何(白环=同心圆相减,手柄=旋转圆角矩形),避开 ImageMagick
+       内置 SVG 渲染器对 stroke 支持不全的问题。白环在蓝底上对比最强。 -->
+  <rect x="16" y="16" width="224" height="224" rx="56" fill="#2472e6"/>
+  <polygon points="164,140 224,200 200,224 140,164" fill="#ffc557"/>
+  <circle cx="106" cy="106" r="76" fill="#ffffff"/>
+  <circle cx="106" cy="106" r="48" fill="#3f8bf2"/>
+</svg>

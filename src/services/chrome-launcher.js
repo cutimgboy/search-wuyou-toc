@@ -60,8 +60,65 @@ function detectLinuxChromePath() {
 
 const DEFAULT_CHROME_PATHS = {
   darwin: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  win32: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
 };
+
+// Windows ships Chrome in several well-known spots: per-machine under either
+// Program Files variant, and per-user under %LOCALAPPDATA% (the common case when
+// IT never pushed Chrome). The old code hard-coded only the 64-bit Program Files
+// path, so those other installs silently failed to launch. Probe the real
+// locations like detectLinuxChromePath does, and keep the old path as a
+// last-ditch fallback so behavior never regresses below the previous default.
+const WINDOWS_CHROME_DEFAULT = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+const WINDOWS_CHROME_SUBPATH = ['Google', 'Chrome', 'Application', 'chrome.exe'];
+
+function windowsChromeCandidates() {
+  const bases = [
+    process.env.LOCALAPPDATA,
+    process.env.PROGRAMFILES,
+    process.env['PROGRAMFILES(X86)'],
+    'C:\\Program Files',
+    'C:\\Program Files (x86)',
+  ];
+  const seen = new Set();
+  const candidates = [];
+  for (const base of bases) {
+    if (!base) continue;
+    // path.win32 keeps separators correct even when this resolves on a non-Windows
+    // host (e.g. the unit test runner on macOS/Linux CI).
+    const full = path.win32.join(base, ...WINDOWS_CHROME_SUBPATH);
+    if (seen.has(full)) continue;
+    seen.add(full);
+    candidates.push(full);
+  }
+  return candidates;
+}
+
+function detectWindowsChromePath() {
+  for (const candidate of windowsChromeCandidates()) {
+    try {
+      fs.accessSync(candidate, fs.constants.F_OK);
+      console.log(`[chrome-launcher] Detected Windows browser: ${candidate}`);
+      return candidate;
+    } catch {}
+  }
+  console.warn('[chrome-launcher] No Chrome found on Windows, falling back to default Program Files path');
+  return WINDOWS_CHROME_DEFAULT;
+}
+
+// netstat -ano on Windows prints "<proto> <local> <foreign> LISTENING <pid>".
+// Pull the PIDs whose LISTEN socket is bound to our debugging port. Kept pure so
+// the parsing — the only fragile part of the Windows reap path — is unit-testable
+// without a live OS.
+function parseWindowsNetstatPids(output, port) {
+  const pids = new Set();
+  for (const line of String(output || '').split(/\r?\n/)) {
+    const match = line.match(/:(\d+)\s+\S+\s+LISTENING\s+(\d+)/i);
+    if (match && Number(match[1]) === Number(port)) {
+      pids.add(match[2]);
+    }
+  }
+  return [...pids];
+}
 
 function needsVirtualDisplay() {
   if (os.platform() !== 'linux') return false;
@@ -144,8 +201,13 @@ class ChromeLauncher {
   } = {}) {
     this.cdpEndpoint = cdpEndpoint || 'http://127.0.0.1:9222';
     this._fetch = fetchImpl || cdpFetch;
-    this.chromePath = chromePath || DEFAULT_CHROME_PATHS[os.platform()]
-      || (os.platform() === 'linux' ? detectLinuxChromePath() : 'google-chrome');
+    this.chromePath = chromePath
+      || DEFAULT_CHROME_PATHS[os.platform()]
+      || (os.platform() === 'linux'
+        ? detectLinuxChromePath()
+        : os.platform() === 'win32'
+          ? detectWindowsChromePath()
+          : 'google-chrome');
     this.userDataDir = userDataDir || path.join(os.homedir(), '.chrome-boss-profile');
     this.downloadDir = downloadDir || path.join(os.homedir(), '.chrome-boss-downloads');
     this.proxyPacUrl = proxyPacUrl || null;
@@ -310,6 +372,19 @@ class ChromeLauncher {
           try { process.kill(Number(pid), 'SIGKILL'); } catch {}
         }
         try { execFileSync('pkill', ['-9', '-f', `remote-debugging-port=${this.port}`], { stdio: 'ignore', timeout: 3000 }); } catch {}
+      } else if (platform === 'win32') {
+        // No fuser/pkill on Windows: netstat -ano lists the PID holding each
+        // socket, then taskkill /T /F reaps that PID and its renderer/child tree.
+        let out = '';
+        try {
+          out = execFileSync('netstat', ['-ano', '-p', 'tcp'], {
+            stdio: ['ignore', 'pipe', 'ignore'],
+            timeout: 3000
+          }).toString();
+        } catch {}
+        for (const pid of parseWindowsNetstatPids(out, this.port)) {
+          try { execFileSync('taskkill', ['/PID', pid, '/T', '/F'], { stdio: 'ignore', timeout: 3000 }); } catch {}
+        }
       }
     } catch {}
   }
@@ -710,5 +785,7 @@ module.exports = {
   isXvfbInstalled,
   findFreeDisplay,
   getDefaultDisplayRange,
-  detectLinuxChromePath
+  detectLinuxChromePath,
+  detectWindowsChromePath,
+  parseWindowsNetstatPids
 };

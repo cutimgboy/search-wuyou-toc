@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const os = require('node:os');
 const fs = require('node:fs');
 
-const { ChromeLauncher, needsVirtualDisplay, findFreeDisplay, getDefaultDisplayRange, detectLinuxChromePath } = require('../src/services/chrome-launcher');
+const { ChromeLauncher, needsVirtualDisplay, findFreeDisplay, getDefaultDisplayRange, detectLinuxChromePath, detectWindowsChromePath, parseWindowsNetstatPids } = require('../src/services/chrome-launcher');
 
 test('ChromeLauncher constructor parses port from cdpEndpoint', () => {
   const launcher = new ChromeLauncher({ cdpEndpoint: 'http://127.0.0.1:9333' });
@@ -47,6 +47,52 @@ test('detectLinuxChromePath supports ungoogled-chromium path', () => {
   } finally {
     fs.accessSync = originalAccessSync;
   }
+});
+
+test('detectWindowsChromePath honors a per-user %LOCALAPPDATA% install', () => {
+  const originalAccessSync = fs.accessSync;
+  const originalLocal = process.env.LOCALAPPDATA;
+  try {
+    process.env.LOCALAPPDATA = 'C:\\Users\\me\\AppData\\Local';
+    const expected = 'C:\\Users\\me\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe';
+    fs.accessSync = (target) => {
+      if (target === expected) return true;
+      throw new Error('not found');
+    };
+    assert.equal(detectWindowsChromePath(), expected);
+  } finally {
+    fs.accessSync = originalAccessSync;
+    if (originalLocal === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = originalLocal;
+  }
+});
+
+test('detectWindowsChromePath falls back to default Program Files path when nothing is found', () => {
+  const originalAccessSync = fs.accessSync;
+  try {
+    fs.accessSync = () => { throw new Error('not found'); };
+    assert.equal(
+      detectWindowsChromePath(),
+      'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+    );
+  } finally {
+    fs.accessSync = originalAccessSync;
+  }
+});
+
+test('parseWindowsNetstatPids extracts LISTENING pids for the target port only', () => {
+  const sample = [
+    'Active Connections',
+    '',
+    '  Proto  Local Address          Foreign Address        State           PID',
+    '  TCP    127.0.0.1:9223         0.0.0.0:0              LISTENING       4321',
+    '  TCP    127.0.0.1:9223         127.0.0.1:55012        ESTABLISHED     4321',
+    '  TCP    127.0.0.1:9999         0.0.0.0:0              LISTENING       8888',
+    '  TCP    [::1]:9223             [::]:0                 LISTENING       4321',
+  ].join('\r\n');
+  assert.deepEqual(parseWindowsNetstatPids(sample, 9223), ['4321']);
+  assert.deepEqual(parseWindowsNetstatPids(sample, 9999), ['8888']);
+  assert.deepEqual(parseWindowsNetstatPids(sample, 7000), []);
 });
 
 test('ChromeLauncher isRunning returns true when Chrome responds', async () => {

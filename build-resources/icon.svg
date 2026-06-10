@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="寻源助手 app icon">
+  <defs>
+    <linearGradient id="bg" x1="220" y1="80" x2="820" y2="920" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2c91fa"/><stop offset="1" stop-color="#1648b5"/></linearGradient>
+    <radialGradient id="glow" cx="612" cy="170" r="320" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffcf53" stop-opacity=".55"/><stop offset="1" stop-color="#ffcf53" stop-opacity="0"/></radialGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="20" stdDeviation="22" flood-color="#162033" flood-opacity=".32"/></filter>
+    <clipPath id="tile"><rect x="78" y="58" width="868" height="868" rx="218"/></clipPath>
+  </defs>
+  <rect x="78" y="58" width="868" height="868" rx="218" fill="url(#bg)" filter="url(#shadow)"/>
+  <g clip-path="url(#tile)">
+    <circle cx="612" cy="170" r="320" fill="url(#glow)"/>
+    <path d="M92 704c70-22 101-54 140-54 53 0 78 44 142 44 57 0 87-62 148-62 66 0 90 63 154 62 65-1 153-52 262-74v306H92z" fill="#08235c" opacity=".32"/>
+    <line x1="598" y1="612" x2="800" y2="814" stroke="#ffc557" stroke-width="100" stroke-linecap="round"/>
+    <line x1="598" y1="612" x2="800" y2="814" stroke="#ffe893" stroke-width="54" stroke-linecap="round"/>
+    <circle cx="443" cy="457" r="231" fill="#f2f8ff"/>
+    <circle cx="443" cy="457" r="191" fill="#256fe7"/>
+    <circle cx="443" cy="457" r="169" fill="#def1ff" opacity=".94"/>
+    <circle cx="443" cy="457" r="145" fill="#3589f3" opacity=".18"/>
+    <path d="M310 520c116 46 237-16 292-129" fill="none" stroke="#fff" stroke-width="40" stroke-linecap="round" opacity=".42"/>
+    <g stroke="#0d439a" stroke-width="18" stroke-linecap="round" opacity=".55"><line x1="374" y1="444" x2="458" y2="372"/><line x1="458" y1="372" x2="526" y2="466"/><line x1="374" y1="444" x2="502" y2="534"/><line x1="526" y1="466" x2="502" y2="534"/></g>
+    <g><circle cx="374" cy="444" r="47" fill="#ffb247"/><circle cx="458" cy="372" r="37" fill="#fff"/><circle cx="526" cy="466" r="41" fill="#fff"/><circle cx="502" cy="534" r="33" fill="#ffb247"/></g>
+    <g fill="#1b53ac" opacity=".78"><circle cx="374" cy="424" r="13"/><rect x="350" y="454" width="48" height="24" rx="14"/><circle cx="458" cy="352" r="11"/><rect x="438" y="378" width="40" height="21" rx="12"/><circle cx="526" cy="446" r="12"/><rect x="504" y="474" width="44" height="22" rx="12"/></g>
+    <path d="M722 212l21 58 60 2-48 36 16 59-49-35-48 35 16-59-48-36 59-2z" fill="#ffcf53"/>
+    <path d="M722 242l11 37 39 1-31 22 10 38-29-22-29 22 10-38-31-22 39-1z" fill="#fff6bb"/>
+    <path d="M782 139v34M765 156h34M626 214v24M614 226h24M800 400v20M790 410h20" stroke="#fff5be" stroke-width="7" stroke-linecap="round" opacity=".86"/>
+  </g>
+  <rect x="78" y="58" width="868" height="868" rx="218" fill="none" stroke="#fff" stroke-opacity=".2" stroke-width="8"/>
+</svg>

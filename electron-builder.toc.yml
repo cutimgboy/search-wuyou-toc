@@ -24,7 +24,11 @@ files:
   - "!**/*.map"
 directories:
   output: release/toc
+  # 默认的 build/ 在本仓库已被 .gitignore 忽略且占作构建产物;改用可提交的
+  # build-resources/,electron-builder 会自动从这里取 icon.ico / icon.icns。
+  buildResources: build-resources
 mac:
+  icon: build-resources/icon.icns
   category: public.app-category.business
   hardenedRuntime: true
   gatekeeperAssess: false
@@ -37,9 +41,11 @@ mac:
 dmg:
   sign: false
 win:
+  icon: build-resources/icon.ico
   target:
     - nsis
 linux:
+  icon: build-resources/icon.png
   target:
     - AppImage
 publish: null

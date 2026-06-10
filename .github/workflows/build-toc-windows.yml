@@ -1,0 +1,46 @@
+name: Build toC Windows installer
+
+# 手动触发,或推送 toc-v* tag 时自动出 Windows 安装包。
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'toc-v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          # Electron 42 内置 Node 22(运行期用到 node:sqlite);打包期对版本不敏感,
+          # 这里统一锁 22 以匹配运行时。
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # 依赖全是纯 JS(SQLite 走 node 内置 node:sqlite),无原生模块需要编译。
+      - name: Build Windows installer (nsis)
+        run: npm run toc:package -- --win
+        env:
+          # 本仓库不做 Windows 代码签名;显式关闭自动发现,避免 runner 上的杂散证书
+          # 触发意外签名而打断构建。需要签名时改为注入 WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD。
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: toc-windows-installer
+          path: |
+            release/toc/*.exe
+            release/toc/*.blockmap
+          if-no-files-found: error
