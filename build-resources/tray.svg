@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="寻源助手 tray icon">
+  <!-- 托盘/菜单栏图标:白色放大镜轮廓,透明背景。文件输出名带 Template 后缀,
+       macOS 只用 alpha 形状渲染为可自适应明暗的模板图;Windows/Linux 按实际颜色
+       显示(白色,在默认深色任务栏上清晰可见)。一个文件全平台通用。
+       全部用 fill 几何:环=evenodd 同心圆,手柄=多边形,避开 ImageMagick 的 stroke/transform 短板。 -->
+  <path fill-rule="evenodd" fill="#ffffff"
+        d="M18,96 a78,78 0 1,0 156,0 a78,78 0 1,0 -156,0 Z
+           M50,96 a46,46 0 1,0 92,0 a46,46 0 1,0 -92,0 Z"/>
+  <polygon fill="#ffffff" points="151,119 226,194 194,226 119,151"/>
+</svg>
