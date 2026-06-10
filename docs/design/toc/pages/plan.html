@@ -182,22 +182,95 @@
     }
     body.is-safe .safe-card .safe-icon { background: var(--success-weak); color: var(--success); border-color: transparent; }
     .safe-card .safe-icon .icon { width: 18px; height: 18px; }
+
+    /* ── 岗位分配区域 ──────────────────────────────────────────────────── */
+    .job-alloc-section { margin-top: var(--space-2); }
+    .job-alloc-section .ja-head {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: var(--space-2);
+    }
+    .ja-head .ja-label {
+      font-size: var(--text-sm); color: var(--fg-2); font-weight: var(--weight-emphasis);
+      display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+    }
+    .ja-head .ja-label .toggle-icon {
+      width: 14px; height: 14px; color: var(--meta);
+      transition: transform var(--motion-fast) var(--ease-out);
+    }
+    .ja-head .ja-label[aria-expanded="true"] .toggle-icon { transform: rotate(90deg); }
+    .ja-head .ja-summary {
+      font-size: var(--text-xs); color: var(--muted); font-variant-numeric: tabular-nums;
+      transition: color var(--motion-base) var(--ease-standard);
+    }
+    .ja-head .ja-summary.is-over { color: var(--warn); }
+    .ja-head .ja-summary.is-ok { color: var(--success); }
+    .job-alloc-list {
+      display: flex; flex-direction: column;
+      border: 1px solid var(--border); border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+    .job-alloc-row {
+      display: flex; align-items: center; gap: var(--space-3);
+      padding: var(--space-2) var(--space-3);
+      border-bottom: 1px solid var(--border);
+      transition: background-color var(--motion-fast) var(--ease-out);
+    }
+    .job-alloc-row:last-child { border-bottom: none; }
+    .job-alloc-row:hover { background: var(--surface-hover); }
+    .job-alloc-row .ja-name {
+      flex: 1; min-width: 0;
+      font-size: var(--text-sm); color: var(--fg);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .job-alloc-row .ja-city {
+      font-size: var(--text-xs); color: var(--meta); flex-shrink: 0;
+    }
+    .job-alloc-row .ja-alloc {
+      display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
+    }
+    .job-alloc-row .ja-alloc input {
+      width: 72px; padding: 7px 10px; text-align: center;
+      font-variant-numeric: tabular-nums;
+      font-size: var(--text-sm);
+    }
+    .job-alloc-row .ja-alloc input[aria-invalid="true"] {
+      border-color: var(--warn);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent);
+    }
+    .job-alloc-row .ja-unit {
+      font-size: var(--text-xs); color: var(--muted);
+    }
+    .ja-footer {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: var(--space-1) var(--space-3) var(--space-2);
+    }
+    .ja-footer .ja-total-label {
+      font-size: var(--text-xs); color: var(--muted);
+    }
+    .ja-footer .ja-total-num {
+      font-size: var(--text-xs); font-weight: var(--weight-emphasis);
+      font-variant-numeric: tabular-nums;
+      color: var(--fg-2);
+      transition: color var(--motion-base) var(--ease-standard);
+    }
+    .ja-footer .ja-total-num.is-over { color: var(--warn); }
+    .ja-empty {
+      padding: var(--space-4); text-align: center;
+      font-size: var(--text-sm); color: var(--meta);
+    }
   </style>
 </head>
 
 <body data-page="plans">
   <div class="app">
-    <!-- ── macOS 标题栏 ── -->
+    <!-- ── Electron 应用工具栏 ── -->
     <header class="titlebar">
-      <div class="traffic" aria-hidden="true">
-        <span class="dot close"></span><span class="dot min"></span><span class="dot max"></span>
-      </div>
       <div class="titlebar-title">寻源助手 — 寻源计划</div>
       <div class="titlebar-right">
         <button class="icon-btn" type="button" aria-label="控制台(助手动作时间线)" title="控制台">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
         </button>
-        <a class="icon-btn" aria-label="设置" title="设置" href="settings.html">
+        <a class="icon-btn" aria-label="系统设置" title="系统设置" href="settings.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </a>
       </div>
@@ -223,12 +296,12 @@
         <a class="nav-item" data-nav="jobs" href="jobs.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
           <span>职位</span>
-          <span class="nav-count">6</span>
+          <span class="nav-count">0</span>
         </a>
         <a class="nav-item" data-nav="candidates" href="candidates.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
           <span>候选人</span>
-          <span class="nav-count">128</span>
+          <span class="nav-count">0</span>
         </a>
         <a class="nav-item" data-nav="plans" href="plan.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20V4"/></svg>
@@ -244,10 +317,10 @@
 
       <div class="sidebar-foot" style="position:relative">
         <a class="account" href="account.html" aria-label="打开个人中心" style="text-decoration:none">
-          <span class="avatar avatar-sm c1">王</span>
+          <span class="avatar avatar-sm c1">本</span>
           <span class="grow">
-            <span class="account-name">王超</span>
-            <span class="account-meta">免费版 · 本周 92/100</span>
+            <span class="account-name">本机用户</span>
+            <span class="account-meta">本机版 · 本地数据</span>
           </span>
           <button class="btn btn-ghost btn-icon" type="button" id="accountMenuBtn" aria-label="账号菜单" aria-haspopup="true" aria-expanded="false" style="padding:4px;margin:-4px -2px -4px 0">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
@@ -400,7 +473,25 @@
                     <span id="safeExplainText"></span>
                   </span>
                   <div class="field-hint" style="margin-top: var(--space-2);">建议 20–30 次,助手会自动避开平台限制,稳一点更安心。</div>
-                  <div class="field-hint" style="margin-top: var(--space-1);">这是每天的安全节奏上限;会员额度按周计——免费版每周 100 次(本周已用 92,周一重置)。</div>
+                   <div class="field-hint" style="margin-top: var(--space-1);">这是每天的安全节奏上限;会员额度按周计、周一重置(本周用量待接入真实账号系统后展示)。</div>
+                </div>
+
+                <!-- 岗位分配:每个 active 岗位单独配置打招呼数 -->
+                <div class="job-alloc-section">
+                  <div class="ja-head" id="jaHead" role="button" tabindex="0" aria-expanded="true" aria-controls="jaList">
+                    <span class="ja-label">
+                      <svg class="icon toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+                      分配到岗位
+                    </span>
+                    <span class="ja-summary" id="jaSummary">已分配 30 / 上限 30</span>
+                  </div>
+                  <div id="jaList" class="stack-1">
+                    <div class="job-alloc-list" id="jobAllocList"></div>
+                    <div class="ja-footer" id="jaFooter" hidden>
+                      <span class="ja-total-label">总计</span>
+                      <span class="ja-total-num" id="jaTotalNum">0 / 30</span>
+                    </div>
+                  </div>
                 </div>
 
                 <!-- 安全模式开关(联动,active 态由 app.css body.is-safe .safe-card 接管) -->
@@ -469,7 +560,7 @@
               </div>
             </section>
 
-            <!-- 卡 3:立即寻源一次(手动 run-once 的招呼数,对应 home「立即寻源一次」的 targetCount,默认 3) -->
+            <!-- 卡 3:立即寻源一次(手动 run-once 的招呼数 → app_settings.manual_once_greet_count,默认 3) -->
             <section class="card">
               <div class="card-head">
                 <h3>立即寻源一次</h3>
@@ -515,33 +606,33 @@
                     <circle cx="38" cy="38" r="32" fill="none" stroke="var(--bg-sunken)" stroke-width="7"/>
                     <circle id="ringBar" cx="38" cy="38" r="32" fill="none" stroke="var(--accent)" stroke-width="7"
                             stroke-linecap="round"
-                            stroke-dasharray="201.06" stroke-dashoffset="20.11"/>
+                            stroke-dasharray="201.06" stroke-dashoffset="201.06"/>
                   </svg>
                   <div class="ring-center">
-                    <span class="rc-num" id="ringNum">27</span>
+                    <span class="rc-num" id="ringNum">0</span>
                     <span class="rc-sub">/ <span id="ringDen">30</span> 次</span>
                   </div>
                 </div>
                 <div class="grow stack-2">
                   <div class="mini-stat">
                     <span class="ms-label">已打招呼</span>
-                    <span class="ms-value text-accent" id="greetDone">27</span>
+                    <span class="ms-value text-accent" id="greetDone">0</span>
                   </div>
                   <div class="mini-stat">
                     <span class="ms-label">收到回复</span>
-                    <span class="ms-value">9</span>
+                    <span class="ms-value" id="respondedDone">0</span>
                   </div>
                   <div class="mini-stat">
                     <span class="ms-label">已要简历</span>
-                    <span class="ms-value">5</span>
+                    <span class="ms-value" id="resumeDone">0</span>
                   </div>
                 </div>
               </div>
 
               <div class="progress" id="quotaProgress" aria-hidden="true">
-                <span class="bar" id="quotaBar" style="width:90%"></span>
+                <span class="bar" id="quotaBar" style="width:0%"></span>
               </div>
-              <div class="text-xs text-muted" id="quotaText">今天还能打 <span class="w-medium" id="quotaRemain">3</span> 次 · 打满后助手会自动歇手</div>
+              <div class="text-xs text-muted" id="quotaText">今天还能打 <span class="w-medium" id="quotaRemain">30</span> 次 · 打满后助手会自动歇手</div>
             </section>
           </aside>
         </div>
@@ -574,9 +665,9 @@
 
       /* ── 运行状态 pill 是只读镜像今日战报开关,本页不操作开 / 暂停。
          自洽样例数据(单一真相源):
-           运行层「今日打招呼」= 已打 27,上限由滑块(默认 30)决定;
-           账号层「本周会员额度 92/100」只在侧边栏 / 个人中心,不在本页。 */
-      const GREETED_TODAY = 27;
+           今日已打招呼数为真实值,默认 0,由 toc-api hydratePlan 注入(window.__tocSetGreetedToday)
+           并触发 paintQuota 统一重绘(环/弧/进度条/还能打文案/接近上限 banner 全用它,单一真相源)。 */
+      let greetedToday = 0;
 
       const slider = $("#limitSlider");
       const limitNum = $("#limitNum");
@@ -599,7 +690,7 @@
          颜色随紧张程度统一切换(<80% accent,≥80% warn,=100% danger)。*/
       function paintQuota() {
         const den = +slider.value;
-        const num = GREETED_TODAY;
+        const num = greetedToday;
         const pct = den > 0 ? Math.min(num / den, 1) : 0;
         const remain = Math.max(den - num, 0);
         const pctInt = Math.round(pct * 100);
@@ -654,6 +745,166 @@
         }
       }
 
+      // 真实今日已打招呼数由 toc-api 注入并触发重绘 —— 单一真相源:环/弧/进度条/还能打文案/banner 全用它,
+      // slider 联动也基于真实值。注入前默认 0(banner 不显示假预警)。
+      window.__tocSetGreetedToday = function (n) {
+        greetedToday = Math.max(0, Number(n) || 0);
+        paintQuota();
+      };
+
+      /* ── 岗位分配：per-job allocation 编辑 ─────────────────────────── */
+      // 存储 { jobId: allocation }
+      let jobAllocations = {};
+      const jaHead = $('#jaHead');
+      const jaList = $('#jaList');
+      const jobAllocList = $('#jobAllocList');
+      const jaFooter = $('#jaFooter');
+      const jaSummary = $('#jaSummary');
+      const jaTotalNum = $('#jaTotalNum');
+
+      function jaEscape(s) {
+        return String(s ?? '').replace(/[&<>\"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+      }
+
+      function updateAllocSummary() {
+        const cap = +slider.value;
+        const total = Object.values(jobAllocations).reduce((s, v) => s + (Number(v) || 0), 0);
+        const overLimit = total > cap;
+        if (jaSummary) {
+          jaSummary.textContent = `已分配 ${total} / 上限 ${cap}`;
+          jaSummary.classList.remove('is-over', 'is-ok');
+          if (overLimit) jaSummary.classList.add('is-over');
+          else if (total === cap) jaSummary.classList.add('is-ok');
+        }
+        if (jaTotalNum) {
+          jaTotalNum.textContent = `${total} / ${cap}`;
+          jaTotalNum.classList.toggle('is-over', overLimit);
+        }
+        if (jobAllocList) {
+          jobAllocList.querySelectorAll('input[data-job-id]').forEach((input) => {
+            input.setAttribute('aria-invalid', overLimit ? 'true' : 'false');
+          });
+        }
+        return !overLimit;
+      }
+
+      function allocationsValid() {
+        const cap = +slider.value;
+        const total = Object.values(jobAllocations).reduce((s, v) => s + (Number(v) || 0), 0);
+        return total <= cap;
+      }
+
+      function syncJobAllocInputs(newCap) {
+        // 当上限变化时，只更新输入框 max 与校验状态，不自动改写用户手填的岗位分配。
+        const list = jobAllocList;
+        if (!list) return;
+        list.querySelectorAll('input[data-job-id]').forEach((input) => {
+          input.max = String(newCap);
+        });
+        updateAllocSummary();
+      }
+
+      function normalizeAllocationValue(value) {
+        const n = Math.floor(Number(value));
+        return Number.isFinite(n) && n > 0 ? n : 0;
+      }
+
+      function renderJobAllocList(jobs, savedAllocs) {
+        const list = jobAllocList;
+        const footer = jaFooter;
+        const summary = jaSummary;
+        if (!jobs || !jobs.length) {
+          list.innerHTML = '<div class="ja-empty">暂无可分配岗位，请先在职位页面同步 BOSS 职位</div>';
+          if (footer) footer.hidden = true;
+          if (summary) summary.textContent = '无岗位';
+          return;
+        }
+        const activeJobs = jobs.filter((j) => j.id && !['closed', 'offline'].includes(j.status));
+        if (!activeJobs.length) {
+          list.innerHTML = '<div class="ja-empty">所有职位已关闭或下线</div>';
+          if (footer) footer.hidden = true;
+          if (summary) summary.textContent = '无在招岗位';
+          return;
+        }
+        const cap = +slider.value;
+        const allocs = {};
+        if (savedAllocs && Object.keys(savedAllocs).length > 0) {
+          // 用已保存的 allocation；如历史数据合计超过当前上限，保留原值并提示用户手动调整。
+          for (const [jid, a] of Object.entries(savedAllocs)) {
+            allocs[jid] = normalizeAllocationValue(a);
+          }
+        } else {
+          // 首次加载：默认均分
+          const perJob = Math.max(1, Math.floor(cap / activeJobs.length));
+          let rem = cap;
+          activeJobs.forEach((j, i) => {
+            const a = (i === activeJobs.length - 1) ? rem : Math.min(rem, perJob);
+            allocs[j.id] = Math.max(0, a);
+            rem -= a;
+          });
+        }
+        jobAllocations = allocs;
+
+        list.innerHTML = activeJobs.map((j) => {
+          const a = allocs[j.id] || 0;
+          return '<div class="job-alloc-row" data-job-id="' + j.id + '">' +
+            '<span class="ja-name" title="' + jaEscape(j.job_name || '未命名职位') + '">' + jaEscape(j.job_name || '未命名职位') + '</span>' +
+            '<span class="ja-city">' + (j.city ? jaEscape(j.city) : '&mdash;') + '</span>' +
+            '<span class="ja-alloc"><input class="input ja-alloc-input" type="number" inputmode="numeric" min="0" max="' + cap + '" step="1" value="' + a + '" data-job-id="' + j.id + '" aria-label="分配给 ' + jaEscape(j.job_name || '未命名职位') + ' 的打招呼数">' +
+            '<span class="ja-unit">次</span></span>' +
+            '</div>';
+        }).join('');
+
+        if (footer) footer.hidden = false;
+        updateAllocSummary();
+
+        // 绑定数字输入事件：手填分配量，合计超过每日上限时只校验提示，不自动改写用户输入。
+        list.querySelectorAll('input[data-job-id]').forEach((input) => {
+          const applyInput = () => {
+            const jid = +input.dataset.jobId;
+            const value = normalizeAllocationValue(input.value);
+            jobAllocations[jid] = value;
+            input.value = String(value);
+            updateAllocSummary();
+            markDirty();
+            document.dispatchEvent(new CustomEvent('toc:plan-allocation-change'));
+          };
+          input.addEventListener('input', () => {
+            const jid = +input.dataset.jobId;
+            jobAllocations[jid] = normalizeAllocationValue(input.value);
+            updateAllocSummary();
+            markDirty();
+          });
+          input.addEventListener('change', applyInput);
+        });
+      }
+
+      // 折叠/展开
+      if (jaHead) {
+        jaHead.addEventListener('click', () => {
+          const expanded = jaHead.getAttribute('aria-expanded') === 'true';
+          jaHead.setAttribute('aria-expanded', !expanded);
+          if (jaList) jaList.hidden = expanded;
+        });
+        // 键盘可达
+        jaHead.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            jaHead.click();
+          }
+        });
+      }
+
+      // 桥接函数，供 toc-api.js hydratePlan 调用
+      window.__tocSetJobAllocations = function (jobs, savedAllocs) {
+        renderJobAllocList(jobs, savedAllocs || {});
+      };
+
+      // 供 toc-api.js collectPlanSlotPayload 读取
+      window.__tocGetJobAllocations = function () {
+        return { ...jobAllocations };
+      };
+
       /* ── 2. 每日上限滑块:填充 + 大数字微动 + 联动配额仪表 ─────────── */
       function paintSlider(opts) {
         const min = +slider.min, max = +slider.max, val = +slider.value;
@@ -670,6 +921,7 @@
           }
         }
         paintQuota();
+        syncJobAllocInputs(val);
       }
       slider.addEventListener("input", () => { paintSlider(); markDirty(); });
       slider.addEventListener("change", save);
@@ -779,15 +1031,23 @@
         const d = new Date();
         return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
       }
-      function isValid() { return daysPicked() > 0 && timeValid(); }
+      function isValid() { return daysPicked() > 0 && timeValid() && allocationsValid(); }
       function markDirty() {
         clearTimeout(saveTimer);
-        if (!isValid()) { saveState.dataset.state = "error"; saveStateText.textContent = "设置有误,未保存"; return; }
+        if (!isValid()) {
+          saveState.dataset.state = "error";
+          saveStateText.textContent = allocationsValid() ? "设置有误,未保存" : "岗位分配不能超过每日上限";
+          return;
+        }
         saveState.dataset.state = "saving"; saveStateText.textContent = "保存中…";
       }
       function save() {
         clearTimeout(saveTimer);
-        if (!isValid()) { saveState.dataset.state = "error"; saveStateText.textContent = "设置有误,未保存"; return; }
+        if (!isValid()) {
+          saveState.dataset.state = "error";
+          saveStateText.textContent = allocationsValid() ? "设置有误,未保存" : "岗位分配不能超过每日上限";
+          return;
+        }
         saveTimer = setTimeout(() => {
           saveState.dataset.state = "saved";
           saveStateText.textContent = "已保存 " + fmtNow();
@@ -802,14 +1062,19 @@
         setTimeout(() => startTime.focus(), 320);
       });
 
-      /* ── 立即寻源一次:手动 run-once 招呼数(对应 home「立即寻源一次」的 targetCount)── */
-      const onceCount = $("#onceCount");
-      if (onceCount) onceCount.addEventListener("change", () => { markDirty(); save(); });
-
       /* ── 初始绘制 ───────────────────────────────────────────────── */
       paintSlider();
       paintHours();
       paintDays();
+      // 原型示例数据:保持 docs/design/toc 打开即能看到「按岗位分配打招呼数」模块。
+      if (window.__tocSetGreetedToday) window.__tocSetGreetedToday(18);
+      if (window.__tocSetJobAllocations) {
+        window.__tocSetJobAllocations([
+          { id: 101, job_name: '增长运营', city: '北京', status: 'open' },
+          { id: 102, job_name: '后端工程师', city: '上海', status: 'open' },
+          { id: 103, job_name: '销售顾问', city: '杭州', status: 'open' }
+        ], { 101: 12, 102: 10, 103: 8 });
+      }
     })();
   </script>
   <script>

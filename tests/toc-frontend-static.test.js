@@ -455,13 +455,43 @@ test('TOC plan page saves work window and daily limit to the real plan API', () 
 });
 
 
-test('TOC plan allocation never exceeds the chosen daily limit when jobs outnumber quota', () => {
+test('TOC plan per-job allocation is capped by the chosen daily limit', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const planSection = apiScript.slice(apiScript.indexOf('function collectPlanSlotPayload'), apiScript.indexOf('function parsePlanTime'));
 
-  assert.ok(planSection.includes('const selectedJobs = activeJobs.slice(0, limit);'));
-  assert.ok(planSection.includes('Math.min(remaining, Math.ceil(remaining / jobsLeft))'));
-  assert.ok(planSection.includes("throw new Error('plan_limit_exhausted')"));
+  assert.ok(planSection.includes('plan_allocation_exceeds_limit'));
+  assert.ok(planSection.includes('slotJobs.reduce'));
+});
+
+test('TOC plan per-job allocation uses manual numeric inputs with over-limit validation', () => {
+  const page = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/plan.html'), 'utf8');
+
+  assert.ok(page.includes('type="number"'));
+  assert.ok(page.includes('inputmode="numeric"'));
+  assert.ok(page.includes('allocationsValid'));
+  assert.ok(page.includes('岗位分配不能超过每日上限'));
+  assert.ok(!page.includes('<select class="select" data-job-id='));
+});
+
+test('TOC plan per-job allocation save/backfill uses real API state', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const hydrateSection = apiScript.slice(apiScript.indexOf('async function hydratePlan'), apiScript.indexOf('function selectPlanJobs'));
+  const saveSection = apiScript.slice(apiScript.indexOf('function wirePlanSave'), apiScript.indexOf('function renderRunEventView')); 
+
+  assert.ok(hydrateSection.includes('j.job_id || j.jobId'));
+  assert.ok(saveSection.includes('#jobAllocList input[data-job-id]'));
+  assert.ok(saveSection.includes('scheduleSave'));
+});
+
+test('TOC plan prototype shows per-job allocation without real API binding', () => {
+  const prototype = fs.readFileSync(path.resolve(__dirname, '..', 'docs/design/toc/pages/plan.html'), 'utf8');
+
+  assert.ok(prototype.includes('jobAllocList'));
+  assert.ok(prototype.includes('分配到岗位'));
+  assert.ok(prototype.includes('type="number"'));
+  assert.ok(prototype.includes('__tocSetJobAllocations'));
+  assert.ok(prototype.includes('原型示例数据'));
+  assert.ok(!prototype.includes('../assets/toc-api.js'));
 });
 
 

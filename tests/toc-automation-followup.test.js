@@ -285,6 +285,26 @@ test('tick: 空档期且仍在工作窗内 → 触发 periodic inbox_drain', asy
 });
 
 
+test('tick: 当前 slot_run 仍 running 时不触发 periodic inbox_drain', async () => {
+  await withFollowupAutomation(async (ctx) => {
+    const { pool, automation, followupCalls } = ctx;
+    await seedPlan(ctx);
+    const slot = await pool.query('select id, plan_id from plan_slots limit 1');
+    await pool.query(
+      `insert into plan_slot_runs (slot_id, plan_id, run_date, status, snapshot, started_at)
+       values ($1, $2, $3, 'running', $4, $5)`,
+      [slot.rows[0].id, slot.rows[0].plan_id, '2026-06-02', JSON.stringify({ source: 'test' }), '2026-06-02T10:10:00+08:00']
+    );
+
+    const res = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+
+    assert.equal(res.handled, false);
+    assert.equal(res.reason, 'slot_already_handled');
+    assert.equal(followupCalls.length, 0);
+  }, { peekSeq: null });
+});
+
+
 // ── drain-active-window:当前在 active plan 时间范围内,即使落在已完成 slot 内,只要无 active run 也可消红点 ──
 test('tick: active plan 时间范围内且当前 slot 已完成 → 仍触发 periodic inbox_drain', async () => {
   await withFollowupAutomation(async (ctx) => {

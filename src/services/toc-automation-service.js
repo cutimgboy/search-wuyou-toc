@@ -6,7 +6,6 @@ const {
   buildInboxDrainMaps,
   isTerminalRunStatus,
   resolveCurrentSlot,
-  pickSlotJob,
   computeSlotWarmupOffsetMinutes,
   computeDailyTargetCount,
   isDailySkipDay
@@ -276,50 +275,27 @@ class TocAutomationService {
 
     const already = await this.repository.findSlotRunForDate(slot.id, runDate);
     if (already) {
+      if (already.status === 'running') {
+        return { ok: true, handled: false, reason: 'slot_already_handled', slotRunId: already.id };
+      }
       const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow });
       if (periodic) return periodic;
       return { ok: true, handled: false, reason: 'slot_already_handled', slotRunId: already.id };
     }
 
-    const slotJob = pickSlotJob(slot);
-    if (!slotJob) return { ok: true, handled: false, reason: 'slot_has_no_jobs' };
-    const job = await this.repository.findJobById(slotJob.job_id);
-    if (!job) return { ok: true, handled: false, reason: 'slot_job_not_found' };
-
     const dayOfWeek = now.getDay();
-    if (isDailySkipDay({
-      slotId: slot.id,
-      jobId: job.id,
-      runDate,
-      dayOfWeek,
-      jitter: this.dailyTargetJitter
-    })) {
+    const slotJobs = await this.#buildRunnableSlotJobs({ slot, runDate, dayOfWeek });
+    if (slotJobs.reason === 'slot_has_no_jobs') return { ok: true, handled: false, reason: 'slot_has_no_jobs' };
+    if (slotJobs.reason === 'slot_job_not_found') return { ok: true, handled: false, reason: 'slot_job_not_found' };
+    if (slotJobs.reason === 'daily_skip_day') {
       const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow });
       if (periodic) return periodic;
-      return { ok: true, handled: false, reason: 'daily_skip_day', slotId: slot.id, jobKey: job.job_key };
+      return { ok: true, handled: false, reason: 'daily_skip_day', slotId: slot.id };
     }
 
-    const allocation = Number.isFinite(Number(slotJob.allocation)) ? Number(slotJob.allocation) : null;
-    const targetCount = slot.slot_type === 'greeting' && allocation !== null
-      ? computeDailyTargetCount(allocation, {
-        slotId: slot.id,
-        jobId: job.id,
-        runDate,
-        dayOfWeek,
-        jitter: this.dailyTargetJitter
-      })
-      : null;
-
-    const snapshot = {
-      source: 'toc-plan-runner',
-      slotType: slot.slot_type,
-      jobId: job.id,
-      jobKey: job.job_key,
-      allocation: slotJob.allocation || null,
-      targetCount,
-      dailyTargetJitter: this.dailyTargetJitter,
-      startedAt: now.toISOString()
-    };
+    const runnableJobs = slotJobs.items;
+    const firstJob = runnableJobs[0];
+    const snapshot = this.#buildSlotRunSnapshot({ slot, runnableJobs, now });
     const slotRun = await this.repository.insertSlotRun({
       slotId: slot.id,
       planId: plan.id,
@@ -327,69 +303,170 @@ class TocAutomationService {
       snapshot,
       startedAt: now.toISOString()
     });
-    const slotType = slot.slot_type;          // 方案 B' 下恒为 'greeting'
-    const started = await this.startSourceOnce({
-      jobKey: job.job_key,
-      targetCount: slotType === 'greeting' ? targetCount : null,
+
+    const firstStarted = await this.startSourceOnce({
+      jobKey: firstJob.job.job_key,
+      targetCount: firstJob.targetCount,
       planSlotRunId: slotRun.id,
       reason: 'plan_tick'
     });
 
-    const finished = started.finished
-      // 1) in-run peek:复用刚跑完、session 仍存活的 source runId 读全局未读 badge(BLOCKER 修复)
-      .then(async (result) => {
+    const finished = this.#finishSlotJobsSequentially({
+      slot,
+      slotRun,
+      snapshot,
+      runnableJobs,
+      firstStarted,
+      now
+    });
+
+    return {
+      ok: true,
+      handled: true,
+      runId: firstStarted.runId,
+      slotRunId: slotRun.id,
+      jobKey: firstJob.job.job_key,
+      finished
+    };
+  }
+
+  async #buildRunnableSlotJobs({ slot, runDate, dayOfWeek }) {
+    const rawJobs = (slot?.jobs || [])
+      .filter((item) => Number(item.allocation) > 0)
+      .slice()
+      .sort((a, b) => Number(a.position || 0) - Number(b.position || 0) || Number(a.id || 0) - Number(b.id || 0));
+    if (!rawJobs.length) return { reason: 'slot_has_no_jobs' };
+
+    const items = [];
+    let foundAnyJob = false;
+    for (const slotJob of rawJobs) {
+      const job = await this.repository.findJobById(slotJob.job_id);
+      if (!job) continue;
+      foundAnyJob = true;
+      if (isDailySkipDay({
+        slotId: slot.id,
+        jobId: job.id,
+        runDate,
+        dayOfWeek,
+        jitter: this.dailyTargetJitter
+      })) {
+        continue;
+      }
+      const allocation = Number.isFinite(Number(slotJob.allocation)) ? Number(slotJob.allocation) : null;
+      const targetCount = slot.slot_type === 'greeting' && allocation !== null
+        ? computeDailyTargetCount(allocation, {
+          slotId: slot.id,
+          jobId: job.id,
+          runDate,
+          dayOfWeek,
+          jitter: this.dailyTargetJitter
+        })
+        : null;
+      items.push({ slotJob, job, allocation, targetCount });
+    }
+
+    if (!foundAnyJob) return { reason: 'slot_job_not_found' };
+    if (!items.length) return { reason: 'daily_skip_day' };
+    return { items };
+  }
+
+  #buildSlotRunSnapshot({ slot, runnableJobs, now }) {
+    const first = runnableJobs[0];
+    return {
+      source: 'toc-plan-runner',
+      slotType: slot.slot_type,
+      jobId: first.job.id,
+      jobKey: first.job.job_key,
+      allocation: first.allocation,
+      targetCount: first.targetCount,
+      dailyTargetJitter: this.dailyTargetJitter,
+      startedAt: now.toISOString(),
+      jobs: runnableJobs.map((item) => ({
+        job_id: item.job.id,
+        job_key: item.job.job_key,
+        allocation: item.allocation,
+        targetCount: item.targetCount,
+        status: 'pending'
+      }))
+    };
+  }
+
+  async #finishSlotJobsSequentially({ slot, slotRun, snapshot, runnableJobs, firstStarted, now }) {
+    let currentSnapshot = snapshot;
+    let lastResult = null;
+    try {
+      for (let index = 0; index < runnableJobs.length; index += 1) {
+        const item = runnableJobs[index];
+        const started = index === 0
+          ? firstStarted
+          : await this.startSourceOnce({
+            jobKey: item.job.job_key,
+            targetCount: item.targetCount,
+            planSlotRunId: slotRun.id,
+            reason: 'plan_tick'
+          });
+
+        currentSnapshot = this.#markSlotRunJob(currentSnapshot, item.job.id, {
+          status: 'running',
+          runId: started.runId,
+          startedAt: new Date().toISOString()
+        });
+        await this.repository.updateSlotRun({ slotRunId: slotRun.id, status: 'running', snapshot: currentSnapshot });
+
+        const result = await started.finished;
+        lastResult = result;
         const residualBadge = await this.inboxDrain.peekResidualBadge(started.runId);
-        return { result, residualBadge };
-      })
-      // 2) plan_slot_runs 收尾
-      .then(async ({ result, residualBadge }) => {
-        const status = result?.ok === false ? 'skipped' : 'completed';
-        const latest = await this.repository.findSlotRunById(slotRun.id);
-        const nextSnapshot = {
-          ...safeJson(latest?.snapshot, snapshot),
+        currentSnapshot = this.#markSlotRunJob(currentSnapshot, item.job.id, {
+          status: result?.ok === false ? 'skipped' : 'completed',
+          runId: started.runId,
           finishedAt: new Date().toISOString(),
+          residualBadge,
+          result: result || null
+        });
+        currentSnapshot = {
+          ...currentSnapshot,
           runId: started.runId,
           residualBadge,
           result: result || null
         };
-        await this.repository.updateSlotRun({ slotRunId: slotRun.id, status, snapshot: nextSnapshot });
-        return { result, residualBadge };
-      })
-      // 3) 方案 B' 主动复聊触发链:greeting slot.metadata.rechatEnabled 时对该 job 追加 rechat
-      .then(async ({ result, residualBadge }) => {
+        await this.repository.updateSlotRun({ slotRunId: slotRun.id, status: 'running', snapshot: currentSnapshot });
+
         try {
-          await this.#maybeRunRechat(slot, job, now);
+          await this.#maybeRunRechat(slot, item.job, now);
         } catch (e) {
           console.warn(`[toc-automation] rechat after greeting failed: ${e.message}`);
         }
-        return { result, residualBadge };
-      })
-      // 4) 收尾 inbox_drain:残留 badge>0 才新建 drain run(该 run 由 followup-loop 自行 bindTarget)
-      .then(async ({ result, residualBadge }) => {
+
         try {
           await this.inboxDrain.maybeDrainInbox({ residualBadge, now });
         } catch (e) {
           console.warn(`[toc-automation] inbox_drain after run failed: ${e.message}`);
         }
-        return result;
-      })
-      .catch(async (error) => {
-        const latest = await this.repository.findSlotRunById(slotRun.id);
-        await this.repository.updateSlotRun({
-          slotRunId: slotRun.id,
-          status: 'skipped',
-          snapshot: { ...safeJson(latest?.snapshot, snapshot), error: error.message }
-        });
-        throw error;
-      });
+      }
 
+      currentSnapshot = {
+        ...currentSnapshot,
+        finishedAt: new Date().toISOString()
+      };
+      await this.repository.updateSlotRun({ slotRunId: slotRun.id, status: 'completed', snapshot: currentSnapshot });
+      return lastResult || { ok: true };
+    } catch (error) {
+      const latest = await this.repository.findSlotRunById(slotRun.id);
+      await this.repository.updateSlotRun({
+        slotRunId: slotRun.id,
+        status: 'skipped',
+        snapshot: { ...safeJson(latest?.snapshot, currentSnapshot), error: error.message }
+      });
+      throw error;
+    }
+  }
+
+  #markSlotRunJob(snapshot, jobId, patch) {
     return {
-      ok: true,
-      handled: true,
-      runId: started.runId,
-      slotRunId: slotRun.id,
-      jobKey: job.job_key,
-      finished
+      ...snapshot,
+      jobs: (snapshot.jobs || []).map((job) => (
+        Number(job.job_id) === Number(jobId) ? { ...job, ...patch } : job
+      ))
     };
   }
 

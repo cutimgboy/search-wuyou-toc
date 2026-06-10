@@ -83,7 +83,10 @@ class TocAutomationRepository {
       `update plan_slot_runs
           set status = $2,
               snapshot = $3,
-              finished_at = current_timestamp,
+              finished_at = case
+                when $2 in ('completed', 'skipped', 'aborted') then current_timestamp
+                else finished_at
+              end,
               updated_at = current_timestamp
         where id = $1`,
       [slotRunId, status, snapshot]

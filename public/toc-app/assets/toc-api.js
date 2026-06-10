@@ -3042,6 +3042,7 @@
     setText('#asideStatus', running ? '找人中' : '已暂停');
     const slots = plan.item?.slots || [];
     const first = slots[0];
+    let savedAllocs = {};
     if (first) {
       const start = minuteText(first.start_minute);
       const end = minuteText(first.end_minute);
@@ -3060,10 +3061,24 @@
       setText('#limitNum', limit);
       setText('#ringDen', limit);
       setText('#saveStateText', `已加载 ${slots.length} 个计划时段`);
+
+      // 岗位分配:将已保存的 per-job allocation 收集
+      savedAllocs = {};
+      if (first?.jobs?.length) {
+        first.jobs.forEach((j) => {
+          const jobId = j.job_id || j.jobId;
+          if (jobId && Number(j.allocation) > 0) savedAllocs[jobId] = Number(j.allocation);
+        });
+      }
     } else {
       setText('#saveStateText', '还没有计划，保存后写入本机 SQLite');
     }
     const jobItems = Array.isArray(jobsData) ? jobsData : (jobsData.items || []);
+
+    // 岗位分配:渲染列表(有已保存的 allocation 则用,否则默认均分)
+    if (window.__tocSetJobAllocations) {
+      window.__tocSetJobAllocations(jobItems, jobItems.length > 0 ? savedAllocs : {});
+    }
 
     // 今日进度环:真实数据(与 home hydrateHome 同源口径)替换原静态 27/9/5。
     // greeted = 各 job 的 greeted_count 累计(BOSS 回调真实累计);responded/resumes 从 candidates 算。
@@ -3094,17 +3109,22 @@
     });
   }
 
-  // 选出进 plan 的 job 集(active ∩ 前 limit 个)。抽成纯函数:复聊参数写入(scheduleRechatSave)
-  // 复用它,保证「写复聊参数的 job」==「进 greeting slot 的 job」(否则两处 job 集不一致 → 部分岗位
-  // 复聊配置写不到正在跑的 job 上)。
+  // 选出进 plan 的 job 集：有 per-job allocation UI 时只返回 allocation > 0 的岗位。
+  // 复聊参数写入(scheduleRechatSave)也复用它，避免给未分配招呼数的岗位写自动复聊配置。
   function selectPlanJobs(jobs) {
-    const limit = Math.max(1, Number($('#limitSlider')?.value || $('#limitNum')?.textContent || 30));
     const activeJobs = (jobs || []).filter((job) => job.id && !['closed', 'offline'].includes(job.status));
     if (!activeJobs.length) {
       throw new Error('plan_jobs_required');
     }
-    const selectedJobs = activeJobs.slice(0, limit);
-    return selectedJobs;
+    const uiAllocs = (typeof window.__tocGetJobAllocations === 'function')
+      ? window.__tocGetJobAllocations()
+      : null;
+    if (uiAllocs && Object.keys(uiAllocs).length) {
+      const selected = activeJobs.filter((job) => Number(uiAllocs[job.id] || 0) > 0);
+      if (!selected.length) throw new Error('plan_jobs_required');
+      return selected;
+    }
+    return activeJobs;
   }
 
   // 列表 job 行恒为 snake_case boss_encrypt_job_id;camel 仅防御性兜底。
@@ -3137,19 +3157,29 @@
     if (!activeJobs.length) {
       throw new Error('plan_jobs_required');
     }
-    const selectedJobs = activeJobs.slice(0, limit);
-    let remaining = limit;
-    const slotJobs = selectedJobs.map((job, index) => {
-      const jobsLeft = selectedJobs.length - index;
-      const allocation = Math.min(remaining, Math.ceil(remaining / jobsLeft));
-      if (allocation < 1) throw new Error('plan_limit_exhausted');
-      remaining -= allocation;
-      return {
-        jobId: Number(job.id),
-        allocation,
-        position: index
-      };
-    });
+    // 从岗位分配 UI 读取 per-job allocation（用户手动调整的值）
+    const uiAllocs = (typeof window.__tocGetJobAllocations === 'function')
+      ? window.__tocGetJobAllocations()
+      : {};
+    const slotJobs = activeJobs
+      .map((job, index) => {
+        const alloc = Number(uiAllocs[job.id] || 0);
+        // 只包含 allocation > 0 的岗位
+        if (alloc <= 0) return null;
+        return {
+          jobId: Number(job.id),
+          allocation: alloc,
+          position: index
+        };
+      })
+      .filter(Boolean);
+    if (!slotJobs.length) {
+      throw new Error('plan_jobs_required');
+    }
+    const totalAllocation = slotJobs.reduce((sum, job) => sum + Number(job.allocation || 0), 0);
+    if (totalAllocation > limit) {
+      throw new Error('plan_allocation_exceeds_limit');
+    }
     return {
       slotType: 'greeting',
       startMinute,
@@ -3208,7 +3238,9 @@
         setPlanSaveState('saved', `已保存 ${formatClock(new Date())}`);
       } catch (error) {
         console.warn('[toc-api] plan save failed', error);
-        setPlanSaveState('error', error.message === 'plan_jobs_required' ? '请先同步职位，再保存计划' : '保存失败，请稍后重试');
+        setPlanSaveState('error', error.message === 'plan_jobs_required'
+          ? '请先同步职位，再保存计划'
+          : (error.message === 'plan_allocation_exceeds_limit' ? '岗位分配不能超过每日上限' : '保存失败，请稍后重试'));
       }
     }
 
@@ -3222,6 +3254,10 @@
     ['#startTime', '#endTime', '#limitSlider', '#safeSwitch', '#rechatSwitch'].forEach((selector) => {
       const el = $(selector);
       if (el) el.addEventListener('change', () => setTimeout(scheduleSave, 0));
+    });
+    $$('#jobAllocList input[data-job-id]').forEach((el) => {
+      el.addEventListener('input', () => setTimeout(scheduleSave, 0));
+      el.addEventListener('change', () => setTimeout(scheduleSave, 0));
     });
     $$('.day-chip, #weekdaysBtn, #daysAllBtn, #daysNoneBtn').forEach((el) => {
       el.addEventListener('click', () => setTimeout(scheduleSave, 0));

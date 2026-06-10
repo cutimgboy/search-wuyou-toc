@@ -152,6 +152,43 @@ test('TocAutomationService SQLite plan tick runs the current slot once per day',
   });
 });
 
+
+test('TocAutomationService SQLite plan tick runs every allocated job in position order', async () => {
+  await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [
+        { bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' },
+        { bossEncryptJobId: 'job-b', jobKey: 'boss:job-b', jobName: '后端工程师' }
+      ]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [
+        { jobId: 1, allocation: 4, position: 0 },
+        { jobId: 2, allocation: 3, position: 1 }
+      ]
+    });
+
+    const result = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(result.handled, true);
+    await result.finished;
+
+    assert.deepEqual(sourceCalls.map((call) => call.jobKey), ['boss:job-a', 'boss:job-b']);
+    assert.deepEqual(sourceCalls.map((call) => call.targetCount), [4, 3]);
+
+    const slotRuns = await pool.query('select status, snapshot from plan_slot_runs');
+    assert.equal(slotRuns.rows[0].status, 'completed');
+    const snapshot = JSON.parse(slotRuns.rows[0].snapshot);
+    assert.equal(snapshot.jobs.length, 2);
+    assert.deepEqual(snapshot.jobs.map((job) => job.status), ['completed', 'completed']);
+  });
+});
+
 test('TocAutomationService warm-up 延后首个 slot 起跑,延迟期不写 slot_run', async () => {
   await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
     await jobs.upsertJobsBatch({
