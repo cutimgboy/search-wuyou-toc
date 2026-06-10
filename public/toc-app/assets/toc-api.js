@@ -5,7 +5,12 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
   const page = document.body?.dataset?.page || location.pathname.split('/').pop().replace('.html', '');
+  const LOCAL_RUN_REFRESH_INTERVAL_MS = 5000;
   let currentRunExport = null;
+  let homeRunRefreshTimer = null;
+  let homeRunRefreshInFlight = false;
+  let logsRunRefreshTimer = null;
+  let logsRunRefreshInFlight = false;
 
   function html(value) {
     return String(value ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
@@ -401,6 +406,45 @@
     renderUnlock();
   }
 
+  function homeRunsApiPath(reportDate) {
+    return `/api/runs?pageSize=5&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}`;
+  }
+
+  function renderHomeRunRecords(runItems = []) {
+    const firstRun = runItems[0] || null;
+    setText('#liveModal .modal-desc', firstRun
+      ? `本机运行记录 · ${statusLabel(firstRun.status)} · ${firstRun.job_name || firstRun.mode || firstRun.run_key || '自动化任务'}`
+      : '本机运行记录 · 暂无运行记录，发起寻源后会显示最近动作');
+    const tl = $('.tl');
+    if (tl) {
+      tl.innerHTML = runItems.length
+        ? runItems.slice(0, 4).map((r, i) => `
+        <div class="tl-item ${i === 0 && r.status === 'running' ? 'is-now' : ''}">
+          <span class="tl-dot"></span><div class="tl-time">${html(formatDate(r.created_at))}</div>
+          <div class="tl-text"><b>${html(r.job_name || r.mode || '任务')}</b> · ${html(statusLabel(r.status))} · ${Number(r.event_count || 0)} 条事件</div>
+        </div>`).join('')
+        : '<div class="empty"><h3>暂无运行记录</h3><p>发起真实寻源或同步职位后，本机运行事件会显示在这里。</p></div>';
+    }
+  }
+
+  async function refreshHomeRunRecords(reportDate) {
+    if (!reportDate || homeRunRefreshInFlight) return;
+    homeRunRefreshInFlight = true;
+    try {
+      const runs = await api(homeRunsApiPath(reportDate));
+      renderHomeRunRecords(runs.items || []);
+    } catch (error) {
+      console.warn('[toc-api] home run records refresh failed', error);
+    } finally {
+      homeRunRefreshInFlight = false;
+    }
+  }
+
+  function startHomeRunAutoRefresh(reportDate) {
+    if (page !== 'report' || homeRunRefreshTimer) return;
+    homeRunRefreshTimer = setInterval(refreshHomeRunRecords, LOCAL_RUN_REFRESH_INTERVAL_MS, reportDate);
+  }
+
   async function hydrateHome() {
     if (!$('#candList')) return;
     const reportDate = formatLocalDate(new Date());
@@ -408,7 +452,7 @@
       api('/api/runtime-state/me'),
       api(`/api/candidates?dateField=created_at&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}&pageSize=100`),
       api('/api/jobs'),
-      api(`/api/runs?pageSize=5&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}`),
+      api(homeRunsApiPath(reportDate)),
       api(`/api/toc/report-stats?date=${encodeURIComponent(reportDate)}`),
       getTocStatus()
     ]);
@@ -535,20 +579,8 @@
     if (candEmpty) candEmpty.hidden = candItems.length > 0 || todayCandidates > 0;
     if (candList) candList.hidden = candItems.length === 0 && todayCandidates === 0;
     if (newBadge) newBadge.hidden = todayCandidates === 0;
-    const firstRun = runItems[0] || null;
-    setText('#liveModal .modal-desc', firstRun
-      ? `本机运行记录 · ${statusLabel(firstRun.status)} · ${firstRun.job_name || firstRun.mode || firstRun.run_key || '自动化任务'}`
-      : '本机运行记录 · 暂无运行记录，发起寻源后会显示最近动作');
-    const tl = $('.tl');
-    if (tl) {
-      tl.innerHTML = runItems.length
-        ? runItems.slice(0, 4).map((r, i) => `
-        <div class="tl-item ${i === 0 && r.status === 'running' ? 'is-now' : ''}">
-          <span class="tl-dot"></span><div class="tl-time">${html(formatDate(r.created_at))}</div>
-          <div class="tl-text"><b>${html(r.job_name || r.mode || '任务')}</b> · ${html(statusLabel(r.status))} · ${Number(r.event_count || 0)} 条事件</div>
-        </div>`).join('')
-        : '<div class="empty"><h3>暂无运行记录</h3><p>发起真实寻源或同步职位后，本机运行事件会显示在这里。</p></div>';
-    }
+    renderHomeRunRecords(runItems);
+    startHomeRunAutoRefresh(reportDate);
     const allCandidatesLink = $('a[href="candidates.html"][style*="margin-inline"]');
     if (allCandidatesLink) {
       const icon = allCandidatesLink.querySelector('svg')?.outerHTML || '';
@@ -3427,22 +3459,54 @@
     const selectedRun = selectInitialLogRun(items);
     setText('#runCount', `${items.length} 条`);
     updateLogTypeCounts(items);
-    const scroll = $('#runScroll');
-    if (scroll) {
-      scroll.innerHTML = '<div class="run-day-label">本机运行记录</div>' + items.map((r) => {
-        const active = String(r.id) === String(selectedRun?.id);
-        return `<button class="run-card ${active ? 'is-active' : ''}" type="button" data-run-id="${r.id}" aria-selected="${active}"><div class="run-top"><span class="badge ${badgeClass(r.status)}">${html(statusLabel(r.status))}</span><span class="run-time">${html(formatDate(r.created_at))}</span></div><div class="run-job">${html(runCardLabel(r))}</div><div class="run-summary"><span class="num-strong">${Number(r.event_count || 0)}</span> 事件 · <span class="num-strong">${Number(r.candidate_count || 0)}</span> 候选人</div></button>`;
-      }).join('') || '<div class="empty"><h3>暂无运行记录</h3><p>BOSS 自动化回调后会显示在这里。</p></div>';
-      scroll.addEventListener('click', async (event) => {
-        const card = event.target.closest('[data-run-id]');
-        if (!card) return;
-        $$('.run-card', scroll).forEach((el) => el.classList.toggle('is-active', el === card));
-        $$('.run-card', scroll).forEach((el) => el.setAttribute('aria-selected', String(el === card)));
-        await renderRunDetail(card.dataset.runId);
-      });
-    }
+    renderLogsRunList(items, selectedRun);
     if (selectedRun) await renderRunDetail(selectedRun.id);
     wireLogsStopRun();
+    startLogsRunAutoRefresh();
+  }
+
+  function renderLogsRunList(items = [], selectedRun = null) {
+    setText('#runCount', `${items.length} 条`);
+    updateLogTypeCounts(items);
+    const scroll = $('#runScroll');
+    if (scroll) {
+      scroll.innerHTML = '<div class="run-day-label">本机运行记录</div>' + (items.map((r) => {
+        const active = String(r.id) === String(selectedRun?.id);
+        return `<button class="run-card ${active ? 'is-active' : ''}" type="button" data-run-id="${r.id}" aria-selected="${active}"><div class="run-top"><span class="badge ${badgeClass(r.status)}">${html(statusLabel(r.status))}</span><span class="run-time">${html(formatDate(r.created_at))}</span></div><div class="run-job">${html(runCardLabel(r))}</div><div class="run-summary"><span class="num-strong">${Number(r.event_count || 0)}</span> 事件 · <span class="num-strong">${Number(r.candidate_count || 0)}</span> 候选人</div></button>`;
+      }).join('') || '<div class="empty"><h3>暂无运行记录</h3><p>BOSS 自动化回调后会显示在这里。</p></div>');
+      if (!scroll.dataset.tocRunClickBound) {
+        scroll.dataset.tocRunClickBound = '1';
+        scroll.addEventListener('click', async (event) => {
+          const card = event.target.closest('[data-run-id]');
+          if (!card) return;
+          $$('.run-card', scroll).forEach((el) => el.classList.toggle('is-active', el === card));
+          $$('.run-card', scroll).forEach((el) => el.setAttribute('aria-selected', String(el === card)));
+          await renderRunDetail(card.dataset.runId);
+        });
+      }
+    }
+  }
+
+  async function refreshLogsRunRecords() {
+    if (logsRunRefreshInFlight) return;
+    logsRunRefreshInFlight = true;
+    try {
+      const runs = await api('/api/runs?pageSize=50');
+      const items = runs.items || [];
+      const activeRunId = $('.run-card.is-active')?.dataset.runId || '';
+      const selectedRun = items.find((item) => String(item.id) === String(activeRunId)) || selectInitialLogRun(items);
+      renderLogsRunList(items, selectedRun);
+      if (selectedRun) await renderRunDetail(selectedRun.id);
+    } catch (error) {
+      console.warn('[toc-api] logs run records refresh failed', error);
+    } finally {
+      logsRunRefreshInFlight = false;
+    }
+  }
+
+  function startLogsRunAutoRefresh() {
+    if (page !== 'logs' || logsRunRefreshTimer) return;
+    logsRunRefreshTimer = setInterval(refreshLogsRunRecords, LOCAL_RUN_REFRESH_INTERVAL_MS);
   }
 
   function selectInitialLogRun(items = []) {

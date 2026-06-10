@@ -747,13 +747,26 @@ test('TOC home auto-run switch uses runtime-state API and suppresses prototype t
 
 test('TOC home live timeline never leaves prototype people or job names when no run exists', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const homeRunSection = apiScript.slice(apiScript.indexOf('function renderHomeRunRecords'), apiScript.indexOf('async function hydrateHome'));
+
+  assert.ok(homeRunSection.includes("#liveModal .modal-desc"));
+  assert.ok(homeRunSection.includes('本机运行记录'));
+  assert.ok(homeRunSection.includes('暂无运行记录'));
+  assert.ok(homeRunSection.includes('runItems.length'));
+  assert.doesNotMatch(homeRunSection, /张磊|陈晓|Java 后端开发/);
+});
+
+test('TOC home run timeline auto-refreshes local run records after initial hydration', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
 
-  assert.ok(homeSection.includes("'#liveModal .modal-desc'"));
-  assert.ok(homeSection.includes('本机运行记录'));
-  assert.ok(homeSection.includes('暂无运行记录'));
-  assert.ok(homeSection.includes('runItems.length'));
-  assert.doesNotMatch(homeSection, /张磊|陈晓|Java 后端开发/);
+  assert.ok(apiScript.includes('let homeRunRefreshTimer'));
+  assert.ok(apiScript.includes('function renderHomeRunRecords'));
+  assert.ok(apiScript.includes('function startHomeRunAutoRefresh'));
+  assert.ok(homeSection.includes('renderHomeRunRecords(runItems);'));
+  assert.ok(homeSection.includes('startHomeRunAutoRefresh(reportDate);'));
+  assert.ok(apiScript.includes('/api/runs?pageSize=5&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}'));
+  assert.ok(apiScript.includes('setInterval(refreshHomeRunRecords'));
 });
 
 test('TOC home candidate preview hydration overrides prototype empty state', () => {
@@ -791,7 +804,8 @@ test('TOC home report hydrates only the current local date', () => {
   assert.ok(homeSection.includes('const reportDate = formatLocalDate(new Date())'));
   assert.ok(homeSection.includes('/api/toc/report-stats?date=${encodeURIComponent(reportDate)}'));
   assert.ok(homeSection.includes('/api/candidates?dateField=created_at&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}'));
-  assert.ok(homeSection.includes('/api/runs?pageSize=5&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}'));
+  assert.ok(homeSection.includes('api(homeRunsApiPath(reportDate))'));
+  assert.ok(apiScript.includes('/api/runs?pageSize=5&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}'));
   assert.equal(homeSection.includes("api('/api/candidates?pageSize=6')"), false);
   assert.equal(homeSection.includes("api('/api/runs?pageSize=5')"), false);
 });
@@ -993,6 +1007,20 @@ test('TOC logs type filter counts are hydrated from real run records', () => {
   assert.ok(apiScript.includes('function updateLogTypeCounts'));
   assert.ok(logsSection.includes('updateLogTypeCounts(items);'));
   assert.ok(apiScript.includes("setText('#runTypeAllCount', String(items.length));"));
+});
+
+test('TOC logs page auto-refreshes run list and selected run detail without duplicate click binding', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const logsSection = apiScript.slice(apiScript.indexOf('async function hydrateLogs'), apiScript.indexOf('async function boot'));
+
+  assert.ok(apiScript.includes('let logsRunRefreshTimer'));
+  assert.ok(apiScript.includes('let logsRunRefreshInFlight'));
+  assert.ok(apiScript.includes('function renderLogsRunList'));
+  assert.ok(apiScript.includes('function startLogsRunAutoRefresh'));
+  assert.ok(logsSection.includes('renderLogsRunList(items, selectedRun);'));
+  assert.ok(logsSection.includes('startLogsRunAutoRefresh();'));
+  assert.ok(apiScript.includes('setInterval(refreshLogsRunRecords'));
+  assert.ok(apiScript.includes('scroll.dataset.tocRunClickBound'));
 });
 
 test('TOC logs raw-record modal uses real local actions instead of close-only fake buttons', () => {
