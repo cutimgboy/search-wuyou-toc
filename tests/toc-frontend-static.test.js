@@ -1196,3 +1196,34 @@ test('TOC API hydrates shared shell data from toc status on every app page', () 
   assert.ok(shellSection.includes('applySettingsNickname'));
   assert.ok(bootSection.includes('await hydrateShellStatus();'));
 });
+
+test('TOC jobs filter modal persists the full recommend_filters set aligned with the legacy schema', () => {
+  const jobs = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/jobs.html'), 'utf8');
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+
+  // 内联脚本暴露 TocJobFilters 集成口,含 collect / hydrate
+  assert.match(jobs, /window\.TocJobFilters\s*=/);
+  assert.match(jobs, /function collectRecommendFilters\(\)/);
+  assert.match(jobs, /function hydrateRecommendFilters\(/);
+  assert.match(jobs, /collect:\s*collectRecommendFilters/);
+  assert.match(jobs, /hydrate:\s*hydrateRecommendFilters/);
+  // 组名 jobHop → schema 键 jobHopFrequency 改名落实
+  assert.match(jobs, /jobHopFrequency:\s*activeSingle\("jobHop"\)/);
+  // 本地初筛 DOM→键映射保留既有 id
+  assert.match(jobs, /expectCityWhitelist:\s*kwTagTexts\("cityKwField"\)/);
+  assert.match(jobs, /expectPositionWhitelist:\s*kwTagTexts\("positionKwField"\)/);
+  assert.match(jobs, /listPrefilterLlmPrompt:\s*listPrompt\s*\?\s*listPrompt\.value\.trim\(\)/);
+
+  // toc-api 保存会 PATCH recommend-filters,且回填读 recommend_filters
+  assert.match(apiScript, /\/recommend-filters/);
+  assert.match(apiScript, /recommendFilters:\s*collectedFilters/);
+  assert.match(apiScript, /window\.TocJobFilters\.hydrate\(/);
+  assert.match(apiScript, /window\.TocJobFilters\.defaults\(\)/);
+
+  // 静默收窄默认已移除:本科 / 211 不再预勾
+  assert.doesNotMatch(jobs, /chip is-active" data-value="本科"/);
+  assert.doesNotMatch(jobs, /chip is-active" data-value="211"/);
+  // 城市种子标签 上海 / 杭州 已移除
+  assert.doesNotMatch(jobs, /kw-tag" data-kw>上海/);
+  assert.doesNotMatch(jobs, /kw-tag" data-kw>杭州/);
+});

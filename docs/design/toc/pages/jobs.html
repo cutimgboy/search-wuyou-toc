@@ -962,18 +962,6 @@
               </div>
             </details>
 
-            <div class="field">
-              <label class="field-label" for="aiThreshold">跟进哪几级</label>
-              <div class="slider-row">
-                <select class="select" id="aiThreshold" aria-label="跟进哪几级" style="width:240px">
-                  <option value="A">只跟进 A 级（AI 评为最优）</option>
-                  <option value="B" selected>跟进 A+B 级（推荐 · 质量和数量兼顾）</option>
-                  <option value="C">A/B/C 全跟进（不依赖 AI 做筛选）</option>
-                </select>
-              </div>
-              <span class="field-hint" style="margin-top:var(--space-2)">只对 AI 评到 <strong id="aiThresholdEcho" class="text-accent">A+B 级</strong> 的人自动要简历、帮你跟进。要求越高越省你时间，但联系到的人会少一些。</span>
-            </div>
-
             <div class="banner banner-info" style="margin-top:var(--space-4)">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
               <div class="banner-body">
@@ -1361,21 +1349,12 @@
     wireKwField("cityKwField", "cityKwInput", false);
     wireKwField("positionKwField", "positionKwInput", false);
 
-    /* 9. D 层:AI 开关启用/禁用字段集 + 阈值选择 ───────────────────── */
+    /* 9. D 层:AI 开关启用/禁用字段集 ───────────────────── */
     const aiEnable   = document.getElementById("aiEnable");
     const aiFieldset = document.getElementById("aiFieldset");
     function syncAi() { aiFieldset.classList.toggle("ai-disabled", !aiEnable.checked); }
     aiEnable.addEventListener("change", syncAi);
     syncAi();
-
-    const aiThr = document.getElementById("aiThreshold");
-    const echo  = document.getElementById("aiThresholdEcho");
-    if (aiThr && echo) {
-      const TIER_TEXT = { A: "A 级", B: "A+B 级", C: "A/B/C 级（全部）" };
-      aiThr.addEventListener("change", function () {
-        echo.textContent = TIER_TEXT[aiThr.value] || "A/B 级";
-      });
-    }
 
     /* 9b. isSchoolDisabled：低学历禁用院校（与 BOSS 平台限制一致）─────── */
     var LOW_DEGREE_VALUES = ['初中及以下', '中专/中技', '高中', '大专'];

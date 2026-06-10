@@ -674,6 +674,13 @@
         setText('#filterJobName', job.job_name || button.dataset.jobName || '职位');
         const prompt = $('#aiPrompt');
         if (prompt) prompt.value = job.custom_requirement || defaultJobPrompt(job);
+        // 回填 BOSS 推荐筛选 + 本地初筛字段。recommend_filters 是 SQLite text 列(JSON 字符串/
+        // null/已是对象),hydrate 前容错 JSON.parse;未配置或解析失败 → 中性默认,保证切换职位干净。
+        if (window.TocJobFilters) {
+          let parsed = job.recommend_filters;
+          if (typeof parsed === 'string') { try { parsed = JSON.parse(parsed); } catch (_) { parsed = null; } }
+          window.TocJobFilters.hydrate(parsed && typeof parsed === 'object' ? parsed : window.TocJobFilters.defaults());
+        }
         const error = $('#saveError');
         if (error) error.hidden = true;
         if (window.AppShell?.openModal) window.AppShell.openModal('filterModal');
@@ -707,6 +714,16 @@
           body: JSON.stringify({ customRequirement })
         });
         const updated = result.item || result;
+        // 主保存:整组 recommend_filters 落库(对齐原有端 saveJobRecommendFilters)。失败走下方 catch
+        // 报「保存失败」。仅当内联集成口已就绪时执行(防御 toc-api 先于内联脚本加载的极端时序)。
+        let collectedFilters = null;
+        if (window.TocJobFilters) {
+          collectedFilters = window.TocJobFilters.collect();
+          await api(`/api/jobs/${encodeURIComponent(bossJobId)}/recommend-filters`, {
+            method: 'PATCH',
+            body: JSON.stringify({ recommendFilters: collectedFilters })
+          });
+        }
         // jobs 第5步「拿到人之后」交互方式 → sourcing_customization.interactionTypes(与 custom-requirement
         // 不同 store;失败只 warn,不回滚已存的 custom-requirement 成功态)。followup-loop 默认 ['request_resume']。
         try {
@@ -723,7 +740,11 @@
           console.warn('[toc-api] save interactionTypes failed', interactionErr);
         }
         const job = modal._tocJobsById?.get(bossJobId);
-        if (job) job.custom_requirement = updated.custom_requirement ?? customRequirement;
+        if (job) {
+          job.custom_requirement = updated.custom_requirement ?? customRequirement;
+          // 写回本地缓存,重开 Modal 时 hydrate 能拿到刚保存的筛选项。
+          if (collectedFilters) job.recommend_filters = collectedFilters;
+        }
         if (saveLabel) saveLabel.textContent = '已保存到本机';
         setTimeout(() => {
           if (window.AppShell?.closeModal) window.AppShell.closeModal(modal);

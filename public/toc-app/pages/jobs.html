@@ -528,9 +528,9 @@
           </div>
 
           <div class="filter-group">
-            <div class="fg-head"><span class="fg-title">学历要求</span><span class="fg-count" data-count-for="degree">已选 1</span></div>
+            <div class="fg-head"><span class="fg-title">学历要求</span><span class="fg-count" data-count-for="degree">不限</span></div>
             <div class="chip-row" data-chip-group="degree">
-              <button type="button" class="chip is-active" data-value="本科">本科</button>
+              <button type="button" class="chip" data-value="本科">本科</button>
               <button type="button" class="chip" data-value="初中及以下">初中及以下</button>
               <button type="button" class="chip" data-value="中专/中技">中专/中技</button>
               <button type="button" class="chip" data-value="高中">高中</button>
@@ -541,10 +541,10 @@
           </div>
 
           <div class="filter-group">
-            <div class="fg-head"><span class="fg-title">经验要求</span><span class="fg-count" data-count-for="experience">已选 2</span></div>
+            <div class="fg-head"><span class="fg-title">经验要求</span><span class="fg-count" data-count-for="experience">不限</span></div>
             <div class="chip-row" data-chip-group="experience">
-              <button type="button" class="chip is-active" data-value="3-5年">3–5 年</button>
-              <button type="button" class="chip is-active" data-value="5-10年">5–10 年</button>
+              <button type="button" class="chip" data-value="3-5年">3–5 年</button>
+              <button type="button" class="chip" data-value="5-10年">5–10 年</button>
               <button type="button" class="chip" data-value="在校/应届">在校/应届</button>
               <button type="button" class="chip" data-value="1年以内">1 年以内</button>
               <button type="button" class="chip" data-value="1-3年">1–3 年</button>
@@ -569,9 +569,9 @@
 
           <!-- ── 院校与背景 ── -->
           <div class="filter-group">
-            <div class="fg-head"><span class="fg-title">院校要求</span><span class="fg-count" data-count-for="school">已选 1</span></div>
+            <div class="fg-head"><span class="fg-title">院校要求</span><span class="fg-count" data-count-for="school">不限</span></div>
             <div class="chip-row" data-chip-group="school">
-              <button type="button" class="chip is-active" data-value="211">211</button>
+              <button type="button" class="chip" data-value="211">211</button>
               <button type="button" class="chip" data-value="985">985</button>
               <button type="button" class="chip" data-value="双一流院校">双一流院校</button>
               <button type="button" class="chip" data-value="留学">留学</button>
@@ -614,9 +614,9 @@
           </div>
 
           <div class="filter-group">
-            <div class="fg-head"><span class="fg-title">求职意向</span><span class="fg-count" data-count-for="jobIntent">已选 1</span></div>
+            <div class="fg-head"><span class="fg-title">求职意向</span><span class="fg-count" data-count-for="jobIntent">不限</span></div>
             <div class="chip-row" data-chip-group="jobIntent">
-              <button type="button" class="chip is-active" data-value="离职-随时到岗">离职-随时到岗</button>
+              <button type="button" class="chip" data-value="离职-随时到岗">离职-随时到岗</button>
               <button type="button" class="chip" data-value="在职-考虑机会">在职-考虑机会</button>
               <button type="button" class="chip" data-value="在职-月内到岗">在职-月内到岗</button>
               <button type="button" class="chip" data-value="在职-暂不考虑">在职-暂不考虑</button>
@@ -653,11 +653,9 @@
           <div class="filter-group">
             <div class="fg-head"><span class="fg-title">期望工作地</span></div>
             <div class="kw-field" id="cityKwField">
-              <span class="kw-tag" data-kw>上海 <button type="button" aria-label="删除 上海"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span>
-              <span class="kw-tag" data-kw>杭州 <button type="button" aria-label="删除 杭州"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span>
               <input type="text" id="cityKwInput" placeholder="输入城市名后回车…" aria-label="添加期望城市" />
             </div>
-            <span class="field-hint" style="margin-top:var(--space-1)">留空 = 不限制。在候选人卡片「期望城市」字段做精确匹配。</span>
+            <span class="field-hint" style="margin-top:var(--space-1)">留空 = 不限制。与候选人「期望城市」精确匹配;选某市自动覆盖其下辖区/县(如选『北京』含『西城区』);候选人未填城市则不淘汰。</span>
           </div>
 
           <div class="filter-group">
@@ -665,7 +663,7 @@
             <div class="kw-field" id="positionKwField">
               <input type="text" id="positionKwInput" placeholder="输入岗位关键词后回车…" aria-label="添加期望岗位" />
             </div>
-            <span class="field-hint" style="margin-top:var(--space-1)">留空 = 不限制。在候选人卡片文本中做子串匹配。</span>
+            <span class="field-hint" style="margin-top:var(--space-1)">留空 = 不限制。在候选人『期望岗位』字段做子串匹配(大小写不敏感,字段为空时不过滤)。</span>
           </div>
 
           <div class="filter-group">
@@ -719,18 +717,6 @@
                 <span class="field-hint">这是系统自动生成的标准，你可以改成自己的口径。变量 {{职位}} {{城市}} 会在运行时自动替换。</span>
               </div>
             </details>
-
-            <div class="field">
-              <label class="field-label" for="aiThreshold">跟进哪几级</label>
-              <div class="slider-row">
-                <select class="select" id="aiThreshold" aria-label="跟进哪几级" style="width:240px">
-                  <option value="A">只跟进 A 级（AI 评为最优）</option>
-                  <option value="B" selected>跟进 A+B 级（推荐 · 质量和数量兼顾）</option>
-                  <option value="C">A/B/C 全跟进（不依赖 AI 做筛选）</option>
-                </select>
-              </div>
-              <span class="field-hint" style="margin-top:var(--space-2)">只对 AI 评到 <strong id="aiThresholdEcho" class="text-accent">A+B 级</strong> 的人自动要简历、帮你跟进。要求越高越省你时间，但联系到的人会少一些。</span>
-            </div>
 
             <div class="banner banner-info" style="margin-top:var(--space-4)">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
@@ -1032,6 +1018,29 @@
     });
 
     /* 7. Modal 内 chip 切换（多选 + 单选）+ 计数 + 完成度点同步 ────────── */
+    /* 7a. 动态毕业年份桶:照搬原有端 getExperienceGradYearOptions() 的取年算法,
+       在 experience 组「在校/应届」与「1年以内」之间注入 3 个 chip。必须在下方
+       [data-chip-group] 绑定监听之前插入,确保这些 chip 也获得点击监听与计数。 */
+    (function injectGradYearChips() {
+      var expGroup = document.querySelector('[data-chip-group="experience"]');
+      if (!expGroup) return;
+      var yy = new Date().getFullYear() % 100;
+      var last = String((yy + 99) % 100).padStart(2, "0");
+      var cur = String(yy).padStart(2, "0");
+      var gradValues = [last + "年毕业", cur + "年毕业", cur + "年后毕业"];
+      // 锚点:第一个「1年以内」chip;若缺失则追加到末尾
+      var anchor = expGroup.querySelector('.chip[data-value="1年以内"]');
+      gradValues.forEach(function (v) {
+        var chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "chip";
+        chip.setAttribute("data-value", v);
+        chip.textContent = v;
+        if (anchor) expGroup.insertBefore(chip, anchor);
+        else expGroup.appendChild(chip);
+      });
+    })();
+
     function setTabDone(tabKey, state) {
       const tab = document.querySelector('.filter-tabs .tab[data-tab="' + tabKey + '"]');
       if (tab) tab.setAttribute("data-done", state); // yes / warn / no
@@ -1047,9 +1056,29 @@
       const hasAny = hasDegree || hasExp || hasSchool;
       setTabDone("A", hasAny ? "yes" : "warn");
     }
+    // 计数:单选显示选中 label 否则「不限」;多选显示「已选 N」否则「不限」。
+    // 点击处理器与 hydrate 共用,确保两条路径文案一致。
+    function updateGroupCounter(group) {
+      if (!group) return;
+      const key = group.getAttribute("data-chip-group");
+      const counter = document.querySelector('[data-count-for="' + key + '"]');
+      if (!counter) return;
+      const isSingle = group.hasAttribute("data-single");
+      if (isSingle) {
+        const active = group.querySelector(".chip.is-active");
+        counter.textContent = active && active.getAttribute("data-value") !== ""
+          ? active.textContent.trim()
+          : "不限";
+      } else {
+        const n = group.querySelectorAll(".chip.is-active").length;
+        counter.textContent = n > 0 ? "已选 " + n : "不限";
+      }
+    }
+    function refreshAllCounters() {
+      document.querySelectorAll("[data-chip-group]").forEach(updateGroupCounter);
+    }
     document.querySelectorAll("[data-chip-group]").forEach(function (group) {
       const key     = group.getAttribute("data-chip-group");
-      const counter = document.querySelector('[data-count-for="' + key + '"]');
       const isSingle = group.hasAttribute("data-single");
       group.querySelectorAll(".chip").forEach(function (chip) {
         chip.addEventListener("click", function () {
@@ -1058,20 +1087,10 @@
             const wasActive = chip.classList.contains("is-active");
             group.querySelectorAll(".chip.is-active").forEach(function (c) { c.classList.remove("is-active"); });
             if (!wasActive) chip.classList.add("is-active");
-            // Update counter to show selected label or "不限"
-            if (counter) {
-              const active = group.querySelector(".chip.is-active");
-              counter.textContent = active && active.getAttribute("data-value") !== ""
-                ? active.textContent.trim()
-                : "不限";
-            }
           } else {
             chip.classList.toggle("is-active");
-            if (counter) {
-              const n = group.querySelectorAll(".chip.is-active").length;
-              counter.textContent = n > 0 ? "已选 " + n : "不限";
-            }
           }
+          updateGroupCounter(group);
           // 刷新 A 步完成度
           if (key === "degree" || key === "experience" || key === "school") {
             refreshADone();
@@ -1119,21 +1138,14 @@
     wireKwField("cityKwField", "cityKwInput", false);
     wireKwField("positionKwField", "positionKwInput", false);
 
-    /* 9. D 层:AI 开关启用/禁用字段集 + 阈值选择 ───────────────────── */
+    /* 9. D 层:AI 开关启用/禁用字段集 ─────────────────────
+       注:aiEnable(AI 总开关)暂不持久化 —— 经核实 ai_filter_config 无可写端点,
+       持久化将属凭空创造,故仅保留 UI 现状,待后端支持。 */
     const aiEnable   = document.getElementById("aiEnable");
     const aiFieldset = document.getElementById("aiFieldset");
     function syncAi() { aiFieldset.classList.toggle("ai-disabled", !aiEnable.checked); }
     aiEnable.addEventListener("change", syncAi);
     syncAi();
-
-    const aiThr = document.getElementById("aiThreshold");
-    const echo  = document.getElementById("aiThresholdEcho");
-    if (aiThr && echo) {
-      const TIER_TEXT = { A: "A 级", B: "A+B 级", C: "A/B/C 级（全部）" };
-      aiThr.addEventListener("change", function () {
-        echo.textContent = TIER_TEXT[aiThr.value] || "A/B 级";
-      });
-    }
 
     /* 9b. isSchoolDisabled：低学历禁用院校（与 BOSS 平台限制一致）─────── */
     var LOW_DEGREE_VALUES = ['初中及以下', '中专/中技', '高中', '大专'];
@@ -1202,6 +1214,176 @@
       });
       applySchoolDisabledState();
     }
+
+    /* 9f. recommend_filters 收集 / 回填 ── 与原有端 schema 逐字对齐 ──────
+       权威 schema = public/app.js getDefaultRecommendFilters()。组名→键唯一改名:
+       chip-group "jobHop" → 写入键 "jobHopFrequency"。本地初筛 DOM→键见下。 */
+    var MULTI_GROUPS = { jobIntent: 1, degree: 1, experience: 1, school: 1 };
+    // 单选/字符串/标签型 chip 组(取 active 的 data-value 或空串)
+    var SINGLE_GROUPS = { activity: 1, gender: 1, notViewed: 1, notExchanged: 1, salary: 1, jobHop: 1 };
+
+    function recommendFilterDefaults() {
+      return {
+        ageMin: 16,
+        ageMax: 99,
+        activity: '',
+        gender: '',
+        notViewed: '',
+        notExchanged: '',
+        school: [],
+        firstDegreeOnly: false,
+        jobHopFrequency: '',
+        jobIntent: [],
+        degree: [],
+        salary: '',
+        experience: [],
+        expectCityWhitelist: [],
+        expectPositionWhitelist: [],
+        listPrefilterLlmPrompt: ''
+      };
+    }
+
+    function chipGroupEl(key) { return document.querySelector('[data-chip-group="' + key + '"]'); }
+    function activeSingle(key) {
+      var g = chipGroupEl(key);
+      var a = g ? g.querySelector(".chip.is-active") : null;
+      return a ? (a.getAttribute("data-value") || "") : "";
+    }
+    function activeMulti(key) {
+      var g = chipGroupEl(key);
+      if (!g) return [];
+      return Array.from(g.querySelectorAll(".chip.is-active"))
+        .map(function (c) { return c.getAttribute("data-value") || ""; })
+        .filter(function (v) { return v !== ""; });
+    }
+    function kwTagTexts(fieldId) {
+      var field = document.getElementById(fieldId);
+      if (!field) return [];
+      return Array.from(field.querySelectorAll(".kw-tag")).map(function (tag) {
+        // tag 文本含尾部删除按钮,取首个文本节点
+        var t = "";
+        tag.childNodes.forEach(function (n) {
+          if (n.nodeType === 3) t += n.textContent;
+        });
+        return t.trim();
+      }).filter(Boolean);
+    }
+
+    function collectRecommendFilters() {
+      var ageMin = ageMinInput ? Number(ageMinInput.value) : 16;
+      var ageMax = ageMaxInput ? Number(ageMaxInput.value) : 99;
+      if (!Number.isFinite(ageMin)) ageMin = 16;
+      if (!Number.isFinite(ageMax)) ageMax = 99;
+      var listPrompt = document.getElementById("listLlmPrompt");
+      return {
+        ageMin: ageMin,
+        ageMax: ageMax,
+        activity: activeSingle("activity"),
+        gender: activeSingle("gender"),
+        notViewed: activeSingle("notViewed"),
+        notExchanged: activeSingle("notExchanged"),
+        school: activeMulti("school"),
+        firstDegreeOnly: !!(fdCheckbox && fdCheckbox.checked),
+        jobHopFrequency: activeSingle("jobHop"),
+        jobIntent: activeMulti("jobIntent"),
+        degree: activeMulti("degree"),
+        salary: activeSingle("salary"),
+        experience: activeMulti("experience"),
+        expectCityWhitelist: kwTagTexts("cityKwField"),
+        expectPositionWhitelist: kwTagTexts("positionKwField"),
+        listPrefilterLlmPrompt: listPrompt ? listPrompt.value.trim() : ""
+      };
+    }
+
+    function setSingleGroup(key, value) {
+      var g = chipGroupEl(key);
+      if (!g) return;
+      g.querySelectorAll(".chip.is-active").forEach(function (c) { c.classList.remove("is-active"); });
+      var v = value || "";
+      var match = Array.from(g.querySelectorAll(".chip")).find(function (c) {
+        return (c.getAttribute("data-value") || "") === v;
+      });
+      if (match && v !== "") match.classList.add("is-active");
+    }
+    function setMultiGroup(key, values) {
+      var g = chipGroupEl(key);
+      if (!g) return;
+      g.querySelectorAll(".chip.is-active").forEach(function (c) { c.classList.remove("is-active"); });
+      var list = Array.isArray(values) ? values : [];
+      list.forEach(function (v) {
+        var match = Array.from(g.querySelectorAll(".chip")).find(function (c) {
+          return (c.getAttribute("data-value") || "") === v;
+        });
+        if (match) match.classList.add("is-active");
+      });
+    }
+    function clearKwField(fieldId) {
+      var field = document.getElementById(fieldId);
+      if (!field) return;
+      field.querySelectorAll(".kw-tag").forEach(function (t) { t.remove(); });
+    }
+    function fillKwField(fieldId, inputId, values) {
+      clearKwField(fieldId);
+      var field = document.getElementById(fieldId);
+      var input = document.getElementById(inputId);
+      if (!field || !input) return;
+      (Array.isArray(values) ? values : []).forEach(function (raw) {
+        var text = String(raw == null ? "" : raw).trim();
+        if (!text) return;
+        var tag = document.createElement("span");
+        tag.className = "kw-tag";
+        tag.setAttribute("data-kw", "");
+        tag.innerHTML = text.replace(/</g, "&lt;") +
+          ' <button type="button" aria-label="删除 ' + text.replace(/"/g, "") + '"' +
+          '><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>';
+        field.insertBefore(tag, input);
+      });
+    }
+
+    function hydrateRecommendFilters(rf) {
+      var d = recommendFilterDefaults();
+      var f = (rf && typeof rf === "object") ? rf : d;
+      // 1) 先复位:清空所有 recommend_filters chip 组的 is-active、清空 kw-tag、复位 age/textarea/checkbox。
+      //    排除 actions 组(跟进动作走 sourcing_customization 独立 store,不归 recommend_filters)。
+      document.querySelectorAll('[data-chip-group]:not([data-chip-group="actions"]) .chip.is-active')
+        .forEach(function (c) { c.classList.remove("is-active"); });
+      clearKwField("cityKwField");
+      clearKwField("positionKwField");
+      if (ageMinInput) ageMinInput.value = (f.ageMin == null ? d.ageMin : f.ageMin);
+      if (ageMaxInput) ageMaxInput.value = (f.ageMax == null ? d.ageMax : f.ageMax);
+      var listPrompt = document.getElementById("listLlmPrompt");
+      if (listPrompt) listPrompt.value = f.listPrefilterLlmPrompt || "";
+      if (fdCheckbox) fdCheckbox.checked = !!f.firstDegreeOnly;
+
+      // 2) 按 rf 逐字段设置(缺字段用默认)
+      setSingleGroup("activity", f.activity || "");
+      setSingleGroup("gender", f.gender || "");
+      setSingleGroup("notViewed", f.notViewed || "");
+      setSingleGroup("notExchanged", f.notExchanged || "");
+      setSingleGroup("salary", f.salary || "");
+      setSingleGroup("jobHop", f.jobHopFrequency || ""); // 组名 jobHop → 键 jobHopFrequency
+      setMultiGroup("school", f.school || []);
+      setMultiGroup("jobIntent", f.jobIntent || []);
+      setMultiGroup("degree", f.degree || []);
+      setMultiGroup("experience", f.experience || []);
+      fillKwField("cityKwField", "cityKwInput", f.expectCityWhitelist || []);
+      fillKwField("positionKwField", "positionKwInput", f.expectPositionWhitelist || []);
+
+      // 3) 派生态一致
+      refreshAllCounters();
+      applySchoolDisabledState();
+      updateFirstDegreeRow();
+      updateAgeDisplay();
+      refreshADone();
+    }
+
+    // 跨文件集成缝:toc-api.js 的开 Modal / 保存处理器调用 collect/hydrate。
+    // 这是集成口,不是新产品字段;defaults 复用上文权威默认对象。
+    window.TocJobFilters = {
+      collect: collectRecommendFilters,
+      hydrate: hydrateRecommendFilters,
+      defaults: recommendFilterDefaults
+    };
 
     /* 10. 保存:loading → 关闭 ───────────────────────────────────── */
     const saveBtn   = document.getElementById("saveFilters");
