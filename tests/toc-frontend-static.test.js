@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const request = require('supertest');
+const vm = require('node:vm');
 
 const { createApp } = require('../src/app');
 const { createSqlitePool } = require('../src/db/sqlite-pool');
@@ -765,6 +766,21 @@ test('TOC home candidate preview hydration overrides prototype empty state', () 
   assert.match(homeSection, /candEmpty\.hidden = candItems\.length > 0 \|\| todayCandidates > 0/);
   assert.match(homeSection, /candList\.hidden = candItems\.length === 0 && todayCandidates === 0/);
   assert.match(homeSection, /newBadge\.hidden = todayCandidates === 0/);
+});
+
+test('TOC app renders SQLite UTC timestamps in Shanghai time', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const dateSection = apiScript.slice(
+    apiScript.indexOf('function normalizeDisplayDateInput'),
+    apiScript.indexOf('function formatLocalDate')
+  );
+  assert.ok(dateSection.includes('function normalizeDisplayDateInput'));
+
+  const context = { Intl, Date, Number, String };
+  vm.runInNewContext(`${dateSection}; this.formatDate = formatDate;`, context);
+
+  assert.equal(context.formatDate('2026-06-10 01:05:00'), '06/10 09:05');
+  assert.equal(context.formatDate('2026-06-10T01:05:00.000Z'), '06/10 09:05');
 });
 
 test('TOC home report hydrates only the current local date', () => {

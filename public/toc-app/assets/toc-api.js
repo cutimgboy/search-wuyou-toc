@@ -200,11 +200,22 @@
     return ['completed', 'failed', 'stopped'].includes(status);
   }
 
+  function normalizeDisplayDateInput(value) {
+    if (typeof value !== 'string') return value;
+    const input = value.trim();
+    // SQLite current_timestamp is UTC but has no offset (YYYY-MM-DD HH:mm:ss).
+    // Browsers parse that shape as local time, so add Z before rendering.
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(input)) {
+      return input.replace(' ', 'T') + 'Z';
+    }
+    return value;
+  }
+
   function formatDate(value) {
     if (!value) return '—';
-    const d = new Date(value);
+    const d = new Date(normalizeDisplayDateInput(value));
     if (Number.isNaN(d.getTime())) return String(value);
-    return d.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+    return d.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
   }
 
   function formatLocalDate(date) {
