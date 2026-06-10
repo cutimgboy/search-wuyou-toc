@@ -1081,6 +1081,14 @@ test('TOC settings page keeps account entitlements in personal center', () => {
   assert.doesNotMatch(settingsSection, /wireSettingsSubscriptionUnavailable|wireSettingsMigrationUnavailable|renew-pay|migrate-btn/);
 });
 
+
+test('TOC internal trial hides the lower-left personal account entry', () => {
+  const css = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/app.css'), 'utf8');
+  const sidebarFootRule = css.match(/\.sidebar-foot\s*\{[^}]*\}/s)?.[0] || '';
+
+  assert.match(sidebarFootRule, /display:\s*none/);
+});
+
 test('TOC top-right gear is labeled as system settings to distinguish it from personal center', () => {
   const pagesDir = path.resolve(__dirname, '..', 'public/toc-app/pages');
   const pageFiles = ['home.html', 'jobs.html', 'candidates.html', 'candidate-detail.html', 'plan.html', 'logs.html', 'account.html', 'settings.html'];
