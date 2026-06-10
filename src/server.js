@@ -249,6 +249,10 @@ const tocAutomationService = new TocAutomationService({
     firstMinMinutes: config.tocSlotWarmupFirstMinMinutes,
     firstMaxMinutes: config.tocSlotWarmupFirstMaxMinutes,
     subsequentMaxMinutes: config.tocSlotWarmupSubsequentMaxMinutes
+  },
+  dailyTargetJitter: {
+    pullbackRatio: config.tocDailyTargetPullbackRatio,
+    minRatio: config.tocDailyTargetMinRatio
   }
 });
 
