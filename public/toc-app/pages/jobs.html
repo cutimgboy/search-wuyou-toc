@@ -768,8 +768,11 @@
 </div>
 
 <script src="../assets/app.js" defer></script>
+<!-- 城市库 + 城市匹配助手:与原有端共用同一份,期望工作地输入据此校验/规范化为城市库规范市名 -->
+<script src="../../china-cities.js" defer></script>
+<script src="../../city-match-helper.js" defer></script>
 <script>
-/* ── 页面专属交互(原生 JS,无外部依赖) ─────────────────────────────── */
+/* ── 页面专属交互(原生 JS) ─────────────────────────────── */
 (function () {
   "use strict";
   const ready = (fn) => document.readyState === "loading"
@@ -1100,7 +1103,8 @@
     });
 
     /* 8. B 层:关键词 tag 输入（增删）──────────────────────────────── */
-    function wireKwField(fieldId, inputId, tagColor) {
+    function wireKwField(fieldId, inputId, tagColor, opts) {
+      opts = opts || {};
       const field = document.getElementById(fieldId);
       const input = document.getElementById(inputId);
       if (!field || !input) return;
@@ -1120,22 +1124,59 @@
           '><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>';
         field.insertBefore(tag, input);
       }
+      // 校验型字段(期望工作地):opts.resolve 命中城市库唯一项才落规范市名;未命中保留输入并提示。
+      function updateHint() {
+        if (!opts.hintEl) return;
+        const v = input.value.trim();
+        opts.hintEl.textContent = (v && opts.hint) ? opts.hint(input.value) : (opts.defaultHint || "");
+      }
+      function commit() {
+        if (opts.resolve) {
+          const m = opts.resolve(input.value);
+          if (m && m.status === "unique") { addTag(m.city); input.value = ""; }
+          updateHint();
+          return;
+        }
+        addTag(input.value);
+        input.value = "";
+      }
       input.addEventListener("keydown", function (e) {
-        if (e.key === "Enter" || e.key === ",") {
+        const isCommit = opts.commitKey ? opts.commitKey(e) : (e.key === "Enter" || e.key === ",");
+        if (isCommit) {
           e.preventDefault();
-          addTag(input.value);
-          input.value = "";
+          commit();
         } else if (e.key === "Backspace" && input.value === "") {
           const tags = field.querySelectorAll(".kw-tag");
           if (tags.length) tags[tags.length - 1].remove();
         }
       });
+      if (opts.resolve) input.addEventListener("input", updateHint);
       field.addEventListener("click", function (e) {
         const x = e.target.closest(".kw-tag button");
         if (x) { e.stopPropagation(); x.closest(".kw-tag").remove(); }
       });
     }
-    wireKwField("cityKwField", "cityKwInput", false);
+    // 期望工作地:复用原有端 city-match-helper.js(window.CityMatchHelper)做城市库校验/规范化,
+    // 与原有端、后端 source-loop-list-prefilter 的规范市名口径对齐;未加载城市库时降级为自由文本。
+    var CMH = window.CityMatchHelper;
+    var CITY_SRC = window.CHINA_PROVINCES || [];
+    var cityHintEl = (function () {
+      var f = document.getElementById("cityKwField");
+      var n = f ? f.nextElementSibling : null;
+      return (n && n.classList && n.classList.contains("field-hint")) ? n : null;
+    })();
+    var CITY_DEFAULT_HINT = cityHintEl ? cityHintEl.textContent : "";
+    if (CMH) {
+      wireKwField("cityKwField", "cityKwInput", false, {
+        commitKey: CMH.shouldCommitCityInputKey,
+        resolve: function (raw) { return CMH.resolveCanonicalCityInput(raw, CITY_SRC); },
+        hint: function (raw) { return CMH.getCityInputHint(raw, CITY_SRC); },
+        hintEl: cityHintEl,
+        defaultHint: CITY_DEFAULT_HINT
+      });
+    } else {
+      wireKwField("cityKwField", "cityKwInput", false);
+    }
     wireKwField("positionKwField", "positionKwInput", false);
 
     /* 9. D 层:AI 开关启用/禁用字段集 ─────────────────────

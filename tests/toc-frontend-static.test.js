@@ -1227,3 +1227,23 @@ test('TOC jobs filter modal persists the full recommend_filters set aligned with
   assert.doesNotMatch(jobs, /kw-tag" data-kw>上海/);
   assert.doesNotMatch(jobs, /kw-tag" data-kw>杭州/);
 });
+
+test('TOC jobs 期望工作地 reuses the shared city library + CityMatchHelper for canonical validation', () => {
+  const jobs = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/jobs.html'), 'utf8');
+
+  // 加载与原有端共用的城市库 + 城市匹配助手
+  assert.match(jobs, /<script src="\.\.\/\.\.\/china-cities\.js" defer><\/script>/);
+  assert.match(jobs, /<script src="\.\.\/\.\.\/city-match-helper\.js" defer><\/script>/);
+
+  // 期望工作地复用 CityMatchHelper 做城市库校验/规范化(唯一命中才落)
+  assert.match(jobs, /window\.CityMatchHelper/);
+  assert.match(jobs, /resolveCanonicalCityInput\(raw, CITY_SRC\)/);
+  assert.match(jobs, /commitKey:\s*CMH\.shouldCommitCityInputKey/);
+  assert.match(jobs, /m\.status === "unique"/);
+  // 未加载城市库时降级为自由文本
+  assert.match(jobs, /wireKwField\("cityKwField", "cityKwInput", false\);/);
+
+  // 已删除无后端归宿的 aiThreshold「跟进哪几级」
+  assert.doesNotMatch(jobs, /aiThreshold/);
+  assert.doesNotMatch(jobs, /跟进哪几级/);
+});
