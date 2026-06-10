@@ -10,7 +10,9 @@ class TocInboxDrainCoordinator {
     nowProvider,
     isSqlite,
     periodicInboxDrainIntervalMs,
-    periodicInboxDrainIntervalJitterMs = 0
+    periodicInboxDrainIntervalJitterMs = 0,
+    periodicInboxDrainMaxIntervalMs = 15 * 60_000,
+    rng = Math.random
   }) {
     this.repository = repository;
     this.agentService = agentService;
@@ -21,6 +23,10 @@ class TocInboxDrainCoordinator {
     this.isSqlite = isSqlite;
     this.periodicInboxDrainIntervalMs = periodicInboxDrainIntervalMs;
     this.periodicInboxDrainIntervalJitterMs = Math.max(0, Number(periodicInboxDrainIntervalJitterMs) || 0);
+    const minInterval = Math.max(0, Number(periodicInboxDrainIntervalMs) || 0);
+    const configuredMax = Number(periodicInboxDrainMaxIntervalMs);
+    this.periodicInboxDrainMaxIntervalMs = Math.max(minInterval, Number.isFinite(configuredMax) ? configuredMax : 15 * 60_000);
+    this.rng = typeof rng === 'function' ? rng : Math.random;
     this._periodicDrainNextDueAt = 0;
   }
 
@@ -98,21 +104,23 @@ class TocInboxDrainCoordinator {
     return { ok: true, drained: true, count: Number(residualBadge), result };
   }
 
-  // 空档期消红点:当前无 slot 但仍在当日工作窗内,due 门控(默认 5min)起一次 drain。
-  // drain run 自门控:followup-loop inbox_drain 无未读时返回 no_unread_threads,无需预 peek
-  // (空档期没有存活 CLI session 可 peek)。不 await finished —— 让 tick() 立即返回。
+  // active plan 工作范围内的机会型消红点:只要当前没有其他 run/待启动任务占用浏览器,
+  // due 门控到点即可起一次 drain。drain run 自门控:followup-loop inbox_drain 无未读时
+  // 返回 no_unread_threads,无需预 peek(此时通常没有存活 CLI session 可 peek)。
+  // 不 await finished —— 让 tick() 立即返回。
   async maybePeriodicDrain({ now }) {
     if (!this.isSqlite || !this.followupLoopService?.run) return { drained: false, reason: 'not_configured' };
-    const interval = Number(this.periodicInboxDrainIntervalMs || 0);
-    if (!(interval > 0)) return { drained: false, reason: 'disabled' };
+    const minInterval = Number(this.periodicInboxDrainIntervalMs || 0);
+    if (!(minInterval > 0)) return { drained: false, reason: 'disabled' };
     if (now.getTime() < this._periodicDrainNextDueAt) return { drained: false, reason: 'not_due' };
-    // 反风控:下次 due 时刻 = now + interval + [0, jitter) 非负随机,散开周期消红点的节拍,
-    // 不让 drain 永远卡在固定 5min 整步。jitter 非负保证最小间隔不低于 interval。
-    const jitter = this.periodicInboxDrainIntervalJitterMs > 0
-      ? Math.floor(Math.random() * this.periodicInboxDrainIntervalJitterMs)
-      : 0;
-    this._periodicDrainNextDueAt = now.getTime() + interval + jitter;
-    const started = await this.launchDrainRun({ reason: 'periodic_gap', badge: null, now });
+
+    // 反风控:下一次 due 在 [minInterval, maxInterval] 内按毫秒随机。默认 1-15 分钟,
+    // 秒/毫秒都随机,避免固定 5min/整分钟节拍。
+    const maxInterval = Math.max(minInterval, Number(this.periodicInboxDrainMaxIntervalMs || minInterval));
+    const span = Math.max(0, maxInterval - minInterval);
+    const randomExtra = span > 0 ? Math.floor(this.rng() * span) : 0;
+    this._periodicDrainNextDueAt = now.getTime() + minInterval + randomExtra;
+    const started = await this.launchDrainRun({ reason: 'periodic_active_window', badge: null, now });
     return started;
   }
 }

@@ -284,6 +284,53 @@ test('tick: 空档期且仍在工作窗内 → 触发 periodic inbox_drain', asy
   }, { peekSeq: null });
 });
 
+
+// ── drain-active-window:当前在 active plan 时间范围内,即使落在已完成 slot 内,只要无 active run 也可消红点 ──
+test('tick: active plan 时间范围内且当前 slot 已完成 → 仍触发 periodic inbox_drain', async () => {
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, pool, sourceCalls, followupCalls } = ctx;
+    await seedPlan(ctx);
+    const slot = await pool.query('select id, plan_id from plan_slots limit 1');
+    await pool.query(
+      `insert into plan_slot_runs (slot_id, plan_id, run_date, status, snapshot, started_at, finished_at)
+       values ($1, $2, $3, 'completed', $4, $5, $5)`,
+      [slot.rows[0].id, slot.rows[0].plan_id, '2026-06-02', JSON.stringify({ runId: 99 }), '2026-06-02T09:30:00+08:00']
+    );
+
+    const res = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(res.handled, true);
+    assert.equal(res.reason, 'periodic_inbox_drain');
+    await res.finished;
+
+    assert.equal(sourceCalls.length, 0, 'slot 已完成时不再跑 source');
+    assert.ok(followupCalls.some((c) => c.mode === 'inbox_drain'), 'active window 内无任务即可 drain');
+  }, { peekSeq: null });
+});
+
+// ── drain-random:下一次 periodic drain due 应随机落在 1-15 分钟之间,且包含秒/毫秒随机性 ──
+test('periodic inbox_drain: 下一次 due 随机在 1-15 分钟内且不是整分钟', async () => {
+  const originalRandom = Math.random;
+  Math.random = () => 0.50123;
+  try {
+    await withFollowupAutomation(async (ctx) => {
+      const { automation } = ctx;
+      await seedPlanWithGap(ctx);
+      const now = new Date('2026-06-02T10:30:00+08:00');
+
+      const res = await automation.tick(now);
+      assert.equal(res.reason, 'periodic_inbox_drain');
+      await res.finished;
+
+      const delay = automation.inboxDrain._periodicDrainNextDueAt - now.getTime();
+      assert.ok(delay >= 60_000, `delay ${delay} should be at least 1 minute`);
+      assert.ok(delay <= 15 * 60_000, `delay ${delay} should be at most 15 minutes`);
+      assert.notEqual(delay % 60_000, 0, 'delay should include randomized seconds/milliseconds, not an exact minute');
+    }, { peekSeq: null });
+  } finally {
+    Math.random = originalRandom;
+  }
+});
+
 // ── drain-5 反例:窗外(早于最早 start_minute)→ 不 drain,返回 no_current_slot ──
 test('tick: 窗外(早于最早 slot)→ 不 drain,no_current_slot', async () => {
   await withFollowupAutomation(async (ctx) => {

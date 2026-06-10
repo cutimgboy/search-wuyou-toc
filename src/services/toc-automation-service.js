@@ -28,8 +28,9 @@ class TocAutomationService {
     bossCliRunner = null,
     llmConfigChecker = null,
     nowProvider = () => new Date(),
-    periodicInboxDrainIntervalMs = 300000,
+    periodicInboxDrainIntervalMs = 60_000,
     periodicInboxDrainIntervalJitterMs = 0,
+    periodicInboxDrainMaxIntervalMs = 15 * 60_000,
     // 反风控 slot 起跑 warm-up:全 0 = 零侵入(整点即跑,旧行为);生产由 server.js 注入非零量级。
     slotWarmup = { firstMinMinutes: 0, firstMaxMinutes: 0, subsequentMaxMinutes: 0 },
     // 每日目标量抖动/周末降频:默认全零侵入,server.js 生产配置注入后生效。
@@ -62,7 +63,8 @@ class TocAutomationService {
       nowProvider,
       isSqlite: this.isSqlite,
       periodicInboxDrainIntervalMs,
-      periodicInboxDrainIntervalJitterMs
+      periodicInboxDrainIntervalJitterMs,
+      periodicInboxDrainMaxIntervalMs
     });
   }
 
@@ -254,17 +256,8 @@ class TocAutomationService {
     // slot 选择策略剥离到 helpers.resolveCurrentSlot(纯函数):当前生效 slot + 当日适用 slot 集 + 是否仍在当日工作窗内。
     const { slot, todaysSlots, withinWindow } = resolveCurrentSlot(plan, now);
     if (!slot) {
-      // 空档期消红点(drain-5):当前无 slot,但仍在当日整体工作窗内时,due 门控起一次
-      // periodic inbox_drain。窗外(首 slot 前 / 末 slot 后)夜间单账号空闲,不 drain。
-      if (withinWindow) {
-        const drained = await this.inboxDrain.maybePeriodicDrain({ now }).catch((e) => {
-          console.warn(`[toc-automation] periodic inbox_drain failed: ${e.message}`);
-          return null;
-        });
-        if (drained?.drained) {
-          return { ok: true, handled: true, reason: 'periodic_inbox_drain', runId: drained.runId, finished: drained.finished };
-        }
-      }
+      const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow });
+      if (periodic) return periodic;
       return { ok: true, handled: false, reason: 'no_current_slot' };
     }
 
@@ -276,11 +269,17 @@ class TocAutomationService {
     const runDate = dateOnly(now);
     const warmupOffset = computeSlotWarmupOffsetMinutes(slot, todaysSlots, runDate, this.slotWarmup);
     if (warmupOffset > 0 && minuteOfDay(now) < slot.start_minute + warmupOffset) {
+      const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow });
+      if (periodic) return periodic;
       return { ok: true, handled: false, reason: 'slot_warmup_pending', slotId: slot.id, warmupOffset };
     }
 
     const already = await this.repository.findSlotRunForDate(slot.id, runDate);
-    if (already) return { ok: true, handled: false, reason: 'slot_already_handled', slotRunId: already.id };
+    if (already) {
+      const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow });
+      if (periodic) return periodic;
+      return { ok: true, handled: false, reason: 'slot_already_handled', slotRunId: already.id };
+    }
 
     const slotJob = pickSlotJob(slot);
     if (!slotJob) return { ok: true, handled: false, reason: 'slot_has_no_jobs' };
@@ -295,6 +294,8 @@ class TocAutomationService {
       dayOfWeek,
       jitter: this.dailyTargetJitter
     })) {
+      const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow });
+      if (periodic) return periodic;
       return { ok: true, handled: false, reason: 'daily_skip_day', slotId: slot.id, jobKey: job.job_key };
     }
 
@@ -390,6 +391,17 @@ class TocAutomationService {
       jobKey: job.job_key,
       finished
     };
+  }
+
+
+  async #maybeRunPeriodicInboxDrain({ now, withinWindow }) {
+    if (!withinWindow) return null;
+    const drained = await this.inboxDrain.maybePeriodicDrain({ now }).catch((e) => {
+      console.warn(`[toc-automation] periodic inbox_drain failed: ${e.message}`);
+      return null;
+    });
+    if (!drained?.drained) return null;
+    return { ok: true, handled: true, reason: 'periodic_inbox_drain', runId: drained.runId, finished: drained.finished };
   }
 
   // 方案 B' 主动复聊触发链:greeting slot.metadata.rechatEnabled 时,在 source run 收尾后
