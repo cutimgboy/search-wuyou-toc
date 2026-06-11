@@ -43,15 +43,16 @@ class LlmEvaluator {
       throw new Error('llm_not_configured');
     }
     const url = `${this.apiBase}/chat/completions`;
-    const body = {
+    const body = buildChatCompletionsRequestBody({
+      apiBase: this.apiBase,
       model: this.model,
-      max_tokens: this.maxTokens,
+      maxTokens: this.maxTokens,
       temperature: this.temperature,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt }
       ]
-    };
+    });
 
     const fetchOptions = {
       method: 'POST',
@@ -93,6 +94,40 @@ class LlmEvaluator {
 
     return content.trim();
   }
+}
+
+
+function isVolcengineArkApiBase(apiBase) {
+  if (!apiBase || typeof apiBase !== 'string') return false;
+  try {
+    const url = new URL(apiBase);
+    return /(^|\.)volces\.com$/i.test(url.hostname)
+      || /(^|\.)byteplus\.com$/i.test(url.hostname)
+      || /(^|\.)volcengineapi\.com$/i.test(url.hostname);
+  } catch (_error) {
+    return /ark|volces|volcengine|byteplus/i.test(apiBase);
+  }
+}
+
+function buildChatCompletionsRequestBody({
+  apiBase,
+  model,
+  maxTokens = 1024,
+  temperature = 0.3,
+  messages = []
+} = {}) {
+  const body = {
+    model,
+    max_tokens: maxTokens,
+    temperature,
+    messages
+  };
+
+  if (isVolcengineArkApiBase(apiBase)) {
+    body.thinking = { type: 'disabled' };
+  }
+
+  return body;
 }
 
 function buildCandidateEvalPrompt({ jobRequirement, candidateDetail, customRequirement, enterpriseKnowledge }) {

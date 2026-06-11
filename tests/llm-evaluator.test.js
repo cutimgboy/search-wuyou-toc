@@ -159,6 +159,65 @@ test('LlmEvaluator evaluateCandidate calls API and parses response', async () =>
   assert.equal(body.messages.length, 2);
 });
 
+
+
+test('LlmEvaluator disables Volcengine ARK thinking mode by default', async () => {
+  const calls = [];
+  const mockFetch = async (url, options) => {
+    calls.push({ url, options });
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: '{"action":"skip","tier":"C","reason":"ok","facts":{}}' } }]
+      })
+    };
+  };
+
+  const evaluator = new LlmEvaluator({
+    apiBase: 'https://ark.cn-beijing.volces.com/api/v3',
+    apiKey: 'test-key',
+    model: 'ep-test-thinking-model',
+    requestImpl: mockFetch
+  });
+
+  await evaluator.evaluateCandidate({
+    jobRequirement: '测试',
+    candidateDetail: { name: '测试', detailText: '' },
+    customRequirement: null
+  });
+
+  const body = JSON.parse(calls[0].options.body);
+  assert.deepEqual(body.thinking, { type: 'disabled' });
+});
+
+test('LlmEvaluator does not send ARK thinking parameter to generic OpenAI-compatible endpoints', async () => {
+  const calls = [];
+  const mockFetch = async (url, options) => {
+    calls.push({ url, options });
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: '{"action":"skip","tier":"C","reason":"ok","facts":{}}' } }]
+      })
+    };
+  };
+
+  const evaluator = new LlmEvaluator({
+    apiBase: 'https://example.com/v1',
+    apiKey: 'test-key',
+    model: 'generic-model',
+    requestImpl: mockFetch
+  });
+
+  await evaluator.evaluateCandidate({
+    jobRequirement: '测试',
+    candidateDetail: { name: '测试', detailText: '' },
+    customRequirement: null
+  });
+
+  const body = JSON.parse(calls[0].options.body);
+  assert.equal(Object.hasOwn(body, 'thinking'), false);
+});
 test('LlmEvaluator wraps fetch abort/timeout errors into llm_request_timeout', async () => {
   const mockFetch = async () => {
     const error = new Error('The operation was aborted');

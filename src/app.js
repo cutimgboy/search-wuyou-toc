@@ -23,6 +23,7 @@ const {
   isSignedLicenseInput
 } = require('./services/license-activation-client');
 const { UpdateService } = require('./services/update-service');
+const { buildChatCompletionsRequestBody } = require('./services/llm-evaluator');
 const { buildZipArchive } = require('./services/zip-builder');
 const { JobFollowupImageStore } = require('./services/job-followup-image-store');
 const { sanitizePayloadByTaskType } = require('../public/automation-schedule-ux');
@@ -371,12 +372,13 @@ async function testOpenAiCompatibleLlmConnection({ apiBase, apiKey, model, fetch
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`
       },
-      body: JSON.stringify({
+      body: JSON.stringify(buildChatCompletionsRequestBody({
+        apiBase,
         model,
         messages: [{ role: 'user', content: 'ping' }],
-        max_tokens: 1,
+        maxTokens: 1,
         temperature: 0
-      }),
+      })),
       signal: controller?.signal
     });
   } catch (error) {
