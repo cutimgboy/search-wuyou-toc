@@ -633,6 +633,23 @@ test('TOC candidate detail hydrates attrs, AI tier and BOSS-card portrait from r
   assert.match(detailHtml, /暂无画像资料/);
 });
 
+
+
+test('TOC candidate detail BOSS-card portrait uses roomy grouped sections instead of one compact kv grid', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const detailHtml = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/candidate-detail.html'), 'utf8');
+  const detailSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidateDetail'), apiScript.indexOf('function hydrateOnboarding'));
+
+  assert.ok(apiScript.includes('const CAND_PORTRAIT_GROUPS'), 'short BOSS-card fields should be grouped by meaning, not flattened');
+  assert.ok(apiScript.includes('renderPortraitInfoGroups'), 'portrait should render grouped info cards');
+  assert.ok(detailSection.includes('renderPortraitInfoGroups(sp)'), 'candidate portrait should use grouped cards for short facts');
+  assert.ok(!detailSection.includes('<div class="rs-grid">${scalars.join'), 'flat compact kv grid should not be used for the wide BOSS-card panel');
+  assert.ok(apiScript.includes('parsePortraitTimelineEntry'), 'work/education rows should split organization/title/time for readability');
+  assert.ok(apiScript.includes('rs-info-groups') && apiScript.includes('rs-info-card') && apiScript.includes('rs-info-list'));
+  assert.ok(detailHtml.includes('.rs-info-groups'), 'page CSS should define the roomier grouped layout');
+  assert.ok(detailHtml.includes('grid-template-columns: repeat(auto-fit, minmax(220px, 1fr))'), 'groups should breathe across the wide right column');
+  assert.ok(detailHtml.includes('.rs-info-item'), 'short facts should render as label-over-value items, not edge-to-edge flex rows');
+});
 test('TOC candidate detail timeline reads nested API item messages/actions with real message text', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const detailSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidateDetail'), apiScript.indexOf('function hydrateOnboarding'));

@@ -2005,12 +2005,11 @@
     const text = String(value === null || value === undefined ? '' : value).trim();
     return text ? [text] : [];
   }
-  // 画像短标量(label 左 / 值右,两列网格);长内容(技能/优势/工作/教育)单独成块
-  const CAND_PORTRAIT_SCALARS = [
-    ['age', '年龄'], ['experience', '工作经验'], ['education', '学历'],
-    ['workStatus', '求职状态'], ['gender', '性别'], ['city', '所在地'],
-    ['expectedPosition', '期望岗位'], ['salary', '期望薪资'],
-    ['activeText', '活跃度'], ['school', '学校']
+  // 画像短标量按阅读任务分组:避免宽右栏中 label/value 被拉得太散、纵向过密。
+  const CAND_PORTRAIT_GROUPS = [
+    { title: '基本信息', fields: [['age', '年龄'], ['gender', '性别'], ['city', '所在地'], ['activeText', '活跃度']] },
+    { title: '求职意向', fields: [['expectedPosition', '期望岗位'], ['salary', '期望薪资'], ['workStatus', '求职状态']] },
+    { title: '背景资历', fields: [['education', '学历'], ['experience', '工作经验'], ['school', '学校']] }
   ];
 
   function candidateSourceProfile(item) {
@@ -2094,18 +2093,50 @@
     if (aiNote && reasoning) aiNote.textContent = reasoning;
   }
 
+  function portraitFieldValue(sp, key) {
+    const raw = key === 'expectedPosition' ? (sp.expectedPosition || sp.expectPosition) : sp[key];
+    return formatSourceProfileValue(raw);
+  }
+
+  function renderPortraitInfoGroups(sp) {
+    const cards = CAND_PORTRAIT_GROUPS.map((group) => {
+      const rows = group.fields.map(([key, label]) => {
+        const value = portraitFieldValue(sp, key);
+        return value ? `<div class="rs-info-item"><span class="rs-info-k">${html(label)}</span><strong class="rs-info-v">${html(value)}</strong></div>` : '';
+      }).filter(Boolean);
+      if (!rows.length) return '';
+      return `<div class="rs-info-card"><div class="rs-info-card-h">${html(group.title)}</div><div class="rs-info-list">${rows.join('')}</div></div>`;
+    }).filter(Boolean);
+    return cards.length ? `<div class="rs-info-groups">${cards.join('')}</div>` : '';
+  }
+
+  function parsePortraitTimelineEntry(value) {
+    const raw = value && typeof value === 'object' ? value : { content: value };
+    const content = String(raw.content || raw.text || raw.name || '').trim();
+    const time = String(raw.time || raw.period || raw.date || raw.duration || '').trim();
+    const explicitTitle = String(raw.title || raw.role || raw.position || raw.major || '').trim();
+    const explicitOrg = String(raw.company || raw.org || raw.organization || raw.school || '').trim();
+    const desc = formatSourceProfileValue(raw.description || raw.desc || raw.detail || '').trim();
+    let title = explicitTitle || content;
+    let org = explicitOrg;
+
+    if (!explicitTitle && !explicitOrg && content.includes(' · ')) {
+      const parts = content.split(' · ').map((part) => part.trim()).filter(Boolean);
+      title = parts.pop() || content;
+      org = parts.join(' · ');
+    }
+
+    return (time || title || org || desc) ? { time, title, org, desc } : null;
+  }
+
   // 工作/教育经历:{time,content}[] → rs-entry 时间线;非结构化字符串则回退长文块
   function candPortraitTimeline(title, value) {
-    const entries = (Array.isArray(value) ? value : []).map((it) => {
-      if (it && typeof it === 'object') return { time: String(it.time || '').trim(), content: String(it.content || '').trim() };
-      const text = String(it || '').trim();
-      return text ? { time: '', content: text } : null;
-    }).filter((e) => e && (e.time || e.content));
+    const entries = (Array.isArray(value) ? value : []).map(parsePortraitTimelineEntry).filter(Boolean);
     if (!entries.length) {
       const text = formatSourceProfileValue(value);
       return text ? `<div class="rs-block"><div class="rs-block-h">${html(title)}</div><div class="rs-longtext">${html(text).replace(/\n/g, '<br>')}</div></div>` : '';
     }
-    const rows = entries.map((e) => `<div class="rs-entry"><span class="rs-rail"></span><div class="rs-entry-main"><div class="rs-entry-top"><span class="rs-entry-title">${html(e.content)}</span>${e.time ? `<span class="rs-entry-date">${html(e.time)}</span>` : ''}</div></div></div>`).join('');
+    const rows = entries.map((e) => `<div class="rs-entry"><span class="rs-rail"></span><div class="rs-entry-main"><div class="rs-entry-top"><span class="rs-entry-title">${html(e.title || e.org)}</span>${e.time ? `<span class="rs-entry-date">${html(e.time)}</span>` : ''}</div>${e.org ? `<div class="rs-entry-org">${html(e.org)}</div>` : ''}${e.desc ? `<div class="rs-entry-desc">${html(e.desc).replace(/\n/g, '<br>')}</div>` : ''}</div></div>`).join('');
     return `<div class="rs-block"><div class="rs-block-h">${html(title)}</div><div class="rs-timeline">${rows}</div></div>`;
   }
 
@@ -2115,14 +2146,8 @@
     const sp = candidateSourceProfile(item);
     const blocks = [];
 
-    // 1) 短标量:两列网格 label 左 / 值右
-    const scalars = [];
-    for (const [key, label] of CAND_PORTRAIT_SCALARS) {
-      const raw = key === 'expectedPosition' ? (sp.expectedPosition || sp.expectPosition) : sp[key];
-      const value = formatSourceProfileValue(raw);
-      if (value) scalars.push(`<div class="rs-kv"><span class="rs-kv-k">${html(label)}</span><span class="rs-kv-v">${html(value)}</span></div>`);
-    }
-    if (scalars.length) blocks.push(`<div class="rs-grid">${scalars.join('')}</div>`);
+    // 1) 短标量:按基本信息 / 求职意向 / 背景资历分组展示,避免截图中宽栏 KV 过密
+    blocks.push(renderPortraitInfoGroups(sp));
 
     // 2) 技能标签:chip 流式
     const tags = Array.isArray(sp.tags) ? sp.tags.map((x) => String(x).trim()).filter(Boolean) : candFactList(sp.tags);
