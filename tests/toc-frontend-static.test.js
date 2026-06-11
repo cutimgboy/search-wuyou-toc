@@ -975,13 +975,18 @@ test('TOC shell display name ignores placeholder BOSS account names', () => {
   const shellSection = apiScript.slice(apiScript.indexOf('async function hydrateShellStatus'), apiScript.indexOf('function normalizeLlmModelName'));
   const onboardingSection = apiScript.slice(apiScript.indexOf('function hydrateOnboarding'), apiScript.indexOf('async function hydrateSettings'));
   const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('function updateSettingsLlmSummary'));
+  const nicknameSection = apiScript.slice(apiScript.indexOf('function applySettingsNickname'), apiScript.indexOf('function setNicknameSaveStatus'));
 
   assert.ok(displaySection.includes('我的 BOSS 账号'));
   assert.ok(displaySection.includes('pickDisplayName'));
   assert.ok(shellSection.includes('pickDisplayName({ settings: status.settings || {}, boss })'));
+  assert.ok(shellSection.includes('live?.loginStatus?.displayName'));
+  assert.ok(shellSection.includes('display_name: live.loginStatus.displayName'));
   assert.doesNotMatch(shellSection, /boss\.display_name \|\| boss\.boss_login_name \|\| status\.settings\?\.nickname/);
-  assert.ok(onboardingSection.includes("pickDisplayName({ boss: live.item || {}, fallback: live.loginStatus?.target?.title || '本机用户' })"));
+  assert.ok(onboardingSection.includes('live.loginStatus?.displayName'));
+  assert.ok(onboardingSection.includes("fallback: live.loginStatus?.target?.title || '本机用户'"));
   assert.ok(settingsSection.includes("pickDisplayName({ settings, boss, fallback: '' })"));
+  assert.ok(nicknameSection.includes('homeSub'));
 });
 
 test('TOC home run-once surfaces LLM configuration errors from the API', () => {

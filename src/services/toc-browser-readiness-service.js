@@ -1,5 +1,6 @@
 const { ChromeLauncher } = require('./chrome-launcher');
 const { cdpFetch } = require('./cdp-fetch');
+const { BossCdpClient } = require('./boss-cdp-client');
 
 function isBossLoginTarget(target = {}) {
   const url = String(target.url || '');
@@ -16,7 +17,84 @@ function isBossAutomationTarget(target = {}) {
   return /\/web\/(chat|boss|geek)\//i.test(url);
 }
 
-async function readBossLoginStatus(endpoint, fetchCdp = cdpFetch) {
+function bossIdentityExpression() {
+  return `(() => {
+    const clean = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
+    const bad = /^(|BOSS直聘|直聘|首页|职位|沟通|消息|推荐牛人|登录|注册|立即登录|我的 BOSS 账号)$/;
+    const valid = (value) => {
+      const text = clean(value);
+      return text && text.length <= 24 && !bad.test(text) && !/[\\n\\r]/.test(text);
+    };
+    const fromJson = (value) => {
+      try {
+        const data = typeof value === 'string' ? JSON.parse(value) : value;
+        if (!data || typeof data !== 'object') return null;
+        const keys = ['name', 'nickName', 'nickname', 'userName', 'user_name', 'displayName', 'realName'];
+        for (const key of keys) {
+          if (valid(data[key])) return { displayName: clean(data[key]), source: 'storage:' + key };
+        }
+      } catch (_) {}
+      return null;
+    };
+    const storageKeys = ['userInfo', 'bossUserInfo', 'boss_user_info', 'user', 'account', 'loginUser'];
+    for (const store of [window.localStorage, window.sessionStorage]) {
+      if (!store) continue;
+      for (const key of storageKeys) {
+        const found = fromJson(store.getItem(key));
+        if (found) return found;
+      }
+    }
+    const selectors = [
+      '.user-name', '.username', '.nick-name', '.nickname', '.boss-name', '.name-text',
+      '.header-user-name', '.user-info .name', '.user-nav .name', '.nav-user .name',
+      '[class*="user"] [class*="name"]', '[class*="nick"]', '[class*="avatar"] + *'
+    ];
+    for (const selector of selectors) {
+      for (const el of Array.from(document.querySelectorAll(selector)).slice(0, 12)) {
+        const style = window.getComputedStyle(el);
+        if (style && (style.display === 'none' || style.visibility === 'hidden')) continue;
+        const text = clean(el.innerText || el.textContent || el.getAttribute('title') || el.getAttribute('alt'));
+        if (valid(text)) return { displayName: text, source: 'selector:' + selector };
+      }
+    }
+    const title = clean(document.title || '');
+    const titleName = title.split(/[\-|_|｜]/).map(clean).find(valid);
+    if (titleName) return { displayName: titleName, source: 'title' };
+    return null;
+  })()`;
+}
+
+function normalizeIdentityResult(result) {
+  const value = result?.value ?? result?.result?.value ?? result;
+  if (!value) return null;
+  if (typeof value === 'string') {
+    const name = value.trim();
+    return name ? { displayName: name, source: 'string' } : null;
+  }
+  if (typeof value === 'object') {
+    const displayName = String(value.displayName || value.name || '').trim();
+    if (!displayName) return null;
+    return { displayName, source: value.source || 'page' };
+  }
+  return null;
+}
+
+async function readBossIdentity({ endpoint, target, evaluateCdp } = {}) {
+  if (!target?.id) return null;
+  if (!evaluateCdp && !target.webSocketDebuggerUrl) return null;
+  const evaluator = evaluateCdp || (async ({ targetId, expression }) => {
+    const client = new BossCdpClient({ endpoint });
+    return client.evaluate({ targetId, expression, urlPrefix: 'https://www.zhipin.com/' });
+  });
+  try {
+    const result = await evaluator({ targetId: target.id, expression: bossIdentityExpression() });
+    return normalizeIdentityResult(result);
+  } catch (_) {
+    return null;
+  }
+}
+
+async function readBossLoginStatus(endpoint, fetchCdp = cdpFetch, options = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
@@ -27,13 +105,18 @@ async function readBossLoginStatus(endpoint, fetchCdp = cdpFetch) {
     const loggedInTarget = bossTargets.find((target) => isBossAutomationTarget(target));
     const loginTarget = bossTargets.find((target) => isBossLoginTarget(target));
     const target = loggedInTarget || loginTarget || bossTargets[0] || null;
+    const identity = loggedInTarget
+      ? await readBossIdentity({ endpoint, target: loggedInTarget, evaluateCdp: options.evaluateCdp })
+      : null;
     return {
       ok: true,
       endpoint,
       loggedIn: Boolean(loggedInTarget),
       state: loggedInTarget ? 'active' : 'login_required',
       bossTargetCount: bossTargets.length,
-      target
+      target,
+      identity,
+      displayName: identity?.displayName || null
     };
   } catch (error) {
     return {
@@ -55,12 +138,14 @@ class TocBrowserReadinessService {
     pool = null,
     config = {},
     launcherFactory = (options) => new ChromeLauncher(options),
-    fetchCdp = cdpFetch
+    fetchCdp = cdpFetch,
+    cdpEvaluate = null
   } = {}) {
     this.pool = pool;
     this.config = config || {};
     this.launcherFactory = launcherFactory;
     this.fetchCdp = fetchCdp;
+    this.cdpEvaluate = cdpEvaluate;
   }
 
   getEndpoint(endpoint = null) {
@@ -88,7 +173,7 @@ class TocBrowserReadinessService {
       await this.#markBrowser('offline', targetEndpoint);
       return { ok: false, running: false, endpoint: targetEndpoint, status: 'offline' };
     }
-    const loginStatus = await readBossLoginStatus(targetEndpoint, this.fetchCdp);
+    const loginStatus = await readBossLoginStatus(targetEndpoint, this.fetchCdp, { evaluateCdp: this.cdpEvaluate });
     await this.#persistBossAuth(loginStatus);
     await this.#markBrowser('idle', targetEndpoint, true);
     return { ok: true, running: true, endpoint: targetEndpoint, status: 'idle', loginStatus };
@@ -99,7 +184,7 @@ class TocBrowserReadinessService {
     const launcher = this.buildLauncher(targetEndpoint);
     try {
       const result = await launcher.ensureRunning();
-      const loginStatus = await readBossLoginStatus(targetEndpoint, this.fetchCdp);
+      const loginStatus = await readBossLoginStatus(targetEndpoint, this.fetchCdp, { evaluateCdp: this.cdpEvaluate });
       await this.#persistBossAuth(loginStatus);
       if (requireBossLogin && !loginStatus.loggedIn) {
         await this.#markBrowser('idle', targetEndpoint, true);
@@ -139,12 +224,14 @@ class TocBrowserReadinessService {
             set auth_state = $1,
                 auth_reason = $2,
                 auth_evidence = $3,
+                display_name = coalesce($4, display_name),
                 updated_at = current_timestamp
           where id = 1`,
         [
           loginStatus.loggedIn ? 'active' : 'login_required',
           loginStatus.loggedIn ? 'boss_login_verified' : 'boss_login_required',
-          loginStatus
+          loginStatus,
+          loginStatus.displayName || null
         ]
       );
     } catch (_) {}
@@ -169,4 +256,4 @@ class TocBrowserReadinessService {
   }
 }
 
-module.exports = { TocBrowserReadinessService, readBossLoginStatus, isBossLoginTarget, isBossAutomationTarget };
+module.exports = { TocBrowserReadinessService, readBossLoginStatus, isBossLoginTarget, isBossAutomationTarget, bossIdentityExpression };

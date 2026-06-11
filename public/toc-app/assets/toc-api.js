@@ -183,7 +183,15 @@
     const boss = status.bossAccount || {};
     renderBrowserTitleStatus(status.browserInstance || {});
     api('/api/setup/check-chrome')
-      .then((live) => renderBrowserTitleStatus(live || {}))
+      .then((live) => {
+        renderBrowserTitleStatus(live || {});
+        if (live?.loginStatus?.displayName) {
+          applySettingsNickname(pickDisplayName({
+            settings: status.settings || {},
+            boss: { ...boss, display_name: live.loginStatus.displayName }
+          }));
+        }
+      })
       .catch(() => {});
     const name = pickDisplayName({ settings: status.settings || {}, boss });
     applySettingsNickname(name);
@@ -2305,7 +2313,7 @@
             bossNext.textContent = oldText;
             return;
           }
-          const displayName = pickDisplayName({ boss: live.item || {}, fallback: live.loginStatus?.target?.title || '本机用户' });
+          const displayName = pickDisplayName({ boss: { ...(live.item || {}), display_name: live.loginStatus?.displayName || live.item?.display_name }, fallback: live.loginStatus?.target?.title || '本机用户' });
           await api('/api/setup/boss-login/finish', { method: 'POST', body: JSON.stringify({ displayName }) });
           if (status) status.textContent = '已确认 BOSS 登录，继续选择参与寻源的职位。';
           bossNext.disabled = false;
@@ -2422,6 +2430,11 @@
     const avatar = $('#avatar-preview');
     if (avatar) avatar.textContent = name.charAt(0) || '本';
     $$('.account-name').forEach((el) => { el.textContent = name; });
+    const homeSub = $('#homeSub');
+    if (homeSub) {
+      const nowText = new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
+      homeSub.textContent = `${nowText} · 早上好，${name}`;
+    }
   }
 
   function setNicknameSaveStatus(className, text) {
