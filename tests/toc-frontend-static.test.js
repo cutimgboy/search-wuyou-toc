@@ -1274,6 +1274,22 @@ test('TOC logs timeline highlights candidate skip reasons before generic candida
   assert.ok(runDetailSection.includes("view.className.includes('is-skip')"), 'skip reason should be rendered in timeline detail, not hidden in raw JSON');
 });
 
+
+test('TOC logs timeline does not label resume detail reads as resume requests', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const formatterSection = apiScript.slice(apiScript.indexOf('function formatRunEventForTimeline'), apiScript.indexOf('async function hydrateLogs'));
+  const actionTitleSection = apiScript.slice(apiScript.indexOf('function readableActionTitle'), apiScript.indexOf('function readableEventType'));
+
+  assert.ok(formatterSection.includes("key.includes('resume_detail_read')"), 'resume detail read should have an explicit display branch');
+  assert.ok(formatterSection.includes('已查看简历详情'), 'resume detail read should be displayed as viewing details');
+  assert.ok(
+    formatterSection.indexOf("key.includes('resume_detail_read')") < formatterSection.indexOf("key.includes('boss_action') || key.includes('greet') || key.includes('message') || key.includes('resume')"),
+    'resume detail read must be classified before generic resume/action events'
+  );
+  assert.ok(actionTitleSection.includes("key.includes('resume_request')"), 'resume requests should still have an explicit title');
+  assert.doesNotMatch(actionTitleSection, /if \(key\.includes\('resume'\)\) return '已要简历'/);
+});
+
 test('TOC logs timeline formatter accepts SQLite camelCase events and string payloads', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const formatterSection = apiScript.slice(apiScript.indexOf('function formatRunEventForTimeline'), apiScript.indexOf('async function hydrateLogs'));

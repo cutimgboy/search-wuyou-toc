@@ -3711,6 +3711,10 @@
       stage = '候选人';
       title = key.includes('upsert') ? '候选人已更新' : '发现候选人';
       kind = 'ok';
+    } else if (key.includes('resume_detail_read')) {
+      stage = '候选人';
+      title = '已查看简历详情';
+      kind = 'ok';
     } else if (key.includes('boss_action') || key.includes('greet') || key.includes('message') || key.includes('resume')) {
       stage = '动作';
       title = readableActionTitle(payload.action_type || payload.actionType || payload.action || type);
@@ -3812,10 +3816,14 @@
   function readableActionTitle(value = '') {
     const key = String(value || '').toLowerCase();
     if (key.includes('greet') || key.includes('hello')) return '已打招呼';
-    if (key.includes('resume')) return '已要简历';
+    if (key.includes('resume_detail_read') || (key.includes('resume') && key.includes('detail'))) return '已查看简历详情';
+    if (key.includes('resume_download')) return '简历已下载';
+    if (key.includes('resume_consent')) return '简历授权已确认';
+    if (key.includes('resume_request') || key.includes('request_resume')) return '已要简历';
     if (key.includes('message') || key.includes('chat') || key.includes('reply')) return '已发送消息';
     if (key.includes('skip')) return '已跳过';
     if (key.includes('open')) return '打开候选人';
+    if (key.includes('resume')) return '简历相关动作';
     return readableEventType(String(value || 'BOSS 动作'));
   }
 
