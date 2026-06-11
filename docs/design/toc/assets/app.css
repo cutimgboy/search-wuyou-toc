@@ -1133,11 +1133,18 @@ th.sortable:hover { color: var(--fg-2); }
 }
 .menu-item {
   display: flex; align-items: center; gap: var(--space-2);
+  width: 100%;
   padding: 7px var(--space-2);
+  border: 0;
   border-radius: var(--radius-sm);
+  background: transparent;
+  appearance: none;
+  font: inherit;
   font-size: var(--text-base);
   color: var(--fg-2);
   cursor: pointer;
+  text-align: left;
+  text-decoration: none;
 }
 .menu-item .icon { width: 15px; height: 15px; color: var(--muted); }
 .menu-item:hover, .menu-item:focus, .menu-item:focus-visible { background: var(--surface-hover); color: var(--fg); }

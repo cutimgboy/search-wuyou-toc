@@ -85,7 +85,6 @@
     .ai-recap .icon { width: 16px; height: 16px; color: var(--accent); flex-shrink: 0; margin-top: 2px; }
     .ai-recap .ar-text { font-size: var(--text-sm); color: var(--fg-2); line-height: var(--leading-snug); }
     .ai-recap .ar-text b { color: var(--fg); font-weight: var(--weight-emphasis); }
-
     /* ── 自动复聊小结(口径独立于打招呼配额:复聊每天上限 50,不进打招呼进度环;只给小计,明细下沉 logs)── */
     .rechat-recap { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface-2); text-decoration: none; transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-base) var(--ease-standard); }
     .rechat-recap:hover { background: var(--surface-hover); border-color: var(--border-strong); }
@@ -267,6 +266,10 @@
               <button class="menu-item" type="button" data-open-modal="liveModal" role="menuitem">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
                 看助手此刻在做什么
+              </button>
+              <button class="menu-item" type="button" role="menuitem">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/><path d="M8 9h8M8 13h5"/></svg>
+                处理新回复
               </button>
             </div>
           </div>
