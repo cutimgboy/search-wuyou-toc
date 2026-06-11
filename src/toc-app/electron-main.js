@@ -53,9 +53,7 @@ function createTocElectronMain({
     const startPage = await resolveStartPage({ port, explicitStartPage, fetchJson });
     const url = buildTocAppUrl({ port, page: startPage });
     mainWindow = createWindow({ BrowserWindow: electron.BrowserWindow, url });
-    if (typeof electron.app.setLoginItemSettings === 'function') {
-      electron.app.setLoginItemSettings({ openAtLogin: Boolean(autoStart) });
-    }
+    configureLoginItem({ app: electron.app, autoStart });
     tray = createTrayControls({
       electron,
       getWindow: () => mainWindow,
@@ -75,6 +73,18 @@ function createTocElectronMain({
   }
 
   return { start, stopBackend };
+}
+
+
+function configureLoginItem({ app, autoStart }) {
+  if (!autoStart || typeof app?.setLoginItemSettings !== 'function') return false;
+  try {
+    app.setLoginItemSettings({ openAtLogin: true });
+    return true;
+  } catch (error) {
+    console.warn(`[toc-app] unable to set login item: ${error.message}`);
+    return false;
+  }
 }
 
 function createWindow({ BrowserWindow, url }) {
@@ -193,6 +203,7 @@ function wireAppLifecycle({ app, getWindow, stopBackend }) {
 async function ensureTocAppDirectories(paths) {
   await Promise.all([
     fs.mkdir(paths.dataDir, { recursive: true }),
+    fs.mkdir(paths.bossCliSessionDir, { recursive: true }),
     fs.mkdir(paths.chromeUserDataDir, { recursive: true }),
     fs.mkdir(paths.downloadDir, { recursive: true }),
     fs.mkdir(paths.followupImageRoot, { recursive: true })
@@ -274,6 +285,7 @@ if (isElectronEntrypoint()) {
 module.exports = {
   createTocElectronMain,
   createWindow,
+  configureLoginItem,
   createTrayControls,
   showReadyNotification,
   resolveStartPage,

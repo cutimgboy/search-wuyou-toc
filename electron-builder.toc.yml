@@ -40,6 +40,18 @@ mac:
     NSHumanReadableCopyright: "Copyright © 2026 Search Boss"
 dmg:
   sign: false
+  contents:
+    - x: 120
+      y: 180
+      type: file
+    - x: 410
+      y: 180
+      type: link
+      path: /Applications
+    - x: 265
+      y: 330
+      type: file
+      path: build-resources/安装说明.txt
 win:
   icon: build-resources/icon.ico
   target:

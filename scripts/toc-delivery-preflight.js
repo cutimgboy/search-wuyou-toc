@@ -44,10 +44,15 @@ function checkBuilderContract() {
   assert(config.includes('scripts/boss-cli.js'), 'boss-cli.js must be bundled');
   assert(config.includes('src/**'), 'backend source must be bundled');
   assert(config.includes('hardenedRuntime: true'), 'mac hardened runtime must be enabled');
+  assert(config.includes('build-resources/安装说明.txt'), 'DMG must include install instructions');
+  assert(config.includes('path: /Applications'), 'DMG must include Applications shortcut');
   assert(config.includes('publish: null'), 'desktop package must not auto-publish');
 }
 
 function checkAssetContract() {
+  const installGuide = readText('build-resources/安装说明.txt');
+  assert(installGuide.includes('寻源助手 安装说明'), 'install guide must have a clear title');
+  assert(installGuide.includes('sudo xattr -rd com.apple.quarantine /Applications/寻源助手.app'), 'install guide must include quarantine removal command');
   for (const page of ['onboarding', 'home', 'jobs', 'candidates', 'candidate-detail', 'plan', 'logs', 'settings', 'account']) {
     const pagePath = path.join(ROOT, 'public', 'toc-app', 'pages', `${page}.html`);
     assert(fs.existsSync(pagePath), `missing TOC page ${page}.html`);
@@ -89,6 +94,8 @@ function checkBootstrapContract() {
   const spawnOptions = buildBackendSpawnOptions({ paths, env });
   assert(env.DATABASE_URL.startsWith('sqlite:'), 'backend env must force SQLite');
   assert(env.BOSS_CLI_ENABLED === 'true', 'backend env must enable BOSS CLI path');
+  assert(env.BOSS_CLI_SESSION_DIR === paths.bossCliSessionDir, 'backend env must keep BOSS CLI sessions in writable userData');
+  assert(!env.BOSS_CLI_SESSION_DIR.includes('app.asar'), 'BOSS CLI session dir must not point inside app.asar');
   assert(env.SOURCE_LOOP_ENABLED === 'true', 'backend env must enable source loop path');
   assert(env.CHROME_AUTO_START === 'false', 'backend env must use externally controlled Chrome');
   assert(spawnOptions.args[0].endsWith(path.join('src', 'server.js')), 'backend must run existing server entry');

@@ -35,7 +35,9 @@ function assertPackagedMarkers({ appPath = resolvePackagedAppPath() } = {}) {
   for (const marker of [
     'wireSettingsBossConnection',
     'wireCandidateDetailResumeActions',
-    'const selectedJobs = activeJobs.slice(0, limit);'
+    'function collectPlanSlotPayload',
+    '__tocGetJobAllocationOrder',
+    'orderedActiveJobs'
   ]) {
     assert(tocApi.includes(marker), `packaged toc-api.js missing marker: ${marker}`);
   }

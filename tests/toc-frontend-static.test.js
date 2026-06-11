@@ -942,11 +942,17 @@ test('TOC onboarding job sync renders real SQLite jobs before allowing activatio
   assert.ok(onboardingSection.includes('loginStatus?.loggedIn'));
   assert.ok(onboardingSection.includes('尚未检测到登录后的 BOSS 页面'));
   assert.ok(onboardingSection.includes('wireJobSync'));
+  assert.ok(onboardingSection.includes("setOnboardingJobSyncState('empty')"));
+  assert.ok(syncSection.includes('setOnboardingJobSyncState'));
+  assert.ok(syncSection.includes("setOnboardingJobSyncState('loading')"));
+  assert.ok(syncSection.includes("setOnboardingJobSyncState('error'"));
   assert.ok(syncSection.includes('renderOnboardingJobs'));
   assert.ok(syncSection.includes("api('/api/jobs')"));
   assert.ok(syncSection.includes("'#jobResult'"));
   assert.ok(syncSection.includes("'#jobNext'"));
   assert.ok(syncSection.includes("'#jobEmpty'"));
+  assert.ok(syncSection.includes("'#jobLoading'"));
+  assert.ok(syncSection.includes("'#jobSyncError'"));
   assert.ok(syncSection.includes('data-job-index'));
   assert.ok(syncSection.includes('data-job-id'));
   assert.ok(syncSection.includes("const toggles = $$('.job-toggle', root);"));

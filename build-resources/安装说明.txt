@@ -1,0 +1,12 @@
+寻源助手 安装说明
+================
+
+1. 将「寻源助手.app」拖入 Applications 文件夹。
+
+2. 首次打开如被 macOS 拦截，请在终端运行：
+
+   sudo xattr -rd com.apple.quarantine /Applications/寻源助手.app
+
+3. 重新打开「寻源助手.app」即可。
+
+说明：当前安装包为未签名内测包，所以 macOS 可能提示“无法验证开发者”。

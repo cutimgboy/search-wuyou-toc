@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createTocElectronMain, resolveStartPage, ensureTocChromeReady, isElectronEntrypoint } = require('../src/toc-app/electron-main');
+const { createTocElectronMain, resolveStartPage, ensureTocChromeReady, isElectronEntrypoint, configureLoginItem } = require('../src/toc-app/electron-main');
 
 
 test('Electron main starts when launched by the electron binary with this file as argv[1]', () => {
@@ -60,6 +60,7 @@ test('Electron main creates a secure BrowserWindow and loads local TOC URL after
   assert.equal(browserCall[1].webPreferences.contextIsolation, true);
   assert.equal(browserCall[1].webPreferences.sandbox, true);
   assert.equal(spawned[0].options.env.DATABASE_URL, 'sqlite:/tmp/toc-user-data/data/search-boss-toc.sqlite');
+  assert.equal(spawned[0].options.env.BOSS_CLI_SESSION_DIR, '/tmp/toc-user-data/data/boss-cli-sessions');
   assert.deepEqual(calls.filter((entry) => entry[0] === 'loadURL')[0], ['loadURL', 'http://127.0.0.1:45678/toc-app/pages/home.html']);
   assert.ok(calls.some((entry) => entry[0] === 'show'));
   const ensureChromeIndex = calls.findIndex((entry) => entry[0] === 'ensureChrome');
@@ -189,4 +190,29 @@ test('Electron Chrome readiness uses the TOC profile and configured CDP endpoint
     downloadDir: '/tmp/toc-user-data/downloads'
   }]);
   assert.deepEqual(calls[1], ['ensureRunning']);
+});
+
+
+test('Electron main does not touch macOS login item unless autostart is enabled', () => {
+  const calls = [];
+  const app = { setLoginItemSettings: (settings) => calls.push(settings) };
+
+  assert.equal(configureLoginItem({ app, autoStart: false }), false);
+  assert.deepEqual(calls, []);
+
+  assert.equal(configureLoginItem({ app, autoStart: true }), true);
+  assert.deepEqual(calls, [{ openAtLogin: true }]);
+});
+
+test('Electron main tolerates login item permission errors', () => {
+  const oldWarn = console.warn;
+  const warnings = [];
+  console.warn = (message) => warnings.push(message);
+  try {
+    const app = { setLoginItemSettings: () => { throw new Error('Operation not permitted'); } };
+    assert.equal(configureLoginItem({ app, autoStart: true }), false);
+    assert.match(warnings[0], /unable to set login item/);
+  } finally {
+    console.warn = oldWarn;
+  }
 });

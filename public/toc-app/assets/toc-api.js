@@ -811,6 +811,28 @@
     return `请作为资深招聘顾问，为「${name}${meta ? `（${meta}）` : ''}」筛选候选人。重点判断硬性匹配、项目质量、稳定性与沟通意愿；输出 A/B/C 评级、一句话理由、命中点与红旗。C 级直接跳过，不执行打招呼。`;
   }
 
+  function setOnboardingJobSyncState(state, message = '') {
+    if (page !== 'onboarding') return;
+    const before = $('#jobEmpty');
+    const loading = $('#jobLoading');
+    const result = $('#jobResult');
+    const zero = $('#jobZero');
+    const error = $('#jobSyncError');
+    const next = $('#jobNext');
+    if (before) before.hidden = state !== 'empty';
+    if (loading) loading.hidden = state !== 'loading';
+    if (result) result.hidden = state !== 'result';
+    if (zero) zero.hidden = state !== 'zero';
+    if (error) {
+      error.hidden = state !== 'error';
+      if (state === 'error' && message) {
+        const desc = error.querySelector('p');
+        if (desc) desc.textContent = message;
+      }
+    }
+    if (next && state !== 'result') next.disabled = true;
+  }
+
   function wireJobSync() {
     $$('#syncBtn, #syncJobsBtn, #resyncBtn, #zeroResyncBtn, #errRetryBtn, [data-toc-sync-jobs]').forEach((button) => {
       if (!button || button.dataset.tocSyncBound) return;
@@ -820,6 +842,7 @@
         event.stopImmediatePropagation();
         const oldText = button.textContent;
         button.disabled = true;
+        setOnboardingJobSyncState('loading');
         const syncLabel = $('#syncLabel');
         if (syncLabel) syncLabel.textContent = '同步中…';
         button.textContent = button.id === 'syncBtn' ? oldText : '同步中…';
@@ -846,6 +869,7 @@
         } catch (error) {
           console.warn('[toc-api] job sync failed', error);
           if (syncLabel) syncLabel.textContent = '从 BOSS 同步';
+          setOnboardingJobSyncState('error', error?.data?.message || '没能同步到职位。请确认已完成 BOSS 登录后重试；当前版本不能跳过真实职位同步。');
           button.textContent = '同步失败，重试';
           setTimeout(() => { button.textContent = oldText; button.disabled = false; }, 1600);
         }
@@ -983,14 +1007,12 @@
 
     const items = (Array.isArray(jobs) ? jobs : []).filter((job) => job.status !== 'closed' && job.status !== 'offline');
     if (!items.length) {
-      if (result) result.hidden = true;
-      if (empty) empty.hidden = false;
+      setOnboardingJobSyncState('zero');
       if (next) next.disabled = true;
       return;
     }
 
-    if (empty) empty.hidden = true;
-    if (result) result.hidden = false;
+    setOnboardingJobSyncState('result');
     if (list) {
       list.innerHTML = items.map((job, index) => `
         <label class="job-card is-on">
@@ -2183,6 +2205,7 @@
     wireOnboardingEnvironment();
     wireJobSync();
     wireOnboardingSkipUnavailable('#zeroSkipBtn, #errSkipBtn, #skipAllBtn', '当前版本需要完成真实 BOSS 登录和职位同步后才能开启寻源，不能使用原型跳过流程。');
+    setOnboardingJobSyncState('empty');
     const openBoss = $('#openBossBtn');
     if (openBoss && !openBoss.dataset.tocBound) {
       openBoss.dataset.tocBound = '1';
