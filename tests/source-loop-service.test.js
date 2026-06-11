@@ -1,8 +1,22 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { SourceLoopService, parseCardText, normalizeFullResumeText } = require('../src/services/source-loop-service');
+const {
+  SourceLoopService,
+  parseCardText,
+  normalizeFullResumeText,
+  buildJitteredPollDelay
+} = require('../src/services/source-loop-service');
 const { buildInspectRecommendListExpression } = require('../src/services/boss-browser-commands');
+
+test('buildJitteredPollDelay randomizes polling without changing zero-delay callers', () => {
+  assert.equal(buildJitteredPollDelay({ baseMs: 0, random: () => 0.5 }), 0);
+  const low = buildJitteredPollDelay({ baseMs: 200, random: () => 0.01 });
+  const high = buildJitteredPollDelay({ baseMs: 200, random: () => 0.99 });
+  assert.ok(low >= 140 && low <= 420);
+  assert.ok(high >= 140 && high <= 420);
+  assert.notEqual(low, high);
+});
 
 function createMockBossCliRunner({
   listResult = { ok: true, total: 0, candidates: [] },

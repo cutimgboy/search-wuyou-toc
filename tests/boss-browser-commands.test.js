@@ -33,6 +33,7 @@ const {
   closeResumeDetail,
   closeRecommendPopup,
   markCandidateUnfit,
+  scrollChatList,
   buildRecommendQuotaStateExpression,
   buildResumeDetailScrollPlan
 } = require('../src/services/boss-browser-commands');
@@ -1014,6 +1015,8 @@ test('loadMoreRecommendCandidates treats same-count last-id changes as growth', 
   const afterCards = [makeCard('new-1'), makeCard('new-2')];
   let queryCount = 0;
   const scroller = { scrollTop: 0, scrollHeight: 1000 };
+  const wheelEvents = [];
+  const sleepIntervals = [];
   const recDoc = {
     scrollingElement: scroller,
     documentElement: scroller,
@@ -1025,19 +1028,28 @@ test('loadMoreRecommendCandidates treats same-count last-id changes as growth', 
       }
       return [];
     },
-    dispatchEvent() {}
+    dispatchEvent(evt) {
+      if (evt?.type === 'wheel') wheelEvents.push(evt);
+    }
   };
   const mainDocument = {
     querySelector(selector) {
       if (selector === 'iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]') {
         return {
           contentDocument: recDoc,
-          contentWindow: { dispatchEvent() {} }
+          contentWindow: {
+            dispatchEvent(evt) {
+              if (evt?.type === 'wheel') wheelEvents.push(evt);
+            }
+          }
         };
       }
       return null;
     }
   };
+  const seededMath = Object.create(Math);
+  const randomValues = [0.2, 0.8, 0.4, 0.6, 0.1, 0.9];
+  seededMath.random = () => randomValues.shift() ?? 0.35;
   const cdpClient = {
     evaluate: async (payload) => {
       const context = vm.createContext({
@@ -1055,7 +1067,9 @@ test('loadMoreRecommendCandidates treats same-count last-id changes as growth', 
         WheelEvent: function WheelEvent(type, init) {
           return { type, ...init };
         },
-        setTimeout(fn) {
+        Math: seededMath,
+        setTimeout(fn, ms) {
+          sleepIntervals.push(ms);
           fn();
           return 1;
         },
@@ -1079,6 +1093,57 @@ test('loadMoreRecommendCandidates treats same-count last-id changes as growth', 
   assert.equal(result.beforeLastGeekId, 'old-2');
   assert.equal(result.afterLastGeekId, 'new-2');
   assert.equal(result.grew, true);
+  assert.ok(wheelEvents.length >= 2, 'load more should still dispatch wheel events');
+  assert.ok(wheelEvents.some((evt) => evt.deltaY !== 1400), 'visible wheel delta must not stay fixed at 1400');
+  assert.ok(wheelEvents.every((evt) => evt.deltaY >= 900 && evt.deltaY <= 1700), 'wheel delta should stay in a safe bounded range');
+  assert.ok(sleepIntervals.some((ms) => ms !== 500), 'load-more polling waits should not stay fixed at 500ms');
+});
+
+test('scrollChatList uses bounded randomized wheel deltas instead of a fixed 500px step', async () => {
+  const wheelEvents = [];
+  const container = {
+    dispatchEvent(evt) {
+      if (evt?.type === 'wheel') wheelEvents.push(evt);
+    }
+  };
+  const documentStub = {
+    querySelector(selector) {
+      if (selector === '.user-list.b-scroll-stable' || selector === '.user-list' || selector === '.geek-list') {
+        return container;
+      }
+      return null;
+    }
+  };
+  const seededMath = Object.create(Math);
+  seededMath.random = () => 0.75;
+  const cdpClient = {
+    evaluate: async (payload) => {
+      const context = vm.createContext({
+        document: documentStub,
+        JSON,
+        WheelEvent: function WheelEvent(type, init) {
+          return { type, ...init };
+        },
+        Math: seededMath
+      });
+      return {
+        type: 'string',
+        value: vm.runInContext(payload.expression, context)
+      };
+    }
+  };
+
+  const result = await scrollChatList({
+    cdpClient,
+    targetId: 'target-1'
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.method, 'wheel_event');
+  assert.equal(wheelEvents.length, 1);
+  assert.notEqual(result.scrollAmount, 500);
+  assert.ok(result.scrollAmount >= 360 && result.scrollAmount <= 760);
+  assert.equal(wheelEvents[0].deltaY, result.scrollAmount);
 });
 
 test('openChatThread uses a stable chat row selector instead of generic data-uid nodes', async () => {

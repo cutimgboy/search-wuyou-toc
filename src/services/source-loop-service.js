@@ -28,6 +28,15 @@ function cleanRecommendErrorMessage(error) {
   return idx === -1 ? message : message.slice(0, idx);
 }
 
+function buildJitteredPollDelay({ baseMs, random = Math.random } = {}) {
+  const base = Math.max(0, Math.floor(Number(baseMs) || 0));
+  if (base <= 0) return 0;
+  const safeRandom = typeof random === 'function' ? random : Math.random;
+  const min = Math.max(1, Math.round(base * 0.7));
+  const max = Math.max(min, Math.round(base * 1.4));
+  return min + Math.floor(Math.max(0, Math.min(0.999999, safeRandom())) * (max - min + 1));
+}
+
 // jobContext.recommendFilters JSONB 里挂着 V4 列表初筛配置:
 //   - expectCityWhitelist: 期望工作地白名单（字符串数组，exact match BOSS 城市）
 //   - expectPositionWhitelist: 期望岗位关键词白名单（substring match）
@@ -1564,7 +1573,7 @@ class SourceLoopService {
       } catch (_) {
         // transient — keep polling
       }
-      await new Promise((r) => setTimeout(r, pollIntervalMs));
+      await new Promise((r) => setTimeout(r, buildJitteredPollDelay({ baseMs: pollIntervalMs })));
     }
     return false;
   }
@@ -1703,7 +1712,7 @@ class SourceLoopService {
   async #confirmGreetViaState({ runId, runner, maxAttempts = 4, intervalMs = 1_000 } = {}) {
     const postGreetPattern = /(继续沟通|已沟通|已打招呼|打招呼成功|已发送|沟通中)/;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      await new Promise((r) => setTimeout(r, intervalMs));
+      await new Promise((r) => setTimeout(r, buildJitteredPollDelay({ baseMs: intervalMs })));
       let state;
       try {
         state = await runner.inspectRecommendState({ runId });
@@ -2132,5 +2141,6 @@ module.exports = {
   SourceLoopService,
   parseCardText,
   normalizeFullResumeText,
+  buildJitteredPollDelay,
   buildCandidateSourceProfile
 };

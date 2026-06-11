@@ -25,6 +25,24 @@ const RECHAT_ACTIVE_MINUTES_END = 21 * 60;
 const RECHAT_REQUIRED_INFO = ['resume'];
 const RECHAT_REQUIRED_INFO_LOGIC = 'any';
 
+function buildHumanizedInteractionDelay({
+  min,
+  max,
+  random = Math.random
+} = {}) {
+  const safeRandom = typeof random === 'function' ? random : Math.random;
+  const lo = Math.max(0, Math.floor(Number(min) || 0));
+  const hi = Math.max(lo, Math.floor(Number(max) || 0));
+  if (hi <= lo) return lo;
+
+  const span = hi - lo;
+  const base = lo + Math.min(safeRandom(), safeRandom()) * span;
+  const pause = safeRandom() > 0.86
+    ? span * (0.6 + safeRandom() * 2.4)
+    : 0;
+  return Math.round(Math.min(base + pause, hi + span * 3));
+}
+
 class FollowupLoopService {
   constructor({
     bossCliRunner,
@@ -439,8 +457,11 @@ class FollowupLoopService {
 
       // Random delay between threads to avoid detection
       if (stats.processed > 0) {
-        const delayMs = this.threadDelayMin + Math.random() * (this.threadDelayMax - this.threadDelayMin);
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        const delayMs = buildHumanizedInteractionDelay({
+          min: this.threadDelayMin,
+          max: this.threadDelayMax
+        });
+        await this.sleep(delayMs);
         // 注意：移除了"每 3-5 条 +8-23s 长 idle"。规律周期 stall 是行为指纹。
       }
 
@@ -1071,8 +1092,11 @@ class FollowupLoopService {
       return;
     }
     for (const actionType of missing) {
-      const actionGap = this.threadDelayMin + Math.random() * (this.threadDelayMax - this.threadDelayMin);
-      await new Promise((resolve) => setTimeout(resolve, actionGap));
+      const actionGap = buildHumanizedInteractionDelay({
+        min: this.threadDelayMin,
+        max: this.threadDelayMax
+      });
+      await this.sleep(actionGap);
       if (actionType === 'request_resume') {
         // 通常 step 11 已经发过 LLM 回复,此处只点按钮;但 LLM 没生成 replyText 时
         // (新 prompt 兜不住)按钮可能仍是 disabled,允许 warmup 模板兜底。
@@ -1461,8 +1485,11 @@ class FollowupLoopService {
 
       // Random delay between threads
       if (rechatProcessed > 0) {
-        const delayMs = this.threadDelayMin + Math.random() * (this.threadDelayMax - this.threadDelayMin);
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        const delayMs = buildHumanizedInteractionDelay({
+          min: this.threadDelayMin,
+          max: this.threadDelayMax
+        });
+        await this.sleep(delayMs);
         // 注意：移除了周期性 +8-23s idle，理由同 followup 主循环。
       }
 
@@ -1945,7 +1972,10 @@ class FollowupLoopService {
           (actionType === 'exchange_wechat' && collectedInfo.wechat);
         if (alreadyCollected) continue;
 
-        const actionGap = this.threadDelayMin + Math.random() * (this.threadDelayMax - this.threadDelayMin);
+        const actionGap = buildHumanizedInteractionDelay({
+          min: this.threadDelayMin,
+          max: this.threadDelayMax
+        });
         await this.sleep(actionGap);
         await this.#executeExchangeAction({
           runId, jobKey, encryptUid,
@@ -4088,5 +4118,6 @@ module.exports = {
   isRequiredInfoCollected,
   getMissingRequiredInfo,
   interactionTypesToRequiredInfo,
-  normalizeContactValue
+  normalizeContactValue,
+  buildHumanizedInteractionDelay
 };

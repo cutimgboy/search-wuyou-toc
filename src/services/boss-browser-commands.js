@@ -5,6 +5,11 @@ function randomDelay(minMs, maxMs) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function randomDelayBetween(minMs, maxMs, random = Math.random) {
+  const ms = boundedRandomInt(random, minMs, maxMs);
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 // 在浏览器里探测顶层页面是否被打回登录页 / 风控验证页。
 // 任何"iframe / 关键节点缺失"型失败的诊断块都内联这段代码，
 // 让 boss-auth-state 服务能根据 onLogin/onSafe 判停摆。
@@ -3025,6 +3030,16 @@ function buildLoadMoreRecommendCandidatesExpression() {
   return `(async () => {
     try {
       const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const randomInt = (min, max) => {
+        const lo = Math.ceil(min);
+        const hi = Math.floor(max);
+        return lo + Math.floor(Math.max(0, Math.min(0.999999, Math.random())) * (hi - lo + 1));
+      };
+      const dispatchWheel = (deltaY) => {
+        const wheel = new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true });
+        recDoc.dispatchEvent(wheel);
+        recWin?.dispatchEvent?.(wheel);
+      };
       const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
       const recDoc = recFrame?.contentDocument;
       const recWin = recFrame?.contentWindow;
@@ -3067,17 +3082,25 @@ function buildLoadMoreRecommendCandidatesExpression() {
       if (last && typeof last.scrollIntoView === 'function') {
         last.scrollIntoView({ block: 'end', behavior: 'auto' });
       }
-      if (scroller) {
-        scroller.scrollTop = scroller.scrollHeight;
+      const wheelSteps = Math.random() < 0.65 ? 1 : 2;
+      for (let i = 0; i < wheelSteps; i += 1) {
+        const deltaY = randomInt(900, 1700);
+        if (scroller) {
+          scroller.scrollTop = Math.min(
+            scroller.scrollHeight,
+            (scroller.scrollTop || 0) + Math.round(deltaY * (0.55 + Math.random() * 0.45))
+          );
+        }
+        dispatchWheel(deltaY);
+        if (i < wheelSteps - 1) {
+          await sleep(randomInt(260, 680));
+        }
       }
-      const wheel = new WheelEvent('wheel', { deltaY: 1400, bubbles: true, cancelable: true });
-      recDoc.dispatchEvent(wheel);
-      recWin?.dispatchEvent?.(wheel);
 
       let afterCards = beforeCards;
       let afterScrollHeight = beforeScrollHeight;
       for (let i = 0; i < 8; i += 1) {
-        await sleep(500);
+        await sleep(randomInt(350, 750));
         afterCards = getCards();
         afterScrollHeight = scroller?.scrollHeight || 0;
         if (afterCards.length > beforeTotal) break;
@@ -3475,7 +3498,10 @@ async function waitResumeDetailClosed({ cdpClient, targetId, urlPrefix, timeoutM
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (!(await checkResumeDetailOpen({ cdpClient, targetId, urlPrefix }))) return true;
-    await new Promise((r) => setTimeout(r, pollIntervalMs));
+    await randomDelayBetween(
+      Math.max(60, Math.round(pollIntervalMs * 0.75)),
+      Math.max(80, Math.round(pollIntervalMs * 1.85))
+    );
   }
   return false;
 }
@@ -3574,7 +3600,7 @@ async function markCandidateUnfit({
         method: 'Input.dispatchMouseEvent',
         params: { type: 'mouseMoved', x: target.x, y: target.y, button: 'none' }
       });
-      await new Promise((resolve) => setTimeout(resolve, 700));
+      await randomDelayBetween(550, 1_050);
     } catch (_) { /* hover 失败不阻塞,继续按 best-effort 点 */ }
   }
 
@@ -3590,7 +3616,7 @@ async function markCandidateUnfit({
   }
 
   // Step 3: 等 UI 反应（popup 关闭 / 候选人卡片消失）
-  await new Promise((resolve) => setTimeout(resolve, 800));
+  await randomDelayBetween(650, 1_250);
 
   // Step 4: 验证（best-effort；recommend_detail 模式查 popup 是否消失，chat_dialog
   // 模式没有同等通用 indicator，验证不强制）
@@ -5757,7 +5783,12 @@ function buildScrollChatListExpression() {
 
       // BOSS uses a Vue virtual list with overflow:hidden — need to dispatch
       // wheel events so the virtual list component processes the scroll internally
-      const scrollAmount = 500;
+      const randomInt = (min, max) => {
+        const lo = Math.ceil(min);
+        const hi = Math.floor(max);
+        return lo + Math.floor(Math.max(0, Math.min(0.999999, Math.random())) * (hi - lo + 1));
+      };
+      const scrollAmount = randomInt(360, 760);
       const evt = new WheelEvent('wheel', {
         deltaY: scrollAmount,
         bubbles: true,
@@ -5872,10 +5903,32 @@ function buildScrollChatListToUidExpression({ encryptUid }) {
         return JSON.stringify({ ok: false, reason: 'boss_chat_uid_not_in_datasources' });
       }
 
-      // Use the virtual list's scrollToIndex if available
+      const randomInt = (min, max) => {
+        const lo = Math.ceil(min);
+        const hi = Math.floor(max);
+        return lo + Math.floor(Math.max(0, Math.min(0.999999, Math.random())) * (hi - lo + 1));
+      };
+      const dispatchWheel = (deltaY) => {
+        const evt = new WheelEvent('wheel', {
+          deltaY,
+          bubbles: true,
+          cancelable: true
+        });
+        userList.dispatchEvent(evt);
+      };
+      const settle = () => {
+        const delta = randomInt(-45, 75);
+        if (Math.abs(delta) >= 20) dispatchWheel(delta);
+        return delta;
+      };
+
+      // Use the virtual list's scrollToIndex if available; keep the exact
+      // positioning for reliability, then add a tiny bounded wheel settle so
+      // repeated UID jumps do not look like identical programmatic teleports.
       if (typeof vl.scrollToIndex === 'function') {
         vl.scrollToIndex(idx);
-        return JSON.stringify({ ok: true, method: 'scrollToIndex', index: idx });
+        const settleDelta = settle();
+        return JSON.stringify({ ok: true, method: 'scrollToIndex', index: idx, settleDelta });
       }
 
       // Fallback: compute the scroll offset and set it
@@ -5883,23 +5936,33 @@ function buildScrollChatListToUidExpression({ encryptUid }) {
       const offset = idx * estimateSize;
       if (typeof vl.scrollToOffset === 'function') {
         vl.scrollToOffset(offset);
-        return JSON.stringify({ ok: true, method: 'scrollToOffset', index: idx, offset });
+        const settleDelta = settle();
+        return JSON.stringify({ ok: true, method: 'scrollToOffset', index: idx, offset, settleDelta });
       }
 
-      // Last resort: dispatch wheel events to scroll to the right position
+      // Last resort: dispatch bounded wheel events instead of one exact delta.
       const container = userList;
       const currentStart = vl.$data?.range?.start || 0;
       const delta = (idx - currentStart) * estimateSize;
+      let remaining = delta;
+      let dispatched = 0;
       if (Math.abs(delta) > 10) {
-        const evt = new WheelEvent('wheel', {
-          deltaY: delta,
-          bubbles: true,
-          cancelable: true
-        });
-        container.dispatchEvent(evt);
+        while (Math.abs(remaining) > 10 && dispatched < 4) {
+          const direction = remaining > 0 ? 1 : -1;
+          const magnitude = Math.min(Math.abs(remaining), randomInt(360, 760));
+          const stepDelta = direction * magnitude;
+          const evt = new WheelEvent('wheel', {
+            deltaY: stepDelta,
+            bubbles: true,
+            cancelable: true
+          });
+          container.dispatchEvent(evt);
+          remaining -= stepDelta;
+          dispatched += 1;
+        }
       }
 
-      return JSON.stringify({ ok: true, method: 'wheel_fallback', index: idx, delta });
+      return JSON.stringify({ ok: true, method: 'wheel_fallback', index: idx, delta, dispatched });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_chat_scroll_to_uid_error:' + (err && err.message || String(err)) });
     }

@@ -1,7 +1,34 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { FollowupLoopService, parseChatDecision, extractJobNameShort, normalizeContactValue, interactionTypesToRequiredInfo } = require('../src/services/followup-loop-service');
+const {
+  FollowupLoopService,
+  parseChatDecision,
+  extractJobNameShort,
+  normalizeContactValue,
+  interactionTypesToRequiredInfo,
+  buildHumanizedInteractionDelay
+} = require('../src/services/followup-loop-service');
+
+test('buildHumanizedInteractionDelay keeps zero-delay tests fast and adds non-uniform pauses in production ranges', () => {
+  assert.equal(buildHumanizedInteractionDelay({ min: 0, max: 0, random: () => 0.5 }), 0);
+
+  const short = buildHumanizedInteractionDelay({
+    min: 600,
+    max: 1800,
+    random: () => 0.01
+  });
+  const long = buildHumanizedInteractionDelay({
+    min: 600,
+    max: 1800,
+    random: () => 0.99
+  });
+
+  assert.ok(short >= 600 && short <= 5400, 'delay should stay bounded');
+  assert.ok(long >= 600 && long <= 5400, 'delay should stay bounded');
+  assert.notEqual(short, long, 'delay should not collapse to a fixed or uniform midpoint');
+  assert.ok(long > 1800, 'high random draws should allow occasional longer human pauses');
+});
 
 function createMockBossCliRunner({
   visibleThreads = [],
