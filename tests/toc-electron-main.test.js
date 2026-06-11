@@ -151,6 +151,18 @@ test('Electron main resolves first-launch onboarding from local TOC status', asy
   assert.equal(page, 'onboarding');
 });
 
+test('Electron main keeps returning TOC users on home when BOSS login needs recovery', async () => {
+  const page = await resolveStartPage({
+    port: 45680,
+    fetchJson: async () => ({
+      bossAccount: { auth_state: 'verifying' },
+      counts: { jobs: 3 }
+    })
+  });
+
+  assert.equal(page, 'home');
+});
+
 test('Electron main respects explicit start page override', async () => {
   const page = await resolveStartPage({
     port: 45680,

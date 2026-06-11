@@ -931,6 +931,59 @@ test('TOC plan uses number inputs for rechat and inbox drain limits', () => {
   assert.doesNotMatch(plan, /<select class="select" id="manualInboxDrainLimit"/);
 });
 
+
+
+test('TOC shell browser dot probes live Chrome status instead of mirroring runtime pause state', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const shellSection = apiScript.slice(apiScript.indexOf('async function hydrateShellStatus'), apiScript.indexOf('function normalizeLlmModelName'));
+  const runtimeSection = apiScript.slice(apiScript.indexOf('function renderHomeRuntimeState'), apiScript.indexOf('const runState ='));
+
+  assert.ok(shellSection.includes("api('/api/setup/check-chrome')"));
+  assert.ok(shellSection.includes('renderBrowserTitleStatus'));
+  assert.doesNotMatch(runtimeSection, /Chrome 已连接|Chrome 仍连接|titlebar \.status-dot/);
+  const home = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/home.html'), 'utf8');
+  assert.doesNotMatch(home, /Chrome 已连接,正常工作中|Chrome 仍连接但不发起新动作/);
+});
+
+test('TOC settings Chrome detect uses live Chrome check endpoint instead of cached status only', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const settingsSection = apiScript.slice(apiScript.indexOf('function wireSettingsBossConnection'), apiScript.indexOf('function wireSettingsBrowserDownload'));
+
+  assert.ok(settingsSection.includes("api('/api/setup/check-chrome?ensure=1'"));
+  assert.ok(settingsSection.includes('result.running'));
+  assert.ok(settingsSection.includes('loginStatus'));
+  assert.ok(settingsSection.includes('需要先登录 BOSS'));
+  assert.doesNotMatch(settingsSection, /const status = await api\('\/api\/toc\/status'\);\s*const browser = status\.browserInstance/s);
+});
+
+test('TOC settings BOSS account card does not claim bound while login is still verifying', () => {
+  const settings = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/settings.html'), 'utf8');
+  const bossOk = settings.slice(settings.indexOf('id="boss-ok"'), settings.indexOf('id="boss-err"'));
+  assert.doesNotMatch(bossOk, />已绑定<\/span>/);
+  assert.ok(bossOk.includes('待检测'));
+
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const bossStateSection = apiScript.slice(apiScript.indexOf('function applySettingsBossState'), apiScript.indexOf('function wireSettingsBossConnection'));
+  assert.ok(bossStateSection.includes("boss.auth_state === 'active'"));
+  assert.ok(bossStateSection.includes('待确认'));
+  assert.doesNotMatch(bossStateSection, /needsLogin \? '需登录' : '已绑定'/);
+});
+
+test('TOC shell display name ignores placeholder BOSS account names', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const displaySection = apiScript.slice(apiScript.indexOf('function isPlaceholderDisplayName'), apiScript.indexOf('function renderBrowserTitleStatus'));
+  const shellSection = apiScript.slice(apiScript.indexOf('async function hydrateShellStatus'), apiScript.indexOf('function normalizeLlmModelName'));
+  const onboardingSection = apiScript.slice(apiScript.indexOf('function hydrateOnboarding'), apiScript.indexOf('async function hydrateSettings'));
+  const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('function updateSettingsLlmSummary'));
+
+  assert.ok(displaySection.includes('我的 BOSS 账号'));
+  assert.ok(displaySection.includes('pickDisplayName'));
+  assert.ok(shellSection.includes('pickDisplayName({ settings: status.settings || {}, boss })'));
+  assert.doesNotMatch(shellSection, /boss\.display_name \|\| boss\.boss_login_name \|\| status\.settings\?\.nickname/);
+  assert.ok(onboardingSection.includes("pickDisplayName({ boss: live.item || {}, fallback: live.loginStatus?.target?.title || '本机用户' })"));
+  assert.ok(settingsSection.includes("pickDisplayName({ settings, boss, fallback: '' })"));
+});
+
 test('TOC home run-once surfaces LLM configuration errors from the API', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const apiSection = apiScript.slice(apiScript.indexOf('async function api'), apiScript.indexOf('function sleep'));

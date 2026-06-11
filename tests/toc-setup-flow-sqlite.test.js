@@ -64,6 +64,101 @@ async function createTocApp({ bossTargets = loggedInBossTargets } = {}) {
   return { app, pool };
 }
 
+
+test('TOC check-chrome can ensure Chrome readiness for settings recovery', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const calls = [];
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      browserReadiness: {
+        async ensureReady(payload) { calls.push(payload); return { ok: true, running: true, endpoint: payload.endpoint, status: 'idle' }; }
+      },
+      licenseService: licenseService()
+    }
+  });
+
+  try {
+    const res = await request(app).get('/api/setup/check-chrome?ensure=1').expect(200);
+    assert.equal(res.body.ok, true);
+    assert.equal(res.body.running, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].reason, 'settings_check_chrome');
+  } finally {
+    await pool.end();
+  }
+});
+
+
+
+test('TOC check-chrome does not treat generic zhipin pages as logged-in BOSS work pages', async () => {
+  const { app, pool } = await createTocApp({
+    bossTargets: [{
+      id: 'boss-generic',
+      title: 'BOSS直聘',
+      url: 'https://www.zhipin.com/'
+    }]
+  });
+  try {
+    const res = await request(app).get('/api/setup/check-chrome').expect(200);
+    assert.equal(res.body.running, true);
+    assert.equal(res.body.loginStatus.loggedIn, false);
+    assert.equal(res.body.loginStatus.state, 'login_required');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC check-chrome reports BOSS login status with live Chrome check', async () => {
+  const { app, pool } = await createTocApp({ bossTargets: loginBossTargets });
+  try {
+    const res = await request(app).get('/api/setup/check-chrome').expect(200);
+    assert.equal(res.body.running, true);
+    assert.equal(res.body.loginStatus.loggedIn, false);
+    assert.equal(res.body.loginStatus.state, 'login_required');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC boss-login start does not require an already logged-in BOSS account', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const calls = [];
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      browserReadiness: {
+        async ensureReady(payload) { calls.push(payload); return { ok: true, running: true, endpoint: payload.endpoint }; }
+      },
+      bossCliRunner: {
+        async bindTarget() { return { session: { targetId: 't1' } }; },
+        async navigateTo() { return { ok: true }; }
+      },
+      licenseService: licenseService()
+    }
+  });
+
+  try {
+    await request(app).post('/api/setup/boss-login/start').expect(200);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].requireBossLogin, false);
+  } finally {
+    await pool.end();
+  }
+});
+
 test('TOC boss-login start asks the deterministic BOSS runner to open login page when available', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
@@ -90,6 +185,41 @@ test('TOC boss-login start asks the deterministic BOSS runner to open login page
     assert.deepEqual(calls[0], ['bindTarget', { runId: 'toc-boss-login', mode: 'login' }]);
     assert.deepEqual(calls[1], ['navigateTo', { runId: 'toc-boss-login', url: 'https://www.zhipin.com/web/user/', force: true }]);
     assert.equal(started.body.loginNavigation.ok, true);
+  } finally {
+    await pool.end();
+  }
+});
+
+
+test('TOC boss-login start ensures Chrome is ready before navigating login page', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const calls = [];
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      browserReadiness: {
+        async ensureReady(payload) { calls.push(['ensureReady', payload]); return { ok: true, started: true, endpoint: payload.endpoint }; }
+      },
+      bossCliRunner: {
+        async bindTarget(payload) { calls.push(['bindTarget', payload]); return { session: { targetId: 't1' } }; },
+        async navigateTo(payload) { calls.push(['navigateTo', payload]); return { ok: true }; }
+      },
+      licenseService: licenseService()
+    }
+  });
+
+  try {
+    const started = await request(app).post('/api/setup/boss-login/start').expect(200);
+    assert.equal(started.body.ok, true);
+    assert.deepEqual(calls.map(([name]) => name), ['ensureReady', 'bindTarget', 'navigateTo']);
+    assert.equal(calls[0][1].reason, 'boss_login_start');
+    assert.equal(calls[0][1].endpoint, 'http://127.0.0.1:9223');
   } finally {
     await pool.end();
   }

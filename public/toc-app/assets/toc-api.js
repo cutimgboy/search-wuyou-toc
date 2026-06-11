@@ -151,13 +151,41 @@
     return tocStatusPromise;
   }
 
+
+  function isPlaceholderDisplayName(value) {
+    const name = String(value || '').trim();
+    return !name || ['我的 BOSS 账号', '未绑定 BOSS 账号', 'BOSS 账号', '本机用户'].includes(name);
+  }
+
+  function pickDisplayName({ settings = {}, boss = {}, fallback = '本机用户' } = {}) {
+    const candidates = [settings.nickname, boss.display_name, boss.boss_login_name, fallback];
+    const picked = candidates.find((value) => !isPlaceholderDisplayName(value));
+    return picked || fallback || '本机用户';
+  }
+
+  function renderBrowserTitleStatus(browser = {}) {
+    const titleDot = $('.titlebar .status-dot');
+    if (!titleDot) return;
+    const offline = browser.running === false || browser.status === 'offline' || browser.status === 'permanently_offline';
+    titleDot.classList.toggle('running', !offline);
+    titleDot.classList.toggle('paused', offline);
+    const endpoint = browser.endpoint || browser.cdp_endpoint || '未配置 CDP';
+    const title = offline ? `Chrome 未连接 · ${endpoint}` : `Chrome 已连接 · ${endpoint}`;
+    titleDot.setAttribute('title', title);
+    titleDot.setAttribute('aria-label', title);
+  }
+
   async function hydrateShellStatus() {
     if (!$('.sidebar')) return;
     const status = await getTocStatus();
     const counts = status.counts || {};
     updateNavCounts({ jobs: counts.jobs, candidates: counts.candidates });
     const boss = status.bossAccount || {};
-    const name = boss.display_name || boss.boss_login_name || status.settings?.nickname || '本机用户';
+    renderBrowserTitleStatus(status.browserInstance || {});
+    api('/api/setup/check-chrome')
+      .then((live) => renderBrowserTitleStatus(live || {}))
+      .catch(() => {});
+    const name = pickDisplayName({ settings: status.settings || {}, boss });
     applySettingsNickname(name);
     $$('.account-meta').forEach((el) => {
       el.textContent = '本机版 · 本地数据';
@@ -176,7 +204,7 @@
 
   function statusLabel(status) {
     const map = {
-      open: '招聘中', active: '招聘中', paused: '已暂停', closed: '已关闭', offline: 'BOSS 已下线',
+      open: '招聘中', active: '招聘中', verifying: '待确认', login_required: '需登录', paused: '已暂停', closed: '已关闭', offline: 'BOSS 已下线',
       running: '运行中', completed: '已完成', failed: '失败', stopped: '已停止', pending: '等待中',
       discovered: '待处理', skipped: '已跳过',
       greeted: '已打招呼', responded: '已回复', resume_requested: '已要简历', resume_received: '已收简历', resume_downloaded: '简历已下载', new: '新候选人'
@@ -503,14 +531,6 @@
       if (headStatus) {
         headStatus.className = `status-dot ${isRunning ? 'running' : 'paused'}`;
         headStatus.textContent = isRunning ? '运行中' : '已暂停';
-      }
-      const titleDot = $('.titlebar .status-dot');
-      if (titleDot) {
-        titleDot.classList.toggle('running', Boolean(isRunning));
-        titleDot.classList.toggle('paused', !isRunning);
-        const title = isRunning ? 'Chrome 已连接，正常工作中' : '已暂停，Chrome 仍连接但不发起新动作';
-        titleDot.setAttribute('title', title);
-        titleDot.setAttribute('aria-label', title);
       }
       const runState = $('#runState');
       if (runState) runState.innerHTML = isRunning ? '按计划自动运行' : '<b>已暂停</b> · 不会发起新动作';
@@ -2285,7 +2305,7 @@
             bossNext.textContent = oldText;
             return;
           }
-          const displayName = live.item?.display_name || live.loginStatus?.target?.title || '本机用户';
+          const displayName = pickDisplayName({ boss: live.item || {}, fallback: live.loginStatus?.target?.title || '本机用户' });
           await api('/api/setup/boss-login/finish', { method: 'POST', body: JSON.stringify({ displayName }) });
           if (status) status.textContent = '已确认 BOSS 登录，继续选择参与寻源的职位。';
           bossNext.disabled = false;
@@ -2350,8 +2370,9 @@
     }
     applySettingsBossState(boss, browser);
     const nick = $('#nickname');
-    if (nick && (settings.nickname || boss.display_name || boss.boss_login_name)) nick.value = settings.nickname || boss.display_name || boss.boss_login_name;
-    applySettingsNickname(nick?.value || settings.nickname || boss.display_name || boss.boss_login_name || '');
+    const displayName = pickDisplayName({ settings, boss, fallback: '' });
+    if (nick && displayName) nick.value = displayName;
+    applySettingsNickname(nick?.value || displayName || '');
     const llmModel = $('#llm-model');
     if (llmModel && settings.llm_model) llmModel.value = normalizeLlmModelName(settings.llm_model);
     const llmBase = $('#llm-base');
@@ -2636,7 +2657,10 @@
   }
 
   function applySettingsBossState(boss = {}, browser = {}) {
+    const authState = boss.auth_state || boss.status || 'unknown';
+    const isBound = boss.auth_state === 'active';
     const needsLogin = boss.auth_state === 'login_required';
+    const isVerifying = boss.auth_state === 'verifying';
     const bossOk = $('#boss-ok');
     const bossErr = $('#boss-err');
     if (bossOk) bossOk.classList.toggle('hidden', needsLogin);
@@ -2644,13 +2668,28 @@
 
     const identity = $('#boss-ok .sub-hero .w-strong');
     if (identity) identity.textContent = boss.display_name || boss.boss_login_name || 'BOSS 账号';
+    const stateText = isBound ? '在线' : isVerifying ? '待确认' : needsLogin ? '需登录' : '待检测';
+    const stateClass = isBound ? 'running' : isVerifying ? 'paused' : needsLogin ? 'error' : 'stopped';
+    const stateDot = $('#boss-ok .sub-hero .status-dot');
+    if (stateDot) {
+      stateDot.textContent = stateText;
+      stateDot.className = `status-dot ${stateClass}`;
+    }
+    const authLabel = isBound ? '已绑定' : statusLabel(authState);
     const meta = $('#boss-ok .sub-hero .text-muted');
-    if (meta) meta.textContent = `状态：${statusLabel(boss.auth_state || boss.status || 'active')} · Chrome ${browser.status || 'unknown'}`;
+    if (meta) meta.textContent = `状态：${authLabel} · Chrome ${browser.status || 'unknown'}`;
     const bindBadge = $('#boss-ok .sub-hero .badge');
-    if (bindBadge) bindBadge.innerHTML = `<span class="dot"></span>${needsLogin ? '需登录' : '已绑定'}`;
+    if (bindBadge) {
+      const badgeClass = isBound ? 'badge-accent' : isVerifying ? 'badge-warning' : needsLogin ? 'badge-danger' : 'badge-neutral';
+      const badgeText = isBound ? '已绑定' : isVerifying ? '待确认' : needsLogin ? '需登录' : '待检测';
+      bindBadge.className = `badge ${badgeClass}`;
+      bindBadge.innerHTML = `<span class="dot"></span>${badgeText}`;
+    }
 
     const okDesc = $('#boss-ok .set-desc');
-    if (okDesc) okDesc.textContent = `BOSS 账号状态：${statusLabel(boss.auth_state || boss.status || 'active')} · 风险等级 ${boss.risk_level || 'normal'}`;
+    if (okDesc) okDesc.textContent = isBound
+      ? `BOSS 账号状态：${authLabel} · 风险等级 ${boss.risk_level || 'normal'}`
+      : '已打开 BOSS 登录页，请先在页面完成登录；完成前不会标记为已绑定。';
 
     const errDesc = $('#boss-err .set-desc');
     if (errDesc) errDesc.textContent = needsLogin
@@ -2701,12 +2740,19 @@
         detectBtn.textContent = '检测中…';
         setInlineStatus('#chrome-detect-result', 'busy', '正在读取本机 Chrome/CDP 状态…');
         try {
-          const status = await api('/api/toc/status');
-          const browser = status.browserInstance || {};
-          const connected = browser.status !== 'offline';
-          setInlineStatus('#chrome-detect-result', connected ? 'ok' : 'warn', `${connected ? '连接正常' : '未连接'} · ${browser.cdp_endpoint || '未配置 CDP'}`);
+          const result = await api('/api/setup/check-chrome?ensure=1');
+          const connected = result.running === true || result.ok === true;
+          const loginStatus = result.loginStatus || {};
+          const loggedIn = loginStatus.loggedIn === true;
+          const ok = connected && loggedIn;
+          const message = !connected
+            ? `未连接 · ${result.endpoint || '未配置 CDP'}`
+            : loggedIn
+              ? `连接正常 · BOSS 已登录 · ${result.endpoint || '未配置 CDP'}`
+              : `需要先登录 BOSS · ${result.endpoint || '未配置 CDP'}`;
+          setInlineStatus('#chrome-detect-result', ok ? 'ok' : 'warn', message);
           const chromeDesc = $('#chrome-endpoint-desc');
-          if (chromeDesc) chromeDesc.textContent = `本机 Chrome ${browser.status || 'unknown'} · ${browser.cdp_endpoint || '未配置 CDP'}`;
+          if (chromeDesc) chromeDesc.textContent = `本机 Chrome ${connected ? 'idle' : 'offline'} · BOSS ${loggedIn ? '已登录' : '未登录'} · ${result.endpoint || '未配置 CDP'}`;
         } catch (error) {
           console.warn('[toc-api] settings detect failed', error);
           setInlineStatus('#chrome-detect-result', 'warn', '检测失败，请稍后重试');

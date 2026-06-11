@@ -71,6 +71,34 @@ test('POST /api/toc/source/run-once uses seeded default LLM config when env conf
   }
 });
 
+
+test('POST /api/toc/source/run-once returns actionable error when BOSS login is required', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const app = createApp({
+    pool,
+    config: tocConfig(),
+    services: {
+      tocAutomation: {
+        async startSourceOnce() { throw new Error('boss_login_required'); }
+      },
+      licenseService: licenseService()
+    }
+  });
+
+  try {
+    const response = await request(app)
+      .post('/api/toc/source/run-once')
+      .send({ targetCount: 3 })
+      .expect(409);
+
+    assert.equal(response.body.error, 'boss_login_required');
+    assert.match(response.body.message, /BOSS/);
+  } finally {
+    await pool.end();
+  }
+});
+
 test('POST /api/toc/source/run-once rejects when another TOC run is active', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);

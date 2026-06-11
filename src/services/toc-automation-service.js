@@ -39,6 +39,7 @@ class TocAutomationService {
     sourceLoopService = null,
     followupLoopService = null,
     bossCliRunner = null,
+    browserReadiness = null,
     llmConfigChecker = null,
     nowProvider = () => new Date(),
     periodicInboxDrainIntervalMs = 60_000,
@@ -60,6 +61,7 @@ class TocAutomationService {
     this.sourceLoopService = sourceLoopService;
     this.followupLoopService = followupLoopService;
     this.bossCliRunner = bossCliRunner;
+    this.browserReadiness = browserReadiness;
     // 注入式 LLM 配置校验(async ()=>bool)。缺省 null = 不加闸,保持既有测试与构造方零侵入。
     this.llmConfigChecker = llmConfigChecker;
     this.nowProvider = nowProvider;
@@ -89,6 +91,11 @@ class TocAutomationService {
     });
   }
 
+  async #ensureBrowserReady(reason) {
+    if (!this.browserReadiness?.ensureReady) return null;
+    return this.browserReadiness.ensureReady({ reason, requireBossLogin: true });
+  }
+
   async #readInboxDrainLimit(key, fallback) {
     if (!this.isSqlite) return fallback;
     const result = await this.pool.query('select value from app_settings where key = $1 limit 1', [key]);
@@ -104,6 +111,7 @@ class TocAutomationService {
     if (!this.jobService?.triggerSync) {
       throw new Error('job_service_not_configured');
     }
+    await this.#ensureBrowserReady('job_sync');
     return this.jobService.triggerSync({ hrAccountId: null });
   }
 
@@ -141,6 +149,7 @@ class TocAutomationService {
     }
 
     try {
+      await this.#ensureBrowserReady('source');
       const started = await this.launcher.start({
         runKey: `source:${job.job_key}:${this.nowProvider().toISOString()}`,
         jobKey: job.job_key,
@@ -211,6 +220,7 @@ class TocAutomationService {
     }
 
     try {
+      await this.#ensureBrowserReady('inbox_drain');
       const started = await this.inboxDrain.launchDrainRun({
         reason,
         badge: null,
@@ -249,6 +259,7 @@ class TocAutomationService {
     const job = await this.repository.findJobByKey(jobKey);
     if (!job) throw new Error('job_not_found');
 
+    await this.#ensureBrowserReady(mode);
     return this.launcher.start({
       runKey: `${mode}:${job.job_key}:${this.nowProvider().toISOString()}`,
       jobKey: job.job_key,

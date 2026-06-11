@@ -45,6 +45,7 @@ async function withAutomation(callback, options = {}) {
     planService: plan,
     runtimeStateService: runtimeState,
     taskLock: options.taskLock || null,
+    browserReadiness: options.browserReadiness || null,
     sourceLoopService,
     followupLoopService,
     nowProvider: () => new Date('2026-06-02T10:15:00+08:00'),
@@ -81,6 +82,76 @@ test('TocAutomationService starts a one-off source run through AgentService and 
     const browser = await pool.query('select status, current_run_id from browser_instances where id = 1');
     assert.equal(browser.rows[0].status, 'idle');
     assert.equal(browser.rows[0].current_run_id, null);
+  });
+});
+
+
+test('TocAutomationService ensures browser is ready before starting source loop', async () => {
+  const readinessCalls = [];
+  await withAutomation(async ({ jobs, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-ready', jobKey: 'boss:job-ready', jobName: '增长运营' }]
+    });
+
+    const result = await automation.startSourceOnce({ targetCount: 2 });
+    await result.finished;
+
+    assert.equal(readinessCalls.length, 1);
+    assert.equal(readinessCalls[0].reason, 'source');
+    assert.equal(sourceCalls.length, 1);
+  }, {
+    browserReadiness: {
+      async ensureReady(payload) {
+        readinessCalls.push(payload);
+        return { ok: true, alreadyRunning: true };
+      }
+    }
+  });
+});
+
+test('TocAutomationService does not create source run when browser readiness fails', async () => {
+  await withAutomation(async ({ pool, jobs, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-offline', jobKey: 'boss:job-offline', jobName: '增长运营' }]
+    });
+
+    await assert.rejects(
+      () => automation.startSourceOnce({ targetCount: 2 }),
+      /browser_offline/
+    );
+
+    const runs = await pool.query('select id from sourcing_runs');
+    assert.equal(runs.rows.length, 0);
+    assert.equal(sourceCalls.length, 0);
+  }, {
+    browserReadiness: {
+      async ensureReady() { throw new Error('browser_offline'); }
+    }
+  });
+});
+
+
+test('TocAutomationService requires BOSS login before starting source loop', async () => {
+  await withAutomation(async ({ pool, jobs, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-login', jobKey: 'boss:job-login', jobName: '增长运营' }]
+    });
+
+    await assert.rejects(
+      () => automation.startSourceOnce({ targetCount: 2 }),
+      /boss_login_required/
+    );
+
+    const runs = await pool.query('select id from sourcing_runs');
+    assert.equal(runs.rows.length, 0);
+    assert.equal(sourceCalls.length, 0);
+  }, {
+    browserReadiness: {
+      async ensureReady(payload) {
+        assert.equal(payload.requireBossLogin, true);
+        throw new Error('boss_login_required');
+      }
+    }
   });
 });
 

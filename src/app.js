@@ -27,6 +27,7 @@ const { buildZipArchive } = require('./services/zip-builder');
 const { JobFollowupImageStore } = require('./services/job-followup-image-store');
 const { sanitizePayloadByTaskType } = require('../public/automation-schedule-ux');
 const { cdpFetch } = require('./services/cdp-fetch');
+const { TocBrowserReadinessService, readBossLoginStatus: readTocBrowserLoginStatus } = require('./services/toc-browser-readiness-service');
 const { isSqlitePool } = require('./db/sqlite-pool');
 const packageJson = require('../package.json');
 
@@ -59,45 +60,69 @@ function buildExternalBrowserOfflinePayload(endpoint) {
   };
 }
 
-function isBossLoginTarget(target = {}) {
-  const url = String(target.url || '');
-  const title = String(target.title || '');
-  return url.includes('/web/user') || title.includes('注册登录');
-}
-
 async function readTocBossLoginStatus(endpoint, fetchCdp = cdpFetch) {
   const targetEndpoint = endpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
-  try {
-    const resp = await fetchCdp(`${targetEndpoint}/json/list`, { signal: controller.signal });
-    const targets = await resp.json();
-    const bossTargets = (Array.isArray(targets) ? targets : [])
-      .filter((target) => String(target.url || '').includes('zhipin.com'));
-    const loggedInTarget = bossTargets.find((target) => !isBossLoginTarget(target));
-    const loginTarget = bossTargets.find((target) => isBossLoginTarget(target));
-    const target = loggedInTarget || loginTarget || null;
-    return {
-      ok: true,
-      endpoint: targetEndpoint,
-      loggedIn: Boolean(loggedInTarget),
-      state: loggedInTarget ? 'active' : 'login_required',
-      bossTargetCount: bossTargets.length,
-      target
-    };
-  } catch (error) {
-    return {
-      ok: false,
-      endpoint: targetEndpoint,
-      loggedIn: false,
-      state: 'unknown',
-      bossTargetCount: 0,
-      target: null,
-      error: error?.message || 'cdp_status_unavailable'
-    };
-  } finally {
-    clearTimeout(timeout);
+  return readTocBrowserLoginStatus(targetEndpoint, fetchCdp);
+}
+
+
+function shouldAutoEnsureTocBrowser(config = {}) {
+  return config.chromeAutoStart === true
+    || Boolean(config.chromeUserDataDir)
+    || Boolean(config.chromeDownloadDir)
+    || Boolean(config.chromePath);
+}
+
+function createBrowserReadinessService({ services = {}, config = {}, pool = null } = {}) {
+  if (services.browserReadiness) return services.browserReadiness;
+  if (!shouldAutoEnsureTocBrowser(config)) return null;
+  return new TocBrowserReadinessService({
+    pool,
+    config
+  });
+}
+
+async function checkTocChromeLive({ services = {}, config = {}, pool = null, ensure = false } = {}) {
+  const endpoint = config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
+  const readiness = createBrowserReadinessService({ services, config, pool });
+  if (ensure && readiness?.ensureReady) {
+    return readiness.ensureReady({ endpoint, reason: 'settings_check_chrome' });
   }
+  if (readiness?.check) {
+    return readiness.check({ endpoint });
+  }
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    const resp = await (services.cdpFetch || cdpFetch)(`${endpoint}/json/version`, { signal: controller.signal });
+    clearTimeout(timeout);
+    const data = await resp.json();
+    const loginStatus = await readTocBrowserLoginStatus(endpoint, services.cdpFetch || cdpFetch);
+    return { ok: true, running: true, browser: data.Browser || 'unknown', endpoint, status: 'idle', loginStatus };
+  } catch (error) {
+    return { ok: false, running: false, message: `无法连接 Chrome (${endpoint})`, endpoint, status: 'offline', error: error?.message };
+  }
+}
+
+async function ensureTocChromeReadyForAction({ services = {}, config = {}, pool = null, reason = 'manual' } = {}) {
+  const endpoint = config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
+  const readiness = createBrowserReadinessService({ services, config, pool });
+  if (!readiness?.ensureReady) return null;
+  return readiness.ensureReady({ endpoint, reason, requireBossLogin: false });
+}
+
+
+function isBossLoginRequiredError(error) {
+  return error?.message === 'boss_login_required'
+    || String(error?.message || '').includes('boss_login_required');
+}
+
+function bossLoginRequiredPayload(error) {
+  return {
+    error: 'boss_login_required',
+    message: '请先在 BOSS 页面完成登录，再执行自动寻源。',
+    loginStatus: error?.loginStatus || null
+  };
 }
 
 async function reconnectExternallyManagedBrowser({ launcher, pool, instanceId, endpoint, clearHealthBackoff }) {
@@ -1122,16 +1147,22 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     });
 
     app.get('/api/setup/check-chrome', async (req, res) => {
-      const endpoint = config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
       try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 5000);
-        const resp = await cdpFetch(`${endpoint}/json/version`, { signal: controller.signal });
-        clearTimeout(timeout);
-        const data = await resp.json();
-        res.json({ ok: true, browser: data.Browser || 'unknown', endpoint });
-      } catch {
-        res.json({ ok: false, message: `无法连接 Chrome (${endpoint})`, endpoint });
+        const status = await checkTocChromeLive({
+          services,
+          config,
+          pool,
+          ensure: /^(1|true|yes|on)$/i.test(String(req.query.ensure || ''))
+        });
+        res.json(status);
+      } catch (error) {
+        res.status(503).json({
+          ok: false,
+          running: false,
+          status: 'offline',
+          endpoint: error.endpoint || config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT,
+          message: error.message || 'browser_not_ready'
+        });
       }
     });
 
@@ -1159,8 +1190,15 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
             returning *`,
           [{ endpoint }]
         );
+        const browserReady = await ensureTocChromeReadyForAction({
+          services,
+          config,
+          pool,
+          reason: 'boss_login_start',
+          requireBossLogin: false
+        });
         const loginUrl = 'https://www.zhipin.com/web/user/';
-        let loginNavigation = null;
+        let loginNavigation = browserReady ? { browserReady } : null;
         if (services.bossCliRunner?.bindTarget && services.bossCliRunner?.navigateTo) {
           try {
             await services.bossCliRunner.bindTarget({ runId: 'toc-boss-login', mode: 'login' });
@@ -1931,6 +1969,9 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       const result = await services.tocAutomation.startJobSync();
       res.json(result);
     } catch (error) {
+      if (isBossLoginRequiredError(error)) {
+        return res.status(409).json(bossLoginRequiredPayload(error));
+      }
       next(error);
     }
   });
@@ -1957,6 +1998,9 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       const { finished: _finished, ...payload } = result;
       res.json(payload);
     } catch (error) {
+      if (isBossLoginRequiredError(error)) {
+        return res.status(409).json(bossLoginRequiredPayload(error));
+      }
       if (error.message === 'job_not_found') {
         return res.status(404).json({ error: 'job_not_found', message: '请先同步 BOSS 职位。' });
       }
@@ -1996,6 +2040,9 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       const { finished: _finished, ...payload } = result;
       res.json({ ...payload, maxThreads });
     } catch (error) {
+      if (isBossLoginRequiredError(error)) {
+        return res.status(409).json(bossLoginRequiredPayload(error));
+      }
       if (error.message === 'run_already_active') {
         return res.status(409).json({
           error: 'run_already_active',
@@ -3764,6 +3811,9 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       );
       res.json(result);
     } catch (error) {
+      if (isBossLoginRequiredError(error)) {
+        return res.status(409).json(bossLoginRequiredPayload(error));
+      }
       if (error.message === 'job_not_found') {
         res.status(404).json({
           error: 'job_not_found',

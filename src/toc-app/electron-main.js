@@ -177,9 +177,11 @@ async function resolveStartPage({
   }
   try {
     const status = await fetchJson(`http://127.0.0.1:${Number(port) || DEFAULT_BACKEND_PORT}/api/toc/status`);
-    const authState = status?.bossAccount?.auth_state || 'unknown';
     const jobCount = Number(status?.counts?.jobs || 0);
-    if (authState !== 'active' || jobCount === 0) {
+    // Onboarding is only for first setup / no synced jobs. Returning users may
+    // have auth_state=verifying/login_required while relogging BOSS, and should
+    // land on the main app where settings/execution can show the recovery CTA.
+    if (jobCount === 0) {
       return 'onboarding';
     }
   } catch (_error) {

@@ -137,7 +137,7 @@
     <header class="titlebar">
       <div class="titlebar-title">寻源助手 — 今日战报</div>
       <div class="titlebar-right">
-        <span class="status-dot running" title="Chrome 已连接,正常工作中" aria-label="Chrome 已连接" role="img" style="font-size:0;gap:0;margin:0 var(--space-2) 0 var(--space-1)"></span>
+        <span class="status-dot running" title="Chrome 状态检测中" aria-label="Chrome 状态检测中" role="img" style="font-size:0;gap:0;margin:0 var(--space-2) 0 var(--space-1)"></span>
         <button class="icon-btn" type="button" aria-label="控制台(助手动作时间线)" title="控制台" data-open-modal="liveModal">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
         </button>
@@ -548,26 +548,16 @@
         toastTimer = setTimeout(function () { el.classList.remove("is-show"); }, 3200);
       }
 
-      /* ── 1. 自动寻源大开关:唯一开/暂停入口 + 完整 toast + 头部/标题栏状态点 ──
+      /* ── 1. 自动寻源大开关:唯一开/暂停入口 + 完整 toast + 头部运行状态 ──
          运行状态的权威表达在 page-head #headStatus;control-card 的 #runState
          只做「下一轮 14:32」增量,不再复述「运行中/已暂停」。 */
       const autoRun = $("#autoRun");
       const runState = $("#runState");
       const headStatus = $("#headStatus");
-      const titleDot = $(".titlebar .status-dot");
-
       function nextTick() {
         // 给下一轮时间加 jitter,贴近真实节奏
         const d = new Date(Date.now() + (8 + Math.floor(Math.random() * 10)) * 60000);
         return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
-      }
-      function setTitleDot(running) {
-        if (!titleDot) return;
-        titleDot.classList.toggle("running", running);
-        titleDot.classList.toggle("paused", !running);
-        const label = running ? "Chrome 已连接,正常工作中" : "已暂停,Chrome 仍连接但不发起新动作";
-        titleDot.setAttribute("title", label);
-        titleDot.setAttribute("aria-label", label);
       }
       function renderRun() {
         if (autoRun.checked) {
@@ -579,7 +569,6 @@
           headStatus.className = "status-dot paused";
           headStatus.textContent = "已暂停";
         }
-        setTitleDot(autoRun.checked);
       }
       autoRun.addEventListener("change", function () {
         renderRun();

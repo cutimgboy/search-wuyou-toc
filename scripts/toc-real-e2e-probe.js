@@ -36,6 +36,13 @@ function isBossLoginTarget(target) {
   return /\/web\/user\/?/i.test(url) || /注册登录|登录|login/i.test(title);
 }
 
+function isBossAutomationTarget(target) {
+  const url = target?.url || '';
+  if (!/(^https?:\/\/)?([^/]+\.)?zhipin\.com\//i.test(url)) return false;
+  if (isBossLoginTarget(target)) return false;
+  return /\/web\/(chat|boss|geek)\//i.test(url);
+}
+
 async function openBossLoginTarget({ endpoint = DEFAULT_ENDPOINT, fetchImpl = fetch } = {}) {
   const base = normalizeEndpoint(endpoint);
   const response = await fetchImpl(`${base}/json/new?${encodeURIComponent(BOSS_LOGIN_URL)}`, {
@@ -66,7 +73,7 @@ async function probeRealBossE2eReadiness({
   }
 
   const loginTargets = bossTargets.filter(isBossLoginTarget);
-  const automationTargets = bossTargets.filter((target) => !isBossLoginTarget(target));
+  const automationTargets = bossTargets.filter(isBossAutomationTarget);
   const readyForAutomation = automationTargets.length > 0;
 
   return {
@@ -115,6 +122,7 @@ module.exports = {
   BOSS_LOGIN_URL,
   findBossTargets,
   isBossLoginTarget,
+  isBossAutomationTarget,
   normalizeEndpoint,
   probeRealBossE2eReadiness,
   openBossLoginTarget

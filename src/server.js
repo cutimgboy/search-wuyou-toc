@@ -28,6 +28,8 @@ const { LlmEvaluator } = require('./services/llm-evaluator');
 const { BrowserInstanceManager } = require('./services/browser-instance-manager');
 const { BrowserHealthTracker } = require('./services/browser-health-tracker');
 const { ChromeLauncher } = require('./services/chrome-launcher');
+const { cdpFetch } = require('./services/cdp-fetch');
+const { TocBrowserReadinessService } = require('./services/toc-browser-readiness-service');
 const { buildBrowserStartupTargets } = require('./services/browser-startup-plan');
 const { ComputeUsePushService } = require('./services/compute-use-push-service');
 const { PortalIngestPushService } = require('./services/portal-ingest-push-service');
@@ -233,6 +235,9 @@ const schedulerService = new SchedulerService({
 });
 const jobService = new JobService({ pool, agentService });
 agentService.jobService = jobService;
+const tocBrowserReadinessService = isSqlitePool(pool)
+  ? new TocBrowserReadinessService({ pool, config, fetchCdp: cdpFetch })
+  : null;
 const tocAutomationService = new TocAutomationService({
   pool,
   agentService,
@@ -243,6 +248,7 @@ const tocAutomationService = new TocAutomationService({
   sourceLoopService,
   followupLoopService,
   bossCliRunner,
+  browserReadiness: tocBrowserReadinessService,
   // 调度层 LLM 硬门槛:未配 AI 评分时 tick 整体跳过,避免裸跑空转浪费 BOSS 权益。
   llmConfigChecker: () => hasTocLlmConfig({ pool, config }),
   // 反风控节奏:slot 起跑 warm-up 偏移 + 周期消红点随机 due,抹平整点/固定周期机器特征。
@@ -278,6 +284,7 @@ const app = createApp({
     diagnostics: new DiagnosticsService({ pool }),
     bossAuthState: bossAuthStateService,
     bossCliRunner,
+    browserReadiness: tocBrowserReadinessService,
     runtimeState: runtimeStateService,
     followupImageService,
     tocAutomation: tocAutomationService,
