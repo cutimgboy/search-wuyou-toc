@@ -204,6 +204,7 @@ async function ensureTocAppDirectories(paths) {
   await Promise.all([
     fs.mkdir(paths.dataDir, { recursive: true }),
     fs.mkdir(paths.bossCliSessionDir, { recursive: true }),
+    fs.mkdir(paths.diagnosticRoot, { recursive: true }),
     fs.mkdir(paths.chromeUserDataDir, { recursive: true }),
     fs.mkdir(paths.downloadDir, { recursive: true }),
     fs.mkdir(paths.followupImageRoot, { recursive: true })

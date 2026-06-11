@@ -98,7 +98,8 @@ class SourceLoopService {
     maxRunMs = 60 * 60 * 1000,
     recommendNoCardsBackoffBaseMs = 2_500,
     recommendNoCardsBackoffStepMs = 1_500,
-    projectRoot = path.resolve(__dirname, '..', '..')
+    projectRoot = path.resolve(__dirname, '..', '..'),
+    diagnosticRoot = null
   }) {
     this.bossCliRunner = bossCliRunner;
     this.agentService = agentService;
@@ -127,6 +128,7 @@ class SourceLoopService {
       ? recommendNoCardsBackoffStepMs
       : 1_500;
     this.projectRoot = projectRoot;
+    this.diagnosticRoot = diagnosticRoot || path.join(projectRoot, 'tmp', 'diag');
   }
 
   async run({
@@ -1817,7 +1819,7 @@ class SourceLoopService {
       return null;
     }
     try {
-      const diagDir = path.join(this.projectRoot, 'tmp', 'diag');
+      const diagDir = this.diagnosticRoot;
       const outPath = path.join(diagDir, `source-fail-${runId}-${Date.now()}.jpg`);
       const result = await runner.captureScreenshot({ runId, outputPath: outPath });
       return result?.path || outPath;

@@ -15,6 +15,7 @@ test('buildConfig reads required runtime settings from env without machine defau
     BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9333',
     BOSS_CDP_TARGET_URL_PREFIX: 'https://www.zhipin.com/web/chat/',
     BOSS_CLI_SESSION_DIR: 'C:\\temp\\boss-cli',
+    DIAGNOSTIC_ROOT: 'C:\\temp\\search-boss-diag',
     BOSS_CLI_ENABLED: 'true'
   };
 
@@ -28,6 +29,7 @@ test('buildConfig reads required runtime settings from env without machine defau
   assert.equal(config.bossCdpEndpoint, runtimeEnv.BOSS_CDP_ENDPOINT);
   assert.equal(config.bossCdpTargetUrlPrefix, runtimeEnv.BOSS_CDP_TARGET_URL_PREFIX);
   assert.equal(config.bossCliSessionDir, runtimeEnv.BOSS_CLI_SESSION_DIR);
+  assert.equal(config.diagnosticRoot, runtimeEnv.DIAGNOSTIC_ROOT);
   assert.equal(config.bossCliEnabled, true);
 });
 
@@ -54,6 +56,7 @@ test('buildConfig applies default BOSS CLI settings when optional env vars are a
   assert.equal(config.bossCdpTargetUrlPrefix, 'https://www.zhipin.com/');
   assert.equal(config.bossCliSessionDir, path.join(repoRoot, 'tmp'));
   assert.equal(config.bossCliEnabled, false);
+  assert.equal(config.diagnosticRoot, null);
   assert.equal(config.planDispatcherHrConcurrency, 10);
   assert.equal(config.periodicInboxDrainIntervalMs, 60 * 1000);
   assert.equal(config.workHoursStart, null);

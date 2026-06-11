@@ -36,6 +36,7 @@ class FollowupLoopService {
     bossAuthStateService = null,
     followupImageService = null,
     projectRoot = path.resolve(__dirname, '..', '..'),
+    diagnosticRoot = null,
     maxThreads = 20,
     threadDelayMin = 600,
     threadDelayMax = 1_800,
@@ -61,6 +62,7 @@ class FollowupLoopService {
     this.bossAuthStateService = bossAuthStateService;
     this.followupImageService = followupImageService;
     this.projectRoot = projectRoot;
+    this.diagnosticRoot = diagnosticRoot || path.join(projectRoot, 'tmp', 'diag');
     this.maxThreads = maxThreads;
     this.threadDelayMin = threadDelayMin;
     this.threadDelayMax = threadDelayMax;
@@ -3142,7 +3144,7 @@ class FollowupLoopService {
       return null;
     }
     try {
-      const diagDir = path.join(this.projectRoot, 'tmp', 'diag');
+      const diagDir = this.diagnosticRoot;
       const outPath = path.join(diagDir, `followup-fail-${runId}-${Date.now()}.jpg`);
       const result = await runner.captureScreenshot({ runId, outputPath: outPath });
       return result?.path || outPath;

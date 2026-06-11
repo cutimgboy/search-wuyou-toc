@@ -2142,7 +2142,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     }
   });
 
-  // 截图查看：路径必须在 projectRoot/tmp/diag/ 下，扩展名只接受常见图片格式；
+  // 截图查看：路径必须在诊断目录下，扩展名只接受常见图片格式；
   // dept_admin 还需校验路径属于本部门 HR 的事件，避免直接拼路径越权窥视他部门。
   app.get('/api/admin/diagnostics/screenshot', async (req, res, next) => {
     try {
@@ -2155,7 +2155,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       }
 
       const projectRoot = path.resolve(__dirname, '..');
-      const diagDir = path.resolve(projectRoot, 'tmp', 'diag');
+      const diagDir = path.resolve(config.diagnosticRoot || path.join(projectRoot, 'tmp', 'diag'));
       const candidate = path.isAbsolute(requestedPath)
         ? path.resolve(requestedPath)
         : path.resolve(projectRoot, requestedPath);

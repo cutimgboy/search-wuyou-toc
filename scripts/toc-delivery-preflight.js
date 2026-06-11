@@ -32,13 +32,16 @@ function checkPackageContract() {
   assert(pkg.scripts['toc:package']?.includes('electron-builder.toc.yml'), 'missing toc:package builder config');
   assert(pkg.scripts['toc:package:dir']?.includes('--dir'), 'missing unpacked package script');
   assert(pkg.scripts['toc:packaged-smoke'] === 'node scripts/toc-packaged-smoke.js', 'missing packaged smoke script');
+  assert(pkg.scripts['toc:package:win:dir']?.includes('electron-builder --win --x64 --dir'), 'missing Windows x64 unpacked package script');
+  assert(pkg.scripts['toc:package:win']?.includes('electron-builder --win --x64'), 'missing Windows x64 installer package script');
+  assert(pkg.scripts['toc:packaged-smoke:win:markers']?.includes('--markers-only'), 'missing Windows marker smoke script');
   assert(pkg.devDependencies?.electron, 'electron devDependency missing');
   assert(pkg.devDependencies?.['electron-builder'], 'electron-builder devDependency missing');
 }
 
 function checkBuilderContract() {
   const config = readText('electron-builder.toc.yml');
-  assert(config.includes('electronDist: node_modules/electron/dist'), 'desktop package should reuse the installed Electron dist');
+  assert(!config.includes('electronDist:'), 'desktop package must let electron-builder resolve platform-specific Electron');
   assert(/extraMetadata:\s*\n\s+main: src\/toc-app\/electron-main\.js/.test(config), 'packaged app main must be Electron main');
   assert(config.includes('public/toc-app/**'), 'TOC app assets must be bundled');
   assert(config.includes('scripts/boss-cli.js'), 'boss-cli.js must be bundled');
@@ -80,6 +83,8 @@ function checkPackagedSmokeContract() {
   assert(script.includes('/api/toc/status'), 'packaged smoke must verify TOC status endpoint');
   assert(script.includes('candidate-detail.html'), 'packaged smoke must verify TOC static pages');
   assert(script.includes('ELECTRON_RUN_AS_NODE'), 'packaged smoke must run Electron binary as Node');
+  assert(script.includes('detectPackagedLayout'), 'packaged smoke must support macOS and Windows layouts');
+  assert(script.includes('--markers-only'), 'packaged smoke must support marker-only cross-platform checks');
 }
 
 function checkBootstrapContract() {
@@ -95,7 +100,9 @@ function checkBootstrapContract() {
   assert(env.DATABASE_URL.startsWith('sqlite:'), 'backend env must force SQLite');
   assert(env.BOSS_CLI_ENABLED === 'true', 'backend env must enable BOSS CLI path');
   assert(env.BOSS_CLI_SESSION_DIR === paths.bossCliSessionDir, 'backend env must keep BOSS CLI sessions in writable userData');
+  assert(env.DIAGNOSTIC_ROOT === paths.diagnosticRoot, 'backend env must keep diagnostics in writable userData');
   assert(!env.BOSS_CLI_SESSION_DIR.includes('app.asar'), 'BOSS CLI session dir must not point inside app.asar');
+  assert(!env.DIAGNOSTIC_ROOT.includes('app.asar'), 'diagnostic root must not point inside app.asar');
   assert(env.SOURCE_LOOP_ENABLED === 'true', 'backend env must enable source loop path');
   assert(env.CHROME_AUTO_START === 'false', 'backend env must use externally controlled Chrome');
   assert(spawnOptions.args[0].endsWith(path.join('src', 'server.js')), 'backend must run existing server entry');

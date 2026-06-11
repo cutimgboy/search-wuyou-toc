@@ -150,7 +150,8 @@ const sourceLoopService = (config.sourceLoopEnabled && bossCliRunner)
     maxSkips: config.sourceLoopMaxSkips,
     consecutiveSkipsLimit: config.sourceLoopConsecutiveSkipsLimit,
     candidateDelayMin: config.sourceCandidateDelayMin,
-    candidateDelayMax: config.sourceCandidateDelayMax
+    candidateDelayMax: config.sourceCandidateDelayMax,
+    diagnosticRoot: config.diagnosticRoot
   })
   : null;
 
@@ -165,7 +166,8 @@ const followupLoopService = (config.sourceLoopEnabled && bossCliRunner)
     followupImageService,
     maxThreads: config.followupLoopMaxThreads,
     threadDelayMin: config.loopDelayMin,
-    threadDelayMax: config.loopDelayMax
+    threadDelayMax: config.loopDelayMax,
+    diagnosticRoot: config.diagnosticRoot
   })
   : null;
 

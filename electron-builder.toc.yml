@@ -1,7 +1,6 @@
 appId: com.searchboss.toc
 productName: 寻源助手
 artifactName: "${productName}-${version}-${os}-${arch}.${ext}"
-electronDist: node_modules/electron/dist
 extraMetadata:
   main: src/toc-app/electron-main.js
 files:

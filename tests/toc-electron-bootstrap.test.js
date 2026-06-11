@@ -18,6 +18,7 @@ test('TOC desktop bootstrap derives SQLite, Chrome and asset paths from userData
   assert.equal(paths.dataDir, path.join('/Users/test/Library/Application Support/SearchBossTOC', 'data'));
   assert.equal(paths.sqlitePath, path.join(paths.dataDir, 'search-boss-toc.sqlite'));
   assert.equal(paths.bossCliSessionDir, path.join(paths.dataDir, 'boss-cli-sessions'));
+  assert.equal(paths.diagnosticRoot, path.join(paths.dataDir, 'diag'));
   assert.equal(paths.chromeUserDataDir, path.join('/Users/test/Library/Application Support/SearchBossTOC', 'chrome-profile'));
   assert.equal(paths.downloadDir, path.join('/Users/test/Library/Application Support/SearchBossTOC', 'downloads'));
   assert.equal(paths.backendEntry, path.join('/repo/search-boss', 'src', 'server.js'));
@@ -42,6 +43,7 @@ test('TOC desktop backend env enables SQLite and original BOSS CLI flow', () => 
   assert.equal(env.CHROME_AUTO_START, 'false');
   assert.equal(env.BOSS_CDP_ENDPOINT, 'http://127.0.0.1:9223');
   assert.equal(env.BOSS_CLI_SESSION_DIR, path.join('/tmp/search-boss-user-data', 'data', 'boss-cli-sessions'));
+  assert.equal(env.DIAGNOSTIC_ROOT, path.join('/tmp/search-boss-user-data', 'data', 'diag'));
   assert.equal(env.CHROME_USER_DATA_DIR, path.join('/tmp/search-boss-user-data', 'chrome-profile'));
   assert.equal(env.CHROME_DOWNLOAD_DIR, path.join('/tmp/search-boss-user-data', 'downloads'));
   assert.equal(env.FOLLOWUP_IMAGE_ROOT, path.join('/tmp/search-boss-user-data', 'followup-images'));

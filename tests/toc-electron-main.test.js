@@ -61,6 +61,7 @@ test('Electron main creates a secure BrowserWindow and loads local TOC URL after
   assert.equal(browserCall[1].webPreferences.sandbox, true);
   assert.equal(spawned[0].options.env.DATABASE_URL, 'sqlite:/tmp/toc-user-data/data/search-boss-toc.sqlite');
   assert.equal(spawned[0].options.env.BOSS_CLI_SESSION_DIR, '/tmp/toc-user-data/data/boss-cli-sessions');
+  assert.equal(spawned[0].options.env.DIAGNOSTIC_ROOT, '/tmp/toc-user-data/data/diag');
   assert.deepEqual(calls.filter((entry) => entry[0] === 'loadURL')[0], ['loadURL', 'http://127.0.0.1:45678/toc-app/pages/home.html']);
   assert.ok(calls.some((entry) => entry[0] === 'show'));
   const ensureChromeIndex = calls.findIndex((entry) => entry[0] === 'ensureChrome');

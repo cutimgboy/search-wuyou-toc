@@ -63,6 +63,7 @@ function buildConfig(env = process.env) {
     schedulerTickJitterMs: readNumberEnv(env, 'SCHEDULER_TICK_JITTER_MS', 20_000),
     periodicInboxDrainIntervalJitterMs: readNumberEnv(env, 'PERIODIC_INBOX_DRAIN_INTERVAL_JITTER_MS', 60_000),
     followupImageRoot: readOptionalEnv(env, 'FOLLOWUP_IMAGE_ROOT'),
+    diagnosticRoot: readOptionalEnv(env, 'DIAGNOSTIC_ROOT'),
     followupImageMaxBytes: readOptionalEnv(env, 'FOLLOWUP_IMAGE_MAX_BYTES') || '8mb',
     loopDelayMin: Number(readOptionalEnv(env, 'LOOP_DELAY_MIN') || 4000),
     loopDelayMax: Number(readOptionalEnv(env, 'LOOP_DELAY_MAX') || 10000),
