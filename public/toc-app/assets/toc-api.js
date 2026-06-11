@@ -3050,6 +3050,7 @@
     const slots = plan.item?.slots || [];
     const first = slots[0];
     let savedAllocs = {};
+    let savedOrder = [];
     if (first) {
       const start = minuteText(first.start_minute);
       const end = minuteText(first.end_minute);
@@ -3069,13 +3070,20 @@
       setText('#ringDen', limit);
       setText('#saveStateText', `已加载 ${slots.length} 个计划时段`);
 
-      // 岗位分配:将已保存的 per-job allocation 收集
+      // 岗位分配:将已保存的 per-job allocation + position 顺序收集。
       savedAllocs = {};
+      savedOrder = [];
       if (first?.jobs?.length) {
-        first.jobs.forEach((j) => {
-          const jobId = j.job_id || j.jobId;
-          if (jobId && Number(j.allocation) > 0) savedAllocs[jobId] = Number(j.allocation);
-        });
+        first.jobs
+          .slice()
+          .sort((a, b) => Number(a.position || 0) - Number(b.position || 0) || Number(a.id || 0) - Number(b.id || 0))
+          .forEach((j) => {
+            const jobId = j.job_id || j.jobId;
+            if (jobId && Number(j.allocation) > 0) {
+              savedAllocs[jobId] = Number(j.allocation);
+              savedOrder.push(Number(jobId));
+            }
+          });
       }
     } else {
       setText('#saveStateText', '还没有计划，保存后写入本机 SQLite');
@@ -3084,7 +3092,7 @@
 
     // 岗位分配:渲染列表(有已保存的 allocation 则用,否则默认均分)
     if (window.__tocSetJobAllocations) {
-      window.__tocSetJobAllocations(jobItems, jobItems.length > 0 ? savedAllocs : {});
+      window.__tocSetJobAllocations(jobItems, jobItems.length > 0 ? savedAllocs : {}, savedOrder);
     }
 
     // 今日进度环:必须用 /api/toc/report-stats 的当天真实动作口径。
@@ -3127,12 +3135,23 @@
     const uiAllocs = (typeof window.__tocGetJobAllocations === 'function')
       ? window.__tocGetJobAllocations()
       : null;
+    const uiOrder = (typeof window.__tocGetJobAllocationOrder === 'function')
+      ? window.__tocGetJobAllocationOrder()
+      : [];
+    const rank = new Map((uiOrder || []).map((id, index) => [Number(id), index]));
+    const byPriority = (list) => list
+      .slice()
+      .sort((a, b) => {
+        const ra = rank.has(Number(a.id)) ? rank.get(Number(a.id)) : Number.MAX_SAFE_INTEGER;
+        const rb = rank.has(Number(b.id)) ? rank.get(Number(b.id)) : Number.MAX_SAFE_INTEGER;
+        return ra - rb;
+      });
     if (uiAllocs && Object.keys(uiAllocs).length) {
-      const selected = activeJobs.filter((job) => Number(uiAllocs[job.id] || 0) > 0);
+      const selected = byPriority(activeJobs).filter((job) => Number(uiAllocs[job.id] || 0) > 0);
       if (!selected.length) throw new Error('plan_jobs_required');
       return selected;
     }
-    return activeJobs;
+    return byPriority(activeJobs);
   }
 
   // 列表 job 行恒为 snake_case boss_encrypt_job_id;camel 仅防御性兜底。
@@ -3169,18 +3188,30 @@
     const uiAllocs = (typeof window.__tocGetJobAllocations === 'function')
       ? window.__tocGetJobAllocations()
       : {};
-    const slotJobs = activeJobs
-      .map((job, index) => {
+    const uiOrder = (typeof window.__tocGetJobAllocationOrder === 'function')
+      ? window.__tocGetJobAllocationOrder()
+      : [];
+    const rank = new Map((uiOrder || []).map((id, index) => [Number(id), index]));
+    const orderedActiveJobs = activeJobs
+      .map((job, index) => ({ job, index }))
+      .sort((a, b) => {
+        const ra = rank.has(Number(a.job.id)) ? rank.get(Number(a.job.id)) : Number.MAX_SAFE_INTEGER;
+        const rb = rank.has(Number(b.job.id)) ? rank.get(Number(b.job.id)) : Number.MAX_SAFE_INTEGER;
+        return ra - rb || a.index - b.index;
+      })
+      .map((item) => item.job);
+    const slotJobs = orderedActiveJobs
+      .map((job) => {
         const alloc = Number(uiAllocs[job.id] || 0);
         // 只包含 allocation > 0 的岗位
         if (alloc <= 0) return null;
         return {
           jobId: Number(job.id),
-          allocation: alloc,
-          position: index
+          allocation: alloc
         };
       })
-      .filter(Boolean);
+      .filter(Boolean)
+      .map((job, index) => ({ ...job, position: index }));
     if (!slotJobs.length) {
       throw new Error('plan_jobs_required');
     }
@@ -3267,6 +3298,7 @@
       el.addEventListener('input', () => setTimeout(scheduleSave, 0));
       el.addEventListener('change', () => setTimeout(scheduleSave, 0));
     });
+    document.addEventListener('toc:plan-allocation-change', () => setTimeout(scheduleSave, 0));
     $$('.day-chip, #weekdaysBtn, #daysAllBtn, #daysNoneBtn').forEach((el) => {
       el.addEventListener('click', () => setTimeout(scheduleSave, 0));
     });

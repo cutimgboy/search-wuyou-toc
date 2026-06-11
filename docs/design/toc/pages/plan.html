@@ -210,13 +210,69 @@
       overflow: hidden;
     }
     .job-alloc-row {
-      display: flex; align-items: center; gap: var(--space-3);
+      display: flex; align-items: center; gap: var(--space-2);
       padding: var(--space-2) var(--space-3);
       border-bottom: 1px solid var(--border);
-      transition: background-color var(--motion-fast) var(--ease-out);
+      background: var(--surface);
+      position: relative;
+      transition: background-color var(--motion-fast) var(--ease-out),
+                  box-shadow var(--motion-fast) var(--ease-out),
+                  transform var(--motion-fast) var(--ease-out);
     }
     .job-alloc-row:last-child { border-bottom: none; }
     .job-alloc-row:hover { background: var(--surface-hover); }
+    .job-alloc-row.is-dragging {
+      opacity: .72;
+      transform: scale(.995);
+      box-shadow: var(--shadow-sm);
+    }
+    .job-alloc-row.is-drop-before::before,
+    .job-alloc-row.is-drop-after::after {
+      content: '';
+      position: absolute;
+      left: var(--space-3); right: var(--space-3);
+      height: 2px;
+      border-radius: 999px;
+      background: var(--accent);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+      z-index: 1;
+    }
+    .job-alloc-row.is-drop-before::before { top: 0; }
+    .job-alloc-row.is-drop-after::after { bottom: 0; }
+    .job-alloc-row .ja-drag {
+      width: 28px; height: 28px;
+      display: inline-flex; align-items: center; justify-content: center;
+      border: 1px solid transparent; border-radius: var(--radius-sm);
+      color: var(--meta); background: transparent;
+      cursor: grab; flex-shrink: 0;
+      transition: background-color var(--motion-fast) var(--ease-out),
+                  color var(--motion-fast) var(--ease-out),
+                  border-color var(--motion-fast) var(--ease-out);
+    }
+    .job-alloc-row .ja-drag:active { cursor: grabbing; }
+    .job-alloc-row .ja-drag:hover,
+    .job-alloc-row .ja-drag:focus-visible {
+      color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 8%, transparent);
+      border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+      outline: none;
+    }
+    .job-alloc-row .ja-drag .icon { width: 16px; height: 16px; }
+    .job-alloc-row .ja-priority {
+      min-width: 48px;
+      padding: 3px 7px;
+      border-radius: 999px;
+      background: var(--bg-sunken);
+      color: var(--meta);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      text-align: center;
+      flex-shrink: 0;
+    }
+    .job-alloc-row:first-child .ja-priority {
+      background: color-mix(in srgb, var(--accent) 11%, transparent);
+      color: var(--accent);
+    }
     .job-alloc-row .ja-name {
       flex: 1; min-width: 0;
       font-size: var(--text-sm); color: var(--fg);
@@ -476,7 +532,7 @@
                    <div class="field-hint" style="margin-top: var(--space-1);">这是每天的安全节奏上限;会员额度按周计、周一重置(本周用量待接入真实账号系统后展示)。</div>
                 </div>
 
-                <!-- 岗位分配:每个 active 岗位单独配置打招呼数 -->
+                <!-- 岗位分配:每个 active 岗位单独配置打招呼数;拖拽行顺序就是寻源优先级 -->
                 <div class="job-alloc-section">
                   <div class="ja-head" id="jaHead" role="button" tabindex="0" aria-expanded="true" aria-controls="jaList">
                     <span class="ja-label">
@@ -486,7 +542,8 @@
                     <span class="ja-summary" id="jaSummary">已分配 30 / 上限 30</span>
                   </div>
                   <div id="jaList" class="stack-1">
-                    <div class="job-alloc-list" id="jobAllocList"></div>
+                    <div class="job-alloc-list" id="jobAllocList" aria-label="岗位优先级与打招呼分配"></div>
+                    <div class="field-hint" style="margin-top: var(--space-1);">拖动左侧把手调整优先级：上面的岗位会先跑，完成后再跑下一个。</div>
                     <div class="ja-footer" id="jaFooter" hidden>
                       <span class="ja-total-label">总计</span>
                       <span class="ja-total-num" id="jaTotalNum">0 / 30</span>
@@ -753,8 +810,9 @@
       };
 
       /* ── 岗位分配：per-job allocation 编辑 ─────────────────────────── */
-      // 存储 { jobId: allocation }
+      // 存储 { jobId: allocation }；jobOrder 记录当前拖拽顺序,即保存到后端的 position。
       let jobAllocations = {};
+      let jobOrder = [];
       const jaHead = $('#jaHead');
       const jaList = $('#jaList');
       const jobAllocList = $('#jobAllocList');
@@ -809,7 +867,106 @@
         return Number.isFinite(n) && n > 0 ? n : 0;
       }
 
-      function renderJobAllocList(jobs, savedAllocs) {
+      function syncJobOrderFromDom() {
+        const list = jobAllocList;
+        if (!list) return jobOrder;
+        jobOrder = Array.from(list.querySelectorAll('.job-alloc-row[data-job-id]'))
+          .map((row) => Number(row.dataset.jobId))
+          .filter((id) => Number.isFinite(id));
+        return jobOrder;
+      }
+
+      function refreshPriorityLabels() {
+        const list = jobAllocList;
+        if (!list) return;
+        list.querySelectorAll('.job-alloc-row[data-job-id]').forEach((row, index) => {
+          const badge = row.querySelector('.ja-priority');
+          if (badge) badge.textContent = '优先 ' + (index + 1);
+          const handle = row.querySelector('.ja-drag');
+          if (handle) handle.setAttribute('aria-label', '拖拽调整 ' + (row.dataset.jobName || '岗位') + ' 优先级，当前第 ' + (index + 1));
+        });
+        syncJobOrderFromDom();
+      }
+
+      function moveJobRow(row, direction) {
+        const list = jobAllocList;
+        if (!list || !row) return;
+        const sibling = direction < 0 ? row.previousElementSibling : row.nextElementSibling;
+        if (!sibling) return;
+        if (direction < 0) list.insertBefore(row, sibling);
+        else list.insertBefore(sibling, row);
+        refreshPriorityLabels();
+        updateAllocSummary();
+        markDirty();
+        document.dispatchEvent(new CustomEvent('toc:plan-allocation-change'));
+      }
+
+      function clearDragMarkers() {
+        if (!jobAllocList) return;
+        jobAllocList.querySelectorAll('.is-drop-before,.is-drop-after').forEach((row) => {
+          row.classList.remove('is-drop-before', 'is-drop-after');
+        });
+      }
+
+      function bindJobPriorityDrag() {
+        const list = jobAllocList;
+        if (!list) return;
+        let draggingRow = null;
+        list.querySelectorAll('.ja-drag').forEach((handle) => {
+          const row = handle.closest('.job-alloc-row');
+          if (!row) return;
+          handle.addEventListener('dragstart', (event) => {
+            draggingRow = row;
+            row.classList.add('is-dragging');
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('text/plain', row.dataset.jobId || '');
+          });
+          handle.addEventListener('dragend', () => {
+            if (draggingRow) draggingRow.classList.remove('is-dragging');
+            draggingRow = null;
+            clearDragMarkers();
+          });
+          handle.addEventListener('keydown', (event) => {
+            if (event.key === 'ArrowUp') {
+              event.preventDefault();
+              moveJobRow(row, -1);
+              handle.focus();
+            } else if (event.key === 'ArrowDown') {
+              event.preventDefault();
+              moveJobRow(row, 1);
+              handle.focus();
+            }
+          });
+        });
+        list.querySelectorAll('.job-alloc-row').forEach((row) => {
+          row.addEventListener('dragover', (event) => {
+            if (!draggingRow || row === draggingRow) return;
+            event.preventDefault();
+            const rect = row.getBoundingClientRect();
+            const after = event.clientY > rect.top + rect.height / 2;
+            clearDragMarkers();
+            row.classList.add(after ? 'is-drop-after' : 'is-drop-before');
+            event.dataTransfer.dropEffect = 'move';
+          });
+          row.addEventListener('drop', (event) => {
+            if (!draggingRow || row === draggingRow) return;
+            event.preventDefault();
+            const rect = row.getBoundingClientRect();
+            const after = event.clientY > rect.top + rect.height / 2;
+            if (after) list.insertBefore(draggingRow, row.nextElementSibling);
+            else list.insertBefore(draggingRow, row);
+            draggingRow.classList.remove('is-dragging');
+            draggingRow = null;
+            clearDragMarkers();
+            refreshPriorityLabels();
+            updateAllocSummary();
+            markDirty();
+            document.dispatchEvent(new CustomEvent('toc:plan-allocation-change'));
+          });
+        });
+      }
+
+      function renderJobAllocList(jobs, savedAllocs, savedOrder) {
         const list = jobAllocList;
         const footer = jaFooter;
         const summary = jaSummary;
@@ -827,6 +984,17 @@
           return;
         }
         const cap = +slider.value;
+        const order = Array.isArray(savedOrder) ? savedOrder.map(Number).filter((id) => Number.isFinite(id)) : [];
+        const orderRank = new Map(order.map((id, index) => [id, index]));
+        const indexedJobs = activeJobs.map((job, index) => ({ job, index }));
+        const orderedJobs = indexedJobs
+          .slice()
+          .sort((a, b) => {
+            const ra = orderRank.has(Number(a.job.id)) ? orderRank.get(Number(a.job.id)) : Number.MAX_SAFE_INTEGER;
+            const rb = orderRank.has(Number(b.job.id)) ? orderRank.get(Number(b.job.id)) : Number.MAX_SAFE_INTEGER;
+            return ra - rb || a.index - b.index;
+          })
+          .map((item) => item.job);
         const allocs = {};
         if (savedAllocs && Object.keys(savedAllocs).length > 0) {
           // 用已保存的 allocation；如历史数据合计超过当前上限，保留原值并提示用户手动调整。
@@ -844,18 +1012,26 @@
           });
         }
         jobAllocations = allocs;
+        jobOrder = orderedJobs.map((j) => Number(j.id));
 
-        list.innerHTML = activeJobs.map((j) => {
+        list.innerHTML = orderedJobs.map((j, index) => {
           const a = allocs[j.id] || 0;
-          return '<div class="job-alloc-row" data-job-id="' + j.id + '">' +
-            '<span class="ja-name" title="' + jaEscape(j.job_name || '未命名职位') + '">' + jaEscape(j.job_name || '未命名职位') + '</span>' +
+          const name = jaEscape(j.job_name || '未命名职位');
+          return '<div class="job-alloc-row" data-job-id="' + j.id + '" data-job-name="' + name + '">' +
+            '<button class="ja-drag" type="button" draggable="true" title="拖拽调整优先级" aria-label="拖拽调整 ' + name + ' 优先级，当前第 ' + (index + 1) + '">' +
+            '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></svg>' +
+            '</button>' +
+            '<span class="ja-priority">优先 ' + (index + 1) + '</span>' +
+            '<span class="ja-name" title="' + name + '">' + name + '</span>' +
             '<span class="ja-city">' + (j.city ? jaEscape(j.city) : '&mdash;') + '</span>' +
-            '<span class="ja-alloc"><input class="input ja-alloc-input" type="number" inputmode="numeric" min="0" max="' + cap + '" step="1" value="' + a + '" data-job-id="' + j.id + '" aria-label="分配给 ' + jaEscape(j.job_name || '未命名职位') + ' 的打招呼数">' +
+            '<span class="ja-alloc"><input class="input ja-alloc-input" type="number" inputmode="numeric" min="0" max="' + cap + '" step="1" value="' + a + '" data-job-id="' + j.id + '" aria-label="分配给 ' + name + ' 的打招呼数">' +
             '<span class="ja-unit">次</span></span>' +
             '</div>';
         }).join('');
 
         if (footer) footer.hidden = false;
+        refreshPriorityLabels();
+        bindJobPriorityDrag();
         updateAllocSummary();
 
         // 绑定数字输入事件：手填分配量，合计超过每日上限时只校验提示，不自动改写用户输入。
@@ -896,13 +1072,16 @@
       }
 
       // 桥接函数，供 toc-api.js hydratePlan 调用
-      window.__tocSetJobAllocations = function (jobs, savedAllocs) {
-        renderJobAllocList(jobs, savedAllocs || {});
+      window.__tocSetJobAllocations = function (jobs, savedAllocs, savedOrder) {
+        renderJobAllocList(jobs, savedAllocs || {}, savedOrder || []);
       };
 
       // 供 toc-api.js collectPlanSlotPayload 读取
       window.__tocGetJobAllocations = function () {
         return { ...jobAllocations };
+      };
+      window.__tocGetJobAllocationOrder = function () {
+        return syncJobOrderFromDom().slice();
       };
 
       /* ── 2. 每日上限滑块:填充 + 大数字微动 + 联动配额仪表 ─────────── */

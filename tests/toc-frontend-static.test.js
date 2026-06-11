@@ -481,6 +481,10 @@ test('TOC plan per-job allocation uses manual numeric inputs with over-limit val
   assert.ok(page.includes('inputmode="numeric"'));
   assert.ok(page.includes('allocationsValid'));
   assert.ok(page.includes('岗位分配不能超过每日上限'));
+  assert.ok(page.includes('ja-drag'));
+  assert.ok(page.includes('is-drop-before'));
+  assert.ok(page.includes('拖动左侧把手调整优先级'));
+  assert.ok(page.includes('__tocGetJobAllocationOrder'));
   assert.ok(!page.includes('<select class="select" data-job-id='));
 });
 
@@ -490,8 +494,23 @@ test('TOC plan per-job allocation save/backfill uses real API state', () => {
   const saveSection = apiScript.slice(apiScript.indexOf('function wirePlanSave'), apiScript.indexOf('function renderRunEventView')); 
 
   assert.ok(hydrateSection.includes('j.job_id || j.jobId'));
+  assert.ok(hydrateSection.includes('savedOrder'));
+  assert.ok(hydrateSection.includes('window.__tocSetJobAllocations(jobItems, jobItems.length > 0 ? savedAllocs : {}, savedOrder)'));
   assert.ok(saveSection.includes('#jobAllocList input[data-job-id]'));
+  assert.ok(saveSection.includes("document.addEventListener('toc:plan-allocation-change'"));
   assert.ok(saveSection.includes('scheduleSave'));
+});
+
+test('TOC plan per-job allocation saves dragged priority order as slot job position', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const collectSection = apiScript.slice(apiScript.indexOf('function collectPlanSlotPayload'), apiScript.indexOf('function parsePlanTime'));
+  const selectSection = apiScript.slice(apiScript.indexOf('function selectPlanJobs'), apiScript.indexOf('function resolveBossJobId'));
+
+  assert.ok(collectSection.includes('__tocGetJobAllocationOrder'));
+  assert.ok(collectSection.includes('orderedActiveJobs'));
+  assert.ok(collectSection.includes('.map((job, index) => ({ ...job, position: index }))'));
+  assert.ok(selectSection.includes('__tocGetJobAllocationOrder'));
+  assert.ok(selectSection.includes('byPriority(activeJobs)'));
 });
 
 test('TOC plan prototype shows per-job allocation without real API binding', () => {
@@ -501,6 +520,9 @@ test('TOC plan prototype shows per-job allocation without real API binding', () 
   assert.ok(prototype.includes('分配到岗位'));
   assert.ok(prototype.includes('type="number"'));
   assert.ok(prototype.includes('__tocSetJobAllocations'));
+  assert.ok(prototype.includes('__tocGetJobAllocationOrder'));
+  assert.ok(prototype.includes('ja-drag'));
+  assert.ok(prototype.includes('优先 '));
   assert.ok(prototype.includes('原型示例数据'));
   assert.ok(!prototype.includes('../assets/toc-api.js'));
 });
