@@ -4689,12 +4689,75 @@ async function resetResumeCanvasCapture({
   return { ok: true, ...result };
 }
 
-// 800px 步进：BOSS 简历 popup 内 viewport 通常 600-720px，800 既保留与 viewport 的
-// 重叠避免漏行，也比旧值 500 减少约 1/3 段数。再大就有跳过中间 fillText 段的风险。
-const SCROLL_STEP = 800;
-// 实际 BOSS 简历最长约 6000-8000px，配合 800 步进，10 段 × 800 = 8000px 已够覆盖 99% 案例。
+// 详情页滚动不再使用固定 800px / 200ms 节奏。BOSS 详情 iframe 若监控 scrollTop
+// 序列，等差位置 + 固定等待会形成明显行为指纹；这里用有边界的随机步长、随机阅读
+// 停顿和低概率回看来保留吞吐，同时降低固定节拍。
+const DETAIL_SCROLL_STEP_MIN = 520;
+const DETAIL_SCROLL_STEP_MAX = 920;
+const DETAIL_SCROLL_SMALL_STEP_MIN = 220;
+const DETAIL_SCROLL_SMALL_STEP_MAX = 420;
+const DETAIL_SCROLL_SMALL_STEP_PROBABILITY = 0.12;
+const DETAIL_SCROLL_BACKTRACK_PROBABILITY = 0.08;
+const DETAIL_SCROLL_BACKTRACK_MIN = 100;
+const DETAIL_SCROLL_BACKTRACK_MAX = 260;
+const DETAIL_SCROLL_WAIT_MIN = 350;
+const DETAIL_SCROLL_WAIT_MAX = 950;
+const DETAIL_SCROLL_LONG_WAIT_MIN = 1200;
+const DETAIL_SCROLL_LONG_WAIT_MAX = 2500;
+const DETAIL_SCROLL_LONG_WAIT_PROBABILITY = 0.14;
 const MAX_SCROLL_STEPS = 10;
 const MAX_EMPTY_STREAK = 2;
+
+function boundedRandomInt(random, min, max) {
+  const lo = Math.ceil(min);
+  const hi = Math.floor(max);
+  return lo + Math.floor(Math.max(0, Math.min(0.999999, random())) * (hi - lo + 1));
+}
+
+function buildResumeDetailScrollPlan({
+  maxScrollRange = 2400,
+  maxSteps = MAX_SCROLL_STEPS,
+  random = Math.random
+} = {}) {
+  const safeRandom = typeof random === 'function' ? random : Math.random;
+  const safeMaxSteps = Math.max(1, Math.floor(Number(maxSteps) || MAX_SCROLL_STEPS));
+  const range = Math.max(0, Number(maxScrollRange) || 0);
+  const target = Math.min(range + DETAIL_SCROLL_STEP_MAX, safeMaxSteps * DETAIL_SCROLL_STEP_MAX);
+  const plan = [];
+  let pos = 0;
+
+  for (let stepIndex = 0; stepIndex < safeMaxSteps && pos <= target; stepIndex++) {
+    const longWait = safeRandom() < DETAIL_SCROLL_LONG_WAIT_PROBABILITY;
+    const waitMs = longWait
+      ? boundedRandomInt(safeRandom, DETAIL_SCROLL_LONG_WAIT_MIN, DETAIL_SCROLL_LONG_WAIT_MAX)
+      : boundedRandomInt(safeRandom, DETAIL_SCROLL_WAIT_MIN, DETAIL_SCROLL_WAIT_MAX);
+
+    let backtrackPos = null;
+    let backtrackWaitMs = 0;
+    if (stepIndex > 0 && safeRandom() < DETAIL_SCROLL_BACKTRACK_PROBABILITY) {
+      const distance = boundedRandomInt(safeRandom, DETAIL_SCROLL_BACKTRACK_MIN, DETAIL_SCROLL_BACKTRACK_MAX);
+      backtrackPos = Math.max(0, Math.round(pos - distance));
+      backtrackWaitMs = boundedRandomInt(safeRandom, 180, 520);
+    }
+
+    plan.push({
+      pos: Math.round(pos),
+      waitMs,
+      backtrackPos,
+      backtrackWaitMs
+    });
+
+    if (pos >= target) break;
+
+    const smallStep = safeRandom() < DETAIL_SCROLL_SMALL_STEP_PROBABILITY;
+    const delta = smallStep
+      ? boundedRandomInt(safeRandom, DETAIL_SCROLL_SMALL_STEP_MIN, DETAIL_SCROLL_SMALL_STEP_MAX)
+      : boundedRandomInt(safeRandom, DETAIL_SCROLL_STEP_MIN, DETAIL_SCROLL_STEP_MAX);
+    pos += delta;
+  }
+
+  return plan;
+}
 
 async function scrollAndReadResumeDetail({
   cdpClient,
@@ -4846,40 +4909,44 @@ async function scrollAndReadResumeDetail({
   } catch (_) {}
 
   const maxScrollRange = Math.max(0, specs.maxScroll);
-  let maxPos = maxScrollRange + SCROLL_STEP;
-  if (Math.ceil(maxPos / SCROLL_STEP) + 1 > MAX_SCROLL_STEPS) {
-    maxPos = MAX_SCROLL_STEPS * SCROLL_STEP;
-  }
+  const scrollPlan = buildResumeDetailScrollPlan({ maxScrollRange, maxSteps: MAX_SCROLL_STEPS });
 
-  // Phase 3: Scroll through each segment, collect canvas captures
+  // Phase 3: Scroll through each humanized segment, collect canvas captures
   const segments = [];
   let consecutiveEmpty = 0;
-  let stepIndex = 0;
 
-  for (let pos = 0; pos <= maxPos && stepIndex < MAX_SCROLL_STEPS; pos += SCROLL_STEP, stepIndex++) {
+  for (const step of scrollPlan) {
     // Reset captures for this segment
     try {
       await evaluateJson({ cdpClient, targetId, urlPrefix, expression: resetCapturesExpr });
     } catch (_) {}
 
+    // Low-probability look-back before continuing downward. This happens after reset so the
+    // captured segment still represents the final reading position, not the backtrack glimpse.
+    if (step.backtrackPos !== null) {
+      try {
+        await evaluateJson({ cdpClient, targetId, urlPrefix, expression: buildScrollApplyExpr(step.backtrackPos, specs) });
+      } catch (_) {}
+      await new Promise((r) => setTimeout(r, step.backtrackWaitMs));
+    }
+
     // Scroll to position
     try {
-      await evaluateJson({ cdpClient, targetId, urlPrefix, expression: buildScrollApplyExpr(pos, specs) });
+      await evaluateJson({ cdpClient, targetId, urlPrefix, expression: buildScrollApplyExpr(step.pos, specs) });
     } catch (_) {}
 
-    // Wait for rendering to stabilize (up to 0.6s/segment).
-    // 旧 4×300ms=1.2s/段 → 3×200ms=0.6s/段。fillText 流稳定阈值实测 200-500ms 就够，
-    // 长尾的两次 stable 检查只在大段空耗时被触发，得不偿失。配合 SCROLL_STEP 加大，
-    // 整段滚动从平均 6-10s 压到 2-4s。
+    // Wait for rendering/reading with bounded jitter. Follow with short randomized stability
+    // probes instead of fixed 3×200ms polling.
+    await new Promise((r) => setTimeout(r, step.waitMs));
     let prev = 0;
     let stable = 0;
-    for (let i = 0; i < 3; i++) {
-      await new Promise((r) => setTimeout(r, 200));
+    for (let i = 0; i < 2; i++) {
+      await new Promise((r) => setTimeout(r, boundedRandomInt(Math.random, 120, 260)));
       try {
         const r = await evaluateJson({ cdpClient, targetId, urlPrefix, expression: readCapturesExpr });
         if (r.n > 0 && r.n === prev) {
           stable++;
-          if (stable >= 2) break;
+          if (stable >= 1) break;
         } else {
           stable = 0;
         }
@@ -5656,6 +5723,7 @@ module.exports = {
   inspectFullChatDataSources,
   scrollChatListToUid,
   buildRecommendQuotaStateExpression,
+  buildResumeDetailScrollPlan,
 };
 
 async function scrollChatList({

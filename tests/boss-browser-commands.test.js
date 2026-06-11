@@ -33,7 +33,8 @@ const {
   closeResumeDetail,
   closeRecommendPopup,
   markCandidateUnfit,
-  buildRecommendQuotaStateExpression
+  buildRecommendQuotaStateExpression,
+  buildResumeDetailScrollPlan
 } = require('../src/services/boss-browser-commands');
 
 async function withImmediateTimers(fn) {
@@ -48,6 +49,27 @@ async function withImmediateTimers(fn) {
     global.setTimeout = originalSetTimeout;
   }
 }
+
+
+test('resume detail scroll plan uses varied steps waits and occasional backtracking', () => {
+  const plan = buildResumeDetailScrollPlan({
+    maxScrollRange: 3200,
+    maxSteps: 6,
+    // Low deterministic random forces the long-wait, small-step and backtrack
+    // branches so the test proves those anti-fingerprint paths exist.
+    random: () => 0.01
+  });
+
+  assert.ok(plan.length > 3, 'plan should include several scroll segments');
+  assert.equal(plan[0].pos, 0);
+  assert.ok(plan.some((step) => step.backtrackPos !== null), 'plan should occasionally look back');
+  assert.ok(plan.every((step) => step.waitMs >= 350 && step.waitMs <= 2500), 'waits should stay bounded');
+  assert.ok(plan.some((step) => step.waitMs > 950), 'plan should include occasional longer reading pauses');
+
+  const deltas = plan.slice(1).map((step, index) => step.pos - plan[index].pos);
+  assert.ok(deltas.some((delta) => delta !== 800), 'scroll positions must not be fixed 800px increments');
+  assert.ok(deltas.every((delta) => delta >= 220 && delta <= 920), 'forward steps should stay in the humanized bounds');
+});
 
 test('getUrl reads the current URL from the bound target', async () => {
   const calls = [];
