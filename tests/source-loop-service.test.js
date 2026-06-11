@@ -1607,6 +1607,60 @@ test('SourceLoopService B 层 tag filter 命中时跳过候选，不开 popup �
   assert.equal(clickCalls.length, 1, 'B 层命中时不应触发 clickAtCoords');
 });
 
+
+test('SourceLoopService records diagnostic event when list candidates cannot be actioned because identity is missing', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: { ok: true, total: 1, candidates: [{ index: 0, name: '缺ID候选人', text: '缺ID候选人 本科 北京 产品经理', cardX: 100, cardY: 100 }] }
+  });
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([]);
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  await service.run({ runId: 301, jobKey: '测试岗位_missing_identity' });
+
+  const event = agentService.events.find((e) => e.eventType === 'candidate_missing_identity');
+  assert.ok(event, '候选人卡片缺少 geekId 时应写入运行事件说明原因');
+  assert.equal(event.payload.candidateName, '缺ID候选人');
+  assert.equal(event.payload.reason, 'missing_geek_id');
+  assert.equal(event.payload.cardIndex, 0);
+});
+
+test('SourceLoopService records soft-failure diagnostics when candidate persistence fails', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'persist-fail-1', name: '落库失败候选人' }])
+  });
+  const agentService = createMockAgentService();
+  agentService.upsertCandidate = async () => {
+    throw new Error('sqlite busy');
+  };
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'skip', tier: 'C', reason: '经验不匹配', facts: { experience: '不足' } }
+  ]);
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  await service.run({ runId: 302, jobKey: '测试岗位_persist_failure' });
+
+  const persistEvent = agentService.events.find((e) => e.eventType === 'candidate_persist_failed');
+  assert.ok(persistEvent, '候选人落库失败应写运行事件，避免只有跳过结果没有落库失败原因');
+  assert.equal(persistEvent.payload.bossEncryptGeekId, 'persist-fail-1');
+  assert.equal(persistEvent.payload.candidateName, '落库失败候选人');
+  assert.equal(persistEvent.payload.reason, 'sqlite busy');
+});
+
 test('SourceLoopService 当前已加载候选都处理过时先下拉加载更多再判定候选池耗尽', async () => {
   let expanded = false;
   let loadMoreCalls = 0;

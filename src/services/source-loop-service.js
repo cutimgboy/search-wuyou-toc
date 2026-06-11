@@ -197,7 +197,8 @@ class SourceLoopService {
       skippedByResumeStage: 0,
       alreadyChatting: 0,
       errors: 0,
-      totalEvaluated: 0
+      totalEvaluated: 0,
+      skipSummary: {}
     };
 
     const jobContext = await this.agentService._getJobNanobotContext(jobKey);
@@ -602,6 +603,26 @@ class SourceLoopService {
 
       const candidate = candidates.find((item) => item?.geekId && !processedGeekIds.has(item.geekId));
       if (!candidate) {
+        const missingIdentityCandidates = candidates.filter((item) => item && !item.geekId);
+        if (missingIdentityCandidates.length > 0) {
+          const sample = missingIdentityCandidates[0] || {};
+          const sampleName = sample.name || parseCardText(sample.text || '').name || '';
+          this.#incrementSkipSummary(stats, 'missingIdentity');
+          await this.#recordEvent(runId, {
+            eventId: `source-loop-missing-identity:${runId}:${Date.now()}`,
+            eventType: 'candidate_missing_identity',
+            stage: 'source_loop',
+            message: `candidate card missing geekId: ${sampleName || 'unknown candidate'}`,
+            payload: {
+              candidateName: sampleName,
+              cardIndex: typeof sample.index === 'number' ? sample.index : null,
+              cardTextLength: String(sample.text || '').length,
+              missingCount: missingIdentityCandidates.length,
+              totalCandidates: candidates.length,
+              reason: 'missing_geek_id'
+            }
+          });
+        }
         const loaded = await this.#tryLoadMoreRecommendCandidates({
           runId,
           runner,
@@ -958,6 +979,19 @@ class SourceLoopService {
 
     if (!bossEncryptGeekId) {
       stats.errors += 1;
+      this.#incrementSkipSummary(stats, 'missingIdentity');
+      await this.#recordEvent(runId, {
+        eventId: `source-loop-missing-identity:${runId}:${Date.now()}`,
+        eventType: 'candidate_missing_identity',
+        stage: 'source_loop',
+        message: `candidate card missing geekId: ${candidateName || 'unknown candidate'}`,
+        payload: {
+          candidateName,
+          cardIndex: typeof candidate.index === 'number' ? candidate.index : null,
+          cardTextLength: candidateText.length,
+          reason: 'missing_geek_id'
+        }
+      });
       return;
     }
 
@@ -969,12 +1003,19 @@ class SourceLoopService {
     // Already chatting detection from button text
     if (candidate.alreadyChatting) {
       stats.alreadyChatting += 1;
+      this.#incrementSkipSummary(stats, 'alreadyChatting');
       await this.#recordEvent(runId, {
         eventId: `source-loop-already:${runId}:${bossEncryptGeekId}`,
         eventType: 'candidate_already_chatting',
         stage: 'source_loop',
         message: `already chatting: ${candidateName}`,
-        payload: { bossEncryptGeekId, candidateName }
+        payload: {
+          bossEncryptGeekId,
+          candidateName,
+          reason: 'boss_card_already_chatting',
+          source: 'boss_card',
+          actionText: candidate.actionText || candidate.currentActionText || ''
+        }
       });
       return;
     }
@@ -1001,6 +1042,7 @@ class SourceLoopService {
       );
       if (tagFilterResult.skip) {
         stats.skippedByTagFilter += 1;
+        this.#incrementSkipSummary(stats, 'tagFilter');
         // processedGeekIds 已在函数开头加入，这里不重复 add
         await this.#recordEvent(runId, {
           eventId: `source-loop-tag-filter-skip:${runId}:${bossEncryptGeekId}`,
@@ -1028,7 +1070,14 @@ class SourceLoopService {
       payload: {
         bossEncryptGeekId,
         candidateName,
+        cardIndex: typeof candidate.index === 'number' ? candidate.index : null,
         cardTextLength: candidateText.length,
+        city: candidate.city || '',
+        education: candidate.education || '',
+        experience: candidate.experience || '',
+        school: candidate.school || '',
+        age: candidate.age || candidate.ageNum || '',
+        expectPosition: candidate.expectPosition || candidate.expectedPosition || '',
         alreadyChatting: candidate.alreadyChatting || false
       }
     });
@@ -1048,17 +1097,30 @@ class SourceLoopService {
         // 多个连续 dedup 候选人，直到下一个非 dedup 候选人才被清掉 —— 期间 inspectRecommendDetail
         // 仍读得到上一位的简历，体验上是一种延迟到下次才暴露的脏状态。这里显式收一次。
         try { await this.#ensurePopupClosed({ runId, runner, bossEncryptGeekId, candidateName }); } catch (_) {}
+        this.#incrementSkipSummary(stats, 'dbDedup');
         await this.#recordEvent(runId, {
           eventId: `source-loop-dedup:${runId}:${bossEncryptGeekId}`,
-          eventType: 'candidate_already_chatting',
+          eventType: 'candidate_db_dedup_skipped',
           stage: 'source_loop',
           message: `db dedup: ${candidateName} already ${existing.lifecycleStatus}`,
-          payload: { bossEncryptGeekId, candidateName, status: existing.lifecycleStatus }
+          payload: {
+            bossEncryptGeekId,
+            candidateName,
+            status: existing.lifecycleStatus,
+            source: 'local_candidate_history',
+            reason: `existing_lifecycle_status:${existing.lifecycleStatus}`
+          }
         });
         return;
       }
     } catch (error) {
-      // Non-fatal
+      await this.#recordEvent(runId, {
+        eventId: `source-loop-dedup-check-failed:${runId}:${bossEncryptGeekId}`,
+        eventType: 'candidate_dedup_check_failed',
+        stage: 'source_loop',
+        message: `dedup check failed: ${candidateName} - ${error.message || 'unknown'}`,
+        payload: { bossEncryptGeekId, candidateName, reason: error.message || 'unknown' }
+      });
     }
 
     // 列表初筛 verdict 查表 — 真正 LLM 调用已在外层 #prefillListVerdicts 完成,
@@ -1070,6 +1132,7 @@ class SourceLoopService {
       const prefilterResult = pageVerdictMap.get(bossEncryptGeekId);
       if (prefilterResult?.skip) {
         stats.skippedByListPrefilter += 1;
+        this.#incrementSkipSummary(stats, 'listPrefilter');
         await this.#recordEvent(runId, {
           eventId: `source-loop-list-prefilter-skip:${runId}:${bossEncryptGeekId}`,
           eventType: 'candidate_list_prefilter_skipped',
@@ -1144,6 +1207,7 @@ class SourceLoopService {
 
       if (stageResult?.skip) {
         stats.skippedByResumeStage += 1;
+        this.#incrementSkipSummary(stats, 'resumeStage');
         const layer = stageResult.layer || 'C';
         const reason = stageResult.reason || `resume_stage_${layer}_unfit`;
         const hits = Array.isArray(stageResult.hits) ? stageResult.hits : [];
@@ -1197,8 +1261,22 @@ class SourceLoopService {
               resumeReadAt: fullResumeText ? new Date().toISOString() : undefined
             }
           });
-        } catch (_) {
-          // Non-fatal
+        } catch (error) {
+          this.#incrementSkipSummary(stats, 'persistenceFailure');
+          await this.#recordEvent(runId, {
+            eventId: `source-loop-candidate-persist-failed:${runId}:${bossEncryptGeekId}`,
+            eventType: 'candidate_persist_failed',
+            stage: 'source_loop',
+            message: `candidate persist failed: ${candidateName} - ${error.message || 'unknown'}`,
+            payload: {
+              bossEncryptGeekId,
+              candidateName,
+              reason: error.message || 'unknown',
+              decision: 'skip',
+              layer,
+              source: 'resume_stage_skip'
+            }
+          });
         }
 
         // 候选人 row 落库后再翻 guard_status；即便后续 markCandidateUnfit 失败，DB 护栏已生效。
@@ -1210,8 +1288,14 @@ class SourceLoopService {
             runId,
             eventId: `source-loop-guard-unsuit:${runId}:${bossEncryptGeekId}`
           });
-        } catch (_) {
-          // Non-fatal: guard_status 标记失败不阻塞后续点击
+        } catch (error) {
+          await this.#recordEvent(runId, {
+            eventId: `source-loop-guard-unsuit-failed:${runId}:${bossEncryptGeekId}`,
+            eventType: 'candidate_guard_mark_failed',
+            stage: 'source_loop',
+            message: `guard unsuitable mark failed: ${candidateName} - ${error.message || 'unknown'}`,
+            payload: { bossEncryptGeekId, candidateName, layer, reason: error.message || 'unknown' }
+          });
         }
 
         // 点 .btn-quxiao（推荐详情 popup）。失败时记 event 但不抛错。
@@ -1308,7 +1392,21 @@ class SourceLoopService {
         }
       });
     } catch (error) {
-      // Non-fatal
+      this.#incrementSkipSummary(stats, 'persistenceFailure');
+      await this.#recordEvent(runId, {
+        eventId: `source-loop-candidate-persist-failed:${runId}:${bossEncryptGeekId}`,
+        eventType: 'candidate_persist_failed',
+        stage: 'source_loop',
+        message: `candidate persist failed: ${candidateName} - ${error.message || 'unknown'}`,
+        payload: {
+          bossEncryptGeekId,
+          candidateName,
+          reason: error.message || 'unknown',
+          decision: decision.action,
+          tier: decision.tier,
+          source: 'candidate_evaluation'
+        }
+      });
     }
 
     // Async push no-source resume to external platform (fire-and-forget)
@@ -1375,6 +1473,7 @@ class SourceLoopService {
       }
     } else if (decision.action === 'greet' && !popupOpened) {
       stats.errors += 1;
+      this.#incrementSkipSummary(stats, 'popupFailed');
       const screenshotPath = await this.#captureFailureScreenshot(runId, runner);
       await this.#recordEvent(runId, {
         eventId: `source-loop-greet-no-popup:${runId}:${bossEncryptGeekId}`,
@@ -1396,6 +1495,7 @@ class SourceLoopService {
       }
 
       stats.skipped += 1;
+      this.#incrementSkipSummary(stats, 'llmSkip');
       try {
         await this.agentService.markCandidateSkipped({
           jobKey,
@@ -1403,8 +1503,14 @@ class SourceLoopService {
           reason: decision.reason,
           runId
         });
-      } catch (_) {
-        // Non-fatal: lifecycle 标记失败不应影响后续候选人处理
+      } catch (error) {
+        await this.#recordEvent(runId, {
+          eventId: `source-loop-skip-persist-failed:${runId}:${bossEncryptGeekId}`,
+          eventType: 'candidate_skip_persist_failed',
+          stage: 'source_loop',
+          message: `candidate skip persist failed: ${candidateName} - ${error.message || 'unknown'}`,
+          payload: { bossEncryptGeekId, candidateName, reason: error.message || 'unknown', decisionReason: decision.reason }
+        });
       }
       await this.#recordEvent(runId, {
         eventId: `source-loop-skip:${runId}:${bossEncryptGeekId}`,
@@ -1424,8 +1530,15 @@ class SourceLoopService {
         eventId: `source-loop-detail-error:${runId}:${bossEncryptGeekId}`,
         eventType: 'source_loop_error',
         stage: 'source_loop',
-        message: 'no card coordinates for detail popup',
-        payload: { bossEncryptGeekId }
+        message: `no card coordinates for detail popup: ${candidateName}`,
+        payload: {
+          bossEncryptGeekId,
+          candidateName,
+          cardIndex: typeof candidate?.index === 'number' ? candidate.index : null,
+          cardX: candidate?.cardX ?? null,
+          cardY: candidate?.cardY ?? null,
+          reason: 'missing_card_coordinates'
+        }
       });
       return false;
     }
@@ -1507,12 +1620,20 @@ class SourceLoopService {
     }
 
     if (!popupReady) {
+      const screenshotPath = await this.#captureFailureScreenshot(runId, runner);
       await this.#recordEvent(runId, {
         eventId: `source-loop-popup-not-open:${runId}:${bossEncryptGeekId}`,
         eventType: 'source_loop_error',
         stage: 'source_loop',
         message: `popup did not open for target candidate: ${candidateName}`,
-        payload: { bossEncryptGeekId, candidateName, attempts: clickAttempts.length }
+        payload: {
+          bossEncryptGeekId,
+          candidateName,
+          cardIndex: typeof candidate?.index === 'number' ? candidate.index : null,
+          attempts: clickAttempts.length,
+          reason: 'popup_not_opened',
+          ...(screenshotPath ? { screenshotPath } : {})
+        }
       });
       return false;
     }
@@ -1896,6 +2017,12 @@ class SourceLoopService {
     const secondWindow = Math.max(totalTimeoutMs - firstWindow, 10_000);
     const ready = await pollOnce(Date.now() + secondWindow);
     return ready ? { ready: true } : { ready: false, diagnostic: lastDiagnostic };
+  }
+
+  #incrementSkipSummary(stats, key) {
+    if (!stats) return;
+    if (!stats.skipSummary || typeof stats.skipSummary !== 'object') stats.skipSummary = {};
+    stats.skipSummary[key] = Number(stats.skipSummary[key] || 0) + 1;
   }
 
   async #recordEvent(runId, { eventId, eventType, stage, message, payload }) {

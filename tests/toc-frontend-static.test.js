@@ -633,6 +633,29 @@ test('TOC candidate detail hydrates attrs, AI tier and BOSS-card portrait from r
   assert.match(detailHtml, /暂无画像资料/);
 });
 
+test('TOC candidate detail timeline reads nested API item messages/actions with real message text', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const detailSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidateDetail'), apiScript.indexOf('function hydrateOnboarding'));
+
+  assert.ok(detailSection.includes('const messages = item.messages || []'), 'GET /api/candidates/:id returns timeline arrays under item');
+  assert.ok(detailSection.includes('const actions = item.actions || []'), 'candidate actions should also be read from item');
+  assert.ok(apiScript.includes('m.content_text || m.content || m.message_text'), 'message body must include backend content_text field');
+});
+
+test('TOC candidate detail timeline renders real records with prototype bubble layout', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const detailSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidateDetail'), apiScript.indexOf('function hydrateOnboarding'));
+
+  assert.ok(apiScript.includes('function renderCandidateDetailTimeline'), 'timeline rendering should be centralized, not inline system rows');
+  assert.ok(detailSection.includes('renderCandidateDetailTimeline({ item, messages, actions })'));
+  assert.ok(apiScript.includes('class="tl-day"'), 'real timeline should keep prototype date separators');
+  assert.ok(apiScript.includes("direction === 'outbound' ? 'is-self' : 'is-them'"), 'message direction should map to prototype left/right bubbles');
+  assert.ok(apiScript.includes('class="bubble"'), 'message text should render inside prototype bubble');
+  assert.ok(apiScript.includes('auto-flag') && apiScript.includes('manual-flag'), 'outbound messages should keep prototype auto/manual badges');
+  assert.ok(apiScript.includes('class="tl-system"'), 'actions should render as prototype system timeline rows');
+  assert.ok(!detailSection.includes('class="msg system"><span class="msg-time"'), 'hydrated records must not collapse to the placeholder system-row style');
+});
+
 test('TOC candidate detail pager navigates through real candidate ids', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const detailSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidateDetail'), apiScript.indexOf('function hydrateOnboarding'));
@@ -1216,6 +1239,22 @@ test('TOC logs keep raw JSON only inside the explicit raw-record modal', () => {
   assert.ok(formatterSection.includes('boss_action'));
   assert.doesNotMatch(formatterSection, /JSON\.stringify/);
   assert.ok(rawSection.includes('JSON.stringify(event.payload || {}, null, 2)'));
+});
+
+
+test('TOC logs timeline highlights candidate skip reasons before generic candidate events', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const formatterSection = apiScript.slice(apiScript.indexOf('function formatRunEventForTimeline'), apiScript.indexOf('async function hydrateLogs'));
+  const runDetailSection = apiScript.slice(apiScript.indexOf('async function renderRunDetail'), apiScript.indexOf('function renderRawRunRecords'));
+
+  assert.ok(formatterSection.includes('candidate_resume_stage_skipped'), 'resume-stage skip should have an explicit readable branch');
+  assert.ok(formatterSection.includes('candidate_list_prefilter_skipped'), 'list prefilter skip should have an explicit readable branch');
+  assert.ok(formatterSection.includes('candidate_db_dedup_skipped'), 'db dedup skip should not be merged into generic candidate events');
+  assert.ok(
+    formatterSection.indexOf("key.includes('skip')") < formatterSection.indexOf("key.includes('candidate_upserted') || key.includes('candidate')"),
+    'skip events must be classified before the generic candidate branch'
+  );
+  assert.ok(runDetailSection.includes("view.className.includes('is-skip')"), 'skip reason should be rendered in timeline detail, not hidden in raw JSON');
 });
 
 test('TOC logs timeline formatter accepts SQLite camelCase events and string payloads', () => {

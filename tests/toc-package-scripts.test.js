@@ -18,7 +18,7 @@ test('package exposes TOC desktop startup scripts without replacing server entry
   assert.match(packageJson.devDependencies.electron, /^\^?42\.3\.1$/);
   assert.ok(packageJson.devDependencies['electron-builder']);
   const builderConfig = fs.readFileSync(path.resolve(__dirname, '..', 'electron-builder.toc.yml'), 'utf8');
-  assert.match(builderConfig, /electronDist: node_modules\/electron\/dist/);
+  assert.doesNotMatch(builderConfig, /electronDist:/);
   assert.match(builderConfig, /extraMetadata:\n\s+main: src\/toc-app\/electron-main\.js/);
   assert.match(builderConfig, /hardenedRuntime: true/);
 });

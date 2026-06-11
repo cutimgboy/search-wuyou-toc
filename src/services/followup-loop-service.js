@@ -303,6 +303,30 @@ class FollowupLoopService {
       }
     }
 
+    if (mode === 'rechat') {
+      await this.#runRechatPhase({
+        runId, jobKey, jobContext, mode,
+        effectiveMaxThreads, effectiveInteractionTypes,
+        effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit,
+        effectiveRechatActiveMinutesStart, effectiveRechatActiveMinutesEnd,
+        runner, signal, stats,
+        processedUids: new Set(),
+        heartbeat
+      });
+
+      const summary = { ...stats };
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-done:${runId}`,
+        eventType: 'followup_loop_completed',
+        stage: 'followup_loop',
+        message: 'deterministic followup loop finished',
+        payload: summary
+      });
+      await this.#resetChatPageAfterCompletion({ runId, runner });
+      await this.agentService.completeRun({ runId, payload: summary });
+      return { ok: true, stats };
+    }
+
     // Phase 4: Select unread filter
     // drain 模式必须点 —— BOSS "全部" tab 的 dataSources 只装"按时间最新的 100 条 thread",
     // 未读会话可能散落在更早的位置(实拍 run 401: badge=406 未读,但 "全部" tab dataSources

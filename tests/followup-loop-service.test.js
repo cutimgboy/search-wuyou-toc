@@ -2000,6 +2000,88 @@ test('FollowupLoopService completes when no unread threads visible', async () =>
   assert.equal(navCalls[1].url, 'https://www.zhipin.com/web/chat/index');
 });
 
+test('FollowupLoopService mode=rechat enters rechat phase when unread list is empty', async () => {
+  const rechatThread = {
+    name: '王复聊',
+    dataId: 'rechat-only-0',
+    index: 0,
+    encryptUid: 'enc-rechat-only',
+    lastTime: '昨天'
+  };
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [],
+    threadStates: {
+      'rechat-only-0': { ok: true, threadOpen: true, activeUid: 'enc-rechat-only', encryptUid: 'enc-rechat-only' }
+    },
+    messageResults: {
+      'rechat-only-0': {
+        ok: true,
+        messages: [
+          { from: '王复聊', type: 'text', text: '您好，可以了解一下吗？', time: '昨天' }
+        ]
+      }
+    }
+  });
+  bossCliRunner.selectChatAllFilter = async (opts) => {
+    bossCliRunner.calls.push({ command: 'selectChatAllFilter', ...opts });
+    return { ok: true };
+  };
+  bossCliRunner.scrollChatList = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatList', ...opts });
+    return { ok: true };
+  };
+  bossCliRunner.scrollChatListToUid = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatListToUid', ...opts });
+    return { ok: true };
+  };
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return { ok: true, threads: [] };
+  };
+
+  let listCall = 0;
+  bossCliRunner.inspectVisibleChatList = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectVisibleChatList', ...opts });
+    listCall += 1;
+    if (listCall === 1) return { ok: true, threads: [rechatThread], total: 1 };
+    if (listCall === 2) {
+      return {
+        ok: true,
+        threads: [{ name: '老候选人', dataId: 'old-0', index: 1, encryptUid: 'enc-old', lastTime: '01月01日' }],
+        total: 1
+      };
+    }
+    return { ok: true, threads: [rechatThread], total: 1 };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([
+      { action: 'reply', replyText: '您好，可以的，我给您介绍一下岗位情况。', reason: 'candidate_replied' }
+    ]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    rechatActiveMinutesStart: 0,
+    rechatActiveMinutesEnd: 1440
+  });
+
+  const result = await service.run({
+    runId: 3061,
+    jobKey: '面点师傅（B0038011）_8eca6cad',
+    mode: 'rechat',
+    interactionTypes: ['request_resume']
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.rechatSent, 1);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'selectChatAllFilter'), true);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'selectChatUnreadFilter'), false);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatMessage'), true);
+  assert.ok(agentService.events.some((event) => event.eventType === 'rechat_queue_built'));
+});
+
 test('FollowupLoopService fails when browser bind fails', async () => {
   const bossCliRunner = createMockBossCliRunner();
   bossCliRunner.bindTarget = async () => { throw new Error('boss_target_not_found'); };

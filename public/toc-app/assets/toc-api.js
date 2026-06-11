@@ -1848,18 +1848,16 @@
     $$('#portraitSlot .rs-longtext').forEach((el) => applyCandClamp(el, 5));
     const timeline = $('#timeline');
     if (timeline) {
-      const messages = detail.messages || [];
-      const actions = detail.actions || [];
-      timeline.innerHTML = [...messages.map((m) => ({ t: m.sent_at || m.created_at, text: `${m.direction === 'inbound' ? '候选人' : '助手'}：${m.content || m.message_text || ''}` })), ...actions.map((a) => ({ t: a.occurred_at || a.created_at, text: `${statusLabel(a.action_type)} · ${a.result || ''}` }))]
-        .sort((a, b) => new Date(a.t || 0) - new Date(b.t || 0))
-        .map((e) => `<div class="msg system"><span class="msg-time">${html(formatDate(e.t))}</span><div>${html(e.text)}</div></div>`).join('') || '<div class="msg system">暂无沟通记录</div>';
+      const messages = item.messages || [];
+      const actions = item.actions || [];
+      timeline.innerHTML = renderCandidateDetailTimeline({ item, messages, actions });
       // 空时间线压缩 takeoverStatus 长降级文案,把右列焦点让给最丰富的候选人画像
       const takeover = $('#takeoverStatus');
       if (takeover && !messages.length && !actions.length) {
         takeover.textContent = '还没有沟通记录。助手会按寻源计划自动打招呼、跟进、复聊;有回复后会显示在这里。';
       }
     }
-    wireCandidateDetailResumeActions(item, detail.attachments || []);
+    wireCandidateDetailResumeActions(item, item.attachments || detail.attachments || []);
     /* 打招呼/要简历/手动接管已从详情页移除(归 source/followup 自动循环);标记不合适的桩提示由页面内联 JS 处理,真接线待 guard-status 后端就绪 */
     await wireCandidateDetailPager(id);
   }
@@ -1869,6 +1867,104 @@
     if (!value) return {};
     if (typeof value === 'object') return value;
     try { return JSON.parse(value); } catch { return {}; }
+  }
+
+  function timelineDateKey(value) {
+    if (!value) return '';
+    const d = new Date(normalizeDisplayDateInput(value));
+    if (Number.isNaN(d.getTime())) return String(value).slice(0, 10);
+    return d.toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' });
+  }
+
+  function formatTimelineDay(value) {
+    if (!value) return '未知时间';
+    const d = new Date(normalizeDisplayDateInput(value));
+    if (Number.isNaN(d.getTime())) return String(value).slice(0, 10) || '未知时间';
+    return d.toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', weekday: 'short' });
+  }
+
+  function formatTimelineTime(value) {
+    if (!value) return '—';
+    const d = new Date(normalizeDisplayDateInput(value));
+    if (Number.isNaN(d.getTime())) return String(value);
+    return d.toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false });
+  }
+
+  function candidateInitials(item) {
+    return String(item?.name || item?.boss_encrypt_geek_id || '候选人').slice(0, 2);
+  }
+
+  function renderTimelineFlag(message) {
+    const payload = metadataObject(message.raw_payload);
+    const source = String(payload.source || message.source || '').toLowerCase();
+    const isManual = source.includes('manual') || source.includes('user');
+    const className = isManual ? 'manual-flag' : 'auto-flag';
+    const label = isManual ? '手动' : '自动';
+    return `<span class="${className}"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3"/><path d="M12 18v3"/><path d="M3 12h3"/><path d="M18 12h3"/><circle cx="12" cy="12" r="4"/></svg>${label}</span>`;
+  }
+
+  function renderTimelineMessage({ item, message }) {
+    const direction = message.direction === 'outbound' ? 'outbound' : 'inbound';
+    const directionClass = direction === 'outbound' ? 'is-self' : 'is-them';
+    const who = direction === 'outbound' ? '助手' : (item.name || '候选人');
+    const avatar = direction === 'outbound' ? '助' : candidateInitials(item);
+    const avatarClass = direction === 'outbound' ? 'c6' : 'c1';
+    const m = message;
+    const text = m.content_text || m.content || m.message_text || '';
+    return `<div class="msg ${directionClass}">
+      <span class="avatar avatar-sm ${avatarClass} msg-av" aria-hidden="true">${html(avatar)}</span>
+      <div class="msg-col">
+        <div class="msg-head">
+          <span class="msg-who">${html(who)}</span>
+          ${direction === 'outbound' ? renderTimelineFlag(message) : ''}
+          <span class="msg-time">${html(formatTimelineTime(message.sent_at || message.created_at))}</span>
+        </div>
+        <div class="bubble">${html(text || '（空消息）')}</div>
+      </div>
+    </div>`;
+  }
+
+  function renderTimelineAction(action) {
+    const payload = metadataObject(action.payload);
+    const detail = action.result || payload.result || payload.reason || payload.fileName || payload.file_name || '';
+    const time = action.occurred_at || action.created_at;
+    return `<div class="tl-system">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span class="msg-time">${html(formatTimelineTime(time))}</span>
+      <span>${html(statusLabel(action.action_type))}${detail ? ` · ${html(detail)}` : ''}</span>
+    </div>`;
+  }
+
+  function renderCandidateDetailTimeline({ item, messages, actions }) {
+    const entries = [
+      ...messages.map((message) => ({
+        type: 'message',
+        t: message.sent_at || message.created_at,
+        message
+      })),
+      ...actions.map((action) => ({
+        type: 'action',
+        t: action.occurred_at || action.created_at,
+        action
+      }))
+    ].sort((a, b) => new Date(normalizeDisplayDateInput(a.t || 0)) - new Date(normalizeDisplayDateInput(b.t || 0)));
+
+    if (!entries.length) {
+      return '<div class="tl-system">暂无沟通记录</div>';
+    }
+
+    let lastDay = '';
+    return entries.map((entry) => {
+      const day = timelineDateKey(entry.t);
+      const separator = day && day !== lastDay
+        ? `<div class="tl-day"><span>${html(formatTimelineDay(entry.t))}</span></div>`
+        : '';
+      if (day) lastDay = day;
+      const body = entry.type === 'message'
+        ? renderTimelineMessage({ item, message: entry.message })
+        : renderTimelineAction(entry.action);
+      return `${separator}${body}`;
+    }).join('');
   }
 
   function renderCandidateDetailSummary(item) {
@@ -3554,6 +3650,38 @@
       stage = '异常';
       title = summary.reason ? '执行失败' : title;
       kind = 'error';
+    } else if (key.includes('candidate_missing_identity')) {
+      stage = '候选人';
+      title = '候选人缺少身份，跳过';
+      kind = 'skip';
+    } else if (key.includes('candidate_db_dedup_skipped')) {
+      stage = '候选人';
+      title = '本地已处理，跳过';
+      kind = 'skip';
+    } else if (key.includes('candidate_already_chatting')) {
+      stage = '候选人';
+      title = '已沟通，跳过';
+      kind = 'skip';
+    } else if (key.includes('tag_filter_skipped')) {
+      stage = '候选人';
+      title = '标签不匹配，跳过';
+      kind = 'skip';
+    } else if (key.includes('candidate_list_prefilter_skipped')) {
+      stage = '候选人';
+      title = '列表初筛不合适，跳过';
+      kind = 'skip';
+    } else if (key.includes('candidate_resume_stage_skipped')) {
+      stage = '候选人';
+      title = '简历规则不合适，跳过';
+      kind = 'skip';
+    } else if (key.includes('candidate_skip_persist_failed') || key.includes('candidate_persist_failed') || key.includes('candidate_guard_mark_failed')) {
+      stage = '候选人';
+      title = '候选人记录写入失败';
+      kind = 'error';
+    } else if (key.includes('candidate_skipped') || key.includes('skip')) {
+      stage = '跳过';
+      title = '不合适，已跳过';
+      kind = 'skip';
     } else if (key.includes('candidate_upserted') || key.includes('candidate')) {
       stage = '候选人';
       title = key.includes('upsert') ? '候选人已更新' : '发现候选人';
@@ -3620,15 +3748,25 @@
     ]);
     const action = firstText(payload, ['actionLabel', 'action_label', 'action_type', 'actionType', 'action']);
     const status = firstText(payload, ['statusLabel', 'status_label', 'status', 'result']);
-    const count = firstText(payload, ['count', 'total', 'eventCount', 'event_count', 'candidateCount', 'candidate_count']);
+    const count = firstText(payload, ['count', 'total', 'eventCount', 'event_count', 'candidateCount', 'candidate_count', 'missingCount']);
     const message = firstText(payload, ['message', 'msg', 'summary', 'note', 'content', 'text']);
+    const layer = firstText(payload, ['skipLayer', 'skip_layer', 'layer', 'tier']);
+    const source = firstText(payload, ['source', 'evaluationSource', 'evaluation_source', 'verdict']);
     const reason = firstText(payload, ['reason', 'error', 'errorMessage', 'error_message', 'details', 'code']);
+    const hits = Array.isArray(payload.hits) ? payload.hits.filter(Boolean).slice(0, 4).join('、') : '';
+    const facts = payload.facts && typeof payload.facts === 'object'
+      ? Object.entries(payload.facts).filter(([, value]) => value !== null && value !== undefined && value !== '').slice(0, 3).map(([key, value]) => `${key}:${value}`).join('；')
+      : '';
     const parts = [];
     if (candidate) parts.push(`候选人：${candidate}`);
     if (job) parts.push(`职位：${job}`);
     if (action) parts.push(`动作：${readableActionTitle(action)}`);
     if (status) parts.push(`结果：${status}`);
+    if (layer) parts.push(`层级：${layer}`);
+    if (source) parts.push(`来源：${source}`);
     if (count) parts.push(`数量：${count}`);
+    if (hits) parts.push(`命中：${hits}`);
+    if (facts) parts.push(`证据：${facts}`);
     if (message) parts.push(message);
     if (reason && !parts.includes(reason)) parts.push(`原因：${reason}`);
     return {
@@ -3793,7 +3931,7 @@
     if (timeline) {
       timeline.innerHTML = rows.map((e) => {
         const view = formatRunEventForTimeline(e);
-        const reason = view.className.includes('is-error') && view.reason
+        const reason = (view.className.includes('is-error') || view.className.includes('is-skip')) && view.reason
           ? `<div class="ev-fail"><div class="ev-fail-body"><div class="ev-fail-reason"><span class="reason-text">${html(view.reason)}</span></div></div></div>`
           : '';
         return `<div class="ev ${html(view.className)}"><span class="ev-node" aria-hidden="true">${html(view.icon)}</span><div class="ev-head"><span class="ev-stage">${html(view.stage)}</span><span class="ev-title">${html(view.title)}</span><span class="ev-time">${html(formatDate(e.occurred_at || e.occurredAt || e.created_at || e.createdAt))}</span></div><div class="ev-sub">${html(view.subtitle)}</div>${reason}</div>`;
