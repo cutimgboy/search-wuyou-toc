@@ -382,6 +382,46 @@ test('SourceLoopService v3.3:probe 返回 0 → 不抢占,正常跑完 allocatio
   assert.equal(result.stats.greeted, 2);
 });
 
+test('SourceLoopService:配置 greet interval 后按成功打招呼数随机检查红点', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-1', name: '张三' },
+      { geekId: 'geek-2', name: '李四' },
+      { geekId: 'geek-3', name: '王五' }
+    ])
+  });
+  let peekCalled = 0;
+  bossCliRunner.peekChatUnreadCount = async () => {
+    peekCalled += 1;
+    return { ok: true, count: 7, probe: 'menu-chat-badge', raw: '7' };
+  };
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} },
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} },
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+  ]);
+
+  const service = new SourceLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    targetCount: 3, candidateDelayMin: 0, candidateDelayMax: 0
+  });
+  const result = await service.run({
+    runId: 204,
+    jobKey: '测试岗位_abc',
+    inboxPreemptEnabled: true,
+    inboxPreemptGreetIntervalMin: 2,
+    inboxPreemptGreetIntervalMax: 2
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.reason, 'inbox_preempted');
+  assert.equal(result.stats.greeted, 2, '应在成功打 2 个后才检查并让位');
+  assert.equal(result.stats.unreadCount, 7);
+  assert.equal(peekCalled, 1);
+});
+
 test('SourceLoopService v3.3:第 1 个候选人之前不 probe(totalEvaluated=0 时跳过)', async () => {
   // 起步保护:第 1 个候选还没处理时不 probe,避免一上来就被抢占完全跑不动
   const bossCliRunner = createMockBossCliRunner({

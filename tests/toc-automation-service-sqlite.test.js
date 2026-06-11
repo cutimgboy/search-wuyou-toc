@@ -20,7 +20,7 @@ async function withAutomation(callback, options = {}) {
   const plan = new PlanService({ pool });
   const runtimeState = new RuntimeStateService({ pool });
   const sourceCalls = [];
-  const sourceLoopService = {
+  const sourceLoopService = options.sourceLoopService || {
     async run(payload) {
       sourceCalls.push(payload);
       const browser = await pool.query('select status, current_run_id from browser_instances where id = 1');
@@ -36,6 +36,8 @@ async function withAutomation(callback, options = {}) {
       return { ok: true, stats: { greeted: Number.isFinite(Number(payload.targetCount)) ? Number(payload.targetCount) : 1 } };
     }
   };
+  const followupCalls = [];
+  const followupLoopService = options.followupLoopService || null;
   const automation = new TocAutomationService({
     pool,
     agentService: agent,
@@ -44,13 +46,14 @@ async function withAutomation(callback, options = {}) {
     runtimeStateService: runtimeState,
     taskLock: options.taskLock || null,
     sourceLoopService,
+    followupLoopService,
     nowProvider: () => new Date('2026-06-02T10:15:00+08:00'),
     ...(options.slotWarmup ? { slotWarmup: options.slotWarmup } : {}),
     ...(options.dailyTargetJitter ? { dailyTargetJitter: options.dailyTargetJitter } : {})
   });
 
   try {
-    await callback({ pool, agent, jobs, plan, runtimeState, automation, sourceCalls });
+    await callback({ pool, agent, jobs, plan, runtimeState, automation, sourceCalls, followupCalls });
   } finally {
     await pool.end();
   }
@@ -187,6 +190,65 @@ test('TocAutomationService SQLite plan tick runs every allocated job in position
     assert.equal(snapshot.jobs.length, 2);
     assert.deepEqual(snapshot.jobs.map((job) => job.status), ['completed', 'completed']);
   });
+});
+
+test('TocAutomationService SQLite plan tick resumes the same job after inbox preempt drain', async () => {
+  const scriptedSourceCalls = [];
+  const scriptedFollowupCalls = [];
+  let sourceSegment = 0;
+  const sourceLoopService = {
+    async run(payload) {
+      scriptedSourceCalls.push(payload);
+      sourceSegment += 1;
+      if (sourceSegment === 1) {
+        return {
+          ok: true,
+          reason: 'inbox_preempted',
+          stats: { greeted: 2, achievedCount: 2, unreadCount: 5, reason: 'inbox_preempted' }
+        };
+      }
+      return { ok: true, stats: { greeted: Number(payload.targetCount), achievedCount: Number(payload.targetCount) } };
+    }
+  };
+  const followupLoopService = {
+    async run(payload) {
+      scriptedFollowupCalls.push(payload);
+      return { ok: true, stats: { mode: payload.mode } };
+    }
+  };
+
+  await withAutomation(async ({ pool, jobs, plan, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 4, position: 0 }]
+    });
+
+    const result = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(result.handled, true);
+    await result.finished;
+
+    assert.deepEqual(scriptedSourceCalls.map((call) => call.targetCount), [4, 2]);
+    assert.equal(scriptedSourceCalls[0].inboxPreemptEnabled, true);
+    assert.equal(scriptedSourceCalls[0].inboxPreemptGreetIntervalMin, 2);
+    assert.equal(scriptedSourceCalls[0].inboxPreemptGreetIntervalMax, 5);
+    assert.equal(scriptedFollowupCalls.length, 1);
+    assert.equal(scriptedFollowupCalls[0].mode, 'inbox_drain');
+
+    const slotRuns = await pool.query('select status, snapshot from plan_slot_runs');
+    assert.equal(slotRuns.rows[0].status, 'completed');
+    const snapshot = JSON.parse(slotRuns.rows[0].snapshot);
+    assert.equal(snapshot.jobs[0].status, 'completed');
+    assert.equal(snapshot.jobs[0].cumulativeGreeted, 4);
+    assert.deepEqual(snapshot.jobs[0].segments.map((segment) => segment.greeted), [2, 2]);
+  }, { sourceLoopService, followupLoopService });
 });
 
 test('TocAutomationService warm-up 延后首个 slot 起跑,延迟期不写 slot_run', async () => {

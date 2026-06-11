@@ -14,6 +14,20 @@ const { TocAutomationRepository } = require('./toc-automation/repository');
 const { TocRunLauncher } = require('./toc-automation/run-launcher');
 const { TocInboxDrainCoordinator } = require('./toc-automation/inbox-drain');
 
+function extractGreetedCount(result) {
+  const candidates = [
+    result?.stats?.greeted,
+    result?.greeted,
+    result?.stats?.achievedCount,
+    result?.achievedCount
+  ];
+  for (const value of candidates) {
+    const n = Number(value);
+    if (Number.isFinite(n)) return Math.max(0, Math.round(n));
+  }
+  return 0;
+}
+
 class TocAutomationService {
   constructor({
     pool,
@@ -30,6 +44,8 @@ class TocAutomationService {
     periodicInboxDrainIntervalMs = 60_000,
     periodicInboxDrainIntervalJitterMs = 0,
     periodicInboxDrainMaxIntervalMs = 15 * 60_000,
+    inboxPreemptGreetIntervalMin = 2,
+    inboxPreemptGreetIntervalMax = 5,
     // 反风控 slot 起跑 warm-up:全 0 = 零侵入(整点即跑,旧行为);生产由 server.js 注入非零量级。
     slotWarmup = { firstMinMinutes: 0, firstMaxMinutes: 0, subsequentMaxMinutes: 0 },
     // 每日目标量抖动/周末降频:默认全零侵入,server.js 生产配置注入后生效。
@@ -50,6 +66,11 @@ class TocAutomationService {
     this.isSqlite = isSqlitePool(pool);
     this.slotWarmup = slotWarmup || {};
     this.dailyTargetJitter = dailyTargetJitter || {};
+    this.inboxPreemptGreetIntervalMin = Math.max(1, Math.floor(Number(inboxPreemptGreetIntervalMin) || 2));
+    this.inboxPreemptGreetIntervalMax = Math.max(
+      this.inboxPreemptGreetIntervalMin,
+      Math.floor(Number(inboxPreemptGreetIntervalMax) || 5)
+    );
 
     this.repository = new TocAutomationRepository({ pool, isSqlite: this.isSqlite });
     this.launcher = new TocRunLauncher({ agentService, repository: this.repository, nowProvider });
@@ -74,7 +95,15 @@ class TocAutomationService {
     return this.jobService.triggerSync({ hrAccountId: null });
   }
 
-  async startSourceOnce({ jobKey = null, targetCount = null, planSlotRunId = null, reason = 'manual' } = {}) {
+  async startSourceOnce({
+    jobKey = null,
+    targetCount = null,
+    planSlotRunId = null,
+    reason = 'manual',
+    inboxPreemptEnabled = false,
+    inboxPreemptGreetIntervalMin = null,
+    inboxPreemptGreetIntervalMax = null
+  } = {}) {
     if (!this.sourceLoopService?.run) {
       throw new Error('source_loop_not_configured');
     }
@@ -119,7 +148,16 @@ class TocAutomationService {
         runOptions: {
           jobKey: job.job_key,
           ...(Number.isFinite(Number(targetCount)) ? { targetCount: Number(targetCount) } : {}),
-          ...(lockRunId && this.taskLock?.heartbeat ? { heartbeat: () => this.taskLock.heartbeat(lockRunId) } : {})
+          ...(lockRunId && this.taskLock?.heartbeat ? { heartbeat: () => this.taskLock.heartbeat(lockRunId) } : {}),
+          ...(inboxPreemptEnabled ? {
+            inboxPreemptEnabled: true,
+            inboxPreemptGreetIntervalMin: inboxPreemptGreetIntervalMin !== null && Number.isFinite(Number(inboxPreemptGreetIntervalMin))
+              ? Number(inboxPreemptGreetIntervalMin)
+              : this.inboxPreemptGreetIntervalMin,
+            inboxPreemptGreetIntervalMax: inboxPreemptGreetIntervalMax !== null && Number.isFinite(Number(inboxPreemptGreetIntervalMax))
+              ? Number(inboxPreemptGreetIntervalMax)
+              : this.inboxPreemptGreetIntervalMax
+          } : {})
         },
         eventPrefix: 'toc-source',
         onError: (error, runId) => {
@@ -308,7 +346,8 @@ class TocAutomationService {
       jobKey: firstJob.job.job_key,
       targetCount: firstJob.targetCount,
       planSlotRunId: slotRun.id,
-      reason: 'plan_tick'
+      reason: 'plan_tick',
+      inboxPreemptEnabled: true
     });
 
     const finished = this.#finishSlotJobsSequentially({
@@ -397,35 +436,94 @@ class TocAutomationService {
     try {
       for (let index = 0; index < runnableJobs.length; index += 1) {
         const item = runnableJobs[index];
-        const started = index === 0
-          ? firstStarted
-          : await this.startSourceOnce({
-            jobKey: item.job.job_key,
-            targetCount: item.targetCount,
-            planSlotRunId: slotRun.id,
-            reason: 'plan_tick'
+        const targetCount = Number.isFinite(Number(item.targetCount)) ? Number(item.targetCount) : null;
+        let completedGreeted = 0;
+        let started = index === 0 ? firstStarted : null;
+        const segments = [];
+        let residualBadge = 0;
+        let result = null;
+
+        while (true) {
+          const remainingTarget = targetCount === null ? null : Math.max(0, targetCount - completedGreeted);
+          if (targetCount !== null && remainingTarget <= 0) break;
+
+          if (!started) {
+            started = await this.startSourceOnce({
+              jobKey: item.job.job_key,
+              targetCount: remainingTarget,
+              planSlotRunId: slotRun.id,
+              reason: 'plan_tick',
+              inboxPreemptEnabled: true
+            });
+          }
+
+          currentSnapshot = this.#markSlotRunJob(currentSnapshot, item.job.id, {
+            status: 'running',
+            runId: started.runId,
+            startedAt: new Date().toISOString(),
+            cumulativeGreeted: completedGreeted,
+            remainingTarget
+          });
+          await this.repository.updateSlotRun({ slotRunId: slotRun.id, status: 'running', snapshot: currentSnapshot });
+
+          result = await started.finished;
+          lastResult = result;
+          const greetedThisSegment = extractGreetedCount(result);
+          completedGreeted += greetedThisSegment;
+          segments.push({
+            runId: started.runId,
+            targetCount: remainingTarget,
+            greeted: greetedThisSegment,
+            reason: result?.reason || result?.stats?.reason || null
           });
 
-        currentSnapshot = this.#markSlotRunJob(currentSnapshot, item.job.id, {
-          status: 'running',
-          runId: started.runId,
-          startedAt: new Date().toISOString()
-        });
-        await this.repository.updateSlotRun({ slotRunId: slotRun.id, status: 'running', snapshot: currentSnapshot });
+          if (result?.reason !== 'inbox_preempted') {
+            residualBadge = await this.inboxDrain.peekResidualBadge(started.runId);
+            break;
+          }
 
-        const result = await started.finished;
-        lastResult = result;
-        const residualBadge = await this.inboxDrain.peekResidualBadge(started.runId);
+          residualBadge = Number(result?.stats?.unreadCount || result?.unreadCount || 0);
+          currentSnapshot = this.#markSlotRunJob(currentSnapshot, item.job.id, {
+            status: 'running',
+            runId: started.runId,
+            lastPreemptedAt: new Date().toISOString(),
+            residualBadge,
+            cumulativeGreeted: completedGreeted,
+            remainingTarget: targetCount === null ? null : Math.max(0, targetCount - completedGreeted),
+            segments,
+            result: result || null
+          });
+          currentSnapshot = {
+            ...currentSnapshot,
+            runId: started.runId,
+            residualBadge,
+            result: result || null
+          };
+          await this.repository.updateSlotRun({ slotRunId: slotRun.id, status: 'running', snapshot: currentSnapshot });
+
+          try {
+            await this.inboxDrain.maybeDrainInbox({ residualBadge, now });
+          } catch (e) {
+            console.warn(`[toc-automation] inbox_drain after preempt failed: ${e.message}`);
+          }
+
+          // 下一段重新进入推荐页,不依赖被 drain 切走前的 DOM 状态。
+          started = null;
+        }
+
         currentSnapshot = this.#markSlotRunJob(currentSnapshot, item.job.id, {
           status: result?.ok === false ? 'skipped' : 'completed',
-          runId: started.runId,
+          runId: segments[segments.length - 1]?.runId || started?.runId || null,
           finishedAt: new Date().toISOString(),
           residualBadge,
+          cumulativeGreeted: completedGreeted,
+          remainingTarget: targetCount === null ? null : Math.max(0, targetCount - completedGreeted),
+          segments,
           result: result || null
         });
         currentSnapshot = {
           ...currentSnapshot,
-          runId: started.runId,
+          runId: segments[segments.length - 1]?.runId || started?.runId || null,
           residualBadge,
           result: result || null
         };

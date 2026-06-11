@@ -129,15 +129,50 @@ class SourceLoopService {
     this.projectRoot = projectRoot;
   }
 
-  async run({ runId, jobKey, targetCount: overrideTargetCount, recommendTab, bossCliRunner: runnerOverride, signal, heartbeat, inboxPreemptEnabled = false } = {}) {
+  async run({
+    runId,
+    jobKey,
+    targetCount: overrideTargetCount,
+    recommendTab,
+    bossCliRunner: runnerOverride,
+    signal,
+    heartbeat,
+    inboxPreemptEnabled = false,
+    inboxPreemptGreetIntervalMin = null,
+    inboxPreemptGreetIntervalMax = null
+  } = {}) {
     const parsedOverrideTargetCount = Number(overrideTargetCount);
     const effectiveTargetCount = Number.isFinite(parsedOverrideTargetCount) ? parsedOverrideTargetCount : this.targetCount;
     const effectiveRecommendTab = recommendTab || 'default';
     const runner = runnerOverride || this.bossCliRunner;
-    return this.#runImpl({ runId, jobKey, effectiveTargetCount, effectiveRecommendTab, runner, signal, heartbeat, inboxPreemptEnabled: Boolean(inboxPreemptEnabled) });
+    const inboxPreemptGreetInterval = normalizeGreetPreemptInterval({
+      min: inboxPreemptGreetIntervalMin,
+      max: inboxPreemptGreetIntervalMax
+    });
+    return this.#runImpl({
+      runId,
+      jobKey,
+      effectiveTargetCount,
+      effectiveRecommendTab,
+      runner,
+      signal,
+      heartbeat,
+      inboxPreemptEnabled: Boolean(inboxPreemptEnabled),
+      inboxPreemptGreetInterval
+    });
   }
 
-  async #runImpl({ runId, jobKey, effectiveTargetCount, effectiveRecommendTab, runner, signal, heartbeat, inboxPreemptEnabled }) {
+  async #runImpl({
+    runId,
+    jobKey,
+    effectiveTargetCount,
+    effectiveRecommendTab,
+    runner,
+    signal,
+    heartbeat,
+    inboxPreemptEnabled,
+    inboxPreemptGreetInterval
+  }) {
     const safeHeartbeat = () => {
       if (typeof heartbeat !== 'function') return;
       try { heartbeat(); } catch (_) { /* non-fatal */ }
@@ -379,6 +414,11 @@ class SourceLoopService {
     //     存进 cumulative_greeted) → drain 跑完下一 tick 同一个 job 续 greeting
     let inboxPreempted = false;
     let inboxPreemptUnreadCount = 0;
+    const sampleNextInboxPreemptGreetCount = () => {
+      if (!inboxPreemptGreetInterval) return null;
+      return stats.greeted + randomIntInclusive(inboxPreemptGreetInterval.min, inboxPreemptGreetInterval.max);
+    };
+    let nextInboxPreemptGreetCount = sampleNextInboxPreemptGreetCount();
     let deadlineExceeded = false;
     while (true) {
       if (signal?.aborted) break;
@@ -393,7 +433,14 @@ class SourceLoopService {
         break;
       }
 
-      if (inboxPreemptEnabled && stats.totalEvaluated > 0 && typeof runner.peekChatUnreadCount === 'function') {
+      const shouldProbeInbox = inboxPreemptEnabled
+        && typeof runner.peekChatUnreadCount === 'function'
+        && (
+          inboxPreemptGreetInterval
+            ? (stats.greeted > 0 && stats.greeted >= nextInboxPreemptGreetCount)
+            : stats.totalEvaluated > 0
+        );
+      if (shouldProbeInbox) {
         try {
           const peek = await runner.peekChatUnreadCount({ runId });
           const cnt = Number(peek?.count || 0);
@@ -402,8 +449,14 @@ class SourceLoopService {
             inboxPreemptUnreadCount = cnt;
             break;
           }
+          if (inboxPreemptGreetInterval) {
+            nextInboxPreemptGreetCount = sampleNextInboxPreemptGreetCount();
+          }
         } catch (_) {
           // probe 失败不阻塞 source loop;下一轮再试
+          if (inboxPreemptGreetInterval) {
+            nextInboxPreemptGreetCount = sampleNextInboxPreemptGreetCount();
+          }
         }
       }
 
@@ -2047,6 +2100,24 @@ function normalizeFullResumeText(text) {
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+function normalizeGreetPreemptInterval({ min, max }) {
+  const parsedMin = Math.floor(Number(min));
+  const parsedMax = Math.floor(Number(max));
+  if (!Number.isFinite(parsedMin) || parsedMin <= 0) return null;
+  if (!Number.isFinite(parsedMax) || parsedMax <= 0) return { min: parsedMin, max: parsedMin };
+  return {
+    min: Math.min(parsedMin, parsedMax),
+    max: Math.max(parsedMin, parsedMax)
+  };
+}
+
+function randomIntInclusive(min, max) {
+  const lo = Math.ceil(Number(min));
+  const hi = Math.floor(Number(max));
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) return lo;
+  return lo + Math.floor(Math.random() * (hi - lo + 1));
 }
 
 function isResumeChromeNoiseLine(line) {

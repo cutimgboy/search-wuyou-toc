@@ -3034,7 +3034,14 @@
 
   async function hydratePlan() {
     if (page !== 'plan' && page !== 'plans') return;
-    const [runtime, plan, jobsData, candidates] = await Promise.all([api('/api/runtime-state/me'), api('/api/plans/me'), api('/api/jobs'), api('/api/candidates?pageSize=50')]);
+    const reportDate = formatLocalDate(new Date());
+    const [runtime, plan, jobsData, candidates, reportStats] = await Promise.all([
+      api('/api/runtime-state/me'),
+      api('/api/plans/me'),
+      api('/api/jobs'),
+      api('/api/candidates?pageSize=50'),
+      api(`/api/toc/report-stats?date=${encodeURIComponent(reportDate)}`)
+    ]);
     const running = runtime.item?.pause_state !== 'paused';
     const pill = $('#runPill');
     if (pill) pill.dataset.state = running ? 'running' : 'paused';
@@ -3080,12 +3087,13 @@
       window.__tocSetJobAllocations(jobItems, jobItems.length > 0 ? savedAllocs : {});
     }
 
-    // 今日进度环:真实数据(与 home hydrateHome 同源口径)替换原静态 27/9/5。
-    // greeted = 各 job 的 greeted_count 累计(BOSS 回调真实累计);responded/resumes 从 candidates 算。
+    // 今日进度环:必须用 /api/toc/report-stats 的当天真实动作口径。
+    // /api/jobs 的 greeted_count 是岗位累计值,不能当作今日已打,否则历史累计会误触发“今天已打满”。
     const candItems = candidates?.items || [];
-    const greeted = jobItems.reduce((n, j) => n + Number(j.greeted_count || 0), 0);
-    const responded = candItems.filter((c) => ['responded', 'resume_requested', 'resume_received', 'resume_downloaded'].includes(c.lifecycle_status)).length;
-    const resumes = candItems.filter((c) => ['received', 'downloaded'].includes(c.resume_state)).length;
+    const stats = reportStats?.stats || {};
+    const greeted = Number(stats.greeted ?? 0);
+    const responded = Number(stats.responded ?? candItems.filter((c) => ['responded', 'resume_requested', 'resume_received', 'resume_downloaded'].includes(c.lifecycle_status)).length);
+    const resumes = Number(stats.resumes ?? candItems.filter((c) => ['received', 'downloaded'].includes(c.resume_state)).length);
     // 环中心数字 + 三指标(paintQuota 不管这几个,直接 setText 真实值)
     setText('#ringNum', greeted);
     setText('#greetDone', greeted);

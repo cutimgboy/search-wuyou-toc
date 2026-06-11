@@ -117,6 +117,25 @@ test('buildConfig reads TOC daily target anti-risk defaults and overrides', () =
   assert.equal(configured.tocDailyTargetWeekendSkipRatio, 0.12);
 });
 
+test('buildConfig reads TOC inbox preempt greet interval defaults and overrides', () => {
+  const baseEnv = {
+    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
+    AGENT_TOKEN: 'runtime-agent-token'
+  };
+
+  const defaults = buildConfig(baseEnv);
+  assert.equal(defaults.tocInboxPreemptGreetIntervalMin, 2);
+  assert.equal(defaults.tocInboxPreemptGreetIntervalMax, 5);
+
+  const configured = buildConfig({
+    ...baseEnv,
+    TOC_INBOX_PREEMPT_GREET_INTERVAL_MIN: '3',
+    TOC_INBOX_PREEMPT_GREET_INTERVAL_MAX: '8'
+  });
+  assert.equal(configured.tocInboxPreemptGreetIntervalMin, 3);
+  assert.equal(configured.tocInboxPreemptGreetIntervalMax, 8);
+});
+
 test('buildConfig ignores vendor license-server environment settings in customer repo', () => {
   const config = buildConfig({
     DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',

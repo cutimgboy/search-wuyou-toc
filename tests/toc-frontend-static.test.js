@@ -443,6 +443,17 @@ test('TOC candidates refresh reloads real backend data and suppresses prototype 
   assert.ok(candidatesSection.includes('capture: true'));
 });
 
+
+test('TOC plan page uses daily report stats instead of cumulative job counts for greeted today', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const hydrateSection = apiScript.slice(apiScript.indexOf('async function hydratePlan'), apiScript.indexOf('function selectPlanJobs'));
+
+  assert.ok(hydrateSection.includes('/api/toc/report-stats?date='));
+  assert.ok(hydrateSection.includes('reportStats'));
+  assert.ok(hydrateSection.includes('stats.greeted'));
+  assert.ok(!hydrateSection.includes("jobItems.reduce((n, j) => n + Number(j.greeted_count || 0), 0)"));
+});
+
 test('TOC plan page saves work window and daily limit to the real plan API', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
 

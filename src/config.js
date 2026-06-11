@@ -51,6 +51,9 @@ function buildConfig(env = process.env) {
     tocDailyTargetMinRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_MIN_RATIO', 0.7),
     tocDailyTargetWeekendRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_WEEKEND_RATIO', 0.6),
     tocDailyTargetWeekendSkipRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_WEEKEND_SKIP_RATIO', 0.08),
+    // C端 source run 内的红点让位检查:每成功打 [min,max] 个招呼后随机检查一次未读红点。
+    tocInboxPreemptGreetIntervalMin: readNumberEnv(env, 'TOC_INBOX_PREEMPT_GREET_INTERVAL_MIN', 2),
+    tocInboxPreemptGreetIntervalMax: readNumberEnv(env, 'TOC_INBOX_PREEMPT_GREET_INTERVAL_MAX', 5),
     followupLoopMaxThreads: Number(readOptionalEnv(env, 'FOLLOWUP_LOOP_MAX_THREADS') || 3),
     planDispatcherHrConcurrency: readNumberEnv(env, 'PLAN_DISPATCHER_HR_CONCURRENCY', 10),
     periodicInboxDrainIntervalMs: resolvePeriodicInboxDrainIntervalMs(env),
