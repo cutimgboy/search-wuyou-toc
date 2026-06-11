@@ -46,6 +46,7 @@ test('TOC app static pages are served with the real API binding script', async (
     assert.match(js.text, /\/api\/toc\/status/);
     assert.match(js.text, /\/api\/toc\/jobs\/sync/);
     assert.match(js.text, /\/api\/toc\/source\/run-once/);
+    assert.match(js.text, /\/api\/toc\/inbox-drain\/run-once/);
     assert.match(js.text, /\/api\/setup\/boss-login\/start/);
     assert.match(js.text, /\/api\/setup\/activate-sourcing/);
   } finally {
@@ -902,6 +903,32 @@ test('TOC home run-once buttons both call the real source API', () => {
   assert.ok(runOnceSection.includes('/api/toc/source/run-once'));
   assert.ok(runOnceSection.includes('event.stopImmediatePropagation();'));
   assert.ok(runOnceSection.includes('capture: true'));
+});
+
+test('TOC home more menu wires manual inbox drain API with default 3 limit', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const home = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/home.html'), 'utf8');
+  const plan = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/plan.html'), 'utf8');
+
+  assert.ok(home.includes('data-inbox-drain-once'));
+  assert.ok(apiScript.includes('function wireInboxDrainOnce'));
+  assert.ok(apiScript.includes('/api/toc/inbox-drain/run-once'));
+  assert.ok(apiScript.includes('manual_inbox_drain_limit'));
+  assert.ok(apiScript.includes('targetCount = 3') || apiScript.includes('maxThreads = 3'));
+  assert.ok(plan.includes('id="manualInboxDrainLimit"'));
+  assert.ok(plan.includes('value="3"'));
+  assert.ok(plan.includes('id="autoInboxDrainLimit"'));
+});
+
+test('TOC plan uses number inputs for rechat and inbox drain limits', () => {
+  const plan = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/plan.html'), 'utf8');
+
+  assert.match(plan, /id="rechatRounds"[^>]+type="number"/);
+  assert.match(plan, /id="rechatDays"[^>]+type="number"/);
+  assert.match(plan, /id="manualInboxDrainLimit"[^>]+type="number"/);
+  assert.match(plan, /id="autoInboxDrainLimit"[^>]+type="number"/);
+  assert.doesNotMatch(plan, /<select class="select" id="rechatRounds"/);
+  assert.doesNotMatch(plan, /<select class="select" id="manualInboxDrainLimit"/);
 });
 
 test('TOC home run-once surfaces LLM configuration errors from the API', () => {

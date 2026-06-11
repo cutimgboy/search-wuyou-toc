@@ -587,6 +587,7 @@
       allCandidatesLink.innerHTML = `查看全部 ${Number(allCandidatesTotal || 0)} 位候选人${icon}`;
     }
     wireRunOnce();
+    wireInboxDrainOnce();
   }
 
   function wireRunOnce() {
@@ -632,6 +633,41 @@
             return;
           }
           const message = error.publicMessage || '请先同步职位 / 登录 BOSS';
+          button.textContent = message;
+          button.title = message;
+          setTimeout(() => { button.textContent = label; button.disabled = false; button.removeAttribute('title'); }, 2400);
+        }
+      }, { capture: true });
+    });
+  }
+
+  function wireInboxDrainOnce() {
+    $$('[data-inbox-drain-once]').forEach((button) => {
+      if (!button || button.dataset.tocInboxDrainBound) return;
+      button.dataset.tocInboxDrainBound = '1';
+      button.addEventListener('click', async (event) => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const label = button.textContent;
+        button.disabled = true;
+        button.textContent = '正在处理新回复…';
+        try {
+          // 处理新回复数读寻源计划里的 manual_inbox_drain_limit,默认 3 条。
+          let maxThreads = 3;
+          try {
+            const status = await getTocStatus();
+            const configured = Number(status?.settings?.manual_inbox_drain_limit);
+            if (Number.isFinite(configured) && configured > 0) maxThreads = Math.min(30, Math.max(1, configured));
+          } catch (_) {}
+          const result = await api('/api/toc/inbox-drain/run-once', {
+            method: 'POST',
+            body: JSON.stringify({ maxThreads })
+          });
+          button.textContent = `已发起 Run #${result.runId}`;
+          setTimeout(() => { location.href = `logs.html?runId=${encodeURIComponent(result.runId)}`; }, 600);
+        } catch (error) {
+          console.warn('[toc-api] inbox drain once failed', error);
+          const message = error.publicMessage || '当前无法处理新回复';
           button.textContent = message;
           button.title = message;
           setTimeout(() => { button.textContent = label; button.disabled = false; button.removeAttribute('title'); }, 2400);
@@ -2424,6 +2460,7 @@
 
   async function saveSettings(values, { statusSelector = '', silent = false } = {}) {
     await api('/api/toc/settings', { method: 'PATCH', body: JSON.stringify(values) });
+    tocStatusPromise = null;
     if (silent) return;
     const saved = statusSelector ? $(statusSelector) : ($('#llm-test-result') || $('#nick-saved'));
     if (saved) saved.textContent = '已保存到本机';
@@ -3140,6 +3177,12 @@
       const once = Number(status?.settings?.manual_once_greet_count);
       const onceSel = $('#onceCount');
       if (onceSel && Number.isFinite(once) && once > 0) onceSel.value = String(once);
+      const manualDrain = Number(status?.settings?.manual_inbox_drain_limit);
+      const manualDrainInput = $('#manualInboxDrainLimit');
+      if (manualDrainInput && Number.isFinite(manualDrain) && manualDrain > 0) manualDrainInput.value = String(Math.min(30, Math.max(1, manualDrain)));
+      const autoDrain = Number(status?.settings?.auto_inbox_drain_limit);
+      const autoDrainInput = $('#autoInboxDrainLimit');
+      if (autoDrainInput && Number.isFinite(autoDrain) && autoDrain > 0) autoDrainInput.value = String(Math.min(30, Math.max(1, autoDrain)));
     } catch (_) {}
 
     wirePlanSave({
@@ -3365,6 +3408,32 @@
         console.warn('[toc-api] manual once save failed', error);
         setPlanSaveState('error', '保存失败，请稍后重试');
       }
+    });
+
+    function normalizeDrainLimitInput(el, fallback) {
+      const n = Math.min(30, Math.max(1, Number(el?.value) || fallback));
+      if (el) el.value = String(n);
+      return n;
+    }
+
+    async function saveInboxDrainLimits() {
+      const manual = normalizeDrainLimitInput($('#manualInboxDrainLimit'), 3);
+      const auto = normalizeDrainLimitInput($('#autoInboxDrainLimit'), 30);
+      setPlanSaveState('saving', '保存中…');
+      try {
+        await saveSettings({
+          manual_inbox_drain_limit: manual,
+          auto_inbox_drain_limit: auto
+        }, { silent: true });
+        setPlanSaveState('saved', `已保存 ${formatClock(new Date())}`);
+      } catch (error) {
+        console.warn('[toc-api] inbox drain settings save failed', error);
+        setPlanSaveState('error', '保存失败，请稍后重试');
+      }
+    }
+    ['#manualInboxDrainLimit', '#autoInboxDrainLimit'].forEach((selector) => {
+      const el = $(selector);
+      if (el) el.addEventListener('change', saveInboxDrainLimits);
     });
   }
 

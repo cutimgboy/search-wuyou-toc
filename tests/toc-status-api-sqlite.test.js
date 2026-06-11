@@ -20,7 +20,7 @@ function licenseService() {
   };
 }
 
-async function createTocApp() {
+async function createTocApp(extraServices = {}) {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
   const agent = new AgentService({ pool });
@@ -48,7 +48,7 @@ async function createTocApp() {
       selfUpgradeEnabled: false,
       loginSecurity: { ipRateLimitDisabled: true }
     },
-    services: { agent, jobs, candidates, plan, runtimeState, licenseService: licenseService() }
+    services: { agent, jobs, candidates, plan, runtimeState, licenseService: licenseService(), ...extraServices }
   });
   return { app, pool };
 }
@@ -86,6 +86,57 @@ test('PATCH /api/toc/settings upserts local app_settings values', async () => {
     assert.equal(res.body.settings.llm_base_url, DEFAULT_TOC_LLM_CONFIG.apiBase);
     assert.equal(res.body.settings.llm_model, DEFAULT_TOC_LLM_CONFIG.model);
     assert.equal(res.body.settings.llm_api_key, undefined);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('POST /api/toc/inbox-drain/run-once defaults manual processing to 3 threads', async () => {
+  let captured = null;
+  const { app, pool } = await createTocApp({
+    tocAutomation: {
+      async startInboxDrainOnce(payload) {
+        captured = payload;
+        return { ok: true, runId: 77, status: 'running', finished: Promise.resolve({ ok: true }) };
+      }
+    }
+  });
+  try {
+    const res = await request(app)
+      .post('/api/toc/inbox-drain/run-once')
+      .send({})
+      .expect(200);
+
+    assert.equal(res.body.runId, 77);
+    assert.equal(captured.reason, 'manual');
+    assert.equal(captured.maxThreads, 3);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('POST /api/toc/inbox-drain/run-once reads saved manual processing limit', async () => {
+  let captured = null;
+  const { app, pool } = await createTocApp({
+    tocAutomation: {
+      async startInboxDrainOnce(payload) {
+        captured = payload;
+        return { ok: true, runId: 78, status: 'running', finished: Promise.resolve({ ok: true }) };
+      }
+    }
+  });
+  try {
+    await request(app)
+      .patch('/api/toc/settings')
+      .send({ manual_inbox_drain_limit: 9 })
+      .expect(200);
+
+    await request(app)
+      .post('/api/toc/inbox-drain/run-once')
+      .send({})
+      .expect(200);
+
+    assert.equal(captured.maxThreads, 9);
   } finally {
     await pool.end();
   }

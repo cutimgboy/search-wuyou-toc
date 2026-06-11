@@ -84,8 +84,20 @@ class TocAutomationService {
       isSqlite: this.isSqlite,
       periodicInboxDrainIntervalMs,
       periodicInboxDrainIntervalJitterMs,
-      periodicInboxDrainMaxIntervalMs
+      periodicInboxDrainMaxIntervalMs,
+      autoMaxThreadsProvider: () => this.#readInboxDrainLimit('auto_inbox_drain_limit', 30)
     });
+  }
+
+  async #readInboxDrainLimit(key, fallback) {
+    if (!this.isSqlite) return fallback;
+    const result = await this.pool.query('select value from app_settings where key = $1 limit 1', [key]);
+    if (!result.rows[0]) return fallback;
+    let raw = result.rows[0].value;
+    try { raw = raw == null ? null : JSON.parse(raw); } catch (_) {}
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) return fallback;
+    return Math.min(30, Math.max(1, Math.round(n)));
   }
 
   async startJobSync() {
@@ -168,6 +180,51 @@ class TocAutomationService {
       if (lockRunId) {
         const finished = started.finished;
         started.finished = finished.finally(() => this.taskLock.release(lockRunId));
+      }
+      return started;
+    } catch (error) {
+      if (lockRunId) this.taskLock.release(lockRunId);
+      throw error;
+    }
+  }
+
+  async startInboxDrainOnce({ maxThreads = null, reason = 'manual' } = {}) {
+    if (!this.followupLoopService?.run) {
+      throw new Error('followup_loop_not_configured');
+    }
+    if (this.isSqlite && reason === 'manual') {
+      const active = await this.repository.findActiveRun();
+      if (active) {
+        const error = new Error('run_already_active');
+        error.runId = active.id;
+        throw error;
+      }
+    }
+    const effectiveMaxThreads = Number.isFinite(Number(maxThreads))
+      ? Math.min(30, Math.max(1, Math.round(Number(maxThreads))))
+      : 3;
+    const lockRunId = reason === 'manual' && this.taskLock
+      ? `toc-inbox-drain-manual:${Date.now()}:${Math.random().toString(36).slice(2)}`
+      : null;
+    if (lockRunId && !this.taskLock.tryAcquire({ runId: lockRunId, jobKey: null, taskType: 'inbox_drain', hrAccountId: null })) {
+      throw new Error('task_already_running');
+    }
+
+    try {
+      const started = await this.inboxDrain.launchDrainRun({
+        reason,
+        badge: null,
+        now: this.nowProvider(),
+        maxThreads: effectiveMaxThreads
+      });
+      if (!started?.drained && started?.skipped === 'no_active_job' && reason === 'manual') {
+        throw new Error('job_not_found');
+      }
+      if (lockRunId && started?.finished) {
+        const finished = started.finished;
+        started.finished = finished.finally(() => this.taskLock.release(lockRunId));
+      } else if (lockRunId) {
+        this.taskLock.release(lockRunId);
       }
       return started;
     } catch (error) {

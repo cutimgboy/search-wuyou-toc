@@ -152,6 +152,22 @@ test('tick: 收尾 peek badge>0 触发 mode=inbox_drain,带 inboxDrainContext', 
   }, { peekSeq: [{ count: 5 }] });   // 首次 peek=5,立即 break
 });
 
+test('manual inbox drain: startInboxDrainOnce 按传入上限启动 inbox_drain', async () => {
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls } = ctx;
+    await seedPlan(ctx, { sourcing: { interactionTypes: ['request_resume'] } });
+
+    const res = await automation.startInboxDrainOnce({ maxThreads: 3, reason: 'manual' });
+    await res.finished;
+
+    assert.equal(res.drained, true);
+    const drain = followupCalls.find((c) => c.mode === 'inbox_drain');
+    assert.ok(drain, '触发了 inbox_drain');
+    assert.equal(drain.maxThreads, 3);
+    assert.ok(drain.inboxDrainContext?.jobsByEncryptId?.has('job-a'), '带 inboxDrainContext');
+  }, { peekSeq: null });
+});
+
 // ── peek retry:第1次抛错、第2次 count=3 → 仍触发 drain(retry-on-error 生效) ──
 test('peek retry: 首次抛错、次回 count>0 → 仍触发 inbox_drain', async () => {
   await withFollowupAutomation(async (ctx) => {

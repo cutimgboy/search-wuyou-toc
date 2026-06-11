@@ -590,9 +590,7 @@
                       <div class="stack-1">
                         <span class="field-label">最多连续复聊</span>
                         <div class="row" style="gap:var(--space-2); align-items:baseline">
-                          <select class="select" id="rechatRounds" aria-label="最多连续复聊次数" style="width:auto">
-                            <option>1</option><option>2</option><option selected>3</option><option>5</option>
-                          </select>
+                          <input class="input" id="rechatRounds" type="number" min="1" max="10" step="1" value="3" inputmode="numeric" aria-label="最多连续复聊次数" style="width:84px">
                           <span class="text-sm text-muted">次后停</span>
                         </div>
                       </div>
@@ -600,9 +598,7 @@
                         <span class="field-label">复聊扫描范围</span>
                         <div class="row" style="gap:var(--space-2); align-items:baseline">
                           <span class="text-sm text-muted">最近</span>
-                          <select class="select" id="rechatDays" aria-label="复聊扫描天数" style="width:auto">
-                            <option>3</option><option selected>7</option><option>14</option><option>30</option>
-                          </select>
+                          <input class="input" id="rechatDays" type="number" min="1" max="30" step="1" value="7" inputmode="numeric" aria-label="复聊扫描天数" style="width:84px">
                           <span class="text-sm text-muted">天内没回的</span>
                         </div>
                       </div>
@@ -611,6 +607,42 @@
                     <p class="text-xs text-muted" style="margin-top:var(--space-3); display:flex; align-items:flex-start; gap:6px; line-height:var(--leading-snug)">
                       <svg class="icon" style="width:14px;height:14px;flex-shrink:0;margin-top:1px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
                       <span>复聊和找人在你设的同一时间段里跑,每天最多 50 条;具体要简历 / 换电话 / 换微信,在每个职位的「配置寻源 · 拿到人之后」里设。不占用上面「每天找人」的额度。</span>
+                    </p>
+                  </div>
+                </div>
+
+                <!-- 处理新回复 / 清未读红点:首页「更多」手动入口 + 工作时段空档自动入口共用同一套安全节奏,只配置每轮处理数量 -->
+                <div class="card-pad safe-card" style="background:var(--surface-2); border:1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-4);">
+                  <span class="safe-icon" aria-hidden="true">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/><path d="M8 9h8M8 13h5"/></svg>
+                  </span>
+                  <div class="grow stack-1">
+                    <div class="row-between">
+                      <span class="w-strong text-fg">处理新回复 / 清未读红点</span>
+                      <span class="text-xs text-muted">不占打招呼上限</span>
+                    </div>
+                    <p class="text-sm text-muted">
+                      助手会打开 BOSS 未读消息,按职位配置处理新回复并顺手清红点。手动入口放在首页「更多」里;自动入口只在工作时段内、没有其他任务时运行。
+                    </p>
+                    <div class="row" style="gap:var(--space-5); flex-wrap:wrap; margin-top:var(--space-2)">
+                      <div class="stack-1">
+                        <span class="field-label">手动处理上限</span>
+                        <div class="row" style="gap:var(--space-2); align-items:baseline">
+                          <input class="input" id="manualInboxDrainLimit" type="number" min="1" max="30" step="1" value="3" inputmode="numeric" aria-label="首页手动处理新回复每次上限" style="width:84px">
+                          <span class="text-sm text-muted">条/次</span>
+                        </div>
+                      </div>
+                      <div class="stack-1">
+                        <span class="field-label">自动处理上限</span>
+                        <div class="row" style="gap:var(--space-2); align-items:baseline">
+                          <input class="input" id="autoInboxDrainLimit" type="number" min="1" max="30" step="1" value="30" inputmode="numeric" aria-label="自动处理新回复每轮上限" style="width:84px">
+                          <span class="text-sm text-muted">条/轮</span>
+                        </div>
+                      </div>
+                    </div>
+                    <p class="text-xs text-muted" style="margin-top:var(--space-3); display:flex; align-items:flex-start; gap:6px; line-height:var(--leading-snug)">
+                      <svg class="icon" style="width:14px;height:14px;flex-shrink:0;margin-top:1px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+                      <span>自动处理不是固定 ticker:在你设的工作时段内随机找空档跑;正在打招呼、复聊或要简历时不会抢浏览器。</span>
                     </p>
                   </div>
                 </div>

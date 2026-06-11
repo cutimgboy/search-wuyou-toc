@@ -194,6 +194,12 @@ function decodePublicAppSettings(rows = []) {
   );
 }
 
+function normalizeInboxDrainLimit(value, fallback = 3) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.min(30, Math.max(1, Math.round(n)));
+}
+
 function normalizePin(value) {
   const pin = typeof value === 'string' ? value.trim() : '';
   return /^\d{6}$/.test(pin) ? pin : null;
@@ -1963,6 +1969,45 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       }
       if (error.message === 'source_loop_not_configured') {
         return res.status(503).json({ error: 'source_loop_not_configured', message: 'BOSS 自动化未启用。' });
+      }
+      next(error);
+    }
+  });
+
+  app.post('/api/toc/inbox-drain/run-once', async (req, res, next) => {
+    try {
+      if (!isSqlitePool(pool)) {
+        return res.status(404).json({ error: 'toc_sqlite_only' });
+      }
+      if (!services.tocAutomation?.startInboxDrainOnce) {
+        return res.status(501).json({ error: 'toc_automation_not_configured' });
+      }
+      const bodyMax = req.body && Object.prototype.hasOwnProperty.call(req.body, 'maxThreads')
+        ? req.body.maxThreads
+        : null;
+      const savedMax = bodyMax == null
+        ? await getAppSetting(pool, 'manual_inbox_drain_limit')
+        : null;
+      const maxThreads = normalizeInboxDrainLimit(bodyMax == null ? savedMax : bodyMax, 3);
+      const result = await services.tocAutomation.startInboxDrainOnce({
+        maxThreads,
+        reason: 'manual'
+      });
+      const { finished: _finished, ...payload } = result;
+      res.json({ ...payload, maxThreads });
+    } catch (error) {
+      if (error.message === 'run_already_active') {
+        return res.status(409).json({
+          error: 'run_already_active',
+          runId: error.runId || null,
+          message: '当前已有寻源/跟进任务在执行，请等待完成后再处理新回复。'
+        });
+      }
+      if (error.message === 'job_not_found') {
+        return res.status(404).json({ error: 'job_not_found', message: '请先同步 BOSS 职位。' });
+      }
+      if (error.message === 'followup_loop_not_configured') {
+        return res.status(503).json({ error: 'followup_loop_not_configured', message: 'BOSS 消息处理未启用。' });
       }
       next(error);
     }

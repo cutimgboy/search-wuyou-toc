@@ -12,6 +12,7 @@ class TocInboxDrainCoordinator {
     periodicInboxDrainIntervalMs,
     periodicInboxDrainIntervalJitterMs = 0,
     periodicInboxDrainMaxIntervalMs = 15 * 60_000,
+    autoMaxThreadsProvider = null,
     rng = Math.random
   }) {
     this.repository = repository;
@@ -26,6 +27,7 @@ class TocInboxDrainCoordinator {
     const minInterval = Math.max(0, Number(periodicInboxDrainIntervalMs) || 0);
     const configuredMax = Number(periodicInboxDrainMaxIntervalMs);
     this.periodicInboxDrainMaxIntervalMs = Math.max(minInterval, Number.isFinite(configuredMax) ? configuredMax : 15 * 60_000);
+    this.autoMaxThreadsProvider = typeof autoMaxThreadsProvider === 'function' ? autoMaxThreadsProvider : null;
     this.rng = typeof rng === 'function' ? rng : Math.random;
     this._periodicDrainNextDueAt = 0;
   }
@@ -59,7 +61,16 @@ class TocInboxDrainCoordinator {
     });
   }
 
-  async launchDrainRun({ reason, badge = null, now }) {
+  async #resolveMaxThreads(maxThreads) {
+    const value = maxThreads == null && this.autoMaxThreadsProvider
+      ? await this.autoMaxThreadsProvider()
+      : maxThreads;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= 0) return 30;
+    return Math.min(30, Math.max(1, Math.round(n)));
+  }
+
+  async launchDrainRun({ reason, badge = null, now, maxThreads = null }) {
     const context = await this.buildContext();
     // owner jobKey 仅作 run 的审计占位(createRun 在 SQLite 按 job_key 查 job,需有效值);
     // 真正的 per-thread 路由由 inboxDrainContext.jobsByEncryptId 决定(对齐 dispatcher ownerJobKey)。
@@ -68,6 +79,7 @@ class TocInboxDrainCoordinator {
     if (!ownerJob?.job_key) return { ok: true, drained: false, count: 0, skipped: 'no_active_job' };
 
     const timestamp = now.toISOString();
+    const effectiveMaxThreads = await this.#resolveMaxThreads(maxThreads);
     const started = await this.launcher.start({
       runKey: `inbox_drain:auto:${timestamp}`,
       jobKey: ownerJob.job_key,
@@ -77,9 +89,9 @@ class TocInboxDrainCoordinator {
       startEventType: 'toc_inbox_drain_run_started',
       startStage: 'bootstrap',
       startMessage: 'TOC inbox drain started',
-      startPayload: { reason, badge },
+      startPayload: { reason, badge, maxThreads: effectiveMaxThreads },
       loopService: this.followupLoopService,
-      runOptions: { jobKey: null, mode: 'inbox_drain', maxThreads: 30, inboxDrainContext: context },
+      runOptions: { jobKey: null, mode: 'inbox_drain', maxThreads: effectiveMaxThreads, inboxDrainContext: context },
       eventPrefix: 'toc-inbox-drain',
       // drain run 的 finished 可能被 maybePeriodicDrain 透传到 tick 而不被 await,
       // 故必须自带 onError 让其 resolve,杜绝周期 drain 失败时的 unhandled rejection。
