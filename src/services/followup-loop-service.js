@@ -54,6 +54,7 @@ class FollowupLoopService {
     bossAuthStateService = null,
     followupImageService = null,
     projectRoot = path.resolve(__dirname, '..', '..'),
+    resumesRoot = null,
     diagnosticRoot = null,
     maxThreads = 20,
     threadDelayMin = 600,
@@ -80,6 +81,8 @@ class FollowupLoopService {
     this.bossAuthStateService = bossAuthStateService;
     this.followupImageService = followupImageService;
     this.projectRoot = projectRoot;
+    // 打包后 projectRoot 在 app.asar 内只读,Electron 通过 RESUMES_ROOT 注入可写目录。
+    this.resumesRoot = resumesRoot || path.join(projectRoot, 'resumes');
     this.diagnosticRoot = diagnosticRoot || path.join(projectRoot, 'tmp', 'diag');
     this.maxThreads = maxThreads;
     this.threadDelayMin = threadDelayMin;
@@ -2833,7 +2836,7 @@ class FollowupLoopService {
 
     // Step 3: Download the PDF
     const fileName = `${candidateName}_${encryptUid}.pdf`;
-    const outputPath = path.join(this.projectRoot, 'resumes', jobKey, fileName);
+    const outputPath = path.join(this.resumesRoot, jobKey, fileName);
     let downloadResult;
     try {
       downloadResult = await runner.resumeDownload({ runId, outputPath });

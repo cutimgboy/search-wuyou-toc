@@ -20,6 +20,7 @@ function buildTocAppPaths({ userDataPath, repoRoot = path.resolve(__dirname, '..
     chromeUserDataDir: path.join(userDataPath, 'chrome-profile'),
     downloadDir: path.join(userDataPath, 'downloads'),
     followupImageRoot: path.join(userDataPath, 'followup-images'),
+    resumesRoot: path.join(userDataPath, 'resumes'),
     backendEntry: path.join(repoRoot, 'src', 'server.js'),
     tocHomePath: path.join(repoRoot, 'public', 'toc-app', 'pages', 'home.html')
   };
@@ -47,6 +48,7 @@ function buildBackendEnv({
     CHROME_USER_DATA_DIR: paths.chromeUserDataDir,
     CHROME_DOWNLOAD_DIR: paths.downloadDir,
     FOLLOWUP_IMAGE_ROOT: paths.followupImageRoot,
+    RESUMES_ROOT: paths.resumesRoot,
     ENABLE_TUNNEL_SUBSYSTEM: 'false',
     SELF_UPGRADE_ENABLED: 'false'
   };

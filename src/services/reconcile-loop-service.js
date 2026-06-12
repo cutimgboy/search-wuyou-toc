@@ -34,6 +34,7 @@ class ReconcileLoopService {
     agentService,
     pool,
     projectRoot = path.resolve(__dirname, '..', '..'),
+    resumesRoot = null,
     threadDelayMin = 600,
     threadDelayMax = 1_500,
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -45,6 +46,8 @@ class ReconcileLoopService {
     this.agentService = agentService;
     this.pool = pool;
     this.projectRoot = projectRoot;
+    // 打包后 projectRoot 在 app.asar 内只读,Electron 通过 RESUMES_ROOT 注入可写目录。
+    this.resumesRoot = resumesRoot || path.join(projectRoot, RESUMES_DIR);
     this.threadDelayMin = threadDelayMin;
     this.threadDelayMax = threadDelayMax;
     this.sleep = sleep;
@@ -590,7 +593,7 @@ class ReconcileLoopService {
     // fetch PDF。文件名与 followup-loop 完全对齐(<name>_<encryptUid>.pdf),sha256
     // dedup 才能命中。
     const fileName = `${candidateName}_${encryptUid}.pdf`;
-    const outputPath = path.join(this.projectRoot, RESUMES_DIR, jobKey, fileName);
+    const outputPath = path.join(this.resumesRoot, jobKey, fileName);
     let downloadResult;
     let downloadFailed = false;
     try {

@@ -21,6 +21,7 @@ test('TOC desktop bootstrap derives SQLite, Chrome and asset paths from userData
   assert.equal(paths.diagnosticRoot, path.join(paths.dataDir, 'diag'));
   assert.equal(paths.chromeUserDataDir, path.join('/Users/test/Library/Application Support/SearchBossTOC', 'chrome-profile'));
   assert.equal(paths.downloadDir, path.join('/Users/test/Library/Application Support/SearchBossTOC', 'downloads'));
+  assert.equal(paths.resumesRoot, path.join('/Users/test/Library/Application Support/SearchBossTOC', 'resumes'));
   assert.equal(paths.backendEntry, path.join('/repo/search-boss', 'src', 'server.js'));
   assert.equal(paths.tocHomePath, path.join('/repo/search-boss', 'public', 'toc-app', 'pages', 'home.html'));
 });
@@ -47,6 +48,8 @@ test('TOC desktop backend env enables SQLite and original BOSS CLI flow', () => 
   assert.equal(env.CHROME_USER_DATA_DIR, path.join('/tmp/search-boss-user-data', 'chrome-profile'));
   assert.equal(env.CHROME_DOWNLOAD_DIR, path.join('/tmp/search-boss-user-data', 'downloads'));
   assert.equal(env.FOLLOWUP_IMAGE_ROOT, path.join('/tmp/search-boss-user-data', 'followup-images'));
+  // 简历必须落 userData 可写目录,否则打包后 mkdir 落进 app.asar 报 ENOTDIR
+  assert.equal(env.RESUMES_ROOT, path.join('/tmp/search-boss-user-data', 'resumes'));
 });
 
 test('TOC desktop spawn options run existing server entry as Node even inside Electron', () => {

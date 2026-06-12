@@ -254,6 +254,7 @@ const followupLoopService = (config.sourceLoopEnabled && bossCliRunner)
     maxThreads: config.followupLoopMaxThreads,
     threadDelayMin: config.loopDelayMin,
     threadDelayMax: config.loopDelayMax,
+    resumesRoot: config.resumesRoot,
     diagnosticRoot: config.diagnosticRoot
   })
   : null;
@@ -265,7 +266,8 @@ const reconcileLoopService = bossCliRunner
   ? new ReconcileLoopService({
     bossCliRunner,
     agentService,
-    pool
+    pool,
+    resumesRoot: config.resumesRoot
   })
   : null;
 

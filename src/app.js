@@ -37,7 +37,10 @@ const { isSqlitePool } = require('./db/sqlite-pool');
 const packageJson = require('../package.json');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
-const RESUMES_ROOT = path.join(REPO_ROOT, 'resumes');
+// 打包后 REPO_ROOT 落在 app.asar 内只读,Electron 侧通过 RESUMES_ROOT 注入 userData 下的可写目录。
+const RESUMES_ROOT = process.env.RESUMES_ROOT
+  ? path.resolve(process.env.RESUMES_ROOT)
+  : path.join(REPO_ROOT, 'resumes');
 const BROWSER_PORT_START = 9222;
 const TOC_DEFAULT_BOSS_CDP_ENDPOINT = 'http://127.0.0.1:9223';
 
@@ -5580,7 +5583,7 @@ function resolveResumePreviewPath(value) {
     return '';
   }
 
-  const resolvedPath = path.resolve(REPO_ROOT, normalizedValue);
+  const resolvedPath = path.resolve(RESUMES_ROOT, normalizedValue.slice('resumes/'.length));
   const relativeToResumes = path.relative(RESUMES_ROOT, resolvedPath);
   if (!relativeToResumes || relativeToResumes.startsWith('..') || path.isAbsolute(relativeToResumes)) {
     return '';

@@ -66,6 +66,8 @@ function buildConfig(env = process.env) {
     periodicInboxDrainMaxIntervalMs: resolvePeriodicInboxDrainMaxIntervalMs(env),
     followupImageRoot: readOptionalEnv(env, 'FOLLOWUP_IMAGE_ROOT'),
     diagnosticRoot: readOptionalEnv(env, 'DIAGNOSTIC_ROOT'),
+    // Electron 打包后 repo 根在 app.asar 内只读,简历必须落到 userData 注入的可写目录。
+    resumesRoot: readOptionalEnv(env, 'RESUMES_ROOT'),
     followupImageMaxBytes: readOptionalEnv(env, 'FOLLOWUP_IMAGE_MAX_BYTES') || '8mb',
     loopDelayMin: Number(readOptionalEnv(env, 'LOOP_DELAY_MIN') || 4000),
     loopDelayMax: Number(readOptionalEnv(env, 'LOOP_DELAY_MAX') || 10000),
