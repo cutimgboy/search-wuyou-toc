@@ -155,6 +155,7 @@ function createMockAgentService(jobContextOverride = null) {
   const stops = [];
   const pausedSourceSchedules = [];
   const guardUnsuitableCalls = [];
+  const skipped = [];
 
   return {
     events,
@@ -165,6 +166,7 @@ function createMockAgentService(jobContextOverride = null) {
     stops,
     pausedSourceSchedules,
     guardUnsuitableCalls,
+    skipped,
     async _getJobNanobotContext(jobKey) {
       if (jobContextOverride) return jobContextOverride;
       return {
@@ -179,6 +181,10 @@ function createMockAgentService(jobContextOverride = null) {
     async markGuardUnsuitable(payload) {
       guardUnsuitableCalls.push(payload);
       return { ok: true, jobCandidateId: 1, updated: 1 };
+    },
+    async markCandidateSkipped(payload) {
+      skipped.push(payload);
+      return { ok: true, updated: 1 };
     },
     async recordRunEvent(payload) {
       events.push(payload);
@@ -525,6 +531,35 @@ test('SourceLoopService skips candidates when LLM says skip', async () => {
   assert.equal(result.stats.skipped, 2);
   assert.equal(agentService.actions.length, 1);
   assert.equal(agentService.candidates.length, 3);
+  assert.equal(agentService.skipped[0].reason, '无经验');
+  const skipEvent = agentService.events.find((event) => event.eventType === 'candidate_skipped');
+  assert.equal(skipEvent.payload.reason, '无经验');
+});
+
+test('SourceLoopService records a visible fallback reason when LLM skip reason is empty', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-empty-reason', name: '无理由候选人' }])
+  });
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'skip', tier: 'C', reason: '', facts: {} }
+  ]);
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  await service.run({ runId: 102, jobKey: '测试岗位_empty_reason' });
+
+  assert.equal(agentService.skipped[0].reason, 'AI 判断不适合，但未返回具体原因');
+  const skipEvent = agentService.events.find((event) => event.eventType === 'candidate_skipped');
+  assert.equal(skipEvent.message, 'skipped: AI 判断不适合，但未返回具体原因');
+  assert.equal(skipEvent.payload.reason, 'AI 判断不适合，但未返回具体原因');
 });
 
 test('SourceLoopService stops current run and pauses same-day source schedules when chat quota is exhausted', async () => {

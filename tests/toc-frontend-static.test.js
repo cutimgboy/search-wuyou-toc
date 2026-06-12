@@ -1320,6 +1320,8 @@ test('TOC logs timeline shows followup filter-unfit reasons from B-layer payload
 
   assert.ok(summarySection.includes('payload.reasons'), 'B-layer followup_filter_unfit stores mismatch codes in reasons[]');
   assert.ok(summarySection.includes('reasonText'), 'newer events can expose a human-readable reasonText/reason');
+  assert.ok(summarySection.includes('skipReason'), 'skip reason aliases should be rendered from payloads');
+  assert.ok(summarySection.includes('extractReasonFromRunEventMessage(eventMessage)'), 'legacy events may carry skip reason only in message');
   assert.ok(formatterSection.includes('followup_filter_unfit'), 'filter-unfit should have an explicit readable branch');
   assert.ok(formatterSection.includes('筛选不合适，已标记'));
   assert.ok(formatterSection.includes('function humanizeRunReason'));

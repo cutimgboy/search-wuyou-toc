@@ -1523,11 +1523,12 @@ class SourceLoopService {
 
       stats.skipped += 1;
       this.#incrementSkipSummary(stats, 'llmSkip');
+      const skipReason = decision.reason || decision.reasoning || decision.summary || 'AI 判断不适合，但未返回具体原因';
       try {
         await this.agentService.markCandidateSkipped({
           jobKey,
           bossEncryptGeekId,
-          reason: decision.reason,
+          reason: skipReason,
           runId
         });
       } catch (error) {
@@ -1536,15 +1537,15 @@ class SourceLoopService {
           eventType: 'candidate_skip_persist_failed',
           stage: 'source_loop',
           message: `candidate skip persist failed: ${candidateName} - ${error.message || 'unknown'}`,
-          payload: { bossEncryptGeekId, candidateName, reason: error.message || 'unknown', decisionReason: decision.reason }
+          payload: { bossEncryptGeekId, candidateName, reason: error.message || 'unknown', decisionReason: skipReason }
         });
       }
       await this.#recordEvent(runId, {
         eventId: `source-loop-skip:${runId}:${bossEncryptGeekId}`,
         eventType: 'candidate_skipped',
         stage: 'source_loop',
-        message: `skipped: ${decision.reason}`,
-        payload: { bossEncryptGeekId, candidateName, tier: decision.tier, reason: decision.reason }
+        message: `skipped: ${skipReason}`,
+        payload: { bossEncryptGeekId, candidateName, tier: decision.tier, reason: skipReason }
       });
     }
 

@@ -3722,7 +3722,7 @@
     const type = String(event.event_type || event.eventType || event.type || 'event');
     const key = type.toLowerCase();
     const payload = parseRunEventPayload(event.payload);
-    const summary = summarizeRunEventPayload(payload);
+    const summary = summarizeRunEventPayload(payload, { eventMessage: event.message });
     let stage = '事件';
     let title = readableEventType(type);
     let kind = 'info';
@@ -3864,7 +3864,7 @@
     }
   }
 
-  function summarizeRunEventPayload(payload = {}) {
+  function summarizeRunEventPayload(payload = {}, context = {}) {
     const candidate = firstText(payload, [
       'candidateName', 'candidate_name', 'geekName', 'geek_name', 'name',
       'bossEncryptGeekId', 'boss_encrypt_geek_id', 'candidateId', 'candidate_id'
@@ -3877,11 +3877,17 @@
     const status = firstText(payload, ['statusLabel', 'status_label', 'status', 'result']);
     const count = firstText(payload, ['count', 'total', 'eventCount', 'event_count', 'candidateCount', 'candidate_count', 'missingCount']);
     const message = firstText(payload, ['message', 'msg', 'summary', 'note', 'content', 'text']);
+    const eventMessage = firstText(context, ['eventMessage']);
     const layer = firstText(payload, ['skipLayer', 'skip_layer', 'layer', 'tier']);
     const source = firstText(payload, ['source', 'evaluationSource', 'evaluation_source', 'verdict']);
-    const explicitReason = firstText(payload, ['reason', 'reasonText', 'reason_text', 'unfitReason', 'unfit_reason', 'error', 'errorMessage', 'error_message', 'details', 'code']);
+    const explicitReason = firstText(payload, [
+      'reason', 'reasonText', 'reason_text', 'skipReason', 'skip_reason',
+      'decisionReason', 'decision_reason', 'unfitReason', 'unfit_reason', 'reasoning',
+      'error', 'errorMessage', 'error_message', 'details', 'code'
+    ]);
     const reasonsText = Array.isArray(payload.reasons) ? payload.reasons.filter(Boolean).slice(0, 4).join('、') : '';
-    const reason = explicitReason || reasonsText;
+    const reasonFromMessage = extractReasonFromRunEventMessage(eventMessage);
+    const reason = explicitReason || reasonsText || reasonFromMessage;
     const hits = Array.isArray(payload.hits) ? payload.hits.filter(Boolean).slice(0, 4).join('、') : '';
     const facts = payload.facts && typeof payload.facts === 'object'
       ? Object.entries(payload.facts).filter(([, value]) => value !== null && value !== undefined && value !== '').slice(0, 3).map(([key, value]) => `${key}:${value}`).join('；')
@@ -3898,11 +3904,28 @@
     if (facts) parts.push(`证据：${facts}`);
     const readableReason = humanizeRunReason(reason);
     if (message) parts.push(message);
+    if (!message && eventMessage && !reasonFromMessage) parts.push(eventMessage);
     if (readableReason && !parts.includes(readableReason)) parts.push(`原因：${readableReason}`);
     return {
       text: parts.slice(0, 4).join(' · '),
       reason: readableReason
     };
+  }
+
+  function extractReasonFromRunEventMessage(value = '') {
+    const text = String(value || '').trim();
+    if (!text) return '';
+    const patterns = [
+      /^skipped[:：]\s*(.+)$/i,
+      /^rechat skipped[:：]\s*(.+)$/i,
+      /^candidate skipped[:：]\s*(.+)$/i,
+      /^不合适[，,、\s]*已跳过[:：]\s*(.+)$/i
+    ];
+    for (const pattern of patterns) {
+      const match = text.match(pattern);
+      if (match && String(match[1] || '').trim()) return String(match[1]).trim();
+    }
+    return '';
   }
 
   function humanizeRunReason(value = '') {
@@ -3915,7 +3938,9 @@
       degree_mismatch: '学历不匹配',
       activity_mismatch: '活跃度不匹配',
       salary_mismatch: '期望薪资不匹配',
-      recommend_filter_mismatch: '推荐筛选不匹配'
+      recommend_filter_mismatch: '推荐筛选不匹配',
+      empty_reply: '模型没有生成可发送内容',
+      unknown: '未返回具体原因'
     };
     return text.split(/[、,，]\s*/).filter(Boolean).map((part) => labels[part] || part).join('、');
   }
