@@ -9,6 +9,7 @@ const SAMPLE_RECORD = {
   name: '张三',
   boss_encrypt_geek_id: 'enc_a1b2c3',
   job_name: 'Java高级后端工程师',
+  gender: '男',
   age: '28岁',
   education: '本科',
   experience: '5年',
@@ -87,22 +88,23 @@ test('null / undefined / missing fields render as empty string (not "-" / "null"
   // ExcelJS leaves undefined cells truly empty; reading them gives null/undefined.
   // We accept empty string OR null/undefined (representing "no value written").
   const isEmpty = (v) => v === '' || v === null || v === undefined;
-  // age (col 4), education (col 5), experience (col 6), city (col 7)
-  assert.ok(isEmpty(row.getCell(4).value), `age expected empty, got ${JSON.stringify(row.getCell(4).value)}`);
-  assert.ok(isEmpty(row.getCell(5).value));
+  // gender (col 4), age (col 5), education (col 6), experience (col 7), city (col 8)
+  assert.ok(isEmpty(row.getCell(4).value), `gender expected empty, got ${JSON.stringify(row.getCell(4).value)}`);
+  assert.ok(isEmpty(row.getCell(5).value), `age expected empty, got ${JSON.stringify(row.getCell(5).value)}`);
   assert.ok(isEmpty(row.getCell(6).value));
   assert.ok(isEmpty(row.getCell(7).value));
-  // phone (col 9), wechat (col 10)
-  assert.ok(isEmpty(row.getCell(9).value));
+  assert.ok(isEmpty(row.getCell(8).value));
+  // phone (col 10), wechat (col 11)
   assert.ok(isEmpty(row.getCell(10).value));
-  // 入库时间 (col 11), 最近互动 (col 12), 获得简历 (col 13)
   assert.ok(isEmpty(row.getCell(11).value));
+  // 入库时间 (col 12), 最近互动 (col 13), 获得简历 (col 14)
   assert.ok(isEmpty(row.getCell(12).value));
   assert.ok(isEmpty(row.getCell(13).value));
-  // 来源时段 (col 17)
-  assert.ok(isEmpty(row.getCell(17).value));
+  assert.ok(isEmpty(row.getCell(14).value));
+  // 来源时段 (col 18)
+  assert.ok(isEmpty(row.getCell(18).value));
   // resume_request_count = 0 stays as 0, not blank
-  assert.equal(row.getCell(14).value, 0);
+  assert.equal(row.getCell(15).value, 0);
 });
 
 test('empty records array produces a workbook with only the header row', async () => {
@@ -128,6 +130,7 @@ test('data row carries every visible field intact and in order', async () => {
     '张三',
     'enc_a1b2c3',
     'Java高级后端工程师',
+    '男',
     '28岁',
     '本科',
     '5年',
@@ -156,6 +159,7 @@ test('header row matches list-page column order (non-admin)', async () => {
     '候选人',
     'Geek ID',
     '当前岗位',
+    '性别',
     '年龄',
     '最高学历',
     '工作经验',
