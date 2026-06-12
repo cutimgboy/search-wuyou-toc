@@ -228,6 +228,46 @@ test('TocAutomationService SQLite plan tick runs the current slot once per day',
 
 
 
+test('TocAutomationService SQLite plan tick 跨日收尾:昨天遗留 running 的 slot_run 标记 completed', async () => {
+  await withAutomation(async ({ pool, jobs, plan, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    const slot = await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 7, position: 0 }]
+    });
+
+    // 昨天的 run 进程中断后永远停在 running —— 修复前次日计划页一直显示「执行中」
+    await pool.query(
+      `insert into plan_slot_runs (slot_id, plan_id, run_date, is_terminal, status, snapshot, started_at)
+       values ($1, $2, '2026-06-01', 0, 'running', '{}', '2026-06-01T09:00:00+08:00')`,
+      [slot.id, planRow.id]
+    );
+
+    const res = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(res.ok, true);
+    if (res.finished) await res.finished;
+
+    const stale = await pool.query(
+      `select status, finished_at from plan_slot_runs where run_date = '2026-06-01'`
+    );
+    assert.equal(stale.rows[0].status, 'completed');
+    assert.ok(stale.rows[0].finished_at, '跨日收尾应补 finished_at');
+
+    // 今天的新 slot_run 正常创建,不受影响
+    const today = await pool.query(
+      `select status from plan_slot_runs where run_date = '2026-06-02'`
+    );
+    assert.equal(today.rows.length, 1);
+  });
+});
+
 test('TocAutomationService SQLite plan tick resumes an unfinished slot run instead of treating it handled', async () => {
   const scriptedSourceCalls = [];
   let sourceSegment = 0;

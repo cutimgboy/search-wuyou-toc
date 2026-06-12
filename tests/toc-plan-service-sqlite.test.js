@@ -55,6 +55,40 @@ test('PlanService SQLite creates and reads a single-account plan with slots', as
   });
 });
 
+test('PlanService SQLite 勾选周六/周日也能保存(不被后台默认工作时间拦截)', async () => {
+  await withPlan(async ({ plans, jobId }) => {
+    const plan = await plans.ensurePlan({ bossAccountId: 1, hrAccountId: null });
+    // C 端没有 per-dow 工作时间配置 UI,后台默认周日窗口为空;勾选周末曾被
+    // day_not_working 拒绝 —— 这里模拟端点传入默认 workWindowsByDow 的真实场景。
+    const slot = await plans.upsertSlot({
+      planId: plan.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 18 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId, allocation: 10 }],
+      workWindowsByDow: {
+        '0': [],
+        '1': [{ start: '09:00', end: '18:00' }],
+        '6': [{ start: '10:00', end: '12:00' }]
+      }
+    });
+    assert.deepEqual(slot.applicable_days, [true, true, true, true, true, true, true]);
+
+    // 显式只勾周末(非 all-true 路径)同样不能被拦
+    const weekendSlot = await plans.upsertSlot({
+      planId: plan.id,
+      slotType: 'greeting',
+      startMinute: 19 * 60,
+      endMinute: 20 * 60,
+      applicableDays: [true, false, false, false, false, false, true],
+      jobs: [{ jobId, allocation: 5 }],
+      workWindowsByDow: { '0': [], '6': [] }
+    });
+    assert.deepEqual(weekendSlot.applicable_days, [true, false, false, false, false, false, true]);
+  });
+});
+
 test('PlanService SQLite hasActivePlan uses the single toC account', async () => {
   await withPlan(async ({ plans, jobId }) => {
     assert.equal(await plans.hasActivePlan(null), false);

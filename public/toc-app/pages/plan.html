@@ -516,12 +516,12 @@
                   </div>
                   <div class="limit-row">
                     <input class="slider" type="range" id="limitSlider"
-                           min="5" max="50" step="5" value="30"
+                           min="5" max="200" step="5" value="30"
                            aria-labelledby="limitLabel" aria-valuetext="30 次每天" />
                   </div>
                   <div class="row-between text-muted text-xs" style="margin-top: 6px;">
                     <span class="tabular">5</span>
-                    <span id="limitCeiling" class="tabular">最多 50</span>
+                    <span id="limitCeiling" class="tabular">最多 200</span>
                   </div>
                   <!-- 安全模式播报(aria-live):上限变动时淡入一行定性安抚 -->
                   <span class="safe-explain" id="safeExplain" role="status" aria-live="polite" aria-hidden="true">
@@ -1142,7 +1142,7 @@
       const limitCeiling = $("#limitCeiling");
       const safeExplain = $("#safeExplain");
       const safeExplainText = $("#safeExplainText");
-      const SAFE_MAX = 25, FULL_MAX = 50;
+      const SAFE_MAX = 25, FULL_MAX = 200;
       let limitBeforeSafe = +slider.value;
       let safeExplainTimer = null;
 

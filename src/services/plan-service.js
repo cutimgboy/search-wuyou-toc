@@ -356,13 +356,10 @@ class PlanService {
       ? { ...metadata }
       : {};
 
-    if (workWindowsByDow) {
-      if (isV31Mode) {
-        this.#assertSlotReachable({ startMinute, endMinute, workWindowsByDow });
-      } else {
-        this.#validateWithinWorkHours({ startMinute, endMinute, applicableDays: effectiveDays, workWindowsByDow });
-      }
-    }
+    // C 端没有 per-dow Agent 工作时间配置 UI,plan 页的「工作时段 + 生效星期」就是
+    // 唯一真相源;若按后台默认 work_windows_by_dow(周日为空)做严格校验,勾选周六/周日
+    // 会直接 day_not_working 保存失败,而执行侧(toc-automation resolveCurrentSlot)
+    // 只看 applicable_days,根本不消费 work windows —— 故 SQLite 路径跳过该校验。
 
     if (slotId) {
       await this.#assertSlotNotRunning(slotId, '当前时段正在执行中，核心配置需等任务结束后再修改');

@@ -78,6 +78,22 @@ class TocAutomationRepository {
     return inserted.rows[0];
   }
 
+  // 跨日兜底:进程在 slot 执行中退出/崩溃时,plan_slot_run 永远停在 'running',
+  // 次日打开 App 仍显示「执行中」。把所有早于今天的 running run 收尾。
+  async closeStaleSlotRunsBefore(runDate) {
+    if (!runDate) return 0;
+    const result = await this.pool.query(
+      `update plan_slot_runs
+          set status = 'completed',
+              finished_at = coalesce(finished_at, current_timestamp),
+              updated_at = current_timestamp
+        where status = 'running'
+          and run_date < $1`,
+      [runDate]
+    );
+    return Number(result.rowCount || 0);
+  }
+
   async updateSlotRun({ slotRunId, status, snapshot }) {
     await this.pool.query(
       `update plan_slot_runs

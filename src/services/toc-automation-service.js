@@ -326,6 +326,14 @@ class TocAutomationService {
     if (!this.isSqlite) return { ok: true, handled: false, reason: 'not_sqlite' };
     if (!this.planService) return { ok: true, handled: false, reason: 'plan_service_not_configured' };
 
+    // 跨日收尾先于一切闸门(含 paused):昨天遗留的 running run 只是显示残留,
+    // 不收掉的话计划页会一直把它渲染成「执行中」。幂等,失败不阻塞调度。
+    try {
+      await this.repository.closeStaleSlotRunsBefore(dateOnly(now));
+    } catch (error) {
+      console.warn(`[toc-automation] closeStaleSlotRunsBefore failed: ${error.message}`);
+    }
+
     const runtime = this.runtimeStateService?.getState
       ? await this.runtimeStateService.getState({ bossAccountId: 1 })
       : { pause_state: 'running' };
