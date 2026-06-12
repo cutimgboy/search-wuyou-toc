@@ -31,11 +31,13 @@ const {
   inspectResumePreviewMeta,
   downloadResumeAttachment,
   closeResumeDetail,
+  dismissBlockingOverlays,
   closeRecommendPopup,
   markCandidateUnfit,
   scrollChatList,
   buildRecommendQuotaStateExpression,
-  buildResumeDetailScrollPlan
+  buildResumeDetailScrollPlan,
+  buildDismissBlockingOverlaysExpression
 } = require('../src/services/boss-browser-commands');
 
 async function withImmediateTimers(fn) {
@@ -1536,6 +1538,46 @@ test('closeResumeDetail closes resume preview iframe via evaluate', async () => 
   assert.equal(result.closed, true);
   assert.equal(calls.length, 1);
   assert.match(calls[0].expression, /attachment-iframe|preview4boss|dialog-wrap/);
+});
+
+test('dismissBlockingOverlays closes only whitelisted non-business BOSS overlays', async () => {
+  const calls = [];
+  const cdpClient = {
+    evaluate: async (payload) => {
+      calls.push(payload);
+      return {
+        type: 'string',
+        value: JSON.stringify({
+          ok: true,
+          dismissedCount: 1,
+          dismissed: [{ method: 'safe-dialog-close', overlay: { text: 'BOSS直聘 Mac 客户端 立即下载' } }]
+        })
+      };
+    }
+  };
+
+  const result = await dismissBlockingOverlays({
+    cdpClient,
+    targetId: 'target-1'
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.dismissedCount, 1);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].expression, /boss-dynamic-dialog|boss-popup__close|ad-banner-close/);
+});
+
+test('dismissBlockingOverlays expression protects login safety and consent dialogs', () => {
+  const expression = buildDismissBlockingOverlaysExpression();
+
+  assert.match(expression, /BOSS直聘\\s\*\(Mac\|Windows\)\?/);
+  assert.match(expression, /立即下载/);
+  assert.match(expression, /安全验证/);
+  assert.match(expression, /对方想发送附件简历/);
+  assert.match(expression, /是否同意/);
+  assert.match(expression, /配额/);
+  assert.match(expression, /权益不足/);
+  assert.match(expression, /hasRiskOrBusinessText/);
 });
 
 // closeRecommendPopup 用一个 stateful 假 cdpClient：detail 状态由测试驱动，

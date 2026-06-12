@@ -1286,6 +1286,41 @@ test('resume-close-detail closes resume preview for the bound target', async () 
   assert.equal(payload.method, 'close_button');
 });
 
+test('dismiss-overlays closes whitelisted blocking overlays for the bound target', async () => {
+  const stdout = createWritable();
+
+  const result = await executeCli(['dismiss-overlays', '--run-id', '55'], {
+    stdout,
+    env: {
+      DATABASE_URL: 'postgresql://example',
+      AGENT_TOKEN: 'token',
+      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
+    },
+    dependencies: {
+      sessionStore: {
+        loadSession: async () => ({
+          runId: '55',
+          targetId: 'boss-1',
+          epoch: 0
+        })
+      },
+      browserCommands: {
+        dismissBlockingOverlays: async () => ({
+          ok: true,
+          dismissedCount: 1,
+          dismissed: [{ method: 'safe-dialog-close' }]
+        })
+      }
+    }
+  });
+
+  const payload = JSON.parse(stdout.output);
+  assert.equal(result.exitCode, 0);
+  assert.equal(payload.ok, true);
+  assert.equal(payload.dismissedCount, 1);
+  assert.equal(payload.dismissed[0].method, 'safe-dialog-close');
+});
+
 test('recruit-data fetches BOSS recruit data via API', async () => {
   const stdout = createWritable();
   const calls = [];

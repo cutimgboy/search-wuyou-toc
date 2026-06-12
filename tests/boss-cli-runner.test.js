@@ -465,3 +465,24 @@ test('BossCliRunner closeResumeDetail forwards run id and parses result', async 
   assert.deepEqual(calls[0], ['resume-close-detail', '--run-id', '42']);
   assert.equal(payload.closed, true);
 });
+
+test('BossCliRunner dismissBlockingOverlays forwards run id and parses result', async () => {
+  const calls = [];
+  const runner = new BossCliRunner({
+    executeCliImpl: async (argv) => {
+      calls.push(argv);
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          dismissedCount: 1
+        })
+      };
+    }
+  });
+
+  const payload = await runner.dismissBlockingOverlays({ runId: 42 });
+
+  assert.deepEqual(calls[0], ['dismiss-overlays', '--run-id', '42']);
+  assert.equal(payload.dismissedCount, 1);
+});

@@ -571,6 +571,16 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
     return { ok: true };
   }
 
+  if (options.command === 'dismiss-overlays') {
+    const session = await sessionStore.loadSession(options.runId);
+    const result = await browserCommands.dismissBlockingOverlays({
+      cdpClient,
+      targetId: session.targetId,
+      urlPrefix: config.bossCdpTargetUrlPrefix
+    });
+    return { ok: true, ...result };
+  }
+
   if (options.command === 'recommend-list') {
     const session = await sessionStore.loadSession(options.runId);
     const result = await browserCommands.inspectRecommendList({

@@ -123,6 +123,25 @@ async function bringToFront({ cdpClient, targetId, urlPrefix } = {}) {
   return { ok: true };
 }
 
+async function dismissBlockingOverlays({
+  cdpClient,
+  targetId,
+  urlPrefix
+} = {}) {
+  const result = await evaluateJson({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expression: buildDismissBlockingOverlaysExpression()
+  });
+
+  if (!result?.ok) {
+    throw new Error(result?.reason || 'boss_dismiss_blocking_overlays_failed');
+  }
+
+  return result;
+}
+
 async function getUrl({ cdpClient, targetId, urlPrefix } = {}) {
   const result = await cdpClient.evaluate({
     targetId,
@@ -4223,6 +4242,117 @@ function buildCloseResumeDetailExpression() {
   })()`;
 }
 
+function buildDismissBlockingOverlaysExpression() {
+  return `(() => {
+    try {
+      const dismissed = [];
+      const vw = window.innerWidth || 0;
+      const vh = window.innerHeight || 0;
+      const textOf = (el) => (el?.innerText || el?.textContent || el?.getAttribute?.('aria-label') || el?.getAttribute?.('title') || '')
+        .replace(/\\s+/g, ' ')
+        .trim();
+      const visible = (el) => {
+        if (!el || typeof el.getBoundingClientRect !== 'function') return false;
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return rect.width > 4
+          && rect.height > 4
+          && rect.bottom > 0
+          && rect.right > 0
+          && rect.left < vw
+          && rect.top < vh
+          && style.display !== 'none'
+          && style.visibility !== 'hidden'
+          && Number(style.opacity || 1) > 0.05;
+      };
+      const rectOf = (el) => {
+        const rect = el.getBoundingClientRect();
+        return {
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height)
+        };
+      };
+      const describe = (el) => ({
+        id: el.id || '',
+        className: String(el.className || '').slice(0, 120),
+        text: textOf(el).slice(0, 160),
+        rect: rectOf(el)
+      });
+      const hasRiskOrBusinessText = (text) => /安全验证|滑动验证|请完成验证|验证码|登录|扫码|账号异常|对方想发送附件简历|是否同意|同意接收|授权|确认发送|实名认证|申诉|配额|额度|打招呼|牛人权益|账号权益|权益不足|购买|充值|开通|会员/i.test(text || '');
+      const hasSafeDismissText = (text) => /BOSS直聘\\s*(Mac|Windows)?\\s*客户端|客户端下载|下载客户端|Mac客户端|Windows客户端|立即下载|我知道了|知道了|稍后|暂不|跳过|关闭|取消/i.test(text || '');
+      const click = (button, overlay, method) => {
+        try {
+          button.click();
+          dismissed.push({
+            method,
+            button: describe(button),
+            overlay: describe(overlay)
+          });
+          return true;
+        } catch (_) {
+          return false;
+        }
+      };
+
+      // Bottom-left/sidebar promotional ad. This is independent from modal
+      // dialogs and safe to close because it is visually outside the core BOSS
+      // workflow.
+      document.querySelectorAll('.c-menu-bottom-ad .ad-banner-close, .ad-banner-close').forEach((button) => {
+        if (!visible(button)) return;
+        const ad = button.closest('.c-menu-bottom-ad, .ad-banner-content') || button;
+        if (visible(ad)) click(button, ad, 'ad-banner-close');
+      });
+
+      const overlays = Array.from(document.querySelectorAll([
+        '.dialog-wrap.active',
+        '[id^="boss-dynamic-dialog"]',
+        '.boss-popup__wrapper.boss-dialog__wrapper',
+        '.boss-layer__wrapper'
+      ].join(',')));
+
+      const seen = new Set();
+      for (const rawOverlay of overlays) {
+        const overlay = rawOverlay.closest('.dialog-wrap.active, [id^="boss-dynamic-dialog"]') || rawOverlay;
+        if (seen.has(overlay)) continue;
+        seen.add(overlay);
+        if (!visible(overlay)) continue;
+
+        const overlayText = textOf(overlay);
+        if (hasRiskOrBusinessText(overlayText)) continue;
+        if (!hasSafeDismissText(overlayText)) continue;
+
+        const closeButton = Array.from(overlay.querySelectorAll([
+          '.boss-popup__close',
+          '.boss-dialog__close',
+          '.boss-modal__close',
+          '.icon-close',
+          '.iboss-close',
+          '[aria-label*="关闭"]',
+          '[title*="关闭"]',
+          'button',
+          'a'
+        ].join(','))).find((el) => {
+          if (!visible(el)) return false;
+          const t = [textOf(el), el.className || '', el.id || '', el.getAttribute?.('aria-label') || '', el.getAttribute?.('title') || ''].join(' ');
+          return /关闭|取消|我知道|知道了|稍后|暂不|跳过|close|cancel|icon-close|iboss-close|boss-popup__close/i.test(t);
+        });
+
+        if (closeButton) click(closeButton, overlay, 'safe-dialog-close');
+      }
+
+      return JSON.stringify({
+        ok: true,
+        dismissedCount: dismissed.length,
+        dismissed
+      });
+    } catch (err) {
+      return JSON.stringify({ ok: false, reason: 'boss_dismiss_blocking_overlays_error:' + (err && err.message || String(err)) });
+    }
+  })()`;
+}
+
 async function inspectResumeConsentState({
   cdpClient,
   targetId,
@@ -5716,6 +5846,7 @@ module.exports = {
   inspectResumePreviewMeta,
   downloadResumeAttachment,
   bringToFront,
+  dismissBlockingOverlays,
   realClick,
   realClickByText,
   sendChatMessage,
@@ -5750,6 +5881,7 @@ module.exports = {
   scrollChatListToUid,
   buildRecommendQuotaStateExpression,
   buildResumeDetailScrollPlan,
+  buildDismissBlockingOverlaysExpression,
 };
 
 async function scrollChatList({

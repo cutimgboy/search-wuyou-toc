@@ -100,6 +100,29 @@ class ReconcileLoopService {
     try { await runner.bringToFront({ runId }); } catch (_) { /* non-fatal */ }
 
     try {
+      if (typeof runner.dismissBlockingOverlays === 'function') {
+        const overlayResult = await runner.dismissBlockingOverlays({ runId });
+        if (Number(overlayResult?.dismissedCount || 0) > 0) {
+          await this.#recordEvent(runId, {
+            eventId: `reconcile-loop-overlay-dismissed:${runId}`,
+            eventType: 'boss_overlay_dismissed',
+            stage: 'reconcile_loop',
+            message: `dismissed ${overlayResult.dismissedCount} blocking BOSS overlay(s)`,
+            payload: overlayResult
+          });
+        }
+      }
+    } catch (error) {
+      await this.#recordEvent(runId, {
+        eventId: `reconcile-loop-overlay-dismiss-warn:${runId}`,
+        eventType: 'reconcile_loop_warning',
+        stage: 'reconcile_loop',
+        message: `overlay dismiss skipped: ${error.message}`,
+        payload: { reason: error.message }
+      });
+    }
+
+    try {
       await runner.navigateTo({
         runId,
         url: 'https://www.zhipin.com/web/chat/index'

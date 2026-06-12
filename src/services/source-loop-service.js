@@ -246,7 +246,34 @@ class SourceLoopService {
       // Non-fatal
     }
 
-    // Phase 1c: Reset to recommend URL. 默认 skipIfMatches:true 在 jobid 一致时
+    // Phase 1c: Best-effort close of known non-business BOSS overlays (for
+    // example the daily "BOSS client download" promo). This must never block
+    // sourcing: if the whitelist misses or CDP is transiently unavailable, the
+    // normal page recovery/error paths below remain the source of truth.
+    try {
+      if (typeof runner.dismissBlockingOverlays === 'function') {
+        const overlayResult = await runner.dismissBlockingOverlays({ runId });
+        if (Number(overlayResult?.dismissedCount || 0) > 0) {
+          await this.#recordEvent(runId, {
+            eventId: `source-loop-overlay-dismissed:${runId}`,
+            eventType: 'boss_overlay_dismissed',
+            stage: 'source_loop',
+            message: `dismissed ${overlayResult.dismissedCount} blocking BOSS overlay(s)`,
+            payload: overlayResult
+          });
+        }
+      }
+    } catch (error) {
+      await this.#recordEvent(runId, {
+        eventId: `source-loop-overlay-dismiss-warn:${runId}`,
+        eventType: 'source_loop_warning',
+        stage: 'source_loop',
+        message: `overlay dismiss skipped: ${error.message}`,
+        payload: { reason: error.message }
+      });
+    }
+
+    // Phase 1d: Reset to recommend URL. 默认 skipIfMatches:true 在 jobid 一致时
     // 短路掉,这是有意的——hard reload 到深层 SPA 路由是 BOSS 风控的强指纹,
     // 一旦命中会回 loading-only 降级页 (boss_recommend_no_job_items)。残留状态
     // 由 Phase 2 的 #ensureRecommendFrameAlive 兜底,iframe 真挂了才会强制

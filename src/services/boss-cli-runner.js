@@ -249,6 +249,10 @@ class BossCliRunner {
     return this.#run(['bring-to-front', '--run-id', String(runId)]);
   }
 
+  async dismissBlockingOverlays({ runId }) {
+    return this.#run(['dismiss-overlays', '--run-id', String(runId)]);
+  }
+
   async inspectRecommendList({ runId, limit = 10 }) {
     return this.#run([
       'recommend-list',

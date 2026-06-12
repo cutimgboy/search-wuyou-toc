@@ -228,6 +228,32 @@ class FollowupLoopService {
       // Non-fatal
     }
 
+    // Best-effort close of known non-business BOSS overlays before reading the
+    // chat list. The whitelist lives in boss-browser-commands; failures are
+    // logged but must not interrupt followup / inbox drain.
+    try {
+      if (typeof runner.dismissBlockingOverlays === 'function') {
+        const overlayResult = await runner.dismissBlockingOverlays({ runId });
+        if (Number(overlayResult?.dismissedCount || 0) > 0) {
+          await this.#recordEvent(runId, {
+            eventId: `followup-loop-overlay-dismissed:${runId}`,
+            eventType: 'boss_overlay_dismissed',
+            stage: 'followup_loop',
+            message: `dismissed ${overlayResult.dismissedCount} blocking BOSS overlay(s)`,
+            payload: { mode, ...overlayResult }
+          });
+        }
+      }
+    } catch (error) {
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-overlay-dismiss-warn:${runId}`,
+        eventType: 'followup_loop_warning',
+        stage: 'followup_loop',
+        message: `overlay dismiss skipped: ${error.message}`,
+        payload: { mode, reason: error.message }
+      });
+    }
+
     // Phase 2: Reset to chat initial URL. 默认 skipIfMatches:true 在已经在
     // /web/chat/index 时短路;hard reload 到 SPA 深层路由是 BOSS 风控指纹,
     // 没必要每轮都付。残留 thread state 由后面的 selectChatJobFilter
