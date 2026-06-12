@@ -996,6 +996,8 @@
         }
         const knowledgeInput = $('#jobEnterpriseKnowledge');
         if (knowledgeInput) knowledgeInput.value = job.enterprise_knowledge || '';
+        const replyRuleInput = $('#jobReplyRulePrompt');
+        if (replyRuleInput) replyRuleInput.value = job.reply_rule_prompt || '';
         renderFollowupImage(bossJobId, normalizeFollowupImageMetadata(job.followup_image));
         // 回填 BOSS 推荐筛选 + 本地初筛字段。recommend_filters 是 SQLite text 列(JSON 字符串/
         // null/已是对象),hydrate 前容错 JSON.parse;未配置或解析失败 → 中性默认,保证切换职位干净。
@@ -1046,6 +1048,14 @@
           body: JSON.stringify({ enterpriseKnowledge })
         });
         const updatedKnowledge = knowledgeResult.item || knowledgeResult;
+        // 回复规则 prompt:同为 jobs 行文本列,followup/复聊生成回复时注入,可判定无需回复。
+        const replyRuleInput = $('#jobReplyRulePrompt');
+        const replyRulePrompt = (replyRuleInput?.value || '').trim();
+        const replyRuleResult = await api(`/api/jobs/${encodeURIComponent(bossJobId)}/reply-rule-prompt`, {
+          method: 'PATCH',
+          body: JSON.stringify({ replyRulePrompt })
+        });
+        const updatedReplyRule = replyRuleResult.item || replyRuleResult;
         // 主保存:整组 recommend_filters 落库(对齐原有端 saveJobRecommendFilters)。失败走下方 catch
         // 报「保存失败」。仅当内联集成口已就绪时执行(防御 toc-api 先于内联脚本加载的极端时序)。
         let collectedFilters = null;
@@ -1081,6 +1091,7 @@
         if (job) {
           job.custom_requirement = updated.custom_requirement ?? customRequirement;
           job.enterprise_knowledge = updatedKnowledge.enterprise_knowledge ?? enterpriseKnowledge;
+          job.reply_rule_prompt = updatedReplyRule.reply_rule_prompt ?? replyRulePrompt;
           // 写回本地缓存,重开 Modal 时 hydrate 能拿到刚保存的筛选项。
           if (collectedFilters) job.recommend_filters = collectedFilters;
           if (savedSourcing) job.sourcing_customization = savedSourcing;

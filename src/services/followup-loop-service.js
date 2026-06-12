@@ -1087,6 +1087,25 @@ class FollowupLoopService {
       return;
     }
 
+    // 无需回复:LLM 按岗位「回复规则」判定本条无需回复时,直接跳过该候选人 ——
+    // 不发文本、不点任何 BOSS 交互按钮,只记一条可追溯的事件。
+    if (decision.noReplyNeeded) {
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-no-reply:${runId}:${threadId}`,
+        eventType: 'candidate_no_reply_needed',
+        stage: 'followup_loop',
+        message: `no reply needed for ${thread.name}: ${decision.reason || 'reply_rule_matched'}`,
+        payload: {
+          encryptUid,
+          threadId,
+          candidateName: thread.name,
+          reason: decision.reason || '',
+          source: 'reply_rule_prompt'
+        }
+      });
+      return;
+    }
+
     const evaluationActionLabel = missing.length > 0 ? 'reply_with_actions' : 'closing_reply';
     candidateId = await this.#persistFollowupCandidateProfile({
       runId,
@@ -2486,6 +2505,7 @@ class FollowupLoopService {
       jobContext.jdText ? `岗位说明：${String(jobContext.jdText).slice(0, 200)}` : '',
       jobContext.customRequirement ? `## 岗位附加要求（内部参考）\n${jobContext.customRequirement}` : '',
       jobContext.enterpriseKnowledge ? `## 企业知识库\n${jobContext.enterpriseKnowledge}` : '',
+      jobContext.replyRulePrompt ? `## 回复规则（必须严格遵守，优先级高于下面的通用要求）\n${jobContext.replyRulePrompt}` : '',
       `## 候选人：${candidateName}`,
       '',
       '## 最近对话',
@@ -2511,8 +2531,9 @@ class FollowupLoopService {
       '- 永远不要主动提及"知识库""配置""我没有相关资料""暂未配置"等系统/内部用语；信息不足时按招聘顾问口吻自然带过或转交人工。',
       '- 如果候选人明确提出某项硬性条件（如必须双休、最低薪资、不出差等），先严格对照本岗位「岗位附加要求」与岗位说明判断；不满足时在 reason 标注 "candidate_condition_unmet"，replyText 给一句不承诺的转交人工话术。',
       '- ⚠️ 对话历史里如果出现 BOSS 系统卡片文字(例如「想要和您交换微信」「想要和您交换电话」「想发送附件简历给您」「想与你交换联系方式」「拒绝同意」等),这些是 BOSS 协议卡片,系统已经在后台自动点击同意/拒绝按钮处理。replyText 里**严禁**回复"同意"/"同意交换"/"接受"/"好的同意"等协议性确认文字 —— 这只是聊天文本,不会触发 BOSS 真正的交换协议。该回复请聚焦于业务沟通本身(介绍岗位、了解候选人情况等)。',
+      jobContext.replyRulePrompt ? '- 若按「回复规则」判断本条消息/该候选人无需回复(如规则明确排除的人群或场景)，返回 {"noReplyNeeded":true,"replyText":"","reason":"命中的规则"}，不要硬编一条回复。' : '',
       '',
-      '返回纯 JSON：{"replyText":"中文回复","reason":"简要说明你写这条回复的依据","requirementEvidence":["依据1","依据2"]}'
+      '返回纯 JSON：{"replyText":"中文回复","reason":"简要说明你写这条回复的依据","requirementEvidence":["依据1","依据2"],"noReplyNeeded":false}'
     ].filter(Boolean).join('\n');
 
     const raw = await this.llmEvaluator.chat({ systemPrompt, userPrompt });
@@ -2541,6 +2562,7 @@ class FollowupLoopService {
       jobContext.jdText ? `岗位说明：${String(jobContext.jdText).slice(0, 200)}` : '',
       jobContext.customRequirement ? `## 岗位附加要求（内部参考）\n${jobContext.customRequirement}` : '',
       jobContext.enterpriseKnowledge ? `## 企业知识库\n${jobContext.enterpriseKnowledge}` : '',
+      jobContext.replyRulePrompt ? `## 回复规则（必须严格遵守，优先级高于下面的通用要求）\n${jobContext.replyRulePrompt}` : '',
       `## 候选人：${candidateName}`,
       '',
       '## 最近对话',
@@ -2568,6 +2590,7 @@ class FollowupLoopService {
       '- 永远不要主动提及"知识库""配置""我没有相关资料"等系统/内部用语。',
       '- action 为 reply 时必须提供 replyText。',
       '- action 为 skip 仅在认为继续复聊完全不合适时使用，并在 reason 字段写明原因（例如 "candidate_unresponsive_3rounds"）。',
+      jobContext.replyRulePrompt ? '- 若按「回复规则」判断该候选人无需回复，action 用 "skip" 并在 reason 写明命中的规则。' : '',
       '',
       '返回纯 JSON：{"action":"reply"|"skip","replyText":"复聊消息内容","reason":"简要原因"}'
     ].filter(Boolean).join('\n');
@@ -4127,10 +4150,12 @@ function parseChatDecision(raw) {
       action: ['reply', 'request_resume', 'skip'].includes(action) ? action : 'reply',
       replyText,
       reason: String(decision.reason || ''),
-      requirementEvidence: normalizeRequirementEvidence(decision.requirementEvidence)
+      requirementEvidence: normalizeRequirementEvidence(decision.requirementEvidence),
+      // 回复规则判定的「无需回复」标签:为 true 时调用方直接跳过该候选人。
+      noReplyNeeded: decision.noReplyNeeded === true
     };
   } catch (error) {
-    return { action: 'reply', replyText: '', reason: `parse_failed:${error.message}`, requirementEvidence: [] };
+    return { action: 'reply', replyText: '', reason: `parse_failed:${error.message}`, requirementEvidence: [], noReplyNeeded: false };
   }
 }
 

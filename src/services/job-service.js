@@ -36,6 +36,7 @@ class JobService {
         j.status,
           coalesce(j.custom_requirement, null) as custom_requirement,
           coalesce(j.enterprise_knowledge, null) as enterprise_knowledge,
+          coalesce(j.reply_rule_prompt, null) as reply_rule_prompt,
           j.recommend_filters,
           case when j.followup_image is null then null else j.followup_image - 'storedPath' end as followup_image,
         j.last_synced_at,
@@ -74,6 +75,7 @@ class JobService {
           j.hr_account_id,
           coalesce(j.custom_requirement, null) as custom_requirement,
           coalesce(j.enterprise_knowledge, null) as enterprise_knowledge,
+          coalesce(j.reply_rule_prompt, null) as reply_rule_prompt,
           j.recommend_filters,
           j.tag_filters,
           j.resume_keyword_filters,
@@ -281,6 +283,7 @@ class JobService {
           jd_text,
           custom_requirement,
           enterprise_knowledge,
+          reply_rule_prompt,
           recommend_filters,
           tag_filters,
           resume_keyword_filters,
@@ -290,6 +293,39 @@ class JobService {
           last_synced_at
       `,
       [bossEncryptJobId, normalized ? JSON.stringify(normalized) : null]
+    );
+
+    return result.rows[0] || null;
+  }
+
+  async updateJobReplyRulePrompt(bossEncryptJobId, replyRulePrompt) {
+    if (this.isSqlite) {
+      return this.#updateJobTextFieldSqlite(bossEncryptJobId, 'reply_rule_prompt', normalizeCustomRequirement(replyRulePrompt));
+    }
+
+    const normalized = normalizeCustomRequirement(replyRulePrompt);
+    const result = await this.pool.query(
+      `
+        update jobs
+        set reply_rule_prompt = $2,
+            updated_at = now()
+        where boss_encrypt_job_id = $1
+        returning
+          id,
+          job_key,
+          boss_encrypt_job_id,
+          job_name,
+          city,
+          salary,
+          status,
+          jd_text,
+          custom_requirement,
+          enterprise_knowledge,
+          reply_rule_prompt,
+          sync_metadata,
+          last_synced_at
+      `,
+      [bossEncryptJobId, normalized]
     );
 
     return result.rows[0] || null;
@@ -545,6 +581,7 @@ class JobService {
         j.status,
         j.custom_requirement,
         j.enterprise_knowledge,
+        j.reply_rule_prompt,
         j.recommend_filters,
         case
           when j.followup_image is null then null
@@ -579,6 +616,7 @@ class JobService {
           null as hr_account_id,
           j.custom_requirement,
           j.enterprise_knowledge,
+          j.reply_rule_prompt,
           j.recommend_filters,
           j.tag_filters,
           j.resume_keyword_filters,
@@ -695,6 +733,7 @@ class JobService {
           jd_text,
           custom_requirement,
           enterprise_knowledge,
+          reply_rule_prompt,
           recommend_filters,
           tag_filters,
           resume_keyword_filters,
@@ -748,6 +787,7 @@ function isTerminalRunStatus(status) {
 const SQLITE_JOB_UPDATE_FIELDS = new Set([
   'custom_requirement',
   'enterprise_knowledge',
+  'reply_rule_prompt',
   'recommend_filters',
   'sourcing_customization',
   'followup_image'

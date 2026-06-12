@@ -1198,6 +1198,12 @@ test('TOC jobs config modal restores enterprise knowledge, local requirement and
   assert.ok(jobsSection.includes('enterpriseKnowledge'));
   assert.ok(jobsSection.includes('job.enterprise_knowledge = updatedKnowledge.enterprise_knowledge ?? enterpriseKnowledge'));
 
+  // 回复规则 prompt:独立 textarea,保存 PATCH reply-rule-prompt,命中无需回复直接跳过候选人
+  assert.ok(jobsPage.includes('id="jobReplyRulePrompt"'));
+  assert.ok(jobsPage.includes('回复规则'));
+  assert.ok(jobsSection.includes('/api/jobs/${encodeURIComponent(bossJobId)}/reply-rule-prompt'));
+  assert.ok(jobsSection.includes('replyRulePrompt'));
+
   // 自动发送图片:上传(raw POST + X-File-Name)/删除即时生效,预览走 /followup-image/file
   assert.ok(jobsPage.includes('id="followupImageUploadBtn"'));
   assert.ok(jobsPage.includes('id="followupImageInput"'));

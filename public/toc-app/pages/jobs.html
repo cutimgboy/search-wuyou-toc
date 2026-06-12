@@ -730,6 +730,12 @@
             <textarea class="textarea" id="jobEnterpriseKnowledge" rows="4" style="min-height:104px" placeholder="例如：公司成立于2014年，是国内领先的AI科技公司；五险一金、带薪年假15天；办公地点在重庆江北区；双休、弹性工作制。"></textarea>
             <span class="field-hint" style="margin-top:var(--space-1)">公司介绍、福利政策、工作环境等企业信息。AI 回答候选人提问、评估匹配度时会作为参考依据。</span>
           </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">回复规则（可选）</span></div>
+            <textarea class="textarea" id="jobReplyRulePrompt" rows="4" style="min-height:104px" placeholder="例如：候选人只发表情或「嗯」「好的」时无需回复；问到薪资范围以外的待遇问题转人工，不要承诺；周末消息次日工作时间再跟进。"></textarea>
+            <span class="field-hint" style="margin-top:var(--space-1)">约束 AI 怎么回、什么情况不回。命中「无需回复」的候选人会被直接跳过，不发消息也不点任何 BOSS 按钮。</span>
+          </div>
         </div>
 
         <!-- ════════════ E: 跟进动作（拿到人之后做什么）════════════ -->

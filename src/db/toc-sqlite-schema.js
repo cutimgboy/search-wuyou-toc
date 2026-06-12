@@ -98,6 +98,7 @@ create table if not exists jobs (
   jd_text text,
   custom_requirement text,
   enterprise_knowledge text,
+  reply_rule_prompt text,
   recommend_filters text,
   tag_filters text,
   resume_keyword_filters text,
@@ -358,9 +359,28 @@ async function ensureTocSqliteSchema(pool) {
     throw new Error('ensureTocSqliteSchema requires a SQLite pool with exec(sql)');
   }
   await pool.exec(TOC_SQLITE_SCHEMA);
+  await ensureJobsTableColumns(pool);
   await seedDefaultTocLlmConfig(pool);
   await seedDefaultTocPushSettings({ pool });
   await migrateTocLlmRuntimeConfig(pool);
+}
+
+// 存量库列补齐:TOC_SQLITE_SCHEMA 全是 create table if not exists,老版本建出的
+// jobs 表不会自动长出后来新增的列;这里按 pragma table_info 增量 alter,幂等。
+async function ensureJobsTableColumns(pool) {
+  const info = await pool.query('pragma table_info(jobs)');
+  const existing = new Set((info.rows || []).map((row) => row.name));
+  const wanted = [
+    ['enterprise_knowledge', 'text'],
+    ['reply_rule_prompt', 'text'],
+    ['sourcing_customization', 'text'],
+    ['followup_image', 'text']
+  ];
+  for (const [name, type] of wanted) {
+    if (!existing.has(name)) {
+      await pool.exec(`alter table jobs add column ${name} ${type}`);
+    }
+  }
 }
 
 function decodeStoredSetting(value) {

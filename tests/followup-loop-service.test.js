@@ -3610,3 +3610,62 @@ test('FollowupLoopService #executeResumeDownload C 层命中 → 不下载简历
   assert.equal(skipEvents.length, 1);
   assert.equal(skipEvents[0].payload.layer, 'C');
 });
+
+test('FollowupLoopService 回复规则注入 prompt,LLM 返回 noReplyNeeded 时直接跳过候选人', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '只回表情候选人', dataId: 'norep-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'norep-0': {
+        ok: true,
+        messages: [
+          { from: '只回表情候选人', type: 'text', text: '[微笑]', time: '10:00' }
+        ]
+      }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  agentService._getJobNanobotContext = async () => ({
+    jobName: '新媒体运营',
+    bossEncryptJobId: 'enc-job-1',
+    city: '北京',
+    salary: '8-12K',
+    jdText: '负责新媒体内容运营。',
+    customRequirement: null,
+    replyRulePrompt: '候选人只发表情或语气词时无需回复。',
+    recommendFilters: null,
+    resumeKeywordFilters: null,
+    aiFilterConfig: null
+  });
+
+  const llmCalls = [];
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: {
+      async chat(payload) {
+        llmCalls.push(payload);
+        return JSON.stringify({ noReplyNeeded: true, replyText: '', reason: '候选人只发了表情,按回复规则无需回复' });
+      }
+    },
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 3006, jobKey: '新媒体运营_reply_rule' });
+
+  assert.equal(result.ok, true);
+  // 回复规则文本必须进 prompt
+  assert.ok(llmCalls.some((c) => String(c.userPrompt || '').includes('候选人只发表情或语气词时无需回复')));
+  assert.ok(llmCalls.some((c) => String(c.userPrompt || '').includes('回复规则')));
+  // 不发消息、不点 BOSS 交互
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatMessage'), false);
+  assert.equal(result.stats.replied, 0);
+  // 留下可追溯的跳过事件
+  assert.ok(agentService.events.some((event) =>
+    event.eventType === 'candidate_no_reply_needed'
+    && event.payload?.source === 'reply_rule_prompt'
+  ));
+});
