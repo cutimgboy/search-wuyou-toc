@@ -4497,6 +4497,15 @@
     renderRawRunRecords(item, rows);
   }
 
+  // 时间线视图的 is-* 状态色映射到逐行 log 的 ok/info/warn/error 配色
+  function rawLogKind(view) {
+    const cls = view.className || '';
+    if (cls.includes('is-error')) return 'error';
+    if (cls.includes('is-warn') || cls.includes('is-skip')) return 'warn';
+    if (cls.includes('is-ok')) return 'ok';
+    return 'info';
+  }
+
   function renderRawRunRecords(run, rows) {
     currentRunExport = {
       exportedAt: new Date().toISOString(),
@@ -4505,15 +4514,24 @@
     };
     const body = $('#rawRecordsBody');
     if (!body) return;
+    // 标题带上岗位,对齐原型图「原始记录 · 岗位」
+    const jobName = run.jobName || run.job_name || '';
+    setText('#rawModalTitle', jobName ? `原始记录 · ${jobName}` : '原始记录');
     const footer = '<p class="text-meta text-xs" style="margin-top:var(--space-3)">这些记录只存在你的电脑里,不会上传任何服务器。可在设置中开启自动清理(默认保留 30 天)。</p>';
     if (!rows.length) {
       body.innerHTML = '<div class="empty"><h3>暂无原始记录</h3><p>这次运行还没有写入事件明细。</p></div>' + footer;
       return;
     }
-    body.innerHTML = `<div class="stack-3">${rows.map((event) => {
-      const payload = JSON.stringify(event.payload || {}, null, 2);
-      return `<div class="card card-pad"><div class="row-between"><strong>${html(event.event_type || event.type || 'event')}</strong><span class="text-meta text-xs">${html(formatDate(event.occurred_at || event.created_at))}</span></div><pre class="text-xs" style="white-space:pre-wrap;margin-top:var(--space-2);font-family:var(--font-mono);color:var(--fg-2)">${html(payload)}</pre></div>`;
-    }).join('')}</div>${footer}`;
+    // 与原型图一致:bg-sunken 卡片内一行行紧凑 log-line(时间 | 彩色标签 | 人话消息)
+    const lines = rows.map((event) => {
+      const view = formatRunEventForTimeline(event);
+      const kind = rawLogKind(view);
+      let msg = view.subtitle && !/^暂无更多说明/.test(view.subtitle) ? view.subtitle : view.title;
+      if (view.reason) msg += ` · ${view.reason}`;
+      const time = formatDate(event.occurred_at || event.occurredAt || event.created_at || event.createdAt);
+      return `<div class="log-line ${kind}"><span class="log-time">${html(time)}</span><span class="log-tag">${html(view.stage)}</span><span class="log-msg">${html(msg)}</span></div>`;
+    }).join('');
+    body.innerHTML = `<div class="card" style="box-shadow:none;background:var(--bg-sunken)">${lines}</div>${footer}`;
   }
 
   function wireLogsRawActions() {

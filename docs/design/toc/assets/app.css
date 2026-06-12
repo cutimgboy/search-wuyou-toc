@@ -1100,6 +1100,8 @@ th.sortable:hover { color: var(--fg-2); }
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
+  max-height: calc(100vh - var(--space-6) * 2);
+  display: flex; flex-direction: column;
   transform: translateY(6px) scale(0.99);
   opacity: 0;
   animation: modal-in var(--motion-base) var(--ease-out) forwards;
@@ -1108,16 +1110,18 @@ th.sortable:hover { color: var(--fg-2); }
 .modal-head {
   display: flex; align-items: flex-start; gap: var(--space-3);
   padding: var(--space-5) var(--space-5) var(--space-3);
+  flex-shrink: 0;
 }
 .modal-head .modal-title { flex: 1; }
 .modal-head h3 { font-size: var(--text-lg); }
 .modal-head .modal-desc { font-size: var(--text-sm); color: var(--muted); margin-top: 3px; }
-.modal-body { padding: var(--space-1) var(--space-5) var(--space-5); }
+.modal-body { padding: var(--space-1) var(--space-5) var(--space-5); flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .modal-foot {
   display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2);
   padding: var(--space-4) var(--space-5);
   border-top: 1px solid var(--border);
   background: var(--surface-2);
+  flex-shrink: 0;
 }
 @keyframes overlay-in { to { opacity: 1; } }
 @keyframes modal-in { to { transform: translateY(0) scale(1); opacity: 1; } }
