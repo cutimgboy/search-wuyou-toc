@@ -344,7 +344,9 @@ class JobService {
         `,
         [bossEncryptJobId]
       );
-      return result.rows[0] || null;
+      const row = result.rows[0] || null;
+      if (row) row.followup_image = parseSqliteFollowupImage(row.followup_image);
+      return row;
     }
 
     const result = await this.pool.query(
@@ -368,11 +370,13 @@ class JobService {
 
   async setFollowupImage(bossEncryptJobId, metadata) {
     if (this.isSqlite) {
-      return this.#updateJobTextFieldSqlite(
+      const row = await this.#updateJobTextFieldSqlite(
         bossEncryptJobId,
         'followup_image',
         metadata ? JSON.stringify(metadata) : null
       );
+      if (row) row.followup_image = parseSqliteFollowupImage(row.followup_image);
+      return row;
     }
 
     const result = await this.pool.query(
@@ -395,7 +399,9 @@ class JobService {
 
   async clearFollowupImage(bossEncryptJobId) {
     if (this.isSqlite) {
-      return this.#updateJobTextFieldSqlite(bossEncryptJobId, 'followup_image', null);
+      const row = await this.#updateJobTextFieldSqlite(bossEncryptJobId, 'followup_image', null);
+      if (row) row.followup_image = parseSqliteFollowupImage(row.followup_image);
+      return row;
     }
 
     const result = await this.pool.query(
@@ -788,6 +794,19 @@ function normalizeCustomRequirement(value) {
 
   const normalized = String(value).trim();
   return normalized || null;
+}
+
+// SQLite 的 followup_image 列是 text JSON;路由层(publicImageMetadata / storedPath /
+// 旧图清理)都按对象消费,所以 sqlite 分支返回前统一 parse,与 Postgres jsonb 行为对齐。
+function parseSqliteFollowupImage(value) {
+  if (!value) return null;
+  if (typeof value === 'object') return value;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 const SOURCING_INTERACTION_TYPES_ALLOWED = new Set([

@@ -703,20 +703,9 @@
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
               <span class="ap-body">
                 <span class="ap-title"><b>系统已为该职位自动生成评估标准</b></span>
-                <span class="text-xs text-meta">它会结合职位、城市、你前面填的条件来判断，不用你自己写。想看就点下面预览。</span>
+                <span class="text-xs text-meta">它会结合职位 JD、城市、你前面填的条件来判断，不用你自己写。下面两栏可以补充你的本地要求和企业信息，AI 会一并参考。</span>
               </span>
             </div>
-            <details class="prompt-advanced">
-              <summary>
-                <svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
-                自定义（高级）· 预览自动评估标准
-              </summary>
-              <div class="field">
-                <label class="field-label" for="aiPrompt">评估标准（可自定义）</label>
-                <textarea class="textarea" id="aiPrompt" rows="5" style="min-height:118px">请基于该职位的真实要求和候选人简历，输出 A / B / C 评级、一句话理由、命中点与风险点。</textarea>
-                <span class="field-hint">这是系统自动生成的标准，你可以改成自己的口径。变量 {{职位}} {{城市}} 会在运行时自动替换。</span>
-              </div>
-            </details>
 
             <div class="banner banner-info" style="margin-top:var(--space-4)">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
@@ -724,6 +713,22 @@
                 AI 评级结果在候选人列表里显示为等级徽章（<span class="badge badge-success" style="display:inline-flex;vertical-align:middle;font-size:10px;height:18px">A</span> <span class="badge badge-accent" style="display:inline-flex;vertical-align:middle;font-size:10px;height:18px">B</span> <span class="badge badge-neutral" style="display:inline-flex;vertical-align:middle;font-size:10px;height:18px">C</span>），点击可查看评估理由和命中点/红旗。不含 0–100 的数值分数。
               </div>
             </div>
+          </div>
+
+          <div class="divider" style="margin:var(--space-5) 0"></div>
+
+          <!-- 附加条件 / 知识库不只服务 AI 评级,也进寻源与复聊沟通 prompt,
+               所以放在 aiFieldset 之外:关掉「让 AI 帮你评级」也照常可编辑、照常生效。 -->
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">本地寻源附加条件（可选）</span></div>
+            <textarea class="textarea" id="jobCustomRequirement" rows="3" style="min-height:88px" placeholder="例如：必须有电销经验；近两年有保险/健康行业背景；优先重庆本地可立即到岗。"></textarea>
+            <span class="field-hint" style="margin-top:var(--space-1)">只保存在本机，不会被 BOSS 职位同步覆盖。AI 评估时作为岗位定制要求，自动寻源 / 自动复聊沟通时也会作为内部参考带上。</span>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">企业知识库（可选）</span></div>
+            <textarea class="textarea" id="jobEnterpriseKnowledge" rows="4" style="min-height:104px" placeholder="例如：公司成立于2014年，是国内领先的AI科技公司；五险一金、带薪年假15天；办公地点在重庆江北区；双休、弹性工作制。"></textarea>
+            <span class="field-hint" style="margin-top:var(--space-1)">公司介绍、福利政策、工作环境等企业信息。AI 回答候选人提问、评估匹配度时会作为参考依据。</span>
           </div>
         </div>
 
@@ -742,6 +747,25 @@
               <button type="button" class="chip" data-value="exchange_wechat">换微信</button>
             </div>
             <div class="field-hint" style="margin-top:var(--space-2)">「求简历」是基础动作,建议保留;换电话 / 换微信更进一步拿到联系方式。不选就只默认求简历。</div>
+          </div>
+
+          <div class="divider" style="margin:var(--space-5) 0"></div>
+
+          <!-- 联系信息跟进图:拿到电话/微信后自动通过 BOSS 聊天发送一次。上传/删除即时生效,不走「保存设置」。 -->
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">自动发送图片</span><span class="fg-count" id="followupImageState">未配置</span></div>
+            <div id="followupImageEmpty" class="text-sm text-meta">暂未配置跟进图片。</div>
+            <div id="followupImagePreview" hidden style="display:flex;align-items:center;gap:var(--space-3)">
+              <img id="followupImageThumb" alt="跟进图片预览" style="width:96px;height:96px;object-fit:cover;border-radius:var(--radius-sm,8px);border:1px solid var(--border)" />
+              <span class="text-xs text-meta" id="followupImageMeta"></span>
+            </div>
+            <div style="display:flex;gap:var(--space-2);margin-top:var(--space-3)">
+              <button class="btn btn-sm btn-secondary" type="button" id="followupImageUploadBtn">上传图片</button>
+              <button class="btn btn-sm btn-danger" type="button" id="followupImageDeleteBtn" hidden>删除图片</button>
+              <input type="file" id="followupImageInput" accept="image/png,image/jpeg" hidden />
+            </div>
+            <span class="field-error" id="followupImageError" hidden></span>
+            <span class="field-hint" style="margin-top:var(--space-2)">上传 1 张 PNG/JPEG（最大 8MB）。只有在实际拿到候选人电话或微信后，才会通过 BOSS 聊天自动发送一次；未配置或发送失败不影响主流程。上传 / 删除立即生效。</span>
           </div>
 
           <div class="banner banner-info" style="margin-top:var(--space-4)">

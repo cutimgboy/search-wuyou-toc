@@ -793,6 +793,125 @@
     return { ...src, interactionTypes: types.length ? types : ['request_resume'] };
   }
 
+  // followup_image 在 SQLite 里是 text JSON(API 已剥掉 storedPath);mimeType 缺失视为未配置。
+  function normalizeFollowupImageMetadata(raw) {
+    const meta = parseTocJsonObject(raw);
+    return meta && meta.mimeType ? meta : null;
+  }
+
+  function formatTocImageBytes(value) {
+    const bytes = Number(value) || 0;
+    if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+    if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${bytes} B`;
+  }
+
+  // 跟进图片预览区渲染:有图显示缩略图 + 元数据 + 删除按钮,无图显示空态。
+  function renderFollowupImage(bossJobId, image) {
+    const empty = $('#followupImageEmpty');
+    const preview = $('#followupImagePreview');
+    const thumb = $('#followupImageThumb');
+    const meta = $('#followupImageMeta');
+    const stateBadge = $('#followupImageState');
+    const deleteBtn = $('#followupImageDeleteBtn');
+    const uploadBtn = $('#followupImageUploadBtn');
+    const error = $('#followupImageError');
+    if (!empty || !preview) return;
+    if (error) error.hidden = true;
+    const hasImage = Boolean(image && bossJobId);
+    empty.hidden = hasImage;
+    preview.hidden = !hasImage;
+    if (deleteBtn) deleteBtn.hidden = !hasImage;
+    if (uploadBtn) uploadBtn.textContent = hasImage ? '替换图片' : '上传图片';
+    if (stateBadge) stateBadge.textContent = hasImage ? '已配置' : '未配置';
+    if (hasImage && thumb) {
+      thumb.src = `/api/jobs/${encodeURIComponent(bossJobId)}/followup-image/file?v=${encodeURIComponent(image.updatedAt || image.uploadedAt || '')}`;
+    }
+    if (hasImage && meta) {
+      const parts = [image.originalName || '跟进图片', formatTocImageBytes(image.sizeBytes)];
+      const updatedAt = image.updatedAt || image.uploadedAt || '';
+      if (updatedAt) parts.push(`更新于 ${String(updatedAt).slice(0, 16).replace('T', ' ')}`);
+      meta.textContent = parts.join(' · ');
+    }
+  }
+
+  function showFollowupImageError(message) {
+    const error = $('#followupImageError');
+    if (!error) return;
+    error.textContent = message;
+    error.hidden = false;
+  }
+
+  const FOLLOWUP_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+
+  // 上传/删除即时生效(与原有端一致,后端 POST/DELETE 即落库),不依赖「保存设置」按钮。
+  function wireFollowupImageControls(modal) {
+    const uploadBtn = $('#followupImageUploadBtn');
+    const deleteBtn = $('#followupImageDeleteBtn');
+    const input = $('#followupImageInput');
+    if (!uploadBtn || !input || uploadBtn.dataset.tocImageBound) return;
+    uploadBtn.dataset.tocImageBound = '1';
+
+    uploadBtn.addEventListener('click', (event) => {
+      event.preventDefault();
+      input.click();
+    });
+
+    input.addEventListener('change', async () => {
+      const file = input.files && input.files[0];
+      input.value = '';
+      const bossJobId = modal.dataset.tocBossJobId || '';
+      if (!file || !bossJobId) return;
+      if (!['image/png', 'image/jpeg'].includes(file.type)) {
+        showFollowupImageError('仅支持 PNG/JPEG 图片。');
+        return;
+      }
+      if (file.size > FOLLOWUP_IMAGE_MAX_BYTES) {
+        showFollowupImageError('图片过大，最大支持 8MB。');
+        return;
+      }
+      uploadBtn.disabled = true;
+      try {
+        const result = await api(`/api/jobs/${encodeURIComponent(bossJobId)}/followup-image`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': file.type,
+            'X-File-Name': encodeURIComponent(file.name || 'followup-image')
+          },
+          body: file
+        });
+        const job = modal._tocJobsById?.get(bossJobId);
+        if (job) job.followup_image = result.image || null;
+        renderFollowupImage(bossJobId, result.image || null);
+      } catch (err) {
+        console.warn('[toc-api] upload followup image failed', err);
+        showFollowupImageError(err.publicMessage || '上传失败，请稍后重试。');
+      } finally {
+        uploadBtn.disabled = false;
+      }
+    });
+
+    if (deleteBtn) {
+      deleteBtn.addEventListener('click', async (event) => {
+        event.preventDefault();
+        const bossJobId = modal.dataset.tocBossJobId || '';
+        if (!bossJobId) return;
+        deleteBtn.disabled = true;
+        try {
+          await api(`/api/jobs/${encodeURIComponent(bossJobId)}/followup-image`, { method: 'DELETE' });
+          const job = modal._tocJobsById?.get(bossJobId);
+          if (job) job.followup_image = null;
+          renderFollowupImage(bossJobId, null);
+        } catch (err) {
+          console.warn('[toc-api] delete followup image failed', err);
+          showFollowupImageError(err.publicMessage || '删除失败，请稍后重试。');
+        } finally {
+          deleteBtn.disabled = false;
+        }
+      });
+    }
+  }
+
   function collectSourcingActionTypes() {
     const allowed = ['request_resume', 'exchange_phone', 'exchange_wechat'];
     const labelToType = { '求简历': 'request_resume', '换电话': 'exchange_phone', '换微信': 'exchange_wechat' };
@@ -821,6 +940,7 @@
     if (!modal || !save) return;
     const jobsById = new Map((jobs || []).map((job) => [job.boss_encrypt_job_id || job.bossEncryptJobId || '', job]));
     modal._tocJobsById = jobsById;
+    wireFollowupImageControls(modal);
 
     $$('[data-toc-config-job]').forEach((button) => {
       if (!button || button.dataset.tocConfigBound) return;
@@ -844,8 +964,16 @@
         }
         modal.dataset.tocBossJobId = bossJobId;
         setText('#filterJobName', job.job_name || button.dataset.jobName || '职位');
-        const prompt = $('#aiPrompt');
-        if (prompt) prompt.value = job.custom_requirement || defaultJobPrompt(job);
+        const requirementInput = $('#jobCustomRequirement');
+        if (requirementInput) {
+          // 历史版本曾把自动生成的评估 prompt 存进 custom_requirement;那段文本不是用户
+          // 写的附加条件,回填时识别为默认值显示为空,避免它继续混进沟通 prompt。
+          const savedRequirement = job.custom_requirement || '';
+          requirementInput.value = savedRequirement === defaultJobPrompt(job) ? '' : savedRequirement;
+        }
+        const knowledgeInput = $('#jobEnterpriseKnowledge');
+        if (knowledgeInput) knowledgeInput.value = job.enterprise_knowledge || '';
+        renderFollowupImage(bossJobId, normalizeFollowupImageMetadata(job.followup_image));
         // 回填 BOSS 推荐筛选 + 本地初筛字段。recommend_filters 是 SQLite text 列(JSON 字符串/
         // null/已是对象),hydrate 前容错 JSON.parse;未配置或解析失败 → 中性默认,保证切换职位干净。
         if (window.TocJobFilters) {
@@ -866,7 +994,8 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       const bossJobId = modal.dataset.tocBossJobId || '';
-      const prompt = $('#aiPrompt');
+      const requirementInput = $('#jobCustomRequirement');
+      const knowledgeInput = $('#jobEnterpriseKnowledge');
       const saveLabel = $('#saveLabel');
       const error = $('#saveError');
       const errorMsg = $('#saveErrorMsg');
@@ -880,12 +1009,19 @@
       save.disabled = true;
       if (saveLabel) saveLabel.textContent = '保存中…';
       try {
-        const customRequirement = (prompt?.value || '').trim();
+        const customRequirement = (requirementInput?.value || '').trim();
         const result = await api(`/api/jobs/${encodeURIComponent(bossJobId)}/custom-requirement`, {
           method: 'PATCH',
           body: JSON.stringify({ customRequirement })
         });
         const updated = result.item || result;
+        // 企业知识库与附加条件并列保存(各自独立 PATCH,后端同为 jobs 行文本列)。
+        const enterpriseKnowledge = (knowledgeInput?.value || '').trim();
+        const knowledgeResult = await api(`/api/jobs/${encodeURIComponent(bossJobId)}/enterprise-knowledge`, {
+          method: 'PATCH',
+          body: JSON.stringify({ enterpriseKnowledge })
+        });
+        const updatedKnowledge = knowledgeResult.item || knowledgeResult;
         // 主保存:整组 recommend_filters 落库(对齐原有端 saveJobRecommendFilters)。失败走下方 catch
         // 报「保存失败」。仅当内联集成口已就绪时执行(防御 toc-api 先于内联脚本加载的极端时序)。
         let collectedFilters = null;
@@ -915,6 +1051,7 @@
         const job = modal._tocJobsById?.get(bossJobId);
         if (job) {
           job.custom_requirement = updated.custom_requirement ?? customRequirement;
+          job.enterprise_knowledge = updatedKnowledge.enterprise_knowledge ?? enterpriseKnowledge;
           // 写回本地缓存,重开 Modal 时 hydrate 能拿到刚保存的筛选项。
           if (collectedFilters) job.recommend_filters = collectedFilters;
           if (savedSourcing) job.sourcing_customization = savedSourcing;

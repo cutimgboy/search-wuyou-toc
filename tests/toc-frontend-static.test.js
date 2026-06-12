@@ -1173,12 +1173,41 @@ test('TOC jobs page real rows keep config sourcing and persist the prompt to bac
   assert.ok(jobsSection.includes('boss_encrypt_job_id'));
   assert.ok(jobsSection.includes("'#filterModal'"));
   assert.ok(jobsSection.includes("'#filterJobName'"));
-  assert.ok(jobsSection.includes("'#aiPrompt'"));
+  assert.ok(jobsSection.includes("'#jobCustomRequirement'"));
   assert.ok(jobsSection.includes("'#saveFilters'"));
   assert.ok(jobsSection.includes('/api/jobs/${encodeURIComponent(bossJobId)}/custom-requirement'));
   assert.ok(jobsSection.includes('customRequirement'));
   assert.ok(jobsSection.includes('event.stopImmediatePropagation();'));
   assert.ok(jobsSection.includes('capture: true'));
+});
+
+test('TOC jobs config modal restores enterprise knowledge, local requirement and followup image config', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const jobsSection = apiScript.slice(apiScript.indexOf('async function hydrateJobs'), apiScript.indexOf('async function hydrateCandidates'));
+  const jobsPage = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/jobs.html'), 'utf8');
+
+  // 本地寻源附加条件:回填 custom_requirement(历史误存的默认评估 prompt 显示为空),保存走原 PATCH
+  assert.ok(jobsPage.includes('id="jobCustomRequirement"'));
+  assert.ok(jobsPage.includes('本地寻源附加条件'));
+  assert.ok(jobsSection.includes('defaultJobPrompt(job)'));
+
+  // 企业知识库:独立 textarea,保存 PATCH enterprise-knowledge 并回写本地缓存
+  assert.ok(jobsPage.includes('id="jobEnterpriseKnowledge"'));
+  assert.ok(jobsPage.includes('企业知识库'));
+  assert.ok(jobsSection.includes('/api/jobs/${encodeURIComponent(bossJobId)}/enterprise-knowledge'));
+  assert.ok(jobsSection.includes('enterpriseKnowledge'));
+  assert.ok(jobsSection.includes('job.enterprise_knowledge = updatedKnowledge.enterprise_knowledge ?? enterpriseKnowledge'));
+
+  // 自动发送图片:上传(raw POST + X-File-Name)/删除即时生效,预览走 /followup-image/file
+  assert.ok(jobsPage.includes('id="followupImageUploadBtn"'));
+  assert.ok(jobsPage.includes('id="followupImageInput"'));
+  assert.ok(jobsPage.includes('accept="image/png,image/jpeg"'));
+  assert.ok(jobsSection.includes('wireFollowupImageControls'));
+  assert.ok(jobsSection.includes('renderFollowupImage'));
+  assert.ok(jobsSection.includes("'X-File-Name'"));
+  assert.ok(jobsSection.includes('/followup-image/file'));
+  assert.ok(jobsSection.includes("method: 'DELETE'"));
+  assert.ok(jobsSection.includes('FOLLOWUP_IMAGE_MAX_BYTES'));
 });
 
 
