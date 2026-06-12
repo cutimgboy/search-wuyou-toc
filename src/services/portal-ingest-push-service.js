@@ -94,6 +94,17 @@ class PortalIngestPushService {
     return this.#dispatch('portal_contact_collected', () => this.#buildContactPayload(input));
   }
 
+  // 推荐牛人列表页卡片推送(AllInOne 节点 1):姓名/性别/年龄等卡片字段 +
+  // 活跃度(activity) + tags(含「同事聊过」,值后期可扩充)。
+  pushListCard(input) {
+    return this.#dispatch('portal_list_card', () => this.#buildListCardPayload(input));
+  }
+
+  // 查看详情推送(AllInOne 节点 2):候选人简历详情全文 + 卡片字段 + tags 详情。
+  pushResumeDetail(input) {
+    return this.#dispatch('portal_resume_detail', () => this.#buildResumeDetailPayload(input));
+  }
+
   async #dispatch(scene, buildPayload) {
     const disabledReason = this.getDisabledReason();
     if (disabledReason) {
@@ -168,6 +179,115 @@ class PortalIngestPushService {
     } catch (_) { /* ignore */ }
   }
 
+  // 列表卡片 candidate 块:与 greet/contact 同结构,补 gender/age/activity/tags。
+  // tags 原样透传 BOSS 卡片标签(如「同事聊过」),后期 BOSS 扩充标签时无需改这里。
+  #buildCardCandidate(parsedCard, name) {
+    return stripEmptyFields({
+      name,
+      gender: normalizeText(parsedCard?.gender),
+      age: normalizeText(parsedCard?.age),
+      city: normalizeText(parsedCard?.city),
+      education: normalizeText(parsedCard?.education),
+      experience: normalizeText(parsedCard?.experience),
+      expected_position: normalizeText(parsedCard?.expectedPosition || parsedCard?.expectPosition),
+      salary: normalizeText(parsedCard?.salary),
+      school: normalizeText(parsedCard?.school),
+      work_status: normalizeText(parsedCard?.workStatus),
+      activity: normalizeText(parsedCard?.activeText),
+      tags: normalizeTags(parsedCard?.tags)
+    });
+  }
+
+  #buildListCardPayload({ jobContext, bossEncryptGeekId, candidateName, parsedCard, occurredAt } = {}) {
+    const sourcingContext = resolveSourcingContext(jobContext);
+    if (!sourcingContext) return {};
+
+    const name = normalizeText(candidateName) || normalizeText(parsedCard?.name);
+    if (!name && !bossEncryptGeekId) return null;
+    const candidateKey = normalizeText(bossEncryptGeekId) || `name:${name}`;
+    const eventTime = occurredAt || new Date().toISOString();
+    const requestId = buildRequestId({
+      scene: 'source_loop_list_card',
+      externalPositionCode: sourcingContext.externalPositionCode,
+      bossEncryptGeekId: candidateKey,
+      contactKey: ''
+    });
+
+    return stripEmptyFields({
+      request_id: requestId,
+      tenant_code: this.tenantCode,
+      platform: 'boss',
+      external_account_login: sourcingContext.externalAccountLogin,
+      external_position_code: sourcingContext.externalPositionCode,
+      external_position_title: normalizeText(jobContext?.jobName),
+      external_position_city: normalizeText(jobContext?.city),
+      external_position_salary: normalizeText(jobContext?.salary),
+      source_external_candidate_id: normalizeText(bossEncryptGeekId),
+      event_type: 'list_card_viewed',
+      event_time: eventTime,
+      candidate: this.#buildCardCandidate(parsedCard, name),
+      extra: stripEmptyFields({
+        source: this.sourceLabel,
+        source_code: this.sourceCode,
+        channel_code: this.channelCode,
+        scene: 'source_loop_list_card',
+        occurred_at: eventTime,
+        job_key: normalizeText(jobContext?.jobKey),
+        job_name: normalizeText(jobContext?.jobName),
+        boss_job_id: sourcingContext.externalPositionCode,
+        hr_account_id: jobContext?.hrAccountId || null,
+        advantages: normalizeText(parsedCard?.advantages),
+        // 牛人分析预留位:后续接入 BOSS 牛人分析数据时填充
+        geek_analysis: null
+      })
+    });
+  }
+
+  #buildResumeDetailPayload({ jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText, occurredAt } = {}) {
+    const sourcingContext = resolveSourcingContext(jobContext);
+    if (!sourcingContext) return {};
+    if (!bossEncryptGeekId && !normalizeText(candidateName)) return null;
+    if (!fullResumeText) return null;
+
+    const name = normalizeText(candidateName) || normalizeText(parsedCard?.name);
+    const candidateKey = normalizeText(bossEncryptGeekId) || `name:${name}`;
+    const eventTime = occurredAt || new Date().toISOString();
+    const requestId = buildRequestId({
+      scene: 'source_loop_resume_detail',
+      externalPositionCode: sourcingContext.externalPositionCode,
+      bossEncryptGeekId: candidateKey,
+      contactKey: ''
+    });
+
+    return stripEmptyFields({
+      request_id: requestId,
+      tenant_code: this.tenantCode,
+      platform: 'boss',
+      external_account_login: sourcingContext.externalAccountLogin,
+      external_position_code: sourcingContext.externalPositionCode,
+      external_position_title: normalizeText(jobContext?.jobName),
+      external_position_city: normalizeText(jobContext?.city),
+      external_position_salary: normalizeText(jobContext?.salary),
+      source_external_candidate_id: normalizeText(bossEncryptGeekId),
+      event_type: 'resume_detail_viewed',
+      event_time: eventTime,
+      candidate: this.#buildCardCandidate(parsedCard, name),
+      extra: stripEmptyFields({
+        source: this.sourceLabel,
+        source_code: this.sourceCode,
+        channel_code: this.channelCode,
+        scene: 'source_loop_resume_detail',
+        occurred_at: eventTime,
+        job_key: normalizeText(jobContext?.jobKey),
+        job_name: normalizeText(jobContext?.jobName),
+        boss_job_id: sourcingContext.externalPositionCode,
+        hr_account_id: jobContext?.hrAccountId || null,
+        advantages: normalizeText(parsedCard?.advantages),
+        resume_text: String(fullResumeText).slice(0, 4000)
+      })
+    });
+  }
+
   #buildGreetEventPayload({ jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText, decision, greetResult, occurredAt } = {}) {
     const sourcingContext = resolveSourcingContext(jobContext);
     if (!sourcingContext) return {};
@@ -198,11 +318,15 @@ class PortalIngestPushService {
       event_time: eventTime,
       candidate: stripEmptyFields({
         name,
+        gender: normalizeText(parsedCard?.gender),
+        age: normalizeText(parsedCard?.age),
         city: normalizeText(parsedCard?.city),
         education: normalizeText(parsedCard?.education),
         current_company: normalizeText(parsedCard?.company),
         current_position: normalizeText(parsedCard?.position),
-        experience: normalizeText(parsedCard?.experience)
+        experience: normalizeText(parsedCard?.experience),
+        activity: normalizeText(parsedCard?.activeText),
+        tags: normalizeTags(parsedCard?.tags)
       }),
       extra: stripEmptyFields({
         source: this.sourceLabel,
@@ -347,6 +471,13 @@ function buildAttachmentExtra(attachment, occurredAt) {
 function normalizeText(value) {
   if (typeof value !== 'string') return '';
   return value.trim();
+}
+
+// BOSS 卡片标签(「同事聊过」等)原样透传;空数组返回 undefined 让 stripEmptyFields 丢弃。
+function normalizeTags(value) {
+  if (!Array.isArray(value)) return undefined;
+  const tags = value.map((t) => normalizeText(String(t || ''))).filter(Boolean);
+  return tags.length ? tags : undefined;
 }
 
 function normalizeIdValue(value) {

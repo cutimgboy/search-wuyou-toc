@@ -422,6 +422,8 @@ class SourceLoopService {
 
     // Phase 3: Refresh the visible list each round so list identity and detail traversal stay aligned
     const processedGeekIds = new Set();
+    // AllInOne 列表卡片推送去重:同一 run 内每个 geekId 只推一次(列表会反复 refetch)。
+    const pushedListCardGeekIds = new Set();
     // 列表初筛 verdict 缓存:跨外层 while 迭代常驻。每次 inspectRecommendList
     // 拿到新一页后, 仅对"还没评过 + actionable"的 geekId 发一次 batch LLM,
     // 已评候选人直接查表。一个 geekId 一生只被 LLM 评一次, source-loop
@@ -594,6 +596,8 @@ class SourceLoopService {
 
       const candidates = listResult.candidates || [];
       lastRecommendListTotal = Number(listResult.total ?? candidates.length) || candidates.length;
+      // AllInOne 节点 1:推荐列表卡片信息推送(fire-and-forget,run 内按 geekId 去重)。
+      this.#asyncPushPortalListCards({ runId, jobContext, candidates, pushedListCardGeekIds });
       if (!candidates.length) {
         if (!sawAnyCandidate) {
           await this.#failRun(runId, 'recommend_list_empty', stats, { runner });
@@ -998,10 +1002,18 @@ class SourceLoopService {
     const candidateName = candidate.name || parseCardText(candidateText).name;
     const parsed = {
       name: candidateName,
+      gender: candidate.gender || '',
+      age: candidate.age || '',
       city: candidate.city || '',
       education: candidate.education || '',
       experience: candidate.experience || '',
-      school: candidate.school || ''
+      school: candidate.school || '',
+      salary: candidate.salary || '',
+      expectedPosition: candidate.expectedPosition || candidate.expectPosition || '',
+      workStatus: candidate.workStatus || '',
+      activeText: candidate.activeText || '',
+      advantages: candidate.advantages || '',
+      tags: Array.isArray(candidate.tags) ? candidate.tags.filter(Boolean) : []
     };
 
     if (!bossEncryptGeekId) {
@@ -1202,6 +1214,15 @@ class SourceLoopService {
               segments: resumeResult.segments,
               mode: resumeResult.mode
             }
+          });
+          // AllInOne 节点 2:详情读到即推(简历全文 + 卡片字段 + tags),与后续评估/打招呼解耦。
+          this.#asyncPushPortalResumeDetail({
+            runId,
+            jobContext,
+            bossEncryptGeekId,
+            candidateName,
+            parsedCard: parsed,
+            fullResumeText
           });
         }
       } catch (error) {
@@ -2134,6 +2155,92 @@ class SourceLoopService {
               stage: 'source_loop',
               message: `compute-use push succeeded: ${candidateName}`,
               payload: { bossEncryptGeekId, candidateName, scene: 'no_source_resume' }
+            }).catch(() => {});
+          }
+        })
+        .catch(() => { /* already logged inside service */ });
+    });
+  }
+
+  // AllInOne 节点 1:推荐列表卡片批量推送。每张卡 fire-and-forget 一个 list_card_viewed
+  // 事件;一页 15-20 张卡,成功/未配置都不刷 run 事件(只在请求失败时记一条 warning),
+  // 避免运行记录被推送流水淹没。
+  #asyncPushPortalListCards({ runId, jobContext, candidates, pushedListCardGeekIds }) {
+    if (!this.portalIngestPushService || typeof this.portalIngestPushService.pushListCard !== 'function') {
+      return;
+    }
+    if (!this.portalIngestPushService.isEnabled?.()) {
+      return;
+    }
+    const fresh = (candidates || []).filter((card) => {
+      const geekId = card?.geekId;
+      if (!geekId || pushedListCardGeekIds.has(geekId)) return false;
+      pushedListCardGeekIds.add(geekId);
+      return true;
+    });
+    if (!fresh.length) return;
+    setImmediate(() => {
+      for (const card of fresh) {
+        Promise.resolve()
+          .then(() => this.portalIngestPushService.pushListCard({
+            jobContext,
+            bossEncryptGeekId: card.geekId,
+            candidateName: card.name || '',
+            parsedCard: card
+          }))
+          .then((result) => {
+            if (result && result.ok === false && !result.skipped) {
+              this.#recordEvent(runId, {
+                eventId: `source-loop-portal-card-warn:${runId}:${card.geekId}`,
+                eventType: 'source_loop_warning',
+                stage: 'source_loop',
+                message: `portal list card push failed: ${result.reason || result.message || result.code || 'unknown'}`,
+                payload: {
+                  bossEncryptGeekId: card.geekId,
+                  candidateName: card.name || '',
+                  scene: 'list_card_viewed',
+                  status: result.status || null,
+                  reason: result.reason || null
+                }
+              }).catch(() => {});
+            }
+          })
+          .catch(() => { /* already logged inside service */ });
+      }
+    });
+  }
+
+  // AllInOne 节点 2:查看详情(在线简历全文)推送。
+  #asyncPushPortalResumeDetail({ runId, jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText }) {
+    if (!this.portalIngestPushService || typeof this.portalIngestPushService.pushResumeDetail !== 'function') {
+      return;
+    }
+    if (!this.portalIngestPushService.isEnabled?.()) {
+      return;
+    }
+    setImmediate(() => {
+      Promise.resolve()
+        .then(() => this.portalIngestPushService.pushResumeDetail({
+          jobContext,
+          bossEncryptGeekId,
+          candidateName,
+          parsedCard,
+          fullResumeText
+        }))
+        .then((result) => {
+          if (result && result.ok === false && !result.skipped) {
+            this.#recordEvent(runId, {
+              eventId: `source-loop-portal-detail-warn:${runId}:${bossEncryptGeekId}`,
+              eventType: 'source_loop_warning',
+              stage: 'source_loop',
+              message: `portal resume detail push failed: ${result.reason || result.message || result.code || 'unknown'}`,
+              payload: {
+                bossEncryptGeekId,
+                candidateName,
+                scene: 'resume_detail_viewed',
+                status: result.status || null,
+                reason: result.reason || null
+              }
             }).catch(() => {});
           }
         })

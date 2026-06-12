@@ -285,3 +285,87 @@ test('authorization is not double-prefixed with Bearer', async () => {
   });
   assert.equal(fetchImpl.calls[0].options.headers['Authorization'], 'Bearer portal-token-xyz');
 });
+
+test('pushListCard 推送推荐列表卡片:含性别/年龄/活跃度/tags', async () => {
+  const fetchImpl = makeMockFetch();
+  const svc = baseService(fetchImpl);
+  const result = await svc.pushListCard({
+    jobContext: {
+      jobKey: '健康顾问_BOSS001',
+      jobName: '健康顾问',
+      bossEncryptJobId: 'BOSS-JOB-001',
+      bossLoginName: 'boss-hr'
+    },
+    bossEncryptGeekId: 'geek-card-1',
+    candidateName: '李四',
+    parsedCard: {
+      gender: '女',
+      age: '28岁',
+      city: '上海',
+      education: '本科',
+      experience: '5年',
+      expectedPosition: '健康顾问',
+      salary: '10-15K',
+      school: '复旦大学',
+      activeText: '刚刚活跃',
+      advantages: '有医疗销售经验',
+      tags: ['同事聊过', '跳槽频繁']
+    }
+  });
+  assert.equal(result.ok, true);
+  assert.equal(fetchImpl.calls.length, 1);
+  const body = JSON.parse(fetchImpl.calls[0].options.body);
+  assert.equal(body.event_type, 'list_card_viewed');
+  assert.equal(body.candidate.name, '李四');
+  assert.equal(body.candidate.gender, '女');
+  assert.equal(body.candidate.age, '28岁');
+  assert.equal(body.candidate.activity, '刚刚活跃');
+  assert.deepEqual(body.candidate.tags, ['同事聊过', '跳槽频繁']);
+  assert.equal(body.extra.scene, 'source_loop_list_card');
+  assert.equal(body.extra.advantages, '有医疗销售经验');
+  assert.ok(body.request_id.includes('source_loop_list_card'));
+});
+
+test('pushResumeDetail 推送详情简历全文,无全文时跳过', async () => {
+  const fetchImpl = makeMockFetch();
+  const svc = baseService(fetchImpl);
+  const skipped = await svc.pushResumeDetail({
+    jobContext: { bossEncryptJobId: 'BOSS-JOB-001', bossLoginName: 'boss-hr' },
+    bossEncryptGeekId: 'geek-detail-1',
+    candidateName: '王五',
+    parsedCard: { gender: '男', age: '30岁', tags: ['同事聊过'] },
+    fullResumeText: ''
+  });
+  assert.equal(skipped.skipped, true);
+  assert.equal(fetchImpl.calls.length, 0);
+
+  const result = await svc.pushResumeDetail({
+    jobContext: { jobName: '健康顾问', bossEncryptJobId: 'BOSS-JOB-001', bossLoginName: 'boss-hr' },
+    bossEncryptGeekId: 'geek-detail-1',
+    candidateName: '王五',
+    parsedCard: { gender: '男', age: '30岁', activeText: '本月活跃', tags: ['同事聊过'] },
+    fullResumeText: '工作经历:某医疗公司销售总监……'
+  });
+  assert.equal(result.ok, true);
+  const body = JSON.parse(fetchImpl.calls[0].options.body);
+  assert.equal(body.event_type, 'resume_detail_viewed');
+  assert.equal(body.candidate.gender, '男');
+  assert.deepEqual(body.candidate.tags, ['同事聊过']);
+  assert.ok(body.extra.resume_text.includes('销售总监'));
+});
+
+test('pushGreetEvent 候选人块带性别/年龄/活跃度/tags 扩展字段', async () => {
+  const fetchImpl = makeMockFetch();
+  const svc = baseService(fetchImpl);
+  await svc.pushGreetEvent({
+    jobContext: { jobName: '健康顾问', bossEncryptJobId: 'BOSS-JOB-001', bossLoginName: 'boss-hr' },
+    bossEncryptGeekId: 'geek-2',
+    candidateName: '赵六',
+    parsedCard: { gender: '男', age: '32岁', city: '北京', education: '硕士', activeText: '今日活跃', tags: ['同事聊过'] }
+  });
+  const body = JSON.parse(fetchImpl.calls[0].options.body);
+  assert.equal(body.candidate.gender, '男');
+  assert.equal(body.candidate.age, '32岁');
+  assert.equal(body.candidate.activity, '今日活跃');
+  assert.deepEqual(body.candidate.tags, ['同事聊过']);
+});

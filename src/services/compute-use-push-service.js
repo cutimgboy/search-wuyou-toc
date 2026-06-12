@@ -211,6 +211,10 @@ class ComputeUsePushService {
         school: normalizeText(parsedCard?.school),
         education: normalizeText(parsedCard?.education),
         experience: normalizeText(parsedCard?.experience),
+        gender: normalizeText(parsedCard?.gender),
+        age: normalizeText(parsedCard?.age),
+        activity: normalizeText(parsedCard?.activeText),
+        tags: normalizeTags(parsedCard?.tags),
         decision: decision ? stripEmptyFields({
           action: decision.action,
           tier: decision.tier,
@@ -306,6 +310,13 @@ function buildAttachmentExtra(attachment, occurredAt) {
 function normalizeText(value) {
   if (typeof value !== 'string') return '';
   return value.trim();
+}
+
+// BOSS 卡片标签(「同事聊过」等)原样透传;空数组返回 undefined 让 stripEmptyFields 丢弃。
+function normalizeTags(value) {
+  if (!Array.isArray(value)) return undefined;
+  const tags = value.map((t) => normalizeText(String(t || ''))).filter(Boolean);
+  return tags.length ? tags : undefined;
 }
 
 function normalizeIdValue(value) {
