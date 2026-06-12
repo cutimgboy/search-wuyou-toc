@@ -10,7 +10,6 @@ class TocInboxDrainCoordinator {
     nowProvider,
     isSqlite,
     periodicInboxDrainIntervalMs,
-    periodicInboxDrainIntervalJitterMs = 0,
     periodicInboxDrainMaxIntervalMs = 15 * 60_000,
     autoMaxThreadsProvider = null,
     rng = Math.random
@@ -23,7 +22,6 @@ class TocInboxDrainCoordinator {
     this.nowProvider = nowProvider;
     this.isSqlite = isSqlite;
     this.periodicInboxDrainIntervalMs = periodicInboxDrainIntervalMs;
-    this.periodicInboxDrainIntervalJitterMs = Math.max(0, Number(periodicInboxDrainIntervalJitterMs) || 0);
     const minInterval = Math.max(0, Number(periodicInboxDrainIntervalMs) || 0);
     const configuredMax = Number(periodicInboxDrainMaxIntervalMs);
     this.periodicInboxDrainMaxIntervalMs = Math.max(minInterval, Number.isFinite(configuredMax) ? configuredMax : 15 * 60_000);

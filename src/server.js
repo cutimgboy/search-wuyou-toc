@@ -338,7 +338,7 @@ const tocAutomationService = new TocAutomationService({
   llmConfigChecker: () => hasTocLlmConfig({ pool, config, settingsCodec }),
   // 反风控节奏:slot 起跑 warm-up 偏移 + 周期消红点随机 due,抹平整点/固定周期机器特征。
   periodicInboxDrainIntervalMs: config.periodicInboxDrainIntervalMs,
-  periodicInboxDrainIntervalJitterMs: config.periodicInboxDrainIntervalJitterMs,
+  periodicInboxDrainMaxIntervalMs: config.periodicInboxDrainMaxIntervalMs,
   slotWarmup: {
     firstMinMinutes: config.tocSlotWarmupFirstMinMinutes,
     firstMaxMinutes: config.tocSlotWarmupFirstMaxMinutes,

@@ -62,6 +62,8 @@ function buildConfig(env = process.env) {
     schedulerTickIntervalMs: readNumberEnv(env, 'SCHEDULER_TICK_INTERVAL_MS', 60_000),
     schedulerTickJitterMs: readNumberEnv(env, 'SCHEDULER_TICK_JITTER_MS', 20_000),
     periodicInboxDrainIntervalJitterMs: readNumberEnv(env, 'PERIODIC_INBOX_DRAIN_INTERVAL_JITTER_MS', 60_000),
+    // C 端周期消红点上界:due 随机落在 [interval, maxInterval],默认 1-15 分钟。jitter 仅 B 端 dispatcher 使用。
+    periodicInboxDrainMaxIntervalMs: resolvePeriodicInboxDrainMaxIntervalMs(env),
     followupImageRoot: readOptionalEnv(env, 'FOLLOWUP_IMAGE_ROOT'),
     diagnosticRoot: readOptionalEnv(env, 'DIAGNOSTIC_ROOT'),
     followupImageMaxBytes: readOptionalEnv(env, 'FOLLOWUP_IMAGE_MAX_BYTES') || '8mb',
@@ -109,6 +111,16 @@ function resolvePeriodicInboxDrainIntervalMs(env) {
   }
 
   const minutes = readNumberEnv(env, 'PERIODIC_INBOX_DRAIN_INTERVAL_MINUTES', 1);
+  return Math.max(0, minutes * 60_000);
+}
+
+function resolvePeriodicInboxDrainMaxIntervalMs(env) {
+  const explicitMs = readNumberEnv(env, 'PERIODIC_INBOX_DRAIN_MAX_INTERVAL_MS');
+  if (Number.isFinite(explicitMs)) {
+    return Math.max(0, explicitMs);
+  }
+
+  const minutes = readNumberEnv(env, 'PERIODIC_INBOX_DRAIN_MAX_INTERVAL_MINUTES', 15);
   return Math.max(0, minutes * 60_000);
 }
 

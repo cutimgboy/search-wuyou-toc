@@ -43,7 +43,6 @@ class TocAutomationService {
     llmConfigChecker = null,
     nowProvider = () => new Date(),
     periodicInboxDrainIntervalMs = 60_000,
-    periodicInboxDrainIntervalJitterMs = 0,
     periodicInboxDrainMaxIntervalMs = 15 * 60_000,
     inboxPreemptGreetIntervalMin = 2,
     inboxPreemptGreetIntervalMax = 5,
@@ -85,7 +84,6 @@ class TocAutomationService {
       nowProvider,
       isSqlite: this.isSqlite,
       periodicInboxDrainIntervalMs,
-      periodicInboxDrainIntervalJitterMs,
       periodicInboxDrainMaxIntervalMs,
       autoMaxThreadsProvider: () => this.#readInboxDrainLimit('auto_inbox_drain_limit', 30)
     });
