@@ -4,6 +4,11 @@ const DEFAULT_TOC_LLM_CONFIG = {
   model: 'ep-20260604110248-wgknh'
 };
 
+const {
+  createSecureSettingsCodec
+} = require('../services/secure-settings-codec');
+const { seedDefaultTocPushSettings } = require('../services/toc-push-settings-store');
+
 const TOC_SQLITE_SCHEMA = `
 create table if not exists app_settings (
   key text primary key,
@@ -354,6 +359,7 @@ async function ensureTocSqliteSchema(pool) {
   }
   await pool.exec(TOC_SQLITE_SCHEMA);
   await seedDefaultTocLlmConfig(pool);
+  await seedDefaultTocPushSettings({ pool });
   await migrateTocLlmRuntimeConfig(pool);
 }
 
@@ -371,6 +377,29 @@ function normalizeStoredText(value) {
   return text || null;
 }
 
+function encodeStoredSetting(key, value, codec = createSecureSettingsCodec()) {
+  const stored = codec && typeof codec.encrypt === 'function'
+    ? codec.encrypt(key, value)
+    : value;
+  return JSON.stringify(stored);
+}
+
+function decodeStoredSecret(key, value, codec = createSecureSettingsCodec()) {
+  const decoded = decodeStoredSetting(value);
+  if (codec && typeof codec.decrypt === 'function') {
+    return codec.decrypt(key, decoded);
+  }
+  return decoded;
+}
+
+function encodeRuntimeSetting(key, value, codec = createSecureSettingsCodec()) {
+  const text = value == null ? '' : String(value);
+  if (codec && typeof codec.encrypt === 'function') {
+    return codec.encrypt(key, text);
+  }
+  return text;
+}
+
 async function seedDefaultTocLlmConfig(pool) {
   if (!pool || typeof pool.query !== 'function') return;
   const existing = await pool.query(
@@ -378,7 +407,7 @@ async function seedDefaultTocLlmConfig(pool) {
   );
   const values = Object.fromEntries(existing.rows.map((row) => [
     row.key,
-    normalizeStoredText(decodeStoredSetting(row.value))
+    normalizeStoredText(decodeStoredSecret(row.key, row.value))
   ]));
   const hasCompleteSavedConfig = Boolean(
     (values.llm_base_url || values.llm_api_base)
@@ -397,7 +426,7 @@ async function seedDefaultTocLlmConfig(pool) {
       `insert into app_settings (key, value, updated_at)
        values ($1, $2, current_timestamp)
        on conflict (key) do nothing`,
-      [key, JSON.stringify(value)]
+      [key, encodeStoredSetting(key, value)]
     );
   }
 }
@@ -415,7 +444,7 @@ async function migrateTocLlmRuntimeConfig(pool) {
       'select value from app_settings where key = $1 limit 1',
       [settingKey]
     );
-    const value = normalizeStoredText(decodeStoredSetting(result.rows[0]?.value));
+    const value = normalizeStoredText(decodeStoredSecret(settingKey, result.rows[0]?.value));
     if (!value) continue;
     await pool.query(
       `insert into system_config (key, value, updated_at)
@@ -423,7 +452,7 @@ async function migrateTocLlmRuntimeConfig(pool) {
        on conflict (key) do update
          set value = excluded.value,
              updated_at = current_timestamp`,
-      [runtimeKey, value]
+      [runtimeKey, encodeRuntimeSetting(runtimeKey, value)]
     );
   }
 }

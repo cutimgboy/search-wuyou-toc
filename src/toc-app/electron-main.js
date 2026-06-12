@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 
 const {
@@ -39,6 +40,10 @@ function createTocElectronMain({
     await electron.app.whenReady();
     const paths = buildTocAppPaths({ userDataPath: electron.app.getPath('userData'), repoRoot });
     await ensureTocAppDirectories(paths);
+    const settingsEncryptionKey = await ensureSettingsEncryptionKey({
+      safeStorage: electron.safeStorage,
+      dataDir: paths.dataDir
+    });
     await ensureChrome({ paths, bossCdpEndpoint, chromePath });
     const env = buildBackendEnv({
       baseEnv: process.env,
@@ -47,6 +52,9 @@ function createTocElectronMain({
       agentToken,
       bossCdpEndpoint
     });
+    if (settingsEncryptionKey) {
+      env.TOC_SETTINGS_ENCRYPTION_KEY = settingsEncryptionKey;
+    }
     const spawnOptions = buildBackendSpawnOptions({ paths, env });
     backendProcess = await spawnBackend(spawnOptions);
     await waitForBackend(`http://127.0.0.1:${port}/health`);
@@ -213,6 +221,31 @@ async function ensureTocAppDirectories(paths) {
   ]);
 }
 
+async function ensureSettingsEncryptionKey({
+  safeStorage,
+  dataDir,
+  fileName = 'settings-key.safe'
+} = {}) {
+  if (!safeStorage || typeof safeStorage.encryptString !== 'function' || typeof safeStorage.decryptString !== 'function') {
+    return '';
+  }
+  if (typeof safeStorage.isEncryptionAvailable === 'function' && !safeStorage.isEncryptionAvailable()) {
+    return '';
+  }
+  const filePath = path.join(dataDir, fileName);
+  try {
+    const sealed = await fs.readFile(filePath);
+    const value = safeStorage.decryptString(sealed);
+    if (typeof value === 'string' && value.trim()) return value;
+  } catch (_error) {
+    // First launch or unreadable legacy key: create a fresh protected key.
+  }
+  const secret = crypto.randomBytes(32).toString('base64');
+  const sealed = safeStorage.encryptString(secret);
+  await fs.writeFile(filePath, sealed);
+  return secret;
+}
+
 async function ensureTocChromeReady({
   paths,
   bossCdpEndpoint = DEFAULT_BOSS_CDP_ENDPOINT,
@@ -293,6 +326,7 @@ module.exports = {
   showReadyNotification,
   resolveStartPage,
   ensureTocAppDirectories,
+  ensureSettingsEncryptionKey,
   ensureTocChromeReady,
   waitForHttpOk,
   runElectronMain,

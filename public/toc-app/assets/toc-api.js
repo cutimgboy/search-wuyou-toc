@@ -2507,6 +2507,8 @@
     const llmBase = $('#llm-base');
     if (llmBase && (settings.llm_base_url || settings.llm_api_base)) llmBase.value = settings.llm_base_url || settings.llm_api_base;
     updateSettingsLlmSummary(settings);
+    const upload = $('#data-upload-enabled');
+    if (upload) upload.checked = settings.data_upload_enabled === true;
     const dataPanel = $('#settings-data-summary');
     if (dataPanel) dataPanel.textContent = `本机 SQLite：${status.counts.jobs} 个职位、${status.counts.candidates} 位候选人、${status.counts.runs} 条运行记录。`;
     setText('#data-candidate-count', status.counts.candidates || 0);
@@ -2516,6 +2518,7 @@
     wireSettingsBossUnbind();
     wireSettingsUpdates();
     wireSettingsLlmTest();
+    wireSettingsDataUpload();
     wireSettingsCandidateExport();
     wireSettingsDataDirectory();
     wireSettingsDataBackup();
@@ -2786,6 +2789,25 @@
       } finally {
         button.disabled = false;
         button.textContent = oldText;
+      }
+    }, { capture: true });
+  }
+
+  function wireSettingsDataUpload() {
+    const upload = $('#data-upload-enabled');
+    if (!upload || upload.dataset.tocUploadBound) return;
+    upload.dataset.tocUploadBound = '1';
+    upload.addEventListener('change', async (event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setInlineStatus('#data-upload-status', 'busy', '保存中…');
+      try {
+        await saveSettings({ data_upload_enabled: upload.checked }, { silent: true });
+        setInlineStatus('#data-upload-status', 'ok', upload.checked ? '已开启' : '已关闭');
+      } catch (error) {
+        console.warn('[toc-api] data upload save failed', error);
+        upload.checked = !upload.checked;
+        setInlineStatus('#data-upload-status', 'warn', '保存失败');
       }
     }, { capture: true });
   }
@@ -3713,6 +3735,10 @@
       stage = '候选人';
       title = '候选人记录写入失败';
       kind = 'error';
+    } else if (key.includes('compute_use_push_skipped') || key.includes('portal_ingest_push_skipped')) {
+      stage = '数据上传';
+      title = '数据上传未执行';
+      kind = 'info';
     } else if (key.includes('candidate_skipped') || key.includes('skip')) {
       stage = '跳过';
       title = '不合适，已跳过';

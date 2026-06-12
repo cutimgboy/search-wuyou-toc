@@ -141,3 +141,53 @@ test('POST /api/toc/inbox-drain/run-once reads saved manual processing limit', a
     await pool.end();
   }
 });
+
+test('TOC upload settings expose only the user upload switch and encrypt hidden push tokens', async () => {
+  const { createSecureSettingsCodec, isEncryptedSettingValue } = require('../src/services/secure-settings-codec');
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      licenseService: licenseService(),
+      settingsCodec: createSecureSettingsCodec({ secret: 'local-upload-secret' })
+    }
+  });
+
+  try {
+    const patched = await request(app)
+      .patch('/api/toc/settings')
+      .send({
+        data_upload_enabled: true,
+        compute_use_push_api_base: 'https://compute.example.com',
+        compute_use_push_authorization: 'compute-token',
+        portal_ingest_push_api_base: 'https://portal.example.com',
+        portal_ingest_push_authorization: 'portal-token'
+      })
+      .expect(200);
+
+    assert.equal(patched.body.settings.data_upload_enabled, true);
+    assert.equal(patched.body.settings.compute_use_push_api_base, undefined);
+    assert.equal(patched.body.settings.compute_use_push_authorization, undefined);
+    assert.equal(patched.body.settings.portal_ingest_push_api_base, undefined);
+    assert.equal(patched.body.settings.portal_ingest_push_authorization, undefined);
+
+    const rows = await pool.query(
+      "select key, value from app_settings where key in ('compute_use_push_authorization','portal_ingest_push_authorization') order by key asc"
+    );
+    assert.deepEqual(rows.rows.map((row) => row.key), [
+      'compute_use_push_authorization',
+      'portal_ingest_push_authorization'
+    ]);
+    assert.equal(isEncryptedSettingValue(JSON.parse(rows.rows[0].value)), true);
+    assert.equal(isEncryptedSettingValue(JSON.parse(rows.rows[1].value)), true);
+    assert.doesNotMatch(JSON.stringify(rows.rows), /compute-token|portal-token/);
+  } finally {
+    await pool.end();
+  }
+});

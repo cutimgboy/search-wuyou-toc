@@ -26,6 +26,10 @@ const { UpdateService } = require('./services/update-service');
 const { buildChatCompletionsRequestBody } = require('./services/llm-evaluator');
 const { buildZipArchive } = require('./services/zip-builder');
 const { JobFollowupImageStore } = require('./services/job-followup-image-store');
+const {
+  createSecureSettingsCodec,
+  isSensitiveSettingKey
+} = require('./services/secure-settings-codec');
 const { sanitizePayloadByTaskType } = require('../public/automation-schedule-ux');
 const { cdpFetch } = require('./services/cdp-fetch');
 const { TocBrowserReadinessService, readBossLoginStatus: readTocBrowserLoginStatus } = require('./services/toc-browser-readiness-service');
@@ -208,15 +212,17 @@ function decodeAppSettings(rows = []) {
   return settings;
 }
 
-function isSecretAppSettingKey(key) {
+function isHiddenAppSettingKey(key) {
   const value = String(key || '');
-  return value.startsWith('local_pin_') || value === 'llm_api_key';
+  return isSensitiveSettingKey(value)
+    || value.startsWith('compute_use_push_')
+    || value.startsWith('portal_ingest_push_');
 }
 
 function decodePublicAppSettings(rows = []) {
   return Object.fromEntries(
     Object.entries(decodeAppSettings(rows))
-      .filter(([key]) => !isSecretAppSettingKey(key))
+      .filter(([key]) => !isHiddenAppSettingKey(key))
   );
 }
 
@@ -236,24 +242,55 @@ function createPinHash(pin, { salt = crypto.randomBytes(16).toString('hex'), ite
   return { hash, salt, iterations };
 }
 
-async function getAppSetting(pool, key) {
-  const result = await pool.query('select value from app_settings where key = $1 limit 1', [key]);
-  if (!result.rows[0]) return null;
+function decodeSettingValue(key, value, settingsCodec) {
+  let decoded = value;
   try {
-    return result.rows[0].value == null ? null : JSON.parse(result.rows[0].value);
+    decoded = value == null ? null : JSON.parse(value);
   } catch (_error) {
-    return result.rows[0].value;
+    decoded = value;
   }
+  if (settingsCodec && typeof settingsCodec.decrypt === 'function') {
+    return settingsCodec.decrypt(key, decoded);
+  }
+  return decoded;
 }
 
-async function setAppSetting(pool, key, value) {
+function encodeSettingValue(key, value, settingsCodec) {
+  const stored = settingsCodec && typeof settingsCodec.encrypt === 'function'
+    ? settingsCodec.encrypt(key, value)
+    : value;
+  return JSON.stringify(stored);
+}
+
+function decodeRuntimeConfigValue(key, value, settingsCodec) {
+  if (settingsCodec && typeof settingsCodec.decrypt === 'function') {
+    return settingsCodec.decrypt(key, value);
+  }
+  return value;
+}
+
+function encodeRuntimeConfigValue(key, value, settingsCodec) {
+  const normalized = value == null ? '' : String(value);
+  if (settingsCodec && typeof settingsCodec.encrypt === 'function') {
+    return settingsCodec.encrypt(key, normalized);
+  }
+  return normalized;
+}
+
+async function getAppSetting(pool, key, settingsCodec = null) {
+  const result = await pool.query('select value from app_settings where key = $1 limit 1', [key]);
+  if (!result.rows[0]) return null;
+  return decodeSettingValue(key, result.rows[0].value, settingsCodec);
+}
+
+async function setAppSetting(pool, key, value, settingsCodec = null) {
   await pool.query(
     `insert into app_settings (key, value, updated_at)
      values ($1, $2, current_timestamp)
      on conflict (key) do update
        set value = excluded.value,
            updated_at = current_timestamp`,
-    [key, JSON.stringify(value)]
+    [key, encodeSettingValue(key, value, settingsCodec)]
   );
 }
 
@@ -262,7 +299,9 @@ function mapTocRuntimeSetting(key, value) {
     llm_base_url: 'llm_api_base',
     llm_api_base: 'llm_api_base',
     llm_api_key: 'llm_api_key',
-    llm_model: 'llm_model'
+    llm_model: 'llm_model',
+    compute_use_push_authorization: 'compute_use_push_authorization',
+    portal_ingest_push_authorization: 'portal_ingest_push_authorization'
   };
   const runtimeKey = runtimeKeyMap[key];
   if (!runtimeKey) return null;
@@ -270,14 +309,14 @@ function mapTocRuntimeSetting(key, value) {
   return { key: runtimeKey, value: normalizedValue };
 }
 
-async function setRuntimeConfig(pool, key, value) {
+async function setRuntimeConfig(pool, key, value, settingsCodec = null) {
   await pool.query(
     `insert into system_config (key, value, updated_at)
      values ($1, $2, current_timestamp)
      on conflict (key) do update
        set value = excluded.value,
            updated_at = current_timestamp`,
-    [key, value == null ? '' : String(value)]
+    [key, encodeRuntimeConfigValue(key, value, settingsCodec)]
   );
 }
 
@@ -298,7 +337,7 @@ function hasCompleteLlmConfig(values = {}) {
   );
 }
 
-async function hasTocLlmConfig({ pool, config = {} }) {
+async function hasTocLlmConfig({ pool, config = {}, settingsCodec = createSecureSettingsCodec() } = {}) {
   if (hasCompleteLlmConfig({
     apiBase: config.llmApiBase,
     apiKey: config.llmApiKey,
@@ -313,7 +352,10 @@ async function hasTocLlmConfig({ pool, config = {} }) {
     const result = await pool.query(
       "select key, value from system_config where key in ('llm_api_base','llm_api_key','llm_model')"
     );
-    const runtimeConfig = Object.fromEntries(result.rows.map((row) => [row.key, row.value]));
+    const runtimeConfig = Object.fromEntries(result.rows.map((row) => [
+      row.key,
+      decodeRuntimeConfigValue(row.key, row.value, settingsCodec)
+    ]));
     if (hasCompleteLlmConfig({
       apiBase: runtimeConfig.llm_api_base,
       apiKey: runtimeConfig.llm_api_key,
@@ -325,9 +367,9 @@ async function hasTocLlmConfig({ pool, config = {} }) {
 
   try {
     const [savedBase, savedKey, savedModel] = await Promise.all([
-      getAppSetting(pool, 'llm_base_url'),
-      getAppSetting(pool, 'llm_api_key'),
-      getAppSetting(pool, 'llm_model')
+      getAppSetting(pool, 'llm_base_url', settingsCodec),
+      getAppSetting(pool, 'llm_api_key', settingsCodec),
+      getAppSetting(pool, 'llm_model', settingsCodec)
     ]);
     return hasCompleteLlmConfig({
       apiBase: savedBase,
@@ -693,6 +735,7 @@ function buildUpdateClientContext(licenseService) {
 
 function createApp({ services = {}, config = {}, pool = null } = {}) {
   const app = express();
+  const settingsCodec = services.settingsCodec || createSecureSettingsCodec();
   const browserBindingHost = deriveBrowserBindingHost(config.bossCdpEndpoint);
   const licenseService = services.licenseService || new LicenseService({
     licensePath: config.licenseFile,
@@ -1135,11 +1178,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         ];
 
         for (const [key, value] of entries) {
-          await pool.query(
-            `insert into system_config (key, value, updated_at) values ($1, $2, now())
-             on conflict (key) do update set value = $2, updated_at = now()`,
-            [key, value]
-          );
+          await setRuntimeConfig(pool, key, value, settingsCodec);
         }
 
         res.json({ ok: true });
@@ -1743,9 +1782,9 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
       const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
       const [savedBase, savedKey, savedModel] = await Promise.all([
-        getAppSetting(pool, 'llm_base_url'),
-        getAppSetting(pool, 'llm_api_key'),
-        getAppSetting(pool, 'llm_model')
+        getAppSetting(pool, 'llm_base_url', settingsCodec),
+        getAppSetting(pool, 'llm_api_key', settingsCodec),
+        getAppSetting(pool, 'llm_model', settingsCodec)
       ]);
       const apiBase = normalizeNonEmptyString(body.apiBase) || normalizeNonEmptyString(savedBase);
       const apiKey = normalizeNonEmptyString(body.apiKey) || normalizeNonEmptyString(savedKey);
@@ -1778,15 +1817,18 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         .filter(([key]) => /^[a-zA-Z0-9_.:-]{1,80}$/.test(key) && !String(key).startsWith('local_pin_'));
       let llmRuntimeChanged = false;
       for (const [key, value] of entries) {
-        await setAppSetting(pool, key, value);
+        await setAppSetting(pool, key, value, settingsCodec);
         const runtimeSetting = mapTocRuntimeSetting(key, value);
         if (runtimeSetting) {
-          await setRuntimeConfig(pool, runtimeSetting.key, runtimeSetting.value);
+          await setRuntimeConfig(pool, runtimeSetting.key, runtimeSetting.value, settingsCodec);
           llmRuntimeChanged = true;
         }
       }
       if (llmRuntimeChanged && typeof services.onLlmSettingsChanged === 'function') {
         services.onLlmSettingsChanged();
+      }
+      if (typeof services.onTocSettingsChanged === 'function') {
+        await services.onTocSettingsChanged();
       }
       const settings = await pool.query('select key, value from app_settings order by key asc');
       res.json({ ok: true, settings: decodePublicAppSettings(settings.rows) });

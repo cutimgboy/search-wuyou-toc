@@ -3,6 +3,21 @@ const DEFAULT_SOURCE_LABEL = 'Boss直聘';
 const DEFAULT_SOURCE_CODE = 'boss_zhipin';
 const DEFAULT_CHANNEL_CODE = 'boss_app';
 
+
+function isPlaceholderConfigValue(value) {
+  const text = String(value || '').trim().toLowerCase();
+  if (!text) return false;
+  return text.includes('replace-me')
+    || text.includes('replace-with-')
+    || text.includes('your-')
+    || text.includes('请替换');
+}
+
+function hasUsableConfigValue(value) {
+  const text = String(value || '').trim();
+  return Boolean(text) && !isPlaceholderConfigValue(text);
+}
+
 // Portal /open/sourcing-events 推送服务。与老智聊 ComputeUsePushService 并行,
 // 单 endpoint 承接打招呼 + 拿到联系方式两类事件:
 //   - greet_sent: 打招呼成功(无联系方式,仅记流水)
@@ -38,11 +53,36 @@ class PortalIngestPushService {
     this.logger = logger || { warn: () => {}, info: () => {}, error: () => {} };
   }
 
+  configure(options = {}) {
+    if (Object.prototype.hasOwnProperty.call(options, 'enabled')) this.enabled = Boolean(options.enabled);
+    if (Object.prototype.hasOwnProperty.call(options, 'apiBase')) this.apiBase = typeof options.apiBase === 'string' ? options.apiBase.replace(/\/+$/, '') : '';
+    if (Object.prototype.hasOwnProperty.call(options, 'eventsPath')) this.eventsPath = ensureLeadingSlash(options.eventsPath || '');
+    if (Object.prototype.hasOwnProperty.call(options, 'authorization')) this.authorization = options.authorization || '';
+    if (Object.prototype.hasOwnProperty.call(options, 'tenantCode')) this.tenantCode = options.tenantCode || '';
+    if (Object.prototype.hasOwnProperty.call(options, 'timeoutMs')) {
+      this.timeoutMs = Number.isFinite(Number(options.timeoutMs)) && Number(options.timeoutMs) > 0
+        ? Number(options.timeoutMs)
+        : DEFAULT_TIMEOUT_MS;
+    }
+  }
+
   isEnabled() {
-    if (!this.enabled) return false;
-    if (!this.apiBase) return false;
-    if (!this.authorization) return false;
-    if (!this.tenantCode) return false;
+    if (this.getDisabledReason()) return false;
+    return true;
+  }
+
+  getDisabledReason() {
+    if (!this.enabled) return 'portal_ingest_push_disabled';
+    if (!hasUsableConfigValue(this.apiBase)) return 'portal_ingest_push_api_base_missing';
+    if (!hasUsableConfigValue(this.authorization)) return 'portal_ingest_push_authorization_missing';
+    if (!hasUsableConfigValue(this.tenantCode)) return 'portal_ingest_push_tenant_code_missing';
+    return '';
+  }
+
+  isConfigured() {
+    if (!hasUsableConfigValue(this.apiBase)) return false;
+    if (!hasUsableConfigValue(this.authorization)) return false;
+    if (!hasUsableConfigValue(this.tenantCode)) return false;
     return true;
   }
 
@@ -55,8 +95,9 @@ class PortalIngestPushService {
   }
 
   async #dispatch(scene, buildPayload) {
-    if (!this.isEnabled()) {
-      return { ok: false, skipped: true, reason: 'portal_ingest_push_disabled' };
+    const disabledReason = this.getDisabledReason();
+    if (disabledReason) {
+      return { ok: false, skipped: true, reason: disabledReason };
     }
     let payload;
     try {
@@ -272,6 +313,8 @@ function resolveSourcingContext(jobContext) {
   const externalAccountLogin = normalizeText(jobContext?.externalAccountLogin)
     || normalizeText(jobContext?.bossLoginName)
     || normalizeText(jobContext?.bossAccountLogin)
+    || normalizeText(jobContext?.bossDisplayName)
+    || normalizeText(jobContext?.hrAccountName)
     || normalizeText(jobContext?.userEmail);
   const externalPositionCode = normalizeText(jobContext?.bossEncryptJobId);
   if (!externalAccountLogin || !externalPositionCode) return null;

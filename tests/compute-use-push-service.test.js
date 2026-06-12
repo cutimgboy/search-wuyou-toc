@@ -43,6 +43,21 @@ test('isEnabled returns false when apiBase missing', () => {
   assert.equal(svc.isEnabled(), false);
 });
 
+
+test('placeholder default identity keeps compute push disabled with a precise reason', async () => {
+  const fetchImpl = makeMockFetch();
+  const svc = baseService(fetchImpl, { tenantUid: 'replace-me', memberUid: 'replace-me' });
+  assert.equal(svc.isEnabled(), false);
+  assert.equal(svc.getDisabledReason(), 'compute_use_push_identity_missing');
+  const result = await svc.pushSourceResume({
+    jobContext: { bossEncryptJobId: 'JD-1', userEmail: 'hr@example.com' },
+    bossEncryptGeekId: 'geek-1',
+    candidateName: '张三'
+  });
+  assert.equal(result.reason, 'compute_use_push_identity_missing');
+  assert.equal(fetchImpl.calls.length, 0);
+});
+
 test('pushSourceResume skips when service disabled', async () => {
   const fetchImpl = makeMockFetch();
   const svc = baseService(fetchImpl, { enabled: false });
@@ -113,6 +128,30 @@ test('pushSourceResume builds zhiliao sourcing candidate payload and calls API',
   assert.equal(body.extra.hr_account_id, 12);
   assert.equal(body.extra.education, '本科');
   assert.equal(body.extra.school, '清华大学');
+});
+
+test('pushSourceResume uses local BOSS display name when TOC has no user email', async () => {
+  const fetchImpl = makeMockFetch();
+  const svc = baseService(fetchImpl, { path: '/api/open/sourcing/candidates' });
+  const result = await svc.pushSourceResume({
+    jobContext: {
+      jobKey: 'AI产品经理_af555029',
+      jobName: 'AI产品经理',
+      bossEncryptJobId: 'af555029ece0d3cc0nR93N64EVZU',
+      bossDisplayName: '胡佩延'
+    },
+    bossEncryptGeekId: 'geek-local-1',
+    candidateName: '王琪',
+    parsedCard: { name: '王琪', phone: '13800138000' }
+  });
+
+  assert.equal(result.ok, true);
+  const body = JSON.parse(fetchImpl.calls[0].options.body);
+  assert.equal(body.sourcing_account, '胡佩延');
+  assert.equal(
+    body.request_id,
+    'source_loop_no_source:胡佩延:af555029ece0d3cc0nR93N64EVZU:geek-local-1:13800138000'
+  );
 });
 
 test('pushFollowupUpdate builds zhiliao sourcing candidate payload with channel id', async () => {

@@ -3356,6 +3356,18 @@ class FollowupLoopService {
       return;
     }
     if (!this.computeUsePushService.isEnabled?.()) {
+      this.#recordEvent(runId, {
+        eventId: `followup-compute-push-skip:${runId}:${bossEncryptGeekId}:${scene}`,
+        eventType: 'compute_use_push_skipped',
+        stage,
+        message: `compute-use push skipped (${scene}): ${candidateName}`,
+        payload: {
+          bossEncryptGeekId,
+          candidateName,
+          scene,
+          reason: this.computeUsePushService.getDisabledReason?.() || 'compute_use_push_disabled'
+        }
+      }).catch(() => {});
       return;
     }
     if (!jobContext) {
@@ -3375,7 +3387,20 @@ class FollowupLoopService {
           occurredAt: new Date().toISOString()
         }))
         .then((result) => {
-          if (result && result.ok === false && !result.skipped) {
+          if (result && result.skipped) {
+            this.#recordEvent(runId, {
+              eventId: `followup-compute-push-skip:${runId}:${bossEncryptGeekId}:${scene}`,
+              eventType: 'compute_use_push_skipped',
+              stage,
+              message: `compute-use push skipped (${scene}): ${candidateName}`,
+              payload: {
+                bossEncryptGeekId,
+                candidateName,
+                scene,
+                reason: result.reason || 'skipped'
+              }
+            }).catch(() => {});
+          } else if (result && result.ok === false) {
             this.#recordEvent(runId, {
               eventId: `followup-push-warn:${runId}:${bossEncryptGeekId}:${scene}`,
               eventType: 'followup_loop_warning',
@@ -3410,6 +3435,18 @@ class FollowupLoopService {
       return;
     }
     if (!this.portalIngestPushService.isEnabled?.()) {
+      this.#recordEvent(runId, {
+        eventId: `followup-portal-contact-skip:${runId}:${bossEncryptGeekId}`,
+        eventType: 'portal_ingest_push_skipped',
+        stage,
+        message: `portal contact_collected push skipped: ${candidateName}`,
+        payload: {
+          bossEncryptGeekId,
+          candidateName,
+          scene: 'contact_collected',
+          reason: this.portalIngestPushService.getDisabledReason?.() || 'portal_ingest_push_disabled'
+        }
+      }).catch(() => {});
       return;
     }
     if (!jobContext) {
@@ -3428,7 +3465,20 @@ class FollowupLoopService {
           occurredAt: new Date().toISOString()
         }))
         .then((result) => {
-          if (result && result.ok === false && !result.skipped) {
+          if (result && result.skipped) {
+            this.#recordEvent(runId, {
+              eventId: `followup-portal-contact-skip:${runId}:${bossEncryptGeekId}`,
+              eventType: 'portal_ingest_push_skipped',
+              stage,
+              message: `portal contact_collected push skipped: ${candidateName}`,
+              payload: {
+                bossEncryptGeekId,
+                candidateName,
+                scene: 'contact_collected',
+                reason: result.reason || 'skipped'
+              }
+            }).catch(() => {});
+          } else if (result && result.ok === false) {
             this.#recordEvent(runId, {
               eventId: `followup-portal-contact-warn:${runId}:${bossEncryptGeekId}`,
               eventType: 'followup_loop_warning',

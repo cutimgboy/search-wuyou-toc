@@ -770,6 +770,51 @@ class AgentService {
   // 已打招呼或更高生命周期状态保持不变）。
   async markCandidateSkipped({ jobKey, bossEncryptGeekId, reason, runId }) {
     if (!jobKey || !bossEncryptGeekId) return { ok: false };
+
+    if (this.isSqlite) {
+      const lookup = await this.pool.query(
+        `
+          select jc.id, jc.workflow_metadata
+          from job_candidates jc
+          join people p on p.id = jc.person_id
+          join jobs j on j.id = jc.job_id
+          where p.boss_encrypt_geek_id = $1
+            and j.job_key = $2
+            and jc.lifecycle_status = 'discovered'
+          order by jc.updated_at desc
+          limit 1
+        `,
+        [bossEncryptGeekId, jobKey]
+      );
+      const candidate = lookup.rows[0];
+      if (!candidate) return { ok: true, updated: 0 };
+
+      let metadata = {};
+      try {
+        metadata = candidate.workflow_metadata ? JSON.parse(candidate.workflow_metadata) : {};
+      } catch (_error) {
+        metadata = {};
+      }
+      metadata.skipped = {
+        at: new Date().toISOString(),
+        reason: reason || null,
+        runId: runId || null
+      };
+
+      const result = await this.pool.query(
+        `
+          update job_candidates
+          set lifecycle_status = 'skipped',
+              workflow_metadata = $2,
+              updated_at = current_timestamp
+          where id = $1
+            and lifecycle_status = 'discovered'
+        `,
+        [candidate.id, JSON.stringify(metadata)]
+      );
+      return { ok: true, updated: result.rowCount || 0 };
+    }
+
     const result = await this.pool.query(
       `
         update job_candidates jc
@@ -2676,7 +2721,7 @@ class AgentService {
         hrAccountName: row.boss_display_name || '本机 BOSS 账号',
         bossLoginName: row.boss_login_name || '',
         bossDisplayName: row.boss_display_name || '',
-        externalAccountLogin: row.boss_login_name || '',
+        externalAccountLogin: row.boss_login_name || row.boss_display_name || '',
         userEmail: '',
         city: row.city || '',
         salary: row.salary || '',

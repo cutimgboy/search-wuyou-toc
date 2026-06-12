@@ -38,6 +38,8 @@ const { BossAuthStateService } = require('./services/boss-auth-state-service');
 const { RuntimeStateService } = require('./services/runtime-state-service');
 const { FollowupImageService } = require('./services/followup-image-service');
 const { TocAutomationService } = require('./services/toc-automation-service');
+const { createSecureSettingsCodec } = require('./services/secure-settings-codec');
+const { upsertTocPushSettingsFromConfig } = require('./services/toc-push-settings-store');
 
 // Tunnel subsystem is lazy-required only when explicitly enabled, so the
 // module can be safely stripped from customer delivery images.
@@ -53,6 +55,7 @@ function loadTunnelService() {
 const bossCliRunner = config.bossCliEnabled
   ? new BossCliRunner()
   : null;
+const settingsCodec = createSecureSettingsCodec();
 
 const browserInstanceManager = new BrowserInstanceManager({
   pool,
@@ -74,7 +77,10 @@ agentService.runOrchestrator = new RunOrchestrator({ agentService });
 async function getDbConfig(key) {
   try {
     const result = await pool.query('select value from system_config where key = $1', [key]);
-    return result.rows[0]?.value || null;
+    const value = result.rows[0]?.value || null;
+    return settingsCodec && typeof settingsCodec.decrypt === 'function'
+      ? settingsCodec.decrypt(key, value)
+      : value;
   } catch { return null; }
 }
 
@@ -102,6 +108,85 @@ async function getLlmEvaluator() {
 }
 
 function resetLlmEvaluator() { _llmEvaluator = null; }
+
+function parseStoredSettingValue(key, value) {
+  let decoded = value;
+  try {
+    decoded = value == null ? null : JSON.parse(value);
+  } catch (_error) {
+    decoded = value;
+  }
+  return settingsCodec && typeof settingsCodec.decrypt === 'function'
+    ? settingsCodec.decrypt(key, decoded)
+    : decoded;
+}
+
+function normalizeDbBoolean(value, fallback = false) {
+  if (value === undefined || value === null || value === '') return fallback;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value !== 0;
+  return /^(1|true|yes|on)$/i.test(String(value).trim());
+}
+
+function normalizeDbNumber(value, fallback) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : fallback;
+}
+
+async function getTocPushSettings() {
+  if (!isSqlitePool(pool)) return {};
+  const keys = [
+    'data_upload_enabled',
+    'compute_use_push_enabled',
+    'compute_use_push_api_base',
+    'compute_use_push_path',
+    'compute_use_push_authorization',
+    'compute_use_push_tenant_uid',
+    'compute_use_push_member_uid',
+    'compute_use_push_user_uid',
+    'compute_use_push_member_data_scope',
+    'compute_use_push_timeout_ms',
+    'portal_ingest_push_enabled',
+    'portal_ingest_push_api_base',
+    'portal_ingest_push_events_path',
+    'portal_ingest_push_authorization',
+    'portal_ingest_push_tenant_code',
+    'portal_ingest_push_timeout_ms'
+  ];
+  const result = await pool.query(
+    `select key, value from app_settings where key in (${keys.map((_, i) => `$${i + 1}`).join(',')})`,
+    keys
+  );
+  return Object.fromEntries(result.rows.map((row) => [row.key, parseStoredSettingValue(row.key, row.value)]));
+}
+
+async function reloadTocPushSettings() {
+  if (!isSqlitePool(pool)) return;
+  const saved = await getTocPushSettings();
+  const uploadEnabled = normalizeDbBoolean(
+    saved.data_upload_enabled,
+    false
+  );
+  computeUsePushService.configure({
+    enabled: uploadEnabled && normalizeDbBoolean(saved.compute_use_push_enabled, config.computeUsePushEnabled),
+    apiBase: saved.compute_use_push_api_base || config.computeUsePushApiBase,
+    path: saved.compute_use_push_path || config.computeUsePushPath,
+    authorization: saved.compute_use_push_authorization || config.computeUsePushAuthorization,
+    tenantUid: saved.compute_use_push_tenant_uid || config.computeUsePushTenantUid,
+    memberUid: saved.compute_use_push_member_uid || config.computeUsePushMemberUid,
+    userUid: saved.compute_use_push_user_uid || config.computeUsePushUserUid,
+    memberDataScope: saved.compute_use_push_member_data_scope || config.computeUsePushMemberDataScope,
+    timeoutMs: normalizeDbNumber(saved.compute_use_push_timeout_ms, config.computeUsePushTimeoutMs)
+  });
+  portalIngestPushService.configure({
+    enabled: uploadEnabled && normalizeDbBoolean(saved.portal_ingest_push_enabled, config.portalIngestPushEnabled),
+    apiBase: saved.portal_ingest_push_api_base || config.portalIngestPushApiBase,
+    eventsPath: saved.portal_ingest_push_events_path || config.portalIngestPushEventsPath,
+    authorization: saved.portal_ingest_push_authorization || config.portalIngestPushAuthorization,
+    tenantCode: saved.portal_ingest_push_tenant_code || config.portalIngestPushTenantCode,
+    timeoutMs: normalizeDbNumber(saved.portal_ingest_push_timeout_ms, config.portalIngestPushTimeoutMs)
+  });
+}
 
 const llmEvaluatorProxy = {
   async evaluateCandidate(...args) {
@@ -250,7 +335,7 @@ const tocAutomationService = new TocAutomationService({
   bossCliRunner,
   browserReadiness: tocBrowserReadinessService,
   // 调度层 LLM 硬门槛:未配 AI 评分时 tick 整体跳过,避免裸跑空转浪费 BOSS 权益。
-  llmConfigChecker: () => hasTocLlmConfig({ pool, config }),
+  llmConfigChecker: () => hasTocLlmConfig({ pool, config, settingsCodec }),
   // 反风控节奏:slot 起跑 warm-up 偏移 + 周期消红点随机 due,抹平整点/固定周期机器特征。
   periodicInboxDrainIntervalMs: config.periodicInboxDrainIntervalMs,
   periodicInboxDrainIntervalJitterMs: config.periodicInboxDrainIntervalJitterMs,
@@ -288,7 +373,9 @@ const app = createApp({
     runtimeState: runtimeStateService,
     followupImageService,
     tocAutomation: tocAutomationService,
-    onLlmSettingsChanged: resetLlmEvaluator
+    settingsCodec,
+    onLlmSettingsChanged: resetLlmEvaluator,
+    onTocSettingsChanged: reloadTocPushSettings
   },
   config,
   pool
@@ -537,6 +624,8 @@ async function checkBrowserInstancesHealth() {
 
 async function start() {
   await ensureDatabaseSchema(pool);
+  await upsertTocPushSettingsFromConfig({ pool, config, settingsCodec });
+  await reloadTocPushSettings();
 
   if (tunnelService) {
     try {

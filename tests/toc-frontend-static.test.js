@@ -1285,6 +1285,20 @@ test('TOC logs timeline highlights candidate skip reasons before generic candida
 });
 
 
+
+test('TOC logs timeline does not label push-skip events as unsuitable candidate skips', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const formatterSection = apiScript.slice(apiScript.indexOf('function formatRunEventForTimeline'), apiScript.indexOf('async function hydrateLogs'));
+
+  assert.ok(formatterSection.includes('compute_use_push_skipped'), 'compute push skip should have an explicit readable branch');
+  assert.ok(formatterSection.includes('portal_ingest_push_skipped'), 'portal push skip should have an explicit readable branch');
+  assert.ok(formatterSection.includes('数据上传未执行'), 'push skip should be displayed as data-upload status');
+  assert.ok(
+    formatterSection.indexOf("key.includes('compute_use_push_skipped')") < formatterSection.indexOf("key.includes('candidate_skipped') || key.includes('skip')"),
+    'push skip events must be classified before generic skip events'
+  );
+});
+
 test('TOC logs timeline does not label resume detail reads as resume requests', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const formatterSection = apiScript.slice(apiScript.indexOf('function formatRunEventForTimeline'), apiScript.indexOf('async function hydrateLogs'));
@@ -1526,4 +1540,17 @@ test('TOC jobs 期望工作地 reuses the shared city library + CityMatchHelper 
   // 已删除无后端归宿的 aiThreshold「跟进哪几级」
   assert.doesNotMatch(jobs, /aiThreshold/);
   assert.doesNotMatch(jobs, /跟进哪几级/);
+});
+
+test('TOC settings exposes only a data upload switch for hidden push configuration', () => {
+  const settings = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/settings.html'), 'utf8');
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('async function hydrateAccount'));
+
+  assert.ok(settings.includes('id="data-upload-enabled"'));
+  assert.ok(settings.includes('是否上传数据'));
+  assert.doesNotMatch(settings, /COMPUTE_USE_PUSH_API_BASE|PORTAL_INGEST_PUSH_API_BASE|compute_use_push_api_base|portal_ingest_push_api_base/);
+  assert.ok(settingsSection.includes('wireSettingsDataUpload'));
+  assert.ok(settingsSection.includes('settings.data_upload_enabled'));
+  assert.ok(settingsSection.includes('saveSettings({ data_upload_enabled: upload.checked }'));
 });

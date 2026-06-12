@@ -9,6 +9,7 @@ const {
 } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
 const { DEFAULT_TOC_LLM_CONFIG, ensureTocSqliteSchema } = require('../src/db/toc-sqlite-schema');
+const { DEFAULT_TOC_PUSH_CONFIG } = require('../src/services/toc-push-settings-store');
 
 test('normalizeSqliteDatabasePath resolves app sqlite urls and memory databases', () => {
   assert.equal(normalizeSqliteDatabasePath('sqlite::memory:'), ':memory:');
@@ -72,6 +73,39 @@ test('toC SQLite schema creates single-user BOSS automation tables', async () =>
         'system_config'
       ]
     );
+  } finally {
+    await pool.end();
+  }
+});
+
+
+test('toC SQLite schema seeds hidden push defaults for first launch without enabling upload switch', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+
+  try {
+    await ensureTocSqliteSchema(pool);
+    const result = await pool.query(
+      `select key, value from app_settings
+       where key like 'compute_use_push_%' or key like 'portal_ingest_push_%' or key = 'data_upload_enabled'
+       order by key asc`
+    );
+    const settings = Object.fromEntries(result.rows.map((row) => [row.key, JSON.parse(row.value)]));
+
+    assert.equal(settings.data_upload_enabled, undefined);
+    assert.equal(settings.compute_use_push_enabled, DEFAULT_TOC_PUSH_CONFIG.computeUsePushEnabled);
+    assert.equal(settings.compute_use_push_api_base, DEFAULT_TOC_PUSH_CONFIG.computeUsePushApiBase);
+    assert.equal(settings.compute_use_push_path, DEFAULT_TOC_PUSH_CONFIG.computeUsePushPath);
+    assert.equal(settings.compute_use_push_authorization, DEFAULT_TOC_PUSH_CONFIG.computeUsePushAuthorization);
+    assert.equal(settings.compute_use_push_tenant_uid, undefined);
+    assert.equal(settings.compute_use_push_member_uid, undefined);
+    assert.equal(settings.compute_use_push_member_data_scope, DEFAULT_TOC_PUSH_CONFIG.computeUsePushMemberDataScope);
+    assert.equal(settings.compute_use_push_timeout_ms, DEFAULT_TOC_PUSH_CONFIG.computeUsePushTimeoutMs);
+    assert.equal(settings.portal_ingest_push_enabled, undefined);
+    assert.equal(settings.portal_ingest_push_api_base, undefined);
+    assert.equal(settings.portal_ingest_push_events_path, undefined);
+    assert.equal(settings.portal_ingest_push_authorization, undefined);
+    assert.equal(settings.portal_ingest_push_tenant_code, undefined);
+    assert.equal(settings.portal_ingest_push_timeout_ms, undefined);
   } finally {
     await pool.end();
   }
@@ -273,6 +307,31 @@ test('Express app can boot against a toC SQLite pool without PgStore', async () 
     assert.equal(setup.status, 200);
     assert.equal(setup.body.setupRequired, true);
   } finally {
+    await pool.end();
+  }
+});
+
+test('toC SQLite schema encrypts seeded LLM secrets when an Electron settings key is available', async () => {
+  const { isEncryptedSettingValue, createSecureSettingsCodec } = require('../src/services/secure-settings-codec');
+  const pool = createSqlitePool('sqlite::memory:');
+  const previous = process.env.TOC_SETTINGS_ENCRYPTION_KEY;
+  process.env.TOC_SETTINGS_ENCRYPTION_KEY = 'electron-local-secret';
+
+  try {
+    await ensureTocSqliteSchema(pool);
+    const settings = await pool.query("select value from app_settings where key = 'llm_api_key'");
+    const runtime = await pool.query("select value from system_config where key = 'llm_api_key'");
+    const appStored = JSON.parse(settings.rows[0].value);
+    assert.equal(isEncryptedSettingValue(appStored), true);
+    assert.equal(isEncryptedSettingValue(runtime.rows[0].value), true);
+    assert.doesNotMatch(settings.rows[0].value, new RegExp(DEFAULT_TOC_LLM_CONFIG.apiKey));
+    assert.doesNotMatch(runtime.rows[0].value, new RegExp(DEFAULT_TOC_LLM_CONFIG.apiKey));
+    const codec = createSecureSettingsCodec({ secret: 'electron-local-secret' });
+    assert.equal(codec.decrypt('llm_api_key', appStored), DEFAULT_TOC_LLM_CONFIG.apiKey);
+    assert.equal(codec.decrypt('llm_api_key', runtime.rows[0].value), DEFAULT_TOC_LLM_CONFIG.apiKey);
+  } finally {
+    if (previous === undefined) delete process.env.TOC_SETTINGS_ENCRYPTION_KEY;
+    else process.env.TOC_SETTINGS_ENCRYPTION_KEY = previous;
     await pool.end();
   }
 });

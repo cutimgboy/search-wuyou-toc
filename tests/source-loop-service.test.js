@@ -2072,3 +2072,34 @@ test('SourceLoopService upsertCandidate metadata includes age from candidate car
   const upserted = agentService.candidates[0];
   assert.equal(upserted.metadata.age, '32岁', 'metadata should contain age from candidate card');
 });
+
+test('SourceLoopService records portal push skipped when upload channel is not configured', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-skip', name: '跳过推送候选人' }])
+  });
+  const agentService = createMockAgentService();
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]),
+    portalIngestPushService: {
+      isEnabled: () => false,
+      getDisabledReason: () => 'portal_ingest_push_config_missing',
+      async pushGreetEvent() {
+        throw new Error('should not push when disabled');
+      }
+    },
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 501, jobKey: '测试岗位_abc' });
+
+  assert.equal(result.ok, true);
+  const skipped = agentService.events.filter((event) => event.eventType === 'portal_ingest_push_skipped');
+  assert.equal(skipped.length, 1);
+  assert.match(skipped[0].message, /portal greet push skipped/);
+  assert.equal(skipped[0].payload.reason, 'portal_ingest_push_config_missing');
+  assert.equal(skipped[0].payload.bossEncryptGeekId, 'geek-skip');
+});

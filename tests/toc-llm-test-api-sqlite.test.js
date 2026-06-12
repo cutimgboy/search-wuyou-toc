@@ -165,3 +165,60 @@ test('TOC LLM test can use seeded default Doubao ARK settings', async () => {
     await pool.end();
   }
 });
+
+test('TOC LLM settings encrypt saved API key in SQLite while keeping runtime usable', async () => {
+  const { createSecureSettingsCodec, isEncryptedSettingValue } = require('../src/services/secure-settings-codec');
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const calls = [];
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      licenseService: licenseService(),
+      settingsCodec: createSecureSettingsCodec({ secret: 'local-test-secret' }),
+      llmConnectivityTester: {
+        async testConnection(payload) {
+          calls.push(payload);
+          return { ok: true, model: payload.model, latencyMs: 8 };
+        }
+      }
+    }
+  });
+
+  try {
+    await request(app)
+      .patch('/api/toc/settings')
+      .send({
+        llm_base_url: 'https://saved-llm.example.com/v1',
+        llm_api_key: 'sk-encrypted',
+        llm_model: 'qwen-max'
+      })
+      .expect(200);
+
+    const appSetting = await pool.query('select value from app_settings where key = $1', ['llm_api_key']);
+    const runtimeSetting = await pool.query('select value from system_config where key = $1', ['llm_api_key']);
+    const appStored = JSON.parse(appSetting.rows[0].value);
+    assert.equal(isEncryptedSettingValue(appStored), true);
+    assert.equal(isEncryptedSettingValue(runtimeSetting.rows[0].value), true);
+    assert.doesNotMatch(appSetting.rows[0].value, /sk-encrypted/);
+    assert.doesNotMatch(runtimeSetting.rows[0].value, /sk-encrypted/);
+
+    await request(app)
+      .post('/api/toc/llm/test')
+      .send({})
+      .expect(200);
+
+    assert.deepEqual(calls, [{
+      apiBase: 'https://saved-llm.example.com/v1',
+      apiKey: 'sk-encrypted',
+      model: 'qwen-max'
+    }]);
+  } finally {
+    await pool.end();
+  }
+});

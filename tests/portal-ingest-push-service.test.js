@@ -45,6 +45,24 @@ test('isEnabled returns false when tenantCode missing', () => {
   assert.equal(svc.isEnabled(), false);
 });
 
+
+test('placeholder default portal config stays disabled with a precise reason', async () => {
+  const fetchImpl = makeMockFetch();
+  const svc = baseService(fetchImpl, {
+    authorization: 'Bearer replace-with-portal-internal-service-token',
+    tenantCode: 'replace-with-portal-tenant-code'
+  });
+  assert.equal(svc.isEnabled(), false);
+  assert.equal(svc.getDisabledReason(), 'portal_ingest_push_authorization_missing');
+  const result = await svc.pushGreetEvent({
+    jobContext: { bossEncryptJobId: 'JD-1', bossLoginName: 'boss-hr' },
+    bossEncryptGeekId: 'geek-1',
+    candidateName: '张三'
+  });
+  assert.equal(result.reason, 'portal_ingest_push_authorization_missing');
+  assert.equal(fetchImpl.calls.length, 0);
+});
+
 test('pushGreetEvent skips when service disabled', async () => {
   const fetchImpl = makeMockFetch();
   const svc = baseService(fetchImpl, { enabled: false });
@@ -112,6 +130,27 @@ test('pushGreetEvent builds sourcing-events payload with greet_sent type', async
   assert.equal(body.extra.scene, 'source_loop_greet_sent');
   assert.equal(body.extra.boss_login_name, 'boss-hr');
   assert.equal(body.extra.greet_result.greeted, true);
+});
+
+test('pushGreetEvent uses local BOSS display name when login name is unavailable', async () => {
+  const fetchImpl = makeMockFetch();
+  const svc = baseService(fetchImpl);
+  const result = await svc.pushGreetEvent({
+    jobContext: {
+      jobKey: 'AI产品经理_af555029',
+      jobName: 'AI产品经理',
+      bossEncryptJobId: 'af555029ece0d3cc0nR93N64EVZU',
+      bossDisplayName: '胡佩延'
+    },
+    bossEncryptGeekId: 'geek-local-1',
+    candidateName: '王琪',
+    greetResult: { greeted: true }
+  });
+
+  assert.equal(result.ok, true);
+  const body = JSON.parse(fetchImpl.calls[0].options.body);
+  assert.equal(body.external_account_login, '胡佩延');
+  assert.equal(body.external_position_code, 'af555029ece0d3cc0nR93N64EVZU');
 });
 
 test('pushContactCollected skips when no phone/email/wechat present', async () => {

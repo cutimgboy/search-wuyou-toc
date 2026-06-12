@@ -229,3 +229,54 @@ test('Electron main tolerates login item permission errors', () => {
     console.warn = oldWarn;
   }
 });
+
+test('Electron main protects and passes a TOC settings encryption key with safeStorage', async () => {
+  const fs = require('node:fs/promises');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'toc-safe-storage-'));
+  const calls = [];
+  const fakeWindow = {
+    loadURL: async (url) => calls.push(['loadURL', url]),
+    once(event, handler) { if (event === 'ready-to-show') handler(); },
+    show() {},
+    on() {}
+  };
+  class FakeBrowserWindow {
+    constructor() { return fakeWindow; }
+  }
+  const fakeElectron = {
+    app: {
+      getPath: () => tmp,
+      whenReady: async () => {},
+      on: () => {},
+      quit: () => {}
+    },
+    BrowserWindow: FakeBrowserWindow,
+    safeStorage: {
+      isEncryptionAvailable: () => true,
+      encryptString: (plain) => Buffer.from(`sealed:${plain}`, 'utf8'),
+      decryptString: (buffer) => String(buffer).replace(/^sealed:/, '')
+    }
+  };
+  const spawned = [];
+  const main = createTocElectronMain({
+    electron: fakeElectron,
+    repoRoot: '/repo/search-boss',
+    port: 45681,
+    ensureChrome: async () => {},
+    spawnBackend: async (spawnOptions) => { spawned.push(spawnOptions); return { kill() {} }; },
+    waitForBackend: async () => {}
+  });
+
+  try {
+    await main.start();
+    const secret = spawned[0].options.env.TOC_SETTINGS_ENCRYPTION_KEY;
+    assert.match(secret, /^[A-Za-z0-9+/=]{32,}$/);
+    const sealed = await fs.readFile(path.join(tmp, 'data', 'settings-key.safe'));
+    assert.match(sealed.toString('utf8'), /^sealed:/);
+    assert.ok(sealed.toString('utf8').includes(secret));
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});

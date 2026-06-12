@@ -2073,6 +2073,18 @@ class SourceLoopService {
       return;
     }
     if (!this.computeUsePushService.isEnabled?.()) {
+      this.#recordEvent(runId, {
+        eventId: `source-loop-compute-push-skip:${runId}:${bossEncryptGeekId}`,
+        eventType: 'compute_use_push_skipped',
+        stage: 'source_loop',
+        message: `compute-use push skipped: ${candidateName}`,
+        payload: {
+          bossEncryptGeekId,
+          candidateName,
+          scene: 'no_source_resume',
+          reason: this.computeUsePushService.getDisabledReason?.() || 'compute_use_push_disabled'
+        }
+      }).catch(() => {});
       return;
     }
     setImmediate(() => {
@@ -2086,7 +2098,20 @@ class SourceLoopService {
           decision
         }))
         .then((result) => {
-          if (result && result.ok === false && !result.skipped) {
+          if (result && result.skipped) {
+            this.#recordEvent(runId, {
+              eventId: `source-loop-compute-push-skip:${runId}:${bossEncryptGeekId}`,
+              eventType: 'compute_use_push_skipped',
+              stage: 'source_loop',
+              message: `compute-use push skipped: ${candidateName}`,
+              payload: {
+                bossEncryptGeekId,
+                candidateName,
+                scene: 'no_source_resume',
+                reason: result.reason || 'skipped'
+              }
+            }).catch(() => {});
+          } else if (result && result.ok === false) {
             this.#recordEvent(runId, {
               eventId: `source-loop-push-warn:${runId}:${bossEncryptGeekId}`,
               eventType: 'source_loop_warning',
@@ -2120,6 +2145,18 @@ class SourceLoopService {
       return;
     }
     if (!this.portalIngestPushService.isEnabled?.()) {
+      this.#recordEvent(runId, {
+        eventId: `source-loop-portal-greet-skip:${runId}:${bossEncryptGeekId}`,
+        eventType: 'portal_ingest_push_skipped',
+        stage: 'source_loop',
+        message: `portal greet push skipped: ${candidateName}`,
+        payload: {
+          bossEncryptGeekId,
+          candidateName,
+          scene: 'greet_sent',
+          reason: this.portalIngestPushService.getDisabledReason?.() || 'portal_ingest_push_disabled'
+        }
+      }).catch(() => {});
       return;
     }
     setImmediate(() => {
@@ -2134,7 +2171,20 @@ class SourceLoopService {
           greetResult
         }))
         .then((result) => {
-          if (result && result.ok === false && !result.skipped) {
+          if (result && result.skipped) {
+            this.#recordEvent(runId, {
+              eventId: `source-loop-portal-greet-skip:${runId}:${bossEncryptGeekId}`,
+              eventType: 'portal_ingest_push_skipped',
+              stage: 'source_loop',
+              message: `portal greet push skipped: ${candidateName}`,
+              payload: {
+                bossEncryptGeekId,
+                candidateName,
+                scene: 'greet_sent',
+                reason: result.reason || 'skipped'
+              }
+            }).catch(() => {});
+          } else if (result && result.ok === false) {
             this.#recordEvent(runId, {
               eventId: `source-loop-portal-greet-warn:${runId}:${bossEncryptGeekId}`,
               eventType: 'source_loop_warning',
