@@ -1322,7 +1322,7 @@ test('TOC logs run detail renders readable event timeline instead of payload JSO
   assert.doesNotMatch(runDetailSection, /\.slice\(0,\s*140\)/);
 });
 
-test('TOC logs keep raw JSON only inside the explicit raw-record modal', () => {
+test('TOC logs keep raw JSON only inside the explicit raw-record export', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const formatterSection = apiScript.slice(apiScript.indexOf('function formatRunEventForTimeline'), apiScript.indexOf('async function hydrateLogs'));
   const rawSection = apiScript.slice(apiScript.indexOf('function renderRawRunRecords'), apiScript.indexOf('function wireLogsRawActions'));
@@ -1331,7 +1331,11 @@ test('TOC logs keep raw JSON only inside the explicit raw-record modal', () => {
   assert.ok(formatterSection.includes('llm_error'));
   assert.ok(formatterSection.includes('boss_action'));
   assert.doesNotMatch(formatterSection, /JSON\.stringify/);
-  assert.ok(rawSection.includes('JSON.stringify(event.payload || {}, null, 2)'));
+  // 原始记录弹窗按原型图渲染逐行 log-line,原始 JSON 仅保留在导出数据里
+  assert.ok(rawSection.includes('currentRunExport'));
+  assert.ok(rawSection.includes('events: rows'));
+  assert.ok(rawSection.includes('log-line'));
+  assert.doesNotMatch(rawSection, /JSON\.stringify\(event\.payload/);
 });
 
 
