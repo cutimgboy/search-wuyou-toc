@@ -934,6 +934,29 @@
     if (counter) counter.textContent = `已选 ${Math.max(1, types.size)}`;
   }
 
+  // 自动发图触发条件(简历/手机号/微信 多选):走 sourcing_customization.followupImageSendTriggers。
+  // 与 interactionTypes 不同,允许空选(= 关闭自动发图);未配置时后端默认 phone/wechat。
+  function collectFollowupImageTriggers() {
+    const allowed = ['resume', 'phone', 'wechat'];
+    return $$('#filterModal [data-chip-group="imageTriggers"] .chip.is-active')
+      .map((c) => c.dataset.value)
+      .filter((type) => allowed.includes(type));
+  }
+
+  function hydrateFollowupImageTriggerChips(sourcingCustomization) {
+    const group = $('#filterModal [data-chip-group="imageTriggers"]');
+    if (!group) return;
+    let customization = sourcingCustomization;
+    if (typeof customization === 'string') {
+      try { customization = JSON.parse(customization); } catch (_) { customization = null; }
+    }
+    const saved = customization?.followupImageSendTriggers;
+    const types = new Set(Array.isArray(saved) ? saved : ['phone', 'wechat']);
+    group.querySelectorAll('.chip').forEach((chip) => {
+      chip.classList.toggle('is-active', types.has(chip.dataset.value));
+    });
+  }
+
   function wireJobFilterConfig(jobs) {
     const modal = $('#filterModal');
     const save = $('#saveFilters');
@@ -981,6 +1004,7 @@
           window.TocJobFilters.hydrate(Object.keys(parsed).length ? parsed : window.TocJobFilters.defaults());
         }
         hydrateSourcingActionChips(job.sourcing_customization);
+        hydrateFollowupImageTriggerChips(job.sourcing_customization);
         const error = $('#saveError');
         if (error) error.hidden = true;
         if (window.AppShell?.openModal) window.AppShell.openModal('filterModal');
@@ -1041,8 +1065,13 @@
           const actionsGroup = $('#filterModal [data-chip-group="actions"]');
           if (actionsGroup) {
             const picked = collectSourcingActionTypes();
-            const sourcingResult = await patchSourcingCustomization(bossJobId, { interactionTypes: picked });
-            savedSourcing = (sourcingResult.item || sourcingResult)?.sourcing_customization || { interactionTypes: picked };
+            const partial = { interactionTypes: picked };
+            // 自动发图触发条件(简历/手机号/微信)与 interactionTypes 同 store,一次 PATCH 带上。
+            if ($('#filterModal [data-chip-group="imageTriggers"]')) {
+              partial.followupImageSendTriggers = collectFollowupImageTriggers();
+            }
+            const sourcingResult = await patchSourcingCustomization(bossJobId, partial);
+            savedSourcing = (sourcingResult.item || sourcingResult)?.sourcing_customization || partial;
           }
         } catch (interactionErr) {
           console.warn('[toc-api] save interactionTypes failed', interactionErr);

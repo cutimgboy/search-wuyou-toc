@@ -2726,6 +2726,7 @@ class AgentService {
             j.tag_filters,
             j.resume_keyword_filters,
             j.ai_filter_config,
+            j.sourcing_customization,
             ba.boss_login_name,
             ba.display_name as boss_display_name
           from jobs j
@@ -2759,7 +2760,8 @@ class AgentService {
         recommendFilters: parseSqliteJsonField(row.recommend_filters),
         tagFilters: parseSqliteJsonField(row.tag_filters),
         resumeKeywordFilters: parseSqliteJsonField(row.resume_keyword_filters),
-        aiFilterConfig: parseSqliteJsonField(row.ai_filter_config)
+        aiFilterConfig: parseSqliteJsonField(row.ai_filter_config),
+        sourcingCustomization: parseSqliteJsonField(row.sourcing_customization)
       };
     }
 
@@ -2782,7 +2784,8 @@ class AgentService {
           j.recommend_filters,
           j.tag_filters,
           j.resume_keyword_filters,
-          j.ai_filter_config
+          j.ai_filter_config,
+          j.sourcing_customization
         from jobs j
         left join hr_accounts h on h.id = j.hr_account_id
         left join lateral (
@@ -2826,7 +2829,8 @@ class AgentService {
       recommendFilters: row.recommend_filters || null,
       tagFilters: row.tag_filters || null,
       resumeKeywordFilters: row.resume_keyword_filters || null,
-      aiFilterConfig: row.ai_filter_config || null
+      aiFilterConfig: row.ai_filter_config || null,
+      sourcingCustomization: row.sourcing_customization || null
     };
   }
 

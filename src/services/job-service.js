@@ -815,6 +815,10 @@ const SOURCING_INTERACTION_TYPES_ALLOWED = new Set([
   'exchange_wechat'
 ]);
 
+// 自动发图触发条件:与候选人交换到哪类信息后发送跟进图片(多选)。
+// 缺省(未配置)时 followup-loop 沿用历史行为 phone/wechat。
+const FOLLOWUP_IMAGE_SEND_TRIGGERS_ALLOWED = new Set(['resume', 'phone', 'wechat']);
+
 // 边界值与前端 schedule modal 对齐：min/max 校验在那边做了，service 层只保留
 // 数值合理性兜底，避免脏数据穿到 followup-loop 里把 BOSS 端弄崩。
 const SOURCING_RECHAT_SCAN_DAYS_MIN = 1;
@@ -843,6 +847,18 @@ function sanitizeSourcingCustomization(value) {
   const limit = Number(value.rechatConsecutiveOutboundLimit);
   if (Number.isFinite(limit) && limit >= SOURCING_RECHAT_LIMIT_MIN && limit <= SOURCING_RECHAT_LIMIT_MAX) {
     out.rechatConsecutiveOutboundLimit = Math.round(limit);
+  }
+  if (Array.isArray(value.followupImageSendTriggers)) {
+    const seenTriggers = new Set();
+    const triggers = [];
+    for (const t of value.followupImageSendTriggers) {
+      if (FOLLOWUP_IMAGE_SEND_TRIGGERS_ALLOWED.has(t) && !seenTriggers.has(t)) {
+        seenTriggers.add(t);
+        triggers.push(t);
+      }
+    }
+    // 空数组也保留:表示用户显式取消所有触发条件(关闭自动发图)。
+    out.followupImageSendTriggers = triggers;
   }
   return Object.keys(out).length ? out : null;
 }

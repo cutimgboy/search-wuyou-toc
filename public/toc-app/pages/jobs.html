@@ -765,7 +765,13 @@
               <input type="file" id="followupImageInput" accept="image/png,image/jpeg" hidden />
             </div>
             <span class="field-error" id="followupImageError" hidden></span>
-            <span class="field-hint" style="margin-top:var(--space-2)">上传 1 张 PNG/JPEG（最大 8MB）。只有在实际拿到候选人电话或微信后，才会通过 BOSS 聊天自动发送一次；未配置或发送失败不影响主流程。上传 / 删除立即生效。</span>
+            <div class="field-label" style="margin-top:var(--space-3)">当交换以下信息时将发送图片</div>
+            <div class="chip-row" data-chip-group="imageTriggers" style="margin-top:var(--space-2)">
+              <button type="button" class="chip" data-value="resume">简历</button>
+              <button type="button" class="chip is-active" data-value="phone">手机号</button>
+              <button type="button" class="chip is-active" data-value="wechat">微信</button>
+            </div>
+            <span class="field-hint" style="margin-top:var(--space-2)">上传 1 张 PNG/JPEG（最大 8MB）。实际拿到上面勾选的信息后（无论是助手主动要到、还是候选人主动给的），先回复候选人，再通过 BOSS 聊天自动发送一次；未配置或发送失败不影响主流程。上传 / 删除立即生效，触发条件随「保存设置」生效。</span>
           </div>
 
           <div class="banner banner-info" style="margin-top:var(--space-4)">
@@ -1409,8 +1415,8 @@
       var d = recommendFilterDefaults();
       var f = (rf && typeof rf === "object") ? rf : d;
       // 1) 先复位:清空所有 recommend_filters chip 组的 is-active、清空 kw-tag、复位 age/textarea/checkbox。
-      //    排除 actions 组(跟进动作走 sourcing_customization 独立 store,不归 recommend_filters)。
-      document.querySelectorAll('[data-chip-group]:not([data-chip-group="actions"]) .chip.is-active')
+      //    排除 actions / imageTriggers 组(走 sourcing_customization 独立 store,不归 recommend_filters)。
+      document.querySelectorAll('[data-chip-group]:not([data-chip-group="actions"]):not([data-chip-group="imageTriggers"]) .chip.is-active')
         .forEach(function (c) { c.classList.remove("is-active"); });
       clearKwField("cityKwField");
       clearKwField("positionKwField");

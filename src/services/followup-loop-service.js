@@ -2190,6 +2190,7 @@ class FollowupLoopService {
       await this.#sendFollowupImageAfterContact({
         runId,
         jobKey,
+        jobContext,
         encryptUid,
         candidateId,
         candidateName,
@@ -2212,15 +2213,29 @@ class FollowupLoopService {
   async #sendFollowupImageAfterContact({
     runId,
     jobKey,
+    jobContext = null,
     encryptUid,
     candidateId,
     candidateName,
     phoneValue,
     wechatValue,
+    resumeValue = '',
     runner,
     stage
   }) {
-    if (!this.followupImageService || !jobKey || !encryptUid || (!phoneValue && !wechatValue)) {
+    const collectedTypes = [
+      ...(resumeValue ? ['resume'] : []),
+      ...(phoneValue ? ['phone'] : []),
+      ...(wechatValue ? ['wechat'] : [])
+    ];
+    if (!this.followupImageService || !jobKey || !encryptUid || collectedTypes.length === 0) {
+      return;
+    }
+
+    // 按岗位配置的触发条件过滤:本次拿到的信息类型命中配置才发图。
+    // 未配置时沿用历史默认 phone/wechat(简历触发是新增项,需显式勾选)。
+    const sendTriggers = resolveFollowupImageSendTriggers(jobContext);
+    if (!collectedTypes.some((type) => sendTriggers.includes(type))) {
       return;
     }
 
@@ -2248,10 +2263,7 @@ class FollowupLoopService {
           jobKey,
           bossEncryptGeekId: encryptUid,
           candidateName,
-          collectedTypes: [
-            ...(phoneValue ? ['phone'] : []),
-            ...(wechatValue ? ['wechat'] : [])
-          ]
+          collectedTypes
         }
       });
       return;
@@ -2939,6 +2951,22 @@ class FollowupLoopService {
     // Step 7: Close resume detail page after successful download
     await this.#waitBeforeClosingResumePreview();
     await this.#closeResumeDetailSafe(runId, encryptUid, runner);
+
+    // Step 8: 配置了「拿到简历后发图」时,回到聊天窗口补发跟进图片。
+    // claimSend 保证同一候选人只发一次,与 phone/wechat 触发互不重复。
+    await this.#sendFollowupImageAfterContact({
+      runId,
+      jobKey,
+      jobContext,
+      encryptUid,
+      candidateId,
+      candidateName,
+      phoneValue: '',
+      wechatValue: '',
+      resumeValue: downloadResult?.fileName || fileName,
+      runner,
+      stage: 'followup_loop'
+    });
   }
 
   async #executeSendMessage({ runId, jobKey, encryptUid, candidateName, candidateId, text, stats, runner }) {
@@ -4007,6 +4035,23 @@ function extractExpectedCity(expectText) {
   }
 
   return normalized.split(/\s+/)[0] || '';
+}
+
+// 解析岗位配置的自动发图触发条件(sourcing_customization.followupImageSendTriggers)。
+// SQLite 读回是 JSON 字符串;未配置(undefined/null/解析失败)沿用历史默认 phone/wechat;
+// 显式空数组表示用户关闭了所有触发条件。
+function resolveFollowupImageSendTriggers(jobContext) {
+  let customization = jobContext?.sourcing_customization ?? jobContext?.sourcingCustomization ?? null;
+  if (typeof customization === 'string') {
+    try {
+      customization = JSON.parse(customization);
+    } catch (_) {
+      customization = null;
+    }
+  }
+  const triggers = customization?.followupImageSendTriggers;
+  if (!Array.isArray(triggers)) return ['phone', 'wechat'];
+  return triggers.filter((t) => t === 'resume' || t === 'phone' || t === 'wechat');
 }
 
 function localDateKey(referenceDate = new Date()) {

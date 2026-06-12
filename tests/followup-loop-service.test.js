@@ -2782,6 +2782,46 @@ test('FollowupLoopService sends configured followup image once after contact col
   assert.ok(agentService.actions.some((a) => a.actionType === 'followup_image_sent'));
 });
 
+test('FollowupLoopService 发图触发条件:配置只勾「简历」时拿到电话不发图', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '宋青书', dataId: 'img-trigger', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'img-trigger': { ok: true, messages: [{ from: '宋青书', type: 'text', text: '电话 13988887777', time: '10:30' }] }
+    },
+    contactExchangeStates: {
+      'img-trigger': {
+        ok: true,
+        phone: { found: true, collected: true, value: '13988887777' },
+        wechat: { found: true, collected: false, value: '' }
+      }
+    }
+  });
+  const agentService = createMockAgentService();
+  const baseContext = agentService._getJobNanobotContext;
+  agentService._getJobNanobotContext = async (jobKey) => ({
+    ...(await baseContext.call(agentService, jobKey)),
+    sourcingCustomization: { followupImageSendTriggers: ['resume'] }
+  });
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'already collected' }]),
+    followupImageService: {
+      async getImageForJobKey() {
+        throw new Error('should_not_lookup_image_when_trigger_not_hit');
+      }
+    },
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 605, jobKey: 'test-job' });
+  assert.equal(result.ok, true);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatImage'), false);
+});
+
 test('FollowupLoopService records unknown_after_click when image click is unverified', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
