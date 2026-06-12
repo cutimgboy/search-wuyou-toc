@@ -2835,8 +2835,10 @@ class FollowupLoopService {
     }
 
     // Step 3: Download the PDF
+    // 按日期/岗位分文件夹:resumes/<YYYY-MM-DD>/<jobKey>/<file>,方便按天按岗位翻找。
     const fileName = `${candidateName}_${encryptUid}.pdf`;
-    const outputPath = path.join(this.resumesRoot, jobKey, fileName);
+    const resumeDateKey = localDateKey();
+    const outputPath = path.join(this.resumesRoot, resumeDateKey, jobKey, fileName);
     let downloadResult;
     try {
       downloadResult = await runner.resumeDownload({ runId, outputPath });
@@ -2880,7 +2882,7 @@ class FollowupLoopService {
         bossAttachmentId,
         fileName: downloadResult?.fileName || fileName,
         sha256: downloadResult?.sha256 || null,
-        storedPath: `resumes/${jobKey}/${fileName}`,
+        storedPath: `resumes/${resumeDateKey}/${jobKey}/${fileName}`,
         status: 'downloaded'
       });
     } catch (error) {
@@ -2898,7 +2900,7 @@ class FollowupLoopService {
         dedupeKey: `resume-download:${candidateId || encryptUid}:${bossAttachmentId || runId}`,
         jobKey,
         bossEncryptGeekId: encryptUid,
-        payload: { storedPath: `resumes/${jobKey}/${fileName}`, source: 'deterministic_loop' }
+        payload: { storedPath: `resumes/${resumeDateKey}/${jobKey}/${fileName}`, source: 'deterministic_loop' }
       });
     } catch (error) {
       // Non-fatal
@@ -2914,7 +2916,7 @@ class FollowupLoopService {
       payload: {
         encryptUid,
         candidateName,
-        storedPath: `resumes/${jobKey}/${fileName}`,
+        storedPath: `resumes/${resumeDateKey}/${jobKey}/${fileName}`,
         sha256: downloadResult?.sha256 || null
       }
     });
@@ -4005,6 +4007,13 @@ function extractExpectedCity(expectText) {
   }
 
   return normalized.split(/\s+/)[0] || '';
+}
+
+function localDateKey(referenceDate = new Date()) {
+  const yyyy = referenceDate.getFullYear();
+  const mm = String(referenceDate.getMonth() + 1).padStart(2, '0');
+  const dd = String(referenceDate.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
 }
 
 function extractSchoolName(educationItems) {

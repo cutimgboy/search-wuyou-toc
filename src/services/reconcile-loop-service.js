@@ -593,7 +593,8 @@ class ReconcileLoopService {
     // fetch PDF。文件名与 followup-loop 完全对齐(<name>_<encryptUid>.pdf),sha256
     // dedup 才能命中。
     const fileName = `${candidateName}_${encryptUid}.pdf`;
-    const outputPath = path.join(this.resumesRoot, jobKey, fileName);
+    // 按日期/岗位分文件夹:resumes/<YYYY-MM-DD>/<jobKey>/<file>,方便按天按岗位翻找。
+    const outputPath = path.join(this.resumesRoot, runDateKey, jobKey, fileName);
     let downloadResult;
     let downloadFailed = false;
     try {
@@ -657,7 +658,7 @@ class ReconcileLoopService {
           bossAttachmentId,
           fileName: downloadResult.fileName || fileName,
           sha256: downloadResult.sha256 || null,
-          storedPath: `${RESUMES_DIR}/${jobKey}/${fileName}`,
+          storedPath: `${RESUMES_DIR}/${runDateKey}/${jobKey}/${fileName}`,
           status: 'downloaded'
         });
         stats.attachmentRecorded += 1;
@@ -682,7 +683,7 @@ class ReconcileLoopService {
           jobKey,
           bossEncryptGeekId: encryptUid,
           payload: {
-            storedPath: `${RESUMES_DIR}/${jobKey}/${fileName}`,
+            storedPath: `${RESUMES_DIR}/${runDateKey}/${jobKey}/${fileName}`,
             source: 'end_of_day_reconcile',
             runDate: runDateKey
           }
