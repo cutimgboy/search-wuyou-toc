@@ -3422,6 +3422,16 @@
     });
   }
 
+  function collectApplicableDaysFromChips() {
+    const days = [false, false, false, false, false, false, false];
+    $$('.day-chip').forEach((chip) => {
+      const dow = Number(chip.dataset.day);
+      if (!Number.isInteger(dow) || dow < 0 || dow > 6) return;
+      days[dow] = chip.getAttribute('aria-pressed') === 'true';
+    });
+    return days;
+  }
+
   function collectPlanSlotPayload({ jobs }) {
     const startMinute = parsePlanTime($('#startTime')?.value);
     const endMinute = parsePlanTime($('#endTime')?.value);
@@ -3469,7 +3479,7 @@
       slotType: 'greeting',
       startMinute,
       endMinute,
-      applicableDays: $$('.day-chip').map((chip) => chip.getAttribute('aria-pressed') === 'true'),
+      applicableDays: collectApplicableDaysFromChips(),
       jobs: slotJobs,
       metadata: {
         source: 'toc-plan-page',

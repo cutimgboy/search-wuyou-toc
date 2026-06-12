@@ -467,6 +467,16 @@ test('TOC plan page saves work window and daily limit to the real plan API', () 
 });
 
 
+
+test('TOC plan weekday chips are saved by data-day index instead of DOM order', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const collectSection = apiScript.slice(apiScript.indexOf('function collectPlanSlotPayload'), apiScript.indexOf('function parsePlanTime'));
+
+  assert.ok(collectSection.includes('collectApplicableDaysFromChips()'));
+  assert.ok(apiScript.includes('Number(chip.dataset.day)'));
+  assert.ok(!collectSection.includes("applicableDays: $$('.day-chip').map((chip) => chip.getAttribute('aria-pressed') === 'true')"));
+});
+
 test('TOC plan per-job allocation is capped by the chosen daily limit', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const planSection = apiScript.slice(apiScript.indexOf('function collectPlanSlotPayload'), apiScript.indexOf('function parsePlanTime'));

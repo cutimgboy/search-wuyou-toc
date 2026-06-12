@@ -381,6 +381,43 @@ class TocAutomationService {
 
     const already = await this.repository.findSlotRunForDate(slot.id, runDate);
     if (already) {
+      const existingSnapshot = safeJson(already.snapshot, {});
+      if (!this.#isSlotRunSnapshotComplete(existingSnapshot)) {
+        const resumeJobs = await this.#buildRunnableSlotJobsFromSnapshot({ snapshot: existingSnapshot });
+        if (resumeJobs.items?.length) {
+          const firstJob = resumeJobs.items[0];
+          const firstStarted = await this.startSourceOnce({
+            jobKey: firstJob.job.job_key,
+            targetCount: this.#remainingTargetForSlotJob(firstJob),
+            planSlotRunId: already.id,
+            reason: 'plan_tick',
+            inboxPreemptEnabled: true
+          });
+
+          const finished = this.#finishSlotJobsSequentially({
+            slot,
+            slotRun: already,
+            snapshot: {
+              ...existingSnapshot,
+              resumedAt: now.toISOString()
+            },
+            runnableJobs: resumeJobs.items,
+            firstStarted,
+            now
+          });
+
+          return {
+            ok: true,
+            handled: true,
+            reason: 'slot_resumed',
+            runId: firstStarted.runId,
+            slotRunId: already.id,
+            jobKey: firstJob.job.job_key,
+            finished
+          };
+        }
+      }
+
       if (already.status === 'running') {
         return { ok: true, handled: false, reason: 'slot_already_handled', slotRunId: already.id };
       }
@@ -477,6 +514,41 @@ class TocAutomationService {
     return { items };
   }
 
+  async #buildRunnableSlotJobsFromSnapshot({ snapshot }) {
+    const snapshotJobs = Array.isArray(snapshot?.jobs) ? snapshot.jobs : [];
+    const items = [];
+    for (const snapshotJob of snapshotJobs) {
+      if (this.#isSlotRunSnapshotJobComplete(snapshotJob)) continue;
+      const job = await this.repository.findJobById(snapshotJob.job_id);
+      if (!job) continue;
+      const targetCount = Number.isFinite(Number(snapshotJob.targetCount)) ? Number(snapshotJob.targetCount) : null;
+      const allocation = Number.isFinite(Number(snapshotJob.allocation)) ? Number(snapshotJob.allocation) : null;
+      const remainingTarget = Number.isFinite(Number(snapshotJob.remainingTarget))
+        ? Math.max(0, Math.round(Number(snapshotJob.remainingTarget)))
+        : null;
+      const resumeCumulativeGreeted = Number.isFinite(Number(snapshotJob.cumulativeGreeted))
+        ? Math.max(0, Math.round(Number(snapshotJob.cumulativeGreeted)))
+        : targetCount !== null && remainingTarget !== null
+          ? Math.max(0, targetCount - remainingTarget)
+          : 0;
+      const effectiveRemainingTarget = remainingTarget !== null
+        ? remainingTarget
+        : targetCount === null
+          ? null
+          : Math.max(0, targetCount - resumeCumulativeGreeted);
+      if (targetCount !== null && effectiveRemainingTarget <= 0) continue;
+      items.push({
+        job,
+        allocation,
+        targetCount,
+        resumeCumulativeGreeted,
+        resumeSegments: Array.isArray(snapshotJob.segments) ? snapshotJob.segments.slice() : [],
+        resumeRemainingTarget: effectiveRemainingTarget
+      });
+    }
+    return { items };
+  }
+
   #buildSlotRunSnapshot({ slot, runnableJobs, now }) {
     const first = runnableJobs[0];
     return {
@@ -505,9 +577,11 @@ class TocAutomationService {
       for (let index = 0; index < runnableJobs.length; index += 1) {
         const item = runnableJobs[index];
         const targetCount = Number.isFinite(Number(item.targetCount)) ? Number(item.targetCount) : null;
-        let completedGreeted = 0;
+        let completedGreeted = Number.isFinite(Number(item.resumeCumulativeGreeted))
+          ? Math.max(0, Math.round(Number(item.resumeCumulativeGreeted)))
+          : 0;
         let started = index === 0 ? firstStarted : null;
-        const segments = [];
+        const segments = Array.isArray(item.resumeSegments) ? item.resumeSegments.slice() : [];
         let residualBadge = 0;
         let result = null;
 
@@ -518,7 +592,7 @@ class TocAutomationService {
           if (!started) {
             started = await this.startSourceOnce({
               jobKey: item.job.job_key,
-              targetCount: remainingTarget,
+              targetCount: this.#remainingTargetForSlotJob({ ...item, resumeCumulativeGreeted: completedGreeted }),
               planSlotRunId: slotRun.id,
               reason: 'plan_tick',
               inboxPreemptEnabled: true
@@ -634,6 +708,37 @@ class TocAutomationService {
         Number(job.job_id) === Number(jobId) ? { ...job, ...patch } : job
       ))
     };
+  }
+
+  #remainingTargetForSlotJob(item) {
+    if (Number.isFinite(Number(item?.resumeRemainingTarget))) {
+      return Math.max(0, Math.round(Number(item.resumeRemainingTarget)));
+    }
+    const targetCount = Number.isFinite(Number(item?.targetCount)) ? Number(item.targetCount) : null;
+    if (targetCount === null) return null;
+    const completedGreeted = Number.isFinite(Number(item?.resumeCumulativeGreeted))
+      ? Math.max(0, Math.round(Number(item.resumeCumulativeGreeted)))
+      : 0;
+    return Math.max(0, targetCount - completedGreeted);
+  }
+
+  #isSlotRunSnapshotComplete(snapshot) {
+    const jobs = Array.isArray(snapshot?.jobs) ? snapshot.jobs : [];
+    if (!jobs.length) return false;
+    return jobs.every((job) => this.#isSlotRunSnapshotJobComplete(job));
+  }
+
+  #isSlotRunSnapshotJobComplete(job) {
+    if (!job || job.status !== 'completed') return false;
+    const targetCount = Number.isFinite(Number(job.targetCount)) ? Number(job.targetCount) : null;
+    if (targetCount === null) return true;
+    if (Number.isFinite(Number(job.remainingTarget))) {
+      return Number(job.remainingTarget) <= 0;
+    }
+    if (Number.isFinite(Number(job.cumulativeGreeted))) {
+      return Number(job.cumulativeGreeted) >= targetCount;
+    }
+    return true;
   }
 
 

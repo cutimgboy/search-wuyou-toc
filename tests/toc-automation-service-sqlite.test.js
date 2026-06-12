@@ -227,6 +227,108 @@ test('TocAutomationService SQLite plan tick runs the current slot once per day',
 });
 
 
+
+test('TocAutomationService SQLite plan tick resumes an unfinished slot run instead of treating it handled', async () => {
+  const scriptedSourceCalls = [];
+  let sourceSegment = 0;
+  const sourceLoopService = {
+    async run(payload) {
+      scriptedSourceCalls.push(payload);
+      sourceSegment += 1;
+      if (sourceSegment === 1) {
+        return { ok: false, reason: 'manual_stopped', stats: { greeted: 2, achievedCount: 2 } };
+      }
+      return { ok: true, stats: { greeted: Number(payload.targetCount), achievedCount: Number(payload.targetCount) } };
+    }
+  };
+
+  await withAutomation(async ({ pool, jobs, plan, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 7, position: 0 }]
+    });
+
+    const first = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(first.handled, true);
+    await first.finished;
+
+    const afterStop = await pool.query('select status, snapshot from plan_slot_runs');
+    assert.equal(afterStop.rows[0].status, 'completed');
+    const stoppedSnapshot = JSON.parse(afterStop.rows[0].snapshot);
+    assert.equal(stoppedSnapshot.jobs[0].status, 'skipped');
+    assert.equal(stoppedSnapshot.jobs[0].cumulativeGreeted, 2);
+    assert.equal(stoppedSnapshot.jobs[0].remainingTarget, 5);
+
+    const second = await automation.tick(new Date('2026-06-02T10:30:00+08:00'));
+    assert.equal(second.handled, true);
+    assert.equal(second.reason, 'slot_resumed');
+    await second.finished;
+
+    assert.deepEqual(scriptedSourceCalls.map((call) => call.targetCount), [7, 5]);
+    const finalRows = await pool.query('select count(*) as c from plan_slot_runs');
+    assert.equal(Number(finalRows.rows[0].c), 1);
+    const slotRuns = await pool.query('select status, snapshot from plan_slot_runs');
+    const finalSnapshot = JSON.parse(slotRuns.rows[0].snapshot);
+    assert.equal(finalSnapshot.jobs[0].status, 'completed');
+    assert.equal(finalSnapshot.jobs[0].cumulativeGreeted, 7);
+    assert.equal(finalSnapshot.jobs[0].remainingTarget, 0);
+    assert.deepEqual(finalSnapshot.jobs[0].segments.map((segment) => segment.greeted), [2, 5]);
+  }, { sourceLoopService });
+});
+
+test('TocAutomationService SQLite plan tick recovers a stale running slot_run when no source run is active', async () => {
+  await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    const slot = await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 6, position: 0 }]
+    });
+    const staleSnapshot = {
+      source: 'toc-plan-runner',
+      slotType: 'greeting',
+      jobId: 1,
+      jobKey: 'boss:job-a',
+      allocation: 6,
+      targetCount: 6,
+      startedAt: '2026-06-02T10:05:00+08:00',
+      jobs: [{ job_id: 1, job_key: 'boss:job-a', allocation: 6, targetCount: 6, status: 'running', cumulativeGreeted: 1, remainingTarget: 5 }]
+    };
+    await pool.query(
+      `insert into plan_slot_runs (slot_id, plan_id, run_date, status, snapshot, started_at)
+       values ($1, $2, $3, 'running', $4, $5)`,
+      [slot.id, planRow.id, '2026-06-02', JSON.stringify(staleSnapshot), '2026-06-02T10:05:00+08:00']
+    );
+
+    const resumed = await automation.tick(new Date('2026-06-02T10:20:00+08:00'));
+    assert.equal(resumed.handled, true);
+    assert.equal(resumed.reason, 'slot_resumed');
+    await resumed.finished;
+
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(sourceCalls[0].targetCount, 5);
+    const slotRuns = await pool.query('select status, snapshot from plan_slot_runs');
+    assert.equal(slotRuns.rows[0].status, 'completed');
+    const finalSnapshot = JSON.parse(slotRuns.rows[0].snapshot);
+    assert.equal(finalSnapshot.jobs[0].cumulativeGreeted, 6);
+    assert.equal(finalSnapshot.jobs[0].remainingTarget, 0);
+  });
+});
+
 test('TocAutomationService SQLite plan tick runs every allocated job in position order', async () => {
   await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
     await jobs.upsertJobsBatch({
