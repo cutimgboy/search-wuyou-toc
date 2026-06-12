@@ -426,3 +426,105 @@ test('CandidateService SQLite daily report stats exclude yesterday activity', as
     assert.equal(stats.newCandidates, 1);
   });
 });
+
+test('AgentService SQLite recordPersonContact stores exchanged phone and wechat', async () => {
+  await withServices(async ({ pool, agentService }) => {
+    const run = await agentService.createRun({
+      runKey: 'inbox_drain:auto:1',
+      jobKey: 'boss:job-a',
+      mode: 'inbox_drain'
+    });
+    const candidateWrite = await agentService.upsertCandidate({
+      runId: run.id,
+      eventId: 'candidate:contact',
+      occurredAt: '2026-06-12T14:00:00.000Z',
+      jobKey: 'boss:job-a',
+      bossEncryptGeekId: 'geek-yu',
+      name: '于先生',
+      status: 'discovered'
+    });
+    assert.ok(candidateWrite.candidateId);
+
+    // 真实回归:C 端 followup-loop 拿到候选人手机号后落库(此前 PG-only SQL 抛
+    // unrecognized token ":",电话静默丢失,只留 followup_loop_warning)。
+    const saved = await agentService.recordPersonContact({
+      bossEncryptGeekId: 'geek-yu',
+      phone: '13800001111',
+      occurredAt: '2026-06-12T14:15:00.000Z'
+    });
+    assert.equal(saved.ok, true);
+    assert.equal(saved.phone, '13800001111');
+    assert.equal(saved.phoneCollectedAt, '2026-06-12T14:15:00.000Z');
+
+    // 已有电话不被空值覆盖;补充微信时 phone_collected_at 保持首采时间
+    const savedWechat = await agentService.recordPersonContact({
+      bossEncryptGeekId: 'geek-yu',
+      wechat: 'yu-wechat-1',
+      occurredAt: '2026-06-12T14:20:00.000Z'
+    });
+    assert.equal(savedWechat.ok, true);
+    assert.equal(savedWechat.phone, '13800001111');
+    assert.equal(savedWechat.wechat, 'yu-wechat-1');
+    assert.equal(savedWechat.phoneCollectedAt, '2026-06-12T14:15:00.000Z');
+    assert.equal(savedWechat.wechatCollectedAt, '2026-06-12T14:20:00.000Z');
+
+    const row = await pool.query('select phone, wechat from people where boss_encrypt_geek_id = $1', ['geek-yu']);
+    assert.equal(row.rows[0].phone, '13800001111');
+    assert.equal(row.rows[0].wechat, 'yu-wechat-1');
+
+    const missing = await agentService.recordPersonContact({
+      bossEncryptGeekId: 'geek-none',
+      phone: '139'
+    });
+    assert.equal(missing.ok, false);
+    assert.equal(missing.reason, 'person_not_found');
+  });
+});
+
+test('AgentService SQLite markGuardUnsuitable flips guard status without PG-only SQL', async () => {
+  await withServices(async ({ pool, agentService }) => {
+    const run = await agentService.createRun({
+      runKey: 'source:boss:job-a:guard',
+      jobKey: 'boss:job-a',
+      mode: 'source'
+    });
+    const candidateWrite = await agentService.upsertCandidate({
+      runId: run.id,
+      eventId: 'candidate:guard',
+      occurredAt: '2026-06-12T14:00:00.000Z',
+      jobKey: 'boss:job-a',
+      bossEncryptGeekId: 'geek-guard',
+      name: '李四',
+      status: 'discovered'
+    });
+
+    const marked = await agentService.markGuardUnsuitable({
+      jobKey: 'boss:job-a',
+      bossEncryptGeekId: 'geek-guard',
+      reason: 'resume_stage_unfit',
+      runId: run.id,
+      eventId: 'guard:1'
+    });
+    assert.equal(marked.ok, true);
+    assert.equal(marked.updated, 1);
+
+    const row = await pool.query(
+      'select guard_status, notes from job_candidates where id = $1',
+      [candidateWrite.candidateId]
+    );
+    assert.equal(row.rows[0].guard_status, 'unsuitable');
+    assert.equal(row.rows[0].notes, 'resume_stage_unfit');
+  });
+});
+
+test('AgentService SQLite pauseSourceSchedulesForDay no-ops without scheduled_jobs table', async () => {
+  await withServices(async ({ agentService }) => {
+    const result = await agentService.pauseSourceSchedulesForDay({
+      hrAccountId: null,
+      reason: 'boss_chat_quota_exhausted'
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.updatedCount, 0);
+    assert.ok(result.blockedUntil);
+  });
+});

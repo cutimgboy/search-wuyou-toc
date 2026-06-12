@@ -747,7 +747,7 @@ class AgentService {
         update job_candidates
         set guard_status = 'unsuitable',
             notes = coalesce($2, notes),
-            updated_at = now()
+            updated_at = current_timestamp
         where id = $1
       `,
       [resolvedId, reason || null]
@@ -1070,6 +1070,12 @@ class AgentService {
   async pauseSourceSchedulesForDay({ hrAccountId, reason = 'boss_chat_quota_exhausted', blockedUntil, details = {} } = {}) {
     const effectiveBlockedUntil = blockedUntil || nextLocalDayStartIso();
     const updatedAt = new Date().toISOString();
+
+    // C 端 SQLite 没有 scheduled_jobs 表(排班走 recruitment_plans,配额门控在
+    // toc-automation 层),这里直接成功返回,避免配额耗尽路径抛 no such table。
+    if (this.isSqlite) {
+      return { ok: true, updatedCount: 0, blockedUntil: effectiveBlockedUntil };
+    }
 
     const result = await this.pool.query(
       `
@@ -2101,7 +2107,29 @@ class AgentService {
       return { ok: false, reason: 'no_contact_value' };
     }
     const timestamp = occurredAt || new Date().toISOString();
-    const result = await this.pool.query(
+    // SQLite(C 端)不认 ::text/::timestamptz cast 与 now() —— 该方法漏掉 sqlite 分支时,
+    // followup-loop 落联系方式会整体进 catch:电话/微信丢失、collected 动作不记、跟进图不发。
+    const result = this.isSqlite
+      ? await this.pool.query(
+        `
+          update people
+          set phone = case when $2 is not null and $2 <> '' then $2 else phone end,
+              phone_collected_at = case
+                when $2 is not null and $2 <> '' and phone_collected_at is null then $4
+                else phone_collected_at
+              end,
+              wechat = case when $3 is not null and $3 <> '' then $3 else wechat end,
+              wechat_collected_at = case
+                when $3 is not null and $3 <> '' and wechat_collected_at is null then $4
+                else wechat_collected_at
+              end,
+              updated_at = current_timestamp
+          where boss_encrypt_geek_id = $1
+          returning id, phone, wechat, phone_collected_at as "phoneCollectedAt", wechat_collected_at as "wechatCollectedAt"
+        `,
+        [bossEncryptGeekId, hasPhone ? phone.trim() : null, hasWechat ? wechat.trim() : null, timestamp]
+      )
+      : await this.pool.query(
       `
         update people
         set phone = case when $2::text is not null and $2::text <> '' then $2 else phone end,
@@ -2119,7 +2147,7 @@ class AgentService {
         returning id, phone, wechat, phone_collected_at as "phoneCollectedAt", wechat_collected_at as "wechatCollectedAt"
       `,
       [bossEncryptGeekId, hasPhone ? phone.trim() : null, hasWechat ? wechat.trim() : null, timestamp]
-    );
+      );
     if (!result.rows[0]) {
       return { ok: false, reason: 'person_not_found' };
     }
