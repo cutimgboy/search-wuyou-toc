@@ -215,7 +215,16 @@
       open: '招聘中', active: '招聘中', verifying: '待确认', login_required: '需登录', paused: '已暂停', closed: '已关闭', offline: 'BOSS 已下线',
       running: '运行中', completed: '已完成', failed: '失败', stopped: '已停止', pending: '等待中',
       discovered: '待处理', skipped: '已跳过',
-      greeted: '已打招呼', responded: '已回复', resume_requested: '已要简历', resume_received: '已收简历', resume_downloaded: '简历已下载', new: '新候选人'
+      greeted: '已打招呼', responded: '已回复', resume_requested: '已要简历', resume_received: '已收简历', resume_downloaded: '简历已下载', new: '新候选人',
+      resume_request_sent: '已发送索简历消息',
+      greet_sent: '已发送招呼',
+      manual_takeover: '转人工处理',
+      followup_sent: '已发送跟进消息',
+      exchange_phone_sent: '已点击换电话',
+      exchange_wechat_sent: '已点击换微信',
+      exchange_phone_collected: '已收集手机号',
+      exchange_wechat_collected: '已收集微信号',
+      contact_request_consent_accepted: '已同意交换联系方式'
     };
     return map[status] || status || '未知';
   }

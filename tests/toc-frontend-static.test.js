@@ -683,6 +683,15 @@ test('TOC candidate detail timeline renders real records with prototype bubble l
   assert.ok(!detailSection.includes('class="msg system"><span class="msg-time"'), 'hydrated records must not collapse to the placeholder system-row style');
 });
 
+test('TOC candidate detail timeline renders BOSS exchange action labels in Chinese', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+
+  assert.ok(apiScript.includes("exchange_phone_sent: '已点击换电话'"), 'exchange_phone_sent must not be shown as raw English');
+  assert.ok(apiScript.includes("exchange_wechat_sent: '已点击换微信'"), 'exchange_wechat_sent must not be shown as raw English');
+  assert.ok(apiScript.includes("exchange_phone_collected: '已收集手机号'"), 'phone collection should have a Chinese timeline label');
+  assert.ok(apiScript.includes("exchange_wechat_collected: '已收集微信号'"), 'wechat collection should have a Chinese timeline label');
+});
+
 test('TOC candidate detail pager navigates through real candidate ids', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const detailSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidateDetail'), apiScript.indexOf('function hydrateOnboarding'));

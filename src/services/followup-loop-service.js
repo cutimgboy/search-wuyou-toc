@@ -794,7 +794,7 @@ class FollowupLoopService {
     // 不点这里的话,LLM 会把卡片文字"想要和您交换微信"当成聊天上下文,生成"同意"
     // 作为聊天文本发出去(用户实际反馈过这个 bug)。点完后,后续 step 2d 的
     // inspectContactExchangeState 会探到 collected=true,#persistExchangedContacts 落库。
-    await this.#handleContactRequestConsentIfNeeded({ runId, encryptUid, candidateName: thread.name, stats, runner, interactionTypes });
+    const contactConsentResult = await this.#handleContactRequestConsentIfNeeded({ runId, encryptUid, candidateName: thread.name, stats, runner, interactionTypes });
 
     let resumePanel = null;
     try {
@@ -814,6 +814,14 @@ class FollowupLoopService {
         phoneValue: normalizeContactValue(exchangeState?.phone?.value, 'phone'),
         wechatValue: normalizeContactValue(exchangeState?.wechat?.value, 'wechat')
       };
+    } catch (_) { /* non-fatal: consent result below can still drive contact persistence */ }
+    if (contactConsentResult?.accepted && contactConsentResult?.contactType === 'phone' && !contactInfo.phone) {
+      contactInfo.phone = true;
+    }
+    if (contactConsentResult?.accepted && contactConsentResult?.contactType === 'wechat' && !contactInfo.wechat) {
+      contactInfo.wechat = true;
+    }
+    try {
       await this.#persistExchangedContacts({
         runId,
         jobKey,

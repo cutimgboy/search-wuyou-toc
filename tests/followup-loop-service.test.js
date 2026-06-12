@@ -36,6 +36,8 @@ function createMockBossCliRunner({
   attachmentStates = {},
   resumeRequestStates = {},
   consentStateMap = {},
+  contactConsentStateMap = {},
+  contactConsentAcceptResults = {},
   messageResults = {},
   resumePanels = {},
   previewMeta = {},
@@ -173,6 +175,22 @@ function createMockBossCliRunner({
     async acceptResumeConsent(opts) {
       calls.push({ command: 'acceptResumeConsent', ...opts });
       return { ok: true, accepted: true, source: 'notice_bar', attachmentAppeared: true };
+    },
+    async inspectContactRequestConsentState(opts) {
+      calls.push({ command: 'inspectContactRequestConsentState', ...opts });
+      const states = contactConsentStateMap || {};
+      return states[lastClickedDataId] || { ok: true, consentPending: false, source: null };
+    },
+    async acceptContactRequestConsent(opts) {
+      calls.push({ command: 'acceptContactRequestConsent', ...opts });
+      const results = contactConsentAcceptResults || {};
+      return results[lastClickedDataId] || {
+        ok: true,
+        accepted: true,
+        source: 'notice_bar',
+        contactType: 'phone',
+        exchangeCollected: true
+      };
     },
     async inspectContactExchangeState(opts) {
       calls.push({ command: 'inspectContactExchangeState', ...opts });
@@ -2615,6 +2633,60 @@ test('FollowupLoopService falls back to popover value read when message card sca
   const collectedAction = agentService.actions.find((a) => a.actionType === 'exchange_phone_collected');
   assert.ok(collectedAction, 'should record exchange_phone_collected action');
   assert.equal(collectedAction.payload.value, '15910405317');
+});
+
+test('FollowupLoopService persists phone after accepting contact consent when state lags', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '韩孟桀', dataId: 'consent-phone-0', index: 0, hasUnread: true }
+    ],
+    contactConsentStateMap: {
+      'consent-phone-0': { ok: true, consentPending: true, contactType: 'phone', source: 'notice_bar' }
+    },
+    contactConsentAcceptResults: {
+      'consent-phone-0': { ok: true, accepted: true, source: 'notice_bar', contactType: 'phone', exchangeCollected: true }
+    },
+    contactExchangeStates: {
+      'consent-phone-0': {
+        ok: true,
+        phone: { found: true, collected: false, value: '' },
+        wechat: { found: true, collected: false, value: '' }
+      }
+    },
+    exchangedContactValues: {
+      'consent-phone-0:phone': { ok: true, value: '15910405317', source: 'popover' }
+    },
+    messageResults: {
+      'consent-phone-0': {
+        ok: true,
+        messages: [{ from: '韩孟桀', type: 'text', text: '可以交换联系方式', time: '14:13' }]
+      }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'contact accepted' }]),
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({
+    runId: 604,
+    jobKey: 'test-job',
+    interactionTypes: ['exchange_phone']
+  });
+  assert.equal(result.ok, true);
+
+  assert.ok(bossCliRunner.calls.some((c) => c.command === 'acceptContactRequestConsent'));
+  assert.ok(bossCliRunner.calls.some((c) => c.command === 'inspectExchangedContactValue' && c.contactType === 'phone'));
+  assert.equal(agentService.contactUpdates.length, 1);
+  assert.equal(agentService.contactUpdates[0].phone, '15910405317');
+
+  const collectedAction = agentService.actions.find((a) => a.actionType === 'exchange_phone_collected');
+  assert.ok(collectedAction, 'should record exchange_phone_collected action after consent accept');
 });
 
 test('FollowupLoopService records no-image skip after actual contact value collection', async () => {
