@@ -3864,11 +3864,164 @@
     return `${h}:${m}`;
   }
 
+  // 运行事件类型 → [阶段, 标题, 状态] 的权威中文映射。与后端 recordEvent/recordAction
+  // 的 eventType 全集对齐(含 recordAction 的 `${actionType}_sent` 动态拼接集),新类型
+  // 未入表时落到下方启发式分支,最终兜底 readableEventType 也不再输出英文 Title Case。
+  const RUN_EVENT_TYPE_LABELS = {
+    // 寻源主流程
+    source_loop_started: ['寻源', '开始自动寻源', 'active'],
+    source_loop_completed: ['寻源', '寻源完成', 'ok'],
+    source_loop_stopped: ['寻源', '寻源已停止', 'skip'],
+    source_loop_failed: ['寻源', '寻源失败', 'error'],
+    source_loop_error: ['寻源', '寻源出现异常', 'error'],
+    source_loop_warning: ['寻源', '寻源提醒', 'info'],
+    source_loop_blocked: ['寻源', '寻源被限制，已暂停', 'error'],
+    source_loop_load_more: ['寻源', '加载更多推荐候选人', 'info'],
+    source_loop_inbox_preempted: ['寻源', '有新回复，先去处理', 'info'],
+    source_checkpoint: ['寻源', '寻源进行中', 'info'],
+    source_unfit_click_failed: ['寻源', '标记不合适失败', 'error'],
+    recommend_filters_applied: ['寻源', '已应用推荐筛选条件', 'ok'],
+    tag_filter_skipped: ['候选人', '标签不匹配，跳过', 'skip'],
+    // 候选人
+    candidate_card_read: ['候选人', '已读取候选人卡片', 'info'],
+    candidate_evaluated: ['AI', 'AI 已完成评估', 'ok'],
+    candidate_upserted: ['候选人', '候选人已记录', 'ok'],
+    candidate_skipped: ['候选人', '不合适，已跳过', 'skip'],
+    candidate_marked_unsuitable: ['候选人', '已标记不合适', 'skip'],
+    candidate_missing_identity: ['候选人', '候选人缺少身份，跳过', 'skip'],
+    candidate_db_dedup_skipped: ['候选人', '本地已处理，跳过', 'skip'],
+    candidate_already_chatting: ['候选人', '已沟通过，跳过', 'skip'],
+    candidate_dedup_check_failed: ['候选人', '候选人查重失败', 'error'],
+    candidate_list_prefilter_batch: ['候选人', '列表初筛完成', 'info'],
+    candidate_list_prefilter_skipped: ['候选人', '列表初筛不合适，跳过', 'skip'],
+    candidate_resume_stage_skipped: ['候选人', '简历规则不合适，跳过', 'skip'],
+    candidate_persist_failed: ['候选人', '候选人记录写入失败', 'error'],
+    candidate_skip_persist_failed: ['候选人', '跳过记录写入失败', 'error'],
+    candidate_guard_mark_failed: ['候选人', '候选人状态标记失败', 'error'],
+    // BOSS 动作(含 recordAction 的 actionType 直写)
+    greet_sent: ['动作', '已打招呼', 'ok'],
+    greet_confirmed_by_state: ['动作', '打招呼已确认', 'ok'],
+    greet_failed: ['动作', '打招呼失败', 'error'],
+    exchange_phone_sent: ['动作', '已发起换电话', 'ok'],
+    exchange_wechat_sent: ['动作', '已发起换微信', 'ok'],
+    exchange_phone_collected: ['动作', '已拿到候选人电话', 'ok'],
+    exchange_wechat_collected: ['动作', '已拿到候选人微信', 'ok'],
+    resume_request_sent: ['动作', '已发送简历请求', 'ok'],
+    resume_consent_accepted: ['动作', '简历授权已确认', 'ok'],
+    resume_downloaded: ['动作', '简历已下载', 'ok'],
+    resume_download_skipped: ['动作', '简历下载已跳过', 'skip'],
+    resume_detail_read: ['候选人', '已查看简历详情', 'ok'],
+    contact_request_consent_accepted: ['动作', '联系方式请求已通过', 'ok'],
+    contact_request_consent_skipped: ['动作', '联系方式请求未处理', 'skip'],
+    message_recorded: ['动作', '消息已记录', 'info'],
+    messages_synced: ['动作', '聊天记录已同步', 'info'],
+    attachment_discovered: ['动作', '发现简历附件', 'info'],
+    attachment_recorded: ['动作', '附件已记录', 'info'],
+    // 跟进图片
+    followup_image_sent: ['动作', '已发送跟进图片', 'ok'],
+    followup_image_failed: ['动作', '跟进图片发送失败', 'error'],
+    followup_image_skipped_no_image: ['动作', '未配置跟进图片，跳过', 'skip'],
+    followup_image_skipped_duplicate: ['动作', '跟进图片此前已发过，跳过', 'skip'],
+    followup_image_skipped_in_progress: ['动作', '跟进图片正在发送中，跳过', 'skip'],
+    followup_image_unknown_after_click: ['动作', '跟进图片已点发送，结果待确认', 'info'],
+    // 处理新回复(followup loop)
+    followup_loop_started: ['处理新回复', '开始处理新回复', 'active'],
+    followup_loop_completed: ['处理新回复', '新回复处理完成', 'ok'],
+    followup_loop_stopped: ['处理新回复', '已手动停止', 'skip'],
+    followup_loop_failed: ['处理新回复', '处理失败', 'error'],
+    followup_loop_error: ['处理新回复', '处理出现异常', 'error'],
+    followup_loop_warning: ['处理新回复', '处理提醒', 'info'],
+    followup_loop_empty: ['处理新回复', '没有需要处理的会话', 'info'],
+    followup_loop_threads_found: ['处理新回复', '发现待处理会话', 'info'],
+    followup_loop_job_filtered: ['处理新回复', '已按职位过滤会话', 'info'],
+    followup_loop_unread_filtered: ['处理新回复', '已按未读过滤会话', 'info'],
+    followup_checkpoint: ['处理新回复', '处理进行中', 'info'],
+    followup_filter_unfit: ['处理新回复', '筛选不合适，已标记', 'skip'],
+    followup_request_resume_blocked: ['处理新回复', '要简历被额度限制', 'skip'],
+    followup_skipped_no_engagement: ['处理新回复', '对方还没互动，先不打扰', 'skip'],
+    followup_skipped_nothing_to_do: ['处理新回复', '没有需要做的动作', 'skip'],
+    followup_unfit_click_failed: ['处理新回复', '标记不合适失败', 'error'],
+    inbox_drain_unknown_job_skipped: ['处理新回复', '未知职位会话，仅消红点', 'skip'],
+    // 复聊(与既有启发式文案一致)
+    rechat_phase_started: ['复聊', '开始复聊', 'active'],
+    rechat_queue_built: ['复聊', '复聊名单已生成', 'active'],
+    rechat_phase_completed: ['复聊', '复聊完成', 'ok'],
+    rechat_checkpoint: ['复聊', '复聊进行中', 'info'],
+    rechat_consecutive_skip: ['复聊', '已连续顶到上限，先停', 'skip'],
+    rechat_interactions_skipped_no_candidate_reply: ['复聊', '还没回的人只先顶一下，不催简历', 'skip'],
+    rechat_info_collected_skip: ['复聊', '已拿到信息，跳过', 'skip'],
+    rechat_filter_skipped: ['复聊', '筛选不匹配，跳过', 'skip'],
+    rechat_skipped_off_hours: ['复聊', '非活跃时段，暂不复聊', 'skip'],
+    rechat_daily_limit_reached: ['复聊', '今日复聊已到上限', 'skip'],
+    rechat_max_threads_reached: ['复聊', '本轮处理量已满，下次继续', 'skip'],
+    rechat_resume_not_downloaded: ['复聊', '简历还没到，稍后再看', 'skip'],
+    rechat_resume_attachment_not_ready: ['复聊', '简历还没到，稍后再看', 'skip'],
+    rechat_empty: ['复聊', '本轮没有需要复聊的人', 'info'],
+    rechat_error: ['复聊', '复聊执行异常', 'error'],
+    rechat_warning: ['复聊', '复聊提醒', 'info'],
+    // 对账
+    reconcile_loop_started: ['对账', '开始数据对账', 'active'],
+    reconcile_loop_completed: ['对账', '数据对账完成', 'ok'],
+    reconcile_loop_failed: ['对账', '数据对账失败', 'error'],
+    reconcile_loop_aborted: ['对账', '数据对账中止', 'skip'],
+    reconcile_loop_warning: ['对账', '对账提醒', 'info'],
+    reconcile_loop_label_loaded: ['对账', '对账标签页已加载', 'info'],
+    // 运行 / 排班
+    run_completed: ['完成', '运行完成', 'ok'],
+    run_failed: ['异常', '运行失败', 'error'],
+    run_stopped: ['停止', '已手动停止', 'skip'],
+    run_reaped: ['停止', '运行超时已回收', 'skip'],
+    phase_changed: ['进度', '进入下一阶段', 'info'],
+    schedule_triggered: ['排班', '排班已触发', 'active'],
+    jobs_batch_synced: ['职位', '职位已同步', 'ok'],
+    job_sync_requested: ['职位', '发起职位同步', 'active'],
+    plan_slot_job_started: ['排班', '开始执行排班职位', 'active'],
+    plan_inbox_drain_started: ['排班', '开始处理新回复', 'active'],
+    plan_inbox_drain_completed: ['排班', '新回复处理完成', 'ok'],
+    plan_reconcile_started: ['排班', '开始末段对账', 'active'],
+    plan_reconcile_completed: ['排班', '末段对账完成', 'ok'],
+    plan_terminal_absorb_started: ['排班', '开始收尾处理', 'active'],
+    plan_terminal_absorb_completed: ['排班', '收尾处理完成', 'ok'],
+    plan_postloop_badge_peek: ['排班', '检查未读红点', 'info'],
+    plan_quota_consume_skipped: ['排班', '今日额度已用，跳过', 'skip'],
+    // 数据上传
+    compute_use_push_succeeded: ['数据上传', '数据上传成功', 'ok'],
+    compute_use_push_skipped: ['数据上传', '数据上传未执行', 'info'],
+    portal_ingest_push_succeeded: ['数据上传', '数据上传成功', 'ok'],
+    portal_ingest_push_skipped: ['数据上传', '数据上传未执行', 'info'],
+    // 浏览器 / 执行通道 / 诊断
+    boss_overlay_dismissed: ['浏览器', '已关闭 BOSS 弹层', 'info'],
+    boss_cli_bind_started: ['浏览器', '连接 BOSS 页面', 'active'],
+    boss_cli_command_started: ['浏览器', '执行 BOSS 操作', 'active'],
+    boss_cli_command_succeeded: ['浏览器', 'BOSS 操作完成', 'ok'],
+    boss_cli_command_failed: ['浏览器', 'BOSS 操作失败', 'error'],
+    boss_cli_fallback_to_nanobot: ['浏览器', '切换备用执行通道', 'info'],
+    nanobot_stream: ['浏览器', '执行通道输出', 'info'],
+    context_snapshot_captured: ['诊断', '已保存现场快照', 'info'],
+    agent_exit_classified: ['诊断', '运行结束已归类', 'info']
+  };
+
+  function runEventIcon(kind) {
+    return kind === 'error' ? '!' : kind === 'skip' ? '–' : kind === 'active' ? '•' : '✓';
+  }
+
   function formatRunEventForTimeline(event = {}) {
     const type = String(event.event_type || event.eventType || event.type || 'event');
     const key = type.toLowerCase();
     const payload = parseRunEventPayload(event.payload);
-    const summary = summarizeRunEventPayload(payload, { eventMessage: event.message });
+    const summary = summarizeRunEventPayload(payload, { eventMessage: event.message, eventType: type });
+    const exact = RUN_EVENT_TYPE_LABELS[key];
+    if (exact) {
+      const [exactStage, exactTitle, exactKind] = exact;
+      return {
+        className: `is-${exactKind}`,
+        icon: runEventIcon(exactKind),
+        stage: exactStage,
+        title: exactTitle,
+        subtitle: summary.text || '暂无更多说明，可打开原始记录查看本机事件明细。',
+        reason: summary.reason
+      };
+    }
     let stage = '事件';
     let title = readableEventType(type);
     let kind = 'info';
@@ -3899,7 +4052,7 @@
       else if (key.includes('checkpoint') || key.includes('warning')) { rcTitle = '复聊进行中'; rcKind = 'info'; }
       return {
         className: `is-${rcKind}`,
-        icon: rcKind === 'error' ? '!' : rcKind === 'skip' ? '–' : rcKind === 'active' ? '•' : '✓',
+        icon: runEventIcon(rcKind),
         stage: rcStage,
         title: rcTitle,
         subtitle: summary.text || '暂无更多说明，可打开原始记录查看本机事件明细。',
@@ -3988,7 +4141,7 @@
     const subtitle = summary.text || '暂无更多说明，可打开原始记录查看本机事件明细。';
     return {
       className: `is-${kind}`,
-      icon: kind === 'error' ? '!' : kind === 'skip' ? '–' : kind === 'active' ? '•' : '✓',
+      icon: runEventIcon(kind),
       stage,
       title,
       subtitle,
@@ -4038,24 +4191,105 @@
     const facts = payload.facts && typeof payload.facts === 'object'
       ? Object.entries(payload.facts).filter(([, value]) => value !== null && value !== undefined && value !== '').slice(0, 3).map(([key, value]) => `${key}:${value}`).join('；')
       : '';
+    const eventType = firstText(context, ['eventType']);
     const parts = [];
     if (candidate) parts.push(`候选人：${candidate}`);
     if (job) parts.push(`职位：${job}`);
     if (action) parts.push(`动作：${readableActionTitle(action)}`);
-    if (status) parts.push(`结果：${status}`);
-    if (layer) parts.push(`层级：${layer}`);
-    if (source) parts.push(`来源：${source}`);
+    if (status) parts.push(`结果：${humanizeRunFieldValue(status)}`);
+    if (layer) parts.push(`层级：${humanizeRunFieldValue(layer)}`);
+    if (source) parts.push(`来源：${humanizeRunFieldValue(source)}`);
     if (count) parts.push(`数量：${count}`);
     if (hits) parts.push(`命中：${hits}`);
     if (facts) parts.push(`证据：${facts}`);
     const readableReason = humanizeRunReason(reason);
-    if (message) parts.push(message);
-    if (!message && eventMessage && !reasonFromMessage) parts.push(eventMessage);
+    const readableMessage = humanizeRunEventMessage(message, eventType);
+    const readableEventMessage = humanizeRunEventMessage(eventMessage, eventType);
+    if (readableMessage) parts.push(readableMessage);
+    if (!readableMessage && readableEventMessage && !reasonFromMessage) parts.push(readableEventMessage);
     if (readableReason && !parts.includes(readableReason)) parts.push(`原因：${readableReason}`);
     return {
       text: parts.slice(0, 4).join(' · '),
       reason: readableReason
     };
+  }
+
+  // 「来源 / 结果 / 层级」这类 payload 短字段的取值映射:后端写的是机器标识,
+  // 时间线上翻成人话;未收录的值原样保留(宁可露出技术词,不丢信息)。
+  function humanizeRunFieldValue(value = '') {
+    const labels = {
+      deterministic_loop: '自动流程',
+      llm: 'AI 判断',
+      ai: 'AI 判断',
+      rules: '规则判断',
+      manual: '手动操作',
+      fallback: '兜底策略',
+      cache: '历史结果',
+      cached: '历史结果',
+      fit: '合适',
+      unfit: '不合适',
+      uncertain: '待定',
+      success: '成功',
+      succeeded: '成功',
+      ok: '成功',
+      sent: '已发送',
+      confirmed: '已确认',
+      done: '完成',
+      completed: '完成',
+      failed: '失败',
+      error: '失败',
+      skipped: '已跳过',
+      skip: '已跳过',
+      pending: '待处理',
+      duplicated: '重复，已去重',
+      duplicate: '重复，已去重'
+    };
+    const key = String(value || '').trim().toLowerCase();
+    return labels[key] || String(value || '');
+  }
+
+  // 后端事件 message 是英文技术文案;高频模式翻成中文,与 eventType 同名的纯标识符
+  // message(recordAction 的 message=actionType)直接吞掉避免「中文标题 · 英文重复」。
+  // 未命中模式的 message 原样保留 —— 它通常携带错误细节,不能丢。
+  function humanizeRunEventMessage(value = '', eventType = '') {
+    const text = String(value || '').trim();
+    if (!text) return '';
+    if (/^[a-z0-9_]+$/i.test(text)) {
+      if (text.toLowerCase() === String(eventType || '').toLowerCase()) return '';
+      return humanizeRunReason(text);
+    }
+    const patterns = [
+      // 专属模式在前,泛化的 sent to / failed for 殿后,避免英文前缀被泛化模式截走。
+      [/^followup image sent to (.+)$/i, (m) => `已向「${m[1]}」发送跟进图片`],
+      [/^followup image send skipped \((.+?)\) for (.+)$/i, (m) => `「${m[2]}」的跟进图片未重复发送（${humanizeRunFieldValue(m[1])}）`],
+      [/^followup image send failed for (.+?): (.+)$/i, (m) => `向「${m[1]}」发送跟进图片失败：${m[2]}`],
+      [/^resume request failed for (.+?): (.+)$/i, (m) => `向「${m[1]}」要简历失败：${m[2]}`],
+      [/^reply send failed for (.+?): (.+)$/i, (m) => `回复「${m[1]}」失败：${m[2]}`],
+      [/^checkpoint after thread (\d+)$/i, (m) => `已处理 ${m[1]} 个会话`],
+      [/^re-chat checkpoint after thread (\d+)\/(\d+)$/i, (m) => `复聊进度 ${m[1]}/${m[2]} 个会话`],
+      [/^resume downloaded for (.+)$/i, (m) => `已下载「${m[1]}」的简历`],
+      [/^resume already downloaded for (.+)$/i, (m) => `「${m[1]}」的简历此前已下载`],
+      [/^resume requested from (.+?)(?: \(confirmed=.+\))?$/i, (m) => `已向「${m[1]}」发送简历请求`],
+      [/^synced (\d+)\/(\d+) messages for (.+)$/i, (m) => `已同步「${m[3]}」的聊天记录 ${m[1]}/${m[2]} 条`],
+      [/^read card[:：]\s*(.+)$/i, (m) => `已读取候选人卡片：${m[1]}`],
+      [/^dismissed (\d+) blocking BOSS overlay\(s\)$/i, (m) => `已关闭 ${m[1]} 个 BOSS 弹层`],
+      [/^source loop preempted by (\d+) unread chat\(s\)$/i, (m) => `有 ${m[1]} 条未读回复，先去处理`],
+      [/^skipped (.+?): candidate has not replied yet$/i, (m) => `「${m[1]}」还没回复，先不发起请求`],
+      [/^skipped BOSS protocol buttons for (.+?): candidate has not replied yet$/i, (m) => `「${m[1]}」还没回复，先不发起请求`],
+      [/^skipped (.+?): last message from me and no engagement signal$/i, (m) => `「${m[1]}」还没互动，先不打扰`],
+      [/^skipped (.+?): filter mismatch: (.+)$/i, (m) => `「${m[1]}」筛选不匹配：${humanizeRunReason(m[2])}`],
+      [/^no followup image configured for (.+)$/i, (m) => `「${m[1]}」所在职位未配置跟进图片`],
+      [/^request_resume blocked by quota gate$/i, () => '要简历被今日额度限制'],
+      [/^resume download incomplete for (.+)$/i, (m) => `「${m[1]}」的简历下载未完成`],
+      [/^resume download incomplete$/i, () => '简历下载未完成'],
+      [/^(.+?) sent to (.+)$/i, (m) => `已向「${m[2]}」发起${m[1]}`],
+      [/^(.+?) failed for (.+?): (.+)$/i, (m) => `对「${m[2]}」执行${m[1]}失败：${m[3]}`]
+    ];
+    for (const [pattern, render] of patterns) {
+      const match = text.match(pattern);
+      if (match) return render(match);
+    }
+    return text;
   }
 
   function extractReasonFromRunEventMessage(value = '') {
@@ -4103,6 +4337,9 @@
   function readableActionTitle(value = '') {
     const key = String(value || '').toLowerCase();
     if (key.includes('greet') || key.includes('hello')) return '已打招呼';
+    if (key.includes('exchange_phone')) return key.includes('collected') ? '已拿到电话' : '换电话';
+    if (key.includes('exchange_wechat')) return key.includes('collected') ? '已拿到微信' : '换微信';
+    if (key.includes('followup_image')) return '发送跟进图片';
     if (key.includes('resume_detail_read') || (key.includes('resume') && key.includes('detail'))) return '已查看简历详情';
     if (key.includes('resume_download')) return '简历已下载';
     if (key.includes('resume_consent')) return '简历授权已确认';

@@ -1,0 +1,97 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+// toc-api.js 是页面 IIFE,不导出;按标记区间抽出运行事件格式化函数段做行为测试。
+// 区间 = RUN_EVENT_TYPE_LABELS 起、updateLogTypeCounts 止,内含 formatRunEventForTimeline
+// 及其全部依赖(summarize/humanize/firstText 等),不触碰 document/fetch。
+function loadFormatter() {
+  const src = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const start = src.indexOf('const RUN_EVENT_TYPE_LABELS');
+  const end = src.indexOf('function updateLogTypeCounts');
+  assert.ok(start >= 0 && end > start, 'run event formatter block not found in toc-api.js');
+  const code = src.slice(start, end);
+  return new Function(`${code}; return { formatRunEventForTimeline, RUN_EVENT_TYPE_LABELS };`)();
+}
+
+test('TOC run event timeline renders Chinese titles for backend event types', () => {
+  const { formatRunEventForTimeline, RUN_EVENT_TYPE_LABELS } = loadFormatter();
+
+  // 映射表本身全中文(标题不含 ASCII 字母拼出的英文单词主体)
+  for (const [type, [stage, title]] of Object.entries(RUN_EVENT_TYPE_LABELS)) {
+    assert.ok(/[一-鿿]/.test(title), `title for ${type} should be Chinese, got: ${title}`);
+    assert.ok(/[一-鿿]/.test(stage) || stage === 'AI', `stage for ${type} should be Chinese, got: ${stage}`);
+  }
+
+  // 截图回归 1:recordAction 直写事件(message=actionType,payload 带 source 标识)
+  const exchange = formatRunEventForTimeline({
+    event_type: 'exchange_phone_sent',
+    message: 'exchange_phone_sent',
+    payload: { candidateName: '王松彬', action_type: 'exchange_phone', source: 'deterministic_loop' }
+  });
+  assert.equal(exchange.title, '已发起换电话');
+  assert.equal(exchange.stage, '动作');
+  assert.ok(exchange.subtitle.includes('来源：自动流程'));
+  assert.ok(!exchange.subtitle.includes('exchange_phone_sent'));
+  assert.ok(!exchange.subtitle.includes('deterministic_loop'));
+
+  // 截图回归 2:`X sent to Y` 模式翻译
+  const confirmed = formatRunEventForTimeline({
+    event_type: 'exchange_phone_sent',
+    message: '换电话 sent to 王松彬',
+    payload: { candidateName: '王松彬', actionType: 'exchange_phone' }
+  });
+  assert.ok(confirmed.subtitle.includes('已向「王松彬」发起换电话'));
+
+  // 截图回归 3:followup checkpoint
+  const checkpoint = formatRunEventForTimeline({
+    event_type: 'followup_checkpoint',
+    message: 'checkpoint after thread 1',
+    payload: {}
+  });
+  assert.equal(checkpoint.title, '处理进行中');
+  assert.equal(checkpoint.stage, '处理新回复');
+  assert.equal(checkpoint.subtitle, '已处理 1 个会话');
+});
+
+test('TOC run event timeline translates frequent backend message patterns', () => {
+  const { formatRunEventForTimeline } = loadFormatter();
+
+  const rechat = formatRunEventForTimeline({
+    event_type: 'rechat_checkpoint',
+    message: 're-chat checkpoint after thread 3/12',
+    payload: {}
+  });
+  assert.equal(rechat.subtitle, '复聊进度 3/12 个会话');
+
+  const image = formatRunEventForTimeline({
+    event_type: 'followup_image_sent',
+    message: 'followup image sent to 王松彬',
+    payload: { candidateName: '王松彬' }
+  });
+  assert.equal(image.title, '已发送跟进图片');
+  assert.ok(image.subtitle.includes('已向「王松彬」发送跟进图片'));
+
+  const failure = formatRunEventForTimeline({
+    event_type: 'followup_loop_warning',
+    message: '换电话 failed for 王松彬: timeout',
+    payload: {}
+  });
+  assert.ok(failure.subtitle.includes('对「王松彬」执行换电话失败：timeout'));
+
+  const overlay = formatRunEventForTimeline({
+    event_type: 'boss_overlay_dismissed',
+    message: 'dismissed 2 blocking BOSS overlay(s)',
+    payload: {}
+  });
+  assert.equal(overlay.subtitle, '已关闭 2 个 BOSS 弹层');
+
+  // 未知新类型:不报错,message 原样保留兜底
+  const future = formatRunEventForTimeline({
+    event_type: 'some_future_event',
+    message: 'whatever new thing',
+    payload: {}
+  });
+  assert.equal(future.subtitle, 'whatever new thing');
+});
