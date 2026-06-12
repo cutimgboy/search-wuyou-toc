@@ -4372,6 +4372,30 @@
     return r?.job_name || r?.run_key || '寻源';
   }
 
+  // mode → 类型药丸(对齐原型 type-pill):寻源/跟进/复聊/对账
+  function runCardType(mode) {
+    const m = String(mode || '').toLowerCase();
+    if (m === 'followup' || m === 'inbox_drain') {
+      return { cls: 'type-follow', label: '跟进', dataType: 'follow', icon: '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z"/>' };
+    }
+    if (m === 'rechat') {
+      return { cls: 'type-rechat', label: '复聊', dataType: 'rechat', icon: '<path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>' };
+    }
+    if (m === 'reconcile') {
+      return { cls: 'type-recon', label: '对账', dataType: 'recon', icon: '<path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-5"/>' };
+    }
+    return { cls: 'type-source', label: '寻源', dataType: 'source', icon: '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>' };
+  }
+
+  // run 状态 → 摘要尾部状态短语(对齐原型 text-accent/text-success 收尾)
+  function runStatusTag(status) {
+    const s = String(status || '').toLowerCase();
+    if (s === 'running') return { text: '进行中', cls: 'text-accent' };
+    if (s === 'completed') return { text: '完成', cls: 'text-success' };
+    if (s === 'pending') return { text: '等待中', cls: 'text-meta' };
+    return { text: statusLabel(status), cls: 'text-meta' };
+  }
+
   async function hydrateLogs() {
     if (page !== 'logs') return;
     wireLogsStaticPreviewControlsUnavailable('#loadMoreBtn', '当前页面只展示本机真实运行记录，不能加载静态预览内容。');
@@ -4384,6 +4408,7 @@
     renderLogsRunList(items, selectedRun);
     if (selectedRun) await renderRunDetail(selectedRun.id);
     wireLogsStopRun();
+    wireLogsTypeFilter();
     startLogsRunAutoRefresh();
   }
 
@@ -4394,7 +4419,10 @@
     if (scroll) {
       scroll.innerHTML = '<div class="run-day-label">本机运行记录</div>' + (items.map((r) => {
         const active = String(r.id) === String(selectedRun?.id);
-        return `<button class="run-card ${active ? 'is-active' : ''}" type="button" data-run-id="${r.id}" aria-selected="${active}"><div class="run-top"><span class="badge ${badgeClass(r.status)}">${html(statusLabel(r.status))}</span><span class="run-time">${html(formatDate(r.created_at))}</span></div><div class="run-job">${html(runCardLabel(r))}</div><div class="run-summary"><span class="num-strong">${Number(r.event_count || 0)}</span> 事件 · <span class="num-strong">${Number(r.candidate_count || 0)}</span> 候选人</div></button>`;
+        const type = runCardType(r.mode);
+        const st = runStatusTag(r.status);
+        const dot = String(r.status || '').toLowerCase() === 'running' ? '<span class="status-dot running" style="font-size:11px"></span>' : '';
+        return `<button class="run-card ${active ? 'is-active' : ''}" type="button" data-run-id="${r.id}" data-type="${type.dataType}" aria-selected="${active}"><div class="run-top"><span class="type-pill ${type.cls}"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${type.icon}</svg>${type.label}</span>${dot}<span class="run-time">${html(formatDate(r.created_at))}</span></div><div class="run-job">${html(runCardLabel(r))}</div><div class="run-summary"><span><span class="num-strong">${Number(r.event_count || 0)}</span> 事件</span><span class="dot-sep">·</span><span><span class="num-strong">${Number(r.candidate_count || 0)}</span> 候选人</span><span class="dot-sep">·</span><span class="${st.cls} w-medium">${html(st.text)}</span></div></button>`;
       }).join('') || '<div class="empty"><h3>暂无运行记录</h3><p>BOSS 自动化回调后会显示在这里。</p></div>');
       if (!scroll.dataset.tocRunClickBound) {
         scroll.dataset.tocRunClickBound = '1';
@@ -4406,6 +4434,7 @@
           await renderRunDetail(card.dataset.runId);
         });
       }
+      applyLogsTypeFilter();
     }
   }
 
@@ -4424,6 +4453,28 @@
     } finally {
       logsRunRefreshInFlight = false;
     }
+  }
+
+  // 左栏类型 chips:按 data-type 过滤 run-card(接通原本未联动的死按钮)
+  function applyLogsTypeFilter() {
+    const group = $('.runlist-types');
+    const active = group ? $('.chip.is-active', group) : null;
+    const type = active?.dataset.type || 'all';
+    $$('#runScroll .run-card').forEach((card) => {
+      card.hidden = !(type === 'all' || card.dataset.type === type);
+    });
+  }
+
+  function wireLogsTypeFilter() {
+    const group = $('.runlist-types');
+    if (!group || group.dataset.tocTypeBound) return;
+    group.dataset.tocTypeBound = '1';
+    group.addEventListener('click', (event) => {
+      const chip = event.target.closest('.chip');
+      if (!chip || !group.contains(chip)) return;
+      $$('.chip', group).forEach((c) => c.classList.toggle('is-active', c === chip));
+      applyLogsTypeFilter();
+    });
   }
 
   function startLogsRunAutoRefresh() {
@@ -4482,9 +4533,31 @@
     if (confirm) confirm.dataset.runId = String(normalizedRunId);
     const timeline = $('#timeline');
     const rows = events.items || events.events || [];
-    const metrics = $$('#detailMetrics .m-value');
-    if (metrics[0]) metrics[0].textContent = String(rows.length);
-    if (metrics[1]) metrics[1].textContent = String(Number(item.candidate_count || item.candidateCount || 0));
+    // 详情头类型药丸随 mode 切换(对齐原型)
+    const detailType = runCardType(item.mode);
+    const detailPill = $('#detailHead .type-pill');
+    if (detailPill) {
+      detailPill.className = `type-pill ${detailType.cls}`;
+      detailPill.innerHTML = `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${detailType.icon}</svg>${detailType.label}`;
+    }
+    // 核心指标:寻源类用「已打招呼/已要简历」(从事件聚合),其余保持「事件/候选人」
+    const eventTypeOf = (e) => String(e.event_type || e.eventType || e.type || '').toLowerCase();
+    const greetCount = rows.filter((e) => eventTypeOf(e) === 'greet_sent' || eventTypeOf(e) === 'greet_confirmed_by_state').length;
+    const resumeAskCount = rows.filter((e) => eventTypeOf(e) === 'resume_request_sent').length;
+    const sourceLike = !['followup', 'inbox_drain', 'rechat', 'reconcile'].includes(String(item.mode || '').toLowerCase());
+    const metricValues = $$('#detailMetrics .m-value');
+    const metricLabels = $$('#detailMetrics .m-label');
+    if (sourceLike) {
+      if (metricValues[0]) metricValues[0].textContent = String(greetCount);
+      if (metricLabels[0]) metricLabels[0].textContent = '已打招呼';
+      if (metricValues[1]) metricValues[1].textContent = String(resumeAskCount);
+      if (metricLabels[1]) metricLabels[1].textContent = '已要简历';
+    } else {
+      if (metricValues[0]) metricValues[0].textContent = String(rows.length);
+      if (metricLabels[0]) metricLabels[0].textContent = '事件';
+      if (metricValues[1]) metricValues[1].textContent = String(Number(item.candidate_count || item.candidateCount || 0));
+      if (metricLabels[1]) metricLabels[1].textContent = '候选人';
+    }
     if (timeline) {
       timeline.innerHTML = rows.map((e) => {
         const view = formatRunEventForTimeline(e);
