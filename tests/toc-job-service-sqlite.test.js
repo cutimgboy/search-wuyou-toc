@@ -118,5 +118,17 @@ test('JobService SQLite updates toC filter configuration fields', async () => {
       city: ['上海'],
       experience: '3-5年'
     });
+
+    const sourcing = await service.updateJobSourcingCustomization('job-a', {
+      interactionTypes: ['request_resume', 'exchange_phone']
+    });
+    assert.deepEqual(JSON.parse(sourcing.sourcing_customization), {
+      interactionTypes: ['request_resume', 'exchange_phone']
+    });
+
+    const detail = await service.getJobDetail('job-a');
+    assert.deepEqual(JSON.parse(detail.sourcing_customization), {
+      interactionTypes: ['request_resume', 'exchange_phone']
+    });
   });
 });

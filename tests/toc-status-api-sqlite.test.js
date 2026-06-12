@@ -91,6 +91,29 @@ test('PATCH /api/toc/settings upserts local app_settings values', async () => {
   }
 });
 
+
+test('PATCH /api/jobs/:bossEncryptJobId/sourcing-customization persists follow-up actions in SQLite', async () => {
+  const { app, pool } = await createTocApp();
+  try {
+    const jobs = await pool.query('select boss_encrypt_job_id from jobs order by id limit 1');
+    const bossJobId = jobs.rows[0].boss_encrypt_job_id;
+
+    await request(app)
+      .patch(`/api/jobs/${encodeURIComponent(bossJobId)}/sourcing-customization`)
+      .send({ sourcingCustomization: { interactionTypes: ['request_resume', 'exchange_phone'] } })
+      .expect(200);
+
+    const detail = await request(app)
+      .get(`/api/jobs/${encodeURIComponent(bossJobId)}`)
+      .expect(200);
+    assert.deepEqual(JSON.parse(detail.body.item.sourcing_customization), {
+      interactionTypes: ['request_resume', 'exchange_phone']
+    });
+  } finally {
+    await pool.end();
+  }
+});
+
 test('POST /api/toc/inbox-drain/run-once defaults manual processing to 3 threads', async () => {
   let captured = null;
   const { app, pool } = await createTocApp({

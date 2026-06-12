@@ -713,7 +713,11 @@ test('FollowupLoopService B-layer recommend_filter mismatch → 点不合适 + m
   assert.equal(llmCalls.length, 0);
   assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatMessage'), false);
   // 新流程:B 层命中 → 与 C/D 一致地点不合适 + markGuardUnsuitable
-  assert.ok(agentService.events.some((event) => event.eventType === 'followup_filter_unfit'));
+  const filterUnfitEvent = agentService.events.find((event) => event.eventType === 'followup_filter_unfit');
+  assert.ok(filterUnfitEvent);
+  assert.equal(filterUnfitEvent.payload.layer, 'B');
+  assert.match(filterUnfitEvent.payload.reason, /gender_mismatch/);
+  assert.ok(filterUnfitEvent.message.includes(filterUnfitEvent.payload.reason));
   const unfitCalls = bossCliRunner.calls.filter((c) => c.command === 'markCandidateUnfit');
   assert.equal(unfitCalls.length, 1);
   assert.equal(unfitCalls[0].context, 'chat_dialog');

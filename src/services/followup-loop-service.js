@@ -1315,6 +1315,7 @@ class FollowupLoopService {
         encryptUid,
         candidateName,
         layer: 'B',
+        reason: reasonText,
         reasons,
         unsupportedFilters: filterGate.unsupportedFilters || [],
         profile: buildFilterProfileEvidence(resumePanel)

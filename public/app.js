@@ -2056,7 +2056,15 @@ async function saveJobRecommendFilters() {
 const JOB_SOURCING_INTERACTION_ALLOWED = ['request_resume', 'exchange_phone', 'exchange_wechat'];
 
 function normalizeSourcingForUI(raw) {
-  const src = raw && typeof raw === 'object' ? raw : {};
+  let src = raw && typeof raw === 'object' ? raw : {};
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      src = parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (_) {
+      src = {};
+    }
+  }
   const types = Array.isArray(src.interactionTypes)
     ? src.interactionTypes.filter((t) => JOB_SOURCING_INTERACTION_ALLOWED.includes(t))
     : [];

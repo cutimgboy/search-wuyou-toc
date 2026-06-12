@@ -1172,6 +1172,34 @@ test('TOC jobs page real rows keep config sourcing and persist the prompt to bac
   assert.ok(jobsSection.includes('capture: true'));
 });
 
+
+test('TOC jobs config modal hydrates saved follow-up actions from job detail sourcing customization', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const jobsSection = apiScript.slice(apiScript.indexOf('async function hydrateJobs'), apiScript.indexOf('async function hydrateCandidates'));
+
+  assert.ok(jobsSection.includes('function normalizeTocSourcingCustomization'));
+  assert.ok(jobsSection.includes('function hydrateSourcingActionChips'));
+  assert.ok(jobsSection.includes('c.dataset.value || labelToType'));
+  assert.ok(jobsSection.includes('throw interactionErr'));
+  assert.ok(jobsSection.includes('await api(`/api/jobs/${encodeURIComponent(bossJobId)}`)'));
+  assert.ok(jobsSection.includes('hydrateSourcingActionChips(job.sourcing_customization)'));
+  assert.ok(jobsSection.includes('collectSourcingActionTypes()'));
+  assert.ok(jobsSection.includes('job.sourcing_customization = savedSourcing'));
+
+  const jobsPage = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/jobs.html'), 'utf8');
+  assert.ok(jobsPage.includes('data-value="exchange_phone"'));
+  assert.ok(jobsPage.includes('data-value="exchange_wechat"'));
+});
+
+test('main job detail sourcing UI parses SQLite JSON string customization before rendering', () => {
+  const appScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/app.js'), 'utf8');
+  const normalizeSection = appScript.slice(appScript.indexOf('function normalizeSourcingForUI'), appScript.indexOf('function toggleJobSourcingInteractionType'));
+
+  assert.ok(normalizeSection.includes("typeof raw === 'string'"));
+  assert.ok(normalizeSection.includes('JSON.parse(raw)'));
+  assert.ok(normalizeSection.includes('src.interactionTypes'));
+});
+
 test('TOC logs page stop run calls the real run stop API instead of prototype stopping', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const logsSection = apiScript.slice(apiScript.indexOf('async function hydrateLogs'), apiScript.indexOf('async function boot'));
@@ -1282,6 +1310,21 @@ test('TOC logs timeline highlights candidate skip reasons before generic candida
     'skip events must be classified before the generic candidate branch'
   );
   assert.ok(runDetailSection.includes("view.className.includes('is-skip')"), 'skip reason should be rendered in timeline detail, not hidden in raw JSON');
+});
+
+test('TOC logs timeline shows followup filter-unfit reasons from B-layer payload', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const formatterSection = apiScript.slice(apiScript.indexOf('function formatRunEventForTimeline'), apiScript.indexOf('async function hydrateLogs'));
+  const summarySection = apiScript.slice(apiScript.indexOf('function summarizeRunEventPayload'), apiScript.indexOf('function firstText'));
+  const runDetailSection = apiScript.slice(apiScript.indexOf('async function renderRunDetail'), apiScript.indexOf('function renderRawRunRecords'));
+
+  assert.ok(summarySection.includes('payload.reasons'), 'B-layer followup_filter_unfit stores mismatch codes in reasons[]');
+  assert.ok(summarySection.includes('reasonText'), 'newer events can expose a human-readable reasonText/reason');
+  assert.ok(formatterSection.includes('followup_filter_unfit'), 'filter-unfit should have an explicit readable branch');
+  assert.ok(formatterSection.includes('筛选不合适，已标记'));
+  assert.ok(formatterSection.includes('function humanizeRunReason'));
+  assert.ok(formatterSection.includes("gender_mismatch: '性别不匹配'"));
+  assert.ok(runDetailSection.includes('ev-fail-reason'), 'skip/error reason should be visible in the timeline card');
 });
 
 

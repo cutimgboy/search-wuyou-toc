@@ -762,6 +762,50 @@
     }, { capture: true });
   }
 
+  function parseTocJsonObject(raw) {
+    if (raw && typeof raw === 'object') return raw;
+    if (typeof raw === 'string' && raw.trim()) {
+      try {
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : {};
+      } catch (_) {
+        return {};
+      }
+    }
+    return {};
+  }
+
+  function normalizeTocSourcingCustomization(raw) {
+    const src = parseTocJsonObject(raw);
+    const allowed = ['request_resume', 'exchange_phone', 'exchange_wechat'];
+    const types = Array.isArray(src.interactionTypes)
+      ? allowed.filter((t) => src.interactionTypes.includes(t))
+      : [];
+    return { ...src, interactionTypes: types.length ? types : ['request_resume'] };
+  }
+
+  function collectSourcingActionTypes() {
+    const allowed = ['request_resume', 'exchange_phone', 'exchange_wechat'];
+    const labelToType = { '求简历': 'request_resume', '换电话': 'exchange_phone', '换微信': 'exchange_wechat' };
+    const picked = $$('#filterModal [data-chip-group="actions"] .chip.is-active')
+      .map((c) => c.dataset.value || labelToType[(c.textContent || '').trim()])
+      .filter((type) => allowed.includes(type));
+    return picked.length ? picked : ['request_resume'];
+  }
+
+  function hydrateSourcingActionChips(sourcingCustomization) {
+    const group = $('#filterModal [data-chip-group="actions"]');
+    if (!group) return;
+    const types = new Set(normalizeTocSourcingCustomization(sourcingCustomization).interactionTypes);
+    const labelToType = { '求简历': 'request_resume', '换电话': 'exchange_phone', '换微信': 'exchange_wechat' };
+    group.querySelectorAll('.chip').forEach((chip) => {
+      const type = chip.dataset.value || labelToType[(chip.textContent || '').trim()];
+      chip.classList.toggle('is-active', Boolean(type && types.has(type)));
+    });
+    const counter = $('#filterModal [data-count-for="actions"]');
+    if (counter) counter.textContent = `已选 ${Math.max(1, types.size)}`;
+  }
+
   function wireJobFilterConfig(jobs) {
     const modal = $('#filterModal');
     const save = $('#saveFilters');
@@ -772,11 +816,23 @@
     $$('[data-toc-config-job]').forEach((button) => {
       if (!button || button.dataset.tocConfigBound) return;
       button.dataset.tocConfigBound = '1';
-      button.addEventListener('click', (event) => {
+      button.addEventListener('click', async (event) => {
         event.preventDefault();
         event.stopImmediatePropagation();
         const bossJobId = button.dataset.tocConfigJob || '';
-        const job = jobsById.get(bossJobId) || {};
+        let job = jobsById.get(bossJobId) || {};
+        if (bossJobId) {
+          try {
+            const detail = await api(`/api/jobs/${encodeURIComponent(bossJobId)}`);
+            const detailedJob = detail.item || detail;
+            if (detailedJob && typeof detailedJob === 'object') {
+              job = { ...job, ...detailedJob };
+              jobsById.set(bossJobId, job);
+            }
+          } catch (detailErr) {
+            console.warn('[toc-api] load job detail for filter modal failed', detailErr);
+          }
+        }
         modal.dataset.tocBossJobId = bossJobId;
         setText('#filterJobName', job.job_name || button.dataset.jobName || '职位');
         const prompt = $('#aiPrompt');
@@ -784,10 +840,10 @@
         // 回填 BOSS 推荐筛选 + 本地初筛字段。recommend_filters 是 SQLite text 列(JSON 字符串/
         // null/已是对象),hydrate 前容错 JSON.parse;未配置或解析失败 → 中性默认,保证切换职位干净。
         if (window.TocJobFilters) {
-          let parsed = job.recommend_filters;
-          if (typeof parsed === 'string') { try { parsed = JSON.parse(parsed); } catch (_) { parsed = null; } }
-          window.TocJobFilters.hydrate(parsed && typeof parsed === 'object' ? parsed : window.TocJobFilters.defaults());
+          const parsed = parseTocJsonObject(job.recommend_filters);
+          window.TocJobFilters.hydrate(Object.keys(parsed).length ? parsed : window.TocJobFilters.defaults());
         }
+        hydrateSourcingActionChips(job.sourcing_customization);
         const error = $('#saveError');
         if (error) error.hidden = true;
         if (window.AppShell?.openModal) window.AppShell.openModal('filterModal');
@@ -833,24 +889,26 @@
         }
         // jobs 第5步「拿到人之后」交互方式 → sourcing_customization.interactionTypes(与 custom-requirement
         // 不同 store;失败只 warn,不回滚已存的 custom-requirement 成功态)。followup-loop 默认 ['request_resume']。
+        let savedSourcing = null;
         try {
           // 仅当第5步「拿到人之后」UI 已 port(actions chip 区存在)时才写 —— 避免 port 前
           // 无条件写 ['request_resume'] 覆盖掉用户已有的 interactionTypes。
           const actionsGroup = $('#filterModal [data-chip-group="actions"]');
           if (actionsGroup) {
-            const labelToType = { '求简历': 'request_resume', '换电话': 'exchange_phone', '换微信': 'exchange_wechat' };
-            const picked = $$('#filterModal [data-chip-group="actions"] .chip.is-active')
-              .map((c) => labelToType[(c.textContent || '').trim()]).filter(Boolean);
-            await patchSourcingCustomization(bossJobId, { interactionTypes: picked.length ? picked : ['request_resume'] });
+            const picked = collectSourcingActionTypes();
+            const sourcingResult = await patchSourcingCustomization(bossJobId, { interactionTypes: picked });
+            savedSourcing = (sourcingResult.item || sourcingResult)?.sourcing_customization || { interactionTypes: picked };
           }
         } catch (interactionErr) {
           console.warn('[toc-api] save interactionTypes failed', interactionErr);
+          throw interactionErr;
         }
         const job = modal._tocJobsById?.get(bossJobId);
         if (job) {
           job.custom_requirement = updated.custom_requirement ?? customRequirement;
           // 写回本地缓存,重开 Modal 时 hydrate 能拿到刚保存的筛选项。
           if (collectedFilters) job.recommend_filters = collectedFilters;
+          if (savedSourcing) job.sourcing_customization = savedSourcing;
         }
         if (saveLabel) saveLabel.textContent = '已保存到本机';
         setTimeout(() => {
@@ -3672,7 +3730,11 @@
     // 复聊/消红点事件:rechat_* 与 inbox_drain 翻成人话。必须 early return —— 否则下方
     // key.includes('resume')/'skip'/'candidate' 泛化分支会吞掉它们。(candidate_evaluated/
     // candidate_skipped 非 rechat_ 前缀,仍由 candidate 泛化分支处理为「发现候选人」,符合预期。)
-    if (key.startsWith('rechat_') || key.includes('inbox_drain')) {
+    if (key.includes('followup_filter_unfit')) {
+      stage = '处理新回复';
+      title = '筛选不合适，已标记';
+      kind = 'skip';
+    } else if (key.startsWith('rechat_') || key.includes('inbox_drain')) {
       let rcStage = '复聊';
       let rcTitle = '复聊处理';
       let rcKind = 'active';
@@ -3817,7 +3879,9 @@
     const message = firstText(payload, ['message', 'msg', 'summary', 'note', 'content', 'text']);
     const layer = firstText(payload, ['skipLayer', 'skip_layer', 'layer', 'tier']);
     const source = firstText(payload, ['source', 'evaluationSource', 'evaluation_source', 'verdict']);
-    const reason = firstText(payload, ['reason', 'error', 'errorMessage', 'error_message', 'details', 'code']);
+    const explicitReason = firstText(payload, ['reason', 'reasonText', 'reason_text', 'unfitReason', 'unfit_reason', 'error', 'errorMessage', 'error_message', 'details', 'code']);
+    const reasonsText = Array.isArray(payload.reasons) ? payload.reasons.filter(Boolean).slice(0, 4).join('、') : '';
+    const reason = explicitReason || reasonsText;
     const hits = Array.isArray(payload.hits) ? payload.hits.filter(Boolean).slice(0, 4).join('、') : '';
     const facts = payload.facts && typeof payload.facts === 'object'
       ? Object.entries(payload.facts).filter(([, value]) => value !== null && value !== undefined && value !== '').slice(0, 3).map(([key, value]) => `${key}:${value}`).join('；')
@@ -3832,12 +3896,28 @@
     if (count) parts.push(`数量：${count}`);
     if (hits) parts.push(`命中：${hits}`);
     if (facts) parts.push(`证据：${facts}`);
+    const readableReason = humanizeRunReason(reason);
     if (message) parts.push(message);
-    if (reason && !parts.includes(reason)) parts.push(`原因：${reason}`);
+    if (readableReason && !parts.includes(readableReason)) parts.push(`原因：${readableReason}`);
     return {
       text: parts.slice(0, 4).join(' · '),
-      reason
+      reason: readableReason
     };
+  }
+
+  function humanizeRunReason(value = '') {
+    const text = String(value || '').trim();
+    if (!text) return '';
+    const labels = {
+      gender_mismatch: '性别不匹配',
+      age_min_mismatch: '年龄低于筛选下限',
+      age_max_mismatch: '年龄高于筛选上限',
+      degree_mismatch: '学历不匹配',
+      activity_mismatch: '活跃度不匹配',
+      salary_mismatch: '期望薪资不匹配',
+      recommend_filter_mismatch: '推荐筛选不匹配'
+    };
+    return text.split(/[、,，]\s*/).filter(Boolean).map((part) => labels[part] || part).join('、');
   }
 
   function firstText(source, keys) {
