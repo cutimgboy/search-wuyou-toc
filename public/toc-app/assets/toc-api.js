@@ -2405,6 +2405,17 @@
     blocks.push(candPortraitTimeline('工作经历', sp.workHistory));
     blocks.push(candPortraitTimeline('教育经历', sp.eduHistory));
 
+    // 5) 完整简历详情:寻源时点开过候选人详情(workflow_metadata.fullResumeText)就在这里
+    //    展示在线简历全文 + 查看时间,与「仅列表卡片摘要」状态明确区分。长文走 rs-longtext,
+    //    由 hydrateCandidateDetail 的 applyCandClamp 统一夹紧(展开全文/收起)。
+    const workflow = metadataObject(item.workflow_metadata);
+    const fullResumeText = typeof workflow.fullResumeText === 'string' ? workflow.fullResumeText.trim() : '';
+    if (fullResumeText) {
+      const readAt = workflow.resumeReadAt ? formatDate(workflow.resumeReadAt) : '';
+      const badge = `<span class="rs-chip">已查看详情${readAt ? ` · ${html(readAt)}` : ''}</span>`;
+      blocks.push(`<div class="rs-block"><div class="rs-block-h">完整简历详情 ${badge}</div><div class="rs-longtext">${html(fullResumeText).replace(/\n/g, '<br>')}</div></div>`);
+    }
+
     const filled = blocks.filter(Boolean);
     if (!filled.length) return;   // 无招呼卡画像数据 → 保留诚实「暂无画像资料」占位
     slot.classList.remove('empty');

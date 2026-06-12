@@ -641,6 +641,11 @@ test('TOC candidate detail hydrates attrs, AI tier and BOSS-card portrait from r
     assert.ok(detailHtml.includes(`id="${id}"`), `candidate-detail.html should expose #${id} hook`);
   }
   assert.match(detailHtml, /暂无画像资料/);
+  // 已查看详情的候选人:BOSS 卡片资料区展示完整简历全文 + 查看时间,与仅卡片摘要区分
+  assert.ok(detailSection.includes('workflow.fullResumeText'));
+  assert.ok(detailSection.includes('workflow.resumeReadAt'));
+  assert.ok(detailSection.includes('完整简历详情'));
+  assert.ok(detailSection.includes('已查看详情'));
 });
 
 
