@@ -165,6 +165,7 @@ async function main() {
     eventsPath: config.portalIngestPushEventsPath,
     authorization: config.portalIngestPushAuthorization,
     tenantCode: config.portalIngestPushTenantCode,
+    host: config.portalIngestPushHost,
     timeoutMs: config.portalIngestPushTimeoutMs
   });
   console.log(`[dev-source] Portal ingest push: ${portalIngestPushService.isEnabled() ? 'enabled' : 'disabled'}${dryRun ? ' (dry-run)' : ''}`);

@@ -2138,3 +2138,52 @@ test('SourceLoopService records portal push skipped when upload channel is not c
   assert.equal(skipped[0].payload.reason, 'portal_ingest_push_config_missing');
   assert.equal(skipped[0].payload.bossEncryptGeekId, 'geek-skip');
 });
+
+test('SourceLoopService serializes Portal list-card pushes to avoid TLS burst failures', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-p1', name: '候选人1' },
+      { geekId: 'geek-p2', name: '候选人2' },
+      { geekId: 'geek-p3', name: '候选人3' },
+      { geekId: 'geek-p4', name: '候选人4' }
+    ])
+  });
+  const agentService = createMockAgentService();
+  let active = 0;
+  let maxActive = 0;
+  const pushed = [];
+  const portalIngestPushService = {
+    isEnabled: () => true,
+    async pushListCard(payload) {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      pushed.push(payload.bossEncryptGeekId);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active -= 1;
+      return { ok: true, status: 200 };
+    }
+  };
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([
+      { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+    ]),
+    portalIngestPushService,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0,
+    portalListCardPushIntervalMs: 1
+  });
+
+  const result = await service.run({ runId: 1901, jobKey: '测试岗位_abc' });
+  assert.equal(result.ok, true);
+
+  const deadline = Date.now() + 500;
+  while (pushed.length < 4 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+
+  assert.deepEqual(pushed, ['geek-p1', 'geek-p2', 'geek-p3', 'geek-p4']);
+  assert.equal(maxActive, 1);
+});

@@ -107,6 +107,7 @@ class SourceLoopService {
     maxRunMs = 60 * 60 * 1000,
     recommendNoCardsBackoffBaseMs = 2_500,
     recommendNoCardsBackoffStepMs = 1_500,
+    portalListCardPushIntervalMs = 150,
     projectRoot = path.resolve(__dirname, '..', '..'),
     diagnosticRoot = null
   }) {
@@ -136,6 +137,9 @@ class SourceLoopService {
     this.recommendNoCardsBackoffStepMs = Number.isFinite(recommendNoCardsBackoffStepMs) && recommendNoCardsBackoffStepMs >= 0
       ? recommendNoCardsBackoffStepMs
       : 1_500;
+    this.portalListCardPushIntervalMs = Number.isFinite(Number(portalListCardPushIntervalMs)) && Number(portalListCardPushIntervalMs) >= 0
+      ? Number(portalListCardPushIntervalMs)
+      : 150;
     this.projectRoot = projectRoot;
     this.diagnosticRoot = diagnosticRoot || path.join(projectRoot, 'tmp', 'diag');
   }
@@ -2162,8 +2166,8 @@ class SourceLoopService {
     });
   }
 
-  // AllInOne 节点 1:推荐列表卡片批量推送。每张卡 fire-and-forget 一个 list_card_viewed
-  // 事件;一页 15-20 张卡,成功/未配置都不刷 run 事件(只在请求失败时记一条 warning),
+  // AllInOne 节点 1:推荐列表卡片批量推送。整页卡片后台串行发送 list_card_viewed
+  // 事件,避免一页 15-20 张卡在同一 tick 突刺 TLS;成功/未配置都不刷 run 事件(只在请求失败时记一条 warning),
   // 避免运行记录被推送流水淹没。
   #asyncPushPortalListCards({ runId, jobContext, candidates, pushedListCardGeekIds }) {
     if (!this.portalIngestPushService || typeof this.portalIngestPushService.pushListCard !== 'function') {
@@ -2180,34 +2184,43 @@ class SourceLoopService {
     });
     if (!fresh.length) return;
     setImmediate(() => {
-      for (const card of fresh) {
-        Promise.resolve()
-          .then(() => this.portalIngestPushService.pushListCard({
-            jobContext,
-            bossEncryptGeekId: card.geekId,
-            candidateName: card.name || '',
-            parsedCard: card
-          }))
-          .then((result) => {
-            if (result && result.ok === false && !result.skipped) {
-              this.#recordEvent(runId, {
-                eventId: `source-loop-portal-card-warn:${runId}:${card.geekId}`,
-                eventType: 'source_loop_warning',
-                stage: 'source_loop',
-                message: `portal list card push failed: ${result.reason || result.message || result.code || 'unknown'}`,
-                payload: {
-                  bossEncryptGeekId: card.geekId,
-                  candidateName: card.name || '',
-                  scene: 'list_card_viewed',
-                  status: result.status || null,
-                  reason: result.reason || null
-                }
-              }).catch(() => {});
-            }
-          })
-          .catch(() => { /* already logged inside service */ });
-      }
+      this.#pushPortalListCardsSerially({ runId, jobContext, cards: fresh })
+        .catch(() => { /* already logged inside service */ });
     });
+  }
+
+  async #pushPortalListCardsSerially({ runId, jobContext, cards }) {
+    for (let i = 0; i < cards.length; i += 1) {
+      const card = cards[i];
+      try {
+        const result = await this.portalIngestPushService.pushListCard({
+          jobContext,
+          bossEncryptGeekId: card.geekId,
+          candidateName: card.name || '',
+          parsedCard: card
+        });
+        if (result && result.ok === false && !result.skipped) {
+          await this.#recordEvent(runId, {
+            eventId: `source-loop-portal-card-warn:${runId}:${card.geekId}`,
+            eventType: 'source_loop_warning',
+            stage: 'source_loop',
+            message: `portal list card push failed: ${result.reason || result.message || result.code || 'unknown'}`,
+            payload: {
+              bossEncryptGeekId: card.geekId,
+              candidateName: card.name || '',
+              scene: 'list_card_viewed',
+              status: result.status || null,
+              reason: result.reason || null
+            }
+          }).catch(() => {});
+        }
+      } catch (_) {
+        // PortalIngestPushService 已记录请求级错误；这里保持后台推送不影响主寻源流程。
+      }
+      if (i < cards.length - 1 && this.portalListCardPushIntervalMs > 0) {
+        await delay(this.portalListCardPushIntervalMs);
+      }
+    }
   }
 
   // AllInOne 节点 2:查看详情(在线简历全文)推送。
@@ -2385,6 +2398,10 @@ function buildCandidateSourceProfile(candidate = {}) {
       return value !== null && value !== undefined && String(value).trim() !== '';
     })
   );
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function normalizeTimeline(items) {

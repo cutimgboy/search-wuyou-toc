@@ -1,4 +1,4 @@
-const { ipHttpsFetch, isIpHttpsUrl } = require('./ip-https-fetch');
+const { ipHttpsFetch, isPortalGatewayHttpsUrl } = require('./ip-https-fetch');
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_SOURCE_LABEL = 'Boss直聘';
@@ -40,7 +40,7 @@ class PortalIngestPushService {
     sourceLabel = DEFAULT_SOURCE_LABEL,
     sourceCode = DEFAULT_SOURCE_CODE,
     channelCode = DEFAULT_CHANNEL_CODE,
-    requestImpl = fetch,
+    requestImpl = null,
     logger = console
   } = {}) {
     this.enabled = Boolean(enabled);
@@ -54,7 +54,8 @@ class PortalIngestPushService {
     this.sourceLabel = sourceLabel || DEFAULT_SOURCE_LABEL;
     this.sourceCode = sourceCode || DEFAULT_SOURCE_CODE;
     this.channelCode = channelCode || DEFAULT_CHANNEL_CODE;
-    this.requestImpl = requestImpl;
+    this.usesDefaultRequestImpl = !requestImpl;
+    this.requestImpl = requestImpl || fetch;
     this.logger = logger || { warn: () => {}, info: () => {}, error: () => {} };
   }
 
@@ -100,13 +101,13 @@ class PortalIngestPushService {
     return this.#dispatch('portal_contact_collected', () => this.#buildContactPayload(input));
   }
 
-  // 推荐牛人列表页卡片推送(AllInOne 节点 1):姓名/性别/年龄等卡片字段 +
+  // 推荐牛人列表页卡片推送(AllInOne 节点 1):临时统一使用 Portal event_type=greet_sent, 姓名/性别/年龄等卡片字段 +
   // 活跃度(activity) + tags(含「同事聊过」,值后期可扩充)。
   pushListCard(input) {
     return this.#dispatch('portal_list_card', () => this.#buildListCardPayload(input));
   }
 
-  // 查看详情推送(AllInOne 节点 2):候选人简历详情全文 + 卡片字段 + tags 详情。
+  // 查看详情推送(AllInOne 节点 2):临时统一使用 Portal event_type=greet_sent, 候选人简历详情全文 + 卡片字段 + tags 详情。
   pushResumeDetail(input) {
     return this.#dispatch('portal_resume_detail', () => this.#buildResumeDetailPayload(input));
   }
@@ -156,7 +157,7 @@ class PortalIngestPushService {
       const response = await requestImpl(url, fetchOptions);
       if (!response.ok) {
         const text = await response.text().catch(() => '');
-        this.#logWarn(`${scene}_push_non_ok: status=${response.status} body=${text.slice(0, 200)}`);
+        this.#logWarn(`${scene}_push_non_ok: status=${response.status} body=${text.slice(0, 2000)}`);
         return { ok: false, status: response.status, reason: 'non_ok_response' };
       }
       let body = null;
@@ -176,14 +177,14 @@ class PortalIngestPushService {
     }
   }
 
-  // 选择实际请求实现:默认走全局 fetch;当目标是 IP 直连 HTTPS(证书 SAN 不含该
-  // IP、fetch 会因 ERR_TLS_CERT_ALTNAME_INVALID 握手失败)时,切到放宽证书校验的
-  // ipHttpsFetch。注入了自定义 requestImpl(测试 mock 等)则一律原样使用,不做切换。
+  // 选择实际请求实现:默认走全局 fetch;当目标是 Portal 网关 HTTPS(IP 直连或
+  // resultscloud.com 域名)时,统一切到 undici.request 的 ipHttpsFetch。注入了自定义
+  // requestImpl(测试 mock 等)则一律原样使用,不做切换。
   #resolveRequestImpl(url) {
-    if (this.requestImpl === fetch && isIpHttpsUrl(url)) {
-      if (!this._insecureTlsWarned) {
-        this._insecureTlsWarned = true;
-        this.#logWarn(`ip_https_insecure_tls: 目标为 IP 直连 HTTPS,已对该连接关闭证书校验 url=${url}`);
+    if (this.usesDefaultRequestImpl && isPortalGatewayHttpsUrl(url)) {
+      if (!this._gatewayFetchWarned) {
+        this._gatewayFetchWarned = true;
+        this.#logWarn(`portal_https_gateway_fetch: 已使用 Portal 网关专用传输发送 HTTPS url=${url}`);
       }
       return ipHttpsFetch;
     }
@@ -247,7 +248,7 @@ class PortalIngestPushService {
       external_position_city: normalizeText(jobContext?.city),
       external_position_salary: normalizeText(jobContext?.salary),
       source_external_candidate_id: normalizeText(bossEncryptGeekId),
-      event_type: 'list_card_viewed',
+      event_type: 'greet_sent',
       event_time: eventTime,
       candidate: this.#buildCardCandidate(parsedCard, name),
       extra: stripEmptyFields({
@@ -293,7 +294,7 @@ class PortalIngestPushService {
       external_position_city: normalizeText(jobContext?.city),
       external_position_salary: normalizeText(jobContext?.salary),
       source_external_candidate_id: normalizeText(bossEncryptGeekId),
-      event_type: 'resume_detail_viewed',
+      event_type: 'greet_sent',
       event_time: eventTime,
       candidate: this.#buildCardCandidate(parsedCard, name),
       extra: stripEmptyFields({
