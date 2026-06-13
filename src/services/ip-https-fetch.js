@@ -84,15 +84,20 @@ function ipHttpsFetchOnce(urlStr, options = {}) {
   });
 }
 
-// 对外入口:网络层失败(TLS 握手前 socket 断开、连接重置等「请求未送达」错误)自动重试一次。
-// 超时/主动取消(AbortSignal 已触发)不重试——那是整体时间预算已耗尽,重试无意义;
-// 收到 HTTP 响应(含 4xx/5xx)走 resolve 不进 catch,也不会重试。
+// 对外入口:网络层失败(TLS 握手前 socket 断开、连接重置等「请求未送达」错误)递增退避重试。
+// 实测独立进程(系统/Electron node、串行/并发)对该网关都 100% 稳定,失败只出现在 app
+// 进程繁忙时段(启动初期 + Chrome/CDP/消红点并发)——事件循环被占,node https 的 IP 直连
+// 在 TLS 握手前 socket 被断。递增退避(0.5s/1.5s/3s)等事件循环空闲再试,避开繁忙窗口。
+// 超时/主动取消(AbortSignal 已触发)不重试;收到 HTTP 响应(含 4xx/5xx)走 resolve 不重试。
 function ipHttpsFetch(urlStr, options = {}) {
-  return ipHttpsFetchOnce(urlStr, options).catch((error) => {
+  const backoffs = [500, 1500, 3000];
+  const attempt = (i) => ipHttpsFetchOnce(urlStr, options).catch((error) => {
     const signal = options.signal;
     if ((signal && signal.aborted) || (error && error.name === 'AbortError')) throw error;
-    return new Promise((resolve) => setTimeout(resolve, 300)).then(() => ipHttpsFetchOnce(urlStr, options));
+    if (i >= backoffs.length) throw error;
+    return new Promise((resolve) => setTimeout(resolve, backoffs[i])).then(() => attempt(i + 1));
   });
+  return attempt(0);
 }
 
 module.exports = { ipHttpsFetch, isIpHttpsUrl, isIpHost };
