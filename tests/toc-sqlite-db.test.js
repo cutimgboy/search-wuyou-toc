@@ -100,12 +100,13 @@ test('toC SQLite schema seeds hidden push defaults for first launch without enab
     assert.equal(settings.compute_use_push_member_uid, undefined);
     assert.equal(settings.compute_use_push_member_data_scope, DEFAULT_TOC_PUSH_CONFIG.computeUsePushMemberDataScope);
     assert.equal(settings.compute_use_push_timeout_ms, DEFAULT_TOC_PUSH_CONFIG.computeUsePushTimeoutMs);
-    assert.equal(settings.portal_ingest_push_enabled, undefined);
-    assert.equal(settings.portal_ingest_push_api_base, undefined);
-    assert.equal(settings.portal_ingest_push_events_path, undefined);
+    // portal apiBase 出厂即指向 AllInOne 网关;authorization/tenant_code 仍是占位符不落库
+    assert.equal(settings.portal_ingest_push_enabled, true);
+    assert.equal(settings.portal_ingest_push_api_base, DEFAULT_TOC_PUSH_CONFIG.portalIngestPushApiBase);
+    assert.equal(settings.portal_ingest_push_events_path, DEFAULT_TOC_PUSH_CONFIG.portalIngestPushEventsPath);
     assert.equal(settings.portal_ingest_push_authorization, undefined);
     assert.equal(settings.portal_ingest_push_tenant_code, undefined);
-    assert.equal(settings.portal_ingest_push_timeout_ms, undefined);
+    assert.equal(settings.portal_ingest_push_timeout_ms, DEFAULT_TOC_PUSH_CONFIG.portalIngestPushTimeoutMs);
   } finally {
     await pool.end();
   }

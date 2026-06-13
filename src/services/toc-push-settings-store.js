@@ -11,7 +11,9 @@ const DEFAULT_TOC_PUSH_CONFIG = {
   computeUsePushMemberDataScope: 'all',
   computeUsePushTimeoutMs: 10000,
   portalIngestPushEnabled: true,
-  portalIngestPushApiBase: 'https://portal.example.com',
+  // AllInOne(portal) 进件网关。注意:裸 IP 走 HTTPS 依赖服务端证书含 IP SAN,
+  // 当前服务端证书为 *.baicaihr.com,域名就绪后应切回域名形态。
+  portalIngestPushApiBase: 'https://101.201.72.152/taiying/api/seeker',
   portalIngestPushEventsPath: '/open/sourcing-events',
   portalIngestPushAuthorization: 'Bearer replace-with-portal-internal-service-token',
   portalIngestPushTenantCode: 'replace-with-portal-tenant-code',
