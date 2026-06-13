@@ -123,7 +123,10 @@ class ComputeUsePushService {
       'Authorization': this.#normalizeAuthorization(this.authorization)
     };
     if (payload.request_id) {
-      headers['X-Trace-Id'] = payload.request_id;
+      // request_id 拼了寻源账号名/职位名等中文,而 HTTP header 仅允许 ByteString(Latin-1),
+      // 非 ASCII 字符直接塞会抛 "Cannot convert argument to a ByteString"。仅对非可见 ASCII
+      // 字符做百分号编码,纯 ASCII 的 trace 保持原样可读;body 里的 request_id 仍是完整原值。
+      headers['X-Trace-Id'] = String(payload.request_id).replace(/[^\x20-\x7E]/g, (ch) => encodeURIComponent(ch));
     }
 
     const fetchOptions = {

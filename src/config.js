@@ -98,6 +98,8 @@ function buildConfig(env = process.env) {
       readOptionalEnv(env, 'PORTAL_INGEST_PUSH_EVENTS_PATH') || '/open/sourcing-events',
     portalIngestPushAuthorization: readOptionalEnv(env, 'PORTAL_INGEST_PUSH_AUTHORIZATION'),
     portalIngestPushTenantCode: readOptionalEnv(env, 'PORTAL_INGEST_PUSH_TENANT_CODE'),
+    // IP 直连网关时透传的 HTTP Host 头(虚拟主机路由用),如 baicai.resultscloud.com。
+    portalIngestPushHost: readOptionalEnv(env, 'PORTAL_INGEST_PUSH_HOST'),
     portalIngestPushTimeoutMs: readNumberEnv(env, 'PORTAL_INGEST_PUSH_TIMEOUT_MS', 10_000),
     // Tunnel subsystem (reverse SOCKS5 / cloud-browser egress).
     // Not part of first-pass customer delivery; stripped from packaged images.

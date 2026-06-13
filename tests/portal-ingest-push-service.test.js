@@ -369,3 +369,25 @@ test('pushGreetEvent 候选人块带性别/年龄/活跃度/tags 扩展字段', 
   assert.equal(body.candidate.activity, '今日活跃');
   assert.deepEqual(body.candidate.tags, ['同事聊过']);
 });
+
+test('配置 host 时请求带上 Host 头(网关按 Host 虚拟主机路由,缺它会 401)', async () => {
+  const fetchImpl = makeMockFetch();
+  const svc = baseService(fetchImpl, { host: 'baicai.resultscloud.com' });
+  await svc.pushGreetEvent({
+    jobContext: { jobName: '健康顾问', bossEncryptJobId: 'BOSS-JOB-001', bossLoginName: 'boss-hr' },
+    bossEncryptGeekId: 'geek-3',
+    candidateName: '钱七'
+  });
+  assert.equal(fetchImpl.calls[0].options.headers['Host'], 'baicai.resultscloud.com');
+});
+
+test('未配 host 时不带 Host 头', async () => {
+  const fetchImpl = makeMockFetch();
+  const svc = baseService(fetchImpl);
+  await svc.pushGreetEvent({
+    jobContext: { jobName: '健康顾问', bossEncryptJobId: 'BOSS-JOB-001', bossLoginName: 'boss-hr' },
+    bossEncryptGeekId: 'geek-4',
+    candidateName: '孙八'
+  });
+  assert.equal(fetchImpl.calls[0].options.headers['Host'], undefined);
+});

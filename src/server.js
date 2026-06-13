@@ -148,6 +148,7 @@ async function getTocPushSettings() {
     'compute_use_push_timeout_ms',
     'portal_ingest_push_enabled',
     'portal_ingest_push_api_base',
+    'portal_ingest_push_host',
     'portal_ingest_push_events_path',
     'portal_ingest_push_authorization',
     'portal_ingest_push_tenant_code',
@@ -184,6 +185,7 @@ async function reloadTocPushSettings() {
     eventsPath: saved.portal_ingest_push_events_path || config.portalIngestPushEventsPath,
     authorization: saved.portal_ingest_push_authorization || config.portalIngestPushAuthorization,
     tenantCode: saved.portal_ingest_push_tenant_code || config.portalIngestPushTenantCode,
+    host: saved.portal_ingest_push_host || config.portalIngestPushHost,
     timeoutMs: normalizeDbNumber(saved.portal_ingest_push_timeout_ms, config.portalIngestPushTimeoutMs)
   });
 }
@@ -219,6 +221,7 @@ const portalIngestPushService = new PortalIngestPushService({
   eventsPath: config.portalIngestPushEventsPath,
   authorization: config.portalIngestPushAuthorization,
   tenantCode: config.portalIngestPushTenantCode,
+  host: config.portalIngestPushHost,
   timeoutMs: config.portalIngestPushTimeoutMs
 });
 

@@ -1,3 +1,5 @@
+const { ipHttpsFetch, isIpHttpsUrl } = require('./ip-https-fetch');
+
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_SOURCE_LABEL = 'Boss直聘';
 const DEFAULT_SOURCE_CODE = 'boss_zhipin';
@@ -33,6 +35,7 @@ class PortalIngestPushService {
     eventsPath = '/open/sourcing-events',
     authorization,
     tenantCode,
+    host,
     timeoutMs = DEFAULT_TIMEOUT_MS,
     sourceLabel = DEFAULT_SOURCE_LABEL,
     sourceCode = DEFAULT_SOURCE_CODE,
@@ -45,6 +48,8 @@ class PortalIngestPushService {
     this.eventsPath = ensureLeadingSlash(eventsPath);
     this.authorization = authorization || '';
     this.tenantCode = tenantCode || '';
+    // IP 直连推送时透传的 HTTP Host 头:网关按 Host 做虚拟主机路由/鉴权,缺它会落到默认 server 回 401。
+    this.host = host || '';
     this.timeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS;
     this.sourceLabel = sourceLabel || DEFAULT_SOURCE_LABEL;
     this.sourceCode = sourceCode || DEFAULT_SOURCE_CODE;
@@ -59,6 +64,7 @@ class PortalIngestPushService {
     if (Object.prototype.hasOwnProperty.call(options, 'eventsPath')) this.eventsPath = ensureLeadingSlash(options.eventsPath || '');
     if (Object.prototype.hasOwnProperty.call(options, 'authorization')) this.authorization = options.authorization || '';
     if (Object.prototype.hasOwnProperty.call(options, 'tenantCode')) this.tenantCode = options.tenantCode || '';
+    if (Object.prototype.hasOwnProperty.call(options, 'host')) this.host = options.host || '';
     if (Object.prototype.hasOwnProperty.call(options, 'timeoutMs')) {
       this.timeoutMs = Number.isFinite(Number(options.timeoutMs)) && Number(options.timeoutMs) > 0
         ? Number(options.timeoutMs)
@@ -132,6 +138,9 @@ class PortalIngestPushService {
       'Content-Type': 'application/json',
       'Authorization': this.#normalizeAuthorization(this.authorization)
     };
+    // 网关按 HTTP Host 头路由到对应租户后端;IP 直连缺它会落到默认 server 并回 401。
+    // 走全局 fetch(域名 apiBase)时 Host 是 forbidden header 会被忽略,无副作用。
+    if (this.host) headers['Host'] = this.host;
     const fetchOptions = {
       method: 'POST',
       headers,
@@ -142,8 +151,9 @@ class PortalIngestPushService {
       fetchOptions.signal = AbortSignal.timeout(this.timeoutMs);
     }
 
+    const requestImpl = this.#resolveRequestImpl(url);
     try {
-      const response = await this.requestImpl(url, fetchOptions);
+      const response = await requestImpl(url, fetchOptions);
       if (!response.ok) {
         const text = await response.text().catch(() => '');
         this.#logWarn(`${scene}_push_non_ok: status=${response.status} body=${text.slice(0, 200)}`);
@@ -164,6 +174,20 @@ class PortalIngestPushService {
       this.#logWarn(`${scene}_push_request_failed: ${error.message}`);
       return { ok: false, reason: `request_failed:${error.message}` };
     }
+  }
+
+  // 选择实际请求实现:默认走全局 fetch;当目标是 IP 直连 HTTPS(证书 SAN 不含该
+  // IP、fetch 会因 ERR_TLS_CERT_ALTNAME_INVALID 握手失败)时,切到放宽证书校验的
+  // ipHttpsFetch。注入了自定义 requestImpl(测试 mock 等)则一律原样使用,不做切换。
+  #resolveRequestImpl(url) {
+    if (this.requestImpl === fetch && isIpHttpsUrl(url)) {
+      if (!this._insecureTlsWarned) {
+        this._insecureTlsWarned = true;
+        this.#logWarn(`ip_https_insecure_tls: 目标为 IP 直连 HTTPS,已对该连接关闭证书校验 url=${url}`);
+      }
+      return ipHttpsFetch;
+    }
+    return this.requestImpl;
   }
 
   #normalizeAuthorization(value) {

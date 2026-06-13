@@ -11,9 +11,11 @@ const DEFAULT_TOC_PUSH_CONFIG = {
   computeUsePushMemberDataScope: 'all',
   computeUsePushTimeoutMs: 10000,
   portalIngestPushEnabled: true,
-  // AllInOne(portal) 进件网关。注意:裸 IP 走 HTTPS 依赖服务端证书含 IP SAN,
-  // 当前服务端证书为 *.baicaihr.com,域名就绪后应切回域名形态。
+  // AllInOne(portal) 进件网关。裸 IP 直连 HTTPS:服务端证书是 *.resultscloud.com(GlobalSign),
+  // 但 SAN 不含该 IP 且校验不过,故走 ip-https-fetch 关闭证书校验;网关按 HTTP Host 头路由到
+  // 对应租户后端,必须配 portalIngestPushHost,否则落到默认 server 回 401。
   portalIngestPushApiBase: 'https://101.201.72.152/taiying/api/seeker',
+  portalIngestPushHost: 'baicai.resultscloud.com',
   portalIngestPushEventsPath: '/open/sourcing-events',
   portalIngestPushAuthorization: 'Bearer replace-with-portal-internal-service-token',
   portalIngestPushTenantCode: 'replace-with-portal-tenant-code',
@@ -95,6 +97,7 @@ function buildTocPushSettingsFromConfig(config = {}) {
       entries.push(['portal_ingest_push_enabled', true]);
     }
     pushEntry(entries, 'portal_ingest_push_api_base', config.portalIngestPushApiBase);
+    pushEntry(entries, 'portal_ingest_push_host', config.portalIngestPushHost);
     pushEntry(entries, 'portal_ingest_push_events_path', config.portalIngestPushEventsPath);
     pushEntry(entries, 'portal_ingest_push_authorization', config.portalIngestPushAuthorization);
     pushEntry(entries, 'portal_ingest_push_tenant_code', config.portalIngestPushTenantCode);

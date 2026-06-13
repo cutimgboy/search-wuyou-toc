@@ -152,6 +152,11 @@ test('pushSourceResume uses local BOSS display name when TOC has no user email',
     body.request_id,
     'source_loop_no_source:胡佩延:af555029ece0d3cc0nR93N64EVZU:geek-local-1:13800138000'
   );
+  // request_id 含中文,塞进 X-Trace-Id header 时必须编码成纯 ASCII,否则真实 fetch 会抛
+  // "Cannot convert argument to a ByteString"。编码须无损(可 decode 回原 request_id)。
+  const traceId = fetchImpl.calls[0].options.headers['X-Trace-Id'];
+  assert.doesNotThrow(() => new Headers({ 'X-Trace-Id': traceId }));
+  assert.equal(decodeURIComponent(traceId), body.request_id);
 });
 
 test('pushFollowupUpdate builds zhiliao sourcing candidate payload with channel id', async () => {
