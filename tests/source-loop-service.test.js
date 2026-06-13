@@ -1502,6 +1502,10 @@ test('buildInspectRecommendListExpression uses structured selectors, not innerTe
   assert.match(expr, /school/);
   assert.match(expr, /workStatus/);
   assert.match(expr, /expectedPosition/);
+  // 「同事沟通进度」不是 .tag-item 文本，而是 .tooltip-wrap.chat-history 图标。
+  // 采集逻辑必须把它归一成 tags，候选人详情页才能展示。
+  assert.match(expr, /tooltip-wrap\.chat-history/);
+  assert.match(expr, /同事沟通进度/);
 });
 
 test('parseCardText: 应届生在校时不把毕业届别（"26年"）当成工作年限', () => {

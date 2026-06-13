@@ -3238,6 +3238,13 @@ function buildInspectRecommendListExpression({ limit = 10 }) {
         const tags = Array.from(wrap.querySelectorAll('.tags-wrap .tag-item'))
           .map((t) => trim(t.textContent))
           .filter(Boolean);
+        // BOSS 的「同事沟通进度」不是普通 .tag-item，而是右侧操作区的
+        // .tooltip-wrap.chat-history 图标，hover 后 tooltip 才显示文案。这里把
+        // 图标存在性归一化成一个列表 tag，让后续详情页/LLM/Portal 都能追溯。
+        const hasColleagueCommunicationProgress = Boolean(wrap.querySelector('.tooltip-wrap.chat-history, .chat-history'));
+        if (hasColleagueCommunicationProgress && !tags.includes('同事沟通进度')) {
+          tags.push('同事沟通进度');
+        }
 
         // 工作 / 教育经历：每条 timeline-item 含 .time 与 .content
         const readTimeline = (selector) => Array.from(wrap.querySelectorAll(selector + ' .timeline-item'))
