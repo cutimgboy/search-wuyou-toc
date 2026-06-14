@@ -175,6 +175,16 @@ test('TOC candidates static fallback does not fake export or resume-download suc
   assert.match(candidates, /toc-api\.js/);
 });
 
+test('TOC candidates bulk resume download modal does not show local quota cost copy', () => {
+  const candidates = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/candidates.html'), 'utf8');
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+
+  assert.doesNotMatch(candidates, /下载会消耗 BOSS 简历配额|消耗 .* 次配额|本周简历配额/);
+  assert.doesNotMatch(candidates, /dl-cost|dl-remain|dl-after/);
+  assert.doesNotMatch(apiScript, /dl-cost|dl-remain|dl-after/);
+  assert.match(candidates, /已保存简历/);
+});
+
 test('TOC candidate list hydrator uses detail metadata for AI tier and localizes discovered status', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const tierSection = apiScript.slice(apiScript.indexOf('function candidateTier'), apiScript.indexOf('function attrs'));

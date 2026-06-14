@@ -150,3 +150,15 @@ test('CandidateService SQLite lists candidates for Excel export', async () => {
     assert.equal(records[1].name, '李四');
   });
 });
+
+test('CandidateService SQLite lists resume bundle candidates from downloaded attachments', async () => {
+  await withSeededCandidates(async ({ candidates, candidateId }) => {
+    const records = await candidates.listResumeBundleCandidates({ candidateIds: [candidateId] });
+
+    assert.equal(records.length, 1);
+    assert.equal(records[0].id, candidateId);
+    assert.equal(records[0].name, '张三');
+    assert.equal(records[0].job_name, 'Node.js 工程师');
+    assert.equal(records[0].resume_path, '/tmp/zhangsan.pdf');
+  });
+});

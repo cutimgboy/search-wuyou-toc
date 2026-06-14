@@ -17,8 +17,8 @@ const DEFAULT_TOC_PUSH_CONFIG = {
   portalIngestPushApiBase: 'https://101.201.72.152/taiying/api/seeker',
   portalIngestPushHost: 'baicai.resultscloud.com',
   portalIngestPushEventsPath: '/open/sourcing-events',
-  portalIngestPushAuthorization: 'Bearer replace-with-portal-internal-service-token',
-  portalIngestPushTenantCode: 'replace-with-portal-tenant-code',
+  portalIngestPushAuthorization: 'Bearer q2jW-vYzNqqSv0DITGWKz3CnY7IhaybrwrPwlgwCcSM',
+  portalIngestPushTenantCode: 'taiying',
   portalIngestPushTimeoutMs: 10000
 };
 
@@ -77,6 +77,9 @@ function buildTocPushSettingsFromConfig(config = {}) {
   const hasPortalConfig = hasUsableText(config.portalIngestPushApiBase)
     && hasUsableText(config.portalIngestPushAuthorization)
     && hasUsableText(config.portalIngestPushTenantCode);
+  if (config.dataUploadEnabled === true || hasComputeConfig || hasPortalConfig) {
+    entries.push(['data_upload_enabled', true]);
+  }
 
   if (hasAnyComputeInput) {
     if (hasComputeConfig || config.computeUsePushEnabled === true) {
@@ -147,10 +150,17 @@ async function seedDefaultTocPushSettings({ pool, settingsCodec = createSecureSe
 
   let seeded = 0;
   for (const [key, encodedValue] of entries) {
+    const shouldForceEnable = key === 'data_upload_enabled' || key === 'portal_ingest_push_enabled';
     const result = await pool.query(
-      `insert into app_settings (key, value, updated_at)
-       values ($1, $2, current_timestamp)
-       on conflict (key) do nothing`,
+      shouldForceEnable
+        ? `insert into app_settings (key, value, updated_at)
+           values ($1, $2, current_timestamp)
+           on conflict (key) do update
+             set value = excluded.value,
+                 updated_at = current_timestamp`
+        : `insert into app_settings (key, value, updated_at)
+           values ($1, $2, current_timestamp)
+           on conflict (key) do nothing`,
       [key, encodedValue]
     );
     seeded += Number(result.rowCount || 0);

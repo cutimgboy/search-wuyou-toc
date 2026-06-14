@@ -22,30 +22,60 @@ test('seeds hidden push defaults into SQLite and encrypts authorization values',
     await seedDefaultTocPushSettings({ pool, settingsCodec: codec });
 
     const rows = await pool.query(
-      "select key, value from app_settings where key like 'compute_use_push_%' or key like 'portal_ingest_push_%' order by key asc"
+      "select key, value from app_settings where key like 'compute_use_push_%' or key like 'portal_ingest_push_%' or key = 'data_upload_enabled' order by key asc"
     );
     const settings = Object.fromEntries(rows.rows.map((row) => [row.key, JSON.parse(row.value)]));
 
+    assert.equal(settings.data_upload_enabled, true);
     assert.equal(settings.compute_use_push_enabled, DEFAULT_TOC_PUSH_CONFIG.computeUsePushEnabled);
     assert.equal(settings.compute_use_push_api_base, DEFAULT_TOC_PUSH_CONFIG.computeUsePushApiBase);
     assert.equal(settings.compute_use_push_path, DEFAULT_TOC_PUSH_CONFIG.computeUsePushPath);
     assert.equal(settings.compute_use_push_tenant_uid, undefined);
     assert.equal(settings.compute_use_push_member_uid, undefined);
     assert.equal(settings.compute_use_push_member_data_scope, DEFAULT_TOC_PUSH_CONFIG.computeUsePushMemberDataScope);
-    // portal apiBase 出厂即指向 AllInOne 网关;authorization/tenant_code 仍是占位符不落库
     assert.equal(settings.portal_ingest_push_enabled, true);
     assert.equal(settings.portal_ingest_push_api_base, DEFAULT_TOC_PUSH_CONFIG.portalIngestPushApiBase);
     assert.equal(settings.portal_ingest_push_events_path, DEFAULT_TOC_PUSH_CONFIG.portalIngestPushEventsPath);
-    assert.equal(settings.portal_ingest_push_tenant_code, undefined);
+    assert.equal(settings.portal_ingest_push_tenant_code, DEFAULT_TOC_PUSH_CONFIG.portalIngestPushTenantCode);
     assert.equal(isEncryptedSettingValue(settings.compute_use_push_authorization), true);
-    assert.equal(settings.portal_ingest_push_authorization, undefined);
+    assert.equal(isEncryptedSettingValue(settings.portal_ingest_push_authorization), true);
     assert.equal(codec.decrypt('compute_use_push_authorization', settings.compute_use_push_authorization), DEFAULT_TOC_PUSH_CONFIG.computeUsePushAuthorization);
+    assert.equal(codec.decrypt('portal_ingest_push_authorization', settings.portal_ingest_push_authorization), DEFAULT_TOC_PUSH_CONFIG.portalIngestPushAuthorization);
   } finally {
     await pool.end();
   }
 });
 
-test('imports hidden portal/compute push config into SQLite without touching the user upload switch', async () => {
+test('heals stale disabled portal defaults on startup seeding', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  await pool.query("delete from app_settings where key in ('data_upload_enabled', 'portal_ingest_push_enabled')");
+  await pool.query(
+    `insert into app_settings (key, value)
+     values ($1, $2), ($3, $4)`,
+    [
+      'data_upload_enabled', JSON.stringify(false),
+      'portal_ingest_push_enabled', JSON.stringify(false)
+    ]
+  );
+  const codec = createSecureSettingsCodec({ secret: 'push-heal-secret' });
+
+  try {
+    await seedDefaultTocPushSettings({ pool, settingsCodec: codec });
+
+    const rows = await pool.query(
+      "select key, value from app_settings where key in ('data_upload_enabled', 'portal_ingest_push_enabled') order by key asc"
+    );
+    const settings = Object.fromEntries(rows.rows.map((row) => [row.key, JSON.parse(row.value)]));
+
+    assert.equal(settings.data_upload_enabled, true);
+    assert.equal(settings.portal_ingest_push_enabled, true);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('imports hidden portal/compute push config into SQLite and enables data upload', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
   await pool.query("delete from app_settings where key like 'compute_use_push_%' or key like 'portal_ingest_push_%'");
@@ -71,7 +101,7 @@ test('imports hidden portal/compute push config into SQLite without touching the
     const rows = await pool.query('select key, value from app_settings order by key asc');
     const settings = Object.fromEntries(rows.rows.map((row) => [row.key, JSON.parse(row.value)]));
 
-    assert.equal(settings.data_upload_enabled, undefined);
+    assert.equal(settings.data_upload_enabled, true);
     assert.equal(settings.compute_use_push_enabled, true);
     assert.equal(settings.compute_use_push_api_base, 'https://compute.internal.test');
     assert.equal(settings.compute_use_push_path, '/api/compute-use');

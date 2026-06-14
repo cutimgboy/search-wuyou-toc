@@ -106,6 +106,7 @@ test('POST /api/toc/data/backup downloads a SQLite TOC backup zip without local 
 
     const settings = JSON.parse(files['tables/app_settings.json']);
     assert.deepEqual(settings, [
+      { key: 'data_upload_enabled', value: true },
       { key: 'llm_base_url', value: DEFAULT_TOC_LLM_CONFIG.apiBase },
       { key: 'llm_model', value: DEFAULT_TOC_LLM_CONFIG.model },
       { key: 'nickname', value: '本机用户' }

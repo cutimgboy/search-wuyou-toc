@@ -509,6 +509,14 @@ class CandidateService {
       return [];
     }
 
+    if (this.isSqlite) {
+      return this.#listResumeBundleCandidatesSqlite({
+        candidateIds: normalizedCandidateIds,
+        hrAccountId,
+        departmentId
+      });
+    }
+
     const values = [normalizedCandidateIds];
     const conditions = ['jc.id = any($1::int[])'];
 
@@ -545,6 +553,57 @@ class CandidateService {
         ) latest_downloaded_attachment on true
         where ${conditions.join(' and ')}
         order by array_position($1::int[], jc.id)
+      `,
+      values
+    );
+
+    return result.rows;
+  }
+
+  async #listResumeBundleCandidatesSqlite({ candidateIds, hrAccountId, departmentId } = {}) {
+    const values = candidateIds.slice();
+    const placeholders = candidateIds.map((_, index) => `$${index + 1}`);
+    const conditions = [`jc.id in (${placeholders.join(', ')})`];
+
+    if (hrAccountId) {
+      values.push(hrAccountId);
+      conditions.push(`jc.hr_account_id = $${values.length}`);
+    } else if (departmentId) {
+      values.push(departmentId);
+      conditions.push(`jc.hr_account_id in (select id from hr_accounts where department_id = $${values.length})`);
+    }
+
+    const orderCase = candidateIds
+      .map((candidateId, index) => `when ${Number(candidateId)} then ${index}`)
+      .join(' ');
+
+    const result = await this.pool.query(
+      `
+        select
+          jc.id,
+          j.job_key,
+          j.job_name,
+          p.boss_encrypt_geek_id,
+          p.name,
+          jc.resume_downloaded_at,
+          coalesce(
+            jc.resume_path,
+            (
+              select ca.stored_path
+              from candidate_attachments ca
+              where ca.job_candidate_id = jc.id
+                and ca.status = 'downloaded'
+                and ca.stored_path is not null
+                and ca.stored_path <> ''
+              order by ca.downloaded_at desc, ca.id desc
+              limit 1
+            )
+          ) as resume_path
+        from job_candidates jc
+        join jobs j on j.id = jc.job_id
+        join people p on p.id = jc.person_id
+        where ${conditions.join(' and ')}
+        order by case jc.id ${orderCase} else ${candidateIds.length} end
       `,
       values
     );

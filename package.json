@@ -34,7 +34,8 @@
     "express-session": "^1.19.0",
     "graphile-worker": "^0.16.6",
     "pg": "^8.20.0",
-    "ws": "^8.20.0"
+    "ws": "^8.20.0",
+    "undici": "^7.27.2"
   },
   "devDependencies": {
     "electron": "^42.3.1",

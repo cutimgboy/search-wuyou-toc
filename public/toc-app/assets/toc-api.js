@@ -1949,11 +1949,7 @@
     if (!ids.length) return;
     const modal = $('#download-modal');
     if (!modal) return;
-    const remain = Math.max(0, Number($('#dl-remain')?.textContent) || 8);
     setText('#dl-count', ids.length);
-    setText('#dl-cost', ids.length);
-    setText('#dl-remain', remain);
-    setText('#dl-after', Math.max(0, remain - ids.length));
     const state = candidateState();
     state.downloadLastFocus = document.activeElement;
     modal.hidden = false;

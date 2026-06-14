@@ -38,9 +38,10 @@ const packageJson = require('../package.json');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 // 打包后 REPO_ROOT 落在 app.asar 内只读,Electron 侧通过 RESUMES_ROOT 注入 userData 下的可写目录。
-const RESUMES_ROOT = process.env.RESUMES_ROOT
+const DEFAULT_RESUMES_ROOT = process.env.RESUMES_ROOT
   ? path.resolve(process.env.RESUMES_ROOT)
   : path.join(REPO_ROOT, 'resumes');
+const LEGACY_REPO_RESUMES_ROOT = path.join(REPO_ROOT, 'resumes');
 const BROWSER_PORT_START = 9222;
 const TOC_DEFAULT_BOSS_CDP_ENDPOINT = 'http://127.0.0.1:9223';
 
@@ -3032,7 +3033,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
       const usedEntryNames = new Set();
 
       for (const candidate of bundleCandidates) {
-        const resumePath = resolveResumePreviewPath(candidate.resume_path);
+        const resumePath = await resolveExistingResumePreviewPath(candidate.resume_path);
         if (!resumePath) {
           continue;
         }
@@ -3125,7 +3126,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
   app.get('/api/resume-preview', async (req, res, next) => {
     try {
-      const resumePath = resolveResumePreviewPath(req.query.path);
+      const resumePath = await resolveExistingResumePreviewPath(req.query.path);
       if (!resumePath) {
         res.status(400).json({
           error: 'invalid_resume_path',
@@ -5594,23 +5595,56 @@ function normalizeTerminalPayload(body) {
   };
 }
 
-function resolveResumePreviewPath(value) {
+function getResumesRoot() {
+  return process.env.RESUMES_ROOT
+    ? path.resolve(process.env.RESUMES_ROOT)
+    : DEFAULT_RESUMES_ROOT;
+}
+
+function resolveResumePreviewPaths(value) {
   if (typeof value !== 'string') {
-    return '';
+    return [];
   }
 
   const normalizedValue = value.trim().replace(/\\/g, '/');
   if (!normalizedValue || !normalizedValue.startsWith('resumes/')) {
-    return '';
+    return [];
   }
 
-  const resolvedPath = path.resolve(RESUMES_ROOT, normalizedValue.slice('resumes/'.length));
-  const relativeToResumes = path.relative(RESUMES_ROOT, resolvedPath);
-  if (!relativeToResumes || relativeToResumes.startsWith('..') || path.isAbsolute(relativeToResumes)) {
-    return '';
+  const relativeResumePath = normalizedValue.slice('resumes/'.length);
+  const roots = [...new Set([getResumesRoot(), LEGACY_REPO_RESUMES_ROOT].filter(Boolean))];
+  const resolvedPaths = [];
+  for (const root of roots) {
+    const resolvedPath = path.resolve(root, relativeResumePath);
+    const relativeToRoot = path.relative(root, resolvedPath);
+    if (!relativeToRoot || relativeToRoot.startsWith('..') || path.isAbsolute(relativeToRoot)) {
+      return [];
+    }
+    resolvedPaths.push(resolvedPath);
   }
 
-  return resolvedPath;
+  return resolvedPaths;
+}
+
+function resolveResumePreviewPath(value) {
+  return resolveResumePreviewPaths(value)[0] || '';
+}
+
+async function resolveExistingResumePreviewPath(value) {
+  const candidates = resolveResumePreviewPaths(value);
+  for (const candidate of candidates) {
+    try {
+      await fs.access(candidate);
+      return candidate;
+    } catch (error) {
+      if (error.code === 'ENOENT') {
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  return candidates[0] || '';
 }
 
 function normalizeCandidateIds(value) {

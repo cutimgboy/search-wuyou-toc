@@ -808,6 +808,69 @@ test('POST /api/candidates/bulk-resume-download returns a zip for selected resum
   }
 });
 
+test('POST /api/candidates/bulk-resume-download falls back to legacy repo resumes when RESUMES_ROOT misses old files', async () => {
+  const previousRoot = process.env.RESUMES_ROOT;
+  const primaryRoot = path.join(repoRoot, 'tmp', '__bulk_primary_missing__');
+  const legacyDir = path.join(repoRoot, 'resumes', '__bulk_legacy_fallback__');
+  const legacyResume = path.join(legacyDir, 'legacy.pdf');
+
+  process.env.RESUMES_ROOT = primaryRoot;
+  await fs.rm(primaryRoot, { recursive: true, force: true });
+  await fs.mkdir(legacyDir, { recursive: true });
+  await fs.writeFile(legacyResume, '%PDF-1.4\nlegacy');
+
+  const app = createApp({
+    services: {
+      dashboard: {
+        async getSummary() {
+          return { kpis: {}, queues: {}, health: {} };
+        }
+      },
+      jobs: {
+        async listJobs() {
+          return [];
+        }
+      },
+      candidates: {
+        async listCandidates() {
+          return { items: [], pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 } };
+        },
+        async listResumeBundleCandidates() {
+          return [
+            {
+              id: 101,
+              name: '张三',
+              job_name: 'Java后端工程师',
+              resume_path: 'resumes/__bulk_legacy_fallback__/legacy.pdf'
+            }
+          ];
+        }
+      }
+    }
+  });
+
+  try {
+    const response = await request(app)
+      .post('/api/candidates/bulk-resume-download')
+      .buffer(true)
+      .parse(binaryParser)
+      .send({ candidateIds: [101] });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.headers['x-resume-bundle-count'], '1');
+    const entries = parseZipEntries(response.body);
+    assert.equal(entries[0].data.toString('utf8'), '%PDF-1.4\nlegacy');
+  } finally {
+    if (previousRoot === undefined) {
+      delete process.env.RESUMES_ROOT;
+    } else {
+      process.env.RESUMES_ROOT = previousRoot;
+    }
+    await fs.rm(primaryRoot, { recursive: true, force: true });
+    await fs.rm(legacyDir, { recursive: true, force: true });
+  }
+});
+
 test('POST /api/candidates/bulk-resume-download returns 400 when selected candidates have no downloadable resume', async () => {
   const app = createApp({
     services: {

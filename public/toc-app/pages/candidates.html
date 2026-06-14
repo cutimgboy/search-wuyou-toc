@@ -591,21 +591,21 @@
   </main>
 </div>
 
-<!-- ── 批量下载确认 modal(高成本动作防错:显示后果 + 出路) ── -->
+<!-- ── 批量下载确认 modal(本地动作防错:显示后果 + 出路) ── -->
 <div class="modal-overlay" id="download-modal" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="dl-title" aria-describedby="dl-desc">
     <div class="modal-head">
       <span class="modal-title">
         <h3 id="dl-title">批量下载简历</h3>
-        <p class="modal-desc" id="dl-desc">下载会消耗 BOSS 简历配额,确认下再开始。</p>
+        <p class="modal-desc" id="dl-desc">将把已获取到的简历打包保存到本机,确认下再开始。</p>
       </span>
     </div>
     <div class="modal-body">
       <div class="banner banner-warn" style="margin-bottom:var(--space-3)">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
         <div>
-          <div class="banner-title">将下载 <b id="dl-count" class="tabular">0</b> 份简历 · 消耗 <b id="dl-cost" class="tabular">0</b> 次配额</div>
-          <div class="banner-text" style="font-size:var(--text-sm);color:var(--muted);margin-top:2px">本周简历配额剩 <b id="dl-remain" class="tabular">8</b> 次,下载后剩 <b id="dl-after" class="tabular">8</b> 次。</div>
+          <div class="banner-title">将下载 <b id="dl-count" class="tabular">0</b> 份已保存简历</div>
+          <div class="banner-text" style="font-size:var(--text-sm);color:var(--muted);margin-top:2px">这里只打包本机已经同步到的简历文件,不额外展示或扣减本地配额。</div>
         </div>
       </div>
       <p style="font-size:var(--text-sm);color:var(--muted)">简历会存到你电脑本地的下载文件夹,只存在你的电脑上。</p>
