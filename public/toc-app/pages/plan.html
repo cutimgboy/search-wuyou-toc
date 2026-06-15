@@ -1277,6 +1277,47 @@
       paintSlider();
       paintHours();
       paintDays();
+
+      /* ── 桥接函数:供 toc-api.js hydratePlan 回填计划配置 ──────────────
+         上限 / 安全模式 / 生效星期 / 复聊,都经内联脚本的联动逻辑(applySafe /
+         paintSlider / paintDays)写入,避免直接改 DOM 绕过状态。用 JS 赋值不触发
+         change / click,故回填不会误触发自动保存。 */
+      window.__tocHydratePlanConfig = function (cfg) {
+        cfg = cfg || {};
+        // 1. 每日上限:先落到滑块(安全模式开启时 applySafe 以此为基准夹顶并记 limitBeforeSafe)
+        if (Number.isFinite(cfg.dailyLimit) && cfg.dailyLimit > 0) {
+          slider.value = String(cfg.dailyLimit);
+        }
+        // 2. 安全模式:开则联动把上限降到 25;announce=false 回填不播报
+        if (cfg.safetyMode === true) {
+          safeSwitch.checked = true;
+          applySafe(true, false);
+        } else {
+          safeSwitch.checked = false;
+          paintSlider();
+        }
+        // 3. 生效星期
+        if (Array.isArray(cfg.applicableDays) && cfg.applicableDays.length === 7) {
+          chips.forEach((chip) => {
+            const d = Number(chip.dataset.day);
+            chip.setAttribute("aria-pressed", cfg.applicableDays[d] ? "true" : "false");
+          });
+          paintDays();
+        }
+        // 4. 复聊开关 + 次数 / 天数(无联动,直接查 DOM 设值)
+        if (typeof cfg.rechatEnabled === "boolean") {
+          const rs = $("#rechatSwitch");
+          if (rs) rs.checked = cfg.rechatEnabled;
+        }
+        if (Number.isFinite(cfg.rechatRounds) && cfg.rechatRounds > 0) {
+          const rr = $("#rechatRounds");
+          if (rr) rr.value = String(cfg.rechatRounds);
+        }
+        if (Number.isFinite(cfg.rechatDays) && cfg.rechatDays > 0) {
+          const rd = $("#rechatDays");
+          if (rd) rd.value = String(cfg.rechatDays);
+        }
+      };
     })();
   </script>
   <script>

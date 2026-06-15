@@ -3564,12 +3564,16 @@
     const first = slots[0];
     let savedAllocs = {};
     let savedOrder = [];
+    let planConfig = null;
     if (first) {
       const start = minuteText(first.start_minute);
       const end = minuteText(first.end_minute);
       const st = $('#startTime'); if (st) st.value = start;
       const et = $('#endTime'); if (et) et.value = end;
-      const limit = first.jobs?.reduce((n, j) => n + Number(j.allocation || 0), 0) || 30;
+      // 每日上限以 metadata.dailyLimit(写入时的真实上限)为准;旧数据无此字段时回退到各岗位分配求和。
+      const meta = metadataObject(first.metadata);
+      const allocSum = first.jobs?.reduce((n, j) => n + Number(j.allocation || 0), 0) || 0;
+      const limit = Number(meta.dailyLimit) > 0 ? Number(meta.dailyLimit) : (allocSum || 30);
       const slider = $('#limitSlider');
       if (slider) {
         slider.value = String(limit);
@@ -3582,6 +3586,14 @@
       setText('#limitNum', limit);
       setText('#ringDen', limit);
       setText('#saveStateText', `已加载 ${slots.length} 个计划时段`);
+
+      // 生效星期 / 安全模式 / 复聊开关:与写入(collectPlanSlotPayload)字段集对齐,经桥接函数走联动回填。
+      planConfig = {
+        dailyLimit: limit,
+        safetyMode: meta.safetyMode === true,
+        rechatEnabled: meta.rechatEnabled !== false,
+        applicableDays: Array.isArray(first.applicable_days) ? first.applicable_days : null
+      };
 
       // 岗位分配:将已保存的 per-job allocation + position 顺序收集。
       savedAllocs = {};
@@ -3602,6 +3614,36 @@
       setText('#saveStateText', '还没有计划，保存后写入本机 SQLite');
     }
     const jobItems = Array.isArray(jobsData) ? jobsData : (jobsData.items || []);
+
+    // 复聊次数/天数:存在每个进 plan 的 job 的 sourcing_customization(列表接口不含此字段)。
+    // 写入端(scheduleRechatSave)给所有进 plan 的 job 写同一对值,语义上是计划级单值。
+    // 不取「首个 job」单点(其详情可能 GET 失败 / 缺 boss_encrypt_job_id / 上次部分保存失败 →
+    // 回退默认或读到旧值),而是按计划优先级顺序试前若干个,命中第一个有有效复聊配置的 job 即停。
+    if (planConfig && savedOrder.length) {
+      const RECHAT_PROBE_LIMIT = 3;
+      for (const jobId of savedOrder.slice(0, RECHAT_PROBE_LIMIT)) {
+        const planJob = jobItems.find((j) => Number(j.id) === Number(jobId));
+        const bossJobId = planJob?.boss_encrypt_job_id || planJob?.bossEncryptJobId;
+        if (!bossJobId) continue;
+        try {
+          const detail = await api(`/api/jobs/${encodeURIComponent(bossJobId)}`);
+          const job = detail.item || detail;
+          const sc = metadataObject(job?.sourcing_customization);
+          const rounds = Number(sc.rechatConsecutiveOutboundLimit);
+          const days = Number(sc.rechatMaxScanDays);
+          if (rounds > 0 || days > 0) {
+            if (rounds > 0) planConfig.rechatRounds = rounds;
+            if (days > 0) planConfig.rechatDays = days;
+            break; // 命中第一个有复聊配置的 job;其余 job 同值,无需再查
+          }
+        } catch (_) { /* 该 job 详情读取失败,试下一个,不阻断其余配置 */ }
+      }
+    }
+
+    // 先回填计划配置(上限/安全模式/星期/复聊),再渲染岗位分配 —— 让岗位分配读到正确的每日上限。
+    if (planConfig && window.__tocHydratePlanConfig) {
+      window.__tocHydratePlanConfig(planConfig);
+    }
 
     // 岗位分配:渲染列表(有已保存的 allocation 则用,否则默认均分)
     if (window.__tocSetJobAllocations) {

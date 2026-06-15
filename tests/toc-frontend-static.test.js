@@ -1662,3 +1662,35 @@ test('TOC settings exposes only a data upload switch for hidden push configurati
   assert.ok(settingsSection.includes('settings.data_upload_enabled'));
   assert.ok(settingsSection.includes('saveSettings({ data_upload_enabled: upload.checked }'));
 });
+
+test('TOC plan hydrator reads back every field it persists (no save-then-lose on tab switch)', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const planHtml = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/plan.html'), 'utf8');
+  const hydrate = apiScript.slice(apiScript.indexOf('async function hydratePlan'), apiScript.indexOf('function selectPlanJobs'));
+
+  // 每日上限以写入时的 metadata.dailyLimit 为准,而非用各岗位分配求和重算(否则上限会缩水)。
+  assert.match(hydrate, /meta\.dailyLimit/);
+  // 安全模式 / 复聊开关 / 生效星期都要从持久化数据回填,而不是停留在 HTML 默认值。
+  assert.match(hydrate, /meta\.safetyMode/);
+  assert.match(hydrate, /meta\.rechatEnabled/);
+  assert.match(hydrate, /first\.applicable_days/);
+  // 复聊次数/天数从进 plan 的 job 详情 sourcing_customization 读回。
+  assert.match(hydrate, /rechatConsecutiveOutboundLimit/);
+  assert.match(hydrate, /rechatMaxScanDays/);
+  // 按计划优先级遍历前若干个岗位、命中即停,而非 first-job-wins(首个 job 失败/缺 id 会回退默认或读错)。
+  assert.match(hydrate, /for \(const jobId of savedOrder/);
+  assert.doesNotMatch(hydrate, /savedOrder\[0\]/);
+  // 计划配置必须在岗位分配渲染之前回填,岗位分配才能读到正确的每日上限。
+  assert.ok(
+    hydrate.indexOf('__tocHydratePlanConfig') < hydrate.indexOf('__tocSetJobAllocations'),
+    'planConfig 回填须先于岗位分配渲染'
+  );
+
+  // plan.html 的桥接函数经联动逻辑回填,而非裸改 DOM。
+  const bridge = planHtml.slice(planHtml.indexOf('window.__tocHydratePlanConfig'), planHtml.indexOf('window.__tocHydratePlanConfig') + 1400);
+  assert.match(bridge, /applySafe\(true, false\)/);
+  assert.match(bridge, /aria-pressed/);
+  assert.match(bridge, /#rechatSwitch/);
+  assert.match(bridge, /#rechatRounds/);
+  assert.match(bridge, /#rechatDays/);
+});
