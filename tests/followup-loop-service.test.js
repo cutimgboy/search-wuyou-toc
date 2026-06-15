@@ -3671,6 +3671,71 @@ test('FollowupLoopService 回复规则注入 prompt,LLM 返回 noReplyNeeded 时
   ));
 });
 
+test('FollowupLoopService 回复规则本地兜底:信息齐全 + 候选人纯回应词「好的」→ 不调 LLM 直接跳过', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '连旭健', dataId: 'ack-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'ack-0': {
+        ok: true,
+        messages: [
+          { from: 'me', type: 'text', text: '简历我收到啦,后续有进展第一时间通知你哈~', time: '17:50' },
+          { from: '连旭健', type: 'text', text: '好的', time: '18:02' }
+        ]
+      }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  agentService._getJobNanobotContext = async () => ({
+    jobName: '前端开发工程师',
+    bossEncryptJobId: 'enc-job-ack',
+    city: '北京',
+    salary: '18-28K',
+    jdText: '负责前端开发。',
+    customRequirement: null,
+    replyRulePrompt: '已收集到所需信息且候选人已回应(好的/嗯嗯/谢谢等)时,无需回复。',
+    recommendFilters: null,
+    resumeKeywordFilters: null,
+    aiFilterConfig: null
+  });
+  // 配额 gate 拦掉 request_resume → missing 为空(信息齐全),复现实际场景
+  agentService.getFollowupDecision = async (candidateId) => ({
+    candidateId, allowed: false, reason: 'quota', cooldownRemainingMinutes: 0, recommendedAction: 'wait'
+  });
+
+  // LLM 一旦被调用即视为兜底失效 —— 本地短路必须发生在 Step 10 之前
+  const llmCalls = [];
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: {
+      async chat(payload) {
+        llmCalls.push(payload);
+        return JSON.stringify({ replyText: '后续我这边评估完会第一时间联系你的~', reason: 'closing' });
+      }
+    },
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 3007, jobKey: '前端开发工程师_ack', interactionTypes: [] });
+
+  assert.equal(result.ok, true);
+  // 本地兜底:根本不进 LLM
+  assert.equal(llmCalls.length, 0, '纯回应词 + 信息齐全应本地短路,不调 LLM');
+  // 不发消息、不点 BOSS 交互
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatMessage'), false);
+  assert.equal(result.stats.replied, 0);
+  // 留下可追溯的跳过事件,来源标记区别于 LLM 判定
+  assert.ok(agentService.events.some((event) =>
+    event.eventType === 'candidate_no_reply_needed'
+    && event.payload?.source === 'reply_rule_local_ack'
+    && event.payload?.reason === 'info_collected_pure_ack'
+  ));
+});
+
 // ── 期望工作地硬排除(复聊 / 消红点 B 层)：与寻源列表初筛城市语义对齐 ──
 // 命中后 #applyRecommendFilterUnfit / rechat_filter_skipped 会把 reasons(含
 // city_mismatch)写进运行事件 + markGuardUnsuitable，故只需验 reasons 即可。

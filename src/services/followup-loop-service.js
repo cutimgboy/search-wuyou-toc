@@ -46,6 +46,41 @@ function buildHumanizedInteractionDelay({
   return Math.round(Math.min(base + pause, hi + span * 3));
 }
 
+// 纯回应词识别:候选人最后一条消息是否只是「好的 / 嗯嗯 / 谢谢 / 收到」这类
+// 客套回应(无新问题、无新诉求)。命中后,配合「信息已齐全」即满足岗位回复规则2
+// 「已收集信息 + 候选人已回应 → 无需回复」,本地直接短路跳过,不再发收尾句。
+// 实现:去标点空白后,整条文本必须能被回应词 token 完整切分;含问号或残留
+// 任何非回应词片段(如「好的,薪资能再谈谈吗」)即判否,交回 LLM 处理。
+const ACK_TOKENS = [
+  '谢谢您', '谢谢你', '嗯好的', '哦好的', '收到了', '没问题', '知道了',
+  '好的', '好滴', '好哒', '好呢', '谢谢', '多谢', '感谢', '收到',
+  '嗯嗯', '嗯呢', '嗯好', '了解', '明白', '可以', '行吧', 'okay',
+  '好', '嗯', '行', '哦', 'ok'
+]; // 长 token 在前,避免「谢谢您」被「谢谢」贪婪误切
+
+function isPureAcknowledgement(text) {
+  if (!text) return false;
+  const raw = String(text).trim();
+  if (!raw) return false;
+  if (/[?？]/.test(raw)) return false; // 带问句 → 有诉求,需回复
+  // 去掉空白、标点、符号(含 emoji),只留文字
+  const cleaned = raw.replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase();
+  if (!cleaned || cleaned.length > 12) return false;
+  let rest = cleaned;
+  let matched = true;
+  while (rest && matched) {
+    matched = false;
+    for (const token of ACK_TOKENS) {
+      if (rest.startsWith(token)) {
+        rest = rest.slice(token.length);
+        matched = true;
+        break;
+      }
+    }
+  }
+  return rest.length === 0;
+}
+
 class FollowupLoopService {
   constructor({
     bossCliRunner,
@@ -1064,6 +1099,36 @@ class FollowupLoopService {
         message: `attachment found for ${thread.name} (chat mode, noted only)`,
         payload: { encryptUid, candidateName: thread.name }
       });
+    }
+
+    // Step 9.5: 回复规则2 本地兜底 —— 岗位配置了「回复规则」、所需信息均已收集、
+    // 且候选人最近一条只是纯回应词(好的/嗯嗯/谢谢…)时,判为「无需回复」直接跳过:
+    // 不发收尾句、不点任何 BOSS 按钮。与 #generateReplyForActions 里 LLM 的
+    // noReplyNeeded 判定形成确定性双保险 —— prompt 漏判时这里硬兜底,避免对一句
+    // 「好的」还硬凑一条收尾句(既打扰候选人,也徒增 BOSS 发信频次)。
+    if (
+      jobContext.replyRulePrompt
+      && missing.length === 0
+      && !lastFromMe
+      && isPureAcknowledgement(lastMessage?.text)
+    ) {
+      stats.skipped += 1;
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-ack-no-reply:${runId}:${threadId}`,
+        eventType: 'candidate_no_reply_needed',
+        stage: 'followup_loop',
+        message: `no reply needed for ${thread.name}: info collected and candidate acked (${lastMessage?.text || ''})`,
+        payload: {
+          encryptUid,
+          threadId,
+          candidateName: thread.name,
+          reason: 'info_collected_pure_ack',
+          lastMessageText: lastMessage?.text || '',
+          collected,
+          source: 'reply_rule_local_ack'
+        }
+      });
+      return;
     }
 
     // Step 10: LLM 生成回复文本(不再决定 action) —— 把 collected / missing 一并喂入
@@ -2479,9 +2544,12 @@ class FollowupLoopService {
   // 代码先算出 collected(已收集)与 missing(还要点的 BOSS 交互),把信息塞进 prompt:
   //   - missing.length > 0 → 让 LLM 写一句引导候选人补 missing 项的回复(代码随后会
   //     点对应的 BOSS 按钮,LLM 的文本只用来"软化"接下来的交互动作)
-  //   - missing.length === 0 → 让 LLM 写一句"信息齐全,等后续通知"风格的礼貌句
-  //     (此时代码不会再点任何 BOSS 操作)
-  // 返回:{ replyText, reason, requirementEvidence }
+  //   - missing.length === 0 → 先让 LLM 按「回复规则」判是否无需回复(信息齐全 + 候选人
+  //     只回了纯回应词时返回 noReplyNeeded:true、replyText 留空);确需回复才写一句
+  //     "信息齐全,等后续通知"风格的礼貌句。此时代码都不会再点任何 BOSS 操作。
+  //     ⚠️ 纯回应词这一确定性场景已在 #processOneThread 的 Step 9.5 做了本地硬兜底
+  //     (isPureAcknowledgement),根本不会走到这里;此处的 LLM 判定是模糊场景的补充。
+  // 返回:{ replyText, reason, requirementEvidence, noReplyNeeded }
   async #generateReplyForActions({ jobContext, candidateName, recentMessages, collected, missing }) {
     const systemPrompt = [
       '你是一个招聘顾问，正在 BOSS 直聘上跟进候选人的聊天回复。',
@@ -2500,7 +2568,7 @@ class FollowupLoopService {
       guidanceLines.push(`代码随后会自动点击"索要 ${missingLabels.join(' / ')}"。你的回复要自然铺垫这个动作,不要让候选人感到被流程化追问。`);
       guidanceLines.push('不要在回复里再次重复索要(BOSS 按钮已经会带提示),你只是把对话气氛接续上,简单介绍 / 推进一步即可。');
     } else {
-      guidanceLines.push('信息已齐全,本轮不再点任何 BOSS 交互。给一句得体的告知(如"信息我都收到了,后续有进展会主动联系")收尾,不要再追问。');
+      guidanceLines.push('信息已齐全,本轮不再点任何 BOSS 交互。先判断是否需要回复:若所需信息均已收集齐全、且候选人最近一条只是「好的 / 嗯嗯 / 谢谢 / 收到」之类纯回应词(没有新的问题或诉求),即属于「无需回复」,请返回 {"noReplyNeeded":true,"replyText":"","reason":"信息齐全且候选人已回应,无需回复"},不要硬凑收尾句;只有确需回复时,才给一句得体的告知(如"信息我都收到了,后续有进展会主动联系")收尾,不要再追问。');
     }
 
     const userPrompt = [
@@ -2536,7 +2604,7 @@ class FollowupLoopService {
       '- 永远不要主动提及"知识库""配置""我没有相关资料""暂未配置"等系统/内部用语；信息不足时按招聘顾问口吻自然带过或转交人工。',
       '- 如果候选人明确提出某项硬性条件（如必须双休、最低薪资、不出差等），先严格对照本岗位「岗位附加要求」与岗位说明判断；不满足时在 reason 标注 "candidate_condition_unmet"，replyText 给一句不承诺的转交人工话术。',
       '- ⚠️ 对话历史里如果出现 BOSS 系统卡片文字(例如「想要和您交换微信」「想要和您交换电话」「想发送附件简历给您」「想与你交换联系方式」「拒绝同意」等),这些是 BOSS 协议卡片,系统已经在后台自动点击同意/拒绝按钮处理。replyText 里**严禁**回复"同意"/"同意交换"/"接受"/"好的同意"等协议性确认文字 —— 这只是聊天文本,不会触发 BOSS 真正的交换协议。该回复请聚焦于业务沟通本身(介绍岗位、了解候选人情况等)。',
-      jobContext.replyRulePrompt ? '- 若按「回复规则」判断本条消息/该候选人无需回复(如规则明确排除的人群或场景)，返回 {"noReplyNeeded":true,"replyText":"","reason":"命中的规则"}，不要硬编一条回复。' : '',
+      jobContext.replyRulePrompt ? '- 若按「回复规则」判断本条消息/该候选人无需回复，返回 {"noReplyNeeded":true,"replyText":"","reason":"命中的规则"}，不要硬编一条回复。典型无需回复场景:(1)候选人明确表达「不考虑/别打扰/放弃」等拒绝意图;(2)所需信息均已收集齐全、且候选人最近一条只是「好的/嗯嗯/谢谢/收到」之类纯回应词。' : '',
       '',
       '返回纯 JSON：{"replyText":"中文回复","reason":"简要说明你写这条回复的依据","requirementEvidence":["依据1","依据2"],"noReplyNeeded":false}'
     ].filter(Boolean).join('\n');
