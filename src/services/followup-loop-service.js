@@ -2,9 +2,9 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { evaluateResumeStageFilters } = require('./resume-stage-evaluator');
 const { AiFilterEvaluator } = require('./source-loop-ai-filter');
-// 复用寻源列表初筛的城市白名单展开(市 + 下辖区/县级市),保证复聊/消红点的
-// 期望工作地判定与寻源初筛语义完全一致。
-const { buildCityMatchSet } = require('./source-loop-list-prefilter');
+// 复用寻源列表初筛的城市匹配(白名单展开成 市 + 下辖区/县级市,且支持候选人多城期望
+// "杭州 & 北京" 任一命中),保证复聊/消红点的期望工作地判定与寻源初筛语义完全一致。
+const { cityHitsWhitelist } = require('./source-loop-list-prefilter');
 
 // experience 只记录为 unsupported：BOSS 卡片上的 "5年" / "应届" / "26年毕业" 写法
 // 与 filter 配置值（区间 / 数组 / 毕业年）真实组合过多，误杀面太大；
@@ -4019,12 +4019,13 @@ function evaluateRecommendFilters(filters, resumePanel) {
     reasons.push('salary_mismatch');
   }
 
-  // 期望工作地硬排除 —— 与寻源列表初筛(source-loop-list-prefilter)语义对齐:把白名单
-  // 展开成 "市本身 + 该市下辖区/县级市" 的集合,与候选人期望城市 exact match,不命中即
-  // mismatch,复聊/消红点据此点"不合适"。profile.city 为空 → fail-open(不因卡片缺
-  // 字段误杀,交后续 C/D + LLM 兜底)。城市来自沟通页 .position-item.expect 期望行。
+  // 期望工作地硬排除 —— 与寻源列表初筛(source-loop-list-prefilter)语义对齐:白名单
+  // 展开成 "市本身 + 该市下辖区/县级市",候选人期望城市任一命中即算匹配(多城期望
+  // "杭州 & 北京" 愿去其一即放行),全不命中才 mismatch,复聊/消红点据此点"不合适"。
+  // profile.city 为空 → fail-open(不因卡片缺字段误杀,交后续 C/D + LLM 兜底)。
+  // 城市来自沟通页 .position-item.expect 期望行。
   const cityWhitelist = normalizeFilterArray(filters.expectCityWhitelist);
-  if (cityWhitelist.length > 0 && profile.city && !buildCityMatchSet(cityWhitelist).has(profile.city)) {
+  if (cityWhitelist.length > 0 && profile.city && !cityHitsWhitelist(profile.city, cityWhitelist)) {
     reasons.push('city_mismatch');
   }
 

@@ -433,6 +433,33 @@ test('evaluateTagMatch: 白名单 [北京] + candidate.city=朝阳区 → 命中
   assert.equal(m.matched, true);
 });
 
+test('evaluateTagMatch: 多城期望 city="杭州 & 北京" + 白名单 [北京] → 命中(任一城市在白名单即放行)', () => {
+  const m = evaluateTagMatch(
+    { city: '杭州 & 北京', expectPosition: 'AI产品经理' },
+    ['北京'],
+    ['AI产品经理']
+  );
+  assert.equal(m.cityPass, true);
+  assert.equal(m.matched, true);
+});
+
+test('evaluateTagMatch: 多城期望全不在白名单 → 不命中', () => {
+  const m = evaluateTagMatch(
+    { city: '杭州 & 北京', expectPosition: 'AI产品经理' },
+    ['深圳'],
+    ['AI产品经理']
+  );
+  assert.equal(m.cityPass, false);
+  assert.equal(m.matched, false);
+});
+
+test('evaluateTagMatch: 多城分隔符 、 / , ， 均支持', () => {
+  for (const raw of ['杭州、北京', '杭州/北京', '杭州,北京', '杭州，北京']) {
+    const m = evaluateTagMatch({ city: raw, expectPosition: 'Java' }, ['北京'], ['Java']);
+    assert.equal(m.cityPass, true, `should pass: ${raw}`);
+  }
+});
+
 test('evaluateTagMatch: 白名单 [北京] + candidate.city=深圳 → 不命中(不同市)', () => {
   const m = evaluateTagMatch(
     { city: '深圳', expectPosition: 'Java' },

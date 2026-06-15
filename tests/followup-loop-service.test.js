@@ -3791,3 +3791,29 @@ test('evaluateRecommendFilters: 未配城市白名单 → 城市不参与判定'
   assert.equal(gate.definitiveMismatch, false);
   assert.ok(!gate.reasons.includes('city_mismatch'));
 });
+
+test('evaluateRecommendFilters: 多城期望(杭州 & 北京)任一命中白名单 → 不 city_mismatch(王树星实测形态)', () => {
+  // 沟通页简历面板真实 city 字段 = expect 串按 · 切第一段 = "杭州 & 北京"(整串)
+  const gate = evaluateRecommendFilters(
+    { expectCityWhitelist: ['北京'] },
+    { name: '王树星', city: '杭州 & 北京', expect: '杭州 & 北京 · AI产品经理 20-30K' }
+  );
+  assert.equal(gate.definitiveMismatch, false);
+  assert.ok(!gate.reasons.includes('city_mismatch'));
+});
+
+test('evaluateRecommendFilters: 多城期望全不命中白名单 → city_mismatch', () => {
+  const gate = evaluateRecommendFilters(
+    { expectCityWhitelist: ['深圳'] },
+    { name: '庚', city: '杭州 & 北京', expect: '杭州 & 北京 · AI产品经理' }
+  );
+  assert.equal(gate.definitiveMismatch, true);
+  assert.ok(gate.reasons.includes('city_mismatch'));
+});
+
+test('evaluateRecommendFilters: 多城分隔符 、 / , ， 均支持', () => {
+  for (const raw of ['杭州、北京', '杭州/北京', '杭州,北京', '杭州，北京']) {
+    const gate = evaluateRecommendFilters({ expectCityWhitelist: ['北京'] }, { name: 'x', city: raw });
+    assert.ok(!gate.reasons.includes('city_mismatch'), `should pass: ${raw}`);
+  }
+});

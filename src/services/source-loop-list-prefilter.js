@@ -91,6 +91,19 @@ function buildCityMatchSet(whitelist) {
   return set;
 }
 
+// 候选人期望城市可能是多城 —— 沟通页简历面板里用 " & " 连接(也可能见到 、/ , ，),
+// 例如 "杭州 & 北京"。语义:任一期望城市命中白名单即算城市匹配(候选人愿意去其中一座
+// 白名单城市,就不该被拦)。单城市时 split 后仍是一个,行为不变。注意 '·' 是城市↔职位
+// 的分隔符,不在这里拆。
+function cityHitsWhitelist(cityRaw, whitelist) {
+  const set = buildCityMatchSet(whitelist);
+  return String(cityRaw || '')
+    .split(/\s*[&、,，/]\s*/)
+    .map((c) => c.trim())
+    .filter(Boolean)
+    .some((c) => set.has(c));
+}
+
 function evaluateTagMatch(candidate, cityWhitelist, positionKeywords) {
   const hasCityRule = cityWhitelist.length > 0;
   const hasPositionRule = positionKeywords.length > 0;
@@ -109,8 +122,7 @@ function evaluateTagMatch(candidate, cityWhitelist, positionKeywords) {
     if (!candidateCity) {
       cityPass = true; // fail-open
     } else {
-      const matchSet = buildCityMatchSet(cityWhitelist);
-      cityPass = matchSet.has(candidateCity);
+      cityPass = cityHitsWhitelist(candidateCity, cityWhitelist);
     }
   }
 
@@ -630,6 +642,7 @@ module.exports = {
   evaluateListPrefilterPage,
   evaluateTagMatch,
   buildCityMatchSet,
+  cityHitsWhitelist,
   buildUserPrompt,
   buildBatchUserPrompt,
   parseListPrefilterVerdict,
