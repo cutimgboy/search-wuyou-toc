@@ -693,7 +693,9 @@ class SourceLoopService {
         runner
       });
 
-      if (candidateResult?.stopReason === 'boss_chat_quota_exhausted') {
+      // 三类权益耗尽(沟通/查看/下载)都走停排:原来只认 boss_chat_quota_exhausted,
+      // detail 页的查看/下载墙(boss_view_/boss_resume_quota_exhausted)会被漏掉,这里统一收口。
+      if (isQuotaExhaustedReason(candidateResult?.stopReason)) {
         stats.totalEvaluated += 1;
         return this.#handleQuotaExhausted({
           runId,
@@ -1195,8 +1197,21 @@ class SourceLoopService {
       }
     }
 
-    // Step 1: Open detail popup by clicking on the freshly fetched candidate card
-    const popupOpened = await this.#openCandidateDetail({ runId, bossEncryptGeekId, candidateName, candidate, runner });
+    // Step 1: Open detail popup by clicking on the freshly fetched candidate card.
+    // 返回结构 { ok, [quotaExhausted, reason, quotaMessage] }:ok 是"详情是否打开"的布尔等价,
+    // 下游 5 处仍按布尔消费;quotaExhausted 仅在 detail 撞上权益墙时出现。
+    const detailResult = await this.#openCandidateDetail({ runId, bossEncryptGeekId, candidateName, candidate, runner });
+
+    // detail 在权益墙后打不开 —— 与 greet 撞墙同处理:翻成 stopReason 信封交给 line ~696
+    // 的外层循环路由到 #handleQuotaExhausted 停排,避免循环空转被误标 candidate_pool_exhausted。
+    if (detailResult?.quotaExhausted) {
+      return {
+        stopReason: detailResult.reason || 'boss_chat_quota_exhausted',
+        quotaMessage: detailResult.quotaMessage || detailResult.reason || 'boss_chat_quota_exhausted'
+      };
+    }
+
+    const popupOpened = !!detailResult?.ok;
 
     // Step 2: Scroll through the full resume and read complete text
     let fullResumeText = '';
@@ -1593,7 +1608,7 @@ class SourceLoopService {
           reason: 'missing_card_coordinates'
         }
       });
-      return false;
+      return { ok: false };
     }
 
     // Pre-flight：上一轮 closeRecommendPopup 偶发关不上（Linux/Xvfb click 落点失效），
@@ -1601,7 +1616,7 @@ class SourceLoopService {
     // 程序就误以为新卡片打开了，反复读同一份简历。所以这里强制确认上轮已经关闭。
     const preflightOk = await this.#ensurePopupClosed({ runId, runner, bossEncryptGeekId, candidateName });
     if (!preflightOk) {
-      return false;
+      return { ok: false };
     }
 
     // Reset canvas captures before opening new candidate detail
@@ -1673,6 +1688,43 @@ class SourceLoopService {
     }
 
     if (!popupReady) {
+      // detail 没开有两种性质完全不同的成因:
+      //  1) BOSS 弹出"主动查看/下载权益已达上限"付费墙(.business-block-wrap 容器),
+      //     详情被拦在墙后打不开 —— 这是权益耗尽,继续点别的卡片只会一直撞墙,必须停排;
+      //  2) 纯加载慢/点击落点偏移 —— 这是 transient,后续卡片大概率能正常打开,应自愈重试。
+      // 旧逻辑只认 (2),把 (1) 也当 popup_not_opened transient,导致候选人被卡片初筛掉后
+      // 永远走不到停排,循环空转到 consecutiveSkipsLimit 早停并被误标 candidate_pool_exhausted。
+      // 所以这里在记 popup_not_opened 之前先探一次权益墙:主判据是 .business-block-wrap class
+      // (已内置于 buildRecommendQuotaStateExpression),不会因"详情没开"就误判成权益耗尽。
+      // 只有探测 ok 且 blocked===true 才升级为停排;ok 但 blocked===false 仍走原 transient 自愈。
+      const quotaState = await this.#inspectQuotaBlock({ runId, runner });
+      if (quotaState?.ok && quotaState.blocked) {
+        const reason = isQuotaExhaustedReason(quotaState.reason)
+          ? quotaState.reason
+          : 'boss_chat_quota_exhausted';
+        await this.#recordEvent(runId, {
+          eventId: `source-loop-detail-quota-blocked:${runId}:${bossEncryptGeekId}`,
+          eventType: 'source_loop_blocked',
+          stage: 'source_loop',
+          message: `detail blocked by quota wall: ${candidateName} - ${quotaState.dialogText || reason}`,
+          payload: {
+            bossEncryptGeekId,
+            candidateName,
+            cardIndex: typeof candidate?.index === 'number' ? candidate.index : null,
+            reason,
+            source: quotaState.source || null,
+            dialogText: quotaState.dialogText || ''
+          }
+        });
+        return {
+          ok: false,
+          quotaExhausted: true,
+          reason,
+          // 真实弹层文本优先,缺失时按 reason 给贴切兜底文案(view/resume 不沿用沟通文案)。
+          quotaMessage: quotaState.dialogText || quotaMessageForReason(reason)
+        };
+      }
+
       const screenshotPath = await this.#captureFailureScreenshot(runId, runner);
       await this.#recordEvent(runId, {
         eventId: `source-loop-popup-not-open:${runId}:${bossEncryptGeekId}`,
@@ -1688,7 +1740,7 @@ class SourceLoopService {
           ...(screenshotPath ? { screenshotPath } : {})
         }
       });
-      return false;
+      return { ok: false };
     }
 
     // 软身份校验：非阻断；只在 inspectRecommendDetail 能给出明确身份信号时核对。
@@ -1698,7 +1750,21 @@ class SourceLoopService {
     // 早先这里有 800-2500ms 的"模拟人读简历"空等。但 scrollAndReadResumeDetail 内
     // 自带的分段滚动 + canvas 稳定等待已经构成可见的人类阅读节奏，再叠一段纯 sleep
     // 是双重买单。candidateDelay 仍保留候选人之间的间隔抖动，反风控覆盖足够。
-    return true;
+    return { ok: true };
+  }
+
+  // 只读探测推荐页是否被付费/权益拦截层挡住。runner 跨进程 CLI 调用偶发抛错(子进程
+  // 退出码非 0 等),探测失败不应误升级为停排 —— 这里吞掉异常并回 ok:false,让调用方
+  // 退回 popup_not_opened 的 transient 自愈路径,宁可漏判一次也不误停。
+  async #inspectQuotaBlock({ runId, runner }) {
+    if (typeof runner?.inspectRecommendQuotaState !== 'function') {
+      return { ok: false, blocked: false };
+    }
+    try {
+      return await runner.inspectRecommendQuotaState({ runId });
+    } catch (error) {
+      return { ok: false, blocked: false };
+    }
   }
 
   // 确保进入新候选人前，上轮 popup 已经关闭。closeRecommendPopup 自身已带 ESC 重试，
@@ -1907,12 +1973,21 @@ class SourceLoopService {
       ? await this.agentService._resolveHrAccountIdFromRun(runId)
       : null;
     const blockedUntil = nextLocalDayStartIso();
+    // 停排原因透传:沟通/查看/下载三类权益墙都到这里停一天,旧逻辑硬编码成
+    // boss_chat_quota_exhausted 会把 view/resume 误报成沟通耗尽。
+    // 注意:唯一调用方(run 主循环)传入的 quotaInfo 是 candidateResult 信封,
+    // 真实字段是 stopReason(detail/greet 两条信封都只设 stopReason,不设 reason),
+    // 故优先读 reason、回落 stopReason,两者都缺时兜底为 chat,语义与历史一致。
+    const quotaReason = quotaInfo?.reason ?? quotaInfo?.stopReason;
+    const reason = isQuotaExhaustedReason(quotaReason)
+      ? quotaReason
+      : 'boss_chat_quota_exhausted';
     const summary = {
       targetCount: effectiveTargetCount,
       achievedCount: stats.greeted,
       ...stats,
-      reason: 'boss_chat_quota_exhausted',
-      quotaMessage: quotaInfo?.quotaMessage || '今日沟通权益数已达上限',
+      reason,
+      quotaMessage: quotaInfo?.quotaMessage || quotaMessageForReason(reason),
       blockedUntil,
       hrAccountId
     };
@@ -1920,7 +1995,7 @@ class SourceLoopService {
     if (typeof this.agentService.pauseSourceSchedulesForDay === 'function') {
       await this.agentService.pauseSourceSchedulesForDay({
         hrAccountId,
-        reason: 'boss_chat_quota_exhausted',
+        reason,
         blockedUntil,
         details: {
           runId,
@@ -1944,11 +2019,11 @@ class SourceLoopService {
     const stopFn = this.agentService.stopRun || this.agentService.failRun;
     await stopFn.call(this.agentService, {
       runId,
-      message: 'boss_chat_quota_exhausted',
+      message: reason,
       payload: summary
     });
 
-    return { ok: false, stats: summary, reason: 'boss_chat_quota_exhausted' };
+    return { ok: false, stats: summary, reason };
   }
 
   async #failRun(runId, message, stats, { runner = null, extraPayload = null } = {}) {
@@ -2374,6 +2449,33 @@ function nextLocalDayStartIso(referenceDate = new Date()) {
   return next.toISOString();
 }
 
+// BOSS 付费/权益拦截弹层会被 classifyReason 细分成三类:沟通(打招呼)、查看(看简历)、
+// 下载(简历库)。三者都意味着"今日某项权益已耗尽,继续点只会撞墙",都应触发停排。
+// 历史上只认 boss_chat_quota_exhausted,导致详情页"查看/下载"墙被漏判 —— 这里集中收口。
+const QUOTA_EXHAUSTED_REASONS = new Set([
+  'boss_chat_quota_exhausted',
+  'boss_view_quota_exhausted',
+  'boss_resume_quota_exhausted'
+]);
+
+function isQuotaExhaustedReason(reason) {
+  return QUOTA_EXHAUSTED_REASONS.has(reason);
+}
+
+// 按 reason 给出贴切的停排文案。view/resume 场景沿用"沟通权益数已达上限"会误导运营,
+// 故分别给"查看权益/下载权益"措辞;真实弹层文本(dialogText)优先,这只是兜底默认。
+function quotaMessageForReason(reason) {
+  switch (reason) {
+    case 'boss_view_quota_exhausted':
+      return '今日查看候选人权益数已达上限';
+    case 'boss_resume_quota_exhausted':
+      return '今日简历下载权益数已达上限';
+    case 'boss_chat_quota_exhausted':
+    default:
+      return '今日沟通权益数已达上限';
+  }
+}
+
 function buildCandidateSourceProfile(candidate = {}) {
   const profile = {
     age: candidate.age,
@@ -2471,5 +2573,6 @@ module.exports = {
   parseCardText,
   normalizeFullResumeText,
   buildJitteredPollDelay,
-  buildCandidateSourceProfile
+  buildCandidateSourceProfile,
+  isQuotaExhaustedReason
 };

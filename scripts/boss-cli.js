@@ -261,6 +261,23 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
     };
   }
 
+  // 只读探测推荐页是否弹出付费/权益拦截层(business-block class 为主判据)。
+  // 原本该探测只内嵌在 recommend-greet 流程里;独立出来是为了让"打开候选人
+  // 详情读简历"这一步在 popup 打不开时也能区分"权益耗尽"与"纯加载慢"。
+  if (options.command === 'recommend-quota-state') {
+    const session = await sessionStore.loadSession(options.runId);
+    const result = await browserCommands.inspectRecommendQuotaState({
+      cdpClient,
+      targetId: session.targetId,
+      urlPrefix: config.bossCdpTargetUrlPrefix
+    });
+
+    return {
+      ok: true,
+      ...result
+    };
+  }
+
   if (options.command === 'context-snapshot') {
     const session = await sessionStore.loadSession(options.runId);
     const result = await browserCommands.inspectContextSnapshot({

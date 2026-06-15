@@ -93,6 +93,17 @@ class BossCliRunner {
     ]);
   }
 
+  // 只读探测推荐页是否弹出付费/权益拦截层(business-block class 主判据)。
+  // 与 inspectRecommendState 一样纯只读、仅需 runId;原本只内嵌在 greet 流程,
+  // 独立出来供"打开详情读简历"步骤在 popup 打不开时区分权益耗尽 vs 加载慢。
+  async inspectRecommendQuotaState({ runId }) {
+    return this.#run([
+      'recommend-quota-state',
+      '--run-id',
+      String(runId)
+    ]);
+  }
+
   async getContextSnapshot({ runId, jobId = null }) {
     const args = [
       'context-snapshot',

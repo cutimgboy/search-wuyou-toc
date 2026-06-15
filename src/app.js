@@ -5442,11 +5442,18 @@ exec node tunnel-client.js --server "$SERVER_URL"
     }
 
     if (error.message === 'source_schedule_blocked') {
+      // 文案按权益类型区分:detail 页查看/下载墙(view/resume)沿用"沟通"会误导用户。
+      // reason 由 scheduler 从 sourceScheduleBlock.reason 透传(boss_chat/view/resume_quota_exhausted)。
+      const quotaLabel = error.reason === 'boss_view_quota_exhausted'
+        ? '查看候选人'
+        : error.reason === 'boss_resume_quota_exhausted'
+          ? '简历下载'
+          : '沟通';
       res.status(409).json({
         error: 'source_schedule_blocked',
         reason: error.reason || 'boss_chat_quota_exhausted',
         blockedUntil: error.blockedUntil || null,
-        message: '今日沟通权益已达上限，source 寻源已暂停至次日，请勿重复手动触发。'
+        message: `今日${quotaLabel}权益已达上限，source 寻源已暂停至次日，请勿重复手动触发。`
       });
       return;
     }

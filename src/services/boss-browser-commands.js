@@ -1412,8 +1412,9 @@ function buildRecommendQuotaStateExpression() {
         if (/沟通|打招呼|聊天|加油包/.test(text)) return 'boss_chat_quota_exhausted';
         if (/查看|看简历/.test(text)) return 'boss_view_quota_exhausted';
         if (/下载|简历库/.test(text)) return 'boss_resume_quota_exhausted';
-        // inspectRecommendQuotaState 目前只在 greet 流程中调用，看到未知付费拦截
-        // 时默认也按 chat_quota 处理，让上层走停排逻辑，总比漏掉好。
+        // inspectRecommendQuotaState 现同时供 greet 流程与"打开详情读简历"步骤调用，
+        // 看到未知付费拦截时默认仍按 chat_quota 处理，让上层走停排逻辑，总比漏掉好
+        //（上层 isQuotaExhaustedReason 三类都会触发停排，归类偏差不影响"停不停"）。
         return 'boss_chat_quota_exhausted';
       };
 
@@ -5886,6 +5887,7 @@ module.exports = {
   scrollChatList,
   inspectFullChatDataSources,
   scrollChatListToUid,
+  inspectRecommendQuotaState,
   buildRecommendQuotaStateExpression,
   buildResumeDetailScrollPlan,
   buildDismissBlockingOverlaysExpression,

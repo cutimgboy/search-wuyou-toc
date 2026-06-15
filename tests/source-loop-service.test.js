@@ -610,6 +610,62 @@ test('SourceLoopService stops current run and pauses same-day source schedules w
   assert.match(blockedEvent.message, /权益/);
 });
 
+test('SourceLoopService stops with boss_view_quota_exhausted reason when the detail-open paywall blocks the popup', async () => {
+  // 回归锁:打开候选人详情时撞上 BOSS"今日查看人数已达上限"主动查看权益墙,详情面板
+  // 打不开。此前这条 detail 链路无权益探测,会被当成 popup_not_opened transient 空转;
+  // 修复后要识别为权益耗尽并停排,且 reason 必须以 boss_view_quota_exhausted 透传到底
+  // (run 返回值 / pauseSourceSchedulesForDay),不能被误标回 boss_chat_quota_exhausted。
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-view-1', name: '李四' }])
+  });
+  // 点击卡片后详情始终不打开(被付费墙拦截):覆盖默认 clickAtCoords 的 popupOpen=true。
+  bossCliRunner.clickAtCoords = async (opts) => {
+    bossCliRunner.calls.push({ command: 'clickAtCoords', ...opts });
+    return { ok: true };
+  };
+  // detail 链路新增的权益探测:探到查看权益墙(主判据 .business-block-wrap)。
+  bossCliRunner.inspectRecommendQuotaState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectRecommendQuotaState', ...opts });
+    return {
+      ok: true,
+      blocked: true,
+      reason: 'boss_view_quota_exhausted',
+      source: 'business_block_class',
+      dialogText: '今日查看人数已达上限，需付费购买'
+    };
+  };
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+  ]);
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 103, jobKey: '测试岗位_view_quota' });
+
+  assert.equal(result.ok, false);
+  // 核心:view reason 一路透传,不被兜底成 chat。
+  assert.equal(result.reason, 'boss_view_quota_exhausted');
+  assert.equal(agentService.pausedSourceSchedules.length, 1);
+  assert.equal(agentService.pausedSourceSchedules[0].reason, 'boss_view_quota_exhausted');
+  // 探测确实在 detail 链路被调用过,且没有走到打招呼(详情未开就停排)。
+  assert.ok(bossCliRunner.calls.some((c) => c.command === 'inspectRecommendQuotaState'));
+  assert.ok(!bossCliRunner.calls.some((c) => c.command === 'clickRecommendGreet'));
+
+  const blockedEvent = agentService.events.find((event) => event.eventType === 'source_loop_blocked');
+  assert.ok(blockedEvent);
+  // 文案优先用弹层真实 dialogText,体现"查看"语义而非误导性的"沟通"。
+  assert.match(blockedEvent.message, /查看/);
+});
+
 test('SourceLoopService fails when browser bind fails', async () => {
   const bossCliRunner = createMockBossCliRunner();
   bossCliRunner.bindTarget = async () => { throw new Error('cdp_connect_failed'); };

@@ -1,4 +1,5 @@
 const { config } = require('../config');
+const { isQuotaExhaustedReason } = require('./source-loop-service');
 
 function parseJsonCell(value, fallback) {
   if (value == null || value === '') return fallback;
@@ -963,7 +964,9 @@ class SchedulerService {
         if (runnerOverride) overrides.bossCliRunner = runnerOverride;
         if (heartbeat) overrides.heartbeat = heartbeat;
         const loopResult = await this.sourceLoopService.run({ runId, jobKey, signal, ...overrides });
-        if (loopResult?.reason === 'manually_stopped' || loopResult?.reason === 'boss_chat_quota_exhausted') {
+        // 权益耗尽三类(沟通/查看/下载)与手动停止都记为 stopped:原来硬编码只认
+        // boss_chat_quota_exhausted,detail 页查看/下载墙(view/resume)会被错记成 completed。
+        if (loopResult?.reason === 'manually_stopped' || isQuotaExhaustedReason(loopResult?.reason)) {
           await this.#finalizeStoppedScheduledRun({ schedule, scheduledRunId });
         } else {
           await this.#finalizeScheduledRun({ schedule, scheduledRunId, scheduledJobId });
