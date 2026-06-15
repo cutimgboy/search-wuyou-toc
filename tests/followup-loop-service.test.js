@@ -7,7 +7,8 @@ const {
   extractJobNameShort,
   normalizeContactValue,
   interactionTypesToRequiredInfo,
-  buildHumanizedInteractionDelay
+  buildHumanizedInteractionDelay,
+  evaluateRecommendFilters
 } = require('../src/services/followup-loop-service');
 
 test('buildHumanizedInteractionDelay keeps zero-delay tests fast and adds non-uniform pauses in production ranges', () => {
@@ -3668,4 +3669,60 @@ test('FollowupLoopService 回复规则注入 prompt,LLM 返回 noReplyNeeded 时
     event.eventType === 'candidate_no_reply_needed'
     && event.payload?.source === 'reply_rule_prompt'
   ));
+});
+
+// ── 期望工作地硬排除(复聊 / 消红点 B 层)：与寻源列表初筛城市语义对齐 ──
+// 命中后 #applyRecommendFilterUnfit / rechat_filter_skipped 会把 reasons(含
+// city_mismatch)写进运行事件 + markGuardUnsuitable，故只需验 reasons 即可。
+
+test('evaluateRecommendFilters: 期望城市命中白名单 → 无 city_mismatch', () => {
+  const gate = evaluateRecommendFilters(
+    { expectCityWhitelist: ['北京'] },
+    { name: '甲', expect: '北京 · AI产品经理 30-50K' }
+  );
+  assert.equal(gate.definitiveMismatch, false);
+  assert.ok(!gate.reasons.includes('city_mismatch'));
+});
+
+test('evaluateRecommendFilters: 期望城市不命中白名单 → city_mismatch + definitiveMismatch', () => {
+  const gate = evaluateRecommendFilters(
+    { expectCityWhitelist: ['北京'] },
+    { name: '乙', expect: '上海 · Java 20-30K' }
+  );
+  assert.equal(gate.definitiveMismatch, true);
+  assert.ok(gate.reasons.includes('city_mismatch'));
+});
+
+test('evaluateRecommendFilters: 期望城市为空 → fail-open(不 city_mismatch,不因卡片缺字段误杀)', () => {
+  const gate = evaluateRecommendFilters(
+    { expectCityWhitelist: ['北京'] },
+    { name: '丙' } // 无 expect / city
+  );
+  assert.ok(!gate.reasons.includes('city_mismatch'));
+});
+
+test('evaluateRecommendFilters: 白名单只配市 → 下辖区命中(buildCityMatchSet 展开,与寻源一致)', () => {
+  const gate = evaluateRecommendFilters(
+    { expectCityWhitelist: ['北京'] },
+    { name: '丁', city: '西城区', expect: '西城区 · Java' }
+  );
+  assert.ok(!gate.reasons.includes('city_mismatch'));
+});
+
+test('evaluateRecommendFilters: resumePanel.city 优先于 expect 串切城市', () => {
+  // city 字段已是 panel 端用 · 切好的期望城市;expect 串故意写脏,验证判定取的是 city
+  const gate = evaluateRecommendFilters(
+    { expectCityWhitelist: ['北京'] },
+    { name: '戊', city: '北京', expect: '其它乱写 没有分隔' }
+  );
+  assert.ok(!gate.reasons.includes('city_mismatch'));
+});
+
+test('evaluateRecommendFilters: 未配城市白名单 → 城市不参与判定', () => {
+  const gate = evaluateRecommendFilters(
+    { expectCityWhitelist: [] },
+    { name: '己', expect: '上海 · Java' }
+  );
+  assert.equal(gate.definitiveMismatch, false);
+  assert.ok(!gate.reasons.includes('city_mismatch'));
 });
