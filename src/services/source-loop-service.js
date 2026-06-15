@@ -993,6 +993,7 @@ class SourceLoopService {
       payload: {
         evaluated: unmapped.length,
         tagPass: result.stats?.tagPass || 0,
+        tagCityReject: result.stats?.tagCityReject || 0,
         llmPass: result.stats?.llmPass || 0,
         llmReject: result.stats?.llmReject || 0,
         fallOpen: result.stats?.fallOpen || 0,

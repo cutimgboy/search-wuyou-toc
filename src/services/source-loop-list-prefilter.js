@@ -142,6 +142,34 @@ function evaluateTagMatch(candidate, cityWhitelist, positionKeywords) {
   };
 }
 
+// 方案 A —— 期望工作地硬排除。
+// 列表初筛里"城市白名单"原本只是"命中即免 LLM 的快速通过通道",不命中会 fall
+// through 到 LLM / fall-open,导致期望工作地不符的候选人照样被打招呼。这里把城市
+// 升级为硬规则:候选人期望工作地存在且不在白名单(cityPass===false)→ 直接 reject,
+// 不再送 LLM、不 fall-open。
+// 边界:仅当"配了城市白名单 且 候选人 city 非空 且 不命中"时 evaluateTagMatch 才
+// 返回 cityPass=false;候选人卡片没解析出期望工作地(city 为空)时仍是 cityPass=true,
+// 即保留 fail-open —— 不因卡片缺字段而误杀,这类候选人继续走详情复筛与 LLM 兜底。
+// 期望岗位关键词维持原"软"语义(不命中仍交 LLM / fall-open),本次只动城市。
+function isCityHardReject(tagMatch) {
+  return Boolean(tagMatch && tagMatch.ruled && tagMatch.cityPass === false);
+}
+
+function buildCityRejectVerdict(tagMatch) {
+  return {
+    skip: true,
+    source: 'tag',
+    verdict: 'reject',
+    reason: 'city_not_in_whitelist',
+    tagDetails: {
+      cityPass: tagMatch.cityPass,
+      positionPass: tagMatch.positionPass,
+      candidateCity: tagMatch.candidateCity,
+      candidateExpectPosition: tagMatch.candidateExpectPosition
+    }
+  };
+}
+
 function buildUserPrompt({ candidate, criteria, enterpriseKnowledge }) {
   const lines = [];
 
@@ -254,6 +282,11 @@ async function evaluateListPrefilter({
         candidateExpectPosition: tagMatch.candidateExpectPosition
       }
     };
+  }
+
+  // 期望工作地硬排除:不命中白名单直接 reject,不依赖是否配 LLM、不 fall-open。
+  if (isCityHardReject(tagMatch)) {
+    return buildCityRejectVerdict(tagMatch);
   }
 
   if (!llmPrompt) {
@@ -433,6 +466,7 @@ async function evaluateListPrefilterPage({
   const stats = {
     total: 0,
     tagPass: 0,
+    tagCityReject: 0,
     llmPass: 0,
     llmReject: 0,
     fallOpen: 0,
@@ -483,6 +517,10 @@ async function evaluateListPrefilterPage({
         }
       });
       stats.tagPass += 1;
+    } else if (isCityHardReject(tagMatch)) {
+      // 期望工作地硬排除:不命中白名单直接 reject,不进 tagMiss(不送 LLM)。
+      map.set(c.geekId, buildCityRejectVerdict(tagMatch));
+      stats.tagCityReject += 1;
     } else {
       tagMiss.push({ candidate: c, tagMatch });
     }

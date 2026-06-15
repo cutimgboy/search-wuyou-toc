@@ -54,8 +54,8 @@ test('tag whitelist 命中（city + position 都满足）→ source=tag, 不调 
   assert.equal(llm.callCount, 0);
 });
 
-test('city 不匹配但 position 匹配 + 配置了 LLM → 调 LLM 兜底决定', async () => {
-  const llm = makeStubLlm(() => JSON.stringify({ verdict: 'pass', reason: 'ok' }));
+test('city 不匹配 → 硬排除 reject(source=tag), position 命中 / 配了 LLM 都不翻案', async () => {
+  const llm = makeStubLlm(() => { throw new Error('llm should not be called'); });
   const result = await evaluateListPrefilter({
     candidate: { name: '李四', city: '深圳', expectPosition: 'Java 工程师' },
     config: {
@@ -65,16 +65,19 @@ test('city 不匹配但 position 匹配 + 配置了 LLM → 调 LLM 兜底决定
     },
     llmEvaluator: llm
   });
-  assert.equal(result.skip, false);
-  assert.equal(result.source, 'llm');
-  assert.equal(result.verdict, 'pass');
-  assert.equal(llm.callCount, 1);
+  assert.equal(result.skip, true);
+  assert.equal(result.source, 'tag');
+  assert.equal(result.verdict, 'reject');
+  assert.equal(result.reason, 'city_not_in_whitelist');
+  assert.equal(llm.callCount, 0);
 });
 
-test('tag 失败 + LLM 判 reject → skip=true, source=llm', async () => {
+// 城市变硬排除后,以下"走 LLM / fall-open"的路径改用 position 失败(仍是软语义)来
+// 制造 tag-miss —— city 命中或无 city 规则,确保不被城市硬排除提前短路。
+test('position 失败(city 命中) + LLM 判 reject → skip=true, source=llm', async () => {
   const llm = makeStubLlm(() => JSON.stringify({ verdict: 'reject', reason: '跳槽频繁' }));
   const result = await evaluateListPrefilter({
-    candidate: { name: '王五', city: '杭州', expectPosition: '产品经理' },
+    candidate: { name: '王五', city: '上海', expectPosition: '产品经理' },
     config: {
       expectCityWhitelist: ['上海'],
       expectPositionWhitelist: ['Java'],
@@ -88,13 +91,13 @@ test('tag 失败 + LLM 判 reject → skip=true, source=llm', async () => {
   assert.equal(result.reason, '跳槽频繁');
 });
 
-test('tag 失败 + LLM prompt 未配置 → fall-pass (skip=false, source=fall-open)', async () => {
+test('position 失败 + LLM prompt 未配置 → fall-pass (skip=false, source=fall-open)', async () => {
   const llm = makeStubLlm(() => { throw new Error('llm should not be called'); });
   const result = await evaluateListPrefilter({
     candidate: { name: '赵六', city: '广州', expectPosition: '设计师' },
     config: {
-      expectCityWhitelist: ['上海'],
-      expectPositionWhitelist: [],
+      expectCityWhitelist: [],
+      expectPositionWhitelist: ['Java'],
       llmPrompt: ''
     },
     llmEvaluator: llm
@@ -110,8 +113,8 @@ test('LLM 抛错 → fall-pass + reason 含 llm_error', async () => {
   const result = await evaluateListPrefilter({
     candidate: { name: '钱七', city: '南京', expectPosition: '运营' },
     config: {
-      expectCityWhitelist: ['上海'],
-      expectPositionWhitelist: [],
+      expectCityWhitelist: [],
+      expectPositionWhitelist: ['Java'],
       llmPrompt: '某条件'
     },
     llmEvaluator: llm
@@ -127,8 +130,8 @@ test('LLM 返回非法 JSON → fall-pass + reason 含 llm_parse_failed', async 
   const result = await evaluateListPrefilter({
     candidate: { name: '孙八', city: '武汉', expectPosition: '测试' },
     config: {
-      expectCityWhitelist: ['上海'],
-      expectPositionWhitelist: [],
+      expectCityWhitelist: [],
+      expectPositionWhitelist: ['Java'],
       llmPrompt: '某条件'
     },
     llmEvaluator: llm
@@ -213,7 +216,7 @@ test('batch: 全部 tag-pass → 无 LLM 调用, 都 source=tag', async () => {
   assert.equal(llm.callCount, 0);
 });
 
-test('batch: tag-miss 子集走 1 次 LLM, verdict 按 index 对齐', async () => {
+test('batch: tag-miss(city 命中, position 失败) 子集走 1 次 LLM, verdict 按 index 对齐', async () => {
   const llm = makeStubLlm(() => JSON.stringify([
     { index: 1, verdict: 'pass', reason: 'ok' },
     { index: 2, verdict: 'reject', reason: '不合适' }
@@ -221,8 +224,8 @@ test('batch: tag-miss 子集走 1 次 LLM, verdict 按 index 对齐', async () =
   const { map, stats } = await evaluateListPrefilterPage({
     candidates: [
       { geekId: 'g1', name: 'A', city: '上海', expectPosition: 'Java' },     // tag-pass
-      { geekId: 'g2', name: 'B', city: '深圳', expectPosition: 'PM' },        // tag-miss → LLM index 1
-      { geekId: 'g3', name: 'C', city: '杭州', expectPosition: 'Designer' }   // tag-miss → LLM index 2
+      { geekId: 'g2', name: 'B', city: '上海', expectPosition: 'PM' },        // city 命中/position miss → tag-miss → LLM index 1
+      { geekId: 'g3', name: 'C', city: '上海', expectPosition: 'Designer' }   // city 命中/position miss → tag-miss → LLM index 2
     ],
     config: {
       expectCityWhitelist: ['上海'],
@@ -250,8 +253,8 @@ test('batch: tag-miss 但无 LLM prompt → 全部 fall-pass, 无 LLM 调用', a
       { geekId: 'g2', name: 'B', city: '杭州', expectPosition: 'Designer' }
     ],
     config: {
-      expectCityWhitelist: ['上海'],
-      expectPositionWhitelist: [],
+      expectCityWhitelist: [],
+      expectPositionWhitelist: ['Java'],
       llmPrompt: ''
     },
     llmEvaluator: llm
@@ -270,8 +273,8 @@ test('batch: LLM 抛错 → tag-miss 全部 fall-pass + reason=llm_error', async
       { geekId: 'g2', name: 'B', city: '杭州', expectPosition: 'Designer' }
     ],
     config: {
-      expectCityWhitelist: ['上海'],
-      expectPositionWhitelist: [],
+      expectCityWhitelist: [],
+      expectPositionWhitelist: ['Java'],
       llmPrompt: '某条件'
     },
     llmEvaluator: llm
@@ -288,8 +291,8 @@ test('batch: LLM 返回非数组 → tag-miss 全部 fall-pass + llm_parse_faile
   const { map, llmParseError } = await evaluateListPrefilterPage({
     candidates: [{ geekId: 'g1', name: 'A', city: '深圳', expectPosition: 'PM' }],
     config: {
-      expectCityWhitelist: ['上海'],
-      expectPositionWhitelist: [],
+      expectCityWhitelist: [],
+      expectPositionWhitelist: ['Java'],
       llmPrompt: '某条件'
     },
     llmEvaluator: llm
@@ -310,8 +313,8 @@ test('batch: LLM 返回部分数组 → 缺失 index 的 candidate fall-pass', a
       { geekId: 'g2', name: 'B', city: '杭州', expectPosition: 'Designer' }
     ],
     config: {
-      expectCityWhitelist: ['上海'],
-      expectPositionWhitelist: [],
+      expectCityWhitelist: [],
+      expectPositionWhitelist: ['Java'],
       llmPrompt: '某条件'
     },
     llmEvaluator: llm
@@ -332,8 +335,8 @@ test('batch: LLM 返回越界 / 非法 verdict → 该 entry 被忽略, 走 fall
       { geekId: 'g1', name: 'A', city: '深圳', expectPosition: 'PM' }
     ],
     config: {
-      expectCityWhitelist: ['上海'],
-      expectPositionWhitelist: [],
+      expectCityWhitelist: [],
+      expectPositionWhitelist: ['Java'],
       llmPrompt: '某条件'
     },
     llmEvaluator: llm
@@ -438,6 +441,29 @@ test('evaluateTagMatch: 白名单 [北京] + candidate.city=深圳 → 不命中
   );
   assert.equal(m.cityPass, false);
   assert.equal(m.matched, false);
+});
+
+test('evaluateListPrefilterPage: city 不命中 → 硬排除 reject + 计入 tagCityReject, 配了 LLM 也不调', async () => {
+  const llm = makeStubLlm(() => { throw new Error('llm should not be called'); });
+  const { map, stats } = await evaluateListPrefilterPage({
+    candidates: [
+      { geekId: 'g1', name: 'A', city: '北京', expectPosition: 'Java' },   // 命中 → pass
+      { geekId: 'g2', name: 'B', city: '上海', expectPosition: 'Java' }    // 不命中 → 硬拒
+    ],
+    config: {
+      expectCityWhitelist: ['北京'],
+      expectPositionWhitelist: [],
+      llmPrompt: '某条件'
+    },
+    llmEvaluator: llm
+  });
+  assert.equal(map.get('g1').source, 'tag');
+  assert.equal(map.get('g1').skip, false);
+  assert.equal(map.get('g2').source, 'tag');
+  assert.equal(map.get('g2').skip, true);
+  assert.equal(map.get('g2').reason, 'city_not_in_whitelist');
+  assert.equal(stats.tagCityReject, 1);
+  assert.equal(llm.callCount, 0);
 });
 
 test('evaluateTagMatch: position 关键词大小写不敏感(HR 配 "java" 命中候选人 "Java 工程师")', () => {
