@@ -55,6 +55,13 @@ win:
   icon: build-resources/icon.ico
   target:
     - nsis
+nsis:
+  # 固定 NSIS GUID，确保 Windows 后续版本复用同一个卸载注册表键，形成覆盖安装。
+  # 该值等同于 electron-builder 基于 appId=com.searchboss.toc 生成的 UUID v5。
+  guid: 369e9b46-c088-539f-9104-5dbbad0a306b
+  oneClick: true
+  perMachine: false
+  uninstallDisplayName: "${productName}"
 linux:
   icon: build-resources/icon.png
   target:
