@@ -197,10 +197,13 @@ class ChromeLauncher {
     proxyServer,
     proxyBypassList,
     remoteDebuggingAddress,
-    fetchImpl
+    fetchImpl,
+    cdpWebSocketImpl
   } = {}) {
     this.cdpEndpoint = cdpEndpoint || 'http://127.0.0.1:9222';
     this._fetch = fetchImpl || cdpFetch;
+    // 注入点:让 focus emulation 的 CDP 往返在单测里可 mock(覆盖 error/超时路径)。
+    this._cdpWebSocket = cdpWebSocketImpl || cdpWebSocket;
     this.chromePath = chromePath
       || DEFAULT_CHROME_PATHS[os.platform()]
       || (os.platform() === 'linux'
@@ -244,6 +247,7 @@ class ChromeLauncher {
   async _attachToRunning() {
     console.log(`[chrome-launcher] Chrome already running at ${this.cdpEndpoint}`);
     await this._injectStealthScripts();
+    await this._applyFocusEmulation();
     await this._ensureBossPage();
     return { started: false, alreadyRunning: true };
   }
@@ -567,6 +571,7 @@ class ChromeLauncher {
       await this._waitForReady();
       console.log(`[chrome-launcher] Chrome started successfully on port ${this.port}`);
       await this._injectStealthScripts();
+      await this._applyFocusEmulation();
       await this._ensureBossPage();
       return { started: true, alreadyRunning: false, pid: this._process?.pid };
     } catch (err) {
@@ -709,6 +714,91 @@ class ChromeLauncher {
     }
   }
 
+  // 让自动化标签即使不在 OS 前台 / 被其它窗口遮挡 / 最小化,也始终"自认为聚焦+激活":
+  //   - Emulation.setFocusEmulationEnabled 让 document.hasFocus()、:focus-within 为真,
+  //     并把 document.visibilityState 钉在 'visible'。否则窗口进后台会变 hidden,触发
+  //     requestAnimationFrame 暂停和页面自身的 visibilitychange 分支,自动化节奏会乱。
+  //   - Page.setWebLifecycleState('active') 锁住页面生命周期,防止被 freeze/降级。
+  // 这两条共同接管原先靠 Page.bringToFront 防后台节流的职责,但不会把窗口顶到前台抢走
+  // 用户正在使用的其它应用焦点——这正是 toC 个人电脑场景需要的"后台静默"。
+  // 设 BOSS_BROWSER_FOCUS_EMULATION=0 整体关闭,回退到 bringToFront 老行为
+  // (配套 boss-cli-runner.bringToFront 也会随之改回 Page.bringToFront)。
+  _focusEmulationEnabled() {
+    return process.env.BOSS_BROWSER_FOCUS_EMULATION !== '0';
+  }
+
+  async _applyFocusEmulation() {
+    if (!this._focusEmulationEnabled()) return;
+    try {
+      const response = await this._fetch(`${this.cdpEndpoint}/json`);
+      if (!response.ok) return;
+      const targets = await response.json();
+      const pages = (Array.isArray(targets) ? targets : []).filter((t) => t.type === 'page');
+      let applied = 0;
+      let failed = 0;
+      for (const page of pages) {
+        if (await this._applyFocusEmulationToTarget(page)) applied += 1;
+        else failed += 1;
+      }
+      if (failed === 0) {
+        console.log(`[chrome-launcher] Focus emulation applied on ${applied} target(s) (background tab kept active without stealing foreground)`);
+      } else {
+        // 有 target 没真正 emulated(CDP 返回 error / 超时 / 无 ws):防后台节流可能降级,
+        // 尤其 hidden 态的 requestAnimationFrame。bringToFront 已默认 no-op,所以这里必须
+        // 显式 warn,而不是假报成功——否则线上节流回潮时无从排查。
+        console.warn(`[chrome-launcher] Focus emulation incomplete: ${applied} ok / ${failed} failed. Background-throttling protection may be degraded; set BOSS_BROWSER_FOCUS_EMULATION=0 to restore Page.bringToFront.`);
+      }
+    } catch (err) {
+      console.warn(`[chrome-launcher] Focus emulation failed: ${err.message}`);
+    }
+  }
+
+  // 返回 true 仅当两条 CDP 命令都被目标真正接受。任何失败(连不上 / 超时 / CDP 返回
+  // error)都返回 false,交给 _applyFocusEmulation 据实 warn,绝不静默当成功。
+  async _applyFocusEmulationToTarget(page) {
+    const wsUrl = page.webSocketDebuggerUrl;
+    if (!wsUrl) return false;
+    let ws;
+    try {
+      ws = this._cdpWebSocket(alignCdpWebSocketUrl(wsUrl, this.cdpEndpoint));
+      await new Promise((resolve, reject) => {
+        ws.addEventListener('open', resolve, { once: true });
+        ws.addEventListener('error', () => reject(new Error('ws_error')), { once: true });
+        setTimeout(() => reject(new Error('ws_timeout')), 3000);
+      });
+
+      // setFocusEmulationEnabled 是 emulation override,跨同一 target 的后续 navigation
+      // 持续生效;setWebLifecycleState 是一次性状态切换。两者都幂等,重复调用安全。
+      // 关键:必须区分"CDP 返回 error / 超时"与"真正成功"。老/受管控 Chrome 可能拒绝
+      // 这两条命令,若按 id 命中就当成功,会把失败误记为已生效。
+      const sendAndWait = (id, method, params) =>
+        new Promise((resolve) => {
+          let settled = false;
+          const done = (result) => { if (!settled) { settled = true; resolve(result); } };
+          ws.addEventListener('message', (event) => {
+            let msg;
+            try { msg = JSON.parse(event.data); } catch { return; }
+            if (msg.id === id) done({ ok: !msg.error, error: msg.error || null });
+          });
+          ws.send(JSON.stringify({ id, method, params }));
+          setTimeout(() => done({ ok: false, error: { message: 'timeout' } }), 2000);
+        });
+
+      const r1 = await sendAndWait(1, 'Emulation.setFocusEmulationEnabled', { enabled: true });
+      const r2 = await sendAndWait(2, 'Page.setWebLifecycleState', { state: 'active' });
+      ws.close();
+      if (!r1.ok || !r2.ok) {
+        const reason = (r1.error || r2.error || {}).message || 'unknown';
+        console.warn(`[chrome-launcher] Focus emulation rejected on ${page.url || page.id || 'target'}: ${reason}`);
+        return false;
+      }
+      return true;
+    } catch (err) {
+      if (ws) try { ws.close(); } catch (_) {}
+      return false;
+    }
+  }
+
   async _ensureBossPage() {
     const bossUrl = 'https://www.zhipin.com/';
     try {
@@ -761,6 +851,9 @@ class ChromeLauncher {
       });
       ws.close();
       console.log(`[chrome-launcher] Navigated to ${bossUrl}`);
+      // BOSS target 此刻刚 navigate 完成(或上面新建),对它补一次 focus emulation,
+      // 覆盖"新建 target"路径——_attachToRunning/_launch 早先那次只覆盖到当时的 target。
+      await this._applyFocusEmulation();
     } catch (err) {
       console.warn(`[chrome-launcher] Failed to open BOSS page: ${err.message}`);
     }

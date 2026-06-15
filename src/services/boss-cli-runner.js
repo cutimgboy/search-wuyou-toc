@@ -257,6 +257,13 @@ class BossCliRunner {
   }
 
   async bringToFront({ runId }) {
+    // 默认(BOSS_BROWSER_FOCUS_EMULATION != '0')不再 Page.bringToFront 把窗口顶到前台:
+    // 防 Chrome 后台节流已由 chrome-launcher 启动时注入的 focus emulation
+    // (Emulation.setFocusEmulationEnabled + Page.setWebLifecycleState='active')接管,
+    // 避免在个人电脑(toC)上抢走用户正在使用的其它应用焦点。设 =0 回退到 bring-to-front。
+    if (this.env.BOSS_BROWSER_FOCUS_EMULATION !== '0') {
+      return { ok: true, skipped: 'focus_emulation' };
+    }
     return this.#run(['bring-to-front', '--run-id', String(runId)]);
   }
 

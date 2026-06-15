@@ -17,6 +17,88 @@ test('ChromeLauncher constructor defaults to port 9222', () => {
   assert.equal(launcher.cdpEndpoint, 'http://127.0.0.1:9222');
 });
 
+test('ChromeLauncher _applyFocusEmulation is skipped entirely when BOSS_BROWSER_FOCUS_EMULATION=0', async () => {
+  const original = process.env.BOSS_BROWSER_FOCUS_EMULATION;
+  try {
+    process.env.BOSS_BROWSER_FOCUS_EMULATION = '0';
+    let fetched = false;
+    const launcher = new ChromeLauncher({
+      cdpEndpoint: 'http://127.0.0.1:9223',
+      fetchImpl: async () => { fetched = true; return { ok: true, json: async () => [] }; }
+    });
+    await launcher._applyFocusEmulation();
+    assert.equal(fetched, false);
+  } finally {
+    if (original === undefined) delete process.env.BOSS_BROWSER_FOCUS_EMULATION;
+    else process.env.BOSS_BROWSER_FOCUS_EMULATION = original;
+  }
+});
+
+test('ChromeLauncher _applyFocusEmulation queries page targets when enabled and tolerates an empty target list', async () => {
+  const original = process.env.BOSS_BROWSER_FOCUS_EMULATION;
+  try {
+    delete process.env.BOSS_BROWSER_FOCUS_EMULATION;
+    let fetchedUrl = null;
+    const launcher = new ChromeLauncher({
+      cdpEndpoint: 'http://127.0.0.1:9223',
+      fetchImpl: async (url) => { fetchedUrl = url; return { ok: true, json: async () => [] }; }
+    });
+    await launcher._applyFocusEmulation();
+    assert.equal(fetchedUrl, 'http://127.0.0.1:9223/json');
+  } finally {
+    if (original === undefined) delete process.env.BOSS_BROWSER_FOCUS_EMULATION;
+    else process.env.BOSS_BROWSER_FOCUS_EMULATION = original;
+  }
+});
+
+// 一个最小的 CDP WebSocket 替身:next-tick 触发 open,并对每条 send 按 responder
+// 回放一帧 message。用于在没有真实 Chrome 的情况下覆盖 focus emulation 的成功/错误路径。
+function makeFakeWs(responder) {
+  const listeners = { open: [], error: [], message: [] };
+  const emit = (type, event) => { for (const cb of (listeners[type] || []).slice()) cb(event); };
+  setTimeout(() => emit('open', {}), 0);
+  return {
+    addEventListener(type, cb) { (listeners[type] || (listeners[type] = [])).push(cb); },
+    removeEventListener() {},
+    send(data) {
+      const { id, method } = JSON.parse(data);
+      const resp = responder({ id, method });
+      if (resp) setTimeout(() => emit('message', { data: JSON.stringify(resp) }), 0);
+    },
+    close() {}
+  };
+}
+
+test('ChromeLauncher _applyFocusEmulationToTarget returns false when a CDP command errors (no false success)', async () => {
+  const launcher = new ChromeLauncher({
+    cdpEndpoint: 'http://127.0.0.1:9223',
+    cdpWebSocketImpl: () => makeFakeWs(({ id, method }) =>
+      method === 'Emulation.setFocusEmulationEnabled'
+        ? { id, error: { code: -32601, message: 'method not found' } }
+        : { id, result: {} })
+  });
+
+  const ok = await launcher._applyFocusEmulationToTarget({
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9223/devtools/page/ABC',
+    url: 'https://www.zhipin.com/'
+  });
+
+  assert.equal(ok, false);
+});
+
+test('ChromeLauncher _applyFocusEmulationToTarget returns true only when both CDP commands succeed', async () => {
+  const launcher = new ChromeLauncher({
+    cdpEndpoint: 'http://127.0.0.1:9223',
+    cdpWebSocketImpl: () => makeFakeWs(({ id }) => ({ id, result: {} }))
+  });
+
+  const ok = await launcher._applyFocusEmulationToTarget({
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9223/devtools/page/ABC'
+  });
+
+  assert.equal(ok, true);
+});
+
 
 test('ChromeLauncher publishes CDP outside the container when remote debugging address is configured', () => {
   const originalEnv = process.env.CHROME_REMOTE_DEBUGGING_ADDRESS;

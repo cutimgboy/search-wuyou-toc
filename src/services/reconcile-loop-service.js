@@ -100,6 +100,8 @@ class ReconcileLoopService {
       return { ok: false, stats, reason: 'browser_bind_failed' };
     }
 
+    // 防 Chrome 后台节流。默认走 focus emulation,bringToFront 为 no-op(不抢前台);
+    // BOSS_BROWSER_FOCUS_EMULATION=0 时回退为 Page.bringToFront。
     try { await runner.bringToFront({ runId }); } catch (_) { /* non-fatal */ }
 
     try {
