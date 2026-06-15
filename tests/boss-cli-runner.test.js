@@ -486,3 +486,28 @@ test('BossCliRunner dismissBlockingOverlays forwards run id and parses result', 
   assert.deepEqual(calls[0], ['dismiss-overlays', '--run-id', '42']);
   assert.equal(payload.dismissedCount, 1);
 });
+
+test('BossCliRunner bringToFront is a no-op under focus emulation default (never raises the window)', async () => {
+  const calls = [];
+  const runner = new BossCliRunner({
+    executeCliImpl: async (argv) => { calls.push(argv); return { exitCode: 0, stdout: '{}' }; },
+    env: {}
+  });
+
+  const result = await runner.bringToFront({ runId: 42 });
+
+  assert.equal(calls.length, 0);
+  assert.equal(result.skipped, 'focus_emulation');
+});
+
+test('BossCliRunner bringToFront falls back to Page.bringToFront when BOSS_BROWSER_FOCUS_EMULATION=0', async () => {
+  const calls = [];
+  const runner = new BossCliRunner({
+    executeCliImpl: async (argv) => { calls.push(argv); return { exitCode: 0, stdout: JSON.stringify({ ok: true }) }; },
+    env: { BOSS_BROWSER_FOCUS_EMULATION: '0' }
+  });
+
+  await runner.bringToFront({ runId: 42 });
+
+  assert.deepEqual(calls[0], ['bring-to-front', '--run-id', '42']);
+});

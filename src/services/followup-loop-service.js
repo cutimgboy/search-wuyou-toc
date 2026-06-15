@@ -227,7 +227,9 @@ class FollowupLoopService {
       payload: { phase: 'target_bound' }
     });
 
-    // Phase 1b: Bring tab to front to prevent Chrome background throttling
+    // Phase 1b: 防 Chrome 后台节流。默认由 chrome-launcher 启动时注入的 focus emulation
+    // 接管,bringToFront 在该模式下为 no-op(不抢用户前台焦点);设
+    // BOSS_BROWSER_FOCUS_EMULATION=0 时此调用回退为 Page.bringToFront 老行为。
     try {
       await runner.bringToFront({ runId });
     } catch (error) {
