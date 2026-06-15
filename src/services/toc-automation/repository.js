@@ -1,3 +1,5 @@
+const { safeJson } = require('./helpers');
+
 class TocAutomationRepository {
   constructor({ pool, isSqlite }) {
     this.pool = pool;
@@ -107,6 +109,42 @@ class TocAutomationRepository {
         where id = $1`,
       [slotRunId, status, snapshot]
     );
+  }
+
+  // 撞上 BOSS 账号级权益墙(查看/沟通/下载)后,把 source 寻源停摆写进 plan.metadata。
+  // tick 在 blockedUntil(次日零点)前跳过 source slot,过期自动放行。读-改-写 merge,
+  // 只动 sourceQuotaBlock 一个键,不碰其它 metadata 字段。
+  async setSourceQuotaBlock(planId, { blockedUntil, reason } = {}) {
+    if (!planId || !blockedUntil) return;
+    const row = await this.pool.query(
+      `select metadata from recruitment_plans where id = $1 limit 1`,
+      [planId]
+    );
+    const metadata = safeJson(row.rows[0]?.metadata, {});
+    metadata.sourceQuotaBlock = {
+      blockedUntil,
+      reason: reason || 'boss_chat_quota_exhausted',
+      updatedAt: new Date().toISOString()
+    };
+    await this.pool.query(
+      `update recruitment_plans
+          set metadata = $1,
+              updated_at = current_timestamp
+        where id = $2`,
+      [JSON.stringify(metadata), planId]
+    );
+  }
+
+  // 读 source 配额停摆状态(给手动「立即寻源」gate 用)。返回 {blockedUntil,reason} 或 null。
+  // tick 的 gate 直接用已加载的 plan.metadata,不走这里,避免重复查询。
+  async getSourceQuotaBlock(planId) {
+    if (!planId) return null;
+    const row = await this.pool.query(
+      `select metadata from recruitment_plans where id = $1 limit 1`,
+      [planId]
+    );
+    const block = safeJson(row.rows[0]?.metadata, {}).sourceQuotaBlock;
+    return block && block.blockedUntil ? block : null;
   }
 
   async markBrowserBusy(runId) {

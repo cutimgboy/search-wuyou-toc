@@ -13,6 +13,7 @@ const {
 const { TocAutomationRepository } = require('./toc-automation/repository');
 const { TocRunLauncher } = require('./toc-automation/run-launcher');
 const { TocInboxDrainCoordinator } = require('./toc-automation/inbox-drain');
+const { isQuotaExhaustedReason } = require('./source-loop-service');
 
 function extractGreetedCount(result) {
   const candidates = [
@@ -26,6 +27,14 @@ function extractGreetedCount(result) {
     if (Number.isFinite(n)) return Math.max(0, Math.round(n));
   }
   return 0;
+}
+
+// source 撞墙停摆的默认解封点:本机时区次日零点。app 跑在用户机器上,本机时区即正确时区。
+// 优先用 source-loop 回传的 stats.blockedUntil;这是它缺失时的兜底。
+function nextLocalDayStartIso(reference) {
+  const d = reference ? new Date(reference) : new Date();
+  d.setHours(24, 0, 0, 0);
+  return d.toISOString();
 }
 
 class TocAutomationService {
@@ -126,6 +135,16 @@ class TocAutomationService {
       throw new Error('source_loop_not_configured');
     }
     if (this.isSqlite && reason === 'manual') {
+      // 手动「立即寻源」也尊重账号级配额停摆:撞 BOSS 权益墙当天再点也不去撞,
+      // 抛 source_schedule_blocked,由全局 error handler 返回 409 + 按 reason 文案。
+      // (tick 自动调度由 source_quota_blocked gate 拦截,这里覆盖手动入口。)
+      const quotaBlock = await this.repository.getSourceQuotaBlock(1);
+      if (quotaBlock && new Date(quotaBlock.blockedUntil).getTime() > this.nowProvider().getTime()) {
+        const error = new Error('source_schedule_blocked');
+        error.reason = quotaBlock.reason || 'boss_chat_quota_exhausted';
+        error.blockedUntil = quotaBlock.blockedUntil;
+        throw error;
+      }
       const active = await this.repository.findActiveRun();
       if (active) {
         const error = new Error('run_already_active');
@@ -366,6 +385,24 @@ class TocAutomationService {
 
     // slot 选择策略剥离到 helpers.resolveCurrentSlot(纯函数):当前生效 slot + 当日适用 slot 集 + 是否仍在当日工作窗内。
     const { slot, todaysSlots, withinWindow } = resolveCurrentSlot(plan, now);
+
+    // 账号级 source 配额停摆 gate:撞 BOSS 权益墙后 #finishSlotJobsSequentially 会把
+    // sourceQuotaBlock 写进 plan.metadata。到 blockedUntil(次日零点)前跳过 source 寻源,
+    // 否则当天后续时段的 slot 会再逐个去撞同一堵墙。消红点/复聊不消耗查看权益,照常放行。
+    // 过期自动失效(次日 now > blockedUntil),无需主动清除。
+    const sourceQuotaBlock = safeJson(plan.metadata, {}).sourceQuotaBlock;
+    if (sourceQuotaBlock?.blockedUntil
+        && new Date(sourceQuotaBlock.blockedUntil).getTime() > now.getTime()) {
+      const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow });
+      if (periodic) return periodic;
+      return {
+        ok: true,
+        handled: false,
+        reason: 'source_quota_blocked',
+        blockedUntil: sourceQuotaBlock.blockedUntil
+      };
+    }
+
     if (!slot) {
       const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow });
       if (periodic) return periodic;
@@ -409,7 +446,8 @@ class TocAutomationService {
             },
             runnableJobs: resumeJobs.items,
             firstStarted,
-            now
+            now,
+            planId: plan.id
           });
 
           return {
@@ -467,7 +505,8 @@ class TocAutomationService {
       snapshot,
       runnableJobs,
       firstStarted,
-      now
+      now,
+      planId: plan.id
     });
 
     return {
@@ -576,7 +615,7 @@ class TocAutomationService {
     };
   }
 
-  async #finishSlotJobsSequentially({ slot, slotRun, snapshot, runnableJobs, firstStarted, now }) {
+  async #finishSlotJobsSequentially({ slot, slotRun, snapshot, runnableJobs, firstStarted, now, planId }) {
     let currentSnapshot = snapshot;
     let lastResult = null;
     try {
@@ -676,6 +715,22 @@ class TocAutomationService {
           result: result || null
         };
         await this.repository.updateSlotRun({ slotRunId: slotRun.id, status: 'running', snapshot: currentSnapshot });
+
+        // 撞上 BOSS 账号级权益墙(查看/沟通/下载):本 slot 立即停排,不再轮转后续岗位
+        // —— 否则会逐个岗位去撞同一堵墙(用户复测到的"来回切岗位")。同时把账号级停摆
+        // 写进 plan.metadata,让当天后续时段的 slot 也跳过(见 tick 的 source_quota_blocked gate)。
+        // blockedUntil 优先用 source-loop 回传的 stats.blockedUntil(本机时区次日零点)。
+        const blockReason = result?.reason || result?.stats?.reason || null;
+        if (isQuotaExhaustedReason(blockReason)) {
+          const blockedUntil = result?.stats?.blockedUntil || nextLocalDayStartIso(now);
+          try {
+            await this.repository.setSourceQuotaBlock(planId, { blockedUntil, reason: blockReason });
+          } catch (e) {
+            console.warn(`[toc-automation] setSourceQuotaBlock failed: ${e.message}`);
+          }
+          console.warn(`[toc-automation] source quota wall hit (${blockReason}); slot_run ${slotRun.id} stopped, source paused until ${blockedUntil}`);
+          break;
+        }
 
         try {
           await this.#maybeRunRechat(slot, item.job, now);

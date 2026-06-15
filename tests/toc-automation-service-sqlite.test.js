@@ -405,6 +405,101 @@ test('TocAutomationService SQLite plan tick runs every allocated job in position
   });
 });
 
+test('TocAutomationService SQLite plan tick: 撞 BOSS 权益墙立即终止本 slot 并写账号级停摆,后续 tick 被 gate', async () => {
+  const sourceLoopService = {
+    calls: [],
+    async run(payload) {
+      this.calls.push(payload);
+      // 第一个岗位打开候选人详情就撞「今日查看人数已达上限」主动查看权益墙
+      return {
+        ok: false,
+        reason: 'boss_view_quota_exhausted',
+        stats: { greeted: 0, blockedUntil: '2026-06-03T00:00:00+08:00' }
+      };
+    }
+  };
+  await withAutomation(async ({ pool, jobs, plan, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [
+        { bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' },
+        { bossEncryptJobId: 'job-b', jobKey: 'boss:job-b', jobName: '后端工程师' }
+      ]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [
+        { jobId: 1, allocation: 4, position: 0 },
+        { jobId: 2, allocation: 3, position: 1 }
+      ]
+    });
+
+    const result = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(result.handled, true);
+    await result.finished;
+
+    // 核心:撞墙后只跑了第一个岗位,没有切到第二个岗位(消除复测里的"来回切岗位")
+    assert.deepEqual(sourceLoopService.calls.map((c) => c.jobKey), ['boss:job-a']);
+
+    // 账号级停摆写进 plan.metadata.sourceQuotaBlock,reason / blockedUntil 透传
+    const planAfter = await pool.query('select metadata from recruitment_plans where id = 1');
+    const meta = JSON.parse(planAfter.rows[0].metadata);
+    assert.ok(meta.sourceQuotaBlock, 'sourceQuotaBlock 应写入 plan.metadata');
+    assert.equal(meta.sourceQuotaBlock.reason, 'boss_view_quota_exhausted');
+    assert.equal(meta.sourceQuotaBlock.blockedUntil, '2026-06-03T00:00:00+08:00');
+
+    // 第一个岗位撞墙标 skipped,第二个岗位仍 pending(从未启动)
+    const slotRuns = await pool.query('select snapshot from plan_slot_runs');
+    const snapshot = JSON.parse(slotRuns.rows[0].snapshot);
+    assert.equal(snapshot.jobs[0].status, 'skipped');
+    assert.equal(snapshot.jobs[1].status, 'pending');
+
+    // 同一天后续 tick 被 gate 拦截,不再启动任何 source loop(等到次日 blockedUntil 过期才放行)
+    sourceLoopService.calls.length = 0;
+    const blocked = await automation.tick(new Date('2026-06-02T10:30:00+08:00'));
+    assert.equal(blocked.reason, 'source_quota_blocked');
+    assert.equal(blocked.blockedUntil, '2026-06-03T00:00:00+08:00');
+    assert.equal(sourceLoopService.calls.length, 0);
+  }, { sourceLoopService });
+});
+
+test('TocAutomationService 手动 startSourceOnce 也尊重账号级配额停摆,抛 source_schedule_blocked', async () => {
+  const sourceLoopService = {
+    calls: [],
+    async run(payload) {
+      this.calls.push(payload);
+      return { ok: true, stats: { greeted: 1 } };
+    }
+  };
+  await withAutomation(async ({ pool, jobs, plan, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    // 直接写一个未过期(次日零点)的账号级停摆
+    await pool.query(
+      `update recruitment_plans set metadata = $1 where id = $2`,
+      [JSON.stringify({ sourceQuotaBlock: { blockedUntil: '2026-06-03T00:00:00+08:00', reason: 'boss_view_quota_exhausted' } }), planRow.id]
+    );
+
+    // 手动触发必须被拒,且不启动任何 source loop
+    await assert.rejects(
+      automation.startSourceOnce({ jobKey: 'boss:job-a', reason: 'manual' }),
+      (err) => {
+        assert.equal(err.message, 'source_schedule_blocked');
+        assert.equal(err.reason, 'boss_view_quota_exhausted');
+        assert.equal(err.blockedUntil, '2026-06-03T00:00:00+08:00');
+        return true;
+      }
+    );
+    assert.equal(sourceLoopService.calls.length, 0);
+  }, { sourceLoopService });
+});
+
 test('TocAutomationService SQLite plan tick resumes the same job after inbox preempt drain', async () => {
   const scriptedSourceCalls = [];
   const scriptedFollowupCalls = [];
