@@ -658,6 +658,16 @@ test('TOC candidate detail hydrates attrs, AI tier and BOSS-card portrait from r
   assert.ok(detailSection.includes('已查看详情'));
 });
 
+test('TOC candidate detail does not show fake A tier before real AI rating hydrates', () => {
+  const detailHtml = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/candidate-detail.html'), 'utf8');
+
+  const tierBadgeMatch = detailHtml.match(/<span class="([^"]*)" id="tierBadge"[^>]*>([^<]*)<\/span>/);
+  assert.ok(tierBadgeMatch, 'candidate-detail.html should expose #tierBadge');
+  assert.equal(tierBadgeMatch[1], 'tier unknown tier-lg');
+  assert.equal(tierBadgeMatch[2], '—');
+  assert.ok(!tierBadgeMatch[0].includes('AI 评级 A'), 'static fallback must not claim an A rating');
+});
+
 
 
 test('TOC candidate detail BOSS-card portrait uses roomy grouped sections instead of one compact kv grid', () => {
