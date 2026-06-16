@@ -238,7 +238,7 @@ test('joblist reads all jobs through data/list API using the bound target', asyn
   assert.equal(calls[0].targetId, 'boss-1');
   assert.equal(
     calls[0].url,
-    'https://www.zhipin.com/wapi/zpjob/job/data/list?type=5'
+    'https://www.zhipin.com/wapi/zpjob/job/data/list?type=5&page=1'
   );
   assert.equal(payload.jobs[0].jobName, '健康顾问');
   assert.equal(payload.jobs[0].salary, '8-10K'); // 无 salaryDesc 时回退到 lowSalary-highSalary 拼装
@@ -292,6 +292,81 @@ test('joblist prefers BOSS salaryDesc/degreeName display text over raw codes', a
   assert.equal(payload.jobs[0].salaryMonth, 15);
   assert.equal(payload.jobs[0].degreeName, '本科');
   assert.equal(payload.jobs[0].experienceName, '5-10年');
+});
+
+test('joblist paginates through all pages until hasMore is false', async () => {
+  const calls = [];
+  const stdout = createWritable();
+  const pages = {
+    1: { zpData: { hasMore: true, totalSize: 2, data: [{ jobName: '职位A', jobStatus: 0, encryptId: 'job-a' }] } },
+    2: { zpData: { hasMore: false, totalSize: 2, data: [{ jobName: '职位B', jobStatus: 0, encryptId: 'job-b' }] } }
+  };
+
+  const result = await executeCli(['joblist', '--run-id', '7'], {
+    stdout,
+    env: {
+      DATABASE_URL: 'postgresql://example',
+      AGENT_TOKEN: 'token',
+      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
+    },
+    dependencies: {
+      sessionStore: {
+        loadSession: async () => ({ runId: '7', targetId: 'boss-1', epoch: 2 })
+      },
+      browserCommands: {
+        bossFetch: async (payload) => {
+          calls.push(payload.url);
+          const m = payload.url.match(/[?&]page=(\d+)/);
+          return pages[m ? Number(m[1]) : 1] || { zpData: { hasMore: false, data: [] } };
+        }
+      }
+    }
+  });
+
+  const payload = JSON.parse(stdout.output);
+  assert.equal(result.exitCode, 0);
+  // 翻页直到 hasMore=false,两页职位都被收集(>20 个开放职位不再漏同步)
+  assert.equal(payload.jobs.length, 2);
+  assert.equal(payload.jobs[0].encryptJobId, 'job-a');
+  assert.equal(payload.jobs[1].encryptJobId, 'job-b');
+  assert.equal(calls.length, 2);
+  assert.match(calls[0], /[?&]page=1/);
+  assert.match(calls[1], /[?&]page=2/);
+});
+
+test('joblist dedupes jobs when an out-of-range page returns fallback rows', async () => {
+  const stdout = createWritable();
+  // 模拟 BOSS 对越界 page 兜底返回重复职位(已实测 page=2 在仅 2 条时仍回数据),
+  // 验证按 encryptId 去重不会把同一职位落库两次。
+  const pages = {
+    1: { zpData: { hasMore: true, data: [{ jobName: 'A', jobStatus: 0, encryptId: 'job-a' }] } },
+    2: { zpData: { hasMore: false, data: [{ jobName: 'A', jobStatus: 0, encryptId: 'job-a' }] } }
+  };
+
+  const result = await executeCli(['joblist', '--run-id', '7'], {
+    stdout,
+    env: {
+      DATABASE_URL: 'postgresql://example',
+      AGENT_TOKEN: 'token',
+      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
+    },
+    dependencies: {
+      sessionStore: {
+        loadSession: async () => ({ runId: '7', targetId: 'boss-1', epoch: 2 })
+      },
+      browserCommands: {
+        bossFetch: async (payload) => {
+          const m = payload.url.match(/[?&]page=(\d+)/);
+          return pages[m ? Number(m[1]) : 1] || { zpData: { hasMore: false, data: [] } };
+        }
+      }
+    }
+  });
+
+  const payload = JSON.parse(stdout.output);
+  assert.equal(result.exitCode, 0);
+  assert.equal(payload.jobs.length, 1); // 重复职位被去重
+  assert.equal(payload.jobs[0].encryptJobId, 'job-a');
 });
 
 test('recommend returns structured candidate rows from the current target', async () => {

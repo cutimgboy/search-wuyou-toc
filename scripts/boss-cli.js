@@ -133,35 +133,54 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
 
   if (options.command === 'joblist') {
     const session = await sessionStore.loadSession(options.runId);
-    const data = await browserCommands.bossFetch({
-      cdpClient,
-      targetId: session.targetId,
-      urlPrefix: config.bossCdpTargetUrlPrefix,
-      url: 'https://www.zhipin.com/wapi/zpjob/job/data/list?type=5'
-    });
+
+    // BOSS job/data/list 固定每页 20 条(pageSize 参数无效),靠 hasMore 翻页。
+    // 只取第一页会漏掉第 21 个及以后的开放职位,故循环翻页直到 hasMore=false。
+    const MAX_JOBLIST_PAGES = 50; // 安全上限(50×20=1000 职位),防异常情况下死循环
+    const seen = new Set();
+    const collected = [];
+
+    for (let page = 1; page <= MAX_JOBLIST_PAGES; page += 1) {
+      const data = await browserCommands.bossFetch({
+        cdpClient,
+        targetId: session.targetId,
+        urlPrefix: config.bossCdpTargetUrlPrefix,
+        url: `https://www.zhipin.com/wapi/zpjob/job/data/list?type=5&page=${page}`
+      });
+
+      const rows = Array.isArray(data?.zpData?.data) ? data.zpData.data : [];
+      for (const job of rows) {
+        const key = job.encryptId || '';
+        if (key && seen.has(key)) continue; // 防越界页兜底返回导致重复
+        if (key) seen.add(key);
+        collected.push(job);
+      }
+
+      if (!data?.zpData?.hasMore || rows.length === 0) {
+        break;
+      }
+    }
 
     return {
       ok: true,
-      jobs: Array.isArray(data?.zpData?.data)
-        ? data.zpData.data.map((job) => ({
-          jobName: job.jobName || '',
-          positionName: job.positionName || '',
-          // BOSS 列表接口(job/data/list)直接返回现成展示文案,优先用 salaryDesc
-          // (含「·N薪」/面议/日薪单位),仅在缺失时回退到 lowSalary-highSalary 拼装。
-          salary: job.salaryDesc || (job.lowSalary && job.highSalary ? `${job.lowSalary}-${job.highSalary}K` : ''),
-          salaryMonth: job.salaryMonth || null,
-          // 学历/经验同样取列表接口的现成文案,避免依赖编辑接口的编码 + 码表反推
-          // (BOSS 实际 degree 编码与本地码表不符,例 203 实为「本科」却被映射成「高中」)。
-          experienceName: job.experienceName || '',
-          degreeName: job.degreeName || '',
-          brandName: job.brandName || '',
-          jobTypeName: job.jobTypeName || '',
-          addressShowText: job.addressShowText || '',
-          city: job.locationName || '',
-          status: Number(job.jobStatus) === 0 ? 'online' : 'closed',
-          encryptJobId: job.encryptId || ''
-        }))
-        : []
+      jobs: collected.map((job) => ({
+        jobName: job.jobName || '',
+        positionName: job.positionName || '',
+        // BOSS 列表接口(job/data/list)直接返回现成展示文案,优先用 salaryDesc
+        // (含「·N薪」/面议/日薪单位),仅在缺失时回退到 lowSalary-highSalary 拼装。
+        salary: job.salaryDesc || (job.lowSalary && job.highSalary ? `${job.lowSalary}-${job.highSalary}K` : ''),
+        salaryMonth: job.salaryMonth || null,
+        // 学历/经验同样取列表接口的现成文案,避免依赖编辑接口的编码 + 码表反推
+        // (BOSS 实际 degree 编码与本地码表不符,例 203 实为「本科」却被映射成「高中」)。
+        experienceName: job.experienceName || '',
+        degreeName: job.degreeName || '',
+        brandName: job.brandName || '',
+        jobTypeName: job.jobTypeName || '',
+        addressShowText: job.addressShowText || '',
+        city: job.locationName || '',
+        status: Number(job.jobStatus) === 0 ? 'online' : 'closed',
+        encryptJobId: job.encryptId || ''
+      }))
     };
   }
 
