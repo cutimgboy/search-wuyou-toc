@@ -352,6 +352,56 @@ create index if not exists plan_slots_plan_idx on plan_slots (plan_id, slot_type
 create index if not exists plan_slot_jobs_slot_idx on plan_slot_jobs (slot_id, position);
 create index if not exists followup_image_sends_job_key_status_idx
   on followup_image_sends (job_key, status);
+
+-- ── 候选人大体量索引补强 ──────────────────────────────────────────────
+-- toC SQLite 不读 src/db/migrations/ 目录(那是 PG 侧),本区块是唯一生效点;
+-- create index if not exists 每次启动幂等重跑,存量库与新库一并生效。
+-- 每条均对应真实在 SQLite 上执行的查询;只服务 toB/PG 的战报聚合索引不在此建。
+
+-- P0:随候选人体量增长的子表外键当前零索引 + 最大表回放分页 + 调度主轮询
+-- candidate_actions / candidate_attachments 的外键 job_candidate_id 无任何索引,
+-- 候选人详情页(where job_candidate_id=? order by 时间倒序)热读 + ON DELETE CASCADE 反查全表扫
+create index if not exists candidate_actions_jc_idx
+  on candidate_actions (job_candidate_id, created_at desc, id desc);
+-- 第二列取 downloaded_at:兼顾简历打包 lateral 的 order by downloaded_at desc limit 1
+create index if not exists candidate_attachments_jc_idx
+  on candidate_attachments (job_candidate_id, downloaded_at desc, id desc);
+-- 最大表回放分页 listRunEvents(where run_id=? and id>? order by id):
+-- 现有 sourcing_run_events_run_idx 中间夹 sequence 列隔断了 id 范围扫与有序消除,新建 (run_id,id) 修复
+create index if not exists sourcing_run_events_run_id_idx
+  on sourcing_run_events (run_id, id);
+-- plan_slot_runs 此前无任何二级索引:每 tick 调度轮询 findSlotRunForDate
+-- (where slot_id=? and run_date=? order by id desc limit 1)+ slot CASCADE 反查
+create index if not exists plan_slot_runs_slot_date_idx
+  on plan_slot_runs (slot_id, run_date, id);
+
+-- P1:同人多投反查 / run 计数子查询 / 计划执行历史 / 寻源历史列表默认排序
+-- person_id 在 UNIQUE(job_id,person_id) 中非最左:详情页「同人多投」反查 + 主链路 person 命中 + person CASCADE
+create index if not exists job_candidates_person_idx
+  on job_candidates (person_id, updated_at desc, id desc);
+-- source_run_id 是 on delete set null 外键:run 列表每行 count(*) where source_run_id=? 子查询。
+-- 部分索引仅收非空行(等值查询蕴含 not null 仍命中),删 run 置 NULL 后不占索引
+create index if not exists job_candidates_source_run_idx
+  on job_candidates (source_run_id) where source_run_id is not null;
+-- /api/plans/me/executions 历史列表 + current-execution(where plan_id=? order by started_at desc)+ plan CASCADE
+create index if not exists plan_slot_runs_plan_started_idx
+  on plan_slot_runs (plan_id, started_at desc, id desc);
+-- 寻源历史列表 #listRunsSqlite 默认排序(order by created_at desc, id desc):
+-- 现有 sourcing_runs_status_idx 按 updated_at 排序盖不住;created_at/id 单调,写放大极低
+create index if not exists sourcing_runs_created_id_idx
+  on sourcing_runs (created_at desc, id desc);
+
+-- P2:冷路径 / 可选,默认留注释,确有瓶颈时再启用
+-- 批量删候选人时 followup_image_sends 外键 job_candidate_id(set null)反查全表扫:
+-- create index if not exists followup_image_sends_job_candidate_idx
+--   on followup_image_sends (job_candidate_id) where job_candidate_id is not null;
+-- 跨日兜底 closeStaleSlotRunsBefore 的 status='running' 过滤(running 行极少):
+-- create index if not exists plan_slot_runs_running_idx
+--   on plan_slot_runs (run_date) where status = 'running';
+-- 详情页会话排序:filesort 规模有界(单候选人消息数),对高写入表纯加写放大,默认不建;
+-- 若启用须先统一两处 ORDER BY 写法(避免 sent_at is null 表达式仍 filesort):
+-- create index if not exists candidate_messages_thread_idx
+--   on candidate_messages (job_candidate_id, sent_at desc, id desc);
 `;
 
 async function ensureTocSqliteSchema(pool) {
@@ -363,6 +413,18 @@ async function ensureTocSqliteSchema(pool) {
   await seedDefaultTocLlmConfig(pool);
   await seedDefaultTocPushSettings({ pool });
   await migrateTocLlmRuntimeConfig(pool);
+  await refreshSqliteQueryPlanner(pool);
+}
+
+// 让查询规划器认识新建索引:pragma optimize 是自适应的,只对自上次 analyze 后
+// 行数变动显著的表收集统计(新库/小库近乎零开销,存量大库才真正 analyze),
+// 适合每次启动调用。统计失败不应阻断 schema 初始化,故吞掉异常仅告警。
+async function refreshSqliteQueryPlanner(pool) {
+  try {
+    await pool.exec('pragma optimize');
+  } catch (error) {
+    console.warn(`[toc-sqlite] pragma optimize skipped: ${error.message}`);
+  }
 }
 
 // 存量库列补齐:TOC_SQLITE_SCHEMA 全是 create table if not exists,老版本建出的
