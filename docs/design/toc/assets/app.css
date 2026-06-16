@@ -385,12 +385,13 @@ p  { margin: 0; }
 .brand-mark {
   width: 26px; height: 26px;
   border-radius: 7px;
-  background: var(--accent);
-  color: var(--on-accent);
+  background: transparent;
+  color: var(--accent-text);
   display: inline-flex; align-items: center; justify-content: center;
   flex-shrink: 0;
-  box-shadow: var(--shadow-xs);
+  overflow: hidden;
 }
+.brand-mark .brand-icon { width: 100%; height: 100%; object-fit: contain; display: block; }
 .brand-mark .icon { width: 15px; height: 15px; }
 .brand-name { font-size: var(--text-md); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.01em; }
 .brand-sub  { font-size: var(--text-2xs); color: var(--meta); letter-spacing: 0.02em; }

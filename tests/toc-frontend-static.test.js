@@ -54,6 +54,46 @@ test('TOC app static pages are served with the real API binding script', async (
   }
 });
 
+test('TOC app shell and prototype brand mark use the packaged desktop app icon', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: { licenseService: licenseService() }
+  });
+
+  try {
+    const shellPages = ['home', 'jobs', 'candidates', 'candidate-detail', 'plan', 'logs', 'account', 'settings'];
+    for (const page of shellPages) {
+      const res = await request(app).get(`/toc-app/pages/${page}.html`).expect(200);
+      assert.match(res.text, /<span class="brand-mark" aria-hidden="true">\s*<img class="brand-icon" src="\.\.\/assets\/app-icon\.svg" alt="" \/>/s, page);
+    }
+
+    await request(app).get('/toc-app/assets/app-icon.svg').expect(200).expect('Content-Type', /svg/);
+    assert.equal(
+      fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/app-icon.svg'), 'utf8'),
+      fs.readFileSync(path.resolve(__dirname, '..', 'build-resources/icon.svg'), 'utf8')
+    );
+
+    const prototypePagesDir = path.resolve(__dirname, '..', 'docs/design/toc/pages');
+    for (const file of shellPages.map((page) => `${page}.html`)) {
+      const content = fs.readFileSync(path.join(prototypePagesDir, file), 'utf8');
+      assert.match(content, /<span class="brand-mark" aria-hidden="true">\s*<img class="brand-icon" src="\.\.\/assets\/app-icon\.svg" alt="" \/>/s, file);
+    }
+    assert.equal(
+      fs.readFileSync(path.resolve(__dirname, '..', 'docs/design/toc/assets/app-icon.svg'), 'utf8'),
+      fs.readFileSync(path.resolve(__dirname, '..', 'build-resources/icon.svg'), 'utf8')
+    );
+  } finally {
+    await pool.end();
+  }
+});
+
 
 test('TOC Electron pages do not draw fake macOS traffic-light controls inside content', () => {
   const pagesDir = path.resolve(__dirname, '..', 'public/toc-app/pages');
