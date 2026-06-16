@@ -260,6 +260,71 @@
     @media (prefers-reduced-motion: reduce) {
       .bulk-bar { animation: none; }
     }
+
+    /* ── 职位详情 Modal:只读查看,与配置寻源弹窗分层 ─────────────────── */
+    .job-detail-modal { max-width: 940px; }
+    .job-detail-modal .modal-body { padding-top: var(--space-2); }
+    .job-detail-hero {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-4);
+      padding: var(--space-5); border: 1px solid var(--border); border-radius: var(--radius-lg);
+      background: linear-gradient(135deg, var(--surface) 0%, var(--accent-weak) 100%);
+      margin-bottom: var(--space-4);
+    }
+    .job-detail-title-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-bottom: 5px; }
+    .job-detail-title-row h4 { font-size: var(--text-xl); line-height: var(--leading-tight); letter-spacing: -0.02em; }
+    .job-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: var(--text-sm); }
+    .job-detail-meta .icon { width: 14px; height: 14px; color: var(--muted); }
+    .job-detail-sync {
+      align-self: start; display: flex; flex-direction: column; align-items: flex-end; gap: 5px;
+      font-size: var(--text-xs); color: var(--meta); white-space: nowrap;
+    }
+    .job-detail-sync b { color: var(--fg-2); font-size: var(--text-sm); }
+    .job-detail-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); margin-bottom: var(--space-4); }
+    .job-detail-stat {
+      padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md);
+      background: var(--surface); box-shadow: var(--shadow-xs);
+    }
+    .job-detail-stat .jds-label { font-size: var(--text-xs); color: var(--meta); margin-bottom: 5px; }
+    .job-detail-stat .jds-value { font-size: var(--text-xl); font-weight: var(--weight-announce); color: var(--fg); font-variant-numeric: tabular-nums; }
+    .job-detail-stat .jds-note { margin-top: 3px; font-size: var(--text-xs); color: var(--muted); min-height: 1em; }
+    .job-detail-layout { display: grid; grid-template-columns: minmax(0, 1fr) 292px; gap: var(--space-4); align-items: start; }
+    .job-detail-main, .job-detail-side { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+    .job-detail-section { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); overflow: hidden; }
+    .job-detail-section .jds-head {
+      display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+      padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); background: var(--surface-2);
+    }
+    .job-detail-section .jds-head h5 { font-size: var(--text-sm); font-weight: var(--weight-announce); color: var(--fg); }
+    .job-detail-section .jds-body { padding: var(--space-4); }
+    .job-detail-jd {
+      color: var(--fg-2); font-size: var(--text-sm); line-height: var(--leading-body);
+      display: flex; flex-direction: column; gap: var(--space-3);
+    }
+    .job-detail-jd ul { margin: 0; padding-left: 1.2em; }
+    .job-detail-jd li + li { margin-top: 4px; }
+    .job-detail-jd.is-empty { color: var(--meta); }
+    .job-detail-kv { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: var(--space-2) var(--space-3); font-size: var(--text-sm); }
+    .job-detail-kv dt { color: var(--meta); }
+    .job-detail-kv dd { color: var(--fg-2); min-width: 0; }
+    .job-detail-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+    .job-detail-chip {
+      display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px;
+      border-radius: var(--radius-pill); background: var(--bg-sunken); color: var(--fg-2);
+      font-size: var(--text-xs); font-weight: var(--weight-emphasis);
+    }
+    .job-detail-chip.accent { background: var(--accent-weak); color: var(--accent-text); }
+    .job-detail-chip.success { background: var(--success-weak); color: var(--success); }
+    .job-detail-config-row { display: flex; justify-content: space-between; gap: var(--space-3); font-size: var(--text-sm); padding: 9px 0; border-bottom: 1px solid var(--border-soft); }
+    .job-detail-config-row:last-child { border-bottom: 0; }
+    .job-detail-config-row span:first-child { color: var(--meta); }
+    .job-detail-config-row span:last-child { color: var(--fg-2); font-weight: var(--weight-emphasis); text-align: right; }
+    .job-detail-note { color: var(--muted); font-size: var(--text-xs); line-height: var(--leading-snug); }
+    @media (max-width: 980px) {
+      .job-detail-layout { grid-template-columns: 1fr; }
+      .job-detail-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .job-detail-hero { grid-template-columns: 1fr; }
+      .job-detail-sync { align-items: flex-start; }
+    }
   </style>
 </head>
 <body data-page="jobs">
@@ -799,6 +864,93 @@
       <button class="btn btn-primary" type="button" id="saveFilters">
         <span id="saveLabel">保存设置</span>
       </button>
+    </div>
+  </div>
+</div>
+
+<!-- ════════════════ 职位详情 Modal(只读 · 数据来自 BOSS) ════════════════ -->
+<div class="modal-overlay" id="jobDetailModal" hidden role="dialog" aria-modal="true" aria-labelledby="jobDetailModalTitle">
+  <div class="modal modal-lg job-detail-modal">
+    <div class="modal-head">
+      <div class="modal-title">
+        <h3 id="jobDetailModalTitle">职位详情</h3>
+        <p class="modal-desc">只读查看从 BOSS 同步来的职位信息、JD、寻源配置摘要和最近进展。</p>
+      </div>
+      <button class="icon-btn" type="button" data-close-modal aria-label="关闭职位详情">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <div class="modal-body">
+      <section class="job-detail-hero" aria-label="职位概览">
+        <div>
+          <div class="job-detail-title-row">
+            <h4 id="jobDetailTitle">职位</h4>
+            <span class="badge badge-success" id="jobDetailStatus"><span class="dot"></span>招聘中</span>
+          </div>
+          <div class="job-detail-meta" id="jobDetailMeta"></div>
+        </div>
+        <div class="job-detail-sync">
+          <b id="jobDetailSync">—</b>
+          <span id="jobDetailBossId"></span>
+        </div>
+      </section>
+
+      <section class="job-detail-stats" aria-label="职位进展指标">
+        <div class="job-detail-stat"><div class="jds-label">累计打招呼</div><div class="jds-value" id="jobDetailGreeted">—</div><div class="jds-note"></div></div>
+        <div class="job-detail-stat"><div class="jds-label">收到简历</div><div class="jds-value" id="jobDetailResumes">—</div><div class="jds-note"></div></div>
+        <div class="job-detail-stat"><div class="jds-label">候选人池</div><div class="jds-value" id="jobDetailCandidates">—</div><div class="jds-note"></div></div>
+        <div class="job-detail-stat"><div class="jds-label">已回应</div><div class="jds-value" id="jobDetailTodo">—</div><div class="jds-note"></div></div>
+      </section>
+
+      <div class="job-detail-layout">
+        <div class="job-detail-main">
+          <section class="job-detail-section">
+            <div class="jds-head"><h5>职位 JD</h5><span class="badge badge-neutral">BOSS 同步</span></div>
+            <div class="jds-body job-detail-jd" id="jobDetailJd"></div>
+          </section>
+
+          <section class="job-detail-section">
+            <div class="jds-head"><h5>本地补充要求</h5><span class="badge badge-accent">参与 AI 判断</span></div>
+            <div class="jds-body">
+              <div class="job-detail-jd" id="jobDetailRequirement"></div>
+            </div>
+          </section>
+        </div>
+
+        <aside class="job-detail-side" aria-label="职位配置摘要">
+          <section class="job-detail-section">
+            <div class="jds-head"><h5>寻源配置摘要</h5></div>
+            <div class="jds-body">
+              <div class="job-detail-config-row"><span>BOSS 推荐筛选</span><span id="jobDetailBossFilters">—</span></div>
+              <div class="job-detail-config-row"><span>AI 评级</span><span id="jobDetailAi">—</span></div>
+              <div class="job-detail-config-row"><span>拿到人之后</span><span id="jobDetailActions">—</span></div>
+              <div class="job-detail-config-row"><span>复聊策略</span><span id="jobDetailRechat">—</span></div>
+            </div>
+          </section>
+
+          <section class="job-detail-section">
+            <div class="jds-head"><h5>关键标签</h5></div>
+            <div class="jds-body">
+              <div class="job-detail-chips" id="jobDetailTags"></div>
+            </div>
+          </section>
+
+          <section class="job-detail-section">
+            <div class="jds-head"><h5>同步来源</h5></div>
+            <div class="jds-body">
+              <dl class="job-detail-kv" id="jobDetailSource"></dl>
+              <p class="job-detail-note" style="margin-top:var(--space-3)">详情为最近一次同步快照;若 BOSS 上修改了职位,请点「从 BOSS 同步」刷新。</p>
+            </div>
+          </section>
+        </aside>
+      </div>
+    </div>
+
+    <div class="modal-foot">
+      <a class="btn btn-secondary" id="jobDetailCandidatesLink" href="candidates.html">查看候选人</a>
+      <button class="btn btn-secondary" type="button" id="jobDetailBossBtn">在 BOSS 打开</button>
+      <button class="btn btn-primary" type="button" id="jobDetailConfigure">配置寻源</button>
     </div>
   </div>
 </div>

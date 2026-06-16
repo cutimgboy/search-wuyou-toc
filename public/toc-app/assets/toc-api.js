@@ -753,7 +753,7 @@
         <td class="col-title"><div class="job-title-cell"><span class="jt-name">${html(job.job_name || job.job_key)}</span><span class="jt-meta">${html([job.city, job.salary].filter(Boolean).join(' · ') || 'BOSS 职位')}</span><span class="jt-meta jt-progress">累计 <span class="num-strong">${Number(job.greeted_count || 0)}</span> 打招呼 <span class="dot-sep">·</span> <span class="num-strong">${Number(job.resume_downloaded_count || 0)}</span> 简历</span></div></td>
         <td><span class="badge ${badgeClass(job.status || 'open')}"><span class="dot"></span>${html(statusLabel(job.status || 'open'))}</span></td>
         <td class="col-switch"><span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" ${open && !paused ? 'checked' : ''} ${open ? '' : 'disabled'} aria-label="${html(job.job_name)} 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label><span class="sleep-hint">${open ? '未开启' : '已下线'}</span></span></td>
-        <td class="cell-actions"><div class="row-tools"><button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-toc-config-job="${html(bossJobId)}" data-job-name="${html(job.job_name || job.job_key || '职位')}">配置寻源</button><a class="btn btn-sm btn-secondary" href="candidates.html?jobKey=${encodeURIComponent(job.job_key || '')}">查看候选人</a></div></td>
+        <td class="cell-actions"><div class="row-tools"><button class="btn btn-sm btn-secondary" type="button" title="查看职位 JD、同步信息和寻源进展" data-toc-job-detail="${html(bossJobId)}" data-job-key="${html(job.job_key || '')}">查看详情</button><button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-toc-config-job="${html(bossJobId)}" data-job-name="${html(job.job_name || job.job_key || '职位')}">配置寻源</button><a class="btn btn-sm btn-secondary" href="candidates.html?jobKey=${encodeURIComponent(job.job_key || '')}">查看候选人</a></div></td>
       </tr>`;
     }).join('') || '<tr><td colspan="5"><div class="empty"><h3>还没有职位</h3><p>从 BOSS 同步后会在这里展示。</p></div></td></tr>';
     const activeCount = items.filter((j) => j.status !== 'closed' && j.status !== 'offline' && j.status !== 'paused').length;
@@ -767,8 +767,177 @@
     const syncNote = $('#syncNote');
     if (syncNote) syncNote.innerHTML = '<span class="dot"></span>本机 SQLite 数据';
     wireJobFilterConfig(items);
+    wireJobDetail(items);
     wireJobsReconnect();
     wireJobSync();
+  }
+
+  // 职位详情(只读):点「查看详情」拉 /api/jobs/:id,把 BOSS 真实信息填进原型版富布局 Modal。
+  // 布局对齐设计稿(hero/4 指标/JD/本地补充要求/配置摘要/标签/同步来源);所有字段来自 BOSS 同步
+  // 落库的真实数据并容错解析,不编造原型里的占位文案。
+  const DETAIL_ACTION_LABEL = { request_resume: '求简历', exchange_phone: '换电话', exchange_wechat: '换微信' };
+
+  function detailJdList(el, text, emptyHint) {
+    if (!el) return;
+    const items = String(text || '').split(/\r?\n+/).map((s) => s.trim()).filter(Boolean);
+    if (items.length) {
+      el.classList.remove('is-empty');
+      el.innerHTML = `<ul>${items.map((line) => `<li>${html(line)}</li>`).join('')}</ul>`;
+    } else {
+      el.classList.add('is-empty');
+      el.textContent = emptyHint;
+    }
+  }
+
+  function detailCountFilters(obj) {
+    let n = 0;
+    Object.values(obj || {}).forEach((v) => {
+      if (Array.isArray(v)) { if (v.length) n++; }
+      else if (v && typeof v === 'object') { if (Object.keys(v).length) n++; }
+      else if (v !== '' && v != null && v !== false) n++;
+    });
+    return n;
+  }
+
+  function detailSummarizeAi(job) {
+    const cfg = parseTocJsonObject(job.ai_filter_config);
+    const enabled = cfg.enabled ?? cfg.enable ?? cfg.on;
+    const tier = String(cfg.tier || cfg.grade || cfg.threshold || cfg.level || '').trim();
+    if (enabled === false) return '关闭';
+    if (tier) return `开启 · ${tier.replace(/\s+/g, '').toUpperCase().split('').join('/')} 级`;
+    return '开启'; // toC 默认参与 AI 评估;无显式等级时只标开启
+  }
+
+  function detailCollectTags(job) {
+    const out = [];
+    const push = (arr) => { (Array.isArray(arr) ? arr : []).forEach((x) => { const s = String(x || '').trim(); if (s && !out.includes(s)) out.push(s); }); };
+    const kw = parseTocJsonObject(job.resume_keyword_filters);
+    if (Array.isArray(kw)) push(kw);
+    push(kw.include); push(kw.keywords); push(kw.must); push(kw.any);
+    const tagf = parseTocJsonObject(job.tag_filters);
+    if (Array.isArray(tagf)) push(tagf);
+    push(tagf.include); push(tagf.prefer);
+    return out.slice(0, 6);
+  }
+
+  function wireJobDetail(jobs) {
+    const modal = $('#jobDetailModal');
+    if (!modal) return;
+    const jobsById = new Map((jobs || []).map((job) => [job.boss_encrypt_job_id || job.bossEncryptJobId || '', job]));
+
+    function fillDetail(job) {
+      const status = job.status || 'open';
+      const bossJobId = job.boss_encrypt_job_id || job.bossEncryptJobId || '';
+
+      // hero
+      setText('#jobDetailTitle', job.job_name || job.job_key || '职位详情');
+      const statusEl = $('#jobDetailStatus');
+      if (statusEl) { statusEl.className = `badge ${badgeClass(status)}`; statusEl.innerHTML = `<span class="dot"></span>${html(statusLabel(status))}`; }
+      const raw = parseTocJsonObject(job.sync_metadata).detailRaw || {};
+      const exp = raw.experienceName || raw.experience || '';
+      const edu = raw.degreeName || raw.degree || raw.eduName || '';
+      const metaParts = [job.city, job.salary, exp, edu].filter(Boolean);
+      const metaEl = $('#jobDetailMeta');
+      if (metaEl) metaEl.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 6-9 12-9 12s-9-6-9-12a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>' + (metaParts.length ? metaParts.map(html).join(' · ') : 'BOSS 职位');
+      setText('#jobDetailSync', job.last_synced_at ? `${formatDate(job.last_synced_at)} 已同步` : '尚未同步');
+      setText('#jobDetailBossId', bossJobId ? `BOSS ID: ${bossJobId.length > 16 ? bossJobId.slice(0, 8) + '…' + bossJobId.slice(-4) : bossJobId}` : '');
+
+      // 指标(真实累计) + 真实派生 note
+      const greeted = Number(job.greeted_count || 0);
+      const responded = Number(job.responded_count || 0);
+      setText('#jobDetailGreeted', greeted);
+      setText('#jobDetailResumes', Number(job.resume_downloaded_count || 0));
+      setText('#jobDetailCandidates', Number(job.candidate_count || 0));
+      setText('#jobDetailTodo', responded);
+      const respNote = $('#jobDetailTodo') && $('#jobDetailTodo').parentElement.querySelector('.jds-note');
+      if (respNote) respNote.textContent = greeted > 0 ? `回应率 ${Math.round(responded / greeted * 100)}%` : '';
+
+      // 主栏:JD + 本地补充要求
+      detailJdList($('#jobDetailJd'), job.jd_text, '该职位暂无描述,可到 BOSS 查看完整 JD。');
+      let req = (job.custom_requirement || '').trim();
+      if (req && typeof defaultJobPrompt === 'function' && req === defaultJobPrompt(job)) req = '';
+      detailJdList($('#jobDetailRequirement'), req, '尚未填写本地补充要求;可在「配置寻源」里补充,用来帮 AI 判断。');
+
+      // 侧栏:配置摘要
+      const filterCount = detailCountFilters(parseTocJsonObject(job.recommend_filters));
+      setText('#jobDetailBossFilters', filterCount > 0 ? `${filterCount} 项` : '未配置');
+      setText('#jobDetailAi', detailSummarizeAi(job));
+      const acts = normalizeTocSourcingCustomization(job.sourcing_customization).interactionTypes.map((t) => DETAIL_ACTION_LABEL[t] || t);
+      setText('#jobDetailActions', acts.length ? acts.join('、') : '求简历');
+      setText('#jobDetailRechat', (job.reply_rule_prompt || '').trim() ? '已自定义' : '默认策略');
+
+      // 侧栏:关键标签
+      const tags = detailCollectTags(job);
+      const tagEl = $('#jobDetailTags');
+      if (tagEl) tagEl.innerHTML = tags.length
+        ? tags.map((t, i) => `<span class="job-detail-chip ${i < 2 ? 'accent' : i === 2 ? 'success' : ''}">${html(t)}</span>`).join('')
+        : '<span class="job-detail-note">未设置关键词标签</span>';
+
+      // 侧栏:同步来源
+      const src = { '来源': 'BOSS 职位详情', '发布状态': statusLabel(status), '更新时间': job.last_synced_at ? formatDate(job.last_synced_at) : '—' };
+      const srcEl = $('#jobDetailSource');
+      if (srcEl) srcEl.innerHTML = Object.keys(src).map((k) => `<dt>${html(k)}</dt><dd>${html(src[k])}</dd>`).join('');
+
+      // footer
+      const candLink = $('#jobDetailCandidatesLink');
+      if (candLink) candLink.href = `candidates.html?jobKey=${encodeURIComponent(job.job_key || '')}`;
+      const bossBtn = $('#jobDetailBossBtn');
+      if (bossBtn) bossBtn.dataset.bossJobId = bossJobId;
+      const cfg = $('#jobDetailConfigure');
+      if (cfg) cfg.dataset.tocBossJobId = bossJobId;
+    }
+
+    $$('[data-toc-job-detail]').forEach((trigger) => {
+      if (!trigger || trigger.dataset.tocDetailBound) return;
+      trigger.dataset.tocDetailBound = '1';
+      trigger.addEventListener('click', async (event) => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const bossJobId = trigger.dataset.tocJobDetail || '';
+        let job = jobsById.get(bossJobId) || { job_key: trigger.dataset.jobKey || '' };
+        // 先用列表里已有数据秒开,再用详情接口补 jd_text / custom_requirement 等只在 detail 返回的字段。
+        fillDetail(job);
+        if (window.AppShell?.openModal) window.AppShell.openModal('jobDetailModal');
+        else modal.hidden = false;
+        if (bossJobId) {
+          try {
+            const detail = await api(`/api/jobs/${encodeURIComponent(bossJobId)}`);
+            const detailedJob = detail.item || detail;
+            if (detailedJob && typeof detailedJob === 'object') {
+              job = { ...job, ...detailedJob };
+              jobsById.set(bossJobId, job);
+              if (!modal.hidden) fillDetail(job);
+            }
+          } catch (detailErr) {
+            console.warn('[toc-api] load job detail failed', detailErr);
+          }
+        }
+      }, { capture: true });
+    });
+
+    // 「在 BOSS 打开」:在外部浏览器打开该职位的 BOSS 直聘详情页
+    const bossBtn = $('#jobDetailBossBtn');
+    if (bossBtn && !bossBtn.dataset.tocBound) {
+      bossBtn.dataset.tocBound = '1';
+      bossBtn.addEventListener('click', () => {
+        const id = bossBtn.dataset.bossJobId || '';
+        if (id) window.open(`https://www.zhipin.com/job_detail/${encodeURIComponent(id)}.html`, '_blank', 'noopener');
+      });
+    }
+
+    // 「配置寻源」:关闭详情,复用现有配置流程(触发对应行的配置按钮,它负责拉 detail + 开筛选 Modal)。
+    const cfgBtn = $('#jobDetailConfigure');
+    if (cfgBtn && !cfgBtn.dataset.tocDetailConfigBound) {
+      cfgBtn.dataset.tocDetailConfigBound = '1';
+      cfgBtn.addEventListener('click', (event) => {
+        event.preventDefault();
+        const bossJobId = cfgBtn.dataset.tocBossJobId || '';
+        if (window.AppShell?.closeModal) window.AppShell.closeModal(modal);
+        else modal.hidden = true;
+        const source = document.querySelector(`[data-toc-config-job="${(window.CSS && CSS.escape) ? CSS.escape(bossJobId) : bossJobId}"]`);
+        if (source) source.click();
+      });
+    }
   }
 
   function wireJobsReconnect() {
