@@ -224,7 +224,13 @@
       exchange_wechat_sent: '已点击换微信',
       exchange_phone_collected: '已收集手机号',
       exchange_wechat_collected: '已收集微信号',
-      contact_request_consent_accepted: '已同意交换联系方式'
+      contact_request_consent_accepted: '已同意交换联系方式',
+      followup_image_sent: '已发送跟进图片',
+      followup_image_unknown_after_click: '跟进图片已点发送，结果待确认',
+      followup_image_failed: '跟进图片发送失败',
+      followup_image_skipped_no_image: '未配置跟进图片，跳过',
+      followup_image_skipped_duplicate: '跟进图片此前已发过，跳过',
+      followup_image_skipped_in_progress: '跟进图片正在发送中，跳过'
     };
     return map[status] || status || '未知';
   }
@@ -2164,9 +2170,45 @@
     </div>`;
   }
 
+  function formatTimelineActionDetail(action = {}, payload = {}) {
+    const actionType = String(action.action_type || '').toLowerCase();
+    if (actionType === 'followup_image_unknown_after_click') {
+      return '已点击发送，等待 BOSS 同步确认';
+    }
+    if (actionType === 'followup_image_sent') {
+      return '已确认发送';
+    }
+
+    const candidates = [
+      action.result,
+      payload.result,
+      payload.reason,
+      payload.fileName,
+      payload.file_name
+    ];
+    for (const value of candidates) {
+      const detail = formatTimelineActionDetailValue(value);
+      if (detail) return detail;
+    }
+    return '';
+  }
+
+  function formatTimelineActionDetailValue(value) {
+    if (value === null || value === undefined || value === '') return '';
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+      return humanizeRunReason(String(value));
+    }
+    if (typeof value !== 'object') return '';
+    const reason = firstText(value, ['reason', 'error', 'errorMessage', 'error_message', 'message', 'status']);
+    if (reason) return humanizeRunReason(reason);
+    if (value.verified === true) return '已确认发送';
+    if (value.sent === true || value.clickedSend === true) return '已点击发送，等待确认';
+    return '';
+  }
+
   function renderTimelineAction(action) {
     const payload = metadataObject(action.payload);
-    const detail = action.result || payload.result || payload.reason || payload.fileName || payload.file_name || '';
+    const detail = formatTimelineActionDetail(action, payload);
     const time = action.occurred_at || action.created_at;
     return `<div class="tl-system">
       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
