@@ -1349,7 +1349,7 @@ class SourceLoopService {
           });
         }
 
-        // 候选人 row 落库后再翻 guard_status；即便后续 markCandidateUnfit 失败，DB 护栏已生效。
+        // 候选人 row 落库后再翻 guard_status（本地『不合适』标记，供报表/导出与复聊护栏使用）。
         try {
           await this.agentService.markGuardUnsuitable({
             jobKey,
@@ -1368,30 +1368,29 @@ class SourceLoopService {
           });
         }
 
-        // 点 .btn-quxiao（推荐详情 popup）。失败时记 event 但不抛错。
-        let unfitClick = null;
+        // 不再点 BOSS 详情页「不合适」按钮（原 markCandidateUnfit）。但 openCandidateDetail
+        // 前的 DB dedup（见本文件 findLatestCandidateByGeekId 早返回）只看 lifecycle_status，
+        // guard_status='unsuitable' 不算数；若不把 lifecycle 推进到 'skipped'，候选人会一直留在
+        // BOSS 推荐列表，下个 run 被 dedup 放行 → 重新打开详情读简历（白扣 BOSS 详情权益）→
+        // 再次命中 C/D，无限重复。这里补一次本地软跳过堵住该洞。
         try {
-          unfitClick = await runner.markCandidateUnfit({ runId, context: 'recommend_detail' });
+          await this.agentService.markCandidateSkipped({
+            jobKey,
+            bossEncryptGeekId,
+            reason: `resume_stage_${layer}:${reason}`,
+            runId
+          });
         } catch (error) {
-          unfitClick = { ok: false, reason: `exception:${error.message}` };
-        }
-
-        if (!unfitClick?.ok) {
           await this.#recordEvent(runId, {
-            eventId: `source-loop-unfit-click-failed:${runId}:${bossEncryptGeekId}`,
-            eventType: 'source_unfit_click_failed',
+            eventId: `source-loop-resume-stage-skip-persist-failed:${runId}:${bossEncryptGeekId}`,
+            eventType: 'candidate_skip_persist_failed',
             stage: 'source_loop',
-            message: `markCandidateUnfit failed: ${unfitClick?.reason || 'unknown'}`,
-            payload: {
-              bossEncryptGeekId,
-              candidateName,
-              layer,
-              reason: unfitClick?.reason || 'unknown'
-            }
+            message: `resume-stage skip persist failed: ${candidateName} - ${error.message || 'unknown'}`,
+            payload: { bossEncryptGeekId, candidateName, layer, reason: error.message || 'unknown' }
           });
         }
 
-        // 兜底关闭 popup（markCandidateUnfit 已点击的话 BOSS 一般会自动关闭，但失败/未关时显式收一次）
+        // 关闭详情 popup：之前靠点「不合适」让 BOSS 自动关闭，现在不点了，必须显式收一次。
         if (popupOpened) {
           try { await runner.closeRecommendPopup({ runId }); } catch (_) {}
         }

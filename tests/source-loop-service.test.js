@@ -1899,7 +1899,7 @@ test('SourceLoopService B 层连续命中不会触发 consecutiveSkipsLimit 早�
 // 4 层筛选 C/D 层 hook 集成（简历到手后）
 // ============================================================================
 
-test('SourceLoopService C 层命中（resumeKeywordFilters）→ markCandidateUnfit 被调用、guard 标记、不走 greet', async () => {
+test('SourceLoopService C 层命中（resumeKeywordFilters）→ 不点 markCandidateUnfit、本地软跳过+guard 标记、不走 greet', async () => {
   const bossCliRunner = createMockBossCliRunner({
     listResult: makeCandidateList([
       { geekId: 'geek-1', name: '张三' }
@@ -1950,10 +1950,14 @@ test('SourceLoopService C 层命中（resumeKeywordFilters）→ markCandidateUn
   assert.equal(llmEvaluator.evaluateCandidateCalled, 0,
     'C 命中后不应再调用原 LLM evaluator');
 
-  // markCandidateUnfit 应被调用一次
+  // 不再点 BOSS 详情页「不合适」按钮
   const unfitCalls = bossCliRunner.calls.filter((c) => c.command === 'markCandidateUnfit');
-  assert.equal(unfitCalls.length, 1);
-  assert.equal(unfitCalls[0].context, 'recommend_detail');
+  assert.equal(unfitCalls.length, 0);
+
+  // 改为本地软跳过（markCandidateSkipped）把 lifecycle 推进到 skipped，堵住跨 run 反复读简历的 dedup 洞
+  assert.equal(agentService.skipped.length, 1);
+  assert.equal(agentService.skipped[0].bossEncryptGeekId, 'geek-1');
+  assert.match(agentService.skipped[0].reason, /^resume_stage_C:/);
 
   // guard_status 标记
   assert.equal(agentService.guardUnsuitableCalls.length, 1);
@@ -2019,7 +2023,7 @@ test('SourceLoopService C/D 都未命中 → 现有 LLM evaluator 仍走兜底',
   assert.equal(agentService.guardUnsuitableCalls.length, 0);
 });
 
-test('SourceLoopService markCandidateUnfit 失败时不让 run 失败、仍标 guard_status', async () => {
+test('SourceLoopService C 命中本地软跳过(markCandidateSkipped)失败时不让 run 失败、仍标 guard_status', async () => {
   const bossCliRunner = createMockBossCliRunner({
     listResult: makeCandidateList([
       { geekId: 'geek-1', name: '张三' }
@@ -2028,11 +2032,6 @@ test('SourceLoopService markCandidateUnfit 失败时不让 run 失败、仍标 g
   bossCliRunner.scrollAndReadResumeDetail = async (opts) => {
     bossCliRunner.calls.push({ command: 'scrollAndReadResumeDetail', ...opts });
     return { ok: true, mode: 'canvas', fullText: '本人是 2026 届应届生', segments: 1, textLength: 20 };
-  };
-  // 让 markCandidateUnfit 返回 ok:false（模拟点击失败）
-  bossCliRunner.markCandidateUnfit = async (opts) => {
-    bossCliRunner.calls.push({ command: 'markCandidateUnfit', ...opts });
-    return { ok: false, reason: 'no_unfit_button_found' };
   };
 
   const agentService = createMockAgentService();
@@ -2045,6 +2044,11 @@ test('SourceLoopService markCandidateUnfit 失败时不让 run 失败、仍标 g
     customRequirement: null,
     resumeKeywordFilters: { exclude_resume_text_keywords: ['应届生'] }
   });
+  // 让本地软跳过抛错（模拟 DB 写失败），验证不阻塞 run、guard 仍生效
+  agentService.markCandidateSkipped = async (payload) => {
+    agentService.skipped.push(payload);
+    throw new Error('db_write_failed');
+  };
 
   const llmEvaluator = createMockLlmEvaluator();
 
@@ -2057,19 +2061,22 @@ test('SourceLoopService markCandidateUnfit 失败时不让 run 失败、仍标 g
     candidateDelayMax: 0
   });
 
-  const result = await service.run({ runId: 403, jobKey: '测试岗位_cd_unfit_fail' });
+  const result = await service.run({ runId: 403, jobKey: '测试岗位_cd_skip_fail' });
 
   // run 不应失败
   assert.equal(result.ok, true);
   assert.equal(result.stats.skippedByResumeStage, 1);
 
-  // guard_status 仍被标记（DB 状态不依赖浏览器点击成功）
+  // 不再点 BOSS 详情页「不合适」按钮
+  const unfitCalls = bossCliRunner.calls.filter((c) => c.command === 'markCandidateUnfit');
+  assert.equal(unfitCalls.length, 0);
+
+  // guard_status 仍被标记（DB 护栏不依赖软跳过成功）
   assert.equal(agentService.guardUnsuitableCalls.length, 1);
 
-  // 失败事件被记录
-  const failEvents = agentService.events.filter((e) => e.eventType === 'source_unfit_click_failed');
+  // 软跳过失败事件被记录
+  const failEvents = agentService.events.filter((e) => e.eventType === 'candidate_skip_persist_failed');
   assert.equal(failEvents.length, 1);
-  assert.equal(failEvents[0].payload.reason, 'no_unfit_button_found');
 });
 
 test('SourceLoopService 首次发现的 C 命中候选人：upsertCandidate 必须先于 markGuardUnsuitable（防止 guard 静默失活）', async () => {
