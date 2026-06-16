@@ -58,6 +58,7 @@
       background: var(--meta);
     }
     .lifecycle button[data-stage="replied"] .stage-dot { background: var(--accent); }
+    .lifecycle button[data-stage="today"]   .stage-dot { background: var(--success); }
     .lifecycle button[data-stage="resume"]  .stage-dot { background: var(--success); }
     .lifecycle button[data-stage="phone"]   .stage-dot { background: var(--warn); }
     .lifecycle button[data-stage="wechat"]  .stage-dot { background: var(--accent-strong); }
@@ -461,6 +462,7 @@
         </div>
         <div class="lifecycle" role="tablist" aria-label="按沟通进展筛选">
           <button type="button" role="tab" class="is-active" data-stage="all" aria-selected="true">全部 <span class="seg-count">33</span></button>
+          <button type="button" role="tab" data-stage="today" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>今日 <span class="seg-count">0</span></button>
           <button type="button" role="tab" data-stage="replied" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>有回音 <span class="seg-count">0</span></button>
           <button type="button" role="tab" data-stage="resume" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>收到简历 <span class="seg-count">0</span></button>
           <button type="button" role="tab" data-stage="phone" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>已交换手机 <span class="seg-count">0</span></button>
@@ -818,6 +820,7 @@
     DATA.forEach((item, index) => {
       if (index % 6 === 0) item.phone = `1380000${String(index).padStart(4, "0")}`;
       if (index % 7 === 0) item.wechat = `wx_candidate_${index + 1}`;
+      item.touchedToday = index % 3 === 0 || item.stage === "replied";
     });
   })();
 
@@ -902,8 +905,10 @@
   function hasResume(d) { return d.stage === "received"; }
   function hasPhone(d) { return Boolean(d.phone); }
   function hasWechat(d) { return Boolean(d.wechat); }
+  function hasToday(d) { return Boolean(d.touchedToday); }
   function matchesStage(d, s) {
     if (s === "all") return true;
+    if (s === "today") return hasToday(d);
     if (s === "replied") return hasReply(d);
     if (s === "resume") return hasResume(d);
     if (s === "phone") return hasPhone(d);
@@ -1117,8 +1122,9 @@
   function refreshLifecycleCounts() {
     const q = keyword.trim().toLowerCase();
     const pool = DATA.filter((d) => (jobKey === "all" || d.jobKey === jobKey) && (!q || searchText(d).includes(q)));
-    const byStage = { all: pool.length, replied: 0, resume: 0, phone: 0, wechat: 0 };
+    const byStage = { all: pool.length, today: 0, replied: 0, resume: 0, phone: 0, wechat: 0 };
     pool.forEach((d) => {
+      if (hasToday(d)) byStage.today += 1;
       if (hasReply(d)) byStage.replied += 1;
       if (hasResume(d)) byStage.resume += 1;
       if (hasPhone(d)) byStage.phone += 1;

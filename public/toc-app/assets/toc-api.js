@@ -1399,7 +1399,7 @@
     const params = new URLSearchParams(location.search);
     state.jobKey = params.get('jobKey') || state.jobKey || 'all';
     state.keyword = params.get('keyword') || state.keyword || '';
-    state.stage = ['all', 'replied', 'resume', 'phone', 'wechat'].includes(params.get('stage')) ? params.get('stage') : (state.stage || 'all');
+    state.stage = ['all', 'today', 'replied', 'resume', 'phone', 'wechat'].includes(params.get('stage')) ? params.get('stage') : (state.stage || 'all');
 
     const search = $('#candidate-search');
     if (search) search.value = state.keyword || '';
@@ -1444,6 +1444,29 @@
     return Boolean(String(candidate.wechat || '').trim());
   }
 
+  function shanghaiDateKey(value) {
+    if (!value) return '';
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(date).reduce((acc, part) => {
+      if (part.type !== 'literal') acc[part.type] = part.value;
+      return acc;
+    }, {});
+    return parts.year && parts.month && parts.day ? `${parts.year}-${parts.month}-${parts.day}` : '';
+  }
+
+  function candidateTouchedToday(candidate) {
+    const today = shanghaiDateKey(new Date());
+    if (!today) return false;
+    if ([candidate.last_outbound_at, candidate.last_inbound_at].some((value) => shanghaiDateKey(value) === today)) return true;
+    return String(candidate.lifecycle_status || '').toLowerCase() === 'greeted' && shanghaiDateKey(candidate.created_at) === today;
+  }
+
   function candidateHasReply(candidate) {
     const lifecycle = String(candidate.lifecycle_status || '').toLowerCase();
     return ['responded', 'replied', 'resume_requested', 'resume_received', 'resume_downloaded'].includes(lifecycle) || Boolean(candidate.last_inbound_at);
@@ -1457,6 +1480,7 @@
 
   function candidateMatchesStage(candidate, stage) {
     if (stage === 'all') return true;
+    if (stage === 'today') return candidateTouchedToday(candidate);
     if (stage === 'replied') return candidateHasReply(candidate);
     if (stage === 'resume') return candidateHasResume(candidate);
     if (stage === 'phone') return candidateHasPhone(candidate);
@@ -1707,8 +1731,9 @@
     const allForJob = state.items
       .filter((c) => state.jobKey === 'all' || c.job_key === state.jobKey)
       .filter((c) => candidateMatchesKeyword(c, state.keyword));
-    const counts = { all: allForJob.length, replied: 0, resume: 0, phone: 0, wechat: 0 };
+    const counts = { all: allForJob.length, today: 0, replied: 0, resume: 0, phone: 0, wechat: 0 };
     allForJob.forEach((c) => {
+      if (candidateTouchedToday(c)) counts.today += 1;
       if (candidateHasReply(c)) counts.replied += 1;
       if (candidateHasResume(c)) counts.resume += 1;
       if (candidateHasPhone(c)) counts.phone += 1;

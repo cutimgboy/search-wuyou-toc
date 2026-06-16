@@ -58,6 +58,7 @@
       background: var(--meta);
     }
     .lifecycle button[data-stage="replied"] .stage-dot { background: var(--accent); }
+    .lifecycle button[data-stage="today"]   .stage-dot { background: var(--success); }
     .lifecycle button[data-stage="resume"]  .stage-dot { background: var(--success); }
     .lifecycle button[data-stage="phone"]   .stage-dot { background: var(--warn); }
     .lifecycle button[data-stage="wechat"]  .stage-dot { background: var(--accent-strong); }
@@ -464,6 +465,7 @@
         </div>
         <div class="lifecycle" role="tablist" aria-label="按沟通进展筛选">
           <button type="button" role="tab" class="is-active" data-stage="all" aria-selected="true">全部 <span class="seg-count">0</span></button>
+          <button type="button" role="tab" data-stage="today" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>今日 <span class="seg-count">0</span></button>
           <button type="button" role="tab" data-stage="replied" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>有回音 <span class="seg-count">0</span></button>
           <button type="button" role="tab" data-stage="resume" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>收到简历 <span class="seg-count">0</span></button>
           <button type="button" role="tab" data-stage="phone" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>已交换手机 <span class="seg-count">0</span></button>

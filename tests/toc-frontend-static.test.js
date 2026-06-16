@@ -302,10 +302,13 @@ test('TOC candidates toolbar has search and only the requested milestone filters
   assert.match(toolbar, /id="candidate-search"/);
   assert.match(toolbar, /placeholder="搜索候选人 \/ 岗位…"/);
   assert.match(toolbar, /data-stage="all"/);
+  assert.match(toolbar, /data-stage="today"[\s\S]*今日/);
   assert.match(toolbar, /data-stage="replied"[\s\S]*有回音/);
   assert.match(toolbar, /data-stage="resume"[\s\S]*收到简历/);
   assert.match(toolbar, /data-stage="phone"[\s\S]*已交换手机/);
   assert.match(toolbar, /data-stage="wechat"[\s\S]*已交换微信/);
+  assert.ok(toolbar.indexOf('data-stage="all"') < toolbar.indexOf('data-stage="today"'));
+  assert.ok(toolbar.indexOf('data-stage="today"') < toolbar.indexOf('data-stage="replied"'));
   assert.doesNotMatch(toolbar, /data-stage="contacted"|已联系/);
   assert.doesNotMatch(toolbar, /data-stage="requested"|要了简历/);
   assert.doesNotMatch(toolbar, /data-stage="received"|已收到/);
@@ -342,9 +345,14 @@ test('TOC candidates hydrator filters phone and wechat only when actual values a
   assert.match(candidatesSection, /function candidateHasResume/);
   assert.match(candidatesSection, /function candidateHasPhone/);
   assert.match(candidatesSection, /function candidateHasWechat/);
+  assert.match(candidatesSection, /function candidateTouchedToday/);
+  assert.match(candidatesSection, /function shanghaiDateKey/);
+  assert.match(candidatesSection, /last_outbound_at, candidate\.last_inbound_at/);
   assert.match(candidatesSection, /function candidateMatchesStage/);
+  assert.match(candidatesSection, /stage === 'today'/);
   assert.match(candidatesSection, /stage === 'phone'/);
   assert.match(candidatesSection, /stage === 'wechat'/);
+  assert.match(candidatesSection, /counts\.today/);
   assert.match(candidatesSection, /function candidateSearchText/);
   assert.match(candidatesSection, /candidateMatchesKeyword\(c, state\.keyword\)/);
   assert.match(candidatesSection, /#candidate-search/);
