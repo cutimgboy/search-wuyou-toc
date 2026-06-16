@@ -145,7 +145,18 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
       jobs: Array.isArray(data?.zpData?.data)
         ? data.zpData.data.map((job) => ({
           jobName: job.jobName || '',
-          salary: job.lowSalary && job.highSalary ? `${job.lowSalary}-${job.highSalary}K` : '',
+          positionName: job.positionName || '',
+          // BOSS 列表接口(job/data/list)直接返回现成展示文案,优先用 salaryDesc
+          // (含「·N薪」/面议/日薪单位),仅在缺失时回退到 lowSalary-highSalary 拼装。
+          salary: job.salaryDesc || (job.lowSalary && job.highSalary ? `${job.lowSalary}-${job.highSalary}K` : ''),
+          salaryMonth: job.salaryMonth || null,
+          // 学历/经验同样取列表接口的现成文案,避免依赖编辑接口的编码 + 码表反推
+          // (BOSS 实际 degree 编码与本地码表不符,例 203 实为「本科」却被映射成「高中」)。
+          experienceName: job.experienceName || '',
+          degreeName: job.degreeName || '',
+          brandName: job.brandName || '',
+          jobTypeName: job.jobTypeName || '',
+          addressShowText: job.addressShowText || '',
           city: job.locationName || '',
           status: Number(job.jobStatus) === 0 ? 'online' : 'closed',
           encryptJobId: job.encryptId || ''
@@ -1329,6 +1340,10 @@ function normalizeJobEditDetail(data) {
   const jobPoi = zpData.jobPoi || {};
   const brandInfo = zpData.brandInfo || zpData.proxyRecruitData || {};
 
+  // ⚠️ 编辑接口(job/edit)只返回学历/经验编码,下列码表为早期推断、与 BOSS 实际编码不符
+  // (已实测 degree=202 实为「大专」、203 实为「本科」,而非此处的「中专/中技」「高中」)。
+  // 同步链路已改用列表接口(job/data/list)返回的 degreeName/experienceName 现成文案,
+  // 此映射仅作离线兜底、不应作为权威来源;如需修正请以 BOSS 真实字典为准。
   const experienceMap = { 101: '不限', 103: '1年以内', 104: '1-3年', 105: '3-5年', 106: '5-10年', 107: '10年以上' };
   const degreeMap = { 200: '不限', 201: '初中及以下', 202: '中专/中技', 203: '高中', 204: '大专', 205: '本科', 206: '硕士', 207: '博士' };
 

@@ -833,9 +833,14 @@
       setText('#jobDetailTitle', job.job_name || job.job_key || '职位详情');
       const statusEl = $('#jobDetailStatus');
       if (statusEl) { statusEl.className = `badge ${badgeClass(status)}`; statusEl.innerHTML = `<span class="dot"></span>${html(statusLabel(status))}`; }
-      const raw = parseTocJsonObject(job.sync_metadata).detailRaw || {};
-      const exp = raw.experienceName || raw.experience || '';
-      const edu = raw.degreeName || raw.degree || raw.eduName || '';
+      const meta = parseTocJsonObject(job.sync_metadata);
+      const raw = meta.detailRaw || {};
+      // 学历/经验/公司优先取同步落库的现成文案(sync_metadata 顶层,源自 BOSS 列表接口),
+      // 编辑接口码表反推的 detailRaw 值只作兜底(其学历可能不准,如本科被误判成高中)。
+      const exp = meta.experience || raw.experienceName || raw.experience || '';
+      const edu = meta.degree || raw.degreeName || raw.degree || '';
+      const company = meta.brandName || raw.company || '';
+      const position = meta.positionName || '';
       const metaParts = [job.city, job.salary, exp, edu].filter(Boolean);
       const metaEl = $('#jobDetailMeta');
       if (metaEl) metaEl.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 6-9 12-9 12s-9-6-9-12a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>' + (metaParts.length ? metaParts.map(html).join(' · ') : 'BOSS 职位');
@@ -865,6 +870,13 @@
       const acts = normalizeTocSourcingCustomization(job.sourcing_customization).interactionTypes.map((t) => DETAIL_ACTION_LABEL[t] || t);
       setText('#jobDetailActions', acts.length ? acts.join('、') : '求简历');
       setText('#jobDetailRechat', (job.reply_rule_prompt || '').trim() ? '已自定义' : '默认策略');
+
+      // 侧栏:BOSS 职位信息(同步落库的真实字段,学历/薪资以列表接口现成文案为准)
+      setText('#jobDetailCompany', company || '—');
+      setText('#jobDetailPosition', position || '—');
+      setText('#jobDetailExperience', exp || '—');
+      setText('#jobDetailDegree', edu || '—');
+      setText('#jobDetailSalary', job.salary || '—');
 
       // 侧栏:关键标签
       const tags = detailCollectTags(job);

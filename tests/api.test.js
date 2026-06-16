@@ -3066,13 +3066,13 @@ test('DeterministicJobSyncService syncs jobs through boss cli and upserts batch'
       async listJobs() {
         return {
           jobs: [
-            { encryptJobId: 'enc-job-1', jobName: '健康顾问', city: '重庆', salary: '8-10K', status: 'online' }
+            { encryptJobId: 'enc-job-1', jobName: '健康顾问', city: '重庆', salary: '8-10K·14薪', salaryMonth: 14, degreeName: '本科', experienceName: '3-5年', status: 'online' }
           ]
         };
       },
       async getJobDetail() {
         return {
-          job: { name: '健康顾问', city: '重庆', salary: '8-10K', description: '负责客户跟进' }
+          job: { name: '健康顾问', city: '重庆', salary: '8-10K', degree: '高中', description: '负责客户跟进' }
         };
       }
     },
@@ -3091,6 +3091,11 @@ test('DeterministicJobSyncService syncs jobs through boss cli and upserts batch'
   assert.equal(result.ok, true);
   assert.equal(result.syncedCount, 1);
   assert.equal(syncedPayloads.length, 1);
+  // 列表接口(job/data/list)的现成文案为权威:薪资保留「·N薪」,学历用 degreeName,
+  // 均不被编辑接口(job/edit)的 8-10K / 错误码表「高中」覆盖。
+  assert.equal(syncedPayloads[0].jobs[0].salary, '8-10K·14薪');
+  assert.equal(syncedPayloads[0].jobs[0].metadata.degree, '本科');
+  assert.equal(syncedPayloads[0].jobs[0].metadata.experience, '3-5年');
   assert.equal(recordedEvents.some((event) => event.eventType === 'boss_cli_command_succeeded'), true);
 });
 

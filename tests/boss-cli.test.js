@@ -218,6 +218,8 @@ test('joblist reads all jobs through data/list API using the bound target', asyn
                   jobName: '健康顾问',
                   lowSalary: 8,
                   highSalary: 10,
+                  experienceName: '3-5年',
+                  degreeName: '本科',
                   locationName: '重庆',
                   jobStatus: 0,
                   encryptId: 'enc-job-1'
@@ -239,9 +241,57 @@ test('joblist reads all jobs through data/list API using the bound target', asyn
     'https://www.zhipin.com/wapi/zpjob/job/data/list?type=5'
   );
   assert.equal(payload.jobs[0].jobName, '健康顾问');
-  assert.equal(payload.jobs[0].salary, '8-10K');
+  assert.equal(payload.jobs[0].salary, '8-10K'); // 无 salaryDesc 时回退到 lowSalary-highSalary 拼装
+  assert.equal(payload.jobs[0].degreeName, '本科');
+  assert.equal(payload.jobs[0].experienceName, '3-5年');
   assert.equal(payload.jobs[0].status, 'online');
   assert.equal(payload.jobs[0].encryptJobId, 'enc-job-1');
+});
+
+test('joblist prefers BOSS salaryDesc/degreeName display text over raw codes', async () => {
+  const stdout = createWritable();
+
+  const result = await executeCli(['joblist', '--run-id', '7'], {
+    stdout,
+    env: {
+      DATABASE_URL: 'postgresql://example',
+      AGENT_TOKEN: 'token',
+      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
+    },
+    dependencies: {
+      sessionStore: {
+        loadSession: async () => ({ runId: '7', targetId: 'boss-1', epoch: 2 })
+      },
+      browserCommands: {
+        bossFetch: async () => ({
+          zpData: {
+            data: [
+              {
+                jobName: 'AI产品经理',
+                lowSalary: 30,
+                highSalary: 45,
+                salaryDesc: '30-45K·15薪',
+                salaryMonth: 15,
+                experienceName: '5-10年',
+                degreeName: '本科',
+                locationName: '重庆',
+                jobStatus: 0,
+                encryptId: 'enc-job-9'
+              }
+            ]
+          }
+        })
+      }
+    }
+  });
+
+  const payload = JSON.parse(stdout.output);
+  assert.equal(result.exitCode, 0);
+  // salaryDesc 完整文案优先于 lowSalary-highSalary 拼装,保留「·N薪」
+  assert.equal(payload.jobs[0].salary, '30-45K·15薪');
+  assert.equal(payload.jobs[0].salaryMonth, 15);
+  assert.equal(payload.jobs[0].degreeName, '本科');
+  assert.equal(payload.jobs[0].experienceName, '5-10年');
 });
 
 test('recommend returns structured candidate rows from the current target', async () => {
