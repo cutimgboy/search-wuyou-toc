@@ -354,6 +354,21 @@ test('TOC candidates toolbar has search and only the requested milestone filters
   assert.doesNotMatch(toolbar, /data-stage="received"|已收到/);
 });
 
+test('TOC candidates page hydrates top runtime status instead of shipping static sourcing text', () => {
+  const candidates = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/candidates.html'), 'utf8');
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const runtimeSection = apiScript.slice(apiScript.indexOf('function renderRuntimeHeadStatus'), apiScript.indexOf('let tocStatusPromise'));
+  const candidatesSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidates'), apiScript.indexOf('async function hydrateCandidateDetail'));
+
+  assert.match(candidates, /id="headStatus"/);
+  assert.doesNotMatch(candidates, /<span class="status-dot running">寻源中<\/span>/);
+  assert.match(runtimeSection, /pause_state/);
+  assert.match(runtimeSection, /运行中/);
+  assert.match(runtimeSection, /已暂停/);
+  assert.match(candidatesSection, /hydratePageRuntimeStatus\(\)/);
+  assert.match(apiScript, /api\('\/api\/runtime-state\/me'\)/);
+});
+
 test('TOC candidates hydrator paginates candidates and treats master checkbox as page-only selection', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const candidatesSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidates'), apiScript.indexOf('async function hydrateCandidateDetail'));

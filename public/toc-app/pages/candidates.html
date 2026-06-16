@@ -14,14 +14,14 @@
   <style>
     /* ── 页面专属样式:全部用 app.css 变量,不引入新色板 ── */
 
-    /* ── 单行工具条:左生命周期分段 · 右岗位下拉 + 视图切换 + 计数 ── */
+    /* ── 工具条:大屏单行,小屏拆成「搜索/岗位」+「筛选横滚」两行 ── */
     .cand-toolbar {
-      display: flex; align-items: center; gap: var(--space-3);
-      flex-wrap: wrap;
+      display: grid; align-items: center; gap: var(--space-3);
+      grid-template-columns: minmax(180px, 240px) minmax(0, max-content) minmax(260px, 1fr);
       margin-bottom: var(--space-4);
     }
-    .cand-toolbar .input-icon { width: 280px; }
-    .cand-toolbar .toolbar-right { margin-left: auto; display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+    .cand-toolbar .input-icon { width: 100%; min-width: 0; }
+    .cand-toolbar .toolbar-right { margin-left: auto; display: flex; align-items: center; gap: var(--space-3); flex-wrap: nowrap; min-width: 0; }
     .job-select { min-width: 200px; }
     .view-toggle { display: inline-flex; padding: 3px; gap: 2px; background: var(--bg-sunken); border: 1px solid var(--border); border-radius: var(--radius-sm); }
     .view-toggle button {
@@ -39,14 +39,20 @@
     .lifecycle {
       display: inline-flex; padding: 3px; gap: 2px;
       background: var(--bg-sunken); border: 1px solid var(--border);
-      border-radius: var(--radius-sm); flex-wrap: wrap;
+      border-radius: var(--radius-sm); flex-wrap: nowrap;
+      min-width: 0; max-width: 100%; overflow-x: auto; overflow-y: hidden;
+      scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+      -webkit-overflow-scrolling: touch;
     }
+    .lifecycle::-webkit-scrollbar { height: 4px; }
+    .lifecycle::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
     .lifecycle button {
       display: inline-flex; align-items: center; gap: 6px;
       padding: 5px var(--space-3);
       font-size: var(--text-sm); font-weight: var(--weight-emphasis);
       color: var(--muted); background: transparent; border: 0;
       border-radius: var(--radius-xs); cursor: pointer;
+      flex: 0 0 auto; white-space: nowrap;
       transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
     }
     .lifecycle button:hover { color: var(--fg); }
@@ -70,6 +76,28 @@
     /* 禁用态(无符合该阶段候选人时)— 与 .btn 一致 */
     .lifecycle button[disabled], .lifecycle button[aria-disabled="true"] { opacity: .5; cursor: not-allowed; pointer-events: none; }
     .view-toggle button[disabled] { opacity: .5; cursor: not-allowed; pointer-events: none; }
+
+    @media (max-width: 1360px) {
+      .cand-toolbar {
+        grid-template-columns: minmax(170px, 220px) minmax(0, 1fr) auto;
+        align-items: start;
+      }
+      .cand-toolbar .lifecycle {
+        grid-column: 2;
+        grid-row: 1;
+      }
+      .cand-toolbar .toolbar-right {
+        grid-column: 3;
+        grid-row: 1;
+      }
+    }
+    @media (max-width: 1040px) {
+      .cand-toolbar { grid-template-columns: 1fr; }
+      .cand-toolbar .toolbar-right { grid-column: 1; grid-row: 2; margin-left: 0; justify-content: space-between; width: 100%; }
+      .cand-toolbar .lifecycle { grid-row: 3; }
+      .job-select { min-width: 0; width: 100%; }
+      .cand-toolbar .field { flex: 1 1 auto; min-width: 0; }
+    }
 
     /* 批量操作条(选中后出现)— 固定在 main 底部,不再占据列表上方 */
     .bulkbar {
@@ -268,7 +296,6 @@
     /* ② bulkbar 出血:负 margin 随 page-body 横向 padding 在断点处同步收紧 */
     @media (max-width: 920px) {
       .bulkbar { margin-inline: calc(-1 * var(--space-5)); }
-      /* 窄窗:搜索和岗位下拉占满一行先让位,视图切换换到下一行靠右 */
       .cand-toolbar .toolbar-right { width: 100%; margin-left: 0; flex-wrap: wrap; }
       .cand-toolbar .field { order: 1; flex: 1 1 100%; min-width: 0; }
       .cand-toolbar .job-select { width: 100%; min-width: 0; }
@@ -447,7 +474,7 @@
         <span class="page-sub" id="page-sub">正在读取本机候选人</span>
       </div>
       <div class="page-actions">
-        <span class="status-dot running">寻源中</span>
+        <span class="status-dot" id="headStatus">读取状态</span>
         <button class="btn btn-secondary btn-sm" type="button" id="btn-reload">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
           刷新

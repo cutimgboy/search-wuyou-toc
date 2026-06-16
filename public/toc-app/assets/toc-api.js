@@ -139,6 +139,25 @@
     if (candidatesCount && candidates !== null) candidatesCount.textContent = String(Number(candidates || 0));
   }
 
+  function renderRuntimeHeadStatus(state = {}) {
+    const headStatus = $('#headStatus');
+    if (!headStatus) return;
+    const pauseState = String(state.pause_state || '').toLowerCase();
+    const viewMode = String(state.view_mode || '').toLowerCase();
+    const running = pauseState !== 'paused' && pauseState !== 'pip_upserting';
+    headStatus.className = `status-dot ${running ? 'running' : 'paused'}`;
+    if (pauseState === 'paused') headStatus.textContent = '已暂停';
+    else if (pauseState === 'pip_upserting') headStatus.textContent = '岗位维护中';
+    else if (viewMode === 'read_only') headStatus.textContent = '只读模式';
+    else headStatus.textContent = '运行中';
+  }
+
+  async function hydratePageRuntimeStatus() {
+    if (!$('#headStatus')) return;
+    const runtime = await api('/api/runtime-state/me');
+    renderRuntimeHeadStatus(runtime.item || runtime.state || runtime);
+  }
+
   let tocStatusPromise = null;
 
   function getTocStatus() {
@@ -552,11 +571,7 @@
     function renderHomeRuntimeState(isRunning) {
       const control = $('#autoRun');
       if (control) control.checked = Boolean(isRunning);
-      const headStatus = $('#headStatus');
-      if (headStatus) {
-        headStatus.className = `status-dot ${isRunning ? 'running' : 'paused'}`;
-        headStatus.textContent = isRunning ? '运行中' : '已暂停';
-      }
+      renderRuntimeHeadStatus({ pause_state: isRunning ? 'running' : 'paused' });
       const runState = $('#runState');
       if (runState) runState.innerHTML = isRunning ? '按计划自动运行' : '<b>已暂停</b> · 不会发起新动作';
       setText('#autoHint', isRunning ? '已开启，按你设的工作时段自动跑' : '暂停中，Chrome 仍保持连接');
@@ -1415,6 +1430,11 @@
     }
 
     updateNavCounts({ jobs: jobItems.length, candidates: state.total });
+    try {
+      await hydratePageRuntimeStatus();
+    } catch (error) {
+      console.warn('[toc-api] candidate runtime status hydrate failed', error);
+    }
     renderCandidateViews();
     wireCandidateFilters();
     wireCandidateDownloads();
