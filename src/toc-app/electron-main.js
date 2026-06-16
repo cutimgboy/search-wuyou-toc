@@ -35,16 +35,18 @@ function createTocElectronMain({
   let backendProcess = null;
   let mainWindow = null;
   let tray = null;
+  let chromeReady = null;
 
   async function start() {
     await electron.app.whenReady();
+    configureNativeMenus(electron);
     const paths = buildTocAppPaths({ userDataPath: electron.app.getPath('userData'), repoRoot });
     await ensureTocAppDirectories(paths);
     const settingsEncryptionKey = await ensureSettingsEncryptionKey({
       safeStorage: electron.safeStorage,
       dataDir: paths.dataDir
     });
-    await ensureChrome({ paths, bossCdpEndpoint, chromePath });
+    chromeReady = startChromeReadiness({ ensureChrome, paths, bossCdpEndpoint, chromePath });
     const env = buildBackendEnv({
       baseEnv: process.env,
       paths,
@@ -70,7 +72,7 @@ function createTocElectronMain({
     });
     showReadyNotification({ Notification: electron.Notification });
     wireAppLifecycle({ app: electron.app, getWindow: () => mainWindow, stopBackend });
-    return { window: mainWindow, backendProcess, url, paths, tray };
+    return { window: mainWindow, backendProcess, url, paths, tray, chromeReady };
   }
 
   function stopBackend() {
@@ -83,6 +85,25 @@ function createTocElectronMain({
   return { start, stopBackend };
 }
 
+
+function configureNativeMenus(electron) {
+  try {
+    electron?.Menu?.setApplicationMenu?.(null);
+    return true;
+  } catch (error) {
+    console.warn(`[toc-app] unable to remove application menu: ${error.message}`);
+    return false;
+  }
+}
+
+function startChromeReadiness({ ensureChrome, paths, bossCdpEndpoint, chromePath }) {
+  return Promise.resolve()
+    .then(() => ensureChrome({ paths, bossCdpEndpoint, chromePath }))
+    .catch((error) => {
+      console.warn(`[toc-app] Chrome readiness failed: ${error.message}`);
+      return { error };
+    });
+}
 
 function configureLoginItem({ app, autoStart }) {
   if (!autoStart || typeof app?.setLoginItemSettings !== 'function') return false;
@@ -102,6 +123,7 @@ function createWindow({ BrowserWindow, url }) {
     minWidth: 980,
     minHeight: 640,
     show: false,
+    autoHideMenuBar: true,
     backgroundColor: '#F7F3EA',
     title: '寻源助手',
     webPreferences: {
@@ -110,6 +132,8 @@ function createWindow({ BrowserWindow, url }) {
       sandbox: true
     }
   });
+  if (typeof window.setMenu === 'function') window.setMenu(null);
+  if (typeof window.setAutoHideMenuBar === 'function') window.setAutoHideMenuBar(true);
   window.once('ready-to-show', () => window.show());
   window.on('closed', () => {});
   window.loadURL(url);
@@ -321,6 +345,8 @@ if (isElectronEntrypoint()) {
 module.exports = {
   createTocElectronMain,
   createWindow,
+  configureNativeMenus,
+  startChromeReadiness,
   configureLoginItem,
   createTrayControls,
   showReadyNotification,

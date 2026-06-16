@@ -26,6 +26,8 @@ test('Electron main creates a secure BrowserWindow and loads local TOC URL after
     loadURL: async (url) => calls.push(['loadURL', url]),
     once(event, handler) { calls.push(['once', event]); if (event === 'ready-to-show') handler(); },
     show() { calls.push(['show']); },
+    setMenu(value) { calls.push(['setMenu', value]); },
+    setAutoHideMenuBar(value) { calls.push(['setAutoHideMenuBar', value]); },
     on(event) { calls.push(['window.on', event]); }
   };
   class FakeBrowserWindow {
@@ -38,7 +40,10 @@ test('Electron main creates a secure BrowserWindow and loads local TOC URL after
       on: (event) => calls.push(['app.on', event]),
       quit: () => calls.push(['quit'])
     },
-    BrowserWindow: FakeBrowserWindow
+    BrowserWindow: FakeBrowserWindow,
+    Menu: {
+      setApplicationMenu: (menu) => calls.push(['applicationMenu', menu])
+    }
   };
   const spawned = [];
   const main = createTocElectronMain({
@@ -56,6 +61,7 @@ test('Electron main creates a secure BrowserWindow and loads local TOC URL after
   assert.ok(browserCall);
   assert.equal(browserCall[1].width, 1180);
   assert.equal(browserCall[1].height, 740);
+  assert.equal(browserCall[1].autoHideMenuBar, true);
   assert.equal(browserCall[1].webPreferences.nodeIntegration, false);
   assert.equal(browserCall[1].webPreferences.contextIsolation, true);
   assert.equal(browserCall[1].webPreferences.sandbox, true);
@@ -64,13 +70,62 @@ test('Electron main creates a secure BrowserWindow and loads local TOC URL after
   assert.equal(spawned[0].options.env.DIAGNOSTIC_ROOT, '/tmp/toc-user-data/data/diag');
   assert.deepEqual(calls.filter((entry) => entry[0] === 'loadURL')[0], ['loadURL', 'http://127.0.0.1:45678/toc-app/pages/home.html']);
   assert.ok(calls.some((entry) => entry[0] === 'show'));
-  const ensureChromeIndex = calls.findIndex((entry) => entry[0] === 'ensureChrome');
-  const spawnIndex = calls.findIndex((entry) => entry[0] === 'waitForBackend');
-  assert.ok(ensureChromeIndex >= 0, 'Chrome should be ensured before backend starts');
-  assert.ok(ensureChromeIndex < spawnIndex, 'Chrome should be ready before waiting on backend');
-  assert.equal(calls[ensureChromeIndex][1].paths.chromeUserDataDir, '/tmp/toc-user-data/chrome-profile');
-  assert.equal(calls[ensureChromeIndex][1].bossCdpEndpoint, 'http://127.0.0.1:9223');
+  assert.deepEqual(calls.find((entry) => entry[0] === 'applicationMenu'), ['applicationMenu', null]);
+  assert.deepEqual(calls.find((entry) => entry[0] === 'setMenu'), ['setMenu', null]);
+  assert.deepEqual(calls.find((entry) => entry[0] === 'setAutoHideMenuBar'), ['setAutoHideMenuBar', true]);
+  const ensureChromeCall = calls.find((entry) => entry[0] === 'ensureChrome');
+  assert.ok(ensureChromeCall, 'Chrome readiness should start in the background');
+  assert.equal(ensureChromeCall[1].paths.chromeUserDataDir, '/tmp/toc-user-data/chrome-profile');
+  assert.equal(ensureChromeCall[1].bossCdpEndpoint, 'http://127.0.0.1:9223');
 });
+
+test('Electron main does not block the app window on Chrome startup', async () => {
+  const calls = [];
+  let finishChrome;
+  const fakeWindow = {
+    loadURL: async (url) => calls.push(['loadURL', url]),
+    once(event, handler) { if (event === 'ready-to-show') handler(); },
+    show() { calls.push(['show']); },
+    setMenu() {},
+    setAutoHideMenuBar() {},
+    on() {}
+  };
+  class FakeBrowserWindow {
+    constructor() { return fakeWindow; }
+  }
+  const fakeElectron = {
+    app: {
+      getPath: () => '/tmp/toc-user-data',
+      whenReady: async () => {},
+      on: () => {},
+      quit: () => {}
+    },
+    BrowserWindow: FakeBrowserWindow,
+    Menu: { setApplicationMenu: () => {} }
+  };
+  const main = createTocElectronMain({
+    electron: fakeElectron,
+    repoRoot: '/repo/search-boss',
+    port: 45682,
+    ensureChrome: async () => {
+      calls.push(['ensureChrome:start']);
+      await new Promise((resolve) => { finishChrome = resolve; });
+      calls.push(['ensureChrome:end']);
+      return { started: true };
+    },
+    spawnBackend: async () => ({ kill() {} }),
+    waitForBackend: async () => calls.push(['waitForBackend'])
+  });
+
+  const result = await main.start();
+
+  assert.ok(calls.some((entry) => entry[0] === 'loadURL'), 'window should load after backend health without waiting for Chrome');
+  assert.ok(calls.some((entry) => entry[0] === 'show'));
+  assert.ok(!calls.some((entry) => entry[0] === 'ensureChrome:end'));
+  finishChrome();
+  assert.deepEqual(await result.chromeReady, { started: true });
+});
+
 
 test('Electron main wires tray, notification and optional login-item autostart', async () => {
   const calls = [];
@@ -80,6 +135,8 @@ test('Electron main wires tray, notification and optional login-item autostart',
     show() { calls.push(['show']); },
     focus() { calls.push(['focus']); },
     hide() { calls.push(['hide']); },
+    setMenu() {},
+    setAutoHideMenuBar() {},
     on() {}
   };
   class FakeBrowserWindow {
