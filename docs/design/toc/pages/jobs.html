@@ -273,6 +273,72 @@
     }
     .demo-zone .demo-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 
+
+
+    /* ── 职位详情 Modal:只读查看,与配置寻源弹窗分层 ─────────────────── */
+    .job-detail-modal { max-width: 940px; }
+    .job-detail-modal .modal-body { padding-top: var(--space-2); }
+    .job-detail-hero {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-4);
+      padding: var(--space-5); border: 1px solid var(--border); border-radius: var(--radius-lg);
+      background: linear-gradient(135deg, var(--surface) 0%, var(--accent-weak) 100%);
+      margin-bottom: var(--space-4);
+    }
+    .job-detail-title-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-bottom: 5px; }
+    .job-detail-title-row h4 { font-size: var(--text-xl); line-height: var(--leading-tight); letter-spacing: -0.02em; }
+    .job-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: var(--text-sm); }
+    .job-detail-meta .icon { width: 14px; height: 14px; color: var(--muted); }
+    .job-detail-sync {
+      align-self: start; display: flex; flex-direction: column; align-items: flex-end; gap: 5px;
+      font-size: var(--text-xs); color: var(--meta); white-space: nowrap;
+    }
+    .job-detail-sync b { color: var(--fg-2); font-size: var(--text-sm); }
+    .job-detail-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); margin-bottom: var(--space-4); }
+    .job-detail-stat {
+      padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md);
+      background: var(--surface); box-shadow: var(--shadow-xs);
+    }
+    .job-detail-stat .jds-label { font-size: var(--text-xs); color: var(--meta); margin-bottom: 5px; }
+    .job-detail-stat .jds-value { font-size: var(--text-xl); font-weight: var(--weight-announce); color: var(--fg); font-variant-numeric: tabular-nums; }
+    .job-detail-stat .jds-note { margin-top: 3px; font-size: var(--text-xs); color: var(--muted); }
+    .job-detail-layout { display: grid; grid-template-columns: minmax(0, 1fr) 292px; gap: var(--space-4); align-items: start; }
+    .job-detail-main, .job-detail-side { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+    .job-detail-section { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); overflow: hidden; }
+    .job-detail-section .jds-head {
+      display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+      padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); background: var(--surface-2);
+    }
+    .job-detail-section .jds-head h5 { font-size: var(--text-sm); font-weight: var(--weight-announce); color: var(--fg); }
+    .job-detail-section .jds-body { padding: var(--space-4); }
+    .job-detail-jd {
+      color: var(--fg-2); font-size: var(--text-sm); line-height: var(--leading-relaxed);
+      display: flex; flex-direction: column; gap: var(--space-3);
+    }
+    .job-detail-jd ul { margin: 0; padding-left: 1.2em; }
+    .job-detail-jd li + li { margin-top: 4px; }
+    .job-detail-kv { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: var(--space-2) var(--space-3); font-size: var(--text-sm); }
+    .job-detail-kv dt { color: var(--meta); }
+    .job-detail-kv dd { color: var(--fg-2); min-width: 0; }
+    .job-detail-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+    .job-detail-chip {
+      display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px;
+      border-radius: var(--radius-pill); background: var(--bg-sunken); color: var(--fg-2);
+      font-size: var(--text-xs); font-weight: var(--weight-emphasis);
+    }
+    .job-detail-chip.accent { background: var(--accent-weak); color: var(--accent-text); }
+    .job-detail-chip.success { background: var(--success-weak); color: var(--success); }
+    .job-detail-config-row { display: flex; justify-content: space-between; gap: var(--space-3); font-size: var(--text-sm); padding: 9px 0; border-bottom: 1px solid var(--border-soft); }
+    .job-detail-config-row:last-child { border-bottom: 0; }
+    .job-detail-config-row span:first-child { color: var(--meta); }
+    .job-detail-config-row span:last-child { color: var(--fg-2); font-weight: var(--weight-emphasis); text-align: right; }
+    .job-detail-note { color: var(--muted); font-size: var(--text-xs); line-height: var(--leading-snug); }
+    @media (max-width: 980px) {
+      .job-detail-layout { grid-template-columns: 1fr; }
+      .job-detail-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .job-detail-hero { grid-template-columns: 1fr; }
+      .job-detail-sync { align-items: flex-start; }
+    }
+
     @media (prefers-reduced-motion: reduce) {
       .bulk-bar { animation: none; }
     }
@@ -445,6 +511,7 @@
               </td>
               <td class="cell-actions">
                 <div class="row-tools">
+                  <button class="btn btn-sm btn-secondary" type="button" title="查看职位 JD、同步信息和寻源摘要" data-open-job-detail data-job-detail="java">查看详情</button>
                   <button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-open-modal="filterModal" data-job="Java 开发工程师">配置寻源</button>
                   <div class="more-wrap">
                     <button class="btn btn-sm btn-icon btn-ghost more-btn" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">
@@ -452,6 +519,7 @@
                     </button>
                     <div class="menu more-menu" role="menu" hidden>
                       <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg>在 BOSS 打开</button>
+                      <button class="menu-item" type="button" role="menuitem" data-open-job-detail data-job-detail="java"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg>查看职位详情</button>
                       <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>查看候选人</button>
                       <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>复制筛选到其他职位</button>
                       <div class="menu-sep"></div>
@@ -481,6 +549,7 @@
               </td>
               <td class="cell-actions">
                 <div class="row-tools">
+                  <button class="btn btn-sm btn-secondary" type="button" title="查看职位 JD、同步信息和寻源摘要" data-open-job-detail data-job-detail="pm">查看详情</button>
                   <button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-open-modal="filterModal" data-job="高级产品经理">配置寻源</button>
                   <div class="more-wrap">
                     <button class="btn btn-sm btn-icon btn-ghost more-btn" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">
@@ -488,6 +557,7 @@
                     </button>
                     <div class="menu more-menu" role="menu" hidden>
                       <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg>在 BOSS 打开</button>
+                      <button class="menu-item" type="button" role="menuitem" data-open-job-detail data-job-detail="pm"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg>查看职位详情</button>
                       <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>查看候选人</button>
                       <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>复制筛选到其他职位</button>
                       <div class="menu-sep"></div>
@@ -517,6 +587,7 @@
               </td>
               <td class="cell-actions">
                 <div class="row-tools">
+                  <button class="btn btn-sm btn-secondary" type="button" title="查看职位 JD、同步信息和寻源摘要" data-open-job-detail data-job-detail="frontend">查看详情</button>
                   <button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-open-modal="filterModal" data-job="前端工程师">配置寻源</button>
                   <div class="more-wrap">
                     <button class="btn btn-sm btn-icon btn-ghost more-btn" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">
@@ -524,6 +595,7 @@
                     </button>
                     <div class="menu more-menu" role="menu" hidden>
                       <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg>在 BOSS 打开</button>
+                      <button class="menu-item" type="button" role="menuitem" data-open-job-detail data-job-detail="frontend"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg>查看职位详情</button>
                       <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>查看候选人</button>
                       <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>复制筛选到其他职位</button>
                       <div class="menu-sep"></div>
@@ -553,6 +625,7 @@
               </td>
               <td class="cell-actions">
                 <div class="row-tools">
+                  <button class="btn btn-sm btn-secondary" type="button" title="查看职位 JD、同步信息和寻源摘要" data-open-job-detail data-job-detail="sales">查看详情</button>
                   <button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-open-modal="filterModal" data-job="销售代表">配置寻源</button>
                   <div class="more-wrap">
                     <button class="btn btn-sm btn-icon btn-ghost more-btn" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">
@@ -560,6 +633,7 @@
                     </button>
                     <div class="menu more-menu" role="menu" hidden>
                       <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg>在 BOSS 打开</button>
+                      <button class="menu-item" type="button" role="menuitem" data-open-job-detail data-job-detail="sales"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg>查看职位详情</button>
                       <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>查看候选人</button>
                       <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>复制筛选到其他职位</button>
                       <div class="menu-sep"></div>
@@ -589,6 +663,7 @@
               </td>
               <td class="cell-actions">
                 <div class="row-tools">
+                  <button class="btn btn-sm btn-secondary" type="button" title="查看职位 JD、同步信息和寻源摘要" data-open-job-detail data-job-detail="hrbp">查看详情</button>
                   <button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-open-modal="filterModal" data-job="HRBP">配置寻源</button>
                   <div class="more-wrap">
                     <button class="btn btn-sm btn-icon btn-ghost more-btn" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">
@@ -596,6 +671,7 @@
                     </button>
                     <div class="menu more-menu" role="menu" hidden>
                       <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg>在 BOSS 打开</button>
+                      <button class="menu-item" type="button" role="menuitem" data-open-job-detail data-job-detail="hrbp"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg>查看职位详情</button>
                       <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>查看候选人</button>
                       <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>复制筛选到其他职位</button>
                       <div class="menu-sep"></div>
@@ -629,6 +705,7 @@
               </td>
               <td class="cell-actions">
                 <div class="row-tools">
+                  <button class="btn btn-sm btn-secondary" type="button" title="查看职位 JD、同步信息和寻源摘要" data-open-job-detail data-job-detail="finance">查看详情</button>
                   <button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-open-modal="filterModal" data-job="财务主管">配置寻源</button>
                   <div class="more-wrap">
                     <button class="btn btn-sm btn-icon btn-ghost more-btn" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">
@@ -636,6 +713,7 @@
                     </button>
                     <div class="menu more-menu" role="menu" hidden>
                       <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 9-14 9V3z"/></svg>在 BOSS 重新开放</button>
+                      <button class="menu-item" type="button" role="menuitem" data-open-job-detail data-job-detail="finance"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg>查看职位详情</button>
                       <button class="menu-item" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>查看候选人</button>
                       <div class="menu-sep"></div>
                       <button class="menu-item danger" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>停止该职位寻源</button>
@@ -719,6 +797,94 @@
 </div>
 
 <!-- ════════════════ 配置寻源 Modal（3 步：BOSS 筛选 → AI 评估 → 跟进动作）═══════════════ -->
+
+<!-- 职位详情查看 Modal:只读原型,区别于「配置寻源」编辑弹窗 -->
+<div class="modal-overlay" id="jobDetailModal" hidden role="dialog" aria-modal="true" aria-labelledby="jobDetailModalTitle">
+  <div class="modal modal-lg job-detail-modal">
+    <div class="modal-head">
+      <div class="modal-title">
+        <h3 id="jobDetailModalTitle">职位详情</h3>
+        <p class="modal-desc">只读查看从 BOSS 同步来的职位信息、JD、寻源配置摘要和最近进展。</p>
+      </div>
+      <button class="icon-btn" type="button" data-close-modal aria-label="关闭职位详情">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <div class="modal-body">
+      <section class="job-detail-hero" aria-label="职位概览">
+        <div>
+          <div class="job-detail-title-row">
+            <h4 id="jobDetailTitle">Java 开发工程师</h4>
+            <span class="badge badge-success" id="jobDetailStatus"><span class="dot"></span>招聘中</span>
+          </div>
+          <div class="job-detail-meta" id="jobDetailMeta"></div>
+        </div>
+        <div class="job-detail-sync">
+          <b id="jobDetailSync">今天 09:12 已同步</b>
+          <span id="jobDetailBossId">BOSS ID: job_8eca…GFZT</span>
+        </div>
+      </section>
+
+      <section class="job-detail-stats" aria-label="职位进展指标">
+        <div class="job-detail-stat"><div class="jds-label">今日打招呼</div><div class="jds-value" id="jobDetailGreeted">42</div><div class="jds-note">计划上限 60</div></div>
+        <div class="job-detail-stat"><div class="jds-label">收到简历</div><div class="jds-value" id="jobDetailResumes">11</div><div class="jds-note">较昨日 +3</div></div>
+        <div class="job-detail-stat"><div class="jds-label">候选人池</div><div class="jds-value" id="jobDetailCandidates">34</div><div class="jds-note">含 A/B 级 16 人</div></div>
+        <div class="job-detail-stat"><div class="jds-label">待跟进</div><div class="jds-value" id="jobDetailTodo">6</div><div class="jds-note">自动复聊处理中</div></div>
+      </section>
+
+      <div class="job-detail-layout">
+        <div class="job-detail-main">
+          <section class="job-detail-section">
+            <div class="jds-head"><h5>职位 JD</h5><span class="badge badge-neutral">BOSS 同步</span></div>
+            <div class="jds-body job-detail-jd" id="jobDetailJd"></div>
+          </section>
+
+          <section class="job-detail-section">
+            <div class="jds-head"><h5>本地补充要求</h5><span class="badge badge-accent">参与 AI 判断</span></div>
+            <div class="jds-body">
+              <div class="job-detail-jd" id="jobDetailRequirement"></div>
+            </div>
+          </section>
+        </div>
+
+        <aside class="job-detail-side" aria-label="职位配置摘要">
+          <section class="job-detail-section">
+            <div class="jds-head"><h5>寻源配置摘要</h5></div>
+            <div class="jds-body">
+              <div class="job-detail-config-row"><span>BOSS 推荐筛选</span><span id="jobDetailBossFilters">6 项</span></div>
+              <div class="job-detail-config-row"><span>AI 评级</span><span id="jobDetailAi">开启 · A/B</span></div>
+              <div class="job-detail-config-row"><span>拿到人之后</span><span id="jobDetailActions">求简历</span></div>
+              <div class="job-detail-config-row"><span>复聊策略</span><span id="jobDetailRechat">3 轮 / 7 天</span></div>
+            </div>
+          </section>
+
+          <section class="job-detail-section">
+            <div class="jds-head"><h5>关键标签</h5></div>
+            <div class="jds-body">
+              <div class="job-detail-chips" id="jobDetailTags"></div>
+            </div>
+          </section>
+
+          <section class="job-detail-section">
+            <div class="jds-head"><h5>同步来源</h5></div>
+            <div class="jds-body">
+              <dl class="job-detail-kv" id="jobDetailSource"></dl>
+              <p class="job-detail-note" style="margin-top:var(--space-3)">详情为最近一次同步快照；若 BOSS 上修改了职位,请点「从 BOSS 同步」刷新。</p>
+            </div>
+          </section>
+        </aside>
+      </div>
+    </div>
+
+    <div class="modal-foot">
+      <a class="btn btn-secondary" id="jobDetailCandidatesLink" href="candidates.html">查看候选人</a>
+      <button class="btn btn-secondary" type="button" id="jobDetailBossBtn">在 BOSS 打开</button>
+      <button class="btn btn-primary" type="button" id="jobDetailConfigure">配置寻源</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="filterModal" hidden role="dialog" aria-modal="true" aria-labelledby="filterModalTitle">
   <div class="modal modal-lg filter-modal">
     <div class="modal-head">
@@ -1020,6 +1186,137 @@
     ? document.addEventListener("DOMContentLoaded", fn) : fn();
 
   ready(function () {
+
+
+
+    /* 0. 职位详情查看:只读 Modal,从列表入口和更多菜单打开 ─────────────── */
+    function esc(value) {
+      return String(value == null ? "" : value).replace(/[&<>\"]/g, function (ch) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[ch];
+      });
+    }
+    const JOB_DETAILS = {
+      java: {
+        title: "Java 开发工程师", status: "招聘中", statusClass: "badge-success",
+        meta: "上海 · 浦东新区 · 3–5 年 · 20–35K · 本科",
+        sync: "今天 09:12 已同步", bossId: "BOSS ID: 8eca6cadddd93ddf0nVz39W7GFZT", jobKey: "boss:java-shanghai",
+        stats: [42, 11, 34, 6], notes: ["计划上限 60", "较昨日 +3", "含 A/B 级 16 人", "自动复聊处理中"],
+        jd: ["负责核心业务系统的服务端开发,参与需求评审、系统设计、编码、联调与上线。", "要求熟悉 Java、Spring Boot、MySQL、Redis,有微服务或高并发系统经验优先。", "需要能独立定位线上问题,关注代码质量、接口稳定性与业务交付效率。"],
+        requirement: ["优先看有 Spring Boot / 微服务实战经验的人。", "近两年有高并发、分布式事务或中台系统经验加分。", "不看纯外包驻场、频繁跳槽且项目深度不足的候选人。"],
+        config: ["年龄/学历/经验/活跃度等 6 项", "开启 · 只跟进 A/B", "求简历 + 换电话", "3 轮 / 7 天"],
+        tags: ["Spring Boot", "微服务", "Redis", "高并发", "本科+"],
+        source: { "来源": "BOSS 职位详情", "发布状态": "开放中", "HR": "王超", "更新时间": "2026-06-16 09:12" }
+      },
+      pm: {
+        title: "高级产品经理", status: "招聘中", statusClass: "badge-success",
+        meta: "北京 · 海淀区 · 5–10 年 · 25–45K · 本科",
+        sync: "今天 09:12 已同步", bossId: "BOSS ID: job_pm_bj_2391", jobKey: "boss:pm-beijing",
+        stats: [38, 9, 29, 4], notes: ["计划上限 50", "较昨日 +2", "含 A/B 级 13 人", "2 人需人工确认"],
+        jd: ["负责 AI 招聘产品的规划、需求拆解、流程设计与跨团队推进。", "要求有 B 端 SaaS 或招聘/CRM/自动化工具经验,能从用户场景抽象产品能力。", "需要能独立输出 PRD、数据看板与迭代节奏,关注商业目标和用户成功。"],
+        requirement: ["优先看做过 B 端复杂工作流或 AI 产品落地的人。", "需要有强结构化表达能力,能接受较高频迭代。"],
+        config: ["学历/经验/行业关键词等 5 项", "开启 · 只跟进 A/B", "求简历", "2 轮 / 5 天"],
+        tags: ["B 端 SaaS", "AI 产品", "PRD", "数据分析"],
+        source: { "来源": "BOSS 职位详情", "发布状态": "开放中", "HR": "王超", "更新时间": "2026-06-16 09:12" }
+      },
+      frontend: {
+        title: "前端工程师", status: "招聘中", statusClass: "badge-success",
+        meta: "杭州 · 余杭区 · 3–5 年 · 18–32K · 本科",
+        sync: "今天 09:12 已同步", bossId: "BOSS ID: job_fe_hz_8102", jobKey: "boss:frontend-hangzhou",
+        stats: [27, 6, 21, 3], notes: ["计划上限 40", "较昨日 +1", "含 A/B 级 9 人", "等待候选人回复"],
+        jd: ["负责 Web 管理后台和 C 端应用的前端研发,参与组件设计、性能优化和体验打磨。", "要求熟悉 React/Vue 任一技术栈,理解工程化、状态管理和接口联调。", "有设计系统、可视化、Electron 或复杂表单经验优先。"],
+        requirement: ["优先看做过复杂后台、低代码或设计系统的人。", "希望候选人有产品意识,能自己发现交互问题。"],
+        config: ["经验/城市/期望岗位等 4 项", "开启 · A/B/C 观察", "求简历 + 换微信", "3 轮 / 7 天"],
+        tags: ["React", "设计系统", "工程化", "Electron"],
+        source: { "来源": "BOSS 职位详情", "发布状态": "开放中", "HR": "王超", "更新时间": "2026-06-16 09:12" }
+      },
+      sales: {
+        title: "销售代表", status: "寻源已暂停", statusClass: "badge-warning",
+        meta: "深圳 · 南山区 · 1–3 年 · 8–15K · 大专",
+        sync: "今天 09:12 已同步", bossId: "BOSS ID: job_sales_sz_5520", jobKey: "boss:sales-shenzhen",
+        stats: [0, 0, 12, 0], notes: ["手动暂停", "暂无新增", "历史候选人", "暂停期间不跟进"],
+        jd: ["负责企业客户线索跟进、需求沟通、产品介绍与商机推进。", "要求有电话销售、客户成功或企业服务销售经验,抗压能力好。"],
+        requirement: ["暂时暂停自动寻源,保留历史候选人和配置。", "恢复后优先筛选有 ToB 销售或 SaaS 销售经验的人。"],
+        config: ["城市/经验/活跃度等 3 项", "关闭", "求简历", "暂停"],
+        tags: ["ToB 销售", "电话沟通", "客户成功"],
+        source: { "来源": "BOSS 职位详情", "发布状态": "开放中", "HR": "王超", "更新时间": "2026-06-16 09:12" }
+      },
+      hrbp: {
+        title: "HRBP（人力资源业务伙伴）", status: "招聘中", statusClass: "badge-success",
+        meta: "广州 · 天河区 · 3–5 年 · 15–25K · 本科",
+        sync: "今天 09:12 已同步", bossId: "BOSS ID: job_hrbp_gz_7210", jobKey: "boss:hrbp-guangzhou",
+        stats: [19, 4, 18, 2], notes: ["计划上限 30", "较昨日 +1", "含 A/B 级 7 人", "待复聊 2 人"],
+        jd: ["支持业务团队组织发展、招聘协同、绩效与员工关系处理。", "要求熟悉互联网或科技公司 HRBP 工作,能承接快速变化的业务需求。"],
+        requirement: ["优先看有销售/技术团队 BP 经验的人。", "需要能独立处理复杂沟通和组织诊断。"],
+        config: ["行业/经验/学历等 4 项", "开启 · A/B", "求简历", "2 轮 / 5 天"],
+        tags: ["HRBP", "组织发展", "员工关系", "招聘协同"],
+        source: { "来源": "BOSS 职位详情", "发布状态": "开放中", "HR": "王超", "更新时间": "2026-06-16 09:12" }
+      },
+      finance: {
+        title: "财务主管", status: "BOSS 已下线", statusClass: "badge-warning",
+        meta: "成都 · 高新区 · 5–10 年 · 12–22K · 本科",
+        sync: "昨天 18:40 已同步", bossId: "BOSS ID: job_fin_cd_1108", jobKey: "boss:finance-chengdu",
+        stats: [0, 7, 15, 0], notes: ["BOSS 下线", "历史累计", "历史候选人", "下线不跟进"],
+        jd: ["负责公司财务核算、预算管理、税务申报和经营数据分析。", "要求熟悉企业财务制度,有团队管理经验和较强风险意识。"],
+        requirement: ["职位已在 BOSS 下线,本地只保留历史详情与候选人记录。", "重新开放后再恢复自动寻源。"],
+        config: ["保留历史配置", "关闭", "无", "下线"],
+        tags: ["财务核算", "预算", "税务", "团队管理"],
+        source: { "来源": "BOSS 职位详情", "发布状态": "已下线", "HR": "王超", "更新时间": "2026-06-15 18:40" }
+      }
+    };
+
+    const jobDetailModal = document.getElementById("jobDetailModal");
+    let currentJobDetail = null;
+    function renderJobDetail(data) {
+      currentJobDetail = data;
+      document.getElementById("jobDetailTitle").textContent = data.title;
+      const status = document.getElementById("jobDetailStatus");
+      status.className = "badge " + data.statusClass;
+      status.innerHTML = '<span class="dot"></span>' + esc(data.status);
+      document.getElementById("jobDetailMeta").innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 6-9 12-9 12s-9-6-9-12a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>' + esc(data.meta);
+      document.getElementById("jobDetailSync").textContent = data.sync;
+      document.getElementById("jobDetailBossId").textContent = data.bossId;
+      ["jobDetailGreeted", "jobDetailResumes", "jobDetailCandidates", "jobDetailTodo"].forEach(function (id, i) {
+        document.getElementById(id).textContent = data.stats[i];
+        document.querySelector("#" + id).nextElementSibling.textContent = data.notes[i];
+      });
+      document.getElementById("jobDetailJd").innerHTML = '<ul>' + data.jd.map(function (item) { return '<li>' + esc(item) + '</li>'; }).join('') + '</ul>';
+      document.getElementById("jobDetailRequirement").innerHTML = '<ul>' + data.requirement.map(function (item) { return '<li>' + esc(item) + '</li>'; }).join('') + '</ul>';
+      ["jobDetailBossFilters", "jobDetailAi", "jobDetailActions", "jobDetailRechat"].forEach(function (id, i) {
+        document.getElementById(id).textContent = data.config[i];
+      });
+      document.getElementById("jobDetailTags").innerHTML = data.tags.map(function (tag, i) {
+        return '<span class="job-detail-chip ' + (i < 2 ? 'accent' : i === 2 ? 'success' : '') + '">' + esc(tag) + '</span>';
+      }).join('');
+      document.getElementById("jobDetailSource").innerHTML = Object.keys(data.source).map(function (key) {
+        return '<dt>' + esc(key) + '</dt><dd>' + esc(data.source[key]) + '</dd>';
+      }).join('');
+      document.getElementById("jobDetailCandidatesLink").href = "candidates.html?jobKey=" + encodeURIComponent(data.jobKey);
+    }
+    function openJobDetail(key) {
+      const data = JOB_DETAILS[key] || JOB_DETAILS.java;
+      renderJobDetail(data);
+      if (window.AppShell) window.AppShell.openModal("jobDetailModal");
+      else jobDetailModal.hidden = false;
+    }
+    document.addEventListener("click", function (e) {
+      const btn = e.target.closest("[data-open-job-detail]");
+      if (!btn) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openJobDetail(btn.getAttribute("data-job-detail"));
+    }, true);
+    document.getElementById("jobDetailConfigure").addEventListener("click", function () {
+      if (!currentJobDetail) return;
+      if (window.AppShell) window.AppShell.closeModal(jobDetailModal);
+      const target = Array.from(document.querySelectorAll('[data-open-modal="filterModal"]')).find(function (btn) {
+        return btn.getAttribute("data-job") === currentJobDetail.title || currentJobDetail.title.indexOf(btn.getAttribute("data-job")) === 0;
+      });
+      setTimeout(function () { if (target) target.click(); }, 0);
+    });
+    document.getElementById("jobDetailBossBtn").addEventListener("click", function () {
+      const syncNote = document.getElementById("syncNote");
+      if (syncNote && currentJobDetail) syncNote.innerHTML = '<span class="dot"></span>演示:将打开 ' + esc(currentJobDetail.title) + ' 的 BOSS 职位页';
+    });
 
     /* 1. 「从 BOSS 同步」:loading → 骨架 → 更新时间 ─────────────────── */
     const syncBtn   = document.getElementById("syncBtn");
