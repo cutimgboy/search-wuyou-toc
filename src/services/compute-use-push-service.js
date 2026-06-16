@@ -148,7 +148,7 @@ class ComputeUsePushService {
       }
       let body = null;
       try { body = await response.json(); } catch (_) { body = null; }
-      if (body && body.code !== undefined && body.code !== null && String(body.code) !== '0') {
+      if (body && body.code !== undefined && body.code !== null && !isSuccessfulBusinessCode(body.code)) {
         this.#logWarn(`${scene}_push_business_error: code=${body.code} message=${body.message || ''}`);
         return { ok: false, status: response.status, code: body.code, message: body.message };
       }
@@ -351,6 +351,11 @@ function formatDateTime(value) {
   });
 
   return formatter.format(date).replace(',', '');
+}
+
+function isSuccessfulBusinessCode(code) {
+  const normalized = String(code ?? '').trim().toUpperCase();
+  return normalized === '0' || normalized === 'OK' || normalized === 'SUCCESS';
 }
 
 function stripEmptyFields(obj) {

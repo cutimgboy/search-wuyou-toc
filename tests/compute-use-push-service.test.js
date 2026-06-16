@@ -320,6 +320,19 @@ test('push reports non-ok when API returns business error code', async () => {
   assert.equal(result.code, '120005');
 });
 
+test('push treats OK business code as success', async () => {
+  const fetchImpl = makeMockFetch({ ok: true, status: 200, code: 'OK' });
+  const svc = baseService(fetchImpl);
+  const result = await svc.pushFollowupUpdate({
+    jobContext: { bossEncryptJobId: 'JD-001', userEmail: 'wangxiaohong@example.com' },
+    bossEncryptGeekId: 'geek-1',
+    candidateName: '张三',
+    phone: '13800138000'
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.status, 200);
+});
+
 test('authorization is not double-prefixed with Bearer', async () => {
   const fetchImpl = makeMockFetch();
   const svc = baseService(fetchImpl, { authorization: 'Bearer token-xyz' });
