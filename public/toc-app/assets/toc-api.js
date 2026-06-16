@@ -337,7 +337,8 @@
   }
 
   function attrs(row) {
-    return [row.age && `${row.age} 岁`, row.education, row.school, row.experience].filter(Boolean).join(' · ') || (row.city || '资料待同步');
+    const age = row.age ? (String(row.age).includes('岁') ? String(row.age) : `${row.age} 岁`) : '';
+    return [age, row.education, row.school, row.experience].filter(Boolean).join(' · ') || (row.city || '资料待同步');
   }
 
   function candidateHref(row) {
@@ -1442,7 +1443,7 @@
 
   function candidateState() {
     if (!window.__tocCandidateState) {
-      window.__tocCandidateState = { items: [], jobs: [], total: 0, stage: 'all', jobKey: 'all', keyword: '', view: 'list', selected: new Set(), openAi: new Set(), currentPage: 1, pageSize: 20, downloadLastFocus: null };
+      window.__tocCandidateState = { items: [], jobs: [], total: 0, stage: 'all', jobKey: 'all', keyword: '', mode: 'lookup', dataStatus: 'all', dataResume: 'all', dataPhone: 'all', dataWechat: 'all', dataDateField: 'last_activity', dataDateFrom: '', dataDateTo: '', selected: new Set(), openAi: new Set(), currentPage: 1, pageSize: 20, downloadLastFocus: null };
     }
     window.__tocCandidateState.currentPage = Math.max(1, Number(window.__tocCandidateState.currentPage) || 1);
     window.__tocCandidateState.pageSize = [20, 50, 100].includes(Number(window.__tocCandidateState.pageSize)) ? Number(window.__tocCandidateState.pageSize) : 20;
@@ -1512,17 +1513,54 @@
   }
 
   function candidateSearchText(candidate) {
-    const profile = metadataObject(candidate.profile_metadata);
+    // 默认候选人页是一等搜索定位入口:姓名 / Geek ID / 岗位 / 手机号 / 微信。
+    // 学校、学历、经验、城市等画像字段留给数据 / 导出模式筛选与宽表阅读,避免默认搜索召回过宽。
     return [
-      candidate.name, candidate.boss_encrypt_geek_id, candidate.job_name, candidate.city,
-      candidate.education, candidate.experience, candidate.school, candidate.phone, candidate.wechat,
-      profile.age, profile.expectedPosition, profile.expectPosition, profile.company
+      candidate.name, candidate.boss_encrypt_geek_id, candidate.job_name, candidate.phone, candidate.wechat
     ].map((value) => String(value || '').trim()).filter(Boolean).join(' ').toLowerCase();
   }
 
   function candidateMatchesKeyword(candidate, keyword) {
     const q = String(keyword || '').trim().toLowerCase();
     return !q || candidateSearchText(candidate).includes(q);
+  }
+
+  function candidateResumeState(candidate) {
+    const resume = String(candidate.resume_state || '').toLowerCase();
+    const lifecycle = String(candidate.lifecycle_status || '').toLowerCase();
+    if (resume) return resume;
+    if (lifecycle === 'resume_downloaded') return 'downloaded';
+    if (lifecycle === 'resume_received') return 'received';
+    if (lifecycle === 'resume_requested') return 'requested';
+    return 'not_requested';
+  }
+
+  function candidateDateValue(candidate, field) {
+    if (field === 'created_at') return candidate.created_at;
+    if (field === 'resume_received_at') return candidate.resume_received_at;
+    return candidate.last_activity_at || candidate.last_inbound_at || candidate.last_outbound_at || candidate.created_at;
+  }
+
+  function candidateMatchesDateRange(candidate, field, from, to) {
+    if (!from && !to) return true;
+    const key = shanghaiDateKey(candidateDateValue(candidate, field));
+    if (!key) return false;
+    if (from && key < from) return false;
+    if (to && key > to) return false;
+    return true;
+  }
+
+  function candidateMatchesDataFilters(candidate, state) {
+    if (state.mode !== 'data') return true;
+    const status = String(state.dataStatus || 'all');
+    if (status !== 'all' && String(candidate.lifecycle_status || '').toLowerCase() !== status) return false;
+    const resume = String(state.dataResume || 'all');
+    if (resume !== 'all' && candidateResumeState(candidate) !== resume) return false;
+    if (state.dataPhone === 'collected' && !candidateHasPhone(candidate)) return false;
+    if (state.dataPhone === 'not_collected' && candidateHasPhone(candidate)) return false;
+    if (state.dataWechat === 'collected' && !candidateHasWechat(candidate)) return false;
+    if (state.dataWechat === 'not_collected' && candidateHasWechat(candidate)) return false;
+    return candidateMatchesDateRange(candidate, state.dataDateField, state.dataDateFrom, state.dataDateTo);
   }
 
   function candidateAvatarClass(candidate) {
@@ -1608,6 +1646,7 @@
       .filter((c) => candidateMatchesStage(c, state.stage))
       .filter((c) => state.jobKey === 'all' || c.job_key === state.jobKey)
       .filter((c) => candidateMatchesKeyword(c, state.keyword))
+      .filter((c) => candidateMatchesDataFilters(c, state))
       .sort((a, b) => candidateTierRank(a) - candidateTierRank(b));
   }
 
@@ -1724,19 +1763,49 @@
     </div>`;
   }
 
-  function renderCandidateCard(c) {
-    const tier = candidateTier(c);
-    const stage = c.lifecycle_status || 'new';
-    const selected = candidateState().selected.has(String(c.id));
-    const ai = candidateAiProfile(c);
-    return `<div class="card cand-card card-hover${candidateState().selected.has(String(c.id)) ? ' is-selected' : ''}" data-id="${c.id}" data-stage="${html(candidateStage(c))}" data-job-key="${html(c.job_key || '')}">
-      <span class="cc-check"><label class="checkbox"><input type="checkbox" class="row-check" data-id="${c.id}" ${selected ? 'checked' : ''} aria-label="选择 ${html(c.name || '候选人')}" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg></span></label></span>
-      <div class="cc-top"><span class="avatar avatar-lg avatar-round ${candidateAvatarClass(c)}">${html(candidateAvatarText(c))}</span><div class="cc-id"><div class="cc-name">${html(c.name || c.boss_encrypt_geek_id || '候选人')}</div><div class="cc-attrs">${html(attrs(c))}</div></div></div>
-      <div class="cc-job"><b>${html(c.job_name || '未关联职位')}</b> · ${html(c.city || '资料待同步')}</div>
-      <div class="row" style="gap: var(--space-3); align-items:flex-start">${renderCandidateTierBadge(tier)}<div class="grow" style="min-width:0"><span class="ai-tier t-${candidateTierClass(tier)}">${tier ? `AI 评级 ${tier} · ${candidateTierLabel(tier)}` : 'AI 评级待生成'}</span><div class="ai-chips" style="margin-top:5px">${renderCandidateAiChips(c)}</div></div><span class="badge ${badgeClass(stage)}">${html(statusLabel(stage))}</span></div>
-      <div class="cc-comment"><span class="cc-comment-label">AI 评语 · </span>${html(ai.comment)}</div>
-      <div class="cc-foot">${renderCandidateCooldown()}<a class="btn btn-soft btn-sm" href="${candidateHref(c)}">查看<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 18l6-6-6-6"/></svg></a></div>
-    </div>`;
+  function renderContactCell(value) {
+    return value ? html(value) : '<span class="muted">未收集</span>';
+  }
+
+  function renderCandidateDataTable(pageItems) {
+    if (!pageItems.length) return '<div class="data-empty">没有符合当前数据筛选条件的候选人</div>';
+    const rows = pageItems.map((c) => {
+      const id = String(c.id);
+      const selected = candidateState().selected.has(id);
+      const lifecycle = c.lifecycle_status || 'new';
+      const guard = c.guard_status || 'active';
+      const slot = c.plan_slot_type ? `${c.plan_slot_type === 'followup' ? '复聊' : '打招呼'} ${formatPlanMinute(c.plan_slot_start_minute)}-${formatPlanMinute(c.plan_slot_end_minute)}` : '—';
+      return `<tr data-id="${html(id)}">
+        <td><label class="checkbox"><input type="checkbox" class="row-check" data-id="${html(id)}" ${selected ? 'checked' : ''} aria-label="选择 ${html(c.name || '候选人')}" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg></span></label></td>
+        <td><div class="candidate-main">${html(c.name || '候选人')}</div><div class="candidate-sub">${html(c.boss_encrypt_geek_id || '—')}</div></td>
+        <td>${html(c.job_name || '未关联职位')}</td>
+        <td>${html(c.age || '—')}</td>
+        <td>${html(c.education || '—')}</td>
+        <td>${html(c.experience || '—')}</td>
+        <td>${html(c.city || '—')}</td>
+        <td><span class="badge ${badgeClass(lifecycle)}">${html(statusLabel(lifecycle))}</span></td>
+        <td>${renderContactCell(c.phone)}</td>
+        <td>${renderContactCell(c.wechat)}</td>
+        <td>${formatDate(c.created_at)}</td>
+        <td>${formatDate(c.last_activity_at || c.last_inbound_at || c.last_outbound_at)}</td>
+        <td>${formatDate(c.resume_received_at)}</td>
+        <td>${Number(c.resume_request_count || 0)}</td>
+        <td><span class="badge ${guard === 'active' ? 'badge-success' : 'badge-warning'}">${html(guard === 'active' ? '正常跟进' : statusLabel(guard))}</span></td>
+        <td>${html(candidateRecentStatus(c))}</td>
+        <td>${html(slot)}</td>
+        <td><a class="btn btn-soft btn-sm" href="${candidateHref(c)}">查看</a></td>
+      </tr>`;
+    }).join('');
+    return `<table><thead><tr>
+      <th><label class="checkbox" title="全选本页"><input type="checkbox" id="head-master" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg></span></label></th>
+      <th>候选人 / Geek ID</th><th>当前岗位</th><th>年龄</th><th>最高学历</th><th>工作经验</th><th>期望城市</th><th>流程阶段</th><th>电话</th><th>微信</th><th>入库时间</th><th>最近互动时间</th><th>获得简历时间</th><th>索简历次数</th><th>风险标记</th><th>下一步来源</th><th>来源时段</th><th>操作</th>
+    </tr></thead><tbody>${rows}</tbody></table>`;
+  }
+
+  function formatPlanMinute(minute) {
+    const value = Number(minute);
+    if (!Number.isFinite(value) || value < 0) return '—';
+    return `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
   }
 
   function renderCandidateViews() {
@@ -1744,10 +1813,12 @@
     const rows = filteredRealCandidates();
     const pageItems = candidatePageItems(rows);
     const listView = $('#list-view');
-    const cardView = $('#card-view');
+    const dataView = $('#data-view');
     const emptyView = $('#empty-view');
     const list = $('#cand-list');
-    const cards = $('#cand-cards');
+    const dataTable = $('#cand-data-table');
+    const dataPanel = $('#data-filter-panel');
+    const dataToggle = $('#data-mode-toggle');
     const loading = $('#loading-view');
     if (loading) loading.hidden = true;
 
@@ -1774,19 +1845,21 @@
     const aCount = rows.filter((c) => candidateTier(c) === 'A').length;
     setText('#page-sub', aCount ? `共 ${rows.length} 位候选人 · A 级 ${aCount} 位可优先跟进` : `共 ${rows.length} 位候选人`);
     if (emptyView) emptyView.hidden = rows.length > 0;
-    if (listView) listView.hidden = rows.length === 0 || state.view !== 'list';
-    if (cardView) cardView.hidden = rows.length === 0 || state.view !== 'card';
+    if (listView) listView.hidden = rows.length === 0 || state.mode === 'data';
+    if (dataView) dataView.hidden = rows.length === 0 || state.mode !== 'data';
+    if (dataPanel) dataPanel.hidden = state.mode !== 'data';
 
     if (list) {
       const head = $('.cand-list-head', list)?.outerHTML || '';
       list.innerHTML = head + renderCandidateRowsWithGroups(pageItems, rows);
     }
-    if (cards) cards.innerHTML = pageItems.map(renderCandidateCard).join('');
+    if (dataTable) dataTable.innerHTML = renderCandidateDataTable(pageItems);
 
-    $('#view-list')?.classList.toggle('is-active', state.view === 'list');
-    $('#view-card')?.classList.toggle('is-active', state.view === 'card');
-    $('#view-list')?.setAttribute('aria-pressed', String(state.view === 'list'));
-    $('#view-card')?.setAttribute('aria-pressed', String(state.view === 'card'));
+    if (dataToggle) {
+      dataToggle.classList.toggle('is-active', state.mode === 'data');
+      dataToggle.setAttribute('aria-pressed', String(state.mode === 'data'));
+      dataToggle.lastChild.textContent = state.mode === 'data' ? ' 返回默认' : ' 数据 / 导出';
+    }
     renderCandidatePager(rows, pageItems.length);
     updateCandidateBulk();
   }
@@ -1887,6 +1960,13 @@
         state.jobKey = 'all';
         state.stage = 'all';
         state.keyword = '';
+        state.mode = 'lookup';
+        state.dataStatus = 'all';
+        state.dataResume = 'all';
+        state.dataPhone = 'all';
+        state.dataWechat = 'all';
+        state.dataDateFrom = '';
+        state.dataDateTo = '';
         state.currentPage = 1;
         state.openAi.clear();
         const select = $('#job-filter');
@@ -1904,7 +1984,6 @@
         if (checkbox.checked) state.selected.add(id);
         else state.selected.delete(id);
         $(`.cand-row[data-id="${CSS.escape(id)}"]`)?.classList.toggle('is-selected', checkbox.checked);
-        $(`.cand-card[data-id="${CSS.escape(id)}"]`)?.classList.toggle('is-selected', checkbox.checked);
         updateCandidateBulk();
       }, { capture: true });
       document.addEventListener('change', (event) => {
@@ -1980,18 +2059,33 @@
         event.stopImmediatePropagation();
         goCandidatePage(event.target.value);
       }, { capture: true });
-      $('#view-list')?.addEventListener('click', (event) => {
+      $('#data-mode-toggle')?.addEventListener('click', (event) => {
         event.preventDefault();
         event.stopImmediatePropagation();
-        state.view = 'list';
+        const returningToLookup = state.mode === 'data';
+        state.mode = returningToLookup ? 'lookup' : 'data';
+        if (returningToLookup) state.selected.clear();
+        state.currentPage = 1;
+        state.openAi.clear();
         renderCandidateViews();
       }, { capture: true });
-      $('#view-card')?.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        state.view = 'card';
-        renderCandidateViews();
-      }, { capture: true });
+      [
+        ['#data-status-filter', 'dataStatus'],
+        ['#data-resume-filter', 'dataResume'],
+        ['#data-phone-filter', 'dataPhone'],
+        ['#data-wechat-filter', 'dataWechat'],
+        ['#data-date-field', 'dataDateField'],
+        ['#data-date-from', 'dataDateFrom'],
+        ['#data-date-to', 'dataDateTo']
+      ].forEach(([selector, key]) => {
+        $(selector)?.addEventListener('change', (event) => {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          state[key] = event.target.value || (key === 'dataDateField' ? 'last_activity' : (key.startsWith('dataDate') ? '' : 'all'));
+          state.currentPage = 1;
+          renderCandidateViews();
+        }, { capture: true });
+      });
     }
   }
 

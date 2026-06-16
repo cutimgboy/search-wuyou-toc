@@ -262,7 +262,8 @@ test('TOC candidates real hydrator mirrors prototype row grouping, AI expansion,
   assert.match(candidatesSection, /function candidateAvatarText/);
   assert.match(candidatesSection, /value\.slice\(0, 1\)/);
   assert.match(candidatesSection, /avatar avatar-round \$\{candidateAvatarClass\(c\)\}">\$\{html\(candidateAvatarText\(c\)\)\}/);
-  assert.match(candidatesSection, /avatar avatar-lg avatar-round \$\{candidateAvatarClass\(c\)\}">\$\{html\(candidateAvatarText\(c\)\)\}/);
+  assert.match(candidatesSection, /function renderCandidateDataTable/);
+  assert.match(candidatesSection, /候选人 \/ Geek ID/);
   assert.doesNotMatch(candidatesSection, /String\(c\.name \|\| '候'\)\.slice\(0, 2\)/);
   assert.doesNotMatch(candidatesSection, /avatar avatar-(?:lg avatar-)?round c1/);
 
@@ -273,7 +274,9 @@ test('TOC candidates real hydrator mirrors prototype row grouping, AI expansion,
   assert.match(candidatesSection, /renderCandidateRowsWithGroups\(pageItems, rows\)/);
 
   assert.match(candidatesSection, /class="cand-row\$\{tier === 'A' \? ' is-tier-a' : ''\}\$\{candidateState\(\)\.selected\.has\(String\(c\.id\)\) \? ' is-selected' : ''\}/);
-  assert.match(candidatesSection, /class="card cand-card card-hover\$\{candidateState\(\)\.selected\.has\(String\(c\.id\)\) \? ' is-selected' : ''\}/);
+  assert.match(candidatesSection, /state\.mode === 'data'/);
+  assert.match(candidatesSection, /#data-mode-toggle/);
+  assert.doesNotMatch(candidatesSection, /class="card cand-card card-hover/);
 
   assert.match(candidatesSection, /data-ai-toggle="\$\{c\.id\}"/);
   assert.match(candidatesSection, /class="ai-expand/);
@@ -340,7 +343,7 @@ test('TOC candidates toolbar has search and only the requested milestone filters
   const toolbar = candidates.slice(candidates.indexOf('<div class="cand-toolbar">'), candidates.indexOf('<div class="toolbar-right">'));
 
   assert.match(toolbar, /id="candidate-search"/);
-  assert.match(toolbar, /placeholder="搜索候选人 \/ 岗位…"/);
+  assert.match(toolbar, /placeholder="搜索姓名 \/ Geek ID \/ 岗位 \/ 手机号 \/ 微信"/);
   assert.match(toolbar, /data-stage="all"/);
   assert.match(toolbar, /data-stage="today"[\s\S]*今日/);
   assert.match(toolbar, /data-stage="replied"[\s\S]*有回音/);
@@ -352,6 +355,20 @@ test('TOC candidates toolbar has search and only the requested milestone filters
   assert.doesNotMatch(toolbar, /data-stage="contacted"|已联系/);
   assert.doesNotMatch(toolbar, /data-stage="requested"|要了简历/);
   assert.doesNotMatch(toolbar, /data-stage="received"|已收到/);
+});
+
+test('TOC design candidate prototype mirrors lookup plus data export mode', () => {
+  const candidates = fs.readFileSync(path.resolve(__dirname, '..', 'docs/design/toc/pages/candidates.html'), 'utf8');
+
+  assert.match(candidates, /placeholder="搜索姓名 \/ Geek ID \/ 岗位 \/ 手机号 \/ 微信"/);
+  assert.match(candidates, /id="data-mode-toggle"/);
+  assert.match(candidates, /id="data-filter-panel"/);
+  assert.match(candidates, /id="data-view"/);
+  assert.match(candidates, /id="cand-data-table"/);
+  assert.match(candidates, /候选人 \/ Geek ID/);
+  assert.match(candidates, /const returningToLookup = mode === "data"/);
+  assert.match(candidates, /if \(returningToLookup\) selected\.clear\(\);/);
+  assert.doesNotMatch(candidates, /id="view-card"|id="card-view"|id="cand-cards"|cand-card|view-toggle/);
 });
 
 test('TOC candidates page hydrates top runtime status instead of shipping static sourcing text', () => {
@@ -506,14 +523,17 @@ test('TOC job sync waits for the async run to finish before reading jobs', () =>
 });
 
 
-test('TOC candidates filters and card view render from real backend candidates', () => {
+test('TOC candidates filters and data export mode render from real backend candidates', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const candidatesSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidates'), apiScript.indexOf('function selectedCandidateIds'));
 
   assert.ok(candidatesSection.includes('renderCandidateViews'));
   assert.ok(candidatesSection.includes('wireCandidateFilters'));
-  assert.ok(candidatesSection.includes("'#cand-cards'"));
-  assert.ok(candidatesSection.includes("'#view-card'"));
+  assert.ok(candidatesSection.includes("'#cand-data-table'"));
+  assert.ok(candidatesSection.includes("'#data-mode-toggle'"));
+  assert.ok(candidatesSection.includes('const returningToLookup = state.mode === \'data\''));
+  assert.ok(candidatesSection.includes('if (returningToLookup) state.selected.clear();'));
+  assert.ok(candidatesSection.includes('candidateMatchesDataFilters'));
   assert.ok(candidatesSection.includes("'#job-filter'"));
   assert.ok(candidatesSection.includes("'.lifecycle button[data-stage]'"));
   assert.ok(candidatesSection.includes('data-stage="${html(candidateStage(c))}"'));
