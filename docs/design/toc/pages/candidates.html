@@ -20,6 +20,7 @@
       flex-wrap: wrap;
       margin-bottom: var(--space-4);
     }
+    .cand-toolbar .input-icon { width: 280px; }
     .cand-toolbar .toolbar-right { margin-left: auto; display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
     .job-select { min-width: 200px; }
     .view-toggle { display: inline-flex; padding: 3px; gap: 2px; background: var(--bg-sunken); border: 1px solid var(--border); border-radius: var(--radius-sm); }
@@ -56,10 +57,10 @@
       width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
       background: var(--meta);
     }
-    .lifecycle button[data-stage="contacted"] .stage-dot { background: var(--muted); }
-    .lifecycle button[data-stage="replied"]   .stage-dot { background: var(--accent); }
-    .lifecycle button[data-stage="requested"] .stage-dot { background: var(--warn); }
-    .lifecycle button[data-stage="received"]  .stage-dot { background: var(--success); }
+    .lifecycle button[data-stage="replied"] .stage-dot { background: var(--accent); }
+    .lifecycle button[data-stage="resume"]  .stage-dot { background: var(--success); }
+    .lifecycle button[data-stage="phone"]   .stage-dot { background: var(--warn); }
+    .lifecycle button[data-stage="wechat"]  .stage-dot { background: var(--accent-strong); }
     .lifecycle button .seg-count {
       font-size: var(--text-2xs); color: var(--muted); font-variant-numeric: tabular-nums;
       min-width: 14px; text-align: right;
@@ -261,7 +262,7 @@
     /* ② bulkbar 出血:负 margin 随 page-body 横向 padding 在断点处同步收紧 */
     @media (max-width: 920px) {
       .bulkbar { margin-inline: calc(-1 * var(--space-5)); }
-      /* 窄窗:岗位下拉占满一行先让位,视图切换换到下一行靠右 */
+      /* 窄窗:搜索和岗位下拉占满一行先让位,视图切换换到下一行靠右 */
       .cand-toolbar .toolbar-right { width: 100%; margin-left: 0; flex-wrap: wrap; }
       .cand-toolbar .field { order: 1; flex: 1 1 100%; min-width: 0; }
       .cand-toolbar .job-select { width: 100%; min-width: 0; }
@@ -452,14 +453,18 @@
 
     <div class="page-body">
 
-      <!-- ── 单行工具条:左生命周期分段 · 右岗位下拉 + 视图切换 + 计数 ── -->
+      <!-- ── 单行工具条:搜索 · 生命周期分段 · 右岗位下拉 + 视图切换 + 计数 ── -->
       <div class="cand-toolbar">
+        <div class="input-icon">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input class="input" type="search" id="candidate-search" placeholder="搜索候选人 / 岗位…" aria-label="搜索候选人" />
+        </div>
         <div class="lifecycle" role="tablist" aria-label="按沟通进展筛选">
-          <button type="button" role="tab" class="is-active" data-stage="all" aria-selected="true">全部 <span class="seg-count">9</span></button>
-          <button type="button" role="tab" data-stage="contacted" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>已联系 <span class="seg-count">3</span></button>
-          <button type="button" role="tab" data-stage="replied" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>有回音 <span class="seg-count">2</span></button>
-          <button type="button" role="tab" data-stage="requested" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>要了简历 <span class="seg-count">2</span></button>
-          <button type="button" role="tab" data-stage="received" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>已收到 <span class="seg-count">2</span></button>
+          <button type="button" role="tab" class="is-active" data-stage="all" aria-selected="true">全部 <span class="seg-count">33</span></button>
+          <button type="button" role="tab" data-stage="replied" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>有回音 <span class="seg-count">0</span></button>
+          <button type="button" role="tab" data-stage="resume" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>收到简历 <span class="seg-count">0</span></button>
+          <button type="button" role="tab" data-stage="phone" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>已交换手机 <span class="seg-count">0</span></button>
+          <button type="button" role="tab" data-stage="wechat" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>已交换微信 <span class="seg-count">0</span></button>
         </div>
 
         <div class="toolbar-right">
@@ -639,7 +644,7 @@
   "use strict";
 
   /* ── 真实业务数据(中文招聘场景) ── */
-  // stage: contacted 已联系 / replied 有回音 / requested 要了简历 / received 已收到
+  // 行状态仍展示候选人的当前进展;筛选条只保留关键里程碑。
   const STAGE = {
     contacted: { label: "已联系", badge: "badge-neutral" },
     replied:   { label: "有回音", badge: "badge-accent" },
@@ -810,6 +815,10 @@
       };
     });
     DATA.push(...extra);
+    DATA.forEach((item, index) => {
+      if (index % 6 === 0) item.phone = `1380000${String(index).padStart(4, "0")}`;
+      if (index % 7 === 0) item.wechat = `wx_candidate_${index + 1}`;
+    });
   })();
 
   /* ── AI 评级:后端真实产出 = tier A/B/C + reason + 命中点/红旗(无 0–100 数值分) ── */
@@ -833,6 +842,7 @@
   const bulkMaster = document.getElementById("bulk-master");
   const headMaster = document.getElementById("head-master");
   const jobFilter = document.getElementById("job-filter");
+  const candidateSearch = document.getElementById("candidate-search");
   const pageSubEl = document.getElementById("page-sub");
   const btnExport = document.getElementById("btn-export");
   const btnDownload = document.getElementById("btn-download");
@@ -849,6 +859,7 @@
   /* ── 状态 ── */
   let stage = "all";
   let jobKey = "all";
+  let keyword = "";
   let view = "list";
   let currentPage = 1;          // 当前页(1-based)
   let pageSize = 20;            // 每页条数:20 / 50 / 100
@@ -887,11 +898,29 @@
     return s.replace(/[&<>"]/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[m]));
   }
 
+  function hasReply(d) { return d.stage === "replied" || d.stage === "requested" || d.stage === "received"; }
+  function hasResume(d) { return d.stage === "received"; }
+  function hasPhone(d) { return Boolean(d.phone); }
+  function hasWechat(d) { return Boolean(d.wechat); }
+  function matchesStage(d, s) {
+    if (s === "all") return true;
+    if (s === "replied") return hasReply(d);
+    if (s === "resume") return hasResume(d);
+    if (s === "phone") return hasPhone(d);
+    if (s === "wechat") return hasWechat(d);
+    return true;
+  }
+  function searchText(d) {
+    return [d.name, d.attrs, d.job, d.salary, d.phone, d.wechat].filter(Boolean).join(" " ).toLowerCase();
+  }
+
   /* ── 过滤数据 ── */
   function filtered() {
+    const q = keyword.trim().toLowerCase();
     return DATA.filter((d) =>
-      (stage === "all" || d.stage === stage) &&
-      (jobKey === "all" || d.jobKey === jobKey)
+      matchesStage(d, stage) &&
+      (jobKey === "all" || d.jobKey === jobKey) &&
+      (!q || searchText(d).includes(q))
     ).sort((a, b) => TIER_RANK[a.tier] - TIER_RANK[b.tier]); // A 级优先
   }
 
@@ -1086,9 +1115,15 @@
 
   /* ── 刷新生命周期分段计数 + 见底禁用(当前岗位筛选下重算) ── */
   function refreshLifecycleCounts() {
-    const pool = DATA.filter((d) => jobKey === "all" || d.jobKey === jobKey);
-    const byStage = { all: pool.length, contacted: 0, replied: 0, requested: 0, received: 0 };
-    pool.forEach((d) => { byStage[d.stage] = (byStage[d.stage] || 0) + 1; });
+    const q = keyword.trim().toLowerCase();
+    const pool = DATA.filter((d) => (jobKey === "all" || d.jobKey === jobKey) && (!q || searchText(d).includes(q)));
+    const byStage = { all: pool.length, replied: 0, resume: 0, phone: 0, wechat: 0 };
+    pool.forEach((d) => {
+      if (hasReply(d)) byStage.replied += 1;
+      if (hasResume(d)) byStage.resume += 1;
+      if (hasPhone(d)) byStage.phone += 1;
+      if (hasWechat(d)) byStage.wechat += 1;
+    });
     document.querySelectorAll(".lifecycle button[data-stage]").forEach((b) => {
       const s = b.getAttribute("data-stage");
       const c = byStage[s] || 0;
@@ -1290,7 +1325,12 @@
     render();
   });
 
-  /* ── 岗位下拉筛选 ── */
+  /* ── 搜索 + 岗位下拉筛选 ── */
+  candidateSearch.addEventListener("input", () => {
+    keyword = candidateSearch.value;
+    currentPage = 1; openIds.clear();
+    render();
+  });
   jobFilter.addEventListener("change", () => {
     jobKey = jobFilter.value;
     currentPage = 1; openIds.clear();   // 切筛选 → 回第 1 页
@@ -1298,8 +1338,9 @@
   });
   // 空态里的「查看全部岗位」
   document.getElementById("empty-reset").addEventListener("click", () => {
-    jobKey = "all"; stage = "all";
+    jobKey = "all"; stage = "all"; keyword = "";
     jobFilter.value = "all";
+    candidateSearch.value = "";
     setStageActive("all");
     currentPage = 1; openIds.clear();
     render();

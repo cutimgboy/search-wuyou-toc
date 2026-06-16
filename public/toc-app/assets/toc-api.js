@@ -1396,7 +1396,13 @@
     state.items = items;
     state.jobs = jobItems;
     state.total = candidates.total ?? items.length;
-    state.jobKey = new URLSearchParams(location.search).get('jobKey') || state.jobKey || 'all';
+    const params = new URLSearchParams(location.search);
+    state.jobKey = params.get('jobKey') || state.jobKey || 'all';
+    state.keyword = params.get('keyword') || state.keyword || '';
+    state.stage = ['all', 'replied', 'resume', 'phone', 'wechat'].includes(params.get('stage')) ? params.get('stage') : (state.stage || 'all');
+
+    const search = $('#candidate-search');
+    if (search) search.value = state.keyword || '';
 
     const select = $('#job-filter');
     if (select) {
@@ -1413,7 +1419,7 @@
 
   function candidateState() {
     if (!window.__tocCandidateState) {
-      window.__tocCandidateState = { items: [], jobs: [], total: 0, stage: 'all', jobKey: 'all', view: 'list', selected: new Set(), openAi: new Set(), currentPage: 1, pageSize: 20, downloadLastFocus: null };
+      window.__tocCandidateState = { items: [], jobs: [], total: 0, stage: 'all', jobKey: 'all', keyword: '', view: 'list', selected: new Set(), openAi: new Set(), currentPage: 1, pageSize: 20, downloadLastFocus: null };
     }
     window.__tocCandidateState.currentPage = Math.max(1, Number(window.__tocCandidateState.currentPage) || 1);
     window.__tocCandidateState.pageSize = [20, 50, 100].includes(Number(window.__tocCandidateState.pageSize)) ? Number(window.__tocCandidateState.pageSize) : 20;
@@ -1422,12 +1428,54 @@
     return window.__tocCandidateState;
   }
 
+  function candidateHasResume(candidate) {
+    const lifecycle = String(candidate.lifecycle_status || '').toLowerCase();
+    const resume = String(candidate.resume_state || '').toLowerCase();
+    return ['resume_received', 'resume_downloaded'].includes(lifecycle)
+      || ['received', 'downloaded'].includes(resume)
+      || Boolean(candidate.resume_path || candidate.resume_received_at);
+  }
+
+  function candidateHasPhone(candidate) {
+    return Boolean(String(candidate.phone || '').trim());
+  }
+
+  function candidateHasWechat(candidate) {
+    return Boolean(String(candidate.wechat || '').trim());
+  }
+
+  function candidateHasReply(candidate) {
+    const lifecycle = String(candidate.lifecycle_status || '').toLowerCase();
+    return ['responded', 'replied', 'resume_requested', 'resume_received', 'resume_downloaded'].includes(lifecycle) || Boolean(candidate.last_inbound_at);
+  }
+
   function candidateStage(candidate) {
-    const raw = String(candidate.lifecycle_status || candidate.resume_state || '').toLowerCase();
-    if (['resume_received', 'resume_downloaded', 'downloaded', 'received'].includes(raw)) return 'received';
-    if (['resume_requested', 'requested'].includes(raw)) return 'requested';
-    if (['responded', 'replied'].includes(raw)) return 'replied';
-    return 'contacted';
+    if (candidateHasResume(candidate)) return 'resume_received';
+    if (candidateHasReply(candidate)) return 'responded';
+    return 'greeted';
+  }
+
+  function candidateMatchesStage(candidate, stage) {
+    if (stage === 'all') return true;
+    if (stage === 'replied') return candidateHasReply(candidate);
+    if (stage === 'resume') return candidateHasResume(candidate);
+    if (stage === 'phone') return candidateHasPhone(candidate);
+    if (stage === 'wechat') return candidateHasWechat(candidate);
+    return true;
+  }
+
+  function candidateSearchText(candidate) {
+    const profile = metadataObject(candidate.profile_metadata);
+    return [
+      candidate.name, candidate.boss_encrypt_geek_id, candidate.job_name, candidate.city,
+      candidate.education, candidate.experience, candidate.school, candidate.phone, candidate.wechat,
+      profile.age, profile.expectedPosition, profile.expectPosition, profile.company
+    ].map((value) => String(value || '').trim()).filter(Boolean).join(' ').toLowerCase();
+  }
+
+  function candidateMatchesKeyword(candidate, keyword) {
+    const q = String(keyword || '').trim().toLowerCase();
+    return !q || candidateSearchText(candidate).includes(q);
   }
 
   function candidateAvatarClass(candidate) {
@@ -1510,8 +1558,9 @@
   function filteredRealCandidates() {
     const state = candidateState();
     return state.items
-      .filter((c) => state.stage === 'all' || candidateStage(c) === state.stage)
+      .filter((c) => candidateMatchesStage(c, state.stage))
       .filter((c) => state.jobKey === 'all' || c.job_key === state.jobKey)
+      .filter((c) => candidateMatchesKeyword(c, state.keyword))
       .sort((a, b) => candidateTierRank(a) - candidateTierRank(b));
   }
 
@@ -1655,9 +1704,16 @@
     const loading = $('#loading-view');
     if (loading) loading.hidden = true;
 
-    const allForJob = state.items.filter((c) => state.jobKey === 'all' || c.job_key === state.jobKey);
-    const counts = { all: allForJob.length, contacted: 0, replied: 0, requested: 0, received: 0 };
-    allForJob.forEach((c) => { counts[candidateStage(c)] += 1; });
+    const allForJob = state.items
+      .filter((c) => state.jobKey === 'all' || c.job_key === state.jobKey)
+      .filter((c) => candidateMatchesKeyword(c, state.keyword));
+    const counts = { all: allForJob.length, replied: 0, resume: 0, phone: 0, wechat: 0 };
+    allForJob.forEach((c) => {
+      if (candidateHasReply(c)) counts.replied += 1;
+      if (candidateHasResume(c)) counts.resume += 1;
+      if (candidateHasPhone(c)) counts.phone += 1;
+      if (candidateHasWechat(c)) counts.wechat += 1;
+    });
     $$('.lifecycle button[data-stage]').forEach((button) => {
       const stage = button.getAttribute('data-stage') || 'all';
       button.classList.toggle('is-active', stage === state.stage);
@@ -1763,6 +1819,12 @@
           renderCandidateViews();
         }, { capture: true });
       });
+      $('#candidate-search')?.addEventListener('input', (event) => {
+        state.keyword = event.target.value || '';
+        state.currentPage = 1;
+        state.openAi.clear();
+        renderCandidateViews();
+      });
       $('#job-filter')?.addEventListener('change', (event) => {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -1776,10 +1838,13 @@
         event.stopImmediatePropagation();
         state.jobKey = 'all';
         state.stage = 'all';
+        state.keyword = '';
         state.currentPage = 1;
         state.openAi.clear();
         const select = $('#job-filter');
         if (select) select.value = 'all';
+        const search = $('#candidate-search');
+        if (search) search.value = '';
         renderCandidateViews();
       }, { capture: true });
       document.addEventListener('change', (event) => {

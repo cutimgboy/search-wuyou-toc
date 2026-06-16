@@ -295,6 +295,22 @@ test('TOC candidates page ships prototype-aligned pagination and cross-page bulk
   assert.match(candidates, /id="bulk-allhint"/);
 });
 
+test('TOC candidates toolbar has search and only the requested milestone filters', () => {
+  const candidates = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/candidates.html'), 'utf8');
+  const toolbar = candidates.slice(candidates.indexOf('<div class="cand-toolbar">'), candidates.indexOf('<div class="toolbar-right">'));
+
+  assert.match(toolbar, /id="candidate-search"/);
+  assert.match(toolbar, /placeholder="搜索候选人 \/ 岗位…"/);
+  assert.match(toolbar, /data-stage="all"/);
+  assert.match(toolbar, /data-stage="replied"[\s\S]*有回音/);
+  assert.match(toolbar, /data-stage="resume"[\s\S]*收到简历/);
+  assert.match(toolbar, /data-stage="phone"[\s\S]*已交换手机/);
+  assert.match(toolbar, /data-stage="wechat"[\s\S]*已交换微信/);
+  assert.doesNotMatch(toolbar, /data-stage="contacted"|已联系/);
+  assert.doesNotMatch(toolbar, /data-stage="requested"|要了简历/);
+  assert.doesNotMatch(toolbar, /data-stage="received"|已收到/);
+});
+
 test('TOC candidates hydrator paginates candidates and treats master checkbox as page-only selection', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const candidatesSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidates'), apiScript.indexOf('async function hydrateCandidateDetail'));
@@ -316,6 +332,25 @@ test('TOC candidates hydrator paginates candidates and treats master checkbox as
   assert.match(candidatesSection, /allFilteredSelected/);
   assert.match(candidatesSection, /state\.selected\.clear\(\)/);
   assert.doesNotMatch(candidatesSection, /filteredRealCandidates\(\)\.forEach\(\(candidate\) => \{\s*const id = String\(candidate\.id\);\s*if \(checked\) state\.selected\.add\(id\);\s*else state\.selected\.delete\(id\);\s*\}\);/);
+});
+
+test('TOC candidates hydrator filters phone and wechat only when actual values are present', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const candidatesSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidates'), apiScript.indexOf('async function hydrateCandidateDetail'));
+
+  assert.match(candidatesSection, /keyword: ''/);
+  assert.match(candidatesSection, /function candidateHasResume/);
+  assert.match(candidatesSection, /function candidateHasPhone/);
+  assert.match(candidatesSection, /function candidateHasWechat/);
+  assert.match(candidatesSection, /function candidateMatchesStage/);
+  assert.match(candidatesSection, /stage === 'phone'/);
+  assert.match(candidatesSection, /stage === 'wechat'/);
+  assert.match(candidatesSection, /function candidateSearchText/);
+  assert.match(candidatesSection, /candidateMatchesKeyword\(c, state\.keyword\)/);
+  assert.match(candidatesSection, /#candidate-search/);
+  assert.match(candidatesSection, /String\(candidate\.phone \|\| ''\)\.trim\(\)/);
+  assert.match(candidatesSection, /String\(candidate\.wechat \|\| ''\)\.trim\(\)/);
+  assert.doesNotMatch(candidatesSection, /phone_collected_at|wechat_collected_at/);
 });
 
 
