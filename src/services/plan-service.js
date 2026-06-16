@@ -361,9 +361,10 @@ class PlanService {
     // 会直接 day_not_working 保存失败,而执行侧(toc-automation resolveCurrentSlot)
     // 只看 applicable_days,根本不消费 work windows —— 故 SQLite 路径跳过该校验。
 
-    if (slotId) {
-      await this.#assertSlotNotRunning(slotId, '当前时段正在执行中，核心配置需等任务结束后再修改');
-    }
+    // SQLite TOC 执行侧在进入 slot 时会把 jobs / allocation 冻结进
+    // plan_slot_runs.snapshot；用户运行中修改页面配置时，当前 run 继续按快照跑，
+    // 持久化 slot 配置只影响后续 tick/后续日期。这里不再用 running run 拦截保存，
+    // 否则运行中调整打招呼数量会被后端拒绝并在前端表现为通用“保存失败”。
 
     const overlapping = await this.#findOverlappingSlots({
       planId,

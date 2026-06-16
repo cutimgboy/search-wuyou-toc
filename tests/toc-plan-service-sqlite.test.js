@@ -254,3 +254,95 @@ test('Express plan slot update in SQLite can change greeting allocation with wor
     await pool.end();
   }
 });
+
+test('Express plan slot update in SQLite can change future allocations while today run is active', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const jobs = new JobService({ pool });
+  const plans = new PlanService({ pool });
+  const scheduler = new SchedulerService({ pool });
+  await jobs.upsertJobsBatch({
+    jobs: [
+      { bossEncryptJobId: 'job-running-a', jobKey: 'boss:job-running-a', jobName: '前端工程师' },
+      { bossEncryptJobId: 'job-running-b', jobKey: 'boss:job-running-b', jobName: '后端工程师' }
+    ]
+  });
+  const jobRows = await pool.query('select id from jobs order by id asc');
+  const plan = await plans.ensurePlan({ bossAccountId: 1, hrAccountId: 1 });
+  const slot = await plans.upsertSlot({
+    planId: plan.id,
+    slotType: 'greeting',
+    startMinute: 9 * 60,
+    endMinute: 18 * 60,
+    applicableDays: [false, true, true, true, true, true, false],
+    jobs: [
+      { jobId: jobRows.rows[0].id, allocation: 20, position: 0 },
+      { jobId: jobRows.rows[1].id, allocation: 10, position: 1 }
+    ]
+  });
+  await pool.query(
+    `insert into plan_slot_runs (slot_id, plan_id, run_date, status, snapshot)
+     values ($1, $2, date('now'), 'running', $3)`,
+    [slot.id, plan.id, {
+      slot_type: 'greeting',
+      start_minute: slot.start_minute,
+      end_minute: slot.end_minute,
+      applicable_days: slot.applicable_days,
+      jobs: [
+        { job_id: Number(jobRows.rows[0].id), allocation_original: 20, allocation_target: 20, position: 0, status: 'running' },
+        { job_id: Number(jobRows.rows[1].id), allocation_original: 10, allocation_target: 10, position: 1, status: 'pending' }
+      ]
+    }]
+  );
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      job: jobs,
+      plan: plans,
+      scheduler,
+      licenseService: {
+        validate: () => ({ valid: true }),
+        getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
+        getLicenseProof: () => 'test-proof'
+      }
+    }
+  });
+
+  try {
+    const updated = await request(app)
+      .put(`/api/plans/me/slots/${slot.id}`)
+      .send({
+        slotType: 'greeting',
+        startMinute: 9 * 60,
+        endMinute: 18 * 60,
+        applicableDays: [false, true, true, true, true, true, false],
+        jobs: [
+          { jobId: jobRows.rows[0].id, allocation: 30, position: 0 },
+          { jobId: jobRows.rows[1].id, allocation: 25, position: 1 }
+        ],
+        metadata: { source: 'toc-plan-page', dailyLimit: 55 }
+      })
+      .expect(200);
+
+    assert.deepEqual(
+      updated.body.item.jobs.map((job) => job.allocation),
+      [30, 25]
+    );
+    const runRows = await pool.query('select snapshot from plan_slot_runs where slot_id = $1', [slot.id]);
+    const snapshot = typeof runRows.rows[0].snapshot === 'string'
+      ? JSON.parse(runRows.rows[0].snapshot)
+      : runRows.rows[0].snapshot;
+    assert.deepEqual(
+      snapshot.jobs.map((job) => job.allocation_original),
+      [20, 10],
+      'active run snapshot keeps the already-started run isolated from edited future plan config'
+    );
+  } finally {
+    await pool.end();
+  }
+});
