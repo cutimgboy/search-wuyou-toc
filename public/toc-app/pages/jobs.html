@@ -276,9 +276,10 @@
     .job-detail-meta .icon { width: 14px; height: 14px; color: var(--muted); }
     .job-detail-sync {
       align-self: start; display: flex; flex-direction: column; align-items: flex-end; gap: 5px;
-      font-size: var(--text-xs); color: var(--meta); white-space: nowrap;
+      font-size: var(--text-xs); color: var(--meta); max-width: 220px;
     }
-    .job-detail-sync b { color: var(--fg-2); font-size: var(--text-sm); }
+    .job-detail-sync b { color: var(--fg-2); font-size: var(--text-sm); white-space: nowrap; }
+    .job-detail-sync #jobDetailBossId { text-align: right; word-break: break-all; line-height: var(--leading-snug); }
     .job-detail-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); margin-bottom: var(--space-4); }
     .job-detail-stat {
       padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md);
@@ -303,9 +304,11 @@
     .job-detail-jd ul { margin: 0; padding-left: 1.2em; }
     .job-detail-jd li + li { margin-top: 4px; }
     .job-detail-jd.is-empty { color: var(--meta); }
-    .job-detail-kv { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: var(--space-2) var(--space-3); font-size: var(--text-sm); }
-    .job-detail-kv dt { color: var(--meta); }
-    .job-detail-kv dd { color: var(--fg-2); min-width: 0; }
+    .job-detail-source-section { margin-top: var(--space-4); }
+    .job-detail-kv { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-6); font-size: var(--text-sm); margin: 0; }
+    .job-detail-kv .src-item { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+    .job-detail-kv dt { color: var(--meta); white-space: nowrap; }
+    .job-detail-kv dd { color: var(--fg-2); font-weight: var(--weight-emphasis); min-width: 0; }
     .job-detail-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
     .job-detail-chip {
       display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px;
@@ -935,16 +938,15 @@
               <div class="job-detail-chips" id="jobDetailTags"></div>
             </div>
           </section>
-
-          <section class="job-detail-section">
-            <div class="jds-head"><h5>同步来源</h5></div>
-            <div class="jds-body">
-              <dl class="job-detail-kv" id="jobDetailSource"></dl>
-              <p class="job-detail-note" style="margin-top:var(--space-3)">详情为最近一次同步快照;若 BOSS 上修改了职位,请点「从 BOSS 同步」刷新。</p>
-            </div>
-          </section>
         </aside>
       </div>
+
+      <section class="job-detail-section job-detail-source-section">
+        <div class="jds-head"><h5>同步来源</h5><span class="job-detail-note" id="jobDetailSourceNote">最近一次同步快照</span></div>
+        <div class="jds-body">
+          <dl class="job-detail-kv" id="jobDetailSource"></dl>
+        </div>
+      </section>
     </div>
 
     <div class="modal-foot">

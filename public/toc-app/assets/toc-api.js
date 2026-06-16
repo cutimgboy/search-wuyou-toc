@@ -840,7 +840,7 @@
       const metaEl = $('#jobDetailMeta');
       if (metaEl) metaEl.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 6-9 12-9 12s-9-6-9-12a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>' + (metaParts.length ? metaParts.map(html).join(' · ') : 'BOSS 职位');
       setText('#jobDetailSync', job.last_synced_at ? `${formatDate(job.last_synced_at)} 已同步` : '尚未同步');
-      setText('#jobDetailBossId', bossJobId ? `BOSS ID: ${bossJobId.length > 16 ? bossJobId.slice(0, 8) + '…' + bossJobId.slice(-4) : bossJobId}` : '');
+      setText('#jobDetailBossId', bossJobId ? `BOSS ID: ${bossJobId}` : '');
 
       // 指标(真实累计) + 真实派生 note
       const greeted = Number(job.greeted_count || 0);
@@ -876,7 +876,7 @@
       // 侧栏:同步来源
       const src = { '来源': 'BOSS 职位详情', '发布状态': statusLabel(status), '更新时间': job.last_synced_at ? formatDate(job.last_synced_at) : '—' };
       const srcEl = $('#jobDetailSource');
-      if (srcEl) srcEl.innerHTML = Object.keys(src).map((k) => `<dt>${html(k)}</dt><dd>${html(src[k])}</dd>`).join('');
+      if (srcEl) srcEl.innerHTML = Object.keys(src).map((k) => `<div class="src-item"><dt>${html(k)}</dt><dd>${html(src[k])}</dd></div>`).join('');
 
       // footer
       const candLink = $('#jobDetailCandidatesLink');
