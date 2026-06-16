@@ -1062,6 +1062,22 @@ test('TOC home candidate preview localizes resume state chips', () => {
   assert.doesNotMatch(homeSection, /html\(c\.resume_state \|\| 'resume_unknown'\)/);
 });
 
+test('TOC home KPI cards link phone and wechat contact filters instead of generic candidate views', () => {
+  const home = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/home.html'), 'utf8');
+  const prototype = fs.readFileSync(path.resolve(__dirname, '..', 'docs/design/toc/pages/home.html'), 'utf8');
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
+
+  for (const content of [home, prototype]) {
+    assert.match(content, /href="candidates\.html\?stage=phone"[\s\S]*已交换手机号/);
+    assert.match(content, /href="candidates\.html\?stage=wechat"[\s\S]*已交换微信/);
+    assert.doesNotMatch(content, /值得优先看|等你跟进|candidates\.html\?tier=A|candidates\.html\?stage=followup/);
+  }
+  assert.ok(homeSection.includes("api('/api/candidates?phoneState=collected&pageSize=1')"));
+  assert.ok(homeSection.includes("api('/api/candidates?wechatState=collected&pageSize=1')"));
+  assert.ok(homeSection.includes('setStatValues([greeted, resumes, phoneCollected, wechatCollected])'));
+});
+
 test('TOC home run-once buttons both call the real source API', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const runOnceSection = apiScript.slice(apiScript.indexOf('function wireRunOnce'), apiScript.indexOf('async function hydrateJobs'));

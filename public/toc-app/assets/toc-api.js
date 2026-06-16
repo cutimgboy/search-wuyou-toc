@@ -499,13 +499,15 @@
   async function hydrateHome() {
     if (!$('#candList')) return;
     const reportDate = formatLocalDate(new Date());
-    const [runtime, candidates, jobs, runs, reportStats, tocStatus] = await Promise.allSettled([
+    const [runtime, candidates, jobs, runs, reportStats, tocStatus, phoneCandidates, wechatCandidates] = await Promise.allSettled([
       api('/api/runtime-state/me'),
       api(`/api/candidates?dateField=created_at&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}&pageSize=100`),
       api('/api/jobs'),
       api(homeRunsApiPath(reportDate)),
       api(`/api/toc/report-stats?date=${encodeURIComponent(reportDate)}`),
-      getTocStatus()
+      getTocStatus(),
+      api('/api/candidates?phoneState=collected&pageSize=1'),
+      api('/api/candidates?wechatState=collected&pageSize=1')
     ]);
     const state = runtime.value?.item || {};
     const candItems = candidates.value?.items || [];
@@ -566,15 +568,16 @@
     const resumes = Number(stats.resumes ?? candItems.filter((c) => ['received', 'downloaded'].includes(c.resume_state)).length);
     const responded = Number(stats.responded ?? candItems.filter((c) => ['responded', 'resume_requested', 'resume_received', 'resume_downloaded'].includes(c.lifecycle_status)).length);
     const highPotential = candItems.filter((c) => candidateTier(c) === 'A').length;
+    const phoneCollected = Number(phoneCandidates.value?.pagination?.total ?? candItems.filter((c) => candidateHasPhone(c)).length);
+    const wechatCollected = Number(wechatCandidates.value?.pagination?.total ?? candItems.filter((c) => candidateHasWechat(c)).length);
     const greeted = Number(stats.greeted ?? 0);
-    const needsFollowup = Number(stats.needsFollowup ?? Math.max(0, todayCandidates - responded));
-    setStatValues([greeted, resumes, highPotential, needsFollowup]);
+    setStatValues([greeted, resumes, phoneCollected, wechatCollected]);
     $$('.stat-delta').forEach((el) => { el.textContent = '—'; el.classList.remove('up'); el.classList.add('flat'); });
     const notes = $$('.kpi-card .stat-note');
     if (notes[0]) notes[0].textContent = '仅统计今天真实打招呼';
     if (notes[1]) notes[1].textContent = '今天已自动帮你存到本机';
-    if (notes[2]) notes[2].innerHTML = 'AI 评为 <b style="color:var(--success)">A 级</b>，建议先看';
-    if (notes[3]) notes[3].textContent = needsFollowup > 0 ? '建议按计划继续跟进' : '暂无待跟进候选人';
+    if (notes[2]) notes[2].textContent = phoneCollected > 0 ? '查看已拿到手机号的候选人' : '暂无已交换手机号候选人';
+    if (notes[3]) notes[3].textContent = wechatCollected > 0 ? '查看已拿到微信的候选人' : '暂无已交换微信候选人';
     setText('#newBadgeNum', todayCandidates);
     setText('#quotaUsed', greeted);
     const quotaCap = Math.max(30, greeted);
