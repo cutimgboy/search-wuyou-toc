@@ -356,7 +356,9 @@ const tocAutomationService = new TocAutomationService({
     weekendSkipRatio: config.tocDailyTargetWeekendSkipRatio
   },
   inboxPreemptGreetIntervalMin: config.tocInboxPreemptGreetIntervalMin,
-  inboxPreemptGreetIntervalMax: config.tocInboxPreemptGreetIntervalMax
+  inboxPreemptGreetIntervalMax: config.tocInboxPreemptGreetIntervalMax,
+  activeRunStaleMs: config.tocActiveRunStaleMs,
+  runTimeoutMs: config.tocRunTimeoutMs
 });
 
 const app = createApp({

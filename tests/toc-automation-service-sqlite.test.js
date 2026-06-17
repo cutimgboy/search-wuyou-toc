@@ -49,6 +49,8 @@ async function withAutomation(callback, options = {}) {
     sourceLoopService,
     followupLoopService,
     nowProvider: () => new Date('2026-06-02T10:15:00+08:00'),
+    ...(options.activeRunStaleMs !== undefined ? { activeRunStaleMs: options.activeRunStaleMs } : {}),
+    ...(options.runTimeoutMs !== undefined ? { runTimeoutMs: options.runTimeoutMs } : {}),
     ...(options.slotWarmup ? { slotWarmup: options.slotWarmup } : {}),
     ...(options.dailyTargetJitter ? { dailyTargetJitter: options.dailyTargetJitter } : {})
   });
@@ -367,6 +369,80 @@ test('TocAutomationService SQLite plan tick recovers a stale running slot_run wh
     assert.equal(finalSnapshot.jobs[0].cumulativeGreeted, 6);
     assert.equal(finalSnapshot.jobs[0].remainingTarget, 0);
   });
+});
+
+test('TocAutomationService SQLite plan tick reaps stale active sourcing_run before dispatching', async () => {
+  await withAutomation(async ({ pool, agent, jobs, plan, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 4, position: 0 }]
+    });
+
+    const stale = await agent.createRun({ runKey: 'source:stale', jobKey: 'boss:job-a', mode: 'source' });
+    await agent.markRunStarted({ runId: stale.id, occurredAt: '2026-06-02T09:00:00+08:00' });
+    await pool.query(
+      `update sourcing_runs set updated_at = '2026-06-02 01:00:00' where id = $1`,
+      [stale.id]
+    );
+    await pool.query(
+      `update browser_instances set status = 'busy', current_run_id = $1 where id = 1`,
+      [stale.id]
+    );
+
+    const res = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(res.handled, true);
+    assert.notEqual(res.runId, stale.id);
+    await res.finished;
+
+    const staleRow = await pool.query('select status, completed_at from sourcing_runs where id = $1', [stale.id]);
+    assert.equal(staleRow.rows[0].status, 'failed');
+    assert.ok(staleRow.rows[0].completed_at);
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(sourceCalls[0].targetCount, 4);
+  }, { activeRunStaleMs: 5 * 60 * 1000 });
+});
+
+test('TocRunLauncher times out a stuck loop and releases the SQLite browser', async () => {
+  const stuckLoop = {
+    async run(payload) {
+      return new Promise((resolve) => {
+        payload.signal.addEventListener('abort', () => {
+          resolve({ ok: false, reason: 'aborted_by_timeout' });
+        });
+      });
+    }
+  };
+
+  await withAutomation(async ({ pool, jobs, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+
+    const started = await automation.startSourceOnce({ targetCount: 2 });
+    const result = await Promise.race([
+      started.finished,
+      new Promise((resolve) => setTimeout(() => resolve({ stillRunning: true }), 150))
+    ]);
+
+    assert.equal(result.stillRunning, undefined);
+    assert.equal(result.ok, false);
+    assert.match(result.error || result.reason || '', /timeout/);
+
+    const run = await pool.query('select status, completed_at from sourcing_runs where id = $1', [started.runId]);
+    assert.equal(run.rows[0].status, 'failed');
+    assert.ok(run.rows[0].completed_at);
+    const browser = await pool.query('select status, current_run_id from browser_instances where id = 1');
+    assert.equal(browser.rows[0].status, 'idle');
+    assert.equal(browser.rows[0].current_run_id, null);
+  }, { sourceLoopService: stuckLoop, runTimeoutMs: 20 });
 });
 
 test('TocAutomationService SQLite plan tick runs every allocated job in position order', async () => {

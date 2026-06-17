@@ -1,5 +1,11 @@
 const { safeJson } = require('./helpers');
 
+function sqliteDateTime(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString().slice(0, 19).replace('T', ' ');
+}
+
 class TocAutomationRepository {
   constructor({ pool, isSqlite }) {
     this.pool = pool;
@@ -48,6 +54,22 @@ class TocAutomationRepository {
         limit 1`
     );
     return result.rows[0] || null;
+  }
+
+  async listStaleActiveRuns({ now, staleMs }) {
+    const effectiveStaleMs = Number(staleMs);
+    if (!Number.isFinite(effectiveStaleMs) || effectiveStaleMs <= 0) return [];
+    const cutoff = sqliteDateTime(new Date(now.getTime() - effectiveStaleMs));
+    if (!cutoff) return [];
+    const result = await this.pool.query(
+      `select id, status, mode, plan_slot_run_id
+         from sourcing_runs
+        where status in ('pending', 'running')
+          and datetime(coalesce(updated_at, started_at, created_at)) <= datetime($1)
+        order by id asc`,
+      [cutoff]
+    );
+    return result.rows || [];
   }
 
   async findSlotRunForDate(slotId, runDate) {

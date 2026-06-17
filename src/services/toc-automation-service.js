@@ -55,6 +55,8 @@ class TocAutomationService {
     periodicInboxDrainMaxIntervalMs = 15 * 60_000,
     inboxPreemptGreetIntervalMin = 2,
     inboxPreemptGreetIntervalMax = 5,
+    activeRunStaleMs = 30 * 60 * 1000,
+    runTimeoutMs = 30 * 60 * 1000,
     // 反风控 slot 起跑 warm-up:全 0 = 零侵入(整点即跑,旧行为);生产由 server.js 注入非零量级。
     slotWarmup = { firstMinMinutes: 0, firstMaxMinutes: 0, subsequentMaxMinutes: 0 },
     // 每日目标量抖动/周末降频:默认全零侵入,server.js 生产配置注入后生效。
@@ -81,9 +83,12 @@ class TocAutomationService {
       this.inboxPreemptGreetIntervalMin,
       Math.floor(Number(inboxPreemptGreetIntervalMax) || 5)
     );
+    this.activeRunStaleMs = Number.isFinite(Number(activeRunStaleMs)) && Number(activeRunStaleMs) > 0
+      ? Number(activeRunStaleMs)
+      : 0;
 
     this.repository = new TocAutomationRepository({ pool, isSqlite: this.isSqlite });
-    this.launcher = new TocRunLauncher({ agentService, repository: this.repository, nowProvider });
+    this.launcher = new TocRunLauncher({ agentService, repository: this.repository, nowProvider, runTimeoutMs });
     this.inboxDrain = new TocInboxDrainCoordinator({
       repository: this.repository,
       agentService,
@@ -341,6 +346,38 @@ class TocAutomationService {
     };
   }
 
+  async #reapStaleActiveRuns(now) {
+    if (!this.isSqlite || !this.activeRunStaleMs) return 0;
+    const staleRuns = await this.repository.listStaleActiveRuns({ now, staleMs: this.activeRunStaleMs });
+    let reaped = 0;
+    for (const run of staleRuns) {
+      const runId = Number(run.id);
+      if (!Number.isFinite(runId) || runId <= 0) continue;
+      try {
+        const controller = this.launcher.getController(runId);
+        if (controller && !controller.signal.aborted) controller.abort();
+        await this.agentService.failRun({
+          runId,
+          eventId: `toc-stale-run-reaped:${runId}:${now.toISOString()}`,
+          occurredAt: now.toISOString(),
+          message: 'toc_stale_active_run_reaped',
+          payload: {
+            reason: 'toc_stale_active_run_reaped',
+            staleMs: this.activeRunStaleMs,
+            previousStatus: run.status || null,
+            mode: run.mode || null,
+            planSlotRunId: run.plan_slot_run_id || null
+          }
+        });
+        await this.repository.releaseBrowser(runId);
+        reaped += 1;
+      } catch (error) {
+        console.warn(`[toc-automation] reap stale active run ${runId} failed: ${error.message}`);
+      }
+    }
+    return reaped;
+  }
+
   async tick(now = this.nowProvider()) {
     if (!this.isSqlite) return { ok: true, handled: false, reason: 'not_sqlite' };
     if (!this.planService) return { ok: true, handled: false, reason: 'plan_service_not_configured' };
@@ -349,8 +386,9 @@ class TocAutomationService {
     // 不收掉的话计划页会一直把它渲染成「执行中」。幂等,失败不阻塞调度。
     try {
       await this.repository.closeStaleSlotRunsBefore(dateOnly(now));
+      await this.#reapStaleActiveRuns(now);
     } catch (error) {
-      console.warn(`[toc-automation] closeStaleSlotRunsBefore failed: ${error.message}`);
+      console.warn(`[toc-automation] stale cleanup failed: ${error.message}`);
     }
 
     const runtime = this.runtimeStateService?.getState
