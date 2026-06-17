@@ -109,7 +109,9 @@ class SourceLoopService {
     recommendNoCardsBackoffStepMs = 1_500,
     portalListCardPushIntervalMs = 150,
     projectRoot = path.resolve(__dirname, '..', '..'),
-    diagnosticRoot = null
+    diagnosticRoot = null,
+    random = Math.random,
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   }) {
     this.bossCliRunner = bossCliRunner;
     this.agentService = agentService;
@@ -142,6 +144,8 @@ class SourceLoopService {
       : 150;
     this.projectRoot = projectRoot;
     this.diagnosticRoot = diagnosticRoot || path.join(projectRoot, 'tmp', 'diag');
+    this.random = typeof random === 'function' ? random : Math.random;
+    this.sleep = typeof sleep === 'function' ? sleep : ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
   async run({
@@ -1881,9 +1885,34 @@ class SourceLoopService {
     }).catch(() => {});
   }
 
+  #isHumanizedGreetActionEnabled() {
+    return Math.max(Number(this.candidateDelayMin) || 0, Number(this.candidateDelayMax) || 0) >= 2_000;
+  }
+
+  #boundedRandomMs(minMs, maxMs) {
+    const lo = Math.ceil(Number(minMs) || 0);
+    const hi = Math.floor(Number(maxMs) || lo);
+    if (hi <= lo) return lo;
+    let raw;
+    try {
+      raw = Number(this.random());
+    } catch (_) {
+      raw = Math.random();
+    }
+    const ratio = Number.isFinite(raw) ? Math.max(0, Math.min(0.999999, raw)) : Math.random();
+    return lo + Math.floor(ratio * (hi - lo + 1));
+  }
+
+  async #sleepHumanizedGreetAction(minMs, maxMs) {
+    if (!this.#isHumanizedGreetActionEnabled()) return;
+    const ms = this.#boundedRandomMs(minMs, maxMs);
+    if (ms > 0) await this.sleep(ms);
+  }
+
   async #greetInOpenPopup({ runId, jobKey, bossEncryptGeekId, candidateName, runner }) {
     // Click greet button inside the already-open popup
     try {
+      await this.#sleepHumanizedGreetAction(300, 1_200);
       const greetResult = await runner.clickRecommendGreet({ runId });
       if (greetResult?.quotaExhausted || greetResult?.reason === 'boss_chat_quota_exhausted') {
         return {
@@ -1941,7 +1970,10 @@ class SourceLoopService {
     }
 
     // Close popup after greeting
-    try { await runner.closeRecommendPopup({ runId }); } catch (_) {}
+    try {
+      await this.#sleepHumanizedGreetAction(600, 1_800);
+      await runner.closeRecommendPopup({ runId });
+    } catch (_) {}
 
     // Record greet action
     const dedupeKey = `greet:${jobKey}:${bossEncryptGeekId}`;

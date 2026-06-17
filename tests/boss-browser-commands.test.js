@@ -762,6 +762,45 @@ test('clickRecommendGreet no longer reports success when post-click state stays 
   assert.equal(result.reason, 'boss_recommend_greet_result_pending');
 });
 
+test('clickRecommendGreet jitters click coordinates inside the greet button instead of fixed center', async () => {
+  const dispatchCalls = [];
+  const evaluateResponses = [
+    { type: 'string', value: JSON.stringify({ ok: true, blocked: false }) },
+    {
+      type: 'string',
+      value: JSON.stringify({
+        ok: true,
+        x: 280,
+        y: 320,
+        width: 100,
+        height: 40,
+        buttonText: '打招呼',
+        alreadyChatting: false
+      })
+    },
+    { type: 'string', value: JSON.stringify({ ok: true, blocked: false }) },
+    { type: 'string', value: JSON.stringify({ ok: true, resultText: '已打招呼' }) }
+  ];
+
+  const cdpClient = {
+    evaluate: async () => evaluateResponses.shift(),
+    sendCommand: async () => {},
+    dispatchMouseClick: async (payload) => {
+      dispatchCalls.push(payload);
+    }
+  };
+
+  await withImmediateTimers(() => clickRecommendGreet({
+    cdpClient,
+    targetId: 'target-1',
+    random: () => 0
+  }));
+
+  assert.equal(dispatchCalls.length, 1);
+  assert.equal(dispatchCalls[0].x, 255);
+  assert.equal(dispatchCalls[0].y, 311);
+});
+
 test('clickRecommendGreetByCoords moves the mouse before dispatching the click', async () => {
   const originalSetTimeout = global.setTimeout;
   const calls = [];

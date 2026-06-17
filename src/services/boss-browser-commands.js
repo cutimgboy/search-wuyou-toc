@@ -1208,7 +1208,8 @@ function buildResumeDownloadExpression({ timeoutMs }) {
 async function clickRecommendGreet({
   cdpClient,
   targetId,
-  urlPrefix
+  urlPrefix,
+  random = Math.random
 } = {}) {
   // 先查 quota：付费拦截弹框一旦出现，会让 iframe 里的详情按钮消失/不可见，
   // 若先走 target 查找会以 boss_recommend_greet_button_not_found 抛错，quota 探测永远轮不上。
@@ -1268,12 +1269,19 @@ async function clickRecommendGreet({
     };
   }
 
-  await humanMouseMove({ cdpClient, targetId, urlPrefix, toX: target.x, toY: target.y });
+  const clickPoint = jitterPointInsideRect({
+    x: target.x,
+    y: target.y,
+    width: target.width,
+    height: target.height,
+    random
+  });
+  await humanMouseMove({ cdpClient, targetId, urlPrefix, toX: clickPoint.x, toY: clickPoint.y });
   await cdpClient.dispatchMouseClick({
     targetId,
     urlPrefix,
-    x: target.x,
-    y: target.y
+    x: clickPoint.x,
+    y: clickPoint.y
   });
 
   const clickedAt = Date.now();
@@ -1523,6 +1531,8 @@ function buildRecommendGreetTargetExpression() {
         ok: true,
         x: frameRect.left + btnRect.left + btnRect.width / 2,
         y: frameRect.top + btnRect.top + btnRect.height / 2,
+        width: btnRect.width,
+        height: btnRect.height,
         buttonText: text,
         alreadyChatting: text === '继续沟通'
       });

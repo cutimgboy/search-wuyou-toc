@@ -1047,6 +1047,35 @@ test('SourceLoopService opens detail, scrolls full resume, then evaluates with L
   assert.ok(candidateRecord.metadata.fullResumeText);
 });
 
+test('SourceLoopService adds humanized waits around production-like greet actions', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-1', name: '张三' }])
+  });
+  const agentService = createMockAgentService();
+  const sleepCalls = [];
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]),
+    targetCount: 1,
+    candidateDelayMin: 1500,
+    candidateDelayMax: 4000,
+    random: () => 0,
+    sleep: async (ms) => {
+      sleepCalls.push(ms);
+    }
+  });
+
+  await service.run({ runId: 109, jobKey: '测试岗位_abc' });
+
+  const greetIndex = bossCliRunner.calls.findIndex((c) => c.command === 'clickRecommendGreet');
+  const closeIndex = bossCliRunner.calls.findIndex((c) => c.command === 'closeRecommendPopup');
+  assert.ok(greetIndex >= 0, 'must click greet');
+  assert.ok(closeIndex > greetIndex, 'must close popup after greet');
+  assert.deepStrictEqual(sleepCalls.slice(-2), [300, 600]);
+});
+
 test('SourceLoopService stores list-card profile and removes recommendation garbage from captured resume', async () => {
   const garbageResumeText = [
     '收藏',
