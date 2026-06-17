@@ -10,6 +10,7 @@ const {
   evaluateJson,
   bossFetch,
   selectChatUnreadFilter,
+  clickChatRow,
   clickRecommendPager,
   clickRecommendGreet,
   clickRecommendGreetByCoords,
@@ -73,6 +74,37 @@ test('resume detail scroll plan uses varied steps waits and occasional backtrack
   const deltas = plan.slice(1).map((step, index) => step.pos - plan[index].pos);
   assert.ok(deltas.some((delta) => delta !== 800), 'scroll positions must not be fixed 800px increments');
   assert.ok(deltas.every((delta) => delta >= 220 && delta <= 920), 'forward steps should stay in the humanized bounds');
+});
+
+
+test('clickChatRow jitters click coordinates inside the row instead of fixed center', async () => {
+  const clicks = [];
+  const cdpClient = {
+    evaluate: async () => ({
+      type: 'string',
+      value: JSON.stringify({ ok: true, x: 200, y: 120, width: 100, height: 40, name: '张三', dataId: 'row-1' })
+    }),
+    sendCommand: async () => {},
+    dispatchMouseClick: async (payload) => { clicks.push(payload); }
+  };
+
+  const result = await withImmediateTimers(() => clickChatRow({
+    cdpClient,
+    targetId: 'target-1',
+    urlPrefix: 'https://www.zhipin.com',
+    dataId: 'row-1',
+    random: () => 0
+  }));
+
+  assert.equal(result.ok, true);
+  assert.equal(clicks.length, 1);
+  assert.notDeepEqual(
+    { x: clicks[0].x, y: clicks[0].y },
+    { x: 200, y: 120 },
+    '点击不应总落在行中心点'
+  );
+  assert.ok(clicks[0].x >= 170 && clicks[0].x <= 230);
+  assert.ok(clicks[0].y >= 110 && clicks[0].y <= 130);
 });
 
 test('getUrl reads the current URL from the bound target', async () => {

@@ -446,6 +446,75 @@ test('inbox_drain 跳过 per-job filter,按 encryptJobId 路由到正确 jobCont
     'candidate 必须落到 encryptJobId 解析出的 jobKey,不是 owner jobKey');
 });
 
+
+test('inbox_drain adds humanized action pauses around unread list and thread opening', async () => {
+  const sleeps = [];
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '张三', dataId: '123-0', index: 0, hasUnread: true, encryptUid: 'uid-zhangsan' }
+    ],
+    messageResults: {
+      '123-0': { ok: true, messages: [{ from: 'me', type: 'text', text: '您好，方便看看岗位吗', time: '10:00' }] }
+    },
+    threadStates: {
+      '123-0': { ok: true, threadOpen: true, activeUid: 'uid-zhangsan', encryptUid: 'uid-zhangsan' }
+    }
+  });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return {
+      ok: true,
+      threads: [{
+        index: 0,
+        encryptUid: 'uid-zhangsan',
+        uniqueId: '123-0',
+        name: '张三',
+        encryptJobId: 'enc-job-1',
+        unreadCount: 1
+      }]
+    };
+  };
+  bossCliRunner.scrollChatListToUid = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatListToUid', ...opts });
+    return { ok: true };
+  };
+
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService: createMockAgentService(),
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 1000,
+    threadDelayMax: 2000,
+    random: () => 0.5,
+    sleep: async (ms) => { sleeps.push(Math.round(ms)); }
+  });
+
+  const inboxDrainContext = {
+    jobsByEncryptId: new Map([['enc-job-1', { id: 1, job_key: 'job_face_master', boss_encrypt_job_id: 'enc-job-1' }]]),
+    jobContextByJobKey: new Map([['job_face_master', {
+      jobKey: 'job_face_master',
+      jobName: '面点师傅（B0038011）',
+      bossEncryptJobId: 'enc-job-1',
+      city: '重庆',
+      salary: '8-10K',
+      jdText: '负责门店面点。',
+      recommendFilters: null
+    }]])
+  };
+
+  const result = await service.run({
+    runId: 990,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext
+  });
+
+  assert.equal(result.ok, true);
+  assert.ok(sleeps.length >= 4, `应有未读列表停顿、滚动后停顿、点击前停顿、点击后阅读停顿，实际 ${sleeps}`);
+  assert.ok(sleeps.some((ms) => ms !== 800), '动作停顿不应只有固定 800ms');
+  assert.ok(sleeps.every((ms) => ms >= 250 && ms <= 5000), `动作停顿应有边界，实际 ${sleeps}`);
+});
+
 test('inbox_drain 把 fullThreadQueue 截断到 maxThreads —— followup 模式同 dataset 不截断', async () => {
   // dataSources 返回 50 条 unread,drain 模式 maxThreads=10 → queue 只装 top 10;
   // followup 模式同 dataset → queue 装全部 50。

@@ -2002,12 +2002,29 @@ function buildInspectVisibleChatListExpression({ limit }) {
   })()`;
 }
 
+function jitterPointInsideRect({ x, y, width, height, random = Math.random }) {
+  const safeRandom = () => {
+    const raw = Number(random());
+    return Number.isFinite(raw) ? Math.min(0.999999, Math.max(0, raw)) : Math.random();
+  };
+  const w = Number(width);
+  const h = Number(height);
+  if (!(w > 8) || !(h > 8)) return { x, y };
+  const jitterX = (safeRandom() - 0.5) * Math.min(56, w * 0.5);
+  const jitterY = (safeRandom() - 0.5) * Math.min(22, h * 0.45);
+  return {
+    x: Math.round((Number(x) + jitterX) * 10) / 10,
+    y: Math.round((Number(y) + jitterY) * 10) / 10
+  };
+}
+
 async function clickChatRow({
   cdpClient,
   targetId,
   urlPrefix,
   index,
-  dataId
+  dataId,
+  random = Math.random
 } = {}) {
   // Step 1: Find the row element and get its coordinates
   const locateExpr = `(() => {
@@ -2033,6 +2050,8 @@ async function clickChatRow({
         ok: true,
         x: rect.x + rect.width / 2,
         y: rect.y + rect.height / 2,
+        width: rect.width,
+        height: rect.height,
         name: (nameEl?.textContent || '').trim(),
         dataId: target.getAttribute('data-id') || ''
       });
@@ -2047,12 +2066,19 @@ async function clickChatRow({
     throw new Error(result?.reason || 'boss_chat_row_click_failed');
   }
 
-  // Step 2: Human-like mouse move then click at the row's coordinates
-  await humanMouseMove({ cdpClient, targetId, urlPrefix, toX: result.x, toY: result.y });
-  await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: result.x, y: result.y });
+  // Step 2: Human-like mouse move then click at a varied point inside the row, not the exact center.
+  const point = jitterPointInsideRect({
+    x: result.x,
+    y: result.y,
+    width: result.width,
+    height: result.height,
+    random
+  });
+  await humanMouseMove({ cdpClient, targetId, urlPrefix, toX: point.x, toY: point.y });
+  await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: point.x, y: point.y });
 
   await randomDelay(500, 1_200);
-  return { ok: true, clicked: true, name: result.name, dataId: result.dataId };
+  return { ok: true, clicked: true, name: result.name, dataId: result.dataId, x: point.x, y: point.y };
 }
 
 async function waitForPageReady({

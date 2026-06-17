@@ -106,6 +106,7 @@ class FollowupLoopService {
     rechatActiveMinutesEnd = RECHAT_ACTIVE_MINUTES_END,
     rechatRequiredInfo = RECHAT_REQUIRED_INFO,
     rechatRequiredInfoLogic = RECHAT_REQUIRED_INFO_LOGIC,
+    random = Math.random,
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   }) {
     this.bossCliRunner = bossCliRunner;
@@ -134,6 +135,7 @@ class FollowupLoopService {
     this.rechatActiveMinutesEnd = rechatActiveMinutesEnd;
     this.rechatRequiredInfo = rechatRequiredInfo;
     this.rechatRequiredInfoLogic = rechatRequiredInfoLogic;
+    this.random = typeof random === 'function' ? random : Math.random;
     this.sleep = sleep;
   }
 
@@ -413,6 +415,10 @@ class FollowupLoopService {
         message: 'unread filter activated',
         payload: {}
       });
+
+      if (mode === 'inbox_drain') {
+        await this.#sleepHumanizedAction({ minMs: 650, maxMs: 1800 });
+      }
     } catch (error) {
       // Non-fatal: proceed with visible list even if unread filter fails
       await this.#recordEvent(runId, {
@@ -563,7 +569,11 @@ class FollowupLoopService {
       if (queuedThread.encryptUid && typeof runner.scrollChatListToUid === 'function') {
         try {
           await runner.scrollChatListToUid({ runId, encryptUid: queuedThread.encryptUid });
-          await this.sleep(800);
+          if (this.#isHumanActionJitterEnabled()) {
+            await this.#sleepHumanizedAction({ minMs: 450, maxMs: 1400 });
+          } else {
+            await this.sleep(800);
+          }
         } catch (_) {
           // scroll failed — the row may already be visible, continue to click attempt
         }
@@ -626,11 +636,13 @@ class FollowupLoopService {
           let clicked = false;
           let clickError = '';
           try {
+            await this.#sleepHumanizedAction({ minMs: 250, maxMs: 900 });
             await runner.clickChatRow({
               runId,
               index: thread.index,
               dataId: thread.dataId
             });
+            await this.#sleepHumanizedAction({ minMs: 500, maxMs: 1500 });
             clicked = true;
           } catch (error) {
             clickError = error?.message || String(error);
@@ -744,17 +756,51 @@ class FollowupLoopService {
     return { ok: true, stats: summary };
   }
 
+  #isHumanActionJitterEnabled() {
+    return Math.max(Number(this.threadDelayMin) || 0, Number(this.threadDelayMax) || 0) >= 2_000;
+  }
+
+  #boundedRandom(min, max) {
+    const lo = Math.min(Number(min) || 0, Number(max) || 0);
+    const hi = Math.max(Number(min) || 0, Number(max) || 0);
+    const raw = Number(this.random());
+    const ratio = Number.isFinite(raw) ? Math.min(0.999999, Math.max(0, raw)) : Math.random();
+    return lo + Math.floor(ratio * (hi - lo + 1));
+  }
+
+  async #sleepHumanizedAction({ minMs, maxMs }) {
+    if (!this.#isHumanActionJitterEnabled()) return;
+    const delayMs = this.#boundedRandom(minMs, maxMs);
+    if (delayMs > 0) await this.sleep(delayMs);
+  }
+
+  async #sleepForThreadReading({ messages, mode }) {
+    if (!this.#isHumanActionJitterEnabled()) return;
+    const recentText = (Array.isArray(messages) ? messages.slice(-4) : [])
+      .map((message) => String(message?.text || message?.content || ''))
+      .join(' ');
+    const textLen = Math.min(260, recentText.length);
+    const baseMin = mode === 'inbox_drain' ? 650 : 450;
+    const baseMax = mode === 'inbox_drain' ? 1800 : 1400;
+    const extra = textLen * (mode === 'inbox_drain' ? 10 : 7);
+    const minMs = Math.min(3_500, baseMin + Math.floor(extra * 0.35));
+    const maxMs = Math.min(5_000, baseMax + extra);
+    await this.#sleepHumanizedAction({ minMs, maxMs });
+  }
+
   async #processOneThread({ runId, jobKey, jobContext, thread, mode, interactionTypes, stats, runner, rechat = false }) {
     const threadId = thread.dataId || `idx-${thread.index}`;
     const expectedUid = thread.encryptUid || '';
 
     // Step 1: Click the row in the left-side chat list
     try {
+      await this.#sleepHumanizedAction({ minMs: 250, maxMs: 900 });
       await runner.clickChatRow({
         runId,
         index: thread.index,
         dataId: thread.dataId
       });
+      await this.#sleepHumanizedAction({ minMs: 500, maxMs: 1600 });
     } catch (error) {
       stats.errors += 1;
       await this.#recordEvent(runId, {
@@ -897,6 +943,8 @@ class FollowupLoopService {
       stats.errors += 1;
       return;
     }
+
+    await this.#sleepForThreadReading({ messages, mode });
 
     // 历史代码:messages.length === 0 时直接 skipped。新流程仍要走匹配度 + 可能仍然
     // 要点 BOSS 操作(比如 thread 是被自动 popup 拉起的、消息列表暂时没渲染),所以这里
