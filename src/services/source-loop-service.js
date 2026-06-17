@@ -1912,7 +1912,6 @@ class SourceLoopService {
   async #greetInOpenPopup({ runId, jobKey, bossEncryptGeekId, candidateName, runner }) {
     // Click greet button inside the already-open popup
     try {
-      await this.#sleepHumanizedGreetAction(300, 1_200);
       const greetResult = await runner.clickRecommendGreet({ runId });
       if (greetResult?.quotaExhausted || greetResult?.reason === 'boss_chat_quota_exhausted') {
         return {
@@ -1971,7 +1970,7 @@ class SourceLoopService {
 
     // Close popup after greeting
     try {
-      await this.#sleepHumanizedGreetAction(600, 1_800);
+      await this.#sleepHumanizedGreetAction(200, 700);
       await runner.closeRecommendPopup({ runId });
     } catch (_) {}
 

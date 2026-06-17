@@ -1047,7 +1047,7 @@ test('SourceLoopService opens detail, scrolls full resume, then evaluates with L
   assert.ok(candidateRecord.metadata.fullResumeText);
 });
 
-test('SourceLoopService adds humanized waits around production-like greet actions', async () => {
+test('SourceLoopService closes after a short humanized post-greet dwell without pausing before greet', async () => {
   const bossCliRunner = createMockBossCliRunner({
     listResult: makeCandidateList([{ geekId: 'geek-1', name: '张三' }])
   });
@@ -1073,7 +1073,7 @@ test('SourceLoopService adds humanized waits around production-like greet action
   const closeIndex = bossCliRunner.calls.findIndex((c) => c.command === 'closeRecommendPopup');
   assert.ok(greetIndex >= 0, 'must click greet');
   assert.ok(closeIndex > greetIndex, 'must close popup after greet');
-  assert.deepStrictEqual(sleepCalls.slice(-2), [300, 600]);
+  assert.deepStrictEqual(sleepCalls, [200]);
 });
 
 test('SourceLoopService stores list-card profile and removes recommendation garbage from captured resume', async () => {
