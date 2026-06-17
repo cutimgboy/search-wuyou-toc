@@ -472,6 +472,49 @@ test('recommend-pager triggers a real-click pager action on the bound target', a
   assert.equal(payload.x, 120);
 });
 
+test('recommend-click-card clicks a recomputed card point on the bound target', async () => {
+  const stdout = createWritable();
+  const calls = [];
+
+  const result = await executeCli(['recommend-click-card', '--run-id', '10', '--card-index', '2', '--y-offset', '-40'], {
+    stdout,
+    env: {
+      DATABASE_URL: 'postgresql://example',
+      AGENT_TOKEN: 'token',
+      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
+    },
+    dependencies: {
+      sessionStore: {
+        loadSession: async () => ({
+          runId: '10',
+          targetId: 'boss-1',
+          epoch: 0
+        })
+      },
+      browserCommands: {
+        clickRecommendCard: async (payload) => {
+          calls.push(payload);
+          return {
+            ok: true,
+            cardIndex: 2,
+            x: 321,
+            y: 246
+          };
+        }
+      }
+    }
+  });
+
+  const payload = JSON.parse(stdout.output);
+
+  assert.equal(result.exitCode, 0);
+  assert.equal(calls[0].targetId, 'boss-1');
+  assert.equal(calls[0].cardIndex, 2);
+  assert.equal(calls[0].yOffset, -40);
+  assert.equal(payload.x, 321);
+  assert.equal(payload.y, 246);
+});
+
 test('recommend-state returns deterministic recommend detail signals for the bound target', async () => {
   const stdout = createWritable();
   const calls = [];

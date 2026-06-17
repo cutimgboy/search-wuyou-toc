@@ -13,6 +13,7 @@ const {
   clickRecommendPager,
   clickRecommendGreet,
   clickRecommendGreetByCoords,
+  clickRecommendCard,
   selectRecommendJob,
   applyRecommendFilters,
   inspectRecommendState,
@@ -192,6 +193,50 @@ test('applyRecommendFilters throws and closes panel when confirm click is not ve
   );
 
   assert.deepEqual(clicks.at(-1), { targetId: 'target-1', urlPrefix: undefined, x: 88, y: 44 });
+});
+
+test('clickRecommendCard recomputes card coordinates after scroll settle before clicking', async () => {
+  const clicks = [];
+  const cdpClient = {
+    evaluate: async ({ expression }) => {
+      assert.match(expression, /scrollIntoView/);
+      assert.match(expression, /settleAfterScroll/);
+      assert.match(expression, /requestAnimationFrame/);
+      return {
+        type: 'string',
+        value: JSON.stringify({
+          ok: true,
+          cardIndex: 2,
+          x: 321,
+          y: 246,
+          method: 'recomputed_after_scroll'
+        })
+      };
+    },
+    sendCommand: async () => {},
+    dispatchMouseClick: async (payload) => {
+      clicks.push(payload);
+    }
+  };
+
+  const result = await withImmediateTimers(() => clickRecommendCard({
+    cdpClient,
+    targetId: 'target-1',
+    urlPrefix: 'https://www.zhipin.com',
+    cardIndex: 2,
+    yOffset: -40
+  }));
+
+  assert.equal(result.ok, true);
+  assert.equal(result.method, 'recomputed_after_scroll');
+  assert.deepEqual(clicks, [
+    {
+      targetId: 'target-1',
+      urlPrefix: 'https://www.zhipin.com',
+      x: 321,
+      y: 246
+    }
+  ]);
 });
 
 test('bossFetch returns the structured browser payload on success', async () => {

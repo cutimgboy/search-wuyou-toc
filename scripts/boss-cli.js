@@ -678,6 +678,21 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
     return { ok: true, ...result };
   }
 
+  if (options.command === 'recommend-click-card') {
+    const session = await sessionStore.loadSession(options.runId);
+    if (options.cardIndex === undefined) {
+      throw new Error('Missing --card-index');
+    }
+    const result = await browserCommands.clickRecommendCard({
+      cdpClient,
+      targetId: session.targetId,
+      urlPrefix: config.bossCdpTargetUrlPrefix,
+      cardIndex: Number(options.cardIndex),
+      yOffset: options.yOffset === undefined ? -40 : Number(options.yOffset)
+    });
+    return { ok: true, ...result };
+  }
+
   if (options.command === 'recommend-switch-latest') {
     const session = await sessionStore.loadSession(options.runId);
     const result = await browserCommands.switchRecommendToLatest({

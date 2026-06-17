@@ -309,6 +309,15 @@ class BossCliRunner {
     ]);
   }
 
+  async clickRecommendCard({ runId, cardIndex, yOffset = -40 }) {
+    return this.#run([
+      'recommend-click-card',
+      '--run-id', String(runId),
+      '--card-index', String(cardIndex),
+      '--y-offset', String(yOffset)
+    ]);
+  }
+
   async switchRecommendToLatest({ runId }) {
     return this.#run(['recommend-switch-latest', '--run-id', String(runId)]);
   }

@@ -1644,23 +1644,43 @@ class SourceLoopService {
 
       let clickX = candidate.cardX;
       let clickY = candidate.cardY;
+      let clicked = false;
       try {
-        const scrollResult = await runner.scrollCardIntoView({
-          runId,
-          cardIndex: candidate.index
-        });
-        if (scrollResult?.cardX && scrollResult?.cardY) {
-          clickX = scrollResult.cardX;
-          clickY = scrollResult.cardY;
+        if (typeof runner.clickRecommendCard === 'function') {
+          const clickResult = await runner.clickRecommendCard({
+            runId,
+            cardIndex: candidate.index,
+            yOffset
+          });
+          if (clickResult?.x && clickResult?.y) {
+            clickX = clickResult.x;
+            clickY = clickResult.y;
+          }
+          clicked = true;
         }
       } catch (error) {
-        // Fall back to original coordinates
+        // Fall back to the legacy two-step scroll + coordinate click below.
       }
 
-      try {
-        await runner.clickAtCoords({ runId, x: clickX, y: clickY + yOffset });
-      } catch (error) {
-        // Non-fatal: popup may still have opened
+      if (!clicked) {
+        try {
+          const scrollResult = await runner.scrollCardIntoView({
+            runId,
+            cardIndex: candidate.index
+          });
+          if (scrollResult?.cardX && scrollResult?.cardY) {
+            clickX = scrollResult.cardX;
+            clickY = scrollResult.cardY;
+          }
+        } catch (error) {
+          // Fall back to original coordinates
+        }
+
+        try {
+          await runner.clickAtCoords({ runId, x: clickX, y: clickY + yOffset });
+        } catch (error) {
+          // Non-fatal: popup may still have opened
+        }
       }
 
       // 等 detailOpen=true。timeout 4s 容忍 Linux/Xvfb 慢加载（BOSS 简历 iframe 偶尔

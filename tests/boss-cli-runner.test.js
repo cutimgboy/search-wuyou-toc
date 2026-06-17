@@ -139,6 +139,32 @@ test('BossCliRunner loadMoreRecommendCandidates forwards run id', async () => {
   assert.equal(payload.grew, true);
 });
 
+test('BossCliRunner clickRecommendCard forwards card index and y offset', async () => {
+  const calls = [];
+  const runner = new BossCliRunner({
+    executeCliImpl: async (argv) => {
+      calls.push(argv);
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({ ok: true, x: 321, y: 246 })
+      };
+    }
+  });
+
+  const payload = await runner.clickRecommendCard({ runId: 42, cardIndex: 2, yOffset: -40 });
+
+  assert.deepEqual(calls[0], [
+    'recommend-click-card',
+    '--run-id',
+    '42',
+    '--card-index',
+    '2',
+    '--y-offset',
+    '-40'
+  ]);
+  assert.equal(payload.x, 321);
+});
+
 test('BossCliRunner listJobs parses structured job list result', async () => {
   const calls = [];
   const runner = new BossCliRunner({

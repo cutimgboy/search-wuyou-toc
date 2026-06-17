@@ -3392,6 +3392,78 @@ async function scrollRecommendCardIntoView({
   return result;
 }
 
+async function clickRecommendCard({
+  cdpClient,
+  targetId,
+  urlPrefix,
+  cardIndex,
+  yOffset = -40
+} = {}) {
+  const safeCardIndex = Number(cardIndex);
+  if (!Number.isFinite(safeCardIndex)) {
+    throw new Error('boss_recommend_card_index_required');
+  }
+
+  const result = await evaluateJson({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expression: `(async () => {
+      try {
+        const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
+        const recDoc = recFrame?.contentDocument;
+        if (!recFrame || !recDoc) return JSON.stringify({ ok: false, reason: 'boss_recommend_frame_unavailable' });
+
+        const settleAfterScroll = () => new Promise(resolve => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve));
+        });
+        const findCard = () => Array.from(recDoc.querySelectorAll('.candidate-card-wrap'))[${safeCardIndex}];
+
+        let wrap = findCard();
+        if (!wrap) return JSON.stringify({ ok: false, reason: 'boss_recommend_card_not_found' });
+        wrap.scrollIntoView({ block: 'center', behavior: 'auto' });
+        await settleAfterScroll();
+
+        // Some Chromium/Linux/Xvfb combinations and slower BOSS virtual-list hydration
+        // can shift the rendered card shortly after scrollIntoView. Re-acquire the
+        // card and recompute the click point immediately before dispatching the CDP
+        // mouse event instead of returning stale pre-settle coordinates to the caller.
+        wrap = findCard() || wrap;
+        const frameRect = recFrame.getBoundingClientRect();
+        const rect = wrap.getBoundingClientRect();
+        if (!rect.width || !rect.height) return JSON.stringify({ ok: false, reason: 'boss_recommend_card_not_visible' });
+
+        const rawY = rect.top + rect.height / 2 + ${Number(yOffset) || 0};
+        const minY = rect.top + Math.min(32, Math.max(8, rect.height / 5));
+        const maxY = rect.bottom - Math.min(16, Math.max(6, rect.height / 8));
+        const y = Math.round(frameRect.top + Math.max(minY, Math.min(maxY, rawY)));
+        const x = Math.round(frameRect.left + rect.left + rect.width / 3);
+
+        return JSON.stringify({
+          ok: true,
+          cardIndex: ${safeCardIndex},
+          x,
+          y,
+          cardTop: Math.round(frameRect.top + rect.top),
+          cardHeight: Math.round(rect.height),
+          method: 'recomputed_after_scroll'
+        });
+      } catch (err) {
+        return JSON.stringify({ ok: false, reason: 'boss_recommend_card_click_probe_error:' + (err && err.message || String(err)) });
+      }
+    })()`
+  });
+
+  if (!result?.ok) {
+    throw new Error(result?.reason || 'boss_recommend_card_click_probe_failed');
+  }
+
+  await humanMouseMove({ cdpClient, targetId, urlPrefix, toX: result.x, toY: result.y });
+  await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: result.x, y: result.y });
+  await randomDelay(300, 800);
+  return result;
+}
+
 async function switchRecommendToLatest({
   cdpClient,
   targetId,
@@ -5874,6 +5946,7 @@ module.exports = {
   clickRecommendGreetByCoords,
   closeRecommendPopup,
   clickAtCoords,
+  clickRecommendCard,
   switchRecommendToLatest,
   scrollRecommendCardIntoView,
   closeResumeDetail,
