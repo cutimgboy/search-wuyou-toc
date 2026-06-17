@@ -134,7 +134,7 @@ test('tick: 无 rechatEnabled 不触发 rechat,source 路径零回归', async ()
   }, { peekSeq: null });
 });
 
-// ── T6:残留 badge>0 → 新建 inbox_drain run,带 maxThreads:30 与三 Map context ──
+// ── T6:残留 badge>0 → 新建 inbox_drain run,带安全 maxThreads:8 与三 Map context ──
 test('tick: 收尾 peek badge>0 触发 mode=inbox_drain,带 inboxDrainContext', async () => {
   await withFollowupAutomation(async (ctx) => {
     const { automation, followupCalls } = ctx;
@@ -145,12 +145,14 @@ test('tick: 收尾 peek badge>0 触发 mode=inbox_drain,带 inboxDrainContext', 
 
     const drain = followupCalls.find((c) => c.mode === 'inbox_drain');
     assert.ok(drain, '触发了 inbox_drain');
-    assert.equal(drain.maxThreads, 30);
+    assert.equal(drain.maxThreads, 8);
     assert.ok(drain.inboxDrainContext, '带 inboxDrainContext');
     assert.ok(drain.inboxDrainContext.jobsByEncryptId.has('job-a'), 'jobsByEncryptId 含 job-a');
     assert.equal(drain.inboxDrainContext.sourcingByJobKey.get('boss:job-a').interactionTypes[0], 'request_resume');
   }, { peekSeq: [{ count: 5 }] });   // 首次 peek=5,立即 break
 });
+
+
 
 test('manual inbox drain: startInboxDrainOnce 按传入上限启动 inbox_drain', async () => {
   await withFollowupAutomation(async (ctx) => {
@@ -295,7 +297,7 @@ test('tick: 空档期且仍在工作窗内 → 触发 periodic inbox_drain', asy
     assert.equal(sourceCalls.length, 0, '空档期不跑 source');
     const drain = followupCalls.find((c) => c.mode === 'inbox_drain');
     assert.ok(drain, '触发了 inbox_drain');
-    assert.equal(drain.maxThreads, 30);
+    assert.equal(drain.maxThreads, 8);
     assert.ok(drain.inboxDrainContext, '带 inboxDrainContext');
   }, { peekSeq: null });
 });

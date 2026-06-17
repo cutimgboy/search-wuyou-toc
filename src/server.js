@@ -357,6 +357,7 @@ const tocAutomationService = new TocAutomationService({
   },
   inboxPreemptGreetIntervalMin: config.tocInboxPreemptGreetIntervalMin,
   inboxPreemptGreetIntervalMax: config.tocInboxPreemptGreetIntervalMax,
+  autoInboxDrainLimit: config.tocAutoInboxDrainLimit,
   activeRunStaleMs: config.tocActiveRunStaleMs,
   runTimeoutMs: config.tocRunTimeoutMs
 });

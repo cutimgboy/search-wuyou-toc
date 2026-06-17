@@ -139,6 +139,20 @@ test('buildConfig reads TOC inbox preempt greet interval defaults and overrides'
   assert.equal(configured.tocInboxPreemptGreetIntervalMax, 8);
 });
 
+
+test('buildConfig reads TOC auto inbox drain safety limit defaults and overrides', () => {
+  const baseEnv = {
+    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
+    AGENT_TOKEN: 'runtime-agent-token'
+  };
+
+  assert.equal(buildConfig(baseEnv).tocAutoInboxDrainLimit, 8);
+  assert.equal(
+    buildConfig({ ...baseEnv, TOC_AUTO_INBOX_DRAIN_LIMIT: '6' }).tocAutoInboxDrainLimit,
+    6
+  );
+});
+
 test('buildConfig ignores vendor license-server environment settings in customer repo', () => {
   const config = buildConfig({
     DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',

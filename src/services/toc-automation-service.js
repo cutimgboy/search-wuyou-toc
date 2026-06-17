@@ -55,6 +55,7 @@ class TocAutomationService {
     periodicInboxDrainMaxIntervalMs = 15 * 60_000,
     inboxPreemptGreetIntervalMin = 2,
     inboxPreemptGreetIntervalMax = 5,
+    autoInboxDrainLimit = 8,
     activeRunStaleMs = 30 * 60 * 1000,
     runTimeoutMs = 30 * 60 * 1000,
     // 反风控 slot 起跑 warm-up:全 0 = 零侵入(整点即跑,旧行为);生产由 server.js 注入非零量级。
@@ -83,6 +84,7 @@ class TocAutomationService {
       this.inboxPreemptGreetIntervalMin,
       Math.floor(Number(inboxPreemptGreetIntervalMax) || 5)
     );
+    this.autoInboxDrainLimit = this.#normalizeAutoInboxDrainLimit(autoInboxDrainLimit);
     this.activeRunStaleMs = Number.isFinite(Number(activeRunStaleMs)) && Number(activeRunStaleMs) > 0
       ? Number(activeRunStaleMs)
       : 0;
@@ -99,8 +101,14 @@ class TocAutomationService {
       isSqlite: this.isSqlite,
       periodicInboxDrainIntervalMs,
       periodicInboxDrainMaxIntervalMs,
-      autoMaxThreadsProvider: () => this.#readInboxDrainLimit('auto_inbox_drain_limit', 30)
+      autoMaxThreadsProvider: () => this.#readInboxDrainLimit('auto_inbox_drain_limit', this.autoInboxDrainLimit)
     });
+  }
+
+  #normalizeAutoInboxDrainLimit(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= 0) return 8;
+    return Math.min(30, Math.max(1, Math.round(n)));
   }
 
   async #ensureBrowserReady(reason) {

@@ -1136,6 +1136,8 @@ test('TOC home more menu wires manual inbox drain API with default 3 limit', () 
   assert.ok(plan.includes('id="manualInboxDrainLimit"'));
   assert.ok(plan.includes('value="3"'));
   assert.ok(plan.includes('id="autoInboxDrainLimit"'));
+  assert.match(plan, /id="autoInboxDrainLimit"[^>]+value="8"/);
+  assert.ok(apiScript.includes("normalizeDrainLimitInput($('#autoInboxDrainLimit'), 8)"));
 });
 
 test('TOC plan uses number inputs for rechat and inbox drain limits', () => {

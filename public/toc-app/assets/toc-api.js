@@ -4367,7 +4367,7 @@
 
     async function saveInboxDrainLimits() {
       const manual = normalizeDrainLimitInput($('#manualInboxDrainLimit'), 3);
-      const auto = normalizeDrainLimitInput($('#autoInboxDrainLimit'), 30);
+      const auto = normalizeDrainLimitInput($('#autoInboxDrainLimit'), 8);
       setPlanSaveState('saving', '保存中…');
       try {
         await saveSettings({
