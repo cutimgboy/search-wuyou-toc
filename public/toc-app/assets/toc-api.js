@@ -1419,12 +1419,26 @@
       }
       try {
         const status = await api('/api/toc/status');
+        let chrome = null;
+        try {
+          const chromeCheckPath = event ? '/api/setup/check-chrome?ensure=1' : '/api/setup/check-chrome';
+          chrome = await api(chromeCheckPath);
+        } catch (chromeError) {
+          chrome = {
+            ok: false,
+            running: false,
+            status: 'offline',
+            message: chromeError.publicMessage || chromeError.message || 'Chrome 接口未就绪'
+          };
+        }
         const browser = status.browserInstance || {};
         const appReady = status.mode === 'toc-sqlite';
         const dataReady = !!status.counts;
-        const browserReady = !!browser.cdp_endpoint && browser.status !== 'offline';
+        const browserReady = chrome?.ok !== false && chrome?.running === true && chrome?.status !== 'offline';
         const allReady = appReady && dataReady && browserReady;
-        setEnvBlocked(!allReady, browserReady ? '本机状态还没就绪，处理后重试就能继续。' : 'Chrome 接口未就绪，请确认 Chrome 可用后重试。');
+        const endpoint = chrome?.endpoint || browser.cdp_endpoint || '默认调试端口';
+        const chromeMessage = chrome?.message || chrome?.error;
+        setEnvBlocked(!allReady, browserReady ? `Chrome 已可用 · ${endpoint}` : (chromeMessage || 'Chrome 接口未就绪，请确认 Chrome 可用后重试。'));
       } catch (error) {
         console.warn('[toc-api] onboarding env check failed', error);
         setEnvBlocked(true, '本机状态接口不可用，请稍后重试。');

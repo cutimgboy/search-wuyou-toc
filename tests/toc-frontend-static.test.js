@@ -1276,6 +1276,7 @@ test('TOC onboarding environment check uses real local status without a separate
 
   assert.ok(onboardingSection.includes('wireOnboardingEnvironment'));
   assert.ok(envSection.includes("api('/api/toc/status')"));
+  assert.ok(envSection.includes("'/api/setup/check-chrome?ensure=1'"), 'Retry should trigger a real Chrome/CDP launch attempt instead of only reading stale status');
   assert.ok(envSection.includes("'#envWarn'"));
   assert.ok(envSection.includes("'#envRetry'"));
   assert.ok(envSection.includes('event.stopImmediatePropagation();'));

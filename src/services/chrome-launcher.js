@@ -464,15 +464,12 @@ class ChromeLauncher {
   }
 
   _buildLaunchArgs() {
+    const platform = os.platform();
     const args = [
       `--remote-debugging-port=${this.port}`,
       `--user-data-dir=${this.userDataDir}`,
       '--no-first-run',
       '--no-default-browser-check',
-      '--disable-background-timer-throttling',
-      '--disable-backgrounding-occluded-windows',
-      '--disable-renderer-backgrounding',
-      '--disable-features=CalculateNativeWinOcclusion',
       '--remote-allow-origins=*',
       // 注意：刻意不加 --disable-blink-features=AutomationControlled。
       // Chrome 在最新版本里会把它当 "unsupported flag"，启动后弹一条黄色提
@@ -487,16 +484,27 @@ class ChromeLauncher {
       // 在已有权重上再叠一层，发出 'zh-CN,zh;q=0.9,zh;q=0.9;q=0.8,...' 这种
       // 非法语法，反而成强指纹信号。
       '--lang=zh-CN',
-      '--accept-lang=zh-CN,en',
-      // 禁用崩溃上报：国内连不通 clients2.google.com，crashpad 会无限重试烧 CPU
-      '--disable-breakpad',
-      '--disable-crash-reporter',
-      '--no-crash-upload',
-      // 禁用对外的遥测/更新检查，减少后台网络阻塞
-      '--disable-component-update',
-      '--disable-domain-reliability',
-      '--metrics-recording-only'
+      '--accept-lang=zh-CN,en'
     ];
+
+    if (platform === 'linux') {
+      args.push(
+        '--disable-background-timer-throttling',
+        '--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding',
+        // 禁用崩溃上报：容器/服务器环境连不通 clients2.google.com 时，
+        // crashpad 会无限重试烧 CPU；桌面真实浏览器默认不再携带这些自动化味
+        // 较重的参数，让 Windows/macOS 更接近真人打开的 Chrome。
+        '--disable-breakpad',
+        '--disable-crash-reporter',
+        '--no-crash-upload',
+        // 禁用对外的遥测/更新检查，减少服务器后台网络阻塞；桌面端保留 Chrome
+        // 默认行为，避免首登时出现不必要的指纹差异。
+        '--disable-component-update',
+        '--disable-domain-reliability',
+        '--metrics-recording-only'
+      );
+    }
 
     if (this.remoteDebuggingAddress) {
       args.push(`--remote-debugging-address=${this.remoteDebuggingAddress}`);
@@ -511,7 +519,7 @@ class ChromeLauncher {
       }
     }
 
-    if (os.platform() === 'linux') {
+    if (platform === 'linux') {
       // 注意：刻意不再加 --disable-gpu。它会让 WebGL 落到 SwiftShader，
       // 真实用户机几乎都是硬件渲染（ANGLE/Intel/NVIDIA），SwiftShader 是
       // 风控指纹的高优先级红旗。容器里需要软件渲染时由 ANGLE 自动 fallback。

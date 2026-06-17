@@ -116,6 +116,65 @@ test('ChromeLauncher publishes CDP outside the container when remote debugging a
   }
 });
 
+test('ChromeLauncher uses minimal human-visible Chrome flags on Windows', () => {
+  const originalPlatform = os.platform;
+  try {
+    os.platform = () => 'win32';
+    const launcher = new ChromeLauncher({
+      cdpEndpoint: 'http://127.0.0.1:9223',
+      chromePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+      userDataDir: 'C:\\Users\\me\\AppData\\Roaming\\寻源助手\\chrome-profile'
+    });
+    const args = launcher._buildLaunchArgs();
+
+    assert.ok(args.includes('--remote-debugging-port=9223'));
+    assert.ok(args.includes('--user-data-dir=C:\\Users\\me\\AppData\\Roaming\\寻源助手\\chrome-profile'));
+    assert.ok(args.includes('--no-first-run'));
+    assert.ok(args.includes('--no-default-browser-check'));
+    assert.ok(args.includes('--remote-allow-origins=*'));
+    assert.ok(args.includes('--lang=zh-CN'));
+    assert.ok(args.includes('--accept-lang=zh-CN,en'));
+    assert.equal(args.includes('--disable-background-timer-throttling'), false);
+    assert.equal(args.includes('--disable-backgrounding-occluded-windows'), false);
+    assert.equal(args.includes('--disable-renderer-backgrounding'), false);
+    assert.equal(args.includes('--disable-features=CalculateNativeWinOcclusion'), false);
+    assert.equal(args.includes('--disable-breakpad'), false);
+    assert.equal(args.includes('--disable-crash-reporter'), false);
+    assert.equal(args.includes('--no-crash-upload'), false);
+    assert.equal(args.includes('--disable-component-update'), false);
+    assert.equal(args.includes('--disable-domain-reliability'), false);
+    assert.equal(args.includes('--metrics-recording-only'), false);
+  } finally {
+    os.platform = originalPlatform;
+  }
+});
+
+test('ChromeLauncher keeps Linux container stability flags', () => {
+  const originalPlatform = os.platform;
+  try {
+    os.platform = () => 'linux';
+    const launcher = new ChromeLauncher({
+      cdpEndpoint: 'http://127.0.0.1:9223',
+      chromePath: '/usr/bin/google-chrome'
+    });
+    const args = launcher._buildLaunchArgs();
+
+    assert.ok(args.includes('--disable-background-timer-throttling'));
+    assert.ok(args.includes('--disable-backgrounding-occluded-windows'));
+    assert.ok(args.includes('--disable-renderer-backgrounding'));
+    assert.ok(args.includes('--disable-breakpad'));
+    assert.ok(args.includes('--disable-crash-reporter'));
+    assert.ok(args.includes('--no-crash-upload'));
+    assert.ok(args.includes('--disable-component-update'));
+    assert.ok(args.includes('--disable-domain-reliability'));
+    assert.ok(args.includes('--metrics-recording-only'));
+    assert.ok(args.includes('--no-sandbox'));
+    assert.ok(args.includes('--disable-setuid-sandbox'));
+  } finally {
+    os.platform = originalPlatform;
+  }
+});
+
 test('detectLinuxChromePath supports ungoogled-chromium path', () => {
   const originalAccessSync = fs.accessSync;
   try {
