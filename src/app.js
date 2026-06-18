@@ -17,6 +17,10 @@ const createHealthRouter = require('./routes/health.routes');
 const createTaskLockRouter = require('./routes/task-lock.routes');
 const createQuotaRouter = require('./routes/quota.routes');
 const createDashboardRouter = require('./routes/dashboard.routes');
+const createWorkConfigRouter = require('./routes/work-config.routes');
+const createRuntimeStateRouter = require('./routes/runtime-state.routes');
+const { createResolveBossAccountForHr } = require('./routes/_shared/resolve-boss-account');
+const { createRuntimeStateResolvers } = require('./routes/_shared/runtime-state-resolve');
 const { createLoginAttemptTracker } = require('./services/login-attempt-tracker');
 const { randomCaptchaCode, renderCaptchaSvg, normalizeCaptchaInput } = require('./services/captcha');
 const {
@@ -2970,37 +2974,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
   // --- Work config (account-level work windows) ---
 
-  app.get('/api/work-config', async (req, res, next) => {
-    try {
-      const hrAccountId = req.user?.hr_account_id;
-      if (!hrAccountId) {
-        return res.json({ item: null });
-      }
-      const item = await services.scheduler.getWorkConfig(hrAccountId);
-      res.json({ item });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.post('/api/work-config', async (req, res, next) => {
-    try {
-      const hrAccountId = req.user?.hr_account_id;
-      if (!hrAccountId) {
-        return res.status(400).json({ error: 'no_hr_account', message: '当前用户未绑定 HR 账号' });
-      }
-      const { workWindows, queueMode, enabled } = req.body;
-      const item = await services.scheduler.upsertWorkConfig({
-        hrAccountId,
-        workWindows: workWindows || [{ start: '09:00', end: '18:00' }],
-        queueMode: queueMode || 'priority',
-        enabled
-      });
-      res.json({ item });
-    } catch (error) {
-      next(error);
-    }
-  });
+  app.use('/api/work-config', createWorkConfigRouter(routerDeps));
 
   // --- Recruitment Plan v3 (灵活化编排) ---
   //
@@ -3008,15 +2982,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   // 那个 plan；管理员可以按 hrAccountId 指定。请求里不暴露 plan id —— 一律
   // 通过 hrAccountId 解析对应的 boss_account_id 后再操作 PlanService。
 
-  async function resolveBossAccountForHr(hrAccountId) {
-    if (isSqlitePool(pool)) return 1;
-    if (!hrAccountId || !pool) return null;
-    const result = await pool.query(
-      `select id from boss_accounts where hr_account_id = $1 and status = 'active' order by id asc limit 1`,
-      [Number(hrAccountId)]
-    );
-    return result.rows[0]?.id || null;
-  }
+  const resolveBossAccountForHr = createResolveBossAccountForHr(pool);
 
   function resolvePlanHrAccountId(req, res) {
     if (isSqlitePool(pool)) return 1;
@@ -3369,148 +3335,12 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
   // 7 天 work_windows_by_dow 读写：作为 hr_account_work_config 的扩展字段。
   // 旧的 /api/work-config 仍然保留，新的 by-dow 字段独立路径，避免影响旧 UI。
-  app.get('/api/work-config/by-dow', async (req, res, next) => {
-    try {
-      const hrAccountId = req.user?.hr_account_id || req.user?.hrAccountId;
-      if (!hrAccountId) return res.json({ item: null });
-      const result = await pool.query(
-        `select work_windows, work_windows_by_dow, enabled from hr_account_work_config where hr_account_id = $1 limit 1`,
-        [Number(hrAccountId)]
-      );
-      res.json({ item: result.rows[0] || null });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.post('/api/work-config/by-dow', async (req, res, next) => {
-    try {
-      const hrAccountId = req.user?.hr_account_id || req.user?.hrAccountId;
-      if (!hrAccountId) {
-        return res.status(400).json({ error: 'no_hr_account', message: '当前用户未绑定 HR 账号' });
-      }
-      const byDow = req.body?.workWindowsByDow || {};
-      // 形态：{ "0": [], "1": [{"start":"09:00","end":"21:00"}], ... }
-      // 简单形状校验：key 是 "0".."6"，value 是数组
-      for (const [k, v] of Object.entries(byDow)) {
-        if (!/^[0-6]$/.test(k)) {
-          return res.status(400).json({ error: 'invalid_dow_key', message: `非法 dow 键 ${k}` });
-        }
-        if (!Array.isArray(v)) {
-          return res.status(400).json({ error: 'invalid_windows_array' });
-        }
-      }
-      // upsert：保留旧 work_windows 不动（兼容回落）
-      const existing = await pool.query(
-        `select id from hr_account_work_config where hr_account_id = $1 limit 1`,
-        [Number(hrAccountId)]
-      );
-      if (existing.rows[0]) {
-        await pool.query(
-          `update hr_account_work_config
-              set work_windows_by_dow = $2, updated_at = current_timestamp
-            where hr_account_id = $1`,
-          [Number(hrAccountId), byDow]
-        );
-      } else {
-        await pool.query(
-          `insert into hr_account_work_config (hr_account_id, work_windows_by_dow)
-           values ($1, $2)`,
-          [Number(hrAccountId), byDow]
-        );
-      }
-      res.json({ ok: true });
-    } catch (error) {
-      next(error);
-    }
-  });
-
   // ── PIP 三态：runtime-state（PRD §6.6.3）─────────────────────────────────
   // pause_state（running/paused/pip_upserting）+ view_mode（normal/read_only）
   // 都挂在 boss_account 上，本组路由是 HR scoped：拿当前用户绑定的 BOSS 账号。
-  function ensureRuntimeStateService(res) {
-    if (!services.runtimeState) {
-      res.status(503).json({ error: 'runtime_state_unavailable', message: 'runtime-state 服务未启用' });
-      return false;
-    }
-    return true;
-  }
+  const { ensureRuntimeStateService, resolveRuntimeStateBossAccount } = createRuntimeStateResolvers({ services, pool, resolveBossAccountForHr });
 
-  async function resolveRuntimeStateBossAccount(req, res) {
-    if (isSqlitePool(pool)) {
-      return { hrAccountId: null, bossAccountId: 1 };
-    }
-    const hrAccountId = req.user?.hr_account_id || req.user?.hrAccountId;
-    if (!hrAccountId) {
-      res.status(400).json({ error: 'no_hr_account', message: '当前用户未绑定 HR 账号' });
-      return null;
-    }
-    const bossAccountId = await resolveBossAccountForHr(hrAccountId);
-    if (!bossAccountId) {
-      res.status(400).json({ error: 'no_boss_account', message: 'HR 未绑定 BOSS 账号' });
-      return null;
-    }
-    return { hrAccountId: Number(hrAccountId), bossAccountId };
-  }
-
-  app.get('/api/runtime-state/me', async (req, res, next) => {
-    try {
-      if (!ensureRuntimeStateService(res)) return;
-      const ctx = await resolveRuntimeStateBossAccount(req, res);
-      if (!ctx) return;
-      const item = await services.runtimeState.getState({ bossAccountId: ctx.bossAccountId });
-      res.json({ item, bossAccountId: ctx.bossAccountId });
-    } catch (error) { next(error); }
-  });
-
-  app.post('/api/runtime-state/pause', async (req, res, next) => {
-    try {
-      if (!ensureRuntimeStateService(res)) return;
-      const ctx = await resolveRuntimeStateBossAccount(req, res);
-      if (!ctx) return;
-      const item = await services.runtimeState.pause({
-        bossAccountId: ctx.bossAccountId,
-        reason: req.body?.reason || null
-      });
-      res.json({ ok: true, item });
-    } catch (error) { next(error); }
-  });
-
-  app.post('/api/runtime-state/resume', async (req, res, next) => {
-    try {
-      if (!ensureRuntimeStateService(res)) return;
-      const ctx = await resolveRuntimeStateBossAccount(req, res);
-      if (!ctx) return;
-      const result = await services.runtimeState.resume({ bossAccountId: ctx.bossAccountId });
-      // PRD §6.6.3 候选人来信：Resume 时一次性走 selectChatUnreadFilter 清积压。
-      // 本期不主动触发——followup-loop 已支持 unread 模式，下次 dispatcher tick
-      // 进入 followup slot 时自然会走到。这里仅记 audit 标记。
-      if (result.pending_inbox_hint) {
-        result.runtime_state_resumed_with_pending_inbox = true;
-      }
-      res.json({
-        ok: true,
-        item: result.state,
-        paused_duration_ms: result.paused_duration_ms,
-        paused_started_at: result.paused_started_at,
-        runtime_state_resumed_with_pending_inbox: !!result.runtime_state_resumed_with_pending_inbox
-      });
-    } catch (error) { next(error); }
-  });
-
-  app.post('/api/runtime-state/view-mode', async (req, res, next) => {
-    try {
-      if (!ensureRuntimeStateService(res)) return;
-      const ctx = await resolveRuntimeStateBossAccount(req, res);
-      if (!ctx) return;
-      const mode = String(req.body?.mode || '').trim();
-      if (mode !== 'normal' && mode !== 'read_only') {
-        return res.status(400).json({ error: 'invalid_view_mode', message: 'mode 必须是 normal 或 read_only' });
-      }
-      const item = await services.runtimeState.setViewMode({ bossAccountId: ctx.bossAccountId, mode });
-      res.json({ ok: true, item });
-    } catch (error) { next(error); }
-  });
+  app.use('/api/runtime-state', createRuntimeStateRouter(routerDeps));
 
   // PIP 上下架（PRD §6.6.3）：从岗位详情进入 → 自动 Pause + 跳 BOSS 职位管理 TAB。
   // jobKey 用 boss_encrypt_job_id（与既有 /api/jobs/:bossEncryptJobId/* 保持一致）。
