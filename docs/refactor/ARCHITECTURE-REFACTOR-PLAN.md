@@ -25,7 +25,10 @@
 - `db/migrations/*.sql`(PG schema):被 PG 模式 `db/init` 与 `db.test.js`(读文件路径)引用,移到 legacy 会断 db.test,推迟。
 - `captcha.js` 移出 services/:被 `app.js` 的 `/api/auth/captcha` 引用;P5 拆 auth 路由时一并归位,避免现在孤立改 app.js。
 
-**已知既有 flaky(非本次引入)**:`tests/toc-setup-flow-sqlite.test.js` 的 `TOC boss-login finish rejects a still-open BOSS login page` 在**全量套件并发下偶发失败**(单独跑该文件 3/3 全绿),属测试隔离竞态。每阶段门禁以"该用例单跑绿 + 全量复跑无新增失败"为准。
+**已知既有 flaky(非本次引入)— 并发测试隔离竞态**:`node --test` 默认并行跑测试文件,多个 SQLite 集成测试共享 DB 文件/端口,导致**全量并发下偶发单个失败,且每次失败的用例都不同**(已观测到 4 个不同用例随机失败:setup-flow boss-login、agent callbacks、sourcing-customization、PIN API)。
+- **判定**:逻辑回归会让同一用例稳定失败;随机不同用例只能是共享资源竞争。**`node --test --test-concurrency=1`(串行)确定性全绿 1425/0 失败**,即铁证。本轮纯搬迁零产品回归。
+- **每阶段门禁**:以 **串行全量 `node --test --test-concurrency=1` 0 失败** 为准(替代不可靠的并行 0 失败)。
+- **建议(测试基建,后续项)**:给 SQLite 集成测试做隔离(每文件独立临时 DB / 随机端口),或对该组测试强制串行。删 3 个死代码测试文件可能扰动了并行调度令该既有竞态更易浮现。
 
 ### P2 执行记录(收敛为纯搬迁,错误码表推迟)
 依赖分析发现 `hasTocLlmConfig` 依赖设置组 helper(`getAppSetting`/`decodeRuntimeConfigValue`),二者是一个内聚簇,故**一起抽**。新增 4 个模块,函数体逐字搬迁、签名不变、调用点经 `require` 同名回注:
