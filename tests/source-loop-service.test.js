@@ -1290,6 +1290,40 @@ test('SourceLoopService switches to latest tab when recommendTab is latest', asy
   assert.equal(latestCalls.length, 1, 'latest mode should switch to latest tab');
 });
 
+test('SourceLoopService switches to latest tab from job recommend filter list source', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-1', name: '张三' }])
+  });
+
+  const agentService = createMockAgentService({
+    jobName: '测试岗位',
+    bossEncryptJobId: 'enc-job-1',
+    city: '重庆',
+    salary: '8-9K',
+    jdText: '面点师岗位描述',
+    customRequirement: null,
+    recommendFilters: {
+      candidateListSource: 'latest'
+    }
+  });
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+  ]);
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  await service.run({ runId: 113, jobKey: '测试岗位_abc' });
+  const latestCalls = bossCliRunner.calls.filter((c) => c.command === 'switchRecommendToLatest');
+  assert.equal(latestCalls.length, 1, 'latest configured in recommendFilters should switch to latest tab');
+});
+
 // --- parseCardText tests ---
 
 test('parseCardText: extracts all fields from typical card text', () => {

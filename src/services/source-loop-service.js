@@ -38,6 +38,8 @@ function buildJitteredPollDelay({ baseMs, random = Math.random } = {}) {
 }
 
 // jobContext.recommendFilters JSONB 里挂着 V4 列表初筛配置:
+//   - candidateListSource: 候选列表来源（recommend=推荐 / latest=最新）
+//   - candidateActivityWhitelist: 候选人列表活跃状态白名单（在线 / 刚刚活跃 / 今日活跃）
 //   - expectCityWhitelist: 期望工作地白名单（字符串数组，exact match BOSS 城市）
 //   - expectPositionWhitelist: 期望岗位关键词白名单（substring match）
 //   - listPrefilterLlmPrompt: HR 自由文本，描述初筛标准（留空 = 不启用 LLM 兜底）
@@ -46,12 +48,27 @@ function buildJitteredPollDelay({ baseMs, random = Math.random } = {}) {
 function buildListPrefilterConfig(jobContext) {
   const rf = jobContext?.recommendFilters;
   if (!rf || typeof rf !== 'object') return null;
+  const candidateListSource = rf.candidateListSource === 'latest' ? 'latest' : 'recommend';
+  const candidateActivityWhitelist = Array.isArray(rf.candidateActivityWhitelist)
+    ? rf.candidateActivityWhitelist.filter((v) => {
+        if (typeof v !== 'string') return false;
+        const t = v.trim();
+        if (!['在线', '刚刚活跃', '今日活跃'].includes(t)) return false;
+        return candidateListSource !== 'latest' || t !== '在线';
+      })
+    : [];
   return {
+    candidateListSource,
+    candidateActivityWhitelist,
     expectCityWhitelist: Array.isArray(rf.expectCityWhitelist) ? rf.expectCityWhitelist : [],
     expectPositionWhitelist: Array.isArray(rf.expectPositionWhitelist) ? rf.expectPositionWhitelist : [],
     llmPrompt: typeof rf.listPrefilterLlmPrompt === 'string' ? rf.listPrefilterLlmPrompt : '',
     enterpriseKnowledge: typeof jobContext.enterpriseKnowledge === 'string' ? jobContext.enterpriseKnowledge : ''
   };
+}
+
+function normalizeRecommendTab(value) {
+  return value === 'latest' ? 'latest' : 'default';
 }
 
 function parseCardText(text) {
@@ -168,7 +185,7 @@ class SourceLoopService {
   } = {}) {
     const parsedOverrideTargetCount = Number(overrideTargetCount);
     const effectiveTargetCount = Number.isFinite(parsedOverrideTargetCount) ? parsedOverrideTargetCount : this.targetCount;
-    const effectiveRecommendTab = recommendTab || 'default';
+    const requestedRecommendTab = recommendTab || null;
     const runner = runnerOverride || this.bossCliRunner;
     const inboxPreemptGreetInterval = normalizeGreetPreemptInterval({
       min: inboxPreemptGreetIntervalMin,
@@ -178,7 +195,7 @@ class SourceLoopService {
       runId,
       jobKey,
       effectiveTargetCount,
-      effectiveRecommendTab,
+      requestedRecommendTab,
       runner,
       signal,
       heartbeat,
@@ -191,7 +208,7 @@ class SourceLoopService {
     runId,
     jobKey,
     effectiveTargetCount,
-    effectiveRecommendTab,
+    requestedRecommendTab,
     runner,
     signal,
     heartbeat,
@@ -216,6 +233,12 @@ class SourceLoopService {
     };
 
     const jobContext = await this.agentService._getJobNanobotContext(jobKey);
+    const effectiveRecommendTab = normalizeRecommendTab(
+      requestedRecommendTab
+        || jobContext?.recommendFilters?.candidateListSource
+        || jobContext?.recommendFilters?.recommendTab
+        || 'default'
+    );
     const jobRequirement = buildJobRequirementText(jobContext);
     const customRequirement = jobContext.customRequirement || null;
     const enterpriseKnowledge = jobContext.enterpriseKnowledge || null;
@@ -963,6 +986,7 @@ class SourceLoopService {
     if (!listPrefilterConfig) return;
     const hasAnyRule = (listPrefilterConfig.expectCityWhitelist?.length || 0) > 0
       || (listPrefilterConfig.expectPositionWhitelist?.length || 0) > 0
+      || (listPrefilterConfig.candidateActivityWhitelist?.length || 0) > 0
       || (typeof listPrefilterConfig.llmPrompt === 'string' && listPrefilterConfig.llmPrompt.trim() !== '');
     if (!hasAnyRule) return;
 
@@ -1017,6 +1041,7 @@ class SourceLoopService {
         evaluated: unmapped.length,
         tagPass: result.stats?.tagPass || 0,
         tagCityReject: result.stats?.tagCityReject || 0,
+        activityReject: result.stats?.activityReject || 0,
         llmPass: result.stats?.llmPass || 0,
         llmReject: result.stats?.llmReject || 0,
         fallOpen: result.stats?.fallOpen || 0,
@@ -1042,6 +1067,7 @@ class SourceLoopService {
       expectedPosition: candidate.expectedPosition || candidate.expectPosition || '',
       workStatus: candidate.workStatus || '',
       activeText: candidate.activeText || '',
+      online: candidate.online === true,
       advantages: candidate.advantages || '',
       tags: Array.isArray(candidate.tags) ? candidate.tags.filter(Boolean) : []
     };
@@ -2631,10 +2657,11 @@ function buildCandidateSourceProfile(candidate = {}) {
     workStatus: candidate.workStatus,
     gender: candidate.gender,
     city: candidate.city,
-    expectedPosition: candidate.expectedPosition || candidate.expectPosition,
-    salary: candidate.salary,
-    activeText: candidate.activeText,
-    school: candidate.school,
+      expectedPosition: candidate.expectedPosition || candidate.expectPosition,
+      salary: candidate.salary,
+      activeText: candidate.activeText,
+      online: candidate.online === true ? true : undefined,
+      school: candidate.school,
     tags: Array.isArray(candidate.tags) ? candidate.tags.filter(Boolean) : [],
     workHistory: normalizeTimeline(candidate.workHistory),
     eduHistory: normalizeTimeline(candidate.eduHistory),

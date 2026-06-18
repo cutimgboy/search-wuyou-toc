@@ -37,6 +37,34 @@ test('全部留空 → skip=false, source=pass-through, LLM 不被调用', async
   assert.equal(llm.callCount, 0);
 });
 
+test('候选人活跃度白名单不命中 → 列表初筛硬跳过且不调 LLM', async () => {
+  const llm = makeStubLlm(() => { throw new Error('llm should not be called'); });
+  const result = await evaluateListPrefilter({
+    candidate: { name: '张三', city: '上海', expectPosition: '前端', activeText: '今日活跃' },
+    config: { candidateActivityWhitelist: ['在线', '刚刚活跃'], llmPrompt: '匹配即可' },
+    llmEvaluator: llm
+  });
+  assert.equal(result.skip, true);
+  assert.equal(result.source, 'activity');
+  assert.equal(result.verdict, 'reject');
+  assert.equal(result.reason, 'activity_not_in_whitelist');
+  assert.equal(llm.callCount, 0);
+});
+
+test('候选人活跃度白名单命中在线 → 放行且不调 LLM', async () => {
+  const llm = makeStubLlm(() => { throw new Error('llm should not be called'); });
+  const result = await evaluateListPrefilter({
+    candidate: { name: '李四', city: '上海', expectPosition: '前端', activeText: '在线' },
+    config: { candidateActivityWhitelist: ['在线', '刚刚活跃'], llmPrompt: '' },
+    llmEvaluator: llm
+  });
+  assert.equal(result.skip, false);
+  assert.equal(result.source, 'activity');
+  assert.equal(result.verdict, 'pass');
+  assert.equal(result.reason, 'activity_match');
+  assert.equal(llm.callCount, 0);
+});
+
 test('tag whitelist 命中（city + position 都满足）→ source=tag, 不调 LLM', async () => {
   const llm = makeStubLlm(() => { throw new Error('llm should not be called'); });
   const result = await evaluateListPrefilter({

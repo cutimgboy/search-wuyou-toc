@@ -27,6 +27,7 @@ const {
   inspectResumeConsentState,
   inspectResumeRequestState,
   acceptResumeConsent,
+  inspectRecommendList,
   loadMoreRecommendCandidates,
   sendChatMessage,
   sendChatImage,
@@ -1111,6 +1112,85 @@ test('inspectRecommendDetail fails when the detail iframe payload is structurall
     }),
     /boss_recommend_detail_empty/
   );
+});
+
+test('inspectRecommendList marks online-marker cards as 在线 activity', async () => {
+  const span = (text) => ({ tagName: 'SPAN', textContent: text });
+  const baseInfo = { children: [span('28岁'), span('3年'), span('本科'), span('在职-月内到岗')] };
+  const expectInfo = { children: [span('上海'), span('前端开发')] };
+  const inner = createFakeNode({
+    className: 'card-inner',
+    attributes: { 'data-geekid': 'geek-online' }
+  });
+  const greetBtn = createFakeNode({ tagName: 'BUTTON', textContent: '打招呼' });
+  greetBtn.getBoundingClientRect = () => ({ left: 700, top: 120, width: 80, height: 32 });
+  const wrap = createFakeNode({
+    className: 'candidate-card-wrap',
+    innerText: '陈在线 28岁 3年 本科 在职-月内到岗 期望 上海 前端开发',
+    querySelectorMap: {
+      '.card-inner[data-geekid], .card-inner[data-geek]': inner,
+      '.name-wrap .name': createFakeNode({ textContent: '陈在线' }),
+      '.name-wrap .active-text': null,
+      '.name-wrap .online-marker': createFakeNode({ tagName: 'IMG', className: 'online-marker' }),
+      '.salary-wrap span': createFakeNode({ textContent: '15-20K' }),
+      '.svg-icon.gender use, .avatar-wrap svg use': createFakeNode({ attributes: { href: '#icon-icon-women' } }),
+      '.join-text-wrap.base-info': baseInfo,
+      '.expect-wrap .content .join-text-wrap': expectInfo,
+      '.geek-desc .content': createFakeNode({ textContent: '沟通积极' }),
+      '.tooltip-wrap.chat-history, .chat-history': null,
+      'button.btn-greet, .btn-greet, .button-chat .btn-doc': greetBtn
+    },
+    querySelectorAllMap: {
+      '.tags-wrap .tag-item': [],
+      '.timeline-wrap.work-exps .timeline-item': [],
+      '.timeline-wrap.edu-exps .timeline-item': []
+    }
+  });
+  wrap.getBoundingClientRect = () => ({ left: 20, top: 80, width: 600, height: 140 });
+  const recDoc = {
+    querySelectorAll(selector) {
+      if (selector === '.candidate-card-wrap') return [wrap];
+      return [];
+    }
+  };
+  const recFrame = {
+    contentDocument: recDoc,
+    getBoundingClientRect: () => ({ left: 100, top: 50, width: 900, height: 700 })
+  };
+  const mainDocument = {
+    querySelector(selector) {
+      if (selector === 'iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]') return recFrame;
+      return null;
+    }
+  };
+  const cdpClient = {
+    evaluate: async (payload) => {
+      const context = vm.createContext({
+        document: mainDocument,
+        JSON,
+        Array,
+        Object,
+        String,
+        Number,
+        Boolean,
+        RegExp,
+        Set,
+        Map,
+        Math
+      });
+      return {
+        type: 'string',
+        value: vm.runInContext(payload.expression, context)
+      };
+    }
+  };
+
+  const result = await inspectRecommendList({ cdpClient, targetId: 'target-1', limit: 1 });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.candidates.length, 1);
+  assert.equal(result.candidates[0].activeText, '在线');
+  assert.equal(result.candidates[0].online, true);
 });
 
 test('loadMoreRecommendCandidates treats same-count last-id changes as growth', async () => {

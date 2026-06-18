@@ -158,6 +158,12 @@
     .filter-group .fg-count { font-size: var(--text-xs); color: var(--meta); font-variant-numeric: tabular-nums; }
     .chip-row { display: flex; flex-wrap: wrap; gap: var(--space-2); }
     .chip-row.is-disabled { opacity: 0.45; pointer-events: none; }
+    .chip.is-disabled,
+    .chip[disabled] {
+      opacity: 0.45;
+      cursor: not-allowed;
+      box-shadow: none;
+    }
     .chip.chip-sm { height: 26px; padding: 0 10px; font-size: var(--text-xs); }
     .chip .chip-x { display: inline-flex; }
     .chip .chip-x .icon { width: 12px; height: 12px; }
@@ -716,6 +722,25 @@
           <div class="panel-lead">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
             <b>列表初筛（本地后置过滤）</b>：这些条件不影响 BOSS 搜索范围，在拿到推荐列表后才执行。
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">候选人列表来源</span><span class="fg-count" data-count-for="candidateListSource">推荐</span></div>
+            <div class="chip-row" data-chip-group="candidateListSource" data-single>
+              <button type="button" class="chip is-active" data-value="recommend">推荐候选人</button>
+              <button type="button" class="chip" data-value="latest">最新候选人</button>
+            </div>
+            <span class="field-hint" style="margin-top:var(--space-1)">推荐候选人列表可识别「在线」；最新候选人列表没有在线标识，但可识别「刚刚活跃 / 今日活跃」。</span>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">候选人活跃状态</span><span class="fg-count" data-count-for="candidateActivityWhitelist">不限</span></div>
+            <div class="chip-row" data-chip-group="candidateActivityWhitelist">
+              <button type="button" class="chip" data-value="在线">在线</button>
+              <button type="button" class="chip" data-value="刚刚活跃">刚刚活跃</button>
+              <button type="button" class="chip" data-value="今日活跃">今日活跃</button>
+            </div>
+            <span class="field-hint" style="margin-top:var(--space-1)">留空 = 不限制。最新不能勾选在线；切到最新候选人时会自动取消并禁用「在线」。</span>
           </div>
 
           <div class="filter-group">
@@ -1286,6 +1311,7 @@
       const isSingle = group.hasAttribute("data-single");
       group.querySelectorAll(".chip").forEach(function (chip) {
         chip.addEventListener("click", function () {
+          if (chip.disabled || chip.classList.contains("is-disabled")) return;
           if (isSingle) {
             // Radio-style: deactivate all siblings, toggle self
             const wasActive = chip.classList.contains("is-active");
@@ -1295,6 +1321,9 @@
             chip.classList.toggle("is-active");
           }
           updateGroupCounter(group);
+          if (key === "candidateListSource") {
+            applyCandidateListSourceState();
+          }
           // 刷新 A 步完成度
           if (key === "degree" || key === "experience" || key === "school") {
             refreshADone();
@@ -1460,9 +1489,9 @@
     /* 9f. recommend_filters 收集 / 回填 ── 与原有端 schema 逐字对齐 ──────
        权威 schema = public/app.js getDefaultRecommendFilters()。组名→键唯一改名:
        chip-group "jobHop" → 写入键 "jobHopFrequency"。本地初筛 DOM→键见下。 */
-    var MULTI_GROUPS = { jobIntent: 1, degree: 1, experience: 1, school: 1 };
+    var MULTI_GROUPS = { jobIntent: 1, degree: 1, experience: 1, school: 1, candidateActivityWhitelist: 1 };
     // 单选/字符串/标签型 chip 组(取 active 的 data-value 或空串)
-    var SINGLE_GROUPS = { activity: 1, gender: 1, notViewed: 1, notExchanged: 1, salary: 1, jobHop: 1 };
+    var SINGLE_GROUPS = { activity: 1, gender: 1, notViewed: 1, notExchanged: 1, salary: 1, jobHop: 1, candidateListSource: 1 };
 
     function recommendFilterDefaults() {
       return {
@@ -1479,6 +1508,8 @@
         degree: [],
         salary: '',
         experience: [],
+        candidateListSource: 'recommend',
+        candidateActivityWhitelist: [],
         expectCityWhitelist: [],
         expectPositionWhitelist: [],
         listPrefilterLlmPrompt: ''
@@ -1523,6 +1554,8 @@
       if (!Number.isFinite(ageMin)) ageMin = 16;
       if (!Number.isFinite(ageMax)) ageMax = 99;
       var listPrompt = document.getElementById("listLlmPrompt");
+      var candidateListSource = activeSingle("candidateListSource") || "recommend";
+      if (candidateListSource === "latest") applyCandidateListSourceState();
       return {
         ageMin: ageMin,
         ageMax: ageMax,
@@ -1537,6 +1570,8 @@
         degree: activeMulti("degree"),
         salary: activeSingle("salary"),
         experience: activeMulti("experience"),
+        candidateListSource: activeSingle("candidateListSource") || "recommend",
+        candidateActivityWhitelist: activeMulti("candidateActivityWhitelist"),
         expectCityWhitelist: kwTagTexts("cityKwField"),
         expectPositionWhitelist: kwTagTexts("positionKwField", "positionKwInput"),
         listPrefilterLlmPrompt: listPrompt ? listPrompt.value.trim() : ""
@@ -1564,6 +1599,21 @@
         });
         if (match) match.classList.add("is-active");
       });
+    }
+    function applyCandidateListSourceState() {
+      var source = activeSingle("candidateListSource") || "recommend";
+      var group = chipGroupEl("candidateActivityWhitelist");
+      if (!group) return;
+      var onlineChip = Array.from(group.querySelectorAll(".chip")).find(function (c) {
+        return (c.getAttribute("data-value") || "") === "在线";
+      });
+      if (!onlineChip) return;
+      var latest = source === "latest";
+      onlineChip.classList.toggle("is-disabled", latest);
+      onlineChip.disabled = latest;
+      onlineChip.setAttribute("aria-disabled", latest ? "true" : "false");
+      if (latest) onlineChip.classList.remove("is-active");
+      updateGroupCounter(group);
     }
     function clearKwField(fieldId, inputId) {
       var field = document.getElementById(fieldId);
@@ -1612,10 +1662,13 @@
       setSingleGroup("notExchanged", f.notExchanged || "");
       setSingleGroup("salary", f.salary || "");
       setSingleGroup("jobHop", f.jobHopFrequency || ""); // 组名 jobHop → 键 jobHopFrequency
+      setSingleGroup("candidateListSource", f.candidateListSource || "recommend");
       setMultiGroup("school", f.school || []);
       setMultiGroup("jobIntent", f.jobIntent || []);
       setMultiGroup("degree", f.degree || []);
       setMultiGroup("experience", f.experience || []);
+      setMultiGroup("candidateActivityWhitelist", f.candidateActivityWhitelist || []);
+      applyCandidateListSourceState();
       fillKwField("cityKwField", "cityKwInput", f.expectCityWhitelist || []);
       fillKwField("positionKwField", "positionKwInput", f.expectPositionWhitelist || []);
 

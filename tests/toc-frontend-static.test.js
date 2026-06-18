@@ -1759,9 +1759,15 @@ test('TOC jobs filter modal persists the full recommend_filters set aligned with
   // 组名 jobHop → schema 键 jobHopFrequency 改名落实
   assert.match(jobs, /jobHopFrequency:\s*activeSingle\("jobHop"\)/);
   // 本地初筛 DOM→键映射保留既有 id；期望岗位是自由文本，保存时也要收集尚未按 Enter 的输入框草稿。
+  assert.match(jobs, /candidateListSource:\s*activeSingle\("candidateListSource"\)\s*\|\|\s*"recommend"/);
+  assert.match(jobs, /candidateActivityWhitelist:\s*activeMulti\("candidateActivityWhitelist"\)/);
   assert.match(jobs, /expectCityWhitelist:\s*kwTagTexts\("cityKwField"\)/);
   assert.match(jobs, /expectPositionWhitelist:\s*kwTagTexts\("positionKwField", "positionKwInput"\)/);
   assert.match(jobs, /listPrefilterLlmPrompt:\s*listPrompt\s*\?\s*listPrompt\.value\.trim\(\)/);
+  assert.match(jobs, /data-chip-group="candidateListSource"/);
+  assert.match(jobs, /data-chip-group="candidateActivityWhitelist"/);
+  assert.match(jobs, /applyCandidateListSourceState/);
+  assert.match(jobs, /最新不能勾选在线/);
 
   // 切换 A/B 职位时 hydrate 必须清空关键词输入框，避免 A 职位未提交草稿串到 B。
   assert.match(jobs, /clearKwField\("positionKwField", "positionKwInput"\)/);

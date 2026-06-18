@@ -3268,7 +3268,11 @@ function buildInspectRecommendListExpression({ limit = 10 }) {
         const text = trim(wrap.innerText || '');
 
         const name = trim(wrap.querySelector('.name-wrap .name')?.textContent);
-        const activeText = trim(wrap.querySelector('.name-wrap .active-text')?.textContent);
+        const onlineMarker = wrap.querySelector('.name-wrap .online-marker');
+        const online = Boolean(onlineMarker);
+        const activeText = online
+          ? '在线'
+          : trim(wrap.querySelector('.name-wrap .active-text')?.textContent);
         const salary = trim(wrap.querySelector('.salary-wrap span')?.textContent);
 
         // 性别走 svg use 的 xlink:href（icon-icon-man / icon-icon-women），无图标时留空。
@@ -3357,6 +3361,7 @@ function buildInspectRecommendListExpression({ limit = 10 }) {
           salary,
           gender,
           activeText,
+          online,
           age,        // 字符串形态："28岁" / "28-30岁" / ""
           ageNum,     // 数字形态:B 层 ageBelow/ageAbove 阈值用,无匹配 → null
           experience,

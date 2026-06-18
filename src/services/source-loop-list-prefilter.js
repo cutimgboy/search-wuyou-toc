@@ -36,6 +36,46 @@ function normalizeStringList(value) {
     .filter((v) => v !== '');
 }
 
+const CANDIDATE_ACTIVITY_VALUES = new Set(['在线', '刚刚活跃', '今日活跃']);
+
+function normalizeCandidateActivityWhitelist(value) {
+  return normalizeStringList(value)
+    .filter((v) => CANDIDATE_ACTIVITY_VALUES.has(v));
+}
+
+function pickCandidateActivity(candidate) {
+  if (candidate?.online === true) return '在线';
+  const activeText = typeof candidate?.activeText === 'string' ? candidate.activeText.trim() : '';
+  if (activeText === '在线') return '在线';
+  if (activeText === '刚刚活跃') return '刚刚活跃';
+  if (activeText === '今日活跃') return '今日活跃';
+  return activeText;
+}
+
+function evaluateActivityMatch(candidate, whitelist) {
+  if (!Array.isArray(whitelist) || whitelist.length === 0) {
+    return { ruled: false, matched: false, candidateActivity: '' };
+  }
+  const candidateActivity = pickCandidateActivity(candidate);
+  return {
+    ruled: true,
+    matched: candidateActivity !== '' && whitelist.includes(candidateActivity),
+    candidateActivity
+  };
+}
+
+function buildActivityRejectVerdict(activityMatch) {
+  return {
+    skip: true,
+    source: 'activity',
+    verdict: 'reject',
+    reason: 'activity_not_in_whitelist',
+    tagDetails: {
+      candidateActivity: activityMatch?.candidateActivity || ''
+    }
+  };
+}
+
 function pickExpectPosition(candidate) {
   if (!candidate || typeof candidate !== 'object') return '';
   if (isNonEmptyString(candidate.expectPosition)) return candidate.expectPosition;
@@ -267,6 +307,7 @@ async function evaluateListPrefilter({
 
   const cityWhitelist = normalizeStringList(config?.expectCityWhitelist);
   const positionWhitelist = normalizeStringList(config?.expectPositionWhitelist);
+  const activityWhitelist = normalizeCandidateActivityWhitelist(config?.candidateActivityWhitelist);
   const llmPrompt = isNonEmptyString(config?.llmPrompt) ? config.llmPrompt.trim() : '';
   const enterpriseKnowledge = isNonEmptyString(config?.enterpriseKnowledge)
     ? config.enterpriseKnowledge.trim()
@@ -274,10 +315,28 @@ async function evaluateListPrefilter({
 
   const anyConfigured = cityWhitelist.length > 0
     || positionWhitelist.length > 0
+    || activityWhitelist.length > 0
     || llmPrompt !== '';
 
   if (!anyConfigured) {
     return { skip: false, source: 'pass-through', verdict: 'pass', reason: 'disabled' };
+  }
+
+  const activityMatch = evaluateActivityMatch(candidate, activityWhitelist);
+  if (activityMatch.ruled && !activityMatch.matched) {
+    return buildActivityRejectVerdict(activityMatch);
+  }
+
+  if (activityMatch.ruled && cityWhitelist.length === 0 && positionWhitelist.length === 0 && !llmPrompt) {
+    return {
+      skip: false,
+      source: 'activity',
+      verdict: 'pass',
+      reason: 'activity_match',
+      tagDetails: {
+        candidateActivity: activityMatch.candidateActivity
+      }
+    };
   }
 
   const tagMatch = evaluateTagMatch(candidate, cityWhitelist, positionWhitelist);
@@ -479,6 +538,7 @@ async function evaluateListPrefilterPage({
     total: 0,
     tagPass: 0,
     tagCityReject: 0,
+    activityReject: 0,
     llmPass: 0,
     llmReject: 0,
     fallOpen: 0,
@@ -491,12 +551,14 @@ async function evaluateListPrefilterPage({
 
   const cityWhitelist = normalizeStringList(config?.expectCityWhitelist);
   const positionWhitelist = normalizeStringList(config?.expectPositionWhitelist);
+  const activityWhitelist = normalizeCandidateActivityWhitelist(config?.candidateActivityWhitelist);
   const llmPrompt = isNonEmptyString(config?.llmPrompt) ? config.llmPrompt.trim() : '';
   const enterpriseKnowledge = isNonEmptyString(config?.enterpriseKnowledge)
     ? config.enterpriseKnowledge.trim()
     : '';
   const anyConfigured = cityWhitelist.length > 0
     || positionWhitelist.length > 0
+    || activityWhitelist.length > 0
     || llmPrompt !== '';
 
   // 没有任何规则:所有候选人 pass-through, 不调 LLM
@@ -514,6 +576,23 @@ async function evaluateListPrefilterPage({
   for (const c of candidates) {
     if (!c?.geekId) { stats.skippedNoGeekId += 1; continue; }
     stats.total += 1;
+    const activityMatch = evaluateActivityMatch(c, activityWhitelist);
+    if (activityMatch.ruled && !activityMatch.matched) {
+      map.set(c.geekId, buildActivityRejectVerdict(activityMatch));
+      stats.activityReject += 1;
+      continue;
+    }
+    if (activityMatch.ruled && cityWhitelist.length === 0 && positionWhitelist.length === 0 && !llmPrompt) {
+      map.set(c.geekId, {
+        skip: false,
+        source: 'activity',
+        verdict: 'pass',
+        reason: 'activity_match',
+        tagDetails: { candidateActivity: activityMatch.candidateActivity }
+      });
+      stats.tagPass += 1;
+      continue;
+    }
     const tagMatch = evaluateTagMatch(c, cityWhitelist, positionWhitelist);
     if (tagMatch.ruled && tagMatch.matched) {
       map.set(c.geekId, {
