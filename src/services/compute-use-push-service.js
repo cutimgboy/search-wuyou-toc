@@ -141,8 +141,9 @@ class ComputeUsePushService {
       const response = await this.requestImpl(url, fetchOptions);
       if (!response.ok) {
         const text = await response.text().catch(() => '');
-        this.#logWarn(`${scene}_push_non_ok: status=${response.status} body=${text.slice(0, 200)}`);
-        return { ok: false, status: response.status, reason: 'non_ok_response' };
+        const responseBody = text.slice(0, 2000);
+        this.#logWarn(`${scene}_push_non_ok: status=${response.status} body=${responseBody.slice(0, 200)}`);
+        return { ok: false, status: response.status, reason: 'non_ok_response', responseBody };
       }
       let body = null;
       try { body = await response.json(); } catch (_) { body = null; }

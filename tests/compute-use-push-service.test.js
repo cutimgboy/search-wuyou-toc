@@ -320,6 +320,26 @@ test('push reports non-ok when API returns business error code', async () => {
   assert.equal(result.code, '120005');
 });
 
+test('push includes non-ok response body for external rejection diagnostics', async () => {
+  const fetchImpl = makeMockFetch({
+    ok: false,
+    status: 403,
+    text: '{"code":"FORBIDDEN","message":"tenant member forbidden"}'
+  });
+  const svc = baseService(fetchImpl);
+  const result = await svc.pushFollowupUpdate({
+    jobContext: { bossEncryptJobId: 'JD-001', userEmail: 'wangxiaohong@example.com' },
+    bossEncryptGeekId: 'geek-1',
+    candidateName: '张三',
+    phone: '13800138000'
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 403);
+  assert.equal(result.reason, 'non_ok_response');
+  assert.equal(result.responseBody, '{"code":"FORBIDDEN","message":"tenant member forbidden"}');
+});
+
 test('push treats OK business code as success', async () => {
   const fetchImpl = makeMockFetch({ ok: true, status: 200, code: 'OK' });
   const svc = baseService(fetchImpl);

@@ -1712,6 +1712,69 @@ test('FollowupLoopService passes plain uid to compute_use push when chat thread 
   assert.equal(pushes[0].resumePanel?.school, '清华大学');
 });
 
+test('FollowupLoopService records compute_use rejection response body for contact push diagnostics', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '李四', dataId: '456-0', index: 0, hasUnread: true, encryptUid: 'enc-uid-1' }
+    ],
+    threadStates: {
+      '456-0': {
+        ok: true,
+        threadOpen: true,
+        activeUid: 'enc-uid-1',
+        encryptUid: 'enc-uid-1',
+        uid: 546910300
+      }
+    },
+    contactExchangeStates: {
+      '456-0': {
+        ok: true,
+        phone: { found: true, collected: true, value: '13800138000' },
+        wechat: { found: false, collected: false, value: '' }
+      }
+    },
+    attachmentStates: {
+      '456-0': { ok: true, present: true, buttonEnabled: true, fileName: '李四.pdf' }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  const computeUsePushService = {
+    isEnabled() { return true; },
+    async pushFollowupUpdate() {
+      return {
+        ok: false,
+        status: 403,
+        reason: 'non_ok_response',
+        responseBody: '{"code":"FORBIDDEN","message":"tenant member forbidden"}'
+      };
+    }
+  };
+
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator(),
+    computeUsePushService,
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 3032, jobKey: '面点师傅（B0038011）_8eca6cad', mode: 'followup' });
+  assert.equal(result.ok, true);
+
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const warning = agentService.events.find((event) =>
+    event.eventType === 'followup_loop_warning'
+    && event.message.includes('compute-use push failed')
+  );
+  assert.ok(warning, 'should record compute-use failure warning');
+  assert.equal(warning.payload.status, 403);
+  assert.equal(warning.payload.reason, 'non_ok_response');
+  assert.equal(warning.payload.responseBody, '{"code":"FORBIDDEN","message":"tenant member forbidden"}');
+});
+
 test('FollowupLoopService waits briefly after successful resume download before closing preview', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [

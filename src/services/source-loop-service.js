@@ -2301,7 +2301,8 @@ class SourceLoopService {
                 status: result.status || null,
                 code: result.code || null,
                 message: result.message || null,
-                reason: result.reason || null
+                reason: result.reason || null,
+                responseBody: result.responseBody || null
               }
             }).catch(() => {});
           } else if (result && result.ok === true) {
