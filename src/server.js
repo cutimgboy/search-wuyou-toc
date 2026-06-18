@@ -4,6 +4,7 @@ if (typeof globalThis.WebSocket === 'undefined') {
 
 const { createApp } = require('./app');
 const { hasTocLlmConfig } = require('./services/llm-config');
+const { reloadTocPushSettings: applyTocPushSettings } = require('./services/cloud-push/toc-push-config-resolver');
 const { config } = require('./config');
 const { pool } = require('./db/pool');
 const { ensureDatabaseSchema } = require('./db/init');
@@ -110,84 +111,13 @@ async function getLlmEvaluator() {
 
 function resetLlmEvaluator() { _llmEvaluator = null; }
 
-function parseStoredSettingValue(key, value) {
-  let decoded = value;
-  try {
-    decoded = value == null ? null : JSON.parse(value);
-  } catch (_error) {
-    decoded = value;
-  }
-  return settingsCodec && typeof settingsCodec.decrypt === 'function'
-    ? settingsCodec.decrypt(key, decoded)
-    : decoded;
-}
-
-function normalizeDbBoolean(value, fallback = false) {
-  if (value === undefined || value === null || value === '') return fallback;
-  if (typeof value === 'boolean') return value;
-  if (typeof value === 'number') return value !== 0;
-  return /^(1|true|yes|on)$/i.test(String(value).trim());
-}
-
-function normalizeDbNumber(value, fallback) {
-  const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? number : fallback;
-}
-
-async function getTocPushSettings() {
-  if (!isSqlitePool(pool)) return {};
-  const keys = [
-    'data_upload_enabled',
-    'compute_use_push_enabled',
-    'compute_use_push_api_base',
-    'compute_use_push_path',
-    'compute_use_push_authorization',
-    'compute_use_push_tenant_uid',
-    'compute_use_push_member_uid',
-    'compute_use_push_user_uid',
-    'compute_use_push_member_data_scope',
-    'compute_use_push_timeout_ms',
-    'portal_ingest_push_enabled',
-    'portal_ingest_push_api_base',
-    'portal_ingest_push_host',
-    'portal_ingest_push_events_path',
-    'portal_ingest_push_authorization',
-    'portal_ingest_push_tenant_code',
-    'portal_ingest_push_timeout_ms'
-  ];
-  const result = await pool.query(
-    `select key, value from app_settings where key in (${keys.map((_, i) => `$${i + 1}`).join(',')})`,
-    keys
-  );
-  return Object.fromEntries(result.rows.map((row) => [row.key, parseStoredSettingValue(row.key, row.value)]));
-}
-
-async function reloadTocPushSettings() {
-  if (!isSqlitePool(pool)) return;
-  const saved = await getTocPushSettings();
-  const uploadEnabled = normalizeDbBoolean(
-    saved.data_upload_enabled,
-    false
-  );
-  computeUsePushService.configure({
-    enabled: uploadEnabled && normalizeDbBoolean(saved.compute_use_push_enabled, config.computeUsePushEnabled),
-    apiBase: saved.compute_use_push_api_base || config.computeUsePushApiBase,
-    path: saved.compute_use_push_path || config.computeUsePushPath,
-    authorization: saved.compute_use_push_authorization || config.computeUsePushAuthorization,
-    tenantUid: saved.compute_use_push_tenant_uid || config.computeUsePushTenantUid,
-    memberUid: saved.compute_use_push_member_uid || config.computeUsePushMemberUid,
-    userUid: saved.compute_use_push_user_uid || config.computeUsePushUserUid,
-    memberDataScope: saved.compute_use_push_member_data_scope || config.computeUsePushMemberDataScope,
-    timeoutMs: normalizeDbNumber(saved.compute_use_push_timeout_ms, config.computeUsePushTimeoutMs)
-  });
-  portalIngestPushService.configure({
-    enabled: uploadEnabled && normalizeDbBoolean(saved.portal_ingest_push_enabled, config.portalIngestPushEnabled),
-    apiBase: saved.portal_ingest_push_api_base || config.portalIngestPushApiBase,
-    eventsPath: saved.portal_ingest_push_events_path || config.portalIngestPushEventsPath,
-    authorization: saved.portal_ingest_push_authorization || config.portalIngestPushAuthorization,
-    tenantCode: saved.portal_ingest_push_tenant_code || config.portalIngestPushTenantCode,
-    host: saved.portal_ingest_push_host || config.portalIngestPushHost,
-    timeoutMs: normalizeDbNumber(saved.portal_ingest_push_timeout_ms, config.portalIngestPushTimeoutMs)
+function reloadTocPushSettings() {
+  return applyTocPushSettings({
+    pool,
+    config,
+    settingsCodec,
+    computeUsePushService,
+    portalIngestPushService
   });
 }
 

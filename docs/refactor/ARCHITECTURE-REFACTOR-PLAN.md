@@ -48,10 +48,12 @@
 
 **保留各自不合并**(语义不同,合并会破坏 parity):`resolveSourcingContext`(账号优先级:compute 先 userEmail,portal 先 externalAccountLogin)、`buildRequestId`(签名不同)、成功码判定(compute 接受 0/OK/SUCCESS,portal 仅 '0')。
 
-**留待本轮 review 后继续的 P3 余项(parity 风险更高,需先定方向)**:
-- `toc-push-config-resolver.js`:把 server.js 的 `getTocPushSettings`/`reloadTocPushSettings`(17 key 列表 + `data_upload_enabled` 总闸 && perService 的三段开关 + env→SQLite→saved||config 合并)收口为可测模块。它还牵连 server.js 的 `parseStoredSettingValue`/`normalizeDbBoolean`/`normalizeDbNumber`,且在热重载路径上。
-- `base-push-client.js` + `push-transport.js`:把 `#dispatch`/`#send` 骨架与传输层上提,让 compute-use 也获得 portal 的退避重试;需逐子类参数化保留各自成功码阈值与传输选择(`isPortalGatewayHttpsUrl`→undici/curl)。
-- `cloud-push/` 目录归并:把两个 service 文件移入该目录(需同步改 2 处测试 import,非断言改动)。
+### P3 执行记录(二)— config-resolver 已做,base-push-client 评估后不做
+**已做(零回归,串行全量 0 失败 + 新增 6 个 resolver 单测)**:新建 `src/services/cloud-push/toc-push-config-resolver.js`,把 server.js 的 `getTocPushSettings`/`reloadTocPushSettings` + `parseStoredSettingValue`(复用已抽的 `decodeSettingValue`)+ `normalizeDbBoolean`/`normalizeDbNumber`(经核实只被 push reload 用)整体收口。导出 `TOC_PUSH_SETTING_KEYS`(17 key 单点列表)+ `loadTocPushSettings` + `reloadTocPushSettings`。server.js 仅留一个瘦包装 `reloadTocPushSettings()` 注入 `{pool,config,settingsCodec,两个 service}`,调用点(startup + onTocSettingsChanged)不变。三段开关语义(总闸 && perService、saved 覆盖 env、saved 缺失回退 config、非 SQLite no-op)由新单测 `tests/toc-push-config-resolver.test.js` 守护。
+
+**`base-push-client` / `push-transport` — 评估后决定不做(避免过度设计)**:逐行对照两套服务,`#dispatch` 仅"上下文字段校验"一行不同,但 `#send` 差异显著:url 属性(path vs eventsPath)、X-Trace-Id(仅 compute)vs Host 头(仅 portal)、传输选择(compute 直用 requestImpl;portal `#resolveRequestImpl` 走 ipHttpsFetch)、成功码阈值(compute 0/OK/SUCCESS;portal 仅 '0')。`getDisabledReason`/`isConfigured`/构造函数也各不相同。强行抽 base class 需把整个 `#send`(私有)参数化,且 portal 传输选择不被字节级测试覆盖——收益小、parity 风险高,属设计文档明确反对的"过度设计"。真正的重复(payload-utils,150 行)已在 P3(一)消除。
+
+**仍推迟(后续)**:`cloud-push/` 目录归并(把两个 service 文件移入,需同步改 2 处测试 import)——纯位置调整,低优先。
 
 ---
 
