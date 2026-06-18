@@ -132,7 +132,9 @@ P0–P3 = 低风险地基 + 用户优先的云推送规范化;P5–P7 = 结构�
 
 ### P5 执行记录(增量分组,逐组提交;用户选定此打法)
 - **增量 1 — 鉴权门固化(安全敏感,先做)**:把 app.js 内联的 `app.use('/api', ...)` 登录门提取为 `src/middleware/toc-access-gate.js` 的 `createTocAccessGate(pool)`。行为**逐字保留**:豁免 `/auth/`、`/agent/`;SQLite(ToC)模式整体放行(访问控制交本地 PIN);其余要求 `req.user` 否则 401。新增 `tests/toc-access-gate.test.js`(4 例)锁定四条分支。串行全量 0 失败(1450 用例)。
-- **后续增量(待续)**:建 `http/create-app` + `routes/*.routes.js` Router 骨架与依赖注入管线;逐组迁移 handler(低风险组先行,建议序:runtime-state/dashboard/quota → toc → jobs/candidates/plans/agent → setup → admin/license/tunnel 走 legacy 条件挂载),逐组保 URL/method/状态码/reason 字符串不变 + 串行全量 0 失败。`isSqlitePool` 的 31 处 per-route `toc_sqlite_only` 守卫随各组迁移或留待 P7。
+- **增量 2 — 抽取 4 个最低风险组(workflow 测绘指导)**:先用 workflow 并行测绘全部 20 个路由组的依赖面/契约,综合出**统一 Router 工厂签名** `createXxxRouter(deps)`(`deps={services,pool,config,helpers}`,createApp 一处装配传同一引用)+ 共享 helper 上提清单 + 低风险优先迁移顺序。据此抽出首批 4 组到 `src/routes/`:`health.routes.js`、`task-lock.routes.js`、`quota.routes.js`、`dashboard.routes.js`。createApp 内定义一次 `routerDeps`,内联 handler 替换为 `app.use(mount, createXxxRouter(routerDeps))`,**path 剥前缀**、挂载顺序保持(/health 仍在鉴权门前)。handler 逐字搬、reason/状态码不变。
+- **测试门禁修正**:实测发现**串行也非 100% 确定**——`tests/api.test.js`(PG 集成)与 `toc-frontend-static` 偶发失败(每次用例不同、串行复跑即消失、**从不命中被改代码**)。务实门禁:串行全量跑,失败仅当满足"非被改代码 + 复跑消失"才判既有 flaky。本增量:串行复跑 2 次均 0 失败,4 组路由稳定通过。
+- **后续增量(待续,按测绘顺序)**:work-config → runtime-state(建 `_shared/runtime-state-resolve`)→ plans → resume-preview(建 `_shared/resume-files`)→ runs/schedules(建 `_shared/access`)→ candidates → agent → jobs → browser → auth → license → tunnel → setup → toc → admin。共享 helper 在首个用到的组迁移时上提到 `routes/_shared/`。`isSqlitePool` 的 per-route `toc_sqlite_only` 守卫随各组迁移。
 
 ---
 
