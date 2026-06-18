@@ -108,6 +108,29 @@ test('TOC Electron pages do not draw fake macOS traffic-light controls inside co
   assert.match(css, /grid-template-columns:\s*minmax\(0, 1fr\) auto minmax\(0, 1fr\)/);
 });
 
+test('TOC Electron pages do not depend on external Google Fonts during menu navigation', () => {
+  const appDir = path.resolve(__dirname, '..', 'public/toc-app');
+  const stack = [appDir];
+  const textFiles = [];
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const fullPath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+      } else if (/\.(html|css|js)$/.test(entry.name)) {
+        textFiles.push(fullPath);
+      }
+    }
+  }
+
+  for (const file of textFiles) {
+    const content = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(content, /fonts\.googleapis\.com|fonts\.gstatic\.com/, path.relative(appDir, file));
+  }
+});
+
 test('TOC SQLite app first launch is not blocked by the legacy enterprise license gate', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);

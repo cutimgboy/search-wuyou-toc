@@ -7,9 +7,9 @@
  *   1. Light as the native medium — near-white canvas (#FCFCFD), pure-white
  *      surfaces (#FFFFFF), near-black text (#0B0C0E). Hierarchy comes from
  *      hairline borders (rgba(11,12,14,0.08)) and luminance, not heavy shadow.
- *   2. Inter (cv01+ss03) at three weights — 400 read / 500 emphasize /
- *      590 announce. Negative tracking on headings, positive on ALL CAPS.
- *      Chinese falls back to PingFang SC / Microsoft YaHei.
+ *   2. System-first typography with optional locally installed Inter.
+ *      Negative tracking on headings, positive on ALL CAPS. Chinese falls
+ *      back to PingFang SC / Microsoft YaHei.
  *   3. One chromatic color: blue #2563EB (fills/CTA) and #1D4ED8 (text/links,
  *      to clear 4.5:1). Everything else is neutral. Semantic green/amber/red
  *      kept low-saturation, used only on status.
