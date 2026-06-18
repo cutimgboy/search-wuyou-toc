@@ -12,6 +12,7 @@ const { buildCandidateExportWorkbook } = require('./services/excel-candidate-exp
 const { assertSupportedUserRole } = require('./services/auth-service');
 const { createLoginRateLimit } = require('./middleware/login-rate-limit');
 const { createErrorHandler } = require('./middleware/error-handler');
+const { createTocAccessGate } = require('./middleware/toc-access-gate');
 const { createLoginAttemptTracker } = require('./services/login-attempt-tracker');
 const { randomCaptchaCode, renderCaptchaSvg, normalizeCaptchaInput } = require('./services/captcha');
 const {
@@ -1366,18 +1367,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
   // --- Require login for non-exempt API routes ---
   if (pool) {
-    app.use('/api', (req, res, next) => {
-      if (req.path.startsWith('/auth/') || req.path.startsWith('/agent/')) {
-        return next();
-      }
-      if (isSqlitePool(pool)) {
-        return next();
-      }
-      if (!req.user) {
-        return res.status(401).json({ error: 'unauthorized' });
-      }
-      next();
-    });
+    app.use('/api', createTocAccessGate(pool));
   }
 
   // --- TOC local app status/settings (single-user SQLite mode) ---

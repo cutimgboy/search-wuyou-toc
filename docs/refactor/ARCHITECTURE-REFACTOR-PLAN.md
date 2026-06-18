@@ -130,6 +130,10 @@ tests/  toc/ unit/ contract/ legacy/   # 分层 + package.json 分组脚本
 
 P0–P3 = 低风险地基 + 用户优先的云推送规范化;P5–P7 = 结构性零行为变更重构;P4/P8 = 高风险(正确性修复 / 风控敏感大拆分),独立决策。
 
+### P5 执行记录(增量分组,逐组提交;用户选定此打法)
+- **增量 1 — 鉴权门固化(安全敏感,先做)**:把 app.js 内联的 `app.use('/api', ...)` 登录门提取为 `src/middleware/toc-access-gate.js` 的 `createTocAccessGate(pool)`。行为**逐字保留**:豁免 `/auth/`、`/agent/`;SQLite(ToC)模式整体放行(访问控制交本地 PIN);其余要求 `req.user` 否则 401。新增 `tests/toc-access-gate.test.js`(4 例)锁定四条分支。串行全量 0 失败(1450 用例)。
+- **后续增量(待续)**:建 `http/create-app` + `routes/*.routes.js` Router 骨架与依赖注入管线;逐组迁移 handler(低风险组先行,建议序:runtime-state/dashboard/quota → toc → jobs/candidates/plans/agent → setup → admin/license/tunnel 走 legacy 条件挂载),逐组保 URL/method/状态码/reason 字符串不变 + 串行全量 0 失败。`isSqlitePool` 的 31 处 per-route `toc_sqlite_only` 守卫随各组迁移或留待 P7。
+
 ---
 
 ## 四、云端事件回传规范化设计(保留能力)
