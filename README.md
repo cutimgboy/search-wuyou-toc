@@ -1,120 +1,115 @@
-# Search BOSS — 寻源管理系统
+# Search BOSS ToC — 寻源助手桌面应用
 
-基于 Node.js / Express 的 BOSS 直聘寻源管理后端，通过 BOSS CLI + Chrome DevTools 驱动浏览器自动化完成候选人寻源、打招呼、简历获取等操作。
+这是从 `search-boss` 的 `toc-c-app-refactor` 分支拆出的独立 ToC 项目，面向本地桌面端交付。应用基于 Electron + Node.js / Express，使用 SQLite 作为本地数据源，并通过 BOSS CLI + Chrome DevTools 驱动已登录浏览器完成职位同步、候选人寻源、打招呼、跟进与数据导出等流程。
 
 ## 功能概述
 
-- 职位管理与寻源任务调度
-- BOSS CLI 自动驱动浏览器完成寻源流程
-- 候选人数据回写与状态跟踪
-- 管理后台 UI（`public/`）
-- PostgreSQL 持久化存储
+- Electron 桌面应用入口（`src/toc-app/`）
+- 本地 SQLite 数据存储与迁移
+- 职位、计划、候选人、跟进与运行事件管理
+- BOSS CLI 自动驱动本机 Chrome / BOSS 页面
+- ToC 静态界面（`public/toc-app/`）
+- macOS / Windows 打包配置（`electron-builder.toc.yml`）
 
 ## 技术栈
 
-- **运行时**: Node.js
-- **框架**: Express 5
-- **数据库**: PostgreSQL（pg）
-- **任务调度**: Graphile Worker
-- **浏览器自动化**: BOSS CLI + Chrome DevTools
-- **测试**: node:test + supertest
+- **运行时**：Node.js
+- **桌面端**：Electron
+- **服务端**：Express 5
+- **本地数据库**：SQLite（通过 `DATABASE_URL=sqlite:...`）
+- **浏览器自动化**：BOSS CLI + Chrome DevTools
+- **测试**：node:test + supertest
 
 ## 快速开始
 
 ```bash
-# 安装依赖
 npm install
 
-# 初始化数据库
-npm run db:setup
+# 启动 ToC 本地服务
+npm run toc:server
 
-# 导入基础数据
-npm run db:bootstrap-real
-
-# 启动服务
-npm start
+# 另开终端启动 Electron
+npm run toc:electron
 ```
 
-
-## 企业交付与升级
-
-客户交付包采用 Docker Compose + `install.sh`，详见 `DEPLOY.md`。关键约束：
-
-- 固定 `COMPOSE_PROJECT_NAME=search-boss`，避免同一包解压到不同目录后生成不同 Docker 资源。
-- PostgreSQL 数据用 Docker 具名卷 `<project>_pgdata`(由 Docker 管理属主,规避宿主 FS 属主不匹配);其余持久化数据放在 `data/`：`data/resumes/`、`data/license/`、`data/chrome-profile/`、`data/chrome-downloads/`。从旧版 `./data/postgres` 升级会自动迁移进卷。
-- 常用运维命令：`./install.sh setup`、`backup`、`restore DIR`、`upgrade`、`update-online VERSION`、`rollback DIR`、`doctor`。
-- 在线更新必须使用明确版本号；生产环境不要使用 `latest`。供应商发码、吊销、私钥签名和授权服务器管理能力不在客户包内。
-
-
-## 自动发布
-
-供应商发布新版本时优先使用 `publish.sh`，避免在授权服务器控制台手工填写版本号、镜像地址、离线包 URL 和 checksum：
+默认开发配置会使用：
 
 ```bash
-cp .env.publish.example .env.publish
-# 填写 IMAGE_REGISTRY、LICENSE_SERVER_URL、LICENSE_SERVER_ADMIN_TOKEN、DOWNLOAD_BASE_URL 等
-./publish.sh --version 1.0.1 --changelog "修复问题并优化升级流程"
+DATABASE_URL=sqlite:./data/search-boss-toc.sqlite
+AGENT_TOKEN=toc-local-dev
+BOSS_CDP_ENDPOINT=http://127.0.0.1:9223
+BOSS_CLI_ENABLED=true
+SOURCE_LOOP_ENABLED=true
 ```
 
-脚本会自动执行：测试与交付包构建、生成本地 `search-boss:<version>`、默认推送远程 `${IMAGE_REGISTRY}${IMAGE_REPOSITORY}:<version>`（例如 `prod-beijing-exbu-acr-registry.cn-beijing.cr.aliyuncs.com/provider/seeker:1.0.1`）、可选上传离线包，并调用 license-server 的 `/api/license-server/releases` 登记发布清单。客户侧只需要配置 `UPDATE_CHECK_URL` 和镜像仓库访问权限，即可在页面或命令行检查并升级。
+## 常用命令
 
-## 环境变量
+```bash
+# 全量测试
+npm test
 
-复制 `deploy.env.example` 并修改：
+# ToC 交付前检查
+npm run toc:preflight
 
-| 变量 | 说明 |
-|------|------|
-| `PORT` | 服务端口，默认 3000 |
-| `DATABASE_URL` | PostgreSQL 连接串 |
-| `SOURCE_DATABASE_URL` | 源数据库连接串 |
-| `AGENT_TOKEN` | Agent 鉴权令牌 |
-| `SEARCH_BOSS_API_BASE` | 本服务回调地址 |
-| `SEARCH_BOSS_AGENT_TOKEN` | Agent 回调令牌 |
+# macOS / 当前平台目录打包
+npm run toc:package:dir
+
+# 正式打包
+npm run toc:package
+
+# Windows 目录打包
+npm run toc:package:win:dir
+```
 
 ## 项目结构
 
-```
+```text
 src/
-  app.js            # Express 路由
-  server.js         # 启动入口
-  services/         # 业务逻辑
-  db/               # 数据库 schema 与连接池
-public/             # 管理后台静态页面
-scripts/            # 运维脚本与 Agent 回调 CLI
-tests/              # 测试用例
-docs/               # 部署文档与架构说明
+  app.js                  # Express 路由
+  server.js               # 本地服务入口
+  toc-app/                # Electron 入口与桌面端启动逻辑
+  services/               # ToC 业务服务、BOSS 自动化与数据编排
+  db/                     # SQLite/PostgreSQL 兼容连接与 schema
+public/
+  toc-app/                # ToC 桌面端静态界面
+scripts/
+  boss-cli.js             # BOSS 页面自动化 CLI
+  toc-*.js                # ToC 检查、探测、打包烟测脚本
+tests/
+  toc-*.test.js           # ToC 相关测试
+docs/
+  toc-*.md                # ToC 设计、交付与运行说明
+build-resources/          # Electron 图标与安装说明资源
 ```
 
-## 测试
+## 发布占位
+
+仓库仍保留历史企业发布脚本与对应回归测试。若后续 C 端项目需要复用旧发布链路，可在确认镜像仓库、授权服务器和下载地址后执行：
 
 ```bash
-npm test
+./publish.sh --version 1.0.1 --changelog "发布 C 端独立版本"
 ```
 
-## 管理角色与数据范围
+若新项目改用桌面端安装包发布，应另行收敛 `publish.sh`、`DEPLOY.md` 和相关测试。
 
-- `system_admin`：全局管理角色，可查看和维护全部部门、HR、BOSS 账号与浏览器实例。
-- `dept_admin`：部门管理员，只能看到自己部门下的 HR、BOSS 账号、浏览器实例、职位、候选人与任务执行记录。
-- `hr`：仅操作自己绑定的 HR 账号及其业务数据。
+## 独立仓库说明
 
-说明：
+本仓库拆分后以当前 ToC 代码线作为 `main`，默认不再跟原 B 端 / 企业部署主分支合流。若后续需要推送到新的 Git 远端：
 
-- `enterprise_admin` 已降级为**历史迁移角色**，当前后端不再允许创建或修改为该角色。
-- 管理后台中的 `dept_admin` 文案统一按“本部门 / 部门范围”表达，避免误导为全局可见。
+```bash
+git remote add origin <新的 ToC 项目仓库地址>
+git push -u origin main
+```
+
+## 注意事项
+
+- 不要提交本地运行数据：`data/`、`tmp/`、`release/`、浏览器 profile、cookie/session 等。
+- `BOSS_CDP_ENDPOINT` 指向的浏览器需要由用户本机启动并保持登录状态。
+- 自动化能力依赖第三方页面结构和风控策略，交付前应运行 `npm run toc:preflight` 与必要的真实环境探测。
 
 ## 免责声明
 
-本项目仅供学习和技术研究之用，**严禁用于任何商业用途或违反第三方平台服务条款的行为**。
-
-使用本软件即表示您理解并同意：
-
-1. 本项目涉及对第三方平台（BOSS 直聘）的浏览器自动化操作，使用者需自行确保操作符合该平台的用户协议及相关法律法规。
-2. 开发者**不对因使用本软件导致的任何账号封禁、数据丢失、法律纠纷或其他损失承担任何责任**。
-3. 使用者应在合法合规的前提下使用本工具，并对自身行为承担全部责任。
-4. 本项目不存储、不传输任何用户的平台登录凭证，所有自动化操作基于用户已登录的本地浏览器会话。
-5. 本软件按"原样"提供，不附带任何明示或暗示的担保，包括但不限于适销性、特定用途适用性的担保。
-
-**如果您不同意以上条款，请勿使用本软件。**
+本项目仅供学习和技术研究之用，使用者需自行确保操作符合第三方平台用户协议及相关法律法规。开发者不对因使用本软件导致的账号封禁、数据丢失、法律纠纷或其他损失承担责任。
 
 ## License
 
