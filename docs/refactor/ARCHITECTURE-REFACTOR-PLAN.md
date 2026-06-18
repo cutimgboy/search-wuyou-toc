@@ -40,8 +40,12 @@
 `server.js` 改为从 `./services/llm-config` 引入 `hasTocLlmConfig`、`app.js` 导出移除该符号 → **server.js↔app.js 概念环已断**。手术用带行号锚点断言的脚本完成(锚点不符即中止,未误删)。app.js 缩减 ~248 行。全量测试 0 失败(1435 用例)。
 
 **本阶段推迟项**:
-- **错误码映射表**:错误中间件 11 个分支里 3 个(`task_already_running`/`source_schedule_blocked`/`boss_auth_paused`)带动态字段,是 C 端 UI 契约响应。按测试策略"改行为前先补契约快照",留待补完快照后做,本轮不冒 parity 风险。
+- ~~**错误码映射表**~~ **已完成**(见下"P2 余项执行记录")。
 - 其余游离 helper(PIN、ToC 数据生命周期 `buildTocSqliteBackupFiles`/`wipeTocBusinessData`、Chrome 就绪薄封装等)**并入 P5**:P5 整体重构 app.js 时一并归位,避免现在抽、P5 再搬的双重劳动。
+
+### P2 余项执行记录 — 错误码映射表(先补快照再抽,零回归)
+**先补契约快照**:新增 `tests/error-handler.test.js`(5 组 13 例),对 11 个映射码 + 3 条兜底路径(code+status / statusCode+publicMessage / 500)断言**精确 status + body**,含 3 个动态分支(`task_already_running` 透传 holder、`source_schedule_blocked` 按 reason 切文案、`boss_auth_paused` 按 authState 切文案 + 透传账号字段)。先验证提取版与原中间件字节一致,再动 app.js。
+**再抽**:新增 `src/errors/error-code-map.js`(message→{status, body(error)},文案/字段顺序逐字保留)+ `src/middleware/error-handler.js`(`createErrorHandler()`)。app.js 末尾 118 行内联 if 链替换为 `app.use(createErrorHandler())`。app.js 再减 116 行(累计 5502→5386)。串行全量 0 失败(1446 用例)。
 
 ### P3 执行记录(云推送规范化,本轮交付去重)
 **已做(零行为变更,test:push 41/41 字节级全绿)**:新建 `src/services/cloud-push/push-payload-utils.js`,提取两套服务间**逐字重复**的 10 个无状态纯函数(`normalizeText`/`normalizePhone`/`normalizeTags`/`normalizeIdValue`/`formatDateTime`/`stripEmptyFields`/`buildAttachmentExtra`/`normalizeAuthorization`/`isPlaceholderConfigValue`/`hasUsableConfigValue`)。`compute-use-push-service` 与 `portal-ingest-push-service` 改 `require` 共享、删本地副本,`#normalizeAuthorization` 私有方法→共享函数。两套服务的**构造签名 / 公开方法 / requestImpl 注入接缝 / 返回结构 / 字节级请求形态全部不变**。手术用带行号锚点断言脚本完成。

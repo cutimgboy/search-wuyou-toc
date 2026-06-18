@@ -11,6 +11,7 @@ const { authMiddleware, requireRole, resolveHrScope, isSystemAdmin, isAdminRole 
 const { buildCandidateExportWorkbook } = require('./services/excel-candidate-export');
 const { assertSupportedUserRole } = require('./services/auth-service');
 const { createLoginRateLimit } = require('./middleware/login-rate-limit');
+const { createErrorHandler } = require('./middleware/error-handler');
 const { createLoginAttemptTracker } = require('./services/login-attempt-tracker');
 const { randomCaptchaCode, renderCaptchaSvg, normalizeCaptchaInput } = require('./services/captcha');
 const {
@@ -5157,124 +5158,7 @@ exec node tunnel-client.js --server "$SERVER_URL"
   });
   } // end of `if (services.tunnel)` — tunnel subsystem gate
 
-  app.use((error, _req, res, _next) => {
-    if (error.message === 'boss_encrypt_geek_id_missing') {
-      res.status(400).json({
-        error: 'boss_encrypt_geek_id_missing',
-        message: '候选人写入缺少 bossEncryptGeekId。'
-      });
-      return;
-    }
-
-    if (error.message === 'candidate_identifier_missing') {
-      res.status(400).json({
-        error: 'candidate_identifier_missing',
-        message: '候选人写入缺少 candidateId 或 bossEncryptGeekId。'
-      });
-      return;
-    }
-
-    if (error.message === 'job_key_required_for_geek_lookup') {
-      res.status(400).json({
-        error: 'job_key_required_for_geek_lookup',
-        message: '按 bossEncryptGeekId 写入消息、动作或附件时必须同时提供 jobKey。'
-      });
-      return;
-    }
-
-    if (error.message === 'nanobot_daily_limit_reached') {
-      res.status(503).json({
-        error: 'nanobot_daily_limit_reached',
-        message: '小聘AGENT 当日额度已用尽，未实际触发职位同步。'
-      });
-      return;
-    }
-
-    if (error.message === 'nanobot_provider_error') {
-      res.status(502).json({
-        error: 'nanobot_provider_error',
-        message: '小聘AGENT 调用上游模型失败，未实际触发职位同步。'
-      });
-      return;
-    }
-
-    if (error.message === 'task_already_running') {
-      res.status(409).json({
-        error: 'task_already_running',
-        message: '当前已有任务在执行，请等待完成后再试。',
-        holder: error.holder || null
-      });
-      return;
-    }
-
-    if (error.message === 'invalid_role') {
-      res.status(400).json({
-        error: 'invalid_role',
-        message: '不支持 legacy enterprise_admin 角色，请改用 dept_admin、system_admin 或 hr。'
-      });
-      return;
-    }
-
-    if (error.message === 'schedule_not_found') {
-      res.status(404).json({
-        error: 'schedule_not_found',
-        message: '未找到对应的自动化任务配置。'
-      });
-      return;
-    }
-
-    if (error.message === 'source_schedule_blocked') {
-      // 文案按权益类型区分:detail 页查看/下载墙(view/resume)沿用"沟通"会误导用户。
-      // reason 由 scheduler 从 sourceScheduleBlock.reason 透传(boss_chat/view/resume_quota_exhausted)。
-      const quotaLabel = error.reason === 'boss_view_quota_exhausted'
-        ? '查看候选人'
-        : error.reason === 'boss_resume_quota_exhausted'
-          ? '简历下载'
-          : '沟通';
-      res.status(409).json({
-        error: 'source_schedule_blocked',
-        reason: error.reason || 'boss_chat_quota_exhausted',
-        blockedUntil: error.blockedUntil || null,
-        message: `今日${quotaLabel}权益已达上限，source 寻源已暂停至次日，请勿重复手动触发。`
-      });
-      return;
-    }
-
-    if (error.message === 'boss_auth_paused') {
-      const stateLabel = error.authState === 'login_required'
-        ? '该 BOSS 账号当前需重新登录'
-        : (error.authState === 'verifying' ? '该 BOSS 账号当前需完成安全验证' : '该 BOSS 账号当前已暂停');
-      res.status(409).json({
-        error: 'boss_auth_paused',
-        authState: error.authState || null,
-        authReason: error.authReason || null,
-        bossAccountId: error.bossAccountId || null,
-        hrAccountId: error.hrAccountId || null,
-        message: `${stateLabel}。请 HR 在 Chrome 中重新登录 / 完成验证后，由管理员到"资源管理 → 浏览器实例"点击"标记已恢复"再触发任务。`
-      });
-      return;
-    }
-
-    if (error.code && error.status) {
-      res.status(error.status).json({
-        error: error.code,
-        message: error.message
-      });
-      return;
-    }
-
-    if (error.statusCode && error.publicMessage) {
-      res.status(error.statusCode).json({
-        error: error.message,
-        message: error.publicMessage
-      });
-      return;
-    }
-
-    res.status(500).json({
-      error: error.message
-    });
-  });
+  app.use(createErrorHandler());
 
   return app;
 }
