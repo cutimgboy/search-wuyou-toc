@@ -1758,10 +1758,13 @@ test('TOC jobs filter modal persists the full recommend_filters set aligned with
   assert.match(jobs, /hydrate:\s*hydrateRecommendFilters/);
   // 组名 jobHop → schema 键 jobHopFrequency 改名落实
   assert.match(jobs, /jobHopFrequency:\s*activeSingle\("jobHop"\)/);
-  // 本地初筛 DOM→键映射保留既有 id
+  // 本地初筛 DOM→键映射保留既有 id；期望岗位是自由文本，保存时也要收集尚未按 Enter 的输入框草稿。
   assert.match(jobs, /expectCityWhitelist:\s*kwTagTexts\("cityKwField"\)/);
-  assert.match(jobs, /expectPositionWhitelist:\s*kwTagTexts\("positionKwField"\)/);
+  assert.match(jobs, /expectPositionWhitelist:\s*kwTagTexts\("positionKwField", "positionKwInput"\)/);
   assert.match(jobs, /listPrefilterLlmPrompt:\s*listPrompt\s*\?\s*listPrompt\.value\.trim\(\)/);
+
+  // 切换 A/B 职位时 hydrate 必须清空关键词输入框，避免 A 职位未提交草稿串到 B。
+  assert.match(jobs, /clearKwField\("positionKwField", "positionKwInput"\)/);
 
   // toc-api 保存会 PATCH recommend-filters,且回填读 recommend_filters
   assert.match(apiScript, /\/recommend-filters/);

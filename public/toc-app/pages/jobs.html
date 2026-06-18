@@ -1498,10 +1498,10 @@
         .map(function (c) { return c.getAttribute("data-value") || ""; })
         .filter(function (v) { return v !== ""; });
     }
-    function kwTagTexts(fieldId) {
+    function kwTagTexts(fieldId, inputId) {
       var field = document.getElementById(fieldId);
       if (!field) return [];
-      return Array.from(field.querySelectorAll(".kw-tag")).map(function (tag) {
+      var values = Array.from(field.querySelectorAll(".kw-tag")).map(function (tag) {
         // tag 文本含尾部删除按钮,取首个文本节点
         var t = "";
         tag.childNodes.forEach(function (n) {
@@ -1509,6 +1509,12 @@
         });
         return t.trim();
       }).filter(Boolean);
+      if (inputId) {
+        var input = document.getElementById(inputId);
+        var draft = input && typeof input.value === "string" ? input.value.trim() : "";
+        if (draft && !values.includes(draft)) values.push(draft);
+      }
+      return values;
     }
 
     function collectRecommendFilters() {
@@ -1532,7 +1538,7 @@
         salary: activeSingle("salary"),
         experience: activeMulti("experience"),
         expectCityWhitelist: kwTagTexts("cityKwField"),
-        expectPositionWhitelist: kwTagTexts("positionKwField"),
+        expectPositionWhitelist: kwTagTexts("positionKwField", "positionKwInput"),
         listPrefilterLlmPrompt: listPrompt ? listPrompt.value.trim() : ""
       };
     }
@@ -1559,13 +1565,15 @@
         if (match) match.classList.add("is-active");
       });
     }
-    function clearKwField(fieldId) {
+    function clearKwField(fieldId, inputId) {
       var field = document.getElementById(fieldId);
       if (!field) return;
       field.querySelectorAll(".kw-tag").forEach(function (t) { t.remove(); });
+      var input = inputId ? document.getElementById(inputId) : field.querySelector("input");
+      if (input) input.value = "";
     }
     function fillKwField(fieldId, inputId, values) {
-      clearKwField(fieldId);
+      clearKwField(fieldId, inputId);
       var field = document.getElementById(fieldId);
       var input = document.getElementById(inputId);
       if (!field || !input) return;
@@ -1589,8 +1597,8 @@
       //    排除 actions / imageTriggers 组(走 sourcing_customization 独立 store,不归 recommend_filters)。
       document.querySelectorAll('[data-chip-group]:not([data-chip-group="actions"]):not([data-chip-group="imageTriggers"]) .chip.is-active')
         .forEach(function (c) { c.classList.remove("is-active"); });
-      clearKwField("cityKwField");
-      clearKwField("positionKwField");
+      clearKwField("cityKwField", "cityKwInput");
+      clearKwField("positionKwField", "positionKwInput");
       if (ageMinInput) ageMinInput.value = (f.ageMin == null ? d.ageMin : f.ageMin);
       if (ageMaxInput) ageMaxInput.value = (f.ageMax == null ? d.ageMax : f.ageMax);
       var listPrompt = document.getElementById("listLlmPrompt");
