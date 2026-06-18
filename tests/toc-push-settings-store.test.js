@@ -30,8 +30,8 @@ test('seeds hidden push defaults into SQLite and encrypts authorization values',
     assert.equal(settings.compute_use_push_enabled, DEFAULT_TOC_PUSH_CONFIG.computeUsePushEnabled);
     assert.equal(settings.compute_use_push_api_base, DEFAULT_TOC_PUSH_CONFIG.computeUsePushApiBase);
     assert.equal(settings.compute_use_push_path, DEFAULT_TOC_PUSH_CONFIG.computeUsePushPath);
-    assert.equal(settings.compute_use_push_tenant_uid, undefined);
-    assert.equal(settings.compute_use_push_member_uid, undefined);
+    assert.equal(settings.compute_use_push_tenant_uid, DEFAULT_TOC_PUSH_CONFIG.computeUsePushTenantUid);
+    assert.equal(settings.compute_use_push_member_uid, DEFAULT_TOC_PUSH_CONFIG.computeUsePushMemberUid);
     assert.equal(settings.compute_use_push_member_data_scope, DEFAULT_TOC_PUSH_CONFIG.computeUsePushMemberDataScope);
     assert.equal(settings.portal_ingest_push_enabled, true);
     assert.equal(settings.portal_ingest_push_api_base, DEFAULT_TOC_PUSH_CONFIG.portalIngestPushApiBase);
