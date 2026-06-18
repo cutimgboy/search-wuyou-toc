@@ -2,7 +2,8 @@ if (typeof globalThis.WebSocket === 'undefined') {
   globalThis.WebSocket = require('ws');
 }
 
-const { createApp, hasTocLlmConfig } = require('./app');
+const { createApp } = require('./app');
+const { hasTocLlmConfig } = require('./services/llm-config');
 const { config } = require('./config');
 const { pool } = require('./db/pool');
 const { ensureDatabaseSchema } = require('./db/init');

@@ -27,6 +27,19 @@
 
 **已知既有 flaky(非本次引入)**:`tests/toc-setup-flow-sqlite.test.js` 的 `TOC boss-login finish rejects a still-open BOSS login page` 在**全量套件并发下偶发失败**(单独跑该文件 3/3 全绿),属测试隔离竞态。每阶段门禁以"该用例单跑绿 + 全量复跑无新增失败"为准。
 
+### P2 执行记录(收敛为纯搬迁,错误码表推迟)
+依赖分析发现 `hasTocLlmConfig` 依赖设置组 helper(`getAppSetting`/`decodeRuntimeConfigValue`),二者是一个内聚簇,故**一起抽**。新增 4 个模块,函数体逐字搬迁、签名不变、调用点经 `require` 同名回注:
+- `src/utils/strings.js` ← `normalizeNonEmptyString`(通用纯函数)
+- `src/errors/app-error.js` ← `createPublicError`(将来错误码表的归属地)
+- `src/services/app-settings-store.js` ← 11 个 app_settings/system_config 编解码读写函数
+- `src/services/llm-config.js` ← `hasCompleteLlmConfig`/`hasTocLlmConfig`/`buildOpenAiCompatibleChatCompletionsUrl`/`testOpenAiCompatibleLlmConnection`
+
+`server.js` 改为从 `./services/llm-config` 引入 `hasTocLlmConfig`、`app.js` 导出移除该符号 → **server.js↔app.js 概念环已断**。手术用带行号锚点断言的脚本完成(锚点不符即中止,未误删)。app.js 缩减 ~248 行。全量测试 0 失败(1435 用例)。
+
+**本阶段推迟项**:
+- **错误码映射表**:错误中间件 11 个分支里 3 个(`task_already_running`/`source_schedule_blocked`/`boss_auth_paused`)带动态字段,是 C 端 UI 契约响应。按测试策略"改行为前先补契约快照",留待补完快照后做,本轮不冒 parity 风险。
+- 其余游离 helper(PIN、ToC 数据生命周期 `buildTocSqliteBackupFiles`/`wipeTocBusinessData`、Chrome 就绪薄封装等)**并入 P5**:P5 整体重构 app.js 时一并归位,避免现在抽、P5 再搬的双重劳动。
+
 ---
 
 ## 一、当前架构诊断

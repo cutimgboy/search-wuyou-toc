@@ -23,13 +23,28 @@ const {
   isSignedLicenseInput
 } = require('./services/license-activation-client');
 const { UpdateService } = require('./services/update-service');
-const { buildChatCompletionsRequestBody } = require('./services/llm-evaluator');
 const { buildZipArchive } = require('./services/zip-builder');
 const { JobFollowupImageStore } = require('./services/job-followup-image-store');
+const { createSecureSettingsCodec } = require('./services/secure-settings-codec');
+const { normalizeNonEmptyString } = require('./utils/strings');
 const {
-  createSecureSettingsCodec,
-  isSensitiveSettingKey
-} = require('./services/secure-settings-codec');
+  decodeAppSettings,
+  isHiddenAppSettingKey,
+  decodePublicAppSettings,
+  decodeSettingValue,
+  encodeSettingValue,
+  decodeRuntimeConfigValue,
+  encodeRuntimeConfigValue,
+  getAppSetting,
+  setAppSetting,
+  mapTocRuntimeSetting,
+  setRuntimeConfig
+} = require('./services/app-settings-store');
+const {
+  hasCompleteLlmConfig,
+  hasTocLlmConfig,
+  testOpenAiCompatibleLlmConnection
+} = require('./services/llm-config');
 const { sanitizePayloadByTaskType } = require('../public/automation-schedule-ux');
 const { cdpFetch } = require('./services/cdp-fetch');
 const { TocBrowserReadinessService, readBossLoginStatus: readTocBrowserLoginStatus } = require('./services/toc-browser-readiness-service');
@@ -203,33 +218,6 @@ function rejectLegacyRole(res, role) {
   return res.status(400).json(invalidRolePayload(role));
 }
 
-function decodeAppSettings(rows = []) {
-  const settings = {};
-  for (const row of rows) {
-    if (!row || !row.key) continue;
-    try {
-      settings[row.key] = row.value == null ? null : JSON.parse(row.value);
-    } catch (_error) {
-      settings[row.key] = row.value;
-    }
-  }
-  return settings;
-}
-
-function isHiddenAppSettingKey(key) {
-  const value = String(key || '');
-  return isSensitiveSettingKey(value)
-    || value.startsWith('compute_use_push_')
-    || value.startsWith('portal_ingest_push_');
-}
-
-function decodePublicAppSettings(rows = []) {
-  return Object.fromEntries(
-    Object.entries(decodeAppSettings(rows))
-      .filter(([key]) => !isHiddenAppSettingKey(key))
-  );
-}
-
 function normalizeInboxDrainLimit(value, fallback = 3) {
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) return fallback;
@@ -244,212 +232,6 @@ function normalizePin(value) {
 function createPinHash(pin, { salt = crypto.randomBytes(16).toString('hex'), iterations = 120000 } = {}) {
   const hash = crypto.pbkdf2Sync(pin, salt, iterations, 32, 'sha256').toString('hex');
   return { hash, salt, iterations };
-}
-
-function decodeSettingValue(key, value, settingsCodec) {
-  let decoded = value;
-  try {
-    decoded = value == null ? null : JSON.parse(value);
-  } catch (_error) {
-    decoded = value;
-  }
-  if (settingsCodec && typeof settingsCodec.decrypt === 'function') {
-    return settingsCodec.decrypt(key, decoded);
-  }
-  return decoded;
-}
-
-function encodeSettingValue(key, value, settingsCodec) {
-  const stored = settingsCodec && typeof settingsCodec.encrypt === 'function'
-    ? settingsCodec.encrypt(key, value)
-    : value;
-  return JSON.stringify(stored);
-}
-
-function decodeRuntimeConfigValue(key, value, settingsCodec) {
-  if (settingsCodec && typeof settingsCodec.decrypt === 'function') {
-    return settingsCodec.decrypt(key, value);
-  }
-  return value;
-}
-
-function encodeRuntimeConfigValue(key, value, settingsCodec) {
-  const normalized = value == null ? '' : String(value);
-  if (settingsCodec && typeof settingsCodec.encrypt === 'function') {
-    return settingsCodec.encrypt(key, normalized);
-  }
-  return normalized;
-}
-
-async function getAppSetting(pool, key, settingsCodec = null) {
-  const result = await pool.query('select value from app_settings where key = $1 limit 1', [key]);
-  if (!result.rows[0]) return null;
-  return decodeSettingValue(key, result.rows[0].value, settingsCodec);
-}
-
-async function setAppSetting(pool, key, value, settingsCodec = null) {
-  await pool.query(
-    `insert into app_settings (key, value, updated_at)
-     values ($1, $2, current_timestamp)
-     on conflict (key) do update
-       set value = excluded.value,
-           updated_at = current_timestamp`,
-    [key, encodeSettingValue(key, value, settingsCodec)]
-  );
-}
-
-function mapTocRuntimeSetting(key, value) {
-  const runtimeKeyMap = {
-    llm_base_url: 'llm_api_base',
-    llm_api_base: 'llm_api_base',
-    llm_api_key: 'llm_api_key',
-    llm_model: 'llm_model',
-    compute_use_push_authorization: 'compute_use_push_authorization',
-    portal_ingest_push_authorization: 'portal_ingest_push_authorization'
-  };
-  const runtimeKey = runtimeKeyMap[key];
-  if (!runtimeKey) return null;
-  const normalizedValue = typeof value === 'string' ? value.trim() : value;
-  return { key: runtimeKey, value: normalizedValue };
-}
-
-async function setRuntimeConfig(pool, key, value, settingsCodec = null) {
-  await pool.query(
-    `insert into system_config (key, value, updated_at)
-     values ($1, $2, current_timestamp)
-     on conflict (key) do update
-       set value = excluded.value,
-           updated_at = current_timestamp`,
-    [key, encodeRuntimeConfigValue(key, value, settingsCodec)]
-  );
-}
-
-function createPublicError(code, message, status) {
-  return Object.assign(new Error(message), { code, status });
-}
-
-function normalizeNonEmptyString(value) {
-  const text = typeof value === 'string' ? value.trim() : '';
-  return text || null;
-}
-
-function hasCompleteLlmConfig(values = {}) {
-  return Boolean(
-    normalizeNonEmptyString(values.apiBase)
-    && normalizeNonEmptyString(values.apiKey)
-    && normalizeNonEmptyString(values.model)
-  );
-}
-
-async function hasTocLlmConfig({ pool, config = {}, settingsCodec = createSecureSettingsCodec() } = {}) {
-  if (hasCompleteLlmConfig({
-    apiBase: config.llmApiBase,
-    apiKey: config.llmApiKey,
-    model: config.llmModel
-  })) {
-    return true;
-  }
-
-  if (!pool?.query) return false;
-
-  try {
-    const result = await pool.query(
-      "select key, value from system_config where key in ('llm_api_base','llm_api_key','llm_model')"
-    );
-    const runtimeConfig = Object.fromEntries(result.rows.map((row) => [
-      row.key,
-      decodeRuntimeConfigValue(row.key, row.value, settingsCodec)
-    ]));
-    if (hasCompleteLlmConfig({
-      apiBase: runtimeConfig.llm_api_base,
-      apiKey: runtimeConfig.llm_api_key,
-      model: runtimeConfig.llm_model
-    })) {
-      return true;
-    }
-  } catch (_error) {}
-
-  try {
-    const [savedBase, savedKey, savedModel] = await Promise.all([
-      getAppSetting(pool, 'llm_base_url', settingsCodec),
-      getAppSetting(pool, 'llm_api_key', settingsCodec),
-      getAppSetting(pool, 'llm_model', settingsCodec)
-    ]);
-    return hasCompleteLlmConfig({
-      apiBase: savedBase,
-      apiKey: savedKey,
-      model: savedModel
-    });
-  } catch (_error) {
-    return false;
-  }
-}
-
-function buildOpenAiCompatibleChatCompletionsUrl(apiBase) {
-  const url = new URL(apiBase);
-  const pathName = url.pathname.replace(/\/+$/, '');
-  if (!/\/chat\/completions$/i.test(pathName)) {
-    url.pathname = `${pathName || ''}/chat/completions`;
-  }
-  url.search = '';
-  return url.toString();
-}
-
-async function testOpenAiCompatibleLlmConnection({ apiBase, apiKey, model, fetchImpl = global.fetch }) {
-  if (!fetchImpl) {
-    throw createPublicError('llm_fetch_unavailable', '当前运行时不支持 fetch，无法测试 LLM 连通性。', 500);
-  }
-
-  let url;
-  try {
-    url = buildOpenAiCompatibleChatCompletionsUrl(apiBase);
-  } catch (_error) {
-    throw createPublicError('invalid_llm_api_base', 'LLM 接口地址格式不正确。', 400);
-  }
-
-  const started = Date.now();
-  const controller = typeof AbortController === 'function' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
-  let response;
-  try {
-    response = await fetchImpl(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`
-      },
-      body: JSON.stringify(buildChatCompletionsRequestBody({
-        apiBase,
-        model,
-        messages: [{ role: 'user', content: 'ping' }],
-        maxTokens: 1,
-        temperature: 0
-      })),
-      signal: controller?.signal
-    });
-  } catch (error) {
-    if (error.name === 'AbortError') {
-      throw createPublicError('llm_test_timeout', 'LLM 连通性测试超时。', 504);
-    }
-    throw createPublicError('llm_test_failed', `LLM 连通性测试失败：${error.message}`, 502);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-
-  if (!response.ok) {
-    let text = '';
-    try { text = await response.text(); } catch {}
-    throw createPublicError('llm_test_failed', `LLM 连通性测试失败：${response.status}${text ? ` ${text.slice(0, 200)}` : ''}`, 502);
-  }
-
-  let payload = {};
-  try { payload = await response.json(); } catch {}
-  return {
-    ok: true,
-    model: payload.model || model,
-    latencyMs: Date.now() - started,
-    endpoint: url
-  };
 }
 
 async function getLocalPinRecord(pool) {
@@ -5716,6 +5498,5 @@ function buildAttachmentDisposition(fileName, fallbackName) {
 }
 
 module.exports = {
-  createApp,
-  hasTocLlmConfig
+  createApp
 };
