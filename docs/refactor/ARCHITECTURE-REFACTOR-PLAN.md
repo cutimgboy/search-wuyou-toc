@@ -16,6 +16,17 @@
 - **明文凭证清理本轮跳过** —— 用户选择"暂不动,只标注待确认"(见第七节)。P3 规范化云推送时**不碰** `toc-push-settings-store` 的 token。
 - 务实调整:`tests/` 物理分目录(toc/unit/contract/legacy)churn 大且会断 `require('../src')` 相对路径,**改为 npm 脚本逻辑分组**(`test:push` / `test:toc` / `test:loops`),全量 `test` 仍是每阶段硬门禁。
 
+### P1 执行记录(caller 复核后收敛)
+逐个 grep 复核后,分析里列的"死代码"**大多仍被引用,非干净删除**。本轮只删了 3 个 require 图确认的 **test-only** 模块 + 其测试(共 6 文件):`boss-workflows/{chat,recommend}-workflow.js`、`nanobot-runner.js`。删后全量测试 0 失败(1435 用例)。
+
+**推迟项(需改生产代码或 dev 脚本,留待复核/后续阶段)**:
+- `nanobot-execution-service.js` + `prompt-contract-builder.js`:被 `agent-service.js`(生产)require。已证实 `server.js` 不传 `nanobotRunner` → 恒 null → `agent-service.js:2630/2668/2688` 守卫短路、nanobot 执行路径 inert。**可移除但需编辑 3000 行的 agent-service god-object**,建议并入 P8(拆 agent-service)或单独小步复核。
+- `bootstrap-service.js`(被 `scripts/bootstrap-real-data.js` + `db:bootstrap-real` 命令引用)、`execution-export-service.js`(被 `scripts/export-job-execution-data.js` + `db:export-job-execution` 命令引用):是 dev/PG 脚本依赖,删它须连脚本与 package.json 命令一起处理,本轮不动。
+- `db/migrations/*.sql`(PG schema):被 PG 模式 `db/init` 与 `db.test.js`(读文件路径)引用,移到 legacy 会断 db.test,推迟。
+- `captcha.js` 移出 services/:被 `app.js` 的 `/api/auth/captcha` 引用;P5 拆 auth 路由时一并归位,避免现在孤立改 app.js。
+
+**已知既有 flaky(非本次引入)**:`tests/toc-setup-flow-sqlite.test.js` 的 `TOC boss-login finish rejects a still-open BOSS login page` 在**全量套件并发下偶发失败**(单独跑该文件 3/3 全绿),属测试隔离竞态。每阶段门禁以"该用例单跑绿 + 全量复跑无新增失败"为准。
+
 ---
 
 ## 一、当前架构诊断
