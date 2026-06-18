@@ -1,24 +1,21 @@
 const { ipHttpsFetch, isPortalGatewayHttpsUrl } = require('./ip-https-fetch');
+const {
+  normalizePhone,
+  normalizeText,
+  normalizeTags,
+  normalizeIdValue,
+  formatDateTime,
+  stripEmptyFields,
+  buildAttachmentExtra,
+  normalizeAuthorization,
+  isPlaceholderConfigValue,
+  hasUsableConfigValue
+} = require('./cloud-push/push-payload-utils');
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_SOURCE_LABEL = 'Boss直聘';
 const DEFAULT_SOURCE_CODE = 'boss_zhipin';
 const DEFAULT_CHANNEL_CODE = 'boss_app';
-
-
-function isPlaceholderConfigValue(value) {
-  const text = String(value || '').trim().toLowerCase();
-  if (!text) return false;
-  return text.includes('replace-me')
-    || text.includes('replace-with-')
-    || text.includes('your-')
-    || text.includes('请替换');
-}
-
-function hasUsableConfigValue(value) {
-  const text = String(value || '').trim();
-  return Boolean(text) && !isPlaceholderConfigValue(text);
-}
 
 // Portal /open/sourcing-events 推送服务。与老智聊 ComputeUsePushService 并行,
 // 单 endpoint 承接打招呼 + 拿到联系方式两类事件:
@@ -137,7 +134,7 @@ class PortalIngestPushService {
     const url = `${this.apiBase}${this.eventsPath}`;
     const headers = {
       'Content-Type': 'application/json',
-      'Authorization': this.#normalizeAuthorization(this.authorization)
+      'Authorization': normalizeAuthorization(this.authorization)
     };
     // 网关按 HTTP Host 头路由到对应租户后端;IP 直连缺它会落到默认 server 并回 401。
     // 走全局 fetch(域名 apiBase)时 Host 是 forbidden header 会被忽略,无副作用。
@@ -189,13 +186,6 @@ class PortalIngestPushService {
       return ipHttpsFetch;
     }
     return this.requestImpl;
-  }
-
-  #normalizeAuthorization(value) {
-    const trimmed = String(value || '').trim();
-    if (!trimmed) return '';
-    if (/^bearer\s+/i.test(trimmed)) return trimmed;
-    return `Bearer ${trimmed}`;
   }
 
   #logWarn(message) {
@@ -477,73 +467,6 @@ function buildRequestId({ scene, externalPositionCode, bossEncryptGeekId, contac
     normalizeText(bossEncryptGeekId),
     normalizeText(contactKey)
   ].filter(Boolean).join(':');
-}
-
-function normalizePhone(value) {
-  return normalizeText(value).replace(/\D/g, '');
-}
-
-function buildAttachmentExtra(attachment, occurredAt) {
-  if (!attachment || !attachment.fileName) return null;
-  return stripEmptyFields({
-    file_name: attachment.fileName,
-    url: attachment.url || '',
-    upload_time: formatDateTime(attachment.uploadTime || occurredAt || new Date()),
-    file_type: attachment.fileType || 'application/pdf'
-  });
-}
-
-function normalizeText(value) {
-  if (typeof value !== 'string') return '';
-  return value.trim();
-}
-
-// BOSS 卡片标签(「同事聊过」等)原样透传;空数组返回 undefined 让 stripEmptyFields 丢弃。
-function normalizeTags(value) {
-  if (!Array.isArray(value)) return undefined;
-  const tags = value.map((t) => normalizeText(String(t || ''))).filter(Boolean);
-  return tags.length ? tags : undefined;
-}
-
-function normalizeIdValue(value) {
-  if (value === undefined || value === null) return '';
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? String(value) : '';
-  }
-  if (typeof value === 'string') {
-    return value.trim();
-  }
-  return '';
-}
-
-function formatDateTime(value) {
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return typeof value === 'string' ? value.trim() : '';
-  }
-
-  const formatter = new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'Asia/Shanghai',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false
-  });
-
-  return formatter.format(date).replace(',', '');
-}
-
-function stripEmptyFields(obj) {
-  const result = {};
-  for (const [key, value] of Object.entries(obj || {})) {
-    if (value === undefined || value === null) continue;
-    if (typeof value === 'string' && value.trim() === '') continue;
-    result[key] = value;
-  }
-  return result;
 }
 
 module.exports = {

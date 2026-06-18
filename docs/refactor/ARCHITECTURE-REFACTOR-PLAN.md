@@ -40,6 +40,16 @@
 - **错误码映射表**:错误中间件 11 个分支里 3 个(`task_already_running`/`source_schedule_blocked`/`boss_auth_paused`)带动态字段,是 C 端 UI 契约响应。按测试策略"改行为前先补契约快照",留待补完快照后做,本轮不冒 parity 风险。
 - 其余游离 helper(PIN、ToC 数据生命周期 `buildTocSqliteBackupFiles`/`wipeTocBusinessData`、Chrome 就绪薄封装等)**并入 P5**:P5 整体重构 app.js 时一并归位,避免现在抽、P5 再搬的双重劳动。
 
+### P3 执行记录(云推送规范化,本轮交付去重)
+**已做(零行为变更,test:push 41/41 字节级全绿)**:新建 `src/services/cloud-push/push-payload-utils.js`,提取两套服务间**逐字重复**的 10 个无状态纯函数(`normalizeText`/`normalizePhone`/`normalizeTags`/`normalizeIdValue`/`formatDateTime`/`stripEmptyFields`/`buildAttachmentExtra`/`normalizeAuthorization`/`isPlaceholderConfigValue`/`hasUsableConfigValue`)。`compute-use-push-service` 与 `portal-ingest-push-service` 改 `require` 共享、删本地副本,`#normalizeAuthorization` 私有方法→共享函数。两套服务的**构造签名 / 公开方法 / requestImpl 注入接缝 / 返回结构 / 字节级请求形态全部不变**。手术用带行号锚点断言脚本完成。
+
+**保留各自不合并**(语义不同,合并会破坏 parity):`resolveSourcingContext`(账号优先级:compute 先 userEmail,portal 先 externalAccountLogin)、`buildRequestId`(签名不同)、成功码判定(compute 接受 0/OK/SUCCESS,portal 仅 '0')。
+
+**留待本轮 review 后继续的 P3 余项(parity 风险更高,需先定方向)**:
+- `toc-push-config-resolver.js`:把 server.js 的 `getTocPushSettings`/`reloadTocPushSettings`(17 key 列表 + `data_upload_enabled` 总闸 && perService 的三段开关 + env→SQLite→saved||config 合并)收口为可测模块。它还牵连 server.js 的 `parseStoredSettingValue`/`normalizeDbBoolean`/`normalizeDbNumber`,且在热重载路径上。
+- `base-push-client.js` + `push-transport.js`:把 `#dispatch`/`#send` 骨架与传输层上提,让 compute-use 也获得 portal 的退避重试;需逐子类参数化保留各自成功码阈值与传输选择(`isPortalGatewayHttpsUrl`→undici/curl)。
+- `cloud-push/` 目录归并:把两个 service 文件移入该目录(需同步改 2 处测试 import,非断言改动)。
+
 ---
 
 ## 一、当前架构诊断

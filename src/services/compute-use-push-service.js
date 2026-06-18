@@ -1,22 +1,20 @@
+const {
+  normalizePhone,
+  normalizeText,
+  normalizeTags,
+  normalizeIdValue,
+  formatDateTime,
+  stripEmptyFields,
+  buildAttachmentExtra,
+  normalizeAuthorization,
+  isPlaceholderConfigValue,
+  hasUsableConfigValue
+} = require('./cloud-push/push-payload-utils');
+
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_SOURCE_LABEL = 'Boss直聘';
 const DEFAULT_SOURCE_CODE = 'boss_zhipin';
 const DEFAULT_CHANNEL_CODE = 'boss_app';
-
-
-function isPlaceholderConfigValue(value) {
-  const text = String(value || '').trim().toLowerCase();
-  if (!text) return false;
-  return text.includes('replace-me')
-    || text.includes('replace-with-')
-    || text.includes('your-')
-    || text.includes('请替换');
-}
-
-function hasUsableConfigValue(value) {
-  const text = String(value || '').trim();
-  return Boolean(text) && !isPlaceholderConfigValue(text);
-}
 
 class ComputeUsePushService {
   constructor({
@@ -120,7 +118,7 @@ class ComputeUsePushService {
     const url = `${this.apiBase}${this.path}`;
     const headers = {
       'Content-Type': 'application/json',
-      'Authorization': this.#normalizeAuthorization(this.authorization)
+      'Authorization': normalizeAuthorization(this.authorization)
     };
     if (payload.request_id) {
       // request_id 拼了寻源账号名/职位名等中文,而 HTTP header 仅允许 ByteString(Latin-1),
@@ -161,13 +159,6 @@ class ComputeUsePushService {
       this.#logWarn(`${scene}_push_request_failed: ${error.message}`);
       return { ok: false, reason: `request_failed:${error.message}` };
     }
-  }
-
-  #normalizeAuthorization(value) {
-    const trimmed = String(value || '').trim();
-    if (!trimmed) return '';
-    if (/^bearer\s+/i.test(trimmed)) return trimmed;
-    return `Bearer ${trimmed}`;
   }
 
   #logWarn(message) {
@@ -296,77 +287,12 @@ function buildRequestId({ scene, sourcingAccount, sourcingJobCode, bossEncryptGe
   ].filter(Boolean).join(':');
 }
 
-function normalizePhone(value) {
-  return normalizeText(value).replace(/\D/g, '');
-}
-
-function buildAttachmentExtra(attachment, occurredAt) {
-  if (!attachment || !attachment.fileName) return null;
-  return stripEmptyFields({
-    file_name: attachment.fileName,
-    url: attachment.url || '',
-    upload_time: formatDateTime(attachment.uploadTime || occurredAt || new Date()),
-    file_type: attachment.fileType || 'application/pdf'
-  });
-}
-
-function normalizeText(value) {
-  if (typeof value !== 'string') return '';
-  return value.trim();
-}
-
-// BOSS 卡片标签(「同事聊过」等)原样透传;空数组返回 undefined 让 stripEmptyFields 丢弃。
-function normalizeTags(value) {
-  if (!Array.isArray(value)) return undefined;
-  const tags = value.map((t) => normalizeText(String(t || ''))).filter(Boolean);
-  return tags.length ? tags : undefined;
-}
-
-function normalizeIdValue(value) {
-  if (value === undefined || value === null) return '';
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? String(value) : '';
-  }
-  if (typeof value === 'string') {
-    return value.trim();
-  }
-  return '';
-}
-
-function formatDateTime(value) {
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return typeof value === 'string' ? value.trim() : '';
-  }
-
-  const formatter = new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'Asia/Shanghai',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false
-  });
-
-  return formatter.format(date).replace(',', '');
-}
 
 function isSuccessfulBusinessCode(code) {
   const normalized = String(code ?? '').trim().toUpperCase();
   return normalized === '0' || normalized === 'OK' || normalized === 'SUCCESS';
 }
 
-function stripEmptyFields(obj) {
-  const result = {};
-  for (const [key, value] of Object.entries(obj || {})) {
-    if (value === undefined || value === null) continue;
-    if (typeof value === 'string' && value.trim() === '') continue;
-    result[key] = value;
-  }
-  return result;
-}
 
 module.exports = {
   ComputeUsePushService
