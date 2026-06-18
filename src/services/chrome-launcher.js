@@ -519,6 +519,17 @@ class ChromeLauncher {
       }
     }
 
+    // WebRTC IP 泄露防护：RTCPeerConnection 经 STUN 能拿到本机真实公网/局域 IP，
+    // 风控可把它和 HTTP 出口 IP 比对——一旦不一致即坐实代理/异常网络。走代理时
+    // 禁止非代理 UDP（STUN 只能走代理通道，拿不到真实 IP）；裸出口时只暴露默认
+    // 公网接口（不枚举所有本地候选，藏掉内网网段拓扑）。这是隐私浏览器的常见
+    // 形态，不引入新指纹，优于在 JS 层伪造 RTCPeerConnection（伪造更易露馅）。
+    if (this.proxyServer || this.proxyPacUrl) {
+      args.push('--force-webrtc-ip-handling-policy=disable_non_proxied_udp');
+    } else {
+      args.push('--force-webrtc-ip-handling-policy=default_public_interface_only');
+    }
+
     if (platform === 'linux') {
       // 注意：刻意不再加 --disable-gpu。它会让 WebGL 落到 SwiftShader，
       // 真实用户机几乎都是硬件渲染（ANGLE/Intel/NVIDIA），SwiftShader 是
@@ -616,15 +627,15 @@ class ChromeLauncher {
           // 双保险。
           Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
 
-          // languages / language 必须与 --lang 和 Accept-Language 三方一致。
-          Object.defineProperty(navigator, 'languages', {
-            get: () => ['zh-CN', 'zh', 'en'],
-            configurable: true
-          });
-          Object.defineProperty(navigator, 'language', {
-            get: () => 'zh-CN',
-            configurable: true
-          });
+          // languages / language 刻意【不】再 defineProperty 覆盖。
+          // 原因：(1) 硬写 ['zh-CN','zh','en'] 与 Chrome 从 --accept-lang=zh-CN,en
+          //     原生派生的 navigator.languages（['zh-CN','en']）及对应 Accept-Language
+          //     HTTP 头成员不一致，本身就是跨层指纹漏点。
+          // (2) defineProperty 的箭头 getter 没注册进下面 Function.prototype.toString
+          //     的 overrides WeakMap，getOwnPropertyDescriptor(navigator,'languages')
+          //     .get.toString() 会直接吐出 "() => [...]" 注入源码——比不改更糟。
+          // 改为完全依赖 --lang=zh-CN + --accept-lang=zh-CN,en 让 Chrome 原生派生，
+          // navigator.language / languages / Accept-Language 三层天然自洽且 getter 是 native。
 
           // permissions.query 修正：Notification.permission='default' 时
           // 原生 query() 返回 'prompt'，headless/异常环境会返回 'denied'，

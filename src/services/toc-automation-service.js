@@ -13,7 +13,7 @@ const {
 const { TocAutomationRepository } = require('./toc-automation/repository');
 const { TocRunLauncher } = require('./toc-automation/run-launcher');
 const { TocInboxDrainCoordinator } = require('./toc-automation/inbox-drain');
-const { isQuotaExhaustedReason } = require('./source-loop-service');
+const { isQuotaExhaustedReason, isAuthBlockedReason } = require('./source-loop-service');
 
 function extractGreetedCount(result) {
   const candidates = [
@@ -61,7 +61,9 @@ class TocAutomationService {
     // 反风控 slot 起跑 warm-up:全 0 = 零侵入(整点即跑,旧行为);生产由 server.js 注入非零量级。
     slotWarmup = { firstMinMinutes: 0, firstMaxMinutes: 0, subsequentMaxMinutes: 0 },
     // 每日目标量抖动/周末降频:默认全零侵入,server.js 生产配置注入后生效。
-    dailyTargetJitter = { pullbackRatio: 0, minRatio: 1, weekendRatio: 1, weekendSkipRatio: 0 }
+    dailyTargetJitter = { pullbackRatio: 0, minRatio: 1, weekendRatio: 1, weekendSkipRatio: 0 },
+    // 跨盒子同构打散用的安装级熵(machine id/主机名);空串=旧种子(零侵入)。
+    deviceEntropy = ''
   }) {
     this.pool = pool;
     this.agentService = agentService;
@@ -79,6 +81,7 @@ class TocAutomationService {
     this.isSqlite = isSqlitePool(pool);
     this.slotWarmup = slotWarmup || {};
     this.dailyTargetJitter = dailyTargetJitter || {};
+    this.deviceEntropy = deviceEntropy || '';
     this.inboxPreemptGreetIntervalMin = Math.max(1, Math.floor(Number(inboxPreemptGreetIntervalMin) || 2));
     this.inboxPreemptGreetIntervalMax = Math.max(
       this.inboxPreemptGreetIntervalMin,
@@ -151,6 +154,13 @@ class TocAutomationService {
       // 手动「立即寻源」也尊重账号级配额停摆:撞 BOSS 权益墙当天再点也不去撞,
       // 抛 source_schedule_blocked,由全局 error handler 返回 409 + 按 reason 文案。
       // (tick 自动调度由 source_quota_blocked gate 拦截,这里覆盖手动入口。)
+      const authBlock = await this.repository.getAuthBlock(1);
+      if (authBlock && new Date(authBlock.blockedUntil).getTime() > this.nowProvider().getTime()) {
+        const error = new Error('source_schedule_blocked');
+        error.reason = authBlock.reason || 'boss_risk_verify_blocked';
+        error.blockedUntil = authBlock.blockedUntil;
+        throw error;
+      }
       const quotaBlock = await this.repository.getSourceQuotaBlock(1);
       if (quotaBlock && new Date(quotaBlock.blockedUntil).getTime() > this.nowProvider().getTime()) {
         const error = new Error('source_schedule_blocked');
@@ -432,6 +442,19 @@ class TocAutomationService {
     // slot 选择策略剥离到 helpers.resolveCurrentSlot(纯函数):当前生效 slot + 当日适用 slot 集 + 是否仍在当日工作窗内。
     const { slot, todaysSlots, withinWindow } = resolveCurrentSlot(plan, now);
 
+    // 账号级 auth 停摆 gate:撞到登录失效 / 安全验证后,到 blockedUntil 前不再启动
+    // 寻源、消红点或周期 drain,避免"软验证"期间继续自动化把账号喂成硬封。
+    const authBlock = safeJson(plan.metadata, {}).authBlock;
+    if (authBlock?.blockedUntil
+        && new Date(authBlock.blockedUntil).getTime() > now.getTime()) {
+      return {
+        ok: true,
+        handled: false,
+        reason: 'boss_auth_blocked',
+        blockedUntil: authBlock.blockedUntil
+      };
+    }
+
     // 账号级 source 配额停摆 gate:撞 BOSS 权益墙后 #finishSlotJobsSequentially 会把
     // sourceQuotaBlock 写进 plan.metadata。到 blockedUntil(次日零点)前跳过 source 寻源,
     // 否则当天后续时段的 slot 会再逐个去撞同一堵墙。消红点/复聊不消耗查看权益,照常放行。
@@ -461,7 +484,7 @@ class TocAutomationService {
     // 关键:warm-up 期只是"还没到点",绝不 insertSlotRun —— 否则会被下面的
     // findSlotRunForDate 当成 slot_already_handled,当天就再也不会跑。
     const runDate = dateOnly(now);
-    const warmupOffset = computeSlotWarmupOffsetMinutes(slot, todaysSlots, runDate, this.slotWarmup);
+    const warmupOffset = computeSlotWarmupOffsetMinutes(slot, todaysSlots, runDate, this.slotWarmup, this.deviceEntropy);
     if (warmupOffset > 0 && minuteOfDay(now) < slot.start_minute + warmupOffset) {
       const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow });
       if (periodic) return periodic;
@@ -583,7 +606,8 @@ class TocAutomationService {
         jobId: job.id,
         runDate,
         dayOfWeek,
-        jitter: this.dailyTargetJitter
+        jitter: this.dailyTargetJitter,
+        entropy: this.deviceEntropy
       })) {
         continue;
       }
@@ -594,7 +618,8 @@ class TocAutomationService {
           jobId: job.id,
           runDate,
           dayOfWeek,
-          jitter: this.dailyTargetJitter
+          jitter: this.dailyTargetJitter,
+          entropy: this.deviceEntropy
         })
         : null;
       items.push({ slotJob, job, allocation, targetCount });
@@ -775,6 +800,16 @@ class TocAutomationService {
             console.warn(`[toc-automation] setSourceQuotaBlock failed: ${e.message}`);
           }
           console.warn(`[toc-automation] source quota wall hit (${blockReason}); slot_run ${slotRun.id} stopped, source paused until ${blockedUntil}`);
+          break;
+        }
+        if (isAuthBlockedReason(blockReason)) {
+          const blockedUntil = result?.stats?.blockedUntil || nextLocalDayStartIso(now);
+          try {
+            await this.repository.setAuthBlock(planId, { blockedUntil, reason: blockReason });
+          } catch (e) {
+            console.warn(`[toc-automation] setAuthBlock failed: ${e.message}`);
+          }
+          console.warn(`[toc-automation] source auth block hit (${blockReason}); slot_run ${slotRun.id} stopped, automation paused until ${blockedUntil}`);
           break;
         }
 

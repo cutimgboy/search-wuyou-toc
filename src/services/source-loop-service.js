@@ -104,6 +104,9 @@ class SourceLoopService {
     consecutiveSkipsLimit = 25,
     candidateDelayMin = 500,
     candidateDelayMax = 1_500,
+    // 拟人停顿总开关:显式 true/false 优先；未显式传入时沿用旧的 delay 阈值策略，
+    // 让 candidateDelay=0 的单测不跑真实 sleep。server.js 会传 config 默认 true，生产不受影响。
+    humanizeJitterEnabled = null,
     maxRunMs = 60 * 60 * 1000,
     recommendNoCardsBackoffBaseMs = 2_500,
     recommendNoCardsBackoffStepMs = 1_500,
@@ -132,6 +135,9 @@ class SourceLoopService {
       : 0;
     this.candidateDelayMin = candidateDelayMin;
     this.candidateDelayMax = candidateDelayMax;
+    this.humanizeJitterEnabled = humanizeJitterEnabled === null
+      ? Math.max(Number(candidateDelayMin) || 0, Number(candidateDelayMax) || 0) >= 2_000
+      : humanizeJitterEnabled !== false;
     this.maxRunMs = Number.isFinite(maxRunMs) && maxRunMs > 0 ? maxRunMs : 0;
     this.recommendNoCardsBackoffBaseMs = Number.isFinite(recommendNoCardsBackoffBaseMs) && recommendNoCardsBackoffBaseMs >= 0
       ? recommendNoCardsBackoffBaseMs
@@ -708,6 +714,17 @@ class SourceLoopService {
           effectiveTargetCount,
           stats,
           quotaInfo: candidateResult,
+          runner,
+          jobContext
+        });
+      }
+      if (isAuthBlockedReason(candidateResult?.stopReason)) {
+        stats.totalEvaluated += 1;
+        return this.#handleAuthBlocked({
+          runId,
+          effectiveTargetCount,
+          stats,
+          authInfo: candidateResult,
           runner,
           jobContext
         });
@@ -1510,6 +1527,13 @@ class SourceLoopService {
         };
       }
 
+      if (greetResult.riskBlocked) {
+        return {
+          stopReason: greetResult.reason || 'boss_risk_verify_blocked',
+          authMessage: greetResult.resultText || greetResult.reason || 'boss_risk_verify_blocked'
+        };
+      }
+
       if (greetResult.greeted) {
         stats.greeted += 1;
         // 打招呼成功立即异步推 portal sourcing-events:event_type=greet_sent。
@@ -1886,7 +1910,9 @@ class SourceLoopService {
   }
 
   #isHumanizedGreetActionEnabled() {
-    return Math.max(Number(this.candidateDelayMin) || 0, Number(this.candidateDelayMax) || 0) >= 2_000;
+    // 独立显式开关,不再耦合 candidateDelay 阈值:运营调小延迟提速时不会再静默关闭
+    // greet 前后的拟人停顿(那会让"点完即关"贴着成功瞬间,形成机械节奏)。
+    return this.humanizeJitterEnabled;
   }
 
   #boundedRandomMs(minMs, maxMs) {
@@ -1913,6 +1939,20 @@ class SourceLoopService {
     // Click greet button inside the already-open popup
     try {
       const greetResult = await runner.clickRecommendGreet({ runId });
+      if (greetResult?.riskBlocked) {
+        // 撞到顶层风控验证浮层(登录/安全验证/滑块):关弹窗并把信号上抛,由
+        // #processCandidate 停掉整个 run,绝不继续连点下一个候选人——这正是根因①
+        // 「撞墙不停手→软验证被喂成账号级硬封」的修复点。
+        try { await runner.closeRecommendPopup({ runId }); } catch (_) {}
+        return {
+          greeted: false,
+          alreadyChatting: false,
+          quotaExhausted: false,
+          riskBlocked: true,
+          reason: greetResult.reason || 'boss_risk_verify_blocked',
+          resultText: greetResult.resultText || ''
+        };
+      }
       if (greetResult?.quotaExhausted || greetResult?.reason === 'boss_chat_quota_exhausted') {
         return {
           greeted: false,
@@ -2067,6 +2107,41 @@ class SourceLoopService {
 
     if (runner) {
       await this.#resetRecommendPageAfterCompletion({ runId, runner, jobContext });
+    }
+
+    const stopFn = this.agentService.stopRun || this.agentService.failRun;
+    await stopFn.call(this.agentService, {
+      runId,
+      message: reason,
+      payload: summary
+    });
+
+    return { ok: false, stats: summary, reason };
+  }
+
+  async #handleAuthBlocked({ runId, effectiveTargetCount, stats, authInfo, runner, jobContext }) {
+    const authReason = authInfo?.reason ?? authInfo?.stopReason;
+    const reason = isAuthBlockedReason(authReason) ? authReason : 'boss_risk_verify_blocked';
+    const blockedUntil = authInfo?.blockedUntil || authInfo?.stats?.blockedUntil || nextLocalDayStartIso();
+    const summary = {
+      targetCount: effectiveTargetCount,
+      achievedCount: stats.greeted,
+      ...stats,
+      reason,
+      authMessage: authInfo?.authMessage || authInfo?.resultText || authMessageForReason(reason),
+      blockedUntil
+    };
+
+    await this.#recordEvent(runId, {
+      eventId: `source-loop-auth-blocked:${runId}`,
+      eventType: 'source_loop_auth_blocked',
+      stage: 'source_loop',
+      message: `source auth blocked: ${summary.authMessage}`,
+      payload: summary
+    });
+
+    if (runner) {
+      await this.#resetRecommendPageAfterCompletion({ runId, runner, jobContext }).catch(() => {});
     }
 
     const stopFn = this.agentService.stopRun || this.agentService.failRun;
@@ -2515,6 +2590,15 @@ function isQuotaExhaustedReason(reason) {
   return QUOTA_EXHAUSTED_REASONS.has(reason);
 }
 
+const AUTH_BLOCKED_REASONS = new Set([
+  'boss_login_required',
+  'boss_risk_verify_blocked'
+]);
+
+function isAuthBlockedReason(reason) {
+  return AUTH_BLOCKED_REASONS.has(reason);
+}
+
 // 按 reason 给出贴切的停排文案。view/resume 场景沿用"沟通权益数已达上限"会误导运营,
 // 故分别给"查看权益/下载权益"措辞;真实弹层文本(dialogText)优先,这只是兜底默认。
 function quotaMessageForReason(reason) {
@@ -2526,6 +2610,16 @@ function quotaMessageForReason(reason) {
     case 'boss_chat_quota_exhausted':
     default:
       return '今日沟通权益数已达上限';
+  }
+}
+
+function authMessageForReason(reason) {
+  switch (reason) {
+    case 'boss_login_required':
+      return 'BOSS 登录状态失效，请先重新登录';
+    case 'boss_risk_verify_blocked':
+    default:
+      return 'BOSS 触发安全验证，请先人工完成验证';
   }
 }
 
@@ -2627,5 +2721,6 @@ module.exports = {
   normalizeFullResumeText,
   buildJitteredPollDelay,
   buildCandidateSourceProfile,
-  isQuotaExhaustedReason
+  isQuotaExhaustedReason,
+  isAuthBlockedReason
 };

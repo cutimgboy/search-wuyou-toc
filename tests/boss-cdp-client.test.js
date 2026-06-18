@@ -246,8 +246,12 @@ test('BossCdpClient dispatchMouseClick emits moved, pressed, and released events
   assert.equal(sentMessages[0].params.type, 'mouseMoved');
   assert.equal(sentMessages[1].params.type, 'mousePressed');
   assert.equal(sentMessages[2].params.type, 'mouseReleased');
-  assert.equal(sentMessages[2].params.x, 100);
-  assert.equal(sentMessages[2].params.y, 200);
+  // mousePressed 落在精确目标点；mouseReleased 在 ±1px 内微抖(模拟真人按下到抬起的
+  // 手指微动,见 dispatchMouseClick)。press 精确、release 容差 1px 是刻意契约。
+  assert.equal(sentMessages[1].params.x, 100);
+  assert.equal(sentMessages[1].params.y, 200);
+  assert.ok(Math.abs(sentMessages[2].params.x - 100) <= 1);
+  assert.ok(Math.abs(sentMessages[2].params.y - 200) <= 1);
 });
 
 test('BossCdpClient typeTextOnAnyPage brings the page to front before inserting text', async () => {

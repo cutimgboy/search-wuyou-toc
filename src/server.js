@@ -241,6 +241,7 @@ const sourceLoopService = (config.sourceLoopEnabled && bossCliRunner)
     consecutiveSkipsLimit: config.sourceLoopConsecutiveSkipsLimit,
     candidateDelayMin: config.sourceCandidateDelayMin,
     candidateDelayMax: config.sourceCandidateDelayMax,
+    humanizeJitterEnabled: config.humanizeJitterEnabled,
     diagnosticRoot: config.diagnosticRoot
   })
   : null;
@@ -257,6 +258,10 @@ const followupLoopService = (config.sourceLoopEnabled && bossCliRunner)
     maxThreads: config.followupLoopMaxThreads,
     threadDelayMin: config.loopDelayMin,
     threadDelayMax: config.loopDelayMax,
+    humanizeJitterEnabled: config.humanizeJitterEnabled,
+    deviceEntropy: config.deviceEntropy,
+    rechatMaxPerDay: config.rechatMaxPerDay,
+    rechatMaxPerDayJitterRatio: config.rechatMaxPerDayJitterRatio,
     resumesRoot: config.resumesRoot,
     diagnosticRoot: config.diagnosticRoot
   })
@@ -344,6 +349,8 @@ const tocAutomationService = new TocAutomationService({
   // 反风控节奏:slot 起跑 warm-up 偏移 + 周期消红点随机 due,抹平整点/固定周期机器特征。
   periodicInboxDrainIntervalMs: config.periodicInboxDrainIntervalMs,
   periodicInboxDrainMaxIntervalMs: config.periodicInboxDrainMaxIntervalMs,
+  // 跨盒子同构打散:warm-up/日目标/跳过日的确定性种子加这份安装级熵。
+  deviceEntropy: config.deviceEntropy,
   slotWarmup: {
     firstMinMinutes: config.tocSlotWarmupFirstMinMinutes,
     firstMaxMinutes: config.tocSlotWarmupFirstMaxMinutes,

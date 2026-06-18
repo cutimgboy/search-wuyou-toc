@@ -1288,7 +1288,9 @@ async function clickRecommendGreet({
   let settled = false;
   let pendingReason = 'boss_recommend_greet_result_pending';
   while (!settled && Date.now() - clickedAt < 10_000) {
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    // 轮询节拍抖动:固定 200ms 等间隔 evaluate 会在页面上留下可被频域识别的脚本探测
+    // 节奏。围绕 200ms 抖动打散,既不显著拉长 10s 窗口内的探测密度,又消除规律节拍。
+    await randomDelay(140, 320);
     try {
       const quotaState = await inspectRecommendQuotaState({
         cdpClient,
@@ -1346,6 +1348,32 @@ async function clickRecommendGreet({
       quotaExhausted: true,
       reason: finalQuotaState.reason || 'boss_chat_quota_exhausted'
     };
+  }
+
+  // 轮询超时仍未确认 greet 成功:可能是顶层风控验证浮层(登录/安全验证/滑块)挡住了
+  // 按钮态翻转。探测一次顶层风控;命中则上抛 riskBlocked,让上层立即停掉当前 run、
+  // 不再继续连点——避免把一次软验证喂成账号级硬封(根因①)。正常 greet 已在上面
+  // settled 提前返回,不会跑到这里,故对正常路径零额外开销。
+  try {
+    const riskProbe = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: TOP_PAGE_AUTH_PROBE_SNIPPET_JSON
+    });
+    if (riskProbe && (riskProbe.onLogin || riskProbe.onSafe || riskProbe.onSafeModal)) {
+      return {
+        ok: false,
+        greeted: false,
+        resultText: '',
+        alreadyChatting: false,
+        quotaExhausted: false,
+        riskBlocked: true,
+        reason: riskProbe.onLogin ? 'boss_login_required' : 'boss_risk_verify_blocked'
+      };
+    }
+  } catch (_) {
+    // 探测失败不阻断:退回原 pending 返回,宁可漏判也不误停正常流程。
   }
 
   return {

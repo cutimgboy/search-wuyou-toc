@@ -59,12 +59,20 @@ function deterministicUnitFloat(seedStr) {
   return ((h >>> 0) % 1_000_000) / 1_000_000;
 }
 
+// 给确定性种子拼上「安装级稳定熵」(machine id / 主机名)。多盒子的 SQLite slot.id 都
+// 从 1 自增、jobId 也高度重合,只用 (slotId,date) 派生会让所有盒子同分钟起跑、同日目标、
+// 同跳过日 —— 加 entropy 前缀即可跨盒子打散,且对「同盒子同种子」仍恒定。空熵=旧种子(零侵入)。
+function seedWithEntropy(entropy, base) {
+  const e = entropy == null ? '' : String(entropy);
+  return e ? `${e}:${base}` : base;
+}
+
 // slot 起跑 warm-up 偏移(分钟)。反 BOSS 风控:不在 start_minute 整点硬起跑,而是
 // 延后一个按 (slotId, 当天) 确定性派生的偏移 —— 当天第一个 slot 用更大区间(模拟真人
 // 上班后看消息/喝水的热身延迟,让每日首次活动时刻浮动十几到几十分钟),后续 slot 用小区间。
 // 跨天因 runDate 进种子而自然变化,跨天看起跑时刻不再聚集在同一分钟。
 // 三个量级全 0 时恒返回 0(零侵入:不配置 = 旧的整点即跑行为,现有单测无需改动)。
-function computeSlotWarmupOffsetMinutes(slot, todaysSlots, runDate, warmup = {}) {
+function computeSlotWarmupOffsetMinutes(slot, todaysSlots, runDate, warmup = {}, entropy = '') {
   if (!slot) return 0;
   const firstMin = Math.max(0, Number(warmup.firstMinMinutes) || 0);
   const firstMax = Math.max(firstMin, Number(warmup.firstMaxMinutes) || 0);
@@ -74,7 +82,7 @@ function computeSlotWarmupOffsetMinutes(slot, todaysSlots, runDate, warmup = {})
   const sorted = (todaysSlots || []).slice()
     .sort((a, b) => a.start_minute - b.start_minute || a.id - b.id);
   const isFirst = sorted.length > 0 && sorted[0].id === slot.id;
-  const unit = deterministicUnitFloat(`${slot.id}:${runDate}`);
+  const unit = deterministicUnitFloat(seedWithEntropy(entropy, `${slot.id}:${runDate}`));
   const offset = isFirst
     ? firstMin + unit * (firstMax - firstMin)
     : unit * subsequentMax;
@@ -105,13 +113,13 @@ function resolveDayOfWeek(runDate, dayOfWeek) {
 // 每日目标量确定性回撤。目标是让“同一个 slot 每天打满同一个 allocation”的机器特征
 // 变成按 (slot, job, date) 稳定派生的当日目标:同一天重试不变,跨天自然变化。
 // 默认配置零侵入:pullbackRatio=0,weekendRatio=1,weekendSkipRatio=0。
-function computeDailyTargetCount(allocation, { slotId, jobId, runDate, dayOfWeek, jitter = {} } = {}) {
+function computeDailyTargetCount(allocation, { slotId, jobId, runDate, dayOfWeek, jitter = {}, entropy = '' } = {}) {
   const base = Math.max(0, Math.floor(Number(allocation) || 0));
   if (base <= 0) return base;
 
   const pullbackRatio = clampRatio(jitter.pullbackRatio, 0);
   const minRatio = clampRatio(jitter.minRatio, Math.max(0, 1 - pullbackRatio));
-  const unit = deterministicUnitFloat(`daily-target:${slotId || 'slot'}:${jobId || 'job'}:${runDate || 'date'}`);
+  const unit = deterministicUnitFloat(seedWithEntropy(entropy, `daily-target:${slotId || 'slot'}:${jobId || 'job'}:${runDate || 'date'}`));
   const weekdayFactor = Math.max(minRatio, 1 - unit * pullbackRatio);
   let target = Math.max(1, Math.round(base * weekdayFactor));
 
@@ -126,13 +134,13 @@ function computeDailyTargetCount(allocation, { slotId, jobId, runDate, dayOfWeek
 
 // 周末偶发跳过日:只作用于周末,且按同一 (slot, job, date) 确定性派生,避免同一天
 // 每个 tick 重摇导致一会儿跳过一会儿又启动。
-function isDailySkipDay({ slotId, jobId, runDate, dayOfWeek, jitter = {} } = {}) {
+function isDailySkipDay({ slotId, jobId, runDate, dayOfWeek, jitter = {}, entropy = '' } = {}) {
   const dow = resolveDayOfWeek(runDate, dayOfWeek);
   if (!isWeekendDow(dow)) return false;
   const skipRatio = clampRatio(jitter.weekendSkipRatio, 0);
   if (skipRatio <= 0) return false;
   if (skipRatio >= 1) return true;
-  const unit = deterministicUnitFloat(`daily-skip:${slotId || 'slot'}:${jobId || 'job'}:${runDate || 'date'}`);
+  const unit = deterministicUnitFloat(seedWithEntropy(entropy, `daily-skip:${slotId || 'slot'}:${jobId || 'job'}:${runDate || 'date'}`));
   return unit < skipRatio;
 }
 

@@ -666,6 +666,56 @@ test('SourceLoopService stops with boss_view_quota_exhausted reason when the det
   assert.match(blockedEvent.message, /查看/);
 });
 
+test('SourceLoopService stops the whole run when greet returns a BOSS risk verification block', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-risk-1', name: '风控候选人' },
+      { geekId: 'geek-risk-2', name: '不应继续处理' }
+    ]),
+    greetResults: [
+      {
+        ok: false,
+        greeted: false,
+        alreadyChatting: false,
+        quotaExhausted: false,
+        riskBlocked: true,
+        reason: 'boss_risk_verify_blocked',
+        resultText: '请完成安全验证'
+      }
+    ]
+  });
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} },
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+  ]);
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 2,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 104, jobKey: '测试岗位_risk_blocked' });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'boss_risk_verify_blocked');
+  assert.equal(agentService.stops.length, 1);
+  assert.equal(agentService.stops[0].message, 'boss_risk_verify_blocked');
+  assert.equal(agentService.completions.length, 0);
+  assert.equal(agentService.failures.length, 0);
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'clickRecommendGreet').length, 1);
+  assert.equal(llmEvaluator.calls.length, 1, 'risk block must not continue to later candidates');
+  assert.ok(bossCliRunner.calls.some((c) => c.command === 'closeRecommendPopup'));
+
+  const blockedEvent = agentService.events.find((event) => event.eventType === 'source_loop_auth_blocked');
+  assert.ok(blockedEvent);
+  assert.equal(blockedEvent.payload.reason, 'boss_risk_verify_blocked');
+});
+
 test('SourceLoopService fails when browser bind fails', async () => {
   const bossCliRunner = createMockBossCliRunner();
   bossCliRunner.bindTarget = async () => { throw new Error('cdp_connect_failed'); };

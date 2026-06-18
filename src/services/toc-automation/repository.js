@@ -169,6 +169,39 @@ class TocAutomationRepository {
     return block && block.blockedUntil ? block : null;
   }
 
+  // 撞上 BOSS 登录失效 / 安全验证后,把账号级自动化停摆写进 plan.metadata.authBlock。
+  // 与 sourceQuotaBlock 并列但语义更强:tick 入口整体拦截 source / followup / periodic drain。
+  async setAuthBlock(planId, { blockedUntil, reason } = {}) {
+    if (!planId || !blockedUntil) return;
+    const row = await this.pool.query(
+      `select metadata from recruitment_plans where id = $1 limit 1`,
+      [planId]
+    );
+    const metadata = safeJson(row.rows[0]?.metadata, {});
+    metadata.authBlock = {
+      blockedUntil,
+      reason: reason || 'boss_risk_verify_blocked',
+      updatedAt: new Date().toISOString()
+    };
+    await this.pool.query(
+      `update recruitment_plans
+          set metadata = $1,
+              updated_at = current_timestamp
+        where id = $2`,
+      [JSON.stringify(metadata), planId]
+    );
+  }
+
+  async getAuthBlock(planId) {
+    if (!planId) return null;
+    const row = await this.pool.query(
+      `select metadata from recruitment_plans where id = $1 limit 1`,
+      [planId]
+    );
+    const block = safeJson(row.rows[0]?.metadata, {}).authBlock;
+    return block && block.blockedUntil ? block : null;
+  }
+
   async markBrowserBusy(runId) {
     if (!this.isSqlite || !runId) return;
     await this.pool.query(

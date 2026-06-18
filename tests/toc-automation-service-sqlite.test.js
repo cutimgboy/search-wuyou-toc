@@ -576,6 +576,99 @@ test('TocAutomationService 手动 startSourceOnce 也尊重账号级配额停摆
   }, { sourceLoopService });
 });
 
+test('TocAutomationService source 遇到 BOSS 风控验证后写 authBlock 并拦截后续 tick', async () => {
+  const sourceLoopService = {
+    calls: [],
+    async run(payload) {
+      this.calls.push(payload);
+      return {
+        ok: false,
+        reason: 'boss_risk_verify_blocked',
+        stats: {
+          greeted: 0,
+          reason: 'boss_risk_verify_blocked',
+          blockedUntil: '2026-06-03T00:00:00+08:00'
+        }
+      };
+    }
+  };
+
+  await withAutomation(async ({ pool, jobs, plan, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [
+        { bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' },
+        { bossEncryptJobId: 'job-b', jobKey: 'boss:job-b', jobName: '后端工程师' }
+      ]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [
+        { jobId: 1, allocation: 4, position: 0 },
+        { jobId: 2, allocation: 3, position: 1 }
+      ]
+    });
+
+    const result = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(result.handled, true);
+    await result.finished;
+
+    assert.deepEqual(sourceLoopService.calls.map((c) => c.jobKey), ['boss:job-a']);
+    const planAfter = await pool.query('select metadata from recruitment_plans where id = 1');
+    const meta = JSON.parse(planAfter.rows[0].metadata);
+    assert.ok(meta.authBlock, 'authBlock 应写入 plan.metadata');
+    assert.equal(meta.authBlock.reason, 'boss_risk_verify_blocked');
+    assert.equal(meta.authBlock.blockedUntil, '2026-06-03T00:00:00+08:00');
+
+    const snapshotRow = await pool.query('select snapshot from plan_slot_runs');
+    const snapshot = JSON.parse(snapshotRow.rows[0].snapshot);
+    assert.equal(snapshot.jobs[0].status, 'skipped');
+    assert.equal(snapshot.jobs[1].status, 'pending');
+
+    sourceLoopService.calls.length = 0;
+    const blocked = await automation.tick(new Date('2026-06-02T10:30:00+08:00'));
+    assert.equal(blocked.reason, 'boss_auth_blocked');
+    assert.equal(blocked.blockedUntil, '2026-06-03T00:00:00+08:00');
+    assert.equal(sourceLoopService.calls.length, 0);
+  }, { sourceLoopService });
+});
+
+test('TocAutomationService 手动 startSourceOnce 尊重账号级 authBlock,抛 source_schedule_blocked', async () => {
+  const sourceLoopService = {
+    calls: [],
+    async run(payload) {
+      this.calls.push(payload);
+      return { ok: true, stats: { greeted: 1 } };
+    }
+  };
+
+  await withAutomation(async ({ pool, jobs, plan, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await pool.query(
+      `update recruitment_plans set metadata = $1 where id = $2`,
+      [JSON.stringify({ authBlock: { blockedUntil: '2026-06-03T00:00:00+08:00', reason: 'boss_risk_verify_blocked' } }), planRow.id]
+    );
+
+    await assert.rejects(
+      automation.startSourceOnce({ jobKey: 'boss:job-a', reason: 'manual' }),
+      (err) => {
+        assert.equal(err.message, 'source_schedule_blocked');
+        assert.equal(err.reason, 'boss_risk_verify_blocked');
+        assert.equal(err.blockedUntil, '2026-06-03T00:00:00+08:00');
+        return true;
+      }
+    );
+    assert.equal(sourceLoopService.calls.length, 0);
+  }, { sourceLoopService });
+});
+
 test('TocAutomationService SQLite plan tick resumes the same job after inbox preempt drain', async () => {
   const scriptedSourceCalls = [];
   const scriptedFollowupCalls = [];

@@ -1,4 +1,5 @@
 const path = require('node:path');
+const os = require('node:os');
 const { resolveRuntimeEnv } = require('./runtime-env');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -20,6 +21,10 @@ function buildConfig(env = process.env) {
     licenseFile: readOptionalEnv(env, 'LICENSE_FILE'),
     licenseActivationServerUrl: readOptionalEnv(env, 'LICENSE_ACTIVATION_SERVER_URL'),
     searchBossMachineId: readOptionalEnv(env, 'SEARCH_BOSS_MACHINE_ID'),
+    // 跨账号同构打散用的"安装级稳定熵":优先用激活分配的 machine id(每台盒子唯一且
+    // 持久),回落主机名。喂给 warm-up/日目标/跳过日/复聊上限的确定性种子,让多盒子不再
+    // 同分钟起跑、同日目标、同上限。空串=回落旧种子(零侵入)。
+    deviceEntropy: readOptionalEnv(env, 'SEARCH_BOSS_MACHINE_ID') || os.hostname() || '',
     productVersion: readOptionalEnv(env, 'APP_VERSION'),
     updateChannel: readOptionalEnv(env, 'UPDATE_CHANNEL') || 'stable',
     updateCheckUrl: readOptionalEnv(env, 'UPDATE_CHECK_URL')
@@ -76,6 +81,14 @@ function buildConfig(env = process.env) {
     followupImageMaxBytes: readOptionalEnv(env, 'FOLLOWUP_IMAGE_MAX_BYTES') || '8mb',
     loopDelayMin: Number(readOptionalEnv(env, 'LOOP_DELAY_MIN') || 4000),
     loopDelayMax: Number(readOptionalEnv(env, 'LOOP_DELAY_MAX') || 10000),
+    // 拟人停顿/落点微抖总开关,与延迟配置【解耦】。默认 ON。原先耦合到 max(delay)>=2000ms
+    // 阈值,导致运营调小延迟提速时会【静默】关闭全部人性化停顿——单个 env 即可引爆的高危
+    // 脆性。现独立成显式开关:HUMANIZE_JITTER_ENABLED=0 才关闭,且降级可见。
+    humanizeJitterEnabled: readBooleanEnv(env, 'HUMANIZE_JITTER_ENABLED', true),
+    // 复聊日上限 + 个体确定性抖动:实际上限 = base*(1 - unit*ratio),unit 按 (deviceEntropy,
+    // 日期) 派生,消除"全站每天精确停在整数 50"的横向指纹(打招呼侧已有 ±15% 回撤)。
+    rechatMaxPerDay: readNumberEnv(env, 'RECHAT_MAX_PER_DAY', 50),
+    rechatMaxPerDayJitterRatio: readNumberEnv(env, 'RECHAT_MAX_PER_DAY_JITTER_RATIO', 0.15),
     // source 寻源专用节奏；显著低于 followup 是因为详情读全文已经天然产生 1-3s/段的滚动节奏，
     // 不需要再叠 4-10s 候选间停顿。要做平台兼容时回落到 LOOP_DELAY_*。
     sourceCandidateDelayMin: Number(readOptionalEnv(env, 'SOURCE_CANDIDATE_DELAY_MIN') || 1500),

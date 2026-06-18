@@ -409,14 +409,22 @@ class BossCdpClient {
       }
     });
 
+    // 真人点击 mousedown→mouseup 有 ~60-150ms 的按压时长，且手指会有像素级微动；
+    // CDP 三连背靠背发出会让 press→release 的 dwell≈0、落点完全重合，是单次即可
+    // 定性的合成点击指纹。补一段有界随机 dwell + release 落点 ±1px 微抖贴近真人。
+    const dwellMs = 60 + Math.floor(Math.random() * 90);
+    await new Promise((resolve) => setTimeout(resolve, dwellMs));
+    const releaseX = normalizedX + (Math.random() * 2 - 1);
+    const releaseY = normalizedY + (Math.random() * 2 - 1);
+
     await this.sendCommand({
       targetId,
       urlPrefix,
       method: 'Input.dispatchMouseEvent',
       params: {
         type: 'mouseReleased',
-        x: normalizedX,
-        y: normalizedY,
+        x: releaseX,
+        y: releaseY,
         button: 'left',
         clickCount: 1
       }

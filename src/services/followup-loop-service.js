@@ -28,6 +28,19 @@ const RECHAT_ACTIVE_MINUTES_END = 21 * 60;
 const RECHAT_REQUIRED_INFO = ['resume'];
 const RECHAT_REQUIRED_INFO_LOGIC = 'any';
 
+// 确定性字符串 hash(FNV-1a 32-bit)→ [0,1)。用于复聊日上限的个体抖动:对"同设备 +
+// 同一天"恒定(同一天多次跑 run 上限一致),跨设备/跨天自然不同,打散"全站同日精确停在
+// 50"的横向指纹。与 toc-automation/helpers 同算法,内联以避免反向跨目录依赖。
+function deterministicUnitFloat(seedStr) {
+  let h = 2166136261;
+  const s = String(seedStr);
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 1_000_000) / 1_000_000;
+}
+
 function buildHumanizedInteractionDelay({
   min,
   max,
@@ -106,6 +119,11 @@ class FollowupLoopService {
     rechatActiveMinutesEnd = RECHAT_ACTIVE_MINUTES_END,
     rechatRequiredInfo = RECHAT_REQUIRED_INFO,
     rechatRequiredInfoLogic = RECHAT_REQUIRED_INFO_LOGIC,
+    // 拟人停顿总开关:显式 true/false 优先；未显式传入时沿用旧的 delay 阈值策略，
+    // 让 threadDelay=0 的单测不跑真实 sleep。server.js 会传 config 默认 true，生产不受影响。
+    humanizeJitterEnabled = null,
+    deviceEntropy = '',
+    rechatMaxPerDayJitterRatio = 0,
     random = Math.random,
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   }) {
@@ -135,6 +153,11 @@ class FollowupLoopService {
     this.rechatActiveMinutesEnd = rechatActiveMinutesEnd;
     this.rechatRequiredInfo = rechatRequiredInfo;
     this.rechatRequiredInfoLogic = rechatRequiredInfoLogic;
+    this.humanizeJitterEnabled = humanizeJitterEnabled === null
+      ? Math.max(Number(threadDelayMin) || 0, Number(threadDelayMax) || 0) >= 2_000
+      : humanizeJitterEnabled !== false;
+    this.deviceEntropy = deviceEntropy || '';
+    this.rechatMaxPerDayJitterRatio = Math.max(0, Math.min(1, Number(rechatMaxPerDayJitterRatio) || 0));
     this.random = typeof random === 'function' ? random : Math.random;
     this.sleep = sleep;
   }
@@ -757,7 +780,20 @@ class FollowupLoopService {
   }
 
   #isHumanActionJitterEnabled() {
-    return Math.max(Number(this.threadDelayMin) || 0, Number(this.threadDelayMax) || 0) >= 2_000;
+    // 独立显式开关,不再耦合 threadDelay 阈值:调小 LOOP_DELAY_MAX 提速时不会再一次性
+    // 静默关闭点行前后/滚动/阅读的全部人性化停顿(那会让 drain 退化成无停顿高频连点)。
+    return this.humanizeJitterEnabled;
+  }
+
+  // 复聊日上限的个体确定性抖动:实际上限 = base*(1 - unit*ratio),unit 按 (deviceEntropy,
+  // 当天日期) 派生 —— 同设备同一天恒定、跨设备/跨天不同。ratio=0 时回退 base(零侵入)。
+  #resolveRechatMaxPerDay() {
+    const base = Math.max(1, Math.floor(Number(this.rechatMaxPerDay) || 0));
+    const ratio = this.rechatMaxPerDayJitterRatio;
+    if (!ratio || ratio <= 0) return base;
+    const day = new Date().toISOString().slice(0, 10);
+    const unit = deterministicUnitFloat(`rechat-cap:${this.deviceEntropy || ''}:${day}`);
+    return Math.max(1, Math.round(base * (1 - unit * ratio)));
   }
 
   #boundedRandom(min, max) {
@@ -1670,14 +1706,15 @@ class FollowupLoopService {
         break;
       }
 
-      // Daily limit check
-      if (stats.rechatSent >= this.rechatMaxPerDay) {
+      // Daily limit check（按 设备+当天 派生的个体上限，消除全站同日精确停在 50 的横向指纹）
+      const rechatCap = this.#resolveRechatMaxPerDay();
+      if (stats.rechatSent >= rechatCap) {
         await this.#recordEvent(runId, {
           eventId: `rechat-daily-limit:${runId}`,
           eventType: 'rechat_daily_limit_reached',
           stage: 'rechat',
-          message: `daily re-chat limit reached (${this.rechatMaxPerDay})`,
-          payload: { rechatSent: stats.rechatSent, limit: this.rechatMaxPerDay }
+          message: `daily re-chat limit reached (${rechatCap})`,
+          payload: { rechatSent: stats.rechatSent, limit: rechatCap }
         });
         break;
       }

@@ -320,10 +320,12 @@ test('FollowupLoopService executes correct workflow: navigate, filter job, filte
   const llmEvaluator = createMockLlmEvaluator([
     { action: 'reply', replyText: '您好！欢迎了解岗位', reason: 'interested' }
   ]);
+  const sleeps = [];
 
   const service = new FollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
-    threadDelayMin: 0, threadDelayMax: 0
+    threadDelayMin: 0, threadDelayMax: 0,
+    sleep: async (ms) => { sleeps.push(ms); }
   });
 
   const result = await service.run({ runId: 300, jobKey: '面点师傅（B0038011）_8eca6cad' });
@@ -357,6 +359,11 @@ test('FollowupLoopService executes correct workflow: navigate, filter job, filte
   const clickCall = bossCliRunner.calls.find((c) => c.command === 'clickChatRow');
   assert.equal(clickCall.dataId, '123-0');
   assert.equal(clickCall.index, 0);
+  assert.deepStrictEqual(
+    sleeps.filter((ms) => ms > 0),
+    [],
+    `zero-delay tests should not run positive humanized sleeps unless explicitly enabled, got ${sleeps}`
+  );
 });
 
 test('inbox_drain 跳过 per-job filter,按 encryptJobId 路由到正确 jobContext', async () => {
@@ -1729,6 +1736,10 @@ test('FollowupLoopService waits briefly after successful resume download before 
     llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0,
     threadDelayMax: 0,
+    // 本用例专测「下载简历后 → 关预览前的 900ms close delay」,拟人停顿是噪声。
+    // 拟人停顿开关现已与 threadDelay 阈值解耦、默认 ON,故显式置 false 隔离掉点行
+    // 前后/阅读的随机停顿,只留 close delay 供精确断言。
+    humanizeJitterEnabled: false,
     resumePreviewCloseDelayMin: 900,
     resumePreviewCloseDelayMax: 900,
     sleep: async (ms) => {
