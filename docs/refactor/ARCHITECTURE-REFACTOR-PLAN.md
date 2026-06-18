@@ -1,0 +1,138 @@
+# ToC 企业级重构方案
+
+> 分支:`refactor/enterprise-arch`(从 `main` 切出,隔离 worktree)
+> 硬约束:**严格保持现有 C 端功能行为一致**;云端事件回传(compute-use / portal-ingest,配置在 SQLite)**保留并规范化**;不引入微服务/重框架,保持 Electron+Express+SQLite 单体;**可分阶段增量推进,每阶段后测试可回归**。
+
+---
+
+## 执行状态与决定(2026-06-18)
+
+**回归基线(动代码前实测)**:`node --test` → **1443 用例 / 1433 通过 / 0 失败 / 10 跳过**,~39s。后续每阶段以"0 失败"为门禁。
+- 修正分析的一处判断:`db.test.js` 连硬编码本地 PG DSN,本机恰有 PG 在跑(:5432)故绿;**换机器/CI 会 ECONNREFUSED**。本机无 CI 跑测试,故 db.test 可移植性(无 PG 时 skip)降级为后续项,不在本轮 churn 这个通过的测试。
+- 云推送两套服务的现有测试(`compute-use-push` / `portal-ingest-push`,共 41 例)**已做字节级请求断言**(URL/method/Authorization/Host/X-Trace-Id/body 字段/request_id 格式/业务码),且服务已有 `requestImpl` 注入接缝 —— 这是 P3 重构的现成安全网,P3 只要保持注入接缝与方法签名即可守住。
+
+**本轮范围(用户确认)**:增量推进,做 **P0→P1→P2→P3**,每阶段一个 commit + 跑测试,做完停下 review。
+- **P4(SQLite 方言/schema 崩溃修复)本轮跳过** —— 用户选择"暂不修,只标注",严格保持现状(见第一节诊断里的潜在崩溃描述)。
+- **明文凭证清理本轮跳过** —— 用户选择"暂不动,只标注待确认"(见第七节)。P3 规范化云推送时**不碰** `toc-push-settings-store` 的 token。
+- 务实调整:`tests/` 物理分目录(toc/unit/contract/legacy)churn 大且会断 `require('../src')` 相对路径,**改为 npm 脚本逻辑分组**(`test:push` / `test:toc` / `test:loops`),全量 `test` 仍是每阶段硬门禁。
+
+---
+
+## 一、当前架构诊断
+
+这是一个由 toB(Postgres/多租户/license/RBAC/容器自升级)演化来的 Electron+Express+SQLite 桌面单体。"ToC 独立项目"目前**没有真正的进程/包/接口边界**,只靠 `bootstrap.js` 写死环境变量 + 全代码 **31+ 处 `isSqlitePool(pool)` 散落分叉** + **22+ 处 `toc_sqlite_only` 404 守卫** 维持。
+
+### 两个最严重的结构债
+1. **巨型文件**:`app.js` 5721 行(`createApp` 单函数内联 158 路由 + 中间件 + 裸 SQL + 鉴权 + 错误码映射 + 文件IO + LLM/CDP 调用);`boss-browser-commands.js` 6253 行/60+ 函数神模块;`followup-loop` 4487 行、`source-loop` 2753 行、`agent-service` 3016 行(77 处裸 SQL god-object)。核心方法(`#processCandidate` 600 行、`#processOneThread` 540 行)无法单测。
+2. **无分层**:无 routes/controllers/repositories;`server.js` 模块顶层 ~30 次 `new` 手工装配、顺序敏感,兼任配置仓库 + Chrome 编排器 + 定时任务入口;裸 SQL 散落在各 service。
+
+### 实测确认的 C 端潜在崩溃(正确性风险,非纯清理)
+- `/api/dashboard/summary`、`/api/quota/state`、`/api/hr-overview` **未被 `toc_sqlite_only` 守卫**,却调用 PG-only SQL(`::int` / `current_date` / `hr_accounts` join)。
+- SQLite 的 `boss_recruit_snapshots` 表**无 `hr_account_id` 列**,而 `quota-service` 写入用 `on conflict (snapshot_date, coalesce(hr_account_id,0))`;且 quota 在 `plan-dispatcher` 热 tick 路径上。
+
+### 已核实的生产死代码
+- `nanobotRunner` 在 `server.js:68` 恒为 `null` → 整条 nanobot / `prompt-contract-builder` 链生产不可达。
+- `boss-workflows/{chat,recommend}-workflow`、`bootstrap-service`(toB→toC 迁移孤儿)生产不可达。
+- `execution-export-service` 仅被一个 CLI 脚本引用,对运行时孤立。
+
+### 正面锚点(可作为分层样板)
+云推送两个服务 pool-agnostic / 纯 config 注入;`secure-settings-codec`、excel/zip、`electron-main`/`bootstrap`、4 个 filter 子模块、`resume-stage-evaluator`、`deterministic-*-service` 边界干净。
+
+---
+
+## 二、目标架构(同进程内水平分层 + 垂直边界)
+
+```
+src/
+  toc-app/                 # Electron 外壳(已干净)
+  bootstrap.js             # start(): buildServices → createApp → listen → startTocPlanTicker
+  container/
+    toc-runtime.js         # ToC 装配(SQLite,单实例,PIN)
+    enterprise-runtime.js  # toB 装配(隔离,默认不参与 ToC 交付)
+  http/create-app.js       # 仅中间件装配 + app.use(router)
+  middleware/              # auth / tocAccessGate / login-rate-limit / error-handler
+  routes/                  # 按前缀拆 Router;routes/legacy/{admin,tunnel,license}(条件挂载)
+  controllers/             # 薄:解析 req → 调 service → 映射响应/错误
+  services/
+    source-loop/ followup-loop/ reconcile-loop/   # 拆分后
+    loop-shared/           # 共享纯函数(切断 loop 间耦合)
+    run/                   # RunLifecycle / RunEventStore / CandidatePersistence / RunOrchestrator
+    cloud-push/            # base-push-client / push-transport / push-payload-utils
+                           #   compute-use-push / portal-ingest-push / toc-push-config-resolver
+    boss-commands/         # recommend/chat/resume/navigation/anti-detection/auth-probe + index.js(re-export)
+  repositories/            # run/candidate/job/snapshot/app-settings — SQL 的唯一归属,隐藏方言
+  db/                      # pool/sqlite-pool/init/toc-sqlite-schema + seeds/
+  errors/                  # app-error / error-code-map(替代字符串 if 链)
+legacy-enterprise/         # PG migrations、bootstrap-service、toB-only(移出 ToC 主路径)
+tests/  toc/ unit/ contract/ legacy/   # 分层 + package.json 分组脚本
+```
+
+核心手法:① app.js 拆 Router + 薄 controller;② 裸 SQL 下沉 repository,在 pool 适配层吸收 PG↔SQLite 方言,逐步消除成对 `#xxxSqlite`;③ server.js 拆 container + bootstrap;④ 错误类型体系替代字符串 if 链;⑤ 用 `index.js` re-export 对巨型 service/命令库做**零行为变更物理搬运**。
+
+---
+
+## 三、分阶段计划
+
+| 阶段 | 目标 | 风险 | 验证门禁 |
+|---|---|---|---|
+| **P0 基线锁定** | 建"ToC 黄金护栏集"为 CI 必过门禁;tests 分目录(toc/unit/contract/legacy)+ package.json 分组脚本;db.test 无 PG 时 skip;补云推送字节级契约快照 | low | `npm run test:toc` 全绿成为后续每阶段门禁 |
+| **P1 删死代码 + 收敛 toB** | 删 nanobot 三件套 / boss-workflows / bootstrap-service;db/migrations(PG)与 execution-export 移 legacy-enterprise;captcha 移出 services | low | `npm test` 全绿;启动 + /health + /api/toc/status 正常;boundary 测试通过 |
+| **P2 抽 app.js 游离 helper + 错误码表** | 前 740 行 helper 提到对应模块,消 server.js↔app.js 概念环;错误码映射表逐条等价替换字符串 if | low | 逐函数对照;api.test + toc-*-sqlite 全绿 |
+| **P3 云推送规范化** | base-push-client / push-transport / push-payload-utils / toc-push-config-resolver,消两份同构复制,统一传输鲁棒性 + 成功判定,保 SQLite 唯一事实源 + 总闸 + 热重载 | medium | 三套现有测试 + 契约快照字节级全绿;手测热重载/总闸/token 加解密往返 |
+| **P4 修 SQLite 方言/schema 硬冲突** | 修 dashboard/quota/hr-overview 的 PG-only SQL 与 snapshot 缺列冲突(**会改变当前崩溃/降级行为**) | **high** | 先补 SQLite 集成测试覆盖三路由 + quota 热路径,再改;plan-dispatcher 测试全绿 |
+| **P5 拆 app.js 路由** | 158 handler → 按前缀 Router + 薄 controller;内联 if 鉴权收敛为命名中间件,tocAccessGate 显式化 | medium | 逐路由 diff URL/method/状态码/reason;SQLite 鉴权短路 + PIN 组合行为不变 |
+| **P6 容器化组合根** | server.js → container.buildServices + bootstrap.start;Chrome 编排/LLM provider 迁出;注入替换 global.__ 回调 | medium | toc-server-sqlite-startup + electron 测试全绿;启动顺序/tick 心跳一致 |
+| **P7 仓储层下沉 + 方言吸收** | 从 CandidateRepository(6 对双实现)起,逐聚合下沉;sqlite-pool.normalizeQuery 加白名单方言转换,逐个删 `#xxxSqlite` | medium | 每聚合迁完跑该聚合测试;normalizeQuery 新转换补单测 |
+| **P8 拆巨型 service/命令库 + pipeline 化** | 拆 agent-service / boss-browser-commands(按动作域);抽 AbstractBrowserLoop + RunContext;`#processCandidate`/`#processOneThread` pipeline 化 | **high** | 先配齐 golden 测试(4 层筛选顺序 + 命中三步幂等副作用 + reason 字符串 + 配额/风控停摆 + followup-image 状态机)再动 |
+
+P0–P3 = 低风险地基 + 用户优先的云推送规范化;P5–P7 = 结构性零行为变更重构;P4/P8 = 高风险(正确性修复 / 风控敏感大拆分),独立决策。
+
+---
+
+## 四、云端事件回传规范化设计(保留能力)
+
+### 不变量(全程恒真,由测试守护)
+- SQLite `app_settings` 是配置**唯一事实源**;env 只作回退默认。
+- 三段开关:`enabled = data_upload_enabled(总闸) && perServiceEnabled`。
+- 17 个 `*_push_*` key 名集合不变;仅 `compute_use_push_authorization` / `portal_ingest_push_authorization` 经 `secure-settings-codec` 加解密(key 集合两端对齐,否则 token 解不出 → 401)。
+- 热重载链:启动 `upsertTocPushSettingsFromConfig → reloadTocPushSettings`;变更 `onTocSettingsChanged → reloadTocPushSettings → service.configure()`。
+- fire-and-forget:`isEnabled` 守卫 → `setImmediate` → 失败只记 run 事件、不阻塞主流程;按 geekId run 内去重;portal 串行节流。
+- portal 自动建档硬约束:`pushContactCollected` payload 必须 name 非空 + phone/email/wechat 至少一项 + 不带 candidate_id。
+
+### 目标抽象 `src/services/cloud-push/`
+- `push-payload-utils.js` — 纯函数,消除两份逐字复制(normalizeText/Phone、stripEmptyFields、formatDateTime、normalizeTags/IdValue、buildAttachmentExtra、normalizeAuthorization、isPlaceholderConfigValue、hasUsableConfigValue)。
+- `push-transport.js` — **唯一 HTTP 出口**,内部按 `isPortalGatewayHttpsUrl` 选 undici(insecureDispatcher)/curl(Electron)/fetch;统一 `AbortSignal.timeout` + 退避重试(500/1500/3000ms)+ 成功判定。compute-use 因此也获得重试鲁棒性。
+- `base-push-client.js` — `#dispatch` 骨架 + `getDisabledReason`/`isConfigured`;子类只声明 payload 构建 + sourcing_context 字段名 + 成功码阈值。
+- `toc-push-config-resolver.js` — 收口 server.js 的 `getTocPushSettings`/`reloadTocPushSettings`("env → SQLite → saved||config 合并 + 总闸")逻辑,显式表达一次 + 单测。
+- **配置真值源收敛**:path 默认现在 config.js / compute-use-push-service.js / toc-push-settings-store.js **三处不一致**;确立 `DEFAULT_TOC_PUSH_CONFIG` 为唯一默认源(改动前先 dump 一次生效配置确认生产端点真值)。
+
+---
+
+## 五、测试回归策略
+
+- **黄金护栏集**(每阶段必过):compute-use-push、portal-ingest-push、toc-push-settings-store、source-loop-*、followup-loop、plan-dispatcher、scheduler、toc-automation-*-sqlite、toc-agent-service-sqlite、toc-sqlite-db、toc-server-sqlite-startup、boss-browser-commands/cdp-client/cli-runner/chrome-launcher、license-activation、electron-main/bootstrap、customer-{license,vendor}-boundary。
+- **分组脚本**:`test:toc` / `test:unit` / `test:contract` / `test:legacy` / `test`(全量)。
+- **隔离环境**:db.test 无 PG 时 skip;pool.js 去模块顶层建连接副作用(惰性工厂);归档 skill-runtime-contract(8 例恒 skip)。
+- **手法配对**:物理搬运类 → 现有测试零修改全绿即证零行为变更;云推送/方言/正确性类 → 先补契约快照 + SQLite 集成测试再改;高风险 pipeline 化 → 先配 golden 测试。
+
+---
+
+## 六、主要风险(执行时逐条盯)
+
+1. **P4 quota** 在 plan-dispatcher 热 tick 路径,改配额闸门可能影响 C 端打招呼节奏/停排 — 先 e2e 确认当前真实行为再动。
+2. **SQLite 模式 `/api` 登录 gate 整段短路**(app.js:1586),访问控制仅靠可选 PIN — P5 拆中间件极易误改这个隐式安全开关。
+3. **reason 字符串是 C 端 UI 契约**(boss_login_required 409 / run_already_active 409 / source_loop_not_configured 503 / llm_config_required 400)— P5/P8 必须逐字保留。
+4. **4 层筛选命中后三步幂等副作用**(upsert→markGuardUnsuitable→点 .btn-quxiao)顺序是行为契约 — P8 pipeline 化前先补 golden。
+5. **反检测行为指纹**散落三处(chrome-launcher 启动参数 / cdp-client dwell+微抖 / boss-browser-commands 贝塞尔+抖动常量)— P8 抽策略层须等价保持节奏/落点,难自动验证。
+6. **global.__buildProxyConfig / __clearHealthBackoff** 跨模块隐式调用 — P6 改注入若断链,admin restart 静默失效。
+7. **secure-settings-codec 密钥缺失静默明文落盘** — P3 若改硬失败须保留降级 + 显著告警中间态,避免 ToC 无法启动。
+
+---
+
+## 七、安全卫生(需与交付方确认默认租户策略,独立决策)
+- `toc-push-settings-store.js` 硬编码明文 Bearer token、`toc-sqlite-schema.js` 硬编码 LLM apiKey 明文 → 改占位/env 注入(**会改变开箱即用行为**)。
+
+---
+
+## 待补:orchestration 子系统(plan-service / plan-dispatcher / scheduler / run-contracts / toc-automation)
+测绘阶段该 agent 断连未完成,P6/P8 触及前需补一次专门深读(plan/dispatcher/scheduler 职责边界、run-contracts 与 toc-automation 分层、重复编排逻辑)。
