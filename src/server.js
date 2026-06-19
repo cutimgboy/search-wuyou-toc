@@ -26,7 +26,7 @@ const { DeterministicContextService } = require('./services/deterministic-contex
 const { SourceLoopService } = require('./services/source-loop-service');
 const { FollowupLoopService } = require('./services/followup-loop-service');
 const { ReconcileLoopService } = require('./services/reconcile-loop-service');
-const { LlmEvaluator } = require('./services/llm-evaluator');
+const { createLlmEvaluatorProvider } = require('./services/llm-evaluator-provider');
 const { BrowserInstanceManager } = require('./services/browser-instance-manager');
 const { BrowserHealthTracker } = require('./services/browser-health-tracker');
 const { ChromeLauncher } = require('./services/chrome-launcher');
@@ -76,40 +76,7 @@ agentService.deterministicContextService = new DeterministicContextService({
 });
 agentService.runOrchestrator = new RunOrchestrator({ agentService });
 
-async function getDbConfig(key) {
-  try {
-    const result = await pool.query('select value from system_config where key = $1', [key]);
-    const value = result.rows[0]?.value || null;
-    return settingsCodec && typeof settingsCodec.decrypt === 'function'
-      ? settingsCodec.decrypt(key, value)
-      : value;
-  } catch { return null; }
-}
-
-function createLlmEvaluator({ apiBase, apiKey, model }) {
-  if (!apiBase || !apiKey || !model) {
-    return null;
-  }
-
-  return new LlmEvaluator({ apiBase, apiKey, model });
-}
-
-let _llmEvaluator = createLlmEvaluator({
-  apiBase: config.llmApiBase,
-  apiKey: config.llmApiKey,
-  model: config.llmModel
-});
-
-async function getLlmEvaluator() {
-  if (_llmEvaluator) return _llmEvaluator;
-  const apiBase = await getDbConfig('llm_api_base');
-  const apiKey = await getDbConfig('llm_api_key');
-  const model = await getDbConfig('llm_model');
-  _llmEvaluator = createLlmEvaluator({ apiBase, apiKey, model });
-  return _llmEvaluator;
-}
-
-function resetLlmEvaluator() { _llmEvaluator = null; }
+const { resetLlmEvaluator, llmEvaluatorProxy } = createLlmEvaluatorProvider({ pool, config, settingsCodec });
 
 function reloadTocPushSettings() {
   return applyTocPushSettings({
@@ -120,19 +87,6 @@ function reloadTocPushSettings() {
     portalIngestPushService
   });
 }
-
-const llmEvaluatorProxy = {
-  async evaluateCandidate(...args) {
-    const evaluator = await getLlmEvaluator();
-    if (!evaluator) throw new Error('LLM 未配置，请在系统设置中配置 LLM 接口');
-    return evaluator.evaluateCandidate(...args);
-  },
-  async chat(...args) {
-    const evaluator = await getLlmEvaluator();
-    if (!evaluator) throw new Error('LLM 未配置');
-    return evaluator.chat(...args);
-  }
-};
 
 const computeUsePushService = new ComputeUsePushService({
   enabled: config.computeUsePushEnabled,
