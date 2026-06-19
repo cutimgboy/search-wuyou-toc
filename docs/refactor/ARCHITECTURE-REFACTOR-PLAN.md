@@ -151,6 +151,18 @@ P0–P3 = 低风险地基 + 用户优先的云推送规范化;P5–P7 = 结构�
 - **P6 余项(待续)**:`bootstrap.js`(把 server.js 的 boot helpers + `start()` 抽出,server.js 仅"建容器→createApp→start")——中等风险,boot 路径。
 - **剩余大块(P7/P8)**:见下方"剩余工作测绘"。P4 SQLite 崩溃修复、明文凭证、base-push-client 按既定决定不做。
 
+## 剩余工作测绘 + 风险分级(workflow `remaining-work-map` 产出)
+**Tier A(零行为变更物理搬运,已执行)**:
+- ✅ P6 bootstrap 抽取(server.js → 28 行组合根 + bootstrap.js)。
+- ✅ plan-dispatcher 纯函数外提(`plan-dispatcher-pure.js`,19 符号,66/66)。
+- ✅ source-loop 纯函数外提(`source-loop-pure.js`,23 符号,102/102)。
+- ✅ followup-loop 纯函数外提(`followup-loop-pure.js`,63 符号,86/86)。
+- ⏸️ **boss-browser-commands 三内核(core/anti-detection/auth-probe)未做**:内核符号高度散落(randomDelay/SNIPPET/humanMouseMove 在顶部,evaluateJson/bossFetch 在 155-510,jitterPointInsideRect 在 2043,boundedRandomInt/scrollPlan 在 5016+),且含**反风控共享态 `_lastMouseX/_lastMouseY`**(必须单实例,拆错=鼠标轨迹指纹漂移=封号风险)+ `TOP_PAGE_AUTH_PROBE_SNIPPET` 模板插值。单独抽内核而不做域拆分(Tier B),文件仍 ~6000 行、标准价值低而风险实。**建议与域拆分(Tier B)作为一个带反风控 golden 快照的专注任务一起做**,不在长会话尾部仓促执行。
+
+**Tier B(中等,需测试守护)**:boss-commands 动作域物理拆分(recommend/chat/resume/navigation,需内核先就位);plan-dispatcher repository 外提;P7 `normalizeQuery` 扩白名单 + 仅吸收 4 个纯方言对(agent-service recordMessage/recordRunEvent/finishRun、candidate getDailyReportStats),方向"SQLite 收敛到 PG 同源 SQL,PG 原文不动",每个吸收前补 SQLite golden 单测(本地 PG 测试不可靠)。
+
+**Tier C(高风险,必须先有 golden,建议缓做)**:一切反风控指纹(贝塞尔轨迹/抖动节奏/概率常量/ticker jitter)、4 层筛选命中后副作用顺序、reason/event 机器码、class 方法级拆分(#processOneThread/#processCandidate/launchManagedRun 去重)、P7 全部 riskyItems(runtime-state 不同表、upsertCandidate lifecycle、recordAttachment 判重、listRuns/listCandidates 租户+日期边界、recordAction 心跳副作用、ilike 大小写)——上游按字符串路由、guard 顺序错会静默失活,且本地 PG 测试不可靠。
+
 - **待续(P6 后)**:P7 仓储层+方言吸收(消成对 `#xxxSqlite`);P8 拆巨型 service(agent-service/boss-browser-commands/source-loop/followup-loop)。P4 SQLite 崩溃修复、明文凭证、base-push-client 按既定决定标注未做。
 
 ---
