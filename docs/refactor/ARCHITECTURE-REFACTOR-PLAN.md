@@ -135,7 +135,13 @@ P0–P3 = 低风险地基 + 用户优先的云推送规范化;P5–P7 = 结构�
 - **增量 2 — 抽取 4 个最低风险组(workflow 测绘指导)**:先用 workflow 并行测绘全部 20 个路由组的依赖面/契约,综合出**统一 Router 工厂签名** `createXxxRouter(deps)`(`deps={services,pool,config,helpers}`,createApp 一处装配传同一引用)+ 共享 helper 上提清单 + 低风险优先迁移顺序。据此抽出首批 4 组到 `src/routes/`:`health.routes.js`、`task-lock.routes.js`、`quota.routes.js`、`dashboard.routes.js`。createApp 内定义一次 `routerDeps`,内联 handler 替换为 `app.use(mount, createXxxRouter(routerDeps))`,**path 剥前缀**、挂载顺序保持(/health 仍在鉴权门前)。handler 逐字搬、reason/状态码不变。
 - **测试门禁修正**:实测发现**串行也非 100% 确定**——`tests/api.test.js`(PG 集成)与 `toc-frontend-static` 偶发失败(每次用例不同、串行复跑即消失、**从不命中被改代码**)。务实门禁:串行全量跑,失败仅当满足"非被改代码 + 复跑消失"才判既有 flaky。本增量:串行复跑 2 次均 0 失败,4 组路由稳定通过。
 - **增量 3 — work-config + runtime-state(建 `_shared/`)**:`work-config.routes.js`(deps={services,pool},含 by-dow 裸 SQL)、`runtime-state.routes.js`。首次上提共享 helper 到 `src/routes/_shared/`:`resolve-boss-account.js`(`createResolveBossAccountForHr(pool)`,跨 runtime-state/plans/jobs 共用)、`runtime-state-resolve.js`(`createRuntimeStateResolvers`,被 runtime-state + jobs/pip-upsert 共用)。app.js 里 `resolveBossAccountForHr`/`ensureRuntimeStateService`/`resolveRuntimeStateBossAccount` 由函数定义改为**同源工厂绑定**(其余 9 处 plan/jobs 调用方 + pip-upsert 不受影响);router 内部自建同源实例(无状态,无漂移)。串行复跑 2 次 0 失败。**已迁 6 组**。
-- **后续增量(待续,按测绘顺序)**:plans(复用 resolve-boss-account + 建 `_shared/plan-validation`)→ resume-preview(建 `_shared/resume-files`)→ runs/schedules(建 `_shared/access`)→ candidates → agent → jobs → browser → auth → license → tunnel → setup → toc → admin。共享 helper 在首个用到的组迁移时上提到 `routes/_shared/`。`isSqlitePool` 的 per-route `toc_sqlite_only` 守卫随各组迁移。
+- **增量 4–10 — 其余 14 组(workflow 起草 + 核验,串行接线)**:用 workflow 并行**起草** 14 个 Router(`p5-draft-routers`)→ 再用 workflow 并行**对抗式核验+修复**(`p5-verify-wire-remaining`,catch 了 candidates `buildAttachmentDisposition` 错位 require、toc 内联重复 helper 等)→ 我用 `wire.js`(缩进感知、支持 `}`/`]` 闭合)**串行接线**逐组提交。已全部接出:plans / resume-preview / runs / schedules / candidates / agent / browser / jobs / auth / license / tunnel / toc / admin / setup,配套 `_shared/`:plan-validation / resume-files / file-naming / access / route-normalizers / browser-control / admin-guards。免鉴权组(auth/license/setup/tunnel)in-place 替换天然保持在鉴权门前;闭包单例(followupImageStore/loginRateLimit/licenseService/settingsCodec/updateService/isSetupComplete 等)在挂载点注入;新增 `setSetupComplete` setter。
+
+### ✅ P5 完成(20/20 路由组)
+- **app.js 5721 → 461 行**(−92%):`createApp` 退化为中间件装配 + 20 个 `app.use(mountPath, createXxxRouter(deps))`。158 个内联 handler 全部迁出为 `src/routes/*.routes.js`(20 文件)+ `src/routes/_shared/`(9 共享模块)。
+- **收尾清理**:迁移后遗留的 22 个死 helper(出现次数==1)迭代删除。
+- **门禁**:每组接线后串行全量 0 失败;`reason`/状态码/响应头/挂载顺序/`toc_sqlite_only` 守卫逐字保留;零行为变更。既有 flaky(api.test PG / frontend-static / auth captcha / login state)在并发与偶发串行下出现,均**复跑消失、从不命中被改/被迁代码**,单独跑对应文件全绿。
+- **待续(P5 后)**:P6 容器化组合根(消 global.__ 回调);P7 仓储层+方言吸收;P8 拆巨型 service。另:app.js 残留少量未用的 `_shared` require 绑定(无运行时影响)可在 P6 顺手清。
 
 ---
 
