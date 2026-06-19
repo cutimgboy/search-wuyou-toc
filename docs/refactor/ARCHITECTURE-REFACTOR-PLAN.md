@@ -141,7 +141,13 @@ P0–P3 = 低风险地基 + 用户优先的云推送规范化;P5–P7 = 结构�
 - **app.js 5721 → 461 行**(−92%):`createApp` 退化为中间件装配 + 20 个 `app.use(mountPath, createXxxRouter(deps))`。158 个内联 handler 全部迁出为 `src/routes/*.routes.js`(20 文件)+ `src/routes/_shared/`(9 共享模块)。
 - **收尾清理**:迁移后遗留的 22 个死 helper(出现次数==1)迭代删除。
 - **门禁**:每组接线后串行全量 0 失败;`reason`/状态码/响应头/挂载顺序/`toc_sqlite_only` 守卫逐字保留;零行为变更。既有 flaky(api.test PG / frontend-static / auth captcha / login state)在并发与偶发串行下出现,均**复跑消失、从不命中被改/被迁代码**,单独跑对应文件全绿。
-- **待续(P5 后)**:P6 容器化组合根(消 global.__ 回调);P7 仓储层+方言吸收;P8 拆巨型 service。另:app.js 残留少量未用的 `_shared` require 绑定(无运行时影响)可在 P6 顺手清。
+### P6 执行记录(进行中)
+- **增量 1 — 消除 `global.__` 回调(完成)**:`server.js` 不再挂 `global.__buildProxyConfig`/`__clearHealthBackoff`;`services` 提取为具名 const,createApp 后挂 `services.clearHealthBackoff`(请求期才读)。admin 路由改用 `services.tunnel.getProxyConfigForBrowserInstance`(与旧 buildProxyConfig 等价)+ `services.clearHealthBackoff`;`browser-control.reconnectExternallyManagedBrowser` 的 clearHealthBackoff 由"布尔 flag + global"改为接收函数。api.test 对应用例改为经 `createAuthedApp` 注入 `services.clearHealthBackoff`(行为断言不变)。全仓无 `global.__` 代码残留。
+- **增量 2 — 清理 app.js 死 import(完成)**:删 16 组路由迁移后不再引用的 require(node 内置 createReadStream/spawn/os/crypto、auth 中间件、resume-files/file-naming/app-settings-store/llm-config/plan-validation 等 `_shared`、excel/zip/auth-service/automation-schedule-ux),license-service 仅留 LicenseService/licenseMiddleware。app.js 5721 → **425 行**。
+- 两增量均串行全量 0 失败。
+- **P6 余项(待续,headline)**:容器化组合根——把 `server.js` 的 ~17 个服务 `new` 装配 + `getLlmEvaluator`/`ensureBrowserInstances`/`startTocPlanTicker`/`start()` 抽成 `src/container/buildServices` + `src/bootstrap.js`,server.js 退化为"建容器→createApp→listen"。**风险:boot 顺序敏感**(服务实例化顺序、dispatcher 注入、ticker jitter),需以 `toc-server-sqlite-startup` + electron 测试守护。
+
+- **待续(P6 后)**:P7 仓储层+方言吸收(消成对 `#xxxSqlite`);P8 拆巨型 service(agent-service/boss-browser-commands/source-loop/followup-loop)。P4 SQLite 崩溃修复、明文凭证、base-push-client 按既定决定标注未做。
 
 ---
 
