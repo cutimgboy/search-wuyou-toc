@@ -146,7 +146,10 @@ P0–P3 = 低风险地基 + 用户优先的云推送规范化;P5–P7 = 结构�
 - **增量 2 — 清理 app.js 死 import(完成)**:删 16 组路由迁移后不再引用的 require(node 内置 createReadStream/spawn/os/crypto、auth 中间件、resume-files/file-naming/app-settings-store/llm-config/plan-validation 等 `_shared`、excel/zip/auth-service/automation-schedule-ux),license-service 仅留 LicenseService/licenseMiddleware。app.js 5721 → **425 行**。
 - 两增量均串行全量 0 失败。
 - **增量 3 — 抽出 LLM evaluator provider(完成)**:`services/llm-evaluator-provider.js`(`createLlmEvaluatorProvider({pool,config,settingsCodec})` → `{getLlmEvaluator,resetLlmEvaluator,llmEvaluatorProxy}`)。server.js 不再直接 require LlmEvaluator,560 行。串行 0 失败。
-- **P6 余项(高风险/低 ROI,建议缓做)**:全量 `buildServices`/`bootstrap` 容器拆分(把 server.js ~270 行交叉耦合的服务装配 + `ensureBrowserInstances`/`startTocPlanTicker`/`start()` 抽成 `src/container` + `src/bootstrap`)。属改 boot 路径的高风险手术,而 P6 高价值目标(消 global 反模式)已达成,**建议作为独立专注任务或暂缓**。可顺带:`browser-startup-orchestrator` 抽取(同属 boot 编排,中等耦合)。
+- **增量 4 — 抽取 buildServices 组合根容器(完成)**:`src/container/build-services.js` 的 `buildServices({config,pool})` 实例化全部服务(loadTunnelService + ~17 服务 + LLM provider + push + loop + scheduler/dispatcher + tocAutomation + services 对象),返回 `{services, tunnelService, tocAutomationService, sourceLoopService, schedulerService, settingsCodec, reloadTocPushSettings}`。server.js 退化为 WS polyfill + 精简 require + `buildServices()` + createApp + boot helpers + `start()`,**610 → 299 行**。串行全量 0 失败(startup/electron 启动通过)。
+- **同期修复**:补提交 P5 tunnel 增量遗漏的 `routes/tunnel.routes.js`(app.js 已提交对它的 require,文件漏 git add → 干净检出会缺;已修)。
+- **P6 余项(待续)**:`bootstrap.js`(把 server.js 的 boot helpers + `start()` 抽出,server.js 仅"建容器→createApp→start")——中等风险,boot 路径。
+- **剩余大块(P7/P8)**:见下方"剩余工作测绘"。P4 SQLite 崩溃修复、明文凭证、base-push-client 按既定决定不做。
 
 - **待续(P6 后)**:P7 仓储层+方言吸收(消成对 `#xxxSqlite`);P8 拆巨型 service(agent-service/boss-browser-commands/source-loop/followup-loop)。P4 SQLite 崩溃修复、明文凭证、base-push-client 按既定决定标注未做。
 
