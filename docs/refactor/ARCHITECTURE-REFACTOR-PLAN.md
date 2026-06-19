@@ -145,7 +145,8 @@ P0–P3 = 低风险地基 + 用户优先的云推送规范化;P5–P7 = 结构�
 - **增量 1 — 消除 `global.__` 回调(完成)**:`server.js` 不再挂 `global.__buildProxyConfig`/`__clearHealthBackoff`;`services` 提取为具名 const,createApp 后挂 `services.clearHealthBackoff`(请求期才读)。admin 路由改用 `services.tunnel.getProxyConfigForBrowserInstance`(与旧 buildProxyConfig 等价)+ `services.clearHealthBackoff`;`browser-control.reconnectExternallyManagedBrowser` 的 clearHealthBackoff 由"布尔 flag + global"改为接收函数。api.test 对应用例改为经 `createAuthedApp` 注入 `services.clearHealthBackoff`(行为断言不变)。全仓无 `global.__` 代码残留。
 - **增量 2 — 清理 app.js 死 import(完成)**:删 16 组路由迁移后不再引用的 require(node 内置 createReadStream/spawn/os/crypto、auth 中间件、resume-files/file-naming/app-settings-store/llm-config/plan-validation 等 `_shared`、excel/zip/auth-service/automation-schedule-ux),license-service 仅留 LicenseService/licenseMiddleware。app.js 5721 → **425 行**。
 - 两增量均串行全量 0 失败。
-- **P6 余项(待续,headline)**:容器化组合根——把 `server.js` 的 ~17 个服务 `new` 装配 + `getLlmEvaluator`/`ensureBrowserInstances`/`startTocPlanTicker`/`start()` 抽成 `src/container/buildServices` + `src/bootstrap.js`,server.js 退化为"建容器→createApp→listen"。**风险:boot 顺序敏感**(服务实例化顺序、dispatcher 注入、ticker jitter),需以 `toc-server-sqlite-startup` + electron 测试守护。
+- **增量 3 — 抽出 LLM evaluator provider(完成)**:`services/llm-evaluator-provider.js`(`createLlmEvaluatorProvider({pool,config,settingsCodec})` → `{getLlmEvaluator,resetLlmEvaluator,llmEvaluatorProxy}`)。server.js 不再直接 require LlmEvaluator,560 行。串行 0 失败。
+- **P6 余项(高风险/低 ROI,建议缓做)**:全量 `buildServices`/`bootstrap` 容器拆分(把 server.js ~270 行交叉耦合的服务装配 + `ensureBrowserInstances`/`startTocPlanTicker`/`start()` 抽成 `src/container` + `src/bootstrap`)。属改 boot 路径的高风险手术,而 P6 高价值目标(消 global 反模式)已达成,**建议作为独立专注任务或暂缓**。可顺带:`browser-startup-orchestrator` 抽取(同属 boot 编排,中等耦合)。
 
 - **待续(P6 后)**:P7 仓储层+方言吸收(消成对 `#xxxSqlite`);P8 拆巨型 service(agent-service/boss-browser-commands/source-loop/followup-loop)。P4 SQLite 崩溃修复、明文凭证、base-push-client 按既定决定标注未做。
 
