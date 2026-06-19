@@ -5696,7 +5696,6 @@ test('POST /api/admin/browser-instances/:id/restart reconnects external local-ar
   const originalEnsureRunning = ChromeLauncher.prototype.ensureRunning;
   const originalConnectExisting = ChromeLauncher.prototype.connectExisting;
   const originalRestart = ChromeLauncher.prototype.restart;
-  const originalClearHealthBackoff = global.__clearHealthBackoff;
   let connectedEndpoint = null;
   let restartCalled = false;
   let clearedId = null;
@@ -5713,14 +5712,11 @@ test('POST /api/admin/browser-instances/:id/restart reconnects external local-ar
     restartCalled = true;
     throw new Error('should not restart externally managed Chrome');
   };
-  global.__clearHealthBackoff = (id) => { clearedId = id; };
   t.after(() => {
     ChromeLauncher.prototype.isRunning = originalIsRunning;
     ChromeLauncher.prototype.ensureRunning = originalEnsureRunning;
     ChromeLauncher.prototype.connectExisting = originalConnectExisting;
     ChromeLauncher.prototype.restart = originalRestart;
-    if (originalClearHealthBackoff === undefined) delete global.__clearHealthBackoff;
-    else global.__clearHealthBackoff = originalClearHealthBackoff;
   });
 
   const instance = {
@@ -5734,6 +5730,7 @@ test('POST /api/admin/browser-instances/:id/restart reconnects external local-ar
   const app = createAuthedApp({
     user: { id: 1, role: 'system_admin' },
     pool,
+    services: { clearHealthBackoff: (id) => { clearedId = id; } },
     config: { chromeAutoStart: false }
   });
 

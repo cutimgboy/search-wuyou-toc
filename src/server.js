@@ -300,8 +300,7 @@ const tocAutomationService = new TocAutomationService({
   runTimeoutMs: config.tocRunTimeoutMs
 });
 
-const app = createApp({
-  services: {
+const services = {
     auth: new AuthService({ pool }),
     dashboard: dashboardService,
     quota: quotaService,
@@ -322,10 +321,9 @@ const app = createApp({
     settingsCodec,
     onLlmSettingsChanged: resetLlmEvaluator,
     onTocSettingsChanged: reloadTocPushSettings
-  },
-  config,
-  pool
-});
+};
+
+const app = createApp({ services, config, pool });
 
 const port = config.port;
 
@@ -340,15 +338,13 @@ async function buildProxyConfig(instanceId) {
   } catch { return null; }
 }
 
-// Expose for admin restart endpoint.
-global.__buildProxyConfig = buildProxyConfig;
-
 // Track health-check backoff per instance so a single mis-configured instance
 // (e.g. debug_port points at a Chrome holding a different profile) can't
 // flood the log every 15s. The admin restart endpoint clears the state to
 // give a fresh start after manual intervention.
 const healthTracker = new BrowserHealthTracker();
-global.__clearHealthBackoff = (id) => healthTracker.reset(id);
+// 注入给 admin restart 端点(替代旧 global.__clearHealthBackoff)。
+services.clearHealthBackoff = (id) => healthTracker.reset(id);
 
 // Remember the proxy config signature each Chrome was launched with. When it
 // drifts (bind/unbind tunnel, enable/disable tunnel), the running Chrome is

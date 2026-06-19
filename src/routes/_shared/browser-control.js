@@ -34,8 +34,8 @@ async function reconnectExternallyManagedBrowser({ launcher, pool, instanceId, e
 
   // 外部浏览器模式只允许连接已有 Chrome；即使检查后瞬间离线也不能回退到 spawn。
   await launcher.connectExisting();
-  if (clearHealthBackoff && typeof global.__clearHealthBackoff === 'function') {
-    global.__clearHealthBackoff(instanceId);
+  if (typeof clearHealthBackoff === 'function') {
+    clearHealthBackoff(instanceId);
   }
   await pool?.query("update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1", [instanceId]);
   return {

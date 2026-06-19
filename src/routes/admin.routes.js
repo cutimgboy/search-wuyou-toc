@@ -1251,8 +1251,8 @@ module.exports = function createAdminRouter(deps = {}) {
         // Expected proxy for comparison
         let expectedProxy = null;
         try {
-          if (typeof global.__buildProxyConfig === 'function') {
-            expectedProxy = await global.__buildProxyConfig(Number(req.params.id));
+          if (services.tunnel?.getProxyConfigForBrowserInstance) {
+            expectedProxy = await services.tunnel.getProxyConfigForBrowserInstance(Number(req.params.id));
           }
         } catch {}
         await pool?.query('update browser_instances set last_seen_at = now(), status = $2 where id = $1', [req.params.id, 'idle']);
@@ -1290,9 +1290,7 @@ module.exports = function createAdminRouter(deps = {}) {
       // without any proxy config and silently bypasses the tunnel.
       let proxyConfig = null;
       try {
-        if (typeof global.__buildProxyConfig === 'function') {
-          proxyConfig = await global.__buildProxyConfig(instance.id);
-        } else if (services?.tunnel?.getProxyConfigForBrowserInstance) {
+        if (services?.tunnel?.getProxyConfigForBrowserInstance) {
           proxyConfig = await services.tunnel.getProxyConfigForBrowserInstance(instance.id);
         }
       } catch { proxyConfig = null; }
@@ -1311,14 +1309,14 @@ module.exports = function createAdminRouter(deps = {}) {
             pool,
             instanceId: instance.id,
             endpoint: instance.cdp_endpoint,
-            clearHealthBackoff: true
+            clearHealthBackoff: services.clearHealthBackoff
           });
           return res.status(result.status).json({ ...result.payload, proxy: proxyConfig });
         }
 
         await launcher.restart();
-        if (typeof global.__clearHealthBackoff === 'function') {
-          global.__clearHealthBackoff(instance.id);
+        if (typeof services.clearHealthBackoff === 'function') {
+          services.clearHealthBackoff(instance.id);
         }
         await pool?.query("update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1", [instance.id]);
         res.json({ ok: true, message: '浏览器已重启', proxy: proxyConfig });
