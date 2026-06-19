@@ -1,0 +1,95 @@
+const express = require('express');
+const { resolveHrScope } = require('../middleware/auth');
+const { isSqlitePool } = require('../db/sqlite-pool');
+const { canAccessRun, createGetRunScope } = require('./_shared/access');
+
+module.exports = function createRunsRouter(deps) {
+  const { services, pool } = deps;
+  const router = express.Router();
+
+  const getRunScope = createGetRunScope(pool);
+
+  router.get('/', async (req, res, next) => {
+    try {
+      const scope = resolveHrScope(req) || {};
+      const page = Math.max(1, Number(req.query.page) || 1);
+      const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 20));
+
+      const result = await services.agent.listRuns({
+        hrAccountId: scope.hrAccountId,
+        departmentId: scope.departmentId,
+        status: req.query.status || '',
+        mode: req.query.mode || '',
+        dateFrom: req.query.dateFrom,
+        dateTo: req.query.dateTo,
+        page,
+        pageSize
+      });
+
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/:runId/events', async (req, res, next) => {
+    try {
+      const runScope = await getRunScope(req.params.runId);
+      if (runScope && !canAccessRun(req.user, runScope)) {
+        return res.status(403).json({ error: 'forbidden', message: '无权查看该任务执行记录。' });
+      }
+
+      const result = await services.agent.listRunEvents(req.params.runId, {
+        afterId: Number(req.query.afterId || 0)
+      });
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/:runId', async (req, res, next) => {
+    try {
+      const runScope = await getRunScope(req.params.runId);
+      if (runScope && !canAccessRun(req.user, runScope)) {
+        return res.status(403).json({ error: 'forbidden', message: '无权查看该任务执行详情。' });
+      }
+
+      const item = await services.agent.getRun(req.params.runId);
+      if (!item) {
+        res.status(404).json({
+          error: 'run_not_found',
+          message: '未找到对应执行任务。'
+        });
+        return;
+      }
+
+      res.json({ item });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/:runId/stop', async (req, res, next) => {
+    try {
+      const runId = Number(req.params.runId);
+      const runScope = await getRunScope(runId);
+      if (!runScope) {
+        return res.status(404).json({ error: 'run_not_found', message: '未找到对应执行任务' });
+      }
+
+      if (!canAccessRun(req.user, runScope)) {
+        return res.status(403).json({ error: 'forbidden', message: '无权停止该任务' });
+      }
+
+      const result = isSqlitePool(pool) && services.tocAutomation?.stopRun
+        ? await services.tocAutomation.stopRun(runId)
+        : await services.scheduler.stopRun(runId);
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  return router;
+};

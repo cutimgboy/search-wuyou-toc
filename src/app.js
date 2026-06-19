@@ -21,6 +21,11 @@ const createWorkConfigRouter = require('./routes/work-config.routes');
 const createRuntimeStateRouter = require('./routes/runtime-state.routes');
 const createPlansRouter = require('./routes/plans.routes');
 const { sendPlanValidationError } = require('./routes/_shared/plan-validation');
+const createResumePreviewRouter = require('./routes/resume-preview.routes');
+const { getResumesRoot, resolveResumePreviewPaths, resolveResumePreviewPath, resolveExistingResumePreviewPath, sanitizeFileNameSegment, buildAttachmentDisposition } = require('./routes/_shared/resume-files');
+const { normalizeCandidateIds, buildResumeBundleEntryName, buildCandidateExportFileName, buildResumeBundleArchiveName } = require('./routes/_shared/file-naming');
+const createRunsRouter = require('./routes/runs.routes');
+const createSchedulesRouter = require('./routes/schedules.routes');
 const { createResolveBossAccountForHr } = require('./routes/_shared/resolve-boss-account');
 const { createRuntimeStateResolvers } = require('./routes/_shared/runtime-state-resolve');
 const { createLoginAttemptTracker } = require('./services/login-attempt-tracker');
@@ -183,26 +188,6 @@ async function reconnectExternallyManagedBrowser({ launcher, pool, instanceId, e
     status: 200,
     payload: { ok: true, message: '外部浏览器已重新连接', externalBrowser: true }
   };
-}
-
-function canAccessRun(user, runScope) {
-  if (!user || !runScope) {
-    return Boolean(runScope?.tocSqlite);
-  }
-
-  if (runScope.tocSqlite) {
-    return true;
-  }
-
-  if (isSystemAdmin(user)) {
-    return true;
-  }
-
-  if (isAdminRole(user)) {
-    return String(user.department_id) === String(runScope.departmentId);
-  }
-
-  return String(user.hr_account_id) === String(runScope.hrAccountId);
 }
 
 function normalizeExpiresAt(value) {
@@ -435,20 +420,6 @@ async function openLocalPath(targetPath) {
   });
 }
 
-function normalizeScheduleUpsertInput(body = {}) {
-  const taskType = body.taskType;
-  return {
-    jobKey: body.jobKey,
-    taskType,
-    cronExpression: body.cronExpression || '',
-    enabled: body.enabled !== false,
-    payload: sanitizePayloadByTaskType(taskType, body.payload || {}),
-    priority: Number(body.priority) || 5,
-    cooldownMinutes: Number(body.cooldownMinutes) || 60,
-    dailyMaxRuns: Number.isFinite(Number(body.dailyMaxRuns)) ? Number(body.dailyMaxRuns) : 0
-  };
-}
-
 function resolveLiveViewManualKey(rawKey) {
   const normalizedKey = String(rawKey || '').trim().toLowerCase();
   const supportedKeys = {
@@ -636,64 +607,6 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     } catch {
       return false;
     }
-  }
-
-  async function getRunScope(runId) {
-    if (!pool) {
-      return null;
-    }
-    if (isSqlitePool(pool)) {
-      const result = await pool.query(
-        'select id from sourcing_runs where id = $1 limit 1',
-        [Number(runId)]
-      );
-      if (!result.rows[0]) return null;
-      return { hrAccountId: null, departmentId: null, tocSqlite: true };
-    }
-
-    const result = await pool.query(
-      `select sr.hr_account_id, ha.department_id
-       from sourcing_runs sr
-       left join hr_accounts ha on ha.id = sr.hr_account_id
-       where sr.id = $1
-       limit 1`,
-      [Number(runId)]
-    );
-
-    const row = result.rows[0];
-    if (!row) {
-      return null;
-    }
-
-    return {
-      hrAccountId: row.hr_account_id,
-      departmentId: row.department_id
-    };
-  }
-
-  async function getScheduleScope(scheduleId) {
-    if (!pool) {
-      return null;
-    }
-
-    const result = await pool.query(
-      `select sj.hr_account_id, ha.department_id
-       from scheduled_jobs sj
-       left join hr_accounts ha on ha.id = sj.hr_account_id
-       where sj.id = $1
-       limit 1`,
-      [Number(scheduleId)]
-    );
-
-    const row = result.rows[0];
-    if (!row) {
-      return null;
-    }
-
-    return {
-      hrAccountId: row.hr_account_id,
-      departmentId: row.department_id
-    };
   }
 
   function canAccessJob(user, job) {
@@ -2500,66 +2413,7 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     }
   });
 
-  app.get('/api/runs', async (req, res, next) => {
-    try {
-      const scope = resolveHrScope(req) || {};
-      const page = Math.max(1, Number(req.query.page) || 1);
-      const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 20));
-
-      const result = await services.agent.listRuns({
-        hrAccountId: scope.hrAccountId,
-        departmentId: scope.departmentId,
-        status: req.query.status || '',
-        mode: req.query.mode || '',
-        dateFrom: req.query.dateFrom,
-        dateTo: req.query.dateTo,
-        page,
-        pageSize
-      });
-
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.get('/api/runs/:runId/events', async (req, res, next) => {
-    try {
-      const runScope = await getRunScope(req.params.runId);
-      if (runScope && !canAccessRun(req.user, runScope)) {
-        return res.status(403).json({ error: 'forbidden', message: '无权查看该任务执行记录。' });
-      }
-
-      const result = await services.agent.listRunEvents(req.params.runId, {
-        afterId: Number(req.query.afterId || 0)
-      });
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.get('/api/runs/:runId', async (req, res, next) => {
-    try {
-      const runScope = await getRunScope(req.params.runId);
-      if (runScope && !canAccessRun(req.user, runScope)) {
-        return res.status(403).json({ error: 'forbidden', message: '无权查看该任务执行详情。' });
-      }
-
-      const item = await services.agent.getRun(req.params.runId);
-      if (!item) {
-        res.status(404).json({
-          error: 'run_not_found',
-          message: '未找到对应执行任务。'
-        });
-        return;
-      }
-
-      res.json({ item });
-    } catch (error) {
-      next(error);
-    }
-  });
+  app.use('/api/runs', createRunsRouter(routerDeps));
 
   app.get('/api/candidates', async (req, res, next) => {
     try {
@@ -2859,120 +2713,11 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     }
   });
 
-  app.get('/api/resume-preview', async (req, res, next) => {
-    try {
-      const resumePath = await resolveExistingResumePreviewPath(req.query.path);
-      if (!resumePath) {
-        res.status(400).json({
-          error: 'invalid_resume_path',
-          message: '简历路径不合法。'
-        });
-        return;
-      }
-
-      await fs.access(resumePath);
-      res.type(path.extname(resumePath));
-      res.set('Content-Disposition', 'inline');
-      createReadStream(resumePath)
-        .on('error', next)
-        .pipe(res);
-    } catch (error) {
-      if (error.code === 'ENOENT') {
-        res.status(404).json({
-          error: 'resume_not_found',
-          message: '未找到对应简历文件。'
-        });
-        return;
-      }
-
-      next(error);
-    }
-  });
+  app.use('/api/resume-preview', createResumePreviewRouter(routerDeps));
 
   app.use('/api/task-lock', createTaskLockRouter(routerDeps));
 
-  app.get('/api/schedules', async (req, res, next) => {
-    try {
-      const scope = resolveHrScope(req) || {};
-      const items = await services.scheduler.listSchedules({
-        hrAccountId: scope.hrAccountId,
-        departmentId: scope.departmentId
-      });
-      res.json({ items });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.post('/api/schedules', async (req, res, next) => {
-    try {
-      const hrAccountId = req.user?.hr_account_id;
-      if (hrAccountId) {
-        let workConfig = await services.scheduler.getWorkConfig(hrAccountId);
-        if (!workConfig) {
-          workConfig = await services.scheduler.upsertWorkConfig({
-            hrAccountId,
-            workWindows: [{ start: '09:00', end: '18:00' }],
-            queueMode: 'priority',
-            enabled: true
-          });
-        }
-      }
-      const scheduleInput = normalizeScheduleUpsertInput(req.body);
-      const item = await services.scheduler.upsertSchedule({
-        ...scheduleInput,
-        hrAccountId
-      });
-      res.json({ item });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.post('/api/schedules/:id/trigger', async (req, res, next) => {
-    try {
-      const scheduleScope = await getScheduleScope(req.params.id);
-      if (scheduleScope && !canAccessRun(req.user, scheduleScope)) {
-        return res.status(403).json({ error: 'forbidden', message: '无权触发该调度任务。' });
-      }
-      const result = await services.scheduler.triggerSchedule(req.params.id, { manualTrigger: true });
-      res.json(result);
-    } catch (error) {
-      if (error.code === 'plan_active_legacy_disabled' || error.message === 'plan_active_legacy_disabled') {
-        return res.status(409).json({
-          error: 'plan_active_legacy_disabled',
-          message: '已启用 Agent 排班，旧自动化调度任务不可手动触发。请前往 Agent 排班配置时段。'
-        });
-      }
-      next(error);
-    }
-  });
-
-  app.delete('/api/schedules/:id', async (req, res, next) => {
-    try {
-      const scheduleScope = await getScheduleScope(req.params.id);
-      if (scheduleScope && !canAccessRun(req.user, scheduleScope)) {
-        return res.status(403).json({ error: 'forbidden', message: '无权删除该调度任务。' });
-      }
-      const item = await services.scheduler.deleteSchedule(req.params.id);
-      res.json({ ok: true, item });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.patch('/api/schedules/:id/toggle', async (req, res, next) => {
-    try {
-      const scheduleScope = await getScheduleScope(req.params.id);
-      if (scheduleScope && !canAccessRun(req.user, scheduleScope)) {
-        return res.status(403).json({ error: 'forbidden', message: '无权启停该调度任务。' });
-      }
-      const item = await services.scheduler.toggleSchedule(req.params.id, req.body.enabled);
-      res.json({ item });
-    } catch (error) {
-      next(error);
-    }
-  });
+  app.use('/api/schedules', createSchedulesRouter(routerDeps));
 
   // --- Work config (account-level work windows) ---
 
@@ -3063,27 +2808,6 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
         syncError
       });
     } catch (error) { next(error); }
-  });
-
-  app.post('/api/runs/:runId/stop', async (req, res, next) => {
-    try {
-      const runId = Number(req.params.runId);
-      const runScope = await getRunScope(runId);
-      if (!runScope) {
-        return res.status(404).json({ error: 'run_not_found', message: '未找到对应执行任务' });
-      }
-
-      if (!canAccessRun(req.user, runScope)) {
-        return res.status(403).json({ error: 'forbidden', message: '无权停止该任务' });
-      }
-
-      const result = isSqlitePool(pool) && services.tocAutomation?.stopRun
-        ? await services.tocAutomation.stopRun(runId)
-        : await services.scheduler.stopRun(runId);
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
   });
 
   app.post('/api/jobs/:bossEncryptJobId/tasks/:taskType/trigger', async (req, res, next) => {
@@ -4696,119 +4420,6 @@ function normalizeTerminalPayload(body) {
     message,
     payload: legacyPayload
   };
-}
-
-function getResumesRoot() {
-  return process.env.RESUMES_ROOT
-    ? path.resolve(process.env.RESUMES_ROOT)
-    : DEFAULT_RESUMES_ROOT;
-}
-
-function resolveResumePreviewPaths(value) {
-  if (typeof value !== 'string') {
-    return [];
-  }
-
-  const normalizedValue = value.trim().replace(/\\/g, '/');
-  if (!normalizedValue || !normalizedValue.startsWith('resumes/')) {
-    return [];
-  }
-
-  const relativeResumePath = normalizedValue.slice('resumes/'.length);
-  const roots = [...new Set([getResumesRoot(), LEGACY_REPO_RESUMES_ROOT].filter(Boolean))];
-  const resolvedPaths = [];
-  for (const root of roots) {
-    const resolvedPath = path.resolve(root, relativeResumePath);
-    const relativeToRoot = path.relative(root, resolvedPath);
-    if (!relativeToRoot || relativeToRoot.startsWith('..') || path.isAbsolute(relativeToRoot)) {
-      return [];
-    }
-    resolvedPaths.push(resolvedPath);
-  }
-
-  return resolvedPaths;
-}
-
-function resolveResumePreviewPath(value) {
-  return resolveResumePreviewPaths(value)[0] || '';
-}
-
-async function resolveExistingResumePreviewPath(value) {
-  const candidates = resolveResumePreviewPaths(value);
-  for (const candidate of candidates) {
-    try {
-      await fs.access(candidate);
-      return candidate;
-    } catch (error) {
-      if (error.code === 'ENOENT') {
-        continue;
-      }
-      throw error;
-    }
-  }
-
-  return candidates[0] || '';
-}
-
-function normalizeCandidateIds(value) {
-  return [...new Set(
-    (Array.isArray(value) ? value : [])
-      .map((item) => Number(item))
-      .filter((item) => Number.isInteger(item) && item > 0)
-  )];
-}
-
-function sanitizeFileNameSegment(value, fallback) {
-  const normalizedValue = String(value || '')
-    .trim()
-    .replace(/[\\/:*?"<>|]+/g, '_')
-    .replace(/\s+/g, ' ');
-
-  return normalizedValue || fallback;
-}
-
-function buildResumeBundleEntryName(candidate, resumePath, usedEntryNames) {
-  const extension = path.extname(resumePath) || '.pdf';
-  const jobName = sanitizeFileNameSegment(candidate.job_key || candidate.job_name, '岗位');
-  const candidateName = sanitizeFileNameSegment(candidate.name, `candidate-${candidate.id}`);
-  const geekId = sanitizeFileNameSegment(candidate.boss_encrypt_geek_id, String(candidate.id || 'resume'));
-  const baseEntryName = `${jobName}/${candidateName}_${geekId}${extension}`;
-  let entryName = baseEntryName;
-  let suffix = 2;
-
-  while (usedEntryNames.has(entryName)) {
-    entryName = `${jobName}/${candidateName}_${geekId}_${suffix}${extension}`;
-    suffix += 1;
-  }
-
-  usedEntryNames.add(entryName);
-  return entryName;
-}
-
-function buildCandidateExportFileName(now = new Date()) {
-  const pad = (n) => String(n).padStart(2, '0');
-  // Use Asia/Shanghai locale-derived parts; in test environments TZ may differ
-  // but the filename is informational, not semantically time-stamped.
-  const y = now.getFullYear();
-  const m = pad(now.getMonth() + 1);
-  const d = pad(now.getDate());
-  const hh = pad(now.getHours());
-  const mm = pad(now.getMinutes());
-  return `候选人列表_${y}${m}${d}-${hh}${mm}.xlsx`;
-}
-
-function buildResumeBundleArchiveName(now = new Date()) {
-  const stamp = now.toISOString()
-    .replace(/[-:]/g, '')
-    .replace(/\.\d{3}Z$/, '')
-    .replace('T', '-');
-
-  return `candidate-resumes-${stamp}.zip`;
-}
-
-function buildAttachmentDisposition(fileName, fallbackName) {
-  const asciiFallback = sanitizeFileNameSegment(fallbackName || 'download.zip', 'download.zip');
-  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(fileName)}`;
 }
 
 module.exports = {
