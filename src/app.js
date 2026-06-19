@@ -98,19 +98,6 @@ function deriveBrowserBindingHost(bossCdpEndpoint) {
   }
 }
 
-function isExternallyManagedBrowser(config = {}) {
-  // local-arm-dev 使用宿主机 Chrome。此时容器只能连接/校验 CDP，不能
-  // kill 后再从容器内拉起宿主机上的 Chrome。
-  return config.chromeAutoStart === false;
-}
-
-function buildExternalBrowserOfflinePayload(endpoint) {
-  return {
-    error: 'external_browser_offline',
-    message: `外部浏览器离线，无法从服务容器内重启宿主机 Chrome。请在客户机安装目录执行 ./install.sh restart，或检查宿主机 Chrome CDP: ${endpoint}`
-  };
-}
-
 async function readTocBossLoginStatus(endpoint, fetchCdp = cdpFetch) {
   const targetEndpoint = endpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
   return readTocBrowserLoginStatus(targetEndpoint, fetchCdp);
@@ -163,68 +150,6 @@ async function ensureTocChromeReadyForAction({ services = {}, config = {}, pool 
 }
 
 
-function isBossLoginRequiredError(error) {
-  return error?.message === 'boss_login_required'
-    || String(error?.message || '').includes('boss_login_required');
-}
-
-function bossLoginRequiredPayload(error) {
-  return {
-    error: 'boss_login_required',
-    message: '请先在 BOSS 页面完成登录，再执行自动寻源。',
-    loginStatus: error?.loginStatus || null
-  };
-}
-
-async function reconnectExternallyManagedBrowser({ launcher, pool, instanceId, endpoint, clearHealthBackoff }) {
-  const running = await launcher.isRunning();
-  if (!running) {
-    await pool?.query("update browser_instances set status = 'offline', updated_at = now() where id = $1", [instanceId]);
-    return {
-      ok: false,
-      status: 502,
-      payload: buildExternalBrowserOfflinePayload(endpoint)
-    };
-  }
-
-  // 外部浏览器模式只允许连接已有 Chrome；即使检查后瞬间离线也不能回退到 spawn。
-  await launcher.connectExisting();
-  if (clearHealthBackoff && typeof global.__clearHealthBackoff === 'function') {
-    global.__clearHealthBackoff(instanceId);
-  }
-  await pool?.query("update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1", [instanceId]);
-  return {
-    ok: true,
-    status: 200,
-    payload: { ok: true, message: '外部浏览器已重新连接', externalBrowser: true }
-  };
-}
-
-function normalizeExpiresAt(value) {
-  if (!value) return null;
-  if (value instanceof Date) {
-    if (Number.isNaN(value.getTime())) return null;
-    return new Date(value.getFullYear(), value.getMonth(), value.getDate(), 23, 59, 59, 999);
-  }
-  const str = String(value).trim();
-  if (!str) return null;
-  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(str);
-  if (dateOnly) {
-    return `${str}T23:59:59.999`;
-  }
-  const parsed = new Date(str);
-  if (Number.isNaN(parsed.getTime())) return null;
-  const hasTimeComponent = /T\d{2}:\d{2}/.test(str) || /\d{2}:\d{2}/.test(str.slice(10));
-  if (!hasTimeComponent) {
-    return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 23, 59, 59, 999);
-  }
-  return parsed;
-}
-
-function rejectLegacyRole(res, role) {
-  return res.status(400).json(invalidRolePayload(role));
-}
-
 async function getTocBusinessCounts(pool) {
   const [jobs, candidates, runs, planSlots] = await Promise.all([
     pool.query('select count(*) as count from jobs'),
@@ -238,73 +163,6 @@ async function getTocBusinessCounts(pool) {
     runs: Number(runs.rows[0]?.count || 0),
     planSlots: Number(planSlots.rows[0]?.count || 0)
   };
-}
-
-function resolveLiveViewManualKey(rawKey) {
-  const normalizedKey = String(rawKey || '').trim().toLowerCase();
-  const supportedKeys = {
-    enter: { key: 'Enter', code: 'Enter', keyCode: 13, text: '\n' },
-    tab: { key: 'Tab', code: 'Tab', keyCode: 9, text: '\t' },
-    escape: { key: 'Escape', code: 'Escape', keyCode: 27 },
-    esc: { key: 'Escape', code: 'Escape', keyCode: 27 },
-    backspace: { key: 'Backspace', code: 'Backspace', keyCode: 8 },
-    delete: { key: 'Delete', code: 'Delete', keyCode: 46 }
-  };
-
-  return supportedKeys[normalizedKey] || null;
-}
-
-function sanitizeBrowserAccountKey(account = {}) {
-  const raw = String(account.boss_login_name || account.display_name || `account${account.id || ''}`)
-    .trim()
-    .replace(/^boss_/i, '');
-  const safe = raw
-    .normalize('NFKC')
-    .replace(/[^a-zA-Z0-9._-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 80);
-  return safe || `account${account.id}`;
-}
-
-function parseCdpEndpointPort(endpoint) {
-  try {
-    const parsed = new URL(endpoint);
-    return Number(parsed.port) || null;
-  } catch {
-    return null;
-  }
-}
-
-function buildGeneratedBrowserBinding(account, debugPort, host = '127.0.0.1') {
-  const accountKey = sanitizeBrowserAccountKey(account);
-  return {
-    cdpEndpoint: `http://${host}:${debugPort}`,
-    userDataDir: `~/.chrome-boss-profiles/${accountKey}`,
-    downloadDir: `~/.chrome-boss-downloads/${accountKey}`,
-    debugPort,
-    host
-  };
-}
-
-async function getNextBrowserDebugPort(pool) {
-  const result = await pool.query(`
-    select debug_port, cdp_endpoint
-    from browser_instances
-    where debug_port is not null or cdp_endpoint is not null
-  `);
-  const used = new Set();
-  for (const row of result.rows || []) {
-    if (row.debug_port !== null && row.debug_port !== undefined && Number.isInteger(Number(row.debug_port))) {
-      used.add(Number(row.debug_port));
-    }
-    const cdpPort = parseCdpEndpointPort(row.cdp_endpoint);
-    if (cdpPort) {
-      used.add(cdpPort);
-    }
-  }
-  let port = BROWSER_PORT_START;
-  while (used.has(port)) port += 1;
-  return port;
 }
 
 
@@ -430,114 +288,6 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     }
   }
 
-  function canAccessJob(user, job) {
-    if (!job) return false;
-    if (isSqlitePool(pool)) return true;
-    if (!user) return false;
-    if (isSystemAdmin(user)) return true;
-    if (user.role === 'dept_admin') {
-      if (!job.department_id) return false;
-      return String(user.department_id) === String(job.department_id);
-    }
-    if (user.role === 'hr') {
-      if (!job.hr_account_id) return false;
-      return String(user.hr_account_id) === String(job.hr_account_id);
-    }
-    return false;
-  }
-
-  function publicImageMetadata(metadata) {
-    if (!metadata || typeof metadata !== 'object') return null;
-    return {
-      mimeType: metadata.mimeType || '',
-      originalName: metadata.originalName || '',
-      sizeBytes: Number(metadata.sizeBytes) || 0,
-      sha256: metadata.sha256 || '',
-      uploadedAt: metadata.uploadedAt || '',
-      updatedAt: metadata.updatedAt || ''
-    };
-  }
-
-  function decodeHeaderFileName(value) {
-    const raw = String(value || '');
-    if (!raw) return '';
-    try {
-      return decodeURIComponent(raw);
-    } catch {
-      return raw;
-    }
-  }
-
-  async function loadFollowupImageJob(req, res) {
-    const job = await services.jobs?.getFollowupImage?.(req.params.bossEncryptJobId);
-    if (!job) {
-      res.status(404).json({ error: 'job_not_found', message: '未找到对应职位。' });
-      return null;
-    }
-    if (!canAccessJob(req.user, job)) {
-      res.status(403).json({ error: 'forbidden', message: '无权访问该职位图片。' });
-      return null;
-    }
-    return job;
-  }
-
-  function requireSystemAdminUser(req, res) {
-    if (!req.user || !isSystemAdmin(req.user)) {
-      res.status(403).json({ error: 'forbidden' });
-      return false;
-    }
-    return true;
-  }
-
-  function requireUpgradeStartGuard(req, res) {
-    const intent = req.get('x-search-boss-upgrade-intent');
-    if (intent !== 'confirm-online-upgrade') {
-      res.status(403).json({
-        error: 'upgrade_confirmation_required',
-        message: '升级操作需要确认请求头。'
-      });
-      return false;
-    }
-
-    const source = req.get('origin') || req.get('referer');
-    if (source) {
-      const expected = `${req.protocol}://${req.get('host')}`;
-      try {
-        if (new URL(source).origin !== expected) {
-          res.status(403).json({
-            error: 'upgrade_origin_mismatch',
-            message: '升级操作必须来自同源页面。'
-          });
-          return false;
-        }
-      } catch {
-        res.status(403).json({
-          error: 'upgrade_origin_invalid',
-          message: '升级操作来源无效。'
-        });
-        return false;
-      }
-    }
-
-    return true;
-  }
-
-
-  async function canManageLicense(req, res) {
-    if (!pool) {
-      if (req.user && !isSystemAdmin(req.user)) {
-        res.status(403).json({ error: 'forbidden' });
-        return false;
-      }
-      return true;
-    }
-
-    if (!(await isSetupComplete())) {
-      return true;
-    }
-
-    return requireSystemAdminUser(req, res);
-  }
 
   app.use('/api/license', createLicenseRouter({ services, pool, config, licenseService, isSetupComplete }));
 
@@ -605,30 +355,6 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   // 带 HR / 部门 / 错误类型聚合，前端在 admin-diagnostics 视图消费。
   // 截图查看：路径必须在诊断目录下，扩展名只接受常见图片格式；
   // dept_admin 还需校验路径属于本部门 HR 的事件，避免直接拼路径越权窥视他部门。
-  async function findHrBrowserInstance(hrAccountId) {
-    const bi = await pool?.query(`
-      select bi.id, bi.cdp_endpoint, bi.boss_account_id
-      from browser_instances bi
-      join boss_accounts ba on ba.id = bi.boss_account_id
-      where ba.hr_account_id = $1
-        and ba.status = 'active'
-        and bi.status in ('idle', 'busy')
-      order by bi.last_seen_at desc nulls last
-      limit 1
-    `, [hrAccountId]);
-    return bi?.rows?.[0] || null;
-  }
-
-  async function findBrowserInstanceById(instanceId) {
-    const bi = await pool?.query('select * from browser_instances where id = $1', [instanceId]);
-    return bi?.rows?.[0] || null;
-  }
-
-  function createBossCdpClient(endpoint) {
-    const { BossCdpClient } = require('./services/boss-cdp-client');
-    return new BossCdpClient({ endpoint });
-  }
-
   // PIP 三态（PRD §6.6.3）：read-only PIP 模式下，admin live-view 的 4 个写入
   // endpoint（click / type / key / scroll）必须返回 403。screenshot 路径仍允许，
   // 因为 read-only 的语义就是"看，但不点"。
