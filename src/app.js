@@ -1,15 +1,8 @@
-const { createReadStream } = require('node:fs');
-const { spawn } = require('node:child_process');
-const os = require('node:os');
-const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const express = require('express');
 const session = require('express-session');
 const PgStore = require('connect-pg-simple')(session);
-const { authMiddleware, requireRole, resolveHrScope, isSystemAdmin, isAdminRole } = require('./middleware/auth');
-const { buildCandidateExportWorkbook } = require('./services/excel-candidate-export');
-const { assertSupportedUserRole } = require('./services/auth-service');
 const { createLoginRateLimit } = require('./middleware/login-rate-limit');
 const { createErrorHandler } = require('./middleware/error-handler');
 const { createTocAccessGate } = require('./middleware/toc-access-gate');
@@ -20,10 +13,7 @@ const createDashboardRouter = require('./routes/dashboard.routes');
 const createWorkConfigRouter = require('./routes/work-config.routes');
 const createRuntimeStateRouter = require('./routes/runtime-state.routes');
 const createPlansRouter = require('./routes/plans.routes');
-const { sendPlanValidationError } = require('./routes/_shared/plan-validation');
 const createResumePreviewRouter = require('./routes/resume-preview.routes');
-const { getResumesRoot, resolveResumePreviewPaths, resolveResumePreviewPath, resolveExistingResumePreviewPath, sanitizeFileNameSegment, buildAttachmentDisposition } = require('./routes/_shared/resume-files');
-const { normalizeCandidateIds, buildResumeBundleEntryName, buildCandidateExportFileName, buildResumeBundleArchiveName } = require('./routes/_shared/file-naming');
 const createRunsRouter = require('./routes/runs.routes');
 const createSchedulesRouter = require('./routes/schedules.routes');
 const createCandidatesRouter = require('./routes/candidates.routes');
@@ -42,37 +32,11 @@ const { createLoginAttemptTracker } = require('./services/login-attempt-tracker'
 const { randomCaptchaCode, renderCaptchaSvg, normalizeCaptchaInput } = require('./services/captcha');
 const {
   LicenseService,
-  getHrAccountLicenseStatus,
   licenseMiddleware
 } = require('./services/license-service');
-const {
-  LicenseActivationClient,
-  isSignedLicenseInput
-} = require('./services/license-activation-client');
 const { UpdateService } = require('./services/update-service');
-const { buildZipArchive } = require('./services/zip-builder');
 const { JobFollowupImageStore } = require('./services/job-followup-image-store');
 const { createSecureSettingsCodec } = require('./services/secure-settings-codec');
-const { normalizeNonEmptyString } = require('./utils/strings');
-const {
-  decodeAppSettings,
-  isHiddenAppSettingKey,
-  decodePublicAppSettings,
-  decodeSettingValue,
-  encodeSettingValue,
-  decodeRuntimeConfigValue,
-  encodeRuntimeConfigValue,
-  getAppSetting,
-  setAppSetting,
-  mapTocRuntimeSetting,
-  setRuntimeConfig
-} = require('./services/app-settings-store');
-const {
-  hasCompleteLlmConfig,
-  hasTocLlmConfig,
-  testOpenAiCompatibleLlmConnection
-} = require('./services/llm-config');
-const { sanitizePayloadByTaskType } = require('../public/automation-schedule-ux');
 const { cdpFetch } = require('./services/cdp-fetch');
 const { TocBrowserReadinessService, readBossLoginStatus: readTocBrowserLoginStatus } = require('./services/toc-browser-readiness-service');
 const { isSqlitePool } = require('./db/sqlite-pool');
