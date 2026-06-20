@@ -5971,6 +5971,11 @@ module.exports = {
   getUrl,
   evaluateJson,
   bossFetch,
+  // 反风控指纹纯函数导出,供 golden 快照测试锁定(零行为变更,additive)。
+  jitterPointInsideRect,
+  randomDelay,
+  randomDelayBetween,
+  boundedRandomInt,
   selectChatJobFilter,
   peekChatUnreadCount,
   selectChatUnreadFilter,
