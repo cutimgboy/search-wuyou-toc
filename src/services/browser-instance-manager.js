@@ -1,5 +1,6 @@
 const { BossCliRunner } = require('./boss-cli-runner');
 const { isSqlitePool } = require('../db/sqlite-pool');
+const { sqlNow } = require('../db/sql-dialect');
 
 class BrowserInstanceManager {
   constructor({ pool, fallbackRunner = null }) {
@@ -52,7 +53,7 @@ class BrowserInstanceManager {
       `update browser_instances
           set status = 'idle',
               current_run_id = null,
-              updated_at = ${this.isSqlite ? 'current_timestamp' : 'now()'}
+              updated_at = ${sqlNow(this.isSqlite)}
         where id = $1`,
       [instanceId]
     );
@@ -64,7 +65,7 @@ class BrowserInstanceManager {
       `update browser_instances
           set status = 'busy',
               current_run_id = $2,
-              updated_at = ${this.isSqlite ? 'current_timestamp' : 'now()'}
+              updated_at = ${sqlNow(this.isSqlite)}
         where id = $1`,
       [instanceId, runId]
     );

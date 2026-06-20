@@ -1,4 +1,5 @@
 const { isSqlitePool } = require('../db/sqlite-pool');
+const { sqlNow } = require('../db/sql-dialect');
 
 class JobService {
   constructor({ pool, agentService }) {
@@ -494,7 +495,7 @@ class JobService {
         update sourcing_runs
         set status = 'running',
             started_at = $2,
-            updated_at = ${this.isSqlite ? 'current_timestamp' : 'now()'}
+            updated_at = ${sqlNow(this.isSqlite)}
         where id = $1
       `,
       [run.id, timestamp]
