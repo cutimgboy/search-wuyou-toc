@@ -38,6 +38,8 @@ const {
   normalizeConcurrency
 } = require('./plan-dispatcher-pure');
 
+const { PlanDispatcherRepository } = require('./plan-dispatcher-repository');
+
 // ── Service ───────────────────────────────────────────────────────────────
 
 // TODO(P1-3): #runTerminalAbsorb 与 #runJobInSlot 故意保留 ~90% 的重复结构，
@@ -67,6 +69,7 @@ class PlanDispatcherService {
     rng = Math.random
   }) {
     this.pool = pool;
+    this.repository = new PlanDispatcherRepository({ pool });
     this.planService = planService;
     this.agentService = agentService;
     this.sourceLoopService = sourceLoopService;
@@ -259,23 +262,11 @@ class PlanDispatcherService {
   // ── 内部读 ─────────────────────────────────────────────────────────────
 
   async #listHrAccountsWithActivePlan() {
-    const result = await this.pool.query(
-      `select distinct p.hr_account_id
-         from recruitment_plans p
-        where p.status = 'active'
-          and exists (select 1 from plan_slots s where s.plan_id = p.id)`
-    );
-    return result.rows.map((r) => Number(r.hr_account_id)).filter(Boolean);
+    return this.repository.listHrAccountsWithActivePlan();
   }
 
   async #findBossAccountForHr(hrAccountId) {
-    const result = await this.pool.query(
-      `select id from boss_accounts
-        where hr_account_id = $1 and status = 'active'
-        order by id asc limit 1`,
-      [hrAccountId]
-    );
-    return result.rows[0]?.id || null;
+    return this.repository.findBossAccountForHr(hrAccountId);
   }
 
   // PRD V3.1：Slot / HR 级 periodic drain 都以 Agent 工作时间为准。
@@ -283,13 +274,7 @@ class PlanDispatcherService {
   // 让上层 tickForHr 回退到旧的 applicable_days 模式，并禁用 periodic drain。
   async #fetchWorkConfig(hrAccountId) {
     try {
-      const result = await this.pool.query(
-        `select work_windows, work_windows_by_dow, enabled
-           from hr_account_work_config
-          where hr_account_id = $1 limit 1`,
-        [hrAccountId]
-      );
-      return normalizeWorkConfigRow(result.rows[0]);
+      return normalizeWorkConfigRow(await this.repository.fetchWorkConfigRow(hrAccountId));
     } catch (err) {
       return null;
     }
@@ -321,22 +306,11 @@ class PlanDispatcherService {
   }
 
   async #findTodaySlotRun(slotId) {
-    const result = await this.pool.query(
-      `select * from plan_slot_runs
-        where slot_id = $1
-          and run_date = current_date
-        order by id desc limit 1`,
-      [slotId]
-    );
-    return result.rows[0] || null;
+    return this.repository.findTodaySlotRun(slotId);
   }
 
   async #findJobKey(jobId) {
-    const result = await this.pool.query(
-      `select job_key from jobs where id = $1 limit 1`,
-      [jobId]
-    );
-    return result.rows[0]?.job_key || null;
+    return this.repository.findJobKey(jobId);
   }
 
   // inbox_drain 用：列出该 HR 名下所有 active job。drain 不再按 snapshot.jobs 跑
@@ -347,24 +321,11 @@ class PlanDispatcherService {
   // boss_accounts/plans 的用法)。最初写错过一次，导致 drain 进入"无 active job"分支
   // 默默清掉 inbox_drain_pending 标记,生产现场表现为"红点完全不消"。
   async #getJobSourcingCustomization(jobId) {
-    if (!jobId) return null;
-    const result = await this.pool.query(
-      'select sourcing_customization from jobs where id = $1 limit 1',
-      [jobId]
-    );
-    const value = result.rows[0]?.sourcing_customization;
-    return value && typeof value === 'object' ? value : null;
+    return this.repository.getJobSourcingCustomization(jobId);
   }
 
   async #listHrActiveJobs(hrAccountId) {
-    const result = await this.pool.query(
-      `select id, job_key, boss_encrypt_job_id, sourcing_customization
-         from jobs
-        where hr_account_id = $1 and status = 'open'
-        order by id asc`,
-      [hrAccountId]
-    );
-    return result.rows || [];
+    return this.repository.listHrActiveJobs(hrAccountId);
   }
 
   // ── 内部写 ─────────────────────────────────────────────────────────────
@@ -461,19 +422,11 @@ class PlanDispatcherService {
   }
 
   async #updateSlotRunSnapshot(slotRunId, nextSnapshot) {
-    await this.pool.query(
-      `update plan_slot_runs set snapshot = $2, updated_at = now() where id = $1`,
-      [slotRunId, nextSnapshot]
-    );
+    await this.repository.updateSlotRunSnapshot(slotRunId, nextSnapshot);
   }
 
   async #markSlotRunCompleted(slotRunId) {
-    await this.pool.query(
-      `update plan_slot_runs
-          set status = 'completed', finished_at = now(), updated_at = now()
-        where id = $1`,
-      [slotRunId]
-    );
+    await this.repository.markSlotRunCompleted(slotRunId);
   }
 
   // Followup Slot 是"时段内持续处理"语义：一轮内所有岗位都 completed/skipped 后，
@@ -1131,30 +1084,11 @@ class PlanDispatcherService {
   }
 
   async #fetchActiveRunsForSlot(slotRunId) {
-    if (!slotRunId) return [];
-    const result = await this.pool.query(
-      `select id, status, mode, job_id
-       from sourcing_runs
-       where plan_slot_run_id = $1
-         and status in ('pending', 'running')
-       order by id desc`,
-      [slotRunId]
-    );
-    return (result.rows || []).map((row) => ({
-      id: Number(row.id),
-      status: row.status,
-      mode: row.mode,
-      job_id: row.job_id == null ? null : Number(row.job_id)
-    }));
+    return this.repository.fetchActiveRunsForSlot(slotRunId);
   }
 
   async #fetchRunStatuses(runIds) {
-    if (!runIds || runIds.length === 0) return new Map();
-    const result = await this.pool.query(
-      `select id, status from sourcing_runs where id = any($1::bigint[])`,
-      [runIds]
-    );
-    return new Map((result.rows || []).map((row) => [Number(row.id), row.status]));
+    return this.repository.fetchRunStatuses(runIds);
   }
 
   #resolveStaleMarkerRunId({ marker, snap, activeRuns }) {
