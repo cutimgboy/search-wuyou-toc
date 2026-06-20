@@ -8,7 +8,6 @@ class TocInboxDrainCoordinator {
     bossCliRunner,
     launcher,
     nowProvider,
-    isSqlite,
     periodicInboxDrainIntervalMs,
     periodicInboxDrainMaxIntervalMs = 15 * 60_000,
     autoMaxThreadsProvider = null,
@@ -20,7 +19,6 @@ class TocInboxDrainCoordinator {
     this.bossCliRunner = bossCliRunner;
     this.launcher = launcher;
     this.nowProvider = nowProvider;
-    this.isSqlite = isSqlite;
     this.periodicInboxDrainIntervalMs = periodicInboxDrainIntervalMs;
     const minInterval = Math.max(0, Number(periodicInboxDrainIntervalMs) || 0);
     const configuredMax = Number(periodicInboxDrainMaxIntervalMs);
@@ -105,7 +103,7 @@ class TocInboxDrainCoordinator {
   // toC 单账号,省掉 dispatcher 的 inbox_drain_pending/carry/snapshot 标记:maxThreads 截断单次,
   // 下一 tick 的 greeting 收尾 peek 会再发现残留并续 drain,单调收敛。
   async maybeDrainInbox({ residualBadge, now }) {
-    if (!this.isSqlite || !this.followupLoopService?.run) return { ok: true, skipped: 'not_configured' };
+    if (!this.followupLoopService?.run) return { ok: true, skipped: 'not_configured' };
     if (Number(residualBadge || 0) <= 0) return { ok: true, drained: false, count: 0 };
 
     const started = await this.launchDrainRun({ reason: 'post_run_peek', badge: Number(residualBadge), now });
@@ -119,7 +117,7 @@ class TocInboxDrainCoordinator {
   // 返回 no_unread_threads,无需预 peek(此时通常没有存活 CLI session 可 peek)。
   // 不 await finished —— 让 tick() 立即返回。
   async maybePeriodicDrain({ now }) {
-    if (!this.isSqlite || !this.followupLoopService?.run) return { drained: false, reason: 'not_configured' };
+    if (!this.followupLoopService?.run) return { drained: false, reason: 'not_configured' };
     const minInterval = Number(this.periodicInboxDrainIntervalMs || 0);
     if (!(minInterval > 0)) return { drained: false, reason: 'disabled' };
     if (now.getTime() < this._periodicDrainNextDueAt) return { drained: false, reason: 'not_due' };

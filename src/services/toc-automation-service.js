@@ -1,4 +1,3 @@
-const { isSqlitePool } = require('../db/sqlite-pool');
 const {
   dateOnly,
   minuteOfDay,
@@ -78,7 +77,6 @@ class TocAutomationService {
     // 注入式 LLM 配置校验(async ()=>bool)。缺省 null = 不加闸,保持既有测试与构造方零侵入。
     this.llmConfigChecker = llmConfigChecker;
     this.nowProvider = nowProvider;
-    this.isSqlite = isSqlitePool(pool);
     this.slotWarmup = slotWarmup || {};
     this.dailyTargetJitter = dailyTargetJitter || {};
     this.deviceEntropy = deviceEntropy || '';
@@ -92,7 +90,7 @@ class TocAutomationService {
       ? Number(activeRunStaleMs)
       : 0;
 
-    this.repository = new TocAutomationRepository({ pool, isSqlite: this.isSqlite });
+    this.repository = new TocAutomationRepository({ pool });
     this.launcher = new TocRunLauncher({ agentService, repository: this.repository, nowProvider, runTimeoutMs });
     this.inboxDrain = new TocInboxDrainCoordinator({
       repository: this.repository,
@@ -101,7 +99,6 @@ class TocAutomationService {
       bossCliRunner,
       launcher: this.launcher,
       nowProvider,
-      isSqlite: this.isSqlite,
       periodicInboxDrainIntervalMs,
       periodicInboxDrainMaxIntervalMs,
       autoMaxThreadsProvider: () => this.#readInboxDrainLimit('auto_inbox_drain_limit', this.autoInboxDrainLimit)
@@ -120,7 +117,6 @@ class TocAutomationService {
   }
 
   async #readInboxDrainLimit(key, fallback) {
-    if (!this.isSqlite) return fallback;
     const result = await this.pool.query('select value from app_settings where key = $1 limit 1', [key]);
     if (!result.rows[0]) return fallback;
     let raw = result.rows[0].value;
@@ -150,7 +146,7 @@ class TocAutomationService {
     if (!this.sourceLoopService?.run) {
       throw new Error('source_loop_not_configured');
     }
-    if (this.isSqlite && reason === 'manual') {
+    if (reason === 'manual') {
       // 手动「立即寻源」也尊重账号级配额停摆:撞 BOSS 权益墙当天再点也不去撞,
       // 抛 source_schedule_blocked,由全局 error handler 返回 409 + 按 reason 文案。
       // (tick 自动调度由 source_quota_blocked gate 拦截,这里覆盖手动入口。)
@@ -241,7 +237,7 @@ class TocAutomationService {
     if (!this.followupLoopService?.run) {
       throw new Error('followup_loop_not_configured');
     }
-    if (this.isSqlite && reason === 'manual') {
+    if (reason === 'manual') {
       const active = await this.repository.findActiveRun();
       if (active) {
         const error = new Error('run_already_active');
@@ -365,7 +361,7 @@ class TocAutomationService {
   }
 
   async #reapStaleActiveRuns(now) {
-    if (!this.isSqlite || !this.activeRunStaleMs) return 0;
+    if (!this.activeRunStaleMs) return 0;
     const staleRuns = await this.repository.listStaleActiveRuns({ now, staleMs: this.activeRunStaleMs });
     let reaped = 0;
     for (const run of staleRuns) {
@@ -397,7 +393,6 @@ class TocAutomationService {
   }
 
   async tick(now = this.nowProvider()) {
-    if (!this.isSqlite) return { ok: true, handled: false, reason: 'not_sqlite' };
     if (!this.planService) return { ok: true, handled: false, reason: 'plan_service_not_configured' };
 
     // 跨日收尾先于一切闸门(含 paused):昨天遗留的 running run 只是显示残留,

@@ -7,9 +7,8 @@ function sqliteDateTime(value) {
 }
 
 class TocAutomationRepository {
-  constructor({ pool, isSqlite }) {
+  constructor({ pool }) {
     this.pool = pool;
-    this.isSqlite = isSqlite;
   }
 
   async findFirstOpenJob() {
@@ -203,7 +202,7 @@ class TocAutomationRepository {
   }
 
   async markBrowserBusy(runId) {
-    if (!this.isSqlite || !runId) return;
+    if (!runId) return;
     await this.pool.query(
       `update browser_instances
           set status = 'busy',
@@ -215,7 +214,7 @@ class TocAutomationRepository {
   }
 
   async releaseBrowser(runId) {
-    if (!this.isSqlite || !runId) return;
+    if (!runId) return;
     await this.pool.query(
       `update browser_instances
           set status = 'idle',
