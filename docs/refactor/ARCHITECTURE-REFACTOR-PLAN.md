@@ -157,7 +157,10 @@ P0–P3 = 低风险地基 + 用户优先的云推送规范化;P5–P7 = 结构�
 - ✅ plan-dispatcher 纯函数外提(`plan-dispatcher-pure.js`,19 符号,66/66)。
 - ✅ source-loop 纯函数外提(`source-loop-pure.js`,23 符号,102/102)。
 - ✅ followup-loop 纯函数外提(`followup-loop-pure.js`,63 符号,86/86)。
-- ⏸️ **boss-browser-commands 三内核(core/anti-detection/auth-probe)未做**:内核符号高度散落(randomDelay/SNIPPET/humanMouseMove 在顶部,evaluateJson/bossFetch 在 155-510,jitterPointInsideRect 在 2043,boundedRandomInt/scrollPlan 在 5016+),且含**反风控共享态 `_lastMouseX/_lastMouseY`**(必须单实例,拆错=鼠标轨迹指纹漂移=封号风险)+ `TOP_PAGE_AUTH_PROBE_SNIPPET` 模板插值。单独抽内核而不做域拆分(Tier B),文件仍 ~6000 行、标准价值低而风险实。**建议与域拆分(Tier B)作为一个带反风控 golden 快照的专注任务一起做**,不在长会话尾部仓促执行。
+- ✅ **反风控 golden 套件已建**(`tests/boss-anti-detection-golden.test.js`,4/4):确定性 RNG 固化 humanMouseMove 17 点贝塞尔轨迹 + `_lastMouseX/_lastMouseY` 连续性 + jitterPointInsideRect + buildResumeDetailScrollPlan + boundedRandomInt。这是拆 boss-commands 的安全网。
+- ✅ **boss-commands-anti-detection 内核已抽**(golden 守护下,实证零指纹漂移):`_lastMouseX/_lastMouseY`(内化为单实例)+ humanMouseMove + jitterPointInsideRect + boundedRandomInt + buildResumeDetailScrollPlan + DETAIL_SCROLL 常量。**最高风险的 `_lastMouseX` 单实例难题被 golden 实证守住**(首点 669,494 不变)。
+- ✅ **boss-commands-auth-probe 内核已抽**:`TOP_PAGE_AUTH_PROBE_SNIPPET`(4 个 `${...}` 插值点用 require 常量,生成串逐字不变;line 1362 既有 _JSON bug 原样保留)。
+- ⏸️ **core 内核 + 域拆分未做(并入 Tier B,需专注做)**:core 函数(evaluateJson/bossFetch/error 链/randomDelay)与**域函数物理交错**(140-388 之间夹着 9 个 recommend/chat/resume 域函数),且 realClick 依赖已抽走的 humanMouseMove。core 不是干净连续块——它本质是"按域重组整个文件"(Tier B 域拆分:recommend/chat/resume/navigation/core)的一部分,届时 core 才自然分离。单独硬抽散落 core 高风险高成本收益小,**建议与域拆分一起做**。域拆分时 anti-detection/auth-probe 内核与 golden 已就位,可直接复用。
 
 **Tier B(中等,需测试守护)**:boss-commands 动作域物理拆分(recommend/chat/resume/navigation,需内核先就位);plan-dispatcher repository 外提;P7 `normalizeQuery` 扩白名单 + 仅吸收 4 个纯方言对(agent-service recordMessage/recordRunEvent/finishRun、candidate getDailyReportStats),方向"SQLite 收敛到 PG 同源 SQL,PG 原文不动",每个吸收前补 SQLite golden 单测(本地 PG 测试不可靠)。
 
