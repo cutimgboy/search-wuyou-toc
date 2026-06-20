@@ -68,61 +68,27 @@ const tinyPng = Buffer.from(
   'hex'
 );
 
-function createFollowupImagePool({ hrAccountId = 42, departmentId = 7 } = {}) {
-  let followupImage = null;
-  const queries = [];
-  return {
-    queries,
-    get followupImage() {
-      return followupImage;
-    },
-    async query(sql, params = []) {
-      queries.push({ sql, params });
-      const compact = sql.replace(/\s+/g, ' ');
-      if (compact.includes('select j.id, j.job_key, j.boss_encrypt_job_id') && compact.includes('j.followup_image')) {
-        return {
-          rows: [{
-            id: 1,
-            job_key: 'job-1',
-            boss_encrypt_job_id: params[0] || 'enc-job-1',
-            hr_account_id: hrAccountId,
-            department_id: departmentId,
-            followup_image: followupImage
-          }]
-        };
-      }
-      if (compact.includes('update jobs') && compact.includes('set followup_image = $2::jsonb')) {
-        followupImage = JSON.parse(params[1]);
-        return {
-          rows: [{
-            id: 1,
-            job_key: 'job-1',
-            boss_encrypt_job_id: params[0],
-            hr_account_id: hrAccountId,
-            followup_image: followupImage
-          }],
-          rowCount: 1
-        };
-      }
-      if (compact.includes('update jobs') && compact.includes('set followup_image = null')) {
-        followupImage = null;
-        return {
-          rows: [{
-            id: 1,
-            job_key: 'job-1',
-            boss_encrypt_job_id: params[0],
-            hr_account_id: hrAccountId,
-            followup_image: null
-          }],
-          rowCount: 1
-        };
-      }
-      if (compact.includes('connect_pg_simple') || compact.includes('"session"')) {
-        return { rows: [] };
-      }
-      return { rows: [] };
-    }
-  };
+// ToC 单租户:真 SqlitePool + seed job 'enc-job-1'(此前为按 PG SQL 路由的 fake pool)。
+// 真 SqlitePool 下 jobs.routes canAccessJob 经 isSqlitePool 分支直接放行,user 角色不限。
+async function createFollowupImagePool() {
+  const { createSqlitePool } = require('../src/db/sqlite-pool');
+  const { ensureDatabaseSchema } = require('../src/db/init');
+  const { JobService } = require('../src/services/job-service');
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const jobs = new JobService({ pool });
+  await jobs.upsertJobsBatch({
+    jobs: [{ bossEncryptJobId: 'enc-job-1', jobKey: 'job-1', jobName: '测试岗' }]
+  });
+  return pool;
+}
+
+// 从真 SqlitePool 读 job 'enc-job-1' 的 followup_image(替代旧 mock 的 pool.followupImage getter)。
+async function readSeededFollowupImage(pool) {
+  const r = await pool.query("select followup_image from jobs where boss_encrypt_job_id = $1", ['enc-job-1']);
+  const raw = r.rows[0]?.followup_image;
+  if (raw == null) return null;
+  return typeof raw === 'string' ? JSON.parse(raw) : raw;
 }
 
 function parseZipEntries(buffer) {
@@ -219,7 +185,7 @@ test('GET /api/dashboard/summary returns dashboard payload', async () => {
 test('job followup image API uploads, streams metadata-safe file, and deletes', async () => {
   const os = require('node:os');
   const { JobService } = require('../src/services/job-service');
-  const pool = createFollowupImagePool();
+  const pool = await createFollowupImagePool();
   const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'search-boss-followup-image-'));
   const app = createAuthedApp({
     user: { id: 9, role: 'hr', hr_account_id: 42 },
@@ -241,7 +207,7 @@ test('job followup image API uploads, streams metadata-safe file, and deletes', 
   assert.equal(uploadResponse.body.image.originalName, '跟进图.png');
   assert.equal(uploadResponse.body.image.sizeBytes, tinyPng.length);
   assert.equal(uploadResponse.body.image.storedPath, undefined, 'API must not expose storedPath');
-  assert.ok(pool.followupImage.storedPath, 'DB metadata keeps generated storedPath');
+  assert.ok((await readSeededFollowupImage(pool)).storedPath, 'DB metadata keeps generated storedPath');
 
   const metaResponse = await request(app).get('/api/jobs/enc-job-1/followup-image');
   assert.equal(metaResponse.status, 200);
@@ -259,14 +225,14 @@ test('job followup image API uploads, streams metadata-safe file, and deletes', 
   const deleteResponse = await request(app).delete('/api/jobs/enc-job-1/followup-image');
   assert.equal(deleteResponse.status, 200);
   assert.equal(deleteResponse.body.image, null);
-  assert.equal(pool.followupImage, null);
+  assert.equal(await readSeededFollowupImage(pool), null);
 });
 
 test('job followup image API rejects invalid image magic bytes', async () => {
   const os = require('node:os');
   const { JobService } = require('../src/services/job-service');
   const { JobFollowupImageStore } = require('../src/services/job-followup-image-store');
-  const pool = createFollowupImagePool();
+  const pool = await createFollowupImagePool();
   const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'search-boss-followup-image-'));
   const app = createAuthedApp({
     user: { id: 9, role: 'hr', hr_account_id: 42 },
@@ -284,7 +250,7 @@ test('job followup image API rejects invalid image magic bytes', async () => {
 
   assert.equal(response.status, 400);
   assert.equal(response.body.error, 'followup_image_invalid_magic');
-  assert.equal(pool.followupImage, null);
+  assert.equal(await readSeededFollowupImage(pool), null);
 });
 
 test('POST /api/dashboard/sync-recruit-data stores recruit snapshot', async () => {
@@ -2340,74 +2306,65 @@ test('JobService triggerSync creates sync run and calls nanobot', async () => {
 });
 
 test('JobService upsertJobsBatch writes agent synced jobs into jobs table and records sync event', async () => {
-  const queryCalls = [];
-  const recordedEvents = [];
-  const pool = {
-    async query(sql, params = []) {
-      queryCalls.push({ sql, params });
-      return { rows: [{ id: 9 }], rowCount: 1 };
-    }
-  };
-
+  // ToC 单租户:真 SqlitePool 写入真库(此前 fake-PG mock 断言 PG insert 形状)。
+  const { createSqlitePool } = require('../src/db/sqlite-pool');
+  const { ensureDatabaseSchema } = require('../src/db/init');
   const { JobService } = require('../src/services/job-service');
-  const service = new JobService({
-    pool,
-    agentService: {
-      async recordRunEvent(payload) {
-        recordedEvents.push(payload);
-        return { ok: true };
-      }
-    }
-  });
-
-  const result = await service.upsertJobsBatch({
-    runId: 33,
-    occurredAt: '2026-03-24T12:00:00.000Z',
-    jobs: [
-      {
-        jobKey: '健康顾问_B0047007',
-        encryptJobId: 'enc-1',
-        jobName: '健康顾问（B0047007）',
-        salary: '5-6K',
-        city: '重庆',
-        status: 'open',
-        jdText: '负责客户跟进和健康产品咨询',
-        metadata: {
-          bossBrandName: '百融云创',
-          experienceRequirement: '经验不限'
+  const recordedEvents = [];
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  try {
+    const service = new JobService({
+      pool,
+      agentService: {
+        async recordRunEvent(payload) {
+          recordedEvents.push(payload);
+          return { ok: true };
         }
-      },
-      {
-        jobKey: '销售顾问_B0099001',
-        encryptJobId: 'enc-2',
-        jobName: '销售顾问（B0099001）',
-        salary: '8-10K',
-        city: '上海',
-        status: 'open'
       }
-    ]
-  });
+    });
 
-  assert.equal(result.ok, true);
-  assert.equal(result.syncedCount, 2);
-  assert.equal(queryCalls.length, 4);
-  assert.match(queryCalls[2].sql, /insert into jobs/i);
-  assert.deepEqual(queryCalls[2].params.slice(0, 7), [
-    '健康顾问_B0047007',
-    'enc-1',
-    '健康顾问（B0047007）',
-    '重庆',
-    '5-6K',
-    'open',
-    '负责客户跟进和健康产品咨询'
-  ]);
-  assert.deepEqual(queryCalls[2].params[7], {
-    bossBrandName: '百融云创',
-    experienceRequirement: '经验不限'
-  });
-  assert.equal(recordedEvents.length, 1);
-  assert.equal(recordedEvents[0].runId, 33);
-  assert.equal(recordedEvents[0].eventType, 'jobs_batch_synced');
+    const result = await service.upsertJobsBatch({
+      runId: 33,
+      occurredAt: '2026-03-24T12:00:00.000Z',
+      jobs: [
+        {
+          jobKey: '健康顾问_B0047007',
+          encryptJobId: 'enc-1',
+          jobName: '健康顾问（B0047007）',
+          salary: '5-6K',
+          city: '重庆',
+          status: 'open',
+          jdText: '负责客户跟进和健康产品咨询',
+          metadata: { bossBrandName: '百融云创', experienceRequirement: '经验不限' }
+        },
+        {
+          jobKey: '销售顾问_B0099001',
+          encryptJobId: 'enc-2',
+          jobName: '销售顾问（B0099001）',
+          salary: '8-10K',
+          city: '上海',
+          status: 'open'
+        }
+      ]
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.syncedCount, 2);
+    // 写入真库验证(替代 PG insert 形状断言)
+    const written = await pool.query('select boss_encrypt_job_id, job_name, city, salary from jobs order by boss_encrypt_job_id');
+    assert.equal(written.rows.length, 2);
+    const enc1 = written.rows.find((r) => r.boss_encrypt_job_id === 'enc-1');
+    assert.equal(enc1.job_name, '健康顾问（B0047007）');
+    assert.equal(enc1.city, '重庆');
+    assert.equal(enc1.salary, '5-6K');
+    // 记录同步事件(本测试的独有覆盖)
+    assert.equal(recordedEvents.length, 1);
+    assert.equal(recordedEvents[0].runId, 33);
+    assert.equal(recordedEvents[0].eventType, 'jobs_batch_synced');
+  } finally {
+    await pool.end();
+  }
 });
 
 test('JobService upsertJobsBatch uses boss encrypt job id uniqueness when jobKey is missing', async () => {
@@ -7384,45 +7341,6 @@ test('GET /api/runtime-state/me 返回当前 BOSS 账号的运行态', async () 
   assert.equal(response.body.bossAccountId, 200);
   assert.equal(response.body.item.pause_state, 'running');
   assert.equal(runtimeState.calls.getState.length, 1);
-});
-
-// JobService.getJobDetail 必须 SELECT j.hr_account_id —— 否则 PIP-upsert 路由的
-// "HR 仅能 PIP 自己名下的岗位"判断会因为 job.hr_account_id===undefined 直接短路
-// 通过，等于把 ownership 检查关掉了。这条单测把 SELECT 列表当成契约钉住。
-test('JobService.getJobDetail SELECT 包含 j.hr_account_id（PIP-upsert ownership 检查依赖）', async () => {
-  const queryCalls = [];
-  const pool = {
-    async query(sql, params = []) {
-      queryCalls.push({ sql, params });
-      return {
-        rows: [
-          {
-            id: 7,
-            job_key: 'sales_manager_abcd1234',
-            boss_encrypt_job_id: 'enc123',
-            job_name: '销售经理',
-            city: '上海',
-            salary: '20-30K',
-            status: 'open',
-            jd_text: 'jd',
-            hr_account_id: 42,
-            sync_metadata: {},
-            last_synced_at: '2026-05-09T00:00:00.000Z',
-            candidate_count: 0,
-            greeted_count: 0,
-            responded_count: 0,
-            resume_downloaded_count: 0
-          }
-        ]
-      };
-    }
-  };
-  const { JobService } = require('../src/services/job-service');
-  const service = new JobService({ pool, agentService: null });
-  const item = await service.getJobDetail('enc123');
-  assert.equal(item.hr_account_id, 42);
-  // SQL 字面量也需要包含 j.hr_account_id —— 防止 SELECT 被误删而单元测的 mock pool 无意中遮蔽。
-  assert.match(queryCalls[0].sql, /j\.hr_account_id/);
 });
 
 // PIP-upsert/start 跨 HR 拒绝（端到端 + 真 JobService）。本测试把 JobService

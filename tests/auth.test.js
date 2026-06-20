@@ -216,44 +216,6 @@ test('GET /api/jobs passes hrAccountId when user is hr role', async () => {
   assert.equal(capturedOpts.hrAccountId, undefined);
 });
 
-test('JobService.listJobs filters by hrAccountId when provided', async () => {
-  const { JobService } = require('../src/services/job-service');
-  let capturedSql = '';
-  let capturedValues = [];
-  const mockPool = {
-    query(sql, values) {
-      capturedSql = sql;
-      capturedValues = values || [];
-      return { rows: [] };
-    }
-  };
-
-  const svc = new JobService({ pool: mockPool });
-  await svc.listJobs({ hrAccountId: 42 });
-
-  assert.ok(capturedSql.includes('hr_account_id'));
-  assert.deepEqual(capturedValues, [42]);
-});
-
-test('JobService.listJobs returns all when no hrAccountId', async () => {
-  const { JobService } = require('../src/services/job-service');
-  let capturedSql = '';
-  let capturedValues = [];
-  const mockPool = {
-    query(sql, values) {
-      capturedSql = sql;
-      capturedValues = values || [];
-      return { rows: [] };
-    }
-  };
-
-  const svc = new JobService({ pool: mockPool });
-  await svc.listJobs();
-
-  assert.ok(!capturedSql.includes('hr_account_id = $'));
-  assert.deepEqual(capturedValues, []);
-});
-
 test('SchedulerService.listSchedules filters by hrAccountId', async () => {
   const { SchedulerService } = require('../src/services/scheduler-service');
   let capturedSql = '';
