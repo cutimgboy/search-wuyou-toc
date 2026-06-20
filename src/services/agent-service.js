@@ -110,11 +110,8 @@ class AgentService {
     return runResult.rows[0];
   }
 
-  async _resolveDefaultHrAccountId() {
-    return null;
-  }
-
-  async _resolveHrAccountIdFromRun(runId) {
+  // ToC 单租户:run 无 hr 维度,恒返回 null(followup/source-loop 调用方据此走单账号路径)。
+  async _resolveHrAccountIdFromRun() {
     return null;
   }
 

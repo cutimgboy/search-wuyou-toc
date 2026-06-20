@@ -8,7 +8,7 @@ const { pool } = require('./db/pool');
 const { buildServices } = require('./container/build-services');
 const { start } = require('./bootstrap');
 
-const { services, tunnelService, tocAutomationService, sourceLoopService, schedulerService, settingsCodec, reloadTocPushSettings } = buildServices({ config, pool });
+const { services, tunnelService, tocAutomationService, sourceLoopService, settingsCodec, reloadTocPushSettings } = buildServices({ config, pool });
 
 const app = createApp({ services, config, pool });
 
@@ -21,7 +21,6 @@ start({
   tunnelService,
   tocAutomationService,
   sourceLoopService,
-  schedulerService,
   settingsCodec,
   reloadTocPushSettings
 });

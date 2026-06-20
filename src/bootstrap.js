@@ -9,7 +9,7 @@ const { upsertTocPushSettingsFromConfig } = require('./services/toc-push-setting
 // start(deps) 内闭包;反风控 ticker 的 setTimeout+jitter 节奏与 start 启动副作用顺序逐字保持。
 // 注意:与 src/toc-app/bootstrap.js(Electron 端启动)是两个不同文件,勿混淆。
 async function start(deps) {
-  const { app, services, config, pool, port, tunnelService, tocAutomationService, sourceLoopService, schedulerService, settingsCodec, reloadTocPushSettings } = deps;
+  const { app, services, config, pool, port, tunnelService, tocAutomationService, sourceLoopService, settingsCodec, reloadTocPushSettings } = deps;
 
 // Build the Chrome proxy configuration for a specific browser instance.
 // We use a fixed SOCKS5 proxy (fail-closed) rather than PAC (fail-open) —
@@ -117,7 +117,6 @@ async function ensureBrowserInstances() {
   }
 }
 
-const HEALTH_CHECK_INTERVAL_MS = 15_000;
 let tocPlanTicker = null;
 
 function startTocPlanTicker() {
@@ -144,109 +143,6 @@ function startTocPlanTicker() {
   console.log(`[toc-plan] SQLite plan ticker ~${baseMs / 1000}s ±${jitterMs / 1000}s`);
 }
 
-async function checkBrowserInstancesHealth() {
-  try {
-    const result = await pool.query(`
-      select bi.id, bi.cdp_endpoint, bi.user_data_dir, bi.download_dir,
-             bi.instance_name, bi.status
-      from browser_instances bi
-      join boss_accounts ba on ba.id = bi.boss_account_id
-      where ba.status = 'active'
-      order by bi.id
-    `);
-
-    for (const instance of result.rows) {
-      const label = instance.instance_name || `instance#${instance.id}`;
-      const proxyConfig = await buildProxyConfig(instance.id);
-      const launcher = new ChromeLauncher({
-        cdpEndpoint: instance.cdp_endpoint,
-        chromePath: config.chromePath,
-        userDataDir: instance.user_data_dir,
-        downloadDir: instance.download_dir,
-        proxyServer: proxyConfig?.server || null,
-        proxyBypassList: proxyConfig?.bypass || null
-      });
-
-      const running = await launcher.isRunning();
-      const wantSig = proxySignature(proxyConfig);
-      const haveSig = launchedProxySignatures.get(instance.id) || 'direct';
-      if (running) {
-        if (wantSig !== haveSig && instance.status !== 'busy') {
-          if (config.chromeAutoStart) {
-            console.warn(`[health] ${label}: proxy drift detected (running with ${haveSig}, should be ${wantSig}), restarting Chrome`);
-            try {
-              await launcher.restart();
-              launchedProxySignatures.set(instance.id, wantSig);
-              await pool.query(
-                "update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1",
-                [instance.id]
-              );
-              console.log(`[health] ${label}: restarted to apply new proxy (${wantSig})`);
-            } catch (err) {
-              console.error(`[health] ${label}: restart for proxy change failed - ${err.message}`);
-            }
-            continue;
-          }
-
-          console.warn(`[health] ${label}: proxy drift detected (running with ${haveSig}, should be ${wantSig}), but CHROME_AUTO_START=false; external browser restart skipped`);
-        }
-        if (healthTracker.recordSuccess(instance.id)) {
-          console.log(`[health] ${label}: back online`);
-        } else if (instance.status === 'offline' || instance.status === 'permanently_offline') {
-          console.log(`[health] ${label}: back online`);
-        }
-        await pool.query(
-          "update browser_instances set status = case when status = 'busy' then 'busy' else 'idle' end, last_seen_at = now(), updated_at = now() where id = $1",
-          [instance.id]
-        );
-      } else {
-        if (!healthTracker.shouldAttempt(instance.id)) {
-          if (healthTracker.consumePermanentNotification(instance.id)) {
-            const reason = healthTracker.getReason(instance.id) || 'unknown';
-            console.error(`[health] ${label}: paused auto-restart after repeated failures (last error: ${reason}). Use the admin page to clear the state once the config is fixed.`);
-            await pool.query(
-              "update browser_instances set status = 'permanently_offline', updated_at = now() where id = $1",
-              [instance.id]
-            );
-          }
-          continue;
-        }
-
-        if (!config.chromeAutoStart) {
-          const reason = `external browser offline at ${instance.cdp_endpoint}; CHROME_AUTO_START=false so container auto-restart is disabled`;
-          healthTracker.recordFailure(instance.id, reason);
-          await pool.query(
-            "update browser_instances set status = 'offline', updated_at = now() where id = $1",
-            [instance.id]
-          );
-          console.warn(`[health] ${label} (${instance.cdp_endpoint}): offline; external browser mode, skip container restart`);
-          continue;
-        }
-
-        console.warn(`[health] ${label} (${instance.cdp_endpoint}): offline, restarting...`);
-        try {
-          await launcher.ensureRunning();
-          launchedProxySignatures.set(instance.id, wantSig);
-          healthTracker.recordSuccess(instance.id);
-          await pool.query(
-            "update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1",
-            [instance.id]
-          );
-          console.log(`[health] ${label}: restarted`);
-        } catch (err) {
-          healthTracker.recordFailure(instance.id, err.message);
-          await pool.query(
-            "update browser_instances set status = 'offline', updated_at = now() where id = $1",
-            [instance.id]
-          );
-          console.error(`[health] ${label}: restart failed - ${err.message}`);
-        }
-      }
-    }
-  } catch (err) {
-    console.error(`[health] browser health check failed: ${err.message}`);
-  }
-}
 
   await ensureDatabaseSchema(pool);
   await upsertTocPushSettingsFromConfig({ pool, config, settingsCodec });

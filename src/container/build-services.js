@@ -270,7 +270,6 @@ const services = {
     tunnelService,
     tocAutomationService,
     sourceLoopService,
-    schedulerService,
     settingsCodec,
     reloadTocPushSettings
   };

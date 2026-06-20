@@ -34,7 +34,6 @@
     "exceljs": "^4.4.0",
     "express": "^5.2.1",
     "express-session": "^1.19.0",
-    "graphile-worker": "^0.16.6",
     "ws": "^8.20.0",
     "undici": "^7.27.2"
   },
