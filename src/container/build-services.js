@@ -198,10 +198,7 @@ const schedulerService = new SchedulerService({
   browserInstanceManager,
   tunnelService,
   bossAuthStateService,
-  planService,
-  planDispatcher,
-  tickIntervalMs: config.schedulerTickIntervalMs,
-  tickJitterMs: config.schedulerTickJitterMs
+  planService
 });
 const jobService = new JobService({ pool, agentService });
 agentService.jobService = jobService;
