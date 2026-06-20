@@ -27,7 +27,6 @@ const { createSecureSettingsCodec } = require('../services/secure-settings-codec
 const { createLlmEvaluatorProvider } = require('../services/llm-evaluator-provider');
 const { TocBrowserReadinessService } = require('../services/toc-browser-readiness-service');
 const { cdpFetch } = require('../services/cdp-fetch');
-const { isSqlitePool } = require('../db/sqlite-pool');
 const { hasTocLlmConfig } = require('../services/llm-config');
 const { reloadTocPushSettings: applyTocPushSettings } = require('../services/cloud-push/toc-push-config-resolver');
 
@@ -206,9 +205,7 @@ const schedulerService = new SchedulerService({
 });
 const jobService = new JobService({ pool, agentService });
 agentService.jobService = jobService;
-const tocBrowserReadinessService = isSqlitePool(pool)
-  ? new TocBrowserReadinessService({ pool, config, fetchCdp: cdpFetch })
-  : null;
+const tocBrowserReadinessService = new TocBrowserReadinessService({ pool, config, fetchCdp: cdpFetch });
 const tocAutomationService = new TocAutomationService({
   pool,
   agentService,

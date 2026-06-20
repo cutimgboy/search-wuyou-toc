@@ -1,13 +1,8 @@
-const { applyMigrations } = require('./migrations');
-const { isSqlitePool } = require('./sqlite-pool');
 const { ensureTocSqliteSchema } = require('./toc-sqlite-schema');
 
+// ToC 单机:仅 SQLite schema。PG migrations 已随 toB 拆分移除。
 async function ensureDatabaseSchema(client) {
-  if (isSqlitePool(client)) {
-    await ensureTocSqliteSchema(client);
-    return;
-  }
-  await applyMigrations(client);
+  await ensureTocSqliteSchema(client);
 }
 
 module.exports = {

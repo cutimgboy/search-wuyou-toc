@@ -31,12 +31,10 @@
   "description": "BOSS 直聘 ToC 寻源助手桌面应用",
   "dependencies": {
     "bcryptjs": "^3.0.3",
-    "connect-pg-simple": "^10.0.0",
     "exceljs": "^4.4.0",
     "express": "^5.2.1",
     "express-session": "^1.19.0",
     "graphile-worker": "^0.16.6",
-    "pg": "^8.20.0",
     "ws": "^8.20.0",
     "undici": "^7.27.2"
   },

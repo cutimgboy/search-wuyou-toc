@@ -2,7 +2,6 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const express = require('express');
 const session = require('express-session');
-const PgStore = require('connect-pg-simple')(session);
 const { createLoginRateLimit } = require('./middleware/login-rate-limit');
 const { createErrorHandler } = require('./middleware/error-handler');
 const { createTocAccessGate } = require('./middleware/toc-access-gate');
@@ -31,15 +30,13 @@ const { createRuntimeStateResolvers } = require('./routes/_shared/runtime-state-
 const { createLoginAttemptTracker } = require('./services/login-attempt-tracker');
 const { randomCaptchaCode, renderCaptchaSvg, normalizeCaptchaInput } = require('./services/captcha');
 const {
-  LicenseService,
-  licenseMiddleware
+  LicenseService
 } = require('./services/license-service');
 const { UpdateService } = require('./services/update-service');
 const { JobFollowupImageStore } = require('./services/job-followup-image-store');
 const { createSecureSettingsCodec } = require('./services/secure-settings-codec');
 const { cdpFetch } = require('./services/cdp-fetch');
 const { TocBrowserReadinessService, readBossLoginStatus: readTocBrowserLoginStatus } = require('./services/toc-browser-readiness-service');
-const { isSqlitePool } = require('./db/sqlite-pool');
 const packageJson = require('../package.json');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -189,13 +186,9 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
   app.use(express.json());
 
-  if (!isSqlitePool(pool)) {
-    app.use(licenseMiddleware(licenseService));
-  }
-
   if (pool) {
     app.use(session({
-      store: isSqlitePool(pool) ? undefined : new PgStore({ pool, createTableIfMissing: true }),
+      store: undefined,
       secret: process.env.SESSION_SECRET || 'search-boss-dev-secret',
       resave: false,
       saveUninitialized: false,

@@ -1,5 +1,4 @@
 const { ensureDatabaseSchema } = require('./db/init');
-const { isSqlitePool } = require('./db/sqlite-pool');
 const { ChromeLauncher } = require('./services/chrome-launcher');
 const { buildBrowserStartupTargets } = require('./services/browser-startup-plan');
 const { BrowserHealthTracker } = require('./services/browser-health-tracker');
@@ -271,14 +270,9 @@ async function checkBrowserInstancesHealth() {
 
   const httpServer = app.listen(port, () => {
     console.log(`search-boss listening on ${port}`);
-    if (isSqlitePool(pool)) {
-      console.log('[startup] TOC SQLite mode: legacy scheduler/browser health ticker disabled');
-      startTocPlanTicker();
-    } else {
-      schedulerService.startTicker();
-      setInterval(() => checkBrowserInstancesHealth(), HEALTH_CHECK_INTERVAL_MS);
-      console.log(`[health] Browser health check every ${HEALTH_CHECK_INTERVAL_MS / 1000}s`);
-    }
+    // ToC 单机:只跑 TOC 计划 ticker;toB 的 scheduler/多实例浏览器健康检查已随 PG 移除。
+    console.log('[startup] TOC SQLite mode');
+    startTocPlanTicker();
   });
 
   if (tunnelService) {

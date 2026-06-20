@@ -2016,8 +2016,8 @@ test('POST /api/runs/:runId/stop allows same HR to stop own run', async () => {
       if (sql.includes('from users u') && sql.includes('where u.id')) {
         return { rows: [{ id: 1, role: 'hr', department_id: 10, hr_account_id: 5, status: 'active' }] };
       }
-      if (sql.includes('from sourcing_runs sr')) {
-        return { rows: [{ hr_account_id: 5, department_id: 10 }] };
+      if (sql.includes('from sourcing_runs')) {
+        return { rows: [{ id: 100, hr_account_id: 5, department_id: 10 }] };
       }
       if (sql.includes('connect_pg_simple') || sql.includes('\"session\"')) {
         return { rows: [] };
@@ -2031,7 +2031,9 @@ test('POST /api/runs/:runId/stop allows same HR to stop own run', async () => {
       jobs: { async listJobs() { return []; } },
       candidates: { async listCandidates() { return []; } },
       scheduler: {
-        async listSchedules() { return []; },
+        async listSchedules() { return []; }
+      },
+      tocAutomation: {
         async stopRun(runId) { stopRunId = runId; return { ok: true, runId }; }
       },
       agent: { async recordAction() { return { ok: true }; }, async getFollowupDecision() { return {}; }, async recordMessage() { return { ok: true }; }, async recordAttachment() { return { ok: true }; }, async createRun() { return { id: 1 }; }, async recordRunEvent() { return { ok: true }; }, async completeRun() { return { ok: true }; } }

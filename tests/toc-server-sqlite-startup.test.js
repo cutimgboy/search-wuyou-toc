@@ -58,6 +58,6 @@ test('src/server boots as a TOC SQLite backend and exposes local status', async 
   }
 
   assert.match(output.join(''), /search-boss listening/);
-  assert.match(output.join(''), /TOC SQLite mode: legacy scheduler\/browser health ticker disabled/);
+  assert.match(output.join(''), /TOC SQLite mode/);
   assert.doesNotMatch(output.join(''), /no such table/i);
 });

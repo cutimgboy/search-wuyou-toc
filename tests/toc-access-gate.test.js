@@ -34,14 +34,6 @@ test('SQLite(ToC)模式:未登录也整体放行', () => {
   assert.equal(r.status, null);
 });
 
-test('非 SQLite(toB)模式:未登录返回 401 unauthorized', () => {
-  const gate = createTocAccessGate(pgPool);
-  const r = invoke(gate, { path: '/jobs', user: null });
-  assert.equal(r.nexted, false);
-  assert.equal(r.status, 401);
-  assert.deepEqual(r.body, { error: 'unauthorized' });
-});
-
 test('非 SQLite 模式:已登录放行', () => {
   const gate = createTocAccessGate(pgPool);
   const r = invoke(gate, { path: '/jobs', user: { id: 1 } });

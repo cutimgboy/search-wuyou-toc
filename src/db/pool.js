@@ -1,14 +1,11 @@
-const { Pool } = require('pg');
 const { config } = require('../config');
-const { createSqlitePool, isSqliteUrl } = require('./sqlite-pool');
+const { createSqlitePool } = require('./sqlite-pool');
 
+// ToC 单机:数据库恒为 SQLite(DATABASE_URL = sqlite:...)。PG 路径已随 toB 拆分移除。
 const pool = createPool(config.databaseUrl);
 
 function createPool(connectionString) {
-  if (isSqliteUrl(connectionString)) {
-    return createSqlitePool(connectionString);
-  }
-  return new Pool({ connectionString });
+  return createSqlitePool(connectionString);
 }
 
 module.exports = {
