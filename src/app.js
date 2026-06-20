@@ -14,7 +14,6 @@ const createRuntimeStateRouter = require('./routes/runtime-state.routes');
 const createPlansRouter = require('./routes/plans.routes');
 const createResumePreviewRouter = require('./routes/resume-preview.routes');
 const createRunsRouter = require('./routes/runs.routes');
-const createSchedulesRouter = require('./routes/schedules.routes');
 const createCandidatesRouter = require('./routes/candidates.routes');
 const createAgentRouter = require('./routes/agent.routes');
 const createBrowserRouter = require('./routes/browser.routes');
@@ -351,8 +350,6 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   app.use('/api/resume-preview', createResumePreviewRouter(routerDeps));
 
   app.use('/api/task-lock', createTaskLockRouter(routerDeps));
-
-  app.use('/api/schedules', createSchedulesRouter(routerDeps));
 
   // --- Work config (account-level work windows) ---
 
