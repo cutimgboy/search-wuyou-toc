@@ -161,7 +161,13 @@ P0–P3 = 低风险地基 + 用户优先的云推送规范化;P5–P7 = 结构�
 - ✅ **boss-commands-anti-detection 内核已抽**(golden 守护下,实证零指纹漂移):`_lastMouseX/_lastMouseY`(内化为单实例)+ humanMouseMove + jitterPointInsideRect + boundedRandomInt + buildResumeDetailScrollPlan + DETAIL_SCROLL 常量。**最高风险的 `_lastMouseX` 单实例难题被 golden 实证守住**(首点 669,494 不变)。
 - ✅ **boss-commands-auth-probe 内核已抽**:`TOP_PAGE_AUTH_PROBE_SNIPPET`(4 个 `${...}` 插值点用 require 常量,生成串逐字不变;line 1362 既有 _JSON bug 原样保留)。
 - ✅ **boss-commands-core 内核已抽(三内核完成)**:14 个底层 CDP 胶水(evaluateJson/bossFetch/buildBossFetchExpression/error 链/randomDelay/randomDelayBetween/realClick/realClickByText/bringToFront/getUrl/dismissBlockingOverlays)迁入 `boss-commands-core.js`(350 行)。dismissBlockingOverlays 连同其自包含 builder 一并迁入(builder 仅被它调用,且被测试直接导入→core 导出 + boss-browser-commands re-export)。core require anti-detection 的 humanMouseMove/boundedRandomInt。**踩坑修复**:dismissBlockingOverlays 初次只搬函数没搬 builder→测试即时报红,补搬 builder 修复——印证"散落 core 必须连其 builder 一起搬"。至此 **core/anti-detection/auth-probe 三内核全部外提**,boss-browser-commands 6253→5835 行,boss+golden 71/71、串行 1444/0 fail。
-- ⏸️ **域拆分未做(剩余主体 ~5835 行)**:三内核已分离,剩下的是 recommend/chat/resume/navigation 四域动作函数(各含 inspectXxx + buildXxxExpression 配对)。下一步按域重组为 `boss-commands/{recommend,chat,resume,navigation}.js`,各 require core/anti-detection/auth-probe,顶层保留 re-export 全表(消费方 boss-cli 命名空间 + followup-loop/测试解构均不变)。注意跨域调用避免循环 require。
+- ✅ **域拆分完成(boss-browser-commands 6253→475 行)**:先用脚本建全文件调用图找真实跨域边——发现 recommend/chat/resume 间仅 2 条真边(`closeRecommendPopup→checkResumeDetailOpen/waitResumeDetailClosed`),据此确立分层 **core/kernels ← page ← {chat,resume} ← recommend ← 聚合器** 的干净 DAG。叶子优先逐个提取(各自全套回归 + 提交):
+  - `boss-commands-page.js`(327,8 个页面态助手)只依赖 core+anti;
+  - `boss-commands-chat.js`(1580,30 函数)纯叶子,依赖 core+anti+fs;
+  - `boss-commands-resume.js`(1598,28 函数)纯叶子,零外部域引用,依赖 core+anti;
+  - `boss-commands-recommend.js`(2241,37 函数)依赖 core+anti+page+resume+auth-probe;
+  - 聚合器仅剩 `markCandidateUnfit`(orchestrator,跨三域 builder)+ 69 项 re-export 全表。
+  - 工具:`/tmp/extract-domain.js`(按函数名自动定位区间、降序 splice、require 回插)。**踩坑**:analyzer 只看函数声明会漏「已被抽走变成 require-back 常量」的运行时依赖(recommend→resume 的面板态助手、recommend→auth-probe 的 SNIPPET);补**静态漏-require 校验脚本**(比对全体导出名 vs 各域 require)根治。消费方(boss-cli 命名空间 + followup-loop/测试解构)零改动。
 
 **Tier B(中等,需测试守护)**:boss-commands 动作域物理拆分(recommend/chat/resume/navigation,需内核先就位);plan-dispatcher repository 外提;P7 `normalizeQuery` 扩白名单 + 仅吸收 4 个纯方言对(agent-service recordMessage/recordRunEvent/finishRun、candidate getDailyReportStats),方向"SQLite 收敛到 PG 同源 SQL,PG 原文不动",每个吸收前补 SQLite golden 单测(本地 PG 测试不可靠)。
 
