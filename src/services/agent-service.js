@@ -2532,38 +2532,8 @@ class AgentService {
       return;
     }
 
-    if (this.isSqlite) {
-      await this.pool.query(
-        `
-          insert into sourcing_run_events (
-            run_id,
-            attempt_id,
-            event_id,
-            sequence,
-            stage,
-            event_type,
-            message,
-            payload,
-            occurred_at
-          )
-          values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-          on conflict (run_id, event_id) do nothing
-        `,
-        [
-          runId,
-          attemptId || null,
-          eventId,
-          sequence || null,
-          'agent_callback',
-          eventType,
-          eventType,
-          payload || {},
-          occurredAt || new Date().toISOString()
-        ]
-      );
-      return;
-    }
-
+    // 方言无关:此前 SQLite / PG 两分支的 SQL 与参数逐字相同(空白归一后字节一致),
+    // 故合并为单路。occurred_at 缺省用 ISO 串,经 SqlitePool/PG 各自处理。
     await this.pool.query(
       `
         insert into sourcing_run_events (
