@@ -5,7 +5,6 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const express = require('express');
 const { resolveHrScope } = require('../middleware/auth');
-const { isSqlitePool } = require('../db/sqlite-pool');
 const { normalizeNonEmptyString } = require('../utils/strings');
 const { buildCandidateExportWorkbook } = require('../services/excel-candidate-export');
 const { buildZipArchive } = require('../services/zip-builder');
@@ -249,9 +248,6 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
 
   router.get('/pin/status', async (_req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
       const record = await getLocalPinRecord(pool);
       res.json({ ok: true, enabled: Boolean(record) });
     } catch (error) {
@@ -261,9 +257,6 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
 
   router.post('/pin/set', async (req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
 
       const pin = normalizePin(req.body?.pin);
       if (!pin) {
@@ -295,9 +288,6 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
 
   router.post('/pin/verify', async (req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
 
       const record = await getLocalPinRecord(pool);
       if (!record) {
@@ -317,9 +307,6 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
 
   router.get('/status', async (_req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
 
       const [
         bossAccount,
@@ -384,9 +371,6 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
 
   router.get('/update/status', async (_req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
 
       const status = await updateService.getStatus();
       res.json(status);
@@ -397,9 +381,6 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
 
   router.post('/update/check', async (_req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
 
       const update = await updateService.checkForUpdate();
       res.json(update);
@@ -410,9 +391,6 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
 
   router.post('/update/start', async (req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
 
       const version = req.body?.version || req.body?.targetVersion;
       if (!version) {
@@ -431,9 +409,6 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
 
   router.post('/llm/test', async (req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
 
       const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
       const [savedBase, savedKey, savedModel] = await Promise.all([
@@ -464,9 +439,6 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
 
   router.patch('/settings', async (req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
       const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
       const entries = Object.entries(body)
         .filter(([key]) => /^[a-zA-Z0-9_.:-]{1,80}$/.test(key) && !String(key).startsWith('local_pin_'));
@@ -494,9 +466,6 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
 
   router.post('/data/backup', async (_req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
 
       const files = await buildTocSqliteBackupFiles(pool);
       const archive = buildZipArchive(files);
@@ -514,9 +483,6 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
 
   router.post('/data/export-xlsx', async (_req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
       if (!services.candidates?.listCandidatesForExport) {
         return res.status(503).json({ error: 'candidate_service_unavailable' });
       }
@@ -556,9 +522,6 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
 
   router.post('/candidates/export-xlsx/save', async (req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
       if (!services.candidates?.listCandidatesForExport) {
         return res.status(503).json({ error: 'candidate_service_unavailable' });
       }
@@ -616,9 +579,6 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
 
   router.post('/data/reveal', async (_req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
 
       const dataDir = resolveTocDataDirectory(pool, config);
       await fs.mkdir(dataDir, { recursive: true });
@@ -638,9 +598,6 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
 
   router.post('/data/wipe', async (req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
 
       if (req.body?.confirmation !== '清空数据' || req.body?.acknowledged !== true) {
         return res.status(400).json({
@@ -659,9 +616,6 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
 
   router.post('/jobs/sync', async (_req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
       if (!services.tocAutomation?.startJobSync) {
         return res.status(501).json({ error: 'toc_automation_not_configured' });
       }
@@ -677,9 +631,6 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
 
   router.post('/source/run-once', async (req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
       if (!services.tocAutomation?.startSourceOnce) {
         return res.status(501).json({ error: 'toc_automation_not_configured' });
       }
@@ -719,9 +670,6 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
 
   router.post('/inbox-drain/run-once', async (req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
       if (!services.tocAutomation?.startInboxDrainOnce) {
         return res.status(501).json({ error: 'toc_automation_not_configured' });
       }

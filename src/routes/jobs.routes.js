@@ -1,7 +1,6 @@
 const { createReadStream } = require('node:fs');
 const express = require('express');
-const { resolveHrScope, isSystemAdmin, isAdminRole } = require('../middleware/auth');
-const { isSqlitePool } = require('../db/sqlite-pool');
+const { resolveHrScope, isAdminRole } = require('../middleware/auth');
 const { createResolveBossAccountForHr } = require('./_shared/resolve-boss-account');
 const { createRuntimeStateResolvers } = require('./_shared/runtime-state-resolve');
 
@@ -30,20 +29,9 @@ module.exports = function createJobsRouter(deps) {
   const resolveBossAccountForHr = createResolveBossAccountForHr(pool);
   const { ensureRuntimeStateService, resolveRuntimeStateBossAccount } = createRuntimeStateResolvers({ services, pool, resolveBossAccountForHr });
 
-  function canAccessJob(user, job) {
-    if (!job) return false;
-    if (isSqlitePool(pool)) return true;
-    if (!user) return false;
-    if (isSystemAdmin(user)) return true;
-    if (user.role === 'dept_admin') {
-      if (!job.department_id) return false;
-      return String(user.department_id) === String(job.department_id);
-    }
-    if (user.role === 'hr') {
-      if (!job.hr_account_id) return false;
-      return String(user.hr_account_id) === String(job.hr_account_id);
-    }
-    return false;
+  // ToC 单租户:本机用户拥有唯一账号下的全部岗位,存在即可访问。
+  function canAccessJob(_user, job) {
+    return Boolean(job);
   }
 
   function publicImageMetadata(metadata) {
@@ -322,10 +310,6 @@ module.exports = function createJobsRouter(deps) {
       if (!ctx) return;
       const job = await loadJobForPipUpsert(req, res);
       if (!job) return;
-      // HR 仅能 PIP 自己名下的岗位；system_admin 不限。
-      if (!isSystemAdmin(req.user) && job.hr_account_id && Number(job.hr_account_id) !== ctx.hrAccountId) {
-        return res.status(403).json({ error: 'forbidden', message: '无权操作该岗位' });
-      }
       const item = await services.runtimeState.startPipUpserting({ bossAccountId: ctx.bossAccountId });
       res.json({
         ok: true,
@@ -342,9 +326,6 @@ module.exports = function createJobsRouter(deps) {
       if (!ctx) return;
       const job = await loadJobForPipUpsert(req, res);
       if (!job) return;
-      if (!isSystemAdmin(req.user) && job.hr_account_id && Number(job.hr_account_id) !== ctx.hrAccountId) {
-        return res.status(403).json({ error: 'forbidden', message: '无权操作该岗位' });
-      }
       const finishResult = await services.runtimeState.finishPipUpserting({ bossAccountId: ctx.bossAccountId });
       // HR 在 PIP 内可能动了岗位上下架 → 立刻刷新本地岗位列表。
       // sync 失败不阻塞 finish（HR 体感是"我已经回来了"），错误信息回写到响应。

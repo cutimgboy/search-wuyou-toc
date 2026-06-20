@@ -1,12 +1,10 @@
 const express = require('express');
-const { isSqlitePool } = require('../db/sqlite-pool');
 const { setRuntimeConfig } = require('../services/app-settings-store');
 const { sendPlanValidationError } = require('./_shared/plan-validation');
 
 // /api/setup:首启引导向导(无需鉴权,挂在 access gate 之前)。
 // 步骤:状态探测 -> 建管理员 -> 存 LLM 配置 -> 拉起/校验 Chrome -> BOSS 扫码登录绑定 -> 一键激活寻源。
 // 整组原本在 createApp 的 `if (pool) {...}` 内注册,故 conditionalMount = if (pool)。
-// 5 个 boss-login/* 与 activate-sourcing 守卫 isSqlitePool(pool) -> 404 toc_sqlite_only,逐字搬运。
 // 共享首启状态:isSetupComplete(读,async)/setSetupComplete(写)由 createApp 闭包注入,
 // 替代原闭包变量 _setupComplete(create-admin 成功后置 true)。
 // TOC Chrome/CDP helper(checkTocChromeLive/ensureTocChromeReadyForAction/readTocBossLoginStatus/
@@ -125,9 +123,6 @@ module.exports = function createSetupRouter({
 
   router.post('/boss-login/start', async (_req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
       const endpoint = config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
       await pool.query(
         `update browser_instances
@@ -190,9 +185,6 @@ module.exports = function createSetupRouter({
 
   router.get('/boss-login/status', async (_req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
       const boss = await pool.query('select * from boss_accounts where id = 1 limit 1');
       const browser = await pool.query('select * from browser_instances where id = 1 limit 1');
       const endpoint = browser.rows[0]?.cdp_endpoint || config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
@@ -210,9 +202,6 @@ module.exports = function createSetupRouter({
 
   router.post('/boss-login/finish', async (req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
       const browserBefore = await pool.query('select * from browser_instances where id = 1 limit 1');
       const endpoint = browserBefore.rows[0]?.cdp_endpoint || config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
       const loginStatus = await readTocBossLoginStatus(endpoint, services.cdpFetch || cdpFetch);
@@ -262,9 +251,6 @@ module.exports = function createSetupRouter({
 
   router.post('/boss-login/unbind', async (_req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
 
       const counts = await getTocBusinessCounts(pool);
       const result = await pool.query(
@@ -306,9 +292,6 @@ module.exports = function createSetupRouter({
 
   router.post('/activate-sourcing', async (_req, res, next) => {
     try {
-      if (!isSqlitePool(pool)) {
-        return res.status(404).json({ error: 'toc_sqlite_only' });
-      }
       if (!services.plan || !services.jobs) {
         return res.status(503).json({ error: 'toc_services_unavailable' });
       }

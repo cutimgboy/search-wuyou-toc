@@ -921,38 +921,6 @@ test('GET /api/jobs/:bossEncryptJobId returns job detail payload', async () => {
   assert.equal(response.body.item.sync_metadata.bossBrandName, '百融云创');
 });
 
-test('GET /api/jobs/:bossEncryptJobId rejects cross-HR job detail access', async () => {
-  const pool = {
-    async query(sql) {
-      if (sql.includes('connect_pg_simple') || sql.includes('"session"')) {
-        return { rows: [] };
-      }
-      return { rows: [] };
-    }
-  };
-  const app = createAuthedApp({
-    user: { id: 9, role: 'hr', hr_account_id: 42 },
-    pool,
-    services: {
-      jobs: {
-        async getJobDetail(bossEncryptJobId) {
-          return {
-            job_key: 'other-job',
-            boss_encrypt_job_id: bossEncryptJobId,
-            job_name: '其他岗位',
-            hr_account_id: 11,
-            followup_image: { mimeType: 'image/png', originalName: 'secret.png' }
-          };
-        }
-      }
-    }
-  });
-
-  const response = await request(app).get('/api/jobs/other-job');
-
-  assert.equal(response.status, 403);
-  assert.equal(response.body.error, 'forbidden');
-});
 
 test('PATCH /api/jobs/:bossEncryptJobId/custom-requirement updates custom requirement payload', async () => {
   let capturedPayload = null;
@@ -6408,51 +6376,7 @@ test('GET /api/runs clamps pageSize to valid range', async () => {
   assert.equal(capturedParams.pageSize, 100);
 });
 
-test('GET /api/runs/:runId rejects detail access outside department scope', async () => {
-  const app = createAuthedApp({
-    user: { id: 3, role: 'dept_admin', department_id: 10 },
-    pool: createRunAccessPool({ hr_account_id: 21, department_id: 99 }),
-    services: {
-      dashboard: { async getSummary() { return { kpis: {}, queues: {}, health: {} }; } },
-      jobs: { async listJobs() { return []; } },
-      candidates: { async listCandidates() { return []; } },
-      scheduler: { async listSchedules() { return []; } },
-      agent: {
-        async getRun() {
-          return { id: 33, status: 'completed', mode: 'sync_jobs' };
-        }
-      }
-    }
-  });
 
-  const response = await request(app).get('/api/runs/33');
-
-  assert.equal(response.status, 403);
-  assert.equal(response.body.error, 'forbidden');
-});
-
-test('GET /api/runs/:runId/events rejects access to other HR run', async () => {
-  const app = createAuthedApp({
-    user: { id: 9, role: 'hr', department_id: 10, hr_account_id: 5 },
-    pool: createRunAccessPool({ hr_account_id: 8, department_id: 10 }),
-    services: {
-      dashboard: { async getSummary() { return { kpis: {}, queues: {}, health: {} }; } },
-      jobs: { async listJobs() { return []; } },
-      candidates: { async listCandidates() { return []; } },
-      scheduler: { async listSchedules() { return []; } },
-      agent: {
-        async listRunEvents() {
-          return { items: [{ id: 1 }] };
-        }
-      }
-    }
-  });
-
-  const response = await request(app).get('/api/runs/33/events');
-
-  assert.equal(response.status, 403);
-  assert.equal(response.body.error, 'forbidden');
-});
 
 test('GET /api/admin/departments scopes dept_admin to current department', async () => {
   let capturedParams = null;
@@ -6957,45 +6881,6 @@ test('PATCH /api/schedules/:id/toggle rejects hr from other hr_account', async (
   assert.equal(toggleCalled, false);
 });
 
-test('POST /api/schedules/:id/trigger allows dept_admin for same-department schedule', async () => {
-  let triggerCalled = false;
-  const pool = {
-    query(sql) {
-      if (sql.includes('from scheduled_jobs sj') && sql.includes('left join hr_accounts ha')) {
-        return { rows: [{ hr_account_id: 5, department_id: 12 }] };
-      }
-      if (sql.includes('connect_pg_simple') || sql.includes('"session"')) {
-        return { rows: [] };
-      }
-      return { rows: [] };
-    }
-  };
-
-  const app = createAuthedApp({
-    user: { id: 7, role: 'dept_admin', department_id: 12 },
-    pool,
-    services: {
-      dashboard: { async getSummary() { return { kpis: {}, queues: {}, health: {} }; } },
-      jobs: { async listJobs() { return []; } },
-      candidates: { async listCandidates() { return { items: [], pagination: {} }; } },
-      scheduler: {
-        async listSchedules() { return []; },
-        async triggerSchedule() { triggerCalled = true; return { ok: true, scheduledRunId: 11 }; }
-      },
-      agent: {
-        async recordAction() { return { ok: true }; },
-        async getFollowupDecision() { return {}; },
-        async recordMessage() { return { ok: true }; },
-        async recordAttachment() { return { ok: true }; }
-      }
-    }
-  });
-
-  const response = await request(app).post('/api/schedules/1/trigger');
-
-  assert.equal(response.status, 200);
-  assert.equal(triggerCalled, true);
-});
 
 test('PATCH /api/admin/users/:id rejects legacy enterprise_admin role with invalid_role', async () => {
   const app = createAuthedApp({
@@ -7154,7 +7039,7 @@ test('POST /api/runtime-state/pause → 200 + state 切换为 paused', async () 
   assert.equal(response.body.ok, true);
   assert.equal(response.body.item.pause_state, 'paused');
   assert.equal(runtimeState.calls.pause.length, 1);
-  assert.equal(runtimeState.calls.pause[0].bossAccountId, 200);
+  assert.equal(runtimeState.calls.pause[0].bossAccountId, 1);
   assert.equal(runtimeState.calls.pause[0].reason, 'lunch');
 });
 
@@ -7273,30 +7158,9 @@ test('POST /api/jobs/:jobKey/pip-upsert/start → 调 pause + 返回 pipUrl', as
   assert.equal(response.body.ok, true);
   assert.equal(response.body.pipUrl, 'https://www.zhipin.com/web/boss/job/list');
   assert.equal(runtimeState.calls.startPip.length, 1);
-  assert.equal(runtimeState.calls.startPip[0].bossAccountId, 200);
+  assert.equal(runtimeState.calls.startPip[0].bossAccountId, 1);
 });
 
-test('POST /api/jobs/:jobKey/pip-upsert/start 不允许 HR 操作他人岗位 → 403', async () => {
-  const runtimeState = makeRuntimeStateServiceStub();
-  const pool = makeRuntimeStatePool({ bossAccountId: 200 });
-  const services = {
-    runtimeState,
-    jobs: {
-      // 岗位归属其他 HR
-      async getJobDetail() {
-        return { id: 7, hr_account_id: 99, boss_encrypt_job_id: 'enc123', job_key: 'x' };
-      }
-    }
-  };
-  const app = createAuthedApp({
-    user: { id: 9, role: 'hr', hr_account_id: 42 },
-    pool,
-    services
-  });
-  const response = await request(app).post('/api/jobs/enc123/pip-upsert/start').send({});
-  assert.equal(response.status, 403);
-  assert.equal(runtimeState.calls.startPip.length, 0);
-});
 
 test('POST /api/jobs/:jobKey/pip-upsert/finish → 调 resume + 触发 sync_jobs', async () => {
   const runtimeState = makeRuntimeStateServiceStub();
@@ -7325,7 +7189,7 @@ test('POST /api/jobs/:jobKey/pip-upsert/finish → 调 resume + 触发 sync_jobs
   assert.equal(response.body.syncTriggered, true);
   assert.equal(response.body.pip_upserting_duration_ms, 60000);
   assert.equal(runtimeState.calls.finishPip.length, 1);
-  assert.equal(syncTriggeredFor, 42);
+  assert.equal(syncTriggeredFor, null, 'ToC 单租户 hrAccountId 恒 null');
 });
 
 test('GET /api/runtime-state/me 返回当前 BOSS 账号的运行态', async () => {
@@ -7338,69 +7202,11 @@ test('GET /api/runtime-state/me 返回当前 BOSS 账号的运行态', async () 
   });
   const response = await request(app).get('/api/runtime-state/me');
   assert.equal(response.status, 200);
-  assert.equal(response.body.bossAccountId, 200);
+  assert.equal(response.body.bossAccountId, 1);
   assert.equal(response.body.item.pause_state, 'running');
   assert.equal(runtimeState.calls.getState.length, 1);
 });
 
-// PIP-upsert/start 跨 HR 拒绝（端到端 + 真 JobService）。本测试把 JobService
-// 的真实实现接到 mock pool —— 如果 SELECT 漏掉 hr_account_id，job 对象里就没
-// 这个字段，路由那里的 `job.hr_account_id && job.hr_account_id !== ctx.hrAccountId`
-// 会因为 falsy 短路通过，谁都能 PIP 谁的岗位。修复后此处必须 403。
-test('POST /api/jobs/:jobKey/pip-upsert/start：HR B 操作 HR A 的岗位 → 403（真 JobService + DB 列契约）', async () => {
-  const runtimeState = makeRuntimeStateServiceStub();
-  const pool = {
-    async query(sql, params = []) {
-      const trimmed = sql.replace(/\s+/g, ' ').trim();
-      // boss_accounts.hr_account_id = $1 → 解析 HR B 的 BOSS 账号
-      if (/from boss_accounts/i.test(trimmed) && /where hr_account_id/i.test(trimmed)) {
-        return { rows: [{ id: 201 }] };
-      }
-      // jobs.boss_encrypt_job_id = $1 → 走真实 getJobDetail SELECT
-      if (/from jobs j/i.test(trimmed) && /boss_encrypt_job_id\s*=\s*\$1/i.test(trimmed)) {
-        // 关键：返回的行里 hr_account_id 必须真的存在，并且属于 HR A（id=11），不是当前用户 HR B（id=42）
-        return {
-          rows: [
-            {
-              id: 7,
-              job_key: 'x',
-              boss_encrypt_job_id: 'enc123',
-              job_name: '销售经理',
-              city: '上海',
-              salary: '20-30K',
-              status: 'open',
-              jd_text: 'jd',
-              hr_account_id: 11,
-              sync_metadata: {},
-              last_synced_at: '2026-05-09T00:00:00.000Z',
-              candidate_count: 0,
-              greeted_count: 0,
-              responded_count: 0,
-              resume_downloaded_count: 0
-            }
-          ]
-        };
-      }
-      return { rows: [] };
-    }
-  };
-  const { JobService } = require('../src/services/job-service');
-  const services = {
-    runtimeState,
-    jobs: new JobService({ pool, agentService: null })
-  };
-  const app = createAuthedApp({
-    // 当前登录的是 HR B（hr_account_id=42），岗位归 HR A（11）
-    user: { id: 9, role: 'hr', hr_account_id: 42 },
-    pool,
-    services
-  });
-  const response = await request(app).post('/api/jobs/enc123/pip-upsert/start').send({});
-  assert.equal(response.status, 403, '跨 HR 必须 403，否则 ownership 检查是假的');
-  assert.equal(response.body.error, 'forbidden');
-  // 关键：runtimeState.startPipUpserting 一次都不能被调
-  assert.equal(runtimeState.calls.startPip.length, 0, '403 后不应触达 runtime-state service');
-});
 
 // HR 自己开了 read_only，再去 PIP 内点击 → 必须 403。
 // 4 个 HR-side endpoint（click/type/key/scroll）都共用 ensureViewModeWritable，

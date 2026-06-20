@@ -1,6 +1,5 @@
 const express = require('express');
 const { resolveHrScope } = require('../middleware/auth');
-const { isSqlitePool } = require('../db/sqlite-pool');
 const { canAccessRun, createGetRunScope } = require('./_shared/access');
 
 module.exports = function createRunsRouter(deps) {
@@ -82,9 +81,7 @@ module.exports = function createRunsRouter(deps) {
         return res.status(403).json({ error: 'forbidden', message: '无权停止该任务' });
       }
 
-      const result = isSqlitePool(pool) && services.tocAutomation?.stopRun
-        ? await services.tocAutomation.stopRun(runId)
-        : await services.scheduler.stopRun(runId);
+      const result = await services.tocAutomation.stopRun(runId);
       res.json(result);
     } catch (error) {
       next(error);

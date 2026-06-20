@@ -1,6 +1,4 @@
 const express = require('express');
-const { isSqlitePool } = require('../db/sqlite-pool');
-const { isSystemAdmin } = require('../middleware/auth');
 const { createResolveBossAccountForHr } = require('./_shared/resolve-boss-account');
 const { sendPlanValidationError } = require('./_shared/plan-validation');
 
@@ -14,17 +12,9 @@ module.exports = function createPlansRouter({ services, pool }) {
 
   const resolveBossAccountForHr = createResolveBossAccountForHr(pool);
 
-  function resolvePlanHrAccountId(req, res) {
-    if (isSqlitePool(pool)) return 1;
-    if (isSystemAdmin(req.user) && req.query.hrAccountId) {
-      return Number(req.query.hrAccountId) || null;
-    }
-    const hrAccountId = req.user?.hr_account_id || req.user?.hrAccountId || null;
-    if (!hrAccountId) {
-      res.status(400).json({ error: 'no_hr_account', message: '当前用户未绑定 HR 账号' });
-      return null;
-    }
-    return Number(hrAccountId);
+  // ToC 单租户:HR 账号恒 1。
+  function resolvePlanHrAccountId() {
+    return 1;
   }
 
   router.get('/me', async (req, res, next) => {
