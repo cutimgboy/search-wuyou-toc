@@ -11,7 +11,6 @@
 //   key 是 JS Date.getDay() 的字符串形式，0=周日 .. 6=周六
 //   value 为空数组表示该日不上班。
 
-const { isSqlitePool } = require('../db/sqlite-pool');
 
 const DOW_COUNT = 7;
 const SLOT_INTERACTION_TYPES_ALLOWED = ['request_resume', 'exchange_phone', 'exchange_wechat'];
@@ -44,7 +43,6 @@ class PlanValidationError extends Error {
 class PlanService {
   constructor({ pool }) {
     this.pool = pool;
-    this.isSqlite = isSqlitePool(pool);
   }
 
   // ── 读取 ───────────────────────────────────────────────────────────────
@@ -83,27 +81,13 @@ class PlanService {
 
   // dispatcher gate：cheap exists check，包含至少一个未废弃且非空的 slot 集
   async hasActivePlan(hrAccountId) {
-    if (this.isSqlite) {
-      const result = await this.pool.query(
-        `select 1
-           from recruitment_plans p
-          where p.id = 1
-            and p.status = 'active'
-            and exists (select 1 from plan_slots s where s.plan_id = p.id)
-          limit 1`
-      );
-      return result.rows.length > 0;
-    }
-
-    if (!hrAccountId) return false;
     const result = await this.pool.query(
       `select 1
          from recruitment_plans p
-        where p.hr_account_id = $1
+        where p.id = 1
           and p.status = 'active'
           and exists (select 1 from plan_slots s where s.plan_id = p.id)
-        limit 1`,
-      [hrAccountId]
+        limit 1`
     );
     return result.rows.length > 0;
   }
@@ -138,40 +122,19 @@ class PlanService {
   // ── 写入 ───────────────────────────────────────────────────────────────
 
   async ensurePlan({ bossAccountId, hrAccountId }) {
-    if (this.isSqlite) {
-      const id = Number(bossAccountId) || 1;
-      const result = await this.pool.query(
-        `insert into recruitment_plans (id, boss_account_id, hr_account_id, status, metadata)
-         values (1, $1, $2, 'active', '{}')
-         on conflict (id) do update
-           set boss_account_id = excluded.boss_account_id,
-               hr_account_id = excluded.hr_account_id,
-               status = 'active',
-               pause_reason = null,
-               pause_started_at = null,
-               updated_at = current_timestamp
-         returning *`,
-        [id, hrAccountId || null]
-      );
-      return result.rows[0];
-    }
-
-    if (!bossAccountId || !hrAccountId) {
-      throw new PlanValidationError('missing_account_ids', 'bossAccountId and hrAccountId are required');
-    }
-    // 重新激活：如果之前 discardPlan 把 status 设成 'discarded'，
-    // 这次 ensure 必须把它拉回 'active'，否则后续 dispatcher 与 UI 都会
-    // 把它当作"未配置"，HR 的新写入静默无效化。
+    const id = Number(bossAccountId) || 1;
     const result = await this.pool.query(
-      `insert into recruitment_plans (boss_account_id, hr_account_id)
-       values ($1, $2)
-       on conflict (boss_account_id) do update
-         set status = 'active',
+      `insert into recruitment_plans (id, boss_account_id, hr_account_id, status, metadata)
+       values (1, $1, $2, 'active', '{}')
+       on conflict (id) do update
+         set boss_account_id = excluded.boss_account_id,
+             hr_account_id = excluded.hr_account_id,
+             status = 'active',
              pause_reason = null,
              pause_started_at = null,
-             updated_at = now()
+             updated_at = current_timestamp
        returning *`,
-      [bossAccountId, hrAccountId]
+      [id, hrAccountId || null]
     );
     return result.rows[0];
   }
@@ -192,122 +155,17 @@ class PlanService {
     workWindowsByDow = null,
     metadata = {}
   }) {
-    if (this.isSqlite) {
-      return this.#upsertSlotSqlite({
-        planId,
-        slotId,
-        slotType,
-        startMinute,
-        endMinute,
-        applicableDays,
-        jobs,
-        workWindowsByDow,
-        metadata
-      });
-    }
-
-    if (!planId) throw new PlanValidationError('missing_plan_id');
-    // 入参为 nil 或全 true：进入 V3.1 简化模式
-    const isV31Mode = !applicableDays || applicableDays.every((b) => b === true);
-    const effectiveDays = isV31Mode ? [true, true, true, true, true, true, true] : applicableDays;
-    this.#validateSlotShape({ slotType, startMinute, endMinute, applicableDays: effectiveDays, jobs });
-
-    // slot.metadata 透传(目前没字段消费,但保留扩展位)。
-    // interactionTypes 已迁移到 per-job (plan_slot_jobs.metadata),不再读 slot 级。
-    const effectiveSlotMetadata = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? { ...metadata } : {};
-
-    if (workWindowsByDow) {
-      if (isV31Mode) {
-        this.#assertSlotReachable({ startMinute, endMinute, workWindowsByDow });
-      } else {
-        this.#validateWithinWorkHours({ startMinute, endMinute, applicableDays: effectiveDays, workWindowsByDow });
-      }
-    }
-
-    if (slotId) {
-      await this.#assertSlotNotRunning(slotId, '当前时段正在执行中，核心配置需等任务结束后再修改');
-    }
-
-    const overlapping = await this.#findOverlappingSlots({
+    return this.#upsertSlotSqlite({
       planId,
-      excludeSlotId: slotId,
+      slotId,
+      slotType,
       startMinute,
       endMinute,
-      applicableDays: effectiveDays
+      applicableDays,
+      jobs,
+      workWindowsByDow,
+      metadata
     });
-    if (overlapping.length > 0) {
-      throw new PlanValidationError('slot_overlap', '存在与已配置时段重叠的安排', {
-        overlapping_slot_ids: overlapping.map((s) => s.id)
-      });
-    }
-
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-
-      let slotRow;
-      if (slotId) {
-        const update = await client.query(
-          `update plan_slots
-              set slot_type = $2,
-                  start_minute = $3,
-                  end_minute = $4,
-                  applicable_days = $5,
-                  metadata = $6,
-                  updated_at = now()
-            where id = $1
-              and plan_id = $7
-            returning *`,
-          [slotId, slotType, startMinute, endMinute, effectiveDays, effectiveSlotMetadata, planId]
-        );
-        if (!update.rows[0]) throw new PlanValidationError('slot_not_found');
-        slotRow = update.rows[0];
-        await client.query('delete from plan_slot_jobs where slot_id = $1', [slotId]);
-      } else {
-        const insert = await client.query(
-          `insert into plan_slots
-             (plan_id, slot_type, start_minute, end_minute, applicable_days, metadata)
-           values ($1, $2, $3, $4, $5, $6)
-           returning *`,
-          [planId, slotType, startMinute, endMinute, effectiveDays, effectiveSlotMetadata]
-        );
-        slotRow = insert.rows[0];
-      }
-
-      for (let i = 0; i < jobs.length; i += 1) {
-        const job = jobs[i];
-        // followup 时 sanitize job.metadata.interactionTypes;greeting 时丢弃(不消费),
-        // 保持 plan_slot_jobs.metadata 干净。
-        const rawMeta = job.metadata && typeof job.metadata === 'object' && !Array.isArray(job.metadata)
-          ? { ...job.metadata }
-          : {};
-        if (slotType === 'followup') {
-          rawMeta.interactionTypes = sanitizeSlotInteractionTypes(rawMeta.interactionTypes);
-        } else if ('interactionTypes' in rawMeta) {
-          delete rawMeta.interactionTypes;
-        }
-        await client.query(
-          `insert into plan_slot_jobs (slot_id, job_id, allocation, position, metadata)
-           values ($1, $2, $3, $4, $5)`,
-          [
-            slotRow.id,
-            job.jobId,
-            slotType === 'greeting' ? Number(job.allocation || 0) : null,
-            Number.isFinite(job.position) ? Number(job.position) : i,
-            rawMeta
-          ]
-        );
-      }
-
-      await client.query('COMMIT');
-      slotRow.jobs = await this.#loadJobsForSlot(slotRow.id);
-      return slotRow;
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
   }
 
   async deleteSlot(slotId) {
@@ -455,37 +313,6 @@ class PlanService {
   }
 
   async #loadSlotsForPlan(planId) {
-    if (this.isSqlite) {
-      const slots = await this.pool.query(
-        `select id, plan_id, slot_type, start_minute, end_minute,
-                applicable_days, display_order, metadata,
-                created_at, updated_at
-           from plan_slots
-          where plan_id = $1
-          order by start_minute asc, id asc`,
-        [planId]
-      );
-      if (slots.rows.length === 0) return [];
-      const slotIds = slots.rows.map((r) => Number(r.id));
-      const placeholders = slotIds.map((_, index) => `$${index + 1}`).join(', ');
-      const jobs = await this.pool.query(
-        `select id, slot_id, job_id, allocation, position, metadata
-           from plan_slot_jobs
-          where slot_id in (${placeholders})
-          order by position asc, id asc`,
-        slotIds
-      );
-      const jobsBySlot = new Map();
-      for (const row of jobs.rows) {
-        if (!jobsBySlot.has(row.slot_id)) jobsBySlot.set(row.slot_id, []);
-        jobsBySlot.get(row.slot_id).push(parsePlanJobJson(row));
-      }
-      return slots.rows.map((slot) => ({
-        ...parsePlanSlotJson(slot),
-        jobs: jobsBySlot.get(slot.id) || []
-      }));
-    }
-
     const slots = await this.pool.query(
       `select id, plan_id, slot_type, start_minute, end_minute,
               applicable_days, display_order, metadata,
@@ -496,37 +323,27 @@ class PlanService {
       [planId]
     );
     if (slots.rows.length === 0) return [];
-    const slotIds = slots.rows.map((r) => r.id);
+    const slotIds = slots.rows.map((r) => Number(r.id));
+    const placeholders = slotIds.map((_, index) => `$${index + 1}`).join(', ');
     const jobs = await this.pool.query(
       `select id, slot_id, job_id, allocation, position, metadata
          from plan_slot_jobs
-        where slot_id = any($1::bigint[])
+        where slot_id in (${placeholders})
         order by position asc, id asc`,
-      [slotIds]
+      slotIds
     );
     const jobsBySlot = new Map();
     for (const row of jobs.rows) {
       if (!jobsBySlot.has(row.slot_id)) jobsBySlot.set(row.slot_id, []);
-      jobsBySlot.get(row.slot_id).push(row);
+      jobsBySlot.get(row.slot_id).push(parsePlanJobJson(row));
     }
     return slots.rows.map((slot) => ({
-      ...slot,
+      ...parsePlanSlotJson(slot),
       jobs: jobsBySlot.get(slot.id) || []
     }));
   }
 
   async #loadJobsForSlot(slotId) {
-    if (this.isSqlite) {
-      const result = await this.pool.query(
-        `select id, slot_id, job_id, allocation, position, metadata
-           from plan_slot_jobs
-          where slot_id = $1
-          order by position asc, id asc`,
-        [slotId]
-      );
-      return result.rows.map(parsePlanJobJson);
-    }
-
     const result = await this.pool.query(
       `select id, slot_id, job_id, allocation, position, metadata
          from plan_slot_jobs
@@ -534,37 +351,20 @@ class PlanService {
         order by position asc, id asc`,
       [slotId]
     );
-    return result.rows;
+    return result.rows.map(parsePlanJobJson);
   }
 
   async #findOverlappingSlots({ planId, excludeSlotId, startMinute, endMinute, applicableDays }) {
-    if (this.isSqlite) {
-      const result = await this.pool.query(
-        `select id, start_minute, end_minute, applicable_days
-           from plan_slots
-          where plan_id = $1
-            and ($2 is null or id <> $2)`,
-        [planId, excludeSlotId]
-      );
-      return result.rows.map(parsePlanSlotJson).filter((other) => {
-        const daysOverlap = applicableDays.some((on, idx) => on && other.applicable_days?.[idx]);
-        if (!daysOverlap) return false;
-        return startMinute < other.end_minute && other.start_minute < endMinute;
-      });
-    }
-
-    // 取出同 plan 的其他 slot，逐个检查"applicable_days 有交集 且 时间区间重叠"
     const result = await this.pool.query(
       `select id, start_minute, end_minute, applicable_days
          from plan_slots
         where plan_id = $1
-          and ($2::bigint is null or id <> $2)`,
+          and ($2 is null or id <> $2)`,
       [planId, excludeSlotId]
     );
-    return result.rows.filter((other) => {
+    return result.rows.map(parsePlanSlotJson).filter((other) => {
       const daysOverlap = applicableDays.some((on, idx) => on && other.applicable_days?.[idx]);
       if (!daysOverlap) return false;
-      // 时间区间开半闭 [start, end)：相邻不算重叠
       return startMinute < other.end_minute && other.start_minute < endMinute;
     });
   }
