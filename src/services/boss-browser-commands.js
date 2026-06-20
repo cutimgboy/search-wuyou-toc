@@ -1,14 +1,21 @@
 const fs = require('node:fs/promises');
 
-function randomDelay(minMs, maxMs) {
-  const ms = minMs + Math.random() * (maxMs - minMs);
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function randomDelayBetween(minMs, maxMs, random = Math.random) {
-  const ms = boundedRandomInt(random, minMs, maxMs);
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+const {
+  randomDelay,
+  randomDelayBetween,
+  realClick,
+  realClickByText,
+  bringToFront,
+  dismissBlockingOverlays,
+  getUrl,
+  evaluateJson,
+  bossFetch,
+  resolveBossBrowserErrorCode,
+  isAuthExpiredPayload,
+  buildBossFetchExpression,
+  normalizeBossBrowserError,
+  buildDismissBlockingOverlaysExpression
+} = require('./boss-commands-core');
 
 // 在浏览器里探测顶层页面是否被打回登录页 / 风控验证页。
 // 任何"iframe / 关键节点缺失"型失败的诊断块都内联这段代码，
@@ -39,126 +46,6 @@ const {
   buildResumeDetailScrollPlan
 } = require('./boss-commands-anti-detection');
 
-async function realClick({ cdpClient, targetId, urlPrefix, selector, selectorAll, index = 0 }) {
-  const findExpr = selectorAll
-    ? `(() => {
-        const els = Array.from(document.querySelectorAll(${JSON.stringify(selectorAll)}));
-        const el = els.filter(e => e.offsetWidth > 0 && e.offsetHeight > 0)[${index}];
-        if (!el) return JSON.stringify({ found: false });
-        const rect = el.getBoundingClientRect();
-        return JSON.stringify({ found: true, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
-      })()`
-    : `(() => {
-        const el = document.querySelector(${JSON.stringify(selector)});
-        if (!el || el.offsetWidth === 0) return JSON.stringify({ found: false });
-        const rect = el.getBoundingClientRect();
-        return JSON.stringify({ found: true, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
-      })()`;
-
-  const result = await evaluateJson({ cdpClient, targetId, urlPrefix, expression: findExpr });
-  if (!result?.found) {
-    throw new Error('boss_element_not_found_for_click');
-  }
-
-  await humanMouseMove({ cdpClient, targetId, urlPrefix, toX: result.x, toY: result.y });
-  await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: result.x, y: result.y });
-  return { clicked: true, x: result.x, y: result.y };
-}
-
-async function realClickByText({ cdpClient, targetId, urlPrefix, text, tag = '*', extraFilter = '' }) {
-  const expression = `(() => {
-    const els = Array.from(document.querySelectorAll(${JSON.stringify(tag)}));
-    const el = els.find(e => {
-      const t = (e.textContent || '').replace(/\\s+/g, '').trim();
-      return t === ${JSON.stringify(text)} && e.offsetWidth > 0 && e.offsetHeight > 0 ${extraFilter};
-    });
-    if (!el) return JSON.stringify({ found: false });
-    const rect = el.getBoundingClientRect();
-    return JSON.stringify({ found: true, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
-  })()`;
-
-  const result = await evaluateJson({ cdpClient, targetId, urlPrefix, expression });
-  if (!result?.found) {
-    throw new Error(`boss_text_element_not_found:${text}`);
-  }
-
-  await humanMouseMove({ cdpClient, targetId, urlPrefix, toX: result.x, toY: result.y });
-  await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: result.x, y: result.y });
-  return { clicked: true, x: result.x, y: result.y };
-}
-
-async function bringToFront({ cdpClient, targetId, urlPrefix } = {}) {
-  await cdpClient.bringToFront({ targetId, urlPrefix });
-  return { ok: true };
-}
-
-async function dismissBlockingOverlays({
-  cdpClient,
-  targetId,
-  urlPrefix
-} = {}) {
-  const result = await evaluateJson({
-    cdpClient,
-    targetId,
-    urlPrefix,
-    expression: buildDismissBlockingOverlaysExpression()
-  });
-
-  if (!result?.ok) {
-    throw new Error(result?.reason || 'boss_dismiss_blocking_overlays_failed');
-  }
-
-  return result;
-}
-
-async function getUrl({ cdpClient, targetId, urlPrefix } = {}) {
-  const result = await cdpClient.evaluate({
-    targetId,
-    urlPrefix,
-    expression: 'window.location.href'
-  });
-
-  return result?.value || '';
-}
-
-async function evaluateJson({ cdpClient, targetId, expression, urlPrefix } = {}) {
-  const result = await cdpClient.evaluate({
-    targetId,
-    urlPrefix,
-    expression
-  });
-
-  const rawValue = result?.value;
-
-  if (typeof rawValue !== 'string') {
-    throw new Error('boss_browser_json_invalid');
-  }
-
-  return JSON.parse(rawValue);
-}
-
-async function bossFetch({
-  cdpClient,
-  targetId,
-  url,
-  method = 'GET',
-  body = null,
-  timeoutMs = 30_000,
-  urlPrefix
-} = {}) {
-  const payload = await evaluateJson({
-    cdpClient,
-    targetId,
-    urlPrefix,
-    expression: buildBossFetchExpression({ url, method, body, timeoutMs })
-  });
-
-  if (payload?.ok === false) {
-    throw normalizeBossBrowserError(resolveBossBrowserErrorCode(payload));
-  }
-
-  return payload?.data ?? null;
-}
 
 async function clickRecommendPager({
   cdpClient,
@@ -386,93 +273,6 @@ async function downloadResumeAttachment({
   return result;
 }
 
-function resolveBossBrowserErrorCode(payload) {
-  if (payload?.error) {
-    return payload.error;
-  }
-
-  if (isAuthExpiredPayload(payload)) {
-    return 'AUTH_EXPIRED';
-  }
-
-  return null;
-}
-
-function isAuthExpiredPayload(payload) {
-  const status = Number(payload?.status || 0);
-  const data = payload?.data;
-  const bodyCode = Number(data?.code || 0);
-  const bodyMessage = String(data?.message || data?.msg || '');
-
-  if (status === 401 || status === 403) {
-    return true;
-  }
-
-  if (bodyCode === 401 || bodyCode === 403) {
-    return true;
-  }
-
-  return /login|登录|expired/i.test(bodyMessage);
-}
-
-function buildBossFetchExpression({ url, method, body, timeoutMs }) {
-  const serializedUrl = JSON.stringify(url);
-  const serializedMethod = JSON.stringify(method);
-  const serializedBody = body === null ? 'null' : JSON.stringify(JSON.stringify(body));
-
-  return `(() => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), ${timeoutMs});
-    const headers = {
-      'Content-Type': 'application/json',
-      'X-Requested-With': 'XMLHttpRequest',
-      'Referer': window.location.href,
-      'Accept': 'application/json, text/plain, */*'
-    };
-
-    return fetch(${serializedUrl}, {
-      method: ${serializedMethod},
-      credentials: 'include',
-      headers,
-      body: ${serializedBody},
-      signal: controller.signal
-    })
-      .then(async (response) => {
-        clearTimeout(timer);
-        const data = await response.json();
-        return JSON.stringify({
-          ok: response.ok,
-          status: response.status,
-          data
-        });
-      })
-      .catch((error) => {
-        clearTimeout(timer);
-        if (error && error.name === 'AbortError') {
-          return JSON.stringify({ ok: false, error: 'TIMEOUT' });
-        }
-
-        const message = String(error && error.message ? error.message : error || '');
-        if (/login|登录|401|expired/i.test(message)) {
-          return JSON.stringify({ ok: false, error: 'AUTH_EXPIRED' });
-        }
-
-        return JSON.stringify({ ok: false, error: message || 'UNKNOWN' });
-      });
-  })()`;
-}
-
-function normalizeBossBrowserError(errorCode) {
-  if (errorCode === 'AUTH_EXPIRED') {
-    return new Error('boss_api_auth_expired');
-  }
-
-  if (errorCode === 'TIMEOUT') {
-    return new Error('boss_api_timeout');
-  }
-
-  return new Error(`boss_api_request_failed:${errorCode || 'unknown'}`);
-}
 
 function buildRecommendPagerTargetExpression({ direction }) {
   const selector = `.turn-btn.${direction}`;
@@ -4341,117 +4141,6 @@ function buildCloseResumeDetailExpression() {
       return JSON.stringify({ ok: true, closed: true, method: 'dom_removal' });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_close_resume_detail_error:' + (err && err.message || String(err)) });
-    }
-  })()`;
-}
-
-function buildDismissBlockingOverlaysExpression() {
-  return `(() => {
-    try {
-      const dismissed = [];
-      const vw = window.innerWidth || 0;
-      const vh = window.innerHeight || 0;
-      const textOf = (el) => (el?.innerText || el?.textContent || el?.getAttribute?.('aria-label') || el?.getAttribute?.('title') || '')
-        .replace(/\\s+/g, ' ')
-        .trim();
-      const visible = (el) => {
-        if (!el || typeof el.getBoundingClientRect !== 'function') return false;
-        const rect = el.getBoundingClientRect();
-        const style = window.getComputedStyle(el);
-        return rect.width > 4
-          && rect.height > 4
-          && rect.bottom > 0
-          && rect.right > 0
-          && rect.left < vw
-          && rect.top < vh
-          && style.display !== 'none'
-          && style.visibility !== 'hidden'
-          && Number(style.opacity || 1) > 0.05;
-      };
-      const rectOf = (el) => {
-        const rect = el.getBoundingClientRect();
-        return {
-          x: Math.round(rect.x),
-          y: Math.round(rect.y),
-          width: Math.round(rect.width),
-          height: Math.round(rect.height)
-        };
-      };
-      const describe = (el) => ({
-        id: el.id || '',
-        className: String(el.className || '').slice(0, 120),
-        text: textOf(el).slice(0, 160),
-        rect: rectOf(el)
-      });
-      const hasRiskOrBusinessText = (text) => /安全验证|滑动验证|请完成验证|验证码|登录|扫码|账号异常|对方想发送附件简历|是否同意|同意接收|授权|确认发送|实名认证|申诉|配额|额度|打招呼|牛人权益|账号权益|权益不足|购买|充值|开通|会员/i.test(text || '');
-      const hasSafeDismissText = (text) => /BOSS直聘\\s*(Mac|Windows)?\\s*客户端|客户端下载|下载客户端|Mac客户端|Windows客户端|立即下载|我知道了|知道了|稍后|暂不|跳过|关闭|取消/i.test(text || '');
-      const click = (button, overlay, method) => {
-        try {
-          button.click();
-          dismissed.push({
-            method,
-            button: describe(button),
-            overlay: describe(overlay)
-          });
-          return true;
-        } catch (_) {
-          return false;
-        }
-      };
-
-      // Bottom-left/sidebar promotional ad. This is independent from modal
-      // dialogs and safe to close because it is visually outside the core BOSS
-      // workflow.
-      document.querySelectorAll('.c-menu-bottom-ad .ad-banner-close, .ad-banner-close').forEach((button) => {
-        if (!visible(button)) return;
-        const ad = button.closest('.c-menu-bottom-ad, .ad-banner-content') || button;
-        if (visible(ad)) click(button, ad, 'ad-banner-close');
-      });
-
-      const overlays = Array.from(document.querySelectorAll([
-        '.dialog-wrap.active',
-        '[id^="boss-dynamic-dialog"]',
-        '.boss-popup__wrapper.boss-dialog__wrapper',
-        '.boss-layer__wrapper'
-      ].join(',')));
-
-      const seen = new Set();
-      for (const rawOverlay of overlays) {
-        const overlay = rawOverlay.closest('.dialog-wrap.active, [id^="boss-dynamic-dialog"]') || rawOverlay;
-        if (seen.has(overlay)) continue;
-        seen.add(overlay);
-        if (!visible(overlay)) continue;
-
-        const overlayText = textOf(overlay);
-        if (hasRiskOrBusinessText(overlayText)) continue;
-        if (!hasSafeDismissText(overlayText)) continue;
-
-        const closeButton = Array.from(overlay.querySelectorAll([
-          '.boss-popup__close',
-          '.boss-dialog__close',
-          '.boss-modal__close',
-          '.icon-close',
-          '.iboss-close',
-          '[aria-label*="关闭"]',
-          '[title*="关闭"]',
-          'button',
-          'a'
-        ].join(','))).find((el) => {
-          if (!visible(el)) return false;
-          const t = [textOf(el), el.className || '', el.id || '', el.getAttribute?.('aria-label') || '', el.getAttribute?.('title') || ''].join(' ');
-          return /关闭|取消|我知道|知道了|稍后|暂不|跳过|close|cancel|icon-close|iboss-close|boss-popup__close/i.test(t);
-        });
-
-        if (closeButton) click(closeButton, overlay, 'safe-dialog-close');
-      }
-
-      return JSON.stringify({
-        ok: true,
-        dismissedCount: dismissed.length,
-        dismissed
-      });
-    } catch (err) {
-      return JSON.stringify({ ok: false, reason: 'boss_dismiss_blocking_overlays_error:' + (err && err.message || String(err)) });
     }
   })()`;
 }
