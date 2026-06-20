@@ -1,0 +1,27 @@
+// 纯函数 / 常量 helper —— 从 boss-browser-commands.js 外提(零行为变更,逐字搬运)。
+// 类体仍在原文件,通过 require 本模块同名引用;导出供测试与类共用。
+
+const TOP_PAGE_AUTH_PROBE_SNIPPET = `(() => {
+  try {
+    const onLogin = !!document.querySelector('.sign-form, .btn-login, [data-ka*="login"], .login-page, #wrap-login, .login-wrap, .login-dialog');
+    const path = (location.pathname || '') + ' ' + (document.title || '');
+    const onSafe = /safe|verify|captcha|risk|滑块|验证/i.test(path);
+    const bodySample = (document.body && document.body.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 240);
+    const onSafeModal = !!document.querySelector('.dialog-wrap.safe, .safe-dialog, [class*="safe-verify"], [class*="captcha-modal"], .verify-mask')
+      || /安全验证|完成验证|滑动验证|请完成以下验证/.test(bodySample);
+    return {
+      href: location.href,
+      title: document.title,
+      onLogin,
+      onSafe,
+      onSafeModal,
+      readyState: document.readyState
+    };
+  } catch (_) {
+    return null;
+  }
+})()`;
+
+module.exports = {
+  TOP_PAGE_AUTH_PROBE_SNIPPET
+};
