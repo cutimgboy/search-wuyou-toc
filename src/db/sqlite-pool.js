@@ -134,5 +134,10 @@ module.exports = {
   isSqliteUrl,
   isSqlitePool,
   normalizeSqliteDatabasePath,
-  resolveDefaultTocSqliteUrl
+  resolveDefaultTocSqliteUrl,
+  // 纯方言翻译原语(导出供 golden 单测固化 PG→SQLite 行为契约)
+  normalizeQuery,
+  normalizeParam,
+  returnsRows,
+  toPlainRow
 };
