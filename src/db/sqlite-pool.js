@@ -1,3 +1,4 @@
+const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 
@@ -37,6 +38,12 @@ function createSqlitePool(databaseUrl, options = {}) {
 class SqlitePool {
   constructor(databaseUrl, options = {}) {
     this.databasePath = normalizeSqliteDatabasePath(databaseUrl);
+    // node:sqlite 的 DatabaseSync 只建库文件、不建父目录;父目录缺失会报
+    // ERR_SQLITE_ERROR(unable to open database file)。这里对非 :memory: 路径
+    // 自动建父目录,使裸跑 toc:server / 测试 / 任意直连无需先手动 mkdir data/。
+    if (this.databasePath !== ':memory:') {
+      fs.mkdirSync(path.dirname(this.databasePath), { recursive: true });
+    }
     this.db = new DatabaseSync(this.databasePath);
     this.closed = false;
 
