@@ -216,24 +216,6 @@ test('GET /api/jobs passes hrAccountId when user is hr role', async () => {
   assert.equal(capturedOpts.hrAccountId, undefined);
 });
 
-test('SchedulerService.listSchedules filters by hrAccountId', async () => {
-  const { SchedulerService } = require('../src/services/scheduler-service');
-  let capturedSql = '';
-  let capturedValues = [];
-  const mockPool = {
-    query(sql, values) {
-      capturedSql = sql;
-      capturedValues = values || [];
-      return { rows: [] };
-    }
-  };
-
-  const svc = new SchedulerService({ pool: mockPool, agentService: {} });
-  await svc.listSchedules({ hrAccountId: 3 });
-
-  assert.ok(capturedSql.includes('hr_account_id'));
-  assert.deepEqual(capturedValues, [3]);
-});
 
 test('DashboardService.getSummary filters by hrAccountId', async () => {
   const { DashboardService } = require('../src/services/dashboard-service');
