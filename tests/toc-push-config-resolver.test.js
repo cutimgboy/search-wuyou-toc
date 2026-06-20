@@ -92,16 +92,3 @@ test('总闸开时 enabled = 总闸 && perService;saved 覆盖 env,saved 缺失�
   assert.equal(portal.calls[0].apiBase, 'http://env-portal');   // saved 缺失 -> config
 });
 
-test('非 SQLite pool 时整体 no-op(不调用 configure)', async () => {
-  const compute = makeService();
-  const portal = makeService();
-  const pgLikePool = { async query() { return { rows: [] }; } };
-  await reloadTocPushSettings({
-    pool: pgLikePool,
-    config: {},
-    computeUsePushService: compute,
-    portalIngestPushService: portal
-  });
-  assert.equal(compute.calls.length, 0);
-  assert.equal(portal.calls.length, 0);
-});

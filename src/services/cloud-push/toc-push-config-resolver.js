@@ -2,7 +2,6 @@
 // 语义保持不变:SQLite app_settings 为唯一事实源、env(config)作回退默认;
 // 三段开关 enabled = data_upload_enabled(总闸) && perServiceEnabled;
 // 仅 *_authorization 经 secure-settings-codec 加解密(由 decodeSettingValue 处理)。
-const { isSqlitePool } = require('../../db/sqlite-pool');
 const { decodeSettingValue } = require('../app-settings-store');
 
 // 两套 push 服务在 SQLite app_settings 里的全部配置 key(唯一事实源)。
@@ -40,7 +39,7 @@ function normalizeDbNumber(value, fallback) {
 
 // 读取 SQLite 里保存的全部 push 配置(已解密),非 SQLite 模式返回空对象。
 async function loadTocPushSettings({ pool, settingsCodec = null } = {}) {
-  if (!isSqlitePool(pool)) return {};
+  if (!pool) return {};
   const keys = TOC_PUSH_SETTING_KEYS;
   const result = await pool.query(
     `select key, value from app_settings where key in (${keys.map((_, i) => `$${i + 1}`).join(',')})`,
@@ -60,7 +59,7 @@ async function reloadTocPushSettings({
   computeUsePushService,
   portalIngestPushService
 } = {}) {
-  if (!isSqlitePool(pool)) return;
+  if (!pool) return;
   const saved = await loadTocPushSettings({ pool, settingsCodec });
   const uploadEnabled = normalizeDbBoolean(saved.data_upload_enabled, false);
   computeUsePushService.configure({
