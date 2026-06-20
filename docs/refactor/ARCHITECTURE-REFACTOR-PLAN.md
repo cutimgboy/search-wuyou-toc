@@ -169,7 +169,14 @@ P0–P3 = 低风险地基 + 用户优先的云推送规范化;P5–P7 = 结构�
   - 聚合器仅剩 `markCandidateUnfit`(orchestrator,跨三域 builder)+ 69 项 re-export 全表。
   - 工具:`/tmp/extract-domain.js`(按函数名自动定位区间、降序 splice、require 回插)。**踩坑**:analyzer 只看函数声明会漏「已被抽走变成 require-back 常量」的运行时依赖(recommend→resume 的面板态助手、recommend→auth-probe 的 SNIPPET);补**静态漏-require 校验脚本**(比对全体导出名 vs 各域 require)根治。消费方(boss-cli 命名空间 + followup-loop/测试解构)零改动。
 
-**Tier B(中等,需测试守护)**:boss-commands 动作域物理拆分(recommend/chat/resume/navigation,需内核先就位);plan-dispatcher repository 外提;P7 `normalizeQuery` 扩白名单 + 仅吸收 4 个纯方言对(agent-service recordMessage/recordRunEvent/finishRun、candidate getDailyReportStats),方向"SQLite 收敛到 PG 同源 SQL,PG 原文不动",每个吸收前补 SQLite golden 单测(本地 PG 测试不可靠)。
+**Tier B(中等,需测试守护)** — 进展:
+- ✅ **boss-commands 动作域物理拆分**(recommend/chat/resume/navigation)——见上 P8 段,已完成。
+- ✅ **plan-dispatcher repository 外提**:11 个纯数据访问私有方法下沉 `plan-dispatcher-repository.js`;内部构造注入 + 保留 service 私有 `#` 包装委托(~50 调用点零改动),SQL 逐字不变。交错型(#enterSlot/#closeStaleRunningSlotRuns)按分析保留。66/66 + 串行 0 fail。
+- ✅ **P7 方言层起步(workflow `tier-b-analyze` 已分类 9 safe-pure / 39 risky)**:
+  - 建 `tests/sqlite-dialect-golden.test.js` 固化 sqlite-pool 纯方言原语(normalizeQuery/normalizeParam/returnsRows/toPlainRow);
+  - 消除 `insertRunEvent` 冗余方言分支(SQLite/PG 两路字节一致,证伪后合并);
+  - 建 `src/db/sql-dialect.js` 方言适配层 + `sqlNow(isSqlite)` helper + golden,收口 3 处 `now()`/`current_timestamp` 三元(browser-instance-manager ×2、job-service)。
+- ⏸️ **P7 剩余 safe-pure 方言对**(各 1–3 站点,同 `sql-dialect.js` 范式增量做):`jsonExtractText`(candidate-service profile_metadata 取值)、`jsonRemoveKey`(job-service followup_image 去键)、`orderByIdList`(array_position vs case)、`nullsLastDesc`、`countFilter`(count filter::int vs sum(case))、`castText/Timestamptz`。注意 coverage 分析指出 agent-service 多个 PG 分支「裸奔」,改前需先补该分支断言或谨慎。
 
 **Tier C(高风险,必须先有 golden,建议缓做)**:一切反风控指纹(贝塞尔轨迹/抖动节奏/概率常量/ticker jitter)、4 层筛选命中后副作用顺序、reason/event 机器码、class 方法级拆分(#processOneThread/#processCandidate/launchManagedRun 去重)、P7 全部 riskyItems(runtime-state 不同表、upsertCandidate lifecycle、recordAttachment 判重、listRuns/listCandidates 租户+日期边界、recordAction 心跳副作用、ilike 大小写)——上游按字符串路由、guard 顺序错会静默失活,且本地 PG 测试不可靠。
 
