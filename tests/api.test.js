@@ -4699,67 +4699,6 @@ test('POST /api/agent/runs/:runId/candidates rejects writes without bossEncryptG
   assert.equal(response.body.error, 'boss_encrypt_geek_id_missing');
 });
 
-test('AgentService upsertCandidate records candidate_upserted event after database write', async () => {
-  const queryCalls = [];
-  const { AgentService } = require('../src/services/agent-service');
-
-  const agentService = new AgentService({
-    pool: {
-      async query(sql, params = []) {
-        queryCalls.push({ sql, params });
-
-        if (sql.includes('insert into people')) {
-          return { rows: [{ id: 12 }], rowCount: 1 };
-        }
-
-        if (sql.includes('select id') && sql.includes('from jobs')) {
-          return { rows: [{ id: 8 }], rowCount: 1 };
-        }
-
-        if (sql.includes('insert into job_candidates')) {
-          return { rows: [{ id: 55 }], rowCount: 1 };
-        }
-
-        if (sql.includes('insert into sourcing_run_events')) {
-          return { rows: [], rowCount: 1 };
-        }
-
-        if (sql.includes('select hr_account_id') && sql.includes('from sourcing_runs')) {
-          return { rows: [{ hr_account_id: 1 }], rowCount: 1 };
-        }
-        throw new Error(`Unexpected query: ${sql}`);
-      }
-    }
-  });
-
-  const result = await agentService.upsertCandidate({
-    runId: 38,
-    eventId: 'candidate-upsert:38:面点师傅_B0038011:geek-1',
-    occurredAt: '2026-03-25T07:06:00.000Z',
-    jobKey: '面点师傅_B0038011',
-    bossEncryptGeekId: 'geek-1',
-    name: '谢东林',
-    city: '重庆',
-    education: '大专',
-    experience: '5-10年',
-    school: '重庆工商大学',
-    status: 'greeted',
-    metadata: { matchTier: 'A' }
-  });
-
-  assert.equal(result.ok, true);
-  assert.equal(result.personId, 12);
-  assert.equal(result.candidateId, 55);
-  assert.ok(
-    queryCalls.some(({ sql, params }) =>
-      sql.includes('insert into sourcing_run_events') &&
-      params[0] === 38 &&
-      params[5] === 'candidate_upserted'
-    )
-  );
-  const candidateUpsertSql = queryCalls.find(({ sql }) => sql.includes('insert into job_candidates'))?.sql || '';
-  assert.match(candidateUpsertSql, /\$5::timestamptz/);
-});
 
 test('AgentService upsertCandidate falls back to run-bound job when jobKey changed during run', async () => {
   const queryCalls = [];
@@ -5011,65 +4950,29 @@ test('JobService triggerSync creates sync run when local jobs table is empty aft
 });
 
 test('AgentService createRun allows sync_jobs mode without a job key', async () => {
-  const queryCalls = [];
-  const pool = {
-    async query(sql, params = []) {
-      queryCalls.push({ sql, params });
-
-      if (sql.includes('insert into sourcing_runs')) {
-        return { rows: [{ id: 77, runKey: params[0], status: 'pending' }] };
-      }
-
-      if (sql.includes('hr_accounts') && sql.includes('status')) {
-        return { rows: [{ id: 1 }], rowCount: 1 };
-      }
-      throw new Error(`Unexpected query: ${sql}`);
-    }
-  };
-
+  // ToC 单租户:真 SqlitePool。sync_jobs 无 jobKey → job_id null,不再查 hr_accounts。
+  const { createSqlitePool } = require('../src/db/sqlite-pool');
+  const { ensureDatabaseSchema } = require('../src/db/init');
   const { AgentService } = require('../src/services/agent-service');
-  const service = new AgentService({ pool });
-
-  const result = await service.createRun({
-    runKey: 'sync_jobs:__all__:2026-03-27T13:00:00.000Z',
-    jobKey: null,
-    mode: 'sync_jobs'
-  });
-
-  assert.equal(result.id, 77);
-  assert.equal(queryCalls.length, 2);
-  assert.equal(queryCalls[1].params[1], null);
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  try {
+    const service = new AgentService({ pool });
+    const result = await service.createRun({
+      runKey: 'sync_jobs:__all__:2026-03-27T13:00:00.000Z',
+      jobKey: null,
+      mode: 'sync_jobs'
+    });
+    assert.ok(result.id);
+    assert.equal(result.status, 'pending');
+    const row = await pool.query('select job_id, mode from sourcing_runs where id = $1', [result.id]);
+    assert.equal(row.rows[0].job_id, null, 'sync_jobs 无 jobKey → job_id null');
+    assert.equal(row.rows[0].mode, 'sync_jobs');
+  } finally {
+    await pool.end();
+  }
 });
 
-test('AgentService pauseSourceSchedulesForDay also updates disabled source schedules', async () => {
-  let capturedSql = '';
-  let capturedParams = null;
-  const { AgentService } = require('../src/services/agent-service');
-  const service = new AgentService({
-    pool: {
-      async query(sql, params = []) {
-        capturedSql = sql;
-        capturedParams = params;
-        return { rowCount: 1, rows: [] };
-      }
-    }
-  });
-
-  const result = await service.pauseSourceSchedulesForDay({
-    hrAccountId: 6,
-    reason: 'boss_chat_quota_exhausted',
-    blockedUntil: '2026-04-15T00:00:00.000Z',
-    details: { runId: 200 }
-  });
-
-  assert.equal(result.ok, true);
-  assert.equal(result.updatedCount, 1);
-  assert.match(capturedSql, /where task_type = 'source'/i);
-  assert.doesNotMatch(capturedSql, /enabled = true/i);
-  assert.equal(capturedParams[0], 6);
-  assert.equal(capturedParams[1], 'boss_chat_quota_exhausted');
-  assert.equal(capturedParams[2], '2026-04-15T00:00:00.000Z');
-});
 
 test('AgentService completeRun generates terminal event when eventId is omitted', async () => {
   const queryCalls = [];
@@ -5164,44 +5067,6 @@ test('AgentService failRun generates terminal event when eventId is omitted', as
   assert.equal(recordedPayload.eventId, 'run-fail:159:2026-03-27T15:00:00.000Z');
 });
 
-test('AgentService recordAttachment upgrades discovered attachment rows to downloaded state', async () => {
-  const queryCalls = [];
-  const { AgentService } = require('../src/services/agent-service');
-
-  const service = new AgentService({
-    pool: {
-      async query(sql, params = []) {
-        queryCalls.push({ sql, params });
-        if (sql.includes('insert into candidate_attachments')) {
-          return { rows: [{ id: 23 }], rowCount: 1 };
-        }
-        return { rows: [], rowCount: 1 };
-      }
-    }
-  });
-
-  service.resolveJobCandidateForWrite = async () => ({ id: 199 });
-  service.insertRunEvent = async () => ({ ok: true });
-
-  const result = await service.recordAttachment({
-    runId: 250,
-    candidateId: 199,
-    eventId: 'attachment-downloaded:a1',
-    occurredAt: '2026-03-29T08:06:06.454Z',
-    bossAttachmentId: 'a1',
-    fileName: '曾艳简历.pdf',
-    sha256: 'abc123',
-    storedPath: 'resumes/面点师傅（B0038011）_8eca6cad/曾艳_2cabb232e6ceee791XV73Nm_GVRT.pdf',
-    status: 'downloaded'
-  });
-
-  assert.equal(result.ok, true);
-  assert.equal(result.attachmentId, 23);
-  assert.match(queryCalls[0].sql, /on conflict/i);
-  assert.match(queryCalls[0].sql, /do update/i);
-  assert.match(queryCalls[0].sql, /stored_path/i);
-  assert.match(queryCalls[0].sql, /downloaded_at/i);
-});
 
 test('AgentService runHasResumeIngestHandoff matches same-run handoff stream text', async () => {
   const queryCalls = [];
@@ -6906,43 +6771,6 @@ test('PATCH /api/admin/users/:id rejects legacy enterprise_admin role with inval
 });
 
 
-test('AgentService job context includes HR account name and user email for candidate push', async () => {
-  const queries = [];
-  const pool = {
-    async query(sql, params = []) {
-      queries.push({ sql, params });
-      assert.match(sql, /left join hr_accounts/i);
-      assert.match(sql, /left join users/i);
-      return {
-        rows: [{
-          job_key: '健康顾问_BOSS001',
-          job_name: '健康顾问',
-          boss_encrypt_job_id: 'BOSS-JOB-001',
-          hr_account_id: 12,
-          hr_account_name: '重庆HR一组-王小红',
-          user_email: 'wangxiaohong@example.com',
-          city: '重庆',
-          salary: '8-10K',
-          jd_text: '负责客户咨询',
-          custom_requirement: '沟通能力强',
-          enterprise_knowledge: '企业知识',
-          recommend_filters: { active: 'recent' }
-        }]
-      };
-    }
-  };
-
-  const { AgentService } = require('../src/services/agent-service');
-  const service = new AgentService({ pool });
-  const context = await service._getJobNanobotContext('健康顾问_BOSS001');
-
-  assert.equal(context.jobKey, '健康顾问_BOSS001');
-  assert.equal(context.bossEncryptJobId, 'BOSS-JOB-001');
-  assert.equal(context.hrAccountId, 12);
-  assert.equal(context.hrAccountName, '重庆HR一组-王小红');
-  assert.equal(context.userEmail, 'wangxiaohong@example.com');
-  assert.deepEqual(queries[0].params, ['健康顾问_BOSS001']);
-});
 
 test('DELETE /api/admin/hr-accounts/:id removes work config before deleting HR account', async () => {
   const queries = [];

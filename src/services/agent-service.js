@@ -3,12 +3,10 @@ const { buildSchedulePrompt, buildSyncPrompt } = require('./prompt-contract-buil
 const { DeterministicContextService } = require('./deterministic-context-service');
 const { DeterministicJobSyncService } = require('./deterministic-job-sync-service');
 const { NanobotExecutionService } = require('./nanobot-execution-service');
-const { isSqlitePool } = require('../db/sqlite-pool');
 
 class AgentService {
   constructor({ pool, nanobotRunner = null, bossCliRunner = null, bossContextStore = null, jobService = null, runOrchestrator = null, deterministicContextService = null, browserInstanceManager = null }) {
     this.pool = pool;
-    this.isSqlite = isSqlitePool(pool);
     this.nanobotRunner = nanobotRunner;
     this.bossCliRunner = bossCliRunner;
     this.bossContextStore = bossContextStore;
@@ -36,16 +34,7 @@ class AgentService {
     if (!this.browserInstanceManager) {
       return { runner: this.bossCliRunner, instanceId: null };
     }
-    if (this.isSqlite) {
-      return this.browserInstanceManager.acquireRunner({ hrAccountId: null, runId });
-    }
-    const run = await this.pool.query('select hr_account_id from sourcing_runs where id = $1', [runId]);
-    const hrAccountId = run.rows[0]?.hr_account_id;
-    // 必须把 runId 透传给 acquireRunner —— 它会写 browser_instances.current_run_id。
-    // 这是 dashboard `activeRun` 查询的 join key（bi.current_run_id = sr.id），
-    // 漏传会让 plan-dispatcher 起的 run 从 dashboard summary 里彻底消失，
-    // 进而前端「查看（只读）」面板永远拿不到 active run、停在 standby。
-    return this.browserInstanceManager.acquireRunner({ hrAccountId, runId });
+    return this.browserInstanceManager.acquireRunner({ hrAccountId: null, runId });
   }
 
   async peekHrChatUnreadCount({ hrAccountId }) {
@@ -82,51 +71,7 @@ class AgentService {
   }
 
   async createRun({ runKey, jobKey, mode, hrAccountId, planSlotRunId = null }) {
-    if (this.isSqlite) {
-      return this.#createRunSqlite({ runKey, jobKey, mode, planSlotRunId });
-    }
-
-    let jobId = null;
-
-    if (jobKey) {
-      const jobResult = await this.pool.query(
-        `
-          select id
-          from jobs
-          where job_key = $1
-          limit 1
-        `,
-        [jobKey]
-      );
-
-      jobId = jobResult.rows[0]?.id || null;
-    }
-
-    if (!jobId && mode !== 'sync_jobs') {
-      throw new Error('job_not_found');
-    }
-
-    const resolvedHrAccountId = hrAccountId || await this._resolveDefaultHrAccountId();
-
-    const runResult = await this.pool.query(
-      `
-        insert into sourcing_runs (run_key, job_id, mode, status, hr_account_id, plan_slot_run_id)
-        values ($1, $2, $3, 'pending', $4, $5)
-        on conflict (run_key) do update
-        set mode = excluded.mode,
-            hr_account_id = case
-              when sourcing_runs.hr_account_id is null then excluded.hr_account_id
-              when exists (select 1 from hr_accounts where id = sourcing_runs.hr_account_id and status = 'active') then sourcing_runs.hr_account_id
-              else excluded.hr_account_id
-            end,
-            plan_slot_run_id = coalesce(sourcing_runs.plan_slot_run_id, excluded.plan_slot_run_id),
-            updated_at = now()
-        returning id, run_key as "runKey", status
-      `,
-      [runKey, jobId, mode, resolvedHrAccountId, planSlotRunId]
-    );
-
-    return runResult.rows[0];
+    return this.#createRunSqlite({ runKey, jobKey, mode, planSlotRunId });
   }
 
   async #createRunSqlite({ runKey, jobKey, mode, planSlotRunId = null }) {
@@ -166,26 +111,11 @@ class AgentService {
   }
 
   async _resolveDefaultHrAccountId() {
-    if (this.isSqlite) {
-      return null;
-    }
-    const result = await this.pool.query(
-      'select id from hr_accounts where status = $1 order by id limit 1',
-      ['active']
-    );
-    return result.rows[0]?.id || null;
+    return null;
   }
 
   async _resolveHrAccountIdFromRun(runId) {
-    if (this.isSqlite) {
-      return null;
-    }
-    if (!runId) return null;
-    const result = await this.pool.query(
-      'select hr_account_id from sourcing_runs where id = $1 limit 1',
-      [runId]
-    );
-    return result.rows[0]?.hr_account_id || await this._resolveDefaultHrAccountId();
+    return null;
   }
 
   async recordRunEvent({
@@ -199,65 +129,17 @@ class AgentService {
     message,
     payload = {}
   }) {
-    if (this.isSqlite) {
-      return this.#recordRunEventSqlite({
-        runId,
-        attemptId,
-        eventId,
-        sequence,
-        occurredAt,
-        eventType,
-        stage,
-        message,
-        payload
-      });
-    }
-
-    const resolvedOccurredAt = occurredAt || new Date().toISOString();
-    const resolvedEventId = eventId || `${eventType}:${runId || 'no-run'}:${resolvedOccurredAt}`;
-    const result = await this.pool.query(
-      `
-        insert into sourcing_run_events (
-          run_id,
-          attempt_id,
-          event_id,
-          sequence,
-          stage,
-          event_type,
-          message,
-          payload,
-          occurred_at
-        )
-        values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-        on conflict (run_id, event_id) do nothing
-      `,
-      [
-        runId,
-        attemptId || null,
-        resolvedEventId,
-        sequence || null,
-        stage || null,
-        eventType,
-        message || eventType,
-        payload,
-        resolvedOccurredAt
-      ]
-    );
-
-    // 触动 sourcing_runs.updated_at，作为 run 仍然活跃的心跳信号，
-    // 让基于 updated_at 的 stale-run 回收逻辑不会误杀长时任务。
-    if (runId) {
-      try {
-        await this.pool.query(
-          `update sourcing_runs set updated_at = now() where id = $1 and status in ('pending', 'running')`,
-          [runId]
-        );
-      } catch (_) {
-        // Non-fatal: heartbeat 失败不应影响事件入库
-      }
-    }
-
-    return { ok: true, duplicated: result.rowCount === 0 };
+    return this.#recordRunEventSqlite({
+      runId,
+      attemptId,
+      eventId,
+      sequence,
+      occurredAt,
+      eventType,
+      stage,
+      message,
+      payload
+    });
   }
 
   async #recordRunEventSqlite({
@@ -399,157 +281,22 @@ class AgentService {
     status,
     metadata = {}
   }) {
-    if (this.isSqlite) {
-      return this.#upsertCandidateSqlite({
-        runId,
-        attemptId,
-        eventId,
-        sequence,
-        occurredAt,
-        jobKey,
-        bossEncryptGeekId,
-        name,
-        city,
-        education,
-        experience,
-        school,
-        status,
-        metadata
-      });
-    }
-
-    if (!bossEncryptGeekId) {
-      throw new Error('boss_encrypt_geek_id_missing');
-    }
-
-    const personResult = await this.pool.query(
-      `
-        insert into people (
-          boss_encrypt_geek_id,
-          name,
-          city,
-          education,
-          experience,
-          school,
-          profile_metadata
-        )
-        values ($1, $2, $3, $4, $5, $6, $7)
-        on conflict (boss_encrypt_geek_id) do update
-        set name = coalesce(excluded.name, people.name),
-            city = coalesce(excluded.city, people.city),
-            education = coalesce(excluded.education, people.education),
-            experience = coalesce(excluded.experience, people.experience),
-            school = coalesce(excluded.school, people.school),
-            profile_metadata = case
-              when excluded.profile_metadata is null or excluded.profile_metadata = '{}'::jsonb then people.profile_metadata
-              when people.profile_metadata is null or people.profile_metadata = '{}'::jsonb then excluded.profile_metadata
-              else people.profile_metadata || excluded.profile_metadata
-            end,
-            updated_at = now()
-        returning id
-      `,
-      [bossEncryptGeekId, name || null, city || null, education || null, experience || null, school || null, metadata]
-    );
-
-    const personId = personResult.rows[0]?.id;
-    if (!personId) {
-      throw new Error('person_upsert_failed');
-    }
-
-    const jobResult = await this.pool.query(
-      `
-        select id
-        from jobs
-        where job_key = $1
-        limit 1
-      `,
-      [jobKey]
-    );
-
-    let jobId = jobResult.rows[0]?.id;
-    if (!jobId && runId) {
-      const runJobResult = await this.pool.query(
-        `
-          select job_id
-          from sourcing_runs
-          where id = $1
-          limit 1
-        `,
-        [runId]
-      );
-      jobId = runJobResult.rows[0]?.job_id || null;
-    }
-
-    if (!jobId) {
-      throw new Error('job_not_found');
-    }
-
-    const lifecycleStatus = normalizeCandidateStatus(status);
-    const runHrAccountId = runId ? await this._resolveHrAccountIdFromRun(runId) : null;
-    const candidateResult = await this.pool.query(
-      `
-        insert into job_candidates (
-          job_id,
-          person_id,
-          lifecycle_status,
-          source_run_id,
-          last_outbound_at,
-          workflow_metadata,
-          hr_account_id
-        )
-        values ($1, $2, $3, $4, case when $3 = 'greeted' then $5::timestamptz else null end, $6, $7)
-        on conflict (job_id, person_id) do update
-        set lifecycle_status = case
-              -- 当前是 skipped 时，遇到主流水线的进展状态（greeted/responded/resume_*）应允许覆盖；
-              -- 单纯重新 discovered 不解除 skipped，避免被无关的扫描动作意外重置。
-              when job_candidates.lifecycle_status = 'skipped'
-                   and excluded.lifecycle_status in ('greeted','responded','resume_requested','resume_received','resume_downloaded')
-                then excluded.lifecycle_status
-              when array_position(
-                array['discovered','greeted','responded','resume_requested','resume_received','resume_downloaded'],
-                excluded.lifecycle_status
-              ) > array_position(
-                array['discovered','greeted','responded','resume_requested','resume_received','resume_downloaded'],
-                job_candidates.lifecycle_status
-              ) then excluded.lifecycle_status
-              else job_candidates.lifecycle_status
-            end,
-            source_run_id = coalesce(job_candidates.source_run_id, excluded.source_run_id),
-            last_outbound_at = case
-              when excluded.lifecycle_status = 'greeted' then coalesce(job_candidates.last_outbound_at, $5::timestamptz)
-              else job_candidates.last_outbound_at
-            end,
-            workflow_metadata = excluded.workflow_metadata,
-            hr_account_id = case
-              when job_candidates.hr_account_id is null then excluded.hr_account_id
-              when exists (select 1 from hr_accounts where id = job_candidates.hr_account_id and status = 'active') then job_candidates.hr_account_id
-              else excluded.hr_account_id
-            end,
-            updated_at = now()
-        returning id
-      `,
-      [jobId, personId, lifecycleStatus, runId || null, occurredAt || new Date().toISOString(), metadata, runHrAccountId]
-    );
-
-    await this.insertRunEvent({
+    return this.#upsertCandidateSqlite({
       runId,
       attemptId,
       eventId,
       sequence,
-      eventType: 'candidate_upserted',
-      payload: {
-        jobKey,
-        bossEncryptGeekId,
-        status: lifecycleStatus
-      },
-      occurredAt
+      occurredAt,
+      jobKey,
+      bossEncryptGeekId,
+      name,
+      city,
+      education,
+      experience,
+      school,
+      status,
+      metadata
     });
-
-    return {
-      ok: true,
-      personId,
-      candidateId: candidateResult.rows[0]?.id || null
-    };
   }
 
   async #upsertCandidateSqlite({
@@ -771,71 +518,45 @@ class AgentService {
   async markCandidateSkipped({ jobKey, bossEncryptGeekId, reason, runId }) {
     if (!jobKey || !bossEncryptGeekId) return { ok: false };
 
-    if (this.isSqlite) {
-      const lookup = await this.pool.query(
-        `
-          select jc.id, jc.workflow_metadata
-          from job_candidates jc
-          join people p on p.id = jc.person_id
-          join jobs j on j.id = jc.job_id
-          where p.boss_encrypt_geek_id = $1
-            and j.job_key = $2
-            and jc.lifecycle_status = 'discovered'
-          order by jc.updated_at desc
-          limit 1
-        `,
-        [bossEncryptGeekId, jobKey]
-      );
-      const candidate = lookup.rows[0];
-      if (!candidate) return { ok: true, updated: 0 };
+    const lookup = await this.pool.query(
+      `
+        select jc.id, jc.workflow_metadata
+        from job_candidates jc
+        join people p on p.id = jc.person_id
+        join jobs j on j.id = jc.job_id
+        where p.boss_encrypt_geek_id = $1
+          and j.job_key = $2
+          and jc.lifecycle_status = 'discovered'
+        order by jc.updated_at desc
+        limit 1
+      `,
+      [bossEncryptGeekId, jobKey]
+    );
+    const candidate = lookup.rows[0];
+    if (!candidate) return { ok: true, updated: 0 };
 
-      let metadata = {};
-      try {
-        metadata = candidate.workflow_metadata ? JSON.parse(candidate.workflow_metadata) : {};
-      } catch (_error) {
-        metadata = {};
-      }
-      metadata.skipped = {
-        at: new Date().toISOString(),
-        reason: reason || null,
-        runId: runId || null
-      };
-
-      const result = await this.pool.query(
-        `
-          update job_candidates
-          set lifecycle_status = 'skipped',
-              workflow_metadata = $2,
-              updated_at = current_timestamp
-          where id = $1
-            and lifecycle_status = 'discovered'
-        `,
-        [candidate.id, JSON.stringify(metadata)]
-      );
-      return { ok: true, updated: result.rowCount || 0 };
+    let metadata = {};
+    try {
+      metadata = candidate.workflow_metadata ? JSON.parse(candidate.workflow_metadata) : {};
+    } catch (_error) {
+      metadata = {};
     }
+    metadata.skipped = {
+      at: new Date().toISOString(),
+      reason: reason || null,
+      runId: runId || null
+    };
 
     const result = await this.pool.query(
       `
-        update job_candidates jc
+        update job_candidates
         set lifecycle_status = 'skipped',
-            workflow_metadata = coalesce(jc.workflow_metadata, '{}'::jsonb) || jsonb_build_object(
-              'skipped', jsonb_build_object(
-                'at', to_jsonb(now()),
-                'reason', to_jsonb($3::text),
-                'runId', to_jsonb($4::int)
-              )
-            ),
-            updated_at = now()
-        from people p, jobs j
-        where jc.person_id = p.id
-          and jc.job_id = j.id
-          and p.boss_encrypt_geek_id = $1
-          and j.job_key = $2
-          and jc.lifecycle_status = 'discovered'
-        returning jc.id
+            workflow_metadata = $2,
+            updated_at = current_timestamp
+        where id = $1
+          and lifecycle_status = 'discovered'
       `,
-      [bossEncryptGeekId, jobKey, reason || null, runId || null]
+      [candidate.id, JSON.stringify(metadata)]
     );
     return { ok: true, updated: result.rowCount || 0 };
   }
@@ -846,23 +567,6 @@ class AgentService {
   // 任务执行记录里的"开始时间"全是空。
   // where status='pending' 防止 race 里把 completed/failed 行往回改。
   async markRunStarted({ runId, occurredAt } = {}) {
-    if (this.isSqlite) {
-      if (!runId) return { ok: false, updated: 0 };
-      const startedAt = occurredAt || new Date().toISOString();
-      const result = await this.pool.query(
-        `
-          update sourcing_runs
-          set status = 'running',
-              started_at = coalesce(started_at, $2),
-              updated_at = current_timestamp
-          where id = $1
-            and status = 'pending'
-        `,
-        [runId, startedAt]
-      );
-      return { ok: true, updated: result.rowCount || 0 };
-    }
-
     if (!runId) return { ok: false, updated: 0 };
     const startedAt = occurredAt || new Date().toISOString();
     const result = await this.pool.query(
@@ -870,7 +574,7 @@ class AgentService {
         update sourcing_runs
         set status = 'running',
             started_at = coalesce(started_at, $2),
-            updated_at = now()
+            updated_at = current_timestamp
         where id = $1
           and status = 'pending'
       `,
@@ -880,147 +584,48 @@ class AgentService {
   }
 
   async completeRun({ runId, eventId, attemptId, sequence, occurredAt, payload = {} }) {
-    if (this.isSqlite) {
-      return this.#finishRunSqlite({
-        runId,
-        eventId,
-        attemptId,
-        sequence,
-        occurredAt,
-        payload,
-        status: 'completed',
-        eventType: 'run_completed',
-        defaultEventPrefix: 'run-complete',
-        message: 'run completed'
-      });
-    }
-
-    const resolvedOccurredAt = occurredAt || new Date().toISOString();
-    const resolvedEventId = eventId || `run-complete:${runId}:${resolvedOccurredAt}`;
-
-    await this.pool.query(
-      `
-        update sourcing_runs
-        set status = 'completed',
-            completed_at = $2,
-            updated_at = now()
-        where id = $1
-      `,
-      [runId, resolvedOccurredAt]
-    );
-
-    await this.recordRunEvent({
+    return this.#finishRunSqlite({
       runId,
+      eventId,
       attemptId,
-      eventId: resolvedEventId,
       sequence,
-      occurredAt: resolvedOccurredAt,
+      occurredAt,
+      payload,
+      status: 'completed',
       eventType: 'run_completed',
-      stage: 'complete',
-      message: 'run completed',
-      payload
+      defaultEventPrefix: 'run-complete',
+      message: 'run completed'
     });
-
-    return {
-      ok: true,
-      status: 'completed'
-    };
   }
 
   async failRun({ runId, eventId, attemptId, sequence, occurredAt, message, payload = {} }) {
-    if (this.isSqlite) {
-      return this.#finishRunSqlite({
-        runId,
-        eventId,
-        attemptId,
-        sequence,
-        occurredAt,
-        payload,
-        status: 'failed',
-        eventType: 'run_failed',
-        defaultEventPrefix: 'run-fail',
-        message: message || 'run failed'
-      });
-    }
-
-    const resolvedOccurredAt = occurredAt || new Date().toISOString();
-    const resolvedEventId = eventId || `run-fail:${runId}:${resolvedOccurredAt}`;
-
-    await this.pool.query(
-      `
-        update sourcing_runs
-        set status = 'failed',
-            completed_at = $2,
-            updated_at = now()
-        where id = $1
-      `,
-      [runId, resolvedOccurredAt]
-    );
-
-    await this.recordRunEvent({
+    return this.#finishRunSqlite({
       runId,
+      eventId,
       attemptId,
-      eventId: resolvedEventId,
       sequence,
-      occurredAt: resolvedOccurredAt,
+      occurredAt,
+      payload,
+      status: 'failed',
       eventType: 'run_failed',
-      stage: 'complete',
-      message: message || 'run failed',
-      payload
+      defaultEventPrefix: 'run-fail',
+      message: message || 'run failed'
     });
-
-    return {
-      ok: true,
-      status: 'failed'
-    };
   }
 
   async stopRun({ runId, eventId, attemptId, sequence, occurredAt, message, payload = {} }) {
-    if (this.isSqlite) {
-      return this.#finishRunSqlite({
-        runId,
-        eventId,
-        attemptId,
-        sequence,
-        occurredAt,
-        payload,
-        status: 'stopped',
-        eventType: 'run_stopped',
-        defaultEventPrefix: 'run-stop',
-        message: message || 'run stopped'
-      });
-    }
-
-    const resolvedOccurredAt = occurredAt || new Date().toISOString();
-    const resolvedEventId = eventId || `run-stop:${runId}:${resolvedOccurredAt}`;
-
-    await this.pool.query(
-      `
-        update sourcing_runs
-        set status = 'stopped',
-            completed_at = $2,
-            updated_at = now()
-        where id = $1
-      `,
-      [runId, resolvedOccurredAt]
-    );
-
-    await this.recordRunEvent({
+    return this.#finishRunSqlite({
       runId,
+      eventId,
       attemptId,
-      eventId: resolvedEventId,
       sequence,
-      occurredAt: resolvedOccurredAt,
+      occurredAt,
+      payload,
+      status: 'stopped',
       eventType: 'run_stopped',
-      stage: 'complete',
-      message: message || 'run stopped',
-      payload
+      defaultEventPrefix: 'run-stop',
+      message: message || 'run stopped'
     });
-
-    return {
-      ok: true,
-      status: 'stopped'
-    };
   }
 
   async #finishRunSqlite({
@@ -1073,34 +678,7 @@ class AgentService {
 
     // C 端 SQLite 没有 scheduled_jobs 表(排班走 recruitment_plans,配额门控在
     // toc-automation 层),这里直接成功返回,避免配额耗尽路径抛 no such table。
-    if (this.isSqlite) {
-      return { ok: true, updatedCount: 0, blockedUntil: effectiveBlockedUntil };
-    }
-
-    const result = await this.pool.query(
-      `
-        update scheduled_jobs
-        set payload = coalesce(payload, '{}'::jsonb) || jsonb_build_object(
-              'sourceScheduleBlock',
-              jsonb_build_object(
-                'reason', $2::text,
-                'blockedUntil', $3::text,
-                'updatedAt', $4::text,
-                'details', $5::jsonb
-              )
-            ),
-            updated_at = now()
-        where task_type = 'source'
-          and hr_account_id is not distinct from $1
-      `,
-      [hrAccountId || null, reason, effectiveBlockedUntil, updatedAt, details || {}]
-    );
-
-    return {
-      ok: true,
-      updatedCount: result.rowCount || 0,
-      blockedUntil: effectiveBlockedUntil
-    };
+    return { ok: true, updatedCount: 0, blockedUntil: effectiveBlockedUntil };
   }
 
   async recordAction({
@@ -1116,112 +694,19 @@ class AgentService {
     bossEncryptGeekId,
     payload = {}
   }) {
-    if (this.isSqlite) {
-      return this.#recordActionSqlite({
-        runId,
-        candidateId,
-        attemptId,
-        eventId,
-        sequence,
-        occurredAt,
-        actionType,
-        dedupeKey,
-        jobKey,
-        bossEncryptGeekId,
-        payload
-      });
-    }
-
-    const resolvedOccurredAt = occurredAt || new Date().toISOString();
-    const resolvedEventId = eventId || `${actionType}:${runId || 'no-run'}:${resolvedOccurredAt}`;
-    const jobCandidate = await this.resolveJobCandidateForWrite({
+    return this.#recordActionSqlite({
+      runId,
       candidateId,
+      attemptId,
+      eventId,
+      sequence,
+      occurredAt,
+      actionType,
+      dedupeKey,
+      jobKey,
       bossEncryptGeekId,
-      jobKey
+      payload
     });
-
-    if (!jobCandidate) {
-      throw new Error('candidate_not_found');
-    }
-
-    const actionResult = await this.pool.query(
-      `
-        insert into candidate_actions (job_candidate_id, action_type, dedupe_key, payload)
-        values ($1, $2, $3, $4)
-        on conflict (dedupe_key) do nothing
-        returning id
-      `,
-      [jobCandidate.id, actionType, dedupeKey, payload]
-    );
-
-    if (actionResult.rows[0] && actionType === 'resume_request_sent') {
-      await this.pool.query(
-        `
-          update job_candidates
-          set lifecycle_status = 'resume_requested',
-              resume_state = 'requested',
-              last_resume_requested_at = $2,
-              resume_request_count = resume_request_count + 1,
-              last_outbound_at = $2,
-              updated_at = now()
-          where id = $1
-        `,
-        [jobCandidate.id, resolvedOccurredAt]
-      );
-    }
-
-    if (actionResult.rows[0] && actionType === 'greet_sent') {
-      await this.pool.query(
-        `
-          update job_candidates
-          set lifecycle_status = case
-                when lifecycle_status in ('responded', 'resume_requested', 'resume_received', 'resume_downloaded') then lifecycle_status
-                else 'greeted'
-              end,
-              last_outbound_at = $2,
-              updated_at = now()
-          where id = $1
-        `,
-        [jobCandidate.id, resolvedOccurredAt]
-      );
-    }
-
-    if (runId) {
-      await this.pool.query(
-        `
-          insert into sourcing_run_events (
-            run_id,
-            attempt_id,
-            event_id,
-            sequence,
-            stage,
-            event_type,
-            message,
-            payload,
-            occurred_at
-          )
-          values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-          on conflict (run_id, event_id) do nothing
-        `,
-        [
-          runId,
-          attemptId || null,
-          resolvedEventId,
-          sequence || null,
-          'agent_action',
-          actionType,
-          actionType,
-          payload,
-          resolvedOccurredAt
-        ]
-      );
-    }
-
-    return {
-      ok: true,
-      actionId: actionResult.rows[0]?.id || null,
-      duplicated: !actionResult.rows[0]
-    };
   }
 
   async #recordActionSqlite({
@@ -1394,97 +879,22 @@ class AgentService {
     rawPayload = {},
     skipCandidateStateUpdate = false
   }) {
-    if (this.isSqlite) {
-      return this.#recordMessageSqlite({
-        runId,
-        candidateId,
-        attemptId,
-        eventId,
-        sequence,
-        occurredAt,
-        jobKey,
-        bossEncryptGeekId,
-        bossMessageId,
-        direction,
-        messageType,
-        contentText,
-        rawPayload,
-        skipCandidateStateUpdate
-      });
-    }
-
-    const candidate = await this.resolveJobCandidateForWrite({
-      candidateId,
-      bossEncryptGeekId,
-      jobKey
-    });
-    if (!candidate) {
-      throw new Error('candidate_not_found');
-    }
-
-    const resolvedBossMessageId = bossMessageId
-      || `auto:${runId || 'no-run'}:${direction || 'unknown'}:${occurredAt || new Date().toISOString()}:${candidate.id}`;
-
-    const result = await this.pool.query(
-      `
-        insert into candidate_messages (
-          job_candidate_id,
-          boss_message_id,
-          direction,
-          message_type,
-          content_text,
-          sent_at,
-          raw_payload
-        )
-        values ($1, $2, $3, $4, $5, $6, $7)
-        on conflict (job_candidate_id, boss_message_id) do nothing
-        returning id
-      `,
-      [
-        candidate.id,
-        resolvedBossMessageId,
-        direction,
-        messageType || 'text',
-        contentText || null,
-        occurredAt || new Date().toISOString(),
-        rawPayload
-      ]
-    );
-
-    if (direction === 'inbound' && result.rows[0]?.id && !skipCandidateStateUpdate) {
-      await this.pool.query(
-        `
-          update job_candidates
-          set lifecycle_status = case
-                when lifecycle_status in ('resume_received', 'resume_downloaded') then lifecycle_status
-                else 'responded'
-              end,
-              last_inbound_at = $2,
-              updated_at = now()
-          where id = $1
-        `,
-        [candidate.id, occurredAt || new Date().toISOString()]
-      );
-    }
-
-    await this.insertRunEvent({
+    return this.#recordMessageSqlite({
       runId,
+      candidateId,
       attemptId,
       eventId,
       sequence,
-      eventType: 'message_recorded',
-      payload: {
-        bossMessageId: resolvedBossMessageId,
-        direction
-      },
-      occurredAt
+      occurredAt,
+      jobKey,
+      bossEncryptGeekId,
+      bossMessageId,
+      direction,
+      messageType,
+      contentText,
+      rawPayload,
+      skipCandidateStateUpdate
     });
-
-    return {
-      ok: true,
-      messageId: result.rows[0]?.id || null,
-      duplicated: !result.rows[0]
-    };
   }
 
   async #recordMessageSqlite({
@@ -1595,193 +1005,23 @@ class AgentService {
     storedPath,
     status
   }) {
-    if (this.isSqlite) {
-      return this.#recordAttachmentSqlite({
-        runId,
-        candidateId,
-        attemptId,
-        eventId,
-        sequence,
-        occurredAt,
-        jobKey,
-        bossEncryptGeekId,
-        bossAttachmentId,
-        fileName,
-        mimeType,
-        fileSize,
-        sha256,
-        storedPath,
-        status
-      });
-    }
-
-    const candidate = await this.resolveJobCandidateForWrite({
-      candidateId,
-      bossEncryptGeekId,
-      jobKey
-    });
-    if (!candidate) {
-      throw new Error('candidate_not_found');
-    }
-
-    const attachmentParams = [
-      candidate.id,
-      bossAttachmentId || null,
-      fileName || null,
-      mimeType || null,
-      fileSize || null,
-      sha256 || null,
-      storedPath || null,
-      status || 'discovered',
-      occurredAt || new Date().toISOString()
-    ];
-
-    let result;
-    if (bossAttachmentId) {
-      result = await this.pool.query(
-        `
-          insert into candidate_attachments (
-            job_candidate_id,
-            boss_attachment_id,
-            file_name,
-            mime_type,
-            file_size,
-            sha256,
-            stored_path,
-            status,
-            downloaded_at
-          )
-          values ($1, $2, $3, $4, $5, $6, $7, $8, case when $8 = 'downloaded' then $9::timestamptz else null end)
-          on conflict (boss_attachment_id) where boss_attachment_id is not null
-          do update set
-            file_name = coalesce(excluded.file_name, candidate_attachments.file_name),
-            mime_type = coalesce(excluded.mime_type, candidate_attachments.mime_type),
-            file_size = coalesce(excluded.file_size, candidate_attachments.file_size),
-            sha256 = coalesce(excluded.sha256, candidate_attachments.sha256),
-            stored_path = coalesce(excluded.stored_path, candidate_attachments.stored_path),
-            status = case
-              when excluded.status = 'downloaded' then 'downloaded'
-              else candidate_attachments.status
-            end,
-            downloaded_at = case
-              when excluded.status = 'downloaded' then coalesce(excluded.downloaded_at, candidate_attachments.downloaded_at)
-              else candidate_attachments.downloaded_at
-            end
-          returning id
-        `,
-        attachmentParams
-      );
-    } else if (sha256) {
-      result = await this.pool.query(
-        `
-          insert into candidate_attachments (
-            job_candidate_id,
-            boss_attachment_id,
-            file_name,
-            mime_type,
-            file_size,
-            sha256,
-            stored_path,
-            status,
-            downloaded_at
-          )
-          values ($1, $2, $3, $4, $5, $6, $7, $8, case when $8 = 'downloaded' then $9::timestamptz else null end)
-          on conflict (sha256) where sha256 is not null
-          do update set
-            file_name = coalesce(excluded.file_name, candidate_attachments.file_name),
-            mime_type = coalesce(excluded.mime_type, candidate_attachments.mime_type),
-            file_size = coalesce(excluded.file_size, candidate_attachments.file_size),
-            boss_attachment_id = coalesce(excluded.boss_attachment_id, candidate_attachments.boss_attachment_id),
-            stored_path = coalesce(excluded.stored_path, candidate_attachments.stored_path),
-            status = case
-              when excluded.status = 'downloaded' then 'downloaded'
-              else candidate_attachments.status
-            end,
-            downloaded_at = case
-              when excluded.status = 'downloaded' then coalesce(excluded.downloaded_at, candidate_attachments.downloaded_at)
-              else candidate_attachments.downloaded_at
-            end
-          returning id
-        `,
-        attachmentParams
-      );
-    } else {
-      result = await this.pool.query(
-        `
-          insert into candidate_attachments (
-            job_candidate_id,
-            boss_attachment_id,
-            file_name,
-            mime_type,
-            file_size,
-            sha256,
-            stored_path,
-            status,
-            downloaded_at
-          )
-          values ($1, $2, $3, $4, $5, $6, $7, $8, case when $8 = 'downloaded' then $9::timestamptz else null end)
-          on conflict do nothing
-          returning id
-        `,
-        attachmentParams
-      );
-    }
-
-    if (status === 'downloaded') {
-      await this.pool.query(
-        `
-          update job_candidates
-          set lifecycle_status = 'resume_downloaded',
-              resume_state = 'downloaded',
-              resume_downloaded_at = $2,
-              resume_path = coalesce($3, resume_path),
-              resume_request_count = greatest(resume_request_count, 1),
-              last_inbound_at = $2,
-              updated_at = now()
-          where id = $1
-        `,
-        [candidate.id, occurredAt || new Date().toISOString(), storedPath || null]
-      );
-    } else {
-      await this.pool.query(
-        `
-          update job_candidates
-          set lifecycle_status = case
-                when lifecycle_status = 'resume_downloaded' then lifecycle_status
-                else 'resume_received'
-              end,
-              resume_state = case
-                when resume_state = 'downloaded' then resume_state
-                else 'received'
-              end,
-              resume_received_at = coalesce(resume_received_at, $2),
-              resume_request_count = greatest(resume_request_count, 1),
-              last_inbound_at = $2,
-              updated_at = now()
-          where id = $1
-        `,
-        [candidate.id, occurredAt || new Date().toISOString()]
-      );
-    }
-
-    await this.insertRunEvent({
+    return this.#recordAttachmentSqlite({
       runId,
+      candidateId,
       attemptId,
       eventId,
       sequence,
-      eventType: 'attachment_recorded',
-      payload: {
-        bossAttachmentId,
-        status
-      },
-      occurredAt
+      occurredAt,
+      jobKey,
+      bossEncryptGeekId,
+      bossAttachmentId,
+      fileName,
+      mimeType,
+      fileSize,
+      sha256,
+      storedPath,
+      status
     });
-
-    return {
-      ok: true,
-      attachmentId: result.rows[0]?.id || null,
-      alreadyProcessed: !result.rows[0]
-    };
   }
 
   async #recordAttachmentSqlite({
@@ -2109,45 +1349,25 @@ class AgentService {
     const timestamp = occurredAt || new Date().toISOString();
     // SQLite(C 端)不认 ::text/::timestamptz cast 与 now() —— 该方法漏掉 sqlite 分支时,
     // followup-loop 落联系方式会整体进 catch:电话/微信丢失、collected 动作不记、跟进图不发。
-    const result = this.isSqlite
-      ? await this.pool.query(
-        `
-          update people
-          set phone = case when $2 is not null and $2 <> '' then $2 else phone end,
-              phone_collected_at = case
-                when $2 is not null and $2 <> '' and phone_collected_at is null then $4
-                else phone_collected_at
-              end,
-              wechat = case when $3 is not null and $3 <> '' then $3 else wechat end,
-              wechat_collected_at = case
-                when $3 is not null and $3 <> '' and wechat_collected_at is null then $4
-                else wechat_collected_at
-              end,
-              updated_at = current_timestamp
-          where boss_encrypt_geek_id = $1
-          returning id, phone, wechat, phone_collected_at as "phoneCollectedAt", wechat_collected_at as "wechatCollectedAt"
-        `,
-        [bossEncryptGeekId, hasPhone ? phone.trim() : null, hasWechat ? wechat.trim() : null, timestamp]
-      )
-      : await this.pool.query(
+    const result = await this.pool.query(
       `
         update people
-        set phone = case when $2::text is not null and $2::text <> '' then $2 else phone end,
+        set phone = case when $2 is not null and $2 <> '' then $2 else phone end,
             phone_collected_at = case
-              when $2::text is not null and $2::text <> '' and phone_collected_at is null then $4::timestamptz
+              when $2 is not null and $2 <> '' and phone_collected_at is null then $4
               else phone_collected_at
             end,
-            wechat = case when $3::text is not null and $3::text <> '' then $3 else wechat end,
+            wechat = case when $3 is not null and $3 <> '' then $3 else wechat end,
             wechat_collected_at = case
-              when $3::text is not null and $3::text <> '' and wechat_collected_at is null then $4::timestamptz
+              when $3 is not null and $3 <> '' and wechat_collected_at is null then $4
               else wechat_collected_at
             end,
-            updated_at = now()
+            updated_at = current_timestamp
         where boss_encrypt_geek_id = $1
         returning id, phone, wechat, phone_collected_at as "phoneCollectedAt", wechat_collected_at as "wechatCollectedAt"
       `,
       [bossEncryptGeekId, hasPhone ? phone.trim() : null, hasWechat ? wechat.trim() : null, timestamp]
-      );
+    );
     if (!result.rows[0]) {
       return { ok: false, reason: 'person_not_found' };
     }
@@ -2285,87 +1505,7 @@ class AgentService {
   }
 
   async listRuns({ hrAccountId, departmentId, status, mode, dateFrom, dateTo, page = 1, pageSize = 20 } = {}) {
-    if (this.isSqlite) {
-      return this.#listRunsSqlite({ status, mode, dateFrom, dateTo, page, pageSize });
-    }
-
-    const conditions = [];
-    const values = [];
-
-    if (hrAccountId) {
-      values.push(hrAccountId);
-      conditions.push(`sr.hr_account_id = $${values.length}`);
-    } else if (departmentId) {
-      values.push(departmentId);
-      conditions.push(`ha.department_id = $${values.length}`);
-    }
-    if (status) {
-      values.push(status);
-      conditions.push(`sr.status = $${values.length}`);
-    }
-    if (mode) {
-      values.push(mode);
-      conditions.push(`sr.mode = $${values.length}`);
-    }
-    if (dateFrom) {
-      values.push(dateFrom);
-      conditions.push(`sr.created_at >= $${values.length}::date`);
-    }
-    if (dateTo) {
-      values.push(dateTo);
-      conditions.push(`sr.created_at < ($${values.length}::date + interval '1 day')`);
-    }
-
-    const whereClause = conditions.length ? 'where ' + conditions.join(' and ') : '';
-    const offset = (page - 1) * pageSize;
-
-    const countResult = await this.pool.query(`
-      select count(*)::int as total
-      from sourcing_runs sr
-      left join hr_accounts ha on ha.id = sr.hr_account_id
-      ${whereClause}
-    `, values);
-
-    const total = countResult.rows[0]?.total || 0;
-
-    const queryValues = [...values, pageSize, offset];
-    const result = await this.pool.query(`
-      select
-        sr.id,
-        sr.run_key,
-        sr.mode,
-        sr.status,
-        sr.attempt_count,
-        sr.started_at,
-        sr.completed_at,
-        sr.created_at,
-        sr.hr_account_id,
-        j.job_key,
-        j.job_name,
-        ha.name as hr_name,
-        sjr.scheduled_job_id,
-        sj.cron_expression,
-        (select count(*)::int from sourcing_run_events where run_id = sr.id) as event_count,
-        (select count(*)::int from job_candidates where source_run_id = sr.id) as candidate_count
-      from sourcing_runs sr
-      left join jobs j on j.id = sr.job_id
-      left join hr_accounts ha on ha.id = sr.hr_account_id
-      left join scheduled_job_runs sjr on sjr.run_id = sr.id
-      left join scheduled_jobs sj on sj.id = sjr.scheduled_job_id
-      ${whereClause}
-      order by sr.created_at desc
-      limit $${queryValues.length - 1} offset $${queryValues.length}
-    `, queryValues);
-
-    return {
-      items: result.rows,
-      pagination: {
-        page,
-        pageSize,
-        total,
-        totalPages: Math.ceil(total / pageSize)
-      }
-    };
+    return this.#listRunsSqlite({ status, mode, dateFrom, dateTo, page, pageSize });
   }
 
   async #listRunsSqlite({ status, mode, dateFrom, dateTo, page = 1, pageSize = 20 } = {}) {
@@ -2680,74 +1820,12 @@ class AgentService {
 
 
   async _getJobNanobotContext(jobKey) {
-    if (this.isSqlite) {
-      const result = await this.pool.query(
-        `
-          select
-            j.job_key,
-            j.job_name,
-            j.boss_encrypt_job_id,
-            j.city,
-            j.salary,
-            j.jd_text,
-            j.custom_requirement,
-            j.enterprise_knowledge,
-            j.reply_rule_prompt,
-            j.recommend_filters,
-            j.tag_filters,
-            j.resume_keyword_filters,
-            j.ai_filter_config,
-            j.sourcing_customization,
-            ba.boss_login_name,
-            ba.display_name as boss_display_name
-          from jobs j
-          left join boss_accounts ba on ba.id = 1
-          where j.job_key = $1
-          limit 1
-        `,
-        [jobKey]
-      );
-
-      if (!result.rows[0]) {
-        throw new Error('job_not_found');
-      }
-
-      const row = result.rows[0];
-      return {
-        jobKey: row.job_key || jobKey,
-        jobName: row.job_name || '',
-        bossEncryptJobId: row.boss_encrypt_job_id || '',
-        hrAccountId: null,
-        hrAccountName: row.boss_display_name || '本机 BOSS 账号',
-        bossLoginName: row.boss_login_name || '',
-        bossDisplayName: row.boss_display_name || '',
-        externalAccountLogin: row.boss_login_name || row.boss_display_name || '',
-        userEmail: '',
-        city: row.city || '',
-        salary: row.salary || '',
-        jdText: row.jd_text || '',
-        customRequirement: normalizeJobRequirement(row.custom_requirement),
-        enterpriseKnowledge: normalizeJobRequirement(row.enterprise_knowledge),
-        replyRulePrompt: normalizeJobRequirement(row.reply_rule_prompt),
-        recommendFilters: parseSqliteJsonField(row.recommend_filters),
-        tagFilters: parseSqliteJsonField(row.tag_filters),
-        resumeKeywordFilters: parseSqliteJsonField(row.resume_keyword_filters),
-        aiFilterConfig: parseSqliteJsonField(row.ai_filter_config),
-        sourcingCustomization: parseSqliteJsonField(row.sourcing_customization)
-      };
-    }
-
     const result = await this.pool.query(
       `
         select
           j.job_key,
           j.job_name,
           j.boss_encrypt_job_id,
-          j.hr_account_id,
-          h.name as hr_account_name,
-          ba.boss_login_name,
-          ba.display_name as boss_display_name,
-          u.email as user_email,
           j.city,
           j.salary,
           j.jd_text,
@@ -2758,18 +1836,11 @@ class AgentService {
           j.tag_filters,
           j.resume_keyword_filters,
           j.ai_filter_config,
-          j.sourcing_customization
+          j.sourcing_customization,
+          ba.boss_login_name,
+          ba.display_name as boss_display_name
         from jobs j
-        left join hr_accounts h on h.id = j.hr_account_id
-        left join lateral (
-          select boss_login_name, display_name
-          from boss_accounts
-          where hr_account_id = j.hr_account_id
-            and status = 'active'
-          order by id desc
-          limit 1
-        ) ba on true
-        left join users u on u.id = h.user_id
+        left join boss_accounts ba on ba.id = 1
         where j.job_key = $1
         limit 1
       `,
@@ -2785,26 +1856,23 @@ class AgentService {
       jobKey: row.job_key || jobKey,
       jobName: row.job_name || '',
       bossEncryptJobId: row.boss_encrypt_job_id || '',
-      hrAccountId: row.hr_account_id || null,
-      hrAccountName: row.hr_account_name || '',
-      // portal sourcing-events 需要 boss_login_name 作为 external_account_login,
-      // 老智聊推送只用 user_email;两套链路依据自己优先级 resolve(见 portal-ingest 的
-      // resolveSourcingContext)。
+      hrAccountId: null,
+      hrAccountName: row.boss_display_name || '本机 BOSS 账号',
       bossLoginName: row.boss_login_name || '',
       bossDisplayName: row.boss_display_name || '',
-      externalAccountLogin: row.boss_login_name || row.user_email || '',
-      userEmail: row.user_email || '',
+      externalAccountLogin: row.boss_login_name || row.boss_display_name || '',
+      userEmail: '',
       city: row.city || '',
       salary: row.salary || '',
       jdText: row.jd_text || '',
       customRequirement: normalizeJobRequirement(row.custom_requirement),
       enterpriseKnowledge: normalizeJobRequirement(row.enterprise_knowledge),
       replyRulePrompt: normalizeJobRequirement(row.reply_rule_prompt),
-      recommendFilters: row.recommend_filters || null,
-      tagFilters: row.tag_filters || null,
-      resumeKeywordFilters: row.resume_keyword_filters || null,
-      aiFilterConfig: row.ai_filter_config || null,
-      sourcingCustomization: row.sourcing_customization || null
+      recommendFilters: parseSqliteJsonField(row.recommend_filters),
+      tagFilters: parseSqliteJsonField(row.tag_filters),
+      resumeKeywordFilters: parseSqliteJsonField(row.resume_keyword_filters),
+      aiFilterConfig: parseSqliteJsonField(row.ai_filter_config),
+      sourcingCustomization: parseSqliteJsonField(row.sourcing_customization)
     };
   }
 
