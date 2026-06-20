@@ -162,3 +162,55 @@ test('CandidateService SQLite lists resume bundle candidates from downloaded att
     assert.equal(records[0].resume_path, '/tmp/zhangsan.pdf');
   });
 });
+
+// ── 以下行为用例承接 auth.test 已删除的 CandidateService PG-SQL 形状断言 ──
+// (此前断言 PG 片段如 profile_metadata->>'age'、nullif(btrim(p.phone)..) 、any($1::int[]);
+//  PG 移除后改为对真 SqlitePool 断言过滤「结果」,语义等价且保真度更高。)
+
+test('CandidateService SQLite 按 wechat 采集状态过滤', async () => {
+  await withSeededCandidates(async ({ candidates }) => {
+    // 两位候选人都没有 wechat
+    const notCollected = await candidates.listCandidates({ wechatState: 'not_collected', page: 1, pageSize: 10 });
+    assert.equal(notCollected.pagination.total, 2);
+    const collected = await candidates.listCandidates({ wechatState: 'collected', page: 1, pageSize: 10 });
+    assert.equal(collected.pagination.total, 0);
+  });
+});
+
+test('CandidateService SQLite phone+wechat 联合采集状态过滤', async () => {
+  await withSeededCandidates(async ({ candidates }) => {
+    // 张三:phone 已采集、wechat 未采集 → 命中;李四:phone 未采集 → 不命中
+    const result = await candidates.listCandidates({
+      phoneState: 'collected', wechatState: 'not_collected', page: 1, pageSize: 10
+    });
+    assert.equal(result.pagination.total, 1);
+    assert.equal(result.items[0].name, '张三');
+  });
+});
+
+test('CandidateService SQLite listCandidateIds 仅返回 id 列表且与 listCandidates 过滤一致', async () => {
+  await withSeededCandidates(async ({ candidates }) => {
+    const full = await candidates.listCandidates({ phoneState: 'collected', page: 1, pageSize: 50 });
+    const idOnly = await candidates.listCandidateIds({ phoneState: 'collected' });
+    assert.equal(idOnly.total, full.pagination.total);
+    assert.deepEqual(idOnly.ids, full.items.map((r) => Number(r.id)));
+    assert.ok(idOnly.ids.every((id) => Number.isInteger(id)), '仅 id 整数列表');
+  });
+});
+
+test('CandidateService SQLite listCandidatesForExport 空 ID 列表直接返回 [] 不查库', async () => {
+  await withSeededCandidates(async ({ candidates }) => {
+    const rows = await candidates.listCandidatesForExport({ candidateIds: [] });
+    assert.deepEqual(rows, []);
+  });
+});
+
+test('CandidateService SQLite 按活动时间 dateFrom 过滤', async () => {
+  await withSeededCandidates(async ({ candidates }) => {
+    // 张三 last_inbound_at = 2026-06-02
+    const incl = await candidates.listCandidates({ dateFrom: '2026-06-02', page: 1, pageSize: 50 });
+    assert.ok(incl.items.some((r) => r.name === '张三'), '06-02 起应含张三');
+    const excl = await candidates.listCandidates({ dateFrom: '2026-06-03', page: 1, pageSize: 50 });
+    assert.ok(!excl.items.some((r) => r.name === '张三'), '06-03 起应不含张三');
+  });
+});
