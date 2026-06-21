@@ -7,7 +7,9 @@ const {
 
 const {
   boundedRandomInt,
-  buildResumeDetailScrollPlan
+  buildResumeDetailScrollPlan,
+  MAX_SCROLL_STEPS,
+  MAX_EMPTY_STREAK
 } = require('./boss-commands-anti-detection');
 
 async function inspectAttachmentState({

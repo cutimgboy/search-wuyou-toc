@@ -37,7 +37,7 @@ function buildServices({ config, pool }) {
 // module can be safely stripped from customer delivery images.
 function loadTunnelService() {
   try {
-    return require('./services/tunnel-service').TunnelService;
+    return require('../services/tunnel-service').TunnelService;
   } catch (err) {
     console.log(`[startup] tunnel subsystem module not available: ${err.message}`);
     return null;
