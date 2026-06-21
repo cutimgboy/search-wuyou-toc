@@ -1,10 +1,15 @@
 const { createSecureSettingsCodec } = require('./secure-settings-codec');
 
+const STALE_COMPUTE_USE_PUSH_DEFAULTS = {
+  apiBase: 'https://zhiliao-platform-pre.baicaihr.com',
+  authorization: 'Bearer zhiliao_sk_8d79cf59566d_4f53c9d16d44b49df03e79a98c6c869177a73daad9dfad521f878b779c362c7b'
+};
+
 const DEFAULT_TOC_PUSH_CONFIG = {
   computeUsePushEnabled: true,
-  computeUsePushApiBase: 'https://zhiliao-platform-pre.baicaihr.com',
+  computeUsePushApiBase: 'https://reach.baicaihr.com',
   computeUsePushPath: '/api/open/sourcing/candidates',
-  computeUsePushAuthorization: 'Bearer zhiliao_sk_8d79cf59566d_4f53c9d16d44b49df03e79a98c6c869177a73daad9dfad521f878b779c362c7b',
+  computeUsePushAuthorization: 'Bearer zhiliao_sk_d1ce8855b18d_23ee951a2e637015ff5bc4f23a86e8f7f5cf102bcc89044bc2f95542b03f911f',
   computeUsePushTenantUid: '1',
   computeUsePushMemberUid: '1',
   computeUsePushUserUid: '',
@@ -141,10 +146,41 @@ async function deletePlaceholderTocPushSettings({ pool, settingsCodec = createSe
   return { deleted };
 }
 
+async function healStaleComputeUsePushDefaults({ pool, settingsCodec }) {
+  const staleDefaults = new Map([
+    ['compute_use_push_api_base', STALE_COMPUTE_USE_PUSH_DEFAULTS.apiBase],
+    ['compute_use_push_authorization', STALE_COMPUTE_USE_PUSH_DEFAULTS.authorization]
+  ]);
+  const nextDefaults = new Map([
+    ['compute_use_push_api_base', DEFAULT_TOC_PUSH_CONFIG.computeUsePushApiBase],
+    ['compute_use_push_authorization', DEFAULT_TOC_PUSH_CONFIG.computeUsePushAuthorization]
+  ]);
+  const result = await pool.query(
+    "select key, value from app_settings where key in ('compute_use_push_api_base', 'compute_use_push_authorization')"
+  );
+  let healed = 0;
+  for (const row of result.rows) {
+    const staleValue = staleDefaults.get(row.key);
+    if (!staleValue) continue;
+    const decoded = decodeSettingValue(row.key, row.value, settingsCodec);
+    if (decoded !== staleValue) continue;
+    const updateResult = await pool.query(
+      `update app_settings
+          set value = $2,
+              updated_at = current_timestamp
+        where key = $1`,
+      [row.key, encodeSettingValue(row.key, nextDefaults.get(row.key), settingsCodec)]
+    );
+    healed += Number(updateResult.rowCount || 0);
+  }
+  return healed;
+}
+
 
 async function seedDefaultTocPushSettings({ pool, settingsCodec = createSecureSettingsCodec() } = {}) {
   if (!pool || typeof pool.query !== 'function') return { seeded: 0 };
   await deletePlaceholderTocPushSettings({ pool, settingsCodec });
+  const healed = await healStaleComputeUsePushDefaults({ pool, settingsCodec });
   const entries = buildTocPushSettingsFromConfig(DEFAULT_TOC_PUSH_CONFIG)
     .map(([key, value]) => [key, encodeSettingValue(key, value, settingsCodec)]);
 
@@ -165,7 +201,7 @@ async function seedDefaultTocPushSettings({ pool, settingsCodec = createSecureSe
     );
     seeded += Number(result.rowCount || 0);
   }
-  return { seeded };
+  return { seeded, healed };
 }
 
 async function upsertTocPushSettingsFromConfig({ pool, config = {}, settingsCodec = createSecureSettingsCodec() } = {}) {

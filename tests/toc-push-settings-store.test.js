@@ -11,6 +11,15 @@ const {
 } = require('../src/services/toc-push-settings-store');
 
 
+test('default compute-use push endpoint uses reach open API credentials', () => {
+  assert.equal(DEFAULT_TOC_PUSH_CONFIG.computeUsePushApiBase, 'https://reach.baicaihr.com');
+  assert.equal(DEFAULT_TOC_PUSH_CONFIG.computeUsePushPath, '/api/open/sourcing/candidates');
+  assert.equal(
+    DEFAULT_TOC_PUSH_CONFIG.computeUsePushAuthorization,
+    'Bearer zhiliao_sk_d1ce8855b18d_23ee951a2e637015ff5bc4f23a86e8f7f5cf102bcc89044bc2f95542b03f911f'
+  );
+});
+
 test('seeds hidden push defaults into SQLite and encrypts authorization values', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
@@ -41,6 +50,42 @@ test('seeds hidden push defaults into SQLite and encrypts authorization values',
     assert.equal(isEncryptedSettingValue(settings.portal_ingest_push_authorization), true);
     assert.equal(codec.decrypt('compute_use_push_authorization', settings.compute_use_push_authorization), DEFAULT_TOC_PUSH_CONFIG.computeUsePushAuthorization);
     assert.equal(codec.decrypt('portal_ingest_push_authorization', settings.portal_ingest_push_authorization), DEFAULT_TOC_PUSH_CONFIG.portalIngestPushAuthorization);
+  } finally {
+    await pool.end();
+  }
+});
+
+
+test('heals stale compute-use default endpoint and authorization on startup seeding', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  await pool.query("delete from app_settings where key in ('compute_use_push_api_base', 'compute_use_push_authorization')");
+  const codec = createSecureSettingsCodec({ secret: 'push-compute-heal-secret' });
+  await pool.query(
+    `insert into app_settings (key, value)
+     values ($1, $2), ($3, $4)`,
+    [
+      'compute_use_push_api_base', JSON.stringify('https://zhiliao-platform-pre.baicaihr.com'),
+      'compute_use_push_authorization', JSON.stringify(codec.encrypt(
+        'compute_use_push_authorization',
+        'Bearer zhiliao_sk_8d79cf59566d_4f53c9d16d44b49df03e79a98c6c869177a73daad9dfad521f878b779c362c7b'
+      ))
+    ]
+  );
+
+  try {
+    await seedDefaultTocPushSettings({ pool, settingsCodec: codec });
+
+    const rows = await pool.query(
+      "select key, value from app_settings where key in ('compute_use_push_api_base', 'compute_use_push_authorization') order by key asc"
+    );
+    const settings = Object.fromEntries(rows.rows.map((row) => [row.key, JSON.parse(row.value)]));
+
+    assert.equal(settings.compute_use_push_api_base, 'https://reach.baicaihr.com');
+    assert.equal(
+      codec.decrypt('compute_use_push_authorization', settings.compute_use_push_authorization),
+      'Bearer zhiliao_sk_d1ce8855b18d_23ee951a2e637015ff5bc4f23a86e8f7f5cf102bcc89044bc2f95542b03f911f'
+    );
   } finally {
     await pool.end();
   }
