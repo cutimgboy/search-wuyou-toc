@@ -9,17 +9,12 @@ const { upsertTocPushSettingsFromConfig } = require('./services/toc-push-setting
 // start(deps) 内闭包;反风控 ticker 的 setTimeout+jitter 节奏与 start 启动副作用顺序逐字保持。
 // 注意:与 src/toc-app/bootstrap.js(Electron 端启动)是两个不同文件,勿混淆。
 async function start(deps) {
-  const { app, services, config, pool, port, tunnelService, tocAutomationService, sourceLoopService, settingsCodec, reloadTocPushSettings } = deps;
+  const { app, services, config, pool, port, tocAutomationService, sourceLoopService, settingsCodec, reloadTocPushSettings } = deps;
 
-// Build the Chrome proxy configuration for a specific browser instance.
-// We use a fixed SOCKS5 proxy (fail-closed) rather than PAC (fail-open) —
-// Chrome's implicit PAC fallback to DIRECT would otherwise leak the cloud
-// server's IP to Boss when the tunnel is down.
-async function buildProxyConfig(instanceId) {
-  if (!tunnelService) return null;
-  try {
-    return await tunnelService.getProxyConfigForBrowserInstance(instanceId);
-  } catch { return null; }
+// ToC 单机不走企业网隧道,浏览器实例一律直连(无代理)。
+// (隧道/SOCKS5 代理子系统已随 toB 残留移除。)
+async function buildProxyConfig() {
+  return null;
 }
 
 // Track health-check backoff per instance so a single mis-configured instance
@@ -148,13 +143,6 @@ function startTocPlanTicker() {
   await upsertTocPushSettingsFromConfig({ pool, config, settingsCodec });
   await reloadTocPushSettings();
 
-  if (tunnelService) {
-    try {
-      await tunnelService.reconcile();
-    } catch (err) {
-      console.log(`[startup] tunnel reconcile skipped: ${err.message}`);
-    }
-  }
 
   if (config.chromeAutoStart) {
     try {
@@ -164,17 +152,12 @@ function startTocPlanTicker() {
     }
   }
 
-  const httpServer = app.listen(port, () => {
+  app.listen(port, () => {
     console.log(`search-boss listening on ${port}`);
     // ToC 单机:只跑 TOC 计划 ticker;toB 的 scheduler/多实例浏览器健康检查已随 PG 移除。
     console.log('[startup] TOC SQLite mode');
     startTocPlanTicker();
   });
-
-  if (tunnelService) {
-    tunnelService.attachTo(httpServer, { path: '/tunnel/ws' });
-    console.log(`[tunnel] ws upgrade endpoint ready at /tunnel/ws`);
-  }
 }
 
 module.exports = { start };

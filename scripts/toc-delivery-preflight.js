@@ -32,8 +32,8 @@ function checkPackageContract() {
   assert(pkg.scripts['toc:package']?.includes('electron-builder.toc.yml'), 'missing toc:package builder config');
   assert(pkg.scripts['toc:package:dir']?.includes('--dir'), 'missing unpacked package script');
   assert(pkg.scripts['toc:packaged-smoke'] === 'node scripts/toc-packaged-smoke.js', 'missing packaged smoke script');
-  assert(pkg.scripts['toc:package:win:dir']?.includes('electron-builder --win --x64 --dir'), 'missing Windows x64 unpacked package script');
-  assert(pkg.scripts['toc:package:win']?.includes('electron-builder --win --x64'), 'missing Windows x64 installer package script');
+  assert(pkg.scripts['toc:package:win:dir']?.includes('--win --x64 --ia32 --dir'), 'missing Windows x64/ia32 unpacked package script');
+  assert(pkg.scripts['toc:package:win']?.includes('--win --x64 --ia32'), 'missing Windows x64/ia32 installer package script');
   assert(pkg.scripts['toc:packaged-smoke:win:markers']?.includes('--markers-only'), 'missing Windows marker smoke script');
   assert(pkg.devDependencies?.electron, 'electron devDependency missing');
   assert(pkg.devDependencies?.['electron-builder'], 'electron-builder devDependency missing');

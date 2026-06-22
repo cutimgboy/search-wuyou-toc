@@ -33,16 +33,6 @@ const { reloadTocPushSettings: applyTocPushSettings } = require('../services/clo
 // 组合根:实例化全部服务并返回 services + boot/start 所需引用(P6 从 server.js 抽出)。
 // 服务实例化顺序敏感(agentService 先于 jobService 回注、dashboard 先于 quota、dispatcher 注入等),逐字保持。
 function buildServices({ config, pool }) {
-// Tunnel subsystem is lazy-required only when explicitly enabled, so the
-// module can be safely stripped from customer delivery images.
-function loadTunnelService() {
-  try {
-    return require('../services/tunnel-service').TunnelService;
-  } catch (err) {
-    console.log(`[startup] tunnel subsystem module not available: ${err.message}`);
-    return null;
-  }
-}
 
 const bossCliRunner = config.bossCliEnabled
   ? new BossCliRunner()
@@ -156,16 +146,8 @@ const reconcileLoopService = bossCliRunner
 
 const taskLock = new TaskLock();
 
-let tunnelService = null;
-if (config.enableTunnelSubsystem) {
-  const TunnelServiceCtor = loadTunnelService();
-  if (TunnelServiceCtor) {
-    tunnelService = new TunnelServiceCtor({ pool });
-    console.log('[startup] tunnel subsystem enabled (ENABLE_TUNNEL_SUBSYSTEM=true)');
-  }
-} else {
-  console.log('[startup] tunnel subsystem disabled (default)');
-}
+// 隧道/代理子系统(企业网 reverse SOCKS5)已随 toB 残留移除;toC 单机不含。
+const tunnelService = null;
 
 const planService = new PlanService({ pool });
 // dashboardService 先于 planDispatcher 实例化，让 quotaService 能注入。

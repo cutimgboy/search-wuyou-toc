@@ -22,7 +22,6 @@ const createAuthRouter = require('./routes/auth.routes');
 const createLicenseRouter = require('./routes/license.routes');
 const createTocRouter = require('./routes/toc.routes');
 const createAdminRouter = require('./routes/admin.routes');
-const createTunnelRouter = require('./routes/tunnel.routes');
 const createSetupRouter = require('./routes/setup.routes');
 const { createResolveBossAccountForHr } = require('./routes/_shared/resolve-boss-account');
 const { createRuntimeStateResolvers } = require('./routes/_shared/runtime-state-resolve');
@@ -386,23 +385,6 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   // --- BOSS 账号停摆状态（登录失效 / 风控验证）---
   // 管理员手动恢复：HR 已经在 Chrome 里重新登录 / 完成验证后调用，
   // 解除停摆状态并触发一次 catch-up tick 重新派任务。
-  // --- Shared enterprise network tunnel ---
-  // The entire subsystem is gated behind `services.tunnel`. When the server
-  // is started with ENABLE_TUNNEL_SUBSYSTEM=false (the default, and the only
-  // supported state for customer delivery), none of these routes register
-  // and no tunnel-related file I/O is attempted.
-  if (services.tunnel) {
-  // Resolve a tunnel record for admin operations (department-scoped).
-  // Public PAC endpoint: Chrome fetches this PAC file on startup.
-  // URL encodes the browser instance id so Chrome uses the tunnel bound to that instance.
-  app.use('/tunnel', createTunnelRouter({ services }));
-
-  // Public distribution endpoints so the user can run the tunnel client without cloning the repo.
-  // These serve source files (no secrets). Token must be supplied separately via env.
-  // Public self-serve setup page. Admin shares this URL (with token) with the user.
-  // Status endpoint consumed by the setup page; authenticated by the tunnel token itself.
-  // --- Tunnel CRUD (department-scoped; system_admin sees everything) ---
-  } // end of `if (services.tunnel)` — tunnel subsystem gate
 
   app.use(createErrorHandler());
 

@@ -118,11 +118,7 @@ function buildConfig(env = process.env) {
     portalIngestPushTenantCode: readOptionalEnv(env, 'PORTAL_INGEST_PUSH_TENANT_CODE'),
     // IP 直连网关时透传的 HTTP Host 头(虚拟主机路由用),如 baicai.resultscloud.com。
     portalIngestPushHost: readOptionalEnv(env, 'PORTAL_INGEST_PUSH_HOST'),
-    portalIngestPushTimeoutMs: readNumberEnv(env, 'PORTAL_INGEST_PUSH_TIMEOUT_MS', 10_000),
-    // Tunnel subsystem (reverse SOCKS5 / cloud-browser egress).
-    // Not part of first-pass customer delivery; stripped from packaged images.
-    // Only set to true in supplier internal testing environments.
-    enableTunnelSubsystem: readBooleanEnv(env, 'ENABLE_TUNNEL_SUBSYSTEM', false)
+    portalIngestPushTimeoutMs: readNumberEnv(env, 'PORTAL_INGEST_PUSH_TIMEOUT_MS', 10_000)
   };
 }
 
