@@ -18,7 +18,6 @@ const { ReconcileLoopService } = require('../services/reconcile-loop-service');
 const { BrowserInstanceManager } = require('../services/browser-instance-manager');
 const { ComputeUsePushService } = require('../services/compute-use-push-service');
 const { PortalIngestPushService } = require('../services/portal-ingest-push-service');
-const { DiagnosticsService } = require('../services/diagnostics-service');
 const { BossAuthStateService } = require('../services/boss-auth-state-service');
 const { RuntimeStateService } = require('../services/runtime-state-service');
 const { FollowupImageService } = require('../services/followup-image-service');
@@ -232,7 +231,6 @@ const services = {
     plan: planService,
     taskLock,
     tunnel: tunnelService,
-    diagnostics: new DiagnosticsService({ pool }),
     bossAuthState: bossAuthStateService,
     bossCliRunner,
     browserReadiness: tocBrowserReadinessService,

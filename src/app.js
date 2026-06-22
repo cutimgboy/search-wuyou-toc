@@ -21,7 +21,6 @@ const createJobsRouter = require('./routes/jobs.routes');
 const createAuthRouter = require('./routes/auth.routes');
 const createLicenseRouter = require('./routes/license.routes');
 const createTocRouter = require('./routes/toc.routes');
-const createAdminRouter = require('./routes/admin.routes');
 const createSetupRouter = require('./routes/setup.routes');
 const { createResolveBossAccountForHr } = require('./routes/_shared/resolve-boss-account');
 const { createRuntimeStateResolvers } = require('./routes/_shared/runtime-state-resolve');
@@ -272,8 +271,6 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   app.use('/api/toc', createTocRouter({ ...routerDeps, settingsCodec, updateService }));
 
   app.use('/api/dashboard', createDashboardRouter(routerDeps));
-
-  app.use('/api/admin', createAdminRouter({ ...routerDeps, updateService, isSetupComplete }));
 
   app.use('/api/quota', createQuotaRouter(routerDeps));
 
