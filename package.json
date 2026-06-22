@@ -1,6 +1,6 @@
 {
   "name": "search-boss-toc",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
@@ -18,8 +18,8 @@
     "toc:preflight": "node scripts/toc-delivery-preflight.js",
     "toc:e2e:probe": "node scripts/toc-real-e2e-probe.js",
     "toc:packaged-smoke": "node scripts/toc-packaged-smoke.js",
-    "toc:package:win:dir": "electron-builder --win --x64 --dir --config electron-builder.toc.yml",
-    "toc:package:win": "electron-builder --win --x64 --config electron-builder.toc.yml",
+    "toc:package:win:dir": "electron-builder --win --x64 --ia32 --dir --config electron-builder.toc.yml",
+    "toc:package:win": "electron-builder --win --x64 --ia32 --config electron-builder.toc.yml",
     "toc:packaged-smoke:win:markers": "node scripts/toc-packaged-smoke.js --app release/toc/win-unpacked/寻源助手.exe --markers-only"
   },
   "keywords": [],

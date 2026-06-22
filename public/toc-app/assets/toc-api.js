@@ -3354,6 +3354,19 @@
   }
 
 
+  function renderCurrentVersion(version) {
+    const el = $('#current-version');
+    if (!el) return;
+    const normalized = String(version || '').trim();
+    // 后端无版本时回落 '0.0.0',此时不展示误导性版本号
+    if (!normalized || normalized === '0.0.0') {
+      el.hidden = true;
+      return;
+    }
+    el.textContent = normalized.startsWith('v') ? normalized : `v${normalized}`;
+    el.hidden = false;
+  }
+
   function wireSettingsUpdates() {
     const check = $('#check-update');
     const download = $('#download-update');
@@ -3363,6 +3376,7 @@
 
     api('/api/toc/update/status')
       .then((status) => {
+        renderCurrentVersion(status.currentVersion);
         const latest = status.latest || {};
         if (latest.updateAvailable) {
           renderSettingsUpdateFound(latest);
