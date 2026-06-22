@@ -1,45 +1,6 @@
-function authMiddleware(pool) {
-  return async (req, res, next) => {
-    const userId = req.session?.userId;
-    if (!userId) {
-      return res.status(401).json({ error: 'unauthorized' });
-    }
-
-    const result = await pool.query(`
-      select u.id, u.role, u.department_id, u.name, u.email,
-             u.expires_at, u.max_hr_accounts,
-             ha.id as hr_account_id
-      from users u
-      left join hr_accounts ha on ha.user_id = u.id and ha.status = 'active'
-      where u.id = $1 and u.status = 'active'
-    `, [userId]);
-
-    if (!result.rows[0]) {
-      return res.status(401).json({ error: 'user_not_found' });
-    }
-
-    const user = result.rows[0];
-    if (user.expires_at && new Date(user.expires_at) < new Date()) {
-      return res.status(403).json({ error: 'account_expired', message: '账号已过期，请联系系统管理员' });
-    }
-
-    req.user = user;
-    next();
-  };
-}
-
-function requireRole(...roles) {
-  return (req, res, next) => {
-    if (!req.user) {
-      return res.status(401).json({ error: 'unauthorized' });
-    }
-    if (!roles.includes(req.user.role)) {
-      return res.status(403).json({ error: 'forbidden' });
-    }
-    next();
-  };
-}
-
+// ToC 单机:多用户登录/RBAC 已移除。下列三个 scope 助手在单租户下恒返回 no-op
+// (req.user 不存在 → null/false),但仍被 candidates/runs/jobs/dashboard/toc 等 live 路由
+// 调用(各处以 `|| {}` 兜底),故保留为稳定的占位实现。
 function resolveHrScope(req) {
   const user = req.user;
   if (!user) return null;
@@ -67,4 +28,4 @@ function isAdminRole(user) {
   return user && ['system_admin', 'dept_admin'].includes(user.role);
 }
 
-module.exports = { authMiddleware, requireRole, resolveHrScope, isSystemAdmin, isAdminRole };
+module.exports = { resolveHrScope, isSystemAdmin, isAdminRole };

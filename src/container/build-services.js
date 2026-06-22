@@ -2,7 +2,6 @@ const { DashboardService } = require('../services/dashboard-service');
 const { JobService } = require('../services/job-service');
 const { CandidateService } = require('../services/candidate-service');
 const { AgentService } = require('../services/agent-service');
-const { AuthService } = require('../services/auth-service');
 const { SchedulerService } = require('../services/scheduler-service');
 const { PlanService } = require('../services/plan-service');
 const { TaskLock } = require('../services/task-lock');
@@ -162,7 +161,6 @@ const tocAutomationService = new TocAutomationService({
 });
 
 const services = {
-    auth: new AuthService({ pool }),
     dashboard: dashboardService,
     jobs: jobService,
     candidates: new CandidateService({ pool }),

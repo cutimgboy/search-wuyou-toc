@@ -2,7 +2,6 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const express = require('express');
 const session = require('express-session');
-const { createLoginRateLimit } = require('./middleware/login-rate-limit');
 const { createErrorHandler } = require('./middleware/error-handler');
 const { createTocAccessGate } = require('./middleware/toc-access-gate');
 const createHealthRouter = require('./routes/health.routes');
@@ -14,14 +13,11 @@ const createRunsRouter = require('./routes/runs.routes');
 const createCandidatesRouter = require('./routes/candidates.routes');
 const createAgentRouter = require('./routes/agent.routes');
 const createJobsRouter = require('./routes/jobs.routes');
-const createAuthRouter = require('./routes/auth.routes');
 const createLicenseRouter = require('./routes/license.routes');
 const createTocRouter = require('./routes/toc.routes');
 const createSetupRouter = require('./routes/setup.routes');
 const { createResolveBossAccountForHr } = require('./routes/_shared/resolve-boss-account');
 const { createRuntimeStateResolvers } = require('./routes/_shared/runtime-state-resolve');
-const { createLoginAttemptTracker } = require('./services/login-attempt-tracker');
-const { randomCaptchaCode, renderCaptchaSvg, normalizeCaptchaInput } = require('./services/captcha');
 const {
   LicenseService
 } = require('./services/license-service');
@@ -161,22 +157,6 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   });
 
 
-  const loginSecurityOptions = config.loginSecurity || {};
-  const loginRateLimit = createLoginRateLimit({
-    windowMs: loginSecurityOptions.ipWindowMs,
-    max: loginSecurityOptions.ipMax || 20,
-    disabled: loginSecurityOptions.ipRateLimitDisabled === true
-  });
-  const loginAttemptTracker = loginSecurityOptions.tracker || createLoginAttemptTracker({
-    maxAttempts: loginSecurityOptions.maxAttempts || 5,
-    lockoutMs: loginSecurityOptions.lockoutMs,
-    attemptWindowMs: loginSecurityOptions.attemptWindowMs
-  });
-  const captchaFailThreshold = Number.isFinite(loginSecurityOptions.captchaFailThreshold)
-    ? loginSecurityOptions.captchaFailThreshold
-    : 2;
-  const captchaTtlMs = Number(loginSecurityOptions.captchaTtlMs) || 5 * 60 * 1000;
-
   app.use(express.json());
 
   if (pool) {
@@ -251,9 +231,6 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     app.use('/api/setup', createSetupRouter({ services, pool, config, settingsCodec, isSetupComplete, setSetupComplete, checkTocChromeLive, ensureTocChromeReadyForAction, readTocBossLoginStatus, getTocBusinessCounts, cdpFetch, TOC_DEFAULT_BOSS_CDP_ENDPOINT }));
 
   }
-
-  // --- Auth routes (no auth required) ---
-  app.use('/api/auth', createAuthRouter({ services, loginRateLimit, loginAttemptTracker, captchaFailThreshold, captchaTtlMs, randomCaptchaCode, renderCaptchaSvg, normalizeCaptchaInput }));
 
   const routerDeps = { services, pool, config };
   app.use('/health', createHealthRouter());
