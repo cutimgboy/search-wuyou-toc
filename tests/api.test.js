@@ -153,35 +153,6 @@ function createRunAccessPool(runRow) {
   };
 }
 
-test('GET /api/dashboard/summary returns dashboard payload', async () => {
-  const app = createApp({
-    services: {
-      dashboard: {
-        async getSummary() {
-          return {
-            kpis: {
-              greetedToday: 9
-            },
-            queues: {
-              followup: 5
-            },
-            health: {
-              api: 'ok'
-            }
-          };
-        }
-      }
-    }
-  });
-
-  const response = await request(app).get('/api/dashboard/summary');
-
-  assert.equal(response.status, 200);
-  assert.equal(response.body.kpis.greetedToday, 9);
-  assert.equal(response.body.queues.followup, 5);
-  assert.equal(response.body.health.api, 'ok');
-});
-
 test('job followup image API uploads, streams metadata-safe file, and deletes', async () => {
   const os = require('node:os');
   const { JobService } = require('../src/services/job-service');
@@ -254,75 +225,6 @@ test('job followup image API rejects invalid image magic bytes', async () => {
 });
 
 // ── P1-3: 配额状态机 HTTP 路由 ──────────────────────────────────────────
-
-test('GET /api/dashboard/summary includes bossRecruitData when available', async () => {
-  const app = createApp({
-    services: {
-      dashboard: {
-        async getSummary() {
-          return {
-            kpis: {
-              jobs: 5,
-              candidates: 100,
-              greetedToday: 33,
-              repliedToday: 2,
-              resumeRequestedToday: 50,
-              resumeReceivedToday: 8
-            },
-            bossRecruitData: {
-              viewed: { value: 93, delta: 70 },
-              greeted: { value: 33, delta: 19 },
-              resumesReceived: { value: 8, delta: 6 },
-              quotas: { view: { used: 83, total: 100 }, chat: { used: 33, total: 50 } },
-              scrapedAt: '2026-03-30T12:00:00.000Z'
-            },
-            queues: { resumePipeline: 3 },
-            health: { api: 'ok', database: 'connected' }
-          };
-        }
-      }
-    }
-  });
-
-  const response = await request(app).get('/api/dashboard/summary');
-
-  assert.equal(response.status, 200);
-  assert.equal(response.body.bossRecruitData.greeted.value, 33);
-  assert.equal(response.body.bossRecruitData.resumesReceived.value, 8);
-  assert.equal(response.body.bossRecruitData.quotas.chat.total, 50);
-});
-
-test('GET /api/dashboard/summary returns active run payload when available', async () => {
-  const app = createApp({
-    services: {
-      dashboard: {
-        async getSummary() {
-          return {
-            kpis: { jobs: 5, candidates: 10 },
-            queues: { resumePipeline: 1 },
-            health: { api: 'ok', database: 'connected' },
-            activeRun: {
-              id: 88,
-              mode: 'followup',
-              status: 'running',
-              jobKey: 'job-88',
-              jobName: '销售经理',
-              startedAt: '2026-04-08T10:00:00.000Z',
-              createdAt: '2026-04-08T09:59:00.000Z'
-            }
-          };
-        }
-      }
-    }
-  });
-
-  const response = await request(app).get('/api/dashboard/summary');
-
-  assert.equal(response.status, 200);
-  assert.equal(response.body.activeRun.id, 88);
-  assert.equal(response.body.activeRun.mode, 'followup');
-  assert.equal(response.body.activeRun.status, 'running');
-});
 
 test('GET /api/jobs returns job list payload', async () => {
   const app = createApp({
@@ -3367,38 +3269,6 @@ test('GET /api/jobs scopes dept_admin to current department', async () => {
   assert.equal(capturedParams.hrAccountId, undefined);
   assert.equal(capturedParams.departmentId, 12);
   assert.equal(capturedParams.includeHrName, true);
-});
-
-test('GET /api/dashboard/summary scopes dept_admin to current department', async () => {
-  let capturedParams = null;
-
-  const app = createAuthedApp({
-    user: { id: 7, role: 'dept_admin', department_id: 12 },
-    services: {
-      dashboard: {
-        async getSummary(params) {
-          capturedParams = params;
-          return { kpis: {}, queues: {}, health: {} };
-        }
-      },
-      jobs: { async listJobs() { return []; } },
-      candidates: { async listCandidates() { return { items: [], pagination: {} }; } },
-      scheduler: { async listSchedules() { return []; } },
-      agent: {
-        async listRuns() { return { items: [], pagination: {} }; },
-        async recordAction() { return { ok: true }; },
-        async getFollowupDecision() { return {}; },
-        async recordMessage() { return { ok: true }; },
-        async recordAttachment() { return { ok: true }; }
-      }
-    }
-  });
-
-  const response = await request(app).get('/api/dashboard/summary');
-
-  assert.equal(response.status, 200);
-  assert.equal(capturedParams.hrAccountId, undefined);
-  assert.equal(capturedParams.departmentId, 12);
 });
 
 test('POST /api/candidates/bulk-resume-download scopes dept_admin to current department', async () => {

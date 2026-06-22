@@ -1,4 +1,3 @@
-const { DashboardService } = require('../services/dashboard-service');
 const { JobService } = require('../services/job-service');
 const { CandidateService } = require('../services/candidate-service');
 const { AgentService } = require('../services/agent-service');
@@ -118,7 +117,6 @@ const followupLoopService = (config.sourceLoopEnabled && bossCliRunner)
 const taskLock = new TaskLock();
 
 const planService = new PlanService({ pool });
-const dashboardService = new DashboardService({ pool, bossCliRunner, browserInstanceManager });
 const runtimeStateService = new RuntimeStateService({ pool });
 const schedulerService = new SchedulerService({ pool });
 const jobService = new JobService({ pool, agentService });
@@ -161,7 +159,6 @@ const tocAutomationService = new TocAutomationService({
 });
 
 const services = {
-    dashboard: dashboardService,
     jobs: jobService,
     candidates: new CandidateService({ pool }),
     agent: agentService,

@@ -5,7 +5,6 @@ const session = require('express-session');
 const { createErrorHandler } = require('./middleware/error-handler');
 const { createTocAccessGate } = require('./middleware/toc-access-gate');
 const createHealthRouter = require('./routes/health.routes');
-const createDashboardRouter = require('./routes/dashboard.routes');
 const createRuntimeStateRouter = require('./routes/runtime-state.routes');
 const createPlansRouter = require('./routes/plans.routes');
 const createResumePreviewRouter = require('./routes/resume-preview.routes');
@@ -242,8 +241,6 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
   // --- TOC local app status/settings (single-user SQLite mode) ---
   app.use('/api/toc', createTocRouter({ ...routerDeps, settingsCodec, updateService }));
-
-  app.use('/api/dashboard', createDashboardRouter(routerDeps));
 
   // 失败诊断：列出 followup_loop_failed / source_loop_failed 等 *_failed 事件，
   // 带 HR / 部门 / 错误类型聚合，前端在 admin-diagnostics 视图消费。
