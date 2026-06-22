@@ -56,7 +56,6 @@ test('buildConfig applies default BOSS CLI settings when optional env vars are a
   assert.equal(config.bossCliSessionDir, path.join(repoRoot, 'tmp'));
   assert.equal(config.bossCliEnabled, false);
   assert.equal(config.diagnosticRoot, null);
-  assert.equal(config.planDispatcherHrConcurrency, 10);
   assert.equal(config.periodicInboxDrainIntervalMs, 60 * 1000);
   assert.equal(config.workHoursStart, null);
   assert.equal(config.workHoursEnd, null);
@@ -79,18 +78,6 @@ test('buildConfig reads periodic inbox drain interval overrides', () => {
   assert.equal(
     buildConfig({ ...baseEnv, PERIODIC_INBOX_DRAIN_INTERVAL_MS: '30000' }).periodicInboxDrainIntervalMs,
     30_000
-  );
-});
-
-test('buildConfig reads plan dispatcher HR concurrency override', () => {
-  const baseEnv = {
-    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
-    AGENT_TOKEN: 'runtime-agent-token'
-  };
-
-  assert.equal(
-    buildConfig({ ...baseEnv, PLAN_DISPATCHER_HR_CONCURRENCY: '6' }).planDispatcherHrConcurrency,
-    6
   );
 });
 

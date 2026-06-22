@@ -6,9 +6,7 @@ const { createLoginRateLimit } = require('./middleware/login-rate-limit');
 const { createErrorHandler } = require('./middleware/error-handler');
 const { createTocAccessGate } = require('./middleware/toc-access-gate');
 const createHealthRouter = require('./routes/health.routes');
-const createQuotaRouter = require('./routes/quota.routes');
 const createDashboardRouter = require('./routes/dashboard.routes');
-const createWorkConfigRouter = require('./routes/work-config.routes');
 const createRuntimeStateRouter = require('./routes/runtime-state.routes');
 const createPlansRouter = require('./routes/plans.routes');
 const createResumePreviewRouter = require('./routes/resume-preview.routes');
@@ -270,8 +268,6 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
   app.use('/api/dashboard', createDashboardRouter(routerDeps));
 
-  app.use('/api/quota', createQuotaRouter(routerDeps));
-
   // 失败诊断：列出 followup_loop_failed / source_loop_failed 等 *_failed 事件，
   // 带 HR / 部门 / 错误类型聚合，前端在 admin-diagnostics 视图消费。
   // 截图查看：路径必须在诊断目录下，扩展名只接受常见图片格式；
@@ -311,10 +307,6 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   // 更新候选人风险标记（guard_status）。普通 HR 仅能改自己负责的候选人，
   // 部门管理员仅能改本部门的候选人，系统管理员可以改任何人。
   app.use('/api/resume-preview', createResumePreviewRouter(routerDeps));
-
-  // --- Work config (account-level work windows) ---
-
-  app.use('/api/work-config', createWorkConfigRouter(routerDeps));
 
   // --- Recruitment Plan v3 (灵活化编排) ---
   //

@@ -1,12 +1,10 @@
 const { DashboardService } = require('../services/dashboard-service');
-const { QuotaService } = require('../services/quota-service');
 const { JobService } = require('../services/job-service');
 const { CandidateService } = require('../services/candidate-service');
 const { AgentService } = require('../services/agent-service');
 const { AuthService } = require('../services/auth-service');
 const { SchedulerService } = require('../services/scheduler-service');
 const { PlanService } = require('../services/plan-service');
-const { PlanDispatcherService } = require('../services/plan-dispatcher-service');
 const { TaskLock } = require('../services/task-lock');
 const { BossCliRunner } = require('../services/boss-cli-runner');
 const { BossContextStore } = require('../services/boss-context-store');
@@ -14,7 +12,6 @@ const { RunOrchestrator } = require('../services/run-orchestrator');
 const { DeterministicContextService } = require('../services/deterministic-context-service');
 const { SourceLoopService } = require('../services/source-loop-service');
 const { FollowupLoopService } = require('../services/followup-loop-service');
-const { ReconcileLoopService } = require('../services/reconcile-loop-service');
 const { BrowserInstanceManager } = require('../services/browser-instance-manager');
 const { ComputeUsePushService } = require('../services/compute-use-push-service');
 const { PortalIngestPushService } = require('../services/portal-ingest-push-service');
@@ -131,56 +128,12 @@ const followupLoopService = (config.sourceLoopEnabled && bossCliRunner)
   })
   : null;
 
-// 末段查漏补缺：BossCliRunner 在,就实例化。Plan dispatcher 末段补打完成后驱动这个
-// service 把当日新交换的简历/手机/微信回填数据库。空依赖时 dispatcher 自动退回
-// 直接 markSlotRunCompleted —— 不会因此 break 已有 plan v3 流程。
-const reconcileLoopService = bossCliRunner
-  ? new ReconcileLoopService({
-    bossCliRunner,
-    agentService,
-    pool,
-    resumesRoot: config.resumesRoot
-  })
-  : null;
-
 const taskLock = new TaskLock();
 
-// 隧道/代理子系统(企业网 reverse SOCKS5)已随 toB 残留移除;toC 单机不含。
-const tunnelService = null;
-
 const planService = new PlanService({ pool });
-// dashboardService 先于 planDispatcher 实例化，让 quotaService 能注入。
-// quotaService 包装 dashboardService.syncRecruitData 并加 retry-then-skip。
 const dashboardService = new DashboardService({ pool, bossCliRunner, browserInstanceManager });
-const quotaService = new QuotaService({ pool, dashboardService });
-// PIP 三态 / read-only PIP 查看的运行态。dispatcher 注入 → tickForHr 在 paused
-// 或 pip_upserting 时直接 return false。
 const runtimeStateService = new RuntimeStateService({ pool });
-const planDispatcher = new PlanDispatcherService({
-  pool,
-  planService,
-  agentService,
-  sourceLoopService,
-  followupLoopService,
-  reconcileLoopService,
-  taskLock,
-  quotaService,
-  runtimeStateService,
-  hrConcurrency: config.planDispatcherHrConcurrency,
-  periodicInboxDrainIntervalMs: config.periodicInboxDrainIntervalMs,
-  periodicInboxDrainIntervalJitterMs: config.periodicInboxDrainIntervalJitterMs
-});
-const schedulerService = new SchedulerService({
-  pool,
-  agentService,
-  sourceLoopService,
-  followupLoopService,
-  taskLock,
-  browserInstanceManager,
-  tunnelService,
-  bossAuthStateService,
-  planService
-});
+const schedulerService = new SchedulerService({ pool });
 const jobService = new JobService({ pool, agentService });
 agentService.jobService = jobService;
 const tocBrowserReadinessService = new TocBrowserReadinessService({ pool, config, fetchCdp: cdpFetch });
@@ -223,14 +176,12 @@ const tocAutomationService = new TocAutomationService({
 const services = {
     auth: new AuthService({ pool }),
     dashboard: dashboardService,
-    quota: quotaService,
     jobs: jobService,
     candidates: new CandidateService({ pool }),
     agent: agentService,
     scheduler: schedulerService,
     plan: planService,
     taskLock,
-    tunnel: tunnelService,
     bossAuthState: bossAuthStateService,
     bossCliRunner,
     browserReadiness: tocBrowserReadinessService,
@@ -244,7 +195,6 @@ const services = {
 
   return {
     services,
-    tunnelService,
     tocAutomationService,
     sourceLoopService,
     settingsCodec,

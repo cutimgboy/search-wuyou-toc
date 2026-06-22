@@ -64,7 +64,6 @@ function buildConfig(env = process.env) {
     // C端自动消红点安全批量:避免 100+ 红点时集中高频清理触发 BOSS 风控；手动消红点仍按用户传入值。
     tocAutoInboxDrainLimit: readNumberEnv(env, 'TOC_AUTO_INBOX_DRAIN_LIMIT', 8),
     followupLoopMaxThreads: Number(readOptionalEnv(env, 'FOLLOWUP_LOOP_MAX_THREADS') || 3),
-    planDispatcherHrConcurrency: readNumberEnv(env, 'PLAN_DISPATCHER_HR_CONCURRENCY', 10),
     periodicInboxDrainIntervalMs: resolvePeriodicInboxDrainIntervalMs(env),
     // 反 BOSS 风控节奏抖动：scheduler tick 默认 60s±20s，drain 间隔默认 60-120s。
     // 抖动只散开节拍，不放慢业务速度（下限仍是基础 interval）。
