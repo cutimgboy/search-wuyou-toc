@@ -141,13 +141,15 @@ function startTocPlanTicker() {
 
   await ensureDatabaseSchema(pool);
 
-  // 推送/敏感配置初始化失败(典型:加密密钥变化导致旧密文解不开)不得阻断后端监听——
-  // 降级为"未配置",保证 App 始终能打开,用户可进设置重配,而非静默闪退。
+  // 推送/敏感配置初始化失败不得阻断后端监听 —— 保证 App 始终能打开,而非静默闪退。
+  // 注:解密失败已在 decode 层降级返回 null(不抛),故能走到这里的多是 DB/编程类错误;
+  // 桌面应用以"必须能打开"为先,这里仍继续启动,但【高可见地标注降级并保留堆栈】供诊断,
+  // 避免"看似健康实则功能受限"被掩盖。
   try {
     await upsertTocPushSettingsFromConfig({ pool, config, settingsCodec });
     await reloadTocPushSettings();
   } catch (err) {
-    console.error(`[startup] 推送设置初始化失败,降级为未配置: ${err.message}`);
+    console.error('[startup][DEGRADED] 推送设置初始化失败,后端将以受限功能继续启动:', err && err.stack ? err.stack : err);
   }
 
 

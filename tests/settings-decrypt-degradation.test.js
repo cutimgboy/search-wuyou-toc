@@ -58,12 +58,13 @@ test('ensureSettingsEncryptionKey 跨重复调用返回稳定密钥(模拟重装
   assert.ok(k1 && k1.length >= 32);
   assert.equal(k2, k1);
   const stored = await fsp.readFile(path.join(tmp, 'settings.key'), 'utf8');
-  assert.equal(stored.trim(), k1);
+  // 文件带 v1 版本前缀(防截断/污染被误当有效密钥)
+  assert.equal(stored.trim(), `toc-settings-key:v1:${k1}`);
 });
 
 test('ensureSettingsEncryptionKey 从旧 safeStorage 密钥一次性迁移(保住存量加密配置)', async () => {
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'toc-key-migrate-'));
-  const oldKey = 'legacy-sealed-key-AAAAAAAAAAAAAAAAAAAAAAAA';
+  const oldKey = require('node:crypto').randomBytes(32).toString('base64');
   await fsp.writeFile(path.join(tmp, 'settings-key.safe'), Buffer.from(`sealed:${oldKey}`));
   const fakeSafeStorage = {
     isEncryptionAvailable: () => true,
@@ -72,5 +73,25 @@ test('ensureSettingsEncryptionKey 从旧 safeStorage 密钥一次性迁移(保�
   const k = await ensureSettingsEncryptionKey({ dataDir: tmp, safeStorage: fakeSafeStorage });
   assert.equal(k, oldKey); // 迁移出旧密钥(存量 LLM Key 仍可解)
   const stored = await fsp.readFile(path.join(tmp, 'settings.key'), 'utf8');
-  assert.equal(stored.trim(), oldKey); // 落入稳定明文文件
+  assert.equal(stored.trim(), `toc-settings-key:v1:${oldKey}`); // 落入稳定文件 + 补 v1 前缀
+});
+
+test('ensureSettingsEncryptionKey 旧裸 base64 密钥被接受并补写 v1 前缀', async () => {
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'toc-key-legacy-'));
+  const raw = require('node:crypto').randomBytes(32).toString('base64');
+  await fsp.writeFile(path.join(tmp, 'settings.key'), raw); // 上一版无前缀写入
+  const k = await ensureSettingsEncryptionKey({ dataDir: tmp });
+  assert.equal(k, raw); // 接受旧密钥(不丢存量配置)
+  const stored = await fsp.readFile(path.join(tmp, 'settings.key'), 'utf8');
+  assert.equal(stored.trim(), `toc-settings-key:v1:${raw}`); // 自动补前缀
+});
+
+test('ensureSettingsEncryptionKey 在 settings.key 被污染/截断时进入恢复分支(不当作有效密钥)', async () => {
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'toc-key-corrupt-'));
+  await fsp.writeFile(path.join(tmp, 'settings.key'), 'garbage-not-a-key!!!'); // 污染内容
+  const k = await ensureSettingsEncryptionKey({ dataDir: tmp });
+  assert.notEqual(k, 'garbage-not-a-key!!!');
+  assert.match(k, /^[A-Za-z0-9+/]{32,}={0,2}$/); // 生成了新的合法密钥
+  const stored = await fsp.readFile(path.join(tmp, 'settings.key'), 'utf8');
+  assert.ok(stored.startsWith('toc-settings-key:v1:')); // 文件被重写为合法 v1 格式
 });

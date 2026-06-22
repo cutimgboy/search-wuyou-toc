@@ -245,6 +245,25 @@ async function ensureTocAppDirectories(paths) {
   ]);
 }
 
+// 密钥文件格式:带版本前缀,便于校验完整性——文件被截断/污染时不会被误当成有效密钥
+// (否则会让所有旧密文解不开、表现为"配置丢失")。
+const SETTINGS_KEY_FILE_PREFIX = 'toc-settings-key:v1:';
+const SETTINGS_KEY_VALUE_RE = /^[A-Za-z0-9+/]{32,}={0,2}$/;
+
+// 解析密钥文件内容:v1 前缀格式优先;无前缀但是合法 base64 视作旧版(我方上一版无前缀写入,
+// 需迁移);其余(空/截断/乱码)返回 null → 触发恢复分支。
+function parseSettingsKeyFileContent(raw) {
+  if (typeof raw !== 'string') return null;
+  const text = raw.trim();
+  if (!text) return null;
+  if (text.startsWith(SETTINGS_KEY_FILE_PREFIX)) {
+    const secret = text.slice(SETTINGS_KEY_FILE_PREFIX.length).trim();
+    return SETTINGS_KEY_VALUE_RE.test(secret) ? { secret, legacy: false } : null;
+  }
+  // 无前缀:可能是上一版写入的裸 base64 密钥;合法才接受(并标记需补写前缀)。
+  return SETTINGS_KEY_VALUE_RE.test(text) ? { secret: text, legacy: true } : null;
+}
+
 async function ensureSettingsEncryptionKey({
   safeStorage,
   dataDir,
@@ -252,14 +271,26 @@ async function ensureSettingsEncryptionKey({
   plainFileName = 'settings.key'
 } = {}) {
   const plainPath = path.join(dataDir, plainFileName);
+  const writeKeyFile = async (secret) => {
+    try {
+      await fs.writeFile(plainPath, `${SETTINGS_KEY_FILE_PREFIX}${secret}`, { mode: 0o600 });
+    } catch (error) {
+      console.warn(`[toc-app] 写入本地密钥失败(本次运行内仍可用): ${error.message}`);
+    }
+  };
 
-  // 1) 稳定明文密钥文件 = 唯一真相源:它随 userData 跨重装/更新保留,且【不依赖 safeStorage/代码签名身份】,
+  // 1) 稳定密钥文件 = 唯一真相源:随 userData 跨重装/更新保留,且【不依赖 safeStorage/代码签名身份】,
   //    因此不会因为重新打包/重签名而轮换 → 不会再丢用户已加密的 LLM Key。
   //    (本机单用户场景:密钥与它保护的 SQLite 同处 userData,加密的意义是"不裸明文"而非防本机攻击;
   //     待 App 正式签名+公证后,可改回 safeStorage 取得 Keychain 级保护。)
   try {
-    const existing = await fs.readFile(plainPath, 'utf8');
-    if (existing && existing.trim()) return existing.trim();
+    const parsed = parseSettingsKeyFileContent(await fs.readFile(plainPath, 'utf8'));
+    if (parsed) {
+      if (parsed.legacy) await writeKeyFile(parsed.secret); // 旧裸格式 → 补写 v1 前缀
+      return parsed.secret;
+    }
+    // 文件存在但内容非法(截断/污染):不当作有效密钥,落入下面的恢复分支(迁移或新建)。
+    console.warn('[toc-app] 本地密钥文件内容无效(可能被截断/污染),进入恢复分支');
   } catch (error) {
     if (error.code !== 'ENOENT') {
       console.warn(`[toc-app] 读取本地密钥失败: ${error.message}`);
@@ -267,7 +298,7 @@ async function ensureSettingsEncryptionKey({
   }
 
   // 2) 迁移老安装:此前用 safeStorage 密封过一把随机密钥(settings-key.safe)。趁它还能解开时
-  //    迁移到稳定明文文件,保住存量已加密的 LLM Key;解不开则只能新建(旧 LLM Key 需重填一次,
+  //    迁移到稳定密钥文件,保住存量已加密的 LLM Key;解不开则只能新建(旧 LLM Key 需重填一次,
   //    后端已降级不崩)。
   let migrated = null;
   if (safeStorage
@@ -283,11 +314,7 @@ async function ensureSettingsEncryptionKey({
   }
 
   const secret = migrated || crypto.randomBytes(32).toString('base64');
-  try {
-    await fs.writeFile(plainPath, secret, { mode: 0o600 });
-  } catch (error) {
-    console.warn(`[toc-app] 写入本地密钥失败(本次运行内仍可用): ${error.message}`);
-  }
+  await writeKeyFile(secret);
   return secret;
 }
 
