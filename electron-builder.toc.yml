@@ -63,4 +63,6 @@ linux:
   icon: build-resources/icon.png
   target:
     - AppImage
-publish: null
+publish:
+  provider: generic
+  url: "https://aihr-storage-br.oss-cn-beijing.aliyuncs.com/search-boss-toc/stable"

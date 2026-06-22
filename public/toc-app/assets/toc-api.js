@@ -17,9 +17,10 @@
   }
 
   async function api(path, options = {}) {
+    const { headers = {}, ...rest } = options;
     const res = await fetch(path, {
-      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-      ...options
+      ...rest,
+      headers: { 'Content-Type': 'application/json', ...headers }
     });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
@@ -3398,6 +3399,69 @@
     }
   }
 
+  let settingsUpdatePollTimer = null;
+  let settingsUpdateIntentToken = '';
+
+  function renderSettingsUpdateJob(job = null) {
+    const progress = $('#update-progress-wrap');
+    const bar = $('#update-bar');
+    const download = $('#download-update');
+    if (!job || !job.status) return false;
+
+    if (progress) progress.hidden = false;
+    const status = String(job.status || '');
+    const percent = Math.max(0, Math.min(100, Number(job.progress?.percent) || (status === 'running' ? 10 : 0)));
+    if (bar) bar.style.width = `${percent}%`;
+    setText('#update-progress-value', `${Math.round(percent)}%`);
+
+    if (['running', 'checking', 'downloading'].includes(status)) {
+      if (download) {
+        download.disabled = true;
+        download.textContent = '更新中…';
+      }
+      setInlineStatus('#update-status', 'busy', job.id ? `更新任务运行中 · ${job.id}` : '更新任务运行中');
+      setText('#update-progress-label', status === 'downloading' ? '正在下载更新…' : '正在准备更新…');
+      return true;
+    }
+    if (['downloaded', 'installing', 'succeeded'].includes(status)) {
+      if (bar) bar.style.width = '100%';
+      setText('#update-progress-value', '100%');
+      setText('#update-progress-label', status === 'installing' ? '正在安装，应用将自动重启…' : '更新已下载，准备安装…');
+      setInlineStatus('#update-status', 'ok', '更新已就绪');
+      if (download) {
+        download.disabled = true;
+        download.textContent = '等待重启…';
+      }
+      return status === 'installing';
+    }
+    if (status === 'failed') {
+      setInlineStatus('#update-status', 'warn', job.error || '更新失败，请稍后重试');
+      setText('#update-progress-label', job.error || '更新失败');
+      if (download) {
+        download.disabled = false;
+        download.textContent = '重试更新';
+      }
+    }
+    return false;
+  }
+
+  async function pollSettingsUpdateStatus() {
+    clearTimeout(settingsUpdatePollTimer);
+    try {
+      const status = await api('/api/toc/update/status');
+      settingsUpdateIntentToken = status.upgradeIntentToken || settingsUpdateIntentToken;
+      renderCurrentVersion(status.currentVersion);
+      if (status.latest?.updateAvailable) renderSettingsUpdateFound(status.latest);
+      const keepPolling = renderSettingsUpdateJob(status.job);
+      if (keepPolling) {
+        settingsUpdatePollTimer = setTimeout(pollSettingsUpdateStatus, 1500);
+      }
+    } catch (error) {
+      console.warn('[toc-api] update polling failed', error);
+      setInlineStatus('#update-status', 'warn', '更新状态暂不可用');
+    }
+  }
+
   function wireSettingsUpdates() {
     const check = $('#check-update');
     const download = $('#download-update');
@@ -3407,6 +3471,7 @@
 
     api('/api/toc/update/status')
       .then((status) => {
+        settingsUpdateIntentToken = status.upgradeIntentToken || settingsUpdateIntentToken;
         renderCurrentVersion(status.currentVersion);
         const latest = status.latest || {};
         if (latest.updateAvailable) {
@@ -3416,6 +3481,9 @@
           setInlineStatus('#update-status', 'warn', '更新通道未启用');
         } else {
           setInlineStatus('#update-status', 'ok', '可检查更新');
+        }
+        if (status.job && renderSettingsUpdateJob(status.job)) {
+          settingsUpdatePollTimer = setTimeout(pollSettingsUpdateStatus, 1500);
         }
       })
       .catch((error) => {
@@ -3465,13 +3533,14 @@
       try {
         const job = await api('/api/toc/update/start', {
           method: 'POST',
+          headers: {
+            'x-search-boss-upgrade-intent': 'confirm-online-upgrade',
+            'x-search-boss-upgrade-token': settingsUpdateIntentToken
+          },
           body: JSON.stringify({ version: targetVersion })
         });
-        setInlineStatus('#update-status', 'ok', `更新任务已启动${job.id ? ` · ${job.id}` : ''}`);
-        setText('#update-progress-label', '更新任务运行中，完成后按提示重启应用');
-        setText('#update-progress-value', '100%');
-        if (bar) bar.style.width = '100%';
-        download.textContent = '更新中…';
+        renderSettingsUpdateJob(job);
+        pollSettingsUpdateStatus();
       } catch (error) {
         console.warn('[toc-api] update start failed', error);
         setInlineStatus('#update-status', 'warn', '启动失败，请稍后重试');

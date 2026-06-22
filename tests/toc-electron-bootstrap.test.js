@@ -38,6 +38,7 @@ test('TOC desktop backend env enables SQLite and original BOSS CLI flow', () => 
   assert.equal(env.KEEP_ME, 'yes');
   assert.equal(env.DATABASE_URL, `sqlite:${path.join('/tmp/search-boss-user-data', 'data', 'search-boss-toc.sqlite')}`);
   assert.equal(env.PORT, '45871');
+  assert.equal(env.HOST, '127.0.0.1');
   assert.equal(env.AGENT_TOKEN, 'agent-token');
   assert.equal(env.BOSS_CLI_ENABLED, 'true');
   assert.equal(env.SOURCE_LOOP_ENABLED, 'true');
@@ -50,6 +51,38 @@ test('TOC desktop backend env enables SQLite and original BOSS CLI flow', () => 
   assert.equal(env.FOLLOWUP_IMAGE_ROOT, path.join('/tmp/search-boss-user-data', 'followup-images'));
   // 简历必须落 userData 可写目录,否则打包后 mkdir 落进 app.asar 报 ENOTDIR
   assert.equal(env.RESUMES_ROOT, path.join('/tmp/search-boss-user-data', 'resumes'));
+});
+
+test('TOC desktop backend env enables self-upgrade only through the Electron bridge and scrubs OSS secrets', () => {
+  const env = buildBackendEnv({
+    baseEnv: {
+      OSS_ACCESS_KEY_ID: 'should-not-leak',
+      OSS_ACCESS_KEY_SECRET: 'should-not-leak',
+      ALIYUN_OSS_ACCESS_KEY_ID: 'should-not-leak',
+      UPDATE_CHANNEL: 'stable'
+    },
+    paths: buildTocAppPaths({ userDataPath: '/tmp/search-boss-user-data', repoRoot: '/repo/search-boss' }),
+    port: 45871,
+    agentToken: 'agent-token',
+    bossCdpEndpoint: 'http://127.0.0.1:9223',
+    appVersion: '1.2.3',
+    updateCheckUrl: 'https://updates.example.com/toc/stable/mac/arm64',
+    updateBridge: {
+      enabled: true,
+      url: 'http://127.0.0.1:54321',
+      token: 'bridge-token'
+    }
+  });
+
+  assert.equal(env.SELF_UPGRADE_ENABLED, 'true');
+  assert.equal(env.APP_VERSION, '1.2.3');
+  assert.equal(env.UPDATE_CHECK_URL, 'https://updates.example.com/toc/stable/mac/arm64');
+  assert.equal(env.UPDATE_CHANNEL, 'stable');
+  assert.equal(env.TOC_ELECTRON_UPDATE_BRIDGE_URL, 'http://127.0.0.1:54321');
+  assert.equal(env.TOC_ELECTRON_UPDATE_BRIDGE_TOKEN, 'bridge-token');
+  assert.equal(Object.hasOwn(env, 'OSS_ACCESS_KEY_ID'), false);
+  assert.equal(Object.hasOwn(env, 'OSS_ACCESS_KEY_SECRET'), false);
+  assert.equal(Object.hasOwn(env, 'ALIYUN_OSS_ACCESS_KEY_ID'), false);
 });
 
 test('TOC desktop spawn options run existing server entry as Node even inside Electron', () => {

@@ -145,6 +145,8 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     channel: config.updateChannel || 'stable',
     updateCheckUrl: config.updateCheckUrl,
     enabled: config.selfUpgradeEnabled === true,
+    electronUpdateBridgeUrl: config.electronUpdateBridgeUrl,
+    electronUpdateBridgeToken: config.electronUpdateBridgeToken,
     clientContextProvider: () => buildUpdateClientContext(licenseService)
   });
   const followupImageStore = services.followupImageStore || new JobFollowupImageStore({

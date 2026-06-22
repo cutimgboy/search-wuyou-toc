@@ -79,6 +79,190 @@ test('Electron main creates a secure BrowserWindow and loads local TOC URL after
   assert.equal(ensureChromeCall[1].bossCdpEndpoint, 'http://127.0.0.1:9223');
 });
 
+test('Electron main exposes an authenticated updater bridge to the backend when a feed is configured', async () => {
+  const calls = [];
+  const fakeWindow = {
+    loadURL: async (url) => calls.push(['loadURL', url]),
+    once(event, handler) { if (event === 'ready-to-show') handler(); },
+    show() {},
+    setMenu() {},
+    setAutoHideMenuBar() {},
+    on() {}
+  };
+  class FakeBrowserWindow {
+    constructor() { return fakeWindow; }
+  }
+  const fakeElectron = {
+    app: {
+      isPackaged: true,
+      getVersion: () => '1.2.3',
+      getPath: () => '/tmp/toc-user-data',
+      whenReady: async () => {},
+      on: (event) => calls.push(['app.on', event]),
+      quit: () => {}
+    },
+    BrowserWindow: FakeBrowserWindow,
+    Menu: { setApplicationMenu: () => {} }
+  };
+  const spawned = [];
+  const main = createTocElectronMain({
+    electron: fakeElectron,
+    repoRoot: '/repo/search-boss',
+    port: 45683,
+    updateFeedUrl: 'https://updates.example.com/toc/stable/mac/arm64',
+    updateChannel: 'stable',
+    createUpdaterBridgeServer: async (options) => {
+      calls.push(['createUpdaterBridgeServer', options.feedUrl, options.channel, options.currentVersion]);
+      return {
+        enabled: true,
+        url: 'http://127.0.0.1:54321',
+        token: 'bridge-token',
+        close: async () => calls.push(['bridge.close'])
+      };
+    },
+    ensureChrome: async () => {},
+    spawnBackend: async (spawnOptions) => { spawned.push(spawnOptions); return { kill: () => calls.push(['kill']) }; },
+    waitForBackend: async () => {}
+  });
+
+  await main.start();
+  main.stopBackend();
+
+  assert.deepEqual(calls.find((entry) => entry[0] === 'createUpdaterBridgeServer'), [
+    'createUpdaterBridgeServer',
+    'https://updates.example.com/toc/stable/mac/arm64',
+    'stable',
+    '1.2.3'
+  ]);
+  assert.equal(spawned[0].options.env.SELF_UPGRADE_ENABLED, 'true');
+  assert.equal(spawned[0].options.env.APP_VERSION, '1.2.3');
+  assert.equal(spawned[0].options.env.UPDATE_CHECK_URL, 'https://updates.example.com/toc/stable/mac/arm64');
+  assert.equal(spawned[0].options.env.TOC_ELECTRON_UPDATE_BRIDGE_URL, 'http://127.0.0.1:54321');
+  assert.equal(spawned[0].options.env.TOC_ELECTRON_UPDATE_BRIDGE_TOKEN, 'bridge-token');
+  assert.ok(calls.some((entry) => entry[0] === 'bridge.close'));
+});
+
+test('Electron main uses the baked OSS update feed for normally launched packaged apps', async () => {
+  const calls = [];
+  const fakeWindow = {
+    loadURL: async () => {},
+    once(event, handler) { if (event === 'ready-to-show') handler(); },
+    show() {},
+    setMenu() {},
+    setAutoHideMenuBar() {},
+    on() {}
+  };
+  class FakeBrowserWindow {
+    constructor() { return fakeWindow; }
+  }
+  const fakeElectron = {
+    app: {
+      isPackaged: true,
+      getVersion: () => '1.2.3',
+      getPath: () => '/tmp/toc-user-data',
+      whenReady: async () => {},
+      on: () => {},
+      quit: () => {}
+    },
+    BrowserWindow: FakeBrowserWindow,
+    Menu: { setApplicationMenu: () => {} }
+  };
+  const main = createTocElectronMain({
+    electron: fakeElectron,
+    repoRoot: '/repo/search-boss',
+    port: 45684,
+    createUpdaterBridgeServer: async (options) => {
+      calls.push(['createUpdaterBridgeServer', options.feedUrl]);
+      return {
+        enabled: true,
+        url: 'http://127.0.0.1:54321',
+        token: 'bridge-token',
+        close() {}
+      };
+    },
+    resolveUpdateSigningConfig: () => ({ enabled: false }),
+    ensureChrome: async () => {},
+    spawnBackend: async () => ({ kill() {} }),
+    waitForBackend: async () => {}
+  });
+
+  await main.start();
+
+  assert.deepEqual(calls.find((entry) => entry[0] === 'createUpdaterBridgeServer'), [
+    'createUpdaterBridgeServer',
+    'https://aihr-storage-br.oss-cn-beijing.aliyuncs.com/search-boss-toc/stable'
+  ]);
+});
+
+test('Electron main can feed updater through a local signed OSS proxy', async () => {
+  const calls = [];
+  const fakeWindow = {
+    loadURL: async () => {},
+    once(event, handler) { if (event === 'ready-to-show') handler(); },
+    show() {},
+    setMenu() {},
+    setAutoHideMenuBar() {},
+    on() {}
+  };
+  class FakeBrowserWindow {
+    constructor() { return fakeWindow; }
+  }
+  const fakeElectron = {
+    app: {
+      isPackaged: true,
+      getVersion: () => '1.2.3',
+      getPath: () => '/tmp/toc-user-data',
+      whenReady: async () => {},
+      on: () => {},
+      quit: () => {}
+    },
+    BrowserWindow: FakeBrowserWindow,
+    Menu: { setApplicationMenu: () => {} }
+  };
+
+  const main = createTocElectronMain({
+    electron: fakeElectron,
+    repoRoot: '/repo/search-boss',
+    port: 45685,
+    resolveUpdateSigningConfig: () => ({
+      enabled: true,
+      prefix: 'search-boss-toc/stable'
+    }),
+    createOssUpdateFeedServer: async (options) => {
+      calls.push(['createOssUpdateFeedServer', options.prefix]);
+      return {
+        url: 'http://127.0.0.1:54322/feed-token',
+        close: async () => calls.push(['signed-feed.close'])
+      };
+    },
+    createUpdaterBridgeServer: async (options) => {
+      calls.push(['createUpdaterBridgeServer', options.feedUrl]);
+      return {
+        enabled: true,
+        url: 'http://127.0.0.1:54321',
+        token: 'bridge-token',
+        close: async () => calls.push(['bridge.close'])
+      };
+    },
+    ensureChrome: async () => {},
+    spawnBackend: async () => ({ kill() {} }),
+    waitForBackend: async () => {}
+  });
+
+  await main.start();
+  main.stopBackend();
+
+  assert.deepEqual(calls.find((entry) => entry[0] === 'createOssUpdateFeedServer'), [
+    'createOssUpdateFeedServer',
+    'search-boss-toc/stable'
+  ]);
+  assert.deepEqual(calls.find((entry) => entry[0] === 'createUpdaterBridgeServer'), [
+    'createUpdaterBridgeServer',
+    'http://127.0.0.1:54322/feed-token'
+  ]);
+  assert.ok(calls.some((entry) => entry[0] === 'signed-feed.close'));
+});
+
 test('Electron main does not block the app window on Chrome startup', async () => {
   const calls = [];
   let finishChrome;

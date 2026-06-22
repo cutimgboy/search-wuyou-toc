@@ -31,12 +31,16 @@ function buildBackendEnv({
   paths,
   port = DEFAULT_BACKEND_PORT,
   agentToken = createAgentToken(),
-  bossCdpEndpoint = DEFAULT_BOSS_CDP_ENDPOINT
+  bossCdpEndpoint = DEFAULT_BOSS_CDP_ENDPOINT,
+  appVersion = '',
+  updateCheckUrl = '',
+  updateBridge = null
 } = {}) {
   if (!paths) throw new Error('paths is required');
-  return {
-    ...baseEnv,
+  const env = {
+    ...scrubBackendBaseEnv(baseEnv),
     PORT: String(port),
+    HOST: '127.0.0.1',
     DATABASE_URL: `sqlite:${paths.sqlitePath}`,
     AGENT_TOKEN: agentToken,
     BOSS_CLI_ENABLED: 'true',
@@ -50,8 +54,33 @@ function buildBackendEnv({
     FOLLOWUP_IMAGE_ROOT: paths.followupImageRoot,
     RESUMES_ROOT: paths.resumesRoot,
     ENABLE_TUNNEL_SUBSYSTEM: 'false',
-    SELF_UPGRADE_ENABLED: 'false'
+    SELF_UPGRADE_ENABLED: updateBridge?.enabled ? 'true' : 'false'
   };
+  if (appVersion) env.APP_VERSION = String(appVersion);
+  if (updateCheckUrl) env.UPDATE_CHECK_URL = String(updateCheckUrl);
+  if (updateBridge?.url && updateBridge?.token) {
+    env.TOC_ELECTRON_UPDATE_BRIDGE_URL = updateBridge.url;
+    env.TOC_ELECTRON_UPDATE_BRIDGE_TOKEN = updateBridge.token;
+  }
+  return env;
+}
+
+function scrubBackendBaseEnv(baseEnv = {}) {
+  const env = { ...baseEnv };
+  [
+    'OSS_ACCESS_KEY_ID',
+    'OSS_ACCESS_KEY_SECRET',
+    'OSS_SESSION_TOKEN',
+    'ALIYUN_OSS_ACCESS_KEY_ID',
+    'ALIYUN_OSS_ACCESS_KEY_SECRET',
+    'ALIYUN_OSS_SESSION_TOKEN',
+    'ALIBABA_CLOUD_ACCESS_KEY_ID',
+    'ALIBABA_CLOUD_ACCESS_KEY_SECRET',
+    'ALIBABA_CLOUD_SECURITY_TOKEN'
+  ].forEach((key) => {
+    delete env[key];
+  });
+  return env;
 }
 
 function buildBackendSpawnOptions({ paths, env } = {}) {

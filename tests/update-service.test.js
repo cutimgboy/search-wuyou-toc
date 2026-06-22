@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
+const http = require('node:http');
 
 const {
   UpdateService,
@@ -22,6 +23,16 @@ async function waitForJobStatus(service, expectedStatus, timeoutMs = 5000) {
   }
   return status;
 }
+
+function listen(server) {
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      resolve(`http://127.0.0.1:${address.port}`);
+    });
+  });
+}
+ 
 
 test('assertSafeVersion rejects latest and unsafe version strings', () => {
   assert.equal(assertSafeVersion('1.2.3'), '1.2.3');
@@ -94,6 +105,75 @@ test('buildUpdateEnvironment passes manifest image details to install script', (
     UPDATE_IMAGE_REF: 'registry.example.com/search-boss:1.2.0',
     UPDATE_IMAGE_DIGEST: 'sha256:def'
   });
+});
+
+test('UpdateService delegates packaged Electron updates to the local bridge', async () => {
+  const calls = [];
+  const server = http.createServer((req, res) => {
+    calls.push({
+      method: req.method,
+      url: req.url,
+      token: req.headers['x-search-boss-update-token']
+    });
+    let raw = '';
+    req.on('data', (chunk) => { raw += chunk; });
+    req.on('end', () => {
+      res.setHeader('content-type', 'application/json');
+      if (req.headers['x-search-boss-update-token'] !== 'bridge-token') {
+        res.statusCode = 401;
+        res.end(JSON.stringify({ error: 'unauthorized' }));
+        return;
+      }
+      if (req.method === 'GET' && req.url === '/status') {
+        res.end(JSON.stringify({
+          currentVersion: '1.0.0',
+          selfUpgradeEnabled: true,
+          readiness: { ready: true, blockers: [] },
+          job: null
+        }));
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/check') {
+        res.end(JSON.stringify({
+          version: '1.1.0',
+          updateAvailable: true,
+          checkedAt: '2026-06-22T08:00:00.000Z'
+        }));
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/start') {
+        const body = JSON.parse(raw || '{}');
+        res.statusCode = 202;
+        res.end(JSON.stringify({ id: 'electron-update-1', status: 'running', targetVersion: body.version }));
+        return;
+      }
+      res.statusCode = 404;
+      res.end(JSON.stringify({ error: 'not_found' }));
+    });
+  });
+  const bridgeUrl = await listen(server);
+  const service = new UpdateService({
+    currentVersion: '1.0.0',
+    electronUpdateBridgeUrl: bridgeUrl,
+    electronUpdateBridgeToken: 'bridge-token'
+  });
+
+  try {
+    const status = await service.getStatus();
+    const latest = await service.checkForUpdate();
+    const job = await service.startOnlineUpgrade('1.1.0');
+
+    assert.equal(status.selfUpgradeEnabled, true);
+    assert.equal(latest.version, '1.1.0');
+    assert.equal(job.targetVersion, '1.1.0');
+    assert.deepEqual(calls.map((call) => [call.method, call.url, call.token]), [
+      ['GET', '/status', 'bridge-token'],
+      ['POST', '/check', 'bridge-token'],
+      ['POST', '/start', 'bridge-token']
+    ]);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
 test('UpdateService startOnlineUpgrade is gated and spawns only install update with a safe version', async () => {

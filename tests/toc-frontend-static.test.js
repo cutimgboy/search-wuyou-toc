@@ -1677,8 +1677,15 @@ test('TOC settings update controls call real local update endpoints', () => {
   assert.ok(settingsSection.includes("/api/toc/update/status"));
   assert.ok(settingsSection.includes("/api/toc/update/check"));
   assert.ok(settingsSection.includes("/api/toc/update/start"));
+  assert.ok(settingsSection.includes('x-search-boss-upgrade-intent'));
+  assert.ok(settingsSection.includes('confirm-online-upgrade'));
+  assert.ok(settingsSection.includes('x-search-boss-upgrade-token'));
+  assert.ok(settingsSection.includes('upgradeIntentToken'));
   assert.ok(settingsSection.includes('event.stopImmediatePropagation();'));
   assert.ok(settingsSection.includes('capture: true'));
+  assert.ok(settingsSection.includes('pollSettingsUpdateStatus'));
+  assert.ok(settingsSection.includes('renderSettingsUpdateJob'));
+  assert.doesNotMatch(settingsSection, /更新任务已启动[\\s\\S]{0,400}update-progress-value', '100%'/);
 });
 
 test('TOC settings LLM test button calls the real local LLM test endpoint', () => {

@@ -159,12 +159,17 @@ function startTocPlanTicker() {
     }
   }
 
-  app.listen(port, () => {
-    console.log(`search-boss listening on ${port}`);
+  const onListening = () => {
+    console.log(`search-boss listening on ${config.host ? `${config.host}:` : ''}${port}`);
     // ToC 单机:只跑 TOC 计划 ticker;toB 的 scheduler/多实例浏览器健康检查已随 PG 移除。
     console.log('[startup] TOC SQLite mode');
     startTocPlanTicker();
-  });
+  };
+  if (config.host) {
+    app.listen(port, config.host, onListening);
+  } else {
+    app.listen(port, onListening);
+  }
 }
 
 module.exports = { start };

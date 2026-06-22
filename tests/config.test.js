@@ -10,6 +10,7 @@ const repoRoot = path.resolve(__dirname, '..');
 test('buildConfig reads required runtime settings from env without machine defaults', () => {
   const runtimeEnv = {
     PORT: '4010',
+    HOST: '127.0.0.1',
     DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
     AGENT_TOKEN: 'windows-agent-token',
     BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9333',
@@ -22,6 +23,7 @@ test('buildConfig reads required runtime settings from env without machine defau
   const config = buildConfig(runtimeEnv);
 
   assert.equal(config.port, 4010);
+  assert.equal(config.host, '127.0.0.1');
   assert.equal(config.databaseUrl, runtimeEnv.DATABASE_URL);
   assert.equal(config.agentToken, runtimeEnv.AGENT_TOKEN);
   assert.equal(Object.hasOwn(config, 'nanobotConfigPath'), false);
@@ -178,7 +180,9 @@ test('buildConfig reads optional product update settings for page upgrade center
     APP_VERSION: '1.2.3',
     UPDATE_CHANNEL: 'beta',
     UPDATE_CHECK_URL: 'https://updates.example.com/search-boss',
-    SELF_UPGRADE_ENABLED: 'true'
+    SELF_UPGRADE_ENABLED: 'true',
+    TOC_ELECTRON_UPDATE_BRIDGE_URL: 'http://127.0.0.1:54321',
+    TOC_ELECTRON_UPDATE_BRIDGE_TOKEN: 'bridge-token'
   };
 
   const config = buildConfig(runtimeEnv);
@@ -187,6 +191,8 @@ test('buildConfig reads optional product update settings for page upgrade center
   assert.equal(config.updateChannel, 'beta');
   assert.equal(config.updateCheckUrl, 'https://updates.example.com/search-boss');
   assert.equal(config.selfUpgradeEnabled, true);
+  assert.equal(config.electronUpdateBridgeUrl, 'http://127.0.0.1:54321');
+  assert.equal(config.electronUpdateBridgeToken, 'bridge-token');
 });
 
 
