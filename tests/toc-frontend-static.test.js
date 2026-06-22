@@ -1420,15 +1420,6 @@ test('TOC jobs config modal hydrates saved follow-up actions from job detail sou
   assert.ok(jobsPage.includes('data-value="exchange_wechat"'));
 });
 
-test('main job detail sourcing UI parses SQLite JSON string customization before rendering', () => {
-  const appScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/app.js'), 'utf8');
-  const normalizeSection = appScript.slice(appScript.indexOf('function normalizeSourcingForUI'), appScript.indexOf('function toggleJobSourcingInteractionType'));
-
-  assert.ok(normalizeSection.includes("typeof raw === 'string'"));
-  assert.ok(normalizeSection.includes('JSON.parse(raw)'));
-  assert.ok(normalizeSection.includes('src.interactionTypes'));
-});
-
 test('TOC logs page stop run calls the real run stop API instead of prototype stopping', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const logsSection = apiScript.slice(apiScript.indexOf('async function hydrateLogs'), apiScript.indexOf('async function boot'));

@@ -246,37 +246,8 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
   app.use('/api/license', createLicenseRouter({ services, pool, config, licenseService, isSetupComplete }));
 
-  if (pool) {
-    app.use(async (req, _res, next) => {
-      if (req.path.startsWith('/api/')
-        || req.path.startsWith('/toc-app/')
-        || req.path === '/setup.html'
-        || req.path === '/health'
-        || req.path.endsWith('.css')
-        || req.path.endsWith('.js')
-        || req.path.endsWith('.png')
-        || req.path.endsWith('.ico')) {
-        return next();
-      }
-      if (!(await isSetupComplete())) {
-        return _res.redirect('setup.html');
-      }
-      next();
-    });
-  }
-
-  if (pool) {
-    const gatedEntryPaths = new Set(['/', '/index.html', '/app.js']);
-    app.use((req, res, next) => {
-      if (!gatedEntryPaths.has(req.path)) return next();
-      if (req.user) return next();
-      if (req.path === '/app.js') {
-        res.status(401).type('application/javascript').send('// unauthorized');
-        return;
-      }
-      res.redirect('login.html');
-    });
-  }
+  // 旧 toB web 管理台(public/index.html SPA + setup/login 重定向门控)已移除;
+  // toC 由 Electron 直接加载 /toc-app/pages/*,无需 web 入口门控。
 
   app.use(express.static(path.join(REPO_ROOT, 'public'), { maxAge: 0, etag: false }));
 

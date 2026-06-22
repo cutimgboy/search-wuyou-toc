@@ -8,9 +8,6 @@ files:
   - src/**
   - public/toc-app/**
   - scripts/boss-cli.js
-  - public/automation-schedule-ux.js
-  - public/candidate-ui-helpers.js
-  - public/job-ui-helpers.js
   - public/china-cities.js
   - public/city-match-helper.js
   - node_modules/**
