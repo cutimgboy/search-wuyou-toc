@@ -3212,6 +3212,7 @@
     wireSettingsBrowserDownload();
     wireSettingsBossUnbind();
     wireSettingsUpdates();
+    renderChangelog();
     wireSettingsLlmTest();
     wireSettingsDataUpload();
     wireSettingsCandidateExport();
@@ -3365,6 +3366,36 @@
     }
     el.textContent = normalized.startsWith('v') ? normalized : `v${normalized}`;
     el.hidden = false;
+  }
+
+  async function renderChangelog() {
+    const list = $('#changelog-list');
+    if (!list) return;
+    try {
+      // 静态文件,随发布包一起打包(public/toc-app/changelog.json),无需鉴权
+      const res = await fetch('/toc-app/changelog.json', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const releases = Array.isArray(data.releases) ? data.releases : [];
+      if (!releases.length) {
+        list.innerHTML = '<li class="set-desc">暂无更新记录</li>';
+        return;
+      }
+      list.innerHTML = releases.map((rel) => {
+        const ver = String(rel.version || '').trim();
+        const verLabel = ver ? (ver.startsWith('v') ? ver : `v${ver}`) : '';
+        const date = String(rel.date || '').trim();
+        const items = Array.isArray(rel.items) ? rel.items : [];
+        const itemsHtml = items.map((it) => `<li>${html(it)}</li>`).join('');
+        return `<li>
+          <div class="cl-ver">${html(verLabel)}${date ? ` <span class="cl-date">${html(date)}</span>` : ''}</div>
+          ${itemsHtml ? `<ul class="cl-items">${itemsHtml}</ul>` : ''}
+        </li>`;
+      }).join('');
+    } catch (error) {
+      console.warn('[toc-api] changelog load failed', error);
+      list.innerHTML = '<li class="set-desc">更新记录暂不可用</li>';
+    }
   }
 
   function wireSettingsUpdates() {

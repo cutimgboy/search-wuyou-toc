@@ -6,6 +6,7 @@
     "start": "node src/server.js",
     "restart": "bash scripts/restart.sh",
     "test": "node --test",
+    "version": "node scripts/stamp-changelog.js && git add public/toc-app/changelog.json",
     "test:push": "node --test tests/compute-use-push-service.test.js tests/portal-ingest-push-service.test.js tests/toc-push-settings-store.test.js",
     "test:toc": "node --test tests/toc-*.test.js",
     "test:loops": "node --test tests/source-loop-service.test.js tests/source-loop-list-prefilter.test.js tests/source-loop-ai-filter.test.js tests/source-loop-tag-filter.test.js tests/source-loop-resume-keyword-filter.test.js tests/followup-loop-service.test.js tests/reconcile-loop-service.test.js tests/plan-dispatcher-service.test.js",
