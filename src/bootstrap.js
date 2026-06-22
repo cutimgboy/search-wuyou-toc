@@ -140,8 +140,15 @@ function startTocPlanTicker() {
 
 
   await ensureDatabaseSchema(pool);
-  await upsertTocPushSettingsFromConfig({ pool, config, settingsCodec });
-  await reloadTocPushSettings();
+
+  // 推送/敏感配置初始化失败(典型:加密密钥变化导致旧密文解不开)不得阻断后端监听——
+  // 降级为"未配置",保证 App 始终能打开,用户可进设置重配,而非静默闪退。
+  try {
+    await upsertTocPushSettingsFromConfig({ pool, config, settingsCodec });
+    await reloadTocPushSettings();
+  } catch (err) {
+    console.error(`[startup] 推送设置初始化失败,降级为未配置: ${err.message}`);
+  }
 
 
   if (config.chromeAutoStart) {

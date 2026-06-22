@@ -22,4 +22,7 @@ start({
   sourceLoopService,
   settingsCodec,
   reloadTocPushSettings
+}).catch((err) => {
+  // 安全网:启动副作用抛错不应变成未捕获 Promise 拒绝而静默退出。
+  console.error('[startup] 后端启动失败:', err && err.stack ? err.stack : err);
 });

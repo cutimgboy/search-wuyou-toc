@@ -469,7 +469,14 @@ function encodeStoredSetting(key, value, codec = createSecureSettingsCodec()) {
 function decodeStoredSecret(key, value, codec = createSecureSettingsCodec()) {
   const decoded = decodeStoredSetting(value);
   if (codec && typeof codec.decrypt === 'function') {
-    return codec.decrypt(key, decoded);
+    try {
+      return codec.decrypt(key, decoded);
+    } catch (error) {
+      // 加密密钥轮换/损坏导致旧密文解不开时,降级为"未配置"而非让启动崩溃。
+      // (典型诱因:macOS safeStorage 因代码签名身份变化解不开 settings-key.safe → 密钥被换。)
+      console.warn(`[startup] 无法解密本地配置 ${key}(密钥可能已变),按未配置处理: ${error.message}`);
+      return null;
+    }
   }
   return decoded;
 }

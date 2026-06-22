@@ -257,16 +257,35 @@ async function ensureSettingsEncryptionKey({
     return '';
   }
   const filePath = path.join(dataDir, fileName);
+  let sealed = null;
   try {
-    const sealed = await fs.readFile(filePath);
-    const value = safeStorage.decryptString(sealed);
-    if (typeof value === 'string' && value.trim()) return value;
-  } catch (_error) {
-    // First launch or unreadable legacy key: create a fresh protected key.
+    sealed = await fs.readFile(filePath);
+  } catch (error) {
+    // 文件不存在 = 首次启动,属正常,静默新建即可;其它读错才告警。
+    if (error.code !== 'ENOENT') {
+      console.warn(`[toc-app] 读取本地加密密钥失败: ${error.message}`);
+    }
+  }
+  if (sealed) {
+    try {
+      const value = safeStorage.decryptString(sealed);
+      if (typeof value === 'string' && value.trim()) return value;
+    } catch (error) {
+      // 文件存在但【解封失败】:macOS safeStorage 由 Keychain 支撑、与代码签名身份绑定,
+      // 重装/更新/重新签名导致身份变化时旧密钥就解不开。此前用旧密钥加密的配置将无法恢复
+      // (后端已按"未配置"降级,App 仍能打开、用户可重新填写)。这里【不静默丢弃】:先把
+      // 无法解封的旧密钥备份留痕(若将来签名身份恢复可人工找回),再换新密钥以保证配置可继续保存。
+      console.warn(`[toc-app] 本地加密密钥无法解封(代码签名身份可能已变),将重置密钥;原加密配置需重新填写: ${error.message}`);
+      try {
+        await fs.writeFile(`${filePath}.unreadable.bak`, sealed);
+      } catch (_backupError) {
+        // 备份失败不阻断启动。
+      }
+    }
   }
   const secret = crypto.randomBytes(32).toString('base64');
-  const sealed = safeStorage.encryptString(secret);
-  await fs.writeFile(filePath, sealed);
+  const resealed = safeStorage.encryptString(secret);
+  await fs.writeFile(filePath, resealed);
   return secret;
 }
 

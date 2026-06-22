@@ -37,7 +37,14 @@ function decodeSettingValue(key, value, settingsCodec) {
     decoded = value;
   }
   if (settingsCodec && typeof settingsCodec.decrypt === 'function') {
-    return settingsCodec.decrypt(key, decoded);
+    try {
+      return settingsCodec.decrypt(key, decoded);
+    } catch (error) {
+      // 加密密钥轮换/损坏导致旧密文解不开时,降级为 null(未配置),
+      // 避免启动期推送设置热重载抛错让后端崩溃、App 打不开。
+      console.warn(`[settings] 无法解密 ${key}(密钥可能已变),按未配置处理: ${error.message}`);
+      return null;
+    }
   }
   return decoded;
 }
