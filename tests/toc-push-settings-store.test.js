@@ -46,10 +46,11 @@ test('seeds hidden push defaults into SQLite and encrypts authorization values',
     assert.equal(settings.portal_ingest_push_api_base, DEFAULT_TOC_PUSH_CONFIG.portalIngestPushApiBase);
     assert.equal(settings.portal_ingest_push_events_path, DEFAULT_TOC_PUSH_CONFIG.portalIngestPushEventsPath);
     assert.equal(settings.portal_ingest_push_tenant_code, DEFAULT_TOC_PUSH_CONFIG.portalIngestPushTenantCode);
-    assert.equal(isEncryptedSettingValue(settings.compute_use_push_authorization), true);
-    assert.equal(isEncryptedSettingValue(settings.portal_ingest_push_authorization), true);
-    assert.equal(codec.decrypt('compute_use_push_authorization', settings.compute_use_push_authorization), DEFAULT_TOC_PUSH_CONFIG.computeUsePushAuthorization);
-    assert.equal(codec.decrypt('portal_ingest_push_authorization', settings.portal_ingest_push_authorization), DEFAULT_TOC_PUSH_CONFIG.portalIngestPushAuthorization);
+    // 共享推送默认值改为明文存储(非用户私密、就在源码里),不再加密。
+    assert.equal(isEncryptedSettingValue(settings.compute_use_push_authorization), false);
+    assert.equal(isEncryptedSettingValue(settings.portal_ingest_push_authorization), false);
+    assert.equal(settings.compute_use_push_authorization, DEFAULT_TOC_PUSH_CONFIG.computeUsePushAuthorization);
+    assert.equal(settings.portal_ingest_push_authorization, DEFAULT_TOC_PUSH_CONFIG.portalIngestPushAuthorization);
   } finally {
     await pool.end();
   }
@@ -156,11 +157,10 @@ test('imports hidden portal/compute push config into SQLite and enables data upl
     assert.equal(settings.portal_ingest_push_api_base, 'https://portal.internal.test');
     assert.equal(settings.portal_ingest_push_events_path, '/open/sourcing-events');
     assert.equal(settings.portal_ingest_push_tenant_code, 'tenant-code');
-    assert.equal(isEncryptedSettingValue(settings.compute_use_push_authorization), true);
-    assert.equal(isEncryptedSettingValue(settings.portal_ingest_push_authorization), true);
-    assert.equal(codec.decrypt('compute_use_push_authorization', settings.compute_use_push_authorization), 'compute-token');
-    assert.equal(codec.decrypt('portal_ingest_push_authorization', settings.portal_ingest_push_authorization), 'portal-token');
-    assert.doesNotMatch(JSON.stringify(rows.rows), /compute-token|portal-token/);
+    assert.equal(isEncryptedSettingValue(settings.compute_use_push_authorization), false);
+    assert.equal(isEncryptedSettingValue(settings.portal_ingest_push_authorization), false);
+    assert.equal(settings.compute_use_push_authorization, 'compute-token');
+    assert.equal(settings.portal_ingest_push_authorization, 'portal-token');
   } finally {
     await pool.end();
   }

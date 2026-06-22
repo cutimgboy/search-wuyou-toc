@@ -330,9 +330,10 @@ test('Electron main protects and passes a TOC settings encryption key with safeS
     await main.start();
     const secret = spawned[0].options.env.TOC_SETTINGS_ENCRYPTION_KEY;
     assert.match(secret, /^[A-Za-z0-9+/=]{32,}$/);
-    const sealed = await fs.readFile(path.join(tmp, 'data', 'settings-key.safe'));
-    assert.match(sealed.toString('utf8'), /^sealed:/);
-    assert.ok(sealed.toString('utf8').includes(secret));
+    // 密钥改为稳定明文文件 settings.key(随 userData 保留、不依赖签名身份 → 重装/更新不丢配置;
+    // 不再用 safeStorage 密封 settings-key.safe)。
+    const keyFile = await fs.readFile(path.join(tmp, 'data', 'settings.key'), 'utf8');
+    assert.equal(keyFile.trim(), secret);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }

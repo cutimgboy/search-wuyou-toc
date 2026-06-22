@@ -1,10 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fsp = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 
 const { createSqlitePool } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
 const { createSecureSettingsCodec } = require('../src/services/secure-settings-codec');
 const { decodeSettingValue } = require('../src/services/app-settings-store');
+const { ensureSettingsEncryptionKey } = require('../src/toc-app/electron-main');
 
 // 回归:加密密钥轮换(典型诱因:macOS safeStorage 因代码签名身份变化解不开 settings-key.safe →
 // ensureSettingsEncryptionKey 换了新密钥)后,存量加密配置无法解密。后端启动期解密【必须降级为
@@ -14,13 +18,14 @@ const { decodeSettingValue } = require('../src/services/app-settings-store');
 test('decodeSettingValue 在密钥不匹配解密失败时降级为 null(不抛)', () => {
   const codecA = createSecureSettingsCodec({ secret: 'KEY_A' });
   const codecB = createSecureSettingsCodec({ secret: 'KEY_B_DIFFERENT' });
-  const storedWithA = JSON.stringify(codecA.encrypt('compute_use_push_authorization', 'Bearer real-AAA'));
+  // llm_api_key 是唯一仍加密的用户私密项
+  const storedWithA = JSON.stringify(codecA.encrypt('llm_api_key', 'sk-real-AAA'));
 
   // 用错误密钥(B)解 A 的密文:不抛、返回 null(按未配置处理)
-  assert.equal(decodeSettingValue('compute_use_push_authorization', storedWithA, codecB), null);
+  assert.equal(decodeSettingValue('llm_api_key', storedWithA, codecB), null);
 
   // 同密钥仍能正常解密(降级不影响正常路径)
-  assert.equal(decodeSettingValue('compute_use_push_authorization', storedWithA, codecA), 'Bearer real-AAA');
+  assert.equal(decodeSettingValue('llm_api_key', storedWithA, codecA), 'sk-real-AAA');
 });
 
 test('ensureDatabaseSchema 在存量加密配置无法解密时不崩溃(密钥轮换降级)', async () => {
@@ -42,4 +47,30 @@ test('ensureDatabaseSchema 在存量加密配置无法解密时不崩溃(密钥�
     else process.env.TOC_SETTINGS_ENCRYPTION_KEY = prev;
     await pool.end();
   }
+});
+
+test('ensureSettingsEncryptionKey 跨重复调用返回稳定密钥(模拟重装/更新不丢)', async () => {
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'toc-stable-key-'));
+  // 首次:生成并落到明文 settings.key
+  const k1 = await ensureSettingsEncryptionKey({ dataDir: tmp });
+  // 再次(模拟下次启动/重装后 userData 仍在):必须返回同一把密钥
+  const k2 = await ensureSettingsEncryptionKey({ dataDir: tmp });
+  assert.ok(k1 && k1.length >= 32);
+  assert.equal(k2, k1);
+  const stored = await fsp.readFile(path.join(tmp, 'settings.key'), 'utf8');
+  assert.equal(stored.trim(), k1);
+});
+
+test('ensureSettingsEncryptionKey 从旧 safeStorage 密钥一次性迁移(保住存量加密配置)', async () => {
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'toc-key-migrate-'));
+  const oldKey = 'legacy-sealed-key-AAAAAAAAAAAAAAAAAAAAAAAA';
+  await fsp.writeFile(path.join(tmp, 'settings-key.safe'), Buffer.from(`sealed:${oldKey}`));
+  const fakeSafeStorage = {
+    isEncryptionAvailable: () => true,
+    decryptString: (buf) => String(buf).replace(/^sealed:/, '')
+  };
+  const k = await ensureSettingsEncryptionKey({ dataDir: tmp, safeStorage: fakeSafeStorage });
+  assert.equal(k, oldKey); // 迁移出旧密钥(存量 LLM Key 仍可解)
+  const stored = await fsp.readFile(path.join(tmp, 'settings.key'), 'utf8');
+  assert.equal(stored.trim(), oldKey); // 落入稳定明文文件
 });

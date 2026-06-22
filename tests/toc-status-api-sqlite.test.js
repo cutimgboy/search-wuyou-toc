@@ -207,9 +207,9 @@ test('TOC upload settings expose only the user upload switch and encrypt hidden 
       'compute_use_push_authorization',
       'portal_ingest_push_authorization'
     ]);
-    assert.equal(isEncryptedSettingValue(JSON.parse(rows.rows[0].value)), true);
-    assert.equal(isEncryptedSettingValue(JSON.parse(rows.rows[1].value)), true);
-    assert.doesNotMatch(JSON.stringify(rows.rows), /compute-token|portal-token/);
+    // 推送凭证是源码内置的共享默认值,改为明文存储(仍从公开 /api/toc/settings 隐藏,见上面 200-201 断言)。
+    assert.equal(isEncryptedSettingValue(JSON.parse(rows.rows[0].value)), false);
+    assert.equal(isEncryptedSettingValue(JSON.parse(rows.rows[1].value)), false);
   } finally {
     await pool.end();
   }

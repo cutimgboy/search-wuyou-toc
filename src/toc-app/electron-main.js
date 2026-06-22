@@ -248,44 +248,46 @@ async function ensureTocAppDirectories(paths) {
 async function ensureSettingsEncryptionKey({
   safeStorage,
   dataDir,
-  fileName = 'settings-key.safe'
+  fileName = 'settings-key.safe',
+  plainFileName = 'settings.key'
 } = {}) {
-  if (!safeStorage || typeof safeStorage.encryptString !== 'function' || typeof safeStorage.decryptString !== 'function') {
-    return '';
-  }
-  if (typeof safeStorage.isEncryptionAvailable === 'function' && !safeStorage.isEncryptionAvailable()) {
-    return '';
-  }
-  const filePath = path.join(dataDir, fileName);
-  let sealed = null;
+  const plainPath = path.join(dataDir, plainFileName);
+
+  // 1) 稳定明文密钥文件 = 唯一真相源:它随 userData 跨重装/更新保留,且【不依赖 safeStorage/代码签名身份】,
+  //    因此不会因为重新打包/重签名而轮换 → 不会再丢用户已加密的 LLM Key。
+  //    (本机单用户场景:密钥与它保护的 SQLite 同处 userData,加密的意义是"不裸明文"而非防本机攻击;
+  //     待 App 正式签名+公证后,可改回 safeStorage 取得 Keychain 级保护。)
   try {
-    sealed = await fs.readFile(filePath);
+    const existing = await fs.readFile(plainPath, 'utf8');
+    if (existing && existing.trim()) return existing.trim();
   } catch (error) {
-    // 文件不存在 = 首次启动,属正常,静默新建即可;其它读错才告警。
     if (error.code !== 'ENOENT') {
-      console.warn(`[toc-app] 读取本地加密密钥失败: ${error.message}`);
+      console.warn(`[toc-app] 读取本地密钥失败: ${error.message}`);
     }
   }
-  if (sealed) {
+
+  // 2) 迁移老安装:此前用 safeStorage 密封过一把随机密钥(settings-key.safe)。趁它还能解开时
+  //    迁移到稳定明文文件,保住存量已加密的 LLM Key;解不开则只能新建(旧 LLM Key 需重填一次,
+  //    后端已降级不崩)。
+  let migrated = null;
+  if (safeStorage
+    && typeof safeStorage.decryptString === 'function'
+    && (typeof safeStorage.isEncryptionAvailable !== 'function' || safeStorage.isEncryptionAvailable())) {
     try {
+      const sealed = await fs.readFile(path.join(dataDir, fileName));
       const value = safeStorage.decryptString(sealed);
-      if (typeof value === 'string' && value.trim()) return value;
-    } catch (error) {
-      // 文件存在但【解封失败】:macOS safeStorage 由 Keychain 支撑、与代码签名身份绑定,
-      // 重装/更新/重新签名导致身份变化时旧密钥就解不开。此前用旧密钥加密的配置将无法恢复
-      // (后端已按"未配置"降级,App 仍能打开、用户可重新填写)。这里【不静默丢弃】:先把
-      // 无法解封的旧密钥备份留痕(若将来签名身份恢复可人工找回),再换新密钥以保证配置可继续保存。
-      console.warn(`[toc-app] 本地加密密钥无法解封(代码签名身份可能已变),将重置密钥;原加密配置需重新填写: ${error.message}`);
-      try {
-        await fs.writeFile(`${filePath}.unreadable.bak`, sealed);
-      } catch (_backupError) {
-        // 备份失败不阻断启动。
-      }
+      if (typeof value === 'string' && value.trim()) migrated = value.trim();
+    } catch (_error) {
+      // 旧密钥不存在或解不开:走新建。
     }
   }
-  const secret = crypto.randomBytes(32).toString('base64');
-  const resealed = safeStorage.encryptString(secret);
-  await fs.writeFile(filePath, resealed);
+
+  const secret = migrated || crypto.randomBytes(32).toString('base64');
+  try {
+    await fs.writeFile(plainPath, secret, { mode: 0o600 });
+  } catch (error) {
+    console.warn(`[toc-app] 写入本地密钥失败(本次运行内仍可用): ${error.message}`);
+  }
   return secret;
 }
 
