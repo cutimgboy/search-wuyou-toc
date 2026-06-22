@@ -23,7 +23,6 @@ test('buildConfig reads required runtime settings from env without machine defau
 
   assert.equal(config.port, 4010);
   assert.equal(config.databaseUrl, runtimeEnv.DATABASE_URL);
-  assert.equal(config.sourceDatabaseUrl, null);
   assert.equal(config.agentToken, runtimeEnv.AGENT_TOKEN);
   assert.equal(Object.hasOwn(config, 'nanobotConfigPath'), false);
   assert.equal(config.bossCdpEndpoint, runtimeEnv.BOSS_CDP_ENDPOINT);
@@ -259,7 +258,6 @@ test('loadConfig reads runtime settings from .env file when process env is empty
     envFilePath,
     [
       'DATABASE_URL=postgresql://coldxiangyu:coldxiangyu@127.0.0.1:5432/search_boss_ops_20260324',
-      'SOURCE_DATABASE_URL=postgresql://coldxiangyu:coldxiangyu@127.0.0.1:5432/search_boss_admin',
       'AGENT_TOKEN=search-boss-local-agent',
       'BOSS_CDP_ENDPOINT=http://127.0.0.1:9444',
       'BOSS_CDP_TARGET_URL_PREFIX=https://www.zhipin.com/web/chat/recommend',
@@ -276,10 +274,6 @@ test('loadConfig reads runtime settings from .env file when process env is empty
   assert.equal(
     config.databaseUrl,
     'postgresql://coldxiangyu:coldxiangyu@127.0.0.1:5432/search_boss_ops_20260324'
-  );
-  assert.equal(
-    config.sourceDatabaseUrl,
-    'postgresql://coldxiangyu:coldxiangyu@127.0.0.1:5432/search_boss_admin'
   );
   assert.equal(config.agentToken, 'search-boss-local-agent');
   assert.equal(Object.hasOwn(config, 'nanobotConfigPath'), false);

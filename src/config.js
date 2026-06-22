@@ -16,7 +16,6 @@ function buildConfig(env = process.env) {
   return {
     port: Number(env.PORT || 3000),
     databaseUrl,
-    sourceDatabaseUrl: readOptionalEnv(env, 'SOURCE_DATABASE_URL'),
     agentToken,
     licenseFile: readOptionalEnv(env, 'LICENSE_FILE'),
     licenseActivationServerUrl: readOptionalEnv(env, 'LICENSE_ACTIVATION_SERVER_URL'),
