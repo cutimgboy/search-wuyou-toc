@@ -1,71 +1,29 @@
-const { buildSchedulePrompt, buildSyncPrompt } = require('./prompt-contract-builder');
-
+// ToC 单机:run orchestrator 仅保留确定性 job sync(BossCli/CDP 直驱)。
+// toB 的 nanobot 调度(runSchedule)与 nanobot sync 兜底已随 nanobot 子系统移除。
 class RunOrchestrator {
   constructor({ agentService }) {
     this.agentService = agentService;
   }
 
-  async runSchedule({ runId, jobKey, mode }) {
-    if (!this.agentService.nanobotRunner) {
-      throw new Error('nanobot_runner_not_configured');
-    }
-
-    const deterministicContextPrompt = await this.agentService._buildDeterministicContextPrompt({ runId, jobKey, mode });
-    const needsJobContext = mode === 'source' || mode === 'followup' || mode === 'chat';
-    const jobContext = needsJobContext
-      ? await this.agentService._getJobNanobotContext(jobKey)
-      : {};
-    const message = buildSchedulePrompt({
-      mode,
-      runId,
-      jobKey,
-      jobContext,
-      deterministicContextPrompt
-    });
-
-    return this.agentService._runNanobotWithStreaming({ runId, message });
-  }
-
   async runJobSync({ runId }) {
     const hasRunner = this.agentService.bossCliRunner || this.agentService.browserInstanceManager;
-    if (hasRunner && this.agentService.jobService) {
-      let resolvedRunner = null;
-      let resolvedInstanceId = null;
-      try {
-        const { runner, instanceId } = await this.agentService._resolveRunnerForRun(runId);
-        resolvedRunner = runner;
-        resolvedInstanceId = instanceId;
-        if (resolvedInstanceId && this.agentService.browserInstanceManager) {
-          await this.agentService.browserInstanceManager.markInstanceBusy(resolvedInstanceId, runId);
-        }
-        return await this.agentService._runDeterministicJobSync({ runId, bossCliRunner: resolvedRunner });
-      } catch (error) {
-        if (!this.agentService.nanobotRunner) {
-          throw error;
-        }
+    if (!hasRunner || !this.agentService.jobService) {
+      throw new Error('boss_cli_runner_not_configured');
+    }
 
-        await this.agentService.recordRunEvent({
-          runId,
-          eventId: `boss-cli-sync-fallback:${runId}`,
-          occurredAt: new Date().toISOString(),
-          eventType: 'boss_cli_fallback_to_nanobot',
-          stage: 'deterministic_sync',
-          message: 'boss cli sync fallback to nanobot',
-          payload: { reason: error.message }
-        });
-      } finally {
-        if (resolvedInstanceId && this.agentService.browserInstanceManager) {
-          await this.agentService.browserInstanceManager.releaseInstance(resolvedInstanceId).catch(() => {});
-        }
+    let resolvedInstanceId = null;
+    try {
+      const { runner, instanceId } = await this.agentService._resolveRunnerForRun(runId);
+      resolvedInstanceId = instanceId;
+      if (resolvedInstanceId && this.agentService.browserInstanceManager) {
+        await this.agentService.browserInstanceManager.markInstanceBusy(resolvedInstanceId, runId);
+      }
+      return await this.agentService._runDeterministicJobSync({ runId, bossCliRunner: runner });
+    } finally {
+      if (resolvedInstanceId && this.agentService.browserInstanceManager) {
+        await this.agentService.browserInstanceManager.releaseInstance(resolvedInstanceId).catch(() => {});
       }
     }
-
-    if (!this.agentService.nanobotRunner) {
-      throw new Error('nanobot_runner_not_configured');
-    }
-
-    const message = buildSyncPrompt({ runId });
-    return this.agentService._runNanobotWithStreaming({ runId, message });
   }
 }
 

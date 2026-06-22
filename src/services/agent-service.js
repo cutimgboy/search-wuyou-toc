@@ -1,31 +1,16 @@
 const path = require('node:path');
-const { buildSchedulePrompt, buildSyncPrompt } = require('./prompt-contract-builder');
-const { DeterministicContextService } = require('./deterministic-context-service');
 const { DeterministicJobSyncService } = require('./deterministic-job-sync-service');
-const { NanobotExecutionService } = require('./nanobot-execution-service');
 
 class AgentService {
-  constructor({ pool, nanobotRunner = null, bossCliRunner = null, bossContextStore = null, jobService = null, runOrchestrator = null, deterministicContextService = null, browserInstanceManager = null }) {
+  constructor({ pool, bossCliRunner = null, jobService = null, runOrchestrator = null, browserInstanceManager = null }) {
     this.pool = pool;
-    this.nanobotRunner = nanobotRunner;
     this.bossCliRunner = bossCliRunner;
-    this.bossContextStore = bossContextStore;
     this.jobService = jobService;
     this.runOrchestrator = runOrchestrator;
     this.browserInstanceManager = browserInstanceManager;
-    this.deterministicContextService = deterministicContextService || new DeterministicContextService({
-      bossCliRunner: this.bossCliRunner,
-      bossContextStore: this.bossContextStore,
-      getJobContext: (jobKey) => this._getJobNanobotContext(jobKey),
-      recordRunEvent: (payload) => this.recordRunEvent(payload)
-    });
     this.deterministicJobSyncService = new DeterministicJobSyncService({
       bossCliRunner: this.bossCliRunner,
       upsertJobsBatch: (payload) => this.jobService.upsertJobsBatch(payload),
-      recordRunEvent: (payload) => this.recordRunEvent(payload)
-    });
-    this.nanobotExecutionService = new NanobotExecutionService({
-      nanobotRunner: this.nanobotRunner,
       recordRunEvent: (payload) => this.recordRunEvent(payload)
     });
   }
@@ -1729,33 +1714,6 @@ class AgentService {
     };
   }
 
-  async runNanobotForSchedule({ runId, jobKey, mode }) {
-    if (this.runOrchestrator?.runSchedule) {
-      return this.runOrchestrator.runSchedule({ runId, jobKey, mode });
-    }
-
-    if (!this.nanobotRunner) {
-      throw new Error('nanobot_runner_not_configured');
-    }
-
-    const deterministicContextPrompt = await this._buildDeterministicContextPrompt({
-      runId,
-      jobKey,
-      mode
-    });
-    const needsJobContext = mode === 'source' || mode === 'followup' || mode === 'chat';
-    const jobContext = needsJobContext ? await this._getJobNanobotContext(jobKey) : {};
-    const message = buildSchedulePrompt({
-      mode,
-      runId,
-      jobKey,
-      jobContext,
-      deterministicContextPrompt
-    });
-
-    return this._runNanobotWithStreaming({ runId, message });
-  }
-
   async runNanobotForJobSync({ runId }) {
     if (this.runOrchestrator?.runJobSync) {
       return this.runOrchestrator.runJobSync({ runId });
@@ -1763,41 +1721,20 @@ class AgentService {
 
     const { runner, instanceId } = await this._resolveRunnerForRun(runId);
     const hasRunner = runner || this.bossCliRunner;
+    if (!hasRunner || !this.jobService) {
+      throw new Error('boss_cli_runner_not_configured');
+    }
 
-    if (hasRunner && this.jobService) {
-      try {
-        if (instanceId) {
-          await this.browserInstanceManager.markInstanceBusy(instanceId, runId);
-        }
-        const result = await this._runDeterministicJobSync({ runId, bossCliRunner: runner || this.bossCliRunner });
-        return result;
-      } catch (error) {
-        if (!this.nanobotRunner) {
-          throw error;
-        }
-
-        await this.recordRunEvent({
-          runId,
-          eventId: `boss-cli-sync-fallback:${runId}`,
-          occurredAt: new Date().toISOString(),
-          eventType: 'boss_cli_fallback_to_nanobot',
-          stage: 'deterministic_sync',
-          message: 'boss cli sync fallback to nanobot',
-          payload: { reason: error.message }
-        });
-      } finally {
-        if (instanceId) {
-          await this.browserInstanceManager.releaseInstance(instanceId).catch(() => {});
-        }
+    try {
+      if (instanceId) {
+        await this.browserInstanceManager.markInstanceBusy(instanceId, runId);
+      }
+      return await this._runDeterministicJobSync({ runId, bossCliRunner: runner || this.bossCliRunner });
+    } finally {
+      if (instanceId) {
+        await this.browserInstanceManager.releaseInstance(instanceId).catch(() => {});
       }
     }
-
-    if (!this.nanobotRunner) {
-      throw new Error('nanobot_runner_not_configured');
-    }
-
-    const message = buildSyncPrompt({ runId });
-    return this._runNanobotWithStreaming({ runId, message });
   }
 
   async _runDeterministicJobSync({ runId, bossCliRunner }) {
@@ -1808,11 +1745,6 @@ class AgentService {
       recordRunEvent: (payload) => this.recordRunEvent(payload)
     });
     return syncService.run({ runId });
-  }
-
-
-  _runNanobotWithStreaming({ runId, message }) {
-    return this.nanobotExecutionService.run({ runId, message });
   }
 
 
@@ -1872,20 +1804,6 @@ class AgentService {
       sourcingCustomization: parseSqliteJsonField(row.sourcing_customization)
     };
   }
-
-  async _buildDeterministicContextPrompt({ runId, jobKey, mode }) {
-    if (this.deterministicContextService?.buildPrompt) {
-      return this.deterministicContextService.buildPrompt({ runId, jobKey, mode });
-    }
-
-    if (!this.bossCliRunner || !runId) {
-      return '';
-    }
-
-    return '';
-  }
-
-
 }
 
 function normalizeJobRequirement(value) {

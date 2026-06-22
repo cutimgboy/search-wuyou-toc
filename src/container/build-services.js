@@ -7,9 +7,7 @@ const { SchedulerService } = require('../services/scheduler-service');
 const { PlanService } = require('../services/plan-service');
 const { TaskLock } = require('../services/task-lock');
 const { BossCliRunner } = require('../services/boss-cli-runner');
-const { BossContextStore } = require('../services/boss-context-store');
 const { RunOrchestrator } = require('../services/run-orchestrator');
-const { DeterministicContextService } = require('../services/deterministic-context-service');
 const { SourceLoopService } = require('../services/source-loop-service');
 const { FollowupLoopService } = require('../services/followup-loop-service');
 const { BrowserInstanceManager } = require('../services/browser-instance-manager');
@@ -39,17 +37,7 @@ const browserInstanceManager = new BrowserInstanceManager({
   pool,
   fallbackRunner: bossCliRunner
 });
-const bossContextStore = config.bossCliEnabled
-  ? new BossContextStore({ contextDir: config.bossCliSessionDir })
-  : null;
-
-const agentService = new AgentService({ pool, bossCliRunner, bossContextStore, browserInstanceManager });
-agentService.deterministicContextService = new DeterministicContextService({
-  bossCliRunner,
-  bossContextStore,
-  getJobContext: (jobKey) => agentService._getJobNanobotContext(jobKey),
-  recordRunEvent: (payload) => agentService.recordRunEvent(payload)
-});
+const agentService = new AgentService({ pool, bossCliRunner, browserInstanceManager });
 agentService.runOrchestrator = new RunOrchestrator({ agentService });
 
 const { resetLlmEvaluator, llmEvaluatorProxy } = createLlmEvaluatorProvider({ pool, config, settingsCodec });
