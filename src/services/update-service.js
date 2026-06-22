@@ -92,6 +92,8 @@ class UpdateService {
     this.staleAfterMs = Number(options.staleAfterMs) || DEFAULT_STALE_AFTER_MS;
     this.fetchImpl = options.fetchImpl || global.fetch;
     this.spawnImpl = options.spawnImpl || spawn;
+    this.electronUpdateBridgeUrl = options.electronUpdateBridgeUrl || process.env.TOC_ELECTRON_UPDATE_BRIDGE_URL || '';
+    this.electronUpdateBridgeToken = options.electronUpdateBridgeToken || process.env.TOC_ELECTRON_UPDATE_BRIDGE_TOKEN || '';
     this.clientContextProvider = typeof options.clientContextProvider === 'function'
       ? options.clientContextProvider
       : null;
@@ -100,7 +102,42 @@ class UpdateService {
     this.job = null;
   }
 
+  hasElectronUpdateBridge() {
+    return Boolean(this.electronUpdateBridgeUrl && this.electronUpdateBridgeToken);
+  }
+
+  async requestElectronUpdateBridge(method, pathname, body) {
+    if (!this.fetchImpl) {
+      throw createUpdateError('update_fetch_unavailable', '当前 Node 运行时不支持 fetch，无法检查更新', 500);
+    }
+    const url = new URL(pathname, this.electronUpdateBridgeUrl);
+    const response = await this.fetchImpl(url.toString(), {
+      method,
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        'x-search-boss-update-token': this.electronUpdateBridgeToken
+      },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const contentType = response.headers?.get?.('content-type') || '';
+    const payload = contentType.includes('application/json')
+      ? await response.json()
+      : {};
+    if (!response.ok) {
+      throw createUpdateError(
+        payload.error || 'electron_update_bridge_failed',
+        payload.message || `Electron 更新桥接失败：${response.status}`,
+        response.status || 502
+      );
+    }
+    return payload;
+  }
+
   async getStatus() {
+    if (this.hasElectronUpdateBridge()) {
+      return this.requestElectronUpdateBridge('GET', '/status');
+    }
     const [job, readiness] = await Promise.all([
       this.getJobStatus(),
       this.getReadiness()
@@ -138,6 +175,11 @@ class UpdateService {
   }
 
   async checkForUpdate() {
+    if (this.hasElectronUpdateBridge()) {
+      const latest = await this.requestElectronUpdateBridge('POST', '/check');
+      this.latest = latest;
+      return latest;
+    }
     if (!this.updateCheckUrl) {
       throw createUpdateError('update_check_url_missing', '未配置 UPDATE_CHECK_URL，无法在线检查更新', 400);
     }
@@ -180,6 +222,11 @@ class UpdateService {
 
   async startOnlineUpgrade(version) {
     const targetVersion = assertSafeVersion(version);
+    if (this.hasElectronUpdateBridge()) {
+      const job = await this.requestElectronUpdateBridge('POST', '/start', { version: targetVersion });
+      this.job = job;
+      return job;
+    }
     if (!this.latest || this.latest.version !== targetVersion || this.latest.updateAvailable !== true) {
       throw createUpdateError('update_check_required', '请先检查更新，并确认目标版本与最近一次检查结果一致', 409);
     }

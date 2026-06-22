@@ -13,6 +13,10 @@ const {
   createAgentToken
 } = require('./bootstrap');
 const { ChromeLauncher } = require('../services/chrome-launcher');
+const { startElectronUpdaterBridgeServer } = require('./electron-updater-bridge');
+const { resolveOssUpdateFeedConfig, startOssUpdateFeedServer } = require('./oss-update-feed');
+
+const DEFAULT_UPDATE_FEED_URL = 'https://aihr-storage-br.oss-cn-beijing.aliyuncs.com/search-boss-toc/stable';
 
 function createTocElectronMain({
   electron,
@@ -23,6 +27,11 @@ function createTocElectronMain({
   autoStart = /^(1|true|yes|on)$/i.test(process.env.TOC_AUTO_START || ''),
   explicitStartPage = process.env.TOC_APP_START_PAGE || '',
   chromePath = process.env.CHROME_PATH || '',
+  updateFeedUrl = process.env.TOC_UPDATE_FEED_URL || process.env.UPDATE_CHECK_URL || '',
+  updateChannel = process.env.UPDATE_CHANNEL || 'stable',
+  createUpdaterBridgeServer = startElectronUpdaterBridgeServer,
+  resolveUpdateSigningConfig = resolveOssUpdateFeedConfig,
+  createOssUpdateFeedServer = startOssUpdateFeedServer,
   ensureChrome = ensureTocChromeReady,
   spawnBackend = spawnBackendProcess,
   waitForBackend = waitForHttpOk,
@@ -36,6 +45,8 @@ function createTocElectronMain({
   let mainWindow = null;
   let tray = null;
   let chromeReady = null;
+  let updateBridge = null;
+  let updateFeedProxy = null;
 
   async function start() {
     await electron.app.whenReady();
@@ -47,12 +58,33 @@ function createTocElectronMain({
       dataDir: paths.dataDir
     });
     chromeReady = startChromeReadiness({ ensureChrome, paths, bossCdpEndpoint, chromePath });
+    const appVersion = typeof electron.app.getVersion === 'function'
+      ? electron.app.getVersion()
+      : require('../../package.json').version;
+    let resolvedUpdateFeedUrl = updateFeedUrl || (electron.app.isPackaged === true ? DEFAULT_UPDATE_FEED_URL : '');
+    const signingConfig = resolveUpdateSigningConfig({ env: process.env, repoRoot });
+    if (!updateFeedUrl && electron.app.isPackaged === true && signingConfig?.enabled && typeof createOssUpdateFeedServer === 'function') {
+      updateFeedProxy = await createOssUpdateFeedServer(signingConfig);
+      resolvedUpdateFeedUrl = updateFeedProxy.url;
+    }
+    if (resolvedUpdateFeedUrl && typeof createUpdaterBridgeServer === 'function' && electron.app.isPackaged !== false) {
+      updateBridge = await createUpdaterBridgeServer({
+        feedUrl: resolvedUpdateFeedUrl,
+        channel: updateChannel,
+        currentVersion: appVersion,
+        enabled: true,
+        isPackaged: electron.app.isPackaged !== false
+      });
+    }
     const env = buildBackendEnv({
       baseEnv: process.env,
       paths,
       port,
       agentToken,
-      bossCdpEndpoint
+      bossCdpEndpoint,
+      appVersion,
+      updateCheckUrl: resolvedUpdateFeedUrl,
+      updateBridge
     });
     if (settingsEncryptionKey) {
       env.TOC_SETTINGS_ENCRYPTION_KEY = settingsEncryptionKey;
@@ -79,6 +111,24 @@ function createTocElectronMain({
     if (backendProcess && typeof backendProcess.kill === 'function') {
       backendProcess.kill();
       backendProcess = null;
+    }
+    if (updateBridge && typeof updateBridge.close === 'function') {
+      const closeResult = updateBridge.close();
+      if (closeResult && typeof closeResult.catch === 'function') {
+        closeResult.catch((error) => {
+          console.warn(`[toc-app] unable to close update bridge: ${error.message}`);
+        });
+      }
+      updateBridge = null;
+    }
+    if (updateFeedProxy && typeof updateFeedProxy.close === 'function') {
+      const closeResult = updateFeedProxy.close();
+      if (closeResult && typeof closeResult.catch === 'function') {
+        closeResult.catch((error) => {
+          console.warn(`[toc-app] unable to close signed update feed: ${error.message}`);
+        });
+      }
+      updateFeedProxy = null;
     }
   }
 

@@ -49,7 +49,7 @@ function checkBuilderContract() {
   assert(config.includes('hardenedRuntime: true'), 'mac hardened runtime must be enabled');
   assert(config.includes('build-resources/安装说明.txt'), 'DMG must include install instructions');
   assert(config.includes('path: /Applications'), 'DMG must include Applications shortcut');
-  assert(config.includes('publish: null'), 'desktop package must not auto-publish');
+  assert(/publish:\s*\n\s+provider: generic\s*\n\s+url: "https:\/\/aihr-storage-br\.oss-cn-beijing\.aliyuncs\.com\/search-boss-toc\/stable"/.test(config), 'desktop package must generate generic update metadata for OSS');
 }
 
 function checkAssetContract() {

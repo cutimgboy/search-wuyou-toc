@@ -19,19 +19,22 @@
     "toc:packaged-smoke": "node scripts/toc-packaged-smoke.js",
     "toc:package:win:dir": "electron-builder --win --x64 --ia32 --dir --config electron-builder.toc.yml",
     "toc:package:win": "electron-builder --win --x64 --ia32 --config electron-builder.toc.yml",
-    "toc:packaged-smoke:win:markers": "node scripts/toc-packaged-smoke.js --app release/toc/win-unpacked/寻源助手.exe --markers-only"
+    "toc:packaged-smoke:win:markers": "node scripts/toc-packaged-smoke.js --app release/toc/win-unpacked/寻源助手.exe --markers-only",
+    "toc:publish:oss": "node scripts/toc-publish-oss.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "description": "BOSS 直聘 ToC 寻源助手桌面应用",
   "dependencies": {
+    "ali-oss": "^6.23.0",
     "bcryptjs": "^3.0.3",
+    "electron-updater": "^6.8.9",
     "exceljs": "^4.4.0",
     "express": "^5.2.1",
     "express-session": "^1.19.0",
-    "ws": "^8.20.0",
-    "undici": "^7.27.2"
+    "undici": "^7.27.2",
+    "ws": "^8.20.0"
   },
   "devDependencies": {
     "electron": "^42.3.1",

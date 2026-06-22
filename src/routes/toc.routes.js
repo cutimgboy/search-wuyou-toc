@@ -21,6 +21,7 @@ const {
 } = require('../services/llm-config');
 const { sanitizeFileNameSegment, buildAttachmentDisposition } = require('./_shared/resume-files');
 const { normalizeCandidateIds, buildCandidateExportFileName } = require('./_shared/file-naming');
+const { createAdminGuards } = require('./_shared/admin-guards');
 
 // --- group-private / cross-group helpers (inlined verbatim from app.js) ---
 
@@ -245,6 +246,8 @@ function normalizeInboxDrainLimit(value, fallback = 3) {
 // /api/toc:TOC local app status/settings/PIN/备份/导出/wipe/更新/LLM 测试/自动化触发(single-user SQLite mode)。
 module.exports = function createTocRouter({ services, pool, config, settingsCodec, updateService }) {
   const router = express.Router();
+  const { requireUpgradeStartGuard } = createAdminGuards({ pool });
+  const upgradeIntentToken = crypto.randomBytes(18).toString('hex');
 
   router.get('/pin/status', async (_req, res, next) => {
     try {
@@ -373,7 +376,7 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
     try {
 
       const status = await updateService.getStatus();
-      res.json(status);
+      res.json({ ...status, upgradeIntentToken });
     } catch (error) {
       next(error);
     }
@@ -397,6 +400,14 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
         return res.status(400).json({
           error: 'target_version_required',
           message: '请先检查更新并指定明确目标版本。'
+        });
+      }
+
+      if (!requireUpgradeStartGuard(req, res)) return;
+      if (req.get('x-search-boss-upgrade-token') !== upgradeIntentToken) {
+        return res.status(403).json({
+          error: 'upgrade_token_required',
+          message: '升级操作需要当前页面的确认令牌。'
         });
       }
 
