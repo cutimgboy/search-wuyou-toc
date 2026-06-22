@@ -51,19 +51,5 @@ module.exports = function createRuntimeStateRouter({ services, pool }) {
     } catch (error) { next(error); }
   });
 
-  router.post('/view-mode', async (req, res, next) => {
-    try {
-      if (!ensureRuntimeStateService(res)) return;
-      const ctx = await resolveRuntimeStateBossAccount(req, res);
-      if (!ctx) return;
-      const mode = String(req.body?.mode || '').trim();
-      if (mode !== 'normal' && mode !== 'read_only') {
-        return res.status(400).json({ error: 'invalid_view_mode', message: 'mode 必须是 normal 或 read_only' });
-      }
-      const item = await services.runtimeState.setViewMode({ bossAccountId: ctx.bossAccountId, mode });
-      res.json({ ok: true, item });
-    } catch (error) { next(error); }
-  });
-
   return router;
 };

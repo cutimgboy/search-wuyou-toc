@@ -6,7 +6,6 @@ const { createLoginRateLimit } = require('./middleware/login-rate-limit');
 const { createErrorHandler } = require('./middleware/error-handler');
 const { createTocAccessGate } = require('./middleware/toc-access-gate');
 const createHealthRouter = require('./routes/health.routes');
-const createTaskLockRouter = require('./routes/task-lock.routes');
 const createQuotaRouter = require('./routes/quota.routes');
 const createDashboardRouter = require('./routes/dashboard.routes');
 const createWorkConfigRouter = require('./routes/work-config.routes');
@@ -16,7 +15,6 @@ const createResumePreviewRouter = require('./routes/resume-preview.routes');
 const createRunsRouter = require('./routes/runs.routes');
 const createCandidatesRouter = require('./routes/candidates.routes');
 const createAgentRouter = require('./routes/agent.routes');
-const createBrowserRouter = require('./routes/browser.routes');
 const createJobsRouter = require('./routes/jobs.routes');
 const createAuthRouter = require('./routes/auth.routes');
 const createLicenseRouter = require('./routes/license.routes');
@@ -302,8 +300,6 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
     return true;
   }
 
-  app.use('/api/browser', createBrowserRouter(routerDeps));
-
   app.use('/api/jobs', createJobsRouter({ services, pool, config, followupImageStore, followupImageRawParser }));
 
   app.use('/api/agent', createAgentRouter({ services, config }));
@@ -315,8 +311,6 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   // 更新候选人风险标记（guard_status）。普通 HR 仅能改自己负责的候选人，
   // 部门管理员仅能改本部门的候选人，系统管理员可以改任何人。
   app.use('/api/resume-preview', createResumePreviewRouter(routerDeps));
-
-  app.use('/api/task-lock', createTaskLockRouter(routerDeps));
 
   // --- Work config (account-level work windows) ---
 

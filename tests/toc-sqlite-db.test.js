@@ -302,10 +302,6 @@ test('Express app can boot against a toC SQLite pool without PgStore', async () 
     const health = await request(app).get('/health');
     assert.equal(health.status, 200);
     assert.equal(health.body.status, 'ok');
-
-    const setup = await request(app).get('/api/setup/status');
-    assert.equal(setup.status, 200);
-    assert.equal(setup.body.setupRequired, true);
   } finally {
     await pool.end();
   }

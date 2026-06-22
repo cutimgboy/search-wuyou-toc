@@ -70,17 +70,6 @@ module.exports = function createJobsRouter(deps) {
   }
 
   // PIP 上下架（PRD §6.6.3）：从岗位详情进入 → 自动 Pause + 跳 BOSS 职位管理 TAB。
-  // jobKey 用 boss_encrypt_job_id（与既有 /api/jobs/:bossEncryptJobId/* 保持一致）。
-  // 权限：当前 HR 必须拥有这个 job（hr_account_id 匹配；或 system_admin）。
-  async function loadJobForPipUpsert(req, res) {
-    const job = await services.jobs?.getJobDetail?.(req.params.jobKey);
-    if (!job) {
-      res.status(404).json({ error: 'job_not_found', message: '未找到对应职位' });
-      return null;
-    }
-    return job;
-  }
-
   router.get('/', async (req, res, next) => {
     try {
       const admin = req.user && isAdminRole(req.user);
@@ -299,81 +288,6 @@ module.exports = function createJobsRouter(deps) {
 
       res.json({ item });
     } catch (error) {
-      next(error);
-    }
-  });
-
-  router.post('/:jobKey/pip-upsert/start', async (req, res, next) => {
-    try {
-      if (!ensureRuntimeStateService(res)) return;
-      const ctx = await resolveRuntimeStateBossAccount(req, res);
-      if (!ctx) return;
-      const job = await loadJobForPipUpsert(req, res);
-      if (!job) return;
-      const item = await services.runtimeState.startPipUpserting({ bossAccountId: ctx.bossAccountId });
-      res.json({
-        ok: true,
-        item,
-        pipUrl: 'https://www.zhipin.com/web/boss/job/list'
-      });
-    } catch (error) { next(error); }
-  });
-
-  router.post('/:jobKey/pip-upsert/finish', async (req, res, next) => {
-    try {
-      if (!ensureRuntimeStateService(res)) return;
-      const ctx = await resolveRuntimeStateBossAccount(req, res);
-      if (!ctx) return;
-      const job = await loadJobForPipUpsert(req, res);
-      if (!job) return;
-      const finishResult = await services.runtimeState.finishPipUpserting({ bossAccountId: ctx.bossAccountId });
-      // HR 在 PIP 内可能动了岗位上下架 → 立刻刷新本地岗位列表。
-      // sync 失败不阻塞 finish（HR 体感是"我已经回来了"），错误信息回写到响应。
-      let syncTriggered = false;
-      let syncError = null;
-      if (services.jobs?.triggerSync) {
-        try {
-          await services.jobs.triggerSync({ hrAccountId: ctx.hrAccountId });
-          syncTriggered = true;
-        } catch (err) {
-          syncError = err.message || String(err);
-        }
-      }
-      res.json({
-        ok: true,
-        item: finishResult.state,
-        pip_upserting_duration_ms: finishResult.pip_upserting_duration_ms,
-        syncTriggered,
-        syncError
-      });
-    } catch (error) { next(error); }
-  });
-
-  router.post('/:bossEncryptJobId/tasks/:taskType/trigger', async (req, res, next) => {
-    try {
-      const result = await services.scheduler.triggerJobTask(
-        req.params.bossEncryptJobId,
-        req.params.taskType,
-        { hrAccountId: req.user?.hr_account_id }
-      );
-      res.json(result);
-    } catch (error) {
-      if (isBossLoginRequiredError(error)) {
-        return res.status(409).json(bossLoginRequiredPayload(error));
-      }
-      if (error.message === 'job_not_found') {
-        res.status(404).json({
-          error: 'job_not_found',
-          message: '未找到对应职位。'
-        });
-        return;
-      }
-      if (error.code === 'plan_active_legacy_disabled' || error.message === 'plan_active_legacy_disabled') {
-        return res.status(409).json({
-          error: 'plan_active_legacy_disabled',
-          message: '已启用 Agent 排班，旧自动化调度任务不可手动触发。请前往 Agent 排班配置时段。'
-        });
-      }
       next(error);
     }
   });

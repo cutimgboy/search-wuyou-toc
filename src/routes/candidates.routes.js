@@ -62,28 +62,6 @@ module.exports = function createCandidatesRouter({ services, pool }) {
     }
   });
 
-  router.get('/ids', async (req, res, next) => {
-    try {
-      const scope = resolveHrScope(req) || {};
-      const result = await services.candidates.listCandidateIds({
-        jobKey: req.query.jobKey,
-        status: req.query.status,
-        resumeState: req.query.resumeState,
-        phoneState: req.query.phoneState,
-        wechatState: req.query.wechatState,
-        keyword: req.query.keyword,
-        dateField: req.query.dateField,
-        dateFrom: req.query.dateFrom,
-        dateTo: req.query.dateTo,
-        hrAccountId: scope.hrAccountId,
-        departmentId: scope.departmentId
-      });
-      res.json(result || { ids: [], total: 0 });
-    } catch (error) {
-      next(error);
-    }
-  });
-
   router.get('/:candidateId', async (req, res, next) => {
     try {
       const item = await services.candidates.getCandidateDetail(req.params.candidateId);

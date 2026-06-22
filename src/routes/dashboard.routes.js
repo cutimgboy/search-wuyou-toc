@@ -15,15 +15,5 @@ module.exports = function createDashboardRouter({ services }) {
     }
   });
 
-  router.post('/sync-recruit-data', async (req, res, next) => {
-    try {
-      const hrAccountId = req.user?.hr_account_id || req.body?.hrAccountId;
-      const result = await services.dashboard.syncRecruitData({ ...req.body, hrAccountId });
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  });
-
   return router;
 };
