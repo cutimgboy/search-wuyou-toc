@@ -69,7 +69,7 @@ src/
   server.js               # 本地服务入口
   toc-app/                # Electron 入口与桌面端启动逻辑
   services/               # ToC 业务服务、BOSS 自动化与数据编排
-  db/                     # SQLite/PostgreSQL 兼容连接与 schema
+  db/                     # SQLite(node:sqlite)连接与 schema
 public/
   toc-app/                # ToC 桌面端静态界面
 scripts/
@@ -82,15 +82,17 @@ docs/
 build-resources/          # Electron 图标与安装说明资源
 ```
 
-## 发布占位
+## 发布与打包
 
-仓库仍保留历史企业发布脚本与对应回归测试。若后续 C 端项目需要复用旧发布链路，可在确认镜像仓库、授权服务器和下载地址后执行：
+ToC 为 Electron 桌面应用，通过 electron-builder 交付（toB 的 Docker/Linux 服务器交付链已移除）：
 
 ```bash
-./publish.sh --version 1.0.1 --changelog "发布 C 端独立版本"
+npm version patch              # 递增版本 + 自动 stamp changelog + 打 tag
+npm run toc:package            # macOS:dmg + zip
+npm run toc:package:win        # Windows:x64 + ia32 安装包(需 wine 或在 Windows 上执行)
 ```
 
-若新项目改用桌面端安装包发布，应另行收敛 `publish.sh`、`DEPLOY.md` 和相关测试。
+产物在 `release/toc/`。打包前可 `npm run toc:preflight` 体检，打包后 `npm run toc:packaged-smoke` 冒烟。
 
 ## 独立仓库说明
 
