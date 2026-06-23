@@ -52,7 +52,9 @@ async function withAutomation(callback, options = {}) {
     ...(options.activeRunStaleMs !== undefined ? { activeRunStaleMs: options.activeRunStaleMs } : {}),
     ...(options.runTimeoutMs !== undefined ? { runTimeoutMs: options.runTimeoutMs } : {}),
     ...(options.slotWarmup ? { slotWarmup: options.slotWarmup } : {}),
-    ...(options.dailyTargetJitter ? { dailyTargetJitter: options.dailyTargetJitter } : {})
+    ...(options.dailyTargetJitter ? { dailyTargetJitter: options.dailyTargetJitter } : {}),
+    ...(options.singleStepDispatch !== undefined ? { singleStepDispatch: options.singleStepDispatch } : {}),
+    ...(options.sourceBatchHardCap !== undefined ? { sourceBatchHardCap: options.sourceBatchHardCap } : {})
   });
 
   try {
@@ -816,4 +818,114 @@ test('TocAutomationService dailyTargetJitter 周末跳过日不写 slot_run', as
     const slotRuns = await pool.query('select count(*) as c from plan_slot_runs');
     assert.equal(Number(slotRuns.rows[0].c), 0);
   }, { dailyTargetJitter: { weekendSkipRatio: 1 } });
+});
+
+// ── P1 单步 dispatcher(singleStepDispatch=true)──────────────────────────────
+test('TocAutomationService 单步 dispatcher:每 tick 至多一岗,跨 tick 按 position 推进并最终标 completed', async () => {
+  await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [
+        { bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' },
+        { bossEncryptJobId: 'job-b', jobKey: 'boss:job-b', jobName: '后端工程师' }
+      ]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [
+        { jobId: 1, allocation: 4, position: 0 },
+        { jobId: 2, allocation: 3, position: 1 }
+      ]
+    });
+
+    // tick 1:只起 position 最小的 job-a 一条有界 run(cap 8 > 4 → batch=4),await 完成后本 tick 即返回
+    const r1 = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(r1.handled, true);
+    assert.deepEqual(sourceCalls.map((c) => c.jobKey), ['boss:job-a']);
+    assert.equal(sourceCalls[0].targetCount, 4);
+    const snap1 = JSON.parse((await pool.query('select snapshot from plan_slot_runs')).rows[0].snapshot);
+    assert.deepEqual(snap1.jobs.map((j) => j.status), ['completed', 'pending']);
+
+    // tick 2:resume → 只起 job-b,job-a 不再重复
+    const r2 = await automation.tick(new Date('2026-06-02T10:20:00+08:00'));
+    assert.equal(r2.handled, true);
+    assert.deepEqual(sourceCalls.map((c) => c.jobKey), ['boss:job-a', 'boss:job-b']);
+    assert.equal(sourceCalls[1].targetCount, 3);
+
+    // 两岗均完工 → slot_run 标 completed
+    const slotRuns = await pool.query('select status, snapshot from plan_slot_runs');
+    assert.equal(slotRuns.rows[0].status, 'completed');
+    assert.deepEqual(JSON.parse(slotRuns.rows[0].snapshot).jobs.map((j) => j.status), ['completed', 'completed']);
+  }, { singleStepDispatch: true });
+});
+
+test('TocAutomationService 单步 dispatcher:sourceBatchHardCap 截成有界小批,累计恰达 allocation 绝不超配', async () => {
+  await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 5, position: 0 }]
+    });
+
+    // cap=2:5 个配额被切成 2+2+1 三条有界 run,跨 3 个 tick;末段 remaining=1 故只打 1,累计恰好 5 不超
+    await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    await automation.tick(new Date('2026-06-02T10:20:00+08:00'));
+    await automation.tick(new Date('2026-06-02T10:25:00+08:00'));
+
+    assert.deepEqual(sourceCalls.map((c) => c.targetCount), [2, 2, 1]);
+    const slotRuns = await pool.query('select status, snapshot from plan_slot_runs');
+    assert.equal(slotRuns.rows[0].status, 'completed');
+    const snap = JSON.parse(slotRuns.rows[0].snapshot);
+    assert.equal(snap.jobs[0].status, 'completed');
+    assert.equal(snap.jobs[0].cumulativeGreeted, 5);
+  }, { singleStepDispatch: true, sourceBatchHardCap: 2 });
+});
+
+// ── P1 反并发:plan_tick 纳入全局 taskLock ────────────────────────────────────
+test('TocAutomationService plan_tick 撞全局 taskLock 时优雅让位:不起 source run、不抛,锁释放后续跑', async () => {
+  const taskLock = new TaskLock();
+  await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 5, position: 0 }]
+    });
+    // 模拟「另一 tick / 未 await 的后台实例」已持有全局锁(根因放大器)
+    assert.equal(taskLock.tryAcquire({ runId: 'other-active-run', jobKey: 'boss:other', taskType: 'source' }), true);
+
+    const blocked = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    // plan_tick 撞锁 → 优雅让位,绝不起第二条并发 source run、也不抛错
+    assert.equal(blocked.handled, false);
+    assert.equal(blocked.reason, 'run_already_active');
+    assert.equal(sourceCalls.length, 0);
+    // 该岗仍 pending,留待下一 tick(锁释放后)续跑
+    const snap = JSON.parse((await pool.query('select snapshot from plan_slot_runs')).rows[0].snapshot);
+    assert.equal(snap.jobs[0].status, 'pending');
+
+    // 锁释放后再 tick:正常起 run 续跑
+    taskLock.release('other-active-run');
+    const ok = await automation.tick(new Date('2026-06-02T10:20:00+08:00'));
+    await ok.finished;
+    assert.equal(ok.handled, true);
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(sourceCalls[0].jobKey, 'boss:job-a');
+  }, { taskLock });
 });

@@ -174,21 +174,31 @@ class TocAutomationService {
         error.blockedUntil = quotaBlock.blockedUntil;
         throw error;
       }
-      const active = await this.repository.findActiveRun();
-      if (active) {
-        const error = new Error('run_already_active');
-        error.runId = active.id;
-        throw error;
-      }
     }
+
+    // 反并发自碰撞(P1):findActiveRun 由「仅 manual」扩展到含 plan_tick——任一活跃 run 在跑时
+    // 不再起新的 source run。这堵住根因之一:未 await 的后台 finish-loop 与下一 tick 重入,在同一
+    // plan_slot_run 上并发起多条 source run。正常(无并发)场景行为不变:旧循环每次 startSourceOnce
+    // 前都已 await 上一条 run 收尾,故此处恒为 null,仅真正并发时才拦截。调用方对 plan_tick 抛出的
+    // run_already_active/task_already_running 做优雅让位(见各 startSourceOnce 调用点的 catch)。
+    const active = await this.repository.findActiveRun();
+    if (active) {
+      const error = new Error('run_already_active');
+      error.runId = active.id;
+      throw error;
+    }
+
     const job = jobKey ? await this.repository.findJobByKey(jobKey) : await this.repository.findFirstOpenJob();
     if (!job) {
       throw new Error('job_not_found');
     }
 
     const normalizedTarget = Number.isFinite(Number(targetCount)) ? Number(targetCount) : null;
-    const lockRunId = reason === 'manual' && this.taskLock
-      ? `toc-source-manual:${Date.now()}:${Math.random().toString(36).slice(2)}`
+    // taskLock(__global__,hrAccountId=null)由「仅 manual」扩展到所有 reason:plan_tick 的 source run
+    // 也持锁至结束(started.finished.finally 释放),tryAcquire 的原子 CAS 关掉
+    // findActiveRun→launcher.start 之间的 TOCTOU 窗口,作为 DB 预检之上的内存级原子兜底。
+    const lockRunId = this.taskLock
+      ? `toc-source-${reason}:${Date.now()}:${Math.random().toString(36).slice(2)}`
       : null;
     if (lockRunId && !this.taskLock.tryAcquire({ runId: lockRunId, jobKey: job.job_key, taskType: 'source', hrAccountId: null })) {
       throw new Error('task_already_running');
@@ -532,13 +542,22 @@ class TocAutomationService {
           }
 
           const firstJob = resumeJobs.items[0];
-          const firstStarted = await this.startSourceOnce({
-            jobKey: firstJob.job.job_key,
-            targetCount: this.#remainingTargetForSlotJob(firstJob),
-            planSlotRunId: already.id,
-            reason: 'plan_tick',
-            inboxPreemptEnabled: true
-          });
+          let firstStarted;
+          try {
+            firstStarted = await this.startSourceOnce({
+              jobKey: firstJob.job.job_key,
+              targetCount: this.#remainingTargetForSlotJob(firstJob),
+              planSlotRunId: already.id,
+              reason: 'plan_tick',
+              inboxPreemptEnabled: true
+            });
+          } catch (e) {
+            // 全局反并发闸命中(另一 tick/后台实例正持 run 或锁)→ 安静让位,本 slot_run 留待下一 tick 续跑。
+            if (e?.message === 'run_already_active' || e?.message === 'task_already_running') {
+              return { ok: true, handled: false, reason: 'run_already_active', slotRunId: already.id };
+            }
+            throw e;
+          }
 
           const finished = this.#finishSlotJobsSequentially({
             slot,
@@ -613,13 +632,22 @@ class TocAutomationService {
       };
     }
 
-    const firstStarted = await this.startSourceOnce({
-      jobKey: firstJob.job.job_key,
-      targetCount: firstJob.targetCount,
-      planSlotRunId: slotRun.id,
-      reason: 'plan_tick',
-      inboxPreemptEnabled: true
-    });
+    let firstStarted;
+    try {
+      firstStarted = await this.startSourceOnce({
+        jobKey: firstJob.job.job_key,
+        targetCount: firstJob.targetCount,
+        planSlotRunId: slotRun.id,
+        reason: 'plan_tick',
+        inboxPreemptEnabled: true
+      });
+    } catch (e) {
+      // 全局反并发闸命中(另一 tick 已在跑)→ 不接着起第二条;本 slot_run 已落库,留待下一 tick 续跑。
+      if (e?.message === 'run_already_active' || e?.message === 'task_already_running') {
+        return { ok: true, handled: false, reason: 'run_already_active', slotRunId: slotRun.id };
+      }
+      throw e;
+    }
 
     const finished = this.#finishSlotJobsSequentially({
       slot,
@@ -980,13 +1008,23 @@ class TocAutomationService {
               const activeForPsr = await this.repository.findActiveSourceRunForSlotRun(slotRun.id);
               if (activeForPsr) return lastResult || { ok: true, yieldedToActiveRun: activeForPsr.id };
             }
-            started = await this.startSourceOnce({
-              jobKey: item.job.job_key,
-              targetCount: this.#remainingTargetForSlotJob({ ...item, resumeCumulativeGreeted: completedGreeted }),
-              planSlotRunId: slotRun.id,
-              reason: 'plan_tick',
-              inboxPreemptEnabled: true
-            });
+            try {
+              started = await this.startSourceOnce({
+                jobKey: item.job.job_key,
+                targetCount: this.#remainingTargetForSlotJob({ ...item, resumeCumulativeGreeted: completedGreeted }),
+                planSlotRunId: slotRun.id,
+                reason: 'plan_tick',
+                inboxPreemptEnabled: true
+              });
+            } catch (e) {
+              // 撞全局反并发闸(另一 tick/后台实例正持 run 或锁)→ 安静让位,等下一 tick 续跑,
+              // 不把本 slot_run 误标 skipped。与上方 findActiveSourceRunForSlotRun 同 psr 守卫、
+              // 单步 dispatcher 的让位语义一致。
+              if (e?.message === 'run_already_active' || e?.message === 'task_already_running') {
+                return lastResult || { ok: true, yieldedToActiveRun: true };
+              }
+              throw e;
+            }
           }
 
           currentSnapshot = this.#markSlotRunJob(currentSnapshot, item.job.id, {
