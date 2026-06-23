@@ -1,8 +1,10 @@
 
 class JobService {
-  constructor({ pool, agentService }) {
+  constructor({ pool, agentService, taskLock = null }) {
     this.pool = pool;
     this.agentService = agentService;
+    // 与 source/drain/rechat 共用的全局浏览器锁(__global__);job sync 不经 launcher,故在 #startSyncRun 显式持有。
+    this.taskLock = taskLock || null;
   }
 
   async listJobs({ hrAccountId, departmentId, includeHrName } = {}) {
@@ -94,55 +96,70 @@ class JobService {
   }
 
   async #startSyncRun({ hrAccountId } = {}) {
-    // 浏览器被寻源/消红点/复聊占用(browser_instances busy)时不创建注定 failed 的 sync run:
-    // acquireRunner 现会抛 browser_busy_try_later → #executeSyncRun 标 run failed,而 API 已 detached
-    // 报"已触发",徒留 failed 同步记录。单浏览器下 job sync 与寻源争用,改为直接返回 busy 让前端稍后重试。
-    if (await this.#isBrowserBusy()) {
+    // job sync 不经 launcher,在此显式获取与 source/drain/rechat 共用的 __global__ 浏览器锁,持锁至 sync run 结束。
+    // 用原子 tryAcquire 而非查 browser_instances:launcher 在 tryAcquire 后、markBrowserBusy 前的间隙里 DB 仍
+    // idle 但锁已被占,只查 DB 会漏判而创建注定 failed 的 sync run(争用同一 9223)。无 taskLock 注入时降级到 DB status。
+    const lockRunId = this.taskLock
+      ? `job-sync:${new Date().toISOString()}:${Math.random().toString(36).slice(2)}`
+      : null;
+    if (this.taskLock) {
+      if (!this.taskLock.tryAcquire({ runId: lockRunId, jobKey: null, taskType: 'sync_jobs', hrAccountId: null })) {
+        return { ok: false, busy: true, status: 'busy', message: '浏览器正忙(寻源/消红点进行中),请稍后再同步职位' };
+      }
+    } else if (await this.#isBrowserBusy()) {
       return { ok: false, busy: true, status: 'busy', message: '浏览器正忙(寻源/消红点进行中),请稍后再同步职位' };
     }
-    const timestamp = new Date().toISOString();
-    const runKey = `sync_jobs:__all__:${timestamp}`;
-    const run = await this.agentService.createRun({
-      runKey,
-      jobKey: null,
-      mode: 'sync_jobs',
-      hrAccountId
-    });
 
-    await this.agentService.recordRunEvent({
-      runId: run.id,
-      eventId: `job-sync:start:${run.id}`,
-      occurredAt: timestamp,
-      eventType: 'job_sync_requested',
-      stage: 'bootstrap',
-      message: 'job sync requested',
-      payload: { scope: 'all_jobs' }
-    });
+    try {
+      const timestamp = new Date().toISOString();
+      const runKey = `sync_jobs:__all__:${timestamp}`;
+      const run = await this.agentService.createRun({
+        runKey,
+        jobKey: null,
+        mode: 'sync_jobs',
+        hrAccountId
+      });
 
-    await this.pool.query(
-      `
+      await this.agentService.recordRunEvent({
+        runId: run.id,
+        eventId: `job-sync:start:${run.id}`,
+        occurredAt: timestamp,
+        eventType: 'job_sync_requested',
+        stage: 'bootstrap',
+        message: 'job sync requested',
+        payload: { scope: 'all_jobs' }
+      });
+
+      await this.pool.query(
+        `
         update sourcing_runs
         set status = 'running',
             started_at = $2,
             updated_at = current_timestamp
         where id = $1
       `,
-      [run.id, timestamp]
-    );
+        [run.id, timestamp]
+      );
 
-    this.#executeSyncRun({ runId: run.id }).catch((err) => {
-      console.error(`[job-service] executeSyncRun failed for run ${run.id}:`, err);
-    });
+      // 锁在 #executeSyncRun 的 finally 释放(detached,故 lockRunId 透传进去,绝不在此 await 后释放)。
+      this.#executeSyncRun({ runId: run.id, lockRunId }).catch((err) => {
+        console.error(`[job-service] executeSyncRun failed for run ${run.id}:`, err);
+      });
 
-    return {
-      runId: run.id,
-      runKey: run.runKey,
-      status: 'running',
-      message: '职位同步任务已触发'
-    };
+      return {
+        runId: run.id,
+        runKey: run.runKey,
+        status: 'running',
+        message: '职位同步任务已触发'
+      };
+    } catch (error) {
+      // createRun/记账阶段失败(尚未进入 #executeSyncRun 的 finally)→ 立即释放锁,不泄漏。
+      if (lockRunId && this.taskLock) this.taskLock.release(lockRunId);
+      throw error;
+    }
   }
 
-  async #executeSyncRun({ runId }) {
+  async #executeSyncRun({ runId, lockRunId = null }) {
     try {
       const syncResult = await this.agentService.runNanobotForJobSync({ runId });
       const runStatus = await this.agentService.getRunStatus?.(runId);
@@ -180,6 +197,9 @@ class JobService {
       } catch (failError) {
         console.error('job sync failure recording failed', failError);
       }
+    } finally {
+      // 释放 #startSyncRun 持有的 __global__ 浏览器锁(无论成功/失败/提前 return),让后续 source/sync 能 acquire。
+      if (lockRunId && this.taskLock) this.taskLock.release(lockRunId);
     }
   }
 

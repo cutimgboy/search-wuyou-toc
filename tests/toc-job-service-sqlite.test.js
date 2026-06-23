@@ -147,3 +147,43 @@ test('JobService triggerSync: 浏览器 busy 时不创建 sync run、返回 busy
     assert.equal(Number(runs.rows[0].c), 0, 'busy 时不应创建任何 sync_jobs run');
   });
 });
+
+test('JobService triggerSync: 用共享 taskLock 判忙——锁已占但 DB 仍 idle 的窗口也不建 run,释放后放行并归还锁', async () => {
+  const { TaskLock } = require('../src/services/task-lock');
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const taskLock = new TaskLock();
+  let createRunCalls = 0;
+  const service = new JobService({
+    pool,
+    taskLock,
+    agentService: {
+      createRun: async ({ runKey }) => { createRunCalls += 1; return { id: 999, runKey }; },
+      recordRunEvent: async () => ({ ok: true }),
+      runNanobotForJobSync: async () => ({ ok: true }),
+      getRunStatus: async () => 'failed', // terminal → #executeSyncRun 提前 return → finally 释放锁
+      completeRun: async () => {},
+      failRun: async () => {}
+    }
+  });
+
+  try {
+    // 复刻 review 指出的窗口:source run 已 tryAcquire(__global__) 但尚未 markBrowserBusy → DB 仍 idle、锁已被占
+    assert.equal(taskLock.tryAcquire({ runId: 'source-holding', taskType: 'source', hrAccountId: null }), true);
+    assert.equal((await pool.query("select status from browser_instances where id = 1")).rows[0].status, 'idle');
+
+    const busy = await service.triggerSync({ hrAccountId: null });
+    assert.equal(busy.busy, true, '锁被占即视为忙,不被 DB idle 误导');
+    assert.equal(createRunCalls, 0, '窗口期绝不创建 sync run');
+
+    // 释放后放行,且 sync 跑完归还锁(不泄漏)
+    taskLock.release('source-holding');
+    const ok = await service.triggerSync({ hrAccountId: null });
+    assert.equal(ok.status, 'running');
+    assert.equal(createRunCalls, 1);
+    await new Promise((r) => setTimeout(r, 0)); // flush detached #executeSyncRun
+    assert.equal(taskLock.isBusy(), false, 'sync 完成后 job-sync 锁应释放');
+  } finally {
+    await pool.end();
+  }
+});
