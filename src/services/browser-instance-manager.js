@@ -57,11 +57,14 @@ class BrowserInstanceManager {
   }
 
   async #acquireTocRunner({ runId }) {
+    // 区分两种「拿不到空闲实例」(原实现一律 fallback 到同一个 9223 = 并发偷连,放大串职位):
+    //  ① id=1 行根本不存在(冷启动 bootstrap 尚未 upsert)→ fallbackRunner 兜底,否则首启 job sync 直接 no_idle;
+    //  ② 行存在但 busy(被某 run 占着 9223)→ 拒绝并抛 browser_busy_try_later,不再 fallback 偷连。
+    // 纵深兜底,呼应 launcher 的全局浏览器锁;调用方(job sync / peek)对该错误按可重试/跳过降级。
     const result = await this.pool.query(
       `select id, cdp_endpoint, user_data_dir, download_dir, status
          from browser_instances
         where id = 1
-          and status in ('idle', 'connecting')
         limit 1`
     );
     const instance = result.rows[0];
@@ -70,6 +73,11 @@ class BrowserInstanceManager {
         return { runner: this.fallbackRunner, instanceId: null };
       }
       throw new Error('no_idle_browser_instance_available');
+    }
+    if (instance.status !== 'idle' && instance.status !== 'connecting') {
+      const error = new Error('browser_busy_try_later');
+      error.code = 'browser_busy';
+      throw error;
     }
 
     await this.pool.query(

@@ -33,6 +33,7 @@ const settingsCodec = createSecureSettingsCodec();
 
 const browserInstanceManager = new BrowserInstanceManager({
   pool,
+  // 仅用于 browser_instances id=1 行尚未初始化的冷启动兜底;实例 busy 时不再复用同一 9223(见 #acquireTocRunner 收紧)。
   fallbackRunner: bossCliRunner
 });
 const agentService = new AgentService({ pool, bossCliRunner, browserInstanceManager });
