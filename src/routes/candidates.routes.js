@@ -167,7 +167,7 @@ module.exports = function createCandidatesRouter({ services, pool }) {
         }
       }
       await pool?.query(
-        'update job_candidates set guard_status = $2, updated_at = now() where id = $1',
+        'update job_candidates set guard_status = $2, updated_at = current_timestamp where id = $1',
         [req.params.candidateId, guardStatus]
       );
       res.json({ ok: true, guardStatus });

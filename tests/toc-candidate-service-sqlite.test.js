@@ -214,3 +214,25 @@ test('CandidateService SQLite 按活动时间 dateFrom 过滤', async () => {
     assert.ok(!excl.items.some((r) => r.name === '张三'), '06-03 起应不含张三');
   });
 });
+
+test('job_candidates guard_status 更新对 SQLite 合法(candidates.routes current_timestamp 方言回归网)', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  try {
+    await pool.query("insert into people (boss_encrypt_geek_id, name) values ('g1', '候选人甲')");
+    await pool.query("insert into jobs (job_key, boss_encrypt_job_id, job_name) values ('boss:j1', 'enc-j1', '岗位')");
+    await pool.query('insert into job_candidates (id, job_id, person_id) values (1, 1, 1)');
+
+    // 与 candidates.routes 一致的 guard 更新 SQL —— 原 now() 在 SQLite 会 no such function: now
+    const r = await pool.query(
+      'update job_candidates set guard_status = $2, updated_at = current_timestamp where id = $1',
+      [1, 'unfit']
+    );
+    assert.equal(r.rowCount, 1);
+    const row = await pool.query('select guard_status, updated_at from job_candidates where id = 1');
+    assert.equal(row.rows[0].guard_status, 'unfit');
+    assert.ok(row.rows[0].updated_at, 'updated_at 应由 current_timestamp 落值');
+  } finally {
+    await pool.end();
+  }
+});

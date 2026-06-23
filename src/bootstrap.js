@@ -95,7 +95,7 @@ async function ensureBrowserInstances() {
         }
         launchedProxySignatures.set(instance.id, wantSig);
         await pool.query(
-          "update browser_instances set status = 'idle', last_seen_at = now(), updated_at = now() where id = $1",
+          "update browser_instances set status = 'idle', last_seen_at = current_timestamp, updated_at = current_timestamp where id = $1",
           [instance.id]
         );
       }
@@ -103,7 +103,7 @@ async function ensureBrowserInstances() {
     } catch (err) {
       if (!isGlobal) {
         await pool.query(
-          "update browser_instances set status = 'offline', updated_at = now() where id = $1",
+          "update browser_instances set status = 'offline', updated_at = current_timestamp where id = $1",
           [instance.id]
         );
       }

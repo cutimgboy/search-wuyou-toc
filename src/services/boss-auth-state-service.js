@@ -70,13 +70,13 @@ class BossAuthStateService extends EventEmitter {
     await this.pool.query(
       `insert into boss_account_auth_state
          (boss_account_id, state, reason, evidence, failed_run_id, changed_at)
-       values ($1, $2, $3, $4, $5, now())
+       values ($1, $2, $3, $4, $5, current_timestamp)
        on conflict (boss_account_id) do update
        set state = excluded.state,
            reason = excluded.reason,
            evidence = excluded.evidence,
            failed_run_id = excluded.failed_run_id,
-           changed_at = now()`,
+           changed_at = current_timestamp`,
       [bossAccountId, decision.state, decision.reason, evidence, runId || null]
     );
     this.emit('paused', { hrAccountId, bossAccountId, state: decision.state, reason: decision.reason });

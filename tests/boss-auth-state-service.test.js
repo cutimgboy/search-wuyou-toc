@@ -93,6 +93,8 @@ test('markIfDetected upserts boss_account_auth_state and emits paused', async ()
   assert.ok(upsert, 'expected upsert query');
   assert.equal(upsert.params[0], 42);
   assert.equal(upsert.params[1], 'verifying');
+  // 回归网:upsert SQL 不得含 SQLite 不认的 now()(PG 移除遗漏,真实执行会 no such function: now)
+  assert.ok(!/\bnow\(\)/.test(upsert.sql), 'upsert 不应使用 PG 的 now(),须用 current_timestamp');
 });
 
 test('clearByBossAccount emits recovered', async () => {
