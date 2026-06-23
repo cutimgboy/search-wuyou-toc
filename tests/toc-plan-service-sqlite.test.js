@@ -349,3 +349,148 @@ test('Express plan slot update in SQLite is blocked while automatic sourcing is 
     await pool.end();
   }
 });
+
+test('Express plan slot update in SQLite ignores active runs outside the edited plan', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const jobs = new JobService({ pool });
+  const plans = new PlanService({ pool });
+  const scheduler = new SchedulerService({ pool });
+  await jobs.upsertJobsBatch({
+    jobs: [
+      { bossEncryptJobId: 'job-plan', jobKey: 'boss:job-plan', jobName: '计划岗位' },
+      { bossEncryptJobId: 'job-other', jobKey: 'boss:job-other', jobName: '其它岗位' }
+    ]
+  });
+  const jobRows = await pool.query('select id, boss_encrypt_job_id from jobs order by id asc');
+  const planJobId = jobRows.rows.find((row) => row.boss_encrypt_job_id === 'job-plan').id;
+  const otherJobId = jobRows.rows.find((row) => row.boss_encrypt_job_id === 'job-other').id;
+  const plan = await plans.ensurePlan({ bossAccountId: 1, hrAccountId: 1 });
+  const slot = await plans.upsertSlot({
+    planId: plan.id,
+    slotType: 'greeting',
+    startMinute: 9 * 60,
+    endMinute: 18 * 60,
+    applicableDays: [false, true, true, true, true, true, false],
+    jobs: [
+      { jobId: planJobId, allocation: 20, position: 0 }
+    ]
+  });
+  await pool.query("update boss_accounts set pause_state = 'paused' where id = 1");
+  await pool.query(
+    `insert into sourcing_runs (run_key, job_id, mode, status)
+     values ('unrelated-active-run', $1, 'source', 'running')`,
+    [otherJobId]
+  );
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      job: jobs,
+      plan: plans,
+      scheduler,
+      licenseService: {
+        validate: () => ({ valid: true }),
+        getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
+        getLicenseProof: () => 'test-proof'
+      }
+    }
+  });
+
+  try {
+    const updated = await request(app)
+      .put(`/api/plans/me/slots/${slot.id}`)
+      .send({
+        slotType: 'greeting',
+        startMinute: 9 * 60,
+        endMinute: 18 * 60,
+        applicableDays: [false, true, true, true, true, true, false],
+        jobs: [
+          { jobId: planJobId, allocation: 30, position: 0 }
+        ],
+        metadata: { source: 'toc-plan-page', dailyLimit: 30 }
+      })
+      .expect(200);
+
+    assert.deepEqual(
+      updated.body.item.jobs.map((job) => job.allocation),
+      [30]
+    );
+  } finally {
+    await pool.end();
+  }
+});
+
+test('Express plan slot update in SQLite blocks active runs tied to the edited plan', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const jobs = new JobService({ pool });
+  const plans = new PlanService({ pool });
+  const scheduler = new SchedulerService({ pool });
+  await jobs.upsertJobsBatch({
+    jobs: [
+      { bossEncryptJobId: 'job-plan-active', jobKey: 'boss:job-plan-active', jobName: '计划内岗位' }
+    ]
+  });
+  const jobRows = await pool.query('select id from jobs order by id asc');
+  const planJobId = jobRows.rows[0].id;
+  const plan = await plans.ensurePlan({ bossAccountId: 1, hrAccountId: 1 });
+  const slot = await plans.upsertSlot({
+    planId: plan.id,
+    slotType: 'greeting',
+    startMinute: 9 * 60,
+    endMinute: 18 * 60,
+    applicableDays: [false, true, true, true, true, true, false],
+    jobs: [
+      { jobId: planJobId, allocation: 20, position: 0 }
+    ]
+  });
+  await pool.query("update boss_accounts set pause_state = 'paused' where id = 1");
+  await pool.query(
+    `insert into sourcing_runs (run_key, job_id, mode, status)
+     values ('plan-active-run', $1, 'source', 'running')`,
+    [planJobId]
+  );
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      job: jobs,
+      plan: plans,
+      scheduler,
+      licenseService: {
+        validate: () => ({ valid: true }),
+        getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
+        getLicenseProof: () => 'test-proof'
+      }
+    }
+  });
+
+  try {
+    const blocked = await request(app)
+      .put(`/api/plans/me/slots/${slot.id}`)
+      .send({
+        slotType: 'greeting',
+        startMinute: 9 * 60,
+        endMinute: 18 * 60,
+        applicableDays: [false, true, true, true, true, true, false],
+        jobs: [
+          { jobId: planJobId, allocation: 30, position: 0 }
+        ],
+        metadata: { source: 'toc-plan-page', dailyLimit: 30 }
+      })
+      .expect(409);
+
+    assert.equal(blocked.body.error, 'plan_edit_locked_while_running');
+  } finally {
+    await pool.end();
+  }
+});
