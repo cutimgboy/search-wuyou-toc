@@ -36,14 +36,25 @@ module.exports = function createPlansRouter({ services, pool }) {
     return result.rows[0] || { pause_state: 'running' };
   }
 
-  async function findActiveAutomationRun() {
-    if (!pool) return null;
+  async function findActiveAutomationRun(plan) {
+    if (!pool || !plan?.id) return null;
     const result = await pool.query(
-      `select id, mode, status
-         from sourcing_runs
-        where status in ('pending', 'running')
-        order by id desc
-        limit 1`
+      `select sr.id, sr.mode, sr.status
+         from sourcing_runs sr
+         left join plan_slot_runs psr on psr.id = sr.plan_slot_run_id
+        where sr.status in ('pending', 'running')
+          and (
+            psr.plan_id = $1
+            or sr.job_id in (
+              select psj.job_id
+                from plan_slot_jobs psj
+                join plan_slots ps on ps.id = psj.slot_id
+               where ps.plan_id = $1
+            )
+          )
+        order by sr.id desc
+        limit 1`,
+      [plan.id]
     );
     return result.rows[0] || null;
   }
@@ -53,7 +64,7 @@ module.exports = function createPlansRouter({ services, pool }) {
     // snapshot 完成”造成用户误解，也避免任务运行中改动与执行快照互相打架。
     if (!planHasConfiguredSlots(plan)) return true;
 
-    const activeRun = await findActiveAutomationRun();
+    const activeRun = await findActiveAutomationRun(plan);
     if (activeRun) {
       res.status(409).json({
         error: 'plan_edit_locked_while_running',
