@@ -220,9 +220,9 @@ class PlanService {
     // 只看 applicable_days,根本不消费 work windows —— 故 SQLite 路径跳过该校验。
 
     // SQLite TOC 执行侧在进入 slot 时会把 jobs / allocation 冻结进
-    // plan_slot_runs.snapshot；用户运行中修改页面配置时，当前 run 继续按快照跑，
-    // 持久化 slot 配置只影响后续 tick/后续日期。这里不再用 running run 拦截保存，
-    // 否则运行中调整打招呼数量会被后端拒绝并在前端表现为通用“保存失败”。
+    // plan_slot_runs.snapshot；因此“寻源开启/任务执行中禁止改计划”的产品闸门放在
+    // plans.routes 入口层统一处理。PlanService 保持纯粹的结构校验与持久化能力，供
+    // 首次 onboarding/setup 创建计划等受控内部路径复用。
 
     const overlapping = await this.#findOverlappingSlots({
       planId,
