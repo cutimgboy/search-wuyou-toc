@@ -20,6 +20,54 @@ test('Electron main starts when launched by the electron binary with this file a
   }), false);
 });
 
+test('Electron main pins userData to legacy search-boss directory before deriving SQLite path', async () => {
+  const calls = [];
+  let pinnedUserData = '';
+  const fakeWindow = {
+    loadURL: async () => {},
+    once(event, handler) { if (event === 'ready-to-show') handler(); },
+    show() {},
+    setMenu() {},
+    setAutoHideMenuBar() {},
+    on() {}
+  };
+  class FakeBrowserWindow {
+    constructor() { return fakeWindow; }
+  }
+  const fakeElectron = {
+    app: {
+      getPath: (name) => {
+        if (name === 'appData') return '/tmp/toc-appdata';
+        if (name === 'userData') return pinnedUserData || '/tmp/toc-appdata/search-boss-toc';
+        return '/tmp/toc-appdata';
+      },
+      setPath: (name, value) => {
+        calls.push(['setPath', name, value]);
+        if (name === 'userData') pinnedUserData = value;
+      },
+      whenReady: async () => calls.push(['whenReady']),
+      on: () => {},
+      quit: () => {}
+    },
+    BrowserWindow: FakeBrowserWindow,
+    Menu: { setApplicationMenu: () => {} }
+  };
+  const spawned = [];
+  const main = createTocElectronMain({
+    electron: fakeElectron,
+    repoRoot: '/repo/search-boss',
+    port: 45682,
+    ensureChrome: async () => {},
+    spawnBackend: async (spawnOptions) => { spawned.push(spawnOptions); return { kill() {} }; },
+    waitForBackend: async () => {}
+  });
+
+  await main.start();
+
+  assert.deepEqual(calls[0], ['setPath', 'userData', '/tmp/toc-appdata/search-boss']);
+  assert.equal(spawned[0].options.env.DATABASE_URL, 'sqlite:/tmp/toc-appdata/search-boss/data/search-boss-toc.sqlite');
+});
+
 test('Electron main creates a secure BrowserWindow and loads local TOC URL after backend starts', async () => {
   const calls = [];
   const fakeWindow = {

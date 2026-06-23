@@ -17,6 +17,7 @@ const { startElectronUpdaterBridgeServer } = require('./electron-updater-bridge'
 const { resolveOssUpdateFeedConfig, startOssUpdateFeedServer } = require('./oss-update-feed');
 
 const DEFAULT_UPDATE_FEED_URL = 'https://aihr-storage-br.oss-cn-beijing.aliyuncs.com/search-boss-toc/stable';
+const LEGACY_USER_DATA_DIR_NAME = 'search-boss';
 
 function createTocElectronMain({
   electron,
@@ -49,6 +50,7 @@ function createTocElectronMain({
   let updateFeedProxy = null;
 
   async function start() {
+    configureStableUserDataPath(electron);
     await electron.app.whenReady();
     configureNativeMenus(electron);
     const paths = buildTocAppPaths({ userDataPath: electron.app.getPath('userData'), repoRoot });
@@ -135,6 +137,15 @@ function createTocElectronMain({
   return { start, stopBackend };
 }
 
+function configureStableUserDataPath(electron) {
+  if (!electron?.app || typeof electron.app.getPath !== 'function' || typeof electron.app.setPath !== 'function') {
+    return '';
+  }
+  const appDataPath = electron.app.getPath('appData');
+  const userDataPath = path.join(appDataPath, LEGACY_USER_DATA_DIR_NAME);
+  electron.app.setPath('userData', userDataPath);
+  return userDataPath;
+}
 
 function configureNativeMenus(electron) {
   try {
@@ -443,6 +454,7 @@ if (isElectronEntrypoint()) {
 module.exports = {
   createTocElectronMain,
   createWindow,
+  configureStableUserDataPath,
   configureNativeMenus,
   startChromeReadiness,
   configureLoginItem,
