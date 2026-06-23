@@ -187,3 +187,31 @@ test('JobService triggerSync: 用共享 taskLock 判忙——锁已占但 DB 仍
     await pool.end();
   }
 });
+
+test('JobService triggerSync: 内存锁空但持久行仍 busy(进程重启)——acquire 后查 DB,让出锁返回 busy', async () => {
+  const { TaskLock } = require('../src/services/task-lock');
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const taskLock = new TaskLock(); // 空锁:模拟进程重启后内存锁丢失
+  let createRunCalls = 0;
+  const service = new JobService({
+    pool,
+    taskLock,
+    agentService: {
+      createRun: async () => { createRunCalls += 1; return { id: 1 }; },
+      recordRunEvent: async () => ({ ok: true })
+    }
+  });
+
+  try {
+    // 崩溃前的 run 未 release,browser_instances 持久行仍 busy(而内存 taskLock 是空的)
+    await pool.query("update browser_instances set status = 'busy' where id = 1");
+
+    const result = await service.triggerSync({ hrAccountId: null });
+    assert.equal(result.busy, true, '持久 busy 也应判忙(即使内存锁空)');
+    assert.equal(createRunCalls, 0, '不建注定 failed 的 sync run');
+    assert.equal(taskLock.isBusy(), false, 'acquire 后发现 DB busy 必须让出锁,不泄漏');
+  } finally {
+    await pool.end();
+  }
+});

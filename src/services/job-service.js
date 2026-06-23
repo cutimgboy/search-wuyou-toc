@@ -99,15 +99,23 @@ class JobService {
     // job sync 不经 launcher,在此显式获取与 source/drain/rechat 共用的 __global__ 浏览器锁,持锁至 sync run 结束。
     // 用原子 tryAcquire 而非查 browser_instances:launcher 在 tryAcquire 后、markBrowserBusy 前的间隙里 DB 仍
     // idle 但锁已被占,只查 DB 会漏判而创建注定 failed 的 sync run(争用同一 9223)。无 taskLock 注入时降级到 DB status。
+    const busyResponse = { ok: false, busy: true, status: 'busy', message: '浏览器正忙(寻源/消红点进行中),请稍后再同步职位' };
     const lockRunId = this.taskLock
       ? `job-sync:${new Date().toISOString()}:${Math.random().toString(36).slice(2)}`
       : null;
     if (this.taskLock) {
+      // ① 内存锁:堵住 source/drain/rechat 持锁(含 launcher tryAcquire→markBusy 窗口)。
       if (!this.taskLock.tryAcquire({ runId: lockRunId, jobKey: null, taskType: 'sync_jobs', hrAccountId: null })) {
-        return { ok: false, busy: true, status: 'busy', message: '浏览器正忙(寻源/消红点进行中),请稍后再同步职位' };
+        return busyResponse;
+      }
+      // ② 持久 busy:内存锁随进程重启丢失,但 browser_instances 行可能仍 busy(崩溃时未 release)或有外部持有者,
+      // 此时 acquireRunner 仍会抛 browser_busy_try_later。两套真值都要查 —— DB busy 则让出刚拿到的锁、返回 busy,不建注定 failed 的 run。
+      if (await this.#isBrowserBusy()) {
+        this.taskLock.release(lockRunId);
+        return busyResponse;
       }
     } else if (await this.#isBrowserBusy()) {
-      return { ok: false, busy: true, status: 'busy', message: '浏览器正忙(寻源/消红点进行中),请稍后再同步职位' };
+      return busyResponse;
     }
 
     try {
