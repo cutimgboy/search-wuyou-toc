@@ -998,3 +998,40 @@ test('TocAutomationService 统一浏览器锁:drain 不被 await 也不泄漏锁
     assert.equal(taskLock.isBusy(), false, 'drain 完成后锁必须释放,否则锁泄漏→全局饿死');
   }, { taskLock, followupLoopService });
 });
+
+test('TocAutomationService 单步 dispatcher:高优职位未满额前绝不跳低优(复刻 AI产品→美容顾问 横跳现场)', async () => {
+  await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [
+        { bossEncryptJobId: 'job-ai', jobKey: 'boss:job-ai', jobName: 'AI产品经理' },
+        { bossEncryptJobId: 'job-mr', jobKey: 'boss:job-mr', jobName: '美容顾问' }
+      ]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [
+        { jobId: 1, allocation: 10, position: 0 },  // AI产品经理 优先0 配10
+        { jobId: 2, allocation: 5, position: 1 }     // 美容顾问 优先1 配5
+      ]
+    });
+
+    // cap=4:AI产品10 需 4+4+2 三个 tick 打满,期间美容顾问绝不插入;打满后才轮美容顾问(4+1)
+    for (let i = 0; i < 6; i += 1) {
+      await automation.tick(new Date(`2026-06-02T10:1${i}:00+08:00`));
+    }
+
+    const seq = sourceCalls.map((c) => c.jobKey);
+    assert.deepEqual(seq, ['boss:job-ai', 'boss:job-ai', 'boss:job-ai', 'boss:job-mr', 'boss:job-mr']);
+    assert.deepEqual(sourceCalls.map((c) => c.targetCount), [4, 4, 2, 4, 1]);
+    // 美容顾问首次出现前,AI产品经理必已满额(连续出现 3 次)——无横跳
+    const firstMr = seq.indexOf('boss:job-mr');
+    assert.equal(seq.slice(0, firstMr).every((k) => k === 'boss:job-ai'), true, 'AI产品未满额前绝不跳美容顾问');
+    const slotRuns = await pool.query('select status from plan_slot_runs');
+    assert.equal(slotRuns.rows[0].status, 'completed');
+  }, { singleStepDispatch: true, sourceBatchHardCap: 4 });
+});

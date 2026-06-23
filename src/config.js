@@ -51,6 +51,9 @@ function buildConfig(env = process.env) {
     // C端自动化保险:active run 超过该时长无更新则回收；单个 loop 超过该时长则超时失败并释放浏览器。
     tocActiveRunStaleMs: readNumberEnv(env, 'TOC_ACTIVE_RUN_STALE_MS', 30 * 60_000),
     tocRunTimeoutMs: readNumberEnv(env, 'TOC_RUN_TIMEOUT_MS', 30 * 60_000),
+    // 单步 dispatcher:每 tick 至多起一条有界 source run 并 await,职位严格按 position 串行轮转
+    // (消除旧未 await 长循环的职位横跳)。默认开;显式 TOC_SINGLE_STEP_DISPATCH=0/false 一键回退旧路径。
+    tocSingleStepDispatch: readBooleanEnv(env, 'TOC_SINGLE_STEP_DISPATCH', true),
     // slot 起跑 warm-up 偏移(分钟):当天首个 slot 在 [first_min, first_max] 内随机延后(模拟上班
     // 热身),后续 slot 在 [0, subsequent_max] 内延后。偏移按 (slotId, 当天) 确定性派生,跨天散开。
     tocSlotWarmupFirstMinMinutes: readNumberEnv(env, 'TOC_SLOT_WARMUP_FIRST_MIN_MINUTES', 5),

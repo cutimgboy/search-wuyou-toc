@@ -83,6 +83,19 @@ test('buildConfig reads periodic inbox drain interval overrides', () => {
   );
 });
 
+test('buildConfig reads TOC single-step dispatch flag (default on, env opt-out)', () => {
+  const baseEnv = {
+    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
+    AGENT_TOKEN: 'runtime-agent-token'
+  };
+  // 默认开:单步串行 dispatcher,职位按 position 串行轮转、消除横跳
+  assert.equal(buildConfig(baseEnv).tocSingleStepDispatch, true);
+  // 显式 0/false/no/off 一键回退旧 #finishSlotJobsSequentially 路径
+  assert.equal(buildConfig({ ...baseEnv, TOC_SINGLE_STEP_DISPATCH: '0' }).tocSingleStepDispatch, false);
+  assert.equal(buildConfig({ ...baseEnv, TOC_SINGLE_STEP_DISPATCH: 'false' }).tocSingleStepDispatch, false);
+  assert.equal(buildConfig({ ...baseEnv, TOC_SINGLE_STEP_DISPATCH: '1' }).tocSingleStepDispatch, true);
+});
+
 test('buildConfig reads TOC daily target anti-risk defaults and overrides', () => {
   const baseEnv = {
     DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
