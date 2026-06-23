@@ -39,3 +39,4 @@ vendor/chrome/*.tmp
 # toC 本机版运行时 SQLite 数据库与构建产物（不进 git）
 data/
 release/
+src/toc-app/oss-update-defaults.generated.js

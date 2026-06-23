@@ -52,6 +52,30 @@ test('OSS update feed config can load local cwd env file for packaged smoke test
   }
 });
 
+test('OSS update feed config can load program-baked private OSS defaults', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'toc-update-feed-defaults-'));
+  const defaultsFilePath = path.join(tmpDir, 'oss-update-defaults.generated.js');
+  fs.writeFileSync(defaultsFilePath, [
+    'module.exports = {',
+    "  TOC_UPDATE_SIGNING_PROXY_ENABLED: 'true',",
+    "  OSS_ACCESS_KEY_ID: 'baked-id',",
+    "  OSS_ACCESS_KEY_SECRET: 'baked-secret',",
+    "  OSS_PREFIX: 'search-boss-toc/stable'",
+    '};'
+  ].join('\n'));
+
+  const config = resolveOssUpdateFeedConfig({
+    env: {},
+    repoRoot: '/missing/repo-root',
+    cwd: '/missing/cwd',
+    defaultsFilePath
+  });
+
+  assert.equal(config.enabled, true);
+  assert.equal(config.accessKeyId, 'baked-id');
+  assert.equal(config.prefix, 'search-boss-toc/stable');
+});
+
 test('OSS update feed server serves private metadata with signed artifact URLs', async () => {
   const requested = [];
   const client = {

@@ -47,6 +47,15 @@ function loadEnvFile(filePath) {
   return values;
 }
 
+function loadBakedDefaults(filePath = path.join(__dirname, 'oss-update-defaults.generated.js')) {
+  if (!filePath || !fs.existsSync(filePath)) return {};
+  const resolved = require.resolve(filePath);
+  delete require.cache[resolved];
+  const values = require(resolved);
+  if (!values || typeof values !== 'object' || Array.isArray(values)) return {};
+  return values;
+}
+
 function stripQuotes(value) {
   if (
     (value.startsWith('"') && value.endsWith('"')) ||
@@ -57,11 +66,17 @@ function stripQuotes(value) {
   return value;
 }
 
-function resolveOssUpdateFeedConfig({ env = process.env, repoRoot = path.resolve(__dirname, '..', '..') } = {}) {
+function resolveOssUpdateFeedConfig({
+  env = process.env,
+  repoRoot = path.resolve(__dirname, '..', '..'),
+  cwd = process.cwd(),
+  defaultsFilePath = path.join(__dirname, 'oss-update-defaults.generated.js')
+} = {}) {
   const explicitEnvFile = readEnv(env, 'TOC_UPDATE_OSS_ENV_FILE');
   const mergedEnv = {
+    ...loadBakedDefaults(defaultsFilePath),
     ...loadEnvFile(path.join(repoRoot, '.env.oss')),
-    ...loadEnvFile(path.join(process.cwd(), '.env.oss')),
+    ...loadEnvFile(path.join(cwd, '.env.oss')),
     ...loadEnvFile(explicitEnvFile),
     ...env
   };
@@ -204,5 +219,6 @@ function sendText(res, statusCode, message) {
 module.exports = {
   resolveOssUpdateFeedConfig,
   rewriteUpdateManifestUrls,
-  startOssUpdateFeedServer
+  startOssUpdateFeedServer,
+  loadBakedDefaults
 };

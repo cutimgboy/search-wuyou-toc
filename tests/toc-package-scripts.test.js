@@ -11,6 +11,9 @@ test('package exposes TOC desktop startup scripts without replacing server entry
   assert.equal(packageJson.scripts.start, 'node src/server.js');
   assert.equal(packageJson.scripts['toc:server'], 'DATABASE_URL=sqlite:./data/search-boss-toc.sqlite AGENT_TOKEN=toc-local-dev BOSS_CDP_ENDPOINT=http://127.0.0.1:9223 BOSS_CLI_ENABLED=true SOURCE_LOOP_ENABLED=true node src/server.js');
   assert.equal(packageJson.scripts['toc:electron'], 'electron src/toc-app/electron-main.js');
+  assert.equal(packageJson.scripts['toc:bake-oss-defaults'], 'node scripts/toc-bake-oss-defaults.js');
+  assert.equal(packageJson.scripts['pretoc:package:dir'], 'npm run toc:bake-oss-defaults');
+  assert.equal(packageJson.scripts['pretoc:package'], 'npm run toc:bake-oss-defaults');
   assert.equal(packageJson.scripts['toc:package:dir'], 'electron-builder --dir --config electron-builder.toc.yml');
   assert.equal(packageJson.scripts['toc:package'], 'electron-builder --config electron-builder.toc.yml');
   assert.equal(packageJson.scripts['toc:preflight'], 'node scripts/toc-delivery-preflight.js');
@@ -20,6 +23,7 @@ test('package exposes TOC desktop startup scripts without replacing server entry
   assert.ok(packageJson.dependencies['electron-updater']);
   assert.ok(packageJson.dependencies['ali-oss']);
   assert.ok(fs.existsSync(path.resolve(__dirname, '..', 'scripts/toc-publish-oss.js')));
+  assert.ok(fs.existsSync(path.resolve(__dirname, '..', 'scripts/toc-bake-oss-defaults.js')));
   assert.ok(fs.existsSync(path.resolve(__dirname, '..', 'scripts/toc-packaged-smoke.js')));
   assert.match(packageJson.devDependencies.electron, /^\^?42\.3\.1$/);
   assert.ok(packageJson.devDependencies['electron-builder']);
