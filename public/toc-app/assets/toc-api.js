@@ -6,6 +6,7 @@
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
   const page = document.body?.dataset?.page || location.pathname.split('/').pop().replace('.html', '');
   const LOCAL_RUN_REFRESH_INTERVAL_MS = 5000;
+  const PLAN_EDIT_LOCK_TEXT = '请先在今日战报暂停自动寻源，再修改计划';
   let currentRunExport = null;
   let homeRunRefreshTimer = null;
   let homeRunRefreshInFlight = false;
@@ -4113,12 +4114,14 @@
       api('/api/candidates?pageSize=50'),
       api(`/api/toc/report-stats?date=${encodeURIComponent(reportDate)}`)
     ]);
-    const running = runtime.item?.pause_state !== 'paused';
+    const pauseState = runtime.item?.pause_state || 'running';
+    const running = pauseState !== 'paused';
     const pill = $('#runPill');
     if (pill) pill.dataset.state = running ? 'running' : 'paused';
     setText('#runPillText', running ? '运行中' : '已暂停');
     setText('#asideStatus', running ? '找人中' : '已暂停');
     const slots = plan.item?.slots || [];
+    const planEditLocked = running && slots.length > 0;
     const first = slots[0];
     let savedAllocs = {};
     let savedOrder = [];
@@ -4207,6 +4210,7 @@
     if (window.__tocSetJobAllocations) {
       window.__tocSetJobAllocations(jobItems, jobItems.length > 0 ? savedAllocs : {}, savedOrder);
     }
+    renderPlanEditLock({ locked: planEditLocked, pauseState });
 
     // 今日进度环:必须用 /api/toc/report-stats 的当天真实动作口径。
     // /api/jobs 的 greeted_count 是岗位累计值,不能当作今日已打,否则历史累计会误触发“今天已打满”。
@@ -4240,7 +4244,8 @@
 
     wirePlanSave({
       existingSlotId: first?.id || null,
-      jobs: jobItems
+      jobs: jobItems,
+      planEditLocked
     });
   }
 
@@ -4377,14 +4382,59 @@
     if (saveStateText) saveStateText.textContent = text;
   }
 
-  function wirePlanSave({ existingSlotId, jobs }) {
+  function ensurePlanEditLockBanner() {
+    let banner = $('#planEditLockBanner');
+    if (banner) return banner;
+    banner = document.createElement('div');
+    banner.id = 'planEditLockBanner';
+    banner.className = 'banner banner-warn';
+    banner.style.marginBottom = 'var(--space-5)';
+    banner.hidden = true;
+    banner.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg><div class="banner-body"><div class="banner-title">寻源开启中，计划已锁定</div><div class="text-sm">为了避免当天额度和正在执行的任务快照不一致，修改工作时段、每日招呼量和岗位分配前，请先暂停自动寻源。</div></div><div class="banner-actions"><a class="btn btn-sm btn-secondary" href="home.html">去今日战报暂停</a></div>';
+    const quotaBanner = $('#quotaBanner');
+    if (quotaBanner?.parentNode) quotaBanner.parentNode.insertBefore(banner, quotaBanner.nextSibling);
+    else ($('.page-body') || document.body).prepend(banner);
+    return banner;
+  }
+
+  function renderPlanEditLock({ locked, pauseState } = {}) {
+    const isLocked = Boolean(locked);
+    const banner = ensurePlanEditLockBanner();
+    banner.hidden = !isLocked;
+    const controls = [
+      '#startTime', '#endTime', '#limitSlider', '#safeSwitch', '#rechatSwitch', '#rechatRounds', '#rechatDays',
+      '#weekdaysBtn', '#daysAllBtn', '#daysNoneBtn', '#openSafeFromBanner'
+    ];
+    controls.forEach((selector) => {
+      const el = $(selector);
+      if (el) el.disabled = isLocked;
+    });
+    $$('.day-chip, #jobAllocList input[data-job-id], #jobAllocList .ja-drag').forEach((el) => {
+      el.disabled = isLocked;
+      if (el.classList?.contains('ja-drag')) el.draggable = !isLocked;
+    });
+    document.body?.classList.toggle('is-plan-edit-locked', isLocked);
+    if (isLocked) {
+      const text = pauseState === 'pip_upserting'
+        ? '岗位维护中，暂不能修改计划'
+        : PLAN_EDIT_LOCK_TEXT;
+      setPlanSaveState('error', text);
+    }
+  }
+
+  function wirePlanSave({ existingSlotId, jobs, planEditLocked = false }) {
     if ($('#saveState')?.dataset.tocPlanBound) return;
     const state = $('#saveState');
     if (state) state.dataset.tocPlanBound = '1';
     let slotId = existingSlotId || null;
     let timer = null;
+    let locked = Boolean(planEditLocked);
 
     async function persistPlanSlot() {
+      if (locked) {
+        setPlanSaveState('error', PLAN_EDIT_LOCK_TEXT);
+        return;
+      }
       try {
         const payload = collectPlanSlotPayload({ jobs });
         if (!Number.isInteger(payload.startMinute) || !Number.isInteger(payload.endMinute) || payload.startMinute >= payload.endMinute) {
@@ -4406,6 +4456,13 @@
         setPlanSaveState('saved', `已保存 ${formatClock(new Date())}`);
       } catch (error) {
         console.warn('[toc-api] plan save failed', error);
+        const code = error.payload?.error;
+        if (code === 'plan_edit_locked_while_sourcing_enabled' || code === 'plan_edit_locked_while_running') {
+          locked = true;
+          renderPlanEditLock({ locked: true, pauseState: error.payload?.pauseState || 'running' });
+          setPlanSaveState('error', error.publicMessage || PLAN_EDIT_LOCK_TEXT);
+          return;
+        }
         setPlanSaveState('error', error.message === 'plan_jobs_required'
           ? '请先同步职位，再保存计划'
           : (error.message === 'plan_allocation_exceeds_limit' ? '岗位分配不能超过每日上限' : '保存失败，请稍后重试'));
@@ -4414,6 +4471,10 @@
 
     function scheduleSave() {
       clearTimeout(timer);
+      if (locked) {
+        setPlanSaveState('error', PLAN_EDIT_LOCK_TEXT);
+        return;
+      }
       setPlanSaveState('saving', '保存中…');
       timer = setTimeout(persistPlanSlot, 500);
     }

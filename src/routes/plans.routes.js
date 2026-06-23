@@ -17,6 +17,68 @@ module.exports = function createPlansRouter({ services, pool }) {
     return 1;
   }
 
+  function planHasConfiguredSlots(plan) {
+    return Array.isArray(plan?.slots) && plan.slots.length > 0;
+  }
+
+  async function getRuntimeStateForPlanEdit(bossAccountId) {
+    if (services.runtimeState?.getState) {
+      return services.runtimeState.getState({ bossAccountId });
+    }
+    if (!pool) return { pause_state: 'running' };
+    const result = await pool.query(
+      `select pause_state, pause_reason, pause_started_at
+         from boss_accounts
+        where id = $1
+        limit 1`,
+      [bossAccountId]
+    );
+    return result.rows[0] || { pause_state: 'running' };
+  }
+
+  async function findActiveAutomationRun() {
+    if (!pool) return null;
+    const result = await pool.query(
+      `select id, mode, status
+         from sourcing_runs
+        where status in ('pending', 'running')
+        order by id desc
+        limit 1`
+    );
+    return result.rows[0] || null;
+  }
+
+  async function ensurePlanEditable({ bossAccountId, plan, res }) {
+    // 首次创建空计划不拦截；已有计划的任何修改都要求先暂停自动寻源，避免“改了额度但当天已按旧
+    // snapshot 完成”造成用户误解，也避免任务运行中改动与执行快照互相打架。
+    if (!planHasConfiguredSlots(plan)) return true;
+
+    const activeRun = await findActiveAutomationRun();
+    if (activeRun) {
+      res.status(409).json({
+        error: 'plan_edit_locked_while_running',
+        reason: 'active_run',
+        runId: activeRun.id,
+        mode: activeRun.mode,
+        message: '当前有自动任务正在执行，请等本轮结束或先停止任务后再修改寻源计划。'
+      });
+      return false;
+    }
+
+    const runtime = await getRuntimeStateForPlanEdit(bossAccountId);
+    const pauseState = runtime?.pause_state || 'running';
+    if (pauseState !== 'paused') {
+      res.status(409).json({
+        error: 'plan_edit_locked_while_sourcing_enabled',
+        reason: 'sourcing_enabled',
+        pauseState,
+        message: '自动寻源开启时不能修改寻源计划，请先到「今日战报」暂停自动寻源后再调整。'
+      });
+      return false;
+    }
+    return true;
+  }
+
   router.get('/me', async (req, res, next) => {
     try {
       const hrAccountId = resolvePlanHrAccountId(req, res);
@@ -161,7 +223,9 @@ module.exports = function createPlansRouter({ services, pool }) {
       if (!bossAccountId) {
         return res.status(400).json({ error: 'no_boss_account', message: 'HR 未绑定 BOSS 账号' });
       }
-      const plan = await services.plan.ensurePlan({ bossAccountId, hrAccountId });
+      const existingPlan = await services.plan.getPlanByBossAccountId(bossAccountId);
+      if (!await ensurePlanEditable({ bossAccountId, plan: existingPlan, res })) return;
+      const plan = existingPlan || await services.plan.ensurePlan({ bossAccountId, hrAccountId });
       const workConfig = await services.scheduler.getWorkConfig(hrAccountId);
       const workWindowsByDow = workConfig?.work_windows_by_dow || null;
       const slot = await services.plan.upsertSlot({
@@ -194,6 +258,7 @@ module.exports = function createPlansRouter({ services, pool }) {
       const slotId = Number(req.params.slotId);
       const slotBelongsToPlan = (plan.slots || []).some((s) => Number(s.id) === slotId);
       if (!slotBelongsToPlan) return res.status(404).json({ error: 'slot_not_found' });
+      if (!await ensurePlanEditable({ bossAccountId, plan, res })) return;
       const workConfig = await services.scheduler.getWorkConfig(hrAccountId);
       const workWindowsByDow = workConfig?.work_windows_by_dow || null;
       const slot = await services.plan.upsertSlot({
@@ -227,6 +292,7 @@ module.exports = function createPlansRouter({ services, pool }) {
       const slotId = Number(req.params.slotId);
       const slotBelongsToPlan = (plan.slots || []).some((s) => Number(s.id) === slotId);
       if (!slotBelongsToPlan) return res.status(404).json({ error: 'slot_not_found' });
+      if (!await ensurePlanEditable({ bossAccountId, plan, res })) return;
       const item = await services.plan.deleteSlot(slotId);
       res.json({ ok: true, item });
     } catch (error) {
@@ -338,6 +404,7 @@ module.exports = function createPlansRouter({ services, pool }) {
       }
       const plan = await services.plan.getPlanByBossAccountId(bossAccountId);
       if (!plan) return res.json({ ok: true });
+      if (!await ensurePlanEditable({ bossAccountId, plan, res })) return;
       await services.plan.discardPlan(plan.id, { reason: req.body?.reason || null });
       res.json({ ok: true });
     } catch (error) {

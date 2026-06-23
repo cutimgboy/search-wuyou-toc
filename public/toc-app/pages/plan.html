@@ -58,6 +58,8 @@
     /* 主布局:左侧两卡,右侧今日进度粘性卡 */
     /* 卡级竖向间距统一到单一档 20px(--space-5),与右栏 aside gap 对齐 */
     .plan-main-col > * + * { margin-block-start: var(--space-5); }
+    body.is-plan-edit-locked .plan-main-col input:disabled,
+    body.is-plan-edit-locked .plan-main-col button:disabled { cursor: not-allowed; opacity: .56; }
     .plan-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--space-5); align-items: start; }
     @media (max-width: 1100px) { .plan-layout { grid-template-columns: 1fr; } }
     .plan-aside { position: sticky; top: var(--sticky-top); display: flex; flex-direction: column; gap: var(--space-5); }

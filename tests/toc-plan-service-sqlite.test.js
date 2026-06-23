@@ -211,6 +211,7 @@ test('Express plan slot update in SQLite can change greeting allocation with wor
       { jobId: jobRows.rows[1].id, allocation: 10, position: 1 }
     ]
   });
+  await pool.query("update boss_accounts set pause_state = 'paused' where id = 1");
   const app = createApp({
     pool,
     config: {
@@ -255,7 +256,7 @@ test('Express plan slot update in SQLite can change greeting allocation with wor
   }
 });
 
-test('Express plan slot update in SQLite can change future allocations while today run is active', async () => {
+test('Express plan slot update in SQLite is blocked while automatic sourcing is enabled', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
   const jobs = new JobService({ pool });
@@ -314,7 +315,7 @@ test('Express plan slot update in SQLite can change future allocations while tod
   });
 
   try {
-    const updated = await request(app)
+    const blocked = await request(app)
       .put(`/api/plans/me/slots/${slot.id}`)
       .send({
         slotType: 'greeting',
@@ -327,11 +328,13 @@ test('Express plan slot update in SQLite can change future allocations while tod
         ],
         metadata: { source: 'toc-plan-page', dailyLimit: 55 }
       })
-      .expect(200);
+      .expect(409);
 
+    assert.equal(blocked.body.error, 'plan_edit_locked_while_sourcing_enabled');
+    const loaded = await plans.getPlanByBossAccountId(1);
     assert.deepEqual(
-      updated.body.item.jobs.map((job) => job.allocation),
-      [30, 25]
+      loaded.slots[0].jobs.map((job) => job.allocation),
+      [20, 10]
     );
     const runRows = await pool.query('select snapshot from plan_slot_runs where slot_id = $1', [slot.id]);
     const snapshot = typeof runRows.rows[0].snapshot === 'string'
