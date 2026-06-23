@@ -101,7 +101,7 @@ class TocAutomationService {
       : 0;
 
     this.repository = new TocAutomationRepository({ pool });
-    this.launcher = new TocRunLauncher({ agentService, repository: this.repository, nowProvider, runTimeoutMs });
+    this.launcher = new TocRunLauncher({ agentService, repository: this.repository, nowProvider, runTimeoutMs, taskLock: this.taskLock });
     this.inboxDrain = new TocInboxDrainCoordinator({
       repository: this.repository,
       agentService,
@@ -194,63 +194,44 @@ class TocAutomationService {
     }
 
     const normalizedTarget = Number.isFinite(Number(targetCount)) ? Number(targetCount) : null;
-    // taskLock(__global__,hrAccountId=null)由「仅 manual」扩展到所有 reason:plan_tick 的 source run
-    // 也持锁至结束(started.finished.finally 释放),tryAcquire 的原子 CAS 关掉
-    // findActiveRun→launcher.start 之间的 TOCTOU 窗口,作为 DB 预检之上的内存级原子兜底。
-    const lockRunId = this.taskLock
-      ? `toc-source-${reason}:${Date.now()}:${Math.random().toString(36).slice(2)}`
-      : null;
-    if (lockRunId && !this.taskLock.tryAcquire({ runId: lockRunId, jobKey: job.job_key, taskType: 'source', hrAccountId: null })) {
-      throw new Error('task_already_running');
-    }
-
-    try {
-      await this.#ensureBrowserReady('source');
-      const started = await this.launcher.start({
-        runKey: `source:${job.job_key}:${this.nowProvider().toISOString()}`,
+    // 全局浏览器锁已下沉到 launcher.start(__global__ taskLock,covers source/drain/rechat 四类入口),
+    // 此处不再 per-entry 加锁(TaskLock 非可重入,重复 acquire 会自死锁)。findActiveRun 预检(上方)保留。
+    await this.#ensureBrowserReady('source');
+    return this.launcher.start({
+      runKey: `source:${job.job_key}:${this.nowProvider().toISOString()}`,
+      jobKey: job.job_key,
+      mode: 'source',
+      planSlotRunId,
+      startEventPrefix: 'toc-source-start',
+      startEventType: 'toc_source_run_started',
+      startStage: 'bootstrap',
+      startMessage: 'TOC source run started',
+      startPayload: {
+        reason,
         jobKey: job.job_key,
-        mode: 'source',
-        planSlotRunId,
-        startEventPrefix: 'toc-source-start',
-        startEventType: 'toc_source_run_started',
-        startStage: 'bootstrap',
-        startMessage: 'TOC source run started',
-        startPayload: {
-          reason,
-          jobKey: job.job_key,
-          targetCount: normalizedTarget,
-          planSlotRunId: planSlotRunId || null
-        },
-        loopService: this.sourceLoopService,
-        runOptions: {
-          jobKey: job.job_key,
-          ...(Number.isFinite(Number(targetCount)) ? { targetCount: Number(targetCount) } : {}),
-          ...(lockRunId && this.taskLock?.heartbeat ? { heartbeat: () => this.taskLock.heartbeat(lockRunId) } : {}),
-          ...(inboxPreemptEnabled ? {
-            inboxPreemptEnabled: true,
-            inboxPreemptGreetIntervalMin: inboxPreemptGreetIntervalMin !== null && Number.isFinite(Number(inboxPreemptGreetIntervalMin))
-              ? Number(inboxPreemptGreetIntervalMin)
-              : this.inboxPreemptGreetIntervalMin,
-            inboxPreemptGreetIntervalMax: inboxPreemptGreetIntervalMax !== null && Number.isFinite(Number(inboxPreemptGreetIntervalMax))
-              ? Number(inboxPreemptGreetIntervalMax)
-              : this.inboxPreemptGreetIntervalMax
-          } : {})
-        },
-        eventPrefix: 'toc-source',
-        onError: (error, runId) => {
-          console.error(`[toc-automation] source run ${runId} failed: ${error.message}`);
-          return { ok: false, error: error.message };
-        }
-      });
-      if (lockRunId) {
-        const finished = started.finished;
-        started.finished = finished.finally(() => this.taskLock.release(lockRunId));
+        targetCount: normalizedTarget,
+        planSlotRunId: planSlotRunId || null
+      },
+      loopService: this.sourceLoopService,
+      runOptions: {
+        jobKey: job.job_key,
+        ...(Number.isFinite(Number(targetCount)) ? { targetCount: Number(targetCount) } : {}),
+        ...(inboxPreemptEnabled ? {
+          inboxPreemptEnabled: true,
+          inboxPreemptGreetIntervalMin: inboxPreemptGreetIntervalMin !== null && Number.isFinite(Number(inboxPreemptGreetIntervalMin))
+            ? Number(inboxPreemptGreetIntervalMin)
+            : this.inboxPreemptGreetIntervalMin,
+          inboxPreemptGreetIntervalMax: inboxPreemptGreetIntervalMax !== null && Number.isFinite(Number(inboxPreemptGreetIntervalMax))
+            ? Number(inboxPreemptGreetIntervalMax)
+            : this.inboxPreemptGreetIntervalMax
+        } : {})
+      },
+      eventPrefix: 'toc-source',
+      onError: (error, runId) => {
+        console.error(`[toc-automation] source run ${runId} failed: ${error.message}`);
+        return { ok: false, error: error.message };
       }
-      return started;
-    } catch (error) {
-      if (lockRunId) this.taskLock.release(lockRunId);
-      throw error;
-    }
+    });
   }
 
   async startInboxDrainOnce({ maxThreads = null, reason = 'manual' } = {}) {
@@ -268,35 +249,20 @@ class TocAutomationService {
     const effectiveMaxThreads = Number.isFinite(Number(maxThreads))
       ? Math.min(30, Math.max(1, Math.round(Number(maxThreads))))
       : 3;
-    const lockRunId = reason === 'manual' && this.taskLock
-      ? `toc-inbox-drain-manual:${Date.now()}:${Math.random().toString(36).slice(2)}`
-      : null;
-    if (lockRunId && !this.taskLock.tryAcquire({ runId: lockRunId, jobKey: null, taskType: 'inbox_drain', hrAccountId: null })) {
-      throw new Error('task_already_running');
+    // 全局浏览器锁由 launcher.start 统一持有(经 launchDrainRun);此处不再 per-entry 加锁(非可重入)。
+    await this.#ensureBrowserReady('inbox_drain');
+    const started = await this.inboxDrain.launchDrainRun({
+      reason,
+      badge: null,
+      now: this.nowProvider(),
+      maxThreads: effectiveMaxThreads
+    });
+    if (!started?.drained && reason === 'manual') {
+      // 手动「立即消红点」:无 active job → job_not_found;撞全局浏览器锁 → task_already_running(前端按「正忙」提示)。
+      if (started?.skipped === 'no_active_job') throw new Error('job_not_found');
+      if (started?.skipped === 'task_already_running') throw new Error('task_already_running');
     }
-
-    try {
-      await this.#ensureBrowserReady('inbox_drain');
-      const started = await this.inboxDrain.launchDrainRun({
-        reason,
-        badge: null,
-        now: this.nowProvider(),
-        maxThreads: effectiveMaxThreads
-      });
-      if (!started?.drained && started?.skipped === 'no_active_job' && reason === 'manual') {
-        throw new Error('job_not_found');
-      }
-      if (lockRunId && started?.finished) {
-        const finished = started.finished;
-        started.finished = finished.finally(() => this.taskLock.release(lockRunId));
-      } else if (lockRunId) {
-        this.taskLock.release(lockRunId);
-      }
-      return started;
-    } catch (error) {
-      if (lockRunId) this.taskLock.release(lockRunId);
-      throw error;
-    }
+    return started;
   }
 
   // followup(未读处理 + 末尾复聊) / rechat(仅主动复聊) 入口,与 startSourceOnce 同构。

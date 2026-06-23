@@ -1,13 +1,17 @@
 const { isTerminalRunStatus } = require('./helpers');
 
 class TocRunLauncher {
-  constructor({ agentService, repository, nowProvider, runTimeoutMs = 30 * 60 * 1000 }) {
+  constructor({ agentService, repository, nowProvider, runTimeoutMs = 30 * 60 * 1000, taskLock = null }) {
     this.agentService = agentService;
     this.repository = repository;
     this.nowProvider = nowProvider;
     this.runTimeoutMs = Number.isFinite(Number(runTimeoutMs)) && Number(runTimeoutMs) > 0
       ? Number(runTimeoutMs)
       : 0;
+    // 唯一浏览器入口的全局互斥锁(__global__ taskLock):source/inbox_drain/rechat/followup 四类 run
+    // 都经 start() 进同一个 9223,锁下沉到此一处即覆盖全部,杜绝并发抢浏览器(串职位根因)。
+    // 无 taskLock 注入时退化为旧无锁行为(纯单测零侵入)。
+    this.taskLock = taskLock || null;
     this.abortControllers = new Map();
   }
 
@@ -30,27 +34,51 @@ class TocRunLauncher {
     eventPrefix,
     onError
   }) {
-    const timestamp = this.nowProvider().toISOString();
-    const run = await this.agentService.createRun({
-      runKey,
-      jobKey,
-      mode,
-      planSlotRunId
-    });
-    await this.agentService.markRunStarted({ runId: run.id, occurredAt: timestamp });
-    await this.agentService.recordRunEvent({
-      runId: run.id,
-      eventId: `${startEventPrefix}:${run.id}`,
-      occurredAt: timestamp,
-      eventType: startEventType,
-      stage: startStage,
-      message: startMessage,
-      payload: startPayload
-    });
+    // 全局浏览器锁:createRun 之前原子 tryAcquire(__global__);占用中 → 抛 task_already_running,
+    // 不创建 run、不占 run 号。调用方对此异常做优雅让位(source 的三处 catch / drain 转 skipped / rechat warn)。
+    const lockRunId = this.taskLock
+      ? `toc-launch:${mode}:${Date.now()}:${Math.random().toString(36).slice(2)}`
+      : null;
+    if (lockRunId && !this.taskLock.tryAcquire({ runId: lockRunId, jobKey: jobKey || null, taskType: mode, hrAccountId: null })) {
+      throw new Error('task_already_running');
+    }
+
+    let run;
+    try {
+      const timestamp = this.nowProvider().toISOString();
+      run = await this.agentService.createRun({
+        runKey,
+        jobKey,
+        mode,
+        planSlotRunId
+      });
+      await this.agentService.markRunStarted({ runId: run.id, occurredAt: timestamp });
+      await this.agentService.recordRunEvent({
+        runId: run.id,
+        eventId: `${startEventPrefix}:${run.id}`,
+        occurredAt: timestamp,
+        eventType: startEventType,
+        stage: startStage,
+        message: startMessage,
+        payload: startPayload
+      });
+    } catch (error) {
+      // run 尚未真正起跑(createRun/记账阶段失败)→ 立即释放锁,不泄漏。
+      if (lockRunId) this.taskLock.release(lockRunId);
+      throw error;
+    }
 
     const controller = new AbortController();
     this.abortControllers.set(Number(run.id), controller);
-    const mergedRunOptions = { signal: controller.signal, ...runOptions };
+    // heartbeat 由 launcher 注入(放 ...runOptions 之后不被 caller 覆盖):长 run 周期刷新锁活性,
+    // 使 reapStale(默认15min)不误杀活跃持锁者。
+    const mergedRunOptions = {
+      signal: controller.signal,
+      ...runOptions,
+      ...(lockRunId && this.taskLock?.heartbeat ? { heartbeat: () => this.taskLock.heartbeat(lockRunId) } : {})
+    };
+    // release 必须挂在 launcher 内 finished 链尾,绝不依赖 caller await ——
+    // maybePeriodicDrain 的 finished 透传到 tick 不被 await,若锁靠 caller 释放将永不释放→全局饿死。
     const finished = this.execute({
       runId: run.id,
       loopService,
@@ -59,6 +87,8 @@ class TocRunLauncher {
       eventPrefix
     }).catch((error) => onError(error, run.id)).finally(() => {
       this.abortControllers.delete(Number(run.id));
+    }).finally(() => {
+      if (lockRunId) this.taskLock.release(lockRunId);
     });
 
     return {

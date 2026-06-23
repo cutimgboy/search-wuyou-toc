@@ -929,3 +929,72 @@ test('TocAutomationService plan_tick 撞全局 taskLock 时优雅让位:不起 s
     assert.equal(sourceCalls[0].jobKey, 'boss:job-a');
   }, { taskLock });
 });
+
+// ── commit① 统一浏览器锁:source/inbox_drain/rechat 共享 launcher 的 __global__ taskLock ──
+test('TocAutomationService 统一浏览器锁:source 持锁期间 inbox_drain/rechat 让位,释放后可起', async () => {
+  const taskLock = new TaskLock();
+  let resolveSource;
+  const sourceLoopService = {
+    calls: [],
+    run(payload) {
+      this.calls.push(payload);
+      return new Promise((res) => { resolveSource = () => res({ ok: true, stats: { greeted: 1 } }); });
+    }
+  };
+  const followupCalls = [];
+  const followupLoopService = {
+    run(payload) { followupCalls.push(payload); return Promise.resolve({ ok: true, stats: { greeted: 0 } }); }
+  };
+  await withAutomation(async ({ jobs, automation }) => {
+    await jobs.upsertJobsBatch({ jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: 'AI产品经理' }] });
+
+    // 起一条 source run:持有 __global__ 锁直到 resolve(模拟正在跑的寻源)
+    const started = await automation.startSourceOnce({ jobKey: 'boss:job-a', targetCount: 5, reason: 'plan_tick' });
+    assert.equal(sourceLoopService.calls.length, 1);
+    assert.equal(taskLock.getAllHolders().length, 1, 'source 应持有全局浏览器锁');
+
+    // 持锁期间:自动 inbox_drain 撞锁让位(skipped,不起 run、不双占 9223)
+    const drain = await automation.startInboxDrainOnce({ reason: 'periodic_active_window' });
+    assert.equal(drain.drained, false);
+    assert.equal(drain.skipped, 'task_already_running');
+
+    // 持锁期间:rechat 撞锁抛 task_already_running(不起 run)
+    await assert.rejects(
+      automation.startFollowupOnce({ jobKey: 'boss:job-a', mode: 'rechat' }),
+      /task_already_running/
+    );
+    assert.equal(followupCalls.length, 0);
+    assert.equal(taskLock.getAllHolders().length, 1, '仍只有 source 一个持有者,无并发');
+
+    // 释放 source → 锁交接
+    resolveSource();
+    await started.finished;
+    assert.equal(taskLock.getAllHolders().length, 0, 'source 收尾后锁必须释放');
+
+    // 释放后 inbox_drain 能干净起跑
+    const drain2 = await automation.startInboxDrainOnce({ reason: 'periodic_active_window' });
+    assert.equal(drain2.drained, true);
+    await drain2.finished;
+    assert.equal(taskLock.getAllHolders().length, 0);
+  }, { taskLock, sourceLoopService, followupLoopService });
+});
+
+test('TocAutomationService 统一浏览器锁:drain 不被 await 也不泄漏锁(release 挂在 launcher 内 finished 链)', async () => {
+  const taskLock = new TaskLock();
+  let resolveDrain;
+  const followupLoopService = {
+    run() { return new Promise((res) => { resolveDrain = () => res({ ok: true, stats: {} }); }); }
+  };
+  await withAutomation(async ({ jobs, automation }) => {
+    await jobs.upsertJobsBatch({ jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: 'AI产品经理' }] });
+    // 起 drain 但【不 await】started.finished —— 复刻 maybePeriodicDrain 透传不 await 的最高危路径
+    const started = await automation.startInboxDrainOnce({ reason: 'periodic_active_window' });
+    assert.equal(started.drained, true);
+    assert.equal(taskLock.isBusy(), true, 'drain 持锁期间锁应被占用');
+
+    resolveDrain();
+    // flush 微任务让 launcher 内 finished.finally(release) 跑完(全程未 await started.finished)
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(taskLock.isBusy(), false, 'drain 完成后锁必须释放,否则锁泄漏→全局饿死');
+  }, { taskLock, followupLoopService });
+});

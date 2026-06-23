@@ -76,26 +76,36 @@ class TocInboxDrainCoordinator {
 
     const timestamp = now.toISOString();
     const effectiveMaxThreads = await this.#resolveMaxThreads(maxThreads);
-    const started = await this.launcher.start({
-      runKey: `inbox_drain:auto:${timestamp}`,
-      jobKey: ownerJob.job_key,
-      mode: 'inbox_drain',
-      planSlotRunId: null,
-      startEventPrefix: 'toc-inbox-drain-start',
-      startEventType: 'toc_inbox_drain_run_started',
-      startStage: 'bootstrap',
-      startMessage: 'TOC inbox drain started',
-      startPayload: { reason, badge, maxThreads: effectiveMaxThreads },
-      loopService: this.followupLoopService,
-      runOptions: { jobKey: null, mode: 'inbox_drain', maxThreads: effectiveMaxThreads, inboxDrainContext: context },
-      eventPrefix: 'toc-inbox-drain',
-      // drain run 的 finished 可能被 maybePeriodicDrain 透传到 tick 而不被 await,
-      // 故必须自带 onError 让其 resolve,杜绝周期 drain 失败时的 unhandled rejection。
-      onError: (error, runId) => {
-        console.warn(`[toc-automation] inbox_drain run ${runId} failed: ${error.message}`);
-        return { ok: false, error: error.message };
+    let started;
+    try {
+      started = await this.launcher.start({
+        runKey: `inbox_drain:auto:${timestamp}`,
+        jobKey: ownerJob.job_key,
+        mode: 'inbox_drain',
+        planSlotRunId: null,
+        startEventPrefix: 'toc-inbox-drain-start',
+        startEventType: 'toc_inbox_drain_run_started',
+        startStage: 'bootstrap',
+        startMessage: 'TOC inbox drain started',
+        startPayload: { reason, badge, maxThreads: effectiveMaxThreads },
+        loopService: this.followupLoopService,
+        runOptions: { jobKey: null, mode: 'inbox_drain', maxThreads: effectiveMaxThreads, inboxDrainContext: context },
+        eventPrefix: 'toc-inbox-drain',
+        // drain run 的 finished 可能被 maybePeriodicDrain 透传到 tick 而不被 await,
+        // 故必须自带 onError 让其 resolve,杜绝周期 drain 失败时的 unhandled rejection。
+        onError: (error, runId) => {
+          console.warn(`[toc-automation] inbox_drain run ${runId} failed: ${error.message}`);
+          return { ok: false, error: error.message };
+        }
+      });
+    } catch (e) {
+      // 撞全局浏览器锁(launcher.start 的 __global__ taskLock):有其它 run 正占 9223 → 安静让位,
+      // 等下一 tick 再消红点,绝不并发抢浏览器。drained:false 让调用方(maybeDrainInbox/maybePeriodicDrain)走 skipped 分支。
+      if (e?.message === 'task_already_running') {
+        return { ok: true, drained: false, count: 0, skipped: 'task_already_running' };
       }
-    });
+      throw e;
+    }
     return { ok: true, drained: true, runId: started.runId, finished: started.finished };
   }
 
@@ -127,8 +137,12 @@ class TocInboxDrainCoordinator {
     const maxInterval = Math.max(minInterval, Number(this.periodicInboxDrainMaxIntervalMs || minInterval));
     const span = Math.max(0, maxInterval - minInterval);
     const randomExtra = span > 0 ? Math.floor(this.rng() * span) : 0;
-    this._periodicDrainNextDueAt = now.getTime() + minInterval + randomExtra;
     const started = await this.launchDrainRun({ reason: 'periodic_active_window', badge: null, now });
+    // 仅在真起了 drain 才推进 due;撞全局锁让位或无 active job(drained=false)不推进,
+    // 下一 tick 再尝试,避免因一次让位漏掉整个消红点周期。
+    if (started?.drained) {
+      this._periodicDrainNextDueAt = now.getTime() + minInterval + randomExtra;
+    }
     return started;
   }
 }
