@@ -73,7 +73,7 @@ const portalIngestPushService = new PortalIngestPushService({
   timeoutMs: config.portalIngestPushTimeoutMs
 });
 
-const bossAuthStateService = new BossAuthStateService({ pool });
+const bossAuthStateService = new BossAuthStateService();
 const followupImageService = new FollowupImageService({ pool, rootDir: config.followupImageRoot });
 
 const sourceLoopService = (config.sourceLoopEnabled && bossCliRunner)

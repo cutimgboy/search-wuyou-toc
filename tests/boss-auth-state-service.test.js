@@ -42,93 +42,23 @@ test('classify prefers login_required over verifying when both signal types pres
   assert.equal(r.state, 'login_required');
 });
 
-test('markIfDetected returns null and does not write when no signal', async () => {
-  const service = new BossAuthStateService({
-    pool: { query: async () => { throw new Error('pool should not be touched'); } }
-  });
-  const r = await service.markIfDetected({ hrAccountId: 1, runId: 1, filterDetails: {} });
-  assert.equal(r, null);
-});
-
-test('markIfDetected returns decision even when boss_account cannot be resolved', async () => {
-  const service = new BossAuthStateService({
-    pool: { query: async () => ({ rows: [] }) }
-  });
-  const r = await service.markIfDetected({
-    hrAccountId: 999,
-    runId: 1,
-    filterDetails: { onLogin: true, href: '' }
-  });
-  assert.equal(r.state, 'login_required');
-});
-
-test('markIfDetected upserts boss_account_auth_state and emits paused', async () => {
-  const queries = [];
-  const service = new BossAuthStateService({
-    pool: {
-      query: async (sql, params) => {
-        queries.push({ sql: sql.replace(/\s+/g, ' ').trim(), params });
-        if (/from boss_accounts/i.test(sql)) {
-          return { rows: [{ id: 42 }] };
-        }
-        return { rows: [] };
-      }
-    }
-  });
-  let pausedEvent = null;
-  service.on('paused', (e) => { pausedEvent = e; });
-
+test('markIfDetected 退化为纯分类器:命中登录失效/风控返回 decision(多余入参兼容旧调用点)', async () => {
+  const service = new BossAuthStateService();
+  assert.equal((await service.markIfDetected({ filterDetails: { onLogin: true, href: '' } })).state, 'login_required');
+  assert.equal((await service.markIfDetected({ filterDetails: { onSafe: true, href: '' } })).state, 'verifying');
+  // hrAccountId / runId / screenshotPath 兼容 source/followup 旧调用点,单租户下被忽略(不写 DB)
   const r = await service.markIfDetected({
     hrAccountId: 1,
     runId: 7,
-    filterDetails: { onSafe: true, href: 'https://www.zhipin.com/web/chat/index' },
+    filterDetails: { onSafeModal: true, href: 'https://www.zhipin.com/web/chat/index' },
     screenshotPath: '/tmp/x.jpg'
   });
-
   assert.equal(r.state, 'verifying');
-  assert.equal(pausedEvent && pausedEvent.bossAccountId, 42);
-  assert.equal(pausedEvent.state, 'verifying');
-  // 第二条语句必须是 upsert
-  const upsert = queries.find((q) => q.sql.startsWith('insert into boss_account_auth_state'));
-  assert.ok(upsert, 'expected upsert query');
-  assert.equal(upsert.params[0], 42);
-  assert.equal(upsert.params[1], 'verifying');
-  // 回归网:upsert SQL 不得含 SQLite 不认的 now()(PG 移除遗漏,真实执行会 no such function: now)
-  assert.ok(!/\bnow\(\)/.test(upsert.sql), 'upsert 不应使用 PG 的 now(),须用 current_timestamp');
 });
 
-test('clearByBossAccount emits recovered', async () => {
-  let calls = 0;
-  const service = new BossAuthStateService({
-    pool: {
-      query: async (sql) => {
-        calls += 1;
-        if (/delete from boss_account_auth_state/i.test(sql)) {
-          return { rows: [{ boss_account_id: 42 }] };
-        }
-        if (/from boss_accounts/i.test(sql)) {
-          return { rows: [{ hr_account_id: 7 }] };
-        }
-        return { rows: [] };
-      }
-    }
-  });
-  let recovered = null;
-  service.on('recovered', (e) => { recovered = e; });
-  const ok = await service.clearByBossAccount(42);
-  assert.equal(ok, true);
-  assert.equal(recovered.hrAccountId, 7);
-  assert.equal(recovered.bossAccountId, 42);
-  assert.ok(calls >= 2);
-});
-
-test('clearByBossAccount returns false and does not emit when row absent', async () => {
-  const service = new BossAuthStateService({
-    pool: { query: async () => ({ rows: [] }) }
-  });
-  let recovered = false;
-  service.on('recovered', () => { recovered = true; });
-  const ok = await service.clearByBossAccount(999);
-  assert.equal(ok, false);
-  assert.equal(recovered, false);
+test('markIfDetected 无信号返回 null,且不构造时不需要 pool(ToC 停摆走 plan.metadata.authBlock)', async () => {
+  const service = new BossAuthStateService();
+  assert.equal(await service.markIfDetected({ hrAccountId: 1, runId: 1, filterDetails: {} }), null);
+  assert.equal(await service.markIfDetected({ filterDetails: null }), null);
+  assert.equal(await service.markIfDetected({}), null);
 });
