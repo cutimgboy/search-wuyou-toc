@@ -1035,3 +1035,37 @@ test('TocAutomationService 单步 dispatcher:高优职位未满额前绝不跳�
     assert.equal(slotRuns.rows[0].status, 'completed');
   }, { singleStepDispatch: true, sourceBatchHardCap: 4 });
 });
+
+test('TocAutomationService 单步 dispatcher:撞 BOSS 权益墙写停摆且 slot_run 标 completed(不卡 running)', async () => {
+  const sourceLoopService = {
+    calls: [],
+    async run(payload) {
+      this.calls.push(payload);
+      // 打开候选人详情即撞「今日查看人数已达上限」权益墙
+      return { ok: false, reason: 'boss_view_quota_exhausted', stats: { greeted: 0, blockedUntil: '2026-06-03T00:00:00+08:00' } };
+    }
+  };
+  await withAutomation(async ({ pool, jobs, plan, automation }) => {
+    await jobs.upsertJobsBatch({ jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: 'AI产品经理' }] });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 5, position: 0 }]
+    });
+
+    const result = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    await result.finished;
+
+    // P2-1:单步路径撞墙后 slot_run 必须标 completed,不能卡在 running(否则当天 UI 一直显示"执行中")
+    const slotRuns = await pool.query('select status from plan_slot_runs');
+    assert.equal(slotRuns.rows[0].status, 'completed', '撞墙后 slot_run 应标 completed,不卡 running');
+    // 账号级停摆已写
+    const meta = JSON.parse((await pool.query('select metadata from recruitment_plans where id = 1')).rows[0].metadata);
+    assert.ok(meta.sourceQuotaBlock, 'sourceQuotaBlock 应写入');
+    assert.equal(meta.sourceQuotaBlock.reason, 'boss_view_quota_exhausted');
+  }, { singleStepDispatch: true, sourceLoopService });
+});

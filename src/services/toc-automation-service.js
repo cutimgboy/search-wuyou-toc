@@ -871,13 +871,17 @@ class TocAutomationService {
         }
       });
 
-      // 撞 BOSS 权益墙 / 风控墙:写停摆 + return(不 rechat/不 drain,等价旧 break);下一 tick 入口 gate 拦整 slot。
+      // 撞 BOSS 权益墙 / 风控墙:写停摆 + 标 slot_run 终态 + return(不 rechat/不 drain,等价旧路径 break→completed)。
+      // 必须把 slot_run 标 completed:否则单步路径下它停在上方 commit 的 'running',当天后续 tick 被
+      // source_quota_blocked / boss_auth_blocked gate 跳过、永不收尾,plan UI 卡"执行中"直到次日 stale 清理。
       if (isQuotaExhaustedReason(blockReason)) {
         await this.#safeSetSourceQuotaBlock(planId, { blockedUntil: result?.stats?.blockedUntil || nextLocalDayStartIso(now), reason: blockReason });
+        await this.#commitSlotRunSnapshot(slotRun.id, 'completed', { topPatch: { finishedAt: new Date().toISOString() } });
         return { ok: true, ran: true, quotaBlocked: true, runId: started.runId };
       }
       if (isAuthBlockedReason(blockReason)) {
         await this.#safeSetAuthBlock(planId, { blockedUntil: result?.stats?.blockedUntil || nextLocalDayStartIso(now), reason: blockReason });
+        await this.#commitSlotRunSnapshot(slotRun.id, 'completed', { topPatch: { finishedAt: new Date().toISOString() } });
         return { ok: true, ran: true, authBlocked: true, runId: started.runId };
       }
 

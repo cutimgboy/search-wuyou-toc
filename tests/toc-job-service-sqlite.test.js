@@ -132,3 +132,18 @@ test('JobService SQLite updates toC filter configuration fields', async () => {
     });
   });
 });
+
+test('JobService triggerSync: 浏览器 busy 时不创建 sync run、返回 busy(避免争用留下 failed 同步记录)', async () => {
+  await withJobService(async ({ pool, service }) => {
+    // 模拟寻源/消红点 run 正占用单浏览器(browser_instances id=1 busy)
+    await pool.query("update browser_instances set status = 'busy' where id = 1");
+
+    const result = await service.triggerSync({ hrAccountId: null });
+    assert.equal(result.ok, false);
+    assert.equal(result.busy, true);
+
+    // 关键:busy 时根本不创建 sync_jobs run —— 否则它会因 acquireRunner 抛 browser_busy_try_later 而被标 failed
+    const runs = await pool.query("select count(*) as c from sourcing_runs where mode = 'sync_jobs'");
+    assert.equal(Number(runs.rows[0].c), 0, 'busy 时不应创建任何 sync_jobs run');
+  });
+});

@@ -94,6 +94,12 @@ class JobService {
   }
 
   async #startSyncRun({ hrAccountId } = {}) {
+    // 浏览器被寻源/消红点/复聊占用(browser_instances busy)时不创建注定 failed 的 sync run:
+    // acquireRunner 现会抛 browser_busy_try_later → #executeSyncRun 标 run failed,而 API 已 detached
+    // 报"已触发",徒留 failed 同步记录。单浏览器下 job sync 与寻源争用,改为直接返回 busy 让前端稍后重试。
+    if (await this.#isBrowserBusy()) {
+      return { ok: false, busy: true, status: 'busy', message: '浏览器正忙(寻源/消红点进行中),请稍后再同步职位' };
+    }
     const timestamp = new Date().toISOString();
     const runKey = `sync_jobs:__all__:${timestamp}`;
     const run = await this.agentService.createRun({
@@ -174,6 +180,15 @@ class JobService {
       } catch (failError) {
         console.error('job sync failure recording failed', failError);
       }
+    }
+  }
+
+  async #isBrowserBusy() {
+    try {
+      const result = await this.pool.query("select status from browser_instances where id = 1 limit 1");
+      return result.rows[0]?.status === 'busy';
+    } catch (_) {
+      return false; // 查询失败不阻断同步(降级为旧行为)
     }
   }
 
