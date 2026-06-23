@@ -229,18 +229,22 @@ module.exports = function createSetupRouter({
       if (!jobs.length) {
         return res.status(400).json({ error: 'no_jobs', message: '请先同步 BOSS 职位' });
       }
+      const setupSlotJobs = jobs.slice(0, 3).map((job, index) => ({
+        jobId: job.id,
+        allocation: Math.max(5, 20 - index * 5),
+        position: index
+      }));
+      // 每日总上限随 slot 一起落库,后端控量(每日总闸)才有真值可读。
+      // 默认=各岗 allocation 之和;用户随后可在计划页滑块调整(经 toc-api 回写 metadata.dailyLimit)。
+      const setupDailyLimit = setupSlotJobs.reduce((acc, j) => acc + j.allocation, 0);
       const slot = await services.plan.upsertSlot({
         planId: plan.id,
         slotType: 'greeting',
         startMinute: 9 * 60,
         endMinute: 11 * 60,
         applicableDays: [false, true, true, true, true, true, false],
-        jobs: jobs.slice(0, 3).map((job, index) => ({
-          jobId: job.id,
-          allocation: Math.max(5, 20 - index * 5),
-          position: index
-        })),
-        metadata: { from_setup: 'toc_activate_sourcing' }
+        jobs: setupSlotJobs,
+        metadata: { from_setup: 'toc_activate_sourcing', dailyLimit: setupDailyLimit }
       });
       res.json({ ok: true, plan, slots: [slot] });
     } catch (error) {

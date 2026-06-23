@@ -13,6 +13,7 @@ const { TocAutomationRepository } = require('./toc-automation/repository');
 const { TocRunLauncher } = require('./toc-automation/run-launcher');
 const { TocInboxDrainCoordinator } = require('./toc-automation/inbox-drain');
 const { isQuotaExhaustedReason, isAuthBlockedReason } = require('./source-loop-service');
+const { pickNextSlotJob, BATCH_HARD_CAP } = require('./toc-automation/budget-dispatcher');
 
 function extractGreetedCount(result) {
   const candidates = [
@@ -62,7 +63,12 @@ class TocAutomationService {
     // 每日目标量抖动/周末降频:默认全零侵入,server.js 生产配置注入后生效。
     dailyTargetJitter = { pullbackRatio: 0, minRatio: 1, weekendRatio: 1, weekendSkipRatio: 0 },
     // 跨盒子同构打散用的安装级熵(machine id/主机名);空串=旧种子(零侵入)。
-    deviceEntropy = ''
+    deviceEntropy = '',
+    // P1 单步 dispatcher 开关:默认 false=旧 #finishSlotJobsSequentially 路径(零回归,一键回退);
+    // 生产经 env TOC_SINGLE_STEP_DISPATCH 注入 true 后,改走"每 tick 至多一条有界 run 并 await"。
+    singleStepDispatch = false,
+    // 单步模式下单条 run 的有界小批硬上限(宁可欠配绝不超配);可经 env TOC_SOURCE_BATCH_HARD_CAP 调。
+    sourceBatchHardCap = BATCH_HARD_CAP
   }) {
     this.pool = pool;
     this.agentService = agentService;
@@ -80,6 +86,10 @@ class TocAutomationService {
     this.slotWarmup = slotWarmup || {};
     this.dailyTargetJitter = dailyTargetJitter || {};
     this.deviceEntropy = deviceEntropy || '';
+    this.singleStepDispatch = singleStepDispatch === true;
+    this.sourceBatchHardCap = Number.isFinite(Number(sourceBatchHardCap)) && Number(sourceBatchHardCap) > 0
+      ? Math.floor(Number(sourceBatchHardCap))
+      : BATCH_HARD_CAP;
     this.inboxPreemptGreetIntervalMin = Math.max(1, Math.floor(Number(inboxPreemptGreetIntervalMin) || 2));
     this.inboxPreemptGreetIntervalMax = Math.max(
       this.inboxPreemptGreetIntervalMin,
@@ -492,6 +502,35 @@ class TocAutomationService {
       if (!this.#isSlotRunSnapshotComplete(existingSnapshot)) {
         const resumeJobs = await this.#buildRunnableSlotJobsFromSnapshot({ snapshot: existingSnapshot });
         if (resumeJobs.items?.length) {
+          // 反并发自碰撞(P0):本 slot_run 已有活跃 source run(上一 tick 的 finish-loop 实例仍在后台
+          // 推进)→ 不再起第二条并发实例,交给活跃实例续跑。这是根因(未 await 长循环 + 下一 tick 重入)
+          // 的直接闸门之一;配合 while 循环内的同名守卫与账本权威粗闸,共同阻断"同一 psr 多 run 并发"。
+          if (typeof this.repository.findActiveSourceRunForSlotRun === 'function') {
+            const activeForPsr = await this.repository.findActiveSourceRunForSlotRun(already.id);
+            if (activeForPsr) {
+              return { ok: true, handled: false, reason: 'slot_already_handled', slotRunId: already.id, activeRunId: activeForPsr.id };
+            }
+          }
+          // P1 单步 dispatcher(flag on):await 一条有界 run,不再预起 firstStarted、不再未 await 分离长循环。
+          if (this.singleStepDispatch) {
+            const finished = await this.#dispatchOneSourceStep({
+              slot,
+              slotRun: already,
+              runnableJobs: resumeJobs.items,
+              now,
+              planId: plan.id
+            });
+            return {
+              ok: true,
+              handled: finished.ran === true,
+              reason: 'slot_resumed',
+              runId: finished.runId || null,
+              slotRunId: already.id,
+              jobKey: resumeJobs.items[0].job.job_key,
+              finished
+            };
+          }
+
           const firstJob = resumeJobs.items[0];
           const firstStarted = await this.startSourceOnce({
             jobKey: firstJob.job.job_key,
@@ -554,6 +593,25 @@ class TocAutomationService {
       snapshot,
       startedAt: now.toISOString()
     });
+
+    // P1 单步 dispatcher(flag on):insertSlotRun 后直接 await 一条有界 run,不再预起、不再分离长循环。
+    if (this.singleStepDispatch) {
+      const finished = await this.#dispatchOneSourceStep({
+        slot,
+        slotRun,
+        runnableJobs,
+        now,
+        planId: plan.id
+      });
+      return {
+        ok: true,
+        handled: finished.ran === true,
+        runId: finished.runId || null,
+        slotRunId: slotRun.id,
+        jobKey: firstJob.job.job_key,
+        finished
+      };
+    }
 
     const firstStarted = await this.startSourceOnce({
       jobKey: firstJob.job.job_key,
@@ -681,9 +739,189 @@ class TocAutomationService {
     };
   }
 
+  // ── P1 单步 dispatcher(flag on)──────────────────────────────────────────────
+  // 每个 tick 至多起一条有界小批 source run 并【await 它结束】→ merge 回灌 snapshot → return,
+  // 不再后台跑40分钟、不再一个实例跨岗轮转。跨岗推进/续打/撞墙停排全部由"下一 tick 重入 + 入口 gate"承担。
+  // P0 的三道闸(账本粗闸/每日总闸/反并发守卫)平移成单步前置守卫;4 类副作用(rechat/inbox-drain/
+  // 权益墙/风控墙)零漂移迁移。返回 { ok, ran, ... }:ran=true 表示本 tick 真起了一条 run。
+  async #dispatchOneSourceStep({ slot, slotRun, runnableJobs, now, planId }) {
+    const runDate = dateOnly(now);
+    const dailyTotalCap = this.#resolveDailyTotalCap(slot);
+    try {
+      // [step1] 每日总闸(run 之前,每 tick 一次):达上限 → 写账号级停摆 + 标全岗完工 + 收尾 slot。
+      if (dailyTotalCap !== null && typeof this.repository.ledgerGreetCountForPlan === 'function') {
+        const planGreeted = Number(await this.repository.ledgerGreetCountForPlan(planId, runDate)) || 0;
+        if (planGreeted >= dailyTotalCap) {
+          await this.#safeSetSourceQuotaBlock(planId, { blockedUntil: nextLocalDayStartIso(now), reason: 'daily_total_cap_reached' });
+          await this.#commitSlotRunSnapshot(slotRun.id, 'completed', {
+            markAllJobs: { status: 'completed', remainingTarget: 0 },
+            topPatch: { finishedAt: new Date().toISOString(), dailyTotalCapReached: true }
+          });
+          return { ok: true, ran: false, dailyTotalCapReached: true };
+        }
+      }
+
+      // [step2] 反并发自碰撞守卫(结构性兜底,配合 startSourceOnce 互斥)。
+      if (typeof this.repository.findActiveSourceRunForSlotRun === 'function') {
+        const active = await this.repository.findActiveSourceRunForSlotRun(slotRun.id);
+        if (active) return { ok: true, ran: false, yieldedToActiveRun: active.id };
+      }
+
+      // [step3] 逐岗账本真值:completedGreeted = max(resume 累计, candidate_actions 账本真值)。
+      const items = [];
+      for (let i = 0; i < runnableJobs.length; i += 1) {
+        const it = runnableJobs[i];
+        const position = Number.isFinite(Number(it.slotJob?.position)) ? Number(it.slotJob.position)
+          : Number.isFinite(Number(it.position)) ? Number(it.position) : i;
+        const resumeCum = Math.max(0, Math.round(Number(it.resumeCumulativeGreeted) || 0));
+        const ledger = typeof this.repository.ledgerGreetCountForJob === 'function'
+          ? Number(await this.repository.ledgerGreetCountForJob(it.job.id, runDate)) || 0
+          : 0;
+        items.push({ ...it, position, completedGreeted: Math.max(resumeCum, ledger) });
+      }
+
+      // [step4] 纯函数决策:选 position 最小且未满额的岗 + 有界 batchSize(宁可欠配)。
+      const decision = pickNextSlotJob({ items, batchHardCap: this.sourceBatchHardCap });
+      if (decision.action === 'done') {
+        await this.#commitSlotRunSnapshot(slotRun.id, 'completed', {
+          markAllJobs: { status: 'completed', remainingTarget: 0 },
+          topPatch: { finishedAt: new Date().toISOString() }
+        });
+        return { ok: true, ran: false, done: true };
+      }
+
+      // [step5] 起一条有界小批 source run(每 tick 唯一一处 startSourceOnce)。
+      const item = decision.item;
+      const targetCount = Number.isFinite(Number(item.targetCount)) ? Number(item.targetCount) : null;
+      const batchSize = decision.batchSize; // null=无限量岗透传(保留旧 unbounded 语义)
+      let started;
+      try {
+        started = await this.startSourceOnce({
+          jobKey: item.job.job_key,
+          targetCount: batchSize,
+          planSlotRunId: slotRun.id,
+          reason: 'plan_tick',
+          inboxPreemptEnabled: true
+        });
+      } catch (e) {
+        // 撞 plan_tick 互斥(已有活跃 run)→ 让位,等下一 tick。
+        if (e?.message === 'run_already_active' || e?.message === 'task_already_running') {
+          return { ok: true, ran: false, reason: e.message };
+        }
+        throw e;
+      }
+      await this.#commitSlotRunSnapshot(slotRun.id, 'running', {
+        jobId: item.job.id,
+        jobPatch: {
+          status: 'running',
+          runId: started.runId,
+          startedAt: new Date().toISOString(),
+          cumulativeGreeted: item.completedGreeted,
+          remainingTarget: batchSize
+        }
+      });
+
+      // [step6] 唯一一次 await:本 tick 至多一条 run。
+      const result = await started.finished;
+      const greeted = extractGreetedCount(result);
+      const completedGreeted2 = item.completedGreeted + greeted;
+      const segments = (Array.isArray(item.resumeSegments) ? item.resumeSegments.slice() : []).concat({
+        runId: started.runId,
+        targetCount: batchSize,
+        greeted,
+        reason: result?.reason || result?.stats?.reason || null
+      });
+      const blockReason = result?.reason || result?.stats?.reason || null;
+
+      // [step7-6a] inbox 抢占:本段提前结束 → 落 snapshot(保持 running)→ drain → return,下一 tick 续打。
+      if (result?.reason === 'inbox_preempted') {
+        const residualBadge = Number(result?.stats?.unreadCount || result?.unreadCount || 0);
+        await this.#commitSlotRunSnapshot(slotRun.id, 'running', {
+          jobId: item.job.id,
+          jobPatch: {
+            status: 'running',
+            runId: started.runId,
+            lastPreemptedAt: new Date().toISOString(),
+            residualBadge,
+            cumulativeGreeted: completedGreeted2,
+            remainingTarget: targetCount === null ? null : Math.max(0, targetCount - completedGreeted2),
+            segments
+          }
+        });
+        try {
+          await this.inboxDrain.maybeDrainInbox({ residualBadge, now });
+        } catch (e) {
+          console.warn(`[toc-automation] inbox_drain after preempt failed: ${e.message}`);
+        }
+        return { ok: true, ran: true, preempted: true, runId: started.runId };
+      }
+
+      // [step7-6b] 正常结束。jobDone:满额 / 跑空(没填满有界 batch=候选枯竭) / null 无限量岗一次跑完 / 出错。
+      //   —— 与旧"非抢占完成即移交下一岗"语义一致,杜绝低优岗跑空饿死后续岗。
+      const reachedTarget = targetCount !== null && completedGreeted2 >= targetCount;
+      const ranDry = batchSize !== null && greeted < batchSize;
+      const jobDone = batchSize === null || reachedTarget || ranDry || result?.ok === false;
+      const residualBadge = await this.inboxDrain.peekResidualBadge(started.runId);
+      const jobStatus = jobDone ? (result?.ok === false ? 'skipped' : 'completed') : 'running';
+      let merged = await this.#commitSlotRunSnapshot(slotRun.id, 'running', {
+        jobId: item.job.id,
+        jobPatch: {
+          status: jobStatus,
+          runId: started.runId,
+          finishedAt: jobDone ? new Date().toISOString() : undefined,
+          residualBadge,
+          cumulativeGreeted: completedGreeted2,
+          remainingTarget: targetCount === null ? (jobDone ? 0 : null) : Math.max(0, targetCount - completedGreeted2),
+          segments,
+          result
+        }
+      });
+
+      // 撞 BOSS 权益墙 / 风控墙:写停摆 + return(不 rechat/不 drain,等价旧 break);下一 tick 入口 gate 拦整 slot。
+      if (isQuotaExhaustedReason(blockReason)) {
+        await this.#safeSetSourceQuotaBlock(planId, { blockedUntil: result?.stats?.blockedUntil || nextLocalDayStartIso(now), reason: blockReason });
+        return { ok: true, ran: true, quotaBlocked: true, runId: started.runId };
+      }
+      if (isAuthBlockedReason(blockReason)) {
+        await this.#safeSetAuthBlock(planId, { blockedUntil: result?.stats?.blockedUntil || nextLocalDayStartIso(now), reason: blockReason });
+        return { ok: true, ran: true, authBlocked: true, runId: started.runId };
+      }
+
+      // 该岗收尾后,若全 slot 完工则增量标 completed(否则 resume 全过滤后 slot 卡在 running)。
+      if (this.#isSlotRunSnapshotComplete(merged)) {
+        merged = await this.#commitSlotRunSnapshot(slotRun.id, 'completed', { topPatch: { finishedAt: new Date().toISOString() } });
+      }
+
+      // rechat:仅在该岗本 tick 真正收尾时触发(与旧"每岗一次"一致,避免每 batch 过频);drain 每条 run 后都做(廉价幂等)。
+      if (jobDone) {
+        try {
+          await this.#maybeRunRechat(slot, item.job, now);
+        } catch (e) {
+          console.warn(`[toc-automation] rechat after greeting failed: ${e.message}`);
+        }
+      }
+      try {
+        await this.inboxDrain.maybeDrainInbox({ residualBadge, now });
+      } catch (e) {
+        console.warn(`[toc-automation] inbox_drain after run failed: ${e.message}`);
+      }
+      return { ok: true, ran: true, runId: started.runId, greeted, jobDone };
+    } catch (error) {
+      // 保留 P0/旧路径兜底:以 DB 最新行为基底 merge error,不用过期内存覆盖并发段。
+      try {
+        await this.#commitSlotRunSnapshot(slotRun.id, 'skipped', { topPatch: { error: error.message } });
+      } catch (e) {
+        console.warn(`[toc-automation] dispatch error commit failed: ${e.message}`);
+      }
+      throw error;
+    }
+  }
+
   async #finishSlotJobsSequentially({ slot, slotRun, snapshot, runnableJobs, firstStarted, now, planId }) {
     let currentSnapshot = snapshot;
     let lastResult = null;
+    const runDate = dateOnly(now);
+    const dailyTotalCap = this.#resolveDailyTotalCap(slot);
     try {
       for (let index = 0; index < runnableJobs.length; index += 1) {
         const item = runnableJobs[index];
@@ -697,10 +935,51 @@ class TocAutomationService {
         let result = null;
 
         while (true) {
+          // 账本权威:per-job 已打数改读 candidate_actions DB 真值(抗并发自碰撞 + 抗 snapshot 丢段),
+          // 不再单独信任会被并发覆盖而低估的内存 completedGreeted。测试桩 repository 无此方法时
+          // 回退内存累加(向后兼容)。Math.max 兜底:真实库账本权威,桩库保留内存值。
+          if (typeof this.repository.ledgerGreetCountForJob === 'function') {
+            const ledgerGreeted = Number(await this.repository.ledgerGreetCountForJob(item.job.id, runDate)) || 0;
+            completedGreeted = Math.max(completedGreeted, ledgerGreeted);
+          }
           const remainingTarget = targetCount === null ? null : Math.max(0, targetCount - completedGreeted);
+
+          // 每日总闸:全 plan 当日合计达上限 → 写账号级停摆(复用 sourceQuotaBlock,后续 tick 经 gate 跳过)
+          // 并收尾本 slot。本案此闸完全缺失(metadata 无 dailyLimit、后端零读取),总量 48 才靠撞 BOSS 权益墙停。
+          if (dailyTotalCap !== null && typeof this.repository.ledgerGreetCountForPlan === 'function') {
+            const planGreeted = Number(await this.repository.ledgerGreetCountForPlan(planId, runDate)) || 0;
+            if (planGreeted >= dailyTotalCap) {
+              try {
+                await this.repository.setSourceQuotaBlock(planId, {
+                  blockedUntil: nextLocalDayStartIso(now),
+                  reason: 'daily_total_cap_reached'
+                });
+              } catch (e) {
+                console.warn(`[toc-automation] setSourceQuotaBlock(daily cap) failed: ${e.message}`);
+              }
+              console.warn(`[toc-automation] daily total cap reached (${planGreeted}/${dailyTotalCap}); slot_run ${slotRun.id} stopped`);
+              currentSnapshot = this.#markSlotRunJob(currentSnapshot, item.job.id, {
+                status: 'completed',
+                cumulativeGreeted: completedGreeted,
+                remainingTarget,
+                segments,
+                dailyTotalCapReached: true
+              });
+              currentSnapshot = { ...currentSnapshot, finishedAt: new Date().toISOString() };
+              await this.repository.updateSlotRun({ slotRunId: slotRun.id, status: 'completed', snapshot: currentSnapshot });
+              return lastResult || { ok: true, dailyTotalCapReached: true };
+            }
+          }
+
           if (targetCount !== null && remainingTarget <= 0) break;
 
           if (!started) {
+            // 反并发自碰撞:本 psr 已有活跃 source run(另一未 await 实例在推进)→ 本实例安静退出,
+            // 不再起第二条并发 run。合法的串行续跑发生在上一条 run 已 await 结束后,不会被误伤。
+            if (typeof this.repository.findActiveSourceRunForSlotRun === 'function') {
+              const activeForPsr = await this.repository.findActiveSourceRunForSlotRun(slotRun.id);
+              if (activeForPsr) return lastResult || { ok: true, yieldedToActiveRun: activeForPsr.id };
+            }
             started = await this.startSourceOnce({
               jobKey: item.job.job_key,
               targetCount: this.#remainingTargetForSlotJob({ ...item, resumeCumulativeGreeted: completedGreeted }),
@@ -845,6 +1124,59 @@ class TocAutomationService {
         Number(job.job_id) === Number(jobId) ? { ...job, ...patch } : job
       ))
     };
+  }
+
+  // 撞 BOSS 沟通权益墙 / 每日总闸时写账号级停摆(单步与旧路径共用,消重 try/catch)。
+  async #safeSetSourceQuotaBlock(planId, { blockedUntil, reason } = {}) {
+    try {
+      await this.repository.setSourceQuotaBlock(planId, { blockedUntil, reason });
+    } catch (e) {
+      console.warn(`[toc-automation] setSourceQuotaBlock failed: ${e.message}`);
+    }
+  }
+
+  // 撞登录失效 / 风控墙时写账号级停摆。
+  async #safeSetAuthBlock(planId, { blockedUntil, reason } = {}) {
+    try {
+      await this.repository.setAuthBlock(planId, { blockedUntil, reason });
+    } catch (e) {
+      console.warn(`[toc-automation] setAuthBlock failed: ${e.message}`);
+    }
+  }
+
+  // 读-改-写 merge 回灌 slot_run snapshot(取代整列盲写,消除并发覆盖丢段)。
+  // 以 DB 最新行为基底:可选 markAllJobs(给所有 job 节点打补丁,done/总闸早退用)、
+  // 单 job 节点补丁(jobId+jobPatch)、顶层标量补丁(topPatch)。返回 merge 后 snapshot。
+  async #commitSlotRunSnapshot(slotRunId, status, { jobId = null, jobPatch = null, topPatch = null, markAllJobs = null } = {}) {
+    const latest = await this.repository.findSlotRunById(slotRunId);
+    let base = safeJson(latest?.snapshot, {});
+    if (markAllJobs) {
+      base = { ...base, jobs: (base.jobs || []).map((job) => ({ ...job, ...markAllJobs })) };
+    }
+    if (jobId != null && jobPatch) {
+      base = this.#markSlotRunJob(base, jobId, jobPatch);
+    }
+    if (topPatch) {
+      base = { ...base, ...topPatch };
+    }
+    await this.repository.updateSlotRun({ slotRunId, status, snapshot: base });
+    return base;
+  }
+
+  // 每日总上限真值:优先取 slot.metadata.dailyLimit(前端滑块/setup 落库);
+  // 历史 plan(如 toc_activate_sourcing 路径)无 dailyLimit 时兜底=各岗 allocation 之和——
+  // 因"各岗 allocation 之和 ≤ 总上限"恒成立,该兜底既安全(绝不超过用户配置)又与 per-job 细闸一致。
+  #resolveDailyTotalCap(slot) {
+    const meta = slot?.metadata && typeof slot.metadata === 'object' && !Array.isArray(slot.metadata)
+      ? slot.metadata
+      : {};
+    const raw = Number(meta.dailyLimit);
+    if (Number.isFinite(raw) && raw > 0) return Math.floor(raw);
+    const sumAllocation = (slot?.jobs || []).reduce(
+      (acc, j) => acc + (Number(j.allocation) > 0 ? Number(j.allocation) : 0),
+      0
+    );
+    return sumAllocation > 0 ? sumAllocation : null;
   }
 
   #remainingTargetForSlotJob(item) {

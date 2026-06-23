@@ -238,6 +238,63 @@ class TocAutomationRepository {
     );
     return result.rows || [];
   }
+
+  // ── 账本权威计数(P0 配额止血)──────────────────────────────────────────────
+  // 控量真值改读 candidate_actions 这张幂等流水账,而非易被并发覆盖/丢段而低估的 snapshot
+  // 段累加(根因见架构评审)。job_candidates 对 (job_id, person_id) 唯一,故 count(*) 即 distinct
+  // 候选人数,无需额外去重,且不依赖任何 payload 字段(规避 bossEncryptGeekId 半数为空的隐患)。
+  // 日期口径与首页"已替你打招呼"(candidate-service #getDailyReportStatsSqlite)一致:date(created_at)=date(runDate)。
+  async ledgerGreetCountForJob(jobId, runDate) {
+    if (!jobId || !runDate) return 0;
+    const result = await this.pool.query(
+      `select count(*) as n
+         from candidate_actions ca
+         join job_candidates jc on jc.id = ca.job_candidate_id
+        where ca.action_type = 'greet_sent'
+          and jc.job_id = $1
+          and date(ca.created_at) = date($2)`,
+      [jobId, runDate]
+    );
+    return Number(result.rows[0]?.n || 0);
+  }
+
+  // 全 plan 当日已打招呼合计(每日总闸用):按 plan 下所有 slot 的岗位聚合。
+  async ledgerGreetCountForPlan(planId, runDate) {
+    if (!planId || !runDate) return 0;
+    const result = await this.pool.query(
+      `select count(*) as n
+         from candidate_actions ca
+         join job_candidates jc on jc.id = ca.job_candidate_id
+        where ca.action_type = 'greet_sent'
+          and date(ca.created_at) = date($2)
+          and jc.job_id in (
+            select psj.job_id
+              from plan_slot_jobs psj
+              join plan_slots ps on ps.id = psj.slot_id
+             where ps.plan_id = $1
+          )`,
+      [planId, runDate]
+    );
+    return Number(result.rows[0]?.n || 0);
+  }
+
+  // 反并发自碰撞守卫:本 plan_slot_run 是否已有活跃(pending/running)的 mode='source' run。
+  // 用于阻止"未 await 的后台 finish-loop 实例 + 下一 tick 实例"在同一 slot_run 上并发起多条
+  // source run(根因放大器)。合法的串行续跑发生在上一条 run 已 await 结束之后,不会被它误伤。
+  async findActiveSourceRunForSlotRun(slotRunId) {
+    if (!slotRunId) return null;
+    const result = await this.pool.query(
+      `select id
+         from sourcing_runs
+        where plan_slot_run_id = $1
+          and mode = 'source'
+          and status in ('pending', 'running')
+        order by id desc
+        limit 1`,
+      [slotRunId]
+    );
+    return result.rows[0] || null;
+  }
 }
 
 module.exports = { TocAutomationRepository };
