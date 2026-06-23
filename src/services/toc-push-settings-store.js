@@ -1,4 +1,4 @@
-const { createSecureSettingsCodec } = require('./secure-settings-codec');
+const { createSecureSettingsCodec, isEncryptedSettingValue } = require('./secure-settings-codec');
 
 const STALE_COMPUTE_USE_PUSH_DEFAULTS = {
   apiBase: 'https://zhiliao-platform-pre.baicaihr.com',
@@ -176,10 +176,49 @@ async function healStaleComputeUsePushDefaults({ pool, settingsCodec }) {
   return healed;
 }
 
+async function migrateLegacyEncryptedSharedPushAuthorizations({ pool, settingsCodec }) {
+  const defaultAuthorizations = new Map([
+    ['compute_use_push_authorization', DEFAULT_TOC_PUSH_CONFIG.computeUsePushAuthorization],
+    ['portal_ingest_push_authorization', DEFAULT_TOC_PUSH_CONFIG.portalIngestPushAuthorization]
+  ]);
+  const result = await pool.query(
+    "select key, value from app_settings where key in ('compute_use_push_authorization', 'portal_ingest_push_authorization')"
+  );
+  let migrated = 0;
+  for (const row of result.rows) {
+    let decoded = row.value;
+    try {
+      decoded = JSON.parse(row.value);
+    } catch (_error) {}
+    if (!isEncryptedSettingValue(decoded)) continue;
+
+    let nextValue = defaultAuthorizations.get(row.key);
+    if (settingsCodec && typeof settingsCodec.decrypt === 'function') {
+      try {
+        nextValue = settingsCodec.decrypt(row.key, decoded);
+      } catch (_error) {
+        nextValue = defaultAuthorizations.get(row.key);
+      }
+    }
+    if (!nextValue) continue;
+
+    const updateResult = await pool.query(
+      `update app_settings
+          set value = $2,
+              updated_at = current_timestamp
+        where key = $1`,
+      [row.key, encodeSettingValue(row.key, nextValue, settingsCodec)]
+    );
+    migrated += Number(updateResult.rowCount || 0);
+  }
+  return migrated;
+}
+
 
 async function seedDefaultTocPushSettings({ pool, settingsCodec = createSecureSettingsCodec() } = {}) {
   if (!pool || typeof pool.query !== 'function') return { seeded: 0 };
   await deletePlaceholderTocPushSettings({ pool, settingsCodec });
+  const migrated = await migrateLegacyEncryptedSharedPushAuthorizations({ pool, settingsCodec });
   const healed = await healStaleComputeUsePushDefaults({ pool, settingsCodec });
   const entries = buildTocPushSettingsFromConfig(DEFAULT_TOC_PUSH_CONFIG)
     .map(([key, value]) => [key, encodeSettingValue(key, value, settingsCodec)]);
@@ -201,7 +240,7 @@ async function seedDefaultTocPushSettings({ pool, settingsCodec = createSecureSe
     );
     seeded += Number(result.rowCount || 0);
   }
-  return { seeded, healed };
+  return { seeded, healed, migrated };
 }
 
 async function upsertTocPushSettingsFromConfig({ pool, config = {}, settingsCodec = createSecureSettingsCodec() } = {}) {
@@ -228,6 +267,7 @@ module.exports = {
   buildTocPushSettingsFromConfig,
   deletePlaceholderTocPushSettings,
   isPlaceholderConfigValue,
+  migrateLegacyEncryptedSharedPushAuthorizations,
   seedDefaultTocPushSettings,
   upsertTocPushSettingsFromConfig
 };

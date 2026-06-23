@@ -20,7 +20,7 @@ test('default compute-use push endpoint uses reach open API credentials', () => 
   );
 });
 
-test('seeds hidden push defaults into SQLite and encrypts authorization values', async () => {
+test('seeds hidden push defaults into SQLite without encrypting shared authorization values', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
   await pool.query("delete from app_settings where key like 'compute_use_push_%' or key like 'portal_ingest_push_%'");
@@ -87,6 +87,35 @@ test('heals stale compute-use default endpoint and authorization on startup seed
       codec.decrypt('compute_use_push_authorization', settings.compute_use_push_authorization),
       'Bearer zhiliao_sk_d1ce8855b18d_23ee951a2e637015ff5bc4f23a86e8f7f5cf102bcc89044bc2f95542b03f911f'
     );
+  } finally {
+    await pool.end();
+  }
+});
+
+test('replaces undecryptable legacy encrypted shared push authorization with current plain default', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  await pool.query("delete from app_settings where key = 'compute_use_push_authorization'");
+  await pool.query(
+    `insert into app_settings (key, value)
+     values ($1, $2)`,
+    [
+      'compute_use_push_authorization',
+      JSON.stringify('enc:v1:not-valid-for-this-settings-key')
+    ]
+  );
+  const codec = createSecureSettingsCodec({ secret: 'new-stable-settings-key' });
+
+  try {
+    await seedDefaultTocPushSettings({ pool, settingsCodec: codec });
+
+    const row = await pool.query(
+      "select value from app_settings where key = 'compute_use_push_authorization'"
+    );
+    const stored = JSON.parse(row.rows[0].value);
+
+    assert.equal(isEncryptedSettingValue(stored), false);
+    assert.equal(stored, DEFAULT_TOC_PUSH_CONFIG.computeUsePushAuthorization);
   } finally {
     await pool.end();
   }
