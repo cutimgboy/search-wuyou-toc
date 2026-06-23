@@ -7,8 +7,7 @@ const os = require('node:os');
 const { generateTestLicense } = require('./helpers/license-signing');
 
 const {
-  LicenseService,
-  getHrAccountLicenseStatus
+  LicenseService
 } = require('../src/services/license-service');
 
 function createKeyPair() {
@@ -412,34 +411,4 @@ test('installActivationCode requires a non-empty activation code', () => {
   assert.equal(fs.existsSync(licensePath), false);
 
   fs.rmSync(tmpDir, { recursive: true });
-});
-
-test('getHrAccountLicenseStatus allows creation when license has no cap', async () => {
-  const result = await getHrAccountLicenseStatus({
-    pool: {
-      async query() {
-        throw new Error('should not query without a cap');
-      }
-    },
-    license: { valid: true, maxHrAccounts: 0 }
-  });
-
-  assert.deepEqual(result, { allowed: true, limit: 0, activeCount: null });
-});
-
-test('getHrAccountLicenseStatus blocks creation when active HR accounts reach the license cap', async () => {
-  const result = await getHrAccountLicenseStatus({
-    pool: {
-      async query(sql) {
-        assert.match(sql, /from hr_accounts/i);
-        return { rows: [{ count: '3' }] };
-      }
-    },
-    license: { valid: true, maxHrAccounts: 3 }
-  });
-
-  assert.equal(result.allowed, false);
-  assert.equal(result.error, 'license_hr_account_limit_reached');
-  assert.equal(result.limit, 3);
-  assert.equal(result.activeCount, 3);
 });

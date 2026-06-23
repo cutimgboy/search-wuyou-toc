@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const { createTocAccessGate } = require('../src/middleware/toc-access-gate');
 
 class DatabaseSync {}
-const sqlitePool = { db: new DatabaseSync() };   // isSqlitePool -> true
-const pgPool = {};                                // isSqlitePool -> false
+const sqlitePool = { db: new DatabaseSync() };
+const pgPool = {};
 
 function invoke(gate, req) {
   let nexted = false;

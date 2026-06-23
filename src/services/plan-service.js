@@ -184,7 +184,7 @@ class PlanService {
       `update recruitment_plans
           set status = 'discarded',
               pause_reason = $2,
-              updated_at = now()
+              updated_at = current_timestamp
         where id = $1`,
       [planId, reason || null]
     );

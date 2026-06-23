@@ -15,8 +15,7 @@ const createJobsRouter = require('./routes/jobs.routes');
 const createLicenseRouter = require('./routes/license.routes');
 const createTocRouter = require('./routes/toc.routes');
 const createSetupRouter = require('./routes/setup.routes');
-const { createResolveBossAccountForHr } = require('./routes/_shared/resolve-boss-account');
-const { createRuntimeStateResolvers } = require('./routes/_shared/runtime-state-resolve');
+const { getTocBusinessCounts } = require('./routes/_shared/toc-stats');
 const {
   LicenseService
 } = require('./services/license-service');
@@ -96,22 +95,6 @@ async function ensureTocChromeReadyForAction({ services = {}, config = {}, pool 
   const readiness = createBrowserReadinessService({ services, config, pool });
   if (!readiness?.ensureReady) return null;
   return readiness.ensureReady({ endpoint, reason, requireBossLogin: false });
-}
-
-
-async function getTocBusinessCounts(pool) {
-  const [jobs, candidates, runs, planSlots] = await Promise.all([
-    pool.query('select count(*) as count from jobs'),
-    pool.query('select count(*) as count from job_candidates'),
-    pool.query('select count(*) as count from sourcing_runs'),
-    pool.query('select count(*) as count from plan_slots')
-  ]);
-  return {
-    jobs: Number(jobs.rows[0]?.count || 0),
-    candidates: Number(candidates.rows[0]?.count || 0),
-    runs: Number(runs.rows[0]?.count || 0),
-    planSlots: Number(planSlots.rows[0]?.count || 0)
-  };
 }
 
 
@@ -244,34 +227,6 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   // --- TOC local app status/settings (single-user SQLite mode) ---
   app.use('/api/toc', createTocRouter({ ...routerDeps, settingsCodec, updateService }));
 
-  // 失败诊断：列出 followup_loop_failed / source_loop_failed 等 *_failed 事件，
-  // 带 HR / 部门 / 错误类型聚合，前端在 admin-diagnostics 视图消费。
-  // 截图查看：路径必须在诊断目录下，扩展名只接受常见图片格式；
-  // dept_admin 还需校验路径属于本部门 HR 的事件，避免直接拼路径越权窥视他部门。
-  // PIP 三态（PRD §6.6.3）：read-only PIP 模式下，admin live-view 的 4 个写入
-  // endpoint（click / type / key / scroll）必须返回 403。screenshot 路径仍允许，
-  // 因为 read-only 的语义就是"看，但不点"。
-  // 没注入 runtimeStateService 时 fail-open（保持向后兼容，便于既有单测不改）。
-  async function ensureViewModeWritable(req, res, browserInstance) {
-    if (!services.runtimeState) return true;
-    const bossAccountId = browserInstance?.boss_account_id;
-    if (!bossAccountId) return true;
-    try {
-      const state = await services.runtimeState.getState({ bossAccountId });
-      if (state && state.view_mode === 'read_only') {
-        res.status(403).json({
-          error: 'view_mode_read_only',
-          message: 'BOSS 账号当前为只读查看模式，无法操作浏览器'
-        });
-        return false;
-      }
-    } catch (err) {
-      // 读不到运行态不阻塞 live-view 操作；记 warn。
-      console.warn(`[runtime-state] ensureViewModeWritable failed: ${err.message}`);
-    }
-    return true;
-  }
-
   app.use('/api/jobs', createJobsRouter({ services, pool, config, followupImageStore, followupImageRawParser }));
 
   app.use('/api/agent', createAgentRouter({ services, config }));
@@ -285,36 +240,10 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   app.use('/api/resume-preview', createResumePreviewRouter(routerDeps));
 
   // --- Recruitment Plan v3 (灵活化编排) ---
-  //
-  // 单 HR : 1 BOSS 账号下，Plan 与 boss_account 1:1。HR 角色仅能操作自己的
-  // 那个 plan；管理员可以按 hrAccountId 指定。请求里不暴露 plan id —— 一律
-  // 通过 hrAccountId 解析对应的 boss_account_id 后再操作 PlanService。
-
-  const resolveBossAccountForHr = createResolveBossAccountForHr(pool);
-
   app.use('/api/plans', createPlansRouter(routerDeps));
 
-  // 当前正在执行的 Slot + Job（PRD §6.1.3 区块 1 第 3 KPI 数据来源）
-  // 执行记录（最近 N 条 plan_slot_runs，逆序）
-  // 一键应用周模板（PRD §7.4）：仅在空 Plan 状态可用，避免覆盖 HR 现有配置
-  // 7 天 work_windows_by_dow 读写：作为 hr_account_work_config 的扩展字段。
-  // 旧的 /api/work-config 仍然保留，新的 by-dow 字段独立路径，避免影响旧 UI。
-  // ── PIP 三态：runtime-state（PRD §6.6.3）─────────────────────────────────
-  // pause_state（running/paused/pip_upserting）+ view_mode（normal/read_only）
-  // 都挂在 boss_account 上，本组路由是 HR scoped：拿当前用户绑定的 BOSS 账号。
-  const { ensureRuntimeStateService, resolveRuntimeStateBossAccount } = createRuntimeStateResolvers({ services, pool, resolveBossAccountForHr });
-
+  // --- PIP 三态：runtime-state（PRD §6.6.3）---
   app.use('/api/runtime-state', createRuntimeStateRouter(routerDeps));
-
-  // PIP 上下架（PRD §6.6.3）：从岗位详情进入 → 自动 Pause + 跳 BOSS 职位管理 TAB。
-  // jobKey 用 boss_encrypt_job_id（与既有 /api/jobs/:bossEncryptJobId/* 保持一致）。
-  // 权限：当前 HR 必须拥有这个 job（hr_account_id 匹配；或 system_admin）。
-  // --- Admin routes (require auth + admin role) ---
-  // --- BOSS accounts ---
-  // --- Browser instances ---
-  // --- BOSS 账号停摆状态（登录失效 / 风控验证）---
-  // 管理员手动恢复：HR 已经在 Chrome 里重新登录 / 完成验证后调用，
-  // 解除停摆状态并触发一次 catch-up tick 重新派任务。
 
   app.use(createErrorHandler());
 

@@ -289,72 +289,6 @@ class LicenseService {
   }
 }
 
-async function getHrAccountLicenseStatus({ pool, license }) {
-  const limit = Number(license?.maxHrAccounts || 0);
-
-  if (!license?.valid || !Number.isFinite(limit) || limit <= 0) {
-    return { allowed: true, limit: 0, activeCount: null };
-  }
-
-  const result = await pool.query(
-    "select count(*) from hr_accounts where status = 'active'"
-  );
-  const activeCount = Number(result.rows[0]?.count || 0);
-
-  if (activeCount >= limit) {
-    return {
-      allowed: false,
-      error: 'license_hr_account_limit_reached',
-      message: `授权允许的 HR 账号数量已达上限（${limit}个）`,
-      limit,
-      activeCount
-    };
-  }
-
-  return {
-    allowed: true,
-    limit,
-    activeCount
-  };
-}
-
-function licenseMiddleware(licenseService) {
-  return (req, res, next) => {
-    const ext = req.path.split('.').pop();
-    if (req.path === '/health'
-      || req.path === '/'
-      || req.path === '/index.html'
-      || req.path.startsWith('/api/auth/')
-      || req.path === '/api/license'
-      || req.path === '/api/license/fingerprint'
-      || req.path === '/api/license/reload'
-      || req.path === '/api/license/activate'
-      || req.path.startsWith('/api/setup/')
-      || req.path.startsWith('/api/toc/')
-      || req.path === '/setup.html'
-      || req.path === '/login.html'
-      || ['css', 'js', 'png', 'jpg', 'svg', 'ico', 'woff', 'woff2'].includes(ext)) {
-      return next();
-    }
-
-    const result = licenseService.validate();
-    if (!result.valid) {
-      return res.status(403).json({
-        error: result.error,
-        message: result.message
-      });
-    }
-
-    if (result.warning) {
-      res.set('X-License-Warning', result.warning.message);
-      res.set('X-License-Days-Remaining', String(result.daysRemaining));
-    }
-
-    req.license = result;
-    next();
-  };
-}
-
 function collectMacs() {
   const interfaces = os.networkInterfaces();
   const macs = [];
@@ -421,9 +355,5 @@ function sha256(value) {
 }
 
 module.exports = {
-  LicenseService,
-  VENDOR_PUBLIC_KEY,
-  FINGERPRINT_VERSION,
-  getHrAccountLicenseStatus,
-  licenseMiddleware
+  LicenseService
 };

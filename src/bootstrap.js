@@ -139,7 +139,14 @@ function startTocPlanTicker() {
 }
 
 
-  await ensureDatabaseSchema(pool);
+  // schema 初始化是启动硬前提:失败必须高可见地诊断并快速以非零码退出,
+  // 绝不降级继续 listen(半成品启动会掩盖"装完打不开"的根因)。
+  try {
+    await ensureDatabaseSchema(pool);
+  } catch (err) {
+    console.error('[startup][FATAL] database schema init failed:', (err && err.stack) || err);
+    process.exit(1);
+  }
 
   // 推送/敏感配置初始化失败不得阻断后端监听 —— 保证 App 始终能打开,而非静默闪退。
   // 注:解密失败已在 decode 层降级返回 null(不抛),故能走到这里的多是 DB/编程类错误;

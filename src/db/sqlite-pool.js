@@ -22,15 +22,6 @@ function normalizeSqliteDatabasePath(input) {
   return value;
 }
 
-function isSqliteUrl(value) {
-  return typeof value === 'string'
-    && (value === ':memory:' || value.startsWith('sqlite:') || value.endsWith('.db') || value.endsWith('.sqlite'));
-}
-
-function isSqlitePool(value) {
-  return value instanceof SqlitePool || value?.db?.constructor?.name === 'DatabaseSync';
-}
-
 function createSqlitePool(databaseUrl, options = {}) {
   return new SqlitePool(databaseUrl, options);
 }
@@ -131,17 +122,10 @@ function toPlainRow(row) {
   return Object.assign({}, row);
 }
 
-function resolveDefaultTocSqliteUrl(rootDir) {
-  return `sqlite:${path.join(rootDir, 'data', 'search-boss-toc.sqlite')}`;
-}
-
 module.exports = {
   SqlitePool,
   createSqlitePool,
-  isSqliteUrl,
-  isSqlitePool,
   normalizeSqliteDatabasePath,
-  resolveDefaultTocSqliteUrl,
   // 纯方言翻译原语(导出供 golden 单测固化 PG→SQLite 行为契约)
   normalizeQuery,
   normalizeParam,

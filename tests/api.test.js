@@ -69,7 +69,7 @@ const tinyPng = Buffer.from(
 );
 
 // ToC 单租户:真 SqlitePool + seed job 'enc-job-1'(此前为按 PG SQL 路由的 fake pool)。
-// 真 SqlitePool 下 jobs.routes canAccessJob 经 isSqlitePool 分支直接放行,user 角色不限。
+// 真 SqlitePool 下 jobs.routes canAccessJob 为 job 存在即放行(Boolean(job)),user 角色不限。
 async function createFollowupImagePool() {
   const { createSqlitePool } = require('../src/db/sqlite-pool');
   const { ensureDatabaseSchema } = require('../src/db/init');

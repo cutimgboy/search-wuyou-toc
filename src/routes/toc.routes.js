@@ -22,6 +22,7 @@ const {
 const { sanitizeFileNameSegment, buildAttachmentDisposition } = require('./_shared/resume-files');
 const { normalizeCandidateIds, buildCandidateExportFileName } = require('./_shared/file-naming');
 const { createAdminGuards } = require('./_shared/admin-guards');
+const { getTocBusinessCounts } = require('./_shared/toc-stats');
 
 // --- group-private / cross-group helpers (inlined verbatim from app.js) ---
 
@@ -95,21 +96,6 @@ async function buildTocSqliteBackupFiles(pool) {
   });
 
   return files;
-}
-
-async function getTocBusinessCounts(pool) {
-  const [jobs, candidates, runs, planSlots] = await Promise.all([
-    pool.query('select count(*) as count from jobs'),
-    pool.query('select count(*) as count from job_candidates'),
-    pool.query('select count(*) as count from sourcing_runs'),
-    pool.query('select count(*) as count from plan_slots')
-  ]);
-  return {
-    jobs: Number(jobs.rows[0]?.count || 0),
-    candidates: Number(candidates.rows[0]?.count || 0),
-    runs: Number(runs.rows[0]?.count || 0),
-    planSlots: Number(planSlots.rows[0]?.count || 0)
-  };
 }
 
 const TOC_WIPE_TABLES = [

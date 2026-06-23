@@ -8,7 +8,6 @@ const {
   reloadTocPushSettings
 } = require('../src/services/cloud-push/toc-push-config-resolver');
 
-// isSqlitePool 认 pool.db.constructor.name === 'DatabaseSync',用同名 fake 类绕过
 class DatabaseSync {}
 function makeSqlitePool(settings = {}) {
   const rows = Object.entries(settings).map(([key, value]) => ({ key, value: JSON.stringify(value) }));
