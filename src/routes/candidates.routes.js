@@ -9,6 +9,7 @@ const {
   buildCandidateExportFileName,
   buildResumeBundleArchiveName
 } = require('./_shared/file-naming');
+const { createResolveBossAccountForHr } = require('./_shared/resolve-boss-account');
 
 // 仅候选人组内部使用的入参规整 helper:去重 + 仅保留正整数。
 function normalizeCandidateIds(value) {
@@ -21,12 +22,15 @@ function normalizeCandidateIds(value) {
 
 module.exports = function createCandidatesRouter({ services, pool }) {
   const router = express.Router();
+  const resolveBossAccountForHr = createResolveBossAccountForHr(pool);
 
   router.get('/', async (req, res, next) => {
     try {
       const admin = req.user && isAdminRole(req.user);
       const scope = resolveHrScope(req) || {};
+      const bossAccountId = await resolveBossAccountForHr(req);
       const result = await services.candidates.listCandidates({
+        bossAccountId,
         jobKey: req.query.jobKey,
         status: req.query.status,
         resumeState: req.query.resumeState,
@@ -64,7 +68,8 @@ module.exports = function createCandidatesRouter({ services, pool }) {
 
   router.get('/:candidateId', async (req, res, next) => {
     try {
-      const item = await services.candidates.getCandidateDetail(req.params.candidateId);
+      const bossAccountId = await resolveBossAccountForHr(req);
+      const item = await services.candidates.getCandidateDetail(req.params.candidateId, { bossAccountId });
       if (!item) {
         res.status(404).json({
           error: 'candidate_not_found',
@@ -197,10 +202,12 @@ module.exports = function createCandidatesRouter({ services, pool }) {
       }
 
       const scope = resolveHrScope(req) || {};
+      const bossAccountId = await resolveBossAccountForHr(req);
       const bundleCandidates = await services.candidates.listResumeBundleCandidates({
         candidateIds,
         hrAccountId: scope.hrAccountId,
-        departmentId: scope.departmentId
+        departmentId: scope.departmentId,
+        bossAccountId
       });
 
       const bundleFiles = [];
@@ -274,11 +281,13 @@ module.exports = function createCandidatesRouter({ services, pool }) {
       const scope = resolveHrScope(req) || {};
       const includeHrName = Boolean(req.user && isAdminRole(req.user));
 
+      const bossAccountId = await resolveBossAccountForHr(req);
       const records = await services.candidates.listCandidatesForExport({
         candidateIds,
         hrAccountId: scope.hrAccountId,
         departmentId: scope.departmentId,
-        includeHrName
+        includeHrName,
+        bossAccountId
       });
 
       const buffer = await buildCandidateExportWorkbook({

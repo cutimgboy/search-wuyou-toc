@@ -321,6 +321,63 @@ test('CandidateService SQLite 按活动时间 dateFrom 过滤', async () => {
   });
 });
 
+test('CandidateService SQLite isolates candidates per boss account (same geek stored twice)', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const jobs = new JobService({ pool });
+  const candidates = new CandidateService({ pool });
+  try {
+    await pool.query("insert into boss_accounts (id, display_name, status) values (2, '账号2', 'active')");
+
+    // 两账号各存一份同 job_key、同 geek 的候选
+    await jobs.upsertJobsBatch({
+      bossAccountId: 1,
+      jobs: [{ bossEncryptJobId: 'job-shared', jobKey: 'boss:job-shared', jobName: '账号1岗位', city: '上海' }]
+    });
+    await jobs.upsertJobsBatch({
+      bossAccountId: 2,
+      jobs: [{ bossEncryptJobId: 'job-shared', jobKey: 'boss:job-shared', jobName: '账号2岗位', city: '北京' }]
+    });
+
+    // people 复合唯一 (boss_account_id, boss_encrypt_geek_id):同 geek 两账号各存一份
+    await pool.query(
+      'insert into people (boss_account_id, boss_encrypt_geek_id, name, city) values ($1,$2,$3,$4)',
+      [1, 'geek-shared', '账号1看到的张三', '上海']
+    );
+    await pool.query(
+      'insert into people (boss_account_id, boss_encrypt_geek_id, name, city) values ($1,$2,$3,$4)',
+      [2, 'geek-shared', '账号2看到的张三', '北京']
+    );
+
+    for (const accountId of [1, 2]) {
+      await pool.query(
+        `insert into job_candidates (job_id, person_id, lifecycle_status, resume_state)
+         select j.id, p.id, 'greeted', 'not_requested'
+         from jobs j, people p
+         where j.boss_encrypt_job_id = 'job-shared' and j.boss_account_id = $1
+           and p.boss_encrypt_geek_id = 'geek-shared' and p.boss_account_id = $1`,
+        [accountId]
+      );
+    }
+
+    // 两行 people、两行 job_candidates 各自独立
+    const peopleCount = await pool.query('select count(*) as c from people');
+    const jcCount = await pool.query('select count(*) as c from job_candidates');
+    assert.equal(Number(peopleCount.rows[0].c), 2);
+    assert.equal(Number(jcCount.rows[0].c), 2);
+
+    // listCandidates 按账号隔离:各只见自己那份
+    const list1 = await candidates.listCandidates({ bossAccountId: 1, page: 1, pageSize: 50 });
+    const list2 = await candidates.listCandidates({ bossAccountId: 2, page: 1, pageSize: 50 });
+    assert.equal(list1.pagination.total, 1);
+    assert.equal(list2.pagination.total, 1);
+    assert.equal(list1.items[0].name, '账号1看到的张三');
+    assert.equal(list2.items[0].name, '账号2看到的张三');
+  } finally {
+    await pool.end();
+  }
+});
+
 test('job_candidates guard_status 更新对 SQLite 合法(candidates.routes current_timestamp 方言回归网)', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);

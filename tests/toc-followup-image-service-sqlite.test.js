@@ -145,6 +145,51 @@ test('FollowupImageService markUnknownAfterClick is terminal on SQLite', async (
   });
 });
 
+test('FollowupImageService 按 BOSS 账号隔离图片配置与发送台账', async () => {
+  await withService(async ({ pool, service }) => {
+    // 账号1(默认)与账号2 各有同 job_key 的岗位,但配置不同的跟进图
+    await pool.query("insert into boss_accounts (id, display_name) values (2, '账号二')");
+    await seedJob(pool, {
+      jobKey: 'boss:shared', bossEncryptJobId: 'shared-1',
+      followupImage: { ...IMAGE_METADATA, sha256: 'acc1' }
+    });
+    await pool.query(
+      `insert into jobs (boss_account_id, job_key, boss_encrypt_job_id, job_name, followup_image)
+       values (2, 'boss:shared', 'shared-1', '账号二岗位', $1)`,
+      [JSON.stringify({ ...IMAGE_METADATA, sha256: 'acc2' })]
+    );
+
+    // 同 job_key 按账号取到各自的图片配置(followup-loop 凭 run 归属账号传入 bossAccountId)
+    const img1 = await service.getImageForJobKey('boss:shared', { bossAccountId: 1 });
+    const img2 = await service.getImageForJobKey('boss:shared', { bossAccountId: 2 });
+    assert.equal(img1.sha256, 'acc1');
+    assert.equal(img2.sha256, 'acc2');
+
+    // 账号1对 geek-x 发图占位并 markSent(账号内幂等终态)
+    const c1 = await service.claimSend({ jobKey: 'boss:shared', bossEncryptGeekId: 'geek-x', bossAccountId: 1 });
+    assert.equal(c1.claimed, true);
+    await service.markSent({
+      jobKey: 'boss:shared', bossEncryptGeekId: 'geek-x',
+      claimToken: c1.claimToken, resultPayload: { sent: true, verified: true }, bossAccountId: 1
+    });
+
+    // 账号2同 job_key 同候选人仍可独立认领(唯一键含 boss_account_id,不被账号1终态串号挡住)
+    const c2 = await service.claimSend({ jobKey: 'boss:shared', bossEncryptGeekId: 'geek-x', bossAccountId: 2 });
+    assert.equal(c2.claimed, true, '账号2不应被账号1的发送台账挡住');
+
+    // 账号1自己再认领被自己的终态挡住(账号内"每人只发一次"仍生效)
+    const c1again = await service.claimSend({ jobKey: 'boss:shared', bossEncryptGeekId: 'geek-x', bossAccountId: 1 });
+    assert.equal(c1again.claimed, false);
+    assert.equal(c1again.reason, 'sent');
+
+    // 台账两账号各一行,互不串
+    const rows = await pool.query(
+      "select boss_account_id from followup_image_sends where job_key='boss:shared' and boss_encrypt_geek_id='geek-x' order by boss_account_id"
+    );
+    assert.deepEqual(rows.rows.map((r) => Number(r.boss_account_id)), [1, 2]);
+  });
+});
+
 test('JobService followup image accessors return parsed objects on SQLite', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);

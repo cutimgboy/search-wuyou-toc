@@ -49,8 +49,8 @@ class TocInboxDrainCoordinator {
   }
 
   // inbox_drain context:跨该(单)账号所有 active job 预取 job 行 + nanobot context + sourcing。
-  async buildContext() {
-    const rows = await this.repository.listActiveJobsForDrain();
+  async buildContext(bossAccountId = null) {
+    const rows = await this.repository.listActiveJobsForDrain(bossAccountId);
     return buildInboxDrainMaps(rows || [], {
       resolveJobContext: (jobKey) => this.agentService._getJobNanobotContext(jobKey),
       parseJson: (value, fallback) => safeJson(value, fallback)
@@ -66,12 +66,12 @@ class TocInboxDrainCoordinator {
     return Math.min(30, Math.max(1, Math.round(n)));
   }
 
-  async launchDrainRun({ reason, badge = null, now, maxThreads = null }) {
-    const context = await this.buildContext();
+  async launchDrainRun({ reason, badge = null, now, maxThreads = null, bossAccountId = 1 }) {
+    const context = await this.buildContext(bossAccountId);
     // owner jobKey 仅作 run 的审计占位(createRun 在 SQLite 按 job_key 查 job,需有效值);
     // 真正的 per-thread 路由由 inboxDrainContext.jobsByEncryptId 决定(对齐 dispatcher ownerJobKey)。
     // 无 active job 则不 drain。
-    const ownerJob = context.jobsByEncryptId.values().next().value || (await this.repository.findFirstOpenJob());
+    const ownerJob = context.jobsByEncryptId.values().next().value || (await this.repository.findFirstOpenJob(bossAccountId));
     if (!ownerJob?.job_key) return { ok: true, drained: false, count: 0, skipped: 'no_active_job' };
 
     const timestamp = now.toISOString();
@@ -83,6 +83,7 @@ class TocInboxDrainCoordinator {
         jobKey: ownerJob.job_key,
         mode: 'inbox_drain',
         planSlotRunId: null,
+        bossAccountId: bossAccountId || 1,
         startEventPrefix: 'toc-inbox-drain-start',
         startEventType: 'toc_inbox_drain_run_started',
         startStage: 'bootstrap',
@@ -112,11 +113,11 @@ class TocInboxDrainCoordinator {
   // 收尾 inbox_drain:残留未读 badge>0 时新建 drain run(跨所有 active job 清未读,复用 followup-loop)。
   // toC 单账号,省掉 dispatcher 的 inbox_drain_pending/carry/snapshot 标记:maxThreads 截断单次,
   // 下一 tick 的 greeting 收尾 peek 会再发现残留并续 drain,单调收敛。
-  async maybeDrainInbox({ residualBadge, now }) {
+  async maybeDrainInbox({ residualBadge, now, bossAccountId = 1 }) {
     if (!this.followupLoopService?.run) return { ok: true, skipped: 'not_configured' };
     if (Number(residualBadge || 0) <= 0) return { ok: true, drained: false, count: 0 };
 
-    const started = await this.launchDrainRun({ reason: 'post_run_peek', badge: Number(residualBadge), now });
+    const started = await this.launchDrainRun({ reason: 'post_run_peek', badge: Number(residualBadge), now, bossAccountId });
     if (!started.drained) return started;
     const result = await started.finished;
     return { ok: true, drained: true, count: Number(residualBadge), result };
@@ -126,7 +127,7 @@ class TocInboxDrainCoordinator {
   // due 门控到点即可起一次 drain。drain run 自门控:followup-loop inbox_drain 无未读时
   // 返回 no_unread_threads,无需预 peek(此时通常没有存活 CLI session 可 peek)。
   // 不 await finished —— 让 tick() 立即返回。
-  async maybePeriodicDrain({ now }) {
+  async maybePeriodicDrain({ now, bossAccountId = 1 }) {
     if (!this.followupLoopService?.run) return { drained: false, reason: 'not_configured' };
     const minInterval = Number(this.periodicInboxDrainIntervalMs || 0);
     if (!(minInterval > 0)) return { drained: false, reason: 'disabled' };
@@ -137,7 +138,7 @@ class TocInboxDrainCoordinator {
     const maxInterval = Math.max(minInterval, Number(this.periodicInboxDrainMaxIntervalMs || minInterval));
     const span = Math.max(0, maxInterval - minInterval);
     const randomExtra = span > 0 ? Math.floor(this.rng() * span) : 0;
-    const started = await this.launchDrainRun({ reason: 'periodic_active_window', badge: null, now });
+    const started = await this.launchDrainRun({ reason: 'periodic_active_window', badge: null, now, bossAccountId });
     // 仅在真起了 drain 才推进 due;撞全局锁让位或无 active job(drained=false)不推进,
     // 下一 tick 再尝试,避免因一次让位漏掉整个消红点周期。
     if (started?.drained) {

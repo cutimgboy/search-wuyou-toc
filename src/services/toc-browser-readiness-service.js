@@ -152,12 +152,14 @@ class TocBrowserReadinessService {
     return endpoint || this.config.bossCdpEndpoint || 'http://127.0.0.1:9223';
   }
 
-  buildLauncher(endpoint = null) {
+  // instance(整行)优先于全局 config:多账号下各账号独立 user_data_dir/download_dir/endpoint。
+  // 不传 instance 时沿用全局 config(单账号零侵入)。
+  buildLauncher(endpoint = null, instance = null) {
     const options = {
-      cdpEndpoint: this.getEndpoint(endpoint),
+      cdpEndpoint: this.getEndpoint(instance?.cdp_endpoint || endpoint),
       chromePath: this.config.chromePath,
-      userDataDir: this.config.chromeUserDataDir,
-      downloadDir: this.config.chromeDownloadDir
+      userDataDir: instance?.user_data_dir || this.config.chromeUserDataDir,
+      downloadDir: instance?.download_dir || this.config.chromeDownloadDir
     };
     if (!options.chromePath) delete options.chromePath;
     if (!options.userDataDir) delete options.userDataDir;
@@ -165,27 +167,27 @@ class TocBrowserReadinessService {
     return this.launcherFactory(options);
   }
 
-  async check({ endpoint = null } = {}) {
-    const targetEndpoint = this.getEndpoint(endpoint);
-    const launcher = this.buildLauncher(targetEndpoint);
+  async check({ endpoint = null, instance = null } = {}) {
+    const targetEndpoint = this.getEndpoint(instance?.cdp_endpoint || endpoint);
+    const launcher = this.buildLauncher(targetEndpoint, instance);
     const running = await launcher.isRunning();
     if (!running) {
       await this.#markBrowser('offline', targetEndpoint);
       return { ok: false, running: false, endpoint: targetEndpoint, status: 'offline' };
     }
     const loginStatus = await readBossLoginStatus(targetEndpoint, this.fetchCdp, { evaluateCdp: this.cdpEvaluate });
-    await this.#persistBossAuth(loginStatus);
+    await this.#persistBossAuth(loginStatus, targetEndpoint);
     await this.#markBrowser('idle', targetEndpoint, true);
     return { ok: true, running: true, endpoint: targetEndpoint, status: 'idle', loginStatus };
   }
 
-  async ensureReady({ endpoint = null, reason = 'manual', requireBossLogin = false } = {}) {
-    const targetEndpoint = this.getEndpoint(endpoint);
-    const launcher = this.buildLauncher(targetEndpoint);
+  async ensureReady({ endpoint = null, instance = null, reason = 'manual', requireBossLogin = false } = {}) {
+    const targetEndpoint = this.getEndpoint(instance?.cdp_endpoint || endpoint);
+    const launcher = this.buildLauncher(targetEndpoint, instance);
     try {
       const result = await launcher.ensureRunning();
       const loginStatus = await readBossLoginStatus(targetEndpoint, this.fetchCdp, { evaluateCdp: this.cdpEvaluate });
-      await this.#persistBossAuth(loginStatus);
+      await this.#persistBossAuth(loginStatus, targetEndpoint);
       if (requireBossLogin && !loginStatus.loggedIn) {
         await this.#markBrowser('idle', targetEndpoint, true);
         const loginError = new Error('boss_login_required');
@@ -216,8 +218,25 @@ class TocBrowserReadinessService {
   }
 
 
-  async #persistBossAuth(loginStatus) {
+  // 按 endpoint 反查所属账号(browser_instances.boss_account_id ↔ boss_accounts.id 1:1),
+  // 把登录态写回对应账号行,不再恒 where id=1。endpoint 查不到行(单账号默认 9223 仍命中实例1)
+  // 时回退默认账号 1,保证单账号路径零行为漂移。
+  async #resolveAccountIdByEndpoint(endpoint) {
+    if (!this.pool?.query || !endpoint) return 1;
+    try {
+      const result = await this.pool.query(
+        'select boss_account_id from browser_instances where cdp_endpoint = $1 limit 1',
+        [endpoint]
+      );
+      const id = Number(result.rows[0]?.boss_account_id);
+      if (Number.isInteger(id) && id > 0) return id;
+    } catch (_) { /* fallthrough */ }
+    return 1;
+  }
+
+  async #persistBossAuth(loginStatus, endpoint = null) {
     if (!this.pool?.query || !loginStatus) return;
+    const accountId = await this.#resolveAccountIdByEndpoint(endpoint || this.getEndpoint());
     try {
       await this.pool.query(
         `update boss_accounts
@@ -226,12 +245,13 @@ class TocBrowserReadinessService {
                 auth_evidence = $3,
                 display_name = coalesce($4, display_name),
                 updated_at = current_timestamp
-          where id = 1`,
+          where id = $5`,
         [
           loginStatus.loggedIn ? 'active' : 'login_required',
           loginStatus.loggedIn ? 'boss_login_verified' : 'boss_login_required',
           loginStatus,
-          loginStatus.displayName || null
+          loginStatus.displayName || null,
+          accountId
         ]
       );
     } catch (_) {}
@@ -240,13 +260,16 @@ class TocBrowserReadinessService {
   async #markBrowser(status, endpoint, seen = false) {
     if (!this.pool?.query) return;
     try {
+      // 按 endpoint 反查并写回对应账号的浏览器实例行(account↔instance 隔离),不再恒 where id=1。
+      // endpoint 匹配不到行时退化为 id=1(单账号默认 9223 即实例1,零漂移)。
       await this.pool.query(
         `update browser_instances
             set status = case when status = 'busy' and $1 = 'idle' then status else $1 end,
                 cdp_endpoint = $2,
                 ${seen ? 'last_seen_at = current_timestamp,' : ''}
                 updated_at = current_timestamp
-          where id = 1`,
+          where cdp_endpoint = $2
+             or (id = 1 and not exists (select 1 from browser_instances where cdp_endpoint = $2))`,
         [status, endpoint]
       );
     } catch (_) {

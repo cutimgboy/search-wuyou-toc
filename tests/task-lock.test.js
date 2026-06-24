@@ -117,3 +117,61 @@ test('TaskLock reapStale with staleMs=0 is a no-op', () => {
   assert.deepEqual(lock.reapStale(), []);
   assert.equal(lock.isBusy(), true);
 });
+
+// --- 多账号:账号级锁键 boss:<id>(同账号串行、跨账号并发) ---
+
+test('TaskLock serializes browser actions within the same boss account', () => {
+  const lock = new TaskLock();
+
+  const first = lock.tryAcquire({ runId: 11, jobKey: 'j1', taskType: 'source', bossAccountId: 7 });
+  assert.equal(first, true);
+
+  // 同账号第二个 run 必须被同一 boss:7 锁挡住(串行)
+  const second = lock.tryAcquire({ runId: 12, jobKey: 'j2', taskType: 'followup', bossAccountId: 7 });
+  assert.equal(second, false);
+
+  assert.equal(lock.isBusy({ bossAccountId: 7 }), true);
+  assert.equal(lock.getHolder({ bossAccountId: 7 }).runId, 11);
+});
+
+test('TaskLock allows different boss accounts to run concurrently', () => {
+  const lock = new TaskLock();
+
+  const a = lock.tryAcquire({ runId: 21, jobKey: 'jA', taskType: 'source', bossAccountId: 1 });
+  const b = lock.tryAcquire({ runId: 22, jobKey: 'jB', taskType: 'source', bossAccountId: 2 });
+
+  // 跨账号各持各的 boss:<id> 锁,互不阻塞
+  assert.equal(a, true);
+  assert.equal(b, true);
+
+  assert.equal(lock.isBusy({ bossAccountId: 1 }), true);
+  assert.equal(lock.isBusy({ bossAccountId: 2 }), true);
+  assert.equal(lock.getHolder({ bossAccountId: 1 }).runId, 21);
+  assert.equal(lock.getHolder({ bossAccountId: 2 }).runId, 22);
+});
+
+test('TaskLock releasing one boss account does not free another', () => {
+  const lock = new TaskLock();
+  lock.tryAcquire({ runId: 31, jobKey: 'jA', taskType: 'source', bossAccountId: 1 });
+  lock.tryAcquire({ runId: 32, jobKey: 'jB', taskType: 'source', bossAccountId: 2 });
+
+  lock.release(31);
+
+  // 账号1 释放后可再获取,账号2 仍被占
+  assert.equal(lock.isBusy({ bossAccountId: 1 }), false);
+  assert.equal(lock.isBusy({ bossAccountId: 2 }), true);
+
+  const reacquired = lock.tryAcquire({ runId: 33, jobKey: 'jA2', taskType: 'followup', bossAccountId: 1 });
+  assert.equal(reacquired, true);
+  assert.equal(lock.tryAcquire({ runId: 34, jobKey: 'jB2', taskType: 'followup', bossAccountId: 2 }), false);
+});
+
+test('TaskLock isBusy without an account reports any boss-account holder', () => {
+  const lock = new TaskLock();
+  lock.tryAcquire({ runId: 41, jobKey: 'jA', taskType: 'source', bossAccountId: 5 });
+
+  // 无实参 → 全局是否忙(任意持有者)
+  assert.equal(lock.isBusy(), true);
+  // 指定不同账号 → 不忙
+  assert.equal(lock.isBusy({ bossAccountId: 6 }), false);
+});

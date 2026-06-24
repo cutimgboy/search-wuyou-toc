@@ -56,6 +56,14 @@ async function countTable(pool, table) {
   return Number(result.rows[0].count || 0);
 }
 
+async function countTableForAccount(pool, table, bossAccountId) {
+  const result = await pool.query(
+    `select count(*) as count from ${table} where boss_account_id = $1`,
+    [bossAccountId]
+  );
+  return Number(result.rows[0].count || 0);
+}
+
 test('POST /api/toc/data/wipe requires explicit confirmation before deleting local data', async () => {
   const { app, pool } = await createSeededTocApp();
   try {
@@ -118,6 +126,82 @@ test('POST /api/toc/data/wipe clears business data but preserves local settings 
     assert.equal(settings.body.settings.local_pin_hash, undefined);
 
     await request(app).post('/api/toc/pin/verify').send({ pin: '654321' }).expect(200);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('POST /api/toc/data/wipe only clears the current boss account, leaving other accounts intact', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+  try {
+    // 账号2 已存在
+    await pool.query("insert into boss_accounts (id, display_name, status) values (2, '账号2', 'active')");
+
+    // 两账号各存自己的 job/候选/run(同 job_key/同 geek 各一份)
+    for (const accountId of [1, 2]) {
+      await jobs.upsertJobsBatch({
+        bossAccountId: accountId,
+        jobs: [{ bossEncryptJobId: 'job-shared', jobKey: 'boss:job-shared', jobName: `账号${accountId}岗位` }]
+      });
+      const run = await agent.createRun({
+        runKey: `source:boss:job-shared:${accountId}`,
+        jobKey: 'boss:job-shared',
+        mode: 'source',
+        bossAccountId: accountId
+      });
+      await agent.upsertCandidate({
+        runId: run.id,
+        jobKey: 'boss:job-shared',
+        bossEncryptGeekId: 'geek-shared',
+        name: `账号${accountId}候选`
+      });
+    }
+
+    assert.equal(await countTableForAccount(pool, 'jobs', 1), 1);
+    assert.equal(await countTableForAccount(pool, 'jobs', 2), 1);
+    assert.equal(await countTableForAccount(pool, 'sourcing_runs', 1), 1);
+    assert.equal(await countTableForAccount(pool, 'sourcing_runs', 2), 1);
+    assert.equal(await countTable(pool, 'people'), 2);
+    assert.equal(await countTable(pool, 'job_candidates'), 2);
+
+    const app = createApp({
+      pool,
+      config: {
+        bossCdpEndpoint: 'http://127.0.0.1:9223',
+        selfUpgradeEnabled: false,
+        loginSecurity: { ipRateLimitDisabled: true }
+      },
+      services: { agent, jobs, licenseService: licenseService() }
+    });
+
+    // 当前账号 = 1(头注入),只清账号1
+    const res = await request(app)
+      .post('/api/toc/data/wipe')
+      .set('X-Boss-Account-Id', '1')
+      .send({ confirmation: '清空数据', acknowledged: true })
+      .expect(200);
+    assert.equal(res.body.ok, true);
+
+    // 账号1 业务数据清空(含级联子表)
+    assert.equal(await countTableForAccount(pool, 'jobs', 1), 0);
+    assert.equal(await countTableForAccount(pool, 'sourcing_runs', 1), 0);
+    assert.equal(await countTableForAccount(pool, 'people', 1), 0);
+
+    // 账号2 数据完好无损,未被波及
+    assert.equal(await countTableForAccount(pool, 'jobs', 2), 1);
+    assert.equal(await countTableForAccount(pool, 'sourcing_runs', 2), 1);
+    assert.equal(await countTableForAccount(pool, 'people', 2), 1);
+    const remaining = await pool.query(
+      "select name from job_candidates jc join people p on p.id = jc.person_id"
+    );
+    assert.equal(remaining.rows.length, 1);
+    assert.equal(remaining.rows[0].name, '账号2候选');
+
+    // 两账号行均保留(wipe 不删账号)
+    assert.equal(await countTable(pool, 'boss_accounts'), 2);
   } finally {
     await pool.end();
   }

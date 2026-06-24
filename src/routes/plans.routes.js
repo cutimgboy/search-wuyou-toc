@@ -94,7 +94,7 @@ module.exports = function createPlansRouter({ services, pool }) {
     try {
       const hrAccountId = resolvePlanHrAccountId(req, res);
       if (!hrAccountId) return;
-      const bossAccountId = await resolveBossAccountForHr(hrAccountId);
+      const bossAccountId = await resolveBossAccountForHr(req);
       if (!bossAccountId) {
         return res.json({ item: null, bossAccountId: null });
       }
@@ -110,7 +110,7 @@ module.exports = function createPlansRouter({ services, pool }) {
     try {
       const hrAccountId = resolvePlanHrAccountId(req, res);
       if (!hrAccountId) return;
-      const bossAccountId = await resolveBossAccountForHr(hrAccountId);
+      const bossAccountId = await resolveBossAccountForHr(req);
       if (!bossAccountId || !pool) return res.json({ item: null });
       const plan = await services.plan.getPlanByBossAccountId(bossAccountId);
       if (!plan) return res.json({ item: null });
@@ -165,7 +165,7 @@ module.exports = function createPlansRouter({ services, pool }) {
     try {
       const hrAccountId = resolvePlanHrAccountId(req, res);
       if (!hrAccountId) return;
-      const bossAccountId = await resolveBossAccountForHr(hrAccountId);
+      const bossAccountId = await resolveBossAccountForHr(req);
       if (!bossAccountId || !pool) return res.json({ items: [] });
       const plan = await services.plan.getPlanByBossAccountId(bossAccountId);
       if (!plan) return res.json({ items: [] });
@@ -230,7 +230,7 @@ module.exports = function createPlansRouter({ services, pool }) {
     try {
       const hrAccountId = resolvePlanHrAccountId(req, res);
       if (!hrAccountId) return;
-      const bossAccountId = await resolveBossAccountForHr(hrAccountId);
+      const bossAccountId = await resolveBossAccountForHr(req);
       if (!bossAccountId) {
         return res.status(400).json({ error: 'no_boss_account', message: 'HR 未绑定 BOSS 账号' });
       }
@@ -260,7 +260,7 @@ module.exports = function createPlansRouter({ services, pool }) {
     try {
       const hrAccountId = resolvePlanHrAccountId(req, res);
       if (!hrAccountId) return;
-      const bossAccountId = await resolveBossAccountForHr(hrAccountId);
+      const bossAccountId = await resolveBossAccountForHr(req);
       if (!bossAccountId) {
         return res.status(400).json({ error: 'no_boss_account', message: 'HR 未绑定 BOSS 账号' });
       }
@@ -294,7 +294,7 @@ module.exports = function createPlansRouter({ services, pool }) {
     try {
       const hrAccountId = resolvePlanHrAccountId(req, res);
       if (!hrAccountId) return;
-      const bossAccountId = await resolveBossAccountForHr(hrAccountId);
+      const bossAccountId = await resolveBossAccountForHr(req);
       if (!bossAccountId) {
         return res.status(400).json({ error: 'no_boss_account', message: 'HR 未绑定 BOSS 账号' });
       }
@@ -317,7 +317,7 @@ module.exports = function createPlansRouter({ services, pool }) {
     try {
       const hrAccountId = resolvePlanHrAccountId(req, res);
       if (!hrAccountId) return;
-      const bossAccountId = await resolveBossAccountForHr(hrAccountId);
+      const bossAccountId = await resolveBossAccountForHr(req);
       if (!bossAccountId) {
         return res.status(400).json({ error: 'no_boss_account', message: 'HR 未绑定 BOSS 账号' });
       }
@@ -359,8 +359,8 @@ module.exports = function createPlansRouter({ services, pool }) {
       }
       // Step 2: 取该 HR 的前 2 个 active jobs 作为示例 slot 的岗位
       const jobsRes = await pool.query(
-        `select id, job_name from jobs where hr_account_id = $1 and status = 'open' order by id asc limit 2`,
-        [hrAccountId]
+        `select id, job_name from jobs where boss_account_id = $1 and status = 'open' order by id asc limit 2`,
+        [bossAccountId]
       );
       const sampleJobs = jobsRes.rows;
       if (sampleJobs.length === 0) {
@@ -409,7 +409,7 @@ module.exports = function createPlansRouter({ services, pool }) {
     try {
       const hrAccountId = resolvePlanHrAccountId(req, res);
       if (!hrAccountId) return;
-      const bossAccountId = await resolveBossAccountForHr(hrAccountId);
+      const bossAccountId = await resolveBossAccountForHr(req);
       if (!bossAccountId) {
         return res.status(400).json({ error: 'no_boss_account', message: 'HR 未绑定 BOSS 账号' });
       }

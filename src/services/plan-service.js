@@ -12,6 +12,8 @@
 //   value 为空数组表示该日不上班。
 
 
+const { DEFAULT_BOSS_ACCOUNT_ID } = require('../routes/_shared/resolve-boss-account');
+
 const DOW_COUNT = 7;
 const SLOT_INTERACTION_TYPES_ALLOWED = ['request_resume', 'exchange_phone', 'exchange_wechat'];
 
@@ -80,16 +82,25 @@ class PlanService {
   }
 
   // dispatcher gate：cheap exists check，包含至少一个未废弃且非空的 slot 集
+  // ToC 下 hrAccountId 形参承载 bossAccountId;缺省回退最小 active 账号。
   async hasActivePlan(hrAccountId) {
+    const bossAccountId = await this.#resolveBossAccountId(hrAccountId);
     const result = await this.pool.query(
       `select 1
          from recruitment_plans p
-        where p.id = 1
+        where p.boss_account_id = $1
           and p.status = 'active'
           and exists (select 1 from plan_slots s where s.plan_id = p.id)
-        limit 1`
+        limit 1`,
+      [bossAccountId]
     );
     return result.rows.length > 0;
+  }
+
+  #resolveBossAccountId(bossAccountId) {
+    const n = Number(bossAccountId);
+    if (Number.isInteger(n) && n > 0) return n;
+    return DEFAULT_BOSS_ACCOUNT_ID;
   }
 
   // 当天生效的 Slots（applicable_days[dow] = true）按 start_minute 排序
@@ -122,19 +133,18 @@ class PlanService {
   // ── 写入 ───────────────────────────────────────────────────────────────
 
   async ensurePlan({ bossAccountId, hrAccountId }) {
-    const id = Number(bossAccountId) || 1;
+    const resolvedBossAccountId = await this.#resolveBossAccountId(bossAccountId);
     const result = await this.pool.query(
-      `insert into recruitment_plans (id, boss_account_id, hr_account_id, status, metadata)
-       values (1, $1, $2, 'active', '{}')
-       on conflict (id) do update
-         set boss_account_id = excluded.boss_account_id,
-             hr_account_id = excluded.hr_account_id,
+      `insert into recruitment_plans (boss_account_id, hr_account_id, status, metadata)
+       values ($1, $2, 'active', '{}')
+       on conflict (boss_account_id) do update
+         set hr_account_id = excluded.hr_account_id,
              status = 'active',
              pause_reason = null,
              pause_started_at = null,
              updated_at = current_timestamp
        returning *`,
-      [id, hrAccountId || null]
+      [resolvedBossAccountId, hrAccountId || null]
     );
     return result.rows[0];
   }

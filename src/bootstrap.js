@@ -121,10 +121,28 @@ function startTocPlanTicker() {
   // 会让 slot 起跑吸附到固定的秒;base±jitter 抖动后每拍触发时刻随机散开。
   const baseMs = Math.max(5_000, Number(config.tocPlanTickIntervalMs) || 60_000);
   const jitterMs = Math.max(0, Number(config.tocPlanTickJitterMs) || 0);
-  const tick = () => {
-    tocAutomationService.tick(new Date()).catch((err) => {
-      console.error(`[toc-plan] tick failed: ${err.message}`);
-    });
+  // 多账号扇出:枚举 status=active 且已登录(auth_state='active')的 BOSS 账号,对每账号
+  // 跑 tickForAccount。账号间可并发(锁键 boss:<id> + 浏览器实例已隔离,互不阻塞);未登录账号
+  // 不空跑(避免对未扫码账号反复触发 readiness/登录失败)。查不到表/无账号 → 回退默认账号 1。
+  const tick = async () => {
+    let accountIds = [1];
+    try {
+      const result = await pool.query(
+        `select id from boss_accounts where status = 'active' and auth_state = 'active' order by id`
+      );
+      const ids = (result.rows || []).map((row) => Number(row.id)).filter((id) => Number.isInteger(id) && id > 0);
+      if (ids.length) accountIds = ids;
+      else accountIds = []; // active 账号存在但都未登录 → 不空跑
+    } catch (err) {
+      // boss_accounts 表缺失/查询失败(老 schema)→ 回退默认账号 1,保持单账号行为。
+      accountIds = [1];
+    }
+    // 各账号并发各跑各的(锁与浏览器实例已隔离);单账号收敛为单次 tickForAccount(1)。
+    await Promise.all(accountIds.map((accountId) =>
+      tocAutomationService.tickForAccount(accountId, new Date()).catch((err) => {
+        console.error(`[toc-plan] tick failed (account ${accountId}): ${err.message}`);
+      })
+    ));
   };
   const scheduleNext = () => {
     const delay = computeNextTickDelayMs({ baseMs, jitterMs });

@@ -323,3 +323,112 @@ test('TOC activate-sourcing creates a default plan slot for existing jobs', asyn
     await pool.end();
   }
 });
+
+test('TOC accounts list returns the seed BOSS account with browser/job state', async () => {
+  const { app, pool } = await createTocApp();
+  try {
+    const res = await request(app).get('/api/toc/accounts').expect(200);
+    assert.equal(res.body.ok, true);
+    assert.equal(res.body.accounts.length, 1);
+    const account = res.body.accounts[0];
+    assert.equal(account.id, 1);
+    assert.equal(account.status, 'active');
+    assert.equal(account.jobCount, 0);
+    // 注入的 cdpFetch 对 /json/version 有响应 → browserOnline=true。
+    assert.equal(account.browserOnline, true);
+    assert.equal(account.cdpEndpoint, 'http://127.0.0.1:9223');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC accounts POST creates a new account and allocates an isolated browser instance/port', async () => {
+  const { app, pool } = await createTocApp();
+  try {
+    const created = await request(app)
+      .post('/api/toc/accounts')
+      .send({ displayName: '第二个 BOSS' })
+      .expect(201);
+    assert.equal(created.body.ok, true);
+    const newId = created.body.account.id;
+    assert.ok(newId > 1);
+    assert.equal(created.body.account.display_name, '第二个 BOSS');
+    assert.equal(created.body.account.status, 'active');
+    // 端口/profile 与默认账号隔离:端口不是 9223,profile 目录按账号 id 分目录。
+    assert.notEqual(created.body.browserInstance.debug_port, 9223);
+    assert.equal(created.body.browserInstance.boss_account_id, newId);
+    assert.match(created.body.browserInstance.user_data_dir, new RegExp(`chrome-profiles[/\\\\]${newId}$`));
+
+    const list = await request(app).get('/api/toc/accounts').expect(200);
+    assert.equal(list.body.accounts.length, 2);
+
+    // 端口不冲突:两账号 debug_port 互不相同。
+    const ports = new Set();
+    for (const row of (await pool.query('select debug_port from browser_instances')).rows) {
+      ports.add(Number(row.debug_port));
+    }
+    assert.equal(ports.size, 2);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC setup boss-login start with createAccount builds a brand-new account wizard target', async () => {
+  const { app, pool } = await createTocApp();
+  try {
+    const started = await request(app)
+      .post('/api/setup/boss-login/start')
+      .send({ createAccount: true, displayName: '向导新账号' })
+      .expect(200);
+    assert.equal(started.body.ok, true);
+    assert.equal(started.body.created, true);
+    const newId = started.body.accountId;
+    assert.ok(newId > 1);
+    assert.equal(started.body.item.id, newId);
+    assert.equal(started.body.item.auth_state, 'verifying');
+    // 新账号拿到独立端点(非默认 9223)。
+    assert.notEqual(started.body.browserInstance.cdp_endpoint, 'http://127.0.0.1:9223');
+
+    // 协议按账号落库:finish 写 consent_accepted_at 到该账号。
+    const finished = await request(app)
+      .post('/api/setup/boss-login/finish')
+      .send({ accountId: newId, bossLoginName: 'hr2@example.com', displayName: '李雷' })
+      .expect(200);
+    assert.equal(finished.body.accountId, newId);
+    assert.equal(finished.body.item.auth_state, 'active');
+    assert.equal(finished.body.item.boss_login_name, 'hr2@example.com');
+    assert.ok(finished.body.item.consent_accepted_at);
+
+    // 默认账号 #1 不受影响(仍未同意协议)。
+    const seed = await pool.query('select consent_accepted_at from boss_accounts where id = 1');
+    assert.equal(seed.rows[0].consent_accepted_at, null);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC accounts DELETE unbinds an account without deleting its business data', async () => {
+  const { app, pool } = await createTocApp();
+  try {
+    const created = await request(app)
+      .post('/api/toc/accounts')
+      .send({ displayName: '待解绑账号' })
+      .expect(201);
+    const newId = created.body.account.id;
+
+    const deleted = await request(app).delete(`/api/toc/accounts/${newId}`).expect(200);
+    assert.equal(deleted.body.ok, true);
+    assert.equal(deleted.body.accountId, newId);
+    assert.equal(deleted.body.item.auth_state, 'login_required');
+    assert.equal(deleted.body.item.boss_login_name, null);
+
+    // 账号行仍在(解绑不物理删除),但已置 login_required。
+    const row = await pool.query('select auth_state from boss_accounts where id = $1', [newId]);
+    assert.equal(row.rows[0].auth_state, 'login_required');
+
+    const missing = await request(app).delete('/api/toc/accounts/9999').expect(404);
+    assert.equal(missing.body.error, 'account_not_found');
+  } finally {
+    await pool.end();
+  }
+});

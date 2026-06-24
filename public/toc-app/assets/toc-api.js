@@ -17,11 +17,41 @@
     return String(value ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
   }
 
+  // 当前选中的 BOSS 招聘号 id(localStorage 持久化)。缺省/非法时不发头,后端回退默认账号。
+  const BOSS_ACCOUNT_STORAGE_KEY = 'tocCurrentBossAccountId';
+  function getCurrentBossAccountId() {
+    try {
+      const raw = window.localStorage?.getItem(BOSS_ACCOUNT_STORAGE_KEY);
+      const n = Number(raw);
+      return Number.isInteger(n) && n > 0 ? n : null;
+    } catch {
+      return null;
+    }
+  }
+  function setCurrentBossAccountId(id) {
+    try {
+      const n = Number(id);
+      if (Number.isInteger(n) && n > 0) {
+        window.localStorage?.setItem(BOSS_ACCOUNT_STORAGE_KEY, String(n));
+      }
+    } catch { /* ignore */ }
+  }
+  function bossAccountHeader() {
+    const id = getCurrentBossAccountId();
+    return id != null ? { 'X-Boss-Account-Id': String(id) } : {};
+  }
+  // 图片等直链 URL(<img src> 不经 api(),无法带头)→ 带 ?bossAccountId= 让后端按账号取。
+  function withBossAccountParam(url) {
+    const id = getCurrentBossAccountId();
+    if (id == null) return url;
+    return `${url}${url.includes('?') ? '&' : '?'}bossAccountId=${encodeURIComponent(id)}`;
+  }
+
   async function api(path, options = {}) {
     const { headers = {}, ...rest } = options;
     const res = await fetch(path, {
       ...rest,
-      headers: { 'Content-Type': 'application/json', ...headers }
+      headers: { 'Content-Type': 'application/json', ...bossAccountHeader(), ...headers }
     });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
@@ -66,7 +96,7 @@
   async function downloadBlob(path, { body, fallbackName }) {
     const res = await fetch(path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...bossAccountHeader() },
       body: JSON.stringify(body || {})
     });
     if (!res.ok) {
@@ -1034,7 +1064,7 @@
     if (uploadBtn) uploadBtn.textContent = hasImage ? '替换图片' : '上传图片';
     if (stateBadge) stateBadge.textContent = hasImage ? '已配置' : '未配置';
     if (hasImage && thumb) {
-      thumb.src = `/api/jobs/${encodeURIComponent(bossJobId)}/followup-image/file?v=${encodeURIComponent(image.updatedAt || image.uploadedAt || '')}`;
+      thumb.src = withBossAccountParam(`/api/jobs/${encodeURIComponent(bossJobId)}/followup-image/file?v=${encodeURIComponent(image.updatedAt || image.uploadedAt || '')}`);
     }
     if (hasImage && meta) {
       const parts = [image.originalName || '跟进图片', formatTocImageBytes(image.sizeBytes)];
@@ -5430,9 +5460,299 @@
     }
   }
 
+  // ── BOSS 招聘号切换栏 ─────────────────────────────────────────────────
+  // 数据来自 GET /api/toc/accounts;点选 = setCurrentBossAccountId(id) 后整页重载
+  // (天然清掉 tocStatus 单例缓存)。添加/移除复用 C 阶段 accounts + setup boss-login。
+
+  // 招聘号状态点:在跑 / 需登录 / 空闲。running=current_run_id 非空且 pause_state='running'。
+  function bossAccountStateClass(acc) {
+    if (!acc) return '';
+    if (acc.running) return 'is-running';
+    if (acc.authState && acc.authState !== 'active') return 'is-error';
+    return '';
+  }
+  function bossAccountStateLabel(acc) {
+    if (!acc) return '';
+    if (acc.running) return '在跑';
+    if (acc.authState && acc.authState !== 'active') return '需登录';
+    return '空闲';
+  }
+  function bossAccountName(acc) {
+    return acc?.displayName || acc?.bossLoginName || `招聘号 ${acc?.id ?? ''}`;
+  }
+  function bossAccountAvatarClass(acc) {
+    const id = Number(acc?.id) || 0;
+    return `c${(id % 6) + 1}`;
+  }
+  function bossAccountAvatarText(acc) {
+    return String(bossAccountName(acc)).slice(0, 1) || '号';
+  }
+
+  async function fetchBossAccounts() {
+    const payload = await api('/api/toc/accounts');
+    return Array.isArray(payload?.accounts) ? payload.accounts : [];
+  }
+
+  function resolveCurrentBossAccount(accounts) {
+    const stored = getCurrentBossAccountId();
+    if (stored != null) {
+      const match = accounts.find((a) => Number(a.id) === stored);
+      if (match) return match;
+    }
+    return accounts[0] || null;
+  }
+
+  function renderBossAccountRail(rail, accounts, currentId) {
+    const buttons = accounts.map((acc) => {
+      const isActive = Number(acc.id) === Number(currentId);
+      const stateClass = bossAccountStateClass(acc);
+      const stateLabel = bossAccountStateLabel(acc);
+      const name = bossAccountName(acc);
+      const org = String(acc.bossLoginName && acc.bossLoginName !== name ? acc.bossLoginName : '').trim();
+      const jobs = Number(acc.jobCount || 0);
+      const titleParts = [name];
+      if (org) titleParts.push(org);
+      titleParts.push(stateLabel);
+      titleParts.push(`${jobs} 个职位`);
+      const title = titleParts.join(' · ');
+      const cls = ['boss-rail-btn', stateClass, isActive ? 'is-active' : ''].filter(Boolean).join(' ');
+      return `<button class="${cls}" type="button" data-boss-account-id="${html(acc.id)}"${isActive ? ' aria-current="true"' : ''} title="${html(title)}" aria-label="${html(title)}${isActive ? ',当前选中' : ''}">
+        <span class="boss-rail-avatar avatar ${bossAccountAvatarClass(acc)}" aria-hidden="true">${html(bossAccountAvatarText(acc))}</span>
+        <span class="boss-rail-copy">
+          <span class="boss-rail-row">
+            <span class="boss-rail-name">${html(name)}</span>
+            <span class="boss-rail-state"><i class="boss-dot" aria-hidden="true"></i>${html(stateLabel)}</span>
+          </span>
+          <span class="boss-rail-row">
+            <span class="boss-rail-org">${html(org)}</span>
+            <span class="boss-rail-jobs">${jobs} 职位</span>
+          </span>
+        </span>
+      </button>`;
+    }).join('');
+
+    rail.innerHTML = `<div class="boss-rail-heading">招聘号 <span class="boss-rail-num">${accounts.length}</span></div>
+      ${buttons}
+      <div class="boss-rail-sep" aria-hidden="true"></div>
+      <button class="boss-rail-btn boss-rail-add" type="button" id="bossRailAdd" title="管理 BOSS 招聘号" aria-label="添加 / 移除 BOSS 招聘号">
+        <span class="boss-rail-addicon" aria-hidden="true">+</span>
+        <span class="boss-rail-name">添加招聘号</span>
+      </button>`;
+
+    rail.querySelectorAll('.boss-rail-btn[data-boss-account-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = Number(btn.dataset.bossAccountId);
+        if (!Number.isInteger(id) || id <= 0) return;
+        if (id === Number(currentId)) return;
+        setCurrentBossAccountId(id);
+        location.reload();
+      });
+    });
+
+    const addBtn = rail.querySelector('#bossRailAdd');
+    if (addBtn) addBtn.addEventListener('click', () => openBossAccountManageModal(accounts, currentId));
+  }
+
+  async function hydrateBossAccountRail() {
+    const appShell = $('.app');
+    const sidebar = $('.sidebar');
+    if (!appShell || !sidebar) return; // 仅在带侧边栏的菜单页注入(onboarding/auth/unlock 无壳)
+    if ($('.boss-account-rail')) return;
+    let accounts = [];
+    try {
+      accounts = await fetchBossAccounts();
+    } catch (error) {
+      console.warn('[toc-api] boss accounts fetch failed', error);
+      return; // 取不到账号时不破版,沿用后端默认账号
+    }
+    if (!accounts.length) return;
+    const current = resolveCurrentBossAccount(accounts);
+    const currentId = current?.id ?? null;
+    const rail = document.createElement('aside');
+    rail.className = 'boss-account-rail';
+    rail.setAttribute('aria-label', 'BOSS 招聘账号切换');
+    appShell.insertBefore(rail, sidebar);
+    appShell.classList.add('with-boss-rail');
+    renderBossAccountRail(rail, accounts, currentId);
+  }
+
+  function ensureBossAccountManageModal() {
+    let overlay = $('#bossAccountManageModal');
+    if (overlay) return overlay;
+    overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.id = 'bossAccountManageModal';
+    overlay.hidden = true;
+    overlay.setAttribute('aria-hidden', 'true');
+    overlay.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="bossAccountManageTitle">
+      <div class="modal-head">
+        <div class="modal-title">
+          <h3 id="bossAccountManageTitle">BOSS 招聘号</h3>
+          <p class="modal-desc">每个招聘号有独立的登录态与浏览器;数据按招聘号隔离。</p>
+        </div>
+        <button class="btn btn-ghost btn-icon" type="button" aria-label="关闭" data-close-modal>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="boss-account-manage-list" id="bossAccountManageList"></div>
+        <div id="bossAccountAddStatus" class="text-sm text-muted" style="margin-top:var(--space-3)" aria-live="polite" hidden></div>
+        <label class="checkbox consent-box" id="bossAddConsentBox" style="margin-top:var(--space-4)">
+          <input type="checkbox" id="bossAddConsent" />
+          <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+          <span class="text-sm text-fg">我已阅读并理解，愿意自行承担账号风险。</span>
+        </label>
+        <p class="text-xs text-meta" style="margin:var(--space-1) 0 0; line-height:var(--leading-body);">使用前请遵守 BOSS 直聘平台规则;勾选并打开登录页后，扫码确认即完成新增。</p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" type="button" data-close-modal style="margin-right:auto">关闭</button>
+        <button class="btn btn-primary" type="button" id="bossAccountAddConfirm" disabled>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+          添加并扫码登录
+        </button>
+      </div>
+    </div>`;
+    document.body.appendChild(overlay);
+    const consent = overlay.querySelector('#bossAddConsent');
+    const confirm = overlay.querySelector('#bossAccountAddConfirm');
+    if (consent && confirm) {
+      consent.addEventListener('change', () => { confirm.disabled = !consent.checked; });
+    }
+    return overlay;
+  }
+
+  function renderBossAccountManageList(accounts, currentId) {
+    const list = $('#bossAccountManageList');
+    if (!list) return;
+    list.innerHTML = accounts.map((acc) => {
+      const isCurrent = Number(acc.id) === Number(currentId);
+      const name = bossAccountName(acc);
+      const stateClass = bossAccountStateClass(acc).replace('is-active', '');
+      const stateLabel = bossAccountStateLabel(acc);
+      const jobs = Number(acc.jobCount || 0);
+      const dotCls = stateClass === 'is-running' ? 'is-running' : (stateClass === 'is-error' ? 'is-error' : '');
+      return `<div class="boss-account-manage-row${isCurrent ? ' is-current' : ''}">
+        <span class="avatar avatar-round ${bossAccountAvatarClass(acc)}" aria-hidden="true">${html(bossAccountAvatarText(acc))}</span>
+        <span class="bam-main">
+          <span class="bam-name"><i class="bam-state-dot ${dotCls}" aria-hidden="true"></i>${html(name)}${isCurrent ? ' <span class="badge badge-accent">当前</span>' : ''}</span>
+          <span class="bam-meta">${html(stateLabel)} · ${jobs} 个职位</span>
+        </span>
+        <button class="btn btn-sm btn-ghost" type="button" data-boss-account-remove="${html(acc.id)}">移除</button>
+      </div>`;
+    }).join('');
+
+    list.querySelectorAll('[data-boss-account-remove]').forEach((btn) => {
+      btn.addEventListener('click', () => removeBossAccount(Number(btn.dataset.bossAccountRemove), accounts, currentId));
+    });
+  }
+
+  function openBossAccountManageModal(accounts, currentId) {
+    const overlay = ensureBossAccountManageModal();
+    renderBossAccountManageList(accounts, currentId);
+    const status = overlay.querySelector('#bossAccountAddStatus');
+    if (status) { status.hidden = true; status.textContent = ''; }
+    const consent = overlay.querySelector('#bossAddConsent');
+    const confirm = overlay.querySelector('#bossAccountAddConfirm');
+    if (consent) consent.checked = false;
+    if (confirm) {
+      confirm.disabled = true;
+      confirm.textContent = '添加并扫码登录';
+      if (!confirm.dataset.tocBound) {
+        confirm.dataset.tocBound = '1';
+        confirm.addEventListener('click', () => runBossAccountAddFlow(overlay));
+      }
+    }
+    if (window.AppShell?.openModal) window.AppShell.openModal('bossAccountManageModal');
+    else overlay.hidden = false;
+  }
+
+  function setBossAddStatus(text) {
+    const status = $('#bossAccountAddStatus');
+    if (!status) return;
+    status.hidden = !text;
+    status.textContent = text || '';
+  }
+
+  // 新增招聘号:start(createAccount=true,后端建账号+分配端口并打开 BOSS 登录页)→
+  // 轮询 status 等扫码登录 → finish(含协议同意,落 consent)→ set 新 id + 刷新。
+  async function runBossAccountAddFlow(overlay) {
+    const confirm = overlay.querySelector('#bossAccountAddConfirm');
+    const consent = overlay.querySelector('#bossAddConsent');
+    if (consent && !consent.checked) { setBossAddStatus('请先勾选同意后再添加。'); return; }
+    if (confirm) { confirm.disabled = true; confirm.textContent = '正在打开登录页…'; }
+    try {
+      const started = await api('/api/setup/boss-login/start', {
+        method: 'POST',
+        body: JSON.stringify({ createAccount: true })
+      });
+      const newAccountId = Number(started?.accountId);
+      if (!Number.isInteger(newAccountId) || newAccountId <= 0) {
+        throw new Error('boss_login_start_no_account');
+      }
+      setBossAddStatus(`已用本机 Chrome 打开 BOSS 登录页（招聘号 ${newAccountId}），请扫码完成登录…`);
+      const ok = await pollBossLoginStatus(newAccountId);
+      if (!ok) {
+        setBossAddStatus('等待登录超时，请重新扫码或稍后再试。');
+        if (confirm) { confirm.disabled = false; confirm.textContent = '重新打开登录页'; }
+        return;
+      }
+      setBossAddStatus('已检测到登录，正在确认招聘身份…');
+      await api('/api/setup/boss-login/finish', {
+        method: 'POST',
+        body: JSON.stringify({ accountId: newAccountId })
+      });
+      setBossAddStatus('已添加成功，正在切换到新招聘号…');
+      setCurrentBossAccountId(newAccountId);
+      location.reload();
+    } catch (error) {
+      console.warn('[toc-api] add boss account failed', error);
+      const code = error?.payload?.error;
+      setBossAddStatus(code === 'boss_login_not_verified'
+        ? '尚未检测到 BOSS 登录,请在打开的页面完成扫码后重试。'
+        : (error.publicMessage || '添加失败,请稍后重试。'));
+      if (confirm) { confirm.disabled = false; confirm.textContent = '重新打开登录页'; }
+    }
+  }
+
+  async function pollBossLoginStatus(accountId, { timeoutMs = 180000, intervalMs = 2500 } = {}) {
+    const startedAt = Date.now();
+    while (Date.now() - startedAt < timeoutMs) {
+      try {
+        const live = await api(`/api/setup/boss-login/status?accountId=${encodeURIComponent(accountId)}`);
+        if (live?.loginStatus?.loggedIn) return true;
+      } catch (error) {
+        console.warn('[toc-api] boss login status poll failed', error);
+      }
+      await sleep(intervalMs);
+    }
+    return false;
+  }
+
+  async function removeBossAccount(accountId, accounts, currentId) {
+    if (!Number.isInteger(accountId) || accountId <= 0) return;
+    if (accounts.length <= 1) {
+      setBossAddStatus('至少需要保留一个 BOSS 招聘号。');
+      return;
+    }
+    setBossAddStatus('正在移除招聘号…');
+    try {
+      await api(`/api/toc/accounts/${encodeURIComponent(accountId)}`, { method: 'DELETE' });
+      // 移除当前账号:切到其余首个再刷新;否则原地刷新即可。
+      if (Number(accountId) === Number(currentId)) {
+        const next = accounts.find((a) => Number(a.id) !== Number(accountId));
+        if (next) setCurrentBossAccountId(next.id);
+      }
+      location.reload();
+    } catch (error) {
+      console.warn('[toc-api] remove boss account failed', error);
+      setBossAddStatus(error.publicMessage || '移除失败,请稍后重试。');
+    }
+  }
+
   async function boot() {
     installLiveBadge();
     try {
+      await hydrateBossAccountRail();
       await hydrateAuth();
       await hydrateUnlock();
       try {
@@ -5461,6 +5781,13 @@
       }
     }
   }
+
+  // 暴露给「BOSS 招聘号切换栏」(后续阶段):切号时调用 setCurrentBossAccountId 后刷新页面即可。
+  window.TocBossAccount = {
+    get: getCurrentBossAccountId,
+    set: setCurrentBossAccountId,
+    storageKey: BOSS_ACCOUNT_STORAGE_KEY
+  };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();

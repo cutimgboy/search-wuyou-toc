@@ -1,63 +1,87 @@
+const { DEFAULT_BOSS_ACCOUNT_ID } = require('../routes/_shared/resolve-boss-account');
+
 class CandidateService {
   constructor({ pool }) {
     this.pool = pool;
   }
 
-  async listCandidates({ jobKey, status, resumeState, phoneState, wechatState, keyword, dateField, dateFrom, dateTo, page = 1, pageSize = 20, hrAccountId, departmentId, includeHrName } = {}) {
+  // ToC 下 hrAccountId 形参承载 bossAccountId;bossAccountId 由路由层解析后透传,缺省回退默认账号 1。
+  #resolveBossAccountId(bossAccountId) {
+    const n = Number(bossAccountId);
+    if (Number.isInteger(n) && n > 0) return n;
+    return DEFAULT_BOSS_ACCOUNT_ID;
+  }
+
+  async listCandidates({ jobKey, status, resumeState, phoneState, wechatState, keyword, dateField, dateFrom, dateTo, page = 1, pageSize = 20, hrAccountId, departmentId, includeHrName, bossAccountId } = {}) {
     return this.#listCandidatesSqlite({
       jobKey, status, resumeState, phoneState, wechatState, keyword,
-      dateField, dateFrom, dateTo, page, pageSize
+      dateField, dateFrom, dateTo, page, pageSize,
+      bossAccountId: await this.#resolveBossAccountId(bossAccountId ?? hrAccountId)
     });
   }
 
-  async getDailyReportStats({ date, hrAccountId, departmentId } = {}) {
+  async getDailyReportStats({ date, hrAccountId, departmentId, bossAccountId } = {}) {
     const reportDate = normalizeDateOnly(date);
-    return this.#getDailyReportStatsSqlite({ date: reportDate });
+    return this.#getDailyReportStatsSqlite({
+      date: reportDate,
+      bossAccountId: await this.#resolveBossAccountId(bossAccountId ?? hrAccountId)
+    });
   }
 
-  async #getDailyReportStatsSqlite({ date }) {
+  async #getDailyReportStatsSqlite({ date, bossAccountId }) {
     const result = await this.pool.query(
       `
         select
           (select count(*)
            from candidate_actions ca
            join job_candidates jc on jc.id = ca.job_candidate_id
+           join jobs j on j.id = jc.job_id
            where ca.action_type = 'greet_sent'
+             and j.boss_account_id = $2
              and date(ca.created_at) = date($1)) as greeted,
           (select count(*)
            from candidate_attachments cat
            join job_candidates jc on jc.id = cat.job_candidate_id
+           join jobs j on j.id = jc.job_id
            where cat.status = 'downloaded'
+             and j.boss_account_id = $2
              and date(cat.downloaded_at) = date($1)) as resumes,
           (select count(*)
            from job_candidates jc
-           where date(jc.created_at) = date($1)) as new_candidates,
+           join jobs j on j.id = jc.job_id
+           where j.boss_account_id = $2
+             and date(jc.created_at) = date($1)) as new_candidates,
           (select count(*)
            from job_candidates jc
-           where date(jc.created_at) = date($1)
+           join jobs j on j.id = jc.job_id
+           where j.boss_account_id = $2
+             and date(jc.created_at) = date($1)
              and jc.lifecycle_status in ('responded', 'resume_requested', 'resume_received', 'resume_downloaded')) as responded,
           (select count(*)
            from job_candidates jc
-           where date(jc.created_at) = date($1)
+           join jobs j on j.id = jc.job_id
+           where j.boss_account_id = $2
+             and date(jc.created_at) = date($1)
              and jc.lifecycle_status not in ('responded', 'resume_requested', 'resume_received', 'resume_downloaded')) as needs_followup
       `,
-      [date]
+      [date, bossAccountId]
     );
 
     return normalizeDailyReportStatsRow(date, result.rows[0] || {});
   }
 
-  async getCandidateDetail(candidateId) {
-    return this.#getCandidateDetailSqlite(candidateId);
+  async getCandidateDetail(candidateId, { bossAccountId, hrAccountId } = {}) {
+    return this.#getCandidateDetailSqlite(candidateId, await this.#resolveBossAccountId(bossAccountId ?? hrAccountId));
   }
 
   async listCandidateIds({
     jobKey, status, resumeState, phoneState, wechatState, keyword,
-    dateField, dateFrom, dateTo, hrAccountId, departmentId
+    dateField, dateFrom, dateTo, hrAccountId, departmentId, bossAccountId
   } = {}) {
     const result = await this.#listCandidatesSqlite({
       jobKey, status, resumeState, phoneState, wechatState, keyword,
-      dateField, dateFrom, dateTo, page: 1, pageSize: 100
+      dateField, dateFrom, dateTo, page: 1, pageSize: 100,
+      bossAccountId: await this.#resolveBossAccountId(bossAccountId ?? hrAccountId)
     });
     const ids = result.items.map((row) => Number(row.id));
     return { ids, total: result.pagination.total };
@@ -67,12 +91,16 @@ class CandidateService {
     candidateIds,
     hrAccountId,
     departmentId,
-    includeHrName = false
+    includeHrName = false,
+    bossAccountId
   } = {}) {
-    return this.#listCandidatesForExportSqlite({ candidateIds });
+    return this.#listCandidatesForExportSqlite({
+      candidateIds,
+      bossAccountId: await this.#resolveBossAccountId(bossAccountId ?? hrAccountId)
+    });
   }
 
-  async #listCandidatesForExportSqlite({ candidateIds } = {}) {
+  async #listCandidatesForExportSqlite({ candidateIds, bossAccountId } = {}) {
     const normalizedCandidateIds = [...new Set(
       (Array.isArray(candidateIds) ? candidateIds : [])
         .map((candidateId) => Number(candidateId))
@@ -127,15 +155,16 @@ class CandidateService {
         left join plan_slot_runs psr on psr.id = sr.plan_slot_run_id
         left join plan_slots ps on ps.id = psr.slot_id
         where jc.id in (${placeholders})
+          and j.boss_account_id = $${normalizedCandidateIds.length + 1}
         order by coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) desc, jc.id desc
       `,
-      normalizedCandidateIds
+      [...normalizedCandidateIds, bossAccountId]
     );
 
     return result.rows;
   }
 
-  async listResumeBundleCandidates({ candidateIds, hrAccountId, departmentId } = {}) {
+  async listResumeBundleCandidates({ candidateIds, hrAccountId, departmentId, bossAccountId } = {}) {
     const normalizedCandidateIds = [...new Set(
       (Array.isArray(candidateIds) ? candidateIds : [])
         .map((candidateId) => Number(candidateId))
@@ -148,23 +177,17 @@ class CandidateService {
 
     return this.#listResumeBundleCandidatesSqlite({
       candidateIds: normalizedCandidateIds,
-      hrAccountId,
-      departmentId
+      bossAccountId: await this.#resolveBossAccountId(bossAccountId ?? hrAccountId)
     });
   }
 
-  async #listResumeBundleCandidatesSqlite({ candidateIds, hrAccountId, departmentId } = {}) {
+  async #listResumeBundleCandidatesSqlite({ candidateIds, bossAccountId } = {}) {
     const values = candidateIds.slice();
     const placeholders = candidateIds.map((_, index) => `$${index + 1}`);
     const conditions = [`jc.id in (${placeholders.join(', ')})`];
 
-    if (hrAccountId) {
-      values.push(hrAccountId);
-      conditions.push(`jc.hr_account_id = $${values.length}`);
-    } else if (departmentId) {
-      values.push(departmentId);
-      conditions.push(`jc.hr_account_id in (select id from hr_accounts where department_id = $${values.length})`);
-    }
+    values.push(bossAccountId);
+    conditions.push(`j.boss_account_id = $${values.length}`);
 
     const orderCase = candidateIds
       .map((candidateId, index) => `when ${Number(candidateId)} then ${index}`)
@@ -206,14 +229,14 @@ class CandidateService {
 
   async #listCandidatesSqlite({
     jobKey, status, resumeState, phoneState, wechatState, keyword,
-    dateField, dateFrom, dateTo, page = 1, pageSize = 20
+    dateField, dateFrom, dateTo, page = 1, pageSize = 20, bossAccountId
   } = {}) {
     const normalizedPage = Math.max(Number(page) || 1, 1);
     const normalizedPageSize = Math.min(Math.max(Number(pageSize) || 20, 1), 100);
     const offset = (normalizedPage - 1) * normalizedPageSize;
     const { values, whereClause } = buildCandidateListWhereSqlite({
       jobKey, status, resumeState, phoneState, wechatState, keyword,
-      dateField, dateFrom, dateTo
+      dateField, dateFrom, dateTo, bossAccountId
     });
 
     const countResult = await this.pool.query(
@@ -289,7 +312,7 @@ class CandidateService {
     };
   }
 
-  async #getCandidateDetailSqlite(candidateId) {
+  async #getCandidateDetailSqlite(candidateId, bossAccountId) {
     const candidateResult = await this.pool.query(
       `
         select
@@ -318,7 +341,7 @@ class CandidateService {
           jc.next_followup_after,
           jc.notes,
           jc.workflow_metadata,
-          null as hr_account_id,
+          j.boss_account_id as hr_account_id,
           jc.candidate_source_type,
           jc.candidate_source_basis,
           ps.slot_type as plan_slot_type,
@@ -332,9 +355,10 @@ class CandidateService {
         left join plan_slot_runs psr on psr.id = sr.plan_slot_run_id
         left join plan_slots ps on ps.id = psr.slot_id
         where jc.id = $1
+          and j.boss_account_id = $2
         limit 1
       `,
-      [candidateId]
+      [candidateId, bossAccountId]
     );
 
     const item = candidateResult.rows[0];
@@ -483,11 +507,15 @@ function buildCandidateListWhere({
 
 function buildCandidateListWhereSqlite({
   jobKey, status, resumeState, phoneState, wechatState, keyword,
-  dateField, dateFrom, dateTo
+  dateField, dateFrom, dateTo, bossAccountId
 } = {}) {
   const values = [];
   const conditions = [];
 
+  if (bossAccountId != null) {
+    values.push(bossAccountId);
+    conditions.push(`j.boss_account_id = $${values.length}`);
+  }
   if (jobKey) {
     values.push(jobKey);
     conditions.push(`j.job_key = $${values.length}`);

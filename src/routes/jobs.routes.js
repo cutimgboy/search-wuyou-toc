@@ -57,7 +57,8 @@ module.exports = function createJobsRouter(deps) {
   }
 
   async function loadFollowupImageJob(req, res) {
-    const job = await services.jobs?.getFollowupImage?.(req.params.bossEncryptJobId);
+    const bossAccountId = await resolveBossAccountForHr(req);
+    const job = await services.jobs?.getFollowupImage?.(req.params.bossEncryptJobId, { bossAccountId });
     if (!job) {
       res.status(404).json({ error: 'job_not_found', message: '未找到对应职位。' });
       return null;
@@ -74,7 +75,8 @@ module.exports = function createJobsRouter(deps) {
     try {
       const admin = req.user && isAdminRole(req.user);
       const scope = resolveHrScope(req) || {};
-      const items = await services.jobs.listJobs({ hrAccountId: scope.hrAccountId, departmentId: scope.departmentId, includeHrName: admin });
+      const bossAccountId = await resolveBossAccountForHr(req);
+      const items = await services.jobs.listJobs({ hrAccountId: scope.hrAccountId, departmentId: scope.departmentId, includeHrName: admin, bossAccountId });
       res.json({ items });
     } catch (error) {
       next(error);
@@ -83,7 +85,8 @@ module.exports = function createJobsRouter(deps) {
 
   router.get('/:bossEncryptJobId', async (req, res, next) => {
     try {
-      const item = await services.jobs.getJobDetail(req.params.bossEncryptJobId);
+      const bossAccountId = await resolveBossAccountForHr(req);
+      const item = await services.jobs.getJobDetail(req.params.bossEncryptJobId, { bossAccountId });
       if (!item) {
         res.status(404).json({
           error: 'job_not_found',
@@ -126,7 +129,8 @@ module.exports = function createJobsRouter(deps) {
         contentType: req.get('content-type'),
         originalName: decodeHeaderFileName(req.get('x-file-name') || req.query?.fileName || '')
       });
-      const updated = await services.jobs.setFollowupImage(req.params.bossEncryptJobId, metadata);
+      const bossAccountId = await resolveBossAccountForHr(req);
+      const updated = await services.jobs.setFollowupImage(req.params.bossEncryptJobId, metadata, { bossAccountId });
       if (!updated) {
         await followupImageStore.deleteImage(metadata).catch(() => false);
         res.status(404).json({ error: 'job_not_found', message: '未找到对应职位。' });
@@ -166,7 +170,8 @@ module.exports = function createJobsRouter(deps) {
     try {
       const job = await loadFollowupImageJob(req, res);
       if (!job) return;
-      const updated = await services.jobs.clearFollowupImage(req.params.bossEncryptJobId);
+      const bossAccountId = await resolveBossAccountForHr(req);
+      const updated = await services.jobs.clearFollowupImage(req.params.bossEncryptJobId, { bossAccountId });
       if (!updated) {
         res.status(404).json({ error: 'job_not_found', message: '未找到对应职位。' });
         return;
@@ -180,7 +185,8 @@ module.exports = function createJobsRouter(deps) {
 
   router.post('/sync', async (req, res, next) => {
     try {
-      const result = await services.jobs.triggerSync({ hrAccountId: req.user?.hr_account_id });
+      const bossAccountId = await resolveBossAccountForHr(req);
+      const result = await services.jobs.triggerSync({ hrAccountId: req.user?.hr_account_id, bossAccountId });
       res.json(result);
     } catch (error) {
       next(error);
@@ -189,9 +195,11 @@ module.exports = function createJobsRouter(deps) {
 
   router.patch('/:bossEncryptJobId/custom-requirement', async (req, res, next) => {
     try {
+      const bossAccountId = await resolveBossAccountForHr(req);
       const item = await services.jobs.updateJobCustomRequirement(
         req.params.bossEncryptJobId,
-        req.body?.customRequirement
+        req.body?.customRequirement,
+        { bossAccountId }
       );
 
       if (!item) {
@@ -210,9 +218,11 @@ module.exports = function createJobsRouter(deps) {
 
   router.patch('/:bossEncryptJobId/enterprise-knowledge', async (req, res, next) => {
     try {
+      const bossAccountId = await resolveBossAccountForHr(req);
       const item = await services.jobs.updateJobEnterpriseKnowledge(
         req.params.bossEncryptJobId,
-        req.body?.enterpriseKnowledge
+        req.body?.enterpriseKnowledge,
+        { bossAccountId }
       );
 
       if (!item) {
@@ -231,9 +241,11 @@ module.exports = function createJobsRouter(deps) {
 
   router.patch('/:bossEncryptJobId/reply-rule-prompt', async (req, res, next) => {
     try {
+      const bossAccountId = await resolveBossAccountForHr(req);
       const item = await services.jobs.updateJobReplyRulePrompt(
         req.params.bossEncryptJobId,
-        req.body?.replyRulePrompt
+        req.body?.replyRulePrompt,
+        { bossAccountId }
       );
 
       if (!item) {
@@ -252,9 +264,11 @@ module.exports = function createJobsRouter(deps) {
 
   router.patch('/:bossEncryptJobId/sourcing-customization', async (req, res, next) => {
     try {
+      const bossAccountId = await resolveBossAccountForHr(req);
       const item = await services.jobs.updateJobSourcingCustomization(
         req.params.bossEncryptJobId,
-        req.body?.sourcingCustomization
+        req.body?.sourcingCustomization,
+        { bossAccountId }
       );
 
       if (!item) {
@@ -273,9 +287,11 @@ module.exports = function createJobsRouter(deps) {
 
   router.patch('/:bossEncryptJobId/recommend-filters', async (req, res, next) => {
     try {
+      const bossAccountId = await resolveBossAccountForHr(req);
       const item = await services.jobs.updateJobRecommendFilters(
         req.params.bossEncryptJobId,
-        req.body?.recommendFilters
+        req.body?.recommendFilters,
+        { bossAccountId }
       );
 
       if (!item) {

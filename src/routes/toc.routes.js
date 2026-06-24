@@ -23,6 +23,9 @@ const { sanitizeFileNameSegment, buildAttachmentDisposition } = require('./_shar
 const { normalizeCandidateIds, buildCandidateExportFileName } = require('./_shared/file-naming');
 const { createAdminGuards } = require('./_shared/admin-guards');
 const { getTocBusinessCounts } = require('./_shared/toc-stats');
+const { createResolveBossAccountForHr } = require('./_shared/resolve-boss-account');
+const { allocateBrowserInstanceForAccount } = require('../services/browser-instance-allocator');
+const { cdpFetch: defaultCdpFetch } = require('../services/cdp-fetch');
 
 // --- group-private / cross-group helpers (inlined verbatim from app.js) ---
 
@@ -60,7 +63,41 @@ function verifyLocalPin(pin, record) {
   return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
 }
 
-async function buildTocSqliteBackupFiles(pool) {
+// 按 alias 'main' 给出每张业务表的账号过滤片段;未列出的表(app_settings 等本机配置)整表导出。
+// 账号隔离备份:绝不把别账号的数据塞进当前账号的备份包。
+function tocBackupAccountFilter(tableName) {
+  switch (tableName) {
+    case 'boss_accounts':
+      return 'main.id = $1';
+    case 'browser_instances':
+    case 'jobs':
+    case 'people':
+    case 'sourcing_runs':
+    case 'boss_recruit_snapshots':
+    case 'followup_image_sends':
+    case 'recruitment_plans':
+      return 'main.boss_account_id = $1';
+    case 'job_candidates':
+    case 'daily_job_stats':
+      return 'main.job_id in (select id from jobs where boss_account_id = $1)';
+    case 'candidate_messages':
+    case 'candidate_actions':
+    case 'candidate_attachments':
+      return 'main.job_candidate_id in (select jc.id from job_candidates jc join jobs j on j.id = jc.job_id where j.boss_account_id = $1)';
+    case 'sourcing_run_events':
+      return 'main.run_id in (select id from sourcing_runs where boss_account_id = $1)';
+    case 'plan_slots':
+      return 'main.plan_id in (select id from recruitment_plans where boss_account_id = $1)';
+    case 'plan_slot_jobs':
+      return 'main.slot_id in (select s.id from plan_slots s join recruitment_plans p on p.id = s.plan_id where p.boss_account_id = $1)';
+    case 'plan_slot_runs':
+      return 'main.plan_id in (select id from recruitment_plans where boss_account_id = $1)';
+    default:
+      return null;
+  }
+}
+
+async function buildTocSqliteBackupFiles(pool, bossAccountId) {
   const tableResult = await pool.query(`
     select name
     from sqlite_master
@@ -73,7 +110,10 @@ async function buildTocSqliteBackupFiles(pool) {
 
   for (const tableName of tableNames) {
     const quotedName = `"${String(tableName).replace(/"/g, '""')}"`;
-    const result = await pool.query(`select * from ${quotedName}`);
+    const filter = bossAccountId != null ? tocBackupAccountFilter(tableName) : null;
+    const result = filter
+      ? await pool.query(`select main.* from ${quotedName} main where ${filter}`, [bossAccountId])
+      : await pool.query(`select * from ${quotedName}`);
     const rows = tableName === 'app_settings'
       ? Object.entries(decodePublicAppSettings(result.rows))
         .sort(([a], [b]) => a.localeCompare(b))
@@ -98,36 +138,33 @@ async function buildTocSqliteBackupFiles(pool) {
   return files;
 }
 
-const TOC_WIPE_TABLES = [
+// 仅这些顶层表带 boss_account_id;按账号删它们,子表(job_candidates/candidate_*/
+// sourcing_run_events/plan_slot*/daily_job_stats)经 on delete cascade 连带清除。
+// 顺序:followup_image_sends 与 sourcing_runs 都是 sourcing_run_events / candidate 的旁路,
+// 先删无依赖的旁路表,再删 jobs/recruitment_plans/people 触发级联。
+const TOC_WIPE_TOP_TABLES = [
   'followup_image_sends',
-  'candidate_attachments',
-  'candidate_actions',
-  'candidate_messages',
-  'job_candidates',
-  'people',
-  'sourcing_run_events',
-  'sourcing_runs',
-  'daily_job_stats',
   'boss_recruit_snapshots',
-  'plan_slot_jobs',
-  'plan_slot_runs',
-  'plan_slots',
+  'sourcing_runs',
   'recruitment_plans',
-  'jobs'
+  'jobs',
+  'people'
 ];
 
-async function wipeTocBusinessData(pool) {
+// 账号隔离的业务数据清空:只清当前账号,绝不波及其它账号(高危:全库清空会误删别人数据)。
+async function wipeTocBusinessData(pool, bossAccountId) {
   await pool.exec('begin immediate');
   try {
-    for (const tableName of TOC_WIPE_TABLES) {
-      await pool.query(`delete from ${tableName}`);
+    for (const tableName of TOC_WIPE_TOP_TABLES) {
+      await pool.query(`delete from ${tableName} where boss_account_id = $1`, [bossAccountId]);
     }
     await pool.query(
       `update browser_instances
           set current_run_id = null,
               status = 'idle',
               updated_at = current_timestamp
-        where id = 1`
+        where boss_account_id = $1`,
+      [bossAccountId]
     );
     await pool.query(
       `update boss_accounts
@@ -137,7 +174,8 @@ async function wipeTocBusinessData(pool) {
               pip_upserting_started_at = null,
               view_mode = 'normal',
               updated_at = current_timestamp
-        where id = 1`
+        where id = $1`,
+      [bossAccountId]
     );
     await pool.exec('commit');
   } catch (error) {
@@ -229,10 +267,67 @@ function normalizeInboxDrainLimit(value, fallback = 3) {
   return Math.min(30, Math.max(1, Math.round(n)));
 }
 
+// 账号切换栏/新增向导用:列出各账号的展示态。jobCount 单 group-by 查询一次取齐;
+// browserOnline 对每个实例端点做一次短超时 CDP /json/version 探活(失败/超时→false)。
+async function probeBrowserOnline(endpoint, fetchCdp) {
+  if (!endpoint) return false;
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 1500);
+    const resp = await fetchCdp(`${endpoint}/json/version`, { signal: controller.signal });
+    clearTimeout(timeout);
+    await resp.json();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function listTocAccounts(pool, fetchCdp) {
+  const accountsResult = await pool.query(
+    `select a.id, a.boss_login_name, a.display_name, a.status, a.auth_state,
+            a.pause_state, a.view_mode, a.consent_accepted_at, a.last_login_at,
+            bi.cdp_endpoint, bi.status as browser_status, bi.current_run_id
+       from boss_accounts a
+       left join browser_instances bi on bi.boss_account_id = a.id
+      order by a.id asc`
+  );
+  const jobCountResult = await pool.query(
+    'select boss_account_id, count(*) as count from jobs group by boss_account_id'
+  );
+  const jobCountByAccount = new Map();
+  for (const row of jobCountResult.rows || []) {
+    jobCountByAccount.set(Number(row.boss_account_id), Number(row.count || 0));
+  }
+
+  const accounts = [];
+  for (const row of accountsResult.rows || []) {
+    const browserOnline = await probeBrowserOnline(row.cdp_endpoint, fetchCdp);
+    accounts.push({
+      id: Number(row.id),
+      bossLoginName: row.boss_login_name || null,
+      displayName: row.display_name || null,
+      status: row.status,
+      authState: row.auth_state,
+      pauseState: row.pause_state,
+      viewMode: row.view_mode,
+      consentAcceptedAt: row.consent_accepted_at || null,
+      lastLoginAt: row.last_login_at || null,
+      cdpEndpoint: row.cdp_endpoint || null,
+      browserOnline,
+      jobCount: jobCountByAccount.get(Number(row.id)) || 0,
+      // running = 该账号浏览器实例正在跑某个 run(current_run_id 非空)且账号未暂停。
+      running: Boolean(row.current_run_id) && row.pause_state === 'running'
+    });
+  }
+  return accounts;
+}
+
 // /api/toc:TOC local app status/settings/PIN/备份/导出/wipe/更新/LLM 测试/自动化触发(single-user SQLite mode)。
 module.exports = function createTocRouter({ services, pool, config, settingsCodec, updateService }) {
   const router = express.Router();
   const { requireUpgradeStartGuard } = createAdminGuards({ pool });
+  const resolveBossAccountForHr = createResolveBossAccountForHr(pool);
   const upgradeIntentToken = crypto.randomBytes(18).toString('hex');
 
   router.get('/pin/status', async (_req, res, next) => {
@@ -294,31 +389,26 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
     }
   });
 
-  router.get('/status', async (_req, res, next) => {
+  router.get('/status', async (req, res, next) => {
     try {
+      const bossAccountId = await resolveBossAccountForHr(req);
 
       const [
         bossAccount,
         browserInstance,
         settings,
-        jobCount,
-        candidateCount,
-        planSlotCount,
-        runCount
+        counts
       ] = await Promise.all([
-        pool.query('select * from boss_accounts where id = 1 limit 1'),
-        pool.query('select * from browser_instances where id = 1 limit 1'),
+        pool.query('select * from boss_accounts where id = $1 limit 1', [bossAccountId]),
+        pool.query('select * from browser_instances where boss_account_id = $1 limit 1', [bossAccountId]),
         pool.query('select key, value from app_settings order by key asc'),
-        pool.query('select count(*) as count from jobs'),
-        pool.query('select count(*) as count from job_candidates'),
-        pool.query('select count(*) as count from plan_slots'),
-        pool.query('select count(*) as count from sourcing_runs')
+        getTocBusinessCounts(pool, bossAccountId)
       ]);
 
       const runtime = services.runtimeState?.getState
-        ? await services.runtimeState.getState({ bossAccountId: 1 })
+        ? await services.runtimeState.getState({ bossAccountId })
         : {
-            boss_account_id: 1,
+            boss_account_id: bossAccountId,
             pause_state: bossAccount.rows[0]?.pause_state || 'running',
             view_mode: bossAccount.rows[0]?.view_mode || 'normal'
           };
@@ -330,12 +420,101 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
         runtime,
         settings: decodePublicAppSettings(settings.rows),
         counts: {
-          jobs: Number(jobCount.rows[0]?.count || 0),
-          candidates: Number(candidateCount.rows[0]?.count || 0),
-          planSlots: Number(planSlotCount.rows[0]?.count || 0),
-          runs: Number(runCount.rows[0]?.count || 0)
+          jobs: counts.jobs,
+          candidates: counts.candidates,
+          planSlots: counts.planSlots,
+          runs: counts.runs
         }
       });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // --- BOSS 账号 CRUD/列举(供前端切换栏与新增向导;属"无需账号头"例外) ---
+
+  const fetchCdpForAccounts = services.cdpFetch || defaultCdpFetch;
+
+  // profile 根目录:同 setup 路由口径(electron 注入 chromeUserDataDir=<userData>/chrome-profile)。
+  function resolveUserDataRoot() {
+    if (config?.tocUserDataRoot) return String(config.tocUserDataRoot);
+    if (config?.chromeUserDataDir) return path.dirname(String(config.chromeUserDataDir));
+    return null;
+  }
+
+  router.get('/accounts', async (_req, res, next) => {
+    try {
+      const accounts = await listTocAccounts(pool, fetchCdpForAccounts);
+      res.json({ ok: true, accounts });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // 新增账号:建 boss_accounts 行 + 分配独立端口/profile 的 browser_instances 行,返回新账号。
+  // 与 setup boss-login/start({createAccount:true}) 同一套建账号逻辑;此处只建库,扫码/协议仍走
+  // setup boss-login/{start(accountId),status,finish}。
+  router.post('/accounts', async (req, res, next) => {
+    try {
+      const displayName = normalizeNonEmptyString(req.body?.displayName) || '新 BOSS 账号';
+      const created = await pool.query(
+        `insert into boss_accounts (display_name, status, auth_state, auth_reason)
+         values ($1, 'active', 'login_required', 'account_created')
+         returning *`,
+        [displayName]
+      );
+      const account = created.rows[0];
+      const instance = await allocateBrowserInstanceForAccount({
+        pool,
+        bossAccountId: account.id,
+        userDataRoot: resolveUserDataRoot()
+      });
+      res.status(201).json({ ok: true, account, browserInstance: instance });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // 解绑账号:复用 unbind 语义(清空本地 BOSS 身份,保留业务数据;不物理删账号行)。
+  // 当前账号若被解绑,前端自行切到其余首个;后端只按 id 解绑。
+  router.delete('/accounts/:id', async (req, res, next) => {
+    try {
+      const accountId = Number(req.params.id);
+      if (!Number.isInteger(accountId) || accountId <= 0) {
+        return res.status(400).json({ error: 'invalid_account_id' });
+      }
+      const exists = await pool.query('select id from boss_accounts where id = $1 limit 1', [accountId]);
+      if (!exists.rows[0]) {
+        return res.status(404).json({ error: 'account_not_found' });
+      }
+      const counts = await getTocBusinessCounts(pool, accountId);
+      const result = await pool.query(
+        `update boss_accounts
+            set boss_login_name = null,
+                display_name = '未绑定 BOSS 账号',
+                auth_state = 'login_required',
+                auth_reason = 'boss_account_unbound',
+                auth_evidence = $2,
+                pause_state = 'running',
+                pause_started_at = null,
+                pause_reason = null,
+                pip_upserting_started_at = null,
+                view_mode = 'normal',
+                last_login_at = null,
+                updated_at = current_timestamp
+          where id = $1
+          returning *`,
+        [accountId, { reason: 'user_unbound', at: new Date().toISOString() }]
+      );
+      await pool.query(
+        `update browser_instances
+            set status = 'idle',
+                current_run_id = null,
+                updated_at = current_timestamp
+          where boss_account_id = $1`,
+        [accountId]
+      );
+      res.json({ ok: true, accountId, item: result.rows[0], counts });
     } catch (error) {
       next(error);
     }
@@ -347,10 +526,12 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
         return res.status(501).json({ error: 'report_stats_unavailable' });
       }
       const scope = resolveHrScope(req) || {};
+      const bossAccountId = await resolveBossAccountForHr(req);
       const stats = await services.candidates.getDailyReportStats({
         date: req.query.date,
         hrAccountId: scope.hrAccountId,
-        departmentId: scope.departmentId
+        departmentId: scope.departmentId,
+        bossAccountId
       });
       res.json({ stats });
     } catch (error) {
@@ -461,10 +642,10 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
     }
   });
 
-  router.post('/data/backup', async (_req, res, next) => {
+  router.post('/data/backup', async (req, res, next) => {
     try {
-
-      const files = await buildTocSqliteBackupFiles(pool);
+      const bossAccountId = await resolveBossAccountForHr(req);
+      const files = await buildTocSqliteBackupFiles(pool, bossAccountId);
       const archive = buildZipArchive(files);
       const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '-');
       const fileName = `search-boss-toc-backup-${stamp}.zip`;
@@ -478,17 +659,21 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
     }
   });
 
-  router.post('/data/export-xlsx', async (_req, res, next) => {
+  router.post('/data/export-xlsx', async (req, res, next) => {
     try {
       if (!services.candidates?.listCandidatesForExport) {
         return res.status(503).json({ error: 'candidate_service_unavailable' });
       }
 
+      const bossAccountId = await resolveBossAccountForHr(req);
       const idResult = await pool.query(
         `select jc.id
            from job_candidates jc
+           join jobs j on j.id = jc.job_id
+          where j.boss_account_id = $1
           order by coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) desc, jc.id desc
-          limit 5001`
+          limit 5001`,
+        [bossAccountId]
       );
       const candidateIds = idResult.rows.map((row) => Number(row.id)).filter(Boolean);
 
@@ -499,7 +684,7 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
         });
       }
 
-      const records = await services.candidates.listCandidatesForExport({ candidateIds });
+      const records = await services.candidates.listCandidatesForExport({ candidateIds, bossAccountId });
       const buffer = await buildCandidateExportWorkbook({
         records,
         includeHrName: false,
@@ -603,20 +788,22 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
         });
       }
 
-      const counts = await getTocBusinessCounts(pool);
-      await wipeTocBusinessData(pool);
+      const bossAccountId = await resolveBossAccountForHr(req);
+      const counts = await getTocBusinessCounts(pool, bossAccountId);
+      await wipeTocBusinessData(pool, bossAccountId);
       res.json({ ok: true, counts });
     } catch (error) {
       next(error);
     }
   });
 
-  router.post('/jobs/sync', async (_req, res, next) => {
+  router.post('/jobs/sync', async (req, res, next) => {
     try {
       if (!services.tocAutomation?.startJobSync) {
         return res.status(501).json({ error: 'toc_automation_not_configured' });
       }
-      const result = await services.tocAutomation.startJobSync();
+      const bossAccountId = await resolveBossAccountForHr(req);
+      const result = await services.tocAutomation.startJobSync({ bossAccountId });
       res.json(result);
     } catch (error) {
       if (isBossLoginRequiredError(error)) {
@@ -637,10 +824,12 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
           message: '请先在设置中完成 LLM 接口地址、模型名称和 API Key 配置并测试保存，再发起寻源。'
         });
       }
+      const bossAccountId = await resolveBossAccountForHr(req);
       const result = await services.tocAutomation.startSourceOnce({
         jobKey: req.body?.jobKey || null,
         targetCount: Number.isFinite(Number(req.body?.targetCount)) ? Number(req.body.targetCount) : null,
-        reason: 'manual'
+        reason: 'manual',
+        bossAccountId
       });
       const { finished: _finished, ...payload } = result;
       res.json(payload);
@@ -677,9 +866,11 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
         ? await getAppSetting(pool, 'manual_inbox_drain_limit')
         : null;
       const maxThreads = normalizeInboxDrainLimit(bodyMax == null ? savedMax : bodyMax, 3);
+      const bossAccountId = await resolveBossAccountForHr(req);
       const result = await services.tocAutomation.startInboxDrainOnce({
         maxThreads,
-        reason: 'manual'
+        reason: 'manual',
+        bossAccountId
       });
       const { finished: _finished, ...payload } = result;
       res.json({ ...payload, maxThreads });

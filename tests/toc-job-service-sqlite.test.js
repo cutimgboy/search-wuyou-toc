@@ -59,6 +59,51 @@ test('JobService upsertJobsBatch writes BOSS jobs into toC SQLite', async () => 
   });
 });
 
+test('JobService SQLite isolates jobs per boss account (same job_key/encrypt id stored twice)', async () => {
+  await withJobService(async ({ pool, service }) => {
+    // 新增账号2(account↔instance 仍由 schema 默认账号1种子;这里只需账号行)
+    await pool.query(
+      "insert into boss_accounts (id, display_name, status) values (2, '账号2', 'active')"
+    );
+
+    // 账号1 与 账号2 各存同一个 job_key / 同一个 boss_encrypt_job_id 一份
+    await service.upsertJobsBatch({
+      bossAccountId: 1,
+      jobs: [{ bossEncryptJobId: 'job-shared', jobKey: 'boss:job-shared', jobName: '账号1的岗位', city: '上海' }]
+    });
+    await service.upsertJobsBatch({
+      bossAccountId: 2,
+      jobs: [{ bossEncryptJobId: 'job-shared', jobKey: 'boss:job-shared', jobName: '账号2的岗位', city: '北京' }]
+    });
+
+    // 复合唯一 (boss_account_id, boss_encrypt_job_id):两行各存,不互相覆盖
+    const total = await pool.query('select count(*) as c from jobs');
+    assert.equal(Number(total.rows[0].c), 2);
+
+    // listJobs 按账号隔离:各自只见自己的
+    const jobs1 = await service.listJobs({ bossAccountId: 1 });
+    const jobs2 = await service.listJobs({ bossAccountId: 2 });
+    assert.equal(jobs1.length, 1);
+    assert.equal(jobs2.length, 1);
+    assert.equal(jobs1[0].job_name, '账号1的岗位');
+    assert.equal(jobs2[0].job_name, '账号2的岗位');
+
+    // getJobDetail 同样按账号寻址同一 encrypt id 返回各自那行
+    const d1 = await service.getJobDetail('job-shared', { bossAccountId: 1 });
+    const d2 = await service.getJobDetail('job-shared', { bossAccountId: 2 });
+    assert.equal(d1.city, '上海');
+    assert.equal(d2.city, '北京');
+
+    // 账号1 改自己的岗位不会动到账号2 的行
+    await service.updateJobRecommendFilters('job-shared', { city: ['上海'] }, { bossAccountId: 1 });
+    const after1 = await service.getJobDetail('job-shared', { bossAccountId: 1 });
+    const after2 = await service.getJobDetail('job-shared', { bossAccountId: 2 });
+    assert.deepEqual(JSON.parse(after1.recommend_filters), { city: ['上海'] });
+    // 账号2 那行未被改动,recommend_filters 仍为默认 null
+    assert.equal(after2.recommend_filters, null);
+  });
+});
+
 test('JobService SQLite detail aggregates candidate lifecycle counts', async () => {
   await withJobService(async ({ pool, service }) => {
     await service.upsertJobsBatch({

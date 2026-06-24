@@ -121,9 +121,31 @@ class TocAutomationService {
     return Math.min(30, Math.max(1, Math.round(n)));
   }
 
-  async #ensureBrowserReady(reason) {
+  // 按账号解析该账号浏览器实例的 endpoint/整行,传给 readiness(不再恒用 config.bossCdpEndpoint)。
+  // 缺省账号 1 / 查不到行 → 不传 instance,readiness 退化用全局 config(单账号零侵入)。
+  async #resolveAccountInstance(bossAccountId) {
+    const accountId = Number(bossAccountId);
+    if (!Number.isInteger(accountId) || accountId <= 0) return null;
+    try {
+      const result = await this.pool.query(
+        `select id, boss_account_id, cdp_endpoint, user_data_dir, download_dir
+           from browser_instances where boss_account_id = $1 limit 1`,
+        [accountId]
+      );
+      return result.rows[0] || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async #ensureBrowserReady(reason, bossAccountId = null) {
     if (!this.browserReadiness?.ensureReady) return null;
-    return this.browserReadiness.ensureReady({ reason, requireBossLogin: true });
+    const instance = bossAccountId ? await this.#resolveAccountInstance(bossAccountId) : null;
+    return this.browserReadiness.ensureReady({
+      reason,
+      requireBossLogin: true,
+      ...(instance ? { instance } : {})
+    });
   }
 
   async #readInboxDrainLimit(key, fallback) {
@@ -136,13 +158,14 @@ class TocAutomationService {
     return Math.min(30, Math.max(1, Math.round(n)));
   }
 
-  async #applyManualDailyLimit(targetCount) {
+  async #applyManualDailyLimit(targetCount, bossAccountId = 1) {
     const requested = Number(targetCount);
     if (Number.isFinite(requested) && requested <= 0) return targetCount;
     if (!this.planService?.getPlanByBossAccountId || typeof this.repository.ledgerGreetCountForPlan !== 'function') {
       return targetCount;
     }
-    const plan = await this.planService.getPlanByBossAccountId(1);
+    const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
+    const plan = await this.planService.getPlanByBossAccountId(accountId);
     const dailyTotalCap = this.#resolvePlanDailyTotalCap(plan);
     if (dailyTotalCap === null) return targetCount;
     const now = this.nowProvider();
@@ -161,12 +184,13 @@ class TocAutomationService {
     return remaining;
   }
 
-  async startJobSync() {
+  async startJobSync({ bossAccountId = 1 } = {}) {
     if (!this.jobService?.triggerSync) {
       throw new Error('job_service_not_configured');
     }
-    await this.#ensureBrowserReady('job_sync');
-    return this.jobService.triggerSync({ hrAccountId: null });
+    const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
+    await this.#ensureBrowserReady('job_sync', accountId);
+    return this.jobService.triggerSync({ hrAccountId: accountId, bossAccountId: accountId });
   }
 
   async startSourceOnce({
@@ -174,6 +198,7 @@ class TocAutomationService {
     targetCount = null,
     planSlotRunId = null,
     reason = 'manual',
+    bossAccountId = 1,
     inboxPreemptEnabled = false,
     inboxPreemptGreetIntervalMin = null,
     inboxPreemptGreetIntervalMax = null
@@ -181,26 +206,31 @@ class TocAutomationService {
     if (!this.sourceLoopService?.run) {
       throw new Error('source_loop_not_configured');
     }
+    const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
     let effectiveTargetCount = targetCount;
     if (reason === 'manual') {
       // 手动「立即寻源」也尊重账号级配额停摆:撞 BOSS 权益墙当天再点也不去撞,
       // 抛 source_schedule_blocked,由全局 error handler 返回 409 + 按 reason 文案。
-      // (tick 自动调度由 source_quota_blocked gate 拦截,这里覆盖手动入口。)
-      const authBlock = await this.repository.getAuthBlock(1);
+      // (tick 自动调度由 source_quota_blocked gate 拦截,这里覆盖手动入口。)gate 按本账号 plan 解析。
+      const planForGate = this.planService?.getPlanByBossAccountId
+        ? await this.planService.getPlanByBossAccountId(accountId)
+        : null;
+      const gatePlanId = planForGate?.id || null;
+      const authBlock = gatePlanId ? await this.repository.getAuthBlock(gatePlanId) : null;
       if (authBlock && new Date(authBlock.blockedUntil).getTime() > this.nowProvider().getTime()) {
         const error = new Error('source_schedule_blocked');
         error.reason = authBlock.reason || 'boss_risk_verify_blocked';
         error.blockedUntil = authBlock.blockedUntil;
         throw error;
       }
-      const quotaBlock = await this.repository.getSourceQuotaBlock(1);
+      const quotaBlock = gatePlanId ? await this.repository.getSourceQuotaBlock(gatePlanId) : null;
       if (quotaBlock && new Date(quotaBlock.blockedUntil).getTime() > this.nowProvider().getTime()) {
         const error = new Error('source_schedule_blocked');
         error.reason = quotaBlock.reason || 'boss_chat_quota_exhausted';
         error.blockedUntil = quotaBlock.blockedUntil;
         throw error;
       }
-      effectiveTargetCount = await this.#applyManualDailyLimit(targetCount);
+      effectiveTargetCount = await this.#applyManualDailyLimit(targetCount, accountId);
     }
 
     // 反并发自碰撞(P1):findActiveRun 由「仅 manual」扩展到含 plan_tick——任一活跃 run 在跑时
@@ -208,27 +238,30 @@ class TocAutomationService {
     // plan_slot_run 上并发起多条 source run。正常(无并发)场景行为不变:旧循环每次 startSourceOnce
     // 前都已 await 上一条 run 收尾,故此处恒为 null,仅真正并发时才拦截。调用方对 plan_tick 抛出的
     // run_already_active/task_already_running 做优雅让位(见各 startSourceOnce 调用点的 catch)。
-    const active = await this.repository.findActiveRun();
+    const active = await this.repository.findActiveRun(accountId);
     if (active) {
       const error = new Error('run_already_active');
       error.runId = active.id;
       throw error;
     }
 
-    const job = jobKey ? await this.repository.findJobByKey(jobKey) : await this.repository.findFirstOpenJob();
+    const job = jobKey
+      ? await this.repository.findJobByKey(jobKey, accountId)
+      : await this.repository.findFirstOpenJob(accountId);
     if (!job) {
       throw new Error('job_not_found');
     }
 
     const normalizedTarget = Number.isFinite(Number(effectiveTargetCount)) ? Number(effectiveTargetCount) : null;
-    // 全局浏览器锁已下沉到 launcher.start(__global__ taskLock,covers source/drain/rechat 四类入口),
+    // 浏览器锁已下沉到 launcher.start(按 boss:<id> taskLock,covers source/drain/rechat 入口),
     // 此处不再 per-entry 加锁(TaskLock 非可重入,重复 acquire 会自死锁)。findActiveRun 预检(上方)保留。
-    await this.#ensureBrowserReady('source');
+    await this.#ensureBrowserReady('source', accountId);
     return this.launcher.start({
       runKey: `source:${job.job_key}:${this.nowProvider().toISOString()}`,
       jobKey: job.job_key,
       mode: 'source',
       planSlotRunId,
+      bossAccountId: accountId,
       startEventPrefix: 'toc-source-start',
       startEventType: 'toc_source_run_started',
       startStage: 'bootstrap',
@@ -261,12 +294,13 @@ class TocAutomationService {
     });
   }
 
-  async startInboxDrainOnce({ maxThreads = null, reason = 'manual' } = {}) {
+  async startInboxDrainOnce({ maxThreads = null, reason = 'manual', bossAccountId = 1 } = {}) {
     if (!this.followupLoopService?.run) {
       throw new Error('followup_loop_not_configured');
     }
+    const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
     if (reason === 'manual') {
-      const active = await this.repository.findActiveRun();
+      const active = await this.repository.findActiveRun(accountId);
       if (active) {
         const error = new Error('run_already_active');
         error.runId = active.id;
@@ -276,13 +310,14 @@ class TocAutomationService {
     const effectiveMaxThreads = Number.isFinite(Number(maxThreads))
       ? Math.min(30, Math.max(1, Math.round(Number(maxThreads))))
       : 3;
-    // 全局浏览器锁由 launcher.start 统一持有(经 launchDrainRun);此处不再 per-entry 加锁(非可重入)。
-    await this.#ensureBrowserReady('inbox_drain');
+    // 浏览器锁由 launcher.start 按 boss:<id> 持有(经 launchDrainRun);此处不再 per-entry 加锁(非可重入)。
+    await this.#ensureBrowserReady('inbox_drain', accountId);
     const started = await this.inboxDrain.launchDrainRun({
       reason,
       badge: null,
       now: this.nowProvider(),
-      maxThreads: effectiveMaxThreads
+      maxThreads: effectiveMaxThreads,
+      bossAccountId: accountId
     });
     if (!started?.drained && reason === 'manual') {
       // 手动「立即消红点」:无 active job → job_not_found;撞全局浏览器锁 → task_already_running(前端按「正忙」提示)。
@@ -302,18 +337,21 @@ class TocAutomationService {
     rechatActiveMinutesStart = null,
     rechatActiveMinutesEnd = null,
     planSlotRunId = null,
+    bossAccountId = 1,
     reason = 'manual'
   } = {}) {
     if (!this.followupLoopService?.run) throw new Error('followup_loop_not_configured');
-    const job = await this.repository.findJobByKey(jobKey);
+    const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
+    const job = await this.repository.findJobByKey(jobKey, accountId);
     if (!job) throw new Error('job_not_found');
 
-    await this.#ensureBrowserReady(mode);
+    await this.#ensureBrowserReady(mode, accountId);
     return this.launcher.start({
       runKey: `${mode}:${job.job_key}:${this.nowProvider().toISOString()}`,
       jobKey: job.job_key,
       mode,
       planSlotRunId,
+      bossAccountId: accountId,
       startEventPrefix: 'toc-followup-start',
       startEventType: 'toc_followup_run_started',
       startStage: 'bootstrap',
@@ -373,9 +411,9 @@ class TocAutomationService {
     };
   }
 
-  async #reapStaleActiveRuns(now) {
+  async #reapStaleActiveRuns(now, bossAccountId = null) {
     if (!this.activeRunStaleMs) return 0;
-    const staleRuns = await this.repository.listStaleActiveRuns({ now, staleMs: this.activeRunStaleMs });
+    const staleRuns = await this.repository.listStaleActiveRuns({ now, staleMs: this.activeRunStaleMs, bossAccountId });
     let reaped = 0;
     for (const run of staleRuns) {
       const runId = Number(run.id);
@@ -405,20 +443,28 @@ class TocAutomationService {
     return reaped;
   }
 
+  // 单账号入口(向后兼容):默认账号 1。bootstrap 多账号扇出直接调 tickForAccount(id, now)。
   async tick(now = this.nowProvider()) {
+    return this.tickForAccount(1, now);
+  }
+
+  // 账号级调度:getState/getPlan/auth&quota gate/findActiveRun/stale cleanup/manualDailyLimit
+  // 全部按 bossAccountId。账号间可并发(锁键 boss:<id> + 浏览器实例已隔离);单账号路径零行为漂移。
+  async tickForAccount(bossAccountId, now = this.nowProvider()) {
+    const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
     if (!this.planService) return { ok: true, handled: false, reason: 'plan_service_not_configured' };
 
     // 跨日收尾先于一切闸门(含 paused):昨天遗留的 running run 只是显示残留,
-    // 不收掉的话计划页会一直把它渲染成「执行中」。幂等,失败不阻塞调度。
+    // 不收掉的话计划页会一直把它渲染成「执行中」。幂等,失败不阻塞调度。按账号收尾,不动他账号。
     try {
-      await this.repository.closeStaleSlotRunsBefore(dateOnly(now));
-      await this.#reapStaleActiveRuns(now);
+      await this.repository.closeStaleSlotRunsBefore(dateOnly(now), accountId);
+      await this.#reapStaleActiveRuns(now, accountId);
     } catch (error) {
       console.warn(`[toc-automation] stale cleanup failed: ${error.message}`);
     }
 
     const runtime = this.runtimeStateService?.getState
-      ? await this.runtimeStateService.getState({ bossAccountId: 1 })
+      ? await this.runtimeStateService.getState({ bossAccountId: accountId })
       : { pause_state: 'running' };
     if (runtime && runtime.pause_state !== 'running') {
       return { ok: true, handled: false, reason: 'paused' };
@@ -441,10 +487,10 @@ class TocAutomationService {
       }
     }
 
-    const active = await this.repository.findActiveRun();
+    const active = await this.repository.findActiveRun(accountId);
     if (active) return { ok: true, handled: false, reason: 'run_already_active', runId: active.id };
 
-    const plan = await this.planService.getPlanByBossAccountId(1);
+    const plan = await this.planService.getPlanByBossAccountId(accountId);
     if (!plan || plan.status !== 'active') return { ok: true, handled: false, reason: 'plan_not_active' };
 
     // slot 选择策略剥离到 helpers.resolveCurrentSlot(纯函数):当前生效 slot + 当日适用 slot 集 + 是否仍在当日工作窗内。
@@ -470,7 +516,7 @@ class TocAutomationService {
     const sourceQuotaBlock = safeJson(plan.metadata, {}).sourceQuotaBlock;
     if (sourceQuotaBlock?.blockedUntil
         && new Date(sourceQuotaBlock.blockedUntil).getTime() > now.getTime()) {
-      const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow });
+      const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow, bossAccountId: accountId });
       if (periodic) return periodic;
       return {
         ok: true,
@@ -481,7 +527,7 @@ class TocAutomationService {
     }
 
     if (!slot) {
-      const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow });
+      const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow, bossAccountId: accountId });
       if (periodic) return periodic;
       return { ok: true, handled: false, reason: 'no_current_slot' };
     }
@@ -494,7 +540,7 @@ class TocAutomationService {
     const runDate = dateOnly(now);
     const warmupOffset = computeSlotWarmupOffsetMinutes(slot, todaysSlots, runDate, this.slotWarmup, this.deviceEntropy);
     if (warmupOffset > 0 && minuteOfDay(now) < slot.start_minute + warmupOffset) {
-      const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow });
+      const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow, bossAccountId: accountId });
       if (periodic) return periodic;
       return { ok: true, handled: false, reason: 'slot_warmup_pending', slotId: slot.id, warmupOffset };
     }
@@ -521,7 +567,8 @@ class TocAutomationService {
               slotRun: already,
               runnableJobs: resumeJobs.items,
               now,
-              planId: plan.id
+              planId: plan.id,
+              bossAccountId: accountId
             });
             return {
               ok: true,
@@ -542,6 +589,7 @@ class TocAutomationService {
               targetCount: this.#remainingTargetForSlotJob(firstJob),
               planSlotRunId: already.id,
               reason: 'plan_tick',
+              bossAccountId: accountId,
               inboxPreemptEnabled: true
             });
           } catch (e) {
@@ -562,7 +610,8 @@ class TocAutomationService {
             runnableJobs: resumeJobs.items,
             firstStarted,
             now,
-            planId: plan.id
+            planId: plan.id,
+            bossAccountId: accountId
           });
 
           return {
@@ -580,7 +629,7 @@ class TocAutomationService {
       if (already.status === 'running') {
         return { ok: true, handled: false, reason: 'slot_already_handled', slotRunId: already.id };
       }
-      const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow });
+      const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow, bossAccountId: accountId });
       if (periodic) return periodic;
       return { ok: true, handled: false, reason: 'slot_already_handled', slotRunId: already.id };
     }
@@ -590,7 +639,7 @@ class TocAutomationService {
     if (slotJobs.reason === 'slot_has_no_jobs') return { ok: true, handled: false, reason: 'slot_has_no_jobs' };
     if (slotJobs.reason === 'slot_job_not_found') return { ok: true, handled: false, reason: 'slot_job_not_found' };
     if (slotJobs.reason === 'daily_skip_day') {
-      const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow });
+      const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow, bossAccountId: accountId });
       if (periodic) return periodic;
       return { ok: true, handled: false, reason: 'daily_skip_day', slotId: slot.id };
     }
@@ -613,7 +662,8 @@ class TocAutomationService {
         slotRun,
         runnableJobs,
         now,
-        planId: plan.id
+        planId: plan.id,
+        bossAccountId: accountId
       });
       return {
         ok: true,
@@ -632,6 +682,7 @@ class TocAutomationService {
         targetCount: firstJob.targetCount,
         planSlotRunId: slotRun.id,
         reason: 'plan_tick',
+        bossAccountId: accountId,
         inboxPreemptEnabled: true
       });
     } catch (e) {
@@ -649,7 +700,8 @@ class TocAutomationService {
       runnableJobs,
       firstStarted,
       now,
-      planId: plan.id
+      planId: plan.id,
+      bossAccountId: accountId
     });
 
     return {
@@ -765,7 +817,7 @@ class TocAutomationService {
   // 不再后台跑40分钟、不再一个实例跨岗轮转。跨岗推进/续打/撞墙停排全部由"下一 tick 重入 + 入口 gate"承担。
   // P0 的三道闸(账本粗闸/每日总闸/反并发守卫)平移成单步前置守卫;4 类副作用(rechat/inbox-drain/
   // 权益墙/风控墙)零漂移迁移。返回 { ok, ran, ... }:ran=true 表示本 tick 真起了一条 run。
-  async #dispatchOneSourceStep({ slot, slotRun, runnableJobs, now, planId }) {
+  async #dispatchOneSourceStep({ slot, slotRun, runnableJobs, now, planId, bossAccountId = 1 }) {
     const runDate = dateOnly(now);
     const dailyTotalCap = this.#resolveDailyTotalCap(slot);
     try {
@@ -822,6 +874,7 @@ class TocAutomationService {
           targetCount: batchSize,
           planSlotRunId: slotRun.id,
           reason: 'plan_tick',
+          bossAccountId,
           inboxPreemptEnabled: true
         });
       } catch (e) {
@@ -870,7 +923,7 @@ class TocAutomationService {
           }
         });
         try {
-          await this.inboxDrain.maybeDrainInbox({ residualBadge, now });
+          await this.inboxDrain.maybeDrainInbox({ residualBadge, now, bossAccountId });
         } catch (e) {
           console.warn(`[toc-automation] inbox_drain after preempt failed: ${e.message}`);
         }
@@ -920,13 +973,13 @@ class TocAutomationService {
       // rechat:仅在该岗本 tick 真正收尾时触发(与旧"每岗一次"一致,避免每 batch 过频);drain 每条 run 后都做(廉价幂等)。
       if (jobDone) {
         try {
-          await this.#maybeRunRechat(slot, item.job, now);
+          await this.#maybeRunRechat(slot, item.job, now, bossAccountId);
         } catch (e) {
           console.warn(`[toc-automation] rechat after greeting failed: ${e.message}`);
         }
       }
       try {
-        await this.inboxDrain.maybeDrainInbox({ residualBadge, now });
+        await this.inboxDrain.maybeDrainInbox({ residualBadge, now, bossAccountId });
       } catch (e) {
         console.warn(`[toc-automation] inbox_drain after run failed: ${e.message}`);
       }
@@ -942,7 +995,7 @@ class TocAutomationService {
     }
   }
 
-  async #finishSlotJobsSequentially({ slot, slotRun, snapshot, runnableJobs, firstStarted, now, planId }) {
+  async #finishSlotJobsSequentially({ slot, slotRun, snapshot, runnableJobs, firstStarted, now, planId, bossAccountId = 1 }) {
     let currentSnapshot = snapshot;
     let lastResult = null;
     const runDate = dateOnly(now);
@@ -1011,6 +1064,7 @@ class TocAutomationService {
                 targetCount: this.#remainingTargetForSlotJob({ ...item, resumeCumulativeGreeted: completedGreeted }),
                 planSlotRunId: slotRun.id,
                 reason: 'plan_tick',
+                bossAccountId,
                 inboxPreemptEnabled: true
               });
             } catch (e) {
@@ -1069,7 +1123,7 @@ class TocAutomationService {
           await this.repository.updateSlotRun({ slotRunId: slotRun.id, status: 'running', snapshot: currentSnapshot });
 
           try {
-            await this.inboxDrain.maybeDrainInbox({ residualBadge, now });
+            await this.inboxDrain.maybeDrainInbox({ residualBadge, now, bossAccountId });
           } catch (e) {
             console.warn(`[toc-automation] inbox_drain after preempt failed: ${e.message}`);
           }
@@ -1123,13 +1177,13 @@ class TocAutomationService {
         }
 
         try {
-          await this.#maybeRunRechat(slot, item.job, now);
+          await this.#maybeRunRechat(slot, item.job, now, bossAccountId);
         } catch (e) {
           console.warn(`[toc-automation] rechat after greeting failed: ${e.message}`);
         }
 
         try {
-          await this.inboxDrain.maybeDrainInbox({ residualBadge, now });
+          await this.inboxDrain.maybeDrainInbox({ residualBadge, now, bossAccountId });
         } catch (e) {
           console.warn(`[toc-automation] inbox_drain after run failed: ${e.message}`);
         }
@@ -1252,9 +1306,9 @@ class TocAutomationService {
   }
 
 
-  async #maybeRunPeriodicInboxDrain({ now, withinWindow }) {
+  async #maybeRunPeriodicInboxDrain({ now, withinWindow, bossAccountId = 1 }) {
     if (!withinWindow) return null;
-    const drained = await this.inboxDrain.maybePeriodicDrain({ now }).catch((e) => {
+    const drained = await this.inboxDrain.maybePeriodicDrain({ now, bossAccountId }).catch((e) => {
       console.warn(`[toc-automation] periodic inbox_drain failed: ${e.message}`);
       return null;
     });
@@ -1265,7 +1319,7 @@ class TocAutomationService {
   // 方案 B' 主动复聊触发链:greeting slot.metadata.rechatEnabled 时,在 source run 收尾后
   // (浏览器已 release)显式起一个 mode='rechat' run(只跑主动复聊阶段:沉默者顶一下/到上限停)。
   // 这是 toC 中唯一、明确的复聊触发链 —— source 走 sourceLoopService,根本不进 followup-loop。
-  async #maybeRunRechat(slot, job, now = this.nowProvider()) {
+  async #maybeRunRechat(slot, job, now = this.nowProvider(), bossAccountId = 1) {
     if (!this.followupLoopService?.run) return { ok: true, skipped: 'not_configured' };
     const slotMeta = safeJson(slot?.metadata, {});
     if (!slotMeta.rechatEnabled) return { ok: true, skipped: 'rechat_disabled' };
@@ -1280,6 +1334,7 @@ class TocAutomationService {
       rechatActiveMinutesStart: slot.start_minute,
       rechatActiveMinutesEnd: slot.end_minute,
       planSlotRunId: null,
+      bossAccountId,
       reason: 'plan_tick_rechat'
     });
     return await started.finished;   // 串行:在 source run 已 release 之后才起,不双占浏览器

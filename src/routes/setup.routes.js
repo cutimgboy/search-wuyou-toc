@@ -1,12 +1,19 @@
+const path = require('node:path');
 const express = require('express');
 const { setRuntimeConfig } = require('../services/app-settings-store');
 const { sendPlanValidationError } = require('./_shared/plan-validation');
+const { getTocBusinessCounts } = require('./_shared/toc-stats');
+const { resolveDefaultBossAccountId } = require('./_shared/resolve-boss-account');
+const { allocateBrowserInstanceForAccount } = require('../services/browser-instance-allocator');
 
 // /api/setup:首启引导向导(无需鉴权,挂在 access gate 之前)。
-// 步骤:状态探测 -> 建管理员 -> 存 LLM 配置 -> 拉起/校验 Chrome -> BOSS 扫码登录绑定 -> 一键激活寻源。
-// 整组原本在 createApp 的 `if (pool) {...}` 内注册,故 conditionalMount = if (pool)。
-// 共享首启状态:isSetupComplete(读,async)/setSetupComplete(写)由 createApp 闭包注入,
-// 替代原闭包变量 _setupComplete(create-admin 成功后置 true)。
+// 多账号:不再有"全局唯一首启";boss-login/start|status|finish|unbind 全部面向具体 accountId
+// (body/query 传入)。新增账号场景由 start({createAccount:true}) 触发:先建 boss_accounts 行 +
+// 分配独立端口/profile 的 browser_instances 行,再引导扫码;finish 把"隐私协议同意"按账号落库到
+// boss_accounts.consent_accepted_at。account 由 body/query 指定(无需 X-Boss-Account-Id 头)。
+//
+// 步骤(单账号既有):状态探测 -> BOSS 扫码登录绑定 -> 一键激活寻源。
+// isSetupComplete/setSetupComplete 仍为 toB license/admin 残留闸,与 ToC 启动页判定无关。
 // TOC Chrome/CDP helper(checkTocChromeLive/ensureTocChromeReadyForAction/readTocBossLoginStatus/
 // getTocBusinessCounts/TOC_DEFAULT_BOSS_CDP_ENDPOINT)与 settingsCodec 由 createApp 闭包注入。
 module.exports = function createSetupRouter({
@@ -19,11 +26,43 @@ module.exports = function createSetupRouter({
   checkTocChromeLive,
   ensureTocChromeReadyForAction,
   readTocBossLoginStatus,
-  getTocBusinessCounts,
+  getTocBusinessCounts: getTocBusinessCountsInjected,
   cdpFetch,
   TOC_DEFAULT_BOSS_CDP_ENDPOINT
 }) {
   const router = express.Router();
+  const businessCounts = getTocBusinessCountsInjected || getTocBusinessCounts;
+
+  // profile 根目录:electron 注入 chromeUserDataDir=<userData>/chrome-profile,其父即 userData 根;
+  // 各账号 profile 落到 <root>/chrome-profiles/<id>。缺省由 allocator 自行兜底。
+  function resolveUserDataRoot() {
+    if (config?.tocUserDataRoot) return String(config.tocUserDataRoot);
+    if (config?.chromeUserDataDir) return path.dirname(String(config.chromeUserDataDir));
+    return null;
+  }
+
+  // 解析目标账号 id:body/query 显式指定优先(setup 属"无需账号头"例外),否则回退最小 active 账号。
+  async function resolveTargetAccountId(req) {
+    const raw = req.body?.accountId ?? req.query?.accountId;
+    const n = Number(raw);
+    if (Number.isInteger(n) && n > 0) {
+      const exists = await pool.query('select id from boss_accounts where id = $1 limit 1', [n]);
+      if (exists.rows[0]) return n;
+    }
+    return resolveDefaultBossAccountId(pool);
+  }
+
+  async function loadBrowserInstance(accountId) {
+    const result = await pool.query(
+      'select * from browser_instances where boss_account_id = $1 limit 1',
+      [accountId]
+    );
+    return result.rows[0] || null;
+  }
+
+  function endpointForInstance(instance) {
+    return instance?.cdp_endpoint || config?.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
+  }
 
 
   router.get('/check-chrome', async (req, res) => {
@@ -46,41 +85,78 @@ module.exports = function createSetupRouter({
     }
   });
 
-  router.post('/boss-login/start', async (_req, res, next) => {
+  // 新增账号:建 boss_accounts 行 + 分配独立端口/profile 的 browser_instances 行。返回 newId。
+  async function createAccountWithInstance({ displayName } = {}) {
+    const created = await pool.query(
+      `insert into boss_accounts (display_name, status, auth_state, auth_reason)
+       values ($1, 'active', 'verifying', 'setup_new_account')
+       returning *`,
+      [displayName || '新 BOSS 账号']
+    );
+    const account = created.rows[0];
+    const instance = await allocateBrowserInstanceForAccount({
+      pool,
+      bossAccountId: account.id,
+      userDataRoot: resolveUserDataRoot()
+    });
+    return { account, instance };
+  }
+
+  // POST /boss-login/start
+  //   body.createAccount=true  → 新增账号向导:建账号 + 分配端口/profile,返回新 accountId;
+  //   否则                      → 对既有/默认账号(body/query.accountId)重新发起扫码。
+  router.post('/boss-login/start', async (req, res, next) => {
     try {
-      const endpoint = config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
+      const createAccount = /^(1|true|yes|on)$/i.test(String(req.body?.createAccount ?? ''));
+      let accountId;
+      if (createAccount) {
+        const { account } = await createAccountWithInstance({ displayName: req.body?.displayName });
+        accountId = account.id;
+      } else {
+        accountId = await resolveTargetAccountId(req);
+      }
+
+      let instance = await loadBrowserInstance(accountId);
+      const endpoint = endpointForInstance(instance);
+
       await pool.query(
         `update browser_instances
-            set cdp_endpoint = $1,
+            set cdp_endpoint = $2,
                 status = 'connecting',
                 updated_at = current_timestamp
-          where id = 1`,
-        [endpoint]
+          where boss_account_id = $1`,
+        [accountId, endpoint]
       );
       const result = await pool.query(
         `update boss_accounts
             set auth_state = 'verifying',
                 auth_reason = 'setup_boss_login_started',
-                auth_evidence = $1,
+                auth_evidence = $2,
                 updated_at = current_timestamp
-          where id = 1
+          where id = $1
           returning *`,
-        [{ endpoint }]
+        [accountId, { endpoint }]
       );
+      // 重新加载实例行,把账号自身的 profile 目录传给 readiness(login 隔离根本)。
+      instance = await loadBrowserInstance(accountId);
       const browserReady = await ensureTocChromeReadyForAction({
         services,
         config,
         pool,
         reason: 'boss_login_start',
-        requireBossLogin: false
+        endpoint,
+        instance
       });
       const loginUrl = 'https://www.zhipin.com/web/user/';
       let loginNavigation = browserReady ? { browserReady } : null;
       if (services.bossCliRunner?.bindTarget && services.bossCliRunner?.navigateTo) {
+        // runId 固定 toc-boss-login(扫码引导专用);账号级浏览器隔离由 readiness 的 instance
+        // (profile/端点)承担,runner 侧账号路由属 B 阶段 resolveRunnerForAccount 职责。
+        const runId = 'toc-boss-login';
         try {
-          await services.bossCliRunner.bindTarget({ runId: 'toc-boss-login', mode: 'login' });
+          await services.bossCliRunner.bindTarget({ runId, mode: 'login' });
           loginNavigation = await services.bossCliRunner.navigateTo({
-            runId: 'toc-boss-login',
+            runId,
             url: loginUrl,
             force: true
           });
@@ -89,17 +165,20 @@ module.exports = function createSetupRouter({
                 set status = 'idle',
                     last_seen_at = current_timestamp,
                     updated_at = current_timestamp
-              where id = 1`
+              where boss_account_id = $1`,
+            [accountId]
           );
         } catch (error) {
           loginNavigation = { ok: false, error: error.message };
         }
       }
-      const browser = await pool.query('select * from browser_instances where id = 1 limit 1');
+      const browser = await loadBrowserInstance(accountId);
       res.json({
         ok: true,
+        accountId,
+        created: createAccount,
         item: result.rows[0],
-        browserInstance: browser.rows[0] || null,
+        browserInstance: browser || null,
         loginUrl,
         loginNavigation
       });
@@ -108,16 +187,18 @@ module.exports = function createSetupRouter({
     }
   });
 
-  router.get('/boss-login/status', async (_req, res, next) => {
+  router.get('/boss-login/status', async (req, res, next) => {
     try {
-      const boss = await pool.query('select * from boss_accounts where id = 1 limit 1');
-      const browser = await pool.query('select * from browser_instances where id = 1 limit 1');
-      const endpoint = browser.rows[0]?.cdp_endpoint || config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
+      const accountId = await resolveTargetAccountId(req);
+      const boss = await pool.query('select * from boss_accounts where id = $1 limit 1', [accountId]);
+      const browser = await loadBrowserInstance(accountId);
+      const endpoint = endpointForInstance(browser);
       const loginStatus = await readTocBossLoginStatus(endpoint, services.cdpFetch || cdpFetch);
       res.json({
         ok: true,
+        accountId,
         item: boss.rows[0] || null,
-        browserInstance: browser.rows[0] || null,
+        browserInstance: browser || null,
         loginStatus
       });
     } catch (error) {
@@ -127,64 +208,69 @@ module.exports = function createSetupRouter({
 
   router.post('/boss-login/finish', async (req, res, next) => {
     try {
-      const browserBefore = await pool.query('select * from browser_instances where id = 1 limit 1');
-      const endpoint = browserBefore.rows[0]?.cdp_endpoint || config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
+      const accountId = await resolveTargetAccountId(req);
+      const browserBefore = await loadBrowserInstance(accountId);
+      const endpoint = endpointForInstance(browserBefore);
       const loginStatus = await readTocBossLoginStatus(endpoint, services.cdpFetch || cdpFetch);
       if (!loginStatus.loggedIn) {
         await pool.query(
           `update boss_accounts
               set auth_state = 'verifying',
                   auth_reason = 'boss_login_not_verified',
-                  auth_evidence = $1,
+                  auth_evidence = $2,
                   updated_at = current_timestamp
-            where id = 1`,
-          [loginStatus]
+            where id = $1`,
+          [accountId, loginStatus]
         );
         return res.status(409).json({
           error: 'boss_login_not_verified',
           message: '尚未检测到登录后的 BOSS 页面，请扫码登录完成后再继续。',
+          accountId,
           loginStatus
         });
       }
 
+      // 隐私协议同意按账号落库:consent_accepted_at 首次写入后保留(coalesce),后续重登不重置。
       const result = await pool.query(
         `update boss_accounts
-            set boss_login_name = coalesce($1, boss_login_name),
-                display_name = coalesce($2, display_name),
+            set boss_login_name = coalesce($2, boss_login_name),
+                display_name = coalesce($3, display_name),
                 auth_state = 'active',
                 auth_reason = null,
-                auth_evidence = $3,
+                auth_evidence = $4,
+                consent_accepted_at = coalesce(consent_accepted_at, current_timestamp),
                 last_login_at = current_timestamp,
                 updated_at = current_timestamp
-          where id = 1
+          where id = $1
           returning *`,
-        [req.body?.bossLoginName || null, req.body?.displayName || null, loginStatus]
+        [accountId, req.body?.bossLoginName || null, req.body?.displayName || null, loginStatus]
       );
       await pool.query(
         `update browser_instances
             set status = 'idle',
                 last_seen_at = current_timestamp,
                 updated_at = current_timestamp
-          where id = 1`
+          where boss_account_id = $1`,
+        [accountId]
       );
-      const browser = await pool.query('select * from browser_instances where id = 1 limit 1');
-      res.json({ ok: true, item: result.rows[0], browserInstance: browser.rows[0] || null, loginStatus });
+      const browser = await loadBrowserInstance(accountId);
+      res.json({ ok: true, accountId, item: result.rows[0], browserInstance: browser || null, loginStatus });
     } catch (error) {
       next(error);
     }
   });
 
-  router.post('/boss-login/unbind', async (_req, res, next) => {
+  router.post('/boss-login/unbind', async (req, res, next) => {
     try {
-
-      const counts = await getTocBusinessCounts(pool);
+      const accountId = await resolveTargetAccountId(req);
+      const counts = await businessCounts(pool, accountId);
       const result = await pool.query(
         `update boss_accounts
             set boss_login_name = null,
                 display_name = '未绑定 BOSS 账号',
                 auth_state = 'login_required',
                 auth_reason = 'boss_account_unbound',
-                auth_evidence = $1,
+                auth_evidence = $2,
                 pause_state = 'running',
                 pause_started_at = null,
                 pause_reason = null,
@@ -192,22 +278,24 @@ module.exports = function createSetupRouter({
                 view_mode = 'normal',
                 last_login_at = null,
                 updated_at = current_timestamp
-          where id = 1
+          where id = $1
           returning *`,
-        [{ reason: 'user_unbound', at: new Date().toISOString() }]
+        [accountId, { reason: 'user_unbound', at: new Date().toISOString() }]
       );
       await pool.query(
         `update browser_instances
             set status = 'idle',
                 current_run_id = null,
                 updated_at = current_timestamp
-          where id = 1`
+          where boss_account_id = $1`,
+        [accountId]
       );
-      const browser = await pool.query('select * from browser_instances where id = 1 limit 1');
+      const browser = await loadBrowserInstance(accountId);
       res.json({
         ok: true,
+        accountId,
         item: result.rows[0],
-        browserInstance: browser.rows[0] || null,
+        browserInstance: browser || null,
         counts
       });
     } catch (error) {
@@ -215,17 +303,18 @@ module.exports = function createSetupRouter({
     }
   });
 
-  router.post('/activate-sourcing', async (_req, res, next) => {
+  router.post('/activate-sourcing', async (req, res, next) => {
     try {
       if (!services.plan || !services.jobs) {
         return res.status(503).json({ error: 'toc_services_unavailable' });
       }
-      const plan = await services.plan.ensurePlan({ bossAccountId: 1, hrAccountId: null });
-      const existingPlan = await services.plan.getPlanByBossAccountId(1);
+      const bossAccountId = await resolveTargetAccountId(req);
+      const plan = await services.plan.ensurePlan({ bossAccountId, hrAccountId: null });
+      const existingPlan = await services.plan.getPlanByBossAccountId(bossAccountId);
       if (existingPlan?.slots?.length) {
         return res.json({ ok: true, plan: existingPlan, slots: existingPlan.slots, reused: true });
       }
-      const jobs = await services.jobs.listJobs();
+      const jobs = await services.jobs.listJobs({ bossAccountId });
       if (!jobs.length) {
         return res.status(400).json({ error: 'no_jobs', message: '请先同步 BOSS 职位' });
       }

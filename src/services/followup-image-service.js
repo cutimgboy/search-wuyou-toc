@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const path = require('node:path');
 const { JobFollowupImageStore } = require('./job-followup-image-store');
+const { DEFAULT_BOSS_ACCOUNT_ID } = require('../routes/_shared/resolve-boss-account');
 
 class FollowupImageService {
   constructor({ pool, imageStore = null, rootDir = null } = {}) {
@@ -10,11 +11,18 @@ class FollowupImageService {
     });
   }
 
-  async getImageForJobKey(jobKey) {
+  #resolveBossAccountId(bossAccountId) {
+    const n = Number(bossAccountId);
+    if (Number.isInteger(n) && n > 0) return n;
+    return DEFAULT_BOSS_ACCOUNT_ID;
+  }
+
+  async getImageForJobKey(jobKey, { bossAccountId } = {}) {
     if (!this.pool || !jobKey) return null;
+    const resolvedBossAccountId = await this.#resolveBossAccountId(bossAccountId);
     const result = await this.pool.query(
-      'select followup_image from jobs where job_key = $1 limit 1',
-      [jobKey]
+      'select followup_image from jobs where job_key = $1 and boss_account_id = $2 limit 1',
+      [jobKey, resolvedBossAccountId]
     );
     return normalizeImageMetadata(result.rows[0]?.followup_image);
   }
@@ -23,15 +31,17 @@ class FollowupImageService {
     return this.imageStore.resolveStoredPath(metadata?.storedPath);
   }
 
-  async claimSend({ jobKey, bossEncryptGeekId, jobCandidateId = null, imageSha256 = null }) {
+  async claimSend({ jobKey, bossEncryptGeekId, jobCandidateId = null, imageSha256 = null, bossAccountId = null }) {
     if (!this.pool || !jobKey || !bossEncryptGeekId) {
       return { claimed: false, reason: 'missing_key' };
     }
+    const resolvedBossAccountId = await this.#resolveBossAccountId(bossAccountId);
     const claimToken = crypto.randomUUID();
     // 新候选人直插 sending;已 failed 或 sending 超 30 分钟视为悬挂可重抢;sent/unknown 不重发。
     const result = await this.pool.query(
       `
         insert into followup_image_sends (
+          boss_account_id,
           job_key,
           boss_encrypt_geek_id,
           job_candidate_id,
@@ -42,8 +52,8 @@ class FollowupImageService {
           last_attempt_at,
           result_payload
         )
-        values ($1, $2, $3, 'sending', 1, $4, $5, datetime('now'), '{}')
-        on conflict (job_key, boss_encrypt_geek_id) do update
+        values ($6, $1, $2, $3, 'sending', 1, $4, $5, datetime('now'), '{}')
+        on conflict (boss_account_id, job_key, boss_encrypt_geek_id) do update
         set status = 'sending',
             job_candidate_id = coalesce(excluded.job_candidate_id, followup_image_sends.job_candidate_id),
             attempt_count = followup_image_sends.attempt_count + 1,
@@ -57,15 +67,15 @@ class FollowupImageService {
                and followup_image_sends.last_attempt_at < datetime('now', '-30 minutes'))
         returning *
       `,
-      [jobKey, bossEncryptGeekId, jobCandidateId, claimToken, imageSha256]
+      [jobKey, bossEncryptGeekId, jobCandidateId, claimToken, imageSha256, resolvedBossAccountId]
     );
     if (result.rows[0]) {
       return { claimed: true, claimToken, row: result.rows[0] };
     }
 
     const existing = await this.pool.query(
-      'select status, attempt_count, last_attempt_at from followup_image_sends where job_key = $1 and boss_encrypt_geek_id = $2 limit 1',
-      [jobKey, bossEncryptGeekId]
+      'select status, attempt_count, last_attempt_at from followup_image_sends where boss_account_id = $3 and job_key = $1 and boss_encrypt_geek_id = $2 limit 1',
+      [jobKey, bossEncryptGeekId, resolvedBossAccountId]
     );
     return {
       claimed: false,
@@ -74,7 +84,7 @@ class FollowupImageService {
     };
   }
 
-  async markSent({ jobKey, bossEncryptGeekId, claimToken, resultPayload = {} }) {
+  async markSent({ jobKey, bossEncryptGeekId, claimToken, resultPayload = {}, bossAccountId = null }) {
     return this.#markTerminal({
       jobKey,
       bossEncryptGeekId,
@@ -82,11 +92,12 @@ class FollowupImageService {
       status: 'sent',
       resultPayload,
       lastError: null,
-      sentAt: true
+      sentAt: true,
+      bossAccountId
     });
   }
 
-  async markUnknownAfterClick({ jobKey, bossEncryptGeekId, claimToken, resultPayload = {}, lastError = null }) {
+  async markUnknownAfterClick({ jobKey, bossEncryptGeekId, claimToken, resultPayload = {}, lastError = null, bossAccountId = null }) {
     return this.#markTerminal({
       jobKey,
       bossEncryptGeekId,
@@ -94,11 +105,12 @@ class FollowupImageService {
       status: 'unknown_after_click',
       resultPayload,
       lastError,
-      sentAt: false
+      sentAt: false,
+      bossAccountId
     });
   }
 
-  async markFailed({ jobKey, bossEncryptGeekId, claimToken, resultPayload = {}, lastError = null }) {
+  async markFailed({ jobKey, bossEncryptGeekId, claimToken, resultPayload = {}, lastError = null, bossAccountId = null }) {
     return this.#markTerminal({
       jobKey,
       bossEncryptGeekId,
@@ -106,12 +118,14 @@ class FollowupImageService {
       status: 'failed',
       resultPayload,
       lastError,
-      sentAt: false
+      sentAt: false,
+      bossAccountId
     });
   }
 
-  async #markTerminal({ jobKey, bossEncryptGeekId, claimToken, status, resultPayload, lastError, sentAt }) {
+  async #markTerminal({ jobKey, bossEncryptGeekId, claimToken, status, resultPayload, lastError, sentAt, bossAccountId = null }) {
     if (!this.pool) return { ok: false, reason: 'no_pool' };
+    const resolvedBossAccountId = await this.#resolveBossAccountId(bossAccountId);
     const result = await this.pool.query(
       `
         update followup_image_sends
@@ -122,10 +136,11 @@ class FollowupImageService {
             updated_at = datetime('now')
         where job_key = $1
           and boss_encrypt_geek_id = $2
+          and boss_account_id = $8
           and ($3 is null or claim_token = $3)
         returning *
       `,
-      [jobKey, bossEncryptGeekId, claimToken || null, status, JSON.stringify(resultPayload || {}), lastError, sentAt]
+      [jobKey, bossEncryptGeekId, claimToken || null, status, JSON.stringify(resultPayload || {}), lastError, sentAt, resolvedBossAccountId]
     );
     return { ok: result.rows.length > 0, row: result.rows[0] || null };
   }

@@ -141,6 +141,9 @@ class FollowupLoopService {
     this.rechatMaxPerDayJitterRatio = Math.max(0, Math.min(1, Number(rechatMaxPerDayJitterRatio) || 0));
     this.random = typeof random === 'function' ? random : Math.random;
     this.sleep = sleep;
+    // 单例 loopService 并发处理多账号 run,账号必须按 runId 隔离(不能存 this.bossAccountId,
+    // 会被并发 run 互相覆盖)。run() 入口登记、收尾清除,#sendFollowupImageAfterContact 凭 runId 取回。
+    this.runBossAccountById = new Map();
   }
 
   async run({
@@ -154,6 +157,7 @@ class FollowupLoopService {
     rechatActiveMinutesStart: overrideRechatActiveMinutesStart,
     rechatActiveMinutesEnd: overrideRechatActiveMinutesEnd,
     bossCliRunner: runnerOverride,
+    bossAccountId = null,
     inboxDrainContext,
     signal,
     heartbeat
@@ -175,21 +179,29 @@ class FollowupLoopService {
     const effectiveRechatActiveMinutesEnd = Number.isFinite(Number(overrideRechatActiveMinutesEnd))
       ? Number(overrideRechatActiveMinutesEnd)
       : this.rechatActiveMinutesEnd;
-    return this.#runImpl({
-      runId,
-      jobKey,
-      mode,
-      effectiveMaxThreads,
-      effectiveInteractionTypes,
-      effectiveRechatMaxScanDays,
-      effectiveRechatConsecutiveOutboundLimit,
-      effectiveRechatActiveMinutesStart,
-      effectiveRechatActiveMinutesEnd,
-      runner,
-      inboxDrainContext,
-      signal,
-      heartbeat
-    });
+    const followupBossAccountId = Number.isFinite(Number(bossAccountId)) && Number(bossAccountId) > 0
+      ? Number(bossAccountId)
+      : null;
+    if (runId != null) this.runBossAccountById.set(Number(runId), followupBossAccountId);
+    try {
+      return await this.#runImpl({
+        runId,
+        jobKey,
+        mode,
+        effectiveMaxThreads,
+        effectiveInteractionTypes,
+        effectiveRechatMaxScanDays,
+        effectiveRechatConsecutiveOutboundLimit,
+        effectiveRechatActiveMinutesStart,
+        effectiveRechatActiveMinutesEnd,
+        runner,
+        inboxDrainContext,
+        signal,
+        heartbeat
+      });
+    } finally {
+      if (runId != null) this.runBossAccountById.delete(Number(runId));
+    }
   }
 
   async #runImpl({ runId, jobKey, mode, effectiveMaxThreads, effectiveInteractionTypes, effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit, effectiveRechatActiveMinutesStart, effectiveRechatActiveMinutesEnd, runner, inboxDrainContext, signal, heartbeat }) {
@@ -2398,9 +2410,13 @@ class FollowupLoopService {
       return;
     }
 
+    // 账号维度:jobKey 现为账号内唯一(同 jobKey 可跨账号各存一份),followup_image 配置与
+    // 发送台账(followup_image_sends 唯一键含 boss_account_id)都必须落到本 run 归属账号。
+    const bossAccountId = this.runBossAccountById.get(Number(runId)) ?? null;
+
     let image = null;
     try {
-      image = await this.followupImageService.getImageForJobKey(jobKey);
+      image = await this.followupImageService.getImageForJobKey(jobKey, { bossAccountId });
     } catch (error) {
       await this.#recordEvent(runId, {
         eventId: `followup-image-metadata-error:${runId}:${encryptUid}`,
@@ -2434,7 +2450,8 @@ class FollowupLoopService {
         jobKey,
         bossEncryptGeekId: encryptUid,
         jobCandidateId: candidateId || null,
-        imageSha256: image.sha256 || null
+        imageSha256: image.sha256 || null,
+        bossAccountId
       });
     } catch (error) {
       await this.#recordEvent(runId, {
@@ -2478,7 +2495,8 @@ class FollowupLoopService {
           jobKey,
           bossEncryptGeekId: encryptUid,
           claimToken: claim.claimToken,
-          resultPayload: sendResult
+          resultPayload: sendResult,
+          bossAccountId
         });
         await this.#recordFollowupImageActionSafe({
           runId,
@@ -2498,7 +2516,8 @@ class FollowupLoopService {
           bossEncryptGeekId: encryptUid,
           claimToken: claim.claimToken,
           resultPayload: sendResult,
-          lastError: sendResult?.reason || 'clicked_but_unverified'
+          lastError: sendResult?.reason || 'clicked_but_unverified',
+          bossAccountId
         });
         await this.#recordFollowupImageActionSafe({
           runId,
@@ -2517,7 +2536,8 @@ class FollowupLoopService {
         bossEncryptGeekId: encryptUid,
         claimToken: claim.claimToken,
         resultPayload: sendResult,
-        lastError: sendResult?.reason || 'not_sent'
+        lastError: sendResult?.reason || 'not_sent',
+        bossAccountId
       });
       await this.#recordEvent(runId, {
         eventId: `followup-image-failed:${runId}:${encryptUid}`,
@@ -2532,7 +2552,8 @@ class FollowupLoopService {
         bossEncryptGeekId: encryptUid,
         claimToken: claim.claimToken,
         resultPayload: { error: error.message, imagePath },
-        lastError: error.message
+        lastError: error.message,
+        bossAccountId
       }).catch(() => null);
       await this.#recordEvent(runId, {
         eventId: `followup-image-error:${runId}:${encryptUid}`,

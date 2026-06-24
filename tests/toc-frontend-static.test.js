@@ -700,6 +700,95 @@ test('TOC plan prototype shows per-job allocation without real API binding', () 
 });
 
 
+test('TOC BOSS account rail injects from /api/toc/accounts and switches by reload', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const railSection = apiScript.slice(apiScript.indexOf('async function hydrateBossAccountRail'), apiScript.indexOf('function ensureBossAccountManageModal'));
+
+  // 数据来自 /api/toc/accounts，注入 .boss-account-rail 并切到 with-boss-rail 布局
+  assert.ok(apiScript.includes("api('/api/toc/accounts')"));
+  assert.ok(railSection.includes("classList.add('with-boss-rail')"));
+  assert.ok(railSection.includes("rail.className = 'boss-account-rail'"));
+  assert.ok(railSection.includes("appShell.insertBefore(rail, sidebar)"));
+  // 仅在带侧边栏的菜单页注入，onboarding/auth/unlock 无壳不渲染
+  assert.ok(railSection.includes("if (!appShell || !sidebar) return"));
+  assert.ok(railSection.includes("if ($('.boss-account-rail')) return"));
+  // 切号 = setCurrentBossAccountId(id) + location.reload()
+  const renderSection = apiScript.slice(apiScript.indexOf('function renderBossAccountRail'), apiScript.indexOf('async function hydrateBossAccountRail'));
+  assert.ok(renderSection.includes('data-boss-account-id'));
+  assert.ok(renderSection.includes('setCurrentBossAccountId(id)'));
+  assert.ok(renderSection.includes('location.reload()'));
+  assert.ok(renderSection.includes('boss-rail-add'));
+  // boot 优先注入切换栏
+  assert.ok(apiScript.includes('await hydrateBossAccountRail();'));
+});
+
+test('TOC BOSS account add wizard reuses C-phase boss-login start/status/finish with consent', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const addSection = apiScript.slice(apiScript.indexOf('async function runBossAccountAddFlow'), apiScript.indexOf('async function removeBossAccount'));
+
+  // start(createAccount=true) → 轮询 status → finish(accountId) → set 新 id + reload
+  assert.ok(addSection.includes("body: JSON.stringify({ createAccount: true })"));
+  assert.ok(addSection.includes("api('/api/setup/boss-login/start'"));
+  assert.ok(addSection.includes('pollBossLoginStatus(newAccountId)'));
+  assert.ok(addSection.includes("api('/api/setup/boss-login/finish'"));
+  assert.ok(addSection.includes('setCurrentBossAccountId(newAccountId)'));
+  assert.ok(addSection.includes('location.reload()'));
+  // 隐私协议勾选门禁(落 consent 由 finish 写库)
+  assert.ok(addSection.includes('consent.checked'));
+  const pollSection = apiScript.slice(apiScript.indexOf('async function pollBossLoginStatus'), apiScript.indexOf('async function removeBossAccount'));
+  assert.ok(pollSection.includes('/api/setup/boss-login/status?accountId='));
+  assert.ok(pollSection.includes('live?.loginStatus?.loggedIn'));
+  // 新增向导 modal 暴露固定 DOM 钩子
+  const modalSection = apiScript.slice(apiScript.indexOf('function ensureBossAccountManageModal'), apiScript.indexOf('function renderBossAccountManageList'));
+  assert.ok(modalSection.includes("overlay.id = 'bossAccountManageModal'"));
+  assert.ok(modalSection.includes('id="bossAccountAddConfirm"'));
+  assert.ok(modalSection.includes('id="bossAddConsent"'));
+});
+
+test('TOC BOSS account remove reuses DELETE /api/toc/accounts and switches off the removed account', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const removeSection = apiScript.slice(apiScript.indexOf('async function removeBossAccount'), apiScript.indexOf('async function boot'));
+
+  assert.ok(removeSection.includes('/api/toc/accounts/${encodeURIComponent(accountId)}'));
+  assert.ok(removeSection.includes("method: 'DELETE'"));
+  assert.ok(removeSection.includes('至少需要保留一个 BOSS 招聘号'));
+  // 移除当前账号 → 切到其余首个再刷新
+  assert.ok(removeSection.includes('Number(accountId) === Number(currentId)'));
+  assert.ok(removeSection.includes('setCurrentBossAccountId(next.id)'));
+  assert.ok(removeSection.includes('location.reload()'));
+});
+
+test('TOC app.css ships the BOSS account rail layout and switcher styles', () => {
+  const css = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/app.css'), 'utf8');
+
+  assert.match(css, /\.app\.with-boss-rail \{/);
+  assert.match(css, /grid-template-columns:\s*72px var\(--sidebar-w\) minmax\(0, 1fr\)/);
+  assert.match(css, /"bossrail sidebar main"/);
+  assert.match(css, /\.boss-account-rail \{/);
+  assert.match(css, /\.boss-rail-btn\.is-running::after \{ background: var\(--success-fill\); \}/);
+  assert.match(css, /\.boss-rail-btn\.is-error::after \{ background: var\(--danger-fill\); \}/);
+  assert.match(css, /\.boss-account-manage-row \{/);
+});
+
+test('TOC settings CDP endpoint is not hardcoded to 9223 and reads from the current account instance', () => {
+  const settings = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/settings.html'), 'utf8');
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+
+  assert.doesNotMatch(settings, /id="cdp-endpoint"[^>]*value="http:\/\/127\.0\.0\.1:9223"/);
+  assert.match(settings, /id="cdp-endpoint"[^>]*placeholder=/);
+  // hydrateSettings 用账号实例端点回填(/api/toc/status 现按账号头返回该账号 browser_instances)
+  assert.ok(apiScript.includes("if (cdp && browser.cdp_endpoint) cdp.value = browser.cdp_endpoint;"));
+});
+
+test('TOC direct-link image URLs carry the current BOSS account id as a query param', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+
+  // <img src> 不经 api() 注入头,需带 ?bossAccountId=
+  assert.ok(apiScript.includes('function withBossAccountParam'));
+  assert.ok(apiScript.includes('bossAccountId=${encodeURIComponent(id)}'));
+  assert.ok(apiScript.includes('thumb.src = withBossAccountParam('));
+});
+
 test('TOC settings BOSS relogin and Chrome detect use real local endpoints', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const settingsSection = apiScript.slice(apiScript.indexOf('async function hydrateSettings'), apiScript.indexOf('async function hydrateAccount'));

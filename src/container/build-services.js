@@ -33,8 +33,10 @@ const settingsCodec = createSecureSettingsCodec();
 
 const browserInstanceManager = new BrowserInstanceManager({
   pool,
-  // 仅用于 browser_instances id=1 行尚未初始化的冷启动兜底;实例 busy 时不再复用同一 9223(见 #acquireTocRunner 收紧)。
-  fallbackRunner: bossCliRunner
+  // 仅用于默认账号 #1 的 browser_instances 行尚未初始化的冷启动兜底;其它账号无实例直接抛 no_idle。
+  fallbackRunner: bossCliRunner,
+  // 各账号独立 CLI 会话目录根:BOSS_CLI_SESSION_DIR=<root>/<accountId>,两账号 CLI 会话不串。
+  sessionDirRoot: config.bossCliSessionDir
 });
 const agentService = new AgentService({ pool, bossCliRunner, browserInstanceManager });
 agentService.runOrchestrator = new RunOrchestrator({ agentService });
