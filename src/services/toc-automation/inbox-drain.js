@@ -52,7 +52,7 @@ class TocInboxDrainCoordinator {
   async buildContext(bossAccountId = null) {
     const rows = await this.repository.listActiveJobsForDrain(bossAccountId);
     return buildInboxDrainMaps(rows || [], {
-      resolveJobContext: (jobKey) => this.agentService._getJobNanobotContext(jobKey),
+      resolveJobContext: (jobKey) => this.agentService._getJobNanobotContext(jobKey, bossAccountId),
       parseJson: (value, fallback) => safeJson(value, fallback)
     });
   }

@@ -1848,7 +1848,7 @@ class AgentService {
   }
 
 
-  async _getJobNanobotContext(jobKey) {
+  async _getJobNanobotContext(jobKey, bossAccountId = null) {
     const result = await this.pool.query(
       `
         select
@@ -1871,9 +1871,10 @@ class AgentService {
         from jobs j
         left join boss_accounts ba on ba.id = j.boss_account_id
         where j.job_key = $1
+          and (j.boss_account_id = $2 or $2 is null)
         limit 1
       `,
-      [jobKey]
+      [jobKey, bossAccountId == null ? null : Number(bossAccountId)]
     );
 
     if (!result.rows[0]) {

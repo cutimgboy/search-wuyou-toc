@@ -102,6 +102,7 @@ class SourceLoopService {
     targetCount: overrideTargetCount,
     recommendTab,
     bossCliRunner: runnerOverride,
+    bossAccountId = null,
     signal,
     heartbeat,
     inboxPreemptEnabled = false,
@@ -119,6 +120,7 @@ class SourceLoopService {
     return this.#runImpl({
       runId,
       jobKey,
+      bossAccountId,
       effectiveTargetCount,
       requestedRecommendTab,
       runner,
@@ -132,6 +134,7 @@ class SourceLoopService {
   async #runImpl({
     runId,
     jobKey,
+    bossAccountId = null,
     effectiveTargetCount,
     requestedRecommendTab,
     runner,
@@ -157,7 +160,7 @@ class SourceLoopService {
       skipSummary: {}
     };
 
-    const jobContext = await this.agentService._getJobNanobotContext(jobKey);
+    const jobContext = await this.agentService._getJobNanobotContext(jobKey, bossAccountId);
     const effectiveRecommendTab = normalizeRecommendTab(
       requestedRecommendTab
         || jobContext?.recommendFilters?.candidateListSource

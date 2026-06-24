@@ -141,7 +141,9 @@ class JobService {
       : null;
     if (this.taskLock) {
       // ① 内存锁:堵住 source/drain/rechat 持锁(含 launcher tryAcquire→markBusy 窗口)。
-      if (!this.taskLock.tryAcquire({ runId: lockRunId, jobKey: null, taskType: 'sync_jobs', hrAccountId: null })) {
+      // 必须按 boss:<id> 键(与 launcher 的 source/drain/rechat 同键),否则同账号内 sync 与 source
+      // 各持 __global__/boss:<id> 不同键 → 不互斥 → 同时驱动同一浏览器抢焦串职位。跨账号仍并发。
+      if (!this.taskLock.tryAcquire({ runId: lockRunId, jobKey: null, taskType: 'sync_jobs', hrAccountId: null, bossAccountId: bossAccountId || null })) {
         return busyResponse;
       }
       // ② 持久 busy:内存锁随进程重启丢失,但 browser_instances 行可能仍 busy(崩溃时未 release)或有外部持有者,
