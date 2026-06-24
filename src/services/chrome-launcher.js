@@ -227,11 +227,6 @@ class ChromeLauncher {
     // 已经注册过 Page.addScriptToEvaluateOnNewDocument 的 target id 集合。
     // CDP 不去重，重复注册会让脚本在每次 navigation 上跑 N 遍。
     this._stealthRegisteredTargets = new Set();
-    // 运行期新-target 自动补注:轮询 /json 发现 _stealthRegisteredTargets 未覆盖的
-    // 新 target(新 tab/popup/frame/worker),补 addScriptToEvaluateOnNewDocument +
-    // Runtime.evaluate。复用同一个去重集合,天然兼容启动期已注册的 id。
-    this._stealthWatchTimer = null;
-    this._lastStealthScript = null;
 
     const parsed = new URL(this.cdpEndpoint);
     this.host = parsed.hostname;
@@ -295,9 +290,6 @@ class ChromeLauncher {
   // tabs, and _process was always null on a fresh launcher instance — so
   // restart() silently kept reusing the same Chrome with stale args.
   async _killViaCdp() {
-    // Chrome 被杀前停掉轮询器,避免对死端口持续 fetch 报错并泄漏 interval 句柄。
-    // restart 会再次 _launch -> _injectStealthScripts -> _startStealthTargetWatcher 重新拉起。
-    this._stopStealthTargetWatcher();
     // Strategy 1: Browser.close via DevTools WebSocket (graceful)
     try {
       const resp = await this._fetch(`${this.cdpEndpoint}/json/version`, {
@@ -624,157 +616,63 @@ class ChromeLauncher {
       // 早期招牌的自爆点）。
       const stealthScript = `
         (() => {
-          'use strict';
-          // 当前全局:window(主线程/iframe)或 self(各类 worker)。worker 里没有
-          // window/document/Notification/navigator.permissions/MouseEvent,全部做存在性
-          // 判断,任何一处缺失都不得抛错——抛错会让整段补丁中断、留下半 patch 态。
-          const G = (typeof globalThis !== 'undefined') ? globalThis : self;
-          const nav = (typeof navigator !== 'undefined') ? navigator : (G && G.navigator);
-          if (!nav) return;
+          // 幂等守卫：navigator.webdriver 在原生 Chrome 是 false，被我们 patch
+          // 后是 undefined。重复执行会让 Function.prototype.toString 上的 Proxy
+          // 嵌套、languages getter 反复 redefine。借观察态判断、不引入新全局
+          // 属性以免成为新的指纹检测点。
+          if (navigator.webdriver === undefined) return;
 
-          // ---- toString 伪装基础设施(同时充当幂等守卫)----
-          // 用一个 Symbol 标记探测 Function.prototype.toString 是否已被我们换成 Proxy。
-          // 已装:复用同一份 overrides(把本轮新 getter/函数继续登记进去),实现幂等
-          // 重入而不重复嵌套 Proxy;未装:新建。Symbol 是不可枚举、外部拿不到引用的
-          // 探针,不像具名全局属性那样成为新的指纹检测点。
-          const MARK = Symbol.for('__bz_native_ts__');
-          let overrides;
-          let proxiedToString = Function.prototype.toString;
-          if (proxiedToString[MARK]) {
-            overrides = proxiedToString[MARK];
-          } else {
+          // webdriver flag — 主要的 bot 招牌，CDP 连接在某些 Chrome 版本下会
+          // 把它写成 true。配合 --disable-blink-features=AutomationControlled
+          // 双保险。
+          Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+
+          // languages / language 刻意【不】再 defineProperty 覆盖。
+          // 原因：(1) 硬写 ['zh-CN','zh','en'] 与 Chrome 从 --accept-lang=zh-CN,en
+          //     原生派生的 navigator.languages（['zh-CN','en']）及对应 Accept-Language
+          //     HTTP 头成员不一致，本身就是跨层指纹漏点。
+          // (2) defineProperty 的箭头 getter 没注册进下面 Function.prototype.toString
+          //     的 overrides WeakMap，getOwnPropertyDescriptor(navigator,'languages')
+          //     .get.toString() 会直接吐出 "() => [...]" 注入源码——比不改更糟。
+          // 改为完全依赖 --lang=zh-CN + --accept-lang=zh-CN,en 让 Chrome 原生派生，
+          // navigator.language / languages / Accept-Language 三层天然自洽且 getter 是 native。
+
+          // permissions.query 修正：Notification.permission='default' 时
+          // 原生 query() 返回 'prompt'，headless/异常环境会返回 'denied'，
+          // 是经典指纹检测项。
+          try {
+            const originalQuery = window.navigator.permissions.query.bind(window.navigator.permissions);
+            const patchedQuery = function query(parameters) {
+              return parameters && parameters.name === 'notifications'
+                ? Promise.resolve({ state: Notification.permission })
+                : originalQuery(parameters);
+            };
+
+            // 用 Proxy 包 Function.prototype.toString，让 patched 函数的
+            // .toString() / .call / Reflect.apply 三种形态都返回伪装的
+            // [native code]，而不是泄露我们注入的 JS 源码。
             const nativeToString = Function.prototype.toString;
-            overrides = new WeakMap();
-            proxiedToString = new Proxy(nativeToString, {
+            const overrides = new WeakMap();
+            overrides.set(patchedQuery, 'function query() { [native code] }');
+            const proxiedToString = new Proxy(nativeToString, {
               apply(target, thisArg, args) {
                 if (overrides.has(thisArg)) return overrides.get(thisArg);
                 return Reflect.apply(target, thisArg, args);
-              },
-              get(target, prop, recv) {
-                if (prop === MARK) return overrides;
-                return Reflect.get(target, prop, recv);
               }
             });
+            // 让 Function.prototype.toString 自己也表现为 native，
+            // 防止 Function.prototype.toString.toString() 露馅。
             overrides.set(proxiedToString, 'function toString() { [native code] }');
             Function.prototype.toString = proxiedToString;
-          }
-          const maskNative = (fn, src) => { try { overrides.set(fn, src); } catch (_) {} return fn; };
 
-          // ---- navigator.webdriver = false,贴近原生形态 ----
-          // 原生 Chrome:getter 在 Navigator.prototype(window)/WorkerNavigator.prototype
-          // (worker)上,返回 false,且是访问器属性。打在 prototype 上而非实例:
-          //   * getOwnPropertyNames(navigator) 不含 'webdriver'(实例 own 属性会露馅);
-          //   * 'webdriver' in Navigator.prototype === true 与原生一致;
-          //   * getOwnPropertyDescriptor(Navigator.prototype,'webdriver') 命中,符合预期。
-          // 实例 own 属性形态(旧实现)反而是已知检测点。
-          // 幂等:由上面的 toString-Proxy Symbol 标记统一守卫——已装则复用同一 overrides,
-          // 不会重复嵌套 Proxy;webdriver 自身再用"原生已返回 false 则不打补丁"二次去重。
-          try {
-            const NavProto = (typeof Navigator !== 'undefined') ? Navigator.prototype
-              : (typeof WorkerNavigator !== 'undefined') ? WorkerNavigator.prototype
-              : Object.getPrototypeOf(nav);
-            const desc = Object.getOwnPropertyDescriptor(NavProto, 'webdriver');
-            // 仅当原生返回非 false(真机几乎都是 false;CDP/AutomationControlled 下可能
-            // 是 true 或 own-undefined)时才打补丁,避免无谓 redefine。
-            if (!desc || typeof desc.get !== 'function' || NavProto.webdriver !== false) {
-              const wdGetter = maskNative(function webdriver() { return false; }, 'function get webdriver() { [native code] }');
-              // 若旧实现曾在实例上写过 own 'webdriver',先抹掉,回到 prototype-only 形态。
-              try { if (Object.getOwnPropertyDescriptor(nav, 'webdriver')) delete nav.webdriver; } catch (_) {}
-              Object.defineProperty(NavProto, 'webdriver', { get: wdGetter, configurable: true, enumerable: true });
-            }
-          } catch (_) { /* non-fatal */ }
-
-          // ---- MouseEvent screenX/screenY 自洽(仅 window 有 MouseEvent;worker 跳过)----
-          // CDP Input.dispatchMouseEvent 合成的事件 screenX/screenY 恒为 0,与 clientX/Y
-          // 对不上,是经典机器人破绽。真机 screen = client + 固定窗口偏移(标题栏/边框/
-          // 任务栏/多屏位移)。偏移在脚本内算一次后固定,同一会话内所有事件共享同一窗口
-          // 几何,不每次随机(随机的偏移本身又是新破绽)。
-          try {
-            if (typeof MouseEvent !== 'undefined' && typeof G !== 'undefined') {
-              const proto = MouseEvent.prototype;
-              const sxDesc = Object.getOwnPropertyDescriptor(proto, 'screenX');
-              const syDesc = Object.getOwnPropertyDescriptor(proto, 'screenY');
-              // 幂等:重入时 sxDesc.get 已是我们登记进 overrides 的 getter → 跳过,
-              // 避免 watcher 每拍重跑 Runtime.evaluate 时逐层嵌套 getter(无界增长)。
-              if (sxDesc && sxDesc.get && syDesc && syDesc.get && !overrides.has(sxDesc.get)) {
-                const nativeSX = sxDesc.get, nativeSY = syDesc.get;
-                const cxDesc = Object.getOwnPropertyDescriptor(proto, 'clientX');
-                const cyDesc = Object.getOwnPropertyDescriptor(proto, 'clientY');
-                const nativeCX = cxDesc && cxDesc.get, nativeCY = cyDesc && cyDesc.get;
-                // 固定窗口偏移:用真实屏幕几何派生一次。screenX/Y 表示窗口内容区相对
-                // 整个虚拟屏幕左上角的位移;window.screenX/Y(内容区左上)+ 视口滚动外的
-                // chrome 高度近似即可。缺省回退到一组合理常量(非 0)。
-                const offX = (typeof G.screenX === 'number' ? G.screenX : 0)
-                  + ((typeof G.outerWidth === 'number' && typeof G.innerWidth === 'number')
-                      ? Math.max(0, (G.outerWidth - G.innerWidth)) >> 1 : 0);
-                const offY = (typeof G.screenY === 'number' ? G.screenY : 0)
-                  + ((typeof G.outerHeight === 'number' && typeof G.innerHeight === 'number')
-                      ? Math.max(0, (G.outerHeight - G.innerHeight)) : 74);
-                // 仅修正"本进程经 CDP 注入的合成事件"的坐标缺失,绝不碰页面自有事件:
-                //   * isTrusted!==true → 页面用 new MouseEvent({screenX:0}) 自造的事件,透传;
-                //   * screenX 或 screenY 任一非 0 → 已带屏幕坐标(含真机贴边的合法单轴 0),透传;
-                //   * clientX/Y 全 0 → 无落点可派生,透传。
-                // 仅当"isTrusted 真事件 + screen 双轴=0 + client 非 0"同时成立才补偿——这正是
-                // CDP dispatchMouseEvent 的合成特征;真机双轴恰好同时为 0 只发生在点击主屏
-                // (0,0) 像素,极罕见,且补偿值仍自洽,可接受。
-                const needsFix = (ev) => {
-                  if (ev.isTrusted !== true) return false;
-                  if (nativeSX.call(ev) || nativeSY.call(ev)) return false;
-                  const cx = nativeCX ? nativeCX.call(ev) : 0;
-                  const cy = nativeCY ? nativeCY.call(ev) : 0;
-                  return Boolean(cx || cy);
-                };
-                const sxGetter = maskNative(function screenX() {
-                  if (!needsFix(this)) return nativeSX.call(this);
-                  return (nativeCX ? nativeCX.call(this) : 0) + offX;
-                }, 'function get screenX() { [native code] }');
-                const syGetter = maskNative(function screenY() {
-                  if (!needsFix(this)) return nativeSY.call(this);
-                  return (nativeCY ? nativeCY.call(this) : 0) + offY;
-                }, 'function get screenY() { [native code] }');
-                Object.defineProperty(proto, 'screenX', { get: sxGetter, configurable: true, enumerable: true });
-                Object.defineProperty(proto, 'screenY', { get: syGetter, configurable: true, enumerable: true });
-              }
-            }
-          } catch (_) { /* non-fatal */ }
-
-          // languages / language 刻意【不】再 defineProperty 覆盖。
-          // 原因:(1) 硬写 ['zh-CN','zh','en'] 与 Chrome 从 --accept-lang=zh-CN,en
-          //     原生派生的 navigator.languages(['zh-CN','en'])及对应 Accept-Language
-          //     HTTP 头成员不一致,本身就是跨层指纹漏点。
-          // (2) defineProperty 的箭头 getter 没注册进上面 Function.prototype.toString
-          //     的 overrides WeakMap,getOwnPropertyDescriptor(navigator,'languages')
-          //     .get.toString() 会直接吐出 "() => [...]" 注入源码——比不改更糟。
-          // 改为完全依赖 --lang=zh-CN + --accept-lang=zh-CN,en 让 Chrome 原生派生,
-          // navigator.language / languages / Accept-Language 三层天然自洽且 getter 是 native。
-
-          // ---- permissions.query 修正(仅 window;worker 无 navigator.permissions)----
-          // Notification.permission='default' 时原生 query() 返回 'prompt',
-          // headless/异常环境会返回 'denied',是经典指纹检测项。
-          try {
-            // 幂等:patchedQuery 经 maskNative 登记进 overrides;重入时若当前 query 已在
-            // overrides 中即说明上一轮已 patch,直接跳过——否则 watcher 每拍 bind 再包一层,
-            // query 包裹链会无界增长(内存/调用栈),且嵌套 bind 链理论上可被深度探测。
-            if (nav.permissions && typeof nav.permissions.query === 'function'
-                && typeof Notification !== 'undefined'
-                && !overrides.has(nav.permissions.query)) {
-              const originalQuery = nav.permissions.query.bind(nav.permissions);
-              const patchedQuery = maskNative(function query(parameters) {
-                return parameters && parameters.name === 'notifications'
-                  ? Promise.resolve({ state: Notification.permission })
-                  : originalQuery(parameters);
-              }, 'function query() { [native code] }');
-              nav.permissions.query = patchedQuery;
-            }
+            window.navigator.permissions.query = patchedQuery;
           } catch (_) { /* non-fatal */ }
         })();
       `;
 
-      this._lastStealthScript = stealthScript;
       for (const page of pages) {
         await this._injectStealthIntoTarget(page, stealthScript);
       }
-      this._startStealthTargetWatcher();
       console.log('[chrome-launcher] Stealth scripts injected');
     } catch (err) {
       console.warn(`[chrome-launcher] Stealth injection failed: ${err.message}`);
@@ -798,7 +696,6 @@ class ChromeLauncher {
       });
 
       if (!alreadyRegistered) {
-        let addScriptOk = false;
         ws.send(JSON.stringify({
           id: 1,
           method: 'Page.addScriptToEvaluateOnNewDocument',
@@ -806,15 +703,12 @@ class ChromeLauncher {
         }));
         await new Promise((resolve) => {
           ws.addEventListener('message', (event) => {
-            let msg; try { msg = JSON.parse(event.data); } catch { return; }
-            if (msg.id === 1) { addScriptOk = !msg.error; resolve(); }
+            const msg = JSON.parse(event.data);
+            if (msg.id === 1) resolve();
           });
           setTimeout(resolve, 2000);
         });
-        // 仅 Page 域接受了 addScript(page/iframe)才记进去重集合;worker 等无 Page 域的
-        // target 会返回 error,不记入——这样轮询器下一拍仍会重跑 Runtime.evaluate,
-        // 让 self/WorkerNavigator 分支在 worker realm 持续生效。
-        if (addScriptOk) this._stealthRegisteredTargets.add(page.id);
+        this._stealthRegisteredTargets.add(page.id);
       }
 
       ws.send(JSON.stringify({
@@ -827,7 +721,7 @@ class ChromeLauncher {
       }));
       await new Promise((resolve) => {
         ws.addEventListener('message', (event) => {
-          let msg; try { msg = JSON.parse(event.data); } catch { return; }
+          const msg = JSON.parse(event.data);
           if (msg.id === 2) resolve();
         });
         setTimeout(resolve, 2000);
@@ -837,62 +731,6 @@ class ChromeLauncher {
     } catch (err) {
       if (ws) try { ws.close(); } catch (_) {}
     }
-  }
-
-  // ---- 运行期新-target 自动补注 ----
-  // 现状只在启动/_ensureBossPage 注入一次,覆盖不到运行期新开的 tab/popup/frame/worker。
-  // 选型:轮询 /json 比 CDP Target.setAutoAttach + setDiscoverTargets 改动量小得多——
-  // 后者要常驻一条 browser-level WebSocket、处理 attachedToTarget/detached 事件流、用
-  // flatten sessionId 路由,且 worker 的 Page 域不可用(要走 Runtime+addBinding),与现有
-  // 每-target 短连模型不兼容,改动面大。轮询复用现成的 _injectStealthIntoTarget 与
-  // _stealthRegisteredTargets 去重集合,新 target 在下一个 navigation 前被补上脚本,
-  // 对 BOSS 风控首次执行时机足够。注:dedicated worker 不在 /json 列表里,需 setAutoAttach
-  // 才能拿到——这一维度由主线程脚本里对 WorkerNavigator.prototype 的 prototype 级补丁
-  // 随 worker 启动执行兜底(脚本已自适应 self/WorkerNavigator 分支),已是已知边界。
-  _stealthWatchIntervalMs() {
-    const v = Number(process.env.BOSS_STEALTH_WATCH_INTERVAL_MS);
-    return Number.isFinite(v) && v > 0 ? v : 4000;
-  }
-
-  _startStealthTargetWatcher() {
-    if (process.env.BOSS_STEALTH_TARGET_WATCH === '0') return;
-    if (this._stealthWatchTimer) return; // 已在跑,幂等
-    const tick = async () => {
-      try {
-        if (!this._lastStealthScript) return;
-        const response = await this._fetch(`${this.cdpEndpoint}/json`);
-        if (!response.ok) return;
-        const targets = await response.json();
-        const list = Array.isArray(targets) ? targets : [];
-        for (const t of list) {
-          if (!this._isStealthInjectableTarget(t)) continue;
-          if (this._stealthRegisteredTargets.has(t.id)) continue; // 复用既有去重集合
-          await this._injectStealthIntoTarget(t, this._lastStealthScript);
-        }
-      } catch (_) { /* 静默:轮询失败不致命,下一拍重试 */ }
-    };
-    const timer = setInterval(() => { tick(); }, this._stealthWatchIntervalMs());
-    timer.unref?.();
-    this._stealthWatchTimer = timer;
-  }
-
-  _stopStealthTargetWatcher() {
-    if (this._stealthWatchTimer) {
-      clearInterval(this._stealthWatchTimer);
-      this._stealthWatchTimer = null;
-    }
-  }
-
-  // 可注入 = /json 列出且带 webSocketDebuggerUrl 的非 browser target。
-  // page/iframe/webview 走 Page.addScriptToEvaluateOnNewDocument;
-  // service_worker/shared_worker 没有 Page 域,_injectStealthIntoTarget 的
-  // addScript 调用会被 CDP 拒绝(返回 error),但其后的 Runtime.evaluate 仍会在
-  // worker realm 跑一遍我们的脚本(脚本已自适应 self/WorkerNavigator),且失败也只是
-  // 记不进去重集合、下一拍重试——不抛错。
-  _isStealthInjectableTarget(t) {
-    if (!t || !t.webSocketDebuggerUrl) return false;
-    return t.type === 'page' || t.type === 'iframe' || t.type === 'webview'
-      || t.type === 'service_worker' || t.type === 'shared_worker' || t.type === 'worker';
   }
 
   // 让自动化标签即使不在 OS 前台 / 被其它窗口遮挡 / 最小化,也始终"自认为聚焦+激活":
