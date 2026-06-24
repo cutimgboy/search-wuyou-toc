@@ -202,6 +202,41 @@ test('BossCdpClient evaluate uses small monotonic message ids', async () => {
   assert.equal(sentMessages[1].id, 2);
 });
 
+test('BossCdpClient _sendRaw clears command timeout after matching response', async () => {
+  const originalSetTimeout = global.setTimeout;
+  const originalClearTimeout = global.clearTimeout;
+  const timeoutHandle = { type: 'command-timeout' };
+  let clearedHandle = null;
+
+  global.setTimeout = (_callback, ms) => {
+    assert.equal(ms, 15000);
+    return timeoutHandle;
+  };
+  global.clearTimeout = (handle) => {
+    clearedHandle = handle;
+  };
+
+  try {
+    const client = new BossCdpClient();
+    let sentMessage = null;
+    const connection = {
+      async send(message) {
+        sentMessage = JSON.parse(message);
+      },
+      async waitForMessage() {
+        return JSON.stringify({ id: sentMessage.id, result: {} });
+      }
+    };
+
+    await client._sendRaw(connection, 'Runtime.evaluate', {});
+  } finally {
+    global.setTimeout = originalSetTimeout;
+    global.clearTimeout = originalClearTimeout;
+  }
+
+  assert.equal(clearedHandle, timeoutHandle);
+});
+
 test('BossCdpClient dispatchMouseClick emits moved, pressed, and released events', async () => {
   const sentMessages = [];
   const replies = [];

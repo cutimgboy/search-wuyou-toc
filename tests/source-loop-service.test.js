@@ -640,16 +640,21 @@ test('SourceLoopService stops with boss_view_quota_exhausted reason when the det
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
 
+  let fakeNow = 0;
   const service = new SourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
     targetCount: 1,
     candidateDelayMin: 0,
-    candidateDelayMax: 0
+    candidateDelayMax: 0,
+    sleep: async (ms) => { fakeNow += Number(ms) || 0; },
+    now: () => fakeNow
   });
 
+  const startedAt = Date.now();
   const result = await service.run({ runId: 103, jobKey: '测试岗位_view_quota' });
+  const elapsedMs = Date.now() - startedAt;
 
   assert.equal(result.ok, false);
   // 核心:view reason 一路透传,不被兜底成 chat。
@@ -664,6 +669,7 @@ test('SourceLoopService stops with boss_view_quota_exhausted reason when the det
   assert.ok(blockedEvent);
   // 文案优先用弹层真实 dialogText,体现"查看"语义而非误导性的"沟通"。
   assert.match(blockedEvent.message, /查看/);
+  assert.ok(elapsedMs < 500, `quota popup unit test should use injected clock instead of waiting real 8s, took ${elapsedMs}ms`);
 });
 
 test('SourceLoopService stops the whole run when greet returns a BOSS risk verification block', async () => {

@@ -54,7 +54,8 @@ class SourceLoopService {
     projectRoot = path.resolve(__dirname, '..', '..'),
     diagnosticRoot = null,
     random = Math.random,
-    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    now = Date.now
   }) {
     this.bossCliRunner = bossCliRunner;
     this.agentService = agentService;
@@ -92,6 +93,7 @@ class SourceLoopService {
     this.diagnosticRoot = diagnosticRoot || path.join(projectRoot, 'tmp', 'diag');
     this.random = typeof random === 'function' ? random : Math.random;
     this.sleep = typeof sleep === 'function' ? sleep : ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.now = typeof now === 'function' ? now : Date.now;
   }
 
   async run({
@@ -1804,15 +1806,15 @@ class SourceLoopService {
   }
 
   async #waitForPopupOpen({ runId, runner, timeoutMs = 4000, pollIntervalMs = 200 }) {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
+    const deadline = this.now() + timeoutMs;
+    while (this.now() < deadline) {
       try {
         const state = await runner.inspectRecommendState({ runId });
         if (state?.ok && state.detailOpen) return true;
       } catch (_) {
         // transient — keep polling
       }
-      await new Promise((r) => setTimeout(r, buildJitteredPollDelay({ baseMs: pollIntervalMs })));
+      await this.sleep(buildJitteredPollDelay({ baseMs: pollIntervalMs }));
     }
     return false;
   }

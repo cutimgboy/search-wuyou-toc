@@ -11,6 +11,8 @@ const {
   evaluateRecommendFilters
 } = require('../src/services/followup-loop-service');
 
+const immediateSleep = async () => {};
+
 test('buildHumanizedInteractionDelay keeps zero-delay tests fast and adds non-uniform pauses in production ranges', () => {
   assert.equal(buildHumanizedInteractionDelay({ min: 0, max: 0, random: () => 0.5 }), 0);
 
@@ -553,6 +555,7 @@ test('inbox_drain 把 fullThreadQueue 截断到 maxThreads —— followup 模�
     llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0, threadDelayMax: 0
   });
+  const startedAt = Date.now();
   await drainService.run({
     runId: 9991, jobKey: 'owner_job', mode: 'inbox_drain', maxThreads: 10,
     inboxDrainContext: {
@@ -560,9 +563,11 @@ test('inbox_drain 把 fullThreadQueue 截断到 maxThreads —— followup 模�
       jobContextByJobKey: new Map([['job_face_master', { jobKey: 'job_face_master', jobName: '面点师傅', bossEncryptJobId: 'enc-job-1' }]])
     }
   });
+  const elapsedMs = Date.now() - startedAt;
   const drainFoundEvt = drainAgent.events.find((e) => e.eventType === 'followup_loop_threads_found');
   assert.ok(drainFoundEvt, 'drain 应记 threads_found');
   assert.equal(drainFoundEvt.payload.threadCount, 10, 'drain 模式 queue 必须截断到 maxThreads');
+  assert.ok(elapsedMs < 500, `threadDelay=0 unit test should not wait on virtual-list scroll fallback, took ${elapsedMs}ms`);
 });
 
 test('inbox_drain encryptJobId 不在 cache → skip + 记 inbox_drain_unknown_job_skipped', async () => {
@@ -639,7 +644,8 @@ test('inbox_drain 从 dataSources 过滤掉 unreadCount=0 的 thread', async () 
   const agentService = createMockAgentService();
   const service = new FollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator([]),
-    threadDelayMin: 0, threadDelayMax: 0
+    threadDelayMin: 0, threadDelayMax: 0,
+    sleep: immediateSleep
   });
 
   const result = await service.run({
@@ -665,7 +671,8 @@ test('inbox_drain 不跑 rechat 阶段(唯一与 followup 的区别)', async () 
   const agentService = createMockAgentService();
   const service = new FollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator([]),
-    threadDelayMin: 0, threadDelayMax: 0
+    threadDelayMin: 0, threadDelayMax: 0,
+    sleep: immediateSleep
   });
 
   await service.run({
@@ -2230,7 +2237,8 @@ test('FollowupLoopService mode=rechat enters rechat phase when unread list is em
     threadDelayMin: 0,
     threadDelayMax: 0,
     rechatActiveMinutesStart: 0,
-    rechatActiveMinutesEnd: 1440
+    rechatActiveMinutesEnd: 1440,
+    sleep: immediateSleep
   });
 
   const result = await service.run({
@@ -2271,7 +2279,8 @@ test('FollowupLoopService fails when job filter fails', async () => {
   const agentService = createMockAgentService();
   const service = new FollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
-    threadDelayMin: 0, threadDelayMax: 0
+    threadDelayMin: 0, threadDelayMax: 0,
+    sleep: immediateSleep
   });
 
   const result = await service.run({ runId: 308, jobKey: '面点师傅（B0038011）_8eca6cad' });
@@ -3170,7 +3179,8 @@ test('FollowupLoopService #failRun preserves filterDetails alongside auto-captur
 
   const service = new FollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
-    threadDelayMin: 0, threadDelayMax: 0
+    threadDelayMin: 0, threadDelayMax: 0,
+    sleep: immediateSleep
   });
 
   await service.run({ runId: 7778, jobKey: '面点师傅（B0038011）_8eca6cad' });
@@ -3437,7 +3447,8 @@ test('FollowupLoopService rechat skips BOSS resume/contact buttons when candidat
     threadDelayMin: 0,
     threadDelayMax: 0,
     rechatActiveMinutesStart: 0,
-    rechatActiveMinutesEnd: 1440
+    rechatActiveMinutesEnd: 1440,
+    sleep: immediateSleep
   });
 
   const result = await service.run({
@@ -3543,7 +3554,8 @@ test('FollowupLoopService rechat does not hard-block experience-only recommend_f
     threadDelayMin: 0,
     threadDelayMax: 0,
     rechatActiveMinutesStart: 0,
-    rechatActiveMinutesEnd: 1440
+    rechatActiveMinutesEnd: 1440,
+    sleep: immediateSleep
   });
 
   const result = await service.run({
@@ -3658,7 +3670,8 @@ test('FollowupLoopService 复聊阶段 C 层命中 → markCandidateUnfit chat_d
   const service = new FollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0,
-    rechatActiveMinutesStart: 0, rechatActiveMinutesEnd: 1440  // bypass active-hours gate
+    rechatActiveMinutesStart: 0, rechatActiveMinutesEnd: 1440,  // bypass active-hours gate
+    sleep: immediateSleep
   });
 
   const result = await service.run({ runId: 5004, jobKey: '面点师傅（B0038011）_rechat_c' });
