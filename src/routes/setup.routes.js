@@ -149,13 +149,20 @@ module.exports = function createSetupRouter({
       });
       const loginUrl = 'https://www.zhipin.com/web/user/';
       let loginNavigation = browserReady ? { browserReady } : null;
-      if (services.bossCliRunner?.bindTarget && services.bossCliRunner?.navigateTo) {
+      // 账号级 runner 路由:非默认账号端口≠9223,扫码页必须开在该账号自己的浏览器实例里,
+      // 不能用连默认 9223 的全局 runner。解析失败(无 manager/无实例)回退全局 runner(默认账号/单测零侵入)。
+      let accountRunner = services.bossCliRunner;
+      try {
+        const resolved = await services.agent?.browserInstanceManager?.resolveRunnerForAccount?.(accountId);
+        if (resolved) accountRunner = resolved;
+      } catch (_) { /* 回退全局 runner */ }
+      if (accountRunner?.bindTarget && accountRunner?.navigateTo) {
         // runId 固定 toc-boss-login(扫码引导专用);账号级浏览器隔离由 readiness 的 instance
-        // (profile/端点)承担,runner 侧账号路由属 B 阶段 resolveRunnerForAccount 职责。
+        // (profile/端点)+ 此处按账号解析的 runner(端点)共同承担。
         const runId = 'toc-boss-login';
         try {
-          await services.bossCliRunner.bindTarget({ runId, mode: 'login' });
-          loginNavigation = await services.bossCliRunner.navigateTo({
+          await accountRunner.bindTarget({ runId, mode: 'login' });
+          loginNavigation = await accountRunner.navigateTo({
             runId,
             url: loginUrl,
             force: true
