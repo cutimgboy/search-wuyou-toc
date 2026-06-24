@@ -409,31 +409,71 @@
     </div>
   </header>
 
-    <!-- ── BOSS 账号栏(上层 scope):点击只切换当前页面数据,不改变原有菜单结构 ── -->
-    <aside class="boss-account-rail" aria-label="BOSS 账号切换">
-      <button class="boss-rail-btn is-active is-running" type="button" title="销售岗账号 · 寻源中" aria-label="销售岗账号,寻源中">
-        <span class="avatar c2">销</span>
-        <span class="boss-rail-status" aria-hidden="true"></span>
+    <!-- ── BOSS 招聘号(上层 scope):切换当前查看的招聘账号,不改变左侧功能菜单 ── -->
+    <aside class="boss-account-rail" aria-label="BOSS 招聘账号切换">
+      <div class="boss-rail-heading">招聘号 <span class="boss-rail-num">4</span></div>
+
+      <button class="boss-rail-btn is-active is-running" type="button" aria-current="true" title="张敏 · 字节跳动 销售 · 寻源中 · 3 个职位" aria-label="张敏,字节跳动 销售,寻源中,3 个职位,当前选中">
+        <span class="boss-rail-avatar avatar c1" aria-hidden="true">张</span>
+        <span class="boss-rail-copy">
+          <span class="boss-rail-row">
+            <span class="boss-rail-name">张敏</span>
+            <span class="boss-rail-state"><i class="boss-dot" aria-hidden="true"></i>在跑</span>
+          </span>
+          <span class="boss-rail-row">
+            <span class="boss-rail-org">字节跳动 · 销售</span>
+            <span class="boss-rail-jobs">3 职位</span>
+          </span>
+        </span>
       </button>
-      <button class="boss-rail-btn is-running" type="button" title="技术岗账号 · 寻源中" aria-label="技术岗账号,寻源中">
-        <span class="avatar c3">技</span>
-        <span class="boss-rail-status" aria-hidden="true"></span>
-        <span class="boss-rail-count" aria-label="2 个新候选人">2</span>
+
+      <button class="boss-rail-btn is-running" type="button" title="李伟 · 字节跳动 技术 · 寻源中 · 2 个职位" aria-label="李伟,字节跳动 技术,寻源中,2 个职位">
+        <span class="boss-rail-avatar avatar c3" aria-hidden="true">李</span>
+        <span class="boss-rail-copy">
+          <span class="boss-rail-row">
+            <span class="boss-rail-name">李伟</span>
+            <span class="boss-rail-state"><i class="boss-dot" aria-hidden="true"></i>在跑</span>
+          </span>
+          <span class="boss-rail-row">
+            <span class="boss-rail-org">字节跳动 · 技术</span>
+            <span class="boss-rail-jobs">2 职位</span>
+          </span>
+        </span>
       </button>
-      <button class="boss-rail-btn" type="button" title="财务岗账号 · 空闲" aria-label="财务岗账号,空闲">
-        <span class="avatar c5">财</span>
-        <span class="boss-rail-status" aria-hidden="true"></span>
+
+      <button class="boss-rail-btn" type="button" title="王芳 · 美团 财务 · 空闲 · 2 个职位" aria-label="王芳,美团 财务,空闲,2 个职位">
+        <span class="boss-rail-avatar avatar c2" aria-hidden="true">王</span>
+        <span class="boss-rail-copy">
+          <span class="boss-rail-row">
+            <span class="boss-rail-name">王芳</span>
+            <span class="boss-rail-state"><i class="boss-dot" aria-hidden="true"></i>空闲</span>
+          </span>
+          <span class="boss-rail-row">
+            <span class="boss-rail-org">美团 · 财务</span>
+            <span class="boss-rail-jobs">2 职位</span>
+          </span>
+        </span>
       </button>
-      <button class="boss-rail-btn is-error" type="button" title="运营岗账号 · 需重新登录" aria-label="运营岗账号,需重新登录">
-        <span class="avatar c4">运</span>
-        <span class="boss-rail-status" aria-hidden="true"></span>
-        <span class="boss-rail-count" aria-label="需要处理">!</span>
+
+      <button class="boss-rail-btn is-error" type="button" title="赵强 · 美团 运营 · 需重新登录 · 3 个职位" aria-label="赵强,美团 运营,需重新登录,3 个职位">
+        <span class="boss-rail-avatar avatar c4" aria-hidden="true">赵</span>
+        <span class="boss-rail-copy">
+          <span class="boss-rail-row">
+            <span class="boss-rail-name">赵强</span>
+            <span class="boss-rail-state"><i class="boss-dot" aria-hidden="true"></i>需登录</span>
+          </span>
+          <span class="boss-rail-row">
+            <span class="boss-rail-org">美团 · 运营</span>
+            <span class="boss-rail-jobs">3 职位</span>
+          </span>
+        </span>
       </button>
+
       <div class="boss-rail-sep" aria-hidden="true"></div>
-      <button class="boss-rail-btn" type="button" title="添加 BOSS 账号" aria-label="添加 BOSS 账号">
-        <span class="avatar c6">+</span>
+      <button class="boss-rail-btn boss-rail-add" type="button" title="添加 BOSS 招聘号" aria-label="添加 BOSS 招聘号">
+        <span class="boss-rail-addicon" aria-hidden="true">+</span>
+        <span class="boss-rail-name">添加招聘号</span>
       </button>
-      <div class="boss-rail-tip">账号并行运行</div>
     </aside>
 
 
