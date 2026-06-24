@@ -369,7 +369,7 @@ p  { margin: 0; }
 
 /* ── BOSS account rail — upper-level account scope switcher ────────────── */
 .app.with-boss-rail {
-  grid-template-columns: 192px var(--sidebar-w) 1fr;
+  grid-template-columns: 72px var(--sidebar-w) minmax(0, 1fr);
   grid-template-areas:
     "titlebar titlebar titlebar"
     "bossrail sidebar main";
@@ -377,33 +377,37 @@ p  { margin: 0; }
 
 .boss-account-rail {
   grid-area: bossrail;
-  background: var(--surface-2);
+  background: color-mix(in srgb, var(--bg-sunken) 82%, var(--surface));
   border-right: 1px solid var(--border);
   padding: var(--space-3) var(--space-2) var(--space-2);
   display: flex;
   flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
+  align-items: center;
+  gap: var(--space-2);
   overflow-y: auto;
 }
 
-/* heading — 区段标签 + 账号数药丸 */
+/* compact heading — the rail names the scope, but does not compete with nav */
 .boss-rail-heading {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-2) var(--space-2);
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-announce);
+  justify-content: center;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0;
+  font-size: 10px;
+  font-weight: var(--weight-emphasis);
   color: var(--meta);
-  letter-spacing: 0.06em;
+  letter-spacing: 0.02em;
 }
 .boss-rail-num {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-width: 16px;
-  height: 15px;
+  height: 16px;
   padding: 0 5px;
   border-radius: var(--radius-pill);
   background: var(--surface-active);
@@ -413,17 +417,18 @@ p  { margin: 0; }
   letter-spacing: 0;
 }
 
-/* account button — 真人身份卡:头像 + 双行(姓名/状态 · 公司岗位/职位数) */
+/* account button — compact scope rail; details live in the page header */
 .boss-rail-btn {
   position: relative;
-  width: 100%;
-  padding: var(--space-2);
-  border-radius: var(--radius-md);
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 14px;
   border: 1px solid transparent;
   background: transparent;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  justify-content: center;
   cursor: pointer;
   color: inherit;
   text-align: left;
@@ -436,129 +441,110 @@ p  { margin: 0; }
 .boss-rail-btn:active { transform: translateY(0.5px); }
 .boss-rail-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .boss-rail-btn.is-active {
-  background: var(--surface);
-  border-color: var(--border-strong);
-  box-shadow: var(--shadow-xs);
+  background: var(--accent-weak);
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
 }
-/* selected — 左缘蓝条,强调"当前 scope" */
 .boss-rail-btn.is-active::before {
   content: "";
   position: absolute;
-  left: -1px;
+  left: -9px;
   top: 50%;
   transform: translateY(-50%);
   width: 3px;
-  height: 22px;
+  height: 26px;
   border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
   background: var(--accent);
 }
-
-/* avatar — 圆形真人头像位(原型用姓名首字占位;接入时把内容替换为 <img>) */
-.boss-account-rail .boss-rail-avatar {
-  width: 30px;
-  height: 30px;
+.boss-rail-btn::after {
+  content: "";
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
-  font-size: var(--text-sm);
+  border: 2px solid color-mix(in srgb, var(--bg-sunken) 82%, var(--surface));
+  background: var(--meta);
+}
+.boss-rail-btn.is-running::after { background: var(--success-fill); }
+.boss-rail-btn.is-error::after { background: var(--danger-fill); }
+
+.boss-account-rail .boss-rail-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+  font-size: var(--text-base);
   font-weight: var(--weight-announce);
   flex-shrink: 0;
 }
+.boss-rail-btn.is-active .boss-rail-avatar { box-shadow: inset 0 0 0 1px rgba(255,255,255,0.55); }
+.boss-rail-btn.is-error .boss-rail-avatar { box-shadow: 0 0 0 2px var(--danger-weak); }
 
-.boss-rail-copy {
-  min-width: 0;
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.boss-rail-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-1);
-  min-width: 0;
-}
-.boss-rail-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-emphasis);
-  color: var(--fg);
-  letter-spacing: -0.005em;
-}
-.boss-rail-org {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-2xs);
-  color: var(--muted);
-  min-width: 0;
-}
-.boss-rail-jobs {
-  flex-shrink: 0;
-  font-size: var(--text-2xs);
-  color: var(--meta);
-  font-variant-numeric: tabular-nums;
-}
+/* keep the semantic copy in DOM for titles/ARIA, but remove list density */
+.boss-rail-copy,
+.boss-rail-row,
+.boss-rail-name,
+.boss-rail-org,
+.boss-rail-jobs,
+.boss-rail-state,
+.boss-dot { display: none; }
 
-/* status — 在跑(绿) / 空闲(空心灰) / 需登录(红,醒目) */
-.boss-rail-state {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--text-2xs);
-  color: var(--meta);
-}
-.boss-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: transparent;
-  border: 1.5px solid var(--meta);
-  flex-shrink: 0;
-}
-.boss-rail-btn.is-running .boss-rail-state { color: var(--success); }
-.boss-rail-btn.is-running .boss-dot {
-  background: var(--success-fill);
-  border-color: var(--success-fill);
-  box-shadow: 0 0 0 3px var(--success-weak);
-}
-.boss-rail-btn.is-error .boss-rail-state {
-  color: var(--danger);
-  font-weight: var(--weight-emphasis);
-}
-.boss-rail-btn.is-error .boss-dot {
-  background: var(--danger-fill);
-  border-color: var(--danger-fill);
-  box-shadow: 0 0 0 3px var(--danger-weak);
-}
-/* 异常账号:头像红环,让它从列表里跳出来 */
-.boss-rail-btn.is-error .boss-rail-avatar {
-  box-shadow: 0 0 0 1.5px var(--surface-2), 0 0 0 3px var(--danger-fill);
-}
-
-/* divider + add */
-.boss-rail-sep { border-top: 1px solid var(--border); margin: var(--space-2) var(--space-1); }
+.boss-rail-sep { width: 40px; border-top: 1px solid var(--border); margin: var(--space-1) 0; }
 .boss-rail-add { color: var(--muted); }
 .boss-rail-addicon {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
   border: 1px dashed var(--border-strong);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 17px;
+  font-size: 18px;
   line-height: 1;
   color: var(--muted);
   flex-shrink: 0;
   transition: border-color var(--motion-fast) var(--ease-standard),
-              color var(--motion-fast) var(--ease-standard);
+              color var(--motion-fast) var(--ease-standard),
+              background-color var(--motion-fast) var(--ease-standard);
 }
-.boss-rail-add .boss-rail-name { color: var(--muted); font-weight: var(--weight-emphasis); }
-.boss-rail-add:hover .boss-rail-addicon { border-color: var(--accent); color: var(--accent-text); }
-.boss-rail-add:hover .boss-rail-name { color: var(--fg-2); }
+.boss-rail-add:hover .boss-rail-addicon { border-color: var(--accent); color: var(--accent-text); background: var(--surface); }
+
+/* page header scope chip — current招聘号详情 lives with the content it scopes */
+.account-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 360px;
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-emphasis);
+  box-shadow: var(--shadow-xs);
+  white-space: nowrap;
+  margin-left: auto;
+}
+.account-scope + .page-actions { margin-left: 0; }
+.account-scope .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success-fill);
+  box-shadow: 0 0 0 3px var(--success-weak);
+  flex-shrink: 0;
+}
+.account-scope .scope-main {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.account-scope .scope-meta {
+  color: var(--muted);
+  font-weight: var(--weight-read);
+}
+.account-scope .scope-caret { color: var(--meta); margin-left: -2px; }
 
 /* legacy no-ops — 旧标记若残留也不破版 */
 .boss-rail-count,
