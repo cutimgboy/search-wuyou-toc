@@ -499,7 +499,7 @@ async function clickRecommendGreet({
       cdpClient,
       targetId,
       urlPrefix,
-      expression: TOP_PAGE_AUTH_PROBE_SNIPPET_JSON
+      expression: `JSON.stringify(${TOP_PAGE_AUTH_PROBE_SNIPPET})`
     });
     if (riskProbe && (riskProbe.onLogin || riskProbe.onSafe || riskProbe.onSafeModal)) {
       return {
@@ -2036,12 +2036,27 @@ function buildDomClickRecommendFilterConfirmExpr() {
         return (text === '确定' || text === '确认') && b.offsetWidth > 0 && b.offsetHeight > 0;
       });
       if (!confirm) return JSON.stringify({ ok: false, reason: 'recommend_filter_confirm_btn_not_found' });
-      confirm.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true, view: recDoc.defaultView }));
-      confirm.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, view: recDoc.defaultView }));
-      confirm.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: recDoc.defaultView, button: 0 }));
-      confirm.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: recDoc.defaultView, button: 0 }));
-      confirm.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: recDoc.defaultView, button: 0 }));
-      confirm.click();
+      const view = recDoc.defaultView || window;
+      const rect = confirm.getBoundingClientRect();
+      const clientX = Math.round(rect.left + rect.width / 2);
+      const clientY = Math.round(rect.top + rect.height / 2);
+      const screenOffsetX = Number.isFinite(view.screenX) ? view.screenX : 0;
+      const screenOffsetY = Number.isFinite(view.screenY) ? view.screenY : 0;
+      const baseMouseEvent = {
+        bubbles: true,
+        cancelable: true,
+        view,
+        button: 0,
+        clientX,
+        clientY,
+        screenX: Math.round(screenOffsetX + clientX),
+        screenY: Math.round(screenOffsetY + clientY)
+      };
+      confirm.dispatchEvent(new MouseEvent('mouseover', baseMouseEvent));
+      confirm.dispatchEvent(new MouseEvent('mousemove', baseMouseEvent));
+      confirm.dispatchEvent(new MouseEvent('mousedown', baseMouseEvent));
+      confirm.dispatchEvent(new MouseEvent('mouseup', baseMouseEvent));
+      confirm.dispatchEvent(new MouseEvent('click', baseMouseEvent));
       return JSON.stringify({ ok: true, clicked: true });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'recommend_filter_confirm_dom_click_error:' + (err && err.message || String(err)) });

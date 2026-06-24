@@ -185,6 +185,7 @@ test('applyRecommendFilters verifies the confirm click collapses the filter pane
 
 test('applyRecommendFilters throws and closes panel when confirm click is not verified', async () => {
   const clicks = [];
+  let domClickExpression = '';
   const panelStates = [
     { ok: true, expanded: true },
     { ok: true, expanded: true }
@@ -205,6 +206,7 @@ test('applyRecommendFilters throws and closes panel when confirm click is not ve
       } else if (expression.includes('recommend_filter_panel_state_error')) {
         payload = panelStates.shift();
       } else if (expression.includes('recommend_filter_confirm_dom_click_error')) {
+        domClickExpression = expression;
         payload = { ok: true, clicked: true };
       } else {
         throw new Error(`unexpected expression: ${expression.slice(0, 120)}`);
@@ -226,6 +228,9 @@ test('applyRecommendFilters throws and closes panel when confirm click is not ve
   );
 
   assert.deepEqual(clicks.at(-1), { targetId: 'target-1', urlPrefix: undefined, x: 88, y: 44 });
+  assert.match(domClickExpression, /clientX/);
+  assert.match(domClickExpression, /screenX/);
+  assert.doesNotMatch(domClickExpression, /confirm\.click\(\)/);
 });
 
 test('clickRecommendCard recomputes card coordinates after scroll settle before clicking', async () => {
@@ -766,6 +771,64 @@ test('clickRecommendGreet no longer reports success when post-click state stays 
   assert.equal(result.quotaExhausted, false);
   assert.equal(result.reason, 'boss_recommend_greet_result_pending');
   assert.ok(elapsedMs < 500, `pending-state unit test should not wait for production 10s polling window, took ${elapsedMs}ms`);
+});
+
+test('clickRecommendGreet returns riskBlocked when timeout probe sees safety verification', async () => {
+  const dispatchCalls = [];
+  const evaluateResponses = [
+    { type: 'string', value: JSON.stringify({ ok: true, blocked: false }) },
+    {
+      type: 'string',
+      value: JSON.stringify({
+        ok: true,
+        x: 280,
+        y: 320,
+        width: 100,
+        height: 40,
+        buttonText: '打招呼',
+        alreadyChatting: false
+      })
+    },
+    { type: 'string', value: JSON.stringify({ ok: true, blocked: false }) },
+    {
+      type: 'object',
+      value: {
+        href: 'https://www.zhipin.com/web/passport/zp/verify.html',
+        title: '安全验证',
+        onLogin: false,
+        onSafe: true,
+        onSafeModal: true,
+        readyState: 'complete'
+      }
+    }
+  ];
+
+  const cdpClient = {
+    evaluate: async ({ expression }) => {
+      const response = evaluateResponses.shift();
+      if (response?.type === 'object' && expression.includes('JSON.stringify')) {
+        return { type: 'string', value: JSON.stringify(response.value) };
+      }
+      return response;
+    },
+    sendCommand: async () => {},
+    dispatchMouseClick: async (payload) => {
+      dispatchCalls.push(payload);
+    }
+  };
+
+  const result = await withImmediateTimers(() => clickRecommendGreet({
+    cdpClient,
+    targetId: 'target-1',
+    settleTimeoutMs: 0,
+    pollDelay: async () => {}
+  }));
+
+  assert.equal(dispatchCalls.length, 1);
+  assert.equal(result.greeted, false);
+  assert.equal(result.quotaExhausted, false);
+  assert.equal(result.riskBlocked, true);
+  assert.equal(result.reason, 'boss_risk_verify_blocked');
 });
 
 test('clickRecommendGreet jitters click coordinates inside the greet button instead of fixed center', async () => {
