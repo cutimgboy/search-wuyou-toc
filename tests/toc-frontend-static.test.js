@@ -565,6 +565,16 @@ test('TOC candidates filters and data export mode render from real backend candi
   assert.ok(candidatesSection.includes('capture: true'));
 });
 
+test('TOC candidates data table displays 主搜/主投 candidate source from backend fields', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const candidatesSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidates'), apiScript.indexOf('function selectedCandidateIds'));
+
+  assert.ok(candidatesSection.includes('function candidateSourceLabel'));
+  assert.ok(candidatesSection.includes("candidate_source_type"));
+  assert.ok(candidatesSection.includes("主搜/主投"));
+  assert.ok(candidatesSection.includes("candidateSourceLabel(c)"));
+});
+
 test('TOC candidates page export saves Excel through the local backend and keeps browser download as fallback', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
 

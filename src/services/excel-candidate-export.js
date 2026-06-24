@@ -17,6 +17,13 @@ const GUARD_LABEL = {
   unsuitable: '不合适'
 };
 
+const CANDIDATE_SOURCE_LABEL = {
+  search: '主搜',
+  inbound: '主投',
+  both: '双向',
+  unknown: '未识别'
+};
+
 const NEXT_STEP_LABEL = {
   tagFilter: 'B 层 标签初筛',
   resumeKeyword: 'C 层 关键词',
@@ -51,6 +58,7 @@ function buildColumns(includeHrName) {
     { header: '获得简历时间', key: 'resume_received_at' },
     { header: '索简历次数', key: 'resume_request_count' },
     { header: '风险标记', key: 'guard_status' },
+    { header: '主搜/主投', key: 'candidate_source_type' },
     { header: '下一步来源', key: 'next_step' },
     { header: '来源时段', key: 'source_slot' }
   ];
@@ -75,6 +83,11 @@ function formatLifecycle(value) {
 function formatGuard(value) {
   if (!value) return '';
   return GUARD_LABEL[value] || value;
+}
+
+function formatCandidateSource(value) {
+  if (!value) return CANDIDATE_SOURCE_LABEL.unknown;
+  return CANDIDATE_SOURCE_LABEL[value] || value;
 }
 
 function deriveNextStepKey(record) {
@@ -145,6 +158,7 @@ function recordToRow(record, includeHrName, timezone) {
     resume_received_at: formatDateTime(record.resume_received_at, timezone),
     resume_request_count: record.resume_request_count ?? 0,
     guard_status: formatGuard(record.guard_status),
+    candidate_source_type: formatCandidateSource(record.candidate_source_type),
     next_step: formatNextStep(record),
     source_slot: formatSourceSlot(record)
   };

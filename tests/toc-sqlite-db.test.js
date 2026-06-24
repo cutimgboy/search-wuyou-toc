@@ -278,6 +278,26 @@ test('ensureDatabaseSchema delegates to the toC SQLite schema for sqlite pools',
   }
 });
 
+test('toC SQLite schema indexes run event candidate lookup for source type derivation', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+
+  try {
+    await ensureDatabaseSchema(pool);
+    const result = await pool.query(`
+      select sql
+      from sqlite_master
+      where type = 'index'
+        and name = 'sourcing_run_events_candidate_lookup_idx'
+    `);
+
+    assert.equal(result.rows.length, 1);
+    assert.match(result.rows[0].sql, /json_extract\(payload, '\$\.bossEncryptGeekId'\)/);
+    assert.match(result.rows[0].sql, /json_extract\(payload, '\$\.jobKey'\)/);
+  } finally {
+    await pool.end();
+  }
+});
+
 test('Express app can boot against a toC SQLite pool without PgStore', async () => {
   const pool = createSqlitePool('sqlite::memory:');
 

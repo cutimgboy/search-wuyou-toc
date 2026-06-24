@@ -1807,6 +1807,14 @@
     return statusLabel(candidate.lifecycle_status || candidateStage(candidate));
   }
 
+  function candidateSourceLabel(candidate) {
+    const type = String(candidate.candidate_source_type || '').toLowerCase();
+    if (type === 'search') return '主搜';
+    if (type === 'inbound') return '主投';
+    if (type === 'both') return '双向';
+    return '未识别';
+  }
+
   function candidateGroupLabelHtml(text, count, priority, total) {
     const countText = total != null && total > count ? `本页 ${count} · 共 ${total}` : String(count);
     return `<div class="group-label${priority ? ' is-priority' : ''}" role="row" aria-hidden="true">${priority ? '<span class="gl-dot"></span>' : ''}<span>${text}</span><span class="gl-count">${countText}</span></div>`;
@@ -1988,6 +1996,7 @@
         <td>${formatDate(c.resume_received_at)}</td>
         <td>${Number(c.resume_request_count || 0)}</td>
         <td><span class="badge ${guard === 'active' ? 'badge-success' : 'badge-warning'}">${html(guard === 'active' ? '正常跟进' : statusLabel(guard))}</span></td>
+        <td>${html(candidateSourceLabel(c))}</td>
         <td>${html(candidateRecentStatus(c))}</td>
         <td>${html(slot)}</td>
         <td><a class="btn btn-soft btn-sm" href="${candidateHref(c)}">查看</a></td>
@@ -1995,7 +2004,7 @@
     }).join('');
     return `<table><thead><tr>
       <th><label class="checkbox" title="全选本页"><input type="checkbox" id="head-master" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg></span></label></th>
-      <th>候选人 / Geek ID</th><th>当前岗位</th><th>年龄</th><th>最高学历</th><th>工作经验</th><th>期望城市</th><th>流程阶段</th><th>电话</th><th>微信</th><th>入库时间</th><th>最近互动时间</th><th>获得简历时间</th><th>索简历次数</th><th>风险标记</th><th>下一步来源</th><th>来源时段</th><th>操作</th>
+      <th>候选人 / Geek ID</th><th>当前岗位</th><th>年龄</th><th>最高学历</th><th>工作经验</th><th>期望城市</th><th>流程阶段</th><th>电话</th><th>微信</th><th>入库时间</th><th>最近互动时间</th><th>获得简历时间</th><th>索简历次数</th><th>风险标记</th><th>主搜/主投</th><th>下一步来源</th><th>来源时段</th><th>操作</th>
     </tr></thead><tbody>${rows}</tbody></table>`;
   }
 

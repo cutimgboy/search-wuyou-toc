@@ -22,6 +22,8 @@ const SAMPLE_RECORD = {
   resume_received_at: '2026-05-19T08:45:00.000Z',
   resume_request_count: 2,
   guard_status: 'active',
+  candidate_source_type: 'search',
+  candidate_source_basis: 'source_run',
   plan_slot_type: 'greeting',
   plan_slot_start_minute: 480,
   plan_slot_end_minute: 600,
@@ -101,8 +103,8 @@ test('null / undefined / missing fields render as empty string (not "-" / "null"
   assert.ok(isEmpty(row.getCell(12).value));
   assert.ok(isEmpty(row.getCell(13).value));
   assert.ok(isEmpty(row.getCell(14).value));
-  // 来源时段 (col 18)
-  assert.ok(isEmpty(row.getCell(18).value));
+  // 来源时段 (col 19)
+  assert.ok(isEmpty(row.getCell(19).value));
   // resume_request_count = 0 stays as 0, not blank
   assert.equal(row.getCell(15).value, 0);
 });
@@ -143,6 +145,7 @@ test('data row carries every visible field intact and in order', async () => {
     '2026/5/19 16:45:00',           // resume_received_at
     2,
     '正常',                         // guard_status localized
+    '主搜',                         // candidate_source_type localized
     'Plan 调度',                    // next_step derivation for responded
     '打招呼 08:00-10:00'            // source_slot: typeLabel + minutes range
   ]);
@@ -172,6 +175,7 @@ test('header row matches list-page column order (non-admin)', async () => {
     '获得简历时间',
     '索简历次数',
     '风险标记',
+    '主搜/主投',
     '下一步来源',
     '来源时段'
   ]);

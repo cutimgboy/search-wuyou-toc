@@ -370,6 +370,15 @@ create index if not exists candidate_attachments_jc_idx
 -- 现有 sourcing_run_events_run_idx 中间夹 sequence 列隔断了 id 范围扫与有序消除,新建 (run_id,id) 修复
 create index if not exists sourcing_run_events_run_id_idx
   on sourcing_run_events (run_id, id);
+-- 候选人来源派生字段会按 event_type + payload 内候选人/job 反查 run event;
+-- 没有表达式索引时列表页会对每个候选人重复扫 sourcing_run_events。
+create index if not exists sourcing_run_events_candidate_lookup_idx
+  on sourcing_run_events (
+    event_type,
+    json_extract(payload, '$.bossEncryptGeekId'),
+    json_extract(payload, '$.jobKey'),
+    run_id
+  );
 -- plan_slot_runs 此前无任何二级索引:每 tick 调度轮询 findSlotRunForDate
 -- (where slot_id=? and run_date=? order by id desc limit 1)+ slot CASCADE 反查
 create index if not exists plan_slot_runs_slot_date_idx

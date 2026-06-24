@@ -123,12 +123,113 @@ test('CandidateService SQLite lists candidates with filters and pagination', asy
   });
 });
 
+test('CandidateService SQLite derives candidate source type as 主搜/主投/双向/未识别', async () => {
+  await withSeededCandidates(async ({ pool, candidates }) => {
+    const job = await pool.query("select id from jobs where job_key = 'boss:job-a'");
+    const jobId = job.rows[0].id;
+    await pool.query(
+      "insert into sourcing_runs (id, run_key, job_id, mode, status) values (101, 'run-source', $1, 'source', 'completed')",
+      [jobId]
+    );
+    await pool.query(
+      "insert into sourcing_runs (id, run_key, job_id, mode, status) values (102, 'run-inbox', $1, 'inbox_drain', 'completed')",
+      [jobId]
+    );
+
+    await pool.query("update job_candidates set source_run_id = 101 where id = $1", [1]);
+    await pool.query("update job_candidates set source_run_id = 102, workflow_metadata = $2 where id = $1", [2, { source: 'deterministic_followup_loop' }]);
+
+    await pool.query(
+      "insert into people (boss_encrypt_geek_id, name, city, profile_metadata) values ('geek-3', '王五', '杭州', '{}')"
+    );
+    await pool.query(
+      `
+        insert into job_candidates (job_id, person_id, lifecycle_status, source_run_id, workflow_metadata)
+        select j.id, p.id, 'skipped', 101, '{}'
+        from jobs j, people p
+        where j.boss_encrypt_job_id = 'job-a' and p.boss_encrypt_geek_id = 'geek-3'
+      `
+    );
+    const both = await pool.query("select id from job_candidates where person_id = (select id from people where boss_encrypt_geek_id = 'geek-3')");
+    await pool.query(
+      'insert into candidate_messages (job_candidate_id, boss_message_id, direction, content_text, sent_at, raw_payload) values ($1, $2, $3, $4, $5, $6)',
+      [both.rows[0].id, 'm-both-1', 'inbound', '我主动投过来了', '2026-06-03T09:01:00.000Z', { source: 'followup_visible_thread_sync' }]
+    );
+    await pool.query(
+      "insert into people (boss_encrypt_geek_id, name, city, profile_metadata) values ('geek-6', '孙八', '苏州', '{}')"
+    );
+    await pool.query(
+      `
+        insert into job_candidates (job_id, person_id, lifecycle_status, source_run_id, workflow_metadata)
+        select j.id, p.id, 'greeted', 101, '{}'
+        from jobs j, people p
+        where j.boss_encrypt_job_id = 'job-a' and p.boss_encrypt_geek_id = 'geek-6'
+      `
+    );
+    const searchGreeted = await pool.query("select id from job_candidates where person_id = (select id from people where boss_encrypt_geek_id = 'geek-6')");
+    await pool.query(
+      'insert into candidate_actions (job_candidate_id, action_type, dedupe_key, payload) values ($1, $2, $3, $4)',
+      [searchGreeted.rows[0].id, 'greet_sent', 'greet-geek-6', { source: 'source_loop' }]
+    );
+    await pool.query(
+      'insert into candidate_messages (job_candidate_id, boss_message_id, direction, content_text, sent_at, raw_payload) values ($1, $2, $3, $4, $5, $6)',
+      [searchGreeted.rows[0].id, 'm-greeted-1', 'inbound', '收到', '2026-06-05T09:01:00.000Z', { source: 'followup_visible_thread_sync' }]
+    );
+
+    await pool.query(
+      "insert into people (boss_encrypt_geek_id, name, city, profile_metadata) values ('geek-4', '赵六', '深圳', '{}')"
+    );
+    await pool.query(
+      `
+        insert into job_candidates (job_id, person_id, lifecycle_status, workflow_metadata)
+        select j.id, p.id, 'discovered', '{}'
+        from jobs j, people p
+        where j.boss_encrypt_job_id = 'job-a' and p.boss_encrypt_geek_id = 'geek-4'
+      `
+    );
+    await pool.query(
+      "insert into people (boss_encrypt_geek_id, name, city, profile_metadata) values ('geek-5', '钱七', '广州', '{}')"
+    );
+    await pool.query(
+      `
+        insert into job_candidates (job_id, person_id, lifecycle_status, workflow_metadata)
+        select j.id, p.id, 'responded', '{}'
+        from jobs j, people p
+        where j.boss_encrypt_job_id = 'job-a' and p.boss_encrypt_geek_id = 'geek-5'
+      `
+    );
+    const conversationOnlyTouch = await pool.query("select id from job_candidates where person_id = (select id from people where boss_encrypt_geek_id = 'geek-5')");
+    await pool.query(
+      'insert into candidate_messages (job_candidate_id, boss_message_id, direction, content_text, sent_at, raw_payload) values ($1, $2, $3, $4, $5, $6)',
+      [conversationOnlyTouch.rows[0].id, 'm-touch-1', 'inbound', '沟通页同步到的历史消息', '2026-06-04T09:01:00.000Z', { source: 'followup_visible_thread_sync' }]
+    );
+
+    const result = await candidates.listCandidates({ page: 1, pageSize: 10 });
+    const byName = new Map(result.items.map((item) => [item.name, item]));
+
+    assert.equal(byName.get('张三').candidate_source_type, 'search');
+    assert.equal(byName.get('张三').candidate_source_basis, 'source_run');
+    assert.equal(byName.get('李四').candidate_source_type, 'inbound');
+    assert.equal(byName.get('李四').candidate_source_basis, 'conversation_created');
+    assert.equal(byName.get('王五').candidate_source_type, 'both');
+    assert.equal(byName.get('王五').candidate_source_basis, 'source_and_conversation');
+    assert.equal(byName.get('孙八').candidate_source_type, 'search');
+    assert.equal(byName.get('孙八').candidate_source_basis, 'source_run');
+    assert.equal(byName.get('赵六').candidate_source_type, 'unknown');
+    assert.equal(byName.get('赵六').candidate_source_basis, 'no_source_signal');
+    assert.equal(byName.get('钱七').candidate_source_type, 'unknown');
+    assert.equal(byName.get('钱七').candidate_source_basis, 'no_source_signal');
+  });
+});
+
 test('CandidateService SQLite returns detail timeline data', async () => {
   await withSeededCandidates(async ({ candidates, candidateId }) => {
     const detail = await candidates.getCandidateDetail(candidateId);
 
     assert.equal(detail.name, '张三');
     assert.equal(detail.job_key, 'boss:job-a');
+    assert.equal(detail.candidate_source_type, 'unknown');
+    assert.equal(detail.candidate_source_basis, 'no_source_signal');
     assert.equal(detail.messages.length, 1);
     assert.equal(detail.messages[0].content_text, '你好，我有兴趣');
     assert.equal(detail.actions.length, 1);
@@ -147,6 +248,8 @@ test('CandidateService SQLite lists candidates for Excel export', async () => {
     assert.equal(records[0].job_name, 'Node.js 工程师');
     assert.equal(records[0].age, 29);
     assert.equal(records[0].resume_state, 'downloaded');
+    assert.equal(records[0].candidate_source_type, 'unknown');
+    assert.equal(records[0].candidate_source_basis, 'no_source_signal');
     assert.equal(records[1].name, '李四');
   });
 });
