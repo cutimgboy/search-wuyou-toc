@@ -575,7 +575,7 @@ class FollowupLoopService {
           await runner.scrollChatListToUid({ runId, encryptUid: queuedThread.encryptUid });
           if (this.#isHumanActionJitterEnabled()) {
             await this.#sleepHumanizedAction({ minMs: 450, maxMs: 1400 });
-          } else {
+          } else if (this.#shouldUseScrollSettleDelay()) {
             await this.sleep(800);
           }
         } catch (_) {
@@ -764,6 +764,10 @@ class FollowupLoopService {
     // 独立显式开关,不再耦合 threadDelay 阈值:调小 LOOP_DELAY_MAX 提速时不会再一次性
     // 静默关闭点行前后/滚动/阅读的全部人性化停顿(那会让 drain 退化成无停顿高频连点)。
     return this.humanizeJitterEnabled;
+  }
+
+  #shouldUseScrollSettleDelay() {
+    return Math.max(Number(this.threadDelayMin) || 0, Number(this.threadDelayMax) || 0) > 0;
   }
 
   // 复聊日上限的个体确定性抖动:实际上限 = base*(1 - unit*ratio),unit 按 (deviceEntropy,
@@ -1713,7 +1717,7 @@ class FollowupLoopService {
       if (queuedThread.encryptUid && typeof runner.scrollChatListToUid === 'function') {
         try {
           await runner.scrollChatListToUid({ runId, encryptUid: queuedThread.encryptUid });
-          await this.sleep(800);
+          if (this.#shouldUseScrollSettleDelay()) await this.sleep(800);
         } catch (_) {
           // scroll failed — the row may already be visible
         }

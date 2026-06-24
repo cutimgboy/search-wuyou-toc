@@ -752,15 +752,20 @@ test('clickRecommendGreet no longer reports success when post-click state stays 
     }
   };
 
+  const startedAt = Date.now();
   const result = await clickRecommendGreet({
     cdpClient,
-    targetId: 'target-1'
+    targetId: 'target-1',
+    settleTimeoutMs: 1,
+    pollDelay: async () => {}
   });
+  const elapsedMs = Date.now() - startedAt;
 
   assert.equal(dispatchCalls.length, 1);
   assert.equal(result.greeted, false);
   assert.equal(result.quotaExhausted, false);
   assert.equal(result.reason, 'boss_recommend_greet_result_pending');
+  assert.ok(elapsedMs < 500, `pending-state unit test should not wait for production 10s polling window, took ${elapsedMs}ms`);
 });
 
 test('clickRecommendGreet jitters click coordinates inside the greet button instead of fixed center', async () => {
@@ -914,7 +919,7 @@ test('inspectRecommendDetail returns current detail summary from nested resume i
   assert.match(cdpCalls[0].expression, /encrypt-geek-id/);
 });
 
-test('sendChatMessage uses native insert text and verifies the outbound message appears', async () => {
+test('sendChatMessage uses native insert text and verifies the outbound message appears', async () => withImmediateTimers(async () => {
   const evaluateResponses = [
     { ok: true, messages: [{ from: 'other', text: '您好', time: '10:00', type: 'text' }], total: 1 },
     { ok: true, tagName: 'DIV' },
@@ -958,9 +963,9 @@ test('sendChatMessage uses native insert text and verifies the outbound message 
   // BOSS 服务器不接收 keystroke 流，客户端 SDK 只检查 input 事件是否触发，
   // 一次 Input.insertText 已经触发一次真实 input 事件足够。
   assert.deepEqual(cdpClient.inserted, ['测试消息']);
-});
+}));
 
-test('sendChatImage writes image to clipboard, pastes, clicks send, and returns evidence', async () => {
+test('sendChatImage writes image to clipboard, pastes, clicks send, and returns evidence', async () => withImmediateTimers(async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'search-boss-browser-image-'));
   const imagePath = path.join(dir, 'followup.png');
   await fs.writeFile(imagePath, Buffer.from(
@@ -1008,9 +1013,9 @@ test('sendChatImage writes image to clipboard, pastes, clicks send, and returns 
   assert.equal(result.verified, true);
   assert.equal(result.messageType, 'image');
   assert.ok(commands.some((c) => c.method === 'Input.dispatchKeyEvent' && c.params.commands?.includes('Paste')));
-});
+}));
 
-test('sendChatImage does not verify from editor-cleared evidence when message read fails', async () => {
+test('sendChatImage does not verify from editor-cleared evidence when message read fails', async () => withImmediateTimers(async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'search-boss-browser-image-'));
   const imagePath = path.join(dir, 'followup.png');
   await fs.writeFile(imagePath, Buffer.from(
@@ -1063,7 +1068,7 @@ test('sendChatImage does not verify from editor-cleared evidence when message re
   assert.equal(result.clickedSend, true);
   assert.equal(result.verified, false);
   assert.equal(result.evidence.editorCleared, true);
-});
+}));
 
 test('inspectResumeRequestState reads disabled hint from the request button area', async () => {
   const cdpClient = {
@@ -1819,6 +1824,12 @@ function makeClosePopupCdp({ closeOnAttempt }) {
   };
 }
 
+function fastCloseOptions(fixture) {
+  return {
+    waitResumeDetailClosedImpl: async () => !fixture.isOpen()
+  };
+}
+
 test('closeRecommendPopup short-circuits when detail is already closed', async () => {
   const cdpClient = {
     evaluate: async () => ({ type: 'string', value: JSON.stringify({ open: false }) }),
@@ -1845,7 +1856,13 @@ test('closeRecommendPopup closes via close-button on first attempt', async () =>
 
 test('closeRecommendPopup falls back to ESC when first click misses', async () => {
   const fixture = makeClosePopupCdp({ closeOnAttempt: 2 });
-  const result = await closeRecommendPopup({ cdpClient: fixture.cdpClient, targetId: 'target-1' });
+  const startedAt = Date.now();
+  const result = await closeRecommendPopup({
+    cdpClient: fixture.cdpClient,
+    targetId: 'target-1',
+    ...fastCloseOptions(fixture)
+  });
+  const elapsedMs = Date.now() - startedAt;
   assert.equal(result.ok, true);
   assert.equal(result.closed, true);
   assert.equal(result.method, 'esc');
@@ -1855,23 +1872,38 @@ test('closeRecommendPopup falls back to ESC when first click misses', async () =
   assert.equal(keyCalls.length, 2);
   assert.equal(keyCalls[0].kind, 'rawKeyDown');
   assert.equal(keyCalls[1].kind, 'keyUp');
+  assert.ok(elapsedMs < 500, `ESC fallback unit test should not wait for production close timeout, took ${elapsedMs}ms`);
 });
 
 test('closeRecommendPopup retries close-button after ESC also fails', async () => {
   const fixture = makeClosePopupCdp({ closeOnAttempt: 3 });
-  const result = await closeRecommendPopup({ cdpClient: fixture.cdpClient, targetId: 'target-1' });
+  const startedAt = Date.now();
+  const result = await closeRecommendPopup({
+    cdpClient: fixture.cdpClient,
+    targetId: 'target-1',
+    ...fastCloseOptions(fixture)
+  });
+  const elapsedMs = Date.now() - startedAt;
   assert.equal(result.ok, true);
   assert.equal(result.closed, true);
   assert.equal(result.method, 'close-button-retry');
   assert.equal(result.attempts, 3);
+  assert.ok(elapsedMs < 500, `retry unit test should not wait for production close timeouts, took ${elapsedMs}ms`);
 });
 
 test('closeRecommendPopup returns closed=false when all three attempts fail', async () => {
   const fixture = makeClosePopupCdp({ closeOnAttempt: 0 });
-  const result = await closeRecommendPopup({ cdpClient: fixture.cdpClient, targetId: 'target-1' });
+  const startedAt = Date.now();
+  const result = await closeRecommendPopup({
+    cdpClient: fixture.cdpClient,
+    targetId: 'target-1',
+    ...fastCloseOptions(fixture)
+  });
+  const elapsedMs = Date.now() - startedAt;
   assert.equal(result.ok, false);
   assert.equal(result.closed, false);
   assert.ok(result.reason);
+  assert.ok(elapsedMs < 500, `failure unit test should not wait for production close timeouts, took ${elapsedMs}ms`);
 });
 
 test('inspectResumeConsentState detects pending consent from notice bar', async () => {
@@ -1939,7 +1971,7 @@ test('inspectResumeConsentState returns false when no consent card is present', 
   assert.equal(result.source, null);
 });
 
-test('acceptResumeConsent clicks accept and polls for attachment', async () => {
+test('acceptResumeConsent clicks accept and polls for attachment', async () => withImmediateTimers(async () => {
   let callCount = 0;
   const cdpClient = {
     evaluate: async (payload) => {
@@ -1978,7 +2010,7 @@ test('acceptResumeConsent clicks accept and polls for attachment', async () => {
   assert.equal(result.accepted, true);
   assert.equal(result.source, 'notice_bar');
   assert.equal(result.attachmentAppeared, true);
-});
+}));
 
 function createVmCdpClient({ document, window = {} }) {
   return {
@@ -2072,6 +2104,12 @@ function createResumePreviewDownloadCdpClient({ iframeDocument, fetchImpl, onSle
 function createAsyncVmCdpClient({ document, window = {}, fetchImpl, onSleep }) {
   return {
     evaluate: async (payload) => {
+      let fakeNow = 0;
+      class FakeDate extends Date {
+        static now() {
+          return fakeNow;
+        }
+      }
       const context = vm.createContext({
         window: {
           location: { href: 'https://www.zhipin.com/web/chat/index', origin: 'https://www.zhipin.com' },
@@ -2090,17 +2128,18 @@ function createAsyncVmCdpClient({ document, window = {}, fetchImpl, onSleep }) {
         Promise,
         URL,
         Uint8Array,
-        Date,
+        Date: FakeDate,
         decodeURIComponent,
         encodeURIComponent,
         fetch: fetchImpl,
         btoa(value) {
           return Buffer.from(value, 'binary').toString('base64');
         },
-        setTimeout(fn) {
+        setTimeout(fn, ms = 0) {
           if (typeof onSleep === 'function') {
             onSleep();
           }
+          fakeNow += Number(ms) || 0;
           fn();
           return 1;
         },

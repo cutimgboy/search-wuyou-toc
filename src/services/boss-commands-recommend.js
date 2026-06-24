@@ -344,7 +344,9 @@ async function clickRecommendGreet({
   cdpClient,
   targetId,
   urlPrefix,
-  random = Math.random
+  random = Math.random,
+  settleTimeoutMs = 10_000,
+  pollDelay = randomDelay
 } = {}) {
   // 先查 quota：付费拦截弹框一旦出现，会让 iframe 里的详情按钮消失/不可见，
   // 若先走 target 查找会以 boss_recommend_greet_button_not_found 抛错，quota 探测永远轮不上。
@@ -420,12 +422,15 @@ async function clickRecommendGreet({
   });
 
   const clickedAt = Date.now();
+  const timeoutMs = Number.isFinite(Number(settleTimeoutMs)) && Number(settleTimeoutMs) >= 0
+    ? Number(settleTimeoutMs)
+    : 10_000;
   let settled = false;
   let pendingReason = 'boss_recommend_greet_result_pending';
-  while (!settled && Date.now() - clickedAt < 10_000) {
+  while (!settled && Date.now() - clickedAt < timeoutMs) {
     // 轮询节拍抖动:固定 200ms 等间隔 evaluate 会在页面上留下可被频域识别的脚本探测
     // 节奏。围绕 200ms 抖动打散,既不显著拉长 10s 窗口内的探测密度,又消除规律节拍。
-    await randomDelay(140, 320);
+    await pollDelay(140, 320);
     try {
       const quotaState = await inspectRecommendQuotaState({
         cdpClient,
@@ -1291,16 +1296,19 @@ async function switchRecommendToLatest({
 async function closeRecommendPopup({
   cdpClient,
   targetId,
-  urlPrefix
+  urlPrefix,
+  waitResumeDetailClosedImpl = waitResumeDetailClosed
 } = {}) {
   const initiallyOpen = await checkResumeDetailOpen({ cdpClient, targetId, urlPrefix });
   if (!initiallyOpen) {
     return { ok: true, closed: true, alreadyClosed: true };
   }
 
+  const waitForClosed = (timeoutMs) => waitResumeDetailClosedImpl({ cdpClient, targetId, urlPrefix, timeoutMs });
+
   // 第 1 招：点 .boss-popup__close。每轮重算坐标，避免 humanMouseMove 期间 reflow 导致落点偏。
   const click1 = await tryClickPopupClose({ cdpClient, targetId, urlPrefix });
-  if (click1.clicked && await waitResumeDetailClosed({ cdpClient, targetId, urlPrefix, timeoutMs: 1000 })) {
+  if (click1.clicked && await waitForClosed(1000)) {
     return { ok: true, closed: true, attempts: 1, method: 'close-button' };
   }
 
@@ -1313,14 +1321,14 @@ async function closeRecommendPopup({
       targetId, urlPrefix, type: 'keyUp', key: 'Escape', code: 'Escape', keyCode: 27
     });
   } catch (_) {}
-  if (await waitResumeDetailClosed({ cdpClient, targetId, urlPrefix, timeoutMs: 800 })) {
+  if (await waitForClosed(800)) {
     return { ok: true, closed: true, attempts: 2, method: 'esc' };
   }
 
   // 第 3 招：再点一次 close 按钮（重新探测坐标）。BOSS 的 popup 容器有时被 mask 遮挡 100-300ms，
   // 第一次 click 被 mask 吃掉后，第二次往往能命中。
   const click2 = await tryClickPopupClose({ cdpClient, targetId, urlPrefix });
-  if (click2.clicked && await waitResumeDetailClosed({ cdpClient, targetId, urlPrefix, timeoutMs: 800 })) {
+  if (click2.clicked && await waitForClosed(800)) {
     return { ok: true, closed: true, attempts: 3, method: 'close-button-retry' };
   }
 
