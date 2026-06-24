@@ -521,13 +521,14 @@
   async function hydrateHome() {
     if (!$('#candList')) return;
     const reportDate = formatLocalDate(new Date());
-    const [runtime, candidates, jobs, runs, reportStats, tocStatus, phoneCandidates, wechatCandidates] = await Promise.allSettled([
+    const [runtime, candidates, jobs, runs, reportStats, tocStatus, planData, phoneCandidates, wechatCandidates] = await Promise.allSettled([
       api('/api/runtime-state/me'),
       api(`/api/candidates?dateField=created_at&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}&pageSize=100`),
       api('/api/jobs'),
       api(homeRunsApiPath(reportDate)),
       api(`/api/toc/report-stats?date=${encodeURIComponent(reportDate)}`),
       getTocStatus(),
+      api('/api/plans/me'),
       api('/api/candidates?phoneState=collected&pageSize=1'),
       api('/api/candidates?wechatState=collected&pageSize=1')
     ]);
@@ -598,7 +599,7 @@
     if (notes[3]) notes[3].textContent = wechatCollected > 0 ? '查看已拿到微信的候选人' : '暂无已交换微信候选人';
     setText('#newBadgeNum', todayCandidates);
     setText('#quotaUsed', greeted);
-    const quotaCap = Math.max(30, greeted);
+    const quotaCap = resolveGreetingDailyLimitFromPlan(planData.value, Math.max(30, greeted));
     setText('#quotaCap', quotaCap);
     const pct = Math.max(0, Math.min(100, Math.round(greeted / Math.max(quotaCap, 1) * 100)));
     const quotaFill = $('#quotaFill');
@@ -2526,6 +2527,18 @@
     if (!value) return {};
     if (typeof value === 'object') return value;
     try { return JSON.parse(value); } catch { return {}; }
+  }
+
+  function resolveGreetingDailyLimitFromPlan(plan, fallback = 30) {
+    const slots = plan?.item?.slots || plan?.slots || [];
+    const greetingSlots = slots.filter((slot) => slot?.slot_type === 'greeting' || slot?.slotType === 'greeting');
+    const firstGreeting = greetingSlots[0] || slots[0] || null;
+    if (!firstGreeting) return fallback;
+    const meta = metadataObject(firstGreeting.metadata);
+    const configured = Number(meta.dailyLimit);
+    if (Number.isFinite(configured) && configured > 0) return Math.floor(configured);
+    const allocSum = (firstGreeting.jobs || []).reduce((n, j) => n + Number(j.allocation || 0), 0);
+    return allocSum > 0 ? allocSum : fallback;
   }
 
   function timelineDateKey(value) {

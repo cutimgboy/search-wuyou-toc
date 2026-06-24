@@ -1109,6 +1109,42 @@ test('TOC home report hydrates only the current local date', () => {
   assert.equal(homeSection.includes("api('/api/runs?pageSize=5')"), false);
 });
 
+test('TOC home quota cap follows saved sourcing plan daily limit', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
+  const helperStart = apiScript.indexOf('function metadataObject');
+  assert.ok(helperStart >= 0, 'metadata helper is required');
+  const helperEnd = apiScript.indexOf('function timelineDateKey');
+  const helperSection = apiScript.slice(helperStart, helperEnd);
+  const context = { Math, Number, Array, JSON };
+
+  vm.runInNewContext(`${helperSection}; this.resolveGreetingDailyLimitFromPlan = resolveGreetingDailyLimitFromPlan;`, context);
+
+  assert.ok(homeSection.includes("api('/api/plans/me')"), 'home must hydrate the saved sourcing plan');
+  assert.ok(homeSection.includes('const quotaCap = resolveGreetingDailyLimitFromPlan(planData.value, Math.max(30, greeted))'));
+  assert.equal(homeSection.includes('Math.max(configuredQuotaCap, greeted)'), false);
+  assert.equal(context.resolveGreetingDailyLimitFromPlan({
+    item: {
+      slots: [{
+        slot_type: 'greeting',
+        metadata: { dailyLimit: 12 },
+        jobs: [{ allocation: 5 }, { allocation: 4 }]
+      }]
+    }
+  }, 30), 12);
+  assert.equal(context.resolveGreetingDailyLimitFromPlan({
+    item: {
+      slots: [{
+        slot_type: 'greeting',
+        metadata: {},
+        jobs: [{ allocation: 5 }, { allocation: 4 }]
+      }]
+    }
+  }, 30), 9);
+  assert.equal(context.resolveGreetingDailyLimitFromPlan(null, 44), 44);
+});
+
+
 test('TOC home keeps sidebar candidate count on all-candidates scope', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
