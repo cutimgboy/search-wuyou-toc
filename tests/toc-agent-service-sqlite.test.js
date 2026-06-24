@@ -111,9 +111,54 @@ test('AgentService SQLite persists the boss-cli callback write chain', async () 
     assert.equal(detail.lifecycle_status, 'resume_downloaded');
     assert.equal(detail.resume_state, 'downloaded');
     assert.equal(detail.resume_path, '/tmp/zhangsan.pdf');
+    assert.equal(detail.candidate_source_type, 'search');
+    assert.equal(detail.candidate_source_basis, 'source_run');
     assert.equal(detail.messages.length, 1);
     assert.equal(detail.actions.length, 1);
     assert.equal(detail.attachments.length, 1);
+  });
+});
+
+test('AgentService SQLite maintains candidate source cache without list-time event scans', async () => {
+  await withServices(async ({ agentService, candidateService }) => {
+    const sourceRun = await agentService.createRun({
+      runKey: 'source:boss:job-a:cache',
+      jobKey: 'boss:job-a',
+      mode: 'source'
+    });
+    const candidateWrite = await agentService.upsertCandidate({
+      runId: sourceRun.id,
+      eventId: 'candidate:cache:source',
+      occurredAt: '2026-06-02T09:00:00.000Z',
+      jobKey: 'boss:job-a',
+      bossEncryptGeekId: 'geek-cache-1',
+      name: '缓存候选人',
+      status: 'discovered'
+    });
+
+    let detail = await candidateService.getCandidateDetail(candidateWrite.candidateId);
+    assert.equal(detail.candidate_source_type, 'search');
+    assert.equal(detail.candidate_source_basis, 'source_run');
+
+    const followRun = await agentService.createRun({
+      runKey: 'followup:boss:job-a:cache',
+      jobKey: 'boss:job-a',
+      mode: 'followup'
+    });
+    await agentService.recordMessage({
+      runId: followRun.id,
+      candidateId: candidateWrite.candidateId,
+      eventId: 'message:cache:followup',
+      occurredAt: '2026-06-02T09:05:00.000Z',
+      bossMessageId: 'cache-m-1',
+      direction: 'inbound',
+      contentText: '我主动投递后又回复了',
+      rawPayload: { source: 'followup_visible_thread_sync' }
+    });
+
+    detail = await candidateService.getCandidateDetail(candidateWrite.candidateId);
+    assert.equal(detail.candidate_source_type, 'both');
+    assert.equal(detail.candidate_source_basis, 'source_and_conversation');
   });
 });
 

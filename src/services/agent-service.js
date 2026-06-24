@@ -1,5 +1,12 @@
 const path = require('node:path');
 const { DeterministicJobSyncService } = require('./deterministic-job-sync-service');
+const {
+  markCandidateSourceFromRun,
+  markCandidateSourceFromAction,
+  markCandidateSourceFromMessage,
+  markCandidateSourceFromAttachment,
+  markCandidateSourceFromRunEvent
+} = require('./candidate-source-cache');
 
 class AgentService {
   constructor({ pool, bossCliRunner = null, jobService = null, runOrchestrator = null, browserInstanceManager = null }) {
@@ -167,6 +174,8 @@ class AgentService {
       ]
     );
 
+    const inserted = result.rows.length > 0;
+
     if (runId) {
       try {
         await this.pool.query(
@@ -176,7 +185,15 @@ class AgentService {
       } catch (_) {}
     }
 
-    return { ok: true, duplicated: result.rows.length === 0 };
+    if (inserted) {
+      await markCandidateSourceFromRunEvent(this.pool, {
+        runId,
+        eventType,
+        payload
+      });
+    }
+
+    return { ok: true, duplicated: !inserted };
   }
 
   async importRunEvents({ runId, attemptId, sourceFile, events = [] }) {
@@ -412,6 +429,13 @@ class AgentService {
       [jobId, personId, lifecycleStatus, runId || null, outboundAt, metadata || {}]
     );
 
+    const candidateId = candidateResult.rows[0]?.id || null;
+    await markCandidateSourceFromRun(this.pool, {
+      candidateId,
+      runId,
+      workflowMetadata: metadata || {}
+    });
+
     await this.insertRunEvent({
       runId,
       attemptId,
@@ -429,7 +453,7 @@ class AgentService {
     return {
       ok: true,
       personId,
-      candidateId: candidateResult.rows[0]?.id || null
+      candidateId
     };
   }
 
@@ -758,6 +782,14 @@ class AgentService {
       );
     }
 
+    if (actionResult.rows[0]) {
+      await markCandidateSourceFromAction(this.pool, {
+        candidateId: jobCandidate.id,
+        runId,
+        actionType
+      });
+    }
+
     if (runId) {
       await this.recordRunEvent({
         runId,
@@ -950,6 +982,14 @@ class AgentService {
       );
     }
 
+    if (result.rows[0]?.id && (!skipCandidateStateUpdate || rawPayload?.source === 'followup_visible_thread_sync')) {
+      await markCandidateSourceFromMessage(this.pool, {
+        candidateId: candidate.id,
+        runId,
+        rawPayload
+      });
+    }
+
     await this.insertRunEvent({
       runId,
       attemptId,
@@ -1128,6 +1168,11 @@ class AgentService {
         [candidate.id, resolvedOccurredAt]
       );
     }
+
+    await markCandidateSourceFromAttachment(this.pool, {
+      candidateId: candidate.id,
+      runId
+    });
 
     await this.insertRunEvent({
       runId,
@@ -1656,7 +1701,7 @@ class AgentService {
 
     // 方言无关:此前 SQLite / PG 两分支的 SQL 与参数逐字相同(空白归一后字节一致),
     // 故合并为单路。occurred_at 缺省用 ISO 串,经 SqlitePool/PG 各自处理。
-    await this.pool.query(
+    const result = await this.pool.query(
       `
         insert into sourcing_run_events (
           run_id,
@@ -1671,6 +1716,7 @@ class AgentService {
         )
         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         on conflict (run_id, event_id) do nothing
+        returning id
       `,
       [
         runId,
@@ -1684,6 +1730,14 @@ class AgentService {
         occurredAt || new Date().toISOString()
       ]
     );
+
+    if (result.rows[0]) {
+      await markCandidateSourceFromRunEvent(this.pool, {
+        runId,
+        eventType,
+        payload: payload || {}
+      });
+    }
   }
 
   async listRunEvents(runId, { afterId = 0, limit = 100 } = {}) {

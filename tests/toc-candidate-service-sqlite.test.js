@@ -5,6 +5,7 @@ const { createSqlitePool } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
 const { CandidateService } = require('../src/services/candidate-service');
 const { JobService } = require('../src/services/job-service');
+const { backfillCandidateSourceCache } = require('../src/services/candidate-source-cache');
 
 async function withSeededCandidates(callback) {
   const pool = createSqlitePool('sqlite::memory:');
@@ -203,6 +204,8 @@ test('CandidateService SQLite derives candidate source type as 主搜/主投/双
       'insert into candidate_messages (job_candidate_id, boss_message_id, direction, content_text, sent_at, raw_payload) values ($1, $2, $3, $4, $5, $6)',
       [conversationOnlyTouch.rows[0].id, 'm-touch-1', 'inbound', '沟通页同步到的历史消息', '2026-06-04T09:01:00.000Z', { source: 'followup_visible_thread_sync' }]
     );
+
+    await backfillCandidateSourceCache(pool, { force: true });
 
     const result = await candidates.listCandidates({ page: 1, pageSize: 10 });
     const byName = new Map(result.items.map((item) => [item.name, item]));

@@ -23,6 +23,7 @@ function isHiddenAppSettingKey(key) {
   return value.startsWith('local_pin_')
     || value.startsWith('compute_use_push_')
     || value.startsWith('portal_ingest_push_')
+    || value.startsWith('candidate_source_cache_')
     || value === 'llm_api_key';
 }
 

@@ -8,6 +8,10 @@ const {
   createSecureSettingsCodec
 } = require('../services/secure-settings-codec');
 const { seedDefaultTocPushSettings } = require('../services/toc-push-settings-store');
+const {
+  ensureCandidateSourceCacheColumns,
+  backfillCandidateSourceCache
+} = require('../services/candidate-source-cache');
 
 const TOC_SQLITE_SCHEMA = `
 create table if not exists app_settings (
@@ -169,6 +173,13 @@ create table if not exists job_candidates (
   next_followup_after text,
   notes text,
   workflow_metadata text not null default '{}',
+  has_search_source integer not null default 0 check (has_search_source in (0, 1)),
+  has_search_greet integer not null default 0 check (has_search_greet in (0, 1)),
+  has_conversation_created integer not null default 0 check (has_conversation_created in (0, 1)),
+  has_conversation_touch integer not null default 0 check (has_conversation_touch in (0, 1)),
+  candidate_source_type text not null default 'unknown'
+    check (candidate_source_type in ('search', 'inbound', 'both', 'unknown')),
+  candidate_source_basis text not null default 'no_source_signal',
   created_at text not null default current_timestamp,
   updated_at text not null default current_timestamp,
   unique (job_id, person_id),
@@ -419,6 +430,8 @@ async function ensureTocSqliteSchema(pool) {
   }
   await pool.exec(TOC_SQLITE_SCHEMA);
   await ensureJobsTableColumns(pool);
+  await ensureCandidateSourceCacheColumns(pool);
+  await backfillCandidateSourceCache(pool);
   await seedDefaultTocLlmConfig(pool);
   await seedDefaultTocPushSettings({ pool });
   await migrateTocLlmRuntimeConfig(pool);

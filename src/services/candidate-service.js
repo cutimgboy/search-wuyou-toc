@@ -1,104 +1,3 @@
-const HAS_SEARCH_SOURCE_SQLITE = `(
-  exists (
-    select 1
-    from sourcing_runs sr
-    where sr.id = jc.source_run_id
-      and sr.mode = 'source'
-  )
-  or exists (
-    select 1
-    from sourcing_run_events sre
-    join sourcing_runs sr on sr.id = sre.run_id
-    where sr.mode = 'source'
-      and json_extract(sre.payload, '$.bossEncryptGeekId') = p.boss_encrypt_geek_id
-      and (
-        json_extract(sre.payload, '$.jobKey') is null
-        or json_extract(sre.payload, '$.jobKey') = j.job_key
-      )
-      and sre.event_type in (
-        'candidate_upserted',
-        'candidate_evaluated',
-        'candidate_card_read',
-        'greet_sent',
-        'candidate_resume_stage_skipped'
-      )
-  )
-)`;
-
-const HAS_SEARCH_GREET_SQLITE = `(
-  exists (
-    select 1
-    from candidate_actions ca
-    where ca.job_candidate_id = jc.id
-      and ca.action_type = 'greet_sent'
-  )
-  or exists (
-    select 1
-    from sourcing_run_events sre
-    join sourcing_runs sr on sr.id = sre.run_id
-    where sr.mode = 'source'
-      and sre.event_type = 'greet_sent'
-      and json_extract(sre.payload, '$.bossEncryptGeekId') = p.boss_encrypt_geek_id
-      and (
-        json_extract(sre.payload, '$.jobKey') is null
-        or json_extract(sre.payload, '$.jobKey') = j.job_key
-      )
-  )
-)`;
-
-const HAS_CONVERSATION_CREATED_SQLITE = `(
-  exists (
-    select 1
-    from sourcing_runs sr
-    where sr.id = jc.source_run_id
-      and sr.mode in ('inbox_drain', 'followup', 'rechat')
-  )
-)`;
-
-const HAS_CONVERSATION_TOUCH_SQLITE = `(
-  ${HAS_CONVERSATION_CREATED_SQLITE}
-  or json_extract(jc.workflow_metadata, '$.source') in ('deterministic_followup_loop', 'rechat_loop')
-  or exists (
-    select 1
-    from candidate_messages cm
-    where cm.job_candidate_id = jc.id
-      and json_extract(cm.raw_payload, '$.source') = 'followup_visible_thread_sync'
-  )
-  or exists (
-    select 1
-    from sourcing_run_events sre
-    join sourcing_runs sr on sr.id = sre.run_id
-    where sr.mode in ('inbox_drain', 'followup', 'rechat')
-      and json_extract(sre.payload, '$.bossEncryptGeekId') = p.boss_encrypt_geek_id
-      and (
-        json_extract(sre.payload, '$.jobKey') is null
-        or json_extract(sre.payload, '$.jobKey') = j.job_key
-      )
-      and sre.event_type in (
-        'candidate_upserted',
-        'messages_synced',
-        'resume_downloaded',
-        'resume_request_sent',
-        'exchange_phone_collected',
-        'exchange_wechat_collected'
-      )
-  )
-)`;
-
-const CANDIDATE_SOURCE_TYPE_SQLITE = `case
-  when ${HAS_SEARCH_SOURCE_SQLITE} and ${HAS_CONVERSATION_TOUCH_SQLITE} and not ${HAS_SEARCH_GREET_SQLITE} then 'both'
-  when ${HAS_SEARCH_SOURCE_SQLITE} then 'search'
-  when ${HAS_CONVERSATION_CREATED_SQLITE} then 'inbound'
-  else 'unknown'
-end`;
-
-const CANDIDATE_SOURCE_BASIS_SQLITE = `case
-  when ${HAS_SEARCH_SOURCE_SQLITE} and ${HAS_CONVERSATION_TOUCH_SQLITE} and not ${HAS_SEARCH_GREET_SQLITE} then 'source_and_conversation'
-  when ${HAS_SEARCH_SOURCE_SQLITE} then 'source_run'
-  when ${HAS_CONVERSATION_CREATED_SQLITE} then 'conversation_created'
-  else 'no_source_signal'
-end`;
-
 class CandidateService {
   constructor({ pool }) {
     this.pool = pool;
@@ -214,8 +113,8 @@ class CandidateService {
           jc.notes,
           jc.workflow_metadata,
           jc.created_at,
-          ${CANDIDATE_SOURCE_TYPE_SQLITE} as candidate_source_type,
-          ${CANDIDATE_SOURCE_BASIS_SQLITE} as candidate_source_basis,
+          jc.candidate_source_type,
+          jc.candidate_source_basis,
           coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) as last_activity_at,
           ps.slot_type as plan_slot_type,
           ps.start_minute as plan_slot_start_minute,
@@ -357,8 +256,8 @@ class CandidateService {
           jc.notes,
           jc.workflow_metadata,
           jc.created_at,
-          ${CANDIDATE_SOURCE_TYPE_SQLITE} as candidate_source_type,
-          ${CANDIDATE_SOURCE_BASIS_SQLITE} as candidate_source_basis,
+          jc.candidate_source_type,
+          jc.candidate_source_basis,
           coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) as last_activity_at,
           ps.slot_type as plan_slot_type,
           ps.start_minute as plan_slot_start_minute,
@@ -420,8 +319,8 @@ class CandidateService {
           jc.notes,
           jc.workflow_metadata,
           null as hr_account_id,
-          ${CANDIDATE_SOURCE_TYPE_SQLITE} as candidate_source_type,
-          ${CANDIDATE_SOURCE_BASIS_SQLITE} as candidate_source_basis,
+          jc.candidate_source_type,
+          jc.candidate_source_basis,
           ps.slot_type as plan_slot_type,
           ps.start_minute as plan_slot_start_minute,
           ps.end_minute as plan_slot_end_minute,

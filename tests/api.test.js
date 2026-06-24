@@ -2513,6 +2513,10 @@ test('AgentService upsertCandidate falls back to run-bound job when jobKey chang
           return { rows: [{ id: 55 }], rowCount: 1 };
         }
 
+        if (sql.includes('update job_candidates')) {
+          return { rows: [], rowCount: 1 };
+        }
+
         if (sql.includes('insert into sourcing_run_events')) {
           return { rows: [], rowCount: 1 };
         }
