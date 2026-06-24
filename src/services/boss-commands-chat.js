@@ -630,31 +630,74 @@ async function clickChatRow({
   return { ok: true, clicked: true, name: result.name, dataId: result.dataId, x: point.x, y: point.y };
 }
 
-async function sendChatMessage({
-  cdpClient,
-  targetId,
-  urlPrefix,
-  text
-} = {}) {
-  if (!text || typeof text !== 'string') {
-    throw new Error('boss_chat_message_text_required');
+// 文本剪贴板粘贴路径:写纯文本到剪贴板再模拟 Ctrl/Cmd+V。复用本文件图片粘贴的
+// 同款 CDP 范式(Browser.grantPermissions → navigator.clipboard.writeText →
+// Input.dispatchKeyEvent commands:['Paste'])。任一步失败抛错,由调用方降级。
+async function pasteTextIntoChatEditor({ cdpClient, targetId, urlPrefix, text } = {}) {
+  const focusResult = await evaluateJson({
+    cdpClient, targetId, urlPrefix,
+    expression: `(() => {
+      const editor = document.querySelector('.boss-chat-editor-input[contenteditable="true"], .boss-chat-editor-input, .chat-editor [contenteditable="true"], .chat-input [contenteditable="true"], .message-editor [contenteditable="true"], .chat-conversation [contenteditable="true"], [contenteditable="true"], textarea');
+      if (!editor || editor.offsetParent === null) return JSON.stringify({ ok: false, reason: 'boss_chat_editor_not_found' });
+      editor.focus();
+      return JSON.stringify({ ok: true });
+    })()`
+  });
+  if (!focusResult?.ok) {
+    throw new Error(focusResult?.reason || 'boss_chat_editor_not_found');
   }
 
-  let beforeMessages = [];
   try {
-    const beforeState = await readOpenThreadMessages({
-      cdpClient,
-      targetId,
-      urlPrefix,
-      limit: 20
+    await cdpClient.sendCommand({
+      targetId, urlPrefix,
+      method: 'Browser.grantPermissions',
+      params: {
+        origin: 'https://www.zhipin.com',
+        permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite']
+      }
     });
-    beforeMessages = Array.isArray(beforeState?.messages) ? beforeState.messages : [];
   } catch (_) {
-    // best-effort verification only
+    // 部分目标不允许在此 grant;已登录浏览器通常已有剪贴板权限。
   }
 
-  // Step 1: Focus editor and select existing content before inserting native text events
-  const insertResult = await evaluateJson({
+  const clipResult = await evaluateJson({
+    cdpClient, targetId, urlPrefix,
+    expression: `(async () => {
+      try {
+        if (!navigator.clipboard || !navigator.clipboard.writeText) {
+          return JSON.stringify({ ok: false, reason: 'clipboard_api_unavailable' });
+        }
+        await navigator.clipboard.writeText(${JSON.stringify(text)});
+        return JSON.stringify({ ok: true });
+      } catch (error) {
+        return JSON.stringify({ ok: false, reason: error.message || String(error) });
+      }
+    })()`
+  });
+  if (!clipResult?.ok) {
+    throw new Error(clipResult?.reason || 'clipboard_write_failed');
+  }
+
+  await cdpClient.sendCommand({
+    targetId, urlPrefix,
+    method: 'Input.dispatchKeyEvent',
+    params: { type: 'rawKeyDown', key: 'v', code: 'KeyV', windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 86, modifiers: 2, commands: ['Paste'] }
+  });
+  await cdpClient.sendCommand({
+    targetId, urlPrefix,
+    method: 'Input.dispatchKeyEvent',
+    params: { type: 'keyUp', key: 'v', code: 'KeyV', windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 86, modifiers: 2 }
+  });
+
+  return { ok: true, mode: 'clipboard_paste' };
+}
+
+// 聚焦聊天编辑器并全选其现有内容,使后续插入为"替换"而非"追加",同时作为
+// "编辑器是否存在"的门禁。每条降级插入路径进入前都要调用一次:拟人 composition
+// 若中途失败会留下半截已 commit 文本且光标折叠到末尾,不重新全选就直接 insertText
+// 会在半截后追加,发出 "你好你好世界…" 这类损坏文本。
+async function focusAndSelectChatEditor({ cdpClient, targetId, urlPrefix } = {}) {
+  return evaluateJson({
     cdpClient, targetId, urlPrefix,
     expression: `(() => {
       const selectors = [
@@ -688,20 +731,82 @@ async function sendChatMessage({
       return JSON.stringify({ ok: true, tagName: editor.tagName });
     })()`
   });
+}
 
+async function sendChatMessage({
+  cdpClient,
+  targetId,
+  urlPrefix,
+  text
+} = {}) {
+  if (!text || typeof text !== 'string') {
+    throw new Error('boss_chat_message_text_required');
+  }
+
+  let beforeMessages = [];
+  try {
+    const beforeState = await readOpenThreadMessages({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      limit: 20
+    });
+    beforeMessages = Array.isArray(beforeState?.messages) ? beforeState.messages : [];
+  } catch (_) {
+    // best-effort verification only
+  }
+
+  // Step 1: 聚焦编辑器并全选现有内容(使首次插入为"替换"),同时作为"编辑器存在"门禁。
+  const insertResult = await focusAndSelectChatEditor({ cdpClient, targetId, urlPrefix });
   if (!insertResult?.ok) {
     throw new Error(insertResult?.reason || 'boss_chat_editor_not_found');
   }
 
-  if (typeof cdpClient.dispatchInsertText === 'function') {
-    // 一次性整段插入。BOSS 聊天的提交模型是"用户点 Send 后把最终文本一次发到
-    // /wapi/zpchat/..."，服务器不接收 keystroke 流；客户端 SDK 关心的是"有没
-    // 有 input 事件触发"而非节奏分布，Input.insertText 已经会触发一次真实
-    // input 事件足以满足。逐字循环每条消息白等 6-20s，没有可识别的风控收益。
-    // 顺带：整段插入不存在 surrogate pair 被切半的风险，比按 code point 循环
-    // 还安全（emoji 在 CDP 协议里完整传输）。
+  // 拟人中文输入 + 安全降级链。无论走哪条路径,结束时编辑器内都应是完整文本;
+  // 后续 composerState 会校验 editorTextLength>0,不通过则照常抛
+  // boss_chat_message_insert_failed,发送可靠性不受拟人化影响。
+  const chars = Array.from(text);
+  let inserted = false;
+  // 标记编辑器是否可能已被某条降级路径写入(成功或半截失败)。Step 1 已全选,只要后续
+  // 没有任何插入尝试动过编辑器,该全选选区仍有效,无需重复全选(也省一次 CDP 往返);
+  // 一旦有路径动过,后续路径插入前必须重新全选,保证"替换而非追加"。
+  let editorMaybeDirty = false;
+
+  // ① 长文本按概率改用剪贴板粘贴(真人长消息常粘贴),失败静默落到下一档。
+  if (!inserted && chars.length >= 60 && Math.random() < 0.55) {
+    editorMaybeDirty = true;
+    try {
+      await pasteTextIntoChatEditor({ cdpClient, targetId, urlPrefix, text });
+      inserted = true;
+    } catch (_) {
+      // 粘贴失败 → 落到拟人/整段插入
+    }
+  }
+
+  // ② 拟人 composition 逐字输入(中文走输入法模拟)。
+  if (!inserted && typeof cdpClient.dispatchHumanizedText === 'function') {
+    try {
+      // 上一档若动过编辑器,进入前重新全选替换其残留;否则沿用 Step 1 的全选。
+      if (editorMaybeDirty) await focusAndSelectChatEditor({ cdpClient, targetId, urlPrefix });
+      editorMaybeDirty = true;
+      await cdpClient.dispatchHumanizedText({ targetId, urlPrefix, text });
+      inserted = true;
+    } catch (_) {
+      // 拟人输入任一步失败/超时 → 回退整段插入,绝不让发送卡死
+    }
+  }
+
+  // ③ 整段 Input.insertText(原行为,安全降级主力)。
+  if (!inserted && typeof cdpClient.dispatchInsertText === 'function') {
+    // 关键:拟人 composition 可能已 commit 半截文本并把光标折叠到末尾;若上一档动过
+    // 编辑器,这里不重新全选就 insertText 会在半截后【追加】成损坏文本,务必先全选替换。
+    if (editorMaybeDirty) await focusAndSelectChatEditor({ cdpClient, targetId, urlPrefix });
     await cdpClient.dispatchInsertText({ targetId, urlPrefix, text });
-  } else {
+    inserted = true;
+  }
+
+  // ④ 最后兜底:页内 execCommand 插入(无 CDP Input 能力时)。
+  if (!inserted) {
     const fallbackInsert = await evaluateJson({
       cdpClient, targetId, urlPrefix,
       expression: `(() => {
@@ -722,6 +827,9 @@ async function sendChatMessage({
     }
   }
 
+  // 期望长度(UTF-16):正常插入后编辑器文本长度应与之相近;>2x 必是重复/损坏文本
+  // (归一化差异远不到 2x),宁可判失败也绝不把损坏内容发给候选人。
+  const expectedLen = text.length;
   let composerState = null;
   for (let attempt = 0; attempt < 10; attempt++) {
     composerState = await evaluateJson({
@@ -744,14 +852,18 @@ async function sendChatMessage({
       })()`
     });
 
-    if (composerState?.ok && composerState.editorTextLength > 0) {
+    if (composerState?.ok
+        && composerState.editorTextLength > 0
+        && composerState.editorTextLength <= expectedLen * 2) {
       break;
     }
 
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
 
-  if (!composerState?.ok || composerState.editorTextLength === 0) {
+  if (!composerState?.ok
+      || composerState.editorTextLength === 0
+      || composerState.editorTextLength > expectedLen * 2) {
     throw new Error('boss_chat_message_insert_failed');
   }
 

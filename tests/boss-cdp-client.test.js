@@ -270,10 +270,13 @@ test('BossCdpClient dispatchMouseClick emits moved, pressed, and released events
     })
   });
 
+  // trajectory:false 关掉贝塞尔轨迹,锁定"落点 mouseMoved→press→release 恰好三连"
+  // 这一合成点击核心契约,不被轨迹步污染下标(默认开启的行为见下一条回归用例)。
   await client.dispatchMouseClick({
     targetId: 'boss-1',
     x: 100,
-    y: 200
+    y: 200,
+    trajectory: false
   });
 
   assert.equal(sentMessages.length, 3);
@@ -287,6 +290,59 @@ test('BossCdpClient dispatchMouseClick emits moved, pressed, and released events
   assert.equal(sentMessages[1].params.y, 200);
   assert.ok(Math.abs(sentMessages[2].params.x - 100) <= 1);
   assert.ok(Math.abs(sentMessages[2].params.y - 200) <= 1);
+});
+
+test('BossCdpClient dispatchMouseClick injects a bezier move trajectory before pressing', async () => {
+  const sentMessages = [];
+  const replies = [];
+  const client = new BossCdpClient({
+    endpoint: 'http://127.0.0.1:9222',
+    requestImpl: async () => ({
+      ok: true,
+      json: async () => ([
+        {
+          id: 'boss-1',
+          type: 'page',
+          url: 'https://www.zhipin.com/web/chat/recommend',
+          title: 'BOSS直聘',
+          webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/boss-1'
+        }
+      ])
+    }),
+    connectImpl: async () => ({
+      async send(message) {
+        const parsed = JSON.parse(message);
+        sentMessages.push(parsed);
+        replies.push(JSON.stringify({ id: parsed.id, result: {} }));
+      },
+      async waitForMessage() {
+        return replies.shift();
+      },
+      async close() {}
+    })
+  });
+
+  await client.dispatchMouseClick({ targetId: 'boss-1', x: 100, y: 200, trajectory: true });
+
+  const types = sentMessages.map((m) => m.params.type);
+  const moved = types.filter((t) => t === 'mouseMoved');
+  const pressedIdx = types.indexOf('mousePressed');
+  const releasedIdx = types.indexOf('mouseReleased');
+
+  // 必须存在"移动过程":press 之前不止一个 mouseMoved。
+  assert.ok(moved.length > 1, 'expected multiple mouseMoved trajectory steps');
+  // 轨迹必须在按下之前完成:pressed 之前的事件全为 mouseMoved。
+  assert.ok(pressedIdx > 0);
+  for (let i = 0; i < pressedIdx; i++) {
+    assert.equal(sentMessages[i].params.type, 'mouseMoved');
+  }
+  // 落点精确:pressed 仍落在目标点。
+  assert.equal(sentMessages[pressedIdx].params.x, 100);
+  assert.equal(sentMessages[pressedIdx].params.y, 200);
+  // release 紧随 press 且 ±1px。
+  assert.equal(releasedIdx, sentMessages.length - 1);
+  assert.ok(Math.abs(sentMessages[releasedIdx].params.x - 100) <= 1);
+  assert.ok(Math.abs(sentMessages[releasedIdx].params.y - 200) <= 1);
 });
 
 test('BossCdpClient typeTextOnAnyPage brings the page to front before inserting text', async () => {
