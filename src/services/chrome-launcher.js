@@ -227,6 +227,8 @@ class ChromeLauncher {
     // 已经注册过 Page.addScriptToEvaluateOnNewDocument 的 target id 集合。
     // CDP 不去重，重复注册会让脚本在每次 navigation 上跑 N 遍。
     this._stealthRegisteredTargets = new Set();
+    this._lastStealthScript = null;
+    this._stealthWatchTimer = null;
 
     const parsed = new URL(this.cdpEndpoint);
     this.host = parsed.hostname;
@@ -608,7 +610,7 @@ class ChromeLauncher {
       const response = await this._fetch(`${this.cdpEndpoint}/json`);
       if (!response.ok) return;
       const targets = await response.json();
-      const pages = (Array.isArray(targets) ? targets : []).filter((t) => t.type === 'page');
+      const injectableTargets = (Array.isArray(targets) ? targets : []).filter((t) => this._isStealthInjectableTarget(t));
       // Stealth patches.
       // 设计原则：只改最少的属性，且每一项都用真实 Chrome 仍合法的形态。
       // 故意不动 navigator.plugins（任何"伪造的 PluginArray"都比真实空列表更
@@ -670,9 +672,11 @@ class ChromeLauncher {
         })();
       `;
 
-      for (const page of pages) {
-        await this._injectStealthIntoTarget(page, stealthScript);
+      this._lastStealthScript = stealthScript;
+      for (const target of injectableTargets) {
+        await this._injectStealthIntoTarget(target, stealthScript);
       }
+      await this._startStealthTargetWatcher();
       console.log('[chrome-launcher] Stealth scripts injected');
     } catch (err) {
       console.warn(`[chrome-launcher] Stealth injection failed: ${err.message}`);
@@ -695,6 +699,7 @@ class ChromeLauncher {
         setTimeout(() => reject(new Error('ws_timeout')), 3000);
       });
 
+      let addScriptOk = false;
       if (!alreadyRegistered) {
         ws.send(JSON.stringify({
           id: 1,
@@ -703,14 +708,17 @@ class ChromeLauncher {
         }));
         await new Promise((resolve) => {
           ws.addEventListener('message', (event) => {
-            const msg = JSON.parse(event.data);
-            if (msg.id === 1) resolve();
+            let msg; try { msg = JSON.parse(event.data); } catch { return; }
+            if (msg.id === 1) {
+              addScriptOk = !msg.error;
+              resolve();
+            }
           });
           setTimeout(resolve, 2000);
         });
-        this._stealthRegisteredTargets.add(page.id);
       }
 
+      let runtimeOk = false;
       ws.send(JSON.stringify({
         id: 2,
         method: 'Runtime.evaluate',
@@ -721,16 +729,76 @@ class ChromeLauncher {
       }));
       await new Promise((resolve) => {
         ws.addEventListener('message', (event) => {
-          const msg = JSON.parse(event.data);
-          if (msg.id === 2) resolve();
+          let msg; try { msg = JSON.parse(event.data); } catch { return; }
+          if (msg.id === 2) {
+            runtimeOk = !msg.error;
+            resolve();
+          }
         });
         setTimeout(resolve, 2000);
       });
+      if (addScriptOk || runtimeOk) {
+        this._stealthRegisteredTargets.add(page.id);
+      }
 
       ws.close();
     } catch (err) {
       if (ws) try { ws.close(); } catch (_) {}
     }
+  }
+
+  _stealthWatchIntervalMs() {
+    const v = Number(process.env.BOSS_STEALTH_WATCH_INTERVAL_MS);
+    return Number.isFinite(v) && v > 0 ? v : 4000;
+  }
+
+  async _startStealthTargetWatcher() {
+    if (process.env.BOSS_STEALTH_TARGET_WATCH === '0') return;
+    if (this._stealthWatchTimer) return;
+
+    let tickRunning = false;
+
+    const tick = async () => {
+      if (tickRunning) return;
+      tickRunning = true;
+      try {
+        if (!this._lastStealthScript) return;
+        const response = await this._fetch(`${this.cdpEndpoint}/json`);
+        if (!response.ok) return;
+        const targets = await response.json();
+        const list = Array.isArray(targets) ? targets : [];
+        for (const target of list) {
+          if (!this._isStealthInjectableTarget(target)) continue;
+          if (this._stealthRegisteredTargets.has(target.id)) continue;
+          await this._injectStealthIntoTarget(target, this._lastStealthScript);
+        }
+      } catch {
+        // best-effort: a missed watcher tick is retried on the next interval.
+      } finally {
+        tickRunning = false;
+      }
+    };
+
+    const timer = setInterval(() => { tick(); }, this._stealthWatchIntervalMs());
+    timer.unref?.();
+    this._stealthWatchTimer = timer;
+    return tick();
+  }
+
+  _stopStealthTargetWatcher() {
+    if (!this._stealthWatchTimer) return;
+    clearInterval(this._stealthWatchTimer);
+    this._stealthWatchTimer = null;
+  }
+
+  _isStealthInjectableTarget(target) {
+    if (!target || !target.webSocketDebuggerUrl) return false;
+    return target.type === 'page'
+      || target.type === 'iframe'
+      || target.type === 'webview'
+      || target.type === 'service_worker'
+      || target.type === 'shared_worker'
+      || target.type === 'worker';
   }
 
   // 让自动化标签即使不在 OS 前台 / 被其它窗口遮挡 / 最小化,也始终"自认为聚焦+激活":

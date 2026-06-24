@@ -310,6 +310,90 @@ test('ChromeLauncher ensureRunning injects stealth scripts when already running'
   assert.deepEqual(calls, ['inject', 'ensureBossPage']);
 });
 
+test('ChromeLauncher stealth target watcher primes eligible targets before the first interval', async () => {
+  const originalEnv = process.env.BOSS_STEALTH_TARGET_WATCH;
+  try {
+    delete process.env.BOSS_STEALTH_TARGET_WATCH;
+    const injected = [];
+    const launcher = new ChromeLauncher({
+      cdpEndpoint: 'http://127.0.0.1:9223',
+      fetchImpl: async () => ({
+        ok: true,
+        json: async () => ([
+          {
+            id: 'worker-1',
+            type: 'service_worker',
+            url: 'https://www.zhipin.com/sw.js',
+            webSocketDebuggerUrl: 'ws://127.0.0.1:9223/devtools/worker/worker-1'
+          }
+        ])
+      })
+    });
+
+    launcher._lastStealthScript = 'STEALTH';
+    launcher._injectStealthIntoTarget = async (target, script) => {
+      injected.push({ id: target.id, script });
+      launcher._stealthRegisteredTargets.add(target.id);
+    };
+
+    await launcher._startStealthTargetWatcher();
+
+    assert.deepEqual(injected, [{ id: 'worker-1', script: 'STEALTH' }]);
+    launcher._stopStealthTargetWatcher();
+  } finally {
+    if (originalEnv === undefined) delete process.env.BOSS_STEALTH_TARGET_WATCH;
+    else process.env.BOSS_STEALTH_TARGET_WATCH = originalEnv;
+  }
+});
+
+test('ChromeLauncher stealth target watcher does not overlap slow ticks for the same target', async () => {
+  const originalWatch = process.env.BOSS_STEALTH_TARGET_WATCH;
+  const originalInterval = process.env.BOSS_STEALTH_WATCH_INTERVAL_MS;
+  let firstTick;
+  const blockers = [];
+  let injectionCount = 0;
+  let observedCount = 0;
+  try {
+    delete process.env.BOSS_STEALTH_TARGET_WATCH;
+    process.env.BOSS_STEALTH_WATCH_INTERVAL_MS = '1';
+    const launcher = new ChromeLauncher({
+      cdpEndpoint: 'http://127.0.0.1:9223',
+      fetchImpl: async () => ({
+        ok: true,
+        json: async () => ([
+          {
+            id: 'worker-1',
+            type: 'service_worker',
+            url: 'https://www.zhipin.com/sw.js',
+            webSocketDebuggerUrl: 'ws://127.0.0.1:9223/devtools/worker/worker-1'
+          }
+        ])
+      })
+    });
+
+    launcher._lastStealthScript = 'STEALTH';
+    launcher._injectStealthIntoTarget = async () => {
+      injectionCount += 1;
+      await new Promise((resolve) => blockers.push(resolve));
+      launcher._stealthRegisteredTargets.add('worker-1');
+    };
+
+    firstTick = launcher._startStealthTargetWatcher();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    observedCount = injectionCount;
+    launcher._stopStealthTargetWatcher();
+  } finally {
+    while (blockers.length > 0) blockers.shift()();
+    if (firstTick) await firstTick;
+    if (originalWatch === undefined) delete process.env.BOSS_STEALTH_TARGET_WATCH;
+    else process.env.BOSS_STEALTH_TARGET_WATCH = originalWatch;
+    if (originalInterval === undefined) delete process.env.BOSS_STEALTH_WATCH_INTERVAL_MS;
+    else process.env.BOSS_STEALTH_WATCH_INTERVAL_MS = originalInterval;
+  }
+
+  assert.equal(observedCount, 1);
+});
+
 test('needsVirtualDisplay returns false on non-linux', () => {
   if (os.platform() !== 'linux') {
     assert.equal(needsVirtualDisplay(), false);
