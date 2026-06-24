@@ -64,6 +64,23 @@ async function withAutomation(callback, options = {}) {
   }
 }
 
+async function insertGreet(pool, jobId, geek, dateStr) {
+  const person = await pool.query(
+    'insert into people (boss_encrypt_geek_id, name) values ($1, $2) returning id',
+    [geek, geek]
+  );
+  const candidate = await pool.query(
+    'insert into job_candidates (job_id, person_id) values ($1, $2) returning id',
+    [jobId, person.rows[0].id]
+  );
+  await pool.query(
+    `insert into candidate_actions (job_candidate_id, action_type, dedupe_key, payload, created_at)
+     values ($1, 'greet_sent', $2, '{}', $3)`,
+    [candidate.rows[0].id, `greet:${jobId}:${geek}`, `${dateStr} 02:00:00`]
+  );
+}
+
+
 test('TocAutomationService starts a one-off source run through AgentService and SourceLoopService', async () => {
   await withAutomation(async ({ pool, jobs, automation, sourceCalls }) => {
     await jobs.upsertJobsBatch({
@@ -88,6 +105,63 @@ test('TocAutomationService starts a one-off source run through AgentService and 
     assert.equal(browser.rows[0].current_run_id, null);
   });
 });
+
+test('TocAutomationService manual source run is capped by saved plan daily limit', async () => {
+  await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const jobId = (await pool.query("select id from jobs where job_key = 'boss:job-a'")).rows[0].id;
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId, allocation: 5, position: 0 }],
+      metadata: { dailyLimit: 5 }
+    });
+    for (let i = 0; i < 3; i += 1) await insertGreet(pool, jobId, `manual-cap-${i}`, '2026-06-02');
+
+    const result = await automation.startSourceOnce({ targetCount: 4 });
+    await result.finished;
+
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(sourceCalls[0].targetCount, 2);
+  });
+});
+
+test('TocAutomationService manual source run stops before launching when daily plan limit is full', async () => {
+  await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const jobId = (await pool.query("select id from jobs where job_key = 'boss:job-a'")).rows[0].id;
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId, allocation: 5, position: 0 }],
+      metadata: { dailyLimit: 5 }
+    });
+    for (let i = 0; i < 5; i += 1) await insertGreet(pool, jobId, `manual-full-${i}`, '2026-06-02');
+
+    await assert.rejects(
+      () => automation.startSourceOnce({ targetCount: 1 }),
+      (error) => error.message === 'source_schedule_blocked' && error.reason === 'daily_total_cap_reached'
+    );
+
+    assert.equal(sourceCalls.length, 0);
+    const planAfter = await pool.query('select metadata from recruitment_plans where id = $1', [planRow.id]);
+    const meta = JSON.parse(planAfter.rows[0].metadata);
+    assert.equal(meta.sourceQuotaBlock.reason, 'daily_total_cap_reached');
+  });
+});
+
 
 
 test('TocAutomationService ensures browser is ready before starting source loop', async () => {

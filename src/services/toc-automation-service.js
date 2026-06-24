@@ -136,6 +136,31 @@ class TocAutomationService {
     return Math.min(30, Math.max(1, Math.round(n)));
   }
 
+  async #applyManualDailyLimit(targetCount) {
+    const requested = Number(targetCount);
+    if (Number.isFinite(requested) && requested <= 0) return targetCount;
+    if (!this.planService?.getPlanByBossAccountId || typeof this.repository.ledgerGreetCountForPlan !== 'function') {
+      return targetCount;
+    }
+    const plan = await this.planService.getPlanByBossAccountId(1);
+    const dailyTotalCap = this.#resolvePlanDailyTotalCap(plan);
+    if (dailyTotalCap === null) return targetCount;
+    const now = this.nowProvider();
+    const runDate = dateOnly(now);
+    const greeted = Number(await this.repository.ledgerGreetCountForPlan(plan.id, runDate)) || 0;
+    const remaining = Math.max(0, dailyTotalCap - greeted);
+    if (remaining <= 0) {
+      const blockedUntil = nextLocalDayStartIso(now);
+      await this.#safeSetSourceQuotaBlock(plan.id, { blockedUntil, reason: 'daily_total_cap_reached' });
+      const error = new Error('source_schedule_blocked');
+      error.reason = 'daily_total_cap_reached';
+      error.blockedUntil = blockedUntil;
+      throw error;
+    }
+    if (Number.isFinite(requested)) return Math.min(Math.max(0, Math.round(requested)), remaining);
+    return remaining;
+  }
+
   async startJobSync() {
     if (!this.jobService?.triggerSync) {
       throw new Error('job_service_not_configured');
@@ -156,6 +181,7 @@ class TocAutomationService {
     if (!this.sourceLoopService?.run) {
       throw new Error('source_loop_not_configured');
     }
+    let effectiveTargetCount = targetCount;
     if (reason === 'manual') {
       // 手动「立即寻源」也尊重账号级配额停摆:撞 BOSS 权益墙当天再点也不去撞,
       // 抛 source_schedule_blocked,由全局 error handler 返回 409 + 按 reason 文案。
@@ -174,6 +200,7 @@ class TocAutomationService {
         error.blockedUntil = quotaBlock.blockedUntil;
         throw error;
       }
+      effectiveTargetCount = await this.#applyManualDailyLimit(targetCount);
     }
 
     // 反并发自碰撞(P1):findActiveRun 由「仅 manual」扩展到含 plan_tick——任一活跃 run 在跑时
@@ -193,7 +220,7 @@ class TocAutomationService {
       throw new Error('job_not_found');
     }
 
-    const normalizedTarget = Number.isFinite(Number(targetCount)) ? Number(targetCount) : null;
+    const normalizedTarget = Number.isFinite(Number(effectiveTargetCount)) ? Number(effectiveTargetCount) : null;
     // 全局浏览器锁已下沉到 launcher.start(__global__ taskLock,covers source/drain/rechat 四类入口),
     // 此处不再 per-entry 加锁(TaskLock 非可重入,重复 acquire 会自死锁)。findActiveRun 预检(上方)保留。
     await this.#ensureBrowserReady('source');
@@ -215,7 +242,7 @@ class TocAutomationService {
       loopService: this.sourceLoopService,
       runOptions: {
         jobKey: job.job_key,
-        ...(Number.isFinite(Number(targetCount)) ? { targetCount: Number(targetCount) } : {}),
+        ...(Number.isFinite(Number(effectiveTargetCount)) ? { targetCount: Number(effectiveTargetCount) } : {}),
         ...(inboxPreemptEnabled ? {
           inboxPreemptEnabled: true,
           inboxPreemptGreetIntervalMin: inboxPreemptGreetIntervalMin !== null && Number.isFinite(Number(inboxPreemptGreetIntervalMin))
@@ -1185,6 +1212,12 @@ class TocAutomationService {
       0
     );
     return sumAllocation > 0 ? sumAllocation : null;
+  }
+
+  #resolvePlanDailyTotalCap(plan) {
+    const slots = Array.isArray(plan?.slots) ? plan.slots : [];
+    const greeting = slots.find((slot) => slot.slot_type === 'greeting') || null;
+    return greeting ? this.#resolveDailyTotalCap(greeting) : null;
   }
 
   #remainingTargetForSlotJob(item) {
