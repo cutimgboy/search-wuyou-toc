@@ -367,6 +367,82 @@ p  { margin: 0; }
 .icon-btn .icon { width: 16px; height: 16px; }
 .icon-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
+/* ── BOSS account rail — upper-level account scope switcher ────────────── */
+.app.with-boss-rail {
+  grid-template-columns: 56px var(--sidebar-w) 1fr;
+  grid-template-areas:
+    "titlebar titlebar titlebar"
+    "bossrail sidebar main";
+}
+
+.boss-account-rail {
+  grid-area: bossrail;
+  background: color-mix(in srgb, var(--surface-2) 82%, var(--bg-sunken));
+  border-right: 1px solid var(--border);
+  padding: var(--space-3) var(--space-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  overflow-y: auto;
+}
+.boss-rail-btn {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  color: inherit;
+}
+.boss-rail-btn:hover { background: var(--surface-hover); }
+.boss-rail-btn.is-active { background: var(--accent-weak); border-color: color-mix(in srgb, var(--accent) 18%, transparent); }
+.boss-rail-btn .avatar { width: 30px; height: 30px; }
+.boss-rail-status {
+  position: absolute;
+  right: 5px;
+  bottom: 4px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--surface-2);
+  background: var(--meta);
+}
+.boss-rail-btn.is-running .boss-rail-status { background: var(--success-fill); }
+.boss-rail-btn.is-paused .boss-rail-status { background: var(--warn-fill); }
+.boss-rail-btn.is-error .boss-rail-status { background: var(--danger-fill); }
+.boss-rail-count {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: #fff;
+  border: 2px solid var(--surface-2);
+  font-size: 9px;
+  font-weight: var(--weight-announce);
+  line-height: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.boss-rail-btn.is-active .boss-rail-count { display: none; }
+.boss-rail-sep { width: 24px; border-top: 1px solid var(--border); margin: var(--space-1) 0; }
+.boss-rail-tip {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  margin-top: auto;
+  font-size: var(--text-2xs);
+  color: var(--meta);
+  letter-spacing: 0.04em;
+}
+
 /* ── Sidebar ───────────────────────────────────────────────────────────── */
 .sidebar {
   grid-area: sidebar;

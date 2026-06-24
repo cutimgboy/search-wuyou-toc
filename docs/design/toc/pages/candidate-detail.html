@@ -252,7 +252,7 @@
 </head>
 
 <body data-page="candidates">
-  <div class="app">
+  <div class="app with-boss-rail">
     <!-- ── 标题栏 ── -->
     <header class="titlebar">
       <div class="traffic" aria-hidden="true">
@@ -268,6 +268,34 @@
         </a>
       </div>
     </header>
+
+    <!-- ── BOSS 账号栏(上层 scope):点击只切换当前页面数据,不改变原有菜单结构 ── -->
+    <aside class="boss-account-rail" aria-label="BOSS 账号切换">
+      <button class="boss-rail-btn is-active is-running" type="button" title="销售岗账号 · 寻源中" aria-label="销售岗账号,寻源中">
+        <span class="avatar c2">销</span>
+        <span class="boss-rail-status" aria-hidden="true"></span>
+      </button>
+      <button class="boss-rail-btn is-running" type="button" title="技术岗账号 · 寻源中" aria-label="技术岗账号,寻源中">
+        <span class="avatar c3">技</span>
+        <span class="boss-rail-status" aria-hidden="true"></span>
+        <span class="boss-rail-count" aria-label="2 个新候选人">2</span>
+      </button>
+      <button class="boss-rail-btn" type="button" title="财务岗账号 · 空闲" aria-label="财务岗账号,空闲">
+        <span class="avatar c5">财</span>
+        <span class="boss-rail-status" aria-hidden="true"></span>
+      </button>
+      <button class="boss-rail-btn is-error" type="button" title="运营岗账号 · 需重新登录" aria-label="运营岗账号,需重新登录">
+        <span class="avatar c4">运</span>
+        <span class="boss-rail-status" aria-hidden="true"></span>
+        <span class="boss-rail-count" aria-label="需要处理">!</span>
+      </button>
+      <div class="boss-rail-sep" aria-hidden="true"></div>
+      <button class="boss-rail-btn" type="button" title="添加 BOSS 账号" aria-label="添加 BOSS 账号">
+        <span class="avatar c6">+</span>
+      </button>
+      <div class="boss-rail-tip">账号并行运行</div>
+    </aside>
+
 
     <!-- ── 侧边栏 ── -->
     <aside class="sidebar">
