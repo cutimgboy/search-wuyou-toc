@@ -1442,10 +1442,15 @@ async function selectRecommendJob({
 
   if (!result?.ok) {
     const reason = result?.reason || 'boss_recommend_job_select_failed';
-    const details = result?.diagnostic || null;
-    const message = details ? `${reason}|details=${JSON.stringify(details)}` : reason;
+    // details 既保留 frame_unavailable 的鉴权探针(diagnostic),也带上 available ——
+    // 推荐页实际可选岗位列表。原实现只转发 diagnostic,把 available 丢了,导致选岗失败时
+    // 上层无从判断"目标岗位是否根本不在推荐位下拉里"(本案 217 次失败的核心盲区)。
+    const details = result?.diagnostic ? { ...result.diagnostic } : {};
+    if (Array.isArray(result?.available)) details.available = result.available;
+    const hasDetails = Object.keys(details).length > 0;
+    const message = hasDetails ? `${reason}|details=${JSON.stringify(details)}` : reason;
     const err = new Error(message);
-    if (details) err.details = details;
+    if (hasDetails) err.details = details;
     throw err;
   }
 

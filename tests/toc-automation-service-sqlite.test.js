@@ -402,6 +402,69 @@ test('TocAutomationService SQLite plan tick resumes an unfinished slot run inste
   }, { sourceLoopService });
 });
 
+// 回归:线上崩溃根因 —— 推荐页选岗失败(boss_recommend_job_not_found,岗位在 BOSS 推荐位下拉里
+// 不可选)被标 'skipped' 后,因 #isSlotRunSnapshotJobComplete 只认 'completed',slot_run 永远判
+// 「未完成」,每个 plan tick(~60s)都 resume 重试,单日实测 217 次/5h 拖垮客户端。修复后:确定性
+// 选岗失败标 terminalFailure,本 slot_run 即终结,后续 tick 不再 resume,只尝试一次。
+for (const variant of [
+  { name: '单步 dispatcher', opts: { singleStepDispatch: true } },
+  { name: '旧路径', opts: { singleStepDispatch: false } }
+]) {
+  test(`TocAutomationService SQLite plan tick 不无限重试推荐页选岗失败(job_not_found)的岗位(${variant.name})`, async () => {
+    const scriptedSourceCalls = [];
+    const sourceLoopService = {
+      async run(payload) {
+        scriptedSourceCalls.push(payload);
+        // 模拟「AI设计师」在 BOSS 推荐页岗位下拉里不可选:选岗失败、零进度、确定性失败
+        return {
+          ok: false,
+          reason: 'recommend_job_select_failed',
+          selectReason: 'boss_recommend_job_not_found',
+          stats: { greeted: 0, achievedCount: 0 }
+        };
+      }
+    };
+
+    await withAutomation(async ({ pool, jobs, plan, automation }) => {
+      await jobs.upsertJobsBatch({
+        jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: 'AI设计师' }]
+      });
+      const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+      await plan.upsertSlot({
+        planId: planRow.id,
+        slotType: 'greeting',
+        startMinute: 9 * 60,
+        endMinute: 11 * 60,
+        applicableDays: [true, true, true, true, true, true, true],
+        jobs: [{ jobId: 1, allocation: 7, position: 0 }]
+      });
+
+      const first = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+      assert.equal(first.handled, true);
+      await first.finished;
+
+      // 确定性失败:岗位标 failed + terminalFailure,slot_run 当 tick 即终结(completed)
+      const afterFail = await pool.query('select status, snapshot from plan_slot_runs');
+      assert.equal(afterFail.rows.length, 1);
+      assert.equal(afterFail.rows[0].status, 'completed');
+      const snap = JSON.parse(afterFail.rows[0].snapshot);
+      assert.equal(snap.jobs[0].status, 'failed');
+      assert.equal(snap.jobs[0].terminalFailure, true);
+
+      // 后续多次 tick(模拟 60s ticker)都不得再重试该岗位 —— 根除死循环
+      for (const minute of ['10:30', '10:45', '10:59']) {
+        const again = await automation.tick(new Date(`2026-06-02T${minute}:00+08:00`));
+        if (again.finished) await again.finished;
+        assert.equal(again.handled, false);
+        assert.equal(again.reason, 'slot_already_handled', `${minute} 不应再 resume`);
+      }
+      assert.equal(scriptedSourceCalls.length, 1, '选岗失败的岗位只应尝试一次,不得无限重试');
+      const finalRows = await pool.query('select count(*) as c from plan_slot_runs');
+      assert.equal(Number(finalRows.rows[0].c), 1);
+    }, { sourceLoopService, ...variant.opts });
+  });
+}
+
 test('TocAutomationService SQLite plan tick recovers a stale running slot_run when no source run is active', async () => {
   await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
     await jobs.upsertJobsBatch({

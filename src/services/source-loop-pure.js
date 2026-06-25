@@ -165,6 +165,20 @@ function isAuthBlockedReason(reason) {
   return AUTH_BLOCKED_REASONS.has(reason);
 }
 
+// 确定性"选岗失败":目标岗位在 BOSS 推荐页岗位下拉里选不中 —— 已下线 / 不在该账号名下 /
+// 同名歧义。这类失败重试再多也不会变好(DOM 不会凭空多出该岗位),必须在 slot_run 内熔断,
+// 否则 ~60s 的 plan ticker 会对一个永远选不中的岗位无限重试(线上实测单日 217 次/5h,
+// 反复开浏览器导航截图拖垮客户端)。与 quota/auth 停摆同构,只是收口在 slot_run 内、不写账号级停摆。
+const DETERMINISTIC_JOB_FAILURE_REASONS = new Set([
+  'boss_recommend_job_not_found',
+  'boss_recommend_job_ambiguous_name',
+  'boss_recommend_job_ambiguous_substring'
+]);
+
+function isDeterministicJobFailureReason(reason) {
+  return DETERMINISTIC_JOB_FAILURE_REASONS.has(reason);
+}
+
 // 按 reason 给出贴切的停排文案。view/resume 场景沿用"沟通权益数已达上限"会误导运营,
 // 故分别给"查看权益/下载权益"措辞;真实弹层文本(dialogText)优先,这只是兜底默认。
 function quotaMessageForReason(reason) {
@@ -298,6 +312,8 @@ module.exports = {
   isQuotaExhaustedReason,
   AUTH_BLOCKED_REASONS,
   isAuthBlockedReason,
+  DETERMINISTIC_JOB_FAILURE_REASONS,
+  isDeterministicJobFailureReason,
   quotaMessageForReason,
   authMessageForReason,
   buildCandidateSourceProfile,

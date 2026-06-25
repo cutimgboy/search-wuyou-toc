@@ -13,6 +13,7 @@ const { TocAutomationRepository } = require('./toc-automation/repository');
 const { TocRunLauncher } = require('./toc-automation/run-launcher');
 const { TocInboxDrainCoordinator } = require('./toc-automation/inbox-drain');
 const { isQuotaExhaustedReason, isAuthBlockedReason } = require('./source-loop-service');
+const { isDeterministicJobFailureReason } = require('./source-loop-pure');
 const { pickNextSlotJob, BATCH_HARD_CAP } = require('./toc-automation/budget-dispatcher');
 
 function extractGreetedCount(result) {
@@ -883,11 +884,16 @@ class TocAutomationService {
       const ranDry = batchSize !== null && greeted < batchSize;
       const jobDone = batchSize === null || reachedTarget || ranDry || result?.ok === false;
       const residualBadge = await this.inboxDrain.peekResidualBadge(started.runId);
-      const jobStatus = jobDone ? (result?.ok === false ? 'skipped' : 'completed') : 'running';
+      // 确定性选岗失败 → 标 terminalFailure,本 slot_run 内熔断不再重试(防 ~60s ticker 死循环)。
+      const terminalFailure = result?.ok === false && isDeterministicJobFailureReason(result?.selectReason);
+      const jobStatus = jobDone
+        ? (result?.ok === false ? (terminalFailure ? 'failed' : 'skipped') : 'completed')
+        : 'running';
       let merged = await this.#commitSlotRunSnapshot(slotRun.id, 'running', {
         jobId: item.job.id,
         jobPatch: {
           status: jobStatus,
+          ...(terminalFailure ? { terminalFailure: true, failReason: result?.selectReason || null } : {}),
           runId: started.runId,
           finishedAt: jobDone ? new Date().toISOString() : undefined,
           residualBadge,
@@ -1078,8 +1084,11 @@ class TocAutomationService {
           started = null;
         }
 
+        // 确定性选岗失败 → 标 terminalFailure,本 slot_run 内熔断不再 resume(防 ~60s ticker 死循环)。
+        const terminalFailure = result?.ok === false && isDeterministicJobFailureReason(result?.selectReason);
         currentSnapshot = this.#markSlotRunJob(currentSnapshot, item.job.id, {
-          status: result?.ok === false ? 'skipped' : 'completed',
+          status: result?.ok === false ? (terminalFailure ? 'failed' : 'skipped') : 'completed',
+          ...(terminalFailure ? { terminalFailure: true, failReason: result?.selectReason || null } : {}),
           runId: segments[segments.length - 1]?.runId || started?.runId || null,
           finishedAt: new Date().toISOString(),
           residualBadge,
@@ -1239,7 +1248,11 @@ class TocAutomationService {
   }
 
   #isSlotRunSnapshotJobComplete(job) {
-    if (!job || job.status !== 'completed') return false;
+    if (!job) return false;
+    // 确定性选岗失败(job_not_found/ambiguous):本 slot_run 内视为终态,不再 resume 重试。
+    // 这是根除 ~60s plan ticker 对"推荐页不可选岗位"无限重试(单日 217 次/5h)的关键闸门。
+    if (job.terminalFailure === true) return true;
+    if (job.status !== 'completed') return false;
     const targetCount = Number.isFinite(Number(job.targetCount)) ? Number(job.targetCount) : null;
     if (targetCount === null) return true;
     if (Number.isFinite(Number(job.remainingTarget))) {

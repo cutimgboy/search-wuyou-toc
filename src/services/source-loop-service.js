@@ -19,6 +19,7 @@ const {
   isQuotaExhaustedReason,
   AUTH_BLOCKED_REASONS,
   isAuthBlockedReason,
+  isDeterministicJobFailureReason,
   quotaMessageForReason,
   authMessageForReason,
   buildCandidateSourceProfile,
@@ -327,13 +328,26 @@ class SourceLoopService {
       if (!selectDone) {
         const selectReason = cleanRecommendErrorMessage(selectError);
         const selectDetails = parseRecommendErrorDetails(selectError);
+        // recommendAvailableJobs:推荐页实际可选岗位列表。选岗失败最常见根因是目标岗位
+        // 根本不在其中(已下线/不在该账号名下),落库后运维一眼可判,告别"无从诊断"。
+        const availableJobs = Array.isArray(selectDetails?.available) ? selectDetails.available : null;
+        const jobNotSelectable = isDeterministicJobFailureReason(selectReason);
         await this.#failRun(
           runId,
           `recommend_job_select_failed:${selectReason}`,
           stats,
-          { runner, extraPayload: selectDetails ? { filterDetails: selectDetails } : null }
+          {
+            runner,
+            extraPayload: {
+              ...(selectDetails ? { filterDetails: selectDetails } : {}),
+              ...(availableJobs ? { recommendAvailableJobs: availableJobs } : {}),
+              jobNotSelectable
+            }
+          }
         );
-        return { ok: false, stats, reason: 'recommend_job_select_failed' };
+        // selectReason 上抛给计划调度器:确定性选岗失败(job_not_found/ambiguous)会被熔断,
+        // 本 slot_run 内不再重试,根除 ~60s ticker 对不可选岗位的死循环。
+        return { ok: false, stats, reason: 'recommend_job_select_failed', selectReason };
       }
     }
 
