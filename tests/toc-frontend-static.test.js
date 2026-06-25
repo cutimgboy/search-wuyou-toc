@@ -546,6 +546,23 @@ test('TOC job sync waits for the async run to finish before reading jobs', () =>
 });
 
 
+test('TOC jobs status filter operates on hydrated rows instead of the initial placeholder', () => {
+  const jobs = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/jobs.html'), 'utf8');
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const jobsSection = apiScript.slice(apiScript.indexOf('async function hydrateJobs'), apiScript.indexOf('async function hydrateCandidates'));
+
+  assert.match(jobs, /function currentJobRows\(\)/);
+  assert.match(jobs, /document\.querySelectorAll\("#jobsBody tr"\)/);
+  assert.doesNotMatch(jobs, /const rows\s*=\s*Array\.from\(document\.querySelectorAll\("#jobsBody tr"\)\)/);
+  assert.match(jobs, /window\.TocJobsPage\s*=\s*Object\.assign/);
+  assert.match(jobs, /toc:jobs-hydrated/);
+  assert.match(jobsSection, /jobRowFilterStatus\(status\)/);
+  assert.match(jobsSection, /isJobInactiveStatus\(j\.status\)/);
+  assert.match(jobsSection, /new CustomEvent\('toc:jobs-hydrated'/);
+  assert.match(apiScript, /online:\s*'招聘中'/);
+});
+
+
 test('TOC candidates filters and data export mode render from real backend candidates', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const candidatesSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidates'), apiScript.indexOf('function selectedCandidateIds'));

@@ -1082,15 +1082,26 @@
     /* 2. 状态筛选 segmented + 搜索过滤 ─────────────────────────────── */
     const segBtns  = document.querySelectorAll(".filter-segment button");
     const search   = document.getElementById("jobSearch");
-    const rows     = Array.from(document.querySelectorAll("#jobsBody tr"));
     const noResult = document.getElementById("noResult");
+    const jobsBody = document.getElementById("jobsBody");
     let curStatus  = "all";
+
+    // 职位列表由 toc-api.js 在接口返回后重绘；筛选/批量操作必须每次读取当前 DOM，
+    // 不能缓存 DOMContentLoaded 时的占位行，否则切到「招聘中」会对旧占位行过滤并误报空态。
+    function currentJobRows() {
+      return Array.from(document.querySelectorAll("#jobsBody tr"));
+    }
+
+    function currentRowChecks() {
+      return Array.from(document.querySelectorAll("#jobsBody .row-check"));
+    }
 
     function applyFilter() {
       const q = search.value.trim().toLowerCase();
       let visible = 0;
-      rows.forEach(function (tr) {
-        const okStatus = curStatus === "all" || tr.getAttribute("data-status") === curStatus;
+      currentJobRows().forEach(function (tr) {
+        const status = tr.getAttribute("data-status");
+        const okStatus = curStatus === "all" || status === curStatus;
         const okSearch = !q || (tr.getAttribute("data-name") || "").toLowerCase().includes(q);
         const show = okStatus && okSearch;
         tr.hidden = !show;
@@ -1120,15 +1131,15 @@
 
     /* 3. 行选择 + 批量操作条 ───────────────────────────────────────── */
     const checkAll  = document.getElementById("checkAll");
-    const rowChecks = Array.from(document.querySelectorAll(".row-check"));
     const bulkBar   = document.getElementById("bulkBar");
     const bulkCount = document.getElementById("bulkCount");
 
     function visibleRowChecks() {
-      return rowChecks.filter(function (c) { return !c.closest("tr").hidden; });
+      return currentRowChecks().filter(function (c) { return !c.closest("tr").hidden; });
     }
     const bulkHost = document.getElementById("bulkHost");
     function syncBulk() {
+      const rowChecks = currentRowChecks();
       const checked = rowChecks.filter(function (c) { return c.checked && !c.closest("tr").hidden; });
       bulkBar.hidden = checked.length === 0;
       // 浮条出现时容器留出底部空白,避免它盖住表格末行
@@ -1144,48 +1155,58 @@
     }
     function syncStateAfterFilter() { syncBulk(); }
 
-    rowChecks.forEach(function (c) { c.addEventListener("change", syncBulk); });
+    if (jobsBody) {
+      jobsBody.addEventListener("change", function (event) {
+        const rowCheck = event.target.closest(".row-check");
+        if (rowCheck && jobsBody.contains(rowCheck)) {
+          syncBulk();
+          return;
+        }
+        const toggle = event.target.closest(".job-toggle");
+        if (toggle && jobsBody.contains(toggle)) {
+          setRowSleep(toggle.closest("tr"), toggle);
+          syncBulk();
+        }
+      });
+    }
     checkAll.addEventListener("change", function () {
       visibleRowChecks().forEach(function (c) { c.checked = checkAll.checked; });
       syncBulk();
     });
     document.getElementById("bulkClear").addEventListener("click", function () {
-      rowChecks.forEach(function (c) { c.checked = false; });
+      currentRowChecks().forEach(function (c) { c.checked = false; });
       syncBulk();
     });
     document.getElementById("bulkEnable").addEventListener("click", function () {
-      rowChecks.forEach(function (c) {
+      currentRowChecks().forEach(function (c) {
         if (c.checked) {
           const tr = c.closest("tr");
           const t = tr.querySelector(".job-toggle");
           if (t && !t.disabled) { t.checked = true; setRowSleep(tr, t); }
         }
       });
+      syncBulk();
     });
     document.getElementById("bulkPause").addEventListener("click", function () {
-      rowChecks.forEach(function (c) {
+      currentRowChecks().forEach(function (c) {
         if (c.checked) {
           const tr = c.closest("tr");
           const t = tr.querySelector(".job-toggle");
           if (t && !t.disabled) { t.checked = false; setRowSleep(tr, t); }
         }
       });
+      syncBulk();
     });
 
     /* 4. 每行「参与自动寻源」开关:在 正常 / 用户暂停 两态间切换 ─────────
        BOSS 已下线(is-offline + disabled)不受此开关影响,保持下线态。 */
     function setRowSleep(tr, t) {
-      if (tr.classList.contains("is-offline")) return; // 下线态由 BOSS 状态决定
+      if (!tr || tr.classList.contains("is-offline")) return; // 下线态由 BOSS 状态决定
       const paused = !t.checked;
       tr.classList.toggle("is-paused", paused);
       const hint = tr.querySelector(".sleep-hint");
       if (hint) hint.textContent = paused ? "寻源已暂停" : "";
     }
-    document.querySelectorAll(".job-toggle").forEach(function (t) {
-      t.addEventListener("change", function () {
-        setRowSleep(t.closest("tr"), t);
-      });
-    });
 
     /* 5. 「⋯」更多菜单:键盘可达(role=menu + 方向键 + 焦点管理) ────────
        打开移焦首项;Up/Down/Home/End 在项间移动;Enter 触发;Esc 关闭还焦
@@ -1755,6 +1776,16 @@
       if (jobsSub) jobsSub.textContent = "累计 " + greet + " 次打招呼，" + cv + " 份简历";
     }
     refreshHead();
+
+    window.TocJobsPage = Object.assign(window.TocJobsPage || {}, {
+      applyFilter: applyFilter,
+      refreshHead: refreshHead,
+      syncBulk: syncBulk
+    });
+    document.addEventListener("toc:jobs-hydrated", function () {
+      applyFilter();
+      refreshHead();
+    });
 
     // 初始同步批量条状态
     syncBulk();
