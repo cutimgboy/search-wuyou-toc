@@ -756,6 +756,23 @@ test('TOC BOSS account rail injects from /api/toc/accounts and switches by reloa
   assert.ok(apiScript.includes('await hydrateBossAccountRail();'));
 });
 
+test('TOC BOSS account rail renders risk-blocked accounts with a prominent non-layout badge', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const css = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/app.css'), 'utf8');
+
+  assert.ok(apiScript.includes('function bossAccountHasRiskBlock'));
+  assert.ok(apiScript.includes("return 'is-risk'"));
+  assert.ok(apiScript.includes("return '风控验证'"));
+  assert.ok(css.includes('.boss-rail-btn.is-risk::after'));
+  assert.ok(css.includes('content: "!"'));
+  assert.ok(css.includes('width: 18px'));
+  assert.ok(css.includes('height: 18px'));
+  // 按钮仍保持原 48×48 尺寸,只改变内部/绝对定位徽标,不改变侧栏布局。
+  assert.ok(css.includes('.boss-rail-btn {'));
+  assert.ok(css.includes('width: 48px'));
+  assert.ok(css.includes('height: 48px'));
+});
+
 test('TOC BOSS account add wizard reuses C-phase boss-login start/status/finish with consent', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const addSection = apiScript.slice(apiScript.indexOf('async function runBossAccountAddFlow'), apiScript.indexOf('async function removeBossAccount'));

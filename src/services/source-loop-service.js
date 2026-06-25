@@ -3,6 +3,7 @@ const { evaluateTagFilters } = require('./source-loop-tag-filter');
 const { evaluateResumeStageFilters } = require('./resume-stage-evaluator');
 const { AiFilterEvaluator } = require('./source-loop-ai-filter');
 const { evaluateListPrefilterPage } = require('./source-loop-list-prefilter');
+const { authBlockedReasonFromProbe } = require('./boss-commands-auth-probe');
 
 const {
   RECOMMEND_DETAILS_SEP,
@@ -241,6 +242,16 @@ class SourceLoopService {
       });
     }
 
+    const bindAuthBlocked = await this.#stopIfAuthBlocked({
+      runId,
+      effectiveTargetCount,
+      stats,
+      runner,
+      jobContext,
+      phase: 'after_bind'
+    });
+    if (bindAuthBlocked) return bindAuthBlocked;
+
     // Phase 1d: Reset to recommend URL. 默认 skipIfMatches:true 在 jobid 一致时
     // 短路掉,这是有意的——hard reload 到深层 SPA 路由是 BOSS 风控的强指纹,
     // 一旦命中会回 loading-only 降级页 (boss_recommend_no_job_items)。残留状态
@@ -288,6 +299,17 @@ class SourceLoopService {
       reason: 'phase2_initial_wait'
     });
     if (!frameAlive.ready) {
+      const frameAuthInfo = this.#authInfoFromProbe(frameAlive.diagnostic, 'phase2_initial_wait');
+      if (frameAuthInfo) {
+        return this.#handleAuthBlocked({
+          runId,
+          effectiveTargetCount,
+          stats,
+          authInfo: frameAuthInfo,
+          runner,
+          jobContext
+        });
+      }
       await this.#failRun(
         runId,
         'recommend_state_failed:iframe_not_loaded_after_polling',
@@ -296,6 +318,16 @@ class SourceLoopService {
       );
       return { ok: false, stats, reason: 'recommend_state_unavailable' };
     }
+
+    const frameReadyAuthBlocked = await this.#stopIfAuthBlocked({
+      runId,
+      effectiveTargetCount,
+      stats,
+      runner,
+      jobContext,
+      phase: 'after_recommend_frame_ready'
+    });
+    if (frameReadyAuthBlocked) return frameReadyAuthBlocked;
 
     // Phase 2b: Select the correct job in recommend page (retry for DOM render lag)
     {
@@ -655,6 +687,16 @@ class SourceLoopService {
       const greetedBefore = stats.greeted;
       const alreadyChattingBefore = stats.alreadyChatting;
       const tagSkippedBefore = stats.skippedByTagFilter;
+
+      const candidateBoundaryAuthBlocked = await this.#stopIfAuthBlocked({
+        runId,
+        effectiveTargetCount,
+        stats,
+        runner,
+        jobContext,
+        phase: 'before_candidate_detail'
+      });
+      if (candidateBoundaryAuthBlocked) return candidateBoundaryAuthBlocked;
 
       const candidateResult = await this.#processCandidate({
         runId,
@@ -1194,6 +1236,15 @@ class SourceLoopService {
     // 下游 5 处仍按布尔消费;quotaExhausted 仅在 detail 撞上权益墙时出现。
     const detailResult = await this.#openCandidateDetail({ runId, bossEncryptGeekId, candidateName, candidate, runner });
 
+    if (detailResult?.authBlocked) {
+      return {
+        stopReason: detailResult.reason || 'boss_risk_verify_blocked',
+        authMessage: detailResult.authMessage || detailResult.reason || 'boss_risk_verify_blocked',
+        authDiagnostic: detailResult.diagnostic || null,
+        authPhase: detailResult.authPhase || 'open_candidate_detail'
+      };
+    }
+
     // detail 在权益墙后打不开 —— 与 greet 撞墙同处理:翻成 stopReason 信封交给 line ~696
     // 的外层循环路由到 #handleQuotaExhausted 停排,避免循环空转被误标 candidate_pool_exhausted。
     if (detailResult?.quotaExhausted) {
@@ -1617,6 +1668,22 @@ class SourceLoopService {
       return { ok: false };
     }
 
+    const preClickAuthInfo = await this.#inspectAuthBlockInfo({
+      runId,
+      runner,
+      phase: 'before_candidate_click'
+    });
+    if (preClickAuthInfo) {
+      await this.#recordEvent(runId, {
+        eventId: `source-loop-detail-auth-blocked:${runId}:${bossEncryptGeekId}:preclick`,
+        eventType: 'source_loop_auth_blocked',
+        stage: 'source_loop',
+        message: `detail click blocked by BOSS auth/risk state: ${candidateName}`,
+        payload: { bossEncryptGeekId, candidateName, ...preClickAuthInfo }
+      });
+      return { ok: false, authBlocked: true, ...preClickAuthInfo };
+    }
+
     // Reset canvas captures before opening new candidate detail
     try {
       await runner.resetResumeCanvasCapture({ runId });
@@ -1706,6 +1773,27 @@ class SourceLoopService {
     }
 
     if (!popupReady) {
+      const popupAuthInfo = await this.#inspectAuthBlockInfo({
+        runId,
+        runner,
+        phase: 'detail_popup_not_opened'
+      });
+      if (popupAuthInfo) {
+        await this.#recordEvent(runId, {
+          eventId: `source-loop-detail-auth-blocked:${runId}:${bossEncryptGeekId}:popup`,
+          eventType: 'source_loop_auth_blocked',
+          stage: 'source_loop',
+          message: `detail popup blocked by BOSS auth/risk state: ${candidateName}`,
+          payload: {
+            bossEncryptGeekId,
+            candidateName,
+            cardIndex: typeof candidate?.index === 'number' ? candidate.index : null,
+            ...popupAuthInfo
+          }
+        });
+        return { ok: false, authBlocked: true, ...popupAuthInfo };
+      }
+
       // detail 没开有两种性质完全不同的成因:
       //  1) BOSS 弹出"主动查看/下载权益已达上限"付费墙(.business-block-wrap 容器),
       //     详情被拦在墙后打不开 —— 这是权益耗尽,继续点别的卡片只会一直撞墙,必须停排;
@@ -1769,6 +1857,52 @@ class SourceLoopService {
     // 自带的分段滚动 + canvas 稳定等待已经构成可见的人类阅读节奏，再叠一段纯 sleep
     // 是双重买单。candidateDelay 仍保留候选人之间的间隔抖动，反风控覆盖足够。
     return { ok: true };
+  }
+
+  #authInfoFromProbe(probe, phase = 'unknown') {
+    if (!probe || typeof probe !== 'object') return null;
+    const diagnostic = probe.diagnostic || probe.filterDetails || probe.probe || probe;
+    const reason = isAuthBlockedReason(probe.reason)
+      ? probe.reason
+      : authBlockedReasonFromProbe(diagnostic);
+    if (!isAuthBlockedReason(reason)) return null;
+    return {
+      reason,
+      stopReason: reason,
+      authMessage: probe.authMessage || probe.resultText || probe.message || authMessageForReason(reason),
+      diagnostic,
+      authPhase: phase
+    };
+  }
+
+  async #inspectAuthBlockInfo({ runId, runner, phase = 'unknown' }) {
+    if (typeof runner?.inspectTopPageAuthState !== 'function') return null;
+    try {
+      const state = await runner.inspectTopPageAuthState({ runId });
+      return this.#authInfoFromProbe(state, phase);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async #stopIfAuthBlocked({ runId, effectiveTargetCount, stats, runner, jobContext, phase }) {
+    const authInfo = await this.#inspectAuthBlockInfo({ runId, runner, phase });
+    if (!authInfo) return null;
+    await this.#recordEvent(runId, {
+      eventId: `source-loop-auth-precheck:${runId}:${phase}`,
+      eventType: 'source_loop_auth_precheck_blocked',
+      stage: 'source_loop',
+      message: `source auth precheck blocked at ${phase}: ${authInfo.authMessage}`,
+      payload: authInfo
+    });
+    return this.#handleAuthBlocked({
+      runId,
+      effectiveTargetCount,
+      stats,
+      authInfo,
+      runner,
+      jobContext
+    });
   }
 
   // 只读探测推荐页是否被付费/权益拦截层挡住。runner 跨进程 CLI 调用偶发抛错(子进程
@@ -1904,6 +2038,23 @@ class SourceLoopService {
   }
 
   async #greetInOpenPopup({ runId, jobKey, bossEncryptGeekId, candidateName, runner }) {
+    const preGreetAuthInfo = await this.#inspectAuthBlockInfo({
+      runId,
+      runner,
+      phase: 'before_greet_click'
+    });
+    if (preGreetAuthInfo) {
+      try { await runner.closeRecommendPopup({ runId }); } catch (_) {}
+      return {
+        greeted: false,
+        alreadyChatting: false,
+        quotaExhausted: false,
+        riskBlocked: true,
+        reason: preGreetAuthInfo.reason || 'boss_risk_verify_blocked',
+        resultText: preGreetAuthInfo.authMessage || ''
+      };
+    }
+
     // Click greet button inside the already-open popup
     try {
       const greetResult = await runner.clickRecommendGreet({ runId });
@@ -2097,7 +2248,9 @@ class SourceLoopService {
       ...stats,
       reason,
       authMessage: authInfo?.authMessage || authInfo?.resultText || authMessageForReason(reason),
-      blockedUntil
+      blockedUntil,
+      authPhase: authInfo?.authPhase || authInfo?.source || null,
+      authDiagnostic: authInfo?.diagnostic || authInfo?.filterDetails || null
     };
 
     await this.#recordEvent(runId, {
@@ -2108,9 +2261,8 @@ class SourceLoopService {
       payload: summary
     });
 
-    if (runner) {
-      await this.#resetRecommendPageAfterCompletion({ runId, runner, jobContext }).catch(() => {});
-    }
+    // 登录失效 / 安全验证命中后不要再主动导航重置推荐页：
+    // 此时浏览器现场本身就是给人工处理的证据，继续跳转只会制造额外行为。
 
     const stopFn = this.agentService.stopRun || this.agentService.failRun;
     await stopFn.call(this.agentService, {

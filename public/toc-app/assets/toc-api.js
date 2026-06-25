@@ -5763,15 +5763,27 @@
   // 数据来自 GET /api/toc/accounts;点选 = setCurrentBossAccountId(id) 后整页重载
   // (天然清掉 tocStatus 单例缓存)。添加/移除复用 C 阶段 accounts + setup boss-login。
 
-  // 招聘号状态点:在跑 / 需登录 / 空闲。running=current_run_id 非空且 pause_state='running'。
+  // 招聘号状态点:在跑 / 风控验证 / 需登录 / 空闲。running=current_run_id 非空且 pause_state='running'。
+  function bossAccountHasRiskBlock(acc) {
+    if (!acc) return false;
+    const reason = String(acc.authBlock?.reason || acc.authReason || '').toLowerCase();
+    return acc.authBlocked === true
+      || String(acc.authState || '').toLowerCase() === 'verifying'
+      || reason.includes('risk')
+      || reason.includes('verify')
+      || reason.includes('safety')
+      || reason.includes('detected_safety');
+  }
   function bossAccountStateClass(acc) {
     if (!acc) return '';
+    if (bossAccountHasRiskBlock(acc)) return 'is-risk';
     if (acc.running) return 'is-running';
     if (acc.authState && acc.authState !== 'active') return 'is-error';
     return '';
   }
   function bossAccountStateLabel(acc) {
     if (!acc) return '';
+    if (bossAccountHasRiskBlock(acc)) return '风控验证';
     if (acc.running) return '在跑';
     // 身份漂移:该浏览器里登录了与绑定时不同的 BOSS 账号,自动化已暂停,需重登正确账号。
     if (acc.authReason === 'boss_identity_changed') return '登录了其它账号';
@@ -5964,7 +5976,7 @@
       const stateClass = bossAccountStateClass(acc).replace('is-active', '');
       const stateLabel = bossAccountStateLabel(acc);
       const jobs = Number(acc.jobCount || 0);
-      const dotCls = stateClass === 'is-running' ? 'is-running' : (stateClass === 'is-error' ? 'is-error' : '');
+      const dotCls = stateClass === 'is-running' ? 'is-running' : (stateClass === 'is-error' || stateClass === 'is-risk' ? 'is-error' : '');
       return `<div class="boss-account-manage-row${isCurrent ? ' is-current' : ''}">
         <span class="avatar avatar-round ${bossAccountAvatarClass(acc)}" aria-hidden="true">${html(bossAccountAvatarText(acc))}</span>
         <span class="bam-main">

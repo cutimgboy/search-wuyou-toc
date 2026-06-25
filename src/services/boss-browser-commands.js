@@ -18,10 +18,8 @@ const {
 } = require('./boss-commands-core');
 
 // 在浏览器里探测顶层页面是否被打回登录页 / 风控验证页。
-// 任何"iframe / 关键节点缺失"型失败的诊断块都内联这段代码，
-// 让 boss-auth-state 服务能根据 onLogin/onSafe 判停摆。
 const {
-  TOP_PAGE_AUTH_PROBE_SNIPPET
+  inspectTopPageAuthState
 } = require('./boss-commands-auth-probe');
 
 const {
@@ -463,6 +461,7 @@ module.exports = {
   inspectFullChatDataSources,
   scrollChatListToUid,
   inspectRecommendQuotaState,
+  inspectTopPageAuthState,
   buildRecommendQuotaStateExpression,
   buildResumeDetailScrollPlan,
   buildDismissBlockingOverlaysExpression,

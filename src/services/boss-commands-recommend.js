@@ -19,7 +19,10 @@ const {
   waitResumeDetailClosed
 } = require('./boss-commands-resume');
 
-const { TOP_PAGE_AUTH_PROBE_SNIPPET } = require('./boss-commands-auth-probe');
+const {
+  TOP_PAGE_AUTH_PROBE_SNIPPET,
+  inspectTopPageAuthState
+} = require('./boss-commands-auth-probe');
 
 async function clickRecommendPager({
   cdpClient,
@@ -348,7 +351,27 @@ async function clickRecommendGreet({
   settleTimeoutMs = 10_000,
   pollDelay = randomDelay
 } = {}) {
-  // 先查 quota：付费拦截弹框一旦出现，会让 iframe 里的详情按钮消失/不可见，
+  // 先查登录/风控验证：顶层安全验证浮层一旦出现，继续找按钮 / 移动鼠标 / 点击
+  // 都是在撞墙。命中即停手上抛，让外层暂停账号，而不是等 10s timeout 后才发现。
+  const preTargetAuthState = await inspectTopPageAuthState({
+    cdpClient,
+    targetId,
+    urlPrefix
+  }).catch(() => null);
+  if (preTargetAuthState?.blocked) {
+    return {
+      ok: false,
+      greeted: false,
+      resultText: '',
+      alreadyChatting: false,
+      quotaExhausted: false,
+      riskBlocked: true,
+      reason: preTargetAuthState.reason || 'boss_risk_verify_blocked',
+      diagnostic: preTargetAuthState.diagnostic || null
+    };
+  }
+
+  // 再查 quota：付费拦截弹框一旦出现，会让 iframe 里的详情按钮消失/不可见，
   // 若先走 target 查找会以 boss_recommend_greet_button_not_found 抛错，quota 探测永远轮不上。
   // 这里提前探一次 business-block 状态，blocked 直接返回 quotaExhausted。
   const preTargetQuotaState = await inspectRecommendQuotaState({
@@ -376,6 +399,26 @@ async function clickRecommendGreet({
   });
 
   if (!target?.ok) {
+    // target 拿不到时优先补一次 auth 探测：安全验证浮层可能遮住按钮，但 iframe
+    // 仍可访问；若不前置识别会被误报成按钮找不到并继续下一个候选人。
+    const postTargetAuthState = await inspectTopPageAuthState({
+      cdpClient,
+      targetId,
+      urlPrefix
+    }).catch(() => null);
+    if (postTargetAuthState?.blocked) {
+      return {
+        ok: false,
+        greeted: false,
+        resultText: '',
+        alreadyChatting: false,
+        quotaExhausted: false,
+        riskBlocked: true,
+        reason: postTargetAuthState.reason || 'boss_risk_verify_blocked',
+        diagnostic: postTargetAuthState.diagnostic || null
+      };
+    }
+
     // target 拿不到时再补一次 quota 探测：Boss 点击 -> 隐藏详情 -> 展示付费框之间存在竞态，
     // 第一次 pre-target 检查时可能弹框还没渲染出来。
     const postTargetQuotaState = await inspectRecommendQuotaState({
@@ -495,13 +538,8 @@ async function clickRecommendGreet({
   // 不再继续连点——避免把一次软验证喂成账号级硬封(根因①)。正常 greet 已在上面
   // settled 提前返回,不会跑到这里,故对正常路径零额外开销。
   try {
-    const riskProbe = await evaluateJson({
-      cdpClient,
-      targetId,
-      urlPrefix,
-      expression: `JSON.stringify(${TOP_PAGE_AUTH_PROBE_SNIPPET})`
-    });
-    if (riskProbe && (riskProbe.onLogin || riskProbe.onSafe || riskProbe.onSafeModal)) {
+    const riskState = await inspectTopPageAuthState({ cdpClient, targetId, urlPrefix });
+    if (riskState?.blocked) {
       return {
         ok: false,
         greeted: false,
@@ -509,7 +547,8 @@ async function clickRecommendGreet({
         alreadyChatting: false,
         quotaExhausted: false,
         riskBlocked: true,
-        reason: riskProbe.onLogin ? 'boss_login_required' : 'boss_risk_verify_blocked'
+        reason: riskState.reason || 'boss_risk_verify_blocked',
+        diagnostic: riskState.diagnostic || null
       };
     }
   } catch (_) {

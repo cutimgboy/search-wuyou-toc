@@ -288,6 +288,20 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
     };
   }
 
+  if (options.command === 'auth-state') {
+    const session = await sessionStore.loadSession(options.runId);
+    const result = await browserCommands.inspectTopPageAuthState({
+      cdpClient,
+      targetId: session.targetId,
+      urlPrefix: config.bossCdpTargetUrlPrefix
+    });
+
+    return {
+      ok: true,
+      ...result
+    };
+  }
+
   if (options.command === 'recommend-greet') {
     const session = await sessionStore.loadSession(options.runId);
     const result = await browserCommands.clickRecommendGreet({

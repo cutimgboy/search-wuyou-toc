@@ -497,6 +497,28 @@ p  { margin: 0; }
 }
 .boss-rail-btn.is-running::after { background: var(--success-fill); }
 .boss-rail-btn.is-error::after { background: var(--danger-fill); }
+.boss-rail-btn.is-risk {
+  background: var(--danger-weak);
+  border-color: color-mix(in srgb, var(--danger-fill) 42%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--danger-fill) 18%, transparent);
+}
+.boss-rail-btn.is-risk::after {
+  content: "!";
+  right: 2px;
+  bottom: 2px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--danger-fill);
+  color: #fff;
+  font-size: 12px;
+  font-weight: var(--weight-announce);
+  line-height: 1;
+  border-color: color-mix(in srgb, var(--bg-sunken) 86%, var(--surface));
+  box-shadow: 0 0 0 4px var(--danger-weak);
+}
 
 .boss-account-rail .boss-rail-avatar {
   width: 34px;
@@ -508,6 +530,14 @@ p  { margin: 0; }
 }
 .boss-rail-btn.is-active .boss-rail-avatar { box-shadow: inset 0 0 0 1px rgba(255,255,255,0.55); }
 .boss-rail-btn.is-error .boss-rail-avatar { box-shadow: 0 0 0 2px var(--danger-weak); }
+.boss-rail-btn.is-risk .boss-rail-avatar {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger-fill) 36%, transparent);
+  animation: boss-risk-avatar-pulse 1.8s var(--ease-standard) infinite;
+}
+@keyframes boss-risk-avatar-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(0.94); }
+}
 
 /* keep the semantic copy in DOM for titles/ARIA, but remove list density */
 .boss-rail-copy,
@@ -563,7 +593,7 @@ p  { margin: 0; }
   width: 8px; height: 8px; border-radius: 50%; background: var(--meta); flex-shrink: 0;
 }
 .boss-account-manage-row .bam-state-dot.is-running { background: var(--success-fill); }
-.boss-account-manage-row .bam-state-dot.is-error { background: var(--danger-fill); }
+.boss-account-manage-row .bam-state-dot.is-error { background: var(--danger-fill); box-shadow: 0 0 0 3px var(--danger-weak); }
 
 /* ── Sidebar ───────────────────────────────────────────────────────────── */
 .sidebar {
@@ -1844,7 +1874,8 @@ body.is-safe .safe-card .safe-icon {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-  .status-dot.running::before { animation: none; }
+  .status-dot.running::before,
+  .boss-rail-btn.is-risk .boss-rail-avatar { animation: none; }
   .skeleton { animation: none; background: var(--bg-sunken); }
   .modal, .modal-overlay { animation: none; opacity: 1; transform: none; }
 }

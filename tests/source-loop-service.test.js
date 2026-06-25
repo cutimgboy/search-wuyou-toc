@@ -722,6 +722,49 @@ test('SourceLoopService stops the whole run when greet returns a BOSS risk verif
   assert.equal(blockedEvent.payload.reason, 'boss_risk_verify_blocked');
 });
 
+test('SourceLoopService prechecks BOSS auth/risk state before navigating recommend page', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-pre-risk', name: '不应读取' }])
+  });
+  bossCliRunner.inspectTopPageAuthState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectTopPageAuthState', ...opts });
+    return {
+      ok: true,
+      blocked: true,
+      reason: 'boss_risk_verify_blocked',
+      diagnostic: {
+        href: 'https://www.zhipin.com/web/passport/zp/verify.html',
+        title: '安全验证',
+        onSafe: true
+      }
+    };
+  };
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]);
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 105, jobKey: '测试岗位_pre_risk' });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'boss_risk_verify_blocked');
+  assert.equal(agentService.stops.length, 1);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'inspectTopPageAuthState'), true);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'navigateTo'), false, 'auth precheck should stop before recommend navigation');
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'clickRecommendGreet'), false);
+  assert.equal(llmEvaluator.calls.length, 0);
+  const precheckEvent = agentService.events.find((event) => event.eventType === 'source_loop_auth_precheck_blocked');
+  assert.ok(precheckEvent);
+  assert.equal(precheckEvent.payload.reason, 'boss_risk_verify_blocked');
+});
+
 test('SourceLoopService fails when browser bind fails', async () => {
   const bossCliRunner = createMockBossCliRunner();
   bossCliRunner.bindTarget = async () => { throw new Error('cdp_connect_failed'); };

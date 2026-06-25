@@ -347,6 +347,24 @@ test('TOC accounts list returns the seed BOSS account with browser/job state', a
   }
 });
 
+test('TOC accounts list surfaces active authBlock for sidebar risk state', async () => {
+  const { app, pool } = await createTocApp();
+  try {
+    await pool.query(
+      "insert into recruitment_plans (boss_account_id, status, metadata) values (1, 'active', $1)",
+      [JSON.stringify({ authBlock: { reason: 'boss_risk_verify_blocked', blockedUntil: '2999-01-01T00:00:00+08:00' } })]
+    );
+
+    const res = await request(app).get('/api/toc/accounts').expect(200);
+    const account = res.body.accounts[0];
+    assert.equal(account.authBlocked, true);
+    assert.equal(account.authBlock.reason, 'boss_risk_verify_blocked');
+    assert.equal(account.running, false);
+  } finally {
+    await pool.end();
+  }
+});
+
 test('TOC accounts POST creates a new account and allocates an isolated browser instance/port', async () => {
   const { app, pool } = await createTocApp();
   try {

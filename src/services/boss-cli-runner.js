@@ -85,6 +85,14 @@ class BossCliRunner {
     ]);
   }
 
+  async inspectTopPageAuthState({ runId }) {
+    return this.#run([
+      'auth-state',
+      '--run-id',
+      String(runId)
+    ]);
+  }
+
   async clickRecommendGreet({ runId }) {
     return this.#run([
       'recommend-greet',

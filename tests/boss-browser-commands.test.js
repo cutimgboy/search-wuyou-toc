@@ -504,7 +504,9 @@ test('clickRecommendPager fails when the pager is not actionable', async () => {
 test('clickRecommendGreet returns quota exhausted when top-level entitlement dialog appears after click', async () => {
   const dispatchCalls = [];
   const evaluateResponses = [
-    // 1. pre-target quotaState: 未弹框
+    // 1. pre-target authState: 无登录/风控拦截
+    { type: 'string', value: JSON.stringify({ href: 'https://www.zhipin.com/web/chat/index', onLogin: false, onSafe: false, onSafeModal: false }) },
+    // 2. pre-target quotaState: 未弹框
     {
       type: 'string',
       value: JSON.stringify({
@@ -512,7 +514,7 @@ test('clickRecommendGreet returns quota exhausted when top-level entitlement dia
         blocked: false
       })
     },
-    // 2. target expression: 找到打招呼按钮
+    // 3. target expression: 找到打招呼按钮
     {
       type: 'string',
       value: JSON.stringify({
@@ -523,7 +525,7 @@ test('clickRecommendGreet returns quota exhausted when top-level entitlement dia
         alreadyChatting: false
       })
     },
-    // 3. 点击后轮询: quotaState 变为 blocked
+    // 4. 点击后轮询: quotaState 变为 blocked
     {
       type: 'string',
       value: JSON.stringify({
@@ -554,12 +556,44 @@ test('clickRecommendGreet returns quota exhausted when top-level entitlement dia
   assert.match(result.resultText, /今日沟通权益数已达上限/);
 });
 
+test('clickRecommendGreet short-circuits on pre-target safety verification before looking for button', async () => {
+  const dispatchCalls = [];
+  let targetEvaluated = false;
+  const cdpClient = {
+    evaluate: async (payload) => {
+      if (/resume-detail-wrap|greet|打招呼/.test(payload.expression || '')) {
+        targetEvaluated = true;
+      }
+      return {
+        type: 'string',
+        value: JSON.stringify({
+          href: 'https://www.zhipin.com/web/passport/zp/verify.html',
+          title: '安全验证',
+          onLogin: false,
+          onSafe: true,
+          onSafeModal: true
+        })
+      };
+    },
+    dispatchMouseClick: async (payload) => { dispatchCalls.push(payload); }
+  };
+
+  const result = await clickRecommendGreet({ cdpClient, targetId: 'target-1' });
+
+  assert.equal(targetEvaluated, false, 'greet target should not be queried under safety verification');
+  assert.equal(dispatchCalls.length, 0);
+  assert.equal(result.riskBlocked, true);
+  assert.equal(result.reason, 'boss_risk_verify_blocked');
+});
+
 test('clickRecommendGreet short-circuits on pre-target quota block without attempting to find the greet button', async () => {
   // 回归：Boss 付费弹框会抽掉 iframe 里的详情按钮，若先做 target 查找会以
   // boss_recommend_greet_button_not_found 抛错，quota 永远识别不了。
   const dispatchCalls = [];
   let targetEvaluated = false;
   const evaluateResponses = [
+    // pre-target authState: 无登录/风控拦截
+    { type: 'string', value: JSON.stringify({ href: 'https://www.zhipin.com/web/chat/index', onLogin: false, onSafe: false, onSafeModal: false }) },
     // pre-target quotaState: business-block 已经可见
     {
       type: 'string',
@@ -602,11 +636,15 @@ test('clickRecommendGreet recovers quota detection when target lookup fails beca
   // boss_recommend_greet_button_not_found。此时必须再补一次 quota 探测，不能直接抛错。
   const dispatchCalls = [];
   const evaluateResponses = [
-    // 1. pre-target quotaState: 尚未弹（竞态：点击后才弹）
+    // 1. pre-target authState: 无登录/风控拦截
+    { type: 'string', value: JSON.stringify({ href: 'https://www.zhipin.com/web/chat/index', onLogin: false, onSafe: false, onSafeModal: false }) },
+    // 2. pre-target quotaState: 尚未弹（竞态：点击后才弹）
     { type: 'string', value: JSON.stringify({ ok: true, blocked: false }) },
-    // 2. target: 详情已经被弹框挤掉
+    // 3. target: 详情已经被弹框挤掉
     { type: 'string', value: JSON.stringify({ ok: false, reason: 'boss_recommend_greet_button_not_found' }) },
-    // 3. post-target quotaState: business-block 已可见
+    // 4. post-target authState: 仍无登录/风控拦截
+    { type: 'string', value: JSON.stringify({ href: 'https://www.zhipin.com/web/chat/index', onLogin: false, onSafe: false, onSafeModal: false }) },
+    // 5. post-target quotaState: business-block 已可见
     {
       type: 'string',
       value: JSON.stringify({
@@ -723,7 +761,9 @@ test('buildRecommendQuotaStateExpression ignores unrelated generic dialogs witho
 test('clickRecommendGreet no longer reports success when post-click state stays pending', async () => {
   const dispatchCalls = [];
   const evaluateResponses = [
-    // 1. pre-target quotaState
+    // 1. pre-target authState
+    { type: 'string', value: JSON.stringify({ href: 'https://www.zhipin.com/web/chat/index', onLogin: false, onSafe: false, onSafeModal: false }) },
+    // 2. pre-target quotaState
     {
       type: 'string',
       value: JSON.stringify({
@@ -731,7 +771,7 @@ test('clickRecommendGreet no longer reports success when post-click state stays 
         blocked: false
       })
     },
-    // 2. target expression
+    // 3. target expression
     {
       type: 'string',
       value: JSON.stringify({
@@ -795,6 +835,7 @@ test('clickRecommendGreet no longer reports success when post-click state stays 
 test('clickRecommendGreet returns riskBlocked when timeout probe sees safety verification', async () => {
   const dispatchCalls = [];
   const evaluateResponses = [
+    { type: 'string', value: JSON.stringify({ href: 'https://www.zhipin.com/web/chat/index', onLogin: false, onSafe: false, onSafeModal: false }) },
     { type: 'string', value: JSON.stringify({ ok: true, blocked: false }) },
     {
       type: 'string',
@@ -853,6 +894,7 @@ test('clickRecommendGreet returns riskBlocked when timeout probe sees safety ver
 test('clickRecommendGreet jitters click coordinates inside the greet button instead of fixed center', async () => {
   const dispatchCalls = [];
   const evaluateResponses = [
+    { type: 'string', value: JSON.stringify({ href: 'https://www.zhipin.com/web/chat/index', onLogin: false, onSafe: false, onSafeModal: false }) },
     { type: 'string', value: JSON.stringify({ ok: true, blocked: false }) },
     {
       type: 'string',

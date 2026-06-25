@@ -27,6 +27,7 @@ const { createResolveBossAccountForHr, DEFAULT_BOSS_ACCOUNT_ID } = require('./_s
 const { allocateBrowserInstanceForAccount } = require('../services/browser-instance-allocator');
 const { cdpFetch: defaultCdpFetch } = require('../services/cdp-fetch');
 const { BossCdpClient } = require('../services/boss-cdp-client');
+const { safeJson } = require('../services/toc-automation/helpers');
 
 // --- group-private / cross-group helpers (inlined verbatim from app.js) ---
 
@@ -297,14 +298,33 @@ async function listTocAccounts(pool, fetchCdp) {
   const jobCountResult = await pool.query(
     'select boss_account_id, count(*) as count from jobs group by boss_account_id'
   );
+  const planResult = await pool.query(
+    `select id, boss_account_id, metadata
+       from recruitment_plans
+      where status != 'discarded'`
+  );
   const jobCountByAccount = new Map();
   for (const row of jobCountResult.rows || []) {
     jobCountByAccount.set(Number(row.boss_account_id), Number(row.count || 0));
   }
 
+  const authBlockByAccount = new Map();
+  const nowMs = Date.now();
+  for (const row of planResult.rows || []) {
+    const block = safeJson(row.metadata, {}).authBlock;
+    const blockedUntil = block?.blockedUntil ? new Date(block.blockedUntil).getTime() : 0;
+    if (!block || !Number.isFinite(blockedUntil) || blockedUntil <= nowMs) continue;
+    authBlockByAccount.set(Number(row.boss_account_id), {
+      planId: Number(row.id),
+      reason: block.reason || 'boss_risk_verify_blocked',
+      blockedUntil: block.blockedUntil
+    });
+  }
+
   const accounts = [];
   for (const row of accountsResult.rows || []) {
     const browserOnline = await probeBrowserOnline(row.cdp_endpoint, fetchCdp);
+    const authBlock = authBlockByAccount.get(Number(row.id)) || null;
     accounts.push({
       id: Number(row.id),
       bossLoginName: row.boss_login_name || null,
@@ -318,9 +338,11 @@ async function listTocAccounts(pool, fetchCdp) {
       lastLoginAt: row.last_login_at || null,
       cdpEndpoint: row.cdp_endpoint || null,
       browserOnline,
+      authBlocked: Boolean(authBlock),
+      authBlock,
       jobCount: jobCountByAccount.get(Number(row.id)) || 0,
       // running = 该账号浏览器实例正在跑某个 run(current_run_id 非空)且账号未暂停。
-      running: Boolean(row.current_run_id) && row.pause_state === 'running'
+      running: Boolean(row.current_run_id) && row.pause_state === 'running' && !authBlock
     });
   }
   return accounts;
