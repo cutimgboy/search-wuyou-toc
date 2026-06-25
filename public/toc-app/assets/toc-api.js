@@ -5637,17 +5637,26 @@
           <span class="bam-name"><i class="bam-state-dot ${dotCls}" aria-hidden="true"></i>${html(name)}${isCurrent ? ' <span class="badge badge-accent">当前</span>' : ''}</span>
           <span class="bam-meta">${html(stateLabel)} · ${jobs} 个职位</span>
         </span>
+        ${String(acc.authState || '') !== 'active' ? `<button class="btn btn-sm btn-soft" type="button" data-boss-account-login="${html(acc.id)}">登录</button>` : ''}
         <button class="btn btn-sm btn-ghost" type="button" data-boss-account-remove="${html(acc.id)}">移除</button>
       </div>`;
     }).join('');
 
+    list.querySelectorAll('[data-boss-account-login]').forEach((btn) => {
+      btn.addEventListener('click', () => resumeBossAccountLogin(Number(btn.dataset.bossAccountLogin)));
+    });
     list.querySelectorAll('[data-boss-account-remove]').forEach((btn) => {
       btn.addEventListener('click', () => removeBossAccount(Number(btn.dataset.bossAccountRemove), accounts, currentId));
     });
   }
 
+  // 正在新增/续登的招聘号 id:为空=本次"添加"将新建账号;非空=对该待登录账号重开登录页
+  // (重试/续登不再重复建号)。每次打开弹窗复位为 null,让主"添加"按钮回到"新建账号"语义。
+  let bossAddPendingAccountId = null;
+
   function openBossAccountManageModal(accounts, currentId) {
     const overlay = ensureBossAccountManageModal();
+    bossAddPendingAccountId = null;
     renderBossAccountManageList(accounts, currentId);
     const status = overlay.querySelector('#bossAccountAddStatus');
     if (status) { status.hidden = true; status.textContent = ''; }
@@ -5673,36 +5682,75 @@
     status.textContent = text || '';
   }
 
-  // 新增招聘号:start(createAccount=true,后端建账号+分配端口并打开 BOSS 登录页)→
-  // 轮询 status 等扫码登录 → finish(含协议同意,落 consent)→ set 新 id + 刷新。
+  // 重新拉取账号列表并重渲染管理列表(新建/续登后即时反映待登录账号,不再隐形)。
+  async function refreshBossAccountManageList() {
+    try {
+      const payload = await api('/api/toc/accounts');
+      renderBossAccountManageList(payload?.accounts || [], getCurrentBossAccountId());
+    } catch (error) {
+      console.warn('[toc-api] refresh boss account list failed', error);
+    }
+  }
+
+  // 续登已存在的(待登录)招聘号:设 pending 后走同一流程,start 会带 accountId 而非新建。
+  async function resumeBossAccountLogin(accountId) {
+    if (!Number.isInteger(accountId) || accountId <= 0) return;
+    const overlay = $('#bossAccountManageModal');
+    if (!overlay) return;
+    bossAddPendingAccountId = accountId;
+    const consent = overlay.querySelector('#bossAddConsent');
+    if (consent && !consent.checked) {
+      setBossAddStatus(`请先勾选同意,再继续登录招聘号 ${accountId}。`);
+      return;
+    }
+    await runBossAccountAddFlow(overlay);
+  }
+
+  // 新增/续登招聘号:
+  //  - 无 pending → start(createAccount=true:后端建账号+分配独立端口/profile 并打开 BOSS 登录页),
+  //    记住新 id 并即时刷新列表(待登录账号立即可见);
+  //  - 有 pending(重试/续登) → start(accountId,createAccount=false:对同一账号重开登录页,绝不重复建号)。
+  //  随后轮询 status 等扫码 → finish(含协议同意,落 consent)→ 切到该 id + 刷新。
   async function runBossAccountAddFlow(overlay) {
     const confirm = overlay.querySelector('#bossAccountAddConfirm');
     const consent = overlay.querySelector('#bossAddConsent');
     if (consent && !consent.checked) { setBossAddStatus('请先勾选同意后再添加。'); return; }
     if (confirm) { confirm.disabled = true; confirm.textContent = '正在打开登录页…'; }
     try {
-      const started = await api('/api/setup/boss-login/start', {
-        method: 'POST',
-        body: JSON.stringify({ createAccount: true })
-      });
-      const newAccountId = Number(started?.accountId);
-      if (!Number.isInteger(newAccountId) || newAccountId <= 0) {
-        throw new Error('boss_login_start_no_account');
+      let accountId = bossAddPendingAccountId;
+      if (accountId) {
+        // 重试/续登:对已建好的待登录账号重开登录页,不再新建账号
+        await api('/api/setup/boss-login/start', {
+          method: 'POST',
+          body: JSON.stringify({ accountId, createAccount: false })
+        });
+      } else {
+        const started = await api('/api/setup/boss-login/start', {
+          method: 'POST',
+          body: JSON.stringify({ createAccount: true })
+        });
+        accountId = Number(started?.accountId);
+        if (!Number.isInteger(accountId) || accountId <= 0) {
+          throw new Error('boss_login_start_no_account');
+        }
+        bossAddPendingAccountId = accountId;
+        await refreshBossAccountManageList(); // 新账号立即显示为待登录,不再隐形
       }
-      setBossAddStatus(`已用本机 Chrome 打开 BOSS 登录页（招聘号 ${newAccountId}），请扫码完成登录…`);
-      const ok = await pollBossLoginStatus(newAccountId);
+      setBossAddStatus(`已用本机 Chrome 打开 BOSS 登录页（招聘号 ${accountId}），请扫码完成登录…`);
+      const ok = await pollBossLoginStatus(accountId);
       if (!ok) {
-        setBossAddStatus('等待登录超时，请重新扫码或稍后再试。');
+        setBossAddStatus('等待登录超时,请点"重新打开登录页"重试(不会重复新建招聘号)。');
         if (confirm) { confirm.disabled = false; confirm.textContent = '重新打开登录页'; }
         return;
       }
       setBossAddStatus('已检测到登录，正在确认招聘身份…');
       await api('/api/setup/boss-login/finish', {
         method: 'POST',
-        body: JSON.stringify({ accountId: newAccountId })
+        body: JSON.stringify({ accountId })
       });
       setBossAddStatus('已添加成功，正在切换到新招聘号…');
-      setCurrentBossAccountId(newAccountId);
+      bossAddPendingAccountId = null;
+      setCurrentBossAccountId(accountId);
       location.reload();
     } catch (error) {
       console.warn('[toc-api] add boss account failed', error);
@@ -5710,7 +5758,11 @@
       setBossAddStatus(code === 'boss_login_not_verified'
         ? '尚未检测到 BOSS 登录,请在打开的页面完成扫码后重试。'
         : (error.publicMessage || '添加失败,请稍后重试。'));
-      if (confirm) { confirm.disabled = false; confirm.textContent = '重新打开登录页'; }
+      // pending 已建则按"重开登录页"(不重复建号);未建则回到"添加并扫码登录"。
+      if (confirm) {
+        confirm.disabled = false;
+        confirm.textContent = bossAddPendingAccountId ? '重新打开登录页' : '添加并扫码登录';
+      }
     }
   }
 

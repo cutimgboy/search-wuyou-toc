@@ -726,15 +726,20 @@ test('TOC BOSS account add wizard reuses C-phase boss-login start/status/finish 
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const addSection = apiScript.slice(apiScript.indexOf('async function runBossAccountAddFlow'), apiScript.indexOf('async function removeBossAccount'));
 
-  // start(createAccount=true) → 轮询 status → finish(accountId) → set 新 id + reload
+  // 新建分支:start(createAccount=true) → 轮询 status → finish(accountId) → set id + reload
   assert.ok(addSection.includes("body: JSON.stringify({ createAccount: true })"));
   assert.ok(addSection.includes("api('/api/setup/boss-login/start'"));
-  assert.ok(addSection.includes('pollBossLoginStatus(newAccountId)'));
+  assert.ok(addSection.includes('pollBossLoginStatus(accountId)'));
   assert.ok(addSection.includes("api('/api/setup/boss-login/finish'"));
-  assert.ok(addSection.includes('setCurrentBossAccountId(newAccountId)'));
+  assert.ok(addSection.includes('setCurrentBossAccountId(accountId)'));
   assert.ok(addSection.includes('location.reload()'));
   // 隐私协议勾选门禁(落 consent 由 finish 写库)
   assert.ok(addSection.includes('consent.checked'));
+  // 重试/续登绝不重复建号:有 pending 时走 createAccount:false 对同一账号重开登录页
+  assert.ok(addSection.includes('bossAddPendingAccountId'), '应按 pending 账号分支,避免重试重复建号');
+  assert.ok(addSection.includes('createAccount: false'), '重试应对已建账号重开登录页(createAccount:false)');
+  // 新建后即时刷新列表,待登录账号不再隐形
+  assert.ok(addSection.includes('refreshBossAccountManageList()'));
   const pollSection = apiScript.slice(apiScript.indexOf('async function pollBossLoginStatus'), apiScript.indexOf('async function removeBossAccount'));
   assert.ok(pollSection.includes('/api/setup/boss-login/status?accountId='));
   assert.ok(pollSection.includes('live?.loginStatus?.loggedIn'));
