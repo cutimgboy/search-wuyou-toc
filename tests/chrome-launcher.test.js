@@ -134,6 +134,7 @@ test('ChromeLauncher uses minimal human-visible Chrome flags on Windows', () => 
     assert.ok(args.includes('--remote-allow-origins=*'));
     assert.ok(args.includes('--lang=zh-CN'));
     assert.ok(args.includes('--accept-lang=zh-CN,en'));
+    assert.ok(args.includes('--force-device-scale-factor=1'));
     assert.equal(args.includes('--disable-background-timer-throttling'), false);
     assert.equal(args.includes('--disable-backgrounding-occluded-windows'), false);
     assert.equal(args.includes('--disable-renderer-backgrounding'), false);

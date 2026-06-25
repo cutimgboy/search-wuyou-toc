@@ -532,6 +532,12 @@ class ChromeLauncher {
       args.push('--force-webrtc-ip-handling-policy=default_public_interface_only');
     }
 
+    if (platform === 'win32') {
+      // Windows 高 DPI/远程桌面环境常见 125%/150% 缩放；固定 device scale
+      // factor 为 1，可让 CSS 坐标、截图和 CDP Input 坐标保持稳定。
+      args.push('--force-device-scale-factor=1');
+    }
+
     if (platform === 'linux') {
       // 注意：刻意不再加 --disable-gpu。它会让 WebGL 落到 SwiftShader，
       // 真实用户机几乎都是硬件渲染（ANGLE/Intel/NVIDIA），SwiftShader 是
