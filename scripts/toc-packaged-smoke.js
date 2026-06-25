@@ -93,7 +93,7 @@ function assertPackagedMarkers({ appPath = resolvePackagedAppPath() } = {}) {
   assert(bootstrap.includes('DIAGNOSTIC_ROOT'), 'packaged bootstrap missing DIAGNOSTIC_ROOT');
 
   const scheduler = asar.extractFile(archive, 'src/services/scheduler-service.js').toString('utf8');
-  assert(scheduler.includes('getConfiguredWorkHours'), 'packaged scheduler-service.js missing work-hours guard');
+  assert(scheduler.includes('getWorkConfig'), 'packaged scheduler-service.js missing work-config reader');
 
   return layout;
 }
