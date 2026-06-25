@@ -317,6 +317,32 @@ class BossCdpClient {
     }
   }
 
+  // 优雅关闭整个浏览器(Browser.close,走浏览器级 websocket)。用于放弃新增/移除招聘号时,
+  // 不留孤儿 Chrome。只关 endpoint 实际答应的那个浏览器,不按端口强杀,绝不误伤别的 Chrome。
+  // Browser.close 会让浏览器退出并断开连接,通常拿不到响应——发出即可,短超时容错。
+  async closeBrowser({ endpoint } = {}) {
+    const cdpEndpoint = (endpoint || this.endpoint).replace(/\/+$/, '');
+    const versionResp = await this.requestImpl(`${cdpEndpoint}/json/version`);
+    if (!versionResp.ok) {
+      throw new Error('boss_cdp_version_failed');
+    }
+    const version = await versionResp.json();
+    const browserWs = version.webSocketDebuggerUrl;
+    if (!browserWs) {
+      throw new Error('boss_cdp_no_browser_ws');
+    }
+    const connection = await this.connectImpl(this._alignWsUrl(browserWs));
+    try {
+      await Promise.race([
+        this._sendRaw(connection, 'Browser.close', {}, 3000).catch(() => null),
+        new Promise((resolve) => setTimeout(resolve, 1500))
+      ]);
+      return { ok: true };
+    } finally {
+      await connection.close().catch(() => {});
+    }
+  }
+
   // 显示/隐藏整个浏览器窗口:state='normal' 还原并置前(显示)、'minimized' 最小化(隐藏)。
   // 用于多账号多开时分辨"哪个浏览器是哪个招聘号"。Browser 域命令必须走浏览器级 websocket
   // (/json/version 的 webSocketDebuggerUrl),用任一页面 target 定位其所属窗口 id。

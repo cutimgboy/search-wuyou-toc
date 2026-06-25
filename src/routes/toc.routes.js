@@ -331,6 +331,9 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
   const router = express.Router();
   const { requireUpgradeStartGuard } = createAdminGuards({ pool });
   const resolveBossAccountForHr = createResolveBossAccountForHr(pool);
+  // cdp client 工厂(可经 services.createBossCdpClient 注入,便于测试不触达真实浏览器):
+  // 供「显示/隐藏浏览器」与「移除/放弃账号时优雅关浏览器」复用。
+  const makeBossCdpClient = services.createBossCdpClient || ((opts) => new BossCdpClient(opts));
   const upgradeIntentToken = crypto.randomBytes(18).toString('hex');
 
   router.get('/pin/status', async (_req, res, next) => {
@@ -508,8 +511,18 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
           return res.status(400).json({ error: 'last_account_not_removable', message: '至少需要保留一个招聘号。' });
         }
       }
+      // 删账号前取其浏览器实例端点,删除后优雅关掉该浏览器——放弃新增/移除招聘号都不留孤儿 Chrome。
+      const instEndpoint = (await pool.query(
+        'select cdp_endpoint from browser_instances where boss_account_id = $1 limit 1',
+        [accountId]
+      )).rows[0]?.cdp_endpoint || null;
       const counts = await getTocBusinessCounts(pool, accountId);
       await pool.query('delete from boss_accounts where id = $1', [accountId]);
+      if (instEndpoint) {
+        try {
+          await makeBossCdpClient({ endpoint: instEndpoint }).closeBrowser({ endpoint: instEndpoint });
+        } catch (_) { /* 浏览器没起/已关:best-effort,忽略 */ }
+      }
       res.json({ ok: true, accountId, removed: true, provisional: isProvisioning, counts });
     } catch (error) {
       next(error);
@@ -537,8 +550,7 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
       if (!inst?.cdp_endpoint) {
         return res.status(404).json({ error: 'browser_instance_not_found', message: '该招聘号还没有浏览器实例。' });
       }
-      const makeClient = services.createBossCdpClient || ((opts) => new BossCdpClient(opts));
-      const result = await makeClient({ endpoint: inst.cdp_endpoint }).setBrowserWindowState({ state });
+      const result = await makeBossCdpClient({ endpoint: inst.cdp_endpoint }).setBrowserWindowState({ state });
       res.json({ ok: true, action, bossAccountId, ...result });
     } catch (error) {
       // 浏览器未运行/无可控页面 → 可读 409,不当 500。

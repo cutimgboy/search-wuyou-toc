@@ -143,3 +143,42 @@ test('POST /api/toc/browser/window 浏览器不可控(CDP 抛错)→ 409 可读�
     await pool.end();
   }
 });
+
+test('BossCdpClient.closeBrowser 发 Browser.close(优雅关,不按端口强杀)', async () => {
+  const sent = [];
+  const requestImpl = async (url) => {
+    if (url.endsWith('/json/version')) {
+      return { ok: true, json: async () => ({ webSocketDebuggerUrl: 'ws://127.0.0.1:9224/devtools/browser/x' }) };
+    }
+    return { ok: false };
+  };
+  const conn = {
+    _q: [],
+    async send(raw) { const m = JSON.parse(raw); sent.push(m.method); this._q.push(JSON.stringify({ id: m.id, result: {} })); },
+    async waitForMessage() { return this._q.shift(); },
+    async close() {}
+  };
+  const client = new BossCdpClient({ endpoint: 'http://127.0.0.1:9224', requestImpl, connectImpl: async () => conn });
+  const res = await client.closeBrowser();
+  assert.equal(res.ok, true);
+  assert.ok(sent.includes('Browser.close'), '应发 Browser.close 优雅关闭');
+});
+
+test('DELETE /api/toc/accounts/:id 删除后优雅关掉该账号浏览器(放弃新增/移除不留孤儿 Chrome)', async () => {
+  const closed = [];
+  const { app, pool } = await appWithCdp(({ endpoint }) => ({
+    closeBrowser: async () => { closed.push(endpoint); return { ok: true }; },
+    setBrowserWindowState: async () => ({ ok: true })
+  }));
+  try {
+    await pool.query("insert into boss_accounts (id, display_name, status) values (2, '账号二', 'provisioning')");
+    await pool.query("insert into browser_instances (boss_account_id, cdp_endpoint, debug_port) values (2, 'http://127.0.0.1:9224', 9224)");
+    const res = await request(app).delete('/api/toc/accounts/2').expect(200);
+    assert.equal(res.body.removed, true);
+    assert.equal(res.body.provisional, true);
+    assert.deepEqual(closed, ['http://127.0.0.1:9224'], '应对账号2的实例端点调 closeBrowser');
+    assert.equal((await pool.query('select id from boss_accounts where id = 2')).rows.length, 0, '账号行已删');
+  } finally {
+    await pool.end();
+  }
+});

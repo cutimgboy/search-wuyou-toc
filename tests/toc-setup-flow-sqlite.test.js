@@ -58,6 +58,11 @@ async function createTocApp({ bossTargets = loggedInBossTargets } = {}) {
       plan,
       runtimeState,
       cdpFetch: cdpFetchWithTargets(bossTargets),
+      // no-op cdp client:移除/放弃账号会触发 closeBrowser,测试绝不连真实浏览器端口。
+      createBossCdpClient: () => ({
+        closeBrowser: async () => ({ ok: true }),
+        setBrowserWindowState: async () => ({ ok: true })
+      }),
       licenseService: licenseService()
     }
   });
