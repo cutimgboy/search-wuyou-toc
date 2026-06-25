@@ -26,6 +26,7 @@ const { getTocBusinessCounts } = require('./_shared/toc-stats');
 const { createResolveBossAccountForHr, DEFAULT_BOSS_ACCOUNT_ID } = require('./_shared/resolve-boss-account');
 const { allocateBrowserInstanceForAccount } = require('../services/browser-instance-allocator');
 const { cdpFetch: defaultCdpFetch } = require('../services/cdp-fetch');
+const { BossCdpClient } = require('../services/boss-cdp-client');
 
 // --- group-private / cross-group helpers (inlined verbatim from app.js) ---
 
@@ -512,6 +513,35 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
       res.json({ ok: true, accountId, removed: true, provisional: isProvisioning, counts });
     } catch (error) {
       next(error);
+    }
+  });
+
+  // 显示/隐藏当前招聘号的浏览器窗口(多账号多开时分辨哪个浏览器是哪个号):
+  // action=show → 还原并置前;action=hide → 最小化。操作当前账号(X-Boss-Account-Id)的实例。
+  router.post('/browser/window', async (req, res, next) => {
+    try {
+      const bossAccountId = await resolveBossAccountForHr(req);
+      const action = String(req.body?.action || '');
+      const state = action === 'show' ? 'normal' : action === 'hide' ? 'minimized' : null;
+      if (!state) {
+        return res.status(400).json({ error: 'invalid_action', message: 'action 必须为 show 或 hide。' });
+      }
+      const inst = (await pool.query(
+        'select cdp_endpoint from browser_instances where boss_account_id = $1 limit 1',
+        [bossAccountId]
+      )).rows[0];
+      if (!inst?.cdp_endpoint) {
+        return res.status(404).json({ error: 'browser_instance_not_found', message: '该招聘号还没有浏览器实例。' });
+      }
+      const makeClient = services.createBossCdpClient || ((opts) => new BossCdpClient(opts));
+      const result = await makeClient({ endpoint: inst.cdp_endpoint }).setBrowserWindowState({ state });
+      res.json({ ok: true, action, bossAccountId, ...result });
+    } catch (error) {
+      // 浏览器未运行/无可控页面 → 可读 409,不当 500。
+      return res.status(409).json({
+        error: 'browser_window_unavailable',
+        message: '浏览器未运行或暂不可控,请确认该招聘号的浏览器已打开后重试。'
+      });
     }
   });
 

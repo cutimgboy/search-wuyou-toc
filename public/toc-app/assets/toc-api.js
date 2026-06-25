@@ -548,8 +548,37 @@
     homeRunRefreshTimer = setInterval(refreshHomeRunRecords, LOCAL_RUN_REFRESH_INTERVAL_MS, reportDate);
   }
 
+  // 显示/隐藏当前招聘号的浏览器窗口(多开时分辨哪个浏览器是哪个号)。
+  // 经 api() 带 X-Boss-Account-Id,后端只操作当前账号的浏览器实例。
+  function wireBrowserWindowToggle() {
+    const btn = $('#browserWindowToggle');
+    if (!btn || btn.dataset.tocWired) return;
+    btn.dataset.tocWired = '1';
+    const labelEl = $('#browserWindowToggleLabel');
+    const msgEl = $('#browserWindowMsg');
+    const setMsg = (text) => { if (msgEl) msgEl.textContent = text || ''; };
+    btn.addEventListener('click', async () => {
+      const action = btn.dataset.windowShown === '1' ? 'hide' : 'show';
+      btn.disabled = true;
+      setMsg('');
+      try {
+        await api('/api/toc/browser/window', { method: 'POST', body: JSON.stringify({ action }) });
+        btn.dataset.windowShown = action === 'show' ? '1' : '0';
+        if (labelEl) labelEl.textContent = action === 'show' ? '隐藏浏览器' : '显示浏览器';
+        setMsg(action === 'show' ? '已置前当前招聘号的浏览器' : '已最小化');
+        setTimeout(() => setMsg(''), 2600);
+      } catch (error) {
+        setMsg(error?.publicMessage || '浏览器未打开或暂不可控');
+        setTimeout(() => setMsg(''), 3200);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
   async function hydrateHome() {
     if (!$('#candList')) return;
+    wireBrowserWindowToggle();
     const reportDate = formatLocalDate(new Date());
     const [runtime, candidates, jobs, runs, reportStats, tocStatus, planData, phoneCandidates, wechatCandidates] = await Promise.allSettled([
       api('/api/runtime-state/me'),

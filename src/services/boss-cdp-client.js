@@ -317,6 +317,42 @@ class BossCdpClient {
     }
   }
 
+  // 显示/隐藏整个浏览器窗口:state='normal' 还原并置前(显示)、'minimized' 最小化(隐藏)。
+  // 用于多账号多开时分辨"哪个浏览器是哪个招聘号"。Browser 域命令必须走浏览器级 websocket
+  // (/json/version 的 webSocketDebuggerUrl),用任一页面 target 定位其所属窗口 id。
+  async setBrowserWindowState({ endpoint, state } = {}) {
+    if (state !== 'normal' && state !== 'minimized') {
+      throw new Error('boss_cdp_invalid_window_state');
+    }
+    const cdpEndpoint = (endpoint || this.endpoint).replace(/\/+$/, '');
+    const page = await this._resolveFirstPage({ endpoint: cdpEndpoint });
+    const versionResp = await this.requestImpl(`${cdpEndpoint}/json/version`);
+    if (!versionResp.ok) {
+      throw new Error('boss_cdp_version_failed');
+    }
+    const version = await versionResp.json();
+    const browserWs = version.webSocketDebuggerUrl;
+    if (!browserWs) {
+      throw new Error('boss_cdp_no_browser_ws');
+    }
+    const connection = await this.connectImpl(this._alignWsUrl(browserWs));
+    try {
+      const win = await this._sendRaw(connection, 'Browser.getWindowForTarget', { targetId: page.id });
+      const windowId = win?.windowId;
+      if (windowId == null) {
+        throw new Error('boss_cdp_no_window');
+      }
+      await this._sendRaw(connection, 'Browser.setWindowBounds', { windowId, bounds: { windowState: state } });
+      if (state === 'normal') {
+        // 还原后把该标签/窗口激活到最前(best-effort,失败不影响已还原)。
+        try { await this._sendRaw(connection, 'Target.activateTarget', { targetId: page.id }); } catch (_) { /* noop */ }
+      }
+      return { ok: true, windowId, windowState: state };
+    } finally {
+      await connection.close().catch(() => {});
+    }
+  }
+
   async clickOnAnyPage({ x, y, endpoint } = {}) {
     const normalizedX = Number(x);
     const normalizedY = Number(y);

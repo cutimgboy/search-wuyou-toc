@@ -220,6 +220,12 @@
           <span class="page-sub" id="homeSub">正在读取本机数据 · 早上好，本机用户</span>
         </div>
         <div class="page-actions">
+          <span id="browserWindowMsg" class="text-xs text-muted" aria-live="polite"></span>
+          <button class="btn btn-secondary btn-sm" type="button" id="browserWindowToggle" data-window-shown="0"
+                  title="把当前招聘号的浏览器窗口显示到最前或最小化,便于在多开时分辨哪个浏览器是哪个招聘号">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span id="browserWindowToggleLabel">显示浏览器</span>
+          </button>
           <span class="status-dot running" id="headStatus">运行中</span>
         </div>
       </div>
