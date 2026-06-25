@@ -114,6 +114,7 @@ git push -u origin main
 
 - 不要提交本地运行数据：`data/`、`tmp/`、`release/`、浏览器 profile、cookie/session 等。
 - `BOSS_CDP_ENDPOINT` 指向的浏览器需要由用户本机启动并保持登录状态。
+- 桌面端默认启用系统防休眠（Electron `powerSaveBlocker`，类型 `prevent-display-sleep`），降低锁屏/息屏后休眠打断寻源的概率；如需关闭可设 `TOC_POWER_SAVE_BLOCKER_ENABLED=0`，如需只防 App 挂起可设 `TOC_POWER_SAVE_BLOCKER_TYPE=prevent-app-suspension`。
 - 自动化能力依赖第三方页面结构和风控策略，交付前应运行 `npm run toc:preflight` 与必要的真实环境探测。
 
 ## 免责声明

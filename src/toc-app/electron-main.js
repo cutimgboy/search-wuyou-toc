@@ -36,7 +36,9 @@ function createTocElectronMain({
   ensureChrome = ensureTocChromeReady,
   spawnBackend = spawnBackendProcess,
   waitForBackend = waitForHttpOk,
-  fetchJson = fetchJsonDefault
+  fetchJson = fetchJsonDefault,
+  powerSaveBlockerEnabled = readBooleanEnvDefaultTrue(process.env.TOC_POWER_SAVE_BLOCKER_ENABLED),
+  powerSaveBlockerType = process.env.TOC_POWER_SAVE_BLOCKER_TYPE || 'prevent-display-sleep'
 } = {}) {
   if (!electron || !electron.app || !electron.BrowserWindow) {
     throw new Error('Electron app and BrowserWindow are required');
@@ -48,10 +50,21 @@ function createTocElectronMain({
   let chromeReady = null;
   let updateBridge = null;
   let updateFeedProxy = null;
+  let powerSaveGuard = null;
+  let removePowerMonitorDiagnostics = null;
 
   async function start() {
     configureStableUserDataPath(electron);
     await electron.app.whenReady();
+    powerSaveGuard = configurePowerSaveBlocker({
+      powerSaveBlocker: electron.powerSaveBlocker,
+      enabled: powerSaveBlockerEnabled,
+      type: powerSaveBlockerType
+    });
+    removePowerMonitorDiagnostics = wirePowerMonitorDiagnostics({
+      powerMonitor: electron.powerMonitor,
+      powerSaveGuard
+    });
     configureNativeMenus(electron);
     const paths = buildTocAppPaths({ userDataPath: electron.app.getPath('userData'), repoRoot });
     await ensureTocAppDirectories(paths);
@@ -114,6 +127,14 @@ function createTocElectronMain({
       backendProcess.kill();
       backendProcess = null;
     }
+    if (removePowerMonitorDiagnostics) {
+      removePowerMonitorDiagnostics();
+      removePowerMonitorDiagnostics = null;
+    }
+    if (powerSaveGuard && typeof powerSaveGuard.stop === 'function') {
+      powerSaveGuard.stop();
+      powerSaveGuard = null;
+    }
     if (updateBridge && typeof updateBridge.close === 'function') {
       const closeResult = updateBridge.close();
       if (closeResult && typeof closeResult.catch === 'function') {
@@ -164,6 +185,109 @@ function startChromeReadiness({ ensureChrome, paths, bossCdpEndpoint, chromePath
       console.warn(`[toc-app] Chrome readiness failed: ${error.message}`);
       return { error };
     });
+}
+
+function readBooleanEnvDefaultTrue(value) {
+  if (typeof value !== 'string' || value.trim() === '') return true;
+  return !/^(0|false|no|off)$/i.test(value.trim());
+}
+
+function normalizePowerSaveBlockerType(type) {
+  return type === 'prevent-app-suspension' ? type : 'prevent-display-sleep';
+}
+
+function configurePowerSaveBlocker({
+  powerSaveBlocker,
+  enabled = true,
+  type = 'prevent-display-sleep'
+} = {}) {
+  const normalizedType = normalizePowerSaveBlockerType(type);
+  let blockerId = null;
+
+  const isActive = () => {
+    if (blockerId === null || blockerId === undefined) return false;
+    if (typeof powerSaveBlocker?.isStarted !== 'function') return true;
+    try {
+      return powerSaveBlocker.isStarted(blockerId);
+    } catch (_) {
+      return false;
+    }
+  };
+
+  const start = () => {
+    if (!enabled) return { ok: false, skipped: 'disabled', type: normalizedType };
+    if (!powerSaveBlocker || typeof powerSaveBlocker.start !== 'function') {
+      return { ok: false, skipped: 'power_save_blocker_unavailable', type: normalizedType };
+    }
+    if (isActive()) return { ok: true, alreadyStarted: true, id: blockerId, type: normalizedType };
+    try {
+      blockerId = powerSaveBlocker.start(normalizedType);
+      console.log(`[toc-app] power save blocker started (${normalizedType}, id=${blockerId})`);
+      return { ok: true, id: blockerId, type: normalizedType };
+    } catch (error) {
+      console.warn(`[toc-app] unable to start power save blocker: ${error.message}`);
+      blockerId = null;
+      return { ok: false, error: error.message, type: normalizedType };
+    }
+  };
+
+  const stop = () => {
+    if (blockerId === null || blockerId === undefined) return false;
+    const id = blockerId;
+    blockerId = null;
+    if (typeof powerSaveBlocker?.stop !== 'function') return false;
+    try {
+      if (typeof powerSaveBlocker.isStarted !== 'function' || powerSaveBlocker.isStarted(id)) {
+        powerSaveBlocker.stop(id);
+      }
+      console.log(`[toc-app] power save blocker stopped (id=${id})`);
+      return true;
+    } catch (error) {
+      console.warn(`[toc-app] unable to stop power save blocker: ${error.message}`);
+      return false;
+    }
+  };
+
+  start();
+  return {
+    enabled: Boolean(enabled),
+    type: normalizedType,
+    get id() { return blockerId; },
+    start,
+    stop,
+    isActive
+  };
+}
+
+function wirePowerMonitorDiagnostics({ powerMonitor, powerSaveGuard } = {}) {
+  if (!powerMonitor || typeof powerMonitor.on !== 'function') return null;
+  const bindings = [];
+  const add = (event, handler) => {
+    powerMonitor.on(event, handler);
+    bindings.push([event, handler]);
+  };
+
+  add('suspend', () => {
+    console.warn('[toc-app] system suspend detected; active automation may be interrupted');
+  });
+  add('resume', () => {
+    console.warn('[toc-app] system resume detected; reasserting power save blocker');
+    powerSaveGuard?.start?.();
+  });
+  add('lock-screen', () => {
+    console.log('[toc-app] screen locked; power save blocker remains active');
+  });
+  add('unlock-screen', () => {
+    console.log('[toc-app] screen unlocked; reasserting power save blocker');
+    powerSaveGuard?.start?.();
+  });
+
+  return () => {
+    for (const [event, handler] of bindings) {
+      if (typeof powerMonitor.off === 'function') powerMonitor.off(event, handler);
+      else if (typeof powerMonitor.removeListener === 'function') powerMonitor.removeListener(event, handler);
+    }
+  };
 }
 
 function configureLoginItem({ app, autoStart }) {
@@ -460,6 +584,8 @@ module.exports = {
   configureNativeMenus,
   startChromeReadiness,
   configureLoginItem,
+  configurePowerSaveBlocker,
+  wirePowerMonitorDiagnostics,
   createTrayControls,
   showReadyNotification,
   resolveStartPage,

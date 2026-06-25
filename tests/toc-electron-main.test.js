@@ -1,7 +1,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createTocElectronMain, resolveStartPage, ensureTocChromeReady, isElectronEntrypoint, configureLoginItem } = require('../src/toc-app/electron-main');
+const {
+  createTocElectronMain,
+  resolveStartPage,
+  ensureTocChromeReady,
+  isElectronEntrypoint,
+  configureLoginItem,
+  configurePowerSaveBlocker,
+  wirePowerMonitorDiagnostics
+} = require('../src/toc-app/electron-main');
 
 
 test('Electron main starts when launched by the electron binary with this file as argv[1]', () => {
@@ -501,6 +509,67 @@ test('Electron main does not touch macOS login item unless autostart is enabled'
 
   assert.equal(configureLoginItem({ app, autoStart: true }), true);
   assert.deepEqual(calls, [{ openAtLogin: true }]);
+});
+
+test('Electron main starts and stops a sleep blocker for sourcing stability', () => {
+  const calls = [];
+  const activeIds = new Set();
+  const guard = configurePowerSaveBlocker({
+    powerSaveBlocker: {
+      start(type) {
+        calls.push(['start', type]);
+        activeIds.add(7);
+        return 7;
+      },
+      stop(id) {
+        calls.push(['stop', id]);
+        activeIds.delete(id);
+      },
+      isStarted(id) {
+        return activeIds.has(id);
+      }
+    }
+  });
+
+  assert.equal(guard.type, 'prevent-display-sleep');
+  assert.equal(guard.id, 7);
+  assert.equal(guard.isActive(), true);
+  assert.deepEqual(calls, [['start', 'prevent-display-sleep']]);
+
+  guard.start();
+  assert.deepEqual(calls, [['start', 'prevent-display-sleep']], 'repeated start should not duplicate blocker');
+
+  assert.equal(guard.stop(), true);
+  assert.deepEqual(calls, [['start', 'prevent-display-sleep'], ['stop', 7]]);
+  assert.equal(guard.isActive(), false);
+});
+
+test('Electron main reasserts power blocker after OS resume and unlock', () => {
+  const calls = [];
+  const handlers = new Map();
+  const cleanup = wirePowerMonitorDiagnostics({
+    powerMonitor: {
+      on(event, handler) {
+        calls.push(['on', event]);
+        handlers.set(event, handler);
+      },
+      off(event, handler) {
+        calls.push(['off', event, handlers.get(event) === handler]);
+      }
+    },
+    powerSaveGuard: {
+      start() { calls.push(['guard.start']); }
+    }
+  });
+
+  assert.equal(typeof cleanup, 'function');
+  handlers.get('resume')();
+  handlers.get('unlock-screen')();
+  cleanup();
+
+  assert.ok(calls.some((entry) => entry[0] === 'guard.start'));
+  assert.ok(calls.filter((entry) => entry[0] === 'guard.start').length >= 2);
+  assert.ok(calls.some((entry) => entry[0] === 'off' && entry[1] === 'resume' && entry[2] === true));
 });
 
 test('Electron main tolerates login item permission errors', () => {
