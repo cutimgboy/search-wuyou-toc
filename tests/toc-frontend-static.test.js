@@ -1548,9 +1548,13 @@ test('TOC jobs config modal restores enterprise knowledge, local requirement and
   assert.ok(jobsSection.includes('/api/jobs/${encodeURIComponent(bossJobId)}/reply-rule-prompt'));
   assert.ok(jobsSection.includes('replyRulePrompt'));
 
-  // 自动发送图片:上传(raw POST + X-File-Name)/删除即时生效,预览走 /followup-image/file
-  assert.ok(jobsPage.includes('id="followupImageUploadBtn"'));
-  assert.ok(jobsPage.includes('id="followupImageInput"'));
+  // 自动发送图片:按候选人来源(主搜/主投)各一组上传/删除 + 固定话术,预览走 /followup-image/file?source=
+  assert.ok(jobsPage.includes('id="followupImageUploadBtn_search"'));
+  assert.ok(jobsPage.includes('id="followupImageUploadBtn_inbound"'));
+  assert.ok(jobsPage.includes('id="followupImageInput_search"'));
+  assert.ok(jobsPage.includes('id="followupImageInput_inbound"'));
+  assert.ok(jobsPage.includes('id="followupCaption_search"'));
+  assert.ok(jobsPage.includes('id="followupCaption_inbound"'));
   assert.ok(jobsPage.includes('accept="image/png,image/jpeg"'));
   assert.ok(jobsSection.includes('wireFollowupImageControls'));
   assert.ok(jobsSection.includes('renderFollowupImage'));
@@ -1558,6 +1562,15 @@ test('TOC jobs config modal restores enterprise knowledge, local requirement and
   assert.ok(jobsSection.includes('/followup-image/file'));
   assert.ok(jobsSection.includes("method: 'DELETE'"));
   assert.ok(jobsSection.includes('FOLLOWUP_IMAGE_MAX_BYTES'));
+  // 固定话术按来源收集并随 sourcing_customization.followupActions 保存;上传/删除按 ?source= 分桶
+  assert.ok(jobsSection.includes('partial.followupActions = collectFollowupCaptions()'));
+  assert.ok(jobsSection.includes('hydrateFollowupCaptions(job.sourcing_customization)'));
+  assert.ok(jobsSection.includes('?source=${encodeURIComponent(source)}'));
+  // 固定话术发送事件在日志 UI 有中文文案(两处事件映射都覆盖),不显示原始英文事件名
+  assert.ok(apiScript.includes("followup_caption_sent: '已发送固定话术'"));
+  assert.ok(apiScript.includes("followup_caption_failed: '固定话术发送失败'"));
+  assert.ok(apiScript.includes("followup_caption_sent: ['动作', '已发送固定话术', 'ok']"));
+  assert.ok(apiScript.includes("followup_caption_failed: ['动作', '固定话术发送失败', 'error']"));
 });
 
 

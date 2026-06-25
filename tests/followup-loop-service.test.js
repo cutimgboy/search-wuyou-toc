@@ -2935,6 +2935,127 @@ test('FollowupLoopService sends configured followup image once after contact col
   assert.ok(agentService.actions.some((a) => a.actionType === 'followup_image_sent'));
 });
 
+test('FollowupLoopService 配了固定话术:拿到联系方式当轮发图+固定话术并跳过模型回复', async () => {
+  const captionText = '【固定话术】方便加个微信发您岗位详情～';
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '周芷若', dataId: 'cap-1', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'cap-1': { ok: true, messages: [{ from: '周芷若', type: 'text', text: '我的电话 13900000000', time: '10:20' }] }
+    },
+    contactExchangeStates: {
+      'cap-1': {
+        ok: true,
+        phone: { found: true, collected: true, value: '13900000000' },
+        wechat: { found: true, collected: false, value: '' }
+      }
+    },
+    // 默认 interactionTypes 会继续索简历;按钮初始 disabled 时也不能再补发 warmup 模板。
+    resumeRequestStates: {
+      'cap-1': [
+        { ok: true, found: true, enabled: false, disabled: true, hintText: '双方回复后可用' },
+        { ok: true, found: true, enabled: true, disabled: false, hintText: '' }
+      ]
+    }
+  });
+  const followupImageService = {
+    async getImageForJobKey() {
+      return { storedPath: 'job/search.png', mimeType: 'image/png', sha256: 'sha-s' };
+    },
+    async claimSend() { return { claimed: true, claimToken: 'claim-cap' }; },
+    resolveImagePath() { return '/tmp/search.png'; },
+    async markSent() { return { ok: true }; }
+  };
+  const agentService = createMockAgentService();
+  // 主搜来源 + 主搜配了固定话术
+  agentService.findCandidateSourceTypeById = async () => 'search';
+  agentService._getJobNanobotContext = async () => ({
+    jobName: '面点师傅', bossEncryptJobId: 'enc-job-1', city: '重庆', salary: '8-10K',
+    sourcingCustomization: { followupActions: { search: { caption: captionText } } }
+  });
+  let llmCalls = 0;
+  const llmEvaluator = {
+    async chat() { llmCalls += 1; return JSON.stringify({ replyText: 'AI 动态回复', reason: 'x', noReplyNeeded: false }); }
+  };
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    followupImageService,
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 620, jobKey: 'test-job' });
+  assert.equal(result.ok, true);
+
+  // 引导图片照发
+  assert.ok(bossCliRunner.calls.some((c) => c.command === 'sendChatImage'));
+  const msgCalls = bossCliRunner.calls.filter((c) => c.command === 'sendChatMessage');
+  // 固定话术作为一条消息发出
+  assert.ok(msgCalls.some((c) => c.text === captionText), '固定话术应被发送');
+  // 该轮跳过模型对话回复:没有除固定话术以外的文本消息,且未调用 LLM 生成回复
+  assert.ok(msgCalls.every((c) => c.text === captionText), '不应再额外发一条 AI 回复');
+  assert.equal(llmCalls, 0, '发了固定话术的那轮不应调用模型生成回复');
+});
+
+test('FollowupLoopService 图片失败但固定话术已发送时将 claim 置为终态避免重复话术', async () => {
+  const captionText = '【固定话术】稍后我把岗位详情发您～';
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '赵敏', dataId: 'cap-img-fail', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'cap-img-fail': { ok: true, messages: [{ from: '赵敏', type: 'text', text: '电话 13911112222', time: '10:22' }] }
+    },
+    contactExchangeStates: {
+      'cap-img-fail': {
+        ok: true,
+        phone: { found: true, collected: true, value: '13911112222' },
+        wechat: { found: true, collected: false, value: '' }
+      }
+    }
+  });
+  bossCliRunner.sendChatImage = async (opts) => {
+    bossCliRunner.calls.push({ command: 'sendChatImage', ...opts });
+    return { ok: true, sent: false, clickedSend: false, verified: false, reason: 'upload_failed' };
+  };
+  const marks = [];
+  const followupImageService = {
+    async getImageForJobKey() {
+      return { storedPath: 'job/search.png', mimeType: 'image/png', sha256: 'sha-s' };
+    },
+    async claimSend() { return { claimed: true, claimToken: 'claim-cap-img-fail' }; },
+    resolveImagePath() { return '/tmp/search.png'; },
+    async markFailed(payload) { marks.push({ type: 'failed', payload }); return { ok: true }; },
+    async markSent(payload) { marks.push({ type: 'sent', payload }); return { ok: true }; }
+  };
+  const agentService = createMockAgentService();
+  agentService.findCandidateSourceTypeById = async () => 'search';
+  agentService._getJobNanobotContext = async () => ({
+    jobName: '面点师傅', bossEncryptJobId: 'enc-job-1', city: '重庆', salary: '8-10K',
+    sourcingCustomization: { followupActions: { search: { caption: captionText } } }
+  });
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unused' }]),
+    followupImageService,
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 621, jobKey: 'test-job', interactionTypes: ['exchange_phone'] });
+  assert.equal(result.ok, true);
+  assert.ok(bossCliRunner.calls.some((c) => c.command === 'sendChatMessage' && c.text === captionText));
+  assert.equal(marks[0]?.type, 'failed', '图片失败先按原逻辑记录 failed');
+  assert.equal(marks[1]?.type, 'sent', '固定话术成功后应把 claim 改成终态 sent,避免下轮重复话术');
+  assert.equal(marks[1].payload.resultPayload.captionSent, true);
+  assert.equal(marks[1].payload.resultPayload.imageStatus, 'failed');
+  assert.equal(marks[1].payload.resultPayload.imageError, 'upload_failed');
+});
+
 test('FollowupLoopService 发图触发条件:配置只勾「简历」时拿到电话不发图', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [

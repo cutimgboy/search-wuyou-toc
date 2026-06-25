@@ -46,6 +46,24 @@ module.exports = function createJobsRouter(deps) {
     };
   }
 
+  // 跟进图片按来源(主搜/主投)分桶后,source 只接受 search/inbound。
+  // GET/文件读取不带 source 时兼容读取旧顶层单图;POST/DELETE 必须显式带 source。
+  function resolveImageSource(req) {
+    const s = req.query?.source;
+    return (s === 'search' || s === 'inbound') ? s : null;
+  }
+
+  // 从 followup_image 列对象里取某来源「已配置」的子图;无 source 时仅供读接口取旧库顶层单图。
+  // 注意:配置 UI 不做旧单图跨来源展示,避免把旧图误显示成两个来源都配过。
+  function pickConfiguredImage(followupImage, source) {
+    if (!followupImage || typeof followupImage !== 'object') return null;
+    if (source === 'search' || source === 'inbound') {
+      const sub = followupImage[source];
+      return sub && typeof sub === 'object' && sub.storedPath ? sub : null;
+    }
+    return followupImage.storedPath ? followupImage : null;
+  }
+
   function decodeHeaderFileName(value) {
     const raw = String(value || '');
     if (!raw) return '';
@@ -112,7 +130,8 @@ module.exports = function createJobsRouter(deps) {
     try {
       const job = await loadFollowupImageJob(req, res);
       if (!job) return;
-      res.json({ image: publicImageMetadata(job.followup_image) });
+      const source = resolveImageSource(req);
+      res.json({ image: publicImageMetadata(pickConfiguredImage(job.followup_image, source)) });
     } catch (error) {
       next(error);
     }
@@ -120,6 +139,12 @@ module.exports = function createJobsRouter(deps) {
 
   router.post('/:bossEncryptJobId/followup-image', followupImageRawParser, async (req, res, next) => {
     try {
+      const source = resolveImageSource(req);
+      // 写操作必须显式指定来源,避免非法/缺失 source 退化成整列覆盖,误伤另一来源配置。
+      if (!source) {
+        res.status(400).json({ error: 'invalid_source', message: 'source 必须是 search 或 inbound。' });
+        return;
+      }
       const job = await loadFollowupImageJob(req, res);
       if (!job) return;
 
@@ -130,14 +155,15 @@ module.exports = function createJobsRouter(deps) {
         originalName: decodeHeaderFileName(req.get('x-file-name') || req.query?.fileName || '')
       });
       const bossAccountId = await resolveBossAccountForHr(req);
-      const updated = await services.jobs.setFollowupImage(req.params.bossEncryptJobId, metadata, { bossAccountId });
+      const updated = await services.jobs.setFollowupImage(req.params.bossEncryptJobId, metadata, { bossAccountId, source });
       if (!updated) {
         await followupImageStore.deleteImage(metadata).catch(() => false);
         res.status(404).json({ error: 'job_not_found', message: '未找到对应职位。' });
         return;
       }
-      await followupImageStore.deleteImage(job.followup_image).catch(() => false);
-      res.json({ image: publicImageMetadata(updated.followup_image) });
+      // 只删被本次替换掉的同来源旧图,其它来源保留。
+      await followupImageStore.deleteImage(pickConfiguredImage(job.followup_image, source)).catch(() => false);
+      res.json({ image: publicImageMetadata(pickConfiguredImage(updated.followup_image, source)) });
     } catch (error) {
       next(error);
     }
@@ -147,12 +173,14 @@ module.exports = function createJobsRouter(deps) {
     try {
       const job = await loadFollowupImageJob(req, res);
       if (!job) return;
-      if (!job.followup_image?.storedPath) {
+      const source = resolveImageSource(req);
+      const image = pickConfiguredImage(job.followup_image, source);
+      if (!image?.storedPath) {
         res.status(404).json({ error: 'followup_image_not_found', message: '未配置跟进图片。' });
         return;
       }
-      const { absolutePath, stat } = await followupImageStore.statImage(job.followup_image);
-      res.type(job.followup_image.mimeType);
+      const { absolutePath, stat } = await followupImageStore.statImage(image);
+      res.type(image.mimeType);
       res.set('Content-Length', String(stat.size));
       res.set('Cache-Control', 'private, max-age=60');
       res.set('X-Content-Type-Options', 'nosniff');
@@ -168,15 +196,22 @@ module.exports = function createJobsRouter(deps) {
 
   router.delete('/:bossEncryptJobId/followup-image', async (req, res, next) => {
     try {
+      const source = resolveImageSource(req);
+      // 删除同样必须指定来源,避免非法/缺失 source 退化成整列清空,误删另一来源配置。
+      if (!source) {
+        res.status(400).json({ error: 'invalid_source', message: 'source 必须是 search 或 inbound。' });
+        return;
+      }
       const job = await loadFollowupImageJob(req, res);
       if (!job) return;
       const bossAccountId = await resolveBossAccountForHr(req);
-      const updated = await services.jobs.clearFollowupImage(req.params.bossEncryptJobId, { bossAccountId });
+      const updated = await services.jobs.clearFollowupImage(req.params.bossEncryptJobId, { bossAccountId, source });
       if (!updated) {
         res.status(404).json({ error: 'job_not_found', message: '未找到对应职位。' });
         return;
       }
-      await followupImageStore.deleteImage(job.followup_image).catch(() => false);
+      // 只删被清掉的那一张图(对应来源)的磁盘文件,保留其它来源。
+      await followupImageStore.deleteImage(pickConfiguredImage(job.followup_image, source)).catch(() => false);
       res.json({ image: null });
     } catch (error) {
       next(error);

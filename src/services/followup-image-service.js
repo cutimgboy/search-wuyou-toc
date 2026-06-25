@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const path = require('node:path');
 const { JobFollowupImageStore } = require('./job-followup-image-store');
+const { resolveFollowupImageForSource } = require('./followup-loop-pure');
 const { DEFAULT_BOSS_ACCOUNT_ID } = require('../routes/_shared/resolve-boss-account');
 
 class FollowupImageService {
@@ -17,14 +18,22 @@ class FollowupImageService {
     return DEFAULT_BOSS_ACCOUNT_ID;
   }
 
-  async getImageForJobKey(jobKey, { bossAccountId } = {}) {
+  // sourceType('search'/'inbound')按来源取对应图片;新结构 { search, inbound } 按来源取。
+  // sourceType 为 null(未配置兜底,如候选人来源 unknown)→ 不发图。不传 sourceType 时
+  // 维持旧的整图读取(兼容老调用)。
+  async getImageForJobKey(jobKey, { bossAccountId, sourceType } = {}) {
     if (!this.pool || !jobKey) return null;
     const resolvedBossAccountId = await this.#resolveBossAccountId(bossAccountId);
     const result = await this.pool.query(
       'select followup_image from jobs where job_key = $1 and boss_account_id = $2 limit 1',
       [jobKey, resolvedBossAccountId]
     );
-    return normalizeImageMetadata(result.rows[0]?.followup_image);
+    const raw = result.rows[0]?.followup_image;
+    if (sourceType === undefined) {
+      return normalizeImageMetadata(raw);
+    }
+    const parsed = parseFollowupImageColumn(raw);
+    return normalizeImageMetadata(resolveFollowupImageForSource(parsed, sourceType));
   }
 
   resolveImagePath(metadata) {
@@ -146,6 +155,20 @@ class FollowupImageService {
   }
 }
 
+// 把 followup_image 列(SQLite 读回是 JSON 字符串,PG 是对象)解析成对象,不做单图校验
+// —— 新结构可能是 { search, inbound } 分桶,需先整列解析再按来源挑子对象。
+function parseFollowupImageColumn(value) {
+  if (!value) return null;
+  if (typeof value === 'object') return value;
+  if (typeof value !== 'string') return null;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function normalizeImageMetadata(value) {
   if (!value) return null;
   if (typeof value === 'string') {
@@ -158,5 +181,6 @@ function normalizeImageMetadata(value) {
 
 module.exports = {
   FollowupImageService,
-  normalizeImageMetadata
+  normalizeImageMetadata,
+  parseFollowupImageColumn
 };

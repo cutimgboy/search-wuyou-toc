@@ -304,7 +304,9 @@
       followup_image_failed: '跟进图片发送失败',
       followup_image_skipped_no_image: '未配置跟进图片，跳过',
       followup_image_skipped_duplicate: '跟进图片此前已发过，跳过',
-      followup_image_skipped_in_progress: '跟进图片正在发送中，跳过'
+      followup_image_skipped_in_progress: '跟进图片正在发送中，跳过',
+      followup_caption_sent: '已发送固定话术',
+      followup_caption_failed: '固定话术发送失败'
     };
     return map[status] || status || '未知';
   }
@@ -1239,6 +1241,21 @@
     return meta && meta.mimeType ? meta : null;
   }
 
+  // 跟进图片已按来源分桶为 { search:{...}, inbound:{...} }(旧库可能仍是顶层单图)。
+  // 取某来源「已配置」的那张;mimeType 缺失视为未配置。配置 UI 不做旧单图跨来源兜底。
+  function followupImageForSource(raw, source) {
+    const meta = parseTocJsonObject(raw);
+    const sub = meta && meta[source];
+    return sub && sub.mimeType ? sub : null;
+  }
+
+  // 本地缓存的 job.followup_image 在按来源上传/删除后同步更新对应子键。
+  function mergeFollowupImageSource(raw, source, image) {
+    const obj = { ...parseTocJsonObject(raw) };
+    if (image) obj[source] = image; else delete obj[source];
+    return Object.keys(obj).length ? obj : null;
+  }
+
   function formatTocImageBytes(value) {
     const bytes = Number(value) || 0;
     if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
@@ -1247,15 +1264,17 @@
   }
 
   // 跟进图片预览区渲染:有图显示缩略图 + 元数据 + 删除按钮,无图显示空态。
-  function renderFollowupImage(bossJobId, image) {
-    const empty = $('#followupImageEmpty');
-    const preview = $('#followupImagePreview');
-    const thumb = $('#followupImageThumb');
-    const meta = $('#followupImageMeta');
-    const stateBadge = $('#followupImageState');
-    const deleteBtn = $('#followupImageDeleteBtn');
-    const uploadBtn = $('#followupImageUploadBtn');
-    const error = $('#followupImageError');
+  // source('search'/'inbound')决定操作哪一组 DOM 与取图 url 的 ?source 维度。
+  function renderFollowupImage(bossJobId, image, source) {
+    const sfx = source ? `_${source}` : '';
+    const empty = $(`#followupImageEmpty${sfx}`);
+    const preview = $(`#followupImagePreview${sfx}`);
+    const thumb = $(`#followupImageThumb${sfx}`);
+    const meta = $(`#followupImageMeta${sfx}`);
+    const stateBadge = $(`#followupImageState${sfx}`);
+    const deleteBtn = $(`#followupImageDeleteBtn${sfx}`);
+    const uploadBtn = $(`#followupImageUploadBtn${sfx}`);
+    const error = $(`#followupImageError${sfx}`);
     if (!empty || !preview) return;
     if (error) error.hidden = true;
     const hasImage = Boolean(image && bossJobId);
@@ -1265,7 +1284,8 @@
     if (uploadBtn) uploadBtn.textContent = hasImage ? '替换图片' : '上传图片';
     if (stateBadge) stateBadge.textContent = hasImage ? '已配置' : '未配置';
     if (hasImage && thumb) {
-      thumb.src = withBossAccountParam(`/api/jobs/${encodeURIComponent(bossJobId)}/followup-image/file?v=${encodeURIComponent(image.updatedAt || image.uploadedAt || '')}`);
+      const sourceParam = source ? `&source=${encodeURIComponent(source)}` : '';
+      thumb.src = withBossAccountParam(`/api/jobs/${encodeURIComponent(bossJobId)}/followup-image/file?v=${encodeURIComponent(image.updatedAt || image.uploadedAt || '')}${sourceParam}`);
     }
     if (hasImage && meta) {
       const parts = [image.originalName || '跟进图片', formatTocImageBytes(image.sizeBytes)];
@@ -1275,8 +1295,8 @@
     }
   }
 
-  function showFollowupImageError(message) {
-    const error = $('#followupImageError');
+  function showFollowupImageError(message, source) {
+    const error = $(`#followupImageError${source ? `_${source}` : ''}`);
     if (!error) return;
     error.textContent = message;
     error.hidden = false;
@@ -1285,12 +1305,19 @@
   const FOLLOWUP_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 
   // 上传/删除即时生效(与原有端一致,后端 POST/DELETE 即落库),不依赖「保存设置」按钮。
+  // 主搜/主投各一组,按来源 ?source= 写对应子键。
   function wireFollowupImageControls(modal) {
-    const uploadBtn = $('#followupImageUploadBtn');
-    const deleteBtn = $('#followupImageDeleteBtn');
-    const input = $('#followupImageInput');
+    ['search', 'inbound'].forEach((source) => wireFollowupImageControlsForSource(modal, source));
+  }
+
+  function wireFollowupImageControlsForSource(modal, source) {
+    const sfx = `_${source}`;
+    const uploadBtn = $(`#followupImageUploadBtn${sfx}`);
+    const deleteBtn = $(`#followupImageDeleteBtn${sfx}`);
+    const input = $(`#followupImageInput${sfx}`);
     if (!uploadBtn || !input || uploadBtn.dataset.tocImageBound) return;
     uploadBtn.dataset.tocImageBound = '1';
+    const sourceQuery = `?source=${encodeURIComponent(source)}`;
 
     uploadBtn.addEventListener('click', (event) => {
       event.preventDefault();
@@ -1303,16 +1330,16 @@
       const bossJobId = modal.dataset.tocBossJobId || '';
       if (!file || !bossJobId) return;
       if (!['image/png', 'image/jpeg'].includes(file.type)) {
-        showFollowupImageError('仅支持 PNG/JPEG 图片。');
+        showFollowupImageError('仅支持 PNG/JPEG 图片。', source);
         return;
       }
       if (file.size > FOLLOWUP_IMAGE_MAX_BYTES) {
-        showFollowupImageError('图片过大，最大支持 8MB。');
+        showFollowupImageError('图片过大，最大支持 8MB。', source);
         return;
       }
       uploadBtn.disabled = true;
       try {
-        const result = await api(`/api/jobs/${encodeURIComponent(bossJobId)}/followup-image`, {
+        const result = await api(`/api/jobs/${encodeURIComponent(bossJobId)}/followup-image${sourceQuery}`, {
           method: 'POST',
           headers: {
             'Content-Type': file.type,
@@ -1321,11 +1348,11 @@
           body: file
         });
         const job = modal._tocJobsById?.get(bossJobId);
-        if (job) job.followup_image = result.image || null;
-        renderFollowupImage(bossJobId, result.image || null);
+        if (job) job.followup_image = mergeFollowupImageSource(job.followup_image, source, result.image || null);
+        renderFollowupImage(bossJobId, result.image || null, source);
       } catch (err) {
         console.warn('[toc-api] upload followup image failed', err);
-        showFollowupImageError(err.publicMessage || '上传失败，请稍后重试。');
+        showFollowupImageError(err.publicMessage || '上传失败，请稍后重试。', source);
       } finally {
         uploadBtn.disabled = false;
       }
@@ -1338,13 +1365,13 @@
         if (!bossJobId) return;
         deleteBtn.disabled = true;
         try {
-          await api(`/api/jobs/${encodeURIComponent(bossJobId)}/followup-image`, { method: 'DELETE' });
+          await api(`/api/jobs/${encodeURIComponent(bossJobId)}/followup-image${sourceQuery}`, { method: 'DELETE' });
           const job = modal._tocJobsById?.get(bossJobId);
-          if (job) job.followup_image = null;
-          renderFollowupImage(bossJobId, null);
+          if (job) job.followup_image = mergeFollowupImageSource(job.followup_image, source, null);
+          renderFollowupImage(bossJobId, null, source);
         } catch (err) {
           console.warn('[toc-api] delete followup image failed', err);
-          showFollowupImageError(err.publicMessage || '删除失败，请稍后重试。');
+          showFollowupImageError(err.publicMessage || '删除失败，请稍后重试。', source);
         } finally {
           deleteBtn.disabled = false;
         }
@@ -1397,6 +1424,30 @@
     });
   }
 
+  // 主搜/主投固定话术(拿到联系方式后随引导图片发送的固定文本)→ sourcing_customization.followupActions。
+  // 留空的来源不带上(后端 sanitize 会丢弃),实现「清空话术 = 移除该来源」。
+  function collectFollowupCaptions() {
+    const out = {};
+    ['search', 'inbound'].forEach((source) => {
+      const el = $(`#followupCaption_${source}`);
+      const caption = (el?.value || '').trim();
+      if (caption) out[source] = { caption };
+    });
+    return out;
+  }
+
+  function hydrateFollowupCaptions(sourcingCustomization) {
+    let customization = sourcingCustomization;
+    if (typeof customization === 'string') {
+      try { customization = JSON.parse(customization); } catch (_) { customization = null; }
+    }
+    const actions = customization?.followupActions || {};
+    ['search', 'inbound'].forEach((source) => {
+      const el = $(`#followupCaption_${source}`);
+      if (el) el.value = actions?.[source]?.caption || '';
+    });
+  }
+
   function wireJobFilterConfig(jobs) {
     const modal = $('#filterModal');
     const save = $('#saveFilters');
@@ -1438,7 +1489,8 @@
         if (knowledgeInput) knowledgeInput.value = job.enterprise_knowledge || '';
         const replyRuleInput = $('#jobReplyRulePrompt');
         if (replyRuleInput) replyRuleInput.value = job.reply_rule_prompt || '';
-        renderFollowupImage(bossJobId, normalizeFollowupImageMetadata(job.followup_image));
+        renderFollowupImage(bossJobId, followupImageForSource(job.followup_image, 'search'), 'search');
+        renderFollowupImage(bossJobId, followupImageForSource(job.followup_image, 'inbound'), 'inbound');
         // 回填 BOSS 推荐筛选 + 本地初筛字段。recommend_filters 是 SQLite text 列(JSON 字符串/
         // null/已是对象),hydrate 前容错 JSON.parse;未配置或解析失败 → 中性默认,保证切换职位干净。
         if (window.TocJobFilters) {
@@ -1447,6 +1499,7 @@
         }
         hydrateSourcingActionChips(job.sourcing_customization);
         hydrateFollowupImageTriggerChips(job.sourcing_customization);
+        hydrateFollowupCaptions(job.sourcing_customization);
         const error = $('#saveError');
         if (error) error.hidden = true;
         if (window.AppShell?.openModal) window.AppShell.openModal('filterModal');
@@ -1519,6 +1572,10 @@
             // 自动发图触发条件(简历/手机号/微信)与 interactionTypes 同 store,一次 PATCH 带上。
             if ($('#filterModal [data-chip-group="imageTriggers"]')) {
               partial.followupImageSendTriggers = collectFollowupImageTriggers();
+            }
+            // 主搜/主投固定话术(followupActions)同 store 一并 PATCH;留空来源不带,等价移除。
+            if ($('#followupCaption_search') || $('#followupCaption_inbound')) {
+              partial.followupActions = collectFollowupCaptions();
             }
             const sourcingResult = await patchSourcingCustomization(bossJobId, partial);
             savedSourcing = (sourcingResult.item || sourcingResult)?.sourcing_customization || partial;
@@ -4900,6 +4957,8 @@
     followup_image_skipped_duplicate: ['动作', '跟进图片此前已发过，跳过', 'skip'],
     followup_image_skipped_in_progress: ['动作', '跟进图片正在发送中，跳过', 'skip'],
     followup_image_unknown_after_click: ['动作', '跟进图片已点发送，结果待确认', 'info'],
+    followup_caption_sent: ['动作', '已发送固定话术', 'ok'],
+    followup_caption_failed: ['动作', '固定话术发送失败', 'error'],
     // 处理新回复(followup loop)
     followup_loop_started: ['处理新回复', '开始处理新回复', 'active'],
     followup_loop_completed: ['处理新回复', '新回复处理完成', 'ok'],

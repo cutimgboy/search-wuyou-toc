@@ -6,6 +6,7 @@ const path = require('node:path');
 
 const { createSqlitePool } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
+const { clearLegacyFollowupImages } = require('../src/db/toc-sqlite-schema');
 const { FollowupImageService } = require('../src/services/followup-image-service');
 const { JobService } = require('../src/services/job-service');
 
@@ -52,6 +53,47 @@ test('FollowupImageService getImageForJobKey parses SQLite text metadata', async
 
     const missing = await service.getImageForJobKey('boss:none');
     assert.equal(missing, null);
+  });
+});
+
+test('FollowupImageService getImageForJobKey picks per-source image and ignores legacy top-level image', async () => {
+  await withService(async ({ pool, service }) => {
+    const SEARCH_IMG = { ...IMAGE_METADATA, storedPath: 'job-a/search.png', sha256: 'search1' };
+    const INBOUND_IMG = { ...IMAGE_METADATA, storedPath: 'job-a/inbound.png', sha256: 'inbound1' };
+    await seedJob(pool, { followupImage: { search: SEARCH_IMG, inbound: INBOUND_IMG } });
+
+    const search = await service.getImageForJobKey('boss:job-a', { sourceType: 'search' });
+    assert.equal(search.sha256, 'search1');
+    const inbound = await service.getImageForJobKey('boss:job-a', { sourceType: 'inbound' });
+    assert.equal(inbound.sha256, 'inbound1');
+    // sourceType=null(未配置兜底,如候选人来源 unknown)→ 不发图
+    assert.equal(await service.getImageForJobKey('boss:job-a', { sourceType: null }), null);
+
+    // 不兼容历史顶层单图:即使残留也不按来源回退(应已被 schema 清空)→ 取不到
+    await pool.query('update jobs set followup_image = $1 where job_key = $2', [JSON.stringify(IMAGE_METADATA), 'boss:job-a']);
+    assert.equal(await service.getImageForJobKey('boss:job-a', { sourceType: 'search' }), null);
+    assert.equal(await service.getImageForJobKey('boss:job-a', { sourceType: 'inbound' }), null);
+  });
+});
+
+test('clearLegacyFollowupImages nulls legacy single-image rows but keeps per-source maps', async () => {
+  await withService(async ({ pool }) => {
+    // 旧库顶层单图(legacy)
+    await seedJob(pool, { jobKey: 'boss:legacy', bossEncryptJobId: 'legacy', followupImage: IMAGE_METADATA });
+    // 新结构按来源分桶(应保留)
+    await seedJob(pool, {
+      jobKey: 'boss:fresh',
+      bossEncryptJobId: 'fresh',
+      followupImage: { search: { ...IMAGE_METADATA, storedPath: 'fresh/s.png' } }
+    });
+
+    await clearLegacyFollowupImages(pool);
+
+    const legacy = await pool.query("select followup_image from jobs where job_key = 'boss:legacy'");
+    assert.equal(legacy.rows[0].followup_image, null);
+
+    const fresh = await pool.query("select followup_image from jobs where job_key = 'boss:fresh'");
+    assert.equal(JSON.parse(fresh.rows[0].followup_image).search.storedPath, 'fresh/s.png');
   });
 });
 

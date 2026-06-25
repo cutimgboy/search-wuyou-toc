@@ -444,6 +444,8 @@ async function ensureTocSqliteSchema(pool) {
   await migrateMultiAccountSchema(pool);
   // 整表重建会丢掉 create index 建出的二级索引,重跑一次 schema 幂等补回。
   await pool.exec(TOC_SQLITE_SCHEMA);
+  // 跟进图片升级为按来源分桶后,清空历史单图配置(放在表重建之后,对最终数据生效)。
+  await clearLegacyFollowupImages(pool);
   await ensureCandidateSourceCacheColumns(pool);
   await backfillCandidateSourceCache(pool);
   await seedDefaultTocLlmConfig(pool);
@@ -479,6 +481,20 @@ async function ensureJobsTableColumns(pool) {
       await pool.exec(`alter table jobs add column ${name} ${type}`);
     }
   }
+}
+
+// 跟进图片改为按来源(主搜/主投)分桶 { search, inbound } 后,不再兼容历史的「顶层单图」
+// 配置:把旧单图形状(顶层有 storedPath、且没有 search/inbound 子键)的行直接清空,
+// 让存量岗位回到「未配置」,由用户按来源重新上传。幂等(清完后无行匹配);新结构顶层无
+// storedPath 不受影响。磁盘上的旧图文件成为孤儿(在 tmp/followup-images 下),不影响功能。
+async function clearLegacyFollowupImages(pool) {
+  await pool.exec(`
+    update jobs
+    set followup_image = null
+    where followup_image is not null
+      and json_valid(followup_image)
+      and json_extract(followup_image, '$.storedPath') is not null
+  `);
 }
 
 // ── 多 BOSS 账号迁移 ──────────────────────────────────────────────────
@@ -701,5 +717,6 @@ async function migrateTocLlmRuntimeConfig(pool) {
 module.exports = {
   DEFAULT_TOC_LLM_CONFIG,
   TOC_SQLITE_SCHEMA,
-  ensureTocSqliteSchema
+  ensureTocSqliteSchema,
+  clearLegacyFollowupImages
 };

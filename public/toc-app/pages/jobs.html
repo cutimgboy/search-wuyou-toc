@@ -847,27 +847,55 @@
 
           <div class="divider" style="margin:var(--space-5) 0"></div>
 
-          <!-- 联系信息跟进图:拿到电话/微信后自动通过 BOSS 聊天发送一次。上传/删除即时生效,不走「保存设置」。 -->
+          <!-- 联系信息跟进:拿到电话/微信后,按候选人来源(主搜/主投)各发对应引导图片 + 固定话术一次。
+               图片上传/删除即时生效;固定话术随「保存设置」生效。 -->
           <div class="filter-group">
-            <div class="fg-head"><span class="fg-title">自动发送图片</span><span class="fg-count" id="followupImageState">未配置</span></div>
-            <div id="followupImageEmpty" class="text-sm text-meta">暂未配置跟进图片。</div>
-            <div id="followupImagePreview" hidden style="display:flex;align-items:center;gap:var(--space-3)">
-              <img id="followupImageThumb" alt="跟进图片预览" style="width:96px;height:96px;object-fit:cover;border-radius:var(--radius-sm,8px);border:1px solid var(--border)" />
-              <span class="text-xs text-meta" id="followupImageMeta"></span>
+            <div class="fg-head"><span class="fg-title">拿到联系方式后发送引导(分主搜 / 主投)</span></div>
+            <div class="field-hint" style="margin-bottom:var(--space-3)">主动搜来的人(主搜)和主动投递进来的人(主投)可分别配置引导图片与固定话术。实际拿到下方勾选的联系方式后,按候选人来源发对应那一套(图片在前、话术在后),各只发一次;某一类不配则该类不发。</div>
+
+            <!-- 主搜引导 -->
+            <div class="followup-source-block" style="padding:var(--space-3);border:1px solid var(--border);border-radius:var(--radius-sm,8px);margin-bottom:var(--space-3)">
+              <div class="fg-head"><span class="fg-title">主搜引导(主动搜来的候选人)</span><span class="fg-count" id="followupImageState_search">未配置</span></div>
+              <div id="followupImageEmpty_search" class="text-sm text-meta">暂未配置主搜引导图片。</div>
+              <div id="followupImagePreview_search" hidden style="display:flex;align-items:center;gap:var(--space-3)">
+                <img id="followupImageThumb_search" alt="主搜引导图片预览" style="width:96px;height:96px;object-fit:cover;border-radius:var(--radius-sm,8px);border:1px solid var(--border)" />
+                <span class="text-xs text-meta" id="followupImageMeta_search"></span>
+              </div>
+              <div style="display:flex;gap:var(--space-2);margin-top:var(--space-3)">
+                <button class="btn btn-sm btn-secondary" type="button" id="followupImageUploadBtn_search">上传图片</button>
+                <button class="btn btn-sm btn-danger" type="button" id="followupImageDeleteBtn_search" hidden>删除图片</button>
+                <input type="file" id="followupImageInput_search" accept="image/png,image/jpeg" hidden />
+              </div>
+              <span class="field-error" id="followupImageError_search" hidden></span>
+              <div class="field-label" style="margin-top:var(--space-3)">主搜固定话术（可选）</div>
+              <textarea class="textarea" id="followupCaption_search" rows="3" placeholder="拿到联系方式后随主搜引导图片一起发送的固定文本。留空则不发话术（对话回复仍由 AI 处理）。"></textarea>
             </div>
-            <div style="display:flex;gap:var(--space-2);margin-top:var(--space-3)">
-              <button class="btn btn-sm btn-secondary" type="button" id="followupImageUploadBtn">上传图片</button>
-              <button class="btn btn-sm btn-danger" type="button" id="followupImageDeleteBtn" hidden>删除图片</button>
-              <input type="file" id="followupImageInput" accept="image/png,image/jpeg" hidden />
+
+            <!-- 主投引导 -->
+            <div class="followup-source-block" style="padding:var(--space-3);border:1px solid var(--border);border-radius:var(--radius-sm,8px);margin-bottom:var(--space-3)">
+              <div class="fg-head"><span class="fg-title">主投引导(主动投递进来的候选人)</span><span class="fg-count" id="followupImageState_inbound">未配置</span></div>
+              <div id="followupImageEmpty_inbound" class="text-sm text-meta">暂未配置主投引导图片。</div>
+              <div id="followupImagePreview_inbound" hidden style="display:flex;align-items:center;gap:var(--space-3)">
+                <img id="followupImageThumb_inbound" alt="主投引导图片预览" style="width:96px;height:96px;object-fit:cover;border-radius:var(--radius-sm,8px);border:1px solid var(--border)" />
+                <span class="text-xs text-meta" id="followupImageMeta_inbound"></span>
+              </div>
+              <div style="display:flex;gap:var(--space-2);margin-top:var(--space-3)">
+                <button class="btn btn-sm btn-secondary" type="button" id="followupImageUploadBtn_inbound">上传图片</button>
+                <button class="btn btn-sm btn-danger" type="button" id="followupImageDeleteBtn_inbound" hidden>删除图片</button>
+                <input type="file" id="followupImageInput_inbound" accept="image/png,image/jpeg" hidden />
+              </div>
+              <span class="field-error" id="followupImageError_inbound" hidden></span>
+              <div class="field-label" style="margin-top:var(--space-3)">主投固定话术（可选）</div>
+              <textarea class="textarea" id="followupCaption_inbound" rows="3" placeholder="拿到联系方式后随主投引导图片一起发送的固定文本。留空则不发话术（对话回复仍由 AI 处理）。"></textarea>
             </div>
-            <span class="field-error" id="followupImageError" hidden></span>
-            <div class="field-label" style="margin-top:var(--space-3)">当交换以下信息时将发送图片</div>
+
+            <div class="field-label" style="margin-top:var(--space-2)">当交换以下信息时触发发送（主搜 / 主投共用）</div>
             <div class="chip-row" data-chip-group="imageTriggers" style="margin-top:var(--space-2)">
               <button type="button" class="chip" data-value="resume">简历</button>
               <button type="button" class="chip is-active" data-value="phone">手机号</button>
               <button type="button" class="chip is-active" data-value="wechat">微信</button>
             </div>
-            <span class="field-hint" style="margin-top:var(--space-2)">上传 1 张 PNG/JPEG（最大 8MB）。实际拿到上面勾选的信息后（无论是助手主动要到、还是候选人主动给的），先回复候选人，再通过 BOSS 聊天自动发送一次；未配置或发送失败不影响主流程。上传 / 删除立即生效，触发条件随「保存设置」生效。</span>
+            <span class="field-hint" style="margin-top:var(--space-2)">每张图 1 张 PNG/JPEG（最大 8MB）。实际拿到上面勾选的信息后（无论助手主动要到、还是候选人主动给的），按来源自动发送一次；未配置或发送失败不影响主流程。图片上传 / 删除立即生效，固定话术与触发条件随「保存设置」生效。</span>
           </div>
 
           <div class="banner banner-info" style="margin-top:var(--space-4)">

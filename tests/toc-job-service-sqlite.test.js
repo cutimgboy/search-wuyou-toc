@@ -178,6 +178,46 @@ test('JobService SQLite updates toC filter configuration fields', async () => {
   });
 });
 
+test('JobService SQLite sanitizes followupActions captions and stores per-source follow-up images', async () => {
+  await withJobService(async ({ service }) => {
+    await service.upsertJobsBatch({ jobs: [{ bossEncryptJobId: 'job-a', jobName: 'Node.js 工程师' }] });
+
+    // followupActions:只保留 search/inbound 的非空 caption(trim;空串与未知来源丢弃)
+    const sourcing = await service.updateJobSourcingCustomization('job-a', {
+      interactionTypes: ['request_resume'],
+      followupActions: {
+        search: { caption: '  主搜话术  ' },
+        inbound: { caption: '' },
+        other: { caption: '非法来源' }
+      }
+    });
+    assert.deepEqual(JSON.parse(sourcing.sourcing_customization).followupActions, {
+      search: { caption: '主搜话术' }
+    });
+
+    // setFollowupImage 按来源写入对应子键
+    await service.setFollowupImage('job-a', { storedPath: 'job-a/s.png', mimeType: 'image/png', sha256: 's1' }, { source: 'search' });
+    await service.setFollowupImage('job-a', { storedPath: 'job-a/i.png', mimeType: 'image/png', sha256: 'i1' }, { source: 'inbound' });
+    const stored = await service.getFollowupImage('job-a');
+    assert.equal(stored.followup_image.search.storedPath, 'job-a/s.png');
+    assert.equal(stored.followup_image.inbound.storedPath, 'job-a/i.png');
+
+    // getJobDetail 脱敏:每个来源的 storedPath 都不能泄露给前端
+    const detail = await service.getJobDetail('job-a');
+    const fi = JSON.parse(detail.followup_image);
+    assert.equal(fi.search.storedPath, undefined);
+    assert.equal(fi.inbound.storedPath, undefined);
+    assert.equal(fi.search.mimeType, 'image/png');
+    assert.equal(fi.inbound.sha256, 'i1');
+
+    // clearFollowupImage 按来源只清对应子键,保留另一来源
+    await service.clearFollowupImage('job-a', { source: 'search' });
+    const afterClear = await service.getFollowupImage('job-a');
+    assert.equal(afterClear.followup_image.search, undefined);
+    assert.equal(afterClear.followup_image.inbound.storedPath, 'job-a/i.png');
+  });
+});
+
 test('JobService triggerSync: 浏览器 busy 时不创建 sync run、返回 busy(避免争用留下 failed 同步记录)', async () => {
   await withJobService(async ({ pool, service }) => {
     // 模拟寻源/消红点 run 正占用单浏览器(browser_instances id=1 busy)

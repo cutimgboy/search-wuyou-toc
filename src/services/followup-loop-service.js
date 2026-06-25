@@ -57,6 +57,8 @@ const {
   parseSalaryRange,
   extractExpectedCity,
   resolveFollowupImageSendTriggers,
+  normalizeFollowupSourceType,
+  resolveFollowupCaptionForSource,
   localDateKey,
   extractSchoolName,
   deepMergeObjects,
@@ -943,8 +945,11 @@ class FollowupLoopService {
     if (contactConsentResult?.accepted && contactConsentResult?.contactType === 'wechat' && !contactInfo.wechat) {
       contactInfo.wechat = true;
     }
+    // 本轮是否随引导图片发出了固定话术 —— 若发出,后面 Step10 会跳过模型对话回复,
+    // 让该轮只发「引导图片 + 固定话术」,不再让 AI 单独回一句(按用户配置)。
+    let captionSentThisTurn = false;
     try {
-      await this.#persistExchangedContacts({
+      const persistResult = await this.#persistExchangedContacts({
         runId,
         jobKey,
         jobContext,
@@ -957,6 +962,7 @@ class FollowupLoopService {
         runner,
         stage: 'followup_loop'
       });
+      captionSentThisTurn = Boolean(persistResult?.captionSent);
     } catch (_) { /* non-fatal: contact persistence is best-effort */ }
 
     // Step 2e: Inspect attachment state (UI 上候选人是否已主动给简历)
@@ -1212,30 +1218,43 @@ class FollowupLoopService {
       return;
     }
 
-    // Step 10: LLM 生成回复文本(不再决定 action) —— 把 collected / missing 一并喂入
+    // Step 10: LLM 生成回复文本(不再决定 action) —— 把 collected / missing 一并喂入。
+    // 本轮已随引导图片发出固定话术时,按用户配置跳过模型对话回复(该轮只发图片+固定话术),
+    // 但仍保留后续按 missing 点 BOSS 交互按钮的逻辑。
     let decision;
-    try {
-      const recentMessages = messages.slice(-10).map((m) =>
-        `${m.from === 'me' ? '我' : thread.name || '对方'}：${m.text}`
-      ).join('\n');
-
-      decision = await this.#generateReplyForActions({
-        jobContext,
-        candidateName: thread.name,
-        recentMessages,
-        collected,
-        missing
-      });
-    } catch (error) {
-      stats.errors += 1;
+    if (captionSentThisTurn) {
+      decision = { replyText: '', reason: 'fixed_caption_sent', requirementEvidence: [], noReplyNeeded: false };
       await this.#recordEvent(runId, {
-        eventId: `followup-loop-llm-error:${runId}:${threadId}`,
-        eventType: 'followup_loop_error',
+        eventId: `followup-loop-fixed-caption-skip-reply:${runId}:${threadId}`,
+        eventType: 'candidate_no_reply_needed',
         stage: 'followup_loop',
-        message: `llm reply generation failed: ${error.message}`,
-        payload: { error: error.message, encryptUid, threadId }
+        message: `skip AI reply for ${thread.name}: fixed caption already sent with image this turn`,
+        payload: { encryptUid, threadId, candidateName: thread.name, reason: 'fixed_caption_sent' }
       });
-      return;
+    } else {
+      try {
+        const recentMessages = messages.slice(-10).map((m) =>
+          `${m.from === 'me' ? '我' : thread.name || '对方'}：${m.text}`
+        ).join('\n');
+
+        decision = await this.#generateReplyForActions({
+          jobContext,
+          candidateName: thread.name,
+          recentMessages,
+          collected,
+          missing
+        });
+      } catch (error) {
+        stats.errors += 1;
+        await this.#recordEvent(runId, {
+          eventId: `followup-loop-llm-error:${runId}:${threadId}`,
+          eventType: 'followup_loop_error',
+          stage: 'followup_loop',
+          message: `llm reply generation failed: ${error.message}`,
+          payload: { error: error.message, encryptUid, threadId }
+        });
+        return;
+      }
     }
 
     // 无需回复:LLM 按岗位「回复规则」判定本条无需回复时,直接跳过该候选人 ——
@@ -1338,7 +1357,8 @@ class FollowupLoopService {
           candidateName: thread.name,
           candidateId,
           replyText: '',
-          allowWarmupReply: !decision.replyText,
+          // 固定话术已发出时,不要再为了启用索简历按钮补一条 warmup 模板,避免同轮多发文本。
+          allowWarmupReply: !decision.replyText && !captionSentThisTurn,
           stats,
           runner
         });
@@ -1854,6 +1874,8 @@ class FollowupLoopService {
 
     // Step 3: Check required info collection status
     const collectedInfo = await this.#inspectRequiredInfoState({ runId, runner });
+    // 复聊本轮是否随引导图片发出了固定话术 —— 若发出,Step8 跳过复聊 AI 文案(该轮只发图片+话术)。
+    let rechatCaptionSent = false;
     if (collectedInfo?.phone || collectedInfo?.wechat) {
       let rechatCandidateId = null;
       try {
@@ -1871,7 +1893,7 @@ class FollowupLoopService {
       } catch (_) {
         rechatCandidateId = await this.#resolveCandidateId({ encryptUid });
       }
-      await this.#persistExchangedContacts({
+      const persistResult = await this.#persistExchangedContacts({
         runId,
         jobKey,
         jobContext,
@@ -1884,6 +1906,7 @@ class FollowupLoopService {
         runner,
         stage: 'rechat'
       });
+      rechatCaptionSent = Boolean(persistResult?.captionSent);
     }
     if (rechatRequiredInfo.length > 0 && isRequiredInfoCollected(collectedInfo, rechatRequiredInfo, 'all')) {
       let resumeDownloadStatus = 'no_resume_on_page';
@@ -2088,29 +2111,41 @@ class FollowupLoopService {
     // 的"缺什么"跟实际要追的目标(微信/电话/简历)一致。
     const missingInfo = getMissingRequiredInfo(collectedInfo, rechatRequiredInfo);
 
-    // Step 8: Generate re-chat message via LLM
+    // Step 8: Generate re-chat message via LLM。
+    // 本轮已随引导图片发出固定话术时,按用户配置跳过复聊 AI 文案(该轮只发图片+固定话术)。
     let decision;
-    try {
-      decision = await this.#decideRechatReply({
-        jobContext,
-        candidateName: thread.name,
-        recentMessages: messages.slice(-10).map((m) =>
-          `${m.from === 'me' ? '我' : thread.name || '对方'}：${m.text}`
-        ).join('\n'),
-        consecutiveOutbound,
-        lastReadStatus,
-        missingInfo
-      });
-    } catch (error) {
-      stats.errors += 1;
+    if (rechatCaptionSent) {
+      decision = { action: 'skip', replyText: '', reason: 'fixed_caption_sent' };
       await this.#recordEvent(runId, {
-        eventId: `rechat-llm-error:${runId}:${encryptUid}`,
-        eventType: 'rechat_error',
+        eventId: `rechat-fixed-caption-skip-reply:${runId}:${encryptUid}`,
+        eventType: 'candidate_no_reply_needed',
         stage: 'rechat',
-        message: `rechat llm decision failed: ${error.message}`,
-        payload: { error: error.message, encryptUid }
+        message: `skip rechat AI reply for ${thread.name}: fixed caption already sent with image this turn`,
+        payload: { encryptUid, candidateName: thread.name, reason: 'fixed_caption_sent' }
       });
-      return false;
+    } else {
+      try {
+        decision = await this.#decideRechatReply({
+          jobContext,
+          candidateName: thread.name,
+          recentMessages: messages.slice(-10).map((m) =>
+            `${m.from === 'me' ? '我' : thread.name || '对方'}：${m.text}`
+          ).join('\n'),
+          consecutiveOutbound,
+          lastReadStatus,
+          missingInfo
+        });
+      } catch (error) {
+        stats.errors += 1;
+        await this.#recordEvent(runId, {
+          eventId: `rechat-llm-error:${runId}:${encryptUid}`,
+          eventType: 'rechat_error',
+          stage: 'rechat',
+          message: `rechat llm decision failed: ${error.message}`,
+          payload: { error: error.message, encryptUid }
+        });
+        return false;
+      }
     }
 
     await this.#recordEvent(runId, {
@@ -2267,10 +2302,10 @@ class FollowupLoopService {
     runner,
     stage = 'followup_loop'
   }) {
-    if (!encryptUid) return;
+    if (!encryptUid) return { captionSent: false };
     const hasPhoneCollected = Boolean(collectedInfo?.phone);
     const hasWechatCollected = Boolean(collectedInfo?.wechat);
-    if (!hasPhoneCollected && !hasWechatCollected) return;
+    if (!hasPhoneCollected && !hasWechatCollected) return { captionSent: false };
 
     let phoneValue = normalizeContactValue(collectedInfo?.phoneValue, 'phone');
     let wechatValue = normalizeContactValue(collectedInfo?.wechatValue, 'wechat');
@@ -2282,7 +2317,7 @@ class FollowupLoopService {
       wechatValue = await this.#fetchExchangedContactValue({ runId, contactType: 'wechat', runner });
     }
 
-    if (!phoneValue && !wechatValue) return;
+    if (!phoneValue && !wechatValue) return { captionSent: false };
 
     try {
       const persistResult = typeof this.agentService.recordPersonContact === 'function'
@@ -2358,7 +2393,7 @@ class FollowupLoopService {
         }
       }
 
-      await this.#sendFollowupImageAfterContact({
+      const sendResult = await this.#sendFollowupImageAfterContact({
         runId,
         jobKey,
         jobContext,
@@ -2370,6 +2405,7 @@ class FollowupLoopService {
         runner,
         stage
       });
+      return { captionSent: Boolean(sendResult?.captionSent) };
     } catch (error) {
       await this.#recordEvent(runId, {
         eventId: `contact-persist-error:${runId}:${encryptUid}`,
@@ -2378,6 +2414,7 @@ class FollowupLoopService {
         message: `persist exchanged contact failed: ${error.message}`,
         payload: { encryptUid, candidateName, error: error.message }
       });
+      return { captionSent: false };
     }
   }
 
@@ -2400,23 +2437,37 @@ class FollowupLoopService {
       ...(wechatValue ? ['wechat'] : [])
     ];
     if (!this.followupImageService || !jobKey || !encryptUid || collectedTypes.length === 0) {
-      return;
+      return { captionSent: false };
     }
 
     // 按岗位配置的触发条件过滤:本次拿到的信息类型命中配置才发图。
     // 未配置时沿用历史默认 phone/wechat(简历触发是新增项,需显式勾选)。
     const sendTriggers = resolveFollowupImageSendTriggers(jobContext);
     if (!collectedTypes.some((type) => sendTriggers.includes(type))) {
-      return;
+      return { captionSent: false };
     }
 
     // 账号维度:jobKey 现为账号内唯一(同 jobKey 可跨账号各存一份),followup_image 配置与
     // 发送台账(followup_image_sends 唯一键含 boss_account_id)都必须落到本 run 归属账号。
     const bossAccountId = this.runBossAccountById.get(Number(runId)) ?? null;
 
+    // 候选人来源(主搜/主投)→ 决定发哪套引导图片与固定话术;
+    // both→主搜,unknown/查不到→null(=按未配置兜底:不发图、不发话术)。
+    // 优先用 candidateId 直查(账号隔离);缺 candidateId 时退回 geekId+jobKey 查并按账号过滤。
+    let sourceType = null;
+    try {
+      const rawSourceType = candidateId
+        ? await this.agentService.findCandidateSourceTypeById(candidateId)
+        : (await this.agentService.findLatestCandidateByGeekId(encryptUid, jobKey, bossAccountId))?.candidateSourceType;
+      sourceType = normalizeFollowupSourceType(rawSourceType);
+    } catch (_) {
+      sourceType = null;
+    }
+    const caption = resolveFollowupCaptionForSource(jobContext, sourceType);
+
     let image = null;
     try {
-      image = await this.followupImageService.getImageForJobKey(jobKey, { bossAccountId });
+      image = await this.followupImageService.getImageForJobKey(jobKey, { bossAccountId, sourceType });
     } catch (error) {
       await this.#recordEvent(runId, {
         eventId: `followup-image-metadata-error:${runId}:${encryptUid}`,
@@ -2425,23 +2476,25 @@ class FollowupLoopService {
         message: `followup image metadata lookup failed: ${error.message}`,
         payload: { jobKey, bossEncryptGeekId: encryptUid, candidateName, error: error.message }
       });
-      return;
+      // 取图失败不阻塞固定话术:image 维持 null,后面若配了 caption 仍会发。
     }
 
-    if (!image) {
+    // 既没配图也没配话术 → 本次没有可发的跟进内容。
+    if (!image && !caption) {
       await this.#recordEvent(runId, {
         eventId: `followup-image-skip-no-image:${runId}:${encryptUid}`,
         eventType: 'followup_image_skipped_no_image',
         stage,
-        message: `no followup image configured for ${candidateName || encryptUid}`,
+        message: `no followup image/caption configured for ${candidateName || encryptUid}`,
         payload: {
           jobKey,
           bossEncryptGeekId: encryptUid,
           candidateName,
-          collectedTypes
+          collectedTypes,
+          sourceType
         }
       });
-      return;
+      return { captionSent: false };
     }
 
     let claim;
@@ -2450,7 +2503,7 @@ class FollowupLoopService {
         jobKey,
         bossEncryptGeekId: encryptUid,
         jobCandidateId: candidateId || null,
-        imageSha256: image.sha256 || null,
+        imageSha256: image?.sha256 || null,
         bossAccountId
       });
     } catch (error) {
@@ -2461,7 +2514,7 @@ class FollowupLoopService {
         message: `followup image send claim failed: ${error.message}`,
         payload: { jobKey, bossEncryptGeekId: encryptUid, candidateName, error: error.message }
       });
-      return;
+      return { captionSent: false };
     }
     if (!claim.claimed) {
       const eventType = claim.reason === 'sent' || claim.reason === 'unknown_after_click'
@@ -2474,9 +2527,59 @@ class FollowupLoopService {
         message: `followup image send skipped (${claim.reason || 'claim_conflict'}) for ${candidateName || encryptUid}`,
         payload: { jobKey, bossEncryptGeekId: encryptUid, candidateName, reason: claim.reason || 'claim_conflict' }
       });
-      return;
+      return { captionSent: false };
     }
 
+    // 1) 发引导图片(配了图才发);终态(sent/unknown/failed)由发图逻辑负责。
+    let imageDelivery = null;
+    if (image) {
+      imageDelivery = await this.#deliverFollowupImage({
+        runId, jobKey, encryptUid, candidateName, candidateId, image, claim, bossAccountId, stage, runner
+      });
+    }
+
+    // 2) 随图补发固定话术(配了话术才发);只配话术、没配图时由话术结果决定 claim 终态。
+    // 若图片失败但固定话术成功,把本次 claim 改成终态 sent,避免下一轮重抢后重复发送固定话术。
+    let captionSent = false;
+    if (caption) {
+      captionSent = await this.#deliverFollowupCaption({
+        runId, jobKey, encryptUid, candidateName, candidateId, caption, sourceType, stage, runner
+      });
+      if (!image) {
+        if (captionSent) {
+          await this.followupImageService.markSent({
+            jobKey, bossEncryptGeekId: encryptUid, claimToken: claim.claimToken,
+            resultPayload: { captionOnly: true }, bossAccountId
+          }).catch(() => null);
+        } else {
+          await this.followupImageService.markFailed({
+            jobKey, bossEncryptGeekId: encryptUid, claimToken: claim.claimToken,
+            resultPayload: { captionOnly: true }, lastError: 'caption_send_failed', bossAccountId
+          }).catch(() => null);
+        }
+      } else if (captionSent && imageDelivery?.status === 'failed') {
+        await this.followupImageService.markSent({
+          jobKey,
+          bossEncryptGeekId: encryptUid,
+          claimToken: claim.claimToken,
+          resultPayload: {
+            captionSent: true,
+            imageStatus: 'failed',
+            imageResult: imageDelivery.resultPayload || null,
+            imageError: imageDelivery.lastError || null
+          },
+          bossAccountId
+        }).catch(() => null);
+      }
+    }
+    // captionSent=true 时,调用方(#processOneThread)据此跳过本轮 Step10/11 的模型对话回复。
+    return { captionSent };
+  }
+
+  // 发引导图片:沿用原有发图 + 台账(markSent/Unknown/Failed)逻辑,从 #sendFollowupImageAfterContact 抽出,
+  // 以便发完图后还能继续补发固定话术(原先各分支直接 return 会吃掉后续话术)。
+  // 返回图片发送状态,供固定话术成功时处理「图片失败但话术已发」的终态去重。
+  async #deliverFollowupImage({ runId, jobKey, encryptUid, candidateName, candidateId, image, claim, bossAccountId, stage, runner }) {
     let imagePath = '';
     try {
       imagePath = this.followupImageService.resolveImagePath(image);
@@ -2507,7 +2610,7 @@ class FollowupLoopService {
           payload,
           stage
         });
-        return;
+        return { status: 'sent', resultPayload: sendResult };
       }
 
       if (sendResult?.sent || sendResult?.clickedSend) {
@@ -2528,24 +2631,26 @@ class FollowupLoopService {
           payload,
           stage
         });
-        return;
+        return { status: 'unknown_after_click', resultPayload: sendResult, lastError: sendResult?.reason || 'clicked_but_unverified' };
       }
 
+      const lastError = sendResult?.reason || 'not_sent';
       await this.followupImageService.markFailed({
         jobKey,
         bossEncryptGeekId: encryptUid,
         claimToken: claim.claimToken,
         resultPayload: sendResult,
-        lastError: sendResult?.reason || 'not_sent',
+        lastError,
         bossAccountId
       });
       await this.#recordEvent(runId, {
         eventId: `followup-image-failed:${runId}:${encryptUid}`,
         eventType: 'followup_image_failed',
         stage,
-        message: `followup image send failed for ${candidateName || encryptUid}: ${sendResult?.reason || 'not_sent'}`,
+        message: `followup image send failed for ${candidateName || encryptUid}: ${lastError}`,
         payload
       });
+      return { status: 'failed', resultPayload: sendResult, lastError };
     } catch (error) {
       await this.followupImageService.markFailed({
         jobKey,
@@ -2562,6 +2667,49 @@ class FollowupLoopService {
         message: `followup image send error for ${candidateName || encryptUid}: ${error.message}`,
         payload: { jobKey, bossEncryptGeekId: encryptUid, candidateName, candidateId, error: error.message }
       });
+      return { status: 'failed', resultPayload: { error: error.message, imagePath }, lastError: error.message };
+    }
+  }
+
+  // 发固定话术:拿到联系方式后随引导图片一起推送的固定文本(主搜/主投各一段),不走模型。
+  // 返回是否成功发出(供「只配话术、没配图」时决定 claim 终态)。
+  async #deliverFollowupCaption({ runId, jobKey, encryptUid, candidateName, candidateId, caption, sourceType, stage, runner }) {
+    try {
+      const sendResult = await runner.sendChatMessage({ runId, text: caption });
+      const ok = sendResult?.sent === true && sendResult?.verified === true;
+      if (ok) {
+        await this.agentService.recordMessage({
+          runId,
+          candidateId,
+          eventId: `followup-caption:${runId}:${encryptUid}`,
+          occurredAt: new Date().toISOString(),
+          jobKey,
+          bossEncryptGeekId: encryptUid,
+          bossMessageId: `auto:${runId}:caption:${new Date().toISOString()}`,
+          direction: 'outbound',
+          messageType: 'text',
+          contentText: caption
+        }).catch(() => null);
+      }
+      await this.#recordEvent(runId, {
+        eventId: `followup-caption-${ok ? 'sent' : 'failed'}:${runId}:${encryptUid}`,
+        eventType: ok ? 'followup_caption_sent' : 'followup_caption_failed',
+        stage,
+        message: ok
+          ? `followup caption sent to ${candidateName || encryptUid}`
+          : `followup caption send failed for ${candidateName || encryptUid}: ${sendResult?.reason || sendResult?.method || 'unverified'}`,
+        payload: { jobKey, bossEncryptGeekId: encryptUid, candidateName, candidateId, sourceType, captionLength: caption.length, result: sendResult }
+      });
+      return ok;
+    } catch (error) {
+      await this.#recordEvent(runId, {
+        eventId: `followup-caption-error:${runId}:${encryptUid}`,
+        eventType: 'followup_caption_failed',
+        stage,
+        message: `followup caption send error for ${candidateName || encryptUid}: ${error.message}`,
+        payload: { jobKey, bossEncryptGeekId: encryptUid, candidateName, candidateId, sourceType, error: error.message }
+      });
+      return false;
     }
   }
 

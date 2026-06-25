@@ -1377,20 +1377,39 @@ class AgentService {
     return result.rows.length > 0;
   }
 
-  async findLatestCandidateByGeekId(bossEncryptGeekId, jobKey) {
+  // 按 job_candidates 主键直查来源类型 —— candidateId 本身已绑定具体账号的行,天然账号隔离,
+  // 是发图/发话术按主搜/主投分流时的首选(避免 geekId+jobKey 在多账号下串账号)。
+  async findCandidateSourceTypeById(candidateId) {
+    if (!candidateId || !this.pool) return null;
+    const result = await this.pool.query(
+      'select candidate_source_type as "candidateSourceType" from job_candidates where id = $1 limit 1',
+      [candidateId]
+    );
+    return result.rows[0]?.candidateSourceType || null;
+  }
+
+  // bossAccountId 给定时按账号过滤(同 job_key/geek_id 可跨账号存在,不过滤会串账号)。
+  async findLatestCandidateByGeekId(bossEncryptGeekId, jobKey, bossAccountId = null) {
     if (jobKey) {
+      const params = [bossEncryptGeekId, jobKey];
+      let accountFilter = '';
+      if (bossAccountId != null) {
+        params.push(bossAccountId);
+        accountFilter = `and j.boss_account_id = $${params.length}`;
+      }
       const result = await this.pool.query(
         `
-          select jc.id, jc.lifecycle_status as "lifecycleStatus"
+          select jc.id, jc.lifecycle_status as "lifecycleStatus", jc.candidate_source_type as "candidateSourceType"
           from job_candidates jc
           join people p on p.id = jc.person_id
           join jobs j on j.id = jc.job_id
           where p.boss_encrypt_geek_id = $1
             and j.job_key = $2
+            ${accountFilter}
           order by jc.updated_at desc
           limit 1
         `,
-        [bossEncryptGeekId, jobKey]
+        params
       );
       return result.rows[0] || null;
     }

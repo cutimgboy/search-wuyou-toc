@@ -168,7 +168,7 @@ test('job followup image API uploads, streams metadata-safe file, and deletes', 
   });
 
   const uploadResponse = await request(app)
-    .post('/api/jobs/enc-job-1/followup-image')
+    .post('/api/jobs/enc-job-1/followup-image?source=search')
     .set('Content-Type', 'image/png')
     .set('X-File-Name', encodeURIComponent('跟进图.png'))
     .send(tinyPng);
@@ -178,24 +178,55 @@ test('job followup image API uploads, streams metadata-safe file, and deletes', 
   assert.equal(uploadResponse.body.image.originalName, '跟进图.png');
   assert.equal(uploadResponse.body.image.sizeBytes, tinyPng.length);
   assert.equal(uploadResponse.body.image.storedPath, undefined, 'API must not expose storedPath');
-  assert.ok((await readSeededFollowupImage(pool)).storedPath, 'DB metadata keeps generated storedPath');
+  // 按来源分桶:DB 列存 { search: {...} },storedPath 落在子键上
+  assert.ok((await readSeededFollowupImage(pool)).search.storedPath, 'DB metadata keeps generated storedPath');
 
-  const metaResponse = await request(app).get('/api/jobs/enc-job-1/followup-image');
+  const metaResponse = await request(app).get('/api/jobs/enc-job-1/followup-image?source=search');
   assert.equal(metaResponse.status, 200);
   assert.equal(metaResponse.body.image.sha256, uploadResponse.body.image.sha256);
   assert.equal(metaResponse.body.image.storedPath, undefined);
 
   const fileResponse = await request(app)
-    .get('/api/jobs/enc-job-1/followup-image/file')
+    .get('/api/jobs/enc-job-1/followup-image/file?source=search')
     .buffer()
     .parse(binaryParser);
   assert.equal(fileResponse.status, 200);
   assert.equal(fileResponse.headers['content-type'], 'image/png');
   assert.deepEqual(fileResponse.body, tinyPng);
 
-  const deleteResponse = await request(app).delete('/api/jobs/enc-job-1/followup-image');
+  const deleteResponse = await request(app).delete('/api/jobs/enc-job-1/followup-image?source=search');
   assert.equal(deleteResponse.status, 200);
   assert.equal(deleteResponse.body.image, null);
+  assert.equal(await readSeededFollowupImage(pool), null);
+});
+
+test('job followup image API rejects upload/delete without a valid source', async () => {
+  const os = require('node:os');
+  const { JobService } = require('../src/services/job-service');
+  const { JobFollowupImageStore } = require('../src/services/job-followup-image-store');
+  const pool = await createFollowupImagePool();
+  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'search-boss-followup-image-'));
+  const app = createAuthedApp({
+    user: { id: 9, role: 'hr', hr_account_id: 42 },
+    pool,
+    services: {
+      jobs: new JobService({ pool, agentService: null }),
+      followupImageStore: new JobFollowupImageStore({ rootDir })
+    }
+  });
+
+  // 缺 source / 非法 source 的写删一律 400,绝不退化成整列覆盖/清空
+  const noSource = await request(app)
+    .post('/api/jobs/enc-job-1/followup-image')
+    .set('Content-Type', 'image/png')
+    .send(tinyPng);
+  assert.equal(noSource.status, 400);
+  assert.equal(noSource.body.error, 'invalid_source');
+
+  const badSource = await request(app).delete('/api/jobs/enc-job-1/followup-image?source=all');
+  assert.equal(badSource.status, 400);
+  assert.equal(badSource.body.error, 'invalid_source');
+
   assert.equal(await readSeededFollowupImage(pool), null);
 });
 
@@ -215,7 +246,7 @@ test('job followup image API rejects invalid image magic bytes', async () => {
   });
 
   const response = await request(app)
-    .post('/api/jobs/enc-job-1/followup-image')
+    .post('/api/jobs/enc-job-1/followup-image?source=search')
     .set('Content-Type', 'image/png')
     .send(Buffer.from('not a png'));
 

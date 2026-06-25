@@ -102,21 +102,49 @@ class JobService {
     return row;
   }
 
-  async setFollowupImage(bossEncryptJobId, metadata, { bossAccountId } = {}) {
-    const row = await this.#updateJobTextFieldSqlite(
-      bossEncryptJobId,
-      'followup_image',
-      metadata ? JSON.stringify(metadata) : null,
-      await this.#resolveBossAccountId(bossAccountId)
-    );
+  // source 为 'search'/'inbound' 时,只写入 followup_image[source] 子键,保留另一来源;
+  // 始终只保留 search/inbound 两个子键(不残留历史顶层单图字段)。不传 source 时整列覆盖。
+  async setFollowupImage(bossEncryptJobId, metadata, { bossAccountId, source = null } = {}) {
+    const resolvedBossAccountId = await this.#resolveBossAccountId(bossAccountId);
+    let payloadJson;
+    if (source === 'search' || source === 'inbound') {
+      const current = await this.#loadFollowupImageSourceMap(bossEncryptJobId, resolvedBossAccountId);
+      if (metadata) current[source] = metadata; else delete current[source];
+      payloadJson = Object.keys(current).length ? JSON.stringify(current) : null;
+    } else {
+      payloadJson = metadata ? JSON.stringify(metadata) : null;
+    }
+    const row = await this.#updateJobTextFieldSqlite(bossEncryptJobId, 'followup_image', payloadJson, resolvedBossAccountId);
     if (row) row.followup_image = parseSqliteFollowupImage(row.followup_image);
     return row;
   }
 
-  async clearFollowupImage(bossEncryptJobId, { bossAccountId } = {}) {
-    const row = await this.#updateJobTextFieldSqlite(bossEncryptJobId, 'followup_image', null, await this.#resolveBossAccountId(bossAccountId));
+  // source 给定时只清掉对应来源子键(另一来源保留);不传 source 时整列清空。
+  async clearFollowupImage(bossEncryptJobId, { bossAccountId, source = null } = {}) {
+    const resolvedBossAccountId = await this.#resolveBossAccountId(bossAccountId);
+    let payloadJson = null;
+    if (source === 'search' || source === 'inbound') {
+      const current = await this.#loadFollowupImageSourceMap(bossEncryptJobId, resolvedBossAccountId);
+      delete current[source];
+      payloadJson = Object.keys(current).length ? JSON.stringify(current) : null;
+    }
+    const row = await this.#updateJobTextFieldSqlite(bossEncryptJobId, 'followup_image', payloadJson, resolvedBossAccountId);
     if (row) row.followup_image = parseSqliteFollowupImage(row.followup_image);
     return row;
+  }
+
+  // 读出 followup_image 现状,只取 search/inbound 子键(丢弃历史顶层单图残留),
+  // 作为按来源读改写的基底,保证落库结构永远是干净的 { search?, inbound? }。
+  async #loadFollowupImageSourceMap(bossEncryptJobId, resolvedBossAccountId) {
+    const existing = await this.getFollowupImage(bossEncryptJobId, { bossAccountId: resolvedBossAccountId });
+    const raw = existing?.followup_image;
+    const map = {};
+    if (raw && typeof raw === 'object') {
+      for (const src of ['search', 'inbound']) {
+        if (raw[src] && typeof raw[src] === 'object') map[src] = raw[src];
+      }
+    }
+    return map;
   }
 
   async triggerSync({ hrAccountId, bossAccountId } = {}) {
@@ -295,7 +323,7 @@ class JobService {
         j.recommend_filters,
         case
           when j.followup_image is null then null
-          else json_remove(j.followup_image, '$.storedPath')
+          else json_remove(j.followup_image, '$.storedPath', '$.search.storedPath', '$.inbound.storedPath')
         end as followup_image,
         j.last_synced_at,
         count(jc.id) as candidate_count,
@@ -335,7 +363,7 @@ class JobService {
           j.sourcing_customization,
           case
             when j.followup_image is null then null
-            else json_remove(j.followup_image, '$.storedPath')
+            else json_remove(j.followup_image, '$.storedPath', '$.search.storedPath', '$.inbound.storedPath')
           end as followup_image,
           j.sync_metadata,
           j.last_synced_at,
@@ -574,6 +602,10 @@ const SOURCING_INTERACTION_TYPES_ALLOWED = new Set([
 // 缺省(未配置)时 followup-loop 沿用历史行为 phone/wechat。
 const FOLLOWUP_IMAGE_SEND_TRIGGERS_ALLOWED = new Set(['resume', 'phone', 'wechat']);
 
+// 按来源(主搜/主投)分别配置的固定话术来源键 + 单段话术长度上限(BOSS 聊天消息)。
+const FOLLOWUP_ACTION_SOURCES = ['search', 'inbound'];
+const FOLLOWUP_CAPTION_MAX_LEN = 1000;
+
 // 边界值与前端 schedule modal 对齐：min/max 校验在那边做了，service 层只保留
 // 数值合理性兜底，避免脏数据穿到 followup-loop 里把 BOSS 端弄崩。
 const SOURCING_RECHAT_SCAN_DAYS_MIN = 1;
@@ -614,6 +646,18 @@ function sanitizeSourcingCustomization(value) {
     }
     // 空数组也保留:表示用户显式取消所有触发条件(关闭自动发图)。
     out.followupImageSendTriggers = triggers;
+  }
+  // 主搜/主投各自的固定话术(拿到联系方式后随引导图片一起发送的固定文本)。
+  if (value.followupActions && typeof value.followupActions === 'object') {
+    const actions = {};
+    for (const src of FOLLOWUP_ACTION_SOURCES) {
+      const entry = value.followupActions[src];
+      if (entry && typeof entry === 'object' && typeof entry.caption === 'string') {
+        const caption = entry.caption.trim().slice(0, FOLLOWUP_CAPTION_MAX_LEN);
+        if (caption) actions[src] = { caption };
+      }
+    }
+    if (Object.keys(actions).length) out.followupActions = actions;
   }
   return Object.keys(out).length ? out : null;
 }

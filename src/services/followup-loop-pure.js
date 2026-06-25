@@ -605,6 +605,49 @@ function resolveFollowupImageSendTriggers(jobContext) {
   return triggers.filter((t) => t === 'resume' || t === 'phone' || t === 'wechat');
 }
 
+// 把候选人来源(job_candidates.candidate_source_type)归一到跟进配置的两套桶:
+//   search          → 'search'(主搜)
+//   inbound         → 'inbound'(主投)
+//   both            → 'search'(既被主搜又有主投信号,按主搜走)
+//   unknown / 缺失   → null(按"未配置"兜底:不发新图、回复走 AI)
+function normalizeFollowupSourceType(rawSourceType) {
+  if (rawSourceType === 'search' || rawSourceType === 'both') return 'search';
+  if (rawSourceType === 'inbound') return 'inbound';
+  return null;
+}
+
+// 从 followup_image(已解析为对象)按来源取一张图片的元数据。
+//   - 新结构 { search?: 元数据, inbound?: 元数据 } 按 sourceType 取对应子对象;
+//   - 不兼容历史「顶层单图」(已在 schema 初始化时清空),取不到即返回 null;
+//   - sourceType 为 null(未配置兜底)或最终取不到图 → 返回 null(=不发图)。
+function resolveFollowupImageForSource(image, sourceType) {
+  if (!image || typeof image !== 'object' || !sourceType) return null;
+  const perSource = image[sourceType];
+  if (perSource && typeof perSource === 'object' && perSource.storedPath) {
+    return perSource;
+  }
+  return null;
+}
+
+// 取某来源的固定话术(sourcing_customization.followupActions[sourceType].caption)。
+//   - 命中非空字符串 → 返回该固定文本(执行层直接发、跳过模型);
+//   - sourceType 为 null、未配置、空串 → 返回 null(=维持现有 AI 动态回复)。
+function resolveFollowupCaptionForSource(jobContext, sourceType) {
+  if (!sourceType) return null;
+  let customization = jobContext?.sourcing_customization ?? jobContext?.sourcingCustomization ?? null;
+  if (typeof customization === 'string') {
+    try {
+      customization = JSON.parse(customization);
+    } catch (_) {
+      customization = null;
+    }
+  }
+  const caption = customization?.followupActions?.[sourceType]?.caption;
+  if (typeof caption !== 'string') return null;
+  const trimmed = caption.trim();
+  return trimmed ? trimmed : null;
+}
+
 function localDateKey(referenceDate = new Date()) {
   const yyyy = referenceDate.getFullYear();
   const mm = String(referenceDate.getMonth() + 1).padStart(2, '0');
@@ -874,6 +917,9 @@ module.exports = {
   parseSalaryRange,
   extractExpectedCity,
   resolveFollowupImageSendTriggers,
+  normalizeFollowupSourceType,
+  resolveFollowupImageForSource,
+  resolveFollowupCaptionForSource,
   localDateKey,
   extractSchoolName,
   deepMergeObjects,
