@@ -1,6 +1,6 @@
 const express = require('express');
 const { resolveHrScope } = require('../middleware/auth');
-const { canAccessRun, createGetRunScope } = require('./_shared/access');
+const { canAccessRun, createGetRunScope, runBelongsToAccount } = require('./_shared/access');
 const { createResolveBossAccountForHr } = require('./_shared/resolve-boss-account');
 
 module.exports = function createRunsRouter(deps) {
@@ -37,9 +37,10 @@ module.exports = function createRunsRouter(deps) {
 
   router.get('/:runId/events', async (req, res, next) => {
     try {
+      const bossAccountId = await resolveBossAccountForHr(req);
       const runScope = await getRunScope(req.params.runId);
-      if (runScope && !canAccessRun(req.user, runScope)) {
-        return res.status(403).json({ error: 'forbidden', message: '无权查看该任务执行记录。' });
+      if (runScope && (!canAccessRun(req.user, runScope) || !runBelongsToAccount(runScope, bossAccountId))) {
+        return res.status(403).json({ error: 'forbidden', message: '无权查看其它招聘号的执行记录。' });
       }
 
       const result = await services.agent.listRunEvents(req.params.runId, {
@@ -53,9 +54,10 @@ module.exports = function createRunsRouter(deps) {
 
   router.get('/:runId', async (req, res, next) => {
     try {
+      const bossAccountId = await resolveBossAccountForHr(req);
       const runScope = await getRunScope(req.params.runId);
-      if (runScope && !canAccessRun(req.user, runScope)) {
-        return res.status(403).json({ error: 'forbidden', message: '无权查看该任务执行详情。' });
+      if (runScope && (!canAccessRun(req.user, runScope) || !runBelongsToAccount(runScope, bossAccountId))) {
+        return res.status(403).json({ error: 'forbidden', message: '无权查看其它招聘号的执行详情。' });
       }
 
       const item = await services.agent.getRun(req.params.runId);
@@ -76,13 +78,14 @@ module.exports = function createRunsRouter(deps) {
   router.post('/:runId/stop', async (req, res, next) => {
     try {
       const runId = Number(req.params.runId);
+      const bossAccountId = await resolveBossAccountForHr(req);
       const runScope = await getRunScope(runId);
       if (!runScope) {
         return res.status(404).json({ error: 'run_not_found', message: '未找到对应执行任务' });
       }
 
-      if (!canAccessRun(req.user, runScope)) {
-        return res.status(403).json({ error: 'forbidden', message: '无权停止该任务' });
+      if (!canAccessRun(req.user, runScope) || !runBelongsToAccount(runScope, bossAccountId)) {
+        return res.status(403).json({ error: 'forbidden', message: '无权停止其它招聘号的任务' });
       }
 
       const result = await services.tocAutomation.stopRun(runId);

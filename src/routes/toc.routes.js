@@ -702,6 +702,7 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
       if (!services.candidates?.listCandidatesForExport) {
         return res.status(503).json({ error: 'candidate_service_unavailable' });
       }
+      const bossAccountId = await resolveBossAccountForHr(req);
 
       let candidateIds;
       if (Object.prototype.hasOwnProperty.call(req.body || {}, 'ids')) {
@@ -713,11 +714,15 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
           });
         }
       } else {
+        // 全量本地导出:必须经 jobs.boss_account_id 过滤到当前账号,否则会导出他账号候选人名单。
         const idResult = await pool.query(
           `select jc.id
              from job_candidates jc
+             join jobs j on j.id = jc.job_id
+            where j.boss_account_id = $1
             order by coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) desc, jc.id desc
-            limit 5001`
+            limit 5001`,
+          [bossAccountId]
         );
         candidateIds = idResult.rows.map((row) => Number(row.id)).filter(Boolean);
       }
@@ -729,7 +734,7 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
         });
       }
 
-      const records = await services.candidates.listCandidatesForExport({ candidateIds });
+      const records = await services.candidates.listCandidatesForExport({ candidateIds, bossAccountId });
       const buffer = await buildCandidateExportWorkbook({
         records,
         includeHrName: false,

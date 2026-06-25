@@ -776,15 +776,8 @@ class ReconcileLoopService {
         return { jobKey: result.rows[0].job_key, source: 'job_name_with_hr' };
       }
     }
-    if (jobName) {
-      const result = await this.pool.query(
-        `select job_key from jobs where job_name = $1 limit 1`,
-        [jobName]
-      );
-      if (result.rows[0]?.job_key) {
-        return { jobKey: result.rows[0].job_key, source: 'job_name' };
-      }
-    }
+    // 多账号:不再用"无任何账号约束的 job_name 全局兜底"反查 job_key —— 同名岗位会撞到别账号的
+    // job_key,把对账写入(候选人/联系方式/简历)挂到错误账号的岗位。宁可解析失败记 job_not_found。
     return { jobKey: null, reason: 'job_not_found' };
   }
 

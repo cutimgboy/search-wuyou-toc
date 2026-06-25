@@ -130,8 +130,8 @@ module.exports = function createPlansRouter({ services, pool }) {
       let currentJob = null;
       if (runningJob) {
         const jobLookup = await pool.query(
-          `select id, job_key, job_name from jobs where id = $1 limit 1`,
-          [runningJob.job_id]
+          `select id, job_key, job_name from jobs where id = $1 and boss_account_id = $2 limit 1`,
+          [runningJob.job_id, bossAccountId]
         );
         const jobMeta = jobLookup.rows[0] || {};
         currentJob = {
@@ -195,8 +195,8 @@ module.exports = function createPlansRouter({ services, pool }) {
       let jobNameById = new Map();
       if (jobIds.size > 0) {
         const jobsRows = await pool.query(
-          `select id, job_name from jobs where id = any($1::bigint[])`,
-          [Array.from(jobIds)]
+          `select id, job_name from jobs where id = any($1::bigint[]) and boss_account_id = $2`,
+          [Array.from(jobIds), bossAccountId]
         );
         for (const j of jobsRows.rows) jobNameById.set(Number(j.id), j.job_name);
       }
