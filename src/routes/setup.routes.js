@@ -87,9 +87,12 @@ module.exports = function createSetupRouter({
 
   // 新增账号:建 boss_accounts 行 + 分配独立端口/profile 的 browser_instances 行。返回 newId。
   async function createAccountWithInstance({ displayName } = {}) {
+    // 临时态 provisioning:仅为新增向导提供一个可扫码的浏览器实例,不计入正式招聘号
+    // (不进切换栏/列表/默认解析/调度);扫码成功(finish)才提升为 active 真正落地。
+    // 放弃/超时由前端 DELETE 清掉、启动时 GC 兜底,杜绝"未登录账号"堆积占用实例。
     const created = await pool.query(
       `insert into boss_accounts (display_name, status, auth_state, auth_reason)
-       values ($1, 'active', 'verifying', 'setup_new_account')
+       values ($1, 'provisioning', 'login_required', 'setup_new_account')
        returning *`,
       [displayName || '新 BOSS 账号']
     );
@@ -242,6 +245,7 @@ module.exports = function createSetupRouter({
         `update boss_accounts
             set boss_login_name = coalesce($2, boss_login_name),
                 display_name = coalesce($3, display_name),
+                status = 'active',
                 auth_state = 'active',
                 auth_reason = null,
                 auth_evidence = $4,

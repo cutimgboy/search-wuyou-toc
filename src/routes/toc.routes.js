@@ -23,7 +23,7 @@ const { sanitizeFileNameSegment, buildAttachmentDisposition } = require('./_shar
 const { normalizeCandidateIds, buildCandidateExportFileName } = require('./_shared/file-naming');
 const { createAdminGuards } = require('./_shared/admin-guards');
 const { getTocBusinessCounts } = require('./_shared/toc-stats');
-const { createResolveBossAccountForHr } = require('./_shared/resolve-boss-account');
+const { createResolveBossAccountForHr, DEFAULT_BOSS_ACCOUNT_ID } = require('./_shared/resolve-boss-account');
 const { allocateBrowserInstanceForAccount } = require('../services/browser-instance-allocator');
 const { cdpFetch: defaultCdpFetch } = require('../services/cdp-fetch');
 
@@ -290,6 +290,7 @@ async function listTocAccounts(pool, fetchCdp) {
             bi.cdp_endpoint, bi.status as browser_status, bi.current_run_id
        from boss_accounts a
        left join browser_instances bi on bi.boss_account_id = a.id
+      where a.status != 'provisioning'
       order by a.id asc`
   );
   const jobCountResult = await pool.query(
@@ -459,7 +460,7 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
       const displayName = normalizeNonEmptyString(req.body?.displayName) || '新 BOSS 账号';
       const created = await pool.query(
         `insert into boss_accounts (display_name, status, auth_state, auth_reason)
-         values ($1, 'active', 'login_required', 'account_created')
+         values ($1, 'provisioning', 'login_required', 'account_created')
          returning *`,
         [displayName]
       );
@@ -475,46 +476,39 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
     }
   });
 
-  // 解绑账号:复用 unbind 语义(清空本地 BOSS 身份,保留业务数据;不物理删账号行)。
-  // 当前账号若被解绑,前端自行切到其余首个;后端只按 id 解绑。
+  // 移除招聘号:物理删除账号行,FK on delete cascade 一并清掉其浏览器实例/计划/职位/候选人/
+  // 快照/跟进图等全部本地数据(腾出端口/实例)。
+  //  - provisioning(新增向导半途放弃的临时账号):无条件删除(清理,本就没正式数据)。
+  //  - 正式(active)招聘号:保护默认 #1 不可删、且至少保留一个 active(避免删到无账号可用)。
+  // 需要"换个 BOSS 重新登录但留数据"请走 /api/setup/boss-login/unbind(解绑,不在此端点)。
   router.delete('/accounts/:id', async (req, res, next) => {
     try {
       const accountId = Number(req.params.id);
       if (!Number.isInteger(accountId) || accountId <= 0) {
         return res.status(400).json({ error: 'invalid_account_id' });
       }
-      const exists = await pool.query('select id from boss_accounts where id = $1 limit 1', [accountId]);
-      if (!exists.rows[0]) {
+      const row = (await pool.query('select id, status from boss_accounts where id = $1 limit 1', [accountId])).rows[0];
+      if (!row) {
         return res.status(404).json({ error: 'account_not_found' });
       }
+      const isProvisioning = row.status === 'provisioning';
+      if (!isProvisioning) {
+        if (accountId === DEFAULT_BOSS_ACCOUNT_ID) {
+          return res.status(400).json({
+            error: 'default_account_not_removable',
+            message: '默认招聘号不可移除;如需更换 BOSS 身份,请在该招聘号上重新登录。'
+          });
+        }
+        const activeCount = Number(
+          (await pool.query("select count(*) as n from boss_accounts where status = 'active'")).rows[0]?.n || 0
+        );
+        if (activeCount <= 1) {
+          return res.status(400).json({ error: 'last_account_not_removable', message: '至少需要保留一个招聘号。' });
+        }
+      }
       const counts = await getTocBusinessCounts(pool, accountId);
-      const result = await pool.query(
-        `update boss_accounts
-            set boss_login_name = null,
-                display_name = '未绑定 BOSS 账号',
-                auth_state = 'login_required',
-                auth_reason = 'boss_account_unbound',
-                auth_evidence = $2,
-                pause_state = 'running',
-                pause_started_at = null,
-                pause_reason = null,
-                pip_upserting_started_at = null,
-                view_mode = 'normal',
-                last_login_at = null,
-                updated_at = current_timestamp
-          where id = $1
-          returning *`,
-        [accountId, { reason: 'user_unbound', at: new Date().toISOString() }]
-      );
-      await pool.query(
-        `update browser_instances
-            set status = 'idle',
-                current_run_id = null,
-                updated_at = current_timestamp
-          where boss_account_id = $1`,
-        [accountId]
-      );
-      res.json({ ok: true, accountId, item: result.rows[0], counts });
+      await pool.query('delete from boss_accounts where id = $1', [accountId]);
+      res.json({ ok: true, accountId, removed: true, provisional: isProvisioning, counts });
     } catch (error) {
       next(error);
     }

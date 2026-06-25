@@ -5618,6 +5618,10 @@
     if (consent && confirm) {
       consent.addEventListener('change', () => { confirm.disabled = !consent.checked; });
     }
+    // 关闭(X / 关闭按钮)即放弃尚未完成扫码的临时招聘号,释放其浏览器实例。
+    overlay.querySelectorAll('[data-close-modal]').forEach((btn) => {
+      btn.addEventListener('click', () => discardProvisionalAccount());
+    });
     return overlay;
   }
 
@@ -5682,14 +5686,14 @@
     status.textContent = text || '';
   }
 
-  // 重新拉取账号列表并重渲染管理列表(新建/续登后即时反映待登录账号,不再隐形)。
-  async function refreshBossAccountManageList() {
-    try {
-      const payload = await api('/api/toc/accounts');
-      renderBossAccountManageList(payload?.accounts || [], getCurrentBossAccountId());
-    } catch (error) {
-      console.warn('[toc-api] refresh boss account list failed', error);
-    }
+  // 关闭弹窗/放弃新增时,删除尚未完成扫码的临时招聘号(provisioning),经 FK cascade 释放其浏览器实例。
+  // 成功 finish 前 pending 一直指向该临时账号;成功后已置 null,故不会误删正式账号。
+  function discardProvisionalAccount() {
+    const id = bossAddPendingAccountId;
+    bossAddPendingAccountId = null;
+    if (!Number.isInteger(id) || id <= 0) return;
+    api(`/api/toc/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      .catch((error) => console.warn('[toc-api] discard provisional boss account failed', error));
   }
 
   // 续登已存在的(待登录)招聘号:设 pending 后走同一流程,start 会带 accountId 而非新建。
@@ -5734,10 +5738,12 @@
           throw new Error('boss_login_start_no_account');
         }
         bossAddPendingAccountId = accountId;
-        await refreshBossAccountManageList(); // 新账号立即显示为待登录,不再隐形
+        // 临时招聘号(provisioning)不进切换栏/列表,扫码成功 finish 提升为正式账号后才显示。
       }
       setBossAddStatus(`已用本机 Chrome 打开 BOSS 登录页（招聘号 ${accountId}），请扫码完成登录…`);
       const ok = await pollBossLoginStatus(accountId);
+      // 弹窗已关闭/放弃:临时账号已被 discardProvisionalAccount 删除,中止以免 finish 落到默认账号。
+      if (bossAddPendingAccountId !== accountId) return;
       if (!ok) {
         setBossAddStatus('等待登录超时,请点"重新打开登录页"重试(不会重复新建招聘号)。');
         if (confirm) { confirm.disabled = false; confirm.textContent = '重新打开登录页'; }

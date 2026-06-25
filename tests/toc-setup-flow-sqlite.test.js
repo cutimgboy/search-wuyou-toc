@@ -353,14 +353,17 @@ test('TOC accounts POST creates a new account and allocates an isolated browser 
     const newId = created.body.account.id;
     assert.ok(newId > 1);
     assert.equal(created.body.account.display_name, '第二个 BOSS');
-    assert.equal(created.body.account.status, 'active');
+    // 新建即临时态 provisioning(扫码成功 finish 才提升 active),不算正式招聘号。
+    assert.equal(created.body.account.status, 'provisioning');
     // 端口/profile 与默认账号隔离:端口不是 9223,profile 目录按账号 id 分目录。
     assert.notEqual(created.body.browserInstance.debug_port, 9223);
     assert.equal(created.body.browserInstance.boss_account_id, newId);
     assert.match(created.body.browserInstance.user_data_dir, new RegExp(`chrome-profiles[/\\\\]${newId}$`));
 
+    // provisioning 临时账号不进正式列表,只看到默认 #1(避免未登录账号堆积)。
     const list = await request(app).get('/api/toc/accounts').expect(200);
-    assert.equal(list.body.accounts.length, 2);
+    assert.equal(list.body.accounts.length, 1);
+    assert.equal(list.body.accounts[0].id, 1);
 
     // 端口不冲突:两账号 debug_port 互不相同。
     const ports = new Set();
@@ -386,8 +389,14 @@ test('TOC setup boss-login start with createAccount builds a brand-new account w
     assert.ok(newId > 1);
     assert.equal(started.body.item.id, newId);
     assert.equal(started.body.item.auth_state, 'verifying');
+    assert.equal(started.body.item.status, 'provisioning');
     // 新账号拿到独立端点(非默认 9223)。
     assert.notEqual(started.body.browserInstance.cdp_endpoint, 'http://127.0.0.1:9223');
+
+    // 扫码完成前是 provisioning 临时态,不进正式列表(只看到默认 #1)。
+    const beforeFinish = await request(app).get('/api/toc/accounts').expect(200);
+    assert.equal(beforeFinish.body.accounts.length, 1);
+    assert.equal(beforeFinish.body.accounts[0].id, 1);
 
     // 协议按账号落库:finish 写 consent_accepted_at 到该账号。
     const finished = await request(app)
@@ -399,6 +408,11 @@ test('TOC setup boss-login start with createAccount builds a brand-new account w
     assert.equal(finished.body.item.boss_login_name, 'hr2@example.com');
     assert.ok(finished.body.item.consent_accepted_at);
 
+    // finish 成功才把临时账号提升为正式 active,这时它才出现在列表。
+    assert.equal(finished.body.item.status, 'active');
+    const afterFinish = await request(app).get('/api/toc/accounts').expect(200);
+    assert.equal(afterFinish.body.accounts.length, 2);
+
     // 默认账号 #1 不受影响(仍未同意协议)。
     const seed = await pool.query('select consent_accepted_at from boss_accounts where id = 1');
     assert.equal(seed.rows[0].consent_accepted_at, null);
@@ -407,25 +421,35 @@ test('TOC setup boss-login start with createAccount builds a brand-new account w
   }
 });
 
-test('TOC accounts DELETE unbinds an account without deleting its business data', async () => {
+test('TOC accounts DELETE 物理移除账号并级联清数据,保护默认账号', async () => {
   const { app, pool } = await createTocApp();
   try {
-    const created = await request(app)
-      .post('/api/toc/accounts')
-      .send({ displayName: '待解绑账号' })
-      .expect(201);
-    const newId = created.body.account.id;
+    // 1) provisioning 临时账号(向导半途放弃)可无条件清理 → 物理删除 + cascade 释放实例
+    const prov = await request(app).post('/api/toc/accounts').send({ displayName: '临时账号' }).expect(201);
+    const provId = prov.body.account.id;
+    const delProv = await request(app).delete(`/api/toc/accounts/${provId}`).expect(200);
+    assert.equal(delProv.body.removed, true);
+    assert.equal(delProv.body.provisional, true);
+    assert.equal((await pool.query('select id from boss_accounts where id=$1', [provId])).rows.length, 0, '账号行应被物理删除');
+    assert.equal((await pool.query('select id from browser_instances where boss_account_id=$1', [provId])).rows.length, 0, '其浏览器实例应 cascade 删除');
 
-    const deleted = await request(app).delete(`/api/toc/accounts/${newId}`).expect(200);
-    assert.equal(deleted.body.ok, true);
-    assert.equal(deleted.body.accountId, newId);
-    assert.equal(deleted.body.item.auth_state, 'login_required');
-    assert.equal(deleted.body.item.boss_login_name, null);
+    // 2) 正式账号移除会级联清掉它的业务数据,但不动别的账号
+    const created = await request(app).post('/api/toc/accounts').send({ displayName: '正式账号' }).expect(201);
+    const accId = created.body.account.id;
+    await request(app).post('/api/setup/boss-login/finish').send({ accountId: accId }).expect(200); // 提升 active
+    await pool.query("insert into jobs (boss_account_id, job_key, boss_encrypt_job_id, job_name) values ($1,'JK-acc','EJ-acc','岗位')", [accId]);
+    await pool.query("insert into jobs (boss_account_id, job_key, boss_encrypt_job_id, job_name) values (1,'JK-seed','EJ-seed','默认岗位')");
+    const delAcc = await request(app).delete(`/api/toc/accounts/${accId}`).expect(200);
+    assert.equal(delAcc.body.removed, true);
+    assert.equal(delAcc.body.provisional, false);
+    assert.equal((await pool.query('select id from jobs where boss_account_id=$1', [accId])).rows.length, 0, '该账号职位应级联删除');
+    assert.equal((await pool.query('select id from jobs where boss_account_id=1')).rows.length, 1, '默认账号职位不受影响');
 
-    // 账号行仍在(解绑不物理删除),但已置 login_required。
-    const row = await pool.query('select auth_state from boss_accounts where id = $1', [newId]);
-    assert.equal(row.rows[0].auth_state, 'login_required');
+    // 3) 默认招聘号 #1 不可移除
+    const delDefault = await request(app).delete('/api/toc/accounts/1').expect(400);
+    assert.equal(delDefault.body.error, 'default_account_not_removable');
 
+    // 4) 不存在的账号 404
     const missing = await request(app).delete('/api/toc/accounts/9999').expect(404);
     assert.equal(missing.body.error, 'account_not_found');
   } finally {

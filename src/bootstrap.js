@@ -166,6 +166,15 @@ function startTocPlanTicker() {
     process.exit(1);
   }
 
+  // 启动 GC:清掉上次进程崩溃/被杀时残留的 provisioning 临时招聘号(新增向导半途中断)。
+  // 它们从不计入正式账号,却占着浏览器实例/端口;删账号行即经 FK cascade 释放其实例。
+  try {
+    const gc = await pool.query("delete from boss_accounts where status = 'provisioning'");
+    if (gc.rowCount) console.log(`[startup] 已清理 ${gc.rowCount} 个未完成的临时招聘号(provisioning)`);
+  } catch (err) {
+    console.warn('[startup] provisioning 招聘号 GC 跳过:', err && err.message);
+  }
+
   // 推送/敏感配置初始化失败不得阻断后端监听 —— 保证 App 始终能打开,而非静默闪退。
   // 注:解密失败已在 decode 层降级返回 null(不抛),故能走到这里的多是 DB/编程类错误;
   // 桌面应用以"必须能打开"为先,这里仍继续启动,但【高可见地标注降级并保留堆栈】供诊断,

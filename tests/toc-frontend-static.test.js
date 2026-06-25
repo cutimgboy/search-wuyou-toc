@@ -738,8 +738,10 @@ test('TOC BOSS account add wizard reuses C-phase boss-login start/status/finish 
   // 重试/续登绝不重复建号:有 pending 时走 createAccount:false 对同一账号重开登录页
   assert.ok(addSection.includes('bossAddPendingAccountId'), '应按 pending 账号分支,避免重试重复建号');
   assert.ok(addSection.includes('createAccount: false'), '重试应对已建账号重开登录页(createAccount:false)');
-  // 新建后即时刷新列表,待登录账号不再隐形
-  assert.ok(addSection.includes('refreshBossAccountManageList()'));
+  // 临时账号只在扫码成功后才算数:弹窗关闭/放弃时中止并清理(provisioning 不进列表)
+  assert.ok(addSection.includes('bossAddPendingAccountId !== accountId'), '关闭弹窗后应中止 finish,避免落到默认账号');
+  const apiBody = apiScript;
+  assert.ok(apiBody.includes('function discardProvisionalAccount'), '应提供放弃时清理临时招聘号的逻辑');
   const pollSection = apiScript.slice(apiScript.indexOf('async function pollBossLoginStatus'), apiScript.indexOf('async function removeBossAccount'));
   assert.ok(pollSection.includes('/api/setup/boss-login/status?accountId='));
   assert.ok(pollSection.includes('live?.loginStatus?.loggedIn'));
