@@ -520,12 +520,16 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
   // action=show → 还原并置前;action=hide → 最小化。操作当前账号(X-Boss-Account-Id)的实例。
   router.post('/browser/window', async (req, res, next) => {
     try {
-      const bossAccountId = await resolveBossAccountForHr(req);
       const action = String(req.body?.action || '');
       const state = action === 'show' ? 'normal' : action === 'hide' ? 'minimized' : null;
       if (!state) {
         return res.status(400).json({ error: 'invalid_action', message: 'action 必须为 show 或 hide。' });
       }
+      // body.accountId 指定某招聘号(切换栏快捷,可控非当前账号);缺省则当前账号(战报按钮)。
+      const requested = Number(req.body?.accountId);
+      const bossAccountId = (Number.isInteger(requested) && requested > 0)
+        ? requested
+        : await resolveBossAccountForHr(req);
       const inst = (await pool.query(
         'select cdp_endpoint from browser_instances where boss_account_id = $1 limit 1',
         [bossAccountId]

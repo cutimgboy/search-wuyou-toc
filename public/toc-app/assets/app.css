@@ -434,6 +434,41 @@ p  { margin: 0; }
 .boss-rail-btn:hover { background: var(--surface-hover); }
 .boss-rail-btn:active { transform: translateY(0.5px); }
 .boss-rail-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* 招聘号右上角「显示浏览器」眼睛:hover/聚焦显形,点击把该号浏览器置前(不切账号) */
+.boss-rail-eye {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+  opacity: 0;
+  transform: scale(0.85);
+  transition: opacity var(--motion-fast) var(--ease-standard),
+              transform var(--motion-fast) var(--ease-standard),
+              color var(--motion-fast) var(--ease-standard),
+              border-color var(--motion-fast) var(--ease-standard);
+  cursor: pointer;
+}
+.boss-rail-eye .icon { width: 11px; height: 11px; }
+.boss-rail-btn:hover .boss-rail-eye,
+.boss-rail-eye:focus-visible { opacity: 1; transform: scale(1); }
+.boss-rail-eye:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.boss-rail-eye:hover { color: var(--accent-text); border-color: var(--accent); }
+.boss-rail-eye.is-busy { opacity: 1; transform: scale(1); }
+.boss-rail-eye.is-error {
+  opacity: 1;
+  transform: scale(1);
+  color: var(--danger, #e5484d);
+  border-color: var(--danger, #e5484d);
+}
 .boss-rail-btn.is-active {
   background: var(--accent-weak);
   border-color: color-mix(in srgb, var(--accent) 22%, transparent);

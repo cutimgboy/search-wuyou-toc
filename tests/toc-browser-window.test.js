@@ -114,6 +114,24 @@ test('POST /api/toc/browser/window 账号无浏览器实例 → 404', async () =
   }
 });
 
+test('POST /api/toc/browser/window 可指定 accountId 控非当前账号(切换栏快捷)', async () => {
+  const calls = [];
+  const { app, pool } = await appWithCdp(({ endpoint }) => ({
+    setBrowserWindowState: async ({ state }) => { calls.push({ endpoint, state }); return { ok: true, windowState: state }; }
+  }));
+  try {
+    await pool.query("insert into boss_accounts (id, display_name, status) values (2, '账号二', 'active')");
+    await pool.query("insert into browser_instances (boss_account_id, cdp_endpoint, debug_port) values (2, 'http://127.0.0.1:9224', 9224)");
+    // 当前(默认头)是账号1,但显式 accountId=2 → 操作账号2的 9224 实例,不动账号1
+    await request(app).post('/api/toc/browser/window').send({ action: 'show', accountId: 2 }).expect(200);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].endpoint, 'http://127.0.0.1:9224');
+    assert.equal(calls[0].state, 'normal');
+  } finally {
+    await pool.end();
+  }
+});
+
 test('POST /api/toc/browser/window 浏览器不可控(CDP 抛错)→ 409 可读错误,不 500', async () => {
   const { app, pool } = await appWithCdp(() => ({
     setBrowserWindowState: async () => { throw new Error('boss_no_page_target'); }

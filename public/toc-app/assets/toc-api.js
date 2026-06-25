@@ -5559,6 +5559,9 @@
             <span class="boss-rail-jobs">${jobs} 职位</span>
           </span>
         </span>
+        <span class="boss-rail-eye" data-boss-show="${html(acc.id)}" role="button" tabindex="0" title="显示该招聘号的浏览器到最前" aria-label="显示 ${html(name)} 的浏览器到最前">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+        </span>
       </button>`;
     }).join('');
 
@@ -5578,6 +5581,29 @@
         setCurrentBossAccountId(id);
         location.reload();
       });
+    });
+
+    // 每个招聘号上的「显示浏览器」眼睛:直接把该号的浏览器置前(不切账号),便于多开分辨。
+    rail.querySelectorAll('.boss-rail-eye[data-boss-show]').forEach((eye) => {
+      const trigger = async (event) => {
+        event.preventDefault();
+        event.stopPropagation(); // 不触发外层 item 的切号
+        const id = Number(eye.dataset.bossShow);
+        if (!Number.isInteger(id) || id <= 0 || eye.classList.contains('is-busy')) return;
+        eye.classList.add('is-busy');
+        eye.classList.remove('is-error');
+        try {
+          await api('/api/toc/browser/window', { method: 'POST', body: JSON.stringify({ action: 'show', accountId: id }) });
+        } catch (_) {
+          // 浏览器未打开/不可控:闪一下错误态提示(战报按钮有完整文案)。
+          eye.classList.add('is-error');
+          setTimeout(() => eye.classList.remove('is-error'), 1600);
+        } finally {
+          eye.classList.remove('is-busy');
+        }
+      };
+      eye.addEventListener('click', trigger);
+      eye.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') trigger(e); });
     });
 
     const addBtn = rail.querySelector('#bossRailAdd');
