@@ -241,7 +241,7 @@ class FollowupLoopService {
     // 顶层 jobContext / jobKey 仅用作 fallback 和 agent_runs 行的 owner 元数据。
     const jobContext = mode === 'inbox_drain'
       ? null
-      : await this.agentService._getJobNanobotContext(jobKey, this.runBossAccountById.get(Number(runId)) ?? null);
+      : await this.agentService.getJobAutomationContext(jobKey, this.runBossAccountById.get(Number(runId)) ?? null);
 
     await this.#recordEvent(runId, {
       eventId: `followup-loop-start:${runId}`,

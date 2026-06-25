@@ -1,6 +1,6 @@
 # Search-Boss
 
-Backend control plane for HR-driven candidate sourcing on BOSS 直聘. Browser automation runs in Nanobot; Express owns the data, scheduling, and orchestration of who-runs-what-when.
+Backend control plane for HR-driven candidate sourcing on BOSS 直聘. Browser automation runs through deterministic BOSS CLI / Chrome DevTools helpers; Express owns the data, scheduling, and orchestration of who-runs-what-when.
 
 ## Language
 

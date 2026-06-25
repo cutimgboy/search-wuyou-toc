@@ -7,15 +7,12 @@ const packageJson = require('../../package.json');
 const { createAdminGuards } = require('./_shared/admin-guards');
 
 // license 组(/api/license)。免鉴权前置:挂载在 createTocAccessGate 之前。
-// 依赖 createApp 闭包创建的 licenseService 单例 + 共享 _setupComplete(isSetupComplete 注入)。
+// 桌面版默认无登录态；若上游测试/集成注入 req.user，则只允许 system_admin 管理授权。
 function createLicenseRouter(deps = {}) {
-  const { services, pool, config, licenseService, isSetupComplete } = deps;
+  const { services, config, licenseService } = deps;
   const router = express.Router();
 
-  const { canManageLicense } = createAdminGuards({
-    pool,
-    helpers: { isSetupComplete }
-  });
+  const { canManageLicense } = createAdminGuards();
 
   router.get('/', (_req, res) => {
     const result = licenseService.validate();

@@ -245,7 +245,7 @@ test('JobService triggerSync: 用共享 taskLock 判忙——锁已占但 DB 仍
     agentService: {
       createRun: async ({ runKey }) => { createRunCalls += 1; return { id: 999, runKey }; },
       recordRunEvent: async () => ({ ok: true }),
-      runNanobotForJobSync: async () => ({ ok: true }),
+      runJobSync: async () => ({ ok: true }),
       getRunStatus: async () => 'failed', // terminal → #executeSyncRun 提前 return → finally 释放锁
       completeRun: async () => {},
       failRun: async () => {}

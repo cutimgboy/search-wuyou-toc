@@ -22,18 +22,18 @@ const ERROR_CODE_MAP = {
       message: '按 bossEncryptGeekId 写入消息、动作或附件时必须同时提供 jobKey。'
     })
   },
-  nanobot_daily_limit_reached: {
+  automation_daily_limit_reached: {
     status: 503,
     body: () => ({
-      error: 'nanobot_daily_limit_reached',
-      message: '小聘AGENT 当日额度已用尽，未实际触发职位同步。'
+      error: 'automation_daily_limit_reached',
+      message: '自动化执行通道当日额度已用尽，未实际触发职位同步。'
     })
   },
-  nanobot_provider_error: {
+  automation_provider_error: {
     status: 502,
     body: () => ({
-      error: 'nanobot_provider_error',
-      message: '小聘AGENT 调用上游模型失败，未实际触发职位同步。'
+      error: 'automation_provider_error',
+      message: '自动化执行通道调用上游服务失败，未实际触发职位同步。'
     })
   },
   task_already_running: {

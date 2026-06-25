@@ -3053,7 +3053,7 @@
     return metadataObject(workflow.sourceProfile || profile.sourceProfile);
   }
 
-  // 与原 toB candidate-ui-helpers.formatProfileValue 等价:数组→顿号拼接;{time,content}[]→逐行
+  // 与旧管理台 candidate-ui-helpers.formatProfileValue 等价:数组→顿号拼接;{time,content}[]→逐行
   function formatSourceProfileValue(value) {
     if (Array.isArray(value)) {
       if (!value.length) return '';
@@ -5054,8 +5054,8 @@
     boss_cli_command_started: ['浏览器', '执行 BOSS 操作', 'active'],
     boss_cli_command_succeeded: ['浏览器', 'BOSS 操作完成', 'ok'],
     boss_cli_command_failed: ['浏览器', 'BOSS 操作失败', 'error'],
-    boss_cli_fallback_to_nanobot: ['浏览器', '切换备用执行通道', 'info'],
-    nanobot_stream: ['浏览器', '执行通道输出', 'info'],
+    boss_cli_fallback_to_browser_automation: ['浏览器', '切换备用执行通道', 'info'],
+    automation_stream: ['浏览器', '执行通道输出', 'info'],
     context_snapshot_captured: ['诊断', '已保存现场快照', 'info'],
     agent_exit_classified: ['诊断', '运行结束已归类', 'info']
   };

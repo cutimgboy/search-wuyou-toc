@@ -196,9 +196,9 @@ test('AgentService SQLite keeps callback writes idempotent', async () => {
   });
 });
 
-test('AgentService SQLite builds deterministic BOSS job context without toB HR tables', async () => {
+test('AgentService SQLite builds deterministic BOSS job context without legacy HR tables', async () => {
   await withServices(async ({ agentService }) => {
-    const context = await agentService._getJobNanobotContext('boss:job-a');
+    const context = await agentService.getJobAutomationContext('boss:job-a');
     assert.equal(context.jobKey, 'boss:job-a');
     assert.equal(context.bossEncryptJobId, 'job-a');
     assert.equal(context.hrAccountId, null);
@@ -231,7 +231,7 @@ test('AgentService SQLite parses job filter JSON before building source loop con
       ]
     );
 
-    const context = await agentService._getJobNanobotContext('boss:job-a');
+    const context = await agentService.getJobAutomationContext('boss:job-a');
 
     assert.deepEqual(context.recommendFilters, {
       degree: ['本科'],

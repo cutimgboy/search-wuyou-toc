@@ -1,7 +1,5 @@
-const fs = require('node:fs/promises');
 const path = require('node:path');
 const express = require('express');
-const session = require('express-session');
 const { createErrorHandler } = require('./middleware/error-handler');
 const { createTocAccessGate } = require('./middleware/toc-access-gate');
 const createHealthRouter = require('./routes/health.routes');
@@ -27,24 +25,7 @@ const { TocBrowserReadinessService, readBossLoginStatus: readTocBrowserLoginStat
 const packageJson = require('../package.json');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
-// 打包后 REPO_ROOT 落在 app.asar 内只读,Electron 侧通过 RESUMES_ROOT 注入 userData 下的可写目录。
-const DEFAULT_RESUMES_ROOT = process.env.RESUMES_ROOT
-  ? path.resolve(process.env.RESUMES_ROOT)
-  : path.join(REPO_ROOT, 'resumes');
-const LEGACY_REPO_RESUMES_ROOT = path.join(REPO_ROOT, 'resumes');
-const BROWSER_PORT_START = 9222;
 const TOC_DEFAULT_BOSS_CDP_ENDPOINT = 'http://127.0.0.1:9223';
-
-// 浏览器实例 cdp_endpoint 的默认 host 必须跟 BOSS_CDP_ENDPOINT 对齐:
-// server-amd64-prod = 容器内 Chrome,默认 127.0.0.1;local-arm-dev = 走宿主 Chrome,
-// 默认 host.docker.internal。写死 127.0.0.1 会让 local-arm-dev 永远 offline。
-function deriveBrowserBindingHost(bossCdpEndpoint) {
-  try {
-    return new URL(bossCdpEndpoint || 'http://127.0.0.1:9222').hostname;
-  } catch {
-    return '127.0.0.1';
-  }
-}
 
 async function readTocBossLoginStatus(endpoint, fetchCdp = cdpFetch) {
   const targetEndpoint = endpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
@@ -116,7 +97,6 @@ function buildUpdateClientContext(licenseService) {
 function createApp({ services = {}, config = {}, pool = null } = {}) {
   const app = express();
   const settingsCodec = services.settingsCodec || createSecureSettingsCodec();
-  const browserBindingHost = deriveBrowserBindingHost(config.bossCdpEndpoint);
   const licenseService = services.licenseService || new LicenseService({
     licensePath: config.licenseFile,
     publicKey: config.licensePublicKey,
@@ -144,83 +124,23 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
   app.use(express.json());
 
-  if (pool) {
-    app.use(session({
-      store: undefined,
-      secret: process.env.SESSION_SECRET || 'search-boss-dev-secret',
-      resave: false,
-      saveUninitialized: false,
-      cookie: {
-        httpOnly: true,
-        secure: process.env.COOKIE_SECURE === 'true',
-        sameSite: 'strict',
-        maxAge: 24 * 60 * 60 * 1000
-      }
-    }));
-  }
+  app.use('/api/license', createLicenseRouter({ services, pool, config, licenseService }));
 
-
-  if (pool) {
-    app.use(async (req, _res, next) => {
-      const userId = req.session?.userId;
-      if (userId) {
-        try {
-          const result = await pool.query(`
-            select u.id, u.role, u.department_id, u.name, u.email,
-                   u.expires_at, u.max_hr_accounts,
-                   ha.id as hr_account_id
-            from users u
-            left join hr_accounts ha on ha.user_id = u.id and ha.status = 'active'
-            where u.id = $1 and u.status = 'active'
-          `, [userId]);
-          const user = result.rows[0];
-          if (user) {
-            if (user.expires_at && new Date(user.expires_at) < new Date()) {
-              req.session.destroy(() => {});
-            } else {
-              req.user = user;
-            }
-          }
-        } catch (_) {}
-      }
-      next();
-    });
-  }
-
-  // --- Setup first-run detection (must be before static middleware) ---
-  let _setupComplete = null;
-  const setSetupComplete = (value) => { _setupComplete = value; };
-
-  async function isSetupComplete() {
-    if (!pool) return true;
-    if (_setupComplete === true) return true;
-    try {
-      const result = await pool.query("select count(*) from users where role in ('system_admin', 'dept_admin')");
-      _setupComplete = Number(result.rows[0].count) > 0;
-      return _setupComplete;
-    } catch {
-      return false;
-    }
-  }
-
-
-  app.use('/api/license', createLicenseRouter({ services, pool, config, licenseService, isSetupComplete }));
-
-  // 旧 toB web 管理台(public/index.html SPA + setup/login 重定向门控)已移除;
-  // toC 由 Electron 直接加载 /toc-app/pages/*,无需 web 入口门控。
+  // 旧 Web 管理台(public/index.html SPA + setup/login 重定向门控)已移除;
+  // ToC 由 Electron 直接加载 /toc-app/pages/*,无需 Web 入口门控。
 
   app.use(express.static(path.join(REPO_ROOT, 'public'), { maxAge: 0, etag: false }));
 
   // --- Setup routes (first-run wizard, no auth required) ---
   if (pool) {
-    app.use('/api/setup', createSetupRouter({ services, pool, config, settingsCodec, isSetupComplete, setSetupComplete, checkTocChromeLive, ensureTocChromeReadyForAction, readTocBossLoginStatus, getTocBusinessCounts, cdpFetch, TOC_DEFAULT_BOSS_CDP_ENDPOINT }));
+    app.use('/api/setup', createSetupRouter({ services, pool, config, settingsCodec, checkTocChromeLive, ensureTocChromeReadyForAction, readTocBossLoginStatus, getTocBusinessCounts, cdpFetch, TOC_DEFAULT_BOSS_CDP_ENDPOINT }));
 
   }
 
   const routerDeps = { services, pool, config };
   app.use('/health', createHealthRouter());
 
-  // --- Require login for non-exempt API routes ---
+  // --- Local API access gate (PIN/desktop boundary handled outside Express routes) ---
   if (pool) {
     app.use('/api', createTocAccessGate(pool));
   }

@@ -19,8 +19,8 @@ test('静态错误码:状态码与文案逐字映射', () => {
     ['boss_encrypt_geek_id_missing', 400, '候选人写入缺少 bossEncryptGeekId。'],
     ['candidate_identifier_missing', 400, '候选人写入缺少 candidateId 或 bossEncryptGeekId。'],
     ['job_key_required_for_geek_lookup', 400, '按 bossEncryptGeekId 写入消息、动作或附件时必须同时提供 jobKey。'],
-    ['nanobot_daily_limit_reached', 503, '小聘AGENT 当日额度已用尽，未实际触发职位同步。'],
-    ['nanobot_provider_error', 502, '小聘AGENT 调用上游模型失败，未实际触发职位同步。'],
+    ['automation_daily_limit_reached', 503, '自动化执行通道当日额度已用尽，未实际触发职位同步。'],
+    ['automation_provider_error', 502, '自动化执行通道调用上游服务失败，未实际触发职位同步。'],
     ['invalid_role', 400, '不支持 legacy enterprise_admin 角色，请改用 dept_admin、system_admin 或 hr。'],
     ['schedule_not_found', 404, '未找到对应的自动化任务配置。']
   ];

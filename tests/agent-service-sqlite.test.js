@@ -93,7 +93,7 @@ test('AgentService SQLite uses BOSS display name as upload account fallback', as
       jobs: [{ jobKey: 'boss:ai-pm', bossEncryptJobId: 'job-ai-pm', jobName: 'AI产品经理' }]
     });
 
-    const context = await agent._getJobNanobotContext('boss:ai-pm');
+    const context = await agent.getJobAutomationContext('boss:ai-pm');
 
     assert.equal(context.bossLoginName, '');
     assert.equal(context.bossDisplayName, '胡佩延');

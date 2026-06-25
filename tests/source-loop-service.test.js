@@ -167,7 +167,7 @@ function createMockAgentService(jobContextOverride = null) {
     pausedSourceSchedules,
     guardUnsuitableCalls,
     skipped,
-    async _getJobNanobotContext(jobKey) {
+    async getJobAutomationContext(jobKey) {
       if (jobContextOverride) return jobContextOverride;
       return {
         jobName: '测试岗位',
@@ -1822,7 +1822,7 @@ test('SourceLoopService B 层 tag filter 命中时跳过候选，不开 popup �
   const bossCliRunner = createMockBossCliRunner({ listResult: list });
   const agentService = createMockAgentService();
   // 注入 tagFilters：年龄 >= 40 跳过；期望职位含"实习"跳过
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '测试岗位',
     bossEncryptJobId: 'enc-job-1',
     city: '重庆',
@@ -1984,7 +1984,7 @@ test('SourceLoopService B 层 tagFilters=null 时所有候选都正常进入主�
 
   const bossCliRunner = createMockBossCliRunner({ listResult: list });
   const agentService = createMockAgentService();
-  // 默认 _getJobNanobotContext 不返回 tagFilters，等价于 null
+  // 默认 getJobAutomationContext 不返回 tagFilters，等价于 null
   const llmEvaluator = createMockLlmEvaluator([
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
@@ -2029,7 +2029,7 @@ test('SourceLoopService B 层连续命中不会触发 consecutiveSkipsLimit 早�
 
   const bossCliRunner = createMockBossCliRunner({ listResult: list });
   const agentService = createMockAgentService();
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '测试岗位',
     bossEncryptJobId: 'enc-job-1',
     city: '重庆',
@@ -2078,7 +2078,7 @@ test('SourceLoopService C 层命中（resumeKeywordFilters）→ 不点 markCand
   };
 
   const agentService = createMockAgentService();
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '测试岗位',
     bossEncryptJobId: 'enc-job-1',
     city: '重庆',
@@ -2144,7 +2144,7 @@ test('SourceLoopService C/D 都未命中 → 现有 LLM evaluator 仍走兜底',
   });
 
   const agentService = createMockAgentService();
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '测试岗位',
     bossEncryptJobId: 'enc-job-1',
     city: '重庆',
@@ -2201,7 +2201,7 @@ test('SourceLoopService C 命中本地软跳过(markCandidateSkipped)失败时�
   };
 
   const agentService = createMockAgentService();
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '测试岗位',
     bossEncryptJobId: 'enc-job-1',
     city: '重庆',
@@ -2258,7 +2258,7 @@ test('SourceLoopService 首次发现的 C 命中候选人：upsertCandidate 必�
   };
 
   const agentService = createMockAgentService();
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '测试岗位',
     bossEncryptJobId: 'enc-job-1',
     city: '重庆',

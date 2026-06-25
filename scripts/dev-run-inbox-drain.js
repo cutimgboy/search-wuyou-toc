@@ -159,7 +159,7 @@ async function main() {
   for (const j of hrJobs) {
     if (j.boss_encrypt_job_id) jobsByEncryptId.set(j.boss_encrypt_job_id, j);
     try {
-      const ctx = await agentService._getJobNanobotContext(j.job_key);
+      const ctx = await agentService.getJobAutomationContext(j.job_key);
       jobContextByJobKey.set(j.job_key, ctx);
     } catch (e) {
       console.warn(`[dev-drain] WARN jobContext for ${j.job_key} unavailable: ${e.message}`);

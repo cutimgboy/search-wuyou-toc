@@ -13,7 +13,6 @@ const { allocateBrowserInstanceForAccount } = require('../services/browser-insta
 // boss_accounts.consent_accepted_at。account 由 body/query 指定(无需 X-Boss-Account-Id 头)。
 //
 // 步骤(单账号既有):状态探测 -> BOSS 扫码登录绑定 -> 一键激活寻源。
-// isSetupComplete/setSetupComplete 仍为 toB license/admin 残留闸,与 ToC 启动页判定无关。
 // TOC Chrome/CDP helper(checkTocChromeLive/ensureTocChromeReadyForAction/readTocBossLoginStatus/
 // getTocBusinessCounts/TOC_DEFAULT_BOSS_CDP_ENDPOINT)与 settingsCodec 由 createApp 闭包注入。
 module.exports = function createSetupRouter({
@@ -21,8 +20,6 @@ module.exports = function createSetupRouter({
   pool,
   config,
   settingsCodec,
-  isSetupComplete,
-  setSetupComplete,
   checkTocChromeLive,
   ensureTocChromeReadyForAction,
   readTocBossLoginStatus,

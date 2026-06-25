@@ -378,7 +378,7 @@ create index if not exists followup_image_sends_job_key_status_idx
 -- ── 候选人大体量索引补强 ──────────────────────────────────────────────
 -- toC SQLite 不读 src/db/migrations/ 目录(那是 PG 侧),本区块是唯一生效点;
 -- create index if not exists 每次启动幂等重跑,存量库与新库一并生效。
--- 每条均对应真实在 SQLite 上执行的查询;只服务 toB/PG 的战报聚合索引不在此建。
+-- 每条均对应真实在 SQLite 上执行的查询;旧 PG 战报聚合索引不在此建。
 
 -- P0:随候选人体量增长的子表外键当前零索引 + 最大表回放分页 + 调度主轮询
 -- candidate_actions / candidate_attachments 的外键 job_candidate_id 无任何索引,

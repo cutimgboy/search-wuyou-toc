@@ -16,7 +16,7 @@
 //     resumeKeywordFilters: { ... } | null,   // C 层规则
 //     aiFilterConfig:       { ... } | null    // D 层规则
 //   }
-// 由 agentService._getJobNanobotContext 从 jobs 表 JSONB 列直接吐出。
+// 由 agentService.getJobAutomationContext 从 jobs 表 JSONB 列直接吐出。
 
 const {
   evaluateResumeKeywordFilters

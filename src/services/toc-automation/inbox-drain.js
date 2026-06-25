@@ -48,11 +48,11 @@ class TocInboxDrainCoordinator {
     return badge;
   }
 
-  // inbox_drain context:跨该(单)账号所有 active job 预取 job 行 + nanobot context + sourcing。
+  // inbox_drain context:跨该(单)账号所有 active job 预取 job 行 + 自动化上下文 + sourcing。
   async buildContext(bossAccountId = null) {
     const rows = await this.repository.listActiveJobsForDrain(bossAccountId);
     return buildInboxDrainMaps(rows || [], {
-      resolveJobContext: (jobKey) => this.agentService._getJobNanobotContext(jobKey, bossAccountId),
+      resolveJobContext: (jobKey) => this.agentService.getJobAutomationContext(jobKey, bossAccountId),
       parseJson: (value, fallback) => safeJson(value, fallback)
     });
   }

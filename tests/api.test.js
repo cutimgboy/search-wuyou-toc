@@ -884,7 +884,7 @@ test('POST /api/jobs/sync triggers job sync run payload', async () => {
   assert.equal(response.body.status, 'running');
 });
 
-test('POST /api/jobs/sync returns 503 when nanobot daily limit is reached', async () => {
+test('POST /api/jobs/sync returns 503 when automation daily limit is reached', async () => {
   const app = createApp({
     services: {
       dashboard: {
@@ -897,7 +897,7 @@ test('POST /api/jobs/sync returns 503 when nanobot daily limit is reached', asyn
           return [];
         },
         async triggerSync() {
-          throw new Error('nanobot_daily_limit_reached');
+          throw new Error('automation_daily_limit_reached');
         }
       },
       candidates: {
@@ -911,7 +911,7 @@ test('POST /api/jobs/sync returns 503 when nanobot daily limit is reached', asyn
   const response = await request(app).post('/api/jobs/sync');
 
   assert.equal(response.status, 503);
-  assert.equal(response.body.error, 'nanobot_daily_limit_reached');
+  assert.equal(response.body.error, 'automation_daily_limit_reached');
 });
 
 test('GET /api/runs/:runId/events returns run events payload', async () => {
@@ -1254,7 +1254,7 @@ test('POST /api/agent/runs/:runId/events records run event', async () => {
   assert.equal(capturedPayload.eventType, 'agent_bootstrap');
 });
 
-test('POST /api/agent/runs/:runId/events normalizes nanobot bootstrap shorthand payload', async () => {
+test('POST /api/agent/runs/:runId/events normalizes agent bootstrap shorthand payload', async () => {
   let capturedPayload = null;
 
   const app = createApp({
@@ -1904,7 +1904,7 @@ test('JobService getJobDetail looks up by boss_encrypt_job_id', async () => {
 });
 
 
-test('AgentService runNanobotForJobSync delegates to run orchestrator', async () => {
+test('AgentService runJobSync delegates to run orchestrator', async () => {
   const { AgentService } = require('../src/services/agent-service');
   const calls = [];
   const agentService = new AgentService({
@@ -1922,7 +1922,7 @@ test('AgentService runNanobotForJobSync delegates to run orchestrator', async ()
     }
   };
 
-  const result = await agentService.runNanobotForJobSync({ runId: 601 });
+  const result = await agentService.runJobSync({ runId: 601 });
   assert.equal(result.ok, true);
   assert.deepEqual(calls, [{ runId: 601 }]);
 });
@@ -1974,10 +1974,9 @@ test('DeterministicJobSyncService syncs jobs through boss cli and upserts batch'
   assert.equal(recordedEvents.some((event) => event.eventType === 'boss_cli_command_succeeded'), true);
 });
 
-test('AgentService runNanobotForJobSync uses deterministic boss cli sync when available', async () => {
+test('AgentService runJobSync uses deterministic boss cli sync when available', async () => {
   const events = [];
   const syncedPayloads = [];
-  let nanobotCalled = false;
 
   const pool = {
     async query(sql, params = []) {
@@ -1999,12 +1998,6 @@ test('AgentService runNanobotForJobSync uses deterministic boss cli sync when av
 
   const agentService = new AgentService({
     pool,
-    nanobotRunner: {
-      async run() {
-        nanobotCalled = true;
-        return { ok: true, stdout: 'should_not_run' };
-      }
-    },
     bossCliRunner: {
       async bindTarget(payload) {
         return {
@@ -2072,9 +2065,8 @@ test('AgentService runNanobotForJobSync uses deterministic boss cli sync when av
   const jobService = new JobService({ pool, agentService });
   agentService.jobService = jobService;
 
-  const result = await agentService.runNanobotForJobSync({ runId: 55 });
+  const result = await agentService.runJobSync({ runId: 55 });
 
-  assert.equal(nanobotCalled, false);
   assert.equal(result.ok, true);
   assert.equal(result.syncedCount, 2);
   assert.equal(syncedPayloads.length, 2);

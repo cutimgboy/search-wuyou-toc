@@ -29,7 +29,7 @@ function computeNextTickDelayMs({ baseMs, jitterMs = 0, rng = Math.random } = {}
 
 class SchedulerService {
   // ToC 单机:SchedulerService 仅保留 work-config 读取(getWorkConfig,供 plans 与 plan ticker 用)。
-  // toB 的手动派单(triggerJobTask)/cron ticker/schedules CRUD/tunnel-gate/多账号轮询已全部切除。
+  // 旧服务器版的手动派单(triggerJobTask)/cron ticker/schedules CRUD/tunnel-gate/多账号轮询已全部切除。
   constructor({ pool }) {
     this.pool = pool;
   }

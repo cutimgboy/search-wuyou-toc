@@ -161,7 +161,7 @@ class SourceLoopService {
       skipSummary: {}
     };
 
-    const jobContext = await this.agentService._getJobNanobotContext(jobKey, bossAccountId);
+    const jobContext = await this.agentService.getJobAutomationContext(jobKey, bossAccountId);
     const effectiveRecommendTab = normalizeRecommendTab(
       requestedRecommendTab
         || jobContext?.recommendFilters?.candidateListSource

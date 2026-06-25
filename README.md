@@ -84,7 +84,7 @@ build-resources/          # Electron 图标与安装说明资源
 
 ## 发布与打包
 
-ToC 为 Electron 桌面应用，通过 electron-builder 交付（toB 的 Docker/Linux 服务器交付链已移除）：
+ToC 为 Electron 桌面应用，通过 electron-builder 交付（旧 Docker/Linux 服务器交付链已移除）：
 
 ```bash
 npm version patch              # 递增版本 + 自动 stamp changelog + 打 tag

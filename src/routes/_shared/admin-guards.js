@@ -1,11 +1,9 @@
 const { isSystemAdmin } = require('../../middleware/auth');
 
 // 系统管理员 / 升级确认 / license 管理 的鉴权守卫。
-// canManageLicense 依赖 createApp 闭包里共享的 isSetupComplete(经 helpers 注入),
-// 以便首次安装(尚无管理员)阶段放行 license 管理操作。
+// ToC 桌面版默认没有登录态；若上游中间件注入 req.user，则按 system_admin 收口。
 // requireSystemAdminUser / requireUpgradeStartGuard 还被升级(update)等组复用。
-function createAdminGuards({ pool, helpers } = {}) {
-  const isSetupComplete = helpers && helpers.isSetupComplete;
+function createAdminGuards() {
 
   function requireSystemAdminUser(req, res) {
     if (!req.user || !isSystemAdmin(req.user)) {
@@ -50,19 +48,11 @@ function createAdminGuards({ pool, helpers } = {}) {
 
 
   async function canManageLicense(req, res) {
-    if (!pool) {
-      if (req.user && !isSystemAdmin(req.user)) {
-        res.status(403).json({ error: 'forbidden' });
-        return false;
-      }
-      return true;
+    if (req.user && !isSystemAdmin(req.user)) {
+      res.status(403).json({ error: 'forbidden' });
+      return false;
     }
-
-    if (!(await isSetupComplete())) {
-      return true;
-    }
-
-    return requireSystemAdminUser(req, res);
+    return true;
   }
 
   return {

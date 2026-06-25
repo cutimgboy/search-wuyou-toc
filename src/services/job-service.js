@@ -236,7 +236,7 @@ class JobService {
 
   async #executeSyncRun({ runId, lockRunId = null }) {
     try {
-      const syncResult = await this.agentService.runNanobotForJobSync({ runId });
+      const syncResult = await this.agentService.runJobSync({ runId });
       const runStatus = await this.agentService.getRunStatus?.(runId);
       if (isTerminalRunStatus(runStatus)) {
         return;

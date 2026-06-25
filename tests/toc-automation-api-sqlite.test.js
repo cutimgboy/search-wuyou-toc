@@ -242,7 +242,7 @@ test('POST /api/toc/jobs/sync starts a SQLite sync run without Postgres now()', 
   const agent = new AgentService({ pool });
   const jobs = new JobService({ pool, agentService: agent });
   agent.jobService = jobs;
-  agent.runNanobotForJobSync = async ({ runId }) => {
+  agent.runJobSync = async ({ runId }) => {
     await agent.recordRunEvent({
       runId,
       eventType: 'jobs_batch_synced',

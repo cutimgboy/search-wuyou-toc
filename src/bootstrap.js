@@ -33,7 +33,7 @@ async function start(deps) {
   const { app, services, config, pool, port, tocAutomationService, sourceLoopService, settingsCodec, reloadTocPushSettings } = deps;
 
 // ToC 单机不走企业网隧道,浏览器实例一律直连(无代理)。
-// (隧道/SOCKS5 代理子系统已随 toB 残留移除。)
+// (隧道/SOCKS5 代理子系统已随旧服务器部署路径移除。)
 async function buildProxyConfig() {
   return null;
 }
@@ -217,7 +217,7 @@ function startTocPlanTicker() {
 
   const onListening = () => {
     console.log(`search-boss listening on ${config.host ? `${config.host}:` : ''}${port}`);
-    // ToC 单机:只跑 TOC 计划 ticker;toB 的 scheduler/多实例浏览器健康检查已随 PG 移除。
+    // ToC 单机:只跑 TOC 计划 ticker;旧服务器版 scheduler/多实例浏览器健康检查已随 PG 移除。
     console.log('[startup] TOC SQLite mode');
     startTocPlanTicker();
   };

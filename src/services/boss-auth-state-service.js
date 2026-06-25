@@ -32,7 +32,7 @@ function classify({ filterDetails } = {}) {
 // 只在 source/followup 失败收口处识别登录失效 / 风控页，返回 decision 供贴
 // paused_after_<state> 诊断标签。
 //
-// 移除原因（toB 残留，ToC 全死）：boss_account_auth_state 表、hr_accounts / departments
+// 移除原因（历史多租户残留，ToC 全死）：boss_account_auth_state 表、hr_accounts / departments
 // 表、boss_accounts.hr_account_id 列在 ToC SQLite schema 均不存在；_resolveBossAccountId 因
 // hrAccountId 恒为 null（agent._resolveHrAccountIdFromRun 单租户桩）从不命中 DB 写入；
 // getStateByHr / listPaused / clearByBossAccount 零调用方；'paused'/'recovered' 事件零监听方。

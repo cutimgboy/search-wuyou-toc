@@ -1,5 +1,5 @@
 // ToC 单机:run orchestrator 仅保留确定性 job sync(BossCli/CDP 直驱)。
-// toB 的 nanobot 调度(runSchedule)与 nanobot sync 兜底已随 nanobot 子系统移除。
+// 旧 agent 调度/备用执行通道已移除,这里不再保留外部 runner 兜底。
 class RunOrchestrator {
   constructor({ agentService }) {
     this.agentService = agentService;

@@ -36,7 +36,6 @@ test('target bind stores the current boss target in the session', async () => {
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       cdpClient: {
@@ -78,7 +77,6 @@ test('target bind persists optional run-scoped job metadata in the session', asy
       env: {
         DATABASE_URL: 'postgresql://example',
         AGENT_TOKEN: 'token',
-        NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
       },
       dependencies: {
         cdpClient: {
@@ -124,7 +122,6 @@ test('target inspect returns the bound session plus the current url', async () =
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -160,7 +157,6 @@ test('chat-send-image validates image and calls browser command', async () => {
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -198,7 +194,6 @@ test('joblist reads all jobs through data/list API using the bound target', asyn
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -252,7 +247,7 @@ test('joblist 把 jobStatus 0/1 视为开放、3 视为关闭(修复开放中职
   const stdout = createWritable();
   const result = await executeCli(['joblist', '--run-id', '7'], {
     stdout,
-    env: { DATABASE_URL: 'postgresql://example', AGENT_TOKEN: 'token', NANOBOT_CONFIG_PATH: '/tmp/nanobot.json' },
+    env: { DATABASE_URL: 'postgresql://example', AGENT_TOKEN: 'token' },
     dependencies: {
       sessionStore: { loadSession: async () => ({ runId: '7', targetId: 'boss-1', epoch: 2 }) },
       browserCommands: {
@@ -288,7 +283,6 @@ test('joblist prefers BOSS salaryDesc/degreeName display text over raw codes', a
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -339,7 +333,6 @@ test('joblist paginates through all pages until hasMore is false', async () => {
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -380,7 +373,6 @@ test('joblist dedupes jobs when an out-of-range page returns fallback rows', asy
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -410,7 +402,6 @@ test('recommend returns structured candidate rows from the current target', asyn
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -471,7 +462,6 @@ test('recommend-pager triggers a real-click pager action on the bound target', a
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -513,7 +503,6 @@ test('recommend-click-card clicks a recomputed card point on the bound target', 
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -556,7 +545,6 @@ test('recommend-state returns deterministic recommend detail signals for the bou
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -599,7 +587,6 @@ test('recommend-detail returns deterministic nested detail summary for the bound
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -642,7 +629,6 @@ test('context-snapshot returns normalized structured page facts for the bound ta
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -705,7 +691,6 @@ test('recommend-next-candidate reuses the pager helper and returns the resulting
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -744,7 +729,6 @@ test('chat-open-thread opens a chat row for the bound target', async () => {
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -782,7 +766,6 @@ test('chat-open-thread persists selected uid after a successful open', async () 
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -838,7 +821,6 @@ test('chat-thread-state returns normalized thread facts for the bound target', a
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -879,7 +861,6 @@ test('chat-thread-state falls back to the session selected uid when the DOM omit
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -915,7 +896,6 @@ test('chat-thread-state infers active uid from visible thread metadata when sele
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -971,7 +951,6 @@ test('chat-thread-state fails fast when the active thread remains unresolved', a
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -1018,7 +997,6 @@ test('attachment-state returns attachment facts for the bound target', async () 
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -1058,7 +1036,6 @@ test('chatlist reads the friend list for the bound target', async () => {
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -1108,7 +1085,6 @@ test('chatmsg resolves the friend and fetches message history', async () => {
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -1172,7 +1148,6 @@ test('job-detail fetches structured detail from job edit API', async () => {
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -1237,7 +1212,6 @@ test('resume-panel scrapes the currently opened right panel from the bound targe
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -1371,7 +1345,6 @@ test('resume-preview-meta returns preview identifiers from the bound target', as
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -1415,7 +1388,6 @@ test('resume-download writes browser-authenticated PDF bytes to disk and returns
       env: {
         DATABASE_URL: 'postgresql://example',
         AGENT_TOKEN: 'token',
-        NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
       },
       dependencies: {
         sessionStore: {
@@ -1459,7 +1431,6 @@ test('resume-close-detail closes resume preview for the bound target', async () 
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -1494,7 +1465,6 @@ test('dismiss-overlays closes whitelisted blocking overlays for the bound target
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       sessionStore: {
@@ -1530,7 +1500,6 @@ test('recruit-data fetches BOSS recruit data via API', async () => {
     env: {
       DATABASE_URL: 'postgresql://example',
       AGENT_TOKEN: 'token',
-      NANOBOT_CONFIG_PATH: '/tmp/nanobot.json'
     },
     dependencies: {
       cdpClient: {},

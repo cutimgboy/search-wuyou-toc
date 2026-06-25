@@ -239,7 +239,7 @@ function createMockAgentService() {
       guardUnsuitableCalls.push(payload);
       return { ok: true, jobCandidateId: payload.jobCandidateId || 100, updated: 1 };
     },
-    async _getJobNanobotContext(jobKey) {
+    async getJobAutomationContext(jobKey) {
       return {
         jobName: '面点师傅（B0038011）',
         bossEncryptJobId: 'enc-job-1',
@@ -705,7 +705,7 @@ test('FollowupLoopService passes job city context to LLM and forbids placeholder
   });
 
   const agentService = createMockAgentService();
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '面点师傅（B0038011）',
     bossEncryptJobId: 'enc-job-1',
     city: '重庆',
@@ -779,7 +779,7 @@ test('FollowupLoopService B-layer recommend_filter mismatch → 点不合适 + m
   });
 
   const agentService = createMockAgentService();
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '面点师傅（B0038011）',
     bossEncryptJobId: 'enc-job-1',
     city: '重庆',
@@ -867,7 +867,7 @@ test('FollowupLoopService experience-only recommend_filter mismatch does not blo
   });
 
   const agentService = createMockAgentService();
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '新媒体运营',
     bossEncryptJobId: 'enc-job-1',
     city: '北京',
@@ -942,7 +942,7 @@ test('FollowupLoopService recommend filters match grouped degree and graduation-
   });
 
   const agentService = createMockAgentService();
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '新媒体运营',
     bossEncryptJobId: 'enc-job-1',
     city: '北京',
@@ -2970,7 +2970,7 @@ test('FollowupLoopService 配了固定话术:拿到联系方式当轮发图+固�
   const agentService = createMockAgentService();
   // 主搜来源 + 主搜配了固定话术
   agentService.findCandidateSourceTypeById = async () => 'search';
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '面点师傅', bossEncryptJobId: 'enc-job-1', city: '重庆', salary: '8-10K',
     sourcingCustomization: { followupActions: { search: { caption: captionText } } }
   });
@@ -3033,7 +3033,7 @@ test('FollowupLoopService 图片失败但固定话术已发送时将 claim 置�
   };
   const agentService = createMockAgentService();
   agentService.findCandidateSourceTypeById = async () => 'search';
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '面点师傅', bossEncryptJobId: 'enc-job-1', city: '重庆', salary: '8-10K',
     sourcingCustomization: { followupActions: { search: { caption: captionText } } }
   });
@@ -3073,8 +3073,8 @@ test('FollowupLoopService 发图触发条件:配置只勾「简历」时拿到�
     }
   });
   const agentService = createMockAgentService();
-  const baseContext = agentService._getJobNanobotContext;
-  agentService._getJobNanobotContext = async (jobKey) => ({
+  const baseContext = agentService.getJobAutomationContext;
+  agentService.getJobAutomationContext = async (jobKey) => ({
     ...(await baseContext.call(agentService, jobKey)),
     sourcingCustomization: { followupImageSendTriggers: ['resume'] }
   });
@@ -3346,7 +3346,7 @@ test('FollowupLoopService C 层命中（resumeKeywordFilters） → markCandidat
   });
 
   const agentService = createMockAgentService();
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '面点师傅（B0038011）',
     bossEncryptJobId: 'enc-job-1',
     city: '重庆', salary: '8-10K',
@@ -3407,7 +3407,7 @@ test('FollowupLoopService C/D 都未命中 → 现有 decideChatReply 仍走兜�
   });
 
   const agentService = createMockAgentService();
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '面点师傅（B0038011）',
     bossEncryptJobId: 'enc-job-1',
     city: '重庆', salary: '8-10K',
@@ -3472,7 +3472,7 @@ test('FollowupLoopService markCandidateUnfit 失败时不让 run 失败、仍标
   };
 
   const agentService = createMockAgentService();
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '面点师傅（B0038011）',
     bossEncryptJobId: 'enc-job-1',
     city: '重庆', salary: '8-10K',
@@ -3651,7 +3651,7 @@ test('FollowupLoopService rechat does not hard-block experience-only recommend_f
   };
 
   const agentService = createMockAgentService();
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '新媒体运营',
     bossEncryptJobId: 'enc-job-1',
     city: '北京',
@@ -3769,7 +3769,7 @@ test('FollowupLoopService 复聊阶段 C 层命中 → markCandidateUnfit chat_d
   };
 
   const agentService = createMockAgentService();
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '面点师傅（B0038011）',
     bossEncryptJobId: 'enc-job-1',
     city: '重庆', salary: '8-10K',
@@ -3847,7 +3847,7 @@ test('FollowupLoopService #executeResumeDownload C 层命中 → 不下载简历
   });
 
   const agentService = createMockAgentService();
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '面点师傅（B0038011）',
     bossEncryptJobId: 'enc-job-1',
     city: '重庆', salary: '8-10K',
@@ -3905,7 +3905,7 @@ test('FollowupLoopService 回复规则注入 prompt,LLM 返回 noReplyNeeded 时
   });
 
   const agentService = createMockAgentService();
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '新媒体运营',
     bossEncryptJobId: 'enc-job-1',
     city: '北京',
@@ -3965,7 +3965,7 @@ test('FollowupLoopService 回复规则本地兜底:信息齐全 + 候选人纯�
   });
 
   const agentService = createMockAgentService();
-  agentService._getJobNanobotContext = async () => ({
+  agentService.getJobAutomationContext = async () => ({
     jobName: '前端开发工程师',
     bossEncryptJobId: 'enc-job-ack',
     city: '北京',

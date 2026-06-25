@@ -1561,7 +1561,7 @@ class AgentService {
         select 1
         from sourcing_run_events
         where run_id = $1
-          and event_type = 'nanobot_stream'
+          and event_type = 'automation_stream'
           and (
             (
               message like '%boss-resume-ingest%'
@@ -1838,7 +1838,7 @@ class AgentService {
     };
   }
 
-  async runNanobotForJobSync({ runId }) {
+  async runJobSync({ runId }) {
     if (this.runOrchestrator?.runJobSync) {
       return this.runOrchestrator.runJobSync({ runId });
     }
@@ -1872,7 +1872,7 @@ class AgentService {
   }
 
 
-  async _getJobNanobotContext(jobKey, bossAccountId = null) {
+  async getJobAutomationContext(jobKey, bossAccountId = null) {
     const result = await this.pool.query(
       `
         select
