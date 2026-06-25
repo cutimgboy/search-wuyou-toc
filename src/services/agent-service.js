@@ -1577,16 +1577,21 @@ class AgentService {
     return result.rows[0]?.status || null;
   }
 
-  async listRuns({ hrAccountId, departmentId, status, mode, dateFrom, dateTo, page = 1, pageSize = 20 } = {}) {
-    return this.#listRunsSqlite({ status, mode, dateFrom, dateTo, page, pageSize });
+  async listRuns({ hrAccountId, departmentId, status, mode, dateFrom, dateTo, page = 1, pageSize = 20, bossAccountId } = {}) {
+    return this.#listRunsSqlite({ status, mode, dateFrom, dateTo, page, pageSize, bossAccountId });
   }
 
-  async #listRunsSqlite({ status, mode, dateFrom, dateTo, page = 1, pageSize = 20 } = {}) {
+  async #listRunsSqlite({ status, mode, dateFrom, dateTo, page = 1, pageSize = 20, bossAccountId } = {}) {
     const normalizedPage = Math.max(1, Number(page) || 1);
     const normalizedPageSize = Math.min(100, Math.max(1, Number(pageSize) || 20));
     const conditions = [];
     const values = [];
 
+    // 运行记录按账号隔离:sourcing_runs.boss_account_id(createRun 已写入正确账号)。
+    if (Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0) {
+      values.push(Number(bossAccountId));
+      conditions.push(`sr.boss_account_id = $${values.length}`);
+    }
     if (status) {
       values.push(status);
       conditions.push(`sr.status = $${values.length}`);

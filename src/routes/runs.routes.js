@@ -1,22 +1,26 @@
 const express = require('express');
 const { resolveHrScope } = require('../middleware/auth');
 const { canAccessRun, createGetRunScope } = require('./_shared/access');
+const { createResolveBossAccountForHr } = require('./_shared/resolve-boss-account');
 
 module.exports = function createRunsRouter(deps) {
   const { services, pool } = deps;
   const router = express.Router();
 
   const getRunScope = createGetRunScope(pool);
+  const resolveBossAccountForHr = createResolveBossAccountForHr(pool);
 
   router.get('/', async (req, res, next) => {
     try {
       const scope = resolveHrScope(req) || {};
+      const bossAccountId = await resolveBossAccountForHr(req);
       const page = Math.max(1, Number(req.query.page) || 1);
       const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 20));
 
       const result = await services.agent.listRuns({
         hrAccountId: scope.hrAccountId,
         departmentId: scope.departmentId,
+        bossAccountId,
         status: req.query.status || '',
         mode: req.query.mode || '',
         dateFrom: req.query.dateFrom,
