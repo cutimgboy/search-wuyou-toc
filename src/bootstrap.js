@@ -4,6 +4,27 @@ const { buildBrowserStartupTargets } = require('./services/browser-startup-plan'
 const { BrowserHealthTracker } = require('./services/browser-health-tracker');
 const { computeNextTickDelayMs } = require('./services/scheduler-service');
 const { upsertTocPushSettingsFromConfig } = require('./services/toc-push-settings-store');
+const { BossCdpClient } = require('./services/boss-cdp-client');
+
+// 启动 GC:清掉上次进程崩溃/被杀时残留的 provisioning 临时招聘号(新增向导半途中断),
+// 并优雅关掉它们崩溃残留的 Chrome 进程(先抓端点再删行,删后 Browser.close)。
+// makeCdpClient 可注入便于测试;Browser.close 只关该端点实际答应的浏览器,不强杀,不误伤别的 Chrome。
+async function gcProvisioningAccounts(pool, { makeCdpClient } = {}) {
+  if (!pool?.query) return { removed: 0, closedBrowsers: 0 };
+  const orphan = await pool.query(
+    `select bi.cdp_endpoint
+       from boss_accounts ba
+       join browser_instances bi on bi.boss_account_id = ba.id
+      where ba.status = 'provisioning'`
+  );
+  const endpoints = (orphan.rows || []).map((r) => r.cdp_endpoint).filter(Boolean);
+  const gc = await pool.query("delete from boss_accounts where status = 'provisioning'");
+  const make = makeCdpClient || ((opts) => new BossCdpClient(opts));
+  await Promise.all(endpoints.map(async (endpoint) => {
+    try { await make({ endpoint }).closeBrowser({ endpoint }); } catch (_) { /* 没起/已关:best-effort */ }
+  }));
+  return { removed: gc.rowCount || 0, closedBrowsers: endpoints.length };
+}
 
 // 后端进程启动引导(P6 从 server.js 抽出)。boot helpers + 模块级状态 + start() 逐字平移为
 // start(deps) 内闭包;反风控 ticker 的 setTimeout+jitter 节奏与 start 启动副作用顺序逐字保持。
@@ -166,11 +187,10 @@ function startTocPlanTicker() {
     process.exit(1);
   }
 
-  // 启动 GC:清掉上次进程崩溃/被杀时残留的 provisioning 临时招聘号(新增向导半途中断)。
-  // 它们从不计入正式账号,却占着浏览器实例/端口;删账号行即经 FK cascade 释放其实例。
+  // 启动 GC:清掉崩溃残留的 provisioning 临时招聘号(DB 行 + 它们残留的 Chrome 进程)。
   try {
-    const gc = await pool.query("delete from boss_accounts where status = 'provisioning'");
-    if (gc.rowCount) console.log(`[startup] 已清理 ${gc.rowCount} 个未完成的临时招聘号(provisioning)`);
+    const { removed, closedBrowsers } = await gcProvisioningAccounts(pool);
+    if (removed) console.log(`[startup] 已清理 ${removed} 个未完成的临时招聘号(provisioning),关闭 ${closedBrowsers} 个残留浏览器`);
   } catch (err) {
     console.warn('[startup] provisioning 招聘号 GC 跳过:', err && err.message);
   }
@@ -208,4 +228,4 @@ function startTocPlanTicker() {
   }
 }
 
-module.exports = { start };
+module.exports = { start, gcProvisioningAccounts };
