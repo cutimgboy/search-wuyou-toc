@@ -1334,20 +1334,47 @@ async function scrollChatList({
   targetId,
   urlPrefix
 } = {}) {
-  const result = await evaluateJson({
+  const randomInt = (min, max) => {
+    const lo = Math.ceil(min);
+    const hi = Math.floor(max);
+    return lo + Math.floor(Math.min(0.999999, Math.max(0, Math.random())) * (hi - lo + 1));
+  };
+
+  const measure = await evaluateJson({
     cdpClient,
     targetId,
     urlPrefix,
     expression: buildScrollChatListExpression()
   });
 
-  if (!result?.ok) {
-    throw new Error(result?.reason || 'boss_chat_list_scroll_failed');
+  if (!measure?.ok) {
+    throw new Error(measure?.reason || 'boss_chat_list_scroll_failed');
   }
 
-  return result;
+  const rect = measure.rect;
+  const scrollAmount = randomInt(360, 760);
+
+  // BOSS 沟通页用 Vue 虚拟列表(overflow:hidden),靠 wheel 事件监听做内部虚拟滚动。
+  // 旧实现用页内 new WheelEvent(isTrusted=false)直接 dispatch 到容器;改为 CDP 真实
+  // 滚轮在容器矩形内一点派发(isTrusted=true)——同样命中虚拟列表的 wheel 监听,但事件
+  // 可信。容器拿不到时按旧行为抛错,不回退合成事件。
+  if (rect && rect.width > 8 && rect.height > 8 && typeof cdpClient.humanWheelScroll === 'function') {
+    const px = rect.x + rect.width * (0.4 + Math.random() * 0.2);
+    const py = rect.y + rect.height * (0.4 + Math.random() * 0.3);
+    await cdpClient.humanWheelScroll({
+      targetId,
+      urlPrefix,
+      x: px,
+      y: py,
+      totalDeltaY: scrollAmount
+    });
+    return { ok: true, scrolled: true, method: 'cdp_wheel', scrollAmount };
+  }
+
+  return { ok: true, scrolled: false, method: 'no_scrollable_rect', scrollAmount };
 }
 
+// 仅【测量】聊天列表容器的视口矩形,供 scrollChatList 用 CDP 真实滚轮在其上滚动。
 function buildScrollChatListExpression() {
   return `(() => {
     try {
@@ -1357,27 +1384,10 @@ function buildScrollChatListExpression() {
       if (!container) {
         return JSON.stringify({ ok: false, reason: 'boss_chat_list_container_not_found' });
       }
-
-      // BOSS uses a Vue virtual list with overflow:hidden — need to dispatch
-      // wheel events so the virtual list component processes the scroll internally
-      const randomInt = (min, max) => {
-        const lo = Math.ceil(min);
-        const hi = Math.floor(max);
-        return lo + Math.floor(Math.max(0, Math.min(0.999999, Math.random())) * (hi - lo + 1));
-      };
-      const scrollAmount = randomInt(360, 760);
-      const evt = new WheelEvent('wheel', {
-        deltaY: scrollAmount,
-        bubbles: true,
-        cancelable: true
-      });
-      container.dispatchEvent(evt);
-
+      const r = container.getBoundingClientRect();
       return JSON.stringify({
         ok: true,
-        scrolled: true,
-        method: 'wheel_event',
-        scrollAmount
+        rect: { x: r.left, y: r.top, width: r.width, height: r.height }
       });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_chat_list_scroll_error:' + (err && err.message || String(err)) });

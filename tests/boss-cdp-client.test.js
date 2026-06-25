@@ -331,6 +331,83 @@ test('BossCdpClient dispatchMouseClick can opt into a movement trajectory before
   assert.equal(types.at(-1), 'mouseReleased');
 });
 
+function makeWheelClient(sentMessages) {
+  const replies = [];
+  return new BossCdpClient({
+    endpoint: 'http://127.0.0.1:9222',
+    requestImpl: async () => ({
+      ok: true,
+      json: async () => ([
+        {
+          id: 'boss-1',
+          type: 'page',
+          url: 'https://www.zhipin.com/web/chat/recommend',
+          title: 'BOSS直聘',
+          webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/boss-1'
+        }
+      ])
+    }),
+    connectImpl: async () => ({
+      async send(message) {
+        const parsed = JSON.parse(message);
+        sentMessages.push(parsed);
+        replies.push(JSON.stringify({ id: parsed.id, result: {} }));
+      },
+      async waitForMessage() {
+        return replies.shift();
+      },
+      async close() {}
+    })
+  });
+}
+
+test('BossCdpClient dispatchMouseWheel emits a single trusted mouseWheel at the target coords', async () => {
+  const sentMessages = [];
+  const client = makeWheelClient(sentMessages);
+
+  await client.dispatchMouseWheel({ targetId: 'boss-1', x: 120, y: 240, deltaX: 0, deltaY: 300 });
+
+  assert.equal(sentMessages.length, 1);
+  assert.equal(sentMessages[0].method, 'Input.dispatchMouseEvent');
+  assert.equal(sentMessages[0].params.type, 'mouseWheel');
+  assert.equal(sentMessages[0].params.x, 120);
+  assert.equal(sentMessages[0].params.y, 240);
+  assert.equal(sentMessages[0].params.deltaY, 300);
+  assert.equal(sentMessages[0].params.button, 'none');
+});
+
+test('BossCdpClient humanWheelScroll splits one segment into bounded ticks summing to totalDeltaY', async () => {
+  const sentMessages = [];
+  const client = makeWheelClient(sentMessages);
+
+  await client.humanWheelScroll({ targetId: 'boss-1', x: 150, y: 360, totalDeltaY: 1000 });
+
+  assert.ok(sentMessages.length >= 2, 'expected the segment to be split into multiple ticks');
+  let sumY = 0;
+  for (const msg of sentMessages) {
+    assert.equal(msg.params.type, 'mouseWheel');
+    // 落点固定在请求坐标(真人在同一位置连续滚轮)
+    assert.equal(msg.params.x, 150);
+    assert.equal(msg.params.y, 360);
+    // 每 tick 垂直位移有界(对标 280-500px 的 mac 触控板 delta 序列)
+    assert.ok(Math.abs(msg.params.deltaY) <= 500, 'per-tick deltaY must stay bounded');
+    // 纯垂直滚动叠加 ±2px 水平漂移
+    assert.ok(Math.abs(msg.params.deltaX) <= 2, 'horizontal drift must stay within ±2px');
+    sumY += msg.params.deltaY;
+  }
+  assert.equal(sumY, 1000, 'tick deltas must sum to the requested totalDeltaY');
+});
+
+test('BossCdpClient humanWheelScroll rejects when no delta is provided', async () => {
+  const sentMessages = [];
+  const client = makeWheelClient(sentMessages);
+  await assert.rejects(
+    () => client.humanWheelScroll({ targetId: 'boss-1', x: 10, y: 20, totalDeltaY: 0 }),
+    /boss_mouse_wheel_delta_required/
+  );
+  assert.equal(sentMessages.length, 0);
+});
+
 test('BossCdpClient typeTextOnAnyPage brings the page to front before inserting text', async () => {
   const sentMessages = [];
   const replies = [];

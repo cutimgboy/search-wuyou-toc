@@ -588,6 +588,80 @@ class BossCdpClient {
       }
     });
   }
+
+  // 底层真实滚轮原语:走 sendCommand({targetId,urlPrefix}) 路由到具体 BOSS 目标页
+  // （与 dispatchMouseClick 同款定位方式，而非 scrollOnAnyPage 的 _resolveFirstPage
+  // 选第一页——后者会落到错误的页/iframe）。Input.dispatchMouseEvent type=mouseWheel
+  // 生成的是内核级 trusted wheel 事件（isTrusted=true），取代页面内 new WheelEvent
+  // 合成事件（isTrusted=false）与直接写 scrollTop 这两种高判别度的机器特征。
+  async dispatchMouseWheel({ targetId, urlPrefix, x, y, deltaX = 0, deltaY = 0 } = {}) {
+    const normalizedX = Number(x);
+    const normalizedY = Number(y);
+    if (!Number.isFinite(normalizedX) || !Number.isFinite(normalizedY)) {
+      throw new Error('boss_mouse_coordinates_required');
+    }
+    await this.sendCommand({
+      targetId,
+      urlPrefix,
+      method: 'Input.dispatchMouseEvent',
+      params: {
+        type: 'mouseWheel',
+        x: normalizedX,
+        y: normalizedY,
+        deltaX: Number(deltaX) || 0,
+        deltaY: Number(deltaY) || 0,
+        button: 'none'
+      }
+    });
+  }
+
+  // 拟人化滚动:把一段总位移拆成多个 280-500px 的滚轮 tick（对标网招精灵的
+  // mac 触控板 delta 序列），逐 tick 真实滚轮派发，垂直滚动时叠加 ±2px 水平漂移，
+  // tick 间隔 3-16ms 高精度停顿。绝对位置无关的「向下滚一段加载更多 / 翻列表」场景用它。
+  async humanWheelScroll({ targetId, urlPrefix, x, y, totalDeltaY = 0, totalDeltaX = 0 } = {}) {
+    const baseX = Number(x);
+    const baseY = Number(y);
+    if (!Number.isFinite(baseX) || !Number.isFinite(baseY)) {
+      throw new Error('boss_mouse_coordinates_required');
+    }
+
+    let remainingY = Number(totalDeltaY) || 0;
+    let remainingX = Number(totalDeltaX) || 0;
+    if (!remainingY && !remainingX) {
+      throw new Error('boss_mouse_wheel_delta_required');
+    }
+
+    const dirY = remainingY >= 0 ? 1 : -1;
+    const dirX = remainingX >= 0 ? 1 : -1;
+    let ticks = 0;
+
+    // guard 上限防御性兜底:最坏 64 个 tick（>10k px 单段滚动也够），避免异常 delta 死循环。
+    while ((Math.abs(remainingY) > 0.5 || Math.abs(remainingX) > 0.5) && ticks < 64) {
+      ticks += 1;
+
+      let tickY = 0;
+      if (Math.abs(remainingY) > 0.5) {
+        const chunkY = Math.min(Math.abs(remainingY), 280 + Math.random() * 220);
+        tickY = dirY * Math.round(chunkY);
+        remainingY -= tickY;
+      }
+
+      let tickX = 0;
+      if (Math.abs(remainingX) > 0.5) {
+        const chunkX = Math.min(Math.abs(remainingX), 120 + Math.random() * 160);
+        tickX = dirX * Math.round(chunkX);
+        remainingX -= tickX;
+      } else if (tickY !== 0) {
+        // 真人滚动鼠标会带轻微横向抖动,纯垂直滚也叠 ±2px。
+        tickX = Math.round(Math.random() * 4 - 2);
+      }
+
+      await this.dispatchMouseWheel({ targetId, urlPrefix, x: baseX, y: baseY, deltaX: tickX, deltaY: tickY });
+      await new Promise((resolve) => setTimeout(resolve, 3 + Math.floor(Math.random() * 13)));
+    }
+
+    return { ok: true, x: baseX, y: baseY, totalDeltaY: Number(totalDeltaY) || 0, ticks };
+  }
 }
 
 function isBossPageTarget(target, urlPrefix) {

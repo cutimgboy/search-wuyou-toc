@@ -811,37 +811,96 @@ async function loadMoreRecommendCandidates({
   targetId,
   urlPrefix
 } = {}) {
-  const result = await evaluateJson({
-    cdpClient,
-    targetId,
-    urlPrefix,
-    expression: buildLoadMoreRecommendCandidatesExpression()
-  });
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const randomInt = (min, max) => {
+    const lo = Math.ceil(min);
+    const hi = Math.floor(max);
+    return lo + Math.floor(Math.min(0.999999, Math.max(0, Math.random())) * (hi - lo + 1));
+  };
 
-  if (!result?.ok) {
-    throw new Error(result?.reason || 'boss_recommend_load_more_failed');
+  const measure = async () => {
+    const result = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: buildLoadMoreRecommendCandidatesExpression()
+    });
+    if (!result?.ok) {
+      throw new Error(result?.reason || 'boss_recommend_load_more_failed');
+    }
+    return result;
+  };
+
+  const before = await measure();
+
+  // 用 CDP 真实滚轮在推荐 iframe 内向下滚动一段，取代旧实现「页内合成 WheelEvent +
+  // 直接写 scroller.scrollTop」的双合成（isTrusted=false + scrollTop 瞬跳，是高判别度
+  // 机器特征）。落点取 iframe 矩形内偏中下、带抖动的一点;真实滚轮原生驱动 iframe 文档
+  // 滚动并触发懒加载，与真人滚动「加载更多」一致。frameRect 由 getBoundingClientRect
+  // 给出，是顶层视口坐标，正好与 CDP Input.dispatchMouseEvent 的坐标系一致。
+  const rect = before.frameRect;
+  if (rect && rect.width > 8 && rect.height > 8 && typeof cdpClient.humanWheelScroll === 'function') {
+    const px = rect.x + rect.width * (0.35 + Math.random() * 0.3);
+    const py = rect.y + rect.height * (0.45 + Math.random() * 0.35);
+    const segments = Math.random() < 0.65 ? 1 : 2;
+    for (let i = 0; i < segments; i += 1) {
+      try {
+        await cdpClient.humanWheelScroll({
+          targetId,
+          urlPrefix,
+          x: px,
+          y: py,
+          totalDeltaY: randomInt(900, 1700)
+        });
+      } catch (_) {
+        // 滚动失败不致命:下方轮询若无新卡会如实返回 grew=false。
+      }
+      if (i < segments - 1) await sleep(randomInt(260, 680));
+    }
   }
 
-  return result;
+  // 在 Node 侧轮询等待新卡片渲染(原实现是在页内一次性 evaluate 里轮询)。
+  // 退出条件与下方 grew 判定一致:卡片数增加 或 末尾 geekId 变化(列表整体刷新但条数
+  // 不变也算加载到新内容),命中即停,不空等满 8 轮。
+  const grewSince = (snap) => snap.cardCount > before.cardCount
+    || (!!snap.lastGeekId && snap.lastGeekId !== before.lastGeekId);
+
+  let after = before;
+  for (let i = 0; i < 8; i += 1) {
+    await sleep(randomInt(350, 750));
+    try {
+      after = await measure();
+    } catch (_) {
+      // 保留上一次成功测量,继续轮询。
+    }
+    if (grewSince(after)) break;
+  }
+
+  const grew = grewSince(after);
+
+  return {
+    ok: true,
+    beforeTotal: before.cardCount,
+    afterTotal: after.cardCount,
+    beforeScrollTop: before.scrollTop,
+    afterScrollTop: after.scrollTop,
+    beforeScrollHeight: before.scrollHeight,
+    afterScrollHeight: after.scrollHeight,
+    beforeLastGeekId: before.lastGeekId,
+    afterLastGeekId: after.lastGeekId,
+    grew
+  };
 }
 
+// 仅【测量】推荐 iframe 的滚动状态与卡片快照,供 loadMoreRecommendCandidates 在
+// CDP 真实滚轮前后对比。实际滚动已上移到 cdpClient.humanWheelScroll(CDP 层真实滚轮),
+// 这里不再做任何页内合成 WheelEvent 或直接写 scroller.scrollTop。
+// frameRect 用 getBoundingClientRect(顶层视口坐标),给 CDP 滚轮落点用。
 function buildLoadMoreRecommendCandidatesExpression() {
-  return `(async () => {
+  return `(() => {
     try {
-      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-      const randomInt = (min, max) => {
-        const lo = Math.ceil(min);
-        const hi = Math.floor(max);
-        return lo + Math.floor(Math.max(0, Math.min(0.999999, Math.random())) * (hi - lo + 1));
-      };
-      const dispatchWheel = (deltaY) => {
-        const wheel = new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true });
-        recDoc.dispatchEvent(wheel);
-        recWin?.dispatchEvent?.(wheel);
-      };
       const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
       const recDoc = recFrame?.contentDocument;
-      const recWin = recFrame?.contentWindow;
       if (!recFrame || !recDoc) {
         return JSON.stringify({ ok: false, reason: 'boss_recommend_frame_unavailable' });
       }
@@ -864,67 +923,21 @@ function buildLoadMoreRecommendCandidatesExpression() {
         return wraps.filter((wrap) => wrap.querySelector('.card-inner[data-geekid], .card-inner[data-geek]'));
       };
 
+      const cards = getCards();
       const scroller = recDoc.scrollingElement || recDoc.documentElement || recDoc.body;
-      const beforeCards = getCards();
-      const beforeTotal = beforeCards.length;
-      const beforeScrollTop = scroller?.scrollTop || 0;
-      const beforeScrollHeight = scroller?.scrollHeight || 0;
-      const beforeLastGeekId = beforeCards[beforeCards.length - 1]
-        ?.querySelector('.card-inner[data-geekid], .card-inner[data-geek]')
-        ?.getAttribute('data-geekid')
-        || beforeCards[beforeCards.length - 1]
-          ?.querySelector('.card-inner[data-geekid], .card-inner[data-geek]')
-          ?.getAttribute('data-geek')
-        || '';
-
-      const last = beforeCards[beforeCards.length - 1];
-      if (last && typeof last.scrollIntoView === 'function') {
-        last.scrollIntoView({ block: 'end', behavior: 'auto' });
-      }
-      const wheelSteps = Math.random() < 0.65 ? 1 : 2;
-      for (let i = 0; i < wheelSteps; i += 1) {
-        const deltaY = randomInt(900, 1700);
-        if (scroller) {
-          scroller.scrollTop = Math.min(
-            scroller.scrollHeight,
-            (scroller.scrollTop || 0) + Math.round(deltaY * (0.55 + Math.random() * 0.45))
-          );
-        }
-        dispatchWheel(deltaY);
-        if (i < wheelSteps - 1) {
-          await sleep(randomInt(260, 680));
-        }
-      }
-
-      let afterCards = beforeCards;
-      let afterScrollHeight = beforeScrollHeight;
-      for (let i = 0; i < 8; i += 1) {
-        await sleep(randomInt(350, 750));
-        afterCards = getCards();
-        afterScrollHeight = scroller?.scrollHeight || 0;
-        if (afterCards.length > beforeTotal) break;
-      }
-
-      const afterTotal = afterCards.length;
-      const afterLastGeekId = afterCards[afterCards.length - 1]
-        ?.querySelector('.card-inner[data-geekid], .card-inner[data-geek]')
-        ?.getAttribute('data-geekid')
-        || afterCards[afterCards.length - 1]
-          ?.querySelector('.card-inner[data-geekid], .card-inner[data-geek]')
-          ?.getAttribute('data-geek')
-        || '';
+      const lastInner = cards[cards.length - 1]
+        ?.querySelector('.card-inner[data-geekid], .card-inner[data-geek]');
+      const lastGeekId = (lastInner && (lastInner.getAttribute('data-geekid') || lastInner.getAttribute('data-geek'))) || '';
+      const fr = recFrame.getBoundingClientRect();
 
       return JSON.stringify({
         ok: true,
-        beforeTotal,
-        afterTotal,
-        beforeScrollTop,
-        afterScrollTop: scroller?.scrollTop || 0,
-        beforeScrollHeight,
-        afterScrollHeight,
-        beforeLastGeekId,
-        afterLastGeekId,
-        grew: afterTotal > beforeTotal || (!!afterLastGeekId && afterLastGeekId !== beforeLastGeekId)
+        frameRect: { x: fr.left, y: fr.top, width: fr.width, height: fr.height },
+        scrollTop: scroller?.scrollTop || 0,
+        scrollHeight: scroller?.scrollHeight || 0,
+        clientHeight: scroller?.clientHeight || 0,
+        cardCount: cards.length,
+        lastGeekId
       });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_recommend_load_more_error:' + (err && err.message || String(err)) });

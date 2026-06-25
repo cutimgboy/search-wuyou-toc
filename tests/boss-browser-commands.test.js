@@ -1299,9 +1299,8 @@ test('loadMoreRecommendCandidates treats same-count last-id changes as growth', 
   const beforeCards = [makeCard('old-1'), makeCard('old-2')];
   const afterCards = [makeCard('new-1'), makeCard('new-2')];
   let queryCount = 0;
-  const scroller = { scrollTop: 0, scrollHeight: 1000 };
+  const scroller = { scrollTop: 0, scrollHeight: 1000, clientHeight: 600 };
   const wheelEvents = [];
-  const sleepIntervals = [];
   const recDoc = {
     scrollingElement: scroller,
     documentElement: scroller,
@@ -1313,28 +1312,28 @@ test('loadMoreRecommendCandidates treats same-count last-id changes as growth', 
       }
       return [];
     },
+    // 新架构不再做页内合成 wheel;保留 dispatchEvent 以便断言它「不再被调用」。
     dispatchEvent(evt) {
       if (evt?.type === 'wheel') wheelEvents.push(evt);
     }
   };
+  const recFrame = {
+    contentDocument: recDoc,
+    contentWindow: {
+      dispatchEvent(evt) {
+        if (evt?.type === 'wheel') wheelEvents.push(evt);
+      }
+    },
+    getBoundingClientRect: () => ({ left: 50, top: 120, width: 400, height: 600 })
+  };
   const mainDocument = {
     querySelector(selector) {
       if (selector === 'iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]') {
-        return {
-          contentDocument: recDoc,
-          contentWindow: {
-            dispatchEvent(evt) {
-              if (evt?.type === 'wheel') wheelEvents.push(evt);
-            }
-          }
-        };
+        return recFrame;
       }
       return null;
     }
   };
-  const seededMath = Object.create(Math);
-  const randomValues = [0.2, 0.8, 0.4, 0.6, 0.1, 0.9];
-  seededMath.random = () => randomValues.shift() ?? 0.35;
   const cdpClient = {
     evaluate: async (payload) => {
       const context = vm.createContext({
@@ -1347,23 +1346,18 @@ test('loadMoreRecommendCandidates treats same-count last-id changes as growth', 
         Boolean,
         RegExp,
         Set,
-        Map,
-        Promise,
-        WheelEvent: function WheelEvent(type, init) {
-          return { type, ...init };
-        },
-        Math: seededMath,
-        setTimeout(fn, ms) {
-          sleepIntervals.push(ms);
-          fn();
-          return 1;
-        },
-        clearTimeout() {}
+        Map
       });
       return {
         type: 'string',
         value: await vm.runInContext(payload.expression, context)
       };
+    },
+    // 滚动已上移到 CDP 真实滚轮:记录调用,断言其落点与位移。
+    wheelCalls: [],
+    async humanWheelScroll(args) {
+      this.wheelCalls.push(args);
+      return { ok: true };
     }
   };
 
@@ -1377,19 +1371,26 @@ test('loadMoreRecommendCandidates treats same-count last-id changes as growth', 
   assert.equal(result.afterTotal, 2);
   assert.equal(result.beforeLastGeekId, 'old-2');
   assert.equal(result.afterLastGeekId, 'new-2');
+  // 条数没变但末尾 geekId 变了 → 仍判为加载到新内容。
   assert.equal(result.grew, true);
-  assert.ok(wheelEvents.length >= 2, 'load more should still dispatch wheel events');
-  assert.ok(wheelEvents.some((evt) => evt.deltaY !== 1400), 'visible wheel delta must not stay fixed at 1400');
-  assert.ok(wheelEvents.every((evt) => evt.deltaY >= 900 && evt.deltaY <= 1700), 'wheel delta should stay in a safe bounded range');
-  assert.ok(sleepIntervals.some((ms) => ms !== 500), 'load-more polling waits should not stay fixed at 500ms');
+  // 不再有任何页内合成 wheel 事件(isTrusted=false 漏点已消除)。
+  assert.equal(wheelEvents.length, 0, 'no in-page synthetic wheel events should be dispatched anymore');
+  // 改走 CDP 真实滚轮:落点在 iframe 矩形内,位移有界 900-1700。
+  assert.ok(cdpClient.wheelCalls.length >= 1, 'load more should drive a real CDP wheel');
+  for (const call of cdpClient.wheelCalls) {
+    assert.ok(call.x >= 50 && call.x <= 450, 'wheel x must land inside the iframe rect');
+    assert.ok(call.y >= 120 && call.y <= 720, 'wheel y must land inside the iframe rect');
+    assert.ok(call.totalDeltaY >= 900 && call.totalDeltaY <= 1700, 'wheel delta should stay in a safe bounded range');
+  }
 });
 
-test('scrollChatList uses bounded randomized wheel deltas instead of a fixed 500px step', async () => {
+test('scrollChatList drives a bounded real CDP wheel instead of an in-page synthetic event', async () => {
   const wheelEvents = [];
   const container = {
     dispatchEvent(evt) {
       if (evt?.type === 'wheel') wheelEvents.push(evt);
-    }
+    },
+    getBoundingClientRect: () => ({ left: 0, top: 80, width: 320, height: 700 })
   };
   const documentStub = {
     querySelector(selector) {
@@ -1399,22 +1400,18 @@ test('scrollChatList uses bounded randomized wheel deltas instead of a fixed 500
       return null;
     }
   };
-  const seededMath = Object.create(Math);
-  seededMath.random = () => 0.75;
   const cdpClient = {
     evaluate: async (payload) => {
-      const context = vm.createContext({
-        document: documentStub,
-        JSON,
-        WheelEvent: function WheelEvent(type, init) {
-          return { type, ...init };
-        },
-        Math: seededMath
-      });
+      const context = vm.createContext({ document: documentStub, JSON });
       return {
         type: 'string',
         value: vm.runInContext(payload.expression, context)
       };
+    },
+    wheelCalls: [],
+    async humanWheelScroll(args) {
+      this.wheelCalls.push(args);
+      return { ok: true };
     }
   };
 
@@ -1424,11 +1421,16 @@ test('scrollChatList uses bounded randomized wheel deltas instead of a fixed 500
   });
 
   assert.equal(result.ok, true);
-  assert.equal(result.method, 'wheel_event');
-  assert.equal(wheelEvents.length, 1);
+  assert.equal(result.method, 'cdp_wheel');
+  // 不再派发任何页内合成 wheel(虚拟列表改由 CDP 真实滚轮驱动)。
+  assert.equal(wheelEvents.length, 0, 'no in-page synthetic wheel event should be dispatched');
   assert.notEqual(result.scrollAmount, 500);
   assert.ok(result.scrollAmount >= 360 && result.scrollAmount <= 760);
-  assert.equal(wheelEvents[0].deltaY, result.scrollAmount);
+  assert.equal(cdpClient.wheelCalls.length, 1, 'scrollChatList should drive exactly one CDP wheel segment');
+  const call = cdpClient.wheelCalls[0];
+  assert.equal(call.totalDeltaY, result.scrollAmount);
+  assert.ok(call.x >= 0 && call.x <= 320, 'wheel x must land inside the list container');
+  assert.ok(call.y >= 80 && call.y <= 780, 'wheel y must land inside the list container');
 });
 
 test('openChatThread uses a stable chat row selector instead of generic data-uid nodes', async () => {
