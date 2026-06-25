@@ -27,7 +27,7 @@ create table if not exists system_config (
 );
 
 create table if not exists boss_accounts (
-  id integer primary key check (id = 1),
+  id integer primary key autoincrement,
   boss_login_name text,
   display_name text,
   status text not null default 'active',
@@ -44,6 +44,8 @@ create table if not exists boss_accounts (
   pause_reason text,
   pip_upserting_started_at text,
   last_login_at text,
+  consent_accepted_at text,
+  bound_identity text,
   created_at text not null default current_timestamp,
   updated_at text not null default current_timestamp,
   check (json_valid(auth_evidence))
@@ -53,8 +55,8 @@ insert or ignore into boss_accounts (id, display_name)
 values (1, '我的 BOSS 账号');
 
 create table if not exists browser_instances (
-  id integer primary key check (id = 1),
-  boss_account_id integer not null default 1 references boss_accounts(id) on delete cascade,
+  id integer primary key autoincrement,
+  boss_account_id integer not null default 1 references boss_accounts(id) on delete cascade unique,
   instance_name text,
   cdp_endpoint text not null default 'http://127.0.0.1:9223',
   user_data_dir text not null default '',
@@ -92,8 +94,9 @@ create table if not exists hr_account_work_config (
 
 create table if not exists jobs (
   id integer primary key autoincrement,
-  job_key text not null unique,
-  boss_encrypt_job_id text not null unique,
+  boss_account_id integer not null default 1 references boss_accounts(id) on delete cascade,
+  job_key text not null,
+  boss_encrypt_job_id text not null,
   job_name text not null,
   city text,
   salary text,
@@ -119,12 +122,15 @@ create table if not exists jobs (
   check (ai_filter_config is null or json_valid(ai_filter_config)),
   check (sourcing_customization is null or json_valid(sourcing_customization)),
   check (followup_image is null or json_valid(followup_image)),
-  check (json_valid(sync_metadata))
+  check (json_valid(sync_metadata)),
+  unique (boss_account_id, job_key),
+  unique (boss_account_id, boss_encrypt_job_id)
 );
 
 create table if not exists people (
   id integer primary key autoincrement,
-  boss_encrypt_geek_id text not null unique,
+  boss_account_id integer not null default 1 references boss_accounts(id) on delete cascade,
+  boss_encrypt_geek_id text not null,
   name text,
   city text,
   phone text,
@@ -137,12 +143,14 @@ create table if not exists people (
   profile_metadata text not null default '{}',
   created_at text not null default current_timestamp,
   updated_at text not null default current_timestamp,
-  check (json_valid(profile_metadata))
+  check (json_valid(profile_metadata)),
+  unique (boss_account_id, boss_encrypt_geek_id)
 );
 
 create table if not exists sourcing_runs (
   id integer primary key autoincrement,
   run_key text not null unique,
+  boss_account_id integer not null default 1 references boss_accounts(id) on delete cascade,
   job_id integer references jobs(id) on delete set null,
   browser_instance_id integer not null default 1 references browser_instances(id) on delete set default,
   plan_slot_run_id integer,
@@ -263,18 +271,20 @@ create table if not exists daily_job_stats (
 
 create table if not exists boss_recruit_snapshots (
   id integer primary key autoincrement,
-  snapshot_date text not null unique,
+  boss_account_id integer not null default 1 references boss_accounts(id) on delete cascade,
+  snapshot_date text not null,
   metrics text not null default '{}',
   quotas text not null default '{}',
   scraped_at text not null,
   created_at text not null default current_timestamp,
+  unique (boss_account_id, snapshot_date),
   check (json_valid(metrics)),
   check (json_valid(quotas))
 );
 
 create table if not exists recruitment_plans (
-  id integer primary key check (id = 1),
-  boss_account_id integer not null default 1 references boss_accounts(id) on delete cascade,
+  id integer primary key autoincrement,
+  boss_account_id integer not null default 1 references boss_accounts(id) on delete cascade unique,
   hr_account_id integer,
   status text not null default 'active'
     check (status in ('active', 'paused', 'discarded')),
@@ -337,6 +347,7 @@ create table if not exists plan_slot_runs (
 
 create table if not exists followup_image_sends (
   id integer primary key autoincrement,
+  boss_account_id integer not null default 1 references boss_accounts(id) on delete cascade,
   job_key text not null,
   boss_encrypt_geek_id text not null,
   job_candidate_id integer references job_candidates(id) on delete set null,
@@ -350,7 +361,7 @@ create table if not exists followup_image_sends (
   sent_at text,
   created_at text not null default current_timestamp,
   updated_at text not null default current_timestamp,
-  unique (job_key, boss_encrypt_geek_id),
+  unique (boss_account_id, job_key, boss_encrypt_geek_id),
   check (json_valid(result_payload))
 );
 
@@ -430,6 +441,9 @@ async function ensureTocSqliteSchema(pool) {
   }
   await pool.exec(TOC_SQLITE_SCHEMA);
   await ensureJobsTableColumns(pool);
+  await migrateMultiAccountSchema(pool);
+  // 整表重建会丢掉 create index 建出的二级索引,重跑一次 schema 幂等补回。
+  await pool.exec(TOC_SQLITE_SCHEMA);
   await ensureCandidateSourceCacheColumns(pool);
   await backfillCandidateSourceCache(pool);
   await seedDefaultTocLlmConfig(pool);
@@ -465,6 +479,122 @@ async function ensureJobsTableColumns(pool) {
       await pool.exec(`alter table jobs add column ${name} ${type}`);
     }
   }
+}
+
+// ── 多 BOSS 账号迁移 ──────────────────────────────────────────────────
+// 把存量"单账号锁死"库平滑升级为多账号:
+//  1) 给业务表补 boss_account_id(ALTER 不能带 references,FK 已在建表语句声明;
+//     存量行 default 1 天然归默认账号 #1,零回填脚本);
+//  2) 解除 check(id=1) 与全局唯一 → 账号维度复合唯一。SQLite 不支持 drop check /
+//     alter unique,只能整表重建(新表 copy rename),仅在探测到旧签名时执行,幂等。
+async function migrateMultiAccountSchema(pool) {
+  await ensureColumn(pool, 'jobs', 'boss_account_id', 'integer not null default 1');
+  await ensureColumn(pool, 'people', 'boss_account_id', 'integer not null default 1');
+  await ensureColumn(pool, 'sourcing_runs', 'boss_account_id', 'integer not null default 1');
+  await ensureColumn(pool, 'boss_recruit_snapshots', 'boss_account_id', 'integer not null default 1');
+  await ensureColumn(pool, 'followup_image_sends', 'boss_account_id', 'integer not null default 1');
+  await ensureColumn(pool, 'boss_accounts', 'consent_accepted_at', 'text');
+  await ensureColumn(pool, 'boss_accounts', 'bound_identity', 'text');
+
+  const rebuilds = await detectMultiAccountRebuilds(pool);
+  if (rebuilds.length > 0) {
+    // foreign_keys 只能在事务外切换;整段重建期间关掉外键,完成后校验再打开。
+    await pool.exec('pragma foreign_keys = off');
+    try {
+      await pool.exec('begin');
+      for (const table of rebuilds) {
+        await rebuildTableForMultiAccount(pool, table);
+      }
+      const violations = await pool.query('pragma foreign_key_check');
+      if ((violations.rows || []).length > 0) {
+        throw new Error(`multi-account migration foreign_key_check failed: ${JSON.stringify(violations.rows)}`);
+      }
+      await pool.exec('commit');
+    } catch (error) {
+      try { await pool.exec('rollback'); } catch (_ignore) { /* noop */ }
+      await pool.exec('pragma foreign_keys = on');
+      throw error;
+    }
+    await pool.exec('pragma foreign_keys = on');
+  }
+
+  // 账号维度索引:必须等 boss_account_id 列补齐 + 表重建完成后再建,
+  // 故不放进 TOC_SQLITE_SCHEMA(那会在存量库补列前执行而引用到不存在的列)。
+  await pool.exec(`
+    create index if not exists jobs_boss_account_idx on jobs (boss_account_id, updated_at desc, id desc);
+    create index if not exists people_boss_account_idx on people (boss_account_id, id desc);
+    create index if not exists sourcing_runs_boss_account_idx on sourcing_runs (boss_account_id, created_at desc, id desc);
+  `);
+}
+
+async function tableColumns(pool, table) {
+  const info = await pool.query(`pragma table_info(${table})`);
+  return new Set((info.rows || []).map((row) => row.name));
+}
+
+async function ensureColumn(pool, table, column, definition) {
+  const columns = await tableColumns(pool, table);
+  if (!columns.has(column)) {
+    await pool.exec(`alter table ${table} add column ${column} ${definition}`);
+  }
+}
+
+async function readTableSql(pool, table) {
+  const result = await pool.query(
+    "select sql from sqlite_master where type = 'table' and name = $1",
+    [table]
+  );
+  return result.rows[0]?.sql || '';
+}
+
+// 每张表对应"旧签名"探针:命中说明还是单账号锁死结构,需要重建。
+// 重建后旧签名消失 → 下次启动跳过,保证幂等。
+async function detectMultiAccountRebuilds(pool) {
+  const probes = [
+    ['boss_accounts', /primary key check \(id = 1\)/i],
+    ['browser_instances', /primary key check \(id = 1\)/i],
+    ['recruitment_plans', /primary key check \(id = 1\)/i],
+    ['jobs', /job_key text not null unique/i],
+    ['people', /boss_encrypt_geek_id text not null unique/i],
+    ['boss_recruit_snapshots', /snapshot_date text not null unique/i],
+    ['followup_image_sends', /unique \(job_key, boss_encrypt_geek_id\)/i]
+  ];
+  const out = [];
+  for (const [table, signature] of probes) {
+    const sql = await readTableSql(pool, table);
+    if (sql && signature.test(sql)) out.push(table);
+  }
+  return out;
+}
+
+// 从权威 schema 字符串里抠出某表的 create 语句,改名为 __new_<table>。
+function buildNewTableDDL(table) {
+  const match = TOC_SQLITE_SCHEMA.match(
+    new RegExp(`create table if not exists ${table} \\(([\\s\\S]*?)\\n\\);`)
+  );
+  if (!match) {
+    throw new Error(`multi-account migration cannot locate schema for ${table}`);
+  }
+  return match[0].replace(
+    `create table if not exists ${table} (`,
+    `create table __new_${table} (`
+  );
+}
+
+// 标准 12 步整表重建:建新表 → 按"新旧共有列"原样搬数据 → 删旧 → 改名。
+// 用共有列而非 select *,兼容列顺序差异(boss_account_id 在新表靠前、ALTER 加在末尾)。
+async function rebuildTableForMultiAccount(pool, table) {
+  await pool.exec(`drop table if exists __new_${table}`);
+  await pool.exec(buildNewTableDDL(table));
+  const oldColumns = await tableColumns(pool, table);
+  const newColumns = await tableColumns(pool, `__new_${table}`);
+  const shared = [...newColumns].filter((name) => oldColumns.has(name));
+  const columnList = shared.join(', ');
+  await pool.exec(
+    `insert into __new_${table} (${columnList}) select ${columnList} from ${table}`
+  );
+  await pool.exec(`drop table ${table}`);
+  await pool.exec(`alter table __new_${table} rename to ${table}`);
 }
 
 function decodeStoredSetting(value) {

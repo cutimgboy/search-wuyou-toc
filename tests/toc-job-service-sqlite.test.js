@@ -59,6 +59,51 @@ test('JobService upsertJobsBatch writes BOSS jobs into toC SQLite', async () => 
   });
 });
 
+test('JobService SQLite isolates jobs per boss account (same job_key/encrypt id stored twice)', async () => {
+  await withJobService(async ({ pool, service }) => {
+    // 新增账号2(account↔instance 仍由 schema 默认账号1种子;这里只需账号行)
+    await pool.query(
+      "insert into boss_accounts (id, display_name, status) values (2, '账号2', 'active')"
+    );
+
+    // 账号1 与 账号2 各存同一个 job_key / 同一个 boss_encrypt_job_id 一份
+    await service.upsertJobsBatch({
+      bossAccountId: 1,
+      jobs: [{ bossEncryptJobId: 'job-shared', jobKey: 'boss:job-shared', jobName: '账号1的岗位', city: '上海' }]
+    });
+    await service.upsertJobsBatch({
+      bossAccountId: 2,
+      jobs: [{ bossEncryptJobId: 'job-shared', jobKey: 'boss:job-shared', jobName: '账号2的岗位', city: '北京' }]
+    });
+
+    // 复合唯一 (boss_account_id, boss_encrypt_job_id):两行各存,不互相覆盖
+    const total = await pool.query('select count(*) as c from jobs');
+    assert.equal(Number(total.rows[0].c), 2);
+
+    // listJobs 按账号隔离:各自只见自己的
+    const jobs1 = await service.listJobs({ bossAccountId: 1 });
+    const jobs2 = await service.listJobs({ bossAccountId: 2 });
+    assert.equal(jobs1.length, 1);
+    assert.equal(jobs2.length, 1);
+    assert.equal(jobs1[0].job_name, '账号1的岗位');
+    assert.equal(jobs2[0].job_name, '账号2的岗位');
+
+    // getJobDetail 同样按账号寻址同一 encrypt id 返回各自那行
+    const d1 = await service.getJobDetail('job-shared', { bossAccountId: 1 });
+    const d2 = await service.getJobDetail('job-shared', { bossAccountId: 2 });
+    assert.equal(d1.city, '上海');
+    assert.equal(d2.city, '北京');
+
+    // 账号1 改自己的岗位不会动到账号2 的行
+    await service.updateJobRecommendFilters('job-shared', { city: ['上海'] }, { bossAccountId: 1 });
+    const after1 = await service.getJobDetail('job-shared', { bossAccountId: 1 });
+    const after2 = await service.getJobDetail('job-shared', { bossAccountId: 2 });
+    assert.deepEqual(JSON.parse(after1.recommend_filters), { city: ['上海'] });
+    // 账号2 那行未被改动,recommend_filters 仍为默认 null
+    assert.equal(after2.recommend_filters, null);
+  });
+});
+
 test('JobService SQLite detail aggregates candidate lifecycle counts', async () => {
   await withJobService(async ({ pool, service }) => {
     await service.upsertJobsBatch({
@@ -168,8 +213,9 @@ test('JobService triggerSync: 用共享 taskLock 判忙——锁已占但 DB 仍
   });
 
   try {
-    // 复刻 review 指出的窗口:source run 已 tryAcquire(__global__) 但尚未 markBrowserBusy → DB 仍 idle、锁已被占
-    assert.equal(taskLock.tryAcquire({ runId: 'source-holding', taskType: 'source', hrAccountId: null }), true);
+    // 复刻 review 指出的窗口:账号1的 source run 已 tryAcquire(boss:1)但尚未 markBrowserBusy → DB 仍 idle、锁已被占。
+    // 多账号下 sync 与 source/drain/rechat 同账号共用 boss:<id> 锁(默认账号解析为 1),故同键互斥;跨账号则各持各锁不阻塞。
+    assert.equal(taskLock.tryAcquire({ runId: 'source-holding', taskType: 'source', hrAccountId: null, bossAccountId: 1 }), true);
     assert.equal((await pool.query("select status from browser_instances where id = 1")).rows[0].status, 'idle');
 
     const busy = await service.triggerSync({ hrAccountId: null });
@@ -183,6 +229,45 @@ test('JobService triggerSync: 用共享 taskLock 判忙——锁已占但 DB 仍
     assert.equal(createRunCalls, 1);
     await new Promise((r) => setTimeout(r, 0)); // flush detached #executeSyncRun
     assert.equal(taskLock.isBusy(), false, 'sync 完成后 job-sync 锁应释放');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('JobService triggerSync 账号化锁:账号2的 source 占锁不阻塞账号1的 sync(账号级并发,同账号串行)', async () => {
+  const { TaskLock } = require('../src/services/task-lock');
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  await pool.query("insert into boss_accounts (id, display_name) values (2, '账号二')");
+  await pool.query("insert into browser_instances (boss_account_id, cdp_endpoint, debug_port) values (2, 'http://127.0.0.1:9224', 9224)");
+  const taskLock = new TaskLock();
+  let createRunCalls = 0;
+  const service = new JobService({
+    pool,
+    taskLock,
+    agentService: {
+      createRun: async ({ runKey }) => { createRunCalls += 1; return { id: 999, runKey }; },
+      recordRunEvent: async () => ({ ok: true }),
+      getRunStatus: async () => 'failed', // terminal → 立即收尾释放锁
+      completeRun: async () => {},
+      failRun: async () => {}
+    }
+  });
+
+  try {
+    // 账号2的 source run 持 boss:2 浏览器锁
+    assert.equal(taskLock.tryAcquire({ runId: 'acc2-source', taskType: 'source', bossAccountId: 2 }), true);
+
+    // 账号1的 sync 用 boss:1 键,不被账号2的锁阻塞 → 账号级并发
+    const ok = await service.triggerSync({ bossAccountId: 1 });
+    assert.equal(ok.status, 'running', '账号1 sync 不应被账号2的浏览器锁阻塞');
+    assert.equal(createRunCalls, 1);
+    await new Promise((r) => setTimeout(r, 0)); // flush detached #executeSyncRun(释放 boss:1)
+
+    // 账号2自己的 sync 被账号2 source 持锁挡住 → 同账号串行
+    const busy2 = await service.triggerSync({ bossAccountId: 2 });
+    assert.equal(busy2.busy, true, '账号2 sync 应被账号2 source 的 boss:2 锁挡住');
+    assert.equal(createRunCalls, 1, '账号2 sync 在窗口期绝不创建 run');
   } finally {
     await pool.end();
   }

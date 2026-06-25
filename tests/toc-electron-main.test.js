@@ -425,27 +425,24 @@ test('Electron main wires tray, notification and optional login-item autostart',
   assert.ok(calls.some((entry) => entry[0] === 'focus'));
 });
 
-test('Electron main resolves first-launch onboarding from local TOC status', async () => {
+test('Electron main resolves first-launch onboarding when no active BOSS account exists', async () => {
   const page = await resolveStartPage({
     port: 45680,
     fetchJson: async (url) => {
-      assert.equal(url, 'http://127.0.0.1:45680/api/toc/status');
-      return {
-        bossAccount: { auth_state: 'login_required' },
-        counts: { jobs: 0 }
-      };
+      assert.equal(url, 'http://127.0.0.1:45680/api/toc/accounts');
+      return { ok: true, accounts: [] };
     }
   });
 
   assert.equal(page, 'onboarding');
 });
 
-test('Electron main keeps returning TOC users on home when BOSS login needs recovery', async () => {
+test('Electron main keeps returning TOC users on home when an active BOSS account exists', async () => {
   const page = await resolveStartPage({
     port: 45680,
     fetchJson: async () => ({
-      bossAccount: { auth_state: 'verifying' },
-      counts: { jobs: 3 }
+      ok: true,
+      accounts: [{ id: 1, status: 'active', authState: 'verifying', jobCount: 0 }]
     })
   });
 

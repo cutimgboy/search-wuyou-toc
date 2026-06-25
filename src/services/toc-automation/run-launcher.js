@@ -24,6 +24,7 @@ class TocRunLauncher {
     jobKey,
     mode,
     planSlotRunId,
+    bossAccountId = null,
     startEventPrefix,
     startEventType,
     startStage,
@@ -34,12 +35,13 @@ class TocRunLauncher {
     eventPrefix,
     onError
   }) {
-    // 全局浏览器锁:createRun 之前原子 tryAcquire(__global__);占用中 → 抛 task_already_running,
+    // 浏览器锁:createRun 之前原子 tryAcquire。多账号下按 boss:<id> 加锁(同账号串行、跨账号并发);
+    // 无账号信息时退化为 __global__(单账号/单测零侵入)。占用中 → 抛 task_already_running,
     // 不创建 run、不占 run 号。调用方对此异常做优雅让位(source 的三处 catch / drain 转 skipped / rechat warn)。
     const lockRunId = this.taskLock
       ? `toc-launch:${mode}:${Date.now()}:${Math.random().toString(36).slice(2)}`
       : null;
-    if (lockRunId && !this.taskLock.tryAcquire({ runId: lockRunId, jobKey: jobKey || null, taskType: mode, hrAccountId: null })) {
+    if (lockRunId && !this.taskLock.tryAcquire({ runId: lockRunId, jobKey: jobKey || null, taskType: mode, hrAccountId: null, bossAccountId: bossAccountId || null })) {
       throw new Error('task_already_running');
     }
 
@@ -50,7 +52,8 @@ class TocRunLauncher {
         runKey,
         jobKey,
         mode,
-        planSlotRunId
+        planSlotRunId,
+        bossAccountId: bossAccountId || null
       });
       await this.agentService.markRunStarted({ runId: run.id, occurredAt: timestamp });
       await this.agentService.recordRunEvent({
@@ -70,11 +73,25 @@ class TocRunLauncher {
 
     const controller = new AbortController();
     this.abortControllers.set(Number(run.id), controller);
+
+    // 按账号解析 per-instance runner 透传给 loopService(各账号各自独立浏览器实例/端点)。
+    // 解析失败(无实例/无 manager)→ 不注入 override,loopService 退化用其注入 singleton(单账号零侵入)。
+    let accountRunner = null;
+    if (bossAccountId && this.agentService?.browserInstanceManager?.resolveRunnerForAccount) {
+      try {
+        accountRunner = await this.agentService.browserInstanceManager.resolveRunnerForAccount(bossAccountId);
+      } catch (_) { accountRunner = null; }
+    }
+
     // heartbeat 由 launcher 注入(放 ...runOptions 之后不被 caller 覆盖):长 run 周期刷新锁活性,
     // 使 reapStale(默认15min)不误杀活跃持锁者。
     const mergedRunOptions = {
       signal: controller.signal,
       ...runOptions,
+      ...(accountRunner ? { bossCliRunner: accountRunner } : {}),
+      // 账号透传给 loopService.run:followup-loop 据此把 followup-image 读写落到本 run 归属账号
+      // (单例 loopService 并发跑多账号,账号必须按 run 维度隔离)。
+      ...(bossAccountId ? { bossAccountId } : {}),
       ...(lockRunId && this.taskLock?.heartbeat ? { heartbeat: () => this.taskLock.heartbeat(lockRunId) } : {})
     };
     // release 必须挂在 launcher 内 finished 链尾,绝不依赖 caller await ——

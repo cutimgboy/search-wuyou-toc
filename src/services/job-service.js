@@ -1,3 +1,4 @@
+const { DEFAULT_BOSS_ACCOUNT_ID } = require('../routes/_shared/resolve-boss-account');
 
 class JobService {
   constructor({ pool, agentService, taskLock = null }) {
@@ -7,95 +8,130 @@ class JobService {
     this.taskLock = taskLock || null;
   }
 
-  async listJobs({ hrAccountId, departmentId, includeHrName } = {}) {
-    return this.#listJobsSqlite();
+  // bossAccountId 由路由层(read header → min active id)解析后透传;service 仅在缺省时回退默认账号 1,
+  // 不再额外查库(避免热路径多一次往返,也保持纯 mock-pool 单测的查询次数契约)。
+  #resolveBossAccountId(bossAccountId) {
+    const n = Number(bossAccountId);
+    if (Number.isInteger(n) && n > 0) return n;
+    return DEFAULT_BOSS_ACCOUNT_ID;
   }
 
-  async getJobDetail(bossEncryptJobId) {
-    return this.#getJobDetailSqlite(bossEncryptJobId);
+  async listJobs({ hrAccountId, departmentId, includeHrName, bossAccountId } = {}) {
+    return this.#listJobsSqlite(await this.#resolveBossAccountId(bossAccountId ?? hrAccountId));
   }
 
-  async upsertJobsBatch({ runId, eventId, sequence, occurredAt, jobs = [], hrAccountId }) {
-    return this.#upsertJobsBatchSqlite({ runId, eventId, sequence, occurredAt, jobs });
+  async getJobDetail(bossEncryptJobId, { bossAccountId } = {}) {
+    return this.#getJobDetailSqlite(bossEncryptJobId, await this.#resolveBossAccountId(bossAccountId));
   }
 
-  async updateJobCustomRequirement(bossEncryptJobId, customRequirement) {
-    return this.#updateJobTextFieldSqlite(bossEncryptJobId, 'custom_requirement', normalizeCustomRequirement(customRequirement));
+  async upsertJobsBatch({ runId, eventId, sequence, occurredAt, jobs = [], hrAccountId, bossAccountId }) {
+    // 显式 bossAccountId/hrAccountId 优先;否则从 run 反查归属账号(deterministic job sync 经此路径);再兜底默认 1。
+    let resolved = bossAccountId ?? hrAccountId;
+    if ((resolved == null || !(Number(resolved) > 0)) && runId != null) {
+      resolved = await this.#resolveBossAccountIdFromRun(runId);
+    }
+    return this.#upsertJobsBatchSqlite({
+      runId, eventId, sequence, occurredAt, jobs,
+      bossAccountId: this.#resolveBossAccountId(resolved)
+    });
   }
 
-  async updateJobRecommendFilters(bossEncryptJobId, recommendFilters) {
+  // 从 sync run 反查其归属账号;查不到返回 null(交给默认兜底)。
+  async #resolveBossAccountIdFromRun(runId) {
+    try {
+      const result = await this.pool.query(
+        'select boss_account_id from sourcing_runs where id = $1 limit 1',
+        [runId]
+      );
+      const id = Number(result.rows[0]?.boss_account_id);
+      if (Number.isInteger(id) && id > 0) return id;
+    } catch (_) { /* fallthrough */ }
+    return null;
+  }
+
+  async updateJobCustomRequirement(bossEncryptJobId, customRequirement, { bossAccountId } = {}) {
+    return this.#updateJobTextFieldSqlite(bossEncryptJobId, 'custom_requirement', normalizeCustomRequirement(customRequirement), await this.#resolveBossAccountId(bossAccountId));
+  }
+
+  async updateJobRecommendFilters(bossEncryptJobId, recommendFilters, { bossAccountId } = {}) {
     const normalized = recommendFilters && typeof recommendFilters === 'object'
       ? JSON.stringify(recommendFilters)
       : null;
-    return this.#updateJobTextFieldSqlite(bossEncryptJobId, 'recommend_filters', normalized);
+    return this.#updateJobTextFieldSqlite(bossEncryptJobId, 'recommend_filters', normalized, await this.#resolveBossAccountId(bossAccountId));
   }
 
-  async updateJobSourcingCustomization(bossEncryptJobId, customization) {
+  async updateJobSourcingCustomization(bossEncryptJobId, customization, { bossAccountId } = {}) {
     const normalized = sanitizeSourcingCustomization(customization);
     return this.#updateJobTextFieldSqlite(
       bossEncryptJobId,
       'sourcing_customization',
-      normalized ? JSON.stringify(normalized) : null
+      normalized ? JSON.stringify(normalized) : null,
+      await this.#resolveBossAccountId(bossAccountId)
     );
   }
 
-  async updateJobReplyRulePrompt(bossEncryptJobId, replyRulePrompt) {
-    return this.#updateJobTextFieldSqlite(bossEncryptJobId, 'reply_rule_prompt', normalizeCustomRequirement(replyRulePrompt));
+  async updateJobReplyRulePrompt(bossEncryptJobId, replyRulePrompt, { bossAccountId } = {}) {
+    return this.#updateJobTextFieldSqlite(bossEncryptJobId, 'reply_rule_prompt', normalizeCustomRequirement(replyRulePrompt), await this.#resolveBossAccountId(bossAccountId));
   }
 
-  async updateJobEnterpriseKnowledge(bossEncryptJobId, enterpriseKnowledge) {
-    return this.#updateJobTextFieldSqlite(bossEncryptJobId, 'enterprise_knowledge', normalizeCustomRequirement(enterpriseKnowledge));
+  async updateJobEnterpriseKnowledge(bossEncryptJobId, enterpriseKnowledge, { bossAccountId } = {}) {
+    return this.#updateJobTextFieldSqlite(bossEncryptJobId, 'enterprise_knowledge', normalizeCustomRequirement(enterpriseKnowledge), await this.#resolveBossAccountId(bossAccountId));
   }
 
-  async getFollowupImage(bossEncryptJobId) {
+  async getFollowupImage(bossEncryptJobId, { bossAccountId } = {}) {
+    const resolvedBossAccountId = await this.#resolveBossAccountId(bossAccountId);
     const result = await this.pool.query(
       `
         select
           j.id,
           j.job_key,
           j.boss_encrypt_job_id,
+          j.boss_account_id,
           null as hr_account_id,
           null as department_id,
           j.followup_image
         from jobs j
         where j.boss_encrypt_job_id = $1
+          and j.boss_account_id = $2
         limit 1
       `,
-      [bossEncryptJobId]
+      [bossEncryptJobId, resolvedBossAccountId]
     );
     const row = result.rows[0] || null;
     if (row) row.followup_image = parseSqliteFollowupImage(row.followup_image);
     return row;
   }
 
-  async setFollowupImage(bossEncryptJobId, metadata) {
+  async setFollowupImage(bossEncryptJobId, metadata, { bossAccountId } = {}) {
     const row = await this.#updateJobTextFieldSqlite(
       bossEncryptJobId,
       'followup_image',
-      metadata ? JSON.stringify(metadata) : null
+      metadata ? JSON.stringify(metadata) : null,
+      await this.#resolveBossAccountId(bossAccountId)
     );
     if (row) row.followup_image = parseSqliteFollowupImage(row.followup_image);
     return row;
   }
 
-  async clearFollowupImage(bossEncryptJobId) {
-    const row = await this.#updateJobTextFieldSqlite(bossEncryptJobId, 'followup_image', null);
+  async clearFollowupImage(bossEncryptJobId, { bossAccountId } = {}) {
+    const row = await this.#updateJobTextFieldSqlite(bossEncryptJobId, 'followup_image', null, await this.#resolveBossAccountId(bossAccountId));
     if (row) row.followup_image = parseSqliteFollowupImage(row.followup_image);
     return row;
   }
 
-  async triggerSync({ hrAccountId } = {}) {
+  async triggerSync({ hrAccountId, bossAccountId } = {}) {
     if (!this.agentService) {
       throw new Error('agent_service_not_configured');
     }
 
+    const resolvedBossAccountId = await this.#resolveBossAccountId(bossAccountId ?? hrAccountId);
     return {
       ok: true,
-      ...(await this.#startSyncRun({ hrAccountId }))
+      ...(await this.#startSyncRun({ hrAccountId, bossAccountId: resolvedBossAccountId }))
     };
   }
 
-  async #startSyncRun({ hrAccountId } = {}) {
+  async #startSyncRun({ hrAccountId, bossAccountId } = {}) {
     // job sync 不经 launcher,在此显式获取与 source/drain/rechat 共用的 __global__ 浏览器锁,持锁至 sync run 结束。
     // 用原子 tryAcquire 而非查 browser_instances:launcher 在 tryAcquire 后、markBrowserBusy 前的间隙里 DB 仍
     // idle 但锁已被占,只查 DB 会漏判而创建注定 failed 的 sync run(争用同一 9223)。无 taskLock 注入时降级到 DB status。
@@ -105,16 +141,18 @@ class JobService {
       : null;
     if (this.taskLock) {
       // ① 内存锁:堵住 source/drain/rechat 持锁(含 launcher tryAcquire→markBusy 窗口)。
-      if (!this.taskLock.tryAcquire({ runId: lockRunId, jobKey: null, taskType: 'sync_jobs', hrAccountId: null })) {
+      // 必须按 boss:<id> 键(与 launcher 的 source/drain/rechat 同键),否则同账号内 sync 与 source
+      // 各持 __global__/boss:<id> 不同键 → 不互斥 → 同时驱动同一浏览器抢焦串职位。跨账号仍并发。
+      if (!this.taskLock.tryAcquire({ runId: lockRunId, jobKey: null, taskType: 'sync_jobs', hrAccountId: null, bossAccountId: bossAccountId || null })) {
         return busyResponse;
       }
       // ② 持久 busy:内存锁随进程重启丢失,但 browser_instances 行可能仍 busy(崩溃时未 release)或有外部持有者,
       // 此时 acquireRunner 仍会抛 browser_busy_try_later。两套真值都要查 —— DB busy 则让出刚拿到的锁、返回 busy,不建注定 failed 的 run。
-      if (await this.#isBrowserBusy()) {
+      if (await this.#isBrowserBusy(bossAccountId)) {
         this.taskLock.release(lockRunId);
         return busyResponse;
       }
-    } else if (await this.#isBrowserBusy()) {
+    } else if (await this.#isBrowserBusy(bossAccountId)) {
       return busyResponse;
     }
 
@@ -125,7 +163,8 @@ class JobService {
         runKey,
         jobKey: null,
         mode: 'sync_jobs',
-        hrAccountId
+        hrAccountId,
+        bossAccountId
       });
 
       await this.agentService.recordRunEvent({
@@ -211,9 +250,13 @@ class JobService {
     }
   }
 
-  async #isBrowserBusy() {
+  async #isBrowserBusy(bossAccountId) {
     try {
-      const result = await this.pool.query("select status from browser_instances where id = 1 limit 1");
+      const resolved = await this.#resolveBossAccountId(bossAccountId);
+      const result = await this.pool.query(
+        "select status from browser_instances where boss_account_id = $1 limit 1",
+        [resolved]
+      );
       return result.rows[0]?.status === 'busy';
     } catch (_) {
       return false; // 查询失败不阻断同步(降级为旧行为)
@@ -236,7 +279,7 @@ class JobService {
     return Boolean(result.rows[0]);
   }
 
-  async #listJobsSqlite() {
+  async #listJobsSqlite(bossAccountId) {
     const result = await this.pool.query(`
       select
         j.id,
@@ -261,14 +304,15 @@ class JobService {
         sum(case when jc.resume_state = 'downloaded' then 1 else 0 end) as resume_downloaded_count
       from jobs j
       left join job_candidates jc on jc.job_id = j.id
+      where j.boss_account_id = $1
       group by j.id
       order by j.updated_at desc, j.id desc
-    `);
+    `, [bossAccountId]);
 
     return result.rows.map(normalizeSqliteJobCounts);
   }
 
-  async #getJobDetailSqlite(bossEncryptJobId) {
+  async #getJobDetailSqlite(bossEncryptJobId, bossAccountId) {
     const result = await this.pool.query(
       `
         select
@@ -280,7 +324,7 @@ class JobService {
           j.salary,
           j.status,
           j.jd_text,
-          null as hr_account_id,
+          j.boss_account_id as hr_account_id,
           j.custom_requirement,
           j.enterprise_knowledge,
           j.reply_rule_prompt,
@@ -302,17 +346,18 @@ class JobService {
         from jobs j
         left join job_candidates jc on jc.job_id = j.id
         where j.boss_encrypt_job_id = $1
+          and j.boss_account_id = $2
         group by j.id
         limit 1
       `,
-      [bossEncryptJobId]
+      [bossEncryptJobId, bossAccountId]
     );
 
     const row = result.rows[0];
     return row ? normalizeSqliteJobCounts(row) : null;
   }
 
-  async #upsertJobsBatchSqlite({ runId, eventId, sequence, occurredAt, jobs = [] }) {
+  async #upsertJobsBatchSqlite({ runId, eventId, sequence, occurredAt, jobs = [], bossAccountId }) {
     const syncedAt = occurredAt || new Date().toISOString();
 
     for (const job of jobs) {
@@ -320,6 +365,7 @@ class JobService {
       await this.pool.query(
         `
           insert into jobs (
+            boss_account_id,
             job_key,
             boss_encrypt_job_id,
             job_name,
@@ -332,8 +378,8 @@ class JobService {
             last_synced_at,
             updated_at
           )
-          values ($1, $2, $3, $4, $5, $6, 'boss', $7, $8, $9, current_timestamp)
-          on conflict (boss_encrypt_job_id) do update
+          values ($10, $1, $2, $3, $4, $5, $6, 'boss', $7, $8, $9, current_timestamp)
+          on conflict (boss_account_id, boss_encrypt_job_id) do update
           set job_key = excluded.job_key,
               job_name = excluded.job_name,
               city = excluded.city,
@@ -354,7 +400,8 @@ class JobService {
           job.status || 'open',
           job.jdText || job.jd_text || null,
           job.metadata || {},
-          syncedAt
+          syncedAt,
+          bossAccountId
         ]
       );
     }
@@ -379,7 +426,7 @@ class JobService {
     };
   }
 
-  async #updateJobTextFieldSqlite(bossEncryptJobId, fieldName, value) {
+  async #updateJobTextFieldSqlite(bossEncryptJobId, fieldName, value, bossAccountId) {
     if (!SQLITE_JOB_UPDATE_FIELDS.has(fieldName)) {
       throw new Error(`unsupported_sqlite_job_field:${fieldName}`);
     }
@@ -389,6 +436,7 @@ class JobService {
         set ${fieldName} = $2,
             updated_at = current_timestamp
         where boss_encrypt_job_id = $1
+          and boss_account_id = $3
         returning
           id,
           job_key,
@@ -410,7 +458,7 @@ class JobService {
           sync_metadata,
           last_synced_at
       `,
-      [bossEncryptJobId, value]
+      [bossEncryptJobId, value, bossAccountId]
     );
 
     return result.rows[0] || null;

@@ -269,12 +269,14 @@ async function resolveStartPage({
     return explicitStartPage;
   }
   try {
-    const status = await fetchJson(`http://127.0.0.1:${Number(port) || DEFAULT_BACKEND_PORT}/api/toc/status`);
-    const jobCount = Number(status?.counts?.jobs || 0);
-    // Onboarding is only for first setup / no synced jobs. Returning users may
-    // have auth_state=verifying/login_required while relogging BOSS, and should
-    // land on the main app where settings/execution can show the recovery CTA.
-    if (jobCount === 0) {
+    // 多账号启动页判定:不再用 jobCount===0 间接推断,改为"是否存在任意 active 的
+    // boss_accounts 行"。无 active 账号 → 新增账号向导(onboarding);有 → 直接进 home。
+    // 返场用户即便 auth_state=verifying/login_required(重登 BOSS 中)也落 home,由设置/执行页
+    // 展示恢复 CTA,而不是被重新拉回向导。
+    const resp = await fetchJson(`http://127.0.0.1:${Number(port) || DEFAULT_BACKEND_PORT}/api/toc/accounts`);
+    const accounts = Array.isArray(resp?.accounts) ? resp.accounts : [];
+    const hasActiveAccount = accounts.some((account) => account?.status === 'active');
+    if (!hasActiveAccount) {
       return 'onboarding';
     }
   } catch (_error) {

@@ -1,7 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { readBossLoginStatus, bossIdentityExpression } = require('../src/services/toc-browser-readiness-service');
+const { readBossLoginStatus, bossIdentityExpression, TocBrowserReadinessService } = require('../src/services/toc-browser-readiness-service');
+const { createSqlitePool } = require('../src/db/sqlite-pool');
+const { ensureDatabaseSchema } = require('../src/db/init');
 
 function cdpFetchWithTargets(targets) {
   return async (url) => ({
@@ -11,6 +13,76 @@ function cdpFetchWithTargets(targets) {
     }
   });
 }
+
+// 模拟某实例(9224)里登录着 BOSS 工作台,活体身份 = liveDisplayName。
+function readinessForLiveIdentity(pool, liveDisplayName) {
+  return new TocBrowserReadinessService({
+    pool,
+    config: { bossCdpEndpoint: 'http://127.0.0.1:9223' },
+    launcherFactory: () => ({ isRunning: async () => true, ensureRunning: async () => ({}) }),
+    fetchCdp: cdpFetchWithTargets([{
+      id: 'boss-workbench',
+      title: 'BOSS直聘 - 推荐牛人',
+      url: 'https://www.zhipin.com/web/boss/recommend',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:9224/devtools/page/boss-workbench'
+    }]),
+    cdpEvaluate: async () => ({ type: 'object', value: { displayName: liveDisplayName, source: 'selector:.user-name' } })
+  });
+}
+
+async function seedBoundAccount2(pool, boundIdentity) {
+  await pool.query(
+    "insert into boss_accounts (id, display_name, status, auth_state, bound_identity) values (2, '王超', 'active', 'active', $1)",
+    [boundIdentity]
+  );
+  await pool.query(
+    "insert into browser_instances (boss_account_id, cdp_endpoint, debug_port, instance_name) values (2, 'http://127.0.0.1:9224', 9224, '实例二')"
+  );
+}
+
+test('身份漂移守卫:实例登录了与绑定不同的 BOSS 账号 → 标 boss_identity_changed 并暂停,不洗旧账号名字', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  try {
+    await seedBoundAccount2(pool, '王超');
+    await readinessForLiveIdentity(pool, '李雷').check({ endpoint: 'http://127.0.0.1:9224' });
+    const acc = (await pool.query('select auth_state, auth_reason, display_name, bound_identity from boss_accounts where id = 2')).rows[0];
+    assert.equal(acc.auth_state, 'login_required', '身份漂移应暂停自动化(tick 仅跑 active)');
+    assert.equal(acc.auth_reason, 'boss_identity_changed');
+    assert.equal(acc.display_name, '王超', '绝不把旧账号名字洗成新登录身份');
+    assert.equal(acc.bound_identity, '王超', '绑定基准不被覆盖');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('身份漂移守卫:实例登录的就是绑定的 BOSS 账号 → 正常 active,不误杀', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  try {
+    await seedBoundAccount2(pool, '王超');
+    await readinessForLiveIdentity(pool, '王超').check({ endpoint: 'http://127.0.0.1:9224' });
+    const acc = (await pool.query('select auth_state, auth_reason from boss_accounts where id = 2')).rows[0];
+    assert.equal(acc.auth_state, 'active');
+    assert.notEqual(acc.auth_reason, 'boss_identity_changed');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('身份漂移守卫:无绑定基准(legacy / 尚未记录身份)→ 不误判,正常采纳活体身份', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  try {
+    await seedBoundAccount2(pool, null);
+    await readinessForLiveIdentity(pool, '李雷').check({ endpoint: 'http://127.0.0.1:9224' });
+    const acc = (await pool.query('select auth_state, display_name from boss_accounts where id = 2')).rows[0];
+    assert.equal(acc.auth_state, 'active');
+    assert.equal(acc.display_name, '李雷', '无基准时按现有行为采纳活体身份');
+  } finally {
+    await pool.end();
+  }
+});
 
 test('readBossLoginStatus extracts BOSS display name from logged-in page DOM', async () => {
   const status = await readBossLoginStatus(

@@ -11,24 +11,27 @@ class TocAutomationRepository {
     this.pool = pool;
   }
 
-  async findFirstOpenJob() {
+  async findFirstOpenJob(bossAccountId = null) {
     const result = await this.pool.query(
       `select id, job_key, boss_encrypt_job_id, job_name
          from jobs
         where status not in ('closed', 'offline')
+          and (boss_account_id = $1 or $1 is null)
         order by updated_at desc, id desc
-        limit 1`
+        limit 1`,
+      [bossAccountId == null ? null : Number(bossAccountId)]
     );
     return result.rows[0] || null;
   }
 
-  async findJobByKey(jobKey) {
+  async findJobByKey(jobKey, bossAccountId = null) {
     const result = await this.pool.query(
       `select id, job_key, boss_encrypt_job_id, job_name, sourcing_customization
          from jobs
         where job_key = $1
+          and (boss_account_id = $2 or $2 is null)
         limit 1`,
-      [jobKey]
+      [jobKey, bossAccountId == null ? null : Number(bossAccountId)]
     );
     return result.rows[0] || null;
   }
@@ -44,29 +47,38 @@ class TocAutomationRepository {
     return result.rows[0] || null;
   }
 
-  async findActiveRun() {
+  // bossAccountId 可选:传入则按账号过滤(账号级并发下"本账号是否有活跃 run"),
+  // 缺省全库(单账号/向后兼容)。account↔instance 隔离后,跨账号活跃 run 互不阻塞。
+  async findActiveRun(bossAccountId = null) {
+    const accountId = Number(bossAccountId);
+    const byAccount = Number.isInteger(accountId) && accountId > 0;
     const result = await this.pool.query(
       `select id
          from sourcing_runs
         where status in ('pending', 'running')
+          ${byAccount ? 'and boss_account_id = $1' : ''}
         order by id desc
-        limit 1`
+        limit 1`,
+      byAccount ? [accountId] : []
     );
     return result.rows[0] || null;
   }
 
-  async listStaleActiveRuns({ now, staleMs }) {
+  async listStaleActiveRuns({ now, staleMs, bossAccountId = null }) {
     const effectiveStaleMs = Number(staleMs);
     if (!Number.isFinite(effectiveStaleMs) || effectiveStaleMs <= 0) return [];
     const cutoff = sqliteDateTime(new Date(now.getTime() - effectiveStaleMs));
     if (!cutoff) return [];
+    const accountId = Number(bossAccountId);
+    const byAccount = Number.isInteger(accountId) && accountId > 0;
     const result = await this.pool.query(
       `select id, status, mode, plan_slot_run_id
          from sourcing_runs
         where status in ('pending', 'running')
           and datetime(coalesce(updated_at, started_at, created_at)) <= datetime($1)
+          ${byAccount ? 'and boss_account_id = $2' : ''}
         order by id asc`,
-      [cutoff]
+      byAccount ? [cutoff, accountId] : [cutoff]
     );
     return result.rows || [];
   }
@@ -103,16 +115,20 @@ class TocAutomationRepository {
 
   // 跨日兜底:进程在 slot 执行中退出/崩溃时,plan_slot_run 永远停在 'running',
   // 次日打开 App 仍显示「执行中」。把所有早于今天的 running run 收尾。
-  async closeStaleSlotRunsBefore(runDate) {
+  async closeStaleSlotRunsBefore(runDate, bossAccountId = null) {
     if (!runDate) return 0;
+    const accountId = Number(bossAccountId);
+    const byAccount = Number.isInteger(accountId) && accountId > 0;
+    // plan_slot_runs 无账号列,经 plan_id → recruitment_plans.boss_account_id 过滤(账号级收尾)。
     const result = await this.pool.query(
       `update plan_slot_runs
           set status = 'completed',
               finished_at = coalesce(finished_at, current_timestamp),
               updated_at = current_timestamp
         where status = 'running'
-          and run_date < $1`,
-      [runDate]
+          and run_date < $1
+          ${byAccount ? `and plan_id in (select id from recruitment_plans where boss_account_id = $2)` : ''}`,
+      byAccount ? [runDate, accountId] : [runDate]
     );
     return Number(result.rowCount || 0);
   }
@@ -201,6 +217,8 @@ class TocAutomationRepository {
     return block && block.blockedUntil ? block : null;
   }
 
+  // 按本 run 归属的 browser_instance_id 标忙/释放(account↔instance 隔离),不再恒 where id=1。
+  // sourcing_runs.browser_instance_id 由 createRun 据账号写入(默认账号→实例1,故单账号仍命中行1)。
   async markBrowserBusy(runId) {
     if (!runId) return;
     await this.pool.query(
@@ -208,7 +226,7 @@ class TocAutomationRepository {
           set status = 'busy',
               current_run_id = $1,
               updated_at = current_timestamp
-        where id = 1`,
+        where id = (select browser_instance_id from sourcing_runs where id = $1)`,
       [runId]
     );
   }
@@ -221,7 +239,7 @@ class TocAutomationRepository {
               current_run_id = null,
               last_seen_at = current_timestamp,
               updated_at = current_timestamp
-        where id = 1
+        where id = (select browser_instance_id from sourcing_runs where id = $1)
           and current_run_id = $1`,
       [runId]
     );
@@ -230,11 +248,13 @@ class TocAutomationRepository {
   // inbox_drain context:跨该(单)账号所有 active job 预取 job 行(供 buildInboxDrainMaps)。
   // SQLite 友好:status not in (...) + safeJson(sourcing_customization 读回是 JSON 字符串);
   // 严禁照搬 dispatcher #runInboxDrain 的 PG SQL(now()/@>/any($1::bigint[])/hr_account 维度)。
-  async listActiveJobsForDrain() {
+  async listActiveJobsForDrain(bossAccountId = null) {
     const result = await this.pool.query(
       `select id, job_key, boss_encrypt_job_id, sourcing_customization
          from jobs
-        where status not in ('closed', 'offline')`
+        where status not in ('closed', 'offline')
+          and (boss_account_id = $1 or $1 is null)`,
+      [bossAccountId == null ? null : Number(bossAccountId)]
     );
     return result.rows || [];
   }

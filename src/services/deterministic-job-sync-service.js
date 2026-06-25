@@ -77,6 +77,7 @@ class DeterministicJobSyncService {
         jdText: detailJob?.description || '',
         metadata: {
           syncSource: 'boss_cli',
+          bossJobStatus: job.jobStatus, // BOSS 原始 jobStatus 码(0/1=开放,3=下线),便于状态误判诊断
           positionName: job.positionName || '',
           experience: job.experienceName || '',
           degree: job.degreeName || '',

@@ -7,6 +7,7 @@ const {
   markCandidateSourceFromAttachment,
   markCandidateSourceFromRunEvent
 } = require('./candidate-source-cache');
+const { DEFAULT_BOSS_ACCOUNT_ID } = require('../routes/_shared/resolve-boss-account');
 
 class AgentService {
   constructor({ pool, bossCliRunner = null, jobService = null, runOrchestrator = null, browserInstanceManager = null }) {
@@ -26,7 +27,10 @@ class AgentService {
     if (!this.browserInstanceManager) {
       return { runner: this.bossCliRunner, instanceId: null };
     }
-    return this.browserInstanceManager.acquireRunner({ hrAccountId: null, runId });
+    // 按本 run 归属账号取对的浏览器实例(account↔instance 隔离);查不到回退默认账号 1。
+    // hrAccountId 形参在 ToC 承载 bossAccountId(沿用既有 seam)。
+    const bossAccountId = await this.#resolveBossAccountIdFromRun(runId);
+    return this.browserInstanceManager.acquireRunner({ hrAccountId: bossAccountId, runId });
   }
 
   async peekHrChatUnreadCount({ hrAccountId }) {
@@ -62,11 +66,46 @@ class AgentService {
     }
   }
 
-  async createRun({ runKey, jobKey, mode, hrAccountId, planSlotRunId = null }) {
-    return this.#createRunSqlite({ runKey, jobKey, mode, planSlotRunId });
+  async createRun({ runKey, jobKey, mode, hrAccountId, bossAccountId, planSlotRunId = null }) {
+    return this.#createRunSqlite({ runKey, jobKey, mode, planSlotRunId, bossAccountId: bossAccountId ?? hrAccountId });
   }
 
-  async #createRunSqlite({ runKey, jobKey, mode, planSlotRunId = null }) {
+  // bossAccountId 由路由/job-service 解析后透传;缺省回退默认账号 1(不查库)。
+  #resolveBossAccountId(bossAccountId) {
+    const n = Number(bossAccountId);
+    if (Number.isInteger(n) && n > 0) return n;
+    return DEFAULT_BOSS_ACCOUNT_ID;
+  }
+
+  // 从 run 反查其归属账号(候选人/消息/动作/附件写入据此隔离);无 run 或查不到回退默认账号。
+  async #resolveBossAccountIdFromRun(runId) {
+    if (runId != null) {
+      try {
+        const result = await this.pool.query(
+          'select boss_account_id from sourcing_runs where id = $1 limit 1',
+          [runId]
+        );
+        const id = Number(result.rows[0]?.boss_account_id);
+        if (Number.isInteger(id) && id > 0) return id;
+      } catch (_) { /* fallthrough */ }
+    }
+    return DEFAULT_BOSS_ACCOUNT_ID;
+  }
+
+  // 该账号绑定的 browser_instance.id(1:1);缺省回退最小 instance id。
+  async #resolveBrowserInstanceId(bossAccountId) {
+    try {
+      const result = await this.pool.query(
+        'select id from browser_instances where boss_account_id = $1 limit 1',
+        [bossAccountId]
+      );
+      if (result.rows[0]?.id) return result.rows[0].id;
+    } catch (_) { /* fallthrough */ }
+    return 1;
+  }
+
+  async #createRunSqlite({ runKey, jobKey, mode, planSlotRunId = null, bossAccountId }) {
+    const resolvedBossAccountId = await this.#resolveBossAccountId(bossAccountId);
     let jobId = null;
 
     if (jobKey) {
@@ -75,9 +114,10 @@ class AgentService {
           select id
           from jobs
           where job_key = $1
+            and boss_account_id = $2
           limit 1
         `,
-        [jobKey]
+        [jobKey, resolvedBossAccountId]
       );
       jobId = jobResult.rows[0]?.id || null;
     }
@@ -86,17 +126,18 @@ class AgentService {
       throw new Error('job_not_found');
     }
 
+    const browserInstanceId = await this.#resolveBrowserInstanceId(resolvedBossAccountId);
     const runResult = await this.pool.query(
       `
-        insert into sourcing_runs (run_key, job_id, mode, status, browser_instance_id, plan_slot_run_id)
-        values ($1, $2, $3, 'pending', 1, $4)
+        insert into sourcing_runs (run_key, job_id, mode, status, boss_account_id, browser_instance_id, plan_slot_run_id)
+        values ($1, $2, $3, 'pending', $5, $6, $4)
         on conflict (run_key) do update
         set mode = excluded.mode,
             plan_slot_run_id = coalesce(sourcing_runs.plan_slot_run_id, excluded.plan_slot_run_id),
             updated_at = current_timestamp
         returning id, run_key as "runKey", status
       `,
-      [runKey, jobId, mode, planSlotRunId]
+      [runKey, jobId, mode, planSlotRunId, resolvedBossAccountId, browserInstanceId]
     );
 
     return runResult.rows[0];
@@ -318,9 +359,13 @@ class AgentService {
       throw new Error('boss_encrypt_geek_id_missing');
     }
 
+    // 该 run 归属账号:候选人/职位解析与隔离都以它为口径。
+    const bossAccountId = await this.#resolveBossAccountIdFromRun(runId);
+
     const personResult = await this.pool.query(
       `
         insert into people (
+          boss_account_id,
           boss_encrypt_geek_id,
           name,
           city,
@@ -329,8 +374,8 @@ class AgentService {
           school,
           profile_metadata
         )
-        values ($1, $2, $3, $4, $5, $6, $7)
-        on conflict (boss_encrypt_geek_id) do update
+        values ($8, $1, $2, $3, $4, $5, $6, $7)
+        on conflict (boss_account_id, boss_encrypt_geek_id) do update
         set name = coalesce(excluded.name, people.name),
             city = coalesce(excluded.city, people.city),
             education = coalesce(excluded.education, people.education),
@@ -340,7 +385,7 @@ class AgentService {
             updated_at = current_timestamp
         returning id
       `,
-      [bossEncryptGeekId, name || null, city || null, education || null, experience || null, school || null, metadata || {}]
+      [bossEncryptGeekId, name || null, city || null, education || null, experience || null, school || null, metadata || {}, bossAccountId]
     );
 
     const personId = personResult.rows[0]?.id;
@@ -353,9 +398,10 @@ class AgentService {
         select id
         from jobs
         where job_key = $1
+          and boss_account_id = $2
         limit 1
       `,
-      [jobKey]
+      [jobKey, bossAccountId]
     );
 
     let jobId = jobResult.rows[0]?.id;
@@ -1531,16 +1577,21 @@ class AgentService {
     return result.rows[0]?.status || null;
   }
 
-  async listRuns({ hrAccountId, departmentId, status, mode, dateFrom, dateTo, page = 1, pageSize = 20 } = {}) {
-    return this.#listRunsSqlite({ status, mode, dateFrom, dateTo, page, pageSize });
+  async listRuns({ hrAccountId, departmentId, status, mode, dateFrom, dateTo, page = 1, pageSize = 20, bossAccountId } = {}) {
+    return this.#listRunsSqlite({ status, mode, dateFrom, dateTo, page, pageSize, bossAccountId });
   }
 
-  async #listRunsSqlite({ status, mode, dateFrom, dateTo, page = 1, pageSize = 20 } = {}) {
+  async #listRunsSqlite({ status, mode, dateFrom, dateTo, page = 1, pageSize = 20, bossAccountId } = {}) {
     const normalizedPage = Math.max(1, Number(page) || 1);
     const normalizedPageSize = Math.min(100, Math.max(1, Number(pageSize) || 20));
     const conditions = [];
     const values = [];
 
+    // 运行记录按账号隔离:sourcing_runs.boss_account_id(createRun 已写入正确账号)。
+    if (Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0) {
+      values.push(Number(bossAccountId));
+      conditions.push(`sr.boss_account_id = $${values.length}`);
+    }
     if (status) {
       values.push(status);
       conditions.push(`sr.status = $${values.length}`);
@@ -1802,7 +1853,7 @@ class AgentService {
   }
 
 
-  async _getJobNanobotContext(jobKey) {
+  async _getJobNanobotContext(jobKey, bossAccountId = null) {
     const result = await this.pool.query(
       `
         select
@@ -1823,11 +1874,12 @@ class AgentService {
           ba.boss_login_name,
           ba.display_name as boss_display_name
         from jobs j
-        left join boss_accounts ba on ba.id = 1
+        left join boss_accounts ba on ba.id = j.boss_account_id
         where j.job_key = $1
+          and (j.boss_account_id = $2 or $2 is null)
         limit 1
       `,
-      [jobKey]
+      [jobKey, bossAccountId == null ? null : Number(bossAccountId)]
     );
 
     if (!result.rows[0]) {

@@ -1,0 +1,145 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const request = require('supertest');
+
+const { createApp } = require('../src/app');
+const { createSqlitePool } = require('../src/db/sqlite-pool');
+const { ensureDatabaseSchema } = require('../src/db/init');
+const { BossCdpClient } = require('../src/services/boss-cdp-client');
+
+// ── BossCdpClient.setBrowserWindowState 单元(mock CDP ws)──
+test('BossCdpClient.setBrowserWindowState 经浏览器级 ws 发 Browser.setWindowBounds', async () => {
+  const sent = [];
+  const requestImpl = async (url) => {
+    if (url.endsWith('/json/version')) {
+      return { ok: true, json: async () => ({ webSocketDebuggerUrl: 'ws://127.0.0.1:9224/devtools/browser/x' }) };
+    }
+    if (url.endsWith('/json')) {
+      return {
+        ok: true,
+        json: async () => ([{ type: 'page', url: 'https://www.zhipin.com/web/boss/recommend', id: 'P1', webSocketDebuggerUrl: 'ws://127.0.0.1:9224/devtools/page/P1' }])
+      };
+    }
+    return { ok: false };
+  };
+  const conn = {
+    _q: [],
+    async send(raw) {
+      const msg = JSON.parse(raw);
+      sent.push({ method: msg.method, params: msg.params });
+      const result = msg.method === 'Browser.getWindowForTarget'
+        ? { windowId: 7, bounds: { windowState: 'normal' } }
+        : {};
+      this._q.push(JSON.stringify({ id: msg.id, result }));
+    },
+    async waitForMessage() { return this._q.shift(); },
+    async close() {}
+  };
+  const client = new BossCdpClient({ endpoint: 'http://127.0.0.1:9224', requestImpl, connectImpl: async () => conn });
+
+  const res = await client.setBrowserWindowState({ state: 'minimized' });
+  assert.equal(res.ok, true);
+  assert.equal(res.windowId, 7);
+  assert.equal(res.windowState, 'minimized');
+  const setBounds = sent.find((s) => s.method === 'Browser.setWindowBounds');
+  assert.ok(setBounds, '应发 Browser.setWindowBounds');
+  assert.equal(setBounds.params.windowId, 7);
+  assert.deepEqual(setBounds.params.bounds, { windowState: 'minimized' });
+});
+
+test('BossCdpClient.setBrowserWindowState 拒绝非法 state', async () => {
+  const client = new BossCdpClient({ endpoint: 'http://127.0.0.1:9224' });
+  await assert.rejects(() => client.setBrowserWindowState({ state: 'wat' }), /invalid_window_state/);
+});
+
+// ── 路由 POST /api/toc/browser/window ──
+async function appWithCdp(stub) {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const app = createApp({
+    pool,
+    config: { bossCdpEndpoint: 'http://127.0.0.1:9223', selfUpgradeEnabled: false, loginSecurity: { ipRateLimitDisabled: true } },
+    services: {
+      createBossCdpClient: stub,
+      licenseService: { validate: () => ({ valid: true }), getFingerprintInfo: () => ({}), getLicenseProof: () => 'x' }
+    }
+  });
+  return { app, pool };
+}
+
+test('POST /api/toc/browser/window show/hide 操作当前账号实例(端点正确,state 映射对)', async () => {
+  const calls = [];
+  const { app, pool } = await appWithCdp(({ endpoint }) => ({
+    setBrowserWindowState: async ({ state }) => { calls.push({ endpoint, state }); return { ok: true, windowId: 1, windowState: state }; }
+  }));
+  try {
+    const res = await request(app).post('/api/toc/browser/window').send({ action: 'show' }).expect(200);
+    assert.equal(res.body.ok, true);
+    assert.equal(res.body.action, 'show');
+    assert.equal(calls[0].state, 'normal');
+    assert.equal(calls[0].endpoint, 'http://127.0.0.1:9223', '应连默认账号的实例端点');
+
+    await request(app).post('/api/toc/browser/window').send({ action: 'hide' }).expect(200);
+    assert.equal(calls[1].state, 'minimized');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('POST /api/toc/browser/window 非法 action → 400', async () => {
+  const { app, pool } = await appWithCdp(() => ({ setBrowserWindowState: async () => ({}) }));
+  try {
+    const res = await request(app).post('/api/toc/browser/window').send({ action: 'wat' }).expect(400);
+    assert.equal(res.body.error, 'invalid_action');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('POST /api/toc/browser/window 账号无浏览器实例 → 404', async () => {
+  let cdpCalled = false;
+  const { app, pool } = await appWithCdp(() => ({ setBrowserWindowState: async () => { cdpCalled = true; return {}; } }));
+  try {
+    // 账号2 无 browser_instances 行
+    await pool.query("insert into boss_accounts (id, display_name, status) values (2, '账号二', 'active')");
+    const res = await request(app)
+      .post('/api/toc/browser/window')
+      .set('X-Boss-Account-Id', '2')
+      .send({ action: 'show' })
+      .expect(404);
+    assert.equal(res.body.error, 'browser_instance_not_found');
+    assert.equal(cdpCalled, false, '无实例时不应触达 CDP');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('POST /api/toc/browser/window 可指定 accountId 控非当前账号(切换栏快捷)', async () => {
+  const calls = [];
+  const { app, pool } = await appWithCdp(({ endpoint }) => ({
+    setBrowserWindowState: async ({ state }) => { calls.push({ endpoint, state }); return { ok: true, windowState: state }; }
+  }));
+  try {
+    await pool.query("insert into boss_accounts (id, display_name, status) values (2, '账号二', 'active')");
+    await pool.query("insert into browser_instances (boss_account_id, cdp_endpoint, debug_port) values (2, 'http://127.0.0.1:9224', 9224)");
+    // 当前(默认头)是账号1,但显式 accountId=2 → 操作账号2的 9224 实例,不动账号1
+    await request(app).post('/api/toc/browser/window').send({ action: 'show', accountId: 2 }).expect(200);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].endpoint, 'http://127.0.0.1:9224');
+    assert.equal(calls[0].state, 'normal');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('POST /api/toc/browser/window 浏览器不可控(CDP 抛错)→ 409 可读错误,不 500', async () => {
+  const { app, pool } = await appWithCdp(() => ({
+    setBrowserWindowState: async () => { throw new Error('boss_no_page_target'); }
+  }));
+  try {
+    const res = await request(app).post('/api/toc/browser/window').send({ action: 'show' }).expect(409);
+    assert.equal(res.body.error, 'browser_window_unavailable');
+  } finally {
+    await pool.end();
+  }
+});

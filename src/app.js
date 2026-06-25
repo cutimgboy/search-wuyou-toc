@@ -90,11 +90,12 @@ async function checkTocChromeLive({ services = {}, config = {}, pool = null, ens
   }
 }
 
-async function ensureTocChromeReadyForAction({ services = {}, config = {}, pool = null, reason = 'manual' } = {}) {
-  const endpoint = config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
+async function ensureTocChromeReadyForAction({ services = {}, config = {}, pool = null, reason = 'manual', endpoint = null, instance = null } = {}) {
+  // 多账号:优先用账号自己的实例端点/profile(login 隔离根本),缺省回退全局 config。
+  const targetEndpoint = endpoint || instance?.cdp_endpoint || config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
   const readiness = createBrowserReadinessService({ services, config, pool });
   if (!readiness?.ensureReady) return null;
-  return readiness.ensureReady({ endpoint, reason, requireBossLogin: false });
+  return readiness.ensureReady({ endpoint: targetEndpoint, instance: instance || undefined, reason, requireBossLogin: false });
 }
 
 

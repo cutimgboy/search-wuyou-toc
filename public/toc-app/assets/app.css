@@ -361,6 +361,210 @@ p  { margin: 0; }
 .icon-btn .icon { width: 16px; height: 16px; }
 .icon-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
+/* ── BOSS account rail — upper-level account scope switcher ────────────── */
+.app.with-boss-rail {
+  grid-template-columns: 72px var(--sidebar-w) minmax(0, 1fr);
+  grid-template-areas:
+    "titlebar titlebar titlebar"
+    "bossrail sidebar main";
+}
+
+.boss-account-rail {
+  grid-area: bossrail;
+  background: color-mix(in srgb, var(--bg-sunken) 82%, var(--surface));
+  border-right: 1px solid var(--border);
+  padding: var(--space-3) var(--space-2) var(--space-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  overflow-y: auto;
+}
+
+/* compact heading — the rail names the scope, but does not compete with nav */
+.boss-rail-heading {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0;
+  font-size: 10px;
+  font-weight: var(--weight-emphasis);
+  color: var(--meta);
+  letter-spacing: 0.02em;
+}
+.boss-rail-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-active);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: var(--weight-emphasis);
+  letter-spacing: 0;
+}
+
+/* account button — compact scope rail; details live in the page header */
+.boss-rail-btn {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+  transition: background-color var(--motion-fast) var(--ease-standard),
+              border-color var(--motion-fast) var(--ease-standard),
+              box-shadow var(--motion-fast) var(--ease-standard),
+              transform var(--motion-instant) var(--ease-standard);
+}
+.boss-rail-btn:hover { background: var(--surface-hover); }
+.boss-rail-btn:active { transform: translateY(0.5px); }
+.boss-rail-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* 招聘号右上角「显示浏览器」眼睛:hover/聚焦显形,点击把该号浏览器置前(不切账号) */
+.boss-rail-eye {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+  opacity: 0;
+  transform: scale(0.85);
+  transition: opacity var(--motion-fast) var(--ease-standard),
+              transform var(--motion-fast) var(--ease-standard),
+              color var(--motion-fast) var(--ease-standard),
+              border-color var(--motion-fast) var(--ease-standard);
+  cursor: pointer;
+}
+.boss-rail-eye .icon { width: 11px; height: 11px; }
+.boss-rail-btn:hover .boss-rail-eye,
+.boss-rail-eye:focus-visible { opacity: 1; transform: scale(1); }
+.boss-rail-eye:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.boss-rail-eye:hover { color: var(--accent-text); border-color: var(--accent); }
+.boss-rail-eye.is-busy { opacity: 1; transform: scale(1); }
+.boss-rail-eye.is-error {
+  opacity: 1;
+  transform: scale(1);
+  color: var(--danger, #e5484d);
+  border-color: var(--danger, #e5484d);
+}
+.boss-rail-btn.is-active {
+  background: var(--accent-weak);
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.boss-rail-btn.is-active::before {
+  content: "";
+  position: absolute;
+  left: -9px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 26px;
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+  background: var(--accent);
+}
+.boss-rail-btn::after {
+  content: "";
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--bg-sunken) 82%, var(--surface));
+  background: var(--meta);
+}
+.boss-rail-btn.is-running::after { background: var(--success-fill); }
+.boss-rail-btn.is-error::after { background: var(--danger-fill); }
+
+.boss-account-rail .boss-rail-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+  font-size: var(--text-base);
+  font-weight: var(--weight-announce);
+  flex-shrink: 0;
+}
+.boss-rail-btn.is-active .boss-rail-avatar { box-shadow: inset 0 0 0 1px rgba(255,255,255,0.55); }
+.boss-rail-btn.is-error .boss-rail-avatar { box-shadow: 0 0 0 2px var(--danger-weak); }
+
+/* keep the semantic copy in DOM for titles/ARIA, but remove list density */
+.boss-rail-copy,
+.boss-rail-row,
+.boss-rail-name,
+.boss-rail-org,
+.boss-rail-jobs,
+.boss-rail-state,
+.boss-dot { display: none; }
+
+.boss-rail-sep { width: 40px; border-top: 1px solid var(--border); margin: var(--space-1) 0; }
+.boss-rail-add { color: var(--muted); }
+.boss-rail-addicon {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+  border: 1px dashed var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--muted);
+  flex-shrink: 0;
+  transition: border-color var(--motion-fast) var(--ease-standard),
+              color var(--motion-fast) var(--ease-standard),
+              background-color var(--motion-fast) var(--ease-standard);
+}
+.boss-rail-add:hover .boss-rail-addicon { border-color: var(--accent); color: var(--accent-text); background: var(--surface); }
+
+/* legacy no-ops — 旧标记若残留也不破版 */
+.boss-rail-count,
+.boss-rail-meta,
+.boss-rail-status,
+.boss-rail-tip { display: none; }
+
+/* 招聘号管理 modal:账号列表(添加 / 移除复用 C 的 accounts + setup boss-login) */
+.boss-account-manage-list { display: flex; flex-direction: column; gap: var(--space-2); }
+.boss-account-manage-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.boss-account-manage-row.is-current { border-color: color-mix(in srgb, var(--accent) 32%, var(--border)); background: var(--accent-weak); }
+.boss-account-manage-row .bam-main { min-width: 0; flex: 1; }
+.boss-account-manage-row .bam-name { font-size: var(--text-base); font-weight: var(--weight-emphasis); color: var(--fg); display: flex; align-items: center; gap: var(--space-2); }
+.boss-account-manage-row .bam-meta { font-size: var(--text-sm); color: var(--muted); margin-top: 2px; }
+.boss-account-manage-row .bam-state-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: var(--meta); flex-shrink: 0;
+}
+.boss-account-manage-row .bam-state-dot.is-running { background: var(--success-fill); }
+.boss-account-manage-row .bam-state-dot.is-error { background: var(--danger-fill); }
+
 /* ── Sidebar ───────────────────────────────────────────────────────────── */
 .sidebar {
   grid-area: sidebar;

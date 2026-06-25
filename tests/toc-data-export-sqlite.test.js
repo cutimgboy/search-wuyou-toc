@@ -100,3 +100,58 @@ test('POST /api/toc/candidates/export-xlsx/save writes a local xlsx without quar
     await fs.rm(exportDir, { recursive: true, force: true });
   }
 });
+
+test('本地导出(无 ids 全量)按 X-Boss-Account-Id 隔离,不导出他账号候选人', async () => {
+  const exportDir = await fs.mkdtemp(path.join(os.tmpdir(), 'toc-export-iso-'));
+  const { app, pool } = await createTocApp({ exportDir });
+  try {
+    // 账号2 + 一名候选人(账号1 已由 harness 灌入「赵六」)
+    await pool.query("insert into boss_accounts (id, display_name) values (2, '账号二')");
+    await pool.query("insert into jobs (id, boss_account_id, job_key, boss_encrypt_job_id, job_name) values (70,2,'boss:jb2','jb2','岗位B')");
+    await pool.query("insert into people (id, boss_account_id, boss_encrypt_geek_id, name) values (70,2,'geek-b2','账号二候选人')");
+    await pool.query("insert into job_candidates (job_id, person_id, lifecycle_status) values (70,70,'greeted')");
+
+    // 带账号2头、无 ids 的全量导出 → 只含账号2候选人
+    const res2 = await request(app)
+      .post('/api/toc/candidates/export-xlsx/save')
+      .set('X-Boss-Account-Id', '2')
+      .send({})
+      .expect(200);
+    assert.equal(res2.body.count, 1);
+    const wb2 = new ExcelJS.Workbook();
+    await wb2.xlsx.load(await fs.readFile(res2.body.path));
+    assert.equal(wb2.worksheets[0].getRow(2).getCell(1).value, '账号二候选人');
+
+    // 默认账号1(无头)无 ids → 只含账号1的赵六(绝不串到账号2)
+    const res1 = await request(app)
+      .post('/api/toc/candidates/export-xlsx/save')
+      .send({})
+      .expect(200);
+    assert.equal(res1.body.count, 1);
+    const wb1 = new ExcelJS.Workbook();
+    await wb1.xlsx.load(await fs.readFile(res1.body.path));
+    assert.equal(wb1.worksheets[0].getRow(2).getCell(1).value, '赵六');
+  } finally {
+    await pool.end();
+    await fs.rm(exportDir, { recursive: true, force: true });
+  }
+});
+
+test('运行详情/事件按账号隔离:凭他账号 runId 访问返回 403', async () => {
+  const { app, pool } = await createTocApp();
+  try {
+    await pool.query("insert into boss_accounts (id, display_name) values (2, '账号二')");
+    await pool.query("insert into jobs (id, boss_account_id, job_key, boss_encrypt_job_id, job_name) values (60,2,'boss:jb','jb','岗位B')");
+    await pool.query("insert into sourcing_runs (id, run_key, boss_account_id, job_id, mode, status) values (900,'rk-acc2',2,60,'source','completed')");
+
+    // 账号1(默认/无头)访问账号2的 run 详情/事件 → 403
+    await request(app).get('/api/runs/900').expect(403);
+    await request(app).get('/api/runs/900/events').expect(403);
+
+    // 账号2自己访问 → 放行
+    await request(app).get('/api/runs/900').set('X-Boss-Account-Id', '2').expect(200);
+    await request(app).get('/api/runs/900/events').set('X-Boss-Account-Id', '2').expect(200);
+  } finally {
+    await pool.end();
+  }
+});

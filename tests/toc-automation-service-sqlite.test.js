@@ -239,7 +239,8 @@ test('TocAutomationService manual source run respects the shared task lock', asy
     await jobs.upsertJobsBatch({
       jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
     });
-    assert.equal(taskLock.tryAcquire({ runId: 'existing-run', jobKey: 'boss:other', taskType: 'source' }), true);
+    // 同账号(boss:1)已有 run 持锁 → 同账号串行,新 source 必须让位抛 task_already_running。
+    assert.equal(taskLock.tryAcquire({ runId: 'existing-run', jobKey: 'boss:other', taskType: 'source', bossAccountId: 1 }), true);
 
     await assert.rejects(
       () => automation.startSourceOnce({ targetCount: 2 }),
@@ -1057,8 +1058,8 @@ test('TocAutomationService plan_tick 撞全局 taskLock 时优雅让位:不起 s
       applicableDays: [true, true, true, true, true, true, true],
       jobs: [{ jobId: 1, allocation: 5, position: 0 }]
     });
-    // 模拟「另一 tick / 未 await 的后台实例」已持有全局锁(根因放大器)
-    assert.equal(taskLock.tryAcquire({ runId: 'other-active-run', jobKey: 'boss:other', taskType: 'source' }), true);
+    // 模拟「另一 tick / 未 await 的后台实例」已持有本账号(boss:1)浏览器锁(根因放大器)
+    assert.equal(taskLock.tryAcquire({ runId: 'other-active-run', jobKey: 'boss:other', taskType: 'source', bossAccountId: 1 }), true);
 
     const blocked = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
     // plan_tick 撞锁 → 优雅让位,绝不起第二条并发 source run、也不抛错
