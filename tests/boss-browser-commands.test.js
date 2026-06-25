@@ -419,6 +419,25 @@ test('selectRecommendJob surfaces unverified selection state instead of assuming
   assert.match(expression, /classList\.contains\('curr'\)/);
 });
 
+test('selectRecommendJob preserves available job inventory on not-found errors', async () => {
+  const available = [{ text: 'LV旗下美妆品牌本部直招岗位', id: 'job-lv' }];
+  const cdpClient = {
+    evaluate: async () => ({
+      type: 'string',
+      value: JSON.stringify({ ok: false, reason: 'boss_recommend_job_not_found', available })
+    })
+  };
+
+  await assert.rejects(
+    () => selectRecommendJob({ cdpClient, targetId: 'target-1', jobName: 'AI设计师', jobId: 'job-ai' }),
+    (error) => {
+      assert.match(error.message, /boss_recommend_job_not_found\|details=/);
+      assert.deepEqual(error.details.available, available);
+      return true;
+    }
+  );
+});
+
 test('clickRecommendPager dispatches a real mouse click at the detected pager center', async () => {
   const cdpCalls = [];
   const cdpClient = {

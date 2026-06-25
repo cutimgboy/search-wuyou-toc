@@ -745,6 +745,53 @@ test('SourceLoopService fails when browser bind fails', async () => {
   assert.equal(agentService.failures.length, 1);
 });
 
+test('SourceLoopService 选岗失败时返回 selectReason 并记录推荐页可选岗位列表', async () => {
+  const bossCliRunner = createMockBossCliRunner();
+  const available = [
+    { text: 'LV旗下美妆品牌本部直招岗位_7dea7c09', id: 'job-lv' }
+  ];
+  bossCliRunner.selectRecommendJob = async (opts) => {
+    bossCliRunner.calls.push({ command: 'selectRecommendJob', ...opts });
+    const details = { available };
+    const err = new Error(`boss_recommend_job_not_found|details=${JSON.stringify(details)}`);
+    err.details = details;
+    throw err;
+  };
+
+  const agentService = createMockAgentService({
+    jobName: 'AI设计师',
+    bossEncryptJobId: 'job-ai',
+    city: '北京',
+    salary: '35-50K',
+    jdText: 'AI设计师岗位描述'
+  });
+  const llmEvaluator = createMockLlmEvaluator();
+
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 5,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 1031, jobKey: 'AI设计师_851a63c2' });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'recommend_job_select_failed');
+  assert.equal(result.selectReason, 'boss_recommend_job_not_found');
+  assert.equal(agentService.failures.length, 1);
+  assert.deepEqual(agentService.failures[0].payload.recommendAvailableJobs, available);
+  assert.equal(agentService.failures[0].payload.jobNotSelectable, true);
+  assert.deepEqual(agentService.failures[0].payload.filterDetails.available, available);
+  const failedEvent = agentService.events.find((event) => event.eventType === 'source_loop_failed');
+  assert.ok(failedEvent);
+  assert.deepEqual(failedEvent.payload.recommendAvailableJobs, available);
+  assert.equal(failedEvent.payload.jobNotSelectable, true);
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'inspectRecommendList'), false);
+});
+
 test('SourceLoopService fails when recommend list is empty', async () => {
   const bossCliRunner = createMockBossCliRunner({
     listResult: { ok: true, total: 0, candidates: [] }

@@ -412,6 +412,7 @@ for (const variant of [
 ]) {
   test(`TocAutomationService SQLite plan tick 不无限重试推荐页选岗失败(job_not_found)的岗位(${variant.name})`, async () => {
     const scriptedSourceCalls = [];
+    const followupCalls = [];
     const sourceLoopService = {
       async run(payload) {
         scriptedSourceCalls.push(payload);
@@ -422,6 +423,12 @@ for (const variant of [
           selectReason: 'boss_recommend_job_not_found',
           stats: { greeted: 0, achievedCount: 0 }
         };
+      }
+    };
+    const followupLoopService = {
+      async run(payload) {
+        followupCalls.push(payload);
+        return { ok: true, stats: {} };
       }
     };
 
@@ -436,6 +443,7 @@ for (const variant of [
         startMinute: 9 * 60,
         endMinute: 11 * 60,
         applicableDays: [true, true, true, true, true, true, true],
+        metadata: { rechatEnabled: true },
         jobs: [{ jobId: 1, allocation: 7, position: 0 }]
       });
 
@@ -450,18 +458,22 @@ for (const variant of [
       const snap = JSON.parse(afterFail.rows[0].snapshot);
       assert.equal(snap.jobs[0].status, 'failed');
       assert.equal(snap.jobs[0].terminalFailure, true);
+      assert.equal(followupCalls.length, 0, '确定性选岗失败不应额外触发 rechat/沟通页切换');
 
-      // 后续多次 tick(模拟 60s ticker)都不得再重试该岗位 —— 根除死循环
+      // 后续多次 tick(模拟 60s ticker)都不得再重试该岗位 —— 根除死循环。
+      // 注意:测试注入了 followupLoopService,slot 完成后的空闲 tick 可能触发周期 inbox_drain;
+      // 这里的关键断言是 source 不再增长,而不是 tick 必须 handled=false。
       for (const minute of ['10:30', '10:45', '10:59']) {
+        const before = scriptedSourceCalls.length;
         const again = await automation.tick(new Date(`2026-06-02T${minute}:00+08:00`));
         if (again.finished) await again.finished;
-        assert.equal(again.handled, false);
-        assert.equal(again.reason, 'slot_already_handled', `${minute} 不应再 resume`);
+        assert.equal(scriptedSourceCalls.length, before, `${minute} 不应再 resume source`);
+        assert.notEqual(again.reason, 'slot_resumed', `${minute} 不应再 resume slot`);
       }
       assert.equal(scriptedSourceCalls.length, 1, '选岗失败的岗位只应尝试一次,不得无限重试');
       const finalRows = await pool.query('select count(*) as c from plan_slot_runs');
       assert.equal(Number(finalRows.rows[0].c), 1);
-    }, { sourceLoopService, ...variant.opts });
+    }, { sourceLoopService, followupLoopService, ...variant.opts });
   });
 }
 

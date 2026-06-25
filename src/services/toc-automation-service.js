@@ -918,6 +918,15 @@ class TocAutomationService {
         return { ok: true, ran: true, authBlocked: true, runId: started.runId };
       }
 
+      // 确定性选岗失败只做本地熔断,不再额外触发 rechat / inbox_drain,避免为了一个
+      // BOSS 下拉里不可选的岗位继续切沟通页、制造新的浏览器状态扰动。
+      if (terminalFailure) {
+        if (this.#isSlotRunSnapshotComplete(merged)) {
+          merged = await this.#commitSlotRunSnapshot(slotRun.id, 'completed', { topPatch: { finishedAt: new Date().toISOString() } });
+        }
+        return { ok: true, ran: true, runId: started.runId, terminalFailure: true, selectReason: result?.selectReason || null };
+      }
+
       // 该岗收尾后,若全 slot 完工则增量标 completed(否则 resume 全过滤后 slot 卡在 running)。
       if (this.#isSlotRunSnapshotComplete(merged)) {
         merged = await this.#commitSlotRunSnapshot(slotRun.id, 'completed', { topPatch: { finishedAt: new Date().toISOString() } });
@@ -1129,6 +1138,11 @@ class TocAutomationService {
           }
           console.warn(`[toc-automation] source auth block hit (${blockReason}); slot_run ${slotRun.id} stopped, automation paused until ${blockedUntil}`);
           break;
+        }
+
+        // 确定性选岗失败只熔断该岗位,不触发 rechat/drain;若还有后续岗位,旧路径继续按顺序推进。
+        if (terminalFailure) {
+          continue;
         }
 
         try {
