@@ -7,6 +7,16 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { detectImageMimeType } = require('../src/services/job-followup-image-store');
 
+// BOSS job/data/list 的 jobStatus 实测码(见 sessions/run-158·160 抓包):
+//   0、1 = 招聘中(开放,直招/代招均可能);3 = 已下线/关闭。
+// 历史实现把"非 0 一律 closed",会把开放中的 jobStatus=1(典型:代招职位,如「销售专员」)误判已关闭,
+// 导致助手停止为在招职位找人。改为:仅已知的关闭码标 closed,其余(0/1 开放 + 未知码)按开放(fail-open)
+// —— 错判开放只浪费配额(BOSS 平台会拦),错判关闭会漏招,后者危害更大。原始码随 jobStatus 一并透出。
+const CLOSED_BOSS_JOB_STATUS = new Set([3]);
+function normalizeBossJobStatus(jobStatus) {
+  return CLOSED_BOSS_JOB_STATUS.has(Number(jobStatus)) ? 'closed' : 'online';
+}
+
 async function executeCli(
   argv,
   {
@@ -178,7 +188,8 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
         jobTypeName: job.jobTypeName || '',
         addressShowText: job.addressShowText || '',
         city: job.locationName || '',
-        status: Number(job.jobStatus) === 0 ? 'online' : 'closed',
+        status: normalizeBossJobStatus(job.jobStatus),
+        jobStatus: Number(job.jobStatus), // 透出 BOSS 原始码,便于后续精确扩展/诊断
         encryptJobId: job.encryptId || ''
       }))
     };

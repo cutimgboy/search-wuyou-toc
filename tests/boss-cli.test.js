@@ -248,6 +248,38 @@ test('joblist reads all jobs through data/list API using the bound target', asyn
   assert.equal(payload.jobs[0].encryptJobId, 'enc-job-1');
 });
 
+test('joblist 把 jobStatus 0/1 视为开放、3 视为关闭(修复开放中职位被误判已关闭)', async () => {
+  const stdout = createWritable();
+  const result = await executeCli(['joblist', '--run-id', '7'], {
+    stdout,
+    env: { DATABASE_URL: 'postgresql://example', AGENT_TOKEN: 'token', NANOBOT_CONFIG_PATH: '/tmp/nanobot.json' },
+    dependencies: {
+      sessionStore: { loadSession: async () => ({ runId: '7', targetId: 'boss-1', epoch: 2 }) },
+      browserCommands: {
+        bossFetch: async () => ({
+          zpData: {
+            hasMore: false,
+            data: [
+              { jobName: '面点师', jobStatus: 0, encryptId: 'enc-0' },
+              { jobName: '销售专员', jobStatus: 1, encryptId: 'enc-1' }, // 实测:代招开放中
+              { jobName: '面点师旧', jobStatus: 3, encryptId: 'enc-3' }  // 实测:已下线副本
+            ]
+          }
+        })
+      }
+    }
+  });
+  const payload = JSON.parse(stdout.output);
+  assert.equal(result.exitCode, 0);
+  const byId = Object.fromEntries(payload.jobs.map((j) => [j.encryptJobId, j]));
+  assert.equal(byId['enc-0'].status, 'online', 'jobStatus 0 = 开放');
+  assert.equal(byId['enc-1'].status, 'online', 'jobStatus 1 = 开放(销售专员,不应被判已关闭)');
+  assert.equal(byId['enc-3'].status, 'closed', 'jobStatus 3 = 已下线/关闭');
+  // 原始码透出,便于后续诊断/扩展
+  assert.equal(byId['enc-1'].jobStatus, 1);
+  assert.equal(byId['enc-3'].jobStatus, 3);
+});
+
 test('joblist prefers BOSS salaryDesc/degreeName display text over raw codes', async () => {
   const stdout = createWritable();
 
