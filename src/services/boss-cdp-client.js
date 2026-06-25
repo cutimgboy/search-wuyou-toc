@@ -10,7 +10,6 @@ class BossCdpClient {
     this.requestImpl = requestImpl;
     this.connectImpl = connectImpl;
     this.nextMessageId = 1;
-    this._lastPointer = null;
   }
 
   _alignWsUrl(wsUrl) {
@@ -211,81 +210,6 @@ class BossCdpClient {
       } finally {
         if (timeoutHandle) clearTimeout(timeoutHandle);
       }
-    }
-  }
-
-  _mouseTrajectoryEnabled(override) {
-    if (override === true) return true;
-    return process.env.BOSS_MOUSE_TRAJECTORY === '1';
-  }
-
-  _buildMouseTrajectory(fromX, fromY, toX, toY) {
-    const dx = toX - fromX;
-    const dy = toY - fromY;
-    const dist = Math.hypot(dx, dy);
-    const steps = Math.max(6, Math.min(14, Math.round(6 + dist / 60 + Math.random() * 3)));
-    const rnd = (a, b) => a + Math.random() * (b - a);
-    const len = dist || 1;
-    const nx = -dy / len;
-    const ny = dx / len;
-    const bow1 = (rnd(0.08, 0.22) * dist + rnd(2, 10)) * (Math.random() < 0.5 ? -1 : 1);
-    const bow2 = (rnd(0.08, 0.22) * dist + rnd(2, 10)) * (Math.random() < 0.5 ? -1 : 1);
-    const t1 = rnd(0.20, 0.40);
-    const t2 = rnd(0.60, 0.80);
-    const p1x = fromX + dx * t1 + nx * bow1;
-    const p1y = fromY + dy * t1 + ny * bow1;
-    const p2x = fromX + dx * t2 + nx * bow2;
-    const p2y = fromY + dy * t2 + ny * bow2;
-    const ease = (u) => (u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2);
-    const bezier = (t, a, b, c, d) => {
-      const mt = 1 - t;
-      return mt * mt * mt * a + 3 * mt * mt * t * b + 3 * mt * t * t * c + t * t * t * d;
-    };
-    const points = [];
-    for (let i = 1; i <= steps; i++) {
-      const t = ease(i / steps);
-      let px = bezier(t, fromX, p1x, p2x, toX);
-      let py = bezier(t, fromY, p1y, p2y, toY);
-      if (i < steps) {
-        px += Math.random() * 1.2 - 0.6;
-        py += Math.random() * 1.2 - 0.6;
-      } else {
-        px = toX;
-        py = toY;
-      }
-      points.push({ x: px, y: py });
-    }
-    return points;
-  }
-
-  async _emitMouseTrajectory(emitFn, toX, toY, { trajectory, pointerKey = 'default' } = {}) {
-    if (!this._mouseTrajectoryEnabled(trajectory)) {
-      this._lastPointer = { key: pointerKey, x: toX, y: toY };
-      return;
-    }
-
-    try {
-      let start = (this._lastPointer
-        && this._lastPointer.key === pointerKey
-        && Number.isFinite(this._lastPointer.x)
-        && Number.isFinite(this._lastPointer.y))
-        ? this._lastPointer
-        : null;
-      if (!start) {
-        const angle = Math.random() * Math.PI * 2;
-        const radius = 40 + Math.random() * 120;
-        start = { x: toX + Math.cos(angle) * radius, y: toY + Math.sin(angle) * radius };
-      }
-
-      const points = this._buildMouseTrajectory(start.x, start.y, toX, toY);
-      for (const point of points) {
-        await emitFn(point.x, point.y);
-        await new Promise((resolve) => setTimeout(resolve, 6 + Math.floor(Math.random() * 12)));
-      }
-    } catch {
-      // best-effort: failed trajectory must not prevent the click itself.
-    } finally {
-      this._lastPointer = { key: pointerKey, x: toX, y: toY };
     }
   }
 
@@ -522,25 +446,13 @@ class BossCdpClient {
     });
   }
 
-  async dispatchMouseClick({ targetId, x, y, urlPrefix, trajectory } = {}) {
+  async dispatchMouseClick({ targetId, x, y, urlPrefix } = {}) {
     const normalizedX = Number(x);
     const normalizedY = Number(y);
 
     if (!Number.isFinite(normalizedX) || !Number.isFinite(normalizedY)) {
       throw new Error('boss_mouse_coordinates_required');
     }
-
-    await this._emitMouseTrajectory(
-      (mx, my) => this.sendCommand({
-        targetId,
-        urlPrefix,
-        method: 'Input.dispatchMouseEvent',
-        params: { type: 'mouseMoved', x: mx, y: my, button: 'none' }
-      }),
-      normalizedX,
-      normalizedY,
-      { trajectory, pointerKey: targetId || 'boss-default' }
-    );
 
     await this.sendCommand({
       targetId,

@@ -289,48 +289,6 @@ test('BossCdpClient dispatchMouseClick emits moved, pressed, and released events
   assert.ok(Math.abs(sentMessages[2].params.y - 200) <= 1);
 });
 
-test('BossCdpClient dispatchMouseClick can opt into a movement trajectory before pressing', async () => {
-  const sentMessages = [];
-  const replies = [];
-  const client = new BossCdpClient({
-    endpoint: 'http://127.0.0.1:9222',
-    requestImpl: async () => ({
-      ok: true,
-      json: async () => ([
-        {
-          id: 'boss-1',
-          type: 'page',
-          url: 'https://www.zhipin.com/web/chat/recommend',
-          title: 'BOSS直聘',
-          webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/boss-1'
-        }
-      ])
-    }),
-    connectImpl: async () => ({
-      async send(message) {
-        const parsed = JSON.parse(message);
-        sentMessages.push(parsed);
-        replies.push(JSON.stringify({ id: parsed.id, result: {} }));
-      },
-      async waitForMessage() {
-        return replies.shift();
-      },
-      async close() {}
-    })
-  });
-
-  await client.dispatchMouseClick({ targetId: 'boss-1', x: 100, y: 200, trajectory: true });
-
-  const types = sentMessages.map((m) => m.params.type);
-  const pressedIdx = types.indexOf('mousePressed');
-  const movedBeforePress = types.slice(0, pressedIdx).filter((t) => t === 'mouseMoved');
-
-  assert.ok(movedBeforePress.length > 1, 'expected opt-in trajectory steps before press');
-  assert.equal(sentMessages[pressedIdx].params.x, 100);
-  assert.equal(sentMessages[pressedIdx].params.y, 200);
-  assert.equal(types.at(-1), 'mouseReleased');
-});
-
 function makeWheelClient(sentMessages) {
   const replies = [];
   return new BossCdpClient({
