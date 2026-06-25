@@ -12,6 +12,29 @@
   let homeRunRefreshInFlight = false;
   let logsRunRefreshTimer = null;
   let logsRunRefreshInFlight = false;
+  const CANDIDATE_FILTER_STORAGE_KEY = 'tocCandidateListFilters';
+  const CANDIDATE_STAGE_VALUES = ['all', 'today', 'replied', 'resume', 'phone', 'wechat'];
+  const CANDIDATE_MODE_VALUES = ['lookup', 'data'];
+  const CANDIDATE_DATA_STATUS_VALUES = ['all', 'greeted', 'responded', 'resume_requested', 'resume_received', 'resume_downloaded'];
+  const CANDIDATE_DATA_RESUME_VALUES = ['all', 'not_requested', 'requested', 'received', 'downloaded'];
+  const CANDIDATE_DATA_COLLECT_VALUES = ['all', 'collected', 'not_collected'];
+  const CANDIDATE_DATA_DATE_FIELD_VALUES = ['last_activity', 'created_at', 'resume_received_at'];
+  const CANDIDATE_PAGE_SIZE_VALUES = [20, 50, 100];
+  const CANDIDATE_FILTER_PARAM_MAP = [
+    ['jobKey', 'jobKey'],
+    ['keyword', 'keyword'],
+    ['stage', 'stage'],
+    ['mode', 'mode'],
+    ['dataStatus', 'dataStatus'],
+    ['dataResume', 'dataResume'],
+    ['dataPhone', 'dataPhone'],
+    ['dataWechat', 'dataWechat'],
+    ['dataDateField', 'dataDateField'],
+    ['dataDateFrom', 'dataDateFrom'],
+    ['dataDateTo', 'dataDateTo'],
+    ['page', 'currentPage'],
+    ['pageSize', 'pageSize']
+  ];
 
   function html(value) {
     return String(value ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
@@ -373,8 +396,157 @@
     return [age, row.education, row.school, row.experience].filter(Boolean).join(' · ') || (row.city || '资料待同步');
   }
 
+  function defaultCandidateFilterState() {
+    return {
+      stage: 'all',
+      jobKey: 'all',
+      keyword: '',
+      mode: 'lookup',
+      dataStatus: 'all',
+      dataResume: 'all',
+      dataPhone: 'all',
+      dataWechat: 'all',
+      dataDateField: 'last_activity',
+      dataDateFrom: '',
+      dataDateTo: '',
+      currentPage: 1,
+      pageSize: 20
+    };
+  }
+
+  function pickCandidateFilterValue(value, allowed, fallback) {
+    const normalized = String(value || '').trim();
+    return allowed.includes(normalized) ? normalized : fallback;
+  }
+
+  function normalizeCandidateDateInput(value) {
+    const normalized = String(value || '').trim();
+    return /^\d{4}-\d{2}-\d{2}$/.test(normalized) ? normalized : '';
+  }
+
+  function sanitizeCandidateFilterState(source = {}) {
+    const defaults = defaultCandidateFilterState();
+    const pageSize = Number(source.pageSize);
+    const currentPage = Number(source.currentPage);
+    return {
+      stage: pickCandidateFilterValue(source.stage, CANDIDATE_STAGE_VALUES, defaults.stage),
+      jobKey: String(source.jobKey || defaults.jobKey).trim() || defaults.jobKey,
+      keyword: String(source.keyword || '').trim(),
+      mode: pickCandidateFilterValue(source.mode, CANDIDATE_MODE_VALUES, defaults.mode),
+      dataStatus: pickCandidateFilterValue(source.dataStatus, CANDIDATE_DATA_STATUS_VALUES, defaults.dataStatus),
+      dataResume: pickCandidateFilterValue(source.dataResume, CANDIDATE_DATA_RESUME_VALUES, defaults.dataResume),
+      dataPhone: pickCandidateFilterValue(source.dataPhone, CANDIDATE_DATA_COLLECT_VALUES, defaults.dataPhone),
+      dataWechat: pickCandidateFilterValue(source.dataWechat, CANDIDATE_DATA_COLLECT_VALUES, defaults.dataWechat),
+      dataDateField: pickCandidateFilterValue(source.dataDateField, CANDIDATE_DATA_DATE_FIELD_VALUES, defaults.dataDateField),
+      dataDateFrom: normalizeCandidateDateInput(source.dataDateFrom),
+      dataDateTo: normalizeCandidateDateInput(source.dataDateTo),
+      currentPage: Number.isFinite(currentPage) && currentPage > 0 ? Math.floor(currentPage) : defaults.currentPage,
+      pageSize: CANDIDATE_PAGE_SIZE_VALUES.includes(pageSize) ? pageSize : defaults.pageSize
+    };
+  }
+
+  function serializeCandidateFilterState(state = candidateState()) {
+    return sanitizeCandidateFilterState(state);
+  }
+
+  function candidateFilterStateFromParams(params) {
+    const source = {};
+    CANDIDATE_FILTER_PARAM_MAP.forEach(([paramKey, stateKey]) => {
+      if (params.has(paramKey)) source[stateKey] = params.get(paramKey);
+    });
+    return sanitizeCandidateFilterState(source);
+  }
+
+  function hasCandidateFilterParams(search = location.search) {
+    const params = new URLSearchParams(search || '');
+    return CANDIDATE_FILTER_PARAM_MAP.some(([paramKey]) => params.has(paramKey));
+  }
+
+  function readCandidateFilterCache() {
+    try {
+      const raw = window.sessionStorage?.getItem(CANDIDATE_FILTER_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? sanitizeCandidateFilterState(parsed) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeCandidateFilterCache(state = candidateState()) {
+    try {
+      window.sessionStorage?.setItem(CANDIDATE_FILTER_STORAGE_KEY, JSON.stringify(serializeCandidateFilterState(state)));
+    } catch { /* ignore storage failures */ }
+  }
+
+  function restoreCandidateFilterState() {
+    if (hasCandidateFilterParams(location.search)) {
+      return candidateFilterStateFromParams(new URLSearchParams(location.search));
+    }
+    return readCandidateFilterCache() || defaultCandidateFilterState();
+  }
+
+  function candidateFilterQuery(state = candidateState()) {
+    const current = serializeCandidateFilterState(state);
+    const defaults = defaultCandidateFilterState();
+    const params = new URLSearchParams();
+    CANDIDATE_FILTER_PARAM_MAP.forEach(([paramKey, stateKey]) => {
+      const value = current[stateKey];
+      const defaultValue = defaults[stateKey];
+      if (String(value ?? '') !== String(defaultValue ?? '')) params.set(paramKey, String(value));
+    });
+    return params.toString();
+  }
+
+  function candidateListReturnUrl(state = candidateState()) {
+    const query = candidateFilterQuery(state);
+    return `candidates.html${query ? `?${query}` : ''}`;
+  }
+
+  function syncCandidateFilterState({ replaceUrl = page === 'candidates' } = {}) {
+    const state = candidateState();
+    writeCandidateFilterCache(state);
+    if (!replaceUrl || page !== 'candidates') return;
+    const query = candidateFilterQuery(state);
+    const nextUrl = `${location.pathname}${query ? `?${query}` : ''}`;
+    const currentUrl = `${location.pathname}${location.search}`;
+    if (nextUrl !== currentUrl && window.history?.replaceState) {
+      window.history.replaceState(null, '', nextUrl);
+    }
+  }
+
+  function sanitizeCandidateReturnUrl(raw) {
+    const fallback = 'candidates.html';
+    const value = String(raw || '').trim();
+    if (!value) return fallback;
+    try {
+      const url = new URL(value, location.href);
+      if (url.origin !== location.origin || !url.pathname.endsWith('/candidates.html')) return fallback;
+      return `candidates.html${url.search || ''}`;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function currentCandidateReturnUrl() {
+    return sanitizeCandidateReturnUrl(new URLSearchParams(location.search).get('return'));
+  }
+
+  function candidateDetailReturnSuffix() {
+    const returnUrl = currentCandidateReturnUrl();
+    return returnUrl === 'candidates.html' ? '' : `&return=${encodeURIComponent(returnUrl)}`;
+  }
+
+  function hydrateCandidateReturnLink() {
+    if (!location.pathname.endsWith('candidate-detail.html')) return;
+    const href = currentCandidateReturnUrl();
+    $$('.back-link[href="candidates.html"]').forEach((link) => {
+      link.setAttribute('href', href);
+    });
+  }
+
   function candidateHref(row) {
-    return `candidate-detail.html?id=${encodeURIComponent(row.id || row.candidate_id)}`;
+    return `candidate-detail.html?id=${encodeURIComponent(row.id || row.candidate_id)}&return=${encodeURIComponent(candidateListReturnUrl())}`;
   }
 
   async function hydrateAuth() {
@@ -1672,13 +1844,7 @@
     state.items = items;
     state.jobs = jobItems;
     state.total = candidates.total ?? items.length;
-    const params = new URLSearchParams(location.search);
-    state.jobKey = params.get('jobKey') || state.jobKey || 'all';
-    state.keyword = params.get('keyword') || state.keyword || '';
-    state.stage = ['all', 'today', 'replied', 'resume', 'phone', 'wechat'].includes(params.get('stage')) ? params.get('stage') : (state.stage || 'all');
-
-    const search = $('#candidate-search');
-    if (search) search.value = state.keyword || '';
+    Object.assign(state, restoreCandidateFilterState());
 
     const select = $('#job-filter');
     if (select) {
@@ -1686,6 +1852,7 @@
       select.value = jobItems.some((job) => job.job_key === state.jobKey) ? state.jobKey : 'all';
       state.jobKey = select.value;
     }
+    applyCandidateFilterControls();
 
     updateNavCounts({ jobs: jobItems.length, candidates: state.total });
     try {
@@ -1703,10 +1870,30 @@
       window.__tocCandidateState = { items: [], jobs: [], total: 0, stage: 'all', jobKey: 'all', keyword: '', mode: 'lookup', dataStatus: 'all', dataResume: 'all', dataPhone: 'all', dataWechat: 'all', dataDateField: 'last_activity', dataDateFrom: '', dataDateTo: '', selected: new Set(), openAi: new Set(), currentPage: 1, pageSize: 20, downloadLastFocus: null };
     }
     window.__tocCandidateState.currentPage = Math.max(1, Number(window.__tocCandidateState.currentPage) || 1);
-    window.__tocCandidateState.pageSize = [20, 50, 100].includes(Number(window.__tocCandidateState.pageSize)) ? Number(window.__tocCandidateState.pageSize) : 20;
+    window.__tocCandidateState.pageSize = CANDIDATE_PAGE_SIZE_VALUES.includes(Number(window.__tocCandidateState.pageSize)) ? Number(window.__tocCandidateState.pageSize) : 20;
     if (!(window.__tocCandidateState.selected instanceof Set)) window.__tocCandidateState.selected = new Set(window.__tocCandidateState.selected || []);
     if (!(window.__tocCandidateState.openAi instanceof Set)) window.__tocCandidateState.openAi = new Set(window.__tocCandidateState.openAi || []);
     return window.__tocCandidateState;
+  }
+
+  function applyCandidateFilterControls() {
+    const state = candidateState();
+    const search = $('#candidate-search');
+    if (search && search.value !== state.keyword) search.value = state.keyword || '';
+    const select = $('#job-filter');
+    if (select && select.value !== state.jobKey) select.value = state.jobKey || 'all';
+    [
+      ['#data-status-filter', 'dataStatus'],
+      ['#data-resume-filter', 'dataResume'],
+      ['#data-phone-filter', 'dataPhone'],
+      ['#data-wechat-filter', 'dataWechat'],
+      ['#data-date-field', 'dataDateField'],
+      ['#data-date-from', 'dataDateFrom'],
+      ['#data-date-to', 'dataDateTo']
+    ].forEach(([selector, key]) => {
+      const el = $(selector);
+      if (el && el.value !== String(state[key] || '')) el.value = state[key] || '';
+    });
   }
 
   function candidateHasResume(candidate) {
@@ -2128,6 +2315,7 @@
     }
     renderCandidatePager(rows, pageItems.length);
     updateCandidateBulk();
+    syncCandidateFilterState();
   }
 
   function updateCandidateBulk() {
@@ -2231,14 +2419,12 @@
         state.dataResume = 'all';
         state.dataPhone = 'all';
         state.dataWechat = 'all';
+        state.dataDateField = 'last_activity';
         state.dataDateFrom = '';
         state.dataDateTo = '';
         state.currentPage = 1;
         state.openAi.clear();
-        const select = $('#job-filter');
-        if (select) select.value = 'all';
-        const search = $('#candidate-search');
-        if (search) search.value = '';
+        applyCandidateFilterControls();
         renderCandidateViews();
       }, { capture: true });
       document.addEventListener('change', (event) => {
@@ -2550,6 +2736,7 @@
 
   async function hydrateCandidateDetail() {
     if (!location.pathname.endsWith('candidate-detail.html')) return;
+    hydrateCandidateReturnLink();
     const id = new URLSearchParams(location.search).get('id');
     if (!id) return;
     const detail = await api(`/api/candidates/${encodeURIComponent(id)}`);
@@ -2989,7 +3176,7 @@
     function go(delta) {
       const target = index >= 0 ? items[index + delta] : null;
       if (!target?.id) return;
-      location.href = `candidate-detail.html?id=${encodeURIComponent(target.id)}`;
+      location.href = `candidate-detail.html?id=${encodeURIComponent(target.id)}${candidateDetailReturnSuffix()}`;
     }
 
     if (prev && !prev.dataset.tocPagerBound) {

@@ -565,6 +565,23 @@ test('TOC candidates filters and data export mode render from real backend candi
   assert.ok(candidatesSection.includes('capture: true'));
 });
 
+test('TOC candidates preserve list filters through candidate detail navigation', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const candidatesSection = apiScript.slice(apiScript.indexOf('function defaultCandidateFilterState'), apiScript.indexOf('function selectedCandidateIds'));
+  const detailSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidateDetail'), apiScript.indexOf('function hydrateOnboarding'));
+
+  assert.ok(apiScript.includes("const CANDIDATE_FILTER_STORAGE_KEY = 'tocCandidateListFilters'"));
+  assert.ok(candidatesSection.includes('Object.assign(state, restoreCandidateFilterState());'));
+  assert.ok(candidatesSection.includes('window.sessionStorage?.getItem(CANDIDATE_FILTER_STORAGE_KEY)'));
+  assert.ok(candidatesSection.includes('window.sessionStorage?.setItem(CANDIDATE_FILTER_STORAGE_KEY'));
+  assert.ok(candidatesSection.includes('window.history.replaceState(null, \'\', nextUrl);'));
+  assert.ok(candidatesSection.includes('applyCandidateFilterControls();'));
+  assert.ok(candidatesSection.includes('candidate-detail.html?id=${encodeURIComponent(row.id || row.candidate_id)}&return=${encodeURIComponent(candidateListReturnUrl())}'));
+  assert.ok(detailSection.includes('hydrateCandidateReturnLink();'));
+  assert.ok(apiScript.includes("link.setAttribute('href', href);"));
+  assert.ok(apiScript.includes('candidateDetailReturnSuffix()'));
+});
+
 test('TOC candidates data table displays 主搜/主投 candidate source from backend fields', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const candidatesSection = apiScript.slice(apiScript.indexOf('async function hydrateCandidates'), apiScript.indexOf('function selectedCandidateIds'));
@@ -973,7 +990,7 @@ test('TOC candidate detail pager navigates through real candidate ids', () => {
   assert.ok(detailSection.includes("'#prevCandBtn'"));
   assert.ok(detailSection.includes("'#nextCandBtn'"));
   assert.ok(detailSection.includes("'#candPos'"));
-  assert.ok(detailSection.includes('location.href = `candidate-detail.html?id=${encodeURIComponent(target.id)}`'));
+  assert.ok(detailSection.includes('location.href = `candidate-detail.html?id=${encodeURIComponent(target.id)}${candidateDetailReturnSuffix()}`'));
   assert.ok(detailSection.includes('event.stopImmediatePropagation();'));
   assert.ok(detailSection.includes('capture: true'));
 });
