@@ -285,7 +285,7 @@ async function probeBrowserOnline(endpoint, fetchCdp) {
 
 async function listTocAccounts(pool, fetchCdp) {
   const accountsResult = await pool.query(
-    `select a.id, a.boss_login_name, a.display_name, a.status, a.auth_state,
+    `select a.id, a.boss_login_name, a.display_name, a.status, a.auth_state, a.auth_reason,
             a.pause_state, a.view_mode, a.consent_accepted_at, a.last_login_at,
             bi.cdp_endpoint, bi.status as browser_status, bi.current_run_id
        from boss_accounts a
@@ -310,6 +310,7 @@ async function listTocAccounts(pool, fetchCdp) {
       displayName: row.display_name || null,
       status: row.status,
       authState: row.auth_state,
+      authReason: row.auth_reason || null,
       pauseState: row.pause_state,
       viewMode: row.view_mode,
       consentAcceptedAt: row.consent_accepted_at || null,

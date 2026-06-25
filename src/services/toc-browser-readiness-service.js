@@ -237,7 +237,39 @@ class TocBrowserReadinessService {
   async #persistBossAuth(loginStatus, endpoint = null) {
     if (!this.pool?.query || !loginStatus) return;
     const accountId = await this.#resolveAccountIdByEndpoint(endpoint || this.getEndpoint());
+    const liveIdentity = loginStatus.loggedIn ? (loginStatus.displayName || null) : null;
     try {
+      // ── 身份漂移守卫 ─────────────────────────────────────────────────
+      // 该实例 profile 里登录的 BOSS 身份,与本账号绑定(finish)时记录的 bound_identity 不一致,
+      // 说明用户在浏览器里退出换登了另一个 BOSS。绝不把新身份/数据洗到旧账号名下:
+      // 标 login_required + boss_identity_changed,自动化随之暂停(tick 仅跑 auth_state='active'),
+      // 由用户重登正确账号(finish 刷新 bound_identity)或移除重加恢复。
+      // 仅在两边身份都读到、且账号已正式绑定(active + 有 bound_identity)时触发,避免误杀。
+      if (liveIdentity) {
+        const acc = (await this.pool.query(
+          'select status, bound_identity from boss_accounts where id = $1 limit 1',
+          [accountId]
+        )).rows[0];
+        const bound = acc?.bound_identity ? String(acc.bound_identity).trim().toLowerCase() : '';
+        const live = String(liveIdentity).trim().toLowerCase();
+        if (acc?.status === 'active' && bound && bound !== live) {
+          await this.pool.query(
+            `update boss_accounts
+                set auth_state = 'login_required',
+                    auth_reason = 'boss_identity_changed',
+                    auth_evidence = $2,
+                    updated_at = current_timestamp
+              where id = $1`,
+            [accountId, {
+              reason: 'boss_identity_changed',
+              expected: acc.bound_identity,
+              actual: liveIdentity,
+              at: new Date().toISOString()
+            }]
+          );
+          return;
+        }
+      }
       await this.pool.query(
         `update boss_accounts
             set auth_state = $1,

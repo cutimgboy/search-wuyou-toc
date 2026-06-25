@@ -45,6 +45,7 @@ create table if not exists boss_accounts (
   pip_upserting_started_at text,
   last_login_at text,
   consent_accepted_at text,
+  bound_identity text,
   created_at text not null default current_timestamp,
   updated_at text not null default current_timestamp,
   check (json_valid(auth_evidence))
@@ -493,6 +494,7 @@ async function migrateMultiAccountSchema(pool) {
   await ensureColumn(pool, 'boss_recruit_snapshots', 'boss_account_id', 'integer not null default 1');
   await ensureColumn(pool, 'followup_image_sends', 'boss_account_id', 'integer not null default 1');
   await ensureColumn(pool, 'boss_accounts', 'consent_accepted_at', 'text');
+  await ensureColumn(pool, 'boss_accounts', 'bound_identity', 'text');
 
   const rebuilds = await detectMultiAccountRebuilds(pool);
   if (rebuilds.length > 0) {

@@ -5474,6 +5474,8 @@
   function bossAccountStateLabel(acc) {
     if (!acc) return '';
     if (acc.running) return '在跑';
+    // 身份漂移:该浏览器里登录了与绑定时不同的 BOSS 账号,自动化已暂停,需重登正确账号。
+    if (acc.authReason === 'boss_identity_changed') return '登录了其它账号';
     if (acc.authState && acc.authState !== 'active') return '需登录';
     return '空闲';
   }

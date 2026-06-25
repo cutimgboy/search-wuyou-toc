@@ -249,12 +249,15 @@ module.exports = function createSetupRouter({
                 auth_state = 'active',
                 auth_reason = null,
                 auth_evidence = $4,
+                bound_identity = coalesce($5, bound_identity),
                 consent_accepted_at = coalesce(consent_accepted_at, current_timestamp),
                 last_login_at = current_timestamp,
                 updated_at = current_timestamp
           where id = $1
           returning *`,
-        [accountId, req.body?.bossLoginName || null, req.body?.displayName || null, loginStatus]
+        // bound_identity = 绑定那一刻活体页面读到的 BOSS 身份,作身份漂移守卫的基准;
+        // 重登(纠正/换号)时若能读到新身份则刷新为当前身份,读不到则保留旧基准。
+        [accountId, req.body?.bossLoginName || null, req.body?.displayName || null, loginStatus, loginStatus.displayName || null]
       );
       await pool.query(
         `update browser_instances
