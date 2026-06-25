@@ -38,6 +38,10 @@ function nextLocalDayStartIso(reference) {
   return d.toISOString();
 }
 
+function runKeyNonce() {
+  return Math.random().toString(36).slice(2, 10);
+}
+
 class TocAutomationService {
   constructor({
     pool,
@@ -258,7 +262,7 @@ class TocAutomationService {
     // 此处不再 per-entry 加锁(TaskLock 非可重入,重复 acquire 会自死锁)。findActiveRun 预检(上方)保留。
     await this.#ensureBrowserReady('source', accountId);
     return this.launcher.start({
-      runKey: `source:${job.job_key}:${this.nowProvider().toISOString()}`,
+      runKey: `source:boss:${accountId}:${job.job_key}:${this.nowProvider().toISOString()}:${runKeyNonce()}`,
       jobKey: job.job_key,
       mode: 'source',
       planSlotRunId,
@@ -348,7 +352,7 @@ class TocAutomationService {
 
     await this.#ensureBrowserReady(mode, accountId);
     return this.launcher.start({
-      runKey: `${mode}:${job.job_key}:${this.nowProvider().toISOString()}`,
+      runKey: `${mode}:boss:${accountId}:${job.job_key}:${this.nowProvider().toISOString()}:${runKeyNonce()}`,
       jobKey: job.job_key,
       mode,
       planSlotRunId,

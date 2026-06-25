@@ -2107,6 +2107,10 @@ test('AgentService recordAction scopes candidate lookup by jobKey when candidate
           return { rows: [], rowCount: 1 };
         }
 
+        if (sql.includes('select boss_account_id') && sql.includes('from sourcing_runs')) {
+          return { rows: [{ boss_account_id: 1 }], rowCount: 1 };
+        }
+
         throw new Error(`Unexpected query: ${sql}`);
       }
     }
@@ -2129,7 +2133,7 @@ test('AgentService recordAction scopes candidate lookup by jobKey when candidate
     sql.includes('join jobs j on j.id = jc.job_id')
   );
   assert.ok(lookupQuery);
-  assert.deepEqual(lookupQuery.params, ['geek-1', '健康顾问_B0047007']);
+  assert.deepEqual(lookupQuery.params, ['geek-1', '健康顾问_B0047007', 1]);
 });
 
 test('AgentService recordAction marks greet_sent candidates as greeted and generates an event id when omitted', async () => {
@@ -2163,6 +2167,10 @@ test('AgentService recordAction marks greet_sent candidates as greeted and gener
 
         if (sql.includes('insert into sourcing_run_events')) {
           return { rows: [], rowCount: 1 };
+        }
+
+        if (sql.includes('select boss_account_id') && sql.includes('from sourcing_runs')) {
+          return { rows: [{ boss_account_id: 1 }], rowCount: 1 };
         }
 
         throw new Error(`Unexpected query: ${sql}`);
@@ -2203,7 +2211,7 @@ test('AgentService recordMessage uses explicit candidateId when provided', async
       async query(sql, params = []) {
         queryCalls.push({ sql, params });
 
-        if (sql.includes('from job_candidates') && sql.includes('where id = $1')) {
+        if (sql.includes('from job_candidates') && (sql.includes('where id = $1') || sql.includes('where jc.id = $1'))) {
           return {
             rows: [{
               id: 88,
@@ -2229,6 +2237,10 @@ test('AgentService recordMessage uses explicit candidateId when provided', async
 
         if (sql.includes('insert into sourcing_run_events')) {
           return { rows: [], rowCount: 1 };
+        }
+
+        if (sql.includes('select boss_account_id') && sql.includes('from sourcing_runs')) {
+          return { rows: [{ boss_account_id: 1 }], rowCount: 1 };
         }
 
         throw new Error(`Unexpected query: ${sql}`);
@@ -2262,7 +2274,7 @@ test('AgentService recordMessage generates a fallback bossMessageId when omitted
       async query(sql, params = []) {
         queryCalls.push({ sql, params });
 
-        if (sql.includes('from job_candidates') && sql.includes('where id = $1')) {
+        if (sql.includes('from job_candidates') && (sql.includes('where id = $1') || sql.includes('where jc.id = $1'))) {
           return {
             rows: [{
               id: 88,
@@ -2284,6 +2296,10 @@ test('AgentService recordMessage generates a fallback bossMessageId when omitted
 
         if (sql.includes('insert into sourcing_run_events')) {
           return { rows: [], rowCount: 1 };
+        }
+
+        if (sql.includes('select boss_account_id') && sql.includes('from sourcing_runs')) {
+          return { rows: [{ boss_account_id: 1 }], rowCount: 1 };
         }
 
         throw new Error(`Unexpected query: ${sql}`);
@@ -2315,7 +2331,7 @@ test('AgentService recordMessage does not touch candidate inbound state for dupl
       async query(sql, params = []) {
         queryCalls.push({ sql, params });
 
-        if (sql.includes('from job_candidates') && sql.includes('where id = $1')) {
+        if (sql.includes('from job_candidates') && (sql.includes('where id = $1') || sql.includes('where jc.id = $1'))) {
           return {
             rows: [{
               id: 88,
@@ -2337,6 +2353,10 @@ test('AgentService recordMessage does not touch candidate inbound state for dupl
 
         if (sql.includes('insert into sourcing_run_events')) {
           return { rows: [], rowCount: 1 };
+        }
+
+        if (sql.includes('select boss_account_id') && sql.includes('from sourcing_runs')) {
+          return { rows: [{ boss_account_id: 1 }], rowCount: 1 };
         }
 
         throw new Error(`Unexpected query: ${sql}`);
@@ -2369,7 +2389,7 @@ test('AgentService recordMessage supports skipping candidate inbound state updat
       async query(sql, params = []) {
         queryCalls.push({ sql, params });
 
-        if (sql.includes('from job_candidates') && sql.includes('where id = $1')) {
+        if (sql.includes('from job_candidates') && (sql.includes('where id = $1') || sql.includes('where jc.id = $1'))) {
           return {
             rows: [{
               id: 88,
@@ -2391,6 +2411,10 @@ test('AgentService recordMessage supports skipping candidate inbound state updat
 
         if (sql.includes('insert into sourcing_run_events')) {
           return { rows: [], rowCount: 1 };
+        }
+
+        if (sql.includes('select boss_account_id') && sql.includes('from sourcing_runs')) {
+          return { rows: [{ boss_account_id: 1 }], rowCount: 1 };
         }
 
         throw new Error(`Unexpected query: ${sql}`);
@@ -2511,71 +2535,37 @@ test('POST /api/agent/runs/:runId/candidates rejects writes without bossEncryptG
 });
 
 
-test('AgentService upsertCandidate falls back to run-bound job when jobKey changed during run', async () => {
-  const queryCalls = [];
+test('AgentService upsertCandidate rejects a callback jobKey that is not in the run account', async () => {
   const { AgentService } = require('../src/services/agent-service');
 
   const agentService = new AgentService({
     pool: {
-      async query(sql, params = []) {
-        queryCalls.push({ sql, params });
-
+      async query(sql) {
+        if (sql.includes('select boss_account_id') && sql.includes('from sourcing_runs')) {
+          return { rows: [{ boss_account_id: 2 }], rowCount: 1 };
+        }
         if (sql.includes('insert into people')) {
           return { rows: [{ id: 12 }], rowCount: 1 };
         }
-
         if (sql.includes('select id') && sql.includes('from jobs')) {
           return { rows: [], rowCount: 0 };
-        }
-
-        if (sql.includes('select job_id') && sql.includes('from sourcing_runs')) {
-          return { rows: [{ job_id: 8 }], rowCount: 1 };
-        }
-
-        if (sql.includes('insert into job_candidates')) {
-          return { rows: [{ id: 55 }], rowCount: 1 };
-        }
-
-        if (sql.includes('update job_candidates')) {
-          return { rows: [], rowCount: 1 };
-        }
-
-        if (sql.includes('insert into sourcing_run_events')) {
-          return { rows: [], rowCount: 1 };
-        }
-
-        if (sql.includes('select hr_account_id') && sql.includes('from sourcing_runs')) {
-          return { rows: [{ hr_account_id: 1 }], rowCount: 1 };
         }
         throw new Error(`Unexpected query: ${sql}`);
       }
     }
   });
 
-  const result = await agentService.upsertCandidate({
-    runId: 149,
-    eventId: 'candidate-upsert:149:stale-job-key:geek-1',
-    occurredAt: '2026-03-27T09:07:00.000Z',
-    jobKey: '面点师傅（B0038011）_8eca6cad',
-    bossEncryptGeekId: 'unknown-dingli-20260327',
-    name: '丁李',
-    city: '重庆',
-    education: '高中',
-    experience: '10年以上',
-    school: null,
-    status: 'discovered',
-    metadata: { matchTier: 'A' }
-  });
-
-  assert.equal(result.ok, true);
-  assert.equal(result.personId, 12);
-  assert.equal(result.candidateId, 55);
-  assert.ok(
-    queryCalls.some(({ sql, params }) =>
-      sql.includes('select job_id') &&
-      sql.includes('from sourcing_runs') &&
-      params[0] === 149
-    )
+  await assert.rejects(
+    () => agentService.upsertCandidate({
+      runId: 149,
+      eventId: 'candidate-upsert:149:stale-job-key:geek-1',
+      occurredAt: '2026-03-27T09:07:00.000Z',
+      jobKey: '面点师傅（B0038011）_8eca6cad',
+      bossEncryptGeekId: 'unknown-dingli-20260327',
+      name: '丁李',
+      status: 'discovered'
+    }),
+    /job_not_found/
   );
 });
 

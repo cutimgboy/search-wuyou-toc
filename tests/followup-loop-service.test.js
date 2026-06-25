@@ -2675,7 +2675,7 @@ test('FollowupLoopService persists exchanged phone/wechat when visible in unread
   assert.ok(collectedAction, 'should record exchange_wechat_collected action');
   assert.equal(collectedAction.payload.value, '15339228914');
   assert.equal(collectedAction.bossEncryptGeekId, '432-0');
-  assert.equal(collectedAction.dedupeKey, 'exchange_wechat_collected:432-0');
+  assert.equal(collectedAction.dedupeKey, 'exchange_wechat_collected:100:432-0');
 });
 
 test('FollowupLoopService does not push Portal when collected contact action is duplicate', async () => {

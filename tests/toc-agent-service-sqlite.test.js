@@ -573,3 +573,167 @@ test('AgentService SQLite pauseSourceSchedulesForDay no-ops without scheduled_jo
     assert.ok(result.blockedUntil);
   });
 });
+
+test('AgentService rejects reused run_key across boss accounts', async () => {
+  await withServices(async ({ pool, jobService, agentService }) => {
+    await pool.query("insert into boss_accounts (id, display_name) values (2, '账号2')");
+    await pool.query("insert into browser_instances (boss_account_id, instance_name, cdp_endpoint) values (2, '账号2 Chrome', 'http://127.0.0.1:9224')");
+    await jobService.upsertJobsBatch({
+      bossAccountId: 2,
+      jobs: [{ bossEncryptJobId: 'job-a-2', jobKey: 'boss:job-a', jobName: '账号2 岗位' }]
+    });
+
+    await agentService.createRun({ runKey: 'same-run-key', jobKey: 'boss:job-a', mode: 'source', bossAccountId: 1 });
+    await assert.rejects(
+      () => agentService.createRun({ runKey: 'same-run-key', jobKey: 'boss:job-a', mode: 'source', bossAccountId: 2 }),
+      /run_key_account_conflict/
+    );
+  });
+});
+
+test('AgentService does not fallback to owner job when callback jobKey belongs to another account', async () => {
+  await withServices(async ({ pool, jobService, agentService }) => {
+    await pool.query("insert into boss_accounts (id, display_name) values (2, '账号2')");
+    await pool.query("insert into browser_instances (boss_account_id, instance_name, cdp_endpoint) values (2, '账号2 Chrome', 'http://127.0.0.1:9224')");
+    await jobService.upsertJobsBatch({
+      bossAccountId: 2,
+      jobs: [{ bossEncryptJobId: 'job-b-2', jobKey: 'boss:job-b', jobName: '账号2 岗位' }]
+    });
+
+    const run = await agentService.createRun({
+      runKey: 'acc2-run',
+      jobKey: 'boss:job-b',
+      mode: 'inbox_drain',
+      bossAccountId: 2
+    });
+
+    await assert.rejects(
+      () => agentService.upsertCandidate({
+        runId: run.id,
+        jobKey: 'boss:job-a',
+        bossEncryptGeekId: 'geek-cross',
+        name: '串账号候选人'
+      }),
+      /job_not_found/
+    );
+
+    const candidates = await pool.query(
+      `select jc.id
+         from job_candidates jc
+         join people p on p.id = jc.person_id
+        where p.boss_encrypt_geek_id = 'geek-cross'`
+    );
+    assert.equal(candidates.rows.length, 0);
+  });
+});
+
+test('AgentService scopes geek/job lookup and attachment sha to boss account candidate', async () => {
+  await withServices(async ({ pool, jobService, agentService }) => {
+    await pool.query("insert into boss_accounts (id, display_name) values (2, '账号2')");
+    await pool.query("insert into browser_instances (boss_account_id, instance_name, cdp_endpoint) values (2, '账号2 Chrome', 'http://127.0.0.1:9224')");
+    await jobService.upsertJobsBatch({
+      bossAccountId: 2,
+      jobs: [{ bossEncryptJobId: 'job-shared-2', jobKey: 'boss:job-a', jobName: '账号2 同 key 岗位' }]
+    });
+
+    const run1 = await agentService.createRun({ runKey: 'acc1-shared', jobKey: 'boss:job-a', mode: 'source', bossAccountId: 1 });
+    const c1 = await agentService.upsertCandidate({ runId: run1.id, jobKey: 'boss:job-a', bossEncryptGeekId: 'geek-same', name: '同候选人' });
+    await agentService.recordAttachment({
+      runId: run1.id,
+      candidateId: c1.candidateId,
+      bossEncryptGeekId: 'geek-same',
+      jobKey: 'boss:job-a',
+      fileName: 'resume.pdf',
+      sha256: 'same-sha',
+      storedPath: 'resumes/acc1/resume.pdf',
+      status: 'downloaded'
+    });
+
+    const run2 = await agentService.createRun({ runKey: 'acc2-shared', jobKey: 'boss:job-a', mode: 'source', bossAccountId: 2 });
+    const c2 = await agentService.upsertCandidate({ runId: run2.id, jobKey: 'boss:job-a', bossEncryptGeekId: 'geek-same', name: '同候选人' });
+    const action1 = await agentService.recordAction({
+      runId: run1.id,
+      candidateId: c1.candidateId,
+      actionType: 'greet_sent',
+      dedupeKey: 'same-action-key',
+      jobKey: 'boss:job-a',
+      bossEncryptGeekId: 'geek-same'
+    });
+    assert.equal(action1.duplicated, false);
+
+    const message = await agentService.recordMessage({
+      runId: run2.id,
+      jobKey: 'boss:job-a',
+      bossEncryptGeekId: 'geek-same',
+      bossMessageId: 'm-acc2',
+      direction: 'inbound',
+      contentText: '账号2消息'
+    });
+    assert.equal(message.duplicated, false);
+
+    const action2 = await agentService.recordAction({
+      runId: run2.id,
+      candidateId: c2.candidateId,
+      actionType: 'greet_sent',
+      dedupeKey: 'same-action-key',
+      jobKey: 'boss:job-a',
+      bossEncryptGeekId: 'geek-same'
+    });
+    assert.equal(action2.duplicated, false);
+
+    const attachment2 = await agentService.recordAttachment({
+      runId: run2.id,
+      candidateId: c2.candidateId,
+      bossEncryptGeekId: 'geek-same',
+      jobKey: 'boss:job-a',
+      fileName: 'resume.pdf',
+      sha256: 'same-sha',
+      storedPath: 'resumes/acc2/resume.pdf',
+      status: 'downloaded'
+    });
+    assert.equal(attachment2.alreadyProcessed, false);
+
+    const messageRows = await pool.query('select job_candidate_id from candidate_messages where boss_message_id = $1', ['m-acc2']);
+    assert.equal(Number(messageRows.rows[0].job_candidate_id), Number(c2.candidateId));
+
+    const attachments = await pool.query(
+      `select ca.job_candidate_id, ca.sha256
+         from candidate_attachments ca
+        where ca.sha256 = 'same-sha'
+        order by ca.job_candidate_id`
+    );
+    assert.deepEqual(attachments.rows.map((r) => Number(r.job_candidate_id)), [Number(c1.candidateId), Number(c2.candidateId)].sort((a, b) => a - b));
+  });
+});
+
+test('AgentService fails closed when a write run cannot resolve boss account', async () => {
+  await withServices(async ({ pool, agentService }) => {
+    const run = await agentService.createRun({
+      runKey: 'valid-run-for-fail-closed',
+      jobKey: 'boss:job-a',
+      mode: 'source',
+      bossAccountId: 1
+    });
+    await agentService.upsertCandidate({
+      runId: run.id,
+      jobKey: 'boss:job-a',
+      bossEncryptGeekId: 'geek-fail-closed',
+      name: '隔离测试'
+    });
+
+    await assert.rejects(
+      () => agentService.recordMessage({
+        runId: 999999,
+        jobKey: 'boss:job-a',
+        bossEncryptGeekId: 'geek-fail-closed',
+        bossMessageId: 'm-should-not-write',
+        direction: 'inbound',
+        contentText: '不应无账号写入'
+      }),
+      /run_account_not_found/
+    );
+
+    const messages = await pool.query('select id from candidate_messages where boss_message_id = $1', ['m-should-not-write']);
+    assert.equal(messages.rows.length, 0);
+  });
+});

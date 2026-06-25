@@ -212,9 +212,10 @@ create table if not exists candidate_actions (
   id integer primary key autoincrement,
   job_candidate_id integer not null references job_candidates(id) on delete cascade,
   action_type text not null,
-  dedupe_key text not null unique,
+  dedupe_key text not null,
   payload text not null default '{}',
   created_at text not null default current_timestamp,
+  unique (job_candidate_id, dedupe_key),
   check (json_valid(payload))
 );
 
@@ -232,12 +233,12 @@ create table if not exists candidate_attachments (
   created_at text not null default current_timestamp
 );
 
-create unique index if not exists candidate_attachments_boss_attachment_id_unique
-  on candidate_attachments (boss_attachment_id)
+create unique index if not exists candidate_attachments_candidate_boss_attachment_id_unique
+  on candidate_attachments (job_candidate_id, boss_attachment_id)
   where boss_attachment_id is not null;
 
-create unique index if not exists candidate_attachments_sha256_unique
-  on candidate_attachments (sha256)
+create unique index if not exists candidate_attachments_candidate_sha256_unique
+  on candidate_attachments (job_candidate_id, sha256)
   where sha256 is not null;
 
 create table if not exists sourcing_run_events (
@@ -442,6 +443,8 @@ async function ensureTocSqliteSchema(pool) {
   await pool.exec(TOC_SQLITE_SCHEMA);
   await ensureJobsTableColumns(pool);
   await migrateMultiAccountSchema(pool);
+  await migrateScopedActionDedupe(pool);
+  await migrateScopedAttachmentIndexes(pool);
   // 整表重建会丢掉 create index 建出的二级索引,重跑一次 schema 幂等补回。
   await pool.exec(TOC_SQLITE_SCHEMA);
   // 跟进图片升级为按来源分桶后,清空历史单图配置(放在表重建之后,对最终数据生效)。
@@ -540,6 +543,75 @@ async function migrateMultiAccountSchema(pool) {
     create index if not exists jobs_boss_account_idx on jobs (boss_account_id, updated_at desc, id desc);
     create index if not exists people_boss_account_idx on people (boss_account_id, id desc);
     create index if not exists sourcing_runs_boss_account_idx on sourcing_runs (boss_account_id, created_at desc, id desc);
+  `);
+}
+
+async function migrateScopedActionDedupe(pool) {
+  // 旧版 candidate_actions.dedupe_key 是全局唯一。多账号/多岗位下同一个 geek
+  // 的 greet/resume/contact dedupeKey 可能相同，导致另一个候选人的动作被误判重复。
+  // 改为仅在同一个 job_candidate 内幂等。
+  const table = await pool.query(
+    "select sql from sqlite_master where type = 'table' and name = 'candidate_actions' limit 1"
+  );
+  const createSql = String(table.rows[0]?.sql || '');
+  if (/unique\s*\(\s*job_candidate_id\s*,\s*dedupe_key\s*\)/i.test(createSql)) {
+    return;
+  }
+
+  await pool.exec(`
+    pragma foreign_keys = off;
+    create table if not exists candidate_actions_new (
+      id integer primary key autoincrement,
+      job_candidate_id integer not null references job_candidates(id) on delete cascade,
+      action_type text not null,
+      dedupe_key text not null,
+      payload text not null default '{}',
+      created_at text not null default current_timestamp,
+      unique (job_candidate_id, dedupe_key),
+      check (json_valid(payload))
+    );
+    insert or ignore into candidate_actions_new (
+      id, job_candidate_id, action_type, dedupe_key, payload, created_at
+    )
+    select id, job_candidate_id, action_type, dedupe_key, payload, created_at
+      from candidate_actions
+     order by id;
+    drop table candidate_actions;
+    alter table candidate_actions_new rename to candidate_actions;
+    pragma foreign_keys = on;
+  `);
+}
+
+async function migrateScopedAttachmentIndexes(pool) {
+  // 旧版把 boss_attachment_id / sha256 做成全局唯一；多账号下同一候选人简历
+  // 可能在不同账号/岗位产生相同 sha256，导致附件行被错误复用到别的候选人。
+  // 唯一性应只约束同一个 job_candidate 内部的重复附件。
+  const result = await pool.query(
+    `select name from sqlite_master
+      where type = 'index'
+        and name in (
+          'candidate_attachments_boss_attachment_id_unique',
+          'candidate_attachments_sha256_unique',
+          'candidate_attachments_candidate_boss_attachment_id_unique',
+          'candidate_attachments_candidate_sha256_unique'
+        )`
+  );
+  const indexes = new Set((result.rows || []).map((row) => row.name));
+  const hasOldGlobal = indexes.has('candidate_attachments_boss_attachment_id_unique')
+    || indexes.has('candidate_attachments_sha256_unique');
+  const hasNewScoped = indexes.has('candidate_attachments_candidate_boss_attachment_id_unique')
+    && indexes.has('candidate_attachments_candidate_sha256_unique');
+  if (!hasOldGlobal && hasNewScoped) return;
+
+  await pool.exec(`
+    drop index if exists candidate_attachments_boss_attachment_id_unique;
+    drop index if exists candidate_attachments_sha256_unique;
+    create unique index if not exists candidate_attachments_candidate_boss_attachment_id_unique
+      on candidate_attachments (job_candidate_id, boss_attachment_id)
+      where boss_attachment_id is not null;
+    create unique index if not exists candidate_attachments_candidate_sha256_unique
+      on candidate_attachments (job_candidate_id, sha256)
+      where sha256 is not null;
   `);
 }
 

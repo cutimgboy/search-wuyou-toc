@@ -907,8 +907,19 @@ class FollowupLoopService {
       });
       candidateId = upsertResult?.candidateId || null;
     } catch (error) {
-      // Non-fatal: try lookup as fallback
-      candidateId = await this.#resolveCandidateId({ encryptUid });
+      if (error?.message === 'job_not_found' && this.runBossAccountById.get(Number(runId)) != null) {
+        stats.errors += 1;
+        await this.#recordEvent(runId, {
+          eventId: `followup-loop-candidate-job-mismatch:${runId}:${encryptUid}`,
+          eventType: 'followup_loop_warning',
+          stage: 'followup_loop',
+          message: `candidate job/account mismatch for ${thread.name || encryptUid}, skipped to avoid data cross-contamination`,
+          payload: { encryptUid, candidateName: thread.name, jobKey, error: error.message }
+        });
+        return;
+      }
+      // Non-fatal: try lookup as fallback, but keep it scoped to this run/account.
+      candidateId = await this.#resolveCandidateId({ runId, jobKey, encryptUid });
     }
 
     // Step 2c: Check and accept resume consent if pending
@@ -1891,7 +1902,7 @@ class FollowupLoopService {
         });
         rechatCandidateId = upsertResult?.candidateId || null;
       } catch (_) {
-        rechatCandidateId = await this.#resolveCandidateId({ encryptUid });
+        rechatCandidateId = await this.#resolveCandidateId({ runId, jobKey, encryptUid });
       }
       const persistResult = await this.#persistExchangedContacts({
         runId,
@@ -1914,7 +1925,7 @@ class FollowupLoopService {
       if (collectedInfo.resume) {
         let alreadyDownloaded = false;
         try {
-          alreadyDownloaded = await this.agentService.hasDownloadedAttachment(encryptUid, jobKey);
+          alreadyDownloaded = await this.agentService.hasDownloadedAttachment(encryptUid, jobKey, { runId });
         } catch (_) {
           // Non-fatal: default to not downloaded
         }
@@ -1946,7 +1957,7 @@ class FollowupLoopService {
             });
             candidateId = upsertResult?.candidateId || null;
           } catch (error) {
-            candidateId = await this.#resolveCandidateId({ encryptUid });
+            candidateId = await this.#resolveCandidateId({ runId, jobKey, encryptUid });
           }
 
           // Accept resume consent if pending (mirrors #processOneThread Step 2c)
@@ -2049,7 +2060,7 @@ class FollowupLoopService {
       });
       candidateId = upsertResult?.candidateId || null;
     } catch (error) {
-      candidateId = await this.#resolveCandidateId({ encryptUid });
+      candidateId = await this.#resolveCandidateId({ runId, jobKey, encryptUid });
     }
 
     const synced = await this.#syncAllThreadMessages({
@@ -2325,7 +2336,9 @@ class FollowupLoopService {
           bossEncryptGeekId: encryptUid,
           phone: phoneValue || undefined,
           wechat: wechatValue || undefined,
-          occurredAt: new Date().toISOString()
+          occurredAt: new Date().toISOString(),
+          runId,
+          bossAccountId: this.runBossAccountById.get(Number(runId)) ?? null
         })
         : null;
 
@@ -2722,7 +2735,7 @@ class FollowupLoopService {
           eventId: `${actionType}:${runId}:${encryptUid}`,
           occurredAt: new Date().toISOString(),
           actionType,
-          dedupeKey: `${actionType}:${jobKey}:${encryptUid}`,
+          dedupeKey: `${actionType}:${candidateId || jobKey}:${encryptUid}`,
           jobKey,
           bossEncryptGeekId: encryptUid,
           payload
@@ -2751,7 +2764,7 @@ class FollowupLoopService {
         eventId: `${actionType}:${runId}:${encryptUid}`,
         occurredAt: new Date().toISOString(),
         actionType,
-        dedupeKey: `${actionType}:${encryptUid}`,
+        dedupeKey: `${actionType}:${candidateId || jobKey || runId}:${encryptUid}`,
         jobKey,
         bossEncryptGeekId: encryptUid,
         payload: {
@@ -3099,7 +3112,7 @@ class FollowupLoopService {
     // 所以必须用 DB 里的 downloaded attachment 状态做幂等闸门，而不是只看 UI。
     try {
       if (typeof this.agentService.hasDownloadedAttachment === 'function') {
-        const alreadyDownloaded = await this.agentService.hasDownloadedAttachment(encryptUid, jobKey);
+        const alreadyDownloaded = await this.agentService.hasDownloadedAttachment(encryptUid, jobKey, { runId });
         if (alreadyDownloaded) {
           await this.#recordEvent(runId, {
             eventId: `followup-loop-download-skipped-existing:${runId}:${encryptUid}`,
@@ -3587,9 +3600,10 @@ class FollowupLoopService {
     return synced;
   }
 
-  async #resolveCandidateId({ encryptUid }) {
+  async #resolveCandidateId({ runId, jobKey, encryptUid }) {
     try {
-      const candidate = await this.agentService.findLatestCandidateByGeekId(encryptUid);
+      const bossAccountId = this.runBossAccountById.get(Number(runId)) ?? null;
+      const candidate = await this.agentService.findLatestCandidateByGeekId(encryptUid, jobKey, bossAccountId);
       return candidate?.id || null;
     } catch (error) {
       return null;

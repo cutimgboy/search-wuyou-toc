@@ -1,5 +1,9 @@
 const { DEFAULT_BOSS_ACCOUNT_ID } = require('../routes/_shared/resolve-boss-account');
 
+function runKeyNonce() {
+  return Math.random().toString(36).slice(2, 10);
+}
+
 class JobService {
   constructor({ pool, agentService, taskLock = null }) {
     this.pool = pool;
@@ -186,7 +190,7 @@ class JobService {
 
     try {
       const timestamp = new Date().toISOString();
-      const runKey = `sync_jobs:__all__:${timestamp}`;
+      const runKey = `sync_jobs:boss:${bossAccountId}:__all__:${timestamp}:${runKeyNonce()}`;
       const run = await this.agentService.createRun({
         runKey,
         jobKey: null,

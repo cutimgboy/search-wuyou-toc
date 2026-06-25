@@ -278,10 +278,12 @@ class ReconcileLoopService {
     // 通过 BOSS dataSources 直给的 encryptJobId 找到内部 jobKey;查不到说明这条 chat
     // 来自我们系统没同步的 job(异常情况),只 log warning,放弃后续写库 ——
     // upsertCandidate 没 jobKey 会硬抛 'job_not_found'。
+    const bossAccountId = await this.#resolveBossAccountIdFromRun(runId);
     const jobLookup = await this.#resolveJobKey({
       encryptJobId: thread.encryptJobId,
       jobName: thread.jobName,
-      hrAccountId
+      hrAccountId,
+      bossAccountId
     });
 
     if (!jobLookup.jobKey) {
@@ -306,11 +308,11 @@ class ReconcileLoopService {
 
     // 先看看 DB 里有没有这个候选人。没有则 upsert(状态置 greeted —— 既然出现在
     // 沟通页 BOSS 上,说明至少已经发过招呼了);有则后续 contact/resume 只补缺。
-    const existingPerson = await this.#findPersonByGeekId(encryptUid);
+    const existingPerson = await this.#findPersonByGeekId(encryptUid, bossAccountId);
     let candidateId = null;
     let needCandidateUpsert = !existingPerson;
     if (!needCandidateUpsert) {
-      const existingCandidate = await this.agentService.findLatestCandidateByGeekId(encryptUid, jobKey);
+      const existingCandidate = await this.agentService.findLatestCandidateByGeekId(encryptUid, jobKey, bossAccountId);
       if (!existingCandidate) {
         // people 存在但 job_candidates 没该 job 的关联,补一行。
         needCandidateUpsert = true;
@@ -408,7 +410,7 @@ class ReconcileLoopService {
   }) {
     // 先看 DB 里这个字段是否已经有值;有值 → 不重复写 / 不重复 push,以"首次写入即冻结"
     // 为口径(与 recordPersonContact 行为对齐)。
-    const existing = await this.#getPersonContacts(encryptUid);
+    const existing = await this.#getPersonContacts(encryptUid, await this.#resolveBossAccountIdFromRun(runId));
     const target = label.kind === 'phone' ? 'phone' : 'wechat';
     if (existing && existing[target]) {
       stats.skipped += 1;
@@ -473,7 +475,8 @@ class ReconcileLoopService {
         bossEncryptGeekId: encryptUid,
         phone: target === 'phone' ? value : undefined,
         wechat: target === 'wechat' ? value : undefined,
-        occurredAt: new Date().toISOString()
+        occurredAt: new Date().toISOString(),
+        runId
       });
     } catch (error) {
       await this.#recordEvent(runId, {
@@ -497,7 +500,7 @@ class ReconcileLoopService {
         // dedupeKey 跟 followup-loop 同 key 形态(<actionType>:<encryptUid>),
         // 这样同一候选人不会因为 followup 已经写过、reconcile 又写一遍而双行;
         // 失败则各自再尝试,候选 dedupe 索引会兜底。
-        dedupeKey: `${actionType}:${encryptUid}`,
+        dedupeKey: `${actionType}:${candidateId || jobKey || runId}:${encryptUid}`,
         jobKey,
         bossEncryptGeekId: encryptUid,
         payload: {
@@ -528,7 +531,7 @@ class ReconcileLoopService {
     // 把 PDF 落到 resumes/<jobKey>/<name>_<uid>.pdf,并写过 candidate_attachments。
     // 当 stored_path 残缺导致 PDF 在磁盘上找不到的情况,这里不处理(那是 backfill 工具
     // 的事,不在末段查漏补缺范围内)。
-    const state = await this.#getCandidateResumeState({ candidateId, encryptUid, jobKey });
+    const state = await this.#getCandidateResumeState({ candidateId, encryptUid, jobKey, bossAccountId: await this.#resolveBossAccountIdFromRun(runId) });
     if (state?.resumeState === 'downloaded') {
       stats.skipped += 1;
       return;
@@ -714,16 +717,17 @@ class ReconcileLoopService {
 
   // ── DB lookup helpers ────────────────────────────────────────────────────
 
-  async #findPersonByGeekId(bossEncryptGeekId) {
+  async #findPersonByGeekId(bossEncryptGeekId, bossAccountId = null) {
+    const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
     const result = await this.pool.query(
-      `select id, phone, wechat from people where boss_encrypt_geek_id = $1 limit 1`,
-      [bossEncryptGeekId]
+      `select id, phone, wechat from people where boss_encrypt_geek_id = $1 and boss_account_id = $2 limit 1`,
+      [bossEncryptGeekId, accountId]
     );
     return result.rows[0] || null;
   }
 
-  async #getPersonContacts(bossEncryptGeekId) {
-    const row = await this.#findPersonByGeekId(bossEncryptGeekId);
+  async #getPersonContacts(bossEncryptGeekId, bossAccountId = null) {
+    const row = await this.#findPersonByGeekId(bossEncryptGeekId, bossAccountId);
     if (!row) return null;
     return {
       phone: row.phone || null,
@@ -731,7 +735,7 @@ class ReconcileLoopService {
     };
   }
 
-  async #getCandidateResumeState({ candidateId, encryptUid, jobKey }) {
+  async #getCandidateResumeState({ candidateId, encryptUid, jobKey, bossAccountId = null }) {
     if (candidateId) {
       const result = await this.pool.query(
         `select id, resume_state as "resumeState", resume_path as "resumePath"
@@ -740,6 +744,7 @@ class ReconcileLoopService {
       );
       return result.rows[0] || null;
     }
+    const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
     const result = await this.pool.query(
       `select jc.id, jc.resume_state as "resumeState", jc.resume_path as "resumePath"
        from job_candidates jc
@@ -747,38 +752,57 @@ class ReconcileLoopService {
        join jobs j on j.id = jc.job_id
        where p.boss_encrypt_geek_id = $1
          and j.job_key = $2
+         and j.boss_account_id = $3
        order by jc.updated_at desc
        limit 1`,
-      [encryptUid, jobKey]
+      [encryptUid, jobKey, accountId]
     );
     return result.rows[0] || null;
   }
 
-  async #resolveJobKey({ encryptJobId, jobName, hrAccountId }) {
+  async #resolveJobKey({ encryptJobId, jobName, hrAccountId, bossAccountId = null }) {
     // 优先用 BOSS 暴露的 encryptJobId 直接命中 jobs.boss_encrypt_job_id(已有 unique 索引)
     if (encryptJobId) {
+      const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
       const result = await this.pool.query(
-        `select job_key from jobs where boss_encrypt_job_id = $1 limit 1`,
-        [String(encryptJobId)]
+        `select job_key from jobs where boss_encrypt_job_id = $1 and boss_account_id = $2 limit 1`,
+        [String(encryptJobId), accountId]
       );
       if (result.rows[0]?.job_key) {
         return { jobKey: result.rows[0].job_key, source: 'boss_encrypt_job_id' };
       }
     }
-    // 回退:同一 HR 下按 job_name 精确匹配。chat list 的 jobName 已经是完整 BOSS 端
+    // 回退:同一 BOSS 账号下按 job_name 精确匹配。chat list 的 jobName 已经是完整 BOSS 端
     // job_name,匹配率高;打错或多账号同名会撞 null,留给 warning 排查。
-    if (jobName && hrAccountId) {
+    if (jobName) {
+      const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0
+        ? Number(bossAccountId)
+        : (Number.isInteger(Number(hrAccountId)) && Number(hrAccountId) > 0 ? Number(hrAccountId) : 1);
       const result = await this.pool.query(
-        `select job_key from jobs where job_name = $1 and hr_account_id = $2 limit 1`,
-        [jobName, hrAccountId]
+        `select job_key from jobs where job_name = $1 and boss_account_id = $2 limit 1`,
+        [jobName, accountId]
       );
       if (result.rows[0]?.job_key) {
-        return { jobKey: result.rows[0].job_key, source: 'job_name_with_hr' };
+        return { jobKey: result.rows[0].job_key, source: 'job_name_with_boss_account' };
       }
     }
     // 多账号:不再用"无任何账号约束的 job_name 全局兜底"反查 job_key —— 同名岗位会撞到别账号的
     // job_key,把对账写入(候选人/联系方式/简历)挂到错误账号的岗位。宁可解析失败记 job_not_found。
     return { jobKey: null, reason: 'job_not_found' };
+  }
+
+  async #resolveBossAccountIdFromRun(runId) {
+    if (runId != null) {
+      try {
+        const result = await this.pool.query(
+          'select boss_account_id from sourcing_runs where id = $1 limit 1',
+          [runId]
+        );
+        const id = Number(result.rows[0]?.boss_account_id);
+        if (Number.isInteger(id) && id > 0) return id;
+      } catch (_) { /* fall through */ }
+    }
+    return 1;
   }
 
   // ── small utilities ──────────────────────────────────────────────────────

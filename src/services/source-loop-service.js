@@ -709,7 +709,8 @@ class SourceLoopService {
         processedGeekIds,
         pageVerdictMap,
         stats,
-        runner
+        runner,
+        bossAccountId
       });
 
       // 三类权益耗尽(沟通/查看/下载)都走停排:原来只认 boss_chat_quota_exhausted,
@@ -1035,7 +1036,7 @@ class SourceLoopService {
     });
   }
 
-  async #processCandidate({ runId, jobKey, jobContext, jobRequirement, customRequirement, enterpriseKnowledge, candidate, processedGeekIds, pageVerdictMap, stats, runner }) {
+  async #processCandidate({ runId, jobKey, jobContext, jobRequirement, customRequirement, enterpriseKnowledge, candidate, processedGeekIds, pageVerdictMap, stats, runner, bossAccountId = null }) {
     const bossEncryptGeekId = candidate.geekId;
     const candidateText = candidate.text || '';
     const candidateName = candidate.name || parseCardText(candidateText).name;
@@ -1168,7 +1169,7 @@ class SourceLoopService {
     // 屏幕上看到的就是"候选人详情被点开后秒关"。geekId 在 inspectRecommendList 阶段
     // 已经拿到了，dedup 不依赖 popup。
     try {
-      const existing = await this.agentService.findLatestCandidateByGeekId(bossEncryptGeekId, jobKey);
+      const existing = await this.agentService.findLatestCandidateByGeekId(bossEncryptGeekId, jobKey, bossAccountId);
       if (existing && existing.lifecycleStatus && existing.lifecycleStatus !== 'discovered') {
         stats.alreadyChatting += 1;
         // dedup 早返回绕开了 #openCandidateDetail 内部的 #ensurePopupClosed preflight。
@@ -1536,7 +1537,8 @@ class SourceLoopService {
         jobKey,
         bossEncryptGeekId,
         candidateName,
-        runner
+        runner,
+        bossAccountId
       });
 
       if (greetResult.quotaExhausted) {
@@ -2037,7 +2039,7 @@ class SourceLoopService {
     if (ms > 0) await this.sleep(ms);
   }
 
-  async #greetInOpenPopup({ runId, jobKey, bossEncryptGeekId, candidateName, runner }) {
+  async #greetInOpenPopup({ runId, jobKey, bossEncryptGeekId, candidateName, runner, bossAccountId = null }) {
     const preGreetAuthInfo = await this.#inspectAuthBlockInfo({
       runId,
       runner,

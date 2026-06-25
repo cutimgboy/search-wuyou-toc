@@ -77,8 +77,17 @@ class AgentService {
     return DEFAULT_BOSS_ACCOUNT_ID;
   }
 
-  // 从 run 反查其归属账号(候选人/消息/动作/附件写入据此隔离);无 run 或查不到回退默认账号。
+  // 从 run 反查其归属账号(候选人/消息/动作/附件写入据此隔离)。
+  // 显式传了 runId 却反查不到账号时 fail-closed，避免退回无账号过滤后串账号；
+  // 只有无 run 上下文的 legacy 调用才回退默认账号。
   async #resolveBossAccountIdFromRun(runId) {
+    if (runId == null) return DEFAULT_BOSS_ACCOUNT_ID;
+    const id = await this.#tryResolveBossAccountIdFromRun(runId);
+    if (id) return id;
+    throw new Error('run_account_not_found');
+  }
+
+  async #tryResolveBossAccountIdFromRun(runId) {
     if (runId != null) {
       try {
         const result = await this.pool.query(
@@ -89,7 +98,17 @@ class AgentService {
         if (Number.isInteger(id) && id > 0) return id;
       } catch (_) { /* fallthrough */ }
     }
-    return DEFAULT_BOSS_ACCOUNT_ID;
+    return null;
+  }
+
+  #validateCandidateLookupInput({ candidateId, bossEncryptGeekId, jobKey } = {}) {
+    if (candidateId) return;
+    if (!bossEncryptGeekId) {
+      throw new Error('candidate_identifier_missing');
+    }
+    if (!jobKey) {
+      throw new Error('job_key_required_for_geek_lookup');
+    }
   }
 
   // 该账号绑定的 browser_instance.id(1:1);缺省回退最小 instance id。
@@ -131,16 +150,67 @@ class AgentService {
       `
         insert into sourcing_runs (run_key, job_id, mode, status, boss_account_id, browser_instance_id, plan_slot_run_id)
         values ($1, $2, $3, 'pending', $5, $6, $4)
-        on conflict (run_key) do update
-        set mode = excluded.mode,
-            plan_slot_run_id = coalesce(sourcing_runs.plan_slot_run_id, excluded.plan_slot_run_id),
-            updated_at = current_timestamp
-        returning id, run_key as "runKey", status
+        on conflict (run_key) do nothing
+        returning id, run_key as "runKey", status, boss_account_id as "bossAccountId", job_id as "jobId", mode
       `,
       [runKey, jobId, mode, planSlotRunId, resolvedBossAccountId, browserInstanceId]
     );
 
-    return runResult.rows[0];
+    if (runResult.rows[0]) {
+      return {
+        id: runResult.rows[0].id,
+        runKey: runResult.rows[0].runKey,
+        status: runResult.rows[0].status
+      };
+    }
+
+    // run_key 是全库唯一。多账号并发时若复用同一 run_key，绝不能把另一个账号的
+    // run_id 当成本账号执行上下文返回；否则候选人/消息会按错误 boss_account_id 落库。
+    const existingResult = await this.pool.query(
+      `
+        select id,
+               run_key as "runKey",
+               status,
+               boss_account_id as "bossAccountId",
+               job_id as "jobId",
+               mode
+          from sourcing_runs
+         where run_key = $1
+         limit 1
+      `,
+      [runKey]
+    );
+    const existing = existingResult.rows[0];
+    if (!existing) {
+      throw new Error('run_key_conflict_unresolved');
+    }
+    if (Number(existing.bossAccountId) !== Number(resolvedBossAccountId)) {
+      throw new Error('run_key_account_conflict');
+    }
+    if (String(existing.mode || '') !== String(mode || '')) {
+      throw new Error('run_key_mode_conflict');
+    }
+    if ((jobId || existing.jobId) && Number(existing.jobId || 0) !== Number(jobId || 0)) {
+      throw new Error('run_key_job_conflict');
+    }
+
+    if (planSlotRunId) {
+      await this.pool.query(
+        `
+          update sourcing_runs
+             set plan_slot_run_id = coalesce(plan_slot_run_id, $2),
+                 updated_at = current_timestamp
+           where id = $1
+        `,
+        [existing.id, planSlotRunId]
+      );
+    }
+
+    return {
+      id: existing.id,
+      runKey: existing.runKey,
+      status: existing.status
+    };
   }
 
   // ToC 单租户:run 无 hr 维度,恒返回 null(followup/source-loop 调用方据此走单账号路径)。
@@ -405,6 +475,11 @@ class AgentService {
     );
 
     let jobId = jobResult.rows[0]?.id;
+    if (!jobId && jobKey) {
+      // jobKey 是浏览器线程暴露的真实岗位归属。它不属于当前 run 的账号时，
+      // 不能回退到 run.job_id；否则会把 A 账号/岗位的会话挂到 B 账号 owner job 上。
+      throw new Error('job_not_found');
+    }
     if (!jobId && runId) {
       const runJobResult = await this.pool.query(
         `
@@ -519,8 +594,15 @@ class AgentService {
     occurredAt
   } = {}) {
     let resolvedId = jobCandidateId || null;
+    const bossAccountId = runId != null ? await this.#resolveBossAccountIdFromRun(runId) : null;
 
     if (!resolvedId && bossEncryptGeekId && jobKey) {
+      const params = [bossEncryptGeekId, jobKey];
+      let accountFilter = '';
+      if (bossAccountId != null) {
+        params.push(bossAccountId);
+        accountFilter = `and j.boss_account_id = $${params.length}`;
+      }
       const lookup = await this.pool.query(
         `
           select jc.id
@@ -529,10 +611,11 @@ class AgentService {
           join jobs j on j.id = jc.job_id
           where p.boss_encrypt_geek_id = $1
             and j.job_key = $2
+            ${accountFilter}
           order by jc.updated_at desc
           limit 1
         `,
-        [bossEncryptGeekId, jobKey]
+        params
       );
       resolvedId = lookup.rows[0]?.id || null;
     }
@@ -570,6 +653,13 @@ class AgentService {
   async markCandidateSkipped({ jobKey, bossEncryptGeekId, reason, runId }) {
     if (!jobKey || !bossEncryptGeekId) return { ok: false };
 
+    const bossAccountId = runId != null ? await this.#resolveBossAccountIdFromRun(runId) : null;
+    const params = [bossEncryptGeekId, jobKey];
+    let accountFilter = '';
+    if (bossAccountId != null) {
+      params.push(bossAccountId);
+      accountFilter = `and j.boss_account_id = $${params.length}`;
+    }
     const lookup = await this.pool.query(
       `
         select jc.id, jc.workflow_metadata
@@ -578,11 +668,12 @@ class AgentService {
         join jobs j on j.id = jc.job_id
         where p.boss_encrypt_geek_id = $1
           and j.job_key = $2
+          ${accountFilter}
           and jc.lifecycle_status = 'discovered'
         order by jc.updated_at desc
         limit 1
       `,
-      [bossEncryptGeekId, jobKey]
+      params
     );
     const candidate = lookup.rows[0];
     if (!candidate) return { ok: true, updated: 0 };
@@ -695,16 +786,22 @@ class AgentService {
     const resolvedOccurredAt = occurredAt || new Date().toISOString();
     const resolvedEventId = eventId || `${defaultEventPrefix}:${runId}:${resolvedOccurredAt}`;
 
-    await this.pool.query(
+    const updateResult = await this.pool.query(
       `
         update sourcing_runs
         set status = $2,
             completed_at = $3,
             updated_at = current_timestamp
         where id = $1
+          and status not in ('completed', 'failed', 'stopped')
       `,
       [runId, status, resolvedOccurredAt]
     );
+
+    if ((updateResult.rowCount || 0) <= 0) {
+      const latest = await this.pool.query('select status from sourcing_runs where id = $1 limit 1', [runId]);
+      return { ok: true, status: latest.rows[0]?.status || null, duplicated: true };
+    }
 
     await this.recordRunEvent({
       runId,
@@ -776,10 +873,13 @@ class AgentService {
   }) {
     const resolvedOccurredAt = occurredAt || new Date().toISOString();
     const resolvedEventId = eventId || `${actionType}:${runId || 'no-run'}:${resolvedOccurredAt}`;
+    this.#validateCandidateLookupInput({ candidateId, bossEncryptGeekId, jobKey });
+    const bossAccountId = runId != null ? await this.#resolveBossAccountIdFromRun(runId) : null;
     const jobCandidate = await this.resolveJobCandidateForWrite({
       candidateId,
       bossEncryptGeekId,
-      jobKey
+      jobKey,
+      bossAccountId
     });
 
     if (!jobCandidate) {
@@ -790,7 +890,7 @@ class AgentService {
       `
         insert into candidate_actions (job_candidate_id, action_type, dedupe_key, payload)
         values ($1, $2, $3, $4)
-        on conflict (dedupe_key) do nothing
+        on conflict (job_candidate_id, dedupe_key) do nothing
         returning id
       `,
       [jobCandidate.id, actionType, dedupeKey, payload]
@@ -973,10 +1073,13 @@ class AgentService {
     rawPayload = {},
     skipCandidateStateUpdate = false
   }) {
+    this.#validateCandidateLookupInput({ candidateId, bossEncryptGeekId, jobKey });
+    const bossAccountId = runId != null ? await this.#resolveBossAccountIdFromRun(runId) : null;
     const candidate = await this.resolveJobCandidateForWrite({
       candidateId,
       bossEncryptGeekId,
-      jobKey
+      jobKey,
+      bossAccountId
     });
     if (!candidate) {
       throw new Error('candidate_not_found');
@@ -1109,10 +1212,13 @@ class AgentService {
     storedPath,
     status
   }) {
+    this.#validateCandidateLookupInput({ candidateId, bossEncryptGeekId, jobKey });
+    const bossAccountId = runId != null ? await this.#resolveBossAccountIdFromRun(runId) : null;
     const candidate = await this.resolveJobCandidateForWrite({
       candidateId,
       bossEncryptGeekId,
-      jobKey
+      jobKey,
+      bossAccountId
     });
     if (!candidate) {
       throw new Error('candidate_not_found');
@@ -1123,15 +1229,15 @@ class AgentService {
     let existing = null;
     if (bossAttachmentId) {
       const lookup = await this.pool.query(
-        'select id from candidate_attachments where boss_attachment_id = $1 limit 1',
-        [bossAttachmentId]
+        'select id from candidate_attachments where job_candidate_id = $2 and boss_attachment_id = $1 limit 1',
+        [bossAttachmentId, candidate.id]
       );
       existing = lookup.rows[0] || null;
     }
     if (!existing && sha256) {
       const lookup = await this.pool.query(
-        'select id from candidate_attachments where sha256 = $1 limit 1',
-        [sha256]
+        'select id from candidate_attachments where job_candidate_id = $2 and sha256 = $1 limit 1',
+        [sha256, candidate.id]
       );
       existing = lookup.rows[0] || null;
     }
@@ -1359,7 +1465,19 @@ class AgentService {
     return false;
   }
 
-  async hasDownloadedAttachment(bossEncryptGeekId, jobKey) {
+  async hasDownloadedAttachment(bossEncryptGeekId, jobKey, { bossAccountId = null, runId = null } = {}) {
+    let resolvedBossAccountId = null;
+    if (Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0) {
+      resolvedBossAccountId = Number(bossAccountId);
+    } else if (runId != null) {
+      resolvedBossAccountId = await this.#resolveBossAccountIdFromRun(runId);
+    }
+    const params = [bossEncryptGeekId, jobKey];
+    let accountFilter = '';
+    if (resolvedBossAccountId != null) {
+      params.push(resolvedBossAccountId);
+      accountFilter = `and j.boss_account_id = $${params.length}`;
+    }
     const result = await this.pool.query(
       `
         select 1
@@ -1369,10 +1487,11 @@ class AgentService {
         join jobs j on j.id = jc.job_id
         where p.boss_encrypt_geek_id = $1
           and j.job_key = $2
+          ${accountFilter}
           and ca.status = 'downloaded'
         limit 1
       `,
-      [bossEncryptGeekId, jobKey]
+      params
     );
     return result.rows.length > 0;
   }
@@ -1414,22 +1533,32 @@ class AgentService {
       return result.rows[0] || null;
     }
 
+    const params = [bossEncryptGeekId];
+    let accountJoin = '';
+    let accountFilter = '';
+    if (bossAccountId != null) {
+      params.push(bossAccountId);
+      accountJoin = 'join jobs j on j.id = jc.job_id';
+      accountFilter = `and j.boss_account_id = $${params.length}`;
+    }
     const result = await this.pool.query(
       `
-        select jc.id, jc.lifecycle_status as "lifecycleStatus"
+        select jc.id, jc.lifecycle_status as "lifecycleStatus", jc.candidate_source_type as "candidateSourceType"
         from job_candidates jc
         join people p on p.id = jc.person_id
+        ${accountJoin}
         where p.boss_encrypt_geek_id = $1
+          ${accountFilter}
         order by jc.updated_at desc
         limit 1
       `,
-      [bossEncryptGeekId]
+      params
     );
 
     return result.rows[0] || null;
   }
 
-  async recordPersonContact({ bossEncryptGeekId, phone, wechat, occurredAt }) {
+  async recordPersonContact({ bossEncryptGeekId, phone, wechat, occurredAt, runId = null, bossAccountId = null }) {
     if (!bossEncryptGeekId) {
       throw new Error('boss_encrypt_geek_id_missing');
     }
@@ -1439,6 +1568,9 @@ class AgentService {
       return { ok: false, reason: 'no_contact_value' };
     }
     const timestamp = occurredAt || new Date().toISOString();
+    const resolvedBossAccountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0
+      ? Number(bossAccountId)
+      : (runId != null ? await this.#resolveBossAccountIdFromRun(runId) : DEFAULT_BOSS_ACCOUNT_ID);
     // SQLite(C 端)不认 ::text/::timestamptz cast 与 now() —— 该方法漏掉 sqlite 分支时,
     // followup-loop 落联系方式会整体进 catch:电话/微信丢失、collected 动作不记、跟进图不发。
     const result = await this.pool.query(
@@ -1456,9 +1588,10 @@ class AgentService {
             end,
             updated_at = current_timestamp
         where boss_encrypt_geek_id = $1
+          and boss_account_id = $5
         returning id, phone, wechat, phone_collected_at as "phoneCollectedAt", wechat_collected_at as "wechatCollectedAt"
       `,
-      [bossEncryptGeekId, hasPhone ? phone.trim() : null, hasWechat ? wechat.trim() : null, timestamp]
+      [bossEncryptGeekId, hasPhone ? phone.trim() : null, hasWechat ? wechat.trim() : null, timestamp, resolvedBossAccountId]
     );
     if (!result.rows[0]) {
       return { ok: false, reason: 'person_not_found' };
@@ -1487,20 +1620,42 @@ class AgentService {
     return result.rows[0] || null;
   }
 
-  async resolveJobCandidateForWrite({ candidateId, bossEncryptGeekId, jobKey }) {
+  async resolveJobCandidateForWrite({ candidateId, bossEncryptGeekId, jobKey, bossAccountId = null }) {
+    const resolvedBossAccountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0
+      ? Number(bossAccountId)
+      : null;
     if (candidateId) {
+      if (resolvedBossAccountId == null) {
+        const result = await this.pool.query(
+          `
+            select
+              id,
+              resume_state,
+              last_resume_requested_at,
+              resume_request_count
+            from job_candidates
+            where id = $1
+            limit 1
+          `,
+          [candidateId]
+        );
+        return result.rows[0] || null;
+      }
+
       const result = await this.pool.query(
         `
           select
-            id,
-            resume_state,
-            last_resume_requested_at,
-            resume_request_count
-          from job_candidates
-          where id = $1
+            jc.id,
+            jc.resume_state,
+            jc.last_resume_requested_at,
+            jc.resume_request_count
+          from job_candidates jc
+          join jobs j on j.id = jc.job_id
+          where jc.id = $1
+            and j.boss_account_id = $2
           limit 1
         `,
-        [candidateId]
+        [candidateId, resolvedBossAccountId]
       );
 
       return result.rows[0] || null;
@@ -1515,6 +1670,12 @@ class AgentService {
     }
 
     if (bossEncryptGeekId && jobKey) {
+      const params = [bossEncryptGeekId, jobKey];
+      let accountFilter = '';
+      if (resolvedBossAccountId != null) {
+        params.push(resolvedBossAccountId);
+        accountFilter = `and j.boss_account_id = $${params.length}`;
+      }
       const result = await this.pool.query(
         `
           select
@@ -1527,10 +1688,11 @@ class AgentService {
           join jobs j on j.id = jc.job_id
           where p.boss_encrypt_geek_id = $1
             and j.job_key = $2
+            ${accountFilter}
           order by jc.updated_at desc
           limit 1
         `,
-        [bossEncryptGeekId, jobKey]
+        params
       );
 
       return result.rows[0] || null;

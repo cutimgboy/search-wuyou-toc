@@ -1,5 +1,10 @@
 const { buildInboxDrainMaps, safeJson } = require('./helpers');
 
+function runKeyNonce(rng) {
+  const random = typeof rng === 'function' ? rng : Math.random;
+  return random().toString(36).slice(2, 10);
+}
+
 class TocInboxDrainCoordinator {
   constructor({
     repository,
@@ -25,6 +30,8 @@ class TocInboxDrainCoordinator {
     this.periodicInboxDrainMaxIntervalMs = Math.max(minInterval, Number.isFinite(configuredMax) ? configuredMax : 15 * 60_000);
     this.autoMaxThreadsProvider = typeof autoMaxThreadsProvider === 'function' ? autoMaxThreadsProvider : null;
     this.rng = typeof rng === 'function' ? rng : Math.random;
+    this._periodicDrainNextDueAtByAccount = new Map();
+    // 兼容旧单账号测试/调试读取；真实门控使用上面的账号维度 Map。
     this._periodicDrainNextDueAt = 0;
   }
 
@@ -32,13 +39,15 @@ class TocInboxDrainCoordinator {
   // 未读 badge。绝不在无 session 的新 run 上 peek。retry 5×800ms 等 recommend 页 .menu-chat-badge
   // hydrate(对照 plan-dispatcher post-loop peek:导航回 recommend 后 badge 可能尚未渲染)。
   async peekResidualBadge(runId) {
-    if (!this.bossCliRunner?.peekChatUnreadCount || !runId) return 0;
+    if (!runId) return 0;
+    const runner = await this.#resolveRunnerForRun(runId);
+    if (!runner?.peekChatUnreadCount) return 0;
     const maxAttempts = 5;
     let badge = 0;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 800));
       try {
-        const peek = await this.bossCliRunner.peekChatUnreadCount({ runId });
+        const peek = await runner.peekChatUnreadCount({ runId });
         badge = Number(peek?.count || 0);
         if (badge > 0) break;
       } catch (err) {
@@ -46,6 +55,25 @@ class TocInboxDrainCoordinator {
       }
     }
     return badge;
+  }
+
+  async #resolveRunnerForRun(runId) {
+    let bossAccountId = null;
+    try {
+      const result = await this.repository.pool.query(
+        'select boss_account_id from sourcing_runs where id = $1 limit 1',
+        [runId]
+      );
+      const id = Number(result.rows[0]?.boss_account_id);
+      if (Number.isInteger(id) && id > 0) bossAccountId = id;
+    } catch (_) { /* fall through to default runner */ }
+
+    if (bossAccountId && this.agentService?.browserInstanceManager?.resolveRunnerForAccount) {
+      try {
+        return await this.agentService.browserInstanceManager.resolveRunnerForAccount(bossAccountId);
+      } catch (_) { /* fall through to default runner */ }
+    }
+    return this.bossCliRunner || null;
   }
 
   // inbox_drain context:跨该(单)账号所有 active job 预取 job 行 + 自动化上下文 + sourcing。
@@ -79,7 +107,7 @@ class TocInboxDrainCoordinator {
     let started;
     try {
       started = await this.launcher.start({
-        runKey: `inbox_drain:auto:${timestamp}`,
+        runKey: `inbox_drain:boss:${bossAccountId || 1}:auto:${timestamp}:${runKeyNonce(this.rng)}`,
         jobKey: ownerJob.job_key,
         mode: 'inbox_drain',
         planSlotRunId: null,
@@ -131,7 +159,9 @@ class TocInboxDrainCoordinator {
     if (!this.followupLoopService?.run) return { drained: false, reason: 'not_configured' };
     const minInterval = Number(this.periodicInboxDrainIntervalMs || 0);
     if (!(minInterval > 0)) return { drained: false, reason: 'disabled' };
-    if (now.getTime() < this._periodicDrainNextDueAt) return { drained: false, reason: 'not_due' };
+    const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
+    const nextDueAt = this._periodicDrainNextDueAtByAccount.get(accountId) || 0;
+    if (now.getTime() < nextDueAt) return { drained: false, reason: 'not_due' };
 
     // 反风控:下一次 due 在 [minInterval, maxInterval] 内按毫秒随机。默认 1-15 分钟,
     // 秒/毫秒都随机,避免固定 5min/整分钟节拍。
@@ -142,7 +172,9 @@ class TocInboxDrainCoordinator {
     // 仅在真起了 drain 才推进 due;撞全局锁让位或无 active job(drained=false)不推进,
     // 下一 tick 再尝试,避免因一次让位漏掉整个消红点周期。
     if (started?.drained) {
-      this._periodicDrainNextDueAt = now.getTime() + minInterval + randomExtra;
+      const dueAt = now.getTime() + minInterval + randomExtra;
+      this._periodicDrainNextDueAtByAccount.set(accountId, dueAt);
+      this._periodicDrainNextDueAt = dueAt;
     }
     return started;
   }
