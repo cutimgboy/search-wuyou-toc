@@ -45,7 +45,7 @@ function buildBackendEnv({
     AGENT_TOKEN: agentToken,
     BOSS_CLI_ENABLED: 'true',
     SOURCE_LOOP_ENABLED: 'true',
-    CHROME_AUTO_START: 'false',
+    CHROME_AUTO_START: 'true',
     BOSS_CDP_ENDPOINT: bossCdpEndpoint,
     BOSS_CLI_SESSION_DIR: paths.bossCliSessionDir,
     DIAGNOSTIC_ROOT: paths.diagnosticRoot,

@@ -49,25 +49,26 @@ function createBrowserReadinessService({ services = {}, config = {}, pool = null
   });
 }
 
-async function checkTocChromeLive({ services = {}, config = {}, pool = null, ensure = false } = {}) {
-  const endpoint = config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
+async function checkTocChromeLive({ services = {}, config = {}, pool = null, ensure = false, endpoint = null, instance = null } = {}) {
+  // 多账号:设置页/标题栏检测必须命中当前招聘号绑定的浏览器实例,不能退回全局 9223。
+  const targetEndpoint = endpoint || instance?.cdp_endpoint || config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
   const readiness = createBrowserReadinessService({ services, config, pool });
   if (ensure && readiness?.ensureReady) {
-    return readiness.ensureReady({ endpoint, reason: 'settings_check_chrome' });
+    return readiness.ensureReady({ endpoint: targetEndpoint, instance: instance || undefined, reason: 'settings_check_chrome' });
   }
   if (readiness?.check) {
-    return readiness.check({ endpoint });
+    return readiness.check({ endpoint: targetEndpoint, instance: instance || undefined });
   }
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5000);
-    const resp = await (services.cdpFetch || cdpFetch)(`${endpoint}/json/version`, { signal: controller.signal });
+    const resp = await (services.cdpFetch || cdpFetch)(`${targetEndpoint}/json/version`, { signal: controller.signal });
     clearTimeout(timeout);
     const data = await resp.json();
-    const loginStatus = await readTocBrowserLoginStatus(endpoint, services.cdpFetch || cdpFetch);
-    return { ok: true, running: true, browser: data.Browser || 'unknown', endpoint, status: 'idle', loginStatus };
+    const loginStatus = await readTocBrowserLoginStatus(targetEndpoint, services.cdpFetch || cdpFetch);
+    return { ok: true, running: true, browser: data.Browser || 'unknown', endpoint: targetEndpoint, status: 'idle', loginStatus };
   } catch (error) {
-    return { ok: false, running: false, message: `无法连接 Chrome (${endpoint})`, endpoint, status: 'offline', error: error?.message };
+    return { ok: false, running: false, message: `无法连接 Chrome (${targetEndpoint})`, endpoint: targetEndpoint, status: 'offline', error: error?.message };
   }
 }
 

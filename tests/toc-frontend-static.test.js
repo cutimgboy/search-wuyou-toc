@@ -828,14 +828,12 @@ test('TOC app.css ships the BOSS account rail layout and switcher styles', () =>
   assert.match(css, /\.boss-account-manage-row \{/);
 });
 
-test('TOC settings CDP endpoint is not hardcoded to 9223 and reads from the current account instance', () => {
+test('TOC settings does not expose custom Chrome/CDP endpoint editing', () => {
   const settings = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/settings.html'), 'utf8');
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
 
-  assert.doesNotMatch(settings, /id="cdp-endpoint"[^>]*value="http:\/\/127\.0\.0\.1:9223"/);
-  assert.match(settings, /id="cdp-endpoint"[^>]*placeholder=/);
-  // hydrateSettings 用账号实例端点回填(/api/toc/status 现按账号头返回该账号 browser_instances)
-  assert.ok(apiScript.includes("if (cdp && browser.cdp_endpoint) cdp.value = browser.cdp_endpoint;"));
+  assert.doesNotMatch(settings, /我的 Chrome 端口不是|自定义调试端口|id="cdp-endpoint"|id="chrome-bin"/);
+  assert.doesNotMatch(apiScript, /#cdp-endpoint/);
 });
 
 test('TOC direct-link image URLs carry the current BOSS account id as a query param', () => {

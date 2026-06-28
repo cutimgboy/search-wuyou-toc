@@ -3,7 +3,7 @@ const express = require('express');
 const { setRuntimeConfig } = require('../services/app-settings-store');
 const { sendPlanValidationError } = require('./_shared/plan-validation');
 const { getTocBusinessCounts } = require('./_shared/toc-stats');
-const { resolveDefaultBossAccountId } = require('./_shared/resolve-boss-account');
+const { createResolveBossAccountForHr } = require('./_shared/resolve-boss-account');
 const { allocateBrowserInstanceForAccount } = require('../services/browser-instance-allocator');
 
 // /api/setup:首启引导向导(无需鉴权,挂在 access gate 之前)。
@@ -29,6 +29,7 @@ module.exports = function createSetupRouter({
 }) {
   const router = express.Router();
   const businessCounts = getTocBusinessCountsInjected || getTocBusinessCounts;
+  const resolveBossAccountForHr = createResolveBossAccountForHr(pool);
 
   // profile 根目录:electron 注入 chromeUserDataDir=<userData>/chrome-profile,其父即 userData 根;
   // 各账号 profile 落到 <root>/chrome-profiles/<id>。缺省由 allocator 自行兜底。
@@ -38,7 +39,8 @@ module.exports = function createSetupRouter({
     return null;
   }
 
-  // 解析目标账号 id:body/query 显式指定优先(setup 属"无需账号头"例外),否则回退最小 active 账号。
+  // 解析目标账号 id:body/query 显式指定优先;否则复用 /api/* 的 X-Boss-Account-Id 当前招聘号。
+  // settings 页检测/重登/解绑都是普通 api() 请求,只带账号头,因此这里不能只回退默认账号。
   async function resolveTargetAccountId(req) {
     const raw = req.body?.accountId ?? req.query?.accountId;
     const n = Number(raw);
@@ -46,7 +48,7 @@ module.exports = function createSetupRouter({
       const exists = await pool.query('select id from boss_accounts where id = $1 limit 1', [n]);
       if (exists.rows[0]) return n;
     }
-    return resolveDefaultBossAccountId(pool);
+    return resolveBossAccountForHr(req);
   }
 
   async function loadBrowserInstance(accountId) {
@@ -63,20 +65,30 @@ module.exports = function createSetupRouter({
 
 
   router.get('/check-chrome', async (req, res) => {
+    let accountId = null;
+    let instance = null;
+    let endpoint = config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
     try {
+      accountId = await resolveTargetAccountId(req);
+      instance = await loadBrowserInstance(accountId);
+      endpoint = endpointForInstance(instance);
       const status = await checkTocChromeLive({
         services,
         config,
         pool,
-        ensure: /^(1|true|yes|on)$/i.test(String(req.query.ensure || ''))
+        ensure: /^(1|true|yes|on)$/i.test(String(req.query.ensure || '')),
+        endpoint,
+        instance
       });
-      res.json(status);
+      res.json({ accountId, browserInstance: instance || null, ...status, endpoint: status.endpoint || endpoint });
     } catch (error) {
       res.status(503).json({
         ok: false,
         running: false,
         status: 'offline',
-        endpoint: error.endpoint || config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT,
+        accountId,
+        browserInstance: instance || null,
+        endpoint: error.endpoint || endpoint,
         message: error.message || 'browser_not_ready'
       });
     }

@@ -42,7 +42,7 @@ test('TOC desktop backend env enables SQLite and original BOSS CLI flow', () => 
   assert.equal(env.AGENT_TOKEN, 'agent-token');
   assert.equal(env.BOSS_CLI_ENABLED, 'true');
   assert.equal(env.SOURCE_LOOP_ENABLED, 'true');
-  assert.equal(env.CHROME_AUTO_START, 'false');
+  assert.equal(env.CHROME_AUTO_START, 'true');
   assert.equal(env.BOSS_CDP_ENDPOINT, 'http://127.0.0.1:9223');
   assert.equal(env.BOSS_CLI_SESSION_DIR, path.join('/tmp/search-boss-user-data', 'data', 'boss-cli-sessions'));
   assert.equal(env.DIAGNOSTIC_ROOT, path.join('/tmp/search-boss-user-data', 'data', 'diag'));

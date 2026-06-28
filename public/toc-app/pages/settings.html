@@ -620,30 +620,6 @@
                   </div>
                 </div>
 
-                <!-- 折叠:进阶设置(端口等) -->
-                <div class="advanced">
-                  <button class="advanced-toggle" id="chrome-adv" type="button" aria-expanded="false" aria-controls="chrome-adv-body">
-                    <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-                    我的 Chrome 端口不是 9223
-                  </button>
-                  <div class="advanced-body" id="chrome-adv-body" hidden>
-                    <div class="field" style="margin-bottom: var(--space-4)">
-                      <label for="cdp-endpoint">自定义调试端口</label>
-                      <input class="input w-input-lg" id="cdp-endpoint" type="text" placeholder="读取当前招聘号的调试端口…" />
-                      <span class="field-hint">该端口随当前 BOSS 招聘号自动读取(每个招聘号有独立的调试端口),一般不用改。仅在你自己改过 Chrome 调试端口时才需要填。</span>
-                    </div>
-                    <label class="switch" style="margin-bottom: var(--space-3)">
-                      <input type="checkbox" checked />
-                      <span class="track"><span class="thumb"></span></span>
-                      <span class="switch-label">退出寻源助手时一并关闭它接管的 Chrome</span>
-                    </label>
-                    <div class="field">
-                      <label for="chrome-bin">Chrome 程序位置</label>
-                      <input class="input" id="chrome-bin" type="text" value="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" />
-                      <span class="field-hint">留空则自动找到你电脑里的 Chrome。</span>
-                    </div>
-                  </div>
-                </div>
               </div>
 
               <!-- 未装 Chrome 入口:折叠默认收起,仅断开时展开 -->

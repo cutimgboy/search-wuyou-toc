@@ -104,7 +104,7 @@ function checkBootstrapContract() {
   assert(!env.BOSS_CLI_SESSION_DIR.includes('app.asar'), 'BOSS CLI session dir must not point inside app.asar');
   assert(!env.DIAGNOSTIC_ROOT.includes('app.asar'), 'diagnostic root must not point inside app.asar');
   assert(env.SOURCE_LOOP_ENABLED === 'true', 'backend env must enable source loop path');
-  assert(env.CHROME_AUTO_START === 'false', 'backend env must use externally controlled Chrome');
+  assert(env.CHROME_AUTO_START === 'true', 'backend env must auto-start active BOSS account browser instances');
   assert(spawnOptions.args[0].endsWith(path.join('src', 'server.js')), 'backend must run existing server entry');
   assert(spawnOptions.options.env.ELECTRON_RUN_AS_NODE === '1', 'packaged backend must run Electron as Node');
 }

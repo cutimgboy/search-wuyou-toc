@@ -208,11 +208,10 @@ function startTocPlanTicker() {
 
 
   if (config.chromeAutoStart) {
-    try {
-      await ensureBrowserInstances();
-    } catch (err) {
+    // 桌面端启动后后台拉起所有 active 招聘号的浏览器实例；不阻塞 /health 与主窗口显示。
+    ensureBrowserInstances().catch((err) => {
       console.error(`[startup] Browser instances check failed: ${err.message}`);
-    }
+    });
   }
 
   const onListening = () => {

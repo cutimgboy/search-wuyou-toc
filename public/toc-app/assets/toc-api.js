@@ -3533,8 +3533,6 @@
     const boss = status.bossAccount || {};
     const browser = status.browserInstance || {};
     const settings = status.settings || {};
-    const cdp = $('#cdp-endpoint');
-    if (cdp && browser.cdp_endpoint) cdp.value = browser.cdp_endpoint;
     const chromeDesc = $('#chrome-endpoint-desc');
     if (chromeDesc) chromeDesc.textContent = `本机 Chrome ${browser.status || 'unknown'} · ${browser.cdp_endpoint || '未配置 CDP'}`;
     setText('#chrome-state-dot', browser.status === 'offline' ? '未连接' : '已连接');

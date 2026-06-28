@@ -100,6 +100,89 @@ test('TOC check-chrome can ensure Chrome readiness for settings recovery', async
   }
 });
 
+test('TOC check-chrome ensure uses the selected BOSS account browser instance', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  await pool.query("insert into boss_accounts (id, display_name, status, auth_state) values (2, '第二个 BOSS', 'active', 'active')");
+  await pool.query(
+    `insert into browser_instances (boss_account_id, instance_name, cdp_endpoint, debug_port, user_data_dir, download_dir, status)
+     values (2, '第二个 BOSS Chrome', 'http://127.0.0.1:9333', 9333, '/tmp/profile-2', '/tmp/download-2', 'idle')`
+  );
+  const calls = [];
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      browserReadiness: {
+        async ensureReady(payload) { calls.push(payload); return { ok: true, running: true, endpoint: payload.endpoint, status: 'idle' }; }
+      },
+      licenseService: licenseService()
+    }
+  });
+
+  try {
+    const res = await request(app)
+      .get('/api/setup/check-chrome?ensure=1')
+      .set('X-Boss-Account-Id', '2')
+      .expect(200);
+    assert.equal(res.body.accountId, 2);
+    assert.equal(res.body.endpoint, 'http://127.0.0.1:9333');
+    assert.equal(res.body.browserInstance.boss_account_id, 2);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].endpoint, 'http://127.0.0.1:9333');
+    assert.equal(calls[0].instance.boss_account_id, 2);
+    assert.equal(calls[0].instance.user_data_dir, '/tmp/profile-2');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC check-chrome probes the selected account endpoint when readiness service is unavailable', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  await pool.query("insert into boss_accounts (id, display_name, status, auth_state) values (2, '第二个 BOSS', 'active', 'active')");
+  await pool.query(
+    `insert into browser_instances (boss_account_id, instance_name, cdp_endpoint, debug_port, user_data_dir, download_dir, status)
+     values (2, '第二个 BOSS Chrome', 'http://127.0.0.1:9333', 9333, '/tmp/profile-2', '/tmp/download-2', 'idle')`
+  );
+  const urls = [];
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      cdpFetch: async (url) => {
+        urls.push(String(url));
+        return {
+          async json() {
+            return String(url).endsWith('/json/list') ? loggedInBossTargets : { Browser: 'Chrome/test' };
+          }
+        };
+      },
+      licenseService: licenseService()
+    }
+  });
+
+  try {
+    const res = await request(app)
+      .get('/api/setup/check-chrome')
+      .set('X-Boss-Account-Id', '2')
+      .expect(200);
+    assert.equal(res.body.accountId, 2);
+    assert.equal(res.body.endpoint, 'http://127.0.0.1:9333');
+    assert.ok(urls.length >= 2);
+    assert.ok(urls.every((url) => url.startsWith('http://127.0.0.1:9333/')));
+  } finally {
+    await pool.end();
+  }
+});
 
 
 test('TOC check-chrome does not treat generic zhipin pages as logged-in BOSS work pages', async () => {
