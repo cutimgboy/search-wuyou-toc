@@ -66,7 +66,7 @@ async function createTocApp({ bossTargets = loggedInBossTargets } = {}) {
       licenseService: licenseService()
     }
   });
-  return { app, pool };
+  return { app, pool, jobs };
 }
 
 
@@ -363,17 +363,16 @@ test('TOC boss-login finish rejects a still-open BOSS login page', async () => {
 });
 
 test('TOC boss-login unbind clears local BOSS identity without deleting business data', async () => {
-  const { app, pool } = await createTocApp();
+  const { app, pool, jobs } = await createTocApp();
   try {
     await request(app)
       .post('/api/setup/boss-login/finish')
       .send({ bossLoginName: 'hr@example.com', displayName: '王超' })
       .expect(200);
-    await request(app)
-      .post('/api/agent/jobs/batch')
-      .set('Authorization', 'Bearer test-token')
-      .send({ jobs: [{ bossEncryptJobId: 'job-unbind', jobKey: 'boss:job-unbind', jobName: '增长运营' }] })
-      .expect(200);
+    // 直接走 JobService 落库 seed 一个岗位(原先经 /api/agent/jobs/batch HTTP,该路由已下线)
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-unbind', jobKey: 'boss:job-unbind', jobName: '增长运营' }]
+    });
 
     const unbound = await request(app).post('/api/setup/boss-login/unbind').expect(200);
     assert.equal(unbound.body.ok, true);
@@ -388,25 +387,6 @@ test('TOC boss-login unbind clears local BOSS identity without deleting business
     const status = await request(app).get('/api/toc/status').expect(200);
     assert.equal(status.body.bossAccount.auth_state, 'login_required');
     assert.equal(status.body.counts.jobs, 1);
-  } finally {
-    await pool.end();
-  }
-});
-
-test('TOC activate-sourcing creates a default plan slot for existing jobs', async () => {
-  const { app, pool } = await createTocApp();
-  try {
-    await request(app)
-      .post('/api/agent/jobs/batch')
-      .set('Authorization', 'Bearer test-token')
-      .send({ jobs: [{ bossEncryptJobId: 'job-activate', jobKey: 'boss:job-activate', jobName: '增长运营' }] })
-      .expect(200);
-
-    const activated = await request(app).post('/api/setup/activate-sourcing').expect(200);
-    assert.equal(activated.body.ok, true);
-    assert.equal(activated.body.plan.id, 1);
-    assert.equal(activated.body.slots.length, 1);
-    assert.equal(activated.body.slots[0].jobs[0].allocation, 20);
   } finally {
     await pool.end();
   }

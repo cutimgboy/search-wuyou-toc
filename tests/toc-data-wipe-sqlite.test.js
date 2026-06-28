@@ -83,7 +83,6 @@ test('POST /api/toc/data/wipe requires explicit confirmation before deleting loc
 test('POST /api/toc/data/wipe clears business data but preserves local settings and browser binding', async () => {
   const { app, pool } = await createSeededTocApp();
   try {
-    await request(app).post('/api/toc/pin/set').send({ pin: '654321' }).expect(200);
     await request(app).patch('/api/toc/settings').send({ nickname: '本机用户' }).expect(200);
 
     const res = await request(app)
@@ -123,9 +122,6 @@ test('POST /api/toc/data/wipe clears business data but preserves local settings 
     const settings = await request(app).get('/api/toc/status').expect(200);
     assert.deepEqual(settings.body.counts, { jobs: 0, candidates: 0, planSlots: 0, runs: 0 });
     assert.equal(settings.body.settings.nickname, '本机用户');
-    assert.equal(settings.body.settings.local_pin_hash, undefined);
-
-    await request(app).post('/api/toc/pin/verify').send({ pin: '654321' }).expect(200);
   } finally {
     await pool.end();
   }

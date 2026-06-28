@@ -71,10 +71,9 @@ async function createTocApp() {
   return { app, pool };
 }
 
-test('POST /api/toc/data/backup downloads a SQLite TOC backup zip without local PIN secrets', async () => {
+test('POST /api/toc/data/backup downloads a SQLite TOC backup zip without local secrets', async () => {
   const { app, pool } = await createTocApp();
   try {
-    await request(app).post('/api/toc/pin/set').send({ pin: '123456' }).expect(200);
     await request(app).patch('/api/toc/settings').send({ nickname: '本机用户' }).expect(200);
 
     const res = await request(app)
@@ -113,7 +112,7 @@ test('POST /api/toc/data/backup downloads a SQLite TOC backup zip without local 
     ]);
     assert.doesNotMatch(
       files['tables/app_settings.json'],
-      /llm_api_key|local_pin_hash|local_pin_salt|123456|ark-f021167a-5abd-4aaa-9a2f-5b0f45e26e6d-a27de/
+      /llm_api_key|ark-f021167a-5abd-4aaa-9a2f-5b0f45e26e6d-a27de/
     );
   } finally {
     await pool.end();

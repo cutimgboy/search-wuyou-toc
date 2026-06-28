@@ -31,40 +31,6 @@ const { safeJson } = require('../services/toc-automation/helpers');
 
 // --- group-private / cross-group helpers (inlined verbatim from app.js) ---
 
-function normalizePin(value) {
-  const pin = typeof value === 'string' ? value.trim() : '';
-  return /^\d{6}$/.test(pin) ? pin : null;
-}
-
-function createPinHash(pin, { salt = crypto.randomBytes(16).toString('hex'), iterations = 120000 } = {}) {
-  const hash = crypto.pbkdf2Sync(pin, salt, iterations, 32, 'sha256').toString('hex');
-  return { hash, salt, iterations };
-}
-
-async function getLocalPinRecord(pool) {
-  const [hash, salt, iterations] = await Promise.all([
-    getAppSetting(pool, 'local_pin_hash'),
-    getAppSetting(pool, 'local_pin_salt'),
-    getAppSetting(pool, 'local_pin_iterations')
-  ]);
-  if (!hash || !salt) return null;
-  return {
-    hash: String(hash),
-    salt: String(salt),
-    iterations: Number(iterations) || 120000
-  };
-}
-
-function verifyLocalPin(pin, record) {
-  if (!record?.hash || !record?.salt) return false;
-  const expected = Buffer.from(record.hash, 'hex');
-  const actual = Buffer.from(createPinHash(pin, {
-    salt: record.salt,
-    iterations: record.iterations
-  }).hash, 'hex');
-  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
-}
-
 // 按 alias 'main' 给出每张业务表的账号过滤片段;未列出的表(app_settings 等本机配置)整表导出。
 // 账号隔离备份:绝不把别账号的数据塞进当前账号的备份包。
 function tocBackupAccountFilter(tableName) {
@@ -348,7 +314,7 @@ async function listTocAccounts(pool, fetchCdp) {
   return accounts;
 }
 
-// /api/toc:TOC local app status/settings/PIN/备份/导出/wipe/更新/LLM 测试/自动化触发(single-user SQLite mode)。
+// /api/toc:TOC local app status/settings/备份/导出/wipe/更新/LLM 测试/自动化触发(single-user SQLite mode)。
 module.exports = function createTocRouter({ services, pool, config, settingsCodec, updateService }) {
   const router = express.Router();
   const { requireUpgradeStartGuard } = createAdminGuards({ pool });
@@ -357,65 +323,6 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
   // 供「显示/隐藏浏览器」与「移除/放弃账号时优雅关浏览器」复用。
   const makeBossCdpClient = services.createBossCdpClient || ((opts) => new BossCdpClient(opts));
   const upgradeIntentToken = crypto.randomBytes(18).toString('hex');
-
-  router.get('/pin/status', async (_req, res, next) => {
-    try {
-      const record = await getLocalPinRecord(pool);
-      res.json({ ok: true, enabled: Boolean(record) });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.post('/pin/set', async (req, res, next) => {
-    try {
-
-      const pin = normalizePin(req.body?.pin);
-      if (!pin) {
-        return res.status(400).json({ error: 'invalid_pin_shape' });
-      }
-
-      const existing = await getLocalPinRecord(pool);
-      if (existing) {
-        const oldPin = normalizePin(req.body?.oldPin);
-        if (!oldPin) {
-          return res.status(400).json({ error: 'old_pin_required' });
-        }
-        if (!verifyLocalPin(oldPin, existing)) {
-          return res.status(401).json({ error: 'invalid_old_pin' });
-        }
-      }
-
-      const nextPin = createPinHash(pin);
-      await Promise.all([
-        setAppSetting(pool, 'local_pin_hash', nextPin.hash),
-        setAppSetting(pool, 'local_pin_salt', nextPin.salt),
-        setAppSetting(pool, 'local_pin_iterations', nextPin.iterations)
-      ]);
-      res.json({ ok: true, enabled: true });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.post('/pin/verify', async (req, res, next) => {
-    try {
-
-      const record = await getLocalPinRecord(pool);
-      if (!record) {
-        return res.json({ ok: true, unlocked: true });
-      }
-
-      const pin = normalizePin(req.body?.pin);
-      if (!pin || !verifyLocalPin(pin, record)) {
-        return res.status(401).json({ error: 'invalid_pin' });
-      }
-
-      res.json({ ok: true, unlocked: true });
-    } catch (error) {
-      next(error);
-    }
-  });
 
   router.get('/status', async (req, res, next) => {
     try {

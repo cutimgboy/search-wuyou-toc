@@ -1,22 +1,16 @@
 const path = require('node:path');
 const express = require('express');
 const { createErrorHandler } = require('./middleware/error-handler');
-const { createTocAccessGate } = require('./middleware/toc-access-gate');
 const createHealthRouter = require('./routes/health.routes');
 const createRuntimeStateRouter = require('./routes/runtime-state.routes');
 const createPlansRouter = require('./routes/plans.routes');
 const createResumePreviewRouter = require('./routes/resume-preview.routes');
 const createRunsRouter = require('./routes/runs.routes');
 const createCandidatesRouter = require('./routes/candidates.routes');
-const createAgentRouter = require('./routes/agent.routes');
 const createJobsRouter = require('./routes/jobs.routes');
-const createLicenseRouter = require('./routes/license.routes');
 const createTocRouter = require('./routes/toc.routes');
 const createSetupRouter = require('./routes/setup.routes');
 const { getTocBusinessCounts } = require('./routes/_shared/toc-stats');
-const {
-  LicenseService
-} = require('./services/license-service');
 const { UpdateService } = require('./services/update-service');
 const { JobFollowupImageStore } = require('./services/job-followup-image-store');
 const { createSecureSettingsCodec } = require('./services/secure-settings-codec');
@@ -81,38 +75,16 @@ async function ensureTocChromeReadyForAction({ services = {}, config = {}, pool 
 }
 
 
-function buildUpdateClientContext(licenseService) {
-  const license = licenseService.validate();
-  const fingerprintInfo = licenseService.getFingerprintInfo();
-  return {
-    product: 'search-boss',
-    licenseValid: license.valid === true,
-    licenseError: license.error || '',
-    fingerprintVersion: fingerprintInfo.fingerprintVersion,
-    licenseProof: typeof licenseService.getLicenseProof === 'function'
-      ? licenseService.getLicenseProof()
-      : ''
-  };
-}
-
 function createApp({ services = {}, config = {}, pool = null } = {}) {
   const app = express();
   const settingsCodec = services.settingsCodec || createSecureSettingsCodec();
-  const licenseService = services.licenseService || new LicenseService({
-    licensePath: config.licenseFile,
-    publicKey: config.licensePublicKey,
-    machineIdProvider: config.searchBossMachineId
-      ? () => config.searchBossMachineId
-      : undefined
-  });
   const updateService = services.updateService || new UpdateService({
     currentVersion: config.productVersion || packageJson.version,
     channel: config.updateChannel || 'stable',
     updateCheckUrl: config.updateCheckUrl,
     enabled: config.selfUpgradeEnabled === true,
     electronUpdateBridgeUrl: config.electronUpdateBridgeUrl,
-    electronUpdateBridgeToken: config.electronUpdateBridgeToken,
-    clientContextProvider: () => buildUpdateClientContext(licenseService)
+    electronUpdateBridgeToken: config.electronUpdateBridgeToken
   });
   const followupImageStore = services.followupImageStore || new JobFollowupImageStore({
     rootDir: config.followupImageRoot || process.env.FOLLOWUP_IMAGE_ROOT || path.join(REPO_ROOT, 'tmp', 'followup-images')
@@ -124,8 +96,6 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
 
 
   app.use(express.json());
-
-  app.use('/api/license', createLicenseRouter({ services, pool, config, licenseService }));
 
   // 旧 Web 管理台(public/index.html SPA + setup/login 重定向门控)已移除;
   // ToC 由 Electron 直接加载 /toc-app/pages/*,无需 Web 入口门控。
@@ -141,17 +111,10 @@ function createApp({ services = {}, config = {}, pool = null } = {}) {
   const routerDeps = { services, pool, config };
   app.use('/health', createHealthRouter());
 
-  // --- Local API access gate (PIN/desktop boundary handled outside Express routes) ---
-  if (pool) {
-    app.use('/api', createTocAccessGate(pool));
-  }
-
   // --- TOC local app status/settings (single-user SQLite mode) ---
   app.use('/api/toc', createTocRouter({ ...routerDeps, settingsCodec, updateService }));
 
   app.use('/api/jobs', createJobsRouter({ services, pool, config, followupImageStore, followupImageRawParser }));
-
-  app.use('/api/agent', createAgentRouter({ services, config }));
 
   app.use('/api/runs', createRunsRouter(routerDeps));
 

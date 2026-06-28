@@ -18,8 +18,6 @@ function buildConfig(env = process.env) {
     host: readOptionalEnv(env, 'HOST'),
     databaseUrl,
     agentToken,
-    licenseFile: readOptionalEnv(env, 'LICENSE_FILE'),
-    licenseActivationServerUrl: readOptionalEnv(env, 'LICENSE_ACTIVATION_SERVER_URL'),
     searchBossMachineId: readOptionalEnv(env, 'SEARCH_BOSS_MACHINE_ID'),
     // 跨账号同构打散用的"安装级稳定熵":优先用激活分配的 machine id(每台盒子唯一且
     // 持久),回落主机名。喂给 warm-up/日目标/跳过日/复聊上限的确定性种子,让多盒子不再
@@ -27,8 +25,7 @@ function buildConfig(env = process.env) {
     deviceEntropy: readOptionalEnv(env, 'SEARCH_BOSS_MACHINE_ID') || os.hostname() || '',
     productVersion: readOptionalEnv(env, 'APP_VERSION'),
     updateChannel: readOptionalEnv(env, 'UPDATE_CHANNEL') || 'stable',
-    updateCheckUrl: readOptionalEnv(env, 'UPDATE_CHECK_URL')
-      || deriveUpdateCheckUrl(readOptionalEnv(env, 'LICENSE_ACTIVATION_SERVER_URL')),
+    updateCheckUrl: readOptionalEnv(env, 'UPDATE_CHECK_URL'),
     selfUpgradeEnabled: readBooleanEnv(env, 'SELF_UPGRADE_ENABLED', false),
     electronUpdateBridgeUrl: readOptionalEnv(env, 'TOC_ELECTRON_UPDATE_BRIDGE_URL'),
     electronUpdateBridgeToken: readOptionalEnv(env, 'TOC_ELECTRON_UPDATE_BRIDGE_TOKEN'),
@@ -144,23 +141,6 @@ function resolvePeriodicInboxDrainMaxIntervalMs(env) {
 
   const minutes = readNumberEnv(env, 'PERIODIC_INBOX_DRAIN_MAX_INTERVAL_MINUTES', 15);
   return Math.max(0, minutes * 60_000);
-}
-
-function deriveUpdateCheckUrl(activationServerUrl) {
-  if (!activationServerUrl) return null;
-  try {
-    const url = new URL(activationServerUrl);
-    if (/\/api\/license-server\/activate\/?$/.test(url.pathname)) {
-      url.pathname = url.pathname.replace(/\/api\/license-server\/activate\/?$/, '/api/updates/search-boss');
-    } else {
-      url.pathname = '/api/updates/search-boss';
-    }
-    url.search = '';
-    url.hash = '';
-    return url.toString();
-  } catch {
-    return null;
-  }
 }
 
 function readRequiredEnv(env, key, missing) {

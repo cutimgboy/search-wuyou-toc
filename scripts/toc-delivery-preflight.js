@@ -56,7 +56,7 @@ function checkAssetContract() {
   const installGuide = readText('build-resources/安装说明.txt');
   assert(installGuide.includes('寻源助手 安装说明'), 'install guide must have a clear title');
   assert(installGuide.includes('sudo xattr -rd com.apple.quarantine /Applications/寻源助手.app'), 'install guide must include quarantine removal command');
-  for (const page of ['onboarding', 'home', 'jobs', 'candidates', 'candidate-detail', 'plan', 'logs', 'settings', 'account']) {
+  for (const page of ['home', 'jobs', 'candidates', 'candidate-detail', 'plan', 'logs', 'settings']) {
     const pagePath = path.join(ROOT, 'public', 'toc-app', 'pages', `${page}.html`);
     assert(fs.existsSync(pagePath), `missing TOC page ${page}.html`);
     assert(fs.readFileSync(pagePath, 'utf8').includes('../assets/toc-api.js'), `${page}.html must load toc-api.js`);
@@ -67,7 +67,6 @@ function checkAssetContract() {
     '/api/toc/jobs/sync',
     '/api/toc/source/run-once',
     '/api/setup/boss-login/start',
-    '/api/setup/activate-sourcing',
     '/api/plans/me',
     '/api/runs'
   ]) {
@@ -130,8 +129,8 @@ async function checkFirstLaunchServerContract() {
   const server = await listen(app);
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
-    const page = await fetchText(`${base}/toc-app/pages/onboarding.html`);
-    assert(page.includes('../assets/toc-api.js'), 'onboarding page must render without legacy license');
+    const page = await fetchText(`${base}/toc-app/pages/home.html`);
+    assert(page.includes('../assets/toc-api.js'), 'home page must render without legacy license');
     const status = await fetchJson(`${base}/api/toc/status`);
     assert(status.mode === 'toc-sqlite', 'status endpoint must report toc-sqlite');
     assert(status.bossAccount?.id === 1, 'status endpoint must expose single BOSS account');

@@ -433,7 +433,7 @@ test('Electron main wires tray, notification and optional login-item autostart',
   assert.ok(calls.some((entry) => entry[0] === 'focus'));
 });
 
-test('Electron main resolves first-launch onboarding when no active BOSS account exists', async () => {
+test('Electron main lands on home on first launch when no active BOSS account exists', async () => {
   const page = await resolveStartPage({
     port: 45680,
     fetchJson: async (url) => {
@@ -442,7 +442,7 @@ test('Electron main resolves first-launch onboarding when no active BOSS account
     }
   });
 
-  assert.equal(page, 'onboarding');
+  assert.equal(page, 'home');
 });
 
 test('Electron main keeps returning TOC users on home when an active BOSS account exists', async () => {

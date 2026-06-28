@@ -1,17 +1,6 @@
-const { isSystemAdmin } = require('../../middleware/auth');
-
-// 系统管理员 / 升级确认 / license 管理 的鉴权守卫。
-// ToC 桌面版默认没有登录态；若上游中间件注入 req.user，则按 system_admin 收口。
-// requireSystemAdminUser / requireUpgradeStartGuard 还被升级(update)等组复用。
+// 升级确认守卫。
+// ToC 桌面版默认没有登录态;requireUpgradeStartGuard 被升级(update)组复用。
 function createAdminGuards() {
-
-  function requireSystemAdminUser(req, res) {
-    if (!req.user || !isSystemAdmin(req.user)) {
-      res.status(403).json({ error: 'forbidden' });
-      return false;
-    }
-    return true;
-  }
 
   function requireUpgradeStartGuard(req, res) {
     const intent = req.get('x-search-boss-upgrade-intent');
@@ -46,19 +35,8 @@ function createAdminGuards() {
     return true;
   }
 
-
-  async function canManageLicense(req, res) {
-    if (req.user && !isSystemAdmin(req.user)) {
-      res.status(403).json({ error: 'forbidden' });
-      return false;
-    }
-    return true;
-  }
-
   return {
-    requireSystemAdminUser,
-    requireUpgradeStartGuard,
-    canManageLicense
+    requireUpgradeStartGuard
   };
 }
 

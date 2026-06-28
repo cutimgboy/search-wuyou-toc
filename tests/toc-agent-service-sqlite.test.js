@@ -1,8 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const request = require('supertest');
 
-const { createApp } = require('../src/app');
 const { createSqlitePool } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
 const { AgentService } = require('../src/services/agent-service');
@@ -244,93 +242,6 @@ test('AgentService SQLite parses job filter JSON before building source loop con
     assert.deepEqual(context.resumeKeywordFilters, { exclude_resume_text_keywords: ['应届生'] });
     assert.deepEqual(context.aiFilterConfig, { enabled: true, criteria: '淘汰转行候选人' });
   });
-});
-
-test('Express /api/agent callbacks persist to SQLite services', async () => {
-  const pool = createSqlitePool('sqlite::memory:');
-  await ensureDatabaseSchema(pool);
-  const jobService = new JobService({ pool });
-  const agentService = new AgentService({ pool, jobService });
-  const candidateService = new CandidateService({ pool });
-  const app = createApp({
-    pool,
-    config: {
-      agentToken: 'toc-token',
-      bossCdpEndpoint: 'http://127.0.0.1:9223',
-      selfUpgradeEnabled: false,
-      loginSecurity: { ipRateLimitDisabled: true }
-    },
-    services: {
-      jobs: jobService,
-      agent: agentService,
-      candidates: candidateService,
-      licenseService: {
-        validate: () => ({ valid: true }),
-        getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-        getLicenseProof: () => 'test-proof'
-      }
-    }
-  });
-
-  try {
-    await request(app)
-      .post('/api/agent/jobs/batch?token=toc-token')
-      .send({
-        jobs: [
-          {
-            bossEncryptJobId: 'job-a',
-            jobKey: 'boss:job-a',
-            jobName: 'Node.js 工程师'
-          }
-        ]
-      })
-      .expect(200);
-
-    const runResponse = await request(app)
-      .post('/api/agent/runs?token=toc-token')
-      .send({
-        runKey: 'source:boss:job-a:api',
-        jobKey: 'boss:job-a',
-        mode: 'source'
-      })
-      .expect(200);
-
-    const runId = runResponse.body.id;
-    assert.ok(runId);
-
-    const candidateResponse = await request(app)
-      .post(`/api/agent/runs/${runId}/candidates?token=toc-token`)
-      .send({
-        jobKey: 'boss:job-a',
-        bossEncryptGeekId: 'geek-1',
-        name: '张三',
-        status: 'discovered',
-        metadata: { age: 29 }
-      })
-      .expect(200);
-
-    await request(app)
-      .post(`/api/agent/runs/${runId}/messages?token=toc-token`)
-      .send({
-        candidateId: candidateResponse.body.candidateId,
-        bossMessageId: 'm-1',
-        direction: 'inbound',
-        contentText: '可以聊聊'
-      })
-      .expect(200);
-
-    await request(app)
-      .post(`/api/agent/runs/${runId}/complete?token=toc-token`)
-      .send({ eventId: 'run:complete' })
-      .expect(200);
-
-    const detail = await candidateService.getCandidateDetail(candidateResponse.body.candidateId);
-    assert.equal(detail.name, '张三');
-    assert.equal(detail.lifecycle_status, 'responded');
-    assert.equal(await agentService.getRunStatus(runId), 'completed');
-  } finally {
-    await pool.end();
-  }
 });
 
 test('AgentService SQLite lists runs and run events for logs page', async () => {

@@ -67,12 +67,6 @@ test('UpdateService checks remote manifest and reports update availability', asy
     currentVersion: '1.0.0',
     channel: 'stable',
     updateCheckUrl: 'https://updates.example.com/search-boss',
-    clientContextProvider: () => ({
-      product: 'search-boss',
-      licenseValid: true,
-      fingerprintVersion: 2,
-      licenseProof: 'signed.license'
-    }),
     fetchImpl: async (url, options) => {
       calls.push({ url, options });
       return {
@@ -92,8 +86,8 @@ test('UpdateService checks remote manifest and reports update availability', asy
   assert.match(calls[0].url, /channel=stable/);
   assert.match(calls[0].url, /currentVersion=1\.0\.0/);
   assert.doesNotMatch(calls[0].url, /customer=/);
-  assert.equal(calls[0].options.headers['X-Search-Boss-License-Proof'], 'signed.license');
-  assert.equal(calls[0].options.headers['X-Search-Boss-License-Valid'], 'true');
+  assert.equal(calls[0].options.headers['X-Search-Boss-License-Proof'], undefined);
+  assert.equal(calls[0].options.headers['X-Search-Boss-License-Valid'], undefined);
 });
 
 

@@ -570,138 +570,6 @@
     return `candidate-detail.html?id=${encodeURIComponent(row.id || row.candidate_id)}&return=${encodeURIComponent(candidateListReturnUrl())}`;
   }
 
-  async function hydrateAuth() {
-    if (page !== 'auth') return;
-    try {
-      const pin = await api('/api/toc/pin/status');
-      location.replace(pin.enabled ? 'unlock.html' : 'home.html');
-    } catch (error) {
-      console.warn('[toc-api] auth redirect failed', error);
-      setText('#submitReason', '本机状态暂不可用，请稍后重试');
-    }
-  }
-
-  async function hydrateUnlock() {
-    if (page !== 'unlock') return;
-    const input = $('#pin-input');
-    const unlockBtn = $('#unlock-btn');
-    const pin = $('#pin');
-    const status = $('#pin-status');
-    const prompt = $('#pin-prompt');
-    const cells = $$('.pin-cell', pin || document);
-    if (!input || !unlockBtn) return;
-
-    let locked = false;
-    let pinEnabled = true;
-    try {
-      const result = await api('/api/toc/pin/status');
-      pinEnabled = result.enabled === true;
-      if (!pinEnabled) {
-        if (status) status.textContent = '尚未设置本机 PIN，正在进入首页…';
-        location.href = 'home.html';
-        return;
-      }
-    } catch (error) {
-      console.warn('[toc-api] pin status failed', error);
-      if (status) status.textContent = '暂时无法读取本机 PIN 状态';
-    }
-
-    function sanitizePin() {
-      const value = input.value.replace(/\D/g, '').slice(0, 6);
-      if (value !== input.value) input.value = value;
-      return value;
-    }
-
-    function renderUnlock() {
-      const value = sanitizePin();
-      cells.forEach((cell, index) => {
-        cell.classList.toggle('is-filled', index < value.length);
-        cell.classList.toggle('is-active', document.activeElement === input && index === Math.min(value.length, 5));
-      });
-      unlockBtn.disabled = locked || value.length !== 6 || !pinEnabled;
-    }
-
-    function setUnlockStatus(kind, text) {
-      if (!status) return;
-      status.className = kind ? `pin-status is-${kind}` : 'pin-status';
-      status.textContent = text || '';
-    }
-
-    function wireUnlockResetUnavailable() {
-      const reset = $('#send-reset-btn');
-      if (!reset || reset.dataset.tocResetBound) return;
-      reset.dataset.tocResetBound = '1';
-      reset.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        reset.disabled = true;
-        reset.textContent = '当前不可用';
-        setUnlockStatus('error', '当前本机版本不提供短信重置；如需重置本机 PIN，请联系交付人员处理。');
-        setTimeout(() => {
-          reset.disabled = false;
-          reset.textContent = '发送验证码';
-        }, 2200);
-      }, { capture: true });
-    }
-
-    async function verifyUnlockPin() {
-      const value = sanitizePin();
-      if (locked || value.length !== 6) {
-        renderUnlock();
-        return;
-      }
-      locked = true;
-      unlockBtn.disabled = true;
-      if (pin) pin.classList.add('is-verifying');
-      setUnlockStatus('verifying', '正在校验…');
-      try {
-        await api('/api/toc/pin/verify', { method: 'POST', body: JSON.stringify({ pin: value }) });
-        if (pin) {
-          pin.classList.remove('is-verifying');
-          pin.classList.add('is-success');
-        }
-        if (prompt) prompt.textContent = '解锁成功，正在进入…';
-        unlockBtn.textContent = '进入中…';
-        setUnlockStatus('success', '解锁成功，正在进入…');
-        setTimeout(() => { location.href = 'home.html'; }, 350);
-      } catch (error) {
-        console.warn('[toc-api] pin verify failed', error);
-        locked = false;
-        if (pin) {
-          pin.classList.remove('is-verifying');
-          pin.classList.add('is-error');
-        }
-        input.value = '';
-        setUnlockStatus('error', '解锁密码不正确，请重试');
-        renderUnlock();
-        input.focus();
-      }
-    }
-
-    input.addEventListener('input', (event) => {
-      event.stopImmediatePropagation();
-      if (pin) pin.classList.remove('is-error');
-      renderUnlock();
-      if (input.value.length === 6) setTimeout(verifyUnlockPin, 80);
-    }, { capture: true });
-
-    input.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter') return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      verifyUnlockPin();
-    }, { capture: true });
-
-    unlockBtn.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      verifyUnlockPin();
-    }, { capture: true });
-
-    wireUnlockResetUnavailable();
-    renderUnlock();
-  }
-
   function homeRunsApiPath(reportDate) {
     return `/api/runs?pageSize=5&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}`;
   }
@@ -1640,28 +1508,6 @@
     return `请作为资深招聘顾问，为「${name}${meta ? `（${meta}）` : ''}」筛选候选人。重点判断硬性匹配、项目质量、稳定性与沟通意愿；输出 A/B/C 评级、一句话理由、命中点与红旗。C 级直接跳过，不执行打招呼。`;
   }
 
-  function setOnboardingJobSyncState(state, message = '') {
-    if (page !== 'onboarding') return;
-    const before = $('#jobEmpty');
-    const loading = $('#jobLoading');
-    const result = $('#jobResult');
-    const zero = $('#jobZero');
-    const error = $('#jobSyncError');
-    const next = $('#jobNext');
-    if (before) before.hidden = state !== 'empty';
-    if (loading) loading.hidden = state !== 'loading';
-    if (result) result.hidden = state !== 'result';
-    if (zero) zero.hidden = state !== 'zero';
-    if (error) {
-      error.hidden = state !== 'error';
-      if (state === 'error' && message) {
-        const desc = error.querySelector('p');
-        if (desc) desc.textContent = message;
-      }
-    }
-    if (next && state !== 'result') next.disabled = true;
-  }
-
   function wireJobSync() {
     $$('#syncBtn, #syncJobsBtn, #resyncBtn, #zeroResyncBtn, #errRetryBtn, [data-toc-sync-jobs]').forEach((button) => {
       if (!button || button.dataset.tocSyncBound) return;
@@ -1671,7 +1517,6 @@
         event.stopImmediatePropagation();
         const oldText = button.textContent;
         button.disabled = true;
-        setOnboardingJobSyncState('loading');
         const syncLabel = $('#syncLabel');
         if (syncLabel) syncLabel.textContent = '同步中…';
         button.textContent = button.id === 'syncBtn' ? oldText : '同步中…';
@@ -1686,10 +1531,7 @@
           if (run?.timedOut) {
             throw new Error('job sync still running');
           }
-          if (page === 'onboarding') {
-            const jobsData = await api('/api/jobs');
-            renderOnboardingJobs(Array.isArray(jobsData) ? jobsData : (jobsData.items || []), result);
-          } else if ($('#jobsBody')) {
+          if ($('#jobsBody')) {
             await hydrateJobs();
           }
           if (syncLabel) syncLabel.textContent = '从 BOSS 同步';
@@ -1698,204 +1540,11 @@
         } catch (error) {
           console.warn('[toc-api] job sync failed', error);
           if (syncLabel) syncLabel.textContent = '从 BOSS 同步';
-          setOnboardingJobSyncState('error', error?.data?.message || '没能同步到职位。请确认已完成 BOSS 登录后重试；当前版本不能跳过真实职位同步。');
           button.textContent = '同步失败，重试';
           setTimeout(() => { button.textContent = oldText; button.disabled = false; }, 1600);
         }
       }, { capture: true });
     });
-  }
-
-  function wireOnboardingEnvironment() {
-    const warn = $('#envWarn');
-    const retry = $('#envRetry');
-    const install = $('#envInstall');
-    const openBoss = $('#openBossBtn');
-    const warnText = $('#envWarnText');
-    if (!warn && !$('#checkNext')) return;
-
-    function setEnvBlocked(blocked, message = '') {
-      if (warn) warn.hidden = !blocked;
-      if (warnText && message) warnText.textContent = message;
-      if (openBoss) {
-        openBoss.dataset.envBlocked = blocked ? '1' : '0';
-        const consentOk = !$('#discAgree') || $('#discAgree')?.checked;
-        openBoss.disabled = blocked || !consentOk;
-      }
-      const status = $('#qrStatus');
-      if (status && blocked) status.textContent = message || '本机环境还没就绪，请处理后重试。';
-      if (status && !blocked && $('#discAgree')?.checked) status.textContent = '可以打开登录页了';
-    }
-
-    async function runInlineCheck(event) {
-      if (event) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }
-      try {
-        const status = await api('/api/toc/status');
-        let chrome = null;
-        try {
-          const chromeCheckPath = event ? '/api/setup/check-chrome?ensure=1' : '/api/setup/check-chrome';
-          chrome = await api(chromeCheckPath);
-        } catch (chromeError) {
-          chrome = {
-            ok: false,
-            running: false,
-            status: 'offline',
-            message: chromeError.publicMessage || chromeError.message || 'Chrome 接口未就绪'
-          };
-        }
-        const browser = status.browserInstance || {};
-        const appReady = status.mode === 'toc-sqlite';
-        const dataReady = !!status.counts;
-        const browserReady = chrome?.ok !== false && chrome?.running === true && chrome?.status !== 'offline';
-        const allReady = appReady && dataReady && browserReady;
-        const endpoint = chrome?.endpoint || browser.cdp_endpoint || '默认调试端口';
-        const chromeMessage = chrome?.message || chrome?.error;
-        setEnvBlocked(!allReady, browserReady ? `Chrome 已可用 · ${endpoint}` : (chromeMessage || 'Chrome 接口未就绪，请确认 Chrome 可用后重试。'));
-      } catch (error) {
-        console.warn('[toc-api] onboarding env check failed', error);
-        setEnvBlocked(true, '本机状态接口不可用，请稍后重试。');
-      }
-    }
-
-    if (warn) {
-      if (retry && !retry.dataset.tocEnvBound) {
-        retry.dataset.tocEnvBound = '1';
-        retry.addEventListener('click', runInlineCheck, { capture: true });
-      }
-      if (install && !install.dataset.tocEnvBound) {
-        install.dataset.tocEnvBound = '1';
-        install.addEventListener('click', (event) => {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          setEnvBlocked(true, '请先安装或打开 Chrome，再回到这里重试。');
-        }, { capture: true });
-      }
-      runInlineCheck();
-      return;
-    }
-
-    const next = $('#checkNext');
-    if (!next || next.dataset.tocEnvBound) return;
-    next.dataset.tocEnvBound = '1';
-    const rows = $$('#checkList .check-row');
-    const foot = $('#checkFootMeta');
-    const okBanner = $('#checkBanner');
-    const errorBanner = $('#checkErrorBanner');
-
-    function setCheck(row, ok, text) {
-      if (!row) return;
-      row.classList.toggle('is-ok', ok);
-      row.classList.toggle('is-error', !ok);
-      const wait = $('.state-wait', row);
-      if (wait) wait.textContent = text;
-    }
-
-    async function runCheck(event) {
-      if (event) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }
-      next.disabled = true;
-      if (foot) foot.textContent = '正在读取本机状态…';
-      if (okBanner) okBanner.hidden = true;
-      if (errorBanner) errorBanner.hidden = true;
-      rows.forEach((row) => {
-        row.classList.remove('is-ok', 'is-error');
-        const wait = $('.state-wait', row);
-        if (wait) wait.textContent = '检测中';
-      });
-
-      try {
-        const status = await api('/api/toc/status');
-        const browser = status.browserInstance || {};
-        const appReady = status.mode === 'toc-sqlite';
-        const dataReady = !!status.counts;
-        const browserReady = !!browser.cdp_endpoint && browser.status !== 'offline';
-        setCheck(rows[0], appReady, appReady ? '本机应用已就绪' : '本机应用未就绪');
-        setCheck(rows[1], dataReady, dataReady ? '本机数据空间已就绪' : '本机数据空间未就绪');
-        setCheck(rows[2], browserReady, browserReady ? `Chrome 接口已配置 · ${browser.cdp_endpoint}` : 'Chrome 接口未就绪');
-        const allReady = appReady && dataReady && browserReady;
-        next.disabled = !allReady;
-        if (okBanner) okBanner.hidden = !allReady;
-        if (errorBanner) errorBanner.hidden = allReady;
-        if (foot) foot.textContent = allReady ? '本机状态已确认 · 可以开始' : '有一项还没就绪，处理后重试';
-      } catch (error) {
-        console.warn('[toc-api] onboarding env check failed', error);
-        rows.forEach((row) => setCheck(row, false, '状态接口不可用'));
-        if (errorBanner) errorBanner.hidden = false;
-        if (foot) foot.textContent = '本机状态接口不可用，请稍后重试';
-      }
-    }
-
-    $('#checkList')?.addEventListener('click', (event) => {
-      if (event.target.closest('.check-fix')) runCheck(event);
-    }, { capture: true });
-    runCheck();
-  }
-
-  function renderOnboardingJobs(jobs, syncResult = {}) {
-    const before = $('#jobEmpty');
-    const loading = $('#jobLoading');
-    const result = $('#jobResult');
-    const empty = $('#jobZero');
-    const error = $('#jobSyncError');
-    const next = $('#jobNext');
-    const list = result?.querySelector('.job-list') || result;
-    if (before) before.hidden = true;
-    if (loading) loading.hidden = true;
-    if (error) error.hidden = true;
-
-    const items = (Array.isArray(jobs) ? jobs : []).filter((job) => job.status !== 'closed' && job.status !== 'offline');
-    if (!items.length) {
-      setOnboardingJobSyncState('zero');
-      if (next) next.disabled = true;
-      return;
-    }
-
-    setOnboardingJobSyncState('result');
-    if (list) {
-      list.innerHTML = items.map((job, index) => `
-        <label class="job-card is-on">
-          <div class="grow job-card-main">
-            <div class="job-title">${html(job.job_name || job.job_key || 'BOSS 职位')}</div>
-            <div class="job-meta">${html([job.city, job.salary].filter(Boolean).join(' · ') || '来自 BOSS 的真实职位')}</div>
-          </div>
-          <span class="switch">
-            <input type="checkbox" class="job-toggle" data-job-index="${index}" data-job-id="${html(job.id || '')}" ${index < 3 ? 'checked' : ''} aria-label="选择 ${html(job.job_name || job.job_key || '职位')}" />
-            <span class="track"><span class="thumb"></span></span>
-          </span>
-        </label>`).join('');
-      $$('.job-toggle', list).forEach((toggle) => {
-        toggle.addEventListener('change', () => {
-          toggle.closest('.job-card')?.classList.toggle('is-on', toggle.checked);
-          updateOnboardingJobSummary(items, list);
-        });
-      });
-    }
-    updateOnboardingJobSummary(items, list || document);
-  }
-
-  function updateOnboardingJobSummary(jobs, root) {
-    const toggles = $$('.job-toggle', root);
-    const selected = toggles.filter((toggle) => toggle.checked);
-    const count = toggles.length ? selected.length : jobs.length;
-    const next = $('#jobNext');
-    const selectedCount = $('#jobSelCount');
-    const selectedJobs = toggles.length
-      ? selected.map((toggle) => jobs[Number(toggle.dataset.jobIndex)]).filter(Boolean)
-      : jobs;
-    if (selectedCount) selectedCount.textContent = String(count);
-    const planCount = $('#planSelCount');
-    if (planCount) planCount.textContent = String(count);
-    const goNote = $('#goNote');
-    if (goNote) {
-      goNote.textContent = count === 0 ? '至少选 1 个职位才能继续' : '确认后直接进入主页面';
-      goNote.classList.toggle('text-warn', count === 0);
-    }
-    if (next) next.disabled = count === 0;
   }
 
   async function loadAllCandidatePages() {
@@ -3400,133 +3049,6 @@
     return `${(n / 1024 / 1024).toFixed(1)} MB`;
   }
 
-
-  function wireOnboardingSkipUnavailable(selector = '#zeroSkipBtn, #errSkipBtn, #skipAllBtn', blockedMessage = '当前版本需要完成真实 BOSS 登录和职位同步后才能开启寻源，不能使用原型跳过流程。') {
-    $$(selector).forEach((button) => {
-      if (!button || button.dataset.tocSkipBound) return;
-      button.dataset.tocSkipBound = '1';
-      button.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        const message = blockedMessage;
-        const jobError = $('#jobSyncError');
-        const jobEmpty = $('#jobEmpty');
-        const jobZero = $('#jobZero');
-        const status = $('#qrStatus') || $('#bossOpenError');
-        if (jobError) {
-          jobError.hidden = false;
-          const title = jobError.querySelector('h3');
-          const desc = jobError.querySelector('p');
-          if (title) title.textContent = '需要完成真实设置';
-          if (desc) desc.textContent = message;
-        }
-        if (jobEmpty && button.id !== 'skipAllBtn') jobEmpty.hidden = true;
-        if (jobZero && button.id !== 'skipAllBtn') jobZero.hidden = true;
-        if (status) {
-          status.hidden = false;
-          status.textContent = message;
-        }
-        button.textContent = '请先完成真实设置';
-      }, { capture: true });
-    });
-  }
-
-  function hydrateOnboarding() {
-    if (page !== 'onboarding') return;
-    wireOnboardingEnvironment();
-    wireJobSync();
-    wireOnboardingSkipUnavailable('#zeroSkipBtn, #errSkipBtn, #skipAllBtn', '当前版本需要完成真实 BOSS 登录和职位同步后才能开启寻源，不能使用原型跳过流程。');
-    setOnboardingJobSyncState('empty');
-    const openBoss = $('#openBossBtn');
-    if (openBoss && !openBoss.dataset.tocBound) {
-      openBoss.dataset.tocBound = '1';
-      openBoss.addEventListener('click', async (event) => {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        openBoss.disabled = true;
-        try {
-          const started = await api('/api/setup/boss-login/start', { method: 'POST', body: '{}' });
-          const status = $('#qrStatus');
-          if (status) status.textContent = `已连接 ${started.browserInstance?.cdp_endpoint || '本机 Chrome'}，请在打开的 BOSS 页面完成扫码登录。`;
-          const confirm = $('#bossConfirm');
-          if (confirm) confirm.hidden = false;
-          const next = $('#bossNext');
-          if (next) next.disabled = false;
-        } catch (error) {
-          const banner = $('#bossOpenError');
-          if (banner) banner.hidden = false;
-          console.warn('[toc-api] boss login start failed', error);
-        } finally {
-          openBoss.disabled = false;
-        }
-      }, { capture: true });
-    }
-    const bossNext = $('#bossNext');
-    if (bossNext && !bossNext.dataset.tocBound) {
-      bossNext.dataset.tocBound = '1';
-      bossNext.addEventListener('click', async (event) => {
-        if (bossNext.dataset.tocFinishBypass === '1') return;
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        const status = $('#qrStatus');
-        const oldText = bossNext.textContent;
-        bossNext.disabled = true;
-        bossNext.textContent = '正在确认登录…';
-        try {
-          const live = await api('/api/setup/boss-login/status');
-          if (!live.loginStatus?.loggedIn) {
-            if (status) status.textContent = '尚未检测到登录后的 BOSS 页面，请在打开的 BOSS 页面完成扫码登录后再继续。';
-            bossNext.disabled = false;
-            bossNext.textContent = oldText;
-            return;
-          }
-          const displayName = pickDisplayName({ boss: { ...(live.item || {}), display_name: live.loginStatus?.displayName || live.item?.display_name }, fallback: live.loginStatus?.target?.title || '本机用户' });
-          await api('/api/setup/boss-login/finish', { method: 'POST', body: JSON.stringify({ displayName }) });
-          if (status) status.textContent = '已确认 BOSS 登录，继续选择参与寻源的职位。';
-          bossNext.disabled = false;
-          bossNext.textContent = oldText;
-          bossNext.dataset.tocFinishBypass = '1';
-          bossNext.click();
-          delete bossNext.dataset.tocFinishBypass;
-        } catch (error) {
-          console.warn('[toc-api] boss login finish failed', error);
-          if (status) status.textContent = error?.data?.message || 'BOSS 登录确认失败，请重试。';
-          bossNext.disabled = false;
-          bossNext.textContent = oldText;
-        }
-      }, { capture: true });
-    }
-    const jobNext = $('#jobNext');
-    if (jobNext && !jobNext.dataset.tocActivateBound) {
-      jobNext.dataset.tocActivateBound = '1';
-      jobNext.addEventListener('click', async (event) => {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        const oldText = jobNext.textContent;
-        const selectedJobIds = $$('.job-toggle')
-          .filter((toggle) => toggle.checked && toggle.dataset.jobId)
-          .map((toggle) => Number(toggle.dataset.jobId))
-          .filter((id) => Number.isFinite(id) && id > 0);
-        jobNext.disabled = true;
-        jobNext.textContent = '正在进入主页…';
-        try {
-          await api('/api/setup/activate-sourcing', {
-            method: 'POST',
-            body: JSON.stringify({ jobIds: selectedJobIds })
-          });
-          location.href = 'home.html?setup=done';
-        } catch (error) {
-          console.warn('[toc-api] activate sourcing failed', error);
-          jobNext.textContent = error?.data?.message || '请先同步职位，再进入';
-          setTimeout(() => {
-            jobNext.textContent = oldText;
-            jobNext.disabled = false;
-          }, 1600);
-        }
-      }, { capture: true });
-    }
-  }
-
   async function hydrateSettings() {
     if (page !== 'settings') return;
     const status = await getTocStatus();
@@ -3568,7 +3090,6 @@
     wireSettingsDataDirectory();
     wireSettingsDataBackup();
     wireSettingsDataWipe();
-    await wireSettingsPin();
   }
 
   function wireSettingsSave() {
@@ -4263,192 +3784,6 @@
         setTimeout(() => { confirm.textContent = oldText; }, 1600);
       }
     }, { capture: true });
-  }
-
-  async function wireSettingsPin() {
-    const save = $('#pin-save');
-    if (!save || save.dataset.tocPinBound) return;
-    save.dataset.tocPinBound = '1';
-    const oldPin = $('#pin-old');
-    const newPin = $('#pin-new');
-    const newPin2 = $('#pin-new2');
-    const mismatch = $('#pin-mismatch');
-    let pinEnabled = false;
-    try {
-      pinEnabled = (await api('/api/toc/pin/status')).enabled === true;
-      if (oldPin) oldPin.placeholder = pinEnabled ? '• • • • • •' : '首次设置可留空';
-    } catch (error) {
-      console.warn('[toc-api] pin status failed', error);
-    }
-
-    function digits(value) {
-      return String(value || '').replace(/\D/g, '').slice(0, 6);
-    }
-
-    function normalizeInputs() {
-      [oldPin, newPin, newPin2].forEach((input) => {
-        if (!input) return;
-        const value = digits(input.value);
-        if (value !== input.value) input.value = value;
-      });
-    }
-
-    function showPinError(text, field = newPin2) {
-      if (mismatch) {
-        mismatch.hidden = false;
-        const label = mismatch.querySelector('span') || mismatch;
-        label.textContent = text;
-      }
-      field?.setAttribute('aria-invalid', 'true');
-      field?.focus();
-    }
-
-    [oldPin, newPin, newPin2].forEach((input) => {
-      if (!input) return;
-      input.addEventListener('input', () => {
-        normalizeInputs();
-        input.removeAttribute('aria-invalid');
-        if (mismatch) mismatch.hidden = true;
-      });
-    });
-
-    save.addEventListener('click', async (event) => {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      normalizeInputs();
-      const next = newPin?.value || '';
-      const confirm = newPin2?.value || '';
-      if (!/^\d{6}$/.test(next)) {
-        showPinError('请输入 6 位数字新 PIN', newPin);
-        return;
-      }
-      if (next !== confirm) {
-        showPinError('两次输入的新 PIN 不一致', newPin2);
-        return;
-      }
-      if (pinEnabled && !/^\d{6}$/.test(oldPin?.value || '')) {
-        showPinError('请输入当前 6 位 PIN', oldPin);
-        return;
-      }
-
-      const oldText = save.textContent;
-      save.disabled = true;
-      save.textContent = '保存中…';
-      try {
-        const payload = pinEnabled ? { oldPin: oldPin.value, pin: next } : { pin: next };
-        await api('/api/toc/pin/set', { method: 'POST', body: JSON.stringify(payload) });
-        pinEnabled = true;
-        if (mismatch) {
-          mismatch.hidden = false;
-          const label = mismatch.querySelector('span') || mismatch;
-          label.textContent = 'PIN 已保存到本机';
-        }
-        [oldPin, newPin, newPin2].forEach((input) => {
-          if (!input) return;
-          input.value = '';
-          input.removeAttribute('aria-invalid');
-        });
-        setTimeout(() => {
-          if (window.AppShell?.closeModal) window.AppShell.closeModal($('#pin-modal'));
-          if (mismatch) mismatch.hidden = true;
-        }, 650);
-      } catch (error) {
-        console.warn('[toc-api] pin save failed', error);
-        showPinError(error.message.includes('invalid_old_pin') ? '当前 PIN 不正确' : 'PIN 保存失败，请重试', pinEnabled ? oldPin : newPin);
-      } finally {
-        save.disabled = false;
-        save.textContent = oldText;
-      }
-    }, { capture: true });
-  }
-
-  async function hydrateAccount() {
-    if (page !== 'account') return;
-    const status = await api('/api/toc/status');
-    const counts = status.counts || {};
-    wireAccountLocalLock();
-    wireAccountBillingUnavailable();
-    wireAccountCloudActionsUnavailable();
-    const summary = $('#usage .card-pad') || $('#usage');
-    if (summary && !$('#tocUsageSummary')) {
-      const box = document.createElement('div');
-      box.id = 'tocUsageSummary';
-      box.className = 'banner banner-info';
-      box.style.marginTop = 'var(--space-4)';
-      box.innerHTML = `<div class="banner-title">本机数据概览</div><div class="banner-text">${counts.jobs || 0} 个职位 · ${counts.candidates || 0} 位候选人 · ${counts.planSlots || 0} 个计划时段 · ${counts.runs || 0} 条运行记录</div>`;
-      summary.appendChild(box);
-    }
-  }
-
-  function wireAccountLocalLock() {
-    const logoutLink = $('#logoutModal a[href="auth.html"]');
-    if (!logoutLink || logoutLink.dataset.tocLocalLockBound) return;
-    logoutLink.dataset.tocLocalLockBound = '1';
-    logoutLink.textContent = '本机锁定';
-    const title = $('#logoutTitle');
-    if (title) title.textContent = '锁定本机应用?';
-    const desc = $('#logoutModal .modal-desc');
-    if (desc) desc.textContent = '本地候选人 / 简历 / 运行记录都会保留。';
-    const text = $('#logoutModal .nl-text');
-    if (text) text.innerHTML = '锁定后会返回本机解锁页。已保存的<b>候选人、简历、运行记录都保留</b>。';
-
-    logoutLink.addEventListener('click', async (event) => {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      const oldText = logoutLink.textContent;
-      logoutLink.textContent = '正在锁定…';
-      try {
-        const pin = await api('/api/toc/pin/status');
-        location.href = pin.enabled ? 'unlock.html' : 'home.html';
-      } catch (error) {
-        console.warn('[toc-api] local lock failed', error);
-        location.href = 'unlock.html';
-      } finally {
-        logoutLink.textContent = oldText;
-      }
-    }, { capture: true });
-  }
-
-  function wireAccountCloudActionsUnavailable() {
-    $$('#sendCodeBtn, #rebindConfirmBtn, [data-remove-device]').forEach((button) => {
-      if (!button || button.dataset.tocCloudActionBound) return;
-      button.dataset.tocCloudActionBound = '1';
-      button.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        const status = $('#tocAccountCloudStatus') || document.createElement('div');
-        if (!status.id) {
-          status.id = 'tocAccountCloudStatus';
-          status.className = 'banner banner-info';
-          status.style.marginTop = 'var(--space-4)';
-          const host = button.closest('.modal-body') || $('#security') || document.body;
-          host.appendChild(status);
-        }
-        const title = button.id === 'sendCodeBtn' ? '当前本机版本不提供短信验证码换绑' : '当前本机版本不提供云端换绑或设备移除';
-        status.innerHTML = `<div class="banner-title">${title}</div><div class="banner-text">TOC 本机版仅管理当前设备的数据、PIN 和 BOSS 登录态；手机号换绑和多设备管理接入真实账号系统后再开放。</div>`;
-      }, { capture: true });
-    });
-  }
-
-  function wireAccountBillingUnavailable() {
-    const buttons = $$('[data-pay], [data-renew-pay]');
-    buttons.forEach((button) => {
-      if (!button || button.dataset.tocBillingBound) return;
-      button.dataset.tocBillingBound = '1';
-      button.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        const status = $('#tocAccountBillingStatus') || document.createElement('div');
-        if (!status.id) {
-          status.id = 'tocAccountBillingStatus';
-          status.className = 'banner banner-info';
-          status.style.marginTop = 'var(--space-4)';
-          const host = button.closest('.modal-body') || $('#membership') || document.body;
-          host.appendChild(status);
-        }
-        status.innerHTML = '<div class="banner-title">当前版本不提供应用内续费</div><div class="banner-text">TOC 本机版先保证本地寻源、数据和 BOSS 自动化能力可用；订阅/支付入口后续接入真实渠道后再开放。</div>';
-      }, { capture: true });
-    });
   }
 
   async function hydratePlan() {
@@ -6151,8 +5486,6 @@
     installLiveBadge();
     try {
       await hydrateBossAccountRail();
-      await hydrateAuth();
-      await hydrateUnlock();
       try {
         await hydrateShellStatus();
       } catch (error) {
@@ -6164,9 +5497,7 @@
       await hydrateCandidateDetail();
       await hydratePlan();
       await hydrateLogs();
-      hydrateOnboarding();
       await hydrateSettings();
-      await hydrateAccount();
     } catch (error) {
       console.warn('[toc-api] hydrate failed', error);
       const head = $('.page-head .page-actions') || $('.page-head');

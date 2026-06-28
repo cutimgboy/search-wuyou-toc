@@ -21,14 +21,6 @@
     .pager-pos { font-size: var(--text-xs); color: var(--muted); padding: 0 2px; min-width: 38px; text-align: center; }
     .pager-pos b { color: var(--fg); font-weight: var(--weight-emphasis); }
 
-    /* 侧边栏:个人中心入口高亮态(进入 account.html 时) */
-    .account.is-active { background: var(--accent-weak); border-color: transparent; }
-    .account.is-active .account-name { color: var(--accent-text); }
-    /* 个人中心 chevron 菜单定位 */
-    .sidebar-foot { position: relative; }
-    .acc-menu { position: absolute; left: var(--space-2); right: var(--space-2); bottom: calc(100% + var(--space-1)); z-index: 40; display: none; }
-    .acc-menu.is-open { display: block; }
-
     /* 详情两栏布局 */
     .detail-grid {
       display: grid;
@@ -320,36 +312,6 @@
 
       <div class="sidebar-spacer"></div>
 
-      <div class="sidebar-foot">
-        <!-- 个人中心 chevron 弹出菜单 -->
-        <div class="menu acc-menu" id="accMenu" role="menu" aria-label="个人中心">
-          <a class="menu-item" role="menuitem" href="account.html">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-            个人中心
-          </a>
-          <a class="menu-item" role="menuitem" href="account.html#membership">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 14.3 7.2 16.9l.9-5.4L4.2 7.7l5.4-.8z"/></svg>
-            会员与权益
-          </a>
-          <div class="menu-sep"></div>
-          <a class="menu-item danger" role="menuitem" href="auth.html">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-            退出登录
-          </a>
-        </div>
-
-        <!-- 个人中心入口:整行点击进 account.html -->
-        <button class="account" type="button" id="accountEntry" aria-label="打开个人中心">
-          <span class="avatar avatar-sm c1">本</span>
-          <span class="grow">
-            <span class="account-name">本机用户</span>
-            <span class="account-meta">本机版 · 本地数据</span>
-          </span>
-          <span class="acc-chev" id="accChev" role="button" tabindex="0" aria-label="账号菜单" aria-haspopup="true" aria-expanded="false">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
-          </span>
-        </button>
-      </div>
     </aside>
 
     <!-- ── 主内容区 ── -->
@@ -754,39 +716,6 @@
       if (nextCandBtn) nextCandBtn.disabled = true;
 
       /* 手动接管回复已移除:回复 / 复聊由 followup-loop 自动循环按节奏跑,详情页不逐个手动发消息 */
-
-      /* ── 侧边栏:个人中心入口 + chevron 菜单 ── */
-      var accountEntry = document.getElementById("accountEntry");
-      var accChev = document.getElementById("accChev");
-      var accMenu = document.getElementById("accMenu");
-      if (accountEntry) {
-        accountEntry.addEventListener("click", function (e) {
-          if (accChev && accChev.contains(e.target)) return; /* chevron 自己处理 */
-          window.location.href = "account.html";
-        });
-      }
-      function closeAccMenu() {
-        if (accMenu) accMenu.classList.remove("is-open");
-        if (accChev) accChev.setAttribute("aria-expanded", "false");
-      }
-      if (accChev && accMenu) {
-        accChev.addEventListener("click", function (e) {
-          e.stopPropagation();
-          var open = accMenu.classList.toggle("is-open");
-          accChev.setAttribute("aria-expanded", String(open));
-        });
-        accChev.addEventListener("keydown", function (e) {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault(); e.stopPropagation();
-            var open = accMenu.classList.toggle("is-open");
-            accChev.setAttribute("aria-expanded", String(open));
-          }
-        });
-        document.addEventListener("click", function (e) {
-          if (!accMenu.contains(e.target) && e.target !== accChev && !accChev.contains(e.target)) closeAccMenu();
-        });
-        document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeAccMenu(); });
-      }
     })();
   </script>
   <script src="../assets/toc-api.js" defer></script>

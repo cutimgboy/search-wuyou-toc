@@ -64,7 +64,6 @@ test('buildConfig applies default BOSS CLI settings when optional env vars are a
   assert.equal(config.llmApiBase, null);
   assert.equal(config.llmApiKey, null);
   assert.equal(config.llmModel, null);
-  assert.equal(config.licenseActivationServerUrl, null);
 });
 
 test('buildConfig reads periodic inbox drain interval overrides', () => {
@@ -154,35 +153,15 @@ test('buildConfig reads TOC auto inbox drain safety limit defaults and overrides
   );
 });
 
-test('buildConfig ignores vendor license-server environment settings in customer repo', () => {
-  const config = buildConfig({
-    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
-    AGENT_TOKEN: 'runtime-agent-token',
-    LICENSE_SERVER_ENABLED: 'true',
-    LICENSE_SERVER_STORE_FILE: '/tmp/vendor-store.json',
-    LICENSE_SERVER_ADMIN_TOKEN: 'vendor-admin-token',
-    LICENSE_SERVER_PRIVATE_KEY_FILE: '/tmp/vendor-private.pem',
-    LICENSE_SERVER_PRIVATE_KEY: 'private-key-material'
-  });
-
-  assert.equal(Object.hasOwn(config, 'licenseServerEnabled'), false);
-  assert.equal(Object.hasOwn(config, 'licenseServerStoreFile'), false);
-  assert.equal(Object.hasOwn(config, 'licenseServerAdminToken'), false);
-  assert.equal(Object.hasOwn(config, 'licenseServerPrivateKeyFile'), false);
-  assert.equal(Object.hasOwn(config, 'licenseServerPrivateKey'), false);
-});
-
-test('buildConfig reads optional customer license activation settings', () => {
+test('buildConfig reads optional machine id setting', () => {
   const runtimeEnv = {
     DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
     AGENT_TOKEN: 'runtime-agent-token',
-    LICENSE_ACTIVATION_SERVER_URL: 'https://license.example.com',
     SEARCH_BOSS_MACHINE_ID: 'host-stable-id'
   };
 
   const config = buildConfig(runtimeEnv);
 
-  assert.equal(config.licenseActivationServerUrl, 'https://license.example.com');
   assert.equal(config.searchBossMachineId, 'host-stable-id');
 });
 
@@ -208,16 +187,6 @@ test('buildConfig reads optional product update settings for page upgrade center
   assert.equal(config.electronUpdateBridgeToken, 'bridge-token');
 });
 
-
-test('buildConfig derives update check URL from license activation server when explicit update URL is absent', () => {
-  const config = buildConfig({
-    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
-    AGENT_TOKEN: 'runtime-agent-token',
-    LICENSE_ACTIVATION_SERVER_URL: 'https://license.example.com/api/license-server/activate'
-  });
-
-  assert.equal(config.updateCheckUrl, 'https://license.example.com/api/updates/search-boss');
-});
 
 test('buildConfig keeps page self-upgrade disabled by default', () => {
   const config = buildConfig({

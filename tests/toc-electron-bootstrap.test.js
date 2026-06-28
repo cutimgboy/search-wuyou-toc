@@ -108,5 +108,5 @@ test('TOC desktop spawn options use a real cwd when packaged inside app.asar', (
 
 test('TOC desktop URL points BrowserWindow at the local TOC app', () => {
   assert.equal(buildTocAppUrl({ port: 45871 }), 'http://127.0.0.1:45871/toc-app/pages/home.html');
-  assert.equal(buildTocAppUrl({ port: 45871, page: 'onboarding' }), 'http://127.0.0.1:45871/toc-app/pages/onboarding.html');
+  assert.equal(buildTocAppUrl({ port: 45871, page: 'jobs' }), 'http://127.0.0.1:45871/toc-app/pages/jobs.html');
 });

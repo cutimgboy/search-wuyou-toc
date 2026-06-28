@@ -18,14 +18,12 @@ test('secure settings codec encrypts and decrypts sensitive app settings', () =>
   assert.equal(codec.decrypt('nickname', '本机用户'), '本机用户');
 });
 
-test('只有用户私密 llm_api_key 算敏感需加密;共享推送默认值与 PIN 哈希不再加密', () => {
+test('只有用户私密 llm_api_key 算敏感需加密;共享推送默认值不再加密', () => {
   // 用户私密:加密
   assert.equal(isSensitiveSettingKey('llm_api_key'), true);
   // 共享推送默认值(源码内置,非用户私密):不加密
   assert.equal(isSensitiveSettingKey('compute_use_push_authorization'), false);
   assert.equal(isSensitiveSettingKey('portal_ingest_push_authorization'), false);
-  // PIN 是 PBKDF2 哈希(不可逆):不再二次加密
-  assert.equal(isSensitiveSettingKey('local_pin_hash'), false);
   assert.equal(isSensitiveSettingKey('data_upload_enabled'), false);
 });
 

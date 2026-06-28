@@ -6,14 +6,6 @@ const { createApp } = require('../src/app');
 const { createSqlitePool } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
 
-function licenseService() {
-  return {
-    validate: () => ({ valid: true }),
-    getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-    getLicenseProof: () => 'test-proof'
-  };
-}
-
 test('TOC update routes expose local update status, check, and start actions', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
@@ -51,7 +43,6 @@ test('TOC update routes expose local update status, check, and start actions', a
       loginSecurity: { ipRateLimitDisabled: true }
     },
     services: {
-      licenseService: licenseService(),
       updateService
     }
   });
@@ -91,7 +82,6 @@ test('TOC update start requires an explicit target version', async () => {
       loginSecurity: { ipRateLimitDisabled: true }
     },
     services: {
-      licenseService: licenseService(),
       updateService: {
         async getStatus() { return {}; },
         async checkForUpdate() { return {}; },
@@ -125,7 +115,6 @@ test('TOC update start requires an explicit confirmation header', async () => {
       loginSecurity: { ipRateLimitDisabled: true }
     },
     services: {
-      licenseService: licenseService(),
       updateService: {
         async getStatus() { return {}; },
         async checkForUpdate() { return {}; },
@@ -159,7 +148,6 @@ test('TOC update start rejects a stale or missing runtime intent token', async (
       loginSecurity: { ipRateLimitDisabled: true }
     },
     services: {
-      licenseService: licenseService(),
       updateService: {
         async getStatus() { return {}; },
         async checkForUpdate() { return {}; },

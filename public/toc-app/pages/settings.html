@@ -394,35 +394,6 @@
       </nav>
 
       <div class="sidebar-spacer"></div>
-
-      <!-- 个人中心入口:点击整行打开 account.html;chevron 弹菜单 -->
-      <div class="sidebar-foot" style="position:relative">
-        <a class="account" href="account.html" aria-label="个人中心">
-          <span class="avatar avatar-sm avatar-round c1">本</span>
-          <span class="grow">
-            <span class="account-name">本机用户</span>
-            <span class="account-meta">本机版 · 本地数据</span>
-          </span>
-          <button class="icon-btn" id="account-menu-btn" type="button" aria-label="账号菜单" aria-haspopup="true" aria-expanded="false" style="width:24px;height:24px" onclick="event.preventDefault();event.stopPropagation();">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
-          </button>
-        </a>
-        <div class="menu" id="account-menu" hidden role="menu" style="position:absolute;bottom:calc(100% + 6px);left:var(--space-3);right:var(--space-3)">
-          <a class="menu-item" role="menuitem" href="account.html">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-3.3 3.6-5 8-5s8 1.7 8 5"/></svg>
-            个人中心
-          </a>
-          <a class="menu-item" role="menuitem" href="account.html#membership">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 8.7l5.4-.8Z"/></svg>
-            会员与权益
-          </a>
-          <div class="menu-sep"></div>
-          <button class="menu-item danger" role="menuitem" type="button" data-open-modal="logout-modal">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
-            退出登录
-          </button>
-        </div>
-      </div>
     </aside>
 
     <!-- ── 主内容区 ── -->
@@ -468,7 +439,7 @@
             <!-- ── 本机偏好 ──────────────────────────────────────────────── -->
             <section class="settings-panel is-active" id="spanel-account" data-spanel="account" role="tabpanel" aria-labelledby="stab-account" tabindex="0" aria-label="本机偏好设置">
               <h2>本机偏好</h2>
-              <p class="panel-lead">这里只放影响本机使用体验的偏好。账号、会员、用量、订单和设备授权统一在左下角「个人中心」查看。</p>
+              <p class="panel-lead">这里只放影响本机使用体验的偏好。</p>
 
               <div class="panel set-card">
                 <div class="set-card-head">
@@ -491,38 +462,6 @@
                   </div>
                 </div>
 
-                <div class="set-row">
-                  <div class="set-main">
-                    <div class="set-label">本机 PIN</div>
-                    <div class="set-desc">每次打开应用时验证身份,只存在这台 Mac 上。忘记 PIN 请联系交付人员清理本机凭据。</div>
-                  </div>
-                  <div class="set-aside">
-                    <button class="btn btn-secondary btn-sm" type="button" data-open-modal="pin-modal">修改 PIN</button>
-                  </div>
-                </div>
-
-                <div class="set-row">
-                  <div class="set-main">
-                    <div class="set-label">账号、会员与用量</div>
-                    <div class="set-desc">这些属于你的身份和权益，不再放在系统设置里，避免和个人中心重复。</div>
-                  </div>
-                  <div class="set-aside">
-                    <a class="btn btn-secondary btn-sm" href="account.html#membership">打开个人中心</a>
-                  </div>
-                </div>
-              </div>
-
-              <!-- 退出登录降级:从卡片移到行尾轻链接,二次确认 -->
-              <div class="set-row" style="padding-left:2px;border-bottom:0">
-                <div class="set-main">
-                  <div class="set-desc">退出后回到本机 PIN 锁屏,自动寻源会暂停。本地数据不受影响。</div>
-                </div>
-                <div class="set-aside">
-                  <button class="btn btn-ghost btn-sm" type="button" data-open-modal="logout-modal" style="color:var(--fg-2)">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
-                    退出登录
-                  </button>
-                </div>
               </div>
             </section>
 
@@ -926,66 +865,6 @@
     </main>
   </div>
 
-  <!-- ════════════════════════════════════════════════════════════════════
-       模态:修改 PIN
-       ════════════════════════════════════════════════════════════════════ -->
-  <div class="modal-overlay" id="pin-modal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="pin-modal-title">
-    <div class="modal">
-      <div class="modal-head">
-        <div class="modal-title">
-          <h3 id="pin-modal-title">修改本机 PIN</h3>
-          <p class="modal-desc">PIN 仅保存在本机。修改后下次锁屏需用新 PIN 解锁。</p>
-        </div>
-      </div>
-      <div class="modal-body stack-4">
-        <div class="field">
-          <label for="pin-old">当前 PIN</label>
-          <input class="input" id="pin-old" type="password" inputmode="numeric" maxlength="6" placeholder="• • • • • •" autocomplete="off" />
-        </div>
-        <div class="field">
-          <label for="pin-new">新 PIN(6 位数字)</label>
-          <input class="input" id="pin-new" type="password" inputmode="numeric" maxlength="6" placeholder="• • • • • •" autocomplete="off" />
-        </div>
-        <div class="field">
-          <label for="pin-new2">再次输入新 PIN</label>
-          <input class="input" id="pin-new2" type="password" inputmode="numeric" maxlength="6" placeholder="• • • • • •" autocomplete="off" />
-          <span class="field-error" id="pin-mismatch" role="alert" hidden>
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5"/><path d="M12 16h.01"/></svg>
-            两次输入的新 PIN 不一致
-          </span>
-        </div>
-      </div>
-      <div class="modal-foot">
-        <button class="btn btn-ghost" data-close-modal>取消</button>
-        <button class="btn btn-primary" id="pin-save" type="button">保存新 PIN</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 模态:退出登录 -->
-  <div class="modal-overlay" id="logout-modal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="logout-title">
-    <div class="modal">
-      <div class="modal-head">
-        <div class="modal-title">
-          <h3 id="logout-title">退出登录?</h3>
-          <p class="modal-desc">退出后回到本机 PIN 锁屏,正在运行的寻源计划会暂停。</p>
-        </div>
-      </div>
-      <div class="modal-body">
-        <div class="banner banner-warn">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.3 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.3a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
-          <div class="banner-body">
-            <div class="banner-title">当前有 2 个寻源计划运行中</div>
-            <span class="text-sm">「Java 高级工程师 · 上海」与「数据分析师 · 远程」会被暂停,下次登录后可手动恢复。</span>
-          </div>
-        </div>
-      </div>
-      <div class="modal-foot">
-        <button class="btn btn-ghost" data-close-modal>取消</button>
-        <button class="btn btn-danger" id="logout-confirm" type="button">退出登录</button>
-      </div>
-    </div>
-  </div>
 
   <!-- 模态:解绑 BOSS -->
   <div class="modal-overlay" id="unbind-modal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="unbind-title">
@@ -1197,25 +1076,6 @@
         });
       });
 
-      /* ── 侧边栏:个人中心 chevron 菜单 ───────────────────────────── */
-      const accMenuBtn = $("#account-menu-btn");
-      const accMenu = $("#account-menu");
-      if (accMenuBtn && accMenu) {
-        accMenuBtn.addEventListener("click", function (e) {
-          e.preventDefault();
-          e.stopPropagation();
-          const open = accMenu.hidden;
-          accMenu.hidden = !open;
-          accMenuBtn.setAttribute("aria-expanded", String(open));
-        });
-        document.addEventListener("click", function (e) {
-          if (!accMenu.hidden && !accMenu.contains(e.target) && e.target !== accMenuBtn) {
-            accMenu.hidden = true;
-            accMenuBtn.setAttribute("aria-expanded", "false");
-          }
-        });
-      }
-
       /* ── 下载内置浏览器:静态兜底不伪造安装成功 ─────────────────── */
       $("#dl-chromium").addEventListener("click", function () {
         const btn = this;
@@ -1326,45 +1186,7 @@
         withLoading(this, "打包中", `${warnMark} 请等待本机备份接口返回`, { delay: 500, doneHold: 1800 });
       });
 
-      /* ── 修改 PIN:校验两次一致 ──────────────────────────────────── */
-      const pinNew = $("#pin-new");
-      const pinNew2 = $("#pin-new2");
-      const pinMismatch = $("#pin-mismatch");
-      function checkPinMatch() {
-        const a = pinNew.value, b = pinNew2.value;
-        const bad = b.length > 0 && a !== b;
-        pinMismatch.hidden = !bad;
-        pinNew2.setAttribute("aria-invalid", String(bad));
-        return !bad;
-      }
-      pinNew.addEventListener("input", checkPinMatch);
-      pinNew2.addEventListener("input", checkPinMatch);
-      $("#pin-save").addEventListener("click", function () {
-        const a = pinNew.value, b = pinNew2.value;
-        if (a.length !== 6) {
-          pinNew.setAttribute("aria-invalid", "true");
-          pinNew.focus();
-          return;
-        }
-        if (!checkPinMatch()) { pinNew2.focus(); return; }
-        withLoading(this, "保存中", `${warnMark} 请等待本机 PIN 接口保存`, {
-          delay: 500, doneHold: 1300,
-          onReset: () => {
-            window.AppShell.closeModal($("#pin-modal"));
-            $("#pin-old").value = ""; pinNew.value = ""; pinNew2.value = "";
-            pinNew.removeAttribute("aria-invalid"); pinNew2.removeAttribute("aria-invalid");
-            pinMismatch.hidden = true;
-          },
-        });
-      });
-
-      /* ── 退出登录 / 解绑 确认 ────────────────────────────────────── */
-      $("#logout-confirm").addEventListener("click", function () {
-        withLoading(this, "退出中", null, {
-          delay: 900,
-          onDone: () => window.AppShell.closeModal($("#logout-modal")),
-        });
-      });
+      /* ── 解绑 确认 ────────────────────────────────────── */
       $("#unbind-confirm").addEventListener("click", function () {
         withLoading(this, "解绑中", null, {
           delay: 1000,
