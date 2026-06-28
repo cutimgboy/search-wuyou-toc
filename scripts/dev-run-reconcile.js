@@ -11,7 +11,7 @@
 // 4. 打印 stats 与 events,完事退出
 //
 // 前置条件:
-// - Postgres 可连 (DATABASE_URL)
+// - 本地 SQLite 可连 (DATABASE_URL)
 // - Chrome devtools 可达 (BOSS_CDP_ENDPOINT,默认 127.0.0.1:9222 —— 客户端实例时
 //   改成对应端口,例如本地直接连 9223 时设置 BOSS_CDP_ENDPOINT=http://127.0.0.1:9223)
 // - BOSS 沟通页处于已登录状态(扫码登录过)

@@ -28,10 +28,9 @@ test('TOC desktop bootstrap derives SQLite, Chrome and asset paths from userData
 
 test('TOC desktop backend env enables SQLite and original BOSS CLI flow', () => {
   const env = buildBackendEnv({
-    baseEnv: { KEEP_ME: 'yes', DATABASE_URL: 'postgres://old', PORT: '3000' },
+    baseEnv: { KEEP_ME: 'yes', DATABASE_URL: 'sqlite:old.sqlite', PORT: '3000' },
     paths: buildTocAppPaths({ userDataPath: '/tmp/search-boss-user-data', repoRoot: '/repo/search-boss' }),
     port: 45871,
-    agentToken: 'agent-token',
     bossCdpEndpoint: 'http://127.0.0.1:9223'
   });
 
@@ -62,7 +61,6 @@ test('TOC desktop backend env enables self-upgrade only through the Electron bri
     },
     paths: buildTocAppPaths({ userDataPath: '/tmp/search-boss-user-data', repoRoot: '/repo/search-boss' }),
     port: 45871,
-    agentToken: 'agent-token',
     bossCdpEndpoint: 'http://127.0.0.1:9223',
     appVersion: '1.2.3',
     updateCheckUrl: 'https://updates.example.com/toc/stable/mac/arm64',

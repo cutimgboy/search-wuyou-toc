@@ -86,8 +86,6 @@ test('UpdateService checks remote manifest and reports update availability', asy
   assert.match(calls[0].url, /channel=stable/);
   assert.match(calls[0].url, /currentVersion=1\.0\.0/);
   assert.doesNotMatch(calls[0].url, /customer=/);
-  assert.equal(calls[0].options.headers['X-Search-Boss-License-Proof'], undefined);
-  assert.equal(calls[0].options.headers['X-Search-Boss-License-Valid'], undefined);
 });
 
 

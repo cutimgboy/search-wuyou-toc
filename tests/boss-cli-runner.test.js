@@ -20,8 +20,7 @@ test('BossCliRunner bindTarget returns parsed JSON payload from executeCli', asy
       };
     },
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     }
   });
 
@@ -108,8 +107,7 @@ test('BossCliRunner listRecommendations forwards limit and parses result', async
       };
     },
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     }
   });
 
@@ -177,8 +175,7 @@ test('BossCliRunner listJobs parses structured job list result', async () => {
       };
     },
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     }
   });
 
@@ -195,8 +192,7 @@ test('BossCliRunner throws when executeCli exits non-zero', async () => {
       stderr: 'boss_target_not_found'
     }),
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     }
   });
 
@@ -220,8 +216,7 @@ test('BossCliRunner getJobDetail forwards job id and parses result', async () =>
       };
     },
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     }
   });
 
@@ -245,8 +240,7 @@ test('BossCliRunner getResumePanel forwards uid and parses result', async () => 
       };
     },
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     }
   });
 
@@ -271,8 +265,7 @@ test('BossCliRunner getContextSnapshot forwards optional job id and parses resul
       };
     },
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     }
   });
 

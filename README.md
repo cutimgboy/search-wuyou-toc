@@ -36,7 +36,6 @@ npm run toc:electron
 
 ```bash
 DATABASE_URL=sqlite:./data/search-boss-toc.sqlite
-AGENT_TOKEN=toc-local-dev
 BOSS_CDP_ENDPOINT=http://127.0.0.1:9223
 BOSS_CLI_ENABLED=true
 SOURCE_LOOP_ENABLED=true
@@ -96,7 +95,7 @@ npm run toc:package:win        # Windows:x64 + ia32 安装包(需 wine 或在 Wi
 
 ## 安全说明(本地配置加密)
 
-- **敏感配置范围**：仅用户填写的 `llm_api_key` 在 SQLite 里加密(AES-256-GCM);PIN 存 PBKDF2 哈希(不可逆,不再二次加密);推送凭证是源码内置的共享默认值,明文存储。三者都从公开 `/api/toc/settings` 隐藏。
+- **敏感配置范围**：仅用户填写的 `llm_api_key` 在 SQLite 里加密(AES-256-GCM);推送凭证是源码内置的共享默认值,明文存储。二者都从公开 `/api/toc/settings` 隐藏。
 - **加密密钥**：存于 `<userData>/data/settings.key`(`toc-settings-key:v1:` 格式),随重装/更新保留、不依赖代码签名身份,因此不会轮换、不会丢配置。
 - **已知安全降级(无证书阶段的明确取舍)**:该密钥与它保护的 SQLite **同处 userData 明文存放** —— 能读取用户数据目录的进程/备份/恶意软件可同时拿到密文与密钥,故 `llm_api_key` 的静态加密实质是"不裸明文"而非防本机攻击。这是当前**未签名/无 Apple Developer ID** 下、为保证"重装不丢配置"的可用性而做的取舍。
 - **升级路径**:待 App 正式 **签名 + 公证(notarize)** 后,应改回 OS 级 `safeStorage`(macOS Keychain)取得真正的密钥保护——签名身份稳定后 safeStorage 不再轮换,可同时满足"安全"与"不丢配置"。

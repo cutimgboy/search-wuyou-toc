@@ -399,8 +399,6 @@ function appendClientContext(url, context = {}) {
 function buildClientContextHeaders(context = {}) {
   const headers = {};
   if (context.fingerprintVersion) headers['X-Search-Boss-Fingerprint-Version'] = String(context.fingerprintVersion);
-  if (context.licenseValid !== undefined) headers['X-Search-Boss-License-Valid'] = context.licenseValid ? 'true' : 'false';
-  if (context.licenseProof) headers['X-Search-Boss-License-Proof'] = String(context.licenseProof);
   return headers;
 }
 

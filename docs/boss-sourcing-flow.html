@@ -866,7 +866,7 @@
             <text class="lane-title" x="42" y="198">Scheduler / PlanDispatcher</text>
             <text class="lane-title" x="42" y="400">Browser / Boss CLI</text>
             <text class="lane-title" x="42" y="600">SourceLoop</text>
-            <text class="lane-title" x="42" y="834">PostgreSQL / 状态</text>
+            <text class="lane-title" x="42" y="834">SQLite / 状态</text>
 
             <rect class="node-shape start" x="176" y="58" width="170" height="62" rx="31"></rect>
             <foreignObject x="188" y="67" width="146" height="48">
@@ -1023,7 +1023,7 @@
         <div class="callout-grid">
           <div class="callout"><strong>主路径就是 Scheduler/Plan → SourceLoop</strong><p>入口不同只是“谁派单”，真正的 source 自动化由同一个 `SourceLoopService.run()` 执行。</p></div>
           <div class="callout blue"><strong>浏览器动作集中在 BossCliRunner</strong><p>绑定 target、导航推荐页、选岗位、读列表、点候选人、读简历、点打招呼。</p></div>
-          <div class="callout violet"><strong>Postgres 记录事实</strong><p>本地 session JSON 只做浏览器协调，候选人、动作、事件和终态都写数据库。</p></div>
+          <div class="callout violet"><strong>SQLite 记录事实</strong><p>本地 session JSON 只做浏览器协调，候选人、动作、事件和终态都写本地数据库。</p></div>
         </div>
       </section>
 

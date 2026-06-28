@@ -89,7 +89,7 @@ function checkPackagedSmokeContract() {
 function checkBootstrapContract() {
   const paths = buildTocAppPaths({ userDataPath: '/tmp/search-boss-toc-preflight', repoRoot: ROOT });
   const env = buildBackendEnv({
-    baseEnv: { DATABASE_URL: 'postgres://wrong', PORT: '1' },
+    baseEnv: { DATABASE_URL: 'sqlite:old.sqlite', PORT: '1' },
     paths,
     port: 45999,
     bossCdpEndpoint: 'http://127.0.0.1:9223'

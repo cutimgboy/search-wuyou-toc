@@ -10,10 +10,10 @@ This repo is the backend control plane; browser automation runs through the dete
 3. `BossCliRunner` starts repo-local browser automation through `scripts/boss-cli.js` and Chrome DevTools.
 4. The CLI drives logged-in Chrome and returns structured JSON to the service layer.
 5. The service layer writes run events, candidates, messages, actions, attachments, and terminal status through backend services.
-6. PostgreSQL is the source of truth; local JSON under `tmp/` is runtime context/session aid only.
+6. SQLite is the local source of truth; local JSON under `tmp/` is runtime context/session aid only.
 
 ## Build, Test, and Development Commands
-Use `npm install` to install dependencies. Run `npm start` to launch the server on `PORT` (default `3000`). Run `npm test` for the full suite. Use `npm run db:setup` to initialize Postgres, `npm run db:bootstrap-real` to load source data, and `npm run db:export-job-execution` to export run data. There is no frontend build step.
+Use `npm install` to install dependencies. Run `npm start` to launch the server on `PORT` (default `3000`). Run `npm test` for the full suite. Use `npm run db:setup` only when manually initializing the local SQLite schema outside Electron. There is no frontend build step.
 
 ## Coding Style & Naming Conventions
 Follow the existing CommonJS style: 2-space indentation, semicolons, single quotes, and small focused modules. Keep filenames lowercase and kebab-cased, especially in `src/services/` (for example, `scheduler-service.js`). Use `camelCase` for functions, `PascalCase` for classes, and stable route/resource names such as `/api/jobs/:jobKey`. No formatter or linter is configured, so match surrounding files exactly.
@@ -25,4 +25,4 @@ Tests use `node:test`, `node:assert/strict`, and `supertest`. Add new tests unde
 Recent commits use short, single-purpose messages, often in Chinese, such as `修复执行问题` or `增加部署文档`. Keep that pattern: one change per commit, imperative tone, and no mixed concerns. PRs should include a short summary, note any env or schema changes, list commands run for verification, and attach screenshots when `public/` UI behavior changes.
 
 ## Agent Integration Notes
-Nanobot is no longer part of the active runtime path. Keep `DATABASE_URL` and `AGENT_TOKEN` env-driven; do not reintroduce `NANOBOT_CONFIG_PATH` into active templates or startup code. When changing the agent/browser contract, update backend routes, `scripts/boss-cli.js`, related tests, and deployment docs together.
+Nanobot is no longer part of the active runtime path. Keep `DATABASE_URL` env-driven; do not reintroduce `NANOBOT_CONFIG_PATH` into active templates or startup code. When changing the agent/browser contract, update backend routes, `scripts/boss-cli.js`, related tests, and deployment docs together.

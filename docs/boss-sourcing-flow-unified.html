@@ -227,7 +227,7 @@
       <div class="hero">
         <div>
           <h2>BOSS 寻源统一优先级流程图</h2>
-          <p>核心规则：红点最高优先级；无红点再消耗岗位打招呼权益；权益用完后执行 rechat-only；没有可复聊候选人后本轮停止。底层继续复用现有 BOSS CLI、SourceLoop、FollowupLoop 和 PostgreSQL 事实落库。</p>
+          <p>核心规则：红点最高优先级；无红点再消耗岗位打招呼权益；权益用完后执行 rechat-only；没有可复聊候选人后本轮停止。底层继续复用现有 BOSS CLI、SourceLoop、FollowupLoop 和 SQLite 事实落库。</p>
         </div>
         <div class="hero-card">
           <strong>阅读顺序</strong>
@@ -253,7 +253,7 @@
               <text class="lane-title" x="78" y="78">入口 / 工作时间</text>
               <text class="lane-title" x="78" y="506">优先级决策</text>
               <text class="lane-title" x="78" y="1116">执行器复用</text>
-              <text class="lane-title" x="78" y="1396">PostgreSQL / 状态</text>
+              <text class="lane-title" x="78" y="1396">SQLite / 状态</text>
 
               <rect class="node-shape start" x="610" y="58" width="280" height="66" rx="33"></rect>
               <foreignObject x="634" y="69" width="232" height="44"><div class="label"><div class="box-title">Scheduler tick</div><div class="box-sub">唤醒 HR 统一编排器</div></div></foreignObject>

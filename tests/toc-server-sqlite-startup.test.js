@@ -30,7 +30,6 @@ test('src/server boots as a TOC SQLite backend and exposes local status', async 
     env: {
       ...process.env,
       DATABASE_URL: `sqlite:${dbPath}`,
-      AGENT_TOKEN: 'toc-server-smoke',
       PORT: String(port),
       BOSS_CLI_ENABLED: 'true',
       SOURCE_LOOP_ENABLED: 'false',

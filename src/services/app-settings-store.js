@@ -15,7 +15,7 @@ function decodeAppSettings(rows = []) {
 }
 
 // "是否从公开设置 API 隐藏"是独立于"是否加密存储"的另一个维度:
-// PIN 哈希、推送配置/凭证、用户 LLM Key 都不应出现在 /api/toc/settings 等公开响应里,
+// 历史本地解锁残留、推送配置/凭证、用户 LLM Key 都不应出现在 /api/toc/settings 等公开响应里,
 // 无论它们在库里是明文还是密文。故这里用显式前缀/名单,不再复用 isSensitiveSettingKey
 // (后者已收窄为仅 llm_api_key)。
 function isHiddenAppSettingKey(key) {

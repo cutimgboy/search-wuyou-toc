@@ -34,8 +34,7 @@ test('target bind stores the current boss target in the session', async () => {
     stdout,
     stderr,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       cdpClient: {
@@ -75,8 +74,7 @@ test('target bind persists optional run-scoped job metadata in the session', asy
       stdout: createWritable(),
       stderr: createWritable(),
       env: {
-        DATABASE_URL: 'postgresql://example',
-        AGENT_TOKEN: 'token',
+        DATABASE_URL: 'sqlite::memory:',
       },
       dependencies: {
         cdpClient: {
@@ -120,8 +118,7 @@ test('target inspect returns the bound session plus the current url', async () =
   const result = await executeCli(['target', 'inspect', '--run-id', '41'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -155,8 +152,7 @@ test('chat-send-image validates image and calls browser command', async () => {
   const result = await executeCli(['chat-send-image', '--run-id', '41', '--image-path', imagePath], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -192,8 +188,7 @@ test('joblist reads all jobs through data/list API using the bound target', asyn
   const result = await executeCli(['joblist', '--run-id', '7'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -247,7 +242,7 @@ test('joblist 把 jobStatus 0/1 视为开放、3 视为关闭(修复开放中职
   const stdout = createWritable();
   const result = await executeCli(['joblist', '--run-id', '7'], {
     stdout,
-    env: { DATABASE_URL: 'postgresql://example', AGENT_TOKEN: 'token' },
+    env: { DATABASE_URL: 'sqlite::memory:' },
     dependencies: {
       sessionStore: { loadSession: async () => ({ runId: '7', targetId: 'boss-1', epoch: 2 }) },
       browserCommands: {
@@ -281,8 +276,7 @@ test('joblist prefers BOSS salaryDesc/degreeName display text over raw codes', a
   const result = await executeCli(['joblist', '--run-id', '7'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -331,8 +325,7 @@ test('joblist paginates through all pages until hasMore is false', async () => {
   const result = await executeCli(['joblist', '--run-id', '7'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -371,8 +364,7 @@ test('joblist dedupes jobs when an out-of-range page returns fallback rows', asy
   const result = await executeCli(['joblist', '--run-id', '7'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -400,8 +392,7 @@ test('recommend returns structured candidate rows from the current target', asyn
   const result = await executeCli(['recommend', '--run-id', '9', '--limit', '1'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -460,8 +451,7 @@ test('recommend-pager triggers a real-click pager action on the bound target', a
   const result = await executeCli(['recommend-pager', '--run-id', '10', '--direction', 'next'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -501,8 +491,7 @@ test('recommend-click-card clicks a recomputed card point on the bound target', 
   const result = await executeCli(['recommend-click-card', '--run-id', '10', '--card-index', '2', '--y-offset', '-40'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -543,8 +532,7 @@ test('recommend-state returns deterministic recommend detail signals for the bou
   const result = await executeCli(['recommend-state', '--run-id', '11'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -585,8 +573,7 @@ test('recommend-detail returns deterministic nested detail summary for the bound
   const result = await executeCli(['recommend-detail', '--run-id', '12'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -627,8 +614,7 @@ test('context-snapshot returns normalized structured page facts for the bound ta
   const result = await executeCli(['context-snapshot', '--run-id', '12', '--job-id', 'enc-job-1'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -689,8 +675,7 @@ test('recommend-next-candidate reuses the pager helper and returns the resulting
   const result = await executeCli(['recommend-next-candidate', '--run-id', '14'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -727,8 +712,7 @@ test('chat-open-thread opens a chat row for the bound target', async () => {
   const result = await executeCli(['chat-open-thread', '--run-id', '15', '--uid', 'enc-uid-9'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -764,8 +748,7 @@ test('chat-open-thread persists selected uid after a successful open', async () 
   const result = await executeCli(['chat-open-thread', '--run-id', '15', '--uid', 'enc-uid-9'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -819,8 +802,7 @@ test('chat-thread-state returns normalized thread facts for the bound target', a
   const result = await executeCli(['chat-thread-state', '--run-id', '16'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -859,8 +841,7 @@ test('chat-thread-state falls back to the session selected uid when the DOM omit
   const result = await executeCli(['chat-thread-state', '--run-id', '16'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -894,8 +875,7 @@ test('chat-thread-state infers active uid from visible thread metadata when sele
   const result = await executeCli(['chat-thread-state', '--run-id', '16'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -949,8 +929,7 @@ test('chat-thread-state fails fast when the active thread remains unresolved', a
     stdout,
     stderr,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -995,8 +974,7 @@ test('attachment-state returns attachment facts for the bound target', async () 
   const result = await executeCli(['attachment-state', '--run-id', '17'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -1034,8 +1012,7 @@ test('chatlist reads the friend list for the bound target', async () => {
   const result = await executeCli(['chatlist', '--run-id', '13', '--job-id', 'enc-job-1', '--page', '2', '--limit', '1'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -1083,8 +1060,7 @@ test('chatmsg resolves the friend and fetches message history', async () => {
   const result = await executeCli(['chatmsg', '--run-id', '21', '--uid', 'enc-uid-3', '--page', '1'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -1146,8 +1122,7 @@ test('job-detail fetches structured detail from job edit API', async () => {
   const result = await executeCli(['job-detail', '--run-id', '31', '--job-id', 'enc-job-9'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -1210,8 +1185,7 @@ test('resume-panel scrapes the currently opened right panel from the bound targe
   const result = await executeCli(['resume-panel', '--run-id', '55', '--uid', 'enc-uid-7'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -1260,8 +1234,7 @@ test('resume-panel extracts city from current chat expectation block', async () 
   const result = await executeCli(['resume-panel', '--run-id', '42'], {
     stdout: { write: (chunk) => stdout.push(chunk) },
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token'
+      DATABASE_URL: 'sqlite::memory:'
     },
     dependencies: {
       sessionStore: {
@@ -1301,8 +1274,7 @@ test('resume-panel parses work and education from current candidate chat panel',
   const result = await executeCli(['resume-panel', '--run-id', '43'], {
     stdout: { write: (chunk) => stdout.push(chunk) },
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token'
+      DATABASE_URL: 'sqlite::memory:'
     },
     dependencies: {
       sessionStore: {
@@ -1343,8 +1315,7 @@ test('resume-preview-meta returns preview identifiers from the bound target', as
   const result = await executeCli(['resume-preview-meta', '--run-id', '55'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -1386,8 +1357,7 @@ test('resume-download writes browser-authenticated PDF bytes to disk and returns
     const result = await executeCli(['resume-download', '--run-id', '55', '--output-path', outputPath], {
       stdout,
       env: {
-        DATABASE_URL: 'postgresql://example',
-        AGENT_TOKEN: 'token',
+        DATABASE_URL: 'sqlite::memory:',
       },
       dependencies: {
         sessionStore: {
@@ -1429,8 +1399,7 @@ test('resume-close-detail closes resume preview for the bound target', async () 
   const result = await executeCli(['resume-close-detail', '--run-id', '55'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -1463,8 +1432,7 @@ test('dismiss-overlays closes whitelisted blocking overlays for the bound target
   const result = await executeCli(['dismiss-overlays', '--run-id', '55'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       sessionStore: {
@@ -1498,8 +1466,7 @@ test('recruit-data fetches BOSS recruit data via API', async () => {
   const result = await executeCli(['recruit-data', '--run-id', '200'], {
     stdout,
     env: {
-      DATABASE_URL: 'postgresql://example',
-      AGENT_TOKEN: 'token',
+      DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
       cdpClient: {},

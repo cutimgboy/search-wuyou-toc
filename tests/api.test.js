@@ -982,7 +982,6 @@ test('POST /api/runs/:runId/stop allows same HR to stop own run', async () => {
       agent: { async recordAction() { return { ok: true }; }, async getFollowupDecision() { return {}; }, async recordMessage() { return { ok: true }; }, async recordAttachment() { return { ok: true }; }, async createRun() { return { id: 1 }; }, async recordRunEvent() { return { ok: true }; }, async completeRun() { return { ok: true }; } }
     },
     pool,
-    config: { agentToken: 'test' }
   });
 
   const agent = request.agent(app);
@@ -1019,7 +1018,6 @@ test('POST /api/runs/:runId/stop returns 404 for nonexistent run', async () => {
       },
       agent: { async recordAction() { return { ok: true }; }, async getFollowupDecision() { return {}; }, async recordMessage() { return { ok: true }; }, async recordAttachment() { return { ok: true }; }, async createRun() { return { id: 1 }; }, async recordRunEvent() { return { ok: true }; }, async completeRun() { return { ok: true }; } }
     },
-    config: { agentToken: 'test' }
   });
 
   // Without pool in createApp, pool?.query returns undefined → 404
@@ -2136,7 +2134,6 @@ test('GET /api/runs returns paginated task runs list', async () => {
         async recordAttachment() { return { ok: true }; }
       }
     },
-    config: { agentToken: 'test' }
   });
 
   const response = await request(app).get('/api/runs');
@@ -2180,7 +2177,6 @@ test('GET /api/runs supports status and mode filters', async () => {
         async recordAttachment() { return { ok: true }; }
       }
     },
-    config: { agentToken: 'test' }
   });
 
   const response = await request(app).get('/api/runs?status=completed&mode=source');
@@ -2213,7 +2209,6 @@ test('GET /api/runs supports dateFrom and dateTo filters', async () => {
         async recordAttachment() { return { ok: true }; }
       }
     },
-    config: { agentToken: 'test' }
   });
 
   const response = await request(app).get('/api/runs?dateFrom=2026-06-09&dateTo=2026-06-09');
@@ -2246,7 +2241,6 @@ test('GET /api/toc/report-stats returns local daily report stats for requested d
         async recordAttachment() { return { ok: true }; }
       }
     },
-    config: { agentToken: 'test' }
   });
 
   const response = await request(app).get('/api/toc/report-stats?date=2026-06-09');
@@ -2333,7 +2327,6 @@ test('GET /api/runs supports pagination parameters', async () => {
         async recordAttachment() { return { ok: true }; }
       }
     },
-    config: { agentToken: 'test' }
   });
 
   const response = await request(app).get('/api/runs?page=2&pageSize=10');
@@ -2364,7 +2357,6 @@ test('GET /api/runs returns empty list when no runs exist', async () => {
         async recordAttachment() { return { ok: true }; }
       }
     },
-    config: { agentToken: 'test' }
   });
 
   const response = await request(app).get('/api/runs');
@@ -2395,7 +2387,6 @@ test('GET /api/runs clamps pageSize to valid range', async () => {
         async recordAttachment() { return { ok: true }; }
       }
     },
-    config: { agentToken: 'test' }
   });
 
   const response = await request(app).get('/api/runs?pageSize=999');

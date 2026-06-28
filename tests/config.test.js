@@ -11,8 +11,7 @@ test('buildConfig reads required runtime settings from env without machine defau
   const runtimeEnv = {
     PORT: '4010',
     HOST: '127.0.0.1',
-    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
-    AGENT_TOKEN: 'windows-agent-token',
+    DATABASE_URL: 'sqlite::memory:',
     BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9333',
     BOSS_CDP_TARGET_URL_PREFIX: 'https://www.zhipin.com/web/chat/',
     BOSS_CLI_SESSION_DIR: 'C:\\temp\\boss-cli',
@@ -46,8 +45,7 @@ test('buildConfig throws when required runtime settings are missing', () => {
 test('buildConfig applies default BOSS CLI settings when optional env vars are absent', () => {
   const runtimeEnv = {
     PORT: '4010',
-    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
-    AGENT_TOKEN: 'windows-agent-token'
+    DATABASE_URL: 'sqlite::memory:',
   };
 
   const config = buildConfig(runtimeEnv);
@@ -67,8 +65,7 @@ test('buildConfig applies default BOSS CLI settings when optional env vars are a
 
 test('buildConfig reads periodic inbox drain interval overrides', () => {
   const baseEnv = {
-    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
-    AGENT_TOKEN: 'runtime-agent-token'
+    DATABASE_URL: 'sqlite::memory:',
   };
 
   assert.equal(
@@ -83,8 +80,7 @@ test('buildConfig reads periodic inbox drain interval overrides', () => {
 
 test('buildConfig reads TOC single-step dispatch flag (default on, env opt-out)', () => {
   const baseEnv = {
-    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
-    AGENT_TOKEN: 'runtime-agent-token'
+    DATABASE_URL: 'sqlite::memory:',
   };
   // 默认开:单步串行 dispatcher,职位按 position 串行轮转、消除横跳
   assert.equal(buildConfig(baseEnv).tocSingleStepDispatch, true);
@@ -96,8 +92,7 @@ test('buildConfig reads TOC single-step dispatch flag (default on, env opt-out)'
 
 test('buildConfig reads TOC daily target anti-risk defaults and overrides', () => {
   const baseEnv = {
-    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
-    AGENT_TOKEN: 'runtime-agent-token'
+    DATABASE_URL: 'sqlite::memory:',
   };
 
   const defaults = buildConfig(baseEnv);
@@ -121,8 +116,7 @@ test('buildConfig reads TOC daily target anti-risk defaults and overrides', () =
 
 test('buildConfig reads TOC inbox preempt greet interval defaults and overrides', () => {
   const baseEnv = {
-    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
-    AGENT_TOKEN: 'runtime-agent-token'
+    DATABASE_URL: 'sqlite::memory:',
   };
 
   const defaults = buildConfig(baseEnv);
@@ -141,8 +135,7 @@ test('buildConfig reads TOC inbox preempt greet interval defaults and overrides'
 
 test('buildConfig reads TOC auto inbox drain safety limit defaults and overrides', () => {
   const baseEnv = {
-    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
-    AGENT_TOKEN: 'runtime-agent-token'
+    DATABASE_URL: 'sqlite::memory:',
   };
 
   assert.equal(buildConfig(baseEnv).tocAutoInboxDrainLimit, 8);
@@ -154,8 +147,7 @@ test('buildConfig reads TOC auto inbox drain safety limit defaults and overrides
 
 test('buildConfig reads optional TOC device id setting', () => {
   const runtimeEnv = {
-    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
-    AGENT_TOKEN: 'runtime-agent-token',
+    DATABASE_URL: 'sqlite::memory:',
     TOC_DEVICE_ID: 'host-stable-id'
   };
 
@@ -166,8 +158,7 @@ test('buildConfig reads optional TOC device id setting', () => {
 
 test('buildConfig reads optional product update settings for page upgrade center', () => {
   const runtimeEnv = {
-    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
-    AGENT_TOKEN: 'runtime-agent-token',
+    DATABASE_URL: 'sqlite::memory:',
     APP_VERSION: '1.2.3',
     UPDATE_CHANNEL: 'beta',
     UPDATE_CHECK_URL: 'https://updates.example.com/search-boss',
@@ -189,8 +180,7 @@ test('buildConfig reads optional product update settings for page upgrade center
 
 test('buildConfig keeps page self-upgrade disabled by default', () => {
   const config = buildConfig({
-    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
-    AGENT_TOKEN: 'runtime-agent-token'
+    DATABASE_URL: 'sqlite::memory:',
   });
 
   assert.equal(config.updateChannel, 'stable');
@@ -200,8 +190,7 @@ test('buildConfig keeps page self-upgrade disabled by default', () => {
 
 test('buildConfig keeps compute_use push fail-closed until api base is explicitly opted in', () => {
   const runtimeEnv = {
-    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
-    AGENT_TOKEN: 'runtime-agent-token',
+    DATABASE_URL: 'sqlite::memory:',
     COMPUTE_USE_PUSH_ENABLED: 'true'
   };
 
@@ -214,8 +203,7 @@ test('buildConfig keeps compute_use push fail-closed until api base is explicitl
 
 test('buildConfig ignores legacy NANOBOT_CONFIG_PATH settings', () => {
   const runtimeEnv = {
-    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
-    AGENT_TOKEN: 'relative-agent-token',
+    DATABASE_URL: 'sqlite::memory:',
     NANOBOT_CONFIG_PATH: '.nanobot-boss'
   };
 
@@ -231,8 +219,7 @@ test('loadConfig reads runtime settings from .env file when process env is empty
   await fs.writeFile(
     envFilePath,
     [
-      'DATABASE_URL=postgresql://coldxiangyu:coldxiangyu@127.0.0.1:5432/search_boss_ops_20260324',
-      'AGENT_TOKEN=search-boss-local-agent',
+      'DATABASE_URL=sqlite:./data/search-boss-toc.sqlite',
       'BOSS_CDP_ENDPOINT=http://127.0.0.1:9444',
       'BOSS_CDP_TARGET_URL_PREFIX=https://www.zhipin.com/web/chat/recommend',
       `BOSS_CLI_SESSION_DIR=${path.join(repoRoot, 'tmp')}`,
@@ -247,7 +234,7 @@ test('loadConfig reads runtime settings from .env file when process env is empty
 
   assert.equal(
     config.databaseUrl,
-    'postgresql://coldxiangyu:coldxiangyu@127.0.0.1:5432/search_boss_ops_20260324'
+    'sqlite:./data/search-boss-toc.sqlite'
   );
   assert.equal(Object.hasOwn(config, 'nanobotConfigPath'), false);
   assert.equal(config.bossCdpEndpoint, 'http://127.0.0.1:9444');
@@ -258,8 +245,7 @@ test('loadConfig reads runtime settings from .env file when process env is empty
 
 test('buildConfig keeps LLM settings explicitly customer-configured instead of applying shipped vendor defaults', () => {
   const runtimeEnv = {
-    DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
-    AGENT_TOKEN: 'agent-token',
+    DATABASE_URL: 'sqlite::memory:',
     LLM_API_BASE: 'https://customer-llm.example.com/v1',
     LLM_API_KEY: 'customer-key',
     LLM_MODEL: 'customer-model'
