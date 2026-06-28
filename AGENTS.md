@@ -25,4 +25,4 @@ Tests use `node:test`, `node:assert/strict`, and `supertest`. Add new tests unde
 Recent commits use short, single-purpose messages, often in Chinese, such as `修复执行问题` or `增加部署文档`. Keep that pattern: one change per commit, imperative tone, and no mixed concerns. PRs should include a short summary, note any env or schema changes, list commands run for verification, and attach screenshots when `public/` UI behavior changes.
 
 ## Agent Integration Notes
-Nanobot is no longer part of the active runtime path. Keep `DATABASE_URL`, `AGENT_TOKEN`, and `SEARCH_BOSS_API_BASE` env-driven; do not reintroduce `NANOBOT_CONFIG_PATH` into active templates or startup code. When changing the agent/browser contract, update backend routes, `scripts/boss-cli.js`, related tests, and deployment docs together.
+Nanobot is no longer part of the active runtime path. Keep `DATABASE_URL` and `AGENT_TOKEN` env-driven; do not reintroduce `NANOBOT_CONFIG_PATH` into active templates or startup code. When changing the agent/browser contract, update backend routes, `scripts/boss-cli.js`, related tests, and deployment docs together.

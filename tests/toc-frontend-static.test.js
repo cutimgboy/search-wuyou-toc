@@ -10,14 +10,6 @@ const { createApp } = require('../src/app');
 const { createSqlitePool } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
 
-function licenseService() {
-  return {
-    validate: () => ({ valid: true }),
-    getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-    getLicenseProof: () => 'test-proof'
-  };
-}
-
 test('TOC app static pages are served with the real API binding script', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
@@ -28,7 +20,7 @@ test('TOC app static pages are served with the real API binding script', async (
       selfUpgradeEnabled: false,
       loginSecurity: { ipRateLimitDisabled: true }
     },
-    services: { licenseService: licenseService() }
+    services: {  }
   });
 
   try {
@@ -63,7 +55,7 @@ test('TOC app shell and prototype brand mark use the packaged desktop app icon',
       selfUpgradeEnabled: false,
       loginSecurity: { ipRateLimitDisabled: true }
     },
-    services: { licenseService: licenseService() }
+    services: {  }
   });
 
   try {
@@ -141,11 +133,6 @@ test('TOC SQLite app first launch is not blocked by the legacy enterprise licens
       loginSecurity: { ipRateLimitDisabled: true }
     },
     services: {
-      licenseService: {
-        validate: () => ({ valid: false, error: 'license_file_not_found', message: '未找到授权文件' }),
-        getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-        getLicenseProof: () => ''
-      }
     }
   });
 
@@ -175,7 +162,7 @@ test('TOC static assets are served from repo root even when process cwd changes'
         selfUpgradeEnabled: false,
         loginSecurity: { ipRateLimitDisabled: true }
       },
-      services: { licenseService: licenseService() }
+      services: {  }
     });
 
     const page = await request(app).get('/toc-app/pages/home.html').expect(200);

@@ -10,14 +10,6 @@ const { AgentService } = require('../src/services/agent-service');
 const { PlanService } = require('../src/services/plan-service');
 const { RuntimeStateService } = require('../src/services/runtime-state-service');
 
-function licenseService() {
-  return {
-    validate: () => ({ valid: true }),
-    getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-    getLicenseProof: () => 'test-proof'
-  };
-}
-
 function cdpFetchWithTargets(targets) {
   return async (url) => ({
     async json() {
@@ -63,7 +55,6 @@ async function createTocApp({ bossTargets = loggedInBossTargets } = {}) {
         closeBrowser: async () => ({ ok: true }),
         setBrowserWindowState: async () => ({ ok: true })
       }),
-      licenseService: licenseService()
     }
   });
   return { app, pool, jobs };
@@ -85,7 +76,6 @@ test('TOC check-chrome can ensure Chrome readiness for settings recovery', async
       browserReadiness: {
         async ensureReady(payload) { calls.push(payload); return { ok: true, running: true, endpoint: payload.endpoint, status: 'idle' }; }
       },
-      licenseService: licenseService()
     }
   });
 
@@ -120,7 +110,6 @@ test('TOC check-chrome ensure uses the selected BOSS account browser instance', 
       browserReadiness: {
         async ensureReady(payload) { calls.push(payload); return { ok: true, running: true, endpoint: payload.endpoint, status: 'idle' }; }
       },
-      licenseService: licenseService()
     }
   });
 
@@ -166,7 +155,6 @@ test('TOC check-chrome probes the selected account endpoint when readiness servi
           }
         };
       },
-      licenseService: licenseService()
     }
   });
 
@@ -234,7 +222,6 @@ test('TOC boss-login start does not require an already logged-in BOSS account', 
         async bindTarget() { return { session: { targetId: 't1' } }; },
         async navigateTo() { return { ok: true }; }
       },
-      licenseService: licenseService()
     }
   });
 
@@ -263,7 +250,6 @@ test('TOC boss-login start asks the deterministic BOSS runner to open login page
         async bindTarget(payload) { calls.push(['bindTarget', payload]); return { session: { targetId: 't1' } }; },
         async navigateTo(payload) { calls.push(['navigateTo', payload]); return { ok: true }; }
       },
-      licenseService: licenseService()
     }
   });
 
@@ -298,7 +284,6 @@ test('TOC boss-login start ensures Chrome is ready before navigating login page'
         async bindTarget(payload) { calls.push(['bindTarget', payload]); return { session: { targetId: 't1' } }; },
         async navigateTo(payload) { calls.push(['navigateTo', payload]); return { ok: true }; }
       },
-      licenseService: licenseService()
     }
   });
 
@@ -369,7 +354,7 @@ test('TOC boss-login unbind clears local BOSS identity without deleting business
       .post('/api/setup/boss-login/finish')
       .send({ bossLoginName: 'hr@example.com', displayName: '王超' })
       .expect(200);
-    // 直接走 JobService 落库 seed 一个岗位(原先经 /api/agent/jobs/batch HTTP,该路由已下线)
+    // 直接走 JobService 落库 seed 一个岗位(外部 HTTP 回调层已下线)
     await jobs.upsertJobsBatch({
       jobs: [{ bossEncryptJobId: 'job-unbind', jobKey: 'boss:job-unbind', jobName: '增长运营' }]
     });

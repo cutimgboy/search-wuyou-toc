@@ -75,11 +75,6 @@ test('Express runtime-state routes use single boss account in SQLite toC mode', 
     },
     services: {
       runtimeState,
-      licenseService: {
-        validate: () => ({ valid: true }),
-        getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-        getLicenseProof: () => 'test-proof'
-      }
     }
   });
 

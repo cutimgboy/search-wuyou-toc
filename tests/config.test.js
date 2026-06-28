@@ -153,16 +153,16 @@ test('buildConfig reads TOC auto inbox drain safety limit defaults and overrides
   );
 });
 
-test('buildConfig reads optional machine id setting', () => {
+test('buildConfig reads optional TOC device id setting', () => {
   const runtimeEnv = {
     DATABASE_URL: 'postgresql://search_boss:secret@127.0.0.1:5432/search_boss_ops',
     AGENT_TOKEN: 'runtime-agent-token',
-    SEARCH_BOSS_MACHINE_ID: 'host-stable-id'
+    TOC_DEVICE_ID: 'host-stable-id'
   };
 
   const config = buildConfig(runtimeEnv);
 
-  assert.equal(config.searchBossMachineId, 'host-stable-id');
+  assert.equal(config.tocDeviceId, 'host-stable-id');
 });
 
 test('buildConfig reads optional product update settings for page upgrade center', () => {

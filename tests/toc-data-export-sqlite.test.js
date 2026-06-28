@@ -13,14 +13,6 @@ const { JobService } = require('../src/services/job-service');
 const { AgentService } = require('../src/services/agent-service');
 const { CandidateService } = require('../src/services/candidate-service');
 
-function licenseService() {
-  return {
-    validate: () => ({ valid: true }),
-    getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-    getLicenseProof: () => 'test-proof'
-  };
-}
-
 async function createTocApp({ exportDir } = {}) {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
@@ -45,7 +37,7 @@ async function createTocApp({ exportDir } = {}) {
       loginSecurity: { ipRateLimitDisabled: true },
       tocExportDir: exportDir
     },
-    services: { agent, jobs, candidates, licenseService: licenseService() }
+    services: { agent, jobs, candidates }
   });
   return { app, pool };
 }

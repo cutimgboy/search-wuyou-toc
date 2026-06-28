@@ -12,14 +12,6 @@ const { AgentService } = require('../src/services/agent-service');
 const { PlanService } = require('../src/services/plan-service');
 const { RuntimeStateService } = require('../src/services/runtime-state-service');
 
-function licenseService() {
-  return {
-    validate: () => ({ valid: true }),
-    getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-    getLicenseProof: () => 'test-proof'
-  };
-}
-
 async function createTocApp(extraServices = {}) {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
@@ -48,7 +40,7 @@ async function createTocApp(extraServices = {}) {
       selfUpgradeEnabled: false,
       loginSecurity: { ipRateLimitDisabled: true }
     },
-    services: { agent, jobs, candidates, plan, runtimeState, licenseService: licenseService(), ...extraServices }
+    services: { agent, jobs, candidates, plan, runtimeState, ...extraServices }
   });
   return { app, pool };
 }
@@ -177,7 +169,6 @@ test('TOC upload settings expose only the user upload switch and encrypt hidden 
       loginSecurity: { ipRateLimitDisabled: true }
     },
     services: {
-      licenseService: licenseService(),
       settingsCodec: createSecureSettingsCodec({ secret: 'local-upload-secret' })
     }
   });

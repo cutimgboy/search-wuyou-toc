@@ -139,11 +139,6 @@ test('Express plan routes use single account in SQLite toC mode', async () => {
           }
         })
       },
-      licenseService: {
-        validate: () => ({ valid: true }),
-        getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-        getLicenseProof: () => 'test-proof'
-      }
     }
   });
 
@@ -223,11 +218,6 @@ test('Express plan slot update in SQLite can change greeting allocation with wor
       job: jobs,
       plan: plans,
       scheduler,
-      licenseService: {
-        validate: () => ({ valid: true }),
-        getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-        getLicenseProof: () => 'test-proof'
-      }
     }
   });
 
@@ -306,11 +296,6 @@ test('Express plan slot update in SQLite is blocked while automatic sourcing is 
       job: jobs,
       plan: plans,
       scheduler,
-      licenseService: {
-        validate: () => ({ valid: true }),
-        getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-        getLicenseProof: () => 'test-proof'
-      }
     }
   });
 
@@ -393,11 +378,6 @@ test('Express plan slot update in SQLite ignores active runs outside the edited 
       job: jobs,
       plan: plans,
       scheduler,
-      licenseService: {
-        validate: () => ({ valid: true }),
-        getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-        getLicenseProof: () => 'test-proof'
-      }
     }
   });
 
@@ -466,11 +446,6 @@ test('Express plan slot update in SQLite blocks active runs tied to the edited p
       job: jobs,
       plan: plans,
       scheduler,
-      licenseService: {
-        validate: () => ({ valid: true }),
-        getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-        getLicenseProof: () => 'test-proof'
-      }
     }
   });
 

@@ -61,7 +61,6 @@ async function appWithCdp(stub) {
     config: { bossCdpEndpoint: 'http://127.0.0.1:9223', selfUpgradeEnabled: false, loginSecurity: { ipRateLimitDisabled: true } },
     services: {
       createBossCdpClient: stub,
-      licenseService: { validate: () => ({ valid: true }), getFingerprintInfo: () => ({}), getLicenseProof: () => 'x' }
     }
   });
   return { app, pool };

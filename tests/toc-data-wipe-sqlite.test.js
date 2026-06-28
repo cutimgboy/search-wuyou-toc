@@ -9,14 +9,6 @@ const { JobService } = require('../src/services/job-service');
 const { AgentService } = require('../src/services/agent-service');
 const { PlanService } = require('../src/services/plan-service');
 
-function licenseService() {
-  return {
-    validate: () => ({ valid: true }),
-    getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-    getLicenseProof: () => 'test-proof'
-  };
-}
-
 async function createSeededTocApp() {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
@@ -46,7 +38,7 @@ async function createSeededTocApp() {
       selfUpgradeEnabled: false,
       loginSecurity: { ipRateLimitDisabled: true }
     },
-    services: { agent, jobs, plan, licenseService: licenseService() }
+    services: { agent, jobs, plan }
   });
   return { app, pool };
 }
@@ -170,7 +162,7 @@ test('POST /api/toc/data/wipe only clears the current boss account, leaving othe
         selfUpgradeEnabled: false,
         loginSecurity: { ipRateLimitDisabled: true }
       },
-      services: { agent, jobs, licenseService: licenseService() }
+      services: { agent, jobs }
     });
 
     // 当前账号 = 1(头注入),只清账号1

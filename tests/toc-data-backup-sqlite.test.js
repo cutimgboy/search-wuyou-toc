@@ -9,14 +9,6 @@ const { DEFAULT_TOC_LLM_CONFIG } = require('../src/db/toc-sqlite-schema');
 const { JobService } = require('../src/services/job-service');
 const { AgentService } = require('../src/services/agent-service');
 
-function licenseService() {
-  return {
-    validate: () => ({ valid: true }),
-    getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-    getLicenseProof: () => 'test-proof'
-  };
-}
-
 function parseZipEntries(buffer) {
   const eocd = 0x06054b50;
   const central = 0x02014b50;
@@ -66,7 +58,7 @@ async function createTocApp() {
       selfUpgradeEnabled: false,
       loginSecurity: { ipRateLimitDisabled: true }
     },
-    services: { agent, jobs, licenseService: licenseService() }
+    services: { agent, jobs }
   });
   return { app, pool };
 }

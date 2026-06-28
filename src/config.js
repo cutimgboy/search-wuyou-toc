@@ -18,11 +18,10 @@ function buildConfig(env = process.env) {
     host: readOptionalEnv(env, 'HOST'),
     databaseUrl,
     agentToken,
-    searchBossMachineId: readOptionalEnv(env, 'SEARCH_BOSS_MACHINE_ID'),
-    // 跨账号同构打散用的"安装级稳定熵":优先用激活分配的 machine id(每台盒子唯一且
-    // 持久),回落主机名。喂给 warm-up/日目标/跳过日/复聊上限的确定性种子,让多盒子不再
-    // 同分钟起跑、同日目标、同上限。空串=回落旧种子(零侵入)。
-    deviceEntropy: readOptionalEnv(env, 'SEARCH_BOSS_MACHINE_ID') || os.hostname() || '',
+    tocDeviceId: readOptionalEnv(env, 'TOC_DEVICE_ID'),
+    // 跨账号同构打散用的"安装级稳定熵":优先用显式 TOC_DEVICE_ID,回落主机名。
+    // 喂给 warm-up/日目标/跳过日/复聊上限的确定性种子,让多盒子不再同分钟起跑。
+    deviceEntropy: readOptionalEnv(env, 'TOC_DEVICE_ID') || os.hostname() || '',
     productVersion: readOptionalEnv(env, 'APP_VERSION'),
     updateChannel: readOptionalEnv(env, 'UPDATE_CHANNEL') || 'stable',
     updateCheckUrl: readOptionalEnv(env, 'UPDATE_CHECK_URL'),

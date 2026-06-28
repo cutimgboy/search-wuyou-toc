@@ -10,33 +10,9 @@ const { createApp: createSearchBossApp } = require('../src/app');
 const repoRoot = path.resolve(__dirname, '..');
 
 
-function createValidLicenseService() {
-  return {
-    validate() {
-      return {
-        valid: true,
-        customer: 'test-customer',
-        expiresAt: '2099-12-31T23:59:59Z',
-        maxHrAccounts: 0,
-        features: []
-      };
-    },
-    reload() {
-      return this.validate();
-    },
-    getFingerprint() {
-      return '0'.repeat(64);
-    },
-    installActivationCode() {
-      return this.validate();
-    }
-  };
-}
-
 function createApp({ services = {}, config = {}, pool = null } = {}) {
   return createSearchBossApp({
     services: {
-      licenseService: createValidLicenseService(),
       ...services
     },
     config,

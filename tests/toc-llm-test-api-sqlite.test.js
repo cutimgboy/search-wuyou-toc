@@ -7,14 +7,6 @@ const { createSqlitePool } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
 const { DEFAULT_TOC_LLM_CONFIG } = require('../src/db/toc-sqlite-schema');
 
-function licenseService() {
-  return {
-    validate: () => ({ valid: true }),
-    getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-    getLicenseProof: () => 'test-proof'
-  };
-}
-
 test('POST /api/toc/llm/test probes the supplied local LLM configuration', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
@@ -27,7 +19,6 @@ test('POST /api/toc/llm/test probes the supplied local LLM configuration', async
       loginSecurity: { ipRateLimitDisabled: true }
     },
     services: {
-      licenseService: licenseService(),
       llmConnectivityTester: {
         async testConnection(payload) {
           calls.push(payload);
@@ -71,7 +62,6 @@ test('TOC LLM test can use saved settings without exposing the saved API key in 
       loginSecurity: { ipRateLimitDisabled: true }
     },
     services: {
-      licenseService: licenseService(),
       llmConnectivityTester: {
         async testConnection(payload) {
           calls.push(payload);
@@ -135,7 +125,6 @@ test('TOC LLM test can use seeded default Doubao ARK settings', async () => {
       loginSecurity: { ipRateLimitDisabled: true }
     },
     services: {
-      licenseService: licenseService(),
       llmConnectivityTester: {
         async testConnection(payload) {
           calls.push(payload);
@@ -179,7 +168,6 @@ test('TOC LLM settings encrypt saved API key in SQLite while keeping runtime usa
       loginSecurity: { ipRateLimitDisabled: true }
     },
     services: {
-      licenseService: licenseService(),
       settingsCodec: createSecureSettingsCodec({ secret: 'local-test-secret' }),
       llmConnectivityTester: {
         async testConnection(payload) {

@@ -119,11 +119,6 @@ async function checkFirstLaunchServerContract() {
       loginSecurity: { ipRateLimitDisabled: true }
     },
     services: {
-      licenseService: {
-        validate: () => ({ valid: false, error: 'license_file_not_found', message: '未找到授权文件' }),
-        getFingerprintInfo: () => ({ fingerprintVersion: 'preflight' }),
-        getLicenseProof: () => ''
-      }
     }
   });
   const server = await listen(app);

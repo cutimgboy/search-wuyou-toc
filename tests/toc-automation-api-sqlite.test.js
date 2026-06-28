@@ -9,14 +9,6 @@ const { JobService } = require('../src/services/job-service');
 const { AgentService } = require('../src/services/agent-service');
 const { TocAutomationService } = require('../src/services/toc-automation-service');
 
-function licenseService() {
-  return {
-    validate: () => ({ valid: true }),
-    getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-    getLicenseProof: () => 'test-proof'
-  };
-}
-
 function tocConfig(overrides = {}) {
   return {
     bossCdpEndpoint: 'http://127.0.0.1:9223',
@@ -51,7 +43,7 @@ test('POST /api/toc/source/run-once uses seeded default LLM config when env conf
   const app = createApp({
     pool,
     config: tocConfig({ llmApiBase: '', llmApiKey: '', llmModel: '' }),
-    services: { agent, jobs, tocAutomation: automation, licenseService: licenseService() }
+    services: { agent, jobs, tocAutomation: automation }
   });
 
   try {
@@ -82,7 +74,6 @@ test('POST /api/toc/source/run-once returns actionable error when BOSS login is 
       tocAutomation: {
         async startSourceOnce() { throw new Error('boss_login_required'); }
       },
-      licenseService: licenseService()
     }
   });
 
@@ -121,7 +112,7 @@ test('POST /api/toc/source/run-once rejects when another TOC run is active', asy
   const app = createApp({
     pool,
     config: tocConfig(),
-    services: { agent, jobs, tocAutomation: automation, licenseService: licenseService() }
+    services: { agent, jobs, tocAutomation: automation }
   });
 
   try {
@@ -170,7 +161,7 @@ test('POST /api/toc/source/run-once triggers the real AgentService source run pa
   const app = createApp({
     pool,
     config: tocConfig(),
-    services: { agent, jobs, tocAutomation: automation, licenseService: licenseService() }
+    services: { agent, jobs, tocAutomation: automation }
   });
 
   try {
@@ -215,7 +206,7 @@ test('POST /api/toc/source/run-once preserves targetCount=0 for safe real-browse
   const app = createApp({
     pool,
     config: tocConfig(),
-    services: { agent, jobs, tocAutomation: automation, licenseService: licenseService() }
+    services: { agent, jobs, tocAutomation: automation }
   });
 
   try {
@@ -264,7 +255,7 @@ test('POST /api/toc/jobs/sync starts a SQLite sync run without Postgres now()', 
       selfUpgradeEnabled: false,
       loginSecurity: { ipRateLimitDisabled: true }
     },
-    services: { agent, jobs, tocAutomation: automation, licenseService: licenseService() }
+    services: { agent, jobs, tocAutomation: automation }
   });
 
   try {
@@ -304,7 +295,7 @@ test('POST /api/runs/:runId/stop stops a SQLite TOC run without Postgres HR scop
       selfUpgradeEnabled: false,
       loginSecurity: { ipRateLimitDisabled: true }
     },
-    services: { agent, jobs, tocAutomation: automation, licenseService: licenseService() }
+    services: { agent, jobs, tocAutomation: automation }
   });
 
   try {

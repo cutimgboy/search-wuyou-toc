@@ -311,11 +311,6 @@ test('Express app can boot against a toC SQLite pool without PgStore', async () 
         loginSecurity: { ipRateLimitDisabled: true }
       },
       services: {
-        licenseService: {
-          validate: () => ({ valid: true }),
-          getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-          getLicenseProof: () => 'test-proof'
-        }
       }
     });
 

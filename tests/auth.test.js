@@ -5,15 +5,6 @@ const request = require('supertest');
 const { createApp } = require('../src/app');
 
 
-function createValidLicenseService() {
-  return {
-    validate() { return { valid: true, customer: 'test-customer' }; },
-    reload() { return this.validate(); },
-    getFingerprint() { return '0'.repeat(64); },
-    installActivationCode() { return this.validate(); }
-  };
-}
-
 function createMockPool(users = [], hrAccounts = []) {
   return {
     query(sql, params) {
@@ -44,7 +35,6 @@ test('GET /api/jobs passes hrAccountId when user is hr role', async () => {
   let capturedOpts = null;
   const app = createApp({
     services: {
-      licenseService: createValidLicenseService(),
       dashboard: { async getSummary() { return {}; } },
       jobs: {
         async listJobs(opts) {

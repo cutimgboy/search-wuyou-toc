@@ -9,14 +9,6 @@ const { createApp } = require('../src/app');
 const { createSqlitePool } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
 
-function licenseService() {
-  return {
-    validate: () => ({ valid: true }),
-    getFingerprintInfo: () => ({ fingerprintVersion: 'test' }),
-    getLicenseProof: () => 'test-proof'
-  };
-}
-
 test('POST /api/toc/data/reveal opens the local SQLite data directory', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'toc-data-dir-'));
   const dbPath = path.join(dir, 'search-boss-toc.sqlite');
@@ -31,7 +23,6 @@ test('POST /api/toc/data/reveal opens the local SQLite data directory', async ()
       loginSecurity: { ipRateLimitDisabled: true }
     },
     services: {
-      licenseService: licenseService(),
       localFileOpener: {
         async openPath(targetPath) {
           opened.push(targetPath);
