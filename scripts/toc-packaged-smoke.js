@@ -123,7 +123,6 @@ async function smokePackagedBackend({
       PORT: String(chosenPort),
       DATABASE_URL: `sqlite:${dbPath}`,
       AGENT_TOKEN: 'packaged-smoke-agent-token',
-      SEARCH_BOSS_AGENT_TOKEN: 'packaged-smoke-agent-token',
       BOSS_CLI_ENABLED: 'true',
       BOSS_CLI_SESSION_DIR: path.join(tempDir, 'boss-cli-sessions'),
       DIAGNOSTIC_ROOT: path.join(tempDir, 'diag'),

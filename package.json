@@ -33,7 +33,6 @@
   "description": "BOSS 直聘 ToC 寻源助手桌面应用",
   "dependencies": {
     "ali-oss": "^6.23.0",
-    "bcryptjs": "^3.0.3",
     "electron-updater": "^6.8.9",
     "exceljs": "^4.4.0",
     "express": "^5.2.1",
