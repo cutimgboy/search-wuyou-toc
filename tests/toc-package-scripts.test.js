@@ -9,7 +9,7 @@ const { loadPublishEnv, uploadReleaseArtifact } = require('../scripts/toc-publis
 test('package exposes TOC desktop startup scripts without replacing server entry', () => {
   assert.equal(packageJson.main, 'src/server.js');
   assert.equal(packageJson.scripts.start, 'node src/server.js');
-  assert.equal(packageJson.scripts['toc:server'], 'DATABASE_URL=sqlite:./data/search-boss-toc.sqlite AGENT_TOKEN=toc-local-dev BOSS_CDP_ENDPOINT=http://127.0.0.1:9223 BOSS_CLI_ENABLED=true SOURCE_LOOP_ENABLED=true node src/server.js');
+  assert.equal(packageJson.scripts['toc:server'], 'DATABASE_URL=sqlite:./data/search-boss-toc.sqlite BOSS_CDP_ENDPOINT=http://127.0.0.1:9223 BOSS_CLI_ENABLED=true SOURCE_LOOP_ENABLED=true node src/server.js');
   assert.equal(packageJson.scripts['toc:electron'], 'electron src/toc-app/electron-main.js');
   assert.equal(packageJson.scripts['toc:bake-oss-defaults'], 'node scripts/toc-bake-oss-defaults.js');
   assert.equal(packageJson.scripts['pretoc:package:dir'], 'npm run toc:bake-oss-defaults');

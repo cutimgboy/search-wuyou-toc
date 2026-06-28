@@ -9,8 +9,7 @@ const {
   buildTocAppPaths,
   buildBackendEnv,
   buildBackendSpawnOptions,
-  buildTocAppUrl,
-  createAgentToken
+  buildTocAppUrl
 } = require('./bootstrap');
 const { ChromeLauncher } = require('../services/chrome-launcher');
 const { startElectronUpdaterBridgeServer } = require('./electron-updater-bridge');
@@ -24,7 +23,6 @@ function createTocElectronMain({
   repoRoot = path.resolve(__dirname, '..', '..'),
   port = Number(process.env.TOC_APP_PORT || DEFAULT_BACKEND_PORT),
   bossCdpEndpoint = process.env.BOSS_CDP_ENDPOINT || DEFAULT_BOSS_CDP_ENDPOINT,
-  agentToken = process.env.AGENT_TOKEN || createAgentToken(),
   autoStart = /^(1|true|yes|on)$/i.test(process.env.TOC_AUTO_START || ''),
   explicitStartPage = process.env.TOC_APP_START_PAGE || '',
   chromePath = process.env.CHROME_PATH || '',
@@ -95,7 +93,6 @@ function createTocElectronMain({
       baseEnv: process.env,
       paths,
       port,
-      agentToken,
       bossCdpEndpoint,
       appVersion,
       updateCheckUrl: resolvedUpdateFeedUrl,

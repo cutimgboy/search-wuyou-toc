@@ -1,5 +1,4 @@
 const path = require('node:path');
-const crypto = require('node:crypto');
 
 const DEFAULT_BACKEND_HOST = '127.0.0.1';
 const DEFAULT_BACKEND_PORT = 45871;
@@ -30,7 +29,6 @@ function buildBackendEnv({
   baseEnv = process.env,
   paths,
   port = DEFAULT_BACKEND_PORT,
-  agentToken = createAgentToken(),
   bossCdpEndpoint = DEFAULT_BOSS_CDP_ENDPOINT,
   appVersion = '',
   updateCheckUrl = '',
@@ -42,7 +40,6 @@ function buildBackendEnv({
     PORT: String(port),
     HOST: '127.0.0.1',
     DATABASE_URL: `sqlite:${paths.sqlitePath}`,
-    AGENT_TOKEN: agentToken,
     BOSS_CLI_ENABLED: 'true',
     SOURCE_LOOP_ENABLED: 'true',
     CHROME_AUTO_START: 'true',
@@ -116,10 +113,6 @@ function buildTocAppUrl({ port = DEFAULT_BACKEND_PORT, page = 'home' } = {}) {
   return `http://${DEFAULT_BACKEND_HOST}:${Number(port) || DEFAULT_BACKEND_PORT}/toc-app/pages/${safePage}.html`;
 }
 
-function createAgentToken() {
-  return crypto.randomBytes(24).toString('hex');
-}
-
 module.exports = {
   DEFAULT_BACKEND_HOST,
   DEFAULT_BACKEND_PORT,
@@ -128,6 +121,5 @@ module.exports = {
   buildBackendEnv,
   buildBackendSpawnOptions,
   buildTocAppUrl,
-  createAgentToken,
   resolveBackendCwd
 };

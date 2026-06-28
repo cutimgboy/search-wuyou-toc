@@ -8,7 +8,6 @@ const DEFAULT_BOSS_CLI_SESSION_DIR = path.join(REPO_ROOT, 'tmp');
 function buildConfig(env = process.env) {
   const missing = [];
   const databaseUrl = readRequiredEnv(env, 'DATABASE_URL', missing);
-  const agentToken = readRequiredEnv(env, 'AGENT_TOKEN', missing);
   if (missing.length > 0) {
     throw new Error(`Missing required environment variables: ${missing.join(', ')}`);
   }
@@ -17,7 +16,6 @@ function buildConfig(env = process.env) {
     port: Number(env.PORT || 3000),
     host: readOptionalEnv(env, 'HOST'),
     databaseUrl,
-    agentToken,
     tocDeviceId: readOptionalEnv(env, 'TOC_DEVICE_ID'),
     // 跨账号同构打散用的"安装级稳定熵":优先用显式 TOC_DEVICE_ID,回落主机名。
     // 喂给 warm-up/日目标/跳过日/复聊上限的确定性种子,让多盒子不再同分钟起跑。
