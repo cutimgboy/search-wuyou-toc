@@ -18,9 +18,11 @@ const DEFAULT_SOURCE_CODE = 'boss_zhipin';
 const DEFAULT_CHANNEL_CODE = 'boss_app';
 
 // Portal /open/sourcing-events 推送服务。与老智聊 ComputeUsePushService 并行,
-// 单 endpoint 承接打招呼 + 拿到联系方式两类事件:
-//   - greet_sent: 打招呼成功(无联系方式,仅记流水)
-//   - contact_collected: 拿到联系方式(portal 自动 fanout 到 intake 建档,
+// 单 endpoint 承接四类候选人事件,靠 event_type 区分:
+//   - list_card_viewed: 浏览推荐列表卡片(节点 1,仅记流水)
+//   - resume_detail_viewed: 查看简历详情全文(节点 2,仅记流水)
+//   - greet_sent: 打招呼成功(节点 3,无联系方式,仅记流水)
+//   - contact_collected: 拿到联系方式(节点 4,portal 自动 fanout 到 intake 建档,
 //     创建 candidate + application + 回填 SourcingLead/SourcingEvent ids)
 //
 // Portal 端 fanout 条件:event_type=contact_collected + candidate.name 非空 +
@@ -98,13 +100,13 @@ class PortalIngestPushService {
     return this.#dispatch('portal_contact_collected', () => this.#buildContactPayload(input));
   }
 
-  // 推荐牛人列表页卡片推送(AllInOne 节点 1):临时统一使用 Portal event_type=greet_sent, 姓名/性别/年龄等卡片字段 +
+  // 推荐牛人列表页卡片推送(AllInOne 节点 1):event_type=list_card_viewed, 姓名/性别/年龄等卡片字段 +
   // 活跃度(activity) + tags(含「同事聊过」,值后期可扩充)。
   pushListCard(input) {
     return this.#dispatch('portal_list_card', () => this.#buildListCardPayload(input));
   }
 
-  // 查看详情推送(AllInOne 节点 2):临时统一使用 Portal event_type=greet_sent, 候选人简历详情全文 + 卡片字段 + tags 详情。
+  // 查看详情推送(AllInOne 节点 2):event_type=resume_detail_viewed, 候选人简历详情全文 + 卡片字段 + tags 详情。
   pushResumeDetail(input) {
     return this.#dispatch('portal_resume_detail', () => this.#buildResumeDetailPayload(input));
   }
@@ -238,7 +240,7 @@ class PortalIngestPushService {
       external_position_city: normalizeText(jobContext?.city),
       external_position_salary: normalizeText(jobContext?.salary),
       source_external_candidate_id: normalizeText(bossEncryptGeekId),
-      event_type: 'greet_sent',
+      event_type: 'list_card_viewed',
       event_time: eventTime,
       candidate: this.#buildCardCandidate(parsedCard, name),
       extra: stripEmptyFields({
@@ -284,7 +286,7 @@ class PortalIngestPushService {
       external_position_city: normalizeText(jobContext?.city),
       external_position_salary: normalizeText(jobContext?.salary),
       source_external_candidate_id: normalizeText(bossEncryptGeekId),
-      event_type: 'greet_sent',
+      event_type: 'resume_detail_viewed',
       event_time: eventTime,
       candidate: this.#buildCardCandidate(parsedCard, name),
       extra: stripEmptyFields({

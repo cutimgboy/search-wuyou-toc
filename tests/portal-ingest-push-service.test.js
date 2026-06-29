@@ -315,7 +315,7 @@ test('pushListCard 推送推荐列表卡片:含性别/年龄/活跃度/tags', as
   assert.equal(result.ok, true);
   assert.equal(fetchImpl.calls.length, 1);
   const body = JSON.parse(fetchImpl.calls[0].options.body);
-  assert.equal(body.event_type, 'greet_sent');
+  assert.equal(body.event_type, 'list_card_viewed');
   assert.equal(body.candidate.name, '李四');
   assert.equal(body.candidate.gender, '女');
   assert.equal(body.candidate.age, '28岁');
@@ -348,7 +348,7 @@ test('pushResumeDetail 推送详情简历全文,无全文时跳过', async () =>
   });
   assert.equal(result.ok, true);
   const body = JSON.parse(fetchImpl.calls[0].options.body);
-  assert.equal(body.event_type, 'greet_sent');
+  assert.equal(body.event_type, 'resume_detail_viewed');
   assert.equal(body.candidate.gender, '男');
   assert.deepEqual(body.candidate.tags, ['同事聊过']);
   assert.ok(body.extra.resume_text.includes('销售总监'));
