@@ -5,6 +5,11 @@ function runKeyNonce(rng) {
   return random().toString(36).slice(2, 10);
 }
 
+function normalizeAccountId(bossAccountId) {
+  const n = Number(bossAccountId);
+  return Number.isInteger(n) && n > 0 ? n : 1;
+}
+
 class TocInboxDrainCoordinator {
   constructor({
     repository,
@@ -38,10 +43,13 @@ class TocInboxDrainCoordinator {
   // BLOCKER 修复:复用刚跑完的 source/followup runId(其 CLI session 仍在、targetId 可读)读全局
   // 未读 badge。绝不在无 session 的新 run 上 peek。retry 5×800ms 等 recommend 页 .menu-chat-badge
   // hydrate(对照 plan-dispatcher post-loop peek:导航回 recommend 后 badge 可能尚未渲染)。
+  // 返回 { count, attempted }:attempted=false 仅当无 runId / runner 无 peek 能力(压根没读)——
+  // 此时调用方不应据 count=0 兜底 drain(无浏览器可驱动)。runner 在但 5 次全抛错 → attempted=true、
+  // count=0,这才是"读失败的假阴性",由 maybeDrainInbox 的周期 due 兜底起 drain 自门控确认。
   async peekResidualBadge(runId) {
-    if (!runId) return 0;
+    if (!runId) return { count: 0, attempted: false };
     const runner = await this.#resolveRunnerForRun(runId);
-    if (!runner?.peekChatUnreadCount) return 0;
+    if (!runner?.peekChatUnreadCount) return { count: 0, attempted: false };
     const maxAttempts = 5;
     let badge = 0;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -54,7 +62,7 @@ class TocInboxDrainCoordinator {
         console.warn(`[toc-automation] peek attempt ${attempt + 1} failed for run ${runId}: ${err.message}`);
       }
     }
-    return badge;
+    return { count: badge, attempted: true };
   }
 
   async #resolveRunnerForRun(runId) {
@@ -138,17 +146,55 @@ class TocInboxDrainCoordinator {
     return { ok: true, drained: true, runId: started.runId, finished: started.finished };
   }
 
-  // 收尾 inbox_drain:残留未读 badge>0 时新建 drain run(跨所有 active job 清未读,复用 followup-loop)。
-  // toC 单账号,省掉 dispatcher 的 inbox_drain_pending/carry/snapshot 标记:maxThreads 截断单次,
-  // 下一 tick 的 greeting 收尾 peek 会再发现残留并续 drain,单调收敛。
-  async maybeDrainInbox({ residualBadge, now, bossAccountId = 1 }) {
+  // 收尾 inbox_drain。两类触发:
+  //  (1) peek 读到 badge>0 → 立即 drain(及时回复,不等周期 due)。
+  //  (2) badge<=0 但这次确实发起过 peek(peekAttempted,排除无 runner 退化场景的空跑)且周期 due
+  //      到点 → 兜底 drain。覆盖 peek 失败 / badge 未 hydrate 的假阴性,并把"到点必消红点"带进
+  //      持续寻源期间(那段 tick 走 source 分支、压根走不到 maybePeriodicDrain)。drain run 自门控:
+  //      followup-loop inbox_drain 无未读返回 no_unread_threads,廉价幂等,空跑无副作用。
+  // maxThreads 截断单次,下一 tick 的收尾 peek / 周期 drain 会再发现残留续 drain,单调收敛。
+  async maybeDrainInbox({ residualBadge, peekAttempted = true, now, bossAccountId = 1 }) {
     if (!this.followupLoopService?.run) return { ok: true, skipped: 'not_configured' };
-    if (Number(residualBadge || 0) <= 0) return { ok: true, drained: false, count: 0 };
+    const accountId = normalizeAccountId(bossAccountId);
+    const badge = Number(residualBadge || 0);
 
-    const started = await this.launchDrainRun({ reason: 'post_run_peek', badge: Number(residualBadge), now, bossAccountId });
+    if (badge > 0) {
+      const started = await this.launchDrainRun({ reason: 'post_run_peek', badge, now, bossAccountId: accountId });
+      if (!started.drained) return started;
+      const result = await started.finished;
+      return { ok: true, drained: true, count: badge, result };
+    }
+
+    if (!(peekAttempted && this.#isPeriodicDrainDue(accountId, now))) {
+      return { ok: true, drained: false, count: 0 };
+    }
+    const started = await this.launchDrainRun({ reason: 'post_run_due_fallback', badge: null, now, bossAccountId: accountId });
     if (!started.drained) return started;
+    this.#advancePeriodicDue(accountId, now);  // 与 periodic 共享节拍,避免随后 idle tick 重复 drain
     const result = await started.finished;
-    return { ok: true, drained: true, count: Number(residualBadge), result };
+    return { ok: true, drained: true, count: 0, fallback: true, result };
+  }
+
+  // 周期 due 门控(account 维度)。post-run 兜底 drain 与 periodic drain 共用同一节拍,
+  // 互不重复:任一方真起了 drain 都 #advancePeriodicDue 推进下次到期。
+  #isPeriodicDrainDue(accountId, now) {
+    const minInterval = Number(this.periodicInboxDrainIntervalMs || 0);
+    if (!(minInterval > 0)) return false;
+    const nextDueAt = this._periodicDrainNextDueAtByAccount.get(accountId) || 0;
+    return now.getTime() >= nextDueAt;
+  }
+
+  // 反风控:下一次 due 在 [minInterval, maxInterval] 内按毫秒随机(默认 1-15 分钟),
+  // 秒/毫秒都随机,避免固定 5min/整分钟节拍。
+  #advancePeriodicDue(accountId, now) {
+    const minInterval = Math.max(0, Number(this.periodicInboxDrainIntervalMs || 0));
+    if (!(minInterval > 0)) return;
+    const maxInterval = Math.max(minInterval, Number(this.periodicInboxDrainMaxIntervalMs || minInterval));
+    const span = Math.max(0, maxInterval - minInterval);
+    const randomExtra = span > 0 ? Math.floor(this.rng() * span) : 0;
+    const dueAt = now.getTime() + minInterval + randomExtra;
+    this._periodicDrainNextDueAtByAccount.set(accountId, dueAt);
+    this._periodicDrainNextDueAt = dueAt;
   }
 
   // active plan 工作范围内的机会型消红点:只要当前没有其他 run/待启动任务占用浏览器,
@@ -159,23 +205,12 @@ class TocInboxDrainCoordinator {
     if (!this.followupLoopService?.run) return { drained: false, reason: 'not_configured' };
     const minInterval = Number(this.periodicInboxDrainIntervalMs || 0);
     if (!(minInterval > 0)) return { drained: false, reason: 'disabled' };
-    const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
-    const nextDueAt = this._periodicDrainNextDueAtByAccount.get(accountId) || 0;
-    if (now.getTime() < nextDueAt) return { drained: false, reason: 'not_due' };
-
-    // 反风控:下一次 due 在 [minInterval, maxInterval] 内按毫秒随机。默认 1-15 分钟,
-    // 秒/毫秒都随机,避免固定 5min/整分钟节拍。
-    const maxInterval = Math.max(minInterval, Number(this.periodicInboxDrainMaxIntervalMs || minInterval));
-    const span = Math.max(0, maxInterval - minInterval);
-    const randomExtra = span > 0 ? Math.floor(this.rng() * span) : 0;
-    const started = await this.launchDrainRun({ reason: 'periodic_active_window', badge: null, now, bossAccountId });
+    const accountId = normalizeAccountId(bossAccountId);
+    if (!this.#isPeriodicDrainDue(accountId, now)) return { drained: false, reason: 'not_due' };
+    const started = await this.launchDrainRun({ reason: 'periodic_active_window', badge: null, now, bossAccountId: accountId });
     // 仅在真起了 drain 才推进 due;撞全局锁让位或无 active job(drained=false)不推进,
     // 下一 tick 再尝试,避免因一次让位漏掉整个消红点周期。
-    if (started?.drained) {
-      const dueAt = now.getTime() + minInterval + randomExtra;
-      this._periodicDrainNextDueAtByAccount.set(accountId, dueAt);
-      this._periodicDrainNextDueAt = dueAt;
-    }
+    if (started?.drained) this.#advancePeriodicDue(accountId, now);
     return started;
   }
 }

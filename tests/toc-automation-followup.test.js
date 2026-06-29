@@ -427,3 +427,39 @@ test('tick: llmConfigChecker 抛错 → fail-open 照常跑 source', async () =>
     assert.equal(sourceCalls.length, 1, 'checker 异常时 fail-open,不误停');
   }, { peekSeq: null, llmConfigChecker: async () => { throw new Error('db boom'); } });
 });
+
+// ── 寻源后 peek 全失败(runner 在但 5 次都抛错)→ attempted=true、badge=0,周期 due 到点
+//    → 兜底起 inbox_drain(post_run_due_fallback)。修复本次诊断发现的设计脆弱点:
+//    持续寻源期间消红点只靠 post-run peek,peek 假阴性会把红点漏到当天寻源结束。
+test('寻源后 peek 全失败但 due 到 → 兜底触发 inbox_drain(post_run_due_fallback)', async () => {
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, pool, followupCalls } = ctx;
+    await seedPlan(ctx, { sourcing: { interactionTypes: ['request_resume'] } });
+
+    const res = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    await res.finished;
+
+    const drain = followupCalls.find((c) => c.mode === 'inbox_drain');
+    assert.ok(drain, 'peek 全失败仍兜底触发了 inbox_drain');
+    const ev = await pool.query(
+      "select payload from sourcing_run_events where event_type = 'toc_inbox_drain_run_started' order by id desc limit 1"
+    );
+    assert.equal(JSON.parse(ev.rows[0].payload).reason, 'post_run_due_fallback', '兜底 drain 的启动原因为 post_run_due_fallback');
+  }, { peekSeq: ['throw'] });   // 不足 5 个 → 取最后一个,5 次全 throw(runner 在 → attempted=true)
+});
+
+// ── 寻源后 peek 全失败但周期 due 未到 → 不兜底(避免每条 source run 后都空跑 drain 过频)。 ──
+test('寻源后 peek 全失败但 due 未到 → 不兜底 drain', async () => {
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls } = ctx;
+    await seedPlan(ctx, { sourcing: { interactionTypes: ['request_resume'] } });
+    // 预先把账号 1 的周期 due 推到 10 分钟后 → 兜底 due 未到
+    const base = new Date('2026-06-02T10:15:00+08:00').getTime();
+    automation.inboxDrain._periodicDrainNextDueAtByAccount.set(1, base + 10 * 60_000);
+
+    const res = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    await res.finished;
+
+    assert.equal(followupCalls.filter((c) => c.mode === 'inbox_drain').length, 0, 'due 未到不兜底 drain');
+  }, { peekSeq: ['throw'] });
+});

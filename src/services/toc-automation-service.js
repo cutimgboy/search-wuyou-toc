@@ -949,7 +949,7 @@ class TocAutomationService {
           }
         });
         try {
-          await this.inboxDrain.maybeDrainInbox({ residualBadge, now, bossAccountId });
+          await this.inboxDrain.maybeDrainInbox({ residualBadge, peekAttempted: false, now, bossAccountId });
         } catch (e) {
           console.warn(`[toc-automation] inbox_drain after preempt failed: ${e.message}`);
         }
@@ -961,7 +961,7 @@ class TocAutomationService {
       const reachedTarget = targetCount !== null && completedGreeted2 >= targetCount;
       const ranDry = batchSize !== null && greeted < batchSize;
       const jobDone = batchSize === null || reachedTarget || ranDry || result?.ok === false;
-      const residualBadge = await this.inboxDrain.peekResidualBadge(started.runId);
+      const { count: residualBadge, attempted: peekAttempted } = await this.inboxDrain.peekResidualBadge(started.runId);
       // 确定性选岗失败 → 标 terminalFailure,本 slot_run 内熔断不再重试(防 ~60s ticker 死循环)。
       const terminalFailure = result?.ok === false && isDeterministicJobFailureReason(result?.selectReason);
       const jobStatus = jobDone
@@ -1019,7 +1019,7 @@ class TocAutomationService {
         }
       }
       try {
-        await this.inboxDrain.maybeDrainInbox({ residualBadge, now, bossAccountId });
+        await this.inboxDrain.maybeDrainInbox({ residualBadge, peekAttempted, now, bossAccountId });
       } catch (e) {
         console.warn(`[toc-automation] inbox_drain after run failed: ${e.message}`);
       }
@@ -1050,6 +1050,7 @@ class TocAutomationService {
         let started = index === 0 ? firstStarted : null;
         const segments = Array.isArray(item.resumeSegments) ? item.resumeSegments.slice() : [];
         let residualBadge = 0;
+        let peekAttempted = false;
         let result = null;
 
         while (true) {
@@ -1139,7 +1140,9 @@ class TocAutomationService {
           });
 
           if (result?.reason !== 'inbox_preempted') {
-            residualBadge = await this.inboxDrain.peekResidualBadge(started.runId);
+            const peek = await this.inboxDrain.peekResidualBadge(started.runId);
+            residualBadge = peek.count;
+            peekAttempted = peek.attempted;
             break;
           }
 
@@ -1163,7 +1166,7 @@ class TocAutomationService {
           await this.repository.updateSlotRun({ slotRunId: slotRun.id, status: 'running', snapshot: currentSnapshot });
 
           try {
-            await this.inboxDrain.maybeDrainInbox({ residualBadge, now, bossAccountId });
+            await this.inboxDrain.maybeDrainInbox({ residualBadge, peekAttempted: false, now, bossAccountId });
           } catch (e) {
             console.warn(`[toc-automation] inbox_drain after preempt failed: ${e.message}`);
           }
@@ -1231,7 +1234,7 @@ class TocAutomationService {
         }
 
         try {
-          await this.inboxDrain.maybeDrainInbox({ residualBadge, now, bossAccountId });
+          await this.inboxDrain.maybeDrainInbox({ residualBadge, peekAttempted, now, bossAccountId });
         } catch (e) {
           console.warn(`[toc-automation] inbox_drain after run failed: ${e.message}`);
         }
