@@ -536,6 +536,22 @@ class ChromeLauncher {
       // Windows 高 DPI/远程桌面环境常见 125%/150% 缩放；固定 device scale
       // factor 为 1，可让 CSS 坐标、截图和 CDP Input 坐标保持稳定。
       args.push('--force-device-scale-factor=1');
+      // 外接显示器/双屏场景：HR 在外接大屏办公，自动化 Chrome 窗口被其它窗口
+      // 完全盖住（或落到断开的显示器上），Windows 原生窗口遮挡检测（NWOD）会把
+      // 它判为 occluded → 合成器停止出帧、渲染器降级到后台、rAF/定时器被节流，
+      // 依赖页面真实渲染与懒加载的寻源流程随之卡死（客户反馈“外接显示器后寻源无法
+      // 执行”）。focus 模拟（setFocusEmulationEnabled + setWebLifecycleState）只
+      // 钉住网页可见的 visibilityState，盖不住浏览器进程级的原生遮挡检测，必须显式
+      // 禁掉。CalculateNativeWinOcclusion 是 Windows 这套遮挡计算的特性开关；这四个
+      // 开关都是浏览器内部行为，JS 层探测不到（不改 navigator.webdriver、不触发
+      // “不受支持的命令行标记”黄条），不增加风控指纹面。对标网招精灵：它在所有平台
+      // 都带这四个开关。
+      args.push(
+        '--disable-features=CalculateNativeWinOcclusion',
+        '--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding',
+        '--disable-background-timer-throttling'
+      );
     }
 
     if (platform === 'linux') {

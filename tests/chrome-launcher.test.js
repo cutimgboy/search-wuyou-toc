@@ -116,7 +116,7 @@ test('ChromeLauncher publishes CDP outside the container when remote debugging a
   }
 });
 
-test('ChromeLauncher uses minimal human-visible Chrome flags on Windows', () => {
+test('ChromeLauncher disables window-occlusion backgrounding on Windows', () => {
   const originalPlatform = os.platform;
   try {
     os.platform = () => 'win32';
@@ -135,10 +135,11 @@ test('ChromeLauncher uses minimal human-visible Chrome flags on Windows', () => 
     assert.ok(args.includes('--lang=zh-CN'));
     assert.ok(args.includes('--accept-lang=zh-CN,en'));
     assert.ok(args.includes('--force-device-scale-factor=1'));
-    assert.equal(args.includes('--disable-background-timer-throttling'), false);
-    assert.equal(args.includes('--disable-backgrounding-occluded-windows'), false);
-    assert.equal(args.includes('--disable-renderer-backgrounding'), false);
-    assert.equal(args.includes('--disable-features=CalculateNativeWinOcclusion'), false);
+    // 外接显示器场景：窗口被盖住时 Windows 原生遮挡检测会节流渲染，必须显式禁掉。
+    assert.ok(args.includes('--disable-features=CalculateNativeWinOcclusion'));
+    assert.ok(args.includes('--disable-backgrounding-occluded-windows'));
+    assert.ok(args.includes('--disable-renderer-backgrounding'));
+    assert.ok(args.includes('--disable-background-timer-throttling'));
     assert.equal(args.includes('--disable-breakpad'), false);
     assert.equal(args.includes('--disable-crash-reporter'), false);
     assert.equal(args.includes('--no-crash-upload'), false);
