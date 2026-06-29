@@ -41,11 +41,46 @@ test('BossCdpClient.setBrowserWindowState 经浏览器级 ws 发 Browser.setWind
   assert.equal(res.ok, true);
   assert.equal(res.windowId, 7);
   assert.equal(res.windowState, 'maximized');
-  const setBounds = sent.find((s) => s.method === 'Browser.setWindowBounds');
-  assert.ok(setBounds, '应发 Browser.setWindowBounds');
-  assert.equal(setBounds.params.windowId, 7);
-  assert.deepEqual(setBounds.params.bounds, { windowState: 'maximized' });
+  const setBounds = sent.filter((s) => s.method === 'Browser.setWindowBounds');
+  assert.equal(setBounds.length, 2, '最大化前应先恢复 normal');
+  assert.equal(setBounds[0].params.windowId, 7);
+  assert.deepEqual(setBounds.map((s) => s.params.bounds.windowState), ['normal', 'maximized']);
   assert.ok(sent.some((s) => s.method === 'Target.activateTarget'), '最大化显示后应激活目标页');
+});
+
+test('BossCdpClient.setBrowserWindowState 从最小化显示时先 normal 再 maximized', async () => {
+  const sent = [];
+  const requestImpl = async (url) => {
+    if (url.endsWith('/json/version')) {
+      return { ok: true, json: async () => ({ webSocketDebuggerUrl: 'ws://127.0.0.1:9224/devtools/browser/x' }) };
+    }
+    if (url.endsWith('/json')) {
+      return {
+        ok: true,
+        json: async () => ([{ type: 'page', url: 'https://www.zhipin.com/web/boss/recommend', id: 'P1', webSocketDebuggerUrl: 'ws://127.0.0.1:9224/devtools/page/P1' }])
+      };
+    }
+    return { ok: false };
+  };
+  const conn = {
+    _q: [],
+    async send(raw) {
+      const msg = JSON.parse(raw);
+      sent.push({ method: msg.method, params: msg.params });
+      const result = msg.method === 'Browser.getWindowForTarget'
+        ? { windowId: 7, bounds: { windowState: 'minimized' } }
+        : {};
+      this._q.push(JSON.stringify({ id: msg.id, result }));
+    },
+    async waitForMessage() { return this._q.shift(); },
+    async close() {}
+  };
+  const client = new BossCdpClient({ endpoint: 'http://127.0.0.1:9224', requestImpl, connectImpl: async () => conn });
+
+  await client.setBrowserWindowState({ state: 'maximized' });
+
+  const setBounds = sent.filter((s) => s.method === 'Browser.setWindowBounds');
+  assert.deepEqual(setBounds.map((s) => s.params.bounds.windowState), ['normal', 'maximized']);
 });
 
 test('BossCdpClient.setBrowserWindowState 拒绝非法 state', async () => {

@@ -292,6 +292,12 @@ class BossCdpClient {
       if (windowId == null) {
         throw new Error('boss_cdp_no_window');
       }
+      // Chrome CDP 不允许从 minimized/fullscreen 直接切到 maximized：必须先恢复 normal。
+      // getWindowForTarget 在 macOS 最小化后仍可能回报上次 maximized,所以这里不依赖回报状态。
+      if (state === 'maximized') {
+        await this._sendRaw(connection, 'Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
       await this._sendRaw(connection, 'Browser.setWindowBounds', { windowId, bounds: { windowState: state } });
       if (state === 'normal' || state === 'maximized') {
         // 显示后把该标签/窗口激活到最前(best-effort,失败不影响已还原/最大化)。
