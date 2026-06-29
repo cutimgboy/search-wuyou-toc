@@ -134,6 +134,8 @@ test('ChromeLauncher disables window-occlusion backgrounding on Windows', () => 
     assert.ok(args.includes('--remote-allow-origins=*'));
     assert.ok(args.includes('--lang=zh-CN'));
     assert.ok(args.includes('--accept-lang=zh-CN,en'));
+    assert.ok(args.includes('--start-maximized'));
+    assert.equal(args.some((arg) => arg.startsWith('--window-size=')), false);
     assert.ok(args.includes('--force-device-scale-factor=1'));
     // 外接显示器场景：窗口被盖住时 Windows 原生遮挡检测会节流渲染，必须显式禁掉。
     assert.ok(args.includes('--disable-features=CalculateNativeWinOcclusion'));
@@ -146,6 +148,24 @@ test('ChromeLauncher disables window-occlusion backgrounding on Windows', () => 
     assert.equal(args.includes('--disable-component-update'), false);
     assert.equal(args.includes('--disable-domain-reliability'), false);
     assert.equal(args.includes('--metrics-recording-only'), false);
+  } finally {
+    os.platform = originalPlatform;
+  }
+});
+
+test('ChromeLauncher starts macOS desktop Chrome maximized without fixed window size', () => {
+  const originalPlatform = os.platform;
+  try {
+    os.platform = () => 'darwin';
+    const launcher = new ChromeLauncher({
+      cdpEndpoint: 'http://127.0.0.1:9223',
+      chromePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+    });
+    const args = launcher._buildLaunchArgs();
+
+    assert.ok(args.includes('--start-maximized'));
+    assert.equal(args.some((arg) => arg.startsWith('--window-size=')), false);
+    assert.equal(args.includes('--force-device-scale-factor=1'), false);
   } finally {
     os.platform = originalPlatform;
   }
@@ -170,6 +190,8 @@ test('ChromeLauncher keeps Linux container stability flags', () => {
     assert.ok(args.includes('--disable-component-update'));
     assert.ok(args.includes('--disable-domain-reliability'));
     assert.ok(args.includes('--metrics-recording-only'));
+    assert.ok(args.includes('--start-maximized'));
+    assert.ok(args.includes('--window-size=1920,1080'));
     assert.ok(args.includes('--no-sandbox'));
     assert.ok(args.includes('--disable-setuid-sandbox'));
   } finally {

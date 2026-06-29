@@ -37,14 +37,15 @@ test('BossCdpClient.setBrowserWindowState 经浏览器级 ws 发 Browser.setWind
   };
   const client = new BossCdpClient({ endpoint: 'http://127.0.0.1:9224', requestImpl, connectImpl: async () => conn });
 
-  const res = await client.setBrowserWindowState({ state: 'minimized' });
+  const res = await client.setBrowserWindowState({ state: 'maximized' });
   assert.equal(res.ok, true);
   assert.equal(res.windowId, 7);
-  assert.equal(res.windowState, 'minimized');
+  assert.equal(res.windowState, 'maximized');
   const setBounds = sent.find((s) => s.method === 'Browser.setWindowBounds');
   assert.ok(setBounds, '应发 Browser.setWindowBounds');
   assert.equal(setBounds.params.windowId, 7);
-  assert.deepEqual(setBounds.params.bounds, { windowState: 'minimized' });
+  assert.deepEqual(setBounds.params.bounds, { windowState: 'maximized' });
+  assert.ok(sent.some((s) => s.method === 'Target.activateTarget'), '最大化显示后应激活目标页');
 });
 
 test('BossCdpClient.setBrowserWindowState 拒绝非法 state', async () => {
@@ -75,7 +76,7 @@ test('POST /api/toc/browser/window show/hide 操作当前账号实例(端点正�
     const res = await request(app).post('/api/toc/browser/window').send({ action: 'show' }).expect(200);
     assert.equal(res.body.ok, true);
     assert.equal(res.body.action, 'show');
-    assert.equal(calls[0].state, 'normal');
+    assert.equal(calls[0].state, 'maximized');
     assert.equal(calls[0].endpoint, 'http://127.0.0.1:9223', '应连默认账号的实例端点');
 
     await request(app).post('/api/toc/browser/window').send({ action: 'hide' }).expect(200);
@@ -125,7 +126,7 @@ test('POST /api/toc/browser/window 可指定 accountId 控非当前账号(切换
     await request(app).post('/api/toc/browser/window').send({ action: 'show', accountId: 2 }).expect(200);
     assert.equal(calls.length, 1);
     assert.equal(calls[0].endpoint, 'http://127.0.0.1:9224');
-    assert.equal(calls[0].state, 'normal');
+    assert.equal(calls[0].state, 'maximized');
   } finally {
     await pool.end();
   }

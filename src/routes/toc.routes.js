@@ -459,11 +459,11 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
   });
 
   // 显示/隐藏当前招聘号的浏览器窗口(多账号多开时分辨哪个浏览器是哪个号):
-  // action=show → 还原并置前;action=hide → 最小化。操作当前账号(X-Boss-Account-Id)的实例。
+  // action=show → 最大化并置前;action=hide → 最小化。操作当前账号(X-Boss-Account-Id)的实例。
   router.post('/browser/window', async (req, res, next) => {
     try {
       const action = String(req.body?.action || '');
-      const state = action === 'show' ? 'normal' : action === 'hide' ? 'minimized' : null;
+      const state = action === 'show' ? 'maximized' : action === 'hide' ? 'minimized' : null;
       if (!state) {
         return res.status(400).json({ error: 'invalid_action', message: 'action 必须为 show 或 hide。' });
       }

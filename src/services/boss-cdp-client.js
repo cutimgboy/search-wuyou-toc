@@ -267,11 +267,11 @@ class BossCdpClient {
     }
   }
 
-  // 显示/隐藏整个浏览器窗口:state='normal' 还原并置前(显示)、'minimized' 最小化(隐藏)。
-  // 用于多账号多开时分辨"哪个浏览器是哪个招聘号"。Browser 域命令必须走浏览器级 websocket
+  // 显示/隐藏整个浏览器窗口:state='maximized' 最大化并置前(显示)、'minimized' 最小化(隐藏)。
+  // 兼容 'normal' 供底层调用。Browser 域命令必须走浏览器级 websocket
   // (/json/version 的 webSocketDebuggerUrl),用任一页面 target 定位其所属窗口 id。
   async setBrowserWindowState({ endpoint, state } = {}) {
-    if (state !== 'normal' && state !== 'minimized') {
+    if (state !== 'normal' && state !== 'maximized' && state !== 'minimized') {
       throw new Error('boss_cdp_invalid_window_state');
     }
     const cdpEndpoint = (endpoint || this.endpoint).replace(/\/+$/, '');
@@ -293,8 +293,8 @@ class BossCdpClient {
         throw new Error('boss_cdp_no_window');
       }
       await this._sendRaw(connection, 'Browser.setWindowBounds', { windowId, bounds: { windowState: state } });
-      if (state === 'normal') {
-        // 还原后把该标签/窗口激活到最前(best-effort,失败不影响已还原)。
+      if (state === 'normal' || state === 'maximized') {
+        // 显示后把该标签/窗口激活到最前(best-effort,失败不影响已还原/最大化)。
         try { await this._sendRaw(connection, 'Target.activateTarget', { targetId: page.id }); } catch (_) { /* noop */ }
       }
       return { ok: true, windowId, windowState: state };

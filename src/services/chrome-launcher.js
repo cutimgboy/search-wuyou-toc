@@ -486,7 +486,10 @@ class ChromeLauncher {
       // 在已有权重上再叠一层，发出 'zh-CN,zh;q=0.9,zh;q=0.9;q=0.8,...' 这种
       // 非法语法，反而成强指纹信号。
       '--lang=zh-CN',
-      '--accept-lang=zh-CN,en'
+      '--accept-lang=zh-CN,en',
+      // 对齐网招精灵:桌面端不固定 1920x1080,只让 Chrome 按当前真实屏幕可用区域最大化。
+      // 这样 BOSS 响应式布局更稳定,同时保留真实设备分辨率/缩放指纹。
+      '--start-maximized'
     ];
 
     if (platform === 'linux') {
@@ -565,7 +568,6 @@ class ChromeLauncher {
       }
       args.push(
         '--disable-dev-shm-usage',
-        '--start-maximized',
         '--window-size=1920,1080'
       );
     }
