@@ -126,6 +126,27 @@ test('TocAutomationService manual startSourceOnce reaps stale active run before 
   });
 });
 
+test('TocAutomationService force reaps non-stale active runs for startup orphan reconciliation', async () => {
+  await withAutomation(async ({ pool, agent, jobs, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const orphan = await agent.createRun({ runKey: 'source:startup-orphan', jobKey: 'boss:job-a', mode: 'source' });
+    await agent.markRunStarted({ runId: orphan.id, occurredAt: '2026-06-02T10:14:00+08:00' });
+    await pool.query('update browser_instances set status = $2, current_run_id = $1 where id = 1', [orphan.id, 'busy']);
+
+    const reaped = await automation.reapStaleActiveRuns(new Date('2026-06-02T10:15:00+08:00'), null, { force: true });
+
+    assert.equal(reaped, 1);
+    const run = await pool.query('select status, completed_at from sourcing_runs where id = $1', [orphan.id]);
+    assert.equal(run.rows[0].status, 'failed');
+    assert.ok(run.rows[0].completed_at);
+    const browser = await pool.query('select status, current_run_id from browser_instances where id = 1');
+    assert.equal(browser.rows[0].status, 'idle');
+    assert.equal(browser.rows[0].current_run_id, null);
+  });
+});
+
 test('TocAutomationService manual source run is capped by saved plan daily limit', async () => {
   await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
     await jobs.upsertJobsBatch({

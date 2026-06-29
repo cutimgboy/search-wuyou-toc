@@ -195,6 +195,14 @@ function startTocPlanTicker() {
     console.warn('[startup] provisioning 招聘号 GC 跳过:', err && err.message);
   }
 
+  // 启动对账:上次进程崩溃/关机遗留的 pending/running run 先收口,避免挡住新一轮寻源。
+  try {
+    const reaped = await tocAutomationService?.reapStaleActiveRuns?.(new Date(), null, { force: true });
+    if (reaped) console.log(`[startup] 已收口 ${reaped} 个遗留运行中的自动化任务`);
+  } catch (err) {
+    console.warn('[startup] orphan run 对账跳过:', err && err.message);
+  }
+
   // 推送/敏感配置初始化失败不得阻断后端监听 —— 保证 App 始终能打开,而非静默闪退。
   // 注:解密失败已在 decode 层降级返回 null(不抛),故能走到这里的多是 DB/编程类错误;
   // 桌面应用以"必须能打开"为先,这里仍继续启动,但【高可见地标注降级并保留堆栈】供诊断,

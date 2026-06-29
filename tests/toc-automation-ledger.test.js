@@ -94,6 +94,31 @@ test('ledgerGreetCountForPlan 聚合本 plan 全部岗位当日招呼,排除不�
   });
 });
 
+test('updateSlotRun writes greeted_count from candidate_actions ledger', async () => {
+  await withRepo(async ({ pool, repo }) => {
+    const frontend = await insertJob(pool, 'boss:fe', '前端开发工程师');
+    const plan = await pool.query(
+      "insert into recruitment_plans (boss_account_id, status, metadata) values (1, 'active', '{}') returning id"
+    );
+    const slot = await pool.query(
+      `insert into plan_slots (plan_id, slot_type, start_minute, end_minute, applicable_days, metadata)
+       values ($1, 'greeting', 540, 660, '[false,true,true,true,true,true,false]', '{}') returning id`,
+      [plan.rows[0].id]
+    );
+    await pool.query('insert into plan_slot_jobs (slot_id, job_id, allocation, position) values ($1, $2, 20, 0)', [slot.rows[0].id, frontend]);
+    const psr = await pool.query(
+      "insert into plan_slot_runs (slot_id, plan_id, run_date, status, snapshot, greeted_count) values ($1, $2, '2026-06-23', 'running', '{}', 0) returning id",
+      [slot.rows[0].id, plan.rows[0].id]
+    );
+    for (let i = 0; i < 3; i += 1) await insertGreet(pool, frontend, `fe-${i}`, '2026-06-23');
+
+    await repo.updateSlotRun({ slotRunId: psr.rows[0].id, status: 'completed', snapshot: '{"segments":[{"greeted":1}]}' });
+
+    const row = await pool.query('select greeted_count from plan_slot_runs where id = $1', [psr.rows[0].id]);
+    assert.equal(row.rows[0].greeted_count, 3);
+  });
+});
+
 test('findActiveSourceRunForSlotRun 只认本 psr 活跃的 source run,忽略 completed 与 inbox_drain', async () => {
   await withRepo(async ({ pool, repo }) => {
     const jobId = await insertJob(pool, 'boss:fe', '前端开发工程师');

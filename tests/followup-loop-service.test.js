@@ -2289,6 +2289,74 @@ test('FollowupLoopService fails when job filter fails', async () => {
   assert.equal(result.reason, 'job_filter_failed');
 });
 
+test('FollowupLoopService records message read failures and trips breaker', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '候选人A', dataId: 'a-0', index: 0, hasUnread: true },
+      { name: '候选人B', dataId: 'b-0', index: 1, hasUnread: true },
+      { name: '候选人C', dataId: 'c-0', index: 2, hasUnread: true }
+    ]
+  });
+  bossCliRunner.readOpenThreadMessages = async (opts) => {
+    bossCliRunner.calls.push({ command: 'readOpenThreadMessages', ...opts });
+    throw new Error('boss_chat_message_list_not_found');
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator(),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({ runId: 3090, jobKey: '面点师傅（B0038011）_8eca6cad' });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'message_read_failed_breaker');
+  assert.equal(result.stats.errors, 3);
+  assert.equal(agentService.failures.length, 1);
+  assert.equal(agentService.failures[0].message, 'message_read_failed_breaker');
+  assert.equal(agentService.events.filter((e) => e.eventType === 'followup_message_read_failed').length, 3);
+});
+
+test('FollowupLoopService trips breaker when clicked threads never expose thread state', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '候选人A', dataId: 'a-0', index: 0, hasUnread: true },
+      { name: '候选人B', dataId: 'b-0', index: 1, hasUnread: true },
+      { name: '候选人C', dataId: 'c-0', index: 2, hasUnread: true }
+    ],
+    threadStates: {
+      'a-0': { ok: true, threadOpen: false },
+      'b-0': { ok: true, threadOpen: false },
+      'c-0': { ok: true, threadOpen: false }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator(),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({ runId: 3091, jobKey: '面点师傅（B0038011）_8eca6cad' });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'thread_state_unavailable_breaker');
+  assert.equal(result.stats.errors, 3);
+  assert.equal(agentService.failures.length, 1);
+  assert.equal(agentService.failures[0].message, 'thread_state_unavailable_breaker');
+  assert.equal(agentService.events.filter((e) => e.eventType === 'followup_thread_state_unavailable').length, 3);
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'readOpenThreadMessages').length, 0);
+});
+
 test('FollowupLoopService continues on LLM failure with error count', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [

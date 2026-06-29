@@ -77,6 +77,13 @@ const {
   interactionTypesToRequiredInfo
 } = require('./followup-loop-pure');
 
+const MESSAGE_READ_FAILURE_BREAKER = 3;
+const CLICKED_THREAD_FAILURE_REASONS = new Set([
+  'thread_state_unavailable',
+  'uid_mismatch',
+  'message_read_failed'
+]);
+
 class FollowupLoopService {
   constructor({
     bossCliRunner,
@@ -563,6 +570,7 @@ class FollowupLoopService {
     });
 
     // Phase 6: Process threads sequentially from the frozen queue
+    let consecutiveClickedThreadFailures = 0;
     for (const queuedThread of fullThreadQueue) {
       if (signal?.aborted) break;
       if (stats.processed >= effectiveMaxThreads) break;
@@ -697,7 +705,7 @@ class FollowupLoopService {
         }
       }
 
-      await this.#processOneThread({
+      const threadResult = await this.#processOneThread({
         runId,
         jobKey: effectiveJobKey,
         jobContext: effectiveJobContext,
@@ -718,6 +726,26 @@ class FollowupLoopService {
         message: `checkpoint after thread ${stats.processed}`,
         payload: { ...stats, lastThread: thread.name }
       });
+
+      if (CLICKED_THREAD_FAILURE_REASONS.has(threadResult?.reason)) {
+        consecutiveClickedThreadFailures += 1;
+        if (consecutiveClickedThreadFailures >= MESSAGE_READ_FAILURE_BREAKER) {
+          const breakerReason = threadResult.reason === 'message_read_failed'
+            ? 'message_read_failed_breaker'
+            : `${threadResult.reason}_breaker`;
+          await this.#failRun(runId, breakerReason, stats, {
+            runner,
+            extraPayload: {
+              reason: breakerReason,
+              lastReason: threadResult.reason,
+              threshold: MESSAGE_READ_FAILURE_BREAKER
+            }
+          });
+          return { ok: false, stats, reason: breakerReason };
+        }
+      } else {
+        consecutiveClickedThreadFailures = 0;
+      }
     }
 
     // Handle manual stop
@@ -894,7 +922,7 @@ class FollowupLoopService {
           threadOpen: Boolean(threadState?.threadOpen)
         }
       });
-      return;
+      return { ok: false, reason: 'thread_state_unavailable' };
     }
 
     const encryptUid = threadState.encryptUid || threadState.activeUid || threadId;
@@ -910,7 +938,7 @@ class FollowupLoopService {
         message: `thread switch mismatch: expected ${expectedUid} but got ${encryptUid}, skipping to avoid data cross-contamination`,
         payload: { expectedUid, actualUid: encryptUid, candidateName: thread.name }
       });
-      return;
+      return { ok: false, reason: 'uid_mismatch' };
     }
 
     // Step 2b: Upsert candidate record
@@ -1012,7 +1040,21 @@ class FollowupLoopService {
       messages = Array.isArray(msgResult?.messages) ? msgResult.messages : [];
     } catch (error) {
       stats.errors += 1;
-      return;
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-message-read-failed:${runId}:${encryptUid}`,
+        eventType: 'followup_message_read_failed',
+        stage: 'followup_loop',
+        message: `message read failed after clicking ${thread.name || encryptUid}: ${error.message}`,
+        payload: {
+          threadId,
+          encryptUid,
+          candidateName: thread.name,
+          jobKey,
+          mode,
+          error: error.message
+        }
+      });
+      return { ok: false, reason: 'message_read_failed' };
     }
 
     await this.#sleepForThreadReading({ messages, mode });

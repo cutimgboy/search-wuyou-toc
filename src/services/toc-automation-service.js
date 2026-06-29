@@ -429,24 +429,32 @@ class TocAutomationService {
     };
   }
 
-  async #reapStaleActiveRuns(now, bossAccountId = null) {
-    if (!this.activeRunStaleMs) return 0;
-    const staleRuns = await this.repository.listStaleActiveRuns({ now, staleMs: this.activeRunStaleMs, bossAccountId });
+  async reapStaleActiveRuns(now = this.nowProvider(), bossAccountId = null, { force = false } = {}) {
+    return this.#reapStaleActiveRuns(now, bossAccountId, { force });
+  }
+
+  async #reapStaleActiveRuns(now, bossAccountId = null, { force = false } = {}) {
+    if (!force && !this.activeRunStaleMs) return 0;
+    const activeRuns = force && typeof this.repository.listActiveRuns === 'function'
+      ? await this.repository.listActiveRuns({ bossAccountId })
+      : await this.repository.listStaleActiveRuns({ now, staleMs: this.activeRunStaleMs, bossAccountId });
     let reaped = 0;
-    for (const run of staleRuns) {
+    for (const run of activeRuns) {
       const runId = Number(run.id);
       if (!Number.isFinite(runId) || runId <= 0) continue;
       try {
         const controller = this.launcher.getController(runId);
         if (controller && !controller.signal.aborted) controller.abort();
+        const reason = force ? 'toc_orphan_active_run_reaped' : 'toc_stale_active_run_reaped';
         await this.agentService.failRun({
           runId,
-          eventId: `toc-stale-run-reaped:${runId}:${now.toISOString()}`,
+          eventId: `toc-active-run-reaped:${runId}:${now.toISOString()}`,
           occurredAt: now.toISOString(),
-          message: 'toc_stale_active_run_reaped',
+          message: reason,
           payload: {
-            reason: 'toc_stale_active_run_reaped',
-            staleMs: this.activeRunStaleMs,
+            reason,
+            force: Boolean(force),
+            staleMs: force ? null : this.activeRunStaleMs,
             previousStatus: run.status || null,
             mode: run.mode || null,
             planSlotRunId: run.plan_slot_run_id || null
@@ -455,7 +463,7 @@ class TocAutomationService {
         await this.repository.releaseBrowser(runId);
         reaped += 1;
       } catch (error) {
-        console.warn(`[toc-automation] reap stale active run ${runId} failed: ${error.message}`);
+        console.warn(`[toc-automation] reap active run ${runId} failed: ${error.message}`);
       }
     }
     return reaped;

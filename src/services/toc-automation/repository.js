@@ -64,6 +64,20 @@ class TocAutomationRepository {
     return result.rows[0] || null;
   }
 
+  async listActiveRuns({ bossAccountId = null } = {}) {
+    const accountId = Number(bossAccountId);
+    const byAccount = Number.isInteger(accountId) && accountId > 0;
+    const result = await this.pool.query(
+      `select id, status, mode, plan_slot_run_id
+         from sourcing_runs
+        where status in ('pending', 'running')
+          ${byAccount ? 'and boss_account_id = $1' : ''}
+        order by id asc`,
+      byAccount ? [accountId] : []
+    );
+    return result.rows || [];
+  }
+
   async listStaleActiveRuns({ now, staleMs, bossAccountId = null }) {
     const effectiveStaleMs = Number(staleMs);
     if (!Number.isFinite(effectiveStaleMs) || effectiveStaleMs <= 0) return [];
@@ -134,17 +148,25 @@ class TocAutomationRepository {
   }
 
   async updateSlotRun({ slotRunId, status, snapshot }) {
+    const row = await this.pool.query(
+      'select plan_id, run_date from plan_slot_runs where id = $1 limit 1',
+      [slotRunId]
+    );
+    const greetedCount = row.rows[0]
+      ? await this.ledgerGreetCountForPlan(row.rows[0].plan_id, row.rows[0].run_date)
+      : 0;
     await this.pool.query(
       `update plan_slot_runs
           set status = $2,
               snapshot = $3,
+              greeted_count = $4,
               finished_at = case
                 when $2 in ('completed', 'skipped', 'aborted') then current_timestamp
                 else finished_at
               end,
               updated_at = current_timestamp
         where id = $1`,
-      [slotRunId, status, snapshot]
+      [slotRunId, status, snapshot, greetedCount]
     );
   }
 

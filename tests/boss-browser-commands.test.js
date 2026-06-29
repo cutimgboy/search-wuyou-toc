@@ -32,6 +32,7 @@ const {
   loadMoreRecommendCandidates,
   sendChatMessage,
   sendChatImage,
+  readOpenThreadMessages,
   inspectResumePreviewMeta,
   downloadResumeAttachment,
   closeResumeDetail,
@@ -135,6 +136,56 @@ test('inspectVisibleChatList detects BOSS badge-count red dots and Vue unread co
   assert.equal(result.threads[0].encryptUid, 'enc-uid-1');
   assert.equal(result.threads[0].unreadCount, 2);
   assert.equal(result.threads[0].hasUnread, true);
+});
+
+test('readOpenThreadMessages reads messages from conversation-box fallback', async () => {
+  const me = createFakeNode({
+    className: 'item-myself',
+    querySelectorMap: {
+      '.text span': createFakeNode({ textContent: '请问在考虑新的工作机会吗？送达' }),
+      '.text': createFakeNode({ textContent: '请问在考虑新的工作机会吗？送达' }),
+      '.message-time .time, .time': createFakeNode({ textContent: '10:00' })
+    }
+  });
+  const other = createFakeNode({
+    className: 'item-friend',
+    querySelectorMap: {
+      '.text span': createFakeNode({ textContent: '做啥子' }),
+      '.text': createFakeNode({ textContent: '做啥子' }),
+      '.message-time .time, .time': createFakeNode({ textContent: '10:01' })
+    }
+  });
+  const threadPane = createFakeNode({
+    className: 'conversation-box',
+    querySelectorAllMap: { '.item-myself, .item-friend': [me, other] }
+  });
+  const document = {
+    querySelector(selector) {
+      if (selector.includes('.conversation-box')) return threadPane;
+      return null;
+    }
+  };
+  const cdpClient = {
+    evaluate: async (payload) => {
+      const context = vm.createContext({
+        document,
+        JSON,
+        Array,
+        String,
+        setTimeout: (fn) => { fn(); return 0; }
+      });
+      return { type: 'string', value: await vm.runInContext(payload.expression, context) };
+    }
+  };
+
+  const result = await readOpenThreadMessages({ cdpClient, targetId: 'target-1', limit: 5 });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.total, 2);
+  assert.deepEqual(result.messages.map((m) => m.from), ['me', 'other']);
+  assert.equal(result.messages[0].text, '请问在考虑新的工作机会吗？');
+  assert.equal(result.messages[0].readStatus, '送达');
+  assert.equal(result.messages[1].text, '做啥子');
 });
 
 test('getUrl reads the current URL from the bound target', async () => {

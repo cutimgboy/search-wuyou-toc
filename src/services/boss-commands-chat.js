@@ -1200,9 +1200,28 @@ async function readOpenThreadMessages({
 }
 
 function buildReadOpenThreadMessagesExpression({ limit }) {
-  return `(() => {
+  return `(async () => {
     try {
-      const msgList = document.querySelector('.chat-message-list, .conversation-message, .message-list');
+      const selectors = [
+        '.chat-message-list',
+        '.conversation-message',
+        '.message-list',
+        '.chat-conversation',
+        '.conversation-box'
+      ];
+      const findMsgList = () => {
+        const direct = document.querySelector(selectors.join(', '));
+        if (direct) return direct;
+        const pane = document.querySelector('.conversation-main, .chat-main');
+        if (pane && pane.querySelector('.item-myself, .item-friend')) return pane;
+        return null;
+      };
+      let msgList = null;
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        msgList = findMsgList();
+        if (msgList) break;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
       if (!msgList) {
         return JSON.stringify({ ok: false, reason: 'boss_chat_message_list_not_found' });
       }
@@ -1220,7 +1239,7 @@ function buildReadOpenThreadMessagesExpression({ limit }) {
           if (statusMatch) readStatus = statusMatch[1];
         }
         const text = rawText.replace(/(送达|已读|未读)/g, '').replace(/\\s+/g, ' ').trim();
-        const parentItem = item.closest('.message-item') || item;
+        const parentItem = (item.closest && item.closest('.message-item')) || item;
         const timeEl = parentItem.querySelector('.message-time .time, .time');
         const time = (timeEl?.textContent || '').trim();
         const keyNodes = [item, parentItem];
