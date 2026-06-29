@@ -907,8 +907,8 @@ test('TocAutomationService SQLite plan tick resumes the same job after inbox pre
 
     assert.deepEqual(scriptedSourceCalls.map((call) => call.targetCount), [4, 2]);
     assert.equal(scriptedSourceCalls[0].inboxPreemptEnabled, true);
-    assert.equal(scriptedSourceCalls[0].inboxPreemptGreetIntervalMin, 2);
-    assert.equal(scriptedSourceCalls[0].inboxPreemptGreetIntervalMax, 5);
+    assert.equal(scriptedSourceCalls[0].inboxPreemptGreetIntervalMin, 1);
+    assert.equal(scriptedSourceCalls[0].inboxPreemptGreetIntervalMax, 3);
     assert.equal(scriptedFollowupCalls.length, 1);
     assert.equal(scriptedFollowupCalls[0].mode, 'inbox_drain');
 

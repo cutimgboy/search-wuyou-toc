@@ -120,8 +120,8 @@ test('buildConfig reads TOC inbox preempt greet interval defaults and overrides'
   };
 
   const defaults = buildConfig(baseEnv);
-  assert.equal(defaults.tocInboxPreemptGreetIntervalMin, 2);
-  assert.equal(defaults.tocInboxPreemptGreetIntervalMax, 5);
+  assert.equal(defaults.tocInboxPreemptGreetIntervalMin, 1);
+  assert.equal(defaults.tocInboxPreemptGreetIntervalMax, 3);
 
   const configured = buildConfig({
     ...baseEnv,

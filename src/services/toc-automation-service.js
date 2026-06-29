@@ -58,8 +58,8 @@ class TocAutomationService {
     nowProvider = () => new Date(),
     periodicInboxDrainIntervalMs = 60_000,
     periodicInboxDrainMaxIntervalMs = 15 * 60_000,
-    inboxPreemptGreetIntervalMin = 2,
-    inboxPreemptGreetIntervalMax = 5,
+    inboxPreemptGreetIntervalMin = 1,
+    inboxPreemptGreetIntervalMax = 3,
     autoInboxDrainLimit = 8,
     activeRunStaleMs = 30 * 60 * 1000,
     runTimeoutMs = 30 * 60 * 1000,
@@ -95,10 +95,10 @@ class TocAutomationService {
     this.sourceBatchHardCap = Number.isFinite(Number(sourceBatchHardCap)) && Number(sourceBatchHardCap) > 0
       ? Math.floor(Number(sourceBatchHardCap))
       : BATCH_HARD_CAP;
-    this.inboxPreemptGreetIntervalMin = Math.max(1, Math.floor(Number(inboxPreemptGreetIntervalMin) || 2));
+    this.inboxPreemptGreetIntervalMin = Math.max(1, Math.floor(Number(inboxPreemptGreetIntervalMin) || 1));
     this.inboxPreemptGreetIntervalMax = Math.max(
       this.inboxPreemptGreetIntervalMin,
-      Math.floor(Number(inboxPreemptGreetIntervalMax) || 5)
+      Math.floor(Number(inboxPreemptGreetIntervalMax) || 3)
     );
     this.autoInboxDrainLimit = this.#normalizeAutoInboxDrainLimit(autoInboxDrainLimit);
     this.activeRunStaleMs = Number.isFinite(Number(activeRunStaleMs)) && Number(activeRunStaleMs) > 0
