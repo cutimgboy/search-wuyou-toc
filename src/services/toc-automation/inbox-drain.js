@@ -65,6 +65,35 @@ class TocInboxDrainCoordinator {
     return { count: badge, attempted: true };
   }
 
+  async peekAccountBadge({ bossAccountId = 1, watcherRunId = null } = {}) {
+    const accountId = normalizeAccountId(bossAccountId);
+    const runner = await this.#resolveRunnerForAccount(accountId);
+    if (!runner?.peekChatUnreadCount) return { count: 0, attempted: false, skipped: 'runner_unavailable' };
+    const runId = watcherRunId || `inbox-watcher-${accountId}`;
+
+    try {
+      // watcher 不创建 sourcing_run;这里只复用 CLI session 文件把当前 BOSS tab 绑定到一个
+      // 稳定的伪 runId。bindTarget 只解析 target,不点击、不切页、不写业务 DB。
+      if (typeof runner.bindTarget === 'function') {
+        await runner.bindTarget({ runId, mode: 'inbox_watcher' });
+      }
+      const peek = await runner.peekChatUnreadCount({ runId });
+      return { count: Number(peek?.count || 0), attempted: true, peek };
+    } catch (error) {
+      return { count: 0, attempted: true, error: error.message };
+    }
+  }
+
+  async #resolveRunnerForAccount(bossAccountId) {
+    const accountId = normalizeAccountId(bossAccountId);
+    if (this.agentService?.browserInstanceManager?.resolveRunnerForAccount) {
+      try {
+        return await this.agentService.browserInstanceManager.resolveRunnerForAccount(accountId);
+      } catch (_) { /* fall through to default runner */ }
+    }
+    return this.bossCliRunner || null;
+  }
+
   async #resolveRunnerForRun(runId) {
     let bossAccountId = null;
     try {
@@ -212,6 +241,13 @@ class TocInboxDrainCoordinator {
     // 下一 tick 再尝试,避免因一次让位漏掉整个消红点周期。
     if (started?.drained) this.#advancePeriodicDue(accountId, now);
     return started;
+  }
+
+  // watcher 成功消红点后调用:把 periodic due 推到 [min,max] 之后。这样旧 periodic drain
+  // 退化为纯兜底(仅在 watcher 长时间未成功 drain、如 peek 持续假阴性时才到点),
+  // 不再紧接着空跑,也不会抢在 watcher 的非高峰罚站前把红点秒清。
+  notePeriodicDrainDone({ now, bossAccountId = 1 } = {}) {
+    this.#advancePeriodicDue(normalizeAccountId(bossAccountId), now instanceof Date ? now : new Date(now));
   }
 }
 

@@ -134,6 +134,29 @@ async function ensureBrowserInstances() {
 }
 
 let tocPlanTicker = null;
+let tocInboxWatcher = null;
+
+async function listActiveLoggedInBossAccountIds() {
+  let accountIds = [1];
+  try {
+    const result = await pool.query(
+      `select id from boss_accounts where status = 'active' and auth_state = 'active' order by id`
+    );
+    const ids = (result.rows || []).map((row) => Number(row.id)).filter((id) => Number.isInteger(id) && id > 0);
+    if (ids.length) accountIds = ids;
+    else accountIds = []; // active 账号存在但都未登录 → 不空跑
+  } catch (err) {
+    // boss_accounts 表缺失/查询失败(老 schema)→ 回退默认账号 1,保持单账号行为。
+    accountIds = [1];
+  }
+  return accountIds;
+}
+
+function randomDelayMs(minMs, maxMs) {
+  const min = Math.max(1_000, Number(minMs) || 1_000);
+  const max = Math.max(min, Number(maxMs) || min);
+  return min + Math.floor(Math.random() * (max - min + 1));
+}
 
 function startTocPlanTicker() {
   if (tocPlanTicker || !tocAutomationService || !sourceLoopService) return;
@@ -146,18 +169,7 @@ function startTocPlanTicker() {
   // 跑 tickForAccount。账号间可并发(锁键 boss:<id> + 浏览器实例已隔离,互不阻塞);未登录账号
   // 不空跑(避免对未扫码账号反复触发 readiness/登录失败)。查不到表/无账号 → 回退默认账号 1。
   const tick = async () => {
-    let accountIds = [1];
-    try {
-      const result = await pool.query(
-        `select id from boss_accounts where status = 'active' and auth_state = 'active' order by id`
-      );
-      const ids = (result.rows || []).map((row) => Number(row.id)).filter((id) => Number.isInteger(id) && id > 0);
-      if (ids.length) accountIds = ids;
-      else accountIds = []; // active 账号存在但都未登录 → 不空跑
-    } catch (err) {
-      // boss_accounts 表缺失/查询失败(老 schema)→ 回退默认账号 1,保持单账号行为。
-      accountIds = [1];
-    }
+    const accountIds = await listActiveLoggedInBossAccountIds();
     // 各账号并发各跑各的(锁与浏览器实例已隔离);单账号收敛为单次 tickForAccount(1)。
     await Promise.all(accountIds.map((accountId) =>
       tocAutomationService.tickForAccount(accountId, new Date()).catch((err) => {
@@ -175,6 +187,30 @@ function startTocPlanTicker() {
   tick();
   scheduleNext();
   console.log(`[toc-plan] SQLite plan ticker ~${baseMs / 1000}s ±${jitterMs / 1000}s`);
+}
+
+function startTocInboxWatcher() {
+  if (tocInboxWatcher || !tocAutomationService?.watchInboxOnceForAccount || !sourceLoopService || config.tocInboxWatcherEnabled === false) return;
+  // 检测秒级(5-12s)支撑“上班时段秒回”;是否秒回由 watchInboxOnceForAccount 内 humanize 模型按 idle+时段决定。
+  const minMs = Math.max(3_000, Number(config.tocInboxWatcherIntervalMinMs) || 5_000);
+  const maxMs = Math.max(minMs, Number(config.tocInboxWatcherIntervalMaxMs) || 12_000);
+
+  const tick = async () => {
+    const accountIds = await listActiveLoggedInBossAccountIds();
+    await Promise.all(accountIds.map((accountId) =>
+      tocAutomationService.watchInboxOnceForAccount(accountId, new Date()).catch((err) => {
+        console.error(`[toc-inbox-watcher] tick failed (account ${accountId}): ${err.message}`);
+      })
+    ));
+  };
+  const scheduleNext = () => {
+    const delay = randomDelayMs(minMs, maxMs);
+    tocInboxWatcher = setTimeout(() => {
+      tick().finally(scheduleNext);
+    }, delay);
+  };
+  tick().finally(scheduleNext);
+  console.log(`[toc-inbox-watcher] lightweight badge watcher ${minMs / 1000}-${maxMs / 1000}s`);
 }
 
 
@@ -227,6 +263,7 @@ function startTocPlanTicker() {
     // ToC 单机:只跑 TOC 计划 ticker;旧服务器版 scheduler/多实例浏览器健康检查已随 PG 移除。
     console.log('[startup] TOC SQLite mode');
     startTocPlanTicker();
+    startTocInboxWatcher();
   };
   if (config.host) {
     app.listen(port, config.host, onListening);

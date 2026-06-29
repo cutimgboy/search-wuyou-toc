@@ -78,6 +78,30 @@ test('buildConfig reads periodic inbox drain interval overrides', () => {
   );
 });
 
+test('buildConfig reads lightweight inbox watcher defaults and overrides', () => {
+  const baseEnv = {
+    DATABASE_URL: 'sqlite::memory:',
+  };
+
+  const defaults = buildConfig(baseEnv);
+  assert.equal(defaults.tocInboxWatcherEnabled, true);
+  assert.equal(defaults.tocInboxWatcherIntervalMinMs, 5_000);
+  assert.equal(defaults.tocInboxWatcherIntervalMaxMs, 12_000);
+  assert.equal(defaults.tocInboxReplyHumanizeEnabled, true);
+
+  const configured = buildConfig({
+    ...baseEnv,
+    TOC_INBOX_WATCHER_ENABLED: 'false',
+    TOC_INBOX_WATCHER_INTERVAL_MIN_MS: '8000',
+    TOC_INBOX_WATCHER_INTERVAL_MAX_MS: '20000',
+    TOC_INBOX_REPLY_HUMANIZE_ENABLED: 'false'
+  });
+  assert.equal(configured.tocInboxWatcherEnabled, false);
+  assert.equal(configured.tocInboxWatcherIntervalMinMs, 8_000);
+  assert.equal(configured.tocInboxWatcherIntervalMaxMs, 20_000);
+  assert.equal(configured.tocInboxReplyHumanizeEnabled, false);
+});
+
 test('buildConfig reads TOC single-step dispatch flag (default on, env opt-out)', () => {
   const baseEnv = {
     DATABASE_URL: 'sqlite::memory:',

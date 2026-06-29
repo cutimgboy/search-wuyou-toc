@@ -2,6 +2,7 @@ const {
   dateOnly,
   minuteOfDay,
   safeJson,
+  computeInboxReplyDelayMs,
   buildInboxDrainMaps,
   isTerminalRunStatus,
   resolveCurrentSlot,
@@ -73,7 +74,11 @@ class TocAutomationService {
     // 生产经 env TOC_SINGLE_STEP_DISPATCH 注入 true 后,改走"每 tick 至多一条有界 run 并 await"。
     singleStepDispatch = false,
     // 单步模式下单条 run 的有界小批硬上限(宁可欠配绝不超配);可经 env TOC_SOURCE_BATCH_HARD_CAP 调。
-    sourceBatchHardCap = BATCH_HARD_CAP
+    sourceBatchHardCap = BATCH_HARD_CAP,
+    // 反风控(对标网招精灵):watcher 发现红点后按 idle+时段决定秒回还是插几十秒罚站。
+    // false = 发现即回(单测零侵入/一键回退)。
+    inboxReplyHumanizeEnabled = true,
+    rng = Math.random
   }) {
     this.pool = pool;
     this.agentService = agentService;
@@ -100,6 +105,12 @@ class TocAutomationService {
       this.inboxPreemptGreetIntervalMin,
       Math.floor(Number(inboxPreemptGreetIntervalMax) || 3)
     );
+    this.inboxReplyHumanizeEnabled = inboxReplyHumanizeEnabled !== false;
+    this.rng = typeof rng === 'function' ? rng : Math.random;
+    // watcher 已排程的回复 fireAt(account 维度):drain 发起或红点清空后清除。
+    this._inboxReplyFireAtByAccount = new Map();
+    // 上次消红点时刻(account 维度):网招精灵式 idle = now - lastDrainAt,用于判是否过门槛。
+    this._lastInboxDrainAtByAccount = new Map();
     this.autoInboxDrainLimit = this.#normalizeAutoInboxDrainLimit(autoInboxDrainLimit);
     this.activeRunStaleMs = Number.isFinite(Number(activeRunStaleMs)) && Number(activeRunStaleMs) > 0
       ? Number(activeRunStaleMs)
@@ -472,6 +483,90 @@ class TocAutomationService {
   // 单账号入口(向后兼容):默认账号 1。bootstrap 多账号扇出直接调 tickForAccount(id, now)。
   async tick(now = this.nowProvider()) {
     return this.tickForAccount(1, now);
+  }
+
+  // 轻量红点 watcher:工作窗口内、无 active run 时只读 .menu-chat-badge;
+  // 只有 badge>0 才启动真正的 inbox_drain。用于 plan ticker 的 60s 粒度之外,
+  // 在寻源结束/slot 空档期间更及时地处理候选人回复。
+  async watchInboxOnceForAccount(bossAccountId, now = this.nowProvider()) {
+    const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
+    if (!this.planService) return { ok: true, handled: false, reason: 'plan_service_not_configured' };
+    if (!this.followupLoopService?.run) return { ok: true, handled: false, reason: 'followup_loop_not_configured' };
+
+    const runtime = this.runtimeStateService?.getState
+      ? await this.runtimeStateService.getState({ bossAccountId: accountId })
+      : { pause_state: 'running' };
+    if (runtime && runtime.pause_state !== 'running') {
+      return { ok: true, handled: false, reason: 'paused' };
+    }
+
+    const active = await this.repository.findActiveRun(accountId);
+    if (active) return { ok: true, handled: false, reason: 'run_already_active', runId: active.id };
+
+    if (this.llmConfigChecker) {
+      let llmReady = true;
+      try { llmReady = await this.llmConfigChecker(); } catch (_) { llmReady = true; }
+      if (!llmReady) return { ok: true, handled: false, reason: 'llm_not_configured' };
+    }
+
+    const plan = await this.planService.getPlanByBossAccountId(accountId);
+    if (!plan || plan.status !== 'active') return { ok: true, handled: false, reason: 'plan_not_active' };
+    const { withinWindow } = resolveCurrentSlot(plan, now);
+    if (!withinWindow) return { ok: true, handled: false, reason: 'outside_work_window' };
+
+    const authBlock = safeJson(plan.metadata, {}).authBlock;
+    if (authBlock?.blockedUntil && new Date(authBlock.blockedUntil).getTime() > now.getTime()) {
+      return { ok: true, handled: false, reason: 'boss_auth_blocked', blockedUntil: authBlock.blockedUntil };
+    }
+
+    const peek = await this.inboxDrain.peekAccountBadge({ bossAccountId: accountId });
+    const badge = Number(peek?.count || 0);
+    if (!(badge > 0)) {
+      // 红点已清(或本就没有):复位待回复计时,下次红点重新起算延迟。
+      // peek 失败不复位(可能是假阴性,保留已排程的 fireAt,免被一次抖动重置回零)。
+      if (!peek?.error) this._inboxReplyFireAtByAccount.delete(accountId);
+      return { ok: true, handled: false, reason: peek?.error ? 'peek_failed' : 'no_unread_badge', badge: 0 };
+    }
+
+    // 反 BOSS 风控(对标网招精灵):不一律秒回,也不一律拖分钟。首次发现红点时按
+    // idle(距上次消红点)+当前时段算一个 fireAt:高峰(上班)门槛高→几乎秒回;非高峰/
+    // 久空闲→插几十秒罚站再 drain。到点前持续等待,模拟“上班盯屏秒回、下班/午休慢半拍”。
+    const fireAt = this.#ensureInboxReplyFireAt(accountId, now);
+    if (now.getTime() < fireAt) {
+      return { ok: true, handled: false, reason: 'reply_delay_pending', badge, fireAt: new Date(fireAt).toISOString() };
+    }
+    this._inboxReplyFireAtByAccount.delete(accountId);
+
+    const started = await this.inboxDrain.launchDrainRun({
+      reason: 'inbox_watcher_badge',
+      badge,
+      now,
+      bossAccountId: accountId
+    });
+    if (!started?.drained) {
+      return { ok: true, handled: false, reason: started?.skipped || 'drain_skipped', badge };
+    }
+    // 记下本次消红点时刻,作为下一轮 idle 基准(连续处理→idle 小→秒回)。
+    this._lastInboxDrainAtByAccount.set(accountId, now.getTime());
+    // 推进旧 periodic drain 的 due:watcher 已接管消红点,periodic 退为纯兜底。
+    // 避免紧接着空跑 + 不抢在 watcher 非高峰罚站前秒清红点。
+    this.inboxDrain.notePeriodicDrainDone?.({ now, bossAccountId: accountId });
+    return { ok: true, handled: true, reason: 'inbox_watcher_badge', badge, runId: started.runId, finished: started.finished };
+  }
+
+  // 反风控回复延迟(网招精灵式):首次发现红点时按 idle = now - lastDrainAt + 当前钟点
+  // 算出罚站 g(0=秒回),得到 fireAt=now+g;缓存到 drain 发起或红点清空为止,后续轮询复用。
+  // 首次无 lastDrainAt 记录→idle=0→过不了门槛→秒回(当作“刚上线在岗”)。
+  #ensureInboxReplyFireAt(accountId, now) {
+    if (!this.inboxReplyHumanizeEnabled) return now.getTime();
+    const existing = this._inboxReplyFireAtByAccount.get(accountId);
+    if (existing) return existing;
+    const lastAt = this._lastInboxDrainAtByAccount.get(accountId);
+    const idleMs = lastAt ? Math.max(0, now.getTime() - lastAt) : 0;
+    const delayMs = computeInboxReplyDelayMs({ idleMs, now, random: this.rng });
+    const fireAt = now.getTime() + delayMs;
+    this._inboxReplyFireAtByAccount.set(accountId, fireAt);
+    return fireAt;
   }
 
   // 账号级调度:getState/getPlan/auth&quota gate/findActiveRun/stale cleanup/manualDailyLimit

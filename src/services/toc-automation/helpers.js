@@ -20,6 +20,31 @@ function safeJson(value, fallback = {}) {
   }
 }
 
+// 对标网招精灵 delayPointRule:收到红点时现掷一次骰子 n + 读当前钟点,得出 [门槛 l, 罚站 g]。
+// 仅当 idle(距上次消红点)> l 才在 drain 前插一个 g 毫秒「离座回来缓一下」的暂停,否则秒回(返回 0)。
+// 时段只翻转门槛 l:高峰(上班)l 大概率 2h——干活根本空不到 2h、过不了线 → 秒回;
+// 非高峰(早晚/午休)l 大概率 2min——稍微空一会就过线 → 插 g。g 两时段一致、7-60s、上限 1 分钟。
+// 净效果:模拟「上班盯屏秒回,下班/午休心不在焉慢半拍」,绝大多数时候秒回,从不分钟级拖延。
+function computeInboxReplyDelayMs({ idleMs = 0, now = new Date(), random = Math.random } = {}) {
+  const rng = typeof random === 'function' ? random : Math.random;
+  const n = rng();
+  const ref = now instanceof Date ? now : new Date(now);
+  const hhmm = ref.getHours() * 100 + ref.getMinutes();
+  // 非高峰:凌晨/夜间(<08:40 或 >19:20)与午休(11:50<hhmm≤13:50)。其余为高峰。
+  const offPeak = hhmm < 840 || hhmm > 1920 || (hhmm > 1150 && hhmm <= 1350);
+  // 门槛 l(ms):高峰难触发(偏 2h),非高峰易触发(偏 2min)。档位与网招精灵一致。
+  const l = offPeak
+    ? (n < 0.01 ? 7_200_000 : n < 0.1 ? 600_000 : n < 0.3 ? 300_000 : 120_000)
+    : (n < 0.01 ? 120_000 : n < 0.1 ? 300_000 : n < 0.3 ? 600_000 : 7_200_000);
+  // 罚站 g(ms):两时段一致,随 n 在档内线性取值;70%(n≥0.3)落在 25-60s,其余 7-12s。
+  let g;
+  if (n < 0.01) g = 10_000;
+  else if (n < 0.1) g = 10_000 + ((n - 0.01) / 0.09) * 2_000;
+  else if (n < 0.3) g = 7_000 + ((n - 0.1) / 0.2) * 4_000;
+  else g = 25_000 + ((n - 0.3) / 0.7) * 35_000;
+  return Number(idleMs) > l ? Math.round(g) : 0;
+}
+
 // run 终态判定的单一真源 —— launcher 守卫与 facade.stopRun 共用,避免两处字面量漂移。
 const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'stopped'];
 
@@ -169,6 +194,7 @@ module.exports = {
   dateOnly,
   minuteOfDay,
   safeJson,
+  computeInboxReplyDelayMs,
   buildInboxDrainMaps,
   TERMINAL_RUN_STATUSES,
   isTerminalRunStatus,

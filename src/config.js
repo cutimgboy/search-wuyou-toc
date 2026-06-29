@@ -42,6 +42,14 @@ function buildConfig(env = process.env) {
     tocPlanTickIntervalMs: readNumberEnv(env, 'TOC_PLAN_TICK_INTERVAL_MS', 60_000),
     // 反 BOSS 风控:toC plan ticker 节拍抖动,消除 setInterval 固定相位(否则起跑吸附每分钟固定秒)。
     tocPlanTickJitterMs: readNumberEnv(env, 'TOC_PLAN_TICK_JITTER_MS', 20_000),
+    // 轻量红点 watcher:工作窗口内空闲时只读 .menu-chat-badge,发现红点后按人类节奏 drain。
+    // 检测回到秒级(5-12s)以支撑“上班时段秒回”;是否秒回由下方 humanize 模型按 idle+时段决定。
+    tocInboxWatcherEnabled: readBooleanEnv(env, 'TOC_INBOX_WATCHER_ENABLED', true),
+    tocInboxWatcherIntervalMinMs: readNumberEnv(env, 'TOC_INBOX_WATCHER_INTERVAL_MIN_MS', 5_000),
+    tocInboxWatcherIntervalMaxMs: readNumberEnv(env, 'TOC_INBOX_WATCHER_INTERVAL_MAX_MS', 12_000),
+    // 反 BOSS 风控(对标网招精灵):发现红点后按 idle+时段决定秒回还是插几十秒罚站,模拟
+    // “上班盯屏秒回、下班/午休慢半拍”。档位写死对标竞品,此处仅总开关(关=发现即回)。
+    tocInboxReplyHumanizeEnabled: readBooleanEnv(env, 'TOC_INBOX_REPLY_HUMANIZE_ENABLED', true),
     // C端自动化保险:active run 超过该时长无更新则回收；单个 loop 超过该时长则超时失败并释放浏览器。
     tocActiveRunStaleMs: readNumberEnv(env, 'TOC_ACTIVE_RUN_STALE_MS', 30 * 60_000),
     tocRunTimeoutMs: readNumberEnv(env, 'TOC_RUN_TIMEOUT_MS', 30 * 60_000),

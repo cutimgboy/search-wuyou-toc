@@ -12,7 +12,7 @@ const { TocAutomationService, buildInboxDrainMaps } = require('../src/services/t
 // 真 in-memory SQLite + 真 service(验证 SQL 在 SQLite 跑通);只 stub 浏览器侧 loop/runner。
 // peekSeq:bossCliRunner.peekChatUnreadCount 的返回序列(每元素 {count} 或 'throw');
 //   不传 bossCliRunner 时(peekSeq=null) #peekResidualBadge 立即返回 0、不 retry(测 rechat-only 用)。
-async function withFollowupAutomation(callback, { peekSeq = null, llmConfigChecker = null } = {}) {
+async function withFollowupAutomation(callback, { peekSeq = null, llmConfigChecker = null, bossCliRunner: bossCliRunnerOverride = null, automationOptions = {} } = {}) {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
   const agent = new AgentService({ pool });
@@ -49,8 +49,8 @@ async function withFollowupAutomation(callback, { peekSeq = null, llmConfigCheck
     }
   };
 
-  let bossCliRunner = null;
-  if (Array.isArray(peekSeq)) {
+  let bossCliRunner = bossCliRunnerOverride;
+  if (!bossCliRunner && Array.isArray(peekSeq)) {
     let i = 0;
     bossCliRunner = {
       async peekChatUnreadCount() {
@@ -66,7 +66,8 @@ async function withFollowupAutomation(callback, { peekSeq = null, llmConfigCheck
     pool, agentService: agent, jobService: jobs, planService: plan,
     runtimeStateService: runtimeState, sourceLoopService, followupLoopService, bossCliRunner,
     llmConfigChecker,
-    nowProvider: () => new Date('2026-06-02T10:15:00+08:00')
+    nowProvider: () => new Date('2026-06-02T10:15:00+08:00'),
+    ...automationOptions
   });
 
   try {
@@ -89,6 +90,124 @@ async function seedPlan({ pool, jobs, plan }, { metadata = null, sourcing = null
   if (sourcing) await pool.query('update jobs set sourcing_customization = $1 where id = 1', [JSON.stringify(sourcing)]);
   return planRow;
 }
+
+// ── lightweight inbox watcher：空闲工作窗口内只 peek badge，发现红点按人类节奏 drain ──
+// humanize 关（发现即回）下验证 badge>0 走通到 inbox_drain（bindTarget/peek/maxThreads）。
+test('watchInboxOnceForAccount: badge>0 触发 inbox_drain（humanize 关）', async () => {
+  const runnerCalls = [];
+  const bossCliRunner = {
+    async bindTarget(payload) {
+      runnerCalls.push(['bindTarget', payload]);
+      return { ok: true, session: { runId: payload.runId, targetId: 'target-1' } };
+    },
+    async peekChatUnreadCount(payload) {
+      runnerCalls.push(['peekChatUnreadCount', payload]);
+      return { ok: true, count: 4 };
+    }
+  };
+
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls } = ctx;
+    await seedPlan(ctx, { sourcing: { interactionTypes: ['request_resume'] } });
+
+    const res = await automation.watchInboxOnceForAccount(1, new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(res.handled, true);
+    assert.equal(res.reason, 'inbox_watcher_badge');
+    assert.equal(res.badge, 4);
+    await res.finished;
+
+    assert.equal(followupCalls.length, 1);
+    assert.equal(followupCalls[0].mode, 'inbox_drain');
+    assert.equal(followupCalls[0].maxThreads, 8);
+    assert.deepEqual(runnerCalls[0], ['bindTarget', { runId: 'inbox-watcher-1', mode: 'inbox_watcher' }]);
+    assert.deepEqual(runnerCalls[1], ['peekChatUnreadCount', { runId: 'inbox-watcher-1' }]);
+  }, { bossCliRunner, automationOptions: { inboxReplyHumanizeEnabled: false } });
+});
+
+// ── 反风控(对标网招精灵)：首次红点 idle=0 秒回;随后空闲超门槛→插罚站再 drain ──
+// 在工作窗口(9-11 高峰)内，用 n<0.01 档把高峰门槛压到 2min，以便用小间隔复现 idle>l。
+test('watchInboxOnceForAccount: 首次 idle=0 秒回，随后 idle>门槛插罚站后才 drain', async () => {
+  const bossCliRunner = {
+    async bindTarget() { return { ok: true }; },
+    async peekChatUnreadCount() { return { ok: true, count: 3 }; }
+  };
+
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls } = ctx;
+    await seedPlan(ctx, { sourcing: { interactionTypes: ['request_resume'] } });
+
+    // 首次发现红点：无 lastDrainAt → idle=0 → 秒回。
+    const t0 = new Date('2026-06-02T10:00:00+08:00');
+    const first = await automation.watchInboxOnceForAccount(1, t0);
+    assert.equal(first.handled, true);
+    assert.equal(first.reason, 'inbox_watcher_badge');
+    await first.finished;
+    assert.equal(followupCalls.length, 1);
+
+    // 5 分钟后又有红点：rng=()=>0.005 → n<0.01 高峰门槛 l=2min，idle 5min>l → 插 g≈10s 罚站。
+    const t1 = new Date(t0.getTime() + 5 * 60_000);
+    const pending = await automation.watchInboxOnceForAccount(1, t1);
+    assert.equal(pending.handled, false);
+    assert.equal(pending.reason, 'reply_delay_pending');
+    assert.equal(followupCalls.length, 1);
+
+    // 未到点（5s < 10s）仍不 drain，复用同一 fireAt。
+    const still = await automation.watchInboxOnceForAccount(1, new Date(t1.getTime() + 5_000));
+    assert.equal(still.reason, 'reply_delay_pending');
+    assert.equal(still.fireAt, pending.fireAt);
+    assert.equal(followupCalls.length, 1);
+
+    // 罚站到点（t1 + 10s）才 drain。
+    const fired = await automation.watchInboxOnceForAccount(1, new Date(t1.getTime() + 10_000));
+    assert.equal(fired.handled, true);
+    assert.equal(fired.reason, 'inbox_watcher_badge');
+    await fired.finished;
+    assert.equal(followupCalls.length, 2);
+  }, { bossCliRunner, automationOptions: { rng: () => 0.005 } });
+});
+
+// ── 收口：watcher 成功 drain 后推进 periodic due，旧 periodic 退为纯兜底不再空跑 ──
+test('watchInboxOnceForAccount: 成功 drain 后推进 periodic due，periodic 不再紧接空跑', async () => {
+  const bossCliRunner = {
+    async bindTarget() { return { ok: true }; },
+    async peekChatUnreadCount() { return { ok: true, count: 2 }; }
+  };
+
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls } = ctx;
+    await seedPlan(ctx, { sourcing: { interactionTypes: ['request_resume'] } });
+    const t0 = new Date('2026-06-02T10:00:00+08:00');
+
+    // periodic 初始 due=0（本来到点）；watcher 先 drain。
+    const fired = await automation.watchInboxOnceForAccount(1, t0);
+    assert.equal(fired.handled, true);
+    await fired.finished;
+    assert.equal(followupCalls.length, 1);
+
+    // watcher drain 已推进 periodic due（默认最小 60s）→ 紧接着的 periodic 不再空跑。
+    const periodic = await automation.inboxDrain.maybePeriodicDrain({ now: new Date(t0.getTime() + 1_000), bossAccountId: 1 });
+    assert.equal(periodic.drained, false);
+    assert.equal(periodic.reason, 'not_due');
+    assert.equal(followupCalls.length, 1);
+  }, { bossCliRunner, automationOptions: { inboxReplyHumanizeEnabled: false } });
+});
+
+test('watchInboxOnceForAccount: badge=0 不启动 inbox_drain', async () => {
+  const bossCliRunner = {
+    async bindTarget() { return { ok: true }; },
+    async peekChatUnreadCount() { return { ok: true, count: 0 }; }
+  };
+
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls } = ctx;
+    await seedPlan(ctx);
+
+    const res = await automation.watchInboxOnceForAccount(1, new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(res.handled, false);
+    assert.equal(res.reason, 'no_unread_badge');
+    assert.equal(followupCalls.length, 0);
+  }, { bossCliRunner });
+});
 
 // ── T1/T2:tick greeting 收尾后,rechatEnabled=true 触发 rechat,参数取自 sourcing_customization ──
 test('tick: greeting 收尾后 rechatEnabled=true 触发 mode=rechat,参数取自 sourcing_customization', async () => {
