@@ -119,8 +119,25 @@ function buildOpenChatThreadExpression({ uid, friendName, jobName, lastTime, las
 function buildChatThreadStateExpression() {
   return `(() => {
     try {
-      const active = document.querySelector('.geek-item.selected, .geek-item.active, .user-item.active, .dialog-item.active, .chat-item.active');
-      const threadPane = document.querySelector('.chat-conversation, .conversation-box, .chat-message-list, .conversation-message');
+      const active = document.querySelector([
+        '.geek-item.selected',
+        '.geek-item.active',
+        '.geek-item.is-active',
+        '.geek-item[class*="active"]',
+        '.geek-item[class*="selected"]',
+        '.user-item.active',
+        '.dialog-item.active',
+        '.chat-item.active'
+      ].join(', '));
+      const threadPane = document.querySelector([
+        '.chat-conversation',
+        '.conversation-box',
+        '.chat-message-list',
+        '.conversation-message',
+        '.message-list',
+        '.conversation-content',
+        '.chat-main'
+      ].join(', '));
       const threadText = (threadPane?.innerText || '').replace(/\\s+/g, ' ').trim();
       const attachmentButton = threadPane
         ? Array.from(threadPane.querySelectorAll('button, a, span, div'))
@@ -167,10 +184,12 @@ function buildChatThreadStateExpression() {
       const domUid = active?.getAttribute('data-uid') || active?.getAttribute('data-encrypt-uid') || active?.dataset?.uid || active?.dataset?.encryptUid || '';
       const fallbackId = active?.getAttribute('data-id') || active?.id?.replace(/^_/, '') || '';
       const fallbackPlainUid = /^\d+(?:-\d+)?$/.test(fallbackId) ? fallbackId.split('-')[0] : '';
+      const paneIdentityUid = vueEncryptUid || domUid || '';
+      const threadOpen = Boolean(threadPane) && (Boolean(active) || Boolean(paneIdentityUid));
 
       return JSON.stringify({
         ok: true,
-        threadOpen: Boolean(active) && Boolean(threadPane),
+        threadOpen,
         activeUid: vueEncryptUid || domUid || fallbackId,
         encryptUid: vueEncryptUid || domUid || '',
         uid: vueUid || fallbackPlainUid || '',
@@ -541,14 +560,20 @@ function buildInspectVisibleChatListExpression({ limit }) {
         const jobEl = row.querySelector('.source-job, .job-name');
         const timeEl = row.querySelector('.time, .time-shadow');
         const msgEl = row.querySelector('.last-msg, .message, .msg');
-        const unreadEl = row.querySelector('.unread, .unread-count, [class*="unread"]');
+        const unreadEl = row.querySelector('.unread, .unread-count, [class*="unread"], .badge-count, [class*="badge-count"]');
+        const unreadText = (unreadEl?.textContent || '').replace(/\s+/g, '').trim();
         const domUid = row.getAttribute('data-uid') || row.getAttribute('data-encrypt-uid') || row.dataset?.uid || row.dataset?.encryptUid || '';
         const dataId = row.getAttribute('data-id') || row.id || '';
-        // Extract real encryptUid from Vue component data
+        // Extract real encryptUid / unread count from Vue component data.
+        // BOSS 当前 DOM 使用 .badge-count 展示红点数字；老 selector 只看 unread class 会全部误判已读。
         let vueEncryptUid = '';
         const wrap = (row.closest ? row.closest('.geek-item-wrap') : null) || row;
         const vue = wrap.__vue__ || row.__vue__;
-        vueEncryptUid = vue?.$props?.source?.encryptUid || vue?.$data?.source?.encryptUid || '';
+        const source = vue?.$props?.source || vue?.$data?.source || {};
+        vueEncryptUid = source.encryptUid || '';
+        const vueUnread = Number(source.newMsgCount || source.unreadCount || 0) || 0;
+        const domUnread = unreadText ? Number(unreadText.replace(/\D/g, '') || 1) : 0;
+        const unreadCount = Math.max(vueUnread, domUnread);
         return {
           index,
           dataId,
@@ -557,7 +582,8 @@ function buildInspectVisibleChatListExpression({ limit }) {
           lastTime: (timeEl?.textContent || '').trim(),
           lastMessage: (msgEl?.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 80),
           encryptUid: vueEncryptUid || domUid,
-          hasUnread: Boolean(unreadEl && unreadEl.offsetWidth > 0)
+          unreadCount,
+          hasUnread: unreadCount > 0
         };
       });
       return JSON.stringify({ ok: true, threads, total: visible.length });

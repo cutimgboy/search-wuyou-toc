@@ -106,6 +106,26 @@ test('TocAutomationService starts a one-off source run through AgentService and 
   });
 });
 
+test('TocAutomationService manual startSourceOnce reaps stale active run before blocking', async () => {
+  await withAutomation(async ({ pool, agent, jobs, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const stale = await agent.createRun({ runKey: 'source:manual-stale', jobKey: 'boss:job-a', mode: 'source' });
+    await agent.markRunStarted({ runId: stale.id, occurredAt: '2026-06-02T08:00:00+08:00' });
+    await pool.query('update sourcing_runs set updated_at = $2 where id = $1', [stale.id, '2026-06-02 00:00:00']);
+    await pool.query('update browser_instances set status = $2, current_run_id = $1 where id = 1', [stale.id, 'busy']);
+
+    const started = await automation.startSourceOnce({ jobKey: 'boss:job-a', targetCount: 1, reason: 'manual' });
+    await started.finished;
+
+    const staleRow = await pool.query('select status, completed_at from sourcing_runs where id = $1', [stale.id]);
+    assert.equal(staleRow.rows[0].status, 'failed');
+    assert.ok(staleRow.rows[0].completed_at);
+    assert.notEqual(started.runId, stale.id);
+  });
+});
+
 test('TocAutomationService manual source run is capped by saved plan daily limit', async () => {
   await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
     await jobs.upsertJobsBatch({

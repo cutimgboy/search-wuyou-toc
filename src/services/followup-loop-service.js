@@ -513,7 +513,7 @@ class FollowupLoopService {
           encryptUid: t.encryptUid || '',
           name: t.name || '',
           dataId: t.dataId || '',
-          unreadCount: t.hasUnread ? 1 : 0
+          unreadCount: Number(t.unreadCount || 0) || (t.hasUnread ? 1 : 0)
         }));
       } catch (error) {
         await this.#failRun(runId, `visible_list_failed:${error.message}`, stats, { runner });
@@ -848,32 +848,53 @@ class FollowupLoopService {
       return;
     }
 
-    // Step 2: Read the encryptUid from the active thread state (right panel)
-    // Retry up to 3 times to ensure the right panel has switched to the correct thread
-    let threadState;
-    const maxRetries = expectedUid ? 3 : 1;
+    // Step 2: Read the encryptUid from the active thread state (right panel).
+    // BOSS sometimes clears the unread row before the right pane's active class / Vue state hydrates;
+    // retry before declaring the red-dot thread unprocessable.
+    let threadState = null;
+    let threadStateError = '';
+    const maxRetries = expectedUid ? 3 : 2;
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       try {
         threadState = await runner.inspectChatThreadState({ runId });
       } catch (error) {
-        stats.errors += 1;
-        return;
+        threadState = null;
+        threadStateError = error?.message || String(error);
       }
 
-      if (!threadState.threadOpen) {
-        stats.errors += 1;
-        return;
+      if (threadState?.threadOpen) {
+        const currentUid = threadState.encryptUid || threadState.activeUid || '';
+        if (!expectedUid || currentUid === expectedUid) {
+          break;
+        }
+        threadStateError = `uid_mismatch:${currentUid || 'empty'}`;
+      } else {
+        threadStateError = threadState ? 'thread_not_open' : (threadStateError || 'thread_state_missing');
       }
 
-      const currentUid = threadState.encryptUid || threadState.activeUid || '';
-      if (!expectedUid || currentUid === expectedUid) {
-        break;
-      }
-
-      // Right panel hasn't switched yet — wait and retry
       if (attempt < maxRetries - 1) {
         await this.sleep(1500);
       }
+    }
+
+    if (!threadState?.threadOpen) {
+      stats.errors += 1;
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-thread-state-unavailable:${runId}:${threadId}`,
+        eventType: 'followup_thread_state_unavailable',
+        stage: 'followup_loop',
+        message: `thread state unavailable after clicking ${thread.name || threadId}: ${threadStateError || 'unknown'}`,
+        payload: {
+          threadId,
+          expectedUid,
+          candidateName: thread.name,
+          reason: threadStateError || 'unknown',
+          activeUid: threadState?.activeUid || '',
+          encryptUid: threadState?.encryptUid || '',
+          threadOpen: Boolean(threadState?.threadOpen)
+        }
+      });
+      return;
     }
 
     const encryptUid = threadState.encryptUid || threadState.activeUid || threadId;

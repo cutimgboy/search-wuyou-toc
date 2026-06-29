@@ -238,6 +238,14 @@ class TocAutomationService {
       effectiveTargetCount = await this.#applyManualDailyLimit(targetCount, accountId);
     }
 
+    // 手动入口也先清理陈旧 running run:用户关机/杀进程会留下 sourcing_runs.running + browser busy，
+    // 若只等 plan tick 清理，手动「立即寻源」会被 stale active run 一直挡住。
+    try {
+      await this.#reapStaleActiveRuns(this.nowProvider(), accountId);
+    } catch (error) {
+      console.warn(`[toc-automation] stale cleanup before source failed: ${error.message}`);
+    }
+
     // 反并发自碰撞(P1):findActiveRun 由「仅 manual」扩展到含 plan_tick——任一活跃 run 在跑时
     // 不再起新的 source run。这堵住根因之一:未 await 的后台 finish-loop 与下一 tick 重入,在同一
     // plan_slot_run 上并发起多条 source run。正常(无并发)场景行为不变:旧循环每次 startSourceOnce
@@ -305,6 +313,11 @@ class TocAutomationService {
     }
     const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
     if (reason === 'manual') {
+      try {
+        await this.#reapStaleActiveRuns(this.nowProvider(), accountId);
+      } catch (error) {
+        console.warn(`[toc-automation] stale cleanup before inbox_drain failed: ${error.message}`);
+      }
       const active = await this.repository.findActiveRun(accountId);
       if (active) {
         const error = new Error('run_already_active');

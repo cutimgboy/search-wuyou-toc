@@ -10,6 +10,7 @@ const {
   evaluateJson,
   bossFetch,
   selectChatUnreadFilter,
+  inspectVisibleChatList,
   clickChatRow,
   clickRecommendPager,
   clickRecommendGreet,
@@ -106,6 +107,34 @@ test('clickChatRow jitters click coordinates inside the row instead of fixed cen
   );
   assert.ok(clicks[0].x >= 170 && clicks[0].x <= 230);
   assert.ok(clicks[0].y >= 110 && clicks[0].y <= 130);
+});
+
+test('inspectVisibleChatList detects BOSS badge-count red dots and Vue unread count', async () => {
+  const row = createFakeNode({
+    className: 'geek-item',
+    attributes: { 'data-id': 'row-1' },
+    querySelectorMap: {
+      '.geek-name, .name': createFakeNode({ textContent: '陈雪松' }),
+      '.source-job, .job-name': createFakeNode({ textContent: '销售专员' }),
+      '.time, .time-shadow': createFakeNode({ textContent: '10:48' }),
+      '.last-msg, .message, .msg': createFakeNode({ textContent: '能介绍下贵公司和销售的产品吗' }),
+      '.unread, .unread-count, [class*="unread"], .badge-count, [class*="badge-count"]': createFakeNode({
+        className: 'badge-count badge-count-common-less',
+        textContent: '2',
+        offsetWidth: 16,
+        offsetHeight: 16
+      })
+    }
+  });
+  row.__vue__ = { $props: { source: { encryptUid: 'enc-uid-1', newMsgCount: 2 } } };
+  const document = createFakeDocument({ querySelectorAllMap: { '.geek-item': [row] } });
+  const cdpClient = createVmCdpClient({ document });
+
+  const result = await inspectVisibleChatList({ cdpClient, targetId: 'target-1', limit: 10 });
+
+  assert.equal(result.threads[0].encryptUid, 'enc-uid-1');
+  assert.equal(result.threads[0].unreadCount, 2);
+  assert.equal(result.threads[0].hasUnread, true);
 });
 
 test('getUrl reads the current URL from the bound target', async () => {
@@ -1551,6 +1580,30 @@ test('inspectChatThreadState reads active thread state from chat shell anchors',
   assert.equal(result.activeUid, 'enc-uid-2');
   assert.match(calls[0].expression, /\.geek-item\.selected/);
   assert.match(calls[0].expression, /chat-conversation|conversation-box/);
+});
+
+test('inspectChatThreadState accepts right-pane Vue identity when active row class is absent', async () => {
+  const identityNode = createFakeNode();
+  identityNode.__vue__ = { $data: { currentData: { encryptUid: 'enc-pane-uid', uid: '12345' } } };
+  const threadPane = createFakeNode({ className: 'chat-conversation', innerText: '候选人：你好' });
+  threadPane.children = [identityNode];
+
+  const document = {
+    title: 'BOSS直聘',
+    body: { innerText: '' },
+    querySelector(selector) {
+      if (selector.includes('chat-conversation')) return threadPane;
+      return null;
+    },
+    querySelectorAll() { return []; }
+  };
+  const cdpClient = createVmCdpClient({ document });
+
+  const result = await inspectChatThreadState({ cdpClient, targetId: 'target-1' });
+
+  assert.equal(result.threadOpen, true);
+  assert.equal(result.encryptUid, 'enc-pane-uid');
+  assert.equal(result.uid, '12345');
 });
 
 test('inspectAttachmentState scopes attachment detection to the active right pane', async () => {
