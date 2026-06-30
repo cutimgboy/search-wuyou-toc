@@ -335,6 +335,86 @@ test('Express plan slot update in SQLite is blocked while automatic sourcing is 
   }
 });
 
+test('Express plan slot update in SQLite blocks a running plan slot even between source runs', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const jobs = new JobService({ pool });
+  const plans = new PlanService({ pool });
+  const scheduler = new SchedulerService({ pool });
+  await jobs.upsertJobsBatch({
+    jobs: [
+      { bossEncryptJobId: 'job-slot-running-a', jobKey: 'boss:job-slot-running-a', jobName: '销售顾问' },
+      { bossEncryptJobId: 'job-slot-running-b', jobKey: 'boss:job-slot-running-b', jobName: '店长' }
+    ]
+  });
+  const jobRows = await pool.query('select id from jobs order by id asc');
+  const plan = await plans.ensurePlan({ bossAccountId: 1, hrAccountId: 1 });
+  const slot = await plans.upsertSlot({
+    planId: plan.id,
+    slotType: 'greeting',
+    startMinute: 9 * 60,
+    endMinute: 18 * 60,
+    applicableDays: [false, true, true, true, true, true, false],
+    jobs: [
+      { jobId: jobRows.rows[0].id, allocation: 150, position: 0 },
+      { jobId: jobRows.rows[1].id, allocation: 25, position: 1 }
+    ],
+    metadata: { source: 'toc-plan-page', dailyLimit: 200 }
+  });
+  await pool.query("update boss_accounts set pause_state = 'paused' where id = 1");
+  await pool.query(
+    `insert into plan_slot_runs (slot_id, plan_id, run_date, status, snapshot)
+     values ($1, $2, date('now'), 'running', $3)`,
+    [slot.id, plan.id, {
+      source: 'toc-plan-runner',
+      jobs: [
+        { job_id: Number(jobRows.rows[0].id), allocation: 150, targetCount: 140, status: 'running', cumulativeGreeted: 49, remainingTarget: 91 },
+        { job_id: Number(jobRows.rows[1].id), allocation: 25, targetCount: 22, status: 'pending' }
+      ]
+    }]
+  );
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      job: jobs,
+      plan: plans,
+      scheduler,
+    }
+  });
+
+  try {
+    const blocked = await request(app)
+      .put(`/api/plans/me/slots/${slot.id}`)
+      .send({
+        slotType: 'greeting',
+        startMinute: 9 * 60,
+        endMinute: 18 * 60,
+        applicableDays: [false, true, true, true, true, true, false],
+        jobs: [
+          { jobId: jobRows.rows[0].id, allocation: 20, position: 0 },
+          { jobId: jobRows.rows[1].id, allocation: 15, position: 1 }
+        ],
+        metadata: { source: 'toc-plan-page', dailyLimit: 50 }
+      })
+      .expect(409);
+
+    assert.equal(blocked.body.error, 'plan_edit_locked_while_running');
+    assert.equal(blocked.body.reason, 'active_slot_run');
+    const loaded = await plans.getPlanByBossAccountId(1);
+    assert.deepEqual(
+      loaded.slots[0].jobs.map((job) => job.allocation),
+      [150, 25]
+    );
+  } finally {
+    await pool.end();
+  }
+});
+
 test('Express plan slot update in SQLite ignores active runs outside the edited plan', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);

@@ -59,6 +59,21 @@ module.exports = function createPlansRouter({ services, pool }) {
     return result.rows[0] || null;
   }
 
+  async function findActivePlanSlotRun(plan) {
+    if (!pool || !plan?.id) return null;
+    const result = await pool.query(
+      `select id, status
+         from plan_slot_runs
+        where plan_id = $1
+          and status = 'running'
+        order by id desc
+        limit 1`,
+      [plan.id]
+    );
+    const row = result.rows[0];
+    return row ? { id: row.id, mode: 'plan_slot', status: row.status } : null;
+  }
+
   async function ensurePlanEditable({ bossAccountId, plan, res }) {
     // 首次创建空计划不拦截；已有计划的任何修改都要求先暂停自动寻源，避免“改了额度但当天已按旧
     // snapshot 完成”造成用户误解，也避免任务运行中改动与执行快照互相打架。
@@ -84,6 +99,18 @@ module.exports = function createPlansRouter({ services, pool }) {
         reason: 'sourcing_enabled',
         pauseState,
         message: '自动寻源开启时不能修改寻源计划，请先到「今日战报」暂停自动寻源后再调整。'
+      });
+      return false;
+    }
+
+    const activeSlotRun = await findActivePlanSlotRun(plan);
+    if (activeSlotRun) {
+      res.status(409).json({
+        error: 'plan_edit_locked_while_running',
+        reason: 'active_slot_run',
+        runId: activeSlotRun.id,
+        mode: activeSlotRun.mode,
+        message: '当前有自动任务正在执行，请等本轮结束后再修改寻源计划。'
       });
       return false;
     }
