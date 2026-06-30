@@ -1216,25 +1216,9 @@ class FollowupLoopService {
       });
       return;
     }
-    if (lastFromMe && missing.length === 0) {
-      stats.skipped += 1;
-      await this.#recordEvent(runId, {
-        eventId: `followup-loop-nothing-to-do:${runId}:${threadId}`,
-        eventType: 'followup_skipped_nothing_to_do',
-        stage: 'followup_loop',
-        message: `nothing to do for ${thread.name}: last message from me and all interactions satisfied`,
-        payload: {
-          encryptUid,
-          candidateName: thread.name,
-          collected,
-          configuredInteractionTypes: Array.isArray(interactionTypes) ? interactionTypes : []
-        }
-      });
-      return;
-    }
-
     // Step 9: 附件下载 —— 候选人已主动给简历:即便不再 request_resume,也要把附件
-    // 落到本地;#executeResumeDownload 里会再跑一次 C/D 兜底(markGuardUnsuitable 幂等)
+    // 落到本地。必须早于“lastFromMe + missing 为空”的短路,否则本轮刚发过跟进话术
+    // 后收到附件时会被判定为 nothing_to_do,错过实际下载。
     if (attachmentState.present && attachmentState.buttonEnabled
         && (mode === 'download' || mode === 'followup' || mode === 'inbox_drain')) {
       stats.attachmentFound += 1;
@@ -1260,6 +1244,23 @@ class FollowupLoopService {
         message: `attachment found for ${thread.name} (chat mode, noted only)`,
         payload: { encryptUid, candidateName: thread.name }
       });
+    }
+
+    if (lastFromMe && missing.length === 0) {
+      stats.skipped += 1;
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-nothing-to-do:${runId}:${threadId}`,
+        eventType: 'followup_skipped_nothing_to_do',
+        stage: 'followup_loop',
+        message: `nothing to do for ${thread.name}: last message from me and all interactions satisfied`,
+        payload: {
+          encryptUid,
+          candidateName: thread.name,
+          collected,
+          configuredInteractionTypes: Array.isArray(interactionTypes) ? interactionTypes : []
+        }
+      });
+      return;
     }
 
     // Step 9.5: 回复规则2 本地兜底 —— 岗位配置了「回复规则」、所需信息均已收集、

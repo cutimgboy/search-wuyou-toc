@@ -1390,6 +1390,47 @@ test('FollowupLoopService downloads resume when attachment present in followup m
   assert.equal(closeCalls.length, 1, 'should close resume detail page after download');
 });
 
+test('FollowupLoopService downloads resume before all-collected last-message skip', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '王子婵', dataId: 'wzc-0', index: 0, hasUnread: true }
+    ],
+    attachmentStates: {
+      'wzc-0': { ok: true, present: true, buttonEnabled: true, fileName: '王子婵简历.pdf' }
+    },
+    messageResults: {
+      'wzc-0': {
+        ok: true,
+        messages: [
+          { from: 'candidate', type: 'text', text: '王子婵简历.pdf 点击预览附件简历', time: '10:10' },
+          { from: 'me', type: 'text', text: '你好，可以加下微信，我们详细聊', time: '10:10' }
+        ]
+      }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 3032, jobKey: '面点师傅（B0038011）_8eca6cad', mode: 'followup' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.attachmentFound, 1);
+  assert.equal(result.stats.resumeDownloaded, 1);
+  assert.equal(result.stats.skipped, 1);
+
+  const dlCalls = bossCliRunner.calls.filter((c) => c.command === 'getResumePreviewMeta' || c.command === 'resumeDownload');
+  assert.equal(dlCalls.length, 2, 'attachment should be downloaded before the nothing-to-do skip');
+  assert.equal(agentService.actions.some((a) => a.actionType === 'resume_downloaded'), true);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatMessage'), false, 'skip should still avoid extra chat reply');
+
+  const skipEvent = agentService.events.find((e) => e.eventType === 'followup_skipped_nothing_to_do');
+  assert.ok(skipEvent, 'should still record the all-collected skip after download');
+});
+
 test('FollowupLoopService does not re-download an already downloaded resume during inbox drain', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
