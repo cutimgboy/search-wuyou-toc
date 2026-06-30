@@ -1296,6 +1296,7 @@ test('DeterministicJobSyncService syncs jobs through boss cli and upserts batch'
   assert.equal(syncedPayloads[0].jobs[0].salary, '8-10K·14薪');
   assert.equal(syncedPayloads[0].jobs[0].metadata.degree, '本科');
   assert.equal(syncedPayloads[0].jobs[0].metadata.experience, '3-5年');
+  assert.equal(syncedPayloads[0].markMissingOffline, true);
   assert.equal(recordedEvents.some((event) => event.eventType === 'boss_cli_command_succeeded'), true);
 });
 
@@ -1312,6 +1313,10 @@ test('AgentService runJobSync uses deterministic boss cli sync when available', 
       if (sql.includes('insert into jobs')) {
         syncedPayloads.push(params);
         return { rows: [{ id: syncedPayloads.length }], rowCount: 1 };
+      }
+
+      if (sql.includes('update jobs')) {
+        return { rows: [], rowCount: 0 };
       }
 
       throw new Error(`Unexpected query: ${sql}`);

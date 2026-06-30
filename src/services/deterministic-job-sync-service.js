@@ -107,7 +107,8 @@ class DeterministicJobSyncService {
       runId,
       eventId: `boss-cli-jobs-batch:${runId}:${syncedAt}`,
       occurredAt: syncedAt,
-      jobs
+      jobs,
+      markMissingOffline: true
     });
 
     return {

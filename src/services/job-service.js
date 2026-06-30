@@ -28,14 +28,14 @@ class JobService {
     return this.#getJobDetailSqlite(bossEncryptJobId, await this.#resolveBossAccountId(bossAccountId));
   }
 
-  async upsertJobsBatch({ runId, eventId, sequence, occurredAt, jobs = [], hrAccountId, bossAccountId }) {
+  async upsertJobsBatch({ runId, eventId, sequence, occurredAt, jobs = [], hrAccountId, bossAccountId, markMissingOffline = false }) {
     // 显式 bossAccountId/hrAccountId 优先;否则从 run 反查归属账号(deterministic job sync 经此路径);再兜底默认 1。
     let resolved = bossAccountId ?? hrAccountId;
     if ((resolved == null || !(Number(resolved) > 0)) && runId != null) {
       resolved = await this.#resolveBossAccountIdFromRun(runId);
     }
     return this.#upsertJobsBatchSqlite({
-      runId, eventId, sequence, occurredAt, jobs,
+      runId, eventId, sequence, occurredAt, jobs, markMissingOffline,
       bossAccountId: this.#resolveBossAccountId(resolved)
     });
   }
@@ -389,8 +389,11 @@ class JobService {
     return row ? normalizeSqliteJobCounts(row) : null;
   }
 
-  async #upsertJobsBatchSqlite({ runId, eventId, sequence, occurredAt, jobs = [], bossAccountId }) {
+  async #upsertJobsBatchSqlite({ runId, eventId, sequence, occurredAt, jobs = [], bossAccountId, markMissingOffline = false }) {
     const syncedAt = occurredAt || new Date().toISOString();
+    const incomingJobIds = jobs
+      .map((job) => job.encryptJobId || job.bossEncryptJobId || null)
+      .filter(Boolean);
 
     for (const job of jobs) {
       const resolvedJobKey = resolveJobKey(job);
@@ -438,6 +441,10 @@ class JobService {
       );
     }
 
+    const missingOfflineCount = markMissingOffline
+      ? await this.#markMissingJobsOffline({ bossAccountId, incomingJobIds, syncedAt })
+      : 0;
+
     if (runId && this.agentService) {
       await this.agentService.recordRunEvent({
         runId,
@@ -447,15 +454,49 @@ class JobService {
         eventType: 'jobs_batch_synced',
         stage: 'sync',
         message: `synced ${jobs.length} jobs to local database`,
-        payload: { syncedCount: jobs.length }
+        payload: { syncedCount: jobs.length, missingOfflineCount }
       });
     }
 
     return {
       ok: true,
       syncedCount: jobs.length,
+      missingOfflineCount,
       syncedAt
     };
+  }
+
+  async #markMissingJobsOffline({ bossAccountId, incomingJobIds, syncedAt }) {
+    const uniqueIds = [...new Set(incomingJobIds)];
+    if (uniqueIds.length > 0) {
+      const placeholders = uniqueIds.map((_, index) => `$${index + 3}`).join(', ');
+      const result = await this.pool.query(
+        `
+          update jobs
+          set status = 'offline',
+              last_synced_at = $2,
+              updated_at = current_timestamp
+          where boss_account_id = $1
+            and boss_encrypt_job_id not in (${placeholders})
+            and status not in ('closed', 'offline')
+        `,
+        [bossAccountId, syncedAt, ...uniqueIds]
+      );
+      return Number(result.rowCount || 0);
+    }
+
+    const result = await this.pool.query(
+      `
+        update jobs
+        set status = 'offline',
+            last_synced_at = $2,
+            updated_at = current_timestamp
+        where boss_account_id = $1
+          and status not in ('closed', 'offline')
+      `,
+      [bossAccountId, syncedAt]
+    );
+    return Number(result.rowCount || 0);
   }
 
   async #updateJobTextFieldSqlite(bossEncryptJobId, fieldName, value, bossAccountId) {

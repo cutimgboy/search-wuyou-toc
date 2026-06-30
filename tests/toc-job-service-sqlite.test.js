@@ -59,6 +59,50 @@ test('JobService upsertJobsBatch writes BOSS jobs into toC SQLite', async () => 
   });
 });
 
+test('JobService full sync marks jobs missing from BOSS job list offline without deleting history', async () => {
+  await withJobService(async ({ service }) => {
+    await service.upsertJobsBatch({
+      bossAccountId: 1,
+      jobs: [
+        { bossEncryptJobId: 'job-old', jobKey: 'boss:job-old', jobName: '旧账号岗位' },
+        { bossEncryptJobId: 'job-keep', jobKey: 'boss:job-keep', jobName: '保留岗位' }
+      ]
+    });
+
+    const result = await service.upsertJobsBatch({
+      bossAccountId: 1,
+      jobs: [{ bossEncryptJobId: 'job-keep', jobKey: 'boss:job-keep', jobName: '保留岗位' }],
+      markMissingOffline: true
+    });
+
+    assert.equal(result.syncedCount, 1);
+    assert.equal(result.missingOfflineCount, 1);
+
+    const jobs = await service.listJobs({ bossAccountId: 1 });
+    const byId = Object.fromEntries(jobs.map((job) => [job.boss_encrypt_job_id, job]));
+    assert.equal(byId['job-keep'].status, 'open');
+    assert.equal(byId['job-old'].status, 'offline');
+  });
+});
+
+test('JobService incremental upsert does not mark unrelated jobs offline', async () => {
+  await withJobService(async ({ service }) => {
+    await service.upsertJobsBatch({
+      bossAccountId: 1,
+      jobs: [{ bossEncryptJobId: 'job-old', jobKey: 'boss:job-old', jobName: '旧岗位' }]
+    });
+    await service.upsertJobsBatch({
+      bossAccountId: 1,
+      jobs: [{ bossEncryptJobId: 'job-new', jobKey: 'boss:job-new', jobName: '新岗位' }]
+    });
+
+    const jobs = await service.listJobs({ bossAccountId: 1 });
+    const byId = Object.fromEntries(jobs.map((job) => [job.boss_encrypt_job_id, job]));
+    assert.equal(byId['job-old'].status, 'open');
+    assert.equal(byId['job-new'].status, 'open');
+  });
+});
+
 test('JobService SQLite isolates jobs per boss account (same job_key/encrypt id stored twice)', async () => {
   await withJobService(async ({ pool, service }) => {
     // 新增账号2(account↔instance 仍由 schema 默认账号1种子;这里只需账号行)

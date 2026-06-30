@@ -29,6 +29,7 @@ class TocAutomationRepository {
       `select id, job_key, boss_encrypt_job_id, job_name, sourcing_customization
          from jobs
         where job_key = $1
+          and status not in ('closed', 'offline')
           and (boss_account_id = $2 or $2 is null)
         limit 1`,
       [jobKey, bossAccountId == null ? null : Number(bossAccountId)]
@@ -41,6 +42,7 @@ class TocAutomationRepository {
       `select id, job_key, boss_encrypt_job_id, job_name, sourcing_customization
          from jobs
         where id = $1
+          and status not in ('closed', 'offline')
         limit 1`,
       [jobId]
     );

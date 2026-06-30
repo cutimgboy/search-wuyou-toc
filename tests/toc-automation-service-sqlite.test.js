@@ -106,6 +106,19 @@ test('TocAutomationService starts a one-off source run through AgentService and 
   });
 });
 
+test('TocAutomationService does not start source for jobs marked offline by sync', async () => {
+  await withAutomation(async ({ jobs, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-offline', jobKey: 'boss:job-offline', jobName: '旧账号岗位', status: 'offline' }]
+    });
+
+    await assert.rejects(
+      () => automation.startSourceOnce({ jobKey: 'boss:job-offline', targetCount: 1 }),
+      /job_not_found/
+    );
+  });
+});
+
 test('TocAutomationService manual startSourceOnce reaps stale active run before blocking', async () => {
   await withAutomation(async ({ pool, agent, jobs, automation }) => {
     await jobs.upsertJobsBatch({
