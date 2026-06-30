@@ -60,7 +60,7 @@ function buildOpenChatThreadExpression({ uid, friendName, jobName, lastTime, las
     try {
       const targetUid = ${JSON.stringify(uid || '')};
       const targetName = ${JSON.stringify(friendName || '')};
-      const targetJobName = ${JSON.stringify(jobName || '')};
+      const targetJobName = ${JSON.stringify(jobName || '')}.replace(/\\s+/g, ' ').trim();
       const targetLastTime = ${JSON.stringify(lastTime || '')};
       const targetLastMessage = ${JSON.stringify(lastMessage || '')};
       const rows = Array.from(document.querySelectorAll('.geek-item, .user-item, .dialog-item, .chat-item'));
@@ -213,6 +213,7 @@ async function selectChatJobFilter({
   targetId,
   urlPrefix,
   jobName,
+  jobId = null,
   maxRetries = 5,
   retryInterval = 1_500
 } = {}) {
@@ -222,7 +223,7 @@ async function selectChatJobFilter({
       cdpClient,
       targetId,
       urlPrefix,
-      expression: buildSelectChatJobFilterExpression({ jobName })
+      expression: buildSelectChatJobFilterExpression({ jobName, jobId })
     });
 
     if (result?.ok) break;
@@ -233,10 +234,13 @@ async function selectChatJobFilter({
     }
 
     const reason = result?.reason || 'boss_chat_job_filter_failed';
-    const details = result?.diagnostic || null;
-    const message = details ? `${reason}|details=${JSON.stringify(details)}` : reason;
+    const details = result?.diagnostic ? { ...result.diagnostic } : {};
+    if (Array.isArray(result?.available)) details.available = result.available;
+    if (result?.target) details.target = result.target;
+    const hasDetails = Object.keys(details).length > 0;
+    const message = hasDetails ? `${reason}|details=${JSON.stringify(details)}` : reason;
     const err = new Error(message);
-    if (details) err.details = details;
+    if (hasDetails) err.details = details;
     throw err;
   }
 
@@ -244,7 +248,7 @@ async function selectChatJobFilter({
   return result;
 }
 
-function buildSelectChatJobFilterExpression({ jobName }) {
+function buildSelectChatJobFilterExpression({ jobName, jobId = null }) {
   return `(async () => {
     try {
       const chatTopJob = document.querySelector('.chat-top-job');
@@ -277,10 +281,38 @@ function buildSelectChatJobFilterExpression({ jobName }) {
         });
       }
 
+      const normalizeText = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
+      const itemValue = (li) => String(li?.getAttribute?.('value') || li?.dataset?.value || '').trim();
+      const targetJobName = normalizeText(${JSON.stringify(jobName || '')});
+      const targetEncryptJobId = String(${JSON.stringify(jobId || '')} || '').trim();
+
+      let chatJobMap = [];
+      if (targetEncryptJobId) {
+        try {
+          const response = await fetch('/wapi/zpjob/job/chatted/jobList', { credentials: 'include' });
+          const data = await response.json();
+          const rows = Array.isArray(data?.zpData)
+            ? data.zpData
+            : Array.isArray(data?.zpData?.data)
+              ? data.zpData.data
+              : [];
+          chatJobMap = rows.map((row) => ({
+            chatJobId: String(row.jobId || row.id || row.value || '').trim(),
+            encryptJobId: String(row.encryptJobId || row.encryptId || row.encJobId || '').trim(),
+            text: normalizeText(row.jobName || row.name || row.text || row.label || '')
+          })).filter((row) => row.chatJobId || row.encryptJobId || row.text);
+        } catch (e) {
+          chatJobMap = [];
+        }
+      }
+
+      const targetChatJob = targetEncryptJobId
+        ? chatJobMap.find((row) => row.encryptJobId && row.encryptJobId === targetEncryptJobId)
+        : null;
+      const targetChatJobId = targetChatJob?.chatJobId || '';
+
       const label = chatTopJob.querySelector('.ui-dropmenu-label');
       if (label) label.click();
-
-      const targetJobName = ${JSON.stringify(jobName || '')};
 
       // Poll for dropdown items to render (up to 2s after click)
       let items = [];
@@ -290,26 +322,63 @@ function buildSelectChatJobFilterExpression({ jobName }) {
         if (items.length > 0) break;
       }
 
-      const match = items.find((li) => {
-        const text = (li.textContent || '').replace(/\\s+/g, ' ').trim();
-        return targetJobName && text.includes(targetJobName);
+      const inventory = items.map((li) => {
+        const value = itemValue(li);
+        const mapped = chatJobMap.find((row) => row.chatJobId && row.chatJobId === value) || null;
+        return {
+          li,
+          text: normalizeText(li.textContent),
+          value,
+          encryptJobId: mapped?.encryptJobId || ''
+        };
       });
+      const available = inventory.map((row) => ({
+        text: row.text.slice(0, 60),
+        value: row.value || null,
+        encryptJobId: row.encryptJobId || null
+      }));
 
-      if (!match) {
-        return JSON.stringify({ ok: false, reason: 'boss_chat_job_not_in_filter', available: items.map(li => (li.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60)) });
+      let matchRow = null;
+      let matchedBy = '';
+      if (targetChatJobId) {
+        matchRow = inventory.find((row) => row.value && row.value === targetChatJobId) || null;
+        if (matchRow) matchedBy = 'chatJobId';
+      }
+      if (!matchRow && targetEncryptJobId) {
+        matchRow = inventory.find((row) => row.value === targetEncryptJobId || row.encryptJobId === targetEncryptJobId) || null;
+        if (matchRow) matchedBy = 'encryptJobId';
+      }
+      if (!matchRow && targetJobName) {
+        matchRow = inventory.find((row) => row.text.includes(targetJobName)) || null;
+        if (matchRow) matchedBy = 'jobName';
       }
 
+      if (!matchRow) {
+        return JSON.stringify({
+          ok: false,
+          reason: 'boss_chat_job_not_in_filter',
+          target: { jobName: targetJobName || null, encryptJobId: targetEncryptJobId || null, chatJobId: targetChatJobId || null },
+          available
+        });
+      }
+
+      const match = matchRow.li;
       match.click();
 
       let verified = false;
       for (let i = 0; i < 10; i++) {
         await new Promise((r) => setTimeout(r, 200));
-        const currentLabel = (label?.textContent || chatTopJob.querySelector('.ui-dropmenu-label')?.textContent || '').replace(/\\s+/g, ' ').trim();
+        const currentLabel = normalizeText(label?.textContent || chatTopJob.querySelector('.ui-dropmenu-label')?.textContent || '');
         const selectedItem = Array.from(chatTopJob.querySelectorAll('.ui-dropmenu-list li')).find((li) => {
           const cls = li.className || '';
-          return /active|curr|selected/.test(cls) && (li.textContent || '').replace(/\\s+/g, ' ').trim().includes(targetJobName);
+          if (!/active|curr|selected/.test(cls)) return false;
+          const value = itemValue(li);
+          const text = normalizeText(li.textContent);
+          return (matchRow.value && value === matchRow.value)
+            || (targetChatJobId && value === targetChatJobId)
+            || (targetJobName && text.includes(targetJobName));
         });
-        if ((targetJobName && currentLabel.includes(targetJobName)) || selectedItem) {
+        if (selectedItem || (targetJobName && currentLabel.includes(targetJobName)) || (matchRow.text && currentLabel.includes(matchRow.text))) {
           verified = true;
           break;
         }
@@ -319,12 +388,22 @@ function buildSelectChatJobFilterExpression({ jobName }) {
         return JSON.stringify({
           ok: false,
           reason: 'boss_chat_job_filter_unverified',
-          selected: (match.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60),
-          label: (label?.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 80)
+          selected: matchRow.text.slice(0, 60),
+          selectedValue: matchRow.value || null,
+          selectedEncryptJobId: matchRow.encryptJobId || null,
+          matchedBy,
+          label: normalizeText(label?.textContent || '').slice(0, 80)
         });
       }
 
-      return JSON.stringify({ ok: true, selected: (match.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60), verified: true });
+      return JSON.stringify({
+        ok: true,
+        selected: matchRow.text.slice(0, 60),
+        selectedValue: matchRow.value || null,
+        selectedEncryptJobId: matchRow.encryptJobId || null,
+        matchedBy,
+        verified: true
+      });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_chat_job_filter_error:' + (err && err.message || String(err)) });
     }

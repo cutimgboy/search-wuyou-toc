@@ -351,7 +351,11 @@ class FollowupLoopService {
         let lastFilterError;
 
         try {
-          await runner.selectChatJobFilter({ runId, jobName: jobNameShort });
+          await runner.selectChatJobFilter({
+            runId,
+            jobName: jobNameShort,
+            jobId: jobContext.bossEncryptJobId || null
+          });
           jobFilterOk = true;
         } catch (err) {
           lastFilterError = err;
@@ -375,7 +379,11 @@ class FollowupLoopService {
           });
           await this.sleep(3_000);
 
-          await runner.selectChatJobFilter({ runId, jobName: jobNameShort });
+          await runner.selectChatJobFilter({
+            runId,
+            jobName: jobNameShort,
+            jobId: jobContext.bossEncryptJobId || null
+          });
         }
 
         await this.#recordEvent(runId, {

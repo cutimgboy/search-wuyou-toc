@@ -357,6 +357,7 @@ test('FollowupLoopService executes correct workflow: navigate, filter job, filte
 
   const jobFilterCall = bossCliRunner.calls.find((c) => c.command === 'selectChatJobFilter');
   assert.equal(jobFilterCall.jobName, '面点师傅');
+  assert.equal(jobFilterCall.jobId, 'enc-job-1');
 
   const clickCall = bossCliRunner.calls.find((c) => c.command === 'clickChatRow');
   assert.equal(clickCall.dataId, '123-0');

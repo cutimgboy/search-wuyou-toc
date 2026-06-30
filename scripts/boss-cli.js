@@ -498,15 +498,16 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
 
   if (options.command === 'chat-select-job') {
     const session = await sessionStore.loadSession(options.runId);
-    if (!options.jobName) {
-      throw new Error('Missing value for --job-name');
+    if (!options.jobName && !options.jobId) {
+      throw new Error('Missing required argument: --job-name or --job-id');
     }
 
     const result = await browserCommands.selectChatJobFilter({
       cdpClient,
       targetId: session.targetId,
       urlPrefix: config.bossCdpTargetUrlPrefix,
-      jobName: options.jobName
+      jobName: options.jobName || '',
+      jobId: options.jobId || null
     });
 
     return {

@@ -182,14 +182,16 @@ class BossCliRunner {
     ]);
   }
 
-  async selectChatJobFilter({ runId, jobName }) {
-    return this.#run([
+  async selectChatJobFilter({ runId, jobName, jobId = null }) {
+    const args = [
       'chat-select-job',
       '--run-id',
       String(runId),
       '--job-name',
       String(jobName)
-    ]);
+    ];
+    if (jobId) args.push('--job-id', String(jobId));
+    return this.#run(args);
   }
 
   async selectChatUnreadFilter({ runId }) {

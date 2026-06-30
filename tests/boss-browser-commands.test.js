@@ -9,6 +9,7 @@ const {
   getUrl,
   evaluateJson,
   bossFetch,
+  selectChatJobFilter,
   selectChatUnreadFilter,
   inspectVisibleChatList,
   clickChatRow,
@@ -478,6 +479,127 @@ test('selectChatUnreadFilter surfaces unverified click state instead of assuming
     /boss_chat_unread_filter_unverified/
   );
   assert.match(expression, /classList\.contains\('active'\)/);
+});
+
+test('selectChatJobFilter normalizes local job whitespace before matching BOSS dropdown text', async () => {
+  let clicked = false;
+  const label = {
+    textContent: '全部职位',
+    click() {}
+  };
+  const item = {
+    textContent: '大客户代表岗/销售经理--TOB -高无责底薪',
+    className: '',
+    click() {
+      clicked = true;
+      this.className = 'active';
+      label.textContent = this.textContent;
+    }
+  };
+  const chatTopJob = {
+    querySelector(selector) {
+      return selector === '.ui-dropmenu-label' ? label : null;
+    },
+    querySelectorAll(selector) {
+      return selector === '.ui-dropmenu-list li' ? [item] : [];
+    }
+  };
+  const vmContext = {
+    document: {
+      querySelector(selector) {
+        return selector === '.chat-top-job' ? chatTopJob : null;
+      }
+    },
+    location: { href: 'https://www.zhipin.com/web/chat/index', pathname: '/web/chat/index' },
+    setTimeout: (callback) => {
+      callback();
+      return 0;
+    }
+  };
+  const cdpClient = {
+    evaluate: async (payload) => ({
+      type: 'string',
+      value: await vm.runInNewContext(payload.expression, vmContext)
+    })
+  };
+
+  const result = await withImmediateTimers(() => selectChatJobFilter({
+    cdpClient,
+    targetId: 'target-1',
+    jobName: '大客户代表岗/销售经理--TOB  -高无责底薪'
+  }));
+
+  assert.equal(result.ok, true);
+  assert.equal(clicked, true);
+});
+
+test('selectChatJobFilter maps BOSS encrypt job id to chat dropdown value before falling back to name', async () => {
+  let clicked = false;
+  const label = {
+    textContent: '全部职位',
+    click() {}
+  };
+  const item = {
+    textContent: '销售专员 _ 百融睿达 _ 重庆 6-10K',
+    className: '',
+    getAttribute(name) {
+      return name === 'value' ? '552526089' : '';
+    },
+    dataset: {},
+    click() {
+      clicked = true;
+      this.className = 'active';
+      label.textContent = this.textContent;
+    }
+  };
+  const chatTopJob = {
+    querySelector(selector) {
+      return selector === '.ui-dropmenu-label' ? label : null;
+    },
+    querySelectorAll(selector) {
+      return selector === '.ui-dropmenu-list li' ? [item] : [];
+    }
+  };
+  const vmContext = {
+    document: {
+      querySelector(selector) {
+        return selector === '.chat-top-job' ? chatTopJob : null;
+      }
+    },
+    fetch: async (url) => {
+      assert.equal(url, '/wapi/zpjob/job/chatted/jobList');
+      return {
+        json: async () => ({
+          code: 0,
+          zpData: [{ jobId: 552526089, encryptJobId: 'enc-job-1', jobName: '销售专员' }]
+        })
+      };
+    },
+    location: { href: 'https://www.zhipin.com/web/chat/index', pathname: '/web/chat/index' },
+    setTimeout: (callback) => {
+      callback();
+      return 0;
+    }
+  };
+  const cdpClient = {
+    evaluate: async (payload) => ({
+      type: 'string',
+      value: await vm.runInNewContext(payload.expression, vmContext)
+    })
+  };
+
+  const result = await withImmediateTimers(() => selectChatJobFilter({
+    cdpClient,
+    targetId: 'target-1',
+    jobName: '本地旧名字不应该参与命中',
+    jobId: 'enc-job-1'
+  }));
+
+  assert.equal(result.ok, true);
+  assert.equal(clicked, true);
+  assert.equal(result.matchedBy, 'chatJobId');
+  assert.equal(result.selectedValue, '552526089');
+  assert.equal(result.selectedEncryptJobId, 'enc-job-1');
 });
 
 test('selectRecommendJob surfaces unverified selection state instead of assuming success', async () => {
