@@ -1558,6 +1558,29 @@ class AgentService {
     return result.rows[0] || null;
   }
 
+  async findPersonContactByGeekId({ bossEncryptGeekId, runId = null, bossAccountId = null } = {}) {
+    if (!bossEncryptGeekId) return null;
+    const resolvedBossAccountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0
+      ? Number(bossAccountId)
+      : (runId != null ? await this.#resolveBossAccountIdFromRun(runId) : DEFAULT_BOSS_ACCOUNT_ID);
+    const result = await this.pool.query(
+      `
+        select
+          id,
+          phone,
+          wechat,
+          phone_collected_at as "phoneCollectedAt",
+          wechat_collected_at as "wechatCollectedAt"
+        from people
+        where boss_encrypt_geek_id = $1
+          and boss_account_id = $2
+        limit 1
+      `,
+      [bossEncryptGeekId, resolvedBossAccountId]
+    );
+    return result.rows[0] || null;
+  }
+
   async recordPersonContact({ bossEncryptGeekId, phone, wechat, occurredAt, runId = null, bossAccountId = null }) {
     if (!bossEncryptGeekId) {
       throw new Error('boss_encrypt_geek_id_missing');

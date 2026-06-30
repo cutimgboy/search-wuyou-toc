@@ -1383,56 +1383,100 @@ function buildInspectContactExchangeStateExpression() {
   return `(() => {
     try {
       const normalize = (value) => String(value || '').replace(/\\s+/g, '').trim();
-      const operateArea = document.querySelector('.chat-operate, .conversation-operate, .chat-conversation');
-      if (!operateArea) {
-        return JSON.stringify({ ok: true, phone: { found: false, collected: false, value: '' }, wechat: { found: false, collected: false, value: '' } });
-      }
+      const visible = (node) => node && node.offsetWidth > 0 && node.offsetHeight > 0;
+      const threadPane = document.querySelector('.chat-conversation, .conversation-box, .chat-message-list, .conversation-message, .chat-content')
+        || document.querySelector('.chat-operate, .conversation-operate, .chat-conversation')
+        || document.body;
+      const operateArea = document.querySelector('.chat-operate, .conversation-operate, .chat-input-operate, .conversation-footer, .chat-footer, .chat-conversation')
+        || document.querySelector('.chat-operate, .conversation-operate, .chat-conversation')
+        || threadPane;
 
-      const items = Array.from(operateArea.querySelectorAll('.operate-icon-item, .operate-item, button, a, span, div'));
+      const collectNodes = (root, selector) => {
+        try { return root ? Array.from(root.querySelectorAll(selector)) : []; } catch (_) { return []; }
+      };
+      const itemSet = new Set([
+        ...collectNodes(operateArea, '.operate-icon-item, .operate-item, button, a, span, div'),
+        ...collectNodes(document, '.operate-icon-item, .operate-item, .operate-btn, button, a, span, div')
+      ]);
+      const items = Array.from(itemSet).filter((item) => {
+        if (!visible(item)) return false;
+        const text = normalize(item.textContent || item.innerText || '');
+        return /换电话|查看电话|换微信|查看微信/.test(text);
+      });
 
       const findExchangeState = (exchangeText, viewText) => {
         for (const item of items) {
-          const text = normalize(item.textContent || '');
-          if (item.offsetWidth <= 0 || item.offsetHeight <= 0) continue;
+          const text = normalize(item.textContent || item.innerText || '');
           if (text === viewText || text.includes(viewText)) {
-            return { found: true, collected: true, buttonText: text };
+            return { found: true, collected: true, buttonText: text, source: 'view_button' };
           }
           if (text === exchangeText || text.includes(exchangeText)) {
-            return { found: true, collected: false, buttonText: text };
+            return { found: true, collected: false, buttonText: text, source: 'exchange_button' };
           }
         }
-        return { found: false, collected: false, buttonText: '' };
+        return { found: false, collected: false, buttonText: '', source: '' };
       };
 
       const phone = findExchangeState('换电话', '查看电话');
       const wechat = findExchangeState('换微信', '查看微信');
 
-      // Scan chat history for the exchanged-contact system card which persists
-      // in the conversation after the candidate accepts. The card exposes the
-      // plain value as '<name>的手机号：<value>' or '<name>的微信号：<value>'.
-      let phoneValue = '';
-      let wechatValue = '';
-      try {
-        const cardTitles = Array.from(document.querySelectorAll('.message-card-top-title, .message-card-top-title-wrap, .message-card-wrap'));
-        const pickLatestValue = (label) => {
-          const pattern = new RegExp('.*的' + label + '[：:]\\\\s*([^\\\\s复制]+)');
-          let last = '';
-          for (const el of cardTitles) {
-            if (!el || el.offsetWidth <= 0 || el.offsetHeight <= 0) continue;
-            const raw = normalize(el.textContent || '');
-            const match = raw.match(pattern);
-            if (match && match[1]) last = match[1];
+      // Scan the active conversation for exchanged-contact cards. BOSS paid exposure
+      // can show a phone card immediately (without our "换电话" click), and that card
+      // may not use the historical message-card-top-title class, so fall back to the
+      // thread pane text after checking known card nodes.
+      const pickLatestValue = (label, contactType) => {
+        const legacyCardSelector = '.message-card-top-title, .message-card-top-title-wrap, .message-card-wrap';
+        const cardSelector = '.message-card-top-title, .message-card-top-title-wrap, .message-card-wrap, .message-card, [class*="message-card"]';
+        const nodes = [
+          ...collectNodes(threadPane, legacyCardSelector),
+          ...collectNodes(threadPane, cardSelector),
+          ...collectNodes(document, legacyCardSelector),
+          ...collectNodes(document, cardSelector)
+        ];
+        const phonePattern = new RegExp(label + '[：:]((?:\\\\+?86)?1[3-9]\\\\d{9})');
+        const genericPattern = new RegExp(label + '[：:]([^\\\\s复制]+)');
+        let last = '';
+        let source = '';
+        const scan = (rawText, nextSource) => {
+          const raw = normalize(rawText || '');
+          if (!raw) return;
+          const match = contactType === 'phone' ? raw.match(phonePattern) : raw.match(genericPattern);
+          if (match && match[1]) {
+            last = match[1].replace(/^\\+?86/, '');
+            source = nextSource;
           }
-          return last;
         };
-        phoneValue = pickLatestValue('手机号');
-        wechatValue = pickLatestValue('微信号');
-      } catch (_) {
-        // Non-fatal: leave values empty.
-      }
+        for (const el of nodes) {
+          if (!visible(el)) continue;
+          scan(el.textContent || el.innerText || '', 'message_card');
+        }
+        scan(threadPane && (threadPane.innerText || threadPane.textContent || ''), 'conversation_text');
+        return { value: last, source };
+      };
 
-      if (phone && phone.collected) phone.value = phoneValue; else if (phone) phone.value = '';
-      if (wechat && wechat.collected) wechat.value = wechatValue; else if (wechat) wechat.value = '';
+      const phoneHit = pickLatestValue('手机号', 'phone');
+      const wechatHit = pickLatestValue('微信号', 'wechat');
+
+      if (phoneHit.value) {
+        phone.found = true;
+        phone.collected = true;
+        phone.value = phoneHit.value;
+        phone.valueSource = phoneHit.source || 'conversation_text';
+      } else if (phone && phone.collected) {
+        phone.value = '';
+      } else if (phone) {
+        phone.value = '';
+      }
+      if (wechatHit.value) {
+        wechat.found = true;
+        wechat.collected = true;
+        wechat.value = wechatHit.value;
+        wechat.valueSource = wechatHit.source || 'conversation_text';
+      } else if (wechat && wechat.collected) {
+        wechat.value = '';
+      } else if (wechat) {
+        wechat.value = '';
+      }
 
       return JSON.stringify({ ok: true, phone, wechat });
     } catch (err) {
@@ -1462,22 +1506,36 @@ async function inspectExchangedContactValue({
       try {
         const normalize = (s) => String(s || '').replace(/\\s+/g, '').trim();
         const label = ${JSON.stringify(contactType === 'phone' ? '手机号' : '微信号')};
-        const pattern = new RegExp('.*的' + label + '[：:]\\\\s*([^\\\\s复制]+)');
-        const nodes = Array.from(document.querySelectorAll('.message-card-top-title, .message-card-top-title-wrap, .message-card-wrap'));
+        const threadPane = document.querySelector('.chat-conversation, .conversation-box, .chat-message-list, .conversation-message, .chat-content') || document.body;
+        const phonePattern = new RegExp(label + '[：:]((?:\\\\+?86)?1[3-9]\\\\d{9})');
+        const genericPattern = new RegExp(label + '[：:]([^\\\\s复制]+)');
+        const pattern = ${JSON.stringify(contactType)} === 'phone' ? phonePattern : genericPattern;
+        const nodes = [
+          ...Array.from((threadPane || document).querySelectorAll('.message-card-top-title, .message-card-top-title-wrap, .message-card-wrap, .message-card, [class*="message-card"]')),
+          ...Array.from(document.querySelectorAll('.message-card-top-title, .message-card-top-title-wrap, .message-card-wrap, .message-card, [class*="message-card"]'))
+        ];
         let last = '';
+        let source = '';
+        const scan = (rawText, nextSource) => {
+          const m = normalize(rawText || '').match(pattern);
+          if (m && m[1]) {
+            last = m[1].replace(/^\\+?86/, '');
+            source = nextSource;
+          }
+        };
         for (const el of nodes) {
           if (!el || el.offsetWidth <= 0 || el.offsetHeight <= 0) continue;
-          const m = normalize(el.textContent || '').match(pattern);
-          if (m && m[1]) last = m[1];
+          scan(el.textContent || el.innerText || '', 'message_card');
         }
-        return JSON.stringify({ ok: true, value: last, source: last ? 'message_card' : 'none' });
+        scan(threadPane && (threadPane.innerText || threadPane.textContent || ''), 'conversation_text');
+        return JSON.stringify({ ok: true, value: last, source: last ? source : 'none' });
       } catch (err) {
         return JSON.stringify({ ok: false, reason: 'boss_exchanged_value_scan_error:' + (err && err.message || String(err)) });
       }
     })()`
   });
   if (scanResult?.ok && scanResult.value) {
-    return { ok: true, value: scanResult.value, source: 'message_card' };
+    return { ok: true, value: scanResult.value, source: scanResult.source || 'message_card' };
   }
 
   // Phase 2: fallback — click the 查看 button and read the exchange-tooltip, then close it.
@@ -1488,10 +1546,13 @@ async function inspectExchangedContactValue({
     expression: `(() => {
       try {
         const normalize = (s) => String(s || '').replace(/\\s+/g, '').trim();
-        const operateArea = document.querySelector('.chat-operate, .conversation-operate');
+        const operateArea = document.querySelector('.chat-operate, .conversation-operate, .chat-input-operate, .conversation-footer, .chat-footer, .chat-conversation') || document.body;
         if (!operateArea) return JSON.stringify({ ok: false, reason: 'operate_area_missing' });
-        const candidates = Array.from(operateArea.querySelectorAll('.operate-btn, button, span, div'));
-        const target = candidates.find((el) => normalize(el.textContent || '') === ${JSON.stringify(viewText)} && el.offsetWidth > 0 && el.offsetHeight > 0);
+        const candidates = [
+          ...Array.from(operateArea.querySelectorAll('.operate-btn, .operate-icon-item, .operate-item, button, a, span, div')),
+          ...Array.from(document.querySelectorAll('.operate-btn, .operate-icon-item, .operate-item, button, a, span, div'))
+        ];
+        const target = candidates.find((el) => normalize(el.textContent || el.innerText || '') === ${JSON.stringify(viewText)} && el.offsetWidth > 0 && el.offsetHeight > 0);
         if (!target) return JSON.stringify({ ok: false, reason: 'view_button_not_found' });
         target.click();
         return JSON.stringify({ ok: true });

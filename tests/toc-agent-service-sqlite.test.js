@@ -428,6 +428,10 @@ test('AgentService SQLite recordPersonContact stores exchanged phone and wechat'
     assert.equal(row.rows[0].phone, '13800001111');
     assert.equal(row.rows[0].wechat, 'yu-wechat-1');
 
+    const existingContact = await agentService.findPersonContactByGeekId({ bossEncryptGeekId: 'geek-yu', runId: run.id });
+    assert.equal(existingContact.phone, '13800001111');
+    assert.equal(existingContact.wechat, 'yu-wechat-1');
+
     const missing = await agentService.recordPersonContact({
       bossEncryptGeekId: 'geek-none',
       phone: '139'
