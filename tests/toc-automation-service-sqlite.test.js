@@ -230,6 +230,7 @@ test('TocAutomationService ensures browser is ready before starting source loop'
 
     assert.equal(readinessCalls.length, 1);
     assert.equal(readinessCalls[0].reason, 'source');
+    assert.equal(readinessCalls[0].foreground, true, '自动化开跑前应恢复/最大化浏览器,避免外接屏停帧');
     assert.equal(sourceCalls.length, 1);
   }, {
     browserReadiness: {

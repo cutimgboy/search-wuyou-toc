@@ -6,6 +6,10 @@ const { createApp } = require('../src/app');
 const { createSqlitePool } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
 const { BossCdpClient } = require('../src/services/boss-cdp-client');
+const {
+  parseEndpointPort,
+  setBrowserWindowOpacityByEndpoint
+} = require('../src/services/windows-window-opacity');
 
 // ── BossCdpClient.setBrowserWindowState 单元(mock CDP ws)──
 test('BossCdpClient.setBrowserWindowState 经浏览器级 ws 发 Browser.setWindowBounds', async () => {
@@ -88,6 +92,59 @@ test('BossCdpClient.setBrowserWindowState 拒绝非法 state', async () => {
   await assert.rejects(() => client.setBrowserWindowState({ state: 'wat' }), /invalid_window_state/);
 });
 
+test('setBrowserWindowOpacityByEndpoint on Windows 通过 CDP 端口找到 Chrome PID 并设置透明度', async () => {
+  const calls = [];
+  const execFileImpl = (file, args, options, callback) => {
+    calls.push({ file, args, options });
+    if (file === 'netstat') {
+      return callback(null, '  TCP    127.0.0.1:9223    0.0.0.0:0    LISTENING    4321\r\n', '');
+    }
+    if (file === 'powershell.exe') {
+      const encoded = args[args.indexOf('-EncodedCommand') + 1];
+      const script = Buffer.from(encoded, 'base64').toString('utf16le');
+      assert.match(script, /\$targetPid = 4321/);
+      assert.match(script, /\$alpha = 0/);
+      return callback(null, '{"ok":true,"pid":4321,"alpha":0,"handles":1,"changed":1}', '');
+    }
+    callback(new Error(`unexpected command ${file}`));
+  };
+
+  assert.equal(parseEndpointPort('http://127.0.0.1:9223'), 9223);
+
+  const result = await setBrowserWindowOpacityByEndpoint({
+    endpoint: 'http://127.0.0.1:9223',
+    alpha: 0,
+    platform: 'win32',
+    execFileImpl
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.mode, 'opacity');
+  assert.deepEqual(result.pids, [4321]);
+  assert.equal(result.handles, 1);
+  assert.deepEqual(calls.map((call) => call.file), ['netstat', 'powershell.exe']);
+});
+
+test('setBrowserWindowOpacityByEndpoint 非 Windows 不尝试最小化或调用 powershell', async () => {
+  let called = false;
+  const result = await setBrowserWindowOpacityByEndpoint({
+    endpoint: 'http://127.0.0.1:9223',
+    alpha: 0,
+    platform: 'darwin',
+    execFileImpl: () => { called = true; }
+  });
+  assert.equal(result.skipped, 'non_windows_opacity_unsupported');
+  assert.equal(called, false);
+});
+
+test('setBrowserWindowOpacityByEndpoint 无 CDP 监听 PID 时失败而不是退回最小化', async () => {
+  const execFileImpl = (file, args, options, callback) => callback(null, '', '');
+  await assert.rejects(
+    () => setBrowserWindowOpacityByEndpoint({ endpoint: 'http://127.0.0.1:9223', alpha: 0, platform: 'win32', execFileImpl }),
+    /browser_window_opacity_no_listening_pid/
+  );
+});
+
 // ── 路由 POST /api/toc/browser/window ──
 async function appWithCdp(stub) {
   const pool = createSqlitePool('sqlite::memory:');
@@ -102,27 +159,36 @@ async function appWithCdp(stub) {
   return { app, pool };
 }
 
-test('POST /api/toc/browser/window show/hide 操作当前账号实例(端点正确,state 映射对)', async () => {
+test('POST /api/toc/browser/window show 恢复透明度并最大化置前；hide 透明隐藏且不最小化', async () => {
   const calls = [];
   const { app, pool } = await appWithCdp(({ endpoint }) => ({
-    setBrowserWindowState: async ({ state }) => { calls.push({ endpoint, state }); return { ok: true, windowId: 1, windowState: state }; }
+    setBrowserWindowOpacity: async ({ alpha }) => { calls.push({ endpoint, type: 'opacity', alpha }); return { ok: true, mode: 'opacity', alpha }; },
+    setBrowserWindowState: async ({ state }) => { calls.push({ endpoint, type: 'state', state }); return { ok: true, windowId: 1, windowState: state }; }
   }));
   try {
     const res = await request(app).post('/api/toc/browser/window').send({ action: 'show' }).expect(200);
     assert.equal(res.body.ok, true);
     assert.equal(res.body.action, 'show');
-    assert.equal(calls[0].state, 'maximized');
+    assert.deepEqual(calls.slice(0, 2).map((call) => [call.type, call.alpha ?? call.state]), [
+      ['opacity', 255],
+      ['state', 'maximized']
+    ]);
     assert.equal(calls[0].endpoint, 'http://127.0.0.1:9223', '应连默认账号的实例端点');
 
-    await request(app).post('/api/toc/browser/window').send({ action: 'hide' }).expect(200);
-    assert.equal(calls[1].state, 'minimized');
+    const hidden = await request(app).post('/api/toc/browser/window').send({ action: 'hide' }).expect(200);
+    assert.equal(hidden.body.hideMode, 'opacity');
+    assert.equal(hidden.body.alpha, 0);
+    assert.deepEqual(calls.slice(2).map((call) => [call.type, call.alpha ?? call.state]), [['opacity', 0]], 'hide 不应触发 Browser.setWindowBounds(minimized)');
   } finally {
     await pool.end();
   }
 });
 
 test('POST /api/toc/browser/window 非法 action → 400', async () => {
-  const { app, pool } = await appWithCdp(() => ({ setBrowserWindowState: async () => ({}) }));
+  const { app, pool } = await appWithCdp(() => ({
+    setBrowserWindowOpacity: async () => ({}),
+    setBrowserWindowState: async () => ({})
+  }));
   try {
     const res = await request(app).post('/api/toc/browser/window').send({ action: 'wat' }).expect(400);
     assert.equal(res.body.error, 'invalid_action');
@@ -133,7 +199,10 @@ test('POST /api/toc/browser/window 非法 action → 400', async () => {
 
 test('POST /api/toc/browser/window 账号无浏览器实例 → 404', async () => {
   let cdpCalled = false;
-  const { app, pool } = await appWithCdp(() => ({ setBrowserWindowState: async () => { cdpCalled = true; return {}; } }));
+  const { app, pool } = await appWithCdp(() => ({
+    setBrowserWindowOpacity: async () => { cdpCalled = true; return {}; },
+    setBrowserWindowState: async () => { cdpCalled = true; return {}; }
+  }));
   try {
     // 账号2 无 browser_instances 行
     await pool.query("insert into boss_accounts (id, display_name, status) values (2, '账号二', 'active')");
@@ -152,6 +221,7 @@ test('POST /api/toc/browser/window 账号无浏览器实例 → 404', async () =
 test('POST /api/toc/browser/window 可指定 accountId 控非当前账号(切换栏快捷)', async () => {
   const calls = [];
   const { app, pool } = await appWithCdp(({ endpoint }) => ({
+    setBrowserWindowOpacity: async ({ alpha }) => { calls.push({ endpoint, alpha }); return { ok: true, alpha }; },
     setBrowserWindowState: async ({ state }) => { calls.push({ endpoint, state }); return { ok: true, windowState: state }; }
   }));
   try {
@@ -159,9 +229,10 @@ test('POST /api/toc/browser/window 可指定 accountId 控非当前账号(切换
     await pool.query("insert into browser_instances (boss_account_id, cdp_endpoint, debug_port) values (2, 'http://127.0.0.1:9224', 9224)");
     // 当前(默认头)是账号1,但显式 accountId=2 → 操作账号2的 9224 实例,不动账号1
     await request(app).post('/api/toc/browser/window').send({ action: 'show', accountId: 2 }).expect(200);
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
     assert.equal(calls[0].endpoint, 'http://127.0.0.1:9224');
-    assert.equal(calls[0].state, 'maximized');
+    assert.equal(calls[0].alpha, 255);
+    assert.equal(calls[1].state, 'maximized');
   } finally {
     await pool.end();
   }
@@ -169,6 +240,7 @@ test('POST /api/toc/browser/window 可指定 accountId 控非当前账号(切换
 
 test('POST /api/toc/browser/window 浏览器不可控(CDP 抛错)→ 409 可读错误,不 500', async () => {
   const { app, pool } = await appWithCdp(() => ({
+    setBrowserWindowOpacity: async () => ({ ok: true }),
     setBrowserWindowState: async () => { throw new Error('boss_no_page_target'); }
   }));
   try {

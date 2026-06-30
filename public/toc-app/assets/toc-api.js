@@ -610,7 +610,8 @@
   }
 
   // 显示/隐藏当前招聘号的浏览器窗口(多开时分辨哪个浏览器是哪个号)。
-  // 经 api() 带 X-Boss-Account-Id,后端只操作当前账号的浏览器实例。
+  // 对齐网招精灵:隐藏走 Windows 透明度,不再通过最小化隐藏自动化 Chrome，避免外接屏/
+  // 远程桌面下触发 Windows 原生遮挡节流后寻源卡在 popup_not_opened。
   function wireBrowserWindowToggle() {
     const btn = $('#browserWindowToggle');
     if (!btn || btn.dataset.tocWired) return;
@@ -623,10 +624,11 @@
       btn.disabled = true;
       setMsg('');
       try {
-        await api('/api/toc/browser/window', { method: 'POST', body: JSON.stringify({ action }) });
-        btn.dataset.windowShown = action === 'show' ? '1' : '0';
-        if (labelEl) labelEl.textContent = action === 'show' ? '隐藏浏览器' : '显示浏览器';
-        setMsg(action === 'show' ? '已置前当前招聘号的浏览器' : '已最小化');
+        const result = await api('/api/toc/browser/window', { method: 'POST', body: JSON.stringify({ action }) });
+        const hidden = action === 'hide' && !result?.skipped;
+        btn.dataset.windowShown = action === 'show' || !hidden ? '1' : '0';
+        if (labelEl) labelEl.textContent = btn.dataset.windowShown === '1' ? '隐藏浏览器' : '显示浏览器';
+        setMsg(result?.message || (action === 'show' ? '已最大化并置前当前招聘号的浏览器' : '已透明隐藏浏览器（未最小化）'));
         setTimeout(() => setMsg(''), 2600);
       } catch (error) {
         setMsg(error?.publicMessage || '浏览器未打开或暂不可控');

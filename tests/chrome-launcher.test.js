@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const os = require('node:os');
 const fs = require('node:fs');
 
-const { ChromeLauncher, needsVirtualDisplay, findFreeDisplay, getDefaultDisplayRange, detectLinuxChromePath, detectWindowsChromePath, parseWindowsNetstatPids } = require('../src/services/chrome-launcher');
+const { ChromeLauncher, needsVirtualDisplay, findFreeDisplay, getDefaultDisplayRange, detectLinuxChromePath, detectWindowsChromePath, parseWindowsNetstatPids, shouldForceDeviceScaleFactor } = require('../src/services/chrome-launcher');
 
 test('ChromeLauncher constructor parses port from cdpEndpoint', () => {
   const launcher = new ChromeLauncher({ cdpEndpoint: 'http://127.0.0.1:9333' });
@@ -150,6 +150,27 @@ test('ChromeLauncher disables window-occlusion backgrounding on Windows', () => 
     assert.equal(args.includes('--metrics-recording-only'), false);
   } finally {
     os.platform = originalPlatform;
+  }
+});
+
+test('ChromeLauncher allows disabling Windows forced device scale factor for per-customer A/B', () => {
+  const originalPlatform = os.platform;
+  const original = process.env.TOC_CHROME_FORCE_DEVICE_SCALE_FACTOR;
+  try {
+    os.platform = () => 'win32';
+    process.env.TOC_CHROME_FORCE_DEVICE_SCALE_FACTOR = '0';
+    assert.equal(shouldForceDeviceScaleFactor(), false);
+    const launcher = new ChromeLauncher({
+      cdpEndpoint: 'http://127.0.0.1:9223',
+      chromePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+    });
+    const args = launcher._buildLaunchArgs();
+    assert.equal(args.includes('--force-device-scale-factor=1'), false);
+    assert.ok(args.includes('--disable-features=CalculateNativeWinOcclusion'));
+  } finally {
+    os.platform = originalPlatform;
+    if (original === undefined) delete process.env.TOC_CHROME_FORCE_DEVICE_SCALE_FACTOR;
+    else process.env.TOC_CHROME_FORCE_DEVICE_SCALE_FACTOR = original;
   }
 });
 

@@ -139,13 +139,15 @@ class TocBrowserReadinessService {
     config = {},
     launcherFactory = (options) => new ChromeLauncher(options),
     fetchCdp = cdpFetch,
-    cdpEvaluate = null
+    cdpEvaluate = null,
+    windowControllerFactory = ({ endpoint }) => new BossCdpClient({ endpoint })
   } = {}) {
     this.pool = pool;
     this.config = config || {};
     this.launcherFactory = launcherFactory;
     this.fetchCdp = fetchCdp;
     this.cdpEvaluate = cdpEvaluate;
+    this.windowControllerFactory = windowControllerFactory;
   }
 
   getEndpoint(endpoint = null) {
@@ -181,7 +183,7 @@ class TocBrowserReadinessService {
     return { ok: true, running: true, endpoint: targetEndpoint, status: 'idle', loginStatus };
   }
 
-  async ensureReady({ endpoint = null, instance = null, reason = 'manual', requireBossLogin = false } = {}) {
+  async ensureReady({ endpoint = null, instance = null, reason = 'manual', requireBossLogin = false, foreground = false } = {}) {
     const targetEndpoint = this.getEndpoint(instance?.cdp_endpoint || endpoint);
     const launcher = this.buildLauncher(targetEndpoint, instance);
     try {
@@ -195,6 +197,9 @@ class TocBrowserReadinessService {
         loginError.loginStatus = loginStatus;
         throw loginError;
       }
+      const foregroundResult = foreground
+        ? await this.ensureForeground({ endpoint: targetEndpoint })
+        : null;
       await this.#markBrowser('idle', targetEndpoint, true);
       return {
         ok: true,
@@ -203,6 +208,7 @@ class TocBrowserReadinessService {
         status: 'idle',
         reason,
         loginStatus,
+        ...(foregroundResult ? { foreground: foregroundResult } : {}),
         ...result
       };
     } catch (error) {
@@ -214,6 +220,22 @@ class TocBrowserReadinessService {
       wrapped.cause = error;
       wrapped.endpoint = targetEndpoint;
       throw wrapped;
+    }
+  }
+
+  // 对齐网招精灵:自动化开跑前恢复/最大化浏览器,但不显式置前;这样用户用透明隐藏时
+  // 不会把 0 透明度窗口抢成前台,同时避免最小化状态让 Chrome 停止出帧。该步骤
+  // best-effort，失败不阻断登录态检查与后续错误上报。
+  async ensureForeground({ endpoint = null, instance = null } = {}) {
+    const targetEndpoint = this.getEndpoint(instance?.cdp_endpoint || endpoint);
+    try {
+      const controller = this.windowControllerFactory({ endpoint: targetEndpoint });
+      if (!controller?.setBrowserWindowState) {
+        return { ok: false, skipped: 'browser_window_controller_unavailable' };
+      }
+      return await controller.setBrowserWindowState({ state: 'maximized', activate: false });
+    } catch (error) {
+      return { ok: false, error: error?.message || 'browser_window_unavailable' };
     }
   }
 

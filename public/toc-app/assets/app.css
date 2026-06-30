@@ -435,7 +435,7 @@ p  { margin: 0; }
 .boss-rail-btn:active { transform: translateY(0.5px); }
 .boss-rail-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-/* 招聘号右上角「显示浏览器」眼睛:hover/聚焦显形,点击把该号浏览器置前(不切账号) */
+/* 招聘号右上角「显示浏览器」眼睛:hover/聚焦显形,点击把该号浏览器恢复透明度并置前(不切账号) */
 .boss-rail-eye {
   position: absolute;
   top: -3px;

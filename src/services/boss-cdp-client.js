@@ -1,14 +1,17 @@
 const { cdpFetch, cdpConnectWebSocket, alignCdpWebSocketUrl } = require('./cdp-fetch');
+const { setBrowserWindowOpacityByEndpoint } = require('./windows-window-opacity');
 
 class BossCdpClient {
   constructor({
     endpoint = 'http://127.0.0.1:9222',
     requestImpl = cdpFetch,
-    connectImpl = cdpConnectWebSocket
+    connectImpl = cdpConnectWebSocket,
+    windowOpacityImpl = setBrowserWindowOpacityByEndpoint
   } = {}) {
     this.endpoint = endpoint.replace(/\/+$/, '');
     this.requestImpl = requestImpl;
     this.connectImpl = connectImpl;
+    this.windowOpacityImpl = windowOpacityImpl;
     this.nextMessageId = 1;
   }
 
@@ -267,10 +270,11 @@ class BossCdpClient {
     }
   }
 
-  // 显示/隐藏整个浏览器窗口:state='maximized' 最大化并置前(显示)、'minimized' 最小化(隐藏)。
-  // 兼容 'normal' 供底层调用。Browser 域命令必须走浏览器级 websocket
+  // 设置整个浏览器窗口状态:state='maximized' 最大化并置前(显示),兼容 'normal'。
+  // 不再用 state='minimized' 做隐藏;Windows 隐藏对齐网招精灵,走窗口透明度而不是最小化。
+  // Browser 域命令必须走浏览器级 websocket
   // (/json/version 的 webSocketDebuggerUrl),用任一页面 target 定位其所属窗口 id。
-  async setBrowserWindowState({ endpoint, state } = {}) {
+  async setBrowserWindowState({ endpoint, state, activate = true } = {}) {
     if (state !== 'normal' && state !== 'maximized' && state !== 'minimized') {
       throw new Error('boss_cdp_invalid_window_state');
     }
@@ -299,7 +303,7 @@ class BossCdpClient {
         await new Promise((resolve) => setTimeout(resolve, 150));
       }
       await this._sendRaw(connection, 'Browser.setWindowBounds', { windowId, bounds: { windowState: state } });
-      if (state === 'normal' || state === 'maximized') {
+      if (activate && (state === 'normal' || state === 'maximized')) {
         // 显示后把该标签/窗口激活到最前(best-effort,失败不影响已还原/最大化)。
         try { await this._sendRaw(connection, 'Target.activateTarget', { targetId: page.id }); } catch (_) { /* noop */ }
       }
@@ -307,6 +311,10 @@ class BossCdpClient {
     } finally {
       await connection.close().catch(() => {});
     }
+  }
+
+  async setBrowserWindowOpacity({ endpoint, alpha } = {}) {
+    return this.windowOpacityImpl({ endpoint: endpoint || this.endpoint, alpha });
   }
 
   async clickOnAnyPage({ x, y, endpoint } = {}) {

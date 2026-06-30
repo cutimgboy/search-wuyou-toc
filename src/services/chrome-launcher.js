@@ -161,6 +161,17 @@ function parseDisplayEnv(value, fallback) {
   return n;
 }
 
+function readBooleanEnvDefaultTrue(value) {
+  if (typeof value !== 'string' || value.trim() === '') return true;
+  return !/^(0|false|no|off)$/i.test(value.trim());
+}
+
+function shouldForceDeviceScaleFactor(env = process.env) {
+  return readBooleanEnvDefaultTrue(
+    env.TOC_CHROME_FORCE_DEVICE_SCALE_FACTOR ?? env.CHROME_FORCE_DEVICE_SCALE_FACTOR
+  );
+}
+
 function getDefaultDisplayRange() {
   let start = parseDisplayEnv(process.env.XVFB_DISPLAY_START, DEFAULT_DISPLAY_START);
   let end = parseDisplayEnv(process.env.XVFB_DISPLAY_END, DEFAULT_DISPLAY_END);
@@ -536,9 +547,12 @@ class ChromeLauncher {
     }
 
     if (platform === 'win32') {
-      // Windows 高 DPI/远程桌面环境常见 125%/150% 缩放；固定 device scale
-      // factor 为 1，可让 CSS 坐标、截图和 CDP Input 坐标保持稳定。
-      args.push('--force-device-scale-factor=1');
+      // 对齐网招精灵:Windows 默认固定 device scale factor 为 1，稳定 CSS 坐标、截图
+      // 和 CDP Input 坐标；但保留 fdsf 式开关，单客户高 DPI/远程桌面异常时可用
+      // TOC_CHROME_FORCE_DEVICE_SCALE_FACTOR=0 一键关闭做 A/B 验证。
+      if (shouldForceDeviceScaleFactor()) {
+        args.push('--force-device-scale-factor=1');
+      }
       // 外接显示器/双屏场景：HR 在外接大屏办公，自动化 Chrome 窗口被其它窗口
       // 完全盖住（或落到断开的显示器上），Windows 原生窗口遮挡检测（NWOD）会把
       // 它判为 occluded → 合成器停止出帧、渲染器降级到后台、rAF/定时器被节流，
@@ -991,5 +1005,6 @@ module.exports = {
   getDefaultDisplayRange,
   detectLinuxChromePath,
   detectWindowsChromePath,
-  parseWindowsNetstatPids
+  parseWindowsNetstatPids,
+  shouldForceDeviceScaleFactor
 };

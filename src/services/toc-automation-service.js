@@ -160,6 +160,9 @@ class TocAutomationService {
     return this.browserReadiness.ensureReady({
       reason,
       requireBossLogin: true,
+      // 对齐网招精灵:每次自动化开跑前恢复/最大化 BOSS Chrome，避免外接屏、
+      // 最小化或 Windows 原生遮挡节流导致详情 popup 打不开。
+      foreground: true,
       ...(instance ? { instance } : {})
     });
   }

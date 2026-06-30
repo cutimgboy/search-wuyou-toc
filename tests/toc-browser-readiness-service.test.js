@@ -84,6 +84,33 @@ test('身份漂移守卫:无绑定基准(legacy / 尚未记录身份)→ 不误�
   }
 });
 
+test('ensureReady foreground=true best-effort maximizes browser window before automation without stealing foreground', async () => {
+  const foregroundCalls = [];
+  const service = new TocBrowserReadinessService({
+    config: { bossCdpEndpoint: 'http://127.0.0.1:9223' },
+    launcherFactory: () => ({ ensureRunning: async () => ({ alreadyRunning: true }) }),
+    fetchCdp: cdpFetchWithTargets([{
+      id: 'boss-workbench',
+      title: 'BOSS直聘 - 推荐牛人',
+      url: 'https://www.zhipin.com/web/boss/recommend',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:9223/devtools/page/boss-workbench'
+    }]),
+    cdpEvaluate: async () => ({ type: 'object', value: { displayName: '王超', source: 'selector:.user-name' } }),
+    windowControllerFactory: ({ endpoint }) => ({
+      setBrowserWindowState: async ({ state, activate }) => {
+        foregroundCalls.push({ endpoint, state, activate });
+        return { ok: true, windowState: state, activate };
+      }
+    })
+  });
+
+  const result = await service.ensureReady({ requireBossLogin: true, foreground: true });
+  assert.equal(result.ok, true);
+  assert.deepEqual(foregroundCalls, [{ endpoint: 'http://127.0.0.1:9223', state: 'maximized', activate: false }]);
+  assert.equal(result.foreground.windowState, 'maximized');
+  assert.equal(result.foreground.activate, false);
+});
+
 test('readBossLoginStatus extracts BOSS display name from logged-in page DOM', async () => {
   const status = await readBossLoginStatus(
     'http://127.0.0.1:9223',

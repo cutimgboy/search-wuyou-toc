@@ -459,12 +459,13 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
   });
 
   // 显示/隐藏当前招聘号的浏览器窗口(多账号多开时分辨哪个浏览器是哪个号):
-  // action=show → 最大化并置前;action=hide → 最小化。操作当前账号(X-Boss-Account-Id)的实例。
+  // action=show → 透明度恢复 + 最大化置前;action=hide → Windows 透明隐藏。
+  // 对齐网招精灵:隐藏只调窗口 alpha,不 minimize,避免外接屏/远程桌面下 Chrome 被 Windows 判为
+  // minimized/occluded 后停帧。
   router.post('/browser/window', async (req, res, next) => {
     try {
       const action = String(req.body?.action || '');
-      const state = action === 'show' ? 'maximized' : action === 'hide' ? 'minimized' : null;
-      if (!state) {
+      if (action !== 'show' && action !== 'hide') {
         return res.status(400).json({ error: 'invalid_action', message: 'action 必须为 show 或 hide。' });
       }
       // body.accountId 指定某招聘号(切换栏快捷,可控非当前账号);缺省则当前账号(战报按钮)。
@@ -479,8 +480,29 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
       if (!inst?.cdp_endpoint) {
         return res.status(404).json({ error: 'browser_instance_not_found', message: '该招聘号还没有浏览器实例。' });
       }
-      const result = await makeBossCdpClient({ endpoint: inst.cdp_endpoint }).setBrowserWindowState({ state });
-      res.json({ ok: true, action, bossAccountId, ...result });
+      const client = makeBossCdpClient({ endpoint: inst.cdp_endpoint });
+      if (action === 'hide') {
+        const opacity = await client.setBrowserWindowOpacity({ alpha: 0 });
+        return res.json({
+          ok: true,
+          action,
+          bossAccountId,
+          hideMode: 'opacity',
+          message: opacity?.skipped
+            ? '当前系统不支持透明隐藏，已避免最小化浏览器。'
+            : '已透明隐藏浏览器，窗口未最小化，寻源仍可继续运行。',
+          ...opacity
+        });
+      }
+      let opacity = null;
+      try {
+        opacity = await client.setBrowserWindowOpacity({ alpha: 255 });
+      } catch (error) {
+        // show 不能因为透明度恢复失败而退化:至少沿用 CDP 最大化置前能力,便于人工找回窗口。
+        opacity = { ok: false, error: error?.message || 'browser_window_opacity_unavailable' };
+      }
+      const result = await client.setBrowserWindowState({ state: 'maximized' });
+      res.json({ ok: true, action, bossAccountId, opacity, ...result });
     } catch (error) {
       // 浏览器未运行/无可控页面 → 可读 409,不当 500。
       return res.status(409).json({
