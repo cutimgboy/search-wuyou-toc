@@ -265,6 +265,7 @@ function parseCandidateDecision(raw) {
 
 module.exports = {
   LlmEvaluator,
+  buildChatCompletionsRequestBody,
   buildCandidateEvalPrompt,
   parseCandidateDecision
 };
