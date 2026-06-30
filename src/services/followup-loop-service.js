@@ -996,22 +996,24 @@ class FollowupLoopService {
       resumePanel = null;
     }
 
-    // Step 2d: Probe phone / wechat exchange state (右栏 exchange popover 渲染状态)
-    let contactInfo = { phone: false, wechat: false, phoneValue: '', wechatValue: '' };
-    try {
-      const exchangeState = await runner.inspectContactExchangeState({ runId });
-      contactInfo = {
-        phone: Boolean(exchangeState?.phone?.collected),
-        wechat: Boolean(exchangeState?.wechat?.collected),
-        phoneValue: normalizeContactValue(exchangeState?.phone?.value, 'phone'),
-        wechatValue: normalizeContactValue(exchangeState?.wechat?.value, 'wechat')
-      };
-    } catch (_) { /* non-fatal: consent result below can still drive contact persistence */ }
+    // Step 2d: Probe phone / wechat exchange state.
+    // 先信 DB:如果历史已采到手机号/微信,本轮直接视为 collected,不再因为 UI 没识别到
+    // 而重复索要/点击换电话。DB 没有时才使用当前页面上的「查看电话」/联系方式卡片作为
+    // 本轮新采集来源,并交给 #persistExchangedContacts 落库与触发后续动作。
+    const contactProbe = await this.#inspectContactInfo({ runId, encryptUid, runner });
+    const contactInfo = contactProbe.contactInfo;
+    const persistableContactInfo = contactProbe.persistableContactInfo;
     if (contactConsentResult?.accepted && contactConsentResult?.contactType === 'phone' && !contactInfo.phone) {
       contactInfo.phone = true;
+      contactInfo.phoneSource = contactConsentResult.source || 'contact_consent';
+      persistableContactInfo.phone = true;
+      persistableContactInfo.phoneSource = contactConsentResult.source || 'contact_consent';
     }
     if (contactConsentResult?.accepted && contactConsentResult?.contactType === 'wechat' && !contactInfo.wechat) {
       contactInfo.wechat = true;
+      contactInfo.wechatSource = contactConsentResult.source || 'contact_consent';
+      persistableContactInfo.wechat = true;
+      persistableContactInfo.wechatSource = contactConsentResult.source || 'contact_consent';
     }
     // 本轮是否随引导图片发出了固定话术 —— 若发出,后面 Step10 会跳过模型对话回复,
     // 让该轮只发「引导图片 + 固定话术」,不再让 AI 单独回一句(按用户配置)。
@@ -1026,7 +1028,7 @@ class FollowupLoopService {
         resumePanel,
         candidateId,
         candidateName: thread.name,
-        collectedInfo: contactInfo,
+        collectedInfo: persistableContactInfo,
         runner,
         stage: 'followup_loop'
       });
@@ -1956,10 +1958,12 @@ class FollowupLoopService {
       : (Array.isArray(this.rechatRequiredInfo) ? this.rechatRequiredInfo : []);
 
     // Step 3: Check required info collection status
-    const collectedInfo = await this.#inspectRequiredInfoState({ runId, runner });
+    const requiredInfoState = await this.#inspectRequiredInfoState({ runId, encryptUid, runner });
+    const collectedInfo = requiredInfoState.collectedInfo;
+    const persistableContactInfo = requiredInfoState.persistableContactInfo;
     // 复聊本轮是否随引导图片发出了固定话术 —— 若发出,Step8 跳过复聊 AI 文案(该轮只发图片+话术)。
     let rechatCaptionSent = false;
-    if (collectedInfo?.phone || collectedInfo?.wechat) {
+    if (persistableContactInfo?.phone || persistableContactInfo?.wechat) {
       let rechatCandidateId = null;
       try {
         const upsertResult = await this.agentService.upsertCandidate({
@@ -1985,7 +1989,7 @@ class FollowupLoopService {
         resumePanel: hasResumePanelContent(resumePanel) ? resumePanel : null,
         candidateId: rechatCandidateId,
         candidateName: thread.name,
-        collectedInfo,
+        collectedInfo: persistableContactInfo,
         runner,
         stage: 'rechat'
       });
@@ -2339,27 +2343,97 @@ class FollowupLoopService {
     return sent;
   }
 
-  async #inspectRequiredInfoState({ runId, runner }) {
-    const result = { resume: false, phone: false, wechat: false, phoneValue: '', wechatValue: '' };
+  async #loadStoredContactInfo({ runId, encryptUid }) {
+    const empty = { phone: false, wechat: false, phoneValue: '', wechatValue: '' };
+    if (!encryptUid || typeof this.agentService?.findPersonContactByGeekId !== 'function') {
+      return empty;
+    }
+
+    try {
+      const contact = await this.agentService.findPersonContactByGeekId({
+        bossEncryptGeekId: encryptUid,
+        runId,
+        bossAccountId: this.runBossAccountById.get(Number(runId)) ?? null
+      });
+      const phoneValue = normalizeContactValue(contact?.phone, 'phone');
+      const wechatValue = normalizeContactValue(contact?.wechat, 'wechat');
+      return {
+        phone: Boolean(phoneValue),
+        wechat: Boolean(wechatValue),
+        phoneValue,
+        wechatValue,
+        phoneSource: phoneValue ? 'database' : '',
+        wechatSource: wechatValue ? 'database' : ''
+      };
+    } catch (_) {
+      return empty;
+    }
+  }
+
+  async #inspectContactInfo({ runId, encryptUid, runner }) {
+    const stored = await this.#loadStoredContactInfo({ runId, encryptUid });
+    const contactInfo = {
+      phone: Boolean(stored.phone),
+      wechat: Boolean(stored.wechat),
+      phoneValue: stored.phoneValue || '',
+      wechatValue: stored.wechatValue || '',
+      phoneSource: stored.phoneSource || '',
+      wechatSource: stored.wechatSource || ''
+    };
+    const persistableContactInfo = {
+      phone: false,
+      wechat: false,
+      phoneValue: '',
+      wechatValue: '',
+      phoneSource: '',
+      wechatSource: ''
+    };
+
+    let exchangeState = null;
+    try {
+      exchangeState = await runner.inspectContactExchangeState({ runId });
+    } catch (_) {
+      exchangeState = null;
+    }
+
+    const mergeVisibleContact = (type, state) => {
+      const valueKey = `${type}Value`;
+      const sourceKey = `${type}Source`;
+      const value = normalizeContactValue(state?.value, type);
+      const source = state?.valueSource || state?.source || (state?.collected ? 'boss_ui' : '');
+      if (!contactInfo[type] && state?.collected) {
+        contactInfo[type] = true;
+        contactInfo[valueKey] = value;
+        contactInfo[sourceKey] = source;
+        persistableContactInfo[type] = true;
+        persistableContactInfo[valueKey] = value;
+        persistableContactInfo[sourceKey] = source;
+      }
+    };
+
+    mergeVisibleContact('phone', exchangeState?.phone);
+    mergeVisibleContact('wechat', exchangeState?.wechat);
+
+    return { contactInfo, persistableContactInfo };
+  }
+
+  async #inspectRequiredInfoState({ runId, encryptUid, runner }) {
+    const collectedInfo = { resume: false, phone: false, wechat: false, phoneValue: '', wechatValue: '' };
 
     try {
       const attachmentState = await runner.inspectAttachmentState({ runId });
-      result.resume = Boolean(attachmentState?.present && attachmentState?.buttonEnabled);
+      collectedInfo.resume = Boolean(attachmentState?.present && attachmentState?.buttonEnabled);
     } catch (_) {
       // Non-fatal
     }
 
-    try {
-      const exchangeState = await runner.inspectContactExchangeState({ runId });
-      result.phone = Boolean(exchangeState?.phone?.collected);
-      result.wechat = Boolean(exchangeState?.wechat?.collected);
-      result.phoneValue = normalizeContactValue(exchangeState?.phone?.value, 'phone');
-      result.wechatValue = normalizeContactValue(exchangeState?.wechat?.value, 'wechat');
-    } catch (_) {
-      // Non-fatal
-    }
+    const contactState = await this.#inspectContactInfo({ runId, encryptUid, runner });
+    Object.assign(collectedInfo, contactState.contactInfo);
 
-    return result;
+    return {
+      collectedInfo,
+      persistableContactInfo: contactState.persistableContactInfo
+    };
   }
 
   async #fetchExchangedContactValue({ runId, contactType, runner }) {
@@ -2392,6 +2466,8 @@ class FollowupLoopService {
 
     let phoneValue = normalizeContactValue(collectedInfo?.phoneValue, 'phone');
     let wechatValue = normalizeContactValue(collectedInfo?.wechatValue, 'wechat');
+    const phoneSource = collectedInfo?.phoneSource || 'deterministic_loop';
+    const wechatSource = collectedInfo?.wechatSource || 'deterministic_loop';
 
     if (hasPhoneCollected && !phoneValue) {
       phoneValue = await this.#fetchExchangedContactValue({ runId, contactType: 'phone', runner });
@@ -2424,6 +2500,7 @@ class FollowupLoopService {
           actionType: 'exchange_phone_collected',
           candidateName,
           value: phoneValue,
+          source: phoneSource,
           persistResult,
           stage
         });
@@ -2438,6 +2515,7 @@ class FollowupLoopService {
           actionType: 'exchange_wechat_collected',
           candidateName,
           value: wechatValue,
+          source: wechatSource,
           persistResult,
           stage
         });
@@ -2827,7 +2905,7 @@ class FollowupLoopService {
     });
   }
 
-  async #recordContactActionSafe({ runId, candidateId, encryptUid, jobKey, actionType, candidateName, value, persistResult, stage }) {
+  async #recordContactActionSafe({ runId, candidateId, encryptUid, jobKey, actionType, candidateName, value, source, persistResult, stage }) {
     let actionResult = null;
     try {
       actionResult = await this.agentService.recordAction({
@@ -2843,7 +2921,7 @@ class FollowupLoopService {
           candidateName,
           value,
           persisted: Boolean(persistResult?.ok),
-          source: 'deterministic_loop'
+          source: source || 'deterministic_loop'
         }
       });
     } catch (_) {
@@ -2854,7 +2932,7 @@ class FollowupLoopService {
       eventType: actionType,
       stage,
       message: `${actionType === 'exchange_phone_collected' ? '手机号' : '微信号'} collected from ${candidateName}`,
-      payload: { encryptUid, candidateName, value, persisted: Boolean(persistResult?.ok) }
+      payload: { encryptUid, candidateName, value, source: source || 'deterministic_loop', persisted: Boolean(persistResult?.ok) }
     });
     return {
       ok: Boolean(actionResult?.ok),

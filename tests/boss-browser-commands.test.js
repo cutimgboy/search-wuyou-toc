@@ -1881,6 +1881,36 @@ test('inspectContactExchangeState returns phone and wechat values from exchange 
   assert.equal(result.wechat.value, '15339228914');
 });
 
+test('inspectContactExchangeState detects auto-exposed phone from active conversation text', async () => {
+  const phoneButton = createFakeNode({ textContent: '查看电话', className: 'operate-btn' });
+  const threadPane = createFakeNode({
+    className: 'chat-conversation',
+    innerText: '该牛人通过优选额外曝光邀请 蒙东婷的手机号：15086102961 复制手机号',
+    querySelectorAllMap: {
+      '.operate-icon-item, .operate-item, button, a, span, div': [phoneButton]
+    }
+  });
+  const document = createFakeDocument({
+    querySelectorMap: {
+      '.chat-conversation, .conversation-box, .chat-message-list, .conversation-message, .chat-content': threadPane,
+      '.chat-operate, .conversation-operate, .chat-input-operate, .conversation-footer, .chat-footer, .chat-conversation': threadPane
+    },
+    querySelectorAllMap: {
+      '.operate-icon-item, .operate-item, .operate-btn, button, a, span, div': [phoneButton]
+    }
+  });
+  const cdpClient = createVmCdpClient({ document });
+
+  const result = await inspectContactExchangeState({
+    cdpClient,
+    targetId: 'target-1'
+  });
+
+  assert.equal(result.phone.collected, true);
+  assert.equal(result.phone.value, '15086102961');
+  assert.equal(result.phone.valueSource, 'conversation_text');
+});
+
 test('inspectContactExchangeState leaves value empty when buttons show not-collected', async () => {
   const phoneButton = createFakeNode({ textContent: '换电话', className: 'operate-btn' });
   const wechatButton = createFakeNode({ textContent: '换微信', className: 'operate-btn' });
@@ -1909,6 +1939,29 @@ test('inspectContactExchangeState leaves value empty when buttons show not-colle
   assert.equal(result.phone.value, '');
   assert.equal(result.wechat.collected, false);
   assert.equal(result.wechat.value, '');
+});
+
+test('inspectExchangedContactValue reads auto-exposed phone from conversation text before clicking', async () => {
+  const threadPane = createFakeNode({
+    className: 'chat-conversation',
+    innerText: '该牛人通过优选额外曝光邀请 蒙东婷的手机号：15086102961 复制手机号'
+  });
+  const document = createFakeDocument({
+    querySelectorMap: {
+      '.chat-conversation, .conversation-box, .chat-message-list, .conversation-message, .chat-content': threadPane
+    }
+  });
+  const cdpClient = createVmCdpClient({ document });
+
+  const result = await inspectExchangedContactValue({
+    cdpClient,
+    targetId: 'target-1',
+    contactType: 'phone'
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.value, '15086102961');
+  assert.equal(result.source, 'conversation_text');
 });
 
 test('inspectExchangedContactValue rejects unknown contact type', async () => {

@@ -231,6 +231,10 @@ function createMockAgentService() {
     guardUnsuitableCalls,
     candidateUpserts: [],
     existingCandidatePersistence: null,
+    storedContactsByGeekId: {},
+    async findPersonContactByGeekId({ bossEncryptGeekId }) {
+      return this.storedContactsByGeekId[bossEncryptGeekId] || null;
+    },
     async recordPersonContact(payload) {
       contactUpdates.push(payload);
       return { ok: true, personId: 50, phone: payload.phone, wechat: payload.wechat };
@@ -2739,6 +2743,98 @@ test('normalizeContactValue extracts phone digits and preserves wechat id', () =
   assert.equal(normalizeContactValue('15339228914复制微信号', 'wechat'), '15339228914');
   assert.equal(normalizeContactValue('wx_abc-123', 'wechat'), 'wx_abc-123');
   assert.equal(normalizeContactValue(undefined, 'phone'), '');
+});
+
+test('FollowupLoopService treats DB phone as collected and does not click exchange_phone', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '蒙东婷', dataId: 'db-phone-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'db-phone-0': {
+        ok: true,
+        messages: [
+          { from: '蒙东婷', type: 'text', text: '您好，可以和您了解一下这个职位吗？', time: '10:20' }
+        ]
+      }
+    },
+    contactExchangeStates: {
+      'db-phone-0': {
+        ok: true,
+        phone: { found: true, collected: false, value: '' },
+        wechat: { found: true, collected: false, value: '' }
+      }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  agentService.storedContactsByGeekId['db-phone-0'] = { phone: '15086102961', wechat: '' };
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([
+      { replyText: '收到，我这边后续联系您', reason: 'phone already collected', requirementEvidence: [] }
+    ]),
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 605, jobKey: 'test-job', interactionTypes: ['exchange_phone'] });
+  assert.equal(result.ok, true);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'clickExchangeAction'), false);
+  assert.equal(agentService.contactUpdates.length, 0, 'DB-only contact should not trigger contact persistence side effects');
+
+  const evaluated = agentService.events.find((e) => e.eventType === 'candidate_evaluated');
+  assert.equal(evaluated.payload.collected.phone, true);
+  assert.deepEqual(evaluated.payload.missing, []);
+});
+
+test('FollowupLoopService collects auto-exposed phone and skips exchange_phone click', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '蒙东婷', dataId: 'auto-phone-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'auto-phone-0': {
+        ok: true,
+        messages: [
+          { from: '蒙东婷', type: 'text', text: '您好，可以和您了解一下这个职位吗？', time: '10:20' }
+        ]
+      }
+    },
+    contactExchangeStates: {
+      'auto-phone-0': {
+        ok: true,
+        phone: { found: true, collected: true, value: '15086102961', valueSource: 'conversation_text' },
+        wechat: { found: true, collected: false, value: '' }
+      }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([
+      { replyText: '收到，我这边后续联系您', reason: 'auto exposed phone collected', requirementEvidence: [] }
+    ]),
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 606, jobKey: 'test-job', interactionTypes: ['exchange_phone'] });
+  assert.equal(result.ok, true);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'clickExchangeAction'), false);
+  assert.equal(agentService.contactUpdates.length, 1);
+  assert.equal(agentService.contactUpdates[0].phone, '15086102961');
+
+  const collectedAction = agentService.actions.find((a) => a.actionType === 'exchange_phone_collected');
+  assert.ok(collectedAction);
+  assert.equal(collectedAction.payload.value, '15086102961');
+  assert.equal(collectedAction.payload.source, 'conversation_text');
+
+  const evaluated = agentService.events.find((e) => e.eventType === 'candidate_evaluated');
+  assert.deepEqual(evaluated.payload.missing, []);
 });
 
 test('FollowupLoopService persists exchanged phone/wechat when visible in unread phase', async () => {
