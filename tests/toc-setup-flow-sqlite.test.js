@@ -413,6 +413,31 @@ test('TOC accounts list surfaces active authBlock for sidebar risk state', async
   }
 });
 
+test('TOC check-chrome clears authBlock after BOSS login is healthy again', async () => {
+  const { app, pool } = await createTocApp();
+  try {
+    await pool.query(
+      "insert into recruitment_plans (boss_account_id, status, metadata) values (1, 'active', $1)",
+      [JSON.stringify({ authBlock: { reason: 'boss_risk_verify_blocked', blockedUntil: '2999-01-01T00:00:00+08:00' } })]
+    );
+
+    const before = await request(app).get('/api/toc/accounts').expect(200);
+    assert.equal(before.body.accounts[0].authBlocked, true);
+
+    const checked = await request(app).get('/api/setup/check-chrome').expect(200);
+    assert.equal(checked.body.loginStatus.loggedIn, true);
+    assert.equal(checked.body.authBlockCleared, 1);
+    assert.equal(checked.body.item.auth_state, 'active');
+    assert.equal(checked.body.item.auth_reason, null);
+
+    const after = await request(app).get('/api/toc/accounts').expect(200);
+    assert.equal(after.body.accounts[0].authBlocked, false);
+    assert.equal(after.body.accounts[0].authBlock, null);
+  } finally {
+    await pool.end();
+  }
+});
+
 test('TOC accounts POST creates a new account and allocates an isolated browser instance/port', async () => {
   const { app, pool } = await createTocApp();
   try {

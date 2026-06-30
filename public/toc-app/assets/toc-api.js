@@ -3591,13 +3591,18 @@
           const connected = result.running === true || result.ok === true;
           const loginStatus = result.loginStatus || {};
           const loggedIn = loginStatus.loggedIn === true;
-          const ok = connected && loggedIn;
+          const identityChanged = result.identityChanged === true;
+          const ok = connected && loggedIn && !identityChanged;
           const message = !connected
             ? `未连接 · ${result.endpoint || '未配置 CDP'}`
-            : loggedIn
-              ? `连接正常 · BOSS 已登录 · ${result.endpoint || '未配置 CDP'}`
-              : `需要先登录 BOSS · ${result.endpoint || '未配置 CDP'}`;
+            : identityChanged
+              ? `当前 Chrome 登录的是其它 BOSS 账号 · ${result.endpoint || '未配置 CDP'}`
+              : loggedIn
+                ? `连接正常 · BOSS 已登录，状态已刷新 · ${result.endpoint || '未配置 CDP'}`
+                : `需要先登录 BOSS · ${result.endpoint || '未配置 CDP'}`;
           setInlineStatus('#chrome-detect-result', ok ? 'ok' : 'warn', message);
+          if (result.item) applySettingsBossState(result.item || {}, result.browserInstance || {});
+          if (loggedIn || result.item) await refreshBossAccountRail();
           const chromeDesc = $('#chrome-endpoint-desc');
           if (chromeDesc) chromeDesc.textContent = `本机 Chrome ${connected ? 'idle' : 'offline'} · BOSS ${loggedIn ? '已登录' : '未登录'} · ${result.endpoint || '未配置 CDP'}`;
         } catch (error) {
@@ -5121,9 +5126,9 @@
     return acc.authBlocked === true
       || String(acc.authState || '').toLowerCase() === 'verifying'
       || reason.includes('risk')
-      || reason.includes('verify')
       || reason.includes('safety')
-      || reason.includes('detected_safety');
+      || reason.includes('captcha')
+      || reason.includes('safe');
   }
   function bossAccountStateClass(acc) {
     if (!acc) return '';
@@ -5267,6 +5272,21 @@
     appShell.insertBefore(rail, sidebar);
     appShell.classList.add('with-boss-rail');
     renderBossAccountRail(rail, accounts, currentId);
+  }
+
+  async function refreshBossAccountRail() {
+    const rail = $('.boss-account-rail');
+    if (!rail) return hydrateBossAccountRail();
+    let accounts = [];
+    try {
+      accounts = await fetchBossAccounts();
+    } catch (error) {
+      console.warn('[toc-api] boss accounts refresh failed', error);
+      return;
+    }
+    if (!accounts.length) return;
+    const current = resolveCurrentBossAccount(accounts);
+    renderBossAccountRail(rail, accounts, current?.id ?? null);
   }
 
   function ensureBossAccountManageModal() {

@@ -4,6 +4,7 @@ const { setRuntimeConfig } = require('../services/app-settings-store');
 const { getTocBusinessCounts } = require('./_shared/toc-stats');
 const { createResolveBossAccountForHr } = require('./_shared/resolve-boss-account');
 const { allocateBrowserInstanceForAccount } = require('../services/browser-instance-allocator');
+const { safeJson } = require('../services/toc-automation/helpers');
 
 // /api/setup:首启引导向导(无需鉴权,挂在 access gate 之前)。
 // 多账号:不再有"全局唯一首启";boss-login/start|status|finish|unbind 全部面向具体 accountId
@@ -62,6 +63,82 @@ module.exports = function createSetupRouter({
     return instance?.cdp_endpoint || config?.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
   }
 
+  async function clearAuthBlocksForAccount(accountId) {
+    const plans = await pool.query(
+      `select id, metadata
+         from recruitment_plans
+        where boss_account_id = $1
+          and status != 'discarded'`,
+      [accountId]
+    );
+    let cleared = 0;
+    for (const row of plans.rows || []) {
+      const metadata = safeJson(row.metadata, {});
+      if (!metadata.authBlock) continue;
+      delete metadata.authBlock;
+      await pool.query(
+        `update recruitment_plans
+            set metadata = $1,
+                updated_at = current_timestamp
+          where id = $2`,
+        [JSON.stringify(metadata), row.id]
+      );
+      cleared += 1;
+    }
+    return cleared;
+  }
+
+  async function recoverAccountAfterSuccessfulCheck(accountId, loginStatus) {
+    if (!loginStatus?.loggedIn) return null;
+    const liveIdentity = String(loginStatus.displayName || loginStatus.identity?.displayName || '').trim();
+    const account = (await pool.query(
+      'select id, status, auth_reason, bound_identity from boss_accounts where id = $1 limit 1',
+      [accountId]
+    )).rows[0];
+    if (!account) return null;
+
+    const boundIdentity = String(account.bound_identity || '').trim();
+    if (boundIdentity && liveIdentity && account.status === 'active'
+        && boundIdentity.toLowerCase() !== liveIdentity.toLowerCase()) {
+      const changed = await pool.query(
+        `update boss_accounts
+            set auth_state = 'login_required',
+                auth_reason = 'boss_identity_changed',
+                auth_evidence = $2,
+                updated_at = current_timestamp
+          where id = $1
+          returning *`,
+        [accountId, {
+          reason: 'boss_identity_changed',
+          expected: boundIdentity,
+          actual: liveIdentity,
+          at: new Date().toISOString(),
+          source: 'settings_check_chrome'
+        }]
+      );
+      return { item: changed.rows[0] || null, authBlockCleared: 0, identityChanged: true };
+    }
+    // 若已因身份漂移停用但这次检测读不到身份，不能仅凭“Chrome 已连上”误恢复。
+    if (account.auth_reason === 'boss_identity_changed' && !liveIdentity) {
+      return { item: account, authBlockCleared: 0, identityChanged: true };
+    }
+
+    const cleared = await clearAuthBlocksForAccount(accountId);
+    const updated = await pool.query(
+      `update boss_accounts
+          set auth_state = 'active',
+              auth_reason = null,
+              auth_evidence = $2,
+              display_name = coalesce($3, display_name),
+              last_login_at = coalesce(last_login_at, current_timestamp),
+              updated_at = current_timestamp
+        where id = $1
+        returning *`,
+      [accountId, { ...loginStatus, source: 'settings_check_chrome' }, liveIdentity || null]
+    );
+    return { item: updated.rows[0] || null, authBlockCleared: cleared, identityChanged: false };
+  }
+
 
   router.get('/check-chrome', async (req, res) => {
     let accountId = null;
@@ -79,7 +156,15 @@ module.exports = function createSetupRouter({
         endpoint,
         instance
       });
-      res.json({ accountId, browserInstance: instance || null, ...status, endpoint: status.endpoint || endpoint });
+      const recovery = await recoverAccountAfterSuccessfulCheck(accountId, status.loginStatus);
+      const refreshedInstance = await loadBrowserInstance(accountId);
+      res.json({
+        accountId,
+        browserInstance: refreshedInstance || instance || null,
+        ...status,
+        endpoint: status.endpoint || endpoint,
+        ...(recovery || {})
+      });
     } catch (error) {
       res.status(503).json({
         ok: false,
