@@ -25,14 +25,25 @@ const CANDIDATE_SOURCE_LABEL = {
 };
 
 const NEXT_STEP_LABEL = {
-  tagFilter: 'B 层 标签初筛',
-  resumeKeyword: 'C 层 关键词',
+  tagFilter: 'B 层推荐筛选',
+  resumeKeyword: 'C 层简历规则',
   aiFilter: 'D 层 AI 精筛',
   unfitGeneric: '已标不合适',
   inbound: '候选人来信',
   followup: 'Plan 复聊',
   resumeStage: '简历到手 → C/D',
   planSchedule: 'Plan 调度'
+};
+
+const UNFIT_REASON_LABEL = {
+  gender_mismatch: '性别不匹配',
+  age_min_mismatch: '年龄低于筛选下限',
+  age_max_mismatch: '年龄高于筛选上限',
+  degree_mismatch: '学历不匹配',
+  activity_mismatch: '活跃度不匹配',
+  salary_mismatch: '期望薪资不匹配',
+  city_mismatch: '期望城市不匹配',
+  recommend_filter_mismatch: '推荐筛选不匹配'
 };
 
 const SLOT_TYPE_LABEL = {
@@ -90,8 +101,63 @@ function formatCandidateSource(value) {
   return CANDIDATE_SOURCE_LABEL[value] || value;
 }
 
-function deriveNextStepKey(record) {
-  const meta = record.workflow_metadata || {};
+function metadataObject(value) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+  if (typeof value !== 'string' || !value.trim()) return {};
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (_error) {
+    return {};
+  }
+}
+
+function reasonList(value) {
+  if (Array.isArray(value)) return value.map((item) => String(item || '').trim()).filter(Boolean);
+  const normalized = String(value || '')
+    .replace(/^recommend_filter\s*:\s*/i, '')
+    .replace(/^resume_stage_[bcd]\s*:\s*/i, '');
+  return normalized.split(/[、,，]\s*/).map((item) => item.trim()).filter(Boolean);
+}
+
+function humanizeReasonList(value) {
+  return reasonList(value).map((item) => UNFIT_REASON_LABEL[item] || item).join('、');
+}
+
+function formatPrefixedUnfitReason(prefix, value) {
+  const reason = humanizeReasonList(value);
+  return reason ? `${prefix}：${reason}` : prefix;
+}
+
+function formatUnfitReason(value) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  const recommend = text.match(/^recommend_filter\s*:\s*(.+)$/i);
+  if (recommend) return formatPrefixedUnfitReason('B 层推荐筛选', recommend[1]);
+  const resumeStage = text.match(/^resume_stage_([bcd])\s*:\s*(.+)$/i);
+  if (resumeStage) return formatPrefixedUnfitReason(`${resumeStage[1].toUpperCase()} 层简历规则`, resumeStage[2]);
+  return humanizeReasonList(text);
+}
+
+function formatMetadataUnfitReason(meta) {
+  const filterReasons = meta?.filterGate?.reasons;
+  if (Array.isArray(filterReasons) && filterReasons.length) {
+    return formatPrefixedUnfitReason('B 层推荐筛选', filterReasons);
+  }
+  if (meta?.followupDecision?.source === 'recommend_filters' && meta.followupDecision.reason) {
+    return formatPrefixedUnfitReason('B 层推荐筛选', meta.followupDecision.reason);
+  }
+  const layer = meta?.unfit_layer || meta?.unfitLayer || '';
+  const reason = meta?.unfit_reason || meta?.unfitReason || meta?.reasoning || meta?.reason || '';
+  if (layer && reason) {
+    const prefix = layer === 'B' ? 'B 层推荐筛选' : `${String(layer).toUpperCase()} 层简历规则`;
+    return formatPrefixedUnfitReason(prefix, reason);
+  }
+  return '';
+}
+
+function deriveNextStepKey(record, workflowMetadata = metadataObject(record.workflow_metadata)) {
+  const meta = workflowMetadata || {};
   const guard = record.guard_status || 'active';
 
   if (guard === 'unsuitable') {
@@ -114,7 +180,12 @@ function deriveNextStepKey(record) {
 }
 
 function formatNextStep(record) {
-  const key = deriveNextStepKey(record);
+  const meta = metadataObject(record.workflow_metadata);
+  if ((record.guard_status || 'active') === 'unsuitable') {
+    const reason = formatUnfitReason(record.notes) || formatMetadataUnfitReason(meta);
+    if (reason) return reason;
+  }
+  const key = deriveNextStepKey(record, meta);
   return NEXT_STEP_LABEL[key] || '';
 }
 
@@ -187,5 +258,5 @@ async function buildCandidateExportWorkbook({
 
 module.exports = {
   buildCandidateExportWorkbook,
-  _internals: { deriveNextStepKey, formatSourceSlot }
+  _internals: { deriveNextStepKey, formatSourceSlot, formatUnfitReason, humanizeReasonList }
 };

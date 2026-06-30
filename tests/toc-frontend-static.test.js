@@ -307,6 +307,20 @@ test('TOC candidate list AI expansion uses real AI metadata instead of internal 
   assert.doesNotMatch(rowSection, /最近状态:\$\{html\(c\.notes \|\| c\.resume_state \|\| c\.lifecycle_status/);
 });
 
+test('TOC candidate data table localizes unsuitable guard and recommend filter reasons', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const statusSection = apiScript.slice(apiScript.indexOf('function statusLabel'), apiScript.indexOf('function resumeStateLabel'));
+  const noteSection = apiScript.slice(apiScript.indexOf('function humanizeCandidateNote'), apiScript.indexOf('function candidateSourceLabel'));
+  const reasonSection = apiScript.slice(apiScript.indexOf('function humanizeRunReason'), apiScript.indexOf('function firstText'));
+
+  assert.ok(statusSection.includes("unsuitable: '不合适'"));
+  assert.ok(noteSection.includes('B 层推荐筛选'));
+  assert.ok(noteSection.includes('humanizeRunReason(recommend[1])'));
+  assert.ok(noteSection.includes('candidateRecentStatus(candidate)'));
+  assert.ok(reasonSection.includes("city_mismatch: '期望城市不匹配'"));
+  assert.ok(reasonSection.includes('推荐筛选不匹配'));
+});
+
 test('TOC candidates priority follow-up group uses a visible but restrained background wash', () => {
   const candidatesPage = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/candidates.html'), 'utf8');
   const prioritySection = candidatesPage.slice(candidatesPage.indexOf('可优先跟进区域'), candidatesPage.indexOf('姓名 + 应聘岗位合并为一列'));

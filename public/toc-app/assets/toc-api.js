@@ -306,7 +306,7 @@
     const map = {
       open: '招聘中', active: '招聘中', online: '招聘中', verifying: '待确认', login_required: '需登录', paused: '已暂停', closed: '已关闭', offline: 'BOSS 已下线',
       running: '运行中', completed: '已完成', failed: '失败', stopped: '已停止', pending: '等待中',
-      discovered: '待处理', skipped: '已跳过',
+      discovered: '待处理', skipped: '已跳过', unsuitable: '不合适',
       greeted: '已打招呼', responded: '已回复', resume_requested: '已要简历', resume_received: '已收简历', resume_downloaded: '简历已下载', new: '新候选人',
       resume_request_sent: '已发送索简历消息',
       greet_sent: '已发送招呼',
@@ -1779,8 +1779,19 @@
     return '<span class="cooldown ready"><span>现在可发消息</span></span>';
   }
 
+  function humanizeCandidateNote(value = '') {
+    const text = String(value || '').trim();
+    if (!text) return '';
+    const recommend = text.match(/^recommend_filter\s*:\s*(.+)$/i);
+    if (recommend) return `B 层推荐筛选：${humanizeRunReason(recommend[1])}`;
+    const resumeStage = text.match(/^resume_stage_([bcd])\s*:\s*(.+)$/i);
+    if (resumeStage) return `${resumeStage[1].toUpperCase()} 层简历规则：${humanizeRunReason(resumeStage[2])}`;
+    return humanizeRunReason(text);
+  }
+
   function candidateRecentStatus(candidate) {
-    if (candidate.notes) return candidate.notes;
+    const note = humanizeCandidateNote(candidate.notes);
+    if (note) return note;
     return statusLabel(candidate.lifecycle_status || candidateStage(candidate));
   }
 
@@ -4703,6 +4714,10 @@
   function humanizeRunReason(value = '') {
     const text = String(value || '').trim();
     if (!text) return '';
+    const recommend = text.match(/^recommend_filter\s*:\s*(.+)$/i);
+    if (recommend) return `推荐筛选不匹配：${humanizeRunReason(recommend[1])}`;
+    const resumeStage = text.match(/^resume_stage_([bcd])\s*:\s*(.+)$/i);
+    if (resumeStage) return `${resumeStage[1].toUpperCase()} 层简历规则：${humanizeRunReason(resumeStage[2])}`;
     const labels = {
       gender_mismatch: '性别不匹配',
       age_min_mismatch: '年龄低于筛选下限',
@@ -4710,6 +4725,7 @@
       degree_mismatch: '学历不匹配',
       activity_mismatch: '活跃度不匹配',
       salary_mismatch: '期望薪资不匹配',
+      city_mismatch: '期望城市不匹配',
       recommend_filter_mismatch: '推荐筛选不匹配',
       empty_reply: '模型没有生成可发送内容',
       unknown: '未返回具体原因'

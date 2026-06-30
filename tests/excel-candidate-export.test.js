@@ -151,6 +151,39 @@ test('data row carries every visible field intact and in order', async () => {
   ]);
 });
 
+test('unsuitable recommend_filter reasons are exported as Chinese labels', async () => {
+  const record = {
+    ...SAMPLE_RECORD,
+    guard_status: 'unsuitable',
+    notes: 'recommend_filter:age_max_mismatch, degree_mismatch, city_mismatch',
+    workflow_metadata: JSON.stringify({ filterGate: { reasons: ['age_max_mismatch'] } })
+  };
+  const buffer = await buildCandidateExportWorkbook({
+    records: [record],
+    includeHrName: false,
+    timezone: 'Asia/Shanghai'
+  });
+  const { firstDataRow } = await readWorkbook(buffer);
+  assert.equal(firstDataRow[15], '不合适');
+  assert.equal(firstDataRow[17], 'B 层推荐筛选：年龄高于筛选上限、学历不匹配、期望城市不匹配');
+});
+
+test('unsuitable recommend_filter reasons fall back to workflow metadata when notes are empty', async () => {
+  const record = {
+    ...SAMPLE_RECORD,
+    guard_status: 'unsuitable',
+    notes: '',
+    workflow_metadata: JSON.stringify({ filterGate: { reasons: ['degree_mismatch', 'city_mismatch'] } })
+  };
+  const buffer = await buildCandidateExportWorkbook({
+    records: [record],
+    includeHrName: false,
+    timezone: 'Asia/Shanghai'
+  });
+  const { firstDataRow } = await readWorkbook(buffer);
+  assert.equal(firstDataRow[17], 'B 层推荐筛选：学历不匹配、期望城市不匹配');
+});
+
 test('header row matches list-page column order (non-admin)', async () => {
   const buffer = await buildCandidateExportWorkbook({
     records: [SAMPLE_RECORD],
