@@ -190,7 +190,24 @@ async function buildInboxDrainMaps(jobRows, { resolveJobContext, parseJson }) {
   return { jobsByEncryptId, jobContextByJobKey, sourcingByJobKey };
 }
 
+// 候选人「最新互动时间」的 SQLite 表达式:取 inbound / outbound 两者中较晚的一条,
+// 都为空时回落 updated_at。不能用 coalesce(inbound, outbound, ...) —— 那样只取第一个非空,
+// 会让更晚发生的一侧(比如我们回复后写的 outbound)被更早的 inbound 盖住。
+// jc 为 job_candidates 的别名,调用方需保证 SQL 里用同一别名。
+const LAST_ACTIVITY_SQLITE_EXPR = `case
+  when nullif(jc.last_inbound_at, '') is not null
+    and nullif(jc.last_outbound_at, '') is not null
+    then case
+      when datetime(jc.last_inbound_at) >= datetime(jc.last_outbound_at) then jc.last_inbound_at
+      else jc.last_outbound_at
+    end
+  when nullif(jc.last_inbound_at, '') is not null then jc.last_inbound_at
+  when nullif(jc.last_outbound_at, '') is not null then jc.last_outbound_at
+  else jc.updated_at
+end`;
+
 module.exports = {
+  LAST_ACTIVITY_SQLITE_EXPR,
   dateOnly,
   minuteOfDay,
   safeJson,

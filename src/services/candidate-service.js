@@ -1,4 +1,17 @@
 const { DEFAULT_BOSS_ACCOUNT_ID } = require('../routes/_shared/resolve-boss-account');
+const { LAST_ACTIVITY_SQLITE_EXPR } = require('./toc-automation/helpers');
+
+const LAST_ACTIVITY_SQL_EXPR = `case
+  when jc.last_inbound_at is not null
+    and jc.last_outbound_at is not null
+    then case
+      when jc.last_inbound_at >= jc.last_outbound_at then jc.last_inbound_at
+      else jc.last_outbound_at
+    end
+  when jc.last_inbound_at is not null then jc.last_inbound_at
+  when jc.last_outbound_at is not null then jc.last_outbound_at
+  else jc.updated_at
+end`;
 
 class CandidateService {
   constructor({ pool }) {
@@ -143,7 +156,7 @@ class CandidateService {
           jc.created_at,
           jc.candidate_source_type,
           jc.candidate_source_basis,
-          coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) as last_activity_at,
+          ${LAST_ACTIVITY_SQLITE_EXPR} as last_activity_at,
           ps.slot_type as plan_slot_type,
           ps.start_minute as plan_slot_start_minute,
           ps.end_minute as plan_slot_end_minute,
@@ -156,7 +169,7 @@ class CandidateService {
         left join plan_slots ps on ps.id = psr.slot_id
         where jc.id in (${placeholders})
           and j.boss_account_id = $${normalizedCandidateIds.length + 1}
-        order by coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) desc, jc.id desc
+        order by ${LAST_ACTIVITY_SQLITE_EXPR} desc, jc.id desc
       `,
       [...normalizedCandidateIds, bossAccountId]
     );
@@ -281,7 +294,7 @@ class CandidateService {
           jc.created_at,
           jc.candidate_source_type,
           jc.candidate_source_basis,
-          coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) as last_activity_at,
+          ${LAST_ACTIVITY_SQLITE_EXPR} as last_activity_at,
           ps.slot_type as plan_slot_type,
           ps.start_minute as plan_slot_start_minute,
           ps.end_minute as plan_slot_end_minute,
@@ -293,7 +306,7 @@ class CandidateService {
         left join plan_slot_runs psr on psr.id = sr.plan_slot_run_id
         left join plan_slots ps on ps.id = psr.slot_id
         ${whereClause}
-        order by coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at) desc, jc.id desc
+        order by ${LAST_ACTIVITY_SQLITE_EXPR} desc, jc.id desc
         limit $${values.length + 1}
         offset $${values.length + 2}
       `,
@@ -490,7 +503,7 @@ function buildCandidateListWhere({
       created_at: 'jc.created_at',
       resume_received_at: 'jc.resume_received_at'
     };
-    const dateExpr = dateExpressions[dateField] || 'coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at)';
+    const dateExpr = dateExpressions[dateField] || LAST_ACTIVITY_SQL_EXPR;
     if (dateFrom) {
       values.push(dateFrom);
       conditions.push(`${dateExpr} >= $${values.length}::date`);
@@ -543,7 +556,7 @@ function buildCandidateListWhereSqlite({
       created_at: 'jc.created_at',
       resume_received_at: 'jc.resume_received_at'
     };
-    const dateExpr = dateExpressions[dateField] || 'coalesce(jc.last_inbound_at, jc.last_outbound_at, jc.updated_at)';
+    const dateExpr = dateExpressions[dateField] || LAST_ACTIVITY_SQLITE_EXPR;
     if (dateFrom) {
       values.push(dateFrom);
       conditions.push(`date(${dateExpr}) >= date($${values.length})`);

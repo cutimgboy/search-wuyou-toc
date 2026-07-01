@@ -9,6 +9,17 @@ const {
 } = require('./candidate-source-cache');
 const { DEFAULT_BOSS_ACCOUNT_ID } = require('../routes/_shared/resolve-boss-account');
 
+const OUTBOUND_ACTIVITY_ACTION_TYPES = new Set([
+  'exchange_phone_sent',
+  'exchange_wechat_sent',
+  'followup_image_sent'
+]);
+
+const INBOUND_ACTIVITY_ACTION_TYPES = new Set([
+  'exchange_phone_collected',
+  'exchange_wechat_collected'
+]);
+
 class AgentService {
   constructor({ pool, bossCliRunner = null, jobService = null, runOrchestrator = null, browserInstanceManager = null }) {
     this.pool = pool;
@@ -928,6 +939,30 @@ class AgentService {
       );
     }
 
+    if (actionResult.rows[0] && OUTBOUND_ACTIVITY_ACTION_TYPES.has(actionType)) {
+      await this.pool.query(
+        `
+          update job_candidates
+          set last_outbound_at = $2,
+              updated_at = current_timestamp
+          where id = $1
+        `,
+        [jobCandidate.id, resolvedOccurredAt]
+      );
+    }
+
+    if (actionResult.rows[0] && INBOUND_ACTIVITY_ACTION_TYPES.has(actionType)) {
+      await this.pool.query(
+        `
+          update job_candidates
+          set last_inbound_at = $2,
+              updated_at = current_timestamp
+          where id = $1
+        `,
+        [jobCandidate.id, resolvedOccurredAt]
+      );
+    }
+
     if (actionResult.rows[0]) {
       await markCandidateSourceFromAction(this.pool, {
         candidateId: jobCandidate.id,
@@ -1124,6 +1159,18 @@ class AgentService {
                 else 'responded'
               end,
               last_inbound_at = $2,
+              updated_at = current_timestamp
+          where id = $1
+        `,
+        [candidate.id, resolvedOccurredAt]
+      );
+    }
+
+    if (direction === 'outbound' && result.rows[0]?.id && !skipCandidateStateUpdate) {
+      await this.pool.query(
+        `
+          update job_candidates
+          set last_outbound_at = $2,
               updated_at = current_timestamp
           where id = $1
         `,

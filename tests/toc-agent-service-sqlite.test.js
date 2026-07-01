@@ -160,6 +160,120 @@ test('AgentService SQLite maintains candidate source cache without list-time eve
   });
 });
 
+test('AgentService SQLite updates latest activity for outbound replies', async () => {
+  await withServices(async ({ pool, agentService, candidateService }) => {
+    const run = await agentService.createRun({
+      runKey: 'inbox-activity-reply',
+      jobKey: 'boss:job-a',
+      mode: 'inbox_drain'
+    });
+    const candidateWrite = await agentService.upsertCandidate({
+      runId: run.id,
+      jobKey: 'boss:job-a',
+      bossEncryptGeekId: 'geek-activity-reply',
+      name: '回复候选人'
+    });
+
+    await agentService.recordMessage({
+      runId: run.id,
+      candidateId: candidateWrite.candidateId,
+      bossMessageId: 'activity-inbound-1',
+      direction: 'inbound',
+      occurredAt: '2026-06-01T09:00:00.000Z',
+      contentText: '我有兴趣'
+    });
+    await agentService.recordMessage({
+      runId: run.id,
+      candidateId: candidateWrite.candidateId,
+      bossMessageId: 'activity-outbound-1',
+      direction: 'outbound',
+      occurredAt: '2026-06-02T09:10:00.000Z',
+      contentText: '您好，方便发我一份简历吗？'
+    });
+
+    const state = await pool.query(
+      'select last_inbound_at, last_outbound_at from job_candidates where id = $1',
+      [candidateWrite.candidateId]
+    );
+    assert.equal(state.rows[0].last_inbound_at, '2026-06-01T09:00:00.000Z');
+    assert.equal(state.rows[0].last_outbound_at, '2026-06-02T09:10:00.000Z');
+
+    const list = await candidateService.listCandidates({ keyword: '回复候选人', page: 1, pageSize: 10 });
+    assert.equal(list.items[0].last_activity_at, '2026-06-02T09:10:00.000Z');
+    const filtered = await candidateService.listCandidates({ keyword: '回复候选人', dateFrom: '2026-06-02', page: 1, pageSize: 10 });
+    assert.equal(filtered.pagination.total, 1);
+  });
+});
+
+test('AgentService SQLite updates latest activity for BOSS exchange interactions', async () => {
+  await withServices(async ({ pool, agentService, candidateService }) => {
+    const run = await agentService.createRun({
+      runKey: 'inbox-activity-exchange',
+      jobKey: 'boss:job-a',
+      mode: 'inbox_drain'
+    });
+    const candidateWrite = await agentService.upsertCandidate({
+      runId: run.id,
+      jobKey: 'boss:job-a',
+      bossEncryptGeekId: 'geek-activity-exchange',
+      name: '交互候选人'
+    });
+
+    await agentService.recordMessage({
+      runId: run.id,
+      candidateId: candidateWrite.candidateId,
+      bossMessageId: 'exchange-inbound-1',
+      direction: 'inbound',
+      occurredAt: '2026-06-02T09:00:00.000Z',
+      contentText: '可以'
+    });
+    // 发起换微信协议在生产里 record 为 exchange_wechat_sent(归 outbound 活跃)。
+    await agentService.recordAction({
+      runId: run.id,
+      candidateId: candidateWrite.candidateId,
+      actionType: 'exchange_wechat_sent',
+      dedupeKey: 'exchange-wechat-sent:activity',
+      occurredAt: '2026-06-02T09:10:00.000Z',
+      payload: { source: 'deterministic_loop' }
+    });
+    const stateAfterExchangeSent = await pool.query(
+      'select last_inbound_at, last_outbound_at from job_candidates where id = $1',
+      [candidateWrite.candidateId]
+    );
+    assert.equal(stateAfterExchangeSent.rows[0].last_inbound_at, '2026-06-02T09:00:00.000Z');
+    assert.equal(stateAfterExchangeSent.rows[0].last_outbound_at, '2026-06-02T09:10:00.000Z');
+
+    // 采集到微信在生产里 record 为 exchange_wechat_collected(归 inbound 活跃)。
+    await agentService.recordAction({
+      runId: run.id,
+      candidateId: candidateWrite.candidateId,
+      actionType: 'exchange_wechat_collected',
+      dedupeKey: 'exchange-wechat:activity',
+      occurredAt: '2026-06-02T09:20:00.000Z',
+      payload: { source: 'deterministic_loop' }
+    });
+    // 发引导图(followup_image_sent)归 outbound 活跃。
+    await agentService.recordAction({
+      runId: run.id,
+      candidateId: candidateWrite.candidateId,
+      actionType: 'followup_image_sent',
+      dedupeKey: 'followup-image:activity',
+      occurredAt: '2026-06-02T09:30:00.000Z',
+      payload: { source: 'deterministic_loop' }
+    });
+
+    const state = await pool.query(
+      'select last_inbound_at, last_outbound_at from job_candidates where id = $1',
+      [candidateWrite.candidateId]
+    );
+    assert.equal(state.rows[0].last_inbound_at, '2026-06-02T09:20:00.000Z');
+    assert.equal(state.rows[0].last_outbound_at, '2026-06-02T09:30:00.000Z');
+
+    const list = await candidateService.listCandidates({ keyword: '交互候选人', page: 1, pageSize: 10 });
+    assert.equal(list.items[0].last_activity_at, '2026-06-02T09:30:00.000Z');
+  });
+});
+
 test('AgentService SQLite keeps callback writes idempotent', async () => {
   await withServices(async ({ agentService }) => {
     const run = await agentService.createRun({
