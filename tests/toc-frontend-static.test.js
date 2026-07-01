@@ -433,6 +433,9 @@ test('TOC candidates hydrator paginates candidates and treats master checkbox as
   assert.match(candidatesSection, /data-bulk="all-filtered"/);
   assert.match(candidatesSection, /data-bulk="page-only"/);
   assert.match(candidatesSection, /function toggleCandidateMasterSelection/);
+  assert.match(candidatesSection, /function pruneCandidateSelectionToRows/);
+  assert.match(candidatesSection, /pruneCandidateSelectionToRows\(rows\)/);
+  assert.match(candidatesSection, /allowedIds\.has\(String\(id\)\)/);
   assert.match(candidatesSection, /document\.addEventListener\('change'[\s\S]*#head-master, #bulk-master/);
   assert.doesNotMatch(candidatesSection, /\['#head-master', '#bulk-master'\]\.forEach\(\(selector\) => \{\s*\$\(selector\)\?\.addEventListener\('change'/);
   assert.match(candidatesSection, /const pageItems = candidatePageItems\(allVisible\)/);

@@ -1919,6 +1919,15 @@
       .sort((a, b) => candidateTierRank(a) - candidateTierRank(b));
   }
 
+  function pruneCandidateSelectionToRows(rows) {
+    const state = candidateState();
+    if (!state.selected.size) return;
+    const allowedIds = new Set((rows || []).map((candidate) => String(candidate.id)));
+    Array.from(state.selected).forEach((id) => {
+      if (!allowedIds.has(String(id))) state.selected.delete(String(id));
+    });
+  }
+
   function candidatePageItems(rows = filteredRealCandidates()) {
     const state = candidateState();
     const totalPages = Math.max(1, Math.ceil(rows.length / state.pageSize));
@@ -2089,6 +2098,7 @@
   function renderCandidateViews() {
     const state = candidateState();
     const rows = filteredRealCandidates();
+    pruneCandidateSelectionToRows(rows);
     const pageItems = candidatePageItems(rows);
     const listView = $('#list-view');
     const dataView = $('#data-view');

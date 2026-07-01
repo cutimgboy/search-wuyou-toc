@@ -129,6 +129,9 @@ class CandidateService {
     }
 
     const placeholders = normalizedCandidateIds.map((_, index) => `$${index + 1}`).join(', ');
+    const orderCase = normalizedCandidateIds
+      .map((_, index) => `when $${index + 1} then ${index}`)
+      .join(' ');
     const result = await this.pool.query(
       `
         select
@@ -175,7 +178,7 @@ class CandidateService {
         left join plan_slots ps on ps.id = psr.slot_id
         where jc.id in (${placeholders})
           and j.boss_account_id = $${normalizedCandidateIds.length + 1}
-        order by ${sqliteDateTimeExpr(LAST_ACTIVITY_SQLITE_EXPR)} desc, jc.id desc
+        order by case jc.id ${orderCase} else ${normalizedCandidateIds.length} end
       `,
       [...normalizedCandidateIds, bossAccountId]
     );

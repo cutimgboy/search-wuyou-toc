@@ -260,6 +260,9 @@ test('CandidateService SQLite lists candidates for Excel export', async () => {
     assert.equal(records[0].candidate_source_type, 'unknown');
     assert.equal(records[0].candidate_source_basis, 'no_source_signal');
     assert.equal(records[1].name, '李四');
+
+    const reversed = await candidates.listCandidatesForExport({ candidateIds: ids.ids.slice().reverse() });
+    assert.deepEqual(reversed.map((row) => row.name), ['李四', '张三']);
   });
 });
 
