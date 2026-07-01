@@ -13,7 +13,7 @@
   let logsRunRefreshTimer = null;
   let logsRunRefreshInFlight = false;
   const CANDIDATE_FILTER_STORAGE_KEY = 'tocCandidateListFilters';
-  const CANDIDATE_STAGE_VALUES = ['all', 'today', 'replied', 'resume', 'phone', 'wechat'];
+  const CANDIDATE_STAGE_VALUES = ['all', 'today', 'replied', 'resume', 'phone', 'wechat', 'unfit'];
   const CANDIDATE_MODE_VALUES = ['lookup', 'data'];
   const CANDIDATE_DATA_STATUS_VALUES = ['all', 'greeted', 'responded', 'resume_requested', 'resume_received', 'resume_downloaded'];
   const CANDIDATE_DATA_RESUME_VALUES = ['all', 'not_requested', 'requested', 'received', 'downloaded'];
@@ -1679,6 +1679,11 @@
     return 'greeted';
   }
 
+  function candidateIsUnfit(candidate) {
+    return String(candidate.guard_status || '').toLowerCase() === 'unsuitable'
+      || String(candidate.lifecycle_status || '').toLowerCase() === 'skipped';
+  }
+
   function candidateMatchesStage(candidate, stage) {
     if (stage === 'all') return true;
     if (stage === 'today') return candidateTouchedToday(candidate);
@@ -1686,6 +1691,7 @@
     if (stage === 'resume') return candidateHasResume(candidate);
     if (stage === 'phone') return candidateHasPhone(candidate);
     if (stage === 'wechat') return candidateHasWechat(candidate);
+    if (stage === 'unfit') return candidateIsUnfit(candidate);
     return true;
   }
 
@@ -1792,10 +1798,77 @@
     return humanizeRunReason(text);
   }
 
+  function candidateMetadataUnfitReason(candidate) {
+    const workflow = metadataObject(candidate.workflow_metadata);
+    const filterReasons = workflow?.filterGate?.reasons;
+    if (Array.isArray(filterReasons) && filterReasons.length) {
+      return `B 层推荐筛选：${humanizeRunReason(filterReasons.join(', '))}`;
+    }
+    const followupDecision = metadataObject(workflow.followupDecision);
+    if (followupDecision.source === 'recommend_filters' && followupDecision.reason) {
+      return `B 层推荐筛选：${humanizeRunReason(followupDecision.reason)}`;
+    }
+    const layer = workflow?.unfit_layer || workflow?.unfitLayer || '';
+    const reason = workflow?.unfit_reason || workflow?.unfitReason || workflow?.reasoning || workflow?.reason || '';
+    if (layer && reason) {
+      const normalizedLayer = String(layer).toUpperCase();
+      const prefix = normalizedLayer === 'B' ? 'B 层推荐筛选' : `${normalizedLayer} 层简历规则`;
+      return `${prefix}：${humanizeRunReason(reason)}`;
+    }
+    return '';
+  }
+
+  function candidateSkippedReason(candidate) {
+    const workflow = metadataObject(candidate.workflow_metadata);
+    const skippedReason = workflow?.skipped?.reason
+      || workflow?.skipReason
+      || workflow?.decisionReason
+      || workflow?.reasoning
+      || workflow?.reason
+      || '';
+    const reason = String(skippedReason || '').trim();
+    if (reason) {
+      return /[a-z]+_[a-z_]+/i.test(reason) ? humanizeRunReason(reason) : reason;
+    }
+    const facts = metadataObject(workflow.facts);
+    const redFlags = candidateFactList(facts.redFlags || facts.red_flags || workflow.redFlags || workflow.red_flags);
+    return redFlags.join('、');
+  }
+
   function candidateRecentStatus(candidate) {
     const note = humanizeCandidateNote(candidate.notes);
     if (note) return note;
+    if (String(candidate.guard_status || '').toLowerCase() === 'unsuitable') {
+      const reason = candidateMetadataUnfitReason(candidate);
+      if (reason) return reason;
+    }
+    if (String(candidate.lifecycle_status || '').toLowerCase() === 'skipped') {
+      const reason = candidateSkippedReason(candidate);
+      return reason ? `不合适，已跳过：${reason}` : '不合适，已跳过';
+    }
     return statusLabel(candidate.lifecycle_status || candidateStage(candidate));
+  }
+
+  function candidateInlineStatusReason(candidate) {
+    const lifecycle = String(candidate.lifecycle_status || '').toLowerCase();
+    const guard = String(candidate.guard_status || '').toLowerCase();
+    const note = humanizeCandidateNote(candidate.notes);
+    if (guard === 'unsuitable') return note || candidateMetadataUnfitReason(candidate);
+    if (lifecycle === 'skipped') return note || candidateSkippedReason(candidate);
+    return '';
+  }
+
+  function candidateRowStatusMeta(candidate, lifecycle) {
+    const normalizedLifecycle = String(lifecycle || candidate.lifecycle_status || '').toLowerCase();
+    const guard = String(candidate.guard_status || '').toLowerCase();
+    if (guard === 'unsuitable') {
+      return { label: '不合适', badgeClass: 'badge-warning', reasonLabel: '不合适原因', isAttention: true };
+    }
+    if (normalizedLifecycle === 'skipped') {
+      return { label: '已跳过', badgeClass: 'badge-warning', reasonLabel: '跳过原因', isAttention: true };
+    }
+    const stage = lifecycle || candidate.lifecycle_status || candidateStage(candidate);
+    return { label: statusLabel(stage), badgeClass: badgeClass(stage), reasonLabel: '', isAttention: false };
   }
 
   function candidateSourceLabel(candidate) {
@@ -1942,12 +2015,17 @@
     const ai = candidateAiProfile(c);
     const hitCount = ai.hits.length || (tier ? 1 : 0);
     const flagCount = ai.flags.length || (!tier ? 1 : 0);
-    return `<div class="cand-row${tier === 'A' ? ' is-tier-a' : ''}${candidateState().selected.has(String(c.id)) ? ' is-selected' : ''}${open ? ' is-open' : ''}" role="row" data-id="${c.id}" data-stage="${html(candidateStage(c))}" data-job-key="${html(c.job_key || '')}">
+    const statusMeta = candidateRowStatusMeta(c, stage);
+    const inlineReason = candidateInlineStatusReason(c);
+    const reasonHtml = inlineReason
+      ? `<span class="cand-unfit-reason"><span class="cand-unfit-reason-label">${html(statusMeta.reasonLabel)} · </span>${html(inlineReason)}</span>`
+      : '';
+    return `<div class="cand-row${tier === 'A' ? ' is-tier-a' : ''}${selected ? ' is-selected' : ''}${open ? ' is-open' : ''}${statusMeta.isAttention ? ' is-unsuitable' : ''}" role="row" data-id="${c.id}" data-stage="${html(candidateStage(c))}" data-job-key="${html(c.job_key || '')}">
       <label class="checkbox" role="cell"><input type="checkbox" class="row-check" data-id="${c.id}" ${selected ? 'checked' : ''} aria-label="选择 ${html(c.name || '候选人')}" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg></span></label>
       <span role="cell"><span class="avatar avatar-round ${candidateAvatarClass(c)}">${html(candidateAvatarText(c))}</span></span>
-      <span class="cand-id" role="cell"><span class="cand-name-line"><span class="cand-name">${html(c.name || c.boss_encrypt_geek_id || '候选人')}</span><span class="cand-job-inline">${html(c.job_name || '未关联职位')}<span class="sep">·</span>${html(c.city || '')}</span></span><span class="cand-attrs">${html(attrs(c))}</span></span>
+      <span class="cand-id" role="cell"><span class="cand-name-line"><span class="cand-name">${html(c.name || c.boss_encrypt_geek_id || '候选人')}</span><span class="cand-job-inline">${html(c.job_name || '未关联职位')}<span class="sep">·</span>${html(c.city || '')}</span></span><span class="cand-attrs">${html(attrs(c))}</span>${reasonHtml}</span>
       <span class="ai-cell" role="cell" tabindex="0" data-ai-toggle="${c.id}" aria-expanded="${open ? 'true' : 'false'}" aria-label="AI 评级 ${html(tier || '待评级')} · ${html(candidateTierLabel(tier))},点击展开评语">${renderCandidateTierBadge(tier)}<span class="ai-meta"><span class="ai-tier t-${candidateTierClass(tier)}">${html(candidateTierLabel(tier))}</span><span class="ai-comment-trigger">${hitCount} 命中 · ${flagCount} 提示<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg></span></span></span>
-      <span role="cell"><span class="badge ${badgeClass(stage)}">${html(statusLabel(stage))}</span></span>
+      <span role="cell"><span class="badge ${statusMeta.badgeClass}">${html(statusMeta.label)}</span></span>
       <span class="cand-actions" role="cell"><a class="btn btn-soft btn-sm" href="${candidateHref(c)}">查看<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 18l6-6-6-6"/></svg></a></span>
     </div>
     <div class="ai-expand${open ? ' is-open' : ''}" data-expand="${c.id}" role="region" tabindex="-1" aria-label="${html(c.name || '候选人')} 的 AI 评语"${open ? '' : ' inert'}>
@@ -1970,6 +2048,9 @@
       const selected = candidateState().selected.has(id);
       const lifecycle = c.lifecycle_status || 'new';
       const guard = c.guard_status || 'active';
+      const normalizedGuard = String(guard || '').toLowerCase();
+      const guardLabel = normalizedGuard === 'active' ? '正常跟进' : statusLabel(guard);
+      const guardBadge = normalizedGuard === 'active' ? 'badge-success' : 'badge-warning';
       const slot = c.plan_slot_type ? `${c.plan_slot_type === 'followup' ? '复聊' : '打招呼'} ${formatPlanMinute(c.plan_slot_start_minute)}-${formatPlanMinute(c.plan_slot_end_minute)}` : '—';
       return `<tr data-id="${html(id)}">
         <td><label class="checkbox"><input type="checkbox" class="row-check" data-id="${html(id)}" ${selected ? 'checked' : ''} aria-label="选择 ${html(c.name || '候选人')}" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg></span></label></td>
@@ -1986,7 +2067,7 @@
         <td>${formatDate(c.last_activity_at || c.last_inbound_at || c.last_outbound_at)}</td>
         <td>${formatDate(c.resume_received_at)}</td>
         <td>${Number(c.resume_request_count || 0)}</td>
-        <td><span class="badge ${guard === 'active' ? 'badge-success' : 'badge-warning'}">${html(guard === 'active' ? '正常跟进' : statusLabel(guard))}</span></td>
+        <td><span class="badge ${guardBadge}">${html(guardLabel)}</span></td>
         <td>${html(candidateSourceLabel(c))}</td>
         <td>${html(candidateRecentStatus(c))}</td>
         <td>${html(slot)}</td>
@@ -2022,13 +2103,14 @@
     const allForJob = state.items
       .filter((c) => state.jobKey === 'all' || c.job_key === state.jobKey)
       .filter((c) => candidateMatchesKeyword(c, state.keyword));
-    const counts = { all: allForJob.length, today: 0, replied: 0, resume: 0, phone: 0, wechat: 0 };
+    const counts = { all: allForJob.length, today: 0, replied: 0, resume: 0, phone: 0, wechat: 0, unfit: 0 };
     allForJob.forEach((c) => {
       if (candidateTouchedToday(c)) counts.today += 1;
       if (candidateHasReply(c)) counts.replied += 1;
       if (candidateHasResume(c)) counts.resume += 1;
       if (candidateHasPhone(c)) counts.phone += 1;
       if (candidateHasWechat(c)) counts.wechat += 1;
+      if (candidateIsUnfit(c)) counts.unfit += 1;
     });
     $$('.lifecycle button[data-stage]').forEach((button) => {
       const stage = button.getAttribute('data-stage') || 'all';

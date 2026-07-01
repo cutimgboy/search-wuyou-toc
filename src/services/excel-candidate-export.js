@@ -8,6 +8,7 @@ const LIFECYCLE_LABEL = {
   contacted: '已沟通',
   responded: '已回复',
   resume_requested: '已索简历',
+  skipped: '已跳过',
   resume_received: '已收简历',
   resume_downloaded: '已下载简历'
 };
@@ -29,6 +30,7 @@ const NEXT_STEP_LABEL = {
   resumeKeyword: 'C 层简历规则',
   aiFilter: 'D 层 AI 精筛',
   unfitGeneric: '已标不合适',
+  skipped: '不合适，已跳过',
   inbound: '候选人来信',
   followup: 'Plan 复聊',
   resumeStage: '简历到手 → C/D',
@@ -150,6 +152,23 @@ function formatUnfitReason(value) {
   return humanizeReasonList(text);
 }
 
+function formatSkippedReason(meta) {
+  const skippedReason = meta?.skipped?.reason
+    || meta?.skipReason
+    || meta?.decisionReason
+    || meta?.reasoning
+    || meta?.reason
+    || '';
+  const reason = String(skippedReason || '').trim();
+  if (reason) {
+    const isMachineReason = /[a-z]+_[a-z_]+/i.test(reason);
+    return `不合适，已跳过：${isMachineReason ? (humanizeReasonList(reason) || reason) : reason}`;
+  }
+  const redFlags = Array.isArray(meta?.facts?.redFlags) ? meta.facts.redFlags : [];
+  const flagText = redFlags.map((item) => String(item || '').trim()).filter(Boolean).join('、');
+  return flagText ? `不合适，已跳过：${flagText}` : '';
+}
+
 function formatMetadataUnfitReason(meta) {
   const filterReasons = meta?.filterGate?.reasons;
   if (Array.isArray(filterReasons) && filterReasons.length) {
@@ -195,6 +214,9 @@ function formatNextStep(record) {
   if ((record.guard_status || 'active') === 'unsuitable') {
     const reason = formatUnfitReason(record.notes) || formatMetadataUnfitReason(meta);
     if (reason) return reason;
+  }
+  if (String(record.lifecycle_status || '') === 'skipped') {
+    return formatSkippedReason(meta) || NEXT_STEP_LABEL.skipped;
   }
   const key = deriveNextStepKey(record, meta);
   return NEXT_STEP_LABEL[key] || '';

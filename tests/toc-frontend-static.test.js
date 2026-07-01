@@ -271,7 +271,8 @@ test('TOC candidates real hydrator mirrors prototype row grouping, AI expansion,
   assert.match(candidatesSection, /其余候选人/);
   assert.match(candidatesSection, /renderCandidateRowsWithGroups\(pageItems, rows\)/);
 
-  assert.match(candidatesSection, /class="cand-row\$\{tier === 'A' \? ' is-tier-a' : ''\}\$\{candidateState\(\)\.selected\.has\(String\(c\.id\)\) \? ' is-selected' : ''\}/);
+  assert.match(candidatesSection, /class="cand-row\$\{tier === 'A' \? ' is-tier-a' : ''\}\$\{selected \? ' is-selected' : ''\}/);
+  assert.match(candidatesSection, /\$\{statusMeta\.isAttention \? ' is-unsuitable' : ''\}/);
   assert.match(candidatesSection, /state\.mode === 'data'/);
   assert.match(candidatesSection, /#data-mode-toggle/);
   assert.doesNotMatch(candidatesSection, /class="card cand-card card-hover/);
@@ -307,16 +308,34 @@ test('TOC candidate list AI expansion uses real AI metadata instead of internal 
   assert.doesNotMatch(rowSection, /最近状态:\$\{html\(c\.notes \|\| c\.resume_state \|\| c\.lifecycle_status/);
 });
 
-test('TOC candidate data table localizes unsuitable guard and recommend filter reasons', () => {
+test('TOC candidate list and data table localize unsuitable guard and recommend filter reasons', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const candidatesPage = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/candidates.html'), 'utf8');
   const statusSection = apiScript.slice(apiScript.indexOf('function statusLabel'), apiScript.indexOf('function resumeStateLabel'));
   const noteSection = apiScript.slice(apiScript.indexOf('function humanizeCandidateNote'), apiScript.indexOf('function candidateSourceLabel'));
+  const rowSection = apiScript.slice(apiScript.indexOf('function renderCandidateRow'), apiScript.indexOf('function renderContactCell'));
+  const dataTableSection = apiScript.slice(apiScript.indexOf('function renderCandidateDataTable'), apiScript.indexOf('function formatPlanMinute'));
   const reasonSection = apiScript.slice(apiScript.indexOf('function humanizeRunReason'), apiScript.indexOf('function firstText'));
 
   assert.ok(statusSection.includes("unsuitable: '不合适'"));
   assert.ok(noteSection.includes('B 层推荐筛选'));
   assert.ok(noteSection.includes('humanizeRunReason(recommend[1])'));
   assert.ok(noteSection.includes('candidateRecentStatus(candidate)'));
+  assert.ok(noteSection.includes('candidateSkippedReason(candidate)'));
+  assert.ok(noteSection.includes('candidateMetadataUnfitReason(candidate)'));
+  assert.ok(noteSection.includes('candidateInlineStatusReason(candidate)'));
+  assert.ok(noteSection.includes('candidateRowStatusMeta(candidate, lifecycle)'));
+  assert.ok(noteSection.includes('workflow?.skipped?.reason'));
+  assert.ok(noteSection.includes('filterGate?.reasons'));
+  assert.ok(noteSection.includes('不合适，已跳过'));
+  assert.ok(noteSection.includes("label: '不合适'"));
+  assert.ok(rowSection.includes('cand-unfit-reason'));
+  assert.ok(rowSection.includes('is-unsuitable'));
+  assert.ok(dataTableSection.includes("const normalizedGuard = String(guard || '').toLowerCase();"));
+  assert.ok(dataTableSection.includes("const guardLabel = normalizedGuard === 'active' ? '正常跟进' : statusLabel(guard);"));
+  assert.doesNotMatch(dataTableSection, /guardLabel = skipped \? '已跳过'/);
+  assert.ok(candidatesPage.includes('.cand-row.is-unsuitable'));
+  assert.ok(candidatesPage.includes('.cand-unfit-reason'));
   assert.ok(reasonSection.includes("city_mismatch: '期望城市不匹配'"));
   assert.ok(reasonSection.includes('推荐筛选不匹配'));
 });
@@ -350,7 +369,7 @@ test('TOC candidates page ships prototype-aligned pagination and cross-page bulk
   assert.match(candidates, /id="bulk-allhint"/);
 });
 
-test('TOC candidates toolbar has search and only the requested milestone filters', () => {
+test('TOC candidates toolbar has search, milestone filters, and an unfit shortcut', () => {
   const candidates = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/candidates.html'), 'utf8');
   const toolbar = candidates.slice(candidates.indexOf('<div class="cand-toolbar">'), candidates.indexOf('<div class="toolbar-right">'));
 
@@ -362,8 +381,10 @@ test('TOC candidates toolbar has search and only the requested milestone filters
   assert.match(toolbar, /data-stage="resume"[\s\S]*收到简历/);
   assert.match(toolbar, /data-stage="phone"[\s\S]*已交换手机/);
   assert.match(toolbar, /data-stage="wechat"[\s\S]*已交换微信/);
+  assert.match(toolbar, /data-stage="unfit"[\s\S]*不合适 \/ 跳过/);
   assert.ok(toolbar.indexOf('data-stage="all"') < toolbar.indexOf('data-stage="today"'));
   assert.ok(toolbar.indexOf('data-stage="today"') < toolbar.indexOf('data-stage="replied"'));
+  assert.ok(toolbar.indexOf('data-stage="wechat"') < toolbar.indexOf('data-stage="unfit"'));
   assert.doesNotMatch(toolbar, /data-stage="contacted"|已联系/);
   assert.doesNotMatch(toolbar, /data-stage="requested"|要了简历/);
   assert.doesNotMatch(toolbar, /data-stage="received"|已收到/);
@@ -432,11 +453,14 @@ test('TOC candidates hydrator filters phone and wechat only when actual values a
   assert.match(candidatesSection, /function candidateTouchedToday/);
   assert.match(candidatesSection, /function shanghaiDateKey/);
   assert.match(candidatesSection, /last_outbound_at, candidate\.last_inbound_at/);
+  assert.match(candidatesSection, /function candidateIsUnfit/);
   assert.match(candidatesSection, /function candidateMatchesStage/);
   assert.match(candidatesSection, /stage === 'today'/);
   assert.match(candidatesSection, /stage === 'phone'/);
   assert.match(candidatesSection, /stage === 'wechat'/);
+  assert.match(candidatesSection, /stage === 'unfit'/);
   assert.match(candidatesSection, /counts\.today/);
+  assert.match(candidatesSection, /counts\.unfit/);
   assert.match(candidatesSection, /function candidateSearchText/);
   assert.match(candidatesSection, /candidateMatchesKeyword\(c, state\.keyword\)/);
   assert.match(candidatesSection, /#candidate-search/);

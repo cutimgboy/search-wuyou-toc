@@ -178,6 +178,27 @@ test('SQLite current_timestamp values export in Shanghai time', async () => {
   assert.equal(firstDataRow[15], '2026/5/18 01:00:00');
 });
 
+test('skipped candidates export skip reason from workflow metadata', async () => {
+  const record = {
+    ...SAMPLE_RECORD,
+    lifecycle_status: 'skipped',
+    guard_status: 'active',
+    workflow_metadata: JSON.stringify({
+      skipped: { reason: '候选人期望岗位为烘焙相关岗位，与本次招聘的普工岗位职能方向完全不匹配' },
+      reasoning: 'fallback reason'
+    })
+  };
+  const buffer = await buildCandidateExportWorkbook({
+    records: [record],
+    includeHrName: false,
+    timezone: 'Asia/Shanghai'
+  });
+  const { firstDataRow } = await readWorkbook(buffer);
+  assert.equal(firstDataRow[8], '已跳过');
+  assert.equal(firstDataRow[17], '正常');
+  assert.equal(firstDataRow[19], '不合适，已跳过：候选人期望岗位为烘焙相关岗位，与本次招聘的普工岗位职能方向完全不匹配');
+});
+
 test('unsuitable recommend_filter reasons are exported as Chinese labels', async () => {
   const record = {
     ...SAMPLE_RECORD,

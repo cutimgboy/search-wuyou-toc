@@ -76,6 +76,7 @@
     .lifecycle button[data-stage="resume"]  .stage-dot { background: var(--success); }
     .lifecycle button[data-stage="phone"]   .stage-dot { background: var(--warn); }
     .lifecycle button[data-stage="wechat"]  .stage-dot { background: var(--accent-strong); }
+    .lifecycle button[data-stage="unfit"]   .stage-dot { background: var(--warn-fill); }
     .lifecycle button .seg-count {
       font-size: var(--text-2xs); color: var(--muted); font-variant-numeric: tabular-nums;
       min-width: 14px; text-align: right;
@@ -154,6 +155,9 @@
     .cand-row.is-tier-a { border-left-color: var(--tier-a-fg); background: color-mix(in srgb, var(--tier-a-bg) 18%, var(--surface)); }
     .cand-row.is-tier-a:hover { background: color-mix(in srgb, var(--tier-a-bg) 26%, var(--surface)); }
     .cand-row.is-tier-a.is-selected { background: var(--accent-weak); }
+    .cand-row.is-unsuitable { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn-weak) 42%, var(--surface)); }
+    .cand-row.is-unsuitable:hover { background: color-mix(in srgb, var(--warn-weak) 62%, var(--surface)); }
+    .cand-row.is-unsuitable.is-selected { background: var(--accent-weak); }
 
     /* 分组 micro 标:A 级『可优先跟进』与『其余候选人』之间的一条轻分隔 */
     .group-label {
@@ -182,6 +186,17 @@
     .cand-name-line .cand-job-inline .sep { color: var(--meta); padding: 0 4px; }
     .cand-attrs { font-size: var(--text-xs); color: var(--muted); }
     .cand-attrs .dot-sep { color: var(--meta); padding: 0 4px; }
+    .cand-unfit-reason {
+      display: block;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: var(--text-xs);
+      line-height: var(--leading-snug);
+      color: var(--warn);
+    }
+    .cand-unfit-reason-label { font-weight: var(--weight-emphasis); color: var(--warn); }
 
     /* AI 评级 — tier 徽章 + 点击展开(对齐后端真实产出:tier A/B/C + reason + facts,无 0–100 数值分) */
     .ai-cell { display: flex; align-items: center; gap: var(--space-2); min-width: 0; cursor: pointer; user-select: none; }
@@ -475,6 +490,7 @@
           <button type="button" role="tab" data-stage="resume" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>收到简历 <span class="seg-count">0</span></button>
           <button type="button" role="tab" data-stage="phone" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>已交换手机 <span class="seg-count">0</span></button>
           <button type="button" role="tab" data-stage="wechat" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>已交换微信 <span class="seg-count">0</span></button>
+          <button type="button" role="tab" data-stage="unfit" aria-selected="false"><span class="stage-dot" aria-hidden="true"></span>不合适 / 跳过 <span class="seg-count">0</span></button>
         </div>
 
         <div class="toolbar-right">
