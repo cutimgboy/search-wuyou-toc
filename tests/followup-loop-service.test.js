@@ -4300,3 +4300,36 @@ test('evaluateRecommendFilters: 多城分隔符 、 / , ， 均支持', () => {
     assert.ok(!gate.reasons.includes('city_mismatch'), `should pass: ${raw}`);
   }
 });
+
+// 活跃度衰减误杀防回归 —— 复现「非富即贵」事故形态:候选人首次打招呼时“刚刚活跃”
+// 通过,隔天回消息掉到“今日活跃”,岗位 recommend_filters.activity=“刚刚活跃”。
+test('evaluateRecommendFilters: 默认把活跃度当确定性淘汰(rechat 原行为不变)', () => {
+  const gate = evaluateRecommendFilters(
+    { activity: '刚刚活跃' },
+    { name: '非富即贵', activeTime: '今日活跃' }
+  );
+  assert.equal(gate.definitiveMismatch, true);
+  assert.ok(gate.reasons.includes('activity_mismatch'));
+});
+
+test('evaluateRecommendFilters: treatActivityAsDefinitive=false → 活跃度衰减不再淘汰(复聊回复路径根治)', () => {
+  const gate = evaluateRecommendFilters(
+    { activity: '刚刚活跃' },
+    { name: '非富即贵', activeTime: '今日活跃' },
+    { treatActivityAsDefinitive: false }
+  );
+  assert.equal(gate.definitiveMismatch, false);
+  assert.ok(!gate.reasons.includes('activity_mismatch'));
+});
+
+test('evaluateRecommendFilters: 关活跃度淘汰后,稳定硬信号仍生效(防误关过头)', () => {
+  // 年龄超上限属稳定信号,即便关掉活跃度淘汰也应照常判 unfit。
+  const gate = evaluateRecommendFilters(
+    { activity: '刚刚活跃', ageMax: 30 },
+    { name: '非富即贵', activeTime: '今日活跃', age: '34岁' },
+    { treatActivityAsDefinitive: false }
+  );
+  assert.equal(gate.definitiveMismatch, true);
+  assert.ok(gate.reasons.includes('age_max_mismatch'));
+  assert.ok(!gate.reasons.includes('activity_mismatch'));
+});

@@ -1099,10 +1099,14 @@ class FollowupLoopService {
       }) || candidateId;
     }
 
-    // Step 5a: B 层(recommend_filters)匹配度 gate —— 与 C/D 行为对齐:命中即点不合适
+    // Step 5a: B 层(recommend_filters)匹配度 gate —— 与 C/D 行为对齐:命中即点不合适。
+    // 候选人主动回未读消息的路径:活跃度(activity)是随时间衰减的易变信号,不作为淘汰
+    // 理由(否则第一次来时“刚刚活跃”通过、隔天回消息掉到“今日活跃”会被反悔式点不合适)。
+    // 活跃度筛选在寻源打招呼阶段已执行;性别/年龄/学历/城市/薪资等稳定硬信号仍生效。
     const filterGate = evaluateRecommendFilters(
       jobContext.recommendFilters,
-      hasResumePanelContent(resumePanel) ? resumePanel : null
+      hasResumePanelContent(resumePanel) ? resumePanel : null,
+      { treatActivityAsDefinitive: false }
     );
     if (filterGate.definitiveMismatch) {
       candidateId = await this.#persistFollowupCandidateProfile({

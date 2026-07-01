@@ -418,7 +418,12 @@ function hasResumePanelContent(resumePanel) {
   );
 }
 
-function evaluateRecommendFilters(filters, resumePanel) {
+// treatActivityAsDefinitive:活跃度(activeTime)是随时间衰减的易变信号 —— 候选人首次打
+// 招呼时“刚刚活跃”,隔天回消息自然掉到“今日活跃”。寻源打招呼阶段的活跃度门槛已由
+// source-loop-list-prefilter 执行完毕;复聊回复路径(对方主动回你、且命中即点 BOSS“不
+// 合适”)不应再拿活跃度反悔式淘汰。故该路径传 false,把 activity 排除出确定性淘汰理由;
+// rechat 主动捞旧会话(只 skip 不发拒信)保持默认 true。
+function evaluateRecommendFilters(filters, resumePanel, { treatActivityAsDefinitive = true } = {}) {
   if (!filters || typeof filters !== 'object') {
     return { definitiveMismatch: false, reasons: [], unsupportedFilters: [] };
   }
@@ -452,7 +457,9 @@ function evaluateRecommendFilters(filters, resumePanel) {
   }
 
   const activityFilter = normalizeString(filters.activity);
-  if (activityFilter && profile.activeTime && !matchesActivityFilter(profile.activeTime, activityFilter)) {
+  if (treatActivityAsDefinitive
+      && activityFilter && profile.activeTime
+      && !matchesActivityFilter(profile.activeTime, activityFilter)) {
     reasons.push('activity_mismatch');
   }
 
