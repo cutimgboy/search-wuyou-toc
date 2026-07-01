@@ -4347,6 +4347,7 @@
     followup_loop_unread_filtered: ['处理新回复', '已按未读过滤会话', 'info'],
     followup_checkpoint: ['处理新回复', '处理进行中', 'info'],
     followup_filter_unfit: ['处理新回复', '筛选不合适，已标记', 'skip'],
+    followup_filter_unfit_skipped_in_conversation: ['处理新回复', '已建立会话，跳过初筛不合适', 'info'],
     followup_request_resume_blocked: ['处理新回复', '要简历被额度限制', 'skip'],
     followup_skipped_no_engagement: ['处理新回复', '对方还没互动，先不打扰', 'skip'],
     followup_skipped_nothing_to_do: ['处理新回复', '没有需要做的动作', 'skip'],
@@ -4439,7 +4440,7 @@
     // 复聊/消红点事件:rechat_* 与 inbox_drain 翻成人话。必须 early return —— 否则下方
     // key.includes('resume')/'skip'/'candidate' 泛化分支会吞掉它们。(candidate_evaluated/
     // candidate_skipped 非 rechat_ 前缀,仍由 candidate 泛化分支处理为「发现候选人」,符合预期。)
-    if (key.includes('followup_filter_unfit')) {
+    if (key === 'followup_filter_unfit') {
       stage = '处理新回复';
       title = '筛选不合适，已标记';
       kind = 'skip';

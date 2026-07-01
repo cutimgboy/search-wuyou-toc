@@ -1537,6 +1537,19 @@ test('TOC logs timeline shows followup filter-unfit reasons from B-layer payload
 
 
 
+test('TOC logs timeline does not label followup filter guard-skip as marked unsuitable', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const formatterSection = apiScript.slice(apiScript.indexOf('function formatRunEventForTimeline'), apiScript.indexOf('async function hydrateLogs'));
+
+  assert.ok(
+    apiScript.includes("followup_filter_unfit_skipped_in_conversation: ['处理新回复', '已建立会话，跳过初筛不合适', 'info']"),
+    'guard-skip event should have its own exact readable label'
+  );
+  assert.ok(formatterSection.includes("if (key === 'followup_filter_unfit')"), 'marked-unfit fallback must only match the exact event');
+  assert.doesNotMatch(formatterSection, /key\.includes\('followup_filter_unfit'\)/, 'guard-skip event must not be swallowed by substring matching');
+});
+
+
 test('TOC logs timeline does not label push-skip events as unsuitable candidate skips', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const formatterSection = apiScript.slice(apiScript.indexOf('function formatRunEventForTimeline'), apiScript.indexOf('async function hydrateLogs'));
