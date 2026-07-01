@@ -17,6 +17,8 @@ const SAMPLE_RECORD = {
   lifecycle_status: 'responded',
   phone: '138****8001',
   wechat: 'zhangsan01',
+  phone_collected_at: '2026-05-18T02:00:00.000Z',
+  wechat_collected_at: '2026-05-18T03:00:00.000Z',
   created_at: '2026-05-18T01:32:00.000Z',
   last_activity_at: '2026-05-20T06:21:00.000Z',
   resume_received_at: '2026-05-19T08:45:00.000Z',
@@ -96,17 +98,19 @@ test('null / undefined / missing fields render as empty string (not "-" / "null"
   assert.ok(isEmpty(row.getCell(6).value));
   assert.ok(isEmpty(row.getCell(7).value));
   assert.ok(isEmpty(row.getCell(8).value));
-  // phone (col 10), wechat (col 11)
+  // phone (col 10), wechat (col 11), collected times (col 12/13)
   assert.ok(isEmpty(row.getCell(10).value));
   assert.ok(isEmpty(row.getCell(11).value));
-  // 入库时间 (col 12), 最近互动 (col 13), 获得简历 (col 14)
   assert.ok(isEmpty(row.getCell(12).value));
   assert.ok(isEmpty(row.getCell(13).value));
+  // 入库时间 (col 14), 最近互动 (col 15), 获得简历 (col 16)
   assert.ok(isEmpty(row.getCell(14).value));
-  // 来源时段 (col 19)
-  assert.ok(isEmpty(row.getCell(19).value));
+  assert.ok(isEmpty(row.getCell(15).value));
+  assert.ok(isEmpty(row.getCell(16).value));
+  // 来源时段 (col 21)
+  assert.ok(isEmpty(row.getCell(21).value));
   // resume_request_count = 0 stays as 0, not blank
-  assert.equal(row.getCell(15).value, 0);
+  assert.equal(row.getCell(17).value, 0);
 });
 
 test('empty records array produces a workbook with only the header row', async () => {
@@ -140,6 +144,8 @@ test('data row carries every visible field intact and in order', async () => {
     '已回复',                       // lifecycle_status localized (matches list page)
     '138****8001',
     'zhangsan01',
+    '2026/5/18 10:00:00',           // phone_collected_at
+    '2026/5/18 11:00:00',           // wechat_collected_at
     '2026/5/18 09:32:00',           // created_at in Asia/Shanghai, toLocaleString('zh-CN') format
     '2026/5/20 14:21:00',           // last_activity_at
     '2026/5/19 16:45:00',           // resume_received_at
@@ -149,6 +155,27 @@ test('data row carries every visible field intact and in order', async () => {
     'Plan 调度',                    // next_step derivation for responded
     '打招呼 08:00-10:00'            // source_slot: typeLabel + minutes range
   ]);
+});
+
+test('SQLite current_timestamp values export in Shanghai time', async () => {
+  const buffer = await buildCandidateExportWorkbook({
+    records: [{
+      ...SAMPLE_RECORD,
+      phone_collected_at: '2026-05-17 16:10:00',
+      wechat_collected_at: '2026-05-17 16:20:00',
+      created_at: '2026-05-17 16:30:00',
+      last_activity_at: '2026-05-17 16:45:00',
+      resume_received_at: '2026-05-17 17:00:00'
+    }],
+    includeHrName: false,
+    timezone: 'Asia/Shanghai'
+  });
+  const { firstDataRow } = await readWorkbook(buffer);
+  assert.equal(firstDataRow[11], '2026/5/18 00:10:00');
+  assert.equal(firstDataRow[12], '2026/5/18 00:20:00');
+  assert.equal(firstDataRow[13], '2026/5/18 00:30:00');
+  assert.equal(firstDataRow[14], '2026/5/18 00:45:00');
+  assert.equal(firstDataRow[15], '2026/5/18 01:00:00');
 });
 
 test('unsuitable recommend_filter reasons are exported as Chinese labels', async () => {
@@ -164,8 +191,8 @@ test('unsuitable recommend_filter reasons are exported as Chinese labels', async
     timezone: 'Asia/Shanghai'
   });
   const { firstDataRow } = await readWorkbook(buffer);
-  assert.equal(firstDataRow[15], '不合适');
-  assert.equal(firstDataRow[17], 'B 层推荐筛选：年龄高于筛选上限、学历不匹配、期望城市不匹配');
+  assert.equal(firstDataRow[17], '不合适');
+  assert.equal(firstDataRow[19], 'B 层推荐筛选：年龄高于筛选上限、学历不匹配、期望城市不匹配');
 });
 
 test('unsuitable recommend_filter reasons fall back to workflow metadata when notes are empty', async () => {
@@ -181,10 +208,10 @@ test('unsuitable recommend_filter reasons fall back to workflow metadata when no
     timezone: 'Asia/Shanghai'
   });
   const { firstDataRow } = await readWorkbook(buffer);
-  assert.equal(firstDataRow[17], 'B 层推荐筛选：学历不匹配、期望城市不匹配');
+  assert.equal(firstDataRow[19], 'B 层推荐筛选：学历不匹配、期望城市不匹配');
 });
 
-test('header row matches list-page column order (non-admin)', async () => {
+test('header row includes contact collection times (non-admin)', async () => {
   const buffer = await buildCandidateExportWorkbook({
     records: [SAMPLE_RECORD],
     includeHrName: false,
@@ -203,6 +230,8 @@ test('header row matches list-page column order (non-admin)', async () => {
     '流程阶段',
     '电话',
     '微信',
+    '获得手机号时间',
+    '获得微信时间',
     '入库时间',
     '最近互动时间',
     '获得简历时间',

@@ -64,6 +64,8 @@ function buildColumns(includeHrName) {
     { header: '流程阶段', key: 'lifecycle_status' },
     { header: '电话', key: 'phone' },
     { header: '微信', key: 'wechat' },
+    { header: '获得手机号时间', key: 'phone_collected_at' },
+    { header: '获得微信时间', key: 'wechat_collected_at' },
     { header: '入库时间', key: 'created_at' },
     { header: '最近互动时间', key: 'last_activity_at' },
     { header: '获得简历时间', key: 'resume_received_at' },
@@ -79,9 +81,18 @@ function buildColumns(includeHrName) {
   return cols;
 }
 
+function normalizeDateInput(value) {
+  if (typeof value !== 'string') return value;
+  const input = value.trim();
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(input)) {
+    return input.replace(' ', 'T') + 'Z';
+  }
+  return value;
+}
+
 function formatDateTime(value, timezone) {
   if (value === null || value === undefined || value === '') return '';
-  const d = new Date(value);
+  const d = new Date(normalizeDateInput(value));
   if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleString('zh-CN', { hour12: false, timeZone: timezone });
 }
@@ -224,6 +235,8 @@ function recordToRow(record, includeHrName, timezone) {
     lifecycle_status: formatLifecycle(record.lifecycle_status),
     phone: plain(record.phone),
     wechat: plain(record.wechat),
+    phone_collected_at: formatDateTime(record.phone_collected_at, timezone),
+    wechat_collected_at: formatDateTime(record.wechat_collected_at, timezone),
     created_at: formatDateTime(record.created_at, timezone),
     last_activity_at: formatDateTime(record.last_activity_at, timezone),
     resume_received_at: formatDateTime(record.resume_received_at, timezone),

@@ -206,8 +206,18 @@ const LAST_ACTIVITY_SQLITE_EXPR = `case
   else jc.updated_at
 end`;
 
+function sqliteDateTimeExpr(expr) {
+  return `datetime(${expr})`;
+}
+
+function sqliteShanghaiDateExpr(expr) {
+  return `date(${expr}, '+8 hours')`;
+}
+
 module.exports = {
   LAST_ACTIVITY_SQLITE_EXPR,
+  sqliteDateTimeExpr,
+  sqliteShanghaiDateExpr,
   dateOnly,
   minuteOfDay,
   safeJson,

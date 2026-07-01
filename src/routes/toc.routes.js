@@ -27,7 +27,7 @@ const { createResolveBossAccountForHr, DEFAULT_BOSS_ACCOUNT_ID } = require('./_s
 const { allocateBrowserInstanceForAccount } = require('../services/browser-instance-allocator');
 const { cdpFetch: defaultCdpFetch } = require('../services/cdp-fetch');
 const { BossCdpClient } = require('../services/boss-cdp-client');
-const { safeJson, LAST_ACTIVITY_SQLITE_EXPR } = require('../services/toc-automation/helpers');
+const { safeJson, LAST_ACTIVITY_SQLITE_EXPR, sqliteDateTimeExpr } = require('../services/toc-automation/helpers');
 
 // --- group-private / cross-group helpers (inlined verbatim from app.js) ---
 
@@ -663,7 +663,7 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
            from job_candidates jc
            join jobs j on j.id = jc.job_id
           where j.boss_account_id = $1
-          order by ${LAST_ACTIVITY_SQLITE_EXPR} desc, jc.id desc
+          order by ${sqliteDateTimeExpr(LAST_ACTIVITY_SQLITE_EXPR)} desc, jc.id desc
           limit 5001`,
         [bossAccountId]
       );
@@ -717,7 +717,7 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
              from job_candidates jc
              join jobs j on j.id = jc.job_id
             where j.boss_account_id = $1
-            order by ${LAST_ACTIVITY_SQLITE_EXPR} desc, jc.id desc
+            order by ${sqliteDateTimeExpr(LAST_ACTIVITY_SQLITE_EXPR)} desc, jc.id desc
             limit 5001`,
           [bossAccountId]
         );

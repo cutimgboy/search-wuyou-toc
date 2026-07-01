@@ -1107,6 +1107,18 @@ test('TOC app renders SQLite UTC timestamps in Shanghai time', () => {
 
   assert.equal(context.formatDate('2026-06-10 01:05:00'), '06/10 09:05');
   assert.equal(context.formatDate('2026-06-10T01:05:00.000Z'), '06/10 09:05');
+
+  const normalizeSection = apiScript.slice(
+    apiScript.indexOf('function normalizeDisplayDateInput'),
+    apiScript.indexOf('function formatDate')
+  );
+  const shanghaiDateSection = apiScript.slice(
+    apiScript.indexOf('function shanghaiDateKey'),
+    apiScript.indexOf('function candidateTouchedToday')
+  );
+  const dateKeyContext = { Intl, Date, Number, String };
+  vm.runInNewContext(`${normalizeSection};${shanghaiDateSection}; this.shanghaiDateKey = shanghaiDateKey;`, dateKeyContext);
+  assert.equal(dateKeyContext.shanghaiDateKey('2026-06-09 16:30:00'), '2026-06-10');
 });
 
 test('TOC home report hydrates only the current local date', () => {

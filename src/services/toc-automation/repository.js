@@ -1,4 +1,4 @@
-const { safeJson } = require('./helpers');
+const { safeJson, sqliteShanghaiDateExpr } = require('./helpers');
 
 function sqliteDateTime(value) {
   const date = value instanceof Date ? value : new Date(value);
@@ -287,7 +287,7 @@ class TocAutomationRepository {
   // 控量真值改读 candidate_actions 这张幂等流水账,而非易被并发覆盖/丢段而低估的 snapshot
   // 段累加(根因见架构评审)。job_candidates 对 (job_id, person_id) 唯一,故 count(*) 即 distinct
   // 候选人数,无需额外去重,且不依赖任何 payload 字段(规避 bossEncryptGeekId 半数为空的隐患)。
-  // 日期口径与首页"已替你打招呼"(candidate-service #getDailyReportStatsSqlite)一致:date(created_at)=date(runDate)。
+  // 日期口径与首页"已替你打招呼"(candidate-service #getDailyReportStatsSqlite)一致:按上海自然日统计。
   async ledgerGreetCountForJob(jobId, runDate) {
     if (!jobId || !runDate) return 0;
     const result = await this.pool.query(
@@ -296,7 +296,7 @@ class TocAutomationRepository {
          join job_candidates jc on jc.id = ca.job_candidate_id
         where ca.action_type = 'greet_sent'
           and jc.job_id = $1
-          and date(ca.created_at) = date($2)`,
+          and ${sqliteShanghaiDateExpr('ca.created_at')} = date($2)`,
       [jobId, runDate]
     );
     return Number(result.rows[0]?.n || 0);
@@ -310,7 +310,7 @@ class TocAutomationRepository {
          from candidate_actions ca
          join job_candidates jc on jc.id = ca.job_candidate_id
         where ca.action_type = 'greet_sent'
-          and date(ca.created_at) = date($2)
+          and ${sqliteShanghaiDateExpr('ca.created_at')} = date($2)
           and jc.job_id in (
             select psj.job_id
               from plan_slot_jobs psj

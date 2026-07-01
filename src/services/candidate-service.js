@@ -1,5 +1,9 @@
 const { DEFAULT_BOSS_ACCOUNT_ID } = require('../routes/_shared/resolve-boss-account');
-const { LAST_ACTIVITY_SQLITE_EXPR } = require('./toc-automation/helpers');
+const {
+  LAST_ACTIVITY_SQLITE_EXPR,
+  sqliteDateTimeExpr,
+  sqliteShanghaiDateExpr
+} = require('./toc-automation/helpers');
 
 const LAST_ACTIVITY_SQL_EXPR = `case
   when jc.last_inbound_at is not null
@@ -51,30 +55,30 @@ class CandidateService {
            join jobs j on j.id = jc.job_id
            where ca.action_type = 'greet_sent'
              and j.boss_account_id = $2
-             and date(ca.created_at) = date($1)) as greeted,
+             and ${sqliteShanghaiDateExpr('ca.created_at')} = date($1)) as greeted,
           (select count(*)
            from candidate_attachments cat
            join job_candidates jc on jc.id = cat.job_candidate_id
            join jobs j on j.id = jc.job_id
            where cat.status = 'downloaded'
              and j.boss_account_id = $2
-             and date(cat.downloaded_at) = date($1)) as resumes,
+             and ${sqliteShanghaiDateExpr('cat.downloaded_at')} = date($1)) as resumes,
           (select count(*)
            from job_candidates jc
            join jobs j on j.id = jc.job_id
            where j.boss_account_id = $2
-             and date(jc.created_at) = date($1)) as new_candidates,
+             and ${sqliteShanghaiDateExpr('jc.created_at')} = date($1)) as new_candidates,
           (select count(*)
            from job_candidates jc
            join jobs j on j.id = jc.job_id
            where j.boss_account_id = $2
-             and date(jc.created_at) = date($1)
+             and ${sqliteShanghaiDateExpr('jc.created_at')} = date($1)
              and jc.lifecycle_status in ('responded', 'resume_requested', 'resume_received', 'resume_downloaded')) as responded,
           (select count(*)
            from job_candidates jc
            join jobs j on j.id = jc.job_id
            where j.boss_account_id = $2
-             and date(jc.created_at) = date($1)
+             and ${sqliteShanghaiDateExpr('jc.created_at')} = date($1)
              and jc.lifecycle_status not in ('responded', 'resume_requested', 'resume_received', 'resume_downloaded')) as needs_followup
       `,
       [date, bossAccountId]
@@ -136,6 +140,8 @@ class CandidateService {
           p.city,
           p.phone,
           p.wechat,
+          p.phone_collected_at,
+          p.wechat_collected_at,
           p.education,
           p.experience,
           p.school,
@@ -169,7 +175,7 @@ class CandidateService {
         left join plan_slots ps on ps.id = psr.slot_id
         where jc.id in (${placeholders})
           and j.boss_account_id = $${normalizedCandidateIds.length + 1}
-        order by ${LAST_ACTIVITY_SQLITE_EXPR} desc, jc.id desc
+        order by ${sqliteDateTimeExpr(LAST_ACTIVITY_SQLITE_EXPR)} desc, jc.id desc
       `,
       [...normalizedCandidateIds, bossAccountId]
     );
@@ -306,7 +312,7 @@ class CandidateService {
         left join plan_slot_runs psr on psr.id = sr.plan_slot_run_id
         left join plan_slots ps on ps.id = psr.slot_id
         ${whereClause}
-        order by ${LAST_ACTIVITY_SQLITE_EXPR} desc, jc.id desc
+        order by ${sqliteDateTimeExpr(LAST_ACTIVITY_SQLITE_EXPR)} desc, jc.id desc
         limit $${values.length + 1}
         offset $${values.length + 2}
       `,
@@ -559,11 +565,11 @@ function buildCandidateListWhereSqlite({
     const dateExpr = dateExpressions[dateField] || LAST_ACTIVITY_SQLITE_EXPR;
     if (dateFrom) {
       values.push(dateFrom);
-      conditions.push(`date(${dateExpr}) >= date($${values.length})`);
+      conditions.push(`${sqliteShanghaiDateExpr(dateExpr)} >= date($${values.length})`);
     }
     if (dateTo) {
       values.push(dateTo);
-      conditions.push(`date(${dateExpr}) <= date($${values.length})`);
+      conditions.push(`${sqliteShanghaiDateExpr(dateExpr)} <= date($${values.length})`);
     }
   }
 

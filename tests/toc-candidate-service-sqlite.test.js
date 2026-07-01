@@ -242,7 +242,11 @@ test('CandidateService SQLite returns detail timeline data', async () => {
 });
 
 test('CandidateService SQLite lists candidates for Excel export', async () => {
-  await withSeededCandidates(async ({ candidates }) => {
+  await withSeededCandidates(async ({ pool, candidates }) => {
+    await pool.query(
+      "update people set wechat = 'zhangsan01', wechat_collected_at = '2026-06-02T08:30:00.000Z' where boss_encrypt_geek_id = 'geek-1'"
+    );
+
     const ids = await candidates.listCandidateIds({ page: 1, pageSize: 20 });
     const records = await candidates.listCandidatesForExport({ candidateIds: ids.ids });
 
@@ -250,6 +254,8 @@ test('CandidateService SQLite lists candidates for Excel export', async () => {
     assert.equal(records[0].name, '张三');
     assert.equal(records[0].job_name, 'Node.js 工程师');
     assert.equal(records[0].age, 29);
+    assert.equal(records[0].phone_collected_at, '2026-06-02T08:00:00.000Z');
+    assert.equal(records[0].wechat_collected_at, '2026-06-02T08:30:00.000Z');
     assert.equal(records[0].resume_state, 'downloaded');
     assert.equal(records[0].candidate_source_type, 'unknown');
     assert.equal(records[0].candidate_source_basis, 'no_source_signal');
@@ -319,6 +325,38 @@ test('CandidateService SQLite 按活动时间 dateFrom 过滤', async () => {
     const excl = await candidates.listCandidates({ dateFrom: '2026-06-03', page: 1, pageSize: 50 });
     assert.ok(!excl.items.some((r) => r.name === '张三'), '06-03 起应不含张三');
   });
+});
+
+test('CandidateService SQLite 入库日期筛选和日报按上海自然日统计', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const jobs = new JobService({ pool });
+  const candidates = new CandidateService({ pool });
+  try {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-tz', jobKey: 'boss:job-tz', jobName: '时区岗位' }]
+    });
+    await pool.query(
+      "insert into people (boss_encrypt_geek_id, name, profile_metadata) values ('geek-tz', '时区候选人', '{}')"
+    );
+    await pool.query(
+      `insert into job_candidates (job_id, person_id, lifecycle_status, created_at, updated_at)
+       select j.id, p.id, 'greeted', '2026-06-09 16:30:00', '2026-06-09 16:30:00'
+       from jobs j, people p
+       where j.boss_encrypt_job_id = 'job-tz' and p.boss_encrypt_geek_id = 'geek-tz'`
+    );
+
+    const localDay = await candidates.listCandidates({ dateField: 'created_at', dateFrom: '2026-06-10', dateTo: '2026-06-10' });
+    assert.equal(localDay.pagination.total, 1);
+    const utcDay = await candidates.listCandidates({ dateField: 'created_at', dateFrom: '2026-06-09', dateTo: '2026-06-09' });
+    assert.equal(utcDay.pagination.total, 0);
+
+    const report = await candidates.getDailyReportStats({ date: '2026-06-10' });
+    assert.equal(report.newCandidates, 1);
+    assert.equal(report.needsFollowup, 1);
+  } finally {
+    await pool.end();
+  }
 });
 
 test('CandidateService SQLite isolates candidates per boss account (same geek stored twice)', async () => {

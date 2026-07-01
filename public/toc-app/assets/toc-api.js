@@ -1646,7 +1646,8 @@
 
   function shanghaiDateKey(value) {
     if (!value) return '';
-    const date = value instanceof Date ? value : new Date(value);
+    const normalized = value instanceof Date ? value : normalizeDisplayDateInput(value);
+    const date = normalized instanceof Date ? normalized : new Date(normalized);
     if (Number.isNaN(date.getTime())) return '';
     const parts = new Intl.DateTimeFormat('en-US', {
       timeZone: 'Asia/Shanghai',
