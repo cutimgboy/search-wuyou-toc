@@ -1108,7 +1108,33 @@ class FollowupLoopService {
       hasResumePanelContent(resumePanel) ? resumePanel : null,
       { treatActivityAsDefinitive: false }
     );
-    if (filterGate.definitiveMismatch) {
+
+    // Step 5a-guard: engagement 短路(纵深防御)—— 已建立实质会话的候选人不回放 B 层初筛。
+    // recommend_filters 是“该不该打招呼”的寻源初筛条件;一旦对方已进来来回聊(我方已回复过 /
+    // 已交换手机或微信 / 已收到简历),就不该再拿初筛条件反悔式点“不合适”。P0 已摘掉活跃度这
+    // 一衰减信号,这里进一步兜底其余信号的边界误判。首次进线尚未回复的候选人 B 层稳定信号仍
+    // 生效,C/D 层简历硬伤也仍生效。
+    const hasRepliedOutbound = Array.isArray(messages) && messages.some((m) => m && m.from === 'me');
+    const hasEngagementSignal = Boolean(
+      contactInfo?.phone || contactInfo?.wechat || attachmentState?.present
+    );
+    const alreadyInConversation = hasRepliedOutbound || hasEngagementSignal;
+    if (filterGate.definitiveMismatch && alreadyInConversation) {
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-filter-unfit-skipped-in-convo:${runId}:${threadId}`,
+        eventType: 'followup_filter_unfit_skipped_in_conversation',
+        stage: 'followup_loop',
+        message: `B-layer recommend_filter mismatch skipped (already in conversation): ${thread.name} - ${filterGate.reasons.join(', ')}`,
+        payload: {
+          encryptUid,
+          candidateName: thread.name,
+          reasons: filterGate.reasons,
+          hasRepliedOutbound,
+          hasEngagementSignal
+        }
+      });
+    }
+    if (filterGate.definitiveMismatch && !alreadyInConversation) {
       candidateId = await this.#persistFollowupCandidateProfile({
         runId,
         jobKey,

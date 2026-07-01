@@ -839,6 +839,72 @@ test('FollowupLoopService B-layer recommend_filter mismatch → 点不合适 + m
   ));
 });
 
+test('FollowupLoopService B层 mismatch 但已建立会话(有 outbound)→ 短路跳过、不点不合适(P1 engagement 守卫)', async () => {
+  // 复现“非富即贵”事故形态:岗位要女、候选人为男(gender_mismatch,B 层原本会判 unfit),
+  // 但双方已来回聊过(messages 含 from='me' 的 outbound)→ 不该反悔式点“不合适”。
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '非富即贵', dataId: 'p1-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'p1-0': {
+        ok: true,
+        messages: [
+          { from: '非富即贵', type: 'text', text: '您好，我对这个岗位感兴趣', time: '10:00' },
+          { from: 'me', type: 'text', text: '对的哦，25块钱一小时，长白班', time: '10:01' }
+        ]
+      }
+    },
+    resumePanels: {
+      'p1-0': {
+        ok: true,
+        resume: {
+          name: '非富即贵',
+          gender: '男',
+          age: '34岁',
+          experience: '1年',
+          degree: '',
+          activeTime: '今日活跃',
+          workHistory: ['2025.01-至今 远大集团 · 产品运营'],
+          education: ['2003-2006 高中'],
+          jobChatting: '武汉吉利长白高薪小时工',
+          expect: '武汉 · 普工/操作工 面议'
+        }
+      }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  agentService.getJobAutomationContext = async () => ({
+    jobName: '武汉吉利长白高薪小时工',
+    bossEncryptJobId: 'enc-job-1',
+    city: '武汉',
+    salary: '面议',
+    jdText: '长白班空调车间。',
+    customRequirement: null,
+    recommendFilters: { gender: '女', ageMax: 35 }
+  });
+
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService,
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 3099, jobKey: '武汉吉利长白高薪小时工_p1' });
+
+  assert.equal(result.ok, true);
+  // 已建立会话 → B 层短路:不点不合适、不标 guard、不发 filter_unfit
+  const unfitCalls = bossCliRunner.calls.filter((c) => c.command === 'markCandidateUnfit');
+  assert.equal(unfitCalls.length, 0);
+  assert.equal(agentService.guardUnsuitableCalls.length, 0);
+  assert.equal(agentService.events.some((e) => e.eventType === 'followup_filter_unfit'), false);
+  // 记录短路审计事件,保留可观测性
+  const skipEvent = agentService.events.find((e) => e.eventType === 'followup_filter_unfit_skipped_in_conversation');
+  assert.ok(skipEvent, 'should record skip-in-conversation event');
+  assert.ok(skipEvent.payload.reasons.includes('gender_mismatch'));
+  assert.equal(skipEvent.payload.hasRepliedOutbound, true);
+});
+
 test('FollowupLoopService experience-only recommend_filter mismatch does not block followup', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
