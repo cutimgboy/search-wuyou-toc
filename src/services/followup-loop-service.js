@@ -1001,8 +1001,8 @@ class FollowupLoopService {
     // 而重复索要/点击换电话。DB 没有时才使用当前页面上的「查看电话」/联系方式卡片作为
     // 本轮新采集来源,并交给 #persistExchangedContacts 落库与触发后续动作。
     const contactProbe = await this.#inspectContactInfo({ runId, encryptUid, runner });
-    const contactInfo = contactProbe.contactInfo;
-    const persistableContactInfo = contactProbe.persistableContactInfo;
+    let contactInfo = contactProbe.contactInfo;
+    let persistableContactInfo = contactProbe.persistableContactInfo;
     if (contactConsentResult?.accepted && contactConsentResult?.contactType === 'phone' && !contactInfo.phone) {
       contactInfo.phone = true;
       contactInfo.phoneSource = contactConsentResult.source || 'contact_consent';
@@ -1032,6 +1032,8 @@ class FollowupLoopService {
         runner,
         stage: 'followup_loop'
       });
+      if (persistResult?.phoneValue) contactInfo.phoneValue = persistResult.phoneValue;
+      if (persistResult?.wechatValue) contactInfo.wechatValue = persistResult.wechatValue;
       captionSentThisTurn = Boolean(persistResult?.captionSent);
     } catch (_) { /* non-fatal: contact persistence is best-effort */ }
 
@@ -1082,6 +1084,38 @@ class FollowupLoopService {
         messages
       });
       stats.messagesSynced += synced;
+    }
+
+    // BOSS 的「优选额外曝光」联系方式卡片有时比右侧会话状态晚一点渲染。
+    // 首次探测没拿到时,等消息读取/同步后再探一次,避免后续 B 层不合适短路前漏存手机号。
+    const needsLateContactProbe = (!contactInfo.phone && !contactInfo.wechat)
+      || (contactInfo.phone && !contactInfo.phoneValue)
+      || (contactInfo.wechat && !contactInfo.wechatValue);
+    if (needsLateContactProbe) {
+      const lateContactProbe = await this.#inspectContactInfo({ runId, encryptUid, runner });
+      const latePersistableContactInfo = lateContactProbe.persistableContactInfo;
+      if (latePersistableContactInfo?.phone || latePersistableContactInfo?.wechat) {
+        contactInfo = lateContactProbe.contactInfo;
+        persistableContactInfo = latePersistableContactInfo;
+        try {
+          const persistResult = await this.#persistExchangedContacts({
+            runId,
+            jobKey,
+            jobContext,
+            encryptUid,
+            sourceChannelId,
+            resumePanel,
+            candidateId,
+            candidateName: thread.name,
+            collectedInfo: persistableContactInfo,
+            runner,
+            stage: 'followup_loop'
+          });
+          if (persistResult?.phoneValue) contactInfo.phoneValue = persistResult.phoneValue;
+          if (persistResult?.wechatValue) contactInfo.wechatValue = persistResult.wechatValue;
+          captionSentThisTurn = captionSentThisTurn || Boolean(persistResult?.captionSent);
+        } catch (_) { /* non-fatal: late contact persistence is best-effort */ }
+      }
     }
 
     // Step 4: Build resumeProfile + persist (匹配度判断之前要落档,失败也不阻塞)
@@ -2506,7 +2540,7 @@ class FollowupLoopService {
       wechatValue = await this.#fetchExchangedContactValue({ runId, contactType: 'wechat', runner });
     }
 
-    if (!phoneValue && !wechatValue) return { captionSent: false };
+    if (!phoneValue && !wechatValue) return { captionSent: false, persisted: false, phoneValue: '', wechatValue: '' };
 
     try {
       const persistResult = typeof this.agentService.recordPersonContact === 'function'
@@ -2598,7 +2632,12 @@ class FollowupLoopService {
         runner,
         stage
       });
-      return { captionSent: Boolean(sendResult?.captionSent) };
+      return {
+        captionSent: Boolean(sendResult?.captionSent),
+        persisted: Boolean(phoneValue || wechatValue),
+        phoneValue,
+        wechatValue
+      };
     } catch (error) {
       await this.#recordEvent(runId, {
         eventId: `contact-persist-error:${runId}:${encryptUid}`,
@@ -2607,7 +2646,7 @@ class FollowupLoopService {
         message: `persist exchanged contact failed: ${error.message}`,
         payload: { encryptUid, candidateName, error: error.message }
       });
-      return { captionSent: false };
+      return { captionSent: false, persisted: false, phoneValue: '', wechatValue: '' };
     }
   }
 

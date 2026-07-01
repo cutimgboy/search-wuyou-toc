@@ -2903,6 +2903,86 @@ test('FollowupLoopService collects auto-exposed phone and skips exchange_phone c
   assert.deepEqual(evaluated.payload.missing, []);
 });
 
+test('FollowupLoopService re-probes late auto-exposed phone before age-filter unfit return', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '崔富贵', dataId: 'late-auto-phone-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'late-auto-phone-0': {
+        ok: true,
+        messages: [
+          { from: '崔富贵', type: 'text', text: '您好，可以和您了解一下这个职位吗？', time: '10:20' }
+        ]
+      }
+    },
+    resumePanels: {
+      'late-auto-phone-0': {
+        ok: true,
+        resume: {
+          name: '崔富贵',
+          gender: '男',
+          age: '19岁',
+          experience: '24年毕业',
+          degree: '中专/中技',
+          activeTime: '',
+          workHistory: [],
+          education: [],
+          jobChatting: '普工',
+          expect: '宿州 · 普工 4-6K'
+        }
+      }
+    }
+  });
+  let contactProbeCount = 0;
+  bossCliRunner.inspectContactExchangeState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectContactExchangeState', ...opts });
+    contactProbeCount += 1;
+    if (contactProbeCount === 1) {
+      return {
+        ok: true,
+        phone: { found: true, collected: false, value: '' },
+        wechat: { found: true, collected: false, value: '' }
+      };
+    }
+    return {
+      ok: true,
+      phone: { found: true, collected: true, value: '15086102961', valueSource: 'conversation_text' },
+      wechat: { found: true, collected: false, value: '' }
+    };
+  };
+
+  const agentService = createMockAgentService();
+  agentService.getJobAutomationContext = async () => ({
+    jobName: '长白班坐岗/质检/可日结/包吃包住/免体检',
+    bossEncryptJobId: 'enc-job-1',
+    city: '宿州',
+    salary: '6-8K',
+    jdText: '长白班坐岗质检。',
+    customRequirement: null,
+    recommendFilters: { ageMin: 23 }
+  });
+
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([
+      { noReplyNeeded: true, replyText: '', reason: 'phone collected; no reply needed' }
+    ]),
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 607, jobKey: 'test-job', interactionTypes: ['exchange_phone'] });
+  assert.equal(result.ok, true);
+  assert.equal(contactProbeCount, 2, 'should re-probe after messages have settled');
+  assert.equal(agentService.contactUpdates.length, 1);
+  assert.equal(agentService.contactUpdates[0].phone, '15086102961');
+  assert.equal(agentService.actions.find((a) => a.actionType === 'exchange_phone_collected')?.payload.source, 'conversation_text');
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'markCandidateUnfit'), false);
+  assert.ok(agentService.events.some((e) => e.eventType === 'followup_filter_unfit_skipped_in_conversation'));
+});
+
 test('FollowupLoopService persists exchanged phone/wechat when visible in unread phase', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [

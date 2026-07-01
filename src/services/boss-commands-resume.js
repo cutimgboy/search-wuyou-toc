@@ -1450,6 +1450,11 @@ function buildInspectContactExchangeStateExpression() {
           if (!visible(el)) continue;
           scan(el.textContent || el.innerText || '', 'message_card');
         }
+        const textNodes = collectNodes(document, '.chat-conversation, .conversation-box, .chat-message-list, .conversation-message, .chat-content, .chat-message-item, .message-item, [class*="chat-message"], [class*="conversation-message"]');
+        for (const el of textNodes) {
+          if (!visible(el)) continue;
+          scan(el.innerText || el.textContent || '', 'conversation_text');
+        }
         scan(threadPane && (threadPane.innerText || threadPane.textContent || ''), 'conversation_text');
         return { value: last, source };
       };
@@ -1526,6 +1531,11 @@ async function inspectExchangedContactValue({
         for (const el of nodes) {
           if (!el || el.offsetWidth <= 0 || el.offsetHeight <= 0) continue;
           scan(el.textContent || el.innerText || '', 'message_card');
+        }
+        const textNodes = Array.from(document.querySelectorAll('.chat-conversation, .conversation-box, .chat-message-list, .conversation-message, .chat-content, .chat-message-item, .message-item, [class*="chat-message"], [class*="conversation-message"]'));
+        for (const el of textNodes) {
+          if (!el || el.offsetWidth <= 0 || el.offsetHeight <= 0) continue;
+          scan(el.innerText || el.textContent || '', 'conversation_text');
         }
         scan(threadPane && (threadPane.innerText || threadPane.textContent || ''), 'conversation_text');
         return JSON.stringify({ ok: true, value: last, source: last ? source : 'none' });
