@@ -208,9 +208,8 @@
       border: 1px solid var(--border); border-radius: var(--radius-md);
       overflow: hidden;
     }
-    .job-alloc-row {
-      display: flex; align-items: center; gap: var(--space-2);
-      padding: var(--space-2) var(--space-3);
+    /* .ja-item = 岗位块(第一行分配 + 第二行打招呼计划);拖拽/分隔线以块为单位 */
+    .ja-item {
       border-bottom: 1px solid var(--border);
       background: var(--surface);
       position: relative;
@@ -218,15 +217,19 @@
                   box-shadow var(--motion-fast) var(--ease-out),
                   transform var(--motion-fast) var(--ease-out);
     }
-    .job-alloc-row:last-child { border-bottom: none; }
+    .ja-item:last-child { border-bottom: none; }
+    .job-alloc-row {
+      display: flex; align-items: center; gap: var(--space-2);
+      padding: var(--space-2) var(--space-3);
+    }
     .job-alloc-row:hover { background: var(--surface-hover); }
-    .job-alloc-row.is-dragging {
+    .ja-item.is-dragging {
       opacity: .72;
       transform: scale(.995);
       box-shadow: var(--shadow-sm);
     }
-    .job-alloc-row.is-drop-before::before,
-    .job-alloc-row.is-drop-after::after {
+    .ja-item.is-drop-before::before,
+    .ja-item.is-drop-after::after {
       content: '';
       position: absolute;
       left: var(--space-3); right: var(--space-3);
@@ -236,8 +239,8 @@
       box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
       z-index: 1;
     }
-    .job-alloc-row.is-drop-before::before { top: 0; }
-    .job-alloc-row.is-drop-after::after { bottom: 0; }
+    .ja-item.is-drop-before::before { top: 0; }
+    .ja-item.is-drop-after::after { bottom: 0; }
     .job-alloc-row .ja-drag {
       width: 28px; height: 28px;
       display: inline-flex; align-items: center; justify-content: center;
@@ -268,7 +271,7 @@
       text-align: center;
       flex-shrink: 0;
     }
-    .job-alloc-row:first-child .ja-priority {
+    .ja-item:first-child .ja-priority {
       background: color-mix(in srgb, var(--accent) 11%, transparent);
       color: var(--accent);
     }
@@ -313,6 +316,50 @@
       padding: var(--space-4); text-align: center;
       font-size: var(--text-sm); color: var(--meta);
     }
+
+    /* ── 新增:岗位级「打招呼计划」(系统时段 / 自定义多时段) ─────────────── */
+    .ja-greet-plan {
+      padding: var(--space-2) var(--space-3) var(--space-3) 48px;   /* 左缩进对齐岗位名(拖把手28+gap8+留白) */
+      display: flex; flex-direction: column; gap: var(--space-2);
+    }
+    .gp-mode-row { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; min-height: 24px; }
+    .gp-mode-row .gp-label { font-size: var(--text-xs); color: var(--muted); font-weight: var(--weight-emphasis); }
+    .gp-hint { font-size: var(--text-xs); color: var(--meta); }
+    /* 单选圆点(与配置寻源弹窗 kw-mode 单选同款) */
+    .radio { position: relative; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; font-size: var(--text-sm); color: var(--fg-2); }
+    .radio input { position: absolute; opacity: 0; width: 0; height: 0; }
+    .radio .rdot {
+      width: 16px; height: 16px; border-radius: 50%;
+      border: 1px solid var(--border-strong); background: var(--surface);
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+      transition: border-color var(--motion-fast) var(--ease-standard);
+    }
+    .radio input:checked + .rdot { border-color: var(--accent); }
+    .radio input:checked + .rdot::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+    .radio input:focus-visible + .rdot { box-shadow: var(--focus-ring); }
+    .radio input:checked ~ .radio-text { color: var(--fg); font-weight: var(--weight-emphasis); }
+    /* 自定义时段编辑区 */
+    .gp-slots {
+      display: flex; flex-direction: column; gap: var(--space-2);
+      padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm);
+      background: var(--surface-2);
+    }
+    .slot-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+    .slot-row .slot-time { width: 96px; height: 30px; text-align: center; font-variant-numeric: tabular-nums; font-size: var(--text-sm); padding: 0 var(--space-2); }
+    .slot-row .tr-sep { font-size: var(--text-sm); color: var(--muted); }
+    .slot-row .slot-count { width: 68px; height: 30px; text-align: center; font-variant-numeric: tabular-nums; font-size: var(--text-sm); padding: 0 var(--space-2); }
+    .slot-row .slot-count-label { font-size: var(--text-xs); color: var(--muted); margin-left: var(--space-2); }
+    .slot-row .slot-unit { font-size: var(--text-xs); color: var(--muted); }
+    .slot-row .slot-del { width: 26px; height: 26px; margin-left: auto; color: var(--meta); }
+    .slot-row .slot-del:hover { color: var(--danger); background: var(--danger-weak); }
+    .slot-row .slot-del .icon { width: 13px; height: 13px; }
+    .slot-row .slot-del[disabled] { opacity: 0.4; cursor: not-allowed; pointer-events: none; }
+    .slot-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-1); }
+    .slot-foot .gp-total { font-size: var(--text-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+    .slot-foot .gp-total b { color: var(--fg); font-weight: var(--weight-emphasis); }
+    .gp-error { display: none; align-items: center; gap: 5px; font-size: var(--text-xs); color: var(--warn); }
+    .gp-error.is-show { display: inline-flex; }
+    .gp-error .icon { width: 13px; height: 13px; flex-shrink: 0; }
   </style>
 </head>
 
@@ -515,7 +562,7 @@
                   </div>
                   <div id="jaList" class="stack-1">
                     <div class="job-alloc-list" id="jobAllocList" aria-label="岗位优先级与打招呼分配"></div>
-                    <div class="field-hint" style="margin-top: var(--space-1);">拖动左侧把手调整优先级：上面的岗位会先跑，完成后再跑下一个。</div>
+                    <div class="field-hint" style="margin-top: var(--space-1);">拖动左侧把手调整优先级：上面的岗位会先跑，完成后再跑下一个。选「自定义时段」的岗位，招呼数由各时段合计，只在时段内打招呼。</div>
                     <div class="ja-footer" id="jaFooter" hidden>
                       <span class="ja-total-label">总计</span>
                       <span class="ja-total-num" id="jaTotalNum">0 / 30</span>
@@ -815,8 +862,13 @@
 
       /* ── 岗位分配：per-job allocation 编辑 ─────────────────────────── */
       // 存储 { jobId: allocation }；jobOrder 记录当前拖拽顺序,即保存到后端的 position。
+      // jobGreetPlans: 岗位级打招呼计划 { jobId: {mode:'system'} | {mode:'custom', slots:[{start,end,count}]} }
+      //   mode=system(默认) 与现状一致:只填招呼数,在全局「工作时段」内打;
+      //   mode=custom 只在 slots 时段内打,每时段各自 count,行内招呼数 = 各时段合计(只读)。
+      //   单个时段不可跨日:结束时间必须晚于开始时间。
       let jobAllocations = {};
       let jobOrder = [];
+      let jobGreetPlans = {};
       const jaHead = $('#jaHead');
       const jaList = $('#jaList');
       const jobAllocList = $('#jobAllocList');
@@ -871,10 +923,174 @@
         return Number.isFinite(n) && n > 0 ? n : 0;
       }
 
+      /* ── 新增:岗位级「打招呼计划」(系统时段 / 自定义多时段) ───────────
+         mode=system 与现状一致;mode=custom 只在 slots 内打招呼。
+         单个时段不可跨日:结束时间必须晚于开始时间,同岗位时段不得重叠。 */
+      const GP_HINT_SYSTEM = '在全局「工作时段」内打完当日招呼数,与现状一致';
+      const GP_HINT_CUSTOM = '只在下方时段内打招呼,时段之间不可重叠';
+
+      function normalizeGreetPlan(raw) {
+        if (!raw || raw.mode !== 'custom' || !Array.isArray(raw.slots) || !raw.slots.length) return { mode: 'system' };
+        return {
+          mode: 'custom',
+          slots: raw.slots.map((s) => ({
+            start: typeof s.start === 'string' ? s.start : '09:00',
+            end: typeof s.end === 'string' ? s.end : '12:00',
+            count: normalizeAllocationValue(s.count),
+          })),
+        };
+      }
+      function gpToMin(t) {
+        const parts = String(t || '').split(':').map(Number);
+        return Number.isFinite(parts[0]) ? parts[0] * 60 + (parts[1] || 0) : NaN;
+      }
+      function gpSlotRowHtml(slot) {
+        return '<div class="slot-row">' +
+          '<input class="input slot-time slot-start" type="time" step="900" value="' + jaEscape(slot.start) + '" aria-label="时段开始时间">' +
+          '<span class="tr-sep">到</span>' +
+          '<input class="input slot-time slot-end" type="time" step="900" value="' + jaEscape(slot.end) + '" aria-label="时段结束时间">' +
+          '<span class="slot-count-label">招呼数</span>' +
+          '<input class="input slot-count" type="number" inputmode="numeric" min="1" step="1" value="' + slot.count + '" aria-label="该时段招呼数">' +
+          '<span class="slot-unit">次</span>' +
+          '<button class="icon-btn slot-del" type="button" aria-label="删除该时段" title="删除该时段">' +
+          '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>' +
+          '</button></div>';
+      }
+      function gpSlotSum(slots) {
+        return (slots || []).reduce((s, x) => s + normalizeAllocationValue(x.count), 0);
+      }
+      function gpHasOverlap(item) {
+        const ranges = Array.from(item.querySelectorAll('.slot-row')).map((row) => {
+          const s = gpToMin(row.querySelector('.slot-start').value);
+          const e = gpToMin(row.querySelector('.slot-end').value);
+          return (Number.isFinite(s) && Number.isFinite(e) && e > s) ? [s, e] : null;
+        });
+        for (let i = 0; i < ranges.length; i++) {
+          for (let j = i + 1; j < ranges.length; j++) {
+            if (ranges[i] && ranges[j] && ranges[i][0] < ranges[j][1] && ranges[j][0] < ranges[i][1]) return true;
+          }
+        }
+        return false;
+      }
+      function syncGreetPlanFromDom(item) {
+        // DOM → jobGreetPlans[jid];custom 返回时段合计,system 返回 null
+        const jid = +item.dataset.jobId;
+        const checked = item.querySelector('input[type="radio"]:checked');
+        if (!checked || checked.value !== 'custom') {
+          jobGreetPlans[jid] = { mode: 'system' };
+          return null;
+        }
+        const slots = Array.from(item.querySelectorAll('.slot-row')).map((row) => ({
+          start: row.querySelector('.slot-start').value,
+          end: row.querySelector('.slot-end').value,
+          count: normalizeAllocationValue(row.querySelector('.slot-count').value),
+        }));
+        jobGreetPlans[jid] = { mode: 'custom', slots };
+        return gpSlotSum(slots);
+      }
+      function refreshGreetPlan(item) {
+        const jid = +item.dataset.jobId;
+        const sum = syncGreetPlanFromDom(item);
+        const plan = jobGreetPlans[jid] || { mode: 'system' };
+        const slotsBox = item.querySelector('.gp-slots');
+        const allocInput = item.querySelector('.ja-alloc-input');
+        const hint = item.querySelector('.gp-hint');
+        const gpError = item.querySelector('.gp-error');
+        const gpErrorText = item.querySelector('.gp-error-text');
+        if (plan.mode === 'custom') {
+          slotsBox.hidden = false;
+          if (hint) hint.textContent = GP_HINT_CUSTOM;
+          // 单个时段不可跨日:结束时间必须晚于开始时间(与「工作时段」卡口径一致);
+          // 招呼数必须 ≥1:min=1 只是 HTML 属性,清空输入框会以 0 漏过——保存链会整体
+          // 拒绝,行内必须有红字指向具体输入框,否则用户只见「未保存」找不到原因。
+          let badTime = false;
+          let badCount = false;
+          item.querySelectorAll('.slot-row').forEach((row) => {
+            const s = gpToMin(row.querySelector('.slot-start').value);
+            const e = gpToMin(row.querySelector('.slot-end').value);
+            const ok = Number.isFinite(s) && Number.isFinite(e) && e > s;
+            row.querySelector('.slot-start').setAttribute('aria-invalid', ok ? 'false' : 'true');
+            row.querySelector('.slot-end').setAttribute('aria-invalid', ok ? 'false' : 'true');
+            if (!ok) badTime = true;
+            const countEl = row.querySelector('.slot-count');
+            const countOk = normalizeAllocationValue(countEl.value) >= 1;
+            countEl.setAttribute('aria-invalid', countOk ? 'false' : 'true');
+            if (!countOk) badCount = true;
+          });
+          // 行内招呼数 = 各时段合计(只读)
+          jobAllocations[jid] = sum || 0;
+          allocInput.value = String(sum || 0);
+          allocInput.disabled = true;
+          allocInput.title = '自定义时段:招呼数由各时段合计';
+          const totalEl = item.querySelector('.gp-total b');
+          if (totalEl) totalEl.textContent = String(sum || 0);
+          // 只剩 1 行时禁删
+          const rows = item.querySelectorAll('.slot-row');
+          rows.forEach((row) => row.querySelector('.slot-del').toggleAttribute('disabled', rows.length <= 1));
+          // 校验提示:先时间非法,再时段重叠,再招呼数
+          const overlap = gpHasOverlap(item);
+          gpError.classList.toggle('is-show', badTime || overlap || badCount);
+          if (badTime) gpErrorText.textContent = '结束时间要晚于开始时间';
+          else if (overlap) gpErrorText.textContent = '时段之间有重叠,请调整';
+          else if (badCount) gpErrorText.textContent = '每个时段的招呼数至少 1 次';
+        } else {
+          slotsBox.hidden = true;
+          if (hint) hint.textContent = GP_HINT_SYSTEM;
+          allocInput.disabled = false;
+          allocInput.title = '';
+          jobAllocations[jid] = normalizeAllocationValue(allocInput.value);
+          gpError.classList.remove('is-show');
+        }
+        updateAllocSummary();
+      }
+      function greetPlansValid() {
+        return !jobAllocList || !jobAllocList.querySelector('.gp-error.is-show');
+      }
+      function bindGreetPlanEvents(item) {
+        const slotList = item.querySelector('.slot-list');
+        item.querySelectorAll('input[type="radio"]').forEach((radio) => {
+          radio.addEventListener('change', () => {
+            if (radio.value === 'custom' && !slotList.children.length) {
+              // 首次切自定义:预填全局工作时段 + 当前分配值
+              slotList.insertAdjacentHTML('beforeend', gpSlotRowHtml({
+                start: (typeof startTime !== 'undefined' && startTime && startTime.value) || '09:00',
+                end: (typeof endTime !== 'undefined' && endTime && endTime.value) || '18:00',
+                count: Math.max(1, normalizeAllocationValue(item.querySelector('.ja-alloc-input').value) || 10),
+              }));
+            }
+            refreshGreetPlan(item);
+            markDirty();
+            document.dispatchEvent(new CustomEvent('toc:plan-allocation-change'));
+          });
+        });
+        const slotsBox = item.querySelector('.gp-slots');
+        slotsBox.addEventListener('input', () => { refreshGreetPlan(item); markDirty(); });
+        slotsBox.addEventListener('change', () => {
+          refreshGreetPlan(item);
+          markDirty();
+          document.dispatchEvent(new CustomEvent('toc:plan-allocation-change'));
+        });
+        slotsBox.addEventListener('click', (e) => {
+          const del = e.target.closest('.slot-del');
+          if (del && !del.disabled) {
+            del.closest('.slot-row').remove();
+            refreshGreetPlan(item);
+            markDirty();
+            document.dispatchEvent(new CustomEvent('toc:plan-allocation-change'));
+          }
+        });
+        item.querySelector('.gp-add').addEventListener('click', () => {
+          slotList.insertAdjacentHTML('beforeend', gpSlotRowHtml({ start: '09:00', end: '12:00', count: 10 }));
+          refreshGreetPlan(item);
+          markDirty();
+          document.dispatchEvent(new CustomEvent('toc:plan-allocation-change'));
+        });
+      }
+
       function syncJobOrderFromDom() {
         const list = jobAllocList;
         if (!list) return jobOrder;
-        jobOrder = Array.from(list.querySelectorAll('.job-alloc-row[data-job-id]'))
+        jobOrder = Array.from(list.querySelectorAll('.ja-item[data-job-id]'))
           .map((row) => Number(row.dataset.jobId))
           .filter((id) => Number.isFinite(id));
         return jobOrder;
@@ -883,7 +1099,7 @@
       function refreshPriorityLabels() {
         const list = jobAllocList;
         if (!list) return;
-        list.querySelectorAll('.job-alloc-row[data-job-id]').forEach((row, index) => {
+        list.querySelectorAll('.ja-item[data-job-id]').forEach((row, index) => {
           const badge = row.querySelector('.ja-priority');
           if (badge) badge.textContent = '优先 ' + (index + 1);
           const handle = row.querySelector('.ja-drag');
@@ -917,7 +1133,7 @@
         if (!list) return;
         let draggingRow = null;
         list.querySelectorAll('.ja-drag').forEach((handle) => {
-          const row = handle.closest('.job-alloc-row');
+          const row = handle.closest('.ja-item');
           if (!row) return;
           handle.addEventListener('dragstart', (event) => {
             draggingRow = row;
@@ -942,7 +1158,7 @@
             }
           });
         });
-        list.querySelectorAll('.job-alloc-row').forEach((row) => {
+        list.querySelectorAll('.ja-item').forEach((row) => {
           row.addEventListener('dragover', (event) => {
             if (!draggingRow || row === draggingRow) return;
             event.preventDefault();
@@ -1015,13 +1231,25 @@
             rem -= a;
           });
         }
+        // 岗位级打招呼计划:从 job.greet_plan 读入(缺省 = 系统时段,与现状一致);
+        // 自定义时段岗位的分配值 = 各时段合计。
+        jobGreetPlans = {};
+        orderedJobs.forEach((j) => {
+          const plan = normalizeGreetPlan(j.greet_plan);
+          jobGreetPlans[j.id] = plan;
+          if (plan.mode === 'custom') allocs[j.id] = gpSlotSum(plan.slots);
+        });
+
         jobAllocations = allocs;
         jobOrder = orderedJobs.map((j) => Number(j.id));
 
         list.innerHTML = orderedJobs.map((j, index) => {
           const a = allocs[j.id] || 0;
           const name = jaEscape(j.job_name || '未命名职位');
-          return '<div class="job-alloc-row" data-job-id="' + j.id + '" data-job-name="' + name + '">' +
+          const plan = jobGreetPlans[j.id] || { mode: 'system' };
+          const isCustom = plan.mode === 'custom';
+          return '<div class="ja-item" data-job-id="' + j.id + '" data-job-name="' + name + '">' +
+            '<div class="job-alloc-row">' +
             '<button class="ja-drag" type="button" draggable="true" title="拖拽调整优先级" aria-label="拖拽调整 ' + name + ' 优先级，当前第 ' + (index + 1) + '">' +
             '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></svg>' +
             '</button>' +
@@ -1030,15 +1258,37 @@
             '<span class="ja-city">' + (j.city ? jaEscape(j.city) : '&mdash;') + '</span>' +
             '<span class="ja-alloc"><input class="input ja-alloc-input" type="number" inputmode="numeric" min="0" max="' + cap + '" step="1" value="' + a + '" data-job-id="' + j.id + '" aria-label="分配给 ' + name + ' 的打招呼数">' +
             '<span class="ja-unit">次</span></span>' +
+            '</div>' +
+            // 新增:打招呼计划(系统时段 / 自定义时段)
+            '<div class="ja-greet-plan">' +
+            '<div class="gp-mode-row">' +
+            '<span class="gp-label">打招呼计划</span>' +
+            '<label class="radio"><input type="radio" name="gpMode_' + j.id + '" value="system"' + (isCustom ? '' : ' checked') + ' aria-label="' + name + ' 使用系统时段"><span class="rdot"></span><span class="radio-text">系统时段</span></label>' +
+            '<label class="radio"><input type="radio" name="gpMode_' + j.id + '" value="custom"' + (isCustom ? ' checked' : '') + ' aria-label="' + name + ' 使用自定义时段"><span class="rdot"></span><span class="radio-text">自定义时段</span></label>' +
+            '<span class="gp-hint"></span>' +
+            '</div>' +
+            '<div class="gp-slots"' + (isCustom ? '' : ' hidden') + '>' +
+            '<div class="slot-list">' + (isCustom ? plan.slots.map(gpSlotRowHtml).join('') : '') + '</div>' +
+            '<div class="slot-foot">' +
+            '<button class="btn btn-sm btn-ghost gp-add" type="button">' +
+            '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>' +
+            '添加时段</button>' +
+            '<span class="gp-total">时段合计 <b>0</b> 次</span>' +
+            '</div>' +
+            '<span class="gp-error" role="status">' +
+            '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>' +
+            '<span class="gp-error-text"></span>' +
+            '</span>' +
+            '</div>' +
             '</div>';
         }).join('');
 
         if (footer) footer.hidden = false;
         refreshPriorityLabels();
         bindJobPriorityDrag();
-        updateAllocSummary();
 
         // 绑定数字输入事件：手填分配量，合计超过每日上限时只校验提示，不自动改写用户输入。
+        // (自定义时段岗位的输入框为只读镜像,不会触发)
         list.querySelectorAll('input[data-job-id]').forEach((input) => {
           const applyInput = () => {
             const jid = +input.dataset.jobId;
@@ -1057,6 +1307,13 @@
           });
           input.addEventListener('change', applyInput);
         });
+
+        // 新增:打招呼计划初始化与事件绑定
+        list.querySelectorAll('.ja-item').forEach((item) => {
+          bindGreetPlanEvents(item);
+          refreshGreetPlan(item);
+        });
+        updateAllocSummary();
       }
 
       // 折叠/展开
@@ -1086,6 +1343,10 @@
       };
       window.__tocGetJobAllocationOrder = function () {
         return syncJobOrderFromDom().slice();
+      };
+      // 新增:岗位级打招呼计划 { jobId: {mode:'system'} | {mode:'custom', slots:[{start,end,count}]} }
+      window.__tocGetJobGreetPlans = function () {
+        return JSON.parse(JSON.stringify(jobGreetPlans));
       };
 
       /* ── 2. 每日上限滑块:填充 + 大数字微动 + 联动配额仪表 ─────────── */
@@ -1214,12 +1475,17 @@
         const d = new Date();
         return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
       }
-      function isValid() { return daysPicked() > 0 && timeValid() && allocationsValid(); }
+      function isValid() { return daysPicked() > 0 && timeValid() && allocationsValid() && greetPlansValid(); }
+      function invalidMessage() {
+        if (!allocationsValid()) return "岗位分配不能超过每日上限";
+        if (!greetPlansValid()) return "打招呼时段设置有误,未保存";
+        return "设置有误,未保存";
+      }
       function markDirty() {
         clearTimeout(saveTimer);
         if (!isValid()) {
           saveState.dataset.state = "error";
-          saveStateText.textContent = allocationsValid() ? "设置有误,未保存" : "岗位分配不能超过每日上限";
+          saveStateText.textContent = invalidMessage();
           return;
         }
         saveState.dataset.state = "saving"; saveStateText.textContent = "保存中…";
@@ -1228,7 +1494,7 @@
         clearTimeout(saveTimer);
         if (!isValid()) {
           saveState.dataset.state = "error";
-          saveStateText.textContent = allocationsValid() ? "设置有误,未保存" : "岗位分配不能超过每日上限";
+          saveStateText.textContent = invalidMessage();
           return;
         }
         saveTimer = setTimeout(() => {

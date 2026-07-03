@@ -549,3 +549,106 @@ test('Express plan slot update in SQLite blocks active runs tied to the edited p
     await pool.end();
   }
 });
+
+test('PlanService SQLite 岗位级打招呼计划:greetPlan 落库回读,allocation 以时段合计权威覆盖', async () => {
+  await withPlan(async ({ plans, jobId }) => {
+    const plan = await plans.ensurePlan({ bossAccountId: 1, hrAccountId: null });
+    const slot = await plans.upsertSlot({
+      planId: plan.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 18 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{
+        jobId,
+        allocation: 999, // 前端只读镜像不可信,服务端以 Σcount 覆盖
+        position: 0,
+        metadata: {
+          greetPlan: {
+            mode: 'custom',
+            slots: [
+              { start: '21:30', end: '23:30', count: 3 },
+              { start: '18:00', end: '21:00', count: 5 }
+            ]
+          }
+        }
+      }]
+    });
+    assert.equal(slot.jobs[0].allocation, 8);
+    // 归一后按开始时间排序
+    assert.deepEqual(slot.jobs[0].metadata.greetPlan.slots.map((s) => s.start), ['18:00', '21:30']);
+
+    const loaded = await plans.getPlanByBossAccountId(1);
+    assert.deepEqual(loaded.slots[0].jobs[0].metadata.greetPlan, {
+      mode: 'custom',
+      slots: [
+        { start: '18:00', end: '21:00', count: 5 },
+        { start: '21:30', end: '23:30', count: 3 }
+      ]
+    });
+  });
+});
+
+test('PlanService SQLite 岗位级打招呼计划:system/缺省不落键,跨日与重叠被拒', async () => {
+  await withPlan(async ({ plans, jobId }) => {
+    const plan = await plans.ensurePlan({ bossAccountId: 1, hrAccountId: null });
+    const slot = await plans.upsertSlot({
+      planId: plan.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 18 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId, allocation: 10, position: 0, metadata: { greetPlan: { mode: 'system' } } }]
+    });
+    assert.equal(slot.jobs[0].allocation, 10);
+    assert.equal('greetPlan' in slot.jobs[0].metadata, false);
+
+    await assert.rejects(
+      plans.upsertSlot({
+        planId: plan.id,
+        slotId: slot.id,
+        slotType: 'greeting',
+        startMinute: 9 * 60,
+        endMinute: 18 * 60,
+        applicableDays: [true, true, true, true, true, true, true],
+        jobs: [{
+          jobId,
+          allocation: 5,
+          position: 0,
+          metadata: { greetPlan: { mode: 'custom', slots: [{ start: '22:00', end: '01:00', count: 5 }] } }
+        }]
+      }),
+      (e) => e.code === 'greet_plan_invalid_time_range'
+    );
+
+    await assert.rejects(
+      plans.upsertSlot({
+        planId: plan.id,
+        slotId: slot.id,
+        slotType: 'greeting',
+        startMinute: 9 * 60,
+        endMinute: 18 * 60,
+        applicableDays: [true, true, true, true, true, true, true],
+        jobs: [{
+          jobId,
+          allocation: 5,
+          position: 0,
+          metadata: {
+            greetPlan: {
+              mode: 'custom',
+              slots: [
+                { start: '18:00', end: '20:00', count: 3 },
+                { start: '19:00', end: '21:00', count: 2 }
+              ]
+            }
+          }
+        }]
+      }),
+      (e) => e.code === 'greet_plan_overlap'
+    );
+
+    // 校验失败不落库:原 slot 配置保持不变
+    const loaded = await plans.getPlanByBossAccountId(1);
+    assert.equal(loaded.slots[0].jobs[0].allocation, 10);
+  });
+});

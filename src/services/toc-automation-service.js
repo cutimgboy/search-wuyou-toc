@@ -6,6 +6,10 @@ const {
   buildInboxDrainMaps,
   isTerminalRunStatus,
   resolveCurrentSlot,
+  parseJobGreetPlan,
+  parseGreetPlanSpec,
+  slotGreetPlanWindows,
+  deterministicUnitFloat,
   computeSlotWarmupOffsetMinutes,
   computeDailyTargetCount,
   isDailySkipDay
@@ -663,7 +667,16 @@ class TocAutomationService {
     // findSlotRunForDate 当成 slot_already_handled,当天就再也不会跑。
     const runDate = dateOnly(now);
     const warmupOffset = computeSlotWarmupOffsetMinutes(slot, todaysSlots, runDate, this.slotWarmup, this.deviceEntropy);
-    if (warmupOffset > 0 && minuteOfDay(now) < slot.start_minute + warmupOffset) {
+    // warm-up 只作用于全局工作窗的起跑段:slot 命中若来自岗位自定义时段(当前分钟在全局窗之外,
+    // 如全局窗前的早班窗/窗后的晚班窗),不能拿全局窗起点 + 偏移去拦 —— 否则早于全局窗的自定义
+    // 时段永远过不了这道闸。自定义窗口的起跑抖动由 tick 自身 ±jitter 承担,不再额外热身。
+    const minuteNow = minuteOfDay(now);
+    const inGlobalSlotWindow = slot.start_minute <= minuteNow && minuteNow < slot.end_minute;
+    // 当前分钟若落在某岗自定义时段内(即便同时也在全局窗起跑段内),不能被全局 warm-up 挡住:
+    // 否则「与全局窗起点重叠的短自定义窗」(如全局 09:00-12:00 + 自定义 09:00-09:20)会被
+    // warm-up 整段吃掉;自定义窗口有自己的确定性起跑偏移(dispatch step3)。
+    const inAnyCustomWindow = slotGreetPlanWindows(slot).some((w) => w.start <= minuteNow && minuteNow < w.end);
+    if (warmupOffset > 0 && inGlobalSlotWindow && !inAnyCustomWindow && minuteNow < slot.start_minute + warmupOffset) {
       const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow, bossAccountId: accountId });
       if (periodic) return periodic;
       return { ok: true, handled: false, reason: 'slot_warmup_pending', slotId: slot.id, warmupOffset };
@@ -705,7 +718,19 @@ class TocAutomationService {
             };
           }
 
-          const firstJob = resumeJobs.items[0];
+          // 旧路径(TOC_SINGLE_STEP_DISPATCH=false 回退)不支持岗位自定义时段:while 续打
+          // 循环没有窗口重判,会在用户指定时段之外打招呼。custom 岗直接跳过(宁可不打不乱打)。
+          const legacyResumeJobs = resumeJobs.items.filter((it) => !it.greetPlan);
+          if (!legacyResumeJobs.length) {
+            // 只剩 custom 岗:把 slot_run 收尾,否则它全天挂 running,每 ~60s 重入本分支
+            // 刷 warn + plan UI 卡「执行中」直到次日跨日清理。
+            this.#warnLegacyCustomSkipOnce(slot.id, dateOnly(now));
+            await this.#commitSlotRunSnapshot(already.id, 'completed', {
+              topPatch: { finishedAt: new Date().toISOString(), legacySkippedCustomJobs: true }
+            });
+            return { ok: true, handled: false, reason: 'custom_greet_plan_requires_single_step', slotRunId: already.id };
+          }
+          const firstJob = legacyResumeJobs[0];
           let firstStarted;
           try {
             firstStarted = await this.startSourceOnce({
@@ -731,7 +756,7 @@ class TocAutomationService {
               ...existingSnapshot,
               resumedAt: now.toISOString()
             },
-            runnableJobs: resumeJobs.items,
+            runnableJobs: legacyResumeJobs,
             firstStarted,
             now,
             planId: plan.id,
@@ -769,6 +794,13 @@ class TocAutomationService {
     }
 
     const runnableJobs = slotJobs.items;
+    // 旧路径(TOC_SINGLE_STEP_DISPATCH=false 回退)不支持岗位自定义时段:全 custom 时在
+    // 插 slot_run 之前就返回 —— 插了不推进的 slot_run 会让后续每个 tick 走 resume 分支
+    // 空转刷 warn,且计划页全天卡「执行中」。
+    if (!this.singleStepDispatch && !runnableJobs.some((it) => !it.greetPlan)) {
+      this.#warnLegacyCustomSkipOnce(slot.id, runDate);
+      return { ok: true, handled: false, reason: 'custom_greet_plan_requires_single_step' };
+    }
     const firstJob = runnableJobs[0];
     const snapshot = this.#buildSlotRunSnapshot({ slot, runnableJobs, now });
     const slotRun = await this.repository.insertSlotRun({
@@ -799,11 +831,18 @@ class TocAutomationService {
       };
     }
 
+    // 旧路径混排:custom 岗直接跳过(宁可不打不乱打),其 snapshot 条目留 pending,由次日
+    // 跨日收尾闭合;全 custom 已在 insertSlotRun 之前返回,此处 legacyJobs 必非空。
+    const legacyJobs = runnableJobs.filter((it) => !it.greetPlan);
+    if (legacyJobs.length < runnableJobs.length) {
+      this.#warnLegacyCustomSkipOnce(slot.id, runDate);
+    }
+    const legacyFirstJob = legacyJobs[0];
     let firstStarted;
     try {
       firstStarted = await this.startSourceOnce({
-        jobKey: firstJob.job.job_key,
-        targetCount: firstJob.targetCount,
+        jobKey: legacyFirstJob.job.job_key,
+        targetCount: legacyFirstJob.targetCount,
         planSlotRunId: slotRun.id,
         reason: 'plan_tick',
         bossAccountId: accountId,
@@ -821,7 +860,7 @@ class TocAutomationService {
       slot,
       slotRun,
       snapshot,
-      runnableJobs,
+      runnableJobs: legacyJobs,
       firstStarted,
       now,
       planId: plan.id,
@@ -833,7 +872,7 @@ class TocAutomationService {
       handled: true,
       runId: firstStarted.runId,
       slotRunId: slotRun.id,
-      jobKey: firstJob.job.job_key,
+      jobKey: legacyFirstJob.job.job_key,
       finished
     };
   }
@@ -851,7 +890,10 @@ class TocAutomationService {
       const job = await this.repository.findJobById(slotJob.job_id);
       if (!job) continue;
       foundAnyJob = true;
-      if (isDailySkipDay({
+      // 岗位级自定义打招呼时段:custom 岗是用户显式意图(「18:00-21:00 打 5 个」),
+      // 不参与每日目标回撤/周末降频/周末跳过日抖动,targetCount = 各时段 count 合计(=allocation)。
+      const greetPlan = slot.slot_type === 'greeting' ? parseJobGreetPlan(slotJob.metadata) : null;
+      if (!greetPlan && isDailySkipDay({
         slotId: slot.id,
         jobId: job.id,
         runDate,
@@ -863,16 +905,18 @@ class TocAutomationService {
       }
       const allocation = Number.isFinite(Number(slotJob.allocation)) ? Number(slotJob.allocation) : null;
       const targetCount = slot.slot_type === 'greeting' && allocation !== null
-        ? computeDailyTargetCount(allocation, {
-          slotId: slot.id,
-          jobId: job.id,
-          runDate,
-          dayOfWeek,
-          jitter: this.dailyTargetJitter,
-          entropy: this.deviceEntropy
-        })
+        ? (greetPlan
+          ? allocation
+          : computeDailyTargetCount(allocation, {
+            slotId: slot.id,
+            jobId: job.id,
+            runDate,
+            dayOfWeek,
+            jitter: this.dailyTargetJitter,
+            entropy: this.deviceEntropy
+          }))
         : null;
-      items.push({ slotJob, job, allocation, targetCount });
+      items.push({ slotJob, job, allocation, targetCount, greetPlan });
     }
 
     if (!foundAnyJob) return { reason: 'slot_job_not_found' };
@@ -902,14 +946,23 @@ class TocAutomationService {
         : targetCount === null
           ? null
           : Math.max(0, targetCount - resumeCumulativeGreeted);
-      if (targetCount !== null && effectiveRemainingTarget <= 0) continue;
+      const greetPlan = parseGreetPlanSpec(snapshotJob.greetPlan);
+      // custom 岗不按「日级余额」过滤:cumulativeGreeted/账本是全天口径,窗口外的招呼
+      // (手动立即寻源等)会把日级余额灌满,导致后续窗口被整岗丢弃 —— 窗口配额由
+      // pickNextSlotJob 按窗口账本独立门控,这里只过滤 system 岗。
+      if (!greetPlan && targetCount !== null && effectiveRemainingTarget <= 0) continue;
       items.push({
         job,
         allocation,
         targetCount,
         resumeCumulativeGreeted,
         resumeSegments: Array.isArray(snapshotJob.segments) ? snapshotJob.segments.slice() : [],
-        resumeRemainingTarget: effectiveRemainingTarget
+        resumeRemainingTarget: effectiveRemainingTarget,
+        greetPlan,
+        // 窗口内跑空(候选池枯竭)的窗口记录:同窗不再派发,防 ~60s ticker 在窗口内重试风暴。
+        greetPlanExhaustedWindows: Array.isArray(snapshotJob.greetPlanExhaustedWindows)
+          ? snapshotJob.greetPlanExhaustedWindows.slice()
+          : []
       });
     }
     return { items };
@@ -931,7 +984,15 @@ class TocAutomationService {
         job_key: item.job.job_key,
         allocation: item.allocation,
         targetCount: item.targetCount,
-        status: 'pending'
+        status: 'pending',
+        // 岗位自定义时段随 snapshot 冻结:resume 路径只读 snapshot + findJobById(不带
+        // plan_slot_jobs.metadata),不冻结的话第一 tick 之后 custom 语义会静默退化成全天可跑。
+        ...(item.greetPlan ? {
+          greetPlan: {
+            mode: 'custom',
+            slots: item.greetPlan.windows.map((w) => ({ start: w.startText, end: w.endText, count: w.count }))
+          }
+        } : {})
       }))
     };
   }
@@ -965,7 +1026,14 @@ class TocAutomationService {
       }
 
       // [step3] 逐岗账本真值:completedGreeted = max(resume 累计, candidate_actions 账本真值)。
+      // 自定义时段岗补充窗口账本(每窗独立计数,硬隔离);system 岗带全局窗门控 ——
+      // 自定义窗口把 tick 的活跃期扩到全局窗之外后,system 岗必须显式按全局窗过滤,
+      // 否则晚班窗口期间会替 system 岗在工作时段外打招呼。
       const items = [];
+      const nowMinute = minuteOfDay(now);
+      // 窗口账本的时刻过滤与判窗(minuteOfDay)同用机器本地时区:写死 +8 在非上海时区机器上
+      // 计数恒 0,窗口永远 isOpen → 每 tick 重复派批直到撞每日总闸,是超发向的错。
+      const localTzOffsetMinutes = -now.getTimezoneOffset();
       for (let i = 0; i < runnableJobs.length; i += 1) {
         const it = runnableJobs[i];
         const position = Number.isFinite(Number(it.slotJob?.position)) ? Number(it.slotJob.position)
@@ -974,14 +1042,69 @@ class TocAutomationService {
         const ledger = typeof this.repository.ledgerGreetCountForJob === 'function'
           ? Number(await this.repository.ledgerGreetCountForJob(it.job.id, runDate)) || 0
           : 0;
-        items.push({ ...it, position, completedGreeted: Math.max(resumeCum, ledger) });
+        const base = { ...it, position, completedGreeted: Math.max(resumeCum, ledger) };
+        if (it.greetPlan?.windows?.length) {
+          const exhausted = new Set(Array.isArray(it.greetPlanExhaustedWindows) ? it.greetPlanExhaustedWindows : []);
+          const greetWindows = [];
+          for (const w of it.greetPlan.windows) {
+            // 反指纹:窗口起跑不贴着配置分钟整点,加 (岗位,窗口,当天) 确定性小偏移
+            // (量级复用 slotWarmup.subsequentMaxMinutes,未配置=0 零侵入);只延后派发
+            // 判定的起点,账本统计与过点判定仍用原始窗口边界。
+            const warmupMax = Math.max(0, Number(this.slotWarmup?.subsequentMaxMinutes) || 0);
+            const warmupSpan = Math.max(0, w.end - w.start - 1);
+            const startOffset = warmupMax > 0
+              ? Math.min(Math.round(deterministicUnitFloat(
+                `${this.deviceEntropy || ''}:gp-warmup:${it.job.id}:${w.startText}:${runDate}`
+              ) * warmupMax), warmupSpan)
+              : 0;
+            // 只查「当前时刻所在窗口」的账本:过去窗口由 end<=now 判 settled,未来窗口
+            // 今天尚未发生计数必为 0 —— 其余查询纯属重复扫 candidate_actions。
+            const isCurrent = w.start <= nowMinute && nowMinute < w.end;
+            const wGreeted = isCurrent && typeof this.repository.ledgerGreetCountForJobInWindow === 'function'
+              ? Number(await this.repository.ledgerGreetCountForJobInWindow(
+                it.job.id, runDate, w.start, w.end, localTzOffsetMinutes
+              )) || 0
+              : 0;
+            greetWindows.push({ ...w, start: w.start + startOffset, greeted: wGreeted, exhausted: exhausted.has(w.startText) });
+          }
+          base.greetWindows = greetWindows;
+        } else {
+          base.activeWindow = { start: slot.start_minute, end: slot.end_minute };
+        }
+        items.push(base);
       }
 
       // [step4] 纯函数决策:选 position 最小且未满额的岗 + 有界 batchSize(宁可欠配)。
-      const decision = pickNextSlotJob({ items, batchHardCap: this.sourceBatchHardCap });
+      const decision = pickNextSlotJob({ items, batchHardCap: this.sourceBatchHardCap, nowMinute });
+      if (decision.action === 'wait') {
+        // 等岗位自定义时段(或未来窗口):不起 run、不 commit、不写任何岗位状态 —— 纯过滤,
+        // 每 tick 成本为零,天然无重试风暴;slot_run 保持 running,下一 tick 重入判定。
+        // 顺带跑一次 periodic drain:等窗期间 watcher 若被禁用,红点仍有人兜底。
+        try {
+          await this.inboxDrain.maybePeriodicDrain({ now, bossAccountId });
+        } catch (e) {
+          console.warn(`[toc-automation] periodic drain while waiting greet window failed: ${e.message}`);
+        }
+        return { ok: true, ran: false, waitingForGreetWindow: true };
+      }
       if (decision.action === 'done') {
+        // 逐岗按账本真值收尾,欠额岗(窗口已过没打满,如白天瞬态失败后全局窗关闭)留 shortfall
+        // 痕迹 —— 不再用 markAllJobs 把缺口一律抹成 remainingTarget=0 的"全部完成"假象
+        // (对位 greet-shortfall 死统计教训);remainingTarget 仍归 0 保证完工判定终态。
+        const donePatches = {};
+        for (const it of items) {
+          const target = Number.isFinite(Number(it.targetCount)) ? Number(it.targetCount) : null;
+          const doneCount = Math.max(0, Math.round(Number(it.completedGreeted) || 0));
+          donePatches[it.job.id] = {
+            status: 'completed',
+            remainingTarget: 0,
+            cumulativeGreeted: doneCount,
+            ...(target !== null && doneCount < target ? { shortfall: target - doneCount } : {})
+          };
+        }
         await this.#commitSlotRunSnapshot(slotRun.id, 'completed', {
           markAllJobs: { status: 'completed', remainingTarget: 0 },
+          jobPatchesById: donePatches,
           topPatch: { finishedAt: new Date().toISOString() }
         });
         return { ok: true, ran: false, done: true };
@@ -1056,25 +1179,62 @@ class TocAutomationService {
 
       // [step7-6b] 正常结束。jobDone:满额 / 跑空(没填满有界 batch=候选枯竭) / null 无限量岗一次跑完 / 出错。
       //   —— 与旧"非抢占完成即移交下一岗"语义一致,杜绝低优岗跑空饿死后续岗。
-      const reachedTarget = targetCount !== null && completedGreeted2 >= targetCount;
-      const ranDry = batchSize !== null && greeted < batchSize;
-      const jobDone = batchSize === null || reachedTarget || ranDry || result?.ok === false;
       const { count: residualBadge, attempted: peekAttempted } = await this.inboxDrain.peekResidualBadge(started.runId);
       // 确定性选岗失败 → 标 terminalFailure,本 slot_run 内熔断不再重试(防 ~60s ticker 死循环)。
       const terminalFailure = result?.ok === false && isDeterministicJobFailureReason(result?.selectReason);
-      const jobStatus = jobDone
-        ? (result?.ok === false ? (terminalFailure ? 'failed' : 'skipped') : 'completed')
-        : 'running';
+      // 岗位自定义时段:按窗口记账 —— 单窗跑空只把该窗标 exhausted(同窗不再派发),绝不吞掉
+      // 后续窗口;岗位仅当「今天所有窗口都已打满 / 跑空 / 过点」才标 completed,并把
+      // remainingTarget 归 0 让纯完工判定(#isSlotRunSnapshotJobComplete)一致通过。
+      // 失败态映射两条路径共用一份:skipped(瞬态,resume 可重试)/failed(确定性熔断)的语义
+      // 是重试风暴 P0 的关键开关,不允许 custom/system 两分支各自漂移。
+      const runFailed = result?.ok === false;
+      const failStatus = terminalFailure ? 'failed' : 'skipped';
+      const dispatchWindow = decision.window || null;
+      let jobDone;
+      let jobStatus;
+      let customJobPatch = {};
+      if (dispatchWindow && Array.isArray(item.greetWindows)) {
+        const windowGreeted2 = Math.max(0, Math.round(Number(dispatchWindow.greeted) || 0)) + greeted;
+        const windowFilled = windowGreeted2 >= dispatchWindow.count;
+        // 只有「run 正常结束但没填满有界 batch」才算窗口跑空(候选池枯竭);瞬态失败
+        // (浏览器/页面错误,ok=false 非 terminal)不标 exhausted —— 与 system 岗一致,
+        // skipped 后下一 tick 在窗口内重试,而不是一次故障吞掉整个时段。
+        const windowRanDry = !runFailed && batchSize !== null && greeted < batchSize && !windowFilled;
+        const exhaustedWindows = new Set(
+          Array.isArray(item.greetPlanExhaustedWindows) ? item.greetPlanExhaustedWindows : []
+        );
+        if (windowRanDry) exhaustedWindows.add(dispatchWindow.startText);
+        const afterMinute = minuteOfDay(this.nowProvider ? this.nowProvider() : new Date());
+        const allWindowsSettled = item.greetWindows.every((w) => {
+          const wGreeted = w.startText === dispatchWindow.startText
+            ? windowGreeted2
+            : Math.max(0, Math.round(Number(w.greeted) || 0));
+          return wGreeted >= w.count || exhaustedWindows.has(w.startText) || w.end <= afterMinute;
+        });
+        jobDone = runFailed ? true : allWindowsSettled;
+        jobStatus = runFailed ? failStatus : (allWindowsSettled ? 'completed' : 'running');
+        customJobPatch = { greetPlanExhaustedWindows: [...exhaustedWindows] };
+      } else {
+        const reachedTarget = targetCount !== null && completedGreeted2 >= targetCount;
+        const ranDry = batchSize !== null && greeted < batchSize;
+        jobDone = batchSize === null || reachedTarget || ranDry || runFailed;
+        jobStatus = jobDone
+          ? (runFailed ? failStatus : 'completed')
+          : 'running';
+      }
       let merged = await this.#commitSlotRunSnapshot(slotRun.id, 'running', {
         jobId: item.job.id,
         jobPatch: {
           status: jobStatus,
           ...(terminalFailure ? { terminalFailure: true, failReason: result?.selectReason || null } : {}),
+          ...customJobPatch,
           runId: started.runId,
-          finishedAt: jobDone ? new Date().toISOString() : undefined,
+          finishedAt: jobStatus !== 'running' ? new Date().toISOString() : undefined,
           residualBadge,
           cumulativeGreeted: completedGreeted2,
-          remainingTarget: targetCount === null ? (jobDone ? 0 : null) : Math.max(0, targetCount - completedGreeted2),
+          remainingTarget: dispatchWindow
+            ? (jobStatus === 'completed' ? 0 : Math.max(0, (targetCount ?? 0) - completedGreeted2))
+            : (targetCount === null ? (jobDone ? 0 : null) : Math.max(0, targetCount - completedGreeted2)),
           segments,
           result
         }
@@ -1355,6 +1515,15 @@ class TocAutomationService {
     }
   }
 
+  // 旧路径跳过 custom 岗的告警按 (slot, 当天) 去重:~60s ticker 下不去重会全天刷屏。
+  #warnLegacyCustomSkipOnce(slotId, runDate) {
+    if (!this._legacyCustomWarned) this._legacyCustomWarned = new Set();
+    const key = `${slotId}:${runDate}`;
+    if (this._legacyCustomWarned.has(key)) return;
+    this._legacyCustomWarned.add(key);
+    console.warn('[toc-automation] legacy dispatch path skips custom greet-plan jobs; set TOC_SINGLE_STEP_DISPATCH=true');
+  }
+
   #markSlotRunJob(snapshot, jobId, patch) {
     return {
       ...snapshot,
@@ -1385,11 +1554,16 @@ class TocAutomationService {
   // 读-改-写 merge 回灌 slot_run snapshot(取代整列盲写,消除并发覆盖丢段)。
   // 以 DB 最新行为基底:可选 markAllJobs(给所有 job 节点打补丁,done/总闸早退用)、
   // 单 job 节点补丁(jobId+jobPatch)、顶层标量补丁(topPatch)。返回 merge 后 snapshot。
-  async #commitSlotRunSnapshot(slotRunId, status, { jobId = null, jobPatch = null, topPatch = null, markAllJobs = null } = {}) {
+  async #commitSlotRunSnapshot(slotRunId, status, { jobId = null, jobPatch = null, topPatch = null, markAllJobs = null, jobPatchesById = null } = {}) {
     const latest = await this.repository.findSlotRunById(slotRunId);
     let base = safeJson(latest?.snapshot, {});
     if (markAllJobs) {
       base = { ...base, jobs: (base.jobs || []).map((job) => ({ ...job, ...markAllJobs })) };
+    }
+    if (jobPatchesById && typeof jobPatchesById === 'object') {
+      for (const [patchJobId, patch] of Object.entries(jobPatchesById)) {
+        base = this.#markSlotRunJob(base, patchJobId, patch);
+      }
     }
     if (jobId != null && jobPatch) {
       base = this.#markSlotRunJob(base, jobId, jobPatch);

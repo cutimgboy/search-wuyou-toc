@@ -343,5 +343,28 @@ module.exports = function createJobsRouter(deps) {
     }
   });
 
+  router.patch('/:bossEncryptJobId/inbound-filters', async (req, res, next) => {
+    try {
+      const bossAccountId = await resolveBossAccountForHr(req);
+      const item = await services.jobs.updateJobInboundFilters(
+        req.params.bossEncryptJobId,
+        req.body?.inboundFilters,
+        { bossAccountId }
+      );
+
+      if (!item) {
+        res.status(404).json({
+          error: 'job_not_found',
+          message: '未找到对应职位。'
+        });
+        return;
+      }
+
+      res.json({ item });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   return router;
 };

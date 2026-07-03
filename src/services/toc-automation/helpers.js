@@ -52,17 +52,81 @@ function isTerminalRunStatus(status) {
   return TERMINAL_RUN_STATUSES.includes(status);
 }
 
+// ── 岗位级打招呼计划(plan_slot_jobs.metadata.greetPlan)────────────────────────
+// {mode:'custom', slots:[{start:'18:00', end:'21:00', count:5}]} → 解析成分钟窗口。
+// 窗口可以落在全局工作时段之外(晚班岗是该功能的动机);保存侧(plan-service)已做强校验,
+// 这里对脏数据宽容:非法窗口静默丢弃,全丢则视为 system(与现状一致),绝不让脏数据卡死调度。
+function parseHHMMToMinute(value) {
+  if (typeof value !== 'string') return null;
+  const m = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const mm = Number(m[2]);
+  if (h < 0 || h > 24 || mm < 0 || mm > 59) return null;
+  return h * 60 + mm;
+}
+
+// greetPlan 对象 → { mode:'custom', windows:[{start,end,count,startText,endText}] } | null。
+function parseGreetPlanSpec(plan) {
+  if (!plan || plan.mode !== 'custom' || !Array.isArray(plan.slots) || !plan.slots.length) return null;
+  const windows = [];
+  for (const s of plan.slots) {
+    const start = parseHHMMToMinute(s?.start);
+    const end = parseHHMMToMinute(s?.end);
+    const count = Math.floor(Number(s?.count));
+    if (start == null || end == null || end <= start || !(count >= 1)) continue;
+    windows.push({ start, end, count, startText: String(s.start).trim(), endText: String(s.end).trim() });
+  }
+  if (!windows.length) return null;
+  windows.sort((a, b) => a.start - b.start);
+  return { mode: 'custom', windows };
+}
+
+// 从 plan_slot_jobs.metadata(对象或 JSON 字符串)解析岗位打招呼计划。
+function parseJobGreetPlan(slotJobMetadata) {
+  return parseGreetPlanSpec(safeJson(slotJobMetadata, {})?.greetPlan);
+}
+
+// greeting slot 下所有岗位的自定义时段窗口(followup slot 不承载打招呼计划)。
+function slotGreetPlanWindows(slot) {
+  if (!slot || slot.slot_type !== 'greeting') return [];
+  const out = [];
+  for (const j of slot.jobs || []) {
+    const plan = parseJobGreetPlan(j.metadata);
+    if (plan) out.push(...plan.windows);
+  }
+  return out;
+}
+
 // 当前 slot 解析(纯函数):从 plan + now 推出「正在生效的 slot」「当日适用 slot 集」「是否仍在
 // 当日整体工作窗内」。把这块策略从 tick 编排里剥出来,既给 facade 减负,也给窗口数学一个可单测的家。
+// 岗位级自定义时段扩展:全局窗未命中时,若当前分钟落在某 greeting slot 下任一岗位的自定义时段内,
+// 该 slot 同样算命中(slot_run/snapshot 都挂在 slot 上,执行层再按岗过滤);withinWindow 的跨度
+// 也把自定义窗口并进来(红点 watcher / periodic drain 由它派生,晚班时段的回复才不会拖到次日)。
 function resolveCurrentSlot(plan, now) {
   const todaysSlots = (plan?.slots || []).filter((item) => Boolean(item.applicable_days?.[now.getDay()]));
   const minute = minuteOfDay(now);
-  const slot = todaysSlots
+  let slot = todaysSlots
     .filter((item) => item.start_minute <= minute && minute < item.end_minute)
     .sort((a, b) => a.start_minute - b.start_minute || a.id - b.id)[0] || null;
-  const withinWindow = todaysSlots.length > 0
-    && minute >= Math.min(...todaysSlots.map((s) => s.start_minute))
-    && minute < Math.max(...todaysSlots.map((s) => s.end_minute));
+  if (!slot) {
+    slot = todaysSlots
+      .filter((item) => slotGreetPlanWindows(item).some((w) => w.start <= minute && minute < w.end))
+      .sort((a, b) => a.start_minute - b.start_minute || a.id - b.id)[0] || null;
+  }
+  const lowerBounds = [];
+  const upperBounds = [];
+  for (const s of todaysSlots) {
+    lowerBounds.push(s.start_minute);
+    upperBounds.push(s.end_minute);
+    for (const w of slotGreetPlanWindows(s)) {
+      lowerBounds.push(w.start);
+      upperBounds.push(w.end);
+    }
+  }
+  const withinWindow = lowerBounds.length > 0
+    && minute >= Math.min(...lowerBounds)
+    && minute < Math.max(...upperBounds);
   return { slot, todaysSlots, withinWindow };
 }
 
@@ -226,6 +290,10 @@ module.exports = {
   TERMINAL_RUN_STATUSES,
   isTerminalRunStatus,
   resolveCurrentSlot,
+  parseHHMMToMinute,
+  parseGreetPlanSpec,
+  parseJobGreetPlan,
+  slotGreetPlanWindows,
   pickSlotJob,
   deterministicUnitFloat,
   computeSlotWarmupOffsetMinutes,

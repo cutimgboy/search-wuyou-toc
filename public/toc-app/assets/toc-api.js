@@ -929,6 +929,13 @@
     return n;
   }
 
+  // 主投筛选摘要:后端 sanitize 只存非默认键(全默认=null),故非空对象按键数即「配置了 N 项」。
+  // 列表行与详情接口两段渲染都走这里(GET /api/jobs 列表行已带 inbound_filters 列)。
+  function detailSummarizeInbound(raw) {
+    const count = Object.keys(parseTocJsonObject(raw)).length;
+    return count > 0 ? `${count} 项` : '未配置';
+  }
+
   function detailSummarizeAi(job) {
     const cfg = parseTocJsonObject(job.ai_filter_config);
     const enabled = cfg.enabled ?? cfg.enable ?? cfg.on;
@@ -996,6 +1003,7 @@
       // 侧栏:配置摘要
       const filterCount = detailCountFilters(parseTocJsonObject(job.recommend_filters));
       setText('#jobDetailBossFilters', filterCount > 0 ? `${filterCount} 项` : '未配置');
+      setText('#jobDetailInbound', detailSummarizeInbound(job.inbound_filters));
       setText('#jobDetailAi', detailSummarizeAi(job));
       const acts = normalizeTocSourcingCustomization(job.sourcing_customization).interactionTypes.map((t) => DETAIL_ACTION_LABEL[t] || t);
       setText('#jobDetailActions', acts.length ? acts.join('、') : '求简历');
@@ -1390,6 +1398,12 @@
         if (window.TocJobFilters) {
           const parsed = parseTocJsonObject(job.recommend_filters);
           window.TocJobFilters.hydrate(Object.keys(parsed).length ? parsed : window.TocJobFilters.defaults());
+          // 主投筛选(第 2 步)回填:必须在 hydrate 之后调用 —— hydrateRecommendFilters 的复位
+          // 选择器会顺带清掉 zt chips,后调才能把 inbound_filters 的值重新落上去。
+          if (typeof window.TocJobFilters.hydrateInbound === 'function') {
+            const parsedInbound = parseTocJsonObject(job.inbound_filters);
+            window.TocJobFilters.hydrateInbound(Object.keys(parsedInbound).length ? parsedInbound : window.TocJobFilters.inboundDefaults());
+          }
         }
         hydrateSourcingActionChips(job.sourcing_customization);
         hydrateFollowupImageTriggerChips(job.sourcing_customization);
@@ -1453,6 +1467,18 @@
             body: JSON.stringify({ recommendFilters: collectedFilters })
           });
         }
+        // 主投筛选(inbound_filters,第 2 步)整组落库:服务端白名单清洗只存非默认键,
+        // 全默认存 null —— 回写以返回 item 为准(null 也是有效值,表示未配置)。
+        let savedInboundFilters = null;
+        let hasSavedInboundFilters = false;
+        if (window.TocJobFilters && typeof window.TocJobFilters.collectInbound === 'function') {
+          const inboundResult = await api(`/api/jobs/${encodeURIComponent(bossJobId)}/inbound-filters`, {
+            method: 'PATCH',
+            body: JSON.stringify({ inboundFilters: window.TocJobFilters.collectInbound() })
+          });
+          savedInboundFilters = (inboundResult.item || inboundResult)?.inbound_filters ?? null;
+          hasSavedInboundFilters = true;
+        }
         // jobs 第5步「拿到人之后」交互方式 → sourcing_customization.interactionTypes(与 custom-requirement
         // 不同 store;失败只 warn,不回滚已存的 custom-requirement 成功态)。followup-loop 默认 ['request_resume']。
         let savedSourcing = null;
@@ -1485,6 +1511,7 @@
           job.reply_rule_prompt = updatedReplyRule.reply_rule_prompt ?? replyRulePrompt;
           // 写回本地缓存,重开 Modal 时 hydrate 能拿到刚保存的筛选项。
           if (collectedFilters) job.recommend_filters = collectedFilters;
+          if (hasSavedInboundFilters) job.inbound_filters = savedInboundFilters;
           if (savedSourcing) job.sourcing_customization = savedSourcing;
         }
         if (saveLabel) saveLabel.textContent = '已保存到本机';
@@ -1793,6 +1820,8 @@
     if (!text) return '';
     const recommend = text.match(/^recommend_filter\s*:\s*(.+)$/i);
     if (recommend) return `B 层推荐筛选：${humanizeRunReason(recommend[1])}`;
+    const inbound = text.match(/^inbound_filter\s*:\s*(.+)$/i);
+    if (inbound) return `主投筛选：${humanizeRunReason(inbound[1])}`;
     const resumeStage = text.match(/^resume_stage_([bcd])\s*:\s*(.+)$/i);
     if (resumeStage) return `${resumeStage[1].toUpperCase()} 层简历规则：${humanizeRunReason(resumeStage[2])}`;
     return humanizeRunReason(text);
@@ -1805,6 +1834,9 @@
       return `B 层推荐筛选：${humanizeRunReason(filterReasons.join(', '))}`;
     }
     const followupDecision = metadataObject(workflow.followupDecision);
+    if (followupDecision.source === 'inbound_filters' && followupDecision.reason) {
+      return `主投筛选：${humanizeRunReason(followupDecision.reason)}`;
+    }
     if (followupDecision.source === 'recommend_filters' && followupDecision.reason) {
       return `B 层推荐筛选：${humanizeRunReason(followupDecision.reason)}`;
     }
@@ -3918,6 +3950,7 @@
     const first = slots[0];
     let savedAllocs = {};
     let savedOrder = [];
+    let savedGreetPlans = {};
     let planConfig = null;
     if (first) {
       const start = minuteText(first.start_minute);
@@ -3950,15 +3983,20 @@
       };
 
       // 岗位分配:将已保存的 per-job allocation + position 顺序收集。
+      // 岗位级打招呼计划存在 slot job 的 metadata.greetPlan(system 不落键),一并读回。
       savedAllocs = {};
       savedOrder = [];
+      savedGreetPlans = {};
       if (first?.jobs?.length) {
         first.jobs
           .slice()
           .sort((a, b) => Number(a.position || 0) - Number(b.position || 0) || Number(a.id || 0) - Number(b.id || 0))
           .forEach((j) => {
             const jobId = j.job_id || j.jobId;
-            if (jobId && Number(j.allocation) > 0) {
+            if (!jobId) return;
+            const greetPlan = metadataObject(j.metadata).greetPlan;
+            if (greetPlan && typeof greetPlan === 'object') savedGreetPlans[Number(jobId)] = greetPlan;
+            if (Number(j.allocation) > 0) {
               savedAllocs[jobId] = Number(j.allocation);
               savedOrder.push(Number(jobId));
             }
@@ -4000,6 +4038,11 @@
     }
 
     // 岗位分配:渲染列表(有已保存的 allocation 则用,否则默认均分)
+    // 岗位级打招呼计划以 greet_plan 字段附到对应 job 项,plan.html renderJobAllocList 从 j.greet_plan 读入。
+    jobItems.forEach((job) => {
+      const greetPlan = savedGreetPlans[Number(job.id)];
+      if (greetPlan) job.greet_plan = greetPlan;
+    });
     if (window.__tocSetJobAllocations) {
       window.__tocSetJobAllocations(jobItems, jobItems.length > 0 ? savedAllocs : {}, savedOrder);
     }
@@ -4115,6 +4158,11 @@
     const uiAllocs = (typeof window.__tocGetJobAllocations === 'function')
       ? window.__tocGetJobAllocations()
       : {};
+    // 岗位级打招呼计划:custom 岗位 allocation = Σcount(镜像值,服务端也会以 Σcount 权威覆盖),
+    // metadata.greetPlan 随 slot job 落库;system 岗位不带 metadata(后端归一为不落键)。
+    const uiGreetPlans = (typeof window.__tocGetJobGreetPlans === 'function')
+      ? (window.__tocGetJobGreetPlans() || {})
+      : {};
     const uiOrder = (typeof window.__tocGetJobAllocationOrder === 'function')
       ? window.__tocGetJobAllocationOrder()
       : [];
@@ -4129,6 +4177,39 @@
       .map((item) => item.job);
     const slotJobs = orderedActiveJobs
       .map((job) => {
+        const greetPlan = uiGreetPlans[job.id];
+        if (greetPlan && greetPlan.mode === 'custom') {
+          // 客户端校验:时段为空 / end<=start / count<1 / 两两重叠 → 不发请求。
+          // 校验通过则 Σcount 必 >=1,custom 岗位不会走进下方 allocation<=0 的丢弃分支。
+          const slots = Array.isArray(greetPlan.slots) ? greetPlan.slots : [];
+          if (!slots.length) throw new Error('plan_greet_plan_invalid');
+          const ranges = slots.map((slot) => {
+            const start = parsePlanTime(slot.start);
+            const end = parsePlanTime(slot.end);
+            const count = Math.floor(Number(slot.count));
+            if (!Number.isInteger(start) || !Number.isInteger(end) || end <= start || !Number.isFinite(count) || count < 1) {
+              throw new Error('plan_greet_plan_invalid');
+            }
+            return [start, end];
+          });
+          for (let i = 0; i < ranges.length; i += 1) {
+            for (let j = i + 1; j < ranges.length; j += 1) {
+              if (ranges[i][0] < ranges[j][1] && ranges[j][0] < ranges[i][1]) {
+                throw new Error('plan_greet_plan_invalid');
+              }
+            }
+          }
+          return {
+            jobId: Number(job.id),
+            allocation: slots.reduce((sum, slot) => sum + Math.floor(Number(slot.count)), 0),
+            metadata: {
+              greetPlan: {
+                mode: 'custom',
+                slots: slots.map((slot) => ({ start: slot.start, end: slot.end, count: Math.floor(Number(slot.count)) }))
+              }
+            }
+          };
+        }
         const alloc = Number(uiAllocs[job.id] || 0);
         // 只包含 allocation > 0 的岗位
         if (alloc <= 0) return null;
@@ -4203,8 +4284,20 @@
       if (el) el.disabled = isLocked;
     });
     $$('.day-chip, #jobAllocList input[data-job-id], #jobAllocList .ja-drag').forEach((el) => {
-      el.disabled = isLocked;
+      // 自定义时段岗位的分配输入框是只读镜像(招呼数 = 各时段合计),解锁时也保持禁用。
+      const gpMirror = !isLocked
+        && el.matches?.('input[data-job-id]')
+        && el.closest('.ja-item')?.querySelector('.ja-greet-plan input[type="radio"][value="custom"]')?.checked;
+      el.disabled = isLocked || Boolean(gpMirror);
       if (el.classList?.contains('ja-drag')) el.draggable = !isLocked;
+    });
+    // 岗位级打招呼计划控件随计划锁一起禁用/恢复
+    $$('#jobAllocList .ja-greet-plan input[type="radio"], #jobAllocList .slot-start, #jobAllocList .slot-end, #jobAllocList .slot-count, #jobAllocList .gp-add, #jobAllocList .slot-del').forEach((el) => {
+      // slot-del 只剩 1 行时保持禁用(plan.html refreshGreetPlan 的防误删规则),解锁不越权恢复。
+      const keepDelDisabled = !isLocked
+        && el.classList?.contains('slot-del')
+        && (el.closest('.gp-slots')?.querySelectorAll('.slot-row').length || 0) <= 1;
+      el.disabled = isLocked || keepDelDisabled;
     });
     document.body?.classList.toggle('is-plan-edit-locked', isLocked);
     if (isLocked) {
@@ -4256,9 +4349,15 @@
           setPlanSaveState('error', error.publicMessage || PLAN_EDIT_LOCK_TEXT);
           return;
         }
+        // 打招呼时段:客户端校验 throw plan_greet_plan_invalid;服务端校验返回 greet_plan_* 家族 code
+        // (greet_plan_slots_empty / too_many_slots / invalid_time / invalid_time_range / invalid_count / overlap)。
+        const greetPlanInvalid = error.message === 'plan_greet_plan_invalid'
+          || (typeof code === 'string' && code.startsWith('greet_plan_'));
         setPlanSaveState('error', error.message === 'plan_jobs_required'
           ? '请先同步职位，再保存计划'
-          : (error.message === 'plan_allocation_exceeds_limit' ? '岗位分配不能超过每日上限' : '保存失败，请稍后重试'));
+          : (error.message === 'plan_allocation_exceeds_limit'
+            ? '岗位分配不能超过每日上限'
+            : (greetPlanInvalid ? '打招呼时段设置有误,未保存' : '保存失败，请稍后重试')));
       }
     }
 
@@ -4441,6 +4540,9 @@
     followup_checkpoint: ['处理新回复', '处理进行中', 'info'],
     followup_filter_unfit: ['处理新回复', '筛选不合适，已标记', 'skip'],
     followup_filter_unfit_skipped_in_conversation: ['处理新回复', '已建立会话，跳过初筛不合适', 'info'],
+    followup_inbound_filter_skipped: ['处理新回复', '主投筛选不合适，已跳过', 'skip'],
+    followup_inbound_filter_exempted: ['处理新回复', '主投筛选豁免（已在沟通中）', 'info'],
+    followup_bfilter_deferred_to_inbound: ['处理新回复', 'B 层让位主投筛选', 'info'],
     followup_request_resume_blocked: ['处理新回复', '要简历被额度限制', 'skip'],
     followup_skipped_no_engagement: ['处理新回复', '对方还没互动，先不打扰', 'skip'],
     followup_skipped_nothing_to_do: ['处理新回复', '没有需要做的动作', 'skip'],
@@ -4733,6 +4835,7 @@
       fit: '合适',
       unfit: '不合适',
       uncertain: '待定',
+      inbound: '主投',
       success: '成功',
       succeeded: '成功',
       ok: '成功',
@@ -4817,6 +4920,8 @@
     if (!text) return '';
     const recommend = text.match(/^recommend_filter\s*:\s*(.+)$/i);
     if (recommend) return `推荐筛选不匹配：${humanizeRunReason(recommend[1])}`;
+    const inbound = text.match(/^inbound_filter\s*:\s*(.+)$/i);
+    if (inbound) return `主投筛选：${humanizeRunReason(inbound[1])}`;
     const resumeStage = text.match(/^resume_stage_([bcd])\s*:\s*(.+)$/i);
     if (resumeStage) return `${resumeStage[1].toUpperCase()} 层简历规则：${humanizeRunReason(resumeStage[2])}`;
     const labels = {
@@ -4827,7 +4932,10 @@
       activity_mismatch: '活跃度不匹配',
       salary_mismatch: '期望薪资不匹配',
       city_mismatch: '期望城市不匹配',
+      position_mismatch: '期望岗位不匹配',
+      experience_mismatch: '工作经验不匹配',
       recommend_filter_mismatch: '推荐筛选不匹配',
+      inbound_filter_mismatch: '主投筛选不匹配',
       empty_reply: '模型没有生成可发送内容',
       unknown: '未返回具体原因'
     };

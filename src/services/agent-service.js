@@ -2259,6 +2259,7 @@ class AgentService {
           j.resume_keyword_filters,
           j.ai_filter_config,
           j.sourcing_customization,
+          j.inbound_filters,
           ba.boss_login_name,
           ba.display_name as boss_display_name
         from jobs j
@@ -2295,7 +2296,8 @@ class AgentService {
       tagFilters: parseSqliteJsonField(row.tag_filters),
       resumeKeywordFilters: parseSqliteJsonField(row.resume_keyword_filters),
       aiFilterConfig: parseSqliteJsonField(row.ai_filter_config),
-      sourcingCustomization: parseSqliteJsonField(row.sourcing_customization)
+      sourcingCustomization: parseSqliteJsonField(row.sourcing_customization),
+      inboundFilters: parseSqliteJsonField(row.inbound_filters)
     };
   }
 }

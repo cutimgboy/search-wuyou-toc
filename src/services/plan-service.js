@@ -13,6 +13,7 @@
 
 
 const { DEFAULT_BOSS_ACCOUNT_ID } = require('../routes/_shared/resolve-boss-account');
+const { parseHHMMToMinute } = require('./toc-automation/helpers');
 
 const DOW_COUNT = 7;
 const SLOT_INTERACTION_TYPES_ALLOWED = ['request_resume', 'exchange_phone', 'exchange_wechat'];
@@ -40,6 +41,50 @@ class PlanValidationError extends Error {
     this.code = code;
     this.details = details || null;
   }
+}
+
+// 岗位级打招呼计划(plan_slot_jobs.metadata.greetPlan)校验 + 归一。
+// 形态:{mode:'custom', slots:[{start:'18:00', end:'21:00', count:5}, ...]};
+// mode='system'/缺省/非法对象一律返回 null(= 不落键,执行侧按全局工作时段跑,与现状一致)。
+// 规则:单时段不可跨日(end > start)、同岗位时段两两不可重叠、每时段 count ≥ 1。
+// 时段窗口可以超出全局工作时段(晚班岗是该功能的动机),不与 plan_slots 级窗口互相校验。
+const GREET_PLAN_MAX_SLOTS = 12;
+
+function normalizeJobGreetPlan(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (raw.mode !== 'custom') return null;
+  if (!Array.isArray(raw.slots) || raw.slots.length === 0) {
+    throw new PlanValidationError('greet_plan_slots_empty', '自定义时段至少需要一个时段');
+  }
+  if (raw.slots.length > GREET_PLAN_MAX_SLOTS) {
+    throw new PlanValidationError('greet_plan_too_many_slots', `自定义时段最多 ${GREET_PLAN_MAX_SLOTS} 个`);
+  }
+  const slots = raw.slots.map((slot) => {
+    const startMinute = parseHHMM(slot?.start);
+    const endMinute = parseHHMM(slot?.end);
+    if (startMinute == null || endMinute == null) {
+      throw new PlanValidationError('greet_plan_invalid_time', '打招呼时段时间格式不合法');
+    }
+    if (endMinute <= startMinute) {
+      throw new PlanValidationError('greet_plan_invalid_time_range', '打招呼时段的结束时间要晚于开始时间');
+    }
+    const count = Number(slot?.count);
+    if (!Number.isInteger(count) || count < 1) {
+      throw new PlanValidationError('greet_plan_invalid_count', '每个时段的招呼数必须大于 0');
+    }
+    return { start: String(slot.start).trim(), end: String(slot.end).trim(), count, startMinute, endMinute };
+  }).sort((a, b) => a.startMinute - b.startMinute);
+  for (let i = 1; i < slots.length; i += 1) {
+    if (slots[i].startMinute < slots[i - 1].endMinute) {
+      throw new PlanValidationError('greet_plan_overlap', '同岗位的打招呼时段之间不可重叠');
+    }
+  }
+  return { mode: 'custom', slots: slots.map(({ start, end, count }) => ({ start, end, count })) };
+}
+
+function greetPlanTotalCount(greetPlan) {
+  if (!greetPlan || !Array.isArray(greetPlan.slots)) return 0;
+  return greetPlan.slots.reduce((sum, slot) => sum + (Number(slot.count) || 0), 0);
 }
 
 class PlanService {
@@ -218,7 +263,27 @@ class PlanService {
 
     const isV31Mode = !applicableDays || applicableDays.every((b) => b === true);
     const effectiveDays = isV31Mode ? [true, true, true, true, true, true, true] : applicableDays;
-    this.#validateSlotShape({ slotType, startMinute, endMinute, applicableDays: effectiveDays, jobs });
+
+    // 岗位级打招呼计划:先校验+归一 metadata.greetPlan,custom 岗的 allocation 以各时段
+    // count 合计为权威覆盖(前端行内输入框只是只读镜像,不信任其提交值),再进结构校验。
+    const normalizedJobs = jobs.map((job) => {
+      const rawMeta = job.metadata && typeof job.metadata === 'object' && !Array.isArray(job.metadata)
+        ? { ...job.metadata }
+        : {};
+      if (slotType !== 'greeting') {
+        delete rawMeta.greetPlan;
+        return { ...job, metadata: rawMeta };
+      }
+      const greetPlan = normalizeJobGreetPlan(rawMeta.greetPlan);
+      if (greetPlan) {
+        rawMeta.greetPlan = greetPlan;
+        return { ...job, metadata: rawMeta, allocation: greetPlanTotalCount(greetPlan) };
+      }
+      delete rawMeta.greetPlan;
+      return { ...job, metadata: rawMeta };
+    });
+
+    this.#validateSlotShape({ slotType, startMinute, endMinute, applicableDays: effectiveDays, jobs: normalizedJobs });
 
     const effectiveSlotMetadata = metadata && typeof metadata === 'object' && !Array.isArray(metadata)
       ? { ...metadata }
@@ -278,8 +343,8 @@ class PlanService {
         slotRow = parsePlanSlotJson(insert.rows[0]);
       }
 
-      for (let i = 0; i < jobs.length; i += 1) {
-        const job = jobs[i];
+      for (let i = 0; i < normalizedJobs.length; i += 1) {
+        const job = normalizedJobs[i];
         const rawMeta = job.metadata && typeof job.metadata === 'object' && !Array.isArray(job.metadata)
           ? { ...job.metadata }
           : {};
@@ -503,19 +568,17 @@ function parsePlanJobJson(row) {
   };
 }
 
+// HH:MM 语法的唯一权威实现在 toc-automation/helpers.parseHHMMToMinute(执行侧解析同一份
+// 落库数据,两份定义会漂移出「保存校验通过、调度静默丢窗」的断链);此处保留导出名转发。
 function parseHHMM(value) {
-  if (typeof value !== 'string') return null;
-  const m = /^(\d{1,2}):(\d{2})$/.exec(value);
-  if (!m) return null;
-  const h = Number(m[1]);
-  const mm = Number(m[2]);
-  if (h < 0 || h > 24 || mm < 0 || mm > 59) return null;
-  return h * 60 + mm;
+  return parseHHMMToMinute(value);
 }
 
 module.exports = {
   PlanService,
   PlanValidationError,
+  normalizeJobGreetPlan,
+  greetPlanTotalCount,
   parseHHMM,
   DOW_COUNT
 };

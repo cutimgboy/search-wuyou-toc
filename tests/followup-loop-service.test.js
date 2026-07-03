@@ -4869,3 +4869,146 @@ test('evaluateRecommendFilters: 关活跃度淘汰后,稳定硬信号仍生效(�
   assert.ok(gate.reasons.includes('age_max_mismatch'));
   assert.ok(!gate.reasons.includes('activity_mismatch'));
 });
+
+// ── 主投筛选(inbound_filters,配置寻源第 2 步)────────────────────────────────
+
+function inboundFilterFixture({ messages, inboundFilters, recommendFilters = null, sourceType = 'inbound' }) {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '李四', dataId: 'inb-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'inb-0': {
+        ok: true,
+        messages: messages || [
+          { from: '李四', type: 'text', text: '您好，我想应聘这个岗位', time: '10:00' }
+        ]
+      }
+    },
+    resumePanels: {
+      'inb-0': {
+        ok: true,
+        resume: {
+          name: '李四',
+          gender: '男',
+          age: '39岁',
+          experience: '8年',
+          degree: '大专',
+          activeTime: '今日活跃',
+          workHistory: ['2016-2024 某公司 销售'],
+          education: ['2010-2013 某学院 大专'],
+          jobChatting: '面点师傅',
+          expectedCity: '重庆',
+          expectedPosition: '销售经理',
+          expectedSalary: '10-20K',
+          expect: '重庆 · 销售经理 10-20K'
+        }
+      }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  agentService.getJobAutomationContext = async () => ({
+    jobName: '面点师傅（B0038011）',
+    bossEncryptJobId: 'enc-job-1',
+    city: '重庆',
+    salary: '8-10K',
+    jdText: '负责门店面点制作与出品。',
+    customRequirement: null,
+    recommendFilters,
+    inboundFilters
+  });
+  agentService.findCandidateSourceTypeById = async () => sourceType;
+
+  const llmCalls = [];
+  const llmEvaluator = {
+    async chat(payload) {
+      llmCalls.push(payload);
+      return JSON.stringify({ action: 'reply', replyText: '您好', reason: 'ok' });
+    }
+  };
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+  return { bossCliRunner, agentService, llmCalls, service };
+}
+
+test('FollowupLoopService 主投筛选命中 → 仅本地打标跳过:不点不合适、不进 AI、不回复', async () => {
+  const { bossCliRunner, agentService, llmCalls, service } = inboundFilterFixture({
+    inboundFilters: { ageMax: 35, expectPositionWhitelist: ['面点'] }
+  });
+
+  const result = await service.run({ runId: 5001, jobKey: '面点师傅（B0038011）_8eca6cad' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.skippedByInboundFilter, 1);
+  assert.equal(result.stats.replied, 0);
+  assert.equal(llmCalls.length, 0);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatMessage'), false);
+  // 与 B/C/D 的关键差异:不点 BOSS「不合适」按钮(纯本地打标)
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'markCandidateUnfit'), false);
+  const skipEvent = agentService.events.find((e) => e.eventType === 'followup_inbound_filter_skipped');
+  assert.ok(skipEvent);
+  assert.deepEqual(skipEvent.payload.reasons, ['age_max_mismatch', 'position_mismatch']);
+  assert.equal(agentService.guardUnsuitableCalls.length, 1);
+  assert.match(agentService.guardUnsuitableCalls[0].reason, /^inbound_filter:/);
+  // 淘汰决策落 workflow_metadata,展示层按 source==='inbound_filters' 渲染原因
+  assert.ok(agentService.candidateUpserts.some((item) =>
+    item.metadata?.followupDecision?.action === 'unfit'
+    && item.metadata?.followupDecision?.source === 'inbound_filters'
+  ));
+});
+
+test('FollowupLoopService 主投筛选只作用于 inbound:search 来源候选人照常放行进 AI 回复', async () => {
+  const { bossCliRunner, llmCalls, service } = inboundFilterFixture({
+    inboundFilters: { ageMax: 35 },
+    sourceType: 'search'
+  });
+
+  const result = await service.run({ runId: 5002, jobKey: '面点师傅（B0038011）_8eca6cad' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.skippedByInboundFilter, 0);
+  assert.equal(result.stats.replied, 1);
+  assert.ok(llmCalls.length > 0);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatMessage'), true);
+});
+
+test('FollowupLoopService 已配置主投筛选时 B 层对 inbound 让位:不点不合适,由主投筛选层判定', async () => {
+  // B 层 gender_mismatch(岗位要女)+ 主投筛选 ageMax 命中 → 最终由主投筛选拦截,
+  // 原因归属是 inbound_filter 而非 recommend_filter,且全程不点 BOSS 按钮。
+  const { bossCliRunner, agentService, service } = inboundFilterFixture({
+    recommendFilters: { gender: '女' },
+    inboundFilters: { ageMax: 35 }
+  });
+
+  const result = await service.run({ runId: 5003, jobKey: '面点师傅（B0038011）_8eca6cad' });
+
+  assert.equal(result.ok, true);
+  assert.ok(agentService.events.some((e) => e.eventType === 'followup_bfilter_deferred_to_inbound'));
+  assert.equal(agentService.events.some((e) => e.eventType === 'followup_filter_unfit'), false);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'markCandidateUnfit'), false);
+  assert.equal(result.stats.skippedByInboundFilter, 1);
+  assert.equal(agentService.guardUnsuitableCalls.length, 1);
+  assert.match(agentService.guardUnsuitableCalls[0].reason, /^inbound_filter:/);
+});
+
+test('FollowupLoopService 主投筛选 engagement 豁免:已回复过的候选人不反悔式淘汰', async () => {
+  const { bossCliRunner, agentService, service } = inboundFilterFixture({
+    inboundFilters: { ageMax: 35 },
+    messages: [
+      { from: '李四', type: 'text', text: '您好，我想应聘这个岗位', time: '10:00' },
+      { from: 'me', type: 'text', text: '好的，方便发个简历吗', time: '10:01' },
+      { from: '李四', type: 'text', text: '可以的', time: '10:02' }
+    ]
+  });
+
+  const result = await service.run({ runId: 5004, jobKey: '面点师傅（B0038011）_8eca6cad' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.skippedByInboundFilter, 0);
+  assert.ok(agentService.events.some((e) => e.eventType === 'followup_inbound_filter_exempted'));
+  assert.equal(agentService.guardUnsuitableCalls.length, 0);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'markCandidateUnfit'), false);
+});

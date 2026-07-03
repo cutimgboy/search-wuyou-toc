@@ -518,6 +518,117 @@ function evaluateRecommendFilters(filters, resumePanel, { treatActivityAsDefinit
   };
 }
 
+// ── 主投筛选(配置寻源第 2 步)───────────────────────────────────────────
+// 本地过滤主动投递进来的候选人;是否 inbound 由调用方判定,本函数只管条件匹配。
+// 与 B 层同一套 fail-open 纪律:配置为空、候选人字段缺失、文本解析不出 → 一律放行。
+// reasons 用与 B 层同形的机器码(age_min_mismatch 等),归层前缀由调用方拼。
+
+// 经验桶为半开区间 [lo, hi),与前端枚举一一对应;'在校/应届' 走独立旗标。
+const INBOUND_EXPERIENCE_RANGES = new Map([
+  ['1年以内', [0, 1]],
+  ['1-3年', [1, 3]],
+  ['3-5年', [3, 5]],
+  ['5-10年', [5, 10]],
+  ['10年以上', [10, Number.POSITIVE_INFINITY]]
+]);
+
+// 候选人经验自由文本 → {student} | {min,max,maxExclusive}:
+// '应届生'/'在校生' → student;'8年' → 点值;'1年以内' → [0,1);'10年以上' → [10,∞);
+// '1-3年' → [1,3](闭端,含边界即可能命中相邻桶,偏放行)。解析不出返回 null。
+function parseExperienceYearsRange(text) {
+  const s = normalizeString(text);
+  if (!s) return null;
+  if (/应届|在校/.test(s)) return { student: true };
+  let m = s.match(/(\d+)\s*-\s*(\d+)\s*年/);
+  if (m) return { min: Number(m[1]), max: Number(m[2]), maxExclusive: false };
+  m = s.match(/(\d+)\s*年以内/);
+  if (m) return { min: 0, max: Number(m[1]), maxExclusive: true };
+  m = s.match(/(\d+)\s*年以上/);
+  if (m) return { min: Number(m[1]), max: Number.POSITIVE_INFINITY, maxExclusive: false };
+  m = s.match(/(\d+)\s*年/);
+  if (m) return { min: Number(m[1]), max: Number(m[1]), maxExclusive: false };
+  return null;
+}
+
+function matchesExperienceFilters(actualText, experienceFilters) {
+  const filters = normalizeFilterArray(experienceFilters);
+  if (filters.length === 0) return true;
+  const actual = parseExperienceYearsRange(actualText);
+  if (!actual) return true;
+  if (actual.student) return filters.includes('在校/应届');
+  return filters.some((filterValue) => {
+    if (filterValue === '在校/应届') return false;
+    const range = INBOUND_EXPERIENCE_RANGES.get(filterValue);
+    if (!range) return false;
+    const [lo, hi] = range;
+    const upperOk = actual.maxExclusive ? actual.max > lo : actual.max >= lo;
+    return actual.min < hi && upperOk;
+  });
+}
+
+// 期望岗位子串匹配:白名单任一关键词是候选人期望岗位的子串即通过;候选人字段为空不过滤。
+function matchesExpectPositionWhitelist(expectedPosition, whitelist) {
+  const list = normalizeFilterArray(whitelist);
+  if (list.length === 0) return true;
+  const actual = normalizeString(expectedPosition).toLowerCase();
+  if (!actual) return true;
+  return list.some((keyword) => actual.includes(keyword.toLowerCase()));
+}
+
+function evaluateInboundFilters(filters, resumePanel) {
+  if (!filters || typeof filters !== 'object') {
+    return { definitiveMismatch: false, reasons: [] };
+  }
+
+  const reasons = [];
+  const profile = buildFilterProfileEvidence(resumePanel);
+  if (!profile) {
+    return { definitiveMismatch: false, reasons };
+  }
+
+  const age = parseAge(profile.age);
+  const ageMin = Number(filters.ageMin);
+  const ageMax = Number(filters.ageMax);
+  if (Number.isFinite(age) && Number.isFinite(ageMin) && ageMin > 16 && age < ageMin) {
+    reasons.push('age_min_mismatch');
+  }
+  if (Number.isFinite(age) && Number.isFinite(ageMax) && ageMax < 99 && age > ageMax) {
+    reasons.push('age_max_mismatch');
+  }
+
+  const genderFilter = normalizeString(filters.gender);
+  if (genderFilter && genderFilter !== '不限' && profile.gender && profile.gender !== genderFilter) {
+    reasons.push('gender_mismatch');
+  }
+
+  const degreeFilters = normalizeFilterArray(filters.degree);
+  if (degreeFilters.length > 0 && profile.degree && !matchesDegreeFilters(profile.degree, degreeFilters)) {
+    reasons.push('degree_mismatch');
+  }
+
+  // 期望城市与「BOSS推荐筛选→期望工作地」同一套匹配:白名单展开市+下辖区县,多城期望命中其一即过。
+  const cityWhitelist = normalizeFilterArray(filters.expectCityWhitelist);
+  if (cityWhitelist.length > 0 && profile.city && !cityHitsWhitelist(profile.city, cityWhitelist)) {
+    reasons.push('city_mismatch');
+  }
+
+  if (!matchesExpectPositionWhitelist(profile.expectedPosition, filters.expectPositionWhitelist)) {
+    reasons.push('position_mismatch');
+  }
+
+  const salaryFilter = normalizeString(filters.salary);
+  const salaryEvidence = profile.expectedSalary || profile.expect;
+  if (salaryFilter && salaryFilter !== '不限' && salaryEvidence && !matchesSalaryFilter(salaryEvidence, salaryFilter)) {
+    reasons.push('salary_mismatch');
+  }
+
+  if (!matchesExperienceFilters(profile.experience, filters.experience)) {
+    reasons.push('experience_mismatch');
+  }
+
+  return { definitiveMismatch: reasons.length > 0, reasons };
+}
+
 function normalizeFilterArray(value) {
   return Array.isArray(value)
     ? value.map(normalizeString).filter(Boolean).filter((item) => item !== '不限')
@@ -940,6 +1051,10 @@ module.exports = {
   normalizeTimelineRows,
   hasResumePanelContent,
   evaluateRecommendFilters,
+  evaluateInboundFilters,
+  parseExperienceYearsRange,
+  matchesExperienceFilters,
+  matchesExpectPositionWhitelist,
   normalizeFilterArray,
   hasMeaningfulFilterValue,
   normalizeString,

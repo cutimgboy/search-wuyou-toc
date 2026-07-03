@@ -64,6 +64,16 @@ class JobService {
     return this.#updateJobTextFieldSqlite(bossEncryptJobId, 'recommend_filters', normalized, await this.#resolveBossAccountId(bossAccountId));
   }
 
+  async updateJobInboundFilters(bossEncryptJobId, inboundFilters, { bossAccountId } = {}) {
+    const normalized = sanitizeInboundFilters(inboundFilters);
+    return this.#updateJobTextFieldSqlite(
+      bossEncryptJobId,
+      'inbound_filters',
+      normalized ? JSON.stringify(normalized) : null,
+      await this.#resolveBossAccountId(bossAccountId)
+    );
+  }
+
   async updateJobSourcingCustomization(bossEncryptJobId, customization, { bossAccountId } = {}) {
     const normalized = sanitizeSourcingCustomization(customization);
     return this.#updateJobTextFieldSqlite(
@@ -325,6 +335,7 @@ class JobService {
         j.enterprise_knowledge,
         j.reply_rule_prompt,
         j.recommend_filters,
+        j.inbound_filters,
         case
           when j.followup_image is null then null
           else json_remove(j.followup_image, '$.storedPath', '$.search.storedPath', '$.inbound.storedPath')
@@ -365,6 +376,7 @@ class JobService {
           j.resume_keyword_filters,
           j.ai_filter_config,
           j.sourcing_customization,
+          j.inbound_filters,
           case
             when j.followup_image is null then null
             else json_remove(j.followup_image, '$.storedPath', '$.search.storedPath', '$.inbound.storedPath')
@@ -527,6 +539,7 @@ class JobService {
           resume_keyword_filters,
           ai_filter_config,
           sourcing_customization,
+          inbound_filters,
           followup_image,
           sync_metadata,
           last_synced_at
@@ -577,6 +590,7 @@ const SQLITE_JOB_UPDATE_FIELDS = new Set([
   'enterprise_knowledge',
   'reply_rule_prompt',
   'recommend_filters',
+  'inbound_filters',
   'sourcing_customization',
   'followup_image'
 ]);
@@ -612,7 +626,8 @@ function resolveJobKey(job) {
 }
 
 module.exports = {
-  JobService
+  JobService,
+  sanitizeInboundFilters
 };
 
 function normalizeCustomRequirement(value) {
@@ -657,6 +672,78 @@ const SOURCING_RECHAT_SCAN_DAYS_MIN = 1;
 const SOURCING_RECHAT_SCAN_DAYS_MAX = 30;
 const SOURCING_RECHAT_LIMIT_MIN = 1;
 const SOURCING_RECHAT_LIMIT_MAX = 10;
+
+// 主投筛选(inbound_filters)白名单:与配置弹窗第 2 步的枚举严格对齐。
+// 语义:只保留「非默认」条件;全默认 → 存 null(职位详情摘要显示「未配置」,执行侧全放行)。
+const INBOUND_AGE_MIN = 16;
+const INBOUND_AGE_MAX = 99;
+const INBOUND_GENDERS_ALLOWED = new Set(['男', '女']);
+const INBOUND_DEGREES_ALLOWED = new Set(['初中及以下', '中专/中技', '高中', '大专', '本科', '硕士', '博士']);
+const INBOUND_SALARY_ALLOWED = new Set(['3K以下', '3-5K', '5-10K', '10-20K', '20-50K', '50K以上']);
+const INBOUND_EXPERIENCE_ALLOWED = new Set(['在校/应届', '1年以内', '1-3年', '3-5年', '5-10年', '10年以上']);
+const INBOUND_KEYWORD_MAX_COUNT = 20;
+const INBOUND_KEYWORD_MAX_LEN = 40;
+
+function sanitizeInboundKeywordList(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const text = item.trim().slice(0, INBOUND_KEYWORD_MAX_LEN);
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    out.push(text);
+    if (out.length >= INBOUND_KEYWORD_MAX_COUNT) break;
+  }
+  return out;
+}
+
+function sanitizeInboundEnumList(value, allowed) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of value) {
+    if (allowed.has(item) && !seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+// 年龄边界:出界值(如前端 Number('')===0 漏出来的 0、或 >99)一律按「不限」处理,
+// 不做 clamp —— clamp 会把「清空了上限」静默变成 ageMax:16 的荒谬硬条件,批量误杀主投。
+function sanitizeInboundAge(raw, fallback) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  const rounded = Math.round(n);
+  if (rounded < INBOUND_AGE_MIN || rounded > INBOUND_AGE_MAX) return fallback;
+  return rounded;
+}
+
+function sanitizeInboundFilters(value) {
+  if (!value || typeof value !== 'object') return null;
+  const out = {};
+  const ageMin = sanitizeInboundAge(value.ageMin, INBOUND_AGE_MIN);
+  const ageMax = sanitizeInboundAge(value.ageMax, INBOUND_AGE_MAX);
+  // min>max 视为无效输入,整个年龄条件按不限处理(fail-safe 不误杀)。
+  if (ageMin <= ageMax) {
+    if (ageMin > INBOUND_AGE_MIN) out.ageMin = ageMin;
+    if (ageMax < INBOUND_AGE_MAX) out.ageMax = ageMax;
+  }
+  if (INBOUND_GENDERS_ALLOWED.has(value.gender)) out.gender = value.gender;
+  const degree = sanitizeInboundEnumList(value.degree, INBOUND_DEGREES_ALLOWED);
+  if (degree.length) out.degree = degree;
+  const cities = sanitizeInboundKeywordList(value.expectCityWhitelist);
+  if (cities.length) out.expectCityWhitelist = cities;
+  const positions = sanitizeInboundKeywordList(value.expectPositionWhitelist);
+  if (positions.length) out.expectPositionWhitelist = positions;
+  if (INBOUND_SALARY_ALLOWED.has(value.salary)) out.salary = value.salary;
+  const experience = sanitizeInboundEnumList(value.experience, INBOUND_EXPERIENCE_ALLOWED);
+  if (experience.length) out.experience = experience;
+  return Object.keys(out).length ? out : null;
+}
 
 function sanitizeSourcingCustomization(value) {
   if (!value || typeof value !== 'object') return null;

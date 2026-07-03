@@ -1274,3 +1274,186 @@ test('TocAutomationService 单步 dispatcher:撞 BOSS 权益墙写停摆且 slot
     assert.equal(meta.sourceQuotaBlock.reason, 'boss_view_quota_exhausted');
   }, { singleStepDispatch: true, sourceLoopService });
 });
+
+// ── 岗位级打招呼计划(自定义时段)调度语义 ─────────────────────────────────────
+
+test('TocAutomationService 自定义时段全生命周期:白天跑 system 岗 → 等窗不完结 → 晚间窗内按窗口配额派发', async () => {
+  await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [
+        { bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' },
+        { bossEncryptJobId: 'job-b', jobKey: 'boss:job-b', jobName: '销售顾问(晚班)' }
+      ]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 12 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [
+        { jobId: 1, allocation: 3, position: 0 },
+        {
+          jobId: 2,
+          allocation: 5,
+          position: 1,
+          metadata: { greetPlan: { mode: 'custom', slots: [{ start: '18:30', end: '21:00', count: 5 }] } }
+        }
+      ]
+    });
+
+    // tick1(白天 10:15,全局窗内):只派 system 岗,custom 岗不在窗内
+    const first = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(first.handled, true);
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(sourceCalls[0].jobKey, 'boss:job-a');
+    assert.equal(sourceCalls[0].targetCount, 3);
+
+    // snapshot 冻结 greetPlan(resume 路径只读 snapshot,不冻结则次 tick 起 custom 语义丢失)
+    const snap1 = await pool.query('select snapshot from plan_slot_runs');
+    const frozen = JSON.parse(snap1.rows[0].snapshot).jobs.find((j) => j.job_id === 2);
+    assert.equal(frozen.greetPlan.slots[0].start, '18:30');
+
+    // tick2(白天 10:30):system 岗已完工,custom 岗等晚间窗 → wait,slot_run 保持 running
+    const second = await automation.tick(new Date('2026-06-02T10:30:00+08:00'));
+    assert.equal(second.handled, false);
+    assert.equal(second.finished?.waitingForGreetWindow, true);
+    assert.equal(sourceCalls.length, 1);
+    const midRun = await pool.query('select status from plan_slot_runs');
+    assert.equal(midRun.rows[0].status, 'running');
+
+    // tick3(晚间 19:00,全局窗之外):custom 岗按窗口配额派发
+    const third = await automation.tick(new Date('2026-06-02T19:00:00+08:00'));
+    assert.equal(third.handled, true);
+    assert.equal(sourceCalls.length, 2);
+    assert.equal(sourceCalls[1].jobKey, 'boss:job-b');
+    assert.equal(sourceCalls[1].targetCount, 5);
+
+    // 窗口打满(stub 全额完成)→ 全窗结清 → slot_run completed
+    const done = await pool.query('select status, snapshot from plan_slot_runs');
+    assert.equal(done.rows[0].status, 'completed');
+    const jobB = JSON.parse(done.rows[0].snapshot).jobs.find((j) => j.job_id === 2);
+    assert.equal(jobB.status, 'completed');
+    assert.equal(jobB.remainingTarget, 0);
+  }, { singleStepDispatch: true }); // 自定义时段只在单步 dispatcher(生产默认)下生效
+});
+
+test('TocAutomationService 自定义时段窗口跑空:同窗标 exhausted 不再重试,后续窗口照常派发', async () => {
+  // 定制 stub:每次只打出 2 个(< batch),模拟候选池枯竭跑空
+  const dryCalls = [];
+  const drySourceLoop = {
+    async run(payload) {
+      dryCalls.push(payload);
+      return { ok: true, stats: { greeted: 2 } };
+    }
+  };
+  await withAutomation(async ({ pool, jobs, plan, automation }) => {
+    const sourceCalls = dryCalls;
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-b', jobKey: 'boss:job-b', jobName: '销售顾问(晚班)' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 12 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{
+        jobId: 1,
+        allocation: 8,
+        position: 0,
+        metadata: {
+          greetPlan: {
+            mode: 'custom',
+            slots: [
+              { start: '18:30', end: '21:00', count: 5 },
+              { start: '21:30', end: '23:30', count: 3 }
+            ]
+          }
+        }
+      }]
+    });
+
+    // tick1(19:00):窗口内派发 batch 5,stub 只打出 2 个(候选池枯竭)→ 该窗 exhausted
+    const first = await automation.tick(new Date('2026-06-02T19:00:00+08:00'));
+    assert.equal(first.handled, true);
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(sourceCalls[0].targetCount, 5);
+
+    const afterDry = await pool.query('select status, snapshot from plan_slot_runs');
+    assert.equal(afterDry.rows[0].status, 'running');
+    const jobEntry = JSON.parse(afterDry.rows[0].snapshot).jobs[0];
+    assert.equal(jobEntry.status, 'running');
+    assert.deepEqual(jobEntry.greetPlanExhaustedWindows, ['18:30']);
+
+    // tick2(19:10,仍在第一窗内):exhausted 窗不再派发 → wait,防窗内每分钟重试风暴
+    const second = await automation.tick(new Date('2026-06-02T19:10:00+08:00'));
+    assert.equal(second.finished?.waitingForGreetWindow, true);
+    assert.equal(sourceCalls.length, 1);
+
+    // tick3(21:35,第二窗内):照常派发 batch 3;又跑空 → 两窗都结清 → 岗位/slot_run 完结
+    const third = await automation.tick(new Date('2026-06-02T21:35:00+08:00'));
+    assert.equal(third.handled, true);
+    assert.equal(sourceCalls.length, 2);
+    assert.equal(sourceCalls[1].targetCount, 3);
+
+    const done = await pool.query('select status, snapshot from plan_slot_runs');
+    assert.equal(done.rows[0].status, 'completed');
+    const finalJob = JSON.parse(done.rows[0].snapshot).jobs[0];
+    assert.equal(finalJob.status, 'completed');
+    assert.deepEqual(finalJob.greetPlanExhaustedWindows, ['18:30', '21:30']);
+  }, { sourceLoopService: drySourceLoop, singleStepDispatch: true });
+});
+
+test('TocAutomationService 自定义时段瞬态失败:不标 exhausted,下一 tick 同窗重试(区别于跑空)', async () => {
+  // 第一条 run 瞬态失败(ok:false 非确定性),第二条恢复正常全额完成
+  const calls = [];
+  let failFirst = true;
+  const flakySourceLoop = {
+    async run(payload) {
+      calls.push(payload);
+      if (failFirst) {
+        failFirst = false;
+        return { ok: false, reason: 'page_timeout', stats: { greeted: 0 } };
+      }
+      return { ok: true, stats: { greeted: Number(payload.targetCount) || 1 } };
+    }
+  };
+  await withAutomation(async ({ pool, jobs, plan, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-b', jobKey: 'boss:job-b', jobName: '销售顾问(晚班)' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 12 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{
+        jobId: 1,
+        allocation: 5,
+        position: 0,
+        metadata: { greetPlan: { mode: 'custom', slots: [{ start: '18:30', end: '21:00', count: 5 }] } }
+      }]
+    });
+
+    await automation.tick(new Date('2026-06-02T19:00:00+08:00'));
+    assert.equal(calls.length, 1);
+    const afterFail = await pool.query('select status, snapshot from plan_slot_runs');
+    const jobAfterFail = JSON.parse(afterFail.rows[0].snapshot).jobs[0];
+    // 瞬态失败:skipped(可重试),窗口不进 exhausted 名单
+    assert.equal(jobAfterFail.status, 'skipped');
+    assert.deepEqual(jobAfterFail.greetPlanExhaustedWindows || [], []);
+
+    // 下一 tick 同窗重试并全额完成
+    const second = await automation.tick(new Date('2026-06-02T19:02:00+08:00'));
+    assert.equal(second.handled, true);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].targetCount, 5);
+    const done = await pool.query('select snapshot from plan_slot_runs');
+    assert.equal(JSON.parse(done.rows[0].snapshot).jobs[0].status, 'completed');
+  }, { sourceLoopService: flakySourceLoop, singleStepDispatch: true });
+});

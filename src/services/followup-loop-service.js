@@ -46,6 +46,7 @@ const {
   normalizeTimelineRows,
   hasResumePanelContent,
   evaluateRecommendFilters,
+  evaluateInboundFilters,
   normalizeFilterArray,
   hasMeaningfulFilterValue,
   normalizeString,
@@ -229,6 +230,7 @@ class FollowupLoopService {
       rechatSent: 0,
       skipped: 0,
       skippedByResumeStage: 0,
+      skippedByInboundFilter: 0,
       errors: 0
     };
 
@@ -1198,7 +1200,34 @@ class FollowupLoopService {
         }
       });
     }
-    if (filterGate.definitiveMismatch && !alreadyInConversation) {
+    // 主投筛选接管声明:岗位已配置 inbound_filters 时,主投(inbound)候选人不再走 B 层
+    // recommend_filters 淘汰(那是主搜初筛条件,4 步弹窗里第 1 步只管 BOSS 搜索范围),
+    // 改由 Step 5b 前置的主投筛选层判定;未配置岗位维持现状,存量行为零回退。
+    // 候选人来源在此单点解析(B 层让位判定与主投筛选层共用,避免同线程双查与失败极性漂移);
+    // 查询异常置 'unresolved':让位判定按「让位」处理(宁可少点一次不可逆的 BOSS「不合适」,
+    // 主投层对非 'inbound' 一律放行,候选人本轮不淘汰、下轮红点重判),绝不因 DB 抖动误杀。
+    let inboundSourceType = null;
+    if (jobContext?.inboundFilters && candidateId) {
+      try {
+        inboundSourceType = await this.agentService.findCandidateSourceTypeById(candidateId);
+      } catch (_) {
+        inboundSourceType = 'unresolved';
+      }
+    }
+    let bGateDeferredToInbound = false;
+    if (filterGate.definitiveMismatch && !alreadyInConversation && jobContext?.inboundFilters && candidateId) {
+      bGateDeferredToInbound = inboundSourceType === 'inbound' || inboundSourceType === 'unresolved';
+      if (bGateDeferredToInbound) {
+        await this.#recordEvent(runId, {
+          eventId: `followup-loop-bgate-deferred-inbound:${runId}:${threadId}`,
+          eventType: 'followup_bfilter_deferred_to_inbound',
+          stage: 'followup_loop',
+          message: `B-layer mismatch deferred to inbound filter: ${thread.name} - ${filterGate.reasons.join(', ')}`,
+          payload: { encryptUid, candidateName: thread.name, reasons: filterGate.reasons, sourceType: inboundSourceType }
+        });
+      }
+    }
+    if (filterGate.definitiveMismatch && !alreadyInConversation && !bGateDeferredToInbound) {
       candidateId = await this.#persistFollowupCandidateProfile({
         runId,
         jobKey,
@@ -1255,7 +1284,9 @@ class FollowupLoopService {
         eventIdPrefixGuard: `followup-loop-guard-unsuit:${runId}:${threadId}`,
         eventIdPrefixUnfitFail: `followup-loop-unfit-click-failed:${runId}:${threadId}`,
         stage: 'followup_loop',
-        stats
+        stats,
+        inboundExempt: alreadyInConversation,
+        inboundSourceType
       });
       if (skipped) {
         return;
@@ -1587,8 +1618,32 @@ class FollowupLoopService {
     eventIdPrefixGuard,
     eventIdPrefixUnfitFail,
     stage,
-    stats
+    stats,
+    inboundExempt = false,
+    inboundSourceType = null
   }) {
+    // 主投筛选(配置寻源第 2 步):先于 C/D 层执行,仅作用于主投(inbound)候选人。
+    // 放在本函数内 = 三条调用路径(未读 thread / rechat / 简历下载后)自动继承
+    // 「先存后判」——走到这里时联系方式/画像/附件都已落库,跳过不丢档。
+    const inboundSkipped = await this.#applyInboundFilters({
+      runId,
+      jobKey,
+      jobContext,
+      encryptUid,
+      candidateId,
+      candidateName,
+      threadId,
+      resumePanel,
+      resumeProfile,
+      stage,
+      stats,
+      inboundExempt,
+      inboundSourceType
+    });
+    if (inboundSkipped) {
+      return true;
+    }
+
     const resumeTextForCD = buildResumeTextFromPanel(resumePanel);
     let stageResult;
     try {
@@ -1665,6 +1720,117 @@ class FollowupLoopService {
         }
       });
     }
+
+    return true;
+  }
+
+  // 主投筛选(inbound_filters,配置寻源第 2 步):本地过滤主动投递进来的候选人。
+  // 语义边界:
+  //  - 仅 candidate_source_type === 'inbound' 执行;search/both/unknown 一律放行
+  //    (被寻源打过招呼后回复的人是 search/both,历史数据 backfill 前大量 unknown,都不能误杀);
+  //  - inboundExempt(已回复过/已交换联系方式/已给附件)时豁免,对齐 B 层
+  //    alreadyInConversation 短路,不对已深入沟通的候选人反悔式淘汰;
+  //  - 命中只本地打标 guard_status='unsuitable' + 落 followupDecision,不点 BOSS
+  //    「不合适」按钮(纯本地规则命中量可能远大于 C/D,批量对外点击风控敏感且不可逆);
+  //  - 不合格也不丢档:调用方(#applyResumeStageFilters 顶部)保证联系方式/画像/附件先落库。
+  // 返回 true = 已拦截,调用方应停止后续 AI 评估与跟进。
+  async #applyInboundFilters({
+    runId,
+    jobKey,
+    jobContext,
+    encryptUid,
+    candidateId,
+    candidateName,
+    threadId,
+    resumePanel,
+    resumeProfile = null,
+    stage,
+    stats,
+    inboundExempt = false,
+    inboundSourceType = null
+  }) {
+    const inboundFilters = jobContext?.inboundFilters;
+    if (!inboundFilters || typeof inboundFilters !== 'object') return false;
+    // 无候选人档案 → 无法确定来源,fail-open(按主键取来源天然带账号隔离)。
+    if (!candidateId) return false;
+
+    // 未读 thread 路径由 #processOneThread 单点解析后透传;rechat / 简历下载后路径自查。
+    // 查询异常一律 fail-open(非 'inbound' 放行),与 B 层让位判定的「失败不做不可逆动作」同向。
+    let sourceType = inboundSourceType;
+    if (sourceType == null) {
+      try {
+        sourceType = await this.agentService.findCandidateSourceTypeById(candidateId);
+      } catch (_) {
+        return false;
+      }
+    }
+    if (sourceType !== 'inbound') return false;
+
+    const gate = evaluateInboundFilters(inboundFilters, resumePanel);
+    if (!gate.definitiveMismatch) return false;
+
+    const reasons = Array.isArray(gate.reasons) ? gate.reasons : [];
+    const reasonText = reasons.join(', ') || 'inbound_filter_mismatch';
+
+    if (inboundExempt) {
+      await this.#recordEvent(runId, {
+        eventId: `followup-inbound-filter-exempt:${runId}:${threadId}`,
+        eventType: 'followup_inbound_filter_exempted',
+        stage,
+        message: `inbound filter mismatch exempted (already in conversation): ${candidateName} - ${reasonText}`,
+        payload: { encryptUid, candidateName, reasons }
+      });
+      return false;
+    }
+
+    if (stats && typeof stats === 'object') {
+      stats.skippedByInboundFilter = (stats.skippedByInboundFilter || 0) + 1;
+    }
+
+    await this.#recordEvent(runId, {
+      eventId: `followup-inbound-filter-skip:${runId}:${threadId}`,
+      eventType: 'followup_inbound_filter_skipped',
+      stage,
+      message: `inbound filter unfit: ${candidateName} - ${reasonText}`,
+      payload: {
+        encryptUid,
+        candidateName,
+        layer: 'inbound',
+        reasons,
+        profile: buildFilterProfileEvidence(resumePanel)
+      }
+    });
+
+    // 先落淘汰决策(展示层按 followupDecision.source==='inbound_filters' 渲染原因),再打 guard 标。
+    try {
+      await this.#persistFollowupCandidateProfile({
+        runId,
+        jobKey,
+        encryptUid,
+        candidateName,
+        candidateId,
+        status: 'greeted',
+        resumePanel,
+        resumeProfile,
+        followupDecision: {
+          action: 'unfit',
+          reason: reasonText,
+          requirementEvidence: reasons,
+          source: 'inbound_filters'
+        }
+      });
+    } catch (_) { /* non-fatal */ }
+
+    try {
+      await this.agentService.markGuardUnsuitable({
+        jobCandidateId: candidateId,
+        jobKey,
+        bossEncryptGeekId: encryptUid,
+        reason: `inbound_filter:${reasonText}`,
+        runId,
+        eventId: `followup-inbound-guard-unsuit:${runId}:${threadId}`
+      });
+    } catch (_) { /* non-fatal */ }
 
     return true;
   }
@@ -2269,7 +2435,10 @@ class FollowupLoopService {
         eventIdPrefixGuard: `rechat-guard-unsuit:${runId}:${threadId}`,
         eventIdPrefixUnfitFail: `rechat-unfit-click-failed:${runId}:${threadId}`,
         stage: 'rechat',
-        stats
+        stats,
+        // 复聊捞的旧会话:我方已回复过或已换到任一线索 → 主投筛选豁免(不反悔式淘汰)
+        inboundExempt: messages.some((m) => m && m.from === 'me')
+          || Boolean(collectedInfo.resume || collectedInfo.phone || collectedInfo.wechat)
       });
       if (skipped) {
         return false;
@@ -3613,7 +3782,9 @@ class FollowupLoopService {
         eventIdPrefixGuard: `followup-loop-guard-unsuit-rd:${runId}:${encryptUid}`,
         eventIdPrefixUnfitFail: `followup-loop-unfit-click-failed-rd:${runId}:${encryptUid}`,
         stage: 'followup_loop',
-        stats
+        stats,
+        // 走到下载后判 = 候选人已给附件,属实质会话 → 主投筛选豁免(C/D 简历硬伤仍生效)
+        inboundExempt: true
       });
       if (skipped) {
         return true;

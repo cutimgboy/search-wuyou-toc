@@ -302,6 +302,30 @@ class TocAutomationRepository {
     return Number(result.rows[0]?.n || 0);
   }
 
+  // 岗位自定义打招呼时段的窗口内计数:在上海自然日基础上再按「机器本地时刻」过滤
+  // [startMinute, endMinute)。时刻口径必须与调度判窗(helpers.minuteOfDay,本地时区)一致:
+  // 写死 +8 在非上海时区机器上会让窗口计数恒 0 → 窗口永远未满 → 每 tick 重复派批(超发向)。
+  // tzOffsetMinutes 由调用方传 -now.getTimezoneOffset(),缺省 +480 与账本日界一致。
+  // 「每时段各自 count」是硬隔离语义 —— 同岗第二时段不背第一时段的账,控量真值仍然只认账本。
+  async ledgerGreetCountForJobInWindow(jobId, runDate, startMinute, endMinute, tzOffsetMinutes = 480) {
+    if (!jobId || !runDate) return 0;
+    const offset = Number.isFinite(Number(tzOffsetMinutes)) ? Math.round(Number(tzOffsetMinutes)) : 480;
+    const localMinuteExpr = `(cast(strftime('%H', datetime(ca.created_at, '${offset} minutes')) as integer) * 60
+            + cast(strftime('%M', datetime(ca.created_at, '${offset} minutes')) as integer))`;
+    const result = await this.pool.query(
+      `select count(*) as n
+         from candidate_actions ca
+         join job_candidates jc on jc.id = ca.job_candidate_id
+        where ca.action_type = 'greet_sent'
+          and jc.job_id = $1
+          and ${sqliteShanghaiDateExpr('ca.created_at')} = date($2)
+          and ${localMinuteExpr} >= $3
+          and ${localMinuteExpr} < $4`,
+      [jobId, runDate, Number(startMinute) || 0, Number(endMinute) || 0]
+    );
+    return Number(result.rows[0]?.n || 0);
+  }
+
   // 全 plan 当日已打招呼合计(每日总闸用):按 plan 下所有 slot 的岗位聚合。
   async ledgerGreetCountForPlan(planId, runDate) {
     if (!planId || !runDate) return 0;

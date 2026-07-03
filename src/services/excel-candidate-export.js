@@ -45,7 +45,10 @@ const UNFIT_REASON_LABEL = {
   activity_mismatch: '活跃度不匹配',
   salary_mismatch: '期望薪资不匹配',
   city_mismatch: '期望城市不匹配',
-  recommend_filter_mismatch: '推荐筛选不匹配'
+  position_mismatch: '期望岗位不匹配',
+  experience_mismatch: '工作经验不匹配',
+  recommend_filter_mismatch: '推荐筛选不匹配',
+  inbound_filter_mismatch: '主投筛选不匹配'
 };
 
 const SLOT_TYPE_LABEL = {
@@ -129,6 +132,7 @@ function reasonList(value) {
   if (Array.isArray(value)) return value.map((item) => String(item || '').trim()).filter(Boolean);
   const normalized = String(value || '')
     .replace(/^recommend_filter\s*:\s*/i, '')
+    .replace(/^inbound_filter\s*:\s*/i, '')
     .replace(/^resume_stage_[bcd]\s*:\s*/i, '');
   return normalized.split(/[、,，]\s*/).map((item) => item.trim()).filter(Boolean);
 }
@@ -147,6 +151,8 @@ function formatUnfitReason(value) {
   if (!text) return '';
   const recommend = text.match(/^recommend_filter\s*:\s*(.+)$/i);
   if (recommend) return formatPrefixedUnfitReason('B 层推荐筛选', recommend[1]);
+  const inbound = text.match(/^inbound_filter\s*:\s*(.+)$/i);
+  if (inbound) return formatPrefixedUnfitReason('主投筛选', inbound[1]);
   const resumeStage = text.match(/^resume_stage_([bcd])\s*:\s*(.+)$/i);
   if (resumeStage) return formatPrefixedUnfitReason(`${resumeStage[1].toUpperCase()} 层简历规则`, resumeStage[2]);
   return humanizeReasonList(text);
@@ -176,6 +182,9 @@ function formatMetadataUnfitReason(meta) {
   }
   if (meta?.followupDecision?.source === 'recommend_filters' && meta.followupDecision.reason) {
     return formatPrefixedUnfitReason('B 层推荐筛选', meta.followupDecision.reason);
+  }
+  if (meta?.followupDecision?.source === 'inbound_filters' && meta.followupDecision.reason) {
+    return formatPrefixedUnfitReason('主投筛选', meta.followupDecision.reason);
   }
   const layer = meta?.unfit_layer || meta?.unfitLayer || '';
   const reason = meta?.unfit_reason || meta?.unfitReason || meta?.reasoning || meta?.reason || '';

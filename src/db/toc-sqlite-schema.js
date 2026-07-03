@@ -111,6 +111,7 @@ create table if not exists jobs (
   resume_keyword_filters text,
   ai_filter_config text,
   sourcing_customization text,
+  inbound_filters text,
   followup_image text,
   sync_metadata text not null default '{}',
   last_synced_at text,
@@ -121,6 +122,7 @@ create table if not exists jobs (
   check (resume_keyword_filters is null or json_valid(resume_keyword_filters)),
   check (ai_filter_config is null or json_valid(ai_filter_config)),
   check (sourcing_customization is null or json_valid(sourcing_customization)),
+  check (inbound_filters is null or json_valid(inbound_filters)),
   check (followup_image is null or json_valid(followup_image)),
   check (json_valid(sync_metadata)),
   unique (boss_account_id, job_key),
@@ -524,6 +526,7 @@ async function ensureJobsTableColumns(pool) {
     ['enterprise_knowledge', 'text'],
     ['reply_rule_prompt', 'text'],
     ['sourcing_customization', 'text'],
+    ['inbound_filters', 'text'],
     ['followup_image', 'text']
   ];
   for (const [name, type] of wanted) {

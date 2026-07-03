@@ -526,18 +526,19 @@
     <div class="modal-head">
       <div class="modal-title">
         <h3 id="filterModalTitle">配置寻源 · <span id="filterJobName" class="text-accent">职位</span></h3>
-        <p class="modal-desc">告诉助手你想要什么样的人。<b>第 1 步影响 BOSS 实际搜索范围</b>，第 2 步用 AI 评估候选人质量，第 3 步定下跟进动作。</p>
+        <p class="modal-desc">告诉助手你想要什么样的人。<b>第 1 步影响 BOSS 实际搜索范围</b>，第 2 步筛选主动投递进来的人，第 3 步用 AI 评估候选人质量，第 4 步定下跟进动作。</p>
       </div>
       <button class="icon-btn" type="button" data-close-modal aria-label="关闭">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
       </button>
     </div>
 
-    <!-- 3 个分层标签页 -->
+    <!-- 4 个分层标签页（新增第 2 步「主投筛选」，原 AI 评估 / 跟进动作顺延） -->
     <div class="tabs filter-tabs" role="tablist" aria-label="筛选步骤">
       <button class="tab is-active" role="tab" aria-selected="true" data-tab="A" data-done="yes"><span class="step-num">1</span>BOSS 推荐筛选<span class="done-dot" aria-hidden="true"></span></button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="D" data-done="yes"><span class="step-num">2</span>AI 评估<span class="done-dot" aria-hidden="true"></span></button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="E" data-done="no"><span class="step-num">3</span>跟进动作<span class="done-dot" aria-hidden="true"></span></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="B" data-done="no"><span class="step-num">2</span>主投筛选<span class="done-dot" aria-hidden="true"></span></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="D" data-done="yes"><span class="step-num">3</span>AI 评估<span class="done-dot" aria-hidden="true"></span></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="E" data-done="no"><span class="step-num">4</span>跟进动作<span class="done-dot" aria-hidden="true"></span></button>
     </div>
 
     <div class="modal-body" style="padding:0">
@@ -733,6 +734,92 @@
             <div class="fg-head"><span class="fg-title">AI 初筛标准（可选）</span></div>
             <textarea class="textarea" id="listLlmPrompt" rows="3" style="min-height:72px" placeholder="用自然语言描述初筛要求，留空 = 不启用。例如：只看有电商项目经验的人"></textarea>
             <span class="field-hint" style="margin-top:var(--space-1)">启用后每位候选人都需要调用 LLM，会增加耗时和 AI 额度消耗。</span>
+          </div>
+        </div>
+
+        <!-- ════════════ B: 主投筛选（新增：本地过滤主动投递进来的候选人）════════════ -->
+        <div class="filter-panel" data-panel="B" hidden>
+          <div class="banner banner-info" style="margin-bottom:var(--space-5)">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+            <div class="banner-body">
+              <b>这些条件用于筛选主动投递进来的候选人（主投）</b>，在本地执行，不影响 BOSS 推荐搜索范围。不符合条件的主投候选人会被自动跳过，不进入后续 AI 评估和跟进。全部留空 / 不限 = 不过滤，所有主投都放行。
+            </div>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">年龄范围</span><span class="fg-count" data-count-for="ztAge" id="ztAgeCount">16 岁以上</span></div>
+            <div style="display:flex;align-items:center;gap:var(--space-2);padding:0 var(--space-1)">
+              <input type="number" class="input" id="ztAgeMinInput" value="16" min="16" max="99" style="width:64px" aria-label="主投最小年龄" />
+              <span class="text-sm text-meta">–</span>
+              <input type="number" class="input" id="ztAgeMaxInput" value="99" min="16" max="99" style="width:64px" aria-label="主投最大年龄" />
+              <span class="text-xs text-meta">岁（留空 = 不限）</span>
+            </div>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">性别</span><span class="fg-count" data-count-for="ztGender">不限</span></div>
+            <div class="chip-row" data-chip-group="ztGender" data-single>
+              <button type="button" class="chip" data-value="">不限</button>
+              <button type="button" class="chip" data-value="男">男</button>
+              <button type="button" class="chip" data-value="女">女</button>
+            </div>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">学历要求</span><span class="fg-count" data-count-for="ztDegree">不限</span></div>
+            <div class="chip-row" data-chip-group="ztDegree">
+              <button type="button" class="chip" data-value="初中及以下">初中及以下</button>
+              <button type="button" class="chip" data-value="中专/中技">中专/中技</button>
+              <button type="button" class="chip" data-value="高中">高中</button>
+              <button type="button" class="chip" data-value="大专">大专</button>
+              <button type="button" class="chip" data-value="本科">本科</button>
+              <button type="button" class="chip" data-value="硕士">硕士</button>
+              <button type="button" class="chip" data-value="博士">博士</button>
+            </div>
+            <span class="field-hint" style="margin-top:var(--space-1)">多选，命中任一即通过；候选人未填学历则不淘汰。</span>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">期望城市</span></div>
+            <div class="kw-field" id="ztCityKwField">
+              <input type="text" id="ztCityKwInput" placeholder="输入城市名后回车…" aria-label="添加主投期望城市" />
+            </div>
+            <span class="field-hint" style="margin-top:var(--space-1)">留空 = 不限制。在候选人「期望城市」字段做精确匹配，与「BOSS 推荐筛选 → 期望工作地」同一套匹配逻辑。</span>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">期望岗位</span></div>
+            <div class="kw-field" id="ztPositionKwField">
+              <input type="text" id="ztPositionKwInput" placeholder="输入岗位关键词后回车…" aria-label="添加主投期望岗位" />
+            </div>
+            <span class="field-hint" style="margin-top:var(--space-1)">留空 = 不限制。在候选人「期望岗位」字段做子串匹配（字段为空时不过滤）。</span>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">期望薪资</span><span class="fg-count" data-count-for="ztSalary">不限</span></div>
+            <div class="chip-row" data-chip-group="ztSalary" data-single>
+              <button type="button" class="chip" data-value="">不限</button>
+              <button type="button" class="chip" data-value="3K以下">3K 以下</button>
+              <button type="button" class="chip" data-value="3-5K">3–5K</button>
+              <button type="button" class="chip" data-value="5-10K">5–10K</button>
+              <button type="button" class="chip" data-value="10-20K">10–20K</button>
+              <button type="button" class="chip" data-value="20-50K">20–50K</button>
+              <button type="button" class="chip" data-value="50K以上">50K 以上</button>
+            </div>
+            <span class="field-hint" style="margin-top:var(--space-1)">与候选人期望薪资区间有交集即通过；候选人未填则不淘汰。</span>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">经验要求</span><span class="fg-count" data-count-for="ztExperience">不限</span></div>
+            <div class="chip-row" data-chip-group="ztExperience">
+              <button type="button" class="chip" data-value="在校/应届">在校/应届</button>
+              <button type="button" class="chip" data-value="1年以内">1 年以内</button>
+              <button type="button" class="chip" data-value="1-3年">1–3 年</button>
+              <button type="button" class="chip" data-value="3-5年">3–5 年</button>
+              <button type="button" class="chip" data-value="5-10年">5–10 年</button>
+              <button type="button" class="chip" data-value="10年以上">10 年以上</button>
+            </div>
+            <span class="field-hint" style="margin-top:var(--space-1)">多选，命中任一即通过；候选人未填经验则不淘汰。</span>
           </div>
         </div>
 
@@ -960,6 +1047,7 @@
             <div class="jds-head"><h5>寻源配置摘要</h5></div>
             <div class="jds-body">
               <div class="job-detail-config-row"><span>BOSS 推荐筛选</span><span id="jobDetailBossFilters">—</span></div>
+              <div class="job-detail-config-row"><span>主投筛选</span><span id="jobDetailInbound">未配置</span></div>
               <div class="job-detail-config-row"><span>AI 评级</span><span id="jobDetailAi">—</span></div>
               <div class="job-detail-config-row"><span>拿到人之后</span><span id="jobDetailActions">—</span></div>
               <div class="job-detail-config-row"><span>复聊策略</span><span id="jobDetailRechat">—</span></div>
@@ -1262,6 +1350,7 @@
         });
         document.getElementById("saveError").hidden = true;
         refreshADone();
+        refreshBDone();
       });
     });
 
@@ -1303,6 +1392,18 @@
       const hasSchool = schoolGroup ? schoolGroup.querySelectorAll(".chip.is-active").length > 0 : false;
       const hasAny = hasDegree || hasExp || hasSchool;
       setTabDone("A", hasAny ? "yes" : "warn");
+    }
+    function refreshBDone() {
+      // B 层（主投筛选）：任一条件非默认即标记已配置；全部默认为空心（非必填，无 warn 态）
+      const panel = document.querySelector('.filter-panel[data-panel="B"]');
+      if (!panel) return;
+      const hasChip = panel.querySelectorAll('.chip.is-active[data-value]:not([data-value=""])').length > 0;
+      const hasTag = panel.querySelectorAll(".kw-tag").length > 0;
+      const minEl = document.getElementById("ztAgeMinInput");
+      const maxEl = document.getElementById("ztAgeMaxInput");
+      const ageSet = (minEl && minEl.value.trim() && minEl.value.trim() !== "16") ||
+                     (maxEl && maxEl.value.trim() && maxEl.value.trim() !== "99");
+      setTabDone("B", (hasChip || hasTag || ageSet) ? "yes" : "no");
     }
     // 计数:单选显示选中 label 否则「不限」;多选显示「已选 N」否则「不限」。
     // 点击处理器与 hydrate 共用,确保两条路径文案一致。
@@ -1346,6 +1447,10 @@
           // 刷新 A 步完成度
           if (key === "degree" || key === "experience" || key === "school") {
             refreshADone();
+          }
+          // 刷新 B 步（主投筛选）完成度
+          if (key.indexOf("zt") === 0) {
+            refreshBDone();
           }
         });
       });
@@ -1427,6 +1532,33 @@
       wireKwField("cityKwField", "cityKwInput", false);
     }
     wireKwField("positionKwField", "positionKwInput", false);
+    // B 层（主投筛选）期望城市:与 A 层 cityKwField 完全同款 CityMatchHelper 校验/规范化
+    // （唯一命中才落规范市名,非法城市保留输入并提示);未加载城市库时同样降级为自由文本。
+    var ztCityHintEl = (function () {
+      var f = document.getElementById("ztCityKwField");
+      var n = f ? f.nextElementSibling : null;
+      return (n && n.classList && n.classList.contains("field-hint")) ? n : null;
+    })();
+    var ZT_CITY_DEFAULT_HINT = ztCityHintEl ? ztCityHintEl.textContent : "";
+    if (CMH) {
+      wireKwField("ztCityKwField", "ztCityKwInput", false, {
+        commitKey: CMH.shouldCommitCityInputKey,
+        resolve: function (raw) { return CMH.resolveCanonicalCityInput(raw, CITY_SRC); },
+        hint: function (raw) { return CMH.getCityInputHint(raw, CITY_SRC); },
+        hintEl: ztCityHintEl,
+        defaultHint: ZT_CITY_DEFAULT_HINT
+      });
+    } else {
+      wireKwField("ztCityKwField", "ztCityKwInput", false);
+    }
+    wireKwField("ztPositionKwField", "ztPositionKwInput", false);
+    // 关键词 tag 增删也要刷新 B 步完成度(tag 变更发生在 wireKwField 内部,这里旁路监听)
+    ["ztCityKwField", "ztPositionKwField"].forEach(function (id) {
+      var f = document.getElementById(id);
+      if (!f) return;
+      f.addEventListener("click", function () { setTimeout(refreshBDone, 50); });
+      f.addEventListener("keydown", function () { setTimeout(refreshBDone, 50); });
+    });
 
     /* 9. D 层:AI 开关启用/禁用字段集 ─────────────────────
        注:aiEnable(AI 总开关)暂不持久化 —— 经核实 ai_filter_config 无可写端点,
@@ -1463,6 +1595,21 @@
     }
     if (ageMinInput) ageMinInput.addEventListener("input", updateAgeDisplay);
     if (ageMaxInput) ageMaxInput.addEventListener("input", updateAgeDisplay);
+
+    /* 9c-2. 主投筛选年龄联动:与 A 层同一套显示规则,顺带刷新 B 步完成度 */
+    var ztAgeMinInput = document.getElementById("ztAgeMinInput");
+    var ztAgeMaxInput = document.getElementById("ztAgeMaxInput");
+    var ztAgeCount    = document.getElementById("ztAgeCount");
+    function updateZtAgeDisplay() {
+      var min = ztAgeMinInput ? (Number(ztAgeMinInput.value) || 16) : 16;
+      var max = ztAgeMaxInput ? (Number(ztAgeMaxInput.value) || 99) : 99;
+      if (ztAgeCount) {
+        ztAgeCount.textContent = max >= 99 ? min + ' 岁以上' : min + '–' + max + ' 岁';
+      }
+      refreshBDone();
+    }
+    if (ztAgeMinInput) ztAgeMinInput.addEventListener("input", updateZtAgeDisplay);
+    if (ztAgeMaxInput) ztAgeMaxInput.addEventListener("input", updateZtAgeDisplay);
 
     /* 9d. firstDegreeOnly：无院校选中时隐藏整行 ───────────────────────── */
     var fdCheckbox = document.getElementById("firstDegreeOnly");
@@ -1699,12 +1846,77 @@
       refreshADone();
     }
 
+    /* 9g. inbound_filters(主投筛选,配置寻源第 2 步)收集 / 回填 ──────────
+       shape 与后端 sanitizeInboundFilters 白名单严格对齐;后端只存非默认键,
+       全默认存 null。收集时始终发完整 shape,清洗交给服务端。 */
+    function inboundFilterDefaults() {
+      return {
+        ageMin: 16,
+        ageMax: 99,
+        gender: '',
+        degree: [],
+        expectCityWhitelist: [],
+        expectPositionWhitelist: [],
+        salary: '',
+        experience: []
+      };
+    }
+
+    // 年龄输入:留空 = 不限(缺省)。注意 Number('')===0,必须先判空串,否则清空「最大年龄」
+    // 会被当成 0 → 服务端存下荒谬上限 → 全部主投候选人被误杀,而 UI 摘要还显示「不限」。
+    // 出界值(<16 / >99)同样按缺省处理,不做 clamp。
+    function collectInboundAge(inputEl, fallback) {
+      var raw = inputEl ? String(inputEl.value).trim() : "";
+      if (!raw) return fallback;
+      var n = Number(raw);
+      if (!Number.isFinite(n) || n < 16 || n > 99) return fallback;
+      return Math.round(n);
+    }
+
+    function collectInboundFilters() {
+      return {
+        ageMin: collectInboundAge(ztAgeMinInput, 16),
+        ageMax: collectInboundAge(ztAgeMaxInput, 99),
+        gender: activeSingle("ztGender"),
+        degree: activeMulti("ztDegree"),
+        // 城市是校验型字段(仅规范市名可落 tag),不收输入框草稿;岗位是自由文本,连同草稿一起收。
+        expectCityWhitelist: kwTagTexts("ztCityKwField"),
+        expectPositionWhitelist: kwTagTexts("ztPositionKwField", "ztPositionKwInput"),
+        salary: activeSingle("ztSalary"),
+        experience: activeMulti("ztExperience")
+      };
+    }
+
+    function hydrateInboundFilters(inf) {
+      var d = inboundFilterDefaults();
+      var f = (inf && typeof inf === "object") ? inf : d;
+      // 先把 zt 组全部复位到默认再按传入值设置(setSingle/MultiGroup 自带先清空)。
+      // 注意:hydrateRecommendFilters 的复位选择器 [data-chip-group] 会顺带清掉 zt chips
+      // 但不会回填,故本函数必须在它之后调用 —— 顺序由 toc-api.js 的开 Modal 处理器保证。
+      clearKwField("ztCityKwField", "ztCityKwInput");
+      clearKwField("ztPositionKwField", "ztPositionKwInput");
+      if (ztAgeMinInput) ztAgeMinInput.value = (f.ageMin == null ? d.ageMin : f.ageMin);
+      if (ztAgeMaxInput) ztAgeMaxInput.value = (f.ageMax == null ? d.ageMax : f.ageMax);
+      setSingleGroup("ztGender", f.gender || "");
+      setSingleGroup("ztSalary", f.salary || "");
+      setMultiGroup("ztDegree", f.degree || []);
+      setMultiGroup("ztExperience", f.experience || []);
+      fillKwField("ztCityKwField", "ztCityKwInput", f.expectCityWhitelist || []);
+      fillKwField("ztPositionKwField", "ztPositionKwInput", f.expectPositionWhitelist || []);
+      // 派生态一致:计数文案 + 年龄显示(内部会刷新 B 步完成度)
+      refreshAllCounters();
+      updateZtAgeDisplay();
+    }
+
     // 跨文件集成缝:toc-api.js 的开 Modal / 保存处理器调用 collect/hydrate。
     // 这是集成口,不是新产品字段;defaults 复用上文权威默认对象。
     window.TocJobFilters = {
       collect: collectRecommendFilters,
       hydrate: hydrateRecommendFilters,
-      defaults: recommendFilterDefaults
+      defaults: recommendFilterDefaults,
+      inboundDefaults: inboundFilterDefaults,
+      collectInbound: collectInboundFilters,
+      hydrateInbound: hydrateInboundFilters
     };
 
     /* 10. 保存:loading → 关闭 ───────────────────────────────────── */
