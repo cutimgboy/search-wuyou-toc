@@ -927,6 +927,7 @@
             <div class="jds-head"><h5>寻源配置摘要</h5></div>
             <div class="jds-body">
               <div class="job-detail-config-row"><span>BOSS 推荐筛选</span><span id="jobDetailBossFilters">6 项</span></div>
+              <div class="job-detail-config-row"><span>主投筛选</span><span id="jobDetailInbound">未配置</span></div>
               <div class="job-detail-config-row"><span>AI 评级</span><span id="jobDetailAi">开启 · A/B</span></div>
               <div class="job-detail-config-row"><span>拿到人之后</span><span id="jobDetailActions">求简历</span></div>
               <div class="job-detail-config-row"><span>复聊策略</span><span id="jobDetailRechat">3 轮 / 7 天</span></div>
@@ -964,18 +965,19 @@
     <div class="modal-head">
       <div class="modal-title">
         <h3 id="filterModalTitle">配置寻源 · <span id="filterJobName" class="text-accent">职位</span></h3>
-        <p class="modal-desc">告诉助手你想要什么样的人。<b>第 1 步影响 BOSS 实际搜索范围</b>，第 2 步用 AI 评估候选人质量，第 3 步定下跟进动作。</p>
+        <p class="modal-desc">告诉助手你想要什么样的人。<b>第 1 步影响 BOSS 实际搜索范围</b>，第 2 步筛选主动投递进来的人，第 3 步用 AI 评估候选人质量，第 4 步定下跟进动作。</p>
       </div>
       <button class="icon-btn" type="button" data-close-modal aria-label="关闭">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
       </button>
     </div>
 
-    <!-- 3 个分层标签页 -->
+    <!-- 4 个分层标签页（新增第 2 步「主投筛选」，原 AI 评估 / 跟进动作顺延） -->
     <div class="tabs filter-tabs" role="tablist" aria-label="筛选步骤">
       <button class="tab is-active" role="tab" aria-selected="true" data-tab="A" data-done="yes"><span class="step-num">1</span>BOSS 推荐筛选<span class="done-dot" aria-hidden="true"></span></button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="D" data-done="yes"><span class="step-num">2</span>AI 评估<span class="done-dot" aria-hidden="true"></span></button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="E" data-done="no"><span class="step-num">3</span>跟进动作<span class="done-dot" aria-hidden="true"></span></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="B" data-done="yes"><span class="step-num">2</span>主投筛选<span class="done-dot" aria-hidden="true"></span></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="D" data-done="yes"><span class="step-num">3</span>AI 评估<span class="done-dot" aria-hidden="true"></span></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="E" data-done="no"><span class="step-num">4</span>跟进动作<span class="done-dot" aria-hidden="true"></span></button>
     </div>
 
     <div class="modal-body" style="padding:0">
@@ -1157,6 +1159,93 @@
           </div>
         </div>
 
+        <!-- ════════════ B: 主投筛选（新增：本地过滤主动投递进来的候选人）════════════ -->
+        <div class="filter-panel" data-panel="B" hidden>
+          <div class="banner banner-info" style="margin-bottom:var(--space-5)">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+            <div class="banner-body">
+              <b>这些条件用于筛选主动投递进来的候选人（主投）</b>，在本地执行，不影响 BOSS 推荐搜索范围。不符合条件的主投候选人会被自动跳过，不进入后续 AI 评估和跟进。全部留空 / 不限 = 不过滤，所有主投都放行。
+            </div>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">年龄范围</span><span class="fg-count" data-count-for="ztAge" id="ztAgeCount">16 岁以上</span></div>
+            <div style="display:flex;align-items:center;gap:var(--space-2);padding:0 var(--space-1)">
+              <input type="number" class="input" id="ztAgeMinInput" value="16" min="16" max="99" style="width:64px" aria-label="主投最小年龄" />
+              <span class="text-sm text-meta">–</span>
+              <input type="number" class="input" id="ztAgeMaxInput" value="99" min="16" max="99" style="width:64px" aria-label="主投最大年龄" />
+              <span class="text-xs text-meta">岁（留空 = 不限）</span>
+            </div>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">性别</span><span class="fg-count" data-count-for="ztGender">不限</span></div>
+            <div class="chip-row" data-chip-group="ztGender" data-single>
+              <button type="button" class="chip" data-value="">不限</button>
+              <button type="button" class="chip" data-value="男">男</button>
+              <button type="button" class="chip" data-value="女">女</button>
+            </div>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">学历要求</span><span class="fg-count" data-count-for="ztDegree">已选 2</span></div>
+            <div class="chip-row" data-chip-group="ztDegree">
+              <button type="button" class="chip" data-value="初中及以下">初中及以下</button>
+              <button type="button" class="chip" data-value="中专/中技">中专/中技</button>
+              <button type="button" class="chip" data-value="高中">高中</button>
+              <button type="button" class="chip is-active" data-value="大专">大专</button>
+              <button type="button" class="chip is-active" data-value="本科">本科</button>
+              <button type="button" class="chip" data-value="硕士">硕士</button>
+              <button type="button" class="chip" data-value="博士">博士</button>
+            </div>
+            <span class="field-hint" style="margin-top:var(--space-1)">多选，命中任一即通过；候选人未填学历则不淘汰。</span>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">期望城市</span></div>
+            <div class="kw-field" id="ztCityKwField">
+              <span class="kw-tag" data-kw>上海 <button type="button" aria-label="删除 上海"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span>
+              <input type="text" id="ztCityKwInput" placeholder="输入城市名后回车…" aria-label="添加主投期望城市" />
+            </div>
+            <span class="field-hint" style="margin-top:var(--space-1)">留空 = 不限制。在候选人「期望城市」字段做精确匹配，与「BOSS 推荐筛选 → 期望工作地」同一套匹配逻辑。</span>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">期望岗位</span></div>
+            <div class="kw-field" id="ztPositionKwField">
+              <input type="text" id="ztPositionKwInput" placeholder="输入岗位关键词后回车…" aria-label="添加主投期望岗位" />
+            </div>
+            <span class="field-hint" style="margin-top:var(--space-1)">留空 = 不限制。在候选人「期望岗位」字段做子串匹配（字段为空时不过滤）。</span>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">期望薪资</span><span class="fg-count" data-count-for="ztSalary">不限</span></div>
+            <div class="chip-row" data-chip-group="ztSalary" data-single>
+              <button type="button" class="chip" data-value="">不限</button>
+              <button type="button" class="chip" data-value="3K以下">3K 以下</button>
+              <button type="button" class="chip" data-value="3-5K">3–5K</button>
+              <button type="button" class="chip" data-value="5-10K">5–10K</button>
+              <button type="button" class="chip" data-value="10-20K">10–20K</button>
+              <button type="button" class="chip" data-value="20-50K">20–50K</button>
+              <button type="button" class="chip" data-value="50K以上">50K 以上</button>
+            </div>
+            <span class="field-hint" style="margin-top:var(--space-1)">与候选人期望薪资区间有交集即通过；候选人未填则不淘汰。</span>
+          </div>
+
+          <div class="filter-group">
+            <div class="fg-head"><span class="fg-title">经验要求</span><span class="fg-count" data-count-for="ztExperience">不限</span></div>
+            <div class="chip-row" data-chip-group="ztExperience">
+              <button type="button" class="chip" data-value="在校/应届">在校/应届</button>
+              <button type="button" class="chip" data-value="1年以内">1 年以内</button>
+              <button type="button" class="chip" data-value="1-3年">1–3 年</button>
+              <button type="button" class="chip" data-value="3-5年">3–5 年</button>
+              <button type="button" class="chip" data-value="5-10年">5–10 年</button>
+              <button type="button" class="chip" data-value="10年以上">10 年以上</button>
+            </div>
+            <span class="field-hint" style="margin-top:var(--space-1)">多选，命中任一即通过；候选人未填经验则不淘汰。</span>
+          </div>
+        </div>
+
         <!-- ════════════ D: AI 评估（后置 LLM 评级，不影响 BOSS 搜索）════════════ -->
         <div class="filter-panel" data-panel="D" hidden>
           <div class="banner banner-info" style="margin-bottom:var(--space-4)">
@@ -1278,6 +1367,7 @@
         jd: ["负责核心业务系统的服务端开发,参与需求评审、系统设计、编码、联调与上线。", "要求熟悉 Java、Spring Boot、MySQL、Redis,有微服务或高并发系统经验优先。", "需要能独立定位线上问题,关注代码质量、接口稳定性与业务交付效率。"],
         requirement: ["优先看有 Spring Boot / 微服务实战经验的人。", "近两年有高并发、分布式事务或中台系统经验加分。", "不看纯外包驻场、频繁跳槽且项目深度不足的候选人。"],
         config: ["年龄/学历/经验/活跃度等 6 项", "开启 · 只跟进 A/B", "求简历 + 换电话", "3 轮 / 7 天"],
+        configInbound: "学历/期望城市等 3 项",
         tags: ["Spring Boot", "微服务", "Redis", "高并发", "本科+"],
         source: { "来源": "BOSS 职位详情", "发布状态": "开放中", "HR": "王超", "更新时间": "2026-06-16 09:12" }
       },
@@ -1358,6 +1448,8 @@
       ["jobDetailBossFilters", "jobDetailAi", "jobDetailActions", "jobDetailRechat"].forEach(function (id, i) {
         document.getElementById(id).textContent = data.config[i];
       });
+      // 主投筛选摘要:独立可选字段,存量样例缺省显示「未配置」
+      document.getElementById("jobDetailInbound").textContent = data.configInbound || "未配置";
       document.getElementById("jobDetailTags").innerHTML = data.tags.map(function (tag, i) {
         return '<span class="job-detail-chip ' + (i < 2 ? 'accent' : i === 2 ? 'success' : '') + '">' + esc(tag) + '</span>';
       }).join('');
@@ -1629,6 +1721,7 @@
         });
         document.getElementById("saveError").hidden = true;
         refreshADone();
+        refreshBDone();
       });
     });
 
@@ -1647,6 +1740,18 @@
       const hasSchool = schoolGroup ? schoolGroup.querySelectorAll(".chip.is-active").length > 0 : false;
       const hasAny = hasDegree || hasExp || hasSchool;
       setTabDone("A", hasAny ? "yes" : "warn");
+    }
+    function refreshBDone() {
+      // B 层（主投筛选）：任一条件非默认即标记已配置；全部默认为空心（非必填，无 warn 态）
+      const panel = document.querySelector('.filter-panel[data-panel="B"]');
+      if (!panel) return;
+      const hasChip = panel.querySelectorAll('.chip.is-active[data-value]:not([data-value=""])').length > 0;
+      const hasTag = panel.querySelectorAll(".kw-tag").length > 0;
+      const minEl = document.getElementById("ztAgeMinInput");
+      const maxEl = document.getElementById("ztAgeMaxInput");
+      const ageSet = (minEl && minEl.value.trim() && minEl.value.trim() !== "16") ||
+                     (maxEl && maxEl.value.trim() && maxEl.value.trim() !== "99");
+      setTabDone("B", (hasChip || hasTag || ageSet) ? "yes" : "no");
     }
     document.querySelectorAll("[data-chip-group]").forEach(function (group) {
       const key     = group.getAttribute("data-chip-group");
@@ -1676,6 +1781,10 @@
           // 刷新 A 步完成度
           if (key === "degree" || key === "experience" || key === "school") {
             refreshADone();
+          }
+          // 刷新 B 步（主投筛选）完成度
+          if (key.indexOf("zt") === 0) {
+            refreshBDone();
           }
         });
       });
@@ -1719,6 +1828,15 @@
     }
     wireKwField("cityKwField", "cityKwInput", false);
     wireKwField("positionKwField", "positionKwInput", false);
+    // B 层（主投筛选）:同一套关键词 tag 输入
+    wireKwField("ztCityKwField", "ztCityKwInput", false);
+    wireKwField("ztPositionKwField", "ztPositionKwInput", false);
+    ["ztCityKwField", "ztPositionKwField"].forEach(function (id) {
+      var f = document.getElementById(id);
+      if (!f) return;
+      f.addEventListener("click", function () { setTimeout(refreshBDone, 50); });
+      f.addEventListener("keydown", function () { setTimeout(refreshBDone, 50); });
+    });
 
     /* 9. D 层:AI 开关启用/禁用字段集 ───────────────────── */
     const aiEnable   = document.getElementById("aiEnable");
@@ -1753,6 +1871,21 @@
     }
     if (ageMinInput) ageMinInput.addEventListener("input", updateAgeDisplay);
     if (ageMaxInput) ageMaxInput.addEventListener("input", updateAgeDisplay);
+
+    /* 9c-2. 主投筛选年龄联动:与 A 层同一套显示规则 */
+    var ztAgeMinInput = document.getElementById("ztAgeMinInput");
+    var ztAgeMaxInput = document.getElementById("ztAgeMaxInput");
+    var ztAgeCount    = document.getElementById("ztAgeCount");
+    function updateZtAgeDisplay() {
+      var min = ztAgeMinInput ? (Number(ztAgeMinInput.value) || 16) : 16;
+      var max = ztAgeMaxInput ? (Number(ztAgeMaxInput.value) || 99) : 99;
+      if (ztAgeCount) {
+        ztAgeCount.textContent = max >= 99 ? min + ' 岁以上' : min + '–' + max + ' 岁';
+      }
+      refreshBDone();
+    }
+    if (ztAgeMinInput) ztAgeMinInput.addEventListener("input", updateZtAgeDisplay);
+    if (ztAgeMaxInput) ztAgeMaxInput.addEventListener("input", updateZtAgeDisplay);
 
     /* 9d. firstDegreeOnly：无院校选中时隐藏整行 ───────────────────────── */
     var fdCheckbox = document.getElementById("firstDegreeOnly");
