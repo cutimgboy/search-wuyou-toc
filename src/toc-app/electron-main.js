@@ -13,6 +13,7 @@ const {
 } = require('./bootstrap');
 const { ChromeLauncher } = require('../services/chrome-launcher');
 const { startElectronUpdaterBridgeServer } = require('./electron-updater-bridge');
+const { installProcessLogTee, pipeChildProcessLogs } = require('./process-log');
 const { resolveOssUpdateFeedConfig, startOssUpdateFeedServer } = require('./oss-update-feed');
 
 const DEFAULT_UPDATE_FEED_URL = 'https://aihr-storage-br.oss-cn-beijing.aliyuncs.com/search-boss-toc/stable';
@@ -36,7 +37,9 @@ function createTocElectronMain({
   waitForBackend = waitForHttpOk,
   fetchJson = fetchJsonDefault,
   powerSaveBlockerEnabled = readBooleanEnvDefaultTrue(process.env.TOC_POWER_SAVE_BLOCKER_ENABLED),
-  powerSaveBlockerType = process.env.TOC_POWER_SAVE_BLOCKER_TYPE || 'prevent-display-sleep'
+  powerSaveBlockerType = process.env.TOC_POWER_SAVE_BLOCKER_TYPE || 'prevent-display-sleep',
+  fileLoggingEnabled = Boolean(process.versions?.electron) && process.env.TOC_FILE_LOGGING !== '0',
+  installMainLogTee = installProcessLogTee
 } = {}) {
   if (!electron || !electron.app || !electron.BrowserWindow) {
     throw new Error('Electron app and BrowserWindow are required');
@@ -50,10 +53,21 @@ function createTocElectronMain({
   let updateFeedProxy = null;
   let powerSaveGuard = null;
   let removePowerMonitorDiagnostics = null;
+  let mainLogTee = null;
 
   async function start() {
     configureStableUserDataPath(electron);
     await electron.app.whenReady();
+    const paths = buildTocAppPaths({ userDataPath: electron.app.getPath('userData'), repoRoot });
+    await ensureTocAppDirectories(paths);
+    mainLogTee = installMainLogTee({
+      logPath: paths.electronLogPath,
+      title: 'toc electron main',
+      enabled: fileLoggingEnabled
+    });
+    if (fileLoggingEnabled) {
+      console.log(`[toc-app] file logs enabled: electron=${paths.electronLogPath} backend=${paths.backendLogPath}`);
+    }
     powerSaveGuard = configurePowerSaveBlocker({
       powerSaveBlocker: electron.powerSaveBlocker,
       enabled: powerSaveBlockerEnabled,
@@ -64,8 +78,6 @@ function createTocElectronMain({
       powerSaveGuard
     });
     configureNativeMenus(electron);
-    const paths = buildTocAppPaths({ userDataPath: electron.app.getPath('userData'), repoRoot });
-    await ensureTocAppDirectories(paths);
     const settingsEncryptionKey = await ensureSettingsEncryptionKey({
       safeStorage: electron.safeStorage,
       dataDir: paths.dataDir
@@ -149,6 +161,10 @@ function createTocElectronMain({
         });
       }
       updateFeedProxy = null;
+    }
+    if (mainLogTee && typeof mainLogTee.close === 'function') {
+      mainLogTee.close();
+      mainLogTee = null;
     }
   }
 
@@ -418,6 +434,7 @@ async function ensureTocAppDirectories(paths) {
     fs.mkdir(paths.dataDir, { recursive: true }),
     fs.mkdir(paths.bossCliSessionDir, { recursive: true }),
     fs.mkdir(paths.diagnosticRoot, { recursive: true }),
+    fs.mkdir(paths.logDir, { recursive: true }),
     fs.mkdir(paths.chromeUserDataDir, { recursive: true }),
     fs.mkdir(paths.downloadDir, { recursive: true }),
     fs.mkdir(paths.followupImageRoot, { recursive: true })
@@ -521,6 +538,13 @@ async function ensureTocChromeReady({
 
 function spawnBackendProcess(spawnOptions) {
   const child = spawn(spawnOptions.command, spawnOptions.args, spawnOptions.options);
+  pipeChildProcessLogs({
+    child,
+    logPath: spawnOptions.backendLogPath,
+    title: 'toc backend',
+    mirrorStdout: spawnOptions.mirrorStdio !== false,
+    mirrorStderr: spawnOptions.mirrorStdio !== false
+  });
   child.on('exit', (code, signal) => {
     if (code && code !== 0) {
       console.error(`[toc-app] backend exited with code=${code} signal=${signal || ''}`);

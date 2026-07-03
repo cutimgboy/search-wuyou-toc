@@ -16,6 +16,9 @@ function buildTocAppPaths({ userDataPath, repoRoot = path.resolve(__dirname, '..
     sqlitePath: path.join(dataDir, 'search-boss-toc.sqlite'),
     bossCliSessionDir: path.join(dataDir, 'boss-cli-sessions'),
     diagnosticRoot: path.join(dataDir, 'diag'),
+    logDir: path.join(dataDir, 'diag', 'logs'),
+    electronLogPath: path.join(dataDir, 'diag', 'logs', 'toc-electron.log'),
+    backendLogPath: path.join(dataDir, 'diag', 'logs', 'toc-backend.log'),
     chromeUserDataDir: path.join(userDataPath, 'chrome-profile'),
     downloadDir: path.join(userDataPath, 'downloads'),
     followupImageRoot: path.join(userDataPath, 'followup-images'),
@@ -46,6 +49,8 @@ function buildBackendEnv({
     BOSS_CDP_ENDPOINT: bossCdpEndpoint,
     BOSS_CLI_SESSION_DIR: paths.bossCliSessionDir,
     DIAGNOSTIC_ROOT: paths.diagnosticRoot,
+    TOC_LOG_DIR: paths.logDir,
+    TOC_BACKEND_LOG_PATH: paths.backendLogPath,
     CHROME_USER_DATA_DIR: paths.chromeUserDataDir,
     CHROME_DOWNLOAD_DIR: paths.downloadDir,
     FOLLOWUP_IMAGE_ROOT: paths.followupImageRoot,
@@ -95,8 +100,10 @@ function buildBackendSpawnOptions({ paths, env } = {}) {
         // Electron app instance.
         ELECTRON_RUN_AS_NODE: '1'
       },
-      stdio: 'inherit'
-    }
+      stdio: ['ignore', 'pipe', 'pipe']
+    },
+    backendLogPath: paths.backendLogPath,
+    mirrorStdio: true
   };
 }
 

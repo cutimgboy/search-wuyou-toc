@@ -19,6 +19,9 @@ test('TOC desktop bootstrap derives SQLite, Chrome and asset paths from userData
   assert.equal(paths.sqlitePath, path.join(paths.dataDir, 'search-boss-toc.sqlite'));
   assert.equal(paths.bossCliSessionDir, path.join(paths.dataDir, 'boss-cli-sessions'));
   assert.equal(paths.diagnosticRoot, path.join(paths.dataDir, 'diag'));
+  assert.equal(paths.logDir, path.join(paths.dataDir, 'diag', 'logs'));
+  assert.equal(paths.electronLogPath, path.join(paths.logDir, 'toc-electron.log'));
+  assert.equal(paths.backendLogPath, path.join(paths.logDir, 'toc-backend.log'));
   assert.equal(paths.chromeUserDataDir, path.join('/Users/test/Library/Application Support/SearchBossTOC', 'chrome-profile'));
   assert.equal(paths.downloadDir, path.join('/Users/test/Library/Application Support/SearchBossTOC', 'downloads'));
   assert.equal(paths.resumesRoot, path.join('/Users/test/Library/Application Support/SearchBossTOC', 'resumes'));
@@ -44,6 +47,8 @@ test('TOC desktop backend env enables SQLite and original BOSS CLI flow', () => 
   assert.equal(env.BOSS_CDP_ENDPOINT, 'http://127.0.0.1:9223');
   assert.equal(env.BOSS_CLI_SESSION_DIR, path.join('/tmp/search-boss-user-data', 'data', 'boss-cli-sessions'));
   assert.equal(env.DIAGNOSTIC_ROOT, path.join('/tmp/search-boss-user-data', 'data', 'diag'));
+  assert.equal(env.TOC_LOG_DIR, path.join('/tmp/search-boss-user-data', 'data', 'diag', 'logs'));
+  assert.equal(env.TOC_BACKEND_LOG_PATH, path.join('/tmp/search-boss-user-data', 'data', 'diag', 'logs', 'toc-backend.log'));
   assert.equal(env.CHROME_USER_DATA_DIR, path.join('/tmp/search-boss-user-data', 'chrome-profile'));
   assert.equal(env.CHROME_DOWNLOAD_DIR, path.join('/tmp/search-boss-user-data', 'downloads'));
   assert.equal(env.FOLLOWUP_IMAGE_ROOT, path.join('/tmp/search-boss-user-data', 'followup-images'));
@@ -89,7 +94,9 @@ test('TOC desktop spawn options run existing server entry as Node even inside El
   assert.equal(options.command, process.execPath);
   assert.deepEqual(options.args, [paths.backendEntry]);
   assert.equal(options.options.cwd, '/repo/search-boss');
-  assert.equal(options.options.stdio, 'inherit');
+  assert.deepEqual(options.options.stdio, ['ignore', 'pipe', 'pipe']);
+  assert.equal(options.backendLogPath, paths.backendLogPath);
+  assert.equal(options.mirrorStdio, true);
   assert.equal(options.options.env.PORT, '4999');
   assert.equal(options.options.env.ELECTRON_RUN_AS_NODE, '1');
 });
