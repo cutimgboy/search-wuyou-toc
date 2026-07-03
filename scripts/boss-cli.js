@@ -1517,13 +1517,34 @@ function buildResumePanelExpression() {
     };
 
     const positionContent = container.querySelector('.position-content');
+    const communicatedJobName = positionContent ? ((positionContent.querySelector('.position-name')?.textContent || '').replace(/\\s+/g, ' ').trim()) : '';
     const expectValue = positionContent
       ? ((positionContent.querySelector('.position-item.expect .value')?.textContent || '').replace(/\\s+/g, ' ').trim())
       : '';
-    if (expectValue) {
-      const expectParts = expectValue.split('·').map((part) => part.trim()).filter(Boolean);
-      if (expectParts[0]) city = expectParts[0];
-    }
+    const splitExpectation = (value) => {
+      const text = (value || '').replace(/\\s+/g, ' ').trim();
+      if (!text) return { city: '', expectedPosition: '', expectedSalary: '' };
+      const salaryPattern = /(?:\\d+\\s*-\\s*\\d+\\s*K|\\d+\\s*K(?:以下|以上)?|面议)/i;
+      const parts = text.split('·').map((part) => part.trim()).filter(Boolean);
+      const salaryMatch = text.match(salaryPattern);
+      const expectedSalary = salaryMatch ? salaryMatch[0].replace(/\\s+/g, '') : '';
+      if (parts.length > 1) {
+        const expectedPosition = parts.slice(1)
+          .map((part) => part.replace(salaryPattern, '').trim())
+          .filter(Boolean)
+          .join(' · ');
+        return { city: parts[0] || '', expectedPosition, expectedSalary };
+      }
+      const withoutSalary = text.replace(salaryPattern, '').trim();
+      const tokens = withoutSalary.split(/\\s+/).filter(Boolean);
+      return {
+        city: tokens.length > 1 ? tokens[0] : '',
+        expectedPosition: tokens.length > 1 ? tokens.slice(1).join(' ') : '',
+        expectedSalary
+      };
+    };
+    const expectation = splitExpectation(expectValue);
+    if (expectation.city) city = expectation.city;
 
     const timeRows = [];
     for (const li of container.querySelectorAll('.experience-content.time-list li')) {
@@ -1565,10 +1586,14 @@ function buildResumePanelExpression() {
       experience,
       degree,
       city,
+      expectedCity: expectation.city || city,
+      expectedPosition: expectation.expectedPosition,
+      expectedSalary: expectation.expectedSalary,
       activeTime: pickText('.active-time'),
       workHistory: workHistory.length > 0 ? workHistory : buildHistory(workTimes, workDetails),
       education: education.length > 0 ? education : buildHistory(eduTimes, eduDetails),
-      jobChatting: positionContent ? ((positionContent.querySelector('.position-name')?.textContent || '').trim()) : '',
+      communicatedJobName,
+      jobChatting: communicatedJobName,
       expect: expectValue
     });
   })()`;

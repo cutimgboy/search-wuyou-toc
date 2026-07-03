@@ -318,6 +318,143 @@ class AgentService {
     return { ok: true, duplicated: !inserted };
   }
 
+  async recordCandidateSighting({
+    runId,
+    bossAccountId,
+    jobCandidateId,
+    bossEncryptGeekId,
+    bossEncryptJobId,
+    uid,
+    friendId,
+    friendSource,
+    uniqueId,
+    candidateName,
+    communicatedJobName,
+    lastText,
+    lastMsgId,
+    lastTs,
+    formateTime,
+    unreadCount,
+    unreadMidArr,
+    relationLabelList,
+    sourceLabel,
+    snapshotPayload,
+    routeStatus = 'pending'
+  } = {}) {
+    if (!bossEncryptGeekId) {
+      throw new Error('boss_encrypt_geek_id_missing');
+    }
+    const resolvedBossAccountId = bossAccountId
+      ? this.#resolveBossAccountId(bossAccountId)
+      : await this.#resolveBossAccountIdFromRun(runId);
+    const stableMessageKey = lastMsgId || lastTs || uniqueId || uid || friendId || 'snapshot';
+    const sightingKey = [
+      resolvedBossAccountId,
+      bossEncryptGeekId,
+      bossEncryptJobId || '',
+      stableMessageKey
+    ].join(':');
+    const toJson = (value, fallback) => JSON.stringify(value == null ? fallback : value);
+    const hasUnreadCount = unreadCount != null;
+    const hasUnreadMidArr = Array.isArray(unreadMidArr);
+    const hasRelationLabelList = Array.isArray(relationLabelList);
+    const hasSnapshotPayload = snapshotPayload != null;
+    const result = await this.pool.query(
+      `
+        insert into candidate_sightings (
+          sighting_key,
+          run_id,
+          boss_account_id,
+          job_candidate_id,
+          boss_encrypt_geek_id,
+          boss_encrypt_job_id,
+          uid,
+          friend_id,
+          friend_source,
+          unique_id,
+          candidate_name,
+          communicated_job_name,
+          last_text,
+          last_msg_id,
+          last_ts,
+          formate_time,
+          unread_count,
+          unread_mid_arr,
+          relation_label_list,
+          source_label,
+          snapshot_payload,
+          route_status
+        )
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+        on conflict (sighting_key) do update
+        set run_id = coalesce(excluded.run_id, candidate_sightings.run_id),
+            job_candidate_id = coalesce(excluded.job_candidate_id, candidate_sightings.job_candidate_id),
+            boss_encrypt_job_id = coalesce(excluded.boss_encrypt_job_id, candidate_sightings.boss_encrypt_job_id),
+            uid = coalesce(excluded.uid, candidate_sightings.uid),
+            friend_id = coalesce(excluded.friend_id, candidate_sightings.friend_id),
+            friend_source = coalesce(excluded.friend_source, candidate_sightings.friend_source),
+            unique_id = coalesce(excluded.unique_id, candidate_sightings.unique_id),
+            candidate_name = coalesce(excluded.candidate_name, candidate_sightings.candidate_name),
+            communicated_job_name = coalesce(excluded.communicated_job_name, candidate_sightings.communicated_job_name),
+            last_text = coalesce(excluded.last_text, candidate_sightings.last_text),
+            last_msg_id = coalesce(excluded.last_msg_id, candidate_sightings.last_msg_id),
+            last_ts = coalesce(excluded.last_ts, candidate_sightings.last_ts),
+            formate_time = coalesce(excluded.formate_time, candidate_sightings.formate_time),
+            unread_count = case when $23 then excluded.unread_count else candidate_sightings.unread_count end,
+            unread_mid_arr = case when $24 then excluded.unread_mid_arr else candidate_sightings.unread_mid_arr end,
+            relation_label_list = case when $25 then excluded.relation_label_list else candidate_sightings.relation_label_list end,
+            source_label = coalesce(excluded.source_label, candidate_sightings.source_label),
+            snapshot_payload = case when $26 then excluded.snapshot_payload else candidate_sightings.snapshot_payload end,
+            route_status = excluded.route_status,
+            updated_at = current_timestamp
+        returning id
+      `,
+      [
+        sightingKey,
+        runId || null,
+        resolvedBossAccountId,
+        jobCandidateId || null,
+        bossEncryptGeekId,
+        bossEncryptJobId || null,
+        uid == null ? null : String(uid),
+        friendId == null ? null : String(friendId),
+        friendSource == null ? null : String(friendSource),
+        uniqueId || null,
+        candidateName || null,
+        communicatedJobName || null,
+        lastText || null,
+        lastMsgId == null ? null : String(lastMsgId),
+        Number.isFinite(Number(lastTs)) ? Number(lastTs) : null,
+        formateTime || null,
+        Number(unreadCount || 0) || 0,
+        toJson(Array.isArray(unreadMidArr) ? unreadMidArr : [], []),
+        toJson(Array.isArray(relationLabelList) ? relationLabelList : [], []),
+        sourceLabel || null,
+        toJson(snapshotPayload || {}, {}),
+        routeStatus || 'pending',
+        hasUnreadCount ? 1 : 0,
+        hasUnreadMidArr ? 1 : 0,
+        hasRelationLabelList ? 1 : 0,
+        hasSnapshotPayload ? 1 : 0
+      ]
+    );
+    const sightingId = result.rows[0]?.id || null;
+    await this.recordRunEvent({
+      runId,
+      eventType: 'candidate_sighting_recorded',
+      stage: 'agent_service',
+      message: 'candidate sighting recorded',
+      payload: {
+        sightingId,
+        bossEncryptGeekId,
+        bossEncryptJobId: bossEncryptJobId || null,
+        routeStatus: routeStatus || 'pending'
+      }
+    });
+    return { ok: true, sightingId, sightingKey };
+  }
+
+
   async importRunEvents({ runId, attemptId, sourceFile, events = [] }) {
     const importEvents = Array.isArray(events) ? events : [];
     const receivedCount = importEvents.length;

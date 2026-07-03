@@ -10,6 +10,11 @@ const {
   buildHumanizedInteractionDelay,
   evaluateRecommendFilters
 } = require('../src/services/followup-loop-service');
+const {
+  buildChatPanelSourceProfile,
+  buildFollowupCandidateMetadata
+} = require('../src/services/followup-loop-pure');
+
 
 const immediateSleep = async () => {};
 
@@ -32,6 +37,33 @@ test('buildHumanizedInteractionDelay keeps zero-delay tests fast and adds non-un
   assert.notEqual(short, long, 'delay should not collapse to a fixed or uniform midpoint');
   assert.ok(long > 1800, 'high random draws should allow occasional longer human pauses');
 });
+test('chat panel metadata separates communicated job from expected position fields', () => {
+  const resumePanel = {
+    name: '朱俊',
+    city: '重庆',
+    communicatedJobName: '销售专员',
+    jobChatting: '销售专员',
+    expectedCity: '重庆',
+    expectedPosition: '大客户代表',
+    expectedSalary: '7-12K',
+    expect: '重庆 7-12K'
+  };
+
+  const sourceProfile = buildChatPanelSourceProfile(resumePanel);
+  assert.equal(sourceProfile.city, '重庆');
+  assert.equal(sourceProfile.expectedPosition, '大客户代表');
+  assert.equal(sourceProfile.salary, '7-12K');
+  assert.equal(sourceProfile.communicatedJobName, '销售专员');
+
+  const metadata = buildFollowupCandidateMetadata({
+    existing: null,
+    resumePanel,
+    resumeProfile: null
+  });
+  assert.equal(metadata.resumePanel.communicatedJobName, '销售专员');
+  assert.equal(metadata.resumePanel.expectedPosition, '大客户代表');
+});
+
 
 function createMockBossCliRunner({
   visibleThreads = [],
@@ -224,10 +256,11 @@ function createMockAgentService() {
   const completions = [];
   const failures = [];
   const contactUpdates = [];
+  const sightings = [];
 
   const guardUnsuitableCalls = [];
   return {
-    events, messages, actions, attachments, completions, failures, contactUpdates,
+    events, messages, actions, attachments, completions, failures, contactUpdates, sightings,
     guardUnsuitableCalls,
     candidateUpserts: [],
     existingCandidatePersistence: null,
@@ -257,6 +290,10 @@ function createMockAgentService() {
     async upsertCandidate(payload) {
       this.candidateUpserts.push(payload);
       return { ok: true, candidateId: 100, personId: 50 };
+    },
+    async recordCandidateSighting(payload) {
+      sightings.push(payload);
+      return { ok: true, sightingId: sightings.length };
     },
     async recordRunEvent(payload) {
       events.push(payload);
@@ -401,6 +438,7 @@ test('inbox_drain 跳过 per-job filter,按 encryptJobId 路由到正确 jobCont
         jobName: '面点师傅',
         encryptJobId: 'enc-job-1',
         lastTs: 1700000000000,
+        lastMsgId: 'msg-zhangsan-1',
         unreadCount: 1
       }]
     };
@@ -411,6 +449,17 @@ test('inbox_drain 跳过 per-job filter,按 encryptJobId 路由到正确 jobCont
   };
 
   const agentService = createMockAgentService();
+  const originalRecordCandidateSighting = agentService.recordCandidateSighting.bind(agentService);
+  agentService.recordCandidateSighting = async (payload) => {
+    if (payload.routeStatus === 'pending' || payload.routeStatus === 'job_matched') {
+      assert.equal(
+        bossCliRunner.calls.some((c) => c.command === 'clickChatRow'),
+        false,
+        'thread snapshot sighting must be persisted before any click can clear the red dot'
+      );
+    }
+    return originalRecordCandidateSighting(payload);
+  };
   const llmEvaluator = createMockLlmEvaluator([
     { action: 'reply', replyText: '收到', reason: 'drain' }
   ]);
@@ -458,6 +507,82 @@ test('inbox_drain 跳过 per-job filter,按 encryptJobId 路由到正确 jobCont
   assert.ok(agentService.candidateUpserts.length >= 1);
   assert.equal(agentService.candidateUpserts[0].jobKey, 'job_face_master',
     'candidate 必须落到 encryptJobId 解析出的 jobKey,不是 owner jobKey');
+  assert.ok(agentService.sightings.some((s) => s.routeStatus === 'candidate_created' && s.jobCandidateId === 100),
+    'successful drain should link the sighting to the created candidate');
+  assert.ok(agentService.sightings.some((s) => s.routeStatus === 'message_synced' && s.jobCandidateId === 100),
+    'successful message sync should advance the sighting status');
+  const candidateCreatedSighting = agentService.sightings.find((s) => s.routeStatus === 'candidate_created');
+  assert.equal(candidateCreatedSighting.lastMsgId, 'msg-zhangsan-1',
+    'candidate_created must update the original pre-click sighting key, not a visible-list-only row');
+  assert.equal(candidateCreatedSighting.lastTs, 1700000000000,
+    'candidate_created must retain the original dataSources timestamp');
+});
+
+test('inbox_drain unknown jobs consume current slot and clear red dot', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '未同步候选人', dataId: 'unknown-0', index: 0, hasUnread: true, encryptUid: 'uid-unknown' },
+      { name: '已同步候选人', dataId: 'known-0', index: 1, hasUnread: true, encryptUid: 'uid-known' }
+    ]
+  });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return {
+      ok: true,
+      threads: [
+        {
+          index: 0,
+          encryptUid: 'uid-unknown',
+          uniqueId: 'unknown-0',
+          name: '未同步候选人',
+          jobName: '未同步岗位',
+          encryptJobId: 'enc-unknown',
+          unreadCount: 1
+        },
+        {
+          index: 1,
+          encryptUid: 'uid-known',
+          uniqueId: 'known-0',
+          name: '已同步候选人',
+          jobName: '面点师傅',
+          encryptJobId: 'enc-job-1',
+          unreadCount: 1
+        }
+      ]
+    };
+  };
+  bossCliRunner.scrollChatListToUid = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatListToUid', ...opts });
+    return { ok: true };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unit' }]),
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({
+    runId: 1510,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    maxThreads: 1,
+    inboxDrainContext: {
+      jobsByEncryptId: new Map([['enc-job-1', { id: 1, job_key: 'job_face_master', boss_encrypt_job_id: 'enc-job-1' }]]),
+      jobContextByJobKey: new Map([['job_face_master', { jobKey: 'job_face_master', jobName: '面点师傅', bossEncryptJobId: 'enc-job-1' }]])
+    }
+  });
+
+  assert.equal(result.ok, true);
+  const clicks = bossCliRunner.calls.filter((c) => c.command === 'clickChatRow');
+  assert.equal(clicks.length, 1, 'maxThreads=1 时 unknown job 应沿用旧行为先消红点');
+  assert.equal(clicks[0].dataId, 'unknown-0');
+  assert.equal(agentService.candidateUpserts.length, 0, 'unknown job 清红点后不应落到错误 job');
+  assert.ok(agentService.sightings.some((s) => s.bossEncryptGeekId === 'uid-unknown' && s.routeStatus === 'job_unknown'));
+  assert.ok(!agentService.sightings.some((s) => s.bossEncryptGeekId === 'uid-known' && s.routeStatus === 'job_matched'));
 });
 
 
@@ -575,9 +700,9 @@ test('inbox_drain 把 fullThreadQueue 截断到 maxThreads —— followup 模�
   assert.ok(elapsedMs < 500, `threadDelay=0 unit test should not wait on virtual-list scroll fallback, took ${elapsedMs}ms`);
 });
 
-test('inbox_drain encryptJobId 不在 cache → skip + 记 inbox_drain_unknown_job_skipped', async () => {
+test('inbox_drain encryptJobId 不在 cache → 先保留 sighting, 仍点开清红点', async () => {
   // 边界:BOSS 那边出现了我们库里没有的 job(同步漏洞),drain 不能用错的
-  // jobContext 去回复 —— 必须 skip 并发事件供运营排查。
+  // jobContext 去 upsert/回复;但用户要求沿用旧行为点开,避免红点长期积压。
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
       { name: '王五', dataId: '999-0', index: 0, hasUnread: true, encryptUid: 'uid-wangwu' }
@@ -618,12 +743,12 @@ test('inbox_drain encryptJobId 不在 cache → skip + 记 inbox_drain_unknown_j
   });
 
   assert.equal(result.ok, true);
-  // 4d0e867 之后的行为:unknown encryptJobId 仍点开 thread 以消红点(避免 drain 死循环),
-  // 但不入库、不进 LLM。
   const clicks = bossCliRunner.calls.filter((c) => c.command === 'clickChatRow');
-  assert.equal(clicks.length, 1, 'unknown job 仍要点开 thread 消红点');
+  assert.equal(clicks.length, 1, 'unknown job 应点开 thread 清红点');
+  assert.equal(clicks[0].dataId, '999-0');
   assert.equal(agentService.candidateUpserts.length, 0, 'unknown job 不应 upsert candidate');
-  // 事件流里有 inbox_drain_unknown_job_skipped,且 clickedToClearRedDot=true
+  assert.ok(agentService.sightings.length >= 1, 'unknown job 也必须先保留 sighting');
+  assert.equal(agentService.sightings.at(-1).routeStatus, 'job_unknown');
   const skipEvents = agentService.events.filter((e) => e.eventType === 'inbox_drain_unknown_job_skipped');
   assert.equal(skipEvents.length, 1);
   assert.equal(skipEvents[0].payload.encryptJobId, 'enc-unsynced');

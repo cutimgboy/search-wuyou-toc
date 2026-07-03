@@ -194,6 +194,49 @@ create table if not exists job_candidates (
   check (json_valid(workflow_metadata))
 );
 
+create table if not exists candidate_sightings (
+  id integer primary key autoincrement,
+  sighting_key text not null unique,
+  run_id integer references sourcing_runs(id) on delete set null,
+  boss_account_id integer not null default 1 references boss_accounts(id) on delete cascade,
+  job_candidate_id integer references job_candidates(id) on delete set null,
+  boss_encrypt_geek_id text not null,
+  boss_encrypt_job_id text,
+  uid text,
+  friend_id text,
+  friend_source text,
+  unique_id text,
+  candidate_name text,
+  communicated_job_name text,
+  last_text text,
+  last_msg_id text,
+  last_ts integer,
+  formate_time text,
+  unread_count integer not null default 0,
+  unread_mid_arr text not null default '[]',
+  relation_label_list text not null default '[]',
+  source_label text,
+  snapshot_payload text not null default '{}',
+  route_status text not null default 'pending'
+    check (route_status in (
+      'pending',
+      'job_matched',
+      'job_unknown',
+      'candidate_created',
+      'thread_open_failed',
+      'identity_mismatch',
+      'message_synced',
+      'contact_synced',
+      'skipped'
+    )),
+  created_at text not null default current_timestamp,
+  updated_at text not null default current_timestamp,
+  check (json_valid(unread_mid_arr)),
+  check (json_valid(relation_label_list)),
+  check (json_valid(snapshot_payload))
+);
+
+
 create table if not exists candidate_messages (
   id integer primary key autoincrement,
   job_candidate_id integer not null references job_candidates(id) on delete cascade,
@@ -393,6 +436,10 @@ create index if not exists candidate_attachments_jc_idx
 -- 现有 sourcing_run_events_run_idx 中间夹 sequence 列隔断了 id 范围扫与有序消除,新建 (run_id,id) 修复
 create index if not exists sourcing_run_events_run_id_idx
   on sourcing_run_events (run_id, id);
+create index if not exists candidate_sightings_run_status_idx
+  on candidate_sightings (run_id, route_status, updated_at desc, id desc);
+create index if not exists candidate_sightings_geek_idx
+  on candidate_sightings (boss_account_id, boss_encrypt_geek_id, updated_at desc, id desc);
 -- 候选人来源派生字段会按 event_type + payload 内候选人/job 反查 run event;
 -- 没有表达式索引时列表页会对每个候选人重复扫 sourcing_run_events。
 create index if not exists sourcing_run_events_candidate_lookup_idx

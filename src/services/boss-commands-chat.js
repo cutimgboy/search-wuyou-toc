@@ -1305,13 +1305,50 @@ function buildReadOpenThreadMessagesExpression({ limit }) {
         return JSON.stringify({ ok: false, reason: 'boss_chat_message_list_not_found' });
       }
 
-      const items = Array.from(msgList.querySelectorAll('.item-myself, .item-friend'));
-      const messages = items.slice(-${limit}).map((item) => {
+      const normalizeText = (value) => (value || '').replace(/\\s+/g, ' ').trim();
+      const readNodeText = (node) => normalizeText(node?.textContent || node?.innerText || '');
+      const readDomKey = (nodes) => {
+        const keyAttrs = ['data-mid', 'data-message-id', 'data-msgid', 'data-id', 'data-key'];
+        for (const node of nodes) {
+          if (!node) continue;
+          for (const attr of keyAttrs) {
+            const value = node.getAttribute && node.getAttribute(attr);
+            if (value) return String(value).trim();
+          }
+        }
+        return '';
+      };
+      const readTime = (node) => {
+        const timeEl = node?.querySelector?.('.message-time .time, .time');
+        return readNodeText(timeEl);
+      };
+
+      const hasClass = (node, className) => String(node?.className || '').split(/\\s+/).includes(className);
+      const closestByClass = (node, className) => {
+        if (!node) return null;
+        if (typeof node.closest === 'function') {
+          try {
+            const closest = node.closest('.' + className);
+            if (closest) return closest;
+          } catch (_) { /* fall back to parent walk */ }
+        }
+        let current = node;
+        while (current && current !== msgList) {
+          if (hasClass(current, className)) return current;
+          current = current.parentElement || current.parentNode || null;
+        }
+        return null;
+      };
+      const normalizeCardNode = (node) => (
+        closestByClass(node, 'message-card-wrap')
+        || closestByClass(node, 'message-card')
+        || node
+      );
+      const readTextMessage = (item) => {
         const isSelf = item.classList.contains('item-myself');
         const textSpan = item.querySelector('.text span');
         const textDiv = item.querySelector('.text');
-        const rawText = (textSpan?.textContent || '').replace(/\\s+/g, ' ').trim()
-          || (textDiv?.textContent || '').trim();
+        const rawText = normalizeText(textSpan?.textContent || '') || normalizeText(textDiv?.textContent || '');
         let readStatus = '';
         if (isSelf && rawText) {
           const statusMatch = rawText.match(/(已读|送达|未读)/);
@@ -1319,34 +1356,107 @@ function buildReadOpenThreadMessagesExpression({ limit }) {
         }
         const text = rawText.replace(/(送达|已读|未读)/g, '').replace(/\\s+/g, ' ').trim();
         const parentItem = (item.closest && item.closest('.message-item')) || item;
-        const timeEl = parentItem.querySelector('.message-time .time, .time');
-        const time = (timeEl?.textContent || '').trim();
-        const keyNodes = [item, parentItem];
-        const keyAttrs = ['data-mid', 'data-message-id', 'data-msgid', 'data-id', 'data-key'];
-        let domKey = '';
-        for (const node of keyNodes) {
-          if (!node || domKey) continue;
-          for (const attr of keyAttrs) {
-            const value = node.getAttribute && node.getAttribute(attr);
-            if (value) {
-              domKey = String(value).trim();
-              break;
-            }
-          }
-        }
         return {
           from: isSelf ? 'me' : 'other',
           text,
-          time,
+          time: readTime(parentItem),
           type: 'text',
-          domKey,
+          messageType: 'text',
+          domKey: readDomKey([item, parentItem]),
           readStatus: readStatus || undefined
         };
-      }).filter((m) => m.text.length > 0);
+      };
+      const readCardMessage = (card) => {
+        const className = String(card.className || '');
+        const titleNode = card.querySelector('.message-card-top-title, .message-card-top-title-wrap, .message-card-top-content, .message-card-top-wrap');
+        const titleText = readNodeText(titleNode);
+        const fullText = titleText || readNodeText(card);
+        const compactText = fullText.replace(/\\s+/g, '');
+        const contact = {};
+        const phoneMatch = compactText.match(/(?:\\+?86)?(1[3-9]\\d{9})/);
+        if (phoneMatch) {
+          contact.phone = phoneMatch[1];
+        } else {
+          const maskedPhoneMatch = compactText.match(/(1[3-9]\\d[\\d*＊xX]{4,8}\\d{2,4})/);
+          if (maskedPhoneMatch) {
+            contact.phoneDisplay = maskedPhoneMatch[1];
+            contact.phoneMasked = true;
+          }
+        }
+        const wechatMatch = compactText.match(/微信(?:号|ID)?[：:]?([A-Za-z][A-Za-z0-9_-]{4,63})/i);
+        if (wechatMatch) contact.wechat = wechatMatch[1];
+
+        let messageType = 'card';
+        if (/\\bboss-green\\b/.test(className) || /附件简历|\\.pdf\\b/i.test(fullText)) {
+          messageType = 'resume_attachment';
+        } else if (contact.wechat || /微信/.test(fullText)) {
+          messageType = 'contact_wechat';
+        } else if (contact.phone || contact.phoneMasked || /手机号|电话/.test(fullText)) {
+          messageType = 'contact_phone';
+        } else if (/\\bgreen\\b/.test(className)) {
+          messageType = 'contact_phone';
+        } else if (/\\bblue\\b/.test(className) || /沟通的职位|沟通职位/.test(fullText)) {
+          messageType = 'job_card';
+        }
+        const attachment = {};
+        const fileMatch = fullText.match(/([^\\s，,。；;：:]+\\.pdf)\\b/i);
+        if (fileMatch) attachment.fileName = fileMatch[1];
+
+        const parentItem = (card.closest && card.closest('.message-item')) || card;
+        return {
+          from: 'system',
+          text: fullText,
+          time: readTime(parentItem),
+          type: 'card',
+          messageType,
+          domKey: readDomKey([card, parentItem]),
+          contact,
+          attachment
+        };
+      };
+      const collectAll = (selector) => Array.from(msgList.querySelectorAll(selector));
+      const orderedNodes = collectAll('.item-myself, .item-friend, .message-card-wrap, .message-card');
+      const fallbackNodes = orderedNodes.length > 0 ? [] : [
+        ...collectAll('.item-myself, .item-friend'),
+        ...collectAll('.message-card-wrap'),
+        ...collectAll('.message-item .message-card-wrap'),
+        ...collectAll('.message-card'),
+        ...collectAll('.message-item .message-card')
+      ];
+      const seenTextItems = new Set();
+      const seenCards = new Set();
+      const allMessages = [];
+      for (const node of (orderedNodes.length > 0 ? orderedNodes : fallbackNodes)) {
+        if (!node) continue;
+        if (hasClass(node, 'message-card-wrap') || hasClass(node, 'message-card')) {
+          const card = normalizeCardNode(node);
+          if (!card || seenCards.has(card)) continue;
+          seenCards.add(card);
+          const message = readCardMessage(card);
+          if (message.text.length > 0) allMessages.push(message);
+          continue;
+        }
+        if ((hasClass(node, 'item-myself') || hasClass(node, 'item-friend')) && !seenTextItems.has(node)) {
+          seenTextItems.add(node);
+          const message = readTextMessage(node);
+          if (message.text.length > 0) allMessages.push(message);
+        }
+      }
+
+      const messages = allMessages.slice(-${limit});
+      const contacts = {};
+      const attachments = [];
+      for (const message of messages) {
+        if (message.contact?.phone && !contacts.phone) contacts.phone = message.contact.phone;
+        if (message.contact?.wechat && !contacts.wechat) contacts.wechat = message.contact.wechat;
+        if (message.attachment?.fileName) attachments.push(message.attachment);
+      }
 
       return JSON.stringify({
         ok: true,
         messages,
+        contacts,
+        attachments,
         total: messages.length
       });
     } catch (err) {
@@ -1549,19 +1659,35 @@ function buildInspectFullChatDataSourcesExpression() {
         return JSON.stringify({ ok: false, reason: 'boss_chat_datasources_empty' });
       }
 
-      const threads = sources.map((s, i) => ({
-        index: i,
-        encryptUid: s.encryptUid || '',
-        uniqueId: s.uniqueId || '',
-        name: s.friendName || s.name || '',
-        jobName: s.jobName || '',
-        // 实拍 BOSS 沟通页 dataSources 稳定提供 encryptJobId（值即我们 jobs.boss_encrypt_job_id）。
-        // inbox_drain 模式靠这个字段把跨 job 的未读 thread 路由到正确的 jobContext，
-        // 避免再切 BOSS 的 per-job filter。兜底读 jobId/encryptId/encJobId 是历史命名容错。
-        encryptJobId: s.encryptJobId || s.jobId || s.encryptId || s.encJobId || '',
-        lastTs: s.lastTS || s.lastTs || s.updateTime || 0,
-        unreadCount: s.newMsgCount || s.unreadCount || 0
-      }));
+      const threads = sources.map((s, i) => {
+        const uid = s.uid || s.friendId || '';
+        const friendSource = s.friendSource ?? '';
+        const dataId = uid ? String(uid) + '-' + (friendSource === '' ? 0 : friendSource) : (s.uniqueId || '');
+        return {
+          index: i,
+          uid,
+          friendId: s.friendId || '',
+          friendSource,
+          dataId,
+          encryptUid: s.encryptUid || '',
+          uniqueId: s.uniqueId || '',
+          name: s.friendName || s.name || '',
+          jobName: s.jobName || '',
+          // 实拍 BOSS 沟通页 dataSources 稳定提供 encryptJobId（值即我们 jobs.boss_encrypt_job_id）。
+          // inbox_drain 模式靠这个字段把跨 job 的未读 thread 路由到正确的 jobContext，
+          // 避免再切 BOSS 的 per-job filter。兜底读 jobId/encryptId/encJobId 是历史命名容错。
+          encryptJobId: s.encryptJobId || s.jobId || s.encryptId || s.encJobId || '',
+          lastText: s.lastText || '',
+          lastMsgId: s.lastMsgId || '',
+          lastTs: s.lastTS || s.lastTs || s.updateTime || 0,
+          formateTime: s.formateTime || '',
+          unreadCount: s.newMsgCount || s.unreadCount || 0,
+          unreadMidArr: Array.isArray(s.unreadMidArr) ? s.unreadMidArr : [],
+          relationLabelList: Array.isArray(s.relationLabelList) ? s.relationLabelList : [],
+          sourceTitle: s.sourceTitle || '',
+          lastIsSelf: Boolean(s.lastIsSelf)
+        };
+      });
 
       const range = vl?.$data?.range || {};
 

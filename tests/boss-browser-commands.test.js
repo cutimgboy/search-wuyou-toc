@@ -12,6 +12,7 @@ const {
   selectChatJobFilter,
   selectChatUnreadFilter,
   inspectVisibleChatList,
+  inspectFullChatDataSources,
   clickChatRow,
   clickRecommendPager,
   clickRecommendGreet,
@@ -137,6 +138,250 @@ test('inspectVisibleChatList detects BOSS badge-count red dots and Vue unread co
   assert.equal(result.threads[0].encryptUid, 'enc-uid-1');
   assert.equal(result.threads[0].unreadCount, 2);
   assert.equal(result.threads[0].hasUnread, true);
+});
+
+test('inspectFullChatDataSources preserves BOSS thread snapshot fields before a click clears unread state', async () => {
+  const userList = createFakeNode({ className: 'user-list' });
+  userList.__vue__ = {
+    $props: {
+      dataSources: [{
+        uid: 505590661,
+        friendId: 505590661,
+        friendSource: 0,
+        encryptUid: 'enc-geek-1',
+        encryptJobId: 'enc-job-1',
+        uniqueId: '505590661-0',
+        name: '朱俊',
+        jobName: '销售专员',
+        newMsgCount: 1,
+        unreadMidArr: [359709731644936],
+        lastText: '朱俊的手机号：*****',
+        lastMsgId: 359709731644936,
+        lastTS: 1782958958702,
+        formateTime: '昨天',
+        relationLabelList: [2, 4, 5, 9],
+        sourceTitle: '',
+        lastIsSelf: false
+      }]
+    },
+    $data: {
+      range: { start: 0, end: 39 }
+    }
+  };
+  const document = createFakeDocument({ querySelectorMap: { '.user-list': userList } });
+  const cdpClient = createVmCdpClient({ document });
+
+  const result = await inspectFullChatDataSources({ cdpClient, targetId: 'target-1' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.total, 1);
+  assert.deepEqual(result.renderedRange, { start: 0, end: 39 });
+  assert.deepEqual(result.threads[0], {
+    index: 0,
+    uid: 505590661,
+    friendId: 505590661,
+    friendSource: 0,
+    dataId: '505590661-0',
+    encryptUid: 'enc-geek-1',
+    uniqueId: '505590661-0',
+    name: '朱俊',
+    jobName: '销售专员',
+    encryptJobId: 'enc-job-1',
+    lastText: '朱俊的手机号：*****',
+    lastMsgId: 359709731644936,
+    lastTs: 1782958958702,
+    formateTime: '昨天',
+    unreadCount: 1,
+    unreadMidArr: [359709731644936],
+    relationLabelList: [2, 4, 5, 9],
+    sourceTitle: '',
+    lastIsSelf: false
+  });
+});
+
+test('readOpenThreadMessages classifies BOSS message cards and extracts full contact values from the pane', async () => {
+  const phoneCard = createFakeNode({
+    className: 'message-card-wrap green',
+    textContent: '朱俊的手机号：13206062016 复制手机号',
+    querySelectorMap: {
+      '.message-card-top-title, .message-card-top-title-wrap, .message-card-top-content, .message-card-top-wrap': createFakeNode({
+        textContent: '朱俊的手机号：13206062016'
+      })
+    }
+  });
+  const resumeCard = createFakeNode({
+    className: 'message-card-wrap boss-green',
+    textContent: '朱俊-销售专员.pdf 点击预览附件简历',
+    querySelectorMap: {
+      '.message-card-top-title, .message-card-top-title-wrap, .message-card-top-content, .message-card-top-wrap': createFakeNode({
+        textContent: '朱俊-销售专员.pdf'
+      })
+    }
+  });
+  const jobCard = createFakeNode({
+    className: 'message-card-wrap blue',
+    textContent: '7月1日 沟通的职位-销售专员',
+    querySelectorMap: {
+      '.message-card-top-title, .message-card-top-title-wrap, .message-card-top-content, .message-card-top-wrap': createFakeNode({
+        textContent: '7月1日 沟通的职位-销售专员'
+      })
+    }
+  });
+  const threadPane = createFakeNode({
+    className: 'chat-conversation',
+    querySelectorAllMap: {
+      '.item-myself, .item-friend': [],
+      '.message-card-wrap': [jobCard, resumeCard, phoneCard]
+    }
+  });
+  const document = {
+    querySelector(selector) {
+      if (selector.includes('.chat-conversation')) return threadPane;
+      return null;
+    }
+  };
+  const cdpClient = createAsyncVmCdpClient({ document });
+
+  const result = await readOpenThreadMessages({ cdpClient, targetId: 'target-1', limit: 10 });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.messages.length, 3);
+  assert.deepEqual(result.messages.map((m) => m.messageType), ['job_card', 'resume_attachment', 'contact_phone']);
+  assert.equal(result.messages[1].attachment.fileName, '朱俊-销售专员.pdf');
+  assert.equal(result.messages[2].contact.phone, '13206062016');
+  assert.equal(result.contacts.phone, '13206062016');
+  assert.equal(result.attachments[0].fileName, '朱俊-销售专员.pdf');
+});
+
+test('readOpenThreadMessages extracts unwrapped contact cards and preserves masked phone display', async () => {
+  const phoneCard = createFakeNode({
+    className: 'message-card green',
+    textContent: '朱俊的手机号：132****2016 复制手机号',
+    querySelectorMap: {
+      '.message-card-top-title, .message-card-top-title-wrap, .message-card-top-content, .message-card-top-wrap': createFakeNode({
+        textContent: '朱俊的手机号：132****2016'
+      })
+    }
+  });
+  const wechatCard = createFakeNode({
+    className: 'message-card green',
+    textContent: '朱俊的微信号：sales_wx_2016 复制微信',
+    querySelectorMap: {
+      '.message-card-top-title, .message-card-top-title-wrap, .message-card-top-content, .message-card-top-wrap': createFakeNode({
+        textContent: '朱俊的微信号：sales_wx_2016'
+      })
+    }
+  });
+  const threadPane = createFakeNode({
+    className: 'chat-conversation',
+    querySelectorAllMap: {
+      '.message-card': [phoneCard, wechatCard]
+    }
+  });
+  const document = {
+    querySelector(selector) {
+      if (selector.includes('.chat-conversation')) return threadPane;
+      return null;
+    }
+  };
+  const cdpClient = createAsyncVmCdpClient({ document });
+
+  const result = await readOpenThreadMessages({ cdpClient, targetId: 'target-1', limit: 10 });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.messages.length, 2);
+  assert.equal(result.messages[0].messageType, 'contact_phone');
+  assert.equal(result.messages[0].contact.phoneMasked, true);
+  assert.equal(result.messages[0].contact.phoneDisplay, '132****2016');
+  assert.equal(result.messages[1].messageType, 'contact_wechat');
+  assert.equal(result.messages[1].contact.wechat, 'sales_wx_2016');
+  assert.equal(result.contacts.phone, undefined);
+  assert.equal(result.contacts.wechat, 'sales_wx_2016');
+});
+
+test('readOpenThreadMessages preserves DOM order across text and card messages', async () => {
+  const me = createFakeNode({
+    className: 'item-myself',
+    querySelectorMap: {
+      '.text span': createFakeNode({ textContent: '我已经发出的上一句送达' }),
+      '.message-time .time, .time': createFakeNode({ textContent: '10:00' })
+    }
+  });
+  const phoneCard = createFakeNode({
+    className: 'message-card-wrap green',
+    textContent: '朱俊的手机号：13206062016 复制手机号',
+    querySelectorMap: {
+      '.message-card-top-title, .message-card-top-title-wrap, .message-card-top-content, .message-card-top-wrap': createFakeNode({
+        textContent: '朱俊的手机号：13206062016'
+      })
+    }
+  });
+  const other = createFakeNode({
+    className: 'item-friend',
+    querySelectorMap: {
+      '.text span': createFakeNode({ textContent: '候选人最后补充了一句' }),
+      '.message-time .time, .time': createFakeNode({ textContent: '10:02' })
+    }
+  });
+  const threadPane = createFakeNode({
+    className: 'chat-conversation',
+    querySelectorAllMap: {
+      '.item-myself, .item-friend, .message-card-wrap, .message-card': [me, phoneCard, other]
+    }
+  });
+  const document = {
+    querySelector(selector) {
+      if (selector.includes('.chat-conversation')) return threadPane;
+      return null;
+    }
+  };
+  const cdpClient = createAsyncVmCdpClient({ document });
+
+  const result = await readOpenThreadMessages({ cdpClient, targetId: 'target-1', limit: 10 });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.messages.map((m) => m.messageType), ['text', 'contact_phone', 'text']);
+  assert.deepEqual(result.messages.map((m) => m.from), ['me', 'system', 'other']);
+  assert.equal(result.messages.at(-1).text, '候选人最后补充了一句');
+});
+
+test('readOpenThreadMessages deduplicates nested message-card nodes', async () => {
+  const outerCard = createFakeNode({
+    className: 'message-card-wrap green',
+    textContent: '朱俊的微信号：sales_wx_2016 复制微信',
+    querySelectorMap: {
+      '.message-card-top-title, .message-card-top-title-wrap, .message-card-top-content, .message-card-top-wrap': createFakeNode({
+        textContent: '朱俊的微信号：sales_wx_2016'
+      })
+    }
+  });
+  const innerCard = createFakeNode({
+    className: 'message-card',
+    textContent: '朱俊的微信号：sales_wx_2016'
+  });
+  outerCard.closest = (selector) => (selector === '.message-card-wrap' ? outerCard : null);
+  outerCard.contains = (node) => node === outerCard || node === innerCard;
+  innerCard.closest = (selector) => (selector === '.message-card-wrap' ? outerCard : null);
+  const threadPane = createFakeNode({
+    className: 'chat-conversation',
+    querySelectorAllMap: {
+      '.item-myself, .item-friend, .message-card-wrap, .message-card': [outerCard, innerCard]
+    }
+  });
+  const document = {
+    querySelector(selector) {
+      if (selector.includes('.chat-conversation')) return threadPane;
+      return null;
+    }
+  };
+  const cdpClient = createAsyncVmCdpClient({ document });
+
+  const result = await readOpenThreadMessages({ cdpClient, targetId: 'target-1', limit: 10 });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.messages.length, 1);
+  assert.equal(result.messages[0].messageType, 'contact_wechat');
+  assert.equal(result.contacts.wechat, 'sales_wx_2016');
 });
 
 test('readOpenThreadMessages reads messages from conversation-box fallback', async () => {

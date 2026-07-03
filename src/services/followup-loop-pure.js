@@ -212,14 +212,18 @@ function buildFilterProfileEvidence(resumePanel) {
   return {
     name: normalizeString(resumePanel.name),
     gender: normalizeString(resumePanel.gender),
-    // resumePanel.city 是 panel 端已用 · 切好的期望城市(最可靠);兜底再从 expect 串切。
-    city: normalizeString(resumePanel.city) || extractExpectedCity(resumePanel.expect),
+    // expectedCity/expectedPosition/expectedSalary 是沟通右栏「期望」块的拆分字段；
+    // communicatedJobName/jobChatting 是当前沟通岗位，不能混作候选人期望职位。
+    city: normalizeString(resumePanel.expectedCity) || normalizeString(resumePanel.city) || extractExpectedCity(resumePanel.expect),
     age: normalizeString(resumePanel.age),
     experience: normalizeString(resumePanel.experience),
     degree: normalizeString(resumePanel.degree),
     activeTime: normalizeString(resumePanel.activeTime),
     expect: normalizeString(resumePanel.expect),
+    expectedPosition: normalizeString(resumePanel.expectedPosition),
+    expectedSalary: normalizeString(resumePanel.expectedSalary),
     school: extractSchoolName(resumePanel.education),
+    communicatedJobName: normalizeString(resumePanel.communicatedJobName) || normalizeString(resumePanel.jobChatting),
     jobChatting: normalizeString(resumePanel.jobChatting)
   };
 }
@@ -242,7 +246,10 @@ function buildResumeTextFromPanel(resumePanel) {
   push('学历', resumePanel.degree);
   push('活跃度', resumePanel.activeTime);
   push('期望', resumePanel.expect);
-  push('在聊岗位', resumePanel.jobChatting);
+  push('期望城市', resumePanel.expectedCity);
+  push('期望职位', resumePanel.expectedPosition);
+  push('期望薪资', resumePanel.expectedSalary);
+  push('沟通岗位', resumePanel.communicatedJobName || resumePanel.jobChatting);
   if (Array.isArray(resumePanel.workHistory) && resumePanel.workHistory.length > 0) {
     parts.push('工作经历:');
     for (const item of resumePanel.workHistory.slice(0, 10)) {
@@ -302,6 +309,10 @@ function buildFollowupCandidateMetadata({ existing, resumePanel, resumeProfile, 
       workHistory: Array.isArray(resumePanel.workHistory) ? resumePanel.workHistory.slice(0, 10) : [],
       education: Array.isArray(resumePanel.education) ? resumePanel.education.slice(0, 10) : [],
       jobChatting: normalizeString(resumePanel.jobChatting),
+      communicatedJobName: normalizeString(resumePanel.communicatedJobName) || normalizeString(resumePanel.jobChatting),
+      expectedCity: normalizeString(resumePanel.expectedCity) || normalizeString(resumePanel.city),
+      expectedPosition: normalizeString(resumePanel.expectedPosition),
+      expectedSalary: normalizeString(resumePanel.expectedSalary),
       expect: normalizeString(resumePanel.expect),
       resumeReadAt: new Date().toISOString()
     };
@@ -336,10 +347,11 @@ function buildChatPanelSourceProfile(resumePanel) {
     experience: normalizeString(resumePanel.experience),
     education: normalizeString(resumePanel.degree),
     gender: normalizeString(resumePanel.gender),
-    city: expected.city || normalizeString(resumePanel.city),
-    expectedPosition: expected.position,
-    salary: expected.salary,
+    city: normalizeString(resumePanel.expectedCity) || expected.city || normalizeString(resumePanel.city),
+    expectedPosition: normalizeString(resumePanel.expectedPosition) || expected.position,
+    salary: normalizeString(resumePanel.expectedSalary) || expected.salary,
     activeText: normalizeString(resumePanel.activeTime),
+    communicatedJobName: normalizeString(resumePanel.communicatedJobName) || normalizeString(resumePanel.jobChatting),
     school: extractSchoolName(resumePanel.education),
     workHistory: normalizeTimelineRows(resumePanel.workHistory),
     eduHistory: normalizeTimelineRows(resumePanel.education)
@@ -356,8 +368,19 @@ function parseExpectedPositionAndSalary(value) {
   const text = normalizeString(value);
   if (!text) return { city: '', position: '', salary: '' };
   const parts = text.split('·').map((part) => normalizeString(part)).filter(Boolean);
-  const city = parts[0] || '';
   const salaryPattern = /(?:\d+\s*-\s*\d+\s*K|\d+\s*K(?:以下|以上)?|面议)/i;
+  if (parts.length <= 1) {
+    const salaryMatch = text.match(salaryPattern);
+    const salary = salaryMatch ? normalizeString(salaryMatch[0]) : '';
+    const withoutSalary = normalizeString(text.replace(salaryPattern, ''));
+    const tokens = withoutSalary.split(/\s+/).map(normalizeString).filter(Boolean);
+    return {
+      city: tokens.length > 1 ? tokens[0] : '',
+      position: tokens.length > 1 ? tokens.slice(1).join(' ') : '',
+      salary
+    };
+  }
+  const city = parts[0] || '';
   let salary = '';
   const positionParts = [];
   for (const part of parts.slice(1)) {
@@ -411,6 +434,10 @@ function hasResumePanelContent(resumePanel) {
     || normalizeString(resumePanel.degree)
     || normalizeString(resumePanel.activeTime)
     || normalizeString(resumePanel.city)
+    || normalizeString(resumePanel.expectedCity)
+    || normalizeString(resumePanel.expectedPosition)
+    || normalizeString(resumePanel.expectedSalary)
+    || normalizeString(resumePanel.communicatedJobName)
     || normalizeString(resumePanel.jobChatting)
     || normalizeString(resumePanel.expect)
     || (Array.isArray(resumePanel.workHistory) && resumePanel.workHistory.some((item) => normalizeString(item)))

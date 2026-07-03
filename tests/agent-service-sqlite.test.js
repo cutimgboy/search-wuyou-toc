@@ -34,6 +34,73 @@ test('AgentService listRuns 按 BOSS 账号隔离运行记录', async () => {
   }
 });
 
+test('AgentService records inbox candidate sightings idempotently before thread clicks', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+
+  try {
+    await jobs.upsertJobsBatch({
+      jobs: [{ jobKey: 'boss:sales', bossEncryptJobId: 'enc-job-1', jobName: '销售专员' }]
+    });
+    const run = await agent.createRun({ runKey: 'inbox:sighting:test', jobKey: 'boss:sales', mode: 'followup' });
+
+    const first = await agent.recordCandidateSighting({
+      runId: run.id,
+      bossEncryptGeekId: 'enc-geek-1',
+      bossEncryptJobId: 'enc-job-1',
+      uid: 505590661,
+      friendId: 505590661,
+      friendSource: 0,
+      uniqueId: '505590661-0',
+      candidateName: '朱俊',
+      communicatedJobName: '销售专员',
+      lastText: '朱俊的手机号：*****',
+      lastMsgId: 359709731644936,
+      lastTs: 1782958958702,
+      formateTime: '昨天',
+      unreadCount: 1,
+      unreadMidArr: [359709731644936],
+      relationLabelList: [2, 4, 5, 9],
+      sourceLabel: '全部',
+      routeStatus: 'pending',
+      snapshotPayload: { source: 'dataSources' }
+    });
+    const second = await agent.recordCandidateSighting({
+      runId: run.id,
+      bossEncryptGeekId: 'enc-geek-1',
+      bossEncryptJobId: 'enc-job-1',
+      lastMsgId: 359709731644936,
+      routeStatus: 'thread_open_failed',
+      snapshotPayload: { retry: true }
+    });
+
+    assert.equal(first.ok, true);
+    assert.equal(second.ok, true);
+    assert.equal(first.sightingId, second.sightingId);
+
+    const result = await pool.query('select * from candidate_sightings');
+    assert.equal(result.rows.length, 1);
+    const row = result.rows[0];
+    assert.equal(row.boss_account_id, 1);
+    assert.equal(row.boss_encrypt_geek_id, 'enc-geek-1');
+    assert.equal(row.boss_encrypt_job_id, 'enc-job-1');
+    assert.equal(row.uid, '505590661');
+    assert.equal(row.friend_source, '0');
+    assert.equal(row.candidate_name, '朱俊');
+    assert.equal(row.communicated_job_name, '销售专员');
+    assert.equal(row.last_text, '朱俊的手机号：*****');
+    assert.equal(row.last_msg_id, '359709731644936');
+    assert.equal(row.route_status, 'thread_open_failed');
+    assert.deepEqual(JSON.parse(row.unread_mid_arr), [359709731644936]);
+    assert.deepEqual(JSON.parse(row.relation_label_list), [2, 4, 5, 9]);
+    assert.deepEqual(JSON.parse(row.snapshot_payload), { retry: true });
+  } finally {
+    await pool.end();
+  }
+});
+
 test('AgentService SQLite marks discovered candidates skipped without PostgreSQL-only syntax', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
