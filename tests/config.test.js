@@ -126,10 +126,10 @@ test('buildConfig reads TOC daily target anti-risk defaults and overrides', () =
   };
 
   const defaults = buildConfig(baseEnv);
-  assert.equal(defaults.tocDailyTargetPullbackRatio, 0.15);
-  assert.equal(defaults.tocDailyTargetMinRatio, 0.7);
-  assert.equal(defaults.tocDailyTargetWeekendRatio, 0.6);
-  assert.equal(defaults.tocDailyTargetWeekendSkipRatio, 0.08);
+  assert.equal(defaults.tocDailyTargetPullbackRatio, 0);
+  assert.equal(defaults.tocDailyTargetMinRatio, 1);
+  assert.equal(defaults.tocDailyTargetWeekendRatio, 1);
+  assert.equal(defaults.tocDailyTargetWeekendSkipRatio, 0);
 
   const configured = buildConfig({
     ...baseEnv,

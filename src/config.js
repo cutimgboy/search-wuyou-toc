@@ -63,11 +63,11 @@ function buildConfig(env = process.env) {
     tocSlotWarmupFirstMinMinutes: readNumberEnv(env, 'TOC_SLOT_WARMUP_FIRST_MIN_MINUTES', 5),
     tocSlotWarmupFirstMaxMinutes: readNumberEnv(env, 'TOC_SLOT_WARMUP_FIRST_MAX_MINUTES', 25),
     tocSlotWarmupSubsequentMaxMinutes: readNumberEnv(env, 'TOC_SLOT_WARMUP_SUBSEQUENT_MAX_MINUTES', 8),
-    // 每日目标量反规整:工作日按确定性比例回撤,周末进一步降频,并允许低概率整天跳过。
-    tocDailyTargetPullbackRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_PULLBACK_RATIO', 0.15),
-    tocDailyTargetMinRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_MIN_RATIO', 0.7),
-    tocDailyTargetWeekendRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_WEEKEND_RATIO', 0.6),
-    tocDailyTargetWeekendSkipRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_WEEKEND_SKIP_RATIO', 0.08),
+    // 每日目标量:默认不随机缩减,周末与工作日同配额;如需降频,可通过 env 显式配置。
+    tocDailyTargetPullbackRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_PULLBACK_RATIO', 0),
+    tocDailyTargetMinRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_MIN_RATIO', 1),
+    tocDailyTargetWeekendRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_WEEKEND_RATIO', 1),
+    tocDailyTargetWeekendSkipRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_WEEKEND_SKIP_RATIO', 0),
     // C端 source run 内的红点让位检查:每成功打 [min,max] 个招呼后随机检查一次未读红点。
     tocInboxPreemptGreetIntervalMin: readNumberEnv(env, 'TOC_INBOX_PREEMPT_GREET_INTERVAL_MIN', 1),
     tocInboxPreemptGreetIntervalMax: readNumberEnv(env, 'TOC_INBOX_PREEMPT_GREET_INTERVAL_MAX', 3),
