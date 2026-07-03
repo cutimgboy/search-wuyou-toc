@@ -7,7 +7,6 @@ const {
   isTerminalRunStatus,
   resolveCurrentSlot,
   parseJobGreetPlan,
-  parseGreetPlanSpec,
   slotGreetPlanWindows,
   deterministicUnitFloat,
   computeSlotWarmupOffsetMinutes,
@@ -248,8 +247,12 @@ class TocAutomationService {
         error.blockedUntil = authBlock.blockedUntil;
         throw error;
       }
-      const quotaBlock = gatePlanId ? await this.repository.getSourceQuotaBlock(gatePlanId) : null;
-      if (quotaBlock && new Date(quotaBlock.blockedUntil).getTime() > this.nowProvider().getTime()) {
+      // 配额停摆经 #effectiveSourceQuotaBlock 再判定:每日总闸(daily_total_cap_reached)
+      // 在用户当天上调每日上限后立即失效,手动「立即寻源」不用等到次日。
+      const quotaBlock = planForGate
+        ? await this.#effectiveSourceQuotaBlock(planForGate, this.nowProvider())
+        : null;
+      if (quotaBlock) {
         const error = new Error('source_schedule_blocked');
         error.reason = quotaBlock.reason || 'boss_chat_quota_exhausted';
         error.blockedUntil = quotaBlock.blockedUntil;
@@ -642,10 +645,10 @@ class TocAutomationService {
     // 账号级 source 配额停摆 gate:撞 BOSS 权益墙后 #finishSlotJobsSequentially 会把
     // sourceQuotaBlock 写进 plan.metadata。到 blockedUntil(次日零点)前跳过 source 寻源,
     // 否则当天后续时段的 slot 会再逐个去撞同一堵墙。消红点/复聊不消耗查看权益,照常放行。
-    // 过期自动失效(次日 now > blockedUntil),无需主动清除。
-    const sourceQuotaBlock = safeJson(plan.metadata, {}).sourceQuotaBlock;
-    if (sourceQuotaBlock?.blockedUntil
-        && new Date(sourceQuotaBlock.blockedUntil).getTime() > now.getTime()) {
+    // 过期自动失效(次日 now > blockedUntil);每日总闸(daily_total_cap_reached)属本地配置闸,
+    // 用户当天上调每日上限后由 #effectiveSourceQuotaBlock 立即解除,当天生效。
+    const sourceQuotaBlock = await this.#effectiveSourceQuotaBlock(plan, now);
+    if (sourceQuotaBlock) {
       const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow, bossAccountId: accountId });
       if (periodic) return periodic;
       return {
@@ -687,8 +690,21 @@ class TocAutomationService {
     const already = await this.repository.findSlotRunForDate(slot.id, runDate);
     if (already) {
       const existingSnapshot = safeJson(already.snapshot, {});
-      if (!this.#isSlotRunSnapshotComplete(existingSnapshot)) {
-        const resumeJobs = await this.#buildRunnableSlotJobsFromSnapshot({ snapshot: existingSnapshot });
+      // 当天改计划当天生效:resume 不再只读冻结 snapshot,而是按当前 slot 配置重建岗位清单
+      // (调额/加减岗/调优先级/改自定义时段立即生效),再逐岗从 snapshot 合并运行进度;
+      // 控量真值仍由 candidate_actions 账本兜底(dispatch step3),重建不会重复打。
+      // 配置未变时与旧「只读 snapshot」路径逐字段同构(targetCount/skip-day 均按
+      // (slot, job, runDate) 确定性派生);快照全完工但用户上调目标 → 岗位重新入列,
+      // 不再被旧的「snapshot complete ⇒ slot_already_handled」整天封死。
+      {
+        const resumeJobs = await this.#buildRunnableSlotJobsForResume({
+          slot,
+          snapshot: existingSnapshot,
+          runDate,
+          dayOfWeek: now.getDay(),
+          slotRunId: already.id,
+          slotRunStatus: already.status
+        });
         if (resumeJobs.items?.length) {
           // 反并发自碰撞(P0):本 slot_run 已有活跃 source run(上一 tick 的 finish-loop 实例仍在后台
           // 推进)→ 不再起第二条并发实例,交给活跃实例续跑。这是根因(未 await 长循环 + 下一 tick 重入)
@@ -778,6 +794,16 @@ class TocAutomationService {
       }
 
       if (already.status === 'running') {
+        // 按当前配置已无可跑岗位但 slot_run 还挂 running(岗位被移出计划 / 目标被当天下调
+        // 后就地满足):就地收尾,否则计划页全天显示「执行中」直到次日跨日清理。
+        // (builder 已把可定案的残留条目补记 settled,这里按最新 snapshot 复核。)
+        const latest = await this.repository.findSlotRunById(already.id);
+        const latestSnapshot = safeJson(latest?.snapshot, {});
+        if (this.#isSlotRunSnapshotComplete(latestSnapshot)) {
+          await this.#commitSlotRunSnapshot(already.id, 'completed', {
+            topPatch: { finishedAt: new Date().toISOString() }
+          });
+        }
         return { ok: true, handled: false, reason: 'slot_already_handled', slotRunId: already.id };
       }
       const periodic = await this.#maybeRunPeriodicInboxDrain({ now, withinWindow, bossAccountId: accountId });
@@ -926,46 +952,99 @@ class TocAutomationService {
     return { items };
   }
 
-  async #buildRunnableSlotJobsFromSnapshot({ snapshot }) {
+  // resume 用:按【当前计划配置】重建岗位清单 + 从 snapshot 合并运行进度(当天改计划当天生效的核心)。
+  //  - 岗位集/allocation/targetCount/greetPlan/position 一律以当前配置为权威;
+  //  - 每岗进度(cumulativeGreeted/segments/窗口跑空/熔断)按 job_id 从 snapshot 继承;
+  //  - 熔断岗(terminalFailure)当天不因改配置复活(确定性选岗失败,重建也选不上,防重试风暴);
+  //  - system 岗过滤:已打 >= 当前目标,或「快照定案(completed 且余额归 0,含窗口过点 shortfall)
+  //    且目标未上调」;跑空欠额岗(completed 但 remainingTarget>0)与旧行为一致保留当天重试;
+  //  - custom 岗不按日级余额过滤(窗口配额由 pickNextSlotJob 按窗口账本独立门控),仅在
+  //    「快照定案且 greetPlan 配置未变」时过滤;exhausted 标记只继承给起止/count 完全未变的窗口;
+  //  - 被移出计划(或 allocation 归 0)的岗:把 snapshot 残留条目补记 settled(removedFromPlan),
+  //    否则全 slot 完工判定被残留 pending/running 卡住,计划页全天挂「执行中」。
+  async #buildRunnableSlotJobsForResume({ slot, snapshot, runDate, dayOfWeek, slotRunId = null, slotRunStatus = null }) {
     const snapshotJobs = Array.isArray(snapshot?.jobs) ? snapshot.jobs : [];
+    // 兼容旧格式/不透明 snapshot(无 jobs 数组,如历史数据、外部写入的 running 行):
+    // 一律不参与当天重建 —— 终态行视为当日已了(否则升级后已完成的当日配额会被整个
+    // 重打一遍),running 行维持旧的 hands-off 语义,由跨日清理收尾。
+    if (!snapshotJobs.length) {
+      return { items: [] };
+    }
+    const built = await this.#buildRunnableSlotJobs({ slot, runDate, dayOfWeek });
+    const builtItems = Array.isArray(built.items) ? built.items : [];
+    const snapshotByJobId = new Map(snapshotJobs.map((j) => [Number(j.job_id), j]));
+
     const items = [];
-    for (const snapshotJob of snapshotJobs) {
-      if (this.#isSlotRunSnapshotJobComplete(snapshotJob)) continue;
-      const job = await this.repository.findJobById(snapshotJob.job_id);
-      if (!job) continue;
-      const targetCount = Number.isFinite(Number(snapshotJob.targetCount)) ? Number(snapshotJob.targetCount) : null;
-      const allocation = Number.isFinite(Number(snapshotJob.allocation)) ? Number(snapshotJob.allocation) : null;
-      const remainingTarget = Number.isFinite(Number(snapshotJob.remainingTarget))
-        ? Math.max(0, Math.round(Number(snapshotJob.remainingTarget)))
-        : null;
-      const resumeCumulativeGreeted = Number.isFinite(Number(snapshotJob.cumulativeGreeted))
-        ? Math.max(0, Math.round(Number(snapshotJob.cumulativeGreeted)))
-        : targetCount !== null && remainingTarget !== null
-          ? Math.max(0, targetCount - remainingTarget)
-          : 0;
-      const effectiveRemainingTarget = remainingTarget !== null
-        ? remainingTarget
-        : targetCount === null
-          ? null
-          : Math.max(0, targetCount - resumeCumulativeGreeted);
-      const greetPlan = parseGreetPlanSpec(snapshotJob.greetPlan);
-      // custom 岗不按「日级余额」过滤:cumulativeGreeted/账本是全天口径,窗口外的招呼
-      // (手动立即寻源等)会把日级余额灌满,导致后续窗口被整岗丢弃 —— 窗口配额由
-      // pickNextSlotJob 按窗口账本独立门控,这里只过滤 system 岗。
-      if (!greetPlan && targetCount !== null && effectiveRemainingTarget <= 0) continue;
+    const settlePatches = {};
+    for (const item of builtItems) {
+      const snap = snapshotByJobId.get(Number(item.job.id)) || null;
+      if (snap?.terminalFailure === true) continue;
+      const targetCount = Number.isFinite(Number(item.targetCount)) ? Number(item.targetCount) : null;
+      const resumeCumulativeGreeted = snap && Number.isFinite(Number(snap.cumulativeGreeted))
+        ? Math.max(0, Math.round(Number(snap.cumulativeGreeted)))
+        : 0;
+      const snapSettled = snap ? this.#isSlotRunSnapshotJobComplete(snap) : false;
+      // 因每日总闸被批量定案的岗位不算真定案:总闸解除(用户当天上调每日上限)后应继续补打。
+      const capSettled = snap?.dailyTotalCapReached === true;
+      let greetPlanExhaustedWindows = [];
+      if (item.greetPlan) {
+        const frozen = this.#frozenGreetPlanSpec(item.greetPlan);
+        const prevFrozen = snap?.greetPlan || null;
+        const greetPlanChanged = JSON.stringify(frozen) !== JSON.stringify(prevFrozen);
+        if (snapSettled && !greetPlanChanged && !capSettled) continue;
+        // exhausted(窗口内跑空)只继承给完全未变的窗口:用户改动过的窗口是新意图,给一次
+        // 有界重试机会;仍跑空会被 dispatch 重新标回 exhausted,不会形成风暴。
+        const prevWindows = new Map((prevFrozen?.slots || []).map((s) => [String(s.start), s]));
+        greetPlanExhaustedWindows = (Array.isArray(snap?.greetPlanExhaustedWindows) ? snap.greetPlanExhaustedWindows : [])
+          .filter((startText) => {
+            const prev = prevWindows.get(String(startText));
+            const cur = item.greetPlan.windows.find((w) => String(w.startText) === String(startText));
+            return Boolean(prev && cur && String(prev.end) === String(cur.endText) && Number(prev.count) === Number(cur.count));
+          });
+      } else {
+        if (targetCount !== null && resumeCumulativeGreeted >= targetCount) {
+          // 按当前目标已打满:快照条目若还挂非完结态(进程中断残留 / 目标被当天下调),
+          // 补记完结,让"全岗定案 → slot_run 收尾"的判定走得通。
+          if (snap && !snapSettled) {
+            settlePatches[Number(item.job.id)] = {
+              job_key: item.job.job_key,
+              allocation: Number.isFinite(Number(item.allocation)) ? Number(item.allocation) : null,
+              targetCount,
+              status: 'completed',
+              remainingTarget: 0,
+              cumulativeGreeted: resumeCumulativeGreeted
+            };
+          }
+          continue;
+        }
+        const snapTarget = snap && Number.isFinite(Number(snap.targetCount)) ? Number(snap.targetCount) : null;
+        const targetRaised = targetCount !== null && snapTarget !== null && targetCount > snapTarget;
+        if (snapSettled && !targetRaised && !capSettled) continue;
+      }
       items.push({
-        job,
-        allocation,
-        targetCount,
+        ...item,
         resumeCumulativeGreeted,
-        resumeSegments: Array.isArray(snapshotJob.segments) ? snapshotJob.segments.slice() : [],
-        resumeRemainingTarget: effectiveRemainingTarget,
-        greetPlan,
-        // 窗口内跑空(候选池枯竭)的窗口记录:同窗不再派发,防 ~60s ticker 在窗口内重试风暴。
-        greetPlanExhaustedWindows: Array.isArray(snapshotJob.greetPlanExhaustedWindows)
-          ? snapshotJob.greetPlanExhaustedWindows.slice()
-          : []
+        resumeSegments: Array.isArray(snap?.segments) ? snap.segments.slice() : [],
+        resumeRemainingTarget: targetCount === null ? null : Math.max(0, targetCount - resumeCumulativeGreeted),
+        greetPlanExhaustedWindows
       });
+    }
+
+    // 被移出计划(或 allocation 归 0)的岗位:结清 snapshot 残留条目(幂等,只补未定案的)。
+    const currentJobIds = new Set(builtItems.map((it) => Number(it.job.id)));
+    for (const snap of snapshotJobs) {
+      const jobId = Number(snap.job_id);
+      if (currentJobIds.has(jobId)) continue;
+      if (snap.removedFromPlan === true) continue;
+      if (this.#isSlotRunSnapshotJobComplete(snap)) continue;
+      settlePatches[jobId] = { status: 'completed', remainingTarget: 0, removedFromPlan: true };
+    }
+    if (slotRunId != null && Object.keys(settlePatches).length) {
+      try {
+        await this.#commitSlotRunSnapshot(slotRunId, slotRunStatus || 'running', { jobPatchesById: settlePatches });
+      } catch (e) {
+        console.warn(`[toc-automation] settle stale slot job entries failed: ${e.message}`);
+      }
     }
     return { items };
   }
@@ -987,15 +1066,20 @@ class TocAutomationService {
         allocation: item.allocation,
         targetCount: item.targetCount,
         status: 'pending',
-        // 岗位自定义时段随 snapshot 冻结:resume 路径只读 snapshot + findJobById(不带
-        // plan_slot_jobs.metadata),不冻结的话第一 tick 之后 custom 语义会静默退化成全天可跑。
-        ...(item.greetPlan ? {
-          greetPlan: {
-            mode: 'custom',
-            slots: item.greetPlan.windows.map((w) => ({ start: w.startText, end: w.endText, count: w.count }))
-          }
-        } : {})
+        // 岗位自定义时段落进 snapshot:一是留档(当天按哪套窗口跑的),二是 resume 重建时
+        // 用来对比 greetPlan 配置是否被改过(改过 → 岗位重新入列、变动窗口清 exhausted)。
+        ...(item.greetPlan ? { greetPlan: this.#frozenGreetPlanSpec(item.greetPlan) } : {})
       }))
+    };
+  }
+
+  // greetPlan 的 snapshot 冻结格式(与 plan_slot_jobs.metadata.greetPlan 存储格式同构),
+  // 供 snapshot 落档与 resume 配置对比共用一份序列化口径。
+  #frozenGreetPlanSpec(greetPlan) {
+    if (!greetPlan?.windows?.length) return null;
+    return {
+      mode: 'custom',
+      slots: greetPlan.windows.map((w) => ({ start: w.startText, end: w.endText, count: w.count }))
     };
   }
 
@@ -1013,8 +1097,10 @@ class TocAutomationService {
         const planGreeted = Number(await this.repository.ledgerGreetCountForPlan(planId, runDate)) || 0;
         if (planGreeted >= dailyTotalCap) {
           await this.#safeSetSourceQuotaBlock(planId, { blockedUntil: nextLocalDayStartIso(now), reason: 'daily_total_cap_reached' });
+          // per-job 也标 dailyTotalCapReached:这是"总闸定案"不是"岗位真完工",用户当天
+          // 上调每日上限解除停摆后,resume 重建要能把这些岗位重新入列继续补打。
           await this.#commitSlotRunSnapshot(slotRun.id, 'completed', {
-            markAllJobs: { status: 'completed', remainingTarget: 0 },
+            markAllJobs: { status: 'completed', remainingTarget: 0, dailyTotalCapReached: true },
             topPatch: { finishedAt: new Date().toISOString(), dailyTotalCapReached: true }
           });
           return { ok: true, ran: false, dailyTotalCapReached: true };
@@ -1116,6 +1202,15 @@ class TocAutomationService {
       const item = decision.item;
       const targetCount = Number.isFinite(Number(item.targetCount)) ? Number(item.targetCount) : null;
       const batchSize = decision.batchSize; // null=无限量岗透传(保留旧 unbounded 语义)
+      // 配置同步补丁:每次 commit 把当前配置(job_key/allocation/targetCount/greetPlan)一并
+      // 写回 snapshot 条目 —— 当天调额/改时段后 snapshot 不再滞留旧配置,中途新加的岗位
+      // 经 #markSlotRunJob upsert 也能落全字段条目。
+      const jobConfigPatch = {
+        job_key: item.job.job_key,
+        allocation: Number.isFinite(Number(item.allocation)) ? Number(item.allocation) : null,
+        targetCount,
+        greetPlan: item.greetPlan ? this.#frozenGreetPlanSpec(item.greetPlan) : null
+      };
       let started;
       try {
         started = await this.startSourceOnce({
@@ -1136,6 +1231,7 @@ class TocAutomationService {
       await this.#commitSlotRunSnapshot(slotRun.id, 'running', {
         jobId: item.job.id,
         jobPatch: {
+          ...jobConfigPatch,
           status: 'running',
           runId: started.runId,
           startedAt: new Date().toISOString(),
@@ -1162,6 +1258,7 @@ class TocAutomationService {
         await this.#commitSlotRunSnapshot(slotRun.id, 'running', {
           jobId: item.job.id,
           jobPatch: {
+            ...jobConfigPatch,
             status: 'running',
             runId: started.runId,
             lastPreemptedAt: new Date().toISOString(),
@@ -1227,6 +1324,7 @@ class TocAutomationService {
       let merged = await this.#commitSlotRunSnapshot(slotRun.id, 'running', {
         jobId: item.job.id,
         jobPatch: {
+          ...jobConfigPatch,
           status: jobStatus,
           ...(terminalFailure ? { terminalFailure: true, failReason: result?.selectReason || null } : {}),
           ...customJobPatch,
@@ -1527,11 +1625,16 @@ class TocAutomationService {
   }
 
   #markSlotRunJob(snapshot, jobId, patch) {
+    const jobs = Array.isArray(snapshot.jobs) ? snapshot.jobs : [];
+    const index = jobs.findIndex((job) => Number(job.job_id) === Number(jobId));
+    // 当天中途新加进计划的岗位在冻结 snapshot 里没有条目:补插一条(upsert),否则它的
+    // 进度补丁会被静默丢弃 —— 全 slot 完工判定看不到它,计划页进度也缺档。
+    if (index < 0) {
+      return { ...snapshot, jobs: [...jobs, { job_id: Number(jobId), ...patch }] };
+    }
     return {
       ...snapshot,
-      jobs: (snapshot.jobs || []).map((job) => (
-        Number(job.job_id) === Number(jobId) ? { ...job, ...patch } : job
-      ))
+      jobs: jobs.map((job, i) => (i === index ? { ...job, ...patch } : job))
     };
   }
 
@@ -1541,6 +1644,35 @@ class TocAutomationService {
       await this.repository.setSourceQuotaBlock(planId, { blockedUntil, reason });
     } catch (e) {
       console.warn(`[toc-automation] setSourceQuotaBlock failed: ${e.message}`);
+    }
+  }
+
+  // source 配额停摆的「有效性」再判定(当天改计划当天生效):
+  //  - daily_total_cap_reached 是本地每日总闸(非 BOSS 权益墙)。用户当天上调每日上限后,
+  //    若当前配置总上限已高于账本已打数,立即清除停摆放行 —— 否则改了上限也要等次日;
+  //  - BOSS 权益墙 / 其它 reason 与本地配置无关,保持到 blockedUntil 自动失效。
+  // 返回仍然有效的 block,或 null(无停摆 / 已过期 / 已因配置上调解除)。
+  async #effectiveSourceQuotaBlock(plan, now) {
+    const block = safeJson(plan?.metadata, {}).sourceQuotaBlock;
+    if (!block?.blockedUntil || new Date(block.blockedUntil).getTime() <= now.getTime()) return null;
+    if (block.reason === 'daily_total_cap_reached'
+        && typeof this.repository.ledgerGreetCountForPlan === 'function') {
+      const dailyTotalCap = this.#resolvePlanDailyTotalCap(plan);
+      const greeted = Number(await this.repository.ledgerGreetCountForPlan(plan.id, dateOnly(now))) || 0;
+      if (dailyTotalCap === null || greeted < dailyTotalCap) {
+        await this.#safeClearSourceQuotaBlock(plan.id);
+        return null;
+      }
+    }
+    return block;
+  }
+
+  async #safeClearSourceQuotaBlock(planId) {
+    if (typeof this.repository.clearSourceQuotaBlock !== 'function') return;
+    try {
+      await this.repository.clearSourceQuotaBlock(planId);
+    } catch (e) {
+      console.warn(`[toc-automation] clearSourceQuotaBlock failed: ${e.message}`);
     }
   }
 

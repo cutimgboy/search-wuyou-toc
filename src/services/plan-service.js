@@ -294,10 +294,11 @@ class PlanService {
     // 会直接 day_not_working 保存失败,而执行侧(toc-automation resolveCurrentSlot)
     // 只看 applicable_days,根本不消费 work windows —— 故 SQLite 路径跳过该校验。
 
-    // SQLite TOC 执行侧在进入 slot 时会把 jobs / allocation 冻结进
-    // plan_slot_runs.snapshot；因此“寻源开启/任务执行中禁止改计划”的产品闸门放在
-    // plans.routes 入口层统一处理。PlanService 保持纯粹的结构校验与持久化能力，供
-    // 首次 onboarding/setup 创建计划等受控内部路径复用。
+    // SQLite TOC 执行侧在进入 slot 时把 jobs / allocation 落进 plan_slot_runs.snapshot
+    // 作为当天进度载体;resume 时按最新配置重建岗位清单并按 job_id 合并进度(当天改计划
+    // 当天生效)。“寻源开启/任务执行中禁止改计划”的产品闸门放在 plans.routes 入口层统一
+    // 处理。PlanService 保持纯粹的结构校验与持久化能力，供首次 onboarding/setup 创建
+    // 计划等受控内部路径复用。
 
     const overlapping = await this.#findOverlappingSlots({
       planId,

@@ -196,6 +196,27 @@ class TocAutomationRepository {
     );
   }
 
+  // 解除 source 配额停摆(当天生效路径):每日总闸 daily_total_cap_reached 在用户当天
+  // 上调每日上限后由 #effectiveSourceQuotaBlock 立即解除;BOSS 权益墙不走这里,
+  // 到 blockedUntil 自动失效。读-改-写只删 sourceQuotaBlock 一个键,不碰其它 metadata。
+  async clearSourceQuotaBlock(planId) {
+    if (!planId) return;
+    const row = await this.pool.query(
+      `select metadata from recruitment_plans where id = $1 limit 1`,
+      [planId]
+    );
+    const metadata = safeJson(row.rows[0]?.metadata, {});
+    if (!metadata.sourceQuotaBlock) return;
+    delete metadata.sourceQuotaBlock;
+    await this.pool.query(
+      `update recruitment_plans
+          set metadata = $1,
+              updated_at = current_timestamp
+        where id = $2`,
+      [JSON.stringify(metadata), planId]
+    );
+  }
+
   // 读 source 配额停摆状态(给手动「立即寻源」gate 用)。返回 {blockedUntil,reason} 或 null。
   // tick 的 gate 直接用已加载的 plan.metadata,不走这里,避免重复查询。
   async getSourceQuotaBlock(planId) {

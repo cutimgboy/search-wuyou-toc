@@ -1457,3 +1457,311 @@ test('TocAutomationService 自定义时段瞬态失败:不标 exhausted,下一 t
     assert.equal(JSON.parse(done.rows[0].snapshot).jobs[0].status, 'completed');
   }, { sourceLoopService: flakySourceLoop, singleStepDispatch: true });
 });
+
+// ── 当天改计划当天生效(resume 按当前配置重建 + snapshot 进度合并)─────────────────
+
+for (const variant of [
+  { name: '单步 dispatcher', opts: { singleStepDispatch: true } },
+  { name: '旧路径', opts: { singleStepDispatch: false } }
+]) {
+  test(`当天上调岗位分配:当日已完工的 slot_run 重开并只补差额(${variant.name})`, async () => {
+    await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
+      await jobs.upsertJobsBatch({
+        jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+      });
+      const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+      const slot = await plan.upsertSlot({
+        planId: planRow.id,
+        slotType: 'greeting',
+        startMinute: 9 * 60,
+        endMinute: 11 * 60,
+        applicableDays: [true, true, true, true, true, true, true],
+        jobs: [{ jobId: 1, allocation: 3, position: 0 }]
+      });
+
+      const first = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+      assert.equal(first.handled, true);
+      if (first.finished?.then) await first.finished;
+      assert.equal(sourceCalls.length, 1);
+      assert.equal(sourceCalls[0].targetCount, 3);
+      const afterFirst = await pool.query('select status from plan_slot_runs');
+      assert.equal(afterFirst.rows[0].status, 'completed');
+
+      // 用户当天把该岗分配从 3 上调到 7(原地 PUT,slot id 不变)
+      await plan.upsertSlot({
+        planId: planRow.id,
+        slotId: slot.id,
+        slotType: 'greeting',
+        startMinute: 9 * 60,
+        endMinute: 11 * 60,
+        applicableDays: [true, true, true, true, true, true, true],
+        jobs: [{ jobId: 1, allocation: 7, position: 0 }]
+      });
+
+      // 改前行为:snapshot complete ⇒ slot_already_handled,当天再也不跑;
+      // 改后:resume 按当前配置重建,岗位重新入列,只补 7-3=4 的差额。
+      const second = await automation.tick(new Date('2026-06-02T10:30:00+08:00'));
+      assert.equal(second.handled, true);
+      assert.equal(second.reason, 'slot_resumed');
+      if (second.finished?.then) await second.finished;
+      assert.deepEqual(sourceCalls.map((c) => c.targetCount), [3, 4]);
+
+      const done = await pool.query('select status, snapshot from plan_slot_runs');
+      assert.equal(done.rows.length, 1, '同一天只应有一条 slot_run(重开而非另起)');
+      assert.equal(done.rows[0].status, 'completed');
+      const jobEntry = JSON.parse(done.rows[0].snapshot).jobs.find((j) => Number(j.job_id) === 1);
+      assert.equal(jobEntry.status, 'completed');
+      assert.equal(jobEntry.cumulativeGreeted, 7);
+      assert.equal(jobEntry.remainingTarget, 0);
+
+      // 再 tick 一次:新目标也已完工,不得再跑(无重试风暴)
+      const third = await automation.tick(new Date('2026-06-02T10:45:00+08:00'));
+      assert.equal(third.handled, false);
+      assert.equal(sourceCalls.length, 2);
+    }, variant.opts);
+  });
+}
+
+test('当天上调每日上限:daily_total_cap_reached 停摆立即解除并续跑补打', async () => {
+  await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    const slot = await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 5, position: 0 }],
+      metadata: { dailyLimit: 2 }
+    });
+    // 账本里当天已打 2 个 → 触发每日总闸
+    await insertGreet(pool, 1, 'geek-cap-1', '2026-06-02');
+    await insertGreet(pool, 1, 'geek-cap-2', '2026-06-02');
+
+    const first = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(first.handled, false);
+    assert.equal(first.finished?.dailyTotalCapReached, true);
+    assert.equal(sourceCalls.length, 0);
+    const blockedMeta = JSON.parse((await pool.query('select metadata from recruitment_plans where id = $1', [planRow.id])).rows[0].metadata);
+    assert.equal(blockedMeta.sourceQuotaBlock.reason, 'daily_total_cap_reached');
+
+    // 用户当天把每日上限从 2 上调到 5
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotId: slot.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 5, position: 0 }],
+      metadata: { dailyLimit: 5 }
+    });
+
+    // 改前行为:sourceQuotaBlock 挂到次日零点,当天怎么调都不再跑;
+    // 改后:总闸属本地配置闸,上限已高于账本已打数 → 立即清除停摆并续跑(账本权威只补 5-2=3)。
+    const second = await automation.tick(new Date('2026-06-02T10:30:00+08:00'));
+    assert.equal(second.handled, true);
+    if (second.finished?.then) await second.finished;
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(sourceCalls[0].targetCount, 3);
+    const clearedMeta = JSON.parse((await pool.query('select metadata from recruitment_plans where id = $1', [planRow.id])).rows[0].metadata);
+    assert.equal(clearedMeta.sourceQuotaBlock, undefined, '上调上限后停摆应被清除');
+  }, { singleStepDispatch: true });
+});
+
+test('当天新增岗位当天派发(snapshot upsert 补条目),移除岗位就地结清 slot_run', async () => {
+  await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [
+        { bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' },
+        { bossEncryptJobId: 'job-b', jobKey: 'boss:job-b', jobName: '销售顾问' }
+      ]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    const slot = await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 2, position: 0 }]
+    });
+
+    const first = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(first.handled, true);
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(sourceCalls[0].jobKey, 'boss:job-a');
+
+    // 当天把 job-b 加进计划 → 下一 tick 就该派发,而不是等到明天
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotId: slot.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [
+        { jobId: 1, allocation: 2, position: 0 },
+        { jobId: 2, allocation: 3, position: 1 }
+      ]
+    });
+
+    const second = await automation.tick(new Date('2026-06-02T10:30:00+08:00'));
+    assert.equal(second.handled, true);
+    if (second.finished?.then) await second.finished;
+    assert.equal(sourceCalls.length, 2);
+    assert.equal(sourceCalls[1].jobKey, 'boss:job-b');
+    assert.equal(sourceCalls[1].targetCount, 3);
+    // 中途新增岗位经 #markSlotRunJob upsert 落进 snapshot(改前补丁会被静默丢弃)
+    const midSnap = JSON.parse((await pool.query('select snapshot from plan_slot_runs')).rows[0].snapshot);
+    const jobBEntry = midSnap.jobs.find((j) => Number(j.job_id) === 2);
+    assert.ok(jobBEntry, '新增岗位应有 snapshot 条目');
+    assert.equal(jobBEntry.status, 'completed');
+    assert.equal(jobBEntry.cumulativeGreeted, 3);
+
+    // 再当天把 job-b 移出计划,同时把 job-a 目标下调回已打数:slot_run 不应挂 running
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotId: slot.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 2, position: 0 }]
+    });
+    const third = await automation.tick(new Date('2026-06-02T10:45:00+08:00'));
+    assert.equal(third.handled, false);
+    assert.equal(sourceCalls.length, 2, '移除岗位不得再触发新的 source run');
+    const done = await pool.query('select status from plan_slot_runs');
+    assert.equal(done.rows[0].status, 'completed');
+  }, { singleStepDispatch: true });
+});
+
+test('当天移除未跑完的岗位:snapshot 残留条目补记 settled,slot_run 就地收尾不卡「执行中」', async () => {
+  // 定制 stub:第一岗全额完成,第二岗永不被调用(会被移除)
+  const calls = [];
+  const stub = {
+    async run(payload) {
+      calls.push(payload);
+      return { ok: true, stats: { greeted: Number(payload.targetCount) || 1 } };
+    }
+  };
+  await withAutomation(async ({ pool, jobs, plan, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [
+        { bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' },
+        { bossEncryptJobId: 'job-b', jobKey: 'boss:job-b', jobName: '销售顾问' }
+      ]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    const slot = await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [
+        { jobId: 1, allocation: 2, position: 0 },
+        { jobId: 2, allocation: 3, position: 1 }
+      ]
+    });
+
+    // tick1:单步只跑高优的 job-a;job-b 还挂 pending,slot_run 保持 running
+    const first = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(first.handled, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].jobKey, 'boss:job-a');
+    const mid = await pool.query('select status from plan_slot_runs');
+    assert.equal(mid.rows[0].status, 'running');
+
+    // 当天把 job-b 移出计划
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotId: slot.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 2, position: 0 }]
+    });
+
+    // tick2:job-a 已完工、job-b 已移除 → 无可跑岗位;残留条目结清,slot_run 收尾
+    const second = await automation.tick(new Date('2026-06-02T10:30:00+08:00'));
+    assert.equal(second.handled, false);
+    assert.equal(calls.length, 1, '被移除的岗位不得再被派发');
+    const done = await pool.query('select status, snapshot from plan_slot_runs');
+    assert.equal(done.rows[0].status, 'completed', '移岗后 slot_run 应就地收尾,不卡「执行中」');
+    const removedEntry = JSON.parse(done.rows[0].snapshot).jobs.find((j) => Number(j.job_id) === 2);
+    assert.equal(removedEntry.removedFromPlan, true);
+    assert.equal(removedEntry.remainingTarget, 0);
+  }, { sourceLoopService: stub, singleStepDispatch: true });
+});
+
+test('当天改自定义时段:改动的窗口当天生效并清其 exhausted,配置未变则不复跑(无风暴)', async () => {
+  // 定制 stub:每次只打出 2 个(< batch),模拟候选池枯竭跑空
+  const calls = [];
+  const dryStub = {
+    async run(payload) {
+      calls.push(payload);
+      return { ok: true, stats: { greeted: 2 } };
+    }
+  };
+  await withAutomation(async ({ pool, jobs, plan, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-b', jobKey: 'boss:job-b', jobName: '销售顾问(晚班)' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    const slot = await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 12 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{
+        jobId: 1,
+        allocation: 5,
+        position: 0,
+        metadata: { greetPlan: { mode: 'custom', slots: [{ start: '18:30', end: '21:00', count: 5 }] } }
+      }]
+    });
+
+    // tick1(19:00):窗口内派发 batch 5,只打出 2(跑空)→ 该窗 exhausted,岗位/时段结清
+    await automation.tick(new Date('2026-06-02T19:00:00+08:00'));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].targetCount, 5);
+
+    // 用户当天把该窗口 count 上调到 8(窗口配置变化 → 新意图)
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotId: slot.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 12 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{
+        jobId: 1,
+        allocation: 8,
+        position: 0,
+        metadata: { greetPlan: { mode: 'custom', slots: [{ start: '18:30', end: '21:00', count: 8 }] } }
+      }]
+    });
+
+    // tick2(19:10):改过的窗口 exhausted 标记被清,当天在同窗内重新派发一次
+    const second = await automation.tick(new Date('2026-06-02T19:10:00+08:00'));
+    assert.equal(second.handled, true);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].targetCount, 8);
+
+    // tick3(19:20):又跑空 → 重新标 exhausted;配置未再变 → 不复跑(防窗内重试风暴)
+    const third = await automation.tick(new Date('2026-06-02T19:20:00+08:00'));
+    assert.equal(third.handled, false);
+    assert.equal(calls.length, 2);
+    const done = await pool.query('select snapshot from plan_slot_runs');
+    const entry = JSON.parse(done.rows[0].snapshot).jobs[0];
+    assert.deepEqual(entry.greetPlanExhaustedWindows, ['18:30']);
+    assert.equal(entry.greetPlan.slots[0].count, 8, 'snapshot 条目应同步当前窗口配置');
+  }, { sourceLoopService: dryStub, singleStepDispatch: true });
+});

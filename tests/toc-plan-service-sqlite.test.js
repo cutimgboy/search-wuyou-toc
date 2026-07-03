@@ -335,7 +335,10 @@ test('Express plan slot update in SQLite is blocked while automatic sourcing is 
   }
 });
 
-test('Express plan slot update in SQLite blocks a running plan slot even between source runs', async () => {
+// 当天改计划当天生效:暂停自动寻源后,即使当天的 plan_slot_run 还停在 running(它只是
+// 当天进度载体),编辑也应放行 —— 恢复寻源时 tick 按最新配置重建岗位清单并合并进度。
+// (改前行为:active_slot_run 409,导致当天任何时段都改不了计划,只能等次日。)
+test('Express plan slot update in SQLite allows editing a paused plan between source runs (same-day effect)', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
   const jobs = new JobService({ pool });
@@ -388,7 +391,7 @@ test('Express plan slot update in SQLite blocks a running plan slot even between
   });
 
   try {
-    const blocked = await request(app)
+    const updated = await request(app)
       .put(`/api/plans/me/slots/${slot.id}`)
       .send({
         slotType: 'greeting',
@@ -401,15 +404,20 @@ test('Express plan slot update in SQLite blocks a running plan slot even between
         ],
         metadata: { source: 'toc-plan-page', dailyLimit: 50 }
       })
-      .expect(409);
+      .expect(200);
 
-    assert.equal(blocked.body.error, 'plan_edit_locked_while_running');
-    assert.equal(blocked.body.reason, 'active_slot_run');
+    assert.deepEqual(
+      updated.body.item.jobs.map((job) => job.allocation),
+      [20, 15]
+    );
     const loaded = await plans.getPlanByBossAccountId(1);
     assert.deepEqual(
       loaded.slots[0].jobs.map((job) => job.allocation),
-      [150, 25]
+      [20, 15]
     );
+    // 当天的 slot_run 保持原样(进度载体不被编辑动作改写),由下一次 tick 的 resume 合并。
+    const runRows = await pool.query('select status from plan_slot_runs where slot_id = $1', [slot.id]);
+    assert.equal(runRows.rows[0].status, 'running');
   } finally {
     await pool.end();
   }
