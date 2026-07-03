@@ -141,6 +141,7 @@ const tocAutomationService = new TocAutomationService({
   // 反风控节奏:slot 起跑 warm-up 偏移 + 周期消红点随机 due,抹平整点/固定周期机器特征。
   periodicInboxDrainIntervalMs: config.periodicInboxDrainIntervalMs,
   periodicInboxDrainMaxIntervalMs: config.periodicInboxDrainMaxIntervalMs,
+  periodicInboxDrainFailsafeIntervalMs: config.periodicInboxDrainFailsafeIntervalMs,
   // 反风控(对标网招精灵):红点 watcher 发现红点后按 idle+时段决定秒回还是插几十秒罚站。
   inboxReplyHumanizeEnabled: config.tocInboxReplyHumanizeEnabled,
   // 跨盒子同构打散:warm-up/日目标/跳过日的确定性种子加这份安装级熵。

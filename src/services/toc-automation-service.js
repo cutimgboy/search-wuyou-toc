@@ -63,6 +63,7 @@ class TocAutomationService {
     nowProvider = () => new Date(),
     periodicInboxDrainIntervalMs = 60_000,
     periodicInboxDrainMaxIntervalMs = 15 * 60_000,
+    periodicInboxDrainFailsafeIntervalMs = 60 * 60_000,
     inboxPreemptGreetIntervalMin = 1,
     inboxPreemptGreetIntervalMax = 3,
     autoInboxDrainLimit = 8,
@@ -131,6 +132,7 @@ class TocAutomationService {
       nowProvider,
       periodicInboxDrainIntervalMs,
       periodicInboxDrainMaxIntervalMs,
+      periodicInboxDrainFailsafeIntervalMs,
       autoMaxThreadsProvider: () => this.#readInboxDrainLimit('auto_inbox_drain_limit', this.autoInboxDrainLimit)
     });
   }

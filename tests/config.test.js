@@ -56,6 +56,7 @@ test('buildConfig applies default BOSS CLI settings when optional env vars are a
   assert.equal(config.bossCliEnabled, false);
   assert.equal(config.diagnosticRoot, null);
   assert.equal(config.periodicInboxDrainIntervalMs, 60 * 1000);
+  assert.equal(config.periodicInboxDrainFailsafeIntervalMs, 60 * 60 * 1000);
   assert.equal(config.workHoursStart, null);
   assert.equal(config.workHoursEnd, null);
   assert.equal(config.llmApiBase, null);
@@ -75,6 +76,11 @@ test('buildConfig reads periodic inbox drain interval overrides', () => {
   assert.equal(
     buildConfig({ ...baseEnv, PERIODIC_INBOX_DRAIN_INTERVAL_MS: '30000' }).periodicInboxDrainIntervalMs,
     30_000
+  );
+  // failsafe=0 是一键回退旧盲跑行为的开关,必须能显式设 0 而不落回默认。
+  assert.equal(
+    buildConfig({ ...baseEnv, PERIODIC_INBOX_DRAIN_FAILSAFE_INTERVAL_MS: '0' }).periodicInboxDrainFailsafeIntervalMs,
+    0
   );
 });
 

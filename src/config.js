@@ -80,6 +80,9 @@ function buildConfig(env = process.env) {
     periodicInboxDrainIntervalJitterMs: readNumberEnv(env, 'PERIODIC_INBOX_DRAIN_INTERVAL_JITTER_MS', 60_000),
     // C 端周期消红点上界:due 随机落在 [interval, maxInterval],默认 1-15 分钟。jitter 仅 B 端 dispatcher 使用。
     periodicInboxDrainMaxIntervalMs: resolvePeriodicInboxDrainMaxIntervalMs(env),
+    // 周期消红点盲跑失效保护:peek 干净读到 0 时跳过 drain,但距上次真起 drain 超过此间隔
+    // 仍盲跑一次(防 badge 选择器烂掉式持续假阴性)。默认 1h;0 = 每次 due 都盲跑(旧行为)。
+    periodicInboxDrainFailsafeIntervalMs: readNumberEnv(env, 'PERIODIC_INBOX_DRAIN_FAILSAFE_INTERVAL_MS', 60 * 60_000),
     followupImageRoot: readOptionalEnv(env, 'FOLLOWUP_IMAGE_ROOT'),
     diagnosticRoot: readOptionalEnv(env, 'DIAGNOSTIC_ROOT'),
     // Electron 打包后 repo 根在 app.asar 内只读,简历必须落到 userData 注入的可写目录。

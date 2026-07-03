@@ -192,6 +192,121 @@ test('watchInboxOnceForAccount: 成功 drain 后推进 periodic due，periodic �
   }, { bossCliRunner, automationOptions: { inboxReplyHumanizeEnabled: false } });
 });
 
+// ── 周期 drain 预 peek 门控：due 到点先只读 peek，红点真在才起 drain，消掉安静期空跑痕迹 ──
+test('maybePeriodicDrain: due 到点先 peek，badge>0 起 drain 且 badge 入启动事件', async () => {
+  const bossCliRunner = {
+    async bindTarget() { return { ok: true }; },
+    async peekChatUnreadCount() { return { ok: true, count: 3 }; }
+  };
+
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, pool, followupCalls } = ctx;
+    await seedPlan(ctx, { sourcing: { interactionTypes: ['request_resume'] } });
+
+    const started = await automation.inboxDrain.maybePeriodicDrain({ now: new Date('2026-06-02T10:15:00+08:00'), bossAccountId: 1 });
+    assert.equal(started.drained, true);
+    await started.finished;
+
+    assert.equal(followupCalls.filter((c) => c.mode === 'inbox_drain').length, 1);
+    const ev = await pool.query(
+      "select payload from sourcing_run_events where event_type = 'toc_inbox_drain_run_started' order by id desc limit 1"
+    );
+    const payload = JSON.parse(ev.rows[0].payload);
+    assert.equal(payload.reason, 'periodic_active_window');
+    assert.equal(payload.badge, 3, 'peek 读到的 badge 透传进启动事件');
+  }, { bossCliRunner });
+});
+
+test('maybePeriodicDrain: peek 干净 0 → 跳过并推进 due；超 failsafe 间隔才盲跑一次', async () => {
+  let badgeNow = 2;
+  const bossCliRunner = {
+    async bindTarget() { return { ok: true }; },
+    async peekChatUnreadCount() { return { ok: true, count: badgeNow }; }
+  };
+
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, pool, followupCalls } = ctx;
+    await seedPlan(ctx, { sourcing: { interactionTypes: ['request_resume'] } });
+    const t0 = new Date('2026-06-02T09:10:00+08:00');
+
+    // watcher 先真 drain 一次：记下 failsafe 基准(lastDrainLaunchedAt=t0)，同时推进 periodic due。
+    const fired = await automation.watchInboxOnceForAccount(1, t0);
+    assert.equal(fired.handled, true);
+    await fired.finished;
+    assert.equal(followupCalls.length, 1);
+
+    // 16 分钟后(> periodic max due 15min，< failsafe 1h)红点已清：干净 0 → 跳过，不点页面。
+    badgeNow = 0;
+    const t1 = new Date(t0.getTime() + 16 * 60_000);
+    const skipped = await automation.inboxDrain.maybePeriodicDrain({ now: t1, bossAccountId: 1 });
+    assert.equal(skipped.drained, false);
+    assert.equal(skipped.reason, 'no_unread_badge');
+    assert.equal(followupCalls.length, 1, '干净 0 不再空跑 drain');
+
+    // 跳过时已推进 due：紧接着不重复 peek/drain，保持 1-15 分钟节拍。
+    const notDue = await automation.inboxDrain.maybePeriodicDrain({ now: new Date(t1.getTime() + 1_000), bossAccountId: 1 });
+    assert.equal(notDue.reason, 'not_due');
+
+    // 61 分钟后仍干净 0，但距上次真起 drain 超 failsafe(1h) → 盲跑一次自证消红点管道活着。
+    const t2 = new Date(t0.getTime() + 61 * 60_000);
+    const failsafe = await automation.inboxDrain.maybePeriodicDrain({ now: t2, bossAccountId: 1 });
+    assert.equal(failsafe.drained, true);
+    await failsafe.finished;
+    assert.equal(followupCalls.length, 2);
+    const ev = await pool.query(
+      "select payload from sourcing_run_events where event_type = 'toc_inbox_drain_run_started' order by id desc limit 1"
+    );
+    assert.equal(JSON.parse(ev.rows[0].payload).reason, 'periodic_peek_failsafe');
+  }, { bossCliRunner, automationOptions: { inboxReplyHumanizeEnabled: false } });
+});
+
+test('maybePeriodicDrain: 启动后首个 due 即使干净 0 也盲跑一次(启动清扫)', async () => {
+  const bossCliRunner = {
+    async bindTarget() { return { ok: true }; },
+    async peekChatUnreadCount() { return { ok: true, count: 0 }; }
+  };
+
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, pool, followupCalls } = ctx;
+    await seedPlan(ctx, { sourcing: { interactionTypes: ['request_resume'] } });
+
+    // 无任何 lastDrainLaunchedAt 记录 → failsafe 视为 due，扫掉进程停摆期间漏掉的红点。
+    const started = await automation.inboxDrain.maybePeriodicDrain({ now: new Date('2026-06-02T10:15:00+08:00'), bossAccountId: 1 });
+    assert.equal(started.drained, true);
+    await started.finished;
+
+    assert.equal(followupCalls.filter((c) => c.mode === 'inbox_drain').length, 1);
+    const ev = await pool.query(
+      "select payload from sourcing_run_events where event_type = 'toc_inbox_drain_run_started' order by id desc limit 1"
+    );
+    assert.equal(JSON.parse(ev.rows[0].payload).reason, 'periodic_peek_failsafe');
+  }, { bossCliRunner });
+});
+
+test('maybePeriodicDrain: peek 报错不可信 → 保留旧盲跑兑底(periodic_active_window)', async () => {
+  const bossCliRunner = {
+    async bindTarget() { return { ok: true }; },
+    async peekChatUnreadCount() { throw new Error('cdp gone'); }
+  };
+
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, pool, followupCalls } = ctx;
+    await seedPlan(ctx, { sourcing: { interactionTypes: ['request_resume'] } });
+
+    const started = await automation.inboxDrain.maybePeriodicDrain({ now: new Date('2026-06-02T10:15:00+08:00'), bossAccountId: 1 });
+    assert.equal(started.drained, true);
+    await started.finished;
+
+    assert.equal(followupCalls.filter((c) => c.mode === 'inbox_drain').length, 1, 'peek 失败时仍到点必消红点');
+    const ev = await pool.query(
+      "select payload from sourcing_run_events where event_type = 'toc_inbox_drain_run_started' order by id desc limit 1"
+    );
+    const payload = JSON.parse(ev.rows[0].payload);
+    assert.equal(payload.reason, 'periodic_active_window');
+    assert.equal(payload.badge, null, 'peek 不可信时 badge 不伪造');
+  }, { bossCliRunner });
+});
+
 test('watchInboxOnceForAccount: badge=0 不启动 inbox_drain', async () => {
   const bossCliRunner = {
     async bindTarget() { return { ok: true }; },

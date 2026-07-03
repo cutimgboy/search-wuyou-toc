@@ -20,6 +20,7 @@ class TocInboxDrainCoordinator {
     nowProvider,
     periodicInboxDrainIntervalMs,
     periodicInboxDrainMaxIntervalMs = 15 * 60_000,
+    periodicInboxDrainFailsafeIntervalMs = 60 * 60_000,
     autoMaxThreadsProvider = null,
     rng = Math.random
   }) {
@@ -33,9 +34,16 @@ class TocInboxDrainCoordinator {
     const minInterval = Math.max(0, Number(periodicInboxDrainIntervalMs) || 0);
     const configuredMax = Number(periodicInboxDrainMaxIntervalMs);
     this.periodicInboxDrainMaxIntervalMs = Math.max(minInterval, Number.isFinite(configuredMax) ? configuredMax : 15 * 60_000);
+    // peek 干净读到 0 时的盲跑失效保护间隔;0 = 每次 due 都盲跑(退回旧行为,一键回退)。
+    const configuredFailsafe = Number(periodicInboxDrainFailsafeIntervalMs);
+    this.periodicInboxDrainFailsafeIntervalMs = Number.isFinite(configuredFailsafe) && configuredFailsafe >= 0
+      ? configuredFailsafe
+      : 60 * 60_000;
     this.autoMaxThreadsProvider = typeof autoMaxThreadsProvider === 'function' ? autoMaxThreadsProvider : null;
     this.rng = typeof rng === 'function' ? rng : Math.random;
     this._periodicDrainNextDueAtByAccount = new Map();
+    // 本协调器最近一次真起 drain 的时刻(account 维度,任意触发链):失效保护的基准。
+    this._lastDrainLaunchedAtByAccount = new Map();
     // 兼容旧单账号测试/调试读取；真实门控使用上面的账号维度 Map。
     this._periodicDrainNextDueAt = 0;
   }
@@ -172,6 +180,7 @@ class TocInboxDrainCoordinator {
       }
       throw e;
     }
+    this._lastDrainLaunchedAtByAccount.set(normalizeAccountId(bossAccountId), now.getTime());
     return { ok: true, drained: true, runId: started.runId, finished: started.finished };
   }
 
@@ -226,21 +235,42 @@ class TocInboxDrainCoordinator {
     this._periodicDrainNextDueAt = dueAt;
   }
 
-  // active plan 工作范围内的机会型消红点:只要当前没有其他 run/待启动任务占用浏览器,
-  // due 门控到点即可起一次 drain。drain run 自门控:followup-loop inbox_drain 无未读时
-  // 返回 no_unread_threads,无需预 peek(此时通常没有存活 CLI session 可 peek)。
-  // 不 await finished —— 让 tick() 立即返回。
+  // active plan 工作范围内的机会型消红点。due 到点后先用 watcher 同款的账号级只读 peek
+  // 自证红点确实在:干净读到 0 → 跳过并推进 due(消掉安静期每 1-15 分钟点进聊天页/点未读
+  // 过滤的空跑痕迹);读到 badge>0 或 peek 不可信(报错/无 runner)→ 起 drain(后者保留旧盲跑,
+  // drain run 自门控无未读返回 no_unread_threads)。另设失效保护:干净 0 也可能是持续假阴性
+  // (badge 选择器烂掉/未 hydrate,刘炎式静默失败潜伏),距上次真起 drain 超过 failsafe 间隔
+  // (默认 1h)仍盲跑一次自证消红点管道活着。不 await finished —— 让 tick() 立即返回。
   async maybePeriodicDrain({ now, bossAccountId = 1 }) {
     if (!this.followupLoopService?.run) return { drained: false, reason: 'not_configured' };
     const minInterval = Number(this.periodicInboxDrainIntervalMs || 0);
     if (!(minInterval > 0)) return { drained: false, reason: 'disabled' };
     const accountId = normalizeAccountId(bossAccountId);
     if (!this.#isPeriodicDrainDue(accountId, now)) return { drained: false, reason: 'not_due' };
-    const started = await this.launchDrainRun({ reason: 'periodic_active_window', badge: null, now, bossAccountId: accountId });
+
+    const peek = await this.peekAccountBadge({ bossAccountId: accountId });
+    const badge = Number(peek?.count || 0);
+    const peekTrustworthy = peek?.attempted === true && !peek?.error;
+    if (peekTrustworthy && badge <= 0 && !this.#isPeekFailsafeDue(accountId, now)) {
+      // 推进 due 保持 1-15 分钟节拍;不推进的话随后每个 ~60s tick 都会重复 peek。
+      this.#advancePeriodicDue(accountId, now);
+      return { drained: false, reason: 'no_unread_badge', badge: 0 };
+    }
+    const reason = peekTrustworthy && badge <= 0 ? 'periodic_peek_failsafe' : 'periodic_active_window';
+    const started = await this.launchDrainRun({ reason, badge: badge > 0 ? badge : null, now, bossAccountId: accountId });
     // 仅在真起了 drain 才推进 due;撞全局锁让位或无 active job(drained=false)不推进,
     // 下一 tick 再尝试,避免因一次让位漏掉整个消红点周期。
     if (started?.drained) this.#advancePeriodicDue(accountId, now);
     return started;
+  }
+
+  // 失效保护 due:距上次(任意触发链)真起 drain 是否已超 failsafe 间隔。启动后无记录
+  // 视为 due —— 首个周期 due 会盲跑一次,顺带扫掉进程停摆期间漏掉的红点。
+  #isPeekFailsafeDue(accountId, now) {
+    const interval = Number(this.periodicInboxDrainFailsafeIntervalMs || 0);
+    if (!(interval > 0)) return true;
+    const lastAt = this._lastDrainLaunchedAtByAccount.get(accountId) || 0;
+    return now.getTime() - lastAt >= interval;
   }
 
   // watcher 成功消红点后调用:把 periodic due 推到 [min,max] 之后。这样旧 periodic drain
