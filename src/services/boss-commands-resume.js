@@ -1450,12 +1450,17 @@ function buildInspectContactExchangeStateExpression() {
           if (!visible(el)) continue;
           scan(el.textContent || el.innerText || '', 'message_card');
         }
-        const textNodes = collectNodes(document, '.chat-conversation, .conversation-box, .chat-message-list, .conversation-message, .chat-content, .chat-message-item, .message-item, [class*="chat-message"], [class*="conversation-message"]');
-        for (const el of textNodes) {
-          if (!visible(el)) continue;
-          scan(el.innerText || el.textContent || '', 'conversation_text');
+        // 微信号只认官方交换卡片:候选人在聊天气泡里直发的「微信号:xxx」会被 BOSS 打码,
+        // 扫会话文本只会采到 **** 垃圾值,还给风控留信号。手机号保留会话文本兜底 ——
+        // 付费曝光的手机卡片有时不走 message-card class,且真号正则天然挡掉打码串。
+        if (contactType === 'phone') {
+          const textNodes = collectNodes(document, '.chat-conversation, .conversation-box, .chat-message-list, .conversation-message, .chat-content, .chat-message-item, .message-item, [class*="chat-message"], [class*="conversation-message"]');
+          for (const el of textNodes) {
+            if (!visible(el)) continue;
+            scan(el.innerText || el.textContent || '', 'conversation_text');
+          }
+          scan(threadPane && (threadPane.innerText || threadPane.textContent || ''), 'conversation_text');
         }
-        scan(threadPane && (threadPane.innerText || threadPane.textContent || ''), 'conversation_text');
         return { value: last, source };
       };
 
@@ -1472,11 +1477,14 @@ function buildInspectContactExchangeStateExpression() {
       } else if (phone) {
         phone.value = '';
       }
-      if (wechatHit.value) {
+      // 微信号 value 含掩码(* / ＊)时是 BOSS 屏蔽后的直发结果,不认作已交换 ——
+      // 不翻 collected,避免把没真正换微信的候选人误标成已采集。
+      const wechatMasked = wechatHit.value && /[*＊]/.test(wechatHit.value);
+      if (wechatHit.value && !wechatMasked) {
         wechat.found = true;
         wechat.collected = true;
         wechat.value = wechatHit.value;
-        wechat.valueSource = wechatHit.source || 'conversation_text';
+        wechat.valueSource = wechatHit.source || 'message_card';
       } else if (wechat && wechat.collected) {
         wechat.value = '';
       } else if (wechat) {
@@ -1524,6 +1532,8 @@ async function inspectExchangedContactValue({
         const scan = (rawText, nextSource) => {
           const m = normalize(rawText || '').match(pattern);
           if (m && m[1]) {
+            // 微信号被 BOSS 打码(含 * / ＊)时不是真实交换值,跳过 —— 避免短路 Phase 2 点按钮读真值。
+            if (${JSON.stringify(contactType)} !== 'phone' && /[*＊]/.test(m[1])) return;
             last = m[1].replace(/^\\+?86/, '');
             source = nextSource;
           }
@@ -1532,12 +1542,16 @@ async function inspectExchangedContactValue({
           if (!el || el.offsetWidth <= 0 || el.offsetHeight <= 0) continue;
           scan(el.textContent || el.innerText || '', 'message_card');
         }
-        const textNodes = Array.from(document.querySelectorAll('.chat-conversation, .conversation-box, .chat-message-list, .conversation-message, .chat-content, .chat-message-item, .message-item, [class*="chat-message"], [class*="conversation-message"]'));
-        for (const el of textNodes) {
-          if (!el || el.offsetWidth <= 0 || el.offsetHeight <= 0) continue;
-          scan(el.innerText || el.textContent || '', 'conversation_text');
+        // 微信号只认官方交换卡片,不扫会话气泡(与 inspectContactExchangeState 同口径);
+        // Phase 1 无值时回落 Phase 2 点「查看微信」读 tooltip 真值。
+        if (${JSON.stringify(contactType)} === 'phone') {
+          const textNodes = Array.from(document.querySelectorAll('.chat-conversation, .conversation-box, .chat-message-list, .conversation-message, .chat-content, .chat-message-item, .message-item, [class*="chat-message"], [class*="conversation-message"]'));
+          for (const el of textNodes) {
+            if (!el || el.offsetWidth <= 0 || el.offsetHeight <= 0) continue;
+            scan(el.innerText || el.textContent || '', 'conversation_text');
+          }
+          scan(threadPane && (threadPane.innerText || threadPane.textContent || ''), 'conversation_text');
         }
-        scan(threadPane && (threadPane.innerText || threadPane.textContent || ''), 'conversation_text');
         return JSON.stringify({ ok: true, value: last, source: last ? source : 'none' });
       } catch (err) {
         return JSON.stringify({ ok: false, reason: 'boss_exchanged_value_scan_error:' + (err && err.message || String(err)) });

@@ -135,6 +135,8 @@ function normalizeContactValue(value, contactType) {
   // WeChat ID: keep the raw visible token (letters/digits/hyphen/underscore), strip trailing 复制 etc.
   const cleaned = raw.replace(/复制.*$/, '').trim();
   if (!cleaned) return '';
+  // BOSS 会把候选人直发的微信号打码成 ****/＊＊＊＊,这类掩码值不是真实微信,直接判空兜底。
+  if (/[*＊]/.test(cleaned)) return '';
   if (cleaned.length > 64) return cleaned.slice(0, 64);
   return cleaned;
 }

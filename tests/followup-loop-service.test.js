@@ -2934,6 +2934,10 @@ test('normalizeContactValue extracts phone digits and preserves wechat id', () =
   assert.equal(normalizeContactValue('15339228914复制微信号', 'wechat'), '15339228914');
   assert.equal(normalizeContactValue('wx_abc-123', 'wechat'), 'wx_abc-123');
   assert.equal(normalizeContactValue(undefined, 'phone'), '');
+  // 候选人直发被 BOSS 打码的微信号(**** / ＊＊＊＊ / 部分掩码)不是真实值,一律判空。
+  assert.equal(normalizeContactValue('**********', 'wechat'), '');
+  assert.equal(normalizeContactValue('＊＊＊＊＊＊', 'wechat'), '');
+  assert.equal(normalizeContactValue('wx****123', 'wechat'), '');
 });
 
 test('FollowupLoopService treats DB phone as collected and does not click exchange_phone', async () => {

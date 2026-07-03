@@ -2186,6 +2186,66 @@ test('inspectContactExchangeState leaves value empty when buttons show not-colle
   assert.equal(result.wechat.value, '');
 });
 
+test('inspectContactExchangeState ignores candidate-typed wechat in conversation text (card-only)', async () => {
+  // 候选人在聊天气泡里直发「微信号:xxx」——BOSS 会打码,即便没打码也不该当成已交换。
+  // 微信只认官方交换卡片,不扫会话文本;手机号仍保留会话文本兜底。
+  const wechatButton = createFakeNode({ textContent: '换微信', className: 'operate-btn' });
+  const threadPane = createFakeNode({
+    className: 'chat-conversation',
+    innerText: '你好 微信号：wxabc123 方便加一下',
+    querySelectorAllMap: {
+      '.operate-icon-item, .operate-item, button, a, span, div': [wechatButton]
+    }
+  });
+  const document = createFakeDocument({
+    querySelectorMap: {
+      '.chat-conversation, .conversation-box, .chat-message-list, .conversation-message, .chat-content': threadPane,
+      '.chat-operate, .conversation-operate, .chat-input-operate, .conversation-footer, .chat-footer, .chat-conversation': threadPane
+    },
+    querySelectorAllMap: {
+      '.operate-icon-item, .operate-item, .operate-btn, button, a, span, div': [wechatButton]
+    }
+  });
+  const cdpClient = createVmCdpClient({ document });
+
+  const result = await inspectContactExchangeState({ cdpClient, targetId: 'target-1' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.wechat.collected, false, '直发微信不应翻成已交换');
+  assert.equal(result.wechat.value, '');
+});
+
+test('inspectContactExchangeState ignores BOSS-masked wechat card value', async () => {
+  // 直发被 BOSS 打码后渲染成「微信号:****」——即便落在卡片节点也不认作真实交换值。
+  const wechatCard = createFakeNode({
+    className: 'message-card-top-title message-card-top-text',
+    textContent: '微信号：**********'
+  });
+  const wechatButton = createFakeNode({ textContent: '换微信', className: 'operate-btn' });
+  const operateArea = createFakeNode({
+    textContent: '换微信',
+    querySelectorAllMap: {
+      '.operate-icon-item, .operate-item, button, a, span, div': [wechatButton]
+    }
+  });
+  const document = createFakeDocument({
+    querySelectorMap: {
+      '.chat-operate, .conversation-operate, .chat-conversation': operateArea
+    },
+    querySelectorAllMap: {
+      '.message-card-top-title, .message-card-top-title-wrap, .message-card-wrap': [wechatCard],
+      '.operate-icon-item, .operate-item, .operate-btn, button, a, span, div': [wechatButton]
+    }
+  });
+  const cdpClient = createVmCdpClient({ document });
+
+  const result = await inspectContactExchangeState({ cdpClient, targetId: 'target-1' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.wechat.collected, false, '打码微信不应翻成已交换');
+  assert.equal(result.wechat.value, '');
+});
+
 test('inspectExchangedContactValue reads auto-exposed phone from conversation text before clicking', async () => {
   const threadPane = createFakeNode({
     className: 'chat-conversation',
