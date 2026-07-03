@@ -50,11 +50,13 @@ class CandidateService {
       `
         select
           -- 「已替你打招呼 X 人」对齐 BOSS 沟通权益口径:
-          -- 1) count(distinct person_id):同一牛人挂多岗位只算一人(BOSS 按牛人扣次);
+          -- 1) 按行数计:BOSS 按(岗位,牛人)各扣一次权益(客户实测:同一牛人跨两岗位
+          --    打招呼扣 2 次),而 job_candidates 对 (job_id, person_id) 唯一、greet_sent
+          --    每 (job, 牛人) 至多一行,故 count(*) 正好等于 BOSS 扣费次数,不做人级去重;
           -- 2) 排除 confidence='low' 的弱证据招呼(仅凭"弹窗消失"推断成功的那类),
           --    它们在 BOSS 侧多半没扣权益;存量行无 confidence 字段视为 high 照常统计。
           -- 注意:配额账本 ledgerGreetCountForJob/Plan 仍按全量行数控量(保守,宁停早勿超发)。
-          (select count(distinct jc.person_id)
+          (select count(*)
            from candidate_actions ca
            join job_candidates jc on jc.id = ca.job_candidate_id
            join jobs j on j.id = jc.job_id

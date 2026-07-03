@@ -805,8 +805,9 @@ test('AgentService SQLite recordAction stamps created_at from occurredAt instead
   });
 });
 
-test('CandidateService SQLite daily report greeted counts distinct persons and excludes low-confidence greets', async () => {
-  // 对齐 BOSS 沟通权益口径:同一牛人挂两个岗位只算一人;仅凭"弹窗消失"推断成功的
+test('CandidateService SQLite daily report greeted counts per-job greets and excludes low-confidence greets', async () => {
+  // 对齐 BOSS 沟通权益口径:BOSS 按(岗位,牛人)各扣一次权益(客户实测同一牛人跨两
+  // 岗位扣 2 次),故同一牛人挂两个岗位计两次、不做人级去重;仅凭"弹窗消失"推断成功的
   // 低置信招呼(payload.confidence='low')不计入"已替你打招呼";存量行(无 confidence
   // 字段)视为 high 照常统计。
   await withServices(async ({ pool, jobService, agentService, candidateService }) => {
@@ -852,7 +853,7 @@ test('CandidateService SQLite daily report greeted counts distinct persons and e
       });
     };
 
-    // 同一牛人在 job-a / job-b 各打过一次招呼(两行流水,一个人)。
+    // 同一牛人在 job-a / job-b 各打过一次招呼(两行流水,BOSS 扣两次权益,计两次)。
     await seed({ runId: runA.id, jobKey: 'boss:job-a', geekId: 'geek-dup', name: '重复牛人', dedupeKey: 'parity:dup:a', payload: {} });
     await seed({ runId: runB.id, jobKey: 'boss:job-b', geekId: 'geek-dup', name: '重复牛人', dedupeKey: 'parity:dup:b', payload: {} });
     // 高置信招呼:计入。
@@ -866,7 +867,7 @@ test('CandidateService SQLite daily report greeted counts distinct persons and e
     assert.equal(Number(total.rows[0].n), 4);
 
     const stats = await candidateService.getDailyReportStats({ date: '2026-06-09' });
-    // 4 行流水 → 2 人:重复牛人去重成 1,高置信 1,低置信被剔除。
-    assert.equal(stats.greeted, 2);
+    // 4 行流水 → 3 次:重复牛人跨两岗位计 2(BOSS 各扣一次),高置信 1,低置信被剔除。
+    assert.equal(stats.greeted, 3);
   });
 });

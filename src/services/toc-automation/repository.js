@@ -309,7 +309,8 @@ class TocAutomationRepository {
   // 段累加(根因见架构评审)。job_candidates 对 (job_id, person_id) 唯一,故 count(*) 即 distinct
   // 候选人数,无需额外去重,且不依赖任何 payload 字段(规避 bossEncryptGeekId 半数为空的隐患)。
   // 日期口径与首页"已替你打招呼"(candidate-service #getDailyReportStatsSqlite)一致:按上海自然日统计。
-  // 计数口径与首页有意分叉:首页对齐 BOSS 沟通权益(distinct person + 排除低置信),
+  // 计数口径与首页有意分叉:首页对齐 BOSS 沟通权益(按行计、排除低置信;BOSS 按
+  // (岗位,牛人) 各扣一次,客户实测同一牛人跨两岗位扣 2 次,故不做人级去重),
   // 账本控量保持全量行数——低置信招呼也计入配额,宁可停早,绝不因为口径收紧而超发。
   async ledgerGreetCountForJob(jobId, runDate) {
     if (!jobId || !runDate) return 0;
