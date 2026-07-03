@@ -2184,7 +2184,16 @@ class SourceLoopService {
       payload: { bossEncryptGeekId, candidateName, dedupeKey, evidence: greetEvidence, confidence: greetConfidence }
     });
 
-    return { greeted: true, alreadyChatting: false };
+    // 置信/证据随返回值透传:portal 推送的 greet_result 据此带上 confidence,
+    // 否则 Portal 侧事件流水仍混入低置信虚招呼且无从区分,客户换个页面对账照样对不上。
+    return {
+      greeted: true,
+      alreadyChatting: false,
+      confidence: greetConfidence,
+      evidence: greetEvidence,
+      resultText: greetResultText,
+      preClickText: greetPreClickText
+    };
   }
 
   // 返回 {confirmed, evidence, resultText} 而非裸布尔:按钮翻成沟通后态是强证据

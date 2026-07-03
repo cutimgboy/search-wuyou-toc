@@ -365,7 +365,11 @@ class PortalIngestPushService {
           greeted: greetResult.greeted === true,
           already_chatting: greetResult.alreadyChatting === true,
           result_text: normalizeText(greetResult.resultText),
-          reason: normalizeText(greetResult.reason)
+          reason: normalizeText(greetResult.reason),
+          // 与本地首页同一套证据分级(additive,旧网关忽略未知字段):
+          // confidence=low 表示仅凭弹窗消失推断的弱证据招呼,Portal 对账时可剔除。
+          confidence: normalizeText(greetResult.confidence),
+          evidence: normalizeText(greetResult.evidence)
         }) : null,
         decision: decision ? stripEmptyFields({
           action: decision.action,

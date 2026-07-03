@@ -1527,6 +1527,90 @@ test('clickRecommendGreet tags weak detail_closed evidence and passes preClickTe
   assert.equal(result.preClickText, '打招呼');
 });
 
+test('clickRecommendGreet aborts without clicking when the re-read semantically fails (popup closed)', async () => {
+  // 双读语义失败回归:220-480ms 抖动窗口内弹窗被关/按钮消失,明知按钮不在还按首读
+  // 旧坐标盲点的话,点空处会让结果表达式返回 detail_closed → 记出一笔没发出的招呼。
+  // 必须补探风控/权益后按 reason 失败上抛,绝不 dispatch 点击。
+  const dispatchCalls = [];
+  const evaluateResponses = [
+    // 1. pre-target authState
+    { type: 'string', value: JSON.stringify({ href: 'https://www.zhipin.com/web/chat/index', onLogin: false, onSafe: false, onSafeModal: false }) },
+    // 2. pre-target quotaState
+    { type: 'string', value: JSON.stringify({ ok: true, blocked: false }) },
+    // 3. target expression: 找到打招呼按钮
+    {
+      type: 'string',
+      value: JSON.stringify({ ok: true, x: 280, y: 320, width: 100, height: 40, buttonText: '打招呼', alreadyChatting: false })
+    },
+    // 4. 双读: 弹窗已被关闭
+    { type: 'string', value: JSON.stringify({ ok: false, reason: 'boss_recommend_detail_not_open' }) },
+    // 5. 双读失败后补探 auth: 未拦截
+    { type: 'string', value: JSON.stringify({ href: 'https://www.zhipin.com/web/chat/index', onLogin: false, onSafe: false, onSafeModal: false }) },
+    // 6. 双读失败后补探 quota: 未拦截
+    { type: 'string', value: JSON.stringify({ ok: true, blocked: false }) }
+  ];
+
+  const cdpClient = {
+    evaluate: async () => evaluateResponses.shift(),
+    sendCommand: async () => {},
+    dispatchMouseClick: async (payload) => {
+      dispatchCalls.push(payload);
+    }
+  };
+
+  await assert.rejects(
+    () => clickRecommendGreet({ cdpClient, targetId: 'target-1', pollDelay: async () => {} }),
+    /boss_recommend_detail_not_open/
+  );
+  assert.equal(dispatchCalls.length, 0, 'must not blind-click stale first-read coordinates');
+});
+
+test('clickRecommendGreet falls back to first-read coordinates when the re-read evaluate throws', async () => {
+  // 传输层异常(CDP 抖动)≠语义失败:按钮大概率原地未动,回退首读坐标继续点击,
+  // 不因防护层自身故障误伤正常流程。
+  const dispatchCalls = [];
+  let evaluateCallIndex = 0;
+  const evaluateResponses = [
+    { type: 'string', value: JSON.stringify({ href: 'https://www.zhipin.com/web/chat/index', onLogin: false, onSafe: false, onSafeModal: false }) },
+    { type: 'string', value: JSON.stringify({ ok: true, blocked: false }) },
+    {
+      type: 'string',
+      value: JSON.stringify({ ok: true, x: 280, y: 320, width: 100, height: 40, buttonText: '打招呼', alreadyChatting: false })
+    },
+    // 第 4 次(双读)抛异常,由 evaluate 实现触发
+    null,
+    // 点击后轮询: quota 未拦截 + 按钮翻转成功
+    { type: 'string', value: JSON.stringify({ ok: true, blocked: false }) },
+    { type: 'string', value: JSON.stringify({ ok: true, resultText: '继续沟通', evidence: 'button_flip' }) }
+  ];
+
+  const cdpClient = {
+    evaluate: async () => {
+      const response = evaluateResponses[evaluateCallIndex];
+      evaluateCallIndex += 1;
+      if (response === null) {
+        throw new Error('cdp transport hiccup');
+      }
+      return response;
+    },
+    sendCommand: async () => {},
+    dispatchMouseClick: async (payload) => {
+      dispatchCalls.push(payload);
+    }
+  };
+
+  const result = await clickRecommendGreet({
+    cdpClient,
+    targetId: 'target-1',
+    pollDelay: async () => {}
+  });
+
+  assert.equal(dispatchCalls.length, 1);
+  assert.equal(result.greeted, true);
+  assert.equal(result.evidence, 'button_flip');
+  assert.equal(result.preClickText, '打招呼');
+});
+
 test('clickRecommendGreetByCoords moves the mouse before dispatching the click', async () => {
   const originalSetTimeout = global.setTimeout;
   const calls = [];

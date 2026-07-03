@@ -105,7 +105,7 @@ test('pushGreetEvent builds sourcing-events payload with greet_sent type', async
     candidateName: '张三',
     parsedCard: { city: '北京', education: '本科', experience: '5年', school: '清华大学' },
     decision: { action: 'greet', tier: 'A', reason: '经验匹配' },
-    greetResult: { greeted: true, resultText: '已发送' },
+    greetResult: { greeted: true, resultText: '已发送', confidence: 'low', evidence: 'detail_closed' },
     occurredAt: '2026-05-20T10:00:00Z'
   });
 
@@ -130,6 +130,9 @@ test('pushGreetEvent builds sourcing-events payload with greet_sent type', async
   assert.equal(body.extra.scene, 'source_loop_greet_sent');
   assert.equal(body.extra.boss_login_name, 'boss-hr');
   assert.equal(body.extra.greet_result.greeted, true);
+  // 证据分级透传:Portal 对账时可按 confidence 剔除弱证据招呼,与本地首页同一口径。
+  assert.equal(body.extra.greet_result.confidence, 'low');
+  assert.equal(body.extra.greet_result.evidence, 'detail_closed');
 });
 
 test('pushGreetEvent uses local BOSS display name when login name is unavailable', async () => {

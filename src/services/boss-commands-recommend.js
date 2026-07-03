@@ -456,6 +456,7 @@ async function clickRecommendGreet({
   let clickTarget = target;
   await pollDelay(220, 480);
   let rereadTarget = null;
+  let rereadTransportFailed = false;
   try {
     rereadTarget = await evaluateJson({
       cdpClient,
@@ -464,7 +465,9 @@ async function clickRecommendGreet({
       expression: buildRecommendGreetTargetExpression()
     });
   } catch (_) {
-    // 重读失败不阻断:退回首读结果继续,宁可少一层防护也不误伤正常流程。
+    // 仅传输层异常(CDP 抖动)才回退首读结果继续:按钮大概率原地未动,误伤正常流程
+    // 的代价高于少一层防护。语义失败(下方 else-if)则绝不回退。
+    rereadTransportFailed = true;
   }
   if (rereadTarget?.ok) {
     if (rereadTarget.alreadyChatting) {
@@ -479,6 +482,45 @@ async function clickRecommendGreet({
     if (Number.isFinite(Number(rereadTarget.x)) && Number.isFinite(Number(rereadTarget.y))) {
       clickTarget = rereadTarget;
     }
+  } else if (!rereadTransportFailed) {
+    // 双读语义失败:弹窗已关/按钮消失/被禁用——绝不能按首读旧坐标盲点。点空处后
+    // 结果表达式会因 detailWrap 不存在返回 detail_closed,记出一笔根本没发出的低置信
+    // 招呼(候选人 lifecycle 变 greeted、配额+1、防扰缓存命中)。与首读 !target.ok
+    // 同一处理:先补探风控/权益(竞态下拦截层可能恰在此刻弹出),双双未命中才按
+    // reason 失败上抛,让上层按 greet 失败跳过该候选人。
+    const postRereadAuthState = await inspectTopPageAuthState({
+      cdpClient,
+      targetId,
+      urlPrefix
+    }).catch(() => null);
+    if (postRereadAuthState?.blocked) {
+      return {
+        ok: false,
+        greeted: false,
+        resultText: '',
+        alreadyChatting: false,
+        quotaExhausted: false,
+        riskBlocked: true,
+        reason: postRereadAuthState.reason || 'boss_risk_verify_blocked',
+        diagnostic: postRereadAuthState.diagnostic || null
+      };
+    }
+    const postRereadQuotaState = await inspectRecommendQuotaState({
+      cdpClient,
+      targetId,
+      urlPrefix
+    });
+    if (postRereadQuotaState?.blocked) {
+      return {
+        ok: false,
+        greeted: false,
+        resultText: postRereadQuotaState.dialogText || '',
+        alreadyChatting: false,
+        quotaExhausted: true,
+        reason: postRereadQuotaState.reason || 'boss_chat_quota_exhausted'
+      };
+    }
+    throw new Error(rereadTarget?.reason || 'boss_recommend_greet_reread_failed');
   }
 
   const clickPoint = jitterPointInsideRect({
@@ -597,7 +639,10 @@ async function clickRecommendGreet({
     resultText: '',
     alreadyChatting: false,
     quotaExhausted: false,
-    reason: pendingReason
+    reason: pendingReason,
+    // pending 超时后上层会走 state 二次确认兜底并记账;带上点击前按钮文本,
+    // 让那类行的留证(preClickText)不缺失,方便事后与 BOSS 权益对账。
+    preClickText: clickTarget.buttonText || ''
   };
 }
 
