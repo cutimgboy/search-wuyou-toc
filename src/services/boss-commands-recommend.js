@@ -449,11 +449,43 @@ async function clickRecommendGreet({
     };
   }
 
+  // 反水合竞态双读:详情按钮文本可能异步补水(先渲染「打招呼」,关系数据到位后才翻成
+  // 「继续沟通」)。只读一次就点击的话,点后轮询会把这次补水翻转误判成"本次点击打成了
+  // 招呼"——本地多记一笔,BOSS 却不扣沟通权益(老会话)。隔一小段抖动后重读:翻成
+  // 「继续沟通」→ 按已沟通跳过;仍是可打招呼态 → 用新读的坐标点击(顺带防布局漂移)。
+  let clickTarget = target;
+  await pollDelay(220, 480);
+  let rereadTarget = null;
+  try {
+    rereadTarget = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: buildRecommendGreetTargetExpression()
+    });
+  } catch (_) {
+    // 重读失败不阻断:退回首读结果继续,宁可少一层防护也不误伤正常流程。
+  }
+  if (rereadTarget?.ok) {
+    if (rereadTarget.alreadyChatting) {
+      return {
+        ok: true,
+        greeted: false,
+        resultText: rereadTarget.buttonText || '继续沟通',
+        alreadyChatting: true,
+        preClickText: target.buttonText || ''
+      };
+    }
+    if (Number.isFinite(Number(rereadTarget.x)) && Number.isFinite(Number(rereadTarget.y))) {
+      clickTarget = rereadTarget;
+    }
+  }
+
   const clickPoint = jitterPointInsideRect({
-    x: target.x,
-    y: target.y,
-    width: target.width,
-    height: target.height,
+    x: clickTarget.x,
+    y: clickTarget.y,
+    width: clickTarget.width,
+    height: clickTarget.height,
     random
   });
   await humanMouseMove({ cdpClient, targetId, urlPrefix, toX: clickPoint.x, toY: clickPoint.y });
@@ -503,11 +535,15 @@ async function clickRecommendGreet({
         // "继续沟通"/"已沟通" or a toast appeared, this very click is what triggered
         // the transition, so it counts as a fresh greet. `alreadyChatting` is reserved
         // for the pre-click case (candidate was already chatting before we clicked).
+        // evidence 透传给上层做置信分级:button_flip/toast 是强证据;detail_closed
+        // (弹窗消失)是弱证据——弹窗被误点关闭/页面导航也会出现同样现象。
         return {
           ok: true,
           greeted: true,
           resultText: state.resultText || '',
-          alreadyChatting: false
+          alreadyChatting: false,
+          evidence: state.evidence || 'button_flip',
+          preClickText: clickTarget.buttonText || ''
         };
       }
       pendingReason = state?.reason || pendingReason;
@@ -761,9 +797,11 @@ function buildRecommendGreetResultExpression() {
       const postGreetTextPattern = /(继续沟通|已沟通|已打招呼|打招呼成功|已发送|沟通中)/;
       const normalize = (t) => (t || '').replace(/\\s+/g, '').trim();
 
+      // 弹窗消失只是弱证据(误点关闭/页面导航也会消失),打上 detail_closed 证据标记
+      // 由上层降级为低置信,不再与按钮翻转/toast 混同为同等成功。
       const detailWrap = recDoc.querySelector('.resume-detail-wrap');
       if (!detailWrap) {
-        return JSON.stringify({ ok: true, resultText: 'detail_closed_after_greet', alreadyChatting: false });
+        return JSON.stringify({ ok: true, resultText: 'detail_closed_after_greet', alreadyChatting: false, evidence: 'detail_closed' });
       }
 
       // 1) Search inside detailWrap for an indicator button
@@ -773,7 +811,8 @@ function buildRecommendGreetResultExpression() {
         return JSON.stringify({
           ok: true,
           resultText: normalize(detailHit.textContent),
-          alreadyChatting: /(继续沟通|已沟通|已打招呼)/.test(normalize(detailHit.textContent))
+          alreadyChatting: /(继续沟通|已沟通|已打招呼)/.test(normalize(detailHit.textContent)),
+          evidence: 'button_flip'
         });
       }
 
@@ -790,7 +829,8 @@ function buildRecommendGreetResultExpression() {
         return JSON.stringify({
           ok: true,
           resultText: normalize(fallbackHit.textContent),
-          alreadyChatting: /(继续沟通|已沟通|已打招呼)/.test(normalize(fallbackHit.textContent))
+          alreadyChatting: /(继续沟通|已沟通|已打招呼)/.test(normalize(fallbackHit.textContent)),
+          evidence: 'button_flip'
         });
       }
 
@@ -814,7 +854,8 @@ function buildRecommendGreetResultExpression() {
         return JSON.stringify({
           ok: true,
           resultText: normalize(toastHit.innerText || toastHit.textContent),
-          alreadyChatting: true
+          alreadyChatting: true,
+          evidence: 'toast'
         });
       }
 

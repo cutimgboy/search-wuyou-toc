@@ -49,11 +49,17 @@ class CandidateService {
     const result = await this.pool.query(
       `
         select
-          (select count(*)
+          -- 「已替你打招呼 X 人」对齐 BOSS 沟通权益口径:
+          -- 1) count(distinct person_id):同一牛人挂多岗位只算一人(BOSS 按牛人扣次);
+          -- 2) 排除 confidence='low' 的弱证据招呼(仅凭"弹窗消失"推断成功的那类),
+          --    它们在 BOSS 侧多半没扣权益;存量行无 confidence 字段视为 high 照常统计。
+          -- 注意:配额账本 ledgerGreetCountForJob/Plan 仍按全量行数控量(保守,宁停早勿超发)。
+          (select count(distinct jc.person_id)
            from candidate_actions ca
            join job_candidates jc on jc.id = ca.job_candidate_id
            join jobs j on j.id = jc.job_id
            where ca.action_type = 'greet_sent'
+             and coalesce(json_extract(ca.payload, '$.confidence'), 'high') <> 'low'
              and j.boss_account_id = $2
              and ${sqliteShanghaiDateExpr('ca.created_at')} = date($1)) as greeted,
           (select count(*)

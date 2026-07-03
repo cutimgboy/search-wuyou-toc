@@ -1034,14 +1034,23 @@ class AgentService {
       throw new Error('candidate_not_found');
     }
 
+    // created_at 用事件发生时间而非写库时间:补写/导入/跨午夜落库时,写库时间会把
+    // 昨天的动作算进今天的自然日统计(首页日报与配额账本都按 created_at 上海日切)。
+    // 归一化成与 current_timestamp 相同的 'YYYY-MM-DD HH:MM:SS'(UTC)格式,
+    // 避免 ISO 'T' 分隔符与存量行混排时字符串排序错乱。
+    const createdAt = (() => {
+      const t = Date.parse(resolvedOccurredAt);
+      if (!Number.isFinite(t)) return null;
+      return new Date(t).toISOString().slice(0, 19).replace('T', ' ');
+    })();
     const actionResult = await this.pool.query(
       `
-        insert into candidate_actions (job_candidate_id, action_type, dedupe_key, payload)
-        values ($1, $2, $3, $4)
+        insert into candidate_actions (job_candidate_id, action_type, dedupe_key, payload, created_at)
+        values ($1, $2, $3, $4, coalesce($5, current_timestamp))
         on conflict (job_candidate_id, dedupe_key) do nothing
         returning id
       `,
-      [jobCandidate.id, actionType, dedupeKey, payload]
+      [jobCandidate.id, actionType, dedupeKey, payload, createdAt]
     );
 
     if (actionResult.rows[0] && actionType === 'resume_request_sent') {

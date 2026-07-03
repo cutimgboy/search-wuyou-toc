@@ -2463,3 +2463,107 @@ test('SourceLoopService serializes Portal list-card pushes to avoid TLS burst fa
   assert.deepEqual(pushed, ['geek-p1', 'geek-p2', 'geek-p3', 'geek-p4']);
   assert.equal(maxActive, 1);
 });
+
+test('SourceLoopService records greet_sent with evidence and high confidence from button flip', async () => {
+  // 证据分级:强证据(按钮翻转)→ confidence=high,payload 落 evidence/preClickText/
+  // resultText 供事后与 BOSS 沟通权益对账。
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-ev-high', name: '王五' }]),
+    greetResults: [
+      { ok: true, greeted: true, alreadyChatting: false, evidence: 'button_flip', preClickText: '打招呼', resultText: '继续沟通' }
+    ]
+  });
+  const agentService = createMockAgentService();
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]),
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 301, jobKey: '测试岗位_evidence_high' });
+
+  assert.equal(result.ok, true);
+  const greetAction = agentService.actions.find((a) => a.actionType === 'greet_sent');
+  assert.ok(greetAction);
+  assert.equal(greetAction.payload.confidence, 'high');
+  assert.equal(greetAction.payload.evidence, 'button_flip');
+  assert.equal(greetAction.payload.preClickText, '打招呼');
+  assert.equal(greetAction.payload.resultText, '继续沟通');
+  const greetEvent = agentService.events.find((e) => e.eventType === 'greet_sent');
+  assert.equal(greetEvent.payload.confidence, 'high');
+});
+
+test('SourceLoopService downgrades detail_closed greet evidence to low confidence', async () => {
+  // 弱证据(只看到弹窗消失)→ confidence=low:照常记账(控量保守、防重复打扰),
+  // 但首页"已替你打招呼"会剔除,避免本地计数虚高于 BOSS 沟通权益消耗。
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-ev-low', name: '赵六' }]),
+    greetResults: [
+      { ok: true, greeted: true, alreadyChatting: false, evidence: 'detail_closed', preClickText: '打招呼', resultText: 'detail_closed_after_greet' }
+    ]
+  });
+  const agentService = createMockAgentService();
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]),
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 302, jobKey: '测试岗位_evidence_low' });
+
+  assert.equal(result.ok, true);
+  const greetAction = agentService.actions.find((a) => a.actionType === 'greet_sent');
+  assert.ok(greetAction);
+  assert.equal(greetAction.payload.confidence, 'low');
+  assert.equal(greetAction.payload.evidence, 'detail_closed');
+});
+
+test('SourceLoopService marks state-recheck detail-closed confirmation as low confidence', async () => {
+  // 二次确认兜底:点击后按钮态没翻,重新巡检只发现"弹窗不在了"——同样是弱证据,
+  // greet_confirmed_by_state 事件与 greet_sent 流水都要带上 low 置信标记。
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-ev-recheck', name: '孙七' }]),
+    greetResults: [
+      { ok: false, greeted: false, alreadyChatting: false, reason: 'boss_recommend_greet_result_pending', resultText: '' }
+    ]
+  });
+  // 点完 greet 后详情弹窗消失:二次确认只看得到 detailOpen=false。
+  let greetClicked = false;
+  const originalGreet = bossCliRunner.clickRecommendGreet;
+  bossCliRunner.clickRecommendGreet = async (opts) => {
+    greetClicked = true;
+    return originalGreet(opts);
+  };
+  bossCliRunner.inspectRecommendState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectRecommendState', ...opts });
+    return { ok: true, detailOpen: !greetClicked };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]),
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 303, jobKey: '测试岗位_evidence_recheck' });
+
+  assert.equal(result.ok, true);
+  const confirmEvent = agentService.events.find((e) => e.eventType === 'greet_confirmed_by_state');
+  assert.ok(confirmEvent);
+  assert.equal(confirmEvent.payload.evidence, 'state_recheck_detail_closed');
+  assert.equal(confirmEvent.payload.confidence, 'low');
+  const greetAction = agentService.actions.find((a) => a.actionType === 'greet_sent');
+  assert.ok(greetAction);
+  assert.equal(greetAction.payload.confidence, 'low');
+  assert.equal(greetAction.payload.evidence, 'state_recheck_detail_closed');
+});

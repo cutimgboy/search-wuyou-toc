@@ -766,3 +766,107 @@ test('AgentService fails closed when a write run cannot resolve boss account', a
     assert.equal(messages.rows.length, 0);
   });
 });
+
+test('AgentService SQLite recordAction stamps created_at from occurredAt instead of insert time', async () => {
+  // 跨午夜补写/导入回归:动作发生在昨天、进程今天才落库时,统计与配额账本都按
+  // created_at 上海日切——若 created_at 用写库时间,昨天的招呼会被算进今天。
+  await withServices(async ({ pool, agentService }) => {
+    const run = await agentService.createRun({
+      runKey: 'source:boss:job-a:backfill',
+      jobKey: 'boss:job-a',
+      mode: 'source'
+    });
+    const candidate = await agentService.upsertCandidate({
+      runId: run.id,
+      eventId: 'candidate:backfill',
+      occurredAt: '2026-06-08T15:00:00.000Z',
+      jobKey: 'boss:job-a',
+      bossEncryptGeekId: 'geek-backfill',
+      name: '补写候选人',
+      status: 'discovered'
+    });
+
+    await agentService.recordAction({
+      runId: run.id,
+      candidateId: candidate.candidateId,
+      eventId: 'greet:backfill',
+      occurredAt: '2026-06-08T15:01:00.000Z',
+      actionType: 'greet_sent',
+      dedupeKey: 'backfill:greet',
+      payload: {}
+    });
+
+    const row = await pool.query(
+      'select created_at from candidate_actions where dedupe_key = $1',
+      ['backfill:greet']
+    );
+    // 归一化为与 current_timestamp 相同的 'YYYY-MM-DD HH:MM:SS'(UTC)格式。
+    assert.equal(row.rows[0].created_at, '2026-06-08 15:01:00');
+  });
+});
+
+test('CandidateService SQLite daily report greeted counts distinct persons and excludes low-confidence greets', async () => {
+  // 对齐 BOSS 沟通权益口径:同一牛人挂两个岗位只算一人;仅凭"弹窗消失"推断成功的
+  // 低置信招呼(payload.confidence='low')不计入"已替你打招呼";存量行(无 confidence
+  // 字段)视为 high 照常统计。
+  await withServices(async ({ pool, jobService, agentService, candidateService }) => {
+    await jobService.upsertJobsBatch({
+      jobs: [
+        {
+          bossEncryptJobId: 'job-b',
+          jobKey: 'boss:job-b',
+          jobName: 'Java 工程师',
+          city: '上海'
+        }
+      ]
+    });
+    const runA = await agentService.createRun({
+      runKey: 'source:boss:job-a:parity',
+      jobKey: 'boss:job-a',
+      mode: 'source'
+    });
+    const runB = await agentService.createRun({
+      runKey: 'source:boss:job-b:parity',
+      jobKey: 'boss:job-b',
+      mode: 'source'
+    });
+
+    const seed = async ({ runId, jobKey, geekId, name, dedupeKey, payload }) => {
+      const candidate = await agentService.upsertCandidate({
+        runId,
+        eventId: `candidate:${dedupeKey}`,
+        occurredAt: '2026-06-09T01:00:00.000Z',
+        jobKey,
+        bossEncryptGeekId: geekId,
+        name,
+        status: 'discovered'
+      });
+      await agentService.recordAction({
+        runId,
+        candidateId: candidate.candidateId,
+        eventId: `greet:${dedupeKey}`,
+        occurredAt: '2026-06-09T02:00:00.000Z',
+        actionType: 'greet_sent',
+        dedupeKey,
+        payload
+      });
+    };
+
+    // 同一牛人在 job-a / job-b 各打过一次招呼(两行流水,一个人)。
+    await seed({ runId: runA.id, jobKey: 'boss:job-a', geekId: 'geek-dup', name: '重复牛人', dedupeKey: 'parity:dup:a', payload: {} });
+    await seed({ runId: runB.id, jobKey: 'boss:job-b', geekId: 'geek-dup', name: '重复牛人', dedupeKey: 'parity:dup:b', payload: {} });
+    // 高置信招呼:计入。
+    await seed({ runId: runA.id, jobKey: 'boss:job-a', geekId: 'geek-high', name: '高置信', dedupeKey: 'parity:high', payload: { confidence: 'high', evidence: 'button_flip' } });
+    // 低置信招呼(只看到弹窗消失):不计入"真实打招呼"。
+    await seed({ runId: runA.id, jobKey: 'boss:job-a', geekId: 'geek-low', name: '低置信', dedupeKey: 'parity:low', payload: { confidence: 'low', evidence: 'detail_closed' } });
+
+    const total = await pool.query(
+      `select count(*) as n from candidate_actions where action_type = 'greet_sent'`
+    );
+    assert.equal(Number(total.rows[0].n), 4);
+
+    const stats = await candidateService.getDailyReportStats({ date: '2026-06-09' });
+    // 4 行流水 → 2 人:重复牛人去重成 1,高置信 1,低置信被剔除。
+    assert.equal(stats.greeted, 2);
+  });
+});

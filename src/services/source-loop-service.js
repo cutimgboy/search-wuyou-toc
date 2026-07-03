@@ -2058,8 +2058,17 @@ class SourceLoopService {
     }
 
     // Click greet button inside the already-open popup
+    // 证据分级:button_flip/toast/state_recheck_button 为强证据(high);detail_closed/
+    // state_recheck_detail_closed(只看到弹窗消失)为弱证据(low)。低置信照样记账
+    // (控量保守、防重复打扰),但首页"真实打招呼"只统计 high,与 BOSS 沟通权益对齐。
+    let greetEvidence = 'button_flip';
+    let greetConfidence = 'high';
+    let greetPreClickText = '';
+    let greetResultText = '';
     try {
       const greetResult = await runner.clickRecommendGreet({ runId });
+      greetPreClickText = greetResult?.preClickText || '';
+      greetResultText = greetResult?.resultText || '';
       if (greetResult?.riskBlocked) {
         // 撞到顶层风控验证浮层(登录/安全验证/滑块):关弹窗并把信号上抛,由
         // #processCandidate 停掉整个 run,绝不继续连点下一个候选人——这正是根因①
@@ -2093,7 +2102,10 @@ class SourceLoopService {
         // detail action has moved to a post-greet state (继续沟通/已沟通/已打招呼) or the
         // detail has closed. Treat those as success to avoid false GREET_FAILED reports.
         const confirmed = await this.#confirmGreetViaState({ runId, runner });
-        if (confirmed) {
+        if (confirmed.confirmed) {
+          greetEvidence = confirmed.evidence;
+          greetConfidence = confirmed.evidence === 'state_recheck_detail_closed' ? 'low' : 'high';
+          greetResultText = confirmed.resultText || greetResultText;
           await this.#recordEvent(runId, {
             eventId: `source-loop-greet-confirmed:${runId}:${bossEncryptGeekId}`,
             eventType: 'greet_confirmed_by_state',
@@ -2102,7 +2114,9 @@ class SourceLoopService {
             payload: {
               bossEncryptGeekId,
               candidateName,
-              initialReason: greetResult.reason || 'boss_recommend_greet_result_pending'
+              initialReason: greetResult.reason || 'boss_recommend_greet_result_pending',
+              evidence: confirmed.evidence,
+              confidence: greetConfidence
             }
           });
           // Fall through to the post-greet bookkeeping below (close popup + record action).
@@ -2116,6 +2130,9 @@ class SourceLoopService {
             resultText: greetResult.resultText || ''
           };
         }
+      } else {
+        greetEvidence = greetResult.evidence || 'button_flip';
+        greetConfidence = greetEvidence === 'detail_closed' ? 'low' : 'high';
       }
     } catch (error) {
       try { await runner.closeRecommendPopup({ runId }); } catch (_) {}
@@ -2146,7 +2163,14 @@ class SourceLoopService {
         dedupeKey,
         jobKey,
         bossEncryptGeekId,
-        payload: { candidateName, source: 'full_resume_detail' }
+        payload: {
+          candidateName,
+          source: 'full_resume_detail',
+          evidence: greetEvidence,
+          confidence: greetConfidence,
+          preClickText: greetPreClickText,
+          resultText: greetResultText
+        }
       });
     } catch (error) {
       // Non-fatal
@@ -2157,12 +2181,15 @@ class SourceLoopService {
       eventType: 'greet_sent',
       stage: 'source_loop',
       message: `greeted: ${candidateName}`,
-      payload: { bossEncryptGeekId, candidateName, dedupeKey }
+      payload: { bossEncryptGeekId, candidateName, dedupeKey, evidence: greetEvidence, confidence: greetConfidence }
     });
 
     return { greeted: true, alreadyChatting: false };
   }
 
+  // 返回 {confirmed, evidence, resultText} 而非裸布尔:按钮翻成沟通后态是强证据
+  // (state_recheck_button);只看到弹窗不在了是弱证据(state_recheck_detail_closed),
+  // 调用方据此降级置信——弹窗被误点关闭/自行收起时招呼可能根本没发出去。
   async #confirmGreetViaState({ runId, runner, maxAttempts = 4, intervalMs = 1_000 } = {}) {
     const postGreetPattern = /(继续沟通|已沟通|已打招呼|打招呼成功|已发送|沟通中)/;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -2174,12 +2201,14 @@ class SourceLoopService {
         continue;
       }
       if (!state?.ok) continue;
-      if (state.detailOpen === false) return true;
+      if (state.detailOpen === false) {
+        return { confirmed: true, evidence: 'state_recheck_detail_closed', resultText: 'detail_closed' };
+      }
       if (state.currentActionText && postGreetPattern.test(String(state.currentActionText))) {
-        return true;
+        return { confirmed: true, evidence: 'state_recheck_button', resultText: String(state.currentActionText) };
       }
     }
-    return false;
+    return { confirmed: false, evidence: null, resultText: '' };
   }
 
   async #handleQuotaExhausted({ runId, effectiveTargetCount, stats, quotaInfo, runner, jobContext }) {

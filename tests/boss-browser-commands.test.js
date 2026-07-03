@@ -972,7 +972,18 @@ test('clickRecommendGreet returns quota exhausted when top-level entitlement dia
         alreadyChatting: false
       })
     },
-    // 4. 点击后轮询: quotaState 变为 blocked
+    // 4. 反水合竞态双读: 仍是可打招呼态
+    {
+      type: 'string',
+      value: JSON.stringify({
+        ok: true,
+        x: 280,
+        y: 320,
+        buttonText: '打招呼',
+        alreadyChatting: false
+      })
+    },
+    // 5. 点击后轮询: quotaState 变为 blocked
     {
       type: 'string',
       value: JSON.stringify({
@@ -993,7 +1004,8 @@ test('clickRecommendGreet returns quota exhausted when top-level entitlement dia
 
   const result = await clickRecommendGreet({
     cdpClient,
-    targetId: 'target-1'
+    targetId: 'target-1',
+    pollDelay: async () => {}
   });
 
   assert.equal(dispatchCalls.length, 1);
@@ -1228,6 +1240,17 @@ test('clickRecommendGreet no longer reports success when post-click state stays 
         buttonText: '打招呼',
         alreadyChatting: false
       })
+    },
+    // 4. 反水合竞态双读: 仍是可打招呼态
+    {
+      type: 'string',
+      value: JSON.stringify({
+        ok: true,
+        x: 280,
+        y: 320,
+        buttonText: '打招呼',
+        alreadyChatting: false
+      })
     }
   ];
 
@@ -1284,6 +1307,19 @@ test('clickRecommendGreet returns riskBlocked when timeout probe sees safety ver
   const evaluateResponses = [
     { type: 'string', value: JSON.stringify({ href: 'https://www.zhipin.com/web/chat/index', onLogin: false, onSafe: false, onSafeModal: false }) },
     { type: 'string', value: JSON.stringify({ ok: true, blocked: false }) },
+    {
+      type: 'string',
+      value: JSON.stringify({
+        ok: true,
+        x: 280,
+        y: 320,
+        width: 100,
+        height: 40,
+        buttonText: '打招呼',
+        alreadyChatting: false
+      })
+    },
+    // 反水合竞态双读: 仍是可打招呼态
     {
       type: 'string',
       value: JSON.stringify({
@@ -1355,6 +1391,19 @@ test('clickRecommendGreet jitters click coordinates inside the greet button inst
         alreadyChatting: false
       })
     },
+    // 反水合竞态双读: 仍是可打招呼态
+    {
+      type: 'string',
+      value: JSON.stringify({
+        ok: true,
+        x: 280,
+        y: 320,
+        width: 100,
+        height: 40,
+        buttonText: '打招呼',
+        alreadyChatting: false
+      })
+    },
     { type: 'string', value: JSON.stringify({ ok: true, blocked: false }) },
     { type: 'string', value: JSON.stringify({ ok: true, resultText: '已打招呼' }) }
   ];
@@ -1376,6 +1425,106 @@ test('clickRecommendGreet jitters click coordinates inside the greet button inst
   assert.equal(dispatchCalls.length, 1);
   assert.equal(dispatchCalls[0].x, 255);
   assert.equal(dispatchCalls[0].y, 311);
+});
+
+test('clickRecommendGreet skips without clicking when hydration re-read flips button to 继续沟通', async () => {
+  // 反水合竞态回归:详情按钮先渲染「打招呼」,关系数据补水后翻成「继续沟通」。
+  // 首读命中「打招呼」但双读发现已翻转 → 必须按已沟通跳过,绝不能点击后把补水
+  // 翻转当成"本次打招呼成功"(本地多记一笔,BOSS 不扣沟通权益,权益对不上)。
+  const dispatchCalls = [];
+  const evaluateResponses = [
+    // 1. pre-target authState
+    { type: 'string', value: JSON.stringify({ href: 'https://www.zhipin.com/web/chat/index', onLogin: false, onSafe: false, onSafeModal: false }) },
+    // 2. pre-target quotaState
+    { type: 'string', value: JSON.stringify({ ok: true, blocked: false }) },
+    // 3. target expression: 补水前是「打招呼」
+    {
+      type: 'string',
+      value: JSON.stringify({
+        ok: true,
+        x: 280,
+        y: 320,
+        width: 100,
+        height: 40,
+        buttonText: '打招呼',
+        alreadyChatting: false
+      })
+    },
+    // 4. 双读: 已补水翻成「继续沟通」
+    {
+      type: 'string',
+      value: JSON.stringify({
+        ok: true,
+        x: 280,
+        y: 320,
+        width: 100,
+        height: 40,
+        buttonText: '继续沟通',
+        alreadyChatting: true
+      })
+    }
+  ];
+
+  const cdpClient = {
+    evaluate: async () => evaluateResponses.shift(),
+    sendCommand: async () => {},
+    dispatchMouseClick: async (payload) => {
+      dispatchCalls.push(payload);
+    }
+  };
+
+  const result = await clickRecommendGreet({
+    cdpClient,
+    targetId: 'target-1',
+    pollDelay: async () => {}
+  });
+
+  assert.equal(dispatchCalls.length, 0, 'must not click a candidate that hydrated into already-chatting');
+  assert.equal(result.greeted, false);
+  assert.equal(result.alreadyChatting, true);
+  assert.equal(result.preClickText, '打招呼');
+});
+
+test('clickRecommendGreet tags weak detail_closed evidence and passes preClickText through on success', async () => {
+  // 证据分级回归:点击后只观察到"弹窗消失"(detail_closed)是弱证据——误点关闭/页面
+  // 导航也会出现同样现象。必须把 evidence 透传给上层降级置信,不能与按钮翻转混同。
+  const dispatchCalls = [];
+  const evaluateResponses = [
+    { type: 'string', value: JSON.stringify({ href: 'https://www.zhipin.com/web/chat/index', onLogin: false, onSafe: false, onSafeModal: false }) },
+    { type: 'string', value: JSON.stringify({ ok: true, blocked: false }) },
+    // target + 双读: 均为可打招呼态
+    {
+      type: 'string',
+      value: JSON.stringify({ ok: true, x: 280, y: 320, width: 100, height: 40, buttonText: '打招呼', alreadyChatting: false })
+    },
+    {
+      type: 'string',
+      value: JSON.stringify({ ok: true, x: 280, y: 320, width: 100, height: 40, buttonText: '打招呼', alreadyChatting: false })
+    },
+    // 点击后轮询: quota 未拦截
+    { type: 'string', value: JSON.stringify({ ok: true, blocked: false }) },
+    // 结果表达式: 只看到弹窗消失
+    { type: 'string', value: JSON.stringify({ ok: true, resultText: 'detail_closed_after_greet', alreadyChatting: false, evidence: 'detail_closed' }) }
+  ];
+
+  const cdpClient = {
+    evaluate: async () => evaluateResponses.shift(),
+    sendCommand: async () => {},
+    dispatchMouseClick: async (payload) => {
+      dispatchCalls.push(payload);
+    }
+  };
+
+  const result = await clickRecommendGreet({
+    cdpClient,
+    targetId: 'target-1',
+    pollDelay: async () => {}
+  });
+
+  assert.equal(dispatchCalls.length, 1);
+  assert.equal(result.greeted, true);
+  assert.equal(result.evidence, 'detail_closed');
+  assert.equal(result.preClickText, '打招呼');
 });
 
 test('clickRecommendGreetByCoords moves the mouse before dispatching the click', async () => {
