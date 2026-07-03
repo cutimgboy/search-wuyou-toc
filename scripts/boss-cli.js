@@ -188,6 +188,9 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
         jobTypeName: job.jobTypeName || '',
         addressShowText: job.addressShowText || '',
         city: job.locationName || '',
+        viewCount: Number(job.viewCount || 0),
+        concatCount: Number(job.concatCount || 0),
+        interestCount: Number(job.interestCount || 0),
         status: normalizeBossJobStatus(job.jobStatus),
         jobStatus: Number(job.jobStatus), // 透出 BOSS 原始码,便于后续精确扩展/诊断
         encryptJobId: job.encryptId || ''

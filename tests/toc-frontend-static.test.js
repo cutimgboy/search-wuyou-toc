@@ -547,6 +547,16 @@ test('TOC job sync waits for the async run to finish before reading jobs', () =>
   assert.ok(syncSection.indexOf('await waitForTocRun(result.runId)') < syncSection.indexOf('await hydrateJobs()'));
 });
 
+test('TOC jobs page renders BOSS synced exposure stats', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const jobsSection = apiScript.slice(apiScript.indexOf('async function hydrateJobs'), apiScript.indexOf('async function hydrateCandidates'));
+  assert.ok(apiScript.includes('function bossJobStatsLine'));
+  assert.ok(jobsSection.includes('看过我'));
+  assert.ok(jobsSection.includes('沟通过'));
+  assert.ok(jobsSection.includes('感兴趣'));
+  assert.ok(jobsSection.includes('boss_view_count'));
+});
+
 
 test('TOC jobs status filter operates on hydrated rows instead of the initial placeholder', () => {
   const jobs = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/jobs.html'), 'utf8');

@@ -135,6 +135,7 @@ async function ensureBrowserInstances() {
 
 let tocPlanTicker = null;
 let tocInboxWatcher = null;
+let tocJobSyncTicker = null;
 
 async function listActiveLoggedInBossAccountIds() {
   let accountIds = [1];
@@ -213,6 +214,35 @@ function startTocInboxWatcher() {
   console.log(`[toc-inbox-watcher] lightweight badge watcher ${minMs / 1000}-${maxMs / 1000}s`);
 }
 
+function startTocJobSyncTicker() {
+  if (tocJobSyncTicker || !services.tocAutomation?.startJobSync) return;
+  const configured = Number(config.tocJobSyncIntervalMs);
+  if (configured === 0) return;
+  const intervalMs = Math.max(60_000, Number.isFinite(configured) ? configured : 60 * 60_000);
+
+  const tick = async () => {
+    const accountIds = await listActiveLoggedInBossAccountIds();
+    await Promise.all(accountIds.map((accountId) =>
+      services.tocAutomation.startJobSync({ bossAccountId: accountId }).then((result) => {
+        if (result?.busy) {
+          console.log(`[toc-job-sync] skipped account ${accountId}: browser busy`);
+        } else if (result?.runId) {
+          console.log(`[toc-job-sync] started account ${accountId}: run #${result.runId}`);
+        }
+      }).catch((err) => {
+        console.error(`[toc-job-sync] failed (account ${accountId}): ${err.message}`);
+      })
+    ));
+  };
+  const scheduleNext = () => {
+    tocJobSyncTicker = setTimeout(() => {
+      tick().finally(scheduleNext);
+    }, intervalMs);
+  };
+  scheduleNext();
+  console.log(`[toc-job-sync] auto sync every ${Math.round(intervalMs / 60_000)}min`);
+}
+
 
   // schema 初始化是启动硬前提:失败必须高可见地诊断并快速以非零码退出,
   // 绝不降级继续 listen(半成品启动会掩盖"装完打不开"的根因)。
@@ -264,6 +294,7 @@ function startTocInboxWatcher() {
     console.log('[startup] TOC SQLite mode');
     startTocPlanTicker();
     startTocInboxWatcher();
+    startTocJobSyncTicker();
   };
   if (config.host) {
     app.listen(port, config.host, onListening);

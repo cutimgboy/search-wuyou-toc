@@ -863,6 +863,17 @@
     });
   }
 
+  function bossJobStatsLine(job) {
+    const asCount = (value) => {
+      const n = Number(value ?? 0);
+      return Number.isFinite(n) ? n : 0;
+    };
+    const seen = asCount(job.boss_view_count ?? job.bossViewCount);
+    const chatted = asCount(job.boss_communicated_count ?? job.bossCommunicatedCount);
+    const interested = asCount(job.boss_interest_count ?? job.bossInterestCount);
+    return `看过我 <span class="num-strong">${seen}</span> <span class="dot-sep">·</span> 沟通过 <span class="num-strong">${chatted}</span> <span class="dot-sep">·</span> 感兴趣 <span class="num-strong">${interested}</span>`;
+  }
+
   async function hydrateJobs() {
     if (!$('#jobsBody')) return;
     const data = await api('/api/jobs');
@@ -876,7 +887,7 @@
       const bossJobId = job.boss_encrypt_job_id || job.bossEncryptJobId || '';
       return `<tr data-status="${html(jobRowFilterStatus(status))}" data-name="${html(`${job.job_name || ''} ${job.city || ''}`)}" class="${rowClass}">
         <td class="col-check"><label class="checkbox"><input type="checkbox" class="row-check" aria-label="选择 ${html(job.job_name)}" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6 9 17l-5-5"/></svg></span></label></td>
-        <td class="col-title"><div class="job-title-cell"><span class="jt-name">${html(job.job_name || job.job_key)}</span><span class="jt-meta">${html([job.city, job.salary].filter(Boolean).join(' · ') || 'BOSS 职位')}</span><span class="jt-meta jt-progress">累计 <span class="num-strong">${Number(job.greeted_count || 0)}</span> 打招呼 <span class="dot-sep">·</span> <span class="num-strong">${Number(job.resume_downloaded_count || 0)}</span> 简历</span></div></td>
+        <td class="col-title"><div class="job-title-cell"><span class="jt-name">${html(job.job_name || job.job_key)}</span><span class="jt-meta">${html([job.city, job.salary].filter(Boolean).join(' · ') || 'BOSS 职位')}</span><span class="jt-meta jt-progress">BOSS ${bossJobStatsLine(job)}</span><span class="jt-meta jt-progress">累计 <span class="num-strong">${Number(job.greeted_count || 0)}</span> 打招呼 <span class="dot-sep">·</span> <span class="num-strong">${Number(job.resume_downloaded_count || 0)}</span> 简历</span></div></td>
         <td><span class="badge ${badgeClass(job.status || 'open')}"><span class="dot"></span>${html(statusLabel(job.status || 'open'))}</span></td>
         <td class="col-switch"><span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" ${!closed && !paused ? 'checked' : ''} ${closed ? 'disabled' : ''} aria-label="${html(job.job_name)} 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label><span class="sleep-hint">${closed ? '已下线' : paused ? '寻源已暂停' : '未开启'}</span></span></td>
         <td class="cell-actions"><div class="row-tools"><button class="btn btn-sm btn-secondary" type="button" title="查看职位 JD、同步信息和寻源进展" data-toc-job-detail="${html(bossJobId)}" data-job-key="${html(job.job_key || '')}">查看详情</button><button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-toc-config-job="${html(bossJobId)}" data-job-name="${html(job.job_name || job.job_key || '职位')}">配置寻源</button><a class="btn btn-sm btn-secondary" href="candidates.html?jobKey=${encodeURIComponent(job.job_key || '')}">查看候选人</a></div></td>
@@ -1024,7 +1035,7 @@
         : '<span class="job-detail-note">未设置关键词标签</span>';
 
       // 侧栏:同步来源
-      const src = { '来源': 'BOSS 职位详情', '发布状态': statusLabel(status), '更新时间': job.last_synced_at ? formatDate(job.last_synced_at) : '—' };
+      const src = { '来源': 'BOSS 职位详情', '发布状态': statusLabel(status), '看过我': job.boss_view_count ?? 0, '沟通过': job.boss_communicated_count ?? 0, '感兴趣': job.boss_interest_count ?? 0, '更新时间': job.last_synced_at ? formatDate(job.last_synced_at) : '—' };
       const srcEl = $('#jobDetailSource');
       if (srcEl) srcEl.innerHTML = Object.keys(src).map((k) => `<div class="src-item"><dt>${html(k)}</dt><dd>${html(src[k])}</dd></div>`).join('');
 

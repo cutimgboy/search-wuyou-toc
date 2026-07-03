@@ -340,6 +340,7 @@ class JobService {
           when j.followup_image is null then null
           else json_remove(j.followup_image, '$.storedPath', '$.search.storedPath', '$.inbound.storedPath')
         end as followup_image,
+        j.sync_metadata,
         j.last_synced_at,
         count(jc.id) as candidate_count,
         sum(case when jc.lifecycle_status = 'greeted' then 1 else 0 end) as greeted_count,
@@ -596,13 +597,33 @@ const SQLITE_JOB_UPDATE_FIELDS = new Set([
 ]);
 
 function normalizeSqliteJobCounts(row) {
+  const metadata = parseJsonObject(row.sync_metadata);
   return {
     ...row,
     candidate_count: Number(row.candidate_count || 0),
     greeted_count: Number(row.greeted_count || 0),
     responded_count: Number(row.responded_count || 0),
-    resume_downloaded_count: Number(row.resume_downloaded_count || 0)
+    resume_downloaded_count: Number(row.resume_downloaded_count || 0),
+    boss_view_count: toCount(metadata.viewCount),
+    boss_communicated_count: toCount(metadata.concatCount),
+    boss_interest_count: toCount(metadata.interestCount)
   };
+}
+
+function toCount(value) {
+  const n = Number(value || 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function parseJsonObject(value) {
+  if (!value) return {};
+  if (typeof value === 'object') return value;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
 }
 
 function resolveJobKey(job) {

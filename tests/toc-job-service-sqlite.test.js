@@ -41,7 +41,7 @@ test('JobService upsertJobsBatch writes BOSS jobs into toC SQLite', async () => 
           city: '上海',
           salary: '20-35K',
           jdText: '负责招聘系统开发',
-          metadata: { source: 'boss-cli' }
+          metadata: { source: 'boss-cli', viewCount: 12, concatCount: 5, interestCount: 2 }
         }
       ]
     });
@@ -56,6 +56,9 @@ test('JobService upsertJobsBatch writes BOSS jobs into toC SQLite', async () => 
     assert.equal(jobs[0].boss_encrypt_job_id, 'job-a');
     assert.equal(jobs[0].candidate_count, 0);
     assert.equal(jobs[0].responded_count, 0);
+    assert.equal(jobs[0].boss_view_count, 12);
+    assert.equal(jobs[0].boss_communicated_count, 5);
+    assert.equal(jobs[0].boss_interest_count, 2);
   });
 });
 

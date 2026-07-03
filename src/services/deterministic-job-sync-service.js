@@ -83,6 +83,9 @@ class DeterministicJobSyncService {
           degree: job.degreeName || '',
           brandName: job.brandName || '',
           salaryMonth: job.salaryMonth || null,
+          viewCount: Number(job.viewCount || 0),
+          concatCount: Number(job.concatCount || 0),
+          interestCount: Number(job.interestCount || 0),
           detailRaw: detailJob
         }
       });

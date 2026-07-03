@@ -9,7 +9,8 @@
 // 覆盖,所以这里走原生 http 模块,自己重新拼一个 fetch-like 返回值。
 
 const http = require('node:http');
-const { WebSocket: WsWebSocket } = require('ws');
+const WsModule = require('ws');
+const WsWebSocket = WsModule.WebSocket || WsModule;
 
 function cdpFetch(input, init = {}) {
   const url = typeof input === 'string' ? new URL(input) : new URL(input.url || input);

@@ -1266,7 +1266,7 @@ test('DeterministicJobSyncService syncs jobs through boss cli and upserts batch'
       async listJobs() {
         return {
           jobs: [
-            { encryptJobId: 'enc-job-1', jobName: '健康顾问', city: '重庆', salary: '8-10K·14薪', salaryMonth: 14, degreeName: '本科', experienceName: '3-5年', status: 'online' }
+            { encryptJobId: 'enc-job-1', jobName: '健康顾问', city: '重庆', salary: '8-10K·14薪', salaryMonth: 14, degreeName: '本科', experienceName: '3-5年', status: 'online', viewCount: 1388, concatCount: 357, interestCount: 3 }
           ]
         };
       },
@@ -1296,6 +1296,9 @@ test('DeterministicJobSyncService syncs jobs through boss cli and upserts batch'
   assert.equal(syncedPayloads[0].jobs[0].salary, '8-10K·14薪');
   assert.equal(syncedPayloads[0].jobs[0].metadata.degree, '本科');
   assert.equal(syncedPayloads[0].jobs[0].metadata.experience, '3-5年');
+  assert.equal(syncedPayloads[0].jobs[0].metadata.viewCount, 1388);
+  assert.equal(syncedPayloads[0].jobs[0].metadata.concatCount, 357);
+  assert.equal(syncedPayloads[0].jobs[0].metadata.interestCount, 3);
   assert.equal(syncedPayloads[0].markMissingOffline, true);
   assert.equal(recordedEvents.some((event) => event.eventType === 'boss_cli_command_succeeded'), true);
 });
