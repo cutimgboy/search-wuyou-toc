@@ -4292,9 +4292,10 @@ test('FollowupLoopService 复聊阶段 C 层命中 → markCandidateUnfit chat_d
   assert.equal(skipEvents[0].payload.layer, 'C');
 });
 
-test('FollowupLoopService #executeResumeDownload C 层命中 → 不下载简历，markCandidateUnfit + guard 标记', async () => {
-  // 进入 #processOneThread → attachmentState.present=true → 走 #executeResumeDownload；
-  // 简历面板里 "应届生" 命中 C 层 → 应当短路，不应触发 resumeDownload。
+test('FollowupLoopService #executeResumeDownload C 层命中 → 先下载落库再 markCandidateUnfit(先存后判,不丢已到手简历)', async () => {
+  // 先存后判:attachmentState.present=true → 已到手的简历必须先下载落库,C 层("应届生")
+  // 淘汰推迟到下载之后(Step 7b)执行。旧实现在下载前短路 return、把已同意接收的简历丢了
+  // (胡庆峰案例),现已修复为「先存后判」。
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
       { name: '张三', dataId: '999-0', index: 0, hasUnread: true }
@@ -4346,9 +4347,14 @@ test('FollowupLoopService #executeResumeDownload C 层命中 → 不下载简历
   assert.equal(result.ok, true);
   assert.equal(result.stats.skippedByResumeStage, 1);
 
-  // 关键断言：resumeDownload 不应被调用，因为 C 命中后已经短路
+  // 关键断言（先存后判）：已到手的简历必须先下载落库，再执行 C 层淘汰
   const downloadCalls = bossCliRunner.calls.filter((c) => c.command === 'resumeDownload');
-  assert.equal(downloadCalls.length, 0, 'C 命中后不应下载简历');
+  assert.equal(downloadCalls.length, 1, '已同意接收的简历必须先下载落库(先存后判)');
+  // 附件应有 downloaded 记录（落库确实发生，而非在下载前被短路丢弃）
+  assert.ok(
+    agentService.attachments.some((a) => a.status === 'downloaded'),
+    '简历下载后应记录 downloaded attachment'
+  );
 
   // markCandidateUnfit 应被调用一次（chat_dialog context）
   const unfitCalls = bossCliRunner.calls.filter((c) => c.command === 'markCandidateUnfit');
@@ -4364,6 +4370,265 @@ test('FollowupLoopService #executeResumeDownload C 层命中 → 不下载简历
   const skipEvents = agentService.events.filter((e) => e.eventType === 'followup_resume_stage_skipped');
   assert.equal(skipEvents.length, 1);
   assert.equal(skipEvents[0].payload.layer, 'C');
+});
+
+test('先存后判:C 层命中 unfit 后主流程立即 return,不再给刚点不合适的候选人发跟进消息(回归防护)', async () => {
+  // 评审 probe 实证的最重回归:C/D 判定移进 #executeResumeDownload 后,若不把 unfit 信号回传给
+  // #processOneThread,主流程会在「点了不合适」之后继续 Step 10 LLM 回复 / Step 11 发送。这里把
+  // LLM 配成想回复,断言 sendChatMessage 绝不被调用。
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [{ name: '张三', dataId: '999-0', index: 0, hasUnread: true }],
+    attachmentStates: { '999-0': { ok: true, present: true, buttonEnabled: true, buttonDisabled: false } },
+    resumePanels: {
+      '999-0': {
+        ok: true,
+        resume: {
+          name: '张三', gender: '男', age: '28岁', experience: '4年', degree: '本科', activeTime: '本周活跃',
+          workHistory: ['2024 某公司 应届生实习'], education: ['2020-2024 某大学 计算机 本科'],
+          jobChatting: '面点师傅', expect: '重庆 5-10K'
+        }
+      }
+    },
+    messageResults: { '999-0': { ok: true, messages: [{ from: '张三', type: 'text', text: '你好', time: '10:00' }] } }
+  });
+  const agentService = createMockAgentService();
+  agentService.getJobAutomationContext = async () => ({
+    jobName: '面点师傅（B0038011）', bossEncryptJobId: 'enc-job-1', city: '重庆', salary: '8-10K',
+    jdText: '负责门店面点制作。', customRequirement: null, recommendFilters: null,
+    resumeKeywordFilters: { exclude_resume_text_keywords: ['应届生'] }
+  });
+  // LLM 想回复 —— 若主流程没在 unfit 后 return,就会真的把消息发出去
+  const llmEvaluator = createMockLlmEvaluator([{ action: 'reply', replyText: '在吗,聊一下岗位?', reason: 'x' }]);
+  const service = new FollowupLoopService({ bossCliRunner, agentService, llmEvaluator, threadDelayMin: 0, threadDelayMax: 0 });
+
+  const result = await service.run({ runId: 5006, jobKey: '面点师傅（B0038011）_rd_c' });
+
+  assert.equal(result.ok, true);
+  // 先存:简历已下载落库
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'resumeDownload').length, 1, '已同意接收的简历必先下载');
+  // 判:已点不合适
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'markCandidateUnfit').length, 1);
+  // 关键回归断言:不合适之后绝不再发任何消息
+  assert.equal(
+    bossCliRunner.calls.filter((c) => c.command === 'sendChatMessage').length,
+    0,
+    '被判不合适的候选人不得再收到跟进消息'
+  );
+});
+
+test('先存后判:附件 present 但下载按钮不可用(buttonEnabled=false)→ C/D 仍在 Step 5b 内联判并点不合适(回归防护)', async () => {
+  // Step 5b 豁免条件收紧为「present && buttonEnabled && 下载模式」后:present 但按钮 disabled 的
+  // 候选人不再在 Step 5b(豁免)与 Step 7b(不下载到不了)两头落空 —— 当场判 C/D、当场淘汰。
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [{ name: '张三', dataId: '999-0', index: 0, hasUnread: true }],
+    attachmentStates: { '999-0': { ok: true, present: true, buttonEnabled: false, buttonDisabled: true } },
+    resumePanels: {
+      '999-0': {
+        ok: true,
+        resume: {
+          name: '张三', gender: '男', age: '28岁', experience: '4年', degree: '本科', activeTime: '本周活跃',
+          workHistory: ['2024 某公司 应届生实习'], education: ['2020-2024 某大学 计算机 本科'],
+          jobChatting: '面点师傅', expect: '重庆 5-10K'
+        }
+      }
+    },
+    messageResults: { '999-0': { ok: true, messages: [{ from: '张三', type: 'text', text: '你好', time: '10:00' }] } }
+  });
+  const agentService = createMockAgentService();
+  agentService.getJobAutomationContext = async () => ({
+    jobName: '面点师傅（B0038011）', bossEncryptJobId: 'enc-job-1', city: '重庆', salary: '8-10K',
+    jdText: '负责门店面点制作。', customRequirement: null, recommendFilters: null,
+    resumeKeywordFilters: { exclude_resume_text_keywords: ['应届生'] }
+  });
+  const service = new FollowupLoopService({ bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(), threadDelayMin: 0, threadDelayMax: 0 });
+
+  const result = await service.run({ runId: 5007, jobKey: '面点师傅（B0038011）_rd_c' });
+
+  assert.equal(result.ok, true);
+  // 按钮不可用 → 不下载
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'resumeDownload').length, 0, '按钮不可用不应下载');
+  // 但 C/D 仍在 Step 5b 内联判并点不合适(不因 present 被整体豁免)
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'markCandidateUnfit').length, 1, 'present 但不可下载仍要判 C/D');
+  assert.equal(agentService.guardUnsuitableCalls.length, 1);
+});
+
+test('inbox_drain unknown-job:collected 但号码藏在「查看电话」按钮后(value 空)→ 用 inspectExchangedContactValue 补取并落 people', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [{ name: '词蒽', dataId: '999-0', index: 0, hasUnread: true, encryptUid: 'uid-cien2' }]
+  });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return {
+      ok: true,
+      threads: [{ index: 0, encryptUid: 'uid-cien2', uniqueId: '999-0', name: '词蒽', jobName: '未同步的岗位', encryptJobId: 'enc-unsynced', lastTs: 1700000000000, unreadCount: 1 }]
+    };
+  };
+  bossCliRunner.scrollChatListToUid = async () => ({ ok: true });
+  // collected=true 但 value 为空(号码在「查看电话」按钮后未渲染进卡片)
+  bossCliRunner.inspectContactExchangeState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectContactExchangeState', ...opts });
+    return { ok: true, phone: { found: true, collected: true, value: '' }, wechat: { found: false, collected: false, value: '' } };
+  };
+  // 补取接口给出真实号码
+  bossCliRunner.inspectExchangedContactValue = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectExchangedContactValue', ...opts });
+    return { ok: true, value: '13700000000' };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  const result = await service.run({
+    runId: 1502, jobKey: 'owner_job_key', mode: 'inbox_drain',
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
+
+  assert.equal(result.ok, true);
+  // 补取接口被调用(collected 但 value 空时的兜底)
+  assert.ok(
+    bossCliRunner.calls.some((c) => c.command === 'inspectExchangedContactValue'),
+    'collected 但 value 空时应调 inspectExchangedContactValue 补取'
+  );
+  // 号码经补取后落 people
+  assert.equal(agentService.contactUpdates.length, 1);
+  assert.equal(agentService.contactUpdates[0].phone, '13700000000');
+});
+
+// 命中 C 层的简历面板(含「应届生」关键词)—— 供先存后判各路径复用
+function cHitResumePanel() {
+  return {
+    ok: true,
+    resume: {
+      name: '张三', gender: '男', age: '28岁', experience: '4年', degree: '本科', activeTime: '本周活跃',
+      workHistory: ['2024 某公司 应届生实习'], education: ['2020-2024 某大学 计算机 本科'],
+      jobChatting: '面点师傅', expect: '重庆 5-10K'
+    }
+  };
+}
+function cHitJobContext() {
+  return {
+    jobName: '面点师傅（B0038011）', bossEncryptJobId: 'enc-job-1', city: '重庆', salary: '8-10K',
+    jdText: '负责门店面点制作。', customRequirement: null, recommendFilters: null,
+    resumeKeywordFilters: { exclude_resume_text_keywords: ['应届生'] }
+  };
+}
+
+test('先存后判:下载失败(不完整)时 C/D 仍照判 —— 硬伤候选人不因下载失败而漏淘汰(回归防护)', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [{ name: '张三', dataId: '999-0', index: 0, hasUnread: true }],
+    attachmentStates: { '999-0': { ok: true, present: true, buttonEnabled: true, buttonDisabled: false } },
+    resumePanels: { '999-0': cHitResumePanel() },
+    messageResults: { '999-0': { ok: true, messages: [{ from: '张三', type: 'text', text: '你好', time: '10:00' }] } },
+    downloadResults: { 5008: { ok: false } } // 下载不完整
+  });
+  const agentService = createMockAgentService();
+  agentService.getJobAutomationContext = async () => cHitJobContext();
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'reply', replyText: '在吗?', reason: 'x' }]),
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 5008, jobKey: '面点师傅（B0038011）_rd_c' });
+
+  assert.equal(result.ok, true);
+  // present + buttonEnabled → 下载被尝试
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'resumeDownload').length, 1);
+  // 下载失败,但 C/D 仍判并点不合适(不因下载失败漏淘汰)
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'markCandidateUnfit').length, 1, '下载失败也要判 C/D');
+  // 失败 → 无 downloaded action;unfit → 不发跟进消息
+  assert.equal(agentService.actions.filter((a) => a.actionType === 'resume_downloaded').length, 0);
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'sendChatMessage').length, 0);
+});
+
+test('先存后判:附件已下载过(幂等命中)时 C/D 仍照判 —— 不因跳过下载而漏淘汰(回归防护)', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [{ name: '张三', dataId: '999-0', index: 0, hasUnread: true }],
+    attachmentStates: { '999-0': { ok: true, present: true, buttonEnabled: true, buttonDisabled: false } },
+    resumePanels: { '999-0': cHitResumePanel() },
+    messageResults: { '999-0': { ok: true, messages: [{ from: '张三', type: 'text', text: '你好', time: '10:00' }] } }
+  });
+  const agentService = createMockAgentService();
+  agentService.hasDownloadedAttachment = async () => true; // 幂等命中
+  agentService.getJobAutomationContext = async () => cHitJobContext();
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'reply', replyText: '在吗?', reason: 'x' }]),
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 5009, jobKey: '面点师傅（B0038011）_rd_c' });
+
+  assert.equal(result.ok, true);
+  // 幂等命中 → 不重复抓 PDF
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'resumeDownload').length, 0, '已下载不重复抓');
+  // 但 C/D 仍判并点不合适
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'markCandidateUnfit').length, 1, '幂等命中仍要判 C/D');
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'sendChatMessage').length, 0);
+});
+
+test('先存后判:inspectAttachmentState 探测失败但已同意接收(attachmentAppeared)→ 兜底当 present、仍下载(缺口①)', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [{ name: '张三', dataId: '999-0', index: 0, hasUnread: true }],
+    // consent pending → acceptResumeConsent 返回 attachmentAppeared:true
+    consentStateMap: { '999-0': { ok: true, consentPending: true, source: 'notice_bar' } },
+    resumePanels: { '999-0': { ok: true, resume: { name: '张三', gender: '男', age: '28岁', experience: '4年', degree: '本科', activeTime: '本周活跃', workHistory: ['2021-2024 某公司 面点师'], education: ['2018-2021 某职校 烹饪'], jobChatting: '面点师傅', expect: '重庆 5-10K' } } },
+    messageResults: { '999-0': { ok: true, messages: [{ from: '张三', type: 'text', text: '你好', time: '10:00' }] } }
+  });
+  // inspectAttachmentState 探测失败:present:false —— 若无兜底,已同意接收的简历会漏下载
+  bossCliRunner.inspectAttachmentState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectAttachmentState', ...opts });
+    return { ok: true, present: false, buttonEnabled: false, fileName: '' };
+  };
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 5010, jobKey: '面点师傅（B0038011）_rd' });
+
+  assert.equal(result.ok, true);
+  // consent accepted → attachmentAppeared=true → 兜底当 present → 仍触发下载(不因一次探测失败漏简历)
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'resumeDownload').length, 1, 'consent appeared 应兜底触发下载');
+});
+
+test('inbox_drain unknown-job:recordPersonContact 返回 person_not_found → 记 not_landed 事件、不谎报 persisted', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [{ name: '词蒽', dataId: '999-0', index: 0, hasUnread: true, encryptUid: 'uid-cien3' }]
+  });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return {
+      ok: true,
+      threads: [{ index: 0, encryptUid: 'uid-cien3', uniqueId: '999-0', name: '词蒽', jobName: '未同步的岗位', encryptJobId: 'enc-unsynced', lastTs: 1700000000000, unreadCount: 1 }]
+    };
+  };
+  bossCliRunner.scrollChatListToUid = async () => ({ ok: true });
+  bossCliRunner.inspectContactExchangeState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectContactExchangeState', ...opts });
+    return { ok: true, phone: { found: true, collected: true, value: '13700000000' }, wechat: { found: false, collected: false, value: '' } };
+  };
+  const agentService = createMockAgentService();
+  // people 里没有这个 geek → 纯 UPDATE 影响 0 行 → person_not_found
+  agentService.recordPersonContact = async () => ({ ok: false, reason: 'person_not_found' });
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  const result = await service.run({
+    runId: 1503, jobKey: 'owner_job_key', mode: 'inbox_drain',
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
+
+  assert.equal(result.ok, true);
+  // 号码读到但没真正落库(people 无行)→ 记 not_landed,不谎报 persisted
+  assert.equal(agentService.events.filter((e) => e.eventType === 'inbox_drain_unknown_job_contact_not_landed').length, 1, '未落库应记 not_landed');
+  assert.equal(agentService.events.filter((e) => e.eventType === 'inbox_drain_unknown_job_contact_persisted').length, 0, '未落库不得谎报 persisted');
 });
 
 test('FollowupLoopService 回复规则注入 prompt,LLM 返回 noReplyNeeded 时直接跳过候选人', async () => {

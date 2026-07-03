@@ -210,6 +210,8 @@ class CandidateService {
 
     values.push(bossAccountId);
     conditions.push(`j.boss_account_id = $${values.length}`);
+    // 先存后判会保留不合适候选人的本地简历留档；批量下载这个 PII 出口仍需按 guard_status 排除。
+    conditions.push(`jc.guard_status <> 'unsuitable'`);
 
     const orderCase = candidateIds
       .map((candidateId, index) => `when ${Number(candidateId)} then ${index}`)

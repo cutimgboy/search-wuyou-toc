@@ -654,9 +654,8 @@ class FollowupLoopService {
       };
 
       // inbox_drain 模式按 thread.encryptJobId 路由到正确 jobKey/jobContext。
-      // 未知 encryptJobId 必须先保留 candidate_sighting,默认不再裸点开清红点:
-      // 当前 BOSS 点击会立即清 unread,如果后续无法归档,线索会只剩日志。未知岗位
-      // 交给 sync/reconcile 或显式人工处理,避免为了清 badge 牺牲候选人线索。
+      // 未知 encryptJobId 先保留 candidate_sighting，再点开清红点；若能读到已交换联系方式，
+      // 仅按 bossEncryptGeekId 落 people，不写 job_candidates / 不回复，避免错误 jobContext 污染数据。
       let effectiveJobKey = jobKey;
       let effectiveJobContext = jobContext;
       // 寻源定制:drain 跨 job,interactionTypes 必须按 thread 落到的 job 走自己的
@@ -672,6 +671,14 @@ class FollowupLoopService {
           processedUids.add(threadUid);
           const clearResult = await this.#clickInboxDrainUnknownJob(runId, processThread, runner, stats);
           stats.processed += 1;
+          if (clearResult.clicked) {
+            await this.#persistContactForUnknownJobThread({
+              runId,
+              encryptUid: processThread.encryptUid || '',
+              candidateName: processThread.name || '',
+              runner
+            });
+          }
           await this.#recordInboxDrainUnknownJob(runId, processThread, {
             preQueue: false,
             clickedToClearRedDot: clearResult.clicked,
@@ -1048,6 +1055,9 @@ class FollowupLoopService {
     } catch (error) {
       attachmentState = { present: false, buttonEnabled: false, fileName: '' };
     }
+    if (!attachmentState?.present && consentResult?.attachmentAppeared) {
+      attachmentState = { present: true, buttonEnabled: true, fileName: attachmentState?.fileName || '' };
+    }
 
     // Step 3: Read messages from right panel + sync to DB
     let messages;
@@ -1221,8 +1231,12 @@ class FollowupLoopService {
       return;
     }
 
-    // Step 5b: C/D 层 —— 只在 resumePanel 有简历内容时跑;命中即 markGuardUnsuitable + 点不合适
-    {
+    // Step 5b: C/D 层 —— 只在 resumePanel 有简历内容时跑;命中即 markGuardUnsuitable + 点不合适。
+    // 若本轮确认会下载简历，则推迟到 #executeResumeDownload 内部，做到先下载留档、再判不合适。
+    const willDownloadAndReviewAfter = attachmentState?.present
+      && attachmentState?.buttonEnabled
+      && (mode === 'download' || mode === 'followup' || mode === 'inbox_drain');
+    if (!willDownloadAndReviewAfter) {
       const skipped = await this.#applyResumeStageFilters({
         runId,
         jobKey,
@@ -1316,7 +1330,7 @@ class FollowupLoopService {
     if (attachmentState.present && attachmentState.buttonEnabled
         && (mode === 'download' || mode === 'followup' || mode === 'inbox_drain')) {
       stats.attachmentFound += 1;
-      await this.#executeResumeDownload({
+      const resumeUnfit = await this.#executeResumeDownload({
         runId,
         jobKey,
         jobContext,
@@ -1328,6 +1342,9 @@ class FollowupLoopService {
         stats,
         runner
       });
+      if (resumeUnfit) {
+        return;
+      }
     } else if (attachmentState.present && attachmentState.buttonEnabled && mode === 'chat') {
       // 调试模式只记不下
       stats.attachmentFound += 1;
@@ -2530,6 +2547,76 @@ class FollowupLoopService {
     }
   }
 
+  // unknown-encryptJobId 的 drain thread 专用:只把已交换到的手机号/微信按
+  // bossEncryptGeekId 落 people 表(recordPersonContact 不需要 jobKey/candidateId)。
+  // 不写 candidate_actions、不推 Portal —— 那些是 job 维度动作,job 未知时不做,
+  // 避免 :649 注释所述的「用错 jobContext 污染数据」。纯尽力而为,任何失败都吞掉。
+  async #persistContactForUnknownJobThread({ runId, encryptUid, candidateName, runner }) {
+    if (!encryptUid) return;
+    if (typeof this.agentService.recordPersonContact !== 'function') return;
+
+    let exchangeState = null;
+    try {
+      exchangeState = await runner.inspectContactExchangeState({ runId });
+    } catch (_) {
+      return;
+    }
+
+    let phoneValue = exchangeState?.phone?.collected
+      ? normalizeContactValue(exchangeState.phone.value, 'phone')
+      : '';
+    let wechatValue = exchangeState?.wechat?.collected
+      ? normalizeContactValue(exchangeState.wechat.value, 'wechat')
+      : '';
+    // collected=true 但号码没直接渲染在会话卡里(藏在「查看电话 / 查看微信」按钮后)时 value 为空
+    // —— 用 #fetchExchangedContactValue 补取(纯读值,不写 candidate_actions / 不推 Portal / 不碰 job)。
+    // 这正是词蒽型「已交换但号码不在当前卡片」的场景,不补取就仍会静默漏号。
+    if (exchangeState?.phone?.collected && !phoneValue) {
+      phoneValue = await this.#fetchExchangedContactValue({ runId, contactType: 'phone', runner });
+    }
+    if (exchangeState?.wechat?.collected && !wechatValue) {
+      wechatValue = await this.#fetchExchangedContactValue({ runId, contactType: 'wechat', runner });
+    }
+    if (!phoneValue && !wechatValue) return;
+
+    try {
+      const persistResult = await this.agentService.recordPersonContact({
+        bossEncryptGeekId: encryptUid,
+        phone: phoneValue || undefined,
+        wechat: wechatValue || undefined,
+        occurredAt: new Date().toISOString(),
+        runId,
+        bossAccountId: this.runBossAccountById.get(Number(runId)) ?? null
+      });
+      // recordPersonContact 是纯 UPDATE:people 里还没有这个 geek(unknown-job 从未建档)时会
+      // person_not_found、号码没真正落库。别在这种情况谎报 persisted 成功,改记一条可排查的事件。
+      if (persistResult && persistResult.ok === false) {
+        await this.#recordEvent(runId, {
+          eventId: `followup-loop-unknown-job-contact-nolanding:${runId}:${encryptUid}`,
+          eventType: 'inbox_drain_unknown_job_contact_not_landed',
+          stage: 'followup_loop',
+          message: `exchanged contact read but not landed (${persistResult?.reason || 'person_missing'}) for ${candidateName || encryptUid}`,
+          payload: { encryptUid, candidateName, reason: persistResult?.reason || 'person_not_found' }
+        });
+        return;
+      }
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-unknown-job-contact:${runId}:${encryptUid}`,
+        eventType: 'inbox_drain_unknown_job_contact_persisted',
+        stage: 'followup_loop',
+        message: `persisted exchanged contact for unknown-job thread ${candidateName || encryptUid}`,
+        payload: {
+          encryptUid,
+          candidateName,
+          hasPhone: Boolean(phoneValue),
+          hasWechat: Boolean(wechatValue)
+        }
+      });
+    } catch (_) {
+      // Non-fatal: contact persistence for unknown-job thread is best-effort.
+    }
+  }
+
   async #persistExchangedContacts({
     runId,
     jobKey,
@@ -3346,32 +3433,166 @@ class FollowupLoopService {
 
   async #executeResumeDownload({ runId, jobKey, jobContext = null, encryptUid, sourceChannelId = '', resumePanel = null, candidateName, candidateId, stats, runner }) {
 
-    // 已经下载过的简历不再重复抓取。BOSS 沟通页会长期保留附件按钮；
-    // inbox_drain 每次消红点都会再次看到 attachmentState.present=true，
-    // 所以必须用 DB 里的 downloaded attachment 状态做幂等闸门，而不是只看 UI。
+    // 返回 true = 该候选人被 C/D 判为不合适、已点「不合适」,调用方应 return 停止一切后续触达;
+    // 返回 false = 未被淘汰,调用方继续正常流程。
+    //
+    // 结构原则(评审修正后):C/D 4 层淘汰对「已下载 / 本轮新下载成功 / 本轮下载失败」三条路径
+    // 都恰好各判一次 —— 淘汰不再耦合到「下载成功」这个前提。已下载走幂等闸不重复抓 PDF,但仍复判
+    // C/D(在线简历硬伤可能这一轮才出现);下载失败也不提前 return,仍复判 C/D 再交给调用方。
+
+    // 幂等闸:DB 里已有 downloaded attachment 就不重复抓 PDF(inbox_drain 每次消红点都会再看到
+    // attachmentState.present=true),但**不** return —— 继续往下跑一次 C/D。
+    let alreadyDownloaded = false;
     try {
       if (typeof this.agentService.hasDownloadedAttachment === 'function') {
-        const alreadyDownloaded = await this.agentService.hasDownloadedAttachment(encryptUid, jobKey, { runId });
-        if (alreadyDownloaded) {
-          await this.#recordEvent(runId, {
-            eventId: `followup-loop-download-skipped-existing:${runId}:${encryptUid}`,
-            eventType: 'resume_download_skipped',
-            stage: 'followup_loop',
-            message: `resume already downloaded for ${candidateName}`,
-            payload: { encryptUid, candidateName, jobKey, reason: 'already_downloaded' }
-          });
-          return;
-        }
+        alreadyDownloaded = Boolean(await this.agentService.hasDownloadedAttachment(encryptUid, jobKey, { runId }));
       }
     } catch (_) {
-      // Fail open: 去重探测失败时沿用旧下载路径，避免漏收新简历。
+      // Fail open: 去重探测失败时当作没下过,照常走下载路径,避免漏收新简历。
+      alreadyDownloaded = false;
+    }
+    if (alreadyDownloaded) {
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-download-skipped-existing:${runId}:${encryptUid}`,
+        eventType: 'resume_download_skipped',
+        stage: 'followup_loop',
+        message: `resume already downloaded for ${candidateName}`,
+        payload: { encryptUid, candidateName, jobKey, reason: 'already_downloaded' }
+      });
     }
 
-    // Step 0: 4 层筛选 C/D —— 简历到手是 PRD §6.3.2 明确要求的执行点。
-    // 调用方（#processOneThread / #processRechatThread）在 attachmentState.present 命中后直接走过来，
-    // 那条路径之前 didn't pass through Step 7b 的 chat 对话框 C/D；这里补上 ——
-    // 命中 unsuit 立即清出去，省掉 PDF 下载 + 后续上传，并标 guard_status='unsuitable'。
-    // 用 chat_dialog 作为 unfitContext —— 此时聊天面板是打开状态，.btn-quxiao 在右上角更多菜单里。
+    const fileName = `${candidateName}_${encryptUid}.pdf`;
+    const resumeDateKey = localDateKey();
+    let downloadResult = null;
+    let downloadedThisCall = false;
+
+    if (!alreadyDownloaded) {
+      // Step 1: Get preview metadata(失败不 return,记录后 fall through 到 C/D)
+      let previewMeta = null;
+      let previewOk = true;
+      try {
+        previewMeta = await runner.getResumePreviewMeta({ runId });
+      } catch (error) {
+        previewOk = false;
+        stats.errors += 1;
+        await this.#recordEvent(runId, {
+          eventId: `followup-loop-preview-error:${runId}:${encryptUid}`,
+          eventType: 'followup_loop_error',
+          stage: 'followup_loop',
+          message: `resume preview meta failed: ${error.message}`,
+          payload: { error: error.message, encryptUid }
+        });
+      }
+
+      if (previewOk) {
+        const bossAttachmentId = previewMeta?.encryptResumeId || previewMeta?.encryptGeekId || null;
+        // 按日期/岗位分文件夹:resumes/<YYYY-MM-DD>/<jobKey>/<file>,方便按天按岗位翻找。
+        const outputPath = path.join(this.resumesRoot, resumeDateKey, jobKey, fileName);
+
+        // Step 2: Record attachment discovered
+        try {
+          await this.agentService.recordAttachment({
+            runId,
+            candidateId,
+            eventId: `followup-loop-att-discovered:${runId}:${encryptUid}`,
+            occurredAt: new Date().toISOString(),
+            jobKey,
+            bossEncryptGeekId: encryptUid,
+            bossAttachmentId,
+            status: 'discovered'
+          });
+        } catch (error) {
+          // Non-fatal
+        }
+
+        // Step 3: Download the PDF(失败不 return,记录后 fall through)
+        try {
+          downloadResult = await runner.resumeDownload({ runId, outputPath });
+        } catch (error) {
+          stats.errors += 1;
+          await this.#recordEvent(runId, {
+            eventId: `followup-loop-download-error:${runId}:${encryptUid}`,
+            eventType: 'followup_loop_error',
+            stage: 'followup_loop',
+            message: `resume download failed: ${error.message}`,
+            payload: { error: error.message, encryptUid }
+          });
+          downloadResult = null;
+        }
+
+        if (downloadResult?.ok && downloadResult?.fileName) {
+          // Step 5: Record attachment downloaded
+          try {
+            await this.agentService.recordAttachment({
+              runId,
+              candidateId,
+              eventId: `followup-loop-att-downloaded:${runId}:${encryptUid}`,
+              occurredAt: new Date().toISOString(),
+              jobKey,
+              bossEncryptGeekId: encryptUid,
+              bossAttachmentId,
+              fileName: downloadResult?.fileName || fileName,
+              sha256: downloadResult?.sha256 || null,
+              storedPath: `resumes/${resumeDateKey}/${jobKey}/${fileName}`,
+              status: 'downloaded'
+            });
+          } catch (error) {
+            // Non-fatal
+          }
+
+          // Step 6: Record resume_downloaded action
+          try {
+            await this.agentService.recordAction({
+              runId,
+              candidateId,
+              eventId: `followup-loop-resume-dl:${runId}:${encryptUid}`,
+              occurredAt: new Date().toISOString(),
+              actionType: 'resume_downloaded',
+              dedupeKey: `resume-download:${candidateId || encryptUid}:${bossAttachmentId || runId}`,
+              jobKey,
+              bossEncryptGeekId: encryptUid,
+              payload: { storedPath: `resumes/${resumeDateKey}/${jobKey}/${fileName}`, source: 'deterministic_loop' }
+            });
+          } catch (error) {
+            // Non-fatal
+          }
+
+          stats.resumeDownloaded += 1;
+          downloadedThisCall = true;
+          await this.#recordEvent(runId, {
+            eventId: `followup-loop-downloaded:${runId}:${encryptUid}`,
+            eventType: 'resume_downloaded',
+            stage: 'followup_loop',
+            message: `resume downloaded for ${candidateName}`,
+            payload: {
+              encryptUid,
+              candidateName,
+              storedPath: `resumes/${resumeDateKey}/${jobKey}/${fileName}`,
+              sha256: downloadResult?.sha256 || null
+            }
+          });
+        } else if (downloadResult !== null) {
+          // Step 4: 下载调用返回但不完整
+          stats.errors += 1;
+          await this.#recordEvent(runId, {
+            eventId: `followup-loop-download-incomplete:${runId}:${encryptUid}`,
+            eventType: 'followup_loop_error',
+            stage: 'followup_loop',
+            message: `resume download incomplete for ${candidateName}`,
+            payload: { encryptUid, downloadResult }
+          });
+        }
+      }
+
+      // Step 7: Close resume detail page(本轮开过简历预览就关掉,让后续 C/D「点不合适」落在
+      // 干净的聊天对话框上 —— chat_dialog 的 .btn-quxiao 选择器依赖聊天面板,预览页开着会失效)。
+      await this.#waitBeforeClosingResumePreview();
+      await this.#closeResumeDetailSafe(runId, encryptUid, runner);
+    }
+
+    // Step 7b: 后判 C/D —— 对「已下载 / 新下载成功 / 下载失败」三条路径都判恰好一次。命中 unfit
+    // 则标 guard_status='unsuitable' + 点「不合适」,并 return true 让调用方 return(停止一切后续
+    // 触达)。已落库的 PDF / attachment 记录保留,由展示 / 导出侧按 guard_status 过滤。
     if (jobContext) {
       const resumeProfile = buildResumePanelProfile({ resumePanel, fallbackName: candidateName });
       const skipped = await this.#applyResumeStageFilters({
@@ -3395,165 +3616,46 @@ class FollowupLoopService {
         stats
       });
       if (skipped) {
-        return;
+        return true;
       }
     }
 
-    // Step 1: Get preview metadata
-    let previewMeta;
-    try {
-      previewMeta = await runner.getResumePreviewMeta({ runId });
-    } catch (error) {
-      stats.errors += 1;
-      await this.#recordEvent(runId, {
-        eventId: `followup-loop-preview-error:${runId}:${encryptUid}`,
-        eventType: 'followup_loop_error',
-        stage: 'followup_loop',
-        message: `resume preview meta failed: ${error.message}`,
-        payload: { error: error.message, encryptUid }
-      });
-      return;
-    }
-
-    const bossAttachmentId = previewMeta?.encryptResumeId || previewMeta?.encryptGeekId || null;
-
-    // Step 2: Record attachment discovered
-    try {
-      await this.agentService.recordAttachment({
-        runId,
-        candidateId,
-        eventId: `followup-loop-att-discovered:${runId}:${encryptUid}`,
-        occurredAt: new Date().toISOString(),
-        jobKey,
-        bossEncryptGeekId: encryptUid,
-        bossAttachmentId,
-        status: 'discovered'
-      });
-    } catch (error) {
-      // Non-fatal
-    }
-
-    // Step 3: Download the PDF
-    // 按日期/岗位分文件夹:resumes/<YYYY-MM-DD>/<jobKey>/<file>,方便按天按岗位翻找。
-    const fileName = `${candidateName}_${encryptUid}.pdf`;
-    const resumeDateKey = localDateKey();
-    const outputPath = path.join(this.resumesRoot, resumeDateKey, jobKey, fileName);
-    let downloadResult;
-    try {
-      downloadResult = await runner.resumeDownload({ runId, outputPath });
-    } catch (error) {
-      stats.errors += 1;
-      await this.#recordEvent(runId, {
-        eventId: `followup-loop-download-error:${runId}:${encryptUid}`,
-        eventType: 'followup_loop_error',
-        stage: 'followup_loop',
-        message: `resume download failed: ${error.message}`,
-        payload: { error: error.message, encryptUid }
-      });
-      // Close resume detail page even on download failure
-      await this.#closeResumeDetailSafe(runId, encryptUid, runner);
-      return;
-    }
-
-    // Step 4: Verify download completion
-    if (!downloadResult?.ok || !downloadResult?.fileName) {
-      stats.errors += 1;
-      await this.#recordEvent(runId, {
-        eventId: `followup-loop-download-incomplete:${runId}:${encryptUid}`,
-        eventType: 'followup_loop_error',
-        stage: 'followup_loop',
-        message: `resume download incomplete for ${candidateName}`,
-        payload: { encryptUid, downloadResult }
-      });
-      await this.#closeResumeDetailSafe(runId, encryptUid, runner);
-      return;
-    }
-
-    // Step 5: Record attachment downloaded
-    try {
-      await this.agentService.recordAttachment({
-        runId,
-        candidateId,
-        eventId: `followup-loop-att-downloaded:${runId}:${encryptUid}`,
-        occurredAt: new Date().toISOString(),
-        jobKey,
-        bossEncryptGeekId: encryptUid,
-        bossAttachmentId,
-        fileName: downloadResult?.fileName || fileName,
-        sha256: downloadResult?.sha256 || null,
-        storedPath: `resumes/${resumeDateKey}/${jobKey}/${fileName}`,
-        status: 'downloaded'
-      });
-    } catch (error) {
-      // Non-fatal
-    }
-
-    // Step 6: Record resume_downloaded action
-    try {
-      await this.agentService.recordAction({
-        runId,
-        candidateId,
-        eventId: `followup-loop-resume-dl:${runId}:${encryptUid}`,
-        occurredAt: new Date().toISOString(),
-        actionType: 'resume_downloaded',
-        dedupeKey: `resume-download:${candidateId || encryptUid}:${bossAttachmentId || runId}`,
-        jobKey,
-        bossEncryptGeekId: encryptUid,
-        payload: { storedPath: `resumes/${resumeDateKey}/${jobKey}/${fileName}`, source: 'deterministic_loop' }
-      });
-    } catch (error) {
-      // Non-fatal
-    }
-
-    stats.resumeDownloaded += 1;
-
-    await this.#recordEvent(runId, {
-      eventId: `followup-loop-downloaded:${runId}:${encryptUid}`,
-      eventType: 'resume_downloaded',
-      stage: 'followup_loop',
-      message: `resume downloaded for ${candidateName}`,
-      payload: {
-        encryptUid,
-        candidateName,
-        storedPath: `resumes/${resumeDateKey}/${jobKey}/${fileName}`,
-        sha256: downloadResult?.sha256 || null
+    // 只有本轮新下载成功、且未被 C/D 淘汰,才推 Portal + 发跟进图(已下载轮次早前已推过,
+    // 下载失败则没内容可推)。
+    if (downloadedThisCall) {
+      // Step 8a: 智聊只接联系方式（已在 #persistExchangedContacts 推过），此处只补 Portal contact_collected。
+      if (resumePanel?.phone || resumePanel?.wechat || resumePanel?.email) {
+        this.#asyncPushPortalContactCollected({
+          runId,
+          jobContext,
+          bossEncryptGeekId: encryptUid,
+          sourceChannelId,
+          resumePanel,
+          candidateName,
+          phone: resumePanel?.phone || '',
+          wechat: resumePanel?.wechat || '',
+          stage: 'followup_loop'
+        });
       }
-    });
 
-    // 智聊只接联系方式（已在 #persistExchangedContacts 推过），此处只补 Portal contact_collected。
-    if (resumePanel?.phone || resumePanel?.wechat || resumePanel?.email) {
-      this.#asyncPushPortalContactCollected({
+      // Step 8b: 配置了「拿到简历后发图」时,回到聊天窗口补发跟进图片。
+      // claimSend 保证同一候选人只发一次,与 phone/wechat 触发互不重复。
+      await this.#sendFollowupImageAfterContact({
         runId,
+        jobKey,
         jobContext,
-        bossEncryptGeekId: encryptUid,
-        sourceChannelId,
-        resumePanel,
+        encryptUid,
+        candidateId,
         candidateName,
-        phone: resumePanel?.phone || '',
-        wechat: resumePanel?.wechat || '',
+        phoneValue: '',
+        wechatValue: '',
+        resumeValue: downloadResult?.fileName || fileName,
+        runner,
         stage: 'followup_loop'
       });
     }
 
-    // Step 7: Close resume detail page after successful download
-    await this.#waitBeforeClosingResumePreview();
-    await this.#closeResumeDetailSafe(runId, encryptUid, runner);
-
-    // Step 8: 配置了「拿到简历后发图」时,回到聊天窗口补发跟进图片。
-    // claimSend 保证同一候选人只发一次,与 phone/wechat 触发互不重复。
-    await this.#sendFollowupImageAfterContact({
-      runId,
-      jobKey,
-      jobContext,
-      encryptUid,
-      candidateId,
-      candidateName,
-      phoneValue: '',
-      wechatValue: '',
-      resumeValue: downloadResult?.fileName || fileName,
-      runner,
-      stage: 'followup_loop'
-    });
+    return false;
   }
 
   async #executeSendMessage({ runId, jobKey, encryptUid, candidateName, candidateId, text, stats, runner }) {

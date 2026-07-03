@@ -278,6 +278,17 @@ test('CandidateService SQLite lists resume bundle candidates from downloaded att
   });
 });
 
+test('CandidateService SQLite resume bundle 排除 guard_status=unsuitable 的候选人', async () => {
+  await withSeededCandidates(async ({ pool, candidates, candidateId }) => {
+    const before = await candidates.listResumeBundleCandidates({ candidateIds: [candidateId] });
+    assert.equal(before.length, 1);
+
+    await pool.query('update job_candidates set guard_status = $2 where id = $1', [candidateId, 'unsuitable']);
+    const after = await candidates.listResumeBundleCandidates({ candidateIds: [candidateId] });
+    assert.equal(after.length, 0, '不合适候选人不进入 HR 批量简历下载');
+  });
+});
+
 // ── 以下行为用例承接 auth.test 已删除的 CandidateService PG-SQL 形状断言 ──
 // (此前断言 PG 片段如 profile_metadata->>'age'、nullif(btrim(p.phone)..) 、any($1::int[]);
 //  PG 移除后改为对真 SqlitePool 断言过滤「结果」,语义等价且保真度更高。)
