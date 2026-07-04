@@ -1,7 +1,14 @@
+// 业务自然日 = 机器本地日:喂账本查询的 runDate 与 plan_slot_runs.run_date 都走这里。
+// 账本行归日是 date(created_at,'+8 hours')(上海日),判窗 minuteOfDay/窗口内计数
+// tzOffsetMinutes 均为本地口径,部署假设=客户机器在中国时区,故日界必须同用本地日。
+// 不能用 toISOString():UTC 日在本地 00:00-08:00 落在昨天 → 凌晨时段闸查「昨天」的
+// 计数、新招呼却归「今天」,used 冻结不涨,日级配额闸失效(超发向);昨天已打满时
+// 则反向把凌晨窗口整段误停。
 function dateOnly(value) {
   const d = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(d.getTime())) return new Date().toISOString().slice(0, 10);
-  return d.toISOString().slice(0, 10);
+  const t = Number.isNaN(d.getTime()) ? new Date() : d;
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
 }
 
 function minuteOfDay(value) {

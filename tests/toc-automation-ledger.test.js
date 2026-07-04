@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { createSqlitePool } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
 const { TocAutomationRepository } = require('../src/services/toc-automation/repository');
+const { dateOnly } = require('../src/services/toc-automation/helpers');
 
 // P0 配额止血:控量真值从易丢的 snapshot 段累加迁到 candidate_actions 账本。
 // 这些用例锁死三个新仓储方法的 SQL(已用客户真实导出 DB 验证:前端=39/美容=13)。
@@ -62,6 +63,49 @@ test('ledgerGreetCountForJob 按岗位+当日 distinct 计数,排除其它日期
     assert.equal(await repo.ledgerGreetCountForJob(null, '2026-06-23'), 0);
     assert.equal(await repo.ledgerGreetCountForJob(frontend, null), 0);
   });
+});
+
+// ── 日界回归(dateOnly UTC 日 bug)────────────────────────────────────────────
+// 账本行归日 = date(created_at,'+8 hours') 上海日;闸传参 runDate 必须落同一自然日。
+// 旧 dateOnly 用 toISOString() 取 UTC 日,本地 00:00-08:00 落在昨天:凌晨时段闸查
+// 「昨天」的计数、新招呼却归「今天」→ used 冻结不涨,日级配额闸失效(超发向);
+// 昨天已打满时则反向把凌晨窗口整段误停。
+
+async function insertGreetAt(pool, jobId, geek, createdAtUtc) {
+  const person = await pool.query(
+    'insert into people (boss_encrypt_geek_id, name) values ($1, $2) returning id',
+    [geek, geek]
+  );
+  const jc = await pool.query(
+    'insert into job_candidates (job_id, person_id) values ($1, $2) returning id',
+    [jobId, person.rows[0].id]
+  );
+  await pool.query(
+    `insert into candidate_actions (job_candidate_id, action_type, dedupe_key, payload, created_at)
+     values ($1, 'greet_sent', $2, '{}', $3)`,
+    [jc.rows[0].id, `greet:${jobId}:${geek}`, createdAtUtc]
+  );
+}
+
+test('账本归日:上海凌晨的招呼归今天,不落回 UTC 昨天', async () => {
+  await withRepo(async ({ pool, repo }) => {
+    const job = await insertJob(pool, 'boss:midnight', '跨日界岗位');
+    // 上海 06-23 00:10 = UTC 06-22 16:10 —— UTC 日仍是「昨天」,上海日已是「今天」
+    await insertGreetAt(pool, job, 'geek-early-today', '2026-06-22 16:10:00');
+    // 上海 06-22 12:00 = UTC 06-22 04:00 —— 真·昨天
+    await insertGreetAt(pool, job, 'geek-yesterday', '2026-06-22 04:00:00');
+    assert.equal(await repo.ledgerGreetCountForJob(job, '2026-06-23'), 1);
+    assert.equal(await repo.ledgerGreetCountForJob(job, '2026-06-22'), 1);
+  });
+});
+
+test('dateOnly 返回本地自然日:凌晨不回落到 UTC 昨天', () => {
+  // 本地 2026-06-23 00:10 —— 旧 toISOString 实现在东八区机器返回 2026-06-22,
+  // 与账本行归日错位;新实现在任何时区都返回机器本地日。
+  assert.equal(dateOnly(new Date(2026, 5, 23, 0, 10)), '2026-06-23');
+  assert.equal(dateOnly(new Date(2026, 5, 23, 23, 59)), '2026-06-23');
+  // 非法输入回退「今天(本地)」,不抛
+  assert.match(dateOnly('not-a-date'), /^\d{4}-\d{2}-\d{2}$/);
 });
 
 test('ledgerGreetCountForPlan 聚合本 plan 全部岗位当日招呼,排除不属于该 plan 的岗位', async () => {
