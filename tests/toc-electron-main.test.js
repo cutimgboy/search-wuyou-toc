@@ -115,8 +115,10 @@ test('Electron main creates a secure BrowserWindow and loads local TOC URL after
 
   const browserCall = calls.find((entry) => entry[0] === 'BrowserWindow');
   assert.ok(browserCall);
-  assert.equal(browserCall[1].width, 1180);
-  assert.equal(browserCall[1].height, 740);
+  assert.equal(browserCall[1].width, 1440);
+  assert.equal(browserCall[1].height, 860);
+  assert.equal(browserCall[1].minWidth, 1180);
+  assert.equal(browserCall[1].minHeight, 640);
   assert.equal(browserCall[1].autoHideMenuBar, true);
   assert.equal(browserCall[1].webPreferences.nodeIntegration, false);
   assert.equal(browserCall[1].webPreferences.contextIsolation, true);

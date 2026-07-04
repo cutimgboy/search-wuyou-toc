@@ -28,6 +28,7 @@ const { allocateBrowserInstanceForAccount } = require('../services/browser-insta
 const { cdpFetch: defaultCdpFetch } = require('../services/cdp-fetch');
 const { BossCdpClient } = require('../services/boss-cdp-client');
 const { safeJson, LAST_ACTIVITY_SQLITE_EXPR, sqliteDateTimeExpr } = require('../services/toc-automation/helpers');
+const { HomeReportService } = require('../services/home-report-service');
 
 // --- group-private / cross-group helpers (inlined verbatim from app.js) ---
 
@@ -263,7 +264,10 @@ async function probeBrowserOnline(endpoint, fetchCdp) {
   }
 }
 
-async function listTocAccounts(pool, fetchCdp) {
+// skipProbe(?probe=0 轻量变体,契约 A4):跳过逐账号串行 CDP 探活(1.5s 超时/账号,
+// 多账号离线时单拍可达 N×1.5s),browserOnline 置 null,其余字段逐字段一致
+// (running 判定本就不依赖探活)。rail/account-scope chip 的 30s 轮询用;缺省仍探活。
+async function listTocAccounts(pool, fetchCdp, { skipProbe = false } = {}) {
   const accountsResult = await pool.query(
     `select a.id, a.boss_login_name, a.display_name, a.status, a.auth_state, a.auth_reason,
             a.pause_state, a.view_mode, a.consent_accepted_at, a.last_login_at,
@@ -301,7 +305,7 @@ async function listTocAccounts(pool, fetchCdp) {
 
   const accounts = [];
   for (const row of accountsResult.rows || []) {
-    const browserOnline = await probeBrowserOnline(row.cdp_endpoint, fetchCdp);
+    const browserOnline = skipProbe ? null : await probeBrowserOnline(row.cdp_endpoint, fetchCdp);
     const authBlock = authBlockByAccount.get(Number(row.id)) || null;
     accounts.push({
       id: Number(row.id),
@@ -389,9 +393,10 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
     return null;
   }
 
-  router.get('/accounts', async (_req, res, next) => {
+  router.get('/accounts', async (req, res, next) => {
     try {
-      const accounts = await listTocAccounts(pool, fetchCdpForAccounts);
+      const skipProbe = req.query.probe === '0' || req.query.probe === 'false';
+      const accounts = await listTocAccounts(pool, fetchCdpForAccounts, { skipProbe });
       res.json({ ok: true, accounts });
     } catch (error) {
       next(error);
@@ -538,6 +543,49 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
         bossAccountId
       });
       res.json({ stats });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // --- 首页工作台 P1 只读聚合(契约 §A2/A3/A5;纯读,不碰 tick/寻源/复聊) ---
+  // 组合根注入 services.homeReport;未注入时(最小 createApp/单测)按需自建,
+  // cdpFetch 沿用 accounts 探活同一注入点(services.cdpFetch),便于测试桩。
+  // 无 pool 的纯 mock 应用(部分旧单测)下不可自建 → 路由回 501,与 report-stats 同款兜底。
+  const homeReport = services.homeReport || (pool
+    ? new HomeReportService({
+      pool,
+      planService: services.plan,
+      runtimeStateService: services.runtimeState,
+      cdpFetch: fetchCdpForAccounts
+    })
+    : null);
+
+  router.get('/report-timeline', async (req, res, next) => {
+    try {
+      if (!homeReport) return res.status(501).json({ error: 'home_report_unavailable' });
+      const bossAccountId = await resolveBossAccountForHr(req);
+      res.json(await homeReport.getReportTimeline({ bossAccountId, date: req.query.date }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/report-byjob', async (req, res, next) => {
+    try {
+      if (!homeReport) return res.status(501).json({ error: 'home_report_unavailable' });
+      const bossAccountId = await resolveBossAccountForHr(req);
+      res.json(await homeReport.getReportByJob({ bossAccountId, date: req.query.date }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/agent-status', async (req, res, next) => {
+    try {
+      if (!homeReport) return res.status(501).json({ error: 'home_report_unavailable' });
+      const bossAccountId = await resolveBossAccountForHr(req);
+      res.json(await homeReport.getAgentStatus({ bossAccountId }));
     } catch (error) {
       next(error);
     }

@@ -1136,6 +1136,7 @@ th.sortable:hover { color: var(--fg-2); }
   overflow: hidden;
 }
 .progress > .bar {
+  display: block; /* fill 是 <span>(inline 元素 width/height 不生效),不加这行全站进度条填充隐形 */
   height: 100%;
   background: var(--accent);
   border-radius: var(--radius-pill);
@@ -1793,6 +1794,50 @@ body.is-safe .safe-card .safe-icon {
   /* 右栏「速览」去身份后,内容 = 会员区 usage-hero 的镜像;单列塌缩时若堆到正文末尾会与 hero 额度条上下重复,故隐藏(额度权威源由 hero 承载)。固定 1180 viewport 下此断点基本不触发,属防御性收口。 */
   .acc-summary { display: none; }
 }
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 今日战报 v2 (home) — 成果层 sec-head / 「约」·分母前缀 / 过程漏斗 / 复聊一行
+ *   全部走 token,不硬编码 hex;漏斗比例 bar 复用上方 .progress > .bar。
+ * ════════════════════════════════════════════════════════════════════════ */
+
+/* Section head — 成果层标题行:标题 + 去重 chip 基线对齐,新鲜度靠右 */
+.sec-head { display: flex; align-items: baseline; gap: var(--space-3); margin-bottom: var(--space-3); }
+.sec-title { font-size: var(--text-md); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.01em; margin: 0; }
+.sec-sub { font-size: var(--text-xs); color: var(--muted); margin-left: auto; flex-shrink: 0; }
+
+/* 「约」前缀 — ⚠️ 口径指标数字前的弱化前缀(约字必须弱于数字) */
+.approx { font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--muted); margin-right: 2px; }
+
+/* 内联分母(如 21/30 的「/30」)— 弱于分子 */
+.denom { font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--meta); }
+
+/* Funnel — 过程漏斗:label 13px + value 15px + 4px 比例 bar,行间「↓」 */
+.funnel-row { display: grid; grid-template-columns: 1fr auto; align-items: baseline; row-gap: 4px; padding-block: 6px; }
+.funnel-label { font-size: var(--text-sm); color: var(--fg-2); }
+.funnel-value { font-size: var(--text-md); font-weight: var(--weight-announce); color: var(--fg); font-variant-numeric: tabular-nums; }
+.funnel-row .progress { grid-column: 1 / -1; height: 4px; }
+.funnel .progress.soft > .bar { background: var(--accent-weak-2); }
+.funnel-arrow { color: var(--meta); font-size: var(--text-xs); line-height: 1; padding-left: 2px; }
+.funnel-note { font-size: var(--text-2xs); color: var(--meta); margin-top: var(--space-2); }
+
+/* Quiet line — 中性一行(复聊小结等:不渲染成果,也不渲染焦虑) */
+.quiet-line {
+  display: flex; align-items: center; gap: var(--space-2);
+  font-size: var(--text-sm); color: var(--muted);
+  border-top: 1px solid var(--border-soft);
+  padding-block: 10px;
+  text-decoration: none;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+.quiet-line:hover { color: var(--fg-2); }
+.quiet-line .ql-go { width: 14px; height: 14px; color: var(--meta); margin-left: auto; flex-shrink: 0; }
+
+/* Meta line — 右列 meta1/meta2/条件行共用的 12px 注脚(行距紧凑) */
+.meta-line { font-size: var(--text-xs); color: var(--meta); line-height: var(--leading-snug); margin-top: var(--space-2); }
+.meta-line a { color: var(--muted); text-decoration: underline; text-underline-offset: 2px; }
+
+/* 成果卡零态 — 数字灰显(空态 sub 由页面 JS 换文案) */
+.stat.is-zero .stat-value { color: var(--muted); }
 
 /* ════════════════════════════════════════════════════════════════════════
  * Responsive — narrow window collapses sidebar to icon rail

@@ -1665,3 +1665,65 @@ body.is-safe .safe-card .safe-icon {
 .cl-date { color: var(--muted); font-weight: 400; font-size: 12px; }
 .cl-items { list-style: disc; margin: 0; padding-left: 1.2em; color: var(--muted); }
 .cl-items li { margin: 2px 0; line-height: 1.5; }
+
+/* ════════════════════════════════════════════════════════════════════════
+ * home 工作台增量(design 同源采纳,2026-07 首页汇总聚合改版)
+ *   ① page-head 当前招聘号 scope chip(design .account-scope 段)
+ *   ② 今日战报 v2:sec-head / 「约」·分母前缀 / meta-line 注脚
+ *   仅此两段;traffic 灯 / sidebar-foot / acc-dropdown / funnel 等 design
+ *   其余段落有意不采(prod 无对应结构或属死 CSS)。
+ * ════════════════════════════════════════════════════════════════════════ */
+
+/* page header scope chip — current招聘号详情 lives with the content it scopes */
+.account-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 360px;
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-emphasis);
+  box-shadow: var(--shadow-xs);
+  white-space: nowrap;
+  margin-left: auto;
+}
+.account-scope + .page-actions { margin-left: 0; }
+/* prod 增量:chip 注水前默认 hidden(不上假账号);此时 page-actions 收回右吸附 */
+.account-scope[hidden] + .page-actions { margin-left: auto; }
+.account-scope .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success-fill);
+  box-shadow: 0 0 0 3px var(--success-weak);
+  flex-shrink: 0;
+}
+.account-scope .scope-main {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.account-scope .scope-meta {
+  color: var(--muted);
+  font-weight: var(--weight-read);
+}
+.account-scope .scope-caret { color: var(--meta); margin-left: -2px; }
+
+/* Section head — 成果层标题行:标题基线对齐,新鲜度靠右 */
+.sec-head { display: flex; align-items: baseline; gap: var(--space-3); margin-bottom: var(--space-3); }
+.sec-title { font-size: var(--text-md); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.01em; margin: 0; }
+.sec-sub { font-size: var(--text-xs); color: var(--muted); margin-left: auto; flex-shrink: 0; }
+
+/* 「约」前缀 — ⚠️ 口径指标数字前的弱化前缀(约字必须弱于数字) */
+.approx { font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--muted); margin-right: 2px; }
+
+/* 内联分母(如 21/30 的「/30」)— 弱于分子 */
+.denom { font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--meta); }
+
+/* Meta line — 条件行/注脚共用的 12px 注脚(行距紧凑) */
+.meta-line { font-size: var(--text-xs); color: var(--meta); line-height: var(--leading-snug); margin-top: var(--space-2); }
+.meta-line a { color: var(--muted); text-decoration: underline; text-underline-offset: 2px; }

@@ -370,6 +370,47 @@ class TocAutomationRepository {
     return Number(result.rows[0]?.n || 0);
   }
 
+  // ── 首页工作台只读计数(home-report / report-stats 专用,零写路径)────────────
+  // 与 ledgerGreetCountForJob(:315-327)同一账本口径:greet_sent 全量行数、含低置信、
+  // 上海自然日。与首页 greeted(排除 confidence='low',对齐 BOSS 扣费)是**有意分叉**:
+  // 凡涉及 cap 逼近/安全行阈值/done 判定一律用本账本口径(宁停早勿超发,与控停同源),
+  // 统计展示场景才用 greeted。只读,不改任何写路径。
+  async ledgerGreetCountForAccount(bossAccountId, runDate) {
+    if (!bossAccountId || !runDate) return 0;
+    const result = await this.pool.query(
+      `select count(*) as n
+         from candidate_actions ca
+         join job_candidates jc on jc.id = ca.job_candidate_id
+         join jobs j on j.id = jc.job_id
+        where ca.action_type = 'greet_sent'
+          and j.boss_account_id = $1
+          and ${sqliteShanghaiDateExpr('ca.created_at')} = date($2)`,
+      [Number(bossAccountId), runDate]
+    );
+    return Number(result.rows[0]?.n || 0);
+  }
+
+  // 账本口径的按岗位 group-by(report-byjob 用,勿用死表 daily_job_stats)。
+  // 不变量:Σcount === ledgerGreetCountForAccount(同账号同日),两者同一 join/过滤。
+  async ledgerGreetCountsByJob(bossAccountId, runDate) {
+    if (!bossAccountId || !runDate) return [];
+    const result = await this.pool.query(
+      `select jc.job_id as job_id, count(*) as n
+         from candidate_actions ca
+         join job_candidates jc on jc.id = ca.job_candidate_id
+         join jobs j on j.id = jc.job_id
+        where ca.action_type = 'greet_sent'
+          and j.boss_account_id = $1
+          and ${sqliteShanghaiDateExpr('ca.created_at')} = date($2)
+        group by jc.job_id`,
+      [Number(bossAccountId), runDate]
+    );
+    return (result.rows || []).map((row) => ({
+      jobId: Number(row.job_id),
+      count: Number(row.n || 0)
+    }));
+  }
+
   // 反并发自碰撞守卫:本 plan_slot_run 是否已有活跃(pending/running)的 mode='source' run。
   // 用于阻止"未 await 的后台 finish-loop 实例 + 下一 tick 实例"在同一 slot_run 上并发起多条
   // source run(根因放大器)。合法的串行续跑发生在上一条 run 已 await 结束之后,不会被它误伤。

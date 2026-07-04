@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=1180, initial-scale=1" />
+  <meta name="viewport" content="width=1680, initial-scale=1" /><!-- 工作台形态需要宽画布(参考稿为 ~1900px 窗口设计);其余页面仍 1180 -->
   <meta name="color-scheme" content="light" />
   <meta name="description" content="寻源助手 — 每天自动帮你在 BOSS 找人:自动打招呼、要简历、跟进,并用 AI 给候选人打分,你只看好结果。" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -13,8 +13,36 @@
   <style>
     /* ── 页面专属样式:仅排布;toast / tier / chip-hit·chip-flag / spinner / empty
          / skeleton / quota 已沉入 app.css,这里只写本页独有排布,不再复制几何与配色。 ── */
-    .report-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: var(--space-5); align-items: start; }
-    @media (max-width: 1080px) { .report-grid { grid-template-columns: 1fr; } }
+    /* ── 今日数据(参考稿 today-data 三栏的 824px 适配:活动环卡+有效结果环卡 一行,4 指标卡 一行)── */
+    /* 参考稿原网格:360px 360px 1fr,第三列=指标卡 2×2 */
+    .today-cols { display: grid; grid-template-columns: 360px 360px minmax(0, 1fr); gap: var(--space-4); align-items: stretch; }
+    .activity-card, .effective-card { display: flex; align-items: center; gap: var(--space-5); padding: var(--space-4) var(--space-5); }
+    .ar-rings, .ec-donut { flex-shrink: 0; width: 200px; height: 200px; }
+    .ar-rings svg, .ec-donut svg { width: 100%; height: 100%; display: block; }
+    .ar-stats, .ec-legend { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .ar-stat, .ecl-stat { display: flex; flex-direction: column; gap: 3px; padding: var(--space-3) 0; }
+    .ar-stat:first-child, .ecl-stat:first-child { padding-top: 0; }
+    .ar-stat:last-child, .ecl-stat:last-child { padding-bottom: 0; }
+    .ar-stat + .ar-stat, .ecl-stat + .ecl-stat { border-top: 1px solid var(--border-soft); }
+    .ar-label, .ecl-label { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); font-weight: var(--weight-emphasis); color: var(--muted); white-space: nowrap; }
+    .ar-dot, .ecl-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .ar-value, .ecl-value { font-size: var(--text-2xl); font-weight: var(--weight-announce); color: var(--fg); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; line-height: 1.1; }
+    .ar-value .denom { display: block; font-size: var(--text-xs); font-weight: var(--weight-regular); letter-spacing: 0; margin-top: 2px; }
+    .ar-sub, .ecl-sub { font-size: var(--text-xs); color: var(--meta); line-height: var(--leading-snug); }
+    .ar-sub a { color: var(--accent-text); }
+    a.ecl-stat { text-decoration: none; cursor: pointer; }
+    a.ecl-stat:hover .ecl-value { color: var(--accent-text); }
+    .ecl-stat.is-zero .ecl-value { color: var(--muted); }
+    /* 指标行(参考稿 4 指标卡:label → value → sub) */
+    .today-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: var(--space-4); }
+    .mini-metric { display: flex; flex-direction: column; gap: 3px; padding: var(--space-3) var(--space-4); text-decoration: none; color: inherit; transition: transform var(--motion-fast) var(--ease-out), box-shadow var(--motion-base) var(--ease-standard), border-color var(--motion-base) var(--ease-standard); }
+    .mini-metric:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: var(--border-strong); }
+    .mini-metric .mm-label { font-size: var(--text-xs); font-weight: var(--weight-emphasis); color: var(--muted); }
+    .mini-metric { justify-content: center; }
+    .mini-metric .mm-value { font-size: var(--text-2xl); font-weight: var(--weight-announce); color: var(--fg); font-variant-numeric: tabular-nums; }
+    .mini-metric .mm-sub { font-size: var(--text-xs); color: var(--meta); line-height: var(--leading-snug); }
+    .mini-metric.is-zero .mm-value { color: var(--muted); }
+    @media (max-width: 1080px) { .today-cols { grid-template-columns: 1fr; } .today-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
     /* ── 控制行(自动寻源开关 = 本页唯一主控件,左对齐语义簇:开关 → 状态 → 说明)── */
     .control-card { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-5); }
@@ -22,7 +50,12 @@
     .control-lead .switch-row { display: flex; align-items: center; gap: var(--space-3); }
     .run-state { font-size: var(--text-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
     .run-state b { color: var(--fg); font-weight: var(--weight-emphasis); }
-    .ctrl-hint { font-size: var(--text-sm); color: var(--muted); line-height: var(--leading-snug); }
+    /* ── Agent 整体状态行(复用 app.css .status-dot 的点+四色语义,这里只调本行字色/动作链接/完成态关脉冲)── */
+    .agent-state { font-weight: var(--weight-regular); color: var(--muted); line-height: var(--leading-snug); }
+    .agent-state b { color: var(--fg); font-weight: var(--weight-emphasis); }
+    .agent-state.is-done::before { animation: none; }
+    .agent-state .as-action { color: var(--accent-text); font-weight: var(--weight-emphasis); text-decoration: none; flex-shrink: 0; }
+    .agent-state .as-action:hover { text-decoration: underline; }
     .control-spacer { flex: 1 1 auto; min-width: var(--space-4); }
     .control-actions { position: relative; display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; }
 
@@ -37,65 +70,49 @@
     .safety-bar.is-warn .sb-text b { color: var(--warn); }
     .safety-bar .sb-link { margin-left: auto; flex-shrink: 0; }
 
-    /* ── KPI 行(战报四数,最高权重 · .card-elevated 常态 shadow-md)── */
-    .kpi-card { transition: transform var(--motion-fast) var(--ease-out), box-shadow var(--motion-base) var(--ease-standard), border-color var(--motion-base) var(--ease-standard); }
-    .kpi-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg, var(--shadow-md)); border-color: var(--border-strong); }
-    .kpi-card:active { transform: translateY(0.5px); }
-    .kpi-card:focus-within { box-shadow: var(--focus-ring); }
-    a.kpi-card { text-decoration: none; color: inherit; display: block; }
-    /* 四数等高:foot 锁高、基线对齐;无 delta 的卡用 app.css 的 .stat-delta.flat 占位 ── */
-    .stat-foot { min-height: 20px; }
-    .stat-delta.flat .placeholder { font-weight: var(--weight-emphasis); letter-spacing: 0.04em; }
-    /* 成果数字染色 + 轻弹入场(取消 0 起跳计数)*/
-    .stat-value.is-accent { color: var(--accent); }
-    .stat-value.is-success { color: var(--success); }
-    @media (prefers-reduced-motion: no-preference) {
-      .stat-value { animation: statPop var(--motion-base) var(--ease-out) both; }
-    }
-    @keyframes statPop { from { transform: scale(0.96); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+    /* ── Agent 工作(按小时事件时间线)+ 执行计划 两栏 ── */
+    /* 参考稿:dash-main(时间线+分布) 宽主列,workplan 窄侧栏 */
+    .dash-cols { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: var(--space-4); align-items: start; }
+    .dash-main { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+    .agent-card { padding: var(--space-4) var(--space-5); display: flex; flex-direction: column; gap: var(--space-3); }
+    .agent-head, .wp-title { font-size: var(--text-base); font-weight: var(--weight-emphasis); color: var(--fg); }
+    .agent-legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); font-size: var(--text-xs); color: var(--muted); }
+    .agent-legend .li { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+    .agent-legend .dot { width: 7px; height: 7px; border-radius: 50%; }
+    .timeline-grid { display: flex; flex-direction: column; gap: 6px; }
+    .tlg-row { display: flex; align-items: center; gap: var(--space-2); }
+    .tlg-hour { width: 40px; flex-shrink: 0; font-size: var(--text-xs); color: var(--meta); font-variant-numeric: tabular-nums; text-align: right; }
+    .tlg-ticks { flex: 1; display: flex; gap: 2px; overflow: hidden; border-radius: 3px; }
+    .tlg-ticks i { width: 5px; height: 14px; border-radius: 1.5px; flex-shrink: 0; }
 
-    /* ── 今日新候选人速览(AI 评分 = .tier 徽章 + .chip-hit/.chip-flag,均来自 app.css)── */
-    .cand-list { display: flex; flex-direction: column; }
-    .cand-row { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3); border-radius: var(--radius-md); border-bottom: 1px solid var(--border-soft); cursor: pointer; transition: background var(--motion-fast) var(--ease-out); }
-    .cand-row:hover { background: var(--surface-hover); }
-    .cand-row:active { background: var(--surface-active, var(--surface-hover)); }
-    .cand-row:focus-visible { box-shadow: var(--focus-ring); outline: none; }
-    .cand-row:last-child { border-bottom: 0; }
-    .cand-row .tier { margin-top: 2px; }
-    .cand-id { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
-    .cand-name { font-size: var(--text-base); font-weight: var(--weight-emphasis); color: var(--fg); }
-    .cand-meta { font-size: var(--text-sm); color: var(--muted); line-height: var(--leading-snug); }
-    .cand-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
-    .cand-go { align-self: center; color: var(--meta); flex-shrink: 0; width: 18px; height: 18px; }
+    .workplan-card { padding: var(--space-4) var(--space-5); display: flex; flex-direction: column; gap: var(--space-3); font-size: var(--text-sm); }
+    .wp-row { display: flex; align-items: center; gap: var(--space-2); min-height: 24px; color: var(--fg-2); }
+    .wp-row-label { width: 52px; flex-shrink: 0; font-size: var(--text-xs); color: var(--muted); }
+    .wp-weekday { width: 24px; height: 22px; border: 1px solid var(--border); border-radius: var(--radius-sm); display: inline-grid; place-items: center; font-size: var(--text-xs); color: var(--muted); background: var(--surface-2); }
+    .wp-weekday.is-on { background: var(--accent-weak); border-color: transparent; color: var(--accent-text); font-weight: var(--weight-emphasis); }
+    .wp-seg { font-variant-numeric: tabular-nums; }
+    .wp-sep-dashed { border: 0; border-top: 1px dashed var(--border); margin: var(--space-1) 0; }
+    .wp-block-title { display: flex; justify-content: space-between; font-size: var(--text-xs); color: var(--muted); font-weight: var(--weight-emphasis); }
+    .wp-quota-tag { font-size: var(--text-xs); color: var(--meta); background: var(--surface-2); border: 1px solid var(--border-soft); border-radius: var(--radius-pill); padding: 1px 8px; white-space: nowrap; }
+    .pri-row { display: flex; align-items: center; gap: var(--space-2); padding: 6px 0; border-bottom: 1px solid var(--border-soft); font-size: var(--text-sm); }
+    .pri-row:last-child { border-bottom: 0; }
+    .pri-grip { color: var(--border-strong); font-size: 10px; letter-spacing: -1px; cursor: grab; }
+    .pri-idx { width: 14px; color: var(--meta); font-size: var(--text-xs); }
+    .pri-name { flex: 1; min-width: 0; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pri-goal { font-size: var(--text-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+    .pri-goal b { color: var(--fg); font-weight: var(--weight-emphasis); }
 
-    /* 候选人加载态 / 空态(消费级边界态闭环)*/
-    .cand-skel .skeleton-row { padding: var(--space-3); border-bottom: 1px solid var(--border-soft); }
-    .cand-skel .skeleton-row:last-child { border-bottom: 0; }
-    .cand-skel .sk-tier { width: 20px; height: 20px; border-radius: var(--radius-xs); flex-shrink: 0; }
-    .cand-skel .sk-body { flex: 1; display: flex; flex-direction: column; gap: 7px; }
-    .cand-empty { padding: var(--space-8) var(--space-6); }
-    .cand-empty p { font-size: var(--text-sm); }
-
-    /* ── 今日进度(招呼配额进度 + 待跟进)── */
-    .prog-block { display: flex; flex-direction: column; gap: var(--space-4); }
-    .prog-stat { display: flex; align-items: baseline; gap: var(--space-2); }
-    .prog-stat .ps-num { font-size: var(--text-2xl); font-weight: var(--weight-announce); color: var(--fg); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-    .prog-stat .ps-label { font-size: var(--text-sm); color: var(--muted); }
-    .ai-recap { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--accent-weak); }
-    .ai-recap .icon { width: 16px; height: 16px; color: var(--accent); flex-shrink: 0; margin-top: 2px; }
-    .ai-recap .ar-text { font-size: var(--text-sm); color: var(--fg-2); line-height: var(--leading-snug); }
-    .ai-recap .ar-text b { color: var(--fg); font-weight: var(--weight-emphasis); }
-    /* ── 自动复聊小结(口径独立于打招呼配额:复聊每天上限 50,不进打招呼进度环;只给小计,明细下沉 logs)── */
-    .rechat-recap { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface-2); text-decoration: none; transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-base) var(--ease-standard); }
-    .rechat-recap:hover { background: var(--surface-hover); border-color: var(--border-strong); }
-    .rechat-recap .rr-icon { width: 30px; height: 30px; flex-shrink: 0; border-radius: var(--radius-sm); background: var(--accent-weak); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center; }
-    .rechat-recap .rr-icon .icon { width: 16px; height: 16px; }
-    .rechat-recap .rr-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-    .rechat-recap .rr-title { font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--fg-2); }
-    .rechat-recap .rr-line { font-size: var(--text-sm); color: var(--fg-2); }
-    .rechat-recap .rr-line b { color: var(--fg); font-weight: var(--weight-emphasis); font-variant-numeric: tabular-nums; }
-    .rechat-recap .rr-sub { font-size: var(--text-xs); color: var(--meta); }
-    .rechat-recap .rr-go { width: 16px; height: 16px; color: var(--muted); flex-shrink: 0; align-self: center; }
+    /* ── Agent 工作分布(参考稿:三张独立卡,donut 居中,图例整行在下)── */
+    .dist-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); }
+    .dist-chart { padding: var(--space-4) var(--space-5); display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+    .dist-title { font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--fg); }
+    .dist-donut { width: 180px; height: 180px; margin: var(--space-2) auto; }
+    .dist-donut svg { width: 100%; height: 100%; display: block; }
+    .dist-legend { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-xs); color: var(--muted); }
+    .dl-row { display: flex; align-items: center; gap: 6px; }
+    .dl-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .dl-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--fg-2); }
+    .dl-stat { font-variant-numeric: tabular-nums; flex-shrink: 0; }
 
     /* ── 过期 banner(默认不渲染,仅 JS 注入到 page-head 下方,sticky)── */
     #bannerSlot { position: sticky; top: 0; z-index: 20; }
@@ -237,7 +254,8 @@
         <a class="nav-item" data-nav="jobs" href="jobs.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
           <span>职位</span>
-          <span class="nav-count">6</span>
+          <!-- 口径:当前选中招聘号(张敏)的职位数,rail 切 scope 时左侧菜单跟随 scope -->
+          <span class="nav-count">3</span>
         </a>
         <a class="nav-item" data-nav="candidates" href="candidates.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
@@ -261,7 +279,8 @@
           <span class="avatar avatar-sm c1">王</span>
           <span class="grow">
             <span class="account-name">王超</span>
-            <span class="account-meta">免费版 · 本周 92/100</span>
+            <!-- 只做定性:配额分子/分母无本地数据源(矩阵 16 项无对应行),会员体系去留定论前不给数字 -->
+            <span class="account-meta">免费版</span>
           </span>
           <button class="btn btn-ghost btn-icon" type="button" id="accountMenuBtn" aria-label="账号菜单" aria-haspopup="true" aria-expanded="false" style="padding:4px;margin:-4px -2px -4px 0">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M16 15l-4 4-4-4"/></svg>
@@ -319,7 +338,11 @@
               </label>
               <span class="run-state" id="runState" aria-live="polite">下一轮 <b>14:32</b></span>
             </div>
-            <span class="ctrl-hint" id="autoHint">已开启,按你设的工作时段自动跑</span>
+            <!-- Agent 此刻整体状态(参考稿「Agent 工作状态」的消费级版):真实来源=本地进程 run 状态机
+                 (sourcing_runs.status/mode + 最新 run 事件),本地天然可得 ✅,无需新埋点;
+                 五态 working/resting/paused/done/attention 由 renderRun 单笔推导写入(与 #headStatus/#runState 同笔,防状态打架);
+                 working 态「正在向谁做什么」与 liveModal 时间线同一 mock 人物,真实实现同读当前 run 最新事件 -->
+            <span class="status-dot running agent-state" id="agentState" role="status" aria-live="polite"><span id="autoHint">加载中…</span><a class="as-action" href="#" id="agentStateAction" hidden>去处理</a></span>
           </div>
 
           <div class="control-spacer"></div>
@@ -349,199 +372,118 @@
           </div>
         </section>
 
-        <!-- ════ ② 战报四数(成果优先 · 最高权重 · .card-elevated 常态 shadow-md)════ -->
-        <section aria-label="今日成果">
-          <div class="grid grid-4">
-            <a class="card card-pad stat kpi-card card-elevated" href="candidates.html">
-              <div class="stat-head">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-                <span class="stat-label">已替你打招呼</span>
-              </div>
-              <div class="stat-value num-soft is-accent">27<span class="unit">人</span></div>
-              <div class="stat-foot">
-                <span class="stat-delta up"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 14 12 8 18 14"/></svg>+5</span>
-                <span class="stat-note">比昨天这时候更多</span>
-              </div>
-            </a>
-
-            <a class="card card-pad stat kpi-card card-elevated" href="candidates.html">
-              <div class="stat-head">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/></svg>
-                <span class="stat-label">收到新简历</span>
-              </div>
-              <div class="stat-value num-soft">5<span class="unit">份</span></div>
-              <div class="stat-foot">
-                <span class="stat-delta up"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 14 12 8 18 14"/></svg>+2</span>
-                <span class="stat-note">已自动帮你存好</span>
-              </div>
-            </a>
-
-            <a class="card card-pad stat kpi-card card-elevated" href="candidates.html?stage=phone">
-              <div class="stat-head">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2A19.8 19.8 0 0 1 11.19 19a19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.08 4.18 2 2 0 0 1 4.06 2h3a2 2 0 0 1 2 1.72c.12.9.33 1.78.62 2.62a2 2 0 0 1-.45 2.11L8.1 9.58a16 16 0 0 0 6.32 6.32l1.13-1.13a2 2 0 0 1 2.11-.45c.84.29 1.72.5 2.62.62A2 2 0 0 1 22 16.92z"/></svg>
-                <span class="stat-label">已交换手机号</span>
-              </div>
-              <div class="stat-value num-soft is-success">3<span class="unit">人</span></div>
-              <div class="stat-foot">
-                <span class="stat-delta flat" aria-hidden="true"><span class="placeholder">—</span></span>
-                <span class="stat-note">查看已拿到手机号的候选人</span>
-              </div>
-            </a>
-
-            <a class="card card-pad stat kpi-card card-elevated" href="candidates.html?stage=wechat">
-              <div class="stat-head">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7A8.4 8.4 0 0 1 4 11.5 8.5 8.5 0 0 1 12.5 3h.5a8.5 8.5 0 0 1 8 8.5z"/></svg>
-                <span class="stat-label">已交换微信</span>
-              </div>
-              <div class="stat-value num-soft">5<span class="unit">人</span></div>
-              <div class="stat-foot">
-                <span class="stat-delta flat" aria-hidden="true"><span class="placeholder">—</span></span>
-                <span class="stat-note">查看已拿到微信的候选人</span>
-              </div>
-            </a>
+        <!-- ════ ② 今日数据(参考稿「今日数据」汇总聚合区的 824px 适配:活动双环 + 有效结果环 + 4 指标卡)
+             参考稿三环中的「详情权益消耗 x/200」不上页——BOSS 官方权益分母本地不可得(矩阵#7 ❌ boss_recruit_snapshots 死表) ════ -->
+        <section aria-label="今日数据">
+          <div class="sec-head">
+            <h2 class="sec-title">今日数据</h2>
+            <!-- 数据源: 前端取数成功时刻的相对时间(矩阵#16 ⚠️ → 相对时间规避;待办#1④ 后切 max(updated_at));取数失败/字段缺失 → 整段隐藏 -->
+            <span class="sec-sub" id="fresh" hidden>刚更新</span>
           </div>
+          <div class="today-cols">
+            <!-- 左:活动三环(参考稿原几何/配色:外=工作时长 #423eec,中=详情权益 #e8a900,内=打招呼 #29bb54)。
+                 数字写入权归各真源写手(外=renderWorkline/中=renderStats/内=renderQuota),环弧由 paintRings 纯展示派生 -->
+            <div class="card activity-card">
+              <div class="ar-rings" id="activityRings" aria-hidden="true"></div>
+              <div class="ar-stats">
+                <!-- 数据源: plan_slots.start_minute/end_minute/applicable_days 多时段聚合 + 本地时钟(矩阵#11 ✅ 精确,无需约) -->
+                <div class="ar-stat">
+                  <span class="ar-label"><span class="ar-dot" style="background:#423eec"></span>工作时长进度</span>
+                  <span class="ar-value" id="ringTimeVal">—</span>
+                </div>
+                <!-- 数据源: 分子=sourcing_run_events.resume_detail_read 今日(矩阵#6 ⚠️);分母 200=BOSS 官方详情权益(矩阵#7 ❌ boss_recruit_snapshots 死表)。
+                     ⚠️ 目标态展示:上线前置=待办#7(权益抓取写入方);抓取落地前生产端本行+本环应整体隐藏 -->
+                <div class="ar-stat">
+                  <span class="ar-label"><span class="ar-dot" style="background:#e8a900"></span>详情权益消耗</span>
+                  <span class="ar-value" id="ringDetailVal">—</span>
+                </div>
+                <!-- 数据源: 分子=candidate_actions(greet_sent,排除 payload.confidence='low',=BOSS 扣费口径);
+                     分母=今日 applicable_days 命中 greeting slot 的 plan_slot_jobs.allocation 之和(矩阵#1 ✅,注意=用户设定上限,非 BOSS 官方权益)。
+                     全页打招呼数字唯一来源是 QUOTA.used,由 renderQuota 一笔写入 -->
+                <div class="ar-stat" id="quotaBlock" role="progressbar" aria-valuemin="0" aria-label="今天打招呼进度">
+                  <span class="ar-label"><span class="ar-dot" style="background:#29bb54"></span>打招呼权益消耗</span>
+                  <span class="ar-value" id="ringGreetVal">—</span>
+                </div>
+              </div>
+            </div>
+            <!-- 右:有效结果环(参考稿 effective-card:分段之和=环心数)。环心=按人去重总数(矩阵#12 ✅ 三信号 union count(distinct person_id));
+                 分段/图例=互斥分桶(每人归其最高信号:简历>手机>微信,SQL case 可实现)——保证图例之和恒等于环心数 -->
+            <div class="card effective-card">
+              <div class="ec-donut" id="effectiveDonut" aria-hidden="true"></div>
+              <div class="ec-legend" id="effectiveLegend"></div>
+            </div>
+            <!-- 第三列:指标卡 2×2(参考稿 today-metric-grid) -->
+            <div class="today-metrics">
+            <!-- 数据源: 本地「列表浏览」=candidate_card_read 细读口径(矩阵#5 ⚠️ 真曝光埋点 list_card_viewed 仅推 Portal,待办#8 本地化)→带「约」;
+                 进详情=resume_detail_read(矩阵#6 ⚠️);详情率=两者同表同日相除 -->
+            <a class="card mini-metric" id="mmSeen" href="logs.html">
+              <span class="mm-label">列表浏览</span>
+              <span class="mm-value" id="mmSeenVal">—</span>
+              <span class="mm-sub" id="mmSeenSub"></span>
+            </a>
+            <!-- 数据源: 分子=resume_detail_read(矩阵#6 ⚠️);分母 200 ❌(矩阵#7)——目标态展示,上线前置=待办#7;发送/详情=QUOTA.used/detailRead -->
+            <a class="card mini-metric" id="mmDetail" href="logs.html">
+              <span class="mm-label">详情权益</span>
+              <span class="mm-value" id="mmDetailVal">—</span>
+              <span class="mm-sub" id="mmDetailSub"></span>
+            </a>
+            <!-- 数据源: candidate_sightings 今日已处理线程(矩阵#8 ⚠️ 无一等流水→近似)+ candidate_source_type 拆解
+                 (search=我主动/inbound=候选人;unknown/both 归不进两侧→两侧之和可小于总数)→ 必带「约」;待办#4(red_dot_cleared)后去约 -->
+            <a class="card mini-metric" id="mmRedDot" href="logs.html">
+              <span class="mm-label">消红点</span>
+              <span class="mm-value" id="mmRedDotVal">—</span>
+              <span class="mm-sub" id="mmRedDotSub"></span>
+            </a>
+            <!-- 数据源: 人数=candidate_messages 'auto:%' outbound join rechat run 按 geek 去重(矩阵#9 ⚠️)→带「约」;
+                 已读/未读拆解 ❌(readStatus 已在 DOM 解析但未持久化)——目标态展示,上线前置=待办#2(followup-loop-service.js:4086 一行落库) -->
+            <a class="card mini-metric" id="mmRechat" href="logs.html">
+              <span class="mm-label">复聊</span>
+              <span class="mm-value" id="mmRechatVal">—</span>
+              <span class="mm-sub" id="mmRechatSub"></span>
+            </a>
+            </div>
+          </div>
+          <!-- 数据源: candidate_sightings.unread_count 每 geek 最新快照(矩阵#10 ⚠️)→ 必带「约」;waiting=0 整行隐藏(默认) -->
+          <p class="meta-line" id="waitingLine" hidden style="margin-top:var(--space-2)"></p>
         </section>
 
-        <!-- ════ ③ 今日新候选人速览(主) + 今日进度(辅)════ -->
-        <div class="report-grid">
+        <!-- ════ ③ dash-cols(参考稿原结构):主列=Agent 工作时间线 + 三视角分布,侧栏=执行计划 ════ -->
+        <div class="dash-cols">
+          <div class="dash-main">
+            <!-- 数据源: candidate_actions.created_at(秒级=事件发生时间)/sourcing_run_events.occurred_at/candidate_messages.sent_at 按小时桶(矩阵#14 ✅);
+                 聊天消息 occurredAt 为同步时刻+序号推算,可能整批落在同步小时(⚠️);「复聊已读/未回·未读未回」两类拆分 ❌(readStatus 未持久化)——目标态展示,上线前置=待办#2。
+                 本时间线为种子随机 mock,真实实现按事件流渲染 -->
+            <section class="card agent-card" aria-label="Agent 工作">
+              <div class="agent-head">Agent 工作</div>
+              <div class="agent-legend" id="agentLegend"></div>
+              <div class="timeline-grid" id="agentRows"></div>
+            </section>
 
-          <!-- 左列(主):今日新候选人速览 — 战报→候选人的动线;AI 评分用 .tier + .chip-hit/.chip-flag -->
-          <section class="card" aria-label="今日新候选人">
-            <div class="card-head">
-              <h3>今天帮你找到的人</h3>
-              <span class="badge badge-accent" id="newBadge" style="margin-left:var(--space-2)"><span class="dot"></span><span id="newBadgeNum">6</span> 位新增</span>
-              <span class="text-meta text-xs" style="margin-left:auto">AI 评分高的排在前面</span>
+            <!-- 数据源: per-job 分布=candidate_actions→jc.job_id join jobs(矩阵#13 ✅,ledgerGreetCountForJob 已是生产查询;勿用死表 daily_job_stats);
+                 三环环心与全页真源对齐:详情=STATS.detailRead / 打招呼=QUOTA.used(单一真源只读) / 线索=STATS.dedupPeople -->
+            <div class="dist-grid" aria-label="Agent 工作分布">
+              <section class="card dist-chart"><div class="dist-title">查看详情的分布</div><div class="dist-donut" id="distView"></div><div class="dist-legend" id="distViewLegend"></div></section>
+              <section class="card dist-chart"><div class="dist-title">打招呼的分布</div><div class="dist-donut" id="distGreet"></div><div class="dist-legend" id="distGreetLegend"></div></section>
+              <section class="card dist-chart"><div class="dist-title">收集线索的分布</div><div class="dist-donut" id="distLead"></div><div class="dist-legend" id="distLeadLegend"></div></section>
             </div>
-            <div class="card-body">
-              <!-- 加载态:skeleton 2-3 行(默认隐藏,演示开关 CAND_LOADING 控制) -->
-              <div class="cand-skel" id="candSkel" aria-hidden="true" hidden>
-                <div class="skeleton-row"><span class="skeleton sk-tier"></span><span class="sk-body"><span class="skeleton skeleton-line w-60"></span><span class="skeleton skeleton-line w-40"></span></span></div>
-                <div class="skeleton-row"><span class="skeleton sk-tier"></span><span class="sk-body"><span class="skeleton skeleton-line w-40"></span><span class="skeleton skeleton-line w-60"></span></span></div>
-                <div class="skeleton-row"><span class="skeleton sk-tier"></span><span class="sk-body"><span class="skeleton skeleton-line w-60"></span><span class="skeleton skeleton-line w-40"></span></span></div>
-              </div>
+          </div>
 
-              <!-- 空态:今天还没有新候选人(默认隐藏,演示开关 CAND_EMPTY 控制) -->
-              <div class="empty cand-empty" id="candEmpty" hidden>
-                <span class="empty-icon" aria-hidden="true">
-                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
-                </span>
-                <h3>今天还没有新候选人</h3>
-                <p>助手正在按你设的节奏慢慢找,下一轮 <b class="tabular" style="color:var(--fg)">14:32</b> 自动开始。</p>
-                <div class="empty-actions">
-                  <button class="btn btn-secondary btn-sm" type="button" id="emptyRunOnce">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-                    立即寻源一次
-                  </button>
-                </div>
-              </div>
-
-              <!-- 正常态:今日新候选人速览 -->
-              <div class="cand-list" id="candList">
-
-                <a class="cand-row" href="candidate-detail.html">
-                  <span class="tier a" aria-label="AI 评级 A">A</span>
-                  <span class="cand-id">
-                    <span class="cand-name">张磊</span>
-                    <span class="cand-meta">Java 后端 · 5年 · 西安电子科技大学</span>
-                    <span class="cand-chips">
-                      <span class="chip-hit"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>技术栈匹配</span>
-                      <span class="chip-hit"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>大厂背景</span>
-                      <span class="chip-flag"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>跳槽偏频</span>
-                    </span>
-                  </span>
-                  <svg class="icon cand-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-                </a>
-
-                <a class="cand-row" href="candidate-detail.html">
-                  <span class="tier a" aria-label="AI 评级 A">A</span>
-                  <span class="cand-id">
-                    <span class="cand-name">陈晓</span>
-                    <span class="cand-meta">前端工程师 · 4年 · 字节跳动</span>
-                    <span class="cand-chips">
-                      <span class="chip-hit"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>React/TS 精通</span>
-                      <span class="chip-hit"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>稳定 3 年+</span>
-                    </span>
-                  </span>
-                  <svg class="icon cand-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-                </a>
-
-                <a class="cand-row" href="candidate-detail.html">
-                  <span class="tier b" aria-label="AI 评级 B">B</span>
-                  <span class="cand-id">
-                    <span class="cand-name">刘洋</span>
-                    <span class="cand-meta">Java 后端 · 3年 · 美团</span>
-                    <span class="cand-chips">
-                      <span class="chip-hit"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>经验匹配</span>
-                      <span class="chip-flag"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>期望薪资偏高</span>
-                    </span>
-                  </span>
-                  <svg class="icon cand-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-                </a>
-
-              </div>
+          <!-- 数据源: plan_slots.applicable_days(工作日)/start_minute·end_minute(工作时段)/plan_slot_jobs.allocation(额度与每岗目标)
+               (矩阵#1/#11 ✅ GET /api/plans/me);额度=用户设定上限(非 BOSS 官方权益),与 QUOTA.cap 同一真源 -->
+          <section class="card workplan-card" aria-label="执行计划">
+            <div class="wp-title">执行计划</div>
+            <div class="wp-row"><span class="wp-row-label">工作日</span><span id="wpWeekdays" style="display:inline-flex;gap:4px"></span></div>
+            <div class="wp-row"><span class="wp-row-label">工作时段</span><span class="wp-seg" id="wpSegs" style="white-space:nowrap"></span><a href="plan.html" style="margin-left:auto;font-size:var(--text-xs);color:var(--accent-text)">修改</a></div>
+            <div class="wp-row"><span class="wp-row-label">额度</span><span style="white-space:nowrap">打招呼 <b class="tabular" id="wpQuotaCap">30</b>/日</span><span class="wp-quota-tag">你设的上限 · 在计划里可改</span></div>
+            <hr class="wp-sep-dashed" />
+            <div class="wp-block-title"><span>目标 + 优先级</span><span style="font-weight:var(--weight-regular)">拖拽排序</span></div>
+            <div id="priList"></div>
+            <div class="wp-row" style="margin-top:var(--space-2)">
+              <button class="btn btn-secondary btn-sm" type="button" id="wpModeBtn">手动执行 · 测试</button>
             </div>
-            <div class="card-foot">
-              <a class="btn btn-ghost" href="candidates.html" style="margin-inline:auto;color:var(--accent-text)">
-                查看全部 128 位候选人
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
-              </a>
-            </div>
+            <p class="meta-line" style="margin:0">打招呼/复聊时机与节奏 · 红点间隙回复 · 跨岗位分配</p>
           </section>
-
-          <!-- 右列(辅):今日进度 — 招呼配额 + 待跟进 2 指标 + AI 成果小结 -->
-          <section class="card" aria-label="今日进度">
-            <div class="card-head">
-              <h3>今日进度</h3>
-              <span class="text-meta text-xs" style="margin-left:auto">刚刚更新</span>
-            </div>
-            <div class="card-body">
-              <div class="prog-block">
-                <div id="quotaBlock">
-                  <div class="progress-row">
-                    <span class="progress-label">今日打招呼</span>
-                    <span class="progress-value"><b id="quotaUsed" style="color:var(--fg)">27</b> / 你设的上限 <span id="quotaCap">30</span></span>
-                  </div>
-                  <div class="progress" id="quotaBar" role="progressbar" aria-valuenow="21" aria-valuemin="0" aria-valuemax="30" aria-label="今日打招呼进度">
-                    <span class="bar" id="quotaFill" style="width:70%"></span>
-                  </div>
-                  <p class="text-muted text-xs quota-text" id="quotaHint" style="margin-top:6px">余量充足,助手会按节奏慢慢用</p>
-                  <p class="text-meta text-xs" style="margin-top:4px">本周免费额度已用 92/100 · 周一 00:00 重置(在个人中心查看)</p>
-                </div>
-
-                <!-- 自动复聊小结:口径独立于今日打招呼(复聊每天上限 50,不进打招呼进度环);只给小计,明细下沉 logs。另有「开了但未到复聊时段」「未开启」两空态,见 docs/plans/toc-rechat-design.md §4.1 -->
-                <a class="rechat-recap" href="logs.html">
-                  <span class="rr-icon" aria-hidden="true">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
-                  </span>
-                  <span class="rr-main">
-                    <span class="rr-title">自动复聊 · 替你盯没回的人</span>
-                    <span class="rr-line">今天替你顶了 <b>6</b> 人 · <b>3</b> 人到上限已停 · 拿到简历 <b>1</b></span>
-                    <span class="rr-sub">最近一轮 14:09 完成 · 下一轮在你设的时段内进行</span>
-                  </span>
-                  <svg class="icon rr-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-                </a>
-
-                <div class="prog-stat">
-                  <span class="ps-num">5</span>
-                  <span class="ps-label">人等你回复消息</span>
-                </div>
-
-                <div class="ai-recap">
-                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                  <span class="ar-text">今天触达 <b>27</b> 位候选人,<b>3</b> 位高潜值等你查看。</span>
-                </div>
-              </div>
-            </div>
-            <div class="card-foot">
-              <button class="btn btn-ghost" type="button" data-open-modal="liveModal" style="margin-inline:auto">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 9 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>
-                看助手此刻在做什么
-              </button>
-            </div>
-          </section>
-
         </div>
-
         <!-- ════ ④ 安全一行(次级)— 只做定性安抚,不再复述任何配额数字 ════ -->
         <section class="card safety-bar" id="safetyBar" aria-label="账号安全与节奏">
           <span class="sb-icon" aria-hidden="true">
@@ -609,7 +551,8 @@
         </div>
       </div>
       <div class="modal-foot">
-        <span class="text-muted text-sm" style="margin-right:auto">今日已打招呼 <span class="tabular">27</span> / 你设的上限 <span class="tabular">30</span> · 节奏正常</span>
+        <!-- 数字与定性词均由 QUOTA 单一真源供给(renderQuota 三档写入),不自带静态文案 -->
+        <span class="text-muted text-sm" style="margin-right:auto">今日已打招呼 <span class="tabular" id="liveQuotaUsed"></span> / 你设的上限 <span class="tabular" id="liveQuotaCap"></span> · <span id="liveQuotaMood"></span></span>
         <a class="btn btn-secondary" href="logs.html">查看完整运行记录</a>
         <button class="btn btn-primary" type="button" data-close-modal>知道了</button>
       </div>
@@ -656,18 +599,49 @@
       const $ = (s, r) => (r || document).querySelector(s);
       const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 
-      /* ── 演示开关:把任一项置 true 即可在原型里看到对应边界态 ──
-         · SAFETY_WARN  接近今日上限 → 安全行变橙 + 进度条 warn/见顶
-         · CAND_LOADING 候选人列表加载态(skeleton)
-         · CAND_EMPTY   今天还没有新候选人(空态) */
+      /* ── 演示开关:把任一项置 true 即可在原型里看到对应边界态(全部只改 QUOTA/STATS 再走真实渲染链路,不 hardcode 样式)──
+         · SAFETY_WARN   QUOTA.used=28(93%)→ 走真实 warn 阈值:进度条橙 + 安全行变橙
+         · QUOTA_FULL    QUOTA.used=cap → full 态(条 danger + hint 换文案 + 安全行橙)
+         · EMPTY_DAY     STATS 全 0 + QUOTA.used=0:环归零、有效结果环灰+图例 0、指标卡 0+空态 sub、条件行隐藏(清晨空态一键验收)
+         · STATS_LOADING 指标卡 value 换 skeleton、有效结果环骨架、图例「—」
+         · OFF_HOURS     强制「休息中」态(状态行灰点 + 下一轮吸附到下个窗口)
+         · AGENT_ATTENTION 强制「需要你处理」态(BOSS 验证弹窗拦住了):状态行红点 + 「去处理」+ 头部「需要处理」
+         */
       const SAFETY_WARN = false;
-      const CAND_LOADING = false;
-      const CAND_EMPTY = false;
+      const QUOTA_FULL = false;
+      const EMPTY_DAY = false;
+      const STATS_LOADING = false;
+      const OFF_HOURS = false;
+      const AGENT_ATTENTION = false;
       /* · LLM_CONFIGURED 是否已配置 AI 评分(LLM):置 false 时,点「立即寻源一次」先弹配置引导 */
       const LLM_CONFIGURED = false;
 
-      /* ── 配额单一真源:今日打招呼 N / 上限 CAP(与 plan 的每日上限一致)── */
-      const QUOTA = { used: 27, cap: 30 };
+      /* ── 配额单一真源:今日打招呼 N / 上限 CAP(分子=candidate_actions greet_sent 排除 confidence='low';分母=今日 greeting slot allocation 之和)──
+         【纪律】打招呼数字全页唯一来源是 QUOTA.used,由 renderQuota 一笔写入(progress-row / 漏斗 F2 / liveModal foot 三处展示)。
+         接真实 API 时禁止从 report-stats 回填漏斗/其他位,违者复发同页双数打架。 */
+      const QUOTA = { used: 21, cap: 30 };
+
+      /* ── 成果与过程数据(演示默认值;真实来源 GET /report-stats,口径见各 HTML 数据源注释)──
+         故意不设 greeted 字段——一切打招呼数字只准读 QUOTA。 */
+      const STATS = {
+        resumeBucket: 5,   // #12 ✅ 有效结果互斥分桶:每人归最高信号(简历>手机>微信),三桶之和=dedupPeople
+        phoneBucket: 2,    //     (原始各类计数见矩阵#2/#3,分桶用 SQL case 实现)
+        wechatBucket: 1,
+        dedupPeople: 8,    // #12 ✅ 环心数:三信号 union count(distinct person_id)
+        cardsRead: 180,    // #5 ⚠️ candidate_card_read 细读口径(真曝光埋点仅推 Portal,待办#8)→ 必带「约」
+        detailRead: 98,    // #6 ⚠️ resume_detail_read 今日(仅主搜+滚读成功才记→低估)→ 必带「约」
+        detailMax: 200,    // #7 ❌ BOSS 官方详情权益分母(boss_recruit_snapshots 死表)——目标态 mock,上线前置=待办#7
+        redDot: 10,        // #8 ⚠️ 今日已处理线程数(无一等流水→近似)→ 必带「约」
+        redDotMine: 6,     // #8 ⚠️ candidate_source_type='search'(我主动)→ 必带「约」
+        redDotCand: 4,     // #8 ⚠️ candidate_source_type='inbound'(候选人主动);unknown/both 不计入两侧
+        rechatSent: 4,     // #9 ⚠️ 'auto:%' outbound join rechat run 后按 geek 去重 → 必带「约」
+        rechatRead: 3,     // #9 ❌ 已读/未读拆解(readStatus 未持久化)——目标态 mock,上线前置=待办#2(一行落库)
+        rechatUnread: 1,
+        waiting: 0         // #10 ⚠️ unread_count 快照 → 必带「约」;0 整行隐藏
+      };
+
+      /* ── 在岗时段(分钟):真实来源 GET /api/plans/me 的 plan_slots 多时段聚合(矩阵#11 ✅)── */
+      const WORK = { windows: [{ start: 540, end: 720 }, { start: 840, end: 1140 }] }; // 9:00–12:00 · 14:00–19:00
 
       /* ── 轻量 toast(几何/配色沉入 app.css 的 .toast;此处只组装内容)── */
       let toastTimer = null;
@@ -701,9 +675,18 @@
       const titleDot = $(".titlebar .status-dot");
 
       function nextTick() {
-        // 给下一轮时间加 jitter,贴近真实节奏
+        // 下一轮 = now + 8~18min jitter,但必须落在在岗窗口内——
+        // 与工作时长环(renderWorkline)同读 WORK.windows/OFF_HOURS,否则午休时会出现「下一轮 13:29」vs「休息中」两个打架的表述
+        const wins = (WORK.windows || []).slice().sort(function (a, b) { return a.start - b.start; });
         const d = new Date(Date.now() + (8 + Math.floor(Math.random() * 10)) * 60000);
-        return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+        let min = d.getHours() * 60 + d.getMinutes();
+        if (OFF_HOURS || !wins.some(function (w) { return min >= w.start && min < w.end; })) {
+          const next = !OFF_HOURS && wins.find(function (w) { return w.start > min; });
+          if (next) min = next.start + Math.floor(Math.random() * Math.min(6, next.end - next.start));
+          else if (wins.length) return "明天 " + fmtMin(wins[0].start);
+          else return null; // 今日无命中 slot
+        }
+        return String(Math.floor(min / 60)).padStart(2, "0") + ":" + String(min % 60).padStart(2, "0");
       }
       function setTitleDot(running) {
         if (!titleDot) return;
@@ -713,18 +696,56 @@
         titleDot.setAttribute("title", label);
         titleDot.setAttribute("aria-label", label);
       }
+      /* ── Agent 整体状态(单一写手):五态推导 → 一笔写 状态行/#headStatus/#runState/标题栏点/空态 hint ──
+         优先级:attention(卡住了,先处理)> paused(用户关的)> done(额度用完)> working/resting(看窗口)。
+         「下一轮时间」也只在此落一次(nextRunAt),别处只读。 */
+      let nextRunAt = null;
+      function deriveAgentState() {
+        if (AGENT_ATTENTION) return "attention";
+        if (!autoRun.checked) return "paused";
+        if (QUOTA.used >= QUOTA.cap) return "done";
+        const now = new Date();
+        const nowMin = now.getHours() * 60 + now.getMinutes();
+        const inWin = !OFF_HOURS && (WORK.windows || []).some(function (w) { return nowMin >= w.start && nowMin < w.end; });
+        return inWin ? "working" : "resting";
+      }
       function renderRun() {
-        if (autoRun.checked) {
-          runState.innerHTML = '下一轮 <b>' + nextTick() + '</b>';
-          headStatus.className = "status-dot running";
-          headStatus.textContent = "运行中";
-        } else {
-          runState.textContent = "不会发起新的打招呼";
-          headStatus.className = "status-dot paused";
-          headStatus.textContent = "已暂停";
+        const state = deriveAgentState();
+        const wins = (WORK.windows || []).slice().sort(function (a, b) { return a.start - b.start; });
+        // ① #runState:时间的唯一表达位(状态行不再带具体时间,防两处时间打架)
+        nextRunAt = (state === "working" || state === "resting") ? nextTick() : null;
+        if (state === "paused") runState.textContent = "不会发起新的打招呼";
+        else if (state === "attention") runState.textContent = "处理后自动继续";
+        else if (state === "done") runState.innerHTML = wins.length ? '明天 <b>' + fmtMin(wins[0].start) + '</b> 继续' : "明天继续";
+        else runState.innerHTML = nextRunAt ? '下一轮 <b>' + nextRunAt + '</b>' : '今天不上班,下个工作日继续';
+        // ② 头部状态点
+        const HEAD = {
+          working: ["running", "运行中"], resting: ["running", "运行中"],
+          paused: ["paused", "已暂停"], done: ["running", "今日已完成"], attention: ["error", "需要处理"],
+        };
+        headStatus.className = "status-dot " + HEAD[state][0];
+        headStatus.textContent = HEAD[state][1];
+        // ③ control-card 状态行:此刻在干嘛的人话(working 文案与 liveModal 时间线同 mock 人物)
+        // 参考稿 agent-status 语法:加粗态词 + 描述(工作中 正在查看 张三 的简历(前端工程师))
+        const LINE = {
+          working: ["running", '<b>工作中</b> 正在向 张磊 打招呼(Java 后端开发)'],
+          resting: ["stopped", "<b>休息中</b> 到点自动接着干"],
+          paused: ["paused", "<b>已暂停</b> 打开开关才会继续找人"],
+          done: ["running", "<b>今日已完成</b> 你设的招呼上限已打满"],
+          attention: ["error", "<b>需要处理</b> BOSS 弹了个验证,助手过不去"],
+        };
+        const st = $("#agentState");
+        if (st) {
+          st.className = "status-dot agent-state " + LINE[state][0] + (state === "done" ? " is-done" : "");
+          $("#autoHint").innerHTML = LINE[state][1];
+          $("#agentStateAction").hidden = state !== "attention";
         }
         setTitleDot(autoRun.checked);
       }
+      $("#agentStateAction").addEventListener("click", function (e) {
+        e.preventDefault();
+        toast("已把 BOSS 页面带到最前,处理完验证后助手会自动继续", "on");
+      });
       autoRun.addEventListener("change", function () {
         renderRun();
         if (autoRun.checked) {
@@ -733,45 +754,86 @@
           toast("自动寻源已暂停,不会再发起新的打招呼", "off");
         }
       });
-      renderRun();
+      // 初次 renderRun() 在文件底部「演示开关应用」之后统一调用——deriveAgentState 读 QUOTA.used,必须等 QUOTA_FULL/EMPTY_DAY 改写完
 
-      /* ── 1b. 配额单一真源 → 进度环阈值 + 安全行定性安抚 ──
-         今日进度块的「N / 上限」是唯一权威;>80% 切 warn,=100% 用 quota--full;
-         安全行只跟随切换语气,不复述任何数字。 */
+      /* ── 「约」helper:⚠️ 口径指标统一经此输出,约字弱于数字 ── */
+      function approx(n) { return '<span class="approx">约</span>' + n; }
+
+      /* ── 1a2. 活动三环(参考稿 renderActivityRings 原几何:viewBox 220,r84/60/36,w18,track 0.18,渐变描边):
+         纯展示派生只画弧——数字写入权归各真源写手:外=renderWorkline(工作时长)/中=renderStats(详情权益)/内=renderQuota(打招呼)。 */
+      const RING = { time: 0, detail: 0, greet: 0 };
+      function paintRings() {
+        const host = $("#activityRings");
+        if (!host) return;
+        const rings = [
+          { r: 84, ratio: RING.time, c0: "#423eec", c1: "#6f6cf2" },
+          { r: 60, ratio: RING.detail, c0: "#e8a900", c1: "#f5c542" },
+          { r: 36, ratio: RING.greet, c0: "#29bb54", c1: "#5dd07f" }
+        ];
+        let defs = "", svg = "";
+        rings.forEach(function (g, i) {
+          const c = 2 * Math.PI * g.r;
+          const off = c * (1 - Math.min(1, Math.max(0, g.ratio)));
+          defs += '<linearGradient id="arGrad' + i + '" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="' + g.c0 + '"/><stop offset="100%" stop-color="' + g.c1 + '"/></linearGradient>';
+          svg += '<circle cx="110" cy="110" r="' + g.r + '" fill="none" stroke="' + g.c0 + '" stroke-opacity="0.18" stroke-width="18"/>'
+            + '<circle cx="110" cy="110" r="' + g.r + '" fill="none" stroke="url(#arGrad' + i + ')" stroke-width="18" stroke-linecap="round" stroke-dasharray="' + c + " " + c + '" stroke-dashoffset="' + off + '" transform="rotate(-90 110 110)" style="transition: stroke-dashoffset .6s ease"/>';
+        });
+        host.innerHTML = '<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg"><defs>' + defs + "</defs>" + svg + "</svg>";
+      }
+
+      /* ── 1a3. donutSvg(参考稿原几何:viewBox 200,rOut 80/rIn 50,渐变分段,中心大数+两行小字)。
+         单段/零段特判:单段画整圆环(弧路径起终点重合会退化不可见),零段画灰底环。 */
+      function donutSvg(data, centerBig, centerSmallLines) {
+        const cx = 100, cy = 100, rOut = 80, rIn = 50;
+        const total = data.reduce(function (s, d) { return s + d.n; }, 0);
+        let defs = "", inner = "";
+        if (!total) {
+          inner = '<circle cx="' + cx + '" cy="' + cy + '" r="' + ((rOut + rIn) / 2) + '" fill="none" stroke="var(--border-soft)" stroke-width="' + (rOut - rIn) + '"/>';
+        } else if (data.length === 1) {
+          inner = '<circle cx="' + cx + '" cy="' + cy + '" r="' + ((rOut + rIn) / 2) + '" fill="none" stroke="' + data[0].c0 + '" stroke-width="' + (rOut - rIn) + '"/>';
+        } else {
+          let acc = 0;
+          inner = data.map(function (d, i) {
+            const a0 = (acc / total) * Math.PI * 2 - Math.PI / 2;
+            acc += d.n;
+            const a1 = (acc / total) * Math.PI * 2 - Math.PI / 2;
+            const large = a1 - a0 > Math.PI ? 1 : 0;
+            const x0 = cx + rOut * Math.cos(a0), y0 = cy + rOut * Math.sin(a0);
+            const x1 = cx + rOut * Math.cos(a1), y1 = cy + rOut * Math.sin(a1);
+            const x2 = cx + rIn * Math.cos(a1), y2 = cy + rIn * Math.sin(a1);
+            const x3 = cx + rIn * Math.cos(a0), y3 = cy + rIn * Math.sin(a0);
+            defs += '<linearGradient id="ecdGrad' + i + '" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="' + d.c0 + '"/><stop offset="100%" stop-color="' + d.c1 + '"/></linearGradient>';
+            return '<path d="M' + x0 + "," + y0 + " A" + rOut + "," + rOut + " 0 " + large + " 1 " + x1 + "," + y1 + " L" + x2 + "," + y2 + " A" + rIn + "," + rIn + " 0 " + large + " 0 " + x3 + "," + y3 + ' Z" fill="url(#ecdGrad' + i + ')"/>';
+          }).join("");
+        }
+        const smallY = centerSmallLines.length > 1 ? cy + 10 : cy + 14;
+        const small = centerSmallLines.map(function (s, i) { return '<tspan x="' + cx + '" dy="' + (i === 0 ? 0 : 13) + '">' + s + "</tspan>"; }).join("");
+        return '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg"><defs>' + defs + "</defs>" + inner
+          + '<text x="' + cx + '" y="' + (cy - 8) + '" text-anchor="middle" font-size="20" font-weight="700" fill="var(--fg)">' + centerBig + "</text>"
+          + '<text x="' + cx + '" y="' + smallY + '" text-anchor="middle" font-size="11" fill="var(--meta)">' + small + "</text></svg>";
+      }
+
+      /* ── 1b. renderQuota:QUOTA 的唯一写手 ──
+         写入 ①内环弧 + ar-value(百分比·分子/分母) ②liveModal foot 数字+定性词 ③安全行联动;
+         aria-valuenow/max 也由此首帧写入(HTML 不留静态初值)。 */
       function renderQuota() {
-        const pct = Math.min(100, Math.round((QUOTA.used / QUOTA.cap) * 100));
+        const pct = QUOTA.cap > 0 ? Math.min(100, Math.round((QUOTA.used / QUOTA.cap) * 100)) : 0;
         const block = $("#quotaBlock");
-        const bar = $("#quotaBar");
-        const fill = $("#quotaFill");
-        const hint = $("#quotaHint");
         const safetyBar = $("#safetyBar");
         const safetyText = $("#safetyText");
-        const usedEl = $("#quotaUsed");
-        const capEl = $("#quotaCap");
-        if (usedEl) usedEl.textContent = String(QUOTA.used);
-        if (capEl) capEl.textContent = String(QUOTA.cap);
-        if (fill) fill.style.width = pct + "%";
-        if (bar) {
-          bar.setAttribute("aria-valuenow", String(QUOTA.used));
-          bar.setAttribute("aria-valuemax", String(QUOTA.cap));
+        if ($("#ringGreetVal")) $("#ringGreetVal").innerHTML = pct + '%<span class="denom">' + QUOTA.used + "/" + QUOTA.cap + "</span>";
+        if ($("#liveQuotaUsed")) $("#liveQuotaUsed").textContent = String(QUOTA.used);
+        if ($("#liveQuotaCap")) $("#liveQuotaCap").textContent = String(QUOTA.cap);
+        if (block) {
+          block.setAttribute("aria-valuenow", String(QUOTA.used));
+          block.setAttribute("aria-valuemax", String(QUOTA.cap));
         }
-        // 进度块自身的阈值类(联动 app.css 的 .quota--warn/.quota--full + .progress.warn/.danger)
-        if (block) block.classList.remove("quota--warn", "quota--full");
-        if (bar) bar.classList.remove("success", "warn", "danger");
         const full = QUOTA.used >= QUOTA.cap;
         const warn = !full && pct > 80;
-        if (full) {
-          if (block) block.classList.add("quota--full");
-          if (bar) bar.classList.add("danger");
-          if (hint) hint.textContent = "今天的额度用满了,助手会等明天继续";
-        } else if (warn) {
-          if (block) block.classList.add("quota--warn");
-          if (bar) bar.classList.add("warn");
-          if (hint) hint.textContent = "快接近今日上限了,助手会自动放缓";
-        } else {
-          if (bar) bar.classList.add("success");
-          if (hint) hint.textContent = "余量充足,助手会按节奏慢慢用";
-        }
+        const mood = $("#liveQuotaMood");
+        if (mood) mood.textContent = full ? "今天已用满" : warn ? "接近上限" : "节奏正常";
+        RING.greet = QUOTA.cap > 0 ? Math.min(1, QUOTA.used / QUOTA.cap) : 0;
+        paintRings();
         // 安全行:定性语气随阈值切换(不复述数字),warn 时给「调整上限」出路
         if (safetyBar && safetyText) {
           safetyBar.classList.toggle("is-warn", warn || full);
@@ -797,9 +859,235 @@
           }
         }
       }
-      // 演示:SAFETY_WARN 推到接近上限,直接复用真实阈值逻辑
-      if (SAFETY_WARN) { QUOTA.used = 27; }
+
+      /* ── 1d. renderStats:有效结果环 + 图例 + 4 指标卡 + 中环(详情权益) ── */
+      const DONUT_CATS = [
+        { key: "resumeBucket", label: "简历", c0: "#423eec", c1: "#6f6cf2", href: "candidates.html?stage=resume&range=today" },
+        { key: "phoneBucket", label: "手机", c0: "#29bb54", c1: "#5dd07f", href: "candidates.html?contact=phone&range=today" },
+        { key: "wechatBucket", label: "微信", c0: "#e8a900", c1: "#f5c542", href: "candidates.html?contact=wechat&range=today" }
+      ];
+      function pctOf(a, b) { return b > 0 ? Math.round((a / b) * 100) + "%" : "—"; }
+      function renderStats() {
+        // 有效结果环(参考稿语义:分段之和=环心数,互斥分桶)
+        const donutHost = $("#effectiveDonut"), legendHost = $("#effectiveLegend");
+        if (donutHost) {
+          if (STATS_LOADING) {
+            donutHost.innerHTML = '<span class="skeleton" style="display:block;width:100%;height:100%;border-radius:50%"></span>';
+          } else {
+            const segs = DONUT_CATS.map(function (c) { return { c0: c.c0, c1: c.c1, n: STATS[c.key] }; }).filter(function (s) { return s.n > 0; });
+            const lines = STATS.dedupPeople > 0 ? ["有效结果", "(去重)"] : ["今天暂无", ""];
+            donutHost.innerHTML = donutSvg(segs, String(STATS.dedupPeople), lines);
+          }
+        }
+        if (legendHost) {
+          legendHost.innerHTML = DONUT_CATS.map(function (c) {
+            const n = STATS_LOADING ? null : STATS[c.key];
+            const zero = n === 0;
+            return '<a class="ecl-stat' + (zero ? " is-zero" : "") + '" href="' + c.href + '">'
+              + '<span class="ecl-label"><span class="ecl-dot" style="background:' + c.c0 + '"></span>' + c.label + "</span>"
+              + '<span class="ecl-value">' + (n === null ? "—" : n) + "</span></a>";
+          }).join("");
+        }
+
+        // 中环:详情权益消耗(❌ 分母目标态,见 STATS.detailMax 注释)
+        if ($("#ringDetailVal")) $("#ringDetailVal").textContent = STATS_LOADING ? "—" : pctOf(STATS.detailRead, STATS.detailMax);
+        RING.detail = STATS.detailMax > 0 ? Math.min(1, STATS.detailRead / STATS.detailMax) : 0;
+        paintRings();
+
+        // 4 指标卡(参考稿 label/sub 语法;⚠️ 值带「约」,0 不带约走空态 sub)
+        const mm = [
+          { card: "#mmSeen", val: "#mmSeenVal", sub: "#mmSeenSub", zero: !STATS.cardsRead,
+            build: function () { return approx(STATS.cardsRead); }, zeroVal: "0",
+            subOk: function () { return "进详情 " + approx(STATS.detailRead) + " · 详情率 " + pctOf(STATS.detailRead, STATS.cardsRead); },
+            subZero: "开工后这里会动起来" },
+          { card: "#mmDetail", val: "#mmDetailVal", sub: "#mmDetailSub", zero: !STATS.detailRead,
+            build: function () { return approx(STATS.detailRead) + '<span class="denom">/' + STATS.detailMax + "</span>"; },
+            zeroVal: '0<span class="denom">/' + STATS.detailMax + "</span>",
+            subOk: function () { return "发送/详情 " + pctOf(QUOTA.used, STATS.detailRead); },
+            subZero: "今天还没用详情权益" },
+          { card: "#mmRedDot", val: "#mmRedDotVal", sub: "#mmRedDotSub", zero: !STATS.redDot,
+            build: function () { return approx(STATS.redDot); }, zeroVal: "0",
+            subOk: function () { return "我主动 " + approx(STATS.redDotMine) + " / 候选人 " + approx(STATS.redDotCand); },
+            subZero: "今天没有新消息要回" },
+          { card: "#mmRechat", val: "#mmRechatVal", sub: "#mmRechatSub", zero: !STATS.rechatSent,
+            build: function () { return approx(STATS.rechatSent); }, zeroVal: "0",
+            subOk: function () { return "已读 " + STATS.rechatRead + " / 未读 " + STATS.rechatUnread; },
+            subZero: "今天没有需要跟进的老朋友" }
+        ];
+        mm.forEach(function (c) {
+          const card = $(c.card), val = $(c.val), sub = $(c.sub);
+          if (!card || !val || !sub) return;
+          if (STATS_LOADING) {
+            card.classList.remove("is-zero");
+            val.innerHTML = '<span class="skeleton skeleton-line w-40" style="height:18px"></span>';
+            sub.textContent = "";
+            return;
+          }
+          card.classList.toggle("is-zero", c.zero);
+          val.innerHTML = c.zero ? c.zeroVal : c.build();
+          sub.innerHTML = c.zero ? c.subZero : c.subOk();
+        });
+      }
+
+      /* ── 1e. renderWorkline:外环(工作时长)数字唯一写手 + 排队条件行(本地时钟,60s 重算)── */
+      function fmtMin(m) { return Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0"); }
+      function renderWorkline() {
+        const val = $("#ringTimeVal");
+        const wins = (WORK.windows || []).slice().sort(function (a, b) { return a.start - b.start; });
+        let pct = 0;
+        if (!wins.length) {
+          if (val) val.textContent = "—"; // 今日无命中 slot;「此刻在不在干活」归 control-card 状态行
+        } else {
+          const now = new Date();
+          const nowMin = now.getHours() * 60 + now.getMinutes();
+          const total = wins.reduce(function (s, w) { return s + (w.end - w.start); }, 0);
+          const gone = wins.reduce(function (s, w) { return s + Math.min(Math.max(nowMin - w.start, 0), w.end - w.start); }, 0);
+          pct = Math.round((gone / total) * 100);
+          if (val) val.textContent = pct + "%";
+        }
+        RING.time = pct / 100;
+        paintRings();
+        // 条件行:约 N 人的新消息在排队;waiting=0 整行隐藏(默认)
+        const wl = $("#waitingLine");
+        if (wl) {
+          if (STATS.waiting > 0) {
+            wl.hidden = false;
+            wl.innerHTML = approx(STATS.waiting) + " 人的新消息在排队,助手会自动回";
+          } else {
+            wl.hidden = true;
+          }
+        }
+      }
+
+      /* ── 1g. Agent 工作时间线(参考稿 agent-card):小时行=今日工作窗口,tick=事件着色。
+         种子随机 mock 保证刷新稳定;真实实现按事件流渲染(数据源见 HTML 注释,矩阵#14 ✅)。 */
+      const EV_TYPES = [
+        { key: "rpSelf", label: "红点·我主动", color: "#e5484d" },
+        { key: "rpCand", label: "红点·候选人主动", color: "#f08a8a" },
+        { key: "list", label: "列表", color: "#1f7a3d" },
+        { key: "detail", label: "详情", color: "#62c37e" },
+        { key: "send", label: "发送", color: "#3e63dd" },
+        { key: "replied", label: "复聊已读未回", color: "#7fb8e8" },
+        { key: "unreplied", label: "复聊未读未回", color: "#f5c542" },
+        { key: "idle", label: "空闲", color: "#e4e7ee" }
+      ];
+      function renderAgentTimeline() {
+        const legend = $("#agentLegend"), rows = $("#agentRows");
+        if (!legend || !rows) return;
+        legend.innerHTML = EV_TYPES.map(function (t) { return '<span class="li"><span class="dot" style="background:' + t.color + '"></span>' + t.label + "</span>"; }).join("");
+        let seed = 42;
+        function rnd() { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; }
+        const hours = [];
+        (WORK.windows || []).forEach(function (w) { for (let h = Math.floor(w.start / 60); h < Math.ceil(w.end / 60); h++) hours.push(h); });
+        rows.innerHTML = hours.map(function (h, hi) {
+          // mock 配比:前半天重 列表/详情/发送,后半天重 复聊;按「连续色段」生成(同一活动持续 3-9 格),贴近参考稿甘特质感
+          const mix = hi < hours.length / 2
+            ? [["list", 0.3], ["detail", 0.22], ["send", 0.14], ["rpSelf", 0.05], ["rpCand", 0.04], ["idle", 0.25]]
+            : [["list", 0.12], ["detail", 0.1], ["send", 0.08], ["replied", 0.2], ["unreplied", 0.18], ["rpCand", 0.05], ["idle", 0.27]];
+          let ticks = "", filled = 0;
+          const CAP = 118; // 主列宽下正好铺满一行(溢出由 overflow:hidden 兜底)
+          while (filled < CAP) {
+            let r = rnd(), key = "idle";
+            for (let m = 0; m < mix.length; m++) { if ((r -= mix[m][1]) <= 0) { key = mix[m][0]; break; } }
+            const t = EV_TYPES.find(function (x) { return x.key === key; });
+            const span = Math.min(CAP - filled, 3 + Math.floor(rnd() * 7));
+            for (let i = 0; i < span; i++) ticks += '<i style="background:' + t.color + '"></i>';
+            filled += span;
+          }
+          return '<div class="tlg-row"><span class="tlg-hour">' + h + ':00</span><span class="tlg-ticks">' + ticks + "</span></div>";
+        }).join("");
+      }
+
+      /* ── 1h. 执行计划(参考稿 workplan):全部读 plan 配置真源(矩阵#1/#11 ✅);
+         PLAN_JOBS 目标之和必须=QUOTA.cap(同一真源校验,mock 也不许打架)。 */
+      const PLAN_JOBS = [
+        { name: "Java 后端开发", goal: 15 },
+        { name: "高级前端工程师", goal: 10 },
+        { name: "数据分析师", goal: 5 }
+      ];
+      function renderWorkplan() {
+        const wd = $("#wpWeekdays");
+        if (wd) wd.innerHTML = ["一", "二", "三", "四", "五", "六", "日"].map(function (d, i) { return '<span class="wp-weekday' + (i < 5 ? " is-on" : "") + '">' + d + "</span>"; }).join("");
+        const segs = $("#wpSegs");
+        if (segs) segs.textContent = (WORK.windows || []).map(function (w) { return fmtMin(w.start) + "–" + fmtMin(w.end); }).join(" · ") || "未配置";
+        if ($("#wpQuotaCap")) $("#wpQuotaCap").textContent = String(QUOTA.cap);
+        const list = $("#priList");
+        if (list) list.innerHTML = PLAN_JOBS.map(function (j, i) {
+          return '<div class="pri-row"><span class="pri-grip" aria-hidden="true">⋮⋮</span><span class="pri-idx">' + (i + 1) + '</span><span class="pri-name">' + j.name + '</span><span class="pri-goal">目标 <b>' + j.goal + "</b>/日</span></div>";
+        }).join("");
+      }
+      const WP_MODES = ["手动执行 · 测试", "半自动 · 关键点确认", "自动执行 · 全自动"];
+      let wpModeIdx = 0;
+      const wpModeBtn = $("#wpModeBtn");
+      if (wpModeBtn) wpModeBtn.addEventListener("click", function () {
+        wpModeIdx = (wpModeIdx + 1) % WP_MODES.length;
+        wpModeBtn.textContent = WP_MODES[wpModeIdx];
+        toast("执行模式:" + WP_MODES[wpModeIdx]);
+      });
+
+      /* ── 1i. 三视角分布(参考稿 agent-dist,复用 donutSvg):
+         环心与全页真源对齐(详情=STATS.detailRead / 打招呼=QUOTA.used 只读 / 线索=STATS.dedupPeople),
+         mock 只提供各岗位占比,总数派生防双数打架。 */
+      const JOB_COLORS = [["#3e63dd", "#6d8df2"], ["#29bb54", "#5dd07f"], ["#e8a900", "#f5c542"]];
+      function splitBy(total, r0, r1) {
+        const a = Math.round(total * r0), b = Math.round(total * r1);
+        return [a, b, Math.max(0, total - a - b)];
+      }
+      function renderDist(hostId, legendId, counts, centerLabel) {
+        const host = $("#" + hostId), legend = $("#" + legendId);
+        if (!host || !legend) return;
+        if (STATS_LOADING) {
+          host.innerHTML = '<span class="skeleton" style="display:block;width:100%;height:100%;border-radius:50%"></span>';
+          legend.innerHTML = "";
+          return;
+        }
+        const total = counts.reduce(function (s, n) { return s + n; }, 0);
+        const data = counts.map(function (n, i) { return { c0: JOB_COLORS[i][0], c1: JOB_COLORS[i][1], n: n }; }).filter(function (x) { return x.n > 0; });
+        host.innerHTML = donutSvg(data, String(total), [centerLabel]);
+        legend.innerHTML = counts.map(function (n, i) {
+          const pct = total > 0 ? Math.round((n / total) * 100) : 0;
+          return '<div class="dl-row"><span class="dl-dot" style="background:' + JOB_COLORS[i][0] + '"></span><span class="dl-name">' + PLAN_JOBS[i].name + '</span><span class="dl-stat">' + pct + "% · " + n + "</span></div>";
+        }).join("");
+      }
+      function renderDistAll() {
+        renderDist("distView", "distViewLegend", splitBy(STATS.detailRead, 0.45, 0.34), "总查看详情");
+        renderDist("distGreet", "distGreetLegend", splitBy(QUOTA.used, 0.48, 0.33), "总打招呼");
+        renderDist("distLead", "distLeadLegend", splitBy(STATS.dedupPeople, 0.5, 0.375), "总收集线索");
+      }
+
+      /* ── 1f. renderFreshness:绝对时间戳(参考稿「更新时间:YYYY-MM-DD HH:MM:SS」)──
+         原型以页面载入=取数成功;真实实现用 fetch 成功时刻,待办#1④ 后切后端 max(updated_at)。
+         取数失败/字段缺失 → 整段保持 hidden,不许显示假时间。 */
+      const fetchedAt = Date.now();
+      function renderFreshness() {
+        const el = $("#fresh");
+        if (!el) return;
+        if (STATS_LOADING) { el.hidden = false; el.textContent = "正在更新…"; return; }
+        const d = new Date(fetchedAt);
+        const p = function (n) { return String(n).padStart(2, "0"); };
+        el.hidden = false;
+        el.textContent = "更新时间:" + d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+      }
+
+      /* ── 演示开关应用:只改 QUOTA / STATS,再走同一渲染链路 ── */
+      if (SAFETY_WARN) { QUOTA.used = 28; }        // 93% → 真实 warn 阈值
+      if (QUOTA_FULL) { QUOTA.used = QUOTA.cap; }  // full 态
+      if (EMPTY_DAY) {
+        QUOTA.used = 0;
+        STATS.resumeBucket = 0; STATS.phoneBucket = 0; STATS.wechatBucket = 0;
+        STATS.dedupPeople = 0; STATS.cardsRead = 0; STATS.detailRead = 0;
+        STATS.redDot = 0; STATS.redDotMine = 0; STATS.redDotCand = 0;
+        STATS.rechatSent = 0; STATS.rechatRead = 0; STATS.rechatUnread = 0; STATS.waiting = 0;
+      }
+      renderRun();
       renderQuota();
+      renderStats();
+      renderWorkline();
+      renderAgentTimeline();
+      renderWorkplan();
+      renderDistAll();
+      renderFreshness();
+      setInterval(renderWorkline, 60000);
 
       /* ── 2. 通用轻量下拉菜单(⋯ / 账号)── */
       function wireMenu(btnId, menuId) {
@@ -863,33 +1151,6 @@
         });
       }
       wireRunOnce($("#runOnce"));
-      wireRunOnce($("#emptyRunOnce"));
-
-      /* ── 3b. 候选人速览边界态:加载态 / 空态 / 正常态三选一 ──
-         真实环境由数据驱动;这里用 CAND_LOADING / CAND_EMPTY 演示。 */
-      function renderCandState() {
-        const list = $("#candList");
-        const skel = $("#candSkel");
-        const empty = $("#candEmpty");
-        const badge = $("#newBadge");
-        const badgeNum = $("#newBadgeNum");
-        if (!list || !skel || !empty) return;
-        const newCount = CAND_EMPTY ? 0 : 6;
-        // badge 数据驱动:为 0 隐藏
-        if (badge) badge.hidden = newCount === 0;
-        if (badgeNum) badgeNum.textContent = String(newCount);
-        if (CAND_LOADING) {
-          list.hidden = true; empty.hidden = true;
-          skel.hidden = false; skel.setAttribute("aria-busy", "true");
-        } else if (CAND_EMPTY) {
-          list.hidden = true; skel.hidden = true; skel.removeAttribute("aria-busy");
-          empty.hidden = false;
-        } else {
-          skel.hidden = true; skel.removeAttribute("aria-busy");
-          empty.hidden = true; list.hidden = false;
-        }
-      }
-      renderCandState();
 
       /* ── 4. 过期 banner:默认不渲染,仅在 JS 检测到会话过期时注入 ── */
       // 演示开关:把 SESSION_EXPIRED 置为 true 即可看到 sticky 提示注入到 page-head 下方。

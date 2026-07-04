@@ -359,6 +359,13 @@ test('CandidateService SQLite 入库日期筛选和日报按上海自然日统�
        from jobs j, people p
        where j.boss_encrypt_job_id = 'job-tz' and p.boss_encrypt_geek_id = 'geek-tz'`
     );
+    // needsFollowup 口径修正(home-workbench 契约 A1):按「今日 greet_sent 且未进回复态」计,
+    // 不再按建档日计 —— 补一条同样跨 UTC/上海日界的 greet_sent 流水,保住本测试的时区断言意图。
+    await pool.query(
+      `insert into candidate_actions (job_candidate_id, action_type, dedupe_key, payload, created_at)
+       select jc.id, 'greet_sent', 'tz:greet', '{}', '2026-06-09 16:31:00'
+       from job_candidates jc`
+    );
 
     const localDay = await candidates.listCandidates({ dateField: 'created_at', dateFrom: '2026-06-10', dateTo: '2026-06-10' });
     assert.equal(localDay.pagination.total, 1);
@@ -368,6 +375,10 @@ test('CandidateService SQLite 入库日期筛选和日报按上海自然日统�
     const report = await candidates.getDailyReportStats({ date: '2026-06-10' });
     assert.equal(report.newCandidates, 1);
     assert.equal(report.needsFollowup, 1);
+    // UTC 日(2026-06-09)不应见到该 greet(上海日界),同时账本口径分子同源可见
+    const reportUtcDay = await candidates.getDailyReportStats({ date: '2026-06-09' });
+    assert.equal(reportUtcDay.needsFollowup, 0);
+    assert.equal(report.usedLedger, 1);
   } finally {
     await pool.end();
   }

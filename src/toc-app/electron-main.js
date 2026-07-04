@@ -118,7 +118,7 @@ function createTocElectronMain({
     await waitForBackend(`http://127.0.0.1:${port}/health`);
     const startPage = await resolveStartPage({ port, explicitStartPage, fetchJson });
     const url = buildTocAppUrl({ port, page: startPage });
-    mainWindow = createWindow({ BrowserWindow: electron.BrowserWindow, url });
+    mainWindow = createWindow({ BrowserWindow: electron.BrowserWindow, url, screen: electron.screen });
     configureLoginItem({ app: electron.app, autoStart });
     tray = createTrayControls({
       electron,
@@ -314,11 +314,12 @@ function configureLoginItem({ app, autoStart }) {
   }
 }
 
-function createWindow({ BrowserWindow, url }) {
+function createWindow({ BrowserWindow, url, screen }) {
+  // 首页工作台形态需要宽画布(契约 D8):默认 1440×860,minWidth 1180(minHeight 640 不动);不引入 zoomFactor。
   const window = new BrowserWindow({
-    width: 1180,
-    height: 740,
-    minWidth: 980,
+    width: 1440,
+    height: 860,
+    minWidth: 1180,
     minHeight: 640,
     show: false,
     autoHideMenuBar: true,
@@ -332,7 +333,18 @@ function createWindow({ BrowserWindow, url }) {
   });
   if (typeof window.setMenu === 'function') window.setMenu(null);
   if (typeof window.setAutoHideMenuBar === 'function') window.setAutoHideMenuBar(true);
-  window.once('ready-to-show', () => window.show());
+  window.once('ready-to-show', () => {
+    // 小屏(工作区宽 <1500)直接最大化,保证 1180 断点以上的工作台布局有足够画布。
+    try {
+      const workAreaWidth = screen?.getPrimaryDisplay?.()?.workAreaSize?.width;
+      if (Number.isFinite(workAreaWidth) && workAreaWidth < 1500 && typeof window.maximize === 'function') {
+        window.maximize();
+      }
+    } catch (error) {
+      console.warn(`[toc-app] unable to inspect work area for maximize heuristic: ${error.message}`);
+    }
+    window.show();
+  });
   window.on('closed', () => {});
   window.loadURL(url);
   return window;

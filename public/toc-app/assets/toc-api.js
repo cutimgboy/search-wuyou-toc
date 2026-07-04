@@ -8,8 +8,6 @@
   const LOCAL_RUN_REFRESH_INTERVAL_MS = 5000;
   const PLAN_EDIT_LOCK_TEXT = '请先在今日战报暂停自动寻源，再修改计划';
   let currentRunExport = null;
-  let homeRunRefreshTimer = null;
-  let homeRunRefreshInFlight = false;
   let logsRunRefreshTimer = null;
   let logsRunRefreshInFlight = false;
   const CANDIDATE_FILTER_STORAGE_KEY = 'tocCandidateListFilters';
@@ -570,45 +568,6 @@
     return `candidate-detail.html?id=${encodeURIComponent(row.id || row.candidate_id)}&return=${encodeURIComponent(candidateListReturnUrl())}`;
   }
 
-  function homeRunsApiPath(reportDate) {
-    return `/api/runs?pageSize=5&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}`;
-  }
-
-  function renderHomeRunRecords(runItems = []) {
-    const firstRun = runItems[0] || null;
-    setText('#liveModal .modal-desc', firstRun
-      ? `本机运行记录 · ${statusLabel(firstRun.status)} · ${firstRun.job_name || firstRun.mode || firstRun.run_key || '自动化任务'}`
-      : '本机运行记录 · 暂无运行记录，发起寻源后会显示最近动作');
-    const tl = $('.tl');
-    if (tl) {
-      tl.innerHTML = runItems.length
-        ? runItems.slice(0, 4).map((r, i) => `
-        <div class="tl-item ${i === 0 && r.status === 'running' ? 'is-now' : ''}">
-          <span class="tl-dot"></span><div class="tl-time">${html(formatDate(r.created_at))}</div>
-          <div class="tl-text"><b>${html(r.job_name || r.mode || '任务')}</b> · ${html(statusLabel(r.status))} · ${Number(r.event_count || 0)} 条事件</div>
-        </div>`).join('')
-        : '<div class="empty"><h3>暂无运行记录</h3><p>发起真实寻源或同步职位后，本机运行事件会显示在这里。</p></div>';
-    }
-  }
-
-  async function refreshHomeRunRecords(reportDate) {
-    if (!reportDate || homeRunRefreshInFlight) return;
-    homeRunRefreshInFlight = true;
-    try {
-      const runs = await api(homeRunsApiPath(reportDate));
-      renderHomeRunRecords(runs.items || []);
-    } catch (error) {
-      console.warn('[toc-api] home run records refresh failed', error);
-    } finally {
-      homeRunRefreshInFlight = false;
-    }
-  }
-
-  function startHomeRunAutoRefresh(reportDate) {
-    if (page !== 'report' || homeRunRefreshTimer) return;
-    homeRunRefreshTimer = setInterval(refreshHomeRunRecords, LOCAL_RUN_REFRESH_INTERVAL_MS, reportDate);
-  }
-
   // 显示/隐藏当前招聘号的浏览器窗口(多开时分辨哪个浏览器是哪个号)。
   // 对齐网招精灵:隐藏走 Windows 透明度,不再通过最小化隐藏自动化 Chrome，避免外接屏/
   // 远程桌面下触发 Windows 原生遮挡节流后寻源卡在 popup_not_opened。
@@ -639,142 +598,1060 @@
     });
   }
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // 首页工作台(report)hydration —— 契约 docs/plans/home-workbench-impl-contract.md §C-F2
+  // 单写手纪律(契约 B3,review 逐条打勾):
+  //   renderQuota    → 打招呼数字唯一写手:内环 #ringGreetVal / #quotaBlock aria /
+  //                    liveModal foot(#liveQuotaUsed/#liveQuotaCap/#liveQuotaMood)/ 安全行 #safetyText。
+  //                    分子=report-stats.usedLedger(账本口径,含低置信,D1),分母=report-stats.target。
+  //                    禁止从 greeted 回填任何展示位(greeted 仅统计场景,新首页无消费位)。
+  //   renderRun      → 五态唯一写手:#runState/#headStatus/#agentState(+#autoHint/#agentStateAction)/标题栏点。
+  //                    done 判定在服务端(agent-status,D9),前端只做展示映射。
+  //   renderWorkline → 外环工作时长 + waiting 行;与 renderWorkplan 同读同一份 HOME.plan(B3-4 互锁)。
+  //   renderDistAll  → 三分布环心从 STATS/QUOTA 只读派生,禁读 byjob.totals(D7)。
+  //   「约」纪律(D10)→ cardsRead/detailRead/redDot 系/rechatSent/waiting 必经 approx();0 不带约;
+  //                    精确字段(usedLedger/target/三桶/dedupPeople)禁止带约。
+  // 竞态纪律(D4):homeToken 自增,所有异步回调/轮询 tick 校验 token 不符即弃;
+  //              hydrateHome 重入先 clearHomeTimers();切号仍走 location.reload(天然清场)。
+  // ═══════════════════════════════════════════════════════════════════════
+
+  let homeToken = 0;
+  let homeRunEventsInFlight = false; // runs/:id/events 单飞守卫:同游标绝不并发拉取
+  const homeTimers = new Map();  // 轮询注册表:name → setInterval 句柄(重入 clearAll,B3-8)
+  const homeTicks = new Map();   // name → tick 函数(document 可见恢复时统一补拍)
+  let homeVisibilityWired = false;
+  let homeResizeWired = false;
+  let homeResizeTimer = null;
+  let homeToastTimer = null;
+
+  // 每次 hydrateHome 重建;渲染函数只读这一份内存对象。plans/me 单次取回后
+  // workline/workplan/时间线行共用(互锁纪律),不存在第二份计划数据。
+  let HOME = null;
+  function resetHomeState() {
+    HOME = {
+      stats: null,     // report-stats.stats;null=加载中渲染骨架,取数失败保持 null 不上假数据(D10)
+      quota: null,     // { used: stats.usedLedger, cap: stats.target } —— renderQuota 专属真源
+      plan: null,      // plans/me item(job_name 已随 A6 下发,不再前端 join /api/jobs)
+      agent: null,     // agent-status 全量(服务端已缓存探活,可安全 5s 轮询)
+      timeline: null,  // report-timeline
+      byjob: null,     // report-byjob
+      accounts: null,  // accounts?probe=0(rail + account-scope chip 共用)
+      ring: { time: 0, greet: 0 }, // 中环(详情权益)按 D2 整体隐藏,不存在 detail 位
+      events: { runId: null, afterId: 0, items: [] }, // runs/:id/events 增量游标(状态行与 liveModal 共用,不开双份)
+      bannerKey: '',
+      bannerDismissed: ''
+    };
+  }
+
+  function clearHomeTimers() {
+    for (const handle of homeTimers.values()) clearInterval(handle);
+    homeTimers.clear();
+    homeTicks.clear();
+  }
+
+  function registerHomePoll(name, fn, intervalMs) {
+    const tick = () => { if (!document.hidden) fn(); };
+    homeTicks.set(name, tick);
+    homeTimers.set(name, setInterval(tick, intervalMs));
+  }
+
+  function wireHomeVisibilityResume() {
+    if (homeVisibilityWired) return;
+    homeVisibilityWired = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) return;
+      // 页面回到前台:立即补一拍所有注册中的轮询(B2)
+      for (const tick of homeTicks.values()) tick();
+    });
+  }
+
+  function homeToast(msg, kind) {
+    let el = $('#pageToast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'pageToast';
+      el.className = 'toast';
+      el.setAttribute('role', 'status');
+      el.setAttribute('aria-live', 'polite');
+      document.body.appendChild(el);
+    }
+    el.classList.remove('is-on', 'is-off');
+    if (kind) el.classList.add(kind === 'on' ? 'is-on' : 'is-off');
+    const ic = kind === 'on'
+      ? '<polyline points="20 6 9 17 4 12"/>'
+      : '<circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>';
+    el.innerHTML = `<svg class="icon toast-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ic}</svg><span>${html(msg)}</span>`;
+    requestAnimationFrame(() => el.classList.add('is-show'));
+    clearTimeout(homeToastTimer);
+    homeToastTimer = setTimeout(() => el.classList.remove('is-show'), 3200);
+  }
+
   async function hydrateHome() {
-    if (!$('#candList')) return;
+    if (page !== 'report' || !$('#activityRings')) return;
+    const token = ++homeToken;    // 竞态 token:过期响应一律丢弃(D4)
+    clearHomeTimers();            // 重入先清场(boot 重试/run-once 不串旧轮询)
+    resetHomeState();
+    wireHomeVisibilityResume();
     wireBrowserWindowToggle();
-    const reportDate = formatLocalDate(new Date());
-    const [runtime, candidates, jobs, runs, reportStats, tocStatus, planData, phoneCandidates, wechatCandidates] = await Promise.allSettled([
-      api('/api/runtime-state/me'),
-      api(`/api/candidates?dateField=created_at&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}&pageSize=100`),
-      api('/api/jobs'),
-      api(homeRunsApiPath(reportDate)),
-      api(`/api/toc/report-stats?date=${encodeURIComponent(reportDate)}`),
-      getTocStatus(),
-      api('/api/plans/me'),
-      api('/api/candidates?phoneState=collected&pageSize=1'),
-      api('/api/candidates?wechatState=collected&pageSize=1')
-    ]);
-    const state = runtime.value?.item || {};
-    const candItems = candidates.value?.items || [];
-    const jobItems = Array.isArray(jobs.value) ? jobs.value : (jobs.value?.items || []);
-    const runItems = runs.value?.items || [];
-    const stats = reportStats.value?.stats || {};
-    const tocCounts = tocStatus.value?.counts || {};
-    const running = state.pause_state !== 'paused';
-    const nowText = new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
-    const shellName = $('.account-name')?.textContent || '本机用户';
-    setText('#homeSub', `${nowText} · 早上好，${shellName}`);
-
-    const autoRun = $('#autoRun');
-    if (autoRun) {
-      autoRun.checked = running;
-      if (!autoRun.dataset.tocRuntimeBound) {
-        autoRun.dataset.tocRuntimeBound = '1';
-        autoRun.addEventListener('change', async (event) => {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          const desiredRunning = autoRun.checked;
-          autoRun.disabled = true;
-          renderHomeRuntimeState(desiredRunning);
-          try {
-            const result = await api(desiredRunning ? '/api/runtime-state/resume' : '/api/runtime-state/pause', {
-              method: 'POST', body: JSON.stringify({ reason: desiredRunning ? null : 'home-toggle' })
-            });
-            const updated = result.item || result.state || result;
-            renderHomeRuntimeState(updated.pause_state !== 'paused');
-          } catch (error) {
-            console.warn('[toc-api] runtime toggle failed', error);
-            autoRun.checked = !desiredRunning;
-            renderHomeRuntimeState(autoRun.checked);
-          } finally {
-            autoRun.disabled = false;
-          }
-        }, { capture: true });
-      }
-    }
-    renderHomeRuntimeState(running);
-
-    function renderHomeRuntimeState(isRunning) {
-      const control = $('#autoRun');
-      if (control) control.checked = Boolean(isRunning);
-      renderRuntimeHeadStatus({ pause_state: isRunning ? 'running' : 'paused' });
-      const runState = $('#runState');
-      if (runState) runState.innerHTML = isRunning ? '按计划自动运行' : '<b>已暂停</b> · 不会发起新动作';
-      setText('#autoHint', isRunning ? '已开启，按你设的工作时段自动跑' : '暂停中，Chrome 仍保持连接');
-    }
-
-    const todayCandidates = Number(stats.newCandidates ?? candidates.value?.pagination?.total ?? candItems.length);
-    const allCandidatesTotal = Number(tocCounts.candidates ?? todayCandidates);
-    updateNavCounts({ jobs: tocCounts.jobs ?? jobItems.length, candidates: tocCounts.candidates });
-    const resumes = Number(stats.resumes ?? candItems.filter((c) => ['received', 'downloaded'].includes(c.resume_state)).length);
-    const responded = Number(stats.responded ?? candItems.filter((c) => ['responded', 'resume_requested', 'resume_received', 'resume_downloaded'].includes(c.lifecycle_status)).length);
-    const highPotential = candItems.filter((c) => candidateTier(c) === 'A').length;
-    const phoneCollected = Number(phoneCandidates.value?.pagination?.total ?? candItems.filter((c) => candidateHasPhone(c)).length);
-    const wechatCollected = Number(wechatCandidates.value?.pagination?.total ?? candItems.filter((c) => candidateHasWechat(c)).length);
-    const greeted = Number(stats.greeted ?? 0);
-    setStatValues([greeted, resumes, phoneCollected, wechatCollected]);
-    $$('.stat-delta').forEach((el) => { el.textContent = '—'; el.classList.remove('up'); el.classList.add('flat'); });
-    const notes = $$('.kpi-card .stat-note');
-    if (notes[0]) notes[0].textContent = '仅统计今天真实打招呼';
-    if (notes[1]) notes[1].textContent = '今天已自动帮你存到本机';
-    if (notes[2]) notes[2].textContent = phoneCollected > 0 ? '查看已拿到手机号的候选人' : '暂无已交换手机号候选人';
-    if (notes[3]) notes[3].textContent = wechatCollected > 0 ? '查看已拿到微信的候选人' : '暂无已交换微信候选人';
-    setText('#newBadgeNum', todayCandidates);
-    setText('#quotaUsed', greeted);
-    const quotaCap = resolveGreetingDailyLimitFromPlan(planData.value, Math.max(30, greeted));
-    setText('#quotaCap', quotaCap);
-    const pct = Math.max(0, Math.min(100, Math.round(greeted / Math.max(quotaCap, 1) * 100)));
-    const quotaFill = $('#quotaFill');
-    if (quotaFill) quotaFill.style.width = `${pct}%`;
-    const quotaBar = $('#quotaBar');
-    if (quotaBar) {
-      quotaBar.setAttribute('aria-valuenow', String(greeted));
-      quotaBar.setAttribute('aria-valuemax', String(quotaCap));
-    }
-    setText('#quotaHint', pct >= 80 ? '快接近今日上限了，助手会自动放缓' : '余量充足，助手会按节奏慢慢用');
-    setText('.prog-stat .ps-num', responded);
-    const aiRecap = $('.ai-recap .ar-text');
-    if (aiRecap) aiRecap.innerHTML = `今天触达 <b>${Number(greeted || 0)}</b> 位候选人，<b>${Number(highPotential || 0)}</b> 位高潜值等你查看。`;
-    const safetyText = $('#safetyText');
-    if (safetyText) {
-      safetyText.innerHTML = pct >= 80
-        ? '<b>接近今日上限</b><span class="sb-sep">·</span>助手会自动放缓，明天继续'
-        : '<b>节奏正常</b><span class="sb-sep">·</span>账号很安全，助手像真人一样慢慢来';
-    }
-
-    const list = $('#candList');
-    if (list) {
-      list.innerHTML = candItems.slice(0, 4).map((c) => `
-        <a class="cand-row" href="${candidateHref(c)}">
-          <span class="tier ${candidateTier(c).toLowerCase()}">${candidateTier(c)}</span>
-          <span class="cand-id">
-            <span class="cand-name">${html(c.name || c.boss_encrypt_geek_id || '候选人')}</span>
-            <span class="cand-meta">${html(c.job_name || '未关联职位')} · ${html(attrs(c))}</span>
-            <span class="cand-chips"><span class="chip-hit">${html(statusLabel(c.lifecycle_status))}</span><span class="chip-flag">${html(resumeStateLabel(c.resume_state))}</span></span>
-          </span>
-          <svg class="cand-go icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
-        </a>`).join('') || '<div class="empty cand-empty"><h3>还没有候选人</h3><p>同步职位并开启计划后，BOSS 回调数据会显示在这里。</p></div>';
-    }
-    const candList = $('#candList');
-    const candEmpty = $('#candEmpty');
-    const candSkel = $('#candSkel');
-    const newBadge = $('#newBadge');
-    if (candSkel) {
-      candSkel.hidden = true;
-      candSkel.removeAttribute('aria-busy');
-    }
-    if (candEmpty) candEmpty.hidden = candItems.length > 0 || todayCandidates > 0;
-    if (candList) candList.hidden = candItems.length === 0 && todayCandidates === 0;
-    if (newBadge) newBadge.hidden = todayCandidates === 0;
-    renderHomeRunRecords(runItems);
-    startHomeRunAutoRefresh(reportDate);
-    const allCandidatesLink = $('a[href="candidates.html"][style*="margin-inline"]');
-    if (allCandidatesLink) {
-      const icon = allCandidatesLink.querySelector('svg')?.outerHTML || '';
-      allCandidatesLink.innerHTML = `查看全部 ${Number(allCandidatesTotal || 0)} 位候选人${icon}`;
-    }
+    wireHomeMoreMenu();
+    wireHomeAutoRunToggle();
     wireRunOnce();
     wireInboxDrainOnce();
+    wireHomeAgentStateAction();
+    wireHomeLiveModal();
+    wireHomeBannerSlot();
+    wireHomeAccountScopeChip();
+    wireHomeWorkplanMode();
+    wireHomeTimelineResize();
+
+    // 首帧:骨架/空态(无 mock 数字;renderQuota 在 QUOTA 未就绪时保持「—」)
+    paintRings();
+    renderStats();
+    renderDistAll();
+    renderAgentTimeline();
+    renderWorkplan();
+    renderWorkline();
+    renderRun();
+
+    // 首拍六路并发(runtime-state 单独拉取已废,自动寻源开关态用 agent-status.autoRun;
+    // 各取数函数自算 reportDate = formatLocalDate(new Date()),跨午夜轮询不粘住旧日期)
+    await Promise.allSettled([
+      homeFetchPlan(token),
+      homeFetchStats(token),
+      homeFetchAgentStatus(token),
+      homeFetchAccounts(token),
+      homeFetchByJob(token),
+      homeFetchTimeline(token)
+    ]);
+    if (token !== homeToken) return;
+
+    // 轮询注册表(契约 B2 频率;document.hidden 时暂停,恢复时补拍)
+    registerHomePoll('agentStatus', () => homeFetchAgentStatus(token), 5000);
+    registerHomePoll('runEvents', () => homeFetchRunEvents(token), 5000);
+    registerHomePoll('stats', () => homeFetchStats(token), 30000);
+    registerHomePoll('rail', () => homeFetchAccounts(token), 30000);
+    registerHomePoll('timeline', () => homeFetchTimeline(token), 60000);
+    registerHomePoll('byjob', () => homeFetchByJob(token), 60000);
+    // 外环 60s 本地重算,不发请求(plans/me 驻留内存)
+    registerHomePoll('workline', () => { if (token === homeToken) renderWorkline(); }, 60000);
+  }
+
+  // ── 取数层(全部经 api() 自动带 X-Boss-Account-Id;token 不符即弃)─────────
+
+  async function homeFetchPlan(token) {
+    try {
+      const payload = await api('/api/plans/me');
+      if (token !== homeToken) return;
+      HOME.plan = payload.item || null;
+      renderWorkline();
+      renderWorkplan();
+      renderAgentTimeline();
+    } catch (error) {
+      if (token === homeToken) console.warn('[toc-api] home plan fetch failed', error);
+    }
+  }
+
+  async function homeFetchStats(token) {
+    const reportDate = formatLocalDate(new Date());
+    try {
+      const payload = await api(`/api/toc/report-stats?date=${encodeURIComponent(reportDate)}`);
+      if (token !== homeToken) return;
+      HOME.stats = payload.stats || {};
+      // QUOTA 单一真源:分子=账本口径 usedLedger(含低置信,与控停同源,D1),分母=target
+      HOME.quota = {
+        used: Math.max(0, Number(HOME.stats.usedLedger) || 0),
+        cap: Math.max(0, Number(HOME.stats.target) || 0)
+      };
+      renderQuota();
+      renderStats();
+      renderWorkline();   // waiting 行读 stats.waiting
+      renderWorkplan();   // #wpQuotaCap 只读 QUOTA.cap(同真源)
+      renderDistAll();    // 环心派生自 STATS/QUOTA
+      renderFreshness();
+    } catch (error) {
+      // 断网/失败:#fresh 保持 hidden/旧值,页面不炸,不上假数据(D10)
+      if (token === homeToken) console.warn('[toc-api] home stats fetch failed', error);
+    }
+  }
+
+  async function homeFetchAgentStatus(token) {
+    try {
+      const payload = await api('/api/toc/agent-status');
+      if (token !== homeToken) return;
+      HOME.agent = payload || null;
+      const autoRun = $('#autoRun');
+      // 开关态以服务端 autoRun 为准;toggle 在途(disabled)时不回写,避免打断乐观反馈
+      if (autoRun && !autoRun.disabled) autoRun.checked = Boolean(HOME.agent?.autoRun);
+      renderRun();
+      renderExpiredBanner();
+      // working 且出现新 runId:立刻拉一拍事件增量,状态行文案不用等下个 5s
+      const runId = HOME.agent?.runId || null;
+      if (runId && HOME.events.runId !== runId) homeFetchRunEvents(token);
+    } catch (error) {
+      if (token === homeToken) console.warn('[toc-api] home agent-status fetch failed', error);
+    }
+  }
+
+  async function homeFetchAccounts(token) {
+    try {
+      // 轻量变体:?probe=0 跳过逐账号串行 CDP 探活,可安全 30s 轮询(契约 A4)
+      const payload = await api('/api/toc/accounts?probe=0');
+      if (token !== homeToken) return;
+      HOME.accounts = Array.isArray(payload?.accounts) ? payload.accounts : [];
+      renderHomeAccountScope();
+      const rail = $('.boss-account-rail');
+      if (rail && HOME.accounts.length) {
+        const current = resolveCurrentBossAccount(HOME.accounts);
+        renderBossAccountRail(rail, HOME.accounts, current?.id ?? null);
+      }
+    } catch (error) {
+      if (token === homeToken) console.warn('[toc-api] home accounts fetch failed', error);
+    }
+  }
+
+  async function homeFetchTimeline(token) {
+    const reportDate = formatLocalDate(new Date());
+    try {
+      const payload = await api(`/api/toc/report-timeline?date=${encodeURIComponent(reportDate)}`);
+      if (token !== homeToken) return;
+      HOME.timeline = payload || null;
+      renderAgentTimeline();
+    } catch (error) {
+      if (token === homeToken) console.warn('[toc-api] home timeline fetch failed', error);
+    }
+  }
+
+  async function homeFetchByJob(token) {
+    const reportDate = formatLocalDate(new Date());
+    try {
+      const payload = await api(`/api/toc/report-byjob?date=${encodeURIComponent(reportDate)}`);
+      if (token !== homeToken) return;
+      HOME.byjob = payload || null;
+      renderDistAll();
+    } catch (error) {
+      if (token === homeToken) console.warn('[toc-api] home byjob fetch failed', error);
+    }
+  }
+
+  // runs/:id/events afterId 增量(照 logs 页事件流口径,不全量重拉);
+  // 状态行「正在向谁」与 liveModal 时间线共用同一游标缓存,不开第二条轮询(B2)。
+  async function homeFetchRunEvents(token) {
+    const runId = HOME?.agent?.runId || null;
+    if (!runId) return;
+    if (HOME.events.runId !== runId) HOME.events = { runId, afterId: 0, items: [] };
+    // 同一游标不允许并发在飞:agent-status 触发拍与 5s 轮询拍同拍、或响应慢于轮询间隔时,
+    // 并发请求会用同一 afterId 重复拉取;run 切换瞬间迟到的旧 run 响应还会串进新 run 的缓存。
+    if (homeRunEventsInFlight) return;
+    homeRunEventsInFlight = true;
+    try {
+      const payload = await api(`/api/runs/${encodeURIComponent(runId)}/events?afterId=${encodeURIComponent(HOME.events.afterId)}`);
+      if (token !== homeToken) return;
+      if (HOME.events.runId !== runId) return; // run 已切换,丢弃过期响应
+      const items = payload.items || [];
+      if (!items.length) return;
+      HOME.events.items.push(...items);
+      const last = items[items.length - 1];
+      HOME.events.afterId = Number(last.id) || HOME.events.afterId;
+      if (HOME.events.items.length > 80) HOME.events.items = HOME.events.items.slice(-80);
+      renderRun();
+      renderLiveTimeline();
+    } catch (error) {
+      if (token === homeToken) console.warn('[toc-api] home run events fetch failed', error);
+    } finally {
+      homeRunEventsInFlight = false;
+    }
+  }
+
+  // ── 展示 helper ──────────────────────────────────────────────────────────
+
+  /* 「约」helper:⚠️ 近似口径指标统一经此输出,约字弱于数字(D10;0 不带约) */
+  function approx(n) {
+    const v = Number(n) || 0;
+    return v > 0 ? `<span class="approx">约</span>${v}` : String(v);
+  }
+  function pctOf(a, b) { return b > 0 ? `${Math.round((a / b) * 100)}%` : '—'; }
+  function fmtMin(m) { return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; }
+
+  // plans/me 的 greeting slots(与后端 computeGreetTargetForDow/nextRunAt 同口径:
+  // applicable_days 按 JS getDay() 下标,todayOnly 取今日命中)
+  function homePlanGreetingSlots({ todayOnly = false } = {}) {
+    const slots = (HOME?.plan?.slots || []).filter((s) => s.slot_type === 'greeting');
+    if (!todayOnly) return slots;
+    const dow = new Date().getDay();
+    return slots.filter((s) => Boolean(s.applicable_days?.[dow]));
+  }
+
+  function homeTodayWorkWindows() {
+    return homePlanGreetingSlots({ todayOnly: true })
+      .map((s) => ({ start: Number(s.start_minute) || 0, end: Number(s.end_minute) || 0 }))
+      .filter((w) => w.end > w.start)
+      .sort((a, b) => a.start - b.start);
+  }
+
+  /* 活动双环(参考稿三环几何 viewBox 220,r84/60/36 不改):纯展示派生只画弧。
+     中环(r60,详情权益 x/200)按契约 D2 整体隐藏 —— arc 与 track 都不画,视觉为双环带间隙;
+     BOSS 权益采集(feasibility 附录修正,P1-P2 级)落地后在 rings 数组恢复一行即可。 */
+  function paintRings() {
+    const host = $('#activityRings');
+    if (!host || !HOME) return;
+    const rings = [
+      { r: 84, ratio: HOME.ring.time, c0: '#423eec', c1: '#6f6cf2' },
+      { r: 36, ratio: HOME.ring.greet, c0: '#29bb54', c1: '#5dd07f' }
+    ];
+    let defs = '';
+    let svg = '';
+    rings.forEach((g, i) => {
+      const c = 2 * Math.PI * g.r;
+      const off = c * (1 - Math.min(1, Math.max(0, g.ratio)));
+      defs += `<linearGradient id="arGrad${i}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${g.c0}"/><stop offset="100%" stop-color="${g.c1}"/></linearGradient>`;
+      svg += `<circle cx="110" cy="110" r="${g.r}" fill="none" stroke="${g.c0}" stroke-opacity="0.18" stroke-width="18"/>`
+        + `<circle cx="110" cy="110" r="${g.r}" fill="none" stroke="url(#arGrad${i})" stroke-width="18" stroke-linecap="round" stroke-dasharray="${c} ${c}" stroke-dashoffset="${off}" transform="rotate(-90 110 110)" style="transition: stroke-dashoffset .6s ease"/>`;
+    });
+    host.innerHTML = `<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg"><defs>${defs}</defs>${svg}</svg>`;
+  }
+
+  /* donutSvg(参考稿原几何:viewBox 200,rOut 80/rIn 50):单段整圆、零段灰底环特判。
+     centerBig 以「约」开头时,约字渲染为弱化 tspan(近似口径的环心也要守「约」纪律)。 */
+  function donutSvg(data, centerBig, centerSmallLines) {
+    const cx = 100, cy = 100, rOut = 80, rIn = 50;
+    const total = data.reduce((s, d) => s + d.n, 0);
+    let defs = '';
+    let inner = '';
+    if (!total) {
+      inner = `<circle cx="${cx}" cy="${cy}" r="${(rOut + rIn) / 2}" fill="none" stroke="var(--border-soft)" stroke-width="${rOut - rIn}"/>`;
+    } else if (data.length === 1) {
+      inner = `<circle cx="${cx}" cy="${cy}" r="${(rOut + rIn) / 2}" fill="none" stroke="${data[0].c0}" stroke-width="${rOut - rIn}"/>`;
+    } else {
+      let acc = 0;
+      inner = data.map((d, i) => {
+        const a0 = (acc / total) * Math.PI * 2 - Math.PI / 2;
+        acc += d.n;
+        const a1 = (acc / total) * Math.PI * 2 - Math.PI / 2;
+        const large = a1 - a0 > Math.PI ? 1 : 0;
+        const x0 = cx + rOut * Math.cos(a0), y0 = cy + rOut * Math.sin(a0);
+        const x1 = cx + rOut * Math.cos(a1), y1 = cy + rOut * Math.sin(a1);
+        const x2 = cx + rIn * Math.cos(a1), y2 = cy + rIn * Math.sin(a1);
+        const x3 = cx + rIn * Math.cos(a0), y3 = cy + rIn * Math.sin(a0);
+        defs += `<linearGradient id="ecdGrad${i}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${d.c0}"/><stop offset="100%" stop-color="${d.c1}"/></linearGradient>`;
+        return `<path d="M${x0},${y0} A${rOut},${rOut} 0 ${large} 1 ${x1},${y1} L${x2},${y2} A${rIn},${rIn} 0 ${large} 0 ${x3},${y3} Z" fill="url(#ecdGrad${i})"/>`;
+      }).join('');
+    }
+    const bigStr = String(centerBig ?? '');
+    const bigMarkup = bigStr.startsWith('约')
+      ? `<tspan font-size="11" font-weight="400" fill="var(--meta)">约</tspan><tspan dx="1">${html(bigStr.slice(1))}</tspan>`
+      : html(bigStr);
+    const smallY = centerSmallLines.length > 1 ? cy + 10 : cy + 14;
+    const small = centerSmallLines.map((s, i) => `<tspan x="${cx}" dy="${i === 0 ? 0 : 13}">${html(s)}</tspan>`).join('');
+    return `<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg"><defs>${defs}</defs>${inner}`
+      + `<text x="${cx}" y="${cy - 8}" text-anchor="middle" font-size="20" font-weight="700" fill="var(--fg)">${bigMarkup}</text>`
+      + `<text x="${cx}" y="${smallY}" text-anchor="middle" font-size="11" fill="var(--meta)">${small}</text></svg>`;
+  }
+
+  // ── 单写手渲染层 ─────────────────────────────────────────────────────────
+
+  /* renderQuota:QUOTA 的唯一写手(契约 B3-1)。写入 ①内环弧+ar-value ②#quotaBlock aria
+     ③liveModal foot 数字+定性词 ④安全行阈值联动。阈值 full=used>=cap、warn=pct>80,
+     全部基于账本口径 usedLedger —— 与控停同源,低置信日也能真实打满(D1/D9)。 */
+  function renderQuota() {
+    const quota = HOME?.quota;
+    if (!quota) return; // 未取到/取数失败:保持「—」与默认安抚文案,不上假数据(D10)
+    const used = Math.max(0, Number(quota.used) || 0);
+    const cap = Math.max(0, Number(quota.cap) || 0);
+    const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 0;
+    const ringGreetVal = $('#ringGreetVal');
+    if (ringGreetVal) {
+      ringGreetVal.innerHTML = cap > 0
+        ? `${pct}%<span class="denom">${used}/${cap}</span>`
+        : `${used}<span class="denom">今日无打招呼目标</span>`;
+    }
+    if ($('#liveQuotaUsed')) $('#liveQuotaUsed').textContent = String(used);
+    if ($('#liveQuotaCap')) $('#liveQuotaCap').textContent = cap > 0 ? String(cap) : '—';
+    const block = $('#quotaBlock');
+    if (block) {
+      block.setAttribute('aria-valuenow', String(used));
+      block.setAttribute('aria-valuemax', String(cap));
+    }
+    const full = cap > 0 && used >= cap;
+    const warn = cap > 0 && !full && pct > 80;
+    const mood = $('#liveQuotaMood');
+    if (mood) mood.textContent = full ? '今天已用满' : warn ? '接近上限' : '节奏正常';
+    HOME.ring.greet = cap > 0 ? Math.min(1, used / cap) : 0;
+    paintRings();
+    // 安全行:定性语气随阈值切换(不复述数字);warn/full 给「调整上限」出路
+    const safetyBar = $('#safetyBar');
+    const safetyText = $('#safetyText');
+    if (safetyBar && safetyText) {
+      safetyBar.classList.toggle('is-warn', warn || full);
+      if (full) safetyText.innerHTML = '<b>今天先到这</b><span class="sb-sep">·</span>已达今日上限,助手明天继续帮你跑';
+      else if (warn) safetyText.innerHTML = '<b>接近今日上限</b><span class="sb-sep">·</span>助手会自动放缓,明天继续';
+      else safetyText.innerHTML = '<b>节奏正常</b><span class="sb-sep">·</span>账号很安全,助手像真人一样慢慢来';
+      let link = safetyBar.querySelector('.sb-link');
+      if (warn || full) {
+        if (!link) {
+          link = document.createElement('a');
+          link.className = 'btn btn-soft btn-sm sb-link';
+          link.href = 'plan.html';
+          link.textContent = '调整上限';
+          safetyBar.appendChild(link);
+        }
+      } else if (link) {
+        link.remove();
+      }
+    }
+  }
+
+  /* renderStats:有效结果环(服务端互斥分桶,前端不去重不重算)+ 4 指标卡。
+     stats 未就绪 → 骨架;近似字段必经 approx(),0 不带约走空态 sub(D10)。 */
+  const HOME_DONUT_CATS = [
+    { key: 'resumeBucket', label: '简历', c0: '#423eec', c1: '#6f6cf2', href: 'candidates.html?stage=resume' },
+    { key: 'phoneBucket', label: '手机', c0: '#29bb54', c1: '#5dd07f', href: 'candidates.html?stage=phone' },
+    { key: 'wechatBucket', label: '微信', c0: '#e8a900', c1: '#f5c542', href: 'candidates.html?stage=wechat' }
+  ];
+  function renderStats() {
+    const stats = HOME?.stats;
+    const loading = stats == null;
+    const donutHost = $('#effectiveDonut');
+    const legendHost = $('#effectiveLegend');
+    if (donutHost) {
+      if (loading) {
+        donutHost.innerHTML = '<span class="skeleton" style="display:block;width:100%;height:100%;border-radius:50%"></span>';
+      } else {
+        // 不变量已服务端保证:resumeBucket+phoneBucket+wechatBucket === dedupPeople
+        const segs = HOME_DONUT_CATS
+          .map((c) => ({ c0: c.c0, c1: c.c1, n: Number(stats[c.key] || 0) }))
+          .filter((s) => s.n > 0);
+        const dedup = Number(stats.dedupPeople || 0);
+        donutHost.innerHTML = donutSvg(segs, String(dedup), dedup > 0 ? ['有效结果', '(去重)'] : ['今天暂无', '']);
+      }
+    }
+    if (legendHost) {
+      legendHost.innerHTML = HOME_DONUT_CATS.map((c) => {
+        const n = loading ? null : Number(stats[c.key] || 0);
+        const zero = n === 0;
+        return `<a class="ecl-stat${zero ? ' is-zero' : ''}" href="${c.href}">`
+          + `<span class="ecl-label"><span class="ecl-dot" style="background:${c.c0}"></span>${c.label}</span>`
+          + `<span class="ecl-value">${n == null ? '—' : n}</span></a>`;
+      }).join('');
+    }
+
+    // 4 指标卡。mmDetail 的 /200 分母 ❌ 不渲染(D2);mmRechat 已读/未读 sub ❌ 不渲染(P2 readStatus 落库后再开)。
+    const quotaUsed = HOME?.quota ? Number(HOME.quota.used) : null; // 跨源只读 QUOTA(mmDetail 发送/详情)
+    const cardsRead = Number(stats?.cardsRead || 0);
+    const detailRead = Number(stats?.detailRead || 0);
+    const redDot = Number(stats?.redDot || 0);
+    const rechatSent = Number(stats?.rechatSent || 0);
+    const mm = [
+      { card: '#mmSeen', val: '#mmSeenVal', sub: '#mmSeenSub', zero: !cardsRead,
+        build: () => approx(cardsRead), zeroVal: '0',
+        subOk: () => `进详情 ${approx(detailRead)} · 详情率 ${pctOf(detailRead, cardsRead)}`,
+        subZero: '开工后这里会动起来' },
+      { card: '#mmDetail', val: '#mmDetailVal', sub: '#mmDetailSub', zero: !detailRead,
+        build: () => approx(detailRead), zeroVal: '0',
+        subOk: () => `发送/详情 ${quotaUsed == null ? '—' : pctOf(quotaUsed, detailRead)}`,
+        subZero: '今天还没看过详情' },
+      { card: '#mmRedDot', val: '#mmRedDotVal', sub: '#mmRedDotSub', zero: !redDot,
+        build: () => approx(redDot), zeroVal: '0',
+        // 拆解容忍两侧之和 < 总数(both/unknown 归不进两侧,契约 A1)
+        subOk: () => `我主动 ${approx(Number(stats.redDotMine || 0))} / 候选人 ${approx(Number(stats.redDotCand || 0))}`,
+        subZero: '今天没有新消息要回' },
+      { card: '#mmRechat', val: '#mmRechatVal', sub: '#mmRechatSub', zero: !rechatSent,
+        build: () => approx(rechatSent), zeroVal: '0',
+        subOk: () => '', // 已读/未读拆解 ❌(readStatus 未持久化,P2)—— 整块不渲染,禁止上假数据
+        subZero: '今天没有需要跟进的老朋友' }
+    ];
+    mm.forEach((c) => {
+      const card = $(c.card), val = $(c.val), sub = $(c.sub);
+      if (!card || !val || !sub) return;
+      if (loading) {
+        card.classList.remove('is-zero');
+        val.innerHTML = '<span class="skeleton skeleton-line w-40" style="height:18px"></span>';
+        sub.textContent = '';
+        return;
+      }
+      card.classList.toggle('is-zero', c.zero);
+      val.innerHTML = c.zero ? c.zeroVal : c.build();
+      sub.innerHTML = c.zero ? c.subZero : c.subOk();
+    });
+  }
+
+  /* renderWorkline:外环(工作时长)数字唯一写手 + waiting 排队行;60s 本地重算。
+     与 renderWorkplan 同读同一份 HOME.plan(单次 fetch 共享,B3-4)。 */
+  function renderWorkline() {
+    if (!HOME) return;
+    const val = $('#ringTimeVal');
+    const wins = homeTodayWorkWindows();
+    let pct = 0;
+    if (!wins.length) {
+      if (val) val.textContent = '—'; // 今日无命中 slot;「此刻在不在干活」归状态行表达
+    } else {
+      const now = new Date();
+      const nowMin = now.getHours() * 60 + now.getMinutes();
+      const total = wins.reduce((s, w) => s + (w.end - w.start), 0);
+      const gone = wins.reduce((s, w) => s + Math.min(Math.max(nowMin - w.start, 0), w.end - w.start), 0);
+      pct = total > 0 ? Math.round((gone / total) * 100) : 0;
+      if (val) val.textContent = `${pct}%`;
+    }
+    HOME.ring.time = pct / 100;
+    paintRings();
+    // waiting:unread_count 最新快照近似 → 必带「约」;0 整行隐藏(D10)
+    const wl = $('#waitingLine');
+    if (wl) {
+      const waiting = Number(HOME.stats?.waiting || 0);
+      if (waiting > 0) {
+        wl.hidden = false;
+        wl.innerHTML = `${approx(waiting)} 人的新消息在排队,助手会自动回`;
+      } else {
+        wl.hidden = true;
+      }
+    }
+  }
+
+  /* renderAgentTimeline:事件流版(重写,替代原型种子随机 mock)。
+     6 色 = 后端 5 事件类 + 前端派生 idle(契约 D3;replied/unreplied 合并 rechat,
+     rpSelf/rpCand 合并 inbound)。行 = 今日工作窗口小时 ∪ 有事件小时。
+     诚实注记:聊天消息时间为同步时刻推算,停摆后补 drain 会整批落在同步那一小时;
+     真实事件流稀疏、断续、成簇,与参考稿连续甘特观感不同(feasibility §5)。
+     tick 数弹性:CAP = floor((容器宽-40-8)/7),resize 200ms 防抖重渲(原型 CAP=118 定宽已废)。 */
+  const HOME_EV_TYPES = [
+    { key: 'card_read', label: '列表浏览', color: '#1f7a3d' },
+    { key: 'detail_read', label: '看详情', color: '#62c37e' },
+    { key: 'greet', label: '打招呼', color: '#3e63dd' },
+    { key: 'rechat', label: '复聊', color: '#7fb8e8' },
+    { key: 'inbound', label: '候选人来信', color: '#e5484d' },
+    { key: 'idle', label: '空闲', color: '#e4e7ee' }
+  ];
+  function renderAgentTimeline() {
+    const legend = $('#agentLegend');
+    const rows = $('#agentRows');
+    if (!legend || !rows || !HOME) return;
+    legend.innerHTML = HOME_EV_TYPES.map((t) => `<span class="li"><span class="dot" style="background:${t.color}"></span>${t.label}</span>`).join('');
+    if (HOME.timeline == null) {
+      rows.innerHTML = [0, 1, 2].map(() => '<div class="tlg-row"><span class="tlg-hour">—</span><span class="tlg-ticks"><span class="skeleton skeleton-line" style="height:14px;flex:1"></span></span></div>').join('');
+      return;
+    }
+    const hourCounts = new Map();
+    const hoursSet = new Set();
+    homeTodayWorkWindows().forEach((w) => {
+      for (let h = Math.floor(w.start / 60); h < Math.ceil(w.end / 60); h += 1) hoursSet.add(h);
+    });
+    (HOME.timeline.hours || []).forEach((row) => {
+      const hour = Number(row.hour);
+      if (!Number.isInteger(hour)) return;
+      hourCounts.set(hour, row.counts || {});
+      const total = Object.values(row.counts || {}).reduce((s, n) => s + Number(n || 0), 0);
+      if (total > 0) hoursSet.add(hour);
+    });
+    const hours = [...hoursSet].sort((a, b) => a - b);
+    if (!hours.length) {
+      rows.innerHTML = '<p class="meta-line" style="margin:0">今天还没有可展示的动作;开工后这里会按小时点亮。</p>';
+      return;
+    }
+    const width = rows.clientWidth || rows.getBoundingClientRect().width || 0;
+    const CAP = Math.max(24, Math.floor(((width || 880) - 40 - 8) / 7));
+    const totalOf = (counts) => HOME_EV_TYPES.slice(0, 5).reduce((s, t) => s + Number(counts?.[t.key] || 0), 0);
+    const maxTotal = Math.max(1, ...hours.map((h) => totalOf(hourCounts.get(h))));
+    rows.innerHTML = hours.map((h) => {
+      const counts = hourCounts.get(h) || {};
+      const total = totalOf(counts);
+      let ticks = '';
+      let filled = 0;
+      if (total > 0) {
+        // 该小时事件量相对全天峰值小时按比例填充;类型内按最大余数法分格(连续色段)
+        filled = Math.min(CAP, Math.max(1, Math.round((total / maxTotal) * CAP)));
+        const types = HOME_EV_TYPES.slice(0, 5);
+        const exact = types.map((t) => (Number(counts[t.key] || 0) / total) * filled);
+        const cells = exact.map(Math.floor);
+        let rest = filled - cells.reduce((s, n) => s + n, 0);
+        exact
+          .map((v, i) => ({ i, frac: v - Math.floor(v), has: Number(counts[types[i].key] || 0) > 0 }))
+          .filter((x) => x.has)
+          .sort((a, b) => b.frac - a.frac)
+          .forEach((x) => { if (rest > 0) { cells[x.i] += 1; rest -= 1; } });
+        types.forEach((t, i) => {
+          for (let k = 0; k < cells[i]; k += 1) ticks += `<i style="background:${t.color}"></i>`;
+        });
+      }
+      const idleColor = HOME_EV_TYPES[5].color;
+      for (let k = filled; k < CAP; k += 1) ticks += `<i style="background:${idleColor}"></i>`;
+      return `<div class="tlg-row"><span class="tlg-hour">${h}:00</span><span class="tlg-ticks">${ticks}</span></div>`;
+    }).join('');
+  }
+
+  function wireHomeTimelineResize() {
+    if (homeResizeWired) return;
+    homeResizeWired = true;
+    window.addEventListener('resize', () => {
+      if (page !== 'report') return;
+      clearTimeout(homeResizeTimer);
+      homeResizeTimer = setTimeout(() => renderAgentTimeline(), 200);
+    });
+  }
+
+  /* renderWorkplan:执行计划侧栏(只读)。全部读 HOME.plan(plans/me 单份共享);
+     job_name 由后端 A6 直接下发;#wpQuotaCap 只读 QUOTA.cap(同真源,不重算)。 */
+  function renderWorkplan() {
+    if (!HOME) return;
+    const slots = homePlanGreetingSlots();
+    const wd = $('#wpWeekdays');
+    if (wd) {
+      const days = new Array(7).fill(false); // getDay() 下标:0=周日
+      slots.forEach((s) => (Array.isArray(s.applicable_days) ? s.applicable_days : []).forEach((on, idx) => { if (on) days[idx] = true; }));
+      wd.innerHTML = ['一', '二', '三', '四', '五', '六', '日'].map((d, i) => {
+        const dow = (i + 1) % 7;
+        return `<span class="wp-weekday${days[dow] ? ' is-on' : ''}">${d}</span>`;
+      }).join('');
+    }
+    const segsEl = $('#wpSegs');
+    if (segsEl) {
+      if (HOME.plan == null) {
+        segsEl.textContent = '—';
+      } else {
+        const seen = new Set();
+        const wins = [];
+        slots.forEach((s) => {
+          const start = Number(s.start_minute) || 0;
+          const end = Number(s.end_minute) || 0;
+          const key = `${start}-${end}`;
+          if (end <= start || seen.has(key)) return;
+          seen.add(key);
+          wins.push({ start, end });
+        });
+        wins.sort((a, b) => a.start - b.start);
+        segsEl.textContent = wins.map((w) => `${fmtMin(w.start)}–${fmtMin(w.end)}`).join(' · ') || '未配置';
+      }
+    }
+    const capEl = $('#wpQuotaCap');
+    if (capEl) capEl.textContent = HOME.quota ? String(HOME.quota.cap) : '—';
+    const list = $('#priList');
+    if (list) {
+      // 今日命中 slot 的岗位分配优先;今天不上班时回退展示计划全量配置
+      const todaySlots = homePlanGreetingSlots({ todayOnly: true });
+      const source = todaySlots.length ? todaySlots : slots;
+      const byJob = new Map();
+      source.forEach((slot) => (slot.jobs || []).forEach((j) => {
+        const jobId = Number(j.job_id ?? j.jobId);
+        const key = Number.isFinite(jobId) && jobId > 0 ? jobId : `row-${j.id}`;
+        if (!byJob.has(key)) {
+          byJob.set(key, {
+            name: String(j.job_name || j.jobName || '').trim() || '未命名岗位',
+            goal: 0,
+            position: Number(j.position) || 0
+          });
+        }
+        byJob.get(key).goal += Math.max(0, Number(j.allocation) || 0);
+      }));
+      const items = [...byJob.values()].sort((a, b) => a.position - b.position);
+      list.innerHTML = items.length
+        ? items.map((j, i) => `<div class="pri-row"><span class="pri-grip" aria-hidden="true">⋮⋮</span><span class="pri-idx">${i + 1}</span><span class="pri-name">${html(j.name)}</span><span class="pri-goal">目标 <b>${j.goal}</b>/日</span></div>`).join('')
+        : (HOME.plan == null ? '' : '<p class="meta-line" style="margin:0">还没配置岗位分配,去「寻源计划」里设置。</p>');
+    }
+  }
+
+  function wireHomeWorkplanMode() {
+    const btn = $('#wpModeBtn');
+    if (!btn || btn.dataset.tocWired) return;
+    btn.dataset.tocWired = '1';
+    // 执行模式三态与后端 metadata.greetPlan.mode 对齐属 P3(契约 §0);先保持 toast 占位
+    btn.addEventListener('click', () => homeToast('执行模式暂不支持在这里切换,先按计划配置执行'));
+  }
+
+  /* renderDistAll:三视角分布(report-byjob 账本口径 group-by)。
+     环心防双数(B3-3):distView=STATS.detailRead(约)/distGreet=QUOTA.used/distLead=STATS.dedupPeople,
+     全部从已有真源只读派生,不读 byJob.totals、不自行求和当环心(D7)。
+     jobId:null 行渲染为「其他」(详情/线索归属不到岗位的部分)。 */
+  const HOME_JOB_COLORS = [
+    ['#3e63dd', '#6d8df2'], ['#29bb54', '#5dd07f'], ['#e8a900', '#f5c542'],
+    ['#7c66dc', '#a394ec'], ['#12a594', '#53c7ba'], ['#d6409f', '#e38ec3']
+  ];
+  const HOME_OTHER_COLOR = ['#8b8d98', '#b0b4ba'];
+  function renderDist(hostId, legendId, field, centerBig, centerLabel) {
+    const host = $(`#${hostId}`);
+    const legend = $(`#${legendId}`);
+    if (!host || !legend) return;
+    if (HOME.byjob == null) {
+      host.innerHTML = '<span class="skeleton" style="display:block;width:100%;height:100%;border-radius:50%"></span>';
+      legend.innerHTML = '';
+      return;
+    }
+    const rows = (HOME.byjob.jobs || [])
+      .map((j) => ({ jobId: j.jobId, name: j.jobId == null ? '其他' : (j.jobName || `岗位 ${j.jobId}`), n: Number(j[field] || 0) }))
+      .filter((j) => j.n > 0);
+    let colorIdx = 0;
+    const colored = rows.map((j) => {
+      const pair = j.jobId == null ? HOME_OTHER_COLOR : HOME_JOB_COLORS[colorIdx++ % HOME_JOB_COLORS.length];
+      return { ...j, c0: pair[0], c1: pair[1] };
+    });
+    host.innerHTML = donutSvg(colored.map((j) => ({ c0: j.c0, c1: j.c1, n: j.n })), centerBig, [centerLabel]);
+    const segTotal = colored.reduce((s, j) => s + j.n, 0); // 图例占比按分段和(不变量下 = 对应真源总数)
+    legend.innerHTML = colored.length
+      ? colored.map((j) => `<div class="dl-row"><span class="dl-dot" style="background:${j.c0}"></span><span class="dl-name">${html(j.name)}</span><span class="dl-stat">${segTotal > 0 ? Math.round((j.n / segTotal) * 100) : 0}% · ${j.n}</span></div>`).join('')
+      : '<div class="dl-row"><span class="dl-name">今天暂无</span></div>';
+  }
+  function renderDistAll() {
+    if (!HOME) return;
+    const stats = HOME.stats;
+    const detailRead = stats ? Number(stats.detailRead || 0) : null;
+    const dedupPeople = stats ? Number(stats.dedupPeople || 0) : null;
+    const quotaUsed = HOME.quota ? Number(HOME.quota.used) : null;
+    // detailRead 为近似口径 → 环心也带「约」;usedLedger/dedupPeople 精确不带约(D10)
+    renderDist('distView', 'distViewLegend', 'details', detailRead == null ? '—' : (detailRead > 0 ? `约${detailRead}` : '0'), '总查看详情');
+    renderDist('distGreet', 'distGreetLegend', 'greets', quotaUsed == null ? '—' : String(quotaUsed), '总打招呼');
+    renderDist('distLead', 'distLeadLegend', 'leads', dedupPeople == null ? '—' : String(dedupPeople), '总收集线索');
+  }
+
+  /* renderFreshness:#fresh 只认后端 report-stats.generatedAt;
+     取数失败/字段缺失 → 保持 hidden,绝不显示假时间(D10)。 */
+  function renderFreshness() {
+    const el = $('#fresh');
+    if (!el) return;
+    const generatedAt = HOME?.stats?.generatedAt;
+    if (!generatedAt) return;
+    const d = new Date(generatedAt);
+    if (Number.isNaN(d.getTime())) return;
+    const p = (n) => String(n).padStart(2, '0');
+    el.hidden = false;
+    el.textContent = `更新时间:${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  }
+
+  // ── Agent 五态(单笔推导 + 单笔写入)────────────────────────────────────
+
+  /* deriveAgentState:消费服务端 agent-status.state(五态权威在服务端,前端不判 done,D9)。
+     attention 永远最高优先级(A3),本地开关不得遮蔽——否则「已暂停+登录过期」并存时
+     用户永远看不到「需要处理」。其余态下 #autoRun 开关做乐观反馈:用户拨到关即视为 paused;
+     刚拨到开、服务端还没回拍时,按 withinWindow 做展示映射(不是第二套判定)。 */
+  function deriveAgentState() {
+    const agent = HOME?.agent;
+    if (!agent) return null; // 加载中
+    if (agent.state === 'attention') return 'attention';
+    const autoRun = $('#autoRun');
+    if (autoRun && !autoRun.checked) return 'paused';
+    if (agent.state === 'paused' && autoRun && autoRun.checked) {
+      return agent.withinWindow ? 'working' : 'resting';
+    }
+    return agent.state;
+  }
+
+  const HOME_ATTENTION_TEXT = {
+    boss_login_required: 'BOSS 登录过期了,重新扫码后自动继续',
+    boss_auth_blocked: 'BOSS 弹了安全验证,处理后自动继续',
+    source_quota_blocked: 'BOSS 今日寻源配额受限,明天自动继续',
+    browser_offline: '浏览器没在运行,打开后自动继续'
+  };
+
+  function homeLatestRunCandidateAction() {
+    const items = HOME?.events?.items || [];
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const ev = items[i];
+      const payload = parseRunEventPayload(ev.payload);
+      const name = String(payload?.candidateName || payload?.candidate_name || '').trim();
+      if (!name) continue;
+      return { name, type: String(ev.eventType || ev.event_type || '').toLowerCase() };
+    }
+    return null;
+  }
+
+  function homeDescribeRunAction(act) {
+    const name = `<b>${html(act.name)}</b>`;
+    if (act.type.includes('greet')) return `正在向 ${name} 打招呼`;
+    if (act.type.includes('resume')) return `正在处理 ${name} 的简历`;
+    if (act.type.includes('detail') || act.type.includes('card')) return `正在查看 ${name} 的资料`;
+    return `正在跟进 ${name}`;
+  }
+
+  // 「下一轮/继续时间」唯一来源 agent-status.nextRunAt(D6);
+  // 原型 nextTick() 的 8-18min jitter 假精确推算已废弃,前端不再算第二份时间。
+  function formatNextRunAt(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    const now = new Date();
+    const dayKey = formatLocalDate(d);
+    if (dayKey === formatLocalDate(now)) return `<b>${hm}</b>`;
+    if (dayKey === formatLocalDate(new Date(now.getTime() + 86400000))) return `明天 <b>${hm}</b>`;
+    return `<b>${dayKey.slice(5)} ${hm}</b>`;
+  }
+
+  /* renderRun:五态一笔写四处 —— #runState / #headStatus / #agentState(+#autoHint/#agentStateAction)/
+     标题栏点(用 agent-status 服务端探活缓存的 browserOnline,不镜像 pause 态)。别处不写这些节点。 */
+  function renderRun() {
+    const runState = $('#runState');
+    const headStatus = $('#headStatus');
+    const st = $('#agentState');
+    const hint = $('#autoHint');
+    const action = $('#agentStateAction');
+    if (!runState || !headStatus || !st || !hint) return;
+    const state = deriveAgentState();
+    if (!state) {
+      hint.textContent = '加载中…';
+      if (action) action.hidden = true;
+      return;
+    }
+    const agent = HOME?.agent || {};
+    const reason = agent.reason || '';
+    const nextText = formatNextRunAt(agent.nextRunAt);
+
+    // ① #runState:时间的唯一表达位
+    if (state === 'paused') runState.textContent = '不会发起新的打招呼';
+    else if (state === 'attention') runState.textContent = '处理后自动继续';
+    else if (state === 'done') runState.innerHTML = nextText ? `${nextText} 继续` : '明天继续';
+    else if (state === 'resting') {
+      if (reason === 'no_active_plan') runState.textContent = '先在「寻源计划」里配置工作时段';
+      else runState.innerHTML = nextText ? `下一轮 ${nextText}` : '下个工作日继续';
+    } else runState.textContent = ''; // working:状态行已表达此刻在干嘛,不再造第二个时间
+
+    // ② 头部状态点
+    const HEAD = {
+      working: ['running', '运行中'], resting: ['running', '运行中'],
+      paused: ['paused', '已暂停'], done: ['running', '今日已完成'], attention: ['error', '需要处理']
+    };
+    headStatus.className = `status-dot ${HEAD[state][0]}`;
+    headStatus.textContent = HEAD[state][1];
+
+    // ③ 状态行(working 文案用 runs/:id/events 增量的 candidateName)
+    let cls = 'running';
+    let text = '';
+    if (state === 'working') {
+      const act = reason === 'run_active' ? homeLatestRunCandidateAction() : null;
+      if (act) text = `<b>工作中</b> ${homeDescribeRunAction(act)}`;
+      else if (reason === 'run_active') text = '<b>工作中</b> 正在按计划寻源';
+      else text = '<b>工作中</b> 在工作时段内,等待下一轮';
+    } else if (state === 'resting') {
+      cls = 'stopped';
+      text = reason === 'no_active_plan' ? '<b>休息中</b> 还没配置寻源计划' : '<b>休息中</b> 到点自动接着干';
+    } else if (state === 'paused') {
+      cls = 'paused';
+      text = '<b>已暂停</b> 打开开关才会继续找人';
+    } else if (state === 'done') {
+      cls = 'running';
+      text = '<b>今日已完成</b> 你设的招呼上限已打满';
+    } else {
+      cls = 'error';
+      text = `<b>需要处理</b> ${HOME_ATTENTION_TEXT[reason] || 'BOSS 那边有情况,需要你看一眼'}`;
+    }
+    st.className = `status-dot agent-state ${cls}${state === 'done' ? ' is-done' : ''}`;
+    hint.innerHTML = text;
+    if (action) action.hidden = !(state === 'attention' && reason !== 'source_quota_blocked');
+
+    // ④ 标题栏点:Chrome 在线态来自 agent-status 的服务端探活缓存(45s TTL),
+    //    与 hydrateShellStatus 的 check-chrome 同语义;绝不镜像自动寻源的暂停态。
+    const titleDot = $('.titlebar .status-dot');
+    if (titleDot && typeof agent.browserOnline === 'boolean') {
+      titleDot.classList.toggle('running', agent.browserOnline);
+      titleDot.classList.toggle('paused', !agent.browserOnline);
+      const label = agent.browserOnline ? 'Chrome 已连接' : 'Chrome 未连接';
+      titleDot.setAttribute('title', label);
+      titleDot.setAttribute('aria-label', label);
+    }
+  }
+
+  /* 过期 banner:agent-status(state=attention 且 reason∈{boss_login_required,boss_auth_blocked})
+     → 注入 #bannerSlot。「重新登录」接现有扫码/新增账号向导入口;同因只注入一次,手动关闭后本次会话不再弹。 */
+  function renderExpiredBanner() {
+    const slot = $('#bannerSlot');
+    if (!slot || !HOME) return;
+    const agent = HOME.agent;
+    const show = agent && agent.state === 'attention'
+      && ['boss_login_required', 'boss_auth_blocked'].includes(agent.reason);
+    if (!show) {
+      if (HOME.bannerKey) {
+        HOME.bannerKey = '';
+        slot.innerHTML = '';
+      }
+      return;
+    }
+    if (HOME.bannerKey === agent.reason || HOME.bannerDismissed === agent.reason) return;
+    HOME.bannerKey = agent.reason;
+    const isLogin = agent.reason === 'boss_login_required';
+    const title = isLogin ? 'BOSS 登录过期了' : 'BOSS 需要安全验证';
+    const body = isLogin
+      ? '自动打招呼先暂停了。重新扫码登录后,助手会自动接着帮你跑。'
+      : '自动打招呼先暂停了。到 BOSS 页面完成验证后,助手会自动接着帮你跑。';
+    const actionBtn = isLogin
+      ? '<button class="btn btn-sm btn-secondary" type="button" data-banner-relogin>重新登录</button>'
+      : '<button class="btn btn-sm btn-secondary" type="button" data-banner-show-browser>带我去处理</button>';
+    slot.innerHTML = `<div class="banner banner-warn" role="status" style="margin:0 var(--space-8) var(--space-4)">`
+      + '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>'
+      + `<div class="banner-body"><div class="banner-title">${title}</div><span class="text-sm text-2">${body}</span></div>`
+      + `<div class="banner-actions">${actionBtn}`
+      + '<button class="btn btn-sm btn-ghost btn-icon" type="button" aria-label="关闭提示" data-dismiss-banner><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>'
+      + '</div></div>';
+  }
+
+  function wireHomeBannerSlot() {
+    const slot = $('#bannerSlot');
+    if (!slot || slot.dataset.tocBannerBound) return;
+    slot.dataset.tocBannerBound = '1';
+    slot.addEventListener('click', (event) => {
+      if (event.target.closest('[data-banner-relogin]')) {
+        event.preventDefault();
+        openBossAccountManageModal(HOME?.accounts || [], getCurrentBossAccountId());
+        return;
+      }
+      if (event.target.closest('[data-banner-show-browser]')) {
+        event.preventDefault();
+        api('/api/toc/browser/window', { method: 'POST', body: JSON.stringify({ action: 'show' }) })
+          .then(() => homeToast('已把 BOSS 浏览器带到最前,完成验证后助手会自动继续', 'on'))
+          .catch((error) => homeToast(error?.publicMessage || '浏览器未打开或暂不可控', 'off'));
+        return;
+      }
+      if (event.target.closest('[data-dismiss-banner]')) {
+        if (HOME) {
+          HOME.bannerDismissed = HOME.bannerKey;
+          HOME.bannerKey = '';
+        }
+        slot.innerHTML = '';
+      }
+    });
+  }
+
+  // ── 交互接线(页内零业务 script,全部落在这里,D5)──────────────────────
+
+  /* 自动寻源开关:直接绑定(新页无内联脚本可覆盖,不再需要 capture/stopImmediatePropagation
+     覆盖模式)。乐观切换 + 失败回滚;成功后立即拉一拍 agent-status 取服务端权威五态。 */
+  function wireHomeAutoRunToggle() {
+    const autoRun = $('#autoRun');
+    if (!autoRun || autoRun.dataset.tocRuntimeBound) return;
+    autoRun.dataset.tocRuntimeBound = '1';
+    autoRun.addEventListener('change', async () => {
+      const desiredRunning = autoRun.checked;
+      autoRun.disabled = true;
+      renderRun(); // 乐观反馈:deriveAgentState 读开关本地态,拨到关立即显示已暂停
+      homeToast(desiredRunning ? '自动寻源已开启,助手会按你的节奏继续帮你找人' : '自动寻源已暂停,不会再发起新的打招呼', desiredRunning ? 'on' : 'off');
+      try {
+        const result = await api(desiredRunning ? '/api/runtime-state/resume' : '/api/runtime-state/pause', {
+          method: 'POST',
+          body: JSON.stringify({ reason: desiredRunning ? null : 'home-toggle' })
+        });
+        const updated = result.item || result.state || result;
+        autoRun.checked = updated.pause_state !== 'paused';
+      } catch (error) {
+        console.warn('[toc-api] runtime toggle failed', error);
+        autoRun.checked = !desiredRunning; // 失败回滚
+        homeToast('切换失败,请稍后重试', 'off');
+      } finally {
+        autoRun.disabled = false;
+        renderRun();
+        homeFetchAgentStatus(homeToken);
+      }
+    });
+  }
+
+  function wireHomeMoreMenu() {
+    const btn = $('#moreBtn');
+    const menu = $('#moreMenu');
+    if (!btn || !menu || btn.dataset.tocMenuBound) return;
+    btn.dataset.tocMenuBound = '1';
+    function onDoc(event) {
+      if (!menu.contains(event.target) && !btn.contains(event.target)) close();
+    }
+    function onKey(event) {
+      if (event.key === 'Escape') { close(); btn.focus(); }
+    }
+    function close() {
+      menu.hidden = true;
+      btn.setAttribute('aria-expanded', 'false');
+      document.removeEventListener('click', onDoc, true);
+      document.removeEventListener('keydown', onKey, true);
+    }
+    function open() {
+      menu.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+      document.addEventListener('click', onDoc, true);
+      document.addEventListener('keydown', onKey, true);
+    }
+    btn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (menu.hidden) open();
+      else close();
+    });
+    menu.addEventListener('click', (event) => {
+      if (event.target.closest('.menu-item')) close();
+    });
+  }
+
+  function wireHomeAgentStateAction() {
+    const link = $('#agentStateAction');
+    if (!link || link.dataset.tocWired) return;
+    link.dataset.tocWired = '1';
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      const reason = HOME?.agent?.reason || '';
+      if (reason === 'browser_offline' || reason === 'boss_auth_blocked') {
+        api('/api/toc/browser/window', { method: 'POST', body: JSON.stringify({ action: 'show' }) })
+          .then(() => homeToast('已把 BOSS 浏览器带到最前,处理完后助手会自动继续', 'on'))
+          .catch((error) => homeToast(error?.publicMessage || '浏览器未打开或暂不可控', 'off'));
+        return;
+      }
+      openBossAccountManageModal(HOME?.accounts || [], getCurrentBossAccountId());
+    });
+  }
+
+  /* liveModal:打开时从 events 增量缓存渲染 .tl(与状态行共用同一 afterId 游标,
+     不开第二条轮询,B2);foot 三个数字位只由 renderQuota 写。 */
+  function renderLiveTimeline() {
+    const modal = $('#liveModal');
+    if (!modal) return;
+    const items = HOME?.events?.items || [];
+    const desc = modal.querySelector('.modal-desc');
+    if (desc) {
+      desc.textContent = items.length
+        ? `本机运行记录 · Run #${HOME.events.runId} · 最近 ${Math.min(items.length, 20)} 条动作`
+        : '本机运行记录 · 暂无运行记录，发起寻源后会显示最近动作';
+    }
+    const tl = modal.querySelector('.tl');
+    if (!tl) return;
+    if (!items.length) {
+      tl.innerHTML = '<div class="empty"><h3>暂无运行记录</h3><p>发起真实寻源或同步职位后，本机运行事件会显示在这里。</p></div>';
+      return;
+    }
+    const working = deriveAgentState() === 'working';
+    const recent = items.slice(-20);
+    tl.innerHTML = recent.map((ev, idx) => {
+      const view = formatRunEventForTimeline(ev);
+      const isNow = working && idx === recent.length - 1;
+      return `<div class="tl-item${isNow ? ' is-now' : ''}"><span class="tl-dot"></span>`
+        + `<div class="tl-time">${html(formatDate(ev.occurredAt || ev.occurred_at))}</div>`
+        + `<div class="tl-text"><b>${html(view.title)}</b> · ${html(view.subtitle)}</div></div>`;
+    }).join('');
+  }
+
+  function wireHomeLiveModal() {
+    if (document.body.dataset.tocLiveModalBound) return;
+    document.body.dataset.tocLiveModalBound = '1';
+    // app.js 负责开合;这里只在打开时把增量缓存渲染进去(关闭无需清理,无独立轮询可泄漏)
+    document.addEventListener('click', (event) => {
+      if (event.target.closest('[data-open-modal="liveModal"]')) renderLiveTimeline();
+    });
+  }
+
+  /* account-scope chip:与 rail 当前账号同源(localStorage id);未注水前保持 hidden 不上假账号 */
+  function renderHomeAccountScope() {
+    const chip = $('#accountScope');
+    if (!chip) return;
+    const accounts = HOME?.accounts || [];
+    const current = accounts.find((a) => Number(a.id) === getCurrentBossAccountId()) || accounts[0] || null;
+    if (!current) {
+      chip.hidden = true;
+      return;
+    }
+    const name = bossAccountName(current);
+    const org = String(current.bossLoginName && current.bossLoginName !== name ? current.bossLoginName : '').trim();
+    const main = $('#accountScopeMain');
+    const meta = $('#accountScopeMeta');
+    if (main) main.textContent = name;
+    if (meta) meta.textContent = org || `${Number(current.jobCount || 0)} 职位`;
+    chip.hidden = false;
+  }
+
+  function wireHomeAccountScopeChip() {
+    const chip = $('#accountScope');
+    if (!chip || chip.dataset.tocScopeBound) return;
+    chip.dataset.tocScopeBound = '1';
+    chip.addEventListener('click', () => {
+      openBossAccountManageModal(HOME?.accounts || [], getCurrentBossAccountId());
+    });
   }
 
   function wireRunOnce() {
@@ -2690,18 +3567,6 @@
     try { return JSON.parse(value); } catch { return {}; }
   }
 
-  function resolveGreetingDailyLimitFromPlan(plan, fallback = 30) {
-    const slots = plan?.item?.slots || plan?.slots || [];
-    const greetingSlots = slots.filter((slot) => slot?.slot_type === 'greeting' || slot?.slotType === 'greeting');
-    const firstGreeting = greetingSlots[0] || slots[0] || null;
-    if (!firstGreeting) return fallback;
-    const meta = metadataObject(firstGreeting.metadata);
-    const configured = Number(meta.dailyLimit);
-    if (Number.isFinite(configured) && configured > 0) return Math.floor(configured);
-    const allocSum = (firstGreeting.jobs || []).reduce((n, j) => n + Number(j.allocation || 0), 0);
-    return allocSum > 0 ? allocSum : fallback;
-  }
-
   function timelineDateKey(value) {
     if (!value) return '';
     const d = new Date(normalizeDisplayDateInput(value));
@@ -4100,6 +4965,7 @@
     const candItems = candidates?.items || [];
     const stats = reportStats?.stats || {};
     const greeted = Number(stats.greeted ?? 0);
+    // stats.responded 口径已修正(home-workbench P1):今日收到候选人回复的人数,不再限定当天建档;「已回复」文案不变。
     const responded = Number(stats.responded ?? candItems.filter((c) => ['responded', 'resume_requested', 'resume_received', 'resume_downloaded'].includes(c.lifecycle_status)).length);
     const resumes = Number(stats.resumes ?? candItems.filter((c) => ['received', 'downloaded'].includes(c.resume_state)).length);
     // 环中心数字 + 三指标(paintQuota 不管这几个,直接 setText 真实值)

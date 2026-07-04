@@ -4,6 +4,9 @@ const {
   sqliteDateTimeExpr,
   sqliteShanghaiDateExpr
 } = require('./toc-automation/helpers');
+const { TocAutomationRepository } = require('./toc-automation/repository');
+const { PlanService } = require('./plan-service');
+const { computeGreetTargetForDow, LEAD_PEOPLE_CTE } = require('./home-report-service');
 
 const LAST_ACTIVITY_SQL_EXPR = `case
   when jc.last_inbound_at is not null
@@ -18,8 +21,12 @@ const LAST_ACTIVITY_SQL_EXPR = `case
 end`;
 
 class CandidateService {
-  constructor({ pool }) {
+  // repository/planService 仅供 getDailyReportStats 取 usedLedger(账本口径)与 target
+  // (今日 greeting slot allocation 之和);缺省自建实例(纯读,零状态),组合根可注入共享实例。
+  constructor({ pool, repository, planService } = {}) {
     this.pool = pool;
+    this.repository = repository || new TocAutomationRepository({ pool });
+    this.planService = planService || new PlanService({ pool });
   }
 
   // ToC 下 hrAccountId 形参承载 bossAccountId;bossAccountId 由路由层解析后透传,缺省回退默认账号 1。
@@ -46,8 +53,9 @@ class CandidateService {
   }
 
   async #getDailyReportStatsSqlite({ date, bossAccountId }) {
-    const result = await this.pool.query(
-      `
+    const [baseResult, bucketResult, redDotResult, waitingResult, usedLedger, plan] = await Promise.all([
+      this.pool.query(
+        `
         select
           -- 「已替你打招呼 X 人」对齐 BOSS 沟通权益口径:
           -- 1) 按行数计:BOSS 按(岗位,牛人)各扣一次权益(客户实测:同一牛人跨两岗位
@@ -55,7 +63,8 @@ class CandidateService {
           --    每 (job, 牛人) 至多一行,故 count(*) 正好等于 BOSS 扣费次数,不做人级去重;
           -- 2) 排除 confidence='low' 的弱证据招呼(仅凭"弹窗消失"推断成功的那类),
           --    它们在 BOSS 侧多半没扣权益;存量行无 confidence 字段视为 high 照常统计。
-          -- 注意:配额账本 ledgerGreetCountForJob/Plan 仍按全量行数控量(保守,宁停早勿超发)。
+          -- 注意:配额账本 ledgerGreetCountForJob/Plan 仍按全量行数控量(保守,宁停早勿超发);
+          -- 首页 cap/安全行/done 判定一律用平行返回的 usedLedger(账本口径),不用本字段。
           (select count(*)
            from candidate_actions ca
            join job_candidates jc on jc.id = ca.job_candidate_id
@@ -76,23 +85,134 @@ class CandidateService {
            join jobs j on j.id = jc.job_id
            where j.boss_account_id = $2
              and ${sqliteShanghaiDateExpr('jc.created_at')} = date($1)) as new_candidates,
-          (select count(*)
-           from job_candidates jc
+          -- 口径修正(契约 A1):今日收到候选人侧回复的人数,不再限定建档当天
+          -- (sent_at 为同步时刻推算,容忍漂移,故 coalesce 到 created_at)。
+          (select count(distinct cm.job_candidate_id)
+           from candidate_messages cm
+           join job_candidates jc on jc.id = cm.job_candidate_id
            join jobs j on j.id = jc.job_id
-           where j.boss_account_id = $2
-             and ${sqliteShanghaiDateExpr('jc.created_at')} = date($1)
-             and jc.lifecycle_status in ('responded', 'resume_requested', 'resume_received', 'resume_downloaded')) as responded,
-          (select count(*)
-           from job_candidates jc
+           where cm.direction = 'inbound'
+             and j.boss_account_id = $2
+             and ${sqliteShanghaiDateExpr('coalesce(cm.sent_at, cm.created_at)')} = date($1)) as responded,
+          -- 口径修正(契约 A1):今日被打过招呼(greet_sent 全量,含低置信)
+          -- 且 lifecycle 尚未进回复态集合的候选人数。
+          (select count(distinct jc.id)
+           from candidate_actions ca
+           join job_candidates jc on jc.id = ca.job_candidate_id
            join jobs j on j.id = jc.job_id
-           where j.boss_account_id = $2
-             and ${sqliteShanghaiDateExpr('jc.created_at')} = date($1)
-             and jc.lifecycle_status not in ('responded', 'resume_requested', 'resume_received', 'resume_downloaded')) as needs_followup
+           where ca.action_type = 'greet_sent'
+             and j.boss_account_id = $2
+             and ${sqliteShanghaiDateExpr('ca.created_at')} = date($1)
+             and jc.lifecycle_status not in ('responded', 'resume_requested', 'resume_received', 'resume_downloaded')) as needs_followup,
+          -- 今日收集到手机号/微信的人数(人级)
+          (select count(*)
+           from people p
+           where p.boss_account_id = $2
+             and p.phone is not null
+             and ${sqliteShanghaiDateExpr('p.phone_collected_at')} = date($1)) as phones,
+          (select count(*)
+           from people p
+           where p.boss_account_id = $2
+             and p.wechat is not null
+             and ${sqliteShanghaiDateExpr('p.wechat_collected_at')} = date($1)) as wechats,
+          -- ⚠️约:列表卡片细读数(非真曝光,list_card_viewed 仅推 Portal)
+          (select count(*)
+           from sourcing_run_events e
+           join sourcing_runs r on r.id = e.run_id
+           where e.event_type = 'candidate_card_read'
+             and r.boss_account_id = $2
+             and ${sqliteShanghaiDateExpr('e.occurred_at')} = date($1)) as cards_read,
+          -- ⚠️约:今日进详情数(仅主搜+滚读成功,source-loop 唯一写入点)
+          (select count(*)
+           from sourcing_run_events e
+           join sourcing_runs r on r.id = e.run_id
+           where e.event_type = 'resume_detail_read'
+             and r.boss_account_id = $2
+             and ${sqliteShanghaiDateExpr('e.occurred_at')} = date($1)) as detail_read,
+          -- ⚠️约:今日自动复聊触达人数(auto:%:outbound:% 标记解析,caption 消息
+          -- 的标记是 auto:%:caption:% 天然不命中;字符串标记脆,P2 一等埋点前带约)
+          (select count(distinct jc.person_id)
+           from candidate_messages cm
+           join job_candidates jc on jc.id = cm.job_candidate_id
+           join jobs j on j.id = jc.job_id
+           where cm.direction = 'outbound'
+             and cm.boss_message_id like 'auto:%:outbound:%'
+             and j.boss_account_id = $2
+             and ${sqliteShanghaiDateExpr('coalesce(cm.sent_at, cm.created_at)')} = date($1)) as rechat_sent
       `,
-      [date, bossAccountId]
-    );
+        [date, bossAccountId]
+      ),
+      // 有效结果环:服务端互斥分桶(优先级 简历>电话>微信),人级去重。
+      // 不变量:resume_bucket + phone_bucket + wechat_bucket === dedup_people。
+      // CTE 与 report-byjob leads 共用(home-report-service.LEAD_PEOPLE_CTE),保证 Σleads 同源。
+      this.pool.query(
+        `with ${LEAD_PEOPLE_CTE}
+         select
+           coalesce(sum(has_resume), 0) as resume_bucket,
+           coalesce(sum(case when has_resume = 0 and has_phone = 1 then 1 else 0 end), 0) as phone_bucket,
+           coalesce(sum(case when has_resume = 0 and has_phone = 0 and has_wechat = 1 then 1 else 0 end), 0) as wechat_bucket,
+           count(*) as dedup_people
+         from lead_people
+         where has_resume = 1 or has_phone = 1 or has_wechat = 1`,
+        [date, bossAccountId]
+      ),
+      // ⚠️约:消红点近似(无一等流水):今日 updated 且 route_status 达同步终态的 geek 去重;
+      // 两侧按 candidate_source_type 拆解,'both'/'unknown'/无 jc/同人多岗口径冲突只计入总数,
+      // 契约容忍 red_dot_mine + red_dot_cand <= red_dot。
+      this.pool.query(
+        `with rd as (
+           select distinct s.boss_encrypt_geek_id as geek
+             from candidate_sightings s
+            where s.boss_account_id = $2
+              and ${sqliteShanghaiDateExpr('s.updated_at')} = date($1)
+              and s.route_status in ('message_synced', 'contact_synced')
+         ),
+         rd_typed as (
+           select rd.geek,
+                  count(jc.id) as jc_count,
+                  min(jc.candidate_source_type) as min_type,
+                  max(jc.candidate_source_type) as max_type
+             from rd
+             left join people p on p.boss_account_id = $2 and p.boss_encrypt_geek_id = rd.geek
+             left join job_candidates jc on jc.person_id = p.id
+            group by rd.geek
+         )
+         select count(*) as red_dot,
+                coalesce(sum(case when jc_count > 0 and min_type = 'search' and max_type = 'search' then 1 else 0 end), 0) as red_dot_mine,
+                coalesce(sum(case when jc_count > 0 and min_type = 'inbound' and max_type = 'inbound' then 1 else 0 end), 0) as red_dot_cand
+           from rd_typed`,
+        [date, bossAccountId]
+      ),
+      // ⚠️约:每 geek 最新快照 unread_count>0 的 geek 数(不按日过滤,是"当前还欠着"的排队量)
+      this.pool.query(
+        `select count(*) as waiting
+           from (
+             select s.unread_count,
+                    row_number() over (
+                      partition by s.boss_encrypt_geek_id
+                      order by s.updated_at desc, s.id desc
+                    ) as rn
+               from candidate_sightings s
+              where s.boss_account_id = $1
+           ) t
+          where t.rn = 1 and t.unread_count > 0`,
+        [bossAccountId]
+      ),
+      // 账本口径分子(cap/安全行/done 判定专用;与控停账本同源,含低置信)
+      this.repository.ledgerGreetCountForAccount(bossAccountId, date),
+      this.planService.getPlanByBossAccountId(bossAccountId)
+    ]);
 
-    return normalizeDailyReportStatsRow(date, result.rows[0] || {});
+    const target = computeGreetTargetForDow(plan, dowOfDateString(date));
+
+    return normalizeDailyReportStatsRow(date, {
+      ...(baseResult.rows[0] || {}),
+      ...(bucketResult.rows[0] || {}),
+      ...(redDotResult.rows[0] || {}),
+      ...(waitingResult.rows[0] || {}),
+      used_ledger: usedLedger,
+      target
+    });
   }
 
   async getCandidateDetail(candidateId, { bossAccountId, hrAccountId } = {}) {
@@ -609,14 +729,38 @@ function formatLocalDate(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
+// YYYY-MM-DD → JS getDay()(本地解析,日期部分与时区无关;target 的 applicable_days 判日用)。
+function dowOfDateString(dateStr) {
+  const d = new Date(`${dateStr}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? new Date().getDay() : d.getDay();
+}
+
+// 首页工作台契约 A1:既有 5 字段形状不破坏(旧页兼容),新增字段全部平铺在 stats 内。
+// usedLedger=账本口径分子(cap/安全行/done 判定专用);带「约」的近似字段由前端 approx() 标注。
 function normalizeDailyReportStatsRow(date, row) {
   return {
     date,
     greeted: Number(row.greeted || 0),
+    usedLedger: Number(row.used_ledger || row.usedLedger || 0),
+    target: Number(row.target || 0),
     resumes: Number(row.resumes || 0),
     newCandidates: Number(row.new_candidates || row.newCandidates || 0),
     responded: Number(row.responded || 0),
-    needsFollowup: Number(row.needs_followup || row.needsFollowup || 0)
+    needsFollowup: Number(row.needs_followup || row.needsFollowup || 0),
+    phones: Number(row.phones || 0),
+    wechats: Number(row.wechats || 0),
+    resumeBucket: Number(row.resume_bucket || row.resumeBucket || 0),
+    phoneBucket: Number(row.phone_bucket || row.phoneBucket || 0),
+    wechatBucket: Number(row.wechat_bucket || row.wechatBucket || 0),
+    dedupPeople: Number(row.dedup_people || row.dedupPeople || 0),
+    cardsRead: Number(row.cards_read || row.cardsRead || 0),
+    detailRead: Number(row.detail_read || row.detailRead || 0),
+    redDot: Number(row.red_dot || row.redDot || 0),
+    redDotMine: Number(row.red_dot_mine || row.redDotMine || 0),
+    redDotCand: Number(row.red_dot_cand || row.redDotCand || 0),
+    rechatSent: Number(row.rechat_sent || row.rechatSent || 0),
+    waiting: Number(row.waiting || 0),
+    generatedAt: new Date().toISOString()
   };
 }
 

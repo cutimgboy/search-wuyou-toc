@@ -401,11 +401,15 @@ class PlanService {
     if (slots.rows.length === 0) return [];
     const slotIds = slots.rows.map((r) => Number(r.id));
     const placeholders = slotIds.map((_, index) => `$${index + 1}`).join(', ');
+    // job_name 纯读 join(首页工作台契约 A6:/api/plans/me 的 slot.jobs[] 直出岗位名,
+    // 前端不再自行 join /api/jobs);left join 兜底岗位行缺失时不丢 slot job。
     const jobs = await this.pool.query(
-      `select id, slot_id, job_id, allocation, position, metadata
-         from plan_slot_jobs
-        where slot_id in (${placeholders})
-        order by position asc, id asc`,
+      `select psj.id, psj.slot_id, psj.job_id, psj.allocation, psj.position, psj.metadata,
+              j.job_name as job_name
+         from plan_slot_jobs psj
+         left join jobs j on j.id = psj.job_id
+        where psj.slot_id in (${placeholders})
+        order by psj.position asc, psj.id asc`,
       slotIds
     );
     const jobsBySlot = new Map();

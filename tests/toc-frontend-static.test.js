@@ -1093,55 +1093,143 @@ test('TOC pages do not ship prototype account holder names', () => {
   }
 });
 
-test('TOC home auto-run switch uses runtime-state API and suppresses prototype toggle handler', () => {
+test('TOC home auto-run switch uses runtime-state API with direct binding (workbench page ships no inline handlers)', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
+  const toggleSection = apiScript.slice(apiScript.indexOf('function wireHomeAutoRunToggle'), apiScript.indexOf('function wireHomeMoreMenu'));
 
-  assert.ok(homeSection.includes("'#autoRun'"));
-  assert.ok(homeSection.includes("/api/runtime-state/me"));
-  assert.ok(homeSection.includes("/api/runtime-state/pause"));
-  assert.ok(homeSection.includes("/api/runtime-state/resume"));
-  assert.ok(homeSection.includes('home-toggle'));
-  assert.ok(homeSection.includes('event.stopImmediatePropagation();'));
-  assert.ok(homeSection.includes('capture: true'));
-  assert.doesNotMatch(homeSection, /once:\\s*true/);
+  assert.ok(toggleSection.includes("'#autoRun'"));
+  assert.ok(toggleSection.includes('/api/runtime-state/pause'));
+  assert.ok(toggleSection.includes('/api/runtime-state/resume'));
+  assert.ok(toggleSection.includes('home-toggle'));
+  // 乐观切换 + 失败回滚 + 成功后立即回拍服务端权威五态
+  assert.ok(toggleSection.includes('autoRun.checked = !desiredRunning'));
+  assert.ok(toggleSection.includes('homeFetchAgentStatus(homeToken)'));
+  // 新 home.html 无内联业务脚本(契约 D5)→ 不再需要 capture/stopImmediatePropagation 覆盖模式
+  assert.ok(!toggleSection.includes('stopImmediatePropagation'));
+  assert.ok(!toggleSection.includes('capture: true'));
+  // runtime-state 单独拉取已废:开关态来自 agent-status.autoRun(B1 交接)
+  assert.ok(!homeSection.includes('/api/runtime-state/me'));
+  assert.ok(homeSection.includes('autoRun.checked = Boolean(HOME.agent?.autoRun)'));
 });
 
 
-test('TOC home live timeline never leaves prototype people or job names when no run exists', () => {
+test('TOC home live timeline renders real run events and never leaves prototype people or job names', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
-  const homeRunSection = apiScript.slice(apiScript.indexOf('function renderHomeRunRecords'), apiScript.indexOf('async function hydrateHome'));
+  const liveSection = apiScript.slice(apiScript.indexOf('function renderLiveTimeline'), apiScript.indexOf('function wireHomeLiveModal'));
+  const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
 
-  assert.ok(homeRunSection.includes("#liveModal .modal-desc"));
-  assert.ok(homeRunSection.includes('本机运行记录'));
-  assert.ok(homeRunSection.includes('暂无运行记录'));
-  assert.ok(homeRunSection.includes('runItems.length'));
-  assert.doesNotMatch(homeRunSection, /张磊|陈晓|Java 后端开发/);
+  assert.ok(liveSection.includes('本机运行记录'));
+  assert.ok(liveSection.includes('暂无运行记录'));
+  assert.ok(liveSection.includes('formatRunEventForTimeline'));
+  // liveModal 与状态行共用同一 afterId 游标缓存(HOME.events),不开第二条轮询
+  assert.ok(liveSection.includes('HOME?.events?.items'));
+  assert.doesNotMatch(homeSection, /张磊|陈晓|Java 后端开发/);
+  // foot 数字位只由 renderQuota 写(单写手纪律 B3-1):liveModal 渲染不碰这三个 id
+  assert.ok(!liveSection.includes('#liveQuotaUsed'));
+  assert.ok(!liveSection.includes('#liveQuotaCap'));
+  assert.ok(!liveSection.includes('#liveQuotaMood'));
 });
 
-test('TOC home run timeline auto-refreshes local run records after initial hydration', () => {
+test('TOC home workbench polls by the contract B2 frequency table with a cleanup registry', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
 
-  assert.ok(apiScript.includes('let homeRunRefreshTimer'));
-  assert.ok(apiScript.includes('function renderHomeRunRecords'));
-  assert.ok(apiScript.includes('function startHomeRunAutoRefresh'));
-  assert.ok(homeSection.includes('renderHomeRunRecords(runItems);'));
-  assert.ok(homeSection.includes('startHomeRunAutoRefresh(reportDate);'));
-  assert.ok(apiScript.includes('/api/runs?pageSize=5&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}'));
-  assert.ok(apiScript.includes('setInterval(refreshHomeRunRecords'));
+  // 轮询注册表:重入先 clearAll;document.hidden 暂停,可见恢复补拍(B3-8)
+  assert.ok(apiScript.includes('function clearHomeTimers'));
+  assert.ok(apiScript.includes('function registerHomePoll'));
+  assert.ok(apiScript.includes("document.addEventListener('visibilitychange'"));
+  assert.ok(apiScript.includes('if (!document.hidden) fn();'));
+  assert.ok(homeSection.includes('clearHomeTimers();'));
+  // B2 频率:events/agent-status 5s、stats/rail 30s、timeline/byjob 60s、workline 60s 本地重算
+  assert.ok(homeSection.includes("registerHomePoll('agentStatus', () => homeFetchAgentStatus(token), 5000)"));
+  assert.ok(homeSection.includes("registerHomePoll('runEvents', () => homeFetchRunEvents(token), 5000)"));
+  assert.ok(homeSection.includes("registerHomePoll('stats', () => homeFetchStats(token), 30000)"));
+  assert.ok(homeSection.includes("registerHomePoll('rail', () => homeFetchAccounts(token), 30000)"));
+  assert.ok(homeSection.includes("registerHomePoll('timeline', () => homeFetchTimeline(token), 60000)"));
+  assert.ok(homeSection.includes("registerHomePoll('byjob', () => homeFetchByJob(token), 60000)"));
+  assert.ok(homeSection.includes("registerHomePoll('workline', () => { if (token === homeToken) renderWorkline(); }, 60000)"));
+  // runs 事件用 afterId 增量游标,不全量重拉;竞态 token 防串(D4)
+  assert.ok(homeSection.includes('/api/runs/${encodeURIComponent(runId)}/events?afterId='));
+  assert.ok(homeSection.includes('if (token !== homeToken) return;'));
+  assert.ok(apiScript.includes('const token = ++homeToken'));
+  // 旧 5s 全量拉 runs 列表模式已删除
+  assert.ok(!apiScript.includes('startHomeRunAutoRefresh'));
+  assert.ok(!apiScript.includes('/api/runs?pageSize=5&dateFrom='));
 });
 
-test('TOC home candidate preview hydration overrides prototype empty state', () => {
+test('TOC home workbench keeps the contract B3 render disciplines', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
 
-  assert.ok(homeSection.includes("'#candEmpty'"));
-  assert.ok(homeSection.includes("'#candSkel'"));
-  assert.ok(homeSection.includes("'#newBadge'"));
-  assert.match(homeSection, /candEmpty\.hidden = candItems\.length > 0 \|\| todayCandidates > 0/);
-  assert.match(homeSection, /candList\.hidden = candItems\.length === 0 && todayCandidates === 0/);
-  assert.match(homeSection, /newBadge\.hidden = todayCandidates === 0/);
+  // B3-2:五态只有一个推导函数(消费服务端 agent-status.state),done 判定不在前端重算
+  assert.equal(apiScript.split('function deriveAgentState').length - 1, 1);
+  assert.ok(homeSection.includes('return agent.state;'));
+  assert.ok(!homeSection.includes('usedLedger >= target'));
+  // B3-4 互锁:「下一轮」唯一来源 agent-status.nextRunAt;原型 nextTick jitter 推算不移植
+  assert.ok(homeSection.includes('agent.nextRunAt'));
+  assert.ok(!apiScript.includes('function nextTick'));
+  // workline 与 workplan 同读同一份 plans/me 内存对象(单次 fetch 共享)
+  assert.ok(homeSection.includes('function homePlanGreetingSlots'));
+  assert.ok(homeSection.includes('HOME.plan = payload.item || null'));
+
+  // B3-3 环心防双数:三分布环心从 STATS/QUOTA 派生,不读 byjob totals
+  const distSection = homeSection.slice(homeSection.indexOf('function renderDistAll'), homeSection.indexOf('function renderFreshness'));
+  assert.ok(distSection.includes('stats.detailRead'));
+  assert.ok(distSection.includes('stats.dedupPeople'));
+  assert.ok(distSection.includes('HOME.quota'));
+  assert.ok(!homeSection.includes('HOME.byjob.totals'));
+  assert.ok(!homeSection.includes('byjob?.totals'));
+
+  // D2:中环整体隐藏 —— paintRings 只画外环 r84 与内环 r36,不画中环 r60 的 arc/track
+  const ringsSection = homeSection.slice(homeSection.indexOf('function paintRings'), homeSection.indexOf('function donutSvg'));
+  assert.ok(ringsSection.includes('r: 84'));
+  assert.ok(ringsSection.includes('r: 36'));
+  assert.ok(!ringsSection.includes('r: 60'));
+
+  // D3:时间线 6 色版(5 事件类 + 前端派生 idle),无 replied/unreplied/rpSelf/rpCand
+  const evSection = homeSection.slice(homeSection.indexOf('const HOME_EV_TYPES'), homeSection.indexOf('function renderAgentTimeline'));
+  for (const key of ['card_read', 'detail_read', 'greet', 'rechat', 'inbound', 'idle']) {
+    assert.ok(evSection.includes(`'${key}'`), `timeline 缺事件类 ${key}`);
+  }
+  assert.ok(!evSection.includes('replied'));
+  assert.ok(!evSection.includes('rpSelf'));
+  // 弹性 tick:格数按容器宽计算 + resize 防抖(原型 CAP=118 定宽已废)
+  assert.ok(homeSection.includes('Math.floor(((width || 880) - 40 - 8) / 7)'));
+  assert.ok(homeSection.includes('setTimeout(() => renderAgentTimeline(), 200)'));
+  assert.ok(!homeSection.includes('CAP = 118'));
+
+  // D10「约」纪律:近似字段必经 approx(),0 不带约;精确字段(dedupPeople/三桶)不带约
+  for (const call of ['approx(cardsRead)', 'approx(detailRead)', 'approx(redDot)', 'approx(rechatSent)', 'approx(waiting)']) {
+    assert.ok(homeSection.includes(call), `缺少「约」输出 ${call}`);
+  }
+  assert.ok(homeSection.includes("zeroVal: '0'"));
+  assert.ok(!homeSection.includes('approx(dedup'));
+  assert.ok(!homeSection.includes('approx(used'));
+  // mmRechat 已读/未读 sub ❌ 不渲染(P2);mmDetail /200 分母 ❌ 不渲染(D2,denom 只剩内环 used/cap)
+  assert.ok(!homeSection.includes('已读 '));
+  assert.ok(!homeSection.includes('denom">/'));
+  assert.ok(!homeSection.includes('detailMax'));
+
+  // #fresh 只认后端 generatedAt,失败保持 hidden 不显示假时间
+  const freshSection = homeSection.slice(homeSection.indexOf('function renderFreshness'), homeSection.indexOf('function deriveAgentState'));
+  assert.ok(freshSection.includes('HOME?.stats?.generatedAt'));
+  assert.ok(freshSection.includes('if (!generatedAt) return;'));
+  assert.ok(!homeSection.includes('Date.now()'));
+});
+
+test('TOC home workbench gates on the new anchors and drops the legacy candidate preview hydration', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
+
+  // 门控换新锚点(旧 #candList 门控在新页恒早退,必须废弃)
+  assert.ok(homeSection.includes("if (page !== 'report' || !$('#activityRings')) return;"));
+  // 旧「今日新候选人速览」「自动复聊小结」hydration 死代码不留
+  assert.ok(!apiScript.includes('#candList'));
+  assert.ok(!apiScript.includes('#candSkel'));
+  assert.ok(!apiScript.includes('#candEmpty'));
+  assert.ok(!apiScript.includes('#rechatRecapLine'));
+  assert.ok(!apiScript.includes('renderHomeRunRecords'));
 });
 
 test('TOC app renders SQLite UTC timestamps in Shanghai time', () => {
@@ -1171,91 +1259,88 @@ test('TOC app renders SQLite UTC timestamps in Shanghai time', () => {
   assert.equal(dateKeyContext.shanghaiDateKey('2026-06-09 16:30:00'), '2026-06-10');
 });
 
-test('TOC home report hydrates only the current local date', () => {
+test('TOC home workbench hydrates the P1 read-only endpoints for the current local date only', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
 
   assert.ok(apiScript.includes('function formatLocalDate'));
+  // 三个按日聚合端点都取本地今天(取数函数内自算,跨午夜轮询不粘旧日期)
   assert.ok(homeSection.includes('const reportDate = formatLocalDate(new Date())'));
   assert.ok(homeSection.includes('/api/toc/report-stats?date=${encodeURIComponent(reportDate)}'));
-  assert.ok(homeSection.includes('/api/candidates?dateField=created_at&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}'));
-  assert.ok(homeSection.includes('api(homeRunsApiPath(reportDate))'));
-  assert.ok(apiScript.includes('/api/runs?pageSize=5&dateFrom=${encodeURIComponent(reportDate)}&dateTo=${encodeURIComponent(reportDate)}'));
-  assert.equal(homeSection.includes("api('/api/candidates?pageSize=6')"), false);
-  assert.equal(homeSection.includes("api('/api/runs?pageSize=5')"), false);
+  assert.ok(homeSection.includes('/api/toc/report-timeline?date=${encodeURIComponent(reportDate)}'));
+  assert.ok(homeSection.includes('/api/toc/report-byjob?date=${encodeURIComponent(reportDate)}'));
+  // 其余首拍数据源:plans/me 单份共享 + agent-status + accounts 轻量变体
+  assert.ok(homeSection.includes("api('/api/plans/me')"));
+  assert.ok(homeSection.includes("api('/api/toc/agent-status')"));
+  assert.ok(homeSection.includes("api('/api/toc/accounts?probe=0')"));
+  // 首页不再拉候选人列表/全量 runs(工作台无速览区)
+  assert.ok(!homeSection.includes('/api/candidates'));
+  assert.ok(!homeSection.includes("api('/api/runs?"));
 });
 
-test('TOC home quota cap follows saved sourcing plan daily limit', () => {
+test('TOC home quota is ledger-sourced (usedLedger/target) with renderQuota as the single writer', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
-  const helperStart = apiScript.indexOf('function metadataObject');
-  assert.ok(helperStart >= 0, 'metadata helper is required');
-  const helperEnd = apiScript.indexOf('function timelineDateKey');
-  const helperSection = apiScript.slice(helperStart, helperEnd);
-  const context = { Math, Number, Array, JSON };
+  const quotaSection = apiScript.slice(apiScript.indexOf('function renderQuota'), apiScript.indexOf('const HOME_DONUT_CATS'));
 
-  vm.runInNewContext(`${helperSection}; this.resolveGreetingDailyLimitFromPlan = resolveGreetingDailyLimitFromPlan;`, context);
-
-  assert.ok(homeSection.includes("api('/api/plans/me')"), 'home must hydrate the saved sourcing plan');
-  assert.ok(homeSection.includes('const quotaCap = resolveGreetingDailyLimitFromPlan(planData.value, Math.max(30, greeted))'));
-  assert.equal(homeSection.includes('Math.max(configuredQuotaCap, greeted)'), false);
-  assert.equal(context.resolveGreetingDailyLimitFromPlan({
-    item: {
-      slots: [{
-        slot_type: 'greeting',
-        metadata: { dailyLimit: 12 },
-        jobs: [{ allocation: 5 }, { allocation: 4 }]
-      }]
-    }
-  }, 30), 12);
-  assert.equal(context.resolveGreetingDailyLimitFromPlan({
-    item: {
-      slots: [{
-        slot_type: 'greeting',
-        metadata: {},
-        jobs: [{ allocation: 5 }, { allocation: 4 }]
-      }]
-    }
-  }, 30), 9);
-  assert.equal(context.resolveGreetingDailyLimitFromPlan(null, 44), 44);
+  // D1:分子=账本口径 usedLedger(含低置信,与控停同源),分母=report-stats.target
+  assert.ok(homeSection.includes('used: Math.max(0, Number(HOME.stats.usedLedger) || 0)'));
+  assert.ok(homeSection.includes('cap: Math.max(0, Number(HOME.stats.target) || 0)'));
+  // 旧「plans/me 求和当分母」路径已删(target 已由服务端按今日 applicable_days 求和)
+  assert.ok(!apiScript.includes('resolveGreetingDailyLimitFromPlan'));
+  // 禁止从 greeted 回填任何展示位(greeted 仅统计场景,新首页无消费位)
+  assert.ok(!homeSection.includes('stats.greeted'));
+  // renderQuota 唯一写手(B3-1):四组配额 DOM 的写入点全部位于 renderQuota 函数体内
+  for (const id of ['#ringGreetVal', '#liveQuotaUsed', '#liveQuotaCap', '#liveQuotaMood', '#safetyText']) {
+    const hits = apiScript.split(id).length - 1;
+    const inQuota = quotaSection.split(id).length - 1;
+    const inComment = (apiScript.match(new RegExp(`^.*//.*${id}`, 'gm')) || []).length;
+    assert.equal(hits - inComment, inQuota, `${id} 只能在 renderQuota 内写`);
+  }
+  // 阈值/打满语义基于账本口径:full=used>=cap、warn=pct>80,warn/full 注入「调整上限」
+  assert.ok(quotaSection.includes('const full = cap > 0 && used >= cap'));
+  assert.ok(quotaSection.includes('pct > 80'));
+  assert.ok(quotaSection.includes('调整上限'));
+  assert.ok(quotaSection.includes("block.setAttribute('aria-valuenow', String(used))"));
 });
 
 
-test('TOC home keeps sidebar candidate count on all-candidates scope', () => {
+test('TOC home workbench leaves sidebar counts to the shared shell hydration', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
 
-  assert.ok(homeSection.includes('const allCandidatesTotal = Number(tocCounts.candidates ?? todayCandidates)'));
-  assert.ok(homeSection.includes('updateNavCounts({ jobs: tocCounts.jobs ?? jobItems.length, candidates: tocCounts.candidates })'));
-  assert.ok(homeSection.includes('查看全部 ${Number(allCandidatesTotal || 0)} 位候选人'));
-  assert.equal(homeSection.includes('updateNavCounts({ jobs: jobItems.length, candidates: todayCandidates })'), false);
+  // 侧栏计数由 hydrateShellStatus(/api/toc/status,带 X-Boss-Account-Id scope)统一注水,
+  // 新首页不再自己拉 candidates/jobs 重复写 nav-count(防双写手)。
+  assert.ok(!homeSection.includes('updateNavCounts'));
+  const shellSection = apiScript.slice(apiScript.indexOf('async function hydrateShellStatus'), apiScript.indexOf('function normalizeLlmModelName'));
+  assert.ok(shellSection.includes('updateNavCounts'));
 });
 
-test('TOC home candidate preview localizes resume state chips', () => {
+test('TOC resume state chips stay localized for candidate views', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const labelSection = apiScript.slice(apiScript.indexOf('function resumeStateLabel'), apiScript.indexOf('function badgeClass'));
-  const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
 
   assert.match(labelSection, /not_requested:\s*'未索取'/);
   assert.match(labelSection, /downloaded:\s*'已下载'/);
-  assert.match(homeSection, /resumeStateLabel\(c\.resume_state\)/);
-  assert.doesNotMatch(homeSection, /html\(c\.resume_state \|\| 'resume_unknown'\)/);
+  assert.doesNotMatch(apiScript, /html\(c\.resume_state \|\| 'resume_unknown'\)/);
 });
 
-test('TOC home KPI cards link phone and wechat contact filters instead of generic candidate views', () => {
+test('TOC home workbench drops KPI cards and keeps contact filter links out of generic candidate views', () => {
+  // 2026-07 工作台改版:战报 KPI 四卡已移除,联系人过滤入口改由有效结果环图例
+  // (JS 渲染,candidates.html?contact=phone|wechat&range=today)承载——原型内联脚本
+  // DONUT_CATS 为移植参考;home.html 静态不再携带 stage=phone/wechat 卡片链接。
   const home = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/home.html'), 'utf8');
   const prototype = fs.readFileSync(path.resolve(__dirname, '..', 'docs/design/toc/pages/home.html'), 'utf8');
-  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
-  const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
 
+  assert.match(prototype, /candidates\.html\?contact=phone&range=today/);
+  assert.match(prototype, /candidates\.html\?contact=wechat&range=today/);
   for (const content of [home, prototype]) {
-    assert.match(content, /href="candidates\.html\?stage=phone"[\s\S]*已交换手机号/);
-    assert.match(content, /href="candidates\.html\?stage=wechat"[\s\S]*已交换微信/);
     assert.doesNotMatch(content, /值得优先看|等你跟进|candidates\.html\?tier=A|candidates\.html\?stage=followup/);
   }
-  assert.ok(homeSection.includes("api('/api/candidates?phoneState=collected&pageSize=1')"));
-  assert.ok(homeSection.includes("api('/api/candidates?wechatState=collected&pageSize=1')"));
-  assert.ok(homeSection.includes('setStatValues([greeted, resumes, phoneCollected, wechatCollected])'));
+  // 工作台 home 不再保留 KPI 卡结构(旧速览/复聊小结一并删除,数据聚合入环与指标卡)
+  assert.doesNotMatch(home, /kpi-card|id="candList"|id="candSkel"|id="candEmpty"|id="rechatRecapLine"/);
+  assert.match(home, /id="activityRings"/);
+  assert.match(home, /id="effectiveLegend"/);
 });
 
 test('TOC home run-once buttons both call the real source API', () => {
@@ -1301,11 +1386,14 @@ test('TOC plan uses number inputs for rechat and inbox drain limits', () => {
 test('TOC shell browser dot probes live Chrome status instead of mirroring runtime pause state', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const shellSection = apiScript.slice(apiScript.indexOf('async function hydrateShellStatus'), apiScript.indexOf('function normalizeLlmModelName'));
-  const runtimeSection = apiScript.slice(apiScript.indexOf('function renderHomeRuntimeState'), apiScript.indexOf('const runState ='));
+  const runSection = apiScript.slice(apiScript.indexOf('function renderRun()'), apiScript.indexOf('function renderExpiredBanner'));
 
   assert.ok(shellSection.includes("api('/api/setup/check-chrome')"));
   assert.ok(shellSection.includes('renderBrowserTitleStatus'));
-  assert.doesNotMatch(runtimeSection, /Chrome 已连接|Chrome 仍连接|titlebar \.status-dot/);
+  // 首页 renderRun 写标题栏点只用 agent-status 的服务端探活缓存 browserOnline(Chrome 在线态),
+  // 绝不镜像 pause_state(自动寻源开关不代表 Chrome 断连)。
+  assert.ok(runSection.includes('typeof agent.browserOnline === \'boolean\''));
+  assert.doesNotMatch(runSection, /pause_state/);
   const home = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/home.html'), 'utf8');
   assert.doesNotMatch(home, /Chrome 已连接,正常工作中|Chrome 仍连接但不发起新动作/);
 });

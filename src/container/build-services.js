@@ -13,6 +13,7 @@ const { ComputeUsePushService } = require('../services/compute-use-push-service'
 const { PortalIngestPushService } = require('../services/portal-ingest-push-service');
 const { BossAuthStateService } = require('../services/boss-auth-state-service');
 const { RuntimeStateService } = require('../services/runtime-state-service');
+const { HomeReportService } = require('../services/home-report-service');
 const { FollowupImageService } = require('../services/followup-image-service');
 const { TocAutomationService } = require('../services/toc-automation-service');
 const { createSecureSettingsCodec } = require('../services/secure-settings-codec');
@@ -165,9 +166,18 @@ const tocAutomationService = new TocAutomationService({
   singleStepDispatch: config.tocSingleStepDispatch
 });
 
+// 首页工作台只读聚合(report-timeline/byjob/agent-status + 45s 探活缓存);
+// 共享 planService/runtimeStateService 实例,cdpFetch 与 accounts 探活同源。
+const homeReportService = new HomeReportService({
+  pool,
+  planService,
+  runtimeStateService,
+  cdpFetch
+});
+
 const services = {
     jobs: jobService,
-    candidates: new CandidateService({ pool }),
+    candidates: new CandidateService({ pool, planService }),
     agent: agentService,
     scheduler: schedulerService,
     plan: planService,
@@ -176,6 +186,7 @@ const services = {
     bossCliRunner,
     browserReadiness: tocBrowserReadinessService,
     runtimeState: runtimeStateService,
+    homeReport: homeReportService,
     followupImageService,
     tocAutomation: tocAutomationService,
     settingsCodec,
