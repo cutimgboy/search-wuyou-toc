@@ -1749,11 +1749,13 @@ test('当天改自定义时段:改动的窗口当天生效并清其 exhausted,�
       }]
     });
 
-    // tick2(19:10):改过的窗口 exhausted 标记被清,当天在同窗内重新派发一次
+    // tick2(19:10):改过的窗口 exhausted 标记被清,当天在同窗内重新派发一次。
+    // 派发量 = min(窗口剩余, 日级剩余 Σcount-全天已打) = min(8, 8-2) = 6:上调前打的 2 个
+    // 计入日级余额,只补差额(真实环境窗口账本也会数到这 2 个,两道闸口径一致)。
     const second = await automation.tick(new Date('2026-06-02T19:10:00+08:00'));
     assert.equal(second.handled, true);
     assert.equal(calls.length, 2);
-    assert.equal(calls[1].targetCount, 8);
+    assert.equal(calls[1].targetCount, 6);
 
     // tick3(19:20):又跑空 → 重新标 exhausted;配置未再变 → 不复跑(防窗内重试风暴)
     const third = await automation.tick(new Date('2026-06-02T19:20:00+08:00'));
@@ -1764,4 +1766,96 @@ test('当天改自定义时段:改动的窗口当天生效并清其 exhausted,�
     assert.deepEqual(entry.greetPlanExhaustedWindows, ['18:30']);
     assert.equal(entry.greetPlan.slots[0].count, 8, 'snapshot 条目应同步当前窗口配置');
   }, { sourceLoopService: dryStub, singleStepDispatch: true });
+});
+
+test('当天从系统时段改为自定义时段:上午已打的量计入日级余额,窗口内只补差额不双计数', async () => {
+  await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '人事专员' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    const slot = await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 12 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 3, position: 0 }] // 先是 system 岗
+    });
+
+    // tick1(10:15,全局窗内):system 岗全额打完 3
+    await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(sourceCalls[0].targetCount, 3);
+
+    // 用户当天把该岗改成自定义时段 14:00-16:00 打 5 个(客户实际操作路径)
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotId: slot.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 12 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{
+        jobId: 1,
+        allocation: 5,
+        position: 0,
+        metadata: { greetPlan: { mode: 'custom', slots: [{ start: '14:00', end: '16:00', count: 5 }] } }
+      }]
+    });
+
+    // tick2(14:30,新窗口内):窗口账本为 0(上午的 3 个不在窗内),但日级余额只剩 5-3=2 →
+    // 只补差额 2;修复前会整窗派 5,当天实打 3+5=8(设置的招呼数+原来的招呼数)。
+    const second = await automation.tick(new Date('2026-06-02T14:30:00+08:00'));
+    assert.equal(second.handled, true);
+    assert.equal(sourceCalls.length, 2);
+    assert.equal(sourceCalls[1].targetCount, 2);
+
+    // stub 全额完成 → 全天 5/5,日级打满 → 岗位完结、slot_run 收尾,不留「执行中」
+    const done = await pool.query('select status, snapshot from plan_slot_runs');
+    assert.equal(done.rows[0].status, 'completed');
+    const entry = JSON.parse(done.rows[0].snapshot).jobs[0];
+    assert.equal(entry.status, 'completed');
+    assert.equal(entry.cumulativeGreeted, 5);
+    assert.equal(entry.remainingTarget, 0);
+    // 日级打满是配额封顶,不是候选枯竭:窗口不得被误标 exhausted(次日窗口照常可用)
+    assert.deepEqual(entry.greetPlanExhaustedWindows || [], []);
+
+    // tick3(14:40,仍在窗内):日级已满,不再派发
+    const third = await automation.tick(new Date('2026-06-02T14:40:00+08:00'));
+    assert.equal(third.handled, false);
+    assert.equal(sourceCalls.length, 2);
+  }, { singleStepDispatch: true });
+});
+
+test('自定义时段岗:窗口外的手动招呼(账本)计入日级余额,首窗只补差额', async () => {
+  await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '销售顾问(晚班)' }]
+    });
+    // 上午 10:00(窗口外)手动立即寻源打过 3 个:走 candidate_actions 账本,不经 slot_run
+    await insertGreet(pool, 1, 'geek-m1', '2026-06-02');
+    await insertGreet(pool, 1, 'geek-m2', '2026-06-02');
+    await insertGreet(pool, 1, 'geek-m3', '2026-06-02');
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 12 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{
+        jobId: 1,
+        allocation: 5,
+        position: 0,
+        metadata: { greetPlan: { mode: 'custom', slots: [{ start: '18:30', end: '21:00', count: 5 }] } }
+      }]
+    });
+
+    // tick(19:00,窗内):窗口账本 0,全天账本 3 → 派发 min(5, 5-3) = 2
+    const first = await automation.tick(new Date('2026-06-02T19:00:00+08:00'));
+    assert.equal(first.handled, true);
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(sourceCalls[0].targetCount, 2);
+  }, { singleStepDispatch: true });
 });

@@ -6,9 +6,12 @@
 //
 // 岗位级打招呼计划扩展(nowMinute 提供时生效):
 //  - item.greetWindows = [{start,end,count,greeted,exhausted,startText,endText}](分钟窗口,已按账本填 greeted):
-//    只有当前分钟落在某未满/未跑空窗口内才可跑,batchSize = min(窗口剩余, cap);
+//    只有当前分钟落在某未满/未跑空窗口内才可跑,batchSize = min(窗口剩余, 日级剩余, cap);
 //    不在窗口内但今天还有未来窗口未完工 → 该岗计 'wait'(绝不能让 slot_run 被判 done,
 //    否则晚间窗口永远不会被拾起);exhausted(窗口内跑空)的窗口不再派发,防窗口内重试风暴。
+//    日级剩余 = targetCount(Σcount) - completedGreeted(全天账本):窗口账本只数窗口内的动作,
+//    当天先按旧配置(系统时段/旧窗口)打过的招呼不落在新窗口里,没有这道闸会「设置的招呼数
+//    +上原来的招呼数」双计数超发;窗口之间的每窗 count 硬隔离语义不变,日级闸只封顶不重分。
 //  - item.activeWindow = {start,end}(system 岗的全局工作窗):自定义窗口把 tick 的活跃期
 //    扩到全局窗之外后,system 岗必须显式按全局窗门控 —— 窗口已过不跑,窗口未到计 'wait'。
 //  - nowMinute 缺省(旧调用/旧路径)→ 跳过全部时段判定,greetWindows 岗不可跑(由调用方过滤),
@@ -34,14 +37,24 @@ function pickNextSlotJob({ items, batchHardCap = BATCH_HARD_CAP, nowMinute = nul
       : null;
     if (windows) {
       if (minute === null) continue; // 无时刻上下文 → custom 岗不可跑(旧路径由调用方过滤)
+      // 日级余额闸:completedGreeted 是全天账本(含窗口外/改配置前/手动立即寻源的招呼),
+      // targetCount = Σcount。日级剩余 ≤0 → 该岗今天已满,既不派发也不 wait(未来窗口
+      // 不该为一个已花完预算的岗把 slot_run 吊着)。
+      const dayTarget = Number.isFinite(Number(item.targetCount)) ? Number(item.targetCount) : null;
+      const dayDone = Math.max(0, Math.round(Number(item.completedGreeted) || 0));
+      const dayRemaining = dayTarget === null ? null : Math.max(0, dayTarget - dayDone);
+      if (dayRemaining !== null && dayRemaining <= 0) continue;
       const isOpen = (w) => !w.exhausted && Math.max(0, Math.round(Number(w.greeted) || 0)) < w.count;
       const current = windows.find((w) => w.start <= minute && minute < w.end);
       if (current && isOpen(current)) {
         const done = Math.max(0, Math.round(Number(current.greeted) || 0));
+        const windowRemaining = Math.max(0, current.count - done);
         return {
           action: 'run',
           item,
-          batchSize: Math.min(Math.max(0, current.count - done), cap),
+          batchSize: dayRemaining === null
+            ? Math.min(windowRemaining, cap)
+            : Math.min(windowRemaining, dayRemaining, cap),
           window: current
         };
       }

@@ -1298,6 +1298,8 @@ class TocAutomationService {
         // 只有「run 正常结束但没填满有界 batch」才算窗口跑空(候选池枯竭);瞬态失败
         // (浏览器/页面错误,ok=false 非 terminal)不标 exhausted —— 与 system 岗一致,
         // skipped 后下一 tick 在窗口内重试,而不是一次故障吞掉整个时段。
+        // batchSize 被日级余额截短(小于窗口剩余)时不算跑空:greeted<窗口剩余是配额封顶,
+        // 不是候选枯竭,误标 exhausted 会把用户次日仍要用的窗口在今天就吞掉。
         const windowRanDry = !runFailed && batchSize !== null && greeted < batchSize && !windowFilled;
         const exhaustedWindows = new Set(
           Array.isArray(item.greetPlanExhaustedWindows) ? item.greetPlanExhaustedWindows : []
@@ -1310,8 +1312,11 @@ class TocAutomationService {
             : Math.max(0, Math.round(Number(w.greeted) || 0));
           return wGreeted >= w.count || exhaustedWindows.has(w.startText) || w.end <= afterMinute;
         });
-        jobDone = runFailed ? true : allWindowsSettled;
-        jobStatus = runFailed ? failStatus : (allWindowsSettled ? 'completed' : 'running');
+        // 日级已打满(全天账本 ≥ Σcount)与全窗定案同为完工条件:当天改配置前打的招呼
+        // 不落在任何新窗口里,只按窗口判定会在窗口内再打满一遍(设置数+原有数双计数)。
+        const dayFilled = targetCount !== null && completedGreeted2 >= targetCount;
+        jobDone = runFailed ? true : (allWindowsSettled || dayFilled);
+        jobStatus = runFailed ? failStatus : (jobDone ? 'completed' : 'running');
         customJobPatch = { greetPlanExhaustedWindows: [...exhaustedWindows] };
       } else {
         const reachedTarget = targetCount !== null && completedGreeted2 >= targetCount;

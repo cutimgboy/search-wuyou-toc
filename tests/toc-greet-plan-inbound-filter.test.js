@@ -260,6 +260,27 @@ test('pickNextSlotJob: 无限量岗(无 targetCount 键)保留 unbounded 语义'
   assert.equal(d.batchSize, null);
 });
 
+test('pickNextSlotJob: custom 岗日级剩余(Σcount-全天已打)小于窗口剩余 → batch 按日级截短', () => {
+  // 当天改配置前已按旧配置打过 5 个(窗口账本不含它们),Σcount=8 → 只准再补 3,不双计数
+  const item = customItem({ completedGreeted: 5 });
+  const d = pickNextSlotJob({ items: [item], nowMinute: 19 * 60 });
+  assert.equal(d.action, 'run');
+  assert.equal(d.batchSize, 3);
+});
+
+test('pickNextSlotJob: custom 岗全天已打满 Σcount → 不派发,未来窗口也不为其 wait', () => {
+  const item = customItem({ completedGreeted: 8 }); // 窗口账本全 0,但日级预算已花完
+  const d = pickNextSlotJob({ items: [item], nowMinute: 19 * 60 });
+  assert.equal(d.action, 'done');
+});
+
+test('pickNextSlotJob: custom 岗缺 targetCount(防御)→ 日级闸不生效,仍按窗口账本派发', () => {
+  const item = customItem({ targetCount: undefined, completedGreeted: 99 });
+  const d = pickNextSlotJob({ items: [item], nowMinute: 19 * 60 });
+  assert.equal(d.action, 'run');
+  assert.equal(d.batchSize, 5);
+});
+
 // ── followup-loop-pure:主投筛选匹配语义 ─────────────────────────────────────
 
 const PANEL = {
