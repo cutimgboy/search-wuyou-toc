@@ -217,8 +217,11 @@ async function openLocalPath(targetPath) {
 }
 
 function isBossLoginRequiredError(error) {
-  return error?.message === 'boss_login_required'
-    || String(error?.message || '').includes('boss_login_required');
+  const message = String(error?.message || '');
+  return message === 'boss_login_required'
+    || message === 'boss_api_auth_expired'
+    || message.includes('boss_login_required')
+    || message.includes('boss_api_auth_expired');
 }
 
 function bossLoginRequiredPayload(error) {
@@ -226,6 +229,15 @@ function bossLoginRequiredPayload(error) {
     error: 'boss_login_required',
     message: '请先在 BOSS 页面完成登录，再执行自动寻源。',
     loginStatus: error?.loginStatus || null
+  };
+}
+
+function bossAuthBlockedPayload(error) {
+  return {
+    error: 'boss_auth_blocked',
+    reason: error?.reason || 'boss_risk_verify_blocked',
+    blockedUntil: error?.blockedUntil || null,
+    message: 'BOSS 账号处于安全验证/风控停摆状态，请先在 Chrome 中完成验证后再同步职位。'
   };
 }
 
@@ -800,11 +812,14 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
         return res.status(501).json({ error: 'toc_automation_not_configured' });
       }
       const bossAccountId = await resolveBossAccountForHr(req);
-      const result = await services.tocAutomation.startJobSync({ bossAccountId });
+      const result = await services.tocAutomation.startJobSync({ bossAccountId, manual: true });
       res.json(result);
     } catch (error) {
       if (isBossLoginRequiredError(error)) {
         return res.status(409).json(bossLoginRequiredPayload(error));
+      }
+      if (error.message === 'boss_auth_blocked' || error.code === 'boss_auth_blocked') {
+        return res.status(409).json(bossAuthBlockedPayload(error));
       }
       next(error);
     }

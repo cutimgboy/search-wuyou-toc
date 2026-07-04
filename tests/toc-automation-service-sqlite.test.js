@@ -876,6 +876,47 @@ test('TocAutomationService 手动 startSourceOnce 尊重账号级 authBlock,抛 
   }, { sourceLoopService });
 });
 
+test('TocAutomationService startJobSync 遇账号级 authBlock:自动跳过,手动抛 boss_auth_blocked', async () => {
+  let readinessCalls = 0;
+  await withAutomation(async ({ pool, jobs, plan, automation }) => {
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await pool.query(
+      `update recruitment_plans set metadata = $1 where id = $2`,
+      [JSON.stringify({ authBlock: { blockedUntil: '2026-06-03T00:00:00+08:00', reason: 'boss_risk_verify_blocked' } }), planRow.id]
+    );
+    let syncCalls = 0;
+    jobs.triggerSync = async () => {
+      syncCalls += 1;
+      return { ok: true, runId: 1 };
+    };
+
+    const skipped = await automation.startJobSync({ bossAccountId: 1 });
+    assert.equal(skipped.skipped, true);
+    assert.equal(skipped.reason, 'boss_auth_blocked');
+    assert.equal(skipped.blockReason, 'boss_risk_verify_blocked');
+    assert.equal(skipped.blockedUntil, '2026-06-03T00:00:00+08:00');
+
+    await assert.rejects(
+      automation.startJobSync({ bossAccountId: 1, manual: true }),
+      (err) => {
+        assert.equal(err.message, 'boss_auth_blocked');
+        assert.equal(err.reason, 'boss_risk_verify_blocked');
+        assert.equal(err.blockedUntil, '2026-06-03T00:00:00+08:00');
+        return true;
+      }
+    );
+    assert.equal(readinessCalls, 0, 'authBlock gate 命中时不得触达浏览器 readiness');
+    assert.equal(syncCalls, 0, 'authBlock gate 命中时不得创建 job sync run');
+  }, {
+    browserReadiness: {
+      ensureReady: async () => {
+        readinessCalls += 1;
+        return { ok: true };
+      }
+    }
+  });
+});
+
 test('TocAutomationService SQLite plan tick resumes the same job after inbox preempt drain', async () => {
   const scriptedSourceCalls = [];
   const scriptedFollowupCalls = [];

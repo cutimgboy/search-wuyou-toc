@@ -226,6 +226,8 @@ function startTocJobSyncTicker() {
       services.tocAutomation.startJobSync({ bossAccountId: accountId }).then((result) => {
         if (result?.busy) {
           console.log(`[toc-job-sync] skipped account ${accountId}: browser busy`);
+        } else if (result?.skipped) {
+          console.log(`[toc-job-sync] skipped account ${accountId}: ${result.reason || 'skipped'}`);
         } else if (result?.runId) {
           console.log(`[toc-job-sync] started account ${accountId}: run #${result.runId}`);
         }

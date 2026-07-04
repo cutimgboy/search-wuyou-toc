@@ -46,6 +46,15 @@ function runKeyNonce() {
   return Math.random().toString(36).slice(2, 10);
 }
 
+function bossAuthBlockedError(block, bossAccountId) {
+  const error = new Error('boss_auth_blocked');
+  error.code = 'boss_auth_blocked';
+  error.reason = block?.reason || 'boss_risk_verify_blocked';
+  error.blockedUntil = block?.blockedUntil || null;
+  error.bossAccountId = bossAccountId || null;
+  return error;
+}
+
 class TocAutomationService {
   constructor({
     pool,
@@ -208,13 +217,34 @@ class TocAutomationService {
     return remaining;
   }
 
-  async startJobSync({ bossAccountId = 1 } = {}) {
+  async startJobSync({ bossAccountId = 1, manual = false } = {}) {
     if (!this.jobService?.triggerSync) {
       throw new Error('job_service_not_configured');
     }
     const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
+    const authBlock = await this.#activeAuthBlockForAccount(accountId);
+    if (authBlock) {
+      if (manual) throw bossAuthBlockedError(authBlock, accountId);
+      return {
+        ok: true,
+        skipped: true,
+        reason: 'boss_auth_blocked',
+        blockReason: authBlock.reason || 'boss_risk_verify_blocked',
+        blockedUntil: authBlock.blockedUntil || null
+      };
+    }
     await this.#ensureBrowserReady('job_sync', accountId);
     return this.jobService.triggerSync({ hrAccountId: accountId, bossAccountId: accountId });
+  }
+
+  async #activeAuthBlockForAccount(accountId) {
+    if (!this.planService?.getPlanByBossAccountId) return null;
+    const plan = await this.planService.getPlanByBossAccountId(accountId);
+    const block = safeJson(plan?.metadata, {}).authBlock;
+    if (!block?.blockedUntil) return null;
+    const untilMs = new Date(block.blockedUntil).getTime();
+    if (!Number.isFinite(untilMs) || untilMs <= this.nowProvider().getTime()) return null;
+    return block;
   }
 
   async startSourceOnce({

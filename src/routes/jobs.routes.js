@@ -4,11 +4,14 @@ const { resolveHrScope, isAdminRole } = require('../middleware/auth');
 const { createResolveBossAccountForHr } = require('./_shared/resolve-boss-account');
 const { createRuntimeStateResolvers } = require('./_shared/runtime-state-resolve');
 
-// boss_login_required 错误的识别 + 标准 409 响应体。原为 app.js 模块级纯函数,
-// 未导出,jobs(tasks/trigger)组内联使用,语义须与原文件一字不差。
+// BOSS 登录态错误的识别 + 标准 409 响应体。bossFormFetch 会把 401 归一成
+// boss_api_auth_expired,路由层统一返回 boss_login_required 供前端引导重登。
 function isBossLoginRequiredError(error) {
-  return error?.message === 'boss_login_required'
-    || String(error?.message || '').includes('boss_login_required');
+  const message = String(error?.message || '');
+  return message === 'boss_login_required'
+    || message === 'boss_api_auth_expired'
+    || message.includes('boss_login_required')
+    || message.includes('boss_api_auth_expired');
 }
 
 function bossLoginRequiredPayload(error) {
@@ -16,6 +19,15 @@ function bossLoginRequiredPayload(error) {
     error: 'boss_login_required',
     message: '请先在 BOSS 页面完成登录，再执行自动寻源。',
     loginStatus: error?.loginStatus || null
+  };
+}
+
+function bossAuthBlockedPayload(error) {
+  return {
+    error: 'boss_auth_blocked',
+    reason: error?.reason || 'boss_risk_verify_blocked',
+    blockedUntil: error?.blockedUntil || null,
+    message: 'BOSS 账号处于安全验证/风控停摆状态，请先在 Chrome 中完成验证后再同步职位。'
   };
 }
 
@@ -221,9 +233,17 @@ module.exports = function createJobsRouter(deps) {
   router.post('/sync', async (req, res, next) => {
     try {
       const bossAccountId = await resolveBossAccountForHr(req);
-      const result = await services.jobs.triggerSync({ hrAccountId: req.user?.hr_account_id, bossAccountId });
+      const result = services.tocAutomation?.startJobSync
+        ? await services.tocAutomation.startJobSync({ bossAccountId, manual: true })
+        : await services.jobs.triggerSync({ hrAccountId: req.user?.hr_account_id, bossAccountId });
       res.json(result);
     } catch (error) {
+      if (isBossLoginRequiredError(error)) {
+        return res.status(409).json(bossLoginRequiredPayload(error));
+      }
+      if (error.message === 'boss_auth_blocked' || error.code === 'boss_auth_blocked') {
+        return res.status(409).json(bossAuthBlockedPayload(error));
+      }
       next(error);
     }
   });

@@ -90,6 +90,32 @@ test('POST /api/toc/source/run-once returns actionable error when BOSS login is 
   }
 });
 
+test('POST /api/toc/source/run-once maps BOSS API auth expiry to login-required response', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const app = createApp({
+    pool,
+    config: tocConfig(),
+    services: {
+      tocAutomation: {
+        async startSourceOnce() { throw new Error('boss_api_auth_expired'); }
+      },
+    }
+  });
+
+  try {
+    const response = await request(app)
+      .post('/api/toc/source/run-once')
+      .send({ targetCount: 3 })
+      .expect(409);
+
+    assert.equal(response.body.error, 'boss_login_required');
+    assert.match(response.body.message, /BOSS/);
+  } finally {
+    await pool.end();
+  }
+});
+
 test('POST /api/toc/source/run-once rejects when another TOC run is active', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
@@ -222,6 +248,42 @@ test('POST /api/toc/source/run-once preserves targetCount=0 for safe real-browse
     assert.equal(response.body.ok, true);
     assert.equal(sourceCalls.length, 1);
     assert.equal(sourceCalls[0].targetCount, 0);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('POST /api/toc/jobs/sync returns 409 when authBlock gate blocks job sync', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  let receivedManual = null;
+  const app = createApp({
+    pool,
+    config: tocConfig(),
+    services: {
+      tocAutomation: {
+        async startJobSync(payload) {
+          receivedManual = payload.manual;
+          const error = new Error('boss_auth_blocked');
+          error.code = 'boss_auth_blocked';
+          error.reason = 'boss_risk_verify_blocked';
+          error.blockedUntil = '2026-06-03T00:00:00+08:00';
+          throw error;
+        }
+      },
+    }
+  });
+
+  try {
+    const response = await request(app)
+      .post('/api/toc/jobs/sync')
+      .send({})
+      .expect(409);
+
+    assert.equal(receivedManual, true);
+    assert.equal(response.body.error, 'boss_auth_blocked');
+    assert.equal(response.body.reason, 'boss_risk_verify_blocked');
+    assert.equal(response.body.blockedUntil, '2026-06-03T00:00:00+08:00');
   } finally {
     await pool.end();
   }
