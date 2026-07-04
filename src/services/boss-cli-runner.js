@@ -130,6 +130,18 @@ class BossCliRunner {
     return this.#run(['job-detail', '--run-id', String(runId), '--job-id', String(jobId)]);
   }
 
+  async setJobShelfState({ runId, jobId, action }) {
+    return this.#run([
+      'job-shelf',
+      '--run-id',
+      String(runId),
+      '--job-id',
+      String(jobId),
+      '--action',
+      String(action)
+    ]);
+  }
+
   async listChats({ runId, limit = 5, jobId = '0' }) {
     return this.#run([
       'chatlist',

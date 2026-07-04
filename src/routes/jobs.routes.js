@@ -228,6 +228,43 @@ module.exports = function createJobsRouter(deps) {
     }
   });
 
+  router.post('/:bossEncryptJobId/shelf', async (req, res, next) => {
+    try {
+      const bossAccountId = await resolveBossAccountForHr(req);
+      const result = await services.jobs.updateJobShelfState(req.params.bossEncryptJobId, req.body?.action, {
+        hrAccountId: req.user?.hr_account_id,
+        bossAccountId
+      });
+      if (!result) {
+        res.status(404).json({ error: 'job_not_found', message: '未找到对应职位。' });
+        return;
+      }
+      res.json(result);
+    } catch (error) {
+      if (error.message === 'invalid_job_shelf_action') {
+        res.status(400).json({ error: 'invalid_action', message: 'action 必须为 open 或 close。' });
+        return;
+      }
+      if (error.code === 'browser_busy' || error.message === 'browser_busy_try_later') {
+        res.status(409).json({ error: 'browser_busy', message: '浏览器正忙，请稍后再操作职位上下架。' });
+        return;
+      }
+      if (error.code === 'job_shelf_cooldown' || error.message === 'job_shelf_cooldown') {
+        res.status(429).json({
+          error: 'job_shelf_cooldown',
+          message: '同一职位 1 小时内只能上架或下架一次，请稍后再操作。',
+          cooldownUntil: error.cooldownUntil || null,
+          remainingSeconds: error.remainingSeconds || null
+        });
+        return;
+      }
+      if (isBossLoginRequiredError(error)) {
+        return res.status(409).json(bossLoginRequiredPayload(error));
+      }
+      next(error);
+    }
+  });
+
   router.patch('/:bossEncryptJobId/custom-requirement', async (req, res, next) => {
     try {
       const bossAccountId = await resolveBossAccountForHr(req);

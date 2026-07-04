@@ -547,6 +547,19 @@ test('TOC job sync waits for the async run to finish before reading jobs', () =>
   assert.ok(syncSection.indexOf('await waitForTocRun(result.runId)') < syncSection.indexOf('await hydrateJobs()'));
 });
 
+test('TOC jobs page wires BOSS shelf open/close action', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const jobsSection = apiScript.slice(apiScript.indexOf('async function hydrateJobs'), apiScript.indexOf('async function hydrateCandidates'));
+
+  assert.ok(jobsSection.includes('data-toc-job-shelf'));
+  assert.ok(jobsSection.includes('data-shelf-action'));
+  assert.ok(jobsSection.includes('wireJobShelfActions'));
+  assert.ok(jobsSection.includes('/api/jobs/${encodeURIComponent(bossJobId)}/shelf'));
+  assert.ok(jobsSection.includes("JSON.stringify({ action })"));
+  assert.ok(jobsSection.includes("'上架'"));
+  assert.ok(jobsSection.includes("'下架'"));
+});
+
 test('TOC jobs page renders BOSS synced exposure stats', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const jobsSection = apiScript.slice(apiScript.indexOf('async function hydrateJobs'), apiScript.indexOf('async function hydrateCandidates'));

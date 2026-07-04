@@ -379,6 +379,33 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
     };
   }
 
+  if (options.command === 'job-shelf') {
+    const session = await sessionStore.loadSession(options.runId);
+    const action = normalizeJobShelfAction(options.action);
+    if (!options.jobId) {
+      throw new Error('Missing required argument: --job-id');
+    }
+    if (!browserCommands.bossFormFetch) {
+      throw new Error('boss_form_fetch_unavailable');
+    }
+    const result = await runJobShelfAction({
+      browserCommands,
+      cdpClient,
+      targetId: session.targetId,
+      urlPrefix: config.bossCdpTargetUrlPrefix,
+      jobId: options.jobId,
+      action
+    });
+
+    return {
+      ok: true,
+      action,
+      jobId: options.jobId,
+      status: action === 'open' ? 'open' : 'closed',
+      boss: result
+    };
+  }
+
   if (options.command === 'chatlist') {
     const session = await sessionStore.loadSession(options.runId);
     const page = Number(options.page || 1);
@@ -1394,6 +1421,61 @@ function normalizeRecruitApiData(zpData) {
     },
     scrapedAt: new Date().toISOString()
   };
+}
+
+function normalizeJobShelfAction(action) {
+  const normalized = String(action || '').trim().toLowerCase();
+  if (normalized === 'open' || normalized === 'online') return 'open';
+  if (normalized === 'close' || normalized === 'closed' || normalized === 'offline') return 'close';
+  throw new Error('invalid_job_shelf_action');
+}
+
+async function runJobShelfAction({ browserCommands, cdpClient, targetId, urlPrefix, jobId, action }) {
+  if (action === 'open') {
+    const data = await browserCommands.bossFormFetch({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      method: 'POST',
+      url: 'https://www.zhipin.com/wapi/zpjob/job/online',
+      body: { jid: jobId, sourceType: 2, status: 0, lid: 0 }
+    });
+    assertBossShelfSuccess(data, action);
+    return data;
+  }
+
+  const first = await browserCommands.bossFormFetch({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    method: 'POST',
+    url: 'https://www.zhipin.com/wapi/zpjob/job/offline',
+    body: { jid: jobId, status: 1 }
+  });
+  if (first?.code === 0 && first?.zpData?.jobOfflineDialog) {
+    const confirmed = await browserCommands.bossFormFetch({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      method: 'POST',
+      url: 'https://www.zhipin.com/wapi/zpjob/job/offline',
+      body: { jid: jobId, status: 1, preCheck: 1 }
+    });
+    assertBossShelfSuccess(confirmed, action);
+    return confirmed;
+  }
+  assertBossShelfSuccess(first, action);
+  return first;
+}
+
+function assertBossShelfSuccess(data, action) {
+  if (Number(data?.code) !== 0) {
+    throw new Error(data?.message || data?.msg || `boss_job_${action}_failed`);
+  }
+  const zpData = data?.zpData || {};
+  if (Number(zpData.rescode) === 1) return;
+  const message = zpData.resmsg || zpData.blockTitle || data?.message || data?.msg || `boss_job_${action}_blocked`;
+  throw new Error(message);
 }
 
 function normalizeJobEditDetail(data) {

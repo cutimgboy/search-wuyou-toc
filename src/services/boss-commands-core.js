@@ -133,6 +133,29 @@ async function bossFetch({
   return payload?.data ?? null;
 }
 
+async function bossFormFetch({
+  cdpClient,
+  targetId,
+  url,
+  method = 'POST',
+  body = {},
+  timeoutMs = 30_000,
+  urlPrefix
+} = {}) {
+  const payload = await evaluateJson({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expression: buildBossFormFetchExpression({ url, method, body, timeoutMs })
+  });
+
+  if (payload?.ok === false) {
+    throw normalizeBossBrowserError(resolveBossBrowserErrorCode(payload));
+  }
+
+  return payload?.data ?? null;
+}
+
 function resolveBossBrowserErrorCode(payload) {
   if (payload?.error) {
     return payload.error;
@@ -167,11 +190,38 @@ function buildBossFetchExpression({ url, method, body, timeoutMs }) {
   const serializedMethod = JSON.stringify(method);
   const serializedBody = body === null ? 'null' : JSON.stringify(JSON.stringify(body));
 
+  return buildBossFetchRuntimeExpression({
+    serializedUrl,
+    serializedMethod,
+    serializedBody,
+    contentType: 'application/json',
+    timeoutMs
+  });
+}
+
+function buildBossFormFetchExpression({ url, method, body, timeoutMs }) {
+  const serializedUrl = JSON.stringify(url);
+  const serializedMethod = JSON.stringify(method);
+  const formBody = new URLSearchParams(Object.entries(body || {})
+    .filter(([, value]) => value !== undefined && value !== null)
+    .map(([key, value]) => [key, String(value)])).toString();
+  const serializedBody = JSON.stringify(formBody);
+
+  return buildBossFetchRuntimeExpression({
+    serializedUrl,
+    serializedMethod,
+    serializedBody,
+    contentType: 'application/x-www-form-urlencoded',
+    timeoutMs
+  });
+}
+
+function buildBossFetchRuntimeExpression({ serializedUrl, serializedMethod, serializedBody, contentType, timeoutMs }) {
   return `(() => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), ${timeoutMs});
     const headers = {
-      'Content-Type': 'application/json',
+      'Content-Type': ${JSON.stringify(contentType)},
       'X-Requested-With': 'XMLHttpRequest',
       'Referer': window.location.href,
       'Accept': 'application/json, text/plain, */*'
@@ -342,9 +392,11 @@ module.exports = {
   getUrl,
   evaluateJson,
   bossFetch,
+  bossFormFetch,
   resolveBossBrowserErrorCode,
   isAuthExpiredPayload,
   buildBossFetchExpression,
+  buildBossFormFetchExpression,
   normalizeBossBrowserError,
   buildDismissBlockingOverlaysExpression
 };

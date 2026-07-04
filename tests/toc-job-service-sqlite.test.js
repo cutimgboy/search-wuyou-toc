@@ -88,6 +88,78 @@ test('JobService full sync marks jobs missing from BOSS job list offline without
   });
 });
 
+test('JobService updateJobShelfState runs BOSS shelf action and updates local status', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const calls = [];
+  const events = [];
+  const service = new JobService({
+    pool,
+    agentService: {
+      createRun: async (payload) => {
+        calls.push({ command: 'createRun', ...payload });
+        return { id: 123, runKey: payload.runKey, status: 'pending' };
+      },
+      recordRunEvent: async (event) => {
+        events.push(event);
+        return { ok: true };
+      },
+      runJobShelfAction: async (payload) => {
+        calls.push({ command: 'runJobShelfAction', ...payload });
+        return { ok: true };
+      }
+    }
+  });
+
+  try {
+    await service.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '销售专员', status: 'closed' }]
+    });
+
+    const result = await service.updateJobShelfState('job-a', 'open');
+
+    assert.equal(result.ok, true);
+    assert.equal(result.status, 'open');
+    assert.equal(result.item.status, 'open');
+    assert.equal(calls[0].command, 'createRun');
+    assert.equal(calls[0].mode, 'job_shelf_open');
+    assert.deepEqual(calls[1], {
+      command: 'runJobShelfAction',
+      runId: 123,
+      bossEncryptJobId: 'job-a',
+      action: 'open'
+    });
+    assert.ok(events.some((event) => event.eventType === 'job_shelf_requested'));
+    assert.ok(events.some((event) => event.eventType === 'job_shelf_completed'));
+  } finally {
+    await pool.end();
+  }
+});
+
+test('JobService updateJobShelfState blocks repeated shelf actions within one hour', async () => {
+  await withJobService(async ({ pool, service }) => {
+    await service.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '销售专员', status: 'open' }]
+    });
+    await pool.query(
+      `insert into sourcing_runs (run_key, boss_account_id, job_id, mode, status, started_at, completed_at)
+       select 'recent-shelf', 1, id, 'job_shelf_close', 'completed', $2, $2
+         from jobs
+        where boss_encrypt_job_id = $1`,
+      ['job-a', new Date().toISOString()]
+    );
+
+    await assert.rejects(
+      () => service.updateJobShelfState('job-a', 'close'),
+      (error) => {
+        assert.equal(error.code, 'job_shelf_cooldown');
+        assert.ok(error.remainingSeconds > 0);
+        return true;
+      }
+    );
+  });
+});
+
 test('JobService incremental upsert does not mark unrelated jobs offline', async () => {
   await withJobService(async ({ service }) => {
     await service.upsertJobsBatch({

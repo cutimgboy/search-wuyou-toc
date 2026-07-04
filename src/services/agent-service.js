@@ -2249,6 +2249,61 @@ class AgentService {
     return syncService.run({ runId });
   }
 
+  async runJobShelfAction({ runId, bossEncryptJobId, action }) {
+    const { runner, instanceId } = await this._resolveRunnerForRun(runId);
+    const activeRunner = runner || this.bossCliRunner;
+    if (!activeRunner?.setJobShelfState) {
+      throw new Error('boss_cli_runner_not_configured');
+    }
+
+    try {
+      await this.recordRunEvent({
+        runId,
+        eventId: `job-shelf-bind-started:${runId}:${action}`,
+        occurredAt: new Date().toISOString(),
+        eventType: 'boss_cli_bind_started',
+        stage: 'job_shelf',
+        message: 'boss cli bind started',
+        payload: { mode: 'job_shelf', action, bossEncryptJobId }
+      });
+      if (typeof activeRunner.bindTarget === 'function') {
+        await activeRunner.bindTarget({
+          runId,
+          mode: 'job_shelf',
+          jobId: bossEncryptJobId
+        });
+      }
+      await this.recordRunEvent({
+        runId,
+        eventId: `job-shelf-command-started:${runId}:${action}`,
+        occurredAt: new Date().toISOString(),
+        eventType: 'boss_cli_command_started',
+        stage: 'job_shelf',
+        message: 'boss cli job shelf action started',
+        payload: { mode: 'job_shelf', action, bossEncryptJobId }
+      });
+      const result = await activeRunner.setJobShelfState({
+        runId,
+        jobId: bossEncryptJobId,
+        action
+      });
+      await this.recordRunEvent({
+        runId,
+        eventId: `job-shelf-command-succeeded:${runId}:${action}`,
+        occurredAt: new Date().toISOString(),
+        eventType: 'boss_cli_command_succeeded',
+        stage: 'job_shelf',
+        message: 'boss cli job shelf action succeeded',
+        payload: { mode: 'job_shelf', action, bossEncryptJobId, result }
+      });
+      return result;
+    } finally {
+      if (instanceId) {
+        await this.browserInstanceManager.releaseInstance(instanceId).catch(() => {});
+      }
+    }
+  }
+
 
   async getJobAutomationContext(jobKey, bossAccountId = null) {
     const result = await this.pool.query(

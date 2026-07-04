@@ -885,12 +885,14 @@
       const paused = status === 'paused';
       const rowClass = closed ? 'is-offline' : paused ? 'is-paused' : '';
       const bossJobId = job.boss_encrypt_job_id || job.bossEncryptJobId || '';
+      const shelfAction = closed ? 'open' : 'close';
+      const shelfLabel = closed ? '上架' : '下架';
       return `<tr data-status="${html(jobRowFilterStatus(status))}" data-name="${html(`${job.job_name || ''} ${job.city || ''}`)}" class="${rowClass}">
         <td class="col-check"><label class="checkbox"><input type="checkbox" class="row-check" aria-label="选择 ${html(job.job_name)}" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6 9 17l-5-5"/></svg></span></label></td>
         <td class="col-title"><div class="job-title-cell"><span class="jt-name">${html(job.job_name || job.job_key)}</span><span class="jt-meta">${html([job.city, job.salary].filter(Boolean).join(' · ') || 'BOSS 职位')}</span><span class="jt-meta jt-progress">BOSS ${bossJobStatsLine(job)}</span><span class="jt-meta jt-progress">累计 <span class="num-strong">${Number(job.greeted_count || 0)}</span> 打招呼 <span class="dot-sep">·</span> <span class="num-strong">${Number(job.resume_downloaded_count || 0)}</span> 简历</span></div></td>
         <td><span class="badge ${badgeClass(job.status || 'open')}"><span class="dot"></span>${html(statusLabel(job.status || 'open'))}</span></td>
         <td class="col-switch"><span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" ${!closed && !paused ? 'checked' : ''} ${closed ? 'disabled' : ''} aria-label="${html(job.job_name)} 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label><span class="sleep-hint">${closed ? '已下线' : paused ? '寻源已暂停' : '未开启'}</span></span></td>
-        <td class="cell-actions"><div class="row-tools"><button class="btn btn-sm btn-secondary" type="button" title="查看职位 JD、同步信息和寻源进展" data-toc-job-detail="${html(bossJobId)}" data-job-key="${html(job.job_key || '')}">查看详情</button><button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-toc-config-job="${html(bossJobId)}" data-job-name="${html(job.job_name || job.job_key || '职位')}">配置寻源</button><a class="btn btn-sm btn-secondary" href="candidates.html?jobKey=${encodeURIComponent(job.job_key || '')}">查看候选人</a></div></td>
+        <td class="cell-actions"><div class="row-tools"><button class="btn btn-sm btn-secondary" type="button" title="查看职位 JD、同步信息和寻源进展" data-toc-job-detail="${html(bossJobId)}" data-job-key="${html(job.job_key || '')}">查看详情</button><button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-toc-config-job="${html(bossJobId)}" data-job-name="${html(job.job_name || job.job_key || '职位')}">配置寻源</button><button class="btn btn-sm btn-secondary" type="button" data-toc-job-shelf="${html(bossJobId)}" data-shelf-action="${html(shelfAction)}" data-job-name="${html(job.job_name || job.job_key || '职位')}">${shelfLabel}</button><a class="btn btn-sm btn-secondary" href="candidates.html?jobKey=${encodeURIComponent(job.job_key || '')}">查看候选人</a></div></td>
       </tr>`;
     }).join('') || '<tr><td colspan="5"><div class="empty"><h3>还没有职位</h3><p>从 BOSS 同步后会在这里展示。</p></div></td></tr>';
     const activeCount = items.filter((j) => !isJobInactiveStatus(j.status)).length;
@@ -905,6 +907,7 @@
     if (syncNote) syncNote.innerHTML = '<span class="dot"></span>本机 SQLite 数据';
     wireJobFilterConfig(items);
     wireJobDetail(items);
+    wireJobShelfActions();
     wireJobsReconnect();
     wireJobSync();
     document.dispatchEvent(new CustomEvent('toc:jobs-hydrated', { detail: { count: items.length } }));
@@ -1546,6 +1549,39 @@
     const name = job.job_name || job.job_key || '当前职位';
     const meta = [job.city, job.salary, job.experience].filter(Boolean).join('，');
     return `请作为资深招聘顾问，为「${name}${meta ? `（${meta}）` : ''}」筛选候选人。重点判断硬性匹配、项目质量、稳定性与沟通意愿；输出 A/B/C 评级、一句话理由、命中点与红旗。C 级直接跳过，不执行打招呼。`;
+  }
+
+  function wireJobShelfActions() {
+    $$('[data-toc-job-shelf]').forEach((button) => {
+      if (!button || button.dataset.tocShelfBound) return;
+      button.dataset.tocShelfBound = '1';
+      button.addEventListener('click', async (event) => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const bossJobId = button.dataset.tocJobShelf || '';
+        const action = button.dataset.shelfAction || '';
+        if (!bossJobId || !['open', 'close'].includes(action)) return;
+        const jobName = button.dataset.jobName || '该职位';
+        if (action === 'close' && !window.confirm(`确定要在 BOSS 下架「${jobName}」吗？`)) return;
+        const oldText = button.textContent;
+        const nextText = action === 'open' ? '上架中…' : '下架中…';
+        button.disabled = true;
+        button.textContent = nextText;
+        try {
+          const result = await api(`/api/jobs/${encodeURIComponent(bossJobId)}/shelf`, {
+            method: 'POST',
+            body: JSON.stringify({ action })
+          });
+          const syncNote = $('#syncNote');
+          if (syncNote) syncNote.innerHTML = `<span class="dot"></span>${action === 'open' ? '已上架' : '已下架'} · Run #${html(result.runId || '')}`;
+          await hydrateJobs();
+        } catch (error) {
+          console.warn('[toc-api] job shelf action failed', error);
+          button.textContent = error.publicMessage || '操作失败，重试';
+          setTimeout(() => { button.textContent = oldText; button.disabled = false; }, 1800);
+        }
+      }, { capture: true });
+    });
   }
 
   function wireJobSync() {

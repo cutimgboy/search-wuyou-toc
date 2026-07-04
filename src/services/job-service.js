@@ -1,5 +1,7 @@
 const { DEFAULT_BOSS_ACCOUNT_ID } = require('../routes/_shared/resolve-boss-account');
 
+const JOB_SHELF_COOLDOWN_MS = 60 * 60 * 1000;
+
 function runKeyNonce() {
   return Math.random().toString(36).slice(2, 10);
 }
@@ -171,6 +173,152 @@ class JobService {
       ok: true,
       ...(await this.#startSyncRun({ hrAccountId, bossAccountId: resolvedBossAccountId }))
     };
+  }
+
+  async updateJobShelfState(bossEncryptJobId, action, { hrAccountId, bossAccountId } = {}) {
+    const resolvedBossAccountId = await this.#resolveBossAccountId(bossAccountId ?? hrAccountId);
+    const normalizedAction = normalizeJobShelfAction(action);
+    const job = await this.#getJobDetailSqlite(bossEncryptJobId, resolvedBossAccountId);
+    if (!job) return null;
+    await this.#assertJobShelfCooldown(job, resolvedBossAccountId);
+    if (!this.agentService?.createRun || !this.agentService?.runJobShelfAction) {
+      throw new Error('agent_service_not_configured');
+    }
+
+    const lockRunId = this.taskLock
+      ? `job-shelf:${normalizedAction}:${new Date().toISOString()}:${Math.random().toString(36).slice(2)}`
+      : null;
+    if (this.taskLock) {
+      if (!this.taskLock.tryAcquire({ runId: lockRunId, jobKey: job.job_key, taskType: 'job_shelf', hrAccountId: null, bossAccountId: resolvedBossAccountId })) {
+        const error = new Error('browser_busy_try_later');
+        error.code = 'browser_busy';
+        throw error;
+      }
+      if (await this.#isBrowserBusy(resolvedBossAccountId)) {
+        this.taskLock.release(lockRunId);
+        const error = new Error('browser_busy_try_later');
+        error.code = 'browser_busy';
+        throw error;
+      }
+    } else if (await this.#isBrowserBusy(resolvedBossAccountId)) {
+      const error = new Error('browser_busy_try_later');
+      error.code = 'browser_busy';
+      throw error;
+    }
+
+    let run = null;
+    const timestamp = new Date().toISOString();
+    try {
+      const mode = `job_shelf_${normalizedAction}`;
+      run = await this.agentService.createRun({
+        runKey: `${mode}:boss:${resolvedBossAccountId}:${job.job_key}:${timestamp}:${runKeyNonce()}`,
+        jobKey: job.job_key,
+        mode,
+        hrAccountId,
+        bossAccountId: resolvedBossAccountId
+      });
+      await this.agentService.recordRunEvent({
+        runId: run.id,
+        eventId: `job-shelf:start:${run.id}`,
+        occurredAt: timestamp,
+        eventType: 'job_shelf_requested',
+        stage: 'bootstrap',
+        message: 'job shelf action requested',
+        payload: { action: normalizedAction, bossEncryptJobId }
+      });
+      await this.pool.query(
+        `update sourcing_runs
+            set status = 'running',
+                started_at = $2,
+                updated_at = current_timestamp
+          where id = $1`,
+        [run.id, timestamp]
+      );
+
+      const bossResult = await this.agentService.runJobShelfAction({
+        runId: run.id,
+        bossEncryptJobId,
+        action: normalizedAction
+      });
+      const nextStatus = normalizedAction === 'open' ? 'open' : 'closed';
+      const item = await this.#updateJobStatusSqlite(bossEncryptJobId, nextStatus, resolvedBossAccountId);
+      const completedAt = new Date().toISOString();
+      await this.agentService.recordRunEvent({
+        runId: run.id,
+        eventId: `job-shelf:complete:${run.id}`,
+        occurredAt: completedAt,
+        eventType: 'job_shelf_completed',
+        stage: 'complete',
+        message: 'job shelf action completed',
+        payload: { action: normalizedAction, bossEncryptJobId, status: nextStatus }
+      });
+      await this.pool.query(
+        `update sourcing_runs
+            set status = 'completed',
+                completed_at = $2,
+                updated_at = current_timestamp
+          where id = $1`,
+        [run.id, completedAt]
+      );
+      return {
+        ok: true,
+        runId: run.id,
+        runKey: run.runKey,
+        action: normalizedAction,
+        status: nextStatus,
+        item,
+        boss: bossResult
+      };
+    } catch (error) {
+      if (run?.id) {
+        const failedAt = new Date().toISOString();
+        await this.agentService.recordRunEvent({
+          runId: run.id,
+          eventId: `job-shelf:failed:${run.id}`,
+          occurredAt: failedAt,
+          eventType: 'job_shelf_failed',
+          stage: 'error',
+          message: error?.message || 'job shelf action failed',
+          payload: { action: normalizedAction, bossEncryptJobId }
+        }).catch(() => {});
+        await this.pool.query(
+          `update sourcing_runs
+              set status = 'failed',
+                  completed_at = $2,
+                  updated_at = current_timestamp
+            where id = $1`,
+          [run.id, failedAt]
+        ).catch(() => {});
+      }
+      throw error;
+    } finally {
+      if (lockRunId && this.taskLock) this.taskLock.release(lockRunId);
+    }
+  }
+
+  async #assertJobShelfCooldown(job, bossAccountId) {
+    const result = await this.pool.query(
+      `select id, mode, status, started_at, completed_at, created_at
+         from sourcing_runs
+        where boss_account_id = $1
+          and job_id = $2
+          and mode in ('job_shelf_open', 'job_shelf_close')
+          and status in ('running', 'completed')
+        order by id desc
+        limit 1`,
+      [bossAccountId, job.id]
+    );
+    const recent = result.rows[0];
+    if (!recent) return;
+    const timestampMs = parseDbTimestampMs(recent.completed_at || recent.started_at || recent.created_at);
+    if (!Number.isFinite(timestampMs)) return;
+    const elapsedMs = Date.now() - timestampMs;
+    if (elapsedMs < 0 || elapsedMs >= JOB_SHELF_COOLDOWN_MS) return;
+    const error = new Error('job_shelf_cooldown');
+    error.code = 'job_shelf_cooldown';
+    error.cooldownUntil = new Date(timestampMs + JOB_SHELF_COOLDOWN_MS).toISOString();
+    error.remainingSeconds = Math.ceil((JOB_SHELF_COOLDOWN_MS - elapsedMs) / 1000);
+    throw error;
   }
 
   async #startSyncRun({ hrAccountId, bossAccountId } = {}) {
@@ -512,6 +660,19 @@ class JobService {
     return Number(result.rowCount || 0);
   }
 
+  async #updateJobStatusSqlite(bossEncryptJobId, status, bossAccountId) {
+    await this.pool.query(
+      `update jobs
+          set status = $2,
+              last_synced_at = current_timestamp,
+              updated_at = current_timestamp
+        where boss_encrypt_job_id = $1
+          and boss_account_id = $3`,
+      [bossEncryptJobId, status, bossAccountId]
+    );
+    return this.#getJobDetailSqlite(bossEncryptJobId, bossAccountId);
+  }
+
   async #updateJobTextFieldSqlite(bossEncryptJobId, fieldName, value, bossAccountId) {
     if (!SQLITE_JOB_UPDATE_FIELDS.has(fieldName)) {
       throw new Error(`unsupported_sqlite_job_field:${fieldName}`);
@@ -568,6 +729,22 @@ class JobService {
       return null;
     }
   }
+}
+
+function parseDbTimestampMs(value) {
+  if (!value) return NaN;
+  const raw = String(value).trim();
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(raw)
+    ? raw.replace(' ', 'T') + 'Z'
+    : raw;
+  return new Date(normalized).getTime();
+}
+
+function normalizeJobShelfAction(action) {
+  const normalized = String(action || '').trim().toLowerCase();
+  if (normalized === 'open' || normalized === 'online') return 'open';
+  if (normalized === 'close' || normalized === 'closed' || normalized === 'offline') return 'close';
+  throw new Error('invalid_job_shelf_action');
 }
 
 function detectJobsBatchSyncedFromOutput(syncResult) {

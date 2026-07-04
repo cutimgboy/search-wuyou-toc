@@ -1178,6 +1178,65 @@ test('job-detail fetches structured detail from job edit API', async () => {
   assert.equal(payload.job.url, 'https://www.zhipin.com/job_detail/enc-job-9.html');
 });
 
+test('job-shelf open posts BOSS online form endpoint', async () => {
+  const stdout = createWritable();
+  const calls = [];
+
+  const result = await executeCli(['job-shelf', '--run-id', '32', '--job-id', 'enc-job-9', '--action', 'open'], {
+    stdout,
+    env: { DATABASE_URL: 'sqlite::memory:' },
+    dependencies: {
+      sessionStore: {
+        loadSession: async () => ({ runId: '32', targetId: 'boss-1', epoch: 0 })
+      },
+      browserCommands: {
+        bossFormFetch: async (payload) => {
+          calls.push(payload);
+          return { code: 0, zpData: { rescode: 1, resmsg: '职位打开成功' } };
+        }
+      }
+    }
+  });
+
+  const payload = JSON.parse(stdout.output);
+  assert.equal(result.exitCode, 0);
+  assert.equal(payload.status, 'open');
+  assert.match(calls[0].url, /zpjob\/job\/online$/);
+  assert.deepEqual(calls[0].body, { jid: 'enc-job-9', sourceType: 2, status: 0, lid: 0 });
+});
+
+test('job-shelf close confirms BOSS offline precheck dialog', async () => {
+  const stdout = createWritable();
+  const calls = [];
+
+  const result = await executeCli(['job-shelf', '--run-id', '33', '--job-id', 'enc-job-9', '--action', 'close'], {
+    stdout,
+    env: { DATABASE_URL: 'sqlite::memory:' },
+    dependencies: {
+      sessionStore: {
+        loadSession: async () => ({ runId: '33', targetId: 'boss-1', epoch: 0 })
+      },
+      browserCommands: {
+        bossFormFetch: async (payload) => {
+          calls.push(payload);
+          if (calls.length === 1) {
+            return { code: 0, zpData: { jobOfflineDialog: { title: '确认关闭' } } };
+          }
+          return { code: 0, zpData: { rescode: 1, resmsg: '职位关闭成功' } };
+        }
+      }
+    }
+  });
+
+  const payload = JSON.parse(stdout.output);
+  assert.equal(result.exitCode, 0);
+  assert.equal(payload.status, 'closed');
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].url, /zpjob\/job\/offline$/);
+  assert.deepEqual(calls[0].body, { jid: 'enc-job-9', status: 1 });
+  assert.deepEqual(calls[1].body, { jid: 'enc-job-9', status: 1, preCheck: 1 });
+});
+
 test('resume-panel scrapes the currently opened right panel from the bound target', async () => {
   const stdout = createWritable();
   const calls = [];

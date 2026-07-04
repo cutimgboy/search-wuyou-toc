@@ -10,6 +10,7 @@ const {
   getUrl,
   evaluateJson,
   bossFetch,
+  bossFormFetch,
   resolveBossBrowserErrorCode,
   isAuthExpiredPayload,
   buildBossFetchExpression,
@@ -397,6 +398,7 @@ module.exports = {
   getUrl,
   evaluateJson,
   bossFetch,
+  bossFormFetch,
   // 反风控指纹纯函数导出,供 golden 快照测试锁定(零行为变更,additive)。
   jitterPointInsideRect,
   randomDelay,
