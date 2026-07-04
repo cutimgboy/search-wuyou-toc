@@ -518,7 +518,10 @@
             <section class="card">
               <div class="card-head">
                 <h3>每日招呼量</h3>
-                <span class="text-sm text-muted">每天最多主动打多少次招呼 · 快慢由下方安全模式控制</span>
+                <span class="text-sm text-muted">默认按 BOSS 官方每日沟通总量 · 快慢由下方安全模式控制</span>
+                <div class="card-head-actions">
+                  <button class="btn btn-sm btn-secondary" type="button" id="syncBossRightsBtn">同步账号权益</button>
+                </div>
               </div>
 
               <div class="card-body stack-6">
@@ -527,7 +530,7 @@
                   <div class="row-between" style="margin-bottom: var(--space-3);">
                     <div>
                       <div class="field-label" id="limitLabel">每天最多打招呼</div>
-                      <div class="field-hint">分配给所有职位的当日总次数</div>
+                      <div class="field-hint">来自 BOSS「账号权益」的每日沟通总量</div>
                     </div>
                     <div class="limit-value" id="limitValue" role="status" aria-live="polite">
                       <span class="lv-num" id="limitNum">30</span><span class="lv-unit">次/天</span>
@@ -535,7 +538,7 @@
                   </div>
                   <div class="limit-row">
                     <input class="slider" type="range" id="limitSlider"
-                           min="5" max="200" step="5" value="30"
+                           min="5" max="200" step="5" value="30" disabled
                            aria-labelledby="limitLabel" aria-valuetext="30 次每天" />
                   </div>
                   <div class="row-between text-muted text-xs" style="margin-top: 6px;">
@@ -547,8 +550,8 @@
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                     <span id="safeExplainText"></span>
                   </span>
-                  <div class="field-hint" style="margin-top: var(--space-2);">建议 20–30 次,助手会自动避开平台限制,稳一点更安心。</div>
-                   <div class="field-hint" style="margin-top: var(--space-1);">这是每天的安全节奏上限;会员额度按周计、周一重置(本周用量待接入真实账号系统后展示)。</div>
+                  <div class="field-hint" style="margin-top: var(--space-2);">总量只低频同步 BOSS 官方权益;今日已用先按助手本地实际打招呼统计。</div>
+                   <div class="field-hint" style="margin-top: var(--space-1);">每日总量不支持手动调节;安全模式只放慢节奏,不改变 BOSS 官方每日总量。</div>
                 </div>
 
                 <!-- 岗位分配:每个 active 岗位单独配置打招呼数;拖拽行顺序就是寻源优先级 -->
@@ -584,7 +587,7 @@
                       </label>
                     </div>
                     <p class="text-sm text-muted" id="safeDesc">
-                      开启后助手会更悠着点:打招呼放慢、每天上限自动降到 25 次,更不容易被平台盯上。刚换号或最近被限过的话,建议先开着。
+                      开启后助手会更悠着点:打招呼放慢、批量更小,更不容易被平台盯上。刚换号或最近被限过的话,建议先开着。
                     </p>
                   </div>
                 </div>
@@ -776,6 +779,7 @@
            今日已打招呼数为真实值,默认 0,由 toc-api hydratePlan 注入(window.__tocSetGreetedToday)
            并触发 paintQuota 统一重绘(环/弧/进度条/还能打文案/接近上限 banner 全用它,单一真相源)。 */
       let greetedToday = 0;
+      let bossQuotaLocked = false;
 
       const slider = $("#limitSlider");
       const limitNum = $("#limitNum");
@@ -1239,6 +1243,12 @@
           jobGreetPlans[j.id] = plan;
           if (plan.mode === 'custom') allocs[j.id] = gpSlotSum(plan.slots);
         });
+        // BOSS 官方总量锁定时,岗位分配默认填满官方总量;未分配余额给最高优先级的系统时段岗位。
+        if (slider.dataset.quotaSource === 'boss') {
+          const total = Object.values(allocs).reduce((s, v) => s + (Number(v) || 0), 0);
+          const receiver = orderedJobs.find((j) => (jobGreetPlans[j.id] || { mode: 'system' }).mode !== 'custom');
+          if (receiver && total < cap) allocs[receiver.id] = (Number(allocs[receiver.id]) || 0) + (cap - total);
+        }
 
         jobAllocations = allocs;
         jobOrder = orderedJobs.map((j) => Number(j.id));
@@ -1352,7 +1362,7 @@
       /* ── 2. 每日上限滑块:填充 + 大数字微动 + 联动配额仪表 ─────────── */
       function paintSlider(opts) {
         const min = +slider.min, max = +slider.max, val = +slider.value;
-        const pct = ((val - min) / (max - min)) * 100;
+        const pct = max > min ? ((val - min) / (max - min)) * 100 : 100;
         slider.style.setProperty("--fill", pct + "%");
         slider.setAttribute("aria-valuetext", val + " 次每天");
         if (limitNum.textContent !== String(val)) {
@@ -1370,7 +1380,7 @@
       slider.addEventListener("input", () => { paintSlider(); markDirty(); });
       slider.addEventListener("change", save);
 
-      /* ── 3. 安全模式联动:更悠着点(上限自动降到 25)+ 可见播报 ──────── */
+      /* ── 3. 安全模式联动:更悠着点;BOSS 官方总量锁定时只改节奏 + 可见播报 ──────── */
       const safeSwitch = $("#safeSwitch");
       const limitCeiling = $("#limitCeiling");
       const safeExplain = $("#safeExplain");
@@ -1393,6 +1403,12 @@
 
       function applySafe(on, announce) {
         body.classList.toggle("is-safe", on);
+        if (bossQuotaLocked) {
+          limitCeiling.textContent = "BOSS 官方总量";
+          paintSlider({ bump: true });
+          if (announce) announceSafe(on ? "安全模式已开启,只放慢节奏,不改变 BOSS 每日总量" : "安全模式已关闭,每日总量仍按 BOSS 官方权益", on ? "down" : "up");
+          return;
+        }
         if (on) {
           limitBeforeSafe = +slider.value;
           slider.max = String(SAFE_MAX);
@@ -1522,9 +1538,23 @@
          change / click,故回填不会误触发自动保存。 */
       window.__tocHydratePlanConfig = function (cfg) {
         cfg = cfg || {};
-        // 1. 每日上限:先落到滑块(安全模式开启时 applySafe 以此为基准夹顶并记 limitBeforeSafe)
+        // 1. 每日上限:优先由 BOSS 官方每日沟通总量锁定;无官方快照时保留本地滑块兜底。
+        bossQuotaLocked = cfg.bossQuotaLocked === true;
         if (Number.isFinite(cfg.dailyLimit) && cfg.dailyLimit > 0) {
           slider.value = String(cfg.dailyLimit);
+          if (bossQuotaLocked) {
+            slider.min = String(cfg.dailyLimit);
+            slider.max = String(cfg.dailyLimit);
+            slider.disabled = true;
+            slider.dataset.quotaSource = "boss";
+            limitCeiling.textContent = "BOSS 官方总量";
+          } else {
+            slider.min = "5";
+            slider.max = String(FULL_MAX);
+            slider.disabled = true;
+            slider.dataset.quotaSource = "plan";
+            limitCeiling.textContent = "计划值";
+          }
         }
         // 2. 安全模式:开则联动把上限降到 25;announce=false 回填不播报
         if (cfg.safetyMode === true) {

@@ -230,13 +230,6 @@
           <h1>今日战报</h1>
           <span class="page-sub" id="homeSub">正在读取本机数据 · 早上好，本机用户</span>
         </div>
-        <!-- 当前招聘号 scope chip:数据源 accounts?probe=0(F2 hydration 写入并解除 hidden);未注水前隐藏,不上假账号 -->
-        <button class="account-scope" type="button" id="accountScope" title="切换当前查看的 BOSS 招聘号" hidden>
-          <span class="dot" aria-hidden="true"></span>
-          <span class="scope-main" id="accountScopeMain"></span>
-          <span class="scope-meta" id="accountScopeMeta"></span>
-          <span class="scope-caret" aria-hidden="true">⌄</span>
-        </button>
         <div class="page-actions">
           <span id="browserWindowMsg" class="text-xs text-muted" aria-live="polite"></span>
           <button class="btn btn-secondary btn-sm" type="button" id="browserWindowToggle" data-window-shown="0"
@@ -299,8 +292,8 @@
           </div>
         </section>
 
-        <!-- ════ ② 今日数据(参考稿「今日数据」汇总聚合区:活动双环 + 有效结果环 + 4 指标卡)
-             参考稿三环中的「详情权益消耗 x/200」不上页——BOSS 官方权益分母本地不可得(矩阵#7 ❌ boss_recruit_snapshots 死表) ════ -->
+        <!-- ════ ② 今日数据(参考稿「今日数据」汇总聚合区:活动环 + 有效结果环 + 4 指标卡)
+             活动环中「查看详情权益」来自低频同步的 BOSS 官方主动查看权益;未同步时隐藏不上假数据。 ════ -->
         <section aria-label="今日数据">
           <div class="sec-head">
             <h2 class="sec-title">今日数据</h2>
@@ -308,8 +301,8 @@
             <span class="sec-sub" id="fresh" hidden>刚更新</span>
           </div>
           <div class="today-cols">
-            <!-- 左:活动双环(参考稿原几何/配色:外=工作时长 #423eec,中=详情权益 #e8a900 整体隐藏,内=打招呼 #29bb54)。
-                 数字写入权归各真源写手(外=renderWorkline/中=renderStats/内=renderQuota),环弧由 paintRings 纯展示派生(中环不画,D2) -->
+            <!-- 左:活动环(参考稿原几何/配色:外=工作时长 #423eec,中=查看详情权益 #e8a900,内=打招呼 #29bb54)。
+                 数字写入权归各真源写手(外=renderWorkline/中=renderStats/内=renderQuota),环弧由 paintRings 纯展示派生。 -->
             <div class="card activity-card">
               <div class="ar-rings" id="activityRings" aria-hidden="true"></div>
               <div class="ar-stats">
@@ -318,18 +311,16 @@
                   <span class="ar-label"><span class="ar-dot" style="background:#423eec"></span>工作时长进度</span>
                   <span class="ar-value" id="ringTimeVal">—</span>
                 </div>
-                <!-- 数据源: 分子=sourcing_run_events.resume_detail_read 今日(矩阵#6 ⚠️);分母 200=BOSS 官方详情权益(矩阵#7 ❌ boss_recruit_snapshots 死表)。
-                     ⚠️ 目标态展示:上线前置=待办#7(权益抓取写入方);抓取落地前生产端本行+本环整体隐藏(契约 D2:
-                     paintRings 不画中环 arc/track,r84/r36 几何不改;权益采集落地后去掉 hidden 一行恢复) -->
-                <div class="ar-stat" hidden>
-                  <span class="ar-label"><span class="ar-dot" style="background:#e8a900"></span>详情权益消耗</span>
+                <!-- 数据源: BOSS 官方「今日查看权益消耗 / 每日主动查看」低频同步缓存;未同步时整行隐藏。 -->
+                <div class="ar-stat" id="detailQuotaBlock" role="progressbar" aria-valuemin="0" aria-label="今天查看详情权益进度" hidden>
+                  <span class="ar-label"><span class="ar-dot" style="background:#e8a900"></span>查看详情权益</span>
                   <span class="ar-value" id="ringDetailVal">—</span>
                 </div>
-                <!-- 数据源: 分子=usedLedger(greet_sent 全量行数,含低置信,=控停账本口径,契约 D1);
-                     分母=今日 applicable_days 命中 greeting slot 的 plan_slot_jobs.allocation 之和(矩阵#1 ✅,注意=用户设定上限,非 BOSS 官方权益)。
+                <!-- 数据源: 分子=usedLedger(greet_sent 全量行数,含低置信,=程序实际统计);
+                     分母=低频同步的 BOSS 官方每日沟通总量;未同步时才回退本地计划 target。
                      全页打招呼数字唯一来源是 QUOTA.used,由 renderQuota 一笔写入 -->
                 <div class="ar-stat" id="quotaBlock" role="progressbar" aria-valuemin="0" aria-label="今天打招呼进度">
-                  <span class="ar-label"><span class="ar-dot" style="background:#29bb54"></span>打招呼权益消耗</span>
+                  <span class="ar-label"><span class="ar-dot" style="background:#29bb54"></span><span id="quotaLabelText">自动打招呼</span></span>
                   <span class="ar-value" id="ringGreetVal">—</span>
                 </div>
               </div>
@@ -349,8 +340,8 @@
               <span class="mm-value" id="mmSeenVal">—</span>
               <span class="mm-sub" id="mmSeenSub"></span>
             </a>
-            <!-- 数据源: 分子=resume_detail_read(矩阵#6 ⚠️);分母 200 ❌(矩阵#7)——/200 denom 由 JS 渲染时保持 hidden(契约 D2),
-                 上线前置=待办#7;发送/详情=QUOTA.used/detailRead -->
+            <!-- 数据源: 优先 BOSS 官方「今日查看权益消耗 / 每日主动查看」低频缓存;无官方快照时回退本地 resume_detail_read 近似。
+                 发送/详情=QUOTA.used / 查看详情权益已用 -->
             <a class="card mini-metric" id="mmDetail" href="logs.html">
               <span class="mm-label">详情权益</span>
               <span class="mm-value" id="mmDetailVal">—</span>
@@ -404,15 +395,11 @@
             <div class="wp-title">执行计划</div>
             <div class="wp-row"><span class="wp-row-label">工作日</span><span id="wpWeekdays" style="display:inline-flex;gap:4px"></span></div>
             <div class="wp-row"><span class="wp-row-label">工作时段</span><span class="wp-seg" id="wpSegs" style="white-space:nowrap"></span><a href="plan.html" style="margin-left:auto;font-size:var(--text-xs);color:var(--accent-text)">修改</a></div>
-            <div class="wp-row"><span class="wp-row-label">额度</span><span style="white-space:nowrap">打招呼 <b class="tabular" id="wpQuotaCap">—</b>/日</span><span class="wp-quota-tag">你设的上限 · 在计划里可改</span></div>
+            <div class="wp-row"><span class="wp-row-label">额度</span><span style="white-space:nowrap">打招呼 <b class="tabular" id="wpQuotaCap">—</b>/日</span><span class="wp-quota-tag" id="wpQuotaSourceTag">BOSS 官方总量 · 低频同步</span></div>
             <hr class="wp-sep-dashed" />
             <!-- ⋮⋮ 纯装饰无 DnD(契约 B1);排序在寻源计划页调整 -->
             <div class="wp-block-title"><span>目标 + 优先级</span><span style="font-weight:var(--weight-regular)">在计划里调整</span></div>
             <div id="priList"></div>
-            <div class="wp-row" style="margin-top:var(--space-2)">
-              <button class="btn btn-secondary btn-sm" type="button" id="wpModeBtn">手动执行 · 测试</button>
-            </div>
-            <p class="meta-line" style="margin:0">打招呼/复聊时机与节奏 · 红点间隙回复 · 跨岗位分配</p>
           </section>
         </div>
         <!-- ════ ④ 安全一行(次级)— 只做定性安抚,不再复述任何配额数字 ════ -->
@@ -458,7 +445,7 @@
       </div>
       <div class="modal-foot">
         <!-- 数字与定性词均由 QUOTA 单一真源供给(renderQuota 三档写入),不自带静态文案 -->
-        <span class="text-muted text-sm" style="margin-right:auto">今日已打招呼 <span class="tabular" id="liveQuotaUsed"></span> / 你设的上限 <span class="tabular" id="liveQuotaCap"></span> · <span id="liveQuotaMood"></span></span>
+        <span class="text-muted text-sm" style="margin-right:auto">今日自动打招呼 <span class="tabular" id="liveQuotaUsed"></span> / <span id="liveQuotaCapLabel">BOSS 官方总量</span> <span class="tabular" id="liveQuotaCap"></span> · <span id="liveQuotaMood"></span></span>
         <a class="btn btn-secondary" href="logs.html">查看完整运行记录</a>
         <button class="btn btn-primary" type="button" data-close-modal>知道了</button>
       </div>

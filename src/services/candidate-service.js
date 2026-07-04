@@ -7,6 +7,7 @@ const {
 const { TocAutomationRepository } = require('./toc-automation/repository');
 const { PlanService } = require('./plan-service');
 const { computeGreetTargetForDow, LEAD_PEOPLE_CTE } = require('./home-report-service');
+const { getLatestBossChatQuotaTotal } = require('./boss-rights-service');
 
 const LAST_ACTIVITY_SQL_EXPR = `case
   when jc.last_inbound_at is not null
@@ -22,7 +23,7 @@ end`;
 
 class CandidateService {
   // repository/planService 仅供 getDailyReportStats 取 usedLedger(账本口径)与 target
-  // (今日 greeting slot allocation 之和);缺省自建实例(纯读,零状态),组合根可注入共享实例。
+  // (优先 BOSS 官方每日沟通总量,无快照时回退今日 greeting slot allocation 之和);缺省自建实例。
   constructor({ pool, repository, planService } = {}) {
     this.pool = pool;
     this.repository = repository || new TocAutomationRepository({ pool });
@@ -53,7 +54,7 @@ class CandidateService {
   }
 
   async #getDailyReportStatsSqlite({ date, bossAccountId }) {
-    const [baseResult, bucketResult, redDotResult, waitingResult, usedLedger, plan] = await Promise.all([
+    const [baseResult, bucketResult, redDotResult, waitingResult, usedLedger, plan, bossChatTotal] = await Promise.all([
       this.pool.query(
         `
         select
@@ -200,10 +201,12 @@ class CandidateService {
       ),
       // 账本口径分子(cap/安全行/done 判定专用;与控停账本同源,含低置信)
       this.repository.ledgerGreetCountForAccount(bossAccountId, date),
-      this.planService.getPlanByBossAccountId(bossAccountId)
+      this.planService.getPlanByBossAccountId(bossAccountId),
+      getLatestBossChatQuotaTotal(this.pool, bossAccountId)
     ]);
 
-    const target = computeGreetTargetForDow(plan, dowOfDateString(date));
+    const target = bossChatTotal || computeGreetTargetForDow(plan, dowOfDateString(date));
+    const targetSource = bossChatTotal ? 'boss' : 'plan';
 
     return normalizeDailyReportStatsRow(date, {
       ...(baseResult.rows[0] || {}),
@@ -211,7 +214,8 @@ class CandidateService {
       ...(redDotResult.rows[0] || {}),
       ...(waitingResult.rows[0] || {}),
       used_ledger: usedLedger,
-      target
+      target,
+      target_source: targetSource
     });
   }
 
@@ -743,6 +747,7 @@ function normalizeDailyReportStatsRow(date, row) {
     greeted: Number(row.greeted || 0),
     usedLedger: Number(row.used_ledger || row.usedLedger || 0),
     target: Number(row.target || 0),
+    targetSource: row.target_source || row.targetSource || 'plan',
     resumes: Number(row.resumes || 0),
     newCandidates: Number(row.new_candidates || row.newCandidates || 0),
     responded: Number(row.responded || 0),

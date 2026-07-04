@@ -413,6 +413,14 @@ test('agent-status:无 plan → resting/no_active_plan;browserOnline 走探活',
   }
 });
 
+async function seedBossRights(pool, { account = 1, chatTotal = 50, chatUsed = 0, scrapedAt = `${DAY} 02:00:00` } = {}) {
+  await pool.query(
+    `insert into boss_recruit_snapshots (boss_account_id, snapshot_date, metrics, quotas, scraped_at)
+     values ($1, $2, $3, $4, $5)`,
+    [account, DAY, { source: 'test' }, { chat: { total: chatTotal, used: chatUsed }, view: { total: 100, used: 0 } }, scrapedAt]
+  );
+}
+
 async function seedPlanWithGreetingSlot(pool, plan, { startMinute, endMinute, allocation, jobKey = 'job-p' }) {
   const jobId = await seedJob(pool, { key: jobKey, name: '计划岗位' });
   const planRow = await plan.ensurePlan({ bossAccountId: 1, hrAccountId: null });
@@ -442,6 +450,27 @@ test('agent-status:窗口内 → working/within_window,nextRunAt=null;target 同
     // report-stats.target 与 agent-status.quota.target 同真源
     const stats = (await request(app).get(`/api/toc/report-stats?date=${DAY}`).expect(200)).body.stats;
     assert.equal(stats.target, 5);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('report-stats/agent-status target 优先使用 BOSS 官方每日沟通总量,used 仍用本地账本', async () => {
+  const { app, pool, plan } = await createHomeApp();
+  try {
+    const { jobId } = await seedPlanWithGreetingSlot(pool, plan, { startMinute: 0, endMinute: 1440, allocation: 5 });
+    const personId = await seedPerson(pool, { geek: 'boss-quota-geek' });
+    const jcId = await seedJc(pool, { jobId, personId });
+    await seedGreet(pool, { jcId, dedupe: 'boss-quota-greet', createdAt: `${DAY} 03:00:00` });
+    await seedBossRights(pool, { chatTotal: 50, chatUsed: 7 });
+
+    const stats = (await request(app).get(`/api/toc/report-stats?date=${DAY}`).expect(200)).body.stats;
+    assert.equal(stats.usedLedger, 1);
+    assert.equal(stats.target, 50);
+    assert.equal(stats.targetSource, 'boss');
+
+    const body = (await request(app).get('/api/toc/agent-status').expect(200)).body;
+    assert.deepEqual(body.quota, { usedLedger: 1, target: 50 });
   } finally {
     await pool.end();
   }

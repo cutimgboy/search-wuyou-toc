@@ -29,6 +29,12 @@ const { cdpFetch: defaultCdpFetch } = require('../services/cdp-fetch');
 const { BossCdpClient } = require('../services/boss-cdp-client');
 const { safeJson, LAST_ACTIVITY_SQLITE_EXPR, sqliteDateTimeExpr } = require('../services/toc-automation/helpers');
 const { HomeReportService } = require('../services/home-report-service');
+const {
+  fetchBossRightsFromBrowser,
+  getLatestBossRightsSnapshot,
+  isSnapshotFresh,
+  upsertBossRightsSnapshot
+} = require('../services/boss-rights-service');
 
 // --- group-private / cross-group helpers (inlined verbatim from app.js) ---
 
@@ -526,6 +532,45 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
         error: 'browser_window_unavailable',
         message: '浏览器未运行或暂不可控,请确认该招聘号的浏览器已打开后重试。'
       });
+    }
+  });
+
+  router.get('/boss-rights', async (req, res, next) => {
+    try {
+      const bossAccountId = await resolveBossAccountForHr(req);
+      const snapshot = await getLatestBossRightsSnapshot(pool, bossAccountId);
+      res.json({ ok: true, bossAccountId, rights: snapshot });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/boss-rights/sync', async (req, res, next) => {
+    try {
+      const bossAccountId = await resolveBossAccountForHr(req);
+      const maxAgeHours = Number(req.body?.maxAgeHours ?? req.query.maxAgeHours ?? 24);
+      const maxAgeMs = Number.isFinite(maxAgeHours) && maxAgeHours > 0 ? maxAgeHours * 60 * 60 * 1000 : 0;
+      const cached = await getLatestBossRightsSnapshot(pool, bossAccountId);
+      if (req.body?.force !== true && isSnapshotFresh(cached, maxAgeMs)) {
+        return res.json({ ok: true, bossAccountId, cached: true, rights: cached });
+      }
+
+      const inst = (await pool.query(
+        'select cdp_endpoint from browser_instances where boss_account_id = $1 limit 1',
+        [bossAccountId]
+      )).rows[0];
+      if (!inst?.cdp_endpoint) {
+        return res.status(404).json({ error: 'browser_instance_not_found', message: '该招聘号还没有浏览器实例。' });
+      }
+      const client = makeBossCdpClient({ endpoint: inst.cdp_endpoint });
+      const rights = await fetchBossRightsFromBrowser({
+        cdpClient: client,
+        urlPrefix: config?.bossCdpTargetUrlPrefix || 'https://www.zhipin.com/'
+      });
+      const snapshot = await upsertBossRightsSnapshot(pool, { bossAccountId, rights });
+      res.json({ ok: true, bossAccountId, cached: false, rights: snapshot });
+    } catch (error) {
+      next(error);
     }
   });
 

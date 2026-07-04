@@ -1181,11 +1181,12 @@ test('TOC home workbench keeps the contract B3 render disciplines', () => {
   assert.ok(!homeSection.includes('HOME.byjob.totals'));
   assert.ok(!homeSection.includes('byjob?.totals'));
 
-  // D2:中环整体隐藏 —— paintRings 只画外环 r84 与内环 r36,不画中环 r60 的 arc/track
+  // BOSS 查看详情权益同步后,中环 r60 只在官方 view quota 存在时展示,未同步不上假分母。
   const ringsSection = homeSection.slice(homeSection.indexOf('function paintRings'), homeSection.indexOf('function donutSvg'));
   assert.ok(ringsSection.includes('r: 84'));
+  assert.ok(ringsSection.includes('r: 60'));
   assert.ok(ringsSection.includes('r: 36'));
-  assert.ok(!ringsSection.includes('r: 60'));
+  assert.ok(ringsSection.includes('HOME.ring.detail == null ? []'));
 
   // D3:时间线 6 色版(5 事件类 + 前端派生 idle),无 replied/unreplied/rpSelf/rpCand
   const evSection = homeSection.slice(homeSection.indexOf('const HOME_EV_TYPES'), homeSection.indexOf('function renderAgentTimeline'));
@@ -1206,10 +1207,13 @@ test('TOC home workbench keeps the contract B3 render disciplines', () => {
   assert.ok(homeSection.includes("zeroVal: '0'"));
   assert.ok(!homeSection.includes('approx(dedup'));
   assert.ok(!homeSection.includes('approx(used'));
-  // mmRechat 已读/未读 sub ❌ 不渲染(P2);mmDetail /200 分母 ❌ 不渲染(D2,denom 只剩内环 used/cap)
+  // mmRechat 已读/未读 sub ❌ 不渲染(P2);查看详情权益卡优先展示 BOSS 官方 used/total,不硬编码 /200
   assert.ok(!homeSection.includes('已读 '));
-  assert.ok(!homeSection.includes('denom">/'));
   assert.ok(!homeSection.includes('detailMax'));
+  assert.ok(homeSection.includes('function homeOfficialViewQuota'));
+  assert.ok(homeSection.includes('#ringDetailVal'));
+  assert.ok(homeSection.includes('#mmDetail'));
+  assert.ok(homeSection.includes('${viewQuota.used}<span class="denom">/${viewQuota.total}</span>'));
 
   // #fresh 只认后端 generatedAt,失败保持 hidden 不显示假时间
   const freshSection = homeSection.slice(homeSection.indexOf('function renderFreshness'), homeSection.indexOf('function deriveAgentState'));
@@ -1297,10 +1301,10 @@ test('TOC home quota is ledger-sourced (usedLedger/target) with renderQuota as t
     const inComment = (apiScript.match(new RegExp(`^.*//.*${id}`, 'gm')) || []).length;
     assert.equal(hits - inComment, inQuota, `${id} 只能在 renderQuota 内写`);
   }
-  // 阈值/打满语义基于账本口径:full=used>=cap、warn=pct>80,warn/full 注入「调整上限」
+  // 阈值/打满语义基于账本口径:full=used>=cap、warn=pct>80,warn/full 注入「查看计划」
   assert.ok(quotaSection.includes('const full = cap > 0 && used >= cap'));
   assert.ok(quotaSection.includes('pct > 80'));
-  assert.ok(quotaSection.includes('调整上限'));
+  assert.ok(quotaSection.includes('查看计划'));
   assert.ok(quotaSection.includes("block.setAttribute('aria-valuenow', String(used))"));
 });
 
@@ -1381,6 +1385,16 @@ test('TOC plan uses number inputs for rechat and inbox drain limits', () => {
   assert.doesNotMatch(plan, /<select class="select" id="manualInboxDrainLimit"/);
 });
 
+test('TOC plan exposes manual BOSS rights sync button', () => {
+  const plan = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/plan.html'), 'utf8');
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const syncSection = apiScript.slice(apiScript.indexOf('function wireBossRightsSyncButton'), apiScript.indexOf('async function hydrateHome'));
+
+  assert.ok(plan.includes('id="syncBossRightsBtn"'));
+  assert.ok(plan.includes('同步账号权益'));
+  assert.ok(syncSection.includes("syncBossRightsIfStale(0, { force: true, throwOnError: true })"));
+  assert.ok(syncSection.includes('账号权益已同步'));
+});
 
 
 test('TOC shell browser dot probes live Chrome status instead of mirroring runtime pause state', () => {
@@ -2012,7 +2026,7 @@ test('TOC plan hydrator reads back every field it persists (no save-then-lose on
   );
 
   // plan.html 的桥接函数经联动逻辑回填,而非裸改 DOM。
-  const bridge = planHtml.slice(planHtml.indexOf('window.__tocHydratePlanConfig'), planHtml.indexOf('window.__tocHydratePlanConfig') + 1400);
+  const bridge = planHtml.slice(planHtml.indexOf('window.__tocHydratePlanConfig'), planHtml.indexOf('window.__tocHydratePlanConfig') + 2200);
   assert.match(bridge, /applySafe\(true, false\)/);
   assert.match(bridge, /aria-pressed/);
   assert.match(bridge, /#rechatSwitch/);

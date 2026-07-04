@@ -20,11 +20,11 @@ const {
   slotGreetPlanWindows,
   minuteOfDay
 } = require('./toc-automation/helpers');
+const { getLatestBossChatQuotaTotal } = require('./boss-rights-service');
 
-// 今日打招呼目标:当日 applicable_days 命中的 greeting slot 下 allocation 之和。
-// 与 plan 页分母/控停口径同源(allocation 对 custom 岗已被 plan-service 覆盖为各时段合计)。
-// 无 active plan 或无命中 slot → 0。candidate-service(report-stats.target)与 agent-status 共用,
-// 防止两处各写一份求和逻辑漂移。
+// 本地计划目标兜底:当日 applicable_days 命中的 greeting slot 下 allocation 之和。
+// 首页/report-stats 与 agent-status 会优先使用 BOSS 官方每日沟通总量;无权益快照时才调用它。
+// allocation 对 custom 岗已被 plan-service 覆盖为各时段合计。无 active plan 或无命中 slot → 0。
 function computeGreetTargetForDow(plan, dow) {
   if (!plan || plan.status !== 'active') return 0;
   let total = 0;
@@ -314,17 +314,18 @@ class HomeReportService {
     const autoRun = pauseState === 'running';
     const planActive = Boolean(plan) && plan.status === 'active';
 
-    const [rawAuthBlock, rawSourceQuotaBlock, activeRun, usedLedger, probe] = await Promise.all([
+    const [rawAuthBlock, rawSourceQuotaBlock, activeRun, usedLedger, probe, bossChatTotal] = await Promise.all([
       plan ? this.repository.getAuthBlock(plan.id) : null,
       plan ? this.repository.getSourceQuotaBlock(plan.id) : null,
       this.repository.findActiveRun(accountId),
       this.repository.ledgerGreetCountForAccount(accountId, today),
-      this.#probeBrowserOnlineCached(accountId)
+      this.#probeBrowserOnlineCached(accountId),
+      getLatestBossChatQuotaTotal(this.pool, accountId)
     ]);
     const authBlock = unexpiredBlock(rawAuthBlock, now);
     const sourceQuotaBlock = unexpiredBlock(rawSourceQuotaBlock, now);
 
-    const target = computeGreetTargetForDow(plan, now.getDay());
+    const target = bossChatTotal || computeGreetTargetForDow(plan, now.getDay());
     const { slot, withinWindow } = plan ? resolveCurrentSlot(plan, now) : { slot: null, withinWindow: false };
     const done = target > 0 && usedLedger >= target;
 

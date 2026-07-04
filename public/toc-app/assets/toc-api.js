@@ -635,8 +635,9 @@
       agent: null,     // agent-status 全量(服务端已缓存探活,可安全 5s 轮询)
       timeline: null,  // report-timeline
       byjob: null,     // report-byjob
-      accounts: null,  // accounts?probe=0(rail + account-scope chip 共用)
-      ring: { time: 0, greet: 0 }, // 中环(详情权益)按 D2 整体隐藏,不存在 detail 位
+      accounts: null,  // accounts?probe=0(rail 共用)
+      bossRights: null, // boss-rights/sync 权益快照;首页只展示低频缓存,不轮询 BOSS
+      ring: { time: 0, detail: null, greet: 0 }, // detail=null 表示官方查看权益未同步,中环不画
       events: { runId: null, afterId: 0, items: [] }, // runs/:id/events 增量游标(状态行与 liveModal 共用,不开双份)
       bannerKey: '',
       bannerDismissed: ''
@@ -686,6 +687,53 @@
     homeToastTimer = setTimeout(() => el.classList.remove('is-show'), 3200);
   }
 
+  async function syncBossRightsIfStale(maxAgeHours = 24, opts = {}) {
+    try {
+      return await api('/api/toc/boss-rights/sync', {
+        method: 'POST',
+        body: JSON.stringify({ maxAgeHours, force: opts.force === true })
+      });
+    } catch (error) {
+      if (opts.throwOnError) throw error;
+      console.warn('[toc-api] boss rights sync skipped', error);
+      return null;
+    }
+  }
+
+  function wireBossRightsSyncButton() {
+    const btn = $('#syncBossRightsBtn');
+    if (!btn || btn.dataset.wired === '1') return;
+    btn.dataset.wired = '1';
+    btn.addEventListener('click', async () => {
+      if (btn.dataset.syncing === '1') return;
+      const oldText = btn.textContent;
+      btn.dataset.syncing = '1';
+      btn.disabled = true;
+      btn.textContent = '同步中…';
+      setPlanSaveState('saving', '正在同步 BOSS 账号权益…');
+      try {
+        const result = await syncBossRightsIfStale(0, { force: true, throwOnError: true });
+        const total = Number(result?.rights?.quotas?.chat?.total);
+        const suffix = Number.isFinite(total) && total > 0 ? `,每日沟通总量 ${Math.floor(total)}` : '';
+        setPlanSaveState('saved', `账号权益已同步${suffix}`);
+        homeToast(`账号权益已同步${suffix}`, 'on');
+        try {
+          await hydratePlan();
+        } catch (refreshError) {
+          console.warn('[toc-api] plan refresh after boss rights sync failed', refreshError);
+        }
+      } catch (error) {
+        const message = error.publicMessage || '同步失败,请确认 BOSS 浏览器已打开且已登录';
+        setPlanSaveState('error', message);
+        homeToast(message, 'off');
+      } finally {
+        btn.dataset.syncing = '0';
+        btn.disabled = false;
+        btn.textContent = oldText || '同步账号权益';
+      }
+    });
+  }
+
   async function hydrateHome() {
     if (page !== 'report' || !$('#activityRings')) return;
     const token = ++homeToken;    // 竞态 token:过期响应一律丢弃(D4)
@@ -700,8 +748,6 @@
     wireHomeAgentStateAction();
     wireHomeLiveModal();
     wireHomeBannerSlot();
-    wireHomeAccountScopeChip();
-    wireHomeWorkplanMode();
     wireHomeTimelineResize();
 
     // 首帧:骨架/空态(无 mock 数字;renderQuota 在 QUOTA 未就绪时保持「—」)
@@ -712,6 +758,13 @@
     renderWorkplan();
     renderWorkline();
     renderRun();
+
+    // BOSS 官方权益低频同步:打招呼只拿 daily total 作分母,used 仍以本地账本为准;
+    // 查看详情权益展示用 BOSS 官方 used/total。失败不上假数据,report-stats 会回退本地计划 target。
+    const rightsSync = await syncBossRightsIfStale(24);
+    if (token !== homeToken) return;
+    HOME.bossRights = rightsSync?.rights || null;
+    renderStats();
 
     // 首拍六路并发(runtime-state 单独拉取已废,自动寻源开关态用 agent-status.autoRun;
     // 各取数函数自算 reportDate = formatLocalDate(new Date()),跨午夜轮询不粘住旧日期)
@@ -798,7 +851,6 @@
       const payload = await api('/api/toc/accounts?probe=0');
       if (token !== homeToken) return;
       HOME.accounts = Array.isArray(payload?.accounts) ? payload.accounts : [];
-      renderHomeAccountScope();
       const rail = $('.boss-account-rail');
       if (rail && HOME.accounts.length) {
         const current = resolveCurrentBossAccount(HOME.accounts);
@@ -888,14 +940,14 @@
       .sort((a, b) => a.start - b.start);
   }
 
-  /* 活动双环(参考稿三环几何 viewBox 220,r84/60/36 不改):纯展示派生只画弧。
-     中环(r60,详情权益 x/200)按契约 D2 整体隐藏 —— arc 与 track 都不画,视觉为双环带间隙;
-     BOSS 权益采集(feasibility 附录修正,P1-P2 级)落地后在 rings 数组恢复一行即可。 */
+  /* 活动环(参考稿三环几何 viewBox 220,r84/60/36 不改):纯展示派生只画弧。
+     中环(r60,查看详情权益)只在 BOSS 官方权益快照存在时展示;未同步时不上假分母。 */
   function paintRings() {
     const host = $('#activityRings');
     if (!host || !HOME) return;
     const rings = [
       { r: 84, ratio: HOME.ring.time, c0: '#423eec', c1: '#6f6cf2' },
+      ...(HOME.ring.detail == null ? [] : [{ r: 60, ratio: HOME.ring.detail, c0: '#e8a900', c1: '#f5c542' }]),
       { r: 36, ratio: HOME.ring.greet, c0: '#29bb54', c1: '#5dd07f' }
     ];
     let defs = '';
@@ -958,6 +1010,10 @@
     const used = Math.max(0, Number(quota.used) || 0);
     const cap = Math.max(0, Number(quota.cap) || 0);
     const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 0;
+    const officialTarget = HOME?.stats?.targetSource === 'boss';
+    setText('#quotaLabelText', '自动打招呼');
+    setText('#wpQuotaSourceTag', officialTarget ? 'BOSS 官方总量 · 低频同步' : '计划目标 · 待同步');
+    setText('#liveQuotaCapLabel', officialTarget ? 'BOSS 官方总量' : '计划目标');
     const ringGreetVal = $('#ringGreetVal');
     if (ringGreetVal) {
       ringGreetVal.innerHTML = cap > 0
@@ -977,7 +1033,7 @@
     if (mood) mood.textContent = full ? '今天已用满' : warn ? '接近上限' : '节奏正常';
     HOME.ring.greet = cap > 0 ? Math.min(1, used / cap) : 0;
     paintRings();
-    // 安全行:定性语气随阈值切换(不复述数字);warn/full 给「调整上限」出路
+    // 安全行:定性语气随阈值切换(不复述数字);warn/full 给「查看计划」出路
     const safetyBar = $('#safetyBar');
     const safetyText = $('#safetyText');
     if (safetyBar && safetyText) {
@@ -991,7 +1047,7 @@
           link = document.createElement('a');
           link.className = 'btn btn-soft btn-sm sb-link';
           link.href = 'plan.html';
-          link.textContent = '调整上限';
+          link.textContent = '查看计划';
           safetyBar.appendChild(link);
         }
       } else if (link) {
@@ -1007,7 +1063,38 @@
     { key: 'phoneBucket', label: '手机', c0: '#29bb54', c1: '#5dd07f', href: 'candidates.html?stage=phone' },
     { key: 'wechatBucket', label: '微信', c0: '#e8a900', c1: '#f5c542', href: 'candidates.html?stage=wechat' }
   ];
+
+  function homeOfficialViewQuota() {
+    const view = HOME?.bossRights?.quotas?.view || {};
+    const total = Number(view.total);
+    const used = Number(view.used);
+    if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(used) || used < 0) return null;
+    return { used: Math.max(0, Math.floor(used)), total: Math.floor(total) };
+  }
+
+  function renderOfficialViewQuota() {
+    const quota = homeOfficialViewQuota();
+    const block = $('#detailQuotaBlock');
+    const val = $('#ringDetailVal');
+    if (!quota) {
+      if (block) block.hidden = true;
+      HOME.ring.detail = null;
+      paintRings();
+      return;
+    }
+    const pct = Math.min(100, Math.round((quota.used / quota.total) * 100));
+    if (block) {
+      block.hidden = false;
+      block.setAttribute('aria-valuenow', String(quota.used));
+      block.setAttribute('aria-valuemax', String(quota.total));
+    }
+    if (val) val.innerHTML = `${pct}%<span class="denom">${quota.used}/${quota.total}</span>`;
+    HOME.ring.detail = Math.min(1, quota.used / quota.total);
+    paintRings();
+  }
+
   function renderStats() {
+    renderOfficialViewQuota();
     const stats = HOME?.stats;
     const loading = stats == null;
     const donutHost = $('#effectiveDonut');
@@ -1034,10 +1121,12 @@
       }).join('');
     }
 
-    // 4 指标卡。mmDetail 的 /200 分母 ❌ 不渲染(D2);mmRechat 已读/未读 sub ❌ 不渲染(P2 readStatus 落库后再开)。
+    // 4 指标卡。mmDetail 优先展示 BOSS 官方查看权益 used/total;无权益快照时回退本地 detailRead。
+    // mmRechat 已读/未读 sub ❌ 不渲染(P2 readStatus 落库后再开)。
     const quotaUsed = HOME?.quota ? Number(HOME.quota.used) : null; // 跨源只读 QUOTA(mmDetail 发送/详情)
     const cardsRead = Number(stats?.cardsRead || 0);
     const detailRead = Number(stats?.detailRead || 0);
+    const viewQuota = homeOfficialViewQuota();
     const redDot = Number(stats?.redDot || 0);
     const rechatSent = Number(stats?.rechatSent || 0);
     const mm = [
@@ -1045,10 +1134,11 @@
         build: () => approx(cardsRead), zeroVal: '0',
         subOk: () => `进详情 ${approx(detailRead)} · 详情率 ${pctOf(detailRead, cardsRead)}`,
         subZero: '开工后这里会动起来' },
-      { card: '#mmDetail', val: '#mmDetailVal', sub: '#mmDetailSub', zero: !detailRead,
-        build: () => approx(detailRead), zeroVal: '0',
-        subOk: () => `发送/详情 ${quotaUsed == null ? '—' : pctOf(quotaUsed, detailRead)}`,
-        subZero: '今天还没看过详情' },
+      { card: '#mmDetail', val: '#mmDetailVal', sub: '#mmDetailSub', zero: viewQuota ? viewQuota.used <= 0 : !detailRead,
+        build: () => viewQuota ? `${viewQuota.used}<span class="denom">/${viewQuota.total}</span>` : approx(detailRead),
+        zeroVal: viewQuota ? `0<span class="denom">/${viewQuota.total}</span>` : '0',
+        subOk: () => `发送/详情 ${quotaUsed == null ? '—' : pctOf(quotaUsed, viewQuota ? viewQuota.used : detailRead)}`,
+        subZero: viewQuota ? '今天还未消耗查看权益' : '今天还没看过详情' },
       { card: '#mmRedDot', val: '#mmRedDotVal', sub: '#mmRedDotSub', zero: !redDot,
         build: () => approx(redDot), zeroVal: '0',
         // 拆解容忍两侧之和 < 总数(both/unknown 归不进两侧,契约 A1)
@@ -1245,14 +1335,6 @@
         ? items.map((j, i) => `<div class="pri-row"><span class="pri-grip" aria-hidden="true">⋮⋮</span><span class="pri-idx">${i + 1}</span><span class="pri-name">${html(j.name)}</span><span class="pri-goal">目标 <b>${j.goal}</b>/日</span></div>`).join('')
         : (HOME.plan == null ? '' : '<p class="meta-line" style="margin:0">还没配置岗位分配,去「寻源计划」里设置。</p>');
     }
-  }
-
-  function wireHomeWorkplanMode() {
-    const btn = $('#wpModeBtn');
-    if (!btn || btn.dataset.tocWired) return;
-    btn.dataset.tocWired = '1';
-    // 执行模式三态与后端 metadata.greetPlan.mode 对齐属 P3(契约 §0);先保持 toast 占位
-    btn.addEventListener('click', () => homeToast('执行模式暂不支持在这里切换,先按计划配置执行'));
   }
 
   /* renderDistAll:三视角分布(report-byjob 账本口径 group-by)。
@@ -1623,34 +1705,6 @@
     // app.js 负责开合;这里只在打开时把增量缓存渲染进去(关闭无需清理,无独立轮询可泄漏)
     document.addEventListener('click', (event) => {
       if (event.target.closest('[data-open-modal="liveModal"]')) renderLiveTimeline();
-    });
-  }
-
-  /* account-scope chip:与 rail 当前账号同源(localStorage id);未注水前保持 hidden 不上假账号 */
-  function renderHomeAccountScope() {
-    const chip = $('#accountScope');
-    if (!chip) return;
-    const accounts = HOME?.accounts || [];
-    const current = accounts.find((a) => Number(a.id) === getCurrentBossAccountId()) || accounts[0] || null;
-    if (!current) {
-      chip.hidden = true;
-      return;
-    }
-    const name = bossAccountName(current);
-    const org = String(current.bossLoginName && current.bossLoginName !== name ? current.bossLoginName : '').trim();
-    const main = $('#accountScopeMain');
-    const meta = $('#accountScopeMeta');
-    if (main) main.textContent = name;
-    if (meta) meta.textContent = org || `${Number(current.jobCount || 0)} 职位`;
-    chip.hidden = false;
-  }
-
-  function wireHomeAccountScopeChip() {
-    const chip = $('#accountScope');
-    if (!chip || chip.dataset.tocScopeBound) return;
-    chip.dataset.tocScopeBound = '1';
-    chip.addEventListener('click', () => {
-      openBossAccountManageModal(HOME?.accounts || [], getCurrentBossAccountId());
     });
   }
 
@@ -4843,7 +4897,10 @@
 
   async function hydratePlan() {
     if (page !== 'plan' && page !== 'plans') return;
+    wireBossRightsSyncButton();
     const reportDate = formatLocalDate(new Date());
+    // 低频同步 BOSS 官方每日沟通总量,让计划默认目标/首页分母同源;失败则沿用本地计划兜底。
+    await syncBossRightsIfStale(24);
     const [runtime, plan, jobsData, candidates, reportStats] = await Promise.all([
       api('/api/runtime-state/me'),
       api('/api/plans/me'),
@@ -4860,6 +4917,9 @@
     const slots = plan.item?.slots || [];
     const planEditLocked = running && slots.length > 0;
     const first = slots[0];
+    const bossDailyGreetLimit = reportStats?.stats?.targetSource === 'boss'
+      ? Math.max(0, Number(reportStats?.stats?.target) || 0)
+      : 0;
     let savedAllocs = {};
     let savedOrder = [];
     let savedGreetPlans = {};
@@ -4872,7 +4932,8 @@
       // 每日上限以 metadata.dailyLimit(写入时的真实上限)为准;旧数据无此字段时回退到各岗位分配求和。
       const meta = metadataObject(first.metadata);
       const allocSum = first.jobs?.reduce((n, j) => n + Number(j.allocation || 0), 0) || 0;
-      const limit = Number(meta.dailyLimit) > 0 ? Number(meta.dailyLimit) : (allocSum || 30);
+      const localLimit = Number(meta.dailyLimit) > 0 ? Number(meta.dailyLimit) : (allocSum || 30);
+      const limit = bossDailyGreetLimit > 0 ? bossDailyGreetLimit : localLimit;
       const slider = $('#limitSlider');
       if (slider) {
         slider.value = String(limit);
@@ -4889,6 +4950,7 @@
       // 生效星期 / 安全模式 / 复聊开关:与写入(collectPlanSlotPayload)字段集对齐,经桥接函数走联动回填。
       planConfig = {
         dailyLimit: limit,
+        bossQuotaLocked: bossDailyGreetLimit > 0,
         safetyMode: meta.safetyMode === true,
         rechatEnabled: meta.rechatEnabled !== false,
         applicableDays: Array.isArray(first.applicable_days) ? first.applicable_days : null
@@ -4916,6 +4978,12 @@
       }
     } else {
       setText('#saveStateText', '还没有计划，保存后写入本机 SQLite');
+      if (bossDailyGreetLimit > 0) {
+        planConfig = {
+          dailyLimit: bossDailyGreetLimit,
+          bossQuotaLocked: true
+        };
+      }
     }
     const jobItems = Array.isArray(jobsData) ? jobsData : (jobsData.items || []);
 
@@ -5136,7 +5204,15 @@
     if (!slotJobs.length) {
       throw new Error('plan_jobs_required');
     }
-    const totalAllocation = slotJobs.reduce((sum, job) => sum + Number(job.allocation || 0), 0);
+    let totalAllocation = slotJobs.reduce((sum, job) => sum + Number(job.allocation || 0), 0);
+    // BOSS 官方总量锁定时,未分配余额默认给优先级第一的岗位,确保保存后的实际寻源目标等于官方总量。
+    if ($('#limitSlider')?.dataset.quotaSource === 'boss' && totalAllocation < limit && slotJobs.length) {
+      const receiver = slotJobs.find((job) => job.metadata?.greetPlan?.mode !== 'custom');
+      if (receiver) {
+        receiver.allocation = Number(receiver.allocation || 0) + (limit - totalAllocation);
+        totalAllocation = limit;
+      }
+    }
     if (totalAllocation > limit) {
       throw new Error('plan_allocation_exceeds_limit');
     }
@@ -5149,6 +5225,7 @@
       metadata: {
         source: 'toc-plan-page',
         dailyLimit: limit,
+        dailyLimitSource: $('#limitSlider')?.dataset.quotaSource === 'boss' ? 'boss' : 'plan',
         safetyMode: Boolean($('#safeSwitch')?.checked),
         // 方案 B':复聊开关落 greeting slot.metadata.rechatEnabled(TocAutomationService.#maybeRunRechat 读它)
         rechatEnabled: Boolean($('#rechatSwitch')?.checked)
@@ -5194,7 +5271,13 @@
     ];
     controls.forEach((selector) => {
       const el = $(selector);
-      if (el) el.disabled = isLocked;
+      if (!el) return;
+      // 每日目标不可手动调整:优先 BOSS 官方总量,无快照时沿用计划兜底值。
+      if (selector === '#limitSlider') {
+        el.disabled = true;
+        return;
+      }
+      el.disabled = isLocked;
     });
     $$('.day-chip, #jobAllocList input[data-job-id], #jobAllocList .ja-drag').forEach((el) => {
       // 自定义时段岗位的分配输入框是只读镜像(招呼数 = 各时段合计),解锁时也保持禁用。
