@@ -24,10 +24,12 @@ end`;
 class CandidateService {
   // repository/planService 仅供 getDailyReportStats 取 usedLedger(账本口径)与 target
   // (优先 BOSS 官方每日沟通总量,无快照时回退今日 greeting slot allocation 之和);缺省自建实例。
-  constructor({ pool, repository, planService } = {}) {
+  // clock 仅供「date 是否=服务端今天」判定(历史日字段收敛),测试可注入。
+  constructor({ pool, repository, planService, clock } = {}) {
     this.pool = pool;
     this.repository = repository || new TocAutomationRepository({ pool });
     this.planService = planService || new PlanService({ pool });
+    this.clock = typeof clock === 'function' ? clock : () => new Date();
   }
 
   // ToC 下 hrAccountId 形参承载 bossAccountId;bossAccountId 由路由层解析后透传,缺省回退默认账号 1。
@@ -54,6 +56,13 @@ class CandidateService {
   }
 
   async #getDailyReportStatsSqlite({ date, bossAccountId }) {
+    // 历史日(date≠服务端今天)接口层强制「宁缺毋假」(对抗评审裁决 historyMode,不依赖前端自觉):
+    //   target/targetSource=null —— plan cap 无按日留痕,现编分母会冤枉「说好30只打21」;
+    //   waiting=null —— unread_count 每 geek 最新快照,纯「此刻」语义,昨天的排队数在库中不存在;
+    //   redDot 三字段=null —— candidate_sightings.updated_at upsert 无条件覆写,重观测即把行搬走,
+    //   历史值单调衰减不可信,「约」盖不住方向性错误(前端历史态整卡换 responded 流水口径)。
+    // 今天路径:查询集与响应形状零变化。
+    const isToday = date === formatLocalDate(this.clock());
     const [baseResult, bucketResult, redDotResult, waitingResult, usedLedger, plan, bossChatTotal] = await Promise.all([
       this.pool.query(
         `
@@ -159,8 +168,8 @@ class CandidateService {
       ),
       // ⚠️约:消红点近似(无一等流水):今日 updated 且 route_status 达同步终态的 geek 去重;
       // 两侧按 candidate_source_type 拆解,'both'/'unknown'/无 jc/同人多岗口径冲突只计入总数,
-      // 契约容忍 red_dot_mine + red_dot_cand <= red_dot。
-      this.pool.query(
+      // 契约容忍 red_dot_mine + red_dot_cand <= red_dot。历史日不查(快照口径,见上)。
+      !isToday ? null : this.pool.query(
         `with rd as (
            select distinct s.boss_encrypt_geek_id as geek
              from candidate_sightings s
@@ -184,8 +193,8 @@ class CandidateService {
            from rd_typed`,
         [date, bossAccountId]
       ),
-      // ⚠️约:每 geek 最新快照 unread_count>0 的 geek 数(不按日过滤,是"当前还欠着"的排队量)
-      this.pool.query(
+      // ⚠️约:每 geek 最新快照 unread_count>0 的 geek 数(不按日过滤,是"当前还欠着"的排队量);历史日不查
+      !isToday ? null : this.pool.query(
         `select count(*) as waiting
            from (
              select s.unread_count,
@@ -201,18 +210,18 @@ class CandidateService {
       ),
       // 账本口径分子(cap/安全行/done 判定专用;与控停账本同源,含低置信)
       this.repository.ledgerGreetCountForAccount(bossAccountId, date),
-      this.planService.getPlanByBossAccountId(bossAccountId),
-      getLatestBossChatQuotaTotal(this.pool, bossAccountId)
+      !isToday ? null : this.planService.getPlanByBossAccountId(bossAccountId),
+      !isToday ? null : getLatestBossChatQuotaTotal(this.pool, bossAccountId)
     ]);
 
-    const target = bossChatTotal || computeGreetTargetForDow(plan, dowOfDateString(date));
-    const targetSource = bossChatTotal ? 'boss' : 'plan';
+    const target = isToday ? (bossChatTotal || computeGreetTargetForDow(plan, dowOfDateString(date))) : null;
+    const targetSource = isToday ? (bossChatTotal ? 'boss' : 'plan') : null;
 
     return normalizeDailyReportStatsRow(date, {
       ...(baseResult.rows[0] || {}),
       ...(bucketResult.rows[0] || {}),
-      ...(redDotResult.rows[0] || {}),
-      ...(waitingResult.rows[0] || {}),
+      ...(isToday ? (redDotResult.rows[0] || {}) : { red_dot: null, red_dot_mine: null, red_dot_cand: null }),
+      ...(isToday ? (waitingResult.rows[0] || {}) : { waiting: null }),
       used_ledger: usedLedger,
       target,
       target_source: targetSource
@@ -741,13 +750,21 @@ function dowOfDateString(dateStr) {
 
 // 首页工作台契约 A1:既有 5 字段形状不破坏(旧页兼容),新增字段全部平铺在 stats 内。
 // usedLedger=账本口径分子(cap/安全行/done 判定专用);带「约」的近似字段由前端 approx() 标注。
+// 显式 null 保留(历史日字段收敛:target/targetSource/waiting/redDot 系,前端以 null 判「不可用」而非 0)。
+function nullableCount(...values) {
+  for (const v of values) {
+    if (v === null) return null;
+    if (v !== undefined) return Number(v || 0);
+  }
+  return 0;
+}
 function normalizeDailyReportStatsRow(date, row) {
   return {
     date,
     greeted: Number(row.greeted || 0),
     usedLedger: Number(row.used_ledger || row.usedLedger || 0),
-    target: Number(row.target || 0),
-    targetSource: row.target_source || row.targetSource || 'plan',
+    target: nullableCount(row.target),
+    targetSource: row.target_source === null ? null : (row.target_source || row.targetSource || 'plan'),
     resumes: Number(row.resumes || 0),
     newCandidates: Number(row.new_candidates || row.newCandidates || 0),
     responded: Number(row.responded || 0),
@@ -760,11 +777,11 @@ function normalizeDailyReportStatsRow(date, row) {
     dedupPeople: Number(row.dedup_people || row.dedupPeople || 0),
     cardsRead: Number(row.cards_read || row.cardsRead || 0),
     detailRead: Number(row.detail_read || row.detailRead || 0),
-    redDot: Number(row.red_dot || row.redDot || 0),
-    redDotMine: Number(row.red_dot_mine || row.redDotMine || 0),
-    redDotCand: Number(row.red_dot_cand || row.redDotCand || 0),
+    redDot: nullableCount(row.red_dot, row.redDot),
+    redDotMine: nullableCount(row.red_dot_mine, row.redDotMine),
+    redDotCand: nullableCount(row.red_dot_cand, row.redDotCand),
     rechatSent: Number(row.rechat_sent || row.rechatSent || 0),
-    waiting: Number(row.waiting || 0),
+    waiting: nullableCount(row.waiting),
     generatedAt: new Date().toISOString()
   };
 }

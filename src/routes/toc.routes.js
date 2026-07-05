@@ -689,6 +689,17 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
     }
   });
 
+  // A7:近 N 天完成度条带+周对周结论(days 服务端钳制 1..14;只读,进页取一次不进轮询)
+  router.get('/report-trend', async (req, res, next) => {
+    try {
+      if (!homeReport) return res.status(501).json({ error: 'home_report_unavailable' });
+      const bossAccountId = await resolveBossAccountForHr(req);
+      res.json(await homeReport.getReportTrend({ bossAccountId, days: req.query.days }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get('/agent-status', async (req, res, next) => {
     try {
       if (!homeReport) return res.status(501).json({ error: 'home_report_unavailable' });

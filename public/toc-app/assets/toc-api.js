@@ -617,6 +617,17 @@
 
   let homeToken = 0;
   let homeRunEventsInFlight = false; // runs/:id/events 单飞守卫:同游标绝不并发拉取
+  // ── 查看日期(对抗评审裁决「日期选择+历史回放」)────────────────────────
+  // homeViewDate 哨兵:null=今天(各取数函数每拍现算,跨午夜自动滚入新一天,防粘旧日期);
+  // 仅显式选历史日才存 'YYYY-MM-DD'。三层轮询:L1 控制面(agentStatus/runEvents/rail)照跑;
+  // L2 今天 stats 永不下线(QUOTA/liveModal/安全行/今日柱专用,历史态经 homeStatsLastFetchMs 跳拍降频);
+  // L3 VIEW 随 viewDate(历史=切日单拍后停,fetchedFor 键让轮询 tick 短路;今天=轮询照旧)。
+  let homeViewDate = null;
+  let homeStatsLastFetchMs = 0;
+  let homeViewStatsFetchedFor = '';
+  let homeTimelineFetchedFor = '';
+  let homeByJobFetchedFor = '';
+  let homeNickname = '';             // applySettingsNickname 记录;回到今天恢复问候行用
   const homeTimers = new Map();  // 轮询注册表:name → setInterval 句柄(重入 clearAll,B3-8)
   const homeTicks = new Map();   // name → tick 函数(document 可见恢复时统一补拍)
   let homeVisibilityWired = false;
@@ -639,7 +650,11 @@
       bossRights: null, // boss-rights/sync 权益快照;首页只展示低频缓存,不轮询 BOSS
       ring: { time: 0, detail: null, greet: 0 }, // detail=null 表示官方查看权益未同步,中环不画
       events: { runId: null, afterId: 0, items: [] }, // runs/:id/events 增量游标(状态行与 liveModal 共用,不开双份)
+      viewStats: null, // 历史回放日的 report-stats(今天态恒 null;渲染层经 homeViewStats() 取数)
+      trend: null,     // report-trend(近14天条带+周对周;进页取一次不进轮询)
+      stallDismissed: false, // 停摆警示条会话内关闭
       bannerKey: '',
+      bannerComposeKey: '',
       bannerDismissed: ''
     };
   }
@@ -739,6 +754,15 @@
     const token = ++homeToken;    // 竞态 token:过期响应一律丢弃(D4)
     clearHomeTimers();            // 重入先清场(boot 重试/run-once 不串旧轮询)
     resetHomeState();
+    // 历史回放态还原:viewDate 序列化在 location.hash(#date=);切号走 location.reload(D4),
+    // reload 后按新账号全量重拉,earliestDate 边界在 trend 返回后再钳(homeFetchTrend)。
+    const hashDate = (location.hash.match(/date=(\d{4}-\d{2}-\d{2})/) || [])[1] || null;
+    homeViewDate = hashDate && hashDate < formatLocalDate(new Date()) ? hashDate : null;
+    homeStatsLastFetchMs = 0;
+    homeViewStatsFetchedFor = '';
+    homeTimelineFetchedFor = '';
+    homeByJobFetchedFor = '';
+    document.body.classList.toggle('is-history', Boolean(homeViewDate));
     wireHomeVisibilityResume();
     wireBrowserWindowToggle();
     wireHomeMoreMenu();
@@ -749,6 +773,7 @@
     wireHomeLiveModal();
     wireHomeBannerSlot();
     wireHomeTimelineResize();
+    wireHomeDateControls();
 
     // 首帧:骨架/空态(无 mock 数字;renderQuota 在 QUOTA 未就绪时保持「—」)
     paintRings();
@@ -758,19 +783,25 @@
     renderWorkplan();
     renderWorkline();
     renderRun();
+    renderHomeDateControls();
+    renderDayStrip();
+    renderTrendSummary();
 
     // BOSS 官方权益低频同步后台跑:不阻塞首屏;完成后刷新依赖额度的计划/统计/状态。
     syncHomeBossRightsInBackground(token);
 
-    // 首拍六路并发(runtime-state 单独拉取已废,自动寻源开关态用 agent-status.autoRun;
-    // 各取数函数自算 reportDate = formatLocalDate(new Date()),跨午夜轮询不粘住旧日期)
+    // 首拍并发(runtime-state 单独拉取已废,自动寻源开关态用 agent-status.autoRun;
+    // 各取数函数自算 reportDate = formatLocalDate(new Date()),跨午夜轮询不粘住旧日期;
+    // timeline/byjob 取 homeViewDate||今天;trend 进页一拍;viewStats 仅历史态自守卫)
     await Promise.allSettled([
       homeFetchPlan(token),
       homeFetchStats(token),
       homeFetchAgentStatus(token),
       homeFetchAccounts(token),
       homeFetchByJob(token),
-      homeFetchTimeline(token)
+      homeFetchTimeline(token),
+      homeFetchTrend(token),
+      homeFetchViewStats(token)
     ]);
     if (token !== homeToken) return;
 
@@ -816,25 +847,124 @@
 
   async function homeFetchStats(token) {
     const reportDate = formatLocalDate(new Date());
+    // L2 钉今天:QUOTA/liveModal/安全行/今日柱永远吃「今天」的 stats,历史回放态也不下线;
+    // 历史态在 30s 轮询里跳拍降频到 ~60s(切回今天/hydrate 重入时 homeStatsLastFetchMs 已清零)
+    if (homeViewDate && Date.now() - homeStatsLastFetchMs < 55000) return;
     try {
       const payload = await api(`/api/toc/report-stats?date=${encodeURIComponent(reportDate)}`);
       if (token !== homeToken) return;
+      homeStatsLastFetchMs = Date.now();
       HOME.stats = payload.stats || {};
       // QUOTA 单一真源:分子=账本口径 usedLedger(含低置信,与控停同源,D1),分母=target
       HOME.quota = {
         used: Math.max(0, Number(HOME.stats.usedLedger) || 0),
         cap: Math.max(0, Number(HOME.stats.target) || 0)
       };
-      renderQuota();
-      renderStats();
-      renderWorkline();   // waiting 行读 stats.waiting
-      renderWorkplan();   // #wpQuotaCap 只读 QUOTA.cap(同真源)
-      renderDistAll();    // 环心派生自 STATS/QUOTA
-      renderFreshness();
+      renderQuota();      // 历史态内部只写今天钉死位(liveModal/安全行)+今日柱,报表位走 viewStats
+      renderWorkplan();   // #wpQuotaCap 只读 QUOTA.cap(同真源,历史态标注「当前计划」)
+      if (!homeViewDate) {
+        renderStats();
+        renderWorkline();   // waiting 行读 stats.waiting
+        renderDistAll();    // 环心派生自 STATS/QUOTA
+        renderFreshness();
+      }
+      // 跨午夜(今天态):日界变更 → 重拉趋势整体左移;历史回放态钉住所选日不漂移
+      if (!homeViewDate && HOME.trend && HOME.trend.endDate && HOME.trend.endDate !== reportDate) {
+        homeFetchTrend(token);
+      }
+      renderHomeDateControls(); // 今天态跨午夜改写 h1 日期(哨兵纪律:不存今天字符串)
     } catch (error) {
       // 断网/失败:#fresh 保持 hidden/旧值,页面不炸,不上假数据(D10)
       if (token === homeToken) console.warn('[toc-api] home stats fetch failed', error);
     }
+  }
+
+  // 历史回放:该日 report-stats 单拍(后端历史日已强制 target/waiting/redDot=null,宁缺毋假,
+  // 前端无假可显)。同一 viewDate 只拉一次;失败清缓存键允许下次重试;切日在 setHomeViewDate 重置。
+  async function homeFetchViewStats(token) {
+    const vd = homeViewDate;
+    if (!vd || homeViewStatsFetchedFor === vd) return;
+    homeViewStatsFetchedFor = vd; // 先占坑:轮询 tick/并发拍短路(单飞)
+    try {
+      const payload = await api(`/api/toc/report-stats?date=${encodeURIComponent(vd)}`);
+      if (token !== homeToken || homeViewDate !== vd) return; // token+viewDate 双校验(D4 延伸,防快速连点串日)
+      HOME.viewStats = payload.stats || {};
+      renderQuota();      // 内环历史位(该日分子)在 renderQuota 单写手内
+      renderStats();
+      renderWorkline();
+      renderDistAll();
+      renderFreshness();
+      renderEmptyDayNote();
+    } catch (error) {
+      if (token === homeToken) {
+        if (homeViewDate === vd) homeViewStatsFetchedFor = '';
+        console.warn('[toc-api] home view stats fetch failed', error);
+      }
+    }
+  }
+
+  // A7 report-trend:近14天条带+周对周(进页取一次不进轮询;跨午夜由 stats 拍检测重拉;
+  // 历史回放态条带不重拉不切换——它回答跨日问题,保留全周形状作对照锚)。
+  async function homeFetchTrend(token) {
+    try {
+      const payload = await api('/api/toc/report-trend?days=14');
+      if (token !== homeToken) return;
+      HOME.trend = payload || null;
+      // 切号还原的历史日早于新账号最早流水日 → 钳到下界并提示(边界一律钳回,装机前空白不可达)
+      const earliest = HOME.trend?.earliestDate || null;
+      if (homeViewDate && earliest && homeViewDate < earliest) {
+        homeToast(`该账号最早记录从 ${earliest} 开始,已跳到最早一天`, 'on');
+        setHomeViewDate(earliest);
+        return;
+      }
+      renderDayStrip();
+      renderTrendSummary();
+      renderHomeDateControls(); // earliestDate 决定 ‹ 是否到底禁用
+      renderExpiredBanner();    // 停摆警示条在 trend 到位后组合注入
+    } catch (error) {
+      if (token === homeToken) console.warn('[toc-api] home trend fetch failed', error);
+    }
+  }
+
+  /* setHomeViewDate:查看日期唯一写入口(对抗评审裁决 datePicker spec)。
+     哨兵纪律:值=今天字符串 → 归 null(严禁存今天,防跨午夜粘旧日期);未来 → null;
+     早于 earliestDate → 钳到下界。切日=viewStats/timeline/byjob 三路 ?date= 单拍
+     (fetchedFor 键重置触发,轮询 tick 短路),历史 13 柱不重拉;回到今天恢复轮询消费。 */
+  function setHomeViewDate(value) {
+    const token = homeToken;
+    const today = formatLocalDate(new Date());
+    let v = value || null;
+    if (v === today || (v && v > today)) v = null;
+    const earliest = HOME?.trend?.earliestDate || null;
+    if (v && earliest && v < earliest) v = earliest;
+    if (v === homeViewDate) { renderHomeDateControls(); renderDayStrip(); return; }
+    homeViewDate = v;
+    homeViewStatsFetchedFor = '';
+    homeTimelineFetchedFor = '';
+    homeByJobFetchedFor = '';
+    HOME.viewStats = null;
+    HOME.timeline = null; // 骨架化:防「新日期标题配旧日期数据」窗口期
+    HOME.byjob = null;
+    document.body.classList.toggle('is-history', Boolean(v));
+    if (history.replaceState) {
+      history.replaceState(null, '', v ? `#date=${v}` : location.pathname.split('/').pop() + location.search);
+    }
+    renderHomeDateControls();
+    renderExpiredBanner();
+    renderDayStrip();
+    renderTrendSummary();
+    renderEmptyDayNote();
+    renderQuota();
+    renderStats();
+    renderWorkline();
+    renderAgentTimeline();
+    renderWorkplan();
+    renderDistAll();
+    renderFreshness();
+    if (v) homeFetchViewStats(token);
+    else homeFetchStats(token); // 回到今天立即补一拍(历史态跳拍阈值对 null 不生效)
+    homeFetchTimeline(token);
+    homeFetchByJob(token);
   }
 
   async function homeFetchAgentStatus(token) {
@@ -871,27 +1001,42 @@
     }
   }
 
+  // L3 VIEW 随 viewDate:今天=轮询照旧(每拍现算 reportDate);历史=切日单拍后停
+  // (fetchedFor 先占坑单飞,轮询 tick 短路;失败清键允许重试)。
   async function homeFetchTimeline(token) {
-    const reportDate = formatLocalDate(new Date());
+    const vd = homeViewDate;
+    if (vd && homeTimelineFetchedFor === vd) return;
+    if (vd) homeTimelineFetchedFor = vd;
+    const reportDate = vd || formatLocalDate(new Date());
     try {
       const payload = await api(`/api/toc/report-timeline?date=${encodeURIComponent(reportDate)}`);
-      if (token !== homeToken) return;
+      if (token !== homeToken || homeViewDate !== vd) return; // token+viewDate 双校验(D4 延伸)
       HOME.timeline = payload || null;
       renderAgentTimeline();
+      if (vd) renderEmptyDayNote();
     } catch (error) {
-      if (token === homeToken) console.warn('[toc-api] home timeline fetch failed', error);
+      if (token === homeToken) {
+        if (vd && homeViewDate === vd) homeTimelineFetchedFor = '';
+        console.warn('[toc-api] home timeline fetch failed', error);
+      }
     }
   }
 
   async function homeFetchByJob(token) {
-    const reportDate = formatLocalDate(new Date());
+    const vd = homeViewDate;
+    if (vd && homeByJobFetchedFor === vd) return;
+    if (vd) homeByJobFetchedFor = vd;
+    const reportDate = vd || formatLocalDate(new Date());
     try {
       const payload = await api(`/api/toc/report-byjob?date=${encodeURIComponent(reportDate)}`);
-      if (token !== homeToken) return;
+      if (token !== homeToken || homeViewDate !== vd) return;
       HOME.byjob = payload || null;
       renderDistAll();
     } catch (error) {
-      if (token === homeToken) console.warn('[toc-api] home byjob fetch failed', error);
+      if (token === homeToken) {
+        if (vd && homeViewDate === vd) homeByJobFetchedFor = '';
+        console.warn('[toc-api] home byjob fetch failed', error);
+      }
     }
   }
 
@@ -950,16 +1095,31 @@
       .sort((a, b) => a.start - b.start);
   }
 
+  /* view 层取数入口:报表区渲染函数(renderStats/renderDistAll 等)一律经此取数,禁止旁路——
+     今天=HOME.stats(L2 轮询);历史=HOME.viewStats(?date= 单拍,后端已收敛假分母/快照字段)。
+     控制面(renderRun/安全行/liveModal)不经此层,永远直读今天 HOME.stats/quota(控制与观察分离)。 */
+  function homeViewStats() {
+    return homeViewDate ? HOME?.viewStats : HOME?.stats;
+  }
+
   /* 活动环(参考稿三环几何 viewBox 220,r84/60/36 不改):纯展示派生只画弧。
-     中环(r60,查看详情权益)只在 BOSS 官方权益快照存在时展示;未同步时不上假分母。 */
+     中环(r60,查看详情权益)只在 BOSS 官方权益快照存在时展示;未同步时不上假分母。
+     历史回放态:外环=灰整环(已收官),中环/内环不画弧——官方权益快照是「现在」的值、
+     cap 无按日留痕,历史日画弧=假完成度(宁缺毋假);轨道保留撑住构图。 */
   function paintRings() {
     const host = $('#activityRings');
     if (!host || !HOME) return;
-    const rings = [
-      { r: 84, ratio: HOME.ring.time, c0: '#423eec', c1: '#6f6cf2' },
-      ...(HOME.ring.detail == null ? [] : [{ r: 60, ratio: HOME.ring.detail, c0: '#e8a900', c1: '#f5c542' }]),
-      { r: 36, ratio: HOME.ring.greet, c0: '#29bb54', c1: '#5dd07f' }
-    ];
+    const rings = homeViewDate
+      ? [
+        { r: 84, ratio: 1, c0: '#c9ced8', c1: '#dfe3ea' },
+        { r: 60, ratio: 0, c0: '#c9ced8', c1: '#dfe3ea' },
+        { r: 36, ratio: 0, c0: '#c9ced8', c1: '#dfe3ea' }
+      ]
+      : [
+        { r: 84, ratio: HOME.ring.time, c0: '#423eec', c1: '#6f6cf2' },
+        ...(HOME.ring.detail == null ? [] : [{ r: 60, ratio: HOME.ring.detail, c0: '#e8a900', c1: '#f5c542' }]),
+        { r: 36, ratio: HOME.ring.greet, c0: '#29bb54', c1: '#5dd07f' }
+      ];
     let defs = '';
     let svg = '';
     rings.forEach((g, i) => {
@@ -1021,21 +1181,35 @@
     const cap = Math.max(0, Number(quota.cap) || 0);
     const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 0;
     const officialTarget = HOME?.stats?.targetSource === 'boss';
-    setText('#quotaLabelText', '自动打招呼');
+    setText('#quotaLabelText', homeViewDate ? '该日打招呼' : '自动打招呼');
     setText('#wpQuotaSourceTag', officialTarget ? 'BOSS 官方总量 · 低频同步' : '计划目标 · 待同步');
     setText('#liveQuotaCapLabel', officialTarget ? 'BOSS 官方总量' : '计划目标');
     const ringGreetVal = $('#ringGreetVal');
     if (ringGreetVal) {
-      ringGreetVal.innerHTML = cap > 0
-        ? `${pct}%<span class="denom">${used}/${cap}</span>`
-        : `${used}<span class="denom">今日无打招呼目标</span>`;
+      if (homeViewDate) {
+        // 历史态:只显该日分子(viewStats.usedLedger 账本口径),不画弧不显分母——
+        // cap 无按日留痕,现编分母会冤枉「说好30只打21」(后端历史日 target 已强制 null);
+        // liveModal foot/安全行不走此分支,继续吃今天的 used/cap(L2 钉今天)。
+        const vs = HOME?.viewStats;
+        ringGreetVal.innerHTML = vs ? String(Math.max(0, Number(vs.usedLedger) || 0)) : '—';
+      } else {
+        ringGreetVal.innerHTML = cap > 0
+          ? `${pct}%<span class="denom">${used}/${cap}</span>`
+          : `${used}<span class="denom">今日无打招呼目标</span>`;
+      }
     }
     if ($('#liveQuotaUsed')) $('#liveQuotaUsed').textContent = String(used);
     if ($('#liveQuotaCap')) $('#liveQuotaCap').textContent = cap > 0 ? String(cap) : '—';
     const block = $('#quotaBlock');
     if (block) {
-      block.setAttribute('aria-valuenow', String(used));
-      block.setAttribute('aria-valuemax', String(cap));
+      if (homeViewDate) {
+        const vs = HOME?.viewStats;
+        block.setAttribute('aria-valuenow', String(vs ? Math.max(0, Number(vs.usedLedger) || 0) : 0));
+        block.removeAttribute('aria-valuemax');
+      } else {
+        block.setAttribute('aria-valuenow', String(used));
+        block.setAttribute('aria-valuemax', String(cap));
+      }
     }
     const full = cap > 0 && used >= cap;
     const warn = cap > 0 && !full && pct > 80;
@@ -1064,6 +1238,7 @@
         link.remove();
       }
     }
+    renderDayStrip(); // 今日柱与 QUOTA 同源实时长高(零额外请求,防今日柱冻结 vs 配额环同屏撕裂)
   }
 
   /* renderStats:有效结果环(服务端互斥分桶,前端不去重不重算)+ 4 指标卡。
@@ -1083,7 +1258,8 @@
   }
 
   function renderOfficialViewQuota() {
-    const quota = homeOfficialViewQuota();
+    // 历史态强制隐藏:官方权益快照是「现在」的值,冒充历史日=假数据(对抗评审裁决,宁缺毋假)
+    const quota = homeViewDate ? null : homeOfficialViewQuota();
     const block = $('#detailQuotaBlock');
     const val = $('#ringDetailVal');
     if (!quota) {
@@ -1105,7 +1281,8 @@
 
   function renderStats() {
     renderOfficialViewQuota();
-    const stats = HOME?.stats;
+    const hist = Boolean(homeViewDate);
+    const stats = homeViewStats(); // 今天=HOME.stats;历史=HOME.viewStats(?date= 单拍)
     const loading = stats == null;
     const donutHost = $('#effectiveDonut');
     const legendHost = $('#effectiveLegend');
@@ -1113,12 +1290,12 @@
       if (loading) {
         donutHost.innerHTML = '<span class="skeleton" style="display:block;width:100%;height:100%;border-radius:50%"></span>';
       } else {
-        // 不变量已服务端保证:resumeBucket+phoneBucket+wechatBucket === dedupPeople
+        // 不变量已服务端保证:resumeBucket+phoneBucket+wechatBucket === dedupPeople(历史日同口径零改造)
         const segs = HOME_DONUT_CATS
           .map((c) => ({ c0: c.c0, c1: c.c1, n: Number(stats[c.key] || 0) }))
           .filter((s) => s.n > 0);
         const dedup = Number(stats.dedupPeople || 0);
-        donutHost.innerHTML = donutSvg(segs, String(dedup), dedup > 0 ? ['有效结果', '(去重)'] : ['今天暂无', '']);
+        donutHost.innerHTML = donutSvg(segs, String(dedup), dedup > 0 ? ['有效结果', '(去重)'] : [hist ? '当日无' : '今天暂无', '']);
       }
     }
     if (legendHost) {
@@ -1131,30 +1308,53 @@
       }).join('');
     }
 
-    // 4 指标卡。mmDetail 优先展示 BOSS 官方查看权益 used/total;无权益快照时回退本地 detailRead。
+    // 4 指标卡。今天:mmDetail 优先 BOSS 官方查看权益 used/total,无快照回退本地 detailRead;
     // mmRechat 已读/未读 sub ❌ 不渲染(P2 readStatus 落库后再开)。
-    const quotaUsed = HOME?.quota ? Number(HOME.quota.used) : null; // 跨源只读 QUOTA(mmDetail 发送/详情)
+    // 历史(对抗评审裁决 historyMode):mmDetail 回退本地流水口径(官方快照是「现在」,冒充当日=假数据);
+    // mmRedDot 整卡换「候选人消息·当日回复我」(红点源是可变快照,重观测即漂移,历史值单调衰减不可信,
+    // 后端历史日 redDot 已=null;responded 是 A1 流水口径,2×2 网格不塌且对账真有用)。
+    const quotaUsed = hist
+      ? (stats ? Number(stats.usedLedger || 0) : null)   // 历史:该日账本分子(发送/详情同日口径)
+      : (HOME?.quota ? Number(HOME.quota.used) : null);  // 今天:跨源只读 QUOTA(mmDetail 发送/详情)
     const cardsRead = Number(stats?.cardsRead || 0);
     const detailRead = Number(stats?.detailRead || 0);
-    const viewQuota = homeOfficialViewQuota();
+    const viewQuota = hist ? null : homeOfficialViewQuota();
     const redDot = Number(stats?.redDot || 0);
+    const responded = Number(stats?.responded || 0);
     const rechatSent = Number(stats?.rechatSent || 0);
-    const mm = [
-      { card: '#mmSeen', val: '#mmSeenVal', sub: '#mmSeenSub', zero: !cardsRead,
+    const mm = hist ? [
+      { card: '#mmSeen', val: '#mmSeenVal', sub: '#mmSeenSub', label: '列表浏览', zero: !cardsRead,
+        build: () => approx(cardsRead), zeroVal: '0',
+        subOk: () => `进详情 ${approx(detailRead)} · 详情率 ${pctOf(detailRead, cardsRead)}`,
+        subZero: '当天没有浏览记录' },
+      { card: '#mmDetail', val: '#mmDetailVal', sub: '#mmDetailSub', label: '详情查看', zero: !detailRead,
+        build: () => approx(detailRead), zeroVal: '0',
+        subOk: () => `本地流水口径 · 发送/详情 ${quotaUsed == null ? '—' : pctOf(quotaUsed, detailRead)}`,
+        subZero: '当天没有详情查看' },
+      { card: '#mmRedDot', val: '#mmRedDotVal', sub: '#mmRedDotSub', label: '候选人消息', zero: !responded,
+        build: () => approx(responded), zeroVal: '0',
+        subOk: () => '当日回复我的人 · 按消息到达日',
+        subZero: '当天没有候选人回复' },
+      { card: '#mmRechat', val: '#mmRechatVal', sub: '#mmRechatSub', label: '复聊', zero: !rechatSent,
+        build: () => approx(rechatSent), zeroVal: '0',
+        subOk: () => '', // readStatus 未持久化,历史日同样不渲染拆解(禁止上假数据)
+        subZero: '当天没有复聊跟进' }
+    ] : [
+      { card: '#mmSeen', val: '#mmSeenVal', sub: '#mmSeenSub', label: '列表浏览', zero: !cardsRead,
         build: () => approx(cardsRead), zeroVal: '0',
         subOk: () => `进详情 ${approx(detailRead)} · 详情率 ${pctOf(detailRead, cardsRead)}`,
         subZero: '开工后这里会动起来' },
-      { card: '#mmDetail', val: '#mmDetailVal', sub: '#mmDetailSub', zero: viewQuota ? viewQuota.used <= 0 : !detailRead,
+      { card: '#mmDetail', val: '#mmDetailVal', sub: '#mmDetailSub', label: '详情权益', zero: viewQuota ? viewQuota.used <= 0 : !detailRead,
         build: () => viewQuota ? `${viewQuota.used}<span class="denom">/${viewQuota.total}</span>` : approx(detailRead),
         zeroVal: viewQuota ? `0<span class="denom">/${viewQuota.total}</span>` : '0',
         subOk: () => `发送/详情 ${quotaUsed == null ? '—' : pctOf(quotaUsed, viewQuota ? viewQuota.used : detailRead)}`,
         subZero: viewQuota ? '今天还未消耗查看权益' : '今天还没看过详情' },
-      { card: '#mmRedDot', val: '#mmRedDotVal', sub: '#mmRedDotSub', zero: !redDot,
+      { card: '#mmRedDot', val: '#mmRedDotVal', sub: '#mmRedDotSub', label: '消红点', zero: !redDot,
         build: () => approx(redDot), zeroVal: '0',
         // 拆解容忍两侧之和 < 总数(both/unknown 归不进两侧,契约 A1)
         subOk: () => `我主动 ${approx(Number(stats.redDotMine || 0))} / 候选人 ${approx(Number(stats.redDotCand || 0))}`,
         subZero: '今天没有新消息要回' },
-      { card: '#mmRechat', val: '#mmRechatVal', sub: '#mmRechatSub', zero: !rechatSent,
+      { card: '#mmRechat', val: '#mmRechatVal', sub: '#mmRechatSub', label: '复聊', zero: !rechatSent,
         build: () => approx(rechatSent), zeroVal: '0',
         subOk: () => '', // 已读/未读拆解 ❌(readStatus 未持久化,P2)—— 整块不渲染,禁止上假数据
         subZero: '今天没有需要跟进的老朋友' }
@@ -1162,6 +1362,19 @@
     mm.forEach((c) => {
       const card = $(c.card), val = $(c.val), sub = $(c.sub);
       if (!card || !val || !sub) return;
+      const labelEl = card.querySelector('.mm-label');
+      if (labelEl) labelEl.textContent = c.label;
+      // 历史态摘 href:日志页暂不支持按日回看,点卡跳进「今天」的日志=下钻断层(logs ?date= 另立待办)
+      if (hist) {
+        if (card.hasAttribute('href')) card.dataset.href = card.getAttribute('href');
+        card.removeAttribute('href');
+        card.setAttribute('aria-disabled', 'true');
+        card.title = '日志页暂不支持按日回看';
+      } else if (card.dataset.href) {
+        card.setAttribute('href', card.dataset.href);
+        card.removeAttribute('aria-disabled');
+        card.removeAttribute('title');
+      }
       if (loading) {
         card.classList.remove('is-zero');
         val.innerHTML = '<span class="skeleton skeleton-line w-40" style="height:18px"></span>';
@@ -1179,6 +1392,16 @@
   function renderWorkline() {
     if (!HOME) return;
     const val = $('#ringTimeVal');
+    // 历史态:外环口径=本地时钟对「今日」窗口,历史日无意义 → 「已收官」+灰整环(paintRings 分支);
+    // waiting=「此刻」快照语义(历史日后端已 null)→ 隐藏;60s workline 轮询 tick 到这里也即刻返回
+    if (homeViewDate) {
+      if (val) val.textContent = '已收官';
+      HOME.ring.time = 0;
+      paintRings();
+      const wlHist = $('#waitingLine');
+      if (wlHist) wlHist.hidden = true;
+      return;
+    }
     const wins = homeTodayWorkWindows();
     let pct = 0;
     if (!wins.length) {
@@ -1231,9 +1454,13 @@
     }
     const hourCounts = new Map();
     const hoursSet = new Set();
-    homeTodayWorkWindows().forEach((w) => {
-      for (let h = Math.floor(w.start / 60); h < Math.ceil(w.end / 60); h += 1) hoursSet.add(h);
-    });
+    // 历史态:行集只取「有事件的小时」——把今天的排班空行画进历史日=张冠李戴(对抗评审裁决);
+    // 今天:计划窗口 ∪ 事件小时(未开工的排班行也画出来,表达「接下来还要干」)
+    if (!homeViewDate) {
+      homeTodayWorkWindows().forEach((w) => {
+        for (let h = Math.floor(w.start / 60); h < Math.ceil(w.end / 60); h += 1) hoursSet.add(h);
+      });
+    }
     (HOME.timeline.hours || []).forEach((row) => {
       const hour = Number(row.hour);
       if (!Number.isInteger(hour)) return;
@@ -1243,7 +1470,9 @@
     });
     const hours = [...hoursSet].sort((a, b) => a - b);
     if (!hours.length) {
-      rows.innerHTML = '<p class="meta-line" style="margin:0">今天还没有可展示的动作;开工后这里会按小时点亮。</p>';
+      rows.innerHTML = homeViewDate
+        ? '<p class="meta-line" style="margin:0">这一天没有任何活动记录。</p>'
+        : '<p class="meta-line" style="margin:0">今天还没有可展示的动作;开工后这里会按小时点亮。</p>';
       return;
     }
     const width = rows.clientWidth || rows.getBoundingClientRect().width || 0;
@@ -1345,6 +1574,22 @@
         ? items.map((j, i) => `<div class="pri-row"><span class="pri-grip" aria-hidden="true">⋮⋮</span><span class="pri-idx">${i + 1}</span><span class="pri-name">${html(j.name)}</span><span class="pri-goal">目标 <b>${j.goal}</b>/日</span></div>`).join('')
         : (HOME.plan == null ? '' : '<p class="meta-line" style="margin:0">还没配置岗位分配,去「寻源计划」里设置。</p>');
     }
+    // 历史态冻结标注:计划无历史版本留痕(plan_slots 仅当前值),隐藏会塌 380px 右栏破坏网格
+    // → 冻结(body.is-history CSS 降透明)+标注既保布局又不撒谎;「修改」链接保持可点
+    const wpTitle = $('.workplan-card .wp-title');
+    if (wpTitle) {
+      let frozenTag = wpTitle.querySelector('.wp-frozen-tag');
+      if (homeViewDate) {
+        if (!frozenTag) {
+          frozenTag = document.createElement('span');
+          frozenTag.className = 'wp-frozen-tag';
+          frozenTag.textContent = '当前计划 · 非当日计划';
+          wpTitle.appendChild(frozenTag);
+        }
+      } else if (frozenTag) {
+        frozenTag.remove();
+      }
+    }
   }
 
   /* renderDistAll:三视角分布(report-byjob 账本口径 group-by)。
@@ -1381,10 +1626,14 @@
   }
   function renderDistAll() {
     if (!HOME) return;
-    const stats = HOME.stats;
+    const stats = homeViewStats(); // 今天=HOME.stats;历史=viewStats(该日)
     const detailRead = stats ? Number(stats.detailRead || 0) : null;
     const dedupPeople = stats ? Number(stats.dedupPeople || 0) : null;
-    const quotaUsed = HOME.quota ? Number(HOME.quota.used) : null;
+    // 环心防双数(B3-3):今天=HOME.quota.used;历史=该日 viewStats.usedLedger(显式改道——
+    // QUOTA 钉今天,不改道会出现「今天的环心配历史的分布环」)
+    const quotaUsed = homeViewDate
+      ? (stats ? Number(stats.usedLedger || 0) : null)
+      : (HOME.quota ? Number(HOME.quota.used) : null);
     // detailRead 为近似口径 → 环心也带「约」;usedLedger/dedupPeople 精确不带约(D10)
     renderDist('distView', 'distViewLegend', 'details', detailRead == null ? '—' : (detailRead > 0 ? `约${detailRead}` : '0'), '总查看详情');
     renderDist('distGreet', 'distGreetLegend', 'greets', quotaUsed == null ? '—' : String(quotaUsed), '总打招呼');
@@ -1396,6 +1645,13 @@
   function renderFreshness() {
     const el = $('#fresh');
     if (!el) return;
+    // 历史态:数据不再更新,「更新时间」是谎言 → 静态「已收官」;措辞禁用「当日终态」
+    // (红点漂移/回复回填/删岗级联三事实使终态承诺为假,对抗评审裁决)
+    if (homeViewDate) {
+      el.hidden = false;
+      el.textContent = '已收官 · 按当前库内数据重算';
+      return;
+    }
     const generatedAt = HOME?.stats?.generatedAt;
     if (!generatedAt) return;
     const d = new Date(generatedAt);
@@ -1403,6 +1659,194 @@
     const p = (n) => String(n).padStart(2, '0');
     el.hidden = false;
     el.textContent = `更新时间:${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  }
+
+  // ── 日期 scope + 近14天条带(对抗评审裁决「日期选择+趋势」)────────────────
+
+  /* renderHomeDateControls:h1/#homeSub/#dayLabel/箭头禁用态/回到今天 chip 的单一写手。
+     左侧导航与 titlebar 的「今日战报」不动(入口名≠状态名)。 */
+  const HOME_WEEK_CN = ['日', '一', '二', '三', '四', '五', '六'];
+  function renderHomeDateControls() {
+    const h1 = $('#pageTitle');
+    const label = $('#dayLabel');
+    if (!h1 && !label) return; // 非本页
+    const hist = Boolean(homeViewDate);
+    const now = new Date();
+    const d = hist ? new Date(`${homeViewDate}T00:00:00`) : now;
+    if (h1) h1.textContent = hist ? `${d.getMonth() + 1}月${d.getDate()}日战报` : '今日战报';
+    const sub = $('#homeSub');
+    if (sub) {
+      if (hist) {
+        const daysAgo = Math.round((now - d) / 86400000);
+        sub.textContent = `周${HOME_WEEK_CN[d.getDay()]} · ${daysAgo}天前 · 已收官`; // 完成时态,问候语只今天显示
+      } else {
+        const nowText = now.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
+        sub.textContent = `${nowText} · 早上好，${homeNickname || '本机用户'}`;
+      }
+    }
+    if (label) label.textContent = hist ? `${d.getMonth() + 1}月${d.getDate()}日` : '今天';
+    const prev = $('#dayPrev');
+    const next = $('#dayNext');
+    const back = $('#backToday');
+    const earliest = HOME?.trend?.earliestDate || null;
+    // 下界=最早流水日(trend 未返回/该账号无任何流水 → ‹ 禁用;装机前空白≠停摆,不可达)
+    if (prev) prev.disabled = !earliest || formatLocalDate(d) <= earliest;
+    if (next) next.disabled = !hist; // 上界=今天,未来日不可达
+    if (back) back.hidden = !hist;
+  }
+
+  /* renderDayStrip:近14天完成度条带(趋势收窄为「日柱+一句话」,不做折线 BI——
+     日量 15-30 的样本下日级比率全是噪声;柱=usedLedger 账本口径与内环/控停同源;
+     greeted 只进 tooltip 对账,禁止前端自算)。今日柱改读 QUOTA.used 同源实时长高;
+     0 柱分级:历史工作日 0=红警(停摆证据)/休息日 0=灰短柱(targetByDow 按当前设置近似);
+     最早流水日之前留白不画假 0 柱;条带兼任日期导航主入口(点柱=回放那天)。 */
+  function renderDayStrip() {
+    const host = $('#dayStrip');
+    if (!host || !HOME) return;
+    const trend = HOME.trend;
+    if (!trend || !Array.isArray(trend.rows)) {
+      host.innerHTML = '<span class="skeleton skeleton-line" style="height:44px;grid-column:1/-1"></span>';
+      return;
+    }
+    const earliest = trend.earliestDate || null;
+    if (!earliest) {
+      // 装机首日/该账号无任何流水:显式空态,结论句由 renderTrendSummary 同步隐藏
+      host.innerHTML = '<p class="meta-line" style="margin:0;grid-column:1/-1">开始工作后,这里会按天记录完成情况</p>';
+      return;
+    }
+    const endDate = trend.endDate;
+    const quotaUsed = HOME.quota ? Math.max(0, Number(HOME.quota.used) || 0) : null;
+    const valueOf = (r) => ((r.date === endDate && quotaUsed != null) ? quotaUsed : Math.max(0, Number(r.usedLedger) || 0));
+    const maxUsed = trend.rows.reduce((m, r) => Math.max(m, valueOf(r)), 1);
+    host.innerHTML = trend.rows.map((r) => {
+      const d = new Date(`${r.date}T00:00:00`);
+      const md = `${d.getMonth() + 1}/${d.getDate()}`;
+      if (r.date < earliest) {
+        return `<div class="dsb-col is-void" aria-hidden="true"><span class="dsb-track"></span><span class="dsb-tick">${md}</span></div>`;
+      }
+      const isToday = r.date === endDate;
+      const used = valueOf(r);
+      const plannedCap = Number((trend.targetByDow || [])[r.dow] || 0);
+      const sel = homeViewDate === r.date;
+      const warn = !isToday && plannedCap > 0 && used === 0; // 今天一天没过完不警
+      const rest = plannedCap === 0 && used === 0;           // 休息日手动跑了照画正常柱
+      const barH = Math.max(2, Math.round((used / maxUsed) * 44));
+      const greeted = Math.max(0, Number(r.greeted) || 0);
+      const leads = Math.max(0, Number(r.leads) || 0);
+      const replies = Math.max(0, Number(r.replies) || 0);
+      const tip = `${d.getMonth() + 1}月${d.getDate()}日 周${HOME_WEEK_CN[d.getDay()]}\n`
+        + `打招呼 ${used}(账本口径)· BOSS 扣费口径 ${greeted > 0 ? `约${greeted}` : greeted}\n`
+        + `有效线索 ${leads} · 当日收到回复 ${replies > 0 ? `约${replies}` : replies}\n`
+        + (plannedCap > 0 ? `计划 ${plannedCap}(按当前设置)` : '休息日(按当前计划近似)')
+        + (warn ? '\n⚠ 计划工作日,但一个招呼都没打' : '')
+        + (isToday ? '\n进行中 · 点其他柱可回看那天' : '\n点击回看这天的战报');
+      const cls = `dsb-col${isToday ? ' is-today' : ''}${sel ? ' is-selected' : ''}${warn ? ' is-zero-warn' : ''}${rest ? ' is-rest' : ''}`;
+      return `<div class="${cls}" role="option" tabindex="0" data-date="${r.date}" data-tip="${html(tip)}" aria-selected="${sel}" aria-label="${d.getMonth() + 1}月${d.getDate()}日,打招呼 ${used}">`
+        + `<span class="dsb-track"><span class="dsb-bar" style="height:${barH}px"></span></span>`
+        + `<span class="dsb-tick">${isToday ? '今天' : md}</span></div>`;
+    }).join('');
+  }
+
+  /* renderTrendSummary:周对周一句话结论(滚动近7 vs 前7,不用自然周防周中被按周核对打脸;
+     转化=cohort 按打招呼日归因、随后续回复回填上涨,与 tooltip「当日收到回复」到达日口径
+     显式命名区分防两数打架;不足两周降级,无流水隐藏)。 */
+  function renderTrendSummary() {
+    const el = $('#trendLine');
+    if (!el || !HOME) return;
+    const trend = HOME.trend;
+    if (!trend || !trend.summary || !trend.earliestDate) {
+      el.hidden = true;
+      el.innerHTML = '';
+      return;
+    }
+    const s = trend.summary;
+    if (!s.sufficient) {
+      const total = (trend.rows || []).reduce((n, r) => n + (Number(r.leads) || 0), 0);
+      el.hidden = false;
+      el.innerHTML = `近 ${trend.days} 天共收 <b>${total}</b> 份线索(数据不足两周,暂无对比)`;
+      return;
+    }
+    const last7 = s.last7 || {};
+    const prev7 = s.prev7 || {};
+    const leadDiff = (Number(last7.leads) || 0) - (Number(prev7.leads) || 0);
+    let text = `近7天收 <b>${Number(last7.leads) || 0}</b> 份线索,`
+      + (leadDiff === 0 ? '与前7天持平' : leadDiff > 0 ? `比前7天多 <b>${leadDiff}</b> 份` : `比前7天少 <b>${-leadDiff}</b> 份`);
+    if (last7.convRate != null && prev7.convRate != null) {
+      const dp = last7.convRate - prev7.convRate;
+      text += `;招呼→回复转化 <b>${last7.convRate}%</b>,`
+        + (Math.abs(dp) < 2 ? '与前7天持平' : dp > 0 ? `比前7天高 ${dp} 个百分点` : `比前7天低 ${-dp} 个百分点`);
+    }
+    el.hidden = false;
+    el.innerHTML = `${text}。`;
+  }
+
+  /* renderEmptyDayNote:空历史日显式空态——该日全零且时间线无事件(全零卡片阵含糊:没干活还是数据丢了?
+     earliestDate 下界保证可达零日=真无活动日=停摆证据);卡片仍渲染零值不塌布局。 */
+  function renderEmptyDayNote() {
+    const host = $('#emptyDayNote');
+    if (!host) return;
+    if (!homeViewDate || !HOME?.viewStats || HOME.timeline == null) {
+      host.innerHTML = '';
+      return;
+    }
+    const s = HOME.viewStats;
+    const allZero = ['usedLedger', 'dedupPeople', 'cardsRead', 'detailRead', 'responded', 'rechatSent', 'resumes']
+      .every((k) => !Number(s[k] || 0));
+    const noEvents = !(HOME.timeline.hours || []).length;
+    if (!allZero || !noEvents) {
+      host.innerHTML = '';
+      return;
+    }
+    const d = new Date(`${homeViewDate}T00:00:00`);
+    host.innerHTML = '<div class="empty-day-note" role="status">'
+      + '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;flex-shrink:0"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>'
+      + `${d.getMonth() + 1}月${d.getDate()}日(周${HOME_WEEK_CN[d.getDay()]})没有任何活动记录 · 可能原因:当天未开机 / 已暂停 / 非计划工作日</div>`;
+  }
+
+  /* wireHomeDateControls:箭头/回到今天/点柱/Esc 一次性接线(idempotent)。 */
+  function wireHomeDateControls() {
+    const prev = $('#dayPrev');
+    if (!prev || prev.dataset.tocWired) return;
+    prev.dataset.tocWired = '1';
+    prev.addEventListener('click', () => {
+      const cur = homeViewDate || formatLocalDate(new Date());
+      const d = new Date(`${cur}T00:00:00`);
+      d.setDate(d.getDate() - 1);
+      setHomeViewDate(formatLocalDate(d));
+    });
+    const next = $('#dayNext');
+    if (next) next.addEventListener('click', () => {
+      if (!homeViewDate) return;
+      const d = new Date(`${homeViewDate}T00:00:00`);
+      d.setDate(d.getDate() + 1);
+      setHomeViewDate(formatLocalDate(d)); // =今天时 setHomeViewDate 自动归 null(哨兵纪律)
+    });
+    const back = $('#backToday');
+    if (back) back.addEventListener('click', () => setHomeViewDate(null));
+    const strip = $('#dayStrip');
+    if (strip) {
+      const onPick = (event) => {
+        const col = event.target.closest('.dsb-col');
+        if (!col || col.classList.contains('is-void') || !col.dataset.date) return;
+        const dateStr = col.dataset.date;
+        setHomeViewDate(dateStr === homeViewDate ? null : dateStr); // 点今日柱/再点选中柱=回到今天
+      };
+      strip.addEventListener('click', onPick);
+      strip.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onPick(event);
+        }
+      });
+    }
+    // Esc=回到今天:仅历史态生效;有 modal 打开先让 modal 吃掉;焦点在输入框不拦截
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || page !== 'report' || !homeViewDate) return;
+      if (document.querySelector('.modal-overlay:not([hidden])')) return;
+      const t = event.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      setHomeViewDate(null);
+    });
   }
 
   // ── Agent 五态(单笔推导 + 单笔写入)────────────────────────────────────
@@ -1537,37 +1981,68 @@
     }
   }
 
-  /* 过期 banner:agent-status(state=attention 且 reason∈{boss_login_required,boss_auth_blocked})
-     → 注入 #bannerSlot。「重新登录」接现有扫码/新增账号向导入口;同因只注入一次,手动关闭后本次会话不再弹。 */
+  /* #bannerSlot 统一组合写手(优先级从上到下:过期/验证 > 历史提示 > 停摆警示):
+     ① 过期条:agent-status(attention 且 reason∈{boss_login_required,boss_auth_blocked}),
+        「重新登录」接扫码/账号向导;手动关闭后本次会话不再弹(bannerDismissed)。
+     ② 历史提示条:历史回放态常驻;措辞「按当前库内数据重算」而非「当日终态」
+        (红点漂移/回复回填/删岗级联三事实使终态承诺为假)。
+     ③ 停摆警示条:近14天「计划工作日但 0 招呼」→ 把肉眼扫描升级为主动提示(仅今天态,可关;
+        这是「下次打开必然发现」的事后审计,不冒领「当天停摆告警」——那是独立待办)。
+     组合键防抖:同一组合不重写 slot(agent-status 5s 轮询进来不闪)。 */
   function renderExpiredBanner() {
     const slot = $('#bannerSlot');
     if (!slot || !HOME) return;
     const agent = HOME.agent;
-    const show = agent && agent.state === 'attention'
-      && ['boss_login_required', 'boss_auth_blocked'].includes(agent.reason);
-    if (!show) {
-      if (HOME.bannerKey) {
-        HOME.bannerKey = '';
-        slot.innerHTML = '';
-      }
-      return;
+    const expiredShow = Boolean(agent && agent.state === 'attention'
+      && ['boss_login_required', 'boss_auth_blocked'].includes(agent.reason)
+      && HOME.bannerDismissed !== agent.reason);
+    HOME.bannerKey = expiredShow ? agent.reason : '';
+    const trend = HOME.trend;
+    const stalls = (!homeViewDate && !HOME.stallDismissed && trend)
+      ? (trend.rows || []).filter((r) => r.date !== trend.endDate
+        && Number((trend.targetByDow || [])[r.dow] || 0) > 0
+        && !Number(r.usedLedger || 0)
+        && (!trend.earliestDate || r.date >= trend.earliestDate))
+      : [];
+    const composeKey = `${HOME.bannerKey}|${homeViewDate || ''}|${stalls.map((r) => r.date).join(',')}`;
+    if (HOME.bannerComposeKey === composeKey) return;
+    HOME.bannerComposeKey = composeKey;
+    const closeBtn = '<button class="btn btn-sm btn-ghost btn-icon" type="button" aria-label="关闭提示" data-dismiss-banner><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>';
+    const warnIcon = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
+    let out = '';
+    if (expiredShow) {
+      const isLogin = agent.reason === 'boss_login_required';
+      const title = isLogin ? 'BOSS 登录过期了' : 'BOSS 需要安全验证';
+      const body = isLogin
+        ? '自动打招呼先暂停了。重新扫码登录后,助手会自动接着帮你跑。'
+        : '自动打招呼先暂停了。到 BOSS 页面完成验证后,助手会自动接着帮你跑。';
+      const actionBtn = isLogin
+        ? '<button class="btn btn-sm btn-secondary" type="button" data-banner-relogin>重新登录</button>'
+        : '<button class="btn btn-sm btn-secondary" type="button" data-banner-show-browser>带我去处理</button>';
+      out += '<div class="banner banner-warn" role="status" data-kind="expired" style="margin:0 var(--space-8) var(--space-4)">'
+        + warnIcon
+        + `<div class="banner-body"><div class="banner-title">${title}</div><span class="text-sm text-2">${body}</span></div>`
+        + `<div class="banner-actions">${actionBtn}${closeBtn}</div></div>`;
     }
-    if (HOME.bannerKey === agent.reason || HOME.bannerDismissed === agent.reason) return;
-    HOME.bannerKey = agent.reason;
-    const isLogin = agent.reason === 'boss_login_required';
-    const title = isLogin ? 'BOSS 登录过期了' : 'BOSS 需要安全验证';
-    const body = isLogin
-      ? '自动打招呼先暂停了。重新扫码登录后,助手会自动接着帮你跑。'
-      : '自动打招呼先暂停了。到 BOSS 页面完成验证后,助手会自动接着帮你跑。';
-    const actionBtn = isLogin
-      ? '<button class="btn btn-sm btn-secondary" type="button" data-banner-relogin>重新登录</button>'
-      : '<button class="btn btn-sm btn-secondary" type="button" data-banner-show-browser>带我去处理</button>';
-    slot.innerHTML = `<div class="banner banner-warn" role="status" style="margin:0 var(--space-8) var(--space-4)">`
-      + '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>'
-      + `<div class="banner-body"><div class="banner-title">${title}</div><span class="text-sm text-2">${body}</span></div>`
-      + `<div class="banner-actions">${actionBtn}`
-      + '<button class="btn btn-sm btn-ghost btn-icon" type="button" aria-label="关闭提示" data-dismiss-banner><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>'
-      + '</div></div>';
+    if (homeViewDate) {
+      const d = new Date(`${homeViewDate}T00:00:00`);
+      const daysAgo = Math.round((new Date() - d) / 86400000);
+      out += '<div class="banner banner-info" role="status" data-kind="history" style="margin:0 var(--space-8) var(--space-4)">'
+        + '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>'
+        + `<div class="banner-body"><span class="text-sm">正在查看 <b>${d.getMonth() + 1}月${d.getDate()}日(${daysAgo}天前)</b>的战报 · 按当前库内数据重算</span></div>`
+        + '<div class="banner-actions"><button class="btn btn-sm btn-secondary" type="button" data-back-today>回到今天</button></div></div>';
+    } else if (stalls.length) {
+      const names = stalls.map((r) => {
+        const sd = new Date(`${r.date}T00:00:00`);
+        return `${sd.getMonth() + 1}月${sd.getDate()}日`;
+      }).join('、');
+      out += '<div class="banner banner-warn" role="status" data-kind="stall" style="margin:0 var(--space-8) var(--space-4)">'
+        + warnIcon
+        + `<div class="banner-body"><div class="banner-title">${html(names)} 是计划工作日,但一个招呼都没打</div>`
+        + '<span class="text-sm text-2">点下方条带对应的红色柱子,回看那天到底发生了什么。</span></div>'
+        + `<div class="banner-actions">${closeBtn}</div></div>`;
+    }
+    slot.innerHTML = out;
   }
 
   function wireHomeBannerSlot() {
@@ -1587,12 +2062,25 @@
           .catch((error) => homeToast(error?.publicMessage || '浏览器未打开或暂不可控', 'off'));
         return;
       }
+      if (event.target.closest('[data-back-today]')) {
+        event.preventDefault();
+        setHomeViewDate(null);
+        return;
+      }
       if (event.target.closest('[data-dismiss-banner]')) {
+        // 按条关闭(过期条/停摆条各自记忆,历史提示条无关闭钮只有「回到今天」)
+        const bannerEl = event.target.closest('.banner');
         if (HOME) {
-          HOME.bannerDismissed = HOME.bannerKey;
-          HOME.bannerKey = '';
+          if (bannerEl?.dataset.kind === 'stall') {
+            HOME.stallDismissed = true;
+          } else {
+            HOME.bannerDismissed = HOME.bannerKey;
+            HOME.bannerKey = '';
+          }
+          HOME.bannerComposeKey = '';
         }
-        slot.innerHTML = '';
+        if (bannerEl) bannerEl.remove();
+        else slot.innerHTML = '';
       }
     });
   }
@@ -4236,8 +4724,11 @@
     $$('.account-name').forEach((el) => { el.textContent = name; });
     const homeSub = $('#homeSub');
     if (homeSub) {
-      const nowText = new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
-      homeSub.textContent = `${nowText} · 早上好，${name}`;
+      homeNickname = name; // 历史回放态 #homeSub 归 renderHomeDateControls 单笔写,这里只记名字待回今天恢复
+      if (!document.body.classList.contains('is-history')) {
+        const nowText = new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
+        homeSub.textContent = `${nowText} · 早上好，${name}`;
+      }
     }
   }
 

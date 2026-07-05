@@ -293,6 +293,160 @@ class HomeReportService {
     return { date: day, jobs, totals, generatedAt: new Date().toISOString() };
   }
 
+  // ── A7 report-trend ─────────────────────────────────────────────────────
+  // 近 N 天完成度条带 + 周对周结论(对抗评审裁决:趋势收窄为「日柱+一句话」)。
+  // 只读纯 SELECT,进页取一次不进轮询;days 服务端钳制 1..14。
+  // 口径纪律:
+  //   usedLedger=账本口径(与 ledgerGreetCountForAccount 同 join/同过滤,任意日 === report-stats.usedLedger);
+  //   greeted=BOSS 扣费口径(排除低置信,同 report-stats.greeted 谓词),只进 tooltip 对账;
+  //   leads=LEAD_PEOPLE_CTE 原样逐日一拍(禁止重写近似区间 SQL,保证 === report-stats.dedupPeople);
+  //   replies=当日收到回复人数(A1 到达日口径,与 report-stats.responded 完全同 SQL);
+  //   summary 转化=窗内 greet 去重 jc 中 exists 后续 inbound(按打招呼日归因,随回复回填上涨,
+  //   与 replies 的到达日口径显式区分,前端两处命名不同防打架);
+  //   targetByDow=当前计划(仅供 0 柱分级与 tooltip「按当前设置」;历史 cap 无留痕,不做参考线)。
+  async getReportTrend({ bossAccountId, days } = {}) {
+    const startMs = Date.now();
+    const accountId = Number(bossAccountId);
+    const now = this.clock();
+    const endDate = formatLocalDate(now);
+    const parsed = Math.floor(Number(days));
+    const n = Math.min(14, Math.max(1, Number.isFinite(parsed) ? parsed : 14));
+    // 日标签服务端生成(含零行);前端只消费不自算日期(时区口径单点,非东八区机器不分叉)
+    const dates = [];
+    for (let i = n - 1; i >= 0; i -= 1) {
+      dates.push(formatLocalDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)));
+    }
+    const fromDate = dates[0];
+    const greetDay = sqliteShanghaiDateExpr('ca.created_at');
+    const msgDay = sqliteShanghaiDateExpr('coalesce(cm.sent_at, cm.created_at)');
+
+    // 同步 SQLite 驱动下每条语句阻塞事件循环:greets/replies 各一遍 group-by 单拍,
+    // 明令禁止循环 14×getDailyReportStats(≈98 条阻塞语句)。
+    const [greetRows, replyRows, earliestRow, plan] = await Promise.all([
+      this.pool.query(
+        `select ${greetDay} as day,
+                count(*) as used_ledger,
+                sum(case when coalesce(json_extract(ca.payload, '$.confidence'), 'high') <> 'low' then 1 else 0 end) as greeted
+           from candidate_actions ca
+           join job_candidates jc on jc.id = ca.job_candidate_id
+           join jobs j on j.id = jc.job_id
+          where ca.action_type = 'greet_sent'
+            and j.boss_account_id = $3
+            and ${greetDay} >= date($1) and ${greetDay} <= date($2)
+          group by ${greetDay}`,
+        [fromDate, endDate, accountId]
+      ),
+      this.pool.query(
+        `select ${msgDay} as day, count(distinct cm.job_candidate_id) as replies
+           from candidate_messages cm
+           join job_candidates jc on jc.id = cm.job_candidate_id
+           join jobs j on j.id = jc.job_id
+          where cm.direction = 'inbound'
+            and j.boss_account_id = $3
+            and ${msgDay} >= date($1) and ${msgDay} <= date($2)
+          group by ${msgDay}`,
+        [fromDate, endDate, accountId]
+      ),
+      // earliestDate=该账号最早流水的上海日(日期选择下界:装机前的空白≠停摆)
+      this.pool.query(
+        `select min(d) as earliest from (
+           select min(${sqliteShanghaiDateExpr('ca.created_at')}) as d
+             from candidate_actions ca
+             join job_candidates jc on jc.id = ca.job_candidate_id
+             join jobs j on j.id = jc.job_id
+            where j.boss_account_id = $1
+           union all
+           select min(${sqliteShanghaiDateExpr('e.occurred_at')}) as d
+             from sourcing_run_events e
+             join sourcing_runs r on r.id = e.run_id
+            where r.boss_account_id = $1
+         ) t where d is not null`,
+        [accountId]
+      ),
+      this.planService.getPlanByBossAccountId(accountId)
+    ]);
+
+    // leads:LEAD_PEOPLE_CTE 原样逐日一拍($1=day)。小表毫秒级,换取与回放页/三桶同源;
+    // 区间改写会引入跨日去重新口径(同人两日各有信号会少计),明令不做。
+    const leadsByDay = new Map();
+    for (const day of dates) {
+      const r = await this.pool.query(
+        `with ${LEAD_PEOPLE_CTE}
+         select count(*) as n from lead_people
+          where has_resume = 1 or has_phone = 1 or has_wechat = 1`,
+        [day, accountId]
+      );
+      leadsByDay.set(day, Number(r.rows[0]?.n || 0));
+    }
+
+    const greetByDay = new Map((greetRows.rows || []).map((r) => [r.day, r]));
+    const replyByDay = new Map((replyRows.rows || []).map((r) => [r.day, Number(r.replies || 0)]));
+    const rows = dates.map((date) => {
+      const g = greetByDay.get(date) || {};
+      return {
+        date,
+        dow: dowOfDateString(date),
+        usedLedger: Number(g.used_ledger || 0),
+        greeted: Number(g.greeted || 0),
+        leads: leadsByDay.get(date) || 0,
+        replies: replyByDay.get(date) || 0
+      };
+    });
+
+    // 周对周:滚动近7 vs 前7(不用自然周);线索=窗口内日值合计(与条带同源);
+    // 转化=cohort 口径(窗内被打招呼的人里后来回了的 ÷ 被打招呼数,回复不限窗内)。
+    const cohort = async (windowDates) => {
+      if (!windowDates.length) return { contacted: 0, replied: 0, convRate: null, leads: 0 };
+      const r = await this.pool.query(
+        `select count(distinct jc.id) as contacted,
+                count(distinct case when exists (
+                  select 1 from candidate_messages cm
+                   where cm.job_candidate_id = jc.id
+                     and cm.direction = 'inbound'
+                     and coalesce(cm.sent_at, cm.created_at) >= ca.created_at
+                ) then jc.id end) as replied
+           from candidate_actions ca
+           join job_candidates jc on jc.id = ca.job_candidate_id
+           join jobs j on j.id = jc.job_id
+          where ca.action_type = 'greet_sent'
+            and j.boss_account_id = $3
+            and ${greetDay} >= date($1) and ${greetDay} <= date($2)`,
+        [windowDates[0], windowDates[windowDates.length - 1], accountId]
+      );
+      const contacted = Number(r.rows[0]?.contacted || 0);
+      const replied = Number(r.rows[0]?.replied || 0);
+      return {
+        contacted,
+        replied,
+        convRate: contacted > 0 ? Math.round((replied / contacted) * 100) : null,
+        leads: windowDates.reduce((s, d) => s + (leadsByDay.get(d) || 0), 0)
+      };
+    };
+    const last7Dates = dates.slice(-7);
+    const prev7Dates = dates.slice(0, Math.max(0, dates.length - 7)).slice(-7);
+    const [last7, prev7] = [await cohort(last7Dates), await cohort(prev7Dates)];
+    // sufficient=两窗都被真实使用史覆盖(最早流水日 ≤ 窗口首日);不足→前端降级「数据不足两周,暂无对比」
+    const earliestDate = earliestRow.rows[0]?.earliest || null;
+    const sufficient = Boolean(earliestDate) && n === 14 && earliestDate <= fromDate;
+
+    const targetByDow = Array.from({ length: 7 }, (_, dow) => computeGreetTargetForDow(plan, dow));
+
+    const tookMs = Date.now() - startMs;
+    if (tookMs > 50) {
+      console.warn(`[home-report] report-trend took ${tookMs}ms (account ${accountId}, days ${n})`);
+    }
+
+    return {
+      endDate,
+      days: n,
+      earliestDate,
+      targetByDow,
+      rows,
+      summary: { last7, prev7, sufficient },
+      generatedAt: new Date().toISOString()
+    };
+  }
+
   // ── A3 agent-status ─────────────────────────────────────────────────────
   // 五态服务端权威推导,优先级 attention > paused > done > working/resting(D9:done 用账本口径)。
   // 全部从库只读重推,不碰 tick;唯一非 SQL 成本是探活,走 45s TTL 缓存。

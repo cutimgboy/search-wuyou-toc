@@ -1216,10 +1216,44 @@ test('TOC home workbench keeps the contract B3 render disciplines', () => {
   assert.ok(homeSection.includes('${viewQuota.used}<span class="denom">/${viewQuota.total}</span>'));
 
   // #fresh 只认后端 generatedAt,失败保持 hidden 不显示假时间
+  // (Date.now 禁令收窄到 renderFreshness 区间:历史态 stats 跳拍节流合法使用 Date.now,
+  //  与「不显示假时间」无关;历史态 #fresh 走静态「已收官」不走本地时钟)
   const freshSection = homeSection.slice(homeSection.indexOf('function renderFreshness'), homeSection.indexOf('function deriveAgentState'));
   assert.ok(freshSection.includes('HOME?.stats?.generatedAt'));
   assert.ok(freshSection.includes('if (!generatedAt) return;'));
-  assert.ok(!homeSection.includes('Date.now()'));
+  assert.ok(!freshSection.includes('Date.now()'));
+});
+
+test('TOC home date scope + trend strip follow the adversarial review verdict', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
+  const homeHtml = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/home.html'), 'utf8');
+
+  // viewDate 哨兵纪律:严禁存今天字符串(跨午夜粘旧日期 bug 的根)、未来钳回;下界=earliestDate
+  assert.ok(homeSection.includes('if (v === today || (v && v > today)) v = null;'));
+  assert.ok(homeSection.includes('earliestDate'));
+  // L2 钉今天:历史态 stats 跳拍降频但拉取日期仍是今天现算(QUOTA/liveModal/安全行/今日柱不下线)
+  assert.ok(homeSection.includes('homeStatsLastFetchMs'));
+  // L3 单拍键:历史态 viewStats/timeline/byjob 同一 viewDate 只拉一次(轮询 tick 短路),失败清键可重试
+  for (const key of ['homeViewStatsFetchedFor', 'homeTimelineFetchedFor', 'homeByJobFetchedFor']) {
+    assert.ok(homeSection.includes(key), `缺少历史单拍键 ${key}`);
+  }
+  // token+viewDate 双校验(D4 延伸:快速连点切日不串日)
+  assert.ok(homeSection.includes('homeViewDate !== vd'));
+  // trend:进页一拍消费 A7 端点,不进轮询注册表;今日柱与 QUOTA 同源(renderQuota 末尾驱动条带)
+  assert.ok(homeSection.includes("api('/api/toc/report-trend?days=14')"));
+  assert.ok(!homeSection.includes("registerHomePoll('trend'"));
+  // 历史态假分母/快照封口:官方查看权益隐藏、内环不显分母(aria-valuemax 摘除)、外环「已收官」
+  assert.ok(homeSection.includes('homeViewDate ? null : homeOfficialViewQuota()'));
+  assert.ok(homeSection.includes("block.removeAttribute('aria-valuemax')"));
+  assert.ok(homeSection.includes('已收官'));
+  // 控制面零改动:renderRun/deriveAgentState 不读 viewDate(控制与观察分离)
+  const runSection = homeSection.slice(homeSection.indexOf('function deriveAgentState'), homeSection.indexOf('function renderExpiredBanner'));
+  assert.ok(!runSection.includes('homeViewDate'));
+  // 页面结构:日期控件簇 + 条带卡 + 结论句 + 空态占位
+  for (const anchor of ['id="pageTitle"', 'id="dayPrev"', 'id="dayLabel"', 'id="dayNext"', 'id="backToday"', 'id="dayStrip"', 'id="trendLine"', 'id="emptyDayNote"']) {
+    assert.ok(homeHtml.includes(anchor), `home.html 缺锚点 ${anchor}`);
+  }
 });
 
 test('TOC home workbench gates on the new anchors and drops the legacy candidate preview hydration', () => {
