@@ -784,8 +784,6 @@
     renderWorkline();
     renderRun();
     renderHomeDateControls();
-    renderDayStrip();
-    renderTrendSummary();
 
     // BOSS 官方权益低频同步后台跑:不阻塞首屏;完成后刷新依赖额度的计划/统计/状态。
     syncHomeBossRightsInBackground(token);
@@ -917,9 +915,7 @@
         setHomeViewDate(earliest);
         return;
       }
-      renderDayStrip();
-      renderTrendSummary();
-      renderHomeDateControls(); // earliestDate 决定 ‹ 是否到底禁用
+      renderHomeDateControls(); // earliestDate 决定 ‹ 到底禁用与日历 min(条带已迁分析页,首页只消费边界与停摆)
       renderExpiredBanner();    // 停摆警示条在 trend 到位后组合注入
     } catch (error) {
       if (token === homeToken) console.warn('[toc-api] home trend fetch failed', error);
@@ -937,7 +933,7 @@
     if (v === today || (v && v > today)) v = null;
     const earliest = HOME?.trend?.earliestDate || null;
     if (v && earliest && v < earliest) v = earliest;
-    if (v === homeViewDate) { renderHomeDateControls(); renderDayStrip(); return; }
+    if (v === homeViewDate) { renderHomeDateControls(); return; }
     homeViewDate = v;
     homeViewStatsFetchedFor = '';
     homeTimelineFetchedFor = '';
@@ -951,8 +947,6 @@
     }
     renderHomeDateControls();
     renderExpiredBanner();
-    renderDayStrip();
-    renderTrendSummary();
     renderEmptyDayNote();
     renderQuota();
     renderStats();
@@ -1238,7 +1232,6 @@
         link.remove();
       }
     }
-    renderDayStrip(); // 今日柱与 QUOTA 同源实时长高(零额外请求,防今日柱冻结 vs 配额环同屏撕裂)
   }
 
   /* renderStats:有效结果环(服务端互斥分桶,前端不去重不重算)+ 4 指标卡。
@@ -1693,91 +1686,15 @@
     if (prev) prev.disabled = !earliest || formatLocalDate(d) <= earliest;
     if (next) next.disabled = !hist; // 上界=今天,未来日不可达
     if (back) back.hidden = !hist;
-  }
-
-  /* renderDayStrip:近14天完成度条带(趋势收窄为「日柱+一句话」,不做折线 BI——
-     日量 15-30 的样本下日级比率全是噪声;柱=usedLedger 账本口径与内环/控停同源;
-     greeted 只进 tooltip 对账,禁止前端自算)。今日柱改读 QUOTA.used 同源实时长高;
-     0 柱分级:历史工作日 0=红警(停摆证据)/休息日 0=灰短柱(targetByDow 按当前设置近似);
-     最早流水日之前留白不画假 0 柱;条带兼任日期导航主入口(点柱=回放那天)。 */
-  function renderDayStrip() {
-    const host = $('#dayStrip');
-    if (!host || !HOME) return;
-    const trend = HOME.trend;
-    if (!trend || !Array.isArray(trend.rows)) {
-      host.innerHTML = '<span class="skeleton skeleton-line" style="height:44px;grid-column:1/-1"></span>';
-      return;
+    // 日历 input 同步(本函数已挂在跨午夜钩子上,max 自动滚入新一天;预选=当前查看日不陈旧)
+    const pick = $('#datePick');
+    if (pick) {
+      pick.max = formatLocalDate(now);
+      pick.min = earliest || '';
+      pick.value = homeViewDate || formatLocalDate(now);
     }
-    const earliest = trend.earliestDate || null;
-    if (!earliest) {
-      // 装机首日/该账号无任何流水:显式空态,结论句由 renderTrendSummary 同步隐藏
-      host.innerHTML = '<p class="meta-line" style="margin:0;grid-column:1/-1">开始工作后,这里会按天记录完成情况</p>';
-      return;
-    }
-    const endDate = trend.endDate;
-    const quotaUsed = HOME.quota ? Math.max(0, Number(HOME.quota.used) || 0) : null;
-    const valueOf = (r) => ((r.date === endDate && quotaUsed != null) ? quotaUsed : Math.max(0, Number(r.usedLedger) || 0));
-    const maxUsed = trend.rows.reduce((m, r) => Math.max(m, valueOf(r)), 1);
-    host.innerHTML = trend.rows.map((r) => {
-      const d = new Date(`${r.date}T00:00:00`);
-      const md = `${d.getMonth() + 1}/${d.getDate()}`;
-      if (r.date < earliest) {
-        return `<div class="dsb-col is-void" aria-hidden="true"><span class="dsb-track"></span><span class="dsb-tick">${md}</span></div>`;
-      }
-      const isToday = r.date === endDate;
-      const used = valueOf(r);
-      const plannedCap = Number((trend.targetByDow || [])[r.dow] || 0);
-      const sel = homeViewDate === r.date;
-      const warn = !isToday && plannedCap > 0 && used === 0; // 今天一天没过完不警
-      const rest = plannedCap === 0 && used === 0;           // 休息日手动跑了照画正常柱
-      const barH = Math.max(2, Math.round((used / maxUsed) * 44));
-      const greeted = Math.max(0, Number(r.greeted) || 0);
-      const leads = Math.max(0, Number(r.leads) || 0);
-      const replies = Math.max(0, Number(r.replies) || 0);
-      const tip = `${d.getMonth() + 1}月${d.getDate()}日 周${HOME_WEEK_CN[d.getDay()]}\n`
-        + `打招呼 ${used}(账本口径)· BOSS 扣费口径 ${greeted > 0 ? `约${greeted}` : greeted}\n`
-        + `有效线索 ${leads} · 当日收到回复 ${replies > 0 ? `约${replies}` : replies}\n`
-        + (plannedCap > 0 ? `计划 ${plannedCap}(按当前设置)` : '休息日(按当前计划近似)')
-        + (warn ? '\n⚠ 计划工作日,但一个招呼都没打' : '')
-        + (isToday ? '\n进行中 · 点其他柱可回看那天' : '\n点击回看这天的战报');
-      const cls = `dsb-col${isToday ? ' is-today' : ''}${sel ? ' is-selected' : ''}${warn ? ' is-zero-warn' : ''}${rest ? ' is-rest' : ''}`;
-      return `<div class="${cls}" role="option" tabindex="0" data-date="${r.date}" data-tip="${html(tip)}" aria-selected="${sel}" aria-label="${d.getMonth() + 1}月${d.getDate()}日,打招呼 ${used}">`
-        + `<span class="dsb-track"><span class="dsb-bar" style="height:${barH}px"></span></span>`
-        + `<span class="dsb-tick">${isToday ? '今天' : md}</span></div>`;
-    }).join('');
-  }
-
-  /* renderTrendSummary:周对周一句话结论(滚动近7 vs 前7,不用自然周防周中被按周核对打脸;
-     转化=cohort 按打招呼日归因、随后续回复回填上涨,与 tooltip「当日收到回复」到达日口径
-     显式命名区分防两数打架;不足两周降级,无流水隐藏)。 */
-  function renderTrendSummary() {
-    const el = $('#trendLine');
-    if (!el || !HOME) return;
-    const trend = HOME.trend;
-    if (!trend || !trend.summary || !trend.earliestDate) {
-      el.hidden = true;
-      el.innerHTML = '';
-      return;
-    }
-    const s = trend.summary;
-    if (!s.sufficient) {
-      const total = (trend.rows || []).reduce((n, r) => n + (Number(r.leads) || 0), 0);
-      el.hidden = false;
-      el.innerHTML = `近 ${trend.days} 天共收 <b>${total}</b> 份线索(数据不足两周,暂无对比)`;
-      return;
-    }
-    const last7 = s.last7 || {};
-    const prev7 = s.prev7 || {};
-    const leadDiff = (Number(last7.leads) || 0) - (Number(prev7.leads) || 0);
-    let text = `近7天收 <b>${Number(last7.leads) || 0}</b> 份线索,`
-      + (leadDiff === 0 ? '与前7天持平' : leadDiff > 0 ? `比前7天多 <b>${leadDiff}</b> 份` : `比前7天少 <b>${-leadDiff}</b> 份`);
-    if (last7.convRate != null && prev7.convRate != null) {
-      const dp = last7.convRate - prev7.convRate;
-      text += `;招呼→回复转化 <b>${last7.convRate}%</b>,`
-        + (Math.abs(dp) < 2 ? '与前7天持平' : dp > 0 ? `比前7天高 ${dp} 个百分点` : `比前7天低 ${-dp} 个百分点`);
-    }
-    el.hidden = false;
-    el.innerHTML = `${text}。`;
+    const pickBtn = $('#datePickBtn');
+    if (pickBtn) pickBtn.disabled = !earliest; // 与 ‹ 同判定:无流水/trend 未返回禁用;到下界仍可跳其他日
   }
 
   /* renderEmptyDayNote:空历史日显式空态——该日全零且时间线无事件(全零卡片阵含糊:没干活还是数据丢了?
@@ -1823,21 +1740,21 @@
     });
     const back = $('#backToday');
     if (back) back.addEventListener('click', () => setHomeViewDate(null));
-    const strip = $('#dayStrip');
-    if (strip) {
-      const onPick = (event) => {
-        const col = event.target.closest('.dsb-col');
-        if (!col || col.classList.contains('is-void') || !col.dataset.date) return;
-        const dateStr = col.dataset.date;
-        setHomeViewDate(dateStr === homeViewDate ? null : dateStr); // 点今日柱/再点选中柱=回到今天
-      };
-      strip.addEventListener('click', onPick);
-      strip.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          onPick(event);
+    // 日历入口(条带迁分析页后的远日期主入口):原生 input[type=date] + showPicker,不自绘。
+    // input 与按钮重叠(opacity:0)——showPicker 对未渲染元素抛 NotSupportedError 且弹层锚定 input 盒子。
+    const pickBtn = $('#datePickBtn');
+    const pick = $('#datePick');
+    if (pickBtn && pick) {
+      pickBtn.addEventListener('click', () => {
+        try {
+          pick.showPicker();
+        } catch (_) {
+          pick.focus();
+          pick.click(); // showPicker 未激活/权限态兜底
         }
       });
+      // 清空=回今天;=今天/未来/早于 earliestDate 由 setHomeViewDate 既有钳制兜住(min/max 只是第一道防线)
+      pick.addEventListener('change', () => setHomeViewDate(pick.value || null));
     }
     // Esc=回到今天:仅历史态生效;有 modal 打开先让 modal 吃掉;焦点在输入框不拦截
     document.addEventListener('keydown', (event) => {
@@ -2036,11 +1953,16 @@
         const sd = new Date(`${r.date}T00:00:00`);
         return `${sd.getMonth() + 1}月${sd.getDate()}日`;
       }).join('、');
+      // 逐日回看按钮(最近 3 天封顶防按钮墙;更早的靠标题罗列+日历可达);条带已迁分析页,不再指向条带
+      const stallBtns = stalls.slice(-3).reverse().map((r) => {
+        const sd = new Date(`${r.date}T00:00:00`);
+        return `<button class="btn btn-sm btn-secondary" type="button" data-stall-date="${r.date}">回看${sd.getMonth() + 1}月${sd.getDate()}日</button>`;
+      }).join('');
       out += '<div class="banner banner-warn" role="status" data-kind="stall" style="margin:0 var(--space-8) var(--space-4)">'
         + warnIcon
         + `<div class="banner-body"><div class="banner-title">${html(names)} 是计划工作日,但一个招呼都没打</div>`
-        + '<span class="text-sm text-2">点下方条带对应的红色柱子,回看那天到底发生了什么。</span></div>'
-        + `<div class="banner-actions">${closeBtn}</div></div>`;
+        + '<span class="text-sm text-2">点日期回看当天到底发生了什么。</span></div>'
+        + `<div class="banner-actions">${stallBtns}${closeBtn}</div></div>`;
     }
     slot.innerHTML = out;
   }
@@ -2065,6 +1987,13 @@
       if (event.target.closest('[data-back-today]')) {
         event.preventDefault();
         setHomeViewDate(null);
+        return;
+      }
+      const stallBtn = event.target.closest('[data-stall-date]');
+      if (stallBtn) {
+        event.preventDefault();
+        // stalls 只在今天态渲染,点击进历史态后 banner 自然让位于历史提示条
+        setHomeViewDate(stallBtn.dataset.stallDate);
         return;
       }
       if (event.target.closest('[data-dismiss-banner]')) {
@@ -2301,6 +2230,295 @@
     const chatted = asCount(job.boss_communicated_count ?? job.bossCommunicatedCount);
     const interested = asCount(job.boss_interest_count ?? job.bossInterestCount);
     return `看过我 <span class="num-strong">${seen}</span> <span class="dot-sep">·</span> 沟通过 <span class="num-strong">${chatted}</span> <span class="dot-sep">·</span> 感兴趣 <span class="num-strong">${interested}</span>`;
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // 数据分析页(analytics)hydration —— 对抗评审裁决「首页瘦身 + 独立深层分析页」
+  // 纪律:
+  //   · 进页一拍零轮询零写库:不注册 registerHomePoll、两端点均纯 SELECT(a16b86b 只读契约红线);
+  //   · 与首页解耦:本块禁读 HOME / homeViewDate,今日柱=进页快照(本页无配额环,无同屏撕裂);
+  //   · 单口径红线:率只出现在 cohort 一处(结论卡/岗位表同款归因),周表只放可加日事实不设转化率列;
+  //   · 单日深看归宿唯一=首页 #date= 回放(点柱跳转),本页不做第二套单日视图/历史态。
+  // ═══════════════════════════════════════════════════════════════════════
+
+  const ANALYTICS = { trend: null, byjob: null };
+  let anaInFlight = false;
+
+  async function hydrateAnalytics() {
+    if (page !== 'analytics' || !$('#anaStrip')) return;
+    wireAnaControls();
+    renderAnaAll(); // 首帧骨架
+    await anaFetchAll();
+  }
+
+  async function anaFetchAll() {
+    if (anaInFlight) return; // 手动刷新连点/与 visibilitychange 补拍并发时单飞
+    anaInFlight = true;
+    const btn = $('#anaRefresh');
+    if (btn) btn.disabled = true;
+    try {
+      // 并行两拍,单请求失败只降对应模块不拖垮整页
+      const [trendRes, byjobRes] = await Promise.allSettled([
+        api('/api/toc/report-trend?days=28'),
+        api('/api/toc/report-byjob-range?days=28')
+      ]);
+      if (trendRes.status === 'fulfilled') ANALYTICS.trend = trendRes.value || null;
+      else console.warn('[toc-api] analytics trend fetch failed', trendRes.reason);
+      if (byjobRes.status === 'fulfilled') ANALYTICS.byjob = byjobRes.value || null;
+      else console.warn('[toc-api] analytics byjob fetch failed', byjobRes.reason);
+      renderAnaAll();
+    } finally {
+      anaInFlight = false;
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function renderAnaAll() {
+    renderAnaHead();
+    renderAnaStrip();
+    renderAnaStallNote();
+    renderAnaSummary();
+    renderAnaWeekTable();
+    renderAnaJobTable();
+  }
+
+  function renderAnaHead() {
+    const sub = $('#anaSub');
+    if (!sub) return;
+    const trend = ANALYTICS.trend;
+    if (!trend) {
+      sub.textContent = '近28天 · 加载中…';
+      return;
+    }
+    const d = new Date(trend.generatedAt);
+    const p = (x) => String(x).padStart(2, '0');
+    sub.textContent = `近${trend.days}天 · 数据截至 ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  /* renderAnaStrip:近28天工作节奏日柱(自首页条带迁入,剥三处首页耦合:今日柱=行快照无 QUOTA 特判、
+     无选中态、点柱=跳首页 #date= 回放)。柱=usedLedger 账本口径,greeted 只进 tooltip 对账;
+     0 柱分级:历史工作日 0=红警(停摆证据)/休息日 0=灰短柱(targetByDow 按当前设置近似);
+     earliestDate 之前留白不画假 0 柱;列数由 payload 驱动防前后端窗口不同步。 */
+  function renderAnaStrip() {
+    const host = $('#anaStrip');
+    if (!host) return;
+    const trend = ANALYTICS.trend;
+    if (!trend || !Array.isArray(trend.rows)) {
+      host.innerHTML = '<span class="skeleton skeleton-line" style="height:44px;grid-column:1/-1"></span>';
+      return;
+    }
+    const rows = trend.rows;
+    host.style.gridTemplateColumns = `repeat(${rows.length}, minmax(0, 1fr))`;
+    const earliest = trend.earliestDate || null;
+    if (!earliest) {
+      host.innerHTML = '<p class="meta-line" style="margin:0;grid-column:1/-1">开始工作后,这里会按天记录完成情况</p>';
+      return;
+    }
+    const endDate = trend.endDate;
+    const gen = new Date(trend.generatedAt);
+    const genHm = `${String(gen.getHours()).padStart(2, '0')}:${String(gen.getMinutes()).padStart(2, '0')}`;
+    const maxUsed = rows.reduce((m, r) => Math.max(m, Number(r.usedLedger) || 0), 1);
+    host.innerHTML = rows.map((r) => {
+      const d = new Date(`${r.date}T00:00:00`);
+      const md = `${d.getMonth() + 1}/${d.getDate()}`;
+      if (r.date < earliest) {
+        return `<div class="dsb-col is-void" aria-hidden="true"><span class="dsb-track"></span><span class="dsb-tick">${md}</span></div>`;
+      }
+      const isToday = r.date === endDate;
+      const used = Math.max(0, Number(r.usedLedger) || 0);
+      const plannedCap = Number((trend.targetByDow || [])[r.dow] || 0);
+      const warn = !isToday && plannedCap > 0 && used === 0; // 今天一天没过完不警
+      const rest = plannedCap === 0 && used === 0;
+      const barH = Math.max(2, Math.round((used / maxUsed) * 44));
+      const greeted = Math.max(0, Number(r.greeted) || 0);
+      const leads = Math.max(0, Number(r.leads) || 0);
+      const replies = Math.max(0, Number(r.replies) || 0);
+      const tip = `${d.getMonth() + 1}月${d.getDate()}日 周${HOME_WEEK_CN[d.getDay()]}\n`
+        + `打招呼 ${used}(账本口径)· BOSS 扣费口径 ${greeted > 0 ? `约${greeted}` : greeted}\n`
+        + `有效线索 ${leads} · 当日收到回复 ${replies > 0 ? `约${replies}` : replies}\n`
+        + (plannedCap > 0 ? `计划 ${plannedCap}(按当前设置)` : '休息日(按当前计划近似)')
+        + (warn ? '\n⚠ 计划工作日,但一个招呼都没打' : '')
+        + (isToday ? `\n进行中 · 截至 ${genHm} · 点击回战报看今天` : '\n点击回战报回放这天');
+      const cls = `dsb-col${isToday ? ' is-today' : ''}${warn ? ' is-zero-warn' : ''}${rest ? ' is-rest' : ''}`;
+      return `<div class="${cls}" role="link" tabindex="0" data-date="${r.date}" data-tip="${html(tip)}" aria-label="${d.getMonth() + 1}月${d.getDate()}日,打招呼 ${used}">`
+        + `<span class="dsb-track"><span class="dsb-bar" style="height:${barH}px"></span></span>`
+        + `<span class="dsb-tick">${isToday ? '今天' : md}</span></div>`;
+    }).join('');
+  }
+
+  /* 停摆脚注:与首页 stall banner 完全同谓词同源 trend 数据(push/pull 分工——banner=下次打开必然发现,
+     脚注=留痕归因);健康时整行隐藏保持安静;逐日可点跳首页回放。 */
+  function renderAnaStallNote() {
+    const host = $('#anaStallNote');
+    if (!host) return;
+    const trend = ANALYTICS.trend;
+    if (!trend || !Array.isArray(trend.rows) || !trend.earliestDate) {
+      host.hidden = true;
+      host.innerHTML = '';
+      return;
+    }
+    const stalls = trend.rows.filter((r) => r.date !== trend.endDate
+      && Number((trend.targetByDow || [])[r.dow] || 0) > 0
+      && !Number(r.usedLedger || 0)
+      && r.date >= trend.earliestDate);
+    if (!stalls.length) {
+      host.hidden = true;
+      host.innerHTML = '';
+      return;
+    }
+    const links = stalls.map((r) => {
+      const d = new Date(`${r.date}T00:00:00`);
+      return `<a href="home.html#date=${r.date}">${d.getMonth() + 1}月${d.getDate()}日</a>`;
+    }).join('、');
+    host.hidden = false;
+    host.innerHTML = `⚠ 近${trend.days}天有 <b>${stalls.length}</b> 个计划工作日一个招呼都没打:${links}(点击回看)`;
+  }
+
+  /* 周对周结论卡:与首页原结论句同句式同阈值,数据=trend.summary(恒为窗口尾部 14 天,后端 slice 数学保证);
+     全页唯一出「率」的地方(cohort 单口径)。 */
+  function renderAnaSummary() {
+    const el = $('#anaSummary');
+    if (!el) return;
+    const trend = ANALYTICS.trend;
+    if (!trend || !trend.summary) {
+      el.innerHTML = '<span class="skeleton skeleton-line w-80" style="height:16px"></span>';
+      return;
+    }
+    if (!trend.earliestDate) {
+      el.innerHTML = '<p class="meta-line" style="margin:0">开始工作后,这里会给出周对周对比。</p>';
+      return;
+    }
+    const s = trend.summary;
+    if (!s.sufficient) {
+      // N=min(days, 实际使用天数):对装机 5 天的用户「近28天」名不副实
+      const endD = new Date(`${trend.endDate}T00:00:00`);
+      const firstD = new Date(`${trend.earliestDate}T00:00:00`);
+      const usedDays = Math.min(trend.days, Math.round((endD - firstD) / 86400000) + 1);
+      const total = (trend.rows || []).reduce((n, r) => n + (Number(r.leads) || 0), 0);
+      el.innerHTML = `近 ${usedDays} 天共收 <b>${total}</b> 份线索(数据不足两周,暂无对比)`;
+      return;
+    }
+    const last7 = s.last7 || {};
+    const prev7 = s.prev7 || {};
+    const leadDiff = (Number(last7.leads) || 0) - (Number(prev7.leads) || 0);
+    let text = `近7天收 <b>${Number(last7.leads) || 0}</b> 份线索,`
+      + (leadDiff === 0 ? '与前7天持平' : leadDiff > 0 ? `比前7天多 <b>${leadDiff}</b> 份` : `比前7天少 <b>${-leadDiff}</b> 份`);
+    if (last7.convRate != null && prev7.convRate != null) {
+      const dp = last7.convRate - prev7.convRate;
+      text += `;招呼→回复转化 <b>${last7.convRate}%</b>,`
+        + (Math.abs(dp) < 2 ? '与前7天持平' : dp > 0 ? `比前7天高 ${dp} 个百分点` : `比前7天低 ${-dp} 个百分点`);
+    }
+    el.innerHTML = `${text}。<span class="ana-note">转化按打招呼那天归因,会随后续回复回填上涨</span>`;
+  }
+
+  /* 近四周纯事实表:同一份 trend.rows 前端从尾部每 7 天切桶加总(桶 1/桶 2 与结论卡 last7/prev7 同形,
+     数字构造性相等,不存在第二口径);三列全是可加日事实,不设转化率列(防「表算到达日比值 vs
+     结论卡 cohort 归因」两数打架,v2 要周转化率必须后端按周下发 cohort)。 */
+  function renderAnaWeekTable() {
+    const host = $('#anaWeekTable');
+    if (!host) return;
+    const trend = ANALYTICS.trend;
+    if (!trend || !Array.isArray(trend.rows)) {
+      host.innerHTML = '<span class="skeleton skeleton-line" style="height:80px"></span>';
+      return;
+    }
+    if (!trend.earliestDate) {
+      host.innerHTML = '<p class="meta-line" style="margin:0">开始工作后,这里会按周汇总。</p>';
+      return;
+    }
+    const rows = trend.rows;
+    const buckets = [];
+    for (let i = 0; i < Math.floor(rows.length / 7); i += 1) {
+      const end = rows.length - i * 7;
+      buckets.push(rows.slice(end - 7, end)); // buckets[0]=最近一周,展示顺序最近在上
+    }
+    if (!buckets.length) {
+      host.innerHTML = '';
+      return;
+    }
+    const earliest = trend.earliestDate;
+    const fmtMd = (s) => {
+      const d = new Date(`${s}T00:00:00`);
+      return `${d.getMonth() + 1}/${d.getDate()}`;
+    };
+    const sum = (a, k) => a.reduce((s2, r) => s2 + (Number(r[k]) || 0), 0);
+    const bodyRows = buckets.map((b, i) => {
+      const from = b[0].date;
+      const to = b[b.length - 1].date;
+      const label = `${fmtMd(from)}–${fmtMd(to)}${i === 0 ? '<span class="ana-note"> 进行中</span>' : ''}`;
+      if (to < earliest) {
+        return `<tr><td>${label}</td><td>—</td><td>—</td><td>—</td></tr>`; // 整桶早于最早流水日
+      }
+      const partialNote = from < earliest ? `<span class="ana-note"> 数据自 ${fmtMd(earliest)} 起</span>` : '';
+      return `<tr><td>${label}${partialNote}</td><td>${sum(b, 'usedLedger')}</td><td>${sum(b, 'leads')}</td><td>${sum(b, 'replies')}</td></tr>`;
+    }).join('');
+    host.innerHTML = '<table class="ana-table"><thead><tr>'
+      + '<th>周段</th><th>打招呼<span class="ana-note">(账本)</span></th>'
+      + '<th title="按日累计,同一人跨日再出信号会重复计,非去重人数">有效线索</th>'
+      + '<th title="按消息到达日统计;与转化率不是同一口径,不能互相核对">当日收到回复</th>'
+      + `</tr></thead><tbody>${bodyRows}</tbody></table>`;
+  }
+
+  /* 岗位效率对比(近28天):账本打招呼量 + cohort 转化(与结论卡同款归因仅按岗分组);
+     contacted<50 显示「样本不足」防小样本误读;v1 不设「有效线索」列(人→岗归属无纯 SELECT 路径)。 */
+  function renderAnaJobTable() {
+    const host = $('#anaJobTable');
+    if (!host) return;
+    const byjob = ANALYTICS.byjob;
+    if (!byjob) {
+      host.innerHTML = '<span class="skeleton skeleton-line" style="height:80px"></span>';
+      return;
+    }
+    const jobs = byjob.jobs || [];
+    if (!jobs.length) {
+      host.innerHTML = '<p class="meta-line" style="margin:0">近28天还没有打招呼记录。</p>';
+      return;
+    }
+    const bodyRows = jobs.map((j) => {
+      const conv = Number(j.contacted) >= 50
+        ? `${j.convRate}%`
+        : `<span class="ana-note" title="被打招呼 ${Number(j.contacted) || 0} 人,样本不足 50 不出比率">样本不足</span>`;
+      return `<tr><td>${html(j.jobName || `岗位 ${j.jobId}`)}</td><td>${Number(j.greets) || 0}</td><td>${conv}</td></tr>`;
+    }).join('');
+    host.innerHTML = '<table class="ana-table"><thead><tr>'
+      + '<th>岗位</th><th>打招呼<span class="ana-note">(账本)</span></th>'
+      + '<th title="按打招呼那天归因,会随后续回复回填上涨">招呼→回复转化</th>'
+      + `</tr></thead><tbody>${bodyRows}</tbody></table>`;
+  }
+
+  function wireAnaControls() {
+    const btn = $('#anaRefresh');
+    if (btn && !btn.dataset.tocWired) {
+      btn.dataset.tocWired = '1';
+      btn.addEventListener('click', () => anaFetchAll());
+    }
+    const strip = $('#anaStrip');
+    if (strip && !strip.dataset.tocWired) {
+      strip.dataset.tocWired = '1';
+      const go = (event) => {
+        const col = event.target.closest('.dsb-col');
+        if (!col || col.classList.contains('is-void') || !col.dataset.date) return;
+        // 单日深看归宿唯一=首页回放(整套历史态语义零新代码复用);今天不带 hash
+        const end = ANALYTICS.trend?.endDate;
+        location.href = col.dataset.date === end ? 'home.html' : `home.html#date=${col.dataset.date}`;
+      };
+      strip.addEventListener('click', go);
+      strip.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          go(event);
+        }
+      });
+    }
+    if (!document.body.dataset.tocAnaVisBound) {
+      document.body.dataset.tocAnaVisBound = '1';
+      // 唯一自动钩子:挂机隔夜回来窗口已过期 → 补一拍(防显示昨天的 28 天窗);其余零轮询
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden || page !== 'analytics') return;
+        const end = ANALYTICS.trend?.endDate;
+        if (end && end !== formatLocalDate(new Date())) anaFetchAll();
+      });
+    }
   }
 
   async function hydrateJobs() {
@@ -7237,6 +7455,7 @@
         console.warn('[toc-api] shell status hydrate failed', error);
       }
       if (page === 'report') await hydrateHome();
+      if (page === 'analytics') await hydrateAnalytics();
       if (page === 'jobs') await hydrateJobs();
       if (page === 'candidates') await hydrateCandidates();
       await hydrateCandidateDetail();

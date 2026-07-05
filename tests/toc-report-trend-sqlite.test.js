@@ -193,13 +193,13 @@ test('report-trend 一致性红线:任意日 trend 行 === 该日 report-stats �
   }
 });
 
-test('report-trend days 钳制 1..14 + 按 X-Boss-Account-Id 隔离', async () => {
+test('report-trend days 钳制 1..28 + 按 X-Boss-Account-Id 隔离', async () => {
   const { app, pool } = await createTrendApp();
   try {
     await seedTrendFixture(pool);
 
     const big = (await request(app).get('/api/toc/report-trend?days=99').expect(200)).body;
-    assert.equal(big.days, 14);
+    assert.equal(big.days, 28, '分析页四周窗:上限 28');
     const three = (await request(app).get('/api/toc/report-trend?days=3').expect(200)).body;
     assert.equal(three.days, 3);
     assert.equal(three.rows.length, 3);
@@ -215,6 +215,81 @@ test('report-trend days 钳制 1..14 + 按 X-Boss-Account-Id 隔离', async () =
     const a2 = (await request(app).get('/api/toc/report-trend').set('X-Boss-Account-Id', '2').expect(200)).body;
     assert.equal(a2.rows[13].usedLedger, 1);
     assert.equal(a2.earliestDate, DAY, '账号 2 最早流水=DAY');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('report-trend days=28:窗口左延含零行,summary 恒取尾部14天(与 days=14 逐字段一致)', async () => {
+  const { app, pool } = await createTrendApp();
+  try {
+    await seedTrendFixture(pool);
+    const t14 = (await request(app).get('/api/toc/report-trend?days=14').expect(200)).body;
+    const t28 = (await request(app).get('/api/toc/report-trend?days=28').expect(200)).body;
+
+    assert.equal(t28.days, 28);
+    assert.equal(t28.rows.length, 28);
+    assert.equal(t28.rows[27].date, DAY);
+    assert.equal(t28.earliestDate, D_20);
+    // earliestDate(6/14)之前的行存在且全零(窗口从 6/7 起)
+    const preEarliest = t28.rows.filter((r) => r.date < D_20);
+    assert.ok(preEarliest.length > 0);
+    assert.ok(preEarliest.every((r) => r.usedLedger === 0 && r.leads === 0 && r.replies === 0));
+    // 锚死契约:扩窗不改变周对周语义——summary 恒为窗口尾部 14 天的近7 vs 前7
+    assert.deepEqual(t28.summary, t14.summary);
+    assert.equal(t28.summary.sufficient, true, 'earliest(6/14) ≤ 尾部第14天(6/21) → 对比成立');
+    // 尾部 14 行与 days=14 逐行一致(同一份日事实)
+    assert.deepEqual(t28.rows.slice(-14), t14.rows);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('GET /api/toc/report-byjob-range:账本守恒/cohort 转化/钳制/隔离/只读', async () => {
+  const { app, pool } = await createTrendApp();
+  try {
+    await seedTrendFixture(pool);
+    // 追加第二岗位:D_13 一条 greet + 无回复(验证分组与 convRate=0)
+    const jobB = await seedJob(pool, { key: 'job-b', name: '大客户经理' });
+    const pB = await seedPerson(pool, { geek: 't-gb' });
+    const jcB = await seedJc(pool, { jobId: jobB, personId: pB, createdAt: `${D_13} 01:30:00` });
+    await seedGreet(pool, { jcId: jcB, dedupe: 't:b1', createdAt: `${D_13} 02:30:00` });
+
+    const body = (await request(app).get('/api/toc/report-byjob-range?days=28').expect(200)).body;
+    assert.equal(body.days, 28);
+    assert.equal(body.endDate, DAY);
+    assert.ok(Array.isArray(body.jobs));
+    assert.equal(body.jobs.length, 2);
+    // greets 降序:jobA(销售总监)6 条(3+1+1+1) > jobB 1 条
+    assert.equal(body.jobs[0].jobName, '销售总监');
+    assert.equal(body.jobs[0].greets, 6);
+    assert.equal(body.jobs[1].jobName, '大客户经理');
+    assert.equal(body.jobs[1].greets, 1);
+    // 守恒不变量:Σ岗位账本量 === 同窗 trend 日柱之和(同一账本口径两条聚合路径)
+    const trend = (await request(app).get('/api/toc/report-trend?days=28').expect(200)).body;
+    const trendSum = trend.rows.reduce((s, r) => s + r.usedLedger, 0);
+    assert.equal(body.jobs.reduce((s, j) => s + j.greets, 0), trendSum);
+    // cohort:jobA 窗内被打招呼去重 jc=6,其中 jc2 有后续 inbound → replied=1;jobB contacted=1 无回复
+    assert.equal(body.jobs[0].contacted, 6);
+    assert.equal(body.jobs[0].replied, 1);
+    assert.equal(body.jobs[0].convRate, 17);
+    assert.equal(body.jobs[1].contacted, 1);
+    assert.equal(body.jobs[1].replied, 0);
+    assert.equal(body.jobs[1].convRate, 0);
+
+    // days 钳制 + 缺省 28
+    assert.equal((await request(app).get('/api/toc/report-byjob-range?days=99').expect(200)).body.days, 28);
+    assert.equal((await request(app).get('/api/toc/report-byjob-range').expect(200)).body.days, 28);
+    // 账号隔离:账号 2 只见自己的岗位
+    const a2 = (await request(app).get('/api/toc/report-byjob-range').set('X-Boss-Account-Id', '2').expect(200)).body;
+    assert.equal(a2.jobs.length, 1);
+    assert.equal(a2.jobs[0].jobName, '账号2岗位');
+    // 只读守卫:连拍两次 payload 一致且流水行数不变(进页零副作用红线)
+    const before = Number((await pool.query("select count(*) as n from candidate_actions")).rows[0].n);
+    const again = (await request(app).get('/api/toc/report-byjob-range?days=28').expect(200)).body;
+    assert.deepEqual(again.jobs, body.jobs);
+    const after = Number((await pool.query("select count(*) as n from candidate_actions")).rows[0].n);
+    assert.equal(after, before);
   } finally {
     await pool.end();
   }

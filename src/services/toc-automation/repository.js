@@ -390,6 +390,29 @@ class TocAutomationRepository {
     return Number(result.rows[0]?.n || 0);
   }
 
+  // 账本口径按岗位的区间 group-by(report-byjob-range 用,分析页岗位效率对比)。
+  // 与 ledgerGreetCountsByJob 同一 join/过滤,仅单日谓词改区间;只读,不动原单日方法。
+  // 不变量:Σcount === 同窗逐日 ledgerGreetCountForAccount 之和(= trend.rows ΣusedLedger)。
+  async ledgerGreetCountsByJobRange(bossAccountId, fromDate, toDate) {
+    if (!bossAccountId || !fromDate || !toDate) return [];
+    const result = await this.pool.query(
+      `select jc.job_id as job_id, count(*) as n
+         from candidate_actions ca
+         join job_candidates jc on jc.id = ca.job_candidate_id
+         join jobs j on j.id = jc.job_id
+        where ca.action_type = 'greet_sent'
+          and j.boss_account_id = $1
+          and ${sqliteShanghaiDateExpr('ca.created_at')} >= date($2)
+          and ${sqliteShanghaiDateExpr('ca.created_at')} <= date($3)
+        group by jc.job_id`,
+      [Number(bossAccountId), fromDate, toDate]
+    );
+    return (result.rows || []).map((row) => ({
+      jobId: Number(row.job_id),
+      count: Number(row.n || 0)
+    }));
+  }
+
   // 账本口径的按岗位 group-by(report-byjob 用,勿用死表 daily_job_stats)。
   // 不变量:Σcount === ledgerGreetCountForAccount(同账号同日),两者同一 join/过滤。
   async ledgerGreetCountsByJob(bossAccountId, runDate) {

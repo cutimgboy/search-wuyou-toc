@@ -310,7 +310,7 @@ class HomeReportService {
     const now = this.clock();
     const endDate = formatLocalDate(now);
     const parsed = Math.floor(Number(days));
-    const n = Math.min(14, Math.max(1, Number.isFinite(parsed) ? parsed : 14));
+    const n = Math.min(28, Math.max(1, Number.isFinite(parsed) ? parsed : 14)); // 28=分析页四周窗;首页仍 14
     // 日标签服务端生成(含零行);前端只消费不自算日期(时区口径单点,非东八区机器不分叉)
     const dates = [];
     for (let i = n - 1; i >= 0; i -= 1) {
@@ -425,14 +425,17 @@ class HomeReportService {
     const last7Dates = dates.slice(-7);
     const prev7Dates = dates.slice(0, Math.max(0, dates.length - 7)).slice(-7);
     const [last7, prev7] = [await cohort(last7Dates), await cohort(prev7Dates)];
-    // sufficient=两窗都被真实使用史覆盖(最早流水日 ≤ 窗口首日);不足→前端降级「数据不足两周,暂无对比」
+    // sufficient=周对周两窗(恒为窗口尾部 14 天,slice 数学自动保证)都被真实使用史覆盖:
+    // 最早流水日 ≤ 尾部第 14 天;n<14 时对比窗不完整恒 false(前端降级「数据不足两周,暂无对比」)。
+    // 注意不能写 earliestDate <= fromDate:n=28 时 fromDate 是 4 周前,会把「只用了 3 周」误判为不足。
     const earliestDate = earliestRow.rows[0]?.earliest || null;
-    const sufficient = Boolean(earliestDate) && n === 14 && earliestDate <= fromDate;
+    const sufficient = Boolean(earliestDate) && n >= 14 && earliestDate <= dates[dates.length - 14];
 
     const targetByDow = Array.from({ length: 7 }, (_, dow) => computeGreetTargetForDow(plan, dow));
 
     const tookMs = Date.now() - startMs;
-    if (tookMs > 50) {
+    // 阈值按窗放宽:leads 逐日 CTE 明令不改区间 SQL(口径>速度),28 天≈31 条同步语句仍应毫秒级
+    if (tookMs > (n > 14 ? 100 : 50)) {
       console.warn(`[home-report] report-trend took ${tookMs}ms (account ${accountId}, days ${n})`);
     }
 
@@ -445,6 +448,64 @@ class HomeReportService {
       summary: { last7, prev7, sufficient },
       generatedAt: new Date().toISOString()
     };
+  }
+
+  // ── A8 report-byjob-range ───────────────────────────────────────────────
+  // 分析页「岗位效率对比」:近 N 天按岗位的 账本打招呼量 + cohort 转化(与 trend.summary 同款
+  // cohort SQL 仅加 group by jc.job_id——jc 天然带 job_id,人级归属难题不存在)。
+  // 纯 SELECT 零写库零计划变更,进页绝不触发任何同步(a16b86b 只读契约红线)。
+  // v1 不做「有效线索」列:人→岗归属是 JS 内当日规则(pickJob),窗口化要么上百条阻塞查询
+  // 要么发明与周表打架的窗口重归属第二口径;v2 口径已预定=Σ逐日 report-byjob 归属。
+  async getReportByJobRange({ bossAccountId, days } = {}) {
+    const accountId = Number(bossAccountId);
+    const now = this.clock();
+    const endDate = formatLocalDate(now);
+    const parsed = Math.floor(Number(days));
+    const n = Math.min(28, Math.max(1, Number.isFinite(parsed) ? parsed : 28));
+    const fromDate = formatLocalDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - (n - 1)));
+    const greetDay = sqliteShanghaiDateExpr('ca.created_at');
+
+    const [greetRows, cohortRows, jobRows] = await Promise.all([
+      this.repository.ledgerGreetCountsByJobRange(accountId, fromDate, endDate),
+      this.pool.query(
+        `select jc.job_id as job_id,
+                count(distinct jc.id) as contacted,
+                count(distinct case when exists (
+                  select 1 from candidate_messages cm
+                   where cm.job_candidate_id = jc.id
+                     and cm.direction = 'inbound'
+                     and coalesce(cm.sent_at, cm.created_at) >= ca.created_at
+                ) then jc.id end) as replied
+           from candidate_actions ca
+           join job_candidates jc on jc.id = ca.job_candidate_id
+           join jobs j on j.id = jc.job_id
+          where ca.action_type = 'greet_sent'
+            and j.boss_account_id = $3
+            and ${greetDay} >= date($1) and ${greetDay} <= date($2)
+          group by jc.job_id`,
+        [fromDate, endDate, accountId]
+      ),
+      this.pool.query('select id, job_name from jobs where boss_account_id = $1', [accountId])
+    ]);
+
+    const nameById = new Map((jobRows.rows || []).map((r) => [Number(r.id), r.job_name || null]));
+    const byId = new Map();
+    for (const row of greetRows) {
+      byId.set(row.jobId, { jobId: row.jobId, jobName: nameById.get(row.jobId) ?? null, greets: row.count, contacted: 0, replied: 0, convRate: null });
+    }
+    for (const row of cohortRows.rows || []) {
+      const jobId = Number(row.job_id);
+      if (!byId.has(jobId)) {
+        byId.set(jobId, { jobId, jobName: nameById.get(jobId) ?? null, greets: 0, contacted: 0, replied: 0, convRate: null });
+      }
+      const item = byId.get(jobId);
+      item.contacted = Number(row.contacted || 0);
+      item.replied = Number(row.replied || 0);
+      item.convRate = item.contacted > 0 ? Math.round((item.replied / item.contacted) * 100) : null;
+    }
+    const jobs = [...byId.values()].sort((a, b) => b.greets - a.greets || Number(a.jobId) - Number(b.jobId));
+
+    return { days: n, fromDate, endDate, jobs, generatedAt: new Date().toISOString() };
   }
 
   // ── A3 agent-status ─────────────────────────────────────────────────────

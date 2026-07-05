@@ -1240,7 +1240,7 @@ test('TOC home date scope + trend strip follow the adversarial review verdict', 
   }
   // token+viewDate 双校验(D4 延伸:快速连点切日不串日)
   assert.ok(homeSection.includes('homeViewDate !== vd'));
-  // trend:进页一拍消费 A7 端点,不进轮询注册表;今日柱与 QUOTA 同源(renderQuota 末尾驱动条带)
+  // trend:首页仍进页一拍(earliestDate=日期下界四消费者 + 停摆条),不进轮询注册表
   assert.ok(homeSection.includes("api('/api/toc/report-trend?days=14')"));
   assert.ok(!homeSection.includes("registerHomePoll('trend'"));
   // 历史态假分母/快照封口:官方查看权益隐藏、内环不显分母(aria-valuemax 摘除)、外环「已收官」
@@ -1250,9 +1250,50 @@ test('TOC home date scope + trend strip follow the adversarial review verdict', 
   // 控制面零改动:renderRun/deriveAgentState 不读 viewDate(控制与观察分离)
   const runSection = homeSection.slice(homeSection.indexOf('function deriveAgentState'), homeSection.indexOf('function renderExpiredBanner'));
   assert.ok(!runSection.includes('homeViewDate'));
-  // 页面结构:日期控件簇 + 条带卡 + 结论句 + 空态占位
-  for (const anchor of ['id="pageTitle"', 'id="dayPrev"', 'id="dayLabel"', 'id="dayNext"', 'id="backToday"', 'id="dayStrip"', 'id="trendLine"', 'id="emptyDayNote"']) {
+  // 页面结构:日期控件簇(‹›/日历/回到今天)+ 空态占位;趋势条带/结论句已迁分析页(二轮裁决)
+  for (const anchor of ['id="pageTitle"', 'id="dayPrev"', 'id="dayLabel"', 'id="dayNext"', 'id="datePickBtn"', 'id="datePick"', 'id="backToday"', 'id="emptyDayNote"']) {
     assert.ok(homeHtml.includes(anchor), `home.html 缺锚点 ${anchor}`);
+  }
+  for (const gone of ['dayStrip', 'trendLine', 'day-strip-card']) {
+    assert.ok(!homeHtml.includes(gone), `home.html 残留已迁走的 ${gone}`);
+  }
+  // 条带渲染彻底出首页调用图(迁分析页,防两份实现漂移)
+  assert.ok(!homeSection.includes('renderDayStrip('));
+  assert.ok(!homeSection.includes('renderAnaStrip('));
+  // 日历入口:原生 date input + showPicker(不自绘);min/max/value 由单写手同步
+  assert.ok(homeSection.includes('pick.showPicker()'));
+  assert.ok(homeSection.includes('pick.max = formatLocalDate(now)'));
+  // 停摆条:逐日回看按钮(≤3),不再指向已迁走的条带
+  assert.ok(apiScript.includes('data-stall-date'));
+  assert.ok(!apiScript.includes('点下方条带'));
+});
+
+test('TOC analytics page follows the split verdict (deep page, one-shot fetch, single-caliber)', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const anaHtml = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/analytics.html'), 'utf8');
+  const anaSection = apiScript.slice(apiScript.indexOf('async function hydrateAnalytics'), apiScript.indexOf('async function hydrateJobs'));
+
+  // 门控与 boot 分发
+  assert.ok(apiScript.includes("if (page === 'analytics') await hydrateAnalytics();"));
+  assert.ok(anaSection.includes("page !== 'analytics'"));
+  // 进页一拍两端点(28 天窗),零轮询;与首页解耦(不读 HOME 状态/viewDate)
+  assert.ok(anaSection.includes("api('/api/toc/report-trend?days=28')"));
+  assert.ok(anaSection.includes("api('/api/toc/report-byjob-range?days=28')"));
+  assert.ok(!anaSection.includes('registerHomePoll('));
+  assert.ok(!anaSection.includes('homeViewDate'));
+  // 单日深看归宿唯一=首页 #date= 回放(点柱跳转)
+  assert.ok(anaSection.includes("home.html#date="));
+  // 单口径红线:周表不算转化率(率只出现在 cohort 一处);岗位小样本不出比率
+  assert.ok(anaSection.includes('样本不足'));
+  // 页面结构:四模块 + 口径说明 + 独立页身份
+  for (const anchor of ['data-page="analytics"', 'id="anaStrip"', 'id="anaStallNote"', 'id="anaSummary"', 'id="anaWeekTable"', 'id="anaJobTable"', 'id="anaRefresh"', '数字口径说明']) {
+    assert.ok(anaHtml.includes(anchor), `analytics.html 缺锚点 ${anchor}`);
+  }
+  // 侧栏一致性:全部真实页都有「数据分析」入口(导航项集合不随页面抖动)
+  const pagesDir = path.resolve(__dirname, '..', 'public/toc-app/pages');
+  for (const file of fs.readdirSync(pagesDir).filter((f) => f.endsWith('.html'))) {
+    const content = fs.readFileSync(path.join(pagesDir, file), 'utf8');
+    assert.ok(content.includes('data-nav="analytics"'), `${file} 侧栏缺「数据分析」入口`);
   }
 });
 

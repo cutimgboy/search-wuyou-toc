@@ -114,7 +114,7 @@
     .dl-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--fg-2); }
     .dl-stat { font-variant-numeric: tabular-nums; flex-shrink: 0; }
 
-    /* ── 日期 scope(page-head:‹ 日期 › + 回到今天;主入口=下方 14 天条带点柱,此处覆盖逐日翻页与 14 天外回溯)── */
+    /* ── 日期 scope(page-head:‹ 日期 › + 日历 + 回到今天;条带迁分析页后,日历=远日期主入口)── */
     .date-scope { display: inline-flex; align-items: center; gap: var(--space-1); margin-left: var(--space-5); }
     .ds-btn { width: 26px; height: 26px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); display: inline-grid; place-items: center; cursor: pointer; padding: 0; }
     .ds-btn:hover:not(:disabled) { border-color: var(--border-strong); color: var(--fg); }
@@ -123,36 +123,8 @@
     .ds-label { min-width: 88px; text-align: center; font-size: var(--text-sm); color: var(--fg-2); font-weight: var(--weight-emphasis); font-variant-numeric: tabular-nums; }
     .ds-today { margin-left: var(--space-1); }
 
-    /* ── 近14天完成度条带(嵌「今日数据」section:sec-head 之下、today-cols 之上;整行高约 64px 含刻度)── */
-    .day-strip-card { padding: var(--space-3) var(--space-5); display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-4); }
-    .ds-head { display: flex; align-items: baseline; gap: var(--space-3); }
-    .ds-title { font-size: var(--text-sm); font-weight: var(--weight-emphasis); color: var(--fg); }
-    .ds-hint { font-size: var(--text-xs); color: var(--meta); }
-    .day-strip { display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: var(--space-2); align-items: end; }
-    .dsb-col { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; border-radius: var(--radius-sm); padding: 2px 2px 3px; }
-    .dsb-col:hover { background: var(--surface-2); }
-    .dsb-col.is-selected { background: var(--accent-weak); box-shadow: inset 0 0 0 1.5px var(--accent); }
-    .dsb-track { width: 100%; height: 44px; display: flex; align-items: flex-end; justify-content: center; }
-    .dsb-bar { width: 62%; max-width: 26px; min-height: 2px; border-radius: 3px 3px 1px 1px; background: linear-gradient(180deg, #5dd07f, #29bb54); }
-    .dsb-col.is-today .dsb-bar { background: linear-gradient(180deg, #6f6cf2, #423eec); }
-    /* 0 柱分级(对抗评审裁决):休息日=中性灰短柱(按当前计划工作日近似,防养号型周末狼来了);
-       历史工作日 0=红色空心警示柱(停摆证据);今日 0 不警(一天没过完) */
-    .dsb-col.is-rest .dsb-bar { height: 5px !important; background: var(--border); }
-    .dsb-col.is-zero-warn .dsb-bar { height: 100% !important; background: transparent; border: 1.5px dashed var(--danger-fill); }
-    .dsb-tick { font-size: 10px; color: var(--meta); font-variant-numeric: tabular-nums; line-height: 1.2; white-space: nowrap; }
-    .dsb-col.is-today .dsb-tick { color: var(--accent-text); font-weight: var(--weight-emphasis); }
-    /* tooltip:多行(日期/双口径/线索回复/计划量),纯 CSS attr;真实实现同文案模板 */
-    .dsb-col[data-tip]::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%) translateY(2px); background: var(--fg); color: #fff; font-size: var(--text-xs); line-height: 1.6; padding: 7px 10px; border-radius: var(--radius-md); white-space: pre; pointer-events: none; opacity: 0; transition: opacity .12s ease, transform .12s ease; z-index: 40; text-align: left; }
-    .dsb-col[data-tip]:hover::after, .dsb-col[data-tip]:focus-visible::after { opacity: 1; transform: translateX(-50%) translateY(0); }
-    .dsb-col:first-child[data-tip]::after { left: 0; transform: translateY(2px); }
-    .dsb-col:first-child[data-tip]:hover::after { transform: translateY(0); }
-    .dsb-col:last-child[data-tip]::after { left: auto; right: 0; transform: translateY(2px); }
-    .dsb-col:last-child[data-tip]:hover::after { transform: translateY(0); }
-    .trend-line { margin: 0; font-size: var(--text-sm); color: var(--muted); }
-    .trend-line b { color: var(--fg); font-weight: var(--weight-emphasis); font-variant-numeric: tabular-nums; }
-
     /* ── 历史回放态:报表区浅 tint 视觉隔离(控制面/安全行外观零变化——控制与观察分离);计划侧栏冻结 ── */
-    body.is-history .today-cols > .card, body.is-history .today-metrics > .card, body.is-history .dash-main .card, body.is-history .day-strip-card { background: var(--surface-2); }
+    body.is-history .today-cols > .card, body.is-history .today-metrics > .card, body.is-history .dash-main .card { background: var(--surface-2); }
     body.is-history .workplan-card { opacity: .55; }
     .workplan-card .wp-title { display: flex; align-items: center; gap: var(--space-2); }
     .wp-frozen-tag { font-size: var(--text-xs); font-weight: var(--weight-regular); color: var(--meta); background: var(--surface); border: 1px solid var(--border-soft); border-radius: var(--radius-pill); padding: 1px 8px; margin-left: auto; white-space: nowrap; }
@@ -298,6 +270,10 @@
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h4l2 5 4-12 2 7h6"/></svg>
           <span>今日战报</span>
         </a>
+        <a class="nav-item" data-nav="analytics" href="analytics.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+          <span>数据分析</span>
+        </a>
         <a class="nav-item" data-nav="jobs" href="jobs.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
           <span>职位</span>
@@ -364,7 +340,8 @@
              viewDate 哨兵纪律:null=今天(每拍现算,跨午夜自动滚入新一天,防粘旧日期);仅显式选历史日才存 'YYYY-MM-DD';
              上界=今天(› 禁用),下界=该账号最早流水日(真实=report-trend.earliestDate,原型 mock 今天-45 天),越界一律钳回;
              Esc=回到今天(有 modal 先关 modal、焦点在输入框不拦截);viewDate 序列化到 location.hash(#date=,切号 reload 后还原);
-             v1 明确不做:弹层小日历 / 区间选择 / 昨天前天 chips / 全局←→翻日(对抗评审裁决:主入口=下方条带点柱,箭头覆盖其余) -->
+             二轮裁决:条带迁分析页后,日历升级为远日期主入口——原生 input[type=date]+showPicker,不自绘
+             (min=最早流水日/max=今天,由 renderDateControls 单笔同步);仍不做区间选择/preset chips -->
         <div class="date-scope" role="group" aria-label="选择查看日期">
           <button class="ds-btn" id="dayPrev" type="button" aria-label="前一日" title="前一日">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
@@ -373,6 +350,13 @@
           <button class="ds-btn" id="dayNext" type="button" aria-label="后一日" title="后一日" disabled>
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
+          <!-- 日历入口(远日期主入口):原生 input[type=date] 与按钮重叠(opacity:0),showPicker 弹层锚定 input 盒子 -->
+          <span class="ds-cal" style="position:relative">
+            <button class="ds-btn" id="datePickBtn" type="button" aria-label="选择日期" title="选择日期">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            </button>
+            <input type="date" id="datePick" tabindex="-1" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;border:0;padding:0;pointer-events:none" />
+          </span>
           <button class="btn btn-soft btn-sm ds-today" id="backToday" type="button" hidden>回到今天</button>
         </div>
         <button class="account-scope" type="button" title="切换当前查看的 BOSS 招聘号">
@@ -444,26 +428,8 @@
             <!-- 数据源: 前端取数成功时刻的相对时间(矩阵#16 ⚠️ → 相对时间规避;待办#1④ 后切 max(updated_at));取数失败/字段缺失 → 整段隐藏 -->
             <span class="sec-sub" id="fresh" hidden>刚更新</span>
           </div>
-          <!-- ════ 近14天完成度条带 + 周对周结论(对抗评审裁决:趋势收窄为「日柱+一句话」,不做折线 BI/独立趋势页/区间选择)
-               柱=每日打招呼 usedLedger(账本口径,与内环/配额闸同源=契约 D1;BOSS 扣费口径 greeted 只进 tooltip 对账,禁止前端自算);
-               线索/回复日量 2-8 泊松噪声 ±40%,不画第二排柱 → 只进 tooltip 与周对周句(n=15-30 时日级比率全是噪声);
-               0 柱分级:历史工作日 0=红色空心警示柱(停摆证据,进页并注入 banner 提示);休息日=灰短柱(targetByDow 按当前计划近似);
-               今日柱=QUOTA.used 同源实时长高(与配额环同拍,零额外请求),一天没过完不警;点柱=整页回放那天(条带兼任日期导航主入口);
-               不画 cap 参考虚线:plan cap 无按日留痕,画线会被读成历史事实(分母宁缺毋假,同内环历史态纪律);
-               真实来源 GET /api/toc/report-trend?days=14(rows/targetByDow/summary/earliestDate;历史 13 柱进页取一次不进轮询,跨午夜重拉左移;
-               历史回放态条带不重拉不切换——它回答跨日问题,与「某一天」正交,保留全周形状作对照锚) ════ -->
-          <div class="card day-strip-card">
-            <div class="ds-head">
-              <span class="ds-title">近 14 天</span>
-              <span class="ds-hint">点柱子回看那天的战报 · 红色空心=计划工作日但一个招呼都没打</span>
-            </div>
-            <div class="day-strip" id="dayStrip" role="listbox" aria-label="近 14 天每日打招呼"></div>
-            <!-- 周对周结论句:滚动「近7天 vs 前7天」(不用自然周,防周中被按周核对打脸);
-                 转化口径=窗内被打招呼的人里后来回了的 ÷ 被打招呼数(按打招呼日归因,随后续回复回填上涨,
-                 故显式命名区分 tooltip 的「当日收到回复」防两数打架);
-                 使用不满 14 天 → 降级「近 N 天共收 X 份线索(数据不足两周,暂无对比)」,左侧留白不画假 0 柱 -->
-            <p class="trend-line" id="trendLine"></p>
-          </div>
+          <!-- 趋势条带/周对周结论已迁「数据分析」页(analytics.html,对抗评审二轮裁决:首页只留日期选择+单日回放);
+               首页 TREND mock 仍保留:earliestDate 供日期下界,rows 供停摆警示条 -->
           <!-- 空历史日显式空态占位(HISTORY_EMPTY_DAY 演示;真实判定=该日全零且时间线无事件;
                earliestDate 下界保证可达的零日都是真无活动日——空态本身就是停摆证据) -->
           <div id="emptyDayNote"></div>
@@ -1339,7 +1305,7 @@
         el.textContent = "更新时间:" + d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
       }
 
-      /* ══ 日期控件 / 近14天条带 / banner:渲染与接线(对抗评审裁决 spec)══ */
+      /* ══ 日期控件 / banner:渲染与接线(对抗评审裁决 spec;趋势条带已迁 analytics.html)══ */
 
       /* renderDateControls:h1/page-sub/日期文字/箭头禁用态/回到今天 chip 的单一写手 */
       function renderDateControls() {
@@ -1361,51 +1327,9 @@
         if (prev) prev.disabled = fmtDate(d) <= EARLIEST; // 下界=最早流水日,到底禁用
         if (next) next.disabled = !hist;                  // 上界=今天,未来不可达
         if (back) back.hidden = !hist;
-      }
-
-      /* renderDayStrip:14 根日柱(柱高=usedLedger 按峰值归一;今日柱与 QUOTA 同源;点柱=回放那天) */
-      function renderDayStrip() {
-        const host = $("#dayStrip");
-        if (!host) return;
-        const t = fmtDate(TODAY);
-        const max = TREND.reduce(function (m, r) { return Math.max(m, r.used); }, 1);
-        host.innerHTML = TREND.map(function (r) {
-          const d = parseDate(r.date);
-          const isToday = r.date === t;
-          const sel = viewDate === r.date;
-          const warn = !isToday && r.work && r.used === 0; // 历史工作日 0=停摆警示;今天一天没过完不警
-          const rest = !r.work && r.used === 0;            // 休息日灰短柱仅限无量;计划外手动跑了照画正常柱
-          const h = Math.max(2, Math.round((r.used / max) * 44));
-          const tip = (d.getMonth() + 1) + "月" + d.getDate() + "日 周" + WEEK_CN[d.getDay()]
-            + "\n打招呼 " + r.used + "(账本口径)· BOSS 扣费口径 约" + r.greeted
-            + "\n有效线索 " + r.leads + " · 当日收到回复 约" + r.replies
-            + "\n" + (r.work ? "计划 " + QUOTA.cap + "(按当前设置)" : "休息日(按当前计划近似)")
-            + (warn ? "\n⚠ 计划工作日,但一个招呼都没打" : "")
-            + (isToday ? "\n进行中 · 点其他柱可回看那天" : "\n点击回看这天的战报");
-          const cls = "dsb-col" + (isToday ? " is-today" : "") + (sel ? " is-selected" : "") + (warn ? " is-zero-warn" : "") + (rest ? " is-rest" : "");
-          return '<div class="' + cls + '" role="option" tabindex="0" data-date="' + r.date + '" data-tip="' + tip + '" aria-selected="' + sel + '" aria-label="' + ((d.getMonth() + 1) + "月" + d.getDate() + "日,打招呼 " + r.used) + '">'
-            + '<span class="dsb-track"><span class="dsb-bar" style="height:' + h + 'px"></span></span>'
-            + '<span class="dsb-tick">' + (isToday ? "今天" : (d.getMonth() + 1) + "/" + d.getDate()) + "</span></div>";
-        }).join("");
-      }
-
-      /* renderTrendSummary:周对周一句话结论(滚动近7 vs 前7;唯一统计上站得住的趋势形态——
-         日级回复率二项噪声 ±8-9pp、线索泊松噪声 ±40%,故不画第二排柱/折线) */
-      function renderTrendSummary() {
-        const el = $("#trendLine");
-        if (!el) return;
-        // mock 恒有 14 天;真实实现 earliestDate 距今<14 天 → 降级「近 N 天共收 X 份线索(数据不足两周,暂无对比)」
-        const sum = function (a, k) { return a.reduce(function (s, r) { return s + r[k]; }, 0); };
-        const last7 = TREND.slice(7), prev7 = TREND.slice(0, 7);
-        const l7 = sum(last7, "leads"), lp = sum(prev7, "leads"), diff = l7 - lp;
-        const conv = function (a) { const g = sum(a, "used"), r = sum(a, "replies"); return g > 0 ? Math.round((r / g) * 100) : null; };
-        const c7 = conv(last7), cp = conv(prev7);
-        let txt = "近7天收 <b>" + l7 + "</b> 份线索," + (diff === 0 ? "与前7天持平" : diff > 0 ? "比前7天多 <b>" + diff + "</b> 份" : "比前7天少 <b>" + (-diff) + "</b> 份");
-        if (c7 !== null && cp !== null) {
-          const dp = c7 - cp; // 转化=按打招呼日归因(随后续回复回填上涨),与 tooltip「当日收到回复」显式区分
-          txt += ";招呼→回复转化 <b>" + c7 + "%</b>," + (Math.abs(dp) < 2 ? "与前7天持平" : dp > 0 ? "比前7天高 " + dp + " 个百分点" : "比前7天低 " + (-dp) + " 个百分点");
-        }
-        el.innerHTML = txt + "。";
+        // 日历 input 同步:max=今天(跨午夜滚动)/min=最早流水日/预选=当前查看日
+        const pick = $("#datePick");
+        if (pick) { pick.max = fmtDate(TODAY); pick.min = EARLIEST; pick.value = viewDate || fmtDate(TODAY); }
       }
 
       /* renderEmptyDayNote:空历史日显式空态(真实判定=该日全零且时间线无事件;卡片仍渲染零值不塌布局) */
@@ -1461,9 +1385,14 @@
               + '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>'
               + '<div class="banner-body">'
               + '<div class="banner-title">' + names + " 是计划工作日,但一个招呼都没打</div>"
-              + '<span class="text-sm text-2">点下方条带对应的红色柱子,回看那天到底发生了什么。</span>'
+              + '<span class="text-sm text-2">点日期回看当天到底发生了什么。</span>'
               + '</div>'
-              + '<div class="banner-actions"><button class="btn btn-sm btn-ghost btn-icon" type="button" aria-label="关闭提示" data-dismiss-banner><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>'
+              + '<div class="banner-actions">'
+              + stalls.slice(-3).reverse().map(function (r) {
+                  const sd = parseDate(r.date);
+                  return '<button class="btn btn-sm btn-secondary" type="button" data-stall-date="' + r.date + '">回看' + (sd.getMonth() + 1) + '月' + sd.getDate() + '日</button>';
+                }).join('')
+              + '<button class="btn btn-sm btn-ghost btn-icon" type="button" aria-label="关闭提示" data-dismiss-banner><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>'
               + '</div>';
           }
         }
@@ -1475,8 +1404,6 @@
         document.body.classList.toggle("is-history", isHistory());
         renderDateControls();
         renderBanners();
-        renderDayStrip();
-        renderTrendSummary();
         renderEmptyDayNote();
         renderRun();        // 控制面:读今天 QUOTA/WORK,历史态外观零变化(控制与观察分离)
         renderQuota();
@@ -1488,9 +1415,9 @@
         renderFreshness();
       }
 
-      /* wireDateControls:箭头/回到今天/点柱/banner 动作/Esc 一次性接线 */
+      /* wireDateControls:箭头/日历/回到今天/banner 动作/Esc 一次性接线 */
       function wireDateControls() {
-        const prev = $("#dayPrev"), next = $("#dayNext"), back = $("#backToday"), strip = $("#dayStrip"), slot = $("#bannerSlot");
+        const prev = $("#dayPrev"), next = $("#dayNext"), back = $("#backToday"), slot = $("#bannerSlot");
         if (prev) prev.addEventListener("click", function () {
           const cur = viewDate || fmtDate(TODAY);
           setViewDate(fmtDate(addDays(parseDate(cur), -1)));
@@ -1500,18 +1427,18 @@
           setViewDate(fmtDate(addDays(parseDate(viewDate), 1))); // =今天时 setViewDate 自动归 null
         });
         if (back) back.addEventListener("click", function () { setViewDate(null); });
-        if (strip) {
-          const onPick = function (e) {
-            const col = e.target.closest(".dsb-col");
-            if (!col) return;
-            const d = col.dataset.date;
-            setViewDate(d === viewDate ? null : d); // 点今日柱(=今天→null)或再点选中柱=回到今天
-          };
-          strip.addEventListener("click", onPick);
-          strip.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(e); } });
+        // 日历入口:原生 showPicker(input 与按钮重叠,弹层锚定 input 盒子);清空=回今天,越界由 setViewDate 钳制
+        const pickBtn = $("#datePickBtn"), pick = $("#datePick");
+        if (pickBtn && pick) {
+          pickBtn.addEventListener("click", function () {
+            try { pick.showPicker(); } catch (_) { pick.focus(); pick.click(); }
+          });
+          pick.addEventListener("change", function () { setViewDate(pick.value || null); });
         }
         if (slot) slot.addEventListener("click", function (e) {
           if (e.target.closest("[data-back-today]")) { setViewDate(null); return; }
+          const sb = e.target.closest("[data-stall-date]");
+          if (sb) { setViewDate(sb.dataset.stallDate); return; }
           const dis = e.target.closest("[data-dismiss-banner]");
           if (dis) {
             const b = dis.closest(".banner");

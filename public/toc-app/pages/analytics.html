@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light" />
+  <meta name="description" content="寻源助手 — 数据分析:近28天工作节奏、周对周对比、岗位效率。" />
+  <link rel="stylesheet" href="../assets/app.css" />
+  <title>数据分析 · 寻源助手</title>
+  <style>
+    /* ── 数据分析页(对抗评审二轮裁决:趋势/跨日分析从首页迁入的深层页面)──
+       纪律:进页一拍零轮询零写库;单口径红线(率只出现在 cohort 一处,周表只放可加日事实);
+       单日深看归宿唯一=首页 #date= 回放(点柱跳转),本页不做第二套单日视图/历史态。
+       复用工作台设计语言:card/text-*/btn/skeleton token,零图表库零新依赖。 */
+    .ana-body { display: flex; flex-direction: column; gap: var(--space-5); max-width: var(--content-max); width: 100%; margin-inline: auto; }
+    .ana-card { padding: var(--space-4) var(--space-5); display: flex; flex-direction: column; gap: var(--space-2); }
+    .ana-card-title { font-size: var(--text-base); font-weight: var(--weight-emphasis); color: var(--fg); }
+    .ana-hint { font-size: var(--text-xs); color: var(--meta); }
+    .ana-note { font-size: var(--text-xs); color: var(--meta); font-weight: var(--weight-regular); }
+    .ana-scope-line { font-size: var(--text-xs); color: var(--meta); }
+    .ana-scope-line a { color: var(--accent-text); }
+    /* 双列:周对周结论 | 近四周事实表(窄窗折行) */
+    .ana-duo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: var(--space-4); align-items: stretch; }
+    @media (max-width: 900px) { .ana-duo { grid-template-columns: minmax(0, 1fr); } }
+    .ana-summary { font-size: var(--text-base); color: var(--fg-2); line-height: var(--leading-relaxed); }
+    .ana-summary b { color: var(--fg); font-weight: var(--weight-announce); font-variant-numeric: tabular-nums; }
+    .ana-summary .ana-note { display: block; margin-top: var(--space-2); }
+
+    /* ── 28 天日柱条带(样式与首页原条带同源;列数由 JS 按 payload 行数驱动)── */
+    .ana-strip-wrap { min-width: 700px; }
+    .ana-strip-scroll { overflow-x: auto; }
+    .day-strip { display: grid; gap: var(--space-1); align-items: end; }
+    .dsb-col { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; border-radius: var(--radius-sm); padding: 2px 1px 3px; }
+    .dsb-col:hover { background: var(--surface-2); }
+    .dsb-col.is-void { cursor: default; }
+    .dsb-col.is-void:hover { background: transparent; }
+    .dsb-track { width: 100%; height: 44px; display: flex; align-items: flex-end; justify-content: center; }
+    .dsb-bar { width: 62%; max-width: 26px; min-height: 2px; border-radius: 3px 3px 1px 1px; background: linear-gradient(180deg, #5dd07f, #29bb54); }
+    .dsb-col.is-today .dsb-bar { background: linear-gradient(180deg, #6f6cf2, #423eec); }
+    /* 0 柱分级:休息日=中性灰短柱(按当前计划近似);历史工作日 0=红色空心警示柱(停摆证据);今日 0 不警 */
+    .dsb-col.is-rest .dsb-bar { height: 5px !important; background: var(--border); }
+    .dsb-col.is-zero-warn .dsb-bar { height: 100% !important; background: transparent; border: 1.5px dashed var(--danger-fill); }
+    .dsb-tick { font-size: 9px; color: var(--meta); font-variant-numeric: tabular-nums; line-height: 1.2; white-space: nowrap; }
+    .dsb-col.is-today .dsb-tick { color: var(--accent-text); font-weight: var(--weight-emphasis); }
+    .dsb-col[data-tip]::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%) translateY(2px); background: var(--fg); color: #fff; font-size: var(--text-xs); line-height: 1.6; padding: 7px 10px; border-radius: var(--radius-md); white-space: pre; pointer-events: none; opacity: 0; transition: opacity .12s ease, transform .12s ease; z-index: 40; text-align: left; }
+    .dsb-col[data-tip]:hover::after, .dsb-col[data-tip]:focus-visible::after { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .dsb-col:first-child[data-tip]::after { left: 0; transform: translateY(2px); }
+    .dsb-col:first-child[data-tip]:hover::after { transform: translateY(0); }
+    .dsb-col:last-child[data-tip]::after { left: auto; right: 0; transform: translateY(2px); }
+    .dsb-col:last-child[data-tip]:hover::after { transform: translateY(0); }
+    /* 停摆脚注(健康时隐藏保持安静) */
+    .ana-stall-note { margin: 0; font-size: var(--text-sm); color: var(--warn); }
+    .ana-stall-note b { font-variant-numeric: tabular-nums; }
+    .ana-stall-note a { color: var(--accent-text); }
+
+    /* ── 表(近四周 / 岗位效率):纯 HTML table,零图表库 ── */
+    .ana-table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+    .ana-table th { text-align: left; font-size: var(--text-xs); font-weight: var(--weight-emphasis); color: var(--muted); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); white-space: nowrap; }
+    .ana-table td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border-soft); color: var(--fg-2); font-variant-numeric: tabular-nums; }
+    .ana-table tbody tr:last-child td { border-bottom: 0; }
+    .ana-table td:not(:first-child), .ana-table th:not(:first-child) { text-align: right; }
+
+    /* ── 页尾口径说明(默认收起)── */
+    .ana-details { font-size: var(--text-sm); color: var(--muted); }
+    .ana-details summary { cursor: pointer; font-size: var(--text-xs); color: var(--meta); }
+    .ana-details ol { margin: var(--space-2) 0 0; padding-left: var(--space-5); line-height: var(--leading-relaxed); }
+  </style>
+</head>
+<body data-page="analytics">
+  <div class="app">
+    <!-- ── Electron 应用工具栏 ── -->
+    <header class="titlebar">
+      <div class="titlebar-title">寻源助手 — 数据分析</div>
+      <div class="titlebar-right">
+        <span class="status-dot running" title="Chrome 状态检测中" aria-label="Chrome 状态检测中" role="img" style="font-size:0;gap:0;margin:0 var(--space-2) 0 var(--space-1)"></span>
+        <a class="icon-btn" aria-label="系统设置" title="系统设置" href="settings.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </a>
+      </div>
+    </header>
+
+    <!-- BOSS 招聘号 rail:运行时由 toc-api.js hydrateBossAccountRail 动态创建(boot 对所有页统一水合) -->
+
+    <!-- ── 侧边栏 ── -->
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <img class="brand-icon" src="../assets/app-icon.svg" alt="" />
+        </span>
+        <span class="grow">
+          <span class="brand-name" style="display:block">寻源助手</span>
+          <span class="brand-sub">帮你在 BOSS 自动找人</span>
+        </span>
+      </div>
+
+      <nav class="nav" aria-label="主导航">
+        <a class="nav-item" data-nav="report" href="home.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h4l2 5 4-12 2 7h6"/></svg>
+          <span>今日战报</span>
+        </a>
+        <a class="nav-item" data-nav="analytics" href="analytics.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+          <span>数据分析</span>
+        </a>
+        <a class="nav-item" data-nav="jobs" href="jobs.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+          <span>职位</span>
+          <span class="nav-count">0</span>
+        </a>
+        <a class="nav-item" data-nav="candidates" href="candidates.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
+          <span>候选人</span>
+          <span class="nav-count">0</span>
+        </a>
+        <a class="nav-item" data-nav="plans" href="plan.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20V4"/></svg>
+          <span>寻源计划</span>
+        </a>
+        <a class="nav-item" data-nav="logs" href="logs.html">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          <span>运行记录</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-spacer"></div>
+
+    </aside>
+
+    <!-- ── 主内容区 ── -->
+    <main class="main" id="page">
+      <div class="page-head">
+        <div class="page-title">
+          <h1>数据分析</h1>
+          <!-- 数据截至时间由 renderAnaHead 写入(进页快照,非实时;实时性归首页) -->
+          <span class="page-sub" id="anaSub">近28天 · 加载中…</span>
+        </div>
+        <div class="page-actions">
+          <!-- 范围说明:防「深层页」期望落空——单日明细的归宿在首页回放 -->
+          <span class="ana-scope-line">看单日明细 → <a href="home.html">回今日战报选日期</a></span>
+          <button class="btn btn-secondary btn-sm" type="button" id="anaRefresh">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            刷新
+          </button>
+        </div>
+      </div>
+
+      <div class="page-body ana-body">
+
+        <!-- ════ ① 近28天工作节奏:日柱条带(usedLedger 账本口径)+ 停摆脚注 ════ -->
+        <section class="card ana-card" aria-label="近28天工作节奏">
+          <div class="ana-card-title">近 28 天工作节奏</div>
+          <div class="ana-hint">红色空心=计划工作日但一个招呼都没打 · 点柱子跳回战报回放那天</div>
+          <div class="ana-strip-scroll"><div class="ana-strip-wrap">
+            <div class="day-strip" id="anaStrip" aria-label="近28天每日打招呼"></div>
+          </div></div>
+          <p class="ana-stall-note" id="anaStallNote" hidden></p>
+        </section>
+
+        <!-- ════ ② 周对周结论 | 近四周事实表 ════ -->
+        <div class="ana-duo">
+          <section class="card ana-card" aria-label="周对周对比">
+            <div class="ana-card-title">周对周</div>
+            <div class="ana-summary" id="anaSummary"></div>
+          </section>
+          <section class="card ana-card" aria-label="近四周汇总">
+            <div class="ana-card-title">近四周<span class="ana-note"> · 滚动7天桶,锚定今天</span></div>
+            <div id="anaWeekTable"></div>
+          </section>
+        </div>
+
+        <!-- ════ ③ 岗位效率对比(近28天)════ -->
+        <section class="card ana-card" aria-label="岗位效率对比">
+          <div class="ana-card-title">岗位效率对比<span class="ana-note"> · 近28天 · 转化按打招呼那天归因</span></div>
+          <div id="anaJobTable"></div>
+        </section>
+
+        <!-- ════ ④ 口径说明(默认收起)════ -->
+        <details class="ana-details">
+          <summary>数字口径说明</summary>
+          <ol>
+            <li>打招呼 = 本地账本口径(与配额闸同源);BOSS 后台按扣费口径可能略少,柱子悬浮里的「约N」供对账。</li>
+            <li>转化率 = 按打招呼那天归因(那天被打招呼的人里后来回了的比例),会随后来的回复上涨。</li>
+            <li>「当日收到回复」= 按消息到达那天统计,与转化率是两个数,不能互相核对。</li>
+            <li>计划量 / 休息日按当前设置近似,历史当天的设置没有留痕。</li>
+            <li>周合计的线索与回复 = 按日累计相加,同一人跨日再出信号会计多次,不是去重人数。</li>
+          </ol>
+        </details>
+
+      </div>
+    </main>
+  </div>
+
+  <!-- 页内不带任何业务 <script>(契约 D5):渲染/交互全部由 toc-api.js 单写手实现 -->
+  <script src="../assets/app.js" defer></script>
+  <script src="../assets/toc-api.js" defer></script>
+</body>
+</html>
