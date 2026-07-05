@@ -42,8 +42,8 @@ function buildConfig(env = process.env) {
     tocPlanTickIntervalMs: readNumberEnv(env, 'TOC_PLAN_TICK_INTERVAL_MS', 60_000),
     // 反 BOSS 风控:toC plan ticker 节拍抖动,消除 setInterval 固定相位(否则起跑吸附每分钟固定秒)。
     tocPlanTickJitterMs: readNumberEnv(env, 'TOC_PLAN_TICK_JITTER_MS', 20_000),
-    // BOSS 职位列表自动同步:默认每小时后台刷新一次;设为 0 可关闭。
-    tocJobSyncIntervalMs: readNumberEnv(env, 'TOC_JOB_SYNC_INTERVAL_MS', 60 * 60_000),
+    // BOSS 职位列表自动同步:默认关闭,避免后台固定周期触达 BOSS;显式配置 >0 后启用。
+    tocJobSyncIntervalMs: readNumberEnv(env, 'TOC_JOB_SYNC_INTERVAL_MS', 0),
     // 轻量红点 watcher:工作窗口内空闲时只读 .menu-chat-badge,发现红点后按人类节奏 drain。
     // 检测回到秒级(5-12s)以支撑“上班时段秒回”;是否秒回由下方 humanize 模型按 idle+时段决定。
     tocInboxWatcherEnabled: readBooleanEnv(env, 'TOC_INBOX_WATCHER_ENABLED', true),

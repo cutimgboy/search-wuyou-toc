@@ -57,6 +57,7 @@ test('buildConfig applies default BOSS CLI settings when optional env vars are a
   assert.equal(config.diagnosticRoot, null);
   assert.equal(config.periodicInboxDrainIntervalMs, 60 * 1000);
   assert.equal(config.periodicInboxDrainFailsafeIntervalMs, 60 * 60 * 1000);
+  assert.equal(config.tocJobSyncIntervalMs, 0);
   assert.equal(config.workHoursStart, null);
   assert.equal(config.workHoursEnd, null);
   assert.equal(config.llmApiBase, null);
