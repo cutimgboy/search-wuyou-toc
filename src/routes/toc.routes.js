@@ -31,6 +31,7 @@ const { safeJson, LAST_ACTIVITY_SQLITE_EXPR, sqliteDateTimeExpr } = require('../
 const { HomeReportService } = require('../services/home-report-service');
 const { PlanService } = require('../services/plan-service');
 const {
+  MIN_PLAUSIBLE_CHAT_TOTAL,
   fetchBossRightsFromBrowser,
   getLatestBossRightsSnapshot,
   isSnapshotFresh,
@@ -396,12 +397,36 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
 
   async function syncPlanFromBossRightsSnapshot(bossAccountId, snapshot) {
     const total = Number(snapshot?.quotas?.chat?.total);
-    if (!planForBossRights?.syncOfficialDailyGreetLimit || !Number.isFinite(total) || total <= 0) return null;
+    // total 低于可信下限视为解析误配(误拿小额条目/已用量):快照照存,但绝不动计划,
+    // 否则日总闸被压缩到个位数,当天寻源实质停摆。
+    if (!planForBossRights?.syncOfficialDailyGreetLimit || !Number.isFinite(total) || total < MIN_PLAUSIBLE_CHAT_TOTAL) return null;
     return planForBossRights.syncOfficialDailyGreetLimit({
       bossAccountId,
       dailyLimit: total,
       source: 'boss'
     });
+  }
+
+  // 权益抓取失败不落快照 → isSnapshotFresh 永不新鲜 → 若无此闸,每次进首页/计划页都会
+  // 对 zhipin 发一次真实请求(失败无归宿=本库反复出过的事故型)。进程内存态即可:
+  // 重启丢失只是多试一次,仍有界。手动 force 不受冷却限制(用户显式点同步,单发有界)。
+  const BOSS_RIGHTS_FAILURE_COOLDOWN_MS = 30 * 60 * 1000;
+  const bossRightsFailureAt = new Map();
+
+  // BOSS 风控拦截(plan.metadata.authBlock 未过期)期间不发权益请求:账号已被平台盯上时
+  // 继续打 wapi 只会加深自动化画像。与停摆判定同源(listTocAccounts 的 authBlock 口径)。
+  async function getActiveBossAuthBlock(bossAccountId) {
+    const result = await pool.query(
+      `select metadata from recruitment_plans where boss_account_id = $1 and status != 'discarded'`,
+      [bossAccountId]
+    );
+    const nowMs = Date.now();
+    for (const row of result.rows || []) {
+      const block = safeJson(row.metadata, {}).authBlock;
+      const blockedUntil = block?.blockedUntil ? new Date(block.blockedUntil).getTime() : 0;
+      if (block && Number.isFinite(blockedUntil) && blockedUntil > nowMs) return block;
+    }
+    return null;
   }
 
   // profile 根目录:同 setup 路由口径(electron 注入 chromeUserDataDir=<userData>/chrome-profile)。
@@ -569,8 +594,19 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
       const maxAgeMs = maxAgeHours * 60 * 60 * 1000;
       const cached = await getLatestBossRightsSnapshot(pool, bossAccountId);
       if (!force && isSnapshotFresh(cached, maxAgeMs)) {
-        const planSync = await syncPlanFromBossRightsSnapshot(bossAccountId, cached);
-        return res.json({ ok: true, bossAccountId, cached: true, rights: cached, planSync });
+        // 缓存命中不做 planSync:计划只随真抓取的新快照走(cache-miss 分支)。
+        // 否则每次进首页/计划页都会把用户手动改过的额度/配比重写回官方值。
+        return res.json({ ok: true, bossAccountId, cached: true, rights: cached, planSync: null });
+      }
+      if (!force) {
+        const authBlock = await getActiveBossAuthBlock(bossAccountId);
+        if (authBlock) {
+          return res.json({ ok: true, bossAccountId, cached: true, skipped: 'auth_blocked', rights: cached, planSync: null });
+        }
+        const failedAt = bossRightsFailureAt.get(Number(bossAccountId)) || 0;
+        if (Date.now() - failedAt < BOSS_RIGHTS_FAILURE_COOLDOWN_MS) {
+          return res.json({ ok: true, bossAccountId, cached: true, skipped: 'failure_cooldown', rights: cached, planSync: null });
+        }
       }
 
       const inst = (await pool.query(
@@ -581,10 +617,17 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
         return res.status(404).json({ error: 'browser_instance_not_found', message: '该招聘号还没有浏览器实例。' });
       }
       const client = makeBossCdpClient({ endpoint: inst.cdp_endpoint });
-      const rights = await fetchBossRightsFromBrowser({
-        cdpClient: client,
-        urlPrefix: config?.bossCdpTargetUrlPrefix || 'https://www.zhipin.com/'
-      });
+      let rights;
+      try {
+        rights = await fetchBossRightsFromBrowser({
+          cdpClient: client,
+          urlPrefix: config?.bossCdpTargetUrlPrefix || 'https://www.zhipin.com/'
+        });
+      } catch (error) {
+        bossRightsFailureAt.set(Number(bossAccountId), Date.now());
+        throw error;
+      }
+      bossRightsFailureAt.delete(Number(bossAccountId));
       const snapshot = await upsertBossRightsSnapshot(pool, { bossAccountId, rights });
       const planSync = await syncPlanFromBossRightsSnapshot(bossAccountId, snapshot);
       res.json({ ok: true, bossAccountId, cached: false, rights: snapshot, planSync });

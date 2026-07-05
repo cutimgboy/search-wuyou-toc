@@ -10,8 +10,9 @@ const { PlanService } = require('../src/services/plan-service');
 const { RuntimeStateService } = require('../src/services/runtime-state-service');
 const { HomeReportService } = require('../src/services/home-report-service');
 const { TocAutomationRepository } = require('../src/services/toc-automation/repository');
+const { getLatestBossChatQuotaTotal } = require('../src/services/boss-rights-service');
 
-function makeRightsClient() {
+function makeRightsClient({ chatTotal = 50, chatUsed = '5个', failFetch = false } = {}) {
   const client = {
     calls: 0,
     lastEvaluate: null,
@@ -19,6 +20,7 @@ function makeRightsClient() {
     async evaluate(options) {
       client.calls += 1;
       client.lastEvaluate = options;
+      if (failFetch) throw new Error('cdp_evaluate_failed');
       return {
         value: JSON.stringify({
           ok: true,
@@ -31,12 +33,12 @@ function makeRightsClient() {
                 subTitle: '新VIP账号 (全国)',
                 dailyPrivilege: { privileges: [
                   { desc: '每日主动查看', count: 100, unit: '人' },
-                  { desc: '每日沟通总量', count: 50, unit: '个' }
+                  { desc: '每日沟通总量', count: chatTotal, unit: '个' }
                 ] }
               }],
               currentPrivilegeUsed: { privileges: [
                 { name: '今日查看权益消耗', used: '8个', limit: '共100个' },
-                { name: '今日沟通权益消耗', used: '5个', limit: '共50个' }
+                { name: '今日沟通权益消耗', used: chatUsed, limit: `共${chatTotal}个` }
               ] }
             }
           }
@@ -47,7 +49,7 @@ function makeRightsClient() {
   return client;
 }
 
-async function createRightsApp() {
+async function createRightsApp(clientOptions = {}) {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
   const plan = new PlanService({ pool });
@@ -55,7 +57,7 @@ async function createRightsApp() {
   const repository = new TocAutomationRepository({ pool });
   const candidates = new CandidateService({ pool, planService: plan, repository });
   const homeReport = new HomeReportService({ pool, planService: plan, runtimeStateService: runtimeState, repository, cdpFetch: async () => ({ json: async () => ({}) }) });
-  const client = makeRightsClient();
+  const client = makeRightsClient(clientOptions);
   const app = createApp({
     pool,
     config: { selfUpgradeEnabled: false },
@@ -160,13 +162,116 @@ test('POST /api/toc/boss-rights/sync updates existing plan daily limit and alloc
       .send({ maxAgeHours: 24 })
       .expect(200);
     assert.equal(second.body.cached, true);
-    assert.equal(client.calls, 1, 'fresh cache should update the plan without hitting BOSS again');
+    assert.equal(second.body.planSync, null, 'cache hit must not run plan sync');
+    assert.equal(client.calls, 1, 'fresh cache should not hit BOSS again');
+
+    // 缓存命中不重写:用户手动改回的额度/配比必须原样存活,直到下一次真抓取。
+    loaded = await plan.getPlanByBossAccountId(1);
+    slot = loaded.slots.find((item) => item.slot_type === 'greeting');
+    assert.equal(slot.metadata.dailyLimit, 30, 'cache hit must not clobber user-edited daily limit');
+    assert.equal(slot.metadata.dailyLimitSource, 'plan');
+    assert.deepEqual(slot.jobs.map((job) => Number(job.allocation)), [10, 20]);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('re-sync with unchanged official total never rewrites allocations (no drift)', async () => {
+  const { app, pool, client, plan } = await createRightsApp();
+  try {
+    await seedGreetingPlan(pool, plan, { dailyLimit: 50, allocations: [49, 1] });
+
+    const first = await request(app)
+      .post('/api/toc/boss-rights/sync')
+      .send({ maxAgeHours: 24 })
+      .expect(200);
+    assert.equal(first.body.planSync.synced, false);
+    assert.equal(first.body.planSync.reason, 'unchanged');
+
+    let loaded = await plan.getPlanByBossAccountId(1);
+    let slot = loaded.slots.find((item) => item.slot_type === 'greeting');
+    assert.equal(slot.metadata.dailyLimitSource, 'boss', 'source flag still flips to boss');
+    assert.deepEqual(
+      slot.jobs.map((job) => Number(job.allocation)),
+      [49, 1],
+      'aligned allocations must not be redistributed (splitIntegerByWeight is not identity)'
+    );
+
+    const forced = await request(app)
+      .post('/api/toc/boss-rights/sync')
+      .send({ force: true })
+      .expect(200);
+    assert.equal(forced.body.planSync.reason, 'unchanged');
+    assert.equal(client.calls, 2);
 
     loaded = await plan.getPlanByBossAccountId(1);
     slot = loaded.slots.find((item) => item.slot_type === 'greeting');
-    assert.equal(slot.metadata.dailyLimit, 50);
-    assert.equal(slot.metadata.dailyLimitSource, 'boss');
-    assert.deepEqual(slot.jobs.map((job) => Number(job.allocation)), [17, 33]);
+    assert.deepEqual(slot.jobs.map((job) => Number(job.allocation)), [49, 1], 'repeat sync must not drift allocations');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('implausibly small official total stores the snapshot but never touches the plan', async () => {
+  const { app, pool, client, plan } = await createRightsApp({ chatTotal: 2, chatUsed: '1个' });
+  try {
+    await seedGreetingPlan(pool, plan, { dailyLimit: 30, allocations: [20, 10] });
+
+    const res = await request(app)
+      .post('/api/toc/boss-rights/sync')
+      .send({ maxAgeHours: 24 })
+      .expect(200);
+    assert.equal(res.body.rights.quotas.chat.total, 2, 'snapshot itself is stored for observability');
+    assert.equal(res.body.planSync, null, 'suspicious total must not reach plan sync');
+    assert.equal(client.calls, 1);
+
+    const loaded = await plan.getPlanByBossAccountId(1);
+    const slot = loaded.slots.find((item) => item.slot_type === 'greeting');
+    assert.equal(slot.metadata.dailyLimit, 30);
+    assert.deepEqual(slot.jobs.map((job) => Number(job.allocation)), [20, 10]);
+
+    assert.equal(await getLatestBossChatQuotaTotal(pool, 1), null, 'bogus total must not become targetSource=boss');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('fetch failure enters cooldown instead of re-hitting BOSS on every page open', async () => {
+  const { app, pool, client } = await createRightsApp({ failFetch: true });
+  try {
+    const first = await request(app).post('/api/toc/boss-rights/sync').send({});
+    assert.ok(first.status >= 500, `first sync should surface the fetch error, got ${first.status}`);
+    assert.equal(client.calls, 1);
+
+    const second = await request(app).post('/api/toc/boss-rights/sync').send({}).expect(200);
+    assert.equal(second.body.skipped, 'failure_cooldown');
+    assert.equal(client.calls, 1, 'cooldown must swallow the repeat attempt');
+
+    const forced = await request(app).post('/api/toc/boss-rights/sync').send({ force: true });
+    assert.ok(forced.status >= 500);
+    assert.equal(client.calls, 2, 'explicit force bypasses the cooldown');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('active auth block skips the real BOSS rights request (force bypasses)', async () => {
+  const { app, pool, client, plan } = await createRightsApp();
+  try {
+    const planRow = await plan.ensurePlan({ bossAccountId: 1, hrAccountId: 1 });
+    const blockedUntil = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    await pool.query(
+      'update recruitment_plans set metadata = $2 where id = $1',
+      [planRow.id, JSON.stringify({ authBlock: { reason: 'boss_risk_verify_blocked', blockedUntil } })]
+    );
+
+    const skipped = await request(app).post('/api/toc/boss-rights/sync').send({}).expect(200);
+    assert.equal(skipped.body.skipped, 'auth_blocked');
+    assert.equal(client.calls, 0, 'risk-blocked account must not fire rights requests');
+
+    const forced = await request(app).post('/api/toc/boss-rights/sync').send({ force: true }).expect(200);
+    assert.equal(forced.body.cached, false);
+    assert.equal(client.calls, 1);
   } finally {
     await pool.end();
   }

@@ -4,6 +4,10 @@ const { DEFAULT_BOSS_ACCOUNT_ID } = require('../routes/_shared/resolve-boss-acco
 
 const BOSS_RIGHTS_ENDPOINT = 'https://www.zhipin.com/wapi/zpblock/privilege/my/detail?from=';
 const BOSS_RIGHTS_SOURCE = 'boss_privilege_my_detail';
+// 官方每日沟通总量的可信下限:pickByText 正则 first-match 可能误配小额条目(如置顶/竞招类
+// 个位数权益),total 还会回退 usedCount。低于此值一律视为解析误配,不得进入 targetSource=boss
+// 或计划同步——否则日总闸被压缩到个位数,当天寻源实质停摆(欠打向)。
+const MIN_PLAUSIBLE_CHAT_TOTAL = 10;
 
 function formatLocalDate(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -176,7 +180,7 @@ async function getLatestBossRightsSnapshot(pool, bossAccountId = DEFAULT_BOSS_AC
 async function getLatestBossChatQuotaTotal(pool, bossAccountId = DEFAULT_BOSS_ACCOUNT_ID) {
   const snapshot = await getLatestBossRightsSnapshot(pool, bossAccountId);
   const total = Number(snapshot?.quotas?.chat?.total);
-  return Number.isFinite(total) && total > 0 ? Math.floor(total) : null;
+  return Number.isFinite(total) && total >= MIN_PLAUSIBLE_CHAT_TOTAL ? Math.floor(total) : null;
 }
 
 function isSnapshotFresh(snapshot, maxAgeMs, now = new Date()) {
@@ -188,6 +192,7 @@ function isSnapshotFresh(snapshot, maxAgeMs, now = new Date()) {
 module.exports = {
   BOSS_RIGHTS_ENDPOINT,
   BOSS_RIGHTS_SOURCE,
+  MIN_PLAUSIBLE_CHAT_TOTAL,
   normalizeBossRightsPayload,
   fetchBossRightsFromBrowser,
   upsertBossRightsSnapshot,

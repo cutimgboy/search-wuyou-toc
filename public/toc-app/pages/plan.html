@@ -1551,7 +1551,8 @@
           } else {
             slider.min = "5";
             slider.max = String(FULL_MAX);
-            slider.disabled = true;
+            // 无官方快照时滑块可手动调节(计划编辑锁由 renderPlanEditLock 兜底,它在本回填之后跑)。
+            slider.disabled = false;
             slider.dataset.quotaSource = "plan";
             limitCeiling.textContent = "计划值";
           }

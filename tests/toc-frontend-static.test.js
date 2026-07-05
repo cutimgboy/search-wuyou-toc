@@ -2033,3 +2033,16 @@ test('TOC plan hydrator reads back every field it persists (no save-then-lose on
   assert.match(bridge, /#rechatRounds/);
   assert.match(bridge, /#rechatDays/);
 });
+
+test('每日上限滑杆只在 BOSS 官方总量在管或计划编辑锁时禁用', () => {
+  const js = fs.readFileSync(path.join(__dirname, '../public/toc-app/assets/toc-api.js'), 'utf8');
+  // renderPlanEditLock 不得无条件禁用滑杆:权益从未同步成功的账号必须能手动调节兜底值。
+  assert.match(js, /el\.disabled = isLocked \|\| el\.dataset\.quotaSource === 'boss'/);
+
+  const planHtml = fs.readFileSync(path.join(__dirname, '../public/toc-app/pages/plan.html'), 'utf8');
+  const bridge = planHtml.slice(planHtml.indexOf('window.__tocHydratePlanConfig'), planHtml.indexOf('window.__tocHydratePlanConfig') + 2200);
+  // 无官方快照(quotaSource=plan)分支必须放开滑杆;boss 分支保持锁死。
+  assert.match(bridge, /slider\.disabled = false/);
+  assert.match(bridge, /slider\.dataset\.quotaSource = "plan"/);
+  assert.match(bridge, /slider\.dataset\.quotaSource = "boss"/);
+});

@@ -5289,9 +5289,10 @@
     controls.forEach((selector) => {
       const el = $(selector);
       if (!el) return;
-      // 每日目标不可手动调整:优先 BOSS 官方总量,无快照时沿用计划兜底值。
+      // 每日目标只在 BOSS 官方总量在管(quotaSource=boss,__tocHydratePlanConfig 写入)时锁死;
+      // 权益从未同步成功的账号必须能手动调节兜底值,否则被永久钉在旧值/默认 30。
       if (selector === '#limitSlider') {
-        el.disabled = true;
+        el.disabled = isLocked || el.dataset.quotaSource === 'boss';
         return;
       }
       el.disabled = isLocked;

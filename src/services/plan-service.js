@@ -259,6 +259,37 @@ class PlanService {
       .sort((a, b) => Number(a.position || 0) - Number(b.position || 0) || Number(a.id || 0) - Number(b.id || 0));
     const previousMetadata = slot.metadata && typeof slot.metadata === 'object' && !Array.isArray(slot.metadata) ? slot.metadata : {};
     const previousDailyLimit = Number(previousMetadata.dailyLimit) > 0 ? Number(previousMetadata.dailyLimit) : null;
+
+    // 幂等闸:官方额度与现有额度一致且分配和已对齐时,不重跑 redistribute——
+    // splitIntegerByWeight 的「保底 1 + 余数按权重」不是恒等变换,同参数重跑会磨平
+    // 岗位配比(如 49/1 一轮变 48/2,反复同步持续漂移),且本方法在每次真抓取快照后
+    // 都会被调用。来源标记不同(plan→boss)时只补一笔 metadata,分配一行不动。
+    const currentAllocationTotal = slotJobs.reduce(
+      (sum, job) => sum + Math.max(0, Math.floor(Number(job.allocation) || 0)),
+      0
+    );
+    if (previousDailyLimit === limit && currentAllocationTotal === limit) {
+      if (previousMetadata.dailyLimitSource !== source) {
+        await this.pool.query(
+          `update plan_slots
+              set metadata = $2,
+                  updated_at = current_timestamp
+            where id = $1`,
+          [slot.id, { ...previousMetadata, dailyLimit: limit, dailyLimitSource: source }]
+        );
+      }
+      return {
+        synced: false,
+        reason: 'unchanged',
+        bossAccountId: accountId,
+        planId: Number(plan.id),
+        slotId: Number(slot.id),
+        previousDailyLimit,
+        dailyLimit: limit,
+        allocationTotal: currentAllocationTotal
+      };
+    }
+
     const allocations = redistributePlanJobAllocations(slotJobs, limit);
     const metadata = {
       ...previousMetadata,
