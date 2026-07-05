@@ -131,6 +131,10 @@
     /* 空历史日显式空态(卡片仍渲染零值,布局不塌) */
     .empty-day-note { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-4); border: 1px dashed var(--border-strong); border-radius: var(--radius-md); font-size: var(--text-sm); color: var(--muted); background: var(--surface); }
 
+    /* ── 数据分析触达点(sec-head 内,标题右侧;深层页入口,不占侧栏)── */
+    .sec-link { font-size: var(--text-xs); color: var(--accent-text); text-decoration: none; white-space: nowrap; }
+    .sec-link:hover { text-decoration: underline; }
+
     /* ── banner 槽(默认不渲染,仅 JS 注入到 page-head 下方,sticky)──
        横向约束与 .page-head/.page-body 同一公式(app.css):超宽屏跟内容列居中,不全宽铺开;
        banner 自身内联 margin 只留下边距,横向交给这里 ── */
@@ -218,10 +222,6 @@
         <a class="nav-item" data-nav="report" href="home.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h4l2 5 4-12 2 7h6"/></svg>
           <span>今日战报</span>
-        </a>
-        <a class="nav-item" data-nav="analytics" href="analytics.html">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
-          <span>数据分析</span>
         </a>
         <a class="nav-item" data-nav="jobs" href="jobs.html">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
@@ -347,6 +347,9 @@
         <section aria-label="今日数据">
           <div class="sec-head">
             <h2 class="sec-title">今日数据</h2>
+            <!-- 数据分析触达点:深层页不占侧栏一级菜单(用户裁决),入口=数据区块的自然延伸;
+                 分析页内「回今日战报选日期」+点柱跳回放构成往返动线 -->
+            <a class="sec-link" href="analytics.html">近28天趋势 · 岗位对比 →</a>
             <!-- 数据源: report-stats.generatedAt(renderFreshness 写入);取数失败/字段缺失 → 整段隐藏,不许显示假时间 -->
             <span class="sec-sub" id="fresh" hidden>刚更新</span>
           </div>

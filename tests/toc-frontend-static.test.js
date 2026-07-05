@@ -1291,12 +1291,15 @@ test('TOC analytics page follows the split verdict (deep page, one-shot fetch, s
   for (const anchor of ['data-page="analytics"', 'id="anaStrip"', 'id="anaStallNote"', 'id="anaSummary"', 'id="anaWeekTable"', 'id="anaJobTable"', 'id="anaRefresh"', '数字口径说明']) {
     assert.ok(anaHtml.includes(anchor), `analytics.html 缺锚点 ${anchor}`);
   }
-  // 侧栏一致性:全部真实页都有「数据分析」入口(导航项集合不随页面抖动)
+  // 入口=首页触达点而非侧栏菜单项(用户裁决:深层页不占一级导航,与 candidate-detail 同类);
+  // 所有页面侧栏不得出现 data-nav="analytics"(防回潮)
   const pagesDir = path.resolve(__dirname, '..', 'public/toc-app/pages');
   for (const file of fs.readdirSync(pagesDir).filter((f) => f.endsWith('.html'))) {
     const content = fs.readFileSync(path.join(pagesDir, file), 'utf8');
-    assert.ok(content.includes('data-nav="analytics"'), `${file} 侧栏缺「数据分析」入口`);
+    assert.ok(!content.includes('data-nav="analytics"'), `${file} 侧栏不应有「数据分析」菜单项`);
   }
+  const homeHtml = fs.readFileSync(path.join(pagesDir, 'home.html'), 'utf8');
+  assert.ok(homeHtml.includes('class="sec-link" href="analytics.html"'), '首页缺数据分析触达点');
 });
 
 test('TOC home workbench gates on the new anchors and drops the legacy candidate preview hydration', () => {
