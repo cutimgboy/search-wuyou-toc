@@ -162,15 +162,16 @@ test('POST /api/toc/boss-rights/sync updates existing plan daily limit and alloc
       .send({ maxAgeHours: 24 })
       .expect(200);
     assert.equal(second.body.cached, true);
-    assert.equal(second.body.planSync, null, 'cache hit must not run plan sync');
-    assert.equal(client.calls, 1, 'fresh cache should not hit BOSS again');
+    assert.equal(second.body.planSync.synced, true, 'cache hit must still apply official rights to the plan');
+    assert.equal(second.body.planSync.dailyLimit, 50);
+    assert.equal(client.calls, 1, 'fresh cache should sync the plan without hitting BOSS again');
 
-    // 缓存命中不重写:用户手动改回的额度/配比必须原样存活,直到下一次真抓取。
+    // 缓存命中也同步计划:官方权益是每日上限真源,手动改回的额度会被官方快照纠正。
     loaded = await plan.getPlanByBossAccountId(1);
     slot = loaded.slots.find((item) => item.slot_type === 'greeting');
-    assert.equal(slot.metadata.dailyLimit, 30, 'cache hit must not clobber user-edited daily limit');
-    assert.equal(slot.metadata.dailyLimitSource, 'plan');
-    assert.deepEqual(slot.jobs.map((job) => Number(job.allocation)), [10, 20]);
+    assert.equal(slot.metadata.dailyLimit, 50, 'cache hit must restore official daily limit');
+    assert.equal(slot.metadata.dailyLimitSource, 'boss');
+    assert.deepEqual(slot.jobs.map((job) => Number(job.allocation)), [17, 33]);
   } finally {
     await pool.end();
   }

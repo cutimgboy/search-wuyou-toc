@@ -594,9 +594,10 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
       const maxAgeMs = maxAgeHours * 60 * 60 * 1000;
       const cached = await getLatestBossRightsSnapshot(pool, bossAccountId);
       if (!force && isSnapshotFresh(cached, maxAgeMs)) {
-        // 缓存命中不做 planSync:计划只随真抓取的新快照走(cache-miss 分支)。
-        // 否则每次进首页/计划页都会把用户手动改过的额度/配比重写回官方值。
-        return res.json({ ok: true, bossAccountId, cached: true, rights: cached, planSync: null });
+        // 缓存命中仍要同步计划:权益快照是计划每日上限真源;不打 BOSS,但要修复老计划/新建计划
+        // 尚未套用最新官方总量的场景。PlanService 内部有幂等闸,同额度不会反复磨平岗位配比。
+        const planSync = await syncPlanFromBossRightsSnapshot(bossAccountId, cached);
+        return res.json({ ok: true, bossAccountId, cached: true, rights: cached, planSync });
       }
       if (!force) {
         const authBlock = await getActiveBossAuthBlock(bossAccountId);
