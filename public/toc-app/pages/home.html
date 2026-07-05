@@ -363,7 +363,9 @@
                   <span class="ar-label"><span class="ar-dot" style="background:#423eec"></span>工作时长进度</span>
                   <span class="ar-value" id="ringTimeVal">—</span>
                 </div>
-                <!-- 数据源: BOSS 官方「今日查看权益消耗 / 每日主动查看」低频同步缓存;未同步时整行隐藏。 -->
+                <!-- 数据源: 分子=本地今日 resume_detail_read 流水(约,30s 实时,仅主搜滚读成功计入→低估安全);
+                     分母=BOSS 官方「每日主动查看」总量(低频快照,日级常量)。快照的 used 是抓取时点值
+                     (真抓几乎总在当天首次开 App,≈0 冻结全天)已停用;官方总量未同步时整行隐藏。 -->
                 <div class="ar-stat" id="detailQuotaBlock" role="progressbar" aria-valuemin="0" aria-label="今天查看详情权益进度" hidden>
                   <span class="ar-label"><span class="ar-dot" style="background:#e8a900"></span>查看详情权益</span>
                   <span class="ar-value" id="ringDetailVal">—</span>
@@ -392,8 +394,8 @@
               <span class="mm-value" id="mmSeenVal">—</span>
               <span class="mm-sub" id="mmSeenSub"></span>
             </a>
-            <!-- 数据源: 优先 BOSS 官方「今日查看权益消耗 / 每日主动查看」低频缓存;无官方快照时回退本地 resume_detail_read 近似。
-                 发送/详情=QUOTA.used / 查看详情权益已用 -->
+            <!-- 数据源: 分子=本地今日 resume_detail_read 流水(约,实时);分母=BOSS 官方每日总量(快照,无快照时无分母)。
+                 快照 used(抓取时点值)已停用;发送/详情=QUOTA.used / 本地详情流水 -->
             <a class="card mini-metric" id="mmDetail" href="logs.html">
               <span class="mm-label">详情权益</span>
               <span class="mm-value" id="mmDetailVal">—</span>

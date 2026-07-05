@@ -1213,7 +1213,9 @@ test('TOC home workbench keeps the contract B3 render disciplines', () => {
   assert.ok(homeSection.includes('function homeOfficialViewQuota'));
   assert.ok(homeSection.includes('#ringDetailVal'));
   assert.ok(homeSection.includes('#mmDetail'));
-  assert.ok(homeSection.includes('${viewQuota.used}<span class="denom">/${viewQuota.total}</span>'));
+  // 详情位分子=本地实时流水(带约),官方快照只供分母(used 是抓取时点值,禁止再消费——真机 0/100 撞脸教训)
+  assert.ok(homeSection.includes('<span class="denom">/${viewQuota.total}</span>'));
+  assert.ok(!homeSection.includes('viewQuota.used'));
 
   // #fresh 只认后端 generatedAt,失败保持 hidden 不显示假时间
   // (Date.now 禁令收窄到 renderFreshness 区间:历史态 stats 跳拍节流合法使用 Date.now,

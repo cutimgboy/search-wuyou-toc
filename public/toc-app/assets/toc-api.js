@@ -1242,12 +1242,15 @@
     { key: 'wechatBucket', label: '微信', c0: '#e8a900', c1: '#f5c542', href: 'candidates.html?stage=wechat' }
   ];
 
+  /* 官方查看权益:只消费分母 total(日级常量,旧快照安全)。
+     快照里的 used 是抓取时点值——同步 24h 低频,真抓几乎总在当天首次开 App(清晨),
+     used≈0 被冻结全天,与打招呼环的本地实时分子同屏必然撞脸(真机实证 0/100 vs 50/50)。
+     故 used 不再作任何展示消费,分子一律用本地今日 detailRead 流水(30s 刷新)。 */
   function homeOfficialViewQuota() {
     const view = HOME?.bossRights?.quotas?.view || {};
     const total = Number(view.total);
-    const used = Number(view.used);
-    if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(used) || used < 0) return null;
-    return { used: Math.max(0, Math.floor(used)), total: Math.floor(total) };
+    if (!Number.isFinite(total) || total <= 0) return null;
+    return { total: Math.floor(total) };
   }
 
   function renderOfficialViewQuota() {
@@ -1261,14 +1264,21 @@
       paintRings();
       return;
     }
-    const pct = Math.min(100, Math.round((quota.used / quota.total) * 100));
+    // 与打招呼环同构:分子=本地实时流水(约,仅主搜滚读成功计入 → 低估安全,不会误报用满),
+    // 分母=官方每日总量;stats 未就绪显「—」不上假数据(D10)
+    const detailRead = HOME?.stats ? Math.max(0, Number(HOME.stats.detailRead) || 0) : null;
+    const pct = detailRead == null ? 0 : Math.min(100, Math.round((detailRead / quota.total) * 100));
     if (block) {
       block.hidden = false;
-      block.setAttribute('aria-valuenow', String(quota.used));
+      block.setAttribute('aria-valuenow', String(detailRead ?? 0));
       block.setAttribute('aria-valuemax', String(quota.total));
     }
-    if (val) val.innerHTML = `${pct}%<span class="denom">${quota.used}/${quota.total}</span>`;
-    HOME.ring.detail = Math.min(1, quota.used / quota.total);
+    if (val) {
+      val.innerHTML = detailRead == null
+        ? '—'
+        : `${pct}%<span class="denom">${approx(detailRead)}/${quota.total}</span>`;
+    }
+    HOME.ring.detail = detailRead == null ? null : Math.min(1, detailRead / quota.total);
     paintRings();
   }
 
@@ -1337,11 +1347,12 @@
         build: () => approx(cardsRead), zeroVal: '0',
         subOk: () => `进详情 ${approx(detailRead)} · 详情率 ${pctOf(detailRead, cardsRead)}`,
         subZero: '开工后这里会动起来' },
-      { card: '#mmDetail', val: '#mmDetailVal', sub: '#mmDetailSub', label: '详情权益', zero: viewQuota ? viewQuota.used <= 0 : !detailRead,
-        build: () => viewQuota ? `${viewQuota.used}<span class="denom">/${viewQuota.total}</span>` : approx(detailRead),
+      // 分子=本地今日 detailRead 流水(约,实时);官方快照只供分母 total(used 是抓取时点值,已停用)
+      { card: '#mmDetail', val: '#mmDetailVal', sub: '#mmDetailSub', label: '详情权益', zero: !detailRead,
+        build: () => viewQuota ? `${approx(detailRead)}<span class="denom">/${viewQuota.total}</span>` : approx(detailRead),
         zeroVal: viewQuota ? `0<span class="denom">/${viewQuota.total}</span>` : '0',
-        subOk: () => `发送/详情 ${quotaUsed == null ? '—' : pctOf(quotaUsed, viewQuota ? viewQuota.used : detailRead)}`,
-        subZero: viewQuota ? '今天还未消耗查看权益' : '今天还没看过详情' },
+        subOk: () => `发送/详情 ${quotaUsed == null ? '—' : pctOf(quotaUsed, detailRead)}`,
+        subZero: '今天还没看过详情' },
       { card: '#mmRedDot', val: '#mmRedDotVal', sub: '#mmRedDotSub', label: '消红点', zero: !redDot,
         build: () => approx(redDot), zeroVal: '0',
         // 拆解容忍两侧之和 < 总数(both/unknown 归不进两侧,契约 A1)
