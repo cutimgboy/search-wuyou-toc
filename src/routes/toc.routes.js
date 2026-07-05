@@ -29,6 +29,7 @@ const { cdpFetch: defaultCdpFetch } = require('../services/cdp-fetch');
 const { BossCdpClient } = require('../services/boss-cdp-client');
 const { safeJson, LAST_ACTIVITY_SQLITE_EXPR, sqliteDateTimeExpr } = require('../services/toc-automation/helpers');
 const { HomeReportService } = require('../services/home-report-service');
+const { PlanService } = require('../services/plan-service');
 const {
   fetchBossRightsFromBrowser,
   getLatestBossRightsSnapshot,
@@ -391,6 +392,17 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
   // --- BOSS 账号 CRUD/列举(供前端切换栏与新增向导;属"无需账号头"例外) ---
 
   const fetchCdpForAccounts = services.cdpFetch || defaultCdpFetch;
+  const planForBossRights = services.plan || (pool ? new PlanService({ pool }) : null);
+
+  async function syncPlanFromBossRightsSnapshot(bossAccountId, snapshot) {
+    const total = Number(snapshot?.quotas?.chat?.total);
+    if (!planForBossRights?.syncOfficialDailyGreetLimit || !Number.isFinite(total) || total <= 0) return null;
+    return planForBossRights.syncOfficialDailyGreetLimit({
+      bossAccountId,
+      dailyLimit: total,
+      source: 'boss'
+    });
+  }
 
   // profile 根目录:同 setup 路由口径(electron 注入 chromeUserDataDir=<userData>/chrome-profile)。
   function resolveUserDataRoot() {
@@ -548,11 +560,17 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
   router.post('/boss-rights/sync', async (req, res, next) => {
     try {
       const bossAccountId = await resolveBossAccountForHr(req);
-      const maxAgeHours = Number(req.body?.maxAgeHours ?? req.query.maxAgeHours ?? 24);
-      const maxAgeMs = Number.isFinite(maxAgeHours) && maxAgeHours > 0 ? maxAgeHours * 60 * 60 * 1000 : 0;
+      const force = req.body?.force === true;
+      // 自动同步至少 24h 一次;不接受 query 绕过缓存。只有显式手动 force=true 才跳过缓存。
+      const requestedMaxAgeHours = Number(req.body?.maxAgeHours ?? 24);
+      const maxAgeHours = Number.isFinite(requestedMaxAgeHours) && requestedMaxAgeHours > 0
+        ? Math.max(24, requestedMaxAgeHours)
+        : 24;
+      const maxAgeMs = maxAgeHours * 60 * 60 * 1000;
       const cached = await getLatestBossRightsSnapshot(pool, bossAccountId);
-      if (req.body?.force !== true && isSnapshotFresh(cached, maxAgeMs)) {
-        return res.json({ ok: true, bossAccountId, cached: true, rights: cached });
+      if (!force && isSnapshotFresh(cached, maxAgeMs)) {
+        const planSync = await syncPlanFromBossRightsSnapshot(bossAccountId, cached);
+        return res.json({ ok: true, bossAccountId, cached: true, rights: cached, planSync });
       }
 
       const inst = (await pool.query(
@@ -568,7 +586,8 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
         urlPrefix: config?.bossCdpTargetUrlPrefix || 'https://www.zhipin.com/'
       });
       const snapshot = await upsertBossRightsSnapshot(pool, { bossAccountId, rights });
-      res.json({ ok: true, bossAccountId, cached: false, rights: snapshot });
+      const planSync = await syncPlanFromBossRightsSnapshot(bossAccountId, snapshot);
+      res.json({ ok: true, bossAccountId, cached: false, rights: snapshot, planSync });
     } catch (error) {
       next(error);
     }

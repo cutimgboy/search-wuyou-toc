@@ -82,19 +82,26 @@ function normalizeBossRightsPayload(payload = {}) {
   };
 }
 
-function bossRightsFetchExpression(url = BOSS_RIGHTS_ENDPOINT) {
-  return `(() => fetch(${JSON.stringify(url)}, {
-    method: 'GET',
-    credentials: 'include',
-    headers: {
-      'Accept': 'application/json, text/plain, */*',
-      'X-Requested-With': 'XMLHttpRequest',
-      'Referer': window.location.href
-    }
-  }).then(async (response) => {
-    const data = await response.json().catch(() => null);
-    return JSON.stringify({ ok: response.ok, status: response.status, data });
-  }).catch((error) => JSON.stringify({ ok: false, error: String(error && error.message || error || 'UNKNOWN') })))()`;
+function bossRightsFetchExpression(url = BOSS_RIGHTS_ENDPOINT, timeoutMs = 5000) {
+  const timeout = Math.max(1000, Math.min(15000, Math.floor(Number(timeoutMs) || 5000)));
+  return `(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ${timeout});
+    return fetch(${JSON.stringify(url)}, {
+      method: 'GET',
+      credentials: 'include',
+      signal: controller.signal,
+      headers: {
+        'Accept': 'application/json, text/plain, */*',
+        'X-Requested-With': 'XMLHttpRequest',
+        'Referer': window.location.href
+      }
+    }).then(async (response) => {
+      const data = await response.json().catch(() => null);
+      return JSON.stringify({ ok: response.ok, status: response.status, data });
+    }).catch((error) => JSON.stringify({ ok: false, error: String(error && error.message || error || 'UNKNOWN') }))
+      .finally(() => clearTimeout(timer));
+  })()`;
 }
 
 async function fetchBossRightsFromBrowser({ cdpClient, urlPrefix = 'https://www.zhipin.com/' } = {}) {
@@ -103,7 +110,9 @@ async function fetchBossRightsFromBrowser({ cdpClient, urlPrefix = 'https://www.
   const result = await cdpClient.evaluate({
     targetId: target.id,
     urlPrefix,
-    expression: bossRightsFetchExpression()
+    expression: bossRightsFetchExpression(BOSS_RIGHTS_ENDPOINT, 5000),
+    timeoutMs: 6000,
+    retries: 0
   });
   const rawValue = result?.value;
   const envelope = typeof rawValue === 'string' ? JSON.parse(rawValue) : rawValue;

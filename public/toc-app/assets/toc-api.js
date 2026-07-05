@@ -718,7 +718,7 @@
         setPlanSaveState('saved', `账号权益已同步${suffix}`);
         homeToast(`账号权益已同步${suffix}`, 'on');
         try {
-          await hydratePlan();
+          await hydratePlan({ syncRights: false });
         } catch (refreshError) {
           console.warn('[toc-api] plan refresh after boss rights sync failed', refreshError);
         }
@@ -759,12 +759,8 @@
     renderWorkline();
     renderRun();
 
-    // BOSS 官方权益低频同步:打招呼只拿 daily total 作分母,used 仍以本地账本为准;
-    // 查看详情权益展示用 BOSS 官方 used/total。失败不上假数据,report-stats 会回退本地计划 target。
-    const rightsSync = await syncBossRightsIfStale(24);
-    if (token !== homeToken) return;
-    HOME.bossRights = rightsSync?.rights || null;
-    renderStats();
+    // BOSS 官方权益低频同步后台跑:不阻塞首屏;完成后刷新依赖额度的计划/统计/状态。
+    syncHomeBossRightsInBackground(token);
 
     // 首拍六路并发(runtime-state 单独拉取已废,自动寻源开关态用 agent-status.autoRun;
     // 各取数函数自算 reportDate = formatLocalDate(new Date()),跨午夜轮询不粘住旧日期)
@@ -790,6 +786,20 @@
   }
 
   // ── 取数层(全部经 api() 自动带 X-Boss-Account-Id;token 不符即弃)─────────
+
+  function syncHomeBossRightsInBackground(token) {
+    syncBossRightsIfStale(24).then((rightsSync) => {
+      if (token !== homeToken || !rightsSync) return;
+      HOME.bossRights = rightsSync.rights || null;
+      renderStats();
+      // 权益同步会同步计划 dailyLimit;完成后补拍额度相关读模型,避免等下一轮轮询。
+      homeFetchPlan(token);
+      homeFetchStats(token);
+      homeFetchAgentStatus(token);
+    }).catch((error) => {
+      if (token === homeToken) console.warn('[toc-api] home boss rights background sync failed', error);
+    });
+  }
 
   async function homeFetchPlan(token) {
     try {
@@ -4895,12 +4905,13 @@
     }, { capture: true });
   }
 
-  async function hydratePlan() {
+  async function hydratePlan(options = {}) {
     if (page !== 'plan' && page !== 'plans') return;
     wireBossRightsSyncButton();
+    const shouldSyncRights = options.syncRights !== false;
+    const rightsSyncPromise = shouldSyncRights ? syncBossRightsIfStale(24) : Promise.resolve(null);
     const reportDate = formatLocalDate(new Date());
-    // 低频同步 BOSS 官方每日沟通总量,让计划默认目标/首页分母同源;失败则沿用本地计划兜底。
-    await syncBossRightsIfStale(24);
+    // BOSS 官方权益后台同步,不阻塞计划页首屏;完成后用最新计划再补一拍 hydrate。
     const [runtime, plan, jobsData, candidates, reportStats] = await Promise.all([
       api('/api/runtime-state/me'),
       api('/api/plans/me'),
@@ -5064,6 +5075,12 @@
       jobs: jobItems,
       planEditLocked
     });
+
+    if (shouldSyncRights) {
+      rightsSyncPromise.then((rightsSync) => {
+        if (rightsSync?.rights) hydratePlan({ syncRights: false });
+      }).catch((error) => console.warn('[toc-api] plan boss rights background sync failed', error));
+    }
   }
 
   // 选出进 plan 的 job 集：有 per-job allocation UI 时只返回 allocation > 0 的岗位。

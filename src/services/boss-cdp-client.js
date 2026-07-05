@@ -61,7 +61,7 @@ class BossCdpClient {
     return target;
   }
 
-  async evaluate({ targetId, expression, urlPrefix } = {}) {
+  async evaluate({ targetId, expression, urlPrefix, timeoutMs, retries } = {}) {
     return this.sendCommand({
       targetId,
       urlPrefix,
@@ -70,7 +70,9 @@ class BossCdpClient {
         expression,
         awaitPromise: true,
         returnByValue: true
-      }
+      },
+      timeoutMs,
+      retries
     });
   }
 

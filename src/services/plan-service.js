@@ -233,6 +233,75 @@ class PlanService {
     return result.rows[0] || null;
   }
 
+  // BOSS 官方权益同步后,把每日沟通总量落到当前计划。此路径是系统同步,不走人工编辑锁:
+  // 既可收紧老计划避免超过官方额度,也可在权益扩容后让计划总量与官方权益保持一致。
+  async syncOfficialDailyGreetLimit({ bossAccountId, dailyLimit, source = 'boss' } = {}) {
+    const accountId = await this.#resolveBossAccountId(bossAccountId);
+    const limit = Math.floor(Number(dailyLimit));
+    if (!Number.isFinite(limit) || limit <= 0) {
+      return { synced: false, reason: 'invalid_daily_limit' };
+    }
+
+    const plan = await this.getPlanByBossAccountId(accountId);
+    if (!plan || plan.status === 'discarded') {
+      return { synced: false, reason: 'plan_not_found', bossAccountId: accountId, dailyLimit: limit };
+    }
+
+    // ToC 计划页当前只维护一个 greeting slot;执行侧 #resolvePlanDailyTotalCap 也以首个 greeting
+    // slot 为 plan 日总闸来源,所以这里同步同一行,避免展示/执行两套上限。
+    const slot = (plan.slots || []).find((item) => item.slot_type === 'greeting');
+    if (!slot) {
+      return { synced: false, reason: 'greeting_slot_not_found', bossAccountId: accountId, planId: Number(plan.id), dailyLimit: limit };
+    }
+
+    const slotJobs = (slot.jobs || [])
+      .slice()
+      .sort((a, b) => Number(a.position || 0) - Number(b.position || 0) || Number(a.id || 0) - Number(b.id || 0));
+    const previousMetadata = slot.metadata && typeof slot.metadata === 'object' && !Array.isArray(slot.metadata) ? slot.metadata : {};
+    const previousDailyLimit = Number(previousMetadata.dailyLimit) > 0 ? Number(previousMetadata.dailyLimit) : null;
+    const allocations = redistributePlanJobAllocations(slotJobs, limit);
+    const metadata = {
+      ...previousMetadata,
+      dailyLimit: limit,
+      dailyLimitSource: source
+    };
+
+    await this.pool.query('BEGIN');
+    try {
+      await this.pool.query(
+        `update plan_slots
+            set metadata = $2,
+                updated_at = current_timestamp
+          where id = $1`,
+        [slot.id, metadata]
+      );
+      for (const job of slotJobs) {
+        const nextAllocation = allocations.get(Number(job.id)) || 0;
+        await this.pool.query(
+          `update plan_slot_jobs
+              set allocation = $2,
+                  metadata = $3
+            where id = $1`,
+          [job.id, nextAllocation, metadataForSyncedAllocation(job.metadata, nextAllocation)]
+        );
+      }
+      await this.pool.query('COMMIT');
+    } catch (error) {
+      await this.pool.query('ROLLBACK').catch(() => {});
+      throw error;
+    }
+
+    return {
+      synced: true,
+      bossAccountId: accountId,
+      planId: Number(plan.id),
+      slotId: Number(slot.id),
+      previousDailyLimit,
+      dailyLimit: limit,
+      allocationTotal: [...allocations.values()].reduce((sum, n) => sum + n, 0)
+    };
+  }
+
   async discardPlan(planId, { reason } = {}) {
     if (!planId) throw new PlanValidationError('missing_plan_id');
     await this.pool.query(
@@ -571,6 +640,89 @@ function parsePlanJobJson(row) {
     position: Number(row.position || 0),
     metadata: parseJsonCell(row.metadata, {})
   };
+}
+
+function redistributePlanJobAllocations(jobs, dailyLimit) {
+  const allocations = new Map((jobs || []).map((job) => [Number(job.id), 0]));
+  const target = Math.max(0, Math.floor(Number(dailyLimit) || 0));
+  if (!target || !jobs?.length) return allocations;
+
+  // 只重分配原计划中 allocation>0 的岗位;历史上 allocation=0 等价于未进计划。
+  // 若老数据异常为全 0,才按岗位顺序把官方额度给首批岗位,避免同步后仍无可跑岗位。
+  const positive = jobs
+    .map((job, index) => ({ job, index, weight: Math.max(0, Math.floor(Number(job.allocation) || 0)) }))
+    .filter((item) => item.weight > 0);
+  const basis = positive.length
+    ? positive
+    : jobs.map((job, index) => ({ job, index, weight: 1 }));
+
+  const split = splitIntegerByWeight(basis, target);
+  for (const item of basis) {
+    allocations.set(Number(item.job.id), split.get(item.index) || 0);
+  }
+  return allocations;
+}
+
+function splitIntegerByWeight(items, total) {
+  const result = new Map();
+  const target = Math.max(0, Math.floor(Number(total) || 0));
+  if (!target || !items.length) return result;
+  const base = target >= items.length ? 1 : 0;
+  let assigned = base * items.length;
+  for (const item of items) result.set(item.index, base);
+
+  let remaining = target - assigned;
+  if (remaining <= 0) return result;
+
+  const weightSum = items.reduce((sum, item) => sum + Math.max(0, Number(item.weight) || 0), 0) || items.length;
+  const ranked = items.map((item) => {
+    const exact = remaining * (Math.max(0, Number(item.weight) || 0) || 1) / weightSum;
+    const whole = Math.floor(exact);
+    result.set(item.index, (result.get(item.index) || 0) + whole);
+    assigned += whole;
+    return { index: item.index, remainder: exact - whole };
+  }).sort((a, b) => b.remainder - a.remainder || a.index - b.index);
+
+  remaining = target - assigned;
+  for (let i = 0; i < remaining; i += 1) {
+    const pick = ranked[i % ranked.length];
+    result.set(pick.index, (result.get(pick.index) || 0) + 1);
+  }
+  return result;
+}
+
+function metadataForSyncedAllocation(value, allocation) {
+  const metadata = value && typeof value === 'object' && !Array.isArray(value)
+    ? { ...value }
+    : parseJsonCell(value, {});
+  if (!metadata.greetPlan) return metadata;
+
+  const nextAllocation = Math.max(0, Math.floor(Number(allocation) || 0));
+  if (nextAllocation <= 0) {
+    delete metadata.greetPlan;
+    return metadata;
+  }
+
+  let normalized;
+  try {
+    normalized = normalizeJobGreetPlan(metadata.greetPlan);
+  } catch (_) {
+    return metadata;
+  }
+  if (!normalized?.slots?.length) return metadata;
+
+  const items = normalized.slots.map((slot, index) => ({
+    slot,
+    index,
+    weight: Math.max(1, Math.floor(Number(slot.count) || 0))
+  }));
+  const counts = splitIntegerByWeight(items, nextAllocation);
+  const slots = items
+    .map((item) => ({ ...item.slot, count: counts.get(item.index) || 0 }))
+    .filter((slot) => slot.count > 0);
+  if (!slots.length) delete metadata.greetPlan;
+  else metadata.greetPlan = { mode: 'custom', slots };
+  return metadata;
 }
 
 // HH:MM 语法的唯一权威实现在 toc-automation/helpers.parseHHMMToMinute(执行侧解析同一份
