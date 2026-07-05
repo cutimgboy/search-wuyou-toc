@@ -134,7 +134,8 @@
     .empty-day-note { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-4); border: 1px dashed var(--border-strong); border-radius: var(--radius-md); font-size: var(--text-sm); color: var(--muted); background: var(--surface); }
 
     /* ── 过期 banner(默认不渲染,仅 JS 注入到 page-head 下方,sticky)── */
-    #bannerSlot { position: sticky; top: 0; z-index: 20; }
+    /* 横向约束与 .page-head/.page-body 同一公式:超宽屏跟内容列居中,不全宽铺开 */
+    #bannerSlot { position: sticky; top: 0; z-index: 20; padding-inline: max(var(--space-8), calc((100% - var(--content-max)) / 2)); }
 
     /* ── 控制台 = 文字动作时间线(按需展开;不嵌 Chrome 实况画面)── */
     .tl { position: relative; padding-left: var(--space-2); }
@@ -1353,7 +1354,7 @@
         if (!slot) return;
         let html = "";
         if (SESSION_EXPIRED) {
-          html += '<div class="banner banner-warn" role="status" style="margin:0 var(--space-8) var(--space-4)">'
+          html += '<div class="banner banner-warn" role="status" style="margin:0 0 var(--space-4)">'
             + '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>'
             + '<div class="banner-body">'
             + '<div class="banner-title">BOSS 登录过期了</div>'
@@ -1369,7 +1370,7 @@
           // 措辞「按当前库内数据重算」而非「当日终态」:红点漂移/回复回填/删岗级联三事实使终态承诺为假
           const d = parseDate(viewDate);
           const days = Math.round((TODAY - d) / 864e5);
-          html += '<div class="banner banner-info" role="status" style="margin:0 var(--space-8) var(--space-4)">'
+          html += '<div class="banner banner-info" role="status" style="margin:0 0 var(--space-4)">'
             + '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>'
             + '<div class="banner-body"><span class="text-sm">正在查看 <b>' + (d.getMonth() + 1) + "月" + d.getDate() + "日(" + days + '天前)</b>的战报 · 按当前库内数据重算</span></div>'
             + '<div class="banner-actions"><button class="btn btn-sm btn-secondary" type="button" data-back-today>回到今天</button></div>'
@@ -1381,7 +1382,7 @@
           const stalls = TREND.filter(function (r) { return r.work && r.used === 0 && r.date !== t; });
           if (stalls.length) {
             const names = stalls.map(function (r) { const sd = parseDate(r.date); return (sd.getMonth() + 1) + "月" + sd.getDate() + "日"; }).join("、");
-            html += '<div class="banner banner-warn" role="status" data-kind="stall" style="margin:0 var(--space-8) var(--space-4)">'
+            html += '<div class="banner banner-warn" role="status" data-kind="stall" style="margin:0 0 var(--space-4)">'
               + '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>'
               + '<div class="banner-body">'
               + '<div class="banner-title">' + names + " 是计划工作日,但一个招呼都没打</div>"

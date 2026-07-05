@@ -1947,7 +1947,7 @@
       const actionBtn = isLogin
         ? '<button class="btn btn-sm btn-secondary" type="button" data-banner-relogin>重新登录</button>'
         : '<button class="btn btn-sm btn-secondary" type="button" data-banner-show-browser>带我去处理</button>';
-      out += '<div class="banner banner-warn" role="status" data-kind="expired" style="margin:0 var(--space-8) var(--space-4)">'
+      out += '<div class="banner banner-warn" role="status" data-kind="expired" style="margin:0 0 var(--space-4)">'
         + warnIcon
         + `<div class="banner-body"><div class="banner-title">${title}</div><span class="text-sm text-2">${body}</span></div>`
         + `<div class="banner-actions">${actionBtn}${closeBtn}</div></div>`;
@@ -1955,7 +1955,7 @@
     if (homeViewDate) {
       const d = new Date(`${homeViewDate}T00:00:00`);
       const daysAgo = Math.round((new Date() - d) / 86400000);
-      out += '<div class="banner banner-info" role="status" data-kind="history" style="margin:0 var(--space-8) var(--space-4)">'
+      out += '<div class="banner banner-info" role="status" data-kind="history" style="margin:0 0 var(--space-4)">'
         + '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>'
         + `<div class="banner-body"><span class="text-sm">正在查看 <b>${d.getMonth() + 1}月${d.getDate()}日(${daysAgo}天前)</b>的战报 · 按当前库内数据重算</span></div>`
         + '<div class="banner-actions"><button class="btn btn-sm btn-secondary" type="button" data-back-today>回到今天</button></div></div>';
@@ -1969,7 +1969,7 @@
         const sd = new Date(`${r.date}T00:00:00`);
         return `<button class="btn btn-sm btn-secondary" type="button" data-stall-date="${r.date}">回看${sd.getMonth() + 1}月${sd.getDate()}日</button>`;
       }).join('');
-      out += '<div class="banner banner-warn" role="status" data-kind="stall" style="margin:0 var(--space-8) var(--space-4)">'
+      out += '<div class="banner banner-warn" role="status" data-kind="stall" style="margin:0 0 var(--space-4)">'
         + warnIcon
         + `<div class="banner-body"><div class="banner-title">${html(names)} 是计划工作日,但一个招呼都没打</div>`
         + '<span class="text-sm text-2">点日期回看当天到底发生了什么。</span></div>'

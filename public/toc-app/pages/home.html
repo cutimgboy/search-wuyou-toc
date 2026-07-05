@@ -131,8 +131,10 @@
     /* 空历史日显式空态(卡片仍渲染零值,布局不塌) */
     .empty-day-note { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-4); border: 1px dashed var(--border-strong); border-radius: var(--radius-md); font-size: var(--text-sm); color: var(--muted); background: var(--surface); }
 
-    /* ── 过期 banner(默认不渲染,仅 JS 注入到 page-head 下方,sticky)── */
-    #bannerSlot { position: sticky; top: 0; z-index: 20; }
+    /* ── banner 槽(默认不渲染,仅 JS 注入到 page-head 下方,sticky)──
+       横向约束与 .page-head/.page-body 同一公式(app.css):超宽屏跟内容列居中,不全宽铺开;
+       banner 自身内联 margin 只留下边距,横向交给这里 ── */
+    #bannerSlot { position: sticky; top: 0; z-index: 20; padding-inline: max(var(--space-8), calc((100% - var(--content-max)) / 2)); }
 
     /* ── 控制台 = 文字动作时间线(按需展开;不嵌 Chrome 实况画面)── */
     .tl { position: relative; padding-left: var(--space-2); }
