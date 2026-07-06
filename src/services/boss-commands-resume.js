@@ -209,6 +209,26 @@ function buildResumeDownloadExpression({ timeoutMs }) {
       return btoa(binary);
     };
 
+    const mimeTypeFromFileName = (fileName) => {
+      const name = String(fileName || '').toLowerCase();
+      if (/\\.pdf$/.test(name)) return 'application/pdf';
+      if (/\\.jpe?g$/.test(name)) return 'image/jpeg';
+      if (/\\.png$/.test(name)) return 'image/png';
+      if (/\\.webp$/.test(name)) return 'image/webp';
+      if (/\\.docx$/.test(name)) return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      if (/\\.doc$/.test(name)) return 'application/msword';
+      return '';
+    };
+
+    const toAbsoluteUrl = (value) => {
+      if (!value) return '';
+      try {
+        return new URL(value, window.location.origin).toString();
+      } catch (_) {
+        return '';
+      }
+    };
+
     const isViewerReady = (iframe) => {
       if (!iframe) {
         return false;
@@ -239,24 +259,40 @@ function buildResumeDownloadExpression({ timeoutMs }) {
       }
     };
 
+    const isPreviewableAttachmentCard = (node) => {
+      const text = normalizeText(node?.textContent || '');
+      const className = (node?.className || '').toString();
+      return /点击预览附件简历/.test(text)
+        || /\\.(pdf|docx?|doc|jpe?g|png|webp)\\b/i.test(text)
+        || (/\\bboss-green\\b/.test(className) && Boolean(node?.querySelector?.('.resume-icon, [class*="resume-icon"]')));
+    };
+
+    const isImagePreviewReady = (image) => Boolean(image && image.complete && Number(image.naturalWidth || 0) > 0);
+
     const findPreviewState = () => {
       const threadPane = document.querySelector('.chat-conversation, .conversation-box, .chat-message-list, .conversation-message');
       const cards = threadPane
         ? Array.from(threadPane.querySelectorAll('.message-card-wrap, .message-item .message-card-wrap'))
         : [];
-      const card = cards.find((node) => /\\.(pdf|docx?|doc)\\b/i.test(normalizeText(node.textContent)));
+      const card = cards.find(isPreviewableAttachmentCard);
       const button = card ? card.querySelector('.card-btn, .message-card-buttons .card-btn') : null;
       const fileNameNode = card ? card.querySelector('.message-card-top-title-wrap, .message-card-top-content, .message-card-top-wrap') : null;
+      const fileName = normalizeText(fileNameNode?.textContent || card?.textContent || '').replace(/\\s*点击预览附件简历\\s*$/,'').trim();
       const iframe = document.querySelector('iframe.attachment-box.attachment-iframe, iframe[src*="preview4boss"], iframe[src*="pdf-viewer-b"]');
+      const imagePreview = document.querySelector('.dialog-wrap.active .attachment-view img[src*="/wflow/zpgeek/download/preview4boss"], .resume-common-dialog .attachment-view img[src*="/wflow/zpgeek/download/preview4boss"], .attachment-view img[src*="/wflow/zpgeek/download/preview4boss"]');
       const viewerSrc = iframe?.getAttribute('src') || '';
       const absoluteViewerUrl = viewerSrc ? new URL(viewerSrc, window.location.origin) : null;
       const nestedUrl = absoluteViewerUrl?.searchParams?.get('url') || '';
+      const imageUrl = toAbsoluteUrl(imagePreview?.getAttribute('src') || imagePreview?.src || '');
+      const iframeDownloadUrl = nestedUrl
+        ? toAbsoluteUrl(nestedUrl)
+        : (absoluteViewerUrl && /\\/wflow\\/zpgeek\\/download\\/preview4boss/.test(absoluteViewerUrl.pathname) ? absoluteViewerUrl.toString() : '');
       return {
-        fileName: normalizeText(fileNameNode?.textContent || '').replace(/点击预览附件简历$/,'').trim(),
-        viewerUrl: absoluteViewerUrl ? absoluteViewerUrl.toString() : '',
-        downloadUrl: nestedUrl ? new URL(nestedUrl, window.location.origin).toString() : '',
-        hasPreview: Boolean(iframe),
-        viewerReady: isViewerReady(iframe),
+        fileName,
+        viewerUrl: absoluteViewerUrl ? absoluteViewerUrl.toString() : imageUrl,
+        downloadUrl: iframeDownloadUrl || imageUrl,
+        hasPreview: Boolean(iframe || imagePreview),
+        viewerReady: iframe ? isViewerReady(iframe) : isImagePreviewReady(imagePreview),
         button
       };
     };
@@ -303,10 +339,12 @@ function buildResumeDownloadExpression({ timeoutMs }) {
 
         const buffer = await response.arrayBuffer();
         const bytes = new Uint8Array(buffer);
+        const fileName = state.fileName || 'resume.pdf';
+        const responseMimeType = String(response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
         return JSON.stringify({
           ok: true,
-          fileName: state.fileName || 'resume.pdf',
-          mimeType: response.headers.get('content-type') || 'application/pdf',
+          fileName,
+          mimeType: responseMimeType || mimeTypeFromFileName(fileName) || 'application/pdf',
           fileSize: bytes.byteLength,
           sourceUrl: state.downloadUrl,
           base64: toBase64(bytes)
@@ -589,29 +627,32 @@ function buildCloseResumeDetailExpression() {
   return `(() => {
     try {
       const iframe = document.querySelector('iframe.attachment-box.attachment-iframe, iframe[src*="preview4boss"], iframe[src*="pdf-viewer-b"]');
-      if (!iframe) {
+      const imagePreview = document.querySelector('.dialog-wrap.active .attachment-view img[src*="/wflow/zpgeek/download/preview4boss"], .resume-common-dialog .attachment-view img[src*="/wflow/zpgeek/download/preview4boss"], .attachment-view img[src*="/wflow/zpgeek/download/preview4boss"]');
+      const previewNode = iframe || imagePreview;
+      if (!previewNode) {
         return JSON.stringify({ ok: true, closed: false, reason: 'no_preview_open' });
       }
 
+      const closeSelector = '.boss-popup__close, .icon-close, .iboss-close, .close-btn, [ka="dialog_close"], .close';
       const activeDialog = document.querySelector('.dialog-wrap.active');
       if (activeDialog) {
-        const closeBtn = activeDialog.querySelector('.boss-popup__close, .icon-close, .iboss-close');
+        const closeBtn = activeDialog.querySelector(closeSelector);
         if (closeBtn) {
           closeBtn.click();
           return JSON.stringify({ ok: true, closed: true, method: 'active_dialog_close' });
         }
       }
 
-      const overlay = iframe.closest('.dialog-wrap, .dialog-container, .dialog-resume-full');
+      const overlay = previewNode.closest('.dialog-wrap, .dialog-container, .dialog-resume-full, .resume-common-dialog');
       if (overlay) {
-        const closeBtn = overlay.querySelector('.boss-popup__close, .icon-close, .iboss-close');
+        const closeBtn = overlay.querySelector(closeSelector);
         if (closeBtn) {
           closeBtn.click();
           return JSON.stringify({ ok: true, closed: true, method: 'overlay_close' });
         }
       }
 
-      iframe.remove();
+      previewNode.remove();
       if (overlay) {
         overlay.remove();
       }

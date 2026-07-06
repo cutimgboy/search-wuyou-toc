@@ -2577,6 +2577,82 @@ test('downloadResumeAttachment returns browser-authenticated PDF bytes and metad
   assert.match(calls[0].expression, /attachment-iframe|card-btn/);
 });
 
+test('downloadResumeAttachment returns image attachment resumes when BOSS preview is an img dialog', async () => {
+  let previewOpen = false;
+  let fetchUrl = '';
+  const button = createFakeNode({
+    tagName: 'SPAN',
+    className: 'card-btn',
+    textContent: '点击预览附件简历'
+  });
+  button.click = () => {
+    previewOpen = true;
+  };
+  const fileNameNode = createFakeNode({
+    className: 'message-card-top-title-wrap',
+    textContent: 'Screenshot_2021-06-28-16-24-42-560_com.tencent.mtt.jpg'
+  });
+  const card = createFakeNode({
+    className: 'message-card-wrap boss-green',
+    textContent: 'Screenshot_2021-06-28-16-24-42-560_com.tencent.mtt.jpg 点击预览附件简历',
+    querySelectorMap: {
+      '.card-btn, .message-card-buttons .card-btn': button,
+      '.message-card-top-title-wrap, .message-card-top-content, .message-card-top-wrap': fileNameNode
+    }
+  });
+  const threadPane = createFakeNode({
+    className: 'chat-conversation',
+    querySelectorAllMap: {
+      '.message-card-wrap, .message-item .message-card-wrap': [card]
+    }
+  });
+  const imagePreview = {
+    complete: true,
+    naturalWidth: 1080,
+    src: 'https://www.zhipin.com/wflow/zpgeek/download/preview4boss/img-token',
+    getAttribute(name) {
+      if (name === 'src') return '/wflow/zpgeek/download/preview4boss/img-token';
+      return null;
+    }
+  };
+  const document = {
+    querySelector(selector) {
+      if (selector === '.chat-conversation, .conversation-box, .chat-message-list, .conversation-message') {
+        return threadPane;
+      }
+      if (selector === 'iframe.attachment-box.attachment-iframe, iframe[src*="preview4boss"], iframe[src*="pdf-viewer-b"]') {
+        return null;
+      }
+      if (selector.includes('.attachment-view img')) {
+        return previewOpen ? imagePreview : null;
+      }
+      return null;
+    }
+  };
+
+  const cdpClient = createAsyncVmCdpClient({
+    document,
+    fetchImpl: async (url) => {
+      fetchUrl = url;
+      return createFetchResponse({
+        bodyText: 'JPEG',
+        headers: { 'content-type': 'image/jpeg;charset=utf-8' }
+      });
+    }
+  });
+
+  const result = await downloadResumeAttachment({
+    cdpClient,
+    targetId: 'target-1',
+    timeoutMs: 2_000
+  });
+
+  assert.equal(result.fileName, 'Screenshot_2021-06-28-16-24-42-560_com.tencent.mtt.jpg');
+  assert.equal(result.mimeType, 'image/jpeg');
+  assert.equal(result.base64, Buffer.from('JPEG').toString('base64'));
+  assert.match(fetchUrl, /\/wflow\/zpgeek\/download\/preview4boss\/img-token$/);
+});
+
 test('downloadResumeAttachment waits for preview viewer readiness before fetching PDF', async () => {
   let viewerReady = false;
   let sleepCount = 0;
@@ -2682,6 +2758,43 @@ test('closeResumeDetail closes resume preview iframe via evaluate', async () => 
   assert.equal(result.closed, true);
   assert.equal(calls.length, 1);
   assert.match(calls[0].expression, /attachment-iframe|preview4boss|dialog-wrap/);
+});
+
+test('closeResumeDetail closes image attachment preview dialog', async () => {
+  let closed = false;
+  const closeBtn = {
+    className: 'close-btn',
+    click() { closed = true; }
+  };
+  const activeDialog = {
+    className: 'dialog-wrap active',
+    querySelector(selector) {
+      return selector.includes('.close-btn') ? closeBtn : null;
+    }
+  };
+  const imagePreview = {
+    closest() { return activeDialog; },
+    remove() {}
+  };
+  const document = {
+    querySelector(selector) {
+      if (selector === 'iframe.attachment-box.attachment-iframe, iframe[src*="preview4boss"], iframe[src*="pdf-viewer-b"]') return null;
+      if (selector.includes('.attachment-view img')) return imagePreview;
+      if (selector === '.dialog-wrap.active') return activeDialog;
+      return null;
+    }
+  };
+  const cdpClient = createAsyncVmCdpClient({ document, fetchImpl: async () => createFetchResponse() });
+
+  const result = await closeResumeDetail({
+    cdpClient,
+    targetId: 'target-1'
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.closed, true);
+  assert.equal(result.method, 'active_dialog_close');
+  assert.equal(closed, true);
 });
 
 test('dismissBlockingOverlays closes only whitelisted non-business BOSS overlays', async () => {

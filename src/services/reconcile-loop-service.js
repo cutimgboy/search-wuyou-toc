@@ -20,6 +20,15 @@ const { normalizeContactValue } = require('./followup-loop-service');
 
 const RESUMES_DIR = 'resumes';
 
+function toResumeStoredPath(resumesRoot, actualPath, fallbackStoredPath) {
+  if (!actualPath) return fallbackStoredPath;
+  const root = path.resolve(resumesRoot);
+  const absolute = path.resolve(actualPath);
+  const relative = path.relative(root, absolute);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return fallbackStoredPath;
+  return `${RESUMES_DIR}/${relative.split(path.sep).join('/')}`;
+}
+
 // labelText 必须与 BOSS UI 严格一致 —— selectChatLabelFilter 不做 trim/容错。
 // kind 是内部短名,用于 event/action dedupeKey 不暴露中文。
 const LABELS = [
@@ -528,8 +537,8 @@ class ReconcileLoopService {
     runDateKey
   }) {
     // 已经下载过的简历不再重抓 —— resume_state='downloaded' 表示 followup-loop 已经
-    // 把 PDF 落到 resumes/<jobKey>/<name>_<uid>.pdf,并写过 candidate_attachments。
-    // 当 stored_path 残缺导致 PDF 在磁盘上找不到的情况,这里不处理(那是 backfill 工具
+    // 把附件简历落到 resumes/<jobKey>/<name>_<uid>.<ext>,并写过 candidate_attachments。
+    // 当 stored_path 残缺导致文件在磁盘上找不到的情况,这里不处理(那是 backfill 工具
     // 的事,不在末段查漏补缺范围内)。
     const state = await this.#getCandidateResumeState({ candidateId, encryptUid, jobKey, bossAccountId: await this.#resolveBossAccountIdFromRun(runId) });
     if (state?.resumeState === 'downloaded') {
@@ -594,9 +603,8 @@ class ReconcileLoopService {
       // 落库失败仍然继续下载 —— 至少把 PDF 抓回来。
     }
 
-    // 下载:resumeDownload 内部会自己点开 .resume-btn-file -> 等 iframe ready ->
-    // fetch PDF。文件名与 followup-loop 完全对齐(<name>_<encryptUid>.pdf),sha256
-    // dedup 才能命中。
+    // 下载:resumeDownload 内部会自己点开附件卡片 -> 等预览 ready(iframe 或图片) ->
+    // fetch 附件内容。初始输出名与 followup-loop 对齐,实际扩展名由 CLI 按 mime 修正。
     const fileName = `${candidateName}_${encryptUid}.pdf`;
     // 按日期/岗位分文件夹:resumes/<YYYY-MM-DD>/<jobKey>/<file>,方便按天按岗位翻找。
     const outputPath = path.join(this.resumesRoot, runDateKey, jobKey, fileName);
@@ -628,7 +636,7 @@ class ReconcileLoopService {
     }
 
     // 不管 download 成功失败,只要 resumeDownload 真的点开了附件按钮,
-    // iframe 就留在那里 —— 必须 closeResumeDetail,否则下个 thread 切回沟通页时
+    // 预览弹层就留在那里 —— 必须 closeResumeDetail,否则下个 thread 切回沟通页时
     // 右侧面板被 preview 盖着,inspectAttachmentState 会读到错误的 DOM 区域。
     // 用 finally 风格的兜底,失败仅 log 不抛。
     let previewMeta = null;
@@ -652,6 +660,11 @@ class ReconcileLoopService {
       || null;
 
     if (!downloadFailed) {
+      const storedPath = toResumeStoredPath(
+        this.resumesRoot,
+        downloadResult?.storedPath,
+        `${RESUMES_DIR}/${runDateKey}/${jobKey}/${fileName}`
+      );
       try {
         await this.agentService.recordAttachment({
           runId,
@@ -663,7 +676,7 @@ class ReconcileLoopService {
           bossAttachmentId,
           fileName: downloadResult.fileName || fileName,
           sha256: downloadResult.sha256 || null,
-          storedPath: `${RESUMES_DIR}/${runDateKey}/${jobKey}/${fileName}`,
+          storedPath,
           status: 'downloaded'
         });
         stats.attachmentRecorded += 1;
@@ -688,7 +701,7 @@ class ReconcileLoopService {
           jobKey,
           bossEncryptGeekId: encryptUid,
           payload: {
-            storedPath: `${RESUMES_DIR}/${runDateKey}/${jobKey}/${fileName}`,
+            storedPath,
             source: 'end_of_day_reconcile',
             runDate: runDateKey
           }
@@ -700,7 +713,7 @@ class ReconcileLoopService {
     }
 
     // 收尾:不管 download 成败,只要前面 resumeDownload 跑过(无论是否中途抛错,
-    // findPreviewState 内部都可能 click 过 .resume-btn-file),preview iframe 都可能
+    // findPreviewState 内部都可能 click 过附件卡片),preview 弹层都可能
     // 留在前台。closeResumeDetail 没 preview 时是 no-op,有也安全。
     try {
       await runner.closeResumeDetail({ runId });

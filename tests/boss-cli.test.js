@@ -1452,6 +1452,52 @@ test('resume-download writes browser-authenticated PDF bytes to disk and returns
   }
 });
 
+test('resume-download uses image extension when attachment preview returns an image', async () => {
+  const stdout = createWritable();
+  const outputPath = path.join(os.tmpdir(), `boss-resume-download-${Date.now()}-image.pdf`);
+  const imagePath = outputPath.replace(/\.pdf$/, '.jpg');
+
+  try {
+    const result = await executeCli(['resume-download', '--run-id', '55', '--output-path', outputPath], {
+      stdout,
+      env: {
+        DATABASE_URL: 'sqlite::memory:',
+      },
+      dependencies: {
+        sessionStore: {
+          loadSession: async () => ({
+            runId: '55',
+            targetId: 'boss-1',
+            epoch: 0
+          })
+        },
+        browserCommands: {
+          downloadResumeAttachment: async () => ({
+            ok: true,
+            fileName: 'Screenshot_2021-06-28-16-24-42-560_com.tencent.mtt.jpg',
+            mimeType: 'image/jpeg',
+            fileSize: 4,
+            base64: Buffer.from('JPEG').toString('base64'),
+            sourceUrl: 'https://www.zhipin.com/wflow/zpgeek/download/preview4boss/img-token'
+          })
+        }
+      }
+    });
+
+    const payload = JSON.parse(stdout.output);
+    assert.equal(result.exitCode, 0);
+    assert.equal(fs.readFileSync(imagePath, 'utf8'), 'JPEG');
+    assert.equal(fs.existsSync(outputPath), false);
+    assert.equal(payload.fileName, 'Screenshot_2021-06-28-16-24-42-560_com.tencent.mtt.jpg');
+    assert.equal(payload.mimeType, 'image/jpeg');
+    assert.equal(payload.storedPath, imagePath);
+  } finally {
+    for (const file of [outputPath, imagePath]) {
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+    }
+  }
+});
+
 test('resume-close-detail closes resume preview for the bound target', async () => {
   const stdout = createWritable();
 

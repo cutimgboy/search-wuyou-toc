@@ -6,6 +6,17 @@ const { AiFilterEvaluator } = require('./source-loop-ai-filter');
 // "杭州 & 北京" 任一命中),保证复聊/消红点的期望工作地判定与寻源初筛语义完全一致。
 const { cityHitsWhitelist } = require('./source-loop-list-prefilter');
 
+const RESUMES_DIR = 'resumes';
+
+function toResumeStoredPath(resumesRoot, actualPath, fallbackStoredPath) {
+  if (!actualPath) return fallbackStoredPath;
+  const root = path.resolve(resumesRoot);
+  const absolute = path.resolve(actualPath);
+  const relative = path.relative(root, absolute);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return fallbackStoredPath;
+  return `${RESUMES_DIR}/${relative.split(path.sep).join('/')}`;
+}
+
 // experience 只记录为 unsupported：BOSS 卡片上的 "5年" / "应届" / "26年毕业" 写法
 // 与 filter 配置值（区间 / 数组 / 毕业年）真实组合过多，误杀面太大；
 // followup/rechat 的 B 层不按 recommendFilters.experience 做硬拦截。
@@ -3674,7 +3685,7 @@ class FollowupLoopService {
           // Non-fatal
         }
 
-        // Step 3: Download the PDF(失败不 return,记录后 fall through)
+        // Step 3: Download the attachment resume(失败不 return,记录后 fall through)
         try {
           downloadResult = await runner.resumeDownload({ runId, outputPath });
         } catch (error) {
@@ -3690,6 +3701,11 @@ class FollowupLoopService {
         }
 
         if (downloadResult?.ok && downloadResult?.fileName) {
+          const storedPath = toResumeStoredPath(
+            this.resumesRoot,
+            downloadResult?.storedPath,
+            `${RESUMES_DIR}/${resumeDateKey}/${jobKey}/${fileName}`
+          );
           // Step 5: Record attachment downloaded
           try {
             await this.agentService.recordAttachment({
@@ -3702,7 +3718,7 @@ class FollowupLoopService {
               bossAttachmentId,
               fileName: downloadResult?.fileName || fileName,
               sha256: downloadResult?.sha256 || null,
-              storedPath: `resumes/${resumeDateKey}/${jobKey}/${fileName}`,
+              storedPath,
               status: 'downloaded'
             });
           } catch (error) {
@@ -3720,7 +3736,7 @@ class FollowupLoopService {
               dedupeKey: `resume-download:${candidateId || encryptUid}:${bossAttachmentId || runId}`,
               jobKey,
               bossEncryptGeekId: encryptUid,
-              payload: { storedPath: `resumes/${resumeDateKey}/${jobKey}/${fileName}`, source: 'deterministic_loop' }
+              payload: { storedPath, source: 'deterministic_loop' }
             });
           } catch (error) {
             // Non-fatal
@@ -3736,7 +3752,7 @@ class FollowupLoopService {
             payload: {
               encryptUid,
               candidateName,
-              storedPath: `resumes/${resumeDateKey}/${jobKey}/${fileName}`,
+              storedPath,
               sha256: downloadResult?.sha256 || null
             }
           });

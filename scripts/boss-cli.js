@@ -17,6 +17,32 @@ function normalizeBossJobStatus(jobStatus) {
   return CLOSED_BOSS_JOB_STATUS.has(Number(jobStatus)) ? 'closed' : 'online';
 }
 
+function extensionFromResumeMimeType(mimeType) {
+  const type = String(mimeType || '').split(';')[0].trim().toLowerCase();
+  if (type === 'application/pdf') return '.pdf';
+  if (type === 'image/jpeg') return '.jpg';
+  if (type === 'image/png') return '.png';
+  if (type === 'image/webp') return '.webp';
+  if (type === 'application/msword') return '.doc';
+  if (type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return '.docx';
+  return '';
+}
+
+function extensionFromResumeFileName(fileName) {
+  const ext = path.extname(String(fileName || '')).toLowerCase();
+  return ['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.doc', '.docx'].includes(ext) ? ext : '';
+}
+
+function resolveResumeOutputPath(outputPath, result = {}) {
+  const absoluteOutputPath = path.resolve(outputPath);
+  const ext = extensionFromResumeMimeType(result.mimeType) || extensionFromResumeFileName(result.fileName);
+  if (!ext) return absoluteOutputPath;
+
+  const parsed = path.parse(absoluteOutputPath);
+  if (parsed.ext.toLowerCase() === ext) return absoluteOutputPath;
+  return path.join(parsed.dir, `${parsed.name}${ext}`);
+}
+
 async function executeCli(
   argv,
   {
@@ -1096,7 +1122,7 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
     if (!outputPath) {
       throw new Error('Missing value for --output-path');
     }
-    const absoluteOutputPath = path.resolve(outputPath);
+    const absoluteOutputPath = resolveResumeOutputPath(outputPath, result);
     fs.mkdirSync(path.dirname(absoluteOutputPath), { recursive: true });
     const bytes = Buffer.from(result.base64, 'base64');
     fs.writeFileSync(absoluteOutputPath, bytes);
