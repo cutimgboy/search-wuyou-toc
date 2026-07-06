@@ -5,6 +5,8 @@ const { readBossLoginStatus, bossIdentityExpression, TocBrowserReadinessService 
 const { createSqlitePool } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
 
+const SECURITY_CHECK_CHAT_URL = 'https://www.zhipin.com/web/chat/index?_security_check=1_1783306154335';
+
 function cdpFetchWithTargets(targets) {
   return async (url) => ({
     async json() {
@@ -136,6 +138,63 @@ test('readBossLoginStatus extracts BOSS display name from logged-in page DOM', a
   assert.deepEqual(status.identity, { displayName: '王超', source: 'selector:.user-name' });
 });
 
+test('readBossLoginStatus treats _security_check on chat page as risk verification instead of active login', async () => {
+  let identityReads = 0;
+  const status = await readBossLoginStatus(
+    'http://127.0.0.1:9223',
+    cdpFetchWithTargets([
+      {
+        id: 'boss-chat-risk',
+        title: 'BOSS直聘 - 沟通',
+        url: SECURITY_CHECK_CHAT_URL,
+        webSocketDebuggerUrl: 'ws://127.0.0.1:9223/devtools/page/boss-chat-risk'
+      }
+    ]),
+    {
+      evaluateCdp: async () => {
+        identityReads += 1;
+        return { type: 'object', value: { displayName: '王超', source: 'selector:.user-name' } };
+      }
+    }
+  );
+
+  assert.equal(status.ok, true);
+  assert.equal(status.loggedIn, false);
+  assert.equal(status.state, 'verifying');
+  assert.equal(status.reason, 'boss_risk_verify_blocked');
+  assert.equal(status.target.id, 'boss-chat-risk');
+  assert.equal(identityReads, 0, 'risk verification page must not be probed as a logged-in workbench');
+});
+
+test('check persists _security_check target as verifying auth block instead of active login', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  try {
+    const service = new TocBrowserReadinessService({
+      pool,
+      config: { bossCdpEndpoint: 'http://127.0.0.1:9223' },
+      launcherFactory: () => ({ isRunning: async () => true }),
+      fetchCdp: cdpFetchWithTargets([{
+        id: 'boss-chat-risk',
+        title: 'BOSS直聘 - 沟通',
+        url: SECURITY_CHECK_CHAT_URL,
+        webSocketDebuggerUrl: 'ws://127.0.0.1:9223/devtools/page/boss-chat-risk'
+      }]),
+      cdpEvaluate: async () => ({ type: 'object', value: { displayName: '王超', source: 'selector:.user-name' } })
+    });
+
+    const result = await service.check({ endpoint: 'http://127.0.0.1:9223' });
+    assert.equal(result.loginStatus.loggedIn, false);
+    assert.equal(result.loginStatus.state, 'verifying');
+    assert.equal(result.loginStatus.reason, 'boss_risk_verify_blocked');
+
+    const acc = (await pool.query('select auth_state, auth_reason from boss_accounts where id = 1')).rows[0];
+    assert.equal(acc.auth_state, 'verifying');
+    assert.equal(acc.auth_reason, 'boss_risk_verify_blocked');
+  } finally {
+    await pool.end();
+  }
+});
 
 test('bossIdentityExpression keeps escaped whitespace regex for browser evaluation', () => {
   const expression = bossIdentityExpression();

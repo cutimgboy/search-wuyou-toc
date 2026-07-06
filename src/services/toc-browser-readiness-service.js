@@ -2,6 +2,8 @@ const { ChromeLauncher } = require('./chrome-launcher');
 const { cdpFetch } = require('./cdp-fetch');
 const { BossCdpClient } = require('./boss-cdp-client');
 
+const BOSS_SAFE_URL_RE = /\/safe\/|\/verify(\/|\?)|\/captcha|\/risk|_security_check(?:=|%3D)/i;
+
 function isBossLoginTarget(target = {}) {
   const url = String(target.url || '');
   const title = String(target.title || '');
@@ -10,10 +12,15 @@ function isBossLoginTarget(target = {}) {
     || /注册登录|登录|login/i.test(title);
 }
 
+function isBossSafetyTarget(target = {}) {
+  const url = String(target.url || '');
+  return BOSS_SAFE_URL_RE.test(url);
+}
+
 function isBossAutomationTarget(target = {}) {
   const url = String(target.url || '');
   if (!/(^https?:\/\/)?([^/]+\.)?zhipin\.com\//i.test(url)) return false;
-  if (isBossLoginTarget(target)) return false;
+  if (isBossLoginTarget(target) || isBossSafetyTarget(target)) return false;
   return /\/web\/(chat|boss|geek)\//i.test(url);
 }
 
@@ -102,12 +109,27 @@ async function readBossLoginStatus(endpoint, fetchCdp = cdpFetch, options = {}) 
     const targets = await resp.json();
     const bossTargets = (Array.isArray(targets) ? targets : [])
       .filter((target) => String(target.url || '').includes('zhipin.com'));
-    const loggedInTarget = bossTargets.find((target) => isBossAutomationTarget(target));
-    const loginTarget = bossTargets.find((target) => isBossLoginTarget(target));
-    const target = loggedInTarget || loginTarget || bossTargets[0] || null;
+    const safetyTarget = bossTargets.find((target) => isBossSafetyTarget(target));
+    const loggedInTarget = safetyTarget ? null : bossTargets.find((target) => isBossAutomationTarget(target));
+    const loginTarget = safetyTarget ? null : bossTargets.find((target) => isBossLoginTarget(target));
+    const target = safetyTarget || loggedInTarget || loginTarget || bossTargets[0] || null;
     const identity = loggedInTarget
       ? await readBossIdentity({ endpoint, target: loggedInTarget, evaluateCdp: options.evaluateCdp })
       : null;
+    if (safetyTarget) {
+      return {
+        ok: true,
+        endpoint,
+        loggedIn: false,
+        state: 'verifying',
+        reason: 'boss_risk_verify_blocked',
+        bossTargetCount: bossTargets.length,
+        target: safetyTarget,
+        identity: null,
+        displayName: null
+      };
+    }
+
     return {
       ok: true,
       endpoint,
@@ -192,7 +214,11 @@ class TocBrowserReadinessService {
       await this.#persistBossAuth(loginStatus, targetEndpoint);
       if (requireBossLogin && !loginStatus.loggedIn) {
         await this.#markBrowser('idle', targetEndpoint, true);
-        const loginError = new Error('boss_login_required');
+        const errorCode = loginStatus.reason === 'boss_risk_verify_blocked'
+          ? 'boss_auth_blocked'
+          : 'boss_login_required';
+        const loginError = new Error(errorCode);
+        loginError.reason = loginStatus.reason || errorCode;
         loginError.endpoint = targetEndpoint;
         loginError.loginStatus = loginStatus;
         throw loginError;
@@ -212,7 +238,7 @@ class TocBrowserReadinessService {
         ...result
       };
     } catch (error) {
-      if (error?.message === 'boss_login_required') {
+      if (error?.message === 'boss_login_required' || error?.message === 'boss_auth_blocked') {
         throw error;
       }
       await this.#markBrowser('offline', targetEndpoint);
@@ -301,8 +327,8 @@ class TocBrowserReadinessService {
                 updated_at = current_timestamp
           where id = $5`,
         [
-          loginStatus.loggedIn ? 'active' : 'login_required',
-          loginStatus.loggedIn ? 'boss_login_verified' : 'boss_login_required',
+          loginStatus.state === 'verifying' ? 'verifying' : (loginStatus.loggedIn ? 'active' : 'login_required'),
+          loginStatus.reason || (loginStatus.loggedIn ? 'boss_login_verified' : 'boss_login_required'),
           loginStatus,
           loginStatus.displayName || null,
           accountId
@@ -333,4 +359,4 @@ class TocBrowserReadinessService {
   }
 }
 
-module.exports = { TocBrowserReadinessService, readBossLoginStatus, isBossLoginTarget, isBossAutomationTarget, bossIdentityExpression };
+module.exports = { TocBrowserReadinessService, readBossLoginStatus, isBossLoginTarget, isBossAutomationTarget, isBossSafetyTarget, bossIdentityExpression };

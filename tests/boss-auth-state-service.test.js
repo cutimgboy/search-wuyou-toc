@@ -36,6 +36,18 @@ test('classify detects verifying from onSafeModal flag (URL stays on chat)', () 
   assert.equal(r.state, 'verifying');
 });
 
+test('classify detects verifying from _security_check query even when URL stays on chat page', () => {
+  const r = classify({
+    filterDetails: {
+      onLogin: false,
+      onSafe: false,
+      onSafeModal: false,
+      href: 'https://www.zhipin.com/web/chat/index?_security_check=1_1783306154335'
+    }
+  });
+  assert.deepEqual(r, { state: 'verifying', reason: 'detected_safety_verify' });
+});
+
 test('classify prefers login_required over verifying when both signal types present', () => {
   // 登录页 + 风控页同时命中：登录恢复优先（因为没登录就谈不上验证）
   const r = classify({ filterDetails: { onLogin: true, onSafe: true, href: '' } });

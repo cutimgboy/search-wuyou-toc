@@ -3,7 +3,7 @@
 // URL 兜底：DOM 检测可能漏掉时（标题/CSS 类名变更），URL 模式仍然能识别
 // 已经被打回登录页 / 风控验证页的 BOSS。
 const LOGIN_URL_RE = /\/web\/user\/?(\?|$)|ka=bticket|\/login(\?|$)/i;
-const SAFE_URL_RE = /\/safe\/|\/verify(\/|\?)|\/captcha|\/risk/i;
+const SAFE_URL_RE = /\/safe\/|\/verify(\/|\?)|\/captcha|\/risk|_security_check(?:=|%3D)/i;
 
 // 把 filterDetails（来自 boss_chat_job_dropdown_not_found 的诊断 payload）
 // 翻译成登录失效 / 风控验证状态。命中即返回 { state, reason }，否则返回 null，

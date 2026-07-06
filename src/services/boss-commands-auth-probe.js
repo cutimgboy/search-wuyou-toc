@@ -33,7 +33,7 @@ function authBlockedReasonFromProbe(probe) {
   if (
     probe.onSafe === true
     || probe.onSafeModal === true
-    || /\/safe\/|\/verify(\/|\?)|\/captcha|\/risk/i.test(href)
+    || /\/safe\/|\/verify(\/|\?)|\/captcha|\/risk|_security_check(?:=|%3D)/i.test(href)
   ) {
     return 'boss_risk_verify_blocked';
   }
