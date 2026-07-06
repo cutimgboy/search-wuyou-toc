@@ -166,6 +166,42 @@ test('readBossLoginStatus treats _security_check on chat page as risk verificati
   assert.equal(identityReads, 0, 'risk verification page must not be probed as a logged-in workbench');
 });
 
+test('readBossLoginStatus ignores cross-origin safety URL substrings when real BOSS workbench is active', async () => {
+  const realBossTarget = {
+    id: 'boss-workbench',
+    title: 'BOSS直聘 - 推荐牛人',
+    url: 'https://www.zhipin.com/web/boss/recommend',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9223/devtools/page/boss-workbench'
+  };
+  const identityTargets = [];
+
+  const status = await readBossLoginStatus(
+    'http://127.0.0.1:9223',
+    cdpFetchWithTargets([
+      {
+        id: 'cross-origin-redirect',
+        title: 'Redirector',
+        url: 'https://example.com/redirect?next=https://www.zhipin.com/safe/verify',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:9223/devtools/page/cross-origin-redirect'
+      },
+      realBossTarget
+    ]),
+    {
+      evaluateCdp: async ({ targetId, expression }) => {
+        identityTargets.push(targetId);
+        assert.equal(targetId, realBossTarget.id);
+        assert.match(expression, /document/);
+        return { type: 'object', value: { displayName: '王超', source: 'selector:.user-name' } };
+      }
+    }
+  );
+
+  assert.equal(status.loggedIn, true);
+  assert.equal(status.state, 'active');
+  assert.equal(status.target.id, realBossTarget.id);
+  assert.deepEqual(identityTargets, [realBossTarget.id]);
+});
+
 test('check persists _security_check target as verifying auth block instead of active login', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);

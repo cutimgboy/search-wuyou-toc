@@ -4,6 +4,18 @@ const { BossCdpClient } = require('./boss-cdp-client');
 
 const BOSS_SAFE_URL_RE = /\/safe\/|\/verify(\/|\?)|\/captcha|\/risk|_security_check(?:=|%3D)/i;
 
+function isBossHostTarget(target = {}) {
+  const raw = String(target.url || '');
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw.includes('://') ? raw : `https://${raw}`);
+    const host = parsed.hostname.toLowerCase();
+    return host === 'zhipin.com' || host.endsWith('.zhipin.com');
+  } catch (_) {
+    return /^(https?:\/\/)?([^/?#]+\.)?zhipin\.com([/:?#]|$)/i.test(raw);
+  }
+}
+
 function isBossLoginTarget(target = {}) {
   const url = String(target.url || '');
   const title = String(target.title || '');
@@ -14,12 +26,12 @@ function isBossLoginTarget(target = {}) {
 
 function isBossSafetyTarget(target = {}) {
   const url = String(target.url || '');
-  return BOSS_SAFE_URL_RE.test(url);
+  return isBossHostTarget(target) && BOSS_SAFE_URL_RE.test(url);
 }
 
 function isBossAutomationTarget(target = {}) {
   const url = String(target.url || '');
-  if (!/(^https?:\/\/)?([^/]+\.)?zhipin\.com\//i.test(url)) return false;
+  if (!isBossHostTarget(target)) return false;
   if (isBossLoginTarget(target) || isBossSafetyTarget(target)) return false;
   return /\/web\/(chat|boss|geek)\//i.test(url);
 }
@@ -108,7 +120,7 @@ async function readBossLoginStatus(endpoint, fetchCdp = cdpFetch, options = {}) 
     const resp = await fetchCdp(`${endpoint}/json/list`, { signal: controller.signal });
     const targets = await resp.json();
     const bossTargets = (Array.isArray(targets) ? targets : [])
-      .filter((target) => String(target.url || '').includes('zhipin.com'));
+      .filter((target) => isBossHostTarget(target));
     const safetyTarget = bossTargets.find((target) => isBossSafetyTarget(target));
     const loggedInTarget = safetyTarget ? null : bossTargets.find((target) => isBossAutomationTarget(target));
     const loginTarget = safetyTarget ? null : bossTargets.find((target) => isBossLoginTarget(target));
@@ -359,4 +371,4 @@ class TocBrowserReadinessService {
   }
 }
 
-module.exports = { TocBrowserReadinessService, readBossLoginStatus, isBossLoginTarget, isBossAutomationTarget, isBossSafetyTarget, bossIdentityExpression };
+module.exports = { TocBrowserReadinessService, readBossLoginStatus, isBossLoginTarget, isBossAutomationTarget, isBossSafetyTarget, isBossHostTarget, bossIdentityExpression };
