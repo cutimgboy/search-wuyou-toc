@@ -1747,6 +1747,15 @@ test('TOC logs keep raw JSON only inside the explicit raw-record export', () => 
 });
 
 
+test('TOC logs timeline renders no-progress watchdog as readable stop reason', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const formatterSection = apiScript.slice(apiScript.indexOf('function formatRunEventForTimeline'), apiScript.indexOf('async function hydrateLogs'));
+
+  assert.ok(formatterSection.includes('run_no_progress_timeout'), 'watchdog reason should not render as raw technical text');
+  assert.ok(formatterSection.includes('长时间没有进展，已停止'));
+});
+
+
 test('TOC logs timeline highlights candidate skip reasons before generic candidate events', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const formatterSection = apiScript.slice(apiScript.indexOf('function formatRunEventForTimeline'), apiScript.indexOf('async function hydrateLogs'));

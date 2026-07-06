@@ -77,6 +77,7 @@ class TocAutomationService {
     autoInboxDrainLimit = 8,
     activeRunStaleMs = 30 * 60 * 1000,
     runTimeoutMs = 30 * 60 * 1000,
+    runNoProgressTimeoutMs = 0,
     // 反风控 slot 起跑 warm-up:全 0 = 零侵入(整点即跑,旧行为);生产由 server.js 注入非零量级。
     slotWarmup = { firstMinMinutes: 0, firstMaxMinutes: 0, subsequentMaxMinutes: 0 },
     // 每日目标量抖动/周末降频:默认全零侵入,server.js 生产配置注入后生效。
@@ -130,7 +131,14 @@ class TocAutomationService {
       : 0;
 
     this.repository = new TocAutomationRepository({ pool });
-    this.launcher = new TocRunLauncher({ agentService, repository: this.repository, nowProvider, runTimeoutMs, taskLock: this.taskLock });
+    this.launcher = new TocRunLauncher({
+      agentService,
+      repository: this.repository,
+      nowProvider,
+      runTimeoutMs,
+      runNoProgressTimeoutMs,
+      taskLock: this.taskLock
+    });
     this.inboxDrain = new TocInboxDrainCoordinator({
       repository: this.repository,
       agentService,

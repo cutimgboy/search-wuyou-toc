@@ -163,6 +163,7 @@ const tocAutomationService = new TocAutomationService({
   autoInboxDrainLimit: config.tocAutoInboxDrainLimit,
   activeRunStaleMs: config.tocActiveRunStaleMs,
   runTimeoutMs: config.tocRunTimeoutMs,
+  runNoProgressTimeoutMs: config.tocRunNoProgressTimeoutMs,
   singleStepDispatch: config.tocSingleStepDispatch
 });
 

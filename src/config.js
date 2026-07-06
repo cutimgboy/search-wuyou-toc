@@ -55,6 +55,9 @@ function buildConfig(env = process.env) {
     // C端自动化保险:active run 超过该时长无更新则回收；单个 loop 超过该时长则超时失败并释放浏览器。
     tocActiveRunStaleMs: readNumberEnv(env, 'TOC_ACTIVE_RUN_STALE_MS', 30 * 60_000),
     tocRunTimeoutMs: readNumberEnv(env, 'TOC_RUN_TIMEOUT_MS', 30 * 60_000),
+    // C端自动化保险:run 仍在但长时间没有 loop heartbeat/progress 时,主动 abort 并释放浏览器。
+    // 区别于总运行超时:这是“卡住/被拦截/页面不推进”的 no-progress watchdog。0 = 关闭。
+    tocRunNoProgressTimeoutMs: readNumberEnv(env, 'TOC_RUN_NO_PROGRESS_TIMEOUT_MS', 10 * 60_000),
     // 单步 dispatcher:每 tick 至多起一条有界 source run 并 await,职位严格按 position 串行轮转
     // (消除旧未 await 长循环的职位横跳)。默认开;显式 TOC_SINGLE_STEP_DISPATCH=0/false 一键回退旧路径。
     tocSingleStepDispatch: readBooleanEnv(env, 'TOC_SINGLE_STEP_DISPATCH', true),

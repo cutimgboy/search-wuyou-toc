@@ -6623,6 +6623,7 @@
       [/^request_resume blocked by quota gate$/i, () => '要简历被今日额度限制'],
       [/^resume download incomplete for (.+)$/i, (m) => `「${m[1]}」的简历下载未完成`],
       [/^resume download incomplete$/i, () => '简历下载未完成'],
+      [/^run_no_progress_timeout:(\d+)ms$/i, (m) => `长时间没有进展，已停止（${Math.max(1, Math.round(Number(m[1]) / 60000))} 分钟）`],
       [/^(.+?) sent to (.+)$/i, (m) => `已向「${m[2]}」发起${m[1]}`],
       [/^(.+?) failed for (.+?): (.+)$/i, (m) => `对「${m[2]}」执行${m[1]}失败：${m[3]}`]
     ];
@@ -6670,6 +6671,7 @@
       experience_mismatch: '工作经验不匹配',
       recommend_filter_mismatch: '推荐筛选不匹配',
       inbound_filter_mismatch: '主投筛选不匹配',
+      run_no_progress_timeout: '长时间没有进展，已停止',
       empty_reply: '模型没有生成可发送内容',
       unknown: '未返回具体原因'
     };

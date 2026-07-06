@@ -1,12 +1,15 @@
 const { isTerminalRunStatus } = require('./helpers');
 
 class TocRunLauncher {
-  constructor({ agentService, repository, nowProvider, runTimeoutMs = 30 * 60 * 1000, taskLock = null }) {
+  constructor({ agentService, repository, nowProvider, runTimeoutMs = 30 * 60 * 1000, runNoProgressTimeoutMs = 0, taskLock = null }) {
     this.agentService = agentService;
     this.repository = repository;
     this.nowProvider = nowProvider;
     this.runTimeoutMs = Number.isFinite(Number(runTimeoutMs)) && Number(runTimeoutMs) > 0
       ? Number(runTimeoutMs)
+      : 0;
+    this.runNoProgressTimeoutMs = Number.isFinite(Number(runNoProgressTimeoutMs)) && Number(runNoProgressTimeoutMs) > 0
+      ? Number(runNoProgressTimeoutMs)
       : 0;
     // 唯一浏览器入口的全局互斥锁(__global__ taskLock):source/inbox_drain/rechat/followup 四类 run
     // 都经 start() 进同一个 9223,锁下沉到此一处即覆盖全部,杜绝并发抢浏览器(串职位根因)。
@@ -123,21 +126,65 @@ class TocRunLauncher {
   // 不传 bossCliRunner —— 各 loopService 用注入 singleton(对齐原 source 行为)。
   async execute({ runId, loopService, runOptions, controller, eventPrefix }) {
     let timeoutHandle = null;
+    let noProgressHandle = null;
+    let noProgressReject = null;
+    let noProgressSettled = false;
+
+    const makeNoProgressError = () => {
+      const error = new Error(`run_no_progress_timeout:${this.runNoProgressTimeoutMs}ms`);
+      error.reason = 'run_no_progress_timeout';
+      error.noProgressTimeoutMs = this.runNoProgressTimeoutMs;
+      return error;
+    };
+
+    const armNoProgressTimer = () => {
+      if (!(this.runNoProgressTimeoutMs > 0) || noProgressSettled) return;
+      if (noProgressHandle) clearTimeout(noProgressHandle);
+      noProgressHandle = setTimeout(() => {
+        noProgressSettled = true;
+        const error = makeNoProgressError();
+        if (noProgressReject) noProgressReject(error);
+        try { controller?.abort?.(); } catch (_) { /* non-fatal */ }
+      }, this.runNoProgressTimeoutMs);
+    };
+
     try {
       await this.repository.markBrowserBusy(runId);
-      const loopPromise = loopService.run({ runId, ...runOptions });
-      const result = this.runTimeoutMs > 0
-        ? await Promise.race([
-          loopPromise,
-          new Promise((_, reject) => {
-            timeoutHandle = setTimeout(() => {
-              const error = new Error(`run_timeout:${this.runTimeoutMs}ms`);
-              try { controller?.abort?.(); } catch (_) { /* non-fatal */ }
-              reject(error);
-            }, this.runTimeoutMs);
-          })
-        ])
-        : await loopPromise;
+
+      const upstreamHeartbeat = typeof runOptions?.heartbeat === 'function' ? runOptions.heartbeat : null;
+      const shouldInjectHeartbeat = this.runNoProgressTimeoutMs > 0 || upstreamHeartbeat;
+      const loopRunOptions = shouldInjectHeartbeat
+        ? {
+          ...runOptions,
+          heartbeat: () => {
+            armNoProgressTimer();
+            if (upstreamHeartbeat) upstreamHeartbeat();
+          }
+        }
+        : runOptions;
+
+      const noProgressPromise = this.runNoProgressTimeoutMs > 0
+        ? new Promise((_, reject) => { noProgressReject = reject; })
+        : null;
+      armNoProgressTimer();
+      const loopPromise = loopService.run({ runId, ...loopRunOptions });
+      const races = [loopPromise];
+
+      if (this.runTimeoutMs > 0) {
+        races.push(new Promise((_, reject) => {
+          timeoutHandle = setTimeout(() => {
+            const error = new Error(`run_timeout:${this.runTimeoutMs}ms`);
+            try { controller?.abort?.(); } catch (_) { /* non-fatal */ }
+            reject(error);
+          }, this.runTimeoutMs);
+        }));
+      }
+
+      if (noProgressPromise) {
+        races.push(noProgressPromise);
+      }
+
+      const result = races.length > 1 ? await Promise.race(races) : await loopPromise;
       const status = await this.agentService.getRunStatus?.(runId);
       if (!isTerminalRunStatus(status)) {
         await this.agentService.completeRun({
@@ -154,12 +201,16 @@ class TocRunLauncher {
           runId,
           eventId: `${eventPrefix}-fail:${runId}`,
           message: error.message || `${eventPrefix} run failed`,
-          payload: { reason: error.message || `${eventPrefix}_run_failed` }
+          payload: {
+            reason: error.reason || error.message || `${eventPrefix}_run_failed`,
+            ...(error.noProgressTimeoutMs ? { noProgressTimeoutMs: error.noProgressTimeoutMs } : {})
+          }
         });
       }
       throw error;
     } finally {
       if (timeoutHandle) clearTimeout(timeoutHandle);
+      if (noProgressHandle) clearTimeout(noProgressHandle);
       await this.repository.releaseBrowser(runId);
     }
   }

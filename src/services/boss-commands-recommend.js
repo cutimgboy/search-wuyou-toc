@@ -684,7 +684,7 @@ function buildRecommendQuotaStateExpression() {
         '.boss-popup__wrapper',
         '.dialog-container'
       ];
-      const FALLBACK_KEYWORD_PATTERN = /今日沟通(?:权益)?数已达上限|沟通权益数已达上限|需付费购买|付费解锁上限|购买聊天加油包/;
+      const FALLBACK_KEYWORD_PATTERN = /今日沟通(?:权益)?数已达上限|沟通权益数已达上限|今日.*?(沟通|打招呼|招呼).*?(上限|已达|用完|额度不足)|(沟通|打招呼).*?次数.*?(已用完|已达上限|达到上限)|您今日.*?已达上限|今日免费.*?已用完|今日已达打招呼上限|需付费购买|付费解锁上限|购买聊天加油包/;
 
       const isVisible = (el) => {
         if (!el) return false;

@@ -1203,6 +1203,25 @@ test('buildRecommendQuotaStateExpression falls back to keyword scan on generic d
   assert.equal(result.reason, 'boss_chat_quota_exhausted');
 });
 
+test('buildRecommendQuotaStateExpression recognizes recovered BOSS quota phrases in generic dialogs', () => {
+  const phrases = [
+    '今日打招呼次数已用完',
+    '今日免费沟通次数已用完',
+    '您今日的沟通次数已达上限',
+    '今日已达打招呼上限'
+  ];
+
+  for (const phrase of phrases) {
+    const result = runQuotaExpression({
+      selector: '.dialog-wrap.active',
+      dialogText: phrase
+    });
+    assert.equal(result.blocked, true, phrase);
+    assert.equal(result.source, 'keyword_fallback', phrase);
+    assert.equal(result.reason, 'boss_chat_quota_exhausted', phrase);
+  }
+});
+
 test('buildRecommendQuotaStateExpression returns blocked=false when no dialog is visible', () => {
   const result = runQuotaExpression({ dialogText: '' });
   assert.equal(result.ok, true);
@@ -1210,11 +1229,18 @@ test('buildRecommendQuotaStateExpression returns blocked=false when no dialog is
 });
 
 test('buildRecommendQuotaStateExpression ignores unrelated generic dialogs without blocker class or quota keywords', () => {
-  const result = runQuotaExpression({
-    selector: '.dialog-wrap.active',
-    dialogText: '提示 您确定要关闭当前窗口吗？ 取消 确定'
-  });
-  assert.equal(result.blocked, false);
+  const phrases = [
+    '提示 您确定要关闭当前窗口吗？ 取消 确定',
+    '今日沟通次数还剩 10 次'
+  ];
+
+  for (const phrase of phrases) {
+    const result = runQuotaExpression({
+      selector: '.dialog-wrap.active',
+      dialogText: phrase
+    });
+    assert.equal(result.blocked, false, phrase);
+  }
 });
 
 test('clickRecommendGreet no longer reports success when post-click state stays pending', async () => {

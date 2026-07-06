@@ -57,6 +57,7 @@ test('buildConfig applies default BOSS CLI settings when optional env vars are a
   assert.equal(config.diagnosticRoot, null);
   assert.equal(config.periodicInboxDrainIntervalMs, 60 * 1000);
   assert.equal(config.periodicInboxDrainFailsafeIntervalMs, 60 * 60 * 1000);
+  assert.equal(config.tocRunNoProgressTimeoutMs, 10 * 60 * 1000);
   assert.equal(config.tocJobSyncIntervalMs, 0);
   assert.equal(config.workHoursStart, null);
   assert.equal(config.workHoursEnd, null);
@@ -107,6 +108,21 @@ test('buildConfig reads lightweight inbox watcher defaults and overrides', () =>
   assert.equal(configured.tocInboxWatcherIntervalMinMs, 8_000);
   assert.equal(configured.tocInboxWatcherIntervalMaxMs, 20_000);
   assert.equal(configured.tocInboxReplyHumanizeEnabled, false);
+});
+
+test('buildConfig reads TOC run no-progress timeout override', () => {
+  const baseEnv = {
+    DATABASE_URL: 'sqlite::memory:',
+  };
+
+  assert.equal(
+    buildConfig({ ...baseEnv, TOC_RUN_NO_PROGRESS_TIMEOUT_MS: '120000' }).tocRunNoProgressTimeoutMs,
+    120_000
+  );
+  assert.equal(
+    buildConfig({ ...baseEnv, TOC_RUN_NO_PROGRESS_TIMEOUT_MS: '0' }).tocRunNoProgressTimeoutMs,
+    0
+  );
 });
 
 test('buildConfig reads TOC single-step dispatch flag (default on, env opt-out)', () => {
