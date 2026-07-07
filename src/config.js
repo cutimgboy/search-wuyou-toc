@@ -13,8 +13,9 @@ function buildConfig(env = process.env) {
     throw new Error(`Missing required environment variables: ${missing.join(', ')}`);
   }
 
-  // 成组风控档位:默认 legacy(=现网既有节奏);RiskPacer 恒运行,档位只调参数不作开关。
-  // 显式 SOURCE_CANDIDATE_DELAY_* / SOURCE_FATIGUE_BREAK_ENABLED 仍可逐项覆盖档位默认。
+  // 成组风控档位:默认 legacy。legacy 保持间隔/批量/日回撤与现网一致,但非周期疲劳微休息
+  // 默认开(本特性目标=默认发货,故 legacy 行为并非与上线前字节级等价)。RiskPacer 恒运行,
+  // 档位只调参数不作开关;显式 SOURCE_CANDIDATE_DELAY_* / SOURCE_FATIGUE_BREAK_ENABLED 仍可逐项覆盖。
   const riskProfile = resolveRiskProfile(
     readOptionalEnv(env, 'BOSS_RISK_PROFILE') || readOptionalEnv(env, 'TOC_RISK_PROFILE') || 'legacy'
   );

@@ -6,8 +6,10 @@
 //   2) 调度器消费的单 run 批量硬上限 sourceBatchHardCap + 日目标回撤 tocDailyTargetPullbackRatio
 //      —— 这两维是"少触达 = 更低风险"的直接手段(小批 + 回撤日目标),比单纯"慢一点"更硬。
 //
-// legacy = 现网默认,严格保持既有节奏与批量不变(渐进上线基线);RiskPacer 无论哪个档位都
-// 照常运行,档位只调参数、不作"开不开 pacer"的开关 —— 默认即发货,切档不会退化 base 分布。
+// legacy = 现网基线:候选人间隔/批量/日回撤与上线前一致(1500-4000 / 8 / 0)。注意它**并非**与
+// 上线前字节级等价:非周期疲劳微休息 fatigueBreakEnabled 在 legacy 也**默认开**(本特性的
+// 既定目标=默认发货,而非隐藏在非 legacy 档后)。RiskPacer 无论哪个档位都照常运行,
+// 档位只调参数、不作"开不开 pacer"的开关,切档不会退化 base 分布。
 
 // 安全下限/上限:再"激进"也不越界。间隔不低于 floor;批量不超过 8(宁可欠配绝不超配)。
 const SAFETY_FLOOR_MIN_MS = 1_500;
@@ -16,7 +18,7 @@ const BATCH_HARD_CAP_CEIL = 8; // 单 run 批量上限的天花板,custom 不得
 const PULLBACK_RATIO_CEIL = 0.95;
 
 const PROFILES = {
-  // legacy / aggressive = 现网最快节奏(间隔贴下限、批量满 8、日目标不回撤)
+  // legacy / aggressive = 最快节奏(间隔贴下限、批量满 8、日目标不回撤);疲劳微休息仍默认开(反检测基线)
   legacy: { candidateDelayMin: 1_500, candidateDelayMax: 4_000, fatigueBreakEnabled: true, sourceBatchHardCap: 8, tocDailyTargetPullbackRatio: 0 },
   aggressive: { candidateDelayMin: 1_500, candidateDelayMax: 4_000, fatigueBreakEnabled: true, sourceBatchHardCap: 8, tocDailyTargetPullbackRatio: 0 },
   standard: { candidateDelayMin: 4_000, candidateDelayMax: 10_000, fatigueBreakEnabled: true, sourceBatchHardCap: 5, tocDailyTargetPullbackRatio: 0.15 },
