@@ -304,3 +304,35 @@ test('buildConfig keeps LLM settings explicitly customer-configured instead of a
   assert.equal(config.llmApiKey, runtimeEnv.LLM_API_KEY);
   assert.equal(config.llmModel, runtimeEnv.LLM_MODEL);
 });
+
+test('risk profile: legacy(默认) 保持现网 batch/pullback/minRatio 不变', () => {
+  const config = buildConfig({ DATABASE_URL: 'sqlite::memory:' });
+  assert.equal(config.riskProfile, 'legacy');
+  assert.equal(config.tocSourceBatchHardCap, 8);
+  assert.equal(config.tocDailyTargetPullbackRatio, 0);
+  assert.equal(config.tocDailyTargetMinRatio, 1); // pullback=0 → minRatio 默认 1，与现网一致
+});
+
+test('risk profile: conservative 的日回撤真正生效(minRatio 随 pullback 降到 <1)', () => {
+  const config = buildConfig({ DATABASE_URL: 'sqlite::memory:', BOSS_RISK_PROFILE: 'conservative' });
+  assert.equal(config.tocDailyTargetPullbackRatio, 0.30);
+  assert.equal(config.tocSourceBatchHardCap, 3);
+  // 关键回归:minRatio 不再被硬设成 1，否则 max(minRatio,1-unit*pullback) 会把 pullback 吃干净。
+  assert.equal(config.tocDailyTargetMinRatio, 0.70);
+  assert.ok(config.tocDailyTargetMinRatio < 1);
+});
+
+test('risk profile: 显式 env 覆盖档位默认，且 minRatio 尊重显式配置', () => {
+  const config = buildConfig({
+    DATABASE_URL: 'sqlite::memory:',
+    BOSS_RISK_PROFILE: 'conservative',
+    TOC_DAILY_TARGET_MIN_RATIO: '0.9'
+  });
+  assert.equal(config.tocDailyTargetMinRatio, 0.9);
+});
+
+test('risk profile: batch cap 的 env 覆盖也 clamp 到 [1,8]', () => {
+  assert.equal(buildConfig({ DATABASE_URL: 'sqlite::memory:', TOC_SOURCE_BATCH_HARD_CAP: '999' }).tocSourceBatchHardCap, 8);
+  assert.equal(buildConfig({ DATABASE_URL: 'sqlite::memory:', TOC_SOURCE_BATCH_HARD_CAP: '0' }).tocSourceBatchHardCap, 8); // 无效(<=0)回落档位默认
+  assert.equal(buildConfig({ DATABASE_URL: 'sqlite::memory:', TOC_SOURCE_BATCH_HARD_CAP: '5' }).tocSourceBatchHardCap, 5);
+});

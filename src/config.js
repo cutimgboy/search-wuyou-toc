@@ -1,7 +1,7 @@
 const path = require('node:path');
 const os = require('node:os');
 const { resolveRuntimeEnv } = require('./runtime-env');
-const { resolveRiskProfile } = require('./services/risk-profile');
+const { resolveRiskProfile, BATCH_HARD_CAP_CEIL } = require('./services/risk-profile');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const DEFAULT_BOSS_CLI_SESSION_DIR = path.join(REPO_ROOT, 'tmp');
@@ -18,6 +18,15 @@ function buildConfig(env = process.env) {
   const riskProfile = resolveRiskProfile(
     readOptionalEnv(env, 'BOSS_RISK_PROFILE') || readOptionalEnv(env, 'TOC_RISK_PROFILE') || 'legacy'
   );
+  // 日目标回撤:先解析出实际 pullback。minRatio 未显式配时默认取 (1 - pullback)——否则
+  // minRatio=1 会在 computeDailyTargetCount 的 max(minRatio, 1 - unit*pullback) 里把 pullback 吃干净
+  // (空转)。legacy pullback=0 → minRatio=1 与现网一致;standard/conservative 才真正压日目标。
+  const dailyTargetPullbackRatio = readNumberEnv(env, 'TOC_DAILY_TARGET_PULLBACK_RATIO', riskProfile.tocDailyTargetPullbackRatio);
+  // 批量硬上限:env 覆盖也 clamp 到 [1,8](与档位 custom 同边界),杜绝误配 env 越过"宁可欠配"上限。
+  const batchHardCapRaw = Number(readOptionalEnv(env, 'TOC_SOURCE_BATCH_HARD_CAP') || riskProfile.sourceBatchHardCap);
+  const sourceBatchHardCap = Number.isFinite(batchHardCapRaw) && batchHardCapRaw > 0
+    ? Math.min(BATCH_HARD_CAP_CEIL, Math.floor(batchHardCapRaw))
+    : riskProfile.sourceBatchHardCap;
 
   return {
     riskProfile: riskProfile.riskProfile,
@@ -76,9 +85,9 @@ function buildConfig(env = process.env) {
     tocSlotWarmupSubsequentMaxMinutes: readNumberEnv(env, 'TOC_SLOT_WARMUP_SUBSEQUENT_MAX_MINUTES', 8),
     // 每日目标量:默认不随机缩减,周末与工作日同配额;如需降频,可通过 env 显式配置。
     // 日目标回撤 + 单 run 批量硬上限:默认走档位(legacy=0/8=现网不变),显式 env 仍可覆盖。
-    tocDailyTargetPullbackRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_PULLBACK_RATIO', riskProfile.tocDailyTargetPullbackRatio),
-    tocSourceBatchHardCap: Number(readOptionalEnv(env, 'TOC_SOURCE_BATCH_HARD_CAP') || riskProfile.sourceBatchHardCap),
-    tocDailyTargetMinRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_MIN_RATIO', 1),
+    tocDailyTargetPullbackRatio: dailyTargetPullbackRatio,
+    tocSourceBatchHardCap: sourceBatchHardCap,
+    tocDailyTargetMinRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_MIN_RATIO', Math.max(0, 1 - dailyTargetPullbackRatio)),
     tocDailyTargetWeekendRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_WEEKEND_RATIO', 1),
     tocDailyTargetWeekendSkipRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_WEEKEND_SKIP_RATIO', 0),
     // C端 source run 内的红点让位检查:每成功打 [min,max] 个招呼后随机检查一次未读红点。
