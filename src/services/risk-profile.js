@@ -1,21 +1,26 @@
 'use strict';
 
-// 成组风控档位:把"候选人间隔 [min,max] + 疲劳休息开关"作为一组切换,避免运营逐个裸调
-// env 把某一维调歪。只覆盖 RiskPacer 消费的参数;batch cap / daily pullback 属调度器职责,
-// 不放进本档位(避免跨模块耦合)。
+// 成组风控档位:把一组风险参数作为整体切换,避免运营逐个裸调 env 把某一维调歪。
+// 覆盖两类风控旋钮:
+//   1) RiskPacer 消费的候选人间隔 [min,max] + 疲劳休息开关;
+//   2) 调度器消费的单 run 批量硬上限 sourceBatchHardCap + 日目标回撤 tocDailyTargetPullbackRatio
+//      —— 这两维是"少触达 = 更低风险"的直接手段(小批 + 回撤日目标),比单纯"慢一点"更硬。
 //
-// legacy = 现网默认,严格保持既有节奏不变(渐进上线基线);RiskPacer 无论哪个档位都照常运行,
-// 档位只调参数,不作为"开不开 pacer"的开关 —— 这样默认即发货、且切档不会退化 base 分布。
+// legacy = 现网默认,严格保持既有节奏与批量不变(渐进上线基线);RiskPacer 无论哪个档位都
+// 照常运行,档位只调参数、不作"开不开 pacer"的开关 —— 默认即发货,切档不会退化 base 分布。
 
-// 安全下限:再"激进"也不低于此,防止运营把间隔调到明显机器化。
+// 安全下限/上限:再"激进"也不越界。间隔不低于 floor;批量不超过 8(宁可欠配绝不超配)。
 const SAFETY_FLOOR_MIN_MS = 1_500;
 const SAFETY_FLOOR_MAX_MS = 4_000;
+const BATCH_HARD_CAP_CEIL = 8; // 单 run 批量上限的天花板,custom 不得超过
+const PULLBACK_RATIO_CEIL = 0.95;
 
 const PROFILES = {
-  legacy: { candidateDelayMin: 1_500, candidateDelayMax: 4_000, fatigueBreakEnabled: true },
-  aggressive: { candidateDelayMin: SAFETY_FLOOR_MIN_MS, candidateDelayMax: SAFETY_FLOOR_MAX_MS, fatigueBreakEnabled: true },
-  standard: { candidateDelayMin: 4_000, candidateDelayMax: 10_000, fatigueBreakEnabled: true },
-  conservative: { candidateDelayMin: 8_000, candidateDelayMax: 16_000, fatigueBreakEnabled: true }
+  // legacy / aggressive = 现网最快节奏(间隔贴下限、批量满 8、日目标不回撤)
+  legacy: { candidateDelayMin: 1_500, candidateDelayMax: 4_000, fatigueBreakEnabled: true, sourceBatchHardCap: 8, tocDailyTargetPullbackRatio: 0 },
+  aggressive: { candidateDelayMin: 1_500, candidateDelayMax: 4_000, fatigueBreakEnabled: true, sourceBatchHardCap: 8, tocDailyTargetPullbackRatio: 0 },
+  standard: { candidateDelayMin: 4_000, candidateDelayMax: 10_000, fatigueBreakEnabled: true, sourceBatchHardCap: 5, tocDailyTargetPullbackRatio: 0.15 },
+  conservative: { candidateDelayMin: 8_000, candidateDelayMax: 16_000, fatigueBreakEnabled: true, sourceBatchHardCap: 3, tocDailyTargetPullbackRatio: 0.30 }
 };
 
 function numberOr(value, fallback) {
@@ -23,15 +28,19 @@ function numberOr(value, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
-// custom(对象)入参:按安全下限 clamp,保证 min<=max 且都不低于 floor。
+// custom(对象)入参:按安全边界 clamp。间隔不低于 floor 且 min<=max;批量落 [1,8];回撤落 [0,0.95]。
 function clampCustomProfile(input) {
   const min = Math.max(SAFETY_FLOOR_MIN_MS, Math.floor(numberOr(input.candidateDelayMin, PROFILES.standard.candidateDelayMin)));
   const max = Math.max(SAFETY_FLOOR_MAX_MS, min, Math.floor(numberOr(input.candidateDelayMax, PROFILES.standard.candidateDelayMax)));
+  const batch = Math.min(BATCH_HARD_CAP_CEIL, Math.max(1, Math.floor(numberOr(input.sourceBatchHardCap, PROFILES.standard.sourceBatchHardCap))));
+  const pullback = Math.min(PULLBACK_RATIO_CEIL, Math.max(0, numberOr(input.tocDailyTargetPullbackRatio, PROFILES.standard.tocDailyTargetPullbackRatio)));
   return {
     riskProfile: 'custom',
     candidateDelayMin: min,
     candidateDelayMax: max,
-    fatigueBreakEnabled: input.fatigueBreakEnabled !== false
+    fatigueBreakEnabled: input.fatigueBreakEnabled !== false,
+    sourceBatchHardCap: batch,
+    tocDailyTargetPullbackRatio: pullback
   };
 }
 
@@ -45,4 +54,11 @@ function resolveRiskProfile(profile = 'legacy') {
   return { riskProfile: PROFILES[name] ? name : 'legacy', ...preset };
 }
 
-module.exports = { resolveRiskProfile, PROFILES, SAFETY_FLOOR_MIN_MS, SAFETY_FLOOR_MAX_MS };
+module.exports = {
+  resolveRiskProfile,
+  PROFILES,
+  SAFETY_FLOOR_MIN_MS,
+  SAFETY_FLOOR_MAX_MS,
+  BATCH_HARD_CAP_CEIL,
+  PULLBACK_RATIO_CEIL
+};

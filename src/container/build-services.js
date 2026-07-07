@@ -158,6 +158,7 @@ const tocAutomationService = new TocAutomationService({
     firstMaxMinutes: config.tocSlotWarmupFirstMaxMinutes,
     subsequentMaxMinutes: config.tocSlotWarmupSubsequentMaxMinutes
   },
+  sourceBatchHardCap: config.tocSourceBatchHardCap,
   dailyTargetJitter: {
     pullbackRatio: config.tocDailyTargetPullbackRatio,
     minRatio: config.tocDailyTargetMinRatio,

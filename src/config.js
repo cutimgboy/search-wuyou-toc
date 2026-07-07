@@ -75,7 +75,9 @@ function buildConfig(env = process.env) {
     tocSlotWarmupFirstMaxMinutes: readNumberEnv(env, 'TOC_SLOT_WARMUP_FIRST_MAX_MINUTES', 25),
     tocSlotWarmupSubsequentMaxMinutes: readNumberEnv(env, 'TOC_SLOT_WARMUP_SUBSEQUENT_MAX_MINUTES', 8),
     // 每日目标量:默认不随机缩减,周末与工作日同配额;如需降频,可通过 env 显式配置。
-    tocDailyTargetPullbackRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_PULLBACK_RATIO', 0),
+    // 日目标回撤 + 单 run 批量硬上限:默认走档位(legacy=0/8=现网不变),显式 env 仍可覆盖。
+    tocDailyTargetPullbackRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_PULLBACK_RATIO', riskProfile.tocDailyTargetPullbackRatio),
+    tocSourceBatchHardCap: Number(readOptionalEnv(env, 'TOC_SOURCE_BATCH_HARD_CAP') || riskProfile.sourceBatchHardCap),
     tocDailyTargetMinRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_MIN_RATIO', 1),
     tocDailyTargetWeekendRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_WEEKEND_RATIO', 1),
     tocDailyTargetWeekendSkipRatio: readNumberEnv(env, 'TOC_DAILY_TARGET_WEEKEND_SKIP_RATIO', 0),
