@@ -228,7 +228,7 @@ test('joblist reads all jobs through data/list API using the bound target', asyn
   assert.equal(calls[0].targetId, 'boss-1');
   assert.equal(
     calls[0].url,
-    'https://www.zhipin.com/wapi/zpjob/job/data/list?type=5&page=1'
+    'https://www.zhipin.com/wapi/zpjob/job/data/list?type=0&page=1'
   );
   assert.equal(payload.jobs[0].jobName, '健康顾问');
   assert.equal(payload.jobs[0].salary, '8-10K'); // 无 salaryDesc 时回退到 lowSalary-highSalary 拼装
@@ -318,8 +318,8 @@ test('joblist paginates through all pages until hasMore is false', async () => {
   const calls = [];
   const stdout = createWritable();
   const pages = {
-    1: { zpData: { hasMore: true, totalSize: 2, data: [{ jobName: '职位A', jobStatus: 0, encryptId: 'job-a' }] } },
-    2: { zpData: { hasMore: false, totalSize: 2, data: [{ jobName: '职位B', jobStatus: 0, encryptId: 'job-b' }] } }
+    '0:1': { zpData: { hasMore: true, totalSize: 2, data: [{ jobName: '职位A', jobStatus: 0, encryptId: 'job-a' }] } },
+    '0:2': { zpData: { hasMore: false, totalSize: 2, data: [{ jobName: '职位B', jobStatus: 0, encryptId: 'job-b' }] } }
   };
 
   const result = await executeCli(['joblist', '--run-id', '7'], {
@@ -334,8 +334,9 @@ test('joblist paginates through all pages until hasMore is false', async () => {
       browserCommands: {
         bossFetch: async (payload) => {
           calls.push(payload.url);
-          const m = payload.url.match(/[?&]page=(\d+)/);
-          return pages[m ? Number(m[1]) : 1] || { zpData: { hasMore: false, data: [] } };
+          const typeMatch = payload.url.match(/[?&]type=(\d+)/);
+          const pageMatch = payload.url.match(/[?&]page=(\d+)/);
+          return pages[`${typeMatch ? Number(typeMatch[1]) : 0}:${pageMatch ? Number(pageMatch[1]) : 1}`] || { zpData: { hasMore: false, data: [] } };
         }
       }
     }
@@ -347,9 +348,45 @@ test('joblist paginates through all pages until hasMore is false', async () => {
   assert.equal(payload.jobs.length, 2);
   assert.equal(payload.jobs[0].encryptJobId, 'job-a');
   assert.equal(payload.jobs[1].encryptJobId, 'job-b');
-  assert.equal(calls.length, 2);
-  assert.match(calls[0], /[?&]page=1/);
-  assert.match(calls[1], /[?&]page=2/);
+  const type0Calls = calls.filter((url) => /[?&]type=0/.test(url));
+  assert.equal(type0Calls.length, 2);
+  assert.match(type0Calls[0], /[?&]page=1/);
+  assert.match(type0Calls[1], /[?&]page=2/);
+  assert.ok(calls.some((url) => /[?&]type=5/.test(url)), 'still probes the historical active-job bucket');
+});
+
+test('joblist syncs non-open jobs from additional BOSS list buckets', async () => {
+  const calls = [];
+  const stdout = createWritable();
+
+  const result = await executeCli(['joblist', '--run-id', '7'], {
+    stdout,
+    env: { DATABASE_URL: 'sqlite::memory:' },
+    dependencies: {
+      sessionStore: {
+        loadSession: async () => ({ runId: '7', targetId: 'boss-1', epoch: 2 })
+      },
+      browserCommands: {
+        bossFetch: async (payload) => {
+          calls.push(payload.url);
+          if (/[?&]type=0/.test(payload.url)) {
+            return { zpData: { hasMore: false, data: [{ jobName: '招聘中岗位', jobStatus: 0, encryptId: 'job-open' }] } };
+          }
+          if (/[?&]type=6/.test(payload.url)) {
+            return { zpData: { hasMore: false, data: [{ jobName: '下架岗位', jobStatus: 3, encryptId: 'job-closed' }] } };
+          }
+          return { zpData: { hasMore: false, data: [] } };
+        }
+      }
+    }
+  });
+
+  const payload = JSON.parse(stdout.output);
+  assert.equal(result.exitCode, 0);
+  const byId = Object.fromEntries(payload.jobs.map((j) => [j.encryptJobId, j]));
+  assert.equal(byId['job-open'].status, 'online');
+  assert.equal(byId['job-closed'].status, 'closed');
+  assert.ok(calls.some((url) => /[?&]type=6/.test(url)), 'closed/offline buckets should be probed for attribution history');
 });
 
 test('joblist dedupes jobs when an out-of-range page returns fallback rows', async () => {

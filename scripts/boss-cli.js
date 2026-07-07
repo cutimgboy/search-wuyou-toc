@@ -13,8 +13,25 @@ const { detectImageMimeType } = require('../src/services/job-followup-image-stor
 // 导致助手停止为在招职位找人。改为:仅已知的关闭码标 closed,其余(0/1 开放 + 未知码)按开放(fail-open)
 // —— 错判开放只浪费配额(BOSS 平台会拦),错判关闭会漏招,后者危害更大。原始码随 jobStatus 一并透出。
 const CLOSED_BOSS_JOB_STATUS = new Set([3]);
+// type=0 是当前 BOSS 页面上的全量桶；保留 type=5(历史在招桶)以及 6-8
+// 作为兼容兜底，避免只同步开放中职位导致下架岗位聊天无法归属。
+const BOSS_JOB_LIST_TYPES = [0, 5, 6, 7, 8];
 function normalizeBossJobStatus(jobStatus) {
   return CLOSED_BOSS_JOB_STATUS.has(Number(jobStatus)) ? 'closed' : 'online';
+}
+
+function isOpenBossJobStatus(jobStatus) {
+  return !CLOSED_BOSS_JOB_STATUS.has(Number(jobStatus));
+}
+
+function mergeBossJobRow(primary, fallback) {
+  const merged = { ...(fallback || {}), ...(primary || {}) };
+  for (const [key, value] of Object.entries(primary || {})) {
+    if ((value == null || value === '') && fallback?.[key] != null && fallback[key] !== '') {
+      merged[key] = fallback[key];
+    }
+  }
+  return merged;
 }
 
 function extensionFromResumeMimeType(mimeType) {
@@ -171,31 +188,53 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
     const session = await sessionStore.loadSession(options.runId);
 
     // BOSS job/data/list 固定每页 20 条(pageSize 参数无效),靠 hasMore 翻页。
-    // 只取第一页会漏掉第 21 个及以后的开放职位,故循环翻页直到 hasMore=false。
+    // 不能只同步“开放中”桶:候选人可能给已下架岗位发消息,本地需要保留这些
+    // boss_encrypt_job_id 做 inbox_drain 归属。这里扫全量桶 + 历史状态桶并按 encryptId 去重。
     const MAX_JOBLIST_PAGES = 50; // 安全上限(50×20=1000 职位),防异常情况下死循环
-    const seen = new Set();
-    const collected = [];
+    const collectedById = new Map();
+    const collectedWithoutId = [];
 
-    for (let page = 1; page <= MAX_JOBLIST_PAGES; page += 1) {
-      const data = await browserCommands.bossFetch({
-        cdpClient,
-        targetId: session.targetId,
-        urlPrefix: config.bossCdpTargetUrlPrefix,
-        url: `https://www.zhipin.com/wapi/zpjob/job/data/list?type=5&page=${page}`
-      });
-
-      const rows = Array.isArray(data?.zpData?.data) ? data.zpData.data : [];
-      for (const job of rows) {
-        const key = job.encryptId || '';
-        if (key && seen.has(key)) continue; // 防越界页兜底返回导致重复
-        if (key) seen.add(key);
-        collected.push(job);
+    const rememberJob = (job) => {
+      const key = job.encryptId || '';
+      if (!key) {
+        collectedWithoutId.push(job);
+        return;
       }
+      const existing = collectedById.get(key);
+      if (!existing) {
+        collectedById.set(key, job);
+        return;
+      }
+      // 同一职位若在多个桶里出现,fail-open:任一桶仍显示开放则保留开放行,
+      // 避免把可招职位误判下线；字段缺失时用新行补齐。
+      const existingOpen = isOpenBossJobStatus(existing.jobStatus);
+      const incomingOpen = isOpenBossJobStatus(job.jobStatus);
+      if (!existingOpen && incomingOpen) {
+        collectedById.set(key, mergeBossJobRow(job, existing));
+        return;
+      }
+      collectedById.set(key, mergeBossJobRow(existing, job));
+    };
 
-      if (!data?.zpData?.hasMore || rows.length === 0) {
-        break;
+    for (const listType of BOSS_JOB_LIST_TYPES) {
+      for (let page = 1; page <= MAX_JOBLIST_PAGES; page += 1) {
+        const data = await browserCommands.bossFetch({
+          cdpClient,
+          targetId: session.targetId,
+          urlPrefix: config.bossCdpTargetUrlPrefix,
+          url: `https://www.zhipin.com/wapi/zpjob/job/data/list?type=${listType}&page=${page}`
+        });
+
+        const rows = Array.isArray(data?.zpData?.data) ? data.zpData.data : [];
+        for (const job of rows) rememberJob(job);
+
+        if (!data?.zpData?.hasMore || rows.length === 0) {
+          break;
+        }
       }
     }
+
+    const collected = [...collectedById.values(), ...collectedWithoutId];
 
     return {
       ok: true,
