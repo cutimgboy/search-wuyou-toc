@@ -31,6 +31,8 @@ async function gcProvisioningAccounts(pool, { makeCdpClient } = {}) {
 // 注意:与 src/toc-app/bootstrap.js(Electron 端启动)是两个不同文件,勿混淆。
 async function start(deps) {
   const { app, services, config, pool, port, tocAutomationService, sourceLoopService, settingsCodec, reloadTocPushSettings } = deps;
+  // 启动时明示当前风控档位与解析后的 pacing 参数,便于运维/排障一眼看清跑哪个节奏。
+  console.log(`[startup] risk profile: ${config.riskProfile} (source pacing ${config.sourceCandidateDelayMin}-${config.sourceCandidateDelayMax}ms, fatigue break ${config.sourceFatigueBreakEnabled ? 'on' : 'off'})`);
 
 // ToC 单机不走企业网隧道,浏览器实例一律直连(无代理)。
 // (隧道/SOCKS5 代理子系统已随旧服务器部署路径移除。)
