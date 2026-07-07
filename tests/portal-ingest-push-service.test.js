@@ -106,7 +106,8 @@ test('pushGreetEvent builds sourcing-events payload with greet_sent type', async
     parsedCard: { city: '北京', education: '本科', experience: '5年', school: '清华大学' },
     decision: { action: 'greet', tier: 'A', reason: '经验匹配' },
     greetResult: { greeted: true, resultText: '已发送', confidence: 'low', evidence: 'detail_closed' },
-    occurredAt: '2026-05-20T10:00:00Z'
+    occurredAt: '2026-05-20T10:00:00Z',
+    candidateSourceType: 'search'
   });
 
   assert.equal(result.ok, true);
@@ -123,6 +124,7 @@ test('pushGreetEvent builds sourcing-events payload with greet_sent type', async
   assert.equal(body.external_account_login, 'boss-hr');
   assert.equal(body.external_position_code, 'BOSS-JOB-001');
   assert.equal(body.source_external_candidate_id, 'geek-1');
+  assert.equal(body.candidate.candidate_source_type, 'search');
   assert.equal(body.event_type, 'greet_sent');
   assert.equal(body.event_time, '2026-05-20T10:00:00Z');
   assert.equal(body.candidate.name, '张三');
@@ -199,17 +201,25 @@ test('pushContactCollected builds sourcing-events payload with contact_collected
     },
     bossEncryptGeekId: 'geek-42',
     sourceChannelId: '546910300',
+    bossConversationId: '546910300',
     candidateName: '李四',
     phone: '138 0013 8000',
     wechat: 'wx_li4',
     resumePanel: {
+      gender: '女',
+      age: '27岁',
       city: '上海',
+      expectedCity: '杭州',
+      expectedPosition: '健康顾问',
+      expectedSalary: '10-15K',
       degree: '本科',
       experience: '5年',
+      activeTime: '今日活跃',
       school: '复旦大学'
     },
     attachment: { fileName: 'li4.pdf', fileType: 'application/pdf' },
-    occurredAt: '2026-05-20T14:00:00Z'
+    occurredAt: '2026-05-20T14:00:00Z',
+    candidateSourceType: 'both'
   });
 
   assert.equal(result.ok, true);
@@ -220,9 +230,20 @@ test('pushContactCollected builds sourcing-events payload with contact_collected
   assert.equal(body.candidate.name, '李四');
   assert.equal(body.candidate.phone, '13800138000');
   assert.equal(body.candidate.wechat, 'wx_li4');
-  assert.equal(body.candidate.city, '上海');
+  assert.equal(body.candidate.gender, '女');
+  assert.equal(body.candidate.age, '27岁');
+  assert.equal(body.candidate.city, '杭州');
+  assert.equal(body.candidate.expected_city, '杭州');
+  assert.equal(body.candidate.expected_position, '健康顾问');
+  assert.equal(body.candidate.salary, '10-15K');
+  assert.equal(body.candidate.expected_salary, '10-15K');
   assert.equal(body.candidate.education, '本科');
+  assert.equal(body.candidate.experience, '5年');
+  assert.equal(body.candidate.activity, '今日活跃');
+  assert.equal(body.candidate.school, '复旦大学');
   assert.equal(body.source_external_candidate_id, 'geek-42');
+  assert.equal(body.boss_conversation_id, '546910300');
+  assert.equal(body.candidate.candidate_source_type, 'both');
   assert.equal(body.tenant_code, 'taiying_test');
   assert.equal(body.extra.source_channel_id, '546910300');
   assert.equal(body.extra.attachment.file_name, 'li4.pdf');
@@ -313,12 +334,14 @@ test('pushListCard 推送推荐列表卡片:含性别/年龄/活跃度/tags', as
       activeText: '刚刚活跃',
       advantages: '有医疗销售经验',
       tags: ['同事聊过', '跳槽频繁']
-    }
+    },
+    candidateSourceType: 'search'
   });
   assert.equal(result.ok, true);
   assert.equal(fetchImpl.calls.length, 1);
   const body = JSON.parse(fetchImpl.calls[0].options.body);
   assert.equal(body.event_type, 'list_card_viewed');
+  assert.equal(body.candidate.candidate_source_type, 'search');
   assert.equal(body.candidate.name, '李四');
   assert.equal(body.candidate.gender, '女');
   assert.equal(body.candidate.age, '28岁');
@@ -347,11 +370,13 @@ test('pushResumeDetail 推送详情简历全文,无全文时跳过', async () =>
     bossEncryptGeekId: 'geek-detail-1',
     candidateName: '王五',
     parsedCard: { gender: '男', age: '30岁', activeText: '本月活跃', tags: ['同事聊过'] },
-    fullResumeText: '工作经历:某医疗公司销售总监……'
+    fullResumeText: '工作经历:某医疗公司销售总监……',
+    candidateSourceType: 'search'
   });
   assert.equal(result.ok, true);
   const body = JSON.parse(fetchImpl.calls[0].options.body);
   assert.equal(body.event_type, 'resume_detail_viewed');
+  assert.equal(body.candidate.candidate_source_type, 'search');
   assert.equal(body.candidate.gender, '男');
   assert.deepEqual(body.candidate.tags, ['同事聊过']);
   assert.ok(body.extra.resume_text.includes('销售总监'));

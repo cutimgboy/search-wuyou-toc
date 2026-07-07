@@ -96,6 +96,11 @@ const CLICKED_THREAD_FAILURE_REASONS = new Set([
   'message_read_failed'
 ]);
 
+function normalizeCandidateSourceType(value) {
+  const normalized = normalizeString(value).toLowerCase();
+  return normalized || null;
+}
+
 class FollowupLoopService {
   constructor({
     bossCliRunner,
@@ -2880,15 +2885,23 @@ class FollowupLoopService {
       // action 时触发;如果 candidate_actions dedupe 命中,说明这是历史已收集联系方式,
       // 不再重复 POST Portal。
       if (phoneValue || wechatValue) {
+        const candidateSourceType = await this.#resolveCandidateSourceType({
+          runId,
+          candidateId,
+          jobKey,
+          bossEncryptGeekId: encryptUid
+        });
         this.#asyncPushFollowupUpdate({
           runId,
           jobContext,
           bossEncryptGeekId: encryptUid,
           sourceChannelId,
+          bossConversationId: sourceChannelId,
           resumePanel,
           candidateName,
           phone: phoneValue || '',
           wechat: wechatValue || '',
+          candidateSourceType,
           scene: phoneValue && wechatValue ? 'contact_both' : (phoneValue ? 'contact_phone' : 'contact_wechat'),
           stage
         });
@@ -2898,10 +2911,12 @@ class FollowupLoopService {
             jobContext,
             bossEncryptGeekId: encryptUid,
             sourceChannelId,
+            bossConversationId: sourceChannelId,
             resumePanel,
             candidateName,
             phone: phoneValue || '',
             wechat: wechatValue || '',
+            candidateSourceType,
             stage
           });
         }
@@ -3812,15 +3827,23 @@ class FollowupLoopService {
     if (downloadedThisCall) {
       // Step 8a: 智聊只接联系方式（已在 #persistExchangedContacts 推过），此处只补 Portal contact_collected。
       if (resumePanel?.phone || resumePanel?.wechat || resumePanel?.email) {
+        const candidateSourceType = await this.#resolveCandidateSourceType({
+          runId,
+          candidateId,
+          jobKey,
+          bossEncryptGeekId: encryptUid
+        });
         this.#asyncPushPortalContactCollected({
           runId,
           jobContext,
           bossEncryptGeekId: encryptUid,
           sourceChannelId,
+          bossConversationId: sourceChannelId,
           resumePanel,
           candidateName,
           phone: resumePanel?.phone || '',
           wechat: resumePanel?.wechat || '',
+          candidateSourceType,
           stage: 'followup_loop'
         });
       }
@@ -4384,7 +4407,24 @@ class FollowupLoopService {
     }
   }
 
-  #asyncPushFollowupUpdate({ runId, jobContext, bossEncryptGeekId, sourceChannelId = '', resumePanel = null, candidateName, phone = '', wechat = '', attachment = null, scene = 'followup_update', stage = 'followup_loop' }) {
+  async #resolveCandidateSourceType({ runId, candidateId, jobKey, bossEncryptGeekId }) {
+    try {
+      if (candidateId && typeof this.agentService.findCandidateSourceTypeById === 'function') {
+        const sourceType = normalizeCandidateSourceType(await this.agentService.findCandidateSourceTypeById(candidateId));
+        if (sourceType) return sourceType;
+      }
+      if (bossEncryptGeekId && typeof this.agentService.findLatestCandidateByGeekId === 'function') {
+        const bossAccountId = this.runBossAccountById.get(Number(runId)) ?? null;
+        const latest = await this.agentService.findLatestCandidateByGeekId(bossEncryptGeekId, jobKey, bossAccountId);
+        return normalizeCandidateSourceType(latest?.candidateSourceType);
+      }
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
+
+  #asyncPushFollowupUpdate({ runId, jobContext, bossEncryptGeekId, sourceChannelId = '', bossConversationId = '', resumePanel = null, candidateName, phone = '', wechat = '', attachment = null, candidateSourceType = null, scene = 'followup_update', stage = 'followup_loop' }) {
     if (!this.computeUsePushService || typeof this.computeUsePushService.pushFollowupUpdate !== 'function') {
       return;
     }
@@ -4412,11 +4452,13 @@ class FollowupLoopService {
           jobContext,
           bossEncryptGeekId,
           sourceChannelId,
+          bossConversationId: bossConversationId || sourceChannelId,
           resumePanel,
           candidateName,
           phone,
           wechat,
           attachment,
+          candidateSourceType,
           occurredAt: new Date().toISOString()
         }))
         .then((result) => {
@@ -4464,7 +4506,7 @@ class FollowupLoopService {
     });
   }
 
-  #asyncPushPortalContactCollected({ runId, jobContext, bossEncryptGeekId, sourceChannelId = '', resumePanel = null, candidateName, phone = '', wechat = '', stage = 'followup_loop' }) {
+  #asyncPushPortalContactCollected({ runId, jobContext, bossEncryptGeekId, sourceChannelId = '', bossConversationId = '', resumePanel = null, candidateName, phone = '', wechat = '', candidateSourceType = null, stage = 'followup_loop' }) {
     if (!this.portalIngestPushService || typeof this.portalIngestPushService.pushContactCollected !== 'function') {
       return;
     }
@@ -4492,10 +4534,12 @@ class FollowupLoopService {
           jobContext,
           bossEncryptGeekId,
           sourceChannelId,
+          bossConversationId: bossConversationId || sourceChannelId,
           resumePanel,
           candidateName,
           phone,
           wechat,
+          candidateSourceType,
           occurredAt: new Date().toISOString()
         }))
         .then((result) => {

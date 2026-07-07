@@ -2433,7 +2433,7 @@ test('SourceLoopService serializes Portal list-card pushes to avoid TLS burst fa
     async pushListCard(payload) {
       active += 1;
       maxActive = Math.max(maxActive, active);
-      pushed.push(payload.bossEncryptGeekId);
+      pushed.push({ id: payload.bossEncryptGeekId, sourceType: payload.candidateSourceType });
       await new Promise((resolve) => setTimeout(resolve, 5));
       active -= 1;
       return { ok: true, status: 200 };
@@ -2460,7 +2460,8 @@ test('SourceLoopService serializes Portal list-card pushes to avoid TLS burst fa
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 
-  assert.deepEqual(pushed, ['geek-p1', 'geek-p2', 'geek-p3', 'geek-p4']);
+  assert.deepEqual(pushed.map((item) => item.id), ['geek-p1', 'geek-p2', 'geek-p3', 'geek-p4']);
+  assert.deepEqual(pushed.map((item) => item.sourceType), ['search', 'search', 'search', 'search']);
   assert.equal(maxActive, 1);
 });
 

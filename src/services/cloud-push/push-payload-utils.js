@@ -50,6 +50,41 @@ function normalizeIdValue(value) {
   return '';
 }
 
+function extractSchoolFromEducation(value) {
+  const rows = Array.isArray(value) ? value : [];
+  for (const row of rows.slice().reverse()) {
+    const text = normalizeText(String(row || ''));
+    if (!text) continue;
+    const matched = text.match(/([\u4e00-\u9fa5A-Za-z0-9·（）()]+(?:大学|学院|学校|中学|职校|专科|本科|硕士|博士))/);
+    if (matched) return matched[1];
+    return text;
+  }
+  return '';
+}
+
+function buildResumePanelCandidateFields(resumePanel) {
+  if (!resumePanel || typeof resumePanel !== 'object') return {};
+  const expectedCity = normalizeText(resumePanel.expectedCity) || normalizeText(resumePanel.city);
+  const expectedPosition = normalizeText(resumePanel.expectedPosition);
+  const expectedSalary = normalizeText(resumePanel.expectedSalary);
+  return stripEmptyFields({
+    gender: normalizeText(resumePanel.gender),
+    age: normalizeText(resumePanel.age),
+    city: expectedCity,
+    expected_city: expectedCity,
+    education: normalizeText(resumePanel.degree),
+    current_company: normalizeText(resumePanel.company),
+    current_position: normalizeText(resumePanel.position),
+    experience: normalizeText(resumePanel.experience),
+    expected_position: expectedPosition,
+    salary: expectedSalary,
+    expected_salary: expectedSalary,
+    school: normalizeText(resumePanel.school) || extractSchoolFromEducation(resumePanel.education),
+    activity: normalizeText(resumePanel.activeTime),
+    work_status: normalizeText(resumePanel.workStatus)
+  });
+}
+
 function formatDateTime(value) {
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) {
@@ -98,6 +133,7 @@ module.exports = {
   normalizePhone,
   normalizeTags,
   normalizeIdValue,
+  buildResumePanelCandidateFields,
   formatDateTime,
   stripEmptyFields,
   buildAttachmentExtra

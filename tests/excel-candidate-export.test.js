@@ -157,6 +157,16 @@ test('data row carries every visible field intact and in order', async () => {
   ]);
 });
 
+test('both candidate source exports as 主投', async () => {
+  const buffer = await buildCandidateExportWorkbook({
+    records: [{ ...SAMPLE_RECORD, candidate_source_type: 'both' }],
+    includeHrName: false,
+    timezone: 'Asia/Shanghai'
+  });
+  const { firstDataRow } = await readWorkbook(buffer);
+  assert.equal(firstDataRow[18], '主投');
+});
+
 test('SQLite current_timestamp values export in Shanghai time', async () => {
   const buffer = await buildCandidateExportWorkbook({
     records: [{

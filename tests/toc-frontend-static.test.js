@@ -631,6 +631,7 @@ test('TOC candidates data table displays 主搜/主投 candidate source from bac
   assert.ok(candidatesSection.includes('function candidateSourceLabel'));
   assert.ok(candidatesSection.includes("candidate_source_type"));
   assert.ok(candidatesSection.includes("主搜/主投"));
+  assert.ok(candidatesSection.includes("if (type === 'inbound' || type === 'both') return '主投';"));
   assert.ok(candidatesSection.includes("candidateSourceLabel(c)"));
 });
 
