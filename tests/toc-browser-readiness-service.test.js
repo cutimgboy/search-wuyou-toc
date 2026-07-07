@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { readBossLoginStatus, bossIdentityExpression, TocBrowserReadinessService } = require('../src/services/toc-browser-readiness-service');
+const { AccountSafetyService } = require('../src/services/account-safety-service');
 const { createSqlitePool } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
 
@@ -202,14 +203,51 @@ test('readBossLoginStatus ignores cross-origin safety URL substrings when real B
   assert.deepEqual(identityTargets, [realBossTarget.id]);
 });
 
-test('check persists _security_check target as verifying auth block instead of active login', async () => {
+test('check persists login page as login_required without opening manual hard gate', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
   try {
+    const accountSafety = new AccountSafetyService({ pool });
     const service = new TocBrowserReadinessService({
       pool,
       config: { bossCdpEndpoint: 'http://127.0.0.1:9223' },
       launcherFactory: () => ({ isRunning: async () => true }),
+      accountSafetyService: accountSafety,
+      fetchCdp: cdpFetchWithTargets([{
+        id: 'boss-login',
+        title: 'BOSS直聘 - 注册登录',
+        url: 'https://www.zhipin.com/web/user/',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:9223/devtools/page/boss-login'
+      }]),
+      cdpEvaluate: async () => null
+    });
+
+    const result = await service.check({ endpoint: 'http://127.0.0.1:9223' });
+    assert.equal(result.loginStatus.loggedIn, false);
+    assert.equal(result.loginStatus.state, 'login_required');
+
+    const acc = (await pool.query('select auth_state, auth_reason, risk_level from boss_accounts where id = 1')).rows[0];
+    assert.equal(acc.auth_state, 'login_required');
+    assert.equal(acc.auth_reason, 'boss_login_required');
+    assert.equal(acc.risk_level, 'normal', 'manual login/relogin flow must not require extra hard-gate recovery');
+    const safety = await accountSafety.getStatus({ bossAccountId: 1 });
+    assert.equal(safety.status, 'login_required');
+    assert.equal(safety.automationEligible, false);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('check persists _security_check target as verifying auth block instead of active login', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  try {
+    const accountSafety = new AccountSafetyService({ pool });
+    const service = new TocBrowserReadinessService({
+      pool,
+      config: { bossCdpEndpoint: 'http://127.0.0.1:9223' },
+      launcherFactory: () => ({ isRunning: async () => true }),
+      accountSafetyService: accountSafety,
       fetchCdp: cdpFetchWithTargets([{
         id: 'boss-chat-risk',
         title: 'BOSS直聘 - 沟通',
@@ -224,9 +262,13 @@ test('check persists _security_check target as verifying auth block instead of a
     assert.equal(result.loginStatus.state, 'verifying');
     assert.equal(result.loginStatus.reason, 'boss_risk_verify_blocked');
 
-    const acc = (await pool.query('select auth_state, auth_reason from boss_accounts where id = 1')).rows[0];
+    const acc = (await pool.query('select auth_state, auth_reason, risk_level from boss_accounts where id = 1')).rows[0];
     assert.equal(acc.auth_state, 'verifying');
-    assert.equal(acc.auth_reason, 'boss_risk_verify_blocked');
+    assert.equal(acc.auth_reason, 'account_safety_hard_gate');
+    assert.equal(acc.risk_level, 'hard_gate');
+    const safety = await accountSafety.getStatus({ bossAccountId: 1 });
+    assert.equal(safety.status, 'verification_required');
+    assert.equal(safety.automationEligible, false);
   } finally {
     await pool.end();
   }

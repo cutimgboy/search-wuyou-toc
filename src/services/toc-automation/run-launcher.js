@@ -1,7 +1,7 @@
 const { isTerminalRunStatus } = require('./helpers');
 
 class TocRunLauncher {
-  constructor({ agentService, repository, nowProvider, runTimeoutMs = 30 * 60 * 1000, runNoProgressTimeoutMs = 0, taskLock = null }) {
+  constructor({ agentService, repository, nowProvider, runTimeoutMs = 30 * 60 * 1000, runNoProgressTimeoutMs = 0, taskLock = null, accountSafetyService = null }) {
     this.agentService = agentService;
     this.repository = repository;
     this.nowProvider = nowProvider;
@@ -15,6 +15,7 @@ class TocRunLauncher {
     // 都经 start() 进同一个 9223,锁下沉到此一处即覆盖全部,杜绝并发抢浏览器(串职位根因)。
     // 无 taskLock 注入时退化为旧无锁行为(纯单测零侵入)。
     this.taskLock = taskLock || null;
+    this.accountSafetyService = accountSafetyService || null;
     this.abortControllers = new Map();
   }
 
@@ -38,6 +39,10 @@ class TocRunLauncher {
     eventPrefix,
     onError
   }) {
+    if (this.accountSafetyService?.assertEligible && bossAccountId) {
+      await this.accountSafetyService.assertEligible({ bossAccountId });
+    }
+
     // 浏览器锁:createRun 之前原子 tryAcquire。多账号下按 boss:<id> 加锁(同账号串行、跨账号并发);
     // 无账号信息时退化为 __global__(单账号/单测零侵入)。占用中 → 抛 task_already_running,
     // 不创建 run、不占 run 号。调用方对此异常做优雅让位(source 的三处 catch / drain 转 skipped / rechat warn)。

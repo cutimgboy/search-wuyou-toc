@@ -31,6 +31,19 @@ function bossAuthBlockedPayload(error) {
   };
 }
 
+function isAccountAutomationIneligibleError(error) {
+  return error?.code === 'account_automation_ineligible' || error?.message === 'account_automation_ineligible';
+}
+
+function accountAutomationIneligiblePayload(error) {
+  return {
+    error: 'account_automation_ineligible',
+    reason: error?.reason || 'account_automation_ineligible',
+    accountSafety: error?.accountSafety || null,
+    message: error?.accountSafety?.message || '该 BOSS 账号当前不可执行自动化，请先处理账号安全状态。'
+  };
+}
+
 module.exports = function createJobsRouter(deps) {
   const { services, pool, config } = deps;
   const followupImageStore = deps.followupImageStore;
@@ -244,6 +257,9 @@ module.exports = function createJobsRouter(deps) {
       if (error.message === 'boss_auth_blocked' || error.code === 'boss_auth_blocked') {
         return res.status(409).json(bossAuthBlockedPayload(error));
       }
+      if (isAccountAutomationIneligibleError(error)) {
+        return res.status(409).json(accountAutomationIneligiblePayload(error));
+      }
       next(error);
     }
   });
@@ -280,6 +296,9 @@ module.exports = function createJobsRouter(deps) {
       }
       if (isBossLoginRequiredError(error)) {
         return res.status(409).json(bossLoginRequiredPayload(error));
+      }
+      if (isAccountAutomationIneligibleError(error)) {
+        return res.status(409).json(accountAutomationIneligiblePayload(error));
       }
       next(error);
     }

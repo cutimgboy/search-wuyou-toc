@@ -32,6 +32,7 @@ test('toC SQLite schema creates single-user BOSS automation tables', async () =>
           'system_config',
           'boss_accounts',
           'browser_instances',
+          'account_risk_evidence',
           'jobs',
           'people',
           'job_candidates',
@@ -53,6 +54,7 @@ test('toC SQLite schema creates single-user BOSS automation tables', async () =>
     assert.deepEqual(
       tables.rows.map((row) => row.name),
       [
+        'account_risk_evidence',
         'app_settings',
         'boss_accounts',
         'boss_recruit_snapshots',

@@ -12,6 +12,7 @@ const { BrowserInstanceManager } = require('../services/browser-instance-manager
 const { ComputeUsePushService } = require('../services/compute-use-push-service');
 const { PortalIngestPushService } = require('../services/portal-ingest-push-service');
 const { BossAuthStateService } = require('../services/boss-auth-state-service');
+const { AccountSafetyService } = require('../services/account-safety-service');
 const { RuntimeStateService } = require('../services/runtime-state-service');
 const { HomeReportService } = require('../services/home-report-service');
 const { FollowupImageService } = require('../services/followup-image-service');
@@ -77,6 +78,7 @@ const portalIngestPushService = new PortalIngestPushService({
 });
 
 const bossAuthStateService = new BossAuthStateService();
+const accountSafetyService = new AccountSafetyService({ pool });
 const followupImageService = new FollowupImageService({ pool, rootDir: config.followupImageRoot });
 
 const sourceLoopService = (config.sourceLoopEnabled && bossCliRunner)
@@ -87,6 +89,7 @@ const sourceLoopService = (config.sourceLoopEnabled && bossCliRunner)
     computeUsePushService,
     portalIngestPushService,
     bossAuthStateService,
+    accountSafetyService,
     targetCount: config.sourceLoopTargetCount,
     maxSkips: config.sourceLoopMaxSkips,
     consecutiveSkipsLimit: config.sourceLoopConsecutiveSkipsLimit,
@@ -105,6 +108,7 @@ const followupLoopService = (config.sourceLoopEnabled && bossCliRunner)
     computeUsePushService,
     portalIngestPushService,
     bossAuthStateService,
+    accountSafetyService,
     followupImageService,
     maxThreads: config.followupLoopMaxThreads,
     threadDelayMin: config.loopDelayMin,
@@ -123,9 +127,9 @@ const taskLock = new TaskLock();
 const planService = new PlanService({ pool });
 const runtimeStateService = new RuntimeStateService({ pool });
 const schedulerService = new SchedulerService({ pool });
-const jobService = new JobService({ pool, agentService, taskLock });
+const jobService = new JobService({ pool, agentService, taskLock, accountSafetyService });
 agentService.jobService = jobService;
-const tocBrowserReadinessService = new TocBrowserReadinessService({ pool, config, fetchCdp: cdpFetch });
+const tocBrowserReadinessService = new TocBrowserReadinessService({ pool, config, fetchCdp: cdpFetch, accountSafetyService });
 const tocAutomationService = new TocAutomationService({
   pool,
   agentService,
@@ -137,6 +141,7 @@ const tocAutomationService = new TocAutomationService({
   followupLoopService,
   bossCliRunner,
   browserReadiness: tocBrowserReadinessService,
+  accountSafetyService,
   // 调度层 LLM 硬门槛:未配 AI 评分时 tick 整体跳过,避免裸跑空转浪费 BOSS 权益。
   llmConfigChecker: () => hasTocLlmConfig({ pool, config, settingsCodec }),
   // 反风控节奏:slot 起跑 warm-up 偏移 + 周期消红点随机 due,抹平整点/固定周期机器特征。
@@ -184,6 +189,7 @@ const services = {
     plan: planService,
     taskLock,
     bossAuthState: bossAuthStateService,
+    accountSafety: accountSafetyService,
     bossCliRunner,
     browserReadiness: tocBrowserReadinessService,
     runtimeState: runtimeStateService,

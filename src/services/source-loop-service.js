@@ -32,6 +32,25 @@ const {
   isResumeChromeNoiseLine
 } = require('./source-loop-pure');
 
+function normalizeAutomationUncertainReason(reason) {
+  const text = String(reason || '').trim();
+  if (/greet_result_pending/i.test(text)) return 'boss_recommend_greet_result_pending';
+  if (/popup.*close.*not[_-]?found|close.*not[_-]?found/i.test(text)) return 'boss_recommend_popup_close_not_found';
+  if (/popup.*close.*unverified|close.*unverified/i.test(text)) return 'boss_recommend_popup_close_unverified';
+  if (/popup.*close.*error|close.*error/i.test(text)) return 'boss_recommend_popup_close_error';
+  return text;
+}
+
+function isAutomationUncertainReason(reason) {
+  if (!reason) return false;
+  const normalized = normalizeAutomationUncertainReason(reason);
+  return normalized === 'boss_recommend_greet_result_pending'
+    || normalized === 'boss_recommend_popup_close_not_found'
+    || normalized === 'boss_recommend_popup_close_unverified'
+    || normalized === 'boss_recommend_popup_close_error'
+    || normalized === 'source_automation_uncertain';
+}
+
 class SourceLoopService {
   constructor({
     bossCliRunner,
@@ -41,6 +60,7 @@ class SourceLoopService {
     computeUsePushService = null,
     portalIngestPushService = null,
     bossAuthStateService = null,
+    accountSafetyService = null,
     targetCount = 5,
     maxSkips = 200,
     consecutiveSkipsLimit = 25,
@@ -69,6 +89,7 @@ class SourceLoopService {
     this.computeUsePushService = computeUsePushService;
     this.portalIngestPushService = portalIngestPushService;
     this.bossAuthStateService = bossAuthStateService;
+    this.accountSafetyService = accountSafetyService || null;
     this.targetCount = targetCount;
     this.maxSkips = maxSkips;
     // 连续 N 次 skip/error 才停摆，遇到 greet/alreadyChatting 重置；
@@ -191,6 +212,18 @@ class SourceLoopService {
         jobId: jobContext.bossEncryptJobId || null
       });
     } catch (error) {
+      const authInfo = this.#authInfoFromError(error, 'bind_target');
+      if (authInfo) {
+        return this.#handleAuthBlocked({
+          runId,
+          effectiveTargetCount,
+          stats,
+          authInfo,
+          runner,
+          jobContext,
+          bossAccountId
+        });
+      }
       await this.#failRun(runId, `browser_bind_failed:${error.message}`, stats, { runner });
       return { ok: false, stats, reason: 'browser_bind_failed' };
     }
@@ -248,6 +281,7 @@ class SourceLoopService {
       stats,
       runner,
       jobContext,
+      bossAccountId,
       phase: 'after_bind'
     });
     if (bindAuthBlocked) return bindAuthBlocked;
@@ -282,6 +316,18 @@ class SourceLoopService {
         }
       }
       if (!navDone) {
+        const authInfo = this.#authInfoFromError(navError, 'recommend_navigation');
+        if (authInfo) {
+          return this.#handleAuthBlocked({
+            runId,
+            effectiveTargetCount,
+            stats,
+            authInfo,
+            runner,
+            jobContext,
+            bossAccountId
+          });
+        }
         await this.#failRun(runId, `recommend_page_navigation_failed:${navError.message}`, stats, { runner });
         return { ok: false, stats, reason: 'recommend_page_unavailable' };
       }
@@ -307,7 +353,8 @@ class SourceLoopService {
           stats,
           authInfo: frameAuthInfo,
           runner,
-          jobContext
+          jobContext,
+          bossAccountId
         });
       }
       await this.#failRun(
@@ -325,6 +372,7 @@ class SourceLoopService {
       stats,
       runner,
       jobContext,
+      bossAccountId,
       phase: 'after_recommend_frame_ready'
     });
     if (frameReadyAuthBlocked) return frameReadyAuthBlocked;
@@ -596,6 +644,18 @@ class SourceLoopService {
           }
         }
         if (!listDone) {
+          const authInfo = this.#authInfoFromError(listError, 'recommend_list');
+          if (authInfo) {
+            return this.#handleAuthBlocked({
+              runId,
+              effectiveTargetCount,
+              stats,
+              authInfo,
+              runner,
+              jobContext,
+              bossAccountId
+            });
+          }
           const listDetails = parseRecommendErrorDetails(listError);
           await this.#failRun(
             runId,
@@ -694,6 +754,7 @@ class SourceLoopService {
         stats,
         runner,
         jobContext,
+        bossAccountId,
         phase: 'before_candidate_detail'
       });
       if (candidateBoundaryAuthBlocked) return candidateBoundaryAuthBlocked;
@@ -734,7 +795,21 @@ class SourceLoopService {
           stats,
           authInfo: candidateResult,
           runner,
-          jobContext
+          jobContext,
+          bossAccountId
+        });
+      }
+      if (candidateResult?.automationUncertain || isAutomationUncertainReason(candidateResult?.stopReason)) {
+        stats.totalEvaluated += 1;
+        return this.#handleAutomationUncertain({
+          runId,
+          effectiveTargetCount,
+          stats,
+          uncertainInfo: candidateResult,
+          runner,
+          jobContext,
+          bossAccountId,
+          phase: candidateResult?.uncertainPhase || 'candidate_processing'
         });
       }
 
@@ -1255,6 +1330,16 @@ class SourceLoopService {
       };
     }
 
+    if (detailResult?.automationUncertain || isAutomationUncertainReason(detailResult?.reason)) {
+      return {
+        stopReason: 'source_automation_uncertain',
+        automationUncertain: true,
+        suspiciousReason: normalizeAutomationUncertainReason(detailResult.reason) || 'source_automation_uncertain',
+        diagnostic: detailResult.diagnostic || null,
+        uncertainPhase: detailResult.uncertainPhase || 'open_candidate_detail'
+      };
+    }
+
     const popupOpened = !!detailResult?.ok;
 
     // Step 2: Scroll through the full resume and read complete text
@@ -1574,7 +1659,20 @@ class SourceLoopService {
         });
       } else if (greetResult.alreadyChatting) {
         stats.alreadyChatting += 1;
-      } else {
+      }
+
+      if (greetResult.automationUncertain || isAutomationUncertainReason(greetResult.reason)) {
+        return {
+          stopReason: 'source_automation_uncertain',
+          automationUncertain: true,
+          suspiciousReason: normalizeAutomationUncertainReason(greetResult.reason) || 'source_automation_uncertain',
+          diagnostic: greetResult.diagnostic || null,
+          resultText: greetResult.resultText || '',
+          uncertainPhase: greetResult.uncertainPhase || 'greet_result'
+        };
+      }
+
+      if (!greetResult.greeted && !greetResult.alreadyChatting) {
         stats.errors += 1;
         const screenshotPath = await this.#captureFailureScreenshot(runId, runner);
         await this.#recordEvent(runId, {
@@ -1669,8 +1767,11 @@ class SourceLoopService {
     // 残留的 .resume-detail-wrap 会让本轮 #waitForPopupOpen 立刻 detailOpen=true，
     // 程序就误以为新卡片打开了，反复读同一份简历。所以这里强制确认上轮已经关闭。
     const preflightOk = await this.#ensurePopupClosed({ runId, runner, bossEncryptGeekId, candidateName });
-    if (!preflightOk) {
-      return { ok: false };
+    if (preflightOk !== true) {
+      return {
+        ok: false,
+        ...(preflightOk && typeof preflightOk === 'object' ? preflightOk : {})
+      };
     }
 
     const preClickAuthInfo = await this.#inspectAuthBlockInfo({
@@ -1890,7 +1991,25 @@ class SourceLoopService {
     }
   }
 
-  async #stopIfAuthBlocked({ runId, effectiveTargetCount, stats, runner, jobContext, phase }) {
+  #authInfoFromError(error, phase = 'unknown') {
+    const message = String(error?.message || error || '');
+    if (!message) return null;
+    const reason = /boss_login_required|boss_api_auth_expired/i.test(message)
+      ? 'boss_login_required'
+      : /boss_risk_verify_blocked|boss_auth_blocked|security_check|verify\.html/i.test(message)
+        ? 'boss_risk_verify_blocked'
+        : null;
+    if (!reason) return null;
+    return {
+      reason,
+      stopReason: reason,
+      authMessage: authMessageForReason(reason),
+      diagnostic: { error: message },
+      authPhase: phase
+    };
+  }
+
+  async #stopIfAuthBlocked({ runId, effectiveTargetCount, stats, runner, jobContext, bossAccountId = null, phase }) {
     const authInfo = await this.#inspectAuthBlockInfo({ runId, runner, phase });
     if (!authInfo) return null;
     await this.#recordEvent(runId, {
@@ -1906,7 +2025,8 @@ class SourceLoopService {
       stats,
       authInfo,
       runner,
-      jobContext
+      jobContext,
+      bossAccountId
     });
   }
 
@@ -1944,6 +2064,7 @@ class SourceLoopService {
     }
     if (result?.closed) return true;
 
+    const reason = normalizeAutomationUncertainReason(result?.reason || 'boss_recommend_popup_close_unverified');
     const screenshotPath = await this.#captureFailureScreenshot(runId, runner);
     await this.#recordEvent(runId, {
       eventId: `source-loop-popup-close-failed:${runId}:${bossEncryptGeekId}`,
@@ -1954,10 +2075,24 @@ class SourceLoopService {
         bossEncryptGeekId,
         candidateName,
         attempts: result?.attempts || 0,
-        reason: result?.reason || 'unknown',
+        reason,
         ...(screenshotPath ? { screenshotPath } : {})
       }
     });
+    if (isAutomationUncertainReason(reason)) {
+      return {
+        automationUncertain: true,
+        reason,
+        uncertainPhase: 'popup_close_preflight',
+        diagnostic: {
+          bossEncryptGeekId,
+          candidateName,
+          attempts: result?.attempts || 0,
+          rawReason: result?.reason || null,
+          ...(screenshotPath ? { screenshotPath } : {})
+        }
+      };
+    }
     return false;
   }
 
@@ -2124,13 +2259,37 @@ class SourceLoopService {
           });
           // Fall through to the post-greet bookkeeping below (close popup + record action).
         } else {
+          const reason = normalizeAutomationUncertainReason(greetResult.reason || 'boss_recommend_greet_result_pending');
+          const pendingAuthInfo = await this.#inspectAuthBlockInfo({
+            runId,
+            runner,
+            phase: 'greet_result_pending'
+          });
+          if (pendingAuthInfo) {
+            return {
+              greeted: false,
+              alreadyChatting: false,
+              quotaExhausted: false,
+              riskBlocked: true,
+              reason: pendingAuthInfo.reason || 'boss_risk_verify_blocked',
+              resultText: pendingAuthInfo.authMessage || '',
+              diagnostic: pendingAuthInfo.diagnostic || null
+            };
+          }
           try { await runner.closeRecommendPopup({ runId }); } catch (_) {}
           return {
             greeted: false,
             alreadyChatting: false,
             quotaExhausted: false,
-            reason: greetResult.reason || 'boss_recommend_greet_result_pending',
-            resultText: greetResult.resultText || ''
+            automationUncertain: true,
+            reason,
+            resultText: greetResult.resultText || '',
+            diagnostic: {
+              initialReason: greetResult.reason || 'boss_recommend_greet_result_pending',
+              preClickText: greetResult.preClickText || '',
+              resultText: greetResult.resultText || ''
+            },
+            uncertainPhase: 'greet_result_pending'
           };
         }
       } else {
@@ -2138,6 +2297,18 @@ class SourceLoopService {
         greetConfidence = greetEvidence === 'detail_closed' ? 'low' : 'high';
       }
     } catch (error) {
+      const authInfo = this.#authInfoFromError(error, 'greet_click_error');
+      if (authInfo) {
+        return {
+          greeted: false,
+          alreadyChatting: false,
+          quotaExhausted: false,
+          riskBlocked: true,
+          reason: authInfo.reason || 'boss_risk_verify_blocked',
+          resultText: authInfo.authMessage || '',
+          diagnostic: authInfo.diagnostic || null
+        };
+      }
       try { await runner.closeRecommendPopup({ runId }); } catch (_) {}
       await this.#recordEvent(runId, {
         eventId: `source-loop-greet-error:${runId}:${bossEncryptGeekId}`,
@@ -2150,10 +2321,30 @@ class SourceLoopService {
     }
 
     // Close popup after greeting
+    let postGreetCloseUncertain = null;
     try {
       await this.#sleepHumanizedGreetAction(200, 700);
-      await runner.closeRecommendPopup({ runId });
-    } catch (_) {}
+      const closeResult = await runner.closeRecommendPopup({ runId });
+      if (closeResult && closeResult.closed === false) {
+        const reason = normalizeAutomationUncertainReason(closeResult.reason || 'boss_recommend_popup_close_unverified');
+        if (isAutomationUncertainReason(reason)) {
+          postGreetCloseUncertain = {
+            reason,
+            uncertainPhase: 'popup_close_after_greet',
+            diagnostic: {
+              rawReason: closeResult.reason || null,
+              attempts: closeResult.attempts || 0
+            }
+          };
+        }
+      }
+    } catch (error) {
+      postGreetCloseUncertain = {
+        reason: 'boss_recommend_popup_close_error',
+        uncertainPhase: 'popup_close_after_greet',
+        diagnostic: { error: error?.message || 'closeRecommendPopup failed' }
+      };
+    }
 
     // Record greet action
     const dedupeKey = `greet:${jobKey}:${bossEncryptGeekId}`;
@@ -2195,7 +2386,15 @@ class SourceLoopService {
       confidence: greetConfidence,
       evidence: greetEvidence,
       resultText: greetResultText,
-      preClickText: greetPreClickText
+      preClickText: greetPreClickText,
+      ...(postGreetCloseUncertain
+        ? {
+            automationUncertain: true,
+            reason: postGreetCloseUncertain.reason,
+            uncertainPhase: postGreetCloseUncertain.uncertainPhase,
+            diagnostic: postGreetCloseUncertain.diagnostic
+          }
+        : {})
     };
   }
 
@@ -2205,7 +2404,7 @@ class SourceLoopService {
   async #confirmGreetViaState({ runId, runner, maxAttempts = 4, intervalMs = 1_000 } = {}) {
     const postGreetPattern = /(继续沟通|已沟通|已打招呼|打招呼成功|已发送|沟通中)/;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      await new Promise((r) => setTimeout(r, buildJitteredPollDelay({ baseMs: intervalMs })));
+      await this.sleep(buildJitteredPollDelay({ baseMs: intervalMs }));
       let state;
       try {
         state = await runner.inspectRecommendState({ runId });
@@ -2281,7 +2480,65 @@ class SourceLoopService {
     return { ok: false, stats: summary, reason };
   }
 
-  async #handleAuthBlocked({ runId, effectiveTargetCount, stats, authInfo, runner, jobContext }) {
+  async #handleAutomationUncertain({ runId, effectiveTargetCount, stats, uncertainInfo, runner, jobContext, bossAccountId = null, phase = 'automation_uncertain' }) {
+    const reason = normalizeAutomationUncertainReason(uncertainInfo?.suspiciousReason || uncertainInfo?.reason || uncertainInfo?.stopReason) || 'source_automation_uncertain';
+    const authInfo = await this.#inspectAuthBlockInfo({ runId, runner, phase });
+    if (authInfo) {
+      return this.#handleAuthBlocked({
+        runId,
+        effectiveTargetCount,
+        stats,
+        authInfo,
+        runner,
+        jobContext,
+        bossAccountId
+      });
+    }
+
+    stats.errors += 1;
+    const screenshotPath = await this.#captureFailureScreenshot(runId, runner);
+    const summary = {
+      targetCount: effectiveTargetCount,
+      achievedCount: stats.greeted,
+      ...stats,
+      reason: 'source_automation_uncertain',
+      suspiciousReason: reason,
+      uncertainPhase: phase,
+      resultText: uncertainInfo?.resultText || '',
+      diagnostic: uncertainInfo?.diagnostic || null,
+      ...(screenshotPath ? { screenshotPath } : {})
+    };
+
+    await this.#recordEvent(runId, {
+      eventId: `source-loop-suspicious-stop:${runId}`,
+      eventType: 'source_loop_suspicious_stopped',
+      stage: 'source_loop',
+      message: `source stopped after uncertain BOSS automation state: ${reason}`,
+      payload: summary
+    });
+
+    await this.#openAccountSafetyHardGate({
+      bossAccountId,
+      runId,
+      signalClass: 'automation_uncertain',
+      source: 'source_loop_suspicious',
+      command: phase,
+      diagnostics: summary,
+      hrMessage: 'BOSS 页面控制结果不可判定，已停止该账号自动化以避免继续误点。',
+      recoveryHint: '请检查 Chrome 中 BOSS 是否出现登录、安全验证或遮罩；确认正常后再恢复自动化。'
+    });
+
+    const stopFn = this.agentService.stopRun || this.agentService.failRun;
+    await stopFn.call(this.agentService, {
+      runId,
+      message: 'source_automation_uncertain',
+      payload: summary
+    });
+
+    return { ok: false, stats: summary, reason: 'source_automation_uncertain' };
+  }
+
+  async #handleAuthBlocked({ runId, effectiveTargetCount, stats, authInfo, runner, jobContext, bossAccountId = null }) {
     const authReason = authInfo?.reason ?? authInfo?.stopReason;
     const reason = isAuthBlockedReason(authReason) ? authReason : 'boss_risk_verify_blocked';
     const blockedUntil = authInfo?.blockedUntil || authInfo?.stats?.blockedUntil || nextLocalDayStartIso();
@@ -2306,6 +2563,20 @@ class SourceLoopService {
 
     // 登录失效 / 安全验证命中后不要再主动导航重置推荐页：
     // 此时浏览器现场本身就是给人工处理的证据，继续跳转只会制造额外行为。
+    await this.#openAccountSafetyHardGate({
+      bossAccountId,
+      runId,
+      signalClass: reason === 'boss_login_required' ? 'auth_required' : 'verification_required',
+      source: 'source_loop',
+      command: summary.authPhase || 'auth_blocked',
+      diagnostics: summary,
+      hrMessage: reason === 'boss_login_required'
+        ? 'BOSS 登录已失效，已停止该账号自动化。'
+        : 'BOSS 出现安全验证，已停止该账号自动化。',
+      recoveryHint: reason === 'boss_login_required'
+        ? '请在 Chrome 中重新登录 BOSS 后，再人工恢复自动化。'
+        : '请在 Chrome 中完成安全验证后，再人工恢复自动化。'
+    });
 
     const stopFn = this.agentService.stopRun || this.agentService.failRun;
     await stopFn.call(this.agentService, {
@@ -2315,6 +2586,22 @@ class SourceLoopService {
     });
 
     return { ok: false, stats: summary, reason };
+  }
+
+  async #openAccountSafetyHardGate({ bossAccountId = null, runId = null, signalClass, source, command = null, diagnostics = null, hrMessage = null, recoveryHint = null } = {}) {
+    if (!this.accountSafetyService?.openHardGate) return;
+    await this.accountSafetyService.openHardGate({
+      bossAccountId: Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1,
+      signalClass,
+      source,
+      runId,
+      command,
+      diagnostics,
+      hrMessage,
+      recoveryHint
+    }).catch((error) => {
+      console.warn(`[source-loop] account safety hard gate failed: ${error.message}`);
+    });
   }
 
   async #failRun(runId, message, stats, { runner = null, extraPayload = null } = {}) {

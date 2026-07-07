@@ -967,8 +967,9 @@
       if (token !== homeToken) return;
       HOME.agent = payload || null;
       const autoRun = $('#autoRun');
-      // 开关态以服务端 autoRun 为准;toggle 在途(disabled)时不回写,避免打断乐观反馈
-      if (autoRun && !autoRun.disabled) autoRun.checked = Boolean(HOME.agent?.autoRun);
+      // 开关态通常以服务端 autoRun 为准；账号 hard gate 时复用同一个开关作为“恢复自动化”入口，
+      // 因此显示为关，用户拨到开时先走 account-safety recover，再 resume。
+      if (autoRun && !autoRun.disabled) autoRun.checked = desiredHomeAutoRunChecked();
       renderRun();
       renderExpiredBanner();
       // working 且出现新 runId:立刻拉一拍事件增量,状态行文案不用等下个 5s
@@ -1796,11 +1797,43 @@
   }
 
   const HOME_ATTENTION_TEXT = {
-    boss_login_required: 'BOSS 登录过期了,重新扫码后自动继续',
-    boss_auth_blocked: 'BOSS 弹了安全验证,处理后自动继续',
+    boss_login_required: 'BOSS 登录过期了,重新扫码后再继续',
+    boss_auth_blocked: 'BOSS 弹了安全验证,处理后再继续',
+    boss_verification_required: 'BOSS 弹了安全验证,处理后再恢复自动化',
+    boss_hard_risk_gate: '自动化已安全停止,确认 BOSS 页面正常后打开开关恢复',
     source_quota_blocked: 'BOSS 今日寻源配额受限,明天自动继续',
     browser_offline: '浏览器没在运行,打开后自动继续'
   };
+
+  function getCurrentHomeBossAccount() {
+    const id = getCurrentBossAccountId();
+    const accounts = HOME?.accounts || [];
+    if (id != null) {
+      const match = accounts.find((a) => Number(a.id) === Number(id));
+      if (match) return match;
+    }
+    return accounts[0] || null;
+  }
+
+  function getCurrentHomeAccountSafety() {
+    return getCurrentHomeBossAccount()?.accountSafety || null;
+  }
+
+  function isHardGateRecoveryAttention(reason = HOME?.agent?.reason) {
+    const safety = getCurrentHomeAccountSafety();
+    return reason === 'boss_hard_risk_gate'
+      || safety?.status === 'hard_risk_gate'
+      || safety?.nextAction === 'recover_hard_gate';
+  }
+
+  function shouldShowAutoRunSwitchOffForRecovery() {
+    return HOME?.agent?.state === 'attention' && isHardGateRecoveryAttention(HOME?.agent?.reason);
+  }
+
+  function desiredHomeAutoRunChecked() {
+    if (shouldShowAutoRunSwitchOffForRecovery()) return false;
+    return Boolean(HOME?.agent?.autoRun);
+  }
 
   function homeLatestRunCandidateAction() {
     const items = HOME?.events?.items || [];
@@ -1857,6 +1890,7 @@
 
     // ① #runState:时间的唯一表达位
     if (state === 'paused') runState.textContent = '不会发起新的打招呼';
+    else if (state === 'attention' && reason === 'boss_hard_risk_gate') runState.textContent = '确认正常后打开开关恢复';
     else if (state === 'attention') runState.textContent = '处理后自动继续';
     else if (state === 'done') runState.innerHTML = nextText ? `${nextText} 继续` : '明天继续';
     else if (state === 'resting') {
@@ -1895,7 +1929,10 @@
     }
     st.className = `status-dot agent-state ${cls}${state === 'done' ? ' is-done' : ''}`;
     hint.innerHTML = text;
-    if (action) action.hidden = !(state === 'attention' && reason !== 'source_quota_blocked');
+    if (action) {
+      action.textContent = reason === 'boss_hard_risk_gate' ? '打开开关恢复' : '去处理';
+      action.hidden = !(state === 'attention' && reason !== 'source_quota_blocked');
+    }
 
     // ④ 标题栏点:Chrome 在线态来自 agent-status 的服务端探活缓存(45s TTL),
     //    与 hydrateShellStatus 的 check-chrome 同语义;绝不镜像自动寻源的暂停态。
@@ -1922,7 +1959,7 @@
     if (!slot || !HOME) return;
     const agent = HOME.agent;
     const expiredShow = Boolean(agent && agent.state === 'attention'
-      && ['boss_login_required', 'boss_auth_blocked'].includes(agent.reason)
+      && ['boss_login_required', 'boss_auth_blocked', 'boss_verification_required'].includes(agent.reason)
       && HOME.bannerDismissed !== agent.reason);
     HOME.bannerKey = expiredShow ? agent.reason : '';
     const trend = HOME.trend;
@@ -1942,8 +1979,8 @@
       const isLogin = agent.reason === 'boss_login_required';
       const title = isLogin ? 'BOSS 登录过期了' : 'BOSS 需要安全验证';
       const body = isLogin
-        ? '自动打招呼先暂停了。重新扫码登录后,助手会自动接着帮你跑。'
-        : '自动打招呼先暂停了。到 BOSS 页面完成验证后,助手会自动接着帮你跑。';
+        ? '自动打招呼先暂停了。重新扫码登录后，回到这里确认状态再继续。'
+        : '自动打招呼先暂停了。到 BOSS 页面完成验证后，回到这里确认状态再继续。';
       const actionBtn = isLogin
         ? '<button class="btn btn-sm btn-secondary" type="button" data-banner-relogin>重新登录</button>'
         : '<button class="btn btn-sm btn-secondary" type="button" data-banner-show-browser>带我去处理</button>';
@@ -2027,22 +2064,62 @@
 
   // ── 交互接线(页内零业务 script,全部落在这里,D5)──────────────────────
 
-  /* 自动寻源开关:直接绑定(新页无内联脚本可覆盖,不再需要 capture/stopImmediatePropagation
-     覆盖模式)。乐观切换 + 失败回滚;成功后立即拉一拍 agent-status 取服务端权威五态。 */
+  async function recoverAccountSafetyFromHomeToggle() {
+    const safety = getCurrentHomeAccountSafety();
+    const hint = safety?.recentEvidence?.recoveryHint || safety?.message || '请先在 Chrome 中确认 BOSS 页面没有登录、安全验证或遮罩异常。';
+    const ok = window.confirm(`恢复自动化前请人工确认：\n\n${hint}\n\n确认恢复后，不会补跑错过的任务。`);
+    if (!ok) return null;
+    const confirmation = window.prompt('请输入“恢复自动化”确认恢复：', '');
+    if (confirmation !== '恢复自动化') {
+      homeToast('未输入确认文本，已取消恢复自动化', 'off');
+      return null;
+    }
+    await api('/api/toc/account-safety/recover', {
+      method: 'POST',
+      body: JSON.stringify({
+        confirmation: '恢复自动化',
+        acknowledged: true,
+        diagnostics: {
+          source: 'home_auto_run_toggle',
+          reason: HOME?.agent?.reason || null
+        }
+      })
+    });
+    const result = await api('/api/runtime-state/resume', {
+      method: 'POST',
+      body: JSON.stringify({ reason: null })
+    });
+    homeToast('已恢复自动化，助手会按计划继续执行', 'on');
+    homeFetchAccounts(homeToken);
+    return result;
+  }
+
+  /* 自动寻源开关:直接绑定(新页无内联脚本可覆盖,不再需要旧覆盖模式)。
+     乐观切换 + 失败回滚;成功后立即拉一拍 agent-status 取服务端权威五态。
+     账号 hard gate 时复用同一个开关作为“恢复自动化”入口:确认后调用 account-safety/recover。 */
   function wireHomeAutoRunToggle() {
     const autoRun = $('#autoRun');
     if (!autoRun || autoRun.dataset.tocRuntimeBound) return;
     autoRun.dataset.tocRuntimeBound = '1';
     autoRun.addEventListener('change', async () => {
       const desiredRunning = autoRun.checked;
+      const recoveringHardGate = desiredRunning && isHardGateRecoveryAttention(HOME?.agent?.reason);
       autoRun.disabled = true;
       renderRun(); // 乐观反馈:deriveAgentState 读开关本地态,拨到关立即显示已暂停
-      homeToast(desiredRunning ? '自动寻源已开启,助手会按你的节奏继续帮你找人' : '自动寻源已暂停,不会再发起新的打招呼', desiredRunning ? 'on' : 'off');
+      if (!recoveringHardGate) {
+        homeToast(desiredRunning ? '自动寻源已开启,助手会按你的节奏继续帮你找人' : '自动寻源已暂停,不会再发起新的打招呼', desiredRunning ? 'on' : 'off');
+      }
       try {
-        const result = await api(desiredRunning ? '/api/runtime-state/resume' : '/api/runtime-state/pause', {
-          method: 'POST',
-          body: JSON.stringify({ reason: desiredRunning ? null : 'home-toggle' })
-        });
+        const result = recoveringHardGate
+          ? await recoverAccountSafetyFromHomeToggle()
+          : await api(desiredRunning ? '/api/runtime-state/resume' : '/api/runtime-state/pause', {
+            method: 'POST',
+            body: JSON.stringify({ reason: desiredRunning ? null : 'home-toggle' })
+          });
+        if (!result) {
+          autoRun.checked = false;
+          return;
+        }
         const updated = result.item || result.state || result;
         autoRun.checked = updated.pause_state !== 'paused';
       } catch (error) {
@@ -2098,7 +2175,13 @@
     link.addEventListener('click', (event) => {
       event.preventDefault();
       const reason = HOME?.agent?.reason || '';
-      if (reason === 'browser_offline' || reason === 'boss_auth_blocked') {
+      if (reason === 'boss_hard_risk_gate') {
+        const autoRun = $('#autoRun');
+        if (autoRun) autoRun.focus();
+        homeToast('确认 BOSS 页面正常后，打开“自动寻源”开关并输入确认文本即可恢复', 'on');
+        return;
+      }
+      if (reason === 'browser_offline' || reason === 'boss_auth_blocked' || reason === 'boss_verification_required') {
         api('/api/toc/browser/window', { method: 'POST', body: JSON.stringify({ action: 'show' }) })
           .then(() => homeToast('已把 BOSS 浏览器带到最前,处理完后助手会自动继续', 'on'))
           .catch((error) => homeToast(error?.publicMessage || '浏览器未打开或暂不可控', 'off'));

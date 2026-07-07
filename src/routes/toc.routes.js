@@ -19,7 +19,7 @@ const {
   hasTocLlmConfig,
   testOpenAiCompatibleLlmConnection
 } = require('../services/llm-config');
-const { sanitizeFileNameSegment, buildAttachmentDisposition } = require('./_shared/resume-files');
+const { sanitizeFileNameSegment, buildAttachmentDisposition, resolveResumePreviewPaths } = require('./_shared/resume-files');
 const { normalizeCandidateIds, buildCandidateExportFileName } = require('./_shared/file-naming');
 const { createAdminGuards } = require('./_shared/admin-guards');
 const { getTocBusinessCounts } = require('./_shared/toc-stats');
@@ -47,8 +47,10 @@ function tocBackupAccountFilter(tableName) {
     case 'boss_accounts':
       return 'main.id = $1';
     case 'browser_instances':
+    case 'account_risk_evidence':
     case 'jobs':
     case 'people':
+    case 'candidate_sightings':
     case 'sourcing_runs':
     case 'boss_recruit_snapshots':
     case 'followup_image_sends':
@@ -120,6 +122,8 @@ async function buildTocSqliteBackupFiles(pool, bossAccountId) {
 // 顺序:followup_image_sends 与 sourcing_runs 都是 sourcing_run_events / candidate 的旁路,
 // 先删无依赖的旁路表,再删 jobs/recruitment_plans/people 触发级联。
 const TOC_WIPE_TOP_TABLES = [
+  'account_risk_evidence',
+  'candidate_sightings',
   'followup_image_sends',
   'boss_recruit_snapshots',
   'sourcing_runs',
@@ -128,8 +132,127 @@ const TOC_WIPE_TOP_TABLES = [
   'people'
 ];
 
+function countFromResult(result) {
+  return Number(result?.rows?.[0]?.count || 0);
+}
+
+async function getTocWipeCounts(pool, bossAccountId) {
+  const [base, messages, actions, attachments, sightings] = await Promise.all([
+    getTocBusinessCounts(pool, bossAccountId),
+    pool.query(
+      `select count(*) as count
+         from candidate_messages cm
+         join job_candidates jc on jc.id = cm.job_candidate_id
+         join jobs j on j.id = jc.job_id
+        where j.boss_account_id = $1`,
+      [bossAccountId]
+    ),
+    pool.query(
+      `select count(*) as count
+         from candidate_actions ca
+         join job_candidates jc on jc.id = ca.job_candidate_id
+         join jobs j on j.id = jc.job_id
+        where j.boss_account_id = $1`,
+      [bossAccountId]
+    ),
+    pool.query(
+      `select count(*) as count
+         from candidate_attachments ca
+         join job_candidates jc on jc.id = ca.job_candidate_id
+         join jobs j on j.id = jc.job_id
+        where j.boss_account_id = $1`,
+      [bossAccountId]
+    ),
+    pool.query('select count(*) as count from candidate_sightings where boss_account_id = $1', [bossAccountId])
+  ]);
+
+  return {
+    ...base,
+    messages: countFromResult(messages),
+    actions: countFromResult(actions),
+    attachments: countFromResult(attachments),
+    sightings: countFromResult(sightings),
+    resumeFiles: {
+      references: 0,
+      deleted: 0,
+      missing: 0,
+      failed: 0
+    }
+  };
+}
+
+async function collectTocResumeFilePaths(pool, bossAccountId) {
+  const result = await pool.query(
+    `select jc.resume_path as file_path
+       from job_candidates jc
+       join jobs j on j.id = jc.job_id
+      where j.boss_account_id = $1
+        and jc.resume_path is not null
+        and trim(jc.resume_path) <> ''
+      union
+     select ca.stored_path as file_path
+       from candidate_attachments ca
+       join job_candidates jc on jc.id = ca.job_candidate_id
+       join jobs j on j.id = jc.job_id
+      where j.boss_account_id = $1
+        and ca.stored_path is not null
+        and trim(ca.stored_path) <> ''`,
+    [bossAccountId]
+  );
+
+  const logicalPaths = new Set();
+  for (const row of result.rows || []) {
+    const logicalPath = String(row.file_path || '').trim();
+    if (logicalPath) logicalPaths.add(logicalPath);
+  }
+
+  return {
+    references: logicalPaths.size,
+    entries: [...logicalPaths].map((logicalPath) => ({
+      logicalPath,
+      paths: [...new Set(resolveResumePreviewPaths(logicalPath))]
+    }))
+  };
+}
+
+async function deleteTocResumeFiles(fileEntries) {
+  const summary = { deleted: 0, missing: 0, failed: 0 };
+  for (const entry of fileEntries) {
+    let touched = false;
+    if (!entry.paths.length) {
+      summary.failed += 1;
+      continue;
+    }
+
+    for (const filePath of entry.paths) {
+      try {
+        const stat = await fs.lstat(filePath);
+        if (!stat.isFile()) {
+          summary.failed += 1;
+          touched = true;
+          continue;
+        }
+        await fs.unlink(filePath);
+        summary.deleted += 1;
+        touched = true;
+      } catch (error) {
+        if (error?.code === 'ENOENT') {
+          continue;
+        }
+        summary.failed += 1;
+        touched = true;
+        console.warn(`[toc-data-wipe] failed to delete resume file ${filePath}: ${error.message}`);
+      }
+    }
+
+    if (!touched) summary.missing += 1;
+  }
+  return summary;
+}
+
 // 账号隔离的业务数据清空:只清当前账号,绝不波及其它账号(高危:全库清空会误删别人数据)。
 async function wipeTocBusinessData(pool, bossAccountId) {
+  const resumeFiles = await collectTocResumeFilePaths(pool, bossAccountId);
   await pool.exec('begin immediate');
   try {
     for (const tableName of TOC_WIPE_TOP_TABLES) {
@@ -159,6 +282,14 @@ async function wipeTocBusinessData(pool, bossAccountId) {
     await pool.exec('rollback').catch(() => {});
     throw error;
   }
+
+  const deleted = await deleteTocResumeFiles(resumeFiles.entries);
+  return {
+    resumeFiles: {
+      references: resumeFiles.references,
+      ...deleted
+    }
+  };
 }
 
 function resolveTocDataDirectory(pool, config = {}) {
@@ -250,6 +381,19 @@ function bossAuthBlockedPayload(error) {
   };
 }
 
+function isAccountAutomationIneligibleError(error) {
+  return error?.code === 'account_automation_ineligible' || error?.message === 'account_automation_ineligible';
+}
+
+function accountAutomationIneligiblePayload(error) {
+  return {
+    error: 'account_automation_ineligible',
+    reason: error?.reason || 'account_automation_ineligible',
+    accountSafety: error?.accountSafety || null,
+    message: error?.accountSafety?.message || '该 BOSS 账号当前不可执行自动化，请先处理账号安全状态。'
+  };
+}
+
 function normalizeInboxDrainLimit(value, fallback = 3) {
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) return fallback;
@@ -275,7 +419,7 @@ async function probeBrowserOnline(endpoint, fetchCdp) {
 // skipProbe(?probe=0 轻量变体,契约 A4):跳过逐账号串行 CDP 探活(1.5s 超时/账号,
 // 多账号离线时单拍可达 N×1.5s),browserOnline 置 null,其余字段逐字段一致
 // (running 判定本就不依赖探活)。rail/account-scope chip 的 30s 轮询用;缺省仍探活。
-async function listTocAccounts(pool, fetchCdp, { skipProbe = false } = {}) {
+async function listTocAccounts(pool, fetchCdp, { skipProbe = false, accountSafety = null } = {}) {
   const accountsResult = await pool.query(
     `select a.id, a.boss_login_name, a.display_name, a.status, a.auth_state, a.auth_reason,
             a.pause_state, a.view_mode, a.consent_accepted_at, a.last_login_at,
@@ -315,6 +459,9 @@ async function listTocAccounts(pool, fetchCdp, { skipProbe = false } = {}) {
   for (const row of accountsResult.rows || []) {
     const browserOnline = skipProbe ? null : await probeBrowserOnline(row.cdp_endpoint, fetchCdp);
     const authBlock = authBlockByAccount.get(Number(row.id)) || null;
+    const accountSafetyStatus = accountSafety?.getStatus
+      ? await accountSafety.getStatus({ bossAccountId: Number(row.id) })
+      : null;
     accounts.push({
       id: Number(row.id),
       bossLoginName: row.boss_login_name || null,
@@ -328,11 +475,12 @@ async function listTocAccounts(pool, fetchCdp, { skipProbe = false } = {}) {
       lastLoginAt: row.last_login_at || null,
       cdpEndpoint: row.cdp_endpoint || null,
       browserOnline,
-      authBlocked: Boolean(authBlock),
+      authBlocked: Boolean(authBlock) || accountSafetyStatus?.status === 'hard_risk_gate',
       authBlock,
+      accountSafety: accountSafetyStatus,
       jobCount: jobCountByAccount.get(Number(row.id)) || 0,
       // running = 该账号浏览器实例正在跑某个 run(current_run_id 非空)且账号未暂停。
-      running: Boolean(row.current_run_id) && row.pause_state === 'running' && !authBlock
+      running: Boolean(row.current_run_id) && row.pause_state === 'running' && !authBlock && accountSafetyStatus?.automationEligible !== false
     });
   }
   return accounts;
@@ -356,12 +504,14 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
         bossAccount,
         browserInstance,
         settings,
-        counts
+        counts,
+        accountSafetyStatus
       ] = await Promise.all([
         pool.query('select * from boss_accounts where id = $1 limit 1', [bossAccountId]),
         pool.query('select * from browser_instances where boss_account_id = $1 limit 1', [bossAccountId]),
         pool.query('select key, value from app_settings order by key asc'),
-        getTocBusinessCounts(pool, bossAccountId)
+        getTocBusinessCounts(pool, bossAccountId),
+        services.accountSafety?.getStatus ? services.accountSafety.getStatus({ bossAccountId }) : null
       ]);
 
       const runtime = services.runtimeState?.getState
@@ -377,6 +527,7 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
         bossAccount: bossAccount.rows[0] || null,
         browserInstance: browserInstance.rows[0] || null,
         runtime,
+        accountSafety: accountSafetyStatus,
         settings: decodePublicAppSettings(settings.rows),
         counts: {
           jobs: counts.jobs,
@@ -385,6 +536,65 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
           runs: counts.runs
         }
       });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/account-safety/status', async (req, res, next) => {
+    try {
+      if (!services.accountSafety?.getStatus) {
+        return res.status(501).json({ error: 'account_safety_not_configured' });
+      }
+      const bossAccountId = await resolveBossAccountForHr(req);
+      const status = await services.accountSafety.getStatus({ bossAccountId });
+      res.json({ ok: true, item: status });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/account-safety/hard-gate', async (req, res, next) => {
+    try {
+      if (!services.accountSafety?.openHardGate) {
+        return res.status(501).json({ error: 'account_safety_not_configured' });
+      }
+      const bossAccountId = await resolveBossAccountForHr(req);
+      const evidence = await services.accountSafety.openHardGate({
+        bossAccountId,
+        signalClass: req.body?.signalClass || 'manual_hard_gate',
+        severity: req.body?.severity || 'hard',
+        source: req.body?.source || 'manual_operator',
+        hrMessage: req.body?.hrMessage || req.body?.message || null,
+        recoveryHint: req.body?.recoveryHint || null,
+        command: req.body?.command || null,
+        diagnostics: req.body?.diagnostics || {}
+      });
+      const status = await services.accountSafety.getStatus({ bossAccountId });
+      res.json({ ok: true, evidence, accountSafety: status });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/account-safety/recover', async (req, res, next) => {
+    try {
+      if (!services.accountSafety?.recoverHardGate) {
+        return res.status(501).json({ error: 'account_safety_not_configured' });
+      }
+      if (req.body?.confirmation !== '恢复自动化' || req.body?.acknowledged !== true) {
+        return res.status(400).json({
+          error: 'recovery_confirmation_required',
+          message: '恢复自动化需要输入确认文本并勾选已人工确认。'
+        });
+      }
+      const bossAccountId = await resolveBossAccountForHr(req);
+      const status = await services.accountSafety.recoverHardGate({
+        bossAccountId,
+        source: 'manual_recovery',
+        diagnostics: req.body?.diagnostics || {}
+      });
+      res.json({ ok: true, accountSafety: status });
     } catch (error) {
       next(error);
     }
@@ -439,7 +649,7 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
   router.get('/accounts', async (req, res, next) => {
     try {
       const skipProbe = req.query.probe === '0' || req.query.probe === 'false';
-      const accounts = await listTocAccounts(pool, fetchCdpForAccounts, { skipProbe });
+      const accounts = await listTocAccounts(pool, fetchCdpForAccounts, { skipProbe, accountSafety: services.accountSafety || null });
       res.json({ ok: true, accounts });
     } catch (error) {
       next(error);
@@ -976,9 +1186,15 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
       }
 
       const bossAccountId = await resolveBossAccountForHr(req);
-      const counts = await getTocBusinessCounts(pool, bossAccountId);
-      await wipeTocBusinessData(pool, bossAccountId);
-      res.json({ ok: true, counts });
+      const counts = await getTocWipeCounts(pool, bossAccountId);
+      const wipeResult = await wipeTocBusinessData(pool, bossAccountId);
+      res.json({
+        ok: true,
+        counts: {
+          ...counts,
+          resumeFiles: wipeResult.resumeFiles
+        }
+      });
     } catch (error) {
       next(error);
     }
@@ -998,6 +1214,9 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
       }
       if (error.message === 'boss_auth_blocked' || error.code === 'boss_auth_blocked') {
         return res.status(409).json(bossAuthBlockedPayload(error));
+      }
+      if (isAccountAutomationIneligibleError(error)) {
+        return res.status(409).json(accountAutomationIneligiblePayload(error));
       }
       next(error);
     }
@@ -1026,6 +1245,9 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
     } catch (error) {
       if (isBossLoginRequiredError(error)) {
         return res.status(409).json(bossLoginRequiredPayload(error));
+      }
+      if (isAccountAutomationIneligibleError(error)) {
+        return res.status(409).json(accountAutomationIneligiblePayload(error));
       }
       if (error.message === 'job_not_found') {
         return res.status(404).json({ error: 'job_not_found', message: '请先同步 BOSS 职位。' });

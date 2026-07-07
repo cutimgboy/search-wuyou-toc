@@ -174,7 +174,8 @@ class TocBrowserReadinessService {
     launcherFactory = (options) => new ChromeLauncher(options),
     fetchCdp = cdpFetch,
     cdpEvaluate = null,
-    windowControllerFactory = ({ endpoint }) => new BossCdpClient({ endpoint })
+    windowControllerFactory = ({ endpoint }) => new BossCdpClient({ endpoint }),
+    accountSafetyService = null
   } = {}) {
     this.pool = pool;
     this.config = config || {};
@@ -182,6 +183,7 @@ class TocBrowserReadinessService {
     this.fetchCdp = fetchCdp;
     this.cdpEvaluate = cdpEvaluate;
     this.windowControllerFactory = windowControllerFactory;
+    this.accountSafetyService = accountSafetyService || null;
   }
 
   getEndpoint(endpoint = null) {
@@ -330,6 +332,7 @@ class TocBrowserReadinessService {
           return;
         }
       }
+      const nextAuthState = loginStatus.state === 'verifying' ? 'verifying' : (loginStatus.loggedIn ? 'active' : 'login_required');
       await this.pool.query(
         `update boss_accounts
             set auth_state = $1,
@@ -339,13 +342,23 @@ class TocBrowserReadinessService {
                 updated_at = current_timestamp
           where id = $5`,
         [
-          loginStatus.state === 'verifying' ? 'verifying' : (loginStatus.loggedIn ? 'active' : 'login_required'),
+          nextAuthState,
           loginStatus.reason || (loginStatus.loggedIn ? 'boss_login_verified' : 'boss_login_required'),
           loginStatus,
           loginStatus.displayName || null,
           accountId
         ]
       );
+      if (nextAuthState === 'verifying' && this.accountSafetyService?.openHardGate) {
+        await this.accountSafetyService.openHardGate({
+          bossAccountId: accountId,
+          signalClass: 'verification_required',
+          source: 'browser_health',
+          diagnostics: loginStatus,
+          hrMessage: 'BOSS 出现安全验证，已停止该账号自动化。',
+          recoveryHint: '请在 Chrome 中完成安全验证后，再人工恢复自动化。'
+        }).catch(() => {});
+      }
     } catch (_) {}
   }
 

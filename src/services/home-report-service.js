@@ -518,7 +518,7 @@ class HomeReportService {
 
     const [accountRow, runtime, plan] = await Promise.all([
       this.pool.query(
-        'select auth_state, pause_state from boss_accounts where id = $1 limit 1',
+        'select auth_state, pause_state, risk_level from boss_accounts where id = $1 limit 1',
         [accountId]
       ),
       this.runtimeStateService.getState({ bossAccountId: accountId }),
@@ -547,9 +547,15 @@ class HomeReportService {
     let state;
     let reason;
     let runId = null;
-    if (account.auth_state && account.auth_state !== 'active') {
+    if (account.auth_state === 'verifying') {
+      state = 'attention';
+      reason = 'boss_verification_required';
+    } else if (account.auth_state && account.auth_state !== 'active') {
       state = 'attention';
       reason = 'boss_login_required';
+    } else if (account.risk_level === 'hard_gate') {
+      state = 'attention';
+      reason = 'boss_hard_risk_gate';
     } else if (authBlock) {
       state = 'attention';
       reason = 'boss_auth_blocked';

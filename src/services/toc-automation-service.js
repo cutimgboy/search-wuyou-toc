@@ -67,6 +67,7 @@ class TocAutomationService {
     followupLoopService = null,
     bossCliRunner = null,
     browserReadiness = null,
+    accountSafetyService = null,
     llmConfigChecker = null,
     nowProvider = () => new Date(),
     periodicInboxDrainIntervalMs = 60_000,
@@ -104,6 +105,7 @@ class TocAutomationService {
     this.followupLoopService = followupLoopService;
     this.bossCliRunner = bossCliRunner;
     this.browserReadiness = browserReadiness;
+    this.accountSafetyService = accountSafetyService || null;
     // 注入式 LLM 配置校验(async ()=>bool)。缺省 null = 不加闸,保持既有测试与构造方零侵入。
     this.llmConfigChecker = llmConfigChecker;
     this.nowProvider = nowProvider;
@@ -137,7 +139,8 @@ class TocAutomationService {
       nowProvider,
       runTimeoutMs,
       runNoProgressTimeoutMs,
-      taskLock: this.taskLock
+      taskLock: this.taskLock,
+      accountSafetyService: this.accountSafetyService
     });
     this.inboxDrain = new TocInboxDrainCoordinator({
       repository: this.repository,
@@ -230,6 +233,9 @@ class TocAutomationService {
       throw new Error('job_service_not_configured');
     }
     const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
+    if (this.accountSafetyService?.assertEligible) {
+      await this.accountSafetyService.assertEligible({ bossAccountId: accountId });
+    }
     const authBlock = await this.#activeAuthBlockForAccount(accountId);
     if (authBlock) {
       if (manual) throw bossAuthBlockedError(authBlock, accountId);
@@ -242,7 +248,31 @@ class TocAutomationService {
       };
     }
     await this.#ensureBrowserReady('job_sync', accountId);
-    return this.jobService.triggerSync({ hrAccountId: accountId, bossAccountId: accountId });
+    try {
+      return await this.jobService.triggerSync({ hrAccountId: accountId, bossAccountId: accountId });
+    } catch (error) {
+      await this.#recordApiAuthHardGateIfNeeded({ error, bossAccountId: accountId, source: 'job_sync' });
+      throw error;
+    }
+  }
+
+  async #recordApiAuthHardGateIfNeeded({ error, bossAccountId, source, runId = null, command = null } = {}) {
+    const message = String(error?.message || '');
+    if (!/boss_api_auth_expired|boss_login_required|boss_auth_blocked/.test(message)) return;
+    if (!this.accountSafetyService?.openHardGate) return;
+    await this.accountSafetyService.openHardGate({
+      bossAccountId,
+      signalClass: message.includes('boss_auth_blocked') ? 'verification_required' : 'auth_required',
+      source: source || 'boss_api',
+      runId,
+      command,
+      diagnostics: {
+        error: message,
+        reason: error?.reason || null
+      }
+    }).catch((gateError) => {
+      console.warn(`[toc-automation] account safety hard gate failed: ${gateError.message}`);
+    });
   }
 
   async #activeAuthBlockForAccount(accountId) {
@@ -269,6 +299,9 @@ class TocAutomationService {
       throw new Error('source_loop_not_configured');
     }
     const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
+    if (this.accountSafetyService?.assertEligible) {
+      await this.accountSafetyService.assertEligible({ bossAccountId: accountId });
+    }
     let effectiveTargetCount = targetCount;
     if (reason === 'manual') {
       // 手动「立即寻源」也尊重账号级配额停摆:撞 BOSS 权益墙当天再点也不去撞,
@@ -373,6 +406,9 @@ class TocAutomationService {
       throw new Error('followup_loop_not_configured');
     }
     const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
+    if (this.accountSafetyService?.assertEligible) {
+      await this.accountSafetyService.assertEligible({ bossAccountId: accountId });
+    }
     if (reason === 'manual') {
       try {
         await this.#reapStaleActiveRuns(this.nowProvider(), accountId);
@@ -421,6 +457,9 @@ class TocAutomationService {
   } = {}) {
     if (!this.followupLoopService?.run) throw new Error('followup_loop_not_configured');
     const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
+    if (this.accountSafetyService?.assertEligible) {
+      await this.accountSafetyService.assertEligible({ bossAccountId: accountId });
+    }
     const job = await this.repository.findJobByKey(jobKey, accountId);
     if (!job) throw new Error('job_not_found');
 
@@ -549,6 +588,8 @@ class TocAutomationService {
     if (runtime && runtime.pause_state !== 'running') {
       return { ok: true, handled: false, reason: 'paused' };
     }
+    const safetyBlocked = await this.#blockedByAccountSafety(accountId);
+    if (safetyBlocked) return safetyBlocked;
 
     const active = await this.repository.findActiveRun(accountId);
     if (active) return { ok: true, handled: false, reason: 'run_already_active', runId: active.id };
@@ -604,6 +645,18 @@ class TocAutomationService {
     return { ok: true, handled: true, reason: 'inbox_watcher_badge', badge, runId: started.runId, finished: started.finished };
   }
 
+  async #blockedByAccountSafety(accountId) {
+    if (!this.accountSafetyService?.getStatus) return null;
+    const status = await this.accountSafetyService.getStatus({ bossAccountId: accountId });
+    if (status.automationEligible) return null;
+    return {
+      ok: true,
+      handled: false,
+      reason: 'account_automation_ineligible',
+      accountSafety: status
+    };
+  }
+
   // 反风控回复延迟(网招精灵式):首次发现红点时按 idle = now - lastDrainAt + 当前钟点
   // 算出罚站 g(0=秒回),得到 fireAt=now+g;缓存到 drain 发起或红点清空为止,后续轮询复用。
   // 首次无 lastDrainAt 记录→idle=0→过不了门槛→秒回(当作“刚上线在岗”)。
@@ -640,6 +693,8 @@ class TocAutomationService {
     if (runtime && runtime.pause_state !== 'running') {
       return { ok: true, handled: false, reason: 'paused' };
     }
+    const safetyBlocked = await this.#blockedByAccountSafety(accountId);
+    if (safetyBlocked) return safetyBlocked;
 
     // LLM 硬门槛:未配 AI 评分时,寻源会点开每个候选人详情却恒判 skip、一个招呼都不打
     // (source-loop #processCandidate:llmEvaluator 缺失→evaluateCandidate 抛错→action='skip'),
@@ -1393,6 +1448,7 @@ class TocAutomationService {
       }
       if (isAuthBlockedReason(blockReason)) {
         await this.#safeSetAuthBlock(planId, { blockedUntil: result?.stats?.blockedUntil || nextLocalDayStartIso(now), reason: blockReason });
+        await this.#openHardGateForAuthBlock({ bossAccountId, runId: started.runId, reason: blockReason, source: 'source_loop', diagnostics: result?.stats || {} });
         await this.#commitSlotRunSnapshot(slotRun.id, 'completed', { topPatch: { finishedAt: new Date().toISOString() } });
         return { ok: true, ran: true, authBlocked: true, runId: started.runId };
       }
@@ -1616,6 +1672,7 @@ class TocAutomationService {
           const blockedUntil = result?.stats?.blockedUntil || nextLocalDayStartIso(now);
           try {
             await this.repository.setAuthBlock(planId, { blockedUntil, reason: blockReason });
+            await this.#openHardGateForAuthBlock({ bossAccountId, runId: started.runId, reason: blockReason, source: 'source_loop', diagnostics: result?.stats || {} });
           } catch (e) {
             console.warn(`[toc-automation] setAuthBlock failed: ${e.message}`);
           }
@@ -1726,6 +1783,25 @@ class TocAutomationService {
     } catch (e) {
       console.warn(`[toc-automation] setAuthBlock failed: ${e.message}`);
     }
+  }
+
+  async #openHardGateForAuthBlock({ bossAccountId, runId = null, reason, source, diagnostics = {} } = {}) {
+    if (!this.accountSafetyService?.openHardGate) return;
+    await this.accountSafetyService.openHardGate({
+      bossAccountId,
+      signalClass: reason === 'boss_login_required' ? 'auth_required' : 'verification_required',
+      source: source || 'toc_automation',
+      runId,
+      diagnostics,
+      hrMessage: reason === 'boss_login_required'
+        ? 'BOSS 登录已失效，已停止该账号自动化。'
+        : 'BOSS 出现安全验证，已停止该账号自动化。',
+      recoveryHint: reason === 'boss_login_required'
+        ? '请在 Chrome 中重新登录 BOSS 后，再人工恢复自动化。'
+        : '请在 Chrome 中完成安全验证后，再人工恢复自动化。'
+    }).catch((error) => {
+      console.warn(`[toc-automation] open hard gate failed: ${error.message}`);
+    });
   }
 
   // 读-改-写 merge 回灌 slot_run snapshot(取代整列盲写,消除并发覆盖丢段)。

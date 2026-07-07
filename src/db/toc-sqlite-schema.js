@@ -54,6 +54,26 @@ create table if not exists boss_accounts (
 insert or ignore into boss_accounts (id, display_name)
 values (1, '我的 BOSS 账号');
 
+create table if not exists account_risk_evidence (
+  id integer primary key autoincrement,
+  boss_account_id integer not null default 1 references boss_accounts(id) on delete cascade,
+  signal_class text not null,
+  severity text not null default 'hard',
+  source text not null,
+  occurred_at text not null default current_timestamp,
+  hr_message text not null,
+  recovery_hint text not null,
+  run_id integer references sourcing_runs(id) on delete set null,
+  job_id integer references jobs(id) on delete set null,
+  command text,
+  diagnostics text not null default '{}',
+  created_at text not null default current_timestamp,
+  check (json_valid(diagnostics))
+);
+
+create index if not exists account_risk_evidence_account_idx
+  on account_risk_evidence (boss_account_id, occurred_at desc, id desc);
+
 create table if not exists browser_instances (
   id integer primary key autoincrement,
   boss_account_id integer not null default 1 references boss_accounts(id) on delete cascade unique,
@@ -490,6 +510,7 @@ async function ensureTocSqliteSchema(pool) {
     throw new Error('ensureTocSqliteSchema requires a SQLite pool with exec(sql)');
   }
   await pool.exec(TOC_SQLITE_SCHEMA);
+  await ensureBossAccountSafetyColumns(pool);
   await ensureJobsTableColumns(pool);
   await migrateMultiAccountSchema(pool);
   await migrateScopedActionDedupe(pool);
@@ -515,6 +536,11 @@ async function refreshSqliteQueryPlanner(pool) {
   } catch (error) {
     console.warn(`[toc-sqlite] pragma optimize skipped: ${error.message}`);
   }
+}
+
+async function ensureBossAccountSafetyColumns(pool) {
+  await ensureColumn(pool, 'boss_accounts', 'risk_level', "text not null default 'normal'");
+  await pool.exec("update boss_accounts set risk_level = 'normal' where risk_level is null or trim(risk_level) = ''");
 }
 
 // 存量库列补齐:TOC_SQLITE_SCHEMA 全是 create table if not exists,老版本建出的

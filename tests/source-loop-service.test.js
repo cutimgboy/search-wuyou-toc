@@ -722,6 +722,95 @@ test('SourceLoopService stops the whole run when greet returns a BOSS risk verif
   assert.equal(blockedEvent.payload.reason, 'boss_risk_verify_blocked');
 });
 
+test('SourceLoopService fail-safes on unresolved greet_result_pending and opens account hard gate', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-pending-1', name: '待确认候选人' },
+      { geekId: 'geek-pending-2', name: '不应继续处理' }
+    ]),
+    greetResults: [
+      { ok: false, greeted: false, alreadyChatting: false, reason: 'boss_recommend_greet_result_pending', resultText: '' }
+    ]
+  });
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} },
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+  ]);
+  const gates = [];
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    accountSafetyService: { openHardGate: async (payload) => { gates.push(payload); return payload; } },
+    targetCount: 2,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0,
+    sleep: async () => {}
+  });
+
+  const result = await service.run({ runId: 105, jobKey: '测试岗位_pending', bossAccountId: 1 });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'source_automation_uncertain');
+  assert.equal(result.stats.suspiciousReason, 'boss_recommend_greet_result_pending');
+  assert.equal(agentService.stops.length, 1);
+  assert.equal(agentService.stops[0].message, 'source_automation_uncertain');
+  assert.equal(agentService.completions.length, 0);
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'clickRecommendGreet').length, 1);
+  assert.equal(llmEvaluator.calls.length, 1, 'uncertain greet state must not continue to later candidates');
+  assert.equal(gates.length, 1);
+  assert.equal(gates[0].signalClass, 'automation_uncertain');
+  assert.equal(gates[0].source, 'source_loop_suspicious');
+  assert.equal(gates[0].diagnostics.suspiciousReason, 'boss_recommend_greet_result_pending');
+  assert.ok(agentService.events.some((event) => event.eventType === 'source_loop_suspicious_stopped'));
+});
+
+test('SourceLoopService records a successful greet then fail-safes on popup_close_not_found', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-close-1', name: '已打招呼候选人' },
+      { geekId: 'geek-close-2', name: '不应继续处理' }
+    ]),
+    greetResults: [
+      { ok: true, greeted: true, alreadyChatting: false, evidence: 'button_flip', resultText: '打招呼成功' }
+    ]
+  });
+  bossCliRunner.closeRecommendPopup = async (opts) => {
+    bossCliRunner.calls.push({ command: 'closeRecommendPopup', ...opts });
+    return { ok: false, closed: false, reason: 'boss_recommend_popup_close_not_found', attempts: 3 };
+  };
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} },
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+  ]);
+  const gates = [];
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    accountSafetyService: { openHardGate: async (payload) => { gates.push(payload); return payload; } },
+    targetCount: 2,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0,
+    sleep: async () => {}
+  });
+
+  const result = await service.run({ runId: 106, jobKey: '测试岗位_close_failed', bossAccountId: 1 });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'source_automation_uncertain');
+  assert.equal(result.stats.greeted, 1, 'the already-confirmed greet remains in the ledger summary');
+  assert.equal(result.stats.suspiciousReason, 'boss_recommend_popup_close_not_found');
+  assert.equal(agentService.actions.length, 1, 'confirmed greet action is recorded before stopping');
+  assert.equal(agentService.stops.length, 1);
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'clickRecommendGreet').length, 1);
+  assert.equal(llmEvaluator.calls.length, 1, 'popup close failure must stop before the next candidate');
+  assert.equal(gates.length, 1);
+  assert.equal(gates[0].diagnostics.suspiciousReason, 'boss_recommend_popup_close_not_found');
+});
+
 test('SourceLoopService prechecks BOSS auth/risk state before navigating recommend page', async () => {
   const bossCliRunner = createMockBossCliRunner({
     listResult: makeCandidateList([{ geekId: 'geek-pre-risk', name: '不应读取' }])

@@ -39,7 +39,8 @@ function createBrowserReadinessService({ services = {}, config = {}, pool = null
   if (!shouldAutoEnsureTocBrowser(config)) return null;
   return new TocBrowserReadinessService({
     pool,
-    config
+    config,
+    accountSafetyService: services.accountSafety || null
   });
 }
 

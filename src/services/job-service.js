@@ -7,9 +7,10 @@ function runKeyNonce() {
 }
 
 class JobService {
-  constructor({ pool, agentService, taskLock = null }) {
+  constructor({ pool, agentService, taskLock = null, accountSafetyService = null }) {
     this.pool = pool;
     this.agentService = agentService;
+    this.accountSafetyService = accountSafetyService || null;
     // 与 source/drain/rechat 共用的全局浏览器锁(__global__);job sync 不经 launcher,故在 #startSyncRun 显式持有。
     this.taskLock = taskLock || null;
   }
@@ -169,6 +170,9 @@ class JobService {
     }
 
     const resolvedBossAccountId = await this.#resolveBossAccountId(bossAccountId ?? hrAccountId);
+    if (this.accountSafetyService?.assertEligible) {
+      await this.accountSafetyService.assertEligible({ bossAccountId: resolvedBossAccountId });
+    }
     return {
       ok: true,
       ...(await this.#startSyncRun({ hrAccountId, bossAccountId: resolvedBossAccountId }))
@@ -177,6 +181,9 @@ class JobService {
 
   async updateJobShelfState(bossEncryptJobId, action, { hrAccountId, bossAccountId } = {}) {
     const resolvedBossAccountId = await this.#resolveBossAccountId(bossAccountId ?? hrAccountId);
+    if (this.accountSafetyService?.assertEligible) {
+      await this.accountSafetyService.assertEligible({ bossAccountId: resolvedBossAccountId });
+    }
     const normalizedAction = normalizeJobShelfAction(action);
     const job = await this.#getJobDetailSqlite(bossEncryptJobId, resolvedBossAccountId);
     if (!job) return null;
@@ -270,6 +277,7 @@ class JobService {
         boss: bossResult
       };
     } catch (error) {
+      await this.#recordApiAuthHardGateIfNeeded({ error, bossAccountId: resolvedBossAccountId, runId: run?.id || null, source: 'job_shelf', command: normalizedAction });
       if (run?.id) {
         const failedAt = new Date().toISOString();
         await this.agentService.recordRunEvent({
@@ -294,6 +302,22 @@ class JobService {
     } finally {
       if (lockRunId && this.taskLock) this.taskLock.release(lockRunId);
     }
+  }
+
+  async #recordApiAuthHardGateIfNeeded({ error, bossAccountId, runId = null, source = 'boss_api', command = null } = {}) {
+    const message = String(error?.message || '');
+    if (!/boss_api_auth_expired|boss_login_required|boss_auth_blocked/.test(message)) return;
+    if (!this.accountSafetyService?.openHardGate) return;
+    await this.accountSafetyService.openHardGate({
+      bossAccountId,
+      signalClass: message.includes('boss_auth_blocked') ? 'verification_required' : 'auth_required',
+      source,
+      runId,
+      command,
+      diagnostics: { error: message, reason: error?.reason || null }
+    }).catch((gateError) => {
+      console.warn(`[job-service] account safety hard gate failed: ${gateError.message}`);
+    });
   }
 
   async #assertJobShelfCooldown(job, bossAccountId) {
@@ -379,7 +403,7 @@ class JobService {
       );
 
       // 锁在 #executeSyncRun 的 finally 释放(detached,故 lockRunId 透传进去,绝不在此 await 后释放)。
-      this.#executeSyncRun({ runId: run.id, lockRunId }).catch((err) => {
+      this.#executeSyncRun({ runId: run.id, lockRunId, bossAccountId }).catch((err) => {
         console.error(`[job-service] executeSyncRun failed for run ${run.id}:`, err);
       });
 
@@ -396,7 +420,7 @@ class JobService {
     }
   }
 
-  async #executeSyncRun({ runId, lockRunId = null }) {
+  async #executeSyncRun({ runId, lockRunId = null, bossAccountId = null }) {
     try {
       const syncResult = await this.agentService.runJobSync({ runId });
       const runStatus = await this.agentService.getRunStatus?.(runId);
@@ -419,6 +443,7 @@ class JobService {
         payload: { scope: 'all_jobs' }
       });
     } catch (error) {
+      await this.#recordApiAuthHardGateIfNeeded({ error, bossAccountId, runId, source: 'job_sync' });
       try {
         const runStatus = await this.agentService.getRunStatus?.(runId);
         if (isTerminalRunStatus(runStatus)) {
