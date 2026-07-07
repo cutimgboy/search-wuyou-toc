@@ -3440,7 +3440,10 @@ test('FollowupLoopService sends configured followup image once after contact col
 });
 
 test('FollowupLoopService 配了固定话术:拿到联系方式当轮发图+固定话术并跳过模型回复', async () => {
-  const captionText = '【固定话术】方便加个微信发您岗位详情～';
+  // 故意用含精确禁语「私加」的话术:固定话术是拿到联系方式后的既定引导流程,
+  // 刻意不受 #executeSendMessage 站外引流禁语闸约束(禁语闸只管模型不可预测输出)。
+  // 本断言把"豁免"钉死:若人告把 caption 也接进禁语闸,会在此处回归,迫使作出自觉决策。
+  const captionText = '【固定话术】方便私加我发您岗位详情～';
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
       { name: '周芷若', dataId: 'cap-1', index: 0, hasUnread: true }
@@ -3497,8 +3500,8 @@ test('FollowupLoopService 配了固定话术:拿到联系方式当轮发图+固�
   // 引导图片照发
   assert.ok(bossCliRunner.calls.some((c) => c.command === 'sendChatImage'));
   const msgCalls = bossCliRunner.calls.filter((c) => c.command === 'sendChatMessage');
-  // 固定话术作为一条消息发出
-  assert.ok(msgCalls.some((c) => c.text === captionText), '固定话术应被发送');
+  // 固定话术作为一条消息发出(即使含精确禁语「私加」也照发——固定话术有意豁免于禁语闸)
+  assert.ok(msgCalls.some((c) => c.text === captionText), '固定话术应被发送(含禁语也不拦)');
   // 该轮跳过模型对话回复:没有除固定话术以外的文本消息,且未调用 LLM 生成回复
   assert.ok(msgCalls.every((c) => c.text === captionText), '不应再额外发一条 AI 回复');
   assert.equal(llmCalls, 0, '发了固定话术的那轮不应调用模型生成回复');

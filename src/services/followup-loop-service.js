@@ -3273,6 +3273,12 @@ class FollowupLoopService {
 
   // 发固定话术:拿到联系方式后随引导图片一起推送的固定文本(主搜/主投各一段),不走模型。
   // 返回是否成功发出(供「只配话术、没配图」时决定 claim 终态)。
+  //
+  // 注:本路径**不**过 #executeSendMessage 的站外引流禁语闸,这是有意为之——固定话术是
+  // 运营在配置里显式写死、且在**拿到联系方式之后**推送的引导文案(如"加个微信发您岗位
+  // 详情"),属既定业务流程。禁语闸只管模型不可预测的自发引流;若连运营显式配的话术也
+  // 拦,等于系统悄悄推翻运营配置(且会砍掉现有测试 followup-loop-service.test.js:3443)。若运营需
+  // 对固定话术也做合规校验,应在**配置保存入口**校验,而非在发送时静默拦截。
   async #deliverFollowupCaption({ runId, jobKey, encryptUid, candidateName, candidateId, caption, sourceType, stage, runner }) {
     try {
       const sendResult = await runner.sendChatMessage({ runId, text: caption });
@@ -3938,6 +3944,9 @@ class FollowupLoopService {
     // 合规红线:禁止把沟通引流到站外(加微信/vx 等),发出去本身就是账号风险信号。
     // 发送前拦截,记 message_policy_blocked 取证事件并按 skip 计。只用规范化副本检测,
     // 发送仍用原文,不动已生成的消息内容。
+    // 作用域=模型/AI 生成的回复文本(不可预测,可能自发引流)。运营在配置里显式写死的
+    // 「固定话术」走 #deliverFollowupCaption,是拿到联系方式后的既定引导流程,刻意不受本闸
+    // 约束(否则会悄悄改写运营明确配置的行为)——见该方法处的说明。
     const forbiddenPhrase = findForbiddenPhrase(String(text || '').replace(/\s+/g, ' ').trim());
     if (forbiddenPhrase) {
       stats.skipped += 1;
