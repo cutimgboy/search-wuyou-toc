@@ -23,6 +23,7 @@ const {
   TOP_PAGE_AUTH_PROBE_SNIPPET,
   inspectTopPageAuthState
 } = require('./boss-commands-auth-probe');
+const { classifyBossQuotaSignal } = require('./boss-quota-signal-classifier');
 
 async function clickRecommendPager({
   cdpClient,
@@ -660,6 +661,20 @@ async function inspectRecommendQuotaState({
 
   if (!result?.ok) {
     return { ok: false, blocked: false, reason: result?.reason || 'boss_recommend_quota_state_unavailable' };
+  }
+  // 防御红线(defense-in-depth):.business-block-wrap class 已判定 blocked 后,再用弹窗
+  // 文案正则细分是沟通/查看/简历哪种配额墙。class 一旦改版,文案匹配仍能
+  // 给出贴切的停排理由(否则回退到泛泛的 chat 口径)。signalClass 与 QUOTA_EXHAUSTED_REASONS
+  // 对齐,下游 isQuotaExhaustedReason 认得。
+  if (result.blocked && result.dialogText) {
+    const quotaSignal = classifyBossQuotaSignal(result.dialogText);
+    if (quotaSignal) {
+      return {
+        ...result,
+        reason: quotaSignal.signalClass,
+        quotaSignal: quotaSignal.evidence
+      };
+    }
   }
 
   return result;
