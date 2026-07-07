@@ -37,6 +37,9 @@ const QUOTA_PATTERNS = [
 function classifyBossQuotaSignal(text) {
   const normalizedText = normalizeQuotaText(text);
   if (!normalizedText) return null;
+  // 配额墙弹窗文本一般很短;超长几乎必是误传的整页文本,此时模式里的 .* 有跨段误匹配风险,
+  // 直接放弃分类(交由上游 .business-block-wrap 的 blocked 判定兜底)。
+  if (normalizedText.length > 200) return null;
 
   for (const group of QUOTA_PATTERNS) {
     if (group.patterns.some((pattern) => pattern.test(normalizedText))) {

@@ -51,3 +51,10 @@ test('classifyBossQuotaSignal ignores generic VIP rights copy without an exhaust
 
   assert.equal(result, null);
 });
+
+test('classifyBossQuotaSignal 对超长文本(疊整页误传)直接放弃,避免 .* 跨段误匹配', () => {
+  // 弹窗真实短句嵌在大段无关正文里:未守卫时 /沟通.*已达上限/ 会跨段误命中。
+  const longNoise = '沟通从来不是问题' + '正文'.repeat(120) + '该职位已达上限';
+  assert.ok(longNoise.length > 200);
+  assert.equal(classifyBossQuotaSignal(longNoise), null);
+});
