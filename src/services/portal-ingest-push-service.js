@@ -4,6 +4,7 @@ const {
   normalizeText,
   normalizeTags,
   normalizeIdValue,
+  buildResumePanelCandidateFields,
   formatDateTime,
   stripEmptyFields,
   buildAttachmentExtra,
@@ -215,7 +216,7 @@ class PortalIngestPushService {
     });
   }
 
-  #buildListCardPayload({ jobContext, bossEncryptGeekId, candidateName, parsedCard, occurredAt } = {}) {
+  #buildListCardPayload({ jobContext, bossEncryptGeekId, candidateName, parsedCard, occurredAt, candidateSourceType } = {}) {
     const sourcingContext = resolveSourcingContext(jobContext);
     if (!sourcingContext) return {};
 
@@ -242,7 +243,10 @@ class PortalIngestPushService {
       source_external_candidate_id: normalizeText(bossEncryptGeekId),
       event_type: 'list_card_viewed',
       event_time: eventTime,
-      candidate: this.#buildCardCandidate(parsedCard, name),
+      candidate: stripEmptyFields({
+        ...this.#buildCardCandidate(parsedCard, name),
+        candidate_source_type: normalizeText(candidateSourceType)
+      }),
       extra: stripEmptyFields({
         source: this.sourceLabel,
         source_code: this.sourceCode,
@@ -260,7 +264,7 @@ class PortalIngestPushService {
     });
   }
 
-  #buildResumeDetailPayload({ jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText, occurredAt } = {}) {
+  #buildResumeDetailPayload({ jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText, occurredAt, candidateSourceType } = {}) {
     const sourcingContext = resolveSourcingContext(jobContext);
     if (!sourcingContext) return {};
     if (!bossEncryptGeekId && !normalizeText(candidateName)) return null;
@@ -288,7 +292,10 @@ class PortalIngestPushService {
       source_external_candidate_id: normalizeText(bossEncryptGeekId),
       event_type: 'resume_detail_viewed',
       event_time: eventTime,
-      candidate: this.#buildCardCandidate(parsedCard, name),
+      candidate: stripEmptyFields({
+        ...this.#buildCardCandidate(parsedCard, name),
+        candidate_source_type: normalizeText(candidateSourceType)
+      }),
       extra: stripEmptyFields({
         source: this.sourceLabel,
         source_code: this.sourceCode,
@@ -305,7 +312,7 @@ class PortalIngestPushService {
     });
   }
 
-  #buildGreetEventPayload({ jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText, decision, greetResult, occurredAt } = {}) {
+  #buildGreetEventPayload({ jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText, decision, greetResult, occurredAt, candidateSourceType } = {}) {
     const sourcingContext = resolveSourcingContext(jobContext);
     if (!sourcingContext) return {};
 
@@ -335,6 +342,7 @@ class PortalIngestPushService {
       event_time: eventTime,
       candidate: stripEmptyFields({
         name,
+        candidate_source_type: normalizeText(candidateSourceType),
         gender: normalizeText(parsedCard?.gender),
         age: normalizeText(parsedCard?.age),
         city: normalizeText(parsedCard?.city),
@@ -380,7 +388,7 @@ class PortalIngestPushService {
     });
   }
 
-  #buildContactPayload({ jobContext, bossEncryptGeekId, sourceChannelId, candidateName, phone, wechat, resumePanel, attachment, occurredAt } = {}) {
+  #buildContactPayload({ jobContext, bossEncryptGeekId, sourceChannelId, bossConversationId, candidateName, phone, wechat, resumePanel, attachment, occurredAt, candidateSourceType } = {}) {
     const sourcingContext = resolveSourcingContext(jobContext);
     if (!sourcingContext) return {};
     if (!bossEncryptGeekId) return null;
@@ -399,6 +407,7 @@ class PortalIngestPushService {
       : normalizedEmail
         ? `email:${normalizedEmail}`
         : `wechat:${normalizedWechat}`;
+    const candidateFields = buildResumePanelCandidateFields(resumePanel);
     const eventTime = occurredAt || new Date().toISOString();
     const requestId = buildRequestId({
       scene: 'contact_collected',
@@ -417,18 +426,21 @@ class PortalIngestPushService {
       external_position_city: normalizeText(jobContext?.city),
       external_position_salary: normalizeText(jobContext?.salary),
       source_external_candidate_id: normalizeText(bossEncryptGeekId),
+      boss_conversation_id: normalizeIdValue(bossConversationId || sourceChannelId),
       event_type: 'contact_collected',
       event_time: eventTime,
       candidate: stripEmptyFields({
         name,
+        candidate_source_type: normalizeText(candidateSourceType),
         phone: normalizedPhone,
         email: normalizedEmail,
         wechat: normalizedWechat,
-        city: normalizeText(resumePanel?.city),
-        education: normalizeText(resumePanel?.degree),
-        current_company: normalizeText(resumePanel?.company),
-        current_position: normalizeText(resumePanel?.position),
-        experience: normalizeText(resumePanel?.experience)
+        ...candidateFields,
+        city: candidateFields.city || normalizeText(resumePanel?.city),
+        education: candidateFields.education || normalizeText(resumePanel?.degree),
+        current_company: candidateFields.current_company || normalizeText(resumePanel?.company),
+        current_position: candidateFields.current_position || normalizeText(resumePanel?.position),
+        experience: candidateFields.experience || normalizeText(resumePanel?.experience)
       }),
       extra: stripEmptyFields({
         source: this.sourceLabel,

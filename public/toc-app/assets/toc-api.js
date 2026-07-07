@@ -3611,8 +3611,7 @@
   function candidateSourceLabel(candidate) {
     const type = String(candidate.candidate_source_type || '').toLowerCase();
     if (type === 'search') return '主搜';
-    if (type === 'inbound') return '主投';
-    if (type === 'both') return '双向';
+    if (type === 'inbound' || type === 'both') return '主投';
     return '未识别';
   }
 

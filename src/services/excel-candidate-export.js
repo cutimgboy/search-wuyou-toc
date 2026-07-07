@@ -21,7 +21,7 @@ const GUARD_LABEL = {
 const CANDIDATE_SOURCE_LABEL = {
   search: '主搜',
   inbound: '主投',
-  both: '双向',
+  both: '主投',
   unknown: '未识别'
 };
 

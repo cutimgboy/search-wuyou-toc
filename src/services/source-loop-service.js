@@ -1285,7 +1285,8 @@ class SourceLoopService {
             bossEncryptGeekId,
             candidateName,
             parsedCard: parsed,
-            fullResumeText
+            fullResumeText,
+            candidateSourceType: 'search'
           });
         }
       } catch (error) {
@@ -1527,7 +1528,8 @@ class SourceLoopService {
       candidateName,
       parsedCard: parsed,
       fullResumeText,
-      decision
+      decision,
+      candidateSourceType: 'search'
     });
 
     // Step 4: Execute greet or skip (popup is already open)
@@ -1567,7 +1569,8 @@ class SourceLoopService {
           parsedCard: parsed,
           fullResumeText,
           decision,
-          greetResult
+          greetResult,
+          candidateSourceType: 'search'
         });
       } else if (greetResult.alreadyChatting) {
         stats.alreadyChatting += 1;
@@ -2457,7 +2460,7 @@ class SourceLoopService {
     }
   }
 
-  #asyncPushNoSourceResume({ runId, jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText, decision }) {
+  #asyncPushNoSourceResume({ runId, jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText, decision, candidateSourceType = 'search' }) {
     if (!this.computeUsePushService || typeof this.computeUsePushService.pushSourceResume !== 'function') {
       return;
     }
@@ -2484,7 +2487,8 @@ class SourceLoopService {
           candidateName,
           parsedCard,
           fullResumeText,
-          decision
+          decision,
+          candidateSourceType
         }))
         .then((result) => {
           if (result && result.skipped) {
@@ -2561,7 +2565,8 @@ class SourceLoopService {
           jobContext,
           bossEncryptGeekId: card.geekId,
           candidateName: card.name || '',
-          parsedCard: card
+          parsedCard: card,
+          candidateSourceType: 'search'
         });
         if (result && result.ok === false && !result.skipped) {
           await this.#recordEvent(runId, {
@@ -2588,7 +2593,7 @@ class SourceLoopService {
   }
 
   // AllInOne 节点 2:查看详情(在线简历全文)推送。
-  #asyncPushPortalResumeDetail({ runId, jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText }) {
+  #asyncPushPortalResumeDetail({ runId, jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText, candidateSourceType = 'search' }) {
     if (!this.portalIngestPushService || typeof this.portalIngestPushService.pushResumeDetail !== 'function') {
       return;
     }
@@ -2602,7 +2607,8 @@ class SourceLoopService {
           bossEncryptGeekId,
           candidateName,
           parsedCard,
-          fullResumeText
+          fullResumeText,
+          candidateSourceType
         }))
         .then((result) => {
           if (result && result.ok === false && !result.skipped) {
@@ -2625,7 +2631,7 @@ class SourceLoopService {
     });
   }
 
-  #asyncPushPortalGreetEvent({ runId, jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText, decision, greetResult }) {
+  #asyncPushPortalGreetEvent({ runId, jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText, decision, greetResult, candidateSourceType = 'search' }) {
     if (!this.portalIngestPushService || typeof this.portalIngestPushService.pushGreetEvent !== 'function') {
       return;
     }
@@ -2653,7 +2659,8 @@ class SourceLoopService {
           parsedCard,
           fullResumeText,
           decision,
-          greetResult
+          greetResult,
+          candidateSourceType
         }))
         .then((result) => {
           if (result && result.skipped) {

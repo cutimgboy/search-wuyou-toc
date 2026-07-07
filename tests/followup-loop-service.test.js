@@ -1944,6 +1944,7 @@ test('FollowupLoopService passes plain uid to compute_use push when chat thread 
   });
 
   const agentService = createMockAgentService();
+  agentService.findCandidateSourceTypeById = async () => 'both';
   const computeUsePushService = {
     isEnabled() { return true; },
     async pushFollowupUpdate(payload) {
@@ -1969,7 +1970,9 @@ test('FollowupLoopService passes plain uid to compute_use push when chat thread 
   assert.equal(pushes.length, 1);
   assert.equal(pushes[0].bossEncryptGeekId, 'enc-uid-1');
   assert.equal(pushes[0].sourceChannelId, '546910300');
+  assert.equal(pushes[0].bossConversationId, '546910300');
   assert.equal(pushes[0].phone, '13800138000');
+  assert.equal(pushes[0].candidateSourceType, 'both');
   assert.equal(pushes[0].resumePanel?.city, '上海');
   assert.equal(pushes[0].resumePanel?.degree, '本科');
   assert.equal(pushes[0].resumePanel?.experience, '5年');

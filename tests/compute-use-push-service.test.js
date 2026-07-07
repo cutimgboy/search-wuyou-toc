@@ -99,9 +99,23 @@ test('pushSourceResume builds zhiliao sourcing candidate payload and calls API',
     },
     bossEncryptGeekId: 'geek-1',
     candidateName: '张三',
-    parsedCard: { name: '张三', phone: '138 0013 8000', city: '北京', education: '本科', experience: '5年', school: '清华大学' },
+    parsedCard: {
+      name: '张三',
+      phone: '138 0013 8000',
+      gender: '男',
+      age: '28岁',
+      city: '北京',
+      education: '本科',
+      experience: '5年',
+      expectedPosition: '健康顾问',
+      salary: '10-15K',
+      school: '清华大学',
+      activeText: '刚刚活跃',
+      tags: ['同事聊过']
+    },
     fullResumeText: '工作经历...',
-    decision: { action: 'greet', tier: 'A', reason: '经验匹配' }
+    decision: { action: 'greet', tier: 'A', reason: '经验匹配' },
+    candidateSourceType: 'search'
   });
 
   assert.equal(result.ok, true);
@@ -118,8 +132,16 @@ test('pushSourceResume builds zhiliao sourcing candidate payload and calls API',
   const body = JSON.parse(call.options.body);
   assert.equal(body.phone, '13800138000');
   assert.equal(body.name, '张三');
+  assert.equal(body.gender, '男');
+  assert.equal(body.age, '28岁');
+  assert.equal(body.expected_position, '健康顾问');
+  assert.equal(body.salary, '10-15K');
+  assert.equal(body.school, '清华大学');
+  assert.equal(body.activity, '刚刚活跃');
+  assert.deepEqual(body.tags, ['同事聊过']);
   assert.equal(body.sourcing_account, 'wangxiaohong@example.com');
   assert.equal(body.sourcing_job_code, 'BOSS-JOB-001');
+  assert.equal(body.candidate_source_type, 'search');
   assert.equal(body.request_id, 'source_loop_no_source:wangxiaohong@example.com:BOSS-JOB-001:geek-1:13800138000');
   assert.equal(body.source_candidate_id, 'geek-1');
   assert.equal(body.extra.source, 'Boss直聘');
@@ -173,17 +195,25 @@ test('pushFollowupUpdate builds zhiliao sourcing candidate payload with channel 
     },
     bossEncryptGeekId: 'geek-42',
     sourceChannelId: '546910300',
+    bossConversationId: '546910300',
     candidateName: '李四',
     phone: '13800138000',
     wechat: 'wx_li4',
     resumePanel: {
+      gender: '女',
+      age: '27岁',
       city: '上海',
+      expectedCity: '杭州',
+      expectedPosition: '健康顾问',
+      expectedSalary: '10-15K',
       degree: '本科',
       experience: '5年',
+      activeTime: '今日活跃',
       school: '复旦大学'
     },
     attachment: { fileName: 'li4.pdf', fileType: 'application/pdf' },
-    occurredAt: '2026-04-20T10:00:00Z'
+    occurredAt: '2026-04-20T10:00:00Z',
+    candidateSourceType: 'both'
   });
 
   assert.equal(result.ok, true);
@@ -192,14 +222,23 @@ test('pushFollowupUpdate builds zhiliao sourcing candidate payload with channel 
   assert.equal(body.name, '李四');
   assert.equal(body.phone, '13800138000');
   assert.equal(body.wechat, 'wx_li4');
-  assert.equal(body.city, '上海');
+  assert.equal(body.gender, '女');
+  assert.equal(body.age, '27岁');
+  assert.equal(body.city, '杭州');
+  assert.equal(body.expected_city, '杭州');
+  assert.equal(body.expected_position, '健康顾问');
+  assert.equal(body.salary, '10-15K');
+  assert.equal(body.expected_salary, '10-15K');
   assert.equal(body.education, '本科');
   assert.equal(body.experience, '5年');
+  assert.equal(body.activity, '今日活跃');
   assert.equal(body.sourcing_account, 'wangxiaohong@example.com');
   assert.equal(body.sourcing_job_code, 'JD-001');
+  assert.equal(body.candidate_source_type, 'both');
   assert.equal(body.request_id, 'followup_loop_update:wangxiaohong@example.com:JD-001:geek-42:13800138000');
   assert.equal(body.source_candidate_id, 'geek-42');
   assert.equal(body.source_channel_id, '546910300');
+  assert.equal(body.boss_conversation_id, '546910300');
   assert.equal(body.extra.source, 'Boss直聘');
   assert.equal(body.extra.scene, 'followup_loop_update');
   assert.equal(body.extra.job_key, '健康顾问_BOSS001');

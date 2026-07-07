@@ -3,6 +3,7 @@ const {
   normalizeText,
   normalizeTags,
   normalizeIdValue,
+  buildResumePanelCandidateFields,
   formatDateTime,
   stripEmptyFields,
   buildAttachmentExtra,
@@ -168,7 +169,7 @@ class ComputeUsePushService {
     } catch (_) { /* ignore */ }
   }
 
-  #buildSourcePayload({ jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText, decision } = {}) {
+  #buildSourcePayload({ jobContext, bossEncryptGeekId, candidateName, parsedCard, fullResumeText, decision, candidateSourceType } = {}) {
     const sourcingContext = resolveSourcingContext(jobContext);
     if (!sourcingContext) return {};
 
@@ -188,11 +189,19 @@ class ComputeUsePushService {
       source_candidate_id: normalizeText(bossEncryptGeekId),
       name,
       phone,
+      gender: normalizeText(parsedCard?.gender),
+      age: normalizeText(parsedCard?.age),
       city: normalizeText(parsedCard?.city),
       education: normalizeText(parsedCard?.education),
       experience: normalizeText(parsedCard?.experience),
+      expected_position: normalizeText(parsedCard?.expectedPosition || parsedCard?.expectPosition),
+      salary: normalizeText(parsedCard?.salary),
+      school: normalizeText(parsedCard?.school),
+      activity: normalizeText(parsedCard?.activeText),
+      tags: normalizeTags(parsedCard?.tags),
       sourcing_account: sourcingContext.sourcingAccount,
       sourcing_job_code: sourcingContext.sourcingJobCode,
+      candidate_source_type: normalizeText(candidateSourceType),
       resume_text: fullResumeText ? String(fullResumeText).slice(0, 4000) : '',
       extra: stripEmptyFields({
         source: this.sourceLabel,
@@ -219,7 +228,7 @@ class ComputeUsePushService {
     });
   }
 
-  #buildFollowupPayload({ jobContext, bossEncryptGeekId, sourceChannelId, candidateName, phone, wechat, resumePanel, attachment, occurredAt } = {}) {
+  #buildFollowupPayload({ jobContext, bossEncryptGeekId, sourceChannelId, bossConversationId, candidateName, phone, wechat, resumePanel, attachment, occurredAt, candidateSourceType } = {}) {
     const sourcingContext = resolveSourcingContext(jobContext);
     if (!sourcingContext) return {};
     if (!bossEncryptGeekId) return null;
@@ -236,18 +245,23 @@ class ComputeUsePushService {
       wechat: normalizedWechat
     });
 
+    const candidateFields = buildResumePanelCandidateFields(resumePanel);
+
     return stripEmptyFields({
       request_id: requestId,
       source_candidate_id: normalizeText(bossEncryptGeekId),
       source_channel_id: normalizeIdValue(sourceChannelId),
+      boss_conversation_id: normalizeIdValue(bossConversationId || sourceChannelId),
       name: normalizeText(candidateName) || normalizeText(resumePanel?.name),
       phone: normalizedPhone,
       wechat: normalizedWechat,
-      city: normalizeText(resumePanel?.city),
-      education: normalizeText(resumePanel?.degree),
-      experience: normalizeText(resumePanel?.experience),
+      ...candidateFields,
+      city: candidateFields.city || normalizeText(resumePanel?.city),
+      education: candidateFields.education || normalizeText(resumePanel?.degree),
+      experience: candidateFields.experience || normalizeText(resumePanel?.experience),
       sourcing_account: sourcingContext.sourcingAccount,
       sourcing_job_code: sourcingContext.sourcingJobCode,
+      candidate_source_type: normalizeText(candidateSourceType),
       extra: stripEmptyFields({
         source: this.sourceLabel,
         source_code: this.sourceCode,
