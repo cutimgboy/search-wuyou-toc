@@ -114,6 +114,94 @@ test('ensureReady foreground=true best-effort maximizes browser window before au
   assert.equal(result.foreground.activate, false);
 });
 
+// 前台去抖:构造一个只带可注入时钟 + 窗口控制 mock 的 service,直接驱 ensureForeground。
+function makeForegroundService({ cooldownMs, now, setResult } = {}) {
+  const calls = [];
+  const service = new TocBrowserReadinessService({
+    config: { bossCdpEndpoint: 'http://127.0.0.1:9223', foregroundCooldownMs: cooldownMs, now },
+    windowControllerFactory: ({ endpoint }) => ({
+      setBrowserWindowState: async ({ state, activate }) => {
+        calls.push({ endpoint, state, activate });
+        return typeof setResult === 'function' ? setResult() : { ok: true, windowState: state, activate };
+      }
+    })
+  });
+  return { service, calls };
+}
+
+test('ensureForeground skips repeated maximize within cooldown window', async () => {
+  let clock = 1000;
+  const { service, calls } = makeForegroundService({ cooldownMs: 90000, now: () => clock });
+  const r1 = await service.ensureForeground({ endpoint: 'http://127.0.0.1:9223' });
+  assert.equal(r1.ok, true);
+  assert.equal(calls.length, 1);
+  clock += 30000; // 30s < 90s 冷却窗口内
+  const r2 = await service.ensureForeground({ endpoint: 'http://127.0.0.1:9223' });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.skipped, 'foreground_cooldown');
+  assert.equal(r2.sinceMs, 30000);
+  assert.equal(calls.length, 1); // 未再次调用窗口控制
+});
+
+test('ensureForeground re-maximizes once cooldown elapses', async () => {
+  let clock = 1000;
+  const { service, calls } = makeForegroundService({ cooldownMs: 90000, now: () => clock });
+  await service.ensureForeground({ endpoint: 'http://127.0.0.1:9223' });
+  assert.equal(calls.length, 1);
+  clock += 90000; // 刚好达到冷却时长 → 重新执行
+  const r2 = await service.ensureForeground({ endpoint: 'http://127.0.0.1:9223' });
+  assert.equal(r2.skipped, undefined);
+  assert.equal(calls.length, 2);
+});
+
+test('ensureForeground cooldown is isolated per endpoint', async () => {
+  const clock = 1000;
+  const { service, calls } = makeForegroundService({ cooldownMs: 90000, now: () => clock });
+  await service.ensureForeground({ endpoint: 'http://127.0.0.1:9223' });
+  const r = await service.ensureForeground({ endpoint: 'http://127.0.0.1:9224' });
+  assert.equal(r.skipped, undefined);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls.map((c) => c.endpoint), ['http://127.0.0.1:9223', 'http://127.0.0.1:9224']);
+});
+
+test('ensureForeground force=true bypasses cooldown', async () => {
+  let clock = 1000;
+  const { service, calls } = makeForegroundService({ cooldownMs: 90000, now: () => clock });
+  await service.ensureForeground({ endpoint: 'http://127.0.0.1:9223' });
+  clock += 1000; // 仍在冷却窗口内
+  const r = await service.ensureForeground({ endpoint: 'http://127.0.0.1:9223', force: true });
+  assert.equal(r.skipped, undefined);
+  assert.equal(calls.length, 2);
+});
+
+test('ensureForeground failure does not consume cooldown (next call retries)', async () => {
+  let clock = 1000;
+  let attempt = 0;
+  const { service, calls } = makeForegroundService({
+    cooldownMs: 90000,
+    now: () => clock,
+    setResult: () => {
+      attempt += 1;
+      return attempt === 1
+        ? { ok: false, error: 'boss_cdp_no_window' }
+        : { ok: true, windowState: 'maximized' };
+    }
+  });
+  const r1 = await service.ensureForeground({ endpoint: 'http://127.0.0.1:9223' });
+  assert.equal(r1.ok, false);
+  clock += 1000; // 冷却窗口内,但上次失败未记时间戳
+  const r2 = await service.ensureForeground({ endpoint: 'http://127.0.0.1:9223' });
+  assert.equal(r2.ok, true);
+  assert.equal(calls.length, 2); // 即使在窗口内仍重试
+});
+
+test('ensureForeground with cooldown 0 maximizes every time', async () => {
+  const { service, calls } = makeForegroundService({ cooldownMs: 0, now: () => 1000 });
+  await service.ensureForeground({ endpoint: 'http://127.0.0.1:9223' });
+  await service.ensureForeground({ endpoint: 'http://127.0.0.1:9223' });
+  assert.equal(calls.length, 2);
+});
+
 test('readBossLoginStatus extracts BOSS display name from logged-in page DOM', async () => {
   const status = await readBossLoginStatus(
     'http://127.0.0.1:9223',
