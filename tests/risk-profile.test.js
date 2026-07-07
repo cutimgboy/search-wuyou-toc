@@ -1,0 +1,53 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const {
+  resolveRiskProfile,
+  SAFETY_FLOOR_MIN_MS,
+  SAFETY_FLOOR_MAX_MS
+} = require('../src/services/risk-profile');
+
+test('legacy(默认)严格等于现网既有节奏:1500/4000 + 疲劳开', () => {
+  const legacy = resolveRiskProfile('legacy');
+  assert.deepEqual(legacy, {
+    riskProfile: 'legacy',
+    candidateDelayMin: 1_500,
+    candidateDelayMax: 4_000,
+    fatigueBreakEnabled: true
+  });
+  // 缺省参数与未知档位都回落 legacy
+  assert.deepEqual(resolveRiskProfile(), legacy);
+  assert.deepEqual(resolveRiskProfile('nonsense'), legacy);
+});
+
+test('预设档位:conservative 最慢、standard 居中、aggressive 贴安全下限', () => {
+  const conservative = resolveRiskProfile('conservative');
+  const standard = resolveRiskProfile('standard');
+  const aggressive = resolveRiskProfile('AGGRESSIVE'); // 大小写不敏感
+  assert.ok(conservative.candidateDelayMin > standard.candidateDelayMin);
+  assert.ok(standard.candidateDelayMin > aggressive.candidateDelayMin);
+  assert.equal(aggressive.candidateDelayMin, SAFETY_FLOOR_MIN_MS);
+  assert.equal(aggressive.candidateDelayMax, SAFETY_FLOOR_MAX_MS);
+  assert.equal(aggressive.riskProfile, 'aggressive');
+});
+
+test('custom 对象按安全下限 clamp:低于 floor 被抬到 floor', () => {
+  const custom = resolveRiskProfile({ candidateDelayMin: 200, candidateDelayMax: 300 });
+  assert.equal(custom.riskProfile, 'custom');
+  assert.equal(custom.candidateDelayMin, SAFETY_FLOOR_MIN_MS);
+  assert.equal(custom.candidateDelayMax, SAFETY_FLOOR_MAX_MS); // max 被抬到 floor
+  assert.ok(custom.candidateDelayMax >= custom.candidateDelayMin);
+});
+
+test('custom 保证 min<=max,且尊重高于 floor 的值', () => {
+  const custom = resolveRiskProfile({ candidateDelayMin: 6_000, candidateDelayMax: 5_000 });
+  assert.equal(custom.candidateDelayMin, 6_000);
+  assert.ok(custom.candidateDelayMax >= 6_000); // max 被抬到 >= min
+});
+
+test('custom 可显式关闭疲劳休息', () => {
+  assert.equal(resolveRiskProfile({ fatigueBreakEnabled: false }).fatigueBreakEnabled, false);
+  assert.equal(resolveRiskProfile({}).fatigueBreakEnabled, true);
+});

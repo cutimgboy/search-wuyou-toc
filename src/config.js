@@ -1,6 +1,7 @@
 const path = require('node:path');
 const os = require('node:os');
 const { resolveRuntimeEnv } = require('./runtime-env');
+const { resolveRiskProfile } = require('./services/risk-profile');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const DEFAULT_BOSS_CLI_SESSION_DIR = path.join(REPO_ROOT, 'tmp');
@@ -12,7 +13,14 @@ function buildConfig(env = process.env) {
     throw new Error(`Missing required environment variables: ${missing.join(', ')}`);
   }
 
+  // 成组风控档位:默认 legacy(=现网既有节奏);RiskPacer 恒运行,档位只调参数不作开关。
+  // 显式 SOURCE_CANDIDATE_DELAY_* / SOURCE_FATIGUE_BREAK_ENABLED 仍可逐项覆盖档位默认。
+  const riskProfile = resolveRiskProfile(
+    readOptionalEnv(env, 'BOSS_RISK_PROFILE') || readOptionalEnv(env, 'TOC_RISK_PROFILE') || 'legacy'
+  );
+
   return {
+    riskProfile: riskProfile.riskProfile,
     port: Number(env.PORT || 3000),
     host: readOptionalEnv(env, 'HOST'),
     databaseUrl,
@@ -101,15 +109,15 @@ function buildConfig(env = process.env) {
     humanizeJitterEnabled: readBooleanEnv(env, 'HUMANIZE_JITTER_ENABLED', true),
     // 会话级疲劳微休息总开关(对标对方项目 microBreak,但改成非周期、概率驱动)。
     // 默认开:长会话不隔一会儿"离开一下"本身也是机器特征,提供运营 kill-switch。
-    sourceFatigueBreakEnabled: readBooleanEnv(env, 'SOURCE_FATIGUE_BREAK_ENABLED', true),
+    sourceFatigueBreakEnabled: readBooleanEnv(env, 'SOURCE_FATIGUE_BREAK_ENABLED', riskProfile.fatigueBreakEnabled),
     // 复聊日上限 + 个体确定性抖动:实际上限 = base*(1 - unit*ratio),unit 按 (deviceEntropy,
     // 日期) 派生,消除"全站每天精确停在整数 50"的横向指纹(打招呼侧已有 ±15% 回撤)。
     rechatMaxPerDay: readNumberEnv(env, 'RECHAT_MAX_PER_DAY', 50),
     rechatMaxPerDayJitterRatio: readNumberEnv(env, 'RECHAT_MAX_PER_DAY_JITTER_RATIO', 0.15),
     // source 寻源专用节奏；显著低于 followup 是因为详情读全文已经天然产生 1-3s/段的滚动节奏，
     // 不需要再叠 4-10s 候选间停顿。要做平台兼容时回落到 LOOP_DELAY_*。
-    sourceCandidateDelayMin: Number(readOptionalEnv(env, 'SOURCE_CANDIDATE_DELAY_MIN') || 1500),
-    sourceCandidateDelayMax: Number(readOptionalEnv(env, 'SOURCE_CANDIDATE_DELAY_MAX') || 4000),
+    sourceCandidateDelayMin: Number(readOptionalEnv(env, 'SOURCE_CANDIDATE_DELAY_MIN') || riskProfile.candidateDelayMin),
+    sourceCandidateDelayMax: Number(readOptionalEnv(env, 'SOURCE_CANDIDATE_DELAY_MAX') || riskProfile.candidateDelayMax),
     workHoursStart: readNumberEnv(env, 'WORK_HOURS_START'),
     workHoursEnd: readNumberEnv(env, 'WORK_HOURS_END'),
     llmApiBase: readOptionalEnv(env, 'LLM_API_BASE'),
