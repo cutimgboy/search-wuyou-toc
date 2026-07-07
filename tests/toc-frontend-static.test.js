@@ -719,6 +719,16 @@ test('TOC plan per-job allocation uses manual numeric inputs with over-limit val
   assert.ok(!page.includes('<select class="select" data-job-id='));
 });
 
+test('TOC plan per-job allocation row template closes each job item', () => {
+  const page = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/plan.html'), 'utf8');
+  const start = page.indexOf('return \'<div class="ja-item"');
+  const end = page.indexOf("        }).join('');", start);
+  const template = page.slice(start, end);
+
+  assert.ok(start >= 0 && end > start, 'job allocation row template should be discoverable');
+  assert.equal((template.match(/<div\b/g) || []).length, (template.match(/<\/div>/g) || []).length);
+});
+
 test('TOC plan per-job allocation save/backfill uses real API state', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const hydrateSection = apiScript.slice(apiScript.indexOf('async function hydratePlan'), apiScript.indexOf('function selectPlanJobs'));
