@@ -1258,6 +1258,7 @@ test('DeterministicJobSyncService syncs jobs through boss cli and upserts batch'
   const { DeterministicJobSyncService } = require('../src/services/deterministic-job-sync-service');
   const recordedEvents = [];
   const syncedPayloads = [];
+  let detailCalls = 0;
   const service = new DeterministicJobSyncService({
     bossCliRunner: {
       async bindTarget() {
@@ -1271,6 +1272,7 @@ test('DeterministicJobSyncService syncs jobs through boss cli and upserts batch'
         };
       },
       async getJobDetail() {
+        detailCalls += 1;
         return {
           job: { name: '健康顾问', city: '重庆', salary: '8-10K', degree: '高中', description: '负责客户跟进' }
         };
@@ -1291,8 +1293,9 @@ test('DeterministicJobSyncService syncs jobs through boss cli and upserts batch'
   assert.equal(result.ok, true);
   assert.equal(result.syncedCount, 1);
   assert.equal(syncedPayloads.length, 1);
-  // 列表接口(job/data/list)的现成文案为权威:薪资保留「·N薪」,学历用 degreeName,
-  // 均不被编辑接口(job/edit)的 8-10K / 错误码表「高中」覆盖。
+  // 同步阶段只读列表,不批量请求 job/edit 详情接口,避免几十个职位触发风控。
+  assert.equal(detailCalls, 0);
+  assert.equal(syncedPayloads[0].jobs[0].jdText, null);
   assert.equal(syncedPayloads[0].jobs[0].salary, '8-10K·14薪');
   assert.equal(syncedPayloads[0].jobs[0].metadata.degree, '本科');
   assert.equal(syncedPayloads[0].jobs[0].metadata.experience, '3-5年');

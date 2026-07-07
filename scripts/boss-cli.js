@@ -13,9 +13,9 @@ const { detectImageMimeType } = require('../src/services/job-followup-image-stor
 // 导致助手停止为在招职位找人。改为:仅已知的关闭码标 closed,其余(0/1 开放 + 未知码)按开放(fail-open)
 // —— 错判开放只浪费配额(BOSS 平台会拦),错判关闭会漏招,后者危害更大。原始码随 jobStatus 一并透出。
 const CLOSED_BOSS_JOB_STATUS = new Set([3]);
-// type=0 是当前 BOSS 页面上的全量桶；保留 type=5(历史在招桶)以及 6-8
-// 作为兼容兜底，避免只同步开放中职位导致下架岗位聊天无法归属。
-const BOSS_JOB_LIST_TYPES = [0, 5, 6, 7, 8];
+// type=0 是当前 BOSS 页面上的全量桶。同步只扫这一桶,避免多状态桶×分页的请求放大；
+// 下架/关闭岗位归属依赖 type=0 返回的历史职位与右侧聊天 pane 的 encryptJobId 兜底。
+const BOSS_JOB_LIST_TYPES = [0];
 function normalizeBossJobStatus(jobStatus) {
   return CLOSED_BOSS_JOB_STATUS.has(Number(jobStatus)) ? 'closed' : 'online';
 }

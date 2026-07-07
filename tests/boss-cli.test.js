@@ -352,10 +352,10 @@ test('joblist paginates through all pages until hasMore is false', async () => {
   assert.equal(type0Calls.length, 2);
   assert.match(type0Calls[0], /[?&]page=1/);
   assert.match(type0Calls[1], /[?&]page=2/);
-  assert.ok(calls.some((url) => /[?&]type=5/.test(url)), 'still probes the historical active-job bucket');
+  assert.equal(calls.some((url) => /[?&]type=5/.test(url)), false, 'sync should not multiply requests across legacy buckets');
 });
 
-test('joblist syncs non-open jobs from additional BOSS list buckets', async () => {
+test('joblist syncs non-open jobs from the full BOSS list bucket', async () => {
   const calls = [];
   const stdout = createWritable();
 
@@ -369,13 +369,15 @@ test('joblist syncs non-open jobs from additional BOSS list buckets', async () =
       browserCommands: {
         bossFetch: async (payload) => {
           calls.push(payload.url);
-          if (/[?&]type=0/.test(payload.url)) {
-            return { zpData: { hasMore: false, data: [{ jobName: '招聘中岗位', jobStatus: 0, encryptId: 'job-open' }] } };
-          }
-          if (/[?&]type=6/.test(payload.url)) {
-            return { zpData: { hasMore: false, data: [{ jobName: '下架岗位', jobStatus: 3, encryptId: 'job-closed' }] } };
-          }
-          return { zpData: { hasMore: false, data: [] } };
+          return {
+            zpData: {
+              hasMore: false,
+              data: [
+                { jobName: '招聘中岗位', jobStatus: 0, encryptId: 'job-open' },
+                { jobName: '下架岗位', jobStatus: 3, encryptId: 'job-closed' }
+              ]
+            }
+          };
         }
       }
     }
@@ -386,7 +388,7 @@ test('joblist syncs non-open jobs from additional BOSS list buckets', async () =
   const byId = Object.fromEntries(payload.jobs.map((j) => [j.encryptJobId, j]));
   assert.equal(byId['job-open'].status, 'online');
   assert.equal(byId['job-closed'].status, 'closed');
-  assert.ok(calls.some((url) => /[?&]type=6/.test(url)), 'closed/offline buckets should be probed for attribution history');
+  assert.deepEqual(calls, ['https://www.zhipin.com/wapi/zpjob/job/data/list?type=0&page=1']);
 });
 
 test('joblist dedupes jobs when an out-of-range page returns fallback rows', async () => {

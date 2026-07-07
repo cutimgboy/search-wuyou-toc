@@ -2887,13 +2887,13 @@
         event.stopImmediatePropagation();
         const bossJobId = trigger.dataset.tocJobDetail || '';
         let job = jobsById.get(bossJobId) || { job_key: trigger.dataset.jobKey || '' };
-        // 先用列表里已有数据秒开,再用详情接口补 jd_text / custom_requirement 等只在 detail 返回的字段。
+        // 先用列表里已有数据秒开,再按需懒加载 BOSS 详情补 jd_text。
         fillDetail(job);
         if (window.AppShell?.openModal) window.AppShell.openModal('jobDetailModal');
         else modal.hidden = false;
         if (bossJobId) {
           try {
-            const detail = await api(`/api/jobs/${encodeURIComponent(bossJobId)}`);
+            const detail = await api(`/api/jobs/${encodeURIComponent(bossJobId)}?hydrateBossDetail=1`);
             const detailedJob = detail.item || detail;
             if (detailedJob && typeof detailedJob === 'object') {
               job = { ...job, ...detailedJob };

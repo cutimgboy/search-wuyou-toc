@@ -62,6 +62,95 @@ test('JobService upsertJobsBatch writes BOSS jobs into toC SQLite', async () => 
   });
 });
 
+test('JobService list-only sync preserves cached JD detail and merges metadata', async () => {
+  await withJobService(async ({ service }) => {
+    await service.upsertJobsBatch({
+      bossAccountId: 1,
+      jobs: [
+        {
+          bossEncryptJobId: 'job-a',
+          jobKey: 'boss:job-a',
+          jobName: '销售专员',
+          city: '重庆',
+          salary: '8-10K',
+          jdText: '旧 JD 缓存',
+          metadata: { detailSyncedAt: '2026-06-01T00:00:00.000Z', detailRaw: { company: '百融' } }
+        }
+      ]
+    });
+
+    await service.upsertJobsBatch({
+      bossAccountId: 1,
+      jobs: [
+        {
+          bossEncryptJobId: 'job-a',
+          jobKey: 'boss:job-a',
+          jobName: '销售专员',
+          city: '重庆',
+          salary: '9-12K',
+          jdText: null,
+          metadata: { syncMode: 'list_only', viewCount: 99 }
+        }
+      ]
+    });
+
+    const detail = await service.getJobDetail('job-a', { bossAccountId: 1 });
+    const metadata = JSON.parse(detail.sync_metadata);
+    assert.equal(detail.jd_text, '旧 JD 缓存');
+    assert.equal(detail.salary, '9-12K');
+    assert.equal(metadata.detailSyncedAt, '2026-06-01T00:00:00.000Z');
+    assert.equal(metadata.syncMode, 'list_only');
+    assert.equal(metadata.viewCount, 99);
+  });
+});
+
+test('JobService lazily fetches BOSS job detail only when requested', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const calls = [];
+  const service = new JobService({
+    pool,
+    agentService: {
+      createRun: async (payload) => {
+        calls.push({ command: 'createRun', ...payload });
+        return { id: 321, runKey: payload.runKey, status: 'pending' };
+      },
+      recordRunEvent: async (event) => {
+        calls.push({ command: 'recordRunEvent', eventType: event.eventType });
+        return { ok: true };
+      },
+      runJobDetailSync: async (payload) => {
+        calls.push({ command: 'runJobDetailSync', ...payload });
+        return { ok: true, job: { description: '负责大客户销售', city: '重庆', salary: '10-15K', company: '百融' } };
+      }
+    }
+  });
+
+  try {
+    await service.upsertJobsBatch({
+      bossAccountId: 1,
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '销售专员', salary: '8-10K' }]
+    });
+
+    const localOnly = await service.getJobDetail('job-a', { bossAccountId: 1 });
+    assert.equal(localOnly.jd_text, null);
+    assert.equal(calls.some((call) => call.command === 'runJobDetailSync'), false);
+
+    const hydrated = await service.getJobDetail('job-a', { bossAccountId: 1, hydrateBossDetail: true });
+    assert.equal(hydrated.jd_text, '负责大客户销售');
+    assert.equal(hydrated.salary, '10-15K');
+    assert.deepEqual(
+      calls.find((call) => call.command === 'runJobDetailSync'),
+      { command: 'runJobDetailSync', runId: 321, bossEncryptJobId: 'job-a' }
+    );
+    const metadata = JSON.parse(hydrated.sync_metadata);
+    assert.equal(metadata.detailSource, 'boss_cli_job_detail');
+    assert.ok(metadata.detailSyncedAt);
+  } finally {
+    await pool.end();
+  }
+});
+
 test('JobService full sync marks jobs missing from BOSS job list offline without deleting history', async () => {
   await withJobService(async ({ service }) => {
     await service.upsertJobsBatch({

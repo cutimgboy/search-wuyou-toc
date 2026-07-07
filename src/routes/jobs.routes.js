@@ -129,7 +129,8 @@ module.exports = function createJobsRouter(deps) {
   router.get('/:bossEncryptJobId', async (req, res, next) => {
     try {
       const bossAccountId = await resolveBossAccountForHr(req);
-      const item = await services.jobs.getJobDetail(req.params.bossEncryptJobId, { bossAccountId });
+      const hydrateBossDetail = /^(1|true|yes)$/i.test(String(req.query?.hydrateBossDetail || ''));
+      const item = await services.jobs.getJobDetail(req.params.bossEncryptJobId, { bossAccountId, hydrateBossDetail });
       if (!item) {
         res.status(404).json({
           error: 'job_not_found',

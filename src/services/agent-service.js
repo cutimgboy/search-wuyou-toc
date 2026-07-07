@@ -2304,6 +2304,60 @@ class AgentService {
     }
   }
 
+  async runJobDetailSync({ runId, bossEncryptJobId }) {
+    const { runner, instanceId } = await this._resolveRunnerForRun(runId);
+    const activeRunner = runner || this.bossCliRunner;
+    if (!activeRunner?.getJobDetail) {
+      throw new Error('boss_cli_runner_not_configured');
+    }
+
+    try {
+      await this.recordRunEvent({
+        runId,
+        eventId: `job-detail-bind-started:${runId}:${bossEncryptJobId}`,
+        occurredAt: new Date().toISOString(),
+        eventType: 'boss_cli_bind_started',
+        stage: 'job_detail_sync',
+        message: 'boss cli bind started',
+        payload: { mode: 'job_detail_sync', bossEncryptJobId }
+      });
+      if (typeof activeRunner.bindTarget === 'function') {
+        await activeRunner.bindTarget({
+          runId,
+          mode: 'job_detail_sync',
+          jobId: bossEncryptJobId
+        });
+      }
+      await this.recordRunEvent({
+        runId,
+        eventId: `job-detail-command-started:${runId}:${bossEncryptJobId}`,
+        occurredAt: new Date().toISOString(),
+        eventType: 'boss_cli_command_started',
+        stage: 'job_detail_sync',
+        message: 'boss cli job detail started',
+        payload: { mode: 'job_detail_sync', bossEncryptJobId }
+      });
+      const result = await activeRunner.getJobDetail({
+        runId,
+        jobId: bossEncryptJobId
+      });
+      await this.recordRunEvent({
+        runId,
+        eventId: `job-detail-command-succeeded:${runId}:${bossEncryptJobId}`,
+        occurredAt: new Date().toISOString(),
+        eventType: 'boss_cli_command_succeeded',
+        stage: 'job_detail_sync',
+        message: 'boss cli job detail succeeded',
+        payload: { mode: 'job_detail_sync', bossEncryptJobId, result }
+      });
+      return result;
+    } finally {
+      if (instanceId) {
+        await this.browserInstanceManager.releaseInstance(instanceId).catch(() => {});
+      }
+    }
+  }
+
 
   async getJobAutomationContext(jobKey, bossAccountId = null) {
     const result = await this.pool.query(

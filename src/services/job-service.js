@@ -27,8 +27,23 @@ class JobService {
     return this.#listJobsSqlite(await this.#resolveBossAccountId(bossAccountId ?? hrAccountId));
   }
 
-  async getJobDetail(bossEncryptJobId, { bossAccountId } = {}) {
-    return this.#getJobDetailSqlite(bossEncryptJobId, await this.#resolveBossAccountId(bossAccountId));
+  async getJobDetail(bossEncryptJobId, { bossAccountId, hydrateBossDetail = false } = {}) {
+    const resolvedBossAccountId = await this.#resolveBossAccountId(bossAccountId);
+    let item = await this.#getJobDetailSqlite(bossEncryptJobId, resolvedBossAccountId);
+    if (!item || !hydrateBossDetail || !this.#shouldHydrateBossJobDetail(item)) {
+      return item;
+    }
+
+    try {
+      await this.#hydrateBossJobDetail({ item, bossEncryptJobId, bossAccountId: resolvedBossAccountId });
+      item = await this.#getJobDetailSqlite(bossEncryptJobId, resolvedBossAccountId);
+    } catch (error) {
+      if (!isBrowserBusyError(error)) {
+        await this.#markBossJobDetailHydrationFailed({ bossEncryptJobId, bossAccountId: resolvedBossAccountId, error });
+      }
+      console.warn(`[job-service] lazy boss job detail failed for ${bossEncryptJobId}: ${error.message}`);
+    }
+    return item;
   }
 
   async upsertJobsBatch({ runId, eventId, sequence, occurredAt, jobs = [], hrAccountId, bossAccountId, markMissingOffline = false }) {
@@ -302,6 +317,167 @@ class JobService {
     } finally {
       if (lockRunId && this.taskLock) this.taskLock.release(lockRunId);
     }
+  }
+
+  #shouldHydrateBossJobDetail(item) {
+    if (String(item?.jd_text || '').trim()) return false;
+    const metadata = parseJsonObject(item?.sync_metadata);
+    const failedAtMs = parseDbTimestampMs(metadata.detailFetchFailedAt);
+    if (Number.isFinite(failedAtMs) && Date.now() - failedAtMs < 15 * 60 * 1000) {
+      return false;
+    }
+    return true;
+  }
+
+  async #hydrateBossJobDetail({ item, bossEncryptJobId, bossAccountId }) {
+    if (!this.agentService?.createRun || !this.agentService?.runJobDetailSync) {
+      throw new Error('agent_service_not_configured');
+    }
+    if (this.accountSafetyService?.assertEligible) {
+      await this.accountSafetyService.assertEligible({ bossAccountId });
+    }
+
+    const lockRunId = this.taskLock
+      ? `job-detail-sync:${new Date().toISOString()}:${Math.random().toString(36).slice(2)}`
+      : null;
+    if (this.taskLock) {
+      if (!this.taskLock.tryAcquire({ runId: lockRunId, jobKey: item.job_key || null, taskType: 'job_detail_sync', hrAccountId: null, bossAccountId })) {
+        throw new Error('browser_busy_try_later');
+      }
+      if (await this.#isBrowserBusy(bossAccountId)) {
+        this.taskLock.release(lockRunId);
+        throw new Error('browser_busy_try_later');
+      }
+    } else if (await this.#isBrowserBusy(bossAccountId)) {
+      throw new Error('browser_busy_try_later');
+    }
+
+    let run = null;
+    const timestamp = new Date().toISOString();
+    try {
+      run = await this.agentService.createRun({
+        runKey: `job_detail_sync:boss:${bossAccountId}:${item.job_key}:${timestamp}:${runKeyNonce()}`,
+        jobKey: item.job_key,
+        mode: 'job_detail_sync',
+        hrAccountId: null,
+        bossAccountId
+      });
+      await this.agentService.recordRunEvent({
+        runId: run.id,
+        eventId: `job-detail-sync:start:${run.id}`,
+        occurredAt: timestamp,
+        eventType: 'job_detail_sync_requested',
+        stage: 'bootstrap',
+        message: 'job detail sync requested',
+        payload: { bossEncryptJobId }
+      });
+      await this.pool.query(
+        `update sourcing_runs
+            set status = 'running',
+                started_at = $2,
+                updated_at = current_timestamp
+          where id = $1`,
+        [run.id, timestamp]
+      );
+
+      const bossResult = await this.agentService.runJobDetailSync({ runId: run.id, bossEncryptJobId });
+      const detail = bossResult?.job || null;
+      if (!detail) {
+        throw new Error('boss_job_detail_empty');
+      }
+      const fetchedAt = new Date().toISOString();
+      await this.#updateBossJobDetailCacheSqlite({
+        bossEncryptJobId,
+        bossAccountId,
+        detail,
+        fetchedAt
+      });
+      await this.agentService.recordRunEvent({
+        runId: run.id,
+        eventId: `job-detail-sync:complete:${run.id}`,
+        occurredAt: fetchedAt,
+        eventType: 'job_detail_sync_completed',
+        stage: 'complete',
+        message: 'job detail sync completed',
+        payload: { bossEncryptJobId }
+      });
+      await this.pool.query(
+        `update sourcing_runs
+            set status = 'completed',
+                completed_at = $2,
+                updated_at = current_timestamp
+          where id = $1`,
+        [run.id, fetchedAt]
+      );
+    } catch (error) {
+      await this.#recordApiAuthHardGateIfNeeded({ error, bossAccountId, runId: run?.id || null, source: 'job_detail_sync' });
+      if (run?.id) {
+        const failedAt = new Date().toISOString();
+        await this.agentService.recordRunEvent({
+          runId: run.id,
+          eventId: `job-detail-sync:failed:${run.id}`,
+          occurredAt: failedAt,
+          eventType: 'job_detail_sync_failed',
+          stage: 'error',
+          message: error?.message || 'job detail sync failed',
+          payload: { bossEncryptJobId }
+        }).catch(() => {});
+        await this.pool.query(
+          `update sourcing_runs
+              set status = 'failed',
+                  completed_at = $2,
+                  updated_at = current_timestamp
+            where id = $1`,
+          [run.id, failedAt]
+        ).catch(() => {});
+      }
+      throw error;
+    } finally {
+      if (lockRunId && this.taskLock) this.taskLock.release(lockRunId);
+    }
+  }
+
+  async #updateBossJobDetailCacheSqlite({ bossEncryptJobId, bossAccountId, detail, fetchedAt }) {
+    const metadata = {
+      detailSource: 'boss_cli_job_detail',
+      detailSyncedAt: fetchedAt,
+      detailFetchFailedAt: null,
+      detailFetchError: null,
+      detailRaw: detail || null
+    };
+    await this.pool.query(
+      `update jobs
+          set jd_text = coalesce(nullif($3, ''), jd_text),
+              city = coalesce(nullif($4, ''), city),
+              salary = coalesce(nullif($5, ''), salary),
+              sync_metadata = json_patch(coalesce(sync_metadata, '{}'), $6),
+              updated_at = current_timestamp
+        where boss_encrypt_job_id = $1
+          and boss_account_id = $2`,
+      [
+        bossEncryptJobId,
+        bossAccountId,
+        detail?.description || '',
+        detail?.city || '',
+        detail?.salary || '',
+        metadata
+      ]
+    );
+  }
+
+  async #markBossJobDetailHydrationFailed({ bossEncryptJobId, bossAccountId, error }) {
+    const metadata = {
+      detailFetchFailedAt: new Date().toISOString(),
+      detailFetchError: String(error?.message || error || 'job_detail_sync_failed').slice(0, 300)
+    };
+    await this.pool.query(
+      `update jobs
+          set sync_metadata = json_patch(coalesce(sync_metadata, '{}'), $3),
+              updated_at = current_timestamp
+        where boss_encrypt_job_id = $1
+          and boss_account_id = $2`,
+      [bossEncryptJobId, bossAccountId, metadata]
+    ).catch(() => {});
   }
 
   async #recordApiAuthHardGateIfNeeded({ error, bossAccountId, runId = null, source = 'boss_api', command = null } = {}) {
@@ -607,8 +783,8 @@ class JobService {
               salary = excluded.salary,
               status = excluded.status,
               source = excluded.source,
-              jd_text = excluded.jd_text,
-              sync_metadata = excluded.sync_metadata,
+              jd_text = coalesce(excluded.jd_text, jobs.jd_text),
+              sync_metadata = json_patch(coalesce(jobs.sync_metadata, '{}'), excluded.sync_metadata),
               last_synced_at = excluded.last_synced_at,
               updated_at = current_timestamp
         `,
@@ -786,6 +962,10 @@ function detectJobsBatchSyncedFromOutput(syncResult) {
 
 function isTerminalRunStatus(status) {
   return status === 'completed' || status === 'failed';
+}
+
+function isBrowserBusyError(error) {
+  return error?.code === 'browser_busy' || /browser_busy_try_later/.test(String(error?.message || ''));
 }
 
 const SQLITE_JOB_UPDATE_FIELDS = new Set([
