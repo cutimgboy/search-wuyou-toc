@@ -12,7 +12,8 @@ const {
 } = require('../src/services/followup-loop-service');
 const {
   buildChatPanelSourceProfile,
-  buildFollowupCandidateMetadata
+  buildFollowupCandidateMetadata,
+  detectHardRejectedCandidateCondition
 } = require('../src/services/followup-loop-pure');
 
 
@@ -37,6 +38,25 @@ test('buildHumanizedInteractionDelay keeps zero-delay tests fast and adds non-un
   assert.notEqual(short, long, 'delay should not collapse to a fixed or uniform midpoint');
   assert.ok(long > 1800, 'high random draws should allow occasional longer human pauses');
 });
+test('detectHardRejectedCandidateCondition distinguishes summer-job intent from negation', () => {
+  const jobContext = {
+    enterpriseKnowledge: '不招短期。不招暑假工。不招学生工。',
+    replyRulePrompt: '如果她说暑假工或者短期工，通通回复：“不好意思，不太合适。”'
+  };
+
+  assert.equal(detectHardRejectedCandidateCondition({
+    jobContext,
+    messages: [{ from: '候选人', text: '我不是暑假工，想长期做' }]
+  }), null);
+
+  const result = detectHardRejectedCandidateCondition({
+    jobContext,
+    messages: [{ from: '候选人', text: '不是说可以要暑假工吗？给个机会吧' }]
+  });
+  assert.ok(result);
+  assert.match(result.replyText, /不太合适/);
+});
+
 test('chat panel metadata separates communicated job from expected position fields', () => {
   const resumePanel = {
     name: '朱俊',
@@ -4998,8 +5018,8 @@ test('FollowupLoopService 已配置主投筛选时 B 层对 inbound 让位:不�
   assert.match(agentService.guardUnsuitableCalls[0].reason, /^inbound_filter:/);
 });
 
-test('FollowupLoopService 主投筛选 engagement 豁免:已回复过的候选人不反悔式淘汰', async () => {
-  const { bossCliRunner, agentService, service } = inboundFilterFixture({
+test('FollowupLoopService 主投筛选命中后不因已回复过而豁免', async () => {
+  const { bossCliRunner, agentService, llmCalls, service } = inboundFilterFixture({
     inboundFilters: { ageMax: 35 },
     messages: [
       { from: '李四', type: 'text', text: '您好，我想应聘这个岗位', time: '10:00' },
@@ -5011,8 +5031,85 @@ test('FollowupLoopService 主投筛选 engagement 豁免:已回复过的候选�
   const result = await service.run({ runId: 5004, jobKey: '面点师傅（B0038011）_8eca6cad' });
 
   assert.equal(result.ok, true);
-  assert.equal(result.stats.skippedByInboundFilter, 0);
-  assert.ok(agentService.events.some((e) => e.eventType === 'followup_inbound_filter_exempted'));
-  assert.equal(agentService.guardUnsuitableCalls.length, 0);
+  assert.equal(result.stats.skippedByInboundFilter, 1);
+  assert.equal(llmCalls.length, 0);
+  assert.ok(agentService.events.some((e) => e.eventType === 'followup_inbound_filter_hard_after_engagement'));
+  assert.equal(agentService.guardUnsuitableCalls.length, 1);
+  assert.match(agentService.guardUnsuitableCalls[0].reason, /^inbound_filter:/);
   assert.equal(bossCliRunner.calls.some((c) => c.command === 'markCandidateUnfit'), false);
+});
+
+test('FollowupLoopService 暑假工硬规则本地回绝:不进 AI、不索简历、不换联系方式', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '陈晓科', dataId: 'summer-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'summer-0': {
+        ok: true,
+        messages: [
+          { from: '陈晓科', type: 'text', text: '你们暑假工要不要啊？', time: '10:00' }
+        ]
+      }
+    },
+    resumePanels: {
+      'summer-0': {
+        ok: true,
+        resume: {
+          name: '陈晓科',
+          gender: '女',
+          age: '19岁',
+          experience: '29年应届生',
+          degree: '本科',
+          activeTime: '',
+          workHistory: [],
+          education: ['2025-2029 民政职业大学 · 社会工作 · 本科'],
+          jobChatting: '包吃包住/服务员/无责5000＋提成',
+          expectedCity: '北京',
+          expectedPosition: '银行',
+          expectedSalary: '5-6K',
+          expect: '北京 · 银行 5-6K'
+        }
+      }
+    }
+  });
+  const agentService = createMockAgentService();
+  agentService.getJobAutomationContext = async () => ({
+    jobName: '包吃包住/服务员/无责5000＋提成',
+    bossEncryptJobId: 'enc-job-1',
+    city: '北京',
+    salary: '5-6K',
+    jdText: '',
+    customRequirement: null,
+    enterpriseKnowledge: '这个岗位是招聘服务员\n不招短期。不招暑假工。不招学生工。',
+    replyRulePrompt: '这个岗只要长期工，如果她说暑假工或者短期工，通通回复：“不好意思，不太合适。”',
+    recommendFilters: null,
+    inboundFilters: null
+  });
+  const llmCalls = [];
+  const llmEvaluator = {
+    async chat(payload) {
+      llmCalls.push(payload);
+      return JSON.stringify({ replyText: '咱们这个岗位暑假工也招的哈', reason: 'bad' });
+    }
+  };
+  const service = new FollowupLoopService({
+    bossCliRunner, agentService, llmEvaluator,
+    threadDelayMin: 0, threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 5005, jobKey: '包吃包住/服务员/无责5000＋提成_6e626bc1', interactionTypes: ['request_resume', 'exchange_phone', 'exchange_wechat'] });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.replied, 1);
+  assert.equal(result.stats.resumeRequested, 0);
+  assert.equal(llmCalls.length, 0);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'clickRequestResume'), false);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatMessage' && /不太合适/.test(c.text)), true);
+  assert.equal(agentService.guardUnsuitableCalls.length, 1);
+  assert.ok(agentService.events.some((e) => e.eventType === 'followup_hard_condition_rejected'));
+  assert.ok(agentService.candidateUpserts.some((item) =>
+    item.metadata?.followupDecision?.source === 'reply_rule_local_hard_condition'
+    && item.metadata?.followupDecision?.action === 'unfit'
+  ));
 });

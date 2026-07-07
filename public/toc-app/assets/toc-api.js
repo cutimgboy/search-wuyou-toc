@@ -6276,6 +6276,8 @@
     followup_filter_unfit_skipped_in_conversation: ['处理新回复', '已建立会话，跳过初筛不合适', 'info'],
     followup_inbound_filter_skipped: ['处理新回复', '主投筛选不合适，已跳过', 'skip'],
     followup_inbound_filter_exempted: ['处理新回复', '主投筛选豁免（已在沟通中）', 'info'],
+    followup_inbound_filter_hard_after_engagement: ['处理新回复', '主投筛选命中，已继续拦截', 'skip'],
+    followup_hard_condition_rejected: ['处理新回复', '硬性条件不符，已回绝', 'skip'],
     followup_bfilter_deferred_to_inbound: ['处理新回复', 'B 层让位主投筛选', 'info'],
     followup_request_resume_blocked: ['处理新回复', '要简历被额度限制', 'skip'],
     followup_skipped_no_engagement: ['处理新回复', '对方还没互动，先不打扰', 'skip'],

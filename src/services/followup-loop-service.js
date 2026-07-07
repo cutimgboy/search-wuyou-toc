@@ -58,6 +58,7 @@ const {
   hasResumePanelContent,
   evaluateRecommendFilters,
   evaluateInboundFilters,
+  detectHardRejectedCandidateCondition,
   normalizeFilterArray,
   hasMeaningfulFilterValue,
   normalizeString,
@@ -1304,6 +1305,71 @@ class FollowupLoopService {
       }
     }
 
+    // Step 5c: 岗位硬性拒绝本地兜底 —— 例如知识库/回复规则写了“不招暑假工/短期工/学生工”,
+    // 候选人又明确询问或表达这类诉求时,不能把是否拒绝交给 LLM 自由发挥;
+    // 直接按规则回绝、标 guard,并停止后续索简历/换电话/换微信动作。
+    const hardReject = detectHardRejectedCandidateCondition({ jobContext, messages });
+    if (hardReject) {
+      candidateId = await this.#persistFollowupCandidateProfile({
+        runId,
+        jobKey,
+        encryptUid,
+        candidateName: thread.name,
+        candidateId,
+        status: 'greeted',
+        resumePanel,
+        resumeProfile,
+        followupDecision: {
+          action: 'unfit',
+          reason: hardReject.reason,
+          replyText: hardReject.replyText,
+          requirementEvidence: hardReject.requirementEvidence,
+          source: 'reply_rule_local_hard_condition',
+          matchedTerms: hardReject.matchedTerms
+        }
+      }) || candidateId;
+
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-hard-condition:${runId}:${threadId}`,
+        eventType: 'followup_hard_condition_rejected',
+        stage: 'followup_loop',
+        message: `hard condition rejected: ${thread.name} - ${hardReject.reason}`,
+        payload: {
+          encryptUid,
+          candidateName: thread.name,
+          reason: hardReject.reason,
+          replyText: hardReject.replyText,
+          requirementEvidence: hardReject.requirementEvidence,
+          matchedTerms: hardReject.matchedTerms
+        }
+      });
+
+      try {
+        await this.agentService.markGuardUnsuitable({
+          jobCandidateId: candidateId || null,
+          jobKey,
+          bossEncryptGeekId: encryptUid,
+          reason: hardReject.reason,
+          runId,
+          eventId: `followup-loop-hard-condition-guard:${runId}:${threadId}`
+        });
+      } catch (_) { /* non-fatal */ }
+
+      if (hardReject.replyText) {
+        await this.#executeSendMessage({
+          runId,
+          jobKey,
+          encryptUid,
+          candidateName: thread.name,
+          candidateId,
+          text: hardReject.replyText,
+          stats,
+          runner
+        });
+      }
+      return;
+    }
+
     // Step 6: 信息预检 + 算 missing = interactionTypes - collected
     const { collected, missing: rawMissing } = this.#computeCollectedAndMissing({
       attachmentState,
@@ -1739,8 +1805,8 @@ class FollowupLoopService {
   // 语义边界:
   //  - 仅 candidate_source_type === 'inbound' 执行;search/both/unknown 一律放行
   //    (被寻源打过招呼后回复的人是 search/both,历史数据 backfill 前大量 unknown,都不能误杀);
-  //  - inboundExempt(已回复过/已交换联系方式/已给附件)时豁免,对齐 B 层
-  //    alreadyInConversation 短路,不对已深入沟通的候选人反悔式淘汰;
+  //  - 主投筛选是用户显式配置的硬门槛,即使此前已经误回复/已收到附件也继续拦截,
+  //    防止一次错误回复把后续本地筛选永久豁免;
   //  - 命中只本地打标 guard_status='unsuitable' + 落 followupDecision,不点 BOSS
   //    「不合适」按钮(纯本地规则命中量可能远大于 C/D,批量对外点击风控敏感且不可逆);
   //  - 不合格也不丢档:调用方(#applyResumeStageFilters 顶部)保证联系方式/画像/附件先落库。
@@ -1785,13 +1851,12 @@ class FollowupLoopService {
 
     if (inboundExempt) {
       await this.#recordEvent(runId, {
-        eventId: `followup-inbound-filter-exempt:${runId}:${threadId}`,
-        eventType: 'followup_inbound_filter_exempted',
+        eventId: `followup-inbound-filter-hard-after-engagement:${runId}:${threadId}`,
+        eventType: 'followup_inbound_filter_hard_after_engagement',
         stage,
-        message: `inbound filter mismatch exempted (already in conversation): ${candidateName} - ${reasonText}`,
+        message: `inbound filter hard stop despite existing conversation: ${candidateName} - ${reasonText}`,
         payload: { encryptUid, candidateName, reasons }
       });
-      return false;
     }
 
     if (stats && typeof stats === 'object') {

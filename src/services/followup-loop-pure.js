@@ -631,6 +631,76 @@ function evaluateInboundFilters(filters, resumePanel) {
   return { definitiveMismatch: reasons.length > 0, reasons };
 }
 
+const HARD_REJECT_TERMS = [
+  { key: 'summer_job', pattern: /暑假工|暑期工/ },
+  { key: 'winter_job', pattern: /寒假工/ },
+  { key: 'holiday_job', pattern: /假期工/ },
+  { key: 'short_term', pattern: /短期工|短期兼职|临时工/ },
+  { key: 'student_job', pattern: /学生工/ }
+];
+
+function detectHardRejectedCandidateCondition({ jobContext, messages } = {}) {
+  const policyText = [
+    jobContext?.customRequirement,
+    jobContext?.enterpriseKnowledge,
+    jobContext?.replyRulePrompt
+  ].map(normalizeString).filter(Boolean).join('\n');
+  if (!policyText) return null;
+
+  const normalizedPolicy = policyText.replace(/\s+/g, '');
+  const hasHardRejectPolicy = /不招(?:短期|暑假|暑期|寒假|假期|学生|临时)|不要(?:短期|暑假|暑期|寒假|假期|学生|临时)|只招长期|只要长期|只要长期工/.test(normalizedPolicy);
+  if (!hasHardRejectPolicy) return null;
+
+  const candidateTexts = (Array.isArray(messages) ? messages : [])
+    .filter((message) => message && message.from !== 'me')
+    .map((message) => normalizeString(message.text || message.content))
+    .filter(Boolean);
+  if (candidateTexts.length === 0) return null;
+
+  const matchedTerms = [];
+  for (const text of candidateTexts.slice(-12)) {
+    const compact = text.replace(/\s+/g, '');
+    for (const term of HARD_REJECT_TERMS) {
+      if (!term.pattern.test(compact)) continue;
+      if (isExplicitlyDenyingHardRejectTerm(compact, term.pattern)) continue;
+      if (!matchedTerms.includes(term.key)) matchedTerms.push(term.key);
+    }
+  }
+
+  if (matchedTerms.length === 0) return null;
+
+  return {
+    reason: `candidate_hard_condition_unmet:${matchedTerms.join(',')}`,
+    replyText: extractConfiguredHardRejectReply(policyText) || '不好意思，咱们这个岗位目前只招长期工，短期/暑假工不太合适哈。',
+    requirementEvidence: [
+      '岗位规则明确不招短期/暑假/学生工',
+      '候选人对话中出现短期/暑假/学生工诉求'
+    ],
+    matchedTerms
+  };
+}
+
+function isExplicitlyDenyingHardRejectTerm(text, termPattern) {
+  // 「我不是暑假工 / 不做短期」不应被当作暑假工诉求;
+  // 「不是说可以要暑假工吗」不属于否认自身诉求,不会被这个窄模式吞掉。
+  return new RegExp(`(?:我|本人)?(?:不是|并非|不做|不找|不当).{0,3}(?:${termPattern.source})`).test(text);
+}
+
+function extractConfiguredHardRejectReply(policyText) {
+  const text = normalizeString(policyText);
+  const quoted = text.match(/(?:通通)?回复[：:]\s*[“"']([^”"'\n]{2,40}不(?:太)?合适[^”"'\n]{0,20})[”"']?/);
+  if (quoted) return ensureSentencePunctuation(quoted[1]);
+  const fallback = text.match(/(不好意思[^。！？\n]{0,30}不(?:太)?合适[。！？]?)/);
+  if (fallback) return ensureSentencePunctuation(fallback[1]);
+  return '';
+}
+
+function ensureSentencePunctuation(text) {
+  const s = normalizeString(text);
+  if (!s) return '';
+  return /[。！？~]$/.test(s) ? s : `${s}。`;
+}
+
 function normalizeFilterArray(value) {
   return Array.isArray(value)
     ? value.map(normalizeString).filter(Boolean).filter((item) => item !== '不限')
@@ -1054,6 +1124,7 @@ module.exports = {
   hasResumePanelContent,
   evaluateRecommendFilters,
   evaluateInboundFilters,
+  detectHardRejectedCandidateCondition,
   parseExperienceYearsRange,
   matchesExperienceFilters,
   matchesExpectPositionWhitelist,
