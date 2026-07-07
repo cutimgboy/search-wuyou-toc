@@ -96,6 +96,7 @@ const sourceLoopService = (config.sourceLoopEnabled && bossCliRunner)
     candidateDelayMin: config.sourceCandidateDelayMin,
     candidateDelayMax: config.sourceCandidateDelayMax,
     humanizeJitterEnabled: config.humanizeJitterEnabled,
+    fatigueBreakEnabled: config.sourceFatigueBreakEnabled,
     diagnosticRoot: config.diagnosticRoot
   })
   : null;

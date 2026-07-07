@@ -99,6 +99,9 @@ function buildConfig(env = process.env) {
     // 阈值,导致运营调小延迟提速时会【静默】关闭全部人性化停顿——单个 env 即可引爆的高危
     // 脆性。现独立成显式开关:HUMANIZE_JITTER_ENABLED=0 才关闭,且降级可见。
     humanizeJitterEnabled: readBooleanEnv(env, 'HUMANIZE_JITTER_ENABLED', true),
+    // 会话级疲劳微休息总开关(对标对方项目 microBreak,但改成非周期、概率驱动)。
+    // 默认开:长会话不隔一会儿"离开一下"本身也是机器特征,提供运营 kill-switch。
+    sourceFatigueBreakEnabled: readBooleanEnv(env, 'SOURCE_FATIGUE_BREAK_ENABLED', true),
     // 复聊日上限 + 个体确定性抖动:实际上限 = base*(1 - unit*ratio),unit 按 (deviceEntropy,
     // 日期) 派生,消除"全站每天精确停在整数 50"的横向指纹(打招呼侧已有 ±15% 回撤)。
     rechatMaxPerDay: readNumberEnv(env, 'RECHAT_MAX_PER_DAY', 50),

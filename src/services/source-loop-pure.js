@@ -296,6 +296,40 @@ function isResumeChromeNoiseLine(line) {
     || /^未经BOSS直聘及牛人本人书面授权/.test(line);
 }
 
+// 会话级"疲劳"水平 ∈ [0,1]:随本次会话累计动作数与在线时长单调升高。
+// 形状对标插件版 microBreak:actionCount/40 + minutes/80,两者各自约 40 次 /
+// 80 分钟触顶。用来把"越干越久越容易分神离开"这一真人特征喂给下面的概率采样。
+function computeFatigueLevel({ actionCount, sessionElapsedMs } = {}) {
+  const actions = Math.max(0, Math.floor(Number(actionCount) || 0));
+  const minutes = Math.max(0, Number(sessionElapsedMs) || 0) / 60_000;
+  return Math.min(1, actions / 40 + minutes / 80);
+}
+
+// 会话级"疲劳微休息"采样:返回本次是否要插入一次较长"人离开了一下"的停顿(毫秒),
+// 不休息则返回 0。三档"离开"(伸懒腰 / 接杯水 / 看手机)概率随疲劳升高,级联判定、
+// 最长档优先、命中即返回。
+//
+// 关键红线:全部为**概率驱动**,刻意不做"每 N 次 +固定停顿"的周期分支——规律性的
+// 周期 stall 本身就是行为指纹(本仓库候选人间隔早已因此弃用固定周期 idle)。本函数只
+// 是叠在候选人间隔之上的附加层,期望注入频率低,用来补"长会话全程零离开"这个机器特征。
+function sampleFatigueBreakMs({ actionCount, sessionElapsedMs, random = Math.random } = {}) {
+  const rand = typeof random === 'function' ? random : Math.random;
+  const fatigue = computeFatigueLevel({ actionCount, sessionElapsedMs });
+  if (fatigue <= 0) return 0;
+  const tiers = [
+    { p: fatigue * 0.03, min: 60_000, max: 90_000 }, // 伸懒腰
+    { p: 0.02 + fatigue * 0.04, min: 35_000, max: 70_000 }, // 去接杯水
+    { p: 0.05 + fatigue * 0.05, min: 18_000, max: 35_000 } // 看一眼手机
+  ];
+  for (const tier of tiers) {
+    if (rand() < tier.p) {
+      const unit = Math.max(0, Math.min(0.999999, rand()));
+      return Math.round(tier.min + unit * (tier.max - tier.min));
+    }
+  }
+  return 0;
+}
+
 
 module.exports = {
   RECOMMEND_DETAILS_SEP,
@@ -322,5 +356,7 @@ module.exports = {
   normalizeFullResumeText,
   normalizeGreetPreemptInterval,
   randomIntInclusive,
-  isResumeChromeNoiseLine
+  isResumeChromeNoiseLine,
+  computeFatigueLevel,
+  sampleFatigueBreakMs
 };

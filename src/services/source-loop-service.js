@@ -29,7 +29,8 @@ const {
   normalizeFullResumeText,
   normalizeGreetPreemptInterval,
   randomIntInclusive,
-  isResumeChromeNoiseLine
+  isResumeChromeNoiseLine,
+  sampleFatigueBreakMs
 } = require('./source-loop-pure');
 
 function normalizeAutomationUncertainReason(reason) {
@@ -69,6 +70,9 @@ class SourceLoopService {
     // 拟人停顿总开关:显式 true/false 优先；未显式传入时沿用旧的 delay 阈值策略，
     // 让 candidateDelay=0 的单测不跑真实 sleep。server.js 会传 config 默认 true，生产不受影响。
     humanizeJitterEnabled = null,
+    // 会话级疲劳微休息开关。默认(null)跟随 humanizeJitterEnabled:拟人停顿开着才插入
+    // 长休息,这样 candidateDelay=0 的单测不会真的 sleep 数十秒。显式 false 可单独关闭。
+    fatigueBreakEnabled = null,
     maxRunMs = 60 * 60 * 1000,
     recommendNoCardsBackoffBaseMs = 2_500,
     recommendNoCardsBackoffStepMs = 1_500,
@@ -102,6 +106,9 @@ class SourceLoopService {
     this.humanizeJitterEnabled = humanizeJitterEnabled === null
       ? Math.max(Number(candidateDelayMin) || 0, Number(candidateDelayMax) || 0) >= 2_000
       : humanizeJitterEnabled !== false;
+    this.fatigueBreakEnabled = fatigueBreakEnabled === null
+      ? this.humanizeJitterEnabled
+      : fatigueBreakEnabled !== false;
     this.maxRunMs = Number.isFinite(maxRunMs) && maxRunMs > 0 ? maxRunMs : 0;
     this.recommendNoCardsBackoffBaseMs = Number.isFinite(recommendNoCardsBackoffBaseMs) && recommendNoCardsBackoffBaseMs >= 0
       ? recommendNoCardsBackoffBaseMs
@@ -171,6 +178,8 @@ class SourceLoopService {
       try { heartbeat(); } catch (_) { /* non-fatal */ }
     };
     const deadline = this.maxRunMs > 0 ? Date.now() + this.maxRunMs : null;
+    // 本次运行(会话)起点,供疲劳微休息按在线时长缩放。用 this.now 便于单测注入。
+    const sessionStartedAtMs = this.now();
     const stats = {
       greeted: 0,
       skipped: 0,
@@ -579,6 +588,23 @@ class SourceLoopService {
         await new Promise((resolve) => setTimeout(resolve, delayMs));
         // 注意：不再做"每 3-6 个 +8-23s 长 idle"。规律性的周期 stall 本身就是
         // 行为指纹特征，节奏多样性由 candidateDelay + 滚动节奏 + LLM 抖动自然提供。
+      }
+
+      // 会话级"疲劳微休息"(附加层,不改上面的候选人间隔):随累计打招呼数与在线时长
+      // 升高的概率,偶尔注入一次较长的"人离开了一下"停顿。全为概率驱动、无"每 N 次"
+      // 周期分支——规律周期本身即指纹,故刻意不采用固定节拍。长 sleep 前后各拍一次
+      // 心跳,避免被误判为停摆。gate 在 greeted>0:打招呼才是 BOSS 限速的风险动作。
+      if (this.fatigueBreakEnabled && stats.greeted > 0) {
+        const fatigueBreakMs = sampleFatigueBreakMs({
+          actionCount: stats.greeted,
+          sessionElapsedMs: this.now() - sessionStartedAtMs,
+          random: this.random
+        });
+        if (fatigueBreakMs > 0) {
+          safeHeartbeat();
+          await this.sleep(fatigueBreakMs);
+          safeHeartbeat();
+        }
       }
 
       let listResult;
