@@ -5,6 +5,7 @@ const { AiFilterEvaluator } = require('./source-loop-ai-filter');
 // 复用寻源列表初筛的城市匹配(白名单展开成 市 + 下辖区/县级市,且支持候选人多城期望
 // "杭州 & 北京" 任一命中),保证复聊/消红点的期望工作地判定与寻源初筛语义完全一致。
 const { cityHitsWhitelist } = require('./source-loop-list-prefilter');
+const { findForbiddenPhrase, stableHash } = require('./message-policy');
 
 const RESUMES_DIR = 'resumes';
 
@@ -3934,6 +3935,21 @@ class FollowupLoopService {
   }
 
   async #executeSendMessage({ runId, jobKey, encryptUid, candidateName, candidateId, text, stats, runner }) {
+    // 合规红线:禁止把沟通引流到站外(加微信/vx 等),发出去本身就是账号风险信号。
+    // 发送前拦截,记 message_policy_blocked 取证事件并按 skip 计。只用规范化副本检测,
+    // 发送仍用原文,不动已生成的消息内容。
+    const forbiddenPhrase = findForbiddenPhrase(String(text || '').replace(/\s+/g, ' ').trim());
+    if (forbiddenPhrase) {
+      stats.skipped += 1;
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-message-policy-blocked:${runId}:${encryptUid}:${stableHash(String(text || '')).slice(0, 12)}`,
+        eventType: 'message_policy_blocked',
+        stage: 'followup_loop',
+        message: `message blocked by policy for ${candidateName}: ${forbiddenPhrase}`,
+        payload: { jobKey, encryptUid, candidateName, candidateId, forbiddenPhrase, messageHash: stableHash(String(text || '')) }
+      });
+      return false;
+    }
     try {
       const sendResult = await runner.sendChatMessage({ runId, text });
       if (!sendResult?.sent || sendResult?.verified !== true) {
