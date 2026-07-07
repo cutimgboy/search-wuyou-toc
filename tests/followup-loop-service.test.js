@@ -538,6 +538,73 @@ test('inbox_drain 跳过 per-job filter,按 encryptJobId 路由到正确 jobCont
     'candidate_created must retain the original dataSources timestamp');
 });
 
+test('inbox_drain 使用右侧聊天框职位 ID 兜底路由下架岗位', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '下架岗位候选人', dataId: 'offline-0', index: 0, hasUnread: true, encryptUid: 'uid-offline' }
+    ],
+    threadStates: {
+      'offline-0': {
+        ok: true,
+        threadOpen: true,
+        activeUid: 'uid-offline',
+        encryptUid: 'uid-offline',
+        communicatedEncryptJobId: 'enc-job-offline',
+        communicatedJobName: '已下架岗位',
+        job: { encryptJobId: 'enc-job-offline', name: '已下架岗位' }
+      }
+    },
+    messageResults: {
+      'offline-0': { ok: true, messages: [{ from: '候选人', type: 'text', text: '还招吗', time: '10:00' }] }
+    }
+  });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return {
+      ok: true,
+      threads: [{
+        index: 0,
+        encryptUid: 'uid-offline',
+        uniqueId: 'offline-0',
+        name: '下架岗位候选人',
+        jobName: '列表里的旧岗位名',
+        encryptJobId: 'enc-missing-from-cache',
+        unreadCount: 1
+      }]
+    };
+  };
+  bossCliRunner.scrollChatListToUid = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatListToUid', ...opts });
+    return { ok: true };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unit' }]),
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({
+    runId: 1511,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: {
+      jobsByEncryptId: new Map([['enc-job-offline', { id: 9, job_key: 'job_offline', boss_encrypt_job_id: 'enc-job-offline', status: 'offline' }]]),
+      jobContextByJobKey: new Map([['job_offline', { jobKey: 'job_offline', jobName: '已下架岗位', bossEncryptJobId: 'enc-job-offline' }]])
+    }
+  });
+
+  assert.equal(result.ok, true);
+  assert.ok(agentService.candidateUpserts.length >= 1, '右侧职位 ID 命中本地离线岗位后应正常 upsert candidate');
+  assert.equal(agentService.candidateUpserts[0].jobKey, 'job_offline');
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'clickChatRow').length, 1, '兜底探测打开后不应重复点击同一行');
+  assert.ok(agentService.sightings.some((s) => s.routeStatus === 'job_matched_from_right_pane'));
+  assert.equal(agentService.events.filter((e) => e.eventType === 'inbox_drain_unknown_job_skipped').length, 0);
+});
+
 test('inbox_drain unknown jobs consume current slot and clear red dot', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [

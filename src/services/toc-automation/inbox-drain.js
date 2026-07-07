@@ -121,7 +121,8 @@ class TocInboxDrainCoordinator {
     return this.bossCliRunner || null;
   }
 
-  // inbox_drain context:跨该(单)账号所有 active job 预取 job 行 + 自动化上下文 + sourcing。
+  // inbox_drain context:跨该(单)账号所有已知 job 预取 job 行 + 自动化上下文 + sourcing。
+  // 包含 closed/offline,仅用于候选人消息归属;不会用于启动寻源。
   async buildContext(bossAccountId = null) {
     const rows = await this.repository.listActiveJobsForDrain(bossAccountId);
     return buildInboxDrainMaps(rows || [], {
@@ -143,9 +144,9 @@ class TocInboxDrainCoordinator {
     const context = await this.buildContext(bossAccountId);
     // owner jobKey 仅作 run 的审计占位(createRun 在 SQLite 按 job_key 查 job,需有效值);
     // 真正的 per-thread 路由由 inboxDrainContext.jobsByEncryptId 决定(对齐 dispatcher ownerJobKey)。
-    // 无 active job 则不 drain。
-    const ownerJob = context.jobsByEncryptId.values().next().value || (await this.repository.findFirstOpenJob(bossAccountId));
-    if (!ownerJob?.job_key) return { ok: true, drained: false, count: 0, skipped: 'no_active_job' };
+    // 优先用 active job 做 owner；如果账号只剩下架/离线岗位,仍允许 drain 清理这些岗位上的未读。
+    const ownerJob = (await this.repository.findFirstOpenJob(bossAccountId)) || context.jobsByEncryptId.values().next().value;
+    if (!ownerJob?.job_key) return { ok: true, drained: false, count: 0, skipped: 'no_known_job' };
 
     const timestamp = now.toISOString();
     const effectiveMaxThreads = await this.#resolveMaxThreads(maxThreads);

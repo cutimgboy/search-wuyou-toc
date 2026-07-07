@@ -674,38 +674,65 @@ class FollowupLoopService {
       };
 
       // inbox_drain 模式按 thread.encryptJobId 路由到正确 jobKey/jobContext。
-      // 未知 encryptJobId 先保留 candidate_sighting，再点开清红点；若能读到已交换联系方式，
-      // 仅按 bossEncryptGeekId 落 people，不写 job_candidates / 不回复，避免错误 jobContext 污染数据。
+      // 如果左侧 dataSources 的岗位缺失/本地 cache 查不到,先点开右侧聊天框读取
+      // 「沟通职位」真实 encryptJobId 兜底；仍查不到才进入 unknown 保护逻辑。
       let effectiveJobKey = jobKey;
       let effectiveJobContext = jobContext;
+      let preopenedThreadState = null;
       // 寻源定制:drain 跨 job,interactionTypes 必须按 thread 落到的 job 走自己的
       // 配置;没匹配上(unknown encryptJobId / job 没配)就回到顶层 effective 默认。
       let perThreadInteractionTypes = effectiveInteractionTypes;
       if (mode === 'inbox_drain') {
-        const route = this.#resolveInboxDrainRoute(processThread, inboxDrainContext);
-        const threadEncJobId = route.threadEncJobId;
-        const matchedJob = route.matchedJob;
-        const matchedCtx = route.matchedCtx;
+        let route = this.#resolveInboxDrainRoute(processThread, inboxDrainContext);
+        let matchedJob = route.matchedJob;
+        let matchedCtx = route.matchedCtx;
+        let routeStatus = 'job_matched';
+
         if (!matchedJob || !matchedCtx) {
-          stats.skipped += 1;
-          processedUids.add(threadUid);
-          const clearResult = await this.#clickInboxDrainUnknownJob(runId, processThread, runner, stats);
-          stats.processed += 1;
-          if (clearResult.clicked) {
-            await this.#persistContactForUnknownJobThread({
-              runId,
-              encryptUid: processThread.encryptUid || '',
-              candidateName: processThread.name || '',
-              runner
-            });
-          }
-          await this.#recordInboxDrainUnknownJob(runId, processThread, {
-            preQueue: false,
-            clickedToClearRedDot: clearResult.clicked,
-            clickError: clearResult.error || ''
+          const fallback = await this.#resolveInboxDrainUnknownJobViaRightPane({
+            runId,
+            thread: processThread,
+            runner,
+            inboxDrainContext,
+            stats
           });
-          continue;
+          if (fallback?.matchedJob && fallback?.matchedCtx) {
+            route = fallback;
+            matchedJob = fallback.matchedJob;
+            matchedCtx = fallback.matchedCtx;
+            routeStatus = 'job_matched_from_right_pane';
+            preopenedThreadState = fallback.threadState || null;
+            processThread.dataSourceEncryptJobId = processThread.encryptJobId || '';
+            processThread.encryptJobId = fallback.threadEncJobId || processThread.encryptJobId || '';
+            processThread.rightPaneEncryptJobId = fallback.threadEncJobId || '';
+            processThread.rightPaneJobName = fallback.threadState?.communicatedJobName || fallback.threadState?.job?.name || '';
+          } else {
+            stats.skipped += 1;
+            processedUids.add(threadUid);
+            stats.processed += 1;
+            if (fallback?.clicked) {
+              await this.#persistContactForUnknownJobThread({
+                runId,
+                encryptUid: processThread.encryptUid || '',
+                candidateName: processThread.name || '',
+                runner
+              });
+            }
+            await this.#recordInboxDrainUnknownJob(runId, {
+              ...processThread,
+              dataSourceEncryptJobId: processThread.encryptJobId || '',
+              encryptJobId: fallback?.threadEncJobId || processThread.encryptJobId || '',
+              rightPaneEncryptJobId: fallback?.threadEncJobId || '',
+              rightPaneJobName: fallback?.threadState?.communicatedJobName || fallback?.threadState?.job?.name || ''
+            }, {
+              preQueue: false,
+              clickedToClearRedDot: Boolean(fallback?.clicked),
+              clickError: fallback?.error || ''
+            });
+            continue;
+          }
         }
+
         effectiveJobKey = matchedJob.job_key;
         effectiveJobContext = matchedCtx;
         const jobSourcing = inboxDrainContext?.sourcingByJobKey?.get(matchedJob.job_key);
@@ -715,7 +742,7 @@ class FollowupLoopService {
         if (jobInteraction && jobInteraction.length > 0) {
           perThreadInteractionTypes = jobInteraction;
         }
-        await this.#recordCandidateSightingSafe(runId, processThread, 'job_matched');
+        await this.#recordCandidateSightingSafe(runId, processThread, routeStatus);
       }
 
 
@@ -727,7 +754,8 @@ class FollowupLoopService {
         mode,
         interactionTypes: perThreadInteractionTypes,
         stats,
-        runner
+        runner,
+        preopenedThreadState
       });
 
       processedUids.add(threadUid);
@@ -865,41 +893,46 @@ class FollowupLoopService {
     await this.#sleepHumanizedAction({ minMs, maxMs });
   }
 
-  async #processOneThread({ runId, jobKey, jobContext, thread, mode, interactionTypes, stats, runner, rechat = false }) {
+  async #processOneThread({ runId, jobKey, jobContext, thread, mode, interactionTypes, stats, runner, rechat = false, preopenedThreadState = null }) {
     const threadId = thread.dataId || `idx-${thread.index}`;
     const expectedUid = thread.encryptUid || '';
+    const preopenedUid = preopenedThreadState?.encryptUid || preopenedThreadState?.activeUid || '';
+    const usePreopenedThread = Boolean(preopenedThreadState?.threadOpen) && (!expectedUid || preopenedUid === expectedUid);
 
-    // Step 1: Click the row in the left-side chat list
-    try {
-      await this.#sleepHumanizedAction({ minMs: 250, maxMs: 900 });
-      await runner.clickChatRow({
-        runId,
-        index: thread.index,
-        dataId: thread.dataId
-      });
-      await this.#sleepHumanizedAction({ minMs: 500, maxMs: 1600 });
-    } catch (error) {
-      stats.errors += 1;
-      await this.#recordEvent(runId, {
-        eventId: `followup-loop-click-error:${runId}:${threadId}`,
-        eventType: 'followup_loop_error',
-        stage: 'followup_loop',
-        message: `row click failed: ${error.message}`,
-        payload: { error: error.message, threadId, candidateName: thread.name }
-      });
-      if (mode === 'inbox_drain') {
-        await this.#recordCandidateSightingSafe(runId, thread, 'thread_open_failed');
+    // Step 1: Click the row in the left-side chat list unless an earlier right-pane
+    // fallback already opened and verified the same thread.
+    if (!usePreopenedThread) {
+      try {
+        await this.#sleepHumanizedAction({ minMs: 250, maxMs: 900 });
+        await runner.clickChatRow({
+          runId,
+          index: thread.index,
+          dataId: thread.dataId
+        });
+        await this.#sleepHumanizedAction({ minMs: 500, maxMs: 1600 });
+      } catch (error) {
+        stats.errors += 1;
+        await this.#recordEvent(runId, {
+          eventId: `followup-loop-click-error:${runId}:${threadId}`,
+          eventType: 'followup_loop_error',
+          stage: 'followup_loop',
+          message: `row click failed: ${error.message}`,
+          payload: { error: error.message, threadId, candidateName: thread.name }
+        });
+        if (mode === 'inbox_drain') {
+          await this.#recordCandidateSightingSafe(runId, thread, 'thread_open_failed');
+        }
+        return;
       }
-      return;
     }
 
     // Step 2: Read the encryptUid from the active thread state (right panel).
     // BOSS sometimes clears the unread row before the right pane's active class / Vue state hydrates;
     // retry before declaring the red-dot thread unprocessable.
-    let threadState = null;
+    let threadState = usePreopenedThread ? preopenedThreadState : null;
     let threadStateError = '';
     const maxRetries = expectedUid ? 3 : 2;
-    for (let attempt = 0; attempt < maxRetries; attempt++) {
+    for (let attempt = 0; !usePreopenedThread && attempt < maxRetries; attempt++) {
       try {
         threadState = await runner.inspectChatThreadState({ runId });
       } catch (error) {
@@ -4331,6 +4364,75 @@ class FollowupLoopService {
     return { threadEncJobId, matchedJob, matchedCtx };
   }
 
+  #extractRightPaneEncryptJobId(threadState) {
+    return String(
+      threadState?.communicatedEncryptJobId
+      || threadState?.job?.encryptJobId
+      || threadState?.rightPaneEncryptJobId
+      || ''
+    ).trim();
+  }
+
+  async #resolveInboxDrainUnknownJobViaRightPane({ runId, thread, runner, inboxDrainContext, stats }) {
+    const clearResult = await this.#clickInboxDrainUnknownJob(runId, thread, runner, stats);
+    if (!clearResult.clicked) {
+      return { clicked: false, error: clearResult.error || 'thread_open_failed' };
+    }
+
+    let threadState = null;
+    let threadStateError = '';
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        threadState = await runner.inspectChatThreadState({ runId });
+      } catch (error) {
+        threadState = null;
+        threadStateError = error?.message || String(error);
+      }
+
+      const currentUid = threadState?.encryptUid || threadState?.activeUid || '';
+      const expectedUid = thread?.encryptUid || '';
+      if (threadState?.threadOpen && (!expectedUid || currentUid === expectedUid)) {
+        break;
+      }
+
+      threadStateError = threadState?.threadOpen
+        ? `uid_mismatch:${currentUid || 'empty'}`
+        : (threadStateError || 'thread_not_open');
+      if (attempt < 2) await this.sleep(800);
+    }
+
+    const finalUid = threadState?.encryptUid || threadState?.activeUid || '';
+    const expectedUid = thread?.encryptUid || '';
+    if (!threadState?.threadOpen || (expectedUid && finalUid !== expectedUid)) {
+      return {
+        clicked: true,
+        threadState,
+        threadEncJobId: '',
+        error: threadStateError || 'right_pane_thread_state_unverified'
+      };
+    }
+
+    const rightPaneEncryptJobId = this.#extractRightPaneEncryptJobId(threadState);
+    if (!rightPaneEncryptJobId) {
+      return {
+        clicked: true,
+        threadState,
+        threadEncJobId: '',
+        error: threadStateError || 'right_pane_encrypt_job_id_missing'
+      };
+    }
+
+    const route = this.#resolveInboxDrainRoute({ ...thread, encryptJobId: rightPaneEncryptJobId }, inboxDrainContext);
+    return {
+      clicked: true,
+      threadState,
+      threadEncJobId: rightPaneEncryptJobId,
+      matchedJob: route.matchedJob,
+      matchedCtx: route.matchedCtx,
+      error: route.matchedJob && route.matchedCtx ? '' : 'right_pane_job_not_in_cache'
+    };
+  }
+
   async #clickInboxDrainUnknownJob(runId, thread, runner, stats) {
     try {
       await this.#sleepHumanizedAction({ minMs: 250, maxMs: 900 });
@@ -4373,7 +4475,9 @@ class FollowupLoopService {
       payload: {
         encryptUid: thread?.encryptUid || '',
         encryptJobId: route.threadEncJobId,
-        jobName: thread?.jobName || '',
+        dataSourceEncryptJobId: thread?.dataSourceEncryptJobId || '',
+        rightPaneEncryptJobId: thread?.rightPaneEncryptJobId || '',
+        jobName: thread?.rightPaneJobName || thread?.jobName || '',
         candidateName: thread?.name,
         hasEncryptJobId: Boolean(route.threadEncJobId),
         cacheKnown: false,
@@ -4399,7 +4503,7 @@ class FollowupLoopService {
         friendSource: thread.friendSource,
         uniqueId: thread.uniqueId || thread.dataId,
         candidateName: thread.name || '',
-        communicatedJobName: thread.jobName || '',
+        communicatedJobName: thread.rightPaneJobName || thread.jobName || '',
         lastText: thread.lastText || '',
         lastMsgId: thread.lastMsgId,
         lastTs: thread.lastTs,
@@ -4413,7 +4517,9 @@ class FollowupLoopService {
           source: 'boss_chat_datasources',
           index: thread.index,
           dataId: thread.dataId || '',
-          uniqueId: thread.uniqueId || ''
+          uniqueId: thread.uniqueId || '',
+          dataSourceEncryptJobId: thread.dataSourceEncryptJobId || '',
+          rightPaneEncryptJobId: thread.rightPaneEncryptJobId || ''
         }
       });
       return true;

@@ -290,15 +290,18 @@ class TocAutomationRepository {
     );
   }
 
-  // inbox_drain context:跨该(单)账号所有 active job 预取 job 行(供 buildInboxDrainMaps)。
-  // SQLite 友好:status not in (...) + safeJson(sourcing_customization 读回是 JSON 字符串);
+  // inbox_drain context:跨该(单)账号所有已知 job 预取 job 行(供 buildInboxDrainMaps)。
+  // 下架/离线岗位仍可能收到候选人消息；drain 只用它们做归属入库/同步消息，
+  // 不会因为纳入路由缓存而触发自动寻源。
   // 严禁照搬 dispatcher #runInboxDrain 的 PG SQL(now()/@>/any($1::bigint[])/hr_account 维度)。
   async listActiveJobsForDrain(bossAccountId = null) {
     const result = await this.pool.query(
-      `select id, job_key, boss_encrypt_job_id, sourcing_customization
+      `select id, job_key, boss_encrypt_job_id, sourcing_customization, status
          from jobs
-        where status not in ('closed', 'offline')
-          and (boss_account_id = $1 or $1 is null)`,
+        where (boss_account_id = $1 or $1 is null)
+        order by case when status not in ('closed', 'offline') then 0 else 1 end,
+                 updated_at desc,
+                 id desc`,
       [bossAccountId == null ? null : Number(bossAccountId)]
     );
     return result.rows || [];

@@ -181,6 +181,46 @@ function buildChatThreadStateExpression() {
         }
       }
 
+      const readRightPaneJob = () => {
+        const normalizeText = (value) => String(value || '').replace(/\s+/g, ' ').trim();
+        let name = '';
+        let encryptJobId = '';
+        let jobId = '';
+
+        const messageListVue = threadPane?.querySelector?.('.conversation-message')?.__vue__;
+        const messageGeek = messageListVue?.$data?.geek || {};
+        if (messageGeek && typeof messageGeek === 'object') {
+          name = normalizeText(messageGeek.jobName || messageGeek.positionName || '');
+          encryptJobId = String(messageGeek.encryptJobId || messageGeek.encryptId || messageGeek.encJobId || '').trim();
+          jobId = String(messageGeek.jobId || '').trim();
+        }
+
+        const jobContentVue = threadPane?.querySelector?.('.job-content')?.__vue__;
+        const currentData = jobContentVue?.$props?.currentData || jobContentVue?.$data?.currentData || {};
+        if (currentData && typeof currentData === 'object') {
+          if (!name) name = normalizeText(currentData.toPosition || currentData.positionName || currentData.jobName || '');
+          if (!encryptJobId) encryptJobId = String(currentData.toPositionId || currentData.encryptJobId || currentData.encryptId || currentData.encJobId || '').trim();
+          if (!jobId) jobId = String(currentData.jobId || currentData.positionId || '').trim();
+        }
+
+        if (!name) {
+          name = normalizeText(threadPane?.querySelector?.('.position-content .position-name, .position-name')?.textContent || '');
+        }
+
+        const resumeNodes = Array.from(threadPane?.querySelectorAll?.('.item-resume, .message-item') || []);
+        for (const node of resumeNodes) {
+          const message = node.__vue__?.$props?.message || node.__vue__?.$data?.message || null;
+          const resume = message?.resume || message?.body?.resume || null;
+          if (!resume || typeof resume !== 'object') continue;
+          if (!jobId) jobId = String(resume.jobId || '').trim();
+          if (!name) name = normalizeText(resume.positionCategory || message?.text || resume.bottomText || '');
+          if (name && jobId) break;
+        }
+
+        return { name, encryptJobId, jobId };
+      };
+      const rightPaneJob = readRightPaneJob();
+
       const domUid = active?.getAttribute('data-uid') || active?.getAttribute('data-encrypt-uid') || active?.dataset?.uid || active?.dataset?.encryptUid || '';
       const fallbackId = active?.getAttribute('data-id') || active?.id?.replace(/^_/, '') || '';
       const fallbackPlainUid = /^\d+(?:-\d+)?$/.test(fallbackId) ? fallbackId.split('-')[0] : '';
@@ -199,6 +239,14 @@ function buildChatThreadStateExpression() {
           jobName: (active.querySelector('.source-job, .job-name')?.textContent || '').trim(),
           lastTime: (active.querySelector('.time, .time-shadow')?.textContent || '').trim()
         } : null,
+        communicatedJobName: rightPaneJob.name || '',
+        communicatedEncryptJobId: rightPaneJob.encryptJobId || '',
+        communicatedJobId: rightPaneJob.jobId || '',
+        job: {
+          name: rightPaneJob.name || '',
+          encryptJobId: rightPaneJob.encryptJobId || '',
+          jobId: rightPaneJob.jobId || ''
+        },
         attachmentPresent: Boolean(attachmentButton),
         threadText: threadText.slice(0, 500)
       });

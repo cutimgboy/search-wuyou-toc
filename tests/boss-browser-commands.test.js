@@ -2283,6 +2283,48 @@ test('inspectChatThreadState accepts right-pane Vue identity when active row cla
   assert.equal(result.uid, '12345');
 });
 
+test('inspectChatThreadState reads communicated job id from the right chat pane', async () => {
+  const identityNode = createFakeNode();
+  identityNode.__vue__ = { $data: { currentData: { encryptUid: 'enc-pane-uid', uid: '12345' } } };
+  const messageListNode = createFakeNode();
+  messageListNode.__vue__ = { $data: { geek: { encryptJobId: 'enc-job-from-message-list', jobName: '销售专员' } } };
+  const jobContentNode = createFakeNode();
+  jobContentNode.__vue__ = { $props: { currentData: { toPositionId: 'enc-job-from-job-content', jobId: 552526089, toPosition: '销售专员' } } };
+  const threadPane = createFakeNode({
+    className: 'chat-conversation',
+    innerText: '沟通职位：销售专员',
+    querySelectorMap: {
+      '.conversation-message': messageListNode,
+      '.job-content': jobContentNode,
+      '.position-content .position-name, .position-name': createFakeNode({ textContent: '销售专员' })
+    }
+  });
+  threadPane.children = [identityNode];
+
+  const document = {
+    title: 'BOSS直聘',
+    body: { innerText: '' },
+    querySelector(selector) {
+      if (selector.includes('chat-conversation')) return threadPane;
+      return null;
+    },
+    querySelectorAll() { return []; }
+  };
+  const cdpClient = createVmCdpClient({ document });
+
+  const result = await inspectChatThreadState({ cdpClient, targetId: 'target-1' });
+
+  assert.equal(result.threadOpen, true);
+  assert.equal(result.communicatedJobName, '销售专员');
+  assert.equal(result.communicatedEncryptJobId, 'enc-job-from-message-list');
+  assert.equal(result.communicatedJobId, '552526089');
+  assert.deepEqual(result.job, {
+    name: '销售专员',
+    encryptJobId: 'enc-job-from-message-list',
+    jobId: '552526089'
+  });
+});
+
 test('inspectAttachmentState scopes attachment detection to the active right pane', async () => {
   const calls = [];
   const cdpClient = {
