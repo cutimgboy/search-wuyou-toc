@@ -1107,7 +1107,7 @@ test('TOC pages do not ship prototype account holder names', () => {
 test('TOC home auto-run switch uses runtime-state API with direct binding (workbench page ships no inline handlers)', () => {
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const homeSection = apiScript.slice(apiScript.indexOf('async function hydrateHome'), apiScript.indexOf('function wireRunOnce'));
-  const toggleSection = apiScript.slice(apiScript.indexOf('async function recoverAccountSafetyFromHomeToggle'), apiScript.indexOf('function wireHomeMoreMenu'));
+  const toggleSection = apiScript.slice(apiScript.indexOf('function promptHardGateRecoveryConfirmation'), apiScript.indexOf('function wireHomeMoreMenu'));
 
   assert.ok(toggleSection.includes("'#autoRun'"));
   assert.ok(toggleSection.includes('/api/runtime-state/pause'));
@@ -1116,6 +1116,9 @@ test('TOC home auto-run switch uses runtime-state API with direct binding (workb
   assert.ok(toggleSection.includes('恢复自动化'));
   assert.ok(toggleSection.includes('home-toggle'));
   assert.ok(toggleSection.includes('isHardGateRecoveryAttention'));
+  assert.ok(toggleSection.includes('function promptHardGateRecoveryConfirmation'));
+  assert.ok(toggleSection.includes('data-recovery-confirmation-input'));
+  assert.doesNotMatch(toggleSection, /window\.(confirm|prompt)/);
   // 乐观切换 + 失败回滚 + 成功后立即回拍服务端权威五态
   assert.ok(toggleSection.includes('autoRun.checked = !desiredRunning'));
   assert.ok(toggleSection.includes('homeFetchAgentStatus(homeToken)'));
