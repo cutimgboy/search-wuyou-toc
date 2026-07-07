@@ -234,7 +234,7 @@ class TocAutomationService {
     }
     const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
     if (this.accountSafetyService?.assertEligible) {
-      await this.accountSafetyService.assertEligible({ bossAccountId: accountId });
+      await this.accountSafetyService.assertEligible({ bossAccountId: accountId, allowPaused: manual });
     }
     const authBlock = await this.#activeAuthBlockForAccount(accountId);
     if (authBlock) {
@@ -249,7 +249,7 @@ class TocAutomationService {
     }
     await this.#ensureBrowserReady('job_sync', accountId);
     try {
-      return await this.jobService.triggerSync({ hrAccountId: accountId, bossAccountId: accountId });
+      return await this.jobService.triggerSync({ hrAccountId: accountId, bossAccountId: accountId, allowPaused: manual });
     } catch (error) {
       await this.#recordApiAuthHardGateIfNeeded({ error, bossAccountId: accountId, source: 'job_sync' });
       throw error;

@@ -66,6 +66,14 @@ function createIneligibleError(status) {
   return error;
 }
 
+function isPauseOnlyBlock(status) {
+  return status?.pauseState !== 'running'
+    && status?.authState === 'active'
+    && status?.riskLevel === 'normal'
+    && status?.viewMode !== 'read_only'
+    && !status?.legacyAuthBlock;
+}
+
 function statusCopy(status, evidence = null) {
   switch (status) {
     case 'paused':
@@ -229,10 +237,13 @@ class AccountSafetyService {
     };
   }
 
-  async assertEligible({ bossAccountId = 1 } = {}) {
+  async assertEligible({ bossAccountId = 1, allowPaused = false } = {}) {
     const status = await this.getStatus({ bossAccountId });
-    if (!status.automationEligible) throw createIneligibleError(status);
-    return status;
+    if (status.automationEligible) return status;
+    if (allowPaused && isPauseOnlyBlock(status)) {
+      return { ...status, automationEligible: true, blocked: false, pauseBypassed: true };
+    }
+    throw createIneligibleError(status);
   }
 
   async #latestEvidence(accountId) {

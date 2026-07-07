@@ -249,7 +249,7 @@ module.exports = function createJobsRouter(deps) {
       const bossAccountId = await resolveBossAccountForHr(req);
       const result = services.tocAutomation?.startJobSync
         ? await services.tocAutomation.startJobSync({ bossAccountId, manual: true })
-        : await services.jobs.triggerSync({ hrAccountId: req.user?.hr_account_id, bossAccountId });
+        : await services.jobs.triggerSync({ hrAccountId: req.user?.hr_account_id, bossAccountId, allowPaused: true });
       res.json(result);
     } catch (error) {
       if (isBossLoginRequiredError(error)) {

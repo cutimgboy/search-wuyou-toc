@@ -6,6 +6,7 @@ const { createApp } = require('../src/app');
 const { createSqlitePool } = require('../src/db/sqlite-pool');
 const { ensureDatabaseSchema } = require('../src/db/init');
 const { JobService } = require('../src/services/job-service');
+const { AccountSafetyService } = require('../src/services/account-safety-service');
 const { AgentService } = require('../src/services/agent-service');
 const { TocAutomationService } = require('../src/services/toc-automation-service');
 
@@ -284,6 +285,50 @@ test('POST /api/toc/jobs/sync returns 409 when authBlock gate blocks job sync', 
     assert.equal(response.body.error, 'boss_auth_blocked');
     assert.equal(response.body.reason, 'boss_risk_verify_blocked');
     assert.equal(response.body.blockedUntil, '2026-06-03T00:00:00+08:00');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('POST /api/toc/jobs/sync allows manual sync while auto-run is paused', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  await pool.query("update boss_accounts set pause_state = 'paused', auth_state = 'active', risk_level = 'normal', view_mode = 'normal' where id = 1");
+  const accountSafety = new AccountSafetyService({ pool });
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent, accountSafetyService: accountSafety });
+  agent.jobService = jobs;
+  agent.runJobSync = async ({ runId }) => {
+    await agent.recordRunEvent({
+      runId,
+      eventType: 'jobs_batch_synced',
+      stage: 'sync',
+      message: 'stubbed sync completed',
+      payload: { syncedCount: 0 }
+    });
+    return { ok: true, jobs: [] };
+  };
+  const automation = new TocAutomationService({
+    pool,
+    agentService: agent,
+    jobService: jobs,
+    accountSafetyService: accountSafety,
+    browserReadiness: { ensureReady: async () => ({ ok: true }) }
+  });
+  const app = createApp({
+    pool,
+    config: tocConfig(),
+    services: { agent, jobs, tocAutomation: automation, accountSafety }
+  });
+
+  try {
+    const response = await request(app)
+      .post('/api/toc/jobs/sync')
+      .send({})
+      .expect(200);
+
+    assert.equal(response.body.ok, true);
+    assert.equal(response.body.status, 'running');
   } finally {
     await pool.end();
   }

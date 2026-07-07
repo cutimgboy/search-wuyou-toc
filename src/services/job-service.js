@@ -179,14 +179,14 @@ class JobService {
     return map;
   }
 
-  async triggerSync({ hrAccountId, bossAccountId } = {}) {
+  async triggerSync({ hrAccountId, bossAccountId, allowPaused = false } = {}) {
     if (!this.agentService) {
       throw new Error('agent_service_not_configured');
     }
 
     const resolvedBossAccountId = await this.#resolveBossAccountId(bossAccountId ?? hrAccountId);
     if (this.accountSafetyService?.assertEligible) {
-      await this.accountSafetyService.assertEligible({ bossAccountId: resolvedBossAccountId });
+      await this.accountSafetyService.assertEligible({ bossAccountId: resolvedBossAccountId, allowPaused });
     }
     return {
       ok: true,
@@ -334,7 +334,7 @@ class JobService {
       throw new Error('agent_service_not_configured');
     }
     if (this.accountSafetyService?.assertEligible) {
-      await this.accountSafetyService.assertEligible({ bossAccountId });
+      await this.accountSafetyService.assertEligible({ bossAccountId, allowPaused: true });
     }
 
     const lockRunId = this.taskLock

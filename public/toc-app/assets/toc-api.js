@@ -3443,8 +3443,11 @@
           button.disabled = false;
         } catch (error) {
           console.warn('[toc-api] job sync failed', error);
+          const message = error?.publicMessage || error?.payload?.message || '同步失败，请重试';
+          const syncNote = $('#syncNote');
+          if (syncNote) syncNote.innerHTML = `<span class="dot danger"></span>${html(message)}`;
           if (syncLabel) syncLabel.textContent = '从 BOSS 同步';
-          button.textContent = '同步失败，重试';
+          button.textContent = message.length <= 8 ? message : '同步失败，重试';
           setTimeout(() => { button.textContent = oldText; button.disabled = false; }, 1600);
         }
       }, { capture: true });

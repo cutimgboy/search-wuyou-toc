@@ -47,6 +47,31 @@ test('AccountSafetyService opens manual hard gate with sanitized evidence and bl
   }
 });
 
+test('AccountSafetyService can allow manual read actions while auto-run is paused', async () => {
+  const { pool, service } = await createService();
+  try {
+    await pool.query("update boss_accounts set pause_state = 'paused', auth_state = 'active', risk_level = 'normal', view_mode = 'normal' where id = 1");
+
+    await assert.rejects(() => service.assertEligible({ bossAccountId: 1 }), { code: 'account_automation_ineligible' });
+    const allowed = await service.assertEligible({ bossAccountId: 1, allowPaused: true });
+    assert.equal(allowed.pauseBypassed, true);
+    assert.equal(allowed.automationEligible, true);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('AccountSafetyService does not allow paused bypass when login is expired', async () => {
+  const { pool, service } = await createService();
+  try {
+    await pool.query("update boss_accounts set pause_state = 'paused', auth_state = 'login_required', risk_level = 'normal', view_mode = 'normal' where id = 1");
+
+    await assert.rejects(() => service.assertEligible({ bossAccountId: 1, allowPaused: true }), { code: 'account_automation_ineligible' });
+  } finally {
+    await pool.end();
+  }
+});
+
 test('AccountSafetyService treats unknown auth state as login-required instead of eligible', async () => {
   const { pool, service } = await createService();
   try {
