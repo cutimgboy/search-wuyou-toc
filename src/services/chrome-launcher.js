@@ -571,6 +571,20 @@ class ChromeLauncher {
       );
     }
 
+    if (platform === 'darwin') {
+      // 与 win/linux 对齐:窗口被其它应用完全盖住、或落到已断开的外接显示器上时,
+      // macOS 下 Chromium 同样会把被遮挡窗口的渲染器降级到后台(occluded backgrounding),
+      // rAF/定时器被节流,依赖真实渲染与懒加载的寻源流程随之停帧。这三个是跨平台通用的
+      // 进程级行为开关(JS 层探测不到、不改 navigator.webdriver、不触发命令行黄条),
+      // 不增加风控指纹面;macOS 无 Windows 的 NWOD,故不需要 CalculateNativeWinOcclusion。
+      // 有了它们,被动遮挡不再需要靠反复最大化窗口来救,前台最大化可退化为开局一次。
+      args.push(
+        '--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding',
+        '--disable-background-timer-throttling'
+      );
+    }
+
     if (platform === 'linux') {
       // 注意：刻意不再加 --disable-gpu。它会让 WebGL 落到 SwiftShader，
       // 真实用户机几乎都是硬件渲染（ANGLE/Intel/NVIDIA），SwiftShader 是

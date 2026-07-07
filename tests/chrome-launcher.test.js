@@ -192,6 +192,26 @@ test('ChromeLauncher starts macOS desktop Chrome maximized without fixed window 
   }
 });
 
+test('ChromeLauncher gives macOS the same anti-backgrounding flags as win/linux (occluded windows keep painting)', () => {
+  const originalPlatform = os.platform;
+  try {
+    os.platform = () => 'darwin';
+    const launcher = new ChromeLauncher({
+      cdpEndpoint: 'http://127.0.0.1:9223',
+      chromePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+    });
+    const args = launcher._buildLaunchArgs();
+
+    assert.ok(args.includes('--disable-backgrounding-occluded-windows'));
+    assert.ok(args.includes('--disable-renderer-backgrounding'));
+    assert.ok(args.includes('--disable-background-timer-throttling'));
+    // NWOD 是 Windows 专有,macOS 不应携带该特性开关。
+    assert.equal(args.includes('--disable-features=CalculateNativeWinOcclusion'), false);
+  } finally {
+    os.platform = originalPlatform;
+  }
+});
+
 test('ChromeLauncher keeps Linux container stability flags', () => {
   const originalPlatform = os.platform;
   try {
