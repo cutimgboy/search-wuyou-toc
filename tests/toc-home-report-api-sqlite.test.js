@@ -36,7 +36,7 @@ async function createHomeApp({ cdpOk = true, clock = NOON } = {}) {
   const plan = new PlanService({ pool });
   const runtimeState = new RuntimeStateService({ pool });
   // clock 同注入:全文件把 DAY 当「今天」;不注入则真实机器日≠DAY,
-  // report-stats 走历史日字段收敛(target/waiting/redDot→null)使既有断言破
+  // report-stats 走历史日字段收敛(target 仅快照可用、waiting/redDot→null)使既有断言破
   const candidates = new CandidateService({ pool, planService: plan, clock });
   const repository = new TocAutomationRepository({ pool });
   const cdpFetch = makeCdpStub({ ok: cdpOk });

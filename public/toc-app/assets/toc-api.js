@@ -877,8 +877,8 @@
     }
   }
 
-  // 历史回放:该日 report-stats 单拍(后端历史日已强制 target/waiting/redDot=null,宁缺毋假,
-  // 前端无假可显)。同一 viewDate 只拉一次;失败清缓存键允许下次重试;切日在 setHomeViewDate 重置。
+  // 历史回放:该日 report-stats 单拍(历史日仅消费流水与 plan_slot_runs.snapshot 冻结目标,
+  // waiting/redDot 仍强制宁缺毋假)。同一 viewDate 只拉一次;失败清缓存键允许下次重试;切日在 setHomeViewDate 重置。
   async function homeFetchViewStats(token) {
     const vd = homeViewDate;
     if (!vd || homeViewStatsFetchedFor === vd) return;
@@ -1099,16 +1099,18 @@
 
   /* 活动环(参考稿三环几何 viewBox 220,r84/60/36 不改):纯展示派生只画弧。
      中环(r60,查看详情权益)只在 BOSS 官方权益快照存在时展示;未同步时不上假分母。
-     历史回放态:外环=灰整环(已收官),中环/内环不画弧——官方权益快照是「现在」的值、
-     cap 无按日留痕,历史日画弧=假完成度(宁缺毋假);轨道保留撑住构图。 */
+     历史回放态:外环=100%(已收官);中环读取该日 boss_recruit_snapshots.view.total;
+     内环使用该日 plan_slot_runs.snapshot/权益快照冻结 target 画打招呼进度,没有冻结目标则只显示数字不画假弧。 */
   function paintRings() {
     const host = $('#activityRings');
     if (!host || !HOME) return;
     const rings = homeViewDate
       ? [
-        { r: 84, ratio: 1, c0: '#c9ced8', c1: '#dfe3ea' },
-        { r: 60, ratio: 0, c0: '#c9ced8', c1: '#dfe3ea' },
-        { r: 36, ratio: 0, c0: '#c9ced8', c1: '#dfe3ea' }
+        { r: 84, ratio: HOME.ring.time, c0: '#423eec', c1: '#6f6cf2' },
+        ...(HOME.ring.detail == null
+          ? [{ r: 60, ratio: 0, c0: '#c9ced8', c1: '#dfe3ea' }]
+          : [{ r: 60, ratio: HOME.ring.detail, c0: '#e8a900', c1: '#f5c542' }]),
+        { r: 36, ratio: HOME.ring.greet, c0: '#29bb54', c1: '#5dd07f' }
       ]
       : [
         { r: 84, ratio: HOME.ring.time, c0: '#423eec', c1: '#6f6cf2' },
@@ -1171,47 +1173,53 @@
      全部基于账本口径 usedLedger —— 与控停同源,低置信日也能真实打满(D1/D9)。 */
   function renderQuota() {
     const quota = HOME?.quota;
-    if (!quota) return; // 未取到/取数失败:保持「—」与默认安抚文案,不上假数据(D10)
-    const used = Math.max(0, Number(quota.used) || 0);
-    const cap = Math.max(0, Number(quota.cap) || 0);
+    const hist = Boolean(homeViewDate);
+    const viewStats = hist ? HOME?.viewStats : HOME?.stats;
+    if (!quota && !viewStats) return; // 未取到/取数失败:保持「—」与默认安抚文案,不上假数据(D10)
+    const used = Math.max(0, Number(quota?.used) || 0);
+    const cap = Math.max(0, Number(quota?.cap) || 0);
     const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 0;
+    const viewUsed = hist ? Math.max(0, Number(viewStats?.usedLedger) || 0) : used;
+    const viewCap = hist ? (viewStats?.target != null ? Math.max(0, Number(viewStats.target) || 0) : 0) : cap;
+    const viewPct = viewCap > 0 ? Math.min(100, Math.round((viewUsed / viewCap) * 100)) : 0;
     const officialTarget = HOME?.stats?.targetSource === 'boss';
-    setText('#quotaLabelText', homeViewDate ? '该日打招呼' : '自动打招呼');
+    setText('#quotaLabelText', hist ? '该日打招呼' : '自动打招呼');
     setText('#wpQuotaSourceTag', officialTarget ? 'BOSS 官方总量 · 低频同步' : '计划目标 · 待同步');
     setText('#liveQuotaCapLabel', officialTarget ? 'BOSS 官方总量' : '计划目标');
     const ringGreetVal = $('#ringGreetVal');
     if (ringGreetVal) {
-      if (homeViewDate) {
-        // 历史态:只显该日分子(viewStats.usedLedger 账本口径),不画弧不显分母——
-        // cap 无按日留痕,现编分母会冤枉「说好30只打21」(后端历史日 target 已强制 null);
-        // liveModal foot/安全行不走此分支,继续吃今天的 used/cap(L2 钉今天)。
-        const vs = HOME?.viewStats;
-        ringGreetVal.innerHTML = vs ? String(Math.max(0, Number(vs.usedLedger) || 0)) : '—';
+      if (hist) {
+        // 历史态:分子读该日 viewStats.usedLedger;分母只读该日 slot_run 冻结 target,
+        // 没有冻结目标时只显绝对数,不画假完成度;liveModal foot/安全行继续吃今天 quota(L2 钉今天)。
+        ringGreetVal.innerHTML = viewStats
+          ? (viewCap > 0 ? `${viewPct}%<span class="denom">${viewUsed}/${viewCap}</span>` : String(viewUsed))
+          : '—';
       } else {
         ringGreetVal.innerHTML = cap > 0
           ? `${pct}%<span class="denom">${used}/${cap}</span>`
           : `${used}<span class="denom">今日无打招呼目标</span>`;
       }
     }
-    if ($('#liveQuotaUsed')) $('#liveQuotaUsed').textContent = String(used);
-    if ($('#liveQuotaCap')) $('#liveQuotaCap').textContent = cap > 0 ? String(cap) : '—';
+    if (quota && $('#liveQuotaUsed')) $('#liveQuotaUsed').textContent = String(used);
+    if (quota && $('#liveQuotaCap')) $('#liveQuotaCap').textContent = cap > 0 ? String(cap) : '—';
     const block = $('#quotaBlock');
     if (block) {
-      if (homeViewDate) {
-        const vs = HOME?.viewStats;
-        block.setAttribute('aria-valuenow', String(vs ? Math.max(0, Number(vs.usedLedger) || 0) : 0));
-        block.removeAttribute('aria-valuemax');
+      if (hist) {
+        block.setAttribute('aria-valuenow', String(viewStats ? viewUsed : 0));
+        if (viewStats && viewCap > 0) block.setAttribute('aria-valuemax', String(viewCap));
+        else block.removeAttribute('aria-valuemax');
       } else {
         block.setAttribute('aria-valuenow', String(used));
         block.setAttribute('aria-valuemax', String(cap));
       }
     }
+    if (HOME) HOME.ring.greet = viewCap > 0 ? Math.min(1, viewUsed / viewCap) : 0;
+    paintRings();
+    if (!quota) return;
     const full = cap > 0 && used >= cap;
     const warn = cap > 0 && !full && pct > 80;
     const mood = $('#liveQuotaMood');
     if (mood) mood.textContent = full ? '今天已用满' : warn ? '接近上限' : '节奏正常';
-    HOME.ring.greet = cap > 0 ? Math.min(1, used / cap) : 0;
-    paintRings();
     // 安全行:定性语气随阈值切换(不复述数字);warn/full 给「查看计划」出路
     const safetyBar = $('#safetyBar');
     const safetyText = $('#safetyText');
@@ -1248,15 +1256,20 @@
      used≈0 被冻结全天,与打招呼环的本地实时分子同屏必然撞脸(真机实证 0/100 vs 50/50)。
      故 used 不再作任何展示消费,分子一律用本地今日 detailRead 流水(30s 刷新)。 */
   function homeOfficialViewQuota() {
+    if (homeViewDate) {
+      const stats = homeViewStats();
+      const total = Number(stats?.viewTarget);
+      if (!Number.isFinite(total) || total <= 0) return null;
+      return { total: Math.floor(total), source: stats?.viewTargetSource || 'snapshot' };
+    }
     const view = HOME?.bossRights?.quotas?.view || {};
     const total = Number(view.total);
     if (!Number.isFinite(total) || total <= 0) return null;
-    return { total: Math.floor(total) };
+    return { total: Math.floor(total), source: 'boss' };
   }
 
   function renderOfficialViewQuota() {
-    // 历史态强制隐藏:官方权益快照是「现在」的值,冒充历史日=假数据(对抗评审裁决,宁缺毋假)
-    const quota = homeViewDate ? null : homeOfficialViewQuota();
+    const quota = homeOfficialViewQuota();
     const block = $('#detailQuotaBlock');
     const val = $('#ringDetailVal');
     if (!quota) {
@@ -1265,9 +1278,10 @@
       paintRings();
       return;
     }
-    // 与打招呼环同构:分子=本地实时流水(约,仅主搜滚读成功计入 → 低估安全,不会误报用满),
-    // 分母=官方每日总量;stats 未就绪显「—」不上假数据(D10)
-    const detailRead = HOME?.stats ? Math.max(0, Number(HOME.stats.detailRead) || 0) : null;
+    // 与打招呼环同构:分子=本地流水(约,仅主搜滚读成功计入 → 低估安全,不会误报用满),
+    // 分母=官方每日总量;今天读最新权益,历史读该日 boss_recruit_snapshots 快照(D10)
+    const stats = homeViewStats();
+    const detailRead = stats ? Math.max(0, Number(stats.detailRead) || 0) : null;
     const pct = detailRead == null ? 0 : Math.min(100, Math.round((detailRead / quota.total) * 100));
     if (block) {
       block.hidden = false;
@@ -1312,17 +1326,16 @@
       }).join('');
     }
 
-    // 4 指标卡。今天:mmDetail 优先 BOSS 官方查看权益 used/total,无快照回退本地 detailRead;
+    // 4 指标卡。mmDetail 分子=本地 detailRead,分母=官方查看权益 total(今天读最新权益、历史读当日快照),无快照回退本地 detailRead;
     // mmRechat 已读/未读 sub ❌ 不渲染(P2 readStatus 落库后再开)。
-    // 历史(对抗评审裁决 historyMode):mmDetail 回退本地流水口径(官方快照是「现在」,冒充当日=假数据);
-    // mmRedDot 整卡换「候选人消息·当日回复我」(红点源是可变快照,重观测即漂移,历史值单调衰减不可信,
+    // 历史(对抗评审裁决 historyMode):mmRedDot 整卡换「候选人消息·当日回复我」(红点源是可变快照,重观测即漂移,历史值单调衰减不可信,
     // 后端历史日 redDot 已=null;responded 是 A1 流水口径,2×2 网格不塌且对账真有用)。
     const quotaUsed = hist
       ? (stats ? Number(stats.usedLedger || 0) : null)   // 历史:该日账本分子(发送/详情同日口径)
       : (HOME?.quota ? Number(HOME.quota.used) : null);  // 今天:跨源只读 QUOTA(mmDetail 发送/详情)
     const cardsRead = Number(stats?.cardsRead || 0);
     const detailRead = Number(stats?.detailRead || 0);
-    const viewQuota = hist ? null : homeOfficialViewQuota();
+    const viewQuota = homeOfficialViewQuota();
     const redDot = Number(stats?.redDot || 0);
     const responded = Number(stats?.responded || 0);
     const rechatSent = Number(stats?.rechatSent || 0);
@@ -1331,8 +1344,9 @@
         build: () => approx(cardsRead), zeroVal: '0',
         subOk: () => `进详情 ${approx(detailRead)} · 详情率 ${pctOf(detailRead, cardsRead)}`,
         subZero: '当天没有浏览记录' },
-      { card: '#mmDetail', val: '#mmDetailVal', sub: '#mmDetailSub', label: '详情查看', zero: !detailRead,
-        build: () => approx(detailRead), zeroVal: '0',
+      { card: '#mmDetail', val: '#mmDetailVal', sub: '#mmDetailSub', label: '详情权益', zero: !detailRead,
+        build: () => viewQuota ? `${approx(detailRead)}<span class="denom">/${viewQuota.total}</span>` : approx(detailRead),
+        zeroVal: viewQuota ? `0<span class="denom">/${viewQuota.total}</span>` : '0',
         subOk: () => `本地流水口径 · 发送/详情 ${quotaUsed == null ? '—' : pctOf(quotaUsed, detailRead)}`,
         subZero: '当天没有详情查看' },
       { card: '#mmRedDot', val: '#mmRedDotVal', sub: '#mmRedDotSub', label: '候选人消息', zero: !responded,
@@ -1400,8 +1414,8 @@
     // 历史态:外环口径=本地时钟对「今日」窗口,历史日无意义 → 「已收官」+灰整环(paintRings 分支);
     // waiting=「此刻」快照语义(历史日后端已 null)→ 隐藏;60s workline 轮询 tick 到这里也即刻返回
     if (homeViewDate) {
-      if (val) val.textContent = '已收官';
-      HOME.ring.time = 0;
+      if (val) val.innerHTML = '100%<span class="denom">已收官</span>';
+      HOME.ring.time = 1;
       paintRings();
       const wlHist = $('#waitingLine');
       if (wlHist) wlHist.hidden = true;

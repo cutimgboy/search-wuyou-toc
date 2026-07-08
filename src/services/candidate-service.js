@@ -7,7 +7,7 @@ const {
 const { TocAutomationRepository } = require('./toc-automation/repository');
 const { PlanService } = require('./plan-service');
 const { computeGreetTargetForDow, LEAD_PEOPLE_CTE } = require('./home-report-service');
-const { getLatestBossChatQuotaTotal } = require('./boss-rights-service');
+const { getLatestBossChatQuotaTotal, MIN_PLAUSIBLE_CHAT_TOTAL } = require('./boss-rights-service');
 
 const LAST_ACTIVITY_SQL_EXPR = `case
   when jc.last_inbound_at is not null
@@ -57,13 +57,14 @@ class CandidateService {
 
   async #getDailyReportStatsSqlite({ date, bossAccountId }) {
     // 历史日(date≠服务端今天)接口层强制「宁缺毋假」(对抗评审裁决 historyMode,不依赖前端自觉):
-    //   target/targetSource=null —— plan cap 无按日留痕,现编分母会冤枉「说好30只打21」;
+    //   target/targetSource 只在当日 boss_recruit_snapshots 或 plan_slot_runs.snapshot 有冻结目标时返回;
+    //   没有冻结快照仍为 null,不拿当前计划现编历史分母;
     //   waiting=null —— unread_count 每 geek 最新快照,纯「此刻」语义,昨天的排队数在库中不存在;
     //   redDot 三字段=null —— candidate_sightings.updated_at upsert 无条件覆写,重观测即把行搬走,
     //   历史值单调衰减不可信,「约」盖不住方向性错误(前端历史态整卡换 responded 流水口径)。
     // 今天路径:查询集与响应形状零变化。
     const isToday = date === formatLocalDate(this.clock());
-    const [baseResult, bucketResult, redDotResult, waitingResult, usedLedger, plan, bossChatTotal] = await Promise.all([
+    const [baseResult, bucketResult, redDotResult, waitingResult, usedLedger, plan, bossChatTotal, historicalSnapshotTarget, rightsSnapshot] = await Promise.all([
       this.pool.query(
         `
         select
@@ -211,11 +212,17 @@ class CandidateService {
       // 账本口径分子(cap/安全行/done 判定专用;与控停账本同源,含低置信)
       this.repository.ledgerGreetCountForAccount(bossAccountId, date),
       !isToday ? null : this.planService.getPlanByBossAccountId(bossAccountId),
-      !isToday ? null : getLatestBossChatQuotaTotal(this.pool, bossAccountId)
+      !isToday ? null : getLatestBossChatQuotaTotal(this.pool, bossAccountId),
+      isToday ? null : this.#getHistoricalSnapshotTarget({ date, bossAccountId }),
+      this.#getBossRightsSnapshotForDate({ date, bossAccountId })
     ]);
 
-    const target = isToday ? (bossChatTotal || computeGreetTargetForDow(plan, dowOfDateString(date))) : null;
-    const targetSource = isToday ? (bossChatTotal ? 'boss' : 'plan') : null;
+    const historicalBossChatTotal = !isToday ? rightsSnapshot?.chatTotal || null : null;
+    const target = isToday
+      ? (bossChatTotal || computeGreetTargetForDow(plan, dowOfDateString(date)))
+      : (historicalBossChatTotal || historicalSnapshotTarget);
+    const targetSource = isToday ? (bossChatTotal ? 'boss' : 'plan')
+      : (historicalBossChatTotal ? 'boss_snapshot' : (historicalSnapshotTarget == null ? null : 'snapshot'));
 
     return normalizeDailyReportStatsRow(date, {
       ...(baseResult.rows[0] || {}),
@@ -224,8 +231,56 @@ class CandidateService {
       ...(isToday ? (waitingResult.rows[0] || {}) : { waiting: null }),
       used_ledger: usedLedger,
       target,
-      target_source: targetSource
+      target_source: targetSource,
+      view_target: rightsSnapshot?.viewTotal ?? null,
+      view_target_source: rightsSnapshot?.viewTotal ? 'boss_snapshot' : null,
+      view_snapshot_at: rightsSnapshot?.scrapedAt || null
     });
+  }
+
+  async #getHistoricalSnapshotTarget({ date, bossAccountId }) {
+    const result = await this.pool.query(
+      `select psr.slot_id, psr.id, psr.snapshot
+         from plan_slot_runs psr
+         join recruitment_plans rp on rp.id = psr.plan_id
+        where rp.boss_account_id = $1
+          and psr.run_date = date($2)
+        order by psr.slot_id asc, psr.id desc`,
+      [bossAccountId, date]
+    );
+    const latestBySlot = new Map();
+    for (const row of result.rows || []) {
+      const slotId = Number(row.slot_id);
+      if (!Number.isInteger(slotId) || latestBySlot.has(slotId)) continue;
+      latestBySlot.set(slotId, row.snapshot);
+    }
+    let total = 0;
+    let found = false;
+    for (const raw of latestBySlot.values()) {
+      const target = snapshotTargetCount(raw);
+      if (target == null) continue;
+      total += target;
+      found = true;
+    }
+    return found ? total : null;
+  }
+
+  async #getBossRightsSnapshotForDate({ date, bossAccountId }) {
+    const result = await this.pool.query(
+      `select quotas, scraped_at
+         from boss_recruit_snapshots
+        where boss_account_id = $1
+          and snapshot_date = date($2)
+        order by scraped_at desc, id desc
+        limit 1`,
+      [bossAccountId, date]
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    const quotas = safeJson(row.quotas, {});
+    const chatTotal = quotaTotal(quotas?.chat?.total, MIN_PLAUSIBLE_CHAT_TOTAL);
+    const viewTotal = quotaTotal(quotas?.view?.total, 1);
+    return { chatTotal, viewTotal, scrapedAt: row.scraped_at || null };
   }
 
   async getCandidateDetail(candidateId, { bossAccountId, hrAccountId } = {}) {
@@ -738,6 +793,41 @@ function normalizeDateOnly(value) {
   return formatLocalDate(d);
 }
 
+function safeJson(value, fallback = {}) {
+  if (!value) return fallback;
+  if (typeof value === 'object') return value;
+  try { return JSON.parse(value); } catch (_) { return fallback; }
+}
+
+function finiteNonNegativeInteger(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.floor(n);
+}
+
+function snapshotTargetCount(rawSnapshot) {
+  const snapshot = safeJson(rawSnapshot, {});
+  const jobs = Array.isArray(snapshot.jobs) ? snapshot.jobs : [];
+  if (jobs.length) {
+    let total = 0;
+    let found = false;
+    for (const job of jobs) {
+      const target = finiteNonNegativeInteger(job?.targetCount);
+      if (target == null) continue;
+      total += target;
+      found = true;
+    }
+    if (found) return total;
+  }
+  return finiteNonNegativeInteger(snapshot.targetCount);
+}
+
+function quotaTotal(value, minInclusive) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < Number(minInclusive || 1)) return null;
+  return Math.floor(n);
+}
+
 function formatLocalDate(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
@@ -750,7 +840,7 @@ function dowOfDateString(dateStr) {
 
 // 首页工作台契约 A1:既有 5 字段形状不破坏(旧页兼容),新增字段全部平铺在 stats 内。
 // usedLedger=账本口径分子(cap/安全行/done 判定专用);带「约」的近似字段由前端 approx() 标注。
-// 显式 null 保留(历史日字段收敛:target/targetSource/waiting/redDot 系,前端以 null 判「不可用」而非 0)。
+// 显式 null 保留(历史日无冻结 target、waiting/redDot 等不可用字段,前端以 null 判「不可用」而非 0)。
 function nullableCount(...values) {
   for (const v of values) {
     if (v === null) return null;
@@ -782,6 +872,9 @@ function normalizeDailyReportStatsRow(date, row) {
     redDotCand: nullableCount(row.red_dot_cand, row.redDotCand),
     rechatSent: Number(row.rechat_sent || row.rechatSent || 0),
     waiting: nullableCount(row.waiting),
+    viewTarget: nullableCount(row.view_target ?? row.viewTarget ?? null),
+    viewTargetSource: row.view_target_source === null ? null : (row.view_target_source || row.viewTargetSource || null),
+    viewSnapshotAt: row.view_snapshot_at || row.viewSnapshotAt || null,
     generatedAt: new Date().toISOString()
   };
 }

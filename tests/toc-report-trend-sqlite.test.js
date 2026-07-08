@@ -2,7 +2,7 @@
 //   GET /api/toc/report-trend?days=N(钳制 1..14;rows 含零行;earliestDate=最早流水日)
 // 一致性红线(本产品最大信任伤疤=「数对不上」的防复发闸):
 //   任意日 trend.rows[D].usedLedger/greeted/leads/replies === 该日 report-stats 同名口径字段;
-// 历史日收敛:date≠服务端今天 → target/targetSource/waiting/redDot 系=null(接口层强制宁缺毋假)。
+// 历史日收敛:date≠服务端今天 → target 只读 plan_slot_runs.snapshot 冻结值;waiting/redDot 系=null。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const request = require('supertest');
@@ -295,15 +295,56 @@ test('GET /api/toc/report-byjob-range:账本守恒/cohort 转化/钳制/隔离/�
   }
 });
 
-test('report-stats 历史日字段收敛:target/targetSource/waiting/redDot 系=null,今天路径不变', async () => {
+test('report-stats 历史日字段收敛:target 读冻结 slot 快照,waiting/redDot 系=null,今天路径不变', async () => {
   const { app, pool } = await createTrendApp();
   try {
     await seedTrendFixture(pool);
 
-    // 历史日(≠clock 今天):分母与快照口径字段一律 null(接口层强制,不依赖前端自觉)
+    // 无 slot_run 快照的历史日:不拿当前计划现编分母。
+    const noSnapshot = (await request(app).get(`/api/toc/report-stats?date=${D_13}`).expect(200)).body.stats;
+    assert.equal(noSnapshot.target, null);
+    assert.equal(noSnapshot.targetSource, null);
+
+    // 有 slot_run 快照的历史日:用当日冻结 targetCount,同一 slot 多行只取最新,多 slot 求和。
+    const planRow = (await pool.query(
+      "insert into recruitment_plans (boss_account_id, status) values (1, 'active') returning id"
+    )).rows[0];
+    const slotA = (await pool.query(
+      `insert into plan_slots (plan_id, slot_type, start_minute, end_minute, applicable_days)
+       values ($1, 'greeting', 540, 600, $2) returning id`,
+      [planRow.id, JSON.stringify([true, true, true, true, true, true, true])]
+    )).rows[0];
+    const slotB = (await pool.query(
+      `insert into plan_slots (plan_id, slot_type, start_minute, end_minute, applicable_days)
+       values ($1, 'greeting', 660, 720, $2) returning id`,
+      [planRow.id, JSON.stringify([true, true, true, true, true, true, true])]
+    )).rows[0];
+    await pool.query(
+      `insert into plan_slot_runs (slot_id, plan_id, run_date, status, snapshot, started_at)
+       values ($1, $2, $3, 'completed', $4, $5)`,
+      [slotA.id, planRow.id, D_1, JSON.stringify({ jobs: [{ targetCount: 99 }] }), `${D_1} 01:00:00`]
+    );
+    await pool.query(
+      `insert into plan_slot_runs (slot_id, plan_id, run_date, status, snapshot, started_at)
+       values ($1, $2, $3, 'completed', $4, $5)`,
+      [slotA.id, planRow.id, D_1, JSON.stringify({ jobs: [{ targetCount: 3 }, { targetCount: 4 }] }), `${D_1} 02:00:00`]
+    );
+    await pool.query(
+      `insert into plan_slot_runs (slot_id, plan_id, run_date, status, snapshot, started_at)
+       values ($1, $2, $3, 'completed', $4, $5)`,
+      [slotB.id, planRow.id, D_1, JSON.stringify({ targetCount: 5 }), `${D_1} 03:00:00`]
+    );
+    await pool.query(
+      `insert into boss_recruit_snapshots (boss_account_id, snapshot_date, metrics, quotas, scraped_at)
+       values (1, $1, $2, $3, $4)`,
+      [D_1, { source: 'test' }, { view: { total: 100, used: 17 } }, `${D_1} 04:00:00`]
+    );
+
     const hist = (await request(app).get(`/api/toc/report-stats?date=${D_1}`).expect(200)).body.stats;
-    assert.equal(hist.target, null);
-    assert.equal(hist.targetSource, null);
+    assert.equal(hist.target, 12);
+    assert.equal(hist.targetSource, 'snapshot');
+    assert.equal(hist.viewTarget, 100);
+    assert.equal(hist.viewTargetSource, 'boss_snapshot');
     assert.equal(hist.waiting, null);
     assert.equal(hist.redDot, null);
     assert.equal(hist.redDotMine, null);

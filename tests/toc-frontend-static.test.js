@@ -1230,8 +1230,9 @@ test('TOC home workbench keeps the contract B3 render disciplines', () => {
   assert.ok(homeSection.includes('function homeOfficialViewQuota'));
   assert.ok(homeSection.includes('#ringDetailVal'));
   assert.ok(homeSection.includes('#mmDetail'));
-  // 详情位分子=本地实时流水(带约),官方快照只供分母(used 是抓取时点值,禁止再消费——真机 0/100 撞脸教训)
+  // 详情位分子=本地流水(带约),官方快照只供分母(used 是抓取时点值,禁止再消费——真机 0/100 撞脸教训)
   assert.ok(homeSection.includes('<span class="denom">/${viewQuota.total}</span>'));
+  assert.ok(homeSection.includes('Number(stats?.viewTarget)'));
   assert.ok(!homeSection.includes('viewQuota.used'));
 
   // #fresh 只认后端 generatedAt,失败保持 hidden 不显示假时间
@@ -1262,10 +1263,15 @@ test('TOC home date scope + trend strip follow the adversarial review verdict', 
   // trend:首页仍进页一拍(earliestDate=日期下界四消费者 + 停摆条),不进轮询注册表
   assert.ok(homeSection.includes("api('/api/toc/report-trend?days=14')"));
   assert.ok(!homeSection.includes("registerHomePoll('trend'"));
-  // 历史态假分母/快照封口:官方查看权益隐藏、内环不显分母(aria-valuemax 摘除)、外环「已收官」
-  assert.ok(homeSection.includes('homeViewDate ? null : homeOfficialViewQuota()'));
+  // 历史态快照封口:查看权益分母读当日 viewTarget,无冻结目标时摘 aria-valuemax、外环显示 100%「已收官」;
+  // 有冻结 target 时内环必须继续消费 HOME.ring.greet,不能整环灰掉。
+  assert.ok(!homeSection.includes('homeViewDate ? null : homeOfficialViewQuota()'));
+  assert.ok(homeSection.includes('const viewCap = hist ? (viewStats?.target != null'));
   assert.ok(homeSection.includes("block.removeAttribute('aria-valuemax')"));
-  assert.ok(homeSection.includes('已收官'));
+  assert.ok(homeSection.includes("val.innerHTML = '100%<span class=\"denom\">已收官</span>'"));
+  assert.ok(homeSection.includes('HOME.ring.time = 1'));
+  assert.ok(homeSection.includes('{ r: 84, ratio: HOME.ring.time'));
+  assert.ok(homeSection.includes('{ r: 36, ratio: HOME.ring.greet'));
   // 控制面零改动:renderRun/deriveAgentState 不读 viewDate(控制与观察分离)
   const runSection = homeSection.slice(homeSection.indexOf('function deriveAgentState'), homeSection.indexOf('function renderExpiredBanner'));
   assert.ok(!runSection.includes('homeViewDate'));
