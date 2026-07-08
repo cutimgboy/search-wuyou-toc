@@ -1449,7 +1449,7 @@
   }
 
   /* renderAgentTimeline:事件流版(重写,替代原型种子随机 mock)。
-     6 色 = 后端 5 事件类 + 前端派生 idle(契约 D3;replied/unreplied 合并 rechat,
+     7 色 = 后端 6 事件类 + 前端派生 idle(契约 D3;自动回复 reply 与主动复聊 rechat 分流,
      rpSelf/rpCand 合并 inbound)。行 = 今日工作窗口小时 ∪ 有事件小时。
      诚实注记:聊天消息时间为同步时刻推算,停摆后补 drain 会整批落在同步那一小时;
      真实事件流稀疏、断续、成簇,与参考稿连续甘特观感不同(feasibility §5)。
@@ -1458,10 +1458,12 @@
     { key: 'card_read', label: '列表浏览', color: '#1f7a3d' },
     { key: 'detail_read', label: '看详情', color: '#62c37e' },
     { key: 'greet', label: '打招呼', color: '#3e63dd' },
-    { key: 'rechat', label: '复聊', color: '#7fb8e8' },
     { key: 'inbound', label: '候选人来信', color: '#e5484d' },
+    { key: 'reply', label: '自动回复', color: '#8b5cf6' },
+    { key: 'rechat', label: '复聊', color: '#7fb8e8' },
     { key: 'idle', label: '空闲', color: '#e4e7ee' }
   ];
+  const HOME_ACTIVE_EV_TYPES = HOME_EV_TYPES.filter((t) => t.key !== 'idle');
   function renderAgentTimeline() {
     const legend = $('#agentLegend');
     const rows = $('#agentRows');
@@ -1496,7 +1498,7 @@
     }
     const width = rows.clientWidth || rows.getBoundingClientRect().width || 0;
     const CAP = Math.max(24, Math.floor(((width || 880) - 40 - 8) / 7));
-    const totalOf = (counts) => HOME_EV_TYPES.slice(0, 5).reduce((s, t) => s + Number(counts?.[t.key] || 0), 0);
+    const totalOf = (counts) => HOME_ACTIVE_EV_TYPES.reduce((s, t) => s + Number(counts?.[t.key] || 0), 0);
     const maxTotal = Math.max(1, ...hours.map((h) => totalOf(hourCounts.get(h))));
     rows.innerHTML = hours.map((h) => {
       const counts = hourCounts.get(h) || {};
@@ -1506,7 +1508,7 @@
       if (total > 0) {
         // 该小时事件量相对全天峰值小时按比例填充;类型内按最大余数法分格(连续色段)
         filled = Math.min(CAP, Math.max(1, Math.round((total / maxTotal) * CAP)));
-        const types = HOME_EV_TYPES.slice(0, 5);
+        const types = HOME_ACTIVE_EV_TYPES;
         const exact = types.map((t) => (Number(counts[t.key] || 0) / total) * filled);
         const cells = exact.map(Math.floor);
         let rest = filled - cells.reduce((s, n) => s + n, 0);
@@ -1519,7 +1521,7 @@
           for (let k = 0; k < cells[i]; k += 1) ticks += `<i style="background:${t.color}"></i>`;
         });
       }
-      const idleColor = HOME_EV_TYPES[5].color;
+      const idleColor = HOME_EV_TYPES.find((t) => t.key === 'idle')?.color || '#e4e7ee';
       for (let k = filled; k < CAP; k += 1) ticks += `<i style="background:${idleColor}"></i>`;
       return `<div class="tlg-row"><span class="tlg-hour">${h}:00</span><span class="tlg-ticks">${ticks}</span></div>`;
     }).join('');

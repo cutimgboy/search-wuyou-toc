@@ -6,7 +6,7 @@ const {
 } = require('./toc-automation/helpers');
 const { TocAutomationRepository } = require('./toc-automation/repository');
 const { PlanService } = require('./plan-service');
-const { computeGreetTargetForDow, LEAD_PEOPLE_CTE } = require('./home-report-service');
+const { computeGreetTargetForDow, LEAD_PEOPLE_CTE, sqliteAutoOutboundRunIdExpr } = require('./home-report-service');
 const { getLatestBossChatQuotaTotal, MIN_PLAUSIBLE_CHAT_TOTAL } = require('./boss-rights-service');
 
 const LAST_ACTIVITY_SQL_EXPR = `case
@@ -140,12 +140,16 @@ class CandidateService {
            where e.event_type = 'resume_detail_read'
              and r.boss_account_id = $2
              and ${sqliteShanghaiDateExpr('e.occurred_at')} = date($1)) as detail_read,
-          -- ⚠️约:今日自动复聊触达人数(auto:%:outbound:% 标记解析,caption 消息
-          -- 的标记是 auto:%:caption:% 天然不命中;字符串标记脆,P2 一等埋点前带约)
+          -- ⚠️约:今日主动复聊触达人数。只统计 mode='rechat' 的自动 outbound;
+          -- inbox_drain/followup 的自动回复不再混入复聊。caption 消息(auto:%:caption:%)天然不命中。
           (select count(distinct jc.person_id)
            from candidate_messages cm
            join job_candidates jc on jc.id = cm.job_candidate_id
            join jobs j on j.id = jc.job_id
+           join sourcing_runs mr
+             on mr.id = ${sqliteAutoOutboundRunIdExpr('cm.boss_message_id')}
+            and mr.mode = 'rechat'
+            and mr.boss_account_id = $2
            where cm.direction = 'outbound'
              and cm.boss_message_id like 'auto:%:outbound:%'
              and j.boss_account_id = $2

@@ -1205,9 +1205,9 @@ test('TOC home workbench keeps the contract B3 render disciplines', () => {
   assert.ok(ringsSection.includes('r: 36'));
   assert.ok(ringsSection.includes('HOME.ring.detail == null ? []'));
 
-  // D3:时间线 6 色版(5 事件类 + 前端派生 idle),无 replied/unreplied/rpSelf/rpCand
+  // D3:时间线 7 色版(6 事件类 + 前端派生 idle),自动回复 reply 与主动复聊 rechat 分流
   const evSection = homeSection.slice(homeSection.indexOf('const HOME_EV_TYPES'), homeSection.indexOf('function renderAgentTimeline'));
-  for (const key of ['card_read', 'detail_read', 'greet', 'rechat', 'inbound', 'idle']) {
+  for (const key of ['card_read', 'detail_read', 'greet', 'inbound', 'reply', 'rechat', 'idle']) {
     assert.ok(evSection.includes(`'${key}'`), `timeline 缺事件类 ${key}`);
   }
   assert.ok(!evSection.includes('replied'));

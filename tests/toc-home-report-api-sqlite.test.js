@@ -109,11 +109,11 @@ async function seedAttachment(pool, { jcId, downloadedAt }) {
   );
 }
 
-async function seedRun(pool, { account = 1, key, status = 'completed' }) {
+async function seedRun(pool, { account = 1, key, status = 'completed', mode = 'source' }) {
   const r = await pool.query(
     `insert into sourcing_runs (run_key, boss_account_id, mode, status)
-     values ($1, $2, 'source', $3) returning id`,
-    [key, account, status]
+     values ($1, $2, $3, $4) returning id`,
+    [key, account, mode, status]
   );
   return Number(r.rows[0].id);
 }
@@ -152,9 +152,9 @@ async function seedAccount2(pool) {
 //   needsFollowup=3(今日被 greet 的 jc1A/jc2A/jc5B 未进回复态;jc3B 已 responded 剔除)
 //   phones=1,wechats=2,resumes=1,newCandidates=5
 //   redDot=4(g2/g3/g5/gx),mine=1(g2:search),cand=1(g3:inbound);g5 多岗口径冲突、gx 无人 → 只计总数
-//   rechatSent=1(auto:%:outbound:%;caption/人工 outbound 不计)
+//   rechatSent=1(mode='rechat' 的 auto:%:outbound:%;followup/caption/人工 outbound 不计)
 //   waiting=1(g3 最新快照 unread=3;g6w 最新快照 unread=0 不算)
-//   timeline hours:9(card 1)/10(detail 1+greet 3)/12(detail 4+greet 1)/13(inbound 1)/14(rechat 1)
+//   timeline hours:9(card 1)/10(detail 1+greet 3)/12(detail 4+greet 1)/13(inbound 1)/14(reply 1+rechat 1)
 async function seedReportFixture(pool) {
   const jobA = await seedJob(pool, { key: 'job-a', name: '销售总监' });
   const jobB = await seedJob(pool, { key: 'job-b', name: '大客户经理' });
@@ -189,9 +189,12 @@ async function seedReportFixture(pool) {
   await seedEvent(pool, { runId: run1, eventId: 'e-det-4', type: 'resume_detail_read', occurredAt: `${DAY} 04:20:00`, payload: {} });
   await seedEvent(pool, { runId: run1, eventId: 'e-det-5', type: 'resume_detail_read', occurredAt: `${DAY} 04:30:00`, payload: { bossEncryptGeekId: 'g-stranger' } });
 
+  const followupRun = await seedRun(pool, { key: 'run-followup', mode: 'inbox_drain' });
+  const rechatRun = await seedRun(pool, { key: 'run-rechat', mode: 'rechat' });
   await seedMessage(pool, { jcId: jc3B, messageId: 'in-1', direction: 'inbound', sentAt: `${DAY} 05:00:00` });
-  await seedMessage(pool, { jcId: jc2A, messageId: `auto:${run1}:outbound:2026-07-04T14:00:00`, direction: 'outbound', sentAt: `${DAY} 06:00:00` });
-  await seedMessage(pool, { jcId: jc2A, messageId: `auto:${run1}:caption:2026-07-04T14:00:01`, direction: 'outbound', sentAt: `${DAY} 06:00:01` });
+  await seedMessage(pool, { jcId: jc2A, messageId: `auto:${followupRun}:outbound:2026-07-04T14:00:00`, direction: 'outbound', sentAt: `${DAY} 06:00:00` });
+  await seedMessage(pool, { jcId: jc2A, messageId: `auto:${followupRun}:caption:2026-07-04T14:00:01`, direction: 'outbound', sentAt: `${DAY} 06:00:01` });
+  await seedMessage(pool, { jcId: jc1A, messageId: `auto:${rechatRun}:outbound:2026-07-04T14:10:00`, direction: 'outbound', sentAt: `${DAY} 06:10:00` });
   await seedMessage(pool, { jcId: jc1A, messageId: 'manual-out-1', direction: 'outbound', sentAt: `${DAY} 06:30:00` });
 
   await seedSighting(pool, { key: 's-g2', geek: 'g2', routeStatus: 'message_synced', updatedAt: `${DAY} 02:30:00` });
@@ -259,7 +262,7 @@ test('GET /api/toc/report-stats 扩字段:低置信分叉/互斥三桶/redDot/wa
     assert.equal(s.redDotCand, 1);
     assert.ok(s.redDotMine + s.redDotCand <= s.redDot);
 
-    assert.equal(s.rechatSent, 1, 'caption 与人工 outbound 不计入 rechat');
+    assert.equal(s.rechatSent, 1, 'followup/caption/人工 outbound 不计入 rechat');
     assert.equal(s.waiting, 1, '每 geek 只看最新快照');
     assert.ok(typeof s.generatedAt === 'string' && s.generatedAt.includes('T'));
   } finally {
@@ -304,7 +307,7 @@ test('GET /api/toc/report-byjob 三不变量:Σgreets=usedLedger、Σdetails=det
 
 // ── report-timeline ─────────────────────────────────────────────────────────
 
-test('GET /api/toc/report-timeline 稀疏小时桶:三源 union,greet 含低置信,caption 不计', async () => {
+test('GET /api/toc/report-timeline 稀疏小时桶:三源 union,greet 含低置信,reply/rechat 分流', async () => {
   const { app, pool } = await createHomeApp();
   try {
     await seedReportFixture(pool);
@@ -314,13 +317,13 @@ test('GET /api/toc/report-timeline 稀疏小时桶:三源 union,greet 含低置�
     assert.equal(body.date, DAY);
     assert.deepEqual(body.hours.map((h) => h.hour), [9, 10, 12, 13, 14], '只含有事件的小时,升序');
     const byHour = new Map(body.hours.map((h) => [h.hour, h.counts]));
-    assert.deepEqual(byHour.get(9), { card_read: 1, detail_read: 0, greet: 0, rechat: 0, inbound: 0 });
+    assert.deepEqual(byHour.get(9), { card_read: 1, detail_read: 0, greet: 0, inbound: 0, reply: 0, rechat: 0 });
     // 10 点(UTC 02:xx):detail 1 + greet 3(含低置信 —— 时间线是动作流,与 usedLedger 同口径)
-    assert.deepEqual(byHour.get(10), { card_read: 0, detail_read: 1, greet: 3, rechat: 0, inbound: 0 });
-    assert.deepEqual(byHour.get(12), { card_read: 0, detail_read: 4, greet: 1, rechat: 0, inbound: 0 });
-    assert.deepEqual(byHour.get(13), { card_read: 0, detail_read: 0, greet: 0, rechat: 0, inbound: 1 });
-    // 14 点只有 1 条 rechat:caption(auto:%:caption:%)与人工 outbound 均不计
-    assert.deepEqual(byHour.get(14), { card_read: 0, detail_read: 0, greet: 0, rechat: 1, inbound: 0 });
+    assert.deepEqual(byHour.get(10), { card_read: 0, detail_read: 1, greet: 3, inbound: 0, reply: 0, rechat: 0 });
+    assert.deepEqual(byHour.get(12), { card_read: 0, detail_read: 4, greet: 1, inbound: 0, reply: 0, rechat: 0 });
+    assert.deepEqual(byHour.get(13), { card_read: 0, detail_read: 0, greet: 0, inbound: 1, reply: 0, rechat: 0 });
+    // 14 点拆成 1 条自动回复(inbox_drain) + 1 条真正 rechat;caption(auto:%:caption:%)与人工 outbound 均不计
+    assert.deepEqual(byHour.get(14), { card_read: 0, detail_read: 0, greet: 0, inbound: 0, reply: 1, rechat: 1 });
     assert.ok(typeof body.generatedAt === 'string');
   } finally {
     await pool.end();
@@ -357,7 +360,7 @@ test('report-stats/timeline/byjob/agent-status 按 X-Boss-Account-Id 隔离', as
       .set('X-Boss-Account-Id', '2')
       .expect(200)).body;
     assert.deepEqual(timeline2.hours, [
-      { hour: 10, counts: { card_read: 0, detail_read: 1, greet: 1, rechat: 0, inbound: 0 } }
+      { hour: 10, counts: { card_read: 0, detail_read: 1, greet: 1, inbound: 0, reply: 0, rechat: 0 } }
     ]);
 
     const status1 = (await request(app).get('/api/toc/agent-status').set('X-Boss-Account-Id', '1').expect(200)).body;

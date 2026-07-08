@@ -432,7 +432,8 @@
           <div class="dash-main">
             <!-- 数据源: GET /api/toc/report-timeline(三源 union 小时桶,矩阵#14 ✅);
                  聊天消息时间为同步时刻+序号推算,停摆后补 drain 会整批落在同步小时(⚠️);
-                 「复聊已读未回·未读未回」两类拆分 ❌(readStatus 未持久化)——6 色版:card_read/detail_read/greet/rechat/inbound+派生 idle(契约 D3) -->
+                 自动回复 reply 与主动复聊 rechat 已拆分;「复聊已读未回·未读未回」两类拆分 ❌(readStatus 未持久化)
+                 ——7 色版:card_read/detail_read/greet/inbound/reply/rechat+派生 idle(契约 D3) -->
             <section class="card agent-card" aria-label="Agent 工作">
               <div class="agent-head">Agent 工作</div>
               <div class="agent-legend" id="agentLegend"></div>

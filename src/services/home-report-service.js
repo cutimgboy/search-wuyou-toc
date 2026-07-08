@@ -55,8 +55,17 @@ function dowOfDateString(dateStr) {
   return Number.isNaN(d.getTime()) ? new Date().getDay() : d.getDay();
 }
 
-const TIMELINE_EVENT_KEYS = ['card_read', 'detail_read', 'greet', 'rechat', 'inbound'];
+const TIMELINE_EVENT_KEYS = ['card_read', 'detail_read', 'greet', 'inbound', 'reply', 'rechat'];
 const REPLIED_LIFECYCLE_SET = ['responded', 'resume_requested', 'resume_received', 'resume_downloaded'];
+
+function sqliteAutoOutboundRunIdExpr(messageIdExpr) {
+  const tail = `substr(${messageIdExpr}, 6)`;
+  return `case
+    when ${messageIdExpr} like 'auto:%:outbound:%'
+    then cast(substr(${tail}, 1, instr(${tail}, ':') - 1) as integer)
+    else null
+  end`;
+}
 
 // 有效结果环的人级互斥分桶 CTE(report-stats 三桶与 report-byjob leads 共用同一份 SQL,
 // 保证 Σleads === dedupPeople 不变量出自同一真源)。$1=date $2=bossAccountId。
@@ -105,7 +114,8 @@ class HomeReportService {
 
   // ── A2 report-timeline ──────────────────────────────────────────────────
   // 三源 union,小时桶 = 上海钟点;greet 为账本口径全量行数(含低置信)——
-  // 时间线是动作流不是扣费统计。hours 稀疏(只含有事件的小时),counts 五键固定。
+  // 时间线是动作流不是扣费统计。自动出站按来源 run.mode 拆成 reply/rechat,
+  // 避免处理新回复(inbox_drain/followup)被画成主动复聊。hours 稀疏,counts 六键固定。
   async getReportTimeline({ bossAccountId, date } = {}) {
     const day = normalizeDateOnly(date, this.clock());
     const hourExpr = (ts) => `cast(strftime('%H', datetime(${ts}, '+8 hours')) as integer)`;
@@ -129,10 +139,15 @@ class HomeReportService {
               and ${sqliteShanghaiDateExpr('ca.created_at')} = date($1)
            union all
            select ${hourExpr('coalesce(cm.sent_at, cm.created_at)')} as hour,
-                  case when cm.direction = 'inbound' then 'inbound' else 'rechat' end as event
+                  case
+                    when cm.direction = 'inbound' then 'inbound'
+                    when mr.mode = 'rechat' then 'rechat'
+                    else 'reply'
+                  end as event
              from candidate_messages cm
              join job_candidates jc on jc.id = cm.job_candidate_id
              join jobs j on j.id = jc.job_id
+             left join sourcing_runs mr on mr.id = ${sqliteAutoOutboundRunIdExpr('cm.boss_message_id')}
             where j.boss_account_id = $2
               and ${sqliteShanghaiDateExpr('coalesce(cm.sent_at, cm.created_at)')} = date($1)
               and (
@@ -691,5 +706,6 @@ function minuteToIso(base, daysAhead, minute) {
 module.exports = {
   HomeReportService,
   computeGreetTargetForDow,
-  LEAD_PEOPLE_CTE
+  LEAD_PEOPLE_CTE,
+  sqliteAutoOutboundRunIdExpr
 };
