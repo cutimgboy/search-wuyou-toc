@@ -1,6 +1,10 @@
 const { ChromeLauncher } = require('./chrome-launcher');
 const { cdpFetch } = require('./cdp-fetch');
 const { BossCdpClient } = require('./boss-cdp-client');
+const {
+  normalizeBossUserId,
+  evaluateBossIdentityGuard
+} = require('./boss-identity-guard');
 
 const BOSS_SAFE_URL_RE = /\/safe\/|\/verify(\/|\?)|\/captcha|\/risk|_security_check(?:=|%3D)/i;
 
@@ -37,32 +41,91 @@ function isBossAutomationTarget(target = {}) {
 }
 
 function bossIdentityExpression() {
-  return `(() => {
+  return `(async () => {
     const clean = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
+    const cleanId = (value) => {
+      const text = clean(value).replace(/^"|"$/g, '');
+      return text ? text : '';
+    };
     const bad = /^(|BOSS直聘|直聘|首页|职位|沟通|消息|推荐牛人|登录|注册|立即登录|我的 BOSS 账号)$/;
     const valid = (value) => {
       const text = clean(value);
       return text && text.length <= 24 && !bad.test(text) && !/[\\n\\r]/.test(text);
     };
+    const pickName = (...values) => values.map(clean).find(valid) || '';
+    const compact = (value) => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== '' && item != null));
+    const readJson = async (url) => {
+      try {
+        const response = await fetch(url, { credentials: 'include', cache: 'no-store' });
+        if (!response.ok) return null;
+        return await response.json();
+      } catch (_) {
+        return null;
+      }
+    };
+    const fromChatConfig = async () => {
+      const data = await readJson('/wapi/zpboss/h5/chat/config');
+      const zpData = data && typeof data === 'object' ? data.zpData || {} : {};
+      const userInfo = zpData.userInfo || {};
+      const baseInfo = userInfo.userBaseInfo || {};
+      const extra = zpData.userExtra || {};
+      const brand = zpData.brand || {};
+      const userId = cleanId(userInfo.userId || baseInfo.id || extra.userId);
+      const displayName = pickName(userInfo.showName, userInfo.name, baseInfo.showName, baseInfo.nickName, baseInfo.name);
+      const identity = compact({
+        displayName,
+        userId,
+        userExtraId: cleanId(extra.id),
+        comId: cleanId(extra.comId || baseInfo.comId),
+        brandId: cleanId(extra.brandId || brand.brandId || brand.id),
+        source: 'api:/wapi/zpboss/h5/chat/config'
+      });
+      return (identity.userId || identity.displayName || identity.comId || identity.brandId) ? identity : null;
+    };
+    const fromCertification = async () => {
+      const data = await readJson('/wapi/certification/user/info');
+      const zpData = data && typeof data === 'object' ? data.zpData || {} : {};
+      const userId = cleanId(zpData.userId);
+      return userId ? { userId, identity: cleanId(zpData.identity), source: 'api:/wapi/certification/user/info' } : null;
+    };
     const fromJson = (value) => {
       try {
         const data = typeof value === 'string' ? JSON.parse(value) : value;
         if (!data || typeof data !== 'object') return null;
-        const keys = ['name', 'nickName', 'nickname', 'userName', 'user_name', 'displayName', 'realName'];
-        for (const key of keys) {
-          if (valid(data[key])) return { displayName: clean(data[key]), source: 'storage:' + key };
-        }
+        const displayName = pickName(data.name, data.nickName, data.nickname, data.userName, data.user_name, data.displayName, data.realName);
+        const userId = cleanId(data.userId || data.uid || data.id);
+        if (displayName || userId) return compact({ displayName, userId, source: 'storage' });
       } catch (_) {}
       return null;
     };
+
+    const mergeIdentity = (base, withUserId) => {
+      if (!base) return withUserId;
+      return compact({
+        ...base,
+        ...withUserId,
+        displayName: base.displayName || withUserId.displayName || '',
+        source: base.source + '+' + withUserId.source
+      });
+    };
+    const apiIdentity = await fromChatConfig();
+    if (apiIdentity?.userId) return apiIdentity;
+    let fallbackIdentity = apiIdentity?.displayName ? apiIdentity : null;
+    const certificationIdentity = await fromCertification();
+    if (certificationIdentity?.userId) return mergeIdentity(fallbackIdentity, certificationIdentity);
+
     const storageKeys = ['userInfo', 'bossUserInfo', 'boss_user_info', 'user', 'account', 'loginUser'];
     for (const store of [window.localStorage, window.sessionStorage]) {
       if (!store) continue;
       for (const key of storageKeys) {
         const found = fromJson(store.getItem(key));
-        if (found) return found;
+        if (!found) continue;
+        const identity = { ...found, source: found.source + ':' + key };
+        if (identity.userId) return mergeIdentity(fallbackIdentity, identity);
+        if (!fallbackIdentity && identity.displayName) fallbackIdentity = identity;
       }
     }
+    if (fallbackIdentity) return fallbackIdentity;
     const selectors = [
       '.user-name', '.username', '.nick-name', '.nickname', '.boss-name', '.name-text',
       '.header-user-name', '.user-info .name', '.user-nav .name', '.nav-user .name',
@@ -92,8 +155,16 @@ function normalizeIdentityResult(result) {
   }
   if (typeof value === 'object') {
     const displayName = String(value.displayName || value.name || '').trim();
-    if (!displayName) return null;
-    return { displayName, source: value.source || 'page' };
+    const userId = normalizeBossUserId(value.userId || value.bossUserId || value.uid);
+    const identity = {
+      ...(displayName ? { displayName } : {}),
+      ...(userId ? { userId } : {}),
+      ...(value.userExtraId ? { userExtraId: String(value.userExtraId).trim() } : {}),
+      ...(value.comId ? { comId: String(value.comId).trim() } : {}),
+      ...(value.brandId ? { brandId: String(value.brandId).trim() } : {}),
+      source: value.source || 'page'
+    };
+    return (identity.displayName || identity.userId) ? identity : null;
   }
   return null;
 }
@@ -138,7 +209,8 @@ async function readBossLoginStatus(endpoint, fetchCdp = cdpFetch, options = {}) 
         bossTargetCount: bossTargets.length,
         target: safetyTarget,
         identity: null,
-        displayName: null
+        displayName: null,
+        bossUserId: null
       };
     }
 
@@ -150,7 +222,8 @@ async function readBossLoginStatus(endpoint, fetchCdp = cdpFetch, options = {}) 
       bossTargetCount: bossTargets.length,
       target,
       identity,
-      displayName: identity?.displayName || null
+      displayName: identity?.displayName || null,
+      bossUserId: identity?.userId || null
     };
   } catch (error) {
     return {
@@ -240,7 +313,15 @@ class TocBrowserReadinessService {
     try {
       const result = await launcher.ensureRunning();
       const loginStatus = await readBossLoginStatus(targetEndpoint, this.fetchCdp, { evaluateCdp: this.cdpEvaluate });
-      await this.#persistBossAuth(loginStatus, targetEndpoint);
+      const authPersist = await this.#persistBossAuth(loginStatus, targetEndpoint);
+      if (requireBossLogin && authPersist?.identityGuardBlocked) {
+        await this.#markBrowser('idle', targetEndpoint, true);
+        const loginError = new Error('boss_login_required');
+        loginError.reason = authPersist.reason || 'boss_identity_changed';
+        loginError.endpoint = targetEndpoint;
+        loginError.loginStatus = { ...loginStatus, reason: loginError.reason, identityGuard: authPersist };
+        throw loginError;
+      }
       if (requireBossLogin && !loginStatus.loggedIn) {
         await this.#markBrowser('idle', targetEndpoint, true);
         const errorCode = loginStatus.reason === 'boss_risk_verify_blocked'
@@ -330,39 +411,40 @@ class TocBrowserReadinessService {
   }
 
   async #persistBossAuth(loginStatus, endpoint = null) {
-    if (!this.pool?.query || !loginStatus) return;
+    if (!this.pool?.query || !loginStatus) return null;
     const accountId = await this.#resolveAccountIdByEndpoint(endpoint || this.getEndpoint());
-    const liveIdentity = loginStatus.loggedIn ? (loginStatus.displayName || null) : null;
     try {
       // ── 身份漂移守卫 ─────────────────────────────────────────────────
-      // 该实例 profile 里登录的 BOSS 身份,与本账号绑定(finish)时记录的 bound_identity 不一致,
-      // 说明用户在浏览器里退出换登了另一个 BOSS。绝不把新身份/数据洗到旧账号名下:
-      // 标 login_required + boss_identity_changed,自动化随之暂停(tick 仅跑 auth_state='active'),
-      // 由用户重登正确账号(finish 刷新 bound_identity)或移除重加恢复。
-      // 仅在两边身份都读到、且账号已正式绑定(active + 有 bound_identity)时触发,避免误杀。
-      if (liveIdentity) {
+      // 绑定优先使用 BOSS 后端稳定 userId(bound_boss_user_id);displayName 只作为 legacy 兜底。
+      // 若同一浏览器 profile 被用户退出并换登其他 BOSS,同步职位/寻源不能把新账号数据写进旧账号。
+      // 因此命中漂移时立即标 login_required,ensureReady(requireBossLogin) 会同步抛错。
+      if (loginStatus.loggedIn) {
         const acc = (await this.pool.query(
-          'select status, bound_identity from boss_accounts where id = $1 limit 1',
+          'select status, bound_identity, bound_boss_user_id from boss_accounts where id = $1 limit 1',
           [accountId]
         )).rows[0];
-        const bound = acc?.bound_identity ? String(acc.bound_identity).trim().toLowerCase() : '';
-        const live = String(liveIdentity).trim().toLowerCase();
-        if (acc?.status === 'active' && bound && bound !== live) {
+        const guard = evaluateBossIdentityGuard(acc, loginStatus, { source: 'browser_health' });
+        if (guard.block) {
           await this.pool.query(
             `update boss_accounts
                 set auth_state = 'login_required',
-                    auth_reason = 'boss_identity_changed',
-                    auth_evidence = $2,
+                    auth_reason = $2,
+                    auth_evidence = $3,
                     updated_at = current_timestamp
               where id = $1`,
-            [accountId, {
-              reason: 'boss_identity_changed',
-              expected: acc.bound_identity,
-              actual: liveIdentity,
-              at: new Date().toISOString()
-            }]
+            [accountId, guard.reason, guard.evidence]
           );
-          return;
+          return { identityGuardBlocked: true, accountId, ...guard.evidence };
+        }
+        if (guard.backfillBossUserId) {
+          await this.pool.query(
+            `update boss_accounts
+                set bound_boss_user_id = coalesce(bound_boss_user_id, $2),
+                    bound_identity = coalesce(bound_identity, $3),
+                    updated_at = current_timestamp
+              where id = $1`,
+            [accountId, guard.backfillBossUserId, guard.backfillDisplayName || null]
+          );
         }
       }
       const nextAuthState = loginStatus.state === 'verifying' ? 'verifying' : (loginStatus.loggedIn ? 'active' : 'login_required');
@@ -392,7 +474,10 @@ class TocBrowserReadinessService {
           recoveryHint: '请在 Chrome 中完成安全验证后，再人工恢复自动化。'
         }).catch(() => {});
       }
-    } catch (_) {}
+      return { identityGuardBlocked: false, accountId };
+    } catch (_) {
+      return null;
+    }
   }
 
   async #markBrowser(status, endpoint, seen = false) {

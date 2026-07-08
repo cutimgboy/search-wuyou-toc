@@ -5599,11 +5599,12 @@
           const loginStatus = result.loginStatus || {};
           const loggedIn = loginStatus.loggedIn === true;
           const identityChanged = result.identityChanged === true;
+          const identityUnverified = result.item?.auth_reason === 'boss_identity_unverified' || result.item?.authReason === 'boss_identity_unverified';
           const ok = connected && loggedIn && !identityChanged;
           const message = !connected
             ? `未连接 · ${result.endpoint || '未配置 CDP'}`
             : identityChanged
-              ? `当前 Chrome 登录的是其它 BOSS 账号 · ${result.endpoint || '未配置 CDP'}`
+              ? `${identityUnverified ? '暂时无法确认当前 BOSS 登录身份，请刷新后重试' : '当前 Chrome 登录的是其它 BOSS 账号'} · ${result.endpoint || '未配置 CDP'}`
               : loggedIn
                 ? `连接正常 · BOSS 已登录，状态已刷新 · ${result.endpoint || '未配置 CDP'}`
                 : `需要先登录 BOSS · ${result.endpoint || '未配置 CDP'}`;
@@ -7269,6 +7270,7 @@
     if (acc.running) return '在跑';
     // 身份漂移:该浏览器里登录了与绑定时不同的 BOSS 账号,自动化已暂停,需重登正确账号。
     if (acc.authReason === 'boss_identity_changed') return '登录了其它账号';
+    if (acc.authReason === 'boss_identity_unverified') return '身份待确认';
     if (acc.authState && acc.authState !== 'active') return '需登录';
     return '空闲';
   }
