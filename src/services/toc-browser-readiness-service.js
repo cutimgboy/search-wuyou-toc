@@ -262,15 +262,17 @@ class TocBrowserReadinessService {
     this.accountSafetyService = accountSafetyService || null;
     // 前台去抖:对齐网招精灵——运行期出帧保活已由 backgrounding flags(启动参数)+
     // focus emulation(Emulation.setFocusEmulationEnabled + Page.setWebLifecycleState)+
-    // powerSaveBlocker 兜住,不需要每个自动化任务前都反复最大化。默认冷却 90s,冷却窗口内
-    // 复用上次结果直接跳过,避免一次运行内 job_sync/source/inbox_drain/followup 密集重复
-    // 最大化造成窗口抖动并覆盖用户手动布置。config 优先、env(TOC_BROWSER_FOREGROUND_COOLDOWN_MS)
-    // 兜底、置 0 关闭;now 可注入便于测试。
+    // powerSaveBlocker 兜住,不需要每个自动化任务前都反复最大化。默认每个后端生命周期、
+    // 每个 endpoint 只自动恢复/最大化一次,避免 job_sync/source/inbox_drain/followup 跨 90s
+    // 间隔后仍反复最大化造成窗口抖动并覆盖用户手动布置。显式 config/env
+    // (TOC_BROWSER_FOREGROUND_COOLDOWN_MS) 可恢复按毫秒冷却;置 0 关闭;now 可注入便于测试。
     const cooldownRaw = this.config.foregroundCooldownMs != null
       ? this.config.foregroundCooldownMs
       : process.env.TOC_BROWSER_FOREGROUND_COOLDOWN_MS;
     const cooldownMs = Number(cooldownRaw);
-    this.foregroundCooldownMs = Number.isFinite(cooldownMs) && cooldownMs >= 0 ? cooldownMs : 90_000;
+    this.foregroundCooldownMs = cooldownRaw != null && String(cooldownRaw).trim() !== '' && Number.isFinite(cooldownMs) && cooldownMs >= 0
+      ? cooldownMs
+      : null;
     this.now = typeof this.config.now === 'function' ? this.config.now : (() => Date.now());
   }
 
@@ -367,13 +369,18 @@ class TocBrowserReadinessService {
   // 跳过(force=true 可绕过,给手动「显示浏览器」等强意图用)。
   async ensureForeground({ endpoint = null, instance = null, force = false } = {}) {
     const targetEndpoint = this.getEndpoint(instance?.cdp_endpoint || endpoint);
-    if (!force && this.foregroundCooldownMs > 0) {
+    if (!force) {
       const last = this.#lastForegroundAtByEndpoint.get(targetEndpoint);
       if (last != null) {
         const sinceMs = this.now() - last;
-        // sinceMs<0 表示时钟回拨,保守地放行重做并刷新时间戳。
-        if (sinceMs >= 0 && sinceMs < this.foregroundCooldownMs) {
-          return { ok: true, skipped: 'foreground_cooldown', cooldownMs: this.foregroundCooldownMs, sinceMs };
+        if (this.foregroundCooldownMs == null) {
+          return { ok: true, skipped: 'foreground_once_per_process', sinceMs };
+        }
+        if (this.foregroundCooldownMs > 0) {
+          // sinceMs<0 表示时钟回拨,保守地放行重做并刷新时间戳。
+          if (sinceMs >= 0 && sinceMs < this.foregroundCooldownMs) {
+            return { ok: true, skipped: 'foreground_cooldown', cooldownMs: this.foregroundCooldownMs, sinceMs };
+          }
         }
       }
     }

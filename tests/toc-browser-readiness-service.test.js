@@ -257,7 +257,31 @@ function makeForegroundService({ cooldownMs, now, setResult } = {}) {
   return { service, calls };
 }
 
-test('ensureForeground skips repeated maximize within cooldown window', async () => {
+test('ensureForeground default only auto-maximizes once per backend lifetime per endpoint', async () => {
+  const prevCooldown = process.env.TOC_BROWSER_FOREGROUND_COOLDOWN_MS;
+  delete process.env.TOC_BROWSER_FOREGROUND_COOLDOWN_MS;
+  try {
+    let clock = 1000;
+    const { service, calls } = makeForegroundService({ now: () => clock });
+    const r1 = await service.ensureForeground({ endpoint: 'http://127.0.0.1:9223' });
+    assert.equal(r1.ok, true);
+    assert.equal(calls.length, 1);
+    clock += 30 * 60 * 1000; // 远超旧 90s 冷却,默认也不再重复最大化
+    const r2 = await service.ensureForeground({ endpoint: 'http://127.0.0.1:9223' });
+    assert.equal(r2.ok, true);
+    assert.equal(r2.skipped, 'foreground_once_per_process');
+    assert.equal(r2.sinceMs, 30 * 60 * 1000);
+    assert.equal(calls.length, 1);
+  } finally {
+    if (prevCooldown === undefined) {
+      delete process.env.TOC_BROWSER_FOREGROUND_COOLDOWN_MS;
+    } else {
+      process.env.TOC_BROWSER_FOREGROUND_COOLDOWN_MS = prevCooldown;
+    }
+  }
+});
+
+test('ensureForeground skips repeated maximize within configured cooldown window', async () => {
   let clock = 1000;
   const { service, calls } = makeForegroundService({ cooldownMs: 90000, now: () => clock });
   const r1 = await service.ensureForeground({ endpoint: 'http://127.0.0.1:9223' });
