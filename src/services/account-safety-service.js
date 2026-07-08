@@ -71,6 +71,7 @@ function isPauseOnlyBlock(status) {
     && status?.authState === 'active'
     && status?.riskLevel === 'normal'
     && status?.viewMode !== 'read_only'
+    && status?.identityBindingMissing !== true
     && !status?.legacyAuthBlock;
 }
 
@@ -82,6 +83,8 @@ function statusCopy(status, evidence = null) {
       return { message: 'BOSS 账号需要重新登录。', nextAction: 'login_boss' };
     case 'verification_required':
       return { message: 'BOSS 账号需要完成安全验证。', nextAction: 'complete_verification' };
+    case 'identity_unbound':
+      return { message: '请先确认并绑定当前 BOSS 身份，避免不同招聘号串用。', nextAction: 'confirm_identity' };
     case 'hard_risk_gate':
       return {
         message: evidence?.hrMessage || '账号处于 Hard Risk Gate，需人工确认后恢复。',
@@ -188,13 +191,18 @@ class AccountSafetyService {
     const pauseState = account.pause_state || 'running';
     const authState = account.auth_state || 'unknown';
     const riskLevel = account.risk_level || 'normal';
+    const hasBoundBossUserId = Boolean(String(account.bound_boss_user_id || '').trim());
+    let identityBindingMissing = false;
+    if (authState === 'active' && !hasBoundBossUserId) {
+      const activeCount = await this.#activeAccountCount();
+      // 单账号老库保持兼容;一旦存在多个招聘号,没有稳定 BOSS userId 的账号不能自动化,
+      // 否则同一 Chrome profile 换登后无法判断是否串号。
+      identityBindingMissing = activeCount > 1;
+    }
     let status = 'normal';
     let reason = 'eligible';
 
-    if (pauseState !== 'running') {
-      status = 'paused';
-      reason = pauseState;
-    } else if (authState === 'login_required') {
+    if (authState === 'login_required') {
       status = 'login_required';
       reason = account.auth_reason || 'boss_login_required';
     } else if (authState === 'verifying') {
@@ -203,6 +211,12 @@ class AccountSafetyService {
     } else if (authState !== 'active') {
       status = 'login_required';
       reason = account.auth_reason || 'boss_login_required';
+    } else if (identityBindingMissing) {
+      status = 'identity_unbound';
+      reason = 'boss_identity_binding_required';
+    } else if (pauseState !== 'running') {
+      status = 'paused';
+      reason = pauseState;
     } else if (riskLevel === 'hard_gate') {
       status = 'hard_risk_gate';
       reason = recentEvidence?.signalClass || 'hard_gate';
@@ -217,6 +231,7 @@ class AccountSafetyService {
     const automationEligible = pauseState === 'running'
       && authState === 'active'
       && riskLevel === 'normal'
+      && !identityBindingMissing
       && !legacyAuthBlock;
     const copy = statusCopy(status, recentEvidence);
     return {
@@ -229,6 +244,8 @@ class AccountSafetyService {
       authState,
       pauseState,
       viewMode: account.view_mode || 'normal',
+      identityBound: hasBoundBossUserId,
+      identityBindingMissing,
       affectedScope: 'boss_account',
       message: copy.message,
       nextAction: copy.nextAction,
@@ -244,6 +261,15 @@ class AccountSafetyService {
       return { ...status, automationEligible: true, blocked: false, pauseBypassed: true };
     }
     throw createIneligibleError(status);
+  }
+
+  async #activeAccountCount() {
+    try {
+      const result = await this.pool.query("select count(*) as n from boss_accounts where status = 'active'");
+      return Number(result.rows[0]?.n || 0);
+    } catch (_) {
+      return 1;
+    }
   }
 
   async #latestEvidence(accountId) {

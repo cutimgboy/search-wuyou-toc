@@ -203,6 +203,115 @@ test('TOC check-chrome reports BOSS login status with live Chrome check', async 
   }
 });
 
+test('TOC check-chrome does not silently rename an unbound legacy account to the current Chrome identity', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  await pool.query("insert into boss_accounts (id, display_name, status, auth_state) values (2, '王超', 'active', 'active')");
+  await pool.query(
+    `insert into browser_instances (boss_account_id, instance_name, cdp_endpoint, debug_port, user_data_dir, download_dir, status)
+     values (2, '王超 Chrome', 'http://127.0.0.1:9333', 9333, '/tmp/profile-2', '/tmp/download-2', 'idle')`
+  );
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      browserReadiness: {
+        async ensureReady(payload) {
+          return {
+            ok: true,
+            running: true,
+            endpoint: payload.instance?.cdp_endpoint || payload.endpoint,
+            status: 'idle',
+            loginStatus: {
+              loggedIn: true,
+              state: 'active',
+              displayName: '曹君',
+              bossUserId: '9999999',
+              identity: { displayName: '曹君', userId: '9999999' }
+            }
+          };
+        }
+      }
+    }
+  });
+
+  try {
+    const res = await request(app)
+      .get('/api/setup/check-chrome?ensure=1')
+      .set('X-Boss-Account-Id', '2')
+      .expect(200);
+
+    assert.equal(res.body.loginStatus.displayName, '曹君');
+    const acc = (await pool.query('select display_name, bound_identity, bound_boss_user_id, auth_state from boss_accounts where id = 2')).rows[0];
+    assert.equal(acc.display_name, '王超');
+    assert.equal(acc.bound_identity, null);
+    assert.equal(acc.bound_boss_user_id, null);
+    assert.equal(acc.auth_state, 'active');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC boss-login confirm-identity binds current BOSS userId for existing account', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  await pool.query("insert into boss_accounts (id, display_name, status, auth_state) values (2, '王超', 'active', 'active')");
+  await pool.query(
+    `insert into browser_instances (boss_account_id, instance_name, cdp_endpoint, debug_port, user_data_dir, download_dir, status)
+     values (2, '王超 Chrome', 'http://127.0.0.1:9333', 9333, '/tmp/profile-2', '/tmp/download-2', 'idle')`
+  );
+  const calls = [];
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      browserReadiness: {
+        async ensureReady(payload) {
+          calls.push(payload);
+          return {
+            ok: true,
+            running: true,
+            endpoint: payload.instance?.cdp_endpoint || payload.endpoint,
+            status: 'idle',
+            loginStatus: {
+              loggedIn: true,
+              state: 'active',
+              displayName: '王超',
+              bossUserId: '1640025',
+              identity: { displayName: '王超', userId: '1640025' }
+            }
+          };
+        }
+      }
+    }
+  });
+
+  try {
+    const res = await request(app)
+      .post('/api/setup/boss-login/confirm-identity')
+      .set('X-Boss-Account-Id', '2')
+      .send({})
+      .expect(200);
+
+    assert.equal(res.body.identityBinding.bossUserId, '1640025');
+    assert.equal(calls[0].instance.cdp_endpoint, 'http://127.0.0.1:9333');
+    const acc = (await pool.query('select bound_identity, bound_boss_user_id, auth_state from boss_accounts where id = 2')).rows[0];
+    assert.equal(acc.bound_identity, '王超');
+    assert.equal(acc.bound_boss_user_id, '1640025');
+    assert.equal(acc.auth_state, 'active');
+  } finally {
+    await pool.end();
+  }
+});
+
 test('TOC boss-login start does not require an already logged-in BOSS account', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
@@ -523,7 +632,7 @@ test('TOC accounts DELETE 物理移除账号并级联清数据,保护默认账�
     // 1) provisioning 临时账号(向导半途放弃)可无条件清理 → 物理删除 + cascade 释放实例
     const prov = await request(app).post('/api/toc/accounts').send({ displayName: '临时账号' }).expect(201);
     const provId = prov.body.account.id;
-    const delProv = await request(app).delete(`/api/toc/accounts/${provId}`).expect(200);
+    const delProv = await request(app).delete(`/api/toc/accounts/${provId}?provisionalOnly=1`).expect(200);
     assert.equal(delProv.body.removed, true);
     assert.equal(delProv.body.provisional, true);
     assert.equal((await pool.query('select id from boss_accounts where id=$1', [provId])).rows.length, 0, '账号行应被物理删除');
@@ -533,6 +642,9 @@ test('TOC accounts DELETE 物理移除账号并级联清数据,保护默认账�
     const created = await request(app).post('/api/toc/accounts').send({ displayName: '正式账号' }).expect(201);
     const accId = created.body.account.id;
     await request(app).post('/api/setup/boss-login/finish').send({ accountId: accId }).expect(200); // 提升 active
+    const discardActive = await request(app).delete(`/api/toc/accounts/${accId}?provisionalOnly=1`).expect(409);
+    assert.equal(discardActive.body.error, 'account_not_provisioning');
+    assert.equal((await pool.query('select id from boss_accounts where id=$1', [accId])).rows.length, 1, '放弃新增保护不能误删正式账号');
     await pool.query("insert into jobs (boss_account_id, job_key, boss_encrypt_job_id, job_name) values ($1,'JK-acc','EJ-acc','岗位')", [accId]);
     await pool.query("insert into jobs (boss_account_id, job_key, boss_encrypt_job_id, job_name) values (1,'JK-seed','EJ-seed','默认岗位')");
     const delAcc = await request(app).delete(`/api/toc/accounts/${accId}`).expect(200);

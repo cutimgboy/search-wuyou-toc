@@ -423,6 +423,7 @@ async function listTocAccounts(pool, fetchCdp, { skipProbe = false, accountSafet
   const accountsResult = await pool.query(
     `select a.id, a.boss_login_name, a.display_name, a.status, a.auth_state, a.auth_reason,
             a.pause_state, a.view_mode, a.consent_accepted_at, a.last_login_at,
+            a.bound_identity, a.bound_boss_user_id,
             bi.cdp_endpoint, bi.status as browser_status, bi.current_run_id
        from boss_accounts a
        left join browser_instances bi on bi.boss_account_id = a.id
@@ -473,6 +474,10 @@ async function listTocAccounts(pool, fetchCdp, { skipProbe = false, accountSafet
       viewMode: row.view_mode,
       consentAcceptedAt: row.consent_accepted_at || null,
       lastLoginAt: row.last_login_at || null,
+      boundIdentity: row.bound_identity || null,
+      boundBossUserId: row.bound_boss_user_id || null,
+      identityBound: Boolean(row.bound_boss_user_id),
+      identityBindingMissing: row.auth_state === 'active' && !row.bound_boss_user_id,
       cdpEndpoint: row.cdp_endpoint || null,
       browserOnline,
       authBlocked: Boolean(authBlock) || accountSafetyStatus?.status === 'hard_risk_gate',
@@ -696,6 +701,13 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
         return res.status(404).json({ error: 'account_not_found' });
       }
       const isProvisioning = row.status === 'provisioning';
+      const provisionalOnly = /^(1|true|yes|on)$/i.test(String(req.query.provisionalOnly || ''));
+      if (provisionalOnly && !isProvisioning) {
+        return res.status(409).json({
+          error: 'account_not_provisioning',
+          message: '该招聘号不是临时账号，不能按放弃新增流程删除。'
+        });
+      }
       if (!isProvisioning) {
         if (accountId === DEFAULT_BOSS_ACCOUNT_ID) {
           return res.status(400).json({

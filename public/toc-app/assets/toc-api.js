@@ -1814,6 +1814,9 @@
 
   const HOME_ATTENTION_TEXT = {
     boss_login_required: 'BOSS 登录过期了,重新扫码后再继续',
+    boss_identity_changed: '当前浏览器登录了其它 BOSS 账号,已暂停自动化',
+    boss_identity_unverified: '暂时无法确认当前 BOSS 身份,请刷新页面后重试',
+    boss_identity_binding_required: '请先确认并绑定当前 BOSS 身份',
     boss_auth_blocked: 'BOSS 弹了安全验证,处理后再继续',
     boss_verification_required: 'BOSS 弹了安全验证,处理后再恢复自动化',
     boss_hard_risk_gate: '自动化已安全停止,确认 BOSS 页面正常后打开开关恢复',
@@ -1946,7 +1949,13 @@
     st.className = `status-dot agent-state ${cls}${state === 'done' ? ' is-done' : ''}`;
     hint.innerHTML = text;
     if (action) {
-      action.textContent = reason === 'boss_hard_risk_gate' ? '打开开关恢复' : '去处理';
+      action.textContent = reason === 'boss_hard_risk_gate'
+        ? '打开开关恢复'
+        : reason === 'boss_identity_changed'
+          ? '登录正确账号'
+          : reason === 'boss_identity_binding_required'
+            ? '去确认身份'
+            : '去处理';
       action.hidden = !(state === 'attention' && reason !== 'source_quota_blocked');
     }
 
@@ -1974,8 +1983,9 @@
     const slot = $('#bannerSlot');
     if (!slot || !HOME) return;
     const agent = HOME.agent;
+    const bannerReasons = ['boss_login_required', 'boss_identity_changed', 'boss_identity_unverified', 'boss_identity_binding_required', 'boss_auth_blocked', 'boss_verification_required'];
     const expiredShow = Boolean(agent && agent.state === 'attention'
-      && ['boss_login_required', 'boss_auth_blocked', 'boss_verification_required'].includes(agent.reason)
+      && bannerReasons.includes(agent.reason)
       && HOME.bannerDismissed !== agent.reason);
     HOME.bannerKey = expiredShow ? agent.reason : '';
     const trend = HOME.trend;
@@ -1992,14 +2002,44 @@
     const warnIcon = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
     let out = '';
     if (expiredShow) {
-      const isLogin = agent.reason === 'boss_login_required';
-      const title = isLogin ? 'BOSS 登录过期了' : 'BOSS 需要安全验证';
-      const body = isLogin
-        ? '自动打招呼先暂停了。重新扫码登录后，回到这里确认状态再继续。'
-        : '自动打招呼先暂停了。到 BOSS 页面完成验证后，回到这里确认状态再继续。';
-      const actionBtn = isLogin
-        ? '<button class="btn btn-sm btn-secondary" type="button" data-banner-relogin>重新登录</button>'
-        : '<button class="btn btn-sm btn-secondary" type="button" data-banner-show-browser>带我去处理</button>';
+      const currentAccount = getCurrentHomeBossAccount() || {};
+      const expectedName = currentAccount.boundIdentity || currentAccount.displayName || '当前招聘号';
+      const bannerCopy = {
+        boss_login_required: {
+          title: 'BOSS 登录过期了',
+          body: '自动打招呼先暂停了。重新扫码登录后，回到这里确认状态再继续。',
+          action: '<button class="btn btn-sm btn-secondary" type="button" data-banner-relogin>重新登录</button>'
+        },
+        boss_identity_changed: {
+          title: 'BOSS 账号不匹配',
+          body: `这个招聘号绑定的是「${html(expectedName)}」，但当前 Chrome 登录了其它 BOSS 账号。自动寻源已暂停，请切回正确账号。`,
+          action: '<button class="btn btn-sm btn-secondary" type="button" data-banner-relogin>登录正确账号</button>'
+        },
+        boss_identity_unverified: {
+          title: 'BOSS 身份暂时无法确认',
+          body: '自动打招呼先暂停了。请刷新 BOSS 页面，确认登录状态正常后再检测。',
+          action: '<button class="btn btn-sm btn-secondary" type="button" data-banner-show-browser>带我去处理</button>'
+        },
+        boss_identity_binding_required: {
+          title: '需要确认 BOSS 身份',
+          body: '当前招聘号还没有绑定稳定的 BOSS userId。确认身份前不会自动寻源，避免不同招聘号串用。',
+          action: '<button class="btn btn-sm btn-secondary" type="button" data-banner-open-settings>去确认身份</button>'
+        },
+        boss_auth_blocked: {
+          title: 'BOSS 需要安全验证',
+          body: '自动打招呼先暂停了。到 BOSS 页面完成验证后，回到这里确认状态再继续。',
+          action: '<button class="btn btn-sm btn-secondary" type="button" data-banner-show-browser>带我去处理</button>'
+        },
+        boss_verification_required: {
+          title: 'BOSS 需要安全验证',
+          body: '自动打招呼先暂停了。到 BOSS 页面完成验证后，回到这里确认状态再继续。',
+          action: '<button class="btn btn-sm btn-secondary" type="button" data-banner-show-browser>带我去处理</button>'
+        }
+      };
+      const copy = bannerCopy[agent.reason] || bannerCopy.boss_login_required;
+      const title = copy.title;
+      const body = copy.body;
+      const actionBtn = copy.action;
       out += '<div class="banner banner-warn" role="status" data-kind="expired" style="margin:0 0 var(--space-4)">'
         + warnIcon
         + `<div class="banner-body"><div class="banner-title">${title}</div><span class="text-sm text-2">${body}</span></div>`
@@ -2038,7 +2078,7 @@
     slot.addEventListener('click', (event) => {
       if (event.target.closest('[data-banner-relogin]')) {
         event.preventDefault();
-        openBossAccountManageModal(HOME?.accounts || [], getCurrentBossAccountId());
+        startCurrentBossAccountLoginFromBanner();
         return;
       }
       if (event.target.closest('[data-banner-show-browser]')) {
@@ -2046,6 +2086,11 @@
         api('/api/toc/browser/window', { method: 'POST', body: JSON.stringify({ action: 'show' }) })
           .then(() => homeToast('已把 BOSS 浏览器带到最前,完成验证后助手会自动继续', 'on'))
           .catch((error) => homeToast(error?.publicMessage || '浏览器未打开或暂不可控', 'off'));
+        return;
+      }
+      if (event.target.closest('[data-banner-open-settings]')) {
+        event.preventDefault();
+        location.href = 'settings.html#boss';
         return;
       }
       if (event.target.closest('[data-back-today]')) {
@@ -2284,7 +2329,15 @@
         homeToast('确认 BOSS 页面正常后，打开“自动寻源”开关并输入确认文本即可恢复', 'on');
         return;
       }
-      if (reason === 'browser_offline' || reason === 'boss_auth_blocked' || reason === 'boss_verification_required') {
+      if (reason === 'boss_login_required' || reason === 'boss_identity_changed') {
+        startCurrentBossAccountLoginFromBanner();
+        return;
+      }
+      if (reason === 'boss_identity_binding_required') {
+        location.href = 'settings.html#boss';
+        return;
+      }
+      if (reason === 'browser_offline' || reason === 'boss_auth_blocked' || reason === 'boss_verification_required' || reason === 'boss_identity_unverified') {
         api('/api/toc/browser/window', { method: 'POST', body: JSON.stringify({ action: 'show' }) })
           .then(() => homeToast('已把 BOSS 浏览器带到最前,处理完后助手会自动继续', 'on'))
           .catch((error) => homeToast(error?.publicMessage || '浏览器未打开或暂不可控', 'off'));
@@ -5513,10 +5566,16 @@
   }
 
   function applySettingsBossState(boss = {}, browser = {}) {
-    const authState = boss.auth_state || boss.status || 'unknown';
-    const isBound = boss.auth_state === 'active';
-    const needsLogin = boss.auth_state === 'login_required';
-    const isVerifying = boss.auth_state === 'verifying';
+    const authState = boss.auth_state || boss.authState || boss.status || 'unknown';
+    const authReason = boss.auth_reason || boss.authReason || '';
+    const authEvidence = metadataObject(boss.auth_evidence || boss.authEvidence);
+    const boundBossUserId = boss.bound_boss_user_id || boss.boundBossUserId || '';
+    const identityChanged = authReason === 'boss_identity_changed';
+    const identityUnverified = authReason === 'boss_identity_unverified';
+    const identityBindingMissing = authState === 'active' && !boundBossUserId;
+    const isBound = authState === 'active' && !identityBindingMissing;
+    const needsLogin = authState === 'login_required';
+    const isVerifying = authState === 'verifying' || identityBindingMissing;
     const bossOk = $('#boss-ok');
     const bossErr = $('#boss-err');
     if (bossOk) bossOk.classList.toggle('hidden', needsLogin);
@@ -5524,33 +5583,61 @@
 
     const identity = $('#boss-ok .sub-hero .w-strong');
     if (identity) identity.textContent = boss.display_name || boss.boss_login_name || 'BOSS 账号';
-    const stateText = isBound ? '在线' : isVerifying ? '待确认' : needsLogin ? '需登录' : '待检测';
+    const stateText = isBound ? '在线' : identityBindingMissing ? '待确认身份' : isVerifying ? '待确认' : needsLogin ? '需登录' : '待检测';
     const stateClass = isBound ? 'running' : isVerifying ? 'paused' : needsLogin ? 'error' : 'stopped';
     const stateDot = $('#boss-ok .sub-hero .status-dot');
     if (stateDot) {
       stateDot.textContent = stateText;
       stateDot.className = `status-dot ${stateClass}`;
     }
-    const authLabel = isBound ? '已绑定' : statusLabel(authState);
+    const authLabel = isBound ? '已绑定' : identityBindingMissing ? '待确认身份' : statusLabel(authState);
     const meta = $('#boss-ok .sub-hero .text-muted');
     if (meta) meta.textContent = `状态：${authLabel} · Chrome ${browser.status || 'unknown'}`;
     const bindBadge = $('#boss-ok .sub-hero .badge');
     if (bindBadge) {
       const badgeClass = isBound ? 'badge-accent' : isVerifying ? 'badge-warning' : needsLogin ? 'badge-danger' : 'badge-neutral';
-      const badgeText = isBound ? '已绑定' : isVerifying ? '待确认' : needsLogin ? '需登录' : '待检测';
+      const badgeText = isBound ? '已绑定' : identityBindingMissing ? '待确认身份' : isVerifying ? '待确认' : needsLogin ? '需登录' : '待检测';
       bindBadge.className = `badge ${badgeClass}`;
       bindBadge.innerHTML = `<span class="dot"></span>${badgeText}`;
+    }
+
+    const bindRow = $('#boss-identity-bind-row');
+    if (bindRow) bindRow.hidden = !identityBindingMissing;
+    const bindDesc = $('#boss-identity-bind-desc');
+    if (bindDesc && identityBindingMissing) {
+      const name = boss.display_name || boss.boss_login_name || '当前招聘号';
+      bindDesc.textContent = `招聘号「${name}」还没有绑定 BOSS userId。请确认 Chrome 里登录的是它对应的 BOSS 账号后再点击确认；确认后会固定此身份，后续换登其它 BOSS 会自动拦截。`;
     }
 
     const okDesc = $('#boss-ok .set-desc');
     if (okDesc) okDesc.textContent = isBound
       ? `BOSS 账号状态：${authLabel} · 风险等级 ${boss.risk_level || 'normal'}`
-      : '已打开 BOSS 登录页，请先在页面完成登录；完成前不会标记为已绑定。';
+      : identityBindingMissing
+        ? '已登录 BOSS，但还需要确认身份绑定；确认前不会自动寻源。'
+        : '已打开 BOSS 登录页，请先在页面完成登录；完成前不会标记为已绑定。';
 
+    const errLabel = $('#boss-err .set-label');
+    if (errLabel) {
+      errLabel.textContent = identityChanged
+        ? 'BOSS 账号不匹配'
+        : identityUnverified
+          ? 'BOSS 身份暂时无法确认'
+          : 'BOSS 登录已失效';
+    }
     const errDesc = $('#boss-err .set-desc');
-    if (errDesc) errDesc.textContent = needsLogin
-      ? '当前未绑定 BOSS 账号，请重新登录后继续自动寻源。'
-      : 'BOSS 账号状态正常。';
+    if (errDesc) {
+      if (identityChanged) {
+        const expected = authEvidence.expected || boss.bound_identity || boss.boundIdentity || boss.display_name || '此招聘号绑定账号';
+        const actual = authEvidence.actual || authEvidence.identity?.displayName || '其它 BOSS 账号';
+        errDesc.textContent = `当前 Chrome 登录的是「${actual}」，不是此招聘号绑定的「${expected}」。自动寻源已暂停，请切回正确账号；如需更换账号，请先解绑。`;
+      } else if (identityUnverified) {
+        errDesc.textContent = '暂时无法读取当前 BOSS 的稳定身份，请刷新 BOSS 页面后重试。';
+      } else {
+        errDesc.textContent = needsLogin
+          ? '当前未检测到可用 BOSS 登录态，请重新登录后继续自动寻源。'
+          : 'BOSS 账号状态正常。';
+      }
+    }
 
     const chromeDesc = $('#chrome-endpoint-desc');
     if (chromeDesc && browser.cdp_endpoint) {
@@ -5583,6 +5670,34 @@
       }, { capture: true });
     });
 
+    const bindIdentityBtn = $('#boss-bind-identity');
+    if (bindIdentityBtn && !bindIdentityBtn.dataset.tocBindIdentityBound) {
+      bindIdentityBtn.dataset.tocBindIdentityBound = '1';
+      bindIdentityBtn.addEventListener('click', async (event) => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const oldText = bindIdentityBtn.textContent;
+        bindIdentityBtn.disabled = true;
+        bindIdentityBtn.textContent = '确认中…';
+        const row = $('#chrome-detect-result-row');
+        if (row) row.hidden = false;
+        setInlineStatus('#chrome-detect-result', 'busy', '正在确认当前 BOSS 身份…');
+        try {
+          const result = await api('/api/setup/boss-login/confirm-identity', { method: 'POST', body: '{}' });
+          applySettingsBossState(result.item || {}, result.browserInstance || {});
+          await refreshBossAccountRail();
+          const name = result.identityBinding?.displayName || result.item?.display_name || '当前 BOSS';
+          setInlineStatus('#chrome-detect-result', 'ok', `已绑定 ${name} · userId ${result.identityBinding?.bossUserId || result.item?.bound_boss_user_id || ''}`);
+        } catch (error) {
+          console.warn('[toc-api] boss identity confirm failed', error);
+          setInlineStatus('#chrome-detect-result', 'warn', error.publicMessage || '确认失败，请先登录正确的 BOSS 账号后重试');
+        } finally {
+          bindIdentityBtn.disabled = false;
+          bindIdentityBtn.textContent = oldText;
+        }
+      }, { capture: true });
+    }
+
     const detectBtn = $('#chrome-detect');
     if (detectBtn && !detectBtn.dataset.tocDetectBound) {
       detectBtn.dataset.tocDetectBound = '1';
@@ -5602,14 +5717,17 @@
           const loggedIn = loginStatus.loggedIn === true;
           const identityChanged = result.identityChanged === true;
           const identityUnverified = result.item?.auth_reason === 'boss_identity_unverified' || result.item?.authReason === 'boss_identity_unverified';
-          const ok = connected && loggedIn && !identityChanged;
+          const identityBindingMissing = result.item?.auth_state === 'active' && !result.item?.bound_boss_user_id;
+          const ok = connected && loggedIn && !identityChanged && !identityBindingMissing;
           const message = !connected
             ? `未连接 · ${result.endpoint || '未配置 CDP'}`
             : identityChanged
               ? `${identityUnverified ? '暂时无法确认当前 BOSS 登录身份，请刷新后重试' : '当前 Chrome 登录的是其它 BOSS 账号'} · ${result.endpoint || '未配置 CDP'}`
-              : loggedIn
-                ? `连接正常 · BOSS 已登录，状态已刷新 · ${result.endpoint || '未配置 CDP'}`
-                : `需要先登录 BOSS · ${result.endpoint || '未配置 CDP'}`;
+              : identityBindingMissing
+                ? `BOSS 已登录，但还需点击「确认当前 BOSS 身份」完成 userId 绑定 · ${result.endpoint || '未配置 CDP'}`
+                : loggedIn
+                  ? `连接正常 · BOSS 已登录，状态已刷新 · ${result.endpoint || '未配置 CDP'}`
+                  : `需要先登录 BOSS · ${result.endpoint || '未配置 CDP'}`;
           setInlineStatus('#chrome-detect-result', ok ? 'ok' : 'warn', message);
           if (result.item) applySettingsBossState(result.item || {}, result.browserInstance || {});
           if (loggedIn || result.item) await refreshBossAccountRail();
@@ -7262,6 +7380,7 @@
   function bossAccountStateClass(acc) {
     if (!acc) return '';
     if (bossAccountHasRiskBlock(acc)) return 'is-risk';
+    if (acc.identityBindingMissing || acc.accountSafety?.status === 'identity_unbound') return 'is-error';
     if (acc.running) return 'is-running';
     if (acc.authState && acc.authState !== 'active') return 'is-error';
     return '';
@@ -7269,6 +7388,7 @@
   function bossAccountStateLabel(acc) {
     if (!acc) return '';
     if (bossAccountHasRiskBlock(acc)) return '风控验证';
+    if (acc.identityBindingMissing || acc.accountSafety?.status === 'identity_unbound') return '待确认身份';
     if (acc.running) return '在跑';
     // 身份漂移:该浏览器里登录了与绑定时不同的 BOSS 账号,自动化已暂停,需重登正确账号。
     if (acc.authReason === 'boss_identity_changed') return '登录了其它账号';
@@ -7497,13 +7617,35 @@
     });
   }
 
+  async function startCurrentBossAccountLoginFromBanner() {
+    const accountId = getCurrentBossAccountId();
+    if (!Number.isInteger(accountId) || accountId <= 0) {
+      openBossAccountManageModal(HOME?.accounts || [], accountId);
+      return;
+    }
+    try {
+      await api('/api/setup/boss-login/start', {
+        method: 'POST',
+        body: JSON.stringify({ accountId, createAccount: false })
+      });
+      homeToast('已打开当前招聘号的 BOSS 登录页，请扫码完成登录', 'on');
+    } catch (error) {
+      console.warn('[toc-api] banner relogin failed', error);
+      homeToast(error?.publicMessage || '打开 BOSS 登录页失败，请到招聘号管理里重试', 'off');
+      openBossAccountManageModal(HOME?.accounts || [], accountId);
+    }
+  }
+
   // 正在新增/续登的招聘号 id:为空=本次"添加"将新建账号;非空=对该待登录账号重开登录页
-  // (重试/续登不再重复建号)。每次打开弹窗复位为 null,让主"添加"按钮回到"新建账号"语义。
+  // (重试/续登不再重复建号)。只有本轮 createAccount=true 建出的 provisioning 临时号,
+  // 关闭弹窗才会删除;续登已有正式账号绝不能走放弃新增删除。
   let bossAddPendingAccountId = null;
+  let bossAddPendingProvisional = false;
 
   function openBossAccountManageModal(accounts, currentId) {
     const overlay = ensureBossAccountManageModal();
     bossAddPendingAccountId = null;
+    bossAddPendingProvisional = false;
     renderBossAccountManageList(accounts, currentId);
     const status = overlay.querySelector('#bossAccountAddStatus');
     if (status) { status.hidden = true; status.textContent = ''; }
@@ -7529,13 +7671,15 @@
     status.textContent = text || '';
   }
 
-  // 关闭弹窗/放弃新增时,删除尚未完成扫码的临时招聘号(provisioning),经 FK cascade 释放其浏览器实例。
-  // 成功 finish 前 pending 一直指向该临时账号;成功后已置 null,故不会误删正式账号。
+  // 关闭弹窗/放弃新增时,只删除本轮 createAccount=true 生成的临时招聘号(provisioning)。
+  // 续登已有正式账号也会进入同一弹窗流程,但 bossAddPendingProvisional=false,绝不能误删。
   function discardProvisionalAccount() {
     const id = bossAddPendingAccountId;
+    const provisional = bossAddPendingProvisional;
     bossAddPendingAccountId = null;
-    if (!Number.isInteger(id) || id <= 0) return;
-    api(`/api/toc/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    bossAddPendingProvisional = false;
+    if (!provisional || !Number.isInteger(id) || id <= 0) return;
+    api(`/api/toc/accounts/${encodeURIComponent(id)}?provisionalOnly=1`, { method: 'DELETE' })
       .catch((error) => console.warn('[toc-api] discard provisional boss account failed', error));
   }
 
@@ -7545,6 +7689,7 @@
     const overlay = $('#bossAccountManageModal');
     if (!overlay) return;
     bossAddPendingAccountId = accountId;
+    bossAddPendingProvisional = false;
     const consent = overlay.querySelector('#bossAddConsent');
     if (consent && !consent.checked) {
       setBossAddStatus(`请先勾选同意,再继续登录招聘号 ${accountId}。`);
@@ -7581,6 +7726,7 @@
           throw new Error('boss_login_start_no_account');
         }
         bossAddPendingAccountId = accountId;
+        bossAddPendingProvisional = true;
         // 临时招聘号(provisioning)不进切换栏/列表,扫码成功 finish 提升为正式账号后才显示。
       }
       setBossAddStatus(`已用本机 Chrome 打开 BOSS 登录页（招聘号 ${accountId}），请扫码完成登录…`);
@@ -7599,6 +7745,7 @@
       });
       setBossAddStatus('已添加成功，正在切换到新招聘号…');
       bossAddPendingAccountId = null;
+      bossAddPendingProvisional = false;
       setCurrentBossAccountId(accountId);
       location.reload();
     } catch (error) {

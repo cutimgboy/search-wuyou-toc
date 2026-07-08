@@ -535,7 +535,7 @@ class HomeReportService {
 
     const [accountRow, runtime, plan] = await Promise.all([
       this.pool.query(
-        'select auth_state, pause_state, risk_level from boss_accounts where id = $1 limit 1',
+        'select auth_state, auth_reason, pause_state, risk_level, bound_boss_user_id from boss_accounts where id = $1 limit 1',
         [accountId]
       ),
       this.runtimeStateService.getState({ bossAccountId: accountId }),
@@ -546,13 +546,14 @@ class HomeReportService {
     const autoRun = pauseState === 'running';
     const planActive = Boolean(plan) && plan.status === 'active';
 
-    const [rawAuthBlock, rawSourceQuotaBlock, activeRun, usedLedger, probe, bossChatTotal] = await Promise.all([
+    const [rawAuthBlock, rawSourceQuotaBlock, activeRun, usedLedger, probe, bossChatTotal, activeAccountCount] = await Promise.all([
       plan ? this.repository.getAuthBlock(plan.id) : null,
       plan ? this.repository.getSourceQuotaBlock(plan.id) : null,
       this.repository.findActiveRun(accountId),
       this.repository.ledgerGreetCountForAccount(accountId, today),
       this.#probeBrowserOnlineCached(accountId),
-      getLatestBossChatQuotaTotal(this.pool, accountId)
+      getLatestBossChatQuotaTotal(this.pool, accountId),
+      this.#activeAccountCount()
     ]);
     const authBlock = unexpiredBlock(rawAuthBlock, now);
     const sourceQuotaBlock = unexpiredBlock(rawSourceQuotaBlock, now);
@@ -569,7 +570,10 @@ class HomeReportService {
       reason = 'boss_verification_required';
     } else if (account.auth_state && account.auth_state !== 'active') {
       state = 'attention';
-      reason = 'boss_login_required';
+      reason = normalizeAuthAttentionReason(account.auth_reason);
+    } else if (account.auth_state === 'active' && activeAccountCount > 1 && !String(account.bound_boss_user_id || '').trim()) {
+      state = 'attention';
+      reason = 'boss_identity_binding_required';
     } else if (account.risk_level === 'hard_gate') {
       state = 'attention';
       reason = 'boss_hard_risk_gate';
@@ -626,6 +630,15 @@ class HomeReportService {
 
   // 探活缓存:TTL 内直接用缓存,过期才真探(逻辑复刻 toc.routes.js probeBrowserOnline,
   // 1.5s 超时;不改动原函数本身)。多账号/浏览器离线时 5s 轮询不会放大探测流量。
+  async #activeAccountCount() {
+    try {
+      const result = await this.pool.query("select count(*) as n from boss_accounts where status = 'active'");
+      return Number(result.rows[0]?.n || 0);
+    } catch (_) {
+      return 1;
+    }
+  }
+
   async #probeBrowserOnlineCached(bossAccountId) {
     const cached = this.browserProbeCache.get(bossAccountId);
     const nowMs = Date.now();
@@ -653,6 +666,12 @@ class HomeReportService {
     this.browserProbeCache.set(bossAccountId, entry);
     return entry;
   }
+}
+
+function normalizeAuthAttentionReason(authReason) {
+  if (authReason === 'boss_identity_changed') return 'boss_identity_changed';
+  if (authReason === 'boss_identity_unverified') return 'boss_identity_unverified';
+  return 'boss_login_required';
 }
 
 // plan.metadata 的停摆块:blockedUntil 未过期才生效(与 listTocAccounts 同判法)。

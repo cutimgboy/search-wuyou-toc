@@ -829,6 +829,9 @@ test('TOC BOSS account add wizard reuses C-phase boss-login start/status/finish 
   assert.ok(addSection.includes('bossAddPendingAccountId !== accountId'), '关闭弹窗后应中止 finish,避免落到默认账号');
   const apiBody = apiScript;
   assert.ok(apiBody.includes('function discardProvisionalAccount'), '应提供放弃时清理临时招聘号的逻辑');
+  assert.ok(apiBody.includes('bossAddPendingProvisional'), '应区分新增临时号和已有账号续登');
+  assert.ok(apiBody.includes('?provisionalOnly=1'), '放弃新增只能请求删除 provisioning 临时号');
+  assert.ok(apiBody.includes('if (!provisional || !Number.isInteger(id) || id <= 0) return;'), '续登已有账号关闭弹窗不得触发删除');
   const pollSection = apiScript.slice(apiScript.indexOf('async function pollBossLoginStatus'), apiScript.indexOf('async function removeBossAccount'));
   assert.ok(pollSection.includes('/api/setup/boss-login/status?accountId='));
   assert.ok(pollSection.includes('live?.loginStatus?.loggedIn'));
@@ -1534,8 +1537,10 @@ test('TOC settings BOSS account card does not claim bound while login is still v
 
   const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
   const bossStateSection = apiScript.slice(apiScript.indexOf('function applySettingsBossState'), apiScript.indexOf('function wireSettingsBossConnection'));
-  assert.ok(bossStateSection.includes("boss.auth_state === 'active'"));
+  assert.ok(bossStateSection.includes("authState === 'active' && !boundBossUserId"));
   assert.ok(bossStateSection.includes('待确认'));
+  assert.ok(bossStateSection.includes('BOSS 账号不匹配'));
+  assert.ok(bossStateSection.includes('当前 Chrome 登录的是'));
   assert.doesNotMatch(bossStateSection, /needsLogin \? '需登录' : '已绑定'/);
 });
 
@@ -1583,6 +1588,26 @@ test('TOC jobs reconnect button starts the real BOSS login flow instead of proto
   assert.ok(jobsSection.includes("api('/api/setup/boss-login/start'"));
   assert.ok(jobsSection.includes('event.stopImmediatePropagation();'));
   assert.ok(jobsSection.includes('capture: true'));
+});
+
+test('TOC expired banner relogin resumes the current account without opening account management deletion flow', () => {
+  const apiScript = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/assets/toc-api.js'), 'utf8');
+  const renderBannerSection = apiScript.slice(apiScript.indexOf('function renderExpiredBanner'), apiScript.indexOf('function wireHomeBannerSlot'));
+  const bannerStart = apiScript.indexOf('function wireHomeBannerSlot');
+  const bannerSection = apiScript.slice(bannerStart, bannerStart + 1700);
+  const actionSection = apiScript.slice(apiScript.indexOf('function wireHomeAgentStateAction'), apiScript.indexOf('function renderLiveTimeline'));
+  const reloginSection = apiScript.slice(apiScript.indexOf('async function startCurrentBossAccountLoginFromBanner'), apiScript.indexOf('// 正在新增/续登'));
+
+  assert.ok(bannerSection.includes('startCurrentBossAccountLoginFromBanner()'));
+  assert.doesNotMatch(bannerSection, /openBossAccountManageModal\(HOME\?\.accounts/);
+  assert.ok(reloginSection.includes("api('/api/setup/boss-login/start'"));
+  assert.ok(reloginSection.includes('createAccount: false'));
+  assert.ok(reloginSection.includes('accountId'));
+  assert.ok(renderBannerSection.includes('boss_identity_changed'));
+  assert.ok(renderBannerSection.includes('BOSS 账号不匹配'));
+  assert.ok(renderBannerSection.includes('登录正确账号'));
+  assert.ok(actionSection.includes("reason === 'boss_identity_changed'"));
+  assert.ok(actionSection.includes('startCurrentBossAccountLoginFromBanner()'));
 });
 
 test('TOC jobs page real rows keep config sourcing and persist the prompt to backend', () => {

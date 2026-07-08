@@ -586,6 +586,12 @@ test('agent-status:暂停 → paused/user_paused,autoRun=false;attention 压过 
     body = (await request(app).get('/api/toc/agent-status').expect(200)).body;
     assert.equal(body.state, 'attention');
     assert.equal(body.reason, 'boss_login_required');
+
+    // 身份漂移不能被首页泛化成“登录过期”,否则会误导用户继续用错号。
+    await pool.query("update boss_accounts set auth_state = 'login_required', auth_reason = 'boss_identity_changed' where id = 1");
+    body = (await request(app).get('/api/toc/agent-status').expect(200)).body;
+    assert.equal(body.state, 'attention');
+    assert.equal(body.reason, 'boss_identity_changed');
   } finally {
     await pool.end();
   }

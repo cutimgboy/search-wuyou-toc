@@ -61,6 +61,27 @@ test('AccountSafetyService can allow manual read actions while auto-run is pause
   }
 });
 
+test('AccountSafetyService blocks multi-account automation until BOSS userId is bound', async () => {
+  const { pool, service } = await createService();
+  try {
+    await pool.query("insert into boss_accounts (id, display_name, status, auth_state, pause_state, risk_level) values (2, '王超', 'active', 'active', 'running', 'normal')");
+
+    const blocked = await service.getStatus({ bossAccountId: 2 });
+    assert.equal(blocked.status, 'identity_unbound');
+    assert.equal(blocked.identityBindingMissing, true);
+    assert.equal(blocked.automationEligible, false);
+    await assert.rejects(() => service.assertEligible({ bossAccountId: 2, allowPaused: true }), { code: 'account_automation_ineligible' });
+
+    await pool.query("update boss_accounts set bound_boss_user_id = '1640025' where id = 2");
+    const eligible = await service.getStatus({ bossAccountId: 2 });
+    assert.equal(eligible.status, 'normal');
+    assert.equal(eligible.identityBound, true);
+    assert.equal(eligible.automationEligible, true);
+  } finally {
+    await pool.end();
+  }
+});
+
 test('AccountSafetyService does not allow paused bypass when login is expired', async () => {
   const { pool, service } = await createService();
   try {

@@ -116,6 +116,11 @@ module.exports = function createSetupRouter({
     }
 
     const cleared = await clearAuthBlocksForAccount(accountId);
+    // 无任何绑定基准的历史账号不能被 check-chrome 静默“洗名”为当前 Chrome 登录账号；
+    // 只有已有 bound_identity / bound_boss_user_id 可校验时,才采纳 live displayName。
+    const displayNameForUpdate = (account.bound_boss_user_id || account.bound_identity)
+      ? (guard.liveDisplayName || null)
+      : null;
     const updated = await pool.query(
       `update boss_accounts
           set auth_state = 'active',
@@ -131,7 +136,7 @@ module.exports = function createSetupRouter({
       [
         accountId,
         { ...loginStatus, source: 'settings_check_chrome' },
-        guard.liveDisplayName || null,
+        displayNameForUpdate,
         guard.backfillDisplayName || null,
         guard.backfillBossUserId || null
       ]
@@ -397,6 +402,122 @@ module.exports = function createSetupRouter({
       );
       const browser = await loadBrowserInstance(accountId);
       res.json({ ok: true, accountId, item: result.rows[0], browserInstance: browser || null, loginStatus });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // 显式确认当前 Chrome 里的 BOSS 身份:用于历史账号补绑 stable userId。
+  // check-chrome 只刷新健康状态,不静默绑定无基准账号;这里必须由用户点确认后才写 bound_boss_user_id。
+  router.post('/boss-login/confirm-identity', async (req, res, next) => {
+    try {
+      const accountId = await resolveTargetAccountId(req);
+      const browserBefore = await loadBrowserInstance(accountId);
+      const endpoint = endpointForInstance(browserBefore);
+      const status = await checkTocChromeLive({
+        services,
+        config,
+        pool,
+        ensure: true,
+        endpoint,
+        instance: browserBefore
+      });
+      const loginStatus = status.loginStatus || await readTocBossLoginStatus(endpoint, services.cdpFetch || cdpFetch);
+      if (!loginStatus?.loggedIn) {
+        await pool.query(
+          `update boss_accounts
+              set auth_state = 'login_required',
+                  auth_reason = 'boss_login_required',
+                  auth_evidence = $2,
+                  updated_at = current_timestamp
+            where id = $1`,
+          [accountId, loginStatus || status]
+        );
+        return res.status(409).json({
+          error: 'boss_login_required',
+          message: '当前 Chrome 未检测到已登录的 BOSS 账号，请先登录后再确认绑定。',
+          accountId,
+          loginStatus
+        });
+      }
+
+      const liveBossUserId = bossUserIdFromLoginStatus(loginStatus);
+      if (!liveBossUserId) {
+        await pool.query(
+          `update boss_accounts
+              set auth_state = 'login_required',
+                  auth_reason = 'boss_identity_unverified',
+                  auth_evidence = $2,
+                  updated_at = current_timestamp
+            where id = $1`,
+          [accountId, { ...loginStatus, source: 'boss_identity_confirm' }]
+        );
+        return res.status(409).json({
+          error: 'boss_identity_unverified',
+          message: '暂时无法读取当前 BOSS 的稳定 userId，请刷新 BOSS 页面后重试。',
+          accountId,
+          loginStatus
+        });
+      }
+
+      const accountBefore = (await pool.query(
+        'select status, bound_identity, bound_boss_user_id from boss_accounts where id = $1 limit 1',
+        [accountId]
+      )).rows[0] || null;
+      const guard = evaluateBossIdentityGuard(accountBefore, loginStatus, { source: 'boss_identity_confirm' });
+      if (guard.block) {
+        const changed = await pool.query(
+          `update boss_accounts
+              set auth_state = 'login_required',
+                  auth_reason = $2,
+                  auth_evidence = $3,
+                  updated_at = current_timestamp
+            where id = $1
+            returning *`,
+          [accountId, guard.reason, guard.evidence]
+        );
+        return res.status(409).json({
+          error: guard.reason,
+          message: '当前 Chrome 登录的 BOSS 账号不是该招聘号已绑定账号，请切回原账号登录；如需更换账号，请先解绑。',
+          accountId,
+          item: changed.rows[0] || null,
+          loginStatus
+        });
+      }
+
+      const result = await pool.query(
+        `update boss_accounts
+            set display_name = coalesce($2, display_name),
+                status = 'active',
+                auth_state = 'active',
+                auth_reason = null,
+                auth_evidence = $3,
+                bound_identity = coalesce(bound_identity, $2),
+                bound_boss_user_id = coalesce(bound_boss_user_id, $4),
+                last_login_at = coalesce(last_login_at, current_timestamp),
+                updated_at = current_timestamp
+          where id = $1
+          returning *`,
+        [
+          accountId,
+          guard.liveDisplayName || loginStatus.displayName || null,
+          { ...loginStatus, source: 'boss_identity_confirm' },
+          liveBossUserId
+        ]
+      );
+      const browser = await loadBrowserInstance(accountId);
+      res.json({
+        ok: true,
+        accountId,
+        item: result.rows[0] || null,
+        browserInstance: browser || null,
+        loginStatus,
+        identityBinding: {
+          bound: true,
+          bossUserId: liveBossUserId,
+          displayName: guard.liveDisplayName || loginStatus.displayName || null
+        }
+      });
     } catch (error) {
       next(error);
     }
