@@ -689,7 +689,7 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
   // 快照/跟进图等全部本地数据(腾出端口/实例)。
   //  - provisioning(新增向导半途放弃的临时账号):无条件删除(清理,本就没正式数据)。
   //  - 正式(active)招聘号:保护默认 #1 不可删、且至少保留一个 active(避免删到无账号可用)。
-  // 需要"换个 BOSS 重新登录但留数据"请走 /api/setup/boss-login/unbind(解绑,不在此端点)。
+  // 需要使用其它 BOSS 账号请新增招聘号;重置身份绑定只能走 /api/setup/boss-login/unbind 且后端会拒绝已有业务数据的账号。
   router.delete('/accounts/:id', async (req, res, next) => {
     try {
       const accountId = Number(req.params.id);

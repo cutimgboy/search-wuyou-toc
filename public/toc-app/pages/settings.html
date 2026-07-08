@@ -487,7 +487,7 @@
                 <div class="set-row">
                   <div class="set-main">
                     <div class="set-label">重新登录</div>
-                    <div class="set-desc">在内置 Chrome 里扫码或短信重新登录,用于切换沟通身份或修复掉线。</div>
+                    <div class="set-desc">在当前招聘号对应的 Chrome 里重新登录。请只登录该招聘号已绑定的 BOSS；要使用其它 BOSS，请新增招聘号。</div>
                   </div>
                   <div class="set-aside">
                     <button class="btn btn-secondary btn-sm" id="boss-relogin" type="button">
@@ -509,11 +509,11 @@
 
                 <div class="set-row">
                   <div class="set-main">
-                    <div class="set-label">解绑账号</div>
-                    <div class="set-desc">清除本机保存的 BOSS 登录信息。已下载的候选人简历仍保留在本地。</div>
+                    <div class="set-label">重置身份绑定（危险）</div>
+                    <div class="set-desc">仅用于新建后发现绑错、且还没有职位/候选人/运行记录的招聘号。切换到其它 BOSS 请新增招聘号，不要在这里重绑。</div>
                   </div>
                   <div class="set-aside">
-                    <button class="btn btn-danger btn-sm" type="button" data-open-modal="unbind-modal">解绑</button>
+                    <button class="btn btn-danger btn-sm" type="button" data-open-modal="unbind-modal">重置绑定</button>
                   </div>
                 </div>
               </div>
@@ -876,27 +876,29 @@
   </div>
 
 
-  <!-- 模态:解绑 BOSS -->
+  <!-- 模态:重置 BOSS 身份绑定 -->
   <div class="modal-overlay" id="unbind-modal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="unbind-title">
     <div class="modal">
       <div class="modal-head">
         <div class="modal-title">
-          <h3 id="unbind-title">解绑 BOSS 账号</h3>
-          <p class="modal-desc">将清除本机保存的 BOSS 登录态。已下载的简历不受影响。</p>
+          <h3 id="unbind-title">重置 BOSS 身份绑定</h3>
+          <p class="modal-desc">这不是切换 BOSS 账号的入口。已有业务数据的招聘号会被后端拒绝重置。</p>
         </div>
       </div>
-      <div class="modal-body">
+      <div class="modal-body stack-4">
         <div class="banner banner-danger">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
           <div class="banner-body">
-            <div class="banner-title">解绑后将无法自动寻源</div>
-            <span class="text-sm">所有自动打招呼 / 要简历 / 跟进会立即停止,直到你重新登录一个 BOSS 账号。</span>
+            <div class="banner-title">重置会清掉防串号基准</div>
+            <span class="text-sm">仅当这个招聘号刚创建且绑错了 BOSS 身份时使用。要使用其它 BOSS,请关闭此弹窗后点击左侧“+”新增招聘号。</span>
           </div>
         </div>
+        <label class="field-label" for="unbind-confirm-text">输入“重置绑定”确认</label>
+        <input class="input" id="unbind-confirm-text" autocomplete="off" placeholder="重置绑定" />
       </div>
       <div class="modal-foot">
         <button class="btn btn-ghost" data-close-modal>取消</button>
-        <button class="btn btn-danger" id="unbind-confirm" type="button">确认解绑</button>
+        <button class="btn btn-danger" id="unbind-confirm" type="button" disabled>确认重置</button>
       </div>
     </div>
   </div>
@@ -1196,20 +1198,14 @@
         withLoading(this, "打包中", `${warnMark} 请等待本机备份接口返回`, { delay: 500, doneHold: 1800 });
       });
 
-      /* ── 解绑 确认 ────────────────────────────────────── */
-      $("#unbind-confirm").addEventListener("click", function () {
-        withLoading(this, "解绑中", null, {
-          delay: 1000,
-          onDone: () => {
-            window.AppShell.closeModal($("#unbind-modal"));
-            // 解绑后切到异常态以示反馈
-            bossOk.classList.add("hidden");
-            bossErr.classList.remove("hidden");
-            $("#boss-err .set-label").textContent = "BOSS 账号已解绑";
-            $("#boss-err .set-desc").textContent = "本机已无 BOSS 登录态。点「立即重新登录」绑定一个账号以恢复自动寻源。";
-          },
-        });
-      });
+      /* ── 重置绑定:静态兜底只做输入校验,真实请求由 toc-api.js 接管 ───────────────── */
+      const unbindInput = $("#unbind-confirm-text");
+      const unbindConfirm = $("#unbind-confirm");
+      function syncUnbind() {
+        unbindConfirm.disabled = unbindInput.value.trim() !== "重置绑定";
+      }
+      unbindInput.addEventListener("input", syncUnbind);
+      syncUnbind();
 
       /* ── 清空数据:输入校验 + 勾选才可删 ─────────────────────────── */
       const wipeInput = $("#wipe-confirm-input");

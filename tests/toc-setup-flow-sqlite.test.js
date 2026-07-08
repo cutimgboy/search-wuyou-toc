@@ -456,30 +456,60 @@ test('TOC boss-login finish rejects a still-open BOSS login page', async () => {
   }
 });
 
-test('TOC boss-login unbind clears local BOSS identity without deleting business data', async () => {
+test('TOC boss-login unbind requires explicit reset text and clears only empty account identity', async () => {
+  const { app, pool } = await createTocApp();
+  try {
+    await request(app)
+      .post('/api/setup/boss-login/finish')
+      .send({ bossLoginName: 'hr@example.com', displayName: '王超' })
+      .expect(200);
+    await pool.query("update boss_accounts set bound_identity = '王超', bound_boss_user_id = '1640025' where id = 1");
+
+    const missingConfirm = await request(app).post('/api/setup/boss-login/unbind').send({}).expect(400);
+    assert.equal(missingConfirm.body.error, 'confirmation_required');
+
+    const unbound = await request(app)
+      .post('/api/setup/boss-login/unbind')
+      .send({ confirmText: '重置绑定' })
+      .expect(200);
+    assert.equal(unbound.body.ok, true);
+    assert.equal(unbound.body.item.auth_state, 'login_required');
+    assert.equal(unbound.body.item.auth_reason, 'boss_account_unbound');
+    assert.equal(unbound.body.item.boss_login_name, null);
+    assert.equal(unbound.body.item.bound_identity, null);
+    assert.equal(unbound.body.item.bound_boss_user_id, null);
+    assert.equal(unbound.body.item.pause_state, 'running');
+    assert.equal(unbound.body.item.view_mode, 'normal');
+    assert.equal(unbound.body.browserInstance.status, 'idle');
+    assert.equal(unbound.body.counts.jobs, 0);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC boss-login unbind rejects accounts with business data to prevent rebind contamination', async () => {
   const { app, pool, jobs } = await createTocApp();
   try {
     await request(app)
       .post('/api/setup/boss-login/finish')
       .send({ bossLoginName: 'hr@example.com', displayName: '王超' })
       .expect(200);
+    await pool.query("update boss_accounts set bound_identity = '王超', bound_boss_user_id = '1640025' where id = 1");
     // 直接走 JobService 落库 seed 一个岗位(外部 HTTP 回调层已下线)
     await jobs.upsertJobsBatch({
       jobs: [{ bossEncryptJobId: 'job-unbind', jobKey: 'boss:job-unbind', jobName: '增长运营' }]
     });
 
-    const unbound = await request(app).post('/api/setup/boss-login/unbind').expect(200);
-    assert.equal(unbound.body.ok, true);
-    assert.equal(unbound.body.item.auth_state, 'login_required');
-    assert.equal(unbound.body.item.auth_reason, 'boss_account_unbound');
-    assert.equal(unbound.body.item.boss_login_name, null);
-    assert.equal(unbound.body.item.pause_state, 'running');
-    assert.equal(unbound.body.item.view_mode, 'normal');
-    assert.equal(unbound.body.browserInstance.status, 'idle');
-    assert.equal(unbound.body.counts.jobs, 1);
+    const rejected = await request(app)
+      .post('/api/setup/boss-login/unbind')
+      .send({ confirmText: '重置绑定' })
+      .expect(409);
+    assert.equal(rejected.body.error, 'account_has_business_data');
+    assert.equal(rejected.body.counts.jobs, 1);
 
     const status = await request(app).get('/api/toc/status').expect(200);
-    assert.equal(status.body.bossAccount.auth_state, 'login_required');
+    assert.equal(status.body.bossAccount.auth_state, 'active');
+    assert.equal(status.body.bossAccount.bound_boss_user_id, '1640025');
     assert.equal(status.body.counts.jobs, 1);
   } finally {
     await pool.end();

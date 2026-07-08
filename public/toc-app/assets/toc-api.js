@@ -5629,7 +5629,7 @@
       if (identityChanged) {
         const expected = authEvidence.expected || boss.bound_identity || boss.boundIdentity || boss.display_name || '此招聘号绑定账号';
         const actual = authEvidence.actual || authEvidence.identity?.displayName || '其它 BOSS 账号';
-        errDesc.textContent = `当前 Chrome 登录的是「${actual}」，不是此招聘号绑定的「${expected}」。自动寻源已暂停，请切回正确账号；如需更换账号，请先解绑。`;
+        errDesc.textContent = `当前 Chrome 登录的是「${actual}」，不是此招聘号绑定的「${expected}」。自动寻源已暂停，请切回正确账号；如需使用其它 BOSS，请新增招聘号。`;
       } else if (identityUnverified) {
         errDesc.textContent = '暂时无法读取当前 BOSS 的稳定身份，请刷新 BOSS 页面后重试。';
       } else {
@@ -5780,27 +5780,49 @@
     const button = $('#unbind-confirm');
     if (!button || button.dataset.tocUnbindBound) return;
     button.dataset.tocUnbindBound = '1';
+    const input = $('#unbind-confirm-text');
+    const expected = '重置绑定';
+    const sync = () => {
+      button.disabled = (input?.value || '').trim() !== expected;
+    };
+    if (input && !input.dataset.tocUnbindInputBound) {
+      input.dataset.tocUnbindInputBound = '1';
+      input.addEventListener('input', sync);
+      sync();
+    }
     button.addEventListener('click', async (event) => {
       event.preventDefault();
       event.stopImmediatePropagation();
+      const confirmText = (input?.value || '').trim();
+      if (confirmText !== expected) {
+        sync();
+        return;
+      }
       const oldText = button.textContent;
       button.disabled = true;
-      button.textContent = '正在解绑…';
+      button.textContent = '正在重置…';
       try {
-        const result = await api('/api/setup/boss-login/unbind', { method: 'POST', body: '{}' });
+        const result = await api('/api/setup/boss-login/unbind', {
+          method: 'POST',
+          body: JSON.stringify({ confirmText })
+        });
         applySettingsBossState(result.item || {}, result.browserInstance || {});
         if (window.AppShell?.closeModal) window.AppShell.closeModal($('#unbind-modal'));
+        if (input) input.value = '';
         const row = $('#chrome-detect-result-row');
         if (row) row.hidden = false;
-        setInlineStatus('#chrome-detect-result', 'warn', 'BOSS 账号已解绑，请重新登录后继续自动寻源。');
-        button.textContent = '已解绑';
+        setInlineStatus('#chrome-detect-result', 'warn', 'BOSS 身份绑定已重置。请只在空招聘号上重新确认正确 BOSS 身份。');
+        button.textContent = '已重置';
       } catch (error) {
         console.warn('[toc-api] boss unbind failed', error);
-        button.textContent = '解绑失败，重试';
+        const row = $('#chrome-detect-result-row');
+        if (row) row.hidden = false;
+        setInlineStatus('#chrome-detect-result', 'warn', error.publicMessage || '重置失败：已有业务数据的招聘号不能解绑重绑，请新增招聘号。');
+        button.textContent = '重置失败，重试';
       } finally {
         setTimeout(() => {
-          button.disabled = false;
           button.textContent = oldText;
+          sync();
         }, 1600);
       }
     }, { capture: true });

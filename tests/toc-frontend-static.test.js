@@ -892,6 +892,12 @@ test('TOC settings BOSS relogin and Chrome detect use real local endpoints', () 
   assert.ok(settingsSection.includes('wireSettingsBossUnbind'));
   assert.ok(settingsSection.includes("api('/api/setup/boss-login/start'"));
   assert.ok(settingsSection.includes("api('/api/setup/boss-login/unbind'"));
+  assert.ok(settingsSection.includes('confirmText'));
+  assert.ok(settingsSection.includes('重置绑定'));
+  const settingsPage = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/settings.html'), 'utf8');
+  assert.ok(settingsPage.includes('重置身份绑定（危险）'));
+  assert.ok(settingsPage.includes('切换到其它 BOSS 请新增招聘号'));
+  assert.ok(settingsPage.includes('已有业务数据的招聘号会被后端拒绝重置'));
   assert.ok(settingsSection.includes("api('/api/toc/status')"));
   assert.ok(settingsSection.includes("'#boss-relogin, #boss-fix'"));
   assert.ok(settingsSection.includes("'#unbind-confirm'"));
@@ -2024,7 +2030,7 @@ test('TOC settings static fallback does not claim local action success without A
   const settings = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/settings.html'), 'utf8');
 
   assert.doesNotMatch(settings, /已重新登录|连接正常 · 往返 18ms|Chrome 124\.0\.6367\.93|当前 3 个标签页/);
-  assert.doesNotMatch(settings, /已在访达打开|已保存到桌面|备份已生成/);
+  assert.doesNotMatch(settings, /已在访达打开|已保存到桌面|备份已生成|BOSS 账号已解绑|本机已无 BOSS 登录态/);
   assert.doesNotMatch(settings, /演示用|状态演示|失败演示|进度演示/);
   assert.match(settings, /请等待本机状态接口返回 Chrome\/CDP 检测结果/);
   assert.match(settings, /请等待本机目录接口返回/);

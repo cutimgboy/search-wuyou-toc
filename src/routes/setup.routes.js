@@ -355,8 +355,8 @@ module.exports = function createSetupRouter({
           [accountId, guard.reason, guard.evidence]
         );
         const message = guard.reason === 'boss_identity_unverified'
-          ? '暂时无法确认当前 BOSS 登录身份，请刷新 BOSS 页面后重试；如需更换账号，请先解绑。'
-          : '当前浏览器登录的 BOSS 账号不是此招聘号已绑定账号，请切回原账号登录；如需更换账号，请先解绑。';
+          ? '暂时无法确认当前 BOSS 登录身份，请刷新 BOSS 页面后重试；如需使用其它 BOSS，请新增招聘号。'
+          : '当前浏览器登录的 BOSS 账号不是此招聘号已绑定账号，请切回原账号登录；如需使用其它 BOSS，请新增招聘号。';
         return res.status(409).json({
           error: guard.reason,
           message,
@@ -382,7 +382,7 @@ module.exports = function createSetupRouter({
           where id = $1
           returning *`,
         // bound_boss_user_id = 绑定那一刻 BOSS 后端返回的稳定 userId,是身份漂移守卫主键;
-        // bound_identity 只保留给老库/展示兜底。换绑其他 BOSS 账号必须先 unbind 清空绑定基准。
+        // bound_identity 只保留给老库/展示兜底。使用其它 BOSS 账号应新增招聘号,不能覆盖此基准。
         [
           accountId,
           req.body?.bossLoginName || null,
@@ -478,7 +478,7 @@ module.exports = function createSetupRouter({
         );
         return res.status(409).json({
           error: guard.reason,
-          message: '当前 Chrome 登录的 BOSS 账号不是该招聘号已绑定账号，请切回原账号登录；如需更换账号，请先解绑。',
+          message: '当前 Chrome 登录的 BOSS 账号不是该招聘号已绑定账号，请切回原账号登录；如需使用其它 BOSS，请新增招聘号。',
           accountId,
           item: changed.rows[0] || null,
           loginStatus
@@ -527,6 +527,27 @@ module.exports = function createSetupRouter({
     try {
       const accountId = await resolveTargetAccountId(req);
       const counts = await businessCounts(pool, accountId);
+      const confirmText = String(req.body?.confirmText || '').trim();
+      if (confirmText !== '重置绑定') {
+        return res.status(400).json({
+          error: 'confirmation_required',
+          message: '请输入“重置绑定”后再继续。',
+          accountId,
+          counts
+        });
+      }
+      const hasBusinessData = Number(counts.jobs || 0) > 0
+        || Number(counts.candidates || 0) > 0
+        || Number(counts.runs || 0) > 0
+        || Number(counts.planSlots || 0) > 0;
+      if (hasBusinessData) {
+        return res.status(409).json({
+          error: 'account_has_business_data',
+          message: '该招聘号已有职位、候选人或运行记录，不能解绑后换登其它 BOSS。请新增招聘号来绑定新的 BOSS 账号，避免污染历史数据。',
+          accountId,
+          counts
+        });
+      }
       const result = await pool.query(
         `update boss_accounts
             set boss_login_name = null,
