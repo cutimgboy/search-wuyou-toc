@@ -17,8 +17,11 @@ function cdpFetchWithTargets(targets) {
   });
 }
 
-// 模拟某实例(9224)里登录着 BOSS 工作台,活体身份 = liveDisplayName。
-function readinessForLiveIdentity(pool, liveDisplayName) {
+// 模拟某实例(9224)里登录着 BOSS 工作台,活体身份 = liveIdentity。
+function readinessForLiveIdentity(pool, liveIdentity) {
+  const identity = typeof liveIdentity === 'object'
+    ? liveIdentity
+    : { displayName: liveIdentity, source: 'selector:.user-name' };
   return new TocBrowserReadinessService({
     pool,
     config: { bossCdpEndpoint: 'http://127.0.0.1:9223' },
@@ -29,14 +32,14 @@ function readinessForLiveIdentity(pool, liveDisplayName) {
       url: 'https://www.zhipin.com/web/boss/recommend',
       webSocketDebuggerUrl: 'ws://127.0.0.1:9224/devtools/page/boss-workbench'
     }]),
-    cdpEvaluate: async () => ({ type: 'object', value: { displayName: liveDisplayName, source: 'selector:.user-name' } })
+    cdpEvaluate: async () => ({ type: 'object', value: identity })
   });
 }
 
-async function seedBoundAccount2(pool, boundIdentity) {
+async function seedBoundAccount2(pool, boundIdentity, boundBossUserId = null) {
   await pool.query(
-    "insert into boss_accounts (id, display_name, status, auth_state, bound_identity) values (2, '王超', 'active', 'active', $1)",
-    [boundIdentity]
+    "insert into boss_accounts (id, display_name, status, auth_state, bound_identity, bound_boss_user_id) values (2, '王超', 'active', 'active', $1, $2)",
+    [boundIdentity, boundBossUserId]
   );
   await pool.query(
     "insert into browser_instances (boss_account_id, cdp_endpoint, debug_port, instance_name) values (2, 'http://127.0.0.1:9224', 9224, '实例二')"
@@ -68,6 +71,75 @@ test('身份漂移守卫:实例登录的就是绑定的 BOSS 账号 → 正常 a
     const acc = (await pool.query('select auth_state, auth_reason from boss_accounts where id = 2')).rows[0];
     assert.equal(acc.auth_state, 'active');
     assert.notEqual(acc.auth_reason, 'boss_identity_changed');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('身份漂移守卫:userId 不同 → ensureReady 立即阻断职位同步/寻源前置检查', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  try {
+    await seedBoundAccount2(pool, '王超', '1640025');
+    const service = readinessForLiveIdentity(pool, {
+      displayName: '李雷',
+      userId: '999999',
+      source: 'api:/wapi/zpboss/h5/chat/config'
+    });
+    await assert.rejects(
+      () => service.ensureReady({ endpoint: 'http://127.0.0.1:9224', requireBossLogin: true }),
+      (error) => {
+        assert.equal(error.message, 'boss_login_required');
+        assert.equal(error.reason, 'boss_identity_changed');
+        assert.equal(error.loginStatus.identityGuard.expectedBossUserId, '1640025');
+        assert.equal(error.loginStatus.identityGuard.actualBossUserId, '999999');
+        return true;
+      }
+    );
+    const acc = (await pool.query('select auth_state, auth_reason, display_name, bound_boss_user_id from boss_accounts where id = 2')).rows[0];
+    assert.equal(acc.auth_state, 'login_required');
+    assert.equal(acc.auth_reason, 'boss_identity_changed');
+    assert.equal(acc.display_name, '王超', '绝不把旧账号展示名洗成新登录身份');
+    assert.equal(acc.bound_boss_user_id, '1640025', '绑定 userId 不被覆盖');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('身份漂移守卫:userId 相同即使展示名变化也不误杀', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  try {
+    await seedBoundAccount2(pool, '王超', '1640025');
+    const result = await readinessForLiveIdentity(pool, {
+      displayName: '王超-新名片',
+      userId: '1640025',
+      source: 'api:/wapi/zpboss/h5/chat/config'
+    }).ensureReady({ endpoint: 'http://127.0.0.1:9224', requireBossLogin: true });
+    assert.equal(result.ok, true);
+    assert.equal(result.loginStatus.bossUserId, '1640025');
+    const acc = (await pool.query('select auth_state, auth_reason from boss_accounts where id = 2')).rows[0];
+    assert.equal(acc.auth_state, 'active');
+    assert.notEqual(acc.auth_reason, 'boss_identity_changed');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('身份漂移守卫:存量账号缺 bound_boss_user_id 时同名活体登录会懒绑定 userId', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  try {
+    await seedBoundAccount2(pool, '王超', null);
+    await readinessForLiveIdentity(pool, {
+      displayName: '王超',
+      userId: '1640025',
+      source: 'api:/wapi/zpboss/h5/chat/config'
+    }).ensureReady({ endpoint: 'http://127.0.0.1:9224', requireBossLogin: true });
+    const acc = (await pool.query('select auth_state, bound_identity, bound_boss_user_id from boss_accounts where id = 2')).rows[0];
+    assert.equal(acc.auth_state, 'active');
+    assert.equal(acc.bound_identity, '王超');
+    assert.equal(acc.bound_boss_user_id, '1640025');
   } finally {
     await pool.end();
   }
@@ -202,7 +274,7 @@ test('ensureForeground with cooldown 0 maximizes every time', async () => {
   assert.equal(calls.length, 2);
 });
 
-test('readBossLoginStatus extracts BOSS display name from logged-in page DOM', async () => {
+test('readBossLoginStatus extracts BOSS display name and stable userId from logged-in page', async () => {
   const status = await readBossLoginStatus(
     'http://127.0.0.1:9223',
     cdpFetchWithTargets([
@@ -217,14 +289,15 @@ test('readBossLoginStatus extracts BOSS display name from logged-in page DOM', a
       evaluateCdp: async ({ targetId, expression }) => {
         assert.equal(targetId, 'boss-workbench');
         assert.match(expression, /document/);
-        return { type: 'object', value: { displayName: '王超', source: 'selector:.user-name' } };
+        return { type: 'object', value: { displayName: '王超', userId: '1640025', source: 'api:/wapi/zpboss/h5/chat/config' } };
       }
     }
   );
 
   assert.equal(status.loggedIn, true);
   assert.equal(status.displayName, '王超');
-  assert.deepEqual(status.identity, { displayName: '王超', source: 'selector:.user-name' });
+  assert.equal(status.bossUserId, '1640025');
+  assert.deepEqual(status.identity, { displayName: '王超', userId: '1640025', source: 'api:/wapi/zpboss/h5/chat/config' });
 });
 
 test('readBossLoginStatus treats _security_check on chat page as risk verification instead of active login', async () => {
