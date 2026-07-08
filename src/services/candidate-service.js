@@ -21,6 +21,35 @@ const LAST_ACTIVITY_SQL_EXPR = `case
   else jc.updated_at
 end`;
 
+function jobContactValueSqliteExpr(actionType) {
+  return `(
+    select cast(json_extract(ca.payload, '$.value') as text)
+    from candidate_actions ca
+    where ca.job_candidate_id = jc.id
+      and ca.action_type = '${actionType}'
+      and nullif(trim(coalesce(cast(json_extract(ca.payload, '$.value') as text), '')), '') is not null
+    order by ${sqliteDateTimeExpr('ca.created_at')} desc, ca.id desc
+    limit 1
+  )`;
+}
+
+function jobContactCollectedAtSqliteExpr(actionType) {
+  return `(
+    select ca.created_at
+    from candidate_actions ca
+    where ca.job_candidate_id = jc.id
+      and ca.action_type = '${actionType}'
+      and nullif(trim(coalesce(cast(json_extract(ca.payload, '$.value') as text), '')), '') is not null
+    order by ${sqliteDateTimeExpr('ca.created_at')} desc, ca.id desc
+    limit 1
+  )`;
+}
+
+const JOB_PHONE_SQLITE_EXPR = jobContactValueSqliteExpr('exchange_phone_collected');
+const JOB_WECHAT_SQLITE_EXPR = jobContactValueSqliteExpr('exchange_wechat_collected');
+const JOB_PHONE_COLLECTED_AT_SQLITE_EXPR = jobContactCollectedAtSqliteExpr('exchange_phone_collected');
+const JOB_WECHAT_COLLECTED_AT_SQLITE_EXPR = jobContactCollectedAtSqliteExpr('exchange_wechat_collected');
+
 class CandidateService {
   // repository/planService 仅供 getDailyReportStats 取 usedLedger(账本口径)与 target
   // (优先 BOSS 官方每日沟通总量,无快照时回退今日 greeting slot allocation 之和);缺省自建实例。
@@ -341,10 +370,10 @@ class CandidateService {
           p.boss_encrypt_geek_id,
           p.name,
           p.city,
-          p.phone,
-          p.wechat,
-          p.phone_collected_at,
-          p.wechat_collected_at,
+          ${JOB_PHONE_SQLITE_EXPR} as phone,
+          ${JOB_WECHAT_SQLITE_EXPR} as wechat,
+          ${JOB_PHONE_COLLECTED_AT_SQLITE_EXPR} as phone_collected_at,
+          ${JOB_WECHAT_COLLECTED_AT_SQLITE_EXPR} as wechat_collected_at,
           p.education,
           p.experience,
           p.school,
@@ -483,8 +512,10 @@ class CandidateService {
           p.boss_encrypt_geek_id,
           p.name,
           p.city,
-          p.phone,
-          p.wechat,
+          ${JOB_PHONE_SQLITE_EXPR} as phone,
+          ${JOB_WECHAT_SQLITE_EXPR} as wechat,
+          ${JOB_PHONE_COLLECTED_AT_SQLITE_EXPR} as phone_collected_at,
+          ${JOB_WECHAT_COLLECTED_AT_SQLITE_EXPR} as wechat_collected_at,
           p.education,
           p.experience,
           p.school,
@@ -546,8 +577,10 @@ class CandidateService {
           p.boss_encrypt_geek_id,
           p.name,
           p.city,
-          p.phone,
-          p.wechat,
+          ${JOB_PHONE_SQLITE_EXPR} as phone,
+          ${JOB_WECHAT_SQLITE_EXPR} as wechat,
+          ${JOB_PHONE_COLLECTED_AT_SQLITE_EXPR} as phone_collected_at,
+          ${JOB_WECHAT_COLLECTED_AT_SQLITE_EXPR} as wechat_collected_at,
           p.education,
           p.experience,
           p.school,
@@ -752,8 +785,8 @@ function buildCandidateListWhereSqlite({
     values.push(resumeState);
     conditions.push(`jc.resume_state = $${values.length}`);
   }
-  addContactStateConditionSqlite(conditions, 'p.phone', 'p.phone_collected_at', phoneState);
-  addContactStateConditionSqlite(conditions, 'p.wechat', 'p.wechat_collected_at', wechatState);
+  addContactStateConditionSqlite(conditions, JOB_PHONE_SQLITE_EXPR, JOB_PHONE_COLLECTED_AT_SQLITE_EXPR, phoneState);
+  addContactStateConditionSqlite(conditions, JOB_WECHAT_SQLITE_EXPR, JOB_WECHAT_COLLECTED_AT_SQLITE_EXPR, wechatState);
   if (keyword) {
     values.push(`%${String(keyword).trim().toLowerCase()}%`);
     conditions.push(`(

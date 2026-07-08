@@ -555,6 +555,52 @@ test('AgentService SQLite recordPersonContact stores exchanged phone and wechat'
   });
 });
 
+test('AgentService SQLite finds contact only from the scoped job candidate action ledger', async () => {
+  await withServices(async ({ pool, jobService, agentService }) => {
+    await jobService.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-b', jobKey: 'boss:job-b', jobName: '前端工程师' }]
+    });
+
+    const runA = await agentService.createRun({ runKey: 'contact-scope-a', jobKey: 'boss:job-a', mode: 'inbox_drain' });
+    const cA = await agentService.upsertCandidate({
+      runId: runA.id,
+      jobKey: 'boss:job-a',
+      bossEncryptGeekId: 'geek-contact-scope',
+      name: '同人多岗'
+    });
+    await agentService.recordAction({
+      runId: runA.id,
+      candidateId: cA.candidateId,
+      actionType: 'exchange_phone_collected',
+      dedupeKey: 'phone-a',
+      jobKey: 'boss:job-a',
+      bossEncryptGeekId: 'geek-contact-scope',
+      payload: { value: '13800001111' }
+    });
+
+    const runB = await agentService.createRun({ runKey: 'contact-scope-b', jobKey: 'boss:job-b', mode: 'inbox_drain' });
+    const cB = await agentService.upsertCandidate({
+      runId: runB.id,
+      jobKey: 'boss:job-b',
+      bossEncryptGeekId: 'geek-contact-scope',
+      name: '同人多岗'
+    });
+    await agentService.recordPersonContact({
+      bossEncryptGeekId: 'geek-contact-scope',
+      phone: '13800001111',
+      runId: runB.id
+    });
+
+    const contactA = await agentService.findJobCandidateContact({ candidateId: cA.candidateId, runId: runA.id });
+    const contactB = await agentService.findJobCandidateContact({ candidateId: cB.candidateId, runId: runB.id });
+    assert.equal(contactA.phone, '13800001111');
+    assert.equal(contactB.phone, null);
+
+    const peopleRow = await pool.query('select phone from people where boss_encrypt_geek_id = $1', ['geek-contact-scope']);
+    assert.equal(peopleRow.rows[0].phone, '13800001111');
+  });
+});
+
 test('AgentService SQLite markGuardUnsuitable flips guard status without PG-only SQL', async () => {
   await withServices(async ({ pool, agentService }) => {
     const run = await agentService.createRun({

@@ -2389,7 +2389,7 @@ class SourceLoopService {
       eventType: 'greet_sent',
       stage: 'source_loop',
       message: `greeted: ${candidateName}`,
-      payload: { bossEncryptGeekId, candidateName, dedupeKey, evidence: greetEvidence, confidence: greetConfidence }
+      payload: { jobKey, bossEncryptGeekId, candidateName, dedupeKey, evidence: greetEvidence, confidence: greetConfidence }
     });
 
     // 置信/证据随返回值透传:portal 推送的 greet_result 据此带上 confidence,

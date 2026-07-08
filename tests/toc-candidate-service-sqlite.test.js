@@ -87,6 +87,10 @@ async function withSeededCandidates(callback) {
   const first = await pool.query('select id from job_candidates order by id limit 1');
   const candidateId = first.rows[0].id;
   await pool.query(
+    'insert into candidate_actions (job_candidate_id, action_type, dedupe_key, payload, created_at) values ($1, $2, $3, $4, $5)',
+    [candidateId, 'exchange_phone_collected', 'phone-geek-1-job-a', { value: '13800000000' }, '2026-06-02T08:00:00.000Z']
+  );
+  await pool.query(
     'insert into candidate_messages (job_candidate_id, boss_message_id, direction, content_text, sent_at) values ($1, $2, $3, $4, $5)',
     [candidateId, 'm-1', 'inbound', '你好，我有兴趣', '2026-06-02T09:01:00.000Z']
   );
@@ -235,16 +239,19 @@ test('CandidateService SQLite returns detail timeline data', async () => {
     assert.equal(detail.candidate_source_basis, 'no_source_signal');
     assert.equal(detail.messages.length, 1);
     assert.equal(detail.messages[0].content_text, '你好，我有兴趣');
-    assert.equal(detail.actions.length, 1);
+    assert.equal(detail.actions.length, 2);
+    assert.ok(detail.actions.some((action) => action.action_type === 'resume_downloaded'));
+    assert.ok(detail.actions.some((action) => action.action_type === 'exchange_phone_collected'));
     assert.equal(detail.attachments.length, 1);
     assert.equal(detail.attachments[0].file_name, 'zhangsan.pdf');
   });
 });
 
 test('CandidateService SQLite lists candidates for Excel export', async () => {
-  await withSeededCandidates(async ({ pool, candidates }) => {
+  await withSeededCandidates(async ({ pool, candidates, candidateId }) => {
     await pool.query(
-      "update people set wechat = 'zhangsan01', wechat_collected_at = '2026-06-02T08:30:00.000Z' where boss_encrypt_geek_id = 'geek-1'"
+      'insert into candidate_actions (job_candidate_id, action_type, dedupe_key, payload, created_at) values ($1, $2, $3, $4, $5)',
+      [candidateId, 'exchange_wechat_collected', 'wechat-geek-1-job-a', { value: 'zhangsan01' }, '2026-06-02T08:30:00.000Z']
     );
 
     const ids = await candidates.listCandidateIds({ page: 1, pageSize: 20 });
@@ -263,6 +270,33 @@ test('CandidateService SQLite lists candidates for Excel export', async () => {
 
     const reversed = await candidates.listCandidatesForExport({ candidateIds: ids.ids.slice().reverse() });
     assert.deepEqual(reversed.map((row) => row.name), ['李四', '张三']);
+  });
+});
+
+test('CandidateService SQLite scopes collected contact to the communicated job candidate', async () => {
+  await withSeededCandidates(async ({ pool, candidates }) => {
+    await pool.query(
+      `
+        insert into job_candidates (job_id, person_id, lifecycle_status, workflow_metadata)
+        select j.id, p.id, 'discovered', '{}'
+        from jobs j, people p
+        where j.boss_encrypt_job_id = 'job-b' and p.boss_encrypt_geek_id = 'geek-1'
+      `
+    );
+
+    const result = await candidates.listCandidates({ keyword: '张', page: 1, pageSize: 10 });
+    assert.equal(result.pagination.total, 2);
+    const byJob = new Map(result.items.map((row) => [row.job_name, row]));
+    assert.equal(byJob.get('Node.js 工程师').phone, '13800000000');
+    assert.equal(byJob.get('前端工程师').phone, null);
+
+    const collected = await candidates.listCandidates({ keyword: '张', phoneState: 'collected', page: 1, pageSize: 10 });
+    assert.equal(collected.pagination.total, 1);
+    assert.equal(collected.items[0].job_name, 'Node.js 工程师');
+
+    const notCollected = await candidates.listCandidates({ keyword: '张', phoneState: 'not_collected', page: 1, pageSize: 10 });
+    assert.equal(notCollected.pagination.total, 1);
+    assert.equal(notCollected.items[0].job_name, '前端工程师');
   });
 });
 

@@ -291,8 +291,10 @@ async function markCandidateSourceFromRunEvent(pool, { runId, eventType, payload
               select id from people where boss_encrypt_geek_id = $2
             )
         and (
-          $3 is null
-          or job_id in (select id from jobs where job_key = $3)
+          ($3 is not null and job_id in (select id from jobs where job_key = $3))
+          or ($3 is null and job_id in (
+            select sr.job_id from sourcing_runs sr where sr.id = $1 and sr.job_id is not null
+          ))
         )
     `,
     [

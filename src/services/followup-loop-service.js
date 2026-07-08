@@ -1053,10 +1053,10 @@ class FollowupLoopService {
     }
 
     // Step 2d: Probe phone / wechat exchange state.
-    // 先信 DB:如果历史已采到手机号/微信,本轮直接视为 collected,不再因为 UI 没识别到
-    // 而重复索要/点击换电话。DB 没有时才使用当前页面上的「查看电话」/联系方式卡片作为
-    // 本轮新采集来源,并交给 #persistExchangedContacts 落库与触发后续动作。
-    const contactProbe = await this.#inspectContactInfo({ runId, encryptUid, runner });
+    // 只信当前 job_candidate 维度的 DB 采集动作:同一 Geek 跨多个岗位时,某岗位拿到电话
+    // 不代表另一个岗位的 BOSS 沟通线程也已交换联系方式。DB 没有本岗位采集动作时,才使用
+    // 当前页面上的「查看电话」/联系方式卡片作为本轮新采集来源。
+    const contactProbe = await this.#inspectContactInfo({ runId, encryptUid, candidateId, jobKey, runner });
     let contactInfo = contactProbe.contactInfo;
     let persistableContactInfo = contactProbe.persistableContactInfo;
     if (contactConsentResult?.accepted && contactConsentResult?.contactType === 'phone' && !contactInfo.phone) {
@@ -1167,7 +1167,7 @@ class FollowupLoopService {
       || (contactInfo.phone && !contactInfo.phoneValue)
       || (contactInfo.wechat && !contactInfo.wechatValue);
     if (needsLateContactProbe) {
-      const lateContactProbe = await this.#inspectContactInfo({ runId, encryptUid, runner });
+      const lateContactProbe = await this.#inspectContactInfo({ runId, encryptUid, candidateId, jobKey, runner });
       const latePersistableContactInfo = lateContactProbe.persistableContactInfo;
       if (latePersistableContactInfo?.phone || latePersistableContactInfo?.wechat) {
         contactInfo = lateContactProbe.contactInfo;
@@ -2340,7 +2340,7 @@ class FollowupLoopService {
       : (Array.isArray(this.rechatRequiredInfo) ? this.rechatRequiredInfo : []);
 
     // Step 3: Check required info collection status
-    const requiredInfoState = await this.#inspectRequiredInfoState({ runId, encryptUid, runner });
+    const requiredInfoState = await this.#inspectRequiredInfoState({ runId, encryptUid, jobKey, runner });
     const collectedInfo = requiredInfoState.collectedInfo;
     const persistableContactInfo = requiredInfoState.persistableContactInfo;
     // 复聊本轮是否随引导图片发出了固定话术 —— 若发出,Step8 跳过复聊 AI 文案(该轮只发图片+话术)。
@@ -2728,15 +2728,17 @@ class FollowupLoopService {
     return sent;
   }
 
-  async #loadStoredContactInfo({ runId, encryptUid }) {
+  async #loadStoredContactInfo({ runId, encryptUid, candidateId = null, jobKey = null }) {
     const empty = { phone: false, wechat: false, phoneValue: '', wechatValue: '' };
-    if (!encryptUid || typeof this.agentService?.findPersonContactByGeekId !== 'function') {
+    if (!encryptUid || typeof this.agentService?.findJobCandidateContact !== 'function') {
       return empty;
     }
 
     try {
-      const contact = await this.agentService.findPersonContactByGeekId({
+      const contact = await this.agentService.findJobCandidateContact({
+        candidateId,
         bossEncryptGeekId: encryptUid,
+        jobKey,
         runId,
         bossAccountId: this.runBossAccountById.get(Number(runId)) ?? null
       });
@@ -2755,8 +2757,8 @@ class FollowupLoopService {
     }
   }
 
-  async #inspectContactInfo({ runId, encryptUid, runner }) {
-    const stored = await this.#loadStoredContactInfo({ runId, encryptUid });
+  async #inspectContactInfo({ runId, encryptUid, candidateId = null, jobKey = null, runner }) {
+    const stored = await this.#loadStoredContactInfo({ runId, encryptUid, candidateId, jobKey });
     const contactInfo = {
       phone: Boolean(stored.phone),
       wechat: Boolean(stored.wechat),
@@ -2802,7 +2804,7 @@ class FollowupLoopService {
     return { contactInfo, persistableContactInfo };
   }
 
-  async #inspectRequiredInfoState({ runId, encryptUid, runner }) {
+  async #inspectRequiredInfoState({ runId, encryptUid, jobKey = null, runner }) {
     const collectedInfo = { resume: false, phone: false, wechat: false, phoneValue: '', wechatValue: '' };
 
     try {
@@ -2812,7 +2814,7 @@ class FollowupLoopService {
       // Non-fatal
     }
 
-    const contactState = await this.#inspectContactInfo({ runId, encryptUid, runner });
+    const contactState = await this.#inspectContactInfo({ runId, encryptUid, jobKey, runner });
     Object.assign(collectedInfo, contactState.contactInfo);
 
     return {

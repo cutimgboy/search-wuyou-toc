@@ -285,8 +285,15 @@ function createMockAgentService() {
     candidateUpserts: [],
     existingCandidatePersistence: null,
     storedContactsByGeekId: {},
+    storedCandidateContactsById: {},
+    storedCandidateContactsByGeekJob: {},
     async findPersonContactByGeekId({ bossEncryptGeekId }) {
       return this.storedContactsByGeekId[bossEncryptGeekId] || null;
+    },
+    async findJobCandidateContact({ candidateId, bossEncryptGeekId, jobKey }) {
+      return this.storedCandidateContactsById[candidateId]
+        || this.storedCandidateContactsByGeekJob[`${jobKey || ''}:${bossEncryptGeekId}`]
+        || null;
     },
     async recordPersonContact(payload) {
       contactUpdates.push(payload);
@@ -3030,7 +3037,7 @@ test('normalizeContactValue extracts phone digits and preserves wechat id', () =
   assert.equal(normalizeContactValue('wx****123', 'wechat'), '');
 });
 
-test('FollowupLoopService treats DB phone as collected and does not click exchange_phone', async () => {
+test('FollowupLoopService treats job-candidate DB phone as collected and does not click exchange_phone', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
       { name: '蒙东婷', dataId: 'db-phone-0', index: 0, hasUnread: true }
@@ -3053,7 +3060,7 @@ test('FollowupLoopService treats DB phone as collected and does not click exchan
   });
 
   const agentService = createMockAgentService();
-  agentService.storedContactsByGeekId['db-phone-0'] = { phone: '15086102961', wechat: '' };
+  agentService.storedCandidateContactsById[100] = { phone: '15086102961', wechat: '' };
   const service = new FollowupLoopService({
     bossCliRunner,
     agentService,
@@ -3072,6 +3079,53 @@ test('FollowupLoopService treats DB phone as collected and does not click exchan
   const evaluated = agentService.events.find((e) => e.eventType === 'candidate_evaluated');
   assert.equal(evaluated.payload.collected.phone, true);
   assert.deepEqual(evaluated.payload.missing, []);
+});
+
+test('FollowupLoopService ignores person-level DB phone when current job has no contact action', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '蒙东婷', dataId: 'db-phone-other-job-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'db-phone-other-job-0': {
+        ok: true,
+        messages: [
+          { from: '蒙东婷', type: 'text', text: '您好，可以和您了解一下这个职位吗？', time: '10:20' }
+        ]
+      }
+    },
+    contactExchangeStates: {
+      'db-phone-other-job-0': {
+        ok: true,
+        phone: { found: true, collected: false, value: '' },
+        wechat: { found: true, collected: false, value: '' }
+      }
+    }
+  });
+  bossCliRunner.clickExchangeAction = async (opts) => {
+    bossCliRunner.calls.push({ command: 'clickExchangeAction', ...opts });
+    return { ok: true, confirmed: true, requested: true };
+  };
+
+  const agentService = createMockAgentService();
+  agentService.storedContactsByGeekId['db-phone-other-job-0'] = { phone: '15086102961', wechat: '' };
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([
+      { replyText: '我先给您发起换电话，方便后续联系', reason: 'phone missing for this job', requirementEvidence: [] }
+    ]),
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 607, jobKey: 'test-job', interactionTypes: ['exchange_phone'] });
+  assert.equal(result.ok, true);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'clickExchangeAction'), true);
+
+  const evaluated = agentService.events.find((e) => e.eventType === 'candidate_evaluated');
+  assert.equal(evaluated.payload.collected.phone, false);
+  assert.deepEqual(evaluated.payload.missing, ['exchange_phone']);
 });
 
 test('FollowupLoopService collects auto-exposed phone and skips exchange_phone click', async () => {

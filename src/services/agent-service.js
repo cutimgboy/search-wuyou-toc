@@ -8,6 +8,7 @@ const {
   markCandidateSourceFromRunEvent
 } = require('./candidate-source-cache');
 const { DEFAULT_BOSS_ACCOUNT_ID } = require('../routes/_shared/resolve-boss-account');
+const { sqliteDateTimeExpr } = require('./toc-automation/helpers');
 
 const OUTBOUND_ACTIVITY_ACTION_TYPES = new Set([
   'exchange_phone_sent',
@@ -1770,6 +1771,91 @@ class AgentService {
         limit 1
       `,
       [bossEncryptGeekId, resolvedBossAccountId]
+    );
+    return result.rows[0] || null;
+  }
+
+  async findJobCandidateContact({ candidateId, bossEncryptGeekId, jobKey, runId = null, bossAccountId = null } = {}) {
+    const resolvedBossAccountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0
+      ? Number(bossAccountId)
+      : (runId != null ? await this.#resolveBossAccountIdFromRun(runId) : DEFAULT_BOSS_ACCOUNT_ID);
+
+    let resolvedCandidateId = Number.isInteger(Number(candidateId)) && Number(candidateId) > 0
+      ? Number(candidateId)
+      : null;
+
+    if (resolvedCandidateId) {
+      const params = [resolvedCandidateId];
+      let accountFilter = '';
+      if (resolvedBossAccountId != null) {
+        params.push(resolvedBossAccountId);
+        accountFilter = `and j.boss_account_id = $${params.length}`;
+      }
+      const candidateResult = await this.pool.query(
+        `
+          select jc.id
+          from job_candidates jc
+          join jobs j on j.id = jc.job_id
+          where jc.id = $1
+            ${accountFilter}
+          limit 1
+        `,
+        params
+      );
+      resolvedCandidateId = candidateResult.rows[0]?.id || null;
+    } else if (bossEncryptGeekId && jobKey) {
+      const jobCandidate = await this.resolveJobCandidateForWrite({
+        bossEncryptGeekId,
+        jobKey,
+        bossAccountId: resolvedBossAccountId
+      });
+      resolvedCandidateId = jobCandidate?.id || null;
+    }
+
+    if (!resolvedCandidateId) return null;
+
+    const result = await this.pool.query(
+      `
+        select
+          $1 as id,
+          (
+            select cast(json_extract(ca.payload, '$.value') as text)
+            from candidate_actions ca
+            where ca.job_candidate_id = $1
+              and ca.action_type = 'exchange_phone_collected'
+              and nullif(trim(coalesce(cast(json_extract(ca.payload, '$.value') as text), '')), '') is not null
+            order by ${sqliteDateTimeExpr('ca.created_at')} desc, ca.id desc
+            limit 1
+          ) as phone,
+          (
+            select ca.created_at
+            from candidate_actions ca
+            where ca.job_candidate_id = $1
+              and ca.action_type = 'exchange_phone_collected'
+              and nullif(trim(coalesce(cast(json_extract(ca.payload, '$.value') as text), '')), '') is not null
+            order by ${sqliteDateTimeExpr('ca.created_at')} desc, ca.id desc
+            limit 1
+          ) as "phoneCollectedAt",
+          (
+            select cast(json_extract(ca.payload, '$.value') as text)
+            from candidate_actions ca
+            where ca.job_candidate_id = $1
+              and ca.action_type = 'exchange_wechat_collected'
+              and nullif(trim(coalesce(cast(json_extract(ca.payload, '$.value') as text), '')), '') is not null
+            order by ${sqliteDateTimeExpr('ca.created_at')} desc, ca.id desc
+            limit 1
+          ) as wechat,
+          (
+            select ca.created_at
+            from candidate_actions ca
+            where ca.job_candidate_id = $1
+              and ca.action_type = 'exchange_wechat_collected'
+              and nullif(trim(coalesce(cast(json_extract(ca.payload, '$.value') as text), '')), '') is not null
+            order by ${sqliteDateTimeExpr('ca.created_at')} desc, ca.id desc
+            limit 1
+          ) as "wechatCollectedAt"
+      `,
+      [resolvedCandidateId]
     );
     return result.rows[0] || null;
   }
