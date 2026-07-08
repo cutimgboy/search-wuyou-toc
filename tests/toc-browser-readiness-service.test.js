@@ -145,6 +145,34 @@ test('身份漂移守卫:存量账号缺 bound_boss_user_id 时同名活体登�
   }
 });
 
+test('身份漂移守卫:存量账号缺 bound_boss_user_id 时只有 userId 没有展示名不得懒绑定', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  try {
+    await seedBoundAccount2(pool, '王超', null);
+    const service = readinessForLiveIdentity(pool, {
+      userId: '999999',
+      source: 'api:/wapi/zpboss/h5/chat/config'
+    });
+    await assert.rejects(
+      () => service.ensureReady({ endpoint: 'http://127.0.0.1:9224', requireBossLogin: true }),
+      (error) => {
+        assert.equal(error.message, 'boss_login_required');
+        assert.equal(error.reason, 'boss_identity_unverified');
+        assert.equal(error.loginStatus.identityGuard.actualBossUserId, '999999');
+        return true;
+      }
+    );
+    const acc = (await pool.query('select auth_state, auth_reason, bound_identity, bound_boss_user_id from boss_accounts where id = 2')).rows[0];
+    assert.equal(acc.auth_state, 'login_required');
+    assert.equal(acc.auth_reason, 'boss_identity_unverified');
+    assert.equal(acc.bound_identity, '王超');
+    assert.equal(acc.bound_boss_user_id, null);
+  } finally {
+    await pool.end();
+  }
+});
+
 test('身份漂移守卫:无绑定基准(legacy / 尚未记录身份)→ 不误判,正常采纳活体身份', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
@@ -298,6 +326,37 @@ test('readBossLoginStatus extracts BOSS display name and stable userId from logg
   assert.equal(status.displayName, '王超');
   assert.equal(status.bossUserId, '1640025');
   assert.deepEqual(status.identity, { displayName: '王超', userId: '1640025', source: 'api:/wapi/zpboss/h5/chat/config' });
+});
+
+test('bossIdentityExpression keeps probing certification when chat config only has displayName', async () => {
+  const originalFetch = global.fetch;
+  const originalWindow = global.window;
+  const originalDocument = global.document;
+  try {
+    global.fetch = async (url) => ({
+      ok: true,
+      async json() {
+        if (url === '/wapi/zpboss/h5/chat/config') {
+          return { zpData: { userInfo: { name: '王超' } } };
+        }
+        if (url === '/wapi/certification/user/info') {
+          return { zpData: { userId: 1640025, identity: 1 } };
+        }
+        return {};
+      }
+    });
+    global.window = { localStorage: null, sessionStorage: null };
+    global.document = { querySelectorAll: () => [], title: '' };
+    const identity = await eval(bossIdentityExpression());
+    assert.equal(identity.displayName, '王超');
+    assert.equal(identity.userId, '1640025');
+    assert.match(identity.source, /chat\/config/);
+    assert.match(identity.source, /certification\/user\/info/);
+  } finally {
+    global.fetch = originalFetch;
+    global.window = originalWindow;
+    global.document = originalDocument;
+  }
 });
 
 test('readBossLoginStatus treats _security_check on chat page as risk verification instead of active login', async () => {

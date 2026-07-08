@@ -1,6 +1,10 @@
 const { ChromeLauncher } = require('./chrome-launcher');
 const { cdpFetch } = require('./cdp-fetch');
 const { BossCdpClient } = require('./boss-cdp-client');
+const {
+  normalizeBossUserId,
+  evaluateBossIdentityGuard
+} = require('./boss-identity-guard');
 
 const BOSS_SAFE_URL_RE = /\/safe\/|\/verify(\/|\?)|\/captcha|\/risk|_security_check(?:=|%3D)/i;
 
@@ -95,19 +99,33 @@ function bossIdentityExpression() {
       return null;
     };
 
+    const mergeIdentity = (base, withUserId) => {
+      if (!base) return withUserId;
+      return compact({
+        ...base,
+        ...withUserId,
+        displayName: base.displayName || withUserId.displayName || '',
+        source: base.source + '+' + withUserId.source
+      });
+    };
     const apiIdentity = await fromChatConfig();
-    if (apiIdentity?.userId || apiIdentity?.displayName) return apiIdentity;
+    if (apiIdentity?.userId) return apiIdentity;
+    let fallbackIdentity = apiIdentity?.displayName ? apiIdentity : null;
     const certificationIdentity = await fromCertification();
-    if (certificationIdentity?.userId) return certificationIdentity;
+    if (certificationIdentity?.userId) return mergeIdentity(fallbackIdentity, certificationIdentity);
 
     const storageKeys = ['userInfo', 'bossUserInfo', 'boss_user_info', 'user', 'account', 'loginUser'];
     for (const store of [window.localStorage, window.sessionStorage]) {
       if (!store) continue;
       for (const key of storageKeys) {
         const found = fromJson(store.getItem(key));
-        if (found) return { ...found, source: found.source + ':' + key };
+        if (!found) continue;
+        const identity = { ...found, source: found.source + ':' + key };
+        if (identity.userId) return mergeIdentity(fallbackIdentity, identity);
+        if (!fallbackIdentity && identity.displayName) fallbackIdentity = identity;
       }
     }
+    if (fallbackIdentity) return fallbackIdentity;
     const selectors = [
       '.user-name', '.username', '.nick-name', '.nickname', '.boss-name', '.name-text',
       '.header-user-name', '.user-info .name', '.user-nav .name', '.nav-user .name',
@@ -126,11 +144,6 @@ function bossIdentityExpression() {
     if (titleName) return { displayName: titleName, source: 'title' };
     return null;
   })()`;
-}
-
-function normalizeBossUserId(value) {
-  const text = String(value ?? '').replace(/^"|"$/g, '').trim();
-  return text || null;
 }
 
 function normalizeIdentityResult(result) {
@@ -400,47 +413,18 @@ class TocBrowserReadinessService {
   async #persistBossAuth(loginStatus, endpoint = null) {
     if (!this.pool?.query || !loginStatus) return null;
     const accountId = await this.#resolveAccountIdByEndpoint(endpoint || this.getEndpoint());
-    const liveDisplayName = loginStatus.loggedIn ? (loginStatus.displayName || null) : null;
-    const liveBossUserId = loginStatus.loggedIn
-      ? normalizeBossUserId(loginStatus.bossUserId || loginStatus.identity?.userId)
-      : null;
     try {
       // ── 身份漂移守卫 ─────────────────────────────────────────────────
       // 绑定优先使用 BOSS 后端稳定 userId(bound_boss_user_id);displayName 只作为 legacy 兜底。
       // 若同一浏览器 profile 被用户退出并换登其他 BOSS,同步职位/寻源不能把新账号数据写进旧账号。
-      // 因此命中漂移时立即标 login_required + boss_identity_changed,ensureReady(requireBossLogin)
-      // 会同步抛错,让本次自动化在写业务数据前终止。
+      // 因此命中漂移时立即标 login_required,ensureReady(requireBossLogin) 会同步抛错。
       if (loginStatus.loggedIn) {
         const acc = (await this.pool.query(
           'select status, bound_identity, bound_boss_user_id from boss_accounts where id = $1 limit 1',
           [accountId]
         )).rows[0];
-        const boundBossUserId = normalizeBossUserId(acc?.bound_boss_user_id);
-        const boundDisplayName = acc?.bound_identity ? String(acc.bound_identity).trim().toLowerCase() : '';
-        const liveDisplayKey = liveDisplayName ? String(liveDisplayName).trim().toLowerCase() : '';
-        const shouldBlockByUserId = acc?.status === 'active'
-          && boundBossUserId
-          && (!liveBossUserId || boundBossUserId !== liveBossUserId);
-        const shouldBlockByLegacyName = acc?.status === 'active'
-          && !boundBossUserId
-          && boundDisplayName
-          && liveDisplayKey
-          && boundDisplayName !== liveDisplayKey;
-        const shouldBackfillBossUserId = acc?.status === 'active'
-          && !boundBossUserId
-          && liveBossUserId
-          && (!boundDisplayName || !liveDisplayKey || boundDisplayName === liveDisplayKey);
-        if (shouldBlockByUserId || shouldBlockByLegacyName) {
-          const reason = shouldBlockByUserId && !liveBossUserId ? 'boss_identity_unverified' : 'boss_identity_changed';
-          const evidence = {
-            reason,
-            expectedBossUserId: boundBossUserId || null,
-            actualBossUserId: liveBossUserId || null,
-            expected: acc.bound_identity || null,
-            actual: liveDisplayName,
-            identity: loginStatus.identity || null,
-            at: new Date().toISOString()
-          };
+        const guard = evaluateBossIdentityGuard(acc, loginStatus, { source: 'browser_health' });
+        if (guard.block) {
           await this.pool.query(
             `update boss_accounts
                 set auth_state = 'login_required',
@@ -448,18 +432,18 @@ class TocBrowserReadinessService {
                     auth_evidence = $3,
                     updated_at = current_timestamp
               where id = $1`,
-            [accountId, reason, evidence]
+            [accountId, guard.reason, guard.evidence]
           );
-          return { identityGuardBlocked: true, reason, accountId, ...evidence };
+          return { identityGuardBlocked: true, accountId, ...guard.evidence };
         }
-        if (shouldBackfillBossUserId) {
+        if (guard.backfillBossUserId) {
           await this.pool.query(
             `update boss_accounts
-                set bound_boss_user_id = $2,
+                set bound_boss_user_id = coalesce(bound_boss_user_id, $2),
                     bound_identity = coalesce(bound_identity, $3),
                     updated_at = current_timestamp
               where id = $1`,
-            [accountId, liveBossUserId, liveDisplayName || null]
+            [accountId, guard.backfillBossUserId, guard.backfillDisplayName || null]
           );
         }
       }

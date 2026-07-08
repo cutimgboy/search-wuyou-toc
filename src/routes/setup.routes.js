@@ -4,6 +4,10 @@ const { setRuntimeConfig } = require('../services/app-settings-store');
 const { getTocBusinessCounts } = require('./_shared/toc-stats');
 const { createResolveBossAccountForHr } = require('./_shared/resolve-boss-account');
 const { allocateBrowserInstanceForAccount } = require('../services/browser-instance-allocator');
+const {
+  bossUserIdFromLoginStatus,
+  evaluateBossIdentityGuard
+} = require('../services/boss-identity-guard');
 const { safeJson } = require('../services/toc-automation/helpers');
 
 // /api/setup:首启引导向导(无需鉴权,挂在 access gate 之前)。
@@ -63,15 +67,6 @@ module.exports = function createSetupRouter({
     return instance?.cdp_endpoint || config?.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
   }
 
-  function normalizeBossUserId(value) {
-    const text = String(value ?? '').replace(/^"|"$/g, '').trim();
-    return text || null;
-  }
-
-  function bossUserIdFromLoginStatus(loginStatus = {}) {
-    return normalizeBossUserId(loginStatus.bossUserId || loginStatus.identity?.userId || loginStatus.userId);
-  }
-
   async function clearAuthBlocksForAccount(accountId) {
     const plans = await pool.query(
       `select id, metadata
@@ -99,51 +94,25 @@ module.exports = function createSetupRouter({
 
   async function recoverAccountAfterSuccessfulCheck(accountId, loginStatus) {
     if (!loginStatus?.loggedIn) return null;
-    const liveIdentity = String(loginStatus.displayName || loginStatus.identity?.displayName || '').trim();
-    const liveBossUserId = bossUserIdFromLoginStatus(loginStatus);
     const account = (await pool.query(
       'select id, status, auth_reason, bound_identity, bound_boss_user_id from boss_accounts where id = $1 limit 1',
       [accountId]
     )).rows[0];
     if (!account) return null;
 
-    const boundBossUserId = normalizeBossUserId(account.bound_boss_user_id);
-    const boundIdentity = String(account.bound_identity || '').trim();
-    const userIdMismatch = account.status === 'active'
-      && boundBossUserId
-      && liveBossUserId
-      && boundBossUserId !== liveBossUserId;
-    const legacyNameMismatch = account.status === 'active'
-      && !boundBossUserId
-      && boundIdentity
-      && liveIdentity
-      && boundIdentity.toLowerCase() !== liveIdentity.toLowerCase();
-    if (userIdMismatch || legacyNameMismatch) {
+    const guard = evaluateBossIdentityGuard(account, loginStatus, { source: 'settings_check_chrome' });
+    if (guard.block) {
       const changed = await pool.query(
         `update boss_accounts
             set auth_state = 'login_required',
-                auth_reason = 'boss_identity_changed',
-                auth_evidence = $2,
+                auth_reason = $2,
+                auth_evidence = $3,
                 updated_at = current_timestamp
           where id = $1
           returning *`,
-        [accountId, {
-          reason: 'boss_identity_changed',
-          expectedBossUserId: boundBossUserId || null,
-          actualBossUserId: liveBossUserId || null,
-          expected: boundIdentity || null,
-          actual: liveIdentity || null,
-          identity: loginStatus.identity || null,
-          at: new Date().toISOString(),
-          source: 'settings_check_chrome'
-        }]
+        [accountId, guard.reason, guard.evidence]
       );
       return { item: changed.rows[0] || null, authBlockCleared: 0, identityChanged: true };
-    }
-    // 若已因身份漂移停用但这次检测读不到身份，不能仅凭“Chrome 已连上”误恢复。
-    if ((account.auth_reason === 'boss_identity_changed' || account.auth_reason === 'boss_identity_unverified')
-        && ((boundBossUserId && !liveBossUserId) || (!boundBossUserId && !liveIdentity))) {
-      return { item: account, authBlockCleared: 0, identityChanged: true };
     }
 
     const cleared = await clearAuthBlocksForAccount(accountId);
@@ -153,11 +122,19 @@ module.exports = function createSetupRouter({
               auth_reason = null,
               auth_evidence = $2,
               display_name = coalesce($3, display_name),
+              bound_identity = coalesce(bound_identity, $4),
+              bound_boss_user_id = coalesce(bound_boss_user_id, $5),
               last_login_at = coalesce(last_login_at, current_timestamp),
               updated_at = current_timestamp
         where id = $1
         returning *`,
-      [accountId, { ...loginStatus, source: 'settings_check_chrome' }, liveIdentity || null]
+      [
+        accountId,
+        { ...loginStatus, source: 'settings_check_chrome' },
+        guard.liveDisplayName || null,
+        guard.backfillDisplayName || null,
+        guard.backfillBossUserId || null
+      ]
     );
     return { item: updated.rows[0] || null, authBlockCleared: cleared, identityChanged: false };
   }
@@ -356,34 +333,12 @@ module.exports = function createSetupRouter({
         });
       }
 
-      const liveBossUserId = bossUserIdFromLoginStatus(loginStatus);
       const accountBefore = (await pool.query(
         'select status, bound_identity, bound_boss_user_id from boss_accounts where id = $1 limit 1',
         [accountId]
       )).rows[0] || null;
-      const boundBossUserId = normalizeBossUserId(accountBefore?.bound_boss_user_id);
-      const boundIdentity = String(accountBefore?.bound_identity || '').trim();
-      const liveIdentity = String(loginStatus.displayName || loginStatus.identity?.displayName || '').trim();
-      const existingUserIdMismatch = accountBefore?.status === 'active'
-        && boundBossUserId
-        && (!liveBossUserId || boundBossUserId !== liveBossUserId);
-      const legacyNameMismatch = accountBefore?.status === 'active'
-        && !boundBossUserId
-        && boundIdentity
-        && liveIdentity
-        && boundIdentity.toLowerCase() !== liveIdentity.toLowerCase();
-      if (existingUserIdMismatch || legacyNameMismatch) {
-        const reason = existingUserIdMismatch && !liveBossUserId ? 'boss_identity_unverified' : 'boss_identity_changed';
-        const evidence = {
-          reason,
-          expectedBossUserId: boundBossUserId || null,
-          actualBossUserId: liveBossUserId || null,
-          expected: boundIdentity || null,
-          actual: liveIdentity || null,
-          identity: loginStatus.identity || null,
-          at: new Date().toISOString(),
-          source: 'boss_login_finish'
-        };
+      const guard = evaluateBossIdentityGuard(accountBefore, loginStatus, { source: 'boss_login_finish' });
+      if (guard.block) {
         const changed = await pool.query(
           `update boss_accounts
               set auth_state = 'login_required',
@@ -392,11 +347,14 @@ module.exports = function createSetupRouter({
                   updated_at = current_timestamp
             where id = $1
             returning *`,
-          [accountId, reason, evidence]
+          [accountId, guard.reason, guard.evidence]
         );
+        const message = guard.reason === 'boss_identity_unverified'
+          ? '暂时无法确认当前 BOSS 登录身份，请刷新 BOSS 页面后重试；如需更换账号，请先解绑。'
+          : '当前浏览器登录的 BOSS 账号不是此招聘号已绑定账号，请切回原账号登录；如需更换账号，请先解绑。';
         return res.status(409).json({
-          error: reason,
-          message: '当前浏览器登录的 BOSS 账号不是此招聘号已绑定账号，请切回原账号登录；如需更换账号，请先解绑。',
+          error: guard.reason,
+          message,
           accountId,
           item: changed.rows[0] || null,
           loginStatus
@@ -420,7 +378,14 @@ module.exports = function createSetupRouter({
           returning *`,
         // bound_boss_user_id = 绑定那一刻 BOSS 后端返回的稳定 userId,是身份漂移守卫主键;
         // bound_identity 只保留给老库/展示兜底。换绑其他 BOSS 账号必须先 unbind 清空绑定基准。
-        [accountId, req.body?.bossLoginName || null, req.body?.displayName || null, loginStatus, loginStatus.displayName || null, liveBossUserId]
+        [
+          accountId,
+          req.body?.bossLoginName || null,
+          req.body?.displayName || null,
+          loginStatus,
+          guard.liveDisplayName || null,
+          bossUserIdFromLoginStatus(loginStatus) || guard.backfillBossUserId || null
+        ]
       );
       await pool.query(
         `update browser_instances
