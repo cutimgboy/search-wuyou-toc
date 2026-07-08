@@ -58,14 +58,6 @@ function evaluateBossIdentityGuard(account = {}, loginStatus = {}, { source = 'b
       return { block: false, liveBossUserId, liveDisplayName, boundBossUserId, boundDisplayName };
     }
 
-    if (boundDisplayName && liveDisplayName && boundDisplayKey === liveDisplayKey) {
-      return { block: false, liveBossUserId, liveDisplayName, boundBossUserId, boundDisplayName };
-    }
-
-    if (boundDisplayName && liveDisplayName && boundDisplayKey !== liveDisplayKey) {
-      return { block: true, reason: 'boss_identity_changed', evidence: evidence('boss_identity_changed') };
-    }
-
     return { block: true, reason: 'boss_identity_unverified', evidence: evidence('boss_identity_unverified') };
   }
 

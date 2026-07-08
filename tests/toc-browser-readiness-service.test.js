@@ -126,6 +126,34 @@ test('身份漂移守卫:userId 相同即使展示名变化也不误杀', async 
   }
 });
 
+test('身份漂移守卫:已绑定 userId 时活体只有同名展示名也必须拒绝', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  try {
+    await seedBoundAccount2(pool, '王超', '1640025');
+    const service = readinessForLiveIdentity(pool, {
+      displayName: '王超',
+      source: 'selector:.user-name'
+    });
+    await assert.rejects(
+      () => service.ensureReady({ endpoint: 'http://127.0.0.1:9224', requireBossLogin: true }),
+      (error) => {
+        assert.equal(error.message, 'boss_login_required');
+        assert.equal(error.reason, 'boss_identity_unverified');
+        assert.equal(error.loginStatus.identityGuard.expectedBossUserId, '1640025');
+        assert.equal(error.loginStatus.identityGuard.actualBossUserId, null);
+        return true;
+      }
+    );
+    const acc = (await pool.query('select auth_state, auth_reason, bound_boss_user_id from boss_accounts where id = 2')).rows[0];
+    assert.equal(acc.auth_state, 'login_required');
+    assert.equal(acc.auth_reason, 'boss_identity_unverified');
+    assert.equal(acc.bound_boss_user_id, '1640025');
+  } finally {
+    await pool.end();
+  }
+});
+
 test('身份漂移守卫:存量账号缺 bound_boss_user_id 时同名活体登录会懒绑定 userId', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
