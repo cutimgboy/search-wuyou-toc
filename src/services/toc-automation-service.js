@@ -635,6 +635,9 @@ class TocAutomationService {
         now
       });
       if (hasRunnableSourceWork) {
+        // 保护窗口跳过 peek,也要丢弃之前 watcher 罚站留下的 fireAt。
+        // 否则窗口过期后旧 fireAt 可能已过期,下一次真实红点会绕过 humanize 直接 drain。
+        this._inboxReplyFireAtByAccount.delete(accountId);
         return {
           ok: true,
           handled: false,

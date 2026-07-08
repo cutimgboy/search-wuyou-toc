@@ -204,6 +204,60 @@ test('watchInboxOnceForAccount: 自动消红点后保护 source，不让 watcher
   });
 });
 
+test('watchInboxOnceForAccount: source 保护窗口清理旧 reply-delay fireAt', async () => {
+  let currentNow = new Date('2026-06-02T10:00:00+08:00');
+  let peekCalls = 0;
+  const bossCliRunner = {
+    async bindTarget() { return { ok: true }; },
+    async peekChatUnreadCount() {
+      peekCalls += 1;
+      return { ok: true, count: 4 };
+    }
+  };
+
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls } = ctx;
+    await seedPlan(ctx, { sourcing: { interactionTypes: ['request_resume'] } });
+
+    automation._lastInboxDrainAtByAccount.set(1, new Date('2026-06-02T09:55:00+08:00').getTime());
+    currentNow = new Date('2026-06-02T10:00:00+08:00');
+    const pending = await automation.watchInboxOnceForAccount(1, currentNow);
+    assert.equal(pending.reason, 'reply_delay_pending');
+    assert.equal(followupCalls.length, 0);
+    assert.equal(peekCalls, 1);
+
+    currentNow = new Date('2026-06-02T10:00:01+08:00');
+    const backgroundDrain = await automation.inboxDrain.launchDrainRun({
+      reason: 'periodic_active_window',
+      badge: 4,
+      now: currentNow,
+      bossAccountId: 1
+    });
+    await backgroundDrain.finished;
+    assert.equal(followupCalls.length, 1);
+
+    currentNow = new Date('2026-06-02T10:00:02+08:00');
+    const protectedResult = await automation.watchInboxOnceForAccount(1, currentNow);
+    assert.equal(protectedResult.reason, 'source_protection_window');
+    assert.equal(peekCalls, 1, '保护窗口在 peek 前返回');
+
+    currentNow = new Date('2026-06-02T10:02:02+08:00');
+    const afterProtection = await automation.watchInboxOnceForAccount(1, currentNow);
+    assert.equal(afterProtection.reason, 'reply_delay_pending', '保护窗口过期后应重新计算 humanize delay,而不是复用旧 fireAt 立即 drain');
+    assert.equal(followupCalls.length, 1);
+    assert.equal(peekCalls, 2);
+  }, {
+    bossCliRunner,
+    followupResults: [drainResult({ processed: 1 })],
+    automationOptions: {
+      rng: () => 0.005,
+      sourceProtectionAfterDrainMs: 120_000,
+      singleStepDispatch: true,
+      nowProvider: () => currentNow
+    }
+  });
+});
+
 // 保护窗口只拦截窗口内的 watcher；过期后 watcher 应恢复 drain。
 // 这里不跑 source tick,避免 source 收尾 post_run_peek 重新刷新保护窗口。
 test('watchInboxOnceForAccount: 保护窗口过期后 watcher 恢复消红点', async () => {
