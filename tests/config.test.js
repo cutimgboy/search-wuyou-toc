@@ -96,18 +96,21 @@ test('buildConfig reads lightweight inbox watcher defaults and overrides', () =>
   assert.equal(defaults.tocInboxWatcherIntervalMinMs, 5_000);
   assert.equal(defaults.tocInboxWatcherIntervalMaxMs, 12_000);
   assert.equal(defaults.tocInboxReplyHumanizeEnabled, true);
+  assert.equal(defaults.tocSourceProtectionAfterDrainMs, 120_000);
 
   const configured = buildConfig({
     ...baseEnv,
     TOC_INBOX_WATCHER_ENABLED: 'false',
     TOC_INBOX_WATCHER_INTERVAL_MIN_MS: '8000',
     TOC_INBOX_WATCHER_INTERVAL_MAX_MS: '20000',
-    TOC_INBOX_REPLY_HUMANIZE_ENABLED: 'false'
+    TOC_INBOX_REPLY_HUMANIZE_ENABLED: 'false',
+    TOC_SOURCE_PROTECTION_AFTER_DRAIN_MS: '300000'
   });
   assert.equal(configured.tocInboxWatcherEnabled, false);
   assert.equal(configured.tocInboxWatcherIntervalMinMs, 8_000);
   assert.equal(configured.tocInboxWatcherIntervalMaxMs, 20_000);
   assert.equal(configured.tocInboxReplyHumanizeEnabled, false);
+  assert.equal(configured.tocSourceProtectionAfterDrainMs, 300_000);
 });
 
 test('buildConfig reads TOC run no-progress timeout override', () => {

@@ -21,6 +21,7 @@ class TocInboxDrainCoordinator {
     periodicInboxDrainIntervalMs,
     periodicInboxDrainMaxIntervalMs = 15 * 60_000,
     periodicInboxDrainFailsafeIntervalMs = 60 * 60_000,
+    sourceProtectionAfterDrainMs = 0,
     autoMaxThreadsProvider = null,
     rng = Math.random
   }) {
@@ -39,11 +40,17 @@ class TocInboxDrainCoordinator {
     this.periodicInboxDrainFailsafeIntervalMs = Number.isFinite(configuredFailsafe) && configuredFailsafe >= 0
       ? configuredFailsafe
       : 60 * 60_000;
+    const configuredSourceProtection = Number(sourceProtectionAfterDrainMs);
+    this.sourceProtectionAfterDrainMs = Number.isFinite(configuredSourceProtection) && configuredSourceProtection > 0
+      ? configuredSourceProtection
+      : 0;
     this.autoMaxThreadsProvider = typeof autoMaxThreadsProvider === 'function' ? autoMaxThreadsProvider : null;
     this.rng = typeof rng === 'function' ? rng : Math.random;
     this._periodicDrainNextDueAtByAccount = new Map();
     // 本协调器最近一次真起 drain 的时刻(account 维度,任意触发链):失效保护的基准。
     this._lastDrainLaunchedAtByAccount = new Map();
+    // 自动 drain 完成后的 source 保护窗口(account 维度)。窗口内 watcher 不再连续抢回沟通页。
+    this._sourceProtectionUntilByAccount = new Map();
     // 兼容旧单账号测试/调试读取；真实门控使用上面的账号维度 Map。
     this._periodicDrainNextDueAt = 0;
   }
@@ -140,6 +147,48 @@ class TocInboxDrainCoordinator {
     return Math.min(30, Math.max(1, Math.round(n)));
   }
 
+  #shouldStartSourceProtection(reason) {
+    if (!(this.sourceProtectionAfterDrainMs > 0)) return false;
+    // 手动消红点是用户显式动作,不额外干预后续自动化节奏；自动 drain 才进入保护。
+    return reason !== 'manual';
+  }
+
+  #drainHadWork({ result }) {
+    if (result?.reason === 'no_unread_threads') return false;
+    const stats = result?.stats && typeof result.stats === 'object' ? result.stats : result;
+    if (!stats || typeof stats !== 'object') return false;
+    return [
+      'processed',
+      'replied',
+      'messagesSynced',
+      'resumeRequested',
+      'consentAccepted',
+      'attachmentFound',
+      'resumeDownloaded'
+    ].some((key) => Number(stats[key] || 0) > 0);
+  }
+
+  #noteSourceProtectionAfterDrain({ bossAccountId, reason, result }) {
+    if (!this.#shouldStartSourceProtection(reason)) return;
+    if (result?.ok === false) return;
+    // 兜底空跑(no unread thread)不保护:否则之后新来的真实红点会被窗口挡住。
+    if (!this.#drainHadWork({ result })) return;
+    const accountId = normalizeAccountId(bossAccountId);
+    const now = this.nowProvider ? this.nowProvider() : new Date();
+    const until = now.getTime() + this.sourceProtectionAfterDrainMs;
+    this._sourceProtectionUntilByAccount.set(accountId, until);
+  }
+
+  getSourceProtectionState({ bossAccountId = 1, now = new Date() } = {}) {
+    const accountId = normalizeAccountId(bossAccountId);
+    const until = Number(this._sourceProtectionUntilByAccount.get(accountId) || 0);
+    if (!(until > now.getTime())) {
+      if (until) this._sourceProtectionUntilByAccount.delete(accountId);
+      return { active: false, protectedUntil: null };
+    }
+    return { active: true, protectedUntil: new Date(until).toISOString() };
+  }
+
   async launchDrainRun({ reason, badge = null, now, maxThreads = null, bossAccountId = 1 }) {
     const context = await this.buildContext(bossAccountId);
     // owner jobKey 仅作 run 的审计占位(createRun 在 SQLite 按 job_key 查 job,需有效值);
@@ -183,7 +232,11 @@ class TocInboxDrainCoordinator {
       throw e;
     }
     this._lastDrainLaunchedAtByAccount.set(normalizeAccountId(bossAccountId), now.getTime());
-    return { ok: true, drained: true, runId: started.runId, finished: started.finished };
+    const finished = Promise.resolve(started.finished).then((result) => {
+      this.#noteSourceProtectionAfterDrain({ bossAccountId, reason, result });
+      return result;
+    });
+    return { ok: true, drained: true, runId: started.runId, finished };
   }
 
   // 收尾 inbox_drain。两类触发:

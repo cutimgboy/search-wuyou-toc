@@ -9,10 +9,26 @@ const { PlanService } = require('../src/services/plan-service');
 const { RuntimeStateService } = require('../src/services/runtime-state-service');
 const { TocAutomationService, buildInboxDrainMaps } = require('../src/services/toc-automation-service');
 
+function drainResult(overrides = {}) {
+  return {
+    ok: true,
+    stats: {
+      processed: 0,
+      replied: 0,
+      messagesSynced: 0,
+      resumeRequested: 0,
+      consentAccepted: 0,
+      attachmentFound: 0,
+      resumeDownloaded: 0,
+      ...overrides
+    }
+  };
+}
+
 // 真 in-memory SQLite + 真 service(验证 SQL 在 SQLite 跑通);只 stub 浏览器侧 loop/runner。
 // peekSeq:bossCliRunner.peekChatUnreadCount 的返回序列(每元素 {count} 或 'throw');
 //   不传 bossCliRunner 时(peekSeq=null) #peekResidualBadge 立即返回 0、不 retry(测 rechat-only 用)。
-async function withFollowupAutomation(callback, { peekSeq = null, llmConfigChecker = null, bossCliRunner: bossCliRunnerOverride = null, automationOptions = {} } = {}) {
+async function withFollowupAutomation(callback, { peekSeq = null, llmConfigChecker = null, bossCliRunner: bossCliRunnerOverride = null, followupResults = null, automationOptions = {} } = {}) {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
   const agent = new AgentService({ pool });
@@ -36,6 +52,7 @@ async function withFollowupAutomation(callback, { peekSeq = null, llmConfigCheck
   const followupCalls = [];
   const followupLoopService = {
     async run(payload) {
+      const runIndex = followupCalls.length;
       followupCalls.push(payload);
       // 复刻 source stub:loop 跑时浏览器应 busy 于本 run
       const browser = await pool.query('select status, current_run_id from browser_instances where id = 1');
@@ -45,6 +62,10 @@ async function withFollowupAutomation(callback, { peekSeq = null, llmConfigCheck
         runId: payload.runId, eventType: 'followup_loop_stubbed', stage: 'followup_loop',
         message: `stubbed ${payload.mode}`, payload: { mode: payload.mode }
       });
+      if (Array.isArray(followupResults) && followupResults.length) {
+        const result = followupResults[Math.min(runIndex, followupResults.length - 1)];
+        return typeof result === 'function' ? result(payload, runIndex) : result;
+      }
       return { ok: true, stats: { mode: payload.mode } };
     }
   };
@@ -77,18 +98,34 @@ async function withFollowupAutomation(callback, { peekSeq = null, llmConfigCheck
   }
 }
 
-// 建一个 greeting slot + 一个 job,可选设 slot.metadata 与 job.sourcing_customization。
-async function seedPlan({ pool, jobs, plan }, { metadata = null, sourcing = null } = {}) {
+// 建一个 greeting slot + 一个 job,可选设 slot.metadata / slot-job metadata 与 job.sourcing_customization。
+async function seedPlan({ pool, jobs, plan }, { metadata = null, slotJobMetadata = null, sourcing = null } = {}) {
   await jobs.upsertJobsBatch({ jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }] });
   const planRow = await plan.ensurePlan({ bossAccountId: 1 });
   await plan.upsertSlot({
     planId: planRow.id, slotType: 'greeting', startMinute: 9 * 60, endMinute: 11 * 60,
     applicableDays: [true, true, true, true, true, true, true],
-    jobs: [{ jobId: 1, allocation: 7, position: 0 }]
+    jobs: [{ jobId: 1, allocation: 7, position: 0, ...(slotJobMetadata ? { metadata: slotJobMetadata } : {}) }]
   });
   if (metadata) await pool.query('update plan_slots set metadata = $1 where plan_id = $2', [JSON.stringify(metadata), planRow.id]);
   if (sourcing) await pool.query('update jobs set sourcing_customization = $1 where id = 1', [JSON.stringify(sourcing)]);
   return planRow;
+}
+
+async function insertGreet(pool, jobId, geek, dateStr) {
+  const person = await pool.query(
+    'insert into people (boss_encrypt_geek_id, name) values ($1, $2) returning id',
+    [geek, geek]
+  );
+  const candidate = await pool.query(
+    'insert into job_candidates (job_id, person_id) values ($1, $2) returning id',
+    [jobId, person.rows[0].id]
+  );
+  await pool.query(
+    `insert into candidate_actions (job_candidate_id, action_type, dedupe_key, payload, created_at)
+     values ($1, 'greet_sent', $2, '{}', $3)`,
+    [candidate.rows[0].id, `greet:${jobId}:${geek}`, `${dateStr} 02:00:00`]
+  );
 }
 
 // ── lightweight inbox watcher：空闲工作窗口内只 peek badge，发现红点按人类节奏 drain ──
@@ -122,6 +159,375 @@ test('watchInboxOnceForAccount: badge>0 触发 inbox_drain（humanize 关）', a
     assert.deepEqual(runnerCalls[0], ['bindTarget', { runId: 'inbox-watcher-1', mode: 'inbox_watcher' }]);
     assert.deepEqual(runnerCalls[1], ['peekChatUnreadCount', { runId: 'inbox-watcher-1' }]);
   }, { bossCliRunner, automationOptions: { inboxReplyHumanizeEnabled: false } });
+});
+
+test('watchInboxOnceForAccount: 自动消红点后保护 source，不让 watcher 连续抢回沟通页', async () => {
+  let peekCalls = 0;
+  const bossCliRunner = {
+    async bindTarget() { return { ok: true }; },
+    async peekChatUnreadCount() {
+      peekCalls += 1;
+      return { ok: true, count: peekCalls === 1 ? 4 : 0 };
+    }
+  };
+
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls, sourceCalls } = ctx;
+    await seedPlan(ctx, { sourcing: { interactionTypes: ['request_resume'] } });
+
+    const t0 = new Date('2026-06-02T10:15:00+08:00');
+    const first = await automation.watchInboxOnceForAccount(1, t0);
+    assert.equal(first.handled, true);
+    assert.equal(first.reason, 'inbox_watcher_badge');
+    await first.finished;
+    assert.equal(followupCalls.length, 1);
+
+    const protectedResult = await automation.watchInboxOnceForAccount(1, new Date(t0.getTime() + 30_000));
+    assert.equal(protectedResult.handled, false);
+    assert.equal(protectedResult.reason, 'source_protection_window');
+    assert.ok(protectedResult.protectedUntil);
+    assert.equal(followupCalls.length, 1, '保护窗口内 watcher 不应连续启动第二个 drain');
+    assert.equal(peekCalls, 1, '保护窗口应在 peek badge 前生效,避免继续触达 BOSS 沟通页');
+
+    const tick = await automation.tickForAccount(1, new Date(t0.getTime() + 30_000));
+    assert.equal(tick.handled, true, '保护窗口不阻止 plan tick 回到 source');
+    await tick.finished;
+    assert.ok(sourceCalls.length >= 1, 'source 至少获得一次执行机会');
+  }, {
+    bossCliRunner,
+    followupResults: [drainResult({ processed: 1 })],
+    automationOptions: {
+      inboxReplyHumanizeEnabled: false,
+      sourceProtectionAfterDrainMs: 120_000,
+      singleStepDispatch: true
+    }
+  });
+});
+
+// 保护窗口只拦截窗口内的 watcher；过期后 watcher 应恢复 drain。
+// 这里不跑 source tick,避免 source 收尾 post_run_peek 重新刷新保护窗口。
+test('watchInboxOnceForAccount: 保护窗口过期后 watcher 恢复消红点', async () => {
+  let peekCalls = 0;
+  const bossCliRunner = {
+    async bindTarget() { return { ok: true }; },
+    async peekChatUnreadCount() {
+      peekCalls += 1;
+      return { ok: true, count: 4 };
+    }
+  };
+
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls } = ctx;
+    await seedPlan(ctx, { sourcing: { interactionTypes: ['request_resume'] } });
+
+    const t0 = new Date('2026-06-02T10:15:00+08:00');
+    const first = await automation.watchInboxOnceForAccount(1, t0);
+    await first.finished;
+    assert.equal(followupCalls.length, 1);
+
+    const protectedResult = await automation.watchInboxOnceForAccount(1, new Date(t0.getTime() + 30_000));
+    assert.equal(protectedResult.reason, 'source_protection_window');
+    assert.equal(followupCalls.length, 1);
+    assert.equal(peekCalls, 1);
+
+    const expired = await automation.watchInboxOnceForAccount(1, new Date(t0.getTime() + 121_000));
+    assert.equal(expired.handled, true);
+    assert.equal(expired.reason, 'inbox_watcher_badge');
+    await expired.finished;
+    assert.equal(followupCalls.length, 2);
+    assert.equal(peekCalls, 2);
+  }, {
+    bossCliRunner,
+    followupResults: [drainResult({ processed: 1 })],
+    automationOptions: { inboxReplyHumanizeEnabled: false, sourceProtectionAfterDrainMs: 120_000 }
+  });
+});
+
+// periodic_peek_failsafe 这类 badge=0 的空跑 drain 不应开启保护窗口；否则之后新红点会被挡住。
+test('watchInboxOnceForAccount: 空跑 drain 后新红点不被保护窗口挡住', async () => {
+  const peekCounts = [0, 4];
+  let peekCalls = 0;
+  const bossCliRunner = {
+    async bindTarget() { return { ok: true }; },
+    async peekChatUnreadCount() {
+      const count = peekCounts[Math.min(peekCalls, peekCounts.length - 1)];
+      peekCalls += 1;
+      return { ok: true, count };
+    }
+  };
+
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls } = ctx;
+    await seedPlan(ctx, { sourcing: { interactionTypes: ['request_resume'] } });
+    const t0 = new Date('2026-06-02T10:15:00+08:00');
+
+    const emptyDrain = await automation.inboxDrain.maybePeriodicDrain({ now: t0, bossAccountId: 1 });
+    assert.equal(emptyDrain.drained, true);
+    await emptyDrain.finished;
+    assert.equal(followupCalls.length, 1);
+
+    const next = await automation.watchInboxOnceForAccount(1, new Date(t0.getTime() + 30_000));
+    assert.equal(next.handled, true);
+    assert.equal(next.reason, 'inbox_watcher_badge');
+    await next.finished;
+    assert.equal(followupCalls.length, 2, '空 drain 不应设置保护窗口阻止真实新红点');
+  }, {
+    bossCliRunner,
+    automationOptions: { inboxReplyHumanizeEnabled: false, sourceProtectionAfterDrainMs: 120_000 }
+  });
+});
+
+// 即使 peek badge 曾经 >0, drain 结果为空也不应开启保护窗口；badge 可能是 stale/假阳性。
+test('watchInboxOnceForAccount: badge>0 但 drain 空结果不设置 source 保护窗口', async () => {
+  let peekCalls = 0;
+  const bossCliRunner = {
+    async bindTarget() { return { ok: true }; },
+    async peekChatUnreadCount() {
+      peekCalls += 1;
+      return { ok: true, count: 4 };
+    }
+  };
+
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls } = ctx;
+    await seedPlan(ctx, { sourcing: { interactionTypes: ['request_resume'] } });
+    const t0 = new Date('2026-06-02T10:15:00+08:00');
+
+    const stale = await automation.watchInboxOnceForAccount(1, t0);
+    assert.equal(stale.handled, true);
+    await stale.finished;
+    assert.equal(followupCalls.length, 1);
+
+    const next = await automation.watchInboxOnceForAccount(1, new Date(t0.getTime() + 30_000));
+    assert.equal(next.handled, true);
+    assert.equal(next.reason, 'inbox_watcher_badge');
+    await next.finished;
+    assert.equal(followupCalls.length, 2, 'badge 假阳性空结果不应设置保护窗口阻止下一次真实红点');
+    assert.equal(peekCalls, 2);
+  }, {
+    bossCliRunner,
+    followupResults: [
+      { ok: true, reason: 'no_unread_threads', stats: drainResult().stats },
+      drainResult({ processed: 1 })
+    ],
+    automationOptions: { inboxReplyHumanizeEnabled: false, sourceProtectionAfterDrainMs: 120_000 }
+  });
+});
+
+// 用户手动消红点是显式动作,不应开启自动 source 保护窗口。
+test('watchInboxOnceForAccount: manual inbox_drain 不设置 source 保护窗口', async () => {
+  let peekCalls = 0;
+  const bossCliRunner = {
+    async bindTarget() { return { ok: true }; },
+    async peekChatUnreadCount() {
+      peekCalls += 1;
+      return { ok: true, count: 3 };
+    }
+  };
+
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls } = ctx;
+    await seedPlan(ctx, { sourcing: { interactionTypes: ['request_resume'] } });
+    const manual = await automation.startInboxDrainOnce({ reason: 'manual', maxThreads: 3, bossAccountId: 1 });
+    await manual.finished;
+    assert.equal(followupCalls.length, 1);
+
+    const watched = await automation.watchInboxOnceForAccount(1, new Date('2026-06-02T10:15:30+08:00'));
+    assert.equal(watched.handled, true);
+    assert.equal(watched.reason, 'inbox_watcher_badge');
+    await watched.finished;
+    assert.equal(followupCalls.length, 2);
+    assert.equal(peekCalls, 1);
+  }, {
+    bossCliRunner,
+    automationOptions: { inboxReplyHumanizeEnabled: false, sourceProtectionAfterDrainMs: 120_000 }
+  });
+});
+
+// slot 时间窗内但今天目标已完成时没有 source 需要保护,watcher 不应被窗口压制。
+test('watchInboxOnceForAccount: slot 已完成时不使用 source 保护窗口压制 watcher', async () => {
+  let peekCalls = 0;
+  const bossCliRunner = {
+    async bindTarget() { return { ok: true }; },
+    async peekChatUnreadCount() {
+      peekCalls += 1;
+      return { ok: true, count: 2 };
+    }
+  };
+
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls, pool } = ctx;
+    const planRow = await seedPlan(ctx, { sourcing: { interactionTypes: ['request_resume'] } });
+    const slot = (await pool.query('select id from plan_slots where plan_id = $1 limit 1', [planRow.id])).rows[0];
+    await pool.query(
+      `insert into plan_slot_runs (slot_id, plan_id, run_date, status, snapshot, started_at, finished_at)
+       values ($1, $2, '2026-06-02', 'completed', $3, $4, $4)`,
+      [
+        slot.id,
+        planRow.id,
+        JSON.stringify({
+          source: 'test',
+          slotType: 'greeting',
+          jobId: 1,
+          jobKey: 'boss:job-a',
+          allocation: 7,
+          targetCount: 7,
+          jobs: [{
+            job_id: 1,
+            job_key: 'boss:job-a',
+            allocation: 7,
+            targetCount: 7,
+            status: 'completed',
+            remainingTarget: 0,
+            cumulativeGreeted: 7
+          }]
+        }),
+        '2026-06-02T09:30:00+08:00'
+      ]
+    );
+
+    const t0 = new Date('2026-06-02T10:15:00+08:00');
+    const first = await automation.watchInboxOnceForAccount(1, t0);
+    await first.finished;
+    assert.equal(followupCalls.length, 1);
+
+    const second = await automation.watchInboxOnceForAccount(1, new Date(t0.getTime() + 30_000));
+    assert.equal(second.handled, true);
+    assert.equal(second.reason, 'inbox_watcher_badge');
+    await second.finished;
+    assert.equal(followupCalls.length, 2, 'slot 已完成时不应因保护窗口跳过 watcher');
+    assert.equal(peekCalls, 2);
+  }, {
+    bossCliRunner,
+    followupResults: [drainResult({ processed: 1 })],
+    automationOptions: { inboxReplyHumanizeEnabled: false, sourceProtectionAfterDrainMs: 120_000 }
+  });
+});
+
+// slot_run 还在 running 但账本已触达每日总闸时,source tick 实际不会起 run,保护窗口不能压住真实红点。
+test('watchInboxOnceForAccount: source 账本已满时不使用保护窗口压制 watcher', async () => {
+  let peekCalls = 0;
+  const bossCliRunner = {
+    async bindTarget() { return { ok: true }; },
+    async peekChatUnreadCount() {
+      peekCalls += 1;
+      return { ok: true, count: 4 };
+    }
+  };
+
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls, pool } = ctx;
+    const planRow = await seedPlan(ctx, {
+      slotJobMetadata: { greetPlan: { mode: 'custom', slots: [{ start: '10:00', end: '11:00', count: 7 }] } },
+      sourcing: { interactionTypes: ['request_resume'] }
+    });
+    const slot = (await pool.query('select id from plan_slots where plan_id = $1 limit 1', [planRow.id])).rows[0];
+    await pool.query(
+      `insert into plan_slot_runs (slot_id, plan_id, run_date, status, snapshot, started_at)
+       values ($1, $2, '2026-06-02', 'running', $3, $4)`,
+      [
+        slot.id,
+        planRow.id,
+        JSON.stringify({
+          source: 'test',
+          slotType: 'greeting',
+          jobId: 1,
+          jobKey: 'boss:job-a',
+          allocation: 7,
+          targetCount: 7,
+          jobs: [{
+            job_id: 1,
+            job_key: 'boss:job-a',
+            allocation: 7,
+            targetCount: 7,
+            status: 'pending',
+            remainingTarget: 7,
+            cumulativeGreeted: 0,
+            greetPlan: { mode: 'custom', slots: [{ start: '10:00', end: '11:00', count: 7 }] }
+          }]
+        }),
+        '2026-06-02T10:00:00+08:00'
+      ]
+    );
+    for (let i = 0; i < 7; i += 1) {
+      await insertGreet(pool, 1, `geek-full-${i}`, '2026-06-02');
+    }
+
+    const t0 = new Date('2026-06-02T10:15:00+08:00');
+    const first = await automation.watchInboxOnceForAccount(1, t0);
+    await first.finished;
+    assert.equal(followupCalls.length, 1);
+
+    const second = await automation.watchInboxOnceForAccount(1, new Date(t0.getTime() + 30_000));
+    assert.equal(second.handled, true);
+    assert.equal(second.reason, 'inbox_watcher_badge');
+    await second.finished;
+    assert.equal(followupCalls.length, 2, 'source 日总闸已满时不应因保护窗口跳过 watcher');
+    assert.equal(peekCalls, 2);
+
+    const tick = await automation.tickForAccount(1, new Date(t0.getTime() + 30_000));
+    assert.equal(tick.handled, false);
+    assert.equal(tick.finished?.dailyTotalCapReached, true, '同一时刻 source tick 实际只会触达每日总闸,不会启动 source');
+  }, {
+    bossCliRunner,
+    followupResults: [drainResult({ processed: 1 })],
+    automationOptions: {
+      inboxReplyHumanizeEnabled: false,
+      sourceProtectionAfterDrainMs: 120_000,
+      singleStepDispatch: true
+    }
+  });
+});
+
+// 自定义打招呼窗口也有确定性 warmup；warmup 未到时 source 实际只能 wait,不能用保护窗口压 watcher。
+test('watchInboxOnceForAccount: 自定义打招呼窗口 warmup 内不使用 source 保护窗口', async () => {
+  let currentNow = new Date('2026-06-02T10:00:00+08:00');
+  let peekCalls = 0;
+  const bossCliRunner = {
+    async bindTarget() { return { ok: true }; },
+    async peekChatUnreadCount() {
+      peekCalls += 1;
+      return { ok: true, count: 4 };
+    }
+  };
+
+  await withFollowupAutomation(async (ctx) => {
+    const { automation, followupCalls } = ctx;
+    await seedPlan(ctx, {
+      slotJobMetadata: { greetPlan: { mode: 'custom', slots: [{ start: '10:00', end: '11:00', count: 7 }] } },
+      sourcing: { interactionTypes: ['request_resume'] }
+    });
+
+    currentNow = new Date('2026-06-02T10:00:00+08:00');
+    const first = await automation.watchInboxOnceForAccount(1, currentNow);
+    await first.finished;
+    assert.equal(followupCalls.length, 1);
+
+    currentNow = new Date('2026-06-02T10:00:30+08:00');
+    const beforeEffectiveStart = await automation.watchInboxOnceForAccount(1, currentNow);
+    assert.equal(beforeEffectiveStart.handled, true);
+    assert.equal(beforeEffectiveStart.reason, 'inbox_watcher_badge');
+    await beforeEffectiveStart.finished;
+    assert.equal(followupCalls.length, 2, 'custom window warmup 未到,source 不可推进,不应保护 watcher');
+    assert.equal(peekCalls, 2);
+
+    currentNow = new Date('2026-06-02T10:02:10+08:00');
+    const afterEffectiveStart = await automation.watchInboxOnceForAccount(1, currentNow);
+    assert.equal(afterEffectiveStart.handled, false);
+    assert.equal(afterEffectiveStart.reason, 'source_protection_window');
+    assert.equal(followupCalls.length, 2, 'custom window warmup 后才让 watcher 给 source 让位');
+    assert.equal(peekCalls, 2, '保护生效时不应先 peek badge');
+  }, {
+    bossCliRunner,
+    followupResults: [drainResult({ processed: 1 }), drainResult({ processed: 1 })],
+    automationOptions: {
+      inboxReplyHumanizeEnabled: false,
+      sourceProtectionAfterDrainMs: 120_000,
+      singleStepDispatch: true,
+      slotWarmup: { firstMinMinutes: 0, firstMaxMinutes: 0, subsequentMaxMinutes: 10 },
+      nowProvider: () => currentNow
+    }
+  });
 });
 
 // ── 反风控(对标网招精灵)：首次红点 idle=0 秒回;随后空闲超门槛→插罚站再 drain ──

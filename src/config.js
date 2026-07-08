@@ -70,6 +70,9 @@ function buildConfig(env = process.env) {
     // 反 BOSS 风控(对标网招精灵):发现红点后按 idle+时段决定秒回还是插几十秒罚站,模拟
     // “上班盯屏秒回、下班/午休慢半拍”。档位写死对标竞品,此处仅总开关(关=发现即回)。
     tocInboxReplyHumanizeEnabled: readBooleanEnv(env, 'TOC_INBOX_REPLY_HUMANIZE_ENABLED', true),
+    // 消红点后给寻源一个保护窗口:自动 drain 完成后,watcher 在该窗口内不再立刻抢回沟通页,
+    // 让 plan tick 有机会回到候选人列表并至少推进一段 source。0 = 关闭。
+    tocSourceProtectionAfterDrainMs: readNumberEnv(env, 'TOC_SOURCE_PROTECTION_AFTER_DRAIN_MS', 2 * 60_000),
     // C端自动化保险:active run 超过该时长无更新则回收；单个 loop 超过该时长则超时失败并释放浏览器。
     tocActiveRunStaleMs: readNumberEnv(env, 'TOC_ACTIVE_RUN_STALE_MS', 30 * 60_000),
     tocRunTimeoutMs: readNumberEnv(env, 'TOC_RUN_TIMEOUT_MS', 30 * 60_000),

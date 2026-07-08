@@ -93,6 +93,9 @@ class TocAutomationService {
     // 反风控(对标网招精灵):watcher 发现红点后按 idle+时段决定秒回还是插几十秒罚站。
     // false = 发现即回(单测零侵入/一键回退)。
     inboxReplyHumanizeEnabled = true,
+    // 自动消红点完成后给 source 一个短保护窗口:watcher 在窗口内不再连续抢回沟通页。
+    // 0 = 关闭(测试/回退用)。
+    sourceProtectionAfterDrainMs = 0,
     rng = Math.random
   }) {
     this.pool = pool;
@@ -152,6 +155,7 @@ class TocAutomationService {
       periodicInboxDrainIntervalMs,
       periodicInboxDrainMaxIntervalMs,
       periodicInboxDrainFailsafeIntervalMs,
+      sourceProtectionAfterDrainMs,
       autoMaxThreadsProvider: () => this.#readInboxDrainLimit('auto_inbox_drain_limit', this.autoInboxDrainLimit)
     });
   }
@@ -607,12 +611,37 @@ class TocAutomationService {
 
     const plan = await this.planService.getPlanByBossAccountId(accountId);
     if (!plan || plan.status !== 'active') return { ok: true, handled: false, reason: 'plan_not_active' };
-    const { withinWindow } = resolveCurrentSlot(plan, now);
+    const { slot, todaysSlots, withinWindow } = resolveCurrentSlot(plan, now);
     if (!withinWindow) return { ok: true, handled: false, reason: 'outside_work_window' };
 
     const authBlock = safeJson(plan.metadata, {}).authBlock;
     if (authBlock?.blockedUntil && new Date(authBlock.blockedUntil).getTime() > now.getTime()) {
       return { ok: true, handled: false, reason: 'boss_auth_blocked', blockedUntil: authBlock.blockedUntil };
+    }
+
+    // 寻源保护窗口:刚自动消完红点后,如果当前 tick 确实有 source 工作可推进且未被
+    // 配额墙停摆,watcher 先让位,避免“刚切到候选人列表又被红点拉回沟通页”。
+    // 先查内存保护窗口;只有窗口 active 时才做 source runnable 的 SQLite probe。
+    const sourceProtection = this.inboxDrain.getSourceProtectionState?.({
+      bossAccountId: accountId,
+      now
+    });
+    if (sourceProtection?.active) {
+      const sourceQuotaBlock = slot ? await this.#effectiveSourceQuotaBlock(plan, now) : null;
+      const hasRunnableSourceWork = !sourceQuotaBlock && await this.#hasRunnableSourceWorkNow({
+        plan,
+        slot,
+        todaysSlots,
+        now
+      });
+      if (hasRunnableSourceWork) {
+        return {
+          ok: true,
+          handled: false,
+          reason: 'source_protection_window',
+          protectedUntil: sourceProtection.protectedUntil
+        };
+      }
     }
 
     const peek = await this.inboxDrain.peekAccountBadge({ bossAccountId: accountId });
@@ -675,6 +704,70 @@ class TocAutomationService {
     const fireAt = now.getTime() + delayMs;
     this._inboxReplyFireAtByAccount.set(accountId, fireAt);
     return fireAt;
+  }
+
+  #isSourceWarmupPending({ slot, todaysSlots, now }) {
+    if (!slot) return false;
+    const runDate = dateOnly(now);
+    const warmupOffset = computeSlotWarmupOffsetMinutes(slot, todaysSlots || [], runDate, this.slotWarmup, this.deviceEntropy);
+    const minuteNow = minuteOfDay(now);
+    const inGlobalSlotWindow = slot.start_minute <= minuteNow && minuteNow < slot.end_minute;
+    const inAnyCustomWindow = slotGreetPlanWindows(slot).some((w) => w.start <= minuteNow && minuteNow < w.end);
+    return warmupOffset > 0
+      && inGlobalSlotWindow
+      && !inAnyCustomWindow
+      && minuteNow < slot.start_minute + warmupOffset;
+  }
+
+  #greetPlanWindowStartOffset({ jobId, window, runDate }) {
+    const warmupMax = Math.max(0, Number(this.slotWarmup?.subsequentMaxMinutes) || 0);
+    const warmupSpan = Math.max(0, window.end - window.start - 1);
+    return warmupMax > 0
+      ? Math.min(Math.round(deterministicUnitFloat(
+        `${this.deviceEntropy || ''}:gp-warmup:${jobId}:${window.startText}:${runDate}`
+      ) * warmupMax), warmupSpan)
+      : 0;
+  }
+
+  #greetPlanWindowEffectiveStart({ jobId, window, runDate }) {
+    return window.start + this.#greetPlanWindowStartOffset({ jobId, window, runDate });
+  }
+
+  async #hasRunnableSourceWorkNow({ plan, slot, todaysSlots, now }) {
+    if (!slot || slot.slot_type !== 'greeting') return false;
+    if (this.#isSourceWarmupPending({ slot, todaysSlots, now })) return false;
+
+    const runDate = dateOnly(now);
+    const dayOfWeek = now.getDay();
+    const already = await this.repository.findSlotRunForDate(slot.id, runDate);
+    let runnableJobs = [];
+    if (already) {
+      const resumeJobs = await this.#buildRunnableSlotJobsForResume({
+        slot,
+        snapshot: safeJson(already.snapshot, {}),
+        runDate,
+        dayOfWeek,
+        slotRunId: null,
+        slotRunStatus: already.status
+      });
+      runnableJobs = Array.isArray(resumeJobs.items) ? resumeJobs.items : [];
+    } else {
+      const slotJobs = await this.#buildRunnableSlotJobs({ slot, runDate, dayOfWeek });
+      runnableJobs = Array.isArray(slotJobs.items) ? slotJobs.items : [];
+    }
+    // 旧路径不支持 custom greetPlan,保护窗口也不能为它挡红点。
+    const effectiveJobs = this.singleStepDispatch ? runnableJobs : runnableJobs.filter((item) => !item.greetPlan);
+    if (!effectiveJobs.length) return false;
+
+    const sourceStep = await this.#buildSourceStepDecision({
+      slot,
+      runnableJobs: effectiveJobs,
+      now,
+      planId: plan?.id || null,
+      slotRunId: already?.id || null,
+      checkActiveRun: true
+    });
+    return sourceStep.decision?.action === 'run';
   }
 
   // 账号级调度:getState/getPlan/auth&quota gate/findActiveRun/stale cleanup/manualDailyLimit
@@ -1181,87 +1274,94 @@ class TocAutomationService {
     };
   }
 
+  async #buildSourceStepDecision({ slot, runnableJobs, now, planId, slotRunId = null, checkActiveRun = false }) {
+    const runDate = dateOnly(now);
+    const dailyTotalCap = this.#resolveDailyTotalCap(slot);
+    if (dailyTotalCap !== null && planId != null && typeof this.repository.ledgerGreetCountForPlan === 'function') {
+      const planGreeted = Number(await this.repository.ledgerGreetCountForPlan(planId, runDate)) || 0;
+      if (planGreeted >= dailyTotalCap) {
+        return { ok: true, decision: { action: 'blocked' }, dailyTotalCapReached: true, planGreeted, dailyTotalCap, runDate };
+      }
+    }
+
+    if (checkActiveRun && slotRunId != null && typeof this.repository.findActiveSourceRunForSlotRun === 'function') {
+      const active = await this.repository.findActiveSourceRunForSlotRun(slotRunId);
+      if (active) return { ok: true, decision: { action: 'yield' }, yieldedToActiveRun: active.id, runDate };
+    }
+
+    // 逐岗账本真值:completedGreeted = max(resume 累计, candidate_actions 账本真值)。
+    // 自定义时段岗补充窗口账本(每窗独立计数,硬隔离);system 岗带全局窗门控。
+    const items = [];
+    const nowMinute = minuteOfDay(now);
+    const localTzOffsetMinutes = -now.getTimezoneOffset();
+    for (let i = 0; i < runnableJobs.length; i += 1) {
+      const it = runnableJobs[i];
+      const position = Number.isFinite(Number(it.slotJob?.position)) ? Number(it.slotJob.position)
+        : Number.isFinite(Number(it.position)) ? Number(it.position) : i;
+      const resumeCum = Math.max(0, Math.round(Number(it.resumeCumulativeGreeted) || 0));
+      const ledger = typeof this.repository.ledgerGreetCountForJob === 'function'
+        ? Number(await this.repository.ledgerGreetCountForJob(it.job.id, runDate)) || 0
+        : 0;
+      const base = { ...it, position, completedGreeted: Math.max(resumeCum, ledger) };
+      if (it.greetPlan?.windows?.length) {
+        const exhausted = new Set(Array.isArray(it.greetPlanExhaustedWindows) ? it.greetPlanExhaustedWindows : []);
+        const greetWindows = [];
+        for (const w of it.greetPlan.windows) {
+          // 反指纹:窗口起跑不贴着配置分钟整点,加 (岗位,窗口,当天) 确定性小偏移。
+          const effectiveStart = this.#greetPlanWindowEffectiveStart({ jobId: it.job.id, window: w, runDate });
+          // 只查「当前时刻所在窗口」的账本:过去窗口由 end<=now 判 settled,未来窗口今天尚未发生。
+          const isCurrent = w.start <= nowMinute && nowMinute < w.end;
+          const wGreeted = isCurrent && typeof this.repository.ledgerGreetCountForJobInWindow === 'function'
+            ? Number(await this.repository.ledgerGreetCountForJobInWindow(
+              it.job.id, runDate, w.start, w.end, localTzOffsetMinutes
+            )) || 0
+            : 0;
+          greetWindows.push({ ...w, start: effectiveStart, greeted: wGreeted, exhausted: exhausted.has(w.startText) });
+        }
+        base.greetWindows = greetWindows;
+      } else {
+        base.activeWindow = { start: slot.start_minute, end: slot.end_minute };
+      }
+      items.push(base);
+    }
+
+    return {
+      ok: true,
+      decision: pickNextSlotJob({ items, batchHardCap: this.sourceBatchHardCap, nowMinute }),
+      items,
+      runDate
+    };
+  }
+
   // ── P1 单步 dispatcher(flag on)──────────────────────────────────────────────
   // 每个 tick 至多起一条有界小批 source run 并【await 它结束】→ merge 回灌 snapshot → return,
   // 不再后台跑40分钟、不再一个实例跨岗轮转。跨岗推进/续打/撞墙停排全部由"下一 tick 重入 + 入口 gate"承担。
   // P0 的三道闸(账本粗闸/每日总闸/反并发守卫)平移成单步前置守卫;4 类副作用(rechat/inbox-drain/
   // 权益墙/风控墙)零漂移迁移。返回 { ok, ran, ... }:ran=true 表示本 tick 真起了一条 run。
   async #dispatchOneSourceStep({ slot, slotRun, runnableJobs, now, planId, bossAccountId = 1 }) {
-    const runDate = dateOnly(now);
-    const dailyTotalCap = this.#resolveDailyTotalCap(slot);
     try {
-      // [step1] 每日总闸(run 之前,每 tick 一次):达上限 → 写账号级停摆 + 标全岗完工 + 收尾 slot。
-      if (dailyTotalCap !== null && typeof this.repository.ledgerGreetCountForPlan === 'function') {
-        const planGreeted = Number(await this.repository.ledgerGreetCountForPlan(planId, runDate)) || 0;
-        if (planGreeted >= dailyTotalCap) {
-          await this.#safeSetSourceQuotaBlock(planId, { blockedUntil: nextLocalDayStartIso(now), reason: 'daily_total_cap_reached' });
-          // per-job 也标 dailyTotalCapReached:这是"总闸定案"不是"岗位真完工",用户当天
-          // 上调每日上限解除停摆后,resume 重建要能把这些岗位重新入列继续补打。
-          await this.#commitSlotRunSnapshot(slotRun.id, 'completed', {
-            markAllJobs: { status: 'completed', remainingTarget: 0, dailyTotalCapReached: true },
-            topPatch: { finishedAt: new Date().toISOString(), dailyTotalCapReached: true }
-          });
-          return { ok: true, ran: false, dailyTotalCapReached: true };
-        }
+      const sourceStep = await this.#buildSourceStepDecision({
+        slot,
+        runnableJobs,
+        now,
+        planId,
+        slotRunId: slotRun.id,
+        checkActiveRun: true
+      });
+      const { decision, items, runDate } = sourceStep;
+      if (sourceStep.dailyTotalCapReached) {
+        await this.#safeSetSourceQuotaBlock(planId, { blockedUntil: nextLocalDayStartIso(now), reason: 'daily_total_cap_reached' });
+        // per-job 也标 dailyTotalCapReached:这是"总闸定案"不是"岗位真完工",用户当天
+        // 上调每日上限解除停摆后,resume 重建要能把这些岗位重新入列继续补打。
+        await this.#commitSlotRunSnapshot(slotRun.id, 'completed', {
+          markAllJobs: { status: 'completed', remainingTarget: 0, dailyTotalCapReached: true },
+          topPatch: { finishedAt: new Date().toISOString(), dailyTotalCapReached: true }
+        });
+        return { ok: true, ran: false, dailyTotalCapReached: true };
       }
-
-      // [step2] 反并发自碰撞守卫(结构性兜底,配合 startSourceOnce 互斥)。
-      if (typeof this.repository.findActiveSourceRunForSlotRun === 'function') {
-        const active = await this.repository.findActiveSourceRunForSlotRun(slotRun.id);
-        if (active) return { ok: true, ran: false, yieldedToActiveRun: active.id };
+      if (sourceStep.yieldedToActiveRun) {
+        return { ok: true, ran: false, yieldedToActiveRun: sourceStep.yieldedToActiveRun };
       }
-
-      // [step3] 逐岗账本真值:completedGreeted = max(resume 累计, candidate_actions 账本真值)。
-      // 自定义时段岗补充窗口账本(每窗独立计数,硬隔离);system 岗带全局窗门控 ——
-      // 自定义窗口把 tick 的活跃期扩到全局窗之外后,system 岗必须显式按全局窗过滤,
-      // 否则晚班窗口期间会替 system 岗在工作时段外打招呼。
-      const items = [];
-      const nowMinute = minuteOfDay(now);
-      // 窗口账本的时刻过滤与判窗(minuteOfDay)同用机器本地时区:写死 +8 在非上海时区机器上
-      // 计数恒 0,窗口永远 isOpen → 每 tick 重复派批直到撞每日总闸,是超发向的错。
-      const localTzOffsetMinutes = -now.getTimezoneOffset();
-      for (let i = 0; i < runnableJobs.length; i += 1) {
-        const it = runnableJobs[i];
-        const position = Number.isFinite(Number(it.slotJob?.position)) ? Number(it.slotJob.position)
-          : Number.isFinite(Number(it.position)) ? Number(it.position) : i;
-        const resumeCum = Math.max(0, Math.round(Number(it.resumeCumulativeGreeted) || 0));
-        const ledger = typeof this.repository.ledgerGreetCountForJob === 'function'
-          ? Number(await this.repository.ledgerGreetCountForJob(it.job.id, runDate)) || 0
-          : 0;
-        const base = { ...it, position, completedGreeted: Math.max(resumeCum, ledger) };
-        if (it.greetPlan?.windows?.length) {
-          const exhausted = new Set(Array.isArray(it.greetPlanExhaustedWindows) ? it.greetPlanExhaustedWindows : []);
-          const greetWindows = [];
-          for (const w of it.greetPlan.windows) {
-            // 反指纹:窗口起跑不贴着配置分钟整点,加 (岗位,窗口,当天) 确定性小偏移
-            // (量级复用 slotWarmup.subsequentMaxMinutes,未配置=0 零侵入);只延后派发
-            // 判定的起点,账本统计与过点判定仍用原始窗口边界。
-            const warmupMax = Math.max(0, Number(this.slotWarmup?.subsequentMaxMinutes) || 0);
-            const warmupSpan = Math.max(0, w.end - w.start - 1);
-            const startOffset = warmupMax > 0
-              ? Math.min(Math.round(deterministicUnitFloat(
-                `${this.deviceEntropy || ''}:gp-warmup:${it.job.id}:${w.startText}:${runDate}`
-              ) * warmupMax), warmupSpan)
-              : 0;
-            // 只查「当前时刻所在窗口」的账本:过去窗口由 end<=now 判 settled,未来窗口
-            // 今天尚未发生计数必为 0 —— 其余查询纯属重复扫 candidate_actions。
-            const isCurrent = w.start <= nowMinute && nowMinute < w.end;
-            const wGreeted = isCurrent && typeof this.repository.ledgerGreetCountForJobInWindow === 'function'
-              ? Number(await this.repository.ledgerGreetCountForJobInWindow(
-                it.job.id, runDate, w.start, w.end, localTzOffsetMinutes
-              )) || 0
-              : 0;
-            greetWindows.push({ ...w, start: w.start + startOffset, greeted: wGreeted, exhausted: exhausted.has(w.startText) });
-          }
-          base.greetWindows = greetWindows;
-        } else {
-          base.activeWindow = { start: slot.start_minute, end: slot.end_minute };
-        }
-        items.push(base);
-      }
-
-      // [step4] 纯函数决策:选 position 最小且未满额的岗 + 有界 batchSize(宁可欠配)。
-      const decision = pickNextSlotJob({ items, batchHardCap: this.sourceBatchHardCap, nowMinute });
       if (decision.action === 'wait') {
         // 等岗位自定义时段(或未来窗口):不起 run、不 commit、不写任何岗位状态 —— 纯过滤,
         // 每 tick 成本为零,天然无重试风暴;slot_run 保持 running,下一 tick 重入判定。

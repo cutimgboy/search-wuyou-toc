@@ -151,6 +151,8 @@ const tocAutomationService = new TocAutomationService({
   periodicInboxDrainFailsafeIntervalMs: config.periodicInboxDrainFailsafeIntervalMs,
   // 反风控(对标网招精灵):红点 watcher 发现红点后按 idle+时段决定秒回还是插几十秒罚站。
   inboxReplyHumanizeEnabled: config.tocInboxReplyHumanizeEnabled,
+  // 消红点后短时间内不让 watcher 继续抢回沟通页,给 source tick 一个回到候选列表的窗口。
+  sourceProtectionAfterDrainMs: config.tocSourceProtectionAfterDrainMs,
   // 跨盒子同构打散:warm-up/日目标/跳过日的确定性种子加这份安装级熵。
   deviceEntropy: config.deviceEntropy,
   slotWarmup: {
