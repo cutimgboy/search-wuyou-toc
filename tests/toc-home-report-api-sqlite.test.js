@@ -330,6 +330,30 @@ test('GET /api/toc/report-timeline 稀疏小时桶:三源 union,greet 含低置�
   }
 });
 
+test('GET /api/toc/report-timeline 自动 outbound 只用本账号 run.mode 判定 rechat', async () => {
+  const { app, pool } = await createHomeApp();
+  try {
+    const job = await seedJob(pool, { key: 'job-a', name: '销售总监' });
+    const person = await seedPerson(pool, { geek: 'g1', name: 'P1' });
+    const jc = await seedJc(pool, { jobId: job, personId: person });
+    await seedAccount2(pool);
+    const otherAccountRechatRun = await seedRun(pool, { account: 2, key: 'run-other-rechat', mode: 'rechat' });
+    await seedMessage(pool, {
+      jcId: jc,
+      messageId: `auto:${otherAccountRechatRun}:outbound:2026-07-04T14:00:00`,
+      direction: 'outbound',
+      sentAt: `${DAY} 06:00:00`
+    });
+
+    const body = (await request(app).get(`/api/toc/report-timeline?date=${DAY}`).expect(200)).body;
+    assert.deepEqual(body.hours, [
+      { hour: 14, counts: { card_read: 0, detail_read: 0, greet: 0, inbound: 0, reply: 1, rechat: 0 } }
+    ]);
+  } finally {
+    await pool.end();
+  }
+});
+
 // ── 双账号隔离 ───────────────────────────────────────────────────────────────
 
 test('report-stats/timeline/byjob/agent-status 按 X-Boss-Account-Id 隔离', async () => {

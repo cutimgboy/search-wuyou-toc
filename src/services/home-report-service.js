@@ -147,7 +147,9 @@ class HomeReportService {
              from candidate_messages cm
              join job_candidates jc on jc.id = cm.job_candidate_id
              join jobs j on j.id = jc.job_id
-             left join sourcing_runs mr on mr.id = ${sqliteAutoOutboundRunIdExpr('cm.boss_message_id')}
+             left join sourcing_runs mr
+               on mr.id = ${sqliteAutoOutboundRunIdExpr('cm.boss_message_id')}
+              and mr.boss_account_id = $2
             where j.boss_account_id = $2
               and ${sqliteShanghaiDateExpr('coalesce(cm.sent_at, cm.created_at)')} = date($1)
               and (
