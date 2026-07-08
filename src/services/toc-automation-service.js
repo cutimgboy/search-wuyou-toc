@@ -299,8 +299,9 @@ class TocAutomationService {
       throw new Error('source_loop_not_configured');
     }
     const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
+    const allowPaused = reason === 'manual';
     if (this.accountSafetyService?.assertEligible) {
-      await this.accountSafetyService.assertEligible({ bossAccountId: accountId });
+      await this.accountSafetyService.assertEligible({ bossAccountId: accountId, allowPaused });
     }
     let effectiveTargetCount = targetCount;
     if (reason === 'manual') {
@@ -397,7 +398,8 @@ class TocAutomationService {
       onError: (error, runId) => {
         console.error(`[toc-automation] source run ${runId} failed: ${error.message}`);
         return { ok: false, error: error.message };
-      }
+      },
+      allowPaused
     });
   }
 
@@ -406,8 +408,9 @@ class TocAutomationService {
       throw new Error('followup_loop_not_configured');
     }
     const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
+    const allowPaused = reason === 'manual';
     if (this.accountSafetyService?.assertEligible) {
-      await this.accountSafetyService.assertEligible({ bossAccountId: accountId });
+      await this.accountSafetyService.assertEligible({ bossAccountId: accountId, allowPaused });
     }
     if (reason === 'manual') {
       try {
@@ -457,8 +460,9 @@ class TocAutomationService {
   } = {}) {
     if (!this.followupLoopService?.run) throw new Error('followup_loop_not_configured');
     const accountId = Number.isInteger(Number(bossAccountId)) && Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
+    const allowPaused = reason === 'manual';
     if (this.accountSafetyService?.assertEligible) {
-      await this.accountSafetyService.assertEligible({ bossAccountId: accountId });
+      await this.accountSafetyService.assertEligible({ bossAccountId: accountId, allowPaused });
     }
     const job = await this.repository.findJobByKey(jobKey, accountId);
     if (!job) throw new Error('job_not_found');
@@ -489,7 +493,8 @@ class TocAutomationService {
       onError: (error, runId) => {
         console.error(`[toc-automation] ${mode} run ${runId} failed: ${error.message}`);
         return { ok: false, error: error.message };
-      }
+      },
+      allowPaused
     });
   }
 

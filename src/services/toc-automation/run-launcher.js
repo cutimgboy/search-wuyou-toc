@@ -37,10 +37,11 @@ class TocRunLauncher {
     loopService,
     runOptions,
     eventPrefix,
-    onError
+    onError,
+    allowPaused = false
   }) {
     if (this.accountSafetyService?.assertEligible && bossAccountId) {
-      await this.accountSafetyService.assertEligible({ bossAccountId });
+      await this.accountSafetyService.assertEligible({ bossAccountId, allowPaused });
     }
 
     // 浏览器锁:createRun 之前原子 tryAcquire。多账号下按 boss:<id> 加锁(同账号串行、跨账号并发);

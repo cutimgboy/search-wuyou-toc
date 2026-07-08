@@ -166,6 +166,7 @@ class TocInboxDrainCoordinator {
         loopService: this.followupLoopService,
         runOptions: { jobKey: null, mode: 'inbox_drain', maxThreads: effectiveMaxThreads, inboxDrainContext: context },
         eventPrefix: 'toc-inbox-drain',
+        allowPaused: reason === 'manual',
         // drain run 的 finished 可能被 maybePeriodicDrain 透传到 tick 而不被 await,
         // 故必须自带 onError 让其 resolve,杜绝周期 drain 失败时的 unhandled rejection。
         onError: (error, runId) => {

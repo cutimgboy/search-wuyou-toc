@@ -1290,6 +1290,9 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
       if (isBossLoginRequiredError(error)) {
         return res.status(409).json(bossLoginRequiredPayload(error));
       }
+      if (isAccountAutomationIneligibleError(error)) {
+        return res.status(409).json(accountAutomationIneligiblePayload(error));
+      }
       if (error.message === 'run_already_active') {
         return res.status(409).json({
           error: 'run_already_active',

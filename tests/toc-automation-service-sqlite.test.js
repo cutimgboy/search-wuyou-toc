@@ -8,6 +8,7 @@ const { AgentService } = require('../src/services/agent-service');
 const { PlanService } = require('../src/services/plan-service');
 const { RuntimeStateService } = require('../src/services/runtime-state-service');
 const { TaskLock } = require('../src/services/task-lock');
+const { AccountSafetyService } = require('../src/services/account-safety-service');
 const { TocAutomationService } = require('../src/services/toc-automation-service');
 const { computeDailyTargetCount } = require('../src/services/toc-automation/helpers');
 
@@ -19,6 +20,7 @@ async function withAutomation(callback, options = {}) {
   agent.jobService = jobs;
   const plan = new PlanService({ pool });
   const runtimeState = new RuntimeStateService({ pool });
+  const accountSafety = options.withAccountSafety ? new AccountSafetyService({ pool }) : null;
   const sourceCalls = [];
   const sourceLoopService = options.sourceLoopService || {
     async run(payload) {
@@ -37,7 +39,19 @@ async function withAutomation(callback, options = {}) {
     }
   };
   const followupCalls = [];
-  const followupLoopService = options.followupLoopService || null;
+  const followupLoopService = options.followupLoopService || (options.withFollowupLoop ? {
+    async run(payload) {
+      followupCalls.push(payload);
+      await agent.recordRunEvent({
+        runId: payload.runId,
+        eventType: 'followup_loop_stubbed',
+        stage: 'followup_loop',
+        message: 'stubbed followup loop completed',
+        payload: { mode: payload.mode || null, maxThreads: payload.maxThreads || null }
+      });
+      return { ok: true, stats: { mode: payload.mode || null, maxThreads: payload.maxThreads || null } };
+    }
+  } : null);
   const automation = new TocAutomationService({
     pool,
     agentService: agent,
@@ -46,6 +60,7 @@ async function withAutomation(callback, options = {}) {
     runtimeStateService: runtimeState,
     taskLock: options.taskLock || null,
     browserReadiness: options.browserReadiness || null,
+    accountSafetyService: accountSafety,
     sourceLoopService,
     followupLoopService,
     nowProvider: () => new Date('2026-06-02T10:15:00+08:00'),
@@ -58,7 +73,7 @@ async function withAutomation(callback, options = {}) {
   });
 
   try {
-    await callback({ pool, agent, jobs, plan, runtimeState, automation, sourceCalls, followupCalls });
+    await callback({ pool, agent, jobs, plan, runtimeState, accountSafety, automation, sourceCalls, followupCalls });
   } finally {
     await pool.end();
   }
@@ -104,6 +119,38 @@ test('TocAutomationService starts a one-off source run through AgentService and 
     assert.equal(browser.rows[0].status, 'idle');
     assert.equal(browser.rows[0].current_run_id, null);
   });
+});
+
+test('TocAutomationService manual startSourceOnce can run while auto-run is paused', async () => {
+  await withAutomation(async ({ pool, jobs, automation, sourceCalls }) => {
+    await pool.query("update boss_accounts set pause_state = 'paused', auth_state = 'active', risk_level = 'normal', view_mode = 'normal' where id = 1");
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+
+    const result = await automation.startSourceOnce({ targetCount: 2, reason: 'manual' });
+    assert.equal(result.ok, true);
+    await result.finished;
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(sourceCalls[0].targetCount, 2);
+  }, { withAccountSafety: true });
+});
+
+test('TocAutomationService manual startInboxDrainOnce can run while auto-run is paused', async () => {
+  await withAutomation(async ({ pool, jobs, automation, followupCalls }) => {
+    await pool.query("update boss_accounts set pause_state = 'paused', auth_state = 'active', risk_level = 'normal', view_mode = 'normal' where id = 1");
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+
+    const result = await automation.startInboxDrainOnce({ maxThreads: 3, reason: 'manual' });
+    assert.equal(result.ok, true);
+    assert.equal(result.drained, true);
+    await result.finished;
+    assert.equal(followupCalls.length, 1);
+    assert.equal(followupCalls[0].mode, 'inbox_drain');
+    assert.equal(followupCalls[0].maxThreads, 3);
+  }, { withAccountSafety: true, withFollowupLoop: true });
 });
 
 test('TocAutomationService does not start source for jobs marked offline by sync', async () => {
