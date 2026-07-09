@@ -123,6 +123,10 @@ class FollowupLoopService {
     threadDelayMax = 1_800,
     resumePreviewCloseDelayMin = 400,
     resumePreviewCloseDelayMax = 900,
+    resumeRequestAttachmentPollIntervalMs = 750,
+    resumeRequestAttachmentPollAttempts = 8,
+    resumeRequestAttachmentProbeAttempts = 1,
+    activeThreadLeaveSweepSettleMs = 0,
     rechatMaxScanDays = RECHAT_MAX_SCAN_DAYS,
     rechatMaxPerDay = RECHAT_MAX_PER_DAY,
     rechatConsecutiveOutboundLimit = RECHAT_CONSECUTIVE_OUTBOUND_LIMIT,
@@ -157,6 +161,10 @@ class FollowupLoopService {
     this.threadDelayMax = threadDelayMax;
     this.resumePreviewCloseDelayMin = resumePreviewCloseDelayMin;
     this.resumePreviewCloseDelayMax = resumePreviewCloseDelayMax;
+    this.resumeRequestAttachmentPollIntervalMs = Math.max(0, Number(resumeRequestAttachmentPollIntervalMs) || 0);
+    this.resumeRequestAttachmentPollAttempts = Math.max(1, Math.round(Number(resumeRequestAttachmentPollAttempts) || 1));
+    this.resumeRequestAttachmentProbeAttempts = Math.max(1, Math.round(Number(resumeRequestAttachmentProbeAttempts) || 1));
+    this.activeThreadLeaveSweepSettleMs = Math.max(0, Number(activeThreadLeaveSweepSettleMs) || 0);
     this.rechatMaxScanDays = rechatMaxScanDays;
     this.rechatMaxPerDay = rechatMaxPerDay;
     this.rechatConsecutiveOutboundLimit = rechatConsecutiveOutboundLimit;
@@ -171,6 +179,9 @@ class FollowupLoopService {
     this.rechatMaxPerDayJitterRatio = Math.max(0, Math.min(1, Number(rechatMaxPerDayJitterRatio) || 0));
     this.random = typeof random === 'function' ? random : Math.random;
     this.sleep = sleep;
+    this.syncedMessageIdsByRun = new Map();
+    this.resumeDownloadKeysByRun = new Map();
+    this.contactPersistKeysByRun = new Map();
     // 单例 loopService 并发处理多账号 run,账号必须按 runId 隔离(不能存 this.bossAccountId,
     // 会被并发 run 互相覆盖)。run() 入口登记、收尾清除,#sendFollowupImageAfterContact 凭 runId 取回。
     this.runBossAccountById = new Map();
@@ -230,7 +241,12 @@ class FollowupLoopService {
         heartbeat
       });
     } finally {
-      if (runId != null) this.runBossAccountById.delete(Number(runId));
+      if (runId != null) {
+        this.runBossAccountById.delete(Number(runId));
+        this.syncedMessageIdsByRun.delete(Number(runId));
+        this.resumeDownloadKeysByRun.delete(Number(runId));
+        this.contactPersistKeysByRun.delete(Number(runId));
+      }
     }
   }
 
@@ -617,6 +633,7 @@ class FollowupLoopService {
 
     // Phase 6: Process threads sequentially from the frozen queue
     let consecutiveClickedThreadFailures = 0;
+    let pendingActiveThreadLeaveSweep = null;
     for (const queuedThread of fullThreadQueue) {
       if (signal?.aborted) break;
       if (stats.processed >= effectiveMaxThreads) break;
@@ -643,6 +660,16 @@ class FollowupLoopService {
         });
         await this.sleep(delayMs);
         // 注意：移除了"每 3-5 条 +8-23s 长 idle"。规律周期 stall 是行为指纹。
+      }
+
+      // 当前会话打开期间,新消息会被 BOSS 自动视为已读、不再产生红点。
+      // 因此在真正切走前统一 flush 右侧会话,避免停留窗口里到达的消息/简历/联系方式被静默吞掉。
+      if (pendingActiveThreadLeaveSweep && !signal?.aborted) {
+        await this.#sweepActiveThreadBeforeLeaving({
+          ...pendingActiveThreadLeaveSweep,
+          settleMs: 0
+        });
+        pendingActiveThreadLeaveSweep = null;
       }
 
       // Scroll the virtual list to bring this thread into the rendered range before clicking.
@@ -803,6 +830,8 @@ class FollowupLoopService {
         return threadResult;
       }
 
+      pendingActiveThreadLeaveSweep = threadResult?.leaveSweep || null;
+
       processedUids.add(threadUid);
       stats.processed += 1;
 
@@ -841,6 +870,14 @@ class FollowupLoopService {
       } else {
         consecutiveClickedThreadFailures = 0;
       }
+    }
+
+    if (pendingActiveThreadLeaveSweep && !signal?.aborted) {
+      await this.#sweepActiveThreadBeforeLeaving({
+        ...pendingActiveThreadLeaveSweep,
+        settleMs: this.activeThreadLeaveSweepSettleMs
+      });
+      pendingActiveThreadLeaveSweep = null;
     }
 
     // Handle manual stop
@@ -1137,6 +1174,20 @@ class FollowupLoopService {
     } catch (error) {
       resumePanel = null;
     }
+
+    const buildLeaveSweep = () => ({
+      runId,
+      jobKey,
+      jobContext,
+      encryptUid,
+      sourceChannelId,
+      resumePanel,
+      candidateName: thread.name,
+      candidateId,
+      interactionTypes,
+      stats,
+      runner
+    });
 
     // Step 2d: Probe phone / wechat exchange state.
     // 只信当前 job_candidate 维度的 DB 采集动作:同一 Geek 跨多个岗位时,某岗位拿到电话
@@ -1757,9 +1808,11 @@ class FollowupLoopService {
     }
 
     // Step 12: 按 missing 顺序执行 BOSS 交互
+    const replyNeedsLeaveSweep = Boolean(replySent && decision.replyText && missing.length > 0);
     if (!replySent || missing.length === 0) {
       return;
     }
+    let protocolActionTouched = false;
     for (const actionType of missing) {
       const actionGap = buildHumanizedInteractionDelay({
         min: this.threadDelayMin,
@@ -1769,10 +1822,13 @@ class FollowupLoopService {
       if (actionType === 'request_resume') {
         // 通常 step 11 已经发过 LLM 回复,此处只点按钮;但 LLM 没生成 replyText 时
         // (新 prompt 兜不住)按钮可能仍是 disabled,允许 warmup 模板兜底。
-        await this.#requestResumeWhenReady({
+        const resumeRequestResult = await this.#requestResumeWhenReady({
           runId,
           jobKey,
+          jobContext,
           encryptUid,
+          sourceChannelId,
+          resumePanel,
           candidateName: thread.name,
           candidateId,
           replyText: '',
@@ -1781,8 +1837,12 @@ class FollowupLoopService {
           stats,
           runner
         });
+        protocolActionTouched = protocolActionTouched || Boolean(resumeRequestResult?.requested || resumeRequestResult?.messaged);
+        if (resumeRequestResult?.resumeUnfit) {
+          return;
+        }
       } else {
-        await this.#executeExchangeAction({
+        const exchanged = await this.#executeExchangeAction({
           runId,
           jobKey,
           encryptUid,
@@ -1792,8 +1852,15 @@ class FollowupLoopService {
           stats,
           runner
         });
+        protocolActionTouched = protocolActionTouched || exchanged;
       }
     }
+
+    if (protocolActionTouched || replyNeedsLeaveSweep) {
+      return { ok: true, leaveSweep: buildLeaveSweep() };
+    }
+
+    return { ok: true };
   }
 
   // PRD §6.3.2 / §6.4.4 4 层筛选 — 简历到手后命中 unsuit 的统一处理路径。
@@ -2371,6 +2438,7 @@ class FollowupLoopService {
 
     // Phase R3: Process each candidate in the re-chat queue
     let rechatProcessed = 0;
+    let pendingRechatLeaveSweep = null;
     for (const queuedThread of rechatQueue) {
       if (signal?.aborted) break;
 
@@ -2409,6 +2477,14 @@ class FollowupLoopService {
         });
         await this.sleep(delayMs);
         // 注意：移除了周期性 +8-23s idle，理由同 followup 主循环。
+      }
+
+      if (pendingRechatLeaveSweep && !signal?.aborted) {
+        await this.#sweepActiveThreadBeforeLeaving({
+          ...pendingRechatLeaveSweep,
+          settleMs: 0
+        });
+        pendingRechatLeaveSweep = null;
       }
 
       if (queuedThread.encryptUid && typeof runner.scrollChatListToUid === 'function') {
@@ -2453,6 +2529,19 @@ class FollowupLoopService {
       });
 
       if (sent) {
+        pendingRechatLeaveSweep = {
+          runId,
+          jobKey,
+          jobContext,
+          encryptUid: thread.encryptUid || queuedThread.encryptUid || buildVisibleThreadKey(thread),
+          sourceChannelId: '',
+          resumePanel: null,
+          candidateName: thread.name || queuedThread.name || '',
+          candidateId: null,
+          interactionTypes: effectiveInteractionTypes,
+          stats,
+          runner
+        };
         stats.rechatSent += 1;
         rechatProcessed += 1;
         stats.processed += 1;
@@ -2467,6 +2556,14 @@ class FollowupLoopService {
         message: `re-chat checkpoint after thread ${rechatProcessed}/${rechatQueue.length}`,
         payload: { ...stats, lastThread: thread.name, rechatProcessed }
       });
+    }
+
+    if (pendingRechatLeaveSweep && !signal?.aborted) {
+      await this.#sweepActiveThreadBeforeLeaving({
+        ...pendingRechatLeaveSweep,
+        settleMs: this.activeThreadLeaveSweepSettleMs
+      });
+      pendingRechatLeaveSweep = null;
     }
 
     await this.#recordEvent(runId, {
@@ -2890,10 +2987,13 @@ class FollowupLoopService {
 
       const hasResumeRequest = interactionTypes.includes('request_resume');
       if (hasResumeRequest && !collectedInfo.resume) {
-        await this.#requestResumeWhenReady({
+        const resumeRequestResult = await this.#requestResumeWhenReady({
           runId,
           jobKey,
+          jobContext,
           encryptUid,
+          sourceChannelId,
+          resumePanel,
           candidateName: thread.name,
           candidateId,
           replyText: '',
@@ -2901,6 +3001,9 @@ class FollowupLoopService {
           stats,
           runner
         });
+        if (resumeRequestResult?.resumeUnfit) {
+          return sent;
+        }
       }
       const extraTypes = interactionTypes.filter((t) => t !== 'request_resume');
       for (let ei = 0; ei < extraTypes.length; ei++) {
@@ -3133,6 +3236,16 @@ class FollowupLoopService {
 
     if (!phoneValue && !wechatValue) return { captionSent: false, persisted: false, phoneValue: '', wechatValue: '' };
 
+    const phoneAlreadyHandled = phoneValue
+      ? this.#hasContactPersistedThisRun(runId, jobKey, encryptUid, 'phone', phoneValue)
+      : true;
+    const wechatAlreadyHandled = wechatValue
+      ? this.#hasContactPersistedThisRun(runId, jobKey, encryptUid, 'wechat', wechatValue)
+      : true;
+    if (phoneAlreadyHandled && wechatAlreadyHandled) {
+      return { captionSent: false, persisted: false, duplicate: true, phoneValue, wechatValue };
+    }
+
     try {
       const persistResult = typeof this.agentService.recordPersonContact === 'function'
         ? await this.agentService.recordPersonContact({
@@ -3175,6 +3288,13 @@ class FollowupLoopService {
           stage
         });
         if (wechatActionResult.created) shouldPushPortalContact = true;
+      }
+
+      if (phoneValue) {
+        this.#markContactPersistedThisRun(runId, jobKey, encryptUid, 'phone', phoneValue);
+      }
+      if (wechatValue) {
+        this.#markContactPersistedThisRun(runId, jobKey, encryptUid, 'wechat', wechatValue);
       }
 
       // Async push contact info to external platform (fire-and-forget)。
@@ -3881,6 +4001,50 @@ class FollowupLoopService {
     }
   }
 
+  #resumeDownloadKey(jobKey, encryptUid) {
+    return `${jobKey || ''}:${encryptUid || ''}`;
+  }
+
+  #resumeDownloadSetForRun(runId) {
+    const runKey = Number(runId);
+    let keys = this.resumeDownloadKeysByRun.get(runKey);
+    if (!keys) {
+      keys = new Set();
+      this.resumeDownloadKeysByRun.set(runKey, keys);
+    }
+    return keys;
+  }
+
+  #hasResumeDownloadHandledThisRun(runId, jobKey, encryptUid) {
+    return this.#resumeDownloadSetForRun(runId).has(this.#resumeDownloadKey(jobKey, encryptUid));
+  }
+
+  #markResumeDownloadHandledThisRun(runId, jobKey, encryptUid) {
+    this.#resumeDownloadSetForRun(runId).add(this.#resumeDownloadKey(jobKey, encryptUid));
+  }
+
+  #contactPersistKey(jobKey, encryptUid, type, value) {
+    return `${jobKey || ''}:${encryptUid || ''}:${type || ''}:${value || ''}`;
+  }
+
+  #contactPersistSetForRun(runId) {
+    const runKey = Number(runId);
+    let keys = this.contactPersistKeysByRun.get(runKey);
+    if (!keys) {
+      keys = new Set();
+      this.contactPersistKeysByRun.set(runKey, keys);
+    }
+    return keys;
+  }
+
+  #hasContactPersistedThisRun(runId, jobKey, encryptUid, type, value) {
+    return this.#contactPersistSetForRun(runId).has(this.#contactPersistKey(jobKey, encryptUid, type, value));
+  }
+
+  #markContactPersistedThisRun(runId, jobKey, encryptUid, type, value) {
+    this.#contactPersistSetForRun(runId).add(this.#contactPersistKey(jobKey, encryptUid, type, value));
+  }
+
   async #handleResumeConsentIfNeeded({ runId, encryptUid, candidateName, stats, runner }) {
     let consentState;
     try {
@@ -3924,6 +4088,10 @@ class FollowupLoopService {
   }
 
   async #executeResumeDownload({ runId, jobKey, jobContext = null, encryptUid, sourceChannelId = '', resumePanel = null, candidateName, candidateId, stats, runner }) {
+
+    if (this.#hasResumeDownloadHandledThisRun(runId, jobKey, encryptUid)) {
+      return false;
+    }
 
     // 返回 true = 该候选人被 C/D 判为不合适、已点「不合适」,调用方应 return 停止一切后续触达;
     // 返回 false = 未被淘汰,调用方继续正常流程。
@@ -4087,6 +4255,10 @@ class FollowupLoopService {
       await this.#closeResumeDetailSafe(runId, encryptUid, runner);
     }
 
+    if (alreadyDownloaded || downloadedThisCall) {
+      this.#markResumeDownloadHandledThisRun(runId, jobKey, encryptUid);
+    }
+
     // Step 7b: 后判 C/D —— 对「已下载 / 新下载成功 / 下载失败」三条路径都判恰好一次。命中 unfit
     // 则标 guard_status='unsuitable' + 点「不合适」,并 return true 让调用方 return(停止一切后续
     // 触达)。已落库的 PDF / attachment 记录保留,由展示 / 导出侧按 guard_status 过滤。
@@ -4247,6 +4419,7 @@ class FollowupLoopService {
         message: `resume requested from ${candidateName} (confirmed=${confirmed})`,
         payload: { encryptUid, candidateName, confirmed }
       });
+      return true;
     } catch (error) {
       stats.errors += 1;
       await this.#recordEvent(runId, {
@@ -4256,6 +4429,7 @@ class FollowupLoopService {
         message: `resume request failed for ${candidateName}: ${error.message}`,
         payload: { encryptUid, candidateName, error: error.message }
       });
+      return false;
     }
   }
 
@@ -4265,7 +4439,7 @@ class FollowupLoopService {
       exchange_wechat: '换微信'
     };
     const actionText = actionTextMap[actionType];
-    if (!actionText) return;
+    if (!actionText) return false;
 
     try {
       const result = await runner.clickExchangeAction({ runId, actionText });
@@ -4292,6 +4466,7 @@ class FollowupLoopService {
         message: `${actionText} sent to ${candidateName}`,
         payload: { encryptUid, candidateName, actionType }
       });
+      return true;
     } catch (error) {
       stats.errors += 1;
       await this.#recordEvent(runId, {
@@ -4301,13 +4476,17 @@ class FollowupLoopService {
         message: `${actionText} failed for ${candidateName}: ${error.message}`,
         payload: { encryptUid, candidateName, actionType, error: error.message }
       });
+      return false;
     }
   }
 
   async #requestResumeWhenReady({
     runId,
     jobKey,
+    jobContext = null,
     encryptUid,
+    sourceChannelId = '',
+    resumePanel = null,
     candidateName,
     candidateId,
     replyText,
@@ -4322,6 +4501,7 @@ class FollowupLoopService {
       textToSend = this.#buildResumeRequestWarmupReply();
     }
 
+    let messaged = false;
     if (textToSend) {
       const replySent = await this.#executeSendMessage({
         runId,
@@ -4334,8 +4514,9 @@ class FollowupLoopService {
         runner
       });
       if (!replySent) {
-        return false;
+        return { requested: false, messaged: false, downloaded: false, resumeUnfit: false };
       }
+      messaged = true;
     }
 
     const readyState = await this.#waitForResumeRequestEnabled({
@@ -4345,6 +4526,22 @@ class FollowupLoopService {
     });
 
     if (!readyState?.enabled) {
+      if (readyState?.attachmentPresent || readyState?.resumeConsentPending) {
+        const downloadResult = await this.#downloadResumeIfAppearedAfterRequest({
+          runId,
+          jobKey,
+          jobContext,
+          encryptUid,
+          sourceChannelId,
+          resumePanel,
+          candidateName,
+          candidateId,
+          stats,
+          runner
+        });
+        return { requested: false, messaged, ...downloadResult };
+      }
+
       stats.errors += 1;
       await this.#recordEvent(runId, {
         eventId: `followup-loop-resume-request-blocked:${runId}:${encryptUid}`,
@@ -4357,10 +4554,10 @@ class FollowupLoopService {
           state: readyState || null
         }
       });
-      return false;
+      return { requested: false, messaged, downloaded: false, resumeUnfit: false };
     }
 
-    await this.#executeResumeRequest({
+    const requested = await this.#executeResumeRequest({
       runId,
       jobKey,
       encryptUid,
@@ -4369,7 +4566,207 @@ class FollowupLoopService {
       stats,
       runner
     });
-    return true;
+    if (requested) {
+      const downloadResult = await this.#downloadResumeIfAppearedAfterRequest({
+        runId,
+        jobKey,
+        jobContext,
+        encryptUid,
+        sourceChannelId,
+        resumePanel,
+        candidateName,
+        candidateId,
+        stats,
+        runner,
+        attempts: this.resumeRequestAttachmentProbeAttempts
+      });
+      return { requested: true, messaged, ...downloadResult };
+    }
+    return { requested: false, messaged, downloaded: false, resumeUnfit: false };
+  }
+
+  async #downloadResumeIfAppearedAfterRequest({
+    runId,
+    jobKey,
+    jobContext = null,
+    encryptUid,
+    sourceChannelId = '',
+    resumePanel = null,
+    candidateName,
+    candidateId,
+    stats,
+    runner,
+    attempts = null
+  }) {
+    const intervalMs = this.resumeRequestAttachmentPollIntervalMs;
+    const requestedAttempts = attempts !== null && Number.isFinite(Number(attempts))
+      ? Number(attempts)
+      : this.resumeRequestAttachmentPollAttempts;
+    const maxAttempts = intervalMs > 0 ? Math.max(1, Math.round(requestedAttempts)) : 1;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      if (attempt > 0) {
+        await this.sleep(intervalMs);
+      }
+
+      let attachmentState = null;
+      try {
+        attachmentState = await runner.inspectAttachmentState({ runId });
+      } catch (_) {
+        attachmentState = null;
+      }
+
+      if (!attachmentState?.present) {
+        const consentResult = await this.#handleResumeConsentIfNeeded({ runId, encryptUid, candidateName, stats, runner });
+        if (consentResult?.attachmentAppeared) {
+          attachmentState = { present: true, buttonEnabled: true, fileName: attachmentState?.fileName || '' };
+        }
+      }
+
+      if (attachmentState?.present && attachmentState?.buttonEnabled) {
+        if (this.#hasResumeDownloadHandledThisRun(runId, jobKey, encryptUid)) {
+          return { downloaded: false, resumeUnfit: false };
+        }
+        stats.attachmentFound += 1;
+        const resumeUnfit = await this.#executeResumeDownload({
+          runId,
+          jobKey,
+          jobContext,
+          encryptUid,
+          sourceChannelId,
+          resumePanel,
+          candidateName,
+          candidateId,
+          stats,
+          runner
+        });
+        return { downloaded: true, resumeUnfit: Boolean(resumeUnfit) };
+      }
+    }
+
+    return { downloaded: false, resumeUnfit: false };
+  }
+
+  async #sweepActiveThreadBeforeLeaving({
+    runId,
+    jobKey,
+    jobContext = null,
+    encryptUid,
+    sourceChannelId = '',
+    resumePanel = null,
+    candidateName,
+    candidateId,
+    interactionTypes = [],
+    stats,
+    runner,
+    settleMs = 0
+  }) {
+    if (settleMs > 0) {
+      await this.sleep(settleMs);
+    }
+
+    let threadState = null;
+    try {
+      threadState = await runner.inspectChatThreadState({ runId });
+      const currentUid = threadState?.encryptUid || threadState?.activeUid || '';
+      if (encryptUid && currentUid && currentUid !== encryptUid) {
+        return { ok: false, reason: 'thread_changed' };
+      }
+    } catch (_) {
+      return { ok: false, reason: 'thread_state_unavailable' };
+    }
+
+    const effectiveSourceChannelId = sourceChannelId || resolveThreadSourceChannelId(threadState);
+    const effectiveCandidateId = candidateId || await this.#resolveCandidateId({ runId, jobKey, encryptUid });
+
+    try {
+      const msgResult = await runner.readOpenThreadMessages({ runId, limit: 50 });
+      const messages = Array.isArray(msgResult?.messages) ? msgResult.messages : [];
+      if (messages.length > 0) {
+        const synced = await this.#syncAllThreadMessages({
+          runId,
+          jobKey,
+          encryptUid,
+          candidateId: effectiveCandidateId,
+          candidateName,
+          messages
+        });
+        stats.messagesSynced += synced;
+      }
+    } catch (_) {
+      // Best-effort: still sweep contact/resume state below.
+    }
+
+    let latestResumePanel = resumePanel;
+    if (!latestResumePanel) {
+      try {
+        const panelResult = await runner.getResumePanel({ runId, uid: encryptUid });
+        latestResumePanel = panelResult?.resume || panelResult || resumePanel;
+      } catch (_) {
+        latestResumePanel = resumePanel;
+      }
+    }
+
+    const contactConsentResult = await this.#handleContactRequestConsentIfNeeded({
+      runId,
+      encryptUid,
+      candidateName,
+      stats,
+      runner,
+      interactionTypes
+    });
+
+    try {
+      const contactProbe = await this.#inspectContactInfo({
+        runId,
+        encryptUid,
+        candidateId: effectiveCandidateId,
+        jobKey,
+        runner
+      });
+      const persistableContactInfo = contactProbe.persistableContactInfo || {};
+      if (contactConsentResult?.accepted && contactConsentResult?.contactType === 'phone' && !persistableContactInfo.phone) {
+        persistableContactInfo.phone = true;
+        persistableContactInfo.phoneSource = contactConsentResult.source || 'contact_consent';
+      }
+      if (contactConsentResult?.accepted && contactConsentResult?.contactType === 'wechat' && !persistableContactInfo.wechat) {
+        persistableContactInfo.wechat = true;
+        persistableContactInfo.wechatSource = contactConsentResult.source || 'contact_consent';
+      }
+      if (persistableContactInfo.phone || persistableContactInfo.wechat) {
+        await this.#persistExchangedContacts({
+          runId,
+          jobKey,
+          jobContext,
+          encryptUid,
+          sourceChannelId: effectiveSourceChannelId,
+          resumePanel: latestResumePanel,
+          candidateId: effectiveCandidateId,
+          candidateName,
+          collectedInfo: persistableContactInfo,
+          runner,
+          stage: 'followup_loop'
+        });
+      }
+    } catch (_) {
+      // Non-fatal: leave-thread flush must not block navigation to the next candidate.
+    }
+
+    const downloadResult = await this.#downloadResumeIfAppearedAfterRequest({
+      runId,
+      jobKey,
+      jobContext,
+      encryptUid,
+      sourceChannelId: effectiveSourceChannelId,
+      resumePanel: latestResumePanel,
+      candidateName,
+      candidateId: effectiveCandidateId,
+      stats,
+      runner,
+      attempts: this.resumeRequestAttachmentProbeAttempts
+    });
+
+    return { ok: true, ...downloadResult };
   }
 
   async #inspectResumeRequestStateSafe({ runId, runner }) {
@@ -4388,11 +4785,13 @@ class FollowupLoopService {
         state = await this.#inspectResumeRequestStateSafe({ runId, runner });
       }
 
-      if (state?.enabled) {
+      if (state?.enabled || state?.attachmentPresent || state?.resumeConsentPending) {
         return state;
       }
 
-      await new Promise((resolve) => setTimeout(resolve, intervalMs));
+      if (intervalMs > 0) {
+        await this.sleep(intervalMs);
+      }
     }
 
     return state;
@@ -4408,6 +4807,12 @@ class FollowupLoopService {
     let synced = 0;
     const duplicateCounters = new Map();
     const syncedAt = new Date();
+    const runKey = Number(runId);
+    let seenIds = this.syncedMessageIdsByRun.get(runKey);
+    if (!seenIds) {
+      seenIds = new Set();
+      this.syncedMessageIdsByRun.set(runKey, seenIds);
+    }
 
     for (let index = 0; index < messages.length; index += 1) {
       const msg = messages[index];
@@ -4419,6 +4824,10 @@ class FollowupLoopService {
         msg,
         duplicateCounters
       });
+
+      if (seenIds.has(stableId)) {
+        continue;
+      }
 
       try {
         const result = await this.agentService.recordMessage({
@@ -4445,6 +4854,7 @@ class FollowupLoopService {
           skipCandidateStateUpdate: true
         });
 
+        seenIds.add(stableId);
         if (!result?.duplicated) {
           synced += 1;
         }

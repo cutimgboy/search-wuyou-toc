@@ -118,6 +118,12 @@ function buildConfig(env = process.env) {
     followupImageMaxBytes: readOptionalEnv(env, 'FOLLOWUP_IMAGE_MAX_BYTES') || '8mb',
     loopDelayMin: Number(readOptionalEnv(env, 'LOOP_DELAY_MIN') || 4000),
     loopDelayMax: Number(readOptionalEnv(env, 'LOOP_DELAY_MAX') || 10000),
+    // 求简历后附件快速出现的短轮询:与 thread 间拟人停顿解耦,避免调小 LOOP_DELAY_* 时
+    // 静默改变简历复查语义。成功点求简历后的无信号轻探测默认 1 次;已有附件/consent 信号时最多轮询 8 次。
+    followupResumeRequestAttachmentPollIntervalMs: readNumberEnv(env, 'FOLLOWUP_RESUME_REQUEST_ATTACHMENT_POLL_INTERVAL_MS', 750),
+    followupResumeRequestAttachmentPollAttempts: readNumberEnv(env, 'FOLLOWUP_RESUME_REQUEST_ATTACHMENT_POLL_ATTEMPTS', 8),
+    followupResumeRequestAttachmentProbeAttempts: readNumberEnv(env, 'FOLLOWUP_RESUME_REQUEST_ATTACHMENT_PROBE_ATTEMPTS', 1),
+    followupActiveThreadLeaveSweepSettleMs: readNumberEnv(env, 'FOLLOWUP_ACTIVE_THREAD_LEAVE_SWEEP_SETTLE_MS', 750),
     // 拟人停顿/落点微抖总开关,与延迟配置【解耦】。默认 ON。原先耦合到 max(delay)>=2000ms
     // 阈值,导致运营调小延迟提速时会【静默】关闭全部人性化停顿——单个 env 即可引爆的高危
     // 脆性。现独立成显式开关:HUMANIZE_JITTER_ENABLED=0 才关闭,且降级可见。

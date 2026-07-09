@@ -194,13 +194,13 @@ function buildAttachmentStateExpression() {
 
       const attachmentButton = fileBtnByClass || leafAttBtn;
 
-      // 3. Check for PDF card in messages (attachment already sent by candidate)
+      // 3. Check for attachment-resume cards in messages (already sent by candidate)
       const attachmentCardText = threadPane
         ? Array.from(threadPane.querySelectorAll('.message-card-wrap, .message-item a, .message-item div, .message-item span'))
           .map((node) => normalizeText(node.textContent))
-          .find((text) => /[^\\s]+\\.pdf\\b/i.test(text) && text.length <= 160)
+          .find((text) => /[^\\s]+\\.(pdf|docx?|doc|jpe?g|png|webp)\\b/i.test(text) && text.length <= 180)
         : '';
-      const fileNameMatch = String(attachmentCardText || '').match(/([^\\s]+\\.pdf)\\b/i);
+      const fileNameMatch = String(attachmentCardText || '').match(/([^\\s]+\\.(?:pdf|docx?|doc|jpe?g|png|webp))\\b/i);
       const fileName = fileNameMatch ? fileNameMatch[1] : '';
 
       const disabled = Boolean(
@@ -752,6 +752,13 @@ async function verifyResumeRequestSubmitted({ cdpClient, targetId, urlPrefix } =
       lastState?.hintText,
       lastState?.surroundingText
     ].filter(Boolean).join(' ');
+    if (lastState?.ok && (lastState.attachmentPresent || lastState.resumeConsentPending)) {
+      return {
+        verified: true,
+        method: lastState.attachmentPresent ? 'resume_attachment_visible' : 'resume_consent_pending',
+        state: lastState
+      };
+    }
     if (lastState?.ok && lastState.disabled && /请求中|已请求|已发送|等待|已求|已索要|申请中/.test(stateText)) {
       return { verified: true, method: 'resume_request_state', state: lastState };
     }
@@ -961,11 +968,83 @@ function buildInspectResumeRequestStateExpression() {
   return `(() => {
     try {
       const normalize = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
+      const threadPane = document.querySelector('.chat-conversation, .conversation-box, .chat-message-list, .conversation-message');
+      const visible = (node) => Boolean(node && node.offsetWidth > 0 && node.offsetHeight > 0);
+
+      const fileBtnByClassRaw = threadPane
+        ? threadPane.querySelector('.resume-btn-file, a.resume-btn-file, div.resume-btn-file')
+        : null;
+      const fileBtnByClass = fileBtnByClassRaw && visible(fileBtnByClassRaw) ? fileBtnByClassRaw : null;
+      const leafAttBtn = !fileBtnByClass && threadPane
+        ? Array.from(threadPane.querySelectorAll('button, a, span, div'))
+          .find((node) => {
+            const t = normalize(node.textContent);
+            return /^(附件简历|查看附件简历|预览附件简历)$/.test(t)
+              && node.children.length <= 2
+              && visible(node);
+          })
+        : null;
+      const attachmentButton = fileBtnByClass || leafAttBtn;
+      const attachmentDisabled = Boolean(
+        attachmentButton
+        && (
+          attachmentButton.disabled
+          || attachmentButton.getAttribute('aria-disabled') === 'true'
+          || attachmentButton.classList.contains('disabled')
+        )
+      );
+      const attachmentCardText = threadPane
+        ? Array.from(threadPane.querySelectorAll('.message-card-wrap, .message-item a, .message-item div, .message-item span'))
+          .map((node) => normalize(node.textContent))
+          .find((text) => /[^\\s]+\\.(pdf|docx?|doc|jpe?g|png|webp)\\b/i.test(text) && text.length <= 180)
+        : '';
+      const fileNameMatch = String(attachmentCardText || '').match(/([^\\s]+\\.(?:pdf|docx?|doc|jpe?g|png|webp))\\b/i);
+      const attachmentPresent = Boolean(attachmentCardText) || (Boolean(attachmentButton) && !attachmentDisabled);
+
+      let resumeConsentPending = false;
+      if (threadPane) {
+        const noticeBar = threadPane.querySelector('.notice-list');
+        if (noticeBar && visible(noticeBar)) {
+          const barText = normalize(noticeBar.textContent || '');
+          const acceptLink = noticeBar.querySelector('a.btn');
+          resumeConsentPending = barText.includes('发送附件简历') && barText.includes('同意') && visible(acceptLink);
+        }
+        if (!resumeConsentPending) {
+          const cards = Array.from(threadPane.querySelectorAll('.message-card-wrap.boss-green'));
+          for (const card of cards) {
+            const text = normalize(card.textContent || '');
+            if (!text.includes('发送附件简历') || !text.includes('同意')) continue;
+            const acceptBtn = Array.from(card.querySelectorAll('.card-btn'))
+              .find((btn) => normalize(btn.textContent || '') === '同意'
+                && visible(btn)
+                && !btn.classList.contains('disabled')
+                && btn.getAttribute('aria-disabled') !== 'true');
+            if (acceptBtn) {
+              resumeConsentPending = true;
+              break;
+            }
+          }
+        }
+      }
+
       const btn = Array.from(document.querySelectorAll('button, a, span, div')).find((node) => {
         const text = normalize(node.textContent || '');
         return text === '求简历' && node.offsetWidth > 0;
       });
       if (!btn) {
+        if (attachmentPresent || resumeConsentPending) {
+          return JSON.stringify({
+            ok: true,
+            found: false,
+            enabled: false,
+            disabled: false,
+            attachmentPresent,
+            attachmentButtonEnabled: Boolean(attachmentButton) && !attachmentDisabled,
+            attachmentFileName: fileNameMatch ? fileNameMatch[1] : '',
+            resumeConsentPending,
+            reason: 'boss_chat_request_resume_button_not_found_material_visible'
+          });
+        }
         return JSON.stringify({ ok: false, reason: 'boss_chat_request_resume_button_not_found' });
       }
 
@@ -990,7 +1069,11 @@ function buildInspectResumeRequestStateExpression() {
         className: btn.className || '',
         buttonText: normalize(btn.textContent || ''),
         hintText,
-        surroundingText
+        surroundingText,
+        attachmentPresent,
+        attachmentButtonEnabled: Boolean(attachmentButton) && !attachmentDisabled,
+        attachmentFileName: fileNameMatch ? fileNameMatch[1] : '',
+        resumeConsentPending
       });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_chat_request_resume_state_error:' + (err && err.message || String(err)) });

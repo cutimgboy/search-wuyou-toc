@@ -2092,6 +2092,42 @@ test('clickRequestResume retries the request click when confirm dialog does not 
   assert.equal(evaluateResponses.length, 0);
 }));
 
+test('clickRequestResume confirms when attachment appears even if request button stays enabled', async () => withImmediateTimers(async () => {
+  const clicks = [];
+  const evaluateResponses = [
+    { found: true, disabled: false },
+    { ok: true, found: true, disabled: false, x: 120, y: 80, width: 80, height: 28 },
+    { found: true, x: 240, y: 180, width: 56, height: 28 },
+    { ok: true, open: false },
+    {
+      ok: true,
+      found: true,
+      enabled: true,
+      disabled: false,
+      buttonText: '求简历',
+      hintText: '',
+      surroundingText: '求简历',
+      attachmentPresent: true,
+      attachmentButtonEnabled: true,
+      attachmentFileName: '李雨晴的简历.pdf'
+    }
+  ];
+  const cdpClient = {
+    evaluate: async () => ({ type: 'string', value: JSON.stringify(evaluateResponses.shift()) }),
+    sendCommand: async () => {},
+    dispatchMouseClick: async (payload) => { clicks.push(payload); }
+  };
+
+  const result = await clickRequestResume({ cdpClient, targetId: 'target-1' });
+
+  assert.equal(result.confirmed, true);
+  assert.equal(result.requested, true);
+  assert.equal(result.verification.method, 'resume_attachment_visible');
+  assert.equal(result.verification.state.attachmentFileName, '李雨晴的简历.pdf');
+  assert.equal(clicks.length, 2, 'action click + confirm click');
+  assert.equal(evaluateResponses.length, 0);
+}));
+
 test('clickRequestResume returns unconfirmed when confirm closes but request state never changes', async () => withImmediateTimers(async () => {
   const clicks = [];
   const evaluateResponses = [
@@ -2614,7 +2650,37 @@ test('inspectAttachmentState scopes attachment detection to the active right pan
   assert.match(calls[0].expression, /threadPane\.querySelectorAll/);
 });
 
-test('inspectAttachmentState ignores broad wrapper text when no concrete pdf filename is present', async () => {
+test('inspectAttachmentState detects non-pdf attachment resume filenames', async () => {
+  for (const fileName of ['候选人简历.docx', '候选人简历.png']) {
+    const card = createFakeNode({
+      tagName: 'DIV',
+      textContent: `${fileName} 点击预览附件简历`,
+      className: 'message-card-wrap'
+    });
+    const threadPane = createFakeNode({
+      querySelectorAllMap: {
+        'button, a, span, div': [],
+        '.message-card-wrap, .message-item a, .message-item div, .message-item span': [card]
+      }
+    });
+    const document = createFakeDocument({
+      querySelectorMap: {
+        '.chat-conversation, .conversation-box, .chat-message-list, .conversation-message': threadPane
+      }
+    });
+    const cdpClient = createVmCdpClient({ document });
+
+    const result = await inspectAttachmentState({
+      cdpClient,
+      targetId: 'target-1'
+    });
+
+    assert.equal(result.present, true, `${fileName} should count as an attachment resume`);
+    assert.equal(result.fileName, fileName);
+  }
+});
+
+test('inspectAttachmentState ignores broad wrapper text when no concrete attachment filename is present', async () => {
   const wrapper = createFakeNode({
     tagName: 'DIV',
     textContent: '谢小洪 今日活跃 46岁 10年以上 在线简历 附件简历 求简历 换电话 换微信 约面试 不合适 发送',

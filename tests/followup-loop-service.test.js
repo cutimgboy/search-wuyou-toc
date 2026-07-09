@@ -2826,6 +2826,539 @@ test('FollowupLoopService sends a warmup reply before requesting resume when but
   assert.equal(bossCliRunner.calls.some((c) => c.command === 'clickRequestResume'), true);
 });
 
+test('FollowupLoopService sweeps after warmup reply even when resume request stays blocked', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '宋一', dataId: 'warmup-blocked-0', index: 0, hasUnread: true, encryptUid: 'uid-warmup-blocked' },
+      { name: '周二', dataId: 'warmup-next-0', index: 1, hasUnread: true, encryptUid: 'uid-warmup-next' }
+    ],
+    threadStates: {
+      'warmup-blocked-0': { ok: true, threadOpen: true, activeUid: 'uid-warmup-blocked', encryptUid: 'uid-warmup-blocked' },
+      'warmup-next-0': { ok: true, threadOpen: true, activeUid: 'uid-warmup-next', encryptUid: 'uid-warmup-next' }
+    },
+    resumeRequestStates: {
+      'warmup-blocked-0': [
+        { ok: true, found: true, enabled: false, disabled: true, hintText: '双方回复后可用' },
+        { ok: true, found: true, enabled: false, disabled: true, hintText: '双方回复后可用' }
+      ]
+    },
+    messageResults: {
+      'warmup-blocked-0': {
+        ok: true,
+        messages: [{ from: '宋一', type: 'text', text: '怎么发简历？', time: '10:00' }]
+      },
+      'warmup-next-0': {
+        ok: true,
+        messages: [{ from: 'me', type: 'text', text: '您好', time: '10:01' }]
+      }
+    },
+    previewMeta: {
+      362: { ok: true, encryptResumeId: 'resume-warmup-blocked' }
+    },
+    downloadResults: {
+      362: { ok: true, fileName: '宋一的简历.pdf', sha256: 'sha-warmup-blocked', storedPath: 'resumes/warmup-blocked.pdf' }
+    }
+  });
+
+  let warmupSent = false;
+  bossCliRunner.sendChatMessage = async (opts) => {
+    bossCliRunner.calls.push({ command: 'sendChatMessage', ...opts });
+    warmupSent = true;
+    return { ok: true, sent: true, verified: true };
+  };
+  bossCliRunner.inspectAttachmentState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectAttachmentState', ...opts });
+    const lastClick = bossCliRunner.calls.slice().reverse().find((call) => call.command === 'clickChatRow');
+    if (lastClick?.dataId === 'warmup-blocked-0' && warmupSent) {
+      return { ok: true, present: true, buttonEnabled: true, buttonDisabled: false, fileName: '宋一的简历.pdf' };
+    }
+    return { ok: true, present: false, buttonEnabled: false, buttonDisabled: false, fileName: '' };
+  };
+
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService: createMockAgentService(),
+    llmEvaluator: createMockLlmEvaluator([
+      { action: 'request_resume', reason: 'candidate asks how to send resume' }
+    ]),
+    maxThreads: 2,
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    resumePreviewCloseDelayMax: 0,
+    activeThreadLeaveSweepSettleMs: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 362,
+    jobKey: '面点师傅（B0038011）_8eca6cad',
+    interactionTypes: ['request_resume']
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.resumeRequested, 0);
+  assert.equal(result.stats.resumeDownloaded, 1);
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'clickRequestResume'), false);
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'resumeDownload'), true);
+});
+
+test('FollowupLoopService downloads resume that appears immediately after resume request', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '李雨晴', dataId: 'late-resume-0', index: 0, hasUnread: true, encryptUid: 'uid-late-resume' }
+    ],
+    threadStates: {
+      'late-resume-0': { ok: true, threadOpen: true, activeUid: 'uid-late-resume', encryptUid: 'uid-late-resume' }
+    },
+    messageResults: {
+      'late-resume-0': {
+        ok: true,
+        messages: [
+          { from: '李雨晴', type: 'text', text: '您好，期待进一步交流', time: '10:00' }
+        ]
+      }
+    },
+    previewMeta: {
+      355: { ok: true, encryptResumeId: 'resume-late-1' }
+    },
+    downloadResults: {
+      355: { ok: true, fileName: '李雨晴的简历.pdf', sha256: 'sha-late', storedPath: 'resumes/late.pdf' }
+    }
+  });
+
+  let requestClicked = false;
+  bossCliRunner.inspectAttachmentState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectAttachmentState', ...opts });
+    return requestClicked
+      ? { ok: true, present: true, buttonEnabled: true, buttonDisabled: false, fileName: '李雨晴的简历.pdf' }
+      : { ok: true, present: false, buttonEnabled: false, buttonDisabled: false, fileName: '' };
+  };
+  bossCliRunner.clickRequestResume = async (opts) => {
+    bossCliRunner.calls.push({ command: 'clickRequestResume', ...opts });
+    requestClicked = true;
+    return { ok: true, requested: true, confirmed: true, verification: { method: 'resume_attachment_visible' } };
+  };
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'reply_with_actions', replyText: '我先看看你的简历哈', reason: 'candidate willing' }
+  ]);
+
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    resumePreviewCloseDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({ runId: 355, jobKey: '面点师傅（B0038011）_8eca6cad' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.resumeRequested, 1);
+  assert.equal(result.stats.attachmentFound, 1);
+  assert.equal(result.stats.resumeDownloaded, 1);
+  assert.equal(agentService.actions.some((action) => action.actionType === 'resume_request_sent'), true);
+  assert.equal(agentService.actions.some((action) => action.actionType === 'resume_downloaded'), true);
+  assert.equal(agentService.attachments.some((attachment) => attachment.status === 'downloaded'), true);
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'resumeDownload'), true);
+});
+
+test('FollowupLoopService only does a light post-request attachment probe when no material signal exists', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '李四', dataId: 'no-fast-resume-0', index: 0, hasUnread: true, encryptUid: 'uid-no-fast-resume' }
+    ],
+    threadStates: {
+      'no-fast-resume-0': { ok: true, threadOpen: true, activeUid: 'uid-no-fast-resume', encryptUid: 'uid-no-fast-resume' }
+    },
+    messageResults: {
+      'no-fast-resume-0': {
+        ok: true,
+        messages: [
+          { from: '李四', type: 'text', text: '您好，想了解岗位', time: '10:00' }
+        ]
+      }
+    }
+  });
+
+  bossCliRunner.inspectAttachmentState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectAttachmentState', ...opts });
+    return { ok: true, present: false, buttonEnabled: false, buttonDisabled: false, fileName: '' };
+  };
+
+  const sleeps = [];
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService: createMockAgentService(),
+    llmEvaluator: createMockLlmEvaluator([
+      { action: 'reply_with_actions', replyText: '我先看看你的简历哈', reason: 'candidate willing' }
+    ]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    resumeRequestAttachmentPollIntervalMs: 750,
+    resumeRequestAttachmentProbeAttempts: 1,
+    activeThreadLeaveSweepSettleMs: 0,
+    sleep: async (ms) => { sleeps.push(ms); }
+  });
+
+  const result = await service.run({ runId: 357, jobKey: '面点师傅（B0038011）_8eca6cad' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.resumeRequested, 1);
+  assert.equal(result.stats.resumeDownloaded, 0);
+  assert.equal(bossCliRunner.calls.filter((call) => call.command === 'inspectAttachmentState').length, 3);
+  assert.equal(sleeps.includes(750), false, 'post-request no-signal path must not blind-wait through the poll interval');
+});
+
+test('FollowupLoopService uses explicit resume attachment poll interval even when thread delay is zero', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '王五', dataId: 'signal-resume-0', index: 0, hasUnread: true, encryptUid: 'uid-signal-resume' }
+    ],
+    threadStates: {
+      'signal-resume-0': { ok: true, threadOpen: true, activeUid: 'uid-signal-resume', encryptUid: 'uid-signal-resume' }
+    },
+    messageResults: {
+      'signal-resume-0': {
+        ok: true,
+        messages: [
+          { from: '王五', type: 'text', text: '您好，想了解岗位', time: '10:00' }
+        ]
+      }
+    },
+    resumeRequestStates: {
+      'signal-resume-0': { ok: true, found: false, enabled: false, disabled: false, attachmentPresent: true }
+    },
+    previewMeta: {
+      358: { ok: true, encryptResumeId: 'resume-signal-1' }
+    },
+    downloadResults: {
+      358: { ok: true, fileName: '王五的简历.pdf', sha256: 'sha-signal', storedPath: 'resumes/signal.pdf' }
+    }
+  });
+
+  let inspectCount = 0;
+  bossCliRunner.inspectAttachmentState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectAttachmentState', ...opts });
+    inspectCount += 1;
+    return inspectCount >= 3
+      ? { ok: true, present: true, buttonEnabled: true, buttonDisabled: false, fileName: '王五的简历.pdf' }
+      : { ok: true, present: false, buttonEnabled: false, buttonDisabled: false, fileName: '' };
+  };
+
+  const sleeps = [];
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService: createMockAgentService(),
+    llmEvaluator: createMockLlmEvaluator([
+      { action: 'reply_with_actions', replyText: '我先看看你的简历哈', reason: 'candidate willing' }
+    ]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    resumePreviewCloseDelayMax: 0,
+    resumeRequestAttachmentPollIntervalMs: 5,
+    resumeRequestAttachmentPollAttempts: 3,
+    sleep: async (ms) => { sleeps.push(ms); }
+  });
+
+  const result = await service.run({ runId: 358, jobKey: '面点师傅（B0038011）_8eca6cad' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.resumeDownloaded, 1);
+  assert.equal(sleeps.includes(5), true, 'resume attachment polling should use its own interval, not threadDelay');
+});
+
+test('FollowupLoopService sweeps active thread before switching so read-by-open resume is not lost', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '刘一', dataId: 'leave-sweep-0', index: 0, hasUnread: true, encryptUid: 'uid-leave-sweep' },
+      { name: '陈二', dataId: 'next-thread-0', index: 1, hasUnread: true, encryptUid: 'uid-next-thread' }
+    ],
+    threadStates: {
+      'leave-sweep-0': { ok: true, threadOpen: true, activeUid: 'uid-leave-sweep', encryptUid: 'uid-leave-sweep' },
+      'next-thread-0': { ok: true, threadOpen: true, activeUid: 'uid-next-thread', encryptUid: 'uid-next-thread' }
+    },
+    messageResults: {
+      'leave-sweep-0': {
+        ok: true,
+        messages: [{ from: '刘一', type: 'text', text: '您好，电话可以交换', time: '10:00' }]
+      },
+      'next-thread-0': {
+        ok: true,
+        messages: [{ from: 'me', type: 'text', text: '您好', time: '10:01' }]
+      }
+    },
+    previewMeta: {
+      359: { ok: true, encryptResumeId: 'resume-leave-sweep' }
+    },
+    downloadResults: {
+      359: { ok: true, fileName: '刘一的简历.pdf', sha256: 'sha-leave-sweep', storedPath: 'resumes/leave-sweep.pdf' }
+    }
+  });
+
+  let resumeAppearedWhileThreadStayedOpen = false;
+  bossCliRunner.inspectAttachmentState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectAttachmentState', ...opts });
+    const lastClick = bossCliRunner.calls.slice().reverse().find((call) => call.command === 'clickChatRow');
+    if (lastClick?.dataId === 'leave-sweep-0' && resumeAppearedWhileThreadStayedOpen) {
+      return { ok: true, present: true, buttonEnabled: true, buttonDisabled: false, fileName: '刘一的简历.pdf' };
+    }
+    return { ok: true, present: false, buttonEnabled: false, buttonDisabled: false, fileName: '' };
+  };
+  bossCliRunner.clickExchangeAction = async (opts) => {
+    bossCliRunner.calls.push({ command: 'clickExchangeAction', ...opts });
+    return { ok: true, confirmed: true };
+  };
+
+  let sleepCount = 0;
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService: createMockAgentService(),
+    llmEvaluator: createMockLlmEvaluator([
+      { action: 'reply_with_actions', replyText: '可以，我点一下换电话', reason: 'candidate willing' }
+    ]),
+    maxThreads: 2,
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    resumePreviewCloseDelayMax: 0,
+    activeThreadLeaveSweepSettleMs: 0,
+    sleep: async () => {
+      sleepCount += 1;
+      if (sleepCount >= 2) {
+        resumeAppearedWhileThreadStayedOpen = true;
+      }
+    }
+  });
+
+  const result = await service.run({
+    runId: 359,
+    jobKey: '面点师傅（B0038011）_8eca6cad',
+    interactionTypes: ['exchange_phone']
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.resumeDownloaded, 1);
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'resumeDownload'), true);
+  const secondClickIndex = bossCliRunner.calls.findIndex((call) => call.command === 'clickChatRow' && call.dataId === 'next-thread-0');
+  const downloadIndex = bossCliRunner.calls.findIndex((call) => call.command === 'resumeDownload');
+  assert.ok(downloadIndex > -1 && secondClickIndex > -1 && downloadIndex < secondClickIndex, 'resume should be swept before switching to the next thread');
+});
+
+test('FollowupLoopService skips leave sweep when no protocol action or response-seeking reply ran', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '许一', dataId: 'no-action-flush-0', index: 0, hasUnread: true, encryptUid: 'uid-no-action-flush' },
+      { name: '赵二', dataId: 'no-action-next-0', index: 1, hasUnread: true, encryptUid: 'uid-no-action-next' }
+    ],
+    threadStates: {
+      'no-action-flush-0': { ok: true, threadOpen: true, activeUid: 'uid-no-action-flush', encryptUid: 'uid-no-action-flush' },
+      'no-action-next-0': { ok: true, threadOpen: true, activeUid: 'uid-no-action-next', encryptUid: 'uid-no-action-next' }
+    },
+    messageResults: {
+      'no-action-flush-0': {
+        ok: true,
+        messages: [{ from: '许一', type: 'text', text: '好的，我稍后发您', time: '10:00' }]
+      },
+      'no-action-next-0': {
+        ok: true,
+        messages: [{ from: 'me', type: 'text', text: '您好', time: '10:01' }]
+      }
+    },
+    previewMeta: {
+      360: { ok: true, encryptResumeId: 'resume-no-action-flush' }
+    },
+    downloadResults: {
+      360: { ok: true, fileName: '许一的简历.pdf', sha256: 'sha-no-action-flush', storedPath: 'resumes/no-action-flush.pdf' }
+    }
+  });
+
+  let resumeAppearedWhileOpen = false;
+  bossCliRunner.inspectAttachmentState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectAttachmentState', ...opts });
+    const lastClick = bossCliRunner.calls.slice().reverse().find((call) => call.command === 'clickChatRow');
+    if (lastClick?.dataId === 'no-action-flush-0' && resumeAppearedWhileOpen) {
+      return { ok: true, present: true, buttonEnabled: true, buttonDisabled: false, fileName: '许一的简历.pdf' };
+    }
+    return { ok: true, present: false, buttonEnabled: false, buttonDisabled: false, fileName: '' };
+  };
+
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService: createMockAgentService(),
+    llmEvaluator: createMockLlmEvaluator([
+      { noReplyNeeded: true, replyText: '', reason: 'candidate said later' }
+    ]),
+    maxThreads: 2,
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    resumePreviewCloseDelayMax: 0,
+    activeThreadLeaveSweepSettleMs: 0,
+    sleep: async () => { resumeAppearedWhileOpen = true; }
+  });
+
+  const result = await service.run({
+    runId: 360,
+    jobKey: '面点师傅（B0038011）_8eca6cad',
+    interactionTypes: ['request_resume']
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.resumeDownloaded, 0);
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'clickRequestResume'), false);
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'resumeDownload'), false);
+});
+
+test('FollowupLoopService leave-thread flush accepts contact consent and persists exchanged phone', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '钱一', dataId: 'contact-flush-0', index: 0, hasUnread: true, encryptUid: 'uid-contact-flush' }
+    ],
+    threadStates: {
+      'contact-flush-0': { ok: true, threadOpen: true, activeUid: 'uid-contact-flush', encryptUid: 'uid-contact-flush' }
+    },
+    messageResults: {
+      'contact-flush-0': {
+        ok: true,
+        messages: [{ from: '钱一', type: 'text', text: '电话我发您', time: '10:00' }]
+      }
+    }
+  });
+
+  let contactConsentAppeared = false;
+  bossCliRunner.inspectContactRequestConsentState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectContactRequestConsentState', ...opts });
+    return contactConsentAppeared
+      ? { ok: true, consentPending: true, contactType: 'phone', source: 'notice_bar' }
+      : { ok: true, consentPending: false, source: null };
+  };
+  bossCliRunner.inspectContactExchangeState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectContactExchangeState', ...opts });
+    return contactConsentAppeared
+      ? {
+        ok: true,
+        phone: { found: true, collected: true, value: '13800138000', valueSource: 'boss_ui' },
+        wechat: { found: true, collected: false, value: '' }
+      }
+      : {
+        ok: true,
+        phone: { found: true, collected: false, value: '' },
+        wechat: { found: true, collected: false, value: '' }
+      };
+  };
+  bossCliRunner.clickExchangeAction = async (opts) => {
+    bossCliRunner.calls.push({ command: 'clickExchangeAction', ...opts });
+    contactConsentAppeared = true;
+    return { ok: true, confirmed: true };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([
+      { action: 'reply', replyText: '我点一下交换电话，方便后面沟通。', reason: 'candidate offered phone' }
+    ]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    activeThreadLeaveSweepSettleMs: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 361,
+    jobKey: '面点师傅（B0038011）_8eca6cad',
+    interactionTypes: ['exchange_phone']
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.contactConsentAccepted, 1);
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'acceptContactRequestConsent'), true);
+  assert.equal(agentService.contactUpdates.some((item) => item.phone === '13800138000'), true);
+  assert.equal(agentService.actions.some((action) => action.actionType === 'exchange_phone_collected'), true);
+});
+
+test('FollowupLoopService stops remaining protocol actions when post-request resume is unfit', async () => {
+  const resumePanel = {
+    name: '张三', gender: '男', age: '28岁', experience: '4年', degree: '本科', activeTime: '本周活跃',
+    workHistory: ['2021-2024 某公司 面点师'], education: ['2018-2021 某职校 烹饪'],
+    jobChatting: '面点师傅', expect: '重庆 5-10K'
+  };
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '张三', dataId: 'late-unfit-0', index: 0, hasUnread: true, encryptUid: 'uid-late-unfit' }
+    ],
+    threadStates: {
+      'late-unfit-0': { ok: true, threadOpen: true, activeUid: 'uid-late-unfit', encryptUid: 'uid-late-unfit' }
+    },
+    messageResults: {
+      'late-unfit-0': {
+        ok: true,
+        messages: [
+          { from: '张三', type: 'text', text: '您好，想了解岗位', time: '10:00' }
+        ]
+      }
+    },
+    resumePanels: {
+      'late-unfit-0': { ok: true, resume: resumePanel }
+    },
+    previewMeta: {
+      356: { ok: true, encryptResumeId: 'resume-late-unfit' }
+    },
+    downloadResults: {
+      356: { ok: true, fileName: '张三的简历.pdf', sha256: 'sha-unfit', storedPath: 'resumes/unfit.pdf' }
+    }
+  });
+
+  let requestClicked = false;
+  bossCliRunner.inspectAttachmentState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectAttachmentState', ...opts });
+    return requestClicked
+      ? { ok: true, present: true, buttonEnabled: true, buttonDisabled: false, fileName: '张三的简历.pdf' }
+      : { ok: true, present: false, buttonEnabled: false, buttonDisabled: false, fileName: '' };
+  };
+  bossCliRunner.clickRequestResume = async (opts) => {
+    bossCliRunner.calls.push({ command: 'clickRequestResume', ...opts });
+    requestClicked = true;
+    resumePanel.workHistory = ['2024 某公司 应届生实习'];
+    return { ok: true, requested: true, confirmed: true, verification: { method: 'resume_attachment_visible' } };
+  };
+  bossCliRunner.clickExchangeAction = async (opts) => {
+    bossCliRunner.calls.push({ command: 'clickExchangeAction', ...opts });
+    return { ok: true, exchanged: true };
+  };
+
+  const agentService = createMockAgentService();
+  agentService.getJobAutomationContext = async () => cHitJobContext();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'reply_with_actions', replyText: '我先看看你的简历哈', reason: 'candidate willing' }
+  ]);
+
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    resumePreviewCloseDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 356,
+    jobKey: '面点师傅（B0038011）_8eca6cad',
+    interactionTypes: ['request_resume', 'exchange_phone']
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.resumeDownloaded, 1);
+  assert.equal(result.stats.skippedByResumeStage, 1);
+  assert.equal(bossCliRunner.calls.filter((call) => call.command === 'markCandidateUnfit').length, 1);
+  assert.equal(bossCliRunner.calls.filter((call) => call.command === 'clickExchangeAction').length, 0);
+});
+
 test('FollowupLoopService skips threads where last message is from self', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
@@ -2956,6 +3489,101 @@ test('FollowupLoopService mode=rechat enters rechat phase when unread list is em
   assert.equal(bossCliRunner.calls.some((c) => c.command === 'selectChatUnreadFilter'), false);
   assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatMessage'), true);
   assert.ok(agentService.events.some((event) => event.eventType === 'rechat_queue_built'));
+});
+
+test('FollowupLoopService rechat leave-thread flush downloads resume after a sent rechat message', async () => {
+  const rechatThread = {
+    name: '周复聊',
+    dataId: 'rechat-flush-0',
+    index: 0,
+    encryptUid: 'enc-rechat-flush',
+    lastTime: '昨天'
+  };
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [],
+    threadStates: {
+      'rechat-flush-0': { ok: true, threadOpen: true, activeUid: 'enc-rechat-flush', encryptUid: 'enc-rechat-flush' }
+    },
+    messageResults: {
+      'rechat-flush-0': {
+        ok: true,
+        messages: [
+          { from: '周复聊', type: 'text', text: '我晚点发简历', time: '昨天' }
+        ]
+      }
+    },
+    previewMeta: {
+      3062: { ok: true, encryptResumeId: 'resume-rechat-flush' }
+    },
+    downloadResults: {
+      3062: { ok: true, fileName: '周复聊的简历.pdf', sha256: 'sha-rechat-flush', storedPath: 'resumes/rechat-flush.pdf' }
+    }
+  });
+  bossCliRunner.selectChatAllFilter = async (opts) => {
+    bossCliRunner.calls.push({ command: 'selectChatAllFilter', ...opts });
+    return { ok: true };
+  };
+  bossCliRunner.scrollChatList = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatList', ...opts });
+    return { ok: true };
+  };
+  bossCliRunner.scrollChatListToUid = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatListToUid', ...opts });
+    return { ok: true };
+  };
+
+  let listCall = 0;
+  bossCliRunner.inspectVisibleChatList = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectVisibleChatList', ...opts });
+    listCall += 1;
+    if (listCall === 1) return { ok: true, threads: [rechatThread], total: 1 };
+    if (listCall === 2) {
+      return {
+        ok: true,
+        threads: [{ name: '很久前', dataId: 'old-rechat-0', index: 1, encryptUid: 'enc-old-rechat', lastTime: '01月01日' }],
+        total: 1
+      };
+    }
+    return { ok: true, threads: [rechatThread], total: 1 };
+  };
+
+  let resumeAppearedAfterRechatReturn = false;
+  bossCliRunner.inspectAttachmentState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectAttachmentState', ...opts });
+    return resumeAppearedAfterRechatReturn
+      ? { ok: true, present: true, buttonEnabled: true, buttonDisabled: false, fileName: '周复聊的简历.pdf' }
+      : { ok: true, present: false, buttonEnabled: false, buttonDisabled: false, fileName: '' };
+  };
+
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService: createMockAgentService(),
+    llmEvaluator: createMockLlmEvaluator([
+      { action: 'reply', replyText: '好的，方便的话您晚点发我看下。', reason: 'wait for candidate resume' }
+    ]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    rechatActiveMinutesStart: 0,
+    rechatActiveMinutesEnd: 1440,
+    activeThreadLeaveSweepSettleMs: 10,
+    resumePreviewCloseDelayMax: 0,
+    sleep: async (ms) => {
+      if (ms === 10 && bossCliRunner.calls.some((call) => call.command === 'clickChatRow' && call.dataId === 'rechat-flush-0')) {
+        resumeAppearedAfterRechatReturn = true;
+      }
+    }
+  });
+
+  const result = await service.run({
+    runId: 3062,
+    jobKey: '面点师傅（B0038011）_8eca6cad',
+    mode: 'rechat',
+    interactionTypes: ['request_resume']
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.resumeDownloaded, 1);
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'resumeDownload'), true);
 });
 
 test('FollowupLoopService fails when browser bind fails', async () => {
@@ -3279,7 +3907,7 @@ test('FollowupLoopService skips consent when not pending', async () => {
   assert.equal(result.stats.consentAccepted, 0);
 
   const consentCheckCalls = bossCliRunner.calls.filter((c) => c.command === 'inspectResumeConsentState');
-  assert.equal(consentCheckCalls.length, 1, 'should still check consent state');
+  assert.ok(consentCheckCalls.length >= 1, 'should still check consent state');
 
   const acceptCalls = bossCliRunner.calls.filter((c) => c.command === 'acceptResumeConsent');
   assert.equal(acceptCalls.length, 0, 'should not call acceptResumeConsent when not pending');
