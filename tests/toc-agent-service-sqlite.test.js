@@ -396,25 +396,40 @@ test('AgentService SQLite lists runs and run events for logs page', async () => 
   });
 });
 
-test('AgentService SQLite listRuns honors dateFrom and dateTo filters', async () => {
+test('AgentService SQLite listRuns filters by Shanghai natural day', async () => {
   await withServices(async ({ pool, agentService }) => {
-    const yesterday = await agentService.createRun({
-      runKey: 'source:boss:job-a:yesterday',
+    const previousLocalDay = await agentService.createRun({
+      runKey: 'source:boss:job-a:previous-local-day',
       jobKey: 'boss:job-a',
       mode: 'source'
     });
-    const today = await agentService.createRun({
-      runKey: 'source:boss:job-a:today',
+    const earlyToday = await agentService.createRun({
+      runKey: 'source:boss:job-a:early-today',
       jobKey: 'boss:job-a',
       mode: 'source'
     });
-    await pool.query('update sourcing_runs set created_at = $1, updated_at = $1 where id = $2', ['2026-06-08 23:10:00', yesterday.id]);
-    await pool.query('update sourcing_runs set created_at = $1, updated_at = $1 where id = $2', ['2026-06-09 09:00:00', today.id]);
+    const daytimeToday = await agentService.createRun({
+      runKey: 'source:boss:job-a:daytime-today',
+      jobKey: 'boss:job-a',
+      mode: 'source'
+    });
+    const nextLocalDay = await agentService.createRun({
+      runKey: 'source:boss:job-a:next-local-day',
+      jobKey: 'boss:job-a',
+      mode: 'source'
+    });
+    await pool.query('update sourcing_runs set created_at = $1, updated_at = $1 where id = $2', ['2026-06-08 15:50:00', previousLocalDay.id]); // 上海 6/8 23:50
+    await pool.query('update sourcing_runs set created_at = $1, updated_at = $1 where id = $2', ['2026-06-08 17:10:00', earlyToday.id]); // 上海 6/9 01:10
+    await pool.query('update sourcing_runs set created_at = $1, updated_at = $1 where id = $2', ['2026-06-09 09:00:00', daytimeToday.id]); // 上海 6/9 17:00
+    await pool.query('update sourcing_runs set created_at = $1, updated_at = $1 where id = $2', ['2026-06-09 16:10:00', nextLocalDay.id]); // 上海 6/10 00:10
 
     const runs = await agentService.listRuns({ dateFrom: '2026-06-09', dateTo: '2026-06-09', page: 1, pageSize: 10 });
 
-    assert.equal(runs.pagination.total, 1);
-    assert.equal(runs.items[0].run_key, 'source:boss:job-a:today');
+    assert.equal(runs.pagination.total, 2);
+    assert.deepEqual(runs.items.map((item) => item.run_key), [
+      'source:boss:job-a:daytime-today',
+      'source:boss:job-a:early-today'
+    ]);
   });
 });
 

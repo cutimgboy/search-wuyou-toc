@@ -8,7 +8,7 @@ const {
   markCandidateSourceFromRunEvent
 } = require('./candidate-source-cache');
 const { DEFAULT_BOSS_ACCOUNT_ID } = require('../routes/_shared/resolve-boss-account');
-const { sqliteDateTimeExpr } = require('./toc-automation/helpers');
+const { sqliteDateTimeExpr, sqliteShanghaiDateExpr } = require('./toc-automation/helpers');
 
 const OUTBOUND_ACTIVITY_ACTION_TYPES = new Set([
   'exchange_phone_sent',
@@ -2085,11 +2085,11 @@ class AgentService {
     }
     if (dateFrom) {
       values.push(dateFrom);
-      conditions.push(`date(sr.created_at) >= date($${values.length})`);
+      conditions.push(`${sqliteShanghaiDateExpr('sr.created_at')} >= date($${values.length})`);
     }
     if (dateTo) {
       values.push(dateTo);
-      conditions.push(`date(sr.created_at) <= date($${values.length})`);
+      conditions.push(`${sqliteShanghaiDateExpr('sr.created_at')} <= date($${values.length})`);
     }
 
     const whereClause = conditions.length ? 'where ' + conditions.join(' and ') : '';
