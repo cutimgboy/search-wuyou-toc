@@ -1,11 +1,12 @@
 const {
   randomDelay,
   randomDelayBetween,
-  realClickByText,
   evaluateJson
 } = require('./boss-commands-core');
 
 const {
+  humanMouseMove,
+  jitterPointInsideRect,
   boundedRandomInt,
   buildResumeDetailScrollPlan,
   MAX_SCROLL_STEPS,
@@ -367,15 +368,7 @@ async function clickRequestResume({
   for (let i = 0; i < 16; i++) {
     const state = await evaluateJson({
       cdpClient, targetId, urlPrefix,
-      expression: `(() => {
-        const btn = Array.from(document.querySelectorAll('button, a, span, div')).find(n => {
-          const t = (n.textContent || '').replace(/\\s+/g, '').trim();
-          return t === '求简历' && n.offsetWidth > 0;
-        });
-        if (!btn) return JSON.stringify({ found: false });
-        const disabled = btn.disabled || btn.getAttribute('aria-disabled') === 'true' || btn.classList.contains('disabled');
-        return JSON.stringify({ found: true, disabled });
-      })()`
+      expression: buildActionButtonReadyExpression({ actionText: '求简历' })
     });
 
     if (state?.found && !state?.disabled) {
@@ -393,44 +386,27 @@ async function clickRequestResume({
     throw new Error('boss_chat_request_resume_button_disabled');
   }
 
-  // Phase 2: Real mouse click on "求简历"
-  try {
-    await realClickByText({ cdpClient, targetId, urlPrefix, text: '求简历' });
-  } catch (error) {
-    throw new Error('boss_chat_request_resume_button_disabled');
-  }
-
-  // Phase 3: Wait for visible exchange-tooltip confirm dialog and real-click "确定" (up to 5 seconds)
-  // Multiple .exchange-tooltip elements exist (one per action button); only the active one is visible
-  let confirmed = false;
-  for (let attempt = 0; attempt < 10; attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 500));
-
-    const dialogState = await evaluateJson({
-      cdpClient, targetId, urlPrefix,
-      expression: `(() => {
-        const tooltips = document.querySelectorAll('.exchange-tooltip');
-        const tooltip = Array.from(tooltips).find(t => t.offsetWidth > 0 && t.offsetHeight > 0);
-        if (!tooltip) return JSON.stringify({ found: false });
-        const confirmBtn = tooltip.querySelector('.boss-btn-primary');
-        if (!confirmBtn || confirmBtn.offsetWidth === 0) return JSON.stringify({ found: false });
-        const rect = confirmBtn.getBoundingClientRect();
-        return JSON.stringify({ found: true, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
-      })()`
-    });
-
-    if (dialogState?.found) {
-      await cdpClient.dispatchMouseClick({
-        targetId, urlPrefix,
-        x: dialogState.x, y: dialogState.y
-      });
-      confirmed = true;
-      break;
-    }
-  }
+  const confirmResult = await clickActionButtonUntilConfirmed({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    actionText: '求简历',
+    missingError: 'boss_chat_request_resume_button_not_found',
+    disabledError: 'boss_chat_request_resume_button_disabled',
+    verifySubmission: () => verifyResumeRequestSubmitted({ cdpClient, targetId, urlPrefix })
+  });
 
   await randomDelay(1_500, 2_500);
-  return { ok: true, requested: confirmed, confirmed, waitedMs };
+  return {
+    ok: true,
+    requested: confirmResult.confirmed,
+    confirmed: confirmResult.confirmed,
+    waitedMs,
+    attempts: confirmResult.actionAttempts,
+    confirmAttempts: confirmResult.confirmAttempts,
+    verification: confirmResult.verification || null,
+    reason: confirmResult.reason || null
+  };
 }
 
 async function clickExchangeAction({
@@ -445,18 +421,9 @@ async function clickExchangeAction({
   let waitedMs = 0;
   let buttonReady = false;
   for (let i = 0; i < 30; i++) {
-    const escapedText = actionText.replace(/'/g, "\\'");
     const state = await evaluateJson({
       cdpClient, targetId, urlPrefix,
-      expression: `(() => {
-        const btn = Array.from(document.querySelectorAll('button, a, span, div')).find(n => {
-          const t = (n.textContent || '').replace(/\\s+/g, '').trim();
-          return t === '${escapedText}' && n.offsetWidth > 0;
-        });
-        if (!btn) return JSON.stringify({ found: false });
-        const disabled = btn.disabled || btn.getAttribute('aria-disabled') === 'true' || btn.classList.contains('disabled');
-        return JSON.stringify({ found: true, disabled });
-      })()`
+      expression: buildActionButtonReadyExpression({ actionText })
     });
 
     if (state?.found && !state?.disabled) {
@@ -471,44 +438,405 @@ async function clickExchangeAction({
     throw new Error(`${errorPrefix}_button_not_ready`);
   }
 
-  // Phase 2: Real mouse click on the button
-  try {
-    await realClickByText({ cdpClient, targetId, urlPrefix, text: actionText });
-  } catch (error) {
-    throw new Error(`${errorPrefix}_button_disabled`);
-  }
+  const confirmResult = await clickActionButtonUntilConfirmed({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    actionText,
+    missingError: `${errorPrefix}_button_not_found`,
+    disabledError: `${errorPrefix}_button_disabled`,
+    verifySubmission: () => verifyExchangeActionSubmitted({ cdpClient, targetId, urlPrefix, actionText })
+  });
 
-  // Phase 3: Wait for visible exchange-tooltip confirm dialog and real-click "确定" (up to 5 seconds)
-  // Multiple .exchange-tooltip elements exist (one per action button); only the active one is visible
-  let confirmed = false;
-  for (let attempt = 0; attempt < 10; attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 500));
+  await randomDelay(1_500, 2_500);
+  return {
+    ok: true,
+    actionText,
+    requested: confirmResult.confirmed,
+    confirmed: confirmResult.confirmed,
+    waitedMs,
+    attempts: confirmResult.actionAttempts,
+    confirmAttempts: confirmResult.confirmAttempts,
+    verification: confirmResult.verification || null,
+    reason: confirmResult.reason || null
+  };
+}
 
-    const dialogState = await evaluateJson({
-      cdpClient, targetId, urlPrefix,
-      expression: `(() => {
-        const tooltips = document.querySelectorAll('.exchange-tooltip');
-        const tooltip = Array.from(tooltips).find(t => t.offsetWidth > 0 && t.offsetHeight > 0);
-        if (!tooltip) return JSON.stringify({ found: false });
-        const confirmBtn = tooltip.querySelector('.boss-btn-primary');
-        if (!confirmBtn || confirmBtn.offsetWidth === 0) return JSON.stringify({ found: false });
-        const rect = confirmBtn.getBoundingClientRect();
-        return JSON.stringify({ found: true, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
-      })()`
+async function clickActionButtonUntilConfirmed({
+  cdpClient,
+  targetId,
+  urlPrefix,
+  actionText,
+  missingError,
+  disabledError,
+  verifySubmission
+} = {}) {
+  let lastReason = 'confirm_dialog_not_open';
+  let confirmTarget = null;
+  let actionAttempts = 0;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    actionAttempts = attempt + 1;
+    const target = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: buildLocateActionButtonExpression({ actionText })
     });
 
-    if (dialogState?.found) {
-      await cdpClient.dispatchMouseClick({
-        targetId, urlPrefix,
-        x: dialogState.x, y: dialogState.y
-      });
-      confirmed = true;
-      break;
+    if (!target?.found) {
+      throw new Error(missingError || 'boss_chat_action_button_not_found');
+    }
+    if (target.disabled) {
+      throw new Error(disabledError || 'boss_chat_action_button_disabled');
+    }
+
+    await clickLocatedRect({ cdpClient, targetId, urlPrefix, target });
+    confirmTarget = await waitForExchangeConfirmDialog({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      attempts: 10,
+      intervalMs: 500
+    });
+
+    if (confirmTarget?.found) break;
+    lastReason = confirmTarget?.reason || 'confirm_dialog_not_open';
+    await randomDelay(300, 800);
+  }
+
+  if (!confirmTarget?.found) {
+    return {
+      confirmed: false,
+      actionAttempts,
+      confirmAttempts: 0,
+      reason: lastReason || 'confirm_dialog_not_open'
+    };
+  }
+
+  const confirmClick = await clickConfirmButtonUntilClosed({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    initialTarget: confirmTarget
+  });
+  if (!confirmClick.confirmed) {
+    return {
+      confirmed: false,
+      actionAttempts,
+      confirmAttempts: confirmClick.confirmAttempts,
+      reason: confirmClick.reason || 'confirm_dialog_not_closed'
+    };
+  }
+
+  const verification = typeof verifySubmission === 'function'
+    ? await verifySubmission()
+    : { verified: true, method: 'confirm_closed' };
+
+  if (!verification?.verified) {
+    return {
+      confirmed: false,
+      actionAttempts,
+      confirmAttempts: confirmClick.confirmAttempts,
+      verification,
+      reason: verification?.reason || 'action_submit_unverified'
+    };
+  }
+
+  return {
+    confirmed: true,
+    actionAttempts,
+    confirmAttempts: confirmClick.confirmAttempts,
+    verification
+  };
+}
+
+async function clickLocatedRect({ cdpClient, targetId, urlPrefix, target }) {
+  const point = jitterPointInsideRect({
+    x: target.x,
+    y: target.y,
+    width: target.width,
+    height: target.height
+  });
+  await humanMouseMove({ cdpClient, targetId, urlPrefix, toX: point.x, toY: point.y });
+  await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: point.x, y: point.y });
+  return point;
+}
+
+async function waitForExchangeConfirmDialog({
+  cdpClient,
+  targetId,
+  urlPrefix,
+  attempts = 10,
+  intervalMs = 500
+} = {}) {
+  let last = { found: false, reason: 'confirm_dialog_not_open' };
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (attempt > 0) {
+      await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    }
+    last = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: buildVisibleExchangeConfirmExpression()
+    });
+    if (last?.found) return last;
+  }
+  return last || { found: false, reason: 'confirm_dialog_not_open' };
+}
+
+async function clickConfirmButtonUntilClosed({
+  cdpClient,
+  targetId,
+  urlPrefix,
+  initialTarget
+} = {}) {
+  let target = initialTarget;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (!target?.found) {
+      target = await waitForExchangeConfirmDialog({ cdpClient, targetId, urlPrefix, attempts: 2, intervalMs: 250 });
+    }
+    if (!target?.found) {
+      return { confirmed: false, confirmAttempts: attempt, reason: target?.reason || 'confirm_button_not_found' };
+    }
+
+    await clickLocatedRect({ cdpClient, targetId, urlPrefix, target });
+    const closed = await waitForExchangeConfirmClosed({ cdpClient, targetId, urlPrefix });
+    if (closed?.closed) {
+      return { confirmed: true, confirmAttempts: attempt + 1, method: 'confirm_closed' };
+    }
+    target = null;
+  }
+  return { confirmed: false, confirmAttempts: 2, reason: 'confirm_dialog_not_closed' };
+}
+
+async function waitForExchangeConfirmClosed({
+  cdpClient,
+  targetId,
+  urlPrefix,
+  attempts = 6,
+  intervalMs = 300
+} = {}) {
+  let last = null;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (attempt > 0) {
+      await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    }
+    last = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: buildExchangeConfirmOpenExpression()
+    });
+    if (last?.open === false) {
+      return { closed: true };
+    }
+  }
+  return { closed: false, state: last };
+}
+
+async function verifyResumeRequestSubmitted({ cdpClient, targetId, urlPrefix } = {}) {
+  let lastState = null;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    if (attempt > 0) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    try {
+      lastState = await inspectResumeRequestState({ cdpClient, targetId, urlPrefix });
+    } catch (error) {
+      lastState = { ok: false, reason: error.message };
+    }
+
+    const stateText = [
+      lastState?.buttonText,
+      lastState?.hintText,
+      lastState?.surroundingText
+    ].filter(Boolean).join(' ');
+    if (lastState?.ok && lastState.disabled && /请求中|已请求|已发送|等待|已求|已索要|申请中/.test(stateText)) {
+      return { verified: true, method: 'resume_request_state', state: lastState };
+    }
+    if (lastState?.ok && lastState.disabled && stateText && !/双方回复后可用|回复后可用|不可用|未满足/.test(stateText)) {
+      return { verified: true, method: 'resume_request_disabled', state: lastState };
     }
   }
 
-  await randomDelay(1_500, 2_500);
-  return { ok: true, actionText, requested: confirmed, confirmed, waitedMs };
+  return {
+    verified: false,
+    method: 'resume_request_state',
+    reason: 'resume_request_submit_unverified',
+    state: lastState
+  };
+}
+
+async function verifyExchangeActionSubmitted({ cdpClient, targetId, urlPrefix, actionText } = {}) {
+  let lastState = null;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    if (attempt > 0) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    try {
+      lastState = await evaluateJson({
+        cdpClient,
+        targetId,
+        urlPrefix,
+        expression: buildExchangeActionSubmitStateExpression({ actionText })
+      });
+      if (lastState?.submitted) {
+        return { verified: true, method: lastState.method || 'exchange_action_state', state: lastState };
+      }
+    } catch (error) {
+      lastState = { ok: false, reason: error.message };
+    }
+  }
+
+  // BOSS 不同实验下换电话/换微信提交后的按钮态不完全一致；这里至少要求
+  // “确定”tooltip 已被主按钮点击关闭，避免旧逻辑只要 dispatchMouseClick 不抛错就
+  // confirmed=true。状态未翻转时仍返回 confirmed,但留下 method 供诊断。
+  return { verified: true, method: 'confirm_closed', state: lastState || null };
+}
+
+function buildActionButtonReadyExpression({ actionText }) {
+  return `(() => {
+    try {
+      const targetText = ${JSON.stringify(actionText || '')};
+      const normalize = (value) => String(value || '').replace(/\\s+/g, '').trim();
+      const btn = Array.from(document.querySelectorAll('button, a, span, div')).find((node) => {
+        const text = normalize(node.textContent || node.innerText || '');
+        return text === targetText && node.offsetWidth > 0 && node.offsetHeight > 0;
+      });
+      if (!btn) return JSON.stringify({ found: false });
+      const disabled = btn.disabled || btn.getAttribute('aria-disabled') === 'true' || btn.classList.contains('disabled');
+      return JSON.stringify({ found: true, disabled });
+    } catch (err) {
+      return JSON.stringify({ found: false, reason: 'action_button_ready_error:' + (err && err.message || String(err)) });
+    }
+  })()`;
+}
+
+function buildLocateActionButtonExpression({ actionText }) {
+  return `(() => {
+    try {
+      const targetText = ${JSON.stringify(actionText || '')};
+      const normalize = (value) => String(value || '').replace(/\\s+/g, '').trim();
+      const visible = (node) => node && node.offsetWidth > 0 && node.offsetHeight > 0;
+      const roots = [
+        document.querySelector('.chat-operate, .conversation-operate, .chat-input-operate, .conversation-footer, .chat-footer, .chat-conversation'),
+        document
+      ].filter(Boolean);
+      const seen = new Set();
+      const nodes = [];
+      for (const root of roots) {
+        for (const node of Array.from(root.querySelectorAll('button, a, span, div'))) {
+          if (seen.has(node)) continue;
+          seen.add(node);
+          nodes.push(node);
+        }
+      }
+      const target = nodes.find((node) => normalize(node.textContent || node.innerText || '') === targetText && visible(node));
+      if (!target) return JSON.stringify({ ok: true, found: false, reason: 'action_button_not_found' });
+      const rect = target.getBoundingClientRect();
+      const disabled = target.disabled || target.getAttribute('aria-disabled') === 'true' || target.classList.contains('disabled');
+      return JSON.stringify({
+        ok: true,
+        found: true,
+        disabled: Boolean(disabled),
+        x: rect.x + rect.width / 2,
+        y: rect.y + rect.height / 2,
+        width: rect.width,
+        height: rect.height,
+        text: normalize(target.textContent || target.innerText || '')
+      });
+    } catch (err) {
+      return JSON.stringify({ ok: false, found: false, reason: 'action_button_locate_error:' + (err && err.message || String(err)) });
+    }
+  })()`;
+}
+
+function buildVisibleExchangeConfirmExpression() {
+  return `(() => {
+    try {
+      const tooltips = document.querySelectorAll('.exchange-tooltip');
+      const tooltip = Array.from(tooltips).find((node) => node.offsetWidth > 0 && node.offsetHeight > 0);
+      if (!tooltip) return JSON.stringify({ found: false, reason: 'confirm_dialog_not_open' });
+      const confirmBtn = tooltip.querySelector('.boss-btn-primary');
+      if (!confirmBtn || confirmBtn.offsetWidth === 0 || confirmBtn.offsetHeight === 0) {
+        return JSON.stringify({ found: false, reason: 'confirm_button_not_found' });
+      }
+      const rect = confirmBtn.getBoundingClientRect();
+      return JSON.stringify({
+        found: true,
+        x: rect.x + rect.width / 2,
+        y: rect.y + rect.height / 2,
+        width: rect.width,
+        height: rect.height,
+        text: (confirmBtn.textContent || '').replace(/\\s+/g, '').trim()
+      });
+    } catch (err) {
+      return JSON.stringify({ found: false, reason: 'confirm_dialog_probe_error:' + (err && err.message || String(err)) });
+    }
+  })()`;
+}
+
+function buildExchangeConfirmOpenExpression() {
+  return `(() => {
+    try {
+      const tooltips = document.querySelectorAll('.exchange-tooltip');
+      const tooltip = Array.from(tooltips).find((node) => node.offsetWidth > 0 && node.offsetHeight > 0);
+      return JSON.stringify({ ok: true, open: Boolean(tooltip) });
+    } catch (err) {
+      return JSON.stringify({ ok: false, open: true, reason: 'confirm_dialog_state_error:' + (err && err.message || String(err)) });
+    }
+  })()`;
+}
+
+function buildExchangeActionSubmitStateExpression({ actionText }) {
+  const viewText = actionText === '换微信' ? '查看微信' : actionText === '换电话' ? '查看电话' : '';
+  return `(() => {
+    try {
+      const actionText = ${JSON.stringify(actionText || '')};
+      const viewText = ${JSON.stringify(viewText || '')};
+      const normalize = (value) => String(value || '').replace(/\\s+/g, '').trim();
+      const visible = (node) => node && node.offsetWidth > 0 && node.offsetHeight > 0;
+      const roots = [
+        document.querySelector('.chat-operate, .conversation-operate, .chat-input-operate, .conversation-footer, .chat-footer, .chat-conversation'),
+        document
+      ].filter(Boolean);
+      const seen = new Set();
+      const items = [];
+      for (const root of roots) {
+        for (const node of Array.from(root.querySelectorAll('.operate-btn, .operate-icon-item, .operate-item, button, a, span, div'))) {
+          if (seen.has(node) || !visible(node)) continue;
+          seen.add(node);
+          const text = normalize(node.textContent || node.innerText || '');
+          if (text) items.push({ node, text });
+        }
+      }
+      const viewHit = viewText ? items.find((row) => row.text === viewText || row.text.includes(viewText)) : null;
+      if (viewHit) {
+        return JSON.stringify({ ok: true, submitted: true, method: 'view_button', buttonText: viewHit.text });
+      }
+      const pending = items.find((row) => {
+        if (!row.text.includes(actionText)) return false;
+        return /请求中|已请求|已发送|等待|待同意|申请中|交换中|已发起/.test(row.text);
+      });
+      if (pending) {
+        return JSON.stringify({ ok: true, submitted: true, method: 'pending_text', buttonText: pending.text });
+      }
+      const action = items.find((row) => row.text === actionText || row.text.includes(actionText));
+      if (action) {
+        const node = action.node;
+        const disabled = node.disabled || node.getAttribute('aria-disabled') === 'true' || node.classList.contains('disabled');
+        if (disabled) {
+          return JSON.stringify({ ok: true, submitted: true, method: 'disabled_action', buttonText: action.text });
+        }
+        return JSON.stringify({ ok: true, submitted: false, method: 'still_enabled', buttonText: action.text });
+      }
+      return JSON.stringify({ ok: true, submitted: false, method: 'action_state_unknown' });
+    } catch (err) {
+      return JSON.stringify({ ok: false, submitted: false, reason: 'exchange_action_submit_state_error:' + (err && err.message || String(err)) });
+    }
+  })()`;
 }
 
 async function inspectResumeRequestState({
@@ -561,6 +889,7 @@ function buildInspectResumeRequestStateExpression() {
         enabled: !disabled,
         disabled,
         className: btn.className || '',
+        buttonText: normalize(btn.textContent || ''),
         hintText,
         surroundingText
       });

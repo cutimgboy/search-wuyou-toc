@@ -473,7 +473,6 @@ class FollowupLoopService {
         await this.#sleepHumanizedAction({ minMs: 650, maxMs: 1800 });
       }
     } catch (error) {
-      // Non-fatal: proceed with visible list even if unread filter fails
       await this.#recordEvent(runId, {
         eventId: `followup-loop-unread-filter-warn:${runId}`,
         eventType: 'followup_loop_warning',
@@ -481,6 +480,16 @@ class FollowupLoopService {
         message: `unread filter failed: ${error.message}`,
         payload: { error: error.message }
       });
+
+      if (mode === 'inbox_drain') {
+        stats.errors += 1;
+        const failReason = 'unread_filter_failed';
+        await this.#failRun(runId, `${failReason}:${error.message}`, stats, {
+          runner,
+          extraPayload: { reason: failReason, error: error.message }
+        });
+        return { ok: false, stats, reason: failReason };
+      }
     }
 
     // Phase 5: Build stable processing queue from Vue dataSources (full list, not just visible DOM)

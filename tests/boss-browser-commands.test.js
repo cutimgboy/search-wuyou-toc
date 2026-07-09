@@ -34,6 +34,8 @@ const {
   loadMoreRecommendCandidates,
   sendChatMessage,
   sendChatImage,
+  clickRequestResume,
+  clickExchangeAction,
   readOpenThreadMessages,
   inspectResumePreviewMeta,
   downloadResumeAttachment,
@@ -1924,6 +1926,105 @@ test('inspectResumeRequestState reads disabled hint from the request button area
   assert.equal(result.disabled, true);
   assert.equal(result.hintText, '双方回复后可用');
 });
+
+test('clickRequestResume retries the request click when confirm dialog does not open', async () => withImmediateTimers(async () => {
+  const clicks = [];
+  const evaluateResponses = [
+    { found: true, disabled: false },
+    { ok: true, found: true, disabled: false, x: 120, y: 80, width: 80, height: 28 },
+    { found: false, reason: 'confirm_dialog_not_open' },
+    { found: false, reason: 'confirm_dialog_not_open' },
+    { found: false, reason: 'confirm_dialog_not_open' },
+    { found: false, reason: 'confirm_dialog_not_open' },
+    { found: false, reason: 'confirm_dialog_not_open' },
+    { found: false, reason: 'confirm_dialog_not_open' },
+    { found: false, reason: 'confirm_dialog_not_open' },
+    { found: false, reason: 'confirm_dialog_not_open' },
+    { found: false, reason: 'confirm_dialog_not_open' },
+    { found: false, reason: 'confirm_dialog_not_open' },
+    { ok: true, found: true, disabled: false, x: 124, y: 82, width: 80, height: 28 },
+    { found: true, x: 240, y: 180, width: 56, height: 28 },
+    { ok: true, open: false },
+    { ok: true, found: true, enabled: false, disabled: true, buttonText: '求简历', hintText: '请求中', surroundingText: '求简历 请求中' }
+  ];
+  const cdpClient = {
+    evaluate: async () => ({ type: 'string', value: JSON.stringify(evaluateResponses.shift()) }),
+    sendCommand: async () => {},
+    dispatchMouseClick: async (payload) => { clicks.push(payload); }
+  };
+
+  const result = await clickRequestResume({ cdpClient, targetId: 'target-1' });
+
+  assert.equal(result.confirmed, true);
+  assert.equal(result.requested, true);
+  assert.equal(result.attempts, 2);
+  assert.equal(result.confirmAttempts, 1);
+  assert.equal(clicks.length, 3, 'first action click + retry action click + confirm click');
+  assert.equal(evaluateResponses.length, 0);
+}));
+
+test('clickRequestResume returns unconfirmed when confirm closes but request state never changes', async () => withImmediateTimers(async () => {
+  const clicks = [];
+  const evaluateResponses = [
+    { found: true, disabled: false },
+    { ok: true, found: true, disabled: false, x: 120, y: 80, width: 80, height: 28 },
+    { found: true, x: 240, y: 180, width: 56, height: 28 },
+    { ok: true, open: false },
+    { ok: true, found: true, enabled: true, disabled: false, buttonText: '求简历', hintText: '', surroundingText: '求简历' },
+    { ok: true, found: true, enabled: true, disabled: false, buttonText: '求简历', hintText: '', surroundingText: '求简历' },
+    { ok: true, found: true, enabled: true, disabled: false, buttonText: '求简历', hintText: '', surroundingText: '求简历' },
+    { ok: true, found: true, enabled: true, disabled: false, buttonText: '求简历', hintText: '', surroundingText: '求简历' },
+    { ok: true, found: true, enabled: true, disabled: false, buttonText: '求简历', hintText: '', surroundingText: '求简历' },
+    { ok: true, found: true, enabled: true, disabled: false, buttonText: '求简历', hintText: '', surroundingText: '求简历' },
+    { ok: true, found: true, enabled: true, disabled: false, buttonText: '求简历', hintText: '', surroundingText: '求简历' },
+    { ok: true, found: true, enabled: true, disabled: false, buttonText: '求简历', hintText: '', surroundingText: '求简历' }
+  ];
+  const cdpClient = {
+    evaluate: async () => ({ type: 'string', value: JSON.stringify(evaluateResponses.shift()) }),
+    sendCommand: async () => {},
+    dispatchMouseClick: async (payload) => { clicks.push(payload); }
+  };
+
+  const result = await clickRequestResume({ cdpClient, targetId: 'target-1' });
+
+  assert.equal(result.confirmed, false);
+  assert.equal(result.requested, false);
+  assert.equal(result.reason, 'resume_request_submit_unverified');
+  assert.equal(clicks.length, 2, 'action click + confirm click');
+  assert.equal(evaluateResponses.length, 0);
+}));
+
+test('clickExchangeAction retries confirm click until the tooltip closes', async () => withImmediateTimers(async () => {
+  const clicks = [];
+  const evaluateResponses = [
+    { found: true, disabled: false },
+    { ok: true, found: true, disabled: false, x: 120, y: 80, width: 80, height: 28 },
+    { found: true, x: 240, y: 180, width: 56, height: 28 },
+    { ok: true, open: true },
+    { ok: true, open: true },
+    { ok: true, open: true },
+    { ok: true, open: true },
+    { ok: true, open: true },
+    { ok: true, open: true },
+    { found: true, x: 241, y: 181, width: 56, height: 28 },
+    { ok: true, open: false },
+    { ok: true, submitted: true, method: 'pending_text', buttonText: '换微信请求中' }
+  ];
+  const cdpClient = {
+    evaluate: async () => ({ type: 'string', value: JSON.stringify(evaluateResponses.shift()) }),
+    sendCommand: async () => {},
+    dispatchMouseClick: async (payload) => { clicks.push(payload); }
+  };
+
+  const result = await clickExchangeAction({ cdpClient, targetId: 'target-1', actionText: '换微信' });
+
+  assert.equal(result.confirmed, true);
+  assert.equal(result.requested, true);
+  assert.equal(result.confirmAttempts, 2);
+  assert.equal(result.verification.method, 'pending_text');
+  assert.equal(clicks.length, 3, 'action click + first confirm click + retry confirm click');
+  assert.equal(evaluateResponses.length, 0);
+}));
 
 test('inspectRecommendDetail fails when the detail iframe payload is structurally empty', async () => {
   const cdpClient = {

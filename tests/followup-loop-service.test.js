@@ -776,6 +776,48 @@ test('inbox_drain 瞬态 uid_mismatch 后成功时不触发 recovery', async () 
   assert.equal(agentService.events.some((e) => e.eventType === 'followup_thread_open_recovered'), false);
 });
 
+test('inbox_drain 初始未读筛选失败则停止本轮队列', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '张三', dataId: '123-0', index: 0, hasUnread: true, encryptUid: 'uid-zhangsan' }
+    ]
+  });
+  bossCliRunner.selectChatUnreadFilter = async (opts) => {
+    bossCliRunner.calls.push({ command: 'selectChatUnreadFilter', ...opts });
+    throw new Error('boss_chat_filter_area_not_found');
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unit' }]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 1003,
+    jobKey: 'job_face_master',
+    mode: 'inbox_drain',
+    inboxDrainContext: {
+      jobsByEncryptId: new Map(),
+      jobContextByJobKey: new Map()
+    }
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'unread_filter_failed');
+  assert.equal(result.stats.errors, 1);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'inspectFullChatDataSources'), false,
+    '未读筛选失败后不能继续读取 frozen queue');
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'clickChatRow'), false,
+    '未读筛选失败后不能继续点会话');
+  assert.ok(agentService.events.some((e) => e.eventType === 'followup_loop_warning' && /unread filter failed/.test(e.message || '')));
+  assert.ok(agentService.failures.some((f) => /unread_filter_failed:boss_chat_filter_area_not_found/.test(f.message || '')));
+});
+
 test('inbox_drain recovery 后还原未读失败则停止本轮队列', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
