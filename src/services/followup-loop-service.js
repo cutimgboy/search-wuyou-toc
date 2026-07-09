@@ -3816,41 +3816,30 @@ class FollowupLoopService {
       return { accepted: false };
     }
 
-    // 岗位 interactionTypes 不允许换电话/微信时,不要主动同意候选人发起的卡片 ——
-    // 否则 inspectContactExchangeState 立刻翻成 collected=true,#persistExchangedContacts
-    // 就会无视配置把电话/微信落库 + 推 portal。让卡片留在 pending 状态,Step 10 LLM
-    // prompt 里也已经被 missing 框住,不会把"同意"作为聊天文本回。
-    // 兼容:未传 interactionTypes(老调用方)时按"全允许"放行,保留旧行为。
-    const configuredTypes = Array.isArray(interactionTypes) ? interactionTypes : null;
-    if (configuredTypes) {
-      const allowsPhone = configuredTypes.includes('exchange_phone');
-      const allowsWechat = configuredTypes.includes('exchange_wechat');
-      const requestedType = consentState.contactType;
-      // unknown / 缺省:contactType 要等 acceptContactRequestConsent 内部 poll 后才能拿到,
-      // 所以这里看不到真实类型。要保守 —— 只在 phone+wechat 都允许时才接受 unknown 卡,
-      // 否则可能 poll 出来发现是被禁的那种,落库 + 推 portal 就违反 interactionTypes 配置了。
-      // 副作用:只允许一种时 unknown 卡会留 pending;候选人后续走 BOSS UI 明确按钮(换电话/
-      // 换微信)再发一次,contactType 就不是 unknown 了,gate 能正确放行。
-      const isAllowedType =
-        (requestedType === 'phone' && allowsPhone) ||
-        (requestedType === 'wechat' && allowsWechat) ||
-        ((requestedType === 'unknown' || !requestedType) && allowsPhone && allowsWechat);
-      if (!isAllowedType) {
-        await this.#recordEvent(runId, {
-          eventId: `followup-loop-contact-consent-skipped:${runId}:${encryptUid}`,
-          eventType: 'contact_request_consent_skipped',
-          stage: 'followup_loop',
-          message: `skipped contact-exchange consent (${requestedType || 'unknown'}) — not in interactionTypes`,
-          payload: {
-            encryptUid,
-            candidateName,
-            contactType: requestedType || null,
-            source: consentState.source || null,
-            interactionTypes: configuredTypes
-          }
-        });
-        return { accepted: false, skipped: true };
-      }
+    // 被动 consent 策略:简历在 #handleResumeConsentIfNeeded 里无脑接;联系方式里
+    // 手机号也无脑接;微信只有岗位配置了 exchange_wechat 才接。interactionTypes
+    // 仍限制我方主动点击「换电话/换微信」,这里额外兜住候选人主动发起的卡片。
+    const configuredTypes = Array.isArray(interactionTypes) ? interactionTypes : [];
+    const requestedType = consentState.contactType || 'unknown';
+    const allowsWechat = configuredTypes.includes('exchange_wechat');
+    const isAllowedType = requestedType === 'phone'
+      || (requestedType === 'wechat' && allowsWechat)
+      || (requestedType === 'unknown' && allowsWechat);
+    if (!isAllowedType) {
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-contact-consent-skipped:${runId}:${encryptUid}`,
+        eventType: 'contact_request_consent_skipped',
+        stage: 'followup_loop',
+        message: `skipped contact-exchange consent (${requestedType}) — wechat not configured`,
+        payload: {
+          encryptUid,
+          candidateName,
+          contactType: requestedType,
+          source: consentState.source || null,
+          interactionTypes: configuredTypes
+        }
+      });
+      return { accepted: false, skipped: true };
     }
 
     try {
@@ -3879,7 +3868,7 @@ class FollowupLoopService {
           exchangeCollected: Boolean(result?.exchangeCollected)
         }
       });
-      return { accepted: true, contactType: resolvedContactType };
+      return { accepted: true, contactType: resolvedContactType, source: consentState.source || result?.source || null };
     } catch (error) {
       await this.#recordEvent(runId, {
         eventId: `followup-loop-contact-consent-error:${runId}:${encryptUid}`,

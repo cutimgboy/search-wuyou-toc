@@ -3835,6 +3835,117 @@ test('FollowupLoopService persists phone after accepting contact consent when st
   assert.ok(collectedAction, 'should record exchange_phone_collected action after consent accept');
 });
 
+test('FollowupLoopService accepts candidate-initiated phone consent even when only request_resume is configured', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '韩孟桀', dataId: 'consent-phone-request-resume-0', index: 0, hasUnread: true }
+    ],
+    contactConsentStateMap: {
+      'consent-phone-request-resume-0': { ok: true, consentPending: true, contactType: 'phone', source: 'notice_bar' }
+    },
+    contactConsentAcceptResults: {
+      'consent-phone-request-resume-0': { ok: true, accepted: true, source: 'notice_bar', contactType: 'phone', exchangeCollected: true }
+    },
+    contactExchangeStates: {
+      'consent-phone-request-resume-0': {
+        ok: true,
+        phone: { found: true, collected: false, value: '' },
+        wechat: { found: true, collected: false, value: '' }
+      }
+    },
+    exchangedContactValues: {
+      'consent-phone-request-resume-0:phone': { ok: true, value: '15910405317', source: 'popover' }
+    },
+    messageResults: {
+      'consent-phone-request-resume-0': {
+        ok: true,
+        messages: [{ from: '韩孟桀', type: 'text', text: '可以交换联系方式', time: '14:13' }]
+      }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'phone accepted' }]),
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({
+    runId: 608,
+    jobKey: 'test-job',
+    interactionTypes: ['request_resume']
+  });
+  assert.equal(result.ok, true);
+
+  assert.ok(bossCliRunner.calls.some((c) => c.command === 'acceptContactRequestConsent'));
+  assert.ok(bossCliRunner.calls.some((c) => c.command === 'inspectExchangedContactValue' && c.contactType === 'phone'));
+  assert.equal(agentService.contactUpdates.length, 1);
+  assert.equal(agentService.contactUpdates[0].phone, '15910405317');
+
+  const collectedAction = agentService.actions.find((a) => a.actionType === 'exchange_phone_collected');
+  assert.ok(collectedAction, 'should record exchange_phone_collected action for passive phone consent');
+});
+
+test('FollowupLoopService skips candidate-initiated wechat consent when only request_resume is configured', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '先生', dataId: 'consent-wechat-0', index: 0, hasUnread: true }
+    ],
+    contactConsentStateMap: {
+      'consent-wechat-0': { ok: true, consentPending: true, contactType: 'wechat', source: 'notice_bar' }
+    },
+    contactConsentAcceptResults: {
+      'consent-wechat-0': { ok: true, accepted: true, source: 'notice_bar', contactType: 'wechat', exchangeCollected: true }
+    },
+    contactExchangeStates: {
+      'consent-wechat-0': {
+        ok: true,
+        phone: { found: true, collected: false, value: '' },
+        wechat: { found: true, collected: false, value: '' }
+      }
+    },
+    exchangedContactValues: {
+      'consent-wechat-0:wechat': { ok: true, value: 'wx_abc123', source: 'popover' }
+    },
+    messageResults: {
+      'consent-wechat-0': {
+        ok: true,
+        messages: [
+          { from: '先生', type: 'text', text: '方便加个微信吗', time: '15:54' },
+          { from: '先生', type: 'card', text: '我想要和您交换微信，您是否同意 拒绝同意', time: '15:54' }
+        ]
+      }
+    }
+  });
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'wechat not configured' }]),
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({
+    runId: 609,
+    jobKey: 'test-job',
+    interactionTypes: ['request_resume']
+  });
+  assert.equal(result.ok, true);
+
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'acceptContactRequestConsent'), false);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'inspectExchangedContactValue' && c.contactType === 'wechat'), false);
+  assert.equal(agentService.contactUpdates.length, 0);
+
+  const skippedEvent = agentService.events.find((e) => e.eventType === 'contact_request_consent_skipped');
+  assert.ok(skippedEvent, 'should record skipped passive wechat consent');
+  assert.equal(skippedEvent.payload.contactType, 'wechat');
+});
+
 test('FollowupLoopService records no-image skip after actual contact value collection', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
