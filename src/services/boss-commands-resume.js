@@ -57,18 +57,117 @@ async function downloadResumeAttachment({
   urlPrefix,
   timeoutMs = 8_000
 } = {}) {
-  const result = await evaluateJson({
+  let result = await evaluateJson({
     cdpClient,
     targetId,
     urlPrefix,
     expression: buildResumeDownloadExpression({ timeoutMs })
   });
 
+  // 打开预览用的是页内合成 state.button.click();若 BOSS 把预览绑在真实事件上,合成点击会被忽略,
+  // 预览始终不出现 → 简历漏采(历史真实事故)。只对"预览没开/没就绪"这类失败升级:用真实 CDP 鼠标
+  // 点一次附件卡再重跑下载表达式(届时 hasPreview=true,表达式跳过合成点击直接 fetch)。
+  const previewNeverOpened = !result?.ok
+    && (result.reason === 'boss_resume_preview_url_unavailable' || result.reason === 'boss_resume_preview_not_ready');
+  if (previewNeverOpened) {
+    try {
+      const escalated = await openResumePreviewWithRealClick({ cdpClient, targetId, urlPrefix });
+      // clicked=真实点击已补一发;alreadyOpen=预览其实已经开着(尤其 not_ready 一定命中此支,
+      // 因为它的语义就是"iframe 已开、viewer 未就绪")。两种情况都重跑下载表达式:此时 hasPreview=true,
+      // 表达式跳过点击、再给 viewer 一轮就绪时间后直接 fetch。少了 alreadyOpen 这一支,not_ready 的升级等于白做。
+      if (escalated?.clicked || escalated?.alreadyOpen) {
+        result = await evaluateJson({
+          cdpClient,
+          targetId,
+          urlPrefix,
+          expression: buildResumeDownloadExpression({ timeoutMs })
+        });
+      }
+    } catch (_) {
+      // 升级路径失败不改变结论:沿用下面对原始 result 的抛错,不掩盖首因。
+    }
+  }
+
   if (!result?.ok) {
     throw new Error(result?.reason || 'boss_resume_download_unavailable');
   }
 
   return result;
+}
+
+// 定位附件卡的预览按钮(.card-btn)并真实 CDP 点击。选择器与 findPreviewState 完全一致,避免点错。
+// 若预览已开(合成点击其实生效或有竞态),直接不点,防止双击把预览又 toggle 关掉。
+async function openResumePreviewWithRealClick({ cdpClient, targetId, urlPrefix }) {
+  const located = await evaluateJson({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expression: buildLocateResumePreviewButtonExpression()
+  });
+  if (located?.previewOpen) {
+    return { clicked: false, alreadyOpen: true };
+  }
+  if (!located?.ok || !Number.isFinite(located?.x) || !Number.isFinite(located?.y)) {
+    return { clicked: false, reason: located?.reason || 'boss_resume_preview_button_not_located' };
+  }
+
+  await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: located.x, y: located.y });
+  // 等预览真的出现再交回下载表达式,避免它开头又补一次合成点击造成双击。
+  await waitResumePreviewOpen({ cdpClient, targetId, urlPrefix, timeoutMs: 3_000 });
+  return { clicked: true, x: located.x, y: located.y };
+}
+
+async function waitResumePreviewOpen({ cdpClient, targetId, urlPrefix, timeoutMs = 3_000, pollIntervalMs = 150 }) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await checkResumePreviewOpen({ cdpClient, targetId, urlPrefix })) return true;
+    await randomDelayBetween(
+      Math.max(80, Math.round(pollIntervalMs * 0.75)),
+      Math.max(120, Math.round(pollIntervalMs * 1.6))
+    );
+  }
+  return false;
+}
+
+function buildLocateResumePreviewButtonExpression() {
+  return `(() => {
+    try {
+      const normalizeText = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
+      const iframe = document.querySelector('iframe.attachment-box.attachment-iframe, iframe[src*="preview4boss"], iframe[src*="pdf-viewer-b"]');
+      const imagePreview = document.querySelector('.dialog-wrap.active .attachment-view img[src*="/wflow/zpgeek/download/preview4boss"], .resume-common-dialog .attachment-view img[src*="/wflow/zpgeek/download/preview4boss"], .attachment-view img[src*="/wflow/zpgeek/download/preview4boss"]');
+      if (iframe || imagePreview) {
+        return JSON.stringify({ ok: true, previewOpen: true });
+      }
+      const isPreviewableAttachmentCard = (node) => {
+        const text = normalizeText(node?.textContent || '');
+        const className = (node?.className || '').toString();
+        return /点击预览附件简历/.test(text)
+          || /\\.(pdf|docx?|doc|jpe?g|png|webp)\\b/i.test(text)
+          || (/\\bboss-green\\b/.test(className) && Boolean(node?.querySelector?.('.resume-icon, [class*="resume-icon"]')));
+      };
+      const threadPane = document.querySelector('.chat-conversation, .conversation-box, .chat-message-list, .conversation-message');
+      const cards = threadPane
+        ? Array.from(threadPane.querySelectorAll('.message-card-wrap, .message-item .message-card-wrap'))
+        : [];
+      const card = cards.find(isPreviewableAttachmentCard);
+      const button = card ? card.querySelector('.card-btn, .message-card-buttons .card-btn') : null;
+      if (!button) {
+        return JSON.stringify({ ok: false, previewOpen: false, reason: 'boss_resume_preview_button_not_found' });
+      }
+      const rect = button.getBoundingClientRect ? button.getBoundingClientRect() : null;
+      if (!rect || !(rect.width > 0) || !(rect.height > 0)) {
+        return JSON.stringify({ ok: false, previewOpen: false, reason: 'boss_resume_preview_button_not_visible' });
+      }
+      return JSON.stringify({
+        ok: true,
+        previewOpen: false,
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2
+      });
+    } catch (err) {
+      return JSON.stringify({ ok: false, reason: 'boss_locate_resume_preview_button_error:' + (err && err.message || String(err)) });
+    }
+  })()`;
 }
 
 function buildAttachmentStateExpression() {
@@ -933,61 +1032,164 @@ async function waitResumeDetailClosed({ cdpClient, targetId, urlPrefix, timeoutM
   return false;
 }
 
+// 附件预览节点(iframe / 图片)与关闭按钮选择器,三个表达式共用,避免各处漂移。
+const RESUME_PREVIEW_SELECTOR = 'iframe.attachment-box.attachment-iframe, iframe[src*="preview4boss"], iframe[src*="pdf-viewer-b"], .dialog-wrap.active .attachment-view img[src*="/wflow/zpgeek/download/preview4boss"], .resume-common-dialog .attachment-view img[src*="/wflow/zpgeek/download/preview4boss"], .attachment-view img[src*="/wflow/zpgeek/download/preview4boss"]';
+const RESUME_PREVIEW_CLOSE_SELECTOR = '.boss-popup__close, .icon-close, .iboss-close, .close-btn, [ka="dialog_close"], .close';
+
+async function checkResumePreviewOpen({ cdpClient, targetId, urlPrefix }) {
+  try {
+    const result = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: `(() => {
+        try {
+          return JSON.stringify({ open: !!document.querySelector(${JSON.stringify(RESUME_PREVIEW_SELECTOR)}) });
+        } catch (_) { return JSON.stringify({ open: false }); }
+      })()`
+    });
+    return Boolean(result?.open);
+  } catch (_) {
+    // evaluate 偶发失败当作"还开着",让上层继续兜底 —— 宁可多关一次也别漏关,残留预览会挡住下个 thread。
+    return true;
+  }
+}
+
+async function waitResumePreviewClosed({ cdpClient, targetId, urlPrefix, timeoutMs = 1000, pollIntervalMs = 120 }) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!(await checkResumePreviewOpen({ cdpClient, targetId, urlPrefix }))) return true;
+    await randomDelayBetween(
+      Math.max(60, Math.round(pollIntervalMs * 0.75)),
+      Math.max(80, Math.round(pollIntervalMs * 1.85))
+    );
+  }
+  return false;
+}
+
+// 关闭附件简历预览。老实现的病:合成 closeBtn.click() 后【不校验】直接报 closed:true;
+// 且 DOM 移除兜底只在"找不到关闭按钮"分支可达 —— 一旦按钮存在但合成点击被 BOSS 忽略,
+// 预览就留在页面上挡住下一个 thread 的会话行点击 / 标不合适。这里对齐会话行修复的做法:
+// 合成点击 → 校验 → 真实 CDP 鼠标点击 → ESC → 无条件 DOM 移除(所有分支可达),每步都校验预览真的消失。
 async function closeResumeDetail({
   cdpClient,
   targetId,
-  urlPrefix
+  urlPrefix,
+  checkPreviewOpenImpl = checkResumePreviewOpen,
+  waitPreviewClosedImpl = waitResumePreviewClosed
 } = {}) {
-  const result = await evaluateJson({
-    cdpClient,
-    targetId,
-    urlPrefix,
-    expression: buildCloseResumeDetailExpression()
-  });
-
-  if (!result?.ok) {
-    throw new Error(result?.reason || 'boss_close_resume_detail_failed');
+  if (!(await checkPreviewOpenImpl({ cdpClient, targetId, urlPrefix }))) {
+    return { ok: true, closed: true, alreadyClosed: true, method: 'no_preview_open' };
   }
 
-  return result;
+  const waitClosed = (timeoutMs) => waitPreviewClosedImpl({ cdpClient, targetId, urlPrefix, timeoutMs });
+
+  // 第 1 招:合成点击关闭按钮(便宜、常有效),并回传按钮坐标供真实点击兜底复用。
+  let closeCoords = null;
+  try {
+    const syn = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: buildCloseResumeDetailExpression()
+    });
+    if (Number.isFinite(syn?.closeX) && Number.isFinite(syn?.closeY)) {
+      closeCoords = { x: syn.closeX, y: syn.closeY };
+    }
+    if (syn?.clicked && await waitClosed(1000)) {
+      return { ok: true, closed: true, method: syn.method || 'active_dialog_close' };
+    }
+  } catch (_) {
+    // 合成路径异常不致命,继续升级。
+  }
+
+  // 第 2 招:真实 CDP 鼠标点击关闭按钮 —— 合成 click 可能被 BOSS 忽略(会话行修复的同款教训)。
+  if (closeCoords) {
+    try {
+      await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: closeCoords.x, y: closeCoords.y });
+      if (await waitClosed(1000)) {
+        return { ok: true, closed: true, method: 'cdp_mouse_close' };
+      }
+    } catch (_) {
+      // 继续升级到 ESC / 强制移除。
+    }
+  }
+
+  // 第 3 招:ESC 键,不依赖 hit-test 坐标,对坐标失效更稳。
+  try {
+    await cdpClient.dispatchKeyDown({ targetId, urlPrefix, type: 'rawKeyDown', key: 'Escape', code: 'Escape', keyCode: 27 });
+    await cdpClient.dispatchKeyDown({ targetId, urlPrefix, type: 'keyUp', key: 'Escape', code: 'Escape', keyCode: 27 });
+  } catch (_) {
+    // ESC 派发失败不致命。
+  }
+  if (await waitClosed(800)) {
+    return { ok: true, closed: true, method: 'esc' };
+  }
+
+  // 第 4 招:终极兜底 —— 无条件从 DOM 移除预览+遮罩。所有分支都能到这一步,
+  // 保证残留预览不会挡住后续关键点击(即便前面几招的坐标/事件都没生效)。
+  try {
+    await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: buildForceRemoveResumePreviewExpression()
+    });
+  } catch (_) {
+    // 强制移除异常时下面的校验会兜底判定。
+  }
+  if (await waitClosed(500)) {
+    return { ok: true, closed: true, method: 'dom_removal' };
+  }
+
+  // 连强制移除都没能让它消失(页面异常):抛错,让 #closeResumeDetailSafe 记 warning。
+  throw new Error('boss_close_resume_detail_unverified');
 }
 
 function buildCloseResumeDetailExpression() {
   return `(() => {
     try {
-      const iframe = document.querySelector('iframe.attachment-box.attachment-iframe, iframe[src*="preview4boss"], iframe[src*="pdf-viewer-b"]');
-      const imagePreview = document.querySelector('.dialog-wrap.active .attachment-view img[src*="/wflow/zpgeek/download/preview4boss"], .resume-common-dialog .attachment-view img[src*="/wflow/zpgeek/download/preview4boss"], .attachment-view img[src*="/wflow/zpgeek/download/preview4boss"]');
-      const previewNode = iframe || imagePreview;
+      const previewNode = document.querySelector(${JSON.stringify(RESUME_PREVIEW_SELECTOR)});
       if (!previewNode) {
-        return JSON.stringify({ ok: true, closed: false, reason: 'no_preview_open' });
+        return JSON.stringify({ ok: true, previewOpen: false, clicked: false, method: 'no_preview_open' });
       }
-
-      const closeSelector = '.boss-popup__close, .icon-close, .iboss-close, .close-btn, [ka="dialog_close"], .close';
+      const closeSelector = ${JSON.stringify(RESUME_PREVIEW_CLOSE_SELECTOR)};
       const activeDialog = document.querySelector('.dialog-wrap.active');
-      if (activeDialog) {
-        const closeBtn = activeDialog.querySelector(closeSelector);
-        if (closeBtn) {
-          closeBtn.click();
-          return JSON.stringify({ ok: true, closed: true, method: 'active_dialog_close' });
-        }
-      }
-
       const overlay = previewNode.closest('.dialog-wrap, .dialog-container, .dialog-resume-full, .resume-common-dialog');
-      if (overlay) {
-        const closeBtn = overlay.querySelector(closeSelector);
-        if (closeBtn) {
-          closeBtn.click();
-          return JSON.stringify({ ok: true, closed: true, method: 'overlay_close' });
-        }
+      const dialogBtn = activeDialog && activeDialog.querySelector(closeSelector);
+      const closeBtn = dialogBtn || (overlay && overlay.querySelector(closeSelector)) || null;
+      if (!closeBtn) {
+        return JSON.stringify({ ok: true, previewOpen: true, clicked: false, reason: 'close_button_not_found' });
       }
-
-      previewNode.remove();
-      if (overlay) {
-        overlay.remove();
-      }
-      return JSON.stringify({ ok: true, closed: true, method: 'dom_removal' });
+      const rect = closeBtn.getBoundingClientRect ? closeBtn.getBoundingClientRect() : null;
+      closeBtn.click();
+      return JSON.stringify({
+        ok: true,
+        previewOpen: true,
+        clicked: true,
+        method: dialogBtn ? 'active_dialog_close' : 'overlay_close',
+        closeX: rect ? rect.left + rect.width / 2 : null,
+        closeY: rect ? rect.top + rect.height / 2 : null
+      });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_close_resume_detail_error:' + (err && err.message || String(err)) });
+    }
+  })()`;
+}
+
+function buildForceRemoveResumePreviewExpression() {
+  return `(() => {
+    try {
+      const previewNode = document.querySelector(${JSON.stringify(RESUME_PREVIEW_SELECTOR)});
+      if (!previewNode) {
+        return JSON.stringify({ ok: true, removed: false, previewOpen: false });
+      }
+      const overlay = previewNode.closest('.dialog-wrap, .dialog-container, .dialog-resume-full, .resume-common-dialog');
+      previewNode.remove();
+      if (overlay) overlay.remove();
+      return JSON.stringify({ ok: true, removed: true, previewOpen: !!document.querySelector(${JSON.stringify(RESUME_PREVIEW_SELECTOR)}) });
+    } catch (err) {
+      return JSON.stringify({ ok: false, reason: 'boss_force_remove_resume_preview_error:' + (err && err.message || String(err)) });
     }
   })()`;
 }
@@ -1933,7 +2135,9 @@ async function inspectExchangedContactValue({
   }
 
   // Phase 2: fallback — click the 查看 button and read the exchange-tooltip, then close it.
-  const clickResult = await evaluateJson({
+  // 只在页内【定位】按钮坐标,不做合成 target.click():BOSS 可能忽略合成 click 导致 tooltip 不弹、
+  // 漏采已交换的真实联系方式(历史事故)。改用真实 CDP 鼠标点击(与 acceptResumeConsent 同款路径)。
+  const locateResult = await evaluateJson({
     cdpClient,
     targetId,
     urlPrefix,
@@ -1948,16 +2152,18 @@ async function inspectExchangedContactValue({
         ];
         const target = candidates.find((el) => normalize(el.textContent || el.innerText || '') === ${JSON.stringify(viewText)} && el.offsetWidth > 0 && el.offsetHeight > 0);
         if (!target) return JSON.stringify({ ok: false, reason: 'view_button_not_found' });
-        target.click();
-        return JSON.stringify({ ok: true });
+        const rect = target.getBoundingClientRect ? target.getBoundingClientRect() : null;
+        if (!rect || !(rect.width > 0) || !(rect.height > 0)) return JSON.stringify({ ok: false, reason: 'view_button_not_visible' });
+        return JSON.stringify({ ok: true, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
       } catch (err) {
         return JSON.stringify({ ok: false, reason: 'boss_exchanged_value_click_error:' + (err && err.message || String(err)) });
       }
     })()`
   });
-  if (!clickResult?.ok) {
-    return { ok: false, reason: clickResult?.reason || 'view_button_click_failed', value: '' };
+  if (!locateResult?.ok || !Number.isFinite(locateResult?.x) || !Number.isFinite(locateResult?.y)) {
+    return { ok: false, reason: locateResult?.reason || 'view_button_click_failed', value: '' };
   }
+  await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: locateResult.x, y: locateResult.y });
 
   let popoverValue = '';
   for (let i = 0; i < 10; i++) {

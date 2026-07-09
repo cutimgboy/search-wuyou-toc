@@ -4161,6 +4161,75 @@ test('FollowupLoopService records unknown_after_click when image click is unveri
   assert.ok(agentService.events.some((e) => e.eventType === 'followup_image_unknown_after_click'));
 });
 
+test('FollowupLoopService retries (markFailed) a provably-unsent image instead of parking it as terminal unknown', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '孙悟空', dataId: 'img-stuck', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'img-stuck': { ok: true, messages: [{ from: '孙悟空', type: 'text', text: '电话 13800002222', time: '10:25' }] }
+    },
+    contactExchangeStates: {
+      'img-stuck': {
+        ok: true,
+        phone: { found: true, collected: true, value: '13800002222' },
+        wechat: { found: true, collected: false, value: '' }
+      }
+    }
+  });
+  // 图片仍卡在输入框:sendChatImage 明确报 editorStillHasImage,证明这一发确实没成功。
+  bossCliRunner.sendChatImage = async (opts) => {
+    bossCliRunner.calls.push({ command: 'sendChatImage', ...opts });
+    return {
+      ok: true,
+      sent: true,
+      clickedSend: true,
+      verified: false,
+      editorStillHasImage: true,
+      reason: 'image_still_in_editor'
+    };
+  };
+
+  const marks = [];
+  const followupImageService = {
+    async getImageForJobKey() {
+      return { storedPath: 'job/a.png', mimeType: 'image/png', sha256: 'sha-stuck' };
+    },
+    async claimSend() {
+      return { claimed: true, claimToken: 'claim-stuck' };
+    },
+    resolveImagePath() {
+      return '/tmp/followup-stuck.png';
+    },
+    async markUnknownAfterClick() {
+      throw new Error('markUnknownAfterClick must not park a provably-unsent image');
+    },
+    async markSent() {
+      throw new Error('markSent should not be called for an unsent image');
+    },
+    async markFailed(payload) {
+      marks.push({ type: 'failed', payload });
+      return { ok: true };
+    }
+  };
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'already collected' }]),
+    followupImageService,
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 607, jobKey: 'test-job' });
+  assert.equal(result.ok, true);
+  assert.equal(marks.length, 1);
+  assert.equal(marks[0].type, 'failed');
+  assert.equal(marks[0].payload.claimToken, 'claim-stuck');
+  assert.equal(marks[0].payload.lastError, 'image_still_in_editor');
+});
+
 test('FollowupLoopService skips configured image when terminal send row already exists', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [

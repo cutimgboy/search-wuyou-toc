@@ -3412,7 +3412,10 @@ class FollowupLoopService {
         return { status: 'sent', resultPayload: sendResult };
       }
 
-      if (sendResult?.sent || sendResult?.clickedSend) {
+      // editorStillHasImage=图片发送后仍卡在输入框,是「确证没发出」而非「点了但不确定」。
+      // 只有真·不确定(editor 已动、无法从消息流确认收讫)才进终态 unknown_after_click;
+      // 确证没发出的走下方 markFailed 让它可被重新抢单重试,不再永久沉底。
+      if ((sendResult?.sent || sendResult?.clickedSend) && !sendResult?.editorStillHasImage) {
         await this.followupImageService.markUnknownAfterClick({
           jobKey,
           bossEncryptGeekId: encryptUid,

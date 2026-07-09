@@ -1352,9 +1352,16 @@ async function sendChatImage({
 
   await randomDelay(600, 1_200);
 
+  const countOwnImages = (messages) => (Array.isArray(messages) ? messages : []).filter(
+    (message) => message?.from === 'me' && (message?.type === 'image' || message?.messageType === 'image')
+  ).length;
+  const beforeOwnImages = countOwnImages(beforeMessages);
+
   let verified = false;
   let editorCleared = false;
+  let editorStillHasImage = false;
   let afterMessagesCount = null;
+  let afterOwnImages = null;
   for (let attempt = 0; attempt < 10; attempt++) {
     const postCheck = await evaluateJson({
       cdpClient, targetId, urlPrefix,
@@ -1369,11 +1376,16 @@ async function sendChatImage({
       })()`
     });
     editorCleared = postCheck?.ok && postCheck.len === 0 && postCheck.hasImage === false && postCheck.submitActive === false;
+    editorStillHasImage = postCheck?.ok === true && postCheck.hasImage === true;
     try {
       const afterState = await readOpenThreadMessages({ cdpClient, targetId, urlPrefix, limit: 20 });
       const afterMessages = Array.isArray(afterState?.messages) ? afterState.messages : [];
       afterMessagesCount = afterMessages.length;
-      verified = afterMessages.length > beforeMessages.length;
+      afterOwnImages = countOwnImages(afterMessages);
+      // 目标锚定校验(对齐文本路径的 didOpenThreadSendMessage):只认「新增了一条自己发出的图片」。
+      // 老逻辑用 afterMessages.length > beforeMessages.length 裸计数,会被轮询窗口内牛人发来的
+      // 消息误判为发送成功;且 readOpenThreadMessages 此前读不到自己的图片,真发成功也数不到。
+      verified = afterOwnImages > beforeOwnImages;
     } catch (_) {
       // A cleared editor is useful evidence that the click may have submitted,
       // but it is not proof that BOSS accepted an outbound image message.
@@ -1385,11 +1397,18 @@ async function sendChatImage({
     await new Promise((resolve) => setTimeout(resolve, 300));
   }
 
+  // 图片仍卡在输入框 = 铁证没发出去:标出来让服务层走可重试的 markFailed,
+  // 而不是把它扔进永不重抢的终态 unknown_after_click。editor 已清空却读不到自己图片的
+  // 「真·不确定」态仍保持 verified=false 且不置此标志。
+  const provablyNotSent = !verified && editorStillHasImage;
+
   return {
     ok: true,
     sent: true,
     clickedSend: true,
     verified,
+    editorStillHasImage: provablyNotSent,
+    reason: verified ? undefined : (provablyNotSent ? 'image_still_in_editor' : 'clicked_but_unverified'),
     messageType: 'image',
     method: 'clipboard_paste_send',
     evidence: {
@@ -1398,7 +1417,9 @@ async function sendChatImage({
       clickMethod,
       editorCleared,
       beforeMessagesCount: beforeMessages.length,
-      afterMessagesCount
+      afterMessagesCount,
+      beforeOwnImages,
+      afterOwnImages
     }
   };
 }
@@ -1509,6 +1530,13 @@ function buildReadOpenThreadMessagesExpression({ limit }) {
         || closestByClass(node, 'message-card')
         || node
       );
+      // 只取消息气泡里的图片,排除头像 <img> —— 否则每条消息都会被误判成图片。
+      const findMessageImage = (item) => {
+        const scoped = item.querySelector('.text img, .image img, .message-content img, .chat-image img, .item-image img, [class*="image-content"] img, [class*="img-content"] img, [class*="msg-image"] img');
+        if (scoped) return scoped;
+        const imgs = Array.from(item.querySelectorAll('img'));
+        return imgs.find((img) => !(img.closest && img.closest('.avatar, .chat-avatar, .item-avatar, [class*="avatar"]'))) || null;
+      };
       const readTextMessage = (item) => {
         const isSelf = item.classList.contains('item-myself');
         const textSpan = item.querySelector('.text span');
@@ -1521,6 +1549,19 @@ function buildReadOpenThreadMessagesExpression({ limit }) {
         }
         const text = rawText.replace(/(送达|已读|未读)/g, '').replace(/\\s+/g, ' ').trim();
         const parentItem = (item.closest && item.closest('.message-item')) || item;
+        // 图片消息气泡没有文字,老逻辑 text='' 会被下游 length>0 门控丢弃 ——
+        // 导致自己发出的图片永远读不到,发图校验无从确认。识别为 image 类型并给占位文案保留它。
+        if (!text && findMessageImage(item)) {
+          return {
+            from: isSelf ? 'me' : 'other',
+            text: '[图片]',
+            time: readTime(parentItem),
+            type: 'image',
+            messageType: 'image',
+            domKey: readDomKey([item, parentItem]),
+            readStatus: readStatus || undefined
+          };
+        }
         return {
           from: isSelf ? 'me' : 'other',
           text,

@@ -1902,6 +1902,111 @@ test('sendChatImage does not verify from editor-cleared evidence when message re
   assert.equal(result.evidence.editorCleared, true);
 }));
 
+// 按表达式分派的图片发送 mock:区分 clipboard / focus / 读消息 / 点发送 / 编辑器状态 五类 evaluate,
+// 让"点击后编辑器状态"和"点击后消息流"能各自独立脚本化,精确复现真机时序。
+function makeImageSendCdp({ before = [], after = [], editorAfterClick, clicked = true } = {}) {
+  let clickedFlag = false;
+  let msgReadCount = 0;
+  const commands = [];
+  const reply = (obj) => ({ type: 'string', value: JSON.stringify(obj) });
+  return {
+    commands,
+    sendCommand: async (payload) => { commands.push(payload); return {}; },
+    evaluate: async ({ expression }) => {
+      if (expression.includes('navigator.clipboard')) return reply({ ok: true, bytes: 12, mimeType: 'image/png' });
+      if (expression.includes('editor.focus()')) return reply({ ok: true });
+      if (expression.includes('chat-message-list')) {
+        msgReadCount += 1;
+        return reply({ ok: true, messages: msgReadCount === 1 ? before : after });
+      }
+      if (expression.includes('btn.click()')) {
+        clickedFlag = true;
+        return reply({ clicked });
+      }
+      if (expression.includes('submitActive')) {
+        // 点击前的 pasteReady 探测必须回 hasImage=true 才能继续走到发送;点击后回场景态。
+        if (!clickedFlag) return reply({ ok: true, hasImage: true, submitActive: true, submitVisible: true });
+        return reply(editorAfterClick);
+      }
+      return reply({ ok: true });
+    }
+  };
+}
+
+test('sendChatImage no longer false-positives when an inbound message lands during the verify window', async () => withImmediateTimers(async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'search-boss-browser-image-'));
+  const imagePath = path.join(dir, 'followup.png');
+  await fs.writeFile(imagePath, Buffer.from('89504e470d0a1a0a', 'hex'));
+
+  // 老逻辑用 afterMessages.length > beforeMessages.length 裸计数:牛人在轮询窗口里发来一条,
+  // 计数从 1 涨到 2 就误判"已发出"。新逻辑只认"新增一条自己发出的图片"。
+  const cdpClient = makeImageSendCdp({
+    before: [{ from: 'other', text: '您好', type: 'text' }],
+    after: [
+      { from: 'other', text: '您好', type: 'text' },
+      { from: 'other', text: '在吗', type: 'text' } // 并发进来的入站消息,不是我发的图片
+    ],
+    editorAfterClick: { ok: true, len: 0, hasImage: false, submitActive: false } // editor 已清空 = 真·不确定
+  });
+
+  const result = await sendChatImage({ cdpClient, targetId: 'target-1', imagePath, mimeType: 'image/png' });
+
+  assert.equal(result.verified, false, 'inbound peer message must NOT count as a verified image send');
+  assert.equal(result.editorStillHasImage, false, 'editor cleared → ambiguous, not provably-unsent');
+  assert.equal(result.reason, 'clicked_but_unverified');
+}));
+
+test('sendChatImage reports editorStillHasImage so a stuck send becomes retryable, not terminal', async () => withImmediateTimers(async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'search-boss-browser-image-'));
+  const imagePath = path.join(dir, 'followup.png');
+  await fs.writeFile(imagePath, Buffer.from('89504e470d0a1a0a', 'hex'));
+
+  // 合成点击被 BOSS 忽略:图片仍卡在输入框(hasImage:true),没有任何 own image 出现。
+  const cdpClient = makeImageSendCdp({
+    before: [{ from: 'other', text: '您好', type: 'text' }],
+    after: [{ from: 'other', text: '您好', type: 'text' }],
+    editorAfterClick: { ok: true, len: 0, hasImage: true, submitActive: true }
+  });
+
+  const result = await sendChatImage({ cdpClient, targetId: 'target-1', imagePath, mimeType: 'image/png' });
+
+  assert.equal(result.verified, false);
+  assert.equal(result.editorStillHasImage, true, 'image provably still in composer → send did not happen');
+  assert.equal(result.reason, 'image_still_in_editor');
+}));
+
+test('readOpenThreadMessages surfaces an own image message so image sends can be verified', async () => {
+  const ownImage = createFakeNode({
+    className: 'item-myself',
+    querySelectorAllMap: { img: [createFakeNode({ tagName: 'IMG' })] }
+  });
+  const other = createFakeNode({
+    className: 'item-friend',
+    querySelectorMap: { '.text span': createFakeNode({ textContent: '你好' }) }
+  });
+  const threadPane = createFakeNode({
+    className: 'chat-conversation',
+    querySelectorAllMap: {
+      '.item-myself, .item-friend, .message-card-wrap, .message-card': [other, ownImage]
+    }
+  });
+  const document = {
+    querySelector(selector) {
+      if (selector.includes('.chat-conversation')) return threadPane;
+      return null;
+    }
+  };
+  const cdpClient = createAsyncVmCdpClient({ document });
+
+  const result = await readOpenThreadMessages({ cdpClient, targetId: 'target-1', limit: 10 });
+
+  assert.equal(result.ok, true);
+  const own = result.messages.find((m) => m.from === 'me');
+  assert.ok(own, 'own image message must not be dropped by the text-length gate');
+  assert.equal(own.type, 'image');
+  assert.equal(own.messageType, 'image');
+});
+
 test('inspectResumeRequestState reads disabled hint from the request button area', async () => {
   const cdpClient = {
     evaluate: async () => ({
@@ -2712,6 +2817,29 @@ test('inspectExchangedContactValue rejects unknown contact type', async () => {
   }, /boss_exchanged_contact_value_invalid_type/);
 });
 
+test('inspectExchangedContactValue opens the 查看电话 tooltip with a real CDP click, not a synthetic one', async () => withImmediateTimers(async () => {
+  // Phase 1 扫描无值 → 进 Phase 2:定位按钮坐标(不页内合成点击)→ 真实 CDP 鼠标点击 → 读 tooltip 真值。
+  const calls = { mouse: [] };
+  const reply = (obj) => ({ type: 'string', value: JSON.stringify(obj) });
+  const cdpClient = {
+    evaluate: async ({ expression }) => {
+      if (expression.includes('boss_exchanged_value_scan_error')) return reply({ ok: true, value: '', source: 'none' });
+      if (expression.includes('boss_exchanged_value_click_error')) return reply({ ok: true, x: 400, y: 300 });
+      if (expression.includes('boss_exchanged_value_popover_error')) return reply({ ok: true, value: '13800001234' });
+      return reply({ ok: true }); // 关闭 tooltip
+    },
+    dispatchMouseClick: async (payload) => { calls.mouse.push(payload); }
+  };
+
+  const result = await inspectExchangedContactValue({ cdpClient, targetId: 'target-1', contactType: 'phone' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.value, '13800001234');
+  assert.equal(result.source, 'popover');
+  assert.equal(calls.mouse.length, 1, 'tooltip must be opened by a real CDP mouse click');
+  assert.deepEqual({ x: calls.mouse[0].x, y: calls.mouse[0].y }, { x: 400, y: 300 });
+}));
+
 test('inspectResumePreviewMeta returns preview identifiers from live runtime state', async () => {
   const calls = [];
   const cdpClient = {
@@ -2933,52 +3061,147 @@ test('downloadResumeAttachment fails when preview viewer never becomes ready', a
   );
 });
 
-test('closeResumeDetail closes resume preview iframe via evaluate', async () => {
-  const calls = [];
+test('downloadResumeAttachment escalates to a real CDP click when the synthetic preview click no-ops', async () => withImmediateTimers(async () => {
+  // 合成 button.click() 不生效(previewOpen 一直 false)→ 首次下载表达式报 url_unavailable;
+  // 升级路径定位 .card-btn 坐标、真实 CDP 点击(把 previewOpen 置真)、重跑后成功取到简历。
+  let previewOpen = false;
+  const calls = { mouse: [], download: 0 };
+  const reply = (obj) => ({ type: 'string', value: JSON.stringify(obj) });
   const cdpClient = {
-    evaluate: async (payload) => {
-      calls.push(payload);
-      return {
-        type: 'string',
-        value: JSON.stringify({
-          ok: true,
-          closed: true,
-          method: 'close_button'
-        })
-      };
-    }
+    evaluate: async ({ expression }) => {
+      if (expression.includes('boss_resume_download_error')) {
+        calls.download += 1;
+        return reply(previewOpen
+          ? { ok: true, fileName: 'r.pdf', mimeType: 'application/pdf', fileSize: 3, sourceUrl: 'u', base64: 'QUJD' }
+          : { ok: false, reason: 'boss_resume_preview_url_unavailable' });
+      }
+      if (expression.includes('boss_locate_resume_preview_button_error')) {
+        return reply(previewOpen
+          ? { ok: true, previewOpen: true }
+          : { ok: true, previewOpen: false, x: 320, y: 240 });
+      }
+      return reply({ open: previewOpen }); // checkResumePreviewOpen 探测
+    },
+    dispatchMouseClick: async (payload) => { calls.mouse.push(payload); previewOpen = true; }
   };
 
-  const result = await closeResumeDetail({
-    cdpClient,
-    targetId: 'target-1'
-  });
+  const result = await downloadResumeAttachment({ cdpClient, targetId: 'target-1', timeoutMs: 1_000 });
 
   assert.equal(result.ok, true);
+  assert.equal(result.base64, 'QUJD');
+  assert.equal(calls.mouse.length, 1, 'must fire a real CDP mouse click to open the preview');
+  assert.deepEqual({ x: calls.mouse[0].x, y: calls.mouse[0].y }, { x: 320, y: 240 });
+  assert.equal(calls.download, 2, 'retries the download expression after the real click opened the preview');
+}));
+
+test('downloadResumeAttachment does not escalate (no extra click) when preview truly cannot open', async () => withImmediateTimers(async () => {
+  // 首次失败,但定位发现附件按钮压根不存在 → 不做真实点击,原样抛出首因,不掩盖。
+  const calls = { mouse: [] };
+  const reply = (obj) => ({ type: 'string', value: JSON.stringify(obj) });
+  const cdpClient = {
+    evaluate: async ({ expression }) => {
+      if (expression.includes('boss_resume_download_error')) {
+        return reply({ ok: false, reason: 'boss_resume_preview_url_unavailable' });
+      }
+      if (expression.includes('boss_locate_resume_preview_button_error')) {
+        return reply({ ok: false, previewOpen: false, reason: 'boss_resume_preview_button_not_found' });
+      }
+      return reply({ open: false });
+    },
+    dispatchMouseClick: async (payload) => { calls.mouse.push(payload); }
+  };
+
+  await assert.rejects(
+    () => downloadResumeAttachment({ cdpClient, targetId: 'target-1', timeoutMs: 1_000 }),
+    /boss_resume_preview_url_unavailable/
+  );
+  assert.equal(calls.mouse.length, 0, 'no real click when there is nothing to open');
+}));
+
+test('downloadResumeAttachment retries the download when the fallback finds the preview already open', async () => withImmediateTimers(async () => {
+  // not_ready 的语义=iframe 已开、viewer 未就绪:升级时定位会看到 previewOpen:true(alreadyOpen),
+  // 不需真实点击,但必须重跑下载表达式再给 viewer 一轮就绪时间,否则升级白做、简历漏采。
+  let downloadCalls = 0;
+  const calls = { mouse: [] };
+  const reply = (obj) => ({ type: 'string', value: JSON.stringify(obj) });
+  const cdpClient = {
+    evaluate: async ({ expression }) => {
+      if (expression.includes('boss_resume_download_error')) {
+        downloadCalls += 1;
+        return reply(downloadCalls === 1
+          ? { ok: false, reason: 'boss_resume_preview_not_ready' }
+          : { ok: true, fileName: 'r.pdf', mimeType: 'application/pdf', fileSize: 3, sourceUrl: 'u', base64: 'QUJD' });
+      }
+      if (expression.includes('boss_locate_resume_preview_button_error')) {
+        return reply({ ok: true, previewOpen: true }); // 预览其实已经开着
+      }
+      return reply({ open: true });
+    },
+    dispatchMouseClick: async (payload) => { calls.mouse.push(payload); }
+  };
+
+  const result = await downloadResumeAttachment({ cdpClient, targetId: 'target-1', timeoutMs: 1_000 });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.base64, 'QUJD');
+  assert.equal(calls.mouse.length, 0, 'no real click needed when the preview is already open');
+  assert.equal(downloadCalls, 2, 'must retry the download once the preview is confirmed open');
+}));
+
+// 校验态可注入,避免真实墙钟轮询;每次 wait 调用回一个脚本化布尔,精确模拟"点后是否真的关掉"。
+function makeCloseResumeCdp(evalResponses = []) {
+  const calls = { evaluate: [], mouse: [], keys: [] };
+  const queue = [...evalResponses];
+  const cdpClient = {
+    evaluate: async (payload) => {
+      calls.evaluate.push(payload);
+      const next = queue.length ? queue.shift() : { ok: true };
+      return { type: 'string', value: JSON.stringify(next) };
+    },
+    dispatchMouseClick: async (payload) => { calls.mouse.push(payload); },
+    dispatchKeyDown: async (payload) => { calls.keys.push(payload); }
+  };
+  return { cdpClient, calls };
+}
+
+function scriptedWaitClosed(sequence) {
+  let i = 0;
+  return async () => {
+    const value = sequence[Math.min(i, sequence.length - 1)];
+    i += 1;
+    return value;
+  };
+}
+
+test('closeResumeDetail returns early without touching the page when no preview is open', async () => {
+  const { cdpClient, calls } = makeCloseResumeCdp();
+  const result = await closeResumeDetail({
+    cdpClient,
+    targetId: 'target-1',
+    checkPreviewOpenImpl: async () => false
+  });
+  assert.equal(result.ok, true);
   assert.equal(result.closed, true);
-  assert.equal(calls.length, 1);
-  assert.match(calls[0].expression, /attachment-iframe|preview4boss|dialog-wrap/);
+  assert.equal(result.alreadyClosed, true);
+  assert.equal(result.method, 'no_preview_open');
+  assert.equal(calls.evaluate.length, 0, 'must not click anything when nothing is open');
 });
 
-test('closeResumeDetail closes image attachment preview dialog', async () => {
-  let closed = false;
+test('closeResumeDetail verifies the synthetic close actually dismissed the preview', async () => {
+  // 真实表达式跑在假 DOM 上:定位关闭按钮、点击、回传坐标;wait 注入为"已关闭"。
+  let clicked = false;
   const closeBtn = {
     className: 'close-btn',
-    click() { closed = true; }
+    click() { clicked = true; },
+    getBoundingClientRect() { return { left: 600, top: 80, width: 20, height: 20 }; }
   };
   const activeDialog = {
     className: 'dialog-wrap active',
-    querySelector(selector) {
-      return selector.includes('.close-btn') ? closeBtn : null;
-    }
+    querySelector(selector) { return selector.includes('.close-btn') ? closeBtn : null; }
   };
-  const imagePreview = {
-    closest() { return activeDialog; },
-    remove() {}
-  };
+  const imagePreview = { closest() { return activeDialog; }, remove() {} };
   const document = {
     querySelector(selector) {
-      if (selector === 'iframe.attachment-box.attachment-iframe, iframe[src*="preview4boss"], iframe[src*="pdf-viewer-b"]') return null;
       if (selector.includes('.attachment-view img')) return imagePreview;
       if (selector === '.dialog-wrap.active') return activeDialog;
       return null;
@@ -2988,13 +3211,76 @@ test('closeResumeDetail closes image attachment preview dialog', async () => {
 
   const result = await closeResumeDetail({
     cdpClient,
-    targetId: 'target-1'
+    targetId: 'target-1',
+    checkPreviewOpenImpl: async () => true,
+    waitPreviewClosedImpl: async () => true
   });
 
   assert.equal(result.ok, true);
   assert.equal(result.closed, true);
   assert.equal(result.method, 'active_dialog_close');
-  assert.equal(closed, true);
+  assert.equal(clicked, true);
+});
+
+test('closeResumeDetail escalates to a real CDP mouse click when the synthetic click no-ops', async () => {
+  const { cdpClient, calls } = makeCloseResumeCdp([
+    // buildCloseResumeDetailExpression: 点了合成按钮,回传坐标
+    { ok: true, previewOpen: true, clicked: true, method: 'active_dialog_close', closeX: 640, closeY: 88 }
+  ]);
+
+  const result = await closeResumeDetail({
+    cdpClient,
+    targetId: 'target-1',
+    checkPreviewOpenImpl: async () => true,
+    // 合成点击后仍开着(false),真实鼠标点击后关掉(true)
+    waitPreviewClosedImpl: scriptedWaitClosed([false, true])
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.closed, true);
+  assert.equal(result.method, 'cdp_mouse_close');
+  assert.equal(calls.mouse.length, 1, 'must fire a real CDP mouse click as fallback');
+  assert.equal(calls.mouse[0].x, 640);
+  assert.equal(calls.mouse[0].y, 88);
+});
+
+test('closeResumeDetail force-removes the preview as a last resort so it never blocks the next thread', async () => {
+  const { cdpClient, calls } = makeCloseResumeCdp([
+    { ok: true, previewOpen: true, clicked: true, method: 'active_dialog_close', closeX: 5, closeY: 5 },
+    { ok: true, removed: true, previewOpen: false } // buildForceRemoveResumePreviewExpression
+  ]);
+
+  const result = await closeResumeDetail({
+    cdpClient,
+    targetId: 'target-1',
+    checkPreviewOpenImpl: async () => true,
+    // 合成、真实鼠标、ESC 全失败,只有强制移除后才关掉
+    waitPreviewClosedImpl: scriptedWaitClosed([false, false, false, true])
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.closed, true);
+  assert.equal(result.method, 'dom_removal');
+  assert.equal(calls.mouse.length, 1, 'tried real mouse click before nuking the node');
+  assert.equal(calls.keys.length, 2, 'tried ESC (down+up) before nuking the node');
+  assert.equal(calls.evaluate.length, 2, 'ran the synthetic-close then the force-remove expression');
+});
+
+test('closeResumeDetail throws when even force removal cannot clear the preview', async () => {
+  const { cdpClient } = makeCloseResumeCdp([
+    { ok: true, previewOpen: true, clicked: false, reason: 'close_button_not_found' },
+    { ok: false, reason: 'boss_force_remove_resume_preview_error:boom' }
+  ]);
+
+  await assert.rejects(
+    closeResumeDetail({
+      cdpClient,
+      targetId: 'target-1',
+      checkPreviewOpenImpl: async () => true,
+      waitPreviewClosedImpl: async () => false
+    }),
+    /boss_close_resume_detail_unverified/
+  );
 });
 
 test('dismissBlockingOverlays closes only whitelisted non-business BOSS overlays', async () => {
