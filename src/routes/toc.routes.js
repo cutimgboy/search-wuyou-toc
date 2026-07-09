@@ -587,10 +587,10 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
       if (!services.accountSafety?.recoverHardGate) {
         return res.status(501).json({ error: 'account_safety_not_configured' });
       }
-      if (req.body?.confirmation !== '恢复自动化' || req.body?.acknowledged !== true) {
+      if (req.body?.acknowledged !== true) {
         return res.status(400).json({
           error: 'recovery_confirmation_required',
-          message: '恢复自动化需要输入确认文本并勾选已人工确认。'
+          message: '恢复自动化需要点击确认恢复。'
         });
       }
       const bossAccountId = await resolveBossAccountForHr(req);

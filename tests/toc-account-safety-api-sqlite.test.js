@@ -63,12 +63,12 @@ test('TOC account safety API opens a manual hard gate, blocks automation, and re
 
     await request(app)
       .post('/api/toc/account-safety/recover')
-      .send({ confirmation: 'wrong', acknowledged: true })
+      .send({ acknowledged: false })
       .expect(400);
 
     const recovered = await request(app)
       .post('/api/toc/account-safety/recover')
-      .send({ confirmation: '恢复自动化', acknowledged: true })
+      .send({ acknowledged: true })
       .expect(200);
     assert.equal(recovered.body.accountSafety.status, 'normal');
     assert.equal(recovered.body.accountSafety.automationEligible, true);

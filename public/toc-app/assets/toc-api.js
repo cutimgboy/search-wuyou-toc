@@ -2129,7 +2129,6 @@
     return new Promise((resolve) => {
       const old = $('#hardGateRecoveryModal');
       if (old) old.remove();
-      const confirmationText = '恢复自动化';
       const overlay = document.createElement('div');
       overlay.className = 'modal-overlay';
       overlay.id = 'hardGateRecoveryModal';
@@ -2141,33 +2140,17 @@
         </div>
         <div class="modal-body">
           <div class="banner banner-warn" role="status" style="margin-bottom:var(--space-4)"><div class="banner-body"><div class="banner-title">需要人工确认</div><span class="text-sm text-2">${html(hint || '请先在 Chrome 中确认 BOSS 页面没有登录、安全验证或遮罩异常。')}</span></div></div>
-          <div class="field">
-            <label for="hardGateRecoveryInput">输入确认文本</label>
-            <input class="input" id="hardGateRecoveryInput" data-recovery-confirmation-input autocomplete="off" placeholder="恢复自动化" />
-            <div class="field-hint">请输入“恢复自动化”后才会继续。</div>
-            <div class="field-error" data-recovery-error hidden>请输入完整的“恢复自动化”。</div>
-          </div>
+          <p class="text-sm text-2">点击「确认恢复」表示你已确认 BOSS 页面可以继续自动化。</p>
         </div>
         <div class="modal-foot">
           <button class="btn btn-ghost" type="button" data-recovery-cancel>取消</button>
-          <button class="btn btn-primary" type="button" data-recovery-confirm disabled>确认恢复</button>
+          <button class="btn btn-primary" type="button" data-recovery-confirm>确认恢复</button>
         </div>
       </div>`;
       const lastFocused = document.activeElement;
       document.body.appendChild(overlay);
 
-      const input = overlay.querySelector('[data-recovery-confirmation-input]');
       const confirmBtn = overlay.querySelector('[data-recovery-confirm]');
-      const error = overlay.querySelector('[data-recovery-error]');
-
-      function update() {
-        const ok = input.value.trim() === confirmationText;
-        confirmBtn.disabled = !ok;
-        if (ok) {
-          input.removeAttribute('aria-invalid');
-          error.hidden = true;
-        }
-      }
 
       function close(value) {
         document.removeEventListener('keydown', onKey, true);
@@ -2177,55 +2160,41 @@
       }
 
       function confirm() {
-        if (input.value.trim() !== confirmationText) {
-          input.setAttribute('aria-invalid', 'true');
-          error.hidden = false;
-          input.focus();
-          return;
-        }
-        close(confirmationText);
+        close(true);
       }
 
       function onKey(event) {
         if (!document.body.contains(overlay)) return;
         if (event.key === 'Escape') {
           event.preventDefault();
-          close(null);
-          return;
-        }
-        if (event.key === 'Enter' && (event.target === input || event.target?.closest?.('#hardGateRecoveryModal'))) {
-          event.preventDefault();
-          confirm();
+          close(false);
         }
       }
 
       overlay.addEventListener('click', (event) => {
         event.stopPropagation();
         if (event.target === overlay || event.target.closest('[data-recovery-cancel]')) {
-          close(null);
+          close(false);
           return;
         }
         if (event.target.closest('[data-recovery-confirm]')) confirm();
       });
-      input.addEventListener('input', update);
       document.addEventListener('keydown', onKey, true);
-      update();
-      setTimeout(() => input.focus(), 0);
+      setTimeout(() => confirmBtn?.focus(), 0);
     });
   }
 
   async function recoverAccountSafetyFromHomeToggle() {
     const safety = getCurrentHomeAccountSafety();
     const hint = safety?.recentEvidence?.recoveryHint || safety?.message || '请先在 Chrome 中确认 BOSS 页面没有登录、安全验证或遮罩异常。';
-    const confirmation = await promptHardGateRecoveryConfirmation({ hint });
-    if (confirmation !== '恢复自动化') {
-      homeToast('未输入确认文本，已取消恢复自动化', 'off');
+    const confirmed = await promptHardGateRecoveryConfirmation({ hint });
+    if (!confirmed) {
+      homeToast('已取消恢复自动化', 'off');
       return null;
     }
     await api('/api/toc/account-safety/recover', {
       method: 'POST',
       body: JSON.stringify({
-        confirmation,
         acknowledged: true,
         diagnostics: {
           source: 'home_auto_run_toggle',
@@ -2326,7 +2295,7 @@
       if (reason === 'boss_hard_risk_gate') {
         const autoRun = $('#autoRun');
         if (autoRun) autoRun.focus();
-        homeToast('确认 BOSS 页面正常后，打开“自动寻源”开关并输入确认文本即可恢复', 'on');
+        homeToast('确认 BOSS 页面正常后，打开“自动寻源”开关并点击确认恢复即可恢复', 'on');
         return;
       }
       if (reason === 'boss_login_required' || reason === 'boss_identity_changed') {

@@ -1126,7 +1126,9 @@ test('TOC home auto-run switch uses runtime-state API with direct binding (workb
   assert.ok(toggleSection.includes('home-toggle'));
   assert.ok(toggleSection.includes('isHardGateRecoveryAttention'));
   assert.ok(toggleSection.includes('function promptHardGateRecoveryConfirmation'));
-  assert.ok(toggleSection.includes('data-recovery-confirmation-input'));
+  assert.ok(toggleSection.includes('点击「确认恢复」表示你已确认'));
+  assert.ok(toggleSection.includes('data-recovery-confirm>确认恢复'));
+  assert.doesNotMatch(toggleSection, /data-recovery-confirmation-input|输入确认文本|请输入完整/);
   assert.doesNotMatch(toggleSection, /window\.(confirm|prompt)/);
   // 乐观切换 + 失败回滚 + 成功后立即回拍服务端权威五态
   assert.ok(toggleSection.includes('autoRun.checked = !desiredRunning'));
