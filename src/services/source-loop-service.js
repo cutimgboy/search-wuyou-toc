@@ -1639,7 +1639,8 @@ class SourceLoopService {
         bossEncryptGeekId,
         candidateName,
         runner,
-        bossAccountId
+        bossAccountId,
+        candidate
       });
 
       if (greetResult.quotaExhausted) {
@@ -2191,7 +2192,12 @@ class SourceLoopService {
     if (ms > 0) await this.sleep(ms);
   }
 
-  async #greetInOpenPopup({ runId, jobKey, bossEncryptGeekId, candidateName, runner, bossAccountId = null }) {
+  #isRecommendDetailClosedError(error) {
+    const message = String(error?.message || error || '');
+    return /boss_recommend_detail_not_open|boss_recommend_detail_closed|boss_recommend_greet_button_not_found/i.test(message);
+  }
+
+  async #greetInOpenPopup({ runId, jobKey, bossEncryptGeekId, candidateName, runner, bossAccountId = null, candidate = null }) {
     const preGreetAuthInfo = await this.#inspectAuthBlockInfo({
       runId,
       runner,
@@ -2218,7 +2224,61 @@ class SourceLoopService {
     let greetPreClickText = '';
     let greetResultText = '';
     try {
-      const greetResult = await runner.clickRecommendGreet({ runId });
+      let greetResult;
+      try {
+        greetResult = await runner.clickRecommendGreet({ runId });
+      } catch (error) {
+        if (!candidate || !this.#isRecommendDetailClosedError(error)) throw error;
+
+        const reopenResult = await this.#openCandidateDetail({
+          runId,
+          bossEncryptGeekId,
+          candidateName,
+          candidate,
+          runner
+        });
+        if (reopenResult?.authBlocked) {
+          return {
+            greeted: false,
+            alreadyChatting: false,
+            quotaExhausted: false,
+            riskBlocked: true,
+            reason: reopenResult.reason || 'boss_risk_verify_blocked',
+            resultText: reopenResult.authMessage || reopenResult.reason || ''
+          };
+        }
+        if (reopenResult?.quotaExhausted) {
+          return {
+            greeted: false,
+            alreadyChatting: false,
+            quotaExhausted: true,
+            reason: reopenResult.reason || 'boss_chat_quota_exhausted',
+            resultText: reopenResult.quotaMessage || reopenResult.reason || ''
+          };
+        }
+        if (reopenResult?.automationUncertain || isAutomationUncertainReason(reopenResult?.reason)) {
+          return {
+            greeted: false,
+            alreadyChatting: false,
+            quotaExhausted: false,
+            automationUncertain: true,
+            reason: normalizeAutomationUncertainReason(reopenResult.reason) || 'source_automation_uncertain',
+            resultText: '',
+            diagnostic: reopenResult.diagnostic || null,
+            uncertainPhase: reopenResult.uncertainPhase || 'reopen_detail_before_greet'
+          };
+        }
+        if (!reopenResult?.ok) throw error;
+
+        await this.#recordEvent(runId, {
+          eventId: `source-loop-greet-detail-reopened:${runId}:${bossEncryptGeekId}`,
+          eventType: 'source_loop_warning',
+          stage: 'source_loop',
+          message: `detail closed before greet, reopened: ${candidateName}`,
+          payload: { bossEncryptGeekId, candidateName, initialReason: error.message || 'boss_recommend_detail_not_open' }
+        });
+        greetResult = await runner.clickRecommendGreet({ runId });
+      }
       greetPreClickText = greetResult?.preClickText || '';
       greetResultText = greetResult?.resultText || '';
       if (greetResult?.riskBlocked) {

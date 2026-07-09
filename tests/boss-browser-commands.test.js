@@ -48,6 +48,7 @@ const {
   buildResumeDetailScrollPlan,
   buildDismissBlockingOverlaysExpression
 } = require('../src/services/boss-browser-commands');
+const { buildRecommendPopupCloseTargetExpression } = require('../src/services/boss-commands-page');
 
 async function withImmediateTimers(fn) {
   const originalSetTimeout = global.setTimeout;
@@ -3461,6 +3462,16 @@ function fastCloseOptions(fixture) {
     waitResumeDetailClosedImpl: async () => !fixture.isOpen()
   };
 }
+
+test('buildRecommendPopupCloseTargetExpression supports inline recommend detail and similar-section close buttons', () => {
+  const expression = buildRecommendPopupCloseTargetExpression();
+  assert.match(expression, /resume-detail-wrap/);
+  assert.match(expression, /similar-candidate/);
+  assert.match(expression, /icon-close/);
+  assert.match(expression, /iboss-close/);
+  assert.match(expression, /\[class\*="close"\]/);
+  assert.match(expression, /isNearRecommendDetail/);
+});
 
 test('closeRecommendPopup short-circuits when detail is already closed', async () => {
   const cdpClient = {

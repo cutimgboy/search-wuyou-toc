@@ -112,7 +112,10 @@ function createMockBossCliRunner({
     },
     async clickRecommendGreet(opts) {
       calls.push({ command: 'clickRecommendGreet', ...opts });
-      return greetResults[greetIndex++] || { ok: true, greeted: true, alreadyChatting: false };
+      const result = greetResults[greetIndex++] || { ok: true, greeted: true, alreadyChatting: false };
+      if (result instanceof Error) throw result;
+      if (typeof result === 'function') return result({ opts, callIndex: greetIndex - 1 });
+      return result;
     },
     async closeRecommendPopup(opts) {
       calls.push({ command: 'closeRecommendPopup', ...opts });
@@ -809,6 +812,37 @@ test('SourceLoopService records a successful greet then fail-safes on popup_clos
   assert.equal(llmEvaluator.calls.length, 1, 'popup close failure must stop before the next candidate');
   assert.equal(gates.length, 1);
   assert.equal(gates[0].diagnostics.suspiciousReason, 'boss_recommend_popup_close_not_found');
+});
+
+test('SourceLoopService reopens recommend detail when BOSS closes it before greet click', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-reopen-1', name: '详情漂移候选人' }]),
+    greetResults: [
+      new Error('boss_recommend_detail_not_open'),
+      { ok: true, greeted: true, alreadyChatting: false, evidence: 'button_flip', resultText: '继续沟通', preClickText: '打招呼' }
+    ]
+  });
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]);
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0,
+    sleep: async () => {}
+  });
+
+  const result = await service.run({ runId: 107, jobKey: '测试岗位_reopen_detail', bossAccountId: 1 });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.greeted, 1);
+  assert.equal(agentService.actions.length, 1);
+  assert.equal(agentService.stops.length, 0);
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'clickRecommendGreet').length, 2);
+  assert.ok(bossCliRunner.calls.filter((c) => c.command === 'clickAtCoords').length >= 2, 'detail should be reopened before retrying greet');
+  assert.ok(agentService.events.some((event) => event.eventType === 'source_loop_warning' && /reopened/.test(event.message)));
 });
 
 test('SourceLoopService prechecks BOSS auth/risk state before navigating recommend page', async () => {
