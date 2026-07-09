@@ -769,7 +769,7 @@ test('SourceLoopService fail-safes on unresolved greet_result_pending and opens 
   assert.ok(agentService.events.some((event) => event.eventType === 'source_loop_suspicious_stopped'));
 });
 
-test('SourceLoopService records a successful greet then fail-safes on popup_close_not_found', async () => {
+test('SourceLoopService records a successful greet then SOFT-stops (no account gate) on first popup_close_not_found', async () => {
   const bossCliRunner = createMockBossCliRunner({
     listResult: makeCandidateList([
       { geekId: 'geek-close-1', name: '已打招呼候选人' },
@@ -802,16 +802,107 @@ test('SourceLoopService records a successful greet then fail-safes on popup_clos
 
   const result = await service.run({ runId: 106, jobKey: '测试岗位_close_failed', bossAccountId: 1 });
 
+  // 一次纯 UI 关闭失败不再封停整个账号:软停当前 run(下个 slot 重开自愈),不开硬门。
   assert.equal(result.ok, false);
-  assert.equal(result.reason, 'source_automation_uncertain');
+  assert.equal(result.reason, 'source_popup_close_uncertain');
+  assert.equal(result.stats.softStopped, true);
   assert.equal(result.stats.greeted, 1, 'the already-confirmed greet remains in the ledger summary');
   assert.equal(result.stats.suspiciousReason, 'boss_recommend_popup_close_not_found');
   assert.equal(agentService.actions.length, 1, 'confirmed greet action is recorded before stopping');
   assert.equal(agentService.stops.length, 1);
+  assert.equal(agentService.stops[0].message, 'source_popup_close_uncertain');
   assert.equal(bossCliRunner.calls.filter((c) => c.command === 'clickRecommendGreet').length, 1);
   assert.equal(llmEvaluator.calls.length, 1, 'popup close failure must stop before the next candidate');
+  assert.equal(gates.length, 0, 'a single UI close failure must NOT lock the whole account');
+  assert.ok(agentService.events.some((e) => e.eventType === 'source_loop_popup_close_soft_stopped'));
+});
+
+test('SourceLoopService escalates popup_close soft-stop to an account hard gate after consecutive failures', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-esc-1', name: '候选一' },
+      { geekId: 'geek-esc-2', name: '候选二' }
+    ]),
+    greetResults: []
+  });
+  bossCliRunner.closeRecommendPopup = async (opts) => {
+    bossCliRunner.calls.push({ command: 'closeRecommendPopup', ...opts });
+    return { ok: false, closed: false, reason: 'boss_recommend_popup_close_not_found', attempts: 3 };
+  };
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator(
+    Array.from({ length: 6 }, () => ({ action: 'greet', tier: 'A', reason: 'good', facts: {} }))
+  );
+  const gates = [];
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    accountSafetyService: { openHardGate: async (payload) => { gates.push(payload); return payload; } },
+    popupCloseSoftStopEscalation: 2,
+    targetCount: 2,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0,
+    sleep: async () => {}
+  });
+
+  const r1 = await service.run({ runId: 210, jobKey: '岗位_esc', bossAccountId: 7 });
+  assert.equal(r1.reason, 'source_popup_close_uncertain', 'first failure soft-stops');
+  assert.equal(gates.length, 0, 'first consecutive failure does not lock the account');
+
+  const r2 = await service.run({ runId: 211, jobKey: '岗位_esc', bossAccountId: 7 });
+  assert.equal(r2.reason, 'source_automation_uncertain', 'second consecutive failure escalates to hard gate');
   assert.equal(gates.length, 1);
+  assert.equal(gates[0].signalClass, 'automation_uncertain');
   assert.equal(gates[0].diagnostics.suspiciousReason, 'boss_recommend_popup_close_not_found');
+});
+
+test('SourceLoopService resets the popup_close soft-stop streak after a healthy greet+close', async () => {
+  let closeShouldFail = true;
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-reset-1', name: '候选一' },
+      { geekId: 'geek-reset-2', name: '候选二' }
+    ]),
+    greetResults: []
+  });
+  bossCliRunner.closeRecommendPopup = async (opts) => {
+    bossCliRunner.calls.push({ command: 'closeRecommendPopup', ...opts });
+    if (closeShouldFail) return { ok: false, closed: false, reason: 'boss_recommend_popup_close_not_found', attempts: 3 };
+    return { ok: true, closed: true };
+  };
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator(
+    Array.from({ length: 30 }, () => ({ action: 'greet', tier: 'A', reason: 'good', facts: {} }))
+  );
+  const gates = [];
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    accountSafetyService: { openHardGate: async (payload) => { gates.push(payload); return payload; } },
+    popupCloseSoftStopEscalation: 2,
+    targetCount: 2,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0,
+    sleep: async () => {}
+  });
+
+  // run1: 关闭失败 → 软停,streak=1
+  closeShouldFail = true;
+  const r1 = await service.run({ runId: 220, jobKey: '岗位_reset', bossAccountId: 9 });
+  assert.equal(r1.reason, 'source_popup_close_uncertain');
+  assert.equal(gates.length, 0);
+
+  // run2: 关闭成功 → 正常完成,期间 healthy 关闭把 streak 清零
+  closeShouldFail = false;
+  await service.run({ runId: 221, jobKey: '岗位_reset', bossAccountId: 9 });
+
+  // run3: 再次关闭失败 → 若重置生效则 streak 仅 1(仍软停、不开门);若未重置则 2→升级开门
+  closeShouldFail = true;
+  const r3 = await service.run({ runId: 222, jobKey: '岗位_reset', bossAccountId: 9 });
+  assert.equal(r3.reason, 'source_popup_close_uncertain', 'streak was reset by the healthy run, so this is soft again');
+  assert.equal(gates.length, 0, 'reset prevents premature escalation to an account hard gate');
 });
 
 test('SourceLoopService reopens recommend detail when BOSS closes it before greet click', async () => {

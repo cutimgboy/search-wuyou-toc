@@ -52,6 +52,16 @@ function isAutomationUncertainReason(reason) {
     || normalized === 'source_automation_uncertain';
 }
 
+// 「纯 UI 关闭失败」(找不到/关不掉关闭键)与"页面状态不可判定"不同:我们清楚知道有个
+// 弹层还开着、只是没点掉它。这类失败默认只软停当前 run(下个 slot 全新导航即清掉残留弹层),
+// 不锁账号;仅当同一账号连续达到该阈值仍失败(疑似 BOSS 改版/持续遮挡)才升级到账号硬门。
+const POPUP_CLOSE_SOFT_STOP_ESCALATION = 3;
+const POPUP_CLOSE_UNCERTAIN_REASONS = new Set([
+  'boss_recommend_popup_close_not_found',
+  'boss_recommend_popup_close_unverified',
+  'boss_recommend_popup_close_error'
+]);
+
 class SourceLoopService {
   constructor({
     bossCliRunner,
@@ -65,6 +75,8 @@ class SourceLoopService {
     targetCount = 5,
     maxSkips = 200,
     consecutiveSkipsLimit = 25,
+    // 连续多少次「纯 UI 关闭失败」软停后才升级为账号级硬门(见 POPUP_CLOSE_SOFT_STOP_ESCALATION)。
+    popupCloseSoftStopEscalation = null,
     candidateDelayMin = 500,
     candidateDelayMax = 1_500,
     // 拟人停顿总开关:显式 true/false 优先；未显式传入时沿用旧的 delay 阈值策略，
@@ -94,6 +106,12 @@ class SourceLoopService {
     this.portalIngestPushService = portalIngestPushService;
     this.bossAuthStateService = bossAuthStateService;
     this.accountSafetyService = accountSafetyService || null;
+    // 按账号追踪「纯 UI 关闭失败」连续软停次数(本服务为单例,计数跨 run 存活)。
+    // 成功打招呼并成功关闭即清零;连续达到阈值才升级到账号硬门。
+    this.popupCloseSoftStopStreak = new Map();
+    this.popupCloseSoftStopEscalation = Number.isFinite(popupCloseSoftStopEscalation) && popupCloseSoftStopEscalation > 0
+      ? popupCloseSoftStopEscalation
+      : POPUP_CLOSE_SOFT_STOP_ESCALATION;
     this.targetCount = targetCount;
     this.maxSkips = maxSkips;
     // 连续 N 次 skip/error 才停摆，遇到 greet/alreadyChatting 重置；
@@ -2411,6 +2429,9 @@ class SourceLoopService {
             }
           };
         }
+      } else {
+        // 关闭成功:证明该账号关闭机制健康,清零连续软停计数,避免历史零星失败累积到误升级。
+        this.#resetPopupCloseStreak(bossAccountId);
       }
     } catch (error) {
       postGreetCloseUncertain = {
@@ -2554,10 +2575,23 @@ class SourceLoopService {
     return { ok: false, stats: summary, reason };
   }
 
+  #popupCloseStreakKey(bossAccountId) {
+    return Number(bossAccountId) > 0 ? Number(bossAccountId) : 1;
+  }
+
+  #resetPopupCloseStreak(bossAccountId) {
+    this.popupCloseSoftStopStreak.set(this.#popupCloseStreakKey(bossAccountId), 0);
+  }
+
+  #isPopupCloseUncertainty(reason) {
+    return POPUP_CLOSE_UNCERTAIN_REASONS.has(normalizeAutomationUncertainReason(reason));
+  }
+
   async #handleAutomationUncertain({ runId, effectiveTargetCount, stats, uncertainInfo, runner, jobContext, bossAccountId = null, phase = 'automation_uncertain' }) {
     const reason = normalizeAutomationUncertainReason(uncertainInfo?.suspiciousReason || uncertainInfo?.reason || uncertainInfo?.stopReason) || 'source_automation_uncertain';
     const authInfo = await this.#inspectAuthBlockInfo({ runId, runner, phase });
     if (authInfo) {
+      // 伴随真实登录/风控信号 → 该封就封,走账号硬门(与关闭失败无关的真风险)。
       return this.#handleAuthBlocked({
         runId,
         effectiveTargetCount,
@@ -2567,6 +2601,47 @@ class SourceLoopService {
         jobContext,
         bossAccountId
       });
+    }
+
+    // 纯 UI 关闭失败且无 auth 信号:不为一次找不到关闭键而封停整个账号。先软停当前 run
+    // (下个 slot 全新导航即清掉残留弹层),仅当同账号连续失败达到阈值才升级到账号硬门。
+    if (this.#isPopupCloseUncertainty(reason)) {
+      const streakKey = this.#popupCloseStreakKey(bossAccountId);
+      const streak = (this.popupCloseSoftStopStreak.get(streakKey) || 0) + 1;
+      if (streak < this.popupCloseSoftStopEscalation) {
+        this.popupCloseSoftStopStreak.set(streakKey, streak);
+        stats.errors += 1;
+        const screenshotPath = await this.#captureFailureScreenshot(runId, runner);
+        const summary = {
+          targetCount: effectiveTargetCount,
+          achievedCount: stats.greeted,
+          ...stats,
+          reason: 'source_popup_close_uncertain',
+          suspiciousReason: reason,
+          uncertainPhase: phase,
+          softStopped: true,
+          closeFailureStreak: streak,
+          resultText: uncertainInfo?.resultText || '',
+          diagnostic: uncertainInfo?.diagnostic || null,
+          ...(screenshotPath ? { screenshotPath } : {})
+        };
+        await this.#recordEvent(runId, {
+          eventId: `source-loop-popup-close-soft-stop:${runId}`,
+          eventType: 'source_loop_popup_close_soft_stopped',
+          stage: 'source_loop',
+          message: `popup close failed (streak ${streak}/${this.popupCloseSoftStopEscalation}), soft-stopping run without locking account: ${reason}`,
+          payload: summary
+        });
+        const stopFn = this.agentService.stopRun || this.agentService.failRun;
+        await stopFn.call(this.agentService, {
+          runId,
+          message: 'source_popup_close_uncertain',
+          payload: summary
+        });
+        return { ok: false, stats: summary, reason: 'source_popup_close_uncertain' };
+      }
+      // 连续失败达到阈值:疑似结构性异常(BOSS 改版/持续遮挡),清零并落到下方账号硬门。
+      this.popupCloseSoftStopStreak.set(streakKey, 0);
     }
 
     stats.errors += 1;
