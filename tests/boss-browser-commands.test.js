@@ -1904,7 +1904,7 @@ test('sendChatImage does not verify from editor-cleared evidence when message re
 
 // 按表达式分派的图片发送 mock:区分 clipboard / focus / 读消息 / 点发送 / 编辑器状态 五类 evaluate,
 // 让"点击后编辑器状态"和"点击后消息流"能各自独立脚本化,精确复现真机时序。
-function makeImageSendCdp({ before = [], after = [], editorAfterClick, clicked = true } = {}) {
+function makeImageSendCdp({ before = [], after = [], editorAfterClick, clicked = true, beforeReadError = false } = {}) {
   let clickedFlag = false;
   let msgReadCount = 0;
   const commands = [];
@@ -1917,6 +1917,9 @@ function makeImageSendCdp({ before = [], after = [], editorAfterClick, clicked =
       if (expression.includes('editor.focus()')) return reply({ ok: true });
       if (expression.includes('chat-message-list')) {
         msgReadCount += 1;
+        if (msgReadCount === 1 && beforeReadError) {
+          throw new Error('before_message_read_failed');
+        }
         return reply({ ok: true, messages: msgReadCount === 1 ? before : after });
       }
       if (expression.includes('btn.click()')) {
@@ -1954,6 +1957,27 @@ test('sendChatImage no longer false-positives when an inbound message lands duri
   assert.equal(result.verified, false, 'inbound peer message must NOT count as a verified image send');
   assert.equal(result.editorStillHasImage, false, 'editor cleared → ambiguous, not provably-unsent');
   assert.equal(result.reason, 'clicked_but_unverified');
+}));
+
+test('sendChatImage does not verify an old own image when the pre-send baseline read fails', async () => withImmediateTimers(async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'search-boss-browser-image-'));
+  const imagePath = path.join(dir, 'followup.png');
+  await fs.writeFile(imagePath, Buffer.from('89504e470d0a1a0a', 'hex'));
+
+  // 发送前消息读取偶发失败时,不能把 after 里已有的历史 own image 当成本次新增图片。
+  const cdpClient = makeImageSendCdp({
+    beforeReadError: true,
+    after: [{ from: 'me', text: '[图片]', type: 'image', messageType: 'image' }],
+    editorAfterClick: { ok: true, len: 0, hasImage: true, submitActive: true }
+  });
+
+  const result = await sendChatImage({ cdpClient, targetId: 'target-1', imagePath, mimeType: 'image/png' });
+
+  assert.equal(result.verified, false, 'baseline read failure must disable own-image increment verification');
+  assert.equal(result.editorStillHasImage, true);
+  assert.equal(result.reason, 'image_still_in_editor');
+  assert.equal(result.evidence.beforeMessagesReadOk, false);
+  assert.equal(result.evidence.beforeOwnImages, null);
 }));
 
 test('sendChatImage reports editorStillHasImage so a stuck send becomes retryable, not terminal', async () => withImmediateTimers(async () => {

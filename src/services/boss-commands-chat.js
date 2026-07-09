@@ -1167,6 +1167,7 @@ async function sendChatImage({
   const normalizedMimeType = String(mimeType || 'image/png').split(';')[0].trim().toLowerCase();
 
   let beforeMessages = [];
+  let beforeMessagesReadOk = false;
   try {
     const beforeState = await readOpenThreadMessages({
       cdpClient,
@@ -1175,6 +1176,7 @@ async function sendChatImage({
       limit: 20
     });
     beforeMessages = Array.isArray(beforeState?.messages) ? beforeState.messages : [];
+    beforeMessagesReadOk = true;
   } catch (_) {
     // best-effort verification only
   }
@@ -1355,7 +1357,7 @@ async function sendChatImage({
   const countOwnImages = (messages) => (Array.isArray(messages) ? messages : []).filter(
     (message) => message?.from === 'me' && (message?.type === 'image' || message?.messageType === 'image')
   ).length;
-  const beforeOwnImages = countOwnImages(beforeMessages);
+  const beforeOwnImages = beforeMessagesReadOk ? countOwnImages(beforeMessages) : null;
 
   let verified = false;
   let editorCleared = false;
@@ -1385,7 +1387,7 @@ async function sendChatImage({
       // 目标锚定校验(对齐文本路径的 didOpenThreadSendMessage):只认「新增了一条自己发出的图片」。
       // 老逻辑用 afterMessages.length > beforeMessages.length 裸计数,会被轮询窗口内牛人发来的
       // 消息误判为发送成功;且 readOpenThreadMessages 此前读不到自己的图片,真发成功也数不到。
-      verified = afterOwnImages > beforeOwnImages;
+      verified = beforeMessagesReadOk && afterOwnImages > beforeOwnImages;
     } catch (_) {
       // A cleared editor is useful evidence that the click may have submitted,
       // but it is not proof that BOSS accepted an outbound image message.
@@ -1416,6 +1418,7 @@ async function sendChatImage({
       pasteReady,
       clickMethod,
       editorCleared,
+      beforeMessagesReadOk,
       beforeMessagesCount: beforeMessages.length,
       afterMessagesCount,
       beforeOwnImages,
