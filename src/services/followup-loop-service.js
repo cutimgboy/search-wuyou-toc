@@ -746,6 +746,7 @@ class FollowupLoopService {
       }
 
 
+      const threadUiState = { needsUnreadFilterRestore: false };
       const threadResult = await this.#processOneThread({
         runId,
         jobKey: effectiveJobKey,
@@ -755,8 +756,13 @@ class FollowupLoopService {
         interactionTypes: perThreadInteractionTypes,
         stats,
         runner,
-        preopenedThreadState
+        preopenedThreadState,
+        uiState: threadUiState
       });
+
+      if (mode === 'inbox_drain' && threadUiState.needsUnreadFilterRestore) {
+        await this.#restoreInboxDrainUnreadFilter({ runId, runner, threadUid });
+      }
 
       processedUids.add(threadUid);
       stats.processed += 1;
@@ -893,7 +899,7 @@ class FollowupLoopService {
     await this.#sleepHumanizedAction({ minMs, maxMs });
   }
 
-  async #processOneThread({ runId, jobKey, jobContext, thread, mode, interactionTypes, stats, runner, rechat = false, preopenedThreadState = null }) {
+  async #processOneThread({ runId, jobKey, jobContext, thread, mode, interactionTypes, stats, runner, rechat = false, preopenedThreadState = null, uiState = null }) {
     const threadId = thread.dataId || `idx-${thread.index}`;
     const expectedUid = thread.encryptUid || '';
     const preopenedUid = preopenedThreadState?.encryptUid || preopenedThreadState?.activeUid || '';
@@ -955,12 +961,17 @@ class FollowupLoopService {
       }
     }
 
-    if (!threadState?.threadOpen && mode === 'inbox_drain' && expectedUid && !usePreopenedThread) {
+    const shouldRecoverThreadOpen = mode === 'inbox_drain'
+      && expectedUid
+      && !usePreopenedThread
+      && (!threadState?.threadOpen || String(threadStateError || '').startsWith('uid_mismatch:'));
+    if (shouldRecoverThreadOpen) {
       const recovered = await this.#recoverInboxDrainThreadOpen({
         runId,
         thread,
         runner,
-        lastReason: threadStateError || 'thread_not_open'
+        lastReason: threadStateError || 'thread_not_open',
+        uiState
       });
       if (recovered?.threadState?.threadOpen) {
         threadState = recovered.threadState;
@@ -2041,7 +2052,7 @@ class FollowupLoopService {
     return true;
   }
 
-  async #recoverInboxDrainThreadOpen({ runId, thread, runner, lastReason }) {
+  async #recoverInboxDrainThreadOpen({ runId, thread, runner, lastReason, uiState = null }) {
     const expectedUid = thread?.encryptUid || '';
     if (!expectedUid || typeof runner?.selectChatAllFilter !== 'function') {
       return { ok: false, reason: lastReason || 'thread_not_open' };
@@ -2061,6 +2072,7 @@ class FollowupLoopService {
       });
 
       await runner.selectChatAllFilter({ runId });
+      if (uiState) uiState.needsUnreadFilterRestore = true;
       await this.#sleepHumanizedAction({ minMs: 450, maxMs: 1200 });
 
       if (typeof runner.scrollChatListToUid === 'function') {
@@ -2125,6 +2137,30 @@ class FollowupLoopService {
         }
       });
       return { ok: false, reason: error.message };
+    }
+  }
+
+  async #restoreInboxDrainUnreadFilter({ runId, runner, threadUid }) {
+    try {
+      await runner.selectChatUnreadFilter({ runId });
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-unread-filter-restored:${runId}:${threadUid || 'unknown'}`,
+        eventType: 'followup_loop_unread_filter_restored',
+        stage: 'followup_loop',
+        message: 'unread filter restored after thread-open recovery',
+        payload: { threadUid: threadUid || '' }
+      });
+      await this.#sleepHumanizedAction({ minMs: 450, maxMs: 1200 });
+      return true;
+    } catch (error) {
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-unread-filter-restore-warn:${runId}:${threadUid || 'unknown'}`,
+        eventType: 'followup_loop_warning',
+        stage: 'followup_loop',
+        message: `restore unread filter failed after recovery: ${error.message}`,
+        payload: { threadUid: threadUid || '', error: error.message }
+      });
+      return false;
     }
   }
 

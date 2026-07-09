@@ -622,8 +622,84 @@ test('inbox_drain thread_not_open 时切回全部并按 uid 重开会话', async
   assert.equal(result.stats.errors, 0);
   assert.ok(bossCliRunner.calls.some((c) => c.command === 'selectChatAllFilter'), 'should leave unread tab before recovery click');
   assert.ok(bossCliRunner.calls.some((c) => c.command === 'openChatThread' && c.uid === 'uid-zhangsan'));
+  const unreadFilterCalls = bossCliRunner.calls.filter((c) => c.command === 'selectChatUnreadFilter');
+  assert.equal(unreadFilterCalls.length, 2, '恢复后必须切回未读,避免剩余 frozen queue 在全部 tab 上定位');
   assert.ok(agentService.events.some((e) => e.eventType === 'followup_thread_open_recovered'));
+  assert.ok(agentService.events.some((e) => e.eventType === 'followup_loop_unread_filter_restored'));
   assert.equal(agentService.events.some((e) => e.eventType === 'followup_thread_state_unavailable'), false);
+});
+
+test('inbox_drain uid_mismatch 时也按 uid 重开并还原未读筛选', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '张三', dataId: '123-0', index: 0, hasUnread: true, encryptUid: 'uid-zhangsan', encryptJobId: 'enc-job-1' }
+    ],
+    threadStates: {
+      '123-0': { ok: true, threadOpen: true, activeUid: 'uid-other', encryptUid: 'uid-other' },
+      'uid-zhangsan': { ok: true, threadOpen: true, activeUid: 'uid-zhangsan', encryptUid: 'uid-zhangsan' }
+    },
+    messageResults: {
+      'uid-zhangsan': { ok: true, messages: [{ from: '张三', type: 'text', text: '你好', time: '10:00' }] }
+    }
+  });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return {
+      ok: true,
+      threads: [{
+        index: 0,
+        encryptUid: 'uid-zhangsan',
+        uniqueId: '123-0',
+        name: '张三',
+        jobName: '面点师傅',
+        encryptJobId: 'enc-job-1',
+        lastTs: 1700000000000,
+        lastMsgId: 'msg-zhangsan-1',
+        unreadCount: 1
+      }]
+    };
+  };
+  bossCliRunner.scrollChatListToUid = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatListToUid', ...opts });
+    return { ok: true };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unit' }]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+  const matchedJobContext = {
+    jobKey: 'job_face_master',
+    jobName: '面点师傅（B0038011）',
+    bossEncryptJobId: 'enc-job-1',
+    city: '重庆',
+    salary: '8-10K',
+    jdText: '负责门店面点。',
+    customRequirement: null,
+    recommendFilters: null
+  };
+  const result = await service.run({
+    runId: 1002,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: {
+      jobsByEncryptId: new Map([['enc-job-1', { id: 1, job_key: 'job_face_master', boss_encrypt_job_id: 'enc-job-1' }]]),
+      jobContextByJobKey: new Map([['job_face_master', matchedJobContext]])
+    }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.errors, 0);
+  assert.ok(bossCliRunner.calls.some((c) => c.command === 'selectChatAllFilter'));
+  assert.ok(bossCliRunner.calls.some((c) => c.command === 'openChatThread' && c.uid === 'uid-zhangsan'));
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'selectChatUnreadFilter').length, 2);
+  assert.ok(agentService.events.some((e) => e.eventType === 'followup_thread_open_recovered'));
+  assert.equal(agentService.events.some((e) => e.eventType === 'followup_loop_warning' && /thread switch mismatch/.test(e.message || '')), false);
 });
 
 test('inbox_drain 使用右侧聊天框职位 ID 兜底路由下架岗位', async () => {
