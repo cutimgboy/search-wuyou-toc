@@ -24,15 +24,27 @@ const TOP_PAGE_AUTH_PROBE_SNIPPET = `(() => {
   }
 })()`;
 
+function normalizeAuthBlockedReason(value) {
+  const reason = String(value || '').trim();
+  if (reason === 'boss_login_required' || reason === 'boss_api_auth_expired') return 'boss_login_required';
+  if (reason === 'boss_risk_verify_blocked' || reason === 'boss_auth_blocked') return 'boss_risk_verify_blocked';
+  return null;
+}
+
 function authBlockedReasonFromProbe(probe) {
   if (!probe || typeof probe !== 'object') return null;
-  const href = String(probe.href || '');
-  if (probe.onLogin === true || /\/web\/user\/?(\?|$)|ka=bticket|\/login(\?|$)/i.test(href)) {
+  const explicitReason = normalizeAuthBlockedReason(probe.reason);
+  if (explicitReason) return explicitReason;
+  const diagnostic = probe.diagnostic && typeof probe.diagnostic === 'object'
+    ? probe.diagnostic
+    : probe;
+  const href = String(diagnostic.href || '');
+  if (diagnostic.onLogin === true || /\/web\/user\/?(\?|$)|ka=bticket|\/login(\?|$)/i.test(href)) {
     return 'boss_login_required';
   }
   if (
-    probe.onSafe === true
-    || probe.onSafeModal === true
+    diagnostic.onSafe === true
+    || diagnostic.onSafeModal === true
     || /\/safe\/|\/verify(\/|\?)|\/captcha|\/risk|_security_check(?:=|%3D)/i.test(href)
   ) {
     return 'boss_risk_verify_blocked';

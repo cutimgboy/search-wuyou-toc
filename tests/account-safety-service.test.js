@@ -120,6 +120,27 @@ test('AccountSafetyService keeps automation_uncertain as hard risk gate without 
   }
 });
 
+test('AccountSafetyService deduplicates repeated hard gates until manual recovery', async () => {
+  const { pool, service } = await createService();
+  try {
+    const first = await service.openHardGate({ bossAccountId: 1, signalClass: 'boss_risk_verify_blocked', source: 'inbox_watcher' });
+    const duplicate = await service.openHardGate({ bossAccountId: 1, signalClass: 'verification_required', source: 'browser_health' });
+    assert.equal(duplicate.id, first.id);
+
+    let count = (await pool.query('select count(*) as n from account_risk_evidence')).rows[0].n;
+    assert.equal(Number(count), 1);
+
+    await service.recoverHardGate({ bossAccountId: 1, source: 'manual_recovery' });
+    const second = await service.openHardGate({ bossAccountId: 1, signalClass: 'boss_risk_verify_blocked', source: 'inbox_watcher' });
+    assert.notEqual(second.id, first.id);
+
+    count = (await pool.query('select count(*) as n from account_risk_evidence')).rows[0].n;
+    assert.equal(Number(count), 3);
+  } finally {
+    await pool.end();
+  }
+});
+
 test('AccountSafetyService maps auth and verification hard gates to distinct status output', async () => {
   const { pool, service } = await createService();
   try {

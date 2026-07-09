@@ -123,6 +123,12 @@ class AccountSafetyService {
     const message = hrMessage || defaultHrMessage(normalizedSignal);
     const hint = recoveryHint || defaultRecoveryHint(normalizedSignal);
 
+    const latest = await this.#latestEvidence(accountId);
+    if (latest?.signalClass === normalizedSignal && latest.severity !== 'info') {
+      await this.#markAccountHardGate(accountId, normalizedSignal);
+      return latest;
+    }
+
     const inserted = await this.pool.query(
       `insert into account_risk_evidence (
          boss_account_id, signal_class, severity, source, occurred_at,
@@ -132,19 +138,7 @@ class AccountSafetyService {
       [accountId, normalizedSignal, severity || 'hard', source || 'manual', at, message, hint, runId, jobId, command, safeDiagnostics]
     );
 
-    const authPatch = normalizedSignal === 'auth_required'
-      ? `, auth_state = 'login_required', auth_reason = 'account_safety_hard_gate'`
-      : normalizedSignal === 'verification_required'
-        ? `, auth_state = 'verifying', auth_reason = 'account_safety_hard_gate'`
-        : '';
-    await this.pool.query(
-      `update boss_accounts
-          set risk_level = 'hard_gate',
-              updated_at = current_timestamp
-              ${authPatch}
-        where id = $1`,
-      [accountId]
-    );
+    await this.#markAccountHardGate(accountId, normalizedSignal);
 
     return this.#formatEvidence(inserted.rows[0]);
   }
@@ -270,6 +264,22 @@ class AccountSafetyService {
     } catch (_) {
       return 1;
     }
+  }
+
+  async #markAccountHardGate(accountId, normalizedSignal) {
+    const authPatch = normalizedSignal === 'auth_required'
+      ? `, auth_state = 'login_required', auth_reason = 'account_safety_hard_gate'`
+      : normalizedSignal === 'verification_required'
+        ? `, auth_state = 'verifying', auth_reason = 'account_safety_hard_gate'`
+        : '';
+    await this.pool.query(
+      `update boss_accounts
+          set risk_level = 'hard_gate',
+              updated_at = current_timestamp
+              ${authPatch}
+        where id = $1`,
+      [accountId]
+    );
   }
 
   async #latestEvidence(accountId) {

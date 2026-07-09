@@ -5,7 +5,7 @@ const { TocRunLauncher } = require('../src/services/toc-automation/run-launcher'
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function createHarness({ loopService, runNoProgressTimeoutMs }) {
+function createHarness({ loopService, runNoProgressTimeoutMs, accountSafetyService = null }) {
   const calls = {
     createRun: [],
     markRunStarted: [],
@@ -13,7 +13,8 @@ function createHarness({ loopService, runNoProgressTimeoutMs }) {
     completeRun: [],
     failRun: [],
     markBrowserBusy: [],
-    releaseBrowser: []
+    releaseBrowser: [],
+    openHardGate: []
   };
 
   const agentService = {
@@ -33,12 +34,17 @@ function createHarness({ loopService, runNoProgressTimeoutMs }) {
     async releaseBrowser(runId) { calls.releaseBrowser.push(runId); }
   };
 
+  const safety = accountSafetyService || {
+    async openHardGate(payload) { calls.openHardGate.push(payload); return payload; }
+  };
+
   const launcher = new TocRunLauncher({
     agentService,
     repository,
     nowProvider: () => new Date('2026-07-06T09:00:00+08:00'),
     runTimeoutMs: 0,
-    runNoProgressTimeoutMs
+    runNoProgressTimeoutMs,
+    accountSafetyService: safety
   });
 
   return { launcher, calls, loopService };
@@ -83,6 +89,49 @@ test('TocRunLauncher stops a run when it makes no progress for the configured in
     noProgressTimeoutMs: 20
   });
   assert.deepEqual(calls.releaseBrowser, [77]);
+});
+
+test('TocRunLauncher opens account hard gate when a loop returns BOSS risk verification', async () => {
+  const loopService = {
+    async run() {
+      return {
+        ok: false,
+        reason: 'boss_risk_verify_blocked',
+        stats: {
+          reason: 'boss_risk_verify_blocked',
+          authDiagnostic: { href: 'https://www.zhipin.com/web/passport/zp/verify.html?code=36' }
+        }
+      };
+    }
+  };
+  const { launcher, calls } = createHarness({ loopService, runNoProgressTimeoutMs: 0 });
+
+  const started = await launcher.start({
+    runKey: 'inbox:boss:1:risk',
+    jobKey: 'job-a',
+    mode: 'inbox_drain',
+    planSlotRunId: null,
+    bossAccountId: 1,
+    startEventPrefix: 'toc-inbox-drain-start',
+    startEventType: 'toc_inbox_drain_run_started',
+    startStage: 'bootstrap',
+    startMessage: 'TOC inbox drain started',
+    startPayload: {},
+    loopService,
+    runOptions: {},
+    eventPrefix: 'toc-inbox-drain',
+    onError: (error) => ({ ok: false, error: error.message, reason: error.reason })
+  });
+
+  const result = await started.finished;
+
+  assert.equal(result.reason, 'boss_risk_verify_blocked');
+  assert.equal(calls.openHardGate.length, 1);
+  assert.equal(calls.openHardGate[0].bossAccountId, 1);
+  assert.equal(calls.openHardGate[0].signalClass, 'verification_required');
+  assert.equal(calls.openHardGate[0].source, 'inbox_drain');
+  assert.equal(calls.openHardGate[0].runId, 77);
+  assert.equal(calls.openHardGate[0].diagnostics.reason, 'boss_risk_verify_blocked');
 });
 
 test('TocRunLauncher treats loop heartbeats as progress and does not fire no-progress timeout', async () => {

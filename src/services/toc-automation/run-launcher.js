@@ -1,4 +1,41 @@
 const { isTerminalRunStatus } = require('./helpers');
+const { isAuthBlockedReason } = require('../source-loop-pure');
+
+function normalizeAuthBlockReason(value) {
+  const text = String(value || '').trim();
+  if (!text) return null;
+  if (isAuthBlockedReason(text)) return text;
+  if (/boss_login_required|boss_api_auth_expired|login_required/i.test(text)) return 'boss_login_required';
+  if (/boss_risk_verify_blocked|boss_auth_blocked|verify\.html|security_check|安全验证|滑动验证|code=36/i.test(text)) {
+    return 'boss_risk_verify_blocked';
+  }
+  return null;
+}
+
+function authBlockInfoFromResult(result) {
+  if (!result || typeof result !== 'object') return null;
+  const candidates = [
+    result.reason,
+    result.error,
+    result.message,
+    result.stats?.reason,
+    result.stats?.error,
+    result.stats?.authMessage,
+    result.stats?.authDiagnostic?.href,
+    result.diagnostic?.href,
+    result.filterDetails?.href
+  ];
+  for (const value of candidates) {
+    const reason = normalizeAuthBlockReason(value);
+    if (reason) return { reason };
+  }
+  return null;
+}
+
+function authBlockInfoFromError(error) {
+  const reason = normalizeAuthBlockReason(error?.reason || error?.code || error?.message || error);
+  return reason ? { reason } : null;
+}
 
 class TocRunLauncher {
   constructor({ agentService, repository, nowProvider, runTimeoutMs = 30 * 60 * 1000, runNoProgressTimeoutMs = 0, taskLock = null, accountSafetyService = null }) {
@@ -110,7 +147,9 @@ class TocRunLauncher {
       loopService,
       runOptions: mergedRunOptions,
       controller,
-      eventPrefix
+      eventPrefix,
+      mode,
+      bossAccountId
     }).catch((error) => onError(error, run.id)).finally(() => {
       this.abortControllers.delete(Number(run.id));
     }).finally(() => {
@@ -130,7 +169,7 @@ class TocRunLauncher {
   // 通用 loop run 执行器:source / followup / inbox_drain 三处共用三段式
   // (markBrowserBusy → loopService.run → 终态守卫 → finally releaseBrowser),避免守卫逻辑漂移。
   // 不传 bossCliRunner —— 各 loopService 用注入 singleton(对齐原 source 行为)。
-  async execute({ runId, loopService, runOptions, controller, eventPrefix }) {
+  async execute({ runId, loopService, runOptions, controller, eventPrefix, mode = null, bossAccountId = null }) {
     let timeoutHandle = null;
     let noProgressHandle = null;
     let noProgressReject = null;
@@ -191,6 +230,7 @@ class TocRunLauncher {
       }
 
       const result = races.length > 1 ? await Promise.race(races) : await loopPromise;
+      await this.#openHardGateIfAuthBlocked({ runId, bossAccountId, mode, eventPrefix, result });
       const status = await this.agentService.getRunStatus?.(runId);
       if (!isTerminalRunStatus(status)) {
         await this.agentService.completeRun({
@@ -201,6 +241,7 @@ class TocRunLauncher {
       }
       return result || { ok: true };
     } catch (error) {
+      await this.#openHardGateIfAuthBlocked({ runId, bossAccountId, mode, eventPrefix, error });
       const status = await this.agentService.getRunStatus?.(runId);
       if (!isTerminalRunStatus(status)) {
         await this.agentService.failRun({
@@ -219,6 +260,41 @@ class TocRunLauncher {
       if (noProgressHandle) clearTimeout(noProgressHandle);
       await this.repository.releaseBrowser(runId);
     }
+  }
+
+  async #openHardGateIfAuthBlocked({ runId, bossAccountId, mode, eventPrefix, result = null, error = null } = {}) {
+    if (!this.accountSafetyService?.openHardGate || !bossAccountId) return;
+    const info = error ? authBlockInfoFromError(error) : authBlockInfoFromResult(result);
+    if (!info?.reason) return;
+    await this.accountSafetyService.openHardGate({
+      bossAccountId,
+      signalClass: info.reason === 'boss_login_required' ? 'auth_required' : 'verification_required',
+      source: mode || eventPrefix || 'toc_run',
+      runId,
+      command: eventPrefix || mode || null,
+      diagnostics: error
+        ? {
+          reason: info.reason,
+          error: error.message || String(error),
+          code: error.code || null,
+          mode: mode || null,
+          eventPrefix: eventPrefix || null
+        }
+        : {
+          reason: info.reason,
+          mode: mode || null,
+          eventPrefix: eventPrefix || null,
+          result: result || null
+        },
+      hrMessage: info.reason === 'boss_login_required'
+        ? 'BOSS 登录已失效，已停止该账号自动化。'
+        : 'BOSS 出现安全验证，已停止该账号自动化。',
+      recoveryHint: info.reason === 'boss_login_required'
+        ? '请在 Chrome 中重新登录 BOSS 后，再人工恢复自动化。'
+        : '请在 Chrome 中完成安全验证后，再人工恢复自动化。'
+    }).catch((gateError) => {
+      console.warn(`[toc-run-launcher] account safety hard gate failed: ${gateError.message}`);
+    });
   }
 }
 

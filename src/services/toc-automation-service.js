@@ -156,7 +156,8 @@ class TocAutomationService {
       periodicInboxDrainMaxIntervalMs,
       periodicInboxDrainFailsafeIntervalMs,
       sourceProtectionAfterDrainMs,
-      autoMaxThreadsProvider: () => this.#readInboxDrainLimit('auto_inbox_drain_limit', this.autoInboxDrainLimit)
+      autoMaxThreadsProvider: () => this.#readInboxDrainLimit('auto_inbox_drain_limit', this.autoInboxDrainLimit),
+      accountSafetyService: this.accountSafetyService
     });
   }
 

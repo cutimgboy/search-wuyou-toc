@@ -5,6 +5,8 @@ const { AiFilterEvaluator } = require('./source-loop-ai-filter');
 // 复用寻源列表初筛的城市匹配(白名单展开成 市 + 下辖区/县级市,且支持候选人多城期望
 // "杭州 & 北京" 任一命中),保证复聊/消红点的期望工作地判定与寻源初筛语义完全一致。
 const { cityHitsWhitelist } = require('./source-loop-list-prefilter');
+const { authBlockedReasonFromProbe } = require('./boss-commands-auth-probe');
+const { authMessageForReason, isAuthBlockedReason, nextLocalDayStartIso } = require('./source-loop-pure');
 const { findForbiddenPhrase, stableHash } = require('./message-policy');
 
 const RESUMES_DIR = 'resumes';
@@ -297,6 +299,8 @@ class FollowupLoopService {
         jobId: mode === 'inbox_drain' ? null : (jobContext?.bossEncryptJobId || null)
       });
     } catch (error) {
+      const authBlocked = await this.#stopIfAuthBlocked({ runId, runner, stats, phase: 'browser_bind_failed', error });
+      if (authBlocked) return authBlocked;
       await this.#failRun(runId, `browser_bind_failed:${error.message}`, stats, { runner });
       return { ok: false, stats, reason: 'browser_bind_failed' };
     }
@@ -354,6 +358,8 @@ class FollowupLoopService {
         url: 'https://www.zhipin.com/web/chat/index'
       });
     } catch (error) {
+      const authBlocked = await this.#stopIfAuthBlocked({ runId, runner, stats, phase: 'chat_page_navigation_failed', error });
+      if (authBlocked) return authBlocked;
       await this.#failRun(runId, `chat_page_navigation_failed:${error.message}`, stats, { runner });
       return { ok: false, stats, reason: 'chat_page_unavailable' };
     }
@@ -414,6 +420,8 @@ class FollowupLoopService {
           payload: { jobName: jobNameShort }
         });
       } catch (error) {
+        const authBlocked = await this.#stopIfAuthBlocked({ runId, runner, stats, phase: 'job_filter_failed', error });
+        if (authBlocked) return authBlocked;
         const reason = cleanFilterErrorMessage(error);
         const details = parseFilterErrorDetails(error);
         // 截图由 #failRun 内部统一捕获，避免和原显式调用重复落盘。
@@ -481,6 +489,8 @@ class FollowupLoopService {
         payload: { error: error.message }
       });
 
+      const authBlocked = await this.#stopIfAuthBlocked({ runId, runner, stats, phase: 'unread_filter_failed', error });
+      if (authBlocked) return authBlocked;
       if (mode === 'inbox_drain') {
         stats.errors += 1;
         const failReason = 'unread_filter_failed';
@@ -557,6 +567,8 @@ class FollowupLoopService {
           unreadCount: Number(t.unreadCount || 0) || (t.hasUnread ? 1 : 0)
         }));
       } catch (error) {
+        const authBlocked = await this.#stopIfAuthBlocked({ runId, runner, stats, phase: 'visible_list_failed', error });
+        if (authBlocked) return authBlocked;
         await this.#failRun(runId, `visible_list_failed:${error.message}`, stats, { runner });
         return { ok: false, stats, reason: 'visible_list_unavailable' };
       }
@@ -787,6 +799,10 @@ class FollowupLoopService {
         return { ok: false, stats, reason: restoreReason };
       }
 
+      if (isAuthBlockedReason(threadResult?.reason)) {
+        return threadResult;
+      }
+
       processedUids.add(threadUid);
       stats.processed += 1;
 
@@ -804,6 +820,14 @@ class FollowupLoopService {
           const breakerReason = threadResult.reason === 'message_read_failed'
             ? 'message_read_failed_breaker'
             : `${threadResult.reason}_breaker`;
+          const authBlocked = await this.#stopIfAuthBlocked({
+            runId,
+            runner,
+            stats,
+            phase: breakerReason,
+            error: new Error(threadResult.reason)
+          });
+          if (authBlocked) return authBlocked;
           await this.#failRun(runId, breakerReason, stats, {
             runner,
             extraPayload: {
@@ -940,6 +964,8 @@ class FollowupLoopService {
         });
         await this.#sleepHumanizedAction({ minMs: 500, maxMs: 1600 });
       } catch (error) {
+        const authBlocked = await this.#stopIfAuthBlocked({ runId, runner, stats, phase: 'row_click_failed', error });
+        if (authBlocked) return authBlocked;
         stats.errors += 1;
         await this.#recordEvent(runId, {
           eventId: `followup-loop-click-error:${runId}:${threadId}`,
@@ -1008,6 +1034,14 @@ class FollowupLoopService {
     }
 
     if (!threadState?.threadOpen) {
+      const authBlocked = await this.#stopIfAuthBlocked({
+        runId,
+        runner,
+        stats,
+        phase: 'thread_state_unavailable',
+        error: threadStateError ? new Error(threadStateError) : null
+      });
+      if (authBlocked) return authBlocked;
       stats.errors += 1;
       await this.#recordEvent(runId, {
         eventId: `followup-loop-thread-state-unavailable:${runId}:${threadId}`,
@@ -4470,6 +4504,73 @@ class FollowupLoopService {
   // 兼容旧方法名（外部如有引用），内部统一用 #captureFailureScreenshot。
   async #captureFilterFailureScreenshot(runId, runner) {
     return this.#captureFailureScreenshot(runId, runner);
+  }
+
+  #authInfoFromProbe(probe, phase = 'unknown') {
+    if (!probe || typeof probe !== 'object') return null;
+    const diagnostic = probe.diagnostic || probe.filterDetails || probe.probe || probe;
+    const reason = isAuthBlockedReason(probe.reason)
+      ? probe.reason
+      : authBlockedReasonFromProbe(diagnostic);
+    if (!isAuthBlockedReason(reason)) return null;
+    return {
+      reason,
+      authMessage: probe.authMessage || probe.resultText || probe.message || authMessageForReason(reason),
+      diagnostic,
+      authPhase: phase
+    };
+  }
+
+  #authInfoFromError(error, phase = 'unknown') {
+    const message = String(error?.message || error || '');
+    if (!message) return null;
+    const reason = /boss_login_required|boss_api_auth_expired/i.test(message)
+      ? 'boss_login_required'
+      : /boss_risk_verify_blocked|boss_auth_blocked|security_check|verify\.html|安全验证|滑动验证|code=36/i.test(message)
+        ? 'boss_risk_verify_blocked'
+        : null;
+    if (!reason) return null;
+    return {
+      reason,
+      authMessage: authMessageForReason(reason),
+      diagnostic: { error: message },
+      authPhase: phase
+    };
+  }
+
+  async #inspectAuthBlockInfo({ runId, runner, phase = 'unknown', error = null }) {
+    const errorInfo = this.#authInfoFromError(error, phase);
+    if (errorInfo) return errorInfo;
+    if (typeof runner?.inspectTopPageAuthState !== 'function') return null;
+    try {
+      const state = await runner.inspectTopPageAuthState({ runId });
+      return this.#authInfoFromProbe(state, phase);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async #stopIfAuthBlocked({ runId, runner, stats, phase, error = null } = {}) {
+    const authInfo = await this.#inspectAuthBlockInfo({ runId, runner, phase, error });
+    if (!authInfo) return null;
+    const reason = isAuthBlockedReason(authInfo.reason) ? authInfo.reason : 'boss_risk_verify_blocked';
+    const summary = {
+      ...stats,
+      reason,
+      authMessage: authInfo.authMessage || authMessageForReason(reason),
+      blockedUntil: nextLocalDayStartIso(),
+      authPhase: authInfo.authPhase || phase || null,
+      authDiagnostic: authInfo.diagnostic || null
+    };
+    await this.#recordEvent(runId, {
+      eventId: `followup-loop-auth-blocked:${runId}:${phase || 'unknown'}`,
+      eventType: 'followup_loop_auth_blocked',
+      stage: 'followup_loop',
+      message: `followup auth blocked: ${summary.authMessage}`,
+      payload: summary
+    });
+    await this.agentService.failRun({ runId, message: reason, payload: summary });
+    return { ok: false, stats: summary, reason };
   }
 
   async #failRun(runId, message, stats, extraPayloadOrOpts = null) {

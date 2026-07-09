@@ -1,4 +1,5 @@
 const { buildInboxDrainMaps, safeJson } = require('./helpers');
+const { authBlockedReasonFromProbe } = require('../boss-commands-auth-probe');
 
 function runKeyNonce(rng) {
   const random = typeof rng === 'function' ? rng : Math.random;
@@ -8,6 +9,21 @@ function runKeyNonce(rng) {
 function normalizeAccountId(bossAccountId) {
   const n = Number(bossAccountId);
   return Number.isInteger(n) && n > 0 ? n : 1;
+}
+
+function authBlockedReasonFromText(value) {
+  const text = String(value || '');
+  if (/boss_login_required|boss_api_auth_expired/i.test(text)) return 'boss_login_required';
+  if (/boss_risk_verify_blocked|boss_auth_blocked|verify\.html|security_check|安全验证|滑动验证|code=36/i.test(text)) {
+    return 'boss_risk_verify_blocked';
+  }
+  return null;
+}
+
+function authBlockedReasonFromProbeResult(probe) {
+  if (!probe || typeof probe !== 'object') return null;
+  return authBlockedReasonFromText(probe.reason)
+    || authBlockedReasonFromProbe(probe.diagnostic || probe);
 }
 
 class TocInboxDrainCoordinator {
@@ -23,6 +39,7 @@ class TocInboxDrainCoordinator {
     periodicInboxDrainFailsafeIntervalMs = 60 * 60_000,
     sourceProtectionAfterDrainMs = 0,
     autoMaxThreadsProvider = null,
+    accountSafetyService = null,
     rng = Math.random
   }) {
     this.repository = repository;
@@ -45,6 +62,7 @@ class TocInboxDrainCoordinator {
       ? configuredSourceProtection
       : 0;
     this.autoMaxThreadsProvider = typeof autoMaxThreadsProvider === 'function' ? autoMaxThreadsProvider : null;
+    this.accountSafetyService = accountSafetyService || null;
     this.rng = typeof rng === 'function' ? rng : Math.random;
     this._periodicDrainNextDueAtByAccount = new Map();
     // 本协调器最近一次真起 drain 的时刻(account 维度,任意触发链):失效保护的基准。
@@ -92,11 +110,67 @@ class TocInboxDrainCoordinator {
       if (typeof runner.bindTarget === 'function') {
         await runner.bindTarget({ runId, mode: 'inbox_watcher' });
       }
+      const authBlocked = await this.#openHardGateIfAuthBlocked({
+        bossAccountId: accountId,
+        runId,
+        runner,
+        source: 'inbox_watcher',
+        command: 'peek_account_badge'
+      });
+      if (authBlocked) {
+        return { count: 0, attempted: true, authBlocked: true, reason: authBlocked.reason, peek: authBlocked.probe };
+      }
       const peek = await runner.peekChatUnreadCount({ runId });
       return { count: Number(peek?.count || 0), attempted: true, peek };
     } catch (error) {
+      const authBlocked = await this.#openHardGateIfAuthBlocked({
+        bossAccountId: accountId,
+        runId,
+        runner,
+        source: 'inbox_watcher',
+        command: 'peek_account_badge',
+        error
+      });
+      if (authBlocked) {
+        return { count: 0, attempted: true, authBlocked: true, reason: authBlocked.reason, error: error.message };
+      }
       return { count: 0, attempted: true, error: error.message };
     }
+  }
+
+  async #openHardGateIfAuthBlocked({ bossAccountId, runId = null, runner, source, command, error = null } = {}) {
+    if (!this.accountSafetyService?.openHardGate) return null;
+    let probe = null;
+    let reason = authBlockedReasonFromText(error?.reason || error?.code || error?.message || error);
+    if (!reason && typeof runner?.inspectTopPageAuthState === 'function') {
+      try {
+        probe = await runner.inspectTopPageAuthState({ runId });
+        reason = authBlockedReasonFromProbeResult(probe);
+      } catch (_) {
+        return null;
+      }
+    }
+    if (!reason) return null;
+    await this.accountSafetyService.openHardGate({
+      bossAccountId: normalizeAccountId(bossAccountId),
+      signalClass: reason === 'boss_login_required' ? 'auth_required' : 'verification_required',
+      source: source || 'inbox_watcher',
+      command: command || null,
+      diagnostics: {
+        reason,
+        runId,
+        probe
+      },
+      hrMessage: reason === 'boss_login_required'
+        ? 'BOSS 登录已失效，已停止该账号自动化。'
+        : 'BOSS 出现安全验证，已停止该账号自动化。',
+      recoveryHint: reason === 'boss_login_required'
+        ? '请在 Chrome 中重新登录 BOSS 后，再人工恢复自动化。'
+        : '请在 Chrome 中完成安全验证后，再人工恢复自动化。'
+    }).catch((error) => {
+      console.warn(`[toc-automation] inbox watcher hard gate failed: ${error.message}`);
+    });
+    return { reason, probe };
   }
 
   async #resolveRunnerForAccount(bossAccountId) {
@@ -304,6 +378,9 @@ class TocInboxDrainCoordinator {
     if (!this.#isPeriodicDrainDue(accountId, now)) return { drained: false, reason: 'not_due' };
 
     const peek = await this.peekAccountBadge({ bossAccountId: accountId });
+    if (peek?.authBlocked) {
+      return { drained: false, reason: peek.reason || 'boss_risk_verify_blocked', authBlocked: true };
+    }
     const badge = Number(peek?.count || 0);
     const peekTrustworthy = peek?.attempted === true && !peek?.error;
     if (peekTrustworthy && badge <= 0 && !this.#isPeekFailsafeDue(accountId, now)) {
