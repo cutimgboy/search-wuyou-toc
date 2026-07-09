@@ -280,29 +280,178 @@ async function clickAtCoords({
   return { ok: true, x, y };
 }
 
+function buildRecommendPopupCloseTargetExpression() {
+  return `(() => {
+    try {
+      const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
+      const recDoc = recFrame?.contentDocument;
+      if (!recFrame || !recDoc) return JSON.stringify({ ok: false, reason: 'boss_recommend_frame_unavailable' });
+
+      const closeSelector = [
+        '.boss-popup__close',
+        '.boss-dialog__close',
+        '.boss-modal__close',
+        '.icon-close',
+        '.iboss-close',
+        '.close-btn',
+        '[ka="dialog_close"]',
+        '[aria-label*="关闭"]',
+        '[title*="关闭"]',
+        '[class*="close"]'
+      ].join(',');
+
+      const detailWrap = recDoc.querySelector('.resume-detail-wrap');
+      const similarNode = Array.from(recDoc.querySelectorAll([
+        '.similar-candidate',
+        '.similar-candidate-wrap',
+        '.similar-wrap',
+        '[class*="similar-candidate"]',
+        '[class*="similar-wrap"]',
+        '[class*="recommend-similar"]'
+      ].join(','))).find(isVisible) || Array.from(recDoc.querySelectorAll('section, div')).find((node) => {
+        if (!isVisible(node)) return false;
+        const text = textOf(node).slice(0, 200);
+        return text.includes('为你推荐') && text.includes('相似');
+      });
+
+      const scopes = [];
+      const seenScopes = new Set();
+      const addScope = (node) => {
+        if (!node || seenScopes.has(node)) return;
+        seenScopes.add(node);
+        scopes.push(node);
+      };
+
+      addScope(detailWrap);
+      addScope(detailWrap?.closest?.('.boss-popup__wrapper, .boss-dialog__wrapper, .dialog-wrap, .resume-detail-wrap, [class*="resume"], [class*="detail"]'));
+      addScope(detailWrap?.parentElement);
+      addScope(detailWrap?.parentElement?.parentElement);
+      addScope(similarNode);
+      addScope(similarNode?.parentElement);
+      addScope(similarNode?.parentElement?.parentElement);
+      recDoc.querySelectorAll('.boss-popup__wrapper, .boss-dialog__wrapper, .dialog-wrap.active').forEach(addScope);
+
+      const candidates = [];
+      const seenCandidates = new Set();
+      const pushCandidate = (button, scopeIndex, source) => {
+        if (!button || seenCandidates.has(button) || !isVisible(button)) return;
+        seenCandidates.add(button);
+        const score = scoreCloseButton(button, scopeIndex, source);
+        if (score <= 0) return;
+        candidates.push({ button, score, source });
+      };
+
+      scopes.forEach((scope, scopeIndex) => {
+        Array.from(scope.querySelectorAll(closeSelector)).forEach((button) => pushCandidate(button, scopeIndex, 'scoped'));
+      });
+
+      // 新版 BOSS 推荐详情不是传统 popup，关闭 X 可能挂在详情卡片的兄弟节点上。
+      // 因此 scoped 查不到时再做一次全 iframe 搜索，但必须靠近详情/相似推荐区域，
+      // 避免误点筛选器、广告或页面级其他 X。
+      Array.from(recDoc.querySelectorAll(closeSelector)).forEach((button) => {
+        if (seenCandidates.has(button)) return;
+        if (!isNearRecommendDetail(button) && !isLegacyPopupClose(button)) return;
+        pushCandidate(button, scopes.length + 1, 'near-detail');
+      });
+
+      candidates.sort((a, b) => b.score - a.score);
+      const closeBtn = candidates[0]?.button || null;
+      if (!closeBtn) {
+        return JSON.stringify({
+          ok: false,
+          reason: 'boss_recommend_popup_close_not_found',
+          detailOpen: Boolean(detailWrap),
+          similarOpen: Boolean(similarNode)
+        });
+      }
+
+      const frameRect = recFrame.getBoundingClientRect();
+      const rect = closeBtn.getBoundingClientRect();
+      return JSON.stringify({
+        ok: true,
+        x: frameRect.left + rect.left + rect.width / 2,
+        y: frameRect.top + rect.top + rect.height / 2,
+        source: candidates[0]?.source || 'unknown'
+      });
+
+      function textOf(node) {
+        return String(node?.textContent || '').replace(/\s+/g, ' ').trim();
+      }
+
+      function isVisible(node) {
+        if (!node) return false;
+        const style = recDoc.defaultView.getComputedStyle(node);
+        const rect = node.getBoundingClientRect();
+        return style.display !== 'none'
+          && style.visibility !== 'hidden'
+          && Number(style.opacity || 1) !== 0
+          && rect.width > 0
+          && rect.height > 0;
+      }
+
+      function closeMeta(button) {
+        return [
+          textOf(button),
+          button.className || '',
+          button.id || '',
+          button.getAttribute?.('aria-label') || '',
+          button.getAttribute?.('title') || '',
+          button.getAttribute?.('ka') || ''
+        ].join(' ');
+      }
+
+      function isCloseLike(button) {
+        const text = textOf(button);
+        const meta = closeMeta(button);
+        return /关闭|close|cancel|icon-close|iboss-close|boss-popup__close|boss-dialog__close|boss-modal__close|close-btn|dialog_close/i.test(meta)
+          || text === '×'
+          || text === 'x'
+          || text === 'X';
+      }
+
+      function isLegacyPopupClose(button) {
+        return /boss-popup__close|boss-dialog__close|boss-modal__close/i.test(closeMeta(button));
+      }
+
+      function isNear(button, anchor, padding = 140) {
+        if (!anchor || !isVisible(anchor)) return false;
+        const rect = button.getBoundingClientRect();
+        const anchorRect = anchor.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        return cx >= anchorRect.left - padding
+          && cx <= anchorRect.right + padding
+          && cy >= anchorRect.top - padding
+          && cy <= anchorRect.bottom + padding;
+      }
+
+      function isNearRecommendDetail(button) {
+        return isNear(button, detailWrap, 180) || isNear(button, similarNode, 180);
+      }
+
+      function scoreCloseButton(button, scopeIndex, source) {
+        if (!isCloseLike(button)) return 0;
+        let score = 100 - Math.min(scopeIndex, 8) * 4;
+        const meta = closeMeta(button);
+        if (/boss-popup__close|boss-dialog__close|boss-modal__close/i.test(meta)) score += 50;
+        if (/icon-close|iboss-close|close-btn|dialog_close/i.test(meta)) score += 35;
+        if (source === 'near-detail') score += 10;
+        if (isNear(button, detailWrap, 80)) score += 20;
+        if (isNear(button, similarNode, 80)) score += 10;
+        return score;
+      }
+    } catch (err) {
+      return JSON.stringify({ ok: false, reason: 'boss_recommend_popup_close_error:' + (err && err.message || String(err)) });
+    }
+  })()`;
+}
+
 async function tryClickPopupClose({ cdpClient, targetId, urlPrefix }) {
   const target = await evaluateJson({
     cdpClient,
     targetId,
     urlPrefix,
-    expression: `(() => {
-      try {
-        const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
-        const recDoc = recFrame?.contentDocument;
-        if (!recFrame || !recDoc) return JSON.stringify({ ok: false, reason: 'boss_recommend_frame_unavailable' });
-        const closeBtn = recDoc.querySelector('.boss-popup__close');
-        if (!closeBtn) return JSON.stringify({ ok: false, reason: 'boss_recommend_popup_close_not_found' });
-        const frameRect = recFrame.getBoundingClientRect();
-        const rect = closeBtn.getBoundingClientRect();
-        return JSON.stringify({
-          ok: true,
-          x: frameRect.left + rect.left + rect.width / 2,
-          y: frameRect.top + rect.top + rect.height / 2
-        });
-      } catch (err) {
-        return JSON.stringify({ ok: false, reason: 'boss_recommend_popup_close_error:' + (err && err.message || String(err)) });
-      }
-    })()`
+    expression: buildRecommendPopupCloseTargetExpression()
   });
 
   if (!target?.ok) return { clicked: false, reason: target?.reason || 'close_btn_not_found' };
@@ -312,7 +461,7 @@ async function tryClickPopupClose({ cdpClient, targetId, urlPrefix }) {
   } catch (err) {
     return { clicked: false, reason: 'click_dispatch_failed:' + (err?.message || String(err)) };
   }
-  return { clicked: true };
+  return { clicked: true, source: target.source || null };
 }
 
 module.exports = {
@@ -323,5 +472,6 @@ module.exports = {
   isSameNavigationUrl,
   deriveBossReferer,
   clickAtCoords,
-  tryClickPopupClose
+  tryClickPopupClose,
+  buildRecommendPopupCloseTargetExpression
 };
