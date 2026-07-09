@@ -1092,7 +1092,44 @@ async function checkResumeDetailOpen({ cdpClient, targetId, urlPrefix }) {
           const fr = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
           const doc = fr?.contentDocument;
           if (!fr || !doc) return JSON.stringify({ open: false });
-          return JSON.stringify({ open: !!doc.querySelector('.resume-detail-wrap') });
+          const detailWrap = Array.from(doc.querySelectorAll('.resume-detail-wrap')).find(isVisible)
+            || doc.querySelector('.resume-detail-wrap');
+          if (!detailWrap) return JSON.stringify({ open: false });
+
+          const detailFrame = detailWrap.querySelector('iframe[src*="/web/frame/c-resume/"]');
+          const nextPager = doc.querySelector('.turn-btn.next');
+          const prevPager = doc.querySelector('.turn-btn.prev');
+          const actionButton = Array.from(detailWrap.querySelectorAll('button, a, .btn, .btn-v2'))
+            .concat(Array.from(doc.querySelectorAll('button.btn-greet, .btn-v2.btn-greet, .btn-sure-v2')))
+            .find((btn) => {
+              if (!isVisible(btn) || isRecommendCardNode(btn)) return false;
+              const text = (btn.textContent || '').replace(/\\s+/g, '').trim();
+              return /^(立即沟通|打招呼|继续沟通|已沟通|已打招呼)$/.test(text);
+            });
+
+          return JSON.stringify({
+            open: Boolean(
+              isVisible(detailFrame)
+              || isVisible(nextPager)
+              || isVisible(prevPager)
+              || actionButton
+            )
+          });
+
+          function isVisible(node) {
+            if (!node) return false;
+            const style = doc.defaultView.getComputedStyle(node);
+            const rect = node.getBoundingClientRect();
+            return style.display !== 'none'
+              && style.visibility !== 'hidden'
+              && Number(style.opacity || 1) !== 0
+              && rect.width > 0
+              && rect.height > 0;
+          }
+
+          function isRecommendCardNode(node) {
+            return Boolean(node?.closest?.('.candidate-card-wrap, .card-inner, .card-list-item, [class*="candidate-card"], [class*="recommend-card"], [class*="similar-candidate"]'));
+          }
         } catch (_) { return JSON.stringify({ open: false }); }
       })()`
     });

@@ -188,43 +188,63 @@ function buildRecommendStateExpression() {
       });
     }
 
-    const detailWrap = recDoc.querySelector('.resume-detail-wrap');
+    const detailWrap = Array.from(recDoc.querySelectorAll('.resume-detail-wrap')).find((node) => isVisible(recDoc, node))
+      || recDoc.querySelector('.resume-detail-wrap');
     const nextPager = recDoc.querySelector('.turn-btn.next');
     const prevPager = recDoc.querySelector('.turn-btn.prev');
-    const detailAction = detailWrap
-      ? Array.from(detailWrap.querySelectorAll('button, a, .btn, .btn-v2'))
-        .map((node) => (node.textContent || '').trim())
-        .find(Boolean) || null
-      : null;
-    // Avoid recDoc.body.innerText: once recommend list accumulates 200+ cards
-    // (40k+ DOM nodes) the full-body text dump forces a synchronous layout that
-    // blows past our 10s poll window and starves other probes. Scope the
-    // "为你推荐/相似" detection to the detail subtree only; when detail is closed
-    // there is no similar-candidate section anyway.
+    const detailFrame = detailWrap?.querySelector('iframe[src*="/web/frame/c-resume/"]');
+    const detailAction = findDetailActionText();
+    const detailOpen = Boolean(
+      detailWrap
+      && (
+        isVisible(recDoc, detailFrame)
+        || isVisible(recDoc, nextPager)
+        || isVisible(recDoc, prevPager)
+        || detailAction
+      )
+    );
+
+    // BOSS 新版推荐页在关闭详情后可能留下「为你推荐/相似牛人」内嵌区域，且
+    // 这块区域也可能复用 .resume-detail-wrap。similar 只能作为独立诊断信号，
+    // 不能再反推 detailOpen，否则会把已关闭详情误判为还开着。
     let similarCandidatesVisible = false;
-    if (detailWrap) {
-      const scope = detailWrap.parentElement || detailWrap;
-      const similarNode = scope.querySelector(
-        '.similar-candidate, .similar-candidate-wrap, .similar-wrap, [class*="similar-candidate"], [class*="similar-wrap"], [class*="recommend-similar"]'
-      );
-      if (similarNode && isVisible(recDoc, similarNode)) {
-        similarCandidatesVisible = true;
-      } else {
-        // Scoped textual fallback: limit to detailWrap subtree (a few hundred
-        // nodes) instead of the full body (tens of thousands of nodes).
+    const similarNode = Array.from(recDoc.querySelectorAll(
+      '.similar-candidate, .similar-candidate-wrap, .similar-wrap, [class*="similar-candidate"], [class*="similar-wrap"], [class*="recommend-similar"]'
+    )).find((node) => isVisible(recDoc, node));
+    if (similarNode) {
+      similarCandidatesVisible = true;
+    } else {
+      const scopes = [detailWrap?.parentElement, detailWrap, recDoc.body].filter(Boolean);
+      similarCandidatesVisible = scopes.some((scope) => {
         const scopedText = ((scope.textContent || '').replace(/\\s+/g, ' ').trim()).slice(0, 4000);
-        similarCandidatesVisible = scopedText.includes('为你推荐') && scopedText.includes('相似');
-      }
+        return scopedText.includes('为你推荐') && scopedText.includes('相似');
+      });
     }
 
     return JSON.stringify({
       ok: true,
-      detailOpen: Boolean(detailWrap),
+      detailOpen,
       nextVisible: isVisible(recDoc, nextPager),
       prevVisible: isVisible(recDoc, prevPager),
       similarCandidatesVisible,
-      currentActionText: detailAction
+      currentActionText: detailOpen ? detailAction : null
     });
+
+    function findDetailActionText() {
+      const buttons = [];
+      if (detailWrap) buttons.push(...Array.from(detailWrap.querySelectorAll('button, a, .btn, .btn-v2')));
+      buttons.push(...Array.from(recDoc.querySelectorAll('button.btn-greet, .btn-v2.btn-greet, .btn-sure-v2')));
+      const hit = buttons.find((node) => {
+        if (!isVisible(recDoc, node) || isRecommendCardNode(node)) return false;
+        const text = (node.textContent || '').replace(/\\s+/g, '').trim();
+        return /^(立即沟通|打招呼|继续沟通|已沟通|已打招呼)$/.test(text);
+      });
+      return hit ? (hit.textContent || '').trim() : null;
+    }
+
+    function isRecommendCardNode(node) {
+      return Boolean(node?.closest?.('.candidate-card-wrap, .card-inner, .card-list-item, [class*="candidate-card"], [class*="recommend-card"], [class*="similar-candidate"]'));
+    }
 
     function isVisible(doc, node) {
       if (!node) {
@@ -278,14 +298,21 @@ function buildRecommendDetailExpression() {
       'h1',
       'h2'
     ]);
-    // Look for greet/action button inside detailWrap first, then fallback to detail panel button
+    // Look for greet/action button inside detailWrap first, then fallback to detail panel button.
+    // Exclude list/similar-card buttons: after BOSS closes the real detail it may leave a
+    // "为你推荐" block that still lives under .resume-detail-wrap and contains many 打招呼 buttons.
     let currentActionText = Array.from(detailWrap.querySelectorAll('button, a, .btn, .btn-v2'))
+      .filter((node) => !isRecommendCardNode(node))
       .map((node) => (node.textContent || '').trim())
       .find((t) => t === '立即沟通' || t === '打招呼' || t === '继续沟通') || null;
     if (!currentActionText) {
       const panelBtn = Array.from(recDoc.querySelectorAll('button.btn-greet, .btn-v2.btn-greet, .btn-sure-v2'))
-        .find((btn) => !btn.closest('.candidate-card-wrap, .card-inner'));
+        .find((btn) => !isRecommendCardNode(btn));
       currentActionText = panelBtn ? (panelBtn.textContent || '').trim() : null;
+    }
+
+    function isRecommendCardNode(node) {
+      return Boolean(node?.closest?.('.candidate-card-wrap, .card-inner, .card-list-item, [class*="candidate-card"], [class*="recommend-card"], [class*="similar-candidate"]'));
     }
 
     // selectedCardName 之前在这里通过"找列表里 '继续沟通' 按钮的卡片"来回填身份——
@@ -786,9 +813,12 @@ function buildRecommendGreetTargetExpression() {
         return JSON.stringify({ ok: false, reason: 'boss_recommend_detail_not_open' });
       }
 
-      // Search inside detailWrap first, then fallback to detail-panel greet button outside detailWrap
+      // Search inside detailWrap first, then fallback to detail-panel greet button outside detailWrap.
+      // Similar-candidate cards can remain after the real detail closes and also contain 打招呼
+      // buttons, so every candidate must exclude list-card ancestors.
       let buttons = Array.from(detailWrap.querySelectorAll('button, a, .btn, .btn-v2'));
       let greetBtn = buttons.find((btn) => {
+        if (isRecommendCardNode(btn)) return false;
         const text = (btn.textContent || '').replace(/\\s+/g, '').trim();
         return text === '立即沟通' || text === '打招呼' || text === '继续沟通';
       });
@@ -798,8 +828,7 @@ function buildRecommendGreetTargetExpression() {
         const allBtns = Array.from(recDoc.querySelectorAll('button.btn-greet, .btn-v2.btn-greet, .btn-sure-v2'));
         greetBtn = allBtns.find((btn) => {
           const text = (btn.textContent || '').replace(/\\s+/g, '').trim();
-          const inCard = btn.closest('.candidate-card-wrap, .card-inner');
-          return !inCard && (text === '立即沟通' || text === '打招呼' || text === '继续沟通');
+          return !isRecommendCardNode(btn) && (text === '立即沟通' || text === '打招呼' || text === '继续沟通');
         });
       }
 
@@ -839,6 +868,10 @@ function buildRecommendGreetTargetExpression() {
         buttonText: text,
         alreadyChatting: text === '继续沟通'
       });
+
+      function isRecommendCardNode(node) {
+        return Boolean(node?.closest?.('.candidate-card-wrap, .card-inner, .card-list-item, [class*="candidate-card"], [class*="recommend-card"], [class*="similar-candidate"]'));
+      }
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_recommend_greet_error:' + (err && err.message || String(err)) });
     }
@@ -864,9 +897,11 @@ function buildRecommendGreetResultExpression() {
         return JSON.stringify({ ok: true, resultText: 'detail_closed_after_greet', alreadyChatting: false, evidence: 'detail_closed' });
       }
 
-      // 1) Search inside detailWrap for an indicator button
+      // 1) Search inside detailWrap for an indicator button. Exclude list/similar-card
+      // buttons; those can remain after the real detail closes and would otherwise turn
+      // a card-level「继续沟通」into false greet success evidence.
       const detailButtons = Array.from(detailWrap.querySelectorAll('button, a, .btn, .btn-v2'));
-      const detailHit = detailButtons.find((btn) => postGreetTextPattern.test(normalize(btn.textContent)));
+      const detailHit = detailButtons.find((btn) => !isRecommendCardNode(btn) && postGreetTextPattern.test(normalize(btn.textContent)));
       if (detailHit) {
         return JSON.stringify({
           ok: true,
@@ -881,8 +916,7 @@ function buildRecommendGreetResultExpression() {
         recDoc.querySelectorAll('button.btn-greet, .btn-v2.btn-greet, .btn-sure-v2, .btn, button')
       );
       const fallbackHit = fallbackButtons.find((btn) => {
-        const inCard = btn.closest('.candidate-card-wrap, .card-inner');
-        if (inCard) return false;
+        if (isRecommendCardNode(btn)) return false;
         return postGreetTextPattern.test(normalize(btn.textContent));
       });
       if (fallbackHit) {
@@ -920,6 +954,10 @@ function buildRecommendGreetResultExpression() {
       }
 
       return JSON.stringify({ ok: false, reason: 'boss_recommend_greet_result_pending' });
+
+      function isRecommendCardNode(node) {
+        return Boolean(node?.closest?.('.candidate-card-wrap, .card-inner, .card-list-item, [class*="candidate-card"], [class*="recommend-card"], [class*="similar-candidate"]'));
+      }
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_recommend_greet_result_error:' + (err && err.message || String(err)) });
     }

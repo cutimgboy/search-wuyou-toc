@@ -49,6 +49,12 @@ const {
   buildDismissBlockingOverlaysExpression
 } = require('../src/services/boss-browser-commands');
 const { buildRecommendPopupCloseTargetExpression } = require('../src/services/boss-commands-page');
+const {
+  buildRecommendStateExpression,
+  buildRecommendGreetTargetExpression,
+  buildRecommendGreetResultExpression
+} = require('../src/services/boss-commands-recommend');
+const { checkResumeDetailOpen } = require('../src/services/boss-commands-resume');
 
 async function withImmediateTimers(fn) {
   const originalSetTimeout = global.setTimeout;
@@ -1715,6 +1721,33 @@ test('inspectRecommendState returns detail and similar-candidate signals from re
   assert.equal(cdpCalls[0].targetId, 'target-1');
   assert.match(cdpCalls[0].expression, /resume-detail-wrap/);
   assert.match(cdpCalls[0].expression, /turn-btn\.next/);
+  assert.match(cdpCalls[0].expression, /isRecommendCardNode/);
+  assert.doesNotMatch(cdpCalls[0].expression, /detailOpen:\s*Boolean\(detailWrap\)/);
+});
+
+test('recommend detail expressions exclude similar-card buttons from real detail state', async () => {
+  const stateExpression = buildRecommendStateExpression();
+  const targetExpression = buildRecommendGreetTargetExpression();
+  const resultExpression = buildRecommendGreetResultExpression();
+
+  assert.match(stateExpression, /Similar-candidate|similar-candidate|为你推荐/);
+  assert.match(stateExpression, /isRecommendCardNode/);
+  assert.match(targetExpression, /Similar-candidate|similar-candidate/);
+  assert.match(targetExpression, /isRecommendCardNode/);
+  assert.match(resultExpression, /similar-card|similar-candidate/);
+  assert.match(resultExpression, /isRecommendCardNode/);
+
+  let capturedExpression = '';
+  const cdpClient = {
+    evaluate: async (payload) => {
+      capturedExpression = payload.expression;
+      return { type: 'string', value: JSON.stringify({ open: false }) };
+    }
+  };
+  const open = await checkResumeDetailOpen({ cdpClient, targetId: 'target-1' });
+  assert.equal(open, false);
+  assert.match(capturedExpression, /isRecommendCardNode/);
+  assert.match(capturedExpression, /similar-candidate/);
 });
 
 test('inspectRecommendDetail returns current detail summary from nested resume iframe', async () => {

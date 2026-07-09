@@ -360,7 +360,7 @@ function buildRecommendPopupCloseTargetExpression() {
         return JSON.stringify({
           ok: false,
           reason: 'boss_recommend_popup_close_not_found',
-          detailOpen: Boolean(detailWrap),
+          detailWrapPresent: Boolean(detailWrap),
           similarOpen: Boolean(similarNode)
         });
       }
