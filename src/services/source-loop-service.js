@@ -1283,7 +1283,7 @@ class SourceLoopService {
         // 上一位的 closeRecommendPopup 在 Linux/Xvfb 上偶发关不上，残留 popup 会跨越
         // 多个连续 dedup 候选人，直到下一个非 dedup 候选人才被清掉 —— 期间 inspectRecommendDetail
         // 仍读得到上一位的简历，体验上是一种延迟到下次才暴露的脏状态。这里显式收一次。
-        try { await this.#ensurePopupClosed({ runId, runner, bossEncryptGeekId, candidateName }); } catch (_) {}
+        try { await this.#ensurePopupClosed({ runId, runner, bossEncryptGeekId, candidateName, bossAccountId }); } catch (_) {}
         this.#incrementSkipSummary(stats, 'dbDedup');
         await this.#recordEvent(runId, {
           eventId: `source-loop-dedup:${runId}:${bossEncryptGeekId}`,
@@ -1342,7 +1342,7 @@ class SourceLoopService {
     // Step 1: Open detail popup by clicking on the freshly fetched candidate card.
     // 返回结构 { ok, [quotaExhausted, reason, quotaMessage] }:ok 是"详情是否打开"的布尔等价,
     // 下游 5 处仍按布尔消费;quotaExhausted 仅在 detail 撞上权益墙时出现。
-    const detailResult = await this.#openCandidateDetail({ runId, bossEncryptGeekId, candidateName, candidate, runner });
+    const detailResult = await this.#openCandidateDetail({ runId, bossEncryptGeekId, candidateName, candidate, runner, bossAccountId });
 
     if (detailResult?.authBlocked) {
       return {
@@ -1551,7 +1551,7 @@ class SourceLoopService {
 
         // 关闭详情 popup：之前靠点「不合适」让 BOSS 自动关闭，现在不点了，必须显式收一次。
         if (popupOpened) {
-          try { await runner.closeRecommendPopup({ runId }); } catch (_) {}
+          try { await this.#closeRecommendPopup({ runId, runner, bossAccountId }); } catch (_) {}
         }
 
         return;
@@ -1743,7 +1743,7 @@ class SourceLoopService {
     } else {
       // Close popup if it was opened but we're skipping
       if (popupOpened) {
-        try { await runner.closeRecommendPopup({ runId }); } catch (_) {}
+        try { await this.#closeRecommendPopup({ runId, runner, bossAccountId }); } catch (_) {}
       }
 
       stats.skipped += 1;
@@ -1777,7 +1777,7 @@ class SourceLoopService {
     return null;
   }
 
-  async #openCandidateDetail({ runId, bossEncryptGeekId, candidateName, candidate, runner }) {
+  async #openCandidateDetail({ runId, bossEncryptGeekId, candidateName, candidate, runner, bossAccountId = null }) {
     if (!candidate?.cardX || !candidate?.cardY) {
       await this.#recordEvent(runId, {
         eventId: `source-loop-detail-error:${runId}:${bossEncryptGeekId}`,
@@ -1799,7 +1799,7 @@ class SourceLoopService {
     // Pre-flight：上一轮 closeRecommendPopup 偶发关不上（Linux/Xvfb click 落点失效），
     // 残留的 .resume-detail-wrap 会让本轮 #waitForPopupOpen 立刻 detailOpen=true，
     // 程序就误以为新卡片打开了，反复读同一份简历。所以这里强制确认上轮已经关闭。
-    const preflightOk = await this.#ensurePopupClosed({ runId, runner, bossEncryptGeekId, candidateName });
+    const preflightOk = await this.#ensurePopupClosed({ runId, runner, bossEncryptGeekId, candidateName, bossAccountId });
     if (preflightOk !== true) {
       return {
         ok: false,
@@ -2079,7 +2079,7 @@ class SourceLoopService {
 
   // 确保进入新候选人前，上轮 popup 已经关闭。closeRecommendPopup 自身已带 ESC 重试，
   // 这里只在它最终告诉我们"没关上"时记录诊断 + 返回 false 让 caller 跳过本轮。
-  async #ensurePopupClosed({ runId, runner, bossEncryptGeekId, candidateName }) {
+  async #ensurePopupClosed({ runId, runner, bossEncryptGeekId, candidateName, bossAccountId = null }) {
     let state;
     try {
       state = await runner.inspectRecommendState({ runId });
@@ -2089,12 +2089,7 @@ class SourceLoopService {
     }
     if (!state?.ok || !state.detailOpen) return true;
 
-    let result;
-    try {
-      result = await runner.closeRecommendPopup({ runId });
-    } catch (_) {
-      result = { ok: false, closed: false };
-    }
+    const result = await this.#closeRecommendPopup({ runId, runner, bossAccountId });
     if (result?.closed) return true;
 
     const reason = normalizeAutomationUncertainReason(result?.reason || 'boss_recommend_popup_close_unverified');
@@ -2222,7 +2217,7 @@ class SourceLoopService {
       phase: 'before_greet_click'
     });
     if (preGreetAuthInfo) {
-      try { await runner.closeRecommendPopup({ runId }); } catch (_) {}
+      try { await this.#closeRecommendPopup({ runId, runner, bossAccountId }); } catch (_) {}
       return {
         greeted: false,
         alreadyChatting: false,
@@ -2253,7 +2248,8 @@ class SourceLoopService {
           bossEncryptGeekId,
           candidateName,
           candidate,
-          runner
+          runner,
+          bossAccountId
         });
         if (reopenResult?.authBlocked) {
           return {
@@ -2303,7 +2299,7 @@ class SourceLoopService {
         // 撞到顶层风控验证浮层(登录/安全验证/滑块):关弹窗并把信号上抛,由
         // #processCandidate 停掉整个 run,绝不继续连点下一个候选人——这正是根因①
         // 「撞墙不停手→软验证被喂成账号级硬封」的修复点。
-        try { await runner.closeRecommendPopup({ runId }); } catch (_) {}
+        try { await this.#closeRecommendPopup({ runId, runner, bossAccountId }); } catch (_) {}
         return {
           greeted: false,
           alreadyChatting: false,
@@ -2323,7 +2319,7 @@ class SourceLoopService {
         };
       }
       if (greetResult.alreadyChatting) {
-        try { await runner.closeRecommendPopup({ runId }); } catch (_) {}
+        try { await this.#closeRecommendPopup({ runId, runner, bossAccountId }); } catch (_) {}
         return { greeted: false, alreadyChatting: true };
       }
       if (!greetResult.greeted) {
@@ -2368,7 +2364,7 @@ class SourceLoopService {
               diagnostic: pendingAuthInfo.diagnostic || null
             };
           }
-          try { await runner.closeRecommendPopup({ runId }); } catch (_) {}
+          try { await this.#closeRecommendPopup({ runId, runner, bossAccountId }); } catch (_) {}
           return {
             greeted: false,
             alreadyChatting: false,
@@ -2401,7 +2397,7 @@ class SourceLoopService {
           diagnostic: authInfo.diagnostic || null
         };
       }
-      try { await runner.closeRecommendPopup({ runId }); } catch (_) {}
+      try { await this.#closeRecommendPopup({ runId, runner, bossAccountId }); } catch (_) {}
       await this.#recordEvent(runId, {
         eventId: `source-loop-greet-error:${runId}:${bossEncryptGeekId}`,
         eventType: 'source_loop_error',
@@ -2416,7 +2412,8 @@ class SourceLoopService {
     let postGreetCloseUncertain = null;
     try {
       await this.#sleepHumanizedGreetAction(200, 700);
-      const closeResult = await runner.closeRecommendPopup({ runId });
+      // 关闭成功时 #closeRecommendPopup 内部已清零该账号连续软停计数。
+      const closeResult = await this.#closeRecommendPopup({ runId, runner, bossAccountId });
       if (closeResult && closeResult.closed === false) {
         const reason = normalizeAutomationUncertainReason(closeResult.reason || 'boss_recommend_popup_close_unverified');
         if (isAutomationUncertainReason(reason)) {
@@ -2429,9 +2426,6 @@ class SourceLoopService {
             }
           };
         }
-      } else {
-        // 关闭成功:证明该账号关闭机制健康,清零连续软停计数,避免历史零星失败累积到误升级。
-        this.#resetPopupCloseStreak(bossAccountId);
       }
     } catch (error) {
       postGreetCloseUncertain = {
@@ -2581,6 +2575,20 @@ class SourceLoopService {
 
   #resetPopupCloseStreak(bossAccountId) {
     this.popupCloseSoftStopStreak.set(this.#popupCloseStreakKey(bossAccountId), 0);
+  }
+
+  // 统一收口 closeRecommendPopup:任何一次「确实关掉了弹层」(closed:true) 都清零该账号的
+  // 连续关闭失败计数,保证 popupCloseSoftStopStreak 真正表示"连续失败"——避免关一次失败、
+  // 后续经 preflight/skip/已沟通等路径成功关掉、再失败时被当成连续累加而误升级账号硬门。
+  async #closeRecommendPopup({ runId, runner, bossAccountId = null }) {
+    let result;
+    try {
+      result = await runner.closeRecommendPopup({ runId });
+    } catch (error) {
+      return { ok: false, closed: false, error: error?.message || String(error) };
+    }
+    if (result?.closed) this.#resetPopupCloseStreak(bossAccountId);
+    return result;
   }
 
   #isPopupCloseUncertainty(reason) {

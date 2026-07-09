@@ -905,6 +905,65 @@ test('SourceLoopService resets the popup_close soft-stop streak after a healthy 
   assert.equal(gates.length, 0, 'reset prevents premature escalation to an account hard gate');
 });
 
+test('SourceLoopService resets the streak on a non-greet close success (preflight), keeping "consecutive" honest', async () => {
+  // 判别性:run2 走 skip(不产生 post-greet 关闭),streak 若被重置只能来自 preflight 关闭成功。
+  // 没有「任意 closed:true 都重置」这一修复,run3 会把非连续的失败误当连续→错误升级账号硬门。
+  const closeFailure = () => ({ ok: false, closed: false, reason: 'boss_recommend_popup_close_not_found', attempts: 3 });
+  const closeSuccess = () => ({ ok: true, closed: true });
+  let closeResults = [];
+  const closeResultLog = [];
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-pf-1', name: '候选一' }]),
+    greetResults: []
+  });
+  // 恒报 detailOpen=true,使每个候选进入前的 preflight 都真的尝试关闭(而非"无弹层可关")。
+  bossCliRunner.inspectRecommendState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectRecommendState', ...opts });
+    return { ok: true, detailOpen: true };
+  };
+  bossCliRunner.closeRecommendPopup = async (opts) => {
+    bossCliRunner.calls.push({ command: 'closeRecommendPopup', ...opts });
+    const result = closeResults.shift() || closeFailure();
+    closeResultLog.push({ runId: opts.runId, result });
+    return result;
+  };
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([{ action: 'skip', reason: '不合适' }]);
+  const gates = [];
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    accountSafetyService: { openHardGate: async (payload) => { gates.push(payload); return payload; } },
+    popupCloseSoftStopEscalation: 2,
+    consecutiveSkipsLimit: 1,
+    targetCount: 5,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0,
+    sleep: async () => {}
+  });
+
+  // run1: preflight 关闭失败 → 软停,streak=1
+  closeResults = [closeFailure()];
+  const r1 = await service.run({ runId: 230, jobKey: '岗位_pf', bossAccountId: 11 });
+  assert.equal(r1.reason, 'source_popup_close_uncertain');
+  assert.equal(gates.length, 0);
+
+  // run2: 第一次关闭(preflight)成功 → 清零;第二次关闭(skip 收尾)故意失败。
+  // 这样测试只能靠 preflight 的 closed:true 重置通过,不会被 skip 路径的成功关闭误兜底。
+  closeResults = [closeSuccess(), closeFailure()];
+  const closeLogStart = closeResultLog.length;
+  await service.run({ runId: 231, jobKey: '岗位_pf', bossAccountId: 11 });
+  const run2CloseResults = closeResultLog.slice(closeLogStart).map((entry) => entry.result.closed);
+  assert.deepEqual(run2CloseResults, [true, false], 'run2 must reset only on preflight close success; skip close is forced to fail');
+
+  // run3: preflight 再次失败 → 若 preflight 成功那次已重置则仅 streak=1(软停不开门)
+  closeResults = [closeFailure()];
+  const r3 = await service.run({ runId: 232, jobKey: '岗位_pf', bossAccountId: 11 });
+  assert.equal(r3.reason, 'source_popup_close_uncertain', 'preflight close success must have reset the streak');
+  assert.equal(gates.length, 0, 'a verified non-greet close success resets the streak, so no false escalation');
+});
+
 test('SourceLoopService reopens recommend detail when BOSS closes it before greet click', async () => {
   const bossCliRunner = createMockBossCliRunner({
     listResult: makeCandidateList([{ geekId: 'geek-reopen-1', name: '详情漂移候选人' }]),

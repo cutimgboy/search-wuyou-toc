@@ -6535,6 +6535,8 @@
     source_loop_started: ['寻源', '开始自动寻源', 'active'],
     source_loop_completed: ['寻源', '寻源完成', 'ok'],
     source_loop_stopped: ['寻源', '寻源已停止', 'skip'],
+    source_loop_popup_close_soft_stopped: ['寻源', '关闭弹层受阻，已暂停本轮（稍后自动重试）', 'skip'],
+    source_loop_suspicious_stopped: ['寻源', '页面状态异常，已停止本账号自动化', 'error'],
     source_loop_failed: ['寻源', '寻源失败', 'error'],
     source_loop_error: ['寻源', '寻源出现异常', 'error'],
     source_loop_warning: ['寻源', '寻源提醒', 'info'],

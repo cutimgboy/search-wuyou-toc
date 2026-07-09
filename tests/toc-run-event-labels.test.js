@@ -55,6 +55,29 @@ test('TOC run event timeline renders Chinese titles for backend event types', ()
   assert.equal(checkpoint.subtitle, '已处理 1 个会话');
 });
 
+test('TOC run event timeline labels auto soft-stop distinctly from a manual stop', () => {
+  const { formatRunEventForTimeline } = loadFormatter();
+
+  // 自动软停(关闭弹层受阻)不能落到 `*stopped` 兜底的「已手动停止」——那会误导 HR 以为是人工停的。
+  const softStop = formatRunEventForTimeline({
+    event_type: 'source_loop_popup_close_soft_stopped',
+    message: 'popup close failed (streak 1/3), soft-stopping run without locking account: boss_recommend_popup_close_not_found',
+    payload: { softStopped: true, closeFailureStreak: 1 }
+  });
+  assert.equal(softStop.stage, '寻源');
+  assert.notEqual(softStop.title, '已手动停止');
+  assert.ok(softStop.title.includes('弹层'));
+
+  // 账号级不可判定停摆同样不是「已手动停止」,应显式标为异常停止。
+  const suspicious = formatRunEventForTimeline({
+    event_type: 'source_loop_suspicious_stopped',
+    message: 'source stopped after uncertain BOSS automation state: source_automation_uncertain',
+    payload: {}
+  });
+  assert.equal(suspicious.stage, '寻源');
+  assert.notEqual(suspicious.title, '已手动停止');
+});
+
 test('TOC run event timeline translates frequent backend message patterns', () => {
   const { formatRunEventForTimeline } = loadFormatter();
 
