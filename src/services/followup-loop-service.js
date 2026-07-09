@@ -747,21 +747,35 @@ class FollowupLoopService {
 
 
       const threadUiState = { needsUnreadFilterRestore: false };
-      const threadResult = await this.#processOneThread({
-        runId,
-        jobKey: effectiveJobKey,
-        jobContext: effectiveJobContext,
-        thread: processThread,
-        mode,
-        interactionTypes: perThreadInteractionTypes,
-        stats,
-        runner,
-        preopenedThreadState,
-        uiState: threadUiState
-      });
+      let threadResult;
+      let unreadFilterRestored = true;
+      try {
+        threadResult = await this.#processOneThread({
+          runId,
+          jobKey: effectiveJobKey,
+          jobContext: effectiveJobContext,
+          thread: processThread,
+          mode,
+          interactionTypes: perThreadInteractionTypes,
+          stats,
+          runner,
+          preopenedThreadState,
+          uiState: threadUiState
+        });
+      } finally {
+        if (mode === 'inbox_drain' && threadUiState.needsUnreadFilterRestore) {
+          unreadFilterRestored = await this.#restoreInboxDrainUnreadFilter({ runId, runner, threadUid });
+        }
+      }
 
-      if (mode === 'inbox_drain' && threadUiState.needsUnreadFilterRestore) {
-        await this.#restoreInboxDrainUnreadFilter({ runId, runner, threadUid });
+      if (!unreadFilterRestored) {
+        stats.errors += 1;
+        const restoreReason = 'unread_filter_restore_failed';
+        await this.#failRun(runId, restoreReason, stats, {
+          runner,
+          extraPayload: { reason: restoreReason, threadUid }
+        });
+        return { ok: false, stats, reason: restoreReason };
       }
 
       processedUids.add(threadUid);
@@ -949,6 +963,7 @@ class FollowupLoopService {
       if (threadState?.threadOpen) {
         const currentUid = threadState.encryptUid || threadState.activeUid || '';
         if (!expectedUid || currentUid === expectedUid) {
+          threadStateError = '';
           break;
         }
         threadStateError = `uid_mismatch:${currentUid || 'empty'}`;
@@ -961,16 +976,18 @@ class FollowupLoopService {
       }
     }
 
+    const currentThreadUid = threadState?.encryptUid || threadState?.activeUid || '';
+    const uidMismatch = Boolean(threadState?.threadOpen) && expectedUid && currentThreadUid !== expectedUid;
     const shouldRecoverThreadOpen = mode === 'inbox_drain'
       && expectedUid
       && !usePreopenedThread
-      && (!threadState?.threadOpen || String(threadStateError || '').startsWith('uid_mismatch:'));
+      && (!threadState?.threadOpen || uidMismatch);
     if (shouldRecoverThreadOpen) {
       const recovered = await this.#recoverInboxDrainThreadOpen({
         runId,
         thread,
         runner,
-        lastReason: threadStateError || 'thread_not_open',
+        lastReason: uidMismatch ? `uid_mismatch:${currentThreadUid || 'empty'}` : (threadStateError || 'thread_not_open'),
         uiState
       });
       if (recovered?.threadState?.threadOpen) {

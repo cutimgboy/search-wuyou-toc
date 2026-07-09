@@ -702,6 +702,175 @@ test('inbox_drain uid_mismatch 时也按 uid 重开并还原未读筛选', async
   assert.equal(agentService.events.some((e) => e.eventType === 'followup_loop_warning' && /thread switch mismatch/.test(e.message || '')), false);
 });
 
+test('inbox_drain 瞬态 uid_mismatch 后成功时不触发 recovery', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '张三', dataId: '123-0', index: 0, hasUnread: true, encryptUid: 'uid-zhangsan', encryptJobId: 'enc-job-1' }
+    ],
+    messageResults: {
+      '123-0': { ok: true, messages: [{ from: '张三', type: 'text', text: '你好', time: '10:00' }] }
+    }
+  });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return {
+      ok: true,
+      threads: [{
+        index: 0,
+        encryptUid: 'uid-zhangsan',
+        uniqueId: '123-0',
+        name: '张三',
+        jobName: '面点师傅',
+        encryptJobId: 'enc-job-1',
+        lastTs: 1700000000000,
+        lastMsgId: 'msg-zhangsan-1',
+        unreadCount: 1
+      }]
+    };
+  };
+  bossCliRunner.scrollChatListToUid = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatListToUid', ...opts });
+    return { ok: true };
+  };
+  let inspectCount = 0;
+  bossCliRunner.inspectChatThreadState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectChatThreadState', ...opts });
+    inspectCount += 1;
+    if (inspectCount === 1) {
+      return { ok: true, threadOpen: true, activeUid: 'uid-other', encryptUid: 'uid-other' };
+    }
+    return { ok: true, threadOpen: true, activeUid: 'uid-zhangsan', encryptUid: 'uid-zhangsan' };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unit' }]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+  const result = await service.run({
+    runId: 1003,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: {
+      jobsByEncryptId: new Map([['enc-job-1', { id: 1, job_key: 'job_face_master', boss_encrypt_job_id: 'enc-job-1' }]]),
+      jobContextByJobKey: new Map([['job_face_master', {
+        jobKey: 'job_face_master',
+        jobName: '面点师傅（B0038011）',
+        bossEncryptJobId: 'enc-job-1',
+        city: '重庆',
+        salary: '8-10K',
+        jdText: '负责门店面点。'
+      }]])
+    }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.errors, 0);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'selectChatAllFilter'), false);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'openChatThread'), false);
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'selectChatUnreadFilter').length, 1);
+  assert.equal(agentService.events.some((e) => e.eventType === 'followup_thread_open_recovered'), false);
+});
+
+test('inbox_drain recovery 后还原未读失败则停止本轮队列', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '张三', dataId: '123-0', index: 0, hasUnread: true, encryptUid: 'uid-zhangsan', encryptJobId: 'enc-job-1' },
+      { name: '李四', dataId: '456-0', index: 1, hasUnread: true, encryptUid: 'uid-lisi', encryptJobId: 'enc-job-1' }
+    ],
+    threadStates: {
+      '123-0': { ok: true, threadOpen: false, activeUid: '', encryptUid: '' },
+      'uid-zhangsan': { ok: true, threadOpen: true, activeUid: 'uid-zhangsan', encryptUid: 'uid-zhangsan' },
+      '456-0': { ok: true, threadOpen: true, activeUid: 'uid-lisi', encryptUid: 'uid-lisi' }
+    },
+    messageResults: {
+      'uid-zhangsan': { ok: true, messages: [{ from: '张三', type: 'text', text: '你好', time: '10:00' }] },
+      '456-0': { ok: true, messages: [{ from: '李四', type: 'text', text: '你好', time: '10:01' }] }
+    }
+  });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return {
+      ok: true,
+      threads: [
+        {
+          index: 0,
+          encryptUid: 'uid-zhangsan',
+          uniqueId: '123-0',
+          name: '张三',
+          jobName: '面点师傅',
+          encryptJobId: 'enc-job-1',
+          lastTs: 1700000000000,
+          lastMsgId: 'msg-zhangsan-1',
+          unreadCount: 1
+        },
+        {
+          index: 1,
+          encryptUid: 'uid-lisi',
+          uniqueId: '456-0',
+          name: '李四',
+          jobName: '面点师傅',
+          encryptJobId: 'enc-job-1',
+          lastTs: 1700000000001,
+          lastMsgId: 'msg-lisi-1',
+          unreadCount: 1
+        }
+      ]
+    };
+  };
+  bossCliRunner.scrollChatListToUid = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatListToUid', ...opts });
+    return { ok: true };
+  };
+  let unreadFilterCalls = 0;
+  bossCliRunner.selectChatUnreadFilter = async (opts) => {
+    bossCliRunner.calls.push({ command: 'selectChatUnreadFilter', ...opts });
+    unreadFilterCalls += 1;
+    if (unreadFilterCalls === 2) {
+      throw new Error('unread filter restore failed');
+    }
+    return { ok: true, alreadyActive: false };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unit' }]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+  const result = await service.run({
+    runId: 1004,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: {
+      jobsByEncryptId: new Map([['enc-job-1', { id: 1, job_key: 'job_face_master', boss_encrypt_job_id: 'enc-job-1' }]]),
+      jobContextByJobKey: new Map([['job_face_master', {
+        jobKey: 'job_face_master',
+        jobName: '面点师傅（B0038011）',
+        bossEncryptJobId: 'enc-job-1',
+        city: '重庆',
+        salary: '8-10K',
+        jdText: '负责门店面点。'
+      }]])
+    }
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'unread_filter_restore_failed');
+  assert.equal(result.stats.errors, 1);
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'clickChatRow' && c.dataId === '456-0').length, 0,
+    '还原未读失败后不能继续在全部 tab 定位剩余 frozen queue');
+  assert.ok(agentService.events.some((e) => e.eventType === 'followup_loop_warning' && /restore unread filter failed/.test(e.message || '')));
+  assert.ok(agentService.failures.some((f) => f.message === 'unread_filter_restore_failed'));
+});
+
 test('inbox_drain 使用右侧聊天框职位 ID 兜底路由下架岗位', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
