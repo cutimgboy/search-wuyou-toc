@@ -20,20 +20,64 @@ async function openChatThread({
   friendName,
   jobName,
   lastTime,
-  lastMessage
+  lastMessage,
+  random = Math.random
 } = {}) {
-  const result = await evaluateJson({
-    cdpClient,
-    targetId,
-    urlPrefix,
-    expression: buildOpenChatThreadExpression({ uid, friendName, jobName, lastTime, lastMessage })
-  });
+  let lastState = null;
+  let lastReason = '';
 
-  if (!result?.ok) {
-    throw new Error(result?.reason || 'boss_chat_thread_open_failed');
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const target = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: buildOpenChatThreadExpression({ uid, friendName, jobName, lastTime, lastMessage })
+    });
+
+    if (!target?.ok) {
+      throw new Error(target?.reason || 'boss_chat_thread_open_failed');
+    }
+
+    const point = jitterPointInsideRect({
+      x: target.clickX ?? target.x,
+      y: target.clickY ?? target.y,
+      width: target.clickWidth ?? target.width,
+      height: target.clickHeight ?? target.height,
+      random
+    });
+    await humanMouseMove({ cdpClient, targetId, urlPrefix, toX: point.x, toY: point.y });
+    await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: point.x, y: point.y });
+    await randomDelay(attempt === 0 ? 650 : 900, attempt === 0 ? 1400 : 1900);
+
+    try {
+      lastState = await inspectChatThreadState({ cdpClient, targetId, urlPrefix });
+    } catch (error) {
+      lastState = null;
+      lastReason = error?.message || String(error);
+    }
+
+    const activeUid = lastState?.encryptUid || lastState?.activeUid || '';
+    if (lastState?.threadOpen && (!uid || activeUid === uid)) {
+      return {
+        ok: true,
+        uid: uid || activeUid,
+        opened: true,
+        verified: true,
+        clickMode: 'cdp_mouse',
+        attempt: attempt + 1,
+        rowName: target.name || '',
+        dataId: target.dataId || '',
+        x: point.x,
+        y: point.y
+      };
+    }
+
+    lastReason = lastState?.threadOpen
+      ? `uid_mismatch:${activeUid || 'empty'}`
+      : (lastReason || 'thread_not_open');
   }
 
-  return result;
+  throw new Error(`boss_chat_thread_not_open_after_click:${lastReason || 'unknown'}`);
 }
 
 async function inspectChatThreadState({
@@ -63,8 +107,46 @@ function buildOpenChatThreadExpression({ uid, friendName, jobName, lastTime, las
       const targetJobName = ${JSON.stringify(jobName || '')}.replace(/\\s+/g, ' ').trim();
       const targetLastTime = ${JSON.stringify(lastTime || '')};
       const targetLastMessage = ${JSON.stringify(lastMessage || '')};
-      const rows = Array.from(document.querySelectorAll('.geek-item, .user-item, .dialog-item, .chat-item'));
       const normalizeText = (value) => String(value || '').replace(/\s+/g, ' ').trim();
+      const normalizeRect = (rect, node) => {
+        const x = Number(rect?.x ?? rect?.left ?? 0);
+        const y = Number(rect?.y ?? rect?.top ?? 0);
+        const width = Number(rect?.width ?? node?.offsetWidth ?? 0);
+        const height = Number(rect?.height ?? node?.offsetHeight ?? 0);
+        return { x, y, width, height, left: x, top: y, right: x + width, bottom: y + height };
+      };
+      const isVisible = (node) => {
+        if (!node) return false;
+        const rect = normalizeRect(node.getBoundingClientRect?.(), node);
+        return rect.width > 20 && rect.height > 16;
+      };
+      const resolveClickRect = (node) => {
+        const rect = normalizeRect(node.getBoundingClientRect?.(), node);
+        const leftInset = Math.min(82, Math.max(42, rect.width * 0.14));
+        const rightInset = Math.min(96, Math.max(58, rect.width * 0.22));
+        const topInset = Math.min(18, Math.max(8, rect.height * 0.18));
+        const bottomInset = Math.min(18, Math.max(8, rect.height * 0.18));
+        let left = rect.left + leftInset;
+        let right = rect.right - rightInset;
+        let top = rect.top + topInset;
+        let bottom = rect.bottom - bottomInset;
+        if (!(right - left > 24)) {
+          left = rect.left + Math.min(24, rect.width * 0.2);
+          right = rect.right - Math.min(24, rect.width * 0.2);
+        }
+        if (!(bottom - top > 12)) {
+          top = rect.top + Math.min(8, rect.height * 0.2);
+          bottom = rect.bottom - Math.min(8, rect.height * 0.2);
+        }
+        return {
+          x: (left + right) / 2,
+          y: (top + bottom) / 2,
+          width: Math.max(8, right - left),
+          height: Math.max(8, bottom - top),
+          row: rect
+        };
+      };
+      const rows = Array.from(document.querySelectorAll('.geek-item, .user-item, .dialog-item, .chat-item')).filter(isVisible);
       let row = rows.find((node) => {
         const domValue = node.getAttribute('data-uid')
           || node.getAttribute('data-encrypt-uid')
@@ -103,12 +185,20 @@ function buildOpenChatThreadExpression({ uid, friendName, jobName, lastTime, las
         return JSON.stringify({ ok: false, reason: 'boss_chat_thread_not_found' });
       }
 
-      row.click();
+      const clickRect = resolveClickRect(row);
+      const nameEl = row.querySelector?.('.geek-name, .name');
 
       return JSON.stringify({
         ok: true,
         uid: targetUid,
-        opened: true
+        opened: false,
+        clickX: clickRect.x,
+        clickY: clickRect.y,
+        clickWidth: clickRect.width,
+        clickHeight: clickRect.height,
+        rowRect: clickRect.row,
+        name: (nameEl?.textContent || '').trim(),
+        dataId: row.getAttribute('data-id') || row.id || ''
       });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_chat_thread_open_error:' + (err && err.message || String(err)) });
@@ -731,7 +821,17 @@ async function clickChatRow({
   // Step 1: Find the row element and get its coordinates
   const locateExpr = `(() => {
     try {
-      const rows = Array.from(document.querySelectorAll('.geek-item')).filter((r) => r.offsetHeight > 0);
+      const normalizeRect = (rect, node) => {
+        const x = Number(rect?.x ?? rect?.left ?? 0);
+        const y = Number(rect?.y ?? rect?.top ?? 0);
+        const width = Number(rect?.width ?? node?.offsetWidth ?? 0);
+        const height = Number(rect?.height ?? node?.offsetHeight ?? 0);
+        return { x, y, width, height, left: x, top: y, right: x + width, bottom: y + height };
+      };
+      const rows = Array.from(document.querySelectorAll('.geek-item')).filter((r) => {
+        const rect = normalizeRect(r.getBoundingClientRect?.(), r);
+        return rect.width > 20 && rect.height > 16;
+      });
       let target = null;
       const targetDataId = ${JSON.stringify(dataId || '')};
       const targetIndex = ${Number.isFinite(index) ? index : -1};
@@ -746,14 +846,31 @@ async function clickChatRow({
         return JSON.stringify({ ok: false, reason: 'boss_chat_row_not_found' });
       }
 
-      const rect = target.getBoundingClientRect();
+      const rect = normalizeRect(target.getBoundingClientRect?.(), target);
+      const leftInset = Math.min(82, Math.max(42, rect.width * 0.14));
+      const rightInset = Math.min(96, Math.max(58, rect.width * 0.22));
+      const topInset = Math.min(18, Math.max(8, rect.height * 0.18));
+      const bottomInset = Math.min(18, Math.max(8, rect.height * 0.18));
+      let left = rect.left + leftInset;
+      let right = rect.right - rightInset;
+      let top = rect.top + topInset;
+      let bottom = rect.bottom - bottomInset;
+      if (!(right - left > 24)) {
+        left = rect.left + Math.min(24, rect.width * 0.2);
+        right = rect.right - Math.min(24, rect.width * 0.2);
+      }
+      if (!(bottom - top > 12)) {
+        top = rect.top + Math.min(8, rect.height * 0.2);
+        bottom = rect.bottom - Math.min(8, rect.height * 0.2);
+      }
       const nameEl = target.querySelector('.geek-name, .name');
       return JSON.stringify({
         ok: true,
-        x: rect.x + rect.width / 2,
-        y: rect.y + rect.height / 2,
-        width: rect.width,
-        height: rect.height,
+        x: (left + right) / 2,
+        y: (top + bottom) / 2,
+        width: Math.max(8, right - left),
+        height: Math.max(8, bottom - top),
+        rowRect: rect,
         name: (nameEl?.textContent || '').trim(),
         dataId: target.getAttribute('data-id') || ''
       });

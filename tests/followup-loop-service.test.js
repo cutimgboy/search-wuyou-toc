@@ -131,6 +131,10 @@ function createMockBossCliRunner({
       calls.push({ command: 'selectChatUnreadFilter', ...opts });
       return { ok: true, alreadyActive: false };
     },
+    async selectChatAllFilter(opts) {
+      calls.push({ command: 'selectChatAllFilter', ...opts });
+      return { ok: true, selected: 'all' };
+    },
     async inspectVisibleChatList(opts) {
       calls.push({ command: 'inspectVisibleChatList', ...opts });
       if (typeof visibleThreads === 'function') {
@@ -150,6 +154,11 @@ function createMockBossCliRunner({
       calls.push({ command: 'clickChatRow', ...opts });
       lastClickedDataId = opts.dataId || `idx-${opts.index}`;
       return { ok: true, clicked: true, name: '', dataId: opts.dataId };
+    },
+    async openChatThread(opts) {
+      calls.push({ command: 'openChatThread', ...opts });
+      lastClickedDataId = opts.uid || lastClickedDataId;
+      return { ok: true, opened: true, uid: opts.uid };
     },
     async inspectChatThreadState(opts) {
       calls.push({ command: 'inspectChatThreadState', ...opts });
@@ -543,6 +552,78 @@ test('inbox_drain 跳过 per-job filter,按 encryptJobId 路由到正确 jobCont
     'candidate_created must update the original pre-click sighting key, not a visible-list-only row');
   assert.equal(candidateCreatedSighting.lastTs, 1700000000000,
     'candidate_created must retain the original dataSources timestamp');
+});
+
+test('inbox_drain thread_not_open 时切回全部并按 uid 重开会话', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '张三', dataId: '123-0', index: 0, hasUnread: true, encryptUid: 'uid-zhangsan', encryptJobId: 'enc-job-1' }
+    ],
+    threadStates: {
+      '123-0': { ok: true, threadOpen: false, activeUid: '', encryptUid: '' },
+      'uid-zhangsan': { ok: true, threadOpen: true, activeUid: 'uid-zhangsan', encryptUid: 'uid-zhangsan' }
+    },
+    messageResults: {
+      'uid-zhangsan': { ok: true, messages: [{ from: '张三', type: 'text', text: '你好', time: '10:00' }] }
+    }
+  });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return {
+      ok: true,
+      threads: [{
+        index: 0,
+        encryptUid: 'uid-zhangsan',
+        uniqueId: '123-0',
+        name: '张三',
+        jobName: '面点师傅',
+        encryptJobId: 'enc-job-1',
+        lastTs: 1700000000000,
+        lastMsgId: 'msg-zhangsan-1',
+        unreadCount: 1
+      }]
+    };
+  };
+  bossCliRunner.scrollChatListToUid = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatListToUid', ...opts });
+    return { ok: true };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unit' }]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+  const matchedJobContext = {
+    jobKey: 'job_face_master',
+    jobName: '面点师傅（B0038011）',
+    bossEncryptJobId: 'enc-job-1',
+    city: '重庆',
+    salary: '8-10K',
+    jdText: '负责门店面点。',
+    customRequirement: null,
+    recommendFilters: null
+  };
+  const result = await service.run({
+    runId: 1001,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: {
+      jobsByEncryptId: new Map([['enc-job-1', { id: 1, job_key: 'job_face_master', boss_encrypt_job_id: 'enc-job-1' }]]),
+      jobContextByJobKey: new Map([['job_face_master', matchedJobContext]])
+    }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.errors, 0);
+  assert.ok(bossCliRunner.calls.some((c) => c.command === 'selectChatAllFilter'), 'should leave unread tab before recovery click');
+  assert.ok(bossCliRunner.calls.some((c) => c.command === 'openChatThread' && c.uid === 'uid-zhangsan'));
+  assert.ok(agentService.events.some((e) => e.eventType === 'followup_thread_open_recovered'));
+  assert.equal(agentService.events.some((e) => e.eventType === 'followup_thread_state_unavailable'), false);
 });
 
 test('inbox_drain 使用右侧聊天框职位 ID 兜底路由下架岗位', async () => {

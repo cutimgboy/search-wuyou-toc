@@ -2181,25 +2181,38 @@ test('scrollChatList drives a bounded real CDP wheel instead of an in-page synth
   assert.ok(call.y >= 80 && call.y <= 780, 'wheel y must land inside the list container');
 });
 
-test('openChatThread uses a stable chat row selector instead of generic data-uid nodes', async () => {
+test('openChatThread uses a stable chat row selector and real mouse click instead of generic data-uid nodes', async () => {
   const calls = [];
+  const clicks = [];
   const cdpClient = {
     evaluate: async (payload) => {
       calls.push(payload);
+      if (calls.length === 1) {
+        return {
+          type: 'string',
+          value: JSON.stringify({ ok: true, uid: 'enc-uid-1', clickX: 210, clickY: 120, clickWidth: 120, clickHeight: 32, name: '张三', dataId: 'row-1' })
+        };
+      }
       return {
         type: 'string',
-        value: JSON.stringify({ ok: true, uid: 'enc-uid-1', opened: true })
+        value: JSON.stringify({ ok: true, threadOpen: true, activeUid: 'enc-uid-1', encryptUid: 'enc-uid-1' })
       };
-    }
+    },
+    sendCommand: async () => {},
+    dispatchMouseClick: async (payload) => { clicks.push(payload); }
   };
 
-  const result = await openChatThread({
+  const result = await withImmediateTimers(() => openChatThread({
     cdpClient,
     targetId: 'target-1',
-    uid: 'enc-uid-1'
-  });
+    uid: 'enc-uid-1',
+    random: () => 0
+  }));
 
   assert.equal(result.opened, true);
+  assert.equal(result.verified, true);
+  assert.equal(clicks.length, 1);
+  assert.notDeepEqual({ x: clicks[0].x, y: clicks[0].y }, { x: 210, y: 120 });
   assert.match(calls[0].expression, /\.geek-item/);
   assert.doesNotMatch(calls[0].expression, /document\\.querySelectorAll\\('\\[data-uid\\], \\[data-encrypt-uid\\]'\\)/);
 });
@@ -2210,25 +2223,43 @@ test('openChatThread can match a row by visible text hints when uid attributes a
     textContent: '13:50 谢小洪 面点师傅（B0038011） [送达]你好，请问你最近在看机会吗？',
     attributes: {
       'data-id': '124264786-0'
-    }
+    },
+    rect: { x: 100, y: 200, width: 320, height: 72 }
   });
   const document = createFakeDocument({
     querySelectorAllMap: {
       '.geek-item, .user-item, .dialog-item, .chat-item': [row]
     }
   });
-  const cdpClient = createVmCdpClient({ document });
+  const vmClient = createVmCdpClient({ document });
+  const clicks = [];
+  let evaluateCount = 0;
+  const cdpClient = {
+    evaluate: async (payload) => {
+      evaluateCount += 1;
+      if (evaluateCount === 1) return vmClient.evaluate(payload);
+      return {
+        type: 'string',
+        value: JSON.stringify({ ok: true, threadOpen: true, activeUid: 'enc-uid-1', encryptUid: 'enc-uid-1' })
+      };
+    },
+    sendCommand: async () => {},
+    dispatchMouseClick: async (payload) => { clicks.push(payload); }
+  };
 
-  const result = await openChatThread({
+  const result = await withImmediateTimers(() => openChatThread({
     cdpClient,
     targetId: 'target-1',
     uid: 'enc-uid-1',
     friendName: '谢小洪',
     jobName: '面点师傅（B0038011）'
-  });
+  }));
 
   assert.equal(result.opened, true);
-  assert.equal(row.clicked, true);
+  assert.equal(row.clicked, false);
+  assert.equal(clicks.length, 1);
+  assert.ok(clicks[0].x > 100 && clicks[0].x < 420);
+  assert.ok(clicks[0].y > 200 && clicks[0].y < 272);
 });
 
 test('inspectChatThreadState reads active thread state from chat shell anchors', async () => {
@@ -3317,6 +3348,7 @@ function createFakeNode({
   disabled = false,
   offsetWidth = 100,
   offsetHeight = 30,
+  rect = null,
   querySelectorMap = {},
   querySelectorAllMap = {}
 } = {}) {
@@ -3339,6 +3371,14 @@ function createFakeNode({
     },
     getAttributeNames() {
       return Object.keys(attributes);
+    },
+    getBoundingClientRect() {
+      const resolved = rect || { x: 0, y: 0, width: offsetWidth, height: offsetHeight };
+      const x = Number(resolved.x ?? resolved.left ?? 0);
+      const y = Number(resolved.y ?? resolved.top ?? 0);
+      const width = Number(resolved.width ?? offsetWidth);
+      const height = Number(resolved.height ?? offsetHeight);
+      return { x, y, left: x, top: y, width, height, right: x + width, bottom: y + height };
     },
     querySelector(selector) {
       return querySelectorMap[selector] || null;

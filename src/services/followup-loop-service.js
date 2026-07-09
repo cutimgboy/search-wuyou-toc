@@ -955,6 +955,21 @@ class FollowupLoopService {
       }
     }
 
+    if (!threadState?.threadOpen && mode === 'inbox_drain' && expectedUid && !usePreopenedThread) {
+      const recovered = await this.#recoverInboxDrainThreadOpen({
+        runId,
+        thread,
+        runner,
+        lastReason: threadStateError || 'thread_not_open'
+      });
+      if (recovered?.threadState?.threadOpen) {
+        threadState = recovered.threadState;
+        threadStateError = '';
+      } else if (recovered?.reason) {
+        threadStateError = recovered.reason;
+      }
+    }
+
     if (!threadState?.threadOpen) {
       stats.errors += 1;
       await this.#recordEvent(runId, {
@@ -2024,6 +2039,93 @@ class FollowupLoopService {
     }
 
     return true;
+  }
+
+  async #recoverInboxDrainThreadOpen({ runId, thread, runner, lastReason }) {
+    const expectedUid = thread?.encryptUid || '';
+    if (!expectedUid || typeof runner?.selectChatAllFilter !== 'function') {
+      return { ok: false, reason: lastReason || 'thread_not_open' };
+    }
+
+    try {
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-thread-open-recovering:${runId}:${expectedUid}`,
+        eventType: 'followup_thread_open_recovering',
+        stage: 'followup_loop',
+        message: `retry opening ${thread.name || expectedUid} from all filter after ${lastReason || 'thread_not_open'}`,
+        payload: {
+          encryptUid: expectedUid,
+          candidateName: thread.name || '',
+          lastReason: lastReason || 'thread_not_open'
+        }
+      });
+
+      await runner.selectChatAllFilter({ runId });
+      await this.#sleepHumanizedAction({ minMs: 450, maxMs: 1200 });
+
+      if (typeof runner.scrollChatListToUid === 'function') {
+        try {
+          await runner.scrollChatListToUid({ runId, encryptUid: expectedUid });
+          await this.#sleepHumanizedAction({ minMs: 350, maxMs: 1000 });
+        } catch (_) {
+          // Row may already be visible in the all filter; openChatThread will verify.
+        }
+      }
+
+      if (typeof runner.openChatThread === 'function') {
+        await runner.openChatThread({ runId, uid: expectedUid });
+      } else {
+        await runner.clickChatRow({ runId, index: thread.index, dataId: thread.dataId });
+      }
+
+      let threadState = null;
+      let reason = '';
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          threadState = await runner.inspectChatThreadState({ runId });
+        } catch (error) {
+          threadState = null;
+          reason = error?.message || String(error);
+        }
+
+        const activeUid = threadState?.encryptUid || threadState?.activeUid || '';
+        if (threadState?.threadOpen && activeUid === expectedUid) {
+          await this.#recordEvent(runId, {
+            eventId: `followup-loop-thread-open-recovered:${runId}:${expectedUid}`,
+            eventType: 'followup_thread_open_recovered',
+            stage: 'followup_loop',
+            message: `opened ${thread.name || expectedUid} from all filter fallback`,
+            payload: {
+              encryptUid: expectedUid,
+              candidateName: thread.name || '',
+              previousReason: lastReason || 'thread_not_open'
+            }
+          });
+          return { ok: true, threadState };
+        }
+
+        reason = threadState?.threadOpen
+          ? `uid_mismatch:${activeUid || 'empty'}`
+          : (reason || 'thread_not_open');
+        if (attempt < 2) await this.sleep(900);
+      }
+
+      return { ok: false, reason };
+    } catch (error) {
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-thread-open-recovery-failed:${runId}:${expectedUid}`,
+        eventType: 'followup_loop_warning',
+        stage: 'followup_loop',
+        message: `thread open recovery failed for ${thread.name || expectedUid}: ${error.message}`,
+        payload: {
+          encryptUid: expectedUid,
+          candidateName: thread.name || '',
+          error: error.message,
+          previousReason: lastReason || 'thread_not_open'
+        }
+      });
+      return { ok: false, reason: error.message };
+    }
   }
 
   // 已收集信息 vs 岗位 interactionTypes 做差集,得到本轮需要点的 BOSS 操作集合。
