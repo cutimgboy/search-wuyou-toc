@@ -362,8 +362,17 @@ class TocAutomationService {
       ? await this.repository.findJobByKey(jobKey, accountId)
       : await this.repository.findFirstOpenJob(accountId);
     if (!job) {
-      // 选岗查询只认 BOSS「开放中」职位。有职位但都不在开放中时报 job_not_open,
-      // 引导用户去 BOSS 开放职位,而不是误导成「请先同步」。
+      // 选岗查询只认 BOSS「开放中」职位。报错语义分两层:
+      // - 显式 jobKey:该 key 本地存在但非开放 → job_not_open;本地根本没有
+      //   (残留 key/换账号) → job_not_found,不能误导用户去 BOSS 开放一个不存在的职位。
+      // - 自动选岗:账号下有职位但没有开放中的 → job_not_open,引导去 BOSS 开放
+      //   职位而不是误导成「请先同步」。
+      if (jobKey) {
+        const anyJob = typeof this.repository.findAnyJobByKey === 'function'
+          ? await this.repository.findAnyJobByKey(jobKey, accountId)
+          : null;
+        throw new Error(anyJob ? 'job_not_open' : 'job_not_found');
+      }
       const hasAnyJob = typeof this.repository.hasAnyJob === 'function'
         ? await this.repository.hasAnyJob(accountId)
         : false;

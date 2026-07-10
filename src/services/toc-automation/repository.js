@@ -50,7 +50,7 @@ class TocAutomationRepository {
   }
 
   // 上面三个选岗查询只认 BOSS「开放中」。报错时需区分「没同步过职位(job_not_found)」
-  // 与「有职位但都不在开放中(job_not_open)」,这里提供不分状态的存在性探针。
+  // 与「有职位但不在开放中(job_not_open)」,下面两个不分状态的探针只供此判别用,不做选岗。
   async hasAnyJob(bossAccountId = null) {
     const result = await this.pool.query(
       `select id
@@ -60,6 +60,18 @@ class TocAutomationRepository {
       [bossAccountId == null ? null : Number(bossAccountId)]
     );
     return Boolean(result.rows[0]);
+  }
+
+  async findAnyJobByKey(jobKey, bossAccountId = null) {
+    const result = await this.pool.query(
+      `select id, job_key, status
+         from jobs
+        where job_key = $1
+          and (boss_account_id = $2 or $2 is null)
+        limit 1`,
+      [jobKey, bossAccountId == null ? null : Number(bossAccountId)]
+    );
+    return result.rows[0] || null;
   }
 
   // bossAccountId 可选:传入则按账号过滤(账号级并发下"本账号是否有活跃 run"),

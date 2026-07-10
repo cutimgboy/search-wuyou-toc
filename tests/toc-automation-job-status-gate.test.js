@@ -84,6 +84,15 @@ test('hasAnyJob 区分「没同步过职位」与「有职位但都不开放」'
   });
 });
 
+test('findAnyJobByKey 不分状态命中,仅供 job_not_open/job_not_found 判别用', async () => {
+  await withRepo(async ({ pool, repo }) => {
+    await insertJob(pool, 'boss:pending', '待开放岗', 'pending_open');
+    const hit = await repo.findAnyJobByKey('boss:pending', null);
+    assert.equal(hit.status, 'pending_open');
+    assert.equal(await repo.findAnyJobByKey('boss:missing', null), null, '本地不存在的 key 必须返 null');
+  });
+});
+
 test('listActiveJobsForDrain 保留非开放中职位(消息归属不受寻源闸门影响),开放中排最前', async () => {
   await withRepo(async ({ pool, repo }) => {
     await insertJob(pool, 'boss:closed', '已关闭岗', 'closed');
@@ -142,6 +151,14 @@ test('POST /api/toc/source/run-once:无职位报 404,有职位但没有开放中
       .send({ jobKey: 'boss:job-pending' })
       .expect(409);
     assert.equal(explicit.body.error, 'job_not_open');
+
+    // 显式指定本地不存在的 key(残留/换账号):即使账号下有其它职位也必须报
+    // job_not_found,不能误导用户去 BOSS 开放一个本地根本没有的职位。
+    const stale = await request(app)
+      .post('/api/toc/source/run-once')
+      .send({ jobKey: 'boss:job-missing' })
+      .expect(404);
+    assert.equal(stale.body.error, 'job_not_found');
 
     assert.equal(sourceStarted, false, '非开放职位绝不能启动寻源 run');
   } finally {

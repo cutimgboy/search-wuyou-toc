@@ -240,16 +240,18 @@ test('joblist reads all jobs through data/list API using the bound target', asyn
 
 test('joblist uses BOSS status buckets: open/pending/audit_failed/closed', async () => {
   const stdout = createWritable();
+  // 待开放/审核岗故意给 jobStatus=0(长得像开放):状态必须由桶归属决定,
+  // 不得被 type=0 兜底的 jobStatus 猜测盖回开放(P1 回归:旧 fixture 用 jobStatus=2 掩蓔了此分支)。
   const byType = {
     0: [
       { jobName: '开放岗位', jobStatus: 0, encryptId: 'enc-open' },
-      { jobName: '待开放岗位', jobStatus: 2, encryptId: 'enc-pending' },
-      { jobName: '审核失败岗位', jobStatus: 2, encryptId: 'enc-audit' },
+      { jobName: '待开放岗位', jobStatus: 0, encryptId: 'enc-pending' },
+      { jobName: '审核失败岗位', jobStatus: 0, encryptId: 'enc-audit' },
       { jobName: '已关闭岗位', jobStatus: 1, encryptId: 'enc-closed' }
     ],
     5: [{ jobName: '开放岗位', jobStatus: 0, encryptId: 'enc-open' }],
-    6: [{ jobName: '待开放岗位', jobStatus: 2, encryptId: 'enc-pending' }],
-    7: [{ jobName: '审核失败岗位', jobStatus: 2, encryptId: 'enc-audit' }],
+    6: [{ jobName: '待开放岗位', jobStatus: 0, encryptId: 'enc-pending' }],
+    7: [{ jobName: '审核失败岗位', jobStatus: 0, encryptId: 'enc-audit' }],
     8: [{ jobName: '已关闭岗位', jobStatus: 1, encryptId: 'enc-closed' }]
   };
   const result = await executeCli(['joblist', '--run-id', '7'], {
@@ -278,6 +280,47 @@ test('joblist uses BOSS status buckets: open/pending/audit_failed/closed', async
   assert.equal(byId['enc-closed'].statusLabel, '已关闭');
   assert.equal(byId['enc-closed'].jobStatus, 1, '原始码仍透出用于诊断');
   assert.equal(byId['enc-closed'].jobListType, 8);
+});
+
+test('joblist 状态桶结果压过 type=0 兜底;仅同为具体桶时才 fail-open 保开放', async () => {
+  const stdout = createWritable();
+  const byType = {
+    0: [
+      { jobName: '待开放岗', jobStatus: 0, encryptId: 'enc-p' },
+      { jobName: '已关闭岗', jobStatus: 0, encryptId: 'enc-c' },
+      { jobName: '漂移岗', jobStatus: 1, encryptId: 'enc-drift' }
+    ],
+    // enc-p/enc-c 虽带 jobStatus=0,但桶归属说了算
+    5: [{ jobName: '漂移岗', jobStatus: 1, encryptId: 'enc-drift' }],
+    6: [
+      { jobName: '待开放岗', jobStatus: 0, encryptId: 'enc-p' },
+      // 降级态(桶语义漂移,同一职位落进多个具体桶):同级之间 fail-open 保开放
+      { jobName: '漂移岗', jobStatus: 1, encryptId: 'enc-drift' }
+    ],
+    8: [
+      { jobName: '已关闭岗', jobStatus: 0, encryptId: 'enc-c' },
+      { jobName: '漂移岗', jobStatus: 1, encryptId: 'enc-drift' }
+    ]
+  };
+  const result = await executeCli(['joblist', '--run-id', '7'], {
+    stdout,
+    env: { DATABASE_URL: 'sqlite::memory:' },
+    dependencies: {
+      sessionStore: { loadSession: async () => ({ runId: '7', targetId: 'boss-1', epoch: 2 }) },
+      browserCommands: {
+        bossFetch: async (payload) => {
+          const type = Number(payload.url.match(/[?&]type=(\d+)/)?.[1] || 0);
+          return { zpData: { hasMore: false, data: byType[type] || [] } };
+        }
+      }
+    }
+  });
+  const payload = JSON.parse(stdout.output);
+  assert.equal(result.exitCode, 0);
+  const byId = Object.fromEntries(payload.jobs.map((j) => [j.encryptJobId, j]));
+  assert.equal(byId['enc-p'].status, 'pending_open', 'type=0 的 jobStatus=0 不得盖回开放');
+  assert.equal(byId['enc-c'].status, 'closed', 'type=0 的 jobStatus=0 不得盖回开放');
+  assert.equal(byId['enc-drift'].status, 'online', '同为具体桶时 fail-open 保开放(错判开放仅浪费配额,错判关闭会漏招)');
 });
 
 test('joblist 对不落任何状态桶的异常行按 jobStatus 兜底(0=开放,其余=已关闭)', async () => {

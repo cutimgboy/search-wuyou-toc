@@ -233,19 +233,20 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
         collectedById.set(key, taggedJob);
         return;
       }
-      // 同一职位在“全部”和具体状态桶里都会出现:开放中桶优先,否则具体状态桶优先,
-      // 字段缺失时用另一行补齐,状态以更可信的桶为准。
+      // 同一职位在“全部”和具体状态桶里都会出现。状态可信度:具体状态桶(5/6/7/8)
+      // 一律压过 type=0 兜底(兜底状态是拿已证不可靠的 jobStatus 猜的,不能反过来
+      // 把待开放/已关闭岗盖回开放)。只有两行同级时才 fail-open 保开放行——这覆盖
+      // BOSS 桶语义漂移的降级态(未知 type 兜底返回全量,同一职位在每个桶都出现):
+      // 错判开放只浪费配额(BOSS 平台会拦),错判关闭会漏招。字段缺失时用另一行补齐。
+      if (existing.__bossListSpecific !== taggedJob.__bossListSpecific) {
+        const specificRow = taggedJob.__bossListSpecific ? taggedJob : existing;
+        const fallbackRow = taggedJob.__bossListSpecific ? existing : taggedJob;
+        collectedById.set(key, mergeBossJobRow(specificRow, fallbackRow));
+        return;
+      }
       const existingOpen = isOpenBossJobStatus(existing.__bossListStatus);
       const incomingOpen = isOpenBossJobStatus(taggedJob.__bossListStatus);
       if (!existingOpen && incomingOpen) {
-        collectedById.set(key, mergeBossJobRow(taggedJob, existing));
-        return;
-      }
-      if (existingOpen && !incomingOpen) {
-        collectedById.set(key, mergeBossJobRow(existing, taggedJob));
-        return;
-      }
-      if (!existing.__bossListSpecific && taggedJob.__bossListSpecific) {
         collectedById.set(key, mergeBossJobRow(taggedJob, existing));
         return;
       }
