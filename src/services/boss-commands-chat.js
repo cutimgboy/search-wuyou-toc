@@ -615,13 +615,24 @@ async function selectChatUnreadFilter({
 function buildSelectChatUnreadFilterExpression() {
   return `(async () => {
     try {
-      const filterLeft = document.querySelector('.chat-message-filter-left');
+      // BOSS 沟通页是异步 hydrate 的 SPA。URL/readyState 已就绪时筛选栏仍可能晚约 4s
+      // 挂载，不能把首次 querySelector 的空结果直接当成页面结构变化。
+      const deadline = Date.now() + 8_000;
+      let filterLeft = null;
+      let unreadSpan = null;
+      while (Date.now() < deadline) {
+        filterLeft = document.querySelector('.chat-message-filter-left');
+        if (filterLeft) {
+          const spans = Array.from(filterLeft.querySelectorAll('span'));
+          unreadSpan = spans.find((s) => (s.textContent || '').trim() === '未读') || null;
+          if (unreadSpan) break;
+        }
+        await new Promise((r) => setTimeout(r, 200));
+      }
+
       if (!filterLeft) {
         return JSON.stringify({ ok: false, reason: 'boss_chat_filter_area_not_found' });
       }
-
-      const spans = Array.from(filterLeft.querySelectorAll('span'));
-      const unreadSpan = spans.find((s) => (s.textContent || '').trim() === '未读');
       if (!unreadSpan) {
         return JSON.stringify({ ok: false, reason: 'boss_chat_unread_tab_not_found' });
       }
@@ -633,7 +644,9 @@ function buildSelectChatUnreadFilterExpression() {
       unreadSpan.click();
       for (let i = 0; i < 10; i++) {
         await new Promise((r) => setTimeout(r, 100));
-        if (unreadSpan.classList.contains('active')) {
+        const activeUnreadSpan = Array.from(document.querySelectorAll('.chat-message-filter-left span'))
+          .find((s) => (s.textContent || '').trim() === '未读');
+        if (activeUnreadSpan?.classList.contains('active')) {
           return JSON.stringify({ ok: true, alreadyActive: false, verified: true });
         }
       }

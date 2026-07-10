@@ -494,37 +494,103 @@ class FollowupLoopService {
     });
     if (!unreadOverlayGuard.ok) return unreadOverlayGuard.result;
 
+    let unreadFilterError = null;
+    let unreadFilterRecovered = false;
+    let firstUnreadFilterError = null;
     try {
       await runner.selectChatUnreadFilter({ runId });
+    } catch (error) {
+      unreadFilterError = error;
+      firstUnreadFilterError = error;
 
+      const retryableReadinessFailure = /boss_chat_(?:filter_area_not_found|unread_tab_not_found|unread_filter_unverified)/
+        .test(String(error?.message || error || ''));
+      if (mode === 'inbox_drain' && retryableReadinessFailure) {
+        const authBlocked = await this.#stopIfAuthBlocked({
+          runId,
+          runner,
+          stats,
+          phase: 'unread_filter_first_attempt_failed',
+          error
+        });
+        if (authBlocked) return authBlocked;
+
+        await this.#recordEvent(runId, {
+          eventId: `followup-loop-unread-filter-retry:${runId}`,
+          eventType: 'followup_loop_warning',
+          stage: 'followup_loop',
+          message: `unread filter unavailable (${error.message}), refreshing page and retrying`,
+          payload: { firstError: error.message }
+        });
+
+        try {
+          await runner.navigateTo({
+            runId,
+            url: 'https://www.zhipin.com/web/chat/index',
+            force: true
+          });
+          await this.sleep(3_000);
+
+          const retryOverlayGuard = await this.#guardBlockingOverlays({
+            runId,
+            runner,
+            stats,
+            mode,
+            phase: 'after_chat_navigation_unread_retry'
+          });
+          if (!retryOverlayGuard.ok) return retryOverlayGuard.result;
+
+          await runner.selectChatUnreadFilter({ runId });
+          unreadFilterError = null;
+          unreadFilterRecovered = true;
+        } catch (retryError) {
+          unreadFilterError = retryError;
+        }
+      }
+    }
+
+    if (!unreadFilterError) {
       await this.#recordEvent(runId, {
         eventId: `followup-loop-unread-filtered:${runId}`,
         eventType: 'followup_loop_unread_filtered',
         stage: 'followup_loop',
         message: 'unread filter activated',
-        payload: {}
+        payload: unreadFilterRecovered
+          ? { recovered: true, firstError: firstUnreadFilterError?.message || '' }
+          : {}
       });
 
       if (mode === 'inbox_drain') {
         await this.#sleepHumanizedAction({ minMs: 650, maxMs: 1800 });
       }
-    } catch (error) {
+    } else {
       await this.#recordEvent(runId, {
         eventId: `followup-loop-unread-filter-warn:${runId}`,
         eventType: 'followup_loop_warning',
         stage: 'followup_loop',
-        message: `unread filter failed: ${error.message}`,
-        payload: { error: error.message }
+        message: `unread filter failed: ${unreadFilterError.message}`,
+        payload: {
+          error: unreadFilterError.message,
+          ...(firstUnreadFilterError && firstUnreadFilterError !== unreadFilterError
+            ? { firstError: firstUnreadFilterError.message }
+            : {})
+        }
       });
 
-      const authBlocked = await this.#stopIfAuthBlocked({ runId, runner, stats, phase: 'unread_filter_failed', error });
+      const authBlocked = await this.#stopIfAuthBlocked({
+        runId,
+        runner,
+        stats,
+        phase: 'unread_filter_failed',
+        error: unreadFilterError
+      });
       if (authBlocked) return authBlocked;
       if (mode === 'inbox_drain') {
         stats.errors += 1;
         const failReason = 'unread_filter_failed';
-        await this.#failRun(runId, `${failReason}:${error.message}`, stats, {
+        await this.#failRun(runId, `${failReason}:${unreadFilterError.message}`, stats, {
           runner,
-          extraPayload: { reason: failReason, error: error.message }
+          extraPayload: { reason: failReason, error: unreadFilterError.message }
         });
         return { ok: false, stats, reason: failReason };
       }

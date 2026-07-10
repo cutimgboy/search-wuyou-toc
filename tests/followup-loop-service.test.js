@@ -904,7 +904,54 @@ test('inbox_drain 瞬态 uid_mismatch 后成功时不触发 recovery', async () 
   assert.equal(agentService.events.some((e) => e.eventType === 'followup_thread_open_recovered'), false);
 });
 
-test('inbox_drain 初始未读筛选失败则停止本轮队列', async () => {
+test('inbox_drain 初始未读筛选区域未渲染时强刷页面并重试', async () => {
+  const bossCliRunner = createMockBossCliRunner();
+  let unreadFilterAttempts = 0;
+  bossCliRunner.selectChatUnreadFilter = async (opts) => {
+    bossCliRunner.calls.push({ command: 'selectChatUnreadFilter', ...opts });
+    unreadFilterAttempts += 1;
+    if (unreadFilterAttempts === 1) {
+      throw new Error('boss_chat_filter_area_not_found');
+    }
+    return { ok: true, alreadyActive: false };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unit' }]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 1003,
+    jobKey: 'job_face_master',
+    mode: 'inbox_drain',
+    inboxDrainContext: {
+      jobsByEncryptId: new Map(),
+      jobContextByJobKey: new Map()
+    }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'selectChatUnreadFilter').length, 2);
+  const firstUnreadSelectIndex = bossCliRunner.calls.findIndex((c) => c.command === 'selectChatUnreadFilter');
+  const secondUnreadSelectIndex = bossCliRunner.calls.findIndex((c, index) =>
+    index > firstUnreadSelectIndex && c.command === 'selectChatUnreadFilter');
+  const retryNavigation = bossCliRunner.calls.slice(firstUnreadSelectIndex + 1, secondUnreadSelectIndex)
+    .find((c) => c.command === 'navigateTo');
+  assert.equal(retryNavigation?.force, true);
+  assert.equal(retryNavigation?.url, 'https://www.zhipin.com/web/chat/index');
+  assert.ok(agentService.events.some((e) =>
+    e.eventType === 'followup_loop_warning' && /refreshing page and retrying/.test(e.message || '')));
+  assert.ok(agentService.events.some((e) => e.eventType === 'followup_loop_unread_filtered'));
+  assert.equal(agentService.failures.length, 0);
+});
+
+test('inbox_drain 初始未读筛选重试后仍失败则停止本轮队列', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
       { name: '张三', dataId: '123-0', index: 0, hasUnread: true, encryptUid: 'uid-zhangsan' }
@@ -938,6 +985,14 @@ test('inbox_drain 初始未读筛选失败则停止本轮队列', async () => {
   assert.equal(result.ok, false);
   assert.equal(result.reason, 'unread_filter_failed');
   assert.equal(result.stats.errors, 1);
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'selectChatUnreadFilter').length, 2);
+  const firstUnreadSelectIndex = bossCliRunner.calls.findIndex((c) => c.command === 'selectChatUnreadFilter');
+  const secondUnreadSelectIndex = bossCliRunner.calls.findIndex((c, index) =>
+    index > firstUnreadSelectIndex && c.command === 'selectChatUnreadFilter');
+  const retryNavigation = bossCliRunner.calls.slice(firstUnreadSelectIndex + 1, secondUnreadSelectIndex)
+    .find((c) => c.command === 'navigateTo');
+  assert.equal(retryNavigation?.force, true);
+  assert.equal(retryNavigation?.url, 'https://www.zhipin.com/web/chat/index');
   assert.equal(bossCliRunner.calls.some((c) => c.command === 'inspectFullChatDataSources'), false,
     '未读筛选失败后不能继续读取 frozen queue');
   assert.equal(bossCliRunner.calls.some((c) => c.command === 'clickChatRow'), false,

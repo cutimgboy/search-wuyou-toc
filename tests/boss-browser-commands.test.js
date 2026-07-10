@@ -735,6 +735,57 @@ test('selectChatUnreadFilter surfaces unverified click state instead of assuming
   assert.match(expression, /classList\.contains\('active'\)/);
 });
 
+test('selectChatUnreadFilter waits for the BOSS SPA filter area to hydrate', async () => {
+  let expression = '';
+  const cdpClient = {
+    evaluate: async (payload) => {
+      expression = payload.expression;
+      return {
+        type: 'string',
+        value: JSON.stringify({ ok: false, reason: 'capture_expression' })
+      };
+    }
+  };
+  await assert.rejects(
+    () => selectChatUnreadFilter({ cdpClient, targetId: 'target-1' }),
+    /capture_expression/
+  );
+
+  let filterQueries = 0;
+  let active = false;
+  const unreadSpan = {
+    textContent: '未读',
+    classList: { contains: (name) => name === 'active' && active },
+    click() { active = true; }
+  };
+  const filterLeft = {
+    querySelectorAll: (selector) => selector === 'span' ? [unreadSpan] : []
+  };
+  const document = {
+    querySelector(selector) {
+      if (selector !== '.chat-message-filter-left') return null;
+      filterQueries += 1;
+      return filterQueries >= 3 ? filterLeft : null;
+    },
+    querySelectorAll(selector) {
+      return selector === '.chat-message-filter-left span' ? [unreadSpan] : [];
+    }
+  };
+  const result = JSON.parse(await vm.runInNewContext(expression, {
+    document,
+    setTimeout: (callback) => callback(),
+    Date,
+    JSON,
+    Array,
+    Promise,
+    String
+  }));
+
+  assert.equal(result.ok, true);
+  assert.equal(result.verified, true);
+  assert.ok(filterQueries >= 3, '筛选栏首次缺失后应继续轮询，而不是立即失败');
+});
+
 test('selectChatJobFilter normalizes local job whitespace before matching BOSS dropdown text', async () => {
   let clicked = false;
   const label = {
