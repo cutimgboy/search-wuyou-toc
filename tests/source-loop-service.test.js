@@ -42,6 +42,10 @@ function createMockBossCliRunner({
       calls.push({ command: 'bringToFront', ...opts });
       return { ok: true };
     },
+    async dismissBlockingOverlays(opts) {
+      calls.push({ command: 'dismissBlockingOverlays', ...opts });
+      return { ok: true, dismissedCount: 0, dismissed: [] };
+    },
     async inspectTarget(opts) {
       calls.push({ command: 'inspectTarget', ...opts });
       return { ok: true, currentUrl: 'https://www.zhipin.com/web/chat/recommend' };
@@ -298,6 +302,186 @@ test('SourceLoopService honors targetCount=0 as a no-greet real-browser smoke pa
   assert.equal(bossCliRunner.calls.some((call) => call.command === 'bindTarget'), true);
   assert.equal(bossCliRunner.calls.some((call) => call.command === 'navigateTo'), true);
   assert.equal(bossCliRunner.calls.some((call) => call.command === 'inspectRecommendList'), false);
+});
+
+test('SourceLoopService dismisses safe BOSS overlays again after recommend navigation', async () => {
+  const bossCliRunner = createMockBossCliRunner();
+  let dismissCount = 0;
+  bossCliRunner.dismissBlockingOverlays = async (opts) => {
+    bossCliRunner.calls.push({ command: 'dismissBlockingOverlays', ...opts });
+    dismissCount += 1;
+    if (dismissCount === 2) {
+      return {
+        ok: true,
+        dismissedCount: 1,
+        dismissed: [{ method: 'safe-dialog-close', overlay: { text: '立即下载' } }]
+      };
+    }
+    return { ok: true, dismissedCount: 0, dismissed: [] };
+  };
+  const agentService = createMockAgentService();
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  await service.run({ runId: 991, jobKey: '测试岗位_post_nav_overlay', targetCount: 0 });
+
+  const commands = bossCliRunner.calls.map((call) => call.command);
+  const navigateIndex = commands.indexOf('navigateTo');
+  const dismissIndexes = commands
+    .map((command, index) => command === 'dismissBlockingOverlays' ? index : -1)
+    .filter((index) => index >= 0);
+  assert.equal(dismissIndexes.length, 2);
+  assert.ok(dismissIndexes[0] < navigateIndex, 'startup cleanup runs before navigation');
+  assert.ok(dismissIndexes[1] > navigateIndex, 'navigation-triggered popup is cleaned after navigation');
+  assert.ok(agentService.events.some((event) => (
+    event.eventType === 'boss_overlay_dismissed'
+    && event.payload.phase === 'after_recommend_navigation'
+  )));
+});
+
+test('SourceLoopService dismisses an overlay that appears mid-run before clicking a candidate', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-overlay-mid-run', name: '被遮挡候选人' }])
+  });
+  let overlayVisible = false;
+  const originalInspectList = bossCliRunner.inspectRecommendList.bind(bossCliRunner);
+  bossCliRunner.inspectRecommendList = async (opts) => {
+    const result = await originalInspectList(opts);
+    overlayVisible = true;
+    return result;
+  };
+  bossCliRunner.dismissBlockingOverlays = async (opts) => {
+    bossCliRunner.calls.push({ command: 'dismissBlockingOverlays', ...opts });
+    if (!overlayVisible) return { ok: true, dismissedCount: 0, dismissed: [] };
+    overlayVisible = false;
+    return {
+      ok: true,
+      dismissedCount: 1,
+      dismissed: [{ method: 'safe-dialog-close', overlay: { text: '立即下载' } }]
+    };
+  };
+  const originalClick = bossCliRunner.clickAtCoords.bind(bossCliRunner);
+  bossCliRunner.clickAtCoords = async (opts) => {
+    assert.equal(overlayVisible, false, 'blocking overlay must be gone before the real candidate click');
+    return originalClick(opts);
+  };
+  const agentService = createMockAgentService();
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([
+      { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+    ]),
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 992, jobKey: '测试岗位_mid_run_overlay' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.greeted, 1);
+  assert.equal(agentService.events.filter((event) => event.eventType === 'source_loop_error').length, 0);
+  assert.ok(agentService.events.some((event) => (
+    event.eventType === 'boss_overlay_dismissed'
+    && event.payload.phase === 'before_candidate_detail'
+  )));
+});
+
+test('SourceLoopService closes a refresh overlay discovered after card clicks fail and retries the same candidate once', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-overlay-click-race', name: '刷新竞态候选人' }])
+  });
+  let overlayVisible = false;
+  let clickCount = 0;
+  const originalClick = bossCliRunner.clickAtCoords.bind(bossCliRunner);
+  bossCliRunner.clickAtCoords = async (opts) => {
+    clickCount += 1;
+    if (clickCount <= 2) {
+      bossCliRunner.calls.push({ command: 'clickAtCoords', ...opts });
+      overlayVisible = true;
+      return { ok: true };
+    }
+    assert.equal(overlayVisible, false, 'failed-click recovery must remove the refresh overlay before retrying');
+    return originalClick(opts);
+  };
+  bossCliRunner.dismissBlockingOverlays = async (opts) => {
+    bossCliRunner.calls.push({ command: 'dismissBlockingOverlays', ...opts });
+    if (!overlayVisible) return { ok: true, dismissedCount: 0, dismissed: [] };
+    overlayVisible = false;
+    return {
+      ok: true,
+      dismissedCount: 1,
+      dismissed: [{ method: 'safe-dialog-close', overlay: { text: '立即下载' } }]
+    };
+  };
+  const agentService = createMockAgentService();
+  let fakeNow = 0;
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([
+      { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+    ]),
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0,
+    sleep: async (ms) => { fakeNow += Number(ms) || 0; },
+    now: () => fakeNow
+  });
+
+  const result = await service.run({ runId: 994, jobKey: '测试岗位_overlay_click_race' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.greeted, 1);
+  assert.equal(clickCount, 3, 'two blocked attempts are followed by one successful retry of the same card');
+  assert.equal(agentService.events.filter((event) => event.eventType === 'source_loop_error').length, 0);
+  assert.ok(agentService.events.some((event) => (
+    event.eventType === 'boss_overlay_dismissed'
+    && event.payload.phase === 'after_candidate_click_blocked'
+  )));
+});
+
+test('SourceLoopService soft-stops before candidate clicks when a blocking overlay cannot be verified closed', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-overlay-stuck', name: '不应点击候选人' }])
+  });
+  let dismissCount = 0;
+  bossCliRunner.dismissBlockingOverlays = async (opts) => {
+    bossCliRunner.calls.push({ command: 'dismissBlockingOverlays', ...opts });
+    dismissCount += 1;
+    if (dismissCount >= 3) throw new Error('boss_dismiss_blocking_overlay_unverified');
+    return { ok: true, dismissedCount: 0, dismissed: [] };
+  };
+  const agentService = createMockAgentService();
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([
+      { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+    ]),
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({
+    runId: 993,
+    jobKey: '测试岗位_stuck_overlay',
+    bossAccountId: 6
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'source_popup_close_uncertain');
+  assert.equal(result.stats.suspiciousReason, 'boss_blocking_overlay_close_unverified');
+  assert.equal(bossCliRunner.calls.filter((call) => call.command === 'clickAtCoords').length, 0);
+  assert.equal(agentService.stops.length, 1);
+  assert.equal(agentService.stops[0].message, 'source_popup_close_uncertain');
 });
 
 test('SourceLoopService completes successfully with 3 greets', async () => {

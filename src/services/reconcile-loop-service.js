@@ -61,6 +61,7 @@ class ReconcileLoopService {
     this.threadDelayMax = threadDelayMax;
     this.sleep = sleep;
     this.now = now;
+    this.overlayDismissEventSequence = 0;
   }
 
   // 入口:plan-dispatcher 在 terminal_absorb completed 之后传入新建的 reconcile run。
@@ -113,28 +114,13 @@ class ReconcileLoopService {
     // BOSS_BROWSER_FOCUS_EMULATION=0 时回退为 Page.bringToFront。
     try { await runner.bringToFront({ runId }); } catch (_) { /* non-fatal */ }
 
-    try {
-      if (typeof runner.dismissBlockingOverlays === 'function') {
-        const overlayResult = await runner.dismissBlockingOverlays({ runId });
-        if (Number(overlayResult?.dismissedCount || 0) > 0) {
-          await this.#recordEvent(runId, {
-            eventId: `reconcile-loop-overlay-dismissed:${runId}`,
-            eventType: 'boss_overlay_dismissed',
-            stage: 'reconcile_loop',
-            message: `dismissed ${overlayResult.dismissedCount} blocking BOSS overlay(s)`,
-            payload: overlayResult
-          });
-        }
-      }
-    } catch (error) {
-      await this.#recordEvent(runId, {
-        eventId: `reconcile-loop-overlay-dismiss-warn:${runId}`,
-        eventType: 'reconcile_loop_warning',
-        stage: 'reconcile_loop',
-        message: `overlay dismiss skipped: ${error.message}`,
-        payload: { reason: error.message }
-      });
-    }
+    const startupOverlayGuard = await this.#guardBlockingOverlays({
+      runId,
+      runner,
+      stats,
+      phase: 'after_bind'
+    });
+    if (!startupOverlayGuard.ok) return startupOverlayGuard.result;
 
     try {
       await runner.navigateTo({
@@ -145,6 +131,14 @@ class ReconcileLoopService {
       await this.#failRun(runId, `chat_page_navigation_failed:${error.message}`, stats);
       return { ok: false, stats, reason: 'chat_page_unavailable' };
     }
+
+    const postNavigationOverlayGuard = await this.#guardBlockingOverlays({
+      runId,
+      runner,
+      stats,
+      phase: 'after_chat_navigation'
+    });
+    if (!postNavigationOverlayGuard.ok) return postNavigationOverlayGuard.result;
 
     const todayStart = this.#localDayStartMs();
     const runDateKey = this.#localDateKey();
@@ -162,6 +156,15 @@ class ReconcileLoopService {
         break;
       }
       safeHeartbeat();
+
+      const labelOverlayGuard = await this.#guardBlockingOverlays({
+        runId,
+        runner,
+        stats,
+        phase: `before_label_${label.kind}`
+      });
+      if (!labelOverlayGuard.ok) return labelOverlayGuard.result;
+
       try {
         await runner.selectChatLabelFilter({ runId, labelText: label.text });
         stats.labelsVisited += 1;
@@ -216,6 +219,15 @@ class ReconcileLoopService {
       for (const thread of todayThreads) {
         if (signal?.aborted) break;
         safeHeartbeat();
+
+        const threadOverlayGuard = await this.#guardBlockingOverlays({
+          runId,
+          runner,
+          stats,
+          phase: `before_thread_${label.kind}`
+        });
+        if (!threadOverlayGuard.ok) return threadOverlayGuard.result;
+
         stats.threadsScanned += 1;
         try {
           await this.#processThreadForLabel({
@@ -841,6 +853,52 @@ class ReconcileLoopService {
   #jitter(min, max) {
     if (max <= min) return min;
     return min + Math.floor(Math.random() * (max - min + 1));
+  }
+
+  async #guardBlockingOverlays({ runId, runner, stats, phase }) {
+    if (typeof runner?.dismissBlockingOverlays !== 'function') {
+      return { ok: true, dismissedCount: 0 };
+    }
+
+    const sequence = ++this.overlayDismissEventSequence;
+    try {
+      const result = await runner.dismissBlockingOverlays({ runId });
+      if (result?.ok === false) {
+        throw new Error(result.reason || 'boss_dismiss_blocking_overlays_failed');
+      }
+      const dismissedCount = Number(result?.dismissedCount || 0);
+      if (dismissedCount > 0) {
+        await this.#recordEvent(runId, {
+          eventId: `reconcile-loop-overlay-dismissed:${runId}:${phase}:${sequence}`,
+          eventType: 'boss_overlay_dismissed',
+          stage: 'reconcile_loop',
+          message: `dismissed ${dismissedCount} blocking BOSS overlay(s)`,
+          payload: { phase, ...result, dismissedCount }
+        });
+      }
+      return { ok: true, dismissedCount };
+    } catch (error) {
+      stats.errors += 1;
+      const reason = 'reconcile_blocking_overlay_close_uncertain';
+      const summary = {
+        ...stats,
+        reason,
+        overlayPhase: phase,
+        overlayError: error?.message || String(error)
+      };
+      await this.#recordEvent(runId, {
+        eventId: `reconcile-loop-overlay-stopped:${runId}:${phase}:${sequence}`,
+        eventType: 'reconcile_loop_overlay_close_stopped',
+        stage: 'reconcile_loop',
+        message: `blocking overlay could not be verified closed at ${phase}; stopping reconcile run`,
+        payload: summary
+      });
+      await this.#failRun(runId, reason, summary);
+      return {
+        ok: false,
+        result: { ok: false, stats: summary, reason }
+      };
+    }
   }
 
   async #recordEvent(runId, { eventId, eventType, stage, message, payload }) {

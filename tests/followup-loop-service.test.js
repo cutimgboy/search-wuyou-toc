@@ -119,6 +119,10 @@ function createMockBossCliRunner({
       calls.push({ command: 'inspectTarget', ...opts });
       return inspectResult;
     },
+    async dismissBlockingOverlays(opts) {
+      calls.push({ command: 'dismissBlockingOverlays', ...opts });
+      return { ok: true, dismissedCount: 0, dismissed: [] };
+    },
     async navigateTo(opts) {
       calls.push({ command: 'navigateTo', ...opts });
       return { ok: true, url: 'https://www.zhipin.com/web/chat/index' };
@@ -380,6 +384,127 @@ function createMockLlmEvaluator(decisions = []) {
   };
 }
 
+test('FollowupLoopService dismisses safe overlays again after chat navigation', async () => {
+  const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
+  let dismissCount = 0;
+  bossCliRunner.dismissBlockingOverlays = async (opts) => {
+    bossCliRunner.calls.push({ command: 'dismissBlockingOverlays', ...opts });
+    dismissCount += 1;
+    if (dismissCount === 2) {
+      return {
+        ok: true,
+        dismissedCount: 1,
+        dismissed: [{ method: 'safe-dialog-close', overlay: { text: '立即下载' } }]
+      };
+    }
+    return { ok: true, dismissedCount: 0, dismissed: [] };
+  };
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 290,
+    jobKey: '面点师傅（B0038011）_8eca6cad',
+    mode: 'inbox_drain'
+  });
+
+  assert.equal(result.ok, true);
+  const commands = bossCliRunner.calls.map((call) => call.command);
+  const navigateIndex = commands.indexOf('navigateTo');
+  const dismissIndexes = commands
+    .map((command, index) => command === 'dismissBlockingOverlays' ? index : -1)
+    .filter((index) => index >= 0);
+  assert.ok(dismissIndexes.some((index) => index < navigateIndex));
+  assert.ok(dismissIndexes.some((index) => index > navigateIndex));
+  assert.ok(agentService.events.some((event) => (
+    event.eventType === 'boss_overlay_dismissed'
+    && event.payload.phase === 'after_chat_navigation'
+  )));
+});
+
+test('FollowupLoopService closes a refresh overlay before clicking the next chat thread', async () => {
+  let overlayVisible = false;
+  const thread = { name: '张三', dataId: '123-0', index: 0, hasUnread: true };
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: ({ callIndex }) => {
+      if (callIndex >= 1) overlayVisible = true;
+      return { threads: [thread] };
+    },
+    messageResults: {
+      '123-0': { ok: true, messages: [{ from: '张三', type: 'text', text: '你好', time: '10:00' }] }
+    }
+  });
+  bossCliRunner.dismissBlockingOverlays = async (opts) => {
+    bossCliRunner.calls.push({ command: 'dismissBlockingOverlays', ...opts });
+    if (!overlayVisible) return { ok: true, dismissedCount: 0, dismissed: [] };
+    overlayVisible = false;
+    return {
+      ok: true,
+      dismissedCount: 1,
+      dismissed: [{ method: 'safe-dialog-close', overlay: { text: '立即下载' } }]
+    };
+  };
+  const originalClick = bossCliRunner.clickChatRow.bind(bossCliRunner);
+  bossCliRunner.clickChatRow = async (opts) => {
+    assert.equal(overlayVisible, false, 'refresh overlay must be closed before chat row click');
+    return originalClick(opts);
+  };
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'test' }]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({ runId: 291, jobKey: '面点师傅（B0038011）_8eca6cad' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.processed, 1);
+  assert.ok(agentService.events.some((event) => (
+    event.eventType === 'boss_overlay_dismissed'
+    && event.payload.phase === 'before_thread_interaction'
+  )));
+});
+
+test('FollowupLoopService stops before a chat click when overlay removal cannot be verified', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [{ name: '不应点击', dataId: 'stuck-0', index: 0, hasUnread: true }]
+  });
+  let dismissCount = 0;
+  bossCliRunner.dismissBlockingOverlays = async (opts) => {
+    bossCliRunner.calls.push({ command: 'dismissBlockingOverlays', ...opts });
+    dismissCount += 1;
+    if (dismissCount >= 4) throw new Error('boss_dismiss_blocking_overlay_unverified');
+    return { ok: true, dismissedCount: 0, dismissed: [] };
+  };
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({ runId: 292, jobKey: '面点师傅（B0038011）_8eca6cad' });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'followup_blocking_overlay_close_uncertain');
+  assert.equal(bossCliRunner.calls.filter((call) => call.command === 'clickChatRow').length, 0);
+  assert.equal(agentService.failures.length, 1);
+});
+
 test('FollowupLoopService executes correct workflow: navigate, filter job, filter unread, click row', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
@@ -417,9 +542,12 @@ test('FollowupLoopService executes correct workflow: navigate, filter job, filte
   const commandOrder = bossCliRunner.calls.map((c) => c.command);
   assert.equal(commandOrder[0], 'bindTarget');
   assert.equal(commandOrder[1], 'bringToFront');
-  assert.equal(commandOrder[2], 'navigateTo');
-  assert.equal(commandOrder[3], 'selectChatJobFilter');
-  assert.equal(commandOrder[4], 'selectChatUnreadFilter');
+  assert.equal(commandOrder[2], 'dismissBlockingOverlays');
+  assert.equal(commandOrder[3], 'navigateTo');
+  assert.equal(commandOrder[4], 'dismissBlockingOverlays');
+  assert.equal(commandOrder[5], 'selectChatJobFilter');
+  assert.equal(commandOrder[6], 'dismissBlockingOverlays');
+  assert.equal(commandOrder[7], 'selectChatUnreadFilter');
   // Phase 5: tries inspectFullChatDataSources (fails), falls back to inspectVisibleChatList to build queue
   // Phase 6: for each queued thread, inspectVisibleChatList again to find current index, then clickChatRow
   const inspectCalls = commandOrder.filter((c) => c === 'inspectVisibleChatList');

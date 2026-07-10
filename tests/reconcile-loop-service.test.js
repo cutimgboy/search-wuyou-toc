@@ -44,6 +44,7 @@ function createFakeAgentService(overrides = {}) {
   const attachments = [];
   const actions = [];
   const completes = [];
+  const failures = [];
   return {
     events,
     upserts,
@@ -51,6 +52,7 @@ function createFakeAgentService(overrides = {}) {
     attachments,
     actions,
     completes,
+    failures,
     async recordRunEvent(payload) { events.push(payload); return { ok: true }; },
     async upsertCandidate(payload) {
       upserts.push(payload);
@@ -64,7 +66,7 @@ function createFakeAgentService(overrides = {}) {
       return null;
     },
     async completeRun(payload) { completes.push(payload); return { ok: true, status: 'completed' }; },
-    async failRun() { return { ok: true, status: 'failed' }; },
+    async failRun(payload) { failures.push(payload); return { ok: true, status: 'failed' }; },
     ...overrides
   };
 }
@@ -75,6 +77,10 @@ function createFakeRunner({ labelOk = true, dataSources = [], contactStates = {}
     calls,
     async bindTarget(opts) { calls.push({ command: 'bindTarget', ...opts }); return { ok: true, session: { targetId: 'tab-1' } }; },
     async bringToFront(opts) { calls.push({ command: 'bringToFront', ...opts }); return { ok: true }; },
+    async dismissBlockingOverlays(opts) {
+      calls.push({ command: 'dismissBlockingOverlays', ...opts });
+      return { ok: true, dismissedCount: 0, dismissed: [] };
+    },
     async navigateTo(opts) { calls.push({ command: 'navigateTo', ...opts }); return { ok: true }; },
     async selectChatLabelFilter(opts) {
       calls.push({ command: 'selectChatLabelFilter', ...opts });
@@ -137,6 +143,109 @@ test('RECONCILE_LABELS 三标签顺序与文案稳定', () => {
   assert.equal(RECONCILE_LABELS.length, 3);
   assert.deepEqual(RECONCILE_LABELS.map(l => l.text), ['已获取简历', '已交换电话', '已交换微信']);
   assert.deepEqual(RECONCILE_LABELS.map(l => l.kind), ['resume', 'phone', 'wechat']);
+});
+
+test('ReconcileLoopService navigates first and then dismisses newly rendered safe overlays', async () => {
+  const runner = createFakeRunner({ dataSources: [] });
+  let dismissCount = 0;
+  runner.dismissBlockingOverlays = async (opts) => {
+    runner.calls.push({ command: 'dismissBlockingOverlays', ...opts });
+    dismissCount += 1;
+    if (dismissCount === 2) {
+      return {
+        ok: true,
+        dismissedCount: 1,
+        dismissed: [{ method: 'safe-dialog-close', overlay: { text: '立即下载' } }]
+      };
+    }
+    return { ok: true, dismissedCount: 0, dismissed: [] };
+  };
+  const agentService = createFakeAgentService();
+  const svc = makeService({ bossCliRunner: runner, agentService, pool: createFakePool() });
+
+  const result = await svc.run({ runId: 760, hrAccountId: 42 });
+
+  assert.equal(result.ok, true);
+  const commands = runner.calls.map((call) => call.command);
+  const navigateIndex = commands.indexOf('navigateTo');
+  const dismissIndexes = commands
+    .map((command, index) => command === 'dismissBlockingOverlays' ? index : -1)
+    .filter((index) => index >= 0);
+  assert.ok(dismissIndexes.some((index) => index < navigateIndex));
+  assert.ok(dismissIndexes.some((index) => index > navigateIndex));
+  assert.ok(agentService.events.some((event) => (
+    event.eventType === 'boss_overlay_dismissed'
+    && event.payload.phase === 'after_chat_navigation'
+  )));
+});
+
+test('ReconcileLoopService closes a refresh overlay before selecting the next label', async () => {
+  let overlayVisible = false;
+  let dataSourceReads = 0;
+  const runner = createFakeRunner({
+    dataSources: () => {
+      dataSourceReads += 1;
+      if (dataSourceReads === 1) overlayVisible = true;
+      return [];
+    }
+  });
+  runner.dismissBlockingOverlays = async (opts) => {
+    runner.calls.push({ command: 'dismissBlockingOverlays', ...opts });
+    if (!overlayVisible) return { ok: true, dismissedCount: 0, dismissed: [] };
+    overlayVisible = false;
+    return {
+      ok: true,
+      dismissedCount: 1,
+      dismissed: [{ method: 'safe-dialog-close', overlay: { text: '立即下载' } }]
+    };
+  };
+  const originalSelect = runner.selectChatLabelFilter.bind(runner);
+  runner.selectChatLabelFilter = async (opts) => {
+    assert.equal(overlayVisible, false, 'refresh overlay must be closed before label click');
+    return originalSelect(opts);
+  };
+  const agentService = createFakeAgentService();
+  const svc = makeService({ bossCliRunner: runner, agentService, pool: createFakePool() });
+
+  const result = await svc.run({ runId: 761, hrAccountId: 42 });
+
+  assert.equal(result.ok, true);
+  assert.ok(agentService.events.some((event) => (
+    event.eventType === 'boss_overlay_dismissed'
+    && event.payload.phase === 'before_label_phone'
+  )));
+});
+
+test('ReconcileLoopService stops before opening a thread when overlay removal cannot be verified', async () => {
+  const todayMs = (() => { const d = new Date(); d.setHours(10, 0, 0, 0); return d.getTime(); })();
+  const runner = createFakeRunner({
+    dataSources: [{
+      encryptUid: 'GEEK_STUCK_OVERLAY',
+      name: '不应打开',
+      encryptJobId: 'ENC_JOB_1',
+      lastTs: todayMs
+    }]
+  });
+  let dismissCount = 0;
+  runner.dismissBlockingOverlays = async (opts) => {
+    runner.calls.push({ command: 'dismissBlockingOverlays', ...opts });
+    dismissCount += 1;
+    if (dismissCount >= 4) throw new Error('boss_dismiss_blocking_overlay_unverified');
+    return { ok: true, dismissedCount: 0, dismissed: [] };
+  };
+  const agentService = createFakeAgentService();
+  const svc = makeService({
+    bossCliRunner: runner,
+    agentService,
+    pool: createFakePool({ jobsByEncryptJobId: { ENC_JOB_1: 'JOB_KEY_A' } })
+  });
+
+  const result = await svc.run({ runId: 762, hrAccountId: 42 });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'reconcile_blocking_overlay_close_uncertain');
+  assert.equal(runner.calls.filter((call) => call.command === 'openChatThread').length, 0);
+  assert.equal(agentService.failures.length, 1);
 });
 
 test('run 完整跑通三标签:今日 thread 全部缺失 → upsert + recordContact + recordAction', async () => {

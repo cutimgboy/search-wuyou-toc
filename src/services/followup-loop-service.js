@@ -182,6 +182,7 @@ class FollowupLoopService {
     this.syncedMessageIdsByRun = new Map();
     this.resumeDownloadKeysByRun = new Map();
     this.contactPersistKeysByRun = new Map();
+    this.overlayDismissEventSequence = 0;
     // 单例 loopService 并发处理多账号 run,账号必须按 runId 隔离(不能存 this.bossAccountId,
     // 会被并发 run 互相覆盖)。run() 入口登记、收尾清除,#sendFollowupImageAfterContact 凭 runId 取回。
     this.runBossAccountById = new Map();
@@ -338,31 +339,14 @@ class FollowupLoopService {
       // Non-fatal
     }
 
-    // Best-effort close of known non-business BOSS overlays before reading the
-    // chat list. The whitelist lives in boss-browser-commands; failures are
-    // logged but must not interrupt followup / inbox drain.
-    try {
-      if (typeof runner.dismissBlockingOverlays === 'function') {
-        const overlayResult = await runner.dismissBlockingOverlays({ runId });
-        if (Number(overlayResult?.dismissedCount || 0) > 0) {
-          await this.#recordEvent(runId, {
-            eventId: `followup-loop-overlay-dismissed:${runId}`,
-            eventType: 'boss_overlay_dismissed',
-            stage: 'followup_loop',
-            message: `dismissed ${overlayResult.dismissedCount} blocking BOSS overlay(s)`,
-            payload: { mode, ...overlayResult }
-          });
-        }
-      }
-    } catch (error) {
-      await this.#recordEvent(runId, {
-        eventId: `followup-loop-overlay-dismiss-warn:${runId}`,
-        eventType: 'followup_loop_warning',
-        stage: 'followup_loop',
-        message: `overlay dismiss skipped: ${error.message}`,
-        payload: { mode, reason: error.message }
-      });
-    }
+    const startupOverlayGuard = await this.#guardBlockingOverlays({
+      runId,
+      runner,
+      stats,
+      mode,
+      phase: 'after_bind'
+    });
+    if (!startupOverlayGuard.ok) return startupOverlayGuard.result;
 
     // Phase 2: Reset to chat initial URL. 默认 skipIfMatches:true 在已经在
     // /web/chat/index 时短路;hard reload 到 SPA 深层路由是 BOSS 风控指纹,
@@ -379,6 +363,15 @@ class FollowupLoopService {
       await this.#failRun(runId, `chat_page_navigation_failed:${error.message}`, stats, { runner });
       return { ok: false, stats, reason: 'chat_page_unavailable' };
     }
+
+    const postNavigationOverlayGuard = await this.#guardBlockingOverlays({
+      runId,
+      runner,
+      stats,
+      mode,
+      phase: 'after_chat_navigation'
+    });
+    if (!postNavigationOverlayGuard.ok) return postNavigationOverlayGuard.result;
 
     // Phase 3: Select job filter (with page refresh retry)
     // inbox_drain **跳过** per-job filter —— 沟通页直接走全局未读列表,每条 thread
@@ -421,6 +414,15 @@ class FollowupLoopService {
           });
           await this.sleep(3_000);
 
+          const retryNavigationOverlayGuard = await this.#guardBlockingOverlays({
+            runId,
+            runner,
+            stats,
+            mode,
+            phase: 'after_chat_navigation_retry'
+          });
+          if (!retryNavigationOverlayGuard.ok) return retryNavigationOverlayGuard.result;
+
           await runner.selectChatJobFilter({
             runId,
             jobName: jobNameShort,
@@ -452,7 +454,7 @@ class FollowupLoopService {
     }
 
     if (mode === 'rechat') {
-      await this.#runRechatPhase({
+      const rechatResult = await this.#runRechatPhase({
         runId, jobKey, jobContext, mode,
         effectiveMaxThreads, effectiveInteractionTypes,
         effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit,
@@ -461,6 +463,7 @@ class FollowupLoopService {
         processedUids: new Set(),
         heartbeat
       });
+      if (rechatResult?.ok === false) return rechatResult;
 
       const summary = { ...stats };
       await this.#recordEvent(runId, {
@@ -482,6 +485,15 @@ class FollowupLoopService {
     // 条全 unread(实测 click→<32ms 内 ready,不存在之前担心的异步重载 race)。
     // 之前担心的"点击触发空读"实际不存在,真正问题是 nav 后 newMsgCount 字段 hydrate 慢,
     // 这一点由 Phase 5a 的 6×800ms readiness 轮询处理。
+    const unreadOverlayGuard = await this.#guardBlockingOverlays({
+      runId,
+      runner,
+      stats,
+      mode,
+      phase: 'before_unread_filter'
+    });
+    if (!unreadOverlayGuard.ok) return unreadOverlayGuard.result;
+
     try {
       await runner.selectChatUnreadFilter({ runId });
 
@@ -600,7 +612,7 @@ class FollowupLoopService {
       });
 
       if (mode === 'followup') {
-        await this.#runRechatPhase({
+        const rechatResult = await this.#runRechatPhase({
           runId, jobKey, jobContext, mode,
           effectiveMaxThreads, effectiveInteractionTypes,
           effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit,
@@ -609,6 +621,7 @@ class FollowupLoopService {
           processedUids,
           heartbeat
         });
+        if (rechatResult?.ok === false) return rechatResult;
       }
 
       await this.#resetChatPageAfterCompletion({ runId, runner });
@@ -720,6 +733,15 @@ class FollowupLoopService {
         unreadMidArr: Array.isArray(thread.unreadMidArr) ? thread.unreadMidArr : queuedThread.unreadMidArr,
         relationLabelList: Array.isArray(thread.relationLabelList) ? thread.relationLabelList : queuedThread.relationLabelList
       };
+
+      const threadOverlayGuard = await this.#guardBlockingOverlays({
+        runId,
+        runner,
+        stats,
+        mode,
+        phase: 'before_thread_interaction'
+      });
+      if (!threadOverlayGuard.ok) return threadOverlayGuard.result;
 
       // inbox_drain 模式按 thread.encryptJobId 路由到正确 jobKey/jobContext。
       // 如果左侧 dataSources 的岗位缺失/本地 cache 查不到,先点开右侧聊天框读取
@@ -906,7 +928,7 @@ class FollowupLoopService {
 
     // Phase 7: Re-chat phase (after processing unread threads)
     if (mode === 'followup' && !signal?.aborted) {
-      await this.#runRechatPhase({
+      const rechatResult = await this.#runRechatPhase({
         runId, jobKey, jobContext, mode,
         effectiveMaxThreads, effectiveInteractionTypes,
         effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit,
@@ -915,6 +937,7 @@ class FollowupLoopService {
         processedUids,
         heartbeat
       });
+      if (rechatResult?.ok === false) return rechatResult;
     }
 
     // Phase 8: Complete
@@ -2334,6 +2357,15 @@ class FollowupLoopService {
     }
 
     // Phase R1: Switch to "全部" filter
+    const allFilterOverlayGuard = await this.#guardBlockingOverlays({
+      runId,
+      runner,
+      stats,
+      mode,
+      phase: 'before_rechat_all_filter'
+    });
+    if (!allFilterOverlayGuard.ok) return allFilterOverlayGuard.result;
+
     try {
       await runner.selectChatAllFilter({ runId });
       await this.#recordEvent(runId, {
@@ -2515,6 +2547,15 @@ class FollowupLoopService {
       if (!thread.name && queuedThread.name) {
         thread.name = queuedThread.name;
       }
+
+      const rechatThreadOverlayGuard = await this.#guardBlockingOverlays({
+        runId,
+        runner,
+        stats,
+        mode,
+        phase: 'before_rechat_thread_interaction'
+      });
+      if (!rechatThreadOverlayGuard.ok) return rechatThreadOverlayGuard.result;
 
       const sent = await this.#processRechatThread({
         runId,
@@ -4946,6 +4987,56 @@ class FollowupLoopService {
       return this.#authInfoFromProbe(state, phase);
     } catch (_) {
       return null;
+    }
+  }
+
+  async #guardBlockingOverlays({ runId, runner, stats, mode, phase }) {
+    if (typeof runner?.dismissBlockingOverlays !== 'function') {
+      return { ok: true, dismissedCount: 0 };
+    }
+
+    const sequence = ++this.overlayDismissEventSequence;
+    try {
+      const result = await runner.dismissBlockingOverlays({ runId });
+      if (result?.ok === false) {
+        throw new Error(result.reason || 'boss_dismiss_blocking_overlays_failed');
+      }
+      const dismissedCount = Number(result?.dismissedCount || 0);
+      if (dismissedCount > 0) {
+        await this.#recordEvent(runId, {
+          eventId: `followup-loop-overlay-dismissed:${runId}:${phase}:${sequence}`,
+          eventType: 'boss_overlay_dismissed',
+          stage: 'followup_loop',
+          message: `dismissed ${dismissedCount} blocking BOSS overlay(s)`,
+          payload: { mode, phase, ...result, dismissedCount }
+        });
+      }
+      return { ok: true, dismissedCount };
+    } catch (error) {
+      stats.errors += 1;
+      const reason = 'followup_blocking_overlay_close_uncertain';
+      const summary = {
+        ...stats,
+        reason,
+        mode,
+        overlayPhase: phase,
+        overlayError: error?.message || String(error)
+      };
+      await this.#recordEvent(runId, {
+        eventId: `followup-loop-overlay-stopped:${runId}:${phase}:${sequence}`,
+        eventType: 'followup_loop_overlay_close_stopped',
+        stage: 'followup_loop',
+        message: `blocking overlay could not be verified closed at ${phase}; stopping followup run`,
+        payload: summary
+      });
+      await this.#failRun(runId, reason, summary, {
+        runner,
+        extraPayload: summary
+      });
+      return {
+        ok: false,
+        result: { ok: false, stats: summary, reason }
+      };
     }
   }
 

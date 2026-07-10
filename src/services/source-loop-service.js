@@ -36,6 +36,8 @@ const { computeCandidatePacing } = require('./risk-pacer');
 function normalizeAutomationUncertainReason(reason) {
   const text = String(reason || '').trim();
   if (/greet_result_pending/i.test(text)) return 'boss_recommend_greet_result_pending';
+  if (/blocking.*overlay.*close.*unverified|dismiss.*blocking.*overlay.*unverified/i.test(text)) return 'boss_blocking_overlay_close_unverified';
+  if (/blocking.*overlay.*close.*error|dismiss.*blocking.*overlay/i.test(text)) return 'boss_blocking_overlay_close_error';
   if (/popup.*close.*not[_-]?found|close.*not[_-]?found/i.test(text)) return 'boss_recommend_popup_close_not_found';
   if (/popup.*close.*unverified|close.*unverified/i.test(text)) return 'boss_recommend_popup_close_unverified';
   if (/popup.*close.*error|close.*error/i.test(text)) return 'boss_recommend_popup_close_error';
@@ -49,6 +51,8 @@ function isAutomationUncertainReason(reason) {
     || normalized === 'boss_recommend_popup_close_not_found'
     || normalized === 'boss_recommend_popup_close_unverified'
     || normalized === 'boss_recommend_popup_close_error'
+    || normalized === 'boss_blocking_overlay_close_unverified'
+    || normalized === 'boss_blocking_overlay_close_error'
     || normalized === 'source_automation_uncertain';
 }
 
@@ -59,7 +63,9 @@ const POPUP_CLOSE_SOFT_STOP_ESCALATION = 3;
 const POPUP_CLOSE_UNCERTAIN_REASONS = new Set([
   'boss_recommend_popup_close_not_found',
   'boss_recommend_popup_close_unverified',
-  'boss_recommend_popup_close_error'
+  'boss_recommend_popup_close_error',
+  'boss_blocking_overlay_close_unverified',
+  'boss_blocking_overlay_close_error'
 ]);
 
 class SourceLoopService {
@@ -109,6 +115,7 @@ class SourceLoopService {
     // 按账号追踪「纯 UI 关闭失败」连续软停次数(本服务为单例,计数跨 run 存活)。
     // 成功打招呼并成功关闭即清零;连续达到阈值才升级到账号硬门。
     this.popupCloseSoftStopStreak = new Map();
+    this.overlayDismissEventSequence = 0;
     this.popupCloseSoftStopEscalation = Number.isFinite(popupCloseSoftStopEscalation) && popupCloseSoftStopEscalation > 0
       ? popupCloseSoftStopEscalation
       : POPUP_CLOSE_SOFT_STOP_ESCALATION;
@@ -275,30 +282,25 @@ class SourceLoopService {
       // Non-fatal
     }
 
-    // Phase 1c: Best-effort close of known non-business BOSS overlays (for
-    // example the daily "BOSS client download" promo). This must never block
-    // sourcing: if the whitelist misses or CDP is transiently unavailable, the
-    // normal page recovery/error paths below remain the source of truth.
-    try {
-      if (typeof runner.dismissBlockingOverlays === 'function') {
-        const overlayResult = await runner.dismissBlockingOverlays({ runId });
-        if (Number(overlayResult?.dismissedCount || 0) > 0) {
-          await this.#recordEvent(runId, {
-            eventId: `source-loop-overlay-dismissed:${runId}`,
-            eventType: 'boss_overlay_dismissed',
-            stage: 'source_loop',
-            message: `dismissed ${overlayResult.dismissedCount} blocking BOSS overlay(s)`,
-            payload: overlayResult
-          });
-        }
-      }
-    } catch (error) {
-      await this.#recordEvent(runId, {
-        eventId: `source-loop-overlay-dismiss-warn:${runId}`,
-        eventType: 'source_loop_warning',
-        stage: 'source_loop',
-        message: `overlay dismiss skipped: ${error.message}`,
-        payload: { reason: error.message }
+    // Phase 1c: Close whitelisted non-business BOSS overlays already present
+    // on the bound page. The same guard runs again after navigation and at each
+    // candidate boundary because BOSS can create the client-download dialog on
+    // a reload rather than at bind time.
+    const startupOverlayGuard = await this.#dismissBlockingOverlays({
+      runId,
+      runner,
+      phase: 'after_bind'
+    });
+    if (!startupOverlayGuard.ok) {
+      return this.#handleAutomationUncertain({
+        runId,
+        effectiveTargetCount,
+        stats,
+        uncertainInfo: startupOverlayGuard,
+        runner,
+        jobContext,
+        bossAccountId,
+        phase: 'overlay_guard_after_bind'
       });
     }
 
@@ -358,6 +360,27 @@ class SourceLoopService {
         await this.#failRun(runId, `recommend_page_navigation_failed:${navError.message}`, stats, { runner });
         return { ok: false, stats, reason: 'recommend_page_unavailable' };
       }
+    }
+
+    // Navigation/reload is the trigger for the daily client-download dialog.
+    // Re-run the whitelist after the destination document has settled instead
+    // of relying only on the pre-navigation cleanup above.
+    const postNavigationOverlayGuard = await this.#dismissBlockingOverlays({
+      runId,
+      runner,
+      phase: 'after_recommend_navigation'
+    });
+    if (!postNavigationOverlayGuard.ok) {
+      return this.#handleAutomationUncertain({
+        runId,
+        effectiveTargetCount,
+        stats,
+        uncertainInfo: postNavigationOverlayGuard,
+        runner,
+        jobContext,
+        bossAccountId,
+        phase: 'overlay_guard_after_navigation'
+      });
     }
 
     // Phase 2: Wait for recommend iframe to load. Tolerant of transient
@@ -779,6 +802,27 @@ class SourceLoopService {
       const greetedBefore = stats.greeted;
       const alreadyChattingBefore = stats.alreadyChatting;
       const tagSkippedBefore = stats.skippedByTagFilter;
+
+      // A human refresh can create the client-download dialog at any point in
+      // a long source run. Guard immediately before the first real click so a
+      // top-page overlay can never turn into dozens of intercepted card clicks.
+      const candidateOverlayGuard = await this.#dismissBlockingOverlays({
+        runId,
+        runner,
+        phase: 'before_candidate_detail'
+      });
+      if (!candidateOverlayGuard.ok) {
+        return this.#handleAutomationUncertain({
+          runId,
+          effectiveTargetCount,
+          stats,
+          uncertainInfo: candidateOverlayGuard,
+          runner,
+          jobContext,
+          bossAccountId,
+          phase: 'overlay_guard_before_candidate_detail'
+        });
+      }
 
       const candidateBoundaryAuthBlocked = await this.#stopIfAuthBlocked({
         runId,
@@ -1777,7 +1821,15 @@ class SourceLoopService {
     return null;
   }
 
-  async #openCandidateDetail({ runId, bossEncryptGeekId, candidateName, candidate, runner, bossAccountId = null }) {
+  async #openCandidateDetail({
+    runId,
+    bossEncryptGeekId,
+    candidateName,
+    candidate,
+    runner,
+    bossAccountId = null,
+    overlayRecoveryAttempted = false
+  }) {
     if (!candidate?.cardX || !candidate?.cardY) {
       await this.#recordEvent(runId, {
         eventId: `source-loop-detail-error:${runId}:${bossEncryptGeekId}`,
@@ -1968,6 +2020,38 @@ class SourceLoopService {
           // 真实弹层文本优先,缺失时按 reason 给贴切兜底文案(view/resume 不沿用沟通文案)。
           quotaMessage: quotaState.dialogText || quotaMessageForReason(reason)
         };
+      }
+
+      // A reload dialog can race with the candidate-boundary guard and appear
+      // between its probe and the actual card click. Before treating both click
+      // attempts as an ordinary miss, close any newly appeared safe overlay and
+      // retry this same candidate once. Never recurse twice.
+      if (!overlayRecoveryAttempted) {
+        const overlayRecovery = await this.#dismissBlockingOverlays({
+          runId,
+          runner,
+          phase: 'after_candidate_click_blocked'
+        });
+        if (!overlayRecovery.ok) {
+          return {
+            ok: false,
+            automationUncertain: true,
+            reason: overlayRecovery.reason,
+            uncertainPhase: 'overlay_guard_after_candidate_click_blocked',
+            diagnostic: overlayRecovery.diagnostic || null
+          };
+        }
+        if (overlayRecovery.dismissedCount > 0) {
+          return this.#openCandidateDetail({
+            runId,
+            bossEncryptGeekId,
+            candidateName,
+            candidate,
+            runner,
+            bossAccountId,
+            overlayRecoveryAttempted: true
+          });
+        }
       }
 
       const screenshotPath = await this.#captureFailureScreenshot(runId, runner);
@@ -2886,6 +2970,46 @@ class SourceLoopService {
     if (!stats) return;
     if (!stats.skipSummary || typeof stats.skipSummary !== 'object') stats.skipSummary = {};
     stats.skipSummary[key] = Number(stats.skipSummary[key] || 0) + 1;
+  }
+
+  async #dismissBlockingOverlays({ runId, runner, phase }) {
+    if (typeof runner?.dismissBlockingOverlays !== 'function') {
+      return { ok: true, dismissedCount: 0, dismissed: [], phase };
+    }
+
+    const sequence = ++this.overlayDismissEventSequence;
+    try {
+      const result = await runner.dismissBlockingOverlays({ runId });
+      const dismissedCount = Number(result?.dismissedCount || 0);
+      if (dismissedCount > 0) {
+        await this.#recordEvent(runId, {
+          eventId: `source-loop-overlay-dismissed:${runId}:${phase}:${sequence}`,
+          eventType: 'boss_overlay_dismissed',
+          stage: 'source_loop',
+          message: `dismissed ${dismissedCount} blocking BOSS overlay(s)`,
+          payload: { phase, ...result, dismissedCount }
+        });
+      }
+      return { ok: true, phase, ...result, dismissedCount };
+    } catch (error) {
+      const reason = normalizeAutomationUncertainReason(error?.message || error)
+        || 'boss_blocking_overlay_close_error';
+      await this.#recordEvent(runId, {
+        eventId: `source-loop-overlay-dismiss-failed:${runId}:${phase}:${sequence}`,
+        eventType: 'source_loop_error',
+        stage: 'source_loop',
+        message: `blocking overlay dismiss failed at ${phase}: ${error?.message || error}`,
+        payload: { phase, reason, error: error?.message || String(error) }
+      });
+      return {
+        ok: false,
+        automationUncertain: true,
+        reason,
+        suspiciousReason: reason,
+        uncertainPhase: `overlay_guard_${phase}`,
+        diagnostic: { phase, error: error?.message || String(error) }
+      };
+    }
   }
 
   async #recordEvent(runId, { eventId, eventType, stage, message, payload }) {

@@ -68,20 +68,111 @@ async function bringToFront({ cdpClient, targetId, urlPrefix } = {}) {
 async function dismissBlockingOverlays({
   cdpClient,
   targetId,
-  urlPrefix
+  urlPrefix,
+  maxDismissAttempts = 4,
+  humanMouseMoveImpl = humanMouseMove,
+  settleDelayImpl = randomDelay
 } = {}) {
-  const result = await evaluateJson({
+  const dismissed = [];
+  const maxAttempts = Math.max(1, Math.floor(Number(maxDismissAttempts) || 4));
+  let previousTargetKey = null;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const result = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: buildDismissBlockingOverlaysExpression()
+    });
+
+    if (!result?.ok) {
+      throw new Error(result?.reason || 'boss_dismiss_blocking_overlays_failed');
+    }
+
+    const target = result.target || null;
+    if (!target) {
+      return {
+        ok: true,
+        dismissedCount: dismissed.length,
+        dismissed
+      };
+    }
+
+    // The previous real click did not remove the same overlay. Do not keep
+    // clicking a blocked coordinate: surface uncertainty so the source loop
+    // can stop safely instead of producing a bot-like click storm.
+    if (previousTargetKey && target.key === previousTargetKey) {
+      throw new Error('boss_dismiss_blocking_overlay_unverified');
+    }
+
+    await humanMouseMoveImpl({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      toX: target.x,
+      toY: target.y
+    });
+
+    // Mouse movement is intentionally humanized and takes time. Re-read the
+    // DOM immediately before mouseDown/mouseUp so a dialog that disappeared or
+    // was replaced during that movement cannot leave a stale click aimed at
+    // the business UI underneath it.
+    const recheck = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: buildDismissBlockingOverlaysExpression()
+    });
+    if (!recheck?.ok) {
+      throw new Error(recheck?.reason || 'boss_dismiss_blocking_overlays_failed');
+    }
+    const confirmedTarget = recheck.target || null;
+    if (!confirmedTarget) {
+      return {
+        ok: true,
+        dismissedCount: dismissed.length,
+        dismissed
+      };
+    }
+    if (confirmedTarget.key !== target.key) {
+      continue;
+    }
+
+    await cdpClient.dispatchMouseClick({
+      targetId,
+      urlPrefix,
+      x: confirmedTarget.x,
+      y: confirmedTarget.y
+    });
+    dismissed.push({
+      method: confirmedTarget.method || 'safe-overlay-close',
+      button: confirmedTarget.button || null,
+      overlay: confirmedTarget.overlay || null
+    });
+    previousTargetKey = confirmedTarget.key || null;
+    await settleDelayImpl(180, 420);
+  }
+
+  // Verify the final allowed attempt actually removed every whitelisted
+  // blocker. Remaining safe overlays are an uncertain UI state, not success.
+  const verification = await evaluateJson({
     cdpClient,
     targetId,
     urlPrefix,
     expression: buildDismissBlockingOverlaysExpression()
   });
-
-  if (!result?.ok) {
-    throw new Error(result?.reason || 'boss_dismiss_blocking_overlays_failed');
+  if (!verification?.ok) {
+    throw new Error(verification?.reason || 'boss_dismiss_blocking_overlays_failed');
+  }
+  if (verification.target) {
+    throw new Error('boss_dismiss_blocking_overlay_unverified');
   }
 
-  return result;
+  return {
+    ok: true,
+    dismissedCount: dismissed.length,
+    dismissed
+  };
 }
 
 async function getUrl({ cdpClient, targetId, urlPrefix } = {}) {
@@ -274,7 +365,6 @@ function normalizeBossBrowserError(errorCode) {
 function buildDismissBlockingOverlaysExpression() {
   return `(() => {
     try {
-      const dismissed = [];
       const vw = window.innerWidth || 0;
       const vh = window.innerHeight || 0;
       const textOf = (el) => (el?.innerText || el?.textContent || el?.getAttribute?.('aria-label') || el?.getAttribute?.('title') || '')
@@ -310,30 +400,31 @@ function buildDismissBlockingOverlaysExpression() {
         rect: rectOf(el)
       });
       const hasRiskOrBusinessText = (text) => /安全验证|滑动验证|请完成验证|验证码|登录|扫码|账号异常|对方想发送附件简历|是否同意|同意接收|授权|确认发送|实名认证|申诉|配额|额度|打招呼|牛人权益|账号权益|权益不足|购买|充值|开通|会员/i.test(text || '');
-      const hasSafeDismissText = (text) => /BOSS直聘\\s*(Mac|Windows)?\\s*客户端|客户端下载|下载客户端|Mac客户端|Windows客户端|立即下载|我知道了|知道了|稍后|暂不|跳过|关闭|取消/i.test(text || '');
-      const click = (button, overlay, method) => {
-        try {
-          button.click();
-          dismissed.push({
+      const hasSafeDismissText = (text) => /BOSS直聘\\s*(Mac|Windows)?\\s*客户端|客户端下载|下载客户端|Mac客户端|Windows客户端|立即下载/i.test(text || '');
+      const targetOf = (button, overlay, method) => {
+        const buttonRect = button.getBoundingClientRect();
+        const overlayRect = overlay.getBoundingClientRect();
+        return {
+          key: [
             method,
-            button: describe(button),
-            overlay: describe(overlay)
-          });
-          return true;
-        } catch (_) {
-          return false;
-        }
+            overlay.id || '',
+            String(overlay.className || ''),
+            Math.round(overlayRect.x),
+            Math.round(overlayRect.y),
+            Math.round(overlayRect.width),
+            Math.round(overlayRect.height),
+            String(button.className || '')
+          ].join(':'),
+          x: buttonRect.x + buttonRect.width / 2,
+          y: buttonRect.y + buttonRect.height / 2,
+          method,
+          button: describe(button),
+          overlay: describe(overlay)
+        };
       };
 
-      // Bottom-left/sidebar promotional ad. This is independent from modal
-      // dialogs and safe to close because it is visually outside the core BOSS
-      // workflow.
-      document.querySelectorAll('.c-menu-bottom-ad .ad-banner-close, .ad-banner-close').forEach((button) => {
-        if (!visible(button)) return;
-        const ad = button.closest('.c-menu-bottom-ad, .ad-banner-content') || button;
-        if (visible(ad)) click(button, ad, 'ad-banner-close');
-      });
-
+      // Full-screen dialogs have priority over the independent sidebar ad: one
+      // verified click should unblock the core workflow as soon as possible.
       const overlays = Array.from(document.querySelectorAll([
         '.dialog-wrap.active',
         '[id^="boss-dynamic-dialog"]',
@@ -368,14 +459,29 @@ function buildDismissBlockingOverlaysExpression() {
           return /关闭|取消|我知道|知道了|稍后|暂不|跳过|close|cancel|icon-close|iboss-close|boss-popup__close/i.test(t);
         });
 
-        if (closeButton) click(closeButton, overlay, 'safe-dialog-close');
+        if (closeButton) {
+          return JSON.stringify({
+            ok: true,
+            target: targetOf(closeButton, overlay, 'safe-dialog-close')
+          });
+        }
       }
 
-      return JSON.stringify({
-        ok: true,
-        dismissedCount: dismissed.length,
-        dismissed
-      });
+      // Bottom-left/sidebar promotional ad. This is independent from modal
+      // dialogs and safe to close because it is visually outside the core BOSS
+      // workflow. Return coordinates only; Node performs a trusted CDP click.
+      const adButton = Array.from(document.querySelectorAll('.c-menu-bottom-ad .ad-banner-close, .ad-banner-close'))
+        .find((button) => {
+          if (!visible(button)) return false;
+          const ad = button.closest('.c-menu-bottom-ad, .ad-banner-content') || button;
+          return visible(ad);
+        });
+      if (adButton) {
+        const ad = adButton.closest('.c-menu-bottom-ad, .ad-banner-content') || adButton;
+        return JSON.stringify({ ok: true, target: targetOf(adButton, ad, 'ad-banner-close') });
+      }
+
+      return JSON.stringify({ ok: true, target: null });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_dismiss_blocking_overlays_error:' + (err && err.message || String(err)) });
     }

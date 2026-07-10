@@ -3407,35 +3407,170 @@ test('closeResumeDetail throws when even force removal cannot clear the preview'
   );
 });
 
-test('dismissBlockingOverlays closes only whitelisted non-business BOSS overlays', async () => {
-  const calls = [];
+test('dismissBlockingOverlays closes whitelisted overlays with a real CDP click and verifies removal', async () => {
+  const evaluateCalls = [];
+  const mouseClicks = [];
+  const safeTarget = {
+    key: 'safe-dialog-close:boss-dynamic-dialog-1',
+    x: 1103,
+    y: 112,
+    method: 'safe-dialog-close',
+    button: { className: 'boss-popup__close' },
+    overlay: { id: 'boss-dynamic-dialog-1', text: '立即下载' }
+  };
+  const probeResults = [
+    { ok: true, target: safeTarget },
+    { ok: true, target: safeTarget },
+    { ok: true, target: null }
+  ];
   const cdpClient = {
     evaluate: async (payload) => {
-      calls.push(payload);
+      evaluateCalls.push(payload);
       return {
         type: 'string',
-        value: JSON.stringify({
-          ok: true,
-          dismissedCount: 1,
-          dismissed: [{ method: 'safe-dialog-close', overlay: { text: 'BOSS直聘 Mac 客户端 立即下载' } }]
-        })
+        value: JSON.stringify(probeResults.shift())
       };
+    },
+    async dispatchMouseClick(payload) {
+      mouseClicks.push(payload);
     }
   };
 
   const result = await dismissBlockingOverlays({
     cdpClient,
-    targetId: 'target-1'
+    targetId: 'target-1',
+    humanMouseMoveImpl: async () => {},
+    settleDelayImpl: async () => {}
   });
 
   assert.equal(result.ok, true);
   assert.equal(result.dismissedCount, 1);
-  assert.equal(calls.length, 1);
-  assert.match(calls[0].expression, /boss-dynamic-dialog|boss-popup__close|ad-banner-close/);
+  assert.equal(evaluateCalls.length, 3, 'probe, recheck after mouse movement, then verify removal');
+  assert.equal(mouseClicks.length, 1, 'safe overlay is closed through a trusted CDP mouse event');
+  assert.equal(mouseClicks[0].x, 1103);
+  assert.equal(mouseClicks[0].y, 112);
+  assert.equal(result.dismissed[0].method, 'safe-dialog-close');
+  assert.match(evaluateCalls[0].expression, /boss-dynamic-dialog|boss-popup__close|ad-banner-close/);
+});
+
+test('dismissBlockingOverlays does not click stale coordinates when the overlay disappears during mouse movement', async () => {
+  const target = {
+    key: 'safe-dialog-close:boss-dynamic-dialog-race',
+    x: 1103,
+    y: 112,
+    method: 'safe-dialog-close',
+    button: { className: 'boss-popup__close' },
+    overlay: { id: 'boss-dynamic-dialog-race', text: '立即下载' }
+  };
+  const probeResults = [
+    { ok: true, target },
+    { ok: true, target: null }
+  ];
+  let clickCount = 0;
+  const cdpClient = {
+    evaluate: async () => ({
+      type: 'string',
+      value: JSON.stringify(probeResults.shift())
+    }),
+    async dispatchMouseClick() { clickCount += 1; }
+  };
+
+  const result = await dismissBlockingOverlays({
+    cdpClient,
+    targetId: 'target-1',
+    humanMouseMoveImpl: async () => {},
+    settleDelayImpl: async () => {}
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.dismissedCount, 0);
+  assert.equal(clickCount, 0, 'a vanished overlay must not leave a click aimed at the page underneath');
+});
+
+test('dismissBlockingOverlays fails closed when the same overlay remains after a real click', async () => {
+  const target = {
+    key: 'safe-dialog-close:boss-dynamic-dialog-stuck',
+    x: 1103,
+    y: 112,
+    method: 'safe-dialog-close',
+    button: { className: 'boss-popup__close' },
+    overlay: { id: 'boss-dynamic-dialog-stuck', text: '立即下载' }
+  };
+  const cdpClient = {
+    evaluate: async () => ({
+      type: 'string',
+      value: JSON.stringify({ ok: true, target })
+    }),
+    async dispatchMouseClick() {}
+  };
+
+  await assert.rejects(
+    dismissBlockingOverlays({
+      cdpClient,
+      targetId: 'target-1',
+      maxDismissAttempts: 1,
+      humanMouseMoveImpl: async () => {},
+      settleDelayImpl: async () => {}
+    }),
+    /boss_dismiss_blocking_overlay_unverified/
+  );
+});
+
+function runBlockingOverlayProbe({ overlayText }) {
+  const rect = (x, y, width, height) => ({
+    x, y, width, height,
+    left: x,
+    top: y,
+    right: x + width,
+    bottom: y + height
+  });
+  const closeButton = {
+    id: '',
+    className: 'boss-popup__close',
+    innerText: '',
+    textContent: '',
+    getAttribute: () => '',
+    getBoundingClientRect: () => rect(1100, 110, 24, 24)
+  };
+  const overlay = {
+    id: 'boss-dynamic-dialog-current',
+    className: 'dialog-wrap active',
+    innerText: overlayText,
+    textContent: overlayText,
+    getAttribute: () => '',
+    getBoundingClientRect: () => rect(0, 0, 1512, 784),
+    closest: () => overlay,
+    querySelectorAll: () => [closeButton]
+  };
+  const document = {
+    querySelectorAll(selector) {
+      if (selector.includes('.c-menu-bottom-ad')) return [];
+      if (selector.includes('.dialog-wrap.active')) return [overlay];
+      return [];
+    }
+  };
+  const window = {
+    innerWidth: 1512,
+    innerHeight: 784,
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' })
+  };
+  const expression = buildDismissBlockingOverlaysExpression();
+  return JSON.parse(new Function('window', 'document', `return ${expression};`)(window, document));
+}
+
+test('dismissBlockingOverlays expression recognizes the current BOSS client-download dialog shape', () => {
+  const result = runBlockingOverlayProbe({ overlayText: '立即下载' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.target.method, 'safe-dialog-close');
+  assert.equal(result.target.overlay.id, 'boss-dynamic-dialog-current');
+  assert.equal(result.target.button.className, 'boss-popup__close');
 });
 
 test('dismissBlockingOverlays expression protects login safety and consent dialogs', () => {
   const expression = buildDismissBlockingOverlaysExpression();
+  const protectedResult = runBlockingOverlayProbe({ overlayText: '安全验证 请完成验证 关闭' });
+  const genericDialogResult = runBlockingOverlayProbe({ overlayText: '提示 取消 关闭' });
 
   assert.match(expression, /BOSS直聘\\s\*\(Mac\|Windows\)\?/);
   assert.match(expression, /立即下载/);
@@ -3445,6 +3580,8 @@ test('dismissBlockingOverlays expression protects login safety and consent dialo
   assert.match(expression, /配额/);
   assert.match(expression, /权益不足/);
   assert.match(expression, /hasRiskOrBusinessText/);
+  assert.equal(protectedResult.target, null, 'risk verification dialogs must never be auto-closed');
+  assert.equal(genericDialogResult.target, null, 'generic close/cancel copy is not sufficient to whitelist a business dialog');
 });
 
 // closeRecommendPopup 用一个 stateful 假 cdpClient：detail 状态由测试驱动，
