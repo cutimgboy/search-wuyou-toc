@@ -6577,6 +6577,8 @@
     followup_loop_threads_found: ['处理新回复', '发现待处理会话', 'info'],
     followup_loop_job_filtered: ['处理新回复', '已按职位过滤会话', 'info'],
     followup_loop_unread_filtered: ['处理新回复', '已按未读过滤会话', 'info'],
+    followup_thread_open_force_refresh: ['浏览器', '刷新沟通页并重试打开会话', 'active'],
+    followup_thread_open_force_refresh_unverified: ['浏览器', '沟通页刷新状态未确认', 'info'],
     followup_checkpoint: ['处理新回复', '处理进行中', 'info'],
     followup_filter_unfit: ['处理新回复', '筛选不合适，已标记', 'skip'],
     followup_filter_unfit_skipped_in_conversation: ['处理新回复', '已建立会话，跳过初筛不合适', 'info'],

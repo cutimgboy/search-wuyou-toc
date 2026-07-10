@@ -11,6 +11,7 @@ const {
   bossFetch,
   selectChatJobFilter,
   selectChatUnreadFilter,
+  selectChatAllFilter,
   inspectVisibleChatList,
   inspectFullChatDataSources,
   clickChatRow,
@@ -1041,6 +1042,57 @@ test('selectChatUnreadFilter waits for the BOSS SPA filter area to hydrate', asy
   assert.equal(result.ok, true);
   assert.equal(result.verified, true);
   assert.ok(filterQueries >= 3, '筛选栏首次缺失后应继续轮询，而不是立即失败');
+});
+
+test('selectChatAllFilter waits for the BOSS SPA filter area to hydrate', async () => {
+  let expression = '';
+  const cdpClient = {
+    evaluate: async (payload) => {
+      expression = payload.expression;
+      return {
+        type: 'string',
+        value: JSON.stringify({ ok: false, reason: 'capture_expression' })
+      };
+    }
+  };
+  await assert.rejects(
+    () => selectChatAllFilter({ cdpClient, targetId: 'target-1' }),
+    /capture_expression/
+  );
+
+  let filterQueries = 0;
+  let active = false;
+  const allSpan = {
+    textContent: '全部',
+    classList: { contains: (name) => name === 'active' && active },
+    click() { active = true; }
+  };
+  const filterLeft = {
+    querySelectorAll: (selector) => selector === 'span' ? [allSpan] : []
+  };
+  const document = {
+    querySelector(selector) {
+      if (selector !== '.chat-message-filter-left') return null;
+      filterQueries += 1;
+      return filterQueries >= 3 ? filterLeft : null;
+    },
+    querySelectorAll(selector) {
+      return selector === '.chat-message-filter-left span' ? [allSpan] : [];
+    }
+  };
+  const result = JSON.parse(await vm.runInNewContext(expression, {
+    document,
+    setTimeout: (callback) => callback(),
+    Date,
+    JSON,
+    Array,
+    Promise,
+    String
+  }));
+
+  assert.equal(result.ok, true);
+  assert.equal(result.verified, true);
+  assert.ok(filterQueries >= 3, '强刷后筛选栏首次缺失时应继续轮询');
 });
 
 test('selectChatJobFilter normalizes local job whitespace before matching BOSS dropdown text', async () => {

@@ -2337,86 +2337,171 @@ class FollowupLoopService {
       return { ok: false, reason: lastReason || 'thread_not_open' };
     }
 
-    try {
+    const candidateName = thread.name || '';
+    const baseReason = lastReason || 'thread_not_open';
+
+    const recordRecovered = async (threadState, forcedRefresh, previousReason) => {
       await this.#recordEvent(runId, {
-        eventId: `followup-loop-thread-open-recovering:${runId}:${expectedUid}`,
-        eventType: 'followup_thread_open_recovering',
+        eventId: `followup-loop-thread-open-recovered:${runId}:${expectedUid}`,
+        eventType: 'followup_thread_open_recovered',
         stage: 'followup_loop',
-        message: `retry opening ${thread.name || expectedUid} from all filter after ${lastReason || 'thread_not_open'}`,
+        message: `opened ${candidateName || expectedUid} from all filter fallback`,
         payload: {
           encryptUid: expectedUid,
-          candidateName: thread.name || '',
-          lastReason: lastReason || 'thread_not_open'
+          candidateName,
+          previousReason: previousReason || baseReason,
+          forcedRefresh: Boolean(forcedRefresh)
         }
       });
+      return { ok: true, threadState };
+    };
 
-      await runner.selectChatAllFilter({ runId });
-      if (uiState) uiState.needsUnreadFilterRestore = true;
-      await this.#sleepHumanizedAction({ minMs: 450, maxMs: 1200 });
-
-      if (typeof runner.scrollChatListToUid === 'function') {
-        try {
-          await runner.scrollChatListToUid({ runId, encryptUid: expectedUid });
-          await this.#sleepHumanizedAction({ minMs: 350, maxMs: 1000 });
-        } catch (_) {
-          // Row may already be visible in the all filter; openChatThread will verify.
-        }
-      }
-
-      if (typeof runner.openChatThread === 'function') {
-        await runner.openChatThread({ runId, uid: expectedUid });
-      } else {
-        await runner.clickChatRow({ runId, index: thread.index, dataId: thread.dataId });
-      }
-
-      let threadState = null;
-      let reason = '';
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        try {
-          threadState = await runner.inspectChatThreadState({ runId });
-        } catch (error) {
-          threadState = null;
-          reason = error?.message || String(error);
-        }
-
-        const activeUid = threadState?.encryptUid || threadState?.activeUid || '';
-        if (threadState?.threadOpen && activeUid === expectedUid) {
+    const openFromAllFilter = async ({ forcedRefresh = false, previousReason = baseReason } = {}) => {
+      try {
+        if (forcedRefresh) {
+          if (typeof runner.navigateTo !== 'function') {
+            return { ok: false, reason: 'force_refresh_unavailable' };
+          }
           await this.#recordEvent(runId, {
-            eventId: `followup-loop-thread-open-recovered:${runId}:${expectedUid}`,
-            eventType: 'followup_thread_open_recovered',
+            eventId: `followup-loop-thread-open-force-refresh:${runId}:${expectedUid}`,
+            eventType: 'followup_thread_open_force_refresh',
             stage: 'followup_loop',
-            message: `opened ${thread.name || expectedUid} from all filter fallback`,
+            message: `force refresh chat page before reopening ${candidateName || expectedUid}`,
             payload: {
               encryptUid: expectedUid,
-              candidateName: thread.name || '',
-              previousReason: lastReason || 'thread_not_open'
+              candidateName,
+              previousReason
             }
           });
-          return { ok: true, threadState };
+          const navigation = await runner.navigateTo({ runId, url: CHAT_INDEX_URL, force: true });
+          const refreshedUrl = navigation?.url || '';
+          const refreshUrlOk = Boolean(refreshedUrl) && isChatIndexUrl(refreshedUrl);
+          const refreshReadyOk = navigation?.readyOk !== false;
+          if (!refreshUrlOk || !refreshReadyOk) {
+            await this.#recordEvent(runId, {
+              eventId: `followup-loop-thread-open-force-refresh-unverified:${runId}:${expectedUid}`,
+              eventType: 'followup_thread_open_force_refresh_unverified',
+              stage: 'followup_loop',
+              message: `force refresh chat page not fully verified before reopening ${candidateName || expectedUid}`,
+              payload: {
+                encryptUid: expectedUid,
+                candidateName,
+                previousReason,
+                url: refreshedUrl,
+                readyOk: navigation?.readyOk ?? null
+              }
+            });
+          }
+          if (!refreshUrlOk) {
+            return { ok: false, reason: 'force_refresh_url_unverified' };
+          }
+          if (typeof runner.dismissBlockingOverlays === 'function') {
+            try { await runner.dismissBlockingOverlays({ runId }); } catch (_) { /* non-fatal */ }
+          }
+          await this.#sleepHumanizedAction({ minMs: 650, maxMs: 1600 });
         }
 
-        reason = threadState?.threadOpen
-          ? `uid_mismatch:${activeUid || 'empty'}`
-          : (reason || 'thread_not_open');
-        if (attempt < 2) await this.sleep(900);
-      }
+        await runner.selectChatAllFilter({ runId });
+        if (uiState) uiState.needsUnreadFilterRestore = true;
+        await this.#sleepHumanizedAction({ minMs: 450, maxMs: 1200 });
 
-      return { ok: false, reason };
-    } catch (error) {
+        if (typeof runner.scrollChatListToUid === 'function') {
+          try {
+            await runner.scrollChatListToUid({ runId, encryptUid: expectedUid });
+            await this.#sleepHumanizedAction({ minMs: 350, maxMs: 1000 });
+          } catch (_) {
+            // Row may already be visible in the all filter; openChatThread will verify.
+          }
+        }
+
+        try {
+          if (typeof runner.openChatThread === 'function') {
+            await runner.openChatThread({ runId, uid: expectedUid });
+          } else {
+            await runner.clickChatRow({ runId, index: thread.index, dataId: thread.dataId });
+          }
+        } catch (error) {
+          return { ok: false, reason: error?.message || String(error) };
+        }
+
+        let threadState = null;
+        let reason = '';
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            threadState = await runner.inspectChatThreadState({ runId });
+          } catch (error) {
+            threadState = null;
+            reason = error?.message || String(error);
+          }
+
+          const activeUid = threadState?.encryptUid || threadState?.activeUid || '';
+          if (threadState?.threadOpen && activeUid === expectedUid) {
+            return recordRecovered(threadState, forcedRefresh, previousReason);
+          }
+
+          reason = threadState?.threadOpen
+            ? `uid_mismatch:${activeUid || 'empty'}`
+            : (reason || 'thread_not_open');
+          if (attempt < 2) await this.sleep(900);
+        }
+
+        return { ok: false, reason };
+      } catch (error) {
+        return { ok: false, reason: error?.message || String(error) };
+      }
+    };
+
+    await this.#recordEvent(runId, {
+      eventId: `followup-loop-thread-open-recovering:${runId}:${expectedUid}`,
+      eventType: 'followup_thread_open_recovering',
+      stage: 'followup_loop',
+      message: `retry opening ${candidateName || expectedUid} from all filter after ${baseReason}`,
+      payload: {
+        encryptUid: expectedUid,
+        candidateName,
+        lastReason: baseReason
+      }
+    });
+
+    const firstAttempt = await openFromAllFilter({ forcedRefresh: false, previousReason: baseReason });
+    if (firstAttempt?.ok) return firstAttempt;
+
+    const firstReason = firstAttempt?.reason || 'thread_not_open';
+    const shouldForceRefresh = typeof runner.navigateTo === 'function'
+      && /uid_mismatch|thread_not_open|thread_state|boss_chat_thread_not_open_after_click|boss_chat_thread_not_found/.test(firstReason);
+    if (shouldForceRefresh) {
+      const secondAttempt = await openFromAllFilter({ forcedRefresh: true, previousReason: firstReason });
+      if (secondAttempt?.ok) return secondAttempt;
       await this.#recordEvent(runId, {
         eventId: `followup-loop-thread-open-recovery-failed:${runId}:${expectedUid}`,
         eventType: 'followup_loop_warning',
         stage: 'followup_loop',
-        message: `thread open recovery failed for ${thread.name || expectedUid}: ${error.message}`,
+        message: `thread open recovery failed for ${candidateName || expectedUid}: ${secondAttempt?.reason || firstReason}`,
         payload: {
           encryptUid: expectedUid,
-          candidateName: thread.name || '',
-          error: error.message,
-          previousReason: lastReason || 'thread_not_open'
+          candidateName,
+          error: secondAttempt?.reason || firstReason,
+          firstError: firstReason,
+          previousReason: baseReason,
+          forcedRefresh: true
         }
       });
-      return { ok: false, reason: error.message };
+      return { ok: false, reason: secondAttempt?.reason || firstReason };
     }
+
+    await this.#recordEvent(runId, {
+      eventId: `followup-loop-thread-open-recovery-failed:${runId}:${expectedUid}`,
+      eventType: 'followup_loop_warning',
+      stage: 'followup_loop',
+      message: `thread open recovery failed for ${candidateName || expectedUid}: ${firstReason}`,
+      payload: {
+        encryptUid: expectedUid,
+        candidateName,
+        error: firstReason,
+        previousReason: baseReason
+      }
+    });
+    return { ok: false, reason: firstReason };
   }
 
   async #restoreInboxDrainUnreadFilter({ runId, runner, threadUid }) {

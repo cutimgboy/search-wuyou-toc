@@ -834,6 +834,118 @@ test('inbox_drain uid_mismatch 时也按 uid 重开并还原未读筛选', async
   assert.equal(agentService.events.some((e) => e.eventType === 'followup_loop_warning' && /thread switch mismatch/.test(e.message || '')), false);
 });
 
+async function runStuckInboxDrainThread({ runId, refreshResult }) {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '张三', dataId: '123-0', index: 0, hasUnread: true, encryptUid: 'uid-zhangsan', encryptJobId: 'enc-job-1' }
+    ]
+  });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return {
+      ok: true,
+      threads: [{
+        index: 0,
+        encryptUid: 'uid-zhangsan',
+        uniqueId: '123-0',
+        name: '张三',
+        jobName: '面点师傅',
+        encryptJobId: 'enc-job-1',
+        lastTs: 1700000000000,
+        lastMsgId: 'msg-zhangsan-1',
+        unreadCount: 1
+      }]
+    };
+  };
+
+  let activeUid = 'uid-stuck';
+  let forceReloaded = false;
+  bossCliRunner.navigateTo = async (opts) => {
+    bossCliRunner.calls.push({ command: 'navigateTo', ...opts });
+    if (!opts.force) return { ok: true, url: opts.url, readyOk: true };
+    forceReloaded = true;
+    return refreshResult;
+  };
+  bossCliRunner.clickChatRow = async (opts) => {
+    bossCliRunner.calls.push({ command: 'clickChatRow', ...opts });
+    activeUid = 'uid-stuck';
+    return { ok: true, clicked: true, dataId: opts.dataId };
+  };
+  bossCliRunner.openChatThread = async (opts) => {
+    bossCliRunner.calls.push({ command: 'openChatThread', ...opts });
+    if (!forceReloaded) {
+      throw new Error('boss_chat_thread_not_open_after_click:uid_mismatch:uid-stuck');
+    }
+    activeUid = opts.uid;
+    return { ok: true, opened: true, uid: opts.uid };
+  };
+  bossCliRunner.inspectChatThreadState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectChatThreadState', ...opts });
+    return { ok: true, threadOpen: true, activeUid, encryptUid: activeUid };
+  };
+  bossCliRunner.scrollChatListToUid = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatListToUid', ...opts });
+    return { ok: true };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unit' }]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+  const result = await service.run({
+    runId,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: {
+      jobsByEncryptId: new Map([['enc-job-1', { id: 1, job_key: 'job_face_master', boss_encrypt_job_id: 'enc-job-1' }]]),
+      jobContextByJobKey: new Map([['job_face_master', {
+        jobKey: 'job_face_master',
+        jobName: '面点师傅（B0038011）',
+        bossEncryptJobId: 'enc-job-1',
+        city: '重庆',
+        salary: '8-10K',
+        jdText: '负责门店面点。',
+        customRequirement: null,
+        recommendFilters: null
+      }]])
+    }
+  });
+  return { result, bossCliRunner, agentService };
+}
+
+test('inbox_drain uid_mismatch 恢复仍卡住时强刷沟通页后按 uid 重开', async () => {
+  const { result, bossCliRunner, agentService } = await runStuckInboxDrainThread({
+    runId: 1004,
+    refreshResult: { ok: true, url: 'https://www.zhipin.com/web/chat/index', readyOk: true }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.errors, 0);
+  assert.ok(bossCliRunner.calls.some((c) => c.command === 'navigateTo' && c.force === true));
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'openChatThread' && c.uid === 'uid-zhangsan').length, 2);
+  assert.ok(agentService.events.some((e) => e.eventType === 'followup_thread_open_force_refresh'));
+  assert.ok(agentService.events.some((e) => e.eventType === 'followup_thread_open_recovered' && e.payload.forcedRefresh === true));
+  assert.equal(agentService.events.some((e) => e.eventType === 'followup_loop_warning' && /thread switch mismatch/.test(e.message || '')), false);
+});
+
+test('inbox_drain 强刷后 URL 未确认时不继续打开候选人', async () => {
+  const { result, bossCliRunner, agentService } = await runStuckInboxDrainThread({
+    runId: 1005,
+    refreshResult: { ok: true, url: '', readyOk: true }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.errors, 1);
+  assert.equal(bossCliRunner.calls.filter((c) => c.command === 'openChatThread' && c.uid === 'uid-zhangsan').length, 1);
+  assert.ok(agentService.events.some((e) => e.eventType === 'followup_thread_open_force_refresh_unverified'));
+  assert.equal(agentService.events.some((e) => e.eventType === 'followup_thread_open_recovered'), false);
+});
+
 test('inbox_drain 瞬态 uid_mismatch 后成功时不触发 recovery', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [

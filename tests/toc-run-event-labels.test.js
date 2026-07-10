@@ -53,6 +53,22 @@ test('TOC run event timeline renders Chinese titles for backend event types', ()
   assert.equal(checkpoint.title, '处理进行中');
   assert.equal(checkpoint.stage, '处理新回复');
   assert.equal(checkpoint.subtitle, '已处理 1 个会话');
+
+  const forceRefresh = formatRunEventForTimeline({
+    event_type: 'followup_thread_open_force_refresh',
+    message: 'force refresh chat page before reopening 张三',
+    payload: { candidateName: '张三' }
+  });
+  assert.equal(forceRefresh.title, '刷新沟通页并重试打开会话');
+  assert.equal(forceRefresh.stage, '浏览器');
+
+  const refreshUnverified = formatRunEventForTimeline({
+    event_type: 'followup_thread_open_force_refresh_unverified',
+    message: 'force refresh chat page not fully verified before reopening 张三',
+    payload: { candidateName: '张三', url: '', readyOk: true }
+  });
+  assert.equal(refreshUnverified.title, '沟通页刷新状态未确认');
+  assert.equal(refreshUnverified.stage, '浏览器');
 });
 
 test('TOC run event timeline labels auto soft-stop distinctly from a manual stop', () => {

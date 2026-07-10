@@ -731,13 +731,24 @@ function buildSelectChatLabelFilterExpression({ labelText }) {
 function buildSelectChatAllFilterExpression() {
   return `(async () => {
     try {
-      const filterLeft = document.querySelector('.chat-message-filter-left');
+      // 强刷后的 BOSS 沟通页会先完成 document.readyState，再异步挂载筛选栏。
+      // 等真实 DOM 条件成立，不用固定 sleep 猜 SPA hydrate 时长。
+      const deadline = Date.now() + 8_000;
+      let filterLeft = null;
+      let allSpan = null;
+      while (Date.now() < deadline) {
+        filterLeft = document.querySelector('.chat-message-filter-left');
+        if (filterLeft) {
+          const spans = Array.from(filterLeft.querySelectorAll('span'));
+          allSpan = spans.find((s) => (s.textContent || '').trim() === '全部') || null;
+          if (allSpan) break;
+        }
+        await new Promise((r) => setTimeout(r, 200));
+      }
+
       if (!filterLeft) {
         return JSON.stringify({ ok: false, reason: 'boss_chat_filter_area_not_found' });
       }
-
-      const spans = Array.from(filterLeft.querySelectorAll('span'));
-      const allSpan = spans.find((s) => (s.textContent || '').trim() === '全部');
       if (!allSpan) {
         return JSON.stringify({ ok: false, reason: 'boss_chat_all_tab_not_found' });
       }
@@ -749,7 +760,9 @@ function buildSelectChatAllFilterExpression() {
       allSpan.click();
       for (let i = 0; i < 10; i++) {
         await new Promise((r) => setTimeout(r, 100));
-        if (allSpan.classList.contains('active')) {
+        const activeAllSpan = Array.from(document.querySelectorAll('.chat-message-filter-left span'))
+          .find((s) => (s.textContent || '').trim() === '全部');
+        if (activeAllSpan?.classList.contains('active')) {
           return JSON.stringify({ ok: true, alreadyActive: false, verified: true });
         }
       }
