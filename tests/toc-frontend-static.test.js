@@ -587,6 +587,10 @@ test('TOC jobs status filter operates on hydrated rows instead of the initial pl
   assert.match(apiScript, /online:\s*'开放中'/);
   assert.match(apiScript, /pending_open:\s*'待开放'/);
   assert.match(apiScript, /audit_failed:\s*'审核未通过'/);
+  // 进页默认只展示「开放中」,不默认全部;无 data-status 的占位/空态行不受状态筛选误伤
+  assert.match(jobs, /class="is-active" data-status="open"/);
+  assert.match(jobs, /let curStatus\s*=\s*"open"/);
+  assert.match(jobs, /status === null \|\| curStatus === "all"/);
 });
 
 

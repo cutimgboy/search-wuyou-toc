@@ -419,8 +419,8 @@
           <input class="input" type="search" id="jobSearch" placeholder="搜索职位 / 城市…" aria-label="搜索职位" />
         </div>
         <div class="segmented filter-segment" role="tablist" aria-label="按状态筛选">
-          <button type="button" class="is-active" data-status="all" role="tab" aria-selected="true">全部 <span class="tabular" data-job-count="all">0</span></button>
-          <button type="button" data-status="open" role="tab" aria-selected="false">开放中 <span class="tabular" data-job-count="open">0</span></button>
+          <button type="button" data-status="all" role="tab" aria-selected="false">全部 <span class="tabular" data-job-count="all">0</span></button>
+          <button type="button" class="is-active" data-status="open" role="tab" aria-selected="true">开放中 <span class="tabular" data-job-count="open">0</span></button>
           <button type="button" data-status="pending_open" role="tab" aria-selected="false" title="BOSS 显示为待开放,暂不会进入自动寻源">待开放 <span class="tabular" data-job-count="pending_open">0</span></button>
           <button type="button" data-status="audit_failed" role="tab" aria-selected="false" title="BOSS 审核未通过,暂不会进入自动寻源">审核未通过 <span class="tabular" data-job-count="audit_failed">0</span></button>
           <button type="button" data-status="closed" role="tab" aria-selected="false" title="BOSS 已关闭,暂不会进入自动寻源">已关闭 <span class="tabular" data-job-count="closed">0</span></button>
@@ -1148,7 +1148,8 @@
     const search   = document.getElementById("jobSearch");
     const noResult = document.getElementById("noResult");
     const jobsBody = document.getElementById("jobsBody");
-    let curStatus  = "all";
+    // 默认只展示「开放中」(与寻源可选岗位一致),其它状态用户按需切 Tab 查看。
+    let curStatus  = "open";
 
     // 职位列表由 toc-api.js 在接口返回后重绘；筛选/批量操作必须每次读取当前 DOM，
     // 不能缓存 DOMContentLoaded 时的占位行，否则切到「开放中」会对旧占位行过滤并误报空态。
@@ -1165,7 +1166,9 @@
       let visible = 0;
       currentJobRows().forEach(function (tr) {
         const status = tr.getAttribute("data-status");
-        const okStatus = curStatus === "all" || status === curStatus;
+        // 无 data-status 的行是加载占位/「还没有职位」空态,不是职位行:
+        // 默认 Tab 已非「全部」,状态筛选不得把它们藏成「没有匹配的职位」。
+        const okStatus = status === null || curStatus === "all" || status === curStatus;
         const okSearch = !q || (tr.getAttribute("data-name") || "").toLowerCase().includes(q);
         const show = okStatus && okSearch;
         tr.hidden = !show;
