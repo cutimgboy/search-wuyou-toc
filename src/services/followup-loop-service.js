@@ -94,6 +94,35 @@ const {
 } = require('./followup-loop-pure');
 
 const MESSAGE_READ_FAILURE_BREAKER = 3;
+const CHAT_INDEX_URL = 'https://www.zhipin.com/web/chat/index';
+const RECOMMEND_INDEX_URL = 'https://www.zhipin.com/web/chat/recommend';
+
+function isBossHostname(hostname) {
+  return hostname === 'zhipin.com' || hostname.endsWith('.zhipin.com');
+}
+
+function isChatIndexUrl(value) {
+  try {
+    const url = new URL(String(value || ''));
+    return isBossHostname(url.hostname)
+      && url.pathname === '/web/chat/index'
+      && !/_security_check|verify|safe/i.test(`${url.pathname}${url.search}`);
+  } catch (_) {
+    return false;
+  }
+}
+
+function isRecommendPageUrl(value) {
+  try {
+    const url = new URL(String(value || ''));
+    return isBossHostname(url.hostname)
+      && (url.pathname === '/web/chat/recommend' || url.pathname === '/web/boss/recommend')
+      && !/_security_check|verify|safe/i.test(`${url.pathname}${url.search}`);
+  } catch (_) {
+    return false;
+  }
+}
+
 const CLICKED_THREAD_FAILURE_REASONS = new Set([
   'thread_state_unavailable',
   'uid_mismatch',
@@ -225,8 +254,11 @@ class FollowupLoopService {
       ? Number(bossAccountId)
       : null;
     if (runId != null) this.runBossAccountById.set(Number(runId), followupBossAccountId);
+    const pageHandoff = { bound: false, originUrl: null, parked: false };
+    let runResult = null;
+    let runError = null;
     try {
-      return await this.#runImpl({
+      runResult = await this.#runImpl({
         runId,
         jobKey,
         mode,
@@ -239,19 +271,36 @@ class FollowupLoopService {
         runner,
         inboxDrainContext,
         signal,
-        heartbeat
+        heartbeat,
+        pageHandoff
       });
+      return runResult;
+    } catch (error) {
+      runError = error;
+      throw error;
     } finally {
-      if (runId != null) {
-        this.runBossAccountById.delete(Number(runId));
-        this.syncedMessageIdsByRun.delete(Number(runId));
-        this.resumeDownloadKeysByRun.delete(Number(runId));
-        this.contactPersistKeysByRun.delete(Number(runId));
+      try {
+        const terminalReason = runResult?.reason || runResult?.stats?.reason || runError?.message || '';
+        if (pageHandoff.bound && !pageHandoff.parked && !isAuthBlockedReason(terminalReason)) {
+          await this.#parkActiveChatAfterRun({
+            runId,
+            runner,
+            mode,
+            originUrl: pageHandoff.originUrl
+          });
+        }
+      } finally {
+        if (runId != null) {
+          this.runBossAccountById.delete(Number(runId));
+          this.syncedMessageIdsByRun.delete(Number(runId));
+          this.resumeDownloadKeysByRun.delete(Number(runId));
+          this.contactPersistKeysByRun.delete(Number(runId));
+        }
       }
     }
   }
 
-  async #runImpl({ runId, jobKey, mode, effectiveMaxThreads, effectiveInteractionTypes, effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit, effectiveRechatActiveMinutesStart, effectiveRechatActiveMinutesEnd, runner, inboxDrainContext, signal, heartbeat }) {
+  async #runImpl({ runId, jobKey, mode, effectiveMaxThreads, effectiveInteractionTypes, effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit, effectiveRechatActiveMinutesStart, effectiveRechatActiveMinutesEnd, runner, inboxDrainContext, signal, heartbeat, pageHandoff }) {
     const safeHeartbeat = () => {
       if (typeof heartbeat !== 'function') return;
       try { heartbeat(); } catch (_) { /* non-fatal */ }
@@ -269,6 +318,16 @@ class FollowupLoopService {
       skippedByResumeStage: 0,
       skippedByInboundFilter: 0,
       errors: 0
+    };
+    const parkPage = async () => {
+      if (!pageHandoff.bound || pageHandoff.parked) return;
+      await this.#parkActiveChatAfterRun({
+        runId,
+        runner,
+        mode,
+        originUrl: pageHandoff.originUrl
+      });
+      pageHandoff.parked = true;
     };
 
     // Pre-check: active hours only gate rechat-only runs. Followup / download
@@ -309,12 +368,14 @@ class FollowupLoopService {
     // inbox_drain 跨多个 job,不能 pin 到单一 jobId —— 否则 CDP session 元数据被限
     // 死到 owner job,后续 thread 落到别的 job 时上下文不对齐
     try {
-      await runner.bindTarget({
+      const bindResult = await runner.bindTarget({
         runId,
         mode,
         jobKey,
         jobId: mode === 'inbox_drain' ? null : (jobContext?.bossEncryptJobId || null)
       });
+      pageHandoff.bound = true;
+      pageHandoff.originUrl = bindResult?.session?.tabUrl || null;
     } catch (error) {
       const authBlocked = await this.#stopIfAuthBlocked({ runId, runner, stats, phase: 'browser_bind_failed', error });
       if (authBlocked) return authBlocked;
@@ -348,8 +409,9 @@ class FollowupLoopService {
     });
     if (!startupOverlayGuard.ok) return startupOverlayGuard.result;
 
-    // 页面切换由「下一个工作流的入口」负责，当前工作流结束时保留现场；这样
-    // source → inbox / inbox → source 只发生一次必要跳转，连续 chat 工作还能复用页面。
+    // 入口只在确实跨页时进入沟通页；run 收尾若仍有活动聊天框，会直接回到 bind 时的
+    // 推荐页（没有安全返回页才停靠到通用推荐页），避免候选人新消息被自动读掉，也避免
+    // 先强刷沟通页、下一 workflow 再跳推荐页的双重导航。
     // Phase 2: Ensure chat initial URL. 默认 skipIfMatches:true 在已经在
     // /web/chat/index 时短路;hard reload 到 SPA 深层路由是 BOSS 风控指纹,
     // 没必要每轮都付。残留 thread state 由后面的 selectChatJobFilter
@@ -468,6 +530,7 @@ class FollowupLoopService {
       if (rechatResult?.ok === false) return rechatResult;
 
       const summary = { ...stats };
+      await parkPage();
       await this.#recordEvent(runId, {
         eventId: `followup-loop-done:${runId}`,
         eventType: 'followup_loop_completed',
@@ -691,6 +754,7 @@ class FollowupLoopService {
         if (rechatResult?.ok === false) return rechatResult;
       }
 
+      await parkPage();
       await this.agentService.completeRun({
         runId,
         payload: { ...stats, reason: fullThreadQueue.length === 0 ? 'no_unread_threads' : 'followup_complete' }
@@ -972,6 +1036,7 @@ class FollowupLoopService {
     if (signal?.aborted) {
       const stoppedSummary = { ...stats, reason: 'manually_stopped' };
 
+      await parkPage();
       await this.#recordEvent(runId, {
         eventId: `followup-loop-stopped:${runId}`,
         eventType: 'followup_loop_stopped',
@@ -1007,6 +1072,7 @@ class FollowupLoopService {
     // Phase 8: Complete
     const summary = { ...stats };
 
+    await parkPage();
     await this.#recordEvent(runId, {
       eventId: `followup-loop-done:${runId}`,
       eventType: 'followup_loop_completed',
@@ -5406,6 +5472,82 @@ class FollowupLoopService {
     }
 
     await this.sleep(dwellMs);
+  }
+
+  async #parkActiveChatAfterRun({ runId, runner, mode, originUrl }) {
+    let currentUrl = '';
+    try {
+      const target = await runner.inspectTarget({ runId });
+      currentUrl = target?.currentUrl || target?.session?.tabUrl || '';
+      if (currentUrl && !isChatIndexUrl(currentUrl)) return;
+    } catch (_) {
+      // Thread-state probe below is the fallback when target inspection is unavailable.
+    }
+
+    try {
+      const state = await runner.inspectChatThreadState({ runId });
+      if (state?.threadOpen === false) return;
+    } catch (_) {
+      // A chat-page probe failure is unsafe: park conservatively instead of leaving a
+      // possibly active conversation that would auto-read future candidate replies.
+    }
+
+    const safeOriginUrl = isRecommendPageUrl(originUrl) ? originUrl : null;
+    let strategy = safeOriginUrl ? 'return_to_origin' : 'park_on_recommend';
+    let destination = safeOriginUrl || RECOMMEND_INDEX_URL;
+    let force = false;
+
+    try {
+      const navigation = await runner.navigateTo({ runId, url: destination });
+      if (!isRecommendPageUrl(navigation?.url || destination)) {
+        throw new Error('followup_safe_origin_navigation_unverified');
+      }
+    } catch (error) {
+      strategy = 'reset_chat_fallback';
+      destination = CHAT_INDEX_URL;
+      force = true;
+      try {
+        await runner.navigateTo({ runId, url: destination, force: true });
+      } catch (fallbackError) {
+        await this.#recordEvent(runId, {
+          eventId: `followup-loop-page-park-failed:${runId}`,
+          eventType: 'followup_loop_warning',
+          stage: 'followup_loop',
+          message: `safe chat parking failed: ${fallbackError.message}`,
+          payload: {
+            mode,
+            strategy,
+            destination,
+            firstError: error.message,
+            error: fallbackError.message
+          }
+        });
+        return;
+      }
+    }
+
+    await this.#recordEvent(runId, {
+      eventId: `followup-loop-page-parked:${runId}`,
+      eventType: 'followup_loop_page_parked',
+      stage: 'followup_loop',
+      message: `left active chat via ${strategy}`,
+      payload: { mode, strategy, originUrl: originUrl || null, destination, force }
+    });
+
+    if (strategy !== 'reset_chat_fallback' && typeof runner.dismissBlockingOverlays === 'function') {
+      try {
+        if (this.humanizeJitterEnabled) await this.sleep(2_000);
+        await runner.dismissBlockingOverlays({ runId });
+      } catch (error) {
+        await this.#recordEvent(runId, {
+          eventId: `followup-loop-page-park-overlay-warn:${runId}`,
+          eventType: 'followup_loop_warning',
+          stage: 'followup_loop',
+          message: `post-handoff overlay cleanup failed: ${error.message}`,
+          payload: { mode, destination, error: error.message }
+        });
+      }
+    }
   }
 
   async #resolveCandidateSourceType({ runId, candidateId, jobKey, bossEncryptGeekId }) {

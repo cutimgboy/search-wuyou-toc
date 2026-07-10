@@ -125,7 +125,7 @@ function createMockBossCliRunner({
     },
     async navigateTo(opts) {
       calls.push({ command: 'navigateTo', ...opts });
-      return { ok: true, url: 'https://www.zhipin.com/web/chat/index' };
+      return { ok: true, url: opts.url };
     },
     async selectChatJobFilter(opts) {
       calls.push({ command: 'selectChatJobFilter', ...opts });
@@ -166,7 +166,11 @@ function createMockBossCliRunner({
     },
     async inspectChatThreadState(opts) {
       calls.push({ command: 'inspectChatThreadState', ...opts });
-      return threadStates[lastClickedDataId] || { ok: true, threadOpen: true, activeUid: lastClickedDataId };
+      return threadStates[lastClickedDataId] || {
+        ok: true,
+        threadOpen: Boolean(lastClickedDataId),
+        activeUid: lastClickedDataId
+      };
     },
     async inspectAttachmentState(opts) {
       calls.push({ command: 'inspectAttachmentState', ...opts });
@@ -2073,8 +2077,10 @@ test('FollowupLoopService does not write job city as candidate city when resume 
   assert.equal(followupPersist.city || null, null);
 });
 
-test('FollowupLoopService leaves the processed chat thread in place for the next workflow', async () => {
+test('FollowupLoopService returns directly to the previous recommend page after processing a chat thread', async () => {
+  const originUrl = 'https://www.zhipin.com/web/chat/recommend?jobid=enc-job-1';
   const bossCliRunner = createMockBossCliRunner({
+    bindResult: { ok: true, session: { targetId: 'tab-1', tabUrl: originUrl } },
     visibleThreads: [
       { name: '张三', dataId: '123-0', index: 0, hasUnread: true }
     ],
@@ -2101,9 +2107,81 @@ test('FollowupLoopService leaves the processed chat thread in place for the next
   await service.run({ runId: 3002, jobKey: '面点师傅（B0038011）_8eca6cad' });
 
   const navCalls = bossCliRunner.calls.filter((c) => c.command === 'navigateTo');
-  assert.equal(navCalls.length, 1, 'completion must not force-reload the chat start page');
-  assert.equal(navCalls[0].url, 'https://www.zhipin.com/web/chat/index');
-  assert.notEqual(navCalls[0].force, true);
+  assert.deepEqual(navCalls.map((call) => call.url), [
+    'https://www.zhipin.com/web/chat/index',
+    originUrl
+  ]);
+  assert.notEqual(navCalls[1].force, true, 'handoff should return directly instead of refreshing chat first');
+});
+
+test('FollowupLoopService parks on the generic recommend page when an active thread has no return page', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '张三', dataId: 'fallback-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'fallback-0': {
+        ok: true,
+        messages: [
+          { from: '张三', type: 'text', text: '你好，我对这个岗位感兴趣', time: '10:00' }
+        ]
+      }
+    }
+  });
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService: createMockAgentService(),
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'done' }]),
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  await service.run({ runId: 3003, jobKey: '面点师傅（B0038011）_8eca6cad' });
+
+  const navCalls = bossCliRunner.calls.filter((call) => call.command === 'navigateTo');
+  assert.equal(navCalls.length, 2);
+  assert.deepEqual(navCalls[1], {
+    command: 'navigateTo',
+    runId: 3003,
+    url: 'https://www.zhipin.com/web/chat/recommend'
+  });
+});
+
+test('FollowupLoopService falls back to a forced chat reset when recommend handoff fails', async () => {
+  const originUrl = 'https://www.zhipin.com/web/chat/recommend?jobid=enc-job-1';
+  const bossCliRunner = createMockBossCliRunner({
+    bindResult: { ok: true, session: { targetId: 'tab-1', tabUrl: originUrl } },
+    visibleThreads: [
+      { name: '张三', dataId: 'fallback-reset-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      'fallback-reset-0': {
+        ok: true,
+        messages: [{ from: '张三', type: 'text', text: '你好', time: '10:00' }]
+      }
+    }
+  });
+  bossCliRunner.navigateTo = async (opts) => {
+    bossCliRunner.calls.push({ command: 'navigateTo', ...opts });
+    if (opts.url === originUrl) throw new Error('recommend_handoff_failed');
+    return { ok: true, url: opts.url };
+  };
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService: createMockAgentService(),
+    llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'done' }]),
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  await service.run({ runId: 3004, jobKey: '面点师傅（B0038011）_8eca6cad' });
+
+  const navCalls = bossCliRunner.calls.filter((call) => call.command === 'navigateTo');
+  assert.deepEqual(navCalls.map((call) => [call.url, Boolean(call.force)]), [
+    ['https://www.zhipin.com/web/chat/index', false],
+    [originUrl, false],
+    ['https://www.zhipin.com/web/chat/index', true]
+  ]);
 });
 
 test('FollowupLoopService refreshes unread thread list each round when new replies reorder the list', async () => {
@@ -3596,6 +3674,7 @@ test('FollowupLoopService completes when no unread threads visible', async () =>
 });
 
 test('FollowupLoopService mode=rechat enters rechat phase when unread list is empty', async () => {
+  const originUrl = 'https://www.zhipin.com/web/chat/recommend?jobid=enc-job-1';
   const rechatThread = {
     name: '王复聊',
     dataId: 'rechat-only-0',
@@ -3604,6 +3683,7 @@ test('FollowupLoopService mode=rechat enters rechat phase when unread list is em
     lastTime: '昨天'
   };
   const bossCliRunner = createMockBossCliRunner({
+    bindResult: { ok: true, session: { targetId: 'tab-1', tabUrl: originUrl } },
     visibleThreads: [],
     threadStates: {
       'rechat-only-0': { ok: true, threadOpen: true, activeUid: 'enc-rechat-only', encryptUid: 'enc-rechat-only' }
@@ -3677,8 +3757,11 @@ test('FollowupLoopService mode=rechat enters rechat phase when unread list is em
   assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatMessage'), true);
   assert.ok(agentService.events.some((event) => event.eventType === 'rechat_queue_built'));
   const navCalls = bossCliRunner.calls.filter((call) => call.command === 'navigateTo');
-  assert.equal(navCalls.length, 1, 'rechat completion must preserve the current chat page');
-  assert.notEqual(navCalls[0].force, true);
+  assert.deepEqual(navCalls.map((call) => call.url), [
+    'https://www.zhipin.com/web/chat/index',
+    originUrl
+  ]);
+  assert.notEqual(navCalls[1].force, true);
 });
 
 test('FollowupLoopService rechat leave-thread flush downloads resume after a sent rechat message', async () => {
