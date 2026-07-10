@@ -957,6 +957,22 @@ test('clickRecommendPager fails when the pager is not actionable', async () => {
   );
 });
 
+test('clickRecommendPager refuses a page-level pager after the real detail closes', async () => {
+  const { cdpClient, interactions } = createRecommendDetailStateHarness({
+    pagePagerVisible: true
+  });
+
+  await assert.rejects(
+    () => withImmediateTimers(() => clickRecommendPager({
+      cdpClient,
+      targetId: 'target-closed-detail',
+      direction: 'next'
+    })),
+    /boss_recommend_detail_not_open/
+  );
+  assert.deepEqual(interactions, []);
+});
+
 test('clickRecommendGreet returns quota exhausted when top-level entitlement dialog appears after click', async () => {
   const dispatchCalls = [];
   const evaluateResponses = [
@@ -1746,6 +1762,10 @@ function createRecommendDetailStateHarness({ detailFrameVisible = false, detailA
         type: 'string',
         value: await vm.runInNewContext(payload.expression, { document })
       }),
+      sendCommand: async (payload) => {
+        interactions.push({ type: 'command', payload });
+        return null;
+      },
       dispatchMouseClick: async (payload) => {
         interactions.push({ type: 'click', payload });
       },

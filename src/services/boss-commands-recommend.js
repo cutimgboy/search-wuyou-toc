@@ -141,8 +141,17 @@ function buildRecommendPagerTargetExpression({ direction }) {
       return JSON.stringify({ ok: false, reason: 'boss_recommend_frame_unavailable' });
     }
 
-    const detailWrap = recDoc.querySelector('.resume-detail-wrap');
-    if (!detailWrap) {
+    // A residual detail shell plus a page/similar-candidate pager is not an
+    // actionable detail. Reuse the same strong detail predicate as state reads
+    // before returning any click coordinates.
+    const detailState = JSON.parse(${buildRecommendStateExpression()});
+    if (!detailState?.ok) {
+      return JSON.stringify({
+        ok: false,
+        reason: detailState?.reason || 'boss_recommend_state_unavailable'
+      });
+    }
+    if (!detailState.detailOpen) {
       return JSON.stringify({ ok: false, reason: 'boss_recommend_detail_not_open' });
     }
 
