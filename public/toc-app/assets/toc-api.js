@@ -286,23 +286,23 @@
     return String(status || 'open').trim().toLowerCase();
   }
 
-  function isJobClosedStatus(status) {
-    return ['closed', 'offline'].includes(normalizeJobStatus(status));
-  }
-
-  function isJobInactiveStatus(status) {
-    const normalized = normalizeJobStatus(status);
-    return normalized === 'paused' || isJobClosedStatus(normalized);
+  function isJobOpenStatus(status) {
+    return ['open', 'active', 'online'].includes(normalizeJobStatus(status));
   }
 
   function jobRowFilterStatus(status) {
-    return isJobInactiveStatus(status) ? 'paused' : 'active';
+    const normalized = normalizeJobStatus(status);
+    if (isJobOpenStatus(normalized)) return 'open';
+    if (normalized === 'pending_open') return 'pending_open';
+    if (normalized === 'audit_failed') return 'audit_failed';
+    if (normalized === 'paused') return 'paused';
+    return 'closed';
   }
 
   function statusLabel(status) {
     const normalized = String(status || '').trim().toLowerCase();
     const map = {
-      open: '招聘中', active: '招聘中', online: '招聘中', verifying: '待确认', login_required: '需登录', paused: '已暂停', closed: '已关闭', offline: 'BOSS 已下线',
+      open: '开放中', active: '开放中', online: '开放中', pending_open: '待开放', audit_failed: '审核未通过', verifying: '待确认', login_required: '需登录', paused: '已暂停', closed: '已关闭', offline: '已关闭',
       running: '运行中', completed: '已完成', failed: '失败', stopped: '已停止', pending: '等待中',
       discovered: '待处理', skipped: '已跳过', unsuitable: '不合适',
       greeted: '已打招呼', responded: '已回复', resume_requested: '已要简历', resume_received: '已收简历', resume_downloaded: '简历已下载', new: '新候选人',
@@ -340,8 +340,8 @@
   function badgeClass(status) {
     const normalized = String(status || '').trim().toLowerCase();
     if (['open', 'active', 'online', 'running', 'completed', 'resume_received', 'resume_downloaded'].includes(normalized)) return 'badge-success';
-    if (['paused', 'pending', 'greeted', 'resume_requested'].includes(normalized)) return 'badge-warning';
-    if (['failed', 'stopped', 'closed', 'offline'].includes(normalized)) return 'badge-danger';
+    if (['paused', 'pending', 'pending_open', 'greeted', 'resume_requested'].includes(normalized)) return 'badge-warning';
+    if (['failed', 'stopped', 'closed', 'offline', 'audit_failed'].includes(normalized)) return 'badge-danger';
     return 'badge-neutral';
   }
 
@@ -2747,26 +2747,32 @@
     const body = $('#jobsBody');
     body.innerHTML = items.map((job) => {
       const status = normalizeJobStatus(job.status || 'open');
-      const closed = isJobClosedStatus(status);
+      const open = isJobOpenStatus(status);
       const paused = status === 'paused';
-      const rowClass = closed ? 'is-offline' : paused ? 'is-paused' : '';
+      const sourceDisabled = !open || paused;
+      const rowClass = !open ? 'is-offline' : paused ? 'is-paused' : '';
       const bossJobId = job.boss_encrypt_job_id || job.bossEncryptJobId || '';
-      const shelfAction = closed ? 'open' : 'close';
-      const shelfLabel = closed ? '上架' : '下架';
+      const shelfAction = open ? 'close' : 'open';
+      const shelfLabel = open ? '关闭' : '打开';
+      const sourceHint = !open ? statusLabel(status) : paused ? '寻源已暂停' : '未开启';
       return `<tr data-status="${html(jobRowFilterStatus(status))}" data-name="${html(`${job.job_name || ''} ${job.city || ''}`)}" class="${rowClass}">
         <td class="col-check"><label class="checkbox"><input type="checkbox" class="row-check" aria-label="选择 ${html(job.job_name)}" /><span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6 9 17l-5-5"/></svg></span></label></td>
         <td class="col-title"><div class="job-title-cell"><span class="jt-name">${html(job.job_name || job.job_key)}</span><span class="jt-meta">${html([job.city, job.salary].filter(Boolean).join(' · ') || 'BOSS 职位')}</span><span class="jt-meta jt-progress">BOSS ${bossJobStatsLine(job)}</span><span class="jt-meta jt-progress">累计 <span class="num-strong">${Number(job.greeted_count || 0)}</span> 打招呼 <span class="dot-sep">·</span> <span class="num-strong">${Number(job.resume_downloaded_count || 0)}</span> 简历</span></div></td>
         <td><span class="badge ${badgeClass(job.status || 'open')}"><span class="dot"></span>${html(statusLabel(job.status || 'open'))}</span></td>
-        <td class="col-switch"><span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" ${!closed && !paused ? 'checked' : ''} ${closed ? 'disabled' : ''} aria-label="${html(job.job_name)} 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label><span class="sleep-hint">${closed ? '已下线' : paused ? '寻源已暂停' : '未开启'}</span></span></td>
+        <td class="col-switch"><span class="switch-cell"><label class="switch"><input type="checkbox" class="job-toggle" ${!sourceDisabled ? 'checked' : ''} ${!open ? 'disabled' : ''} aria-label="${html(job.job_name)} 参与自动寻源" /><span class="track"><span class="thumb"></span></span></label><span class="sleep-hint">${html(sourceHint)}</span></span></td>
         <td class="cell-actions"><div class="row-tools"><button class="btn btn-sm btn-secondary" type="button" title="查看职位 JD、同步信息和寻源进展" data-toc-job-detail="${html(bossJobId)}" data-job-key="${html(job.job_key || '')}">查看详情</button><button class="btn btn-sm btn-secondary" type="button" title="设置该职位的候选人筛选规则" data-toc-config-job="${html(bossJobId)}" data-job-name="${html(job.job_name || job.job_key || '职位')}">配置寻源</button><button class="btn btn-sm btn-secondary" type="button" data-toc-job-shelf="${html(bossJobId)}" data-shelf-action="${html(shelfAction)}" data-job-name="${html(job.job_name || job.job_key || '职位')}">${shelfLabel}</button><a class="btn btn-sm btn-secondary" href="candidates.html?jobKey=${encodeURIComponent(job.job_key || '')}">查看候选人</a></div></td>
       </tr>`;
     }).join('') || '<tr><td colspan="5"><div class="empty"><h3>还没有职位</h3><p>从 BOSS 同步后会在这里展示。</p></div></td></tr>';
-    const activeCount = items.filter((j) => !isJobInactiveStatus(j.status)).length;
-    const offlineCount = items.filter((j) => isJobInactiveStatus(j.status)).length;
-    setText('#activeBadge', `${activeCount} 个招聘中`);
+    const openCount = items.filter((j) => isJobOpenStatus(j.status)).length;
+    const pendingOpenCount = items.filter((j) => jobRowFilterStatus(j.status) === 'pending_open').length;
+    const auditFailedCount = items.filter((j) => jobRowFilterStatus(j.status) === 'audit_failed').length;
+    const closedCount = items.filter((j) => jobRowFilterStatus(j.status) === 'closed').length;
+    setText('#activeBadge', `${openCount} 个开放中`);
     setText('[data-job-count="all"]', items.length);
-    setText('[data-job-count="active"]', activeCount);
-    setText('[data-job-count="paused"]', offlineCount);
+    setText('[data-job-count="open"]', openCount);
+    setText('[data-job-count="pending_open"]', pendingOpenCount);
+    setText('[data-job-count="audit_failed"]', auditFailedCount);
+    setText('[data-job-count="closed"]', closedCount);
     updateNavCounts({ jobs: items.length });
     setText('#jobsSub', `累计 ${items.reduce((n, j) => n + Number(j.greeted_count || 0), 0)} 次打招呼，${items.reduce((n, j) => n + Number(j.resume_downloaded_count || 0), 0)} 份简历`);
     const syncNote = $('#syncNote');
@@ -3428,9 +3434,9 @@
         const action = button.dataset.shelfAction || '';
         if (!bossJobId || !['open', 'close'].includes(action)) return;
         const jobName = button.dataset.jobName || '该职位';
-        if (action === 'close' && !window.confirm(`确定要在 BOSS 下架「${jobName}」吗？`)) return;
+        if (action === 'close' && !window.confirm(`确定要在 BOSS 关闭「${jobName}」吗？`)) return;
         const oldText = button.textContent;
-        const nextText = action === 'open' ? '上架中…' : '下架中…';
+        const nextText = action === 'open' ? '打开中…' : '关闭中…';
         button.disabled = true;
         button.textContent = nextText;
         try {
@@ -3439,7 +3445,7 @@
             body: JSON.stringify({ action })
           });
           const syncNote = $('#syncNote');
-          if (syncNote) syncNote.innerHTML = `<span class="dot"></span>${action === 'open' ? '已上架' : '已下架'} · Run #${html(result.runId || '')}`;
+          if (syncNote) syncNote.innerHTML = `<span class="dot"></span>${action === 'open' ? '已打开' : '已关闭'} · Run #${html(result.runId || '')}`;
           await hydrateJobs();
         } catch (error) {
           console.warn('[toc-api] job shelf action failed', error);
@@ -6104,7 +6110,7 @@
   // 选出进 plan 的 job 集：有 per-job allocation UI 时只返回 allocation > 0 的岗位。
   // 复聊参数写入(scheduleRechatSave)也复用它，避免给未分配招呼数的岗位写自动复聊配置。
   function selectPlanJobs(jobs) {
-    const activeJobs = (jobs || []).filter((job) => job.id && !['closed', 'offline'].includes(job.status));
+    const activeJobs = (jobs || []).filter((job) => job.id && isJobOpenStatus(job.status));
     if (!activeJobs.length) {
       throw new Error('plan_jobs_required');
     }
@@ -6166,7 +6172,7 @@
     const startMinute = parsePlanTime($('#startTime')?.value);
     const endMinute = parsePlanTime($('#endTime')?.value);
     const limit = Math.max(1, Number($('#limitSlider')?.value || $('#limitNum')?.textContent || 30));
-    const activeJobs = (jobs || []).filter((job) => job.id && !['closed', 'offline'].includes(job.status));
+    const activeJobs = (jobs || []).filter((job) => job.id && isJobOpenStatus(job.status));
     if (!activeJobs.length) {
       throw new Error('plan_jobs_required');
     }

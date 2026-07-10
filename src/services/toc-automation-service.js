@@ -362,7 +362,12 @@ class TocAutomationService {
       ? await this.repository.findJobByKey(jobKey, accountId)
       : await this.repository.findFirstOpenJob(accountId);
     if (!job) {
-      throw new Error('job_not_found');
+      // 选岗查询只认 BOSS「开放中」职位。有职位但都不在开放中时报 job_not_open,
+      // 引导用户去 BOSS 开放职位,而不是误导成「请先同步」。
+      const hasAnyJob = typeof this.repository.hasAnyJob === 'function'
+        ? await this.repository.hasAnyJob(accountId)
+        : false;
+      throw new Error(hasAnyJob ? 'job_not_open' : 'job_not_found');
     }
 
     const normalizedTarget = Number.isFinite(Number(effectiveTargetCount)) ? Number(effectiveTargetCount) : null;

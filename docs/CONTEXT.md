@@ -17,6 +17,9 @@ _Avoid_: 主账号, BOSS 号 (use BOSS Account everywhere).
 **Browser Instance** (`browser_instances`):
 The Chrome process / CDP endpoint bound 1:1 to a BOSS Account. The physical executor.
 
+**BOSS Job Status** (`jobs.status`):
+Must mirror BOSS 职位管理, not invent local wording. Canonical UI labels are **开放中**, **待开放**, **审核未通过**, **已关闭**. Internal values are `open`/legacy `online` for 开放中, `pending_open`, `audit_failed`, and `closed` (legacy `offline` is displayed as 已关闭). **Only 开放中 jobs may enter sourcing / greeting dispatch**; non-open jobs may still be kept for inbox-drain message attribution.
+
 ### Orchestration
 
 **Recruitment Plan** (HR-facing UI: **Agent 排班**):

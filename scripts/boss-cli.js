@@ -7,21 +7,41 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { detectImageMimeType } = require('../src/services/job-followup-image-store');
 
-// BOSS job/data/list 的 jobStatus 实测码(见 sessions/run-158·160 抓包):
-//   0、1 = 招聘中(开放,直招/代招均可能);3 = 已下线/关闭。
-// 历史实现把"非 0 一律 closed",会把开放中的 jobStatus=1(典型:代招职位,如「销售专员」)误判已关闭,
-// 导致助手停止为在招职位找人。改为:仅已知的关闭码标 closed,其余(0/1 开放 + 未知码)按开放(fail-open)
-// —— 错判开放只浪费配额(BOSS 平台会拦),错判关闭会漏招,后者危害更大。原始码随 jobStatus 一并透出。
-const CLOSED_BOSS_JOB_STATUS = new Set([3]);
-// type=0 是当前 BOSS 页面上的全量桶。同步只扫这一桶,避免多状态桶×分页的请求放大；
-// 下架/关闭岗位归属依赖 type=0 返回的历史职位与右侧聊天 pane 的 encryptJobId 兜底。
-const BOSS_JOB_LIST_TYPES = [0];
-function normalizeBossJobStatus(jobStatus) {
-  return CLOSED_BOSS_JOB_STATUS.has(Number(jobStatus)) ? 'closed' : 'online';
+// BOSS 职位管理页状态桶(2026-07 实测 http://127.0.0.1:9224):
+//   type=0 全部,type=5 开放中,type=6 待开放,type=7 审核未通过,type=8 已关闭。
+// 不能再只看 jobStatus:当前 BOSS 返回的已关闭岗位 jobStatus=1,旧实现把 1 当开放会让助手继续寻源。
+// 状态桶比 jobStatus 码更接近页面文案;未知码 fail-closed,确保寻源只跑“开放中”。
+const BOSS_JOB_LIST_STATUS_BUCKETS = new Map([
+  [5, { status: 'online', label: '开放中' }],
+  [6, { status: 'pending_open', label: '待开放' }],
+  [7, { status: 'audit_failed', label: '审核未通过' }],
+  [8, { status: 'closed', label: '已关闭' }]
+]);
+const BOSS_JOB_LIST_TYPES = [0, ...BOSS_JOB_LIST_STATUS_BUCKETS.keys()];
+function normalizeBossJobStatus(jobStatus, listType) {
+  const bucket = BOSS_JOB_LIST_STATUS_BUCKETS.get(Number(listType));
+  if (bucket) return bucket.status;
+
+  const raw = Number(jobStatus);
+  if (raw === 0) return 'online';
+  return 'closed';
 }
 
-function isOpenBossJobStatus(jobStatus) {
-  return !CLOSED_BOSS_JOB_STATUS.has(Number(jobStatus));
+function bossJobStatusLabel(status) {
+  return {
+    online: '开放中',
+    pending_open: '待开放',
+    audit_failed: '审核未通过',
+    closed: '已关闭'
+  }[status] || '已关闭';
+}
+
+function isOpenBossJobStatus(status) {
+  return String(status || '').trim().toLowerCase() === 'online';
+}
+
+function isSpecificBossJobListType(listType) {
+  return BOSS_JOB_LIST_STATUS_BUCKETS.has(Number(listType));
 }
 
 function mergeBossJobRow(primary, fallback) {
@@ -194,26 +214,42 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
     const collectedById = new Map();
     const collectedWithoutId = [];
 
-    const rememberJob = (job) => {
-      const key = job.encryptId || '';
+    const rememberJob = (job, listType) => {
+      const status = normalizeBossJobStatus(job.jobStatus, listType);
+      const taggedJob = {
+        ...job,
+        __bossListType: Number(listType),
+        __bossListSpecific: isSpecificBossJobListType(listType),
+        __bossListStatus: status,
+        __bossListStatusLabel: bossJobStatusLabel(status)
+      };
+      const key = taggedJob.encryptId || '';
       if (!key) {
-        collectedWithoutId.push(job);
+        collectedWithoutId.push(taggedJob);
         return;
       }
       const existing = collectedById.get(key);
       if (!existing) {
-        collectedById.set(key, job);
+        collectedById.set(key, taggedJob);
         return;
       }
-      // 同一职位若在多个桶里出现,fail-open:任一桶仍显示开放则保留开放行,
-      // 避免把可招职位误判下线；字段缺失时用新行补齐。
-      const existingOpen = isOpenBossJobStatus(existing.jobStatus);
-      const incomingOpen = isOpenBossJobStatus(job.jobStatus);
+      // 同一职位在“全部”和具体状态桶里都会出现:开放中桶优先,否则具体状态桶优先,
+      // 字段缺失时用另一行补齐,状态以更可信的桶为准。
+      const existingOpen = isOpenBossJobStatus(existing.__bossListStatus);
+      const incomingOpen = isOpenBossJobStatus(taggedJob.__bossListStatus);
       if (!existingOpen && incomingOpen) {
-        collectedById.set(key, mergeBossJobRow(job, existing));
+        collectedById.set(key, mergeBossJobRow(taggedJob, existing));
         return;
       }
-      collectedById.set(key, mergeBossJobRow(existing, job));
+      if (existingOpen && !incomingOpen) {
+        collectedById.set(key, mergeBossJobRow(existing, taggedJob));
+        return;
+      }
+      if (!existing.__bossListSpecific && taggedJob.__bossListSpecific) {
+        collectedById.set(key, mergeBossJobRow(taggedJob, existing));
+        return;
+      }
+      collectedById.set(key, mergeBossJobRow(existing, taggedJob));
     };
 
     for (const listType of BOSS_JOB_LIST_TYPES) {
@@ -226,7 +262,7 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
         });
 
         const rows = Array.isArray(data?.zpData?.data) ? data.zpData.data : [];
-        for (const job of rows) rememberJob(job);
+        for (const job of rows) rememberJob(job, listType);
 
         if (!data?.zpData?.hasMore || rows.length === 0) {
           break;
@@ -256,8 +292,10 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
         viewCount: Number(job.viewCount || 0),
         concatCount: Number(job.concatCount || 0),
         interestCount: Number(job.interestCount || 0),
-        status: normalizeBossJobStatus(job.jobStatus),
+        status: job.__bossListStatus || normalizeBossJobStatus(job.jobStatus, job.__bossListType),
+        statusLabel: job.__bossListStatusLabel || bossJobStatusLabel(job.__bossListStatus),
         jobStatus: Number(job.jobStatus), // 透出 BOSS 原始码,便于后续精确扩展/诊断
+        jobListType: Number(job.__bossListType || 0),
         encryptJobId: job.encryptId || ''
       }))
     };

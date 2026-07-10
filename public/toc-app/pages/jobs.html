@@ -48,9 +48,9 @@
     .jobs-table td.col-switch { width: 1%; }
     .jobs-table .cell-actions { text-align: right; }
 
-    /* ── 三态分层(端到端):正常 / 用户暂停 / BOSS 下线 ───────────────────
+    /* ── 三态分层(端到端):开放中 / 用户暂停 / 非开放中 ───────────────────
        不再整列 opacity:0.5(会牺牲可读性);改为暖灰底 + 文字降到 --muted,
-       关键信息(城市/经验/进展)仍达 AA 可读。下线态比暂停态更轻、更冷。 */
+       关键信息(城市/经验/进展)仍达 AA 可读。非开放态比暂停态更轻、更冷。 */
     .jobs-table tbody tr.is-paused td:not(.col-check):not(.cell-actions),
     .jobs-table tbody tr.is-offline td:not(.col-check):not(.cell-actions) { background: var(--bg-sunken); }
     /* 用户主动暂停:打盹,文字降一档但全可读 */
@@ -59,13 +59,13 @@
     .jobs-table tbody tr.is-paused .jt-progress { color: var(--muted); }
     .jobs-table tbody tr.is-paused .jt-meta .icon,
     .jobs-table tbody tr.is-paused .jt-progress .dot-sep { color: var(--muted); }
-    /* BOSS 已下线:比暂停更轻,整行 0.78 透明 + 文字最弱 */
+    /* BOSS 非开放中:比暂停更轻,整行 0.78 透明 + 文字最弱 */
     .jobs-table tbody tr.is-offline td:not(.col-check):not(.cell-actions) { opacity: 0.78; }
     .jobs-table tbody tr.is-offline .jt-name { color: var(--muted); }
     .jobs-table tbody tr.is-offline .jt-meta,
     .jobs-table tbody tr.is-offline .jt-progress { color: var(--meta); }
 
-    /* 开关旁状态小字:正常态隐藏,暂停/下线态显示对应文案 */
+    /* 开关旁状态小字:正常态隐藏,暂停/非开放态显示对应文案 */
     .switch-cell { display: inline-flex; align-items: center; gap: var(--space-2); }
     .switch-cell .sleep-hint { font-size: var(--text-2xs); color: var(--muted); white-space: nowrap; }
     .jobs-table tbody tr:not(.is-paused):not(.is-offline) .switch-cell .sleep-hint { display: none; }
@@ -394,7 +394,7 @@
   <main class="main" id="page">
     <div class="page-head">
       <div class="page-title">
-        <h1>职位<span class="badge badge-neutral jobs-head-badge" id="activeBadge">0 个招聘中</span></h1>
+        <h1>职位<span class="badge badge-neutral jobs-head-badge" id="activeBadge">0 个开放中</span></h1>
         <span class="page-sub" id="jobsSub">正在读取本机职位数据</span>
       </div>
     </div>
@@ -420,8 +420,10 @@
         </div>
         <div class="segmented filter-segment" role="tablist" aria-label="按状态筛选">
           <button type="button" class="is-active" data-status="all" role="tab" aria-selected="true">全部 <span class="tabular" data-job-count="all">0</span></button>
-          <button type="button" data-status="active" role="tab" aria-selected="false">招聘中 <span class="tabular" data-job-count="active">0</span></button>
-          <button type="button" data-status="paused" role="tab" aria-selected="false" title="你在 BOSS 上把这个职位下线了,助手暂时不会再为它找人">BOSS 已下线 <span class="tabular" data-job-count="paused">0</span></button>
+          <button type="button" data-status="open" role="tab" aria-selected="false">开放中 <span class="tabular" data-job-count="open">0</span></button>
+          <button type="button" data-status="pending_open" role="tab" aria-selected="false" title="BOSS 显示为待开放,暂不会进入自动寻源">待开放 <span class="tabular" data-job-count="pending_open">0</span></button>
+          <button type="button" data-status="audit_failed" role="tab" aria-selected="false" title="BOSS 审核未通过,暂不会进入自动寻源">审核未通过 <span class="tabular" data-job-count="audit_failed">0</span></button>
+          <button type="button" data-status="closed" role="tab" aria-selected="false" title="BOSS 已关闭,暂不会进入自动寻源">已关闭 <span class="tabular" data-job-count="closed">0</span></button>
         </div>
         <div class="toolbar-sync">
           <span class="sync-note" id="syncNote"><span class="dot"></span>等待本机数据</span>
@@ -1000,7 +1002,7 @@
         <div>
           <div class="job-detail-title-row">
             <h4 id="jobDetailTitle">职位</h4>
-            <span class="badge badge-success" id="jobDetailStatus"><span class="dot"></span>招聘中</span>
+            <span class="badge badge-success" id="jobDetailStatus"><span class="dot"></span>开放中</span>
           </div>
           <div class="job-detail-meta" id="jobDetailMeta"></div>
         </div>
@@ -1149,7 +1151,7 @@
     let curStatus  = "all";
 
     // 职位列表由 toc-api.js 在接口返回后重绘；筛选/批量操作必须每次读取当前 DOM，
-    // 不能缓存 DOMContentLoaded 时的占位行，否则切到「招聘中」会对旧占位行过滤并误报空态。
+    // 不能缓存 DOMContentLoaded 时的占位行，否则切到「开放中」会对旧占位行过滤并误报空态。
     function currentJobRows() {
       return Array.from(document.querySelectorAll("#jobsBody tr"));
     }
@@ -1260,10 +1262,10 @@
       syncBulk();
     });
 
-    /* 4. 每行「参与自动寻源」开关:在 正常 / 用户暂停 两态间切换 ─────────
-       BOSS 已下线(is-offline + disabled)不受此开关影响,保持下线态。 */
+    /* 4. 每行「参与自动寻源」开关:仅开放中职位可切换 ─────────
+       待开放/审核未通过/已关闭(is-offline + disabled)不进入自动寻源。 */
     function setRowSleep(tr, t) {
-      if (!tr || tr.classList.contains("is-offline")) return; // 下线态由 BOSS 状态决定
+      if (!tr || tr.classList.contains("is-offline")) return; // 非开放中由 BOSS 状态决定
       const paused = !t.checked;
       tr.classList.toggle("is-paused", paused);
       const hint = tr.querySelector(".sleep-hint");
@@ -1949,13 +1951,13 @@
       });
     }
 
-    /* 12. page-head 温度:在招徽标 + 今日动态副标题 ──────────────────── */
+    /* 12. page-head 温度:开放中徽标 + 今日动态副标题 ──────────────────── */
     const activeBadge = document.getElementById("activeBadge");
     const jobsSub     = document.getElementById("jobsSub");
     function refreshHead() {
       const allRows = Array.from(document.querySelectorAll("#jobsBody tr"));
-      // 招聘中 = data-status=active 的职位
-      const activeCount = allRows.filter(function (r) { return r.getAttribute("data-status") === "active"; }).length;
+      // 开放中 = data-status=open 的职位,也是自动寻源唯一入口
+      const activeCount = allRows.filter(function (r) { return r.getAttribute("data-status") === "open"; }).length;
       let greet = 0, cv = 0;
       allRows.forEach(function (r) {
         const nums = r.querySelectorAll(".jt-progress .num-strong, .jt-progress .num-zero");
@@ -1964,7 +1966,7 @@
           cv    += parseInt(nums[1].textContent, 10) || 0;
         }
       });
-      if (activeBadge) activeBadge.textContent = activeCount + " 个招聘中";
+      if (activeBadge) activeBadge.textContent = activeCount + " 个开放中";
       if (jobsSub) jobsSub.textContent = "累计 " + greet + " 次打招呼，" + cv + " 份简历";
     }
     refreshHead();

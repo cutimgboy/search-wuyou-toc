@@ -15,7 +15,7 @@ class TocAutomationRepository {
     const result = await this.pool.query(
       `select id, job_key, boss_encrypt_job_id, job_name
          from jobs
-        where status not in ('closed', 'offline')
+        where status in ('open', 'online', 'active')
           and (boss_account_id = $1 or $1 is null)
         order by updated_at desc, id desc
         limit 1`,
@@ -29,7 +29,7 @@ class TocAutomationRepository {
       `select id, job_key, boss_encrypt_job_id, job_name, sourcing_customization
          from jobs
         where job_key = $1
-          and status not in ('closed', 'offline')
+          and status in ('open', 'online', 'active')
           and (boss_account_id = $2 or $2 is null)
         limit 1`,
       [jobKey, bossAccountId == null ? null : Number(bossAccountId)]
@@ -42,11 +42,24 @@ class TocAutomationRepository {
       `select id, job_key, boss_encrypt_job_id, job_name, sourcing_customization
          from jobs
         where id = $1
-          and status not in ('closed', 'offline')
+          and status in ('open', 'online', 'active')
         limit 1`,
       [jobId]
     );
     return result.rows[0] || null;
+  }
+
+  // 上面三个选岗查询只认 BOSS「开放中」。报错时需区分「没同步过职位(job_not_found)」
+  // 与「有职位但都不在开放中(job_not_open)」,这里提供不分状态的存在性探针。
+  async hasAnyJob(bossAccountId = null) {
+    const result = await this.pool.query(
+      `select id
+         from jobs
+        where (boss_account_id = $1 or $1 is null)
+        limit 1`,
+      [bossAccountId == null ? null : Number(bossAccountId)]
+    );
+    return Boolean(result.rows[0]);
   }
 
   // bossAccountId 可选:传入则按账号过滤(账号级并发下"本账号是否有活跃 run"),
@@ -299,7 +312,7 @@ class TocAutomationRepository {
       `select id, job_key, boss_encrypt_job_id, sourcing_customization, status
          from jobs
         where (boss_account_id = $1 or $1 is null)
-        order by case when status not in ('closed', 'offline') then 0 else 1 end,
+        order by case when status in ('open', 'online', 'active') then 0 else 1 end,
                  updated_at desc,
                  id desc`,
       [bossAccountId == null ? null : Number(bossAccountId)]

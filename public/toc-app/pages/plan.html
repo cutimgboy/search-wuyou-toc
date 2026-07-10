@@ -1200,11 +1200,12 @@
           if (summary) summary.textContent = '无岗位';
           return;
         }
-        const activeJobs = jobs.filter((j) => j.id && !['closed', 'offline'].includes(j.status));
+        // 寻源只针对 BOSS「开放中」职位:待开放/审核未通过/已关闭都不进分配清单(与后端选岗闸门一致)。
+        const activeJobs = jobs.filter((j) => j.id && ['open', 'online', 'active'].includes(String(j.status || 'open').trim().toLowerCase()));
         if (!activeJobs.length) {
-          list.innerHTML = '<div class="ja-empty">所有职位已关闭或下线</div>';
+          list.innerHTML = '<div class="ja-empty">没有开放中的职位,请先在 BOSS 上开放职位</div>';
           if (footer) footer.hidden = true;
-          if (summary) summary.textContent = '无在招岗位';
+          if (summary) summary.textContent = '无开放中岗位';
           return;
         }
         const cap = +slider.value;

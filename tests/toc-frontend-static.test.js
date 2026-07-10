@@ -556,8 +556,8 @@ test('TOC jobs page wires BOSS shelf open/close action', () => {
   assert.ok(jobsSection.includes('wireJobShelfActions'));
   assert.ok(jobsSection.includes('/api/jobs/${encodeURIComponent(bossJobId)}/shelf'));
   assert.ok(jobsSection.includes("JSON.stringify({ action })"));
-  assert.ok(jobsSection.includes("'上架'"));
-  assert.ok(jobsSection.includes("'下架'"));
+  assert.ok(jobsSection.includes("'打开'"));
+  assert.ok(jobsSection.includes("'关闭'"));
 });
 
 test('TOC jobs page renders BOSS synced exposure stats', () => {
@@ -582,9 +582,11 @@ test('TOC jobs status filter operates on hydrated rows instead of the initial pl
   assert.match(jobs, /window\.TocJobsPage\s*=\s*Object\.assign/);
   assert.match(jobs, /toc:jobs-hydrated/);
   assert.match(jobsSection, /jobRowFilterStatus\(status\)/);
-  assert.match(jobsSection, /isJobInactiveStatus\(j\.status\)/);
+  assert.match(jobsSection, /isJobOpenStatus\(j\.status\)/);
   assert.match(jobsSection, /new CustomEvent\('toc:jobs-hydrated'/);
-  assert.match(apiScript, /online:\s*'招聘中'/);
+  assert.match(apiScript, /online:\s*'开放中'/);
+  assert.match(apiScript, /pending_open:\s*'待开放'/);
+  assert.match(apiScript, /audit_failed:\s*'审核未通过'/);
 });
 
 

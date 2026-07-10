@@ -1264,6 +1264,12 @@ module.exports = function createTocRouter({ services, pool, config, settingsCode
       if (error.message === 'job_not_found') {
         return res.status(404).json({ error: 'job_not_found', message: '请先同步 BOSS 职位。' });
       }
+      if (error.message === 'job_not_open') {
+        return res.status(409).json({
+          error: 'job_not_open',
+          message: '寻源只针对 BOSS「开放中」的职位；当前职位不在开放中（待开放/审核未通过/已关闭），请先在 BOSS 上开放职位。'
+        });
+      }
       if (error.message === 'run_already_active') {
         return res.status(409).json({
           error: 'run_already_active',

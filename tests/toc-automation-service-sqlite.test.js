@@ -153,16 +153,31 @@ test('TocAutomationService manual startInboxDrainOnce can run while auto-run is 
   }, { withAccountSafety: true, withFollowupLoop: true });
 });
 
-test('TocAutomationService does not start source for jobs marked offline by sync', async () => {
-  await withAutomation(async ({ jobs, automation }) => {
+test('TocAutomationService only starts source for BOSS open jobs', async () => {
+  await withAutomation(async ({ jobs, automation, sourceCalls }) => {
     await jobs.upsertJobsBatch({
-      jobs: [{ bossEncryptJobId: 'job-offline', jobKey: 'boss:job-offline', jobName: '旧账号岗位', status: 'offline' }]
+      jobs: [
+        { bossEncryptJobId: 'job-open', jobKey: 'boss:job-open', jobName: '开放岗位', status: 'open' },
+        { bossEncryptJobId: 'job-pending', jobKey: 'boss:job-pending', jobName: '待开放岗位', status: 'pending_open' },
+        { bossEncryptJobId: 'job-audit', jobKey: 'boss:job-audit', jobName: '审核失败岗位', status: 'audit_failed' },
+        { bossEncryptJobId: 'job-closed', jobKey: 'boss:job-closed', jobName: '已关闭岗位', status: 'closed' },
+        { bossEncryptJobId: 'job-offline', jobKey: 'boss:job-offline', jobName: '旧账号岗位', status: 'offline' }
+      ]
     });
 
-    await assert.rejects(
-      () => automation.startSourceOnce({ jobKey: 'boss:job-offline', targetCount: 1 }),
-      /job_not_found/
-    );
+    for (const jobKey of ['boss:job-pending', 'boss:job-audit', 'boss:job-closed', 'boss:job-offline']) {
+      await assert.rejects(
+        () => automation.startSourceOnce({ jobKey, targetCount: 1 }),
+        // 有职位但不在开放中报 job_not_open(区别于「没同步过职位」的 job_not_found),
+        // 路由层据此提示用户去 BOSS 开放职位而不是重新同步。
+        /job_not_open/
+      );
+    }
+
+    const result = await automation.startSourceOnce({ jobKey: 'boss:job-open', targetCount: 1 });
+    await result.finished;
+    assert.equal(sourceCalls.length, 1);
+    assert.equal(sourceCalls[0].jobKey, 'boss:job-open');
   });
 });
 

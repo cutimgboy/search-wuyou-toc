@@ -56,7 +56,9 @@ class DeterministicJobSyncService {
       metadata: {
         syncSource: 'boss_cli_list',
         syncMode: 'list_only',
-        bossJobStatus: job.jobStatus, // BOSS 原始 jobStatus 码(0/1=开放,3=下线),便于状态误判诊断
+        bossJobStatus: job.jobStatus, // BOSS 原始 jobStatus 码仅作诊断;展示状态以 job.status/statusLabel 为准
+        bossJobListType: job.jobListType ?? null,
+        bossStatusLabel: job.statusLabel || '',
         positionName: job.positionName || '',
         experience: job.experienceName || '',
         degree: job.degreeName || '',

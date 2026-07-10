@@ -238,36 +238,78 @@ test('joblist reads all jobs through data/list API using the bound target', asyn
   assert.equal(payload.jobs[0].encryptJobId, 'enc-job-1');
 });
 
-test('joblist 把 jobStatus 0/1 视为开放、3 视为关闭(修复开放中职位被误判已关闭)', async () => {
+test('joblist uses BOSS status buckets: open/pending/audit_failed/closed', async () => {
   const stdout = createWritable();
+  const byType = {
+    0: [
+      { jobName: '开放岗位', jobStatus: 0, encryptId: 'enc-open' },
+      { jobName: '待开放岗位', jobStatus: 2, encryptId: 'enc-pending' },
+      { jobName: '审核失败岗位', jobStatus: 2, encryptId: 'enc-audit' },
+      { jobName: '已关闭岗位', jobStatus: 1, encryptId: 'enc-closed' }
+    ],
+    5: [{ jobName: '开放岗位', jobStatus: 0, encryptId: 'enc-open' }],
+    6: [{ jobName: '待开放岗位', jobStatus: 2, encryptId: 'enc-pending' }],
+    7: [{ jobName: '审核失败岗位', jobStatus: 2, encryptId: 'enc-audit' }],
+    8: [{ jobName: '已关闭岗位', jobStatus: 1, encryptId: 'enc-closed' }]
+  };
   const result = await executeCli(['joblist', '--run-id', '7'], {
     stdout,
     env: { DATABASE_URL: 'sqlite::memory:' },
     dependencies: {
       sessionStore: { loadSession: async () => ({ runId: '7', targetId: 'boss-1', epoch: 2 }) },
       browserCommands: {
-        bossFetch: async () => ({
-          zpData: {
-            hasMore: false,
-            data: [
-              { jobName: '面点师', jobStatus: 0, encryptId: 'enc-0' },
-              { jobName: '销售专员', jobStatus: 1, encryptId: 'enc-1' }, // 实测:代招开放中
-              { jobName: '面点师旧', jobStatus: 3, encryptId: 'enc-3' }  // 实测:已下线副本
-            ]
-          }
-        })
+        bossFetch: async (payload) => {
+          const type = Number(payload.url.match(/[?&]type=(\d+)/)?.[1] || 0);
+          return { zpData: { hasMore: false, data: byType[type] || [] } };
+        }
       }
     }
   });
   const payload = JSON.parse(stdout.output);
   assert.equal(result.exitCode, 0);
   const byId = Object.fromEntries(payload.jobs.map((j) => [j.encryptJobId, j]));
-  assert.equal(byId['enc-0'].status, 'online', 'jobStatus 0 = 开放');
-  assert.equal(byId['enc-1'].status, 'online', 'jobStatus 1 = 开放(销售专员,不应被判已关闭)');
-  assert.equal(byId['enc-3'].status, 'closed', 'jobStatus 3 = 已下线/关闭');
-  // 原始码透出,便于后续诊断/扩展
-  assert.equal(byId['enc-1'].jobStatus, 1);
-  assert.equal(byId['enc-3'].jobStatus, 3);
+  assert.equal(byId['enc-open'].status, 'online');
+  assert.equal(byId['enc-open'].statusLabel, '开放中');
+  assert.equal(byId['enc-pending'].status, 'pending_open');
+  assert.equal(byId['enc-pending'].statusLabel, '待开放');
+  assert.equal(byId['enc-audit'].status, 'audit_failed');
+  assert.equal(byId['enc-audit'].statusLabel, '审核未通过');
+  assert.equal(byId['enc-closed'].status, 'closed');
+  assert.equal(byId['enc-closed'].statusLabel, '已关闭');
+  assert.equal(byId['enc-closed'].jobStatus, 1, '原始码仍透出用于诊断');
+  assert.equal(byId['enc-closed'].jobListType, 8);
+});
+
+test('joblist 对不落任何状态桶的异常行按 jobStatus 兜底(0=开放,其余=已关闭)', async () => {
+  const stdout = createWritable();
+  // 状态桶全空但全量桶有职位的异常场景:未进「开放中」桶的职位不得被寻源,
+  // jobStatus=1 真机实测为已关闭(不能再沿用旧的 0/1 都算开放)。
+  const byType = {
+    0: [
+      { jobName: '开放岗', jobStatus: 0, encryptId: 'enc-a' },
+      { jobName: '已关闭岗', jobStatus: 1, encryptId: 'enc-b' },
+      { jobName: '已下线岗', jobStatus: 3, encryptId: 'enc-c' }
+    ]
+  };
+  const result = await executeCli(['joblist', '--run-id', '7'], {
+    stdout,
+    env: { DATABASE_URL: 'sqlite::memory:' },
+    dependencies: {
+      sessionStore: { loadSession: async () => ({ runId: '7', targetId: 'boss-1', epoch: 2 }) },
+      browserCommands: {
+        bossFetch: async (payload) => {
+          const type = Number(payload.url.match(/[?&]type=(\d+)/)?.[1] || 0);
+          return { zpData: { hasMore: false, data: byType[type] || [] } };
+        }
+      }
+    }
+  });
+  const payload = JSON.parse(stdout.output);
+  assert.equal(result.exitCode, 0);
+  const byId = Object.fromEntries(payload.jobs.map((j) => [j.encryptJobId, j]));
+  assert.equal(byId['enc-a'].status, 'online');
+  assert.equal(byId['enc-b'].status, 'closed');
+  assert.equal(byId['enc-c'].status, 'closed');
 });
 
 test('joblist prefers BOSS salaryDesc/degreeName display text over raw codes', async () => {
@@ -352,12 +394,22 @@ test('joblist paginates through all pages until hasMore is false', async () => {
   assert.equal(type0Calls.length, 2);
   assert.match(type0Calls[0], /[?&]page=1/);
   assert.match(type0Calls[1], /[?&]page=2/);
-  assert.equal(calls.some((url) => /[?&]type=5/.test(url)), false, 'sync should not multiply requests across legacy buckets');
+  for (const type of [5, 6, 7, 8]) {
+    assert.equal(calls.some((url) => url.includes(`type=${type}`)), true, `sync should read BOSS status bucket ${type}`);
+  }
 });
 
-test('joblist syncs non-open jobs from the full BOSS list bucket', async () => {
+test('joblist syncs non-open jobs from BOSS closed bucket', async () => {
   const calls = [];
   const stdout = createWritable();
+  const byType = {
+    0: [
+      { jobName: '开放中岗位', jobStatus: 0, encryptId: 'job-open' },
+      { jobName: '已关闭岗位', jobStatus: 1, encryptId: 'job-closed' }
+    ],
+    5: [{ jobName: '开放中岗位', jobStatus: 0, encryptId: 'job-open' }],
+    8: [{ jobName: '已关闭岗位', jobStatus: 1, encryptId: 'job-closed' }]
+  };
 
   const result = await executeCli(['joblist', '--run-id', '7'], {
     stdout,
@@ -369,15 +421,8 @@ test('joblist syncs non-open jobs from the full BOSS list bucket', async () => {
       browserCommands: {
         bossFetch: async (payload) => {
           calls.push(payload.url);
-          return {
-            zpData: {
-              hasMore: false,
-              data: [
-                { jobName: '招聘中岗位', jobStatus: 0, encryptId: 'job-open' },
-                { jobName: '下架岗位', jobStatus: 3, encryptId: 'job-closed' }
-              ]
-            }
-          };
+          const type = Number(payload.url.match(/[?&]type=(\d+)/)?.[1] || 0);
+          return { zpData: { hasMore: false, data: byType[type] || [] } };
         }
       }
     }
@@ -388,7 +433,7 @@ test('joblist syncs non-open jobs from the full BOSS list bucket', async () => {
   const byId = Object.fromEntries(payload.jobs.map((j) => [j.encryptJobId, j]));
   assert.equal(byId['job-open'].status, 'online');
   assert.equal(byId['job-closed'].status, 'closed');
-  assert.deepEqual(calls, ['https://www.zhipin.com/wapi/zpjob/job/data/list?type=0&page=1']);
+  assert.deepEqual(calls, [0, 5, 6, 7, 8].map((type) => `https://www.zhipin.com/wapi/zpjob/job/data/list?type=${type}&page=1`));
 });
 
 test('joblist dedupes jobs when an out-of-range page returns fallback rows', async () => {
