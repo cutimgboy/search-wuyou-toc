@@ -44,6 +44,17 @@ test('task_already_running 透传 holder', () => {
   assert.equal(run(new Error('task_already_running'))._body.holder, null);
 });
 
+test('job_sync_requires_source_paused 返回关闭自动寻源提示', () => {
+  const error = Object.assign(new Error('job_sync_requires_source_paused'), { pauseState: 'running' });
+  const res = run(error);
+  assert.equal(res._status, 409);
+  assert.deepEqual(res._body, {
+    error: 'job_sync_requires_source_paused',
+    pauseState: 'running',
+    message: '请先在「今日战报」关闭自动寻源，再同步职位。'
+  });
+});
+
 test('source_schedule_blocked 按 reason 切换文案,透传 blockedUntil', () => {
   const view = Object.assign(new Error('source_schedule_blocked'), { reason: 'boss_view_quota_exhausted', blockedUntil: '2026-06-19T00:00:00Z' });
   const r1 = run(view);

@@ -121,6 +121,35 @@ test('TocAutomationService starts a one-off source run through AgentService and 
   });
 });
 
+test('TocAutomationService manual startJobSync requires auto-run to be paused', async () => {
+  let readinessCalls = 0;
+  await withAutomation(async ({ jobs, automation }) => {
+    let syncCalls = 0;
+    jobs.triggerSync = async () => {
+      syncCalls += 1;
+      return { ok: true, runId: 1 };
+    };
+
+    await assert.rejects(
+      automation.startJobSync({ bossAccountId: 1, manual: true }),
+      (error) => {
+        assert.equal(error.code, 'job_sync_requires_source_paused');
+        assert.equal(error.pauseState, 'running');
+        return true;
+      }
+    );
+    assert.equal(readinessCalls, 0, '未暂停时不得触达浏览器 readiness');
+    assert.equal(syncCalls, 0, '未暂停时不得创建职位同步任务');
+  }, {
+    browserReadiness: {
+      ensureReady: async () => {
+        readinessCalls += 1;
+        return { ok: true };
+      }
+    }
+  });
+});
+
 test('TocAutomationService manual startSourceOnce can run while auto-run is paused', async () => {
   await withAutomation(async ({ pool, jobs, automation, sourceCalls }) => {
     await pool.query("update boss_accounts set pause_state = 'paused', auth_state = 'active', risk_level = 'normal', view_mode = 'normal' where id = 1");

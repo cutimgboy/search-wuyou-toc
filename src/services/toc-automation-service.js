@@ -252,6 +252,17 @@ class TocAutomationService {
         blockedUntil: authBlock.blockedUntil || null
       };
     }
+    if (manual) {
+      const runtime = this.runtimeStateService?.getState
+        ? await this.runtimeStateService.getState({ bossAccountId: accountId })
+        : (await this.pool.query('select pause_state from boss_accounts where id = $1 limit 1', [accountId])).rows[0];
+      if (runtime?.pause_state !== 'paused') {
+        const error = new Error('job_sync_requires_source_paused');
+        error.code = 'job_sync_requires_source_paused';
+        error.pauseState = runtime?.pause_state || 'running';
+        throw error;
+      }
+    }
     await this.#ensureBrowserReady('job_sync', accountId);
     try {
       return await this.jobService.triggerSync({ hrAccountId: accountId, bossAccountId: accountId, allowPaused: manual });

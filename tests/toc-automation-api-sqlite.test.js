@@ -290,6 +290,38 @@ test('POST /api/toc/jobs/sync returns 409 when authBlock gate blocks job sync', 
   }
 });
 
+test('POST /api/toc/jobs/sync returns 409 while auto-run is enabled', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const app = createApp({
+    pool,
+    config: tocConfig(),
+    services: {
+      tocAutomation: {
+        async startJobSync() {
+          const error = new Error('job_sync_requires_source_paused');
+          error.code = 'job_sync_requires_source_paused';
+          error.pauseState = 'running';
+          throw error;
+        }
+      }
+    }
+  });
+
+  try {
+    const response = await request(app)
+      .post('/api/toc/jobs/sync')
+      .send({})
+      .expect(409);
+
+    assert.equal(response.body.error, 'job_sync_requires_source_paused');
+    assert.equal(response.body.pauseState, 'running');
+    assert.match(response.body.message, /关闭自动寻源/);
+  } finally {
+    await pool.end();
+  }
+});
+
 test('POST /api/toc/jobs/sync allows manual sync while auto-run is paused', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
@@ -334,9 +366,10 @@ test('POST /api/toc/jobs/sync allows manual sync while auto-run is paused', asyn
   }
 });
 
-test('POST /api/toc/jobs/sync starts a SQLite sync run without Postgres now()', async () => {
+test('POST /api/toc/jobs/sync starts a SQLite sync run without Postgres now() after auto-run is paused', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
+  await pool.query("update boss_accounts set pause_state = 'paused' where id = 1");
   const agent = new AgentService({ pool });
   const jobs = new JobService({ pool, agentService: agent });
   agent.jobService = jobs;

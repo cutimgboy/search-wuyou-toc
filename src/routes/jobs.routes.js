@@ -247,9 +247,21 @@ module.exports = function createJobsRouter(deps) {
   router.post('/sync', async (req, res, next) => {
     try {
       const bossAccountId = await resolveBossAccountForHr(req);
-      const result = services.tocAutomation?.startJobSync
-        ? await services.tocAutomation.startJobSync({ bossAccountId, manual: true })
-        : await services.jobs.triggerSync({ hrAccountId: req.user?.hr_account_id, bossAccountId, allowPaused: true });
+      let result;
+      if (services.tocAutomation?.startJobSync) {
+        result = await services.tocAutomation.startJobSync({ bossAccountId, manual: true });
+      } else {
+        const runtime = services.runtimeState?.getState
+          ? await services.runtimeState.getState({ bossAccountId })
+          : (await pool.query('select pause_state from boss_accounts where id = $1 limit 1', [bossAccountId])).rows[0];
+        if (runtime?.pause_state !== 'paused') {
+          const error = new Error('job_sync_requires_source_paused');
+          error.code = 'job_sync_requires_source_paused';
+          error.pauseState = runtime?.pause_state || 'running';
+          throw error;
+        }
+        result = await services.jobs.triggerSync({ hrAccountId: req.user?.hr_account_id, bossAccountId, allowPaused: true });
+      }
       res.json(result);
     } catch (error) {
       if (isBossLoginRequiredError(error)) {

@@ -818,11 +818,12 @@ test('GET /api/jobs/:bossEncryptJobId returns 404 when job detail is missing', a
   assert.equal(response.body.error, 'job_not_found');
 });
 
-test('POST /api/jobs/sync triggers job sync run payload', async () => {
+test('POST /api/jobs/sync triggers job sync run payload after auto-run is paused', async () => {
   let syncPayload = null;
 
   const app = createApp({
     services: {
+      runtimeState: { async getState() { return { pause_state: 'paused' }; } },
       dashboard: {
         async getSummary() {
           return { kpis: {}, queues: {}, health: {} };
@@ -862,6 +863,7 @@ test('POST /api/jobs/sync triggers job sync run payload', async () => {
 test('POST /api/jobs/sync returns 503 when automation daily limit is reached', async () => {
   const app = createApp({
     services: {
+      runtimeState: { async getState() { return { pause_state: 'paused' }; } },
       dashboard: {
         async getSummary() {
           return { kpis: {}, queues: {}, health: {} };

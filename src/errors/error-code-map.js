@@ -44,6 +44,14 @@ const ERROR_CODE_MAP = {
       holder: error.holder || null
     })
   },
+  job_sync_requires_source_paused: {
+    status: 409,
+    body: (error) => ({
+      error: 'job_sync_requires_source_paused',
+      pauseState: error.pauseState || 'running',
+      message: '请先在「今日战报」关闭自动寻源，再同步职位。'
+    })
+  },
   invalid_role: {
     status: 400,
     body: () => ({
