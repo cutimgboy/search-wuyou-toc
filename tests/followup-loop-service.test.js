@@ -3668,9 +3668,13 @@ test('FollowupLoopService completes when no unread threads visible', async () =>
   assert.equal(agentService.completions[0].payload.reason, 'no_unread_threads');
 
   const navCalls = bossCliRunner.calls.filter((c) => c.command === 'navigateTo');
-  assert.equal(navCalls.length, 1, 'empty completion must not force-reload the chat start page');
+  // followup 零候选也选过职位筛选:必须软导航离开清掉筛选残留(否则后续 drain 只见单岗未读),
+  // 但不得 force reload。
+  assert.equal(navCalls.length, 2, 'empty followup completion must park away to clear the job filter');
   assert.equal(navCalls[0].url, 'https://www.zhipin.com/web/chat/index');
   assert.notEqual(navCalls[0].force, true);
+  assert.equal(navCalls[1].url, 'https://www.zhipin.com/web/chat/recommend');
+  assert.notEqual(navCalls[1].force, true);
 });
 
 test('FollowupLoopService mode=rechat enters rechat phase when unread list is empty', async () => {
@@ -6688,4 +6692,59 @@ test('FollowupLoopService 暑假工硬规则本地回绝:不进 AI、不索简�
     item.metadata?.followupDecision?.source === 'reply_rule_local_hard_condition'
     && item.metadata?.followupDecision?.action === 'unfit'
   ));
+});
+
+test('FollowupLoopService parks away even with zero threads when a job filter was applied (followup/rechat)', async () => {
+  // followup/rechat 在 Phase 3 选了职位筛选;若零候选直接收尾不离开,残留筛选会让后续
+  // drain(不设 job filter、起手 skipIfMatches 不刷新)只看到单岗未读,漏其他岗位红点。
+  const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return { ok: true, threads: [] };
+  };
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService: createMockAgentService(),
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({ runId: 3005, jobKey: '面点师傅（B0038011）_8eca6cad' });
+
+  assert.equal(result.ok, true);
+  const navCalls = bossCliRunner.calls.filter((call) => call.command === 'navigateTo');
+  assert.equal(navCalls.length, 2, 'zero-candidate followup must still navigate away to clear the job filter');
+  assert.equal(navCalls[1].url, 'https://www.zhipin.com/web/chat/recommend');
+  assert.notEqual(navCalls[1].force, true);
+});
+
+test('inbox_drain 空跑(无未读)收尾原地免刷:既不导航也不 force reload', async () => {
+  const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return { ok: true, threads: [] };
+  };
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService: createMockAgentService(),
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 3006,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
+
+  assert.equal(result.ok, true);
+  const navCalls = bossCliRunner.calls.filter((call) => call.command === 'navigateTo');
+  // drain 不选职位筛选、空跑没点开会话 → 无残留,收尾零导航(与 followup 零候选必须离开相反)。
+  assert.equal(navCalls.length, 1, 'empty drain must park in place with zero extra navigation');
+  assert.notEqual(navCalls[0].force, true);
 });

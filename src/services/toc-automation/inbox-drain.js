@@ -79,18 +79,21 @@ class TocInboxDrainCoordinator {
   // 返回 { count, attempted }:attempted=false 仅当无 runId / runner 无 peek 能力(压根没读)——
   // 此时调用方不应据 count=0 兜底 drain(无浏览器可驱动)。runner 在但 5 次全抛错 → attempted=true、
   // count=0,这才是"读失败的假阴性",由 maybeDrainInbox 的周期 due 兜底起 drain 自门控确认。
-  async peekResidualBadge(runId) {
+  // quick=true:刚结束的 run 收尾没导航过(页面一直停在原地),badge 是 WS 活更新的,
+  // 干净读到 0 可信,不需要 5×800ms 等 hydrate(源自寻源循环候选人边界单读同款 probe 的
+  // 先例);只在读抛错时重试一次。收尾刷新过/不确定时保持老重试节奏。
+  async peekResidualBadge(runId, { quick = false } = {}) {
     if (!runId) return { count: 0, attempted: false };
     const runner = await this.#resolveRunnerForRun(runId);
     if (!runner?.peekChatUnreadCount) return { count: 0, attempted: false };
-    const maxAttempts = 5;
+    const maxAttempts = quick ? 2 : 5;
     let badge = 0;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 800));
       try {
         const peek = await runner.peekChatUnreadCount({ runId });
         badge = Number(peek?.count || 0);
-        if (badge > 0) break;
+        if (badge > 0 || quick) break;
       } catch (err) {
         console.warn(`[toc-automation] peek attempt ${attempt + 1} failed for run ${runId}: ${err.message}`);
       }

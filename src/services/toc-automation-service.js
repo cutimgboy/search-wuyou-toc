@@ -1480,7 +1480,10 @@ class TocAutomationService {
 
       // [step7-6b] 正常结束。jobDone:满额 / 跑空(没填满有界 batch=候选枯竭) / null 无限量岗一次跑完 / 出错。
       //   —— 与旧"非抢占完成即移交下一岗"语义一致,杜绝低优岗跑空饿死后续岗。
-      const { count: residualBadge, attempted: peekAttempted } = await this.inboxDrain.peekResidualBadge(started.runId);
+      const { count: residualBadge, attempted: peekAttempted } = await this.inboxDrain.peekResidualBadge(started.runId, {
+        // 收尾没刷新过页面的 run,badge 是活的,免 hydrate 重试等待。
+        quick: result?.stats?.finalPageRefreshed === false
+      });
       // 确定性选岗失败 → 标 terminalFailure,本 slot_run 内熔断不再重试(防 ~60s ticker 死循环)。
       const terminalFailure = result?.ok === false && isDeterministicJobFailureReason(result?.selectReason);
       // 岗位自定义时段:按窗口记账 —— 单窗跑空只把该窗标 exhausted(同窗不再派发),绝不吞掉
@@ -1706,7 +1709,9 @@ class TocAutomationService {
           });
 
           if (result?.reason !== 'inbox_preempted') {
-            const peek = await this.inboxDrain.peekResidualBadge(started.runId);
+            const peek = await this.inboxDrain.peekResidualBadge(started.runId, {
+              quick: result?.stats?.finalPageRefreshed === false
+            });
             residualBadge = peek.count;
             peekAttempted = peek.attempted;
             break;

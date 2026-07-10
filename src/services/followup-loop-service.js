@@ -5486,7 +5486,11 @@ class FollowupLoopService {
 
     try {
       const state = await runner.inspectChatThreadState({ runId });
-      if (state?.threadOpen === false) return;
+      // 只有 drain 允许「无活动会话则免停靠」:followup/rechat 选过职位筛选,即使零候选
+      // 没点开会话也必须导航离开 —— 残留筛选会让后续 drain(不设 job filter、起手
+      // skipIfMatches 不刷新)只看到单岗未读,漏其他岗位红点且无自愈点;导航离开后
+      // 下次进沟通页是全新加载,筛选自然清零。
+      if (state?.threadOpen === false && mode === 'inbox_drain') return;
     } catch (_) {
       // A chat-page probe failure is unsafe: park conservatively instead of leaving a
       // possibly active conversation that would auto-read future candidate replies.

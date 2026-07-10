@@ -880,7 +880,8 @@ class SourceLoopService {
           runId,
           effectiveTargetCount,
           stats,
-          quotaInfo: candidateResult
+          quotaInfo: candidateResult,
+          runner
         });
       }
       if (isAuthBlockedReason(candidateResult?.stopReason)) {
@@ -946,7 +947,8 @@ class SourceLoopService {
         achievedCount: stats.greeted,
         ...stats,
         reason: 'inbox_preempted',
-        unreadCount: inboxPreemptUnreadCount
+        unreadCount: inboxPreemptUnreadCount,
+        finalPageRefreshed: false
       };
 
       await this.#recordEvent(runId, {
@@ -974,6 +976,7 @@ class SourceLoopService {
         ...stats,
         reason: 'max_runtime_exceeded',
         maxRunMs: this.maxRunMs,
+        finalPageRefreshed: false,
         ...(screenshotPath ? { screenshotPath } : {})
       };
 
@@ -1022,10 +1025,19 @@ class SourceLoopService {
     }
 
     // Phase 4: Complete run
+    // 批次打满 → 日目标未清,下一 tick 大概率回本岗位续跑,且起手 navigateTo 因 skipIfMatches
+    // 短路不会重新加载 —— 此时收尾整页刷新换新鲜推荐池是唯一的列表更新点(不刷的话
+    // 下一段重走旧列表,既慢又可能把连跳烧到熔断误判推荐池枯竭)。其余收尾路径
+    // (preempt/跑空/配额墙/手动停)后面没人立刻回这份列表,不刷。finalPageRefreshed
+    // 透传给 dispatcher 的 peekResidualBadge:没导航过的页面 badge 是活的,peek 免重试等待。
+    const batchFilled = Number.isFinite(effectiveTargetCount)
+      && effectiveTargetCount > 0
+      && stats.greeted >= effectiveTargetCount;
     const summary = {
       targetCount: effectiveTargetCount,
       achievedCount: stats.greeted,
-      ...stats
+      ...stats,
+      finalPageRefreshed: batchFilled
     };
 
     if (stats.greeted < effectiveTargetCount) {
@@ -1058,12 +1070,45 @@ class SourceLoopService {
       payload: summary
     });
 
+    if (batchFilled) {
+      await this.#refreshRecommendAfterBatchFilled({ runId, runner, jobContext });
+    }
+
     await this.agentService.completeRun({
       runId,
       payload: summary
     });
 
     return { ok: true, stats: summary };
+  }
+
+  // 只有「批次打满、同岗下一 tick 续跑」才整页刷新:续跑起手因 skipIfMatches 短路会
+  // 直接复用本页,这次刷新是下一段拿到新鲜推荐池的唯一机会。失败只记警告不改 run 结果。
+  async #refreshRecommendAfterBatchFilled({ runId, runner, jobContext }) {
+    try {
+      await runner.navigateTo({
+        runId,
+        url: buildRecommendInitialUrl(jobContext?.bossEncryptJobId || null),
+        force: true
+      });
+      // 收尾 hard reload 正是"客户端下载"每日推广层的高发触发点,且弹出有 1-2s 延迟;
+      // 不清掉它会一直糊在用户屏幕上直到下个 run 的 after_bind。best-effort:关不掉只记
+      // 事件。等待 gate 在 humanizeJitterEnabled 上:candidateDelay=0 的单测不跑真实 sleep。
+      if (typeof runner?.dismissBlockingOverlays === 'function') {
+        if (this.humanizeJitterEnabled) {
+          await this.sleep(2_000);
+        }
+        await this.#dismissBlockingOverlays({ runId, runner, phase: 'after_batch_filled_refresh' });
+      }
+    } catch (error) {
+      await this.#recordEvent(runId, {
+        eventId: `source-loop-refresh-warn:${runId}`,
+        eventType: 'source_loop_warning',
+        stage: 'source_loop',
+        message: `batch-filled recommend refresh failed: ${error.message}`,
+        payload: { error: error.message }
+      });
+    }
   }
 
   async #tryLoadMoreRecommendCandidates({
@@ -2585,7 +2630,7 @@ class SourceLoopService {
     return { confirmed: false, evidence: null, resultText: '' };
   }
 
-  async #handleQuotaExhausted({ runId, effectiveTargetCount, stats, quotaInfo }) {
+  async #handleQuotaExhausted({ runId, effectiveTargetCount, stats, quotaInfo, runner = null }) {
     const hrAccountId = typeof this.agentService._resolveHrAccountIdFromRun === 'function'
       ? await this.agentService._resolveHrAccountIdFromRun(runId)
       : null;
@@ -2606,7 +2651,8 @@ class SourceLoopService {
       reason,
       quotaMessage: quotaInfo?.quotaMessage || quotaMessageForReason(reason),
       blockedUntil,
-      hrAccountId
+      hrAccountId,
+      finalPageRefreshed: false
     };
 
     if (typeof this.agentService.pauseSourceSchedulesForDay === 'function') {
@@ -2628,6 +2674,19 @@ class SourceLoopService {
       message: `source blocked: ${summary.quotaMessage}`,
       payload: summary
     });
+
+    // 配额墙常在打招呼/详情弹窗内被检出,而寻源随即停排到次日 —— 不就地关掉
+    // 弹层它会挂在用户屏幕上一整天。纯 best-effort,不导航不改 run 结果。
+    if (runner) {
+      if (typeof runner.closeRecommendPopup === 'function') {
+        try { await runner.closeRecommendPopup({ runId }); } catch (_) { /* best-effort */ }
+      }
+      if (typeof runner.dismissBlockingOverlays === 'function') {
+        try {
+          await this.#dismissBlockingOverlays({ runId, runner, phase: 'after_quota_blocked' });
+        } catch (_) { /* best-effort */ }
+      }
+    }
 
     const stopFn = this.agentService.stopRun || this.agentService.failRun;
     await stopFn.call(this.agentService, {

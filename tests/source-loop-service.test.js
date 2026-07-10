@@ -594,6 +594,13 @@ test('SourceLoopService v3.3:候选人边界 probe 红点 >0 → break + reason=
   assert.equal(result.reason, 'inbox_preempted', '红点 > 0 应触发抢占退出');
   assert.equal(result.stats.greeted, 1, '抢占前已打过 1 个,greeted=1');
   assert.equal(result.stats.unreadCount, 42, '抢占时 badge 计数透传给 dispatcher');
+  // 抢占收尾直接让位给 drain,不刷新推荐页;flag 透传让 dispatcher 的 peek 走 quick 模式。
+  assert.equal(result.stats.finalPageRefreshed, false, '抢占收尾不刷新推荐页');
+  assert.equal(
+    bossCliRunner.calls.some((c) => c.command === 'navigateTo' && c.force === true),
+    false,
+    '抢占退出全程不应出现 force reload'
+  );
   // probe 至少被调 1 次(第 1 个候选完成后)
   assert.ok(peekCalled >= 1, 'source loop 必须 probe peekChatUnreadCount');
   // 必须 emit source_loop_inbox_preempted 事件供运营定位
@@ -836,6 +843,11 @@ test('SourceLoopService stops current run and pauses same-day source schedules w
   const blockedEvent = agentService.events.find((event) => event.eventType === 'source_loop_blocked');
   assert.ok(blockedEvent);
   assert.match(blockedEvent.message, /权益/);
+  // 配额墙在打招呼弹窗内被检出,寻源随即停排到次日:必须就地关弹层,否则挂屏一整天;
+  // 但不得导航/整页刷新(后面没人用这份列表)。
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'closeRecommendPopup'), true, 'quota stop must close the greet popup in place');
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'navigateTo' && c.force === true), false, 'quota stop must not force-reload the page');
+  assert.equal(result.stats.finalPageRefreshed, false);
 });
 
 test('SourceLoopService stops with boss_view_quota_exhausted reason when the detail-open paywall blocks the popup', async () => {
@@ -1718,7 +1730,8 @@ test('SourceLoopService closes after a short humanized post-greet dwell without 
   assert.ok(greetIndex >= 0, 'must click greet');
   assert.ok(closeIndex > greetIndex, 'must close popup after greet');
   // 200 = greet 后拟人短驻留；完成后不再 force reload，也不再为该 reload 等待 2 秒。
-  assert.deepStrictEqual(sleepCalls, [200]);
+  // 200 = 打完招呼后的短停顿;2000 = 批次打满收尾刷新后等推广层弹出再清(仅 refresh 路径有)。
+  assert.deepStrictEqual(sleepCalls, [200, 2000]);
 });
 
 test('SourceLoopService stores list-card profile and removes recommendation garbage from captured resume', async () => {
@@ -3066,4 +3079,39 @@ test('SourceLoopService marks state-recheck detail-closed confirmation as low co
   assert.ok(greetAction);
   assert.equal(greetAction.payload.confidence, 'low');
   assert.equal(greetAction.payload.evidence, 'state_recheck_detail_closed');
+});
+
+test('SourceLoopService refreshes the recommend page only when the batch is filled', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-batch-filled', name: '批次打满' }])
+  });
+  const agentService = createMockAgentService();
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([
+      { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+    ]),
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 994, jobKey: '测试岗位_batch_filled' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.greeted, 1);
+  // 批次打满 → 下一 tick 同岗续跑,起手 skipIfMatches 短路不会重新加载 —— 收尾刷新是
+  // 下一段拿到新鲜推荐池的唯一机会;flag 同步透传给 dispatcher。
+  assert.equal(result.stats.finalPageRefreshed, true, 'filled batch must refresh the recommend page at completion');
+  const forceNavIndexes = bossCliRunner.calls
+    .map((call, index) => (call.command === 'navigateTo' && call.force === true ? index : -1))
+    .filter((index) => index >= 0);
+  assert.ok(forceNavIndexes.length >= 1, 'filled batch completion must force-reload the recommend page');
+  const dismissIndexes = bossCliRunner.calls
+    .map((call, index) => (call.command === 'dismissBlockingOverlays' ? index : -1))
+    .filter((index) => index >= 0);
+  // 收尾 force 复位(hard reload,下载弹层高发触发点)后必须补一次清理,
+  // 否则弹窗糊在屏幕上直到下个 run 的 after_bind。
+  assert.ok(dismissIndexes.at(-1) > forceNavIndexes.at(-1), 'reset reload must be followed by an overlay sweep');
 });
