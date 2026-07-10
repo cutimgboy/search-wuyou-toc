@@ -710,6 +710,16 @@ test('TOC plan per-job allocation is capped by the chosen daily limit', () => {
 
   assert.ok(planSection.includes('plan_allocation_exceeds_limit'));
   assert.ok(planSection.includes('slotJobs.reduce'));
+  assert.doesNotMatch(planSection, /totalAllocation < limit/, 'daily limit is a ceiling, not an allocation target');
+});
+
+test('TOC plan allocation total excludes saved allocations for hidden non-open jobs', () => {
+  const page = fs.readFileSync(path.resolve(__dirname, '..', 'public/toc-app/pages/plan.html'), 'utf8');
+  const renderSection = page.slice(page.indexOf('function renderJobAllocList'), page.indexOf('// 折叠/展开'));
+
+  assert.match(renderSection, /activeJobIds/);
+  assert.match(renderSection, /activeJobIds\.has\(Number\(jid\)\)/);
+  assert.doesNotMatch(renderSection, /quotaSource === 'boss'/, 'official quota must not auto-fill visible job allocations');
 });
 
 test('TOC plan per-job allocation uses manual numeric inputs with over-limit validation', () => {

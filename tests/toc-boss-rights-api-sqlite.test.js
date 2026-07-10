@@ -125,7 +125,7 @@ test('POST /api/toc/boss-rights/sync stores BOSS official chat total and serves 
   }
 });
 
-test('POST /api/toc/boss-rights/sync updates existing plan daily limit and allocations from official rights', async () => {
+test('POST /api/toc/boss-rights/sync updates the daily ceiling without inflating job allocations', async () => {
   const { app, pool, client, plan } = await createRightsApp();
   try {
     await seedGreetingPlan(pool, plan, { dailyLimit: 30, allocations: [20, 10] });
@@ -137,14 +137,14 @@ test('POST /api/toc/boss-rights/sync updates existing plan daily limit and alloc
     assert.equal(first.body.cached, false);
     assert.equal(first.body.planSync.synced, true);
     assert.equal(first.body.planSync.dailyLimit, 50);
-    assert.equal(first.body.planSync.allocationTotal, 50);
+    assert.equal(first.body.planSync.allocationTotal, 30);
     assert.equal(client.calls, 1);
 
     let loaded = await plan.getPlanByBossAccountId(1);
     let slot = loaded.slots.find((item) => item.slot_type === 'greeting');
     assert.equal(slot.metadata.dailyLimit, 50);
     assert.equal(slot.metadata.dailyLimitSource, 'boss');
-    assert.deepEqual(slot.jobs.map((job) => Number(job.allocation)), [33, 17]);
+    assert.deepEqual(slot.jobs.map((job) => Number(job.allocation)), [20, 10]);
 
     await plan.upsertSlot({
       planId: loaded.id,
@@ -162,16 +162,88 @@ test('POST /api/toc/boss-rights/sync updates existing plan daily limit and alloc
       .send({ maxAgeHours: 24 })
       .expect(200);
     assert.equal(second.body.cached, true);
-    assert.equal(second.body.planSync.synced, true, 'cache hit must still apply official rights to the plan');
+    assert.equal(second.body.planSync.synced, true, 'cache hit must still apply the official ceiling to the plan');
     assert.equal(second.body.planSync.dailyLimit, 50);
+    assert.equal(second.body.planSync.allocationTotal, 30);
     assert.equal(client.calls, 1, 'fresh cache should sync the plan without hitting BOSS again');
 
-    // 缓存命中也同步计划:官方权益是每日上限真源,手动改回的额度会被官方快照纠正。
+    // 缓存命中只纠正官方上限与来源,不得把用户分配的 10 + 20 强行补成 50。
     loaded = await plan.getPlanByBossAccountId(1);
     slot = loaded.slots.find((item) => item.slot_type === 'greeting');
     assert.equal(slot.metadata.dailyLimit, 50, 'cache hit must restore official daily limit');
     assert.equal(slot.metadata.dailyLimitSource, 'boss');
-    assert.deepEqual(slot.jobs.map((job) => Number(job.allocation)), [17, 33]);
+    assert.deepEqual(slot.jobs.map((job) => Number(job.allocation)), [10, 20]);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('official daily ceiling preserves an already under-cap allocation total', async () => {
+  const { app, pool, plan } = await createRightsApp();
+  try {
+    await seedGreetingPlan(pool, plan, { dailyLimit: 50, allocations: [18] });
+
+    const response = await request(app)
+      .post('/api/toc/boss-rights/sync')
+      .send({ maxAgeHours: 24 })
+      .expect(200);
+
+    assert.equal(response.body.planSync.synced, false);
+    assert.equal(response.body.planSync.reason, 'unchanged');
+    assert.equal(response.body.planSync.dailyLimit, 50);
+    assert.equal(response.body.planSync.allocationTotal, 18);
+
+    const loaded = await plan.getPlanByBossAccountId(1);
+    const slot = loaded.slots.find((item) => item.slot_type === 'greeting');
+    assert.deepEqual(slot.jobs.map((job) => Number(job.allocation)), [18]);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('official daily ceiling shrinks allocations that exceed it', async () => {
+  const { app, pool, plan } = await createRightsApp({ chatTotal: 20 });
+  try {
+    await seedGreetingPlan(pool, plan, { dailyLimit: 50, allocations: [30, 20] });
+
+    const response = await request(app)
+      .post('/api/toc/boss-rights/sync')
+      .send({ maxAgeHours: 24 })
+      .expect(200);
+
+    assert.equal(response.body.planSync.synced, true);
+    assert.equal(response.body.planSync.dailyLimit, 20);
+    assert.equal(response.body.planSync.allocationTotal, 20);
+
+    const loaded = await plan.getPlanByBossAccountId(1);
+    const slot = loaded.slots.find((item) => item.slot_type === 'greeting');
+    assert.equal(slot.metadata.dailyLimit, 20);
+    assert.deepEqual(slot.jobs.map((job) => Number(job.allocation)), [12, 8]);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('official daily ceiling ignores allocations belonging to non-open jobs', async () => {
+  const { app, pool, plan } = await createRightsApp({ chatTotal: 30 });
+  try {
+    await seedGreetingPlan(pool, plan, { dailyLimit: 50, allocations: [18, 32] });
+    let loaded = await plan.getPlanByBossAccountId(1);
+    let slot = loaded.slots.find((item) => item.slot_type === 'greeting');
+    await pool.query("update jobs set status = 'closed' where id = $1", [slot.jobs[1].job_id]);
+
+    const response = await request(app)
+      .post('/api/toc/boss-rights/sync')
+      .send({ maxAgeHours: 24 })
+      .expect(200);
+
+    assert.equal(response.body.planSync.synced, true);
+    assert.equal(response.body.planSync.dailyLimit, 30);
+    assert.equal(response.body.planSync.allocationTotal, 18);
+
+    loaded = await plan.getPlanByBossAccountId(1);
+    slot = loaded.slots.find((item) => item.slot_type === 'greeting');
+    assert.deepEqual(slot.jobs.map((job) => Number(job.allocation)), [18, 32]);
   } finally {
     await pool.end();
   }

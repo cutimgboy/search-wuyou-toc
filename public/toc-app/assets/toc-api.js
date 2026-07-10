@@ -6245,15 +6245,8 @@
     if (!slotJobs.length) {
       throw new Error('plan_jobs_required');
     }
-    let totalAllocation = slotJobs.reduce((sum, job) => sum + Number(job.allocation || 0), 0);
-    // BOSS 官方总量锁定时,未分配余额默认给优先级第一的岗位,确保保存后的实际寻源目标等于官方总量。
-    if ($('#limitSlider')?.dataset.quotaSource === 'boss' && totalAllocation < limit && slotJobs.length) {
-      const receiver = slotJobs.find((job) => job.metadata?.greetPlan?.mode !== 'custom');
-      if (receiver) {
-        receiver.allocation = Number(receiver.allocation || 0) + (limit - totalAllocation);
-        totalAllocation = limit;
-      }
-    }
+    const totalAllocation = slotJobs.reduce((sum, job) => sum + Number(job.allocation || 0), 0);
+    // 每日总量是上限而非必须分满的目标；保存用户实际岗位分配，仅在超过上限时拒绝。
     if (totalAllocation > limit) {
       throw new Error('plan_allocation_exceeds_limit');
     }

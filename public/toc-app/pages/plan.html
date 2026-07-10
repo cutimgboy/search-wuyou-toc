@@ -1195,6 +1195,8 @@
         const footer = jaFooter;
         const summary = jaSummary;
         if (!jobs || !jobs.length) {
+          jobAllocations = {};
+          jobGreetPlans = {};
           list.innerHTML = '<div class="ja-empty">暂无可分配岗位，请先在职位页面同步 BOSS 职位</div>';
           if (footer) footer.hidden = true;
           if (summary) summary.textContent = '无岗位';
@@ -1202,7 +1204,10 @@
         }
         // 寻源只针对 BOSS「开放中」职位:待开放/审核未通过/已关闭都不进分配清单(与后端选岗闸门一致)。
         const activeJobs = jobs.filter((j) => j.id && ['open', 'online', 'active'].includes(String(j.status || 'open').trim().toLowerCase()));
+        const activeJobIds = new Set(activeJobs.map((job) => Number(job.id)));
         if (!activeJobs.length) {
+          jobAllocations = {};
+          jobGreetPlans = {};
           list.innerHTML = '<div class="ja-empty">没有开放中的职位,请先在 BOSS 上开放职位</div>';
           if (footer) footer.hidden = true;
           if (summary) summary.textContent = '无开放中岗位';
@@ -1222,8 +1227,9 @@
           .map((item) => item.job);
         const allocs = {};
         if (savedAllocs && Object.keys(savedAllocs).length > 0) {
-          // 用已保存的 allocation；如历史数据合计超过当前上限，保留原值并提示用户手动调整。
+          // 只回填当前开放岗位。计划中已关闭/待开放/审核失败岗位不会渲染，也不能混入分配总计。
           for (const [jid, a] of Object.entries(savedAllocs)) {
+            if (!activeJobIds.has(Number(jid))) continue;
             allocs[jid] = normalizeAllocationValue(a);
           }
         } else {
@@ -1244,13 +1250,7 @@
           jobGreetPlans[j.id] = plan;
           if (plan.mode === 'custom') allocs[j.id] = gpSlotSum(plan.slots);
         });
-        // BOSS 官方总量锁定时,岗位分配默认填满官方总量;未分配余额给最高优先级的系统时段岗位。
-        if (slider.dataset.quotaSource === 'boss') {
-          const total = Object.values(allocs).reduce((s, v) => s + (Number(v) || 0), 0);
-          const receiver = orderedJobs.find((j) => (jobGreetPlans[j.id] || { mode: 'system' }).mode !== 'custom');
-          if (receiver && total < cap) allocs[receiver.id] = (Number(allocs[receiver.id]) || 0) + (cap - total);
-        }
-
+        // BOSS 官方总量只是上限；保留用户实际分配，不自动把未分配余额补给某个岗位。
         jobAllocations = allocs;
         jobOrder = orderedJobs.map((j) => Number(j.id));
 

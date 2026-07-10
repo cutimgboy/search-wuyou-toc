@@ -257,18 +257,21 @@ class PlanService {
     const slotJobs = (slot.jobs || [])
       .slice()
       .sort((a, b) => Number(a.position || 0) - Number(b.position || 0) || Number(a.id || 0) - Number(b.id || 0));
+    const openSlotJobs = slotJobs.filter((job) => (
+      ['open', 'online', 'active'].includes(String(job.job_status || '').trim().toLowerCase())
+    ));
     const previousMetadata = slot.metadata && typeof slot.metadata === 'object' && !Array.isArray(slot.metadata) ? slot.metadata : {};
     const previousDailyLimit = Number(previousMetadata.dailyLimit) > 0 ? Number(previousMetadata.dailyLimit) : null;
 
-    // 幂等闸:官方额度与现有额度一致且分配和已对齐时,不重跑 redistribute——
-    // splitIntegerByWeight 的「保底 1 + 余数按权重」不是恒等变换,同参数重跑会磨平
-    // 岗位配比(如 49/1 一轮变 48/2,反复同步持续漂移),且本方法在每次真抓取快照后
-    // 都会被调用。来源标记不同(plan→boss)时只补一笔 metadata,分配一行不动。
-    const currentAllocationTotal = slotJobs.reduce(
+    // 官方每日总量是 ceiling，不是岗位目标：
+    // - 当前分配 <= ceiling 时只同步 metadata，保留用户实际分配；
+    // - 当前分配 > ceiling 时才按原权重收缩，避免执行越过官方权益。
+    // 同一 ceiling 下保持幂等；来源标记不同(plan→boss)时只补 metadata，分配一行不动。
+    const currentAllocationTotal = openSlotJobs.reduce(
       (sum, job) => sum + Math.max(0, Math.floor(Number(job.allocation) || 0)),
       0
     );
-    if (previousDailyLimit === limit && currentAllocationTotal === limit) {
+    if (previousDailyLimit === limit && currentAllocationTotal <= limit) {
       if (previousMetadata.dailyLimitSource !== source) {
         await this.pool.query(
           `update plan_slots
@@ -290,7 +293,9 @@ class PlanService {
       };
     }
 
-    const allocations = redistributePlanJobAllocations(slotJobs, limit);
+    const allocations = currentAllocationTotal > limit
+      ? redistributePlanJobAllocations(openSlotJobs, limit)
+      : null;
     const metadata = {
       ...previousMetadata,
       dailyLimit: limit,
@@ -306,15 +311,17 @@ class PlanService {
           where id = $1`,
         [slot.id, metadata]
       );
-      for (const job of slotJobs) {
-        const nextAllocation = allocations.get(Number(job.id)) || 0;
-        await this.pool.query(
-          `update plan_slot_jobs
-              set allocation = $2,
-                  metadata = $3
-            where id = $1`,
-          [job.id, nextAllocation, metadataForSyncedAllocation(job.metadata, nextAllocation)]
-        );
+      if (allocations) {
+        for (const job of openSlotJobs) {
+          const nextAllocation = allocations.get(Number(job.id)) || 0;
+          await this.pool.query(
+            `update plan_slot_jobs
+                set allocation = $2,
+                    metadata = $3
+              where id = $1`,
+            [job.id, nextAllocation, metadataForSyncedAllocation(job.metadata, nextAllocation)]
+          );
+        }
       }
       await this.pool.query('COMMIT');
     } catch (error) {
@@ -329,7 +336,9 @@ class PlanService {
       slotId: Number(slot.id),
       previousDailyLimit,
       dailyLimit: limit,
-      allocationTotal: [...allocations.values()].reduce((sum, n) => sum + n, 0)
+      allocationTotal: allocations
+        ? [...allocations.values()].reduce((sum, n) => sum + n, 0)
+        : currentAllocationTotal
     };
   }
 
@@ -505,7 +514,7 @@ class PlanService {
     // 前端不再自行 join /api/jobs);left join 兜底岗位行缺失时不丢 slot job。
     const jobs = await this.pool.query(
       `select psj.id, psj.slot_id, psj.job_id, psj.allocation, psj.position, psj.metadata,
-              j.job_name as job_name
+              j.job_name as job_name, j.status as job_status
          from plan_slot_jobs psj
          left join jobs j on j.id = psj.job_id
         where psj.slot_id in (${placeholders})
