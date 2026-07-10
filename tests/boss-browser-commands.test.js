@@ -52,7 +52,8 @@ const { buildRecommendPopupCloseTargetExpression } = require('../src/services/bo
 const {
   buildRecommendStateExpression,
   buildRecommendGreetTargetExpression,
-  buildRecommendGreetResultExpression
+  buildRecommendGreetResultExpression,
+  closeRecommendFilterPanelBestEffort
 } = require('../src/services/boss-commands-recommend');
 const { checkResumeDetailOpen } = require('../src/services/boss-commands-resume');
 
@@ -753,6 +754,75 @@ test('applyRecommendFilters throws and closes panel when confirm click is not ve
   assert.match(domClickExpression, /clientX/);
   assert.match(domClickExpression, /screenX/);
   assert.doesNotMatch(domClickExpression, /confirm\.click\(\)/);
+});
+
+test('closeRecommendFilterPanelBestEffort polls through a slow close transition without toggling again', async () => {
+  const clicks = [];
+  const panelStates = [
+    { ok: true, expanded: true, ready: true, panelVisible: true, labelExpanded: true },
+    { ok: true, expanded: true, ready: false, panelVisible: true, labelExpanded: false },
+    { ok: true, expanded: true, ready: false, panelVisible: true, labelExpanded: false },
+    { ok: true, expanded: false, ready: false, panelVisible: false, labelExpanded: false }
+  ];
+  const cdpClient = {
+    evaluate: async ({ expression }) => {
+      const payload = expression.includes('recommend_filter_panel_close_probe_error')
+        ? { ok: true, x: 88, y: 44 }
+        : panelStates.shift();
+      return { type: 'string', value: JSON.stringify(payload) };
+    },
+    dispatchMouseClick: async (payload) => {
+      clicks.push(payload);
+    }
+  };
+
+  const result = await withImmediateTimers(() => closeRecommendFilterPanelBestEffort({
+    cdpClient,
+    targetId: 'target-1'
+  }));
+
+  assert.equal(result.ok, true);
+  assert.equal(result.verifiedClosed, true);
+  assert.equal(result.retryUsed, false);
+  assert.deepEqual(clicks, [
+    { targetId: 'target-1', urlPrefix: undefined, x: 88, y: 44 }
+  ]);
+});
+
+test('closeRecommendFilterPanelBestEffort retries once after a verified stable-open no-op', async () => {
+  const clicks = [];
+  const stableOpen = { ok: true, expanded: true, ready: true, panelVisible: true, labelExpanded: true };
+  const panelStates = [
+    stableOpen,
+    stableOpen,
+    stableOpen,
+    stableOpen,
+    { ok: true, expanded: false, ready: false, panelVisible: false, labelExpanded: false }
+  ];
+  const cdpClient = {
+    evaluate: async ({ expression }) => {
+      const payload = expression.includes('recommend_filter_panel_close_probe_error')
+        ? { ok: true, x: 88, y: 44 }
+        : panelStates.shift();
+      return { type: 'string', value: JSON.stringify(payload) };
+    },
+    dispatchMouseClick: async (payload) => {
+      clicks.push(payload);
+    }
+  };
+
+  const result = await withImmediateTimers(() => closeRecommendFilterPanelBestEffort({
+    cdpClient,
+    targetId: 'target-1'
+  }));
+
+  assert.equal(result.ok, true);
+  assert.equal(result.verifiedClosed, true);
+  assert.equal(result.retryUsed, true);
+  assert.deepEqual(clicks, [
+    { targetId: 'target-1', urlPrefix: undefined, x: 88, y: 44 },
+    { targetId: 'target-1', urlPrefix: undefined, x: 88, y: 44 }
+  ]);
 });
 
 test('clickRecommendCard recomputes card coordinates after scroll settle before clicking', async () => {

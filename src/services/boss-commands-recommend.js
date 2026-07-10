@@ -2319,6 +2319,16 @@ async function waitForRecommendFilterPanelReady({ cdpClient, targetId, urlPrefix
   return panelState;
 }
 
+async function waitForRecommendFilterPanelClosed({ cdpClient, targetId, urlPrefix } = {}) {
+  let panelState = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await randomDelay(attempt === 0 ? 300 : 250, attempt === 0 ? 500 : 450);
+    panelState = await inspectRecommendFilterPanelState({ cdpClient, targetId, urlPrefix });
+    if (panelState?.ok && !panelState.expanded) break;
+  }
+  return panelState;
+}
+
 async function inspectRecommendFilterPanelState({ cdpClient, targetId, urlPrefix } = {}) {
   return evaluateJson({
     cdpClient,
@@ -2402,10 +2412,27 @@ async function closeRecommendFilterPanelBestEffort({ cdpClient, targetId, urlPre
   if (closePoint?.ok && Number.isFinite(closePoint.x) && Number.isFinite(closePoint.y)) {
     try {
       await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: closePoint.x, y: closePoint.y });
-      await randomDelay(300, 500);
-      const closedState = await inspectRecommendFilterPanelState({ cdpClient, targetId, urlPrefix });
+      let closedState = await waitForRecommendFilterPanelClosed({ cdpClient, targetId, urlPrefix });
+      let retryUsed = false;
+
+      // Retry only when all live signals still describe a stable, fully-open
+      // panel. If the expand class already dropped while the panel remains
+      // visible, it is in a close transition: keep the first result and never
+      // risk toggling it open again.
+      if (
+        closedState?.ok
+        && closedState.expanded
+        && closedState.panelVisible
+        && closedState.labelExpanded
+        && closedState.ready
+      ) {
+        retryUsed = true;
+        await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: closePoint.x, y: closePoint.y });
+        closedState = await waitForRecommendFilterPanelClosed({ cdpClient, targetId, urlPrefix });
+      }
+
       const verifiedClosed = !!(closedState?.ok && !closedState.expanded);
-      return { ok: verifiedClosed, clicked: true, verifiedClosed };
+      return { ok: verifiedClosed, clicked: true, retryUsed, verifiedClosed };
     } catch (_) {
       return { ok: false };
     }
