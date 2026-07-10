@@ -332,12 +332,20 @@ test('SourceLoopService dismisses safe BOSS overlays again after recommend navig
 
   const commands = bossCliRunner.calls.map((call) => call.command);
   const navigateIndex = commands.indexOf('navigateTo');
+  const lastForceNavigateIndex = bossCliRunner.calls
+    .map((call, index) => (call.command === 'navigateTo' && call.force === true ? index : -1))
+    .filter((index) => index >= 0)
+    .at(-1);
   const dismissIndexes = commands
     .map((command, index) => command === 'dismissBlockingOverlays' ? index : -1)
     .filter((index) => index >= 0);
-  assert.equal(dismissIndexes.length, 2);
+  assert.equal(dismissIndexes.length, 3);
   assert.ok(dismissIndexes[0] < navigateIndex, 'startup cleanup runs before navigation');
   assert.ok(dismissIndexes[1] > navigateIndex, 'navigation-triggered popup is cleaned after navigation');
+  // 收尾 force 复位(hard reload,下载弹层高发触发点)后必须补一次清理,
+  // 否则弹窗糊在屏幕上直到下个 run 的 after_bind。
+  assert.ok(typeof lastForceNavigateIndex === 'number' && lastForceNavigateIndex >= 0, 'run must force-reset recommend page at completion');
+  assert.ok(dismissIndexes[2] > lastForceNavigateIndex, 'completion reset reload is cleaned after the final navigation');
   assert.ok(agentService.events.some((event) => (
     event.eventType === 'boss_overlay_dismissed'
     && event.payload.phase === 'after_recommend_navigation'
@@ -1676,7 +1684,9 @@ test('SourceLoopService closes after a short humanized post-greet dwell without 
   const closeIndex = bossCliRunner.calls.findIndex((c) => c.command === 'closeRecommendPopup');
   assert.ok(greetIndex >= 0, 'must click greet');
   assert.ok(closeIndex > greetIndex, 'must close popup after greet');
-  assert.deepStrictEqual(sleepCalls, [200]);
+  // 200 = greet 后拟人短驻留;2000 = 收尾复位后等下载弹层延时弹出再清
+  // (candidateDelay≥2000 → humanizeJitterEnabled=true → 收尾等待启用)。
+  assert.deepStrictEqual(sleepCalls, [200, 2000]);
 });
 
 test('SourceLoopService stores list-card profile and removes recommendation garbage from captured resume', async () => {

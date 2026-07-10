@@ -1065,6 +1065,18 @@ class SourceLoopService {
         url: buildRecommendInitialUrl(jobContext?.bossEncryptJobId || null),
         force: true
       });
+      // 收尾 hard reload 正是"客户端下载"每日推广层的高发触发点,且弹出有 1-2s
+      // 延迟;不清掉它会一直糊在用户屏幕上直到下个 run 的 after_bind(可能隔数小时,
+      // 真机实锤:曹君/王超页面挂着下载弹窗时寻源并没有在跑)。run 已完成,这里是
+      // 纯 best-effort:关不掉只记事件(#dismissBlockingOverlays 内部已记),绝不
+      // 改变 run 结果。等待 gate 在 humanizeJitterEnabled 上,与疲劳休息同款约定:
+      // candidateDelay=0 的单测不跑真实 sleep,生产(config 默认 true)照等。
+      if (typeof runner?.dismissBlockingOverlays === 'function') {
+        if (this.humanizeJitterEnabled) {
+          await this.sleep(2_000);
+        }
+        await this.#dismissBlockingOverlays({ runId, runner, phase: 'after_completion_reset' });
+      }
     } catch (error) {
       await this.#recordEvent(runId, {
         eventId: `source-loop-reset-warn:${runId}`,
