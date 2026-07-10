@@ -141,8 +141,17 @@ function buildRecommendPagerTargetExpression({ direction }) {
       return JSON.stringify({ ok: false, reason: 'boss_recommend_frame_unavailable' });
     }
 
-    const detailWrap = recDoc.querySelector('.resume-detail-wrap');
-    if (!detailWrap) {
+    // A residual detail shell plus a page/similar-candidate pager is not an
+    // actionable detail. Reuse the same strong detail predicate as state reads
+    // before returning any click coordinates.
+    const detailState = JSON.parse(${buildRecommendStateExpression()});
+    if (!detailState?.ok) {
+      return JSON.stringify({
+        ok: false,
+        reason: detailState?.reason || 'boss_recommend_state_unavailable'
+      });
+    }
+    if (!detailState.detailOpen) {
       return JSON.stringify({ ok: false, reason: 'boss_recommend_detail_not_open' });
     }
 
@@ -194,12 +203,13 @@ function buildRecommendStateExpression() {
     const prevPager = recDoc.querySelector('.turn-btn.prev');
     const detailFrame = detailWrap?.querySelector('iframe[src*="/web/frame/c-resume/"]');
     const detailAction = findDetailActionText();
+    // Page-level .turn-btn controls also appear in similar-candidate carousels that can
+    // survive after the real detail closes. Only detail-owned content proves the
+    // detail is still open; pagers remain diagnostic fields below.
     const detailOpen = Boolean(
       detailWrap
       && (
         isVisible(recDoc, detailFrame)
-        || isVisible(recDoc, nextPager)
-        || isVisible(recDoc, prevPager)
         || detailAction
       )
     );

@@ -1097,8 +1097,6 @@ async function checkResumeDetailOpen({ cdpClient, targetId, urlPrefix }) {
           if (!detailWrap) return JSON.stringify({ open: false });
 
           const detailFrame = detailWrap.querySelector('iframe[src*="/web/frame/c-resume/"]');
-          const nextPager = doc.querySelector('.turn-btn.next');
-          const prevPager = doc.querySelector('.turn-btn.prev');
           const actionButton = Array.from(detailWrap.querySelectorAll('button, a, .btn, .btn-v2'))
             .concat(Array.from(doc.querySelectorAll('button.btn-greet, .btn-v2.btn-greet, .btn-sure-v2')))
             .find((btn) => {
@@ -1107,11 +1105,12 @@ async function checkResumeDetailOpen({ cdpClient, targetId, urlPrefix }) {
               return /^(立即沟通|打招呼|继续沟通|已沟通|已打招呼)$/.test(text);
             });
 
+          // Recommendation/similar-candidate carousels can leave page-level
+          // .turn-btn nodes visible after the real detail has closed. Treat
+          // only detail-owned content as proof that the detail remains open.
           return JSON.stringify({
             open: Boolean(
               isVisible(detailFrame)
-              || isVisible(nextPager)
-              || isVisible(prevPager)
               || actionButton
             )
           });
