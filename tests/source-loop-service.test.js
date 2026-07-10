@@ -339,7 +339,7 @@ test('SourceLoopService stops before candidate clicks when recommend filter clea
   assert.equal(bossCliRunner.calls.some((call) => call.command === 'clickAtCoords'), false);
 });
 
-test('SourceLoopService dismisses safe BOSS overlays again after recommend navigation', async () => {
+test('SourceLoopService keeps the current recommend page after completion without a final force reload', async () => {
   const bossCliRunner = createMockBossCliRunner();
   let dismissCount = 0;
   bossCliRunner.dismissBlockingOverlays = async (opts) => {
@@ -366,21 +366,16 @@ test('SourceLoopService dismisses safe BOSS overlays again after recommend navig
   await service.run({ runId: 991, jobKey: '测试岗位_post_nav_overlay', targetCount: 0 });
 
   const commands = bossCliRunner.calls.map((call) => call.command);
+  const navCalls = bossCliRunner.calls.filter((call) => call.command === 'navigateTo');
   const navigateIndex = commands.indexOf('navigateTo');
-  const lastForceNavigateIndex = bossCliRunner.calls
-    .map((call, index) => (call.command === 'navigateTo' && call.force === true ? index : -1))
-    .filter((index) => index >= 0)
-    .at(-1);
   const dismissIndexes = commands
     .map((command, index) => command === 'dismissBlockingOverlays' ? index : -1)
     .filter((index) => index >= 0);
-  assert.equal(dismissIndexes.length, 3);
+  assert.equal(navCalls.length, 1, 'completion must not navigate back to the recommend start page');
+  assert.notEqual(navCalls[0].force, true);
+  assert.equal(dismissIndexes.length, 2);
   assert.ok(dismissIndexes[0] < navigateIndex, 'startup cleanup runs before navigation');
   assert.ok(dismissIndexes[1] > navigateIndex, 'navigation-triggered popup is cleaned after navigation');
-  // 收尾 force 复位(hard reload,下载弹层高发触发点)后必须补一次清理,
-  // 否则弹窗糊在屏幕上直到下个 run 的 after_bind。
-  assert.ok(typeof lastForceNavigateIndex === 'number' && lastForceNavigateIndex >= 0, 'run must force-reset recommend page at completion');
-  assert.ok(dismissIndexes[2] > lastForceNavigateIndex, 'completion reset reload is cleaned after the final navigation');
   assert.ok(agentService.events.some((event) => (
     event.eventType === 'boss_overlay_dismissed'
     && event.payload.phase === 'after_recommend_navigation'
@@ -605,6 +600,9 @@ test('SourceLoopService v3.3:候选人边界 probe 红点 >0 → break + reason=
   const preemptEvents = agentService.events.filter((e) => e.eventType === 'source_loop_inbox_preempted');
   assert.equal(preemptEvents.length, 1);
   assert.equal(preemptEvents[0].payload.unreadCount, 42);
+  const navCalls = bossCliRunner.calls.filter((call) => call.command === 'navigateTo');
+  assert.equal(navCalls.length, 1, 'handoff to inbox drain must not force-reload recommend first');
+  assert.notEqual(navCalls[0].force, true);
 });
 
 test('SourceLoopService v3.3:probe 返回 0 → 不抢占,正常跑完 allocation', async () => {
@@ -1719,9 +1717,8 @@ test('SourceLoopService closes after a short humanized post-greet dwell without 
   const closeIndex = bossCliRunner.calls.findIndex((c) => c.command === 'closeRecommendPopup');
   assert.ok(greetIndex >= 0, 'must click greet');
   assert.ok(closeIndex > greetIndex, 'must close popup after greet');
-  // 200 = greet 后拟人短驻留;2000 = 收尾复位后等下载弹层延时弹出再清
-  // (candidateDelay≥2000 → humanizeJitterEnabled=true → 收尾等待启用)。
-  assert.deepStrictEqual(sleepCalls, [200, 2000]);
+  // 200 = greet 后拟人短驻留；完成后不再 force reload，也不再为该 reload 等待 2 秒。
+  assert.deepStrictEqual(sleepCalls, [200]);
 });
 
 test('SourceLoopService stores list-card profile and removes recommendation garbage from captured resume', async () => {

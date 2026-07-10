@@ -348,7 +348,9 @@ class FollowupLoopService {
     });
     if (!startupOverlayGuard.ok) return startupOverlayGuard.result;
 
-    // Phase 2: Reset to chat initial URL. 默认 skipIfMatches:true 在已经在
+    // 页面切换由「下一个工作流的入口」负责，当前工作流结束时保留现场；这样
+    // source → inbox / inbox → source 只发生一次必要跳转，连续 chat 工作还能复用页面。
+    // Phase 2: Ensure chat initial URL. 默认 skipIfMatches:true 在已经在
     // /web/chat/index 时短路;hard reload 到 SPA 深层路由是 BOSS 风控指纹,
     // 没必要每轮都付。残留 thread state 由后面的 selectChatJobFilter
     // 失败重试路径(同文件 #~253)兜底强刷。
@@ -473,7 +475,6 @@ class FollowupLoopService {
         message: 'deterministic followup loop finished',
         payload: summary
       });
-      await this.#resetChatPageAfterCompletion({ runId, runner });
       await this.agentService.completeRun({ runId, payload: summary });
       return { ok: true, stats };
     }
@@ -690,7 +691,6 @@ class FollowupLoopService {
         if (rechatResult?.ok === false) return rechatResult;
       }
 
-      await this.#resetChatPageAfterCompletion({ runId, runner });
       await this.agentService.completeRun({
         runId,
         payload: { ...stats, reason: fullThreadQueue.length === 0 ? 'no_unread_threads' : 'followup_complete' }
@@ -970,8 +970,6 @@ class FollowupLoopService {
 
     // Handle manual stop
     if (signal?.aborted) {
-      await this.#resetChatPageAfterCompletion({ runId, runner });
-
       const stoppedSummary = { ...stats, reason: 'manually_stopped' };
 
       await this.#recordEvent(runId, {
@@ -1017,7 +1015,6 @@ class FollowupLoopService {
       payload: summary
     });
 
-    await this.#resetChatPageAfterCompletion({ runId, runner });
     await this.agentService.completeRun({ runId, payload: summary });
 
     return { ok: true, stats: summary };
@@ -5409,24 +5406,6 @@ class FollowupLoopService {
     }
 
     await this.sleep(dwellMs);
-  }
-
-  async #resetChatPageAfterCompletion({ runId, runner }) {
-    try {
-      await runner.navigateTo({
-        runId,
-        url: 'https://www.zhipin.com/web/chat/index',
-        force: true
-      });
-    } catch (error) {
-      await this.#recordEvent(runId, {
-        eventId: `followup-loop-reset-warn:${runId}`,
-        eventType: 'followup_loop_warning',
-        stage: 'followup_loop',
-        message: `final chat reset failed: ${error.message}`,
-        payload: { error: error.message }
-      });
-    }
   }
 
   async #resolveCandidateSourceType({ runId, candidateId, jobKey, bossEncryptGeekId }) {

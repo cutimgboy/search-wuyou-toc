@@ -315,7 +315,9 @@ class SourceLoopService {
     });
     if (bindAuthBlocked) return bindAuthBlocked;
 
-    // Phase 1d: Reset to recommend URL. 默认 skipIfMatches:true 在 jobid 一致时
+    // 页面切换由「下一个工作流的入口」负责，当前工作流结束时保留现场；这样
+    // source → inbox / inbox → source 只发生一次必要跳转，连续 source 还能复用页面。
+    // Phase 1d: Ensure recommend URL. 默认 skipIfMatches:true 在 jobid 一致时
     // 短路掉,这是有意的——hard reload 到深层 SPA 路由是 BOSS 风控的强指纹,
     // 一旦命中会回 loading-only 降级页 (boss_recommend_no_job_items)。残留状态
     // 由 Phase 2 的 #ensureRecommendFrameAlive 兜底,iframe 真挂了才会强制
@@ -878,9 +880,7 @@ class SourceLoopService {
           runId,
           effectiveTargetCount,
           stats,
-          quotaInfo: candidateResult,
-          runner,
-          jobContext
+          quotaInfo: candidateResult
         });
       }
       if (isAuthBlockedReason(candidateResult?.stopReason)) {
@@ -957,10 +957,6 @@ class SourceLoopService {
         payload: preemptSummary
       });
 
-      try {
-        await this.#resetRecommendPageAfterCompletion({ runId, runner, jobContext });
-      } catch (_) { /* non-fatal */ }
-
       await this.agentService.completeRun({
         runId,
         payload: preemptSummary
@@ -989,10 +985,6 @@ class SourceLoopService {
         payload: timeoutSummary
       });
 
-      try {
-        await this.#resetRecommendPageAfterCompletion({ runId, runner, jobContext });
-      } catch (_) { /* non-fatal */ }
-
       await this.agentService.failRun({
         runId,
         message: 'source_loop_deadline_exceeded',
@@ -1004,8 +996,6 @@ class SourceLoopService {
 
     // Handle manual stop
     if (signal?.aborted) {
-      await this.#resetRecommendPageAfterCompletion({ runId, runner, jobContext });
-
       const stoppedSummary = {
         targetCount: effectiveTargetCount,
         achievedCount: stats.greeted,
@@ -1068,44 +1058,12 @@ class SourceLoopService {
       payload: summary
     });
 
-    await this.#resetRecommendPageAfterCompletion({ runId, runner, jobContext });
-
     await this.agentService.completeRun({
       runId,
       payload: summary
     });
 
     return { ok: true, stats: summary };
-  }
-
-  async #resetRecommendPageAfterCompletion({ runId, runner, jobContext }) {
-    try {
-      await runner.navigateTo({
-        runId,
-        url: buildRecommendInitialUrl(jobContext?.bossEncryptJobId || null),
-        force: true
-      });
-      // 收尾 hard reload 正是"客户端下载"每日推广层的高发触发点,且弹出有 1-2s
-      // 延迟;不清掉它会一直糊在用户屏幕上直到下个 run 的 after_bind(可能隔数小时,
-      // 真机实锤:曹君/王超页面挂着下载弹窗时寻源并没有在跑)。run 已完成,这里是
-      // 纯 best-effort:关不掉只记事件(#dismissBlockingOverlays 内部已记),绝不
-      // 改变 run 结果。等待 gate 在 humanizeJitterEnabled 上,与疲劳休息同款约定:
-      // candidateDelay=0 的单测不跑真实 sleep,生产(config 默认 true)照等。
-      if (typeof runner?.dismissBlockingOverlays === 'function') {
-        if (this.humanizeJitterEnabled) {
-          await this.sleep(2_000);
-        }
-        await this.#dismissBlockingOverlays({ runId, runner, phase: 'after_completion_reset' });
-      }
-    } catch (error) {
-      await this.#recordEvent(runId, {
-        eventId: `source-loop-reset-warn:${runId}`,
-        eventType: 'source_loop_warning',
-        stage: 'source_loop',
-        message: `final recommend reset failed: ${error.message}`,
-        payload: { error: error.message }
-      });
-    }
   }
 
   async #tryLoadMoreRecommendCandidates({
@@ -2627,7 +2585,7 @@ class SourceLoopService {
     return { confirmed: false, evidence: null, resultText: '' };
   }
 
-  async #handleQuotaExhausted({ runId, effectiveTargetCount, stats, quotaInfo, runner, jobContext }) {
+  async #handleQuotaExhausted({ runId, effectiveTargetCount, stats, quotaInfo }) {
     const hrAccountId = typeof this.agentService._resolveHrAccountIdFromRun === 'function'
       ? await this.agentService._resolveHrAccountIdFromRun(runId)
       : null;
@@ -2670,10 +2628,6 @@ class SourceLoopService {
       message: `source blocked: ${summary.quotaMessage}`,
       payload: summary
     });
-
-    if (runner) {
-      await this.#resetRecommendPageAfterCompletion({ runId, runner, jobContext });
-    }
 
     const stopFn = this.agentService.stopRun || this.agentService.failRun;
     await stopFn.call(this.agentService, {

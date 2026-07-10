@@ -1462,6 +1462,9 @@ test('inbox_drain 不跑 rechat 阶段(唯一与 followup 的区别)', async () 
 
   const rechatEvents = agentService.events.filter((e) => /rechat/i.test(e.eventType || ''));
   assert.equal(rechatEvents.length, 0, 'inbox_drain 模式不应触发任何 rechat 事件');
+  const navCalls = bossCliRunner.calls.filter((call) => call.command === 'navigateTo');
+  assert.equal(navCalls.length, 1, '消红点完成后不应强刷沟通首页');
+  assert.notEqual(navCalls[0].force, true);
 });
 
 test('FollowupLoopService passes job city context to LLM and forbids placeholder replies', async () => {
@@ -2070,7 +2073,7 @@ test('FollowupLoopService does not write job city as candidate city when resume 
   assert.equal(followupPersist.city || null, null);
 });
 
-test('FollowupLoopService resets chat page again after finishing processed threads', async () => {
+test('FollowupLoopService leaves the processed chat thread in place for the next workflow', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
       { name: '张三', dataId: '123-0', index: 0, hasUnread: true }
@@ -2098,9 +2101,9 @@ test('FollowupLoopService resets chat page again after finishing processed threa
   await service.run({ runId: 3002, jobKey: '面点师傅（B0038011）_8eca6cad' });
 
   const navCalls = bossCliRunner.calls.filter((c) => c.command === 'navigateTo');
-  assert.equal(navCalls.length, 2);
+  assert.equal(navCalls.length, 1, 'completion must not force-reload the chat start page');
   assert.equal(navCalls[0].url, 'https://www.zhipin.com/web/chat/index');
-  assert.equal(navCalls[1].url, 'https://www.zhipin.com/web/chat/index');
+  assert.notEqual(navCalls[0].force, true);
 });
 
 test('FollowupLoopService refreshes unread thread list each round when new replies reorder the list', async () => {
@@ -2176,7 +2179,7 @@ test('FollowupLoopService navigates to chat page when not already there', async 
   assert.equal(navCall.url, 'https://www.zhipin.com/web/chat/index');
 });
 
-test('FollowupLoopService always refreshes chat initial url even when already on chat page', async () => {
+test('FollowupLoopService checks the chat initial url without forcing a reload when already there', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [],
     inspectResult: { ok: true, currentUrl: 'https://www.zhipin.com/web/chat/index' }
@@ -2193,6 +2196,7 @@ test('FollowupLoopService always refreshes chat initial url even when already on
   const navCall = bossCliRunner.calls.find((c) => c.command === 'navigateTo');
   assert.ok(navCall);
   assert.equal(navCall.url, 'https://www.zhipin.com/web/chat/index');
+  assert.notEqual(navCall.force, true);
 });
 
 test('FollowupLoopService downloads resume when attachment present in followup mode', async () => {
@@ -3586,9 +3590,9 @@ test('FollowupLoopService completes when no unread threads visible', async () =>
   assert.equal(agentService.completions[0].payload.reason, 'no_unread_threads');
 
   const navCalls = bossCliRunner.calls.filter((c) => c.command === 'navigateTo');
-  assert.equal(navCalls.length, 2);
+  assert.equal(navCalls.length, 1, 'empty completion must not force-reload the chat start page');
   assert.equal(navCalls[0].url, 'https://www.zhipin.com/web/chat/index');
-  assert.equal(navCalls[1].url, 'https://www.zhipin.com/web/chat/index');
+  assert.notEqual(navCalls[0].force, true);
 });
 
 test('FollowupLoopService mode=rechat enters rechat phase when unread list is empty', async () => {
@@ -3672,6 +3676,9 @@ test('FollowupLoopService mode=rechat enters rechat phase when unread list is em
   assert.equal(bossCliRunner.calls.some((c) => c.command === 'selectChatUnreadFilter'), false);
   assert.equal(bossCliRunner.calls.some((c) => c.command === 'sendChatMessage'), true);
   assert.ok(agentService.events.some((event) => event.eventType === 'rechat_queue_built'));
+  const navCalls = bossCliRunner.calls.filter((call) => call.command === 'navigateTo');
+  assert.equal(navCalls.length, 1, 'rechat completion must preserve the current chat page');
+  assert.notEqual(navCalls[0].force, true);
 });
 
 test('FollowupLoopService rechat leave-thread flush downloads resume after a sent rechat message', async () => {
