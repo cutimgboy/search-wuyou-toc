@@ -1996,46 +1996,83 @@ async function applyRecommendFilters({
     return { ok: true, applied: false, reason: 'all_defaults' };
   }
 
-  // Step 1: Open the filter panel by clicking .filter-label
-  const openResult = await evaluateJson({
-    cdpClient,
-    targetId,
-    urlPrefix,
-    expression: `(() => {
-      try {
-        const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
-        const recDoc = recFrame?.contentDocument;
-        if (!recFrame || !recDoc) return JSON.stringify({ ok: false, reason: 'frame_unavailable' });
-        const label = recDoc.querySelector('.filter-label');
-        if (!label || label.offsetWidth === 0) return JSON.stringify({ ok: false, reason: 'filter_label_not_found' });
-        const frameRect = recFrame.getBoundingClientRect();
-        const lblRect = label.getBoundingClientRect();
-        return JSON.stringify({ ok: true, x: frameRect.left + lblRect.left + lblRect.width / 2, y: frameRect.top + lblRect.top + lblRect.height / 2 });
-      } catch (err) { return JSON.stringify({ ok: false, reason: err.message }); }
-    })()`
-  });
+  try {
+    return await applyRecommendFiltersWithPanel({ cdpClient, targetId, urlPrefix, filters });
+  } catch (error) {
+    // A normal filter failure is non-fatal to SourceLoopService only after the
+    // business panel is verified closed. An unverified cleanup gets a distinct
+    // error so the loop can stop before clicking candidate cards through it.
+    const cleanup = await closeRecommendFilterPanelBestEffort({ cdpClient, targetId, urlPrefix })
+      .catch(() => ({ ok: false }));
+    if (!cleanup?.ok) {
+      throw new Error(`recommend_filter_cleanup_unverified:${error.message}`);
+    }
+    throw error;
+  }
+}
 
-  if (!openResult?.ok) {
-    throw new Error(openResult?.reason || 'recommend_filter_panel_open_failed');
+async function applyRecommendFiltersWithPanel({
+  cdpClient,
+  targetId,
+  urlPrefix,
+  filters
+}) {
+  // Step 1: Make opening idempotent. On the real BOSS page .filter-label is a
+  // toggle: clicking it while .filter-panel is already visible closes the panel
+  // and removes every .filter-item, which used to trigger
+  // recommend_filter_panel_not_expanded on the next probe.
+  const initialPanelState = await inspectRecommendFilterPanelState({ cdpClient, targetId, urlPrefix });
+  const alreadyExpanded = !!(initialPanelState?.ok && initialPanelState.expanded);
+  let openPanelState = initialPanelState;
+  let ready = !!(initialPanelState?.ok && initialPanelState.ready);
+  let openRetryUsed = false;
+  let openResult = null;
+
+  if (!alreadyExpanded) {
+    openResult = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: `(() => {
+        try {
+          const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
+          const recDoc = recFrame?.contentDocument;
+          if (!recFrame || !recDoc) return JSON.stringify({ ok: false, reason: 'frame_unavailable' });
+          const label = recDoc.querySelector('.filter-label');
+          if (!label || label.offsetWidth === 0) return JSON.stringify({ ok: false, reason: 'filter_label_not_found' });
+          const frameRect = recFrame.getBoundingClientRect();
+          const lblRect = label.getBoundingClientRect();
+          return JSON.stringify({ ok: true, x: frameRect.left + lblRect.left + lblRect.width / 2, y: frameRect.top + lblRect.top + lblRect.height / 2 });
+        } catch (err) { return JSON.stringify({ ok: false, reason: err.message }); }
+      })()`
+    });
+
+    if (!openResult?.ok) {
+      throw new Error(openResult?.reason || 'recommend_filter_panel_open_failed');
+    }
+
+    await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: openResult.x, y: openResult.y });
   }
 
-  await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: openResult.x, y: openResult.y });
-  await randomDelay(800, 1200);
+  // Hydration speed varies by BOSS account/page state. Keep "expanded" (the
+  // shell can block card clicks) separate from "ready" (filter rows are usable),
+  // so a slow but visible shell is never mistaken for a closed panel.
+  if (!ready) {
+    openPanelState = await waitForRecommendFilterPanelReady({ cdpClient, targetId, urlPrefix });
+    ready = !!(openPanelState?.ok && openPanelState.ready);
+  }
 
-  // Verify filter panel is now expanded (has .filter-item rows)
-  const panelCheck = await evaluateJson({
-    cdpClient,
-    targetId,
-    urlPrefix,
-    expression: `(() => {
-      const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
-      const recDoc = recFrame?.contentDocument;
-      const items = recDoc?.querySelectorAll('.filter-item');
-      return JSON.stringify({ ok: true, itemCount: items ? items.length : 0 });
-    })()`
-  });
+  // A trusted CDP click can occasionally no-op on a background BOSS tab. Retry
+  // exactly once, but only after the state probe proves the panel is still
+  // closed. Never toggle again when a visible shell is merely hydrating.
+  if (!ready && !alreadyExpanded && openPanelState?.ok && !openPanelState.expanded) {
+    openRetryUsed = true;
+    await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: openResult.x, y: openResult.y });
+    openPanelState = await waitForRecommendFilterPanelReady({ cdpClient, targetId, urlPrefix });
+    ready = !!(openPanelState?.ok && openPanelState.ready);
+  }
 
-  if (!panelCheck?.itemCount) {
+  if (!ready) {
     throw new Error('recommend_filter_panel_not_expanded');
   }
 
@@ -2130,7 +2167,6 @@ async function applyRecommendFilters({
   });
 
   if (!confirmResult?.ok || !confirmResult?.found) {
-    await closeRecommendFilterPanelBestEffort({ cdpClient, targetId, urlPrefix });
     throw new Error(confirmResult?.reason || 'recommend_filter_confirm_not_found');
   }
 
@@ -2154,7 +2190,6 @@ async function applyRecommendFilters({
   }
 
   if (panelState?.expanded) {
-    await closeRecommendFilterPanelBestEffort({ cdpClient, targetId, urlPrefix });
     throw new Error('recommend_filter_confirm_unverified');
   }
 
@@ -2165,6 +2200,10 @@ async function applyRecommendFilters({
     ok: true,
     applied: true,
     filters: applied,
+    open: {
+      alreadyExpanded,
+      retryUsed: openRetryUsed
+    },
     confirm: {
       verifiedClosed: true,
       fallbackUsed: confirmFallbackUsed
@@ -2270,6 +2309,16 @@ function buildDomClickRecommendFilterConfirmExpr() {
   })()`;
 }
 
+async function waitForRecommendFilterPanelReady({ cdpClient, targetId, urlPrefix } = {}) {
+  let panelState = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await randomDelay(attempt === 0 ? 800 : 250, attempt === 0 ? 1200 : 450);
+    panelState = await inspectRecommendFilterPanelState({ cdpClient, targetId, urlPrefix });
+    if (panelState?.ok && panelState.ready) break;
+  }
+  return panelState;
+}
+
 async function inspectRecommendFilterPanelState({ cdpClient, targetId, urlPrefix } = {}) {
   return evaluateJson({
     cdpClient,
@@ -2279,18 +2328,48 @@ async function inspectRecommendFilterPanelState({ cdpClient, targetId, urlPrefix
       try {
         const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
         const recDoc = recFrame?.contentDocument;
-        if (!recFrame || !recDoc) return JSON.stringify({ ok: false, reason: 'frame_unavailable', expanded: false });
+        if (!recFrame || !recDoc) return JSON.stringify({ ok: false, reason: 'frame_unavailable', expanded: false, ready: false });
+        const visible = (el) => !!(el && el.offsetWidth > 0 && el.offsetHeight > 0
+          && recDoc.defaultView.getComputedStyle(el).display !== 'none'
+          && recDoc.defaultView.getComputedStyle(el).visibility !== 'hidden');
         const panel = recDoc.querySelector('.filter-panel');
-        const expanded = !!(panel && panel.offsetWidth > 0 && panel.offsetHeight > 0 && recDoc.querySelectorAll('.filter-item').length > 0);
-        return JSON.stringify({ ok: true, expanded });
+        const labelWrap = recDoc.querySelector('.filter-label-wrap');
+        const items = Array.from(recDoc.querySelectorAll('.filter-item'));
+        const visibleItemCount = items.filter(visible).length;
+        const panelVisible = visible(panel);
+        const labelExpanded = !!(labelWrap && labelWrap.classList.contains('expand'));
+        const expanded = panelVisible || labelExpanded;
+        const ready = expanded && visibleItemCount > 0;
+        return JSON.stringify({
+          ok: true,
+          expanded,
+          ready,
+          panelVisible,
+          labelExpanded,
+          itemCount: items.length,
+          visibleItemCount
+        });
       } catch (err) {
-        return JSON.stringify({ ok: false, reason: 'recommend_filter_panel_state_error:' + (err && err.message || String(err)), expanded: false });
+        return JSON.stringify({ ok: false, reason: 'recommend_filter_panel_state_error:' + (err && err.message || String(err)), expanded: false, ready: false });
       }
     })()`
   });
 }
 
 async function closeRecommendFilterPanelBestEffort({ cdpClient, targetId, urlPrefix } = {}) {
+  let panelState;
+  try {
+    panelState = await inspectRecommendFilterPanelState({ cdpClient, targetId, urlPrefix });
+  } catch (_) {
+    return { ok: false };
+  }
+  if (panelState?.ok && !panelState.expanded) {
+    return { ok: true, alreadyClosed: true, verifiedClosed: true };
+  }
+  if (!panelState?.ok) {
+    return { ok: false, reason: panelState?.reason || 'recommend_filter_panel_state_unavailable' };
+  }
+
   let closePoint = null;
   try {
     closePoint = await evaluateJson({
@@ -2302,15 +2381,12 @@ async function closeRecommendFilterPanelBestEffort({ cdpClient, targetId, urlPre
           const recFrame = document.querySelector('iframe[name="recommendFrame"], iframe[src*="/web/frame/recommend/"]');
           const recDoc = recFrame?.contentDocument;
           if (!recFrame || !recDoc) return JSON.stringify({ ok: false, reason: 'frame_unavailable' });
-          const panel = recDoc.querySelector('.filter-panel');
-          if (!panel || panel.offsetWidth <= 0 || panel.offsetHeight <= 0) return JSON.stringify({ ok: true, alreadyClosed: true });
           const label = recDoc.querySelector('.filter-label');
           if (!label || label.offsetWidth <= 0 || label.offsetHeight <= 0) return JSON.stringify({ ok: false, reason: 'filter_label_not_found' });
           const frameRect = recFrame.getBoundingClientRect();
           const labelRect = label.getBoundingClientRect();
           return JSON.stringify({
             ok: true,
-            alreadyClosed: false,
             x: frameRect.left + labelRect.left + labelRect.width / 2,
             y: frameRect.top + labelRect.top + labelRect.height / 2
           });
@@ -2323,16 +2399,18 @@ async function closeRecommendFilterPanelBestEffort({ cdpClient, targetId, urlPre
     return { ok: false };
   }
 
-  if (closePoint?.ok && !closePoint.alreadyClosed && Number.isFinite(closePoint.x) && Number.isFinite(closePoint.y)) {
+  if (closePoint?.ok && Number.isFinite(closePoint.x) && Number.isFinite(closePoint.y)) {
     try {
       await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: closePoint.x, y: closePoint.y });
       await randomDelay(300, 500);
-      return { ok: true, clicked: true };
+      const closedState = await inspectRecommendFilterPanelState({ cdpClient, targetId, urlPrefix });
+      const verifiedClosed = !!(closedState?.ok && !closedState.expanded);
+      return { ok: verifiedClosed, clicked: true, verifiedClosed };
     } catch (_) {
       return { ok: false };
     }
   }
-  return { ok: !!closePoint?.ok, alreadyClosed: !!closePoint?.alreadyClosed };
+  return { ok: false, reason: closePoint?.reason || 'recommend_filter_panel_close_point_unavailable' };
 }
 
 function buildApplyAgeFilterExpr(ageMin, ageMax) {

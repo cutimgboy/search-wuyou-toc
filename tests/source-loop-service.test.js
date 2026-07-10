@@ -304,6 +304,41 @@ test('SourceLoopService honors targetCount=0 as a no-greet real-browser smoke pa
   assert.equal(bossCliRunner.calls.some((call) => call.command === 'inspectRecommendList'), false);
 });
 
+test('SourceLoopService stops before candidate clicks when recommend filter cleanup is unverified', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-filter-overlay', name: '被筛选层遮挡候选人' }])
+  });
+  bossCliRunner.applyRecommendFilters = async (opts) => {
+    bossCliRunner.calls.push({ command: 'applyRecommendFilters', ...opts });
+    throw new Error('recommend_filter_cleanup_unverified:recommend_filter_panel_not_expanded');
+  };
+  const agentService = createMockAgentService({
+    jobName: '测试岗位',
+    bossEncryptJobId: 'enc-job-1',
+    city: '重庆',
+    salary: '8-9K',
+    jdText: '面点师岗位描述',
+    customRequirement: null,
+    recommendFilters: { degree: ['本科'] }
+  });
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({ runId: 990, jobKey: '测试岗位_filter_cleanup', targetCount: 1 });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'recommend_filter_cleanup_unverified');
+  assert.equal(agentService.failures.length, 1);
+  assert.equal(agentService.failures[0].message, 'recommend_filter_cleanup_unverified');
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'inspectRecommendList'), false);
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'clickAtCoords'), false);
+});
+
 test('SourceLoopService dismisses safe BOSS overlays again after recommend navigation', async () => {
   const bossCliRunner = createMockBossCliRunner();
   let dismissCount = 0;

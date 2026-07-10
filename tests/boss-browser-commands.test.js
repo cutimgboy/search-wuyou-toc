@@ -481,7 +481,11 @@ test('evaluateJson parses JSON returned from Runtime.evaluate', async () => {
 
 test('applyRecommendFilters verifies the confirm click collapses the filter panel', async () => {
   const clicks = [];
-  const panelStates = [{ ok: true, expanded: false }];
+  const panelStates = [
+    { ok: true, expanded: false, ready: false },
+    { ok: true, expanded: true, ready: true },
+    { ok: true, expanded: false, ready: false }
+  ];
   const cdpClient = {
     evaluate: async ({ expression }) => {
       let payload;
@@ -518,12 +522,195 @@ test('applyRecommendFilters verifies the confirm click collapses the filter pane
   assert.deepEqual(clicks[2], { targetId: 'target-1', urlPrefix: undefined, x: 220, y: 320 });
 });
 
+test('applyRecommendFilters reuses an already expanded filter panel instead of toggling it closed', async () => {
+  const clicks = [];
+  let labelProbeCount = 0;
+  const panelStates = [
+    { ok: true, expanded: true, ready: true },
+    { ok: true, expanded: false, ready: false }
+  ];
+  const cdpClient = {
+    evaluate: async ({ expression }) => {
+      let payload;
+      if (expression.includes('filter_label_not_found') && expression.includes('.filter-label')) {
+        labelProbeCount += 1;
+        payload = { ok: true, x: 100, y: 40 };
+      } else if (expression.includes("const items = recDoc?.querySelectorAll('.filter-item')")) {
+        // Real BOSS removes the panel and every .filter-item immediately when an
+        // already-expanded filter label is clicked again.
+        payload = { ok: true, itemCount: 0 };
+      } else if (expression.includes('row_not_found')) {
+        payload = { ok: true, found: true, x: 120, y: 240 };
+      } else if (expression.includes('recommend_filter_confirm_find_error')) {
+        payload = { ok: true, found: true, x: 220, y: 320 };
+      } else if (expression.includes('recommend_filter_panel_state_error')) {
+        payload = panelStates.shift();
+      } else {
+        throw new Error(`unexpected expression: ${expression.slice(0, 120)}`);
+      }
+      return { type: 'string', value: JSON.stringify(payload) };
+    },
+    dispatchMouseClick: async (payload) => {
+      clicks.push(payload);
+    }
+  };
+
+  const result = await withImmediateTimers(() => applyRecommendFilters({
+    cdpClient,
+    targetId: 'target-1',
+    filters: { degree: '大专' }
+  }));
+
+  assert.equal(result.ok, true);
+  assert.equal(labelProbeCount, 0);
+  assert.equal(result.open.alreadyExpanded, true);
+  assert.deepEqual(clicks, [
+    { targetId: 'target-1', urlPrefix: undefined, x: 120, y: 240 },
+    { targetId: 'target-1', urlPrefix: undefined, x: 220, y: 320 }
+  ]);
+});
+
+test('applyRecommendFilters retries one trusted open click after the first verified no-op', async () => {
+  const clicks = [];
+  const panelStates = [
+    { ok: true, expanded: false, ready: false },
+    { ok: true, expanded: false, ready: false },
+    { ok: true, expanded: false, ready: false },
+    { ok: true, expanded: false, ready: false },
+    { ok: true, expanded: true, ready: true },
+    { ok: true, expanded: false, ready: false }
+  ];
+  const cdpClient = {
+    evaluate: async ({ expression }) => {
+      let payload;
+      if (expression.includes('filter_label_not_found') && expression.includes('.filter-label')) {
+        payload = { ok: true, x: 100, y: 40 };
+      } else if (expression.includes('row_not_found')) {
+        payload = { ok: true, found: true, x: 120, y: 240 };
+      } else if (expression.includes('recommend_filter_confirm_find_error')) {
+        payload = { ok: true, found: true, x: 220, y: 320 };
+      } else if (expression.includes('recommend_filter_panel_state_error')) {
+        payload = panelStates.shift();
+      } else {
+        throw new Error(`unexpected expression: ${expression.slice(0, 120)}`);
+      }
+      return { type: 'string', value: JSON.stringify(payload) };
+    },
+    dispatchMouseClick: async (payload) => {
+      clicks.push(payload);
+    }
+  };
+
+  const result = await withImmediateTimers(() => applyRecommendFilters({
+    cdpClient,
+    targetId: 'target-1',
+    filters: { degree: '大专' }
+  }));
+
+  assert.equal(result.open.retryUsed, true);
+  assert.deepEqual(clicks, [
+    { targetId: 'target-1', urlPrefix: undefined, x: 100, y: 40 },
+    { targetId: 'target-1', urlPrefix: undefined, x: 100, y: 40 },
+    { targetId: 'target-1', urlPrefix: undefined, x: 120, y: 240 },
+    { targetId: 'target-1', urlPrefix: undefined, x: 220, y: 320 }
+  ]);
+});
+
+test('applyRecommendFilters closes a visible filter shell when its rows never become ready', async () => {
+  const clicks = [];
+  const panelStates = [
+    { ok: true, expanded: true, ready: false },
+    { ok: true, expanded: true, ready: false },
+    { ok: true, expanded: true, ready: false },
+    { ok: true, expanded: true, ready: false },
+    { ok: true, expanded: true, ready: false },
+    { ok: true, expanded: false, ready: false }
+  ];
+  const cdpClient = {
+    evaluate: async ({ expression }) => {
+      let payload;
+      if (expression.includes('recommend_filter_panel_close_probe_error')) {
+        payload = { ok: true, x: 88, y: 44 };
+      } else if (expression.includes('recommend_filter_panel_state_error')) {
+        payload = panelStates.shift();
+      } else {
+        throw new Error(`unexpected expression: ${expression.slice(0, 120)}`);
+      }
+      return { type: 'string', value: JSON.stringify(payload) };
+    },
+    dispatchMouseClick: async (payload) => {
+      clicks.push(payload);
+    }
+  };
+
+  await assert.rejects(
+    () => withImmediateTimers(() => applyRecommendFilters({
+      cdpClient,
+      targetId: 'target-1',
+      filters: { degree: '大专' }
+    })),
+    /recommend_filter_panel_not_expanded/
+  );
+
+  assert.deepEqual(clicks, [
+    { targetId: 'target-1', urlPrefix: undefined, x: 88, y: 44 }
+  ]);
+});
+
+test('applyRecommendFilters marks cleanup uncertainty when a failed open cannot be verified closed', async () => {
+  const clicks = [];
+  const panelStates = [
+    { ok: true, expanded: false, ready: false },
+    { ok: true, expanded: false, ready: false },
+    { ok: true, expanded: false, ready: false },
+    { ok: true, expanded: false, ready: false },
+    { ok: true, expanded: false, ready: false },
+    { ok: true, expanded: false, ready: false },
+    { ok: true, expanded: false, ready: false },
+    { ok: false, expanded: false, ready: false, reason: 'frame_unavailable' }
+  ];
+  const cdpClient = {
+    evaluate: async ({ expression }) => {
+      let payload;
+      if (expression.includes('filter_label_not_found') && expression.includes('.filter-label')) {
+        payload = { ok: true, x: 100, y: 40 };
+      } else if (expression.includes('recommend_filter_panel_state_error')) {
+        payload = panelStates.shift();
+      } else {
+        throw new Error(`unexpected expression: ${expression.slice(0, 120)}`);
+      }
+      return { type: 'string', value: JSON.stringify(payload) };
+    },
+    dispatchMouseClick: async (payload) => {
+      clicks.push(payload);
+    }
+  };
+
+  await assert.rejects(
+    () => withImmediateTimers(() => applyRecommendFilters({
+      cdpClient,
+      targetId: 'target-1',
+      filters: { degree: '大专' }
+    })),
+    /recommend_filter_cleanup_unverified:recommend_filter_panel_not_expanded/
+  );
+
+  assert.deepEqual(clicks, [
+    { targetId: 'target-1', urlPrefix: undefined, x: 100, y: 40 },
+    { targetId: 'target-1', urlPrefix: undefined, x: 100, y: 40 }
+  ]);
+});
+
 test('applyRecommendFilters throws and closes panel when confirm click is not verified', async () => {
   const clicks = [];
   let domClickExpression = '';
   const panelStates = [
-    { ok: true, expanded: true },
-    { ok: true, expanded: true }
+    { ok: true, expanded: false, ready: false },
+    { ok: true, expanded: true, ready: true },
+    { ok: true, expanded: true, ready: true },
+    { ok: true, expanded: true, ready: true },
+    { ok: true, expanded: true, ready: true },
+    { ok: true, expanded: false, ready: false }
   ];
   const cdpClient = {
     evaluate: async ({ expression }) => {

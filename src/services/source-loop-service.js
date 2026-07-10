@@ -513,13 +513,33 @@ class SourceLoopService {
           });
         }
       } catch (error) {
-        // Non-fatal: proceed without filters
+        const filterError = error?.message || String(error);
+        if (filterError.startsWith('recommend_filter_cleanup_unverified:')) {
+          stats.errors += 1;
+          await this.#failRun(
+            runId,
+            'recommend_filter_cleanup_unverified',
+            stats,
+            {
+              runner,
+              extraPayload: {
+                filterDetails: {
+                  reason: 'recommend_filter_cleanup_unverified',
+                  error: filterError
+                }
+              }
+            }
+          );
+          return { ok: false, stats, reason: 'recommend_filter_cleanup_unverified' };
+        }
+
+        // A verified-closed filter failure is non-fatal: proceed unfiltered.
         await this.#recordEvent(runId, {
           eventId: `source-loop-filters-error:${runId}`,
           eventType: 'source_loop_warning',
           stage: 'source_loop',
-          message: `recommend filters apply failed: ${error.message}`,
-          payload: { error: error.message }
+          message: `recommend filters apply failed: ${filterError}`,
+          payload: { error: filterError }
         });
       }
     }
