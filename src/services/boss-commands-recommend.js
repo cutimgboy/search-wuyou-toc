@@ -194,12 +194,13 @@ function buildRecommendStateExpression() {
     const prevPager = recDoc.querySelector('.turn-btn.prev');
     const detailFrame = detailWrap?.querySelector('iframe[src*="/web/frame/c-resume/"]');
     const detailAction = findDetailActionText();
+    // Page-level .turn-btn controls also appear in similar-candidate carousels that can
+    // survive after the real detail closes. Only detail-owned content proves the
+    // detail is still open; pagers remain diagnostic fields below.
     const detailOpen = Boolean(
       detailWrap
       && (
         isVisible(recDoc, detailFrame)
-        || isVisible(recDoc, nextPager)
-        || isVisible(recDoc, prevPager)
         || detailAction
       )
     );

@@ -1689,6 +1689,131 @@ test('clickRecommendGreetByCoords moves the mouse before dispatching the click',
   }
 });
 
+function createRecommendDetailStateHarness({ detailFrameVisible = false, detailActionText = '', pagePagerVisible = false } = {}) {
+  const detailFrame = detailFrameVisible
+    ? createFakeNode({ tagName: 'IFRAME', attributes: { src: '/web/frame/c-resume/example' } })
+    : null;
+  const detailAction = detailActionText
+    ? createFakeNode({ tagName: 'BUTTON', textContent: detailActionText, className: 'btn-greet' })
+    : null;
+  if (detailAction) detailAction.closest = () => null;
+
+  const detailWrap = createFakeNode({
+    className: 'resume-detail-wrap',
+    querySelectorMap: detailFrame
+      ? { 'iframe[src*="/web/frame/c-resume/"]': detailFrame }
+      : {},
+    querySelectorAllMap: {
+      'button, a, .btn, .btn-v2': detailAction ? [detailAction] : []
+    }
+  });
+  detailWrap.parentElement = null;
+
+  const pagePager = pagePagerVisible
+    ? createFakeNode({ className: 'turn-btn next' })
+    : null;
+  const recommendDocument = {
+    body: { textContent: '' },
+    defaultView: {
+      getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' })
+    },
+    querySelector(selector) {
+      if (selector === '.resume-detail-wrap') return detailWrap;
+      if (selector === '.turn-btn.next') return pagePager;
+      if (selector === '.turn-btn.prev') return null;
+      return null;
+    },
+    querySelectorAll(selector) {
+      if (selector === '.resume-detail-wrap') return [detailWrap];
+      if (selector === 'button.btn-greet, .btn-v2.btn-greet, .btn-sure-v2') {
+        return detailAction ? [detailAction] : [];
+      }
+      return [];
+    }
+  };
+  const recommendFrame = createFakeNode({ tagName: 'IFRAME' });
+  recommendFrame.contentDocument = recommendDocument;
+  const document = {
+    querySelector(selector) {
+      return selector.includes('iframe') ? recommendFrame : null;
+    }
+  };
+  const interactions = [];
+  return {
+    interactions,
+    cdpClient: {
+      evaluate: async (payload) => ({
+        type: 'string',
+        value: await vm.runInNewContext(payload.expression, { document })
+      }),
+      dispatchMouseClick: async (payload) => {
+        interactions.push({ type: 'click', payload });
+      },
+      dispatchKeyDown: async (payload) => {
+        interactions.push({ type: 'key', payload });
+      }
+    }
+  };
+}
+
+test('inspectRecommendState ignores a page-level pager after the real detail closes', async () => {
+  const { cdpClient } = createRecommendDetailStateHarness({ pagePagerVisible: true });
+
+  const result = await inspectRecommendState({ cdpClient, targetId: 'target-closed-detail' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.detailOpen, false);
+});
+
+test('checkResumeDetailOpen ignores a page-level pager after the real detail closes', async () => {
+  const { cdpClient } = createRecommendDetailStateHarness({ pagePagerVisible: true });
+
+  const open = await checkResumeDetailOpen({ cdpClient, targetId: 'target-closed-detail' });
+
+  assert.equal(open, false);
+});
+
+test('closeRecommendPopup treats a closed detail shell with a page pager as already closed', async () => {
+  const { cdpClient, interactions } = createRecommendDetailStateHarness({ pagePagerVisible: true });
+
+  const result = await closeRecommendPopup({
+    cdpClient,
+    targetId: 'target-closed-detail',
+    waitResumeDetailClosedImpl: async () => false
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.closed, true);
+  assert.equal(result.alreadyClosed, true);
+  assert.deepEqual(interactions, []);
+});
+
+test('recommend detail probes stay open when a real detail action is visible', async () => {
+  const { cdpClient } = createRecommendDetailStateHarness({
+    detailActionText: '继续沟通',
+    pagePagerVisible: true
+  });
+
+  const state = await inspectRecommendState({ cdpClient, targetId: 'target-open-detail' });
+  const open = await checkResumeDetailOpen({ cdpClient, targetId: 'target-open-detail' });
+
+  assert.equal(state.detailOpen, true);
+  assert.equal(open, true);
+});
+
+test('recommend detail probes stay open when the nested resume frame is visible', async () => {
+  const { cdpClient } = createRecommendDetailStateHarness({
+    detailFrameVisible: true,
+    pagePagerVisible: true
+  });
+
+  const state = await inspectRecommendState({ cdpClient, targetId: 'target-open-frame' });
+  const open = await checkResumeDetailOpen({ cdpClient, targetId: 'target-open-frame' });
+
+  assert.equal(state.detailOpen, true);
+  assert.equal(open, true);
+});
+
 test('inspectRecommendState returns detail and similar-candidate signals from recommend frame', async () => {
   const cdpCalls = [];
   const cdpClient = {
