@@ -233,8 +233,9 @@ foreach ($hWnd in $handles) {
   if ($succeeded) { $changed += 1 }
 }
 
-$result = [ordered]@{ ok = ($changed -gt 0); pid = $targetPid; frozen = $freeze; handles = $handles.Count; changed = $changed; attempts = $attemptsUsed }
+$result = [ordered]@{ ok = ($changed -eq $handles.Count); pid = $targetPid; frozen = $freeze; handles = $handles.Count; changed = $changed; attempts = $attemptsUsed }
 if ($changed -eq 0) { $result.error = 'set_frozen_failed' }
+elseif ($changed -ne $handles.Count) { $result.error = 'partial_window_state_change' }
 $result | ConvertTo-Json -Compress
 `;
 }
@@ -328,15 +329,18 @@ async function setBrowserWindowOpacityByEndpoint({
 async function setWindowFrozenByPid({ pid, frozen, execFileImpl = execFile, timeoutMs = 4000 } = {}) {
   const script = buildSetWindowFrozenScript({ pid, frozen });
   const result = await runPowerShell(script, { execFileImpl, timeoutMs });
+  const handles = Number(result?.handles || 0);
+  const changed = Number(result?.changed || 0);
+  const complete = handles > 0 && changed === handles;
   return {
-    ok: Boolean(result?.ok),
+    ok: Boolean(result?.ok) && complete,
     mode: 'isolation',
     pid: Number(result?.pid || pid),
     frozen: frozen === true,
-    handles: Number(result?.handles || 0),
-    changed: Number(result?.changed || 0),
+    handles,
+    changed,
     attempts: Number(result?.attempts || 0),
-    ...(result?.error ? { error: result.error } : {})
+    ...(!complete ? { error: result?.error || 'partial_window_state_change' } : result?.error ? { error: result.error } : {})
   };
 }
 

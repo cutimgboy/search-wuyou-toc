@@ -5,6 +5,7 @@ const {
   createNativeAutomationBridge,
   startNativeAutomationBridgeServer
 } = require('../src/toc-app/native-automation-bridge');
+const { NativeAutomationClient } = require('../src/services/native-automation-client');
 
 async function postJson(server, pathname, body) {
   const response = await fetch(`${server.url}${pathname}`, {
@@ -74,6 +75,86 @@ test('native clipboard bridge serializes copy leases until the current paste lif
   } finally {
     await server.close();
   }
+});
+
+test('native clipboard bridge cancels a queued write when its HTTP client times out', async () => {
+  const writes = [];
+  const bridge = createNativeAutomationBridge({
+    clipboard: { writeImage(image) { writes.push(image.bytes); } },
+    nativeImage: { createFromBuffer: (buffer) => ({ bytes: buffer.toString(), isEmpty: () => false }) },
+    leaseTimeoutMs: 80,
+    logger: { warn() {} }
+  });
+  const server = await startNativeAutomationBridgeServer({ bridge, token: 'native-secret' });
+  try {
+    const holder = new NativeAutomationClient({ url: server.url, token: server.token, requestTimeoutMs: 500 });
+    const waiter = new NativeAutomationClient({ url: server.url, token: server.token, requestTimeoutMs: 15 });
+    await holder.acquireClipboardImage({ buffer: Buffer.from('first') });
+    await assert.rejects(
+      waiter.acquireClipboardImage({ buffer: Buffer.from('cancelled') }),
+      /timed out|aborted|TimeoutError/i
+    );
+    await new Promise((resolve) => setTimeout(resolve, 110));
+    assert.deepEqual(writes, ['first']);
+    assert.deepEqual(bridge.getStatus().clipboard, { leased: false, owner: null, queued: 0 });
+  } finally {
+    await server.close();
+  }
+});
+
+test('native window operations reserve the CDP port before awaiting Win32 work', async () => {
+  let releaseFreeze;
+  const freezeGate = new Promise((resolve) => { releaseFreeze = resolve; });
+  const calls = [];
+  const bridge = createNativeAutomationBridge({
+    clipboard: { writeImage() {} },
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
+    windowIsolationImpl: async ({ frozen }) => {
+      calls.push(frozen);
+      if (frozen) await freezeGate;
+      return { ok: true, frozen };
+    },
+    leaseTimeoutMs: 5_000
+  });
+
+  const first = bridge.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223', owner: 'run-1' });
+  await assert.rejects(
+    bridge.acquireWindowIsolation({ endpoint: 'http://localhost:9223', owner: 'run-2' }),
+    /operation is already in progress/
+  );
+  await assert.rejects(
+    bridge.recoverWindowInteraction({ endpoint: 'http://localhost:9223' }),
+    /operation is already in progress/
+  );
+  releaseFreeze();
+  const lease = await first;
+  await bridge.releaseWindowIsolation(lease.leaseToken);
+  assert.deepEqual(calls, [true, false]);
+  await bridge.close();
+});
+
+test('native bridge shutdown unwinds a freeze that finishes after close starts', async () => {
+  let releaseFreeze;
+  const freezeGate = new Promise((resolve) => { releaseFreeze = resolve; });
+  const calls = [];
+  const bridge = createNativeAutomationBridge({
+    clipboard: { writeImage() {} },
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
+    windowIsolationImpl: async ({ frozen }) => {
+      calls.push(frozen);
+      if (frozen) await freezeGate;
+      return { ok: true, frozen };
+    },
+    leaseTimeoutMs: 5_000
+  });
+
+  const acquiring = bridge.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223' });
+  const closing = bridge.close();
+  releaseFreeze();
+  await assert.rejects(acquiring, /bridge is closed/);
+  await closing;
+  assert.deepEqual(calls, [true, false]);
+  assert.equal(bridge.getStatus().windows.leased, 0);
 });
 
 test('native window isolation rejects overlapping leases for the same browser', async () => {

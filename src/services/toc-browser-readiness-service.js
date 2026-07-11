@@ -290,6 +290,7 @@ class TocBrowserReadinessService {
   // 按 endpoint 记录上次成功「前台恢复/最大化」的时间戳,供 ensureForeground 冷却去抖。
   #lastForegroundAtByEndpoint = new Map();
   #lastDisplaySignatureByEndpoint = new Map();
+  #displayProbesByEndpoint = new Map();
   #recoveredWindowEndpoints = new Set();
 
   constructor({
@@ -300,6 +301,7 @@ class TocBrowserReadinessService {
     cdpEvaluate = null,
     windowControllerFactory = ({ endpoint }) => new BossCdpClient({ endpoint }),
     accountSafetyService = null,
+    taskLock = null,
     nativeAutomationClient = getNativeAutomationClient(),
     logger = console
   } = {}) {
@@ -310,6 +312,7 @@ class TocBrowserReadinessService {
     this.cdpEvaluate = cdpEvaluate;
     this.windowControllerFactory = windowControllerFactory;
     this.accountSafetyService = accountSafetyService || null;
+    this.taskLock = taskLock || null;
     this.nativeAutomationClient = nativeAutomationClient || null;
     this.logger = logger || console;
     this.expectDeviceScaleFactorOne = this.config.expectDeviceScaleFactorOne != null
@@ -317,6 +320,10 @@ class TocBrowserReadinessService {
       : process.platform === 'win32' && !/^(0|false|no|off)$/i.test(
         String(process.env.TOC_CHROME_FORCE_DEVICE_SCALE_FACTOR || '1').trim()
       );
+    const displayProbeTimeoutMs = Number(this.config.displayProbeTimeoutMs ?? 2500);
+    this.displayProbeTimeoutMs = Number.isFinite(displayProbeTimeoutMs) && displayProbeTimeoutMs > 0
+      ? displayProbeTimeoutMs
+      : 2500;
     // 前台去抖:运行期出帧保活由 backgrounding flags(启动参数)+focus emulation+
     // powerSaveBlocker 兜住,不需要每个任务都盲目最大化。默认每个后端生命周期、每个 endpoint
     // 只主动最大化一次；后续任务只采集轻量显示快照，确认窗口真的变成 non-maximized 时才修复，
@@ -365,6 +372,33 @@ class TocBrowserReadinessService {
     return { ok: true, running: true, endpoint: targetEndpoint, status: 'idle', loginStatus };
   }
 
+  async #canRecoverWindowInteraction(endpoint) {
+    if (!this.pool?.query || !this.taskLock?.isBusy) return false;
+    try {
+      const result = await this.pool.query(
+        `select bi.status,
+                bi.current_run_id,
+                bi.boss_account_id,
+                (select count(*)
+                   from sourcing_runs sr
+                  where (sr.browser_instance_id = bi.id or sr.boss_account_id = bi.boss_account_id)
+                    and sr.status in ('pending', 'running')) as active_run_count
+           from browser_instances bi
+          where bi.cdp_endpoint = $1
+          limit 1`,
+        [endpoint]
+      );
+      const state = result.rows[0];
+      if (!state) return false;
+      return state.status !== 'busy'
+        && state.current_run_id == null
+        && Number(state.active_run_count || 0) === 0
+        && !this.taskLock.isBusy({ bossAccountId: state.boss_account_id });
+    } catch (_) {
+      return false;
+    }
+  }
+
   async ensureReady({ endpoint = null, instance = null, reason = 'manual', requireBossLogin = false, foreground = false } = {}) {
     const targetEndpoint = this.getEndpoint(instance?.cdp_endpoint || endpoint);
     const launcher = this.buildLauncher(targetEndpoint, instance);
@@ -374,18 +408,26 @@ class TocBrowserReadinessService {
       if (!this.#recoveredWindowEndpoints.has(targetEndpoint)
         && this.nativeAutomationClient?.recoverWindowInteraction
         && this.nativeAutomationClient.configured !== false) {
-        try {
-          windowRecovery = await this.nativeAutomationClient.recoverWindowInteraction({ endpoint: targetEndpoint });
-          if (windowRecovery?.ok !== false) this.#recoveredWindowEndpoints.add(targetEndpoint);
-        } catch (error) {
+        if (!(await this.#canRecoverWindowInteraction(targetEndpoint))) {
           windowRecovery = {
-            ok: false,
+            ok: true,
             recovered: false,
-            error: error?.message || 'browser_window_recovery_failed',
-            ...(error?.code ? { code: error.code } : {})
+            skipped: 'persistent_browser_ownership_uncertain'
           };
-          if (error?.code !== 'window_recovery_busy') {
-            this.logger.warn?.(`[browser-display] ${targetEndpoint} window recovery failed: ${windowRecovery.error}`);
+        } else {
+          try {
+            windowRecovery = await this.nativeAutomationClient.recoverWindowInteraction({ endpoint: targetEndpoint });
+            if (windowRecovery?.ok !== false) this.#recoveredWindowEndpoints.add(targetEndpoint);
+          } catch (error) {
+            windowRecovery = {
+              ok: false,
+              recovered: false,
+              error: error?.message || 'browser_window_recovery_failed',
+              ...(error?.code ? { code: error.code } : {})
+            };
+            if (error?.code !== 'window_recovery_busy') {
+              this.logger.warn?.(`[browser-display] ${targetEndpoint} window recovery failed: ${windowRecovery.error}`);
+            }
           }
         }
       }
@@ -444,8 +486,29 @@ class TocBrowserReadinessService {
   // maximized 时才绕过冷却修复。force=true 给手动「显示浏览器」等强意图使用。
   async #withDisplayProbe(controller, targetEndpoint, result) {
     if (!controller?.getBrowserDisplayState) return result;
+    if (this.#displayProbesByEndpoint.has(targetEndpoint)) {
+      return { ...result, displayError: 'browser_display_probe_in_flight' };
+    }
+    let probePromise;
+    probePromise = Promise.resolve()
+      .then(() => controller.getBrowserDisplayState({ timeoutMs: this.displayProbeTimeoutMs }))
+      .finally(() => {
+        if (this.#displayProbesByEndpoint.get(targetEndpoint) === probePromise) {
+          this.#displayProbesByEndpoint.delete(targetEndpoint);
+        }
+      });
+    this.#displayProbesByEndpoint.set(targetEndpoint, probePromise);
+    let timeoutHandle = null;
     try {
-      const display = await controller.getBrowserDisplayState();
+      const display = await Promise.race([
+        probePromise,
+        new Promise((_, reject) => {
+          timeoutHandle = setTimeout(
+            () => reject(new Error('browser_display_probe_timeout')),
+            this.displayProbeTimeoutMs
+          );
+        })
+      ]);
       const displayWarnings = browserDisplayWarnings(display, {
         expectDeviceScaleFactorOne: this.expectDeviceScaleFactorOne
       });
@@ -461,6 +524,8 @@ class TocBrowserReadinessService {
       return { ...result, display, displayWarnings };
     } catch (error) {
       return { ...result, displayError: error?.message || 'browser_display_probe_failed' };
+    } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
     }
   }
 

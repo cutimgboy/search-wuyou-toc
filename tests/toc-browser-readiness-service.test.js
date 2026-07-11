@@ -218,6 +218,18 @@ test('身份漂移守卫:无绑定基准(legacy / 尚未记录身份)→ 不误�
 test('ensureReady recovers orphaned native window interaction before automation', async () => {
   const calls = [];
   const service = new TocBrowserReadinessService({
+    pool: {
+      async query(sql) {
+        if (sql.includes('from browser_instances bi')) {
+          return { rows: [{ status: 'idle', current_run_id: null, boss_account_id: 1, active_run_count: 0 }] };
+        }
+        if (sql.includes('select status, bound_identity')) {
+          return { rows: [{ status: 'active', bound_identity: null, bound_boss_user_id: null }] };
+        }
+        return { rows: [] };
+      }
+    },
+    taskLock: { isBusy: () => false },
     config: { bossCdpEndpoint: 'http://127.0.0.1:9223' },
     launcherFactory: () => ({ ensureRunning: async () => ({ alreadyRunning: true }) }),
     fetchCdp: cdpFetchWithTargets([{
@@ -245,6 +257,73 @@ test('ensureReady recovers orphaned native window interaction before automation'
   await service.ensureReady({ requireBossLogin: true, foreground: true });
   assert.deepEqual(calls, ['recover:http://127.0.0.1:9223', 'maximize']);
   assert.equal(result.windowRecovery.recovered, true);
+});
+
+test('ensureReady never recovers window interaction while the account task lock is held', async () => {
+  let recoveryCalls = 0;
+  const checkedAccounts = [];
+  const service = new TocBrowserReadinessService({
+    pool: {
+      async query(sql) {
+        if (sql.includes('from browser_instances bi')) {
+          return { rows: [{ status: 'idle', current_run_id: null, boss_account_id: 1, active_run_count: 0 }] };
+        }
+        return { rows: [] };
+      }
+    },
+    taskLock: {
+      isBusy(key) {
+        checkedAccounts.push(key);
+        return true;
+      }
+    },
+    config: { bossCdpEndpoint: 'http://127.0.0.1:9223' },
+    launcherFactory: () => ({ ensureRunning: async () => ({ alreadyRunning: true }) }),
+    fetchCdp: cdpFetchWithTargets([]),
+    nativeAutomationClient: {
+      async recoverWindowInteraction() { recoveryCalls += 1; return { ok: true, recovered: true }; }
+    }
+  });
+
+  const result = await service.ensureReady();
+  assert.equal(recoveryCalls, 0);
+  assert.deepEqual(checkedAccounts, [{ bossAccountId: 1 }]);
+  assert.equal(result.windowRecovery.skipped, 'persistent_browser_ownership_uncertain');
+});
+
+test('ensureReady never recovers window interaction while persistent state may still own the browser', async () => {
+  const unsafeStates = [
+    { status: 'busy', current_run_id: null, boss_account_id: 1, active_run_count: 0 },
+    { status: 'idle', current_run_id: 77, boss_account_id: 1, active_run_count: 0 },
+    { status: 'idle', current_run_id: null, boss_account_id: 1, active_run_count: 1 }
+  ];
+
+  for (const state of unsafeStates) {
+    let recoveryCalls = 0;
+    const service = new TocBrowserReadinessService({
+      pool: {
+        async query(sql) {
+          if (sql.includes('from browser_instances bi')) return { rows: [state] };
+          return { rows: [] };
+        }
+      },
+      taskLock: { isBusy: () => false },
+      config: { bossCdpEndpoint: 'http://127.0.0.1:9223' },
+      launcherFactory: () => ({ ensureRunning: async () => ({ alreadyRunning: true }) }),
+      fetchCdp: cdpFetchWithTargets([]),
+      nativeAutomationClient: {
+        async recoverWindowInteraction() { recoveryCalls += 1; return { ok: true, recovered: true }; }
+      }
+    });
+
+    const result = await service.ensureReady();
+    assert.equal(recoveryCalls, 0, `must not recover for ${JSON.stringify(state)}`);
+    assert.deepEqual(result.windowRecovery, {
+      ok: true,
+      recovered: false,
+      skipped: 'persistent_browser_ownership_uncertain'
+    });
+  }
 });
 
 test('ensureReady foreground=true best-effort maximizes browser window before automation without stealing foreground', async () => {
@@ -341,6 +420,32 @@ test('ensureForeground default only auto-maximizes once per backend lifetime per
       process.env.TOC_BROWSER_FOREGROUND_COOLDOWN_MS = prevCooldown;
     }
   }
+});
+
+test('ensureForeground bounds a stuck best-effort display probe and avoids duplicate probes', async () => {
+  let probeCalls = 0;
+  const service = new TocBrowserReadinessService({
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      displayProbeTimeoutMs: 10
+    },
+    logger: { info() {}, warn() {} },
+    windowControllerFactory: () => ({
+      async setBrowserWindowState() { return { ok: true, windowState: 'maximized' }; },
+      getBrowserDisplayState() {
+        probeCalls += 1;
+        return new Promise(() => {});
+      }
+    })
+  });
+
+  const startedAt = Date.now();
+  const first = await service.ensureForeground({ force: true });
+  const second = await service.ensureForeground({ force: true });
+  assert.equal(first.displayError, 'browser_display_probe_timeout');
+  assert.equal(second.displayError, 'browser_display_probe_in_flight');
+  assert.equal(probeCalls, 1);
+  assert.ok(Date.now() - startedAt < 200);
 });
 
 test('ensureForeground does not misclassify unavailable display metrics as zero scale', async () => {

@@ -38,6 +38,18 @@ function createNativeAutomationBridge({
   const clipboardQueue = [];
   const windowLeases = new Map();
   const windowLeaseByEndpoint = new Map();
+  const windowOperationsInFlight = new Set();
+  const windowOperationPromises = new Set();
+
+  async function runWindowOperation(action) {
+    const operation = Promise.resolve().then(action);
+    windowOperationPromises.add(operation);
+    try {
+      return await operation;
+    } finally {
+      windowOperationPromises.delete(operation);
+    }
+  }
 
   function armClipboardExpiry(lease) {
     lease.timer = setTimeout(() => {
@@ -51,6 +63,12 @@ function createNativeAutomationBridge({
   function drainClipboardQueue() {
     if (closed || currentClipboardLease || clipboardQueue.length === 0) return;
     const request = clipboardQueue.shift();
+    if (request.cancelled) {
+      request.cleanup?.();
+      queueMicrotask(drainClipboardQueue);
+      return;
+    }
+    request.cleanup?.();
     try {
       const buffer = decodeImage(request.payload.base64);
       const image = nativeImage.createFromBuffer(buffer);
@@ -77,12 +95,27 @@ function createNativeAutomationBridge({
     }
   }
 
-  function writeClipboardImage(payload = {}) {
+  function writeClipboardImage(payload = {}, { signal = null } = {}) {
     if (closed) {
       return Promise.reject(createNativeError('native_bridge_closed', 'Native automation bridge is closed', 503));
     }
+    if (signal?.aborted) {
+      return Promise.reject(createNativeError('native_clipboard_request_cancelled', 'Clipboard request was cancelled', 499));
+    }
     return new Promise((resolve, reject) => {
-      clipboardQueue.push({ payload, resolve, reject });
+      const request = { payload, resolve, reject, cancelled: false, cleanup: null };
+      const onAbort = () => {
+        if (request.cancelled) return;
+        request.cancelled = true;
+        const index = clipboardQueue.indexOf(request);
+        if (index >= 0) clipboardQueue.splice(index, 1);
+        request.cleanup?.();
+        reject(createNativeError('native_clipboard_request_cancelled', 'Clipboard request was cancelled', 499));
+        queueMicrotask(drainClipboardQueue);
+      };
+      request.cleanup = () => signal?.removeEventListener?.('abort', onAbort);
+      signal?.addEventListener?.('abort', onAbort, { once: true });
+      clipboardQueue.push(request);
       drainClipboardQueue();
     });
   }
@@ -119,35 +152,62 @@ function createNativeAutomationBridge({
     if (windowLeaseByEndpoint.has(endpointKey)) {
       throw createNativeError('window_isolation_busy', 'Browser window is already isolated', 409);
     }
-    const result = await windowIsolationImpl({ endpoint: targetEndpoint, frozen: true });
-    if (result?.ok === false) {
-      throw createNativeError('window_isolation_failed', result.error || 'Unable to freeze browser window', 409);
+    if (windowOperationsInFlight.has(endpointKey)) {
+      throw createNativeError('window_operation_busy', 'Browser window operation is already in progress', 409);
     }
-    const lease = {
-      token: randomUUID(),
-      endpoint: targetEndpoint,
-      endpointKey,
-      owner: String(owner || ''),
-      timer: null
-    };
-    windowLeases.set(lease.token, lease);
-    windowLeaseByEndpoint.set(endpointKey, lease.token);
-    armWindowExpiry(lease);
-    return { ok: true, frozen: true, leaseToken: lease.token, endpoint: targetEndpoint, result };
+    windowOperationsInFlight.add(endpointKey);
+    try {
+      const result = await runWindowOperation(
+        () => windowIsolationImpl({ endpoint: targetEndpoint, frozen: true })
+      );
+      if (result?.ok === false) {
+        throw createNativeError('window_isolation_failed', result.error || 'Unable to freeze browser window', 409);
+      }
+      if (closed) {
+        await runWindowOperation(
+          () => windowIsolationImpl({ endpoint: targetEndpoint, frozen: false })
+        );
+        throw createNativeError('native_bridge_closed', 'Native automation bridge is closed', 503);
+      }
+      const lease = {
+        token: randomUUID(),
+        endpoint: targetEndpoint,
+        endpointKey,
+        owner: String(owner || ''),
+        timer: null
+      };
+      windowLeases.set(lease.token, lease);
+      windowLeaseByEndpoint.set(endpointKey, lease.token);
+      armWindowExpiry(lease);
+      return { ok: true, frozen: true, leaseToken: lease.token, endpoint: targetEndpoint, result };
+    } finally {
+      windowOperationsInFlight.delete(endpointKey);
+    }
   }
 
   async function recoverWindowInteraction({ endpoint } = {}) {
     if (closed) throw createNativeError('native_bridge_closed', 'Native automation bridge is closed', 503);
     const targetEndpoint = String(endpoint || '').trim();
     if (!targetEndpoint) throw createNativeError('window_isolation_endpoint_required', 'Browser endpoint is required', 400);
-    if (windowLeaseByEndpoint.has(windowEndpointKey(targetEndpoint))) {
+    const endpointKey = windowEndpointKey(targetEndpoint);
+    if (windowLeaseByEndpoint.has(endpointKey)) {
       throw createNativeError('window_recovery_busy', 'Browser window is actively isolated', 409);
     }
-    const result = await windowIsolationImpl({ endpoint: targetEndpoint, frozen: false });
-    if (result?.ok === false) {
-      throw createNativeError('window_recovery_failed', result.error || 'Unable to recover browser window', 409);
+    if (windowOperationsInFlight.has(endpointKey)) {
+      throw createNativeError('window_operation_busy', 'Browser window operation is already in progress', 409);
     }
-    return { ok: true, recovered: true, frozen: false, endpoint: targetEndpoint, result };
+    windowOperationsInFlight.add(endpointKey);
+    try {
+      const result = await runWindowOperation(
+        () => windowIsolationImpl({ endpoint: targetEndpoint, frozen: false })
+      );
+      if (result?.ok === false) {
+        throw createNativeError('window_recovery_failed', result.error || 'Unable to recover browser window', 409);
+      }
+      return { ok: true, recovered: true, frozen: false, endpoint: targetEndpoint, result };
+    } finally {
+      windowOperationsInFlight.delete(endpointKey);
+    }
   }
 
   function heartbeatWindowIsolation(leaseToken) {
@@ -162,8 +222,15 @@ function createNativeAutomationBridge({
     const lease = windowLeases.get(token);
     if (!lease) return { ok: true, released: false };
     clearTimeout(lease.timer);
+    if (windowOperationsInFlight.has(lease.endpointKey)) {
+      armWindowExpiry(lease);
+      throw createNativeError('window_operation_busy', 'Browser window operation is already in progress', 409);
+    }
+    windowOperationsInFlight.add(lease.endpointKey);
     try {
-      const result = await windowIsolationImpl({ endpoint: lease.endpoint, frozen: false });
+      const result = await runWindowOperation(
+        () => windowIsolationImpl({ endpoint: lease.endpoint, frozen: false })
+      );
       if (result?.ok === false) throw new Error(result.error || 'window_unfreeze_failed');
       windowLeases.delete(token);
       windowLeaseByEndpoint.delete(lease.endpointKey);
@@ -171,6 +238,8 @@ function createNativeAutomationBridge({
     } catch (error) {
       armWindowExpiry(lease);
       throw error;
+    } finally {
+      windowOperationsInFlight.delete(lease.endpointKey);
     }
   }
 
@@ -180,7 +249,15 @@ function createNativeAutomationBridge({
     if (currentClipboardLease) clearTimeout(currentClipboardLease.timer);
     currentClipboardLease = null;
     const error = createNativeError('native_bridge_closed', 'Native automation bridge is closed', 503);
-    while (clipboardQueue.length) clipboardQueue.shift().reject(error);
+    while (clipboardQueue.length) {
+      const request = clipboardQueue.shift();
+      request.cancelled = true;
+      request.cleanup?.();
+      request.reject(error);
+    }
+    while (windowOperationPromises.size > 0) {
+      await Promise.allSettled([...windowOperationPromises]);
+    }
     await Promise.allSettled([...windowLeases.keys()].map((token) => releaseWindowIsolation(token)));
   }
 
@@ -250,7 +327,11 @@ async function startNativeAutomationBridgeServer(options = {}) {
     bridge,
     close: async () => {
       await bridge.close?.();
-      await new Promise((resolve) => server.close(resolve));
+      await new Promise((resolve) => {
+        server.close(resolve);
+        server.closeIdleConnections?.();
+        server.closeAllConnections?.();
+      });
     }
   };
 }
@@ -268,7 +349,16 @@ async function handleBridgeRequest({ req, res, bridge, token }) {
   }
   if (req.method === 'POST' && url.pathname === '/clipboard/image') {
     const body = await readJsonBody(req);
-    writeJson(res, 201, await bridge.writeClipboardImage(body));
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    req.once('aborted', abort);
+    res.once('close', abort);
+    try {
+      writeJson(res, 201, await bridge.writeClipboardImage(body, { signal: controller.signal }));
+    } finally {
+      req.off('aborted', abort);
+      res.off('close', abort);
+    }
     return;
   }
   if (req.method === 'POST' && url.pathname === '/clipboard/release') {
@@ -330,7 +420,7 @@ function readJsonBody(req) {
 }
 
 function writeJson(res, status, payload) {
-  if (res.headersSent || res.writableEnded) return;
+  if (res.destroyed || res.headersSent || res.writableEnded) return;
   res.statusCode = status;
   res.setHeader('content-type', 'application/json; charset=utf-8');
   res.end(`${JSON.stringify(payload)}\n`);

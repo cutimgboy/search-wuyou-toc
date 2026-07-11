@@ -171,9 +171,9 @@ class BossCdpClient {
     return { data: result.data, format };
   }
 
-  async _resolveFirstPage({ endpoint } = {}) {
+  async _resolveFirstPage({ endpoint, signal } = {}) {
     const cdpEndpoint = endpoint || this.endpoint;
-    const response = await this.requestImpl(`${cdpEndpoint}/json`);
+    const response = await this.requestImpl(`${cdpEndpoint}/json`, { signal });
     if (!response.ok) {
       throw new Error('boss_cdp_list_targets_failed');
     }
@@ -272,62 +272,108 @@ class BossCdpClient {
     }
   }
 
-  async getBrowserDisplayState({ endpoint } = {}) {
+  async getBrowserDisplayState({ endpoint, timeoutMs = 2500 } = {}) {
     const cdpEndpoint = (endpoint || this.endpoint).replace(/\/+$/, '');
-    const page = await this._resolveFirstPage({ endpoint: cdpEndpoint });
-    const targetsResponse = await this.requestImpl(`${cdpEndpoint}/json`);
-    const targets = targetsResponse.ok ? await targetsResponse.json() : [];
-    const bossPageCount = (Array.isArray(targets) ? targets : []).filter(
-      (target) => target?.type === 'page' && /(^|\.)zhipin\.com$/i.test(safeHostname(target.url))
-    ).length;
+    const normalizedTimeoutMs = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0
+      ? Number(timeoutMs)
+      : 2500;
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    let timedOut = false;
+    const remainingMs = () => Math.max(1, normalizedTimeoutMs - (Date.now() - startedAt));
+    const connect = async (url) => {
+      const pending = Promise.resolve(this.connectImpl(this._alignWsUrl(url), { signal: controller.signal }));
+      const connection = await pending;
+      if (timedOut) {
+        try { await connection?.close?.(); } catch (_) { /* noop */ }
+        throw new Error('browser_display_probe_timeout');
+      }
+      return connection;
+    };
 
-    let pageGeometry = {};
-    const pageConnection = await this.connectImpl(this._alignWsUrl(page.webSocketDebuggerUrl));
-    try {
-      const result = await this._sendRaw(pageConnection, 'Runtime.evaluate', {
-        expression: `JSON.stringify({
-          screenWidth: window.screen?.width ?? null,
-          screenHeight: window.screen?.height ?? null,
-          availWidth: window.screen?.availWidth ?? null,
-          availHeight: window.screen?.availHeight ?? null,
-          outerWidth: window.outerWidth ?? null,
-          outerHeight: window.outerHeight ?? null,
-          innerWidth: window.innerWidth ?? null,
-          innerHeight: window.innerHeight ?? null,
-          devicePixelRatio: window.devicePixelRatio ?? null,
-          visualViewportScale: window.visualViewport?.scale ?? null,
-          visibilityState: document.visibilityState || null
-        })`,
-        returnByValue: true
-      });
-      pageGeometry = JSON.parse(result?.value || '{}');
-    } finally {
-      await pageConnection.close().catch(() => {});
-    }
+    const workPromise = (async () => {
+      const page = await this._resolveFirstPage({ endpoint: cdpEndpoint, signal: controller.signal });
+      const targetsResponse = await this.requestImpl(`${cdpEndpoint}/json`, { signal: controller.signal });
+      const targets = targetsResponse.ok ? await targetsResponse.json() : [];
+      const bossPageCount = (Array.isArray(targets) ? targets : []).filter(
+        (target) => target?.type === 'page' && /(^|\.)zhipin\.com$/i.test(safeHostname(target.url))
+      ).length;
 
-    const versionResp = await this.requestImpl(`${cdpEndpoint}/json/version`);
-    if (!versionResp.ok) throw new Error('boss_cdp_version_failed');
-    const version = await versionResp.json();
-    if (!version.webSocketDebuggerUrl) throw new Error('boss_cdp_no_browser_ws');
-    const browserConnection = await this.connectImpl(this._alignWsUrl(version.webSocketDebuggerUrl));
+      let pageGeometry = {};
+      const pageConnection = await connect(page.webSocketDebuggerUrl);
+      try {
+        const result = await this._sendRaw(pageConnection, 'Runtime.evaluate', {
+          expression: `JSON.stringify({
+            screenWidth: window.screen?.width ?? null,
+            screenHeight: window.screen?.height ?? null,
+            availWidth: window.screen?.availWidth ?? null,
+            availHeight: window.screen?.availHeight ?? null,
+            outerWidth: window.outerWidth ?? null,
+            outerHeight: window.outerHeight ?? null,
+            innerWidth: window.innerWidth ?? null,
+            innerHeight: window.innerHeight ?? null,
+            devicePixelRatio: window.devicePixelRatio ?? null,
+            visualViewportScale: window.visualViewport?.scale ?? null,
+            visibilityState: document.visibilityState || null
+          })`,
+          returnByValue: true
+        }, remainingMs());
+        pageGeometry = JSON.parse(result?.value || '{}');
+      } finally {
+        await pageConnection.close().catch(() => {});
+      }
+
+      const versionResp = await this.requestImpl(`${cdpEndpoint}/json/version`, { signal: controller.signal });
+      if (!versionResp.ok) throw new Error('boss_cdp_version_failed');
+      const version = await versionResp.json();
+      if (!version.webSocketDebuggerUrl) throw new Error('boss_cdp_no_browser_ws');
+      const browserConnection = await connect(version.webSocketDebuggerUrl);
+      try {
+        const win = await this._sendRaw(
+          browserConnection,
+          'Browser.getWindowForTarget',
+          { targetId: page.id },
+          remainingMs()
+        );
+        if (win?.windowId == null) throw new Error('boss_cdp_no_window');
+        const result = await this._sendRaw(
+          browserConnection,
+          'Browser.getWindowBounds',
+          { windowId: win.windowId },
+          remainingMs()
+        );
+        const bounds = result?.bounds || {};
+        return {
+          ok: true,
+          endpoint: cdpEndpoint,
+          targetId: page.id,
+          url: page.url,
+          bossPageCount,
+          windowId: win.windowId,
+          windowState: bounds.windowState || null,
+          bounds,
+          ...pageGeometry
+        };
+      } finally {
+        await browserConnection.close().catch(() => {});
+      }
+    })();
+
+    let timeoutHandle = null;
     try {
-      const win = await this._sendRaw(browserConnection, 'Browser.getWindowForTarget', { targetId: page.id });
-      if (win?.windowId == null) throw new Error('boss_cdp_no_window');
-      const result = await this._sendRaw(browserConnection, 'Browser.getWindowBounds', { windowId: win.windowId });
-      const bounds = result?.bounds || {};
-      return {
-        ok: true,
-        endpoint: cdpEndpoint,
-        targetId: page.id,
-        url: page.url,
-        bossPageCount,
-        windowId: win.windowId,
-        windowState: bounds.windowState || null,
-        bounds,
-        ...pageGeometry
-      };
+      return await Promise.race([
+        workPromise,
+        new Promise((_, reject) => {
+          timeoutHandle = setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+            reject(new Error('browser_display_probe_timeout'));
+          }, normalizedTimeoutMs);
+        })
+      ]);
     } finally {
-      await browserConnection.close().catch(() => {});
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+      workPromise.catch(() => {});
     }
   }
 

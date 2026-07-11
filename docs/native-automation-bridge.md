@@ -11,7 +11,7 @@ They are runtime-only credentials. Do not add them to `.env` templates, logs, or
 
 Image follow-up uses Electron's native `clipboard.writeImage` instead of `navigator.clipboard.write`. This avoids the Windows requirement that the BOSS document be focused.
 
-The bridge grants one machine-global clipboard lease at a time. The caller must hold the lease across the complete copy → paste → send verification lifecycle and release it in `finally`. Waiting accounts are serialized. A 60-second expiry releases abandoned leases.
+The bridge grants one machine-global clipboard lease at a time. The caller must hold the lease across the complete copy → paste → send verification lifecycle and release it in `finally`. Waiting accounts are serialized. A 60-second expiry releases abandoned leases. If a waiting backend request disconnects or times out, the bridge removes it from the queue before it can write an orphaned image.
 
 When the Electron bridge is unavailable (for example, plain `npm start` development), the CLI keeps the existing page Clipboard API fallback. A configured bridge failure does not fall back mid-operation because doing so would bypass lease coordination.
 
@@ -19,9 +19,9 @@ When the Electron bridge is unavailable (for example, plain `npm start` developm
 
 Each automation run acquires a lease for its BOSS Account's CDP endpoint. On Windows the bridge resolves the Chrome PID from the listening CDP port, restores/maximizes the top-level window, and calls Win32 `EnableWindow(hwnd, FALSE)`. This prevents user input from crossing into a browser while automation is driving it.
 
-The backend heartbeats the lease every 20 seconds. The bridge automatically unfreezes the main and child windows after 60 seconds without a heartbeat. Runs release the lease only after their loop has settled; timeout/abort handling therefore remains fail-closed. Win32 freeze/unfreeze verifies the resulting enabled state and retries up to three times.
+The backend heartbeats the lease every 20 seconds. The bridge automatically unfreezes the main and child windows after 60 seconds without a heartbeat. Runs release the lease only after their loop has settled; timeout/abort handling therefore remains fail-closed. Win32 freeze/unfreeze verifies every visible top-level window, retries up to three times, and rejects partial success.
 
-On the first browser-readiness pass of each backend lifetime, the backend requests an orphan recovery. The bridge only unfreezes when that CDP port has no active isolation lease, so a restarted app can recover a Chrome window left disabled by a prior hard crash without releasing a currently running browser.
+Acquire, recover, and release operations reserve the normalized CDP port before awaiting Win32 work, so concurrent requests cannot pass the lease check together. On the first browser-readiness pass of each backend lifetime, the backend may request orphan recovery only after SQLite confirms that the browser instance is not busy, has no current run, and has no pending/running sourcing run, and the same account has no in-memory task lock. The bridge then independently requires that the CDP port has no active lease or in-flight native operation.
 
 Login, security verification, paused-account, and other manual flows run outside the automation lease and remain interactive. Manual browser hiding still uses alpha transparency rather than minimization, and hidden windows are removed from the taskbar without triggering Chromium's minimized-window throttling.
 
@@ -31,7 +31,7 @@ On shutdown, Electron waits for bridge cleanup so active windows are unfrozen be
 
 Before automation, browser readiness maximizes the account window without activating it and records a privacy-safe geometry snapshot when it changes. The snapshot includes native bounds, screen/available/outer/inner dimensions, device pixel ratio, visual viewport scale, visibility state, and duplicate BOSS page count; it excludes page URLs and candidate identifiers.
 
-The guard warns without blocking when Windows device scale differs from the expected factor 1, the visual viewport is scaled, the page is hidden, the viewport is too small, or duplicate BOSS pages exist. A window that becomes non-maximized is repaired even when ordinary maximize calls are inside their cooldown. Page zoom is not forced below 100%, and the guard does not inject layout-changing CSS into BOSS.
+The guard warns without blocking when Windows device scale differs from the expected factor 1, the visual viewport is scaled, the page is hidden, the viewport is too small, or duplicate BOSS pages exist. A window that becomes non-maximized is repaired even when ordinary maximize calls are inside their cooldown. The best-effort CDP probe has a 2.5-second total deadline, and a still-running timed-out probe suppresses duplicate probes instead of delaying or multiplying work. Page zoom is not forced below 100%, and the guard does not inject layout-changing CSS into BOSS.
 
 ## Safety rules
 

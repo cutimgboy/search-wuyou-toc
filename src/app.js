@@ -40,7 +40,8 @@ function createBrowserReadinessService({ services = {}, config = {}, pool = null
   return new TocBrowserReadinessService({
     pool,
     config,
-    accountSafetyService: services.accountSafety || null
+    accountSafetyService: services.accountSafety || null,
+    taskLock: services.taskLock || null
   });
 }
 

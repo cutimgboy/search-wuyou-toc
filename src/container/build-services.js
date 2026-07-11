@@ -134,7 +134,13 @@ const runtimeStateService = new RuntimeStateService({ pool });
 const schedulerService = new SchedulerService({ pool });
 const jobService = new JobService({ pool, agentService, taskLock, accountSafetyService });
 agentService.jobService = jobService;
-const tocBrowserReadinessService = new TocBrowserReadinessService({ pool, config, fetchCdp: cdpFetch, accountSafetyService });
+const tocBrowserReadinessService = new TocBrowserReadinessService({
+  pool,
+  config,
+  fetchCdp: cdpFetch,
+  accountSafetyService,
+  taskLock
+});
 const tocAutomationService = new TocAutomationService({
   pool,
   agentService,

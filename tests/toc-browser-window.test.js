@@ -151,6 +151,40 @@ test('BossCdpClient.getBrowserDisplayState reports native bounds and page geomet
   assert.equal(display.targetId, 'P1');
 });
 
+test('BossCdpClient.getBrowserDisplayState bounds a stalled websocket connection', async () => {
+  const requestImpl = async (url) => {
+    if (url.endsWith('/json')) {
+      return {
+        ok: true,
+        json: async () => ([{
+          type: 'page',
+          url: 'https://www.zhipin.com/web/boss/recommend',
+          id: 'P1',
+          webSocketDebuggerUrl: 'ws://127.0.0.1:9224/devtools/page/P1'
+        }])
+      };
+    }
+    return { ok: false };
+  };
+  let resolveConnection;
+  let closeCalls = 0;
+  const client = new BossCdpClient({
+    endpoint: 'http://127.0.0.1:9224',
+    requestImpl,
+    connectImpl: async () => new Promise((resolve) => { resolveConnection = resolve; })
+  });
+
+  const startedAt = Date.now();
+  await assert.rejects(
+    client.getBrowserDisplayState({ timeoutMs: 10 }),
+    /browser_display_probe_timeout/
+  );
+  assert.ok(Date.now() - startedAt < 200);
+  resolveConnection({ close: async () => { closeCalls += 1; } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(closeCalls, 1, 'late websocket connections must be closed after the deadline');
+});
+
 test('BossCdpClient.setBrowserWindowState 拒绝非法 state', async () => {
   const client = new BossCdpClient({ endpoint: 'http://127.0.0.1:9224' });
   await assert.rejects(() => client.setBrowserWindowState({ state: 'wat' }), /invalid_window_state/);
@@ -220,6 +254,25 @@ test('setBrowserWindowFrozenByEndpoint uses Win32 EnableWindow and restores maxi
   assert.deepEqual(result.pids, [4321]);
   assert.equal(result.results[0].attempts, 2);
   assert.equal(scripts.length, 1);
+});
+
+test('setBrowserWindowFrozenByEndpoint rejects partial success across top-level windows', async () => {
+  const execFileImpl = (file, args, options, callback) => {
+    if (file === 'netstat') {
+      return callback(null, '  TCP    127.0.0.1:9223    0.0.0.0:0    LISTENING    4321\r\n', '');
+    }
+    return callback(null, '{"ok":true,"pid":4321,"frozen":true,"handles":2,"changed":1,"attempts":3}', '');
+  };
+
+  await assert.rejects(
+    setBrowserWindowFrozenByEndpoint({
+      endpoint: 'http://127.0.0.1:9223',
+      frozen: true,
+      platform: 'win32',
+      execFileImpl
+    }),
+    /partial_window_state_change/
+  );
 });
 
 test('setBrowserWindowFrozenByEndpoint unfreezes the main and child windows', async () => {

@@ -76,20 +76,28 @@ function alignCdpWebSocketUrl(wsUrl, anchorEndpoint) {
   }
 }
 
-async function cdpConnectWebSocket(url) {
+async function cdpConnectWebSocket(url, { signal = null } = {}) {
   const socket = cdpWebSocket(url);
   await new Promise((resolve, reject) => {
     const cleanup = () => {
       socket.off('open', onOpen);
       socket.off('error', onError);
       socket.off('close', onClose);
+      signal?.removeEventListener?.('abort', onAbort);
     };
     const onOpen = () => { cleanup(); resolve(); };
     const onError = () => { cleanup(); reject(new Error('boss_cdp_socket_error')); };
     const onClose = () => { cleanup(); reject(new Error('boss_cdp_socket_closed')); };
+    const onAbort = () => {
+      cleanup();
+      try { socket.terminate(); } catch (_) { /* noop */ }
+      reject(new Error('boss_cdp_socket_aborted'));
+    };
+    if (signal?.aborted) return onAbort();
     socket.once('open', onOpen);
     socket.once('error', onError);
     socket.once('close', onClose);
+    signal?.addEventListener?.('abort', onAbort, { once: true });
   });
 
   const messageQueue = [];
