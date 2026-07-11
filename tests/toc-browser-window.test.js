@@ -226,7 +226,7 @@ test('setBrowserWindowOpacityByEndpoint on Windows 通过 CDP 端口找到 Chrom
   assert.deepEqual(calls.map((call) => call.file), ['netstat', 'powershell.exe']);
 });
 
-test('setBrowserWindowFrozenByEndpoint uses Win32 EnableWindow and restores maximized state before freezing', async () => {
+test('setBrowserWindowFrozenByEndpoint uses Win32 EnableWindow and shows windows without activation before freezing', async () => {
   const scripts = [];
   const execFileImpl = (file, args, options, callback) => {
     if (file === 'netstat') {
@@ -238,7 +238,10 @@ test('setBrowserWindowFrozenByEndpoint uses Win32 EnableWindow and restores maxi
     assert.match(script, /EnableWindow\(IntPtr hWnd, bool bEnable\)/);
     assert.match(script, /IsWindowEnabled\(IntPtr hWnd\)/);
     assert.match(script, /\$maxAttempts = 3/);
-    assert.match(script, /ShowWindow\(\$hWnd, \$SW_MAXIMIZE\)/);
+    assert.match(script, /IsIconic\(\$hWnd\)/);
+    assert.match(script, /ShowWindow\(\$hWnd, \$SW_SHOWNOACTIVATE\)/);
+    assert.match(script, /SWP_NOACTIVATE/);
+    assert.doesNotMatch(script, /SW_MAXIMIZE/);
     assert.match(script, /EnableWindow\(\$hWnd, \$false\)/);
     return callback(null, '{"ok":true,"pid":4321,"frozen":true,"handles":1,"changed":1,"attempts":2}', '');
   };

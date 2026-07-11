@@ -17,7 +17,7 @@ When the Electron bridge is unavailable (for example, plain `npm start` developm
 
 ## Windows browser-window isolation
 
-Each automation run acquires a lease for its BOSS Account's CDP endpoint. On Windows the bridge resolves the Chrome PID from the listening CDP port, restores/maximizes the top-level window, and calls Win32 `EnableWindow(hwnd, FALSE)`. This prevents user input from crossing into a browser while automation is driving it.
+Each automation run acquires a lease for its BOSS Account's CDP endpoint. On Windows the bridge resolves the Chrome PID from the listening CDP port, restores a minimized top-level window without activating it (`SW_SHOWNOACTIVATE` + `SWP_NOACTIVATE`), and calls Win32 `EnableWindow(hwnd, FALSE)`. Freezing never activates the window or steals keyboard focus; maximization stays with the CDP display guard, which uses `activate:false`. This prevents user input from crossing into a browser while automation is driving it.
 
 The backend heartbeats the lease every 20 seconds. The bridge automatically unfreezes the main and child windows after 60 seconds without a heartbeat. Runs release the lease only after their loop has settled; timeout/abort handling therefore remains fail-closed. Win32 freeze/unfreeze verifies every visible top-level window, retries up to three times, and rejects partial success. If freezing fails or throws partway, the bridge immediately best-effort unfreezes that browser before reporting the error, so no window is left disabled without a lease to expire.
 

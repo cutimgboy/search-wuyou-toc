@@ -142,6 +142,8 @@ $result | ConvertTo-Json -Compress
 `;
 }
 
+// 冻结不抓焦点:仅在窗口最小化时无激活恢复(SW_SHOWNOACTIVATE),再以 SWP_NOACTIVATE 确保可见;
+// 不用 SW_MAXIMIZE(会激活窗口打断用户输入)。最大化由 CDP 显示守卫以 activate:false 负责。
 function buildSetWindowFrozenScript({ pid, frozen }) {
   const targetPid = Number(pid);
   if (!Number.isInteger(targetPid) || targetPid <= 0) {
@@ -180,13 +182,24 @@ public class TocWindowIsolation {
   [DllImport("user32.dll")]
   public static extern bool IsWindowEnabled(IntPtr hWnd);
 
+  [DllImport("user32.dll")]
+  public static extern bool IsIconic(IntPtr hWnd);
+
+  [DllImport("user32.dll")]
+  public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
 }
 "@
 
 $targetPid = ${targetPid}
 $freeze = $${shouldFreeze ? 'true' : 'false'}
 $GW_OWNER = 4
-$SW_MAXIMIZE = 3
+$SW_SHOWNOACTIVATE = 4
+$SWP_NOSIZE = 0x0001
+$SWP_NOMOVE = 0x0002
+$SWP_NOZORDER = 0x0004
+$SWP_NOACTIVATE = 0x0010
+$SWP_SHOWWINDOW = 0x0040
 $handles = New-Object System.Collections.ArrayList
 $callback = [TocWindowIsolation+EnumWindowsProc]{
   param([IntPtr]$hWnd, [IntPtr]$lParam)
@@ -218,7 +231,10 @@ foreach ($hWnd in $handles) {
   while (-not $succeeded -and $attempt -lt $maxAttempts) {
     $attempt += 1
     if ($freeze) {
-      [void][TocWindowIsolation]::ShowWindow($hWnd, $SW_MAXIMIZE)
+      if ([TocWindowIsolation]::IsIconic($hWnd)) {
+        [void][TocWindowIsolation]::ShowWindow($hWnd, $SW_SHOWNOACTIVATE)
+      }
+      [void][TocWindowIsolation]::SetWindowPos($hWnd, [IntPtr]::Zero, 0, 0, 0, 0, ($SWP_NOMOVE -bor $SWP_NOSIZE -bor $SWP_NOZORDER -bor $SWP_NOACTIVATE -bor $SWP_SHOWWINDOW))
       Start-Sleep -Milliseconds 50
       [void][TocWindowIsolation]::EnableWindow($hWnd, $false)
       $succeeded = -not [TocWindowIsolation]::IsWindowEnabled($hWnd)
