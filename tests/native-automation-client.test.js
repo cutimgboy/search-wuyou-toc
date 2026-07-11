@@ -73,6 +73,23 @@ test('NativeAutomationClient keeps a window isolation lease alive and releases i
   assert.equal(cleared, 17);
 });
 
+test('NativeAutomationClient requests orphaned window interaction recovery', async () => {
+  const calls = [];
+  const client = new NativeAutomationClient({
+    url: 'http://127.0.0.1:54323',
+    token: 'native-token',
+    fetchImpl: async (url, options) => {
+      calls.push({ url, body: JSON.parse(options.body) });
+      return jsonResponse(200, { ok: true, recovered: true, frozen: false });
+    }
+  });
+
+  const result = await client.recoverWindowInteraction({ endpoint: 'http://127.0.0.1:9223' });
+  assert.equal(result.recovered, true);
+  assert.equal(calls[0].url.endsWith('/window/recover'), true);
+  assert.deepEqual(calls[0].body, { endpoint: 'http://127.0.0.1:9223' });
+});
+
 test('NativeAutomationClient is disabled when Electron did not provide bridge credentials', () => {
   const client = new NativeAutomationClient({ url: '', token: '' });
   assert.equal(client.configured, false);

@@ -1,12 +1,58 @@
 const { ChromeLauncher } = require('./chrome-launcher');
 const { cdpFetch } = require('./cdp-fetch');
 const { BossCdpClient } = require('./boss-cdp-client');
+const { getNativeAutomationClient } = require('./native-automation-client');
 const {
   normalizeBossUserId,
   evaluateBossIdentityGuard
 } = require('./boss-identity-guard');
 
 const BOSS_SAFE_URL_RE = /\/safe\/|\/verify(\/|\?)|\/captcha|\/risk|_security_check(?:=|%3D)/i;
+
+function browserDisplayLogSnapshot(display = {}) {
+  return {
+    windowState: display.windowState ?? null,
+    bounds: display.bounds ?? null,
+    screenWidth: display.screenWidth ?? null,
+    screenHeight: display.screenHeight ?? null,
+    availWidth: display.availWidth ?? null,
+    availHeight: display.availHeight ?? null,
+    outerWidth: display.outerWidth ?? null,
+    outerHeight: display.outerHeight ?? null,
+    innerWidth: display.innerWidth ?? null,
+    innerHeight: display.innerHeight ?? null,
+    devicePixelRatio: display.devicePixelRatio ?? null,
+    visualViewportScale: display.visualViewportScale ?? null,
+    visibilityState: display.visibilityState ?? null,
+    bossPageCount: Number(display.bossPageCount || 0)
+  };
+}
+
+function browserDisplayWarnings(display = {}, { expectDeviceScaleFactorOne = false } = {}) {
+  const warnings = [];
+  const dpr = display.devicePixelRatio == null ? Number.NaN : Number(display.devicePixelRatio);
+  const visualScale = display.visualViewportScale == null ? Number.NaN : Number(display.visualViewportScale);
+  if (expectDeviceScaleFactorOne && Number.isFinite(dpr) && Math.abs(dpr - 1) > 0.05) {
+    warnings.push('device_scale_factor_unexpected');
+  }
+  if (Number.isFinite(visualScale) && Math.abs(visualScale - 1) > 0.01) {
+    warnings.push('visual_viewport_scaled');
+  }
+  if (display.windowState && display.windowState !== 'maximized') {
+    warnings.push('browser_window_not_maximized');
+  }
+  if (display.visibilityState === 'hidden') {
+    warnings.push('browser_page_hidden');
+  }
+  if ((Number(display.innerWidth) > 0 && Number(display.innerWidth) < 1200)
+    || (Number(display.innerHeight) > 0 && Number(display.innerHeight) < 640)) {
+    warnings.push('browser_viewport_too_small');
+  }
+  if (Number(display.bossPageCount) > 1) {
+    warnings.push('duplicate_boss_pages');
+  }
+  return warnings;
+}
 
 function isBossHostTarget(target = {}) {
   const raw = String(target.url || '');
@@ -243,6 +289,8 @@ async function readBossLoginStatus(endpoint, fetchCdp = cdpFetch, options = {}) 
 class TocBrowserReadinessService {
   // 按 endpoint 记录上次成功「前台恢复/最大化」的时间戳,供 ensureForeground 冷却去抖。
   #lastForegroundAtByEndpoint = new Map();
+  #lastDisplaySignatureByEndpoint = new Map();
+  #recoveredWindowEndpoints = new Set();
 
   constructor({
     pool = null,
@@ -251,7 +299,9 @@ class TocBrowserReadinessService {
     fetchCdp = cdpFetch,
     cdpEvaluate = null,
     windowControllerFactory = ({ endpoint }) => new BossCdpClient({ endpoint }),
-    accountSafetyService = null
+    accountSafetyService = null,
+    nativeAutomationClient = getNativeAutomationClient(),
+    logger = console
   } = {}) {
     this.pool = pool;
     this.config = config || {};
@@ -260,11 +310,17 @@ class TocBrowserReadinessService {
     this.cdpEvaluate = cdpEvaluate;
     this.windowControllerFactory = windowControllerFactory;
     this.accountSafetyService = accountSafetyService || null;
-    // 前台去抖:对齐网招精灵——运行期出帧保活已由 backgrounding flags(启动参数)+
-    // focus emulation(Emulation.setFocusEmulationEnabled + Page.setWebLifecycleState)+
-    // powerSaveBlocker 兜住,不需要每个自动化任务前都反复最大化。默认每个后端生命周期、
-    // 每个 endpoint 只自动恢复/最大化一次,避免 job_sync/source/inbox_drain/followup 跨 90s
-    // 间隔后仍反复最大化造成窗口抖动并覆盖用户手动布置。显式 config/env
+    this.nativeAutomationClient = nativeAutomationClient || null;
+    this.logger = logger || console;
+    this.expectDeviceScaleFactorOne = this.config.expectDeviceScaleFactorOne != null
+      ? this.config.expectDeviceScaleFactorOne === true
+      : process.platform === 'win32' && !/^(0|false|no|off)$/i.test(
+        String(process.env.TOC_CHROME_FORCE_DEVICE_SCALE_FACTOR || '1').trim()
+      );
+    // 前台去抖:运行期出帧保活由 backgrounding flags(启动参数)+focus emulation+
+    // powerSaveBlocker 兜住,不需要每个任务都盲目最大化。默认每个后端生命周期、每个 endpoint
+    // 只主动最大化一次；后续任务只采集轻量显示快照，确认窗口真的变成 non-maximized 时才修复，
+    // 避免无意义抖动，同时不放任用户误缩放窗口破坏 BOSS 响应式布局。显式 config/env
     // (TOC_BROWSER_FOREGROUND_COOLDOWN_MS) 可恢复按毫秒冷却;置 0 关闭;now 可注入便于测试。
     const cooldownRaw = this.config.foregroundCooldownMs != null
       ? this.config.foregroundCooldownMs
@@ -314,6 +370,25 @@ class TocBrowserReadinessService {
     const launcher = this.buildLauncher(targetEndpoint, instance);
     try {
       const result = await launcher.ensureRunning();
+      let windowRecovery = null;
+      if (!this.#recoveredWindowEndpoints.has(targetEndpoint)
+        && this.nativeAutomationClient?.recoverWindowInteraction
+        && this.nativeAutomationClient.configured !== false) {
+        try {
+          windowRecovery = await this.nativeAutomationClient.recoverWindowInteraction({ endpoint: targetEndpoint });
+          if (windowRecovery?.ok !== false) this.#recoveredWindowEndpoints.add(targetEndpoint);
+        } catch (error) {
+          windowRecovery = {
+            ok: false,
+            recovered: false,
+            error: error?.message || 'browser_window_recovery_failed',
+            ...(error?.code ? { code: error.code } : {})
+          };
+          if (error?.code !== 'window_recovery_busy') {
+            this.logger.warn?.(`[browser-display] ${targetEndpoint} window recovery failed: ${windowRecovery.error}`);
+          }
+        }
+      }
       const loginStatus = await readBossLoginStatus(targetEndpoint, this.fetchCdp, { evaluateCdp: this.cdpEvaluate });
       const authPersist = await this.#persistBossAuth(loginStatus, targetEndpoint);
       if (requireBossLogin && authPersist?.identityGuardBlocked) {
@@ -346,6 +421,7 @@ class TocBrowserReadinessService {
         status: 'idle',
         reason,
         loginStatus,
+        ...(windowRecovery ? { windowRecovery } : {}),
         ...(foregroundResult ? { foreground: foregroundResult } : {}),
         ...result
       };
@@ -364,37 +440,81 @@ class TocBrowserReadinessService {
   // 对齐网招精灵:自动化开跑前恢复/最大化浏览器,但不显式置前;这样用户用透明隐藏时
   // 不会把 0 透明度窗口抢成前台,同时避免最小化状态让 Chrome 停止出帧。该步骤
   // best-effort，失败不阻断登录态检查与后续错误上报。
-  // 去抖:被动遮挡/后台节流的保活已由 backgrounding flags + focus emulation + powerSaveBlocker
-  // 承担,反复最大化不额外提供保活价值,只会抖动窗口并覆盖用户手动布置。故冷却窗口内直接
-  // 跳过(force=true 可绕过,给手动「显示浏览器」等强意图用)。
+  // 去抖:冷却窗口内不盲目重复最大化，但仍读取显示快照；只有原生 windowState 明确不是
+  // maximized 时才绕过冷却修复。force=true 给手动「显示浏览器」等强意图使用。
+  async #withDisplayProbe(controller, targetEndpoint, result) {
+    if (!controller?.getBrowserDisplayState) return result;
+    try {
+      const display = await controller.getBrowserDisplayState();
+      const displayWarnings = browserDisplayWarnings(display, {
+        expectDeviceScaleFactorOne: this.expectDeviceScaleFactorOne
+      });
+      const displayLogSnapshot = browserDisplayLogSnapshot(display);
+      const displaySignature = JSON.stringify(displayLogSnapshot);
+      if (this.#lastDisplaySignatureByEndpoint.get(targetEndpoint) !== displaySignature) {
+        this.#lastDisplaySignatureByEndpoint.set(targetEndpoint, displaySignature);
+        this.logger.info?.(`[browser-display] ${targetEndpoint} snapshot ${displaySignature}`);
+      }
+      if (displayWarnings.length) {
+        this.logger.warn?.(`[browser-display] ${targetEndpoint} ${displayWarnings.join(',')} ${displaySignature}`);
+      }
+      return { ...result, display, displayWarnings };
+    } catch (error) {
+      return { ...result, displayError: error?.message || 'browser_display_probe_failed' };
+    }
+  }
+
+  async #probeSkippedOrRepair(controller, targetEndpoint, skippedResult) {
+    const probed = await this.#withDisplayProbe(controller, targetEndpoint, skippedResult);
+    const previousState = probed?.display?.windowState;
+    if (!previousState || previousState === 'maximized' || !controller?.setBrowserWindowState) {
+      return probed;
+    }
+    const repaired = await controller.setBrowserWindowState({ state: 'maximized', activate: false });
+    if (repaired?.ok) {
+      this.#lastForegroundAtByEndpoint.set(targetEndpoint, this.now());
+    }
+    return this.#withDisplayProbe(controller, targetEndpoint, {
+      ...repaired,
+      repairedFrom: previousState,
+      priorSkip: skippedResult.skipped
+    });
+  }
+
   async ensureForeground({ endpoint = null, instance = null, force = false } = {}) {
     const targetEndpoint = this.getEndpoint(instance?.cdp_endpoint || endpoint);
-    if (!force) {
-      const last = this.#lastForegroundAtByEndpoint.get(targetEndpoint);
-      if (last != null) {
-        const sinceMs = this.now() - last;
-        if (this.foregroundCooldownMs == null) {
-          return { ok: true, skipped: 'foreground_once_per_process', sinceMs };
-        }
-        if (this.foregroundCooldownMs > 0) {
-          // sinceMs<0 表示时钟回拨,保守地放行重做并刷新时间戳。
-          if (sinceMs >= 0 && sinceMs < this.foregroundCooldownMs) {
-            return { ok: true, skipped: 'foreground_cooldown', cooldownMs: this.foregroundCooldownMs, sinceMs };
-          }
-        }
-      }
-    }
     try {
       const controller = this.windowControllerFactory({ endpoint: targetEndpoint });
       if (!controller?.setBrowserWindowState) {
         return { ok: false, skipped: 'browser_window_controller_unavailable' };
+      }
+      if (!force) {
+        const last = this.#lastForegroundAtByEndpoint.get(targetEndpoint);
+        if (last != null) {
+          const sinceMs = this.now() - last;
+          if (this.foregroundCooldownMs == null) {
+            return this.#probeSkippedOrRepair(controller, targetEndpoint, {
+              ok: true,
+              skipped: 'foreground_once_per_process',
+              sinceMs
+            });
+          }
+          if (this.foregroundCooldownMs > 0 && sinceMs >= 0 && sinceMs < this.foregroundCooldownMs) {
+            return this.#probeSkippedOrRepair(controller, targetEndpoint, {
+              ok: true,
+              skipped: 'foreground_cooldown',
+              cooldownMs: this.foregroundCooldownMs,
+              sinceMs
+            });
+          }
+        }
       }
       const result = await controller.setBrowserWindowState({ state: 'maximized', activate: false });
       // 仅在成功后记冷却时间戳:失败不占用冷却,下次仍会立即重试恢复。
       if (result?.ok) {
         this.#lastForegroundAtByEndpoint.set(targetEndpoint, this.now());
       }
-      return result;
+      return this.#withDisplayProbe(controller, targetEndpoint, result);
     } catch (error) {
       return { ok: false, error: error?.message || 'browser_window_unavailable' };
     }

@@ -11,6 +11,16 @@ function createNativeError(code, message, status = 500) {
   return Object.assign(new Error(message), { code, status });
 }
 
+function windowEndpointKey(endpoint) {
+  try {
+    const parsed = new URL(String(endpoint || ''));
+    const port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
+    return `cdp-port:${port}`;
+  } catch (_) {
+    return String(endpoint || '').trim().toLowerCase();
+  }
+}
+
 function createNativeAutomationBridge({
   clipboard,
   nativeImage,
@@ -105,7 +115,8 @@ function createNativeAutomationBridge({
     if (closed) throw createNativeError('native_bridge_closed', 'Native automation bridge is closed', 503);
     const targetEndpoint = String(endpoint || '').trim();
     if (!targetEndpoint) throw createNativeError('window_isolation_endpoint_required', 'Browser endpoint is required', 400);
-    if (windowLeaseByEndpoint.has(targetEndpoint)) {
+    const endpointKey = windowEndpointKey(targetEndpoint);
+    if (windowLeaseByEndpoint.has(endpointKey)) {
       throw createNativeError('window_isolation_busy', 'Browser window is already isolated', 409);
     }
     const result = await windowIsolationImpl({ endpoint: targetEndpoint, frozen: true });
@@ -115,13 +126,28 @@ function createNativeAutomationBridge({
     const lease = {
       token: randomUUID(),
       endpoint: targetEndpoint,
+      endpointKey,
       owner: String(owner || ''),
       timer: null
     };
     windowLeases.set(lease.token, lease);
-    windowLeaseByEndpoint.set(targetEndpoint, lease.token);
+    windowLeaseByEndpoint.set(endpointKey, lease.token);
     armWindowExpiry(lease);
     return { ok: true, frozen: true, leaseToken: lease.token, endpoint: targetEndpoint, result };
+  }
+
+  async function recoverWindowInteraction({ endpoint } = {}) {
+    if (closed) throw createNativeError('native_bridge_closed', 'Native automation bridge is closed', 503);
+    const targetEndpoint = String(endpoint || '').trim();
+    if (!targetEndpoint) throw createNativeError('window_isolation_endpoint_required', 'Browser endpoint is required', 400);
+    if (windowLeaseByEndpoint.has(windowEndpointKey(targetEndpoint))) {
+      throw createNativeError('window_recovery_busy', 'Browser window is actively isolated', 409);
+    }
+    const result = await windowIsolationImpl({ endpoint: targetEndpoint, frozen: false });
+    if (result?.ok === false) {
+      throw createNativeError('window_recovery_failed', result.error || 'Unable to recover browser window', 409);
+    }
+    return { ok: true, recovered: true, frozen: false, endpoint: targetEndpoint, result };
   }
 
   function heartbeatWindowIsolation(leaseToken) {
@@ -140,7 +166,7 @@ function createNativeAutomationBridge({
       const result = await windowIsolationImpl({ endpoint: lease.endpoint, frozen: false });
       if (result?.ok === false) throw new Error(result.error || 'window_unfreeze_failed');
       windowLeases.delete(token);
-      windowLeaseByEndpoint.delete(lease.endpoint);
+      windowLeaseByEndpoint.delete(lease.endpointKey);
       return { ok: true, released: true, frozen: false, endpoint: lease.endpoint, result };
     } catch (error) {
       armWindowExpiry(lease);
@@ -162,6 +188,7 @@ function createNativeAutomationBridge({
     writeClipboardImage,
     releaseClipboard,
     acquireWindowIsolation,
+    recoverWindowInteraction,
     heartbeatWindowIsolation,
     releaseWindowIsolation,
     close,
@@ -175,7 +202,7 @@ function createNativeAutomationBridge({
         },
         windows: {
           leased: windowLeases.size,
-          endpoints: [...windowLeaseByEndpoint.keys()]
+          endpoints: [...windowLeases.values()].map((lease) => lease.endpoint)
         }
       };
     }
@@ -252,6 +279,11 @@ async function handleBridgeRequest({ req, res, bridge, token }) {
   if (req.method === 'POST' && url.pathname === '/window/acquire') {
     const body = await readJsonBody(req);
     writeJson(res, 201, await bridge.acquireWindowIsolation(body));
+    return;
+  }
+  if (req.method === 'POST' && url.pathname === '/window/recover') {
+    const body = await readJsonBody(req);
+    writeJson(res, 200, await bridge.recoverWindowInteraction(body));
     return;
   }
   if (req.method === 'POST' && url.pathname === '/window/heartbeat') {

@@ -19,11 +19,19 @@ When the Electron bridge is unavailable (for example, plain `npm start` developm
 
 Each automation run acquires a lease for its BOSS Account's CDP endpoint. On Windows the bridge resolves the Chrome PID from the listening CDP port, restores/maximizes the top-level window, and calls Win32 `EnableWindow(hwnd, FALSE)`. This prevents user input from crossing into a browser while automation is driving it.
 
-The backend heartbeats the lease every 20 seconds. The bridge automatically unfreezes the main and child windows after 60 seconds without a heartbeat. Runs release the lease only after their loop has settled; timeout/abort handling therefore remains fail-closed.
+The backend heartbeats the lease every 20 seconds. The bridge automatically unfreezes the main and child windows after 60 seconds without a heartbeat. Runs release the lease only after their loop has settled; timeout/abort handling therefore remains fail-closed. Win32 freeze/unfreeze verifies the resulting enabled state and retries up to three times.
+
+On the first browser-readiness pass of each backend lifetime, the backend requests an orphan recovery. The bridge only unfreezes when that CDP port has no active isolation lease, so a restarted app can recover a Chrome window left disabled by a prior hard crash without releasing a currently running browser.
 
 Login, security verification, paused-account, and other manual flows run outside the automation lease and remain interactive. Manual browser hiding still uses alpha transparency rather than minimization, and hidden windows are removed from the taskbar without triggering Chromium's minimized-window throttling.
 
 On shutdown, Electron waits for bridge cleanup so active windows are unfrozen before the desktop process exits.
+
+## Display guard
+
+Before automation, browser readiness maximizes the account window without activating it and records a privacy-safe geometry snapshot when it changes. The snapshot includes native bounds, screen/available/outer/inner dimensions, device pixel ratio, visual viewport scale, visibility state, and duplicate BOSS page count; it excludes page URLs and candidate identifiers.
+
+The guard warns without blocking when Windows device scale differs from the expected factor 1, the visual viewport is scaled, the page is hidden, the viewport is too small, or duplicate BOSS pages exist. A window that becomes non-maximized is repaired even when ordinary maximize calls are inside their cooldown. Page zoom is not forced below 100%, and the guard does not inject layout-changing CSS into BOSS.
 
 ## Safety rules
 

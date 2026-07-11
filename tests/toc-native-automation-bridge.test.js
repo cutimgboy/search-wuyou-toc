@@ -98,6 +98,35 @@ test('native window isolation rejects overlapping leases for the same browser', 
   await bridge.close();
 });
 
+test('native window recovery unfreezes an orphaned browser but refuses an active lease', async () => {
+  const calls = [];
+  const bridge = createNativeAutomationBridge({
+    clipboard: { writeImage() {} },
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
+    windowIsolationImpl: async ({ endpoint, frozen }) => {
+      calls.push({ endpoint, frozen });
+      return { ok: true, frozen };
+    },
+    leaseTimeoutMs: 5_000
+  });
+
+  const recovered = await bridge.recoverWindowInteraction({ endpoint: 'http://127.0.0.1:9223' });
+  assert.equal(recovered.recovered, true);
+  const lease = await bridge.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223', owner: 'run-1' });
+  await assert.rejects(
+    bridge.recoverWindowInteraction({ endpoint: 'http://127.0.0.1:9223' }),
+    /actively isolated/
+  );
+  await assert.rejects(
+    bridge.recoverWindowInteraction({ endpoint: 'http://localhost:9223' }),
+    /actively isolated/,
+    'endpoint aliases on the same CDP port must not bypass the active lease'
+  );
+  await bridge.releaseWindowIsolation(lease.leaseToken);
+  assert.deepEqual(calls.map((call) => call.frozen), [false, true, false]);
+  await bridge.close();
+});
+
 test('native window isolation lease freezes on acquire and unfreezes on release', async () => {
   const calls = [];
   const bridge = createNativeAutomationBridge({

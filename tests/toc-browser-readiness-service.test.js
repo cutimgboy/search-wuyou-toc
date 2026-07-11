@@ -215,6 +215,38 @@ test('身份漂移守卫:无绑定基准(legacy / 尚未记录身份)→ 不误�
   }
 });
 
+test('ensureReady recovers orphaned native window interaction before automation', async () => {
+  const calls = [];
+  const service = new TocBrowserReadinessService({
+    config: { bossCdpEndpoint: 'http://127.0.0.1:9223' },
+    launcherFactory: () => ({ ensureRunning: async () => ({ alreadyRunning: true }) }),
+    fetchCdp: cdpFetchWithTargets([{
+      id: 'boss-workbench',
+      title: 'BOSS直聘 - 推荐牛人',
+      url: 'https://www.zhipin.com/web/boss/recommend',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:9223/devtools/page/boss-workbench'
+    }]),
+    cdpEvaluate: async () => ({ type: 'object', value: { displayName: '王超', source: 'selector:.user-name' } }),
+    nativeAutomationClient: {
+      async recoverWindowInteraction({ endpoint }) {
+        calls.push(`recover:${endpoint}`);
+        return { ok: true, recovered: true };
+      }
+    },
+    windowControllerFactory: () => ({
+      async setBrowserWindowState() {
+        calls.push('maximize');
+        return { ok: true, windowState: 'maximized' };
+      }
+    })
+  });
+
+  const result = await service.ensureReady({ requireBossLogin: true, foreground: true });
+  await service.ensureReady({ requireBossLogin: true, foreground: true });
+  assert.deepEqual(calls, ['recover:http://127.0.0.1:9223', 'maximize']);
+  assert.equal(result.windowRecovery.recovered, true);
+});
+
 test('ensureReady foreground=true best-effort maximizes browser window before automation without stealing foreground', async () => {
   const foregroundCalls = [];
   const service = new TocBrowserReadinessService({
@@ -240,6 +272,36 @@ test('ensureReady foreground=true best-effort maximizes browser window before au
   assert.deepEqual(foregroundCalls, [{ endpoint: 'http://127.0.0.1:9223', state: 'maximized', activate: false }]);
   assert.equal(result.foreground.windowState, 'maximized');
   assert.equal(result.foreground.activate, false);
+});
+
+test('ensureForeground reports display density and duplicate BOSS tab warnings without blocking automation', async () => {
+  const service = new TocBrowserReadinessService({
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      expectDeviceScaleFactorOne: true
+    },
+    windowControllerFactory: () => ({
+      setBrowserWindowState: async () => ({ ok: true, windowState: 'maximized' }),
+      getBrowserDisplayState: async () => ({
+        ok: true,
+        windowState: 'maximized',
+        innerWidth: 1536,
+        innerHeight: 780,
+        devicePixelRatio: 1.25,
+        visualViewportScale: 1,
+        visibilityState: 'visible',
+        bossPageCount: 2
+      })
+    })
+  });
+
+  const result = await service.ensureForeground({ force: true });
+  assert.equal(result.ok, true);
+  assert.equal(result.display.devicePixelRatio, 1.25);
+  assert.deepEqual(result.displayWarnings, [
+    'device_scale_factor_unexpected',
+    'duplicate_boss_pages'
+  ]);
 });
 
 // 前台去抖:构造一个只带可注入时钟 + 窗口控制 mock 的 service,直接驱 ensureForeground。
@@ -279,6 +341,99 @@ test('ensureForeground default only auto-maximizes once per backend lifetime per
       process.env.TOC_BROWSER_FOREGROUND_COOLDOWN_MS = prevCooldown;
     }
   }
+});
+
+test('ensureForeground does not misclassify unavailable display metrics as zero scale', async () => {
+  const service = new TocBrowserReadinessService({
+    config: { bossCdpEndpoint: 'http://127.0.0.1:9223', expectDeviceScaleFactorOne: true },
+    logger: { info() {}, warn() {} },
+    windowControllerFactory: () => ({
+      async setBrowserWindowState() { return { ok: true, windowState: 'maximized' }; },
+      async getBrowserDisplayState() {
+        return { ok: true, windowState: 'maximized', devicePixelRatio: null, visualViewportScale: null };
+      }
+    })
+  });
+
+  const result = await service.ensureForeground({ force: true });
+  assert.deepEqual(result.displayWarnings, []);
+});
+
+test('ensureForeground logs the display snapshot once and again only when geometry changes', async () => {
+  let innerWidth = 1904;
+  const info = [];
+  const service = new TocBrowserReadinessService({
+    config: { bossCdpEndpoint: 'http://127.0.0.1:9223', foregroundCooldownMs: 90000, now: () => 1000 },
+    logger: { info(message) { info.push(message); }, warn() {} },
+    windowControllerFactory: () => ({
+      async setBrowserWindowState() { return { ok: true, windowState: 'maximized' }; },
+      async getBrowserDisplayState() {
+        return { ok: true, url: 'https://www.zhipin.com/web/chat/index?uid=private-candidate', windowState: 'maximized', innerWidth, innerHeight: 941, devicePixelRatio: 1, visualViewportScale: 1, bossPageCount: 1 };
+      }
+    })
+  });
+
+  await service.ensureForeground({ force: true });
+  await service.ensureForeground({ force: true });
+  innerWidth = 1700;
+  await service.ensureForeground({ force: true });
+  assert.equal(info.length, 2);
+  assert.match(info[0], /"innerWidth":1904/);
+  assert.match(info[1], /"innerWidth":1700/);
+  assert.doesNotMatch(info.join('\n'), /private-candidate/);
+});
+
+test('ensureForeground still probes display geometry when maximize is skipped by cooldown', async () => {
+  let clock = 1000;
+  let maximizeCalls = 0;
+  let probeCalls = 0;
+  const service = new TocBrowserReadinessService({
+    config: { bossCdpEndpoint: 'http://127.0.0.1:9223', foregroundCooldownMs: 90000, now: () => clock },
+    logger: { warn() {} },
+    windowControllerFactory: () => ({
+      async setBrowserWindowState() { maximizeCalls += 1; return { ok: true, windowState: 'maximized' }; },
+      async getBrowserDisplayState() {
+        probeCalls += 1;
+        return { ok: true, windowState: 'maximized', innerWidth: 1904, innerHeight: 941, devicePixelRatio: 1, visualViewportScale: 1, bossPageCount: 1 };
+      }
+    })
+  });
+
+  await service.ensureForeground();
+  clock += 30000;
+  const second = await service.ensureForeground();
+  assert.equal(second.skipped, 'foreground_cooldown');
+  assert.equal(second.display.innerWidth, 1904);
+  assert.equal(maximizeCalls, 1);
+  assert.equal(probeCalls, 2);
+});
+
+test('ensureForeground repairs a non-maximized window even inside the maximize cooldown', async () => {
+  let clock = 1000;
+  let windowState = 'maximized';
+  let maximizeCalls = 0;
+  const service = new TocBrowserReadinessService({
+    config: { bossCdpEndpoint: 'http://127.0.0.1:9223', foregroundCooldownMs: 90000, now: () => clock },
+    logger: { info() {}, warn() {} },
+    windowControllerFactory: () => ({
+      async setBrowserWindowState() {
+        maximizeCalls += 1;
+        windowState = 'maximized';
+        return { ok: true, windowState };
+      },
+      async getBrowserDisplayState() {
+        return { ok: true, windowState, innerWidth: windowState === 'maximized' ? 1904 : 1000, innerHeight: 941, devicePixelRatio: 1, visualViewportScale: 1, bossPageCount: 1 };
+      }
+    })
+  });
+
+  await service.ensureForeground();
+  windowState = 'normal';
+  clock += 30000;
+  const second = await service.ensureForeground();
+  assert.equal(maximizeCalls, 2);
+  assert.equal(second.repairedFrom, 'normal');
+  assert.equal(second.display.windowState, 'maximized');
 });
 
 test('ensureForeground skips repeated maximize within configured cooldown window', async () => {

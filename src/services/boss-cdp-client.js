@@ -272,6 +272,65 @@ class BossCdpClient {
     }
   }
 
+  async getBrowserDisplayState({ endpoint } = {}) {
+    const cdpEndpoint = (endpoint || this.endpoint).replace(/\/+$/, '');
+    const page = await this._resolveFirstPage({ endpoint: cdpEndpoint });
+    const targetsResponse = await this.requestImpl(`${cdpEndpoint}/json`);
+    const targets = targetsResponse.ok ? await targetsResponse.json() : [];
+    const bossPageCount = (Array.isArray(targets) ? targets : []).filter(
+      (target) => target?.type === 'page' && /(^|\.)zhipin\.com$/i.test(safeHostname(target.url))
+    ).length;
+
+    let pageGeometry = {};
+    const pageConnection = await this.connectImpl(this._alignWsUrl(page.webSocketDebuggerUrl));
+    try {
+      const result = await this._sendRaw(pageConnection, 'Runtime.evaluate', {
+        expression: `JSON.stringify({
+          screenWidth: window.screen?.width ?? null,
+          screenHeight: window.screen?.height ?? null,
+          availWidth: window.screen?.availWidth ?? null,
+          availHeight: window.screen?.availHeight ?? null,
+          outerWidth: window.outerWidth ?? null,
+          outerHeight: window.outerHeight ?? null,
+          innerWidth: window.innerWidth ?? null,
+          innerHeight: window.innerHeight ?? null,
+          devicePixelRatio: window.devicePixelRatio ?? null,
+          visualViewportScale: window.visualViewport?.scale ?? null,
+          visibilityState: document.visibilityState || null
+        })`,
+        returnByValue: true
+      });
+      pageGeometry = JSON.parse(result?.value || '{}');
+    } finally {
+      await pageConnection.close().catch(() => {});
+    }
+
+    const versionResp = await this.requestImpl(`${cdpEndpoint}/json/version`);
+    if (!versionResp.ok) throw new Error('boss_cdp_version_failed');
+    const version = await versionResp.json();
+    if (!version.webSocketDebuggerUrl) throw new Error('boss_cdp_no_browser_ws');
+    const browserConnection = await this.connectImpl(this._alignWsUrl(version.webSocketDebuggerUrl));
+    try {
+      const win = await this._sendRaw(browserConnection, 'Browser.getWindowForTarget', { targetId: page.id });
+      if (win?.windowId == null) throw new Error('boss_cdp_no_window');
+      const result = await this._sendRaw(browserConnection, 'Browser.getWindowBounds', { windowId: win.windowId });
+      const bounds = result?.bounds || {};
+      return {
+        ok: true,
+        endpoint: cdpEndpoint,
+        targetId: page.id,
+        url: page.url,
+        bossPageCount,
+        windowId: win.windowId,
+        windowState: bounds.windowState || null,
+        bounds,
+        ...pageGeometry
+      };
+    } finally {
+      await browserConnection.close().catch(() => {});
+    }
+  }
+
   // 设置整个浏览器窗口状态:state='maximized' 最大化并置前(显示),兼容 'normal'。
   // 不再用 state='minimized' 做隐藏;Windows 隐藏对齐网招精灵,走窗口透明度而不是最小化。
   // Browser 域命令必须走浏览器级 websocket
@@ -589,6 +648,14 @@ class BossCdpClient {
     }
 
     return { ok: true, x: baseX, y: baseY, totalDeltaY: Number(totalDeltaY) || 0, ticks };
+  }
+}
+
+function safeHostname(value) {
+  try {
+    return new URL(String(value || '')).hostname;
+  } catch (_) {
+    return '';
   }
 }
 

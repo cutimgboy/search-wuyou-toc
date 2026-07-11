@@ -46,6 +46,11 @@ class NativeAutomationClient {
     };
   }
 
+  async recoverWindowInteraction({ endpoint } = {}) {
+    if (!this.configured) return { ok: true, recovered: false, skipped: 'native_automation_bridge_unavailable' };
+    return this.#post('/window/recover', { endpoint });
+  }
+
   async acquireWindowIsolation({ endpoint, owner = '' } = {}) {
     if (!this.configured) throw new Error('native_automation_bridge_unavailable');
     const result = await this.#post('/window/acquire', { endpoint, owner });

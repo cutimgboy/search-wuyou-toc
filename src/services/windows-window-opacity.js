@@ -205,25 +205,35 @@ if ($handles.Count -eq 0) {
 }
 
 $changed = 0
+$attemptsUsed = 0
+$maxAttempts = 3
 $enableChildren = [TocWindowIsolation+EnumWindowsProc]{
   param([IntPtr]$hWnd, [IntPtr]$lParam)
   [void][TocWindowIsolation]::EnableWindow($hWnd, $true)
   return $true
 }
 foreach ($hWnd in $handles) {
-  if ($freeze) {
-    [void][TocWindowIsolation]::ShowWindow($hWnd, $SW_MAXIMIZE)
-    Start-Sleep -Milliseconds 50
-    [void][TocWindowIsolation]::EnableWindow($hWnd, $false)
-    if (-not [TocWindowIsolation]::IsWindowEnabled($hWnd)) { $changed += 1 }
-  } else {
-    [void][TocWindowIsolation]::EnableWindow($hWnd, $true)
-    if ([TocWindowIsolation]::IsWindowEnabled($hWnd)) { $changed += 1 }
-    [void][TocWindowIsolation]::EnumChildWindows($hWnd, $enableChildren, [IntPtr]::Zero)
+  $attempt = 0
+  $succeeded = $false
+  while (-not $succeeded -and $attempt -lt $maxAttempts) {
+    $attempt += 1
+    if ($freeze) {
+      [void][TocWindowIsolation]::ShowWindow($hWnd, $SW_MAXIMIZE)
+      Start-Sleep -Milliseconds 50
+      [void][TocWindowIsolation]::EnableWindow($hWnd, $false)
+      $succeeded = -not [TocWindowIsolation]::IsWindowEnabled($hWnd)
+    } else {
+      [void][TocWindowIsolation]::EnableWindow($hWnd, $true)
+      [void][TocWindowIsolation]::EnumChildWindows($hWnd, $enableChildren, [IntPtr]::Zero)
+      $succeeded = [TocWindowIsolation]::IsWindowEnabled($hWnd)
+    }
+    if (-not $succeeded) { Start-Sleep -Milliseconds 100 }
   }
+  $attemptsUsed = [Math]::Max($attemptsUsed, $attempt)
+  if ($succeeded) { $changed += 1 }
 }
 
-$result = [ordered]@{ ok = ($changed -gt 0); pid = $targetPid; frozen = $freeze; handles = $handles.Count; changed = $changed }
+$result = [ordered]@{ ok = ($changed -gt 0); pid = $targetPid; frozen = $freeze; handles = $handles.Count; changed = $changed; attempts = $attemptsUsed }
 if ($changed -eq 0) { $result.error = 'set_frozen_failed' }
 $result | ConvertTo-Json -Compress
 `;
@@ -325,6 +335,7 @@ async function setWindowFrozenByPid({ pid, frozen, execFileImpl = execFile, time
     frozen: frozen === true,
     handles: Number(result?.handles || 0),
     changed: Number(result?.changed || 0),
+    attempts: Number(result?.attempts || 0),
     ...(result?.error ? { error: result.error } : {})
   };
 }

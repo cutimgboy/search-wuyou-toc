@@ -88,6 +88,69 @@ test('BossCdpClient.setBrowserWindowState 从最小化显示时先 normal 再 ma
   assert.deepEqual(setBounds.map((s) => s.params.bounds.windowState), ['normal', 'maximized']);
 });
 
+test('BossCdpClient.getBrowserDisplayState reports native bounds and page geometry', async () => {
+  const requestImpl = async (url) => {
+    if (url.endsWith('/json/version')) {
+      return { ok: true, json: async () => ({ webSocketDebuggerUrl: 'ws://127.0.0.1:9224/devtools/browser/x' }) };
+    }
+    if (url.endsWith('/json')) {
+      return {
+        ok: true,
+        json: async () => ([
+          { type: 'page', url: 'https://www.zhipin.com/web/boss/recommend', id: 'P1', webSocketDebuggerUrl: 'ws://127.0.0.1:9224/devtools/page/P1' },
+          { type: 'page', url: 'https://www.zhipin.com/web/chat/index', id: 'P2', webSocketDebuggerUrl: 'ws://127.0.0.1:9224/devtools/page/P2' }
+        ])
+      };
+    }
+    return { ok: false };
+  };
+  const makeConnection = (kind) => ({
+    _q: [],
+    async send(raw) {
+      const msg = JSON.parse(raw);
+      let result = {};
+      if (kind === 'page' && msg.method === 'Runtime.evaluate') {
+        result = { result: { value: JSON.stringify({
+          screenWidth: 1920,
+          screenHeight: 1080,
+          availWidth: 1920,
+          availHeight: 1040,
+          outerWidth: 1920,
+          outerHeight: 1040,
+          innerWidth: 1904,
+          innerHeight: 941,
+          devicePixelRatio: 1,
+          visualViewportScale: 1,
+          visibilityState: 'visible'
+        }) } };
+      }
+      if (kind === 'browser' && msg.method === 'Browser.getWindowForTarget') {
+        result = { windowId: 7 };
+      }
+      if (kind === 'browser' && msg.method === 'Browser.getWindowBounds') {
+        result = { bounds: { left: 0, top: 0, width: 1920, height: 1040, windowState: 'maximized' } };
+      }
+      this._q.push(JSON.stringify({ id: msg.id, result }));
+    },
+    async waitForMessage() { return this._q.shift(); },
+    async close() {}
+  });
+  const client = new BossCdpClient({
+    endpoint: 'http://127.0.0.1:9224',
+    requestImpl,
+    connectImpl: async (url) => makeConnection(url.includes('/browser/') ? 'browser' : 'page')
+  });
+
+  const display = await client.getBrowserDisplayState();
+  assert.equal(display.windowState, 'maximized');
+  assert.deepEqual(display.bounds, { left: 0, top: 0, width: 1920, height: 1040, windowState: 'maximized' });
+  assert.equal(display.innerWidth, 1904);
+  assert.equal(display.devicePixelRatio, 1);
+  assert.equal(display.visualViewportScale, 1);
+  assert.equal(display.bossPageCount, 2);
+  assert.equal(display.targetId, 'P1');
+});
+
 test('BossCdpClient.setBrowserWindowState 拒绝非法 state', async () => {
   const client = new BossCdpClient({ endpoint: 'http://127.0.0.1:9224' });
   await assert.rejects(() => client.setBrowserWindowState({ state: 'wat' }), /invalid_window_state/);
@@ -140,9 +203,10 @@ test('setBrowserWindowFrozenByEndpoint uses Win32 EnableWindow and restores maxi
     scripts.push(script);
     assert.match(script, /EnableWindow\(IntPtr hWnd, bool bEnable\)/);
     assert.match(script, /IsWindowEnabled\(IntPtr hWnd\)/);
+    assert.match(script, /\$maxAttempts = 3/);
     assert.match(script, /ShowWindow\(\$hWnd, \$SW_MAXIMIZE\)/);
     assert.match(script, /EnableWindow\(\$hWnd, \$false\)/);
-    return callback(null, '{"ok":true,"pid":4321,"frozen":true,"handles":1,"changed":1}', '');
+    return callback(null, '{"ok":true,"pid":4321,"frozen":true,"handles":1,"changed":1,"attempts":2}', '');
   };
 
   const result = await setBrowserWindowFrozenByEndpoint({
@@ -154,6 +218,7 @@ test('setBrowserWindowFrozenByEndpoint uses Win32 EnableWindow and restores maxi
   assert.equal(result.ok, true);
   assert.equal(result.frozen, true);
   assert.deepEqual(result.pids, [4321]);
+  assert.equal(result.results[0].attempts, 2);
   assert.equal(scripts.length, 1);
 });
 
