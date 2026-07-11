@@ -2,10 +2,18 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { TocRunLauncher } = require('../src/services/toc-automation/run-launcher');
+const { TaskLock } = require('../src/services/task-lock');
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function createHarness({ loopService, runNoProgressTimeoutMs, accountSafetyService = null }) {
+function createHarness({
+  loopService,
+  runTimeoutMs = 0,
+  runNoProgressTimeoutMs,
+  runAbortDrainGraceMs,
+  taskLock = null,
+  accountSafetyService = null
+}) {
   const calls = {
     createRun: [],
     markRunStarted: [],
@@ -17,6 +25,11 @@ function createHarness({ loopService, runNoProgressTimeoutMs, accountSafetyServi
     openHardGate: []
   };
 
+  let resolveFailRun;
+  const failRunCalled = new Promise((resolve) => { resolveFailRun = resolve; });
+  let resolveOpenHardGate;
+  const openHardGateCalled = new Promise((resolve) => { resolveOpenHardGate = resolve; });
+
   const agentService = {
     async createRun(payload) {
       calls.createRun.push(payload);
@@ -25,7 +38,10 @@ function createHarness({ loopService, runNoProgressTimeoutMs, accountSafetyServi
     async markRunStarted(payload) { calls.markRunStarted.push(payload); },
     async recordRunEvent(payload) { calls.recordRunEvent.push(payload); },
     async completeRun(payload) { calls.completeRun.push(payload); },
-    async failRun(payload) { calls.failRun.push(payload); },
+    async failRun(payload) {
+      calls.failRun.push(payload);
+      resolveFailRun(payload);
+    },
     async getRunStatus() { return calls.failRun.length || calls.completeRun.length ? 'failed' : 'running'; }
   };
 
@@ -35,27 +51,37 @@ function createHarness({ loopService, runNoProgressTimeoutMs, accountSafetyServi
   };
 
   const safety = accountSafetyService || {
-    async openHardGate(payload) { calls.openHardGate.push(payload); return payload; }
+    async openHardGate(payload) {
+      calls.openHardGate.push(payload);
+      resolveOpenHardGate(payload);
+      return payload;
+    }
   };
 
   const launcher = new TocRunLauncher({
     agentService,
     repository,
     nowProvider: () => new Date('2026-07-06T09:00:00+08:00'),
-    runTimeoutMs: 0,
+    runTimeoutMs,
     runNoProgressTimeoutMs,
+    runAbortDrainGraceMs,
+    taskLock,
     accountSafetyService: safety
   });
 
-  return { launcher, calls, loopService };
+  return { launcher, calls, loopService, failRunCalled, openHardGateCalled };
 }
 
 test('TocRunLauncher stops a run when it makes no progress for the configured interval', async () => {
   let aborted = false;
   const loopService = {
     run({ signal }) {
-      signal.addEventListener('abort', () => { aborted = true; });
-      return new Promise(() => {});
+      return new Promise((resolve) => {
+        signal.addEventListener('abort', () => {
+          aborted = true;
+          resolve({ ok: false, reason: 'aborted' });
+        }, { once: true });
+      });
     }
   };
   const { launcher, calls } = createHarness({ loopService, runNoProgressTimeoutMs: 20 });
@@ -89,6 +115,116 @@ test('TocRunLauncher stops a run when it makes no progress for the configured in
     noProgressTimeoutMs: 20
   });
   assert.deepEqual(calls.releaseBrowser, [77]);
+});
+
+test('TocRunLauncher keeps the account lock until an aborted loop actually stops', async () => {
+  let finishCleanup;
+  let resolveAborted;
+  const aborted = new Promise((resolve) => { resolveAborted = resolve; });
+  const loopService = {
+    run({ signal }) {
+      return new Promise((resolve) => {
+        finishCleanup = resolve;
+        signal.addEventListener('abort', resolveAborted, { once: true });
+      });
+    }
+  };
+  const taskLock = new TaskLock();
+  const { launcher, calls, failRunCalled } = createHarness({
+    loopService,
+    runTimeoutMs: 20,
+    runNoProgressTimeoutMs: 0,
+    taskLock
+  });
+
+  const startOptions = {
+    runKey: 'inbox:boss:1:timeout-cleanup',
+    jobKey: 'job-a',
+    mode: 'inbox_drain',
+    planSlotRunId: null,
+    bossAccountId: 1,
+    startEventPrefix: 'toc-inbox-drain-start',
+    startEventType: 'toc_inbox_drain_run_started',
+    startStage: 'bootstrap',
+    startMessage: 'TOC inbox drain started',
+    startPayload: {},
+    loopService,
+    runOptions: {},
+    eventPrefix: 'toc-inbox-drain',
+    onError: (error) => ({ ok: false, error: error.message, reason: error.reason })
+  };
+  const started = await launcher.start(startOptions);
+
+  try {
+    await Promise.all([aborted, failRunCalled]);
+
+    assert.deepEqual(calls.releaseBrowser, []);
+    assert.equal(taskLock.isBusy({ bossAccountId: 1 }), true);
+    await assert.rejects(() => launcher.start(startOptions), /task_already_running/);
+  } finally {
+    finishCleanup?.({ ok: false, reason: 'aborted_by_timeout' });
+  }
+
+  const result = await started.finished;
+  assert.match(result.error, /run_timeout:20ms/);
+  assert.deepEqual(calls.releaseBrowser, [77]);
+  assert.equal(taskLock.isBusy({ bossAccountId: 1 }), false);
+});
+
+test('TocRunLauncher hard-gates a cleanup stall and inspects late BOSS auth before releasing', { timeout: 500 }, async () => {
+  let finishCleanup;
+  let resolveAborted;
+  const aborted = new Promise((resolve) => { resolveAborted = resolve; });
+  const loopService = {
+    run({ signal }) {
+      return new Promise((resolve) => {
+        finishCleanup = resolve;
+        signal.addEventListener('abort', resolveAborted, { once: true });
+      });
+    }
+  };
+  const taskLock = new TaskLock();
+  const { launcher, calls, failRunCalled, openHardGateCalled } = createHarness({
+    loopService,
+    runTimeoutMs: 10,
+    runNoProgressTimeoutMs: 0,
+    runAbortDrainGraceMs: 15,
+    taskLock
+  });
+
+  const started = await launcher.start({
+    runKey: 'inbox:boss:1:cleanup-stall',
+    jobKey: 'job-a',
+    mode: 'inbox_drain',
+    planSlotRunId: null,
+    bossAccountId: 1,
+    startEventPrefix: 'toc-inbox-drain-start',
+    startEventType: 'toc_inbox_drain_run_started',
+    startStage: 'bootstrap',
+    startMessage: 'TOC inbox drain started',
+    startPayload: {},
+    loopService,
+    runOptions: {},
+    eventPrefix: 'toc-inbox-drain',
+    onError: (error) => ({ ok: false, error: error.message, reason: error.reason })
+  });
+
+  await Promise.all([aborted, failRunCalled]);
+  const cleanupGate = await openHardGateCalled;
+
+  assert.equal(cleanupGate.signalClass, 'automation_uncertain');
+  assert.equal(calls.recordRunEvent.at(-1).eventType, 'run_abort_drain_timeout');
+  assert.deepEqual(calls.releaseBrowser, []);
+  assert.equal(taskLock.isBusy({ bossAccountId: 1 }), true);
+
+  finishCleanup({ ok: false, reason: 'boss_risk_verify_blocked' });
+  const result = await started.finished;
+
+  assert.match(result.error, /run_timeout:10ms/);
+  assert.equal(calls.openHardGate.length, 2);
+  assert.equal(calls.openHardGate[1].signalClass, 'verification_required');
+  assert.deepEqual(calls.releaseBrowser, [77]);
+  assert.equal(taskLock.isBusy({ bossAccountId: 1 }), false);
 });
 
 test('TocRunLauncher opens account hard gate when a loop returns BOSS risk verification', async () => {

@@ -38,7 +38,16 @@ function authBlockInfoFromError(error) {
 }
 
 class TocRunLauncher {
-  constructor({ agentService, repository, nowProvider, runTimeoutMs = 30 * 60 * 1000, runNoProgressTimeoutMs = 0, taskLock = null, accountSafetyService = null }) {
+  constructor({
+    agentService,
+    repository,
+    nowProvider,
+    runTimeoutMs = 30 * 60 * 1000,
+    runNoProgressTimeoutMs = 0,
+    runAbortDrainGraceMs = 90 * 1000,
+    taskLock = null,
+    accountSafetyService = null
+  }) {
     this.agentService = agentService;
     this.repository = repository;
     this.nowProvider = nowProvider;
@@ -47,6 +56,9 @@ class TocRunLauncher {
       : 0;
     this.runNoProgressTimeoutMs = Number.isFinite(Number(runNoProgressTimeoutMs)) && Number(runNoProgressTimeoutMs) > 0
       ? Number(runNoProgressTimeoutMs)
+      : 0;
+    this.runAbortDrainGraceMs = Number.isFinite(Number(runAbortDrainGraceMs)) && Number(runAbortDrainGraceMs) > 0
+      ? Number(runAbortDrainGraceMs)
       : 0;
     // 唯一浏览器入口的全局互斥锁(__global__ taskLock):source/inbox_drain/rechat/followup 四类 run
     // 都经 start() 进同一个 9223,锁下沉到此一处即覆盖全部,杜绝并发抢浏览器(串职位根因)。
@@ -174,6 +186,25 @@ class TocRunLauncher {
     let noProgressHandle = null;
     let noProgressReject = null;
     let noProgressSettled = false;
+    let loopPromise = null;
+    let loopOutcomeInspected = false;
+    let abortDrainHandle = null;
+    let abortDrainEscalationPromise = null;
+
+    const armAbortDrainWatchdog = () => {
+      if (!(this.runAbortDrainGraceMs > 0) || abortDrainHandle || abortDrainEscalationPromise) return;
+      abortDrainHandle = setTimeout(() => {
+        abortDrainHandle = null;
+        abortDrainEscalationPromise = this.#handleAbortDrainTimeout({
+          runId,
+          bossAccountId,
+          mode,
+          eventPrefix
+        }).catch((error) => {
+          console.warn(`[toc-run-launcher] abort drain escalation failed for run ${runId}: ${error.message}`);
+        });
+      }, this.runAbortDrainGraceMs);
+    };
 
     const makeNoProgressError = () => {
       const error = new Error(`run_no_progress_timeout:${this.runNoProgressTimeoutMs}ms`);
@@ -192,6 +223,9 @@ class TocRunLauncher {
         try { controller?.abort?.(); } catch (_) { /* non-fatal */ }
       }, this.runNoProgressTimeoutMs);
     };
+
+    controller?.signal?.addEventListener?.('abort', armAbortDrainWatchdog, { once: true });
+    if (controller?.signal?.aborted) armAbortDrainWatchdog();
 
     try {
       await this.repository.markBrowserBusy(runId);
@@ -212,7 +246,7 @@ class TocRunLauncher {
         ? new Promise((_, reject) => { noProgressReject = reject; })
         : null;
       armNoProgressTimer();
-      const loopPromise = loopService.run({ runId, ...loopRunOptions });
+      loopPromise = Promise.resolve(loopService.run({ runId, ...loopRunOptions }));
       const races = [loopPromise];
 
       if (this.runTimeoutMs > 0) {
@@ -230,7 +264,10 @@ class TocRunLauncher {
       }
 
       const result = races.length > 1 ? await Promise.race(races) : await loopPromise;
-      await this.#openHardGateIfAuthBlocked({ runId, bossAccountId, mode, eventPrefix, result });
+      if (!controller?.signal?.aborted) {
+        await this.#openHardGateIfAuthBlocked({ runId, bossAccountId, mode, eventPrefix, result });
+        loopOutcomeInspected = true;
+      }
       const status = await this.agentService.getRunStatus?.(runId);
       if (!isTerminalRunStatus(status)) {
         await this.agentService.completeRun({
@@ -241,7 +278,10 @@ class TocRunLauncher {
       }
       return result || { ok: true };
     } catch (error) {
-      await this.#openHardGateIfAuthBlocked({ runId, bossAccountId, mode, eventPrefix, error });
+      if (!controller?.signal?.aborted || !loopPromise) {
+        await this.#openHardGateIfAuthBlocked({ runId, bossAccountId, mode, eventPrefix, error });
+        loopOutcomeInspected = true;
+      }
       const status = await this.agentService.getRunStatus?.(runId);
       if (!isTerminalRunStatus(status)) {
         await this.agentService.failRun({
@@ -258,8 +298,76 @@ class TocRunLauncher {
     } finally {
       if (timeoutHandle) clearTimeout(timeoutHandle);
       if (noProgressHandle) clearTimeout(noProgressHandle);
+      // timeout/abort 只发出停止信号，loop 可能仍在执行 CDP 点击或收尾导航。
+      // 必须等真实 loop 退出后再释放 browser/task lock，避免下一 run 与僵尸 loop 抢同一账号。
+      let loopSettlement = null;
+      if (loopPromise) [loopSettlement] = await Promise.allSettled([loopPromise]);
+      if (abortDrainHandle) clearTimeout(abortDrainHandle);
+      controller?.signal?.removeEventListener?.('abort', armAbortDrainWatchdog);
+      // grace 告警可能与 loop 收尾同时发生；先落 automation_uncertain，再用晚到 auth 结果升级门禁。
+      if (abortDrainEscalationPromise) await abortDrainEscalationPromise;
+      if (!loopOutcomeInspected && loopSettlement) {
+        if (loopSettlement.status === 'fulfilled') {
+          await this.#openHardGateIfAuthBlocked({
+            runId,
+            bossAccountId,
+            mode,
+            eventPrefix,
+            result: loopSettlement.value
+          });
+        } else {
+          await this.#openHardGateIfAuthBlocked({
+            runId,
+            bossAccountId,
+            mode,
+            eventPrefix,
+            error: loopSettlement.reason
+          });
+        }
+      }
       await this.repository.releaseBrowser(runId);
     }
+  }
+
+  async #handleAbortDrainTimeout({ runId, bossAccountId, mode, eventPrefix }) {
+    const occurredAt = this.nowProvider().toISOString();
+    const diagnostics = {
+      reason: 'run_abort_drain_timeout',
+      graceMs: this.runAbortDrainGraceMs,
+      mode: mode || null,
+      eventPrefix: eventPrefix || null
+    };
+    console.warn(
+      `[toc-run-launcher] run ${runId} still active ${this.runAbortDrainGraceMs}ms after abort; retaining account lock`
+    );
+
+    if (this.agentService.recordRunEvent) {
+      await this.agentService.recordRunEvent({
+        runId,
+        eventId: `toc-run-abort-drain-timeout:${runId}`,
+        occurredAt,
+        eventType: 'run_abort_drain_timeout',
+        stage: 'complete',
+        message: 'run did not stop within abort drain grace; account lock retained',
+        payload: diagnostics
+      }).catch((error) => {
+        console.warn(`[toc-run-launcher] abort drain event failed for run ${runId}: ${error.message}`);
+      });
+    }
+
+    if (!this.accountSafetyService?.openHardGate || !bossAccountId) return;
+    await this.accountSafetyService.openHardGate({
+      bossAccountId,
+      signalClass: 'automation_uncertain',
+      source: mode || eventPrefix || 'toc_run',
+      runId,
+      command: eventPrefix || mode || null,
+      diagnostics,
+      hrMessage: '任务停止后未能及时退出，已停止该账号自动化。',
+      recoveryHint: '请重启寻源助手并检查 BOSS 页面正常后，再恢复自动化。'
+    }).catch((error) => {
+      console.warn(`[toc-run-launcher] abort drain hard gate failed for run ${runId}: ${error.message}`);
+    });
   }
 
   async #openHardGateIfAuthBlocked({ runId, bossAccountId, mode, eventPrefix, result = null, error = null } = {}) {
