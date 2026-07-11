@@ -499,6 +499,28 @@ test('BossCliRunner dismissBlockingOverlays forwards run id and parses result', 
   assert.equal(payload.dismissedCount, 1);
 });
 
+test('BossCliRunner acquires native window isolation for its own account endpoint', async () => {
+  const calls = [];
+  const runner = new BossCliRunner({
+    env: {
+      BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9224',
+      TOC_NATIVE_AUTOMATION_BRIDGE_URL: 'http://127.0.0.1:54323',
+      TOC_NATIVE_AUTOMATION_BRIDGE_TOKEN: 'native-token'
+    },
+    nativeAutomationClient: {
+      configured: true,
+      async acquireWindowIsolation(payload) {
+        calls.push(payload);
+        return { leaseToken: 'window-1', release: async () => true };
+      }
+    }
+  });
+
+  const lease = await runner.acquireBrowserWindowIsolation({ runId: 42 });
+  assert.equal(lease.leaseToken, 'window-1');
+  assert.deepEqual(calls, [{ endpoint: 'http://127.0.0.1:9224', owner: 'run-42' }]);
+});
+
 test('BossCliRunner bringToFront is a no-op under focus emulation default (never raises the window)', async () => {
   const calls = [];
   const runner = new BossCliRunner({

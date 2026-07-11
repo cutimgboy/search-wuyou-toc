@@ -1,0 +1,172 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const {
+  createNativeAutomationBridge,
+  startNativeAutomationBridgeServer
+} = require('../src/toc-app/native-automation-bridge');
+
+async function postJson(server, pathname, body) {
+  const response = await fetch(`${server.url}${pathname}`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-search-boss-native-token': server.token
+    },
+    body: JSON.stringify(body)
+  });
+  return { status: response.status, body: await response.json() };
+}
+
+test('native clipboard bridge serializes copy leases until the current paste lifecycle releases', async () => {
+  const writes = [];
+  const bridge = createNativeAutomationBridge({
+    clipboard: {
+      writeImage(image) { writes.push(image); }
+    },
+    nativeImage: {
+      createFromBuffer(buffer) {
+        return { bytes: buffer.toString('utf8'), isEmpty: () => false };
+      }
+    },
+    leaseTimeoutMs: 5_000
+  });
+  const server = await startNativeAutomationBridgeServer({ bridge, token: 'native-secret' });
+
+  try {
+    const first = await postJson(server, '/clipboard/image', {
+      base64: Buffer.from('first-image').toString('base64'),
+      mimeType: 'image/png',
+      owner: 'account-1'
+    });
+    assert.equal(first.status, 201);
+    assert.equal(first.body.ok, true);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].bytes, 'first-image');
+
+    let secondSettled = false;
+    const secondPromise = postJson(server, '/clipboard/image', {
+      base64: Buffer.from('second-image').toString('base64'),
+      mimeType: 'image/png',
+      owner: 'account-2'
+    }).then((result) => {
+      secondSettled = true;
+      return result;
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(secondSettled, false, 'second account must wait while the first owns the clipboard');
+    assert.equal(writes.length, 1);
+
+    const released = await postJson(server, '/clipboard/release', {
+      leaseToken: first.body.leaseToken
+    });
+    assert.equal(released.status, 200);
+    assert.equal(released.body.released, true);
+
+    const second = await secondPromise;
+    assert.equal(second.status, 201);
+    assert.equal(second.body.ok, true);
+    assert.equal(writes.length, 2);
+    assert.equal(writes[1].bytes, 'second-image');
+
+    await postJson(server, '/clipboard/release', { leaseToken: second.body.leaseToken });
+  } finally {
+    await server.close();
+  }
+});
+
+test('native window isolation rejects overlapping leases for the same browser', async () => {
+  const calls = [];
+  const bridge = createNativeAutomationBridge({
+    clipboard: { writeImage() {} },
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
+    windowIsolationImpl: async ({ endpoint, frozen }) => {
+      calls.push({ endpoint, frozen });
+      return { ok: true, frozen };
+    },
+    leaseTimeoutMs: 5_000
+  });
+
+  const first = await bridge.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223', owner: 'run-1' });
+  await assert.rejects(
+    bridge.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223', owner: 'run-2' }),
+    /already isolated/
+  );
+  await bridge.releaseWindowIsolation(first.leaseToken);
+  assert.deepEqual(calls.map((call) => call.frozen), [true, false]);
+  await bridge.close();
+});
+
+test('native window isolation lease freezes on acquire and unfreezes on release', async () => {
+  const calls = [];
+  const bridge = createNativeAutomationBridge({
+    clipboard: { writeImage() {} },
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
+    windowIsolationImpl: async ({ endpoint, frozen }) => {
+      calls.push({ endpoint, frozen });
+      return { ok: true, frozen };
+    },
+    leaseTimeoutMs: 5_000
+  });
+  const server = await startNativeAutomationBridgeServer({ bridge, token: 'native-secret' });
+  try {
+    const acquired = await postJson(server, '/window/acquire', {
+      endpoint: 'http://127.0.0.1:9223',
+      owner: 'run-42'
+    });
+    assert.equal(acquired.status, 201);
+    assert.equal(acquired.body.frozen, true);
+    assert.deepEqual(calls, [{ endpoint: 'http://127.0.0.1:9223', frozen: true }]);
+
+    const heartbeat = await postJson(server, '/window/heartbeat', {
+      leaseToken: acquired.body.leaseToken
+    });
+    assert.equal(heartbeat.body.renewed, true);
+
+    const released = await postJson(server, '/window/release', {
+      leaseToken: acquired.body.leaseToken
+    });
+    assert.equal(released.body.released, true);
+    assert.deepEqual(calls, [
+      { endpoint: 'http://127.0.0.1:9223', frozen: true },
+      { endpoint: 'http://127.0.0.1:9223', frozen: false }
+    ]);
+  } finally {
+    await server.close();
+  }
+});
+
+test('native window isolation lease fail-safe unfreezes after heartbeat expiry', async () => {
+  const calls = [];
+  const bridge = createNativeAutomationBridge({
+    clipboard: { writeImage() {} },
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
+    windowIsolationImpl: async ({ frozen }) => { calls.push(frozen); return { ok: true, frozen }; },
+    leaseTimeoutMs: 25
+  });
+  const lease = await bridge.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223', owner: 'run-42' });
+  assert.equal(lease.frozen, true);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.deepEqual(calls, [true, false]);
+  assert.equal((await bridge.releaseWindowIsolation(lease.leaseToken)).released, false);
+  await bridge.close();
+});
+
+test('native automation bridge rejects requests without its loopback token', async () => {
+  const bridge = createNativeAutomationBridge({
+    clipboard: { writeImage() {} },
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) }
+  });
+  const server = await startNativeAutomationBridgeServer({ bridge, token: 'native-secret' });
+  try {
+    const response = await fetch(`${server.url}/clipboard/image`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ base64: 'eA==', mimeType: 'image/png' })
+    });
+    assert.equal(response.status, 401);
+  } finally {
+    await server.close();
+  }
+});

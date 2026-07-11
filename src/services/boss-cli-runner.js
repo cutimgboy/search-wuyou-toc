@@ -1,14 +1,20 @@
 const { executeCli } = require('../../scripts/boss-cli');
+const { NativeAutomationClient } = require('./native-automation-client');
 
 class BossCliRunner {
   constructor({
     executeCliImpl = executeCli,
     env = process.env,
-    envFilePath
+    envFilePath,
+    nativeAutomationClient = null
   } = {}) {
     this.executeCliImpl = executeCliImpl;
     this.env = env;
     this.envFilePath = envFilePath;
+    this.nativeAutomationClient = nativeAutomationClient || new NativeAutomationClient({
+      url: env.TOC_NATIVE_AUTOMATION_BRIDGE_URL,
+      token: env.TOC_NATIVE_AUTOMATION_BRIDGE_TOKEN
+    });
   }
 
   async bindTarget({ runId, mode = null, jobKey = null, jobId = null }) {
@@ -287,6 +293,16 @@ class BossCliRunner {
       return { ok: true, skipped: 'focus_emulation' };
     }
     return this.#run(['bring-to-front', '--run-id', String(runId)]);
+  }
+
+  async acquireBrowserWindowIsolation({ runId }) {
+    if (!this.nativeAutomationClient?.configured) return null;
+    const endpoint = String(this.env.BOSS_CDP_ENDPOINT || '').trim();
+    if (!endpoint) throw new Error('window_isolation_endpoint_required');
+    return this.nativeAutomationClient.acquireWindowIsolation({
+      endpoint,
+      owner: `run-${runId}`
+    });
   }
 
   async dismissBlockingOverlays({ runId }) {

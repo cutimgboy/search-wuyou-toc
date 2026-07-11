@@ -1,0 +1,79 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { NativeAutomationClient } = require('../src/services/native-automation-client');
+
+function jsonResponse(status, body) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body
+  };
+}
+
+test('NativeAutomationClient acquires and idempotently releases an image clipboard lease', async () => {
+  const calls = [];
+  const client = new NativeAutomationClient({
+    url: 'http://127.0.0.1:54323',
+    token: 'native-token',
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options, body: JSON.parse(options.body) });
+      if (url.endsWith('/clipboard/image')) {
+        return jsonResponse(201, { ok: true, leaseToken: 'lease-1', bytes: 3, mimeType: 'image/png' });
+      }
+      return jsonResponse(200, { ok: true, released: true });
+    }
+  });
+
+  const lease = await client.acquireClipboardImage({
+    buffer: Buffer.from('img'),
+    mimeType: 'image/png',
+    owner: 'run-42'
+  });
+  assert.equal(lease.leaseToken, 'lease-1');
+  assert.equal(calls[0].body.base64, Buffer.from('img').toString('base64'));
+  assert.equal(calls[0].options.headers['x-search-boss-native-token'], 'native-token');
+
+  assert.equal(await lease.release(), true);
+  assert.equal(await lease.release(), false);
+  assert.equal(calls.filter((call) => call.url.endsWith('/clipboard/release')).length, 1);
+});
+
+test('NativeAutomationClient keeps a window isolation lease alive and releases it idempotently', async () => {
+  const calls = [];
+  let heartbeatTick = null;
+  let cleared = null;
+  const client = new NativeAutomationClient({
+    url: 'http://127.0.0.1:54323',
+    token: 'native-token',
+    setIntervalImpl(callback, interval) {
+      heartbeatTick = callback;
+      assert.equal(interval, 20_000);
+      return 17;
+    },
+    clearIntervalImpl(id) { cleared = id; },
+    fetchImpl: async (url, options) => {
+      calls.push(url);
+      if (url.endsWith('/window/acquire')) {
+        return jsonResponse(201, { ok: true, leaseToken: 'window-1', frozen: true });
+      }
+      if (url.endsWith('/window/heartbeat')) {
+        return jsonResponse(200, { ok: true, renewed: true });
+      }
+      return jsonResponse(200, { ok: true, released: true });
+    }
+  });
+
+  const lease = await client.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223', owner: 'run-42' });
+  assert.equal(lease.frozen, true);
+  await heartbeatTick();
+  assert.ok(calls.some((url) => url.endsWith('/window/heartbeat')));
+  assert.equal(await lease.release(), true);
+  assert.equal(await lease.release(), false);
+  assert.equal(cleared, 17);
+});
+
+test('NativeAutomationClient is disabled when Electron did not provide bridge credentials', () => {
+  const client = new NativeAutomationClient({ url: '', token: '' });
+  assert.equal(client.configured, false);
+});

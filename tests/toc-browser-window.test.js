@@ -8,7 +8,8 @@ const { ensureDatabaseSchema } = require('../src/db/init');
 const { BossCdpClient } = require('../src/services/boss-cdp-client');
 const {
   parseEndpointPort,
-  setBrowserWindowOpacityByEndpoint
+  setBrowserWindowOpacityByEndpoint,
+  setBrowserWindowFrozenByEndpoint
 } = require('../src/services/windows-window-opacity');
 
 // ── BossCdpClient.setBrowserWindowState 单元(mock CDP ws)──
@@ -104,6 +105,9 @@ test('setBrowserWindowOpacityByEndpoint on Windows 通过 CDP 端口找到 Chrom
       const script = Buffer.from(encoded, 'base64').toString('utf16le');
       assert.match(script, /\$targetPid = 4321/);
       assert.match(script, /\$alpha = 0/);
+      assert.match(script, /\$WS_EX_TOOLWINDOW = 0x00000080/);
+      assert.match(script, /\$WS_EX_APPWINDOW = 0x00040000/);
+      assert.match(script, /SetWindowPos/);
       return callback(null, '{"ok":true,"pid":4321,"alpha":0,"handles":1,"changed":1}', '');
     }
     callback(new Error(`unexpected command ${file}`));
@@ -123,6 +127,56 @@ test('setBrowserWindowOpacityByEndpoint on Windows 通过 CDP 端口找到 Chrom
   assert.deepEqual(result.pids, [4321]);
   assert.equal(result.handles, 1);
   assert.deepEqual(calls.map((call) => call.file), ['netstat', 'powershell.exe']);
+});
+
+test('setBrowserWindowFrozenByEndpoint uses Win32 EnableWindow and restores maximized state before freezing', async () => {
+  const scripts = [];
+  const execFileImpl = (file, args, options, callback) => {
+    if (file === 'netstat') {
+      return callback(null, '  TCP    127.0.0.1:9223    0.0.0.0:0    LISTENING    4321\r\n', '');
+    }
+    const encoded = args[args.indexOf('-EncodedCommand') + 1];
+    const script = Buffer.from(encoded, 'base64').toString('utf16le');
+    scripts.push(script);
+    assert.match(script, /EnableWindow\(IntPtr hWnd, bool bEnable\)/);
+    assert.match(script, /IsWindowEnabled\(IntPtr hWnd\)/);
+    assert.match(script, /ShowWindow\(\$hWnd, \$SW_MAXIMIZE\)/);
+    assert.match(script, /EnableWindow\(\$hWnd, \$false\)/);
+    return callback(null, '{"ok":true,"pid":4321,"frozen":true,"handles":1,"changed":1}', '');
+  };
+
+  const result = await setBrowserWindowFrozenByEndpoint({
+    endpoint: 'http://127.0.0.1:9223',
+    frozen: true,
+    platform: 'win32',
+    execFileImpl
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.frozen, true);
+  assert.deepEqual(result.pids, [4321]);
+  assert.equal(scripts.length, 1);
+});
+
+test('setBrowserWindowFrozenByEndpoint unfreezes the main and child windows', async () => {
+  const execFileImpl = (file, args, options, callback) => {
+    if (file === 'netstat') {
+      return callback(null, '  TCP    127.0.0.1:9223    0.0.0.0:0    LISTENING    4321\r\n', '');
+    }
+    const encoded = args[args.indexOf('-EncodedCommand') + 1];
+    const script = Buffer.from(encoded, 'base64').toString('utf16le');
+    assert.match(script, /EnumChildWindows/);
+    assert.match(script, /EnableWindow\(\$hWnd, \$true\)/);
+    return callback(null, '{"ok":true,"pid":4321,"frozen":false,"handles":1,"changed":1}', '');
+  };
+
+  const result = await setBrowserWindowFrozenByEndpoint({
+    endpoint: 'http://127.0.0.1:9223',
+    frozen: false,
+    platform: 'win32',
+    execFileImpl
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.frozen, false);
 });
 
 test('setBrowserWindowOpacityByEndpoint 非 Windows 不尝试最小化或调用 powershell', async () => {

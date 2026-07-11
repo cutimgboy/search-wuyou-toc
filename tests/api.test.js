@@ -1311,6 +1311,7 @@ test('DeterministicJobSyncService syncs jobs through boss cli and upserts batch'
 test('AgentService runJobSync uses deterministic boss cli sync when available', async () => {
   const events = [];
   const syncedPayloads = [];
+  const windowEvents = [];
 
   const pool = {
     async query(sql, params = []) {
@@ -1337,6 +1338,10 @@ test('AgentService runJobSync uses deterministic boss cli sync when available', 
   const agentService = new AgentService({
     pool,
     bossCliRunner: {
+      async acquireBrowserWindowIsolation({ runId }) {
+        windowEvents.push(`freeze:${runId}`);
+        return { async release() { windowEvents.push(`unfreeze:${runId}`); } };
+      },
       async bindTarget(payload) {
         return {
           ok: true,
@@ -1409,6 +1414,7 @@ test('AgentService runJobSync uses deterministic boss cli sync when available', 
   assert.equal(result.syncedCount, 2);
   assert.equal(syncedPayloads.length, 2);
   assert.equal(events.some((event) => event.eventType === 'jobs_batch_synced'), true);
+  assert.deepEqual(windowEvents, ['freeze:55', 'unfreeze:55']);
 });
 
 

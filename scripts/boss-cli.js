@@ -1,5 +1,6 @@
 const { loadConfig } = require('../src/config');
 const { BossCdpClient } = require('../src/services/boss-cdp-client');
+const { NativeAutomationClient } = require('../src/services/native-automation-client');
 const { BossSessionStore } = require('../src/services/boss-session-store');
 const browserCommands = require('../src/services/boss-browser-commands');
 const fs = require('node:fs');
@@ -168,11 +169,15 @@ function createDependencies({ config, dependencies }) {
     sessionStore: dependencies.sessionStore || new BossSessionStore({
       sessionDir: config.bossCliSessionDir
     }),
+    nativeAutomationClient: dependencies.nativeAutomationClient || new NativeAutomationClient({
+      url: config.nativeAutomationBridgeUrl,
+      token: config.nativeAutomationBridgeToken
+    }),
     browserCommands: dependencies.browserCommands || browserCommands
   };
 }
 
-async function runCommand({ options, config, cdpClient, sessionStore, browserCommands }) {
+async function runCommand({ options, config, cdpClient, sessionStore, nativeAutomationClient, browserCommands }) {
   validateRequired(options);
 
   if (options.command === 'target' && options.subcommand === 'bind') {
@@ -1017,7 +1022,8 @@ async function runCommand({ options, config, cdpClient, sessionStore, browserCom
       targetId: session.targetId,
       urlPrefix: config.bossCdpTargetUrlPrefix,
       imagePath,
-      mimeType
+      mimeType,
+      nativeAutomationClient
     });
 
     return {

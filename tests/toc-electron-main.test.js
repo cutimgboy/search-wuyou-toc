@@ -8,9 +8,33 @@ const {
   isElectronEntrypoint,
   configureLoginItem,
   configurePowerSaveBlocker,
-  wirePowerMonitorDiagnostics
+  wirePowerMonitorDiagnostics,
+  wireAppLifecycle
 } = require('../src/toc-app/electron-main');
 
+
+test('Electron before-quit waits for native cleanup before allowing process exit', async () => {
+  const handlers = {};
+  let resolveCleanup;
+  let quitCalls = 0;
+  let prevented = false;
+  const app = {
+    on(event, handler) { handlers[event] = handler; },
+    quit() { quitCalls += 1; }
+  };
+  wireAppLifecycle({
+    app,
+    getWindow: () => null,
+    stopBackend: () => new Promise((resolve) => { resolveCleanup = resolve; })
+  });
+
+  handlers['before-quit']({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(quitCalls, 0);
+  resolveCleanup();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(quitCalls, 1);
+});
 
 test('Electron main starts when launched by the electron binary with this file as argv[1]', () => {
   assert.equal(isElectronEntrypoint({
@@ -198,6 +222,63 @@ test('Electron main exposes an authenticated updater bridge to the backend when 
   assert.equal(spawned[0].options.env.TOC_ELECTRON_UPDATE_BRIDGE_URL, 'http://127.0.0.1:54321');
   assert.equal(spawned[0].options.env.TOC_ELECTRON_UPDATE_BRIDGE_TOKEN, 'bridge-token');
   assert.ok(calls.some((entry) => entry[0] === 'bridge.close'));
+});
+
+test('Electron main exposes the authenticated native automation bridge to backend and closes it on shutdown', async () => {
+  const calls = [];
+  const fakeWindow = {
+    loadURL: async () => {},
+    once(event, handler) { if (event === 'ready-to-show') handler(); },
+    show() {},
+    setMenu() {},
+    setAutoHideMenuBar() {},
+    on() {}
+  };
+  class FakeBrowserWindow {
+    constructor() { return fakeWindow; }
+  }
+  const fakeElectron = {
+    app: {
+      getPath: () => '/tmp/toc-user-data',
+      whenReady: async () => {},
+      on: () => {},
+      quit: () => {}
+    },
+    BrowserWindow: FakeBrowserWindow,
+    Menu: { setApplicationMenu: () => {} },
+    clipboard: { writeImage() {} },
+    nativeImage: { createFromBuffer() {} }
+  };
+  const spawned = [];
+  const main = createTocElectronMain({
+    electron: fakeElectron,
+    repoRoot: '/repo/search-boss',
+    port: 45686,
+    createNativeAutomationBridgeServer: async (options) => {
+      calls.push(['createNativeAutomationBridgeServer', options.clipboard, options.nativeImage]);
+      return {
+        enabled: true,
+        url: 'http://127.0.0.1:54323',
+        token: 'native-token',
+        close: async () => calls.push(['nativeBridge.close'])
+      };
+    },
+    ensureChrome: async () => {},
+    spawnBackend: async (spawnOptions) => { spawned.push(spawnOptions); return { kill() {} }; },
+    waitForBackend: async () => {}
+  });
+
+  await main.start();
+  main.stopBackend();
+
+  assert.deepEqual(calls.find((entry) => entry[0] === 'createNativeAutomationBridgeServer'), [
+    'createNativeAutomationBridgeServer',
+    fakeElectron.clipboard,
+    fakeElectron.nativeImage
+  ]);
+  assert.equal(spawned[0].options.env.TOC_NATIVE_AUTOMATION_BRIDGE_URL, 'http://127.0.0.1:54323');
+  assert.equal(spawned[0].options.env.TOC_NATIVE_AUTOMATION_BRIDGE_TOKEN, 'native-token');
+  assert.ok(calls.some((entry) => entry[0] === 'nativeBridge.close'));
 });
 
 test('Electron main uses the baked OSS update feed for normally launched packaged apps', async () => {

@@ -35,7 +35,8 @@ function buildBackendEnv({
   bossCdpEndpoint = DEFAULT_BOSS_CDP_ENDPOINT,
   appVersion = '',
   updateCheckUrl = '',
-  updateBridge = null
+  updateBridge = null,
+  nativeAutomationBridge = null
 } = {}) {
   if (!paths) throw new Error('paths is required');
   const env = {
@@ -63,6 +64,10 @@ function buildBackendEnv({
   if (updateBridge?.url && updateBridge?.token) {
     env.TOC_ELECTRON_UPDATE_BRIDGE_URL = updateBridge.url;
     env.TOC_ELECTRON_UPDATE_BRIDGE_TOKEN = updateBridge.token;
+  }
+  if (nativeAutomationBridge?.url && nativeAutomationBridge?.token) {
+    env.TOC_NATIVE_AUTOMATION_BRIDGE_URL = nativeAutomationBridge.url;
+    env.TOC_NATIVE_AUTOMATION_BRIDGE_TOKEN = nativeAutomationBridge.token;
   }
   return env;
 }

@@ -148,6 +148,7 @@ test('chat-send-image validates image and calls browser command', async () => {
   fs.writeFileSync(imagePath, tinyPngForCli());
   const calls = [];
   const stdout = createWritable();
+  const nativeAutomationClient = { configured: true };
 
   const result = await executeCli(['chat-send-image', '--run-id', '41', '--image-path', imagePath], {
     stdout,
@@ -155,6 +156,7 @@ test('chat-send-image validates image and calls browser command', async () => {
       DATABASE_URL: 'sqlite::memory:',
     },
     dependencies: {
+      nativeAutomationClient,
       sessionStore: {
         loadSession: async () => ({
           runId: '41',
@@ -179,6 +181,7 @@ test('chat-send-image validates image and calls browser command', async () => {
   assert.equal(calls[0].targetId, 'boss-1');
   assert.equal(calls[0].imagePath, imagePath);
   assert.equal(calls[0].mimeType, 'image/png');
+  assert.equal(calls[0].nativeAutomationClient, nativeAutomationClient);
 });
 
 test('joblist reads all jobs through data/list API using the bound target', async () => {

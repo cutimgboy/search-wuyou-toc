@@ -12,7 +12,8 @@ function createHarness({
   runNoProgressTimeoutMs,
   runAbortDrainGraceMs,
   taskLock = null,
-  accountSafetyService = null
+  accountSafetyService = null,
+  accountRunner = null
 }) {
   const calls = {
     createRun: [],
@@ -42,7 +43,12 @@ function createHarness({
       calls.failRun.push(payload);
       resolveFailRun(payload);
     },
-    async getRunStatus() { return calls.failRun.length || calls.completeRun.length ? 'failed' : 'running'; }
+    async getRunStatus() { return calls.failRun.length || calls.completeRun.length ? 'failed' : 'running'; },
+    ...(accountRunner ? {
+      browserInstanceManager: {
+        async resolveRunnerForAccount() { return accountRunner; }
+      }
+    } : {})
   };
 
   const repository = {
@@ -114,6 +120,79 @@ test('TocRunLauncher stops a run when it makes no progress for the configured in
     reason: 'run_no_progress_timeout',
     noProgressTimeoutMs: 20
   });
+  assert.deepEqual(calls.releaseBrowser, [77]);
+});
+
+test('TocRunLauncher freezes the account browser for the full run and releases it after settlement', async () => {
+  let finishRun;
+  const events = [];
+  const loopService = {
+    run() {
+      events.push('loop:start');
+      return new Promise((resolve) => { finishRun = resolve; });
+    }
+  };
+  const accountRunner = {
+    async acquireBrowserWindowIsolation({ runId }) {
+      events.push(`window:freeze:${runId}`);
+      return {
+        async release() { events.push(`window:unfreeze:${runId}`); return true; }
+      };
+    }
+  };
+  const { launcher } = createHarness({ loopService, accountRunner, runNoProgressTimeoutMs: 0 });
+  const started = await launcher.start({
+    runKey: 'source:boss:1:window-isolation',
+    jobKey: 'job-a',
+    mode: 'source',
+    planSlotRunId: null,
+    bossAccountId: 1,
+    startEventPrefix: 'toc-source-start',
+    startEventType: 'toc_source_run_started',
+    startStage: 'bootstrap',
+    startMessage: 'TOC source run started',
+    startPayload: {},
+    loopService,
+    runOptions: {},
+    eventPrefix: 'toc-source',
+    onError: (error) => ({ ok: false, error: error.message })
+  });
+
+  await wait(0);
+  assert.deepEqual(events, ['window:freeze:77', 'loop:start']);
+  finishRun({ ok: true });
+  await started.finished;
+  assert.deepEqual(events, ['window:freeze:77', 'loop:start', 'window:unfreeze:77']);
+});
+
+test('TocRunLauncher fails closed when configured native window isolation cannot freeze', async () => {
+  let loopStarted = false;
+  const loopService = { async run() { loopStarted = true; return { ok: true }; } };
+  const accountRunner = {
+    async acquireBrowserWindowIsolation() { throw new Error('window_isolation_failed'); }
+  };
+  const { launcher, calls } = createHarness({ loopService, accountRunner, runNoProgressTimeoutMs: 0 });
+  const started = await launcher.start({
+    runKey: 'source:boss:1:window-isolation-failed',
+    jobKey: 'job-a',
+    mode: 'source',
+    planSlotRunId: null,
+    bossAccountId: 1,
+    startEventPrefix: 'toc-source-start',
+    startEventType: 'toc_source_run_started',
+    startStage: 'bootstrap',
+    startMessage: 'TOC source run started',
+    startPayload: {},
+    loopService,
+    runOptions: {},
+    eventPrefix: 'toc-source',
+    onError: (error) => ({ ok: false, error: error.message })
+  });
+
+  const result = await started.finished;
+  assert.equal(result.error, 'window_isolation_failed');
+  assert.equal(loopStarted, false);
+  assert.equal(calls.failRun.length, 1);
   assert.deepEqual(calls.releaseBrowser, [77]);
 });
 

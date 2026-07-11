@@ -161,7 +161,8 @@ class TocRunLauncher {
       controller,
       eventPrefix,
       mode,
-      bossAccountId
+      bossAccountId,
+      accountRunner
     }).catch((error) => onError(error, run.id)).finally(() => {
       this.abortControllers.delete(Number(run.id));
     }).finally(() => {
@@ -181,7 +182,7 @@ class TocRunLauncher {
   // 通用 loop run 执行器:source / followup / inbox_drain 三处共用三段式
   // (markBrowserBusy → loopService.run → 终态守卫 → finally releaseBrowser),避免守卫逻辑漂移。
   // 不传 bossCliRunner —— 各 loopService 用注入 singleton(对齐原 source 行为)。
-  async execute({ runId, loopService, runOptions, controller, eventPrefix, mode = null, bossAccountId = null }) {
+  async execute({ runId, loopService, runOptions, controller, eventPrefix, mode = null, bossAccountId = null, accountRunner = null }) {
     let timeoutHandle = null;
     let noProgressHandle = null;
     let noProgressReject = null;
@@ -190,6 +191,7 @@ class TocRunLauncher {
     let loopOutcomeInspected = false;
     let abortDrainHandle = null;
     let abortDrainEscalationPromise = null;
+    let windowIsolationLease = null;
 
     const armAbortDrainWatchdog = () => {
       if (!(this.runAbortDrainGraceMs > 0) || abortDrainHandle || abortDrainEscalationPromise) return;
@@ -228,6 +230,9 @@ class TocRunLauncher {
     if (controller?.signal?.aborted) armAbortDrainWatchdog();
 
     try {
+      if (accountRunner?.acquireBrowserWindowIsolation) {
+        windowIsolationLease = await accountRunner.acquireBrowserWindowIsolation({ runId });
+      }
       await this.repository.markBrowserBusy(runId);
 
       const upstreamHeartbeat = typeof runOptions?.heartbeat === 'function' ? runOptions.heartbeat : null;
@@ -325,7 +330,15 @@ class TocRunLauncher {
           });
         }
       }
-      await this.repository.releaseBrowser(runId);
+      try {
+        await this.repository.releaseBrowser(runId);
+      } finally {
+        if (windowIsolationLease?.release) {
+          await windowIsolationLease.release().catch((error) => {
+            console.warn(`[toc-run-launcher] browser window unfreeze failed for run ${runId}: ${error.message}`);
+          });
+        }
+      }
     }
   }
 

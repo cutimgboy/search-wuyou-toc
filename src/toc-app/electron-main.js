@@ -13,6 +13,7 @@ const {
 } = require('./bootstrap');
 const { ChromeLauncher } = require('../services/chrome-launcher');
 const { startElectronUpdaterBridgeServer } = require('./electron-updater-bridge');
+const { startNativeAutomationBridgeServer } = require('./native-automation-bridge');
 const { installProcessLogTee, pipeChildProcessLogs } = require('./process-log');
 const { resolveOssUpdateFeedConfig, startOssUpdateFeedServer } = require('./oss-update-feed');
 
@@ -30,6 +31,7 @@ function createTocElectronMain({
   updateFeedUrl = process.env.TOC_UPDATE_FEED_URL || process.env.UPDATE_CHECK_URL || '',
   updateChannel = process.env.UPDATE_CHANNEL || 'stable',
   createUpdaterBridgeServer = startElectronUpdaterBridgeServer,
+  createNativeAutomationBridgeServer = startNativeAutomationBridgeServer,
   resolveUpdateSigningConfig = resolveOssUpdateFeedConfig,
   createOssUpdateFeedServer = startOssUpdateFeedServer,
   ensureChrome = ensureTocChromeReady,
@@ -50,10 +52,12 @@ function createTocElectronMain({
   let tray = null;
   let chromeReady = null;
   let updateBridge = null;
+  let nativeAutomationBridge = null;
   let updateFeedProxy = null;
   let powerSaveGuard = null;
   let removePowerMonitorDiagnostics = null;
   let mainLogTee = null;
+  let shutdownPromise = null;
 
   async function start() {
     configureStableUserDataPath(electron);
@@ -101,6 +105,12 @@ function createTocElectronMain({
         isPackaged: electron.app.isPackaged !== false
       });
     }
+    if (electron.clipboard?.writeImage && electron.nativeImage?.createFromBuffer && typeof createNativeAutomationBridgeServer === 'function') {
+      nativeAutomationBridge = await createNativeAutomationBridgeServer({
+        clipboard: electron.clipboard,
+        nativeImage: electron.nativeImage
+      });
+    }
     const env = buildBackendEnv({
       baseEnv: process.env,
       paths,
@@ -108,7 +118,8 @@ function createTocElectronMain({
       bossCdpEndpoint,
       appVersion,
       updateCheckUrl: resolvedUpdateFeedUrl,
-      updateBridge
+      updateBridge,
+      nativeAutomationBridge
     });
     if (settingsEncryptionKey) {
       env.TOC_SETTINGS_ENCRYPTION_KEY = settingsEncryptionKey;
@@ -132,6 +143,8 @@ function createTocElectronMain({
   }
 
   function stopBackend() {
+    if (shutdownPromise) return shutdownPromise;
+    const pendingCleanup = [];
     if (backendProcess && typeof backendProcess.kill === 'function') {
       backendProcess.kill();
       backendProcess = null;
@@ -145,20 +158,32 @@ function createTocElectronMain({
       powerSaveGuard = null;
     }
     if (updateBridge && typeof updateBridge.close === 'function') {
-      const closeResult = updateBridge.close();
-      if (closeResult && typeof closeResult.catch === 'function') {
-        closeResult.catch((error) => {
+      try {
+        pendingCleanup.push(Promise.resolve(updateBridge.close()).catch((error) => {
           console.warn(`[toc-app] unable to close update bridge: ${error.message}`);
-        });
+        }));
+      } catch (error) {
+        console.warn(`[toc-app] unable to close update bridge: ${error.message}`);
       }
       updateBridge = null;
     }
+    if (nativeAutomationBridge && typeof nativeAutomationBridge.close === 'function') {
+      try {
+        pendingCleanup.push(Promise.resolve(nativeAutomationBridge.close()).catch((error) => {
+          console.warn(`[toc-app] unable to close native automation bridge: ${error.message}`);
+        }));
+      } catch (error) {
+        console.warn(`[toc-app] unable to close native automation bridge: ${error.message}`);
+      }
+      nativeAutomationBridge = null;
+    }
     if (updateFeedProxy && typeof updateFeedProxy.close === 'function') {
-      const closeResult = updateFeedProxy.close();
-      if (closeResult && typeof closeResult.catch === 'function') {
-        closeResult.catch((error) => {
+      try {
+        pendingCleanup.push(Promise.resolve(updateFeedProxy.close()).catch((error) => {
           console.warn(`[toc-app] unable to close signed update feed: ${error.message}`);
-        });
+        }));
+      } catch (error) {
+        console.warn(`[toc-app] unable to close signed update feed: ${error.message}`);
       }
       updateFeedProxy = null;
     }
@@ -166,6 +191,8 @@ function createTocElectronMain({
       mainLogTee.close();
       mainLogTee = null;
     }
+    shutdownPromise = Promise.allSettled(pendingCleanup);
+    return shutdownPromise;
   }
 
   return { start, stopBackend };
@@ -430,6 +457,8 @@ async function resolveStartPage({
 }
 
 function wireAppLifecycle({ app, getWindow, stopBackend }) {
+  let cleanupComplete = false;
+  let cleanupPromise = null;
   app.on('window-all-closed', () => {
     stopBackend();
     if (process.platform !== 'darwin') app.quit();
@@ -438,7 +467,18 @@ function wireAppLifecycle({ app, getWindow, stopBackend }) {
     // The current skeleton keeps a single window; a future packaging pass can recreate it here.
     getWindow();
   });
-  app.on('before-quit', stopBackend);
+  app.on('before-quit', (event) => {
+    if (cleanupComplete) return;
+    event?.preventDefault?.();
+    if (!cleanupPromise) {
+      cleanupPromise = Promise.resolve(stopBackend()).catch((error) => {
+        console.warn(`[toc-app] shutdown cleanup failed: ${error.message}`);
+      }).finally(() => {
+        cleanupComplete = true;
+        app.quit();
+      });
+    }
+  });
 }
 
 async function ensureTocAppDirectories(paths) {
@@ -614,6 +654,7 @@ module.exports = {
   configureLoginItem,
   configurePowerSaveBlocker,
   wirePowerMonitorDiagnostics,
+  wireAppLifecycle,
   createTrayControls,
   showReadyNotification,
   resolveStartPage,

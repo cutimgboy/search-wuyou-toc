@@ -2386,6 +2386,50 @@ test('sendChatImage writes image to clipboard, pastes, clicks send, and returns 
   assert.ok(commands.some((c) => c.method === 'Input.dispatchKeyEvent' && c.params.commands?.includes('Paste')));
 }));
 
+test('sendChatImage uses the native clipboard lease and releases it after paste verification', async () => withImmediateTimers(async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'search-boss-browser-image-'));
+  const imagePath = path.join(dir, 'followup.png');
+  const image = Buffer.from('89504e470d0a1a0a', 'hex');
+  await fs.writeFile(imagePath, image);
+
+  const cdpClient = makeImageSendCdp({
+    before: [{ from: 'other', text: '您好', type: 'text' }],
+    after: [
+      { from: 'other', text: '您好', type: 'text' },
+      { from: 'me', text: '[图片]', type: 'image', messageType: 'image' }
+    ],
+    editorAfterClick: { ok: true, len: 0, hasImage: false, submitActive: false }
+  });
+  let acquired = null;
+  let released = 0;
+  const nativeAutomationClient = {
+    configured: true,
+    async acquireClipboardImage(payload) {
+      acquired = payload;
+      return {
+        leaseToken: 'native-lease-1',
+        bytes: payload.buffer.length,
+        mimeType: payload.mimeType,
+        async release() { released += 1; return true; }
+      };
+    }
+  };
+
+  const result = await sendChatImage({
+    cdpClient,
+    targetId: 'target-1',
+    imagePath,
+    mimeType: 'image/png',
+    nativeAutomationClient
+  });
+
+  assert.equal(result.verified, true);
+  assert.deepEqual(acquired.buffer, image);
+  assert.equal(acquired.owner, 'target-1');
+  assert.equal(released, 1);
+  assert.equal(result.evidence.clipboard.mode, 'native');
+}));
+
 test('sendChatImage does not verify from editor-cleared evidence when message read fails', async () => withImmediateTimers(async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'search-boss-browser-image-'));
   const imagePath = path.join(dir, 'followup.png');

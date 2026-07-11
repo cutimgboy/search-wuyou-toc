@@ -79,6 +79,9 @@ public class TocWindowOpacity {
 
   [DllImport("user32.dll", SetLastError=true)]
   public static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
+  [DllImport("user32.dll", SetLastError=true)]
+  public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 }
 "@
 
@@ -86,8 +89,14 @@ $targetPid = ${targetPid}
 $alpha = ${targetAlpha}
 $GWL_EXSTYLE = -20
 $WS_EX_LAYERED = 0x00080000
+$WS_EX_TOOLWINDOW = 0x00000080
+$WS_EX_APPWINDOW = 0x00040000
 $LWA_ALPHA = 0x00000002
 $SW_RESTORE = 9
+$SWP_NOSIZE = 0x0001
+$SWP_NOMOVE = 0x0002
+$SWP_NOZORDER = 0x0004
+$SWP_FRAMECHANGED = 0x0020
 $handles = New-Object System.Collections.ArrayList
 
 $callback = [TocWindowOpacity+EnumWindowsProc]{
@@ -114,9 +123,14 @@ foreach ($hWnd in $handles) {
     Start-Sleep -Milliseconds 80
   }
   $style = [TocWindowOpacity]::GetWindowLong($hWnd, $GWL_EXSTYLE)
-  if (($style -band $WS_EX_LAYERED) -eq 0) {
-    [void][TocWindowOpacity]::SetWindowLong($hWnd, $GWL_EXSTYLE, ($style -bor $WS_EX_LAYERED))
+  $style = $style -bor $WS_EX_LAYERED
+  if ($alpha -eq 0) {
+    $style = ($style -band (-bnot $WS_EX_APPWINDOW)) -bor $WS_EX_TOOLWINDOW
+  } else {
+    $style = ($style -band (-bnot $WS_EX_TOOLWINDOW)) -bor $WS_EX_APPWINDOW
   }
+  [void][TocWindowOpacity]::SetWindowLong($hWnd, $GWL_EXSTYLE, $style)
+  [void][TocWindowOpacity]::SetWindowPos($hWnd, [IntPtr]::Zero, 0, 0, 0, 0, ($SWP_NOMOVE -bor $SWP_NOSIZE -bor $SWP_NOZORDER -bor $SWP_FRAMECHANGED))
   if ([TocWindowOpacity]::SetLayeredWindowAttributes($hWnd, 0, [byte]$alpha, $LWA_ALPHA)) {
     $changed += 1
   }
@@ -124,6 +138,93 @@ foreach ($hWnd in $handles) {
 
 $result = [ordered]@{ ok = ($changed -gt 0); pid = $targetPid; alpha = $alpha; handles = $handles.Count; changed = $changed }
 if ($changed -eq 0) { $result.error = 'set_opacity_failed' }
+$result | ConvertTo-Json -Compress
+`;
+}
+
+function buildSetWindowFrozenScript({ pid, frozen }) {
+  const targetPid = Number(pid);
+  if (!Number.isInteger(targetPid) || targetPid <= 0) {
+    throw new Error('browser_window_isolation_invalid_pid');
+  }
+  const shouldFreeze = frozen === true;
+  return `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+
+public class TocWindowIsolation {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+  [DllImport("user32.dll")]
+  public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+  [DllImport("user32.dll")]
+  public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+  [DllImport("user32.dll")]
+  public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+  [DllImport("user32.dll")]
+  public static extern bool IsWindowVisible(IntPtr hWnd);
+
+  [DllImport("user32.dll")]
+  public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+  [DllImport("user32.dll")]
+  public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+  [DllImport("user32.dll")]
+  public static extern bool EnableWindow(IntPtr hWnd, bool bEnable);
+
+  [DllImport("user32.dll")]
+  public static extern bool IsWindowEnabled(IntPtr hWnd);
+
+}
+"@
+
+$targetPid = ${targetPid}
+$freeze = $${shouldFreeze ? 'true' : 'false'}
+$GW_OWNER = 4
+$SW_MAXIMIZE = 3
+$handles = New-Object System.Collections.ArrayList
+$callback = [TocWindowIsolation+EnumWindowsProc]{
+  param([IntPtr]$hWnd, [IntPtr]$lParam)
+  [uint32]$procId = 0
+  [void][TocWindowIsolation]::GetWindowThreadProcessId($hWnd, [ref]$procId)
+  if ($procId -eq $targetPid -and [TocWindowIsolation]::IsWindowVisible($hWnd) -and [TocWindowIsolation]::GetWindow($hWnd, $GW_OWNER) -eq [IntPtr]::Zero) {
+    [void]$handles.Add($hWnd)
+  }
+  return $true
+}
+[void][TocWindowIsolation]::EnumWindows($callback, [IntPtr]::Zero)
+
+if ($handles.Count -eq 0) {
+  [ordered]@{ ok = $false; error = 'window_not_found'; pid = $targetPid; frozen = $freeze; handles = 0; changed = 0 } | ConvertTo-Json -Compress
+  exit 0
+}
+
+$changed = 0
+$enableChildren = [TocWindowIsolation+EnumWindowsProc]{
+  param([IntPtr]$hWnd, [IntPtr]$lParam)
+  [void][TocWindowIsolation]::EnableWindow($hWnd, $true)
+  return $true
+}
+foreach ($hWnd in $handles) {
+  if ($freeze) {
+    [void][TocWindowIsolation]::ShowWindow($hWnd, $SW_MAXIMIZE)
+    Start-Sleep -Milliseconds 50
+    [void][TocWindowIsolation]::EnableWindow($hWnd, $false)
+    if (-not [TocWindowIsolation]::IsWindowEnabled($hWnd)) { $changed += 1 }
+  } else {
+    [void][TocWindowIsolation]::EnableWindow($hWnd, $true)
+    if ([TocWindowIsolation]::IsWindowEnabled($hWnd)) { $changed += 1 }
+    [void][TocWindowIsolation]::EnumChildWindows($hWnd, $enableChildren, [IntPtr]::Zero)
+  }
+}
+
+$result = [ordered]@{ ok = ($changed -gt 0); pid = $targetPid; frozen = $freeze; handles = $handles.Count; changed = $changed }
+if ($changed -eq 0) { $result.error = 'set_frozen_failed' }
 $result | ConvertTo-Json -Compress
 `;
 }
@@ -214,12 +315,75 @@ async function setBrowserWindowOpacityByEndpoint({
   };
 }
 
+async function setWindowFrozenByPid({ pid, frozen, execFileImpl = execFile, timeoutMs = 4000 } = {}) {
+  const script = buildSetWindowFrozenScript({ pid, frozen });
+  const result = await runPowerShell(script, { execFileImpl, timeoutMs });
+  return {
+    ok: Boolean(result?.ok),
+    mode: 'isolation',
+    pid: Number(result?.pid || pid),
+    frozen: frozen === true,
+    handles: Number(result?.handles || 0),
+    changed: Number(result?.changed || 0),
+    ...(result?.error ? { error: result.error } : {})
+  };
+}
+
+async function setBrowserWindowFrozenByEndpoint({
+  endpoint,
+  frozen,
+  platform = process.platform,
+  execFileImpl = execFile,
+  timeoutMs = 4000
+} = {}) {
+  const shouldFreeze = frozen === true;
+  if (platform !== 'win32') {
+    return { ok: true, mode: 'isolation', frozen: shouldFreeze, skipped: 'non_windows_isolation_unsupported' };
+  }
+
+  const port = parseEndpointPort(endpoint);
+  const netstat = await execFileText(execFileImpl, 'netstat', ['-ano'], {
+    windowsHide: true,
+    timeout: timeoutMs,
+    maxBuffer: 1024 * 1024
+  });
+  const pids = parseWindowsNetstatPids(netstat, port);
+  if (!pids.length) throw new Error('browser_window_isolation_no_listening_pid');
+
+  const results = [];
+  for (const pid of pids) {
+    try {
+      results.push(await setWindowFrozenByPid({ pid, frozen: shouldFreeze, execFileImpl, timeoutMs }));
+    } catch (error) {
+      results.push({ ok: false, mode: 'isolation', pid: Number(pid), frozen: shouldFreeze, error: error?.message || 'set_frozen_failed' });
+    }
+  }
+  const successes = results.filter((result) => result.ok);
+  if (!successes.length) {
+    const lastError = [...results].reverse().find((result) => result.error)?.error || 'browser_window_isolation_window_not_found';
+    throw new Error(lastError);
+  }
+  return {
+    ok: true,
+    mode: 'isolation',
+    endpoint,
+    port,
+    frozen: shouldFreeze,
+    pids: successes.map((result) => result.pid),
+    handles: successes.reduce((sum, result) => sum + Number(result.handles || 0), 0),
+    results
+  };
+}
+
 module.exports = {
   normalizeAlpha,
   parseEndpointPort,
   encodePowerShell,
   buildSetWindowOpacityScript,
+  buildSetWindowFrozenScript,
   parsePowerShellJson,
   setWindowOpacityByPid,
-  setBrowserWindowOpacityByEndpoint
+  setBrowserWindowOpacityByEndpoint,
+  setWindowFrozenByPid,
+  setBrowserWindowFrozenByEndpoint
 };

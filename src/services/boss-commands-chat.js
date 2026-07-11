@@ -1,5 +1,7 @@
 const fs = require('node:fs/promises');
 
+const { getNativeAutomationClient } = require('./native-automation-client');
+
 const {
   randomDelay,
   realClick,
@@ -1183,7 +1185,8 @@ async function sendChatImage({
   targetId,
   urlPrefix,
   imagePath,
-  mimeType = 'image/png'
+  mimeType = 'image/png',
+  nativeAutomationClient = getNativeAutomationClient()
 } = {}) {
   if (!imagePath) {
     throw new Error('boss_chat_image_path_required');
@@ -1220,39 +1223,59 @@ async function sendChatImage({
     throw new Error(focusResult?.reason || 'boss_chat_editor_not_found');
   }
 
-  try {
-    await cdpClient.sendCommand({
-      targetId,
-      urlPrefix,
-      method: 'Browser.grantPermissions',
-      params: {
-        origin: 'https://www.zhipin.com',
-        permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite']
-      }
-    });
-  } catch (_) {
-    // Some CDP targets do not allow Browser.grantPermissions here; the page
-    // may still already have clipboard permission in the logged-in browser.
-  }
-
-  const clipboardResult = await evaluateJson({
-    cdpClient, targetId, urlPrefix,
-    expression: `(async () => {
-      try {
-        if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
-          return JSON.stringify({ ok: false, reason: 'clipboard_api_unavailable' });
+  let nativeClipboardLease = null;
+  let clipboardResult = null;
+  if (nativeAutomationClient?.configured === true) {
+    try {
+      nativeClipboardLease = await nativeAutomationClient.acquireClipboardImage({
+        buffer,
+        mimeType: normalizedMimeType,
+        owner: String(targetId || urlPrefix || 'boss-chat-image')
+      });
+      clipboardResult = {
+        ok: true,
+        mode: 'native',
+        bytes: nativeClipboardLease.bytes || buffer.length,
+        mimeType: nativeClipboardLease.mimeType || normalizedMimeType
+      };
+    } catch (error) {
+      clipboardResult = { ok: false, mode: 'native', reason: error?.message || 'native_clipboard_write_failed' };
+    }
+  } else {
+    try {
+      await cdpClient.sendCommand({
+        targetId,
+        urlPrefix,
+        method: 'Browser.grantPermissions',
+        params: {
+          origin: 'https://www.zhipin.com',
+          permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite']
         }
-        const binary = atob(${JSON.stringify(base64)});
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-        const blob = new Blob([bytes], { type: ${JSON.stringify(normalizedMimeType)} });
-        await navigator.clipboard.write([new ClipboardItem({ [${JSON.stringify(normalizedMimeType)}]: blob })]);
-        return JSON.stringify({ ok: true, bytes: bytes.length, mimeType: ${JSON.stringify(normalizedMimeType)} });
-      } catch (error) {
-        return JSON.stringify({ ok: false, reason: error.message || String(error) });
-      }
-    })()`
-  });
+      });
+    } catch (_) {
+      // Development/non-Electron fallback only. Packaged desktop builds use
+      // Electron's native clipboard bridge and never require document focus.
+    }
+
+    clipboardResult = await evaluateJson({
+      cdpClient, targetId, urlPrefix,
+      expression: `(async () => {
+        try {
+          if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
+            return JSON.stringify({ ok: false, reason: 'clipboard_api_unavailable' });
+          }
+          const binary = atob(${JSON.stringify(base64)});
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+          const blob = new Blob([bytes], { type: ${JSON.stringify(normalizedMimeType)} });
+          await navigator.clipboard.write([new ClipboardItem({ [${JSON.stringify(normalizedMimeType)}]: blob })]);
+          return JSON.stringify({ ok: true, mode: 'page', bytes: bytes.length, mimeType: ${JSON.stringify(normalizedMimeType)} });
+        } catch (error) {
+          return JSON.stringify({ ok: false, mode: 'page', reason: error.message || String(error) });
+        }
+      })()`
+    });
+  }
   if (!clipboardResult?.ok) {
     return {
       ok: true,
@@ -1266,6 +1289,7 @@ async function sendChatImage({
     };
   }
 
+  try {
   await cdpClient.sendCommand({
     targetId,
     urlPrefix,
@@ -1451,6 +1475,11 @@ async function sendChatImage({
       afterOwnImages
     }
   };
+  } finally {
+    if (nativeClipboardLease?.release) {
+      await nativeClipboardLease.release().catch(() => {});
+    }
+  }
 }
 
 function normalizeChatMessageText(value) {

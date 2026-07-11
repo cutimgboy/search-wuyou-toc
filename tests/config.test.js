@@ -16,7 +16,9 @@ test('buildConfig reads required runtime settings from env without machine defau
     BOSS_CDP_TARGET_URL_PREFIX: 'https://www.zhipin.com/web/chat/',
     BOSS_CLI_SESSION_DIR: 'C:\\temp\\boss-cli',
     DIAGNOSTIC_ROOT: 'C:\\temp\\search-boss-diag',
-    BOSS_CLI_ENABLED: 'true'
+    BOSS_CLI_ENABLED: 'true',
+    TOC_NATIVE_AUTOMATION_BRIDGE_URL: 'http://127.0.0.1:54323',
+    TOC_NATIVE_AUTOMATION_BRIDGE_TOKEN: 'native-token'
   };
 
   const config = buildConfig(runtimeEnv);
@@ -30,6 +32,8 @@ test('buildConfig reads required runtime settings from env without machine defau
   assert.equal(config.bossCliSessionDir, runtimeEnv.BOSS_CLI_SESSION_DIR);
   assert.equal(config.diagnosticRoot, runtimeEnv.DIAGNOSTIC_ROOT);
   assert.equal(config.bossCliEnabled, true);
+  assert.equal(config.nativeAutomationBridgeUrl, runtimeEnv.TOC_NATIVE_AUTOMATION_BRIDGE_URL);
+  assert.equal(config.nativeAutomationBridgeToken, runtimeEnv.TOC_NATIVE_AUTOMATION_BRIDGE_TOKEN);
 });
 
 test('buildConfig throws when required runtime settings are missing', () => {

@@ -34,7 +34,12 @@ test('TOC desktop backend env enables SQLite and original BOSS CLI flow', () => 
     baseEnv: { KEEP_ME: 'yes', DATABASE_URL: 'sqlite:old.sqlite', PORT: '3000' },
     paths: buildTocAppPaths({ userDataPath: '/tmp/search-boss-user-data', repoRoot: '/repo/search-boss' }),
     port: 45871,
-    bossCdpEndpoint: 'http://127.0.0.1:9223'
+    bossCdpEndpoint: 'http://127.0.0.1:9223',
+    nativeAutomationBridge: {
+      enabled: true,
+      url: 'http://127.0.0.1:54323',
+      token: 'native-token'
+    }
   });
 
   assert.equal(env.KEEP_ME, 'yes');
@@ -54,6 +59,8 @@ test('TOC desktop backend env enables SQLite and original BOSS CLI flow', () => 
   assert.equal(env.FOLLOWUP_IMAGE_ROOT, path.join('/tmp/search-boss-user-data', 'followup-images'));
   // 简历必须落 userData 可写目录,否则打包后 mkdir 落进 app.asar 报 ENOTDIR
   assert.equal(env.RESUMES_ROOT, path.join('/tmp/search-boss-user-data', 'resumes'));
+  assert.equal(env.TOC_NATIVE_AUTOMATION_BRIDGE_URL, 'http://127.0.0.1:54323');
+  assert.equal(env.TOC_NATIVE_AUTOMATION_BRIDGE_TOKEN, 'native-token');
 });
 
 test('TOC desktop backend env enables self-upgrade only through the Electron bridge and scrubs OSS secrets', () => {

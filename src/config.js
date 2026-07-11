@@ -44,6 +44,8 @@ function buildConfig(env = process.env) {
     selfUpgradeEnabled: readBooleanEnv(env, 'SELF_UPGRADE_ENABLED', false),
     electronUpdateBridgeUrl: readOptionalEnv(env, 'TOC_ELECTRON_UPDATE_BRIDGE_URL'),
     electronUpdateBridgeToken: readOptionalEnv(env, 'TOC_ELECTRON_UPDATE_BRIDGE_TOKEN'),
+    nativeAutomationBridgeUrl: readOptionalEnv(env, 'TOC_NATIVE_AUTOMATION_BRIDGE_URL'),
+    nativeAutomationBridgeToken: readOptionalEnv(env, 'TOC_NATIVE_AUTOMATION_BRIDGE_TOKEN'),
     bossCdpEndpoint: readOptionalEnv(env, 'BOSS_CDP_ENDPOINT') || 'http://127.0.0.1:9222',
     bossCdpTargetUrlPrefix:
       readOptionalEnv(env, 'BOSS_CDP_TARGET_URL_PREFIX') || 'https://www.zhipin.com/',

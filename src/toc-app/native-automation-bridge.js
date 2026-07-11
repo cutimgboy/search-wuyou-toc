@@ -1,0 +1,312 @@
+const http = require('node:http');
+const crypto = require('node:crypto');
+
+const { setBrowserWindowFrozenByEndpoint } = require('../services/windows-window-opacity');
+
+const DEFAULT_CLIPBOARD_LEASE_TIMEOUT_MS = 60 * 1000;
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_BODY_BYTES = Math.ceil(MAX_IMAGE_BYTES * 4 / 3) + 64 * 1024;
+
+function createNativeError(code, message, status = 500) {
+  return Object.assign(new Error(message), { code, status });
+}
+
+function createNativeAutomationBridge({
+  clipboard,
+  nativeImage,
+  windowIsolationImpl = setBrowserWindowFrozenByEndpoint,
+  leaseTimeoutMs = DEFAULT_CLIPBOARD_LEASE_TIMEOUT_MS,
+  randomUUID = crypto.randomUUID,
+  logger = console
+} = {}) {
+  if (!clipboard?.writeImage || !nativeImage?.createFromBuffer) {
+    throw createNativeError('native_clipboard_unavailable', 'Electron native clipboard is unavailable', 503);
+  }
+
+  let currentClipboardLease = null;
+  let closed = false;
+  const clipboardQueue = [];
+  const windowLeases = new Map();
+  const windowLeaseByEndpoint = new Map();
+
+  function armClipboardExpiry(lease) {
+    lease.timer = setTimeout(() => {
+      if (currentClipboardLease?.token !== lease.token) return;
+      logger.warn?.(`[toc-native] clipboard lease expired for ${lease.owner || 'unknown owner'}`);
+      releaseClipboard(lease.token);
+    }, leaseTimeoutMs);
+    lease.timer.unref?.();
+  }
+
+  function drainClipboardQueue() {
+    if (closed || currentClipboardLease || clipboardQueue.length === 0) return;
+    const request = clipboardQueue.shift();
+    try {
+      const buffer = decodeImage(request.payload.base64);
+      const image = nativeImage.createFromBuffer(buffer);
+      if (!image || image.isEmpty?.()) {
+        throw createNativeError('native_clipboard_invalid_image', 'Unable to decode clipboard image', 400);
+      }
+      clipboard.writeImage(image);
+      const lease = {
+        token: randomUUID(),
+        owner: String(request.payload.owner || ''),
+        timer: null
+      };
+      currentClipboardLease = lease;
+      armClipboardExpiry(lease);
+      request.resolve({
+        ok: true,
+        leaseToken: lease.token,
+        bytes: buffer.length,
+        mimeType: normalizeImageMimeType(request.payload.mimeType)
+      });
+    } catch (error) {
+      request.reject(error);
+      queueMicrotask(drainClipboardQueue);
+    }
+  }
+
+  function writeClipboardImage(payload = {}) {
+    if (closed) {
+      return Promise.reject(createNativeError('native_bridge_closed', 'Native automation bridge is closed', 503));
+    }
+    return new Promise((resolve, reject) => {
+      clipboardQueue.push({ payload, resolve, reject });
+      drainClipboardQueue();
+    });
+  }
+
+  function releaseClipboard(leaseToken) {
+    const token = String(leaseToken || '');
+    if (!currentClipboardLease || currentClipboardLease.token !== token) {
+      return { ok: true, released: false };
+    }
+    clearTimeout(currentClipboardLease.timer);
+    currentClipboardLease = null;
+    queueMicrotask(drainClipboardQueue);
+    return { ok: true, released: true };
+  }
+
+  function armWindowExpiry(lease) {
+    clearTimeout(lease.timer);
+    lease.timer = setTimeout(() => {
+      if (!windowLeases.has(lease.token)) return;
+      logger.warn?.(`[toc-native] window isolation lease expired for ${lease.owner || lease.endpoint}`);
+      releaseWindowIsolation(lease.token).catch((error) => {
+        logger.warn?.(`[toc-native] fail-safe window unfreeze failed: ${error.message}`);
+        if (windowLeases.has(lease.token)) armWindowExpiry(lease);
+      });
+    }, leaseTimeoutMs);
+    lease.timer.unref?.();
+  }
+
+  async function acquireWindowIsolation({ endpoint, owner = '' } = {}) {
+    if (closed) throw createNativeError('native_bridge_closed', 'Native automation bridge is closed', 503);
+    const targetEndpoint = String(endpoint || '').trim();
+    if (!targetEndpoint) throw createNativeError('window_isolation_endpoint_required', 'Browser endpoint is required', 400);
+    if (windowLeaseByEndpoint.has(targetEndpoint)) {
+      throw createNativeError('window_isolation_busy', 'Browser window is already isolated', 409);
+    }
+    const result = await windowIsolationImpl({ endpoint: targetEndpoint, frozen: true });
+    if (result?.ok === false) {
+      throw createNativeError('window_isolation_failed', result.error || 'Unable to freeze browser window', 409);
+    }
+    const lease = {
+      token: randomUUID(),
+      endpoint: targetEndpoint,
+      owner: String(owner || ''),
+      timer: null
+    };
+    windowLeases.set(lease.token, lease);
+    windowLeaseByEndpoint.set(targetEndpoint, lease.token);
+    armWindowExpiry(lease);
+    return { ok: true, frozen: true, leaseToken: lease.token, endpoint: targetEndpoint, result };
+  }
+
+  function heartbeatWindowIsolation(leaseToken) {
+    const lease = windowLeases.get(String(leaseToken || ''));
+    if (!lease) return { ok: true, renewed: false };
+    armWindowExpiry(lease);
+    return { ok: true, renewed: true };
+  }
+
+  async function releaseWindowIsolation(leaseToken) {
+    const token = String(leaseToken || '');
+    const lease = windowLeases.get(token);
+    if (!lease) return { ok: true, released: false };
+    clearTimeout(lease.timer);
+    try {
+      const result = await windowIsolationImpl({ endpoint: lease.endpoint, frozen: false });
+      if (result?.ok === false) throw new Error(result.error || 'window_unfreeze_failed');
+      windowLeases.delete(token);
+      windowLeaseByEndpoint.delete(lease.endpoint);
+      return { ok: true, released: true, frozen: false, endpoint: lease.endpoint, result };
+    } catch (error) {
+      armWindowExpiry(lease);
+      throw error;
+    }
+  }
+
+  async function close() {
+    if (closed) return;
+    closed = true;
+    if (currentClipboardLease) clearTimeout(currentClipboardLease.timer);
+    currentClipboardLease = null;
+    const error = createNativeError('native_bridge_closed', 'Native automation bridge is closed', 503);
+    while (clipboardQueue.length) clipboardQueue.shift().reject(error);
+    await Promise.allSettled([...windowLeases.keys()].map((token) => releaseWindowIsolation(token)));
+  }
+
+  return {
+    writeClipboardImage,
+    releaseClipboard,
+    acquireWindowIsolation,
+    heartbeatWindowIsolation,
+    releaseWindowIsolation,
+    close,
+    getStatus() {
+      return {
+        ok: true,
+        clipboard: {
+          leased: Boolean(currentClipboardLease),
+          owner: currentClipboardLease?.owner || null,
+          queued: clipboardQueue.length
+        },
+        windows: {
+          leased: windowLeases.size,
+          endpoints: [...windowLeaseByEndpoint.keys()]
+        }
+      };
+    }
+  };
+}
+
+function normalizeImageMimeType(value) {
+  const mimeType = String(value || 'image/png').split(';')[0].trim().toLowerCase();
+  if (!/^image\/(png|jpeg|jpg|webp|gif|bmp)$/.test(mimeType)) {
+    throw createNativeError('native_clipboard_invalid_mime_type', 'Unsupported clipboard image type', 400);
+  }
+  return mimeType === 'image/jpg' ? 'image/jpeg' : mimeType;
+}
+
+function decodeImage(value) {
+  const encoded = String(value || '').trim();
+  if (!encoded || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+    throw createNativeError('native_clipboard_invalid_image', 'Invalid base64 clipboard image', 400);
+  }
+  const buffer = Buffer.from(encoded, 'base64');
+  if (!buffer.length || buffer.length > MAX_IMAGE_BYTES) {
+    throw createNativeError('native_clipboard_image_too_large', 'Clipboard image is empty or too large', 413);
+  }
+  return buffer;
+}
+
+async function startNativeAutomationBridgeServer(options = {}) {
+  const bridge = options.bridge || createNativeAutomationBridge(options);
+  const token = options.token || crypto.randomBytes(24).toString('hex');
+  const server = http.createServer((req, res) => {
+    handleBridgeRequest({ req, res, bridge, token }).catch((error) => {
+      writeJson(res, error.status || 500, {
+        error: error.code || 'native_automation_bridge_error',
+        message: error.message
+      });
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  return {
+    enabled: true,
+    url: `http://127.0.0.1:${address.port}`,
+    token,
+    bridge,
+    close: async () => {
+      await bridge.close?.();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  };
+}
+
+async function handleBridgeRequest({ req, res, bridge, token }) {
+  if (req.headers['x-search-boss-native-token'] !== token) {
+    writeJson(res, 401, { error: 'unauthorized', message: 'unauthorized' });
+    return;
+  }
+
+  const url = new URL(req.url, 'http://127.0.0.1');
+  if (req.method === 'GET' && url.pathname === '/status') {
+    writeJson(res, 200, bridge.getStatus());
+    return;
+  }
+  if (req.method === 'POST' && url.pathname === '/clipboard/image') {
+    const body = await readJsonBody(req);
+    writeJson(res, 201, await bridge.writeClipboardImage(body));
+    return;
+  }
+  if (req.method === 'POST' && url.pathname === '/clipboard/release') {
+    const body = await readJsonBody(req);
+    writeJson(res, 200, bridge.releaseClipboard(body.leaseToken));
+    return;
+  }
+  if (req.method === 'POST' && url.pathname === '/window/acquire') {
+    const body = await readJsonBody(req);
+    writeJson(res, 201, await bridge.acquireWindowIsolation(body));
+    return;
+  }
+  if (req.method === 'POST' && url.pathname === '/window/heartbeat') {
+    const body = await readJsonBody(req);
+    writeJson(res, 200, bridge.heartbeatWindowIsolation(body.leaseToken));
+    return;
+  }
+  if (req.method === 'POST' && url.pathname === '/window/release') {
+    const body = await readJsonBody(req);
+    writeJson(res, 200, await bridge.releaseWindowIsolation(body.leaseToken));
+    return;
+  }
+  writeJson(res, 404, { error: 'not_found', message: 'not found' });
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    let settled = false;
+    req.on('data', (chunk) => {
+      if (settled) return;
+      raw += chunk;
+      if (Buffer.byteLength(raw) > MAX_BODY_BYTES) {
+        settled = true;
+        reject(createNativeError('request_body_too_large', 'request body too large', 413));
+      }
+    });
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(createNativeError('invalid_json', 'invalid json', 400));
+      }
+    });
+    req.on('error', (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
+  });
+}
+
+function writeJson(res, status, payload) {
+  if (res.headersSent || res.writableEnded) return;
+  res.statusCode = status;
+  res.setHeader('content-type', 'application/json; charset=utf-8');
+  res.end(`${JSON.stringify(payload)}\n`);
+}
+
+module.exports = {
+  createNativeAutomationBridge,
+  startNativeAutomationBridgeServer,
+  normalizeImageMimeType,
+  decodeImage
+};

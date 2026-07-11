@@ -18,7 +18,12 @@ class RunOrchestrator {
       if (resolvedInstanceId && this.agentService.browserInstanceManager) {
         await this.agentService.browserInstanceManager.markInstanceBusy(resolvedInstanceId, runId);
       }
-      return await this.agentService._runDeterministicJobSync({ runId, bossCliRunner: runner });
+      const activeRunner = runner || this.agentService.bossCliRunner;
+      return await this.agentService._withBrowserWindowIsolation({
+        runner: activeRunner,
+        runId,
+        action: () => this.agentService._runDeterministicJobSync({ runId, bossCliRunner: activeRunner })
+      });
     } finally {
       if (resolvedInstanceId && this.agentService.browserInstanceManager) {
         await this.agentService.browserInstanceManager.releaseInstance(resolvedInstanceId).catch(() => {});

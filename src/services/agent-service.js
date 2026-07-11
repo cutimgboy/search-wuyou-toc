@@ -45,6 +45,22 @@ class AgentService {
     return this.browserInstanceManager.acquireRunner({ hrAccountId: bossAccountId, runId });
   }
 
+  async _withBrowserWindowIsolation({ runner, runId, action }) {
+    let lease = null;
+    try {
+      if (runner?.acquireBrowserWindowIsolation) {
+        lease = await runner.acquireBrowserWindowIsolation({ runId });
+      }
+      return await action();
+    } finally {
+      if (lease?.release) {
+        await lease.release().catch((error) => {
+          console.warn(`[agent-service] browser window unfreeze failed for run ${runId}: ${error.message}`);
+        });
+      }
+    }
+  }
+
   async peekHrChatUnreadCount({ hrAccountId }) {
     const probeRunId = `inbox-precheck-${hrAccountId || 'default'}-${Date.now()}`;
     let runner = this.bossCliRunner;
@@ -2317,7 +2333,12 @@ class AgentService {
       if (instanceId) {
         await this.browserInstanceManager.markInstanceBusy(instanceId, runId);
       }
-      return await this._runDeterministicJobSync({ runId, bossCliRunner: runner || this.bossCliRunner });
+      const activeRunner = runner || this.bossCliRunner;
+      return await this._withBrowserWindowIsolation({
+        runner: activeRunner,
+        runId,
+        action: () => this._runDeterministicJobSync({ runId, bossCliRunner: activeRunner })
+      });
     } finally {
       if (instanceId) {
         await this.browserInstanceManager.releaseInstance(instanceId).catch(() => {});
@@ -2342,7 +2363,11 @@ class AgentService {
       throw new Error('boss_cli_runner_not_configured');
     }
 
+    let windowIsolationLease = null;
     try {
+      if (activeRunner.acquireBrowserWindowIsolation) {
+        windowIsolationLease = await activeRunner.acquireBrowserWindowIsolation({ runId });
+      }
       await this.recordRunEvent({
         runId,
         eventId: `job-shelf-bind-started:${runId}:${action}`,
@@ -2384,6 +2409,11 @@ class AgentService {
       });
       return result;
     } finally {
+      if (windowIsolationLease?.release) {
+        await windowIsolationLease.release().catch((error) => {
+          console.warn(`[agent-service] browser window unfreeze failed for run ${runId}: ${error.message}`);
+        });
+      }
       if (instanceId) {
         await this.browserInstanceManager.releaseInstance(instanceId).catch(() => {});
       }
@@ -2397,7 +2427,11 @@ class AgentService {
       throw new Error('boss_cli_runner_not_configured');
     }
 
+    let windowIsolationLease = null;
     try {
+      if (activeRunner.acquireBrowserWindowIsolation) {
+        windowIsolationLease = await activeRunner.acquireBrowserWindowIsolation({ runId });
+      }
       await this.recordRunEvent({
         runId,
         eventId: `job-detail-bind-started:${runId}:${bossEncryptJobId}`,
@@ -2438,6 +2472,11 @@ class AgentService {
       });
       return result;
     } finally {
+      if (windowIsolationLease?.release) {
+        await windowIsolationLease.release().catch((error) => {
+          console.warn(`[agent-service] browser window unfreeze failed for run ${runId}: ${error.message}`);
+        });
+      }
       if (instanceId) {
         await this.browserInstanceManager.releaseInstance(instanceId).catch(() => {});
       }
