@@ -144,6 +144,21 @@ function createNativeAutomationBridge({
     lease.timer.unref?.();
   }
 
+  // 冻结失败(含部分窗口失败/中途抛错)时部分窗口可能已被 EnableWindow(false),此时尚无租约、
+  // 过期定时器不会兜底,必须立即 best-effort 解冻,否则窗口会滞留禁用态直到下一次成功的租约周期。
+  async function rollbackWindowFreeze(targetEndpoint) {
+    try {
+      const result = await runWindowOperation(
+        () => windowIsolationImpl({ endpoint: targetEndpoint, frozen: false })
+      );
+      if (result?.ok === false) {
+        logger.warn?.(`[toc-native] freeze rollback incomplete for ${targetEndpoint}: ${result.error || 'unknown_error'}`);
+      }
+    } catch (error) {
+      logger.warn?.(`[toc-native] freeze rollback failed for ${targetEndpoint}: ${error.message}`);
+    }
+  }
+
   async function acquireWindowIsolation({ endpoint, owner = '' } = {}) {
     if (closed) throw createNativeError('native_bridge_closed', 'Native automation bridge is closed', 503);
     const targetEndpoint = String(endpoint || '').trim();
@@ -157,16 +172,21 @@ function createNativeAutomationBridge({
     }
     windowOperationsInFlight.add(endpointKey);
     try {
-      const result = await runWindowOperation(
-        () => windowIsolationImpl({ endpoint: targetEndpoint, frozen: true })
-      );
+      let result;
+      try {
+        result = await runWindowOperation(
+          () => windowIsolationImpl({ endpoint: targetEndpoint, frozen: true })
+        );
+      } catch (error) {
+        await rollbackWindowFreeze(targetEndpoint);
+        throw error;
+      }
       if (result?.ok === false) {
+        await rollbackWindowFreeze(targetEndpoint);
         throw createNativeError('window_isolation_failed', result.error || 'Unable to freeze browser window', 409);
       }
       if (closed) {
-        await runWindowOperation(
-          () => windowIsolationImpl({ endpoint: targetEndpoint, frozen: false })
-        );
+        await rollbackWindowFreeze(targetEndpoint);
         throw createNativeError('native_bridge_closed', 'Native automation bridge is closed', 503);
       }
       const lease = {

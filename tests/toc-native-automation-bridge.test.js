@@ -179,6 +179,50 @@ test('native window isolation rejects overlapping leases for the same browser', 
   await bridge.close();
 });
 
+test('native window isolation unfreezes immediately when freezing fails partway', async () => {
+  const calls = [];
+  const bridge = createNativeAutomationBridge({
+    clipboard: { writeImage() {} },
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
+    windowIsolationImpl: async ({ frozen }) => {
+      calls.push(frozen);
+      if (frozen) return { ok: false, error: 'partial_window_state_change' };
+      return { ok: true, frozen };
+    },
+    leaseTimeoutMs: 5_000
+  });
+
+  await assert.rejects(
+    bridge.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223', owner: 'run-1' }),
+    /partial_window_state_change/
+  );
+  assert.deepEqual(calls, [true, false]);
+  assert.equal(bridge.getStatus().windows.leased, 0);
+  await bridge.close();
+});
+
+test('native window isolation unfreezes immediately when the freeze call throws', async () => {
+  const calls = [];
+  const bridge = createNativeAutomationBridge({
+    clipboard: { writeImage() {} },
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
+    windowIsolationImpl: async ({ frozen }) => {
+      calls.push(frozen);
+      if (frozen) throw new Error('powershell_timeout');
+      return { ok: true, frozen };
+    },
+    leaseTimeoutMs: 5_000
+  });
+
+  await assert.rejects(
+    bridge.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223', owner: 'run-1' }),
+    /powershell_timeout/
+  );
+  assert.deepEqual(calls, [true, false]);
+  assert.equal(bridge.getStatus().windows.leased, 0);
+  await bridge.close();
+});
+
 test('native window recovery unfreezes an orphaned browser but refuses an active lease', async () => {
   const calls = [];
   const bridge = createNativeAutomationBridge({
