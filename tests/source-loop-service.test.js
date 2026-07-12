@@ -3115,3 +3115,176 @@ test('SourceLoopService refreshes the recommend page only when the batch is fill
   // 否则弹窗糊在屏幕上直到下个 run 的 after_bind。
   assert.ok(dismissIndexes.at(-1) > forceNavIndexes.at(-1), 'reset reload must be followed by an overlay sweep');
 });
+
+// ---- 推荐页归属守卫(页面被外部导航/人工占用)与 popup 连败熔断 ----
+// 真实事故:客户手动使用自动化 Chrome 窗口(切去聊天/数据/职位发布页),BOSS SPA 下
+// recommendFrame 仍挂在 DOM 且有布局,列表读取照常成功,只有坐标点击全部落空 ——
+// 旧逻辑盲跑 popup_not_opened 直到 consecutiveSkipsLimit(单 run 连烧 18 名候选人)。
+
+// 探针 + 页面状态机 mock:navigateTo 会把顶层 href 恢复到目标 URL;
+// hijackOnListRead 控制每次读列表后把页面"切走"(模拟人在持续操作窗口)。
+function installTopPageStateMachine(bossCliRunner, { initialHref, hijackHref, hijackOnListReads = 0 }) {
+  const state = { href: initialHref, listReads: 0 };
+  bossCliRunner.inspectTopPageAuthState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectTopPageAuthState', ...opts });
+    return {
+      ok: true,
+      blocked: false,
+      reason: null,
+      diagnostic: { href: state.href, title: 'BOSS直聘', onLogin: false, onSafe: false, readyState: 'complete' }
+    };
+  };
+  const originalNavigateTo = bossCliRunner.navigateTo.bind(bossCliRunner);
+  bossCliRunner.navigateTo = async (opts) => {
+    state.href = opts?.url || state.href;
+    return originalNavigateTo(opts);
+  };
+  const originalInspectList = bossCliRunner.inspectRecommendList.bind(bossCliRunner);
+  bossCliRunner.inspectRecommendList = async (opts) => {
+    const result = await originalInspectList(opts);
+    state.listReads += 1;
+    if (state.listReads <= hijackOnListReads) {
+      state.href = hijackHref;
+    }
+    return result;
+  };
+  return state;
+}
+
+test('SourceLoopService 顶层页面被外部导航切走时原地恢复推荐页并继续寻源', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-hijack-1', name: '被切走候选人' }])
+  });
+  // 只在第 1 次读完列表后被切走(模拟人短暂点了一下沟通页),恢复导航后不再被占用。
+  installTopPageStateMachine(bossCliRunner, {
+    initialHref: 'https://www.zhipin.com/web/chat/recommend?jobid=enc-job-1',
+    hijackHref: 'https://www.zhipin.com/web/chat/index',
+    hijackOnListReads: 1
+  });
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]);
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0,
+    sleep: async () => {}
+  });
+
+  const result = await service.run({ runId: 401, jobKey: '测试岗位_hijack_recover', bossAccountId: 7 });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.greeted, 1, 'candidate must still be greeted after in-place recovery');
+  assert.equal(agentService.stops.length, 0);
+  assert.ok(agentService.events.some((e) => e.eventType === 'source_loop_page_hijacked'));
+  assert.ok(agentService.events.some((e) => e.eventType === 'source_loop_page_recovered'));
+  // 恢复动作 = 导航回推荐页 + 重新选岗(初始 Phase 1d/2b 一次 + 恢复一次)。
+  const navCalls = bossCliRunner.calls.filter((c) => c.command === 'navigateTo' && /\/web\/chat\/recommend/.test(c.url || ''));
+  assert.ok(navCalls.length >= 2, 'recovery must re-navigate to the recommend page');
+  assert.ok(bossCliRunner.calls.filter((c) => c.command === 'selectRecommendJob').length >= 2, 'recovery must re-select the target job');
+});
+
+test('SourceLoopService 页面被持续人工占用时第二次即软停且不锁账号不烧候选人', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-hijack-2', name: '不应被处理' }])
+  });
+  // 每次读完列表都被切走:恢复一次后再次发现被占用 → 软停。
+  installTopPageStateMachine(bossCliRunner, {
+    initialHref: 'https://www.zhipin.com/web/chat/recommend?jobid=enc-job-1',
+    hijackHref: 'https://www.zhipin.com/web/chat/data-recruit',
+    hijackOnListReads: Number.MAX_SAFE_INTEGER
+  });
+
+  const gates = [];
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]);
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    accountSafetyService: { async openHardGate(payload) { gates.push(payload); return { ok: true }; } },
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0,
+    sleep: async () => {}
+  });
+
+  const result = await service.run({ runId: 402, jobKey: '测试岗位_hijack_softstop', bossAccountId: 7 });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'source_page_hijacked');
+  assert.equal(result.stats.softStopped, true);
+  assert.equal(agentService.stops.length, 1, 'must soft-stop via stopRun');
+  assert.equal(agentService.stops[0].message, 'source_page_hijacked');
+  assert.equal(gates.length, 0, 'human page takeover must never open the account hard gate');
+  const softStopEvent = agentService.events.find((e) => e.eventType === 'source_loop_page_hijack_soft_stopped');
+  assert.ok(softStopEvent);
+  assert.equal(softStopEvent.payload.hijackCount, 2);
+  // 页面被占用期间不得点击任何候选人卡片(盲跑就是旧事故的根源)。
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'scrollCardIntoView'), false);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'clickAtCoords'), false);
+  assert.equal(bossCliRunner.calls.some((c) => c.command === 'clickRecommendGreet'), false);
+});
+
+test('SourceLoopService 页面归属正常但 detail 连续打不开达到阈值时软停而非烧满 consecutiveSkipsLimit', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-po-1', name: '打不开一' },
+      { geekId: 'geek-po-2', name: '打不开二' },
+      { geekId: 'geek-po-3', name: '打不开三' },
+      { geekId: 'geek-po-4', name: '打不开四' },
+      { geekId: 'geek-po-5', name: '不应处理五' },
+      { geekId: 'geek-po-6', name: '不应处理六' }
+    ])
+  });
+  // 页面始终在推荐页(归属完好),但点击后详情永远不出现。
+  installTopPageStateMachine(bossCliRunner, {
+    initialHref: 'https://www.zhipin.com/web/chat/recommend?jobid=enc-job-1',
+    hijackHref: 'unused',
+    hijackOnListReads: 0
+  });
+  bossCliRunner.clickAtCoords = async (opts) => {
+    bossCliRunner.calls.push({ command: 'clickAtCoords', ...opts });
+    return { ok: true };
+  };
+
+  const gates = [];
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} },
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} },
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} },
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} },
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} },
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+  ]);
+  let fakeNow = 0;
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    accountSafetyService: { async openHardGate(payload) { gates.push(payload); return { ok: true }; } },
+    targetCount: 6,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0,
+    sleep: async (ms) => { fakeNow += Number(ms) || 0; },
+    now: () => fakeNow
+  });
+
+  const result = await service.run({ runId: 403, jobKey: '测试岗位_popup_streak', bossAccountId: 7 });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'source_popup_open_uncertain');
+  assert.equal(result.stats.softStopped, true);
+  // 连败熔断必须在第 4 个候选人后触发,而不是烧满 consecutiveSkipsLimit(25)。
+  assert.equal(result.stats.totalEvaluated, 4);
+  assert.equal(agentService.stops.length, 1);
+  assert.equal(agentService.stops[0].message, 'source_popup_open_uncertain');
+  assert.equal(gates.length, 0, 'popup open streak must never open the account hard gate');
+  const softStopEvent = agentService.events.find((e) => e.eventType === 'source_loop_popup_open_soft_stopped');
+  assert.ok(softStopEvent);
+  assert.equal(softStopEvent.payload.popupNotOpenedStreak, 4);
+});

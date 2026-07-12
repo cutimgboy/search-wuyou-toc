@@ -94,6 +94,78 @@ test('TOC run event timeline labels auto soft-stop distinctly from a manual stop
   assert.notEqual(suspicious.title, '已手动停止');
 });
 
+test('TOC run event timeline renders run_stopped by stop reason instead of a blanket manual-stop label', () => {
+  const { formatRunEventForTimeline } = loadFormatter();
+
+  // 软停落库形态(客户库实录):run_stopped 的 message/payload.reason 携带软停原因。
+  // 旧渲染一律「已手动停止」,客户看到会以为是自己停的(真实工单)。
+  const closeSoftStop = formatRunEventForTimeline({
+    event_type: 'run_stopped',
+    message: 'source_popup_close_uncertain',
+    payload: { reason: 'source_popup_close_uncertain', softStopped: true }
+  });
+  assert.notEqual(closeSoftStop.title, '已手动停止');
+  assert.ok(closeSoftStop.title.includes('稍后自动重试'));
+
+  const hijackSoftStop = formatRunEventForTimeline({
+    event_type: 'run_stopped',
+    message: 'source_page_hijacked',
+    payload: { reason: 'source_page_hijacked', softStopped: true, hijackCount: 2 }
+  });
+  assert.notEqual(hijackSoftStop.title, '已手动停止');
+  assert.ok(hijackSoftStop.title.includes('手动操作'));
+
+  // 仅 message 携带 reason(payload 缺 reason 字段)也要能识别。
+  const messageOnly = formatRunEventForTimeline({
+    event_type: 'run_stopped',
+    message: 'source_popup_open_uncertain',
+    payload: {}
+  });
+  assert.notEqual(messageOnly.title, '已手动停止');
+
+  // 未知 reason 但带 softStopped 标记 → 通用自动暂停文案。
+  const genericSoft = formatRunEventForTimeline({
+    event_type: 'run_stopped',
+    message: 'some_future_soft_stop',
+    payload: { softStopped: true }
+  });
+  assert.equal(genericSoft.title, '已自动暂停（稍后自动重试）');
+
+  // 真正的人工停止保持原文案。
+  const manual = formatRunEventForTimeline({
+    event_type: 'run_stopped',
+    message: 'stopped by user',
+    payload: {}
+  });
+  assert.equal(manual.title, '已手动停止');
+
+  // 新的页面守卫事件族有独立中文文案。
+  const hijacked = formatRunEventForTimeline({
+    event_type: 'source_loop_page_hijacked',
+    message: 'top page navigated away from recommend (https://www.zhipin.com/web/chat/index), hijack 1/2',
+    payload: { href: 'https://www.zhipin.com/web/chat/index', hijackCount: 1 }
+  });
+  assert.equal(hijacked.stage, '寻源');
+  assert.ok(hijacked.title.includes('恢复'));
+
+  const hijackStopEvent = formatRunEventForTimeline({
+    event_type: 'source_loop_page_hijack_soft_stopped',
+    message: 'browser page repeatedly navigated away externally (x2), soft-stopping run without locking account',
+    payload: { softStopped: true, hijackCount: 2 }
+  });
+  assert.equal(hijackStopEvent.stage, '寻源');
+  assert.ok(hijackStopEvent.title.includes('手动操作'));
+  assert.notEqual(hijackStopEvent.title, '已手动停止');
+
+  const popupOpenStopEvent = formatRunEventForTimeline({
+    event_type: 'source_loop_popup_open_soft_stopped',
+    message: 'detail popup failed to open 4 candidates in a row with page ownership intact, soft-stopping run without locking account',
+    payload: { softStopped: true, popupNotOpenedStreak: 4 }
+  });
+  assert.equal(popupOpenStopEvent.stage, '寻源');
+  assert.ok(popupOpenStopEvent.title.includes('打不开'));
+});
+
 test('TOC run event timeline translates frequent backend message patterns', () => {
   const { formatRunEventForTimeline } = loadFormatter();
 

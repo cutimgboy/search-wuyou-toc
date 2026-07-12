@@ -68,6 +68,20 @@ const POPUP_CLOSE_UNCERTAIN_REASONS = new Set([
   'boss_blocking_overlay_close_error'
 ]);
 
+// 推荐页归属守卫。BOSS 是 SPA:顶层页面被切去聊天/数据页后 recommendFrame iframe 仍挂在
+// DOM 里且有布局,列表读取照常"成功",只有坐标点击全部落在覆盖其上的新页面 —— 循环感知
+// 不到,会盲跑烧候选人直到 consecutiveSkipsLimit(真实事故:客户手动使用同一浏览器窗口,
+// 两天 75 次 popup_not_opened,单 run 最多连烧 18 人)。守卫在候选人边界比对顶层 href:
+// 第一次被切走原地导航回推荐页自愈;同一 run 内再次被切走视为有人持续占用窗口,软停
+// (不锁账号)交下个 slot 重试。
+const PAGE_HIJACK_SOFT_STOP_THRESHOLD = 2;
+// 页面归属正常但 detail 弹层连续打不开:先复查归属(见上),归属完好仍连败到该阈值则视为
+// 不可判定的持续遮挡/交互异常,软停交下个 slot 全新导航重试,而不是烧满 consecutiveSkipsLimit。
+const POPUP_OPEN_FAILURE_SOFT_STOP_STREAK = 4;
+// 连续 detail 打不开达到该值就触发一次页面归属复查(比软停阈值低,先自愈再放弃)。
+const POPUP_OPEN_FAILURE_OWNERSHIP_CHECK_STREAK = 2;
+const RECOMMEND_PAGE_URL_MARKER = '/web/chat/recommend';
+
 class SourceLoopService {
   constructor({
     bossCliRunner,
@@ -564,6 +578,11 @@ class SourceLoopService {
     const pageVerdictMap = new Map();
     let sawAnyCandidate = false;
     let consecutiveSkips = 0;
+    // 页面归属守卫状态:hijackCounter 记录本 run 内被外部导航次数(跨两处检测共享);
+    // popupNotOpenedStreak 记录连续 detail 打不开次数 —— popup 真实打开才清零,
+    // 未尝试 popup 的跳过(标签/初筛/去重)不影响计数,避免盲跑期间被夹杂的 skip 重置。
+    const hijackCounter = { count: 0 };
+    let popupNotOpenedStreak = 0;
     let stoppedByConsecutiveSkips = false;
     let noGrowthLoadMoreAttempts = 0;
     let loadMoreAttempts = 0;
@@ -846,17 +865,47 @@ class SourceLoopService {
         });
       }
 
-      const candidateBoundaryAuthBlocked = await this.#stopIfAuthBlocked({
-        runId,
-        effectiveTargetCount,
-        stats,
-        runner,
-        jobContext,
-        bossAccountId,
-        phase: 'before_candidate_detail'
-      });
-      if (candidateBoundaryAuthBlocked) return candidateBoundaryAuthBlocked;
+      // 候选人边界只探一次顶层页面:同一份探针结果先做 auth 判定(与 #stopIfAuthBlocked
+      // 同语义),再做页面归属判定。归属检查是本轮点击落点有效性的前提:顶层页面被切走后
+      // recommendFrame 仍挂在 DOM 且有布局,列表读取不报错,只有点击全部落空。
+      const boundaryProbe = await this.#inspectTopPageState({ runId, runner });
+      const boundaryAuthInfo = this.#authInfoFromProbe(boundaryProbe, 'before_candidate_detail');
+      if (boundaryAuthInfo) {
+        await this.#recordEvent(runId, {
+          eventId: `source-loop-auth-precheck:${runId}:before_candidate_detail`,
+          eventType: 'source_loop_auth_precheck_blocked',
+          stage: 'source_loop',
+          message: `source auth precheck blocked at before_candidate_detail: ${boundaryAuthInfo.authMessage}`,
+          payload: boundaryAuthInfo
+        });
+        return this.#handleAuthBlocked({
+          runId,
+          effectiveTargetCount,
+          stats,
+          authInfo: boundaryAuthInfo,
+          runner,
+          jobContext,
+          bossAccountId
+        });
+      }
+      if (this.#classifyPageOwnership(boundaryProbe) === 'lost') {
+        const hijackResult = await this.#handlePageOwnershipLost({
+          runId,
+          runner,
+          jobContext,
+          effectiveRecommendTab,
+          effectiveTargetCount,
+          stats,
+          bossAccountId,
+          href: boundaryProbe?.diagnostic?.href || null,
+          hijackCounter,
+          phase: 'before_candidate_detail'
+        });
+        if (hijackResult) return hijackResult;
+        continue;
+      }
 
+      const loopSignals = {};
       const candidateResult = await this.#processCandidate({
         runId,
         jobKey,
@@ -869,7 +918,8 @@ class SourceLoopService {
         pageVerdictMap,
         stats,
         runner,
-        bossAccountId
+        bossAccountId,
+        loopSignals
       });
 
       // 三类权益耗尽(沟通/查看/下载)都走停排:原来只认 boss_chat_quota_exhausted,
@@ -935,6 +985,45 @@ class SourceLoopService {
         message: `checkpoint after candidate ${stats.totalEvaluated}`,
         payload: { ...stats }
       });
+
+      // popup 连败熔断:detail 连续打不开先复查页面归属(边界探针到点击之间仍可能被人切走),
+      // 被切走 → 恢复路径;归属完好仍连败到阈值 → 软停交下个 slot 全新导航重试。
+      if (loopSignals.popupNotOpened) {
+        popupNotOpenedStreak += 1;
+        if (popupNotOpenedStreak >= POPUP_OPEN_FAILURE_OWNERSHIP_CHECK_STREAK) {
+          const streakProbe = await this.#inspectTopPageState({ runId, runner });
+          if (this.#classifyPageOwnership(streakProbe) === 'lost') {
+            const hijackResult = await this.#handlePageOwnershipLost({
+              runId,
+              runner,
+              jobContext,
+              effectiveRecommendTab,
+              effectiveTargetCount,
+              stats,
+              bossAccountId,
+              href: streakProbe?.diagnostic?.href || null,
+              hijackCounter,
+              phase: 'popup_open_streak'
+            });
+            if (hijackResult) return hijackResult;
+            popupNotOpenedStreak = 0;
+          } else if (popupNotOpenedStreak >= POPUP_OPEN_FAILURE_SOFT_STOP_STREAK) {
+            return this.#softStopRunWithoutLock({
+              runId,
+              effectiveTargetCount,
+              stats,
+              runner,
+              reason: 'source_popup_open_uncertain',
+              eventIdPrefix: 'source-loop-popup-open-soft-stop',
+              eventType: 'source_loop_popup_open_soft_stopped',
+              message: `detail popup failed to open ${popupNotOpenedStreak} candidates in a row with page ownership intact, soft-stopping run without locking account`,
+              extra: { popupNotOpenedStreak, uncertainPhase: 'popup_open_streak' }
+            });
+          }
+        }
+      } else if (loopSignals.popupOpened) {
+        popupNotOpenedStreak = 0;
+      }
     }
 
     // 红点抢占退出:source loop 主动让位给 inbox drain。stats.greeted 已经是
@@ -1222,7 +1311,7 @@ class SourceLoopService {
     });
   }
 
-  async #processCandidate({ runId, jobKey, jobContext, jobRequirement, customRequirement, enterpriseKnowledge, candidate, processedGeekIds, pageVerdictMap, stats, runner, bossAccountId = null }) {
+  async #processCandidate({ runId, jobKey, jobContext, jobRequirement, customRequirement, enterpriseKnowledge, candidate, processedGeekIds, pageVerdictMap, stats, runner, bossAccountId = null, loopSignals = null }) {
     const bossEncryptGeekId = candidate.geekId;
     const candidateText = candidate.text || '';
     const candidateName = candidate.name || parseCardText(candidateText).name;
@@ -1452,6 +1541,13 @@ class SourceLoopService {
     }
 
     const popupOpened = !!detailResult?.ok;
+
+    // 上报给外层循环的连败信号:popup 真实打开 / 明确打不开才置位;
+    // 走不到 popup 的跳过路径两者都不置,外层 streak 保持不变。
+    if (loopSignals) {
+      if (detailResult?.popupNotOpened) loopSignals.popupNotOpened = true;
+      else if (popupOpened) loopSignals.popupOpened = true;
+    }
 
     // Step 2: Scroll through the full resume and read complete text
     let fullResumeText = '';
@@ -2104,7 +2200,8 @@ class SourceLoopService {
           ...(screenshotPath ? { screenshotPath } : {})
         }
       });
-      return { ok: false };
+      // popupNotOpened 供 #processCandidate 上报外层连败熔断;ok:false 语义不变。
+      return { ok: false, popupNotOpened: true };
     }
 
     // 软身份校验：非阻断；只在 inspectRecommendDetail 能给出明确身份信号时核对。
@@ -2133,14 +2230,28 @@ class SourceLoopService {
     };
   }
 
-  async #inspectAuthBlockInfo({ runId, runner, phase = 'unknown' }) {
+  // 顶层页面探针原始结果(含 diagnostic.href)。探测失败回 null,调用方 fail-open。
+  async #inspectTopPageState({ runId, runner }) {
     if (typeof runner?.inspectTopPageAuthState !== 'function') return null;
     try {
-      const state = await runner.inspectTopPageAuthState({ runId });
-      return this.#authInfoFromProbe(state, phase);
+      return await runner.inspectTopPageAuthState({ runId });
     } catch (_) {
       return null;
     }
+  }
+
+  async #inspectAuthBlockInfo({ runId, runner, phase = 'unknown' }) {
+    const state = await this.#inspectTopPageState({ runId, runner });
+    return state ? this.#authInfoFromProbe(state, phase) : null;
+  }
+
+  // 顶层页面归属判定:仅当探针明确给出 href 且不在推荐页时才判 lost。
+  // href 缺失(探针失败/老 runner/测试 stub)一律 unknown,fail-open 不触发恢复,
+  // 避免探测抖动被误判成人工抢占。
+  #classifyPageOwnership(probe) {
+    const href = String(probe?.diagnostic?.href || probe?.href || '');
+    if (!href) return 'unknown';
+    return href.includes(RECOMMEND_PAGE_URL_MARKER) ? 'ok' : 'lost';
   }
 
   #authInfoFromError(error, phase = 'unknown') {
@@ -2722,6 +2833,168 @@ class SourceLoopService {
 
   #isPopupCloseUncertainty(reason) {
     return POPUP_CLOSE_UNCERTAIN_REASONS.has(normalizeAutomationUncertainReason(reason));
+  }
+
+  // 软停当前 run(不锁账号、不开账号硬门):记录事件 + stopRun,岗位交还调度器稍后重试。
+  // 页面被人工占用/弹层持续打不开都走这里 —— 与 #handleAutomationUncertain 的区别是
+  // 这类失败没有"BOSS 改版"疑虑,永不升级账号级停摆。
+  async #softStopRunWithoutLock({ runId, effectiveTargetCount, stats, runner, reason, eventIdPrefix, eventType, message, extra = {} }) {
+    stats.errors += 1;
+    const screenshotPath = await this.#captureFailureScreenshot(runId, runner);
+    const summary = {
+      targetCount: effectiveTargetCount,
+      achievedCount: stats.greeted,
+      ...stats,
+      reason,
+      softStopped: true,
+      ...extra,
+      ...(screenshotPath ? { screenshotPath } : {})
+    };
+    await this.#recordEvent(runId, {
+      eventId: `${eventIdPrefix}:${runId}`,
+      eventType,
+      stage: 'source_loop',
+      message,
+      payload: summary
+    });
+    const stopFn = this.agentService.stopRun || this.agentService.failRun;
+    await stopFn.call(this.agentService, {
+      runId,
+      message: reason,
+      payload: summary
+    });
+    return { ok: false, stats: summary, reason };
+  }
+
+  // 页面被外部导航走后的原地恢复:导航回推荐页并重建 run 起始态(弹层清理 / iframe 就绪 /
+  // 选岗 / tab / 筛选),与 Phase 1d-2c2 同构,但失败不直接 fail run —— 由调用方决定软停。
+  async #recoverRecommendPage({ runId, runner, jobContext, effectiveRecommendTab = null }) {
+    try {
+      await runner.navigateTo({ runId, url: buildRecommendInitialUrl(jobContext.bossEncryptJobId) });
+    } catch (error) {
+      return { ok: false, reason: `recommend_renavigation_failed:${error?.message || error}` };
+    }
+    const overlayGuard = await this.#dismissBlockingOverlays({
+      runId,
+      runner,
+      phase: 'after_page_ownership_recovery'
+    });
+    if (!overlayGuard.ok) {
+      return { ok: false, automationUncertain: true, reason: overlayGuard.reason, diagnostic: overlayGuard.diagnostic || null };
+    }
+    const frameAlive = await this.#ensureRecommendFrameAlive({
+      runId,
+      runner,
+      jobContext,
+      totalTimeoutMs: 20_000,
+      allowRenavigate: false,
+      reason: 'page_ownership_recovery'
+    });
+    if (!frameAlive.ready) {
+      return { ok: false, reason: 'recommend_frame_not_ready_after_recovery', diagnostic: frameAlive.diagnostic || null };
+    }
+    try {
+      const selectResult = await runner.selectRecommendJob({
+        runId,
+        jobName: jobContext.jobName,
+        jobId: jobContext.bossEncryptJobId || null
+      });
+      if (!selectResult.alreadySelected) await this.sleep(3_000);
+    } catch (error) {
+      // 选不回目标岗位就不能继续:列表可能属于别的岗位,打错人比停下贵得多。
+      return { ok: false, reason: `recommend_job_select_failed_after_recovery:${cleanRecommendErrorMessage(error)}` };
+    }
+    if (effectiveRecommendTab === 'latest') {
+      try {
+        const latestResult = await runner.switchRecommendToLatest({ runId });
+        if (!latestResult.alreadyActive) await this.sleep(2_000);
+      } catch (_) {
+        // 与 Phase 2c 一致:tab 切换失败沿用当前 tab,非致命。
+      }
+    }
+    if (jobContext.recommendFilters) {
+      try {
+        await runner.applyRecommendFilters({ runId, filters: jobContext.recommendFilters });
+      } catch (error) {
+        const filterError = error?.message || String(error);
+        // 与 Phase 2c2 同语义:清理态不可判定必须停(继续跑会用错筛选池),其余按未筛选继续。
+        if (filterError.startsWith('recommend_filter_cleanup_unverified:')) {
+          return { ok: false, reason: 'recommend_filter_cleanup_unverified' };
+        }
+      }
+    }
+    return { ok: true };
+  }
+
+  // 处理"顶层页面不在推荐页"。返回 null = 已原地恢复,调用方 continue 重新读列表
+  // (卡片索引/坐标全部重算);返回结果信封 = run 需要终止,调用方直接 return。
+  async #handlePageOwnershipLost({
+    runId,
+    runner,
+    jobContext,
+    effectiveRecommendTab,
+    effectiveTargetCount,
+    stats,
+    bossAccountId,
+    href,
+    hijackCounter,
+    phase
+  }) {
+    hijackCounter.count += 1;
+    await this.#recordEvent(runId, {
+      eventId: `source-loop-page-hijacked:${runId}:${hijackCounter.count}`,
+      eventType: 'source_loop_page_hijacked',
+      stage: 'source_loop',
+      message: `top page navigated away from recommend (${href || 'unknown'}), hijack ${hijackCounter.count}/${PAGE_HIJACK_SOFT_STOP_THRESHOLD}`,
+      payload: { href: href || null, hijackCount: hijackCounter.count, threshold: PAGE_HIJACK_SOFT_STOP_THRESHOLD, phase }
+    });
+    if (hijackCounter.count >= PAGE_HIJACK_SOFT_STOP_THRESHOLD) {
+      return this.#softStopRunWithoutLock({
+        runId,
+        effectiveTargetCount,
+        stats,
+        runner,
+        reason: 'source_page_hijacked',
+        eventIdPrefix: 'source-loop-page-hijack-soft-stop',
+        eventType: 'source_loop_page_hijack_soft_stopped',
+        message: `browser page repeatedly navigated away externally (x${hijackCounter.count}), soft-stopping run without locking account`,
+        extra: { hijackCount: hijackCounter.count, lastHref: href || null, uncertainPhase: phase }
+      });
+    }
+    const recovery = await this.#recoverRecommendPage({ runId, runner, jobContext, effectiveRecommendTab });
+    if (!recovery.ok) {
+      if (recovery.automationUncertain) {
+        return this.#handleAutomationUncertain({
+          runId,
+          effectiveTargetCount,
+          stats,
+          uncertainInfo: recovery,
+          runner,
+          jobContext,
+          bossAccountId,
+          phase: 'page_ownership_recovery'
+        });
+      }
+      return this.#softStopRunWithoutLock({
+        runId,
+        effectiveTargetCount,
+        stats,
+        runner,
+        reason: 'source_page_hijacked',
+        eventIdPrefix: 'source-loop-page-hijack-soft-stop',
+        eventType: 'source_loop_page_hijack_soft_stopped',
+        message: `recommend page recovery failed after external navigation: ${recovery.reason}`,
+        extra: { hijackCount: hijackCounter.count, lastHref: href || null, uncertainPhase: phase, recoveryFailureReason: recovery.reason }
+      });
+    }
+    await this.#recordEvent(runId, {
+      eventId: `source-loop-page-recovered:${runId}:${hijackCounter.count}`,
+      eventType: 'source_loop_page_recovered',
+      stage: 'source_loop',
+      message: 'recommend page restored after external navigation',
+      payload: { hijackCount: hijackCounter.count }
+    });
+    return null;
   }
 
   async #handleAutomationUncertain({ runId, effectiveTargetCount, stats, uncertainInfo, runner, jobContext, bossAccountId = null, phase = 'automation_uncertain' }) {

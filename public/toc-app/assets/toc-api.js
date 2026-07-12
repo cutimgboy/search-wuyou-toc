@@ -6504,6 +6504,10 @@
     source_loop_completed: ['寻源', '寻源完成', 'ok'],
     source_loop_stopped: ['寻源', '寻源已停止', 'skip'],
     source_loop_popup_close_soft_stopped: ['寻源', '关闭弹层受阻，已暂停本轮（稍后自动重试）', 'skip'],
+    source_loop_page_hijacked: ['寻源', '检测到页面被手动切走，正在恢复推荐页', 'info'],
+    source_loop_page_recovered: ['寻源', '推荐页已恢复，继续寻源', 'info'],
+    source_loop_page_hijack_soft_stopped: ['寻源', '检测到浏览器被手动操作，已暂停本轮（稍后自动重试）', 'skip'],
+    source_loop_popup_open_soft_stopped: ['寻源', '候选人详情连续打不开，已暂停本轮（稍后自动重试）', 'skip'],
     source_loop_suspicious_stopped: ['寻源', '页面状态异常，已停止本账号自动化', 'error'],
     source_loop_failed: ['寻源', '寻源失败', 'error'],
     source_loop_error: ['寻源', '寻源出现异常', 'error'],
@@ -6648,11 +6652,36 @@
     return kind === 'error' ? '!' : kind === 'skip' ? '–' : kind === 'active' ? '•' : '✓';
   }
 
+  // run_stopped 的自动软停 reason → 标题。软停由后端 stopRun 落一条 run_stopped,
+  // message/payload.reason 携带具体软停原因;不区分会全部渲染成「已手动停止」误导 HR。
+  const RUN_SOFT_STOP_REASON_TITLES = {
+    source_popup_close_uncertain: '关闭弹层受阻，已暂停本轮（稍后自动重试）',
+    source_page_hijacked: '检测到浏览器被手动操作，已暂停本轮（稍后自动重试）',
+    source_popup_open_uncertain: '候选人详情连续打不开，已暂停本轮（稍后自动重试）'
+  };
+
   function formatRunEventForTimeline(event = {}) {
     const type = String(event.event_type || event.eventType || event.type || 'event');
     const key = type.toLowerCase();
     const payload = parseRunEventPayload(event.payload);
     const summary = summarizeRunEventPayload(payload, { eventMessage: event.message, eventType: type });
+    // run_stopped 既承载人工停止也承载自动软停:已知软停 reason 或 payload.softStopped
+    // 标记时改渲染为「已自动暂停」,只有真正的人工停止落到映射表的「已手动停止」。
+    if (key === 'run_stopped') {
+      const stopReason = String(payload.reason || event.message || '').trim();
+      const softStopTitle = RUN_SOFT_STOP_REASON_TITLES[stopReason]
+        || (payload.softStopped === true ? '已自动暂停（稍后自动重试）' : null);
+      if (softStopTitle) {
+        return {
+          className: 'is-skip',
+          icon: runEventIcon('skip'),
+          stage: '停止',
+          title: softStopTitle,
+          subtitle: summary.text || '暂无更多说明，可打开原始记录查看本机事件明细。',
+          reason: summary.reason
+        };
+      }
+    }
     const exact = RUN_EVENT_TYPE_LABELS[key];
     if (exact) {
       const [exactStage, exactTitle, exactKind] = exact;
@@ -6773,7 +6802,8 @@
       kind = 'ok';
     } else if (key.includes('stopped') || key.includes('stop')) {
       stage = '停止';
-      title = '已手动停止';
+      // 兜底分支覆盖的是未知 *stop* 事件,无法断定是人工还是自动停,用中性文案。
+      title = '已停止';
       kind = 'skip';
     } else if (key.includes('skip')) {
       stage = '跳过';
