@@ -137,6 +137,27 @@ function buildRecommendInitialUrl(jobId) {
   return `https://www.zhipin.com/web/chat/recommend?jobid=${encodeURIComponent(jobId)}`;
 }
 
+
+function isBossHostname(hostname) {
+  return hostname === 'zhipin.com' || hostname.endsWith('.zhipin.com');
+}
+
+// 推荐页 URL 判定的唯一权威定义。BOSS 有两个合法推荐路由(/web/chat/recommend 与
+// /web/boss/recommend),寻源页面归属守卫与 followup 的停靠判定都必须认全 —— 历史上
+// 两处各写一份导致守卫漏认备用路由、把合法推荐页误判成"被人工切走"。
+// 刻意只做 hostname + pathname 精确匹配、不摸 query:安全验证页有独立 pathname,
+// 精确匹配已天然排除;而 query 里的 jobid 是随机 encrypt 串,旧版 /verify|safe/i
+// 正则扫 search 会被偶发含 "safe" 子串的 id 误杀(守卫侧误杀=该岗位反复软停)。
+function isRecommendPageUrl(value) {
+  try {
+    const url = new URL(String(value || ''));
+    return isBossHostname(url.hostname)
+      && (url.pathname === '/web/chat/recommend' || url.pathname === '/web/boss/recommend');
+  } catch (_) {
+    return false;
+  }
+}
+
 function nextLocalDayStartIso(referenceDate = new Date()) {
   const next = new Date(referenceDate);
   next.setHours(24, 0, 0, 0);
@@ -341,6 +362,8 @@ module.exports = {
   parseCardText,
   buildJobRequirementText,
   buildRecommendInitialUrl,
+  isBossHostname,
+  isRecommendPageUrl,
   nextLocalDayStartIso,
   QUOTA_EXHAUSTED_REASONS,
   isQuotaExhaustedReason,

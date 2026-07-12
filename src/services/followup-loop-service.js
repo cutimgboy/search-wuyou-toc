@@ -6,7 +6,7 @@ const { AiFilterEvaluator } = require('./source-loop-ai-filter');
 // "杭州 & 北京" 任一命中),保证复聊/消红点的期望工作地判定与寻源初筛语义完全一致。
 const { cityHitsWhitelist } = require('./source-loop-list-prefilter');
 const { authBlockedReasonFromProbe } = require('./boss-commands-auth-probe');
-const { authMessageForReason, isAuthBlockedReason, nextLocalDayStartIso } = require('./source-loop-pure');
+const { authMessageForReason, isAuthBlockedReason, isBossHostname, isRecommendPageUrl, nextLocalDayStartIso } = require('./source-loop-pure');
 const { findForbiddenPhrase, stableHash } = require('./message-policy');
 
 const RESUMES_DIR = 'resumes';
@@ -97,26 +97,13 @@ const MESSAGE_READ_FAILURE_BREAKER = 3;
 const CHAT_INDEX_URL = 'https://www.zhipin.com/web/chat/index';
 const RECOMMEND_INDEX_URL = 'https://www.zhipin.com/web/chat/recommend';
 
-function isBossHostname(hostname) {
-  return hostname === 'zhipin.com' || hostname.endsWith('.zhipin.com');
-}
-
+// isBossHostname / isRecommendPageUrl 统一从 source-loop-pure 引入(唯一权威定义,
+// 与寻源页面归属守卫共享)——历史上两处各写一份,守卫侧漏认 /web/boss/recommend 备用路由。
 function isChatIndexUrl(value) {
   try {
     const url = new URL(String(value || ''));
     return isBossHostname(url.hostname)
       && url.pathname === '/web/chat/index'
-      && !/_security_check|verify|safe/i.test(`${url.pathname}${url.search}`);
-  } catch (_) {
-    return false;
-  }
-}
-
-function isRecommendPageUrl(value) {
-  try {
-    const url = new URL(String(value || ''));
-    return isBossHostname(url.hostname)
-      && (url.pathname === '/web/chat/recommend' || url.pathname === '/web/boss/recommend')
       && !/_security_check|verify|safe/i.test(`${url.pathname}${url.search}`);
   } catch (_) {
     return false;

@@ -3121,9 +3121,10 @@ test('SourceLoopService refreshes the recommend page only when the batch is fill
 // recommendFrame 仍挂在 DOM 且有布局,列表读取照常成功,只有坐标点击全部落空 ——
 // 旧逻辑盲跑 popup_not_opened 直到 consecutiveSkipsLimit(单 run 连烧 18 名候选人)。
 
-// 探针 + 页面状态机 mock:navigateTo 会把顶层 href 恢复到目标 URL;
+// 探针 + 页面状态机 mock:navigateTo 会把顶层 href 恢复到目标 URL(传 navigateLandsOn
+// 可模拟 BOSS 把我们的导航重定向到别的落点,如备用推荐路由);
 // hijackOnListRead 控制每次读列表后把页面"切走"(模拟人在持续操作窗口)。
-function installTopPageStateMachine(bossCliRunner, { initialHref, hijackHref, hijackOnListReads = 0 }) {
+function installTopPageStateMachine(bossCliRunner, { initialHref, hijackHref, hijackOnListReads = 0, navigateLandsOn = null }) {
   const state = { href: initialHref, listReads: 0 };
   bossCliRunner.inspectTopPageAuthState = async (opts) => {
     bossCliRunner.calls.push({ command: 'inspectTopPageAuthState', ...opts });
@@ -3136,7 +3137,7 @@ function installTopPageStateMachine(bossCliRunner, { initialHref, hijackHref, hi
   };
   const originalNavigateTo = bossCliRunner.navigateTo.bind(bossCliRunner);
   bossCliRunner.navigateTo = async (opts) => {
-    state.href = opts?.url || state.href;
+    state.href = navigateLandsOn || opts?.url || state.href;
     return originalNavigateTo(opts);
   };
   const originalInspectList = bossCliRunner.inspectRecommendList.bind(bossCliRunner);
@@ -3185,6 +3186,63 @@ test('SourceLoopService 顶层页面被外部导航切走时原地恢复推荐�
   const navCalls = bossCliRunner.calls.filter((c) => c.command === 'navigateTo' && /\/web\/chat\/recommend/.test(c.url || ''));
   assert.ok(navCalls.length >= 2, 'recovery must re-navigate to the recommend page');
   assert.ok(bossCliRunner.calls.filter((c) => c.command === 'selectRecommendJob').length >= 2, 'recovery must re-select the target job');
+  // canvas fillText hook 绑在旧 document 上,恢复重导航后必须重装(初始一次+恢复一次),
+  // 否则恢复后简历读取退化为 DOM fallback,LLM 只剩卡片文本可判。
+  assert.ok(
+    bossCliRunner.calls.filter((c) => c.command === 'setupResumeCanvasCapture').length >= 2,
+    'recovery must reinstall the resume canvas capture hook'
+  );
+});
+
+test('SourceLoopService 认可 /web/boss/recommend 备用推荐路由,不误判为页面被切走', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-alt-route-1', name: '备用路由候选人' }])
+  });
+  // 模拟 BOSS 把我们对 /web/chat/recommend 的导航重定向到合法备用路由:
+  // 整个 run 顶层 href 都停在 /web/boss/recommend,守卫必须视为归属完好。
+  installTopPageStateMachine(bossCliRunner, {
+    initialHref: 'https://www.zhipin.com/web/boss/recommend?jobid=enc-job-1',
+    hijackHref: 'unused',
+    hijackOnListReads: 0,
+    navigateLandsOn: 'https://www.zhipin.com/web/boss/recommend?jobid=enc-job-1'
+  });
+
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]);
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0,
+    sleep: async () => {}
+  });
+
+  const result = await service.run({ runId: 404, jobKey: '测试岗位_alt_route', bossAccountId: 7 });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.greeted, 1);
+  assert.equal(agentService.stops.length, 0);
+  assert.equal(
+    agentService.events.some((e) => e.eventType === 'source_loop_page_hijacked'),
+    false,
+    'the alternate recommend route must not be treated as a hijack'
+  );
+});
+
+test('isRecommendPageUrl 认全两个推荐路由且不被 query 内容误杀', () => {
+  const { isRecommendPageUrl } = require('../src/services/source-loop-pure');
+  assert.equal(isRecommendPageUrl('https://www.zhipin.com/web/chat/recommend?jobid=abc'), true);
+  assert.equal(isRecommendPageUrl('https://www.zhipin.com/web/boss/recommend?jobid=abc'), true);
+  // jobid 是随机 encrypt 串,可能偶发包含 "safe"/"verify" 子串 —— 不得因 query 内容误判。
+  assert.equal(isRecommendPageUrl('https://www.zhipin.com/web/chat/recommend?jobid=0aSaFe9x'), true);
+  // 非推荐页 / 安全验证页 / 非 BOSS 域名 / 垃圾输入一律拒绝。
+  assert.equal(isRecommendPageUrl('https://www.zhipin.com/web/chat/index'), false);
+  assert.equal(isRecommendPageUrl('https://www.zhipin.com/web/common/security_check'), false);
+  assert.equal(isRecommendPageUrl('https://evil.com/web/chat/recommend'), false);
+  assert.equal(isRecommendPageUrl(''), false);
+  assert.equal(isRecommendPageUrl('about:blank'), false);
 });
 
 test('SourceLoopService 页面被持续人工占用时第二次即软停且不锁账号不烧候选人', async () => {

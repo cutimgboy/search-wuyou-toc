@@ -15,6 +15,7 @@ const {
   parseCardText,
   buildJobRequirementText,
   buildRecommendInitialUrl,
+  isRecommendPageUrl,
   nextLocalDayStartIso,
   QUOTA_EXHAUSTED_REASONS,
   isQuotaExhaustedReason,
@@ -80,7 +81,6 @@ const PAGE_HIJACK_SOFT_STOP_THRESHOLD = 2;
 const POPUP_OPEN_FAILURE_SOFT_STOP_STREAK = 4;
 // 连续 detail 打不开达到该值就触发一次页面归属复查(比软停阈值低,先自愈再放弃)。
 const POPUP_OPEN_FAILURE_OWNERSHIP_CHECK_STREAK = 2;
-const RECOMMEND_PAGE_URL_MARKER = '/web/chat/recommend';
 
 class SourceLoopService {
   constructor({
@@ -2256,11 +2256,12 @@ class SourceLoopService {
 
   // 顶层页面归属判定:仅当探针明确给出 href 且不在推荐页时才判 lost。
   // href 缺失(探针失败/老 runner/测试 stub)一律 unknown,fail-open 不触发恢复,
-  // 避免探测抖动被误判成人工抢占。
+  // 避免探测抖动被误判成人工抢占。推荐页判定用 isRecommendPageUrl 唯一权威定义
+  // (认全 /web/chat/recommend 与 /web/boss/recommend 两个合法路由,与 followup 共享)。
   #classifyPageOwnership(probe) {
     const href = String(probe?.diagnostic?.href || probe?.href || '');
     if (!href) return 'unknown';
-    return href.includes(RECOMMEND_PAGE_URL_MARKER) ? 'ok' : 'lost';
+    return isRecommendPageUrl(href) ? 'ok' : 'lost';
   }
 
   #authInfoFromError(error, phase = 'unknown') {
@@ -2939,6 +2940,14 @@ class SourceLoopService {
         }
       }
     }
+    // canvas fillText hook 与 MutationObserver 都绑在旧 document 上,整页重导航后必然
+    // 失效;不重装的话恢复后的简历读取全部退化到 DOM fallback(canvas 简历几乎为空),
+    // LLM 只剩卡片文本可判,有误打招呼风险。与初始 Phase 同款 try/catch,失败非致命。
+    try {
+      await runner.setupResumeCanvasCapture({ runId });
+    } catch (_) {
+      // Non-fatal: will fall back to DOM text in scrollAndReadResumeDetail
+    }
     return { ok: true };
   }
 
@@ -3297,7 +3306,17 @@ class SourceLoopService {
 
     const secondWindow = Math.max(totalTimeoutMs - firstWindow, 10_000);
     const ready = await pollOnce(Date.now() + secondWindow);
-    return ready ? { ready: true } : { ready: false, diagnostic: lastDiagnostic };
+    if (ready) {
+      // 强制重导航销毁了旧 document 上的 canvas fillText hook,就地重装;setup 自身
+      // 幂等(按 iframe 打 __fillTextInjected 标记 + 重挂 observer),初始阶段重复调用无害。
+      try {
+        await runner.setupResumeCanvasCapture({ runId });
+      } catch (_) {
+        // Non-fatal: will fall back to DOM text in scrollAndReadResumeDetail
+      }
+      return { ready: true, renavigated: true };
+    }
+    return { ready: false, diagnostic: lastDiagnostic };
   }
 
   #incrementSkipSummary(stats, key) {
