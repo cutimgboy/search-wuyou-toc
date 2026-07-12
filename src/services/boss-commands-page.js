@@ -361,18 +361,57 @@ function buildRecommendPopupCloseTargetExpression() {
           ok: false,
           reason: 'boss_recommend_popup_close_not_found',
           detailWrapPresent: Boolean(detailWrap),
-          similarOpen: Boolean(similarNode)
+          similarOpen: Boolean(similarNode),
+          detailState: buildDetailState()
         });
       }
 
       const frameRect = recFrame.getBoundingClientRect();
       const rect = closeBtn.getBoundingClientRect();
+      const x = frameRect.left + rect.left + rect.width / 2;
+      const y = frameRect.top + rect.top + rect.height / 2;
+
+      // 命中校验:按坐标点击前先看落点最上层到底是谁。顶层命中应是 recommendFrame 本身
+      // (被顶层弹层/遮罩盖住时不是),iframe 内命中应是选中按钮或其子节点(被 iframe 内
+      // mask 盖住时不是)。matches=false 时调用方重探一次再点,并把命中信息落进诊断。
+      const hit = { matches: false, topTag: '', topClass: '', innerTag: '', innerClass: '' };
+      try {
+        const topHit = document.elementFromPoint(x, y);
+        hit.topTag = topHit?.tagName || '';
+        hit.topClass = String(topHit?.className || '').slice(0, 80);
+        if (topHit === recFrame) {
+          const inner = recDoc.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+          hit.innerTag = inner?.tagName || '';
+          hit.innerClass = String(inner?.className || '').slice(0, 80);
+          hit.matches = inner === closeBtn || (inner && closeBtn.contains(inner));
+        }
+      } catch (_) { /* elementFromPoint 异常按不匹配处理,只影响诊断不阻断点击 */ }
+
       return JSON.stringify({
         ok: true,
-        x: frameRect.left + rect.left + rect.width / 2,
-        y: frameRect.top + rect.top + rect.height / 2,
-        source: candidates[0]?.source || 'unknown'
+        x,
+        y,
+        source: candidates[0]?.source || 'unknown',
+        button: {
+          text: textOf(closeBtn).slice(0, 40),
+          className: String(closeBtn.className || '').slice(0, 80),
+          ka: closeBtn.getAttribute?.('ka') || '',
+          rect: { left: Math.round(rect.left), top: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) }
+        },
+        hit,
+        detailState: buildDetailState()
       });
+
+      function buildDetailState() {
+        // 空壳判别用纯诊断字段:wrap 是否可见 / c-resume 简历体是否加载。不参与关闭判定。
+        const resumeIframe = recDoc.querySelector('.resume-detail-wrap iframe[src*="/web/frame/c-resume/"]');
+        return {
+          wrapPresent: Boolean(detailWrap),
+          wrapVisible: isVisible(detailWrap),
+          resumeIframeVisible: isVisible(resumeIframe),
+          similarOpen: Boolean(similarNode)
+        };
+      }
 
       function textOf(node) {
         return String(node?.textContent || '').replace(/\s+/g, ' ').trim();
@@ -447,21 +486,54 @@ function buildRecommendPopupCloseTargetExpression() {
 }
 
 async function tryClickPopupClose({ cdpClient, targetId, urlPrefix }) {
-  const target = await evaluateJson({
+  let target = await evaluateJson({
     cdpClient,
     targetId,
     urlPrefix,
     expression: buildRecommendPopupCloseTargetExpression()
   });
 
-  if (!target?.ok) return { clicked: false, reason: target?.reason || 'close_btn_not_found' };
+  if (!target?.ok) {
+    return {
+      clicked: false,
+      reason: target?.reason || 'close_btn_not_found',
+      ...(target?.detailState ? { detailState: target.detailState } : {})
+    };
+  }
+
+  // 落点命中校验失败(按钮被 mask/顶层弹层盖住,或重绘后坐标已失效):等一拍重探一次
+  // 拿新坐标。仍不匹配也照点 —— 遮挡可能是 100-300ms 的瞬时 mask,点没点上由上层
+  // waitResumeDetailClosed 仲裁,这里只负责把两次命中信息都留进诊断。
+  let reprobed = false;
+  if (target.hit && target.hit.matches === false) {
+    await randomDelay(200, 350);
+    const retry = await evaluateJson({
+      cdpClient,
+      targetId,
+      urlPrefix,
+      expression: buildRecommendPopupCloseTargetExpression()
+    });
+    if (retry?.ok) {
+      retry.firstHit = target.hit;
+      target = retry;
+      reprobed = true;
+    }
+  }
 
   try {
     await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: target.x, y: target.y });
   } catch (err) {
     return { clicked: false, reason: 'click_dispatch_failed:' + (err?.message || String(err)) };
   }
-  return { clicked: true, source: target.source || null };
+  return {
+    clicked: true,
+    source: target.source || null,
+    button: target.button || null,
+    hit: target.hit || null,
+    ...(target.firstHit ? { firstHit: target.firstHit } : {}),
+    detailState: target.detailState || null,
+    reprobed
+  };
 }
 
 module.exports = {

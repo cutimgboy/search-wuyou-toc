@@ -49,7 +49,7 @@ const {
   buildResumeDetailScrollPlan,
   buildDismissBlockingOverlaysExpression
 } = require('../src/services/boss-browser-commands');
-const { buildRecommendPopupCloseTargetExpression } = require('../src/services/boss-commands-page');
+const { buildRecommendPopupCloseTargetExpression, tryClickPopupClose } = require('../src/services/boss-commands-page');
 const {
   buildRecommendStateExpression,
   buildRecommendGreetTargetExpression,
@@ -4134,9 +4134,10 @@ test('dismissBlockingOverlays expression protects login safety and consent dialo
 });
 
 // closeRecommendPopup 用一个 stateful 假 cdpClient：detail 状态由测试驱动，
-// 验证三招（close 按钮 → ESC → 再 close 按钮）按顺序生效，每一步关上后立刻短路。
+// 验证四招（close 按钮 → ESC → 再 close 按钮 → ESC 连击）按顺序生效，每一步关上后立刻短路。
 function makeClosePopupCdp({ closeOnAttempt }) {
-  // closeOnAttempt: 1=第一次 click 后关闭，2=ESC 后关闭，3=第二次 click 后关闭，0=永远关不上
+  // closeOnAttempt: 1=第一次 click 后关闭，2=ESC 后关闭，3=第二次 click 后关闭，
+  // 4=ESC 连击的第二下才关闭(叠层被第一下吃掉)，0=永远关不上
   let popupOpen = true;
   let clickCount = 0;
   let escCount = 0;
@@ -4170,6 +4171,8 @@ function makeClosePopupCdp({ closeOnAttempt }) {
         if (opts.type === 'rawKeyDown' && opts.key === 'Escape') {
           escCount += 1;
           if (escCount === 1 && closeOnAttempt === 2) popupOpen = false;
+          // 第 2 招发 1 次 ESC,第 4 招连击两次:escCount===3 即连击的第二下。
+          if (escCount === 3 && closeOnAttempt === 4) popupOpen = false;
         }
       }
     }
@@ -4178,7 +4181,8 @@ function makeClosePopupCdp({ closeOnAttempt }) {
 
 function fastCloseOptions(fixture) {
   return {
-    waitResumeDetailClosedImpl: async () => !fixture.isOpen()
+    waitResumeDetailClosedImpl: async () => !fixture.isOpen(),
+    escComboPauseMs: 0
   };
 }
 
@@ -4190,6 +4194,10 @@ test('buildRecommendPopupCloseTargetExpression supports inline recommend detail 
   assert.match(expression, /iboss-close/);
   assert.match(expression, /\[class\*="close"\]/);
   assert.match(expression, /isNearRecommendDetail/);
+  // 落点命中校验 + 空壳判别诊断字段(纯诊断,不参与关闭判定)。
+  assert.match(expression, /elementFromPoint/);
+  assert.match(expression, /detailState/);
+  assert.match(expression, /resumeIframeVisible/);
 });
 
 test('closeRecommendPopup short-circuits when detail is already closed', async () => {
@@ -4253,7 +4261,26 @@ test('closeRecommendPopup retries close-button after ESC also fails', async () =
   assert.ok(elapsedMs < 500, `retry unit test should not wait for production close timeouts, took ${elapsedMs}ms`);
 });
 
-test('closeRecommendPopup returns closed=false when all three attempts fail', async () => {
+test('closeRecommendPopup escalates to double-ESC when stacked overlays eat the first ESC', async () => {
+  const fixture = makeClosePopupCdp({ closeOnAttempt: 4 });
+  const result = await closeRecommendPopup({
+    cdpClient: fixture.cdpClient,
+    targetId: 'target-1',
+    ...fastCloseOptions(fixture)
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.closed, true);
+  assert.equal(result.method, 'esc-double');
+  assert.equal(result.attempts, 4);
+  // 第 2 招 1 次 ESC + 第 4 招连击 2 次 = 3 次 rawKeyDown。
+  const escDowns = fixture.calls.filter((c) => c.type === 'key' && c.kind === 'rawKeyDown');
+  assert.equal(escDowns.length, 3);
+  // 逐招诊断:前三招 closedAfter=false,连击招 true。
+  assert.deepEqual(result.diagnostics.map((d) => d.tactic), ['close-button', 'esc', 'close-button-retry', 'esc-double']);
+  assert.deepEqual(result.diagnostics.map((d) => d.closedAfter), [false, false, false, true]);
+});
+
+test('closeRecommendPopup returns closed=false with per-tactic diagnostics when all attempts fail', async () => {
   const fixture = makeClosePopupCdp({ closeOnAttempt: 0 });
   const startedAt = Date.now();
   const result = await closeRecommendPopup({
@@ -4264,8 +4291,61 @@ test('closeRecommendPopup returns closed=false when all three attempts fail', as
   const elapsedMs = Date.now() - startedAt;
   assert.equal(result.ok, false);
   assert.equal(result.closed, false);
+  assert.equal(result.attempts, 4);
   assert.ok(result.reason);
+  // (a)/(b) 判别字段:两次按钮点击都点出去了 → 关闭键找得到,是"点了没关掉"。
+  assert.equal(result.closeButtonFound, true);
+  assert.equal(result.diagnostics.length, 4);
+  assert.ok(result.diagnostics.every((d) => d.closedAfter === false));
   assert.ok(elapsedMs < 500, `failure unit test should not wait for production close timeouts, took ${elapsedMs}ms`);
+});
+
+test('tryClickPopupClose reprobes for fresh coordinates when the hit-test misses the close button', async () => {
+  // 第一次探测:落点被 mask 盖住(hit.matches=false);重探后拿到新坐标且命中。
+  let probeCount = 0;
+  const clicks = [];
+  const cdpClient = {
+    evaluate: async () => {
+      probeCount += 1;
+      if (probeCount === 1) {
+        return {
+          type: 'string',
+          value: JSON.stringify({
+            ok: true,
+            x: 800,
+            y: 100,
+            source: 'scoped',
+            button: { text: '', className: 'close-btn', ka: '', rect: { left: 780, top: 90, width: 40, height: 20 } },
+            hit: { matches: false, topTag: 'DIV', topClass: 'boss-mask', innerTag: '', innerClass: '' }
+          })
+        };
+      }
+      return {
+        type: 'string',
+        value: JSON.stringify({
+          ok: true,
+          x: 812,
+          y: 108,
+          source: 'scoped',
+          button: { text: '', className: 'close-btn', ka: '', rect: { left: 792, top: 98, width: 40, height: 20 } },
+          hit: { matches: true, topTag: 'IFRAME', topClass: '', innerTag: 'I', innerClass: 'close-btn' }
+        })
+      };
+    },
+    dispatchMouseClick: async (opts) => { clicks.push({ x: opts.x, y: opts.y }); }
+  };
+
+  const result = await tryClickPopupClose({ cdpClient, targetId: 'target-1' });
+
+  assert.equal(result.clicked, true);
+  assert.equal(result.reprobed, true);
+  assert.equal(probeCount, 2);
+  // 必须用重探后的新坐标点击,而不是被遮挡的旧坐标。
+  assert.deepEqual(clicks, [{ x: 812, y: 108 }]);
+  assert.equal(result.hit.matches, true);
+  // 第一次的未命中信息保留进诊断,供区分瞬时 mask 与持续遮挡。
+  assert.equal(result.firstHit.matches, false);
+  assert.equal(result.firstHit.topClass, 'boss-mask');
 });
 
 test('inspectResumeConsentState detects pending consent from notice bar', async () => {

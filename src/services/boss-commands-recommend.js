@@ -1424,6 +1424,17 @@ async function clickRecommendCard({
         const y = Math.round(frameRect.top + Math.max(minY, Math.min(maxY, rawY)));
         const x = Math.round(frameRect.left + rect.left + rect.width / 3);
 
+        // 遮挡检测(纯诊断,不阻断点击):落点最上层应是 recommendFrame 本身;是别的元素
+        // 说明推荐视图被顶层页面/弹层盖住 —— 坐标点击必然落空,把盖住它的元素记下来,
+        // popup_not_opened 事件据此能直接区分"被遮挡"和"卡片重排/坐标漂移"。
+        let coveredBy = null;
+        try {
+          const topHit = document.elementFromPoint(x, y);
+          if (topHit && topHit !== recFrame && !recFrame.contains(topHit)) {
+            coveredBy = { tag: topHit.tagName || '', className: String(topHit.className || '').slice(0, 80) };
+          }
+        } catch (_) {}
+
         return JSON.stringify({
           ok: true,
           cardIndex: ${safeCardIndex},
@@ -1431,7 +1442,8 @@ async function clickRecommendCard({
           y,
           cardTop: Math.round(frameRect.top + rect.top),
           cardHeight: Math.round(rect.height),
-          method: 'recomputed_after_scroll'
+          method: 'recomputed_after_scroll',
+          coveredBy
         });
       } catch (err) {
         return JSON.stringify({ ok: false, reason: 'boss_recommend_card_click_probe_error:' + (err && err.message || String(err)) });
@@ -1498,7 +1510,9 @@ async function closeRecommendPopup({
   cdpClient,
   targetId,
   urlPrefix,
-  waitResumeDetailClosedImpl = waitResumeDetailClosed
+  waitResumeDetailClosedImpl = waitResumeDetailClosed,
+  // ESC 连击的击间停顿。生产走 200-350ms 随机;单测传 0 免真实 sleep。
+  escComboPauseMs = null
 } = {}) {
   const initiallyOpen = await checkResumeDetailOpen({ cdpClient, targetId, urlPrefix });
   if (!initiallyOpen) {
@@ -1506,40 +1520,90 @@ async function closeRecommendPopup({
   }
 
   const waitForClosed = (timeoutMs) => waitResumeDetailClosedImpl({ cdpClient, targetId, urlPrefix, timeoutMs });
-
-  // 第 1 招：点 .boss-popup__close。每轮重算坐标，避免 humanMouseMove 期间 reflow 导致落点偏。
-  const click1 = await tryClickPopupClose({ cdpClient, targetId, urlPrefix });
-  if (click1.clicked && await waitForClosed(1000)) {
-    return { ok: true, closed: true, attempts: 1, method: 'close-button' };
-  }
-
-  // 第 2 招：ESC 键。键盘事件路径不依赖 hit-test 坐标，对前一次坐标失效更稳。
-  try {
+  // 每招一条诊断:tactic/是否点出/命中信息/招后是否验证关闭。现场只有 attempts:N 时
+  // 无法区分"没找到关闭键"和"点了没关掉",这份明细就是为下次 RCA 留的。
+  const diagnostics = [];
+  const recordTactic = (tactic, info, closedAfter) => {
+    diagnostics.push({ tactic, ...info, closedAfter });
+  };
+  const clickDiagnostic = (click) => ({
+    clicked: Boolean(click?.clicked),
+    reason: click?.reason || null,
+    source: click?.source || null,
+    button: click?.button || null,
+    hit: click?.hit || null,
+    ...(click?.firstHit ? { firstHit: click.firstHit } : {}),
+    detailState: click?.detailState || null,
+    reprobed: Boolean(click?.reprobed)
+  });
+  const dispatchEsc = async () => {
     await cdpClient.dispatchKeyDown({
       targetId, urlPrefix, type: 'rawKeyDown', key: 'Escape', code: 'Escape', keyCode: 27
     });
     await cdpClient.dispatchKeyDown({
       targetId, urlPrefix, type: 'keyUp', key: 'Escape', code: 'Escape', keyCode: 27
     });
-  } catch (_) {}
-  if (await waitForClosed(800)) {
-    return { ok: true, closed: true, attempts: 2, method: 'esc' };
+  };
+
+  // 第 1 招：点 .boss-popup__close。每轮重算坐标，避免 humanMouseMove 期间 reflow 导致落点偏。
+  const click1 = await tryClickPopupClose({ cdpClient, targetId, urlPrefix });
+  let closedNow = Boolean(click1.clicked && await waitForClosed(1000));
+  recordTactic('close-button', clickDiagnostic(click1), closedNow);
+  if (closedNow) {
+    return { ok: true, closed: true, attempts: 1, method: 'close-button', diagnostics };
+  }
+
+  // 第 2 招：ESC 键。键盘事件路径不依赖 hit-test 坐标，对前一次坐标失效更稳。
+  let escDispatched = true;
+  try {
+    await dispatchEsc();
+  } catch (_) {
+    escDispatched = false;
+  }
+  closedNow = await waitForClosed(800);
+  recordTactic('esc', { clicked: escDispatched }, closedNow);
+  if (closedNow) {
+    return { ok: true, closed: true, attempts: 2, method: 'esc', diagnostics };
   }
 
   // 第 3 招：再点一次 close 按钮（重新探测坐标）。BOSS 的 popup 容器有时被 mask 遮挡 100-300ms，
   // 第一次 click 被 mask 吃掉后，第二次往往能命中。
   const click2 = await tryClickPopupClose({ cdpClient, targetId, urlPrefix });
-  if (click2.clicked && await waitForClosed(800)) {
-    return { ok: true, closed: true, attempts: 3, method: 'close-button-retry' };
+  closedNow = Boolean(click2.clicked && await waitForClosed(800));
+  recordTactic('close-button-retry', clickDiagnostic(click2), closedNow);
+  if (closedNow) {
+    return { ok: true, closed: true, attempts: 3, method: 'close-button-retry', diagnostics };
   }
 
-  // 三招都失败：上层 ensurePopupClosed 会接住，记录截图诊断 + 跳过本轮候选人。
+  // 第 4 招：ESC 连击(两次带间隔)。BOSS 叠层态下第一次 ESC 会被 tooltip/相似浮层等
+  // 上层吃掉,第二次才轮到详情本体;单次 ESC(第 2 招)覆盖不了这种层级。
+  let escComboDispatched = true;
+  try {
+    await dispatchEsc();
+    if (Number.isFinite(escComboPauseMs)) {
+      if (escComboPauseMs > 0) await new Promise((resolve) => setTimeout(resolve, escComboPauseMs));
+    } else {
+      await randomDelay(200, 350);
+    }
+    await dispatchEsc();
+  } catch (_) {
+    escComboDispatched = false;
+  }
+  closedNow = await waitForClosed(900);
+  recordTactic('esc-double', { clicked: escComboDispatched }, closedNow);
+  if (closedNow) {
+    return { ok: true, closed: true, attempts: 4, method: 'esc-double', diagnostics };
+  }
+
+  // 四招都失败：上层 ensurePopupClosed 会接住，记录截图诊断 + 跳过本轮候选人。
   // ok=false 让 try/catch 形式的旧调用点不受影响（不抛错），但 closed 字段供精确判断。
   return {
     ok: false,
     closed: false,
-    attempts: 3,
-    reason: click1?.reason || 'boss_recommend_popup_close_unverified'
+    attempts: 4,
+    reason: click1?.reason || 'boss_recommend_popup_close_unverified',
+    closeButtonFound: Boolean(click1?.clicked || click2?.clicked),
+    diagnostics
   };
 }
 

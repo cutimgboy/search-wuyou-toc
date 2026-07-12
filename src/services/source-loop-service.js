@@ -2024,6 +2024,11 @@ class SourceLoopService {
     ];
 
     let popupReady = false;
+    // 失败诊断留痕:最后一次点击的落点坐标与遮挡元素(clickRecommendCard 的
+    // elementFromPoint 检测),popup_not_opened 事件据此区分遮挡/坐标漂移/卡片重排。
+    let lastClickX = null;
+    let lastClickY = null;
+    let lastCoveredBy = null;
     for (let attempt = 0; attempt < clickAttempts.length; attempt++) {
       const { yOffset } = clickAttempts[attempt];
 
@@ -2041,6 +2046,7 @@ class SourceLoopService {
             clickX = clickResult.x;
             clickY = clickResult.y;
           }
+          lastCoveredBy = clickResult?.coveredBy || lastCoveredBy;
           clicked = true;
         }
       } catch (error) {
@@ -2067,6 +2073,8 @@ class SourceLoopService {
           // Non-fatal: popup may still have opened
         }
       }
+      lastClickX = clickX;
+      lastClickY = clickY;
 
       // 等 detailOpen=true。timeout 4s 容忍 Linux/Xvfb 慢加载（BOSS 简历 iframe 偶尔
       // 2-3s 才填好首批 fillText，超时会被误判为没开）。pre-flight 已经验证过上轮
@@ -2095,11 +2103,9 @@ class SourceLoopService {
     }
 
     if (!popupReady) {
-      const popupAuthInfo = await this.#inspectAuthBlockInfo({
-        runId,
-        runner,
-        phase: 'detail_popup_not_opened'
-      });
+      // 一次探针同时供 auth 判定与 popup_not_opened 的 topHref 诊断,不加 CLI 调用。
+      const popupProbe = await this.#inspectTopPageState({ runId, runner });
+      const popupAuthInfo = this.#authInfoFromProbe(popupProbe, 'detail_popup_not_opened');
       if (popupAuthInfo) {
         await this.#recordEvent(runId, {
           eventId: `source-loop-detail-auth-blocked:${runId}:${bossEncryptGeekId}:popup`,
@@ -2197,6 +2203,9 @@ class SourceLoopService {
           cardIndex: typeof candidate?.index === 'number' ? candidate.index : null,
           attempts: clickAttempts.length,
           reason: 'popup_not_opened',
+          topHref: popupProbe?.diagnostic?.href || null,
+          ...(lastClickX !== null ? { lastClickX, lastClickY } : {}),
+          ...(lastCoveredBy ? { coveredBy: lastCoveredBy } : {}),
           ...(screenshotPath ? { screenshotPath } : {})
         }
       });
@@ -2334,6 +2343,8 @@ class SourceLoopService {
         candidateName,
         attempts: result?.attempts || 0,
         reason,
+        ...(result?.closeButtonFound !== undefined ? { closeButtonFound: result.closeButtonFound } : {}),
+        ...(result?.diagnostics ? { tactics: result.diagnostics } : {}),
         ...(screenshotPath ? { screenshotPath } : {})
       }
     });
@@ -2347,6 +2358,8 @@ class SourceLoopService {
           candidateName,
           attempts: result?.attempts || 0,
           rawReason: result?.reason || null,
+          ...(result?.closeButtonFound !== undefined ? { closeButtonFound: result.closeButtonFound } : {}),
+          ...(result?.diagnostics ? { tactics: result.diagnostics } : {}),
           ...(screenshotPath ? { screenshotPath } : {})
         }
       };
@@ -2652,7 +2665,10 @@ class SourceLoopService {
             uncertainPhase: 'popup_close_after_greet',
             diagnostic: {
               rawReason: closeResult.reason || null,
-              attempts: closeResult.attempts || 0
+              attempts: closeResult.attempts || 0,
+              // 逐招明细:区分"没找到关闭键"(closeButtonFound=false)和"点了没关掉"。
+              closeButtonFound: closeResult.closeButtonFound ?? null,
+              tactics: closeResult.diagnostics || null
             }
           };
         }

@@ -3287,4 +3287,9 @@ test('SourceLoopService 页面归属正常但 detail 连续打不开达到阈值
   const softStopEvent = agentService.events.find((e) => e.eventType === 'source_loop_popup_open_soft_stopped');
   assert.ok(softStopEvent);
   assert.equal(softStopEvent.payload.popupNotOpenedStreak, 4);
+  // popup_not_opened 事件携带顶层 href 诊断:页面归属完好时应看到推荐页 URL。
+  const popupError = agentService.events.find((e) => e.eventType === 'source_loop_error' && /popup did not open/.test(e.message));
+  assert.ok(popupError);
+  assert.match(String(popupError.payload.topHref), /\/web\/chat\/recommend/);
+  assert.ok(Number.isFinite(popupError.payload.lastClickX), 'popup_not_opened must record the last click point');
 });
