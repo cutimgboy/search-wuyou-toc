@@ -514,7 +514,13 @@ test('SourceLoopService records an unknown overlay DOM fingerprint and soft-stop
   };
   bossCliRunner.dismissBlockingOverlays = async (opts) => {
     bossCliRunner.calls.push({ command: 'dismissBlockingOverlays', ...opts });
-    return { ok: true, dismissedCount: 0, dismissed: [], unknownOverlay };
+    return {
+      ok: false,
+      reason: 'boss_blocking_overlay_unknown',
+      dismissedCount: 0,
+      dismissed: [],
+      unknownOverlay
+    };
   };
   const agentService = createMockAgentService();
   const service = new SourceLoopService({

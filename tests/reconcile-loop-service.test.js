@@ -248,6 +248,49 @@ test('ReconcileLoopService stops before opening a thread when overlay removal ca
   assert.equal(agentService.failures.length, 1);
 });
 
+test('ReconcileLoopService stops and persists the fingerprint when an unknown overlay blocks the page', async () => {
+  const todayMs = (() => { const d = new Date(); d.setHours(10, 0, 0, 0); return d.getTime(); })();
+  const runner = createFakeRunner({
+    dataSources: [{
+      encryptUid: 'GEEK_UNKNOWN_OVERLAY',
+      name: '不应打开',
+      encryptJobId: 'ENC_JOB_1',
+      lastTs: todayMs
+    }]
+  });
+  const unknownOverlay = {
+    reason: 'unrecognized_visible_dialog',
+    root: { tagName: 'div', className: 'campaign-sheet' }
+  };
+  runner.dismissBlockingOverlays = async (opts) => {
+    runner.calls.push({ command: 'dismissBlockingOverlays', ...opts });
+    return {
+      ok: false,
+      reason: 'boss_blocking_overlay_unknown',
+      dismissedCount: 0,
+      dismissed: [],
+      unknownOverlay
+    };
+  };
+  const agentService = createFakeAgentService();
+  const svc = makeService({
+    bossCliRunner: runner,
+    agentService,
+    pool: createFakePool({ jobsByEncryptJobId: { ENC_JOB_1: 'JOB_KEY_A' } })
+  });
+
+  const result = await svc.run({ runId: 763, hrAccountId: 42 });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'reconcile_blocking_overlay_close_uncertain');
+  assert.equal(runner.calls.filter((call) => call.command === 'openChatThread').length, 0);
+  assert.equal(agentService.failures.length, 1);
+  const event = agentService.events.find((item) => item.eventType === 'reconcile_loop_overlay_close_stopped');
+  assert.ok(event, 'unknown overlay must stop the reconcile run with an event');
+  assert.equal(event.payload.overlayError, 'boss_blocking_overlay_unknown');
+  assert.deepEqual(event.payload.overlayDiagnostic, unknownOverlay);
+});
+
 test('run 完整跑通三标签:今日 thread 全部缺失 → upsert + recordContact + recordAction', async () => {
   // 今日 10:00 一条 thread,encryptJobId=ENC_JOB_1 映射到 JOB_KEY_A
   const todayMs = (() => { const d = new Date(); d.setHours(10, 0, 0, 0); return d.getTime(); })();

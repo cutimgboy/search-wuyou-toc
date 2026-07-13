@@ -4168,7 +4168,7 @@ test('dismissBlockingOverlays does not click stale coordinates when the overlay 
   assert.equal(clickCount, 0, 'a vanished overlay must not leave a click aimed at the page underneath');
 });
 
-test('dismissBlockingOverlays returns an unknown overlay fingerprint without clicking', async () => {
+test('dismissBlockingOverlays fails with an unknown overlay fingerprint without clicking', async () => {
   const unknownOverlay = {
     reason: 'unrecognized_visible_dialog',
     root: { id: 'boss-dynamic-dialog-new', className: 'dialog-wrap active' }
@@ -4189,7 +4189,8 @@ test('dismissBlockingOverlays returns an unknown overlay fingerprint without cli
     settleDelayImpl: async () => {}
   });
 
-  assert.equal(result.ok, true);
+  assert.equal(result.ok, false, 'an unknown blocker must fail the command so ok-only callers stop');
+  assert.equal(result.reason, 'boss_blocking_overlay_unknown');
   assert.equal(result.dismissedCount, 0);
   assert.deepEqual(result.unknownOverlay, unknownOverlay);
   assert.equal(clickCount, 0);
@@ -4239,6 +4240,8 @@ function runBlockingOverlayProbe({
   overlayId = 'boss-dynamic-dialog-current',
   overlayClassName = 'dialog-wrap active',
   closeButtonClassName = 'boss-popup__close',
+  closeButtonTagName = 'I',
+  closeButtonAttrs = {},
   nestedHunter = false,
   imageSrc = '',
   inputValue = '',
@@ -4285,7 +4288,9 @@ function runBlockingOverlayProbe({
       parentElement: null,
       getAttribute: (name) => {
         if (name === 'id') return id;
-        if (name === 'class') return className;
+        // attrs.class lets a test model SVG, where the attribute is a string
+        // while the className property is an SVGAnimatedString object.
+        if (name === 'class') return attrs.class !== undefined ? attrs.class : className;
         return attrs[name] || '';
       },
       getBoundingClientRect: () => bounds,
@@ -4332,8 +4337,9 @@ function runBlockingOverlayProbe({
     : overlay;
   const closeButton = includeCloseButton
     ? append(content, createNode({
-      tagName: 'I',
+      tagName: closeButtonTagName,
       className: closeButtonClassName,
+      attrs: closeButtonAttrs,
       bounds: rect(990, 120, 24, 24)
     }))
     : null;
@@ -4423,13 +4429,58 @@ test('dismissBlockingOverlays expression recognizes the nested image-only BOSS �
   assert.match(result.target.overlayDiagnostic.root.className, /dialog-wrap/);
 });
 
+// 直猎邦 Pro 弹层的文案高频命中 risk 词表(开通/会员/牛人权益):精确 class 命中
+// hunter-recall-user-dialog 必须赢过 protected 文本短路,否则带文案变体会被静默放过。
+test('dismissBlockingOverlays expression still closes the hunter-recall dialog when its copy contains upsell risk words', () => {
+  for (const overlayText of ['开通直猎邦Pro会员，立享极速联系', '牛人权益升级 立即开通']) {
+    const { result } = runBlockingOverlayProbe({
+      overlayText,
+      nestedHunter: true,
+      closeButtonClassName: 'iboss-close-hollow recall-close'
+    });
+
+    assert.equal(result.ok, true);
+    assert.ok(result.target, `hunter-recall dialog with copy "${overlayText}" must stay dismissible`);
+    assert.equal(result.target.method, 'safe-dialog-close');
+    assert.match(result.target.button.className, /recall-close/);
+    assert.equal(result.unknownOverlay, undefined);
+  }
+});
+
+// 真实 DOM 里 SVG 元素的 className 是 SVGAnimatedString 对象而非字符串:
+// 关闭键识别必须走 class 属性,否则纯 svg 关闭图标会被漏识别成 close_not_found。
+test('dismissBlockingOverlays expression recognizes an svg-only close control via the class attribute', () => {
+  const svgAnimatedString = { baseVal: 'iboss-close-hollow recall-close', toString() { return '[object SVGAnimatedString]'; } };
+  const { result } = runBlockingOverlayProbe({
+    overlayText: '',
+    nestedHunter: true,
+    closeButtonTagName: 'SVG',
+    closeButtonClassName: svgAnimatedString,
+    closeButtonAttrs: { class: 'iboss-close-hollow recall-close' }
+  });
+
+  assert.equal(result.ok, true);
+  assert.ok(result.target, 'svg close control must be recognized through getAttribute("class")');
+  assert.equal(result.target.method, 'safe-dialog-close');
+  assert.match(result.target.button.className, /recall-close/);
+});
+
+test('dismissBlockingOverlays expression keeps protecting business dialogs with risk words outside the hunter-recall shell', () => {
+  const { result } = runBlockingOverlayProbe({
+    overlayText: '开通会员 购买权益 立即充值'
+  });
+
+  assert.equal(result.target, null, 'risk copy without the exact marketing shell stays protected');
+  assert.equal(result.unknownOverlay, undefined);
+});
+
 test('dismissBlockingOverlays expression records a sanitized DOM fingerprint for an unknown dialog', () => {
   const { result } = runBlockingOverlayProbe({
     overlayText: '新品活动 联系 13800138000 user@example.com',
     overlayId: 'candidate-ZhangSan',
     overlayClassName: 'dialog-wrap active 张三 phone-138-0013-8000',
     closeButtonClassName: 'icon-close',
-    imageSrc: 'https://img.bosszhipin.com/static/promo.png?token=secret',
+    imageSrc: 'https://img.bosszhipin.com/avatar/20260701/123456789012.png?token=secret',
     inputValue: 'private-input-value'
   });
 
@@ -4439,9 +4490,13 @@ test('dismissBlockingOverlays expression records a sanitized DOM fingerprint for
   assert.ok(result.unknownOverlay.root.id, 'redacted id keeps a stable structural fingerprint');
   assert.match(result.unknownOverlay.root.className, /dialog-wrap/);
   assert.match(result.unknownOverlay.closeCandidates[0].className, /icon-close/);
-  assert.equal(result.unknownOverlay.images[0].src, 'https://img.bosszhipin.com/static/promo.png');
+  assert.equal(
+    result.unknownOverlay.images[0].src,
+    'https://img.bosszhipin.com/avatar/[number]/[number].png',
+    'digit runs in image pathnames may embed user ids and must be redacted'
+  );
   const serialized = JSON.stringify(result.unknownOverlay);
-  assert.doesNotMatch(serialized, /13800138000|138-0013-8000|user@example\.com|token=secret|private-input-value|ZhangSan|张三/);
+  assert.doesNotMatch(serialized, /13800138000|138-0013-8000|user@example\.com|token=secret|private-input-value|ZhangSan|张三|123456789012/);
 });
 
 test('dismissBlockingOverlays expression reports a recognized safe dialog when its close control is missing', () => {

@@ -513,6 +513,46 @@ test('FollowupLoopService stops before a chat click when overlay removal cannot 
   assert.equal(agentService.failures.length, 1);
 });
 
+test('FollowupLoopService stops and persists the fingerprint when an unknown overlay blocks the page', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [{ name: '不应点击', dataId: 'unknown-0', index: 0, hasUnread: true }]
+  });
+  const unknownOverlay = {
+    reason: 'unrecognized_visible_dialog',
+    root: { tagName: 'div', className: 'campaign-sheet' }
+  };
+  bossCliRunner.dismissBlockingOverlays = async (opts) => {
+    bossCliRunner.calls.push({ command: 'dismissBlockingOverlays', ...opts });
+    return {
+      ok: false,
+      reason: 'boss_blocking_overlay_unknown',
+      dismissedCount: 0,
+      dismissed: [],
+      unknownOverlay
+    };
+  };
+  const agentService = createMockAgentService();
+  const service = createFollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({ runId: 293, jobKey: '面点师傅（B0038011）_8eca6cad' });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'followup_blocking_overlay_close_uncertain');
+  assert.equal(bossCliRunner.calls.filter((call) => call.command === 'clickChatRow').length, 0);
+  assert.equal(agentService.failures.length, 1);
+  const event = agentService.events.find((item) => item.eventType === 'followup_loop_overlay_close_stopped');
+  assert.ok(event, 'unknown overlay must stop the followup run with an event');
+  assert.equal(event.payload.overlayError, 'boss_blocking_overlay_unknown');
+  assert.deepEqual(event.payload.overlayDiagnostic, unknownOverlay);
+});
+
 test('FollowupLoopService executes correct workflow: navigate, filter job, filter unread, click row', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [

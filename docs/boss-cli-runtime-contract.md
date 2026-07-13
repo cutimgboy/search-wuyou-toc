@@ -13,11 +13,12 @@ Both sources open the same attachment preview flow. Consumers must accept either
 
 ## `dismiss-overlays`
 
-The command only clicks explicitly whitelisted non-business overlays. When it sees a visible dialog that is neither protected nor whitelisted, it does not click and returns a sanitized structural fingerprint:
+The command only clicks explicitly whitelisted non-business overlays. When it sees a visible dialog that is neither protected nor whitelisted, it does not click and fails with a sanitized structural fingerprint. An unknown blocker means the page is not safe for further automation, so `ok` is `false` and every loop that only checks `ok` stops instead of continuing blind:
 
 ```json
 {
-  "ok": true,
+  "ok": false,
+  "reason": "boss_blocking_overlay_unknown",
   "dismissedCount": 0,
   "unknownOverlay": {
     "reason": "unrecognized_visible_dialog",
@@ -29,11 +30,11 @@ The command only clicks explicitly whitelisted non-business overlays. When it se
 }
 ```
 
-The fingerprint contains bounded tag/id/class/role geometry, generic text markers, close-control candidates, and image URLs without query strings. Non-structural attribute values are stored only as stable hashes. It never includes `innerHTML`, form values, raw visible text, phone numbers, or candidate names. The sourcing loop records it as `boss_overlay_unrecognized` and soft-stops before further browser actions.
+The fingerprint contains bounded tag/id/class/role geometry, generic text markers, close-control candidates, and image URLs with query strings stripped and digit runs redacted. Non-structural attribute values are stored only as stable hashes. It never includes `innerHTML`, form values, raw visible text, phone numbers, or candidate names. The sourcing loop records it as `boss_overlay_unrecognized` and soft-stops before further browser actions; the followup and reconcile loops persist it in their overlay-stop events and fail the run.
 
 Detection combines known dialog roots with visible top-right close-control geometry, so a new fixed-position wrapper can still be reported. The probe scans all visible candidates before returning a click target; any unknown dialog wins over simultaneously visible whitelisted overlays.
 
-Known login, safety-verification, consent, quota, and other business dialogs are excluded from this unknown-overlay contract and remain owned by their dedicated probes.
+Known login, safety-verification, consent, quota, and other business dialogs are excluded from this unknown-overlay contract and remain owned by their dedicated probes. The one exception is the exact `hunter-recall-user-dialog` marketing shell: its copy routinely contains upsell words from the protected list (开通/会员/牛人权益), so the class match wins over the text heuristic and it stays dismissible.
 
 A whitelisted dialog target also carries the same sanitized fingerprint internally. If a trusted click is dispatched but the dialog remains visible, the command returns it instead of losing the evidence in an exception:
 

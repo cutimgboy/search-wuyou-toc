@@ -864,7 +864,9 @@ class ReconcileLoopService {
     try {
       const result = await runner.dismissBlockingOverlays({ runId });
       if (result?.ok === false) {
-        throw new Error(result.reason || 'boss_dismiss_blocking_overlays_failed');
+        const failure = new Error(result.reason || 'boss_dismiss_blocking_overlays_failed');
+        failure.overlayDiagnostic = result.unknownOverlay || result.overlayDiagnostic || null;
+        throw failure;
       }
       const dismissedCount = Number(result?.dismissedCount || 0);
       if (dismissedCount > 0) {
@@ -884,7 +886,8 @@ class ReconcileLoopService {
         ...stats,
         reason,
         overlayPhase: phase,
-        overlayError: error?.message || String(error)
+        overlayError: error?.message || String(error),
+        ...(error?.overlayDiagnostic ? { overlayDiagnostic: error.overlayDiagnostic } : {})
       };
       await this.#recordEvent(runId, {
         eventId: `reconcile-loop-overlay-stopped:${runId}:${phase}:${sequence}`,

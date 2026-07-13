@@ -74,12 +74,22 @@ async function dismissBlockingOverlays({
   settleDelayImpl = randomDelay
 } = {}) {
   const dismissed = [];
-  const buildResult = (probe = {}) => ({
-    ok: true,
-    dismissedCount: dismissed.length,
-    dismissed,
-    ...(probe.unknownOverlay ? { unknownOverlay: probe.unknownOverlay } : {})
-  });
+  // An unrecognized visible dialog means the page is NOT safe for further
+  // automation, so it is a failure result: callers that only check `ok`
+  // (followup/reconcile guards) must stop instead of continuing blind.
+  const buildResult = (probe = {}) => (probe.unknownOverlay
+    ? {
+      ok: false,
+      reason: 'boss_blocking_overlay_unknown',
+      dismissedCount: dismissed.length,
+      dismissed,
+      unknownOverlay: probe.unknownOverlay
+    }
+    : {
+      ok: true,
+      dismissedCount: dismissed.length,
+      dismissed
+    });
   const buildFailure = (reason, probe = {}) => {
     const overlayDiagnostic = probe.overlayDiagnostic || probe.target?.overlayDiagnostic || null;
     return {
@@ -397,9 +407,12 @@ function buildDismissBlockingOverlaysExpression() {
           height: Math.round(rect.height)
         };
       };
+      // el.className on SVG elements is an SVGAnimatedString object, so every
+      // class read in this probe must go through the attribute instead.
+      const classTextOf = (el) => String(el?.getAttribute?.('class') || '');
       const describe = (el) => ({
         id: el.id || '',
-        className: String(el.className || '').slice(0, 120),
+        className: classTextOf(el).slice(0, 120),
         text: textOf(el).slice(0, 160),
         rect: rectOf(el)
       });
@@ -457,7 +470,7 @@ function buildDismissBlockingOverlaysExpression() {
       const diagnosticNode = (el) => ({
         tagName: String(el?.tagName || '').toLowerCase(),
         id: sanitizeDiagnosticAttribute(el?.id || '', 'id'),
-        className: sanitizeDiagnosticAttribute(el?.className || '', 'class'),
+        className: sanitizeDiagnosticAttribute(classTextOf(el), 'class'),
         role: sanitizeDiagnosticAttribute(el?.getAttribute?.('role') || '', 'role'),
         rect: rectOf(el)
       });
@@ -481,11 +494,13 @@ function buildDismissBlockingOverlaysExpression() {
         const raw = String(value || '').trim();
         if (!raw) return '';
         if (/^(data:|blob:)/i.test(raw)) return '[inline-image]';
+        // Avatar/CDN paths can embed user ids in digit runs, so the pathname
+        // goes through the same redaction as text before it is persisted.
         try {
           const parsed = new URL(raw, window.location?.href || 'https://www.zhipin.com/');
-          return (parsed.origin + parsed.pathname).slice(0, 320);
+          return (parsed.origin + redactSensitiveDiagnosticText(parsed.pathname)).slice(0, 320);
         } catch (_) {
-          return raw.split('?')[0].slice(0, 320);
+          return redactSensitiveDiagnosticText(raw.split('?')[0]).slice(0, 320);
         }
       };
       const buildUnknownOverlayDiagnostic = (overlay, closeCandidates) => {
@@ -517,12 +532,12 @@ function buildDismissBlockingOverlaysExpression() {
           key: [
             method,
             overlay.id || '',
-            String(overlay.className || ''),
+            classTextOf(overlay),
             Math.round(overlayRect.x),
             Math.round(overlayRect.y),
             Math.round(overlayRect.width),
             Math.round(overlayRect.height),
-            String(button.className || '')
+            classTextOf(button)
           ].join(':'),
           x: buttonRect.x + buttonRect.width / 2,
           y: buttonRect.y + buttonRect.height / 2,
@@ -574,7 +589,7 @@ function buildDismissBlockingOverlaysExpression() {
         if (rect.width > 96 || rect.height > 96) return false;
         const compactText = textOf(el).replace(/\\s+/g, '');
         const meta = [
-          el.className || '',
+          classTextOf(el),
           el.id || '',
           el.getAttribute?.('aria-label') || '',
           el.getAttribute?.('title') || '',
@@ -594,7 +609,7 @@ function buildDismissBlockingOverlaysExpression() {
           const style = window.getComputedStyle(current);
           const semantic = /dialog|modal|popup|overlay|mask|layer|campaign|marketing|promo|guide|notice/i.test([
             current.id || '',
-            current.className || '',
+            classTextOf(current),
             current.getAttribute?.('role') || ''
           ].join(' '));
           const positioned = /fixed|absolute|sticky/i.test(style.position || '');
@@ -630,17 +645,21 @@ function buildDismissBlockingOverlaysExpression() {
       let protectedOverlaySeen = false;
       for (const { overlay, rawOverlay } of overlayEntries) {
         const overlayText = textOf(overlay);
+        const isHunterRecallMarketing = [overlay, rawOverlay]
+          .some((node) => /(^|\\s)hunter-recall-user-dialog(\\s|$)/.test(classTextOf(node)))
+          || Boolean(overlay.querySelector?.('.hunter-recall-user-dialog'));
         // Known business/risk surfaces remain untouched and are handled by
         // their dedicated auth/quota/consent probes instead of this cleaner.
-        if (hasRiskOrBusinessText(overlayText)) {
+        // The exact hunter-recall-user-dialog class is BOSS's dedicated
+        // marketing shell whose copy routinely contains upsell words from the
+        // risk list (开通/会员/牛人权益), so it must stay dismissible even when
+        // its text matches; the risk net protects business dialogs, not ads.
+        if (!isHunterRecallMarketing && hasRiskOrBusinessText(overlayText)) {
           protectedOverlaySeen = true;
           continue;
         }
 
         const closeCandidates = closeCandidatesOf(overlay);
-        const isHunterRecallMarketing = [overlay, rawOverlay]
-          .some((node) => /(^|\\s)hunter-recall-user-dialog(\\s|$)/.test(String(node?.className || '')))
-          || Boolean(overlay.querySelector?.('.hunter-recall-user-dialog'));
         const safeToDismiss = hasSafeDismissText(overlayText) || isHunterRecallMarketing;
         if (safeToDismiss && closeCandidates[0]) {
           const overlayDiagnostic = buildUnknownOverlayDiagnostic(overlay, closeCandidates);

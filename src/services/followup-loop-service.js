@@ -5284,7 +5284,9 @@ class FollowupLoopService {
     try {
       const result = await runner.dismissBlockingOverlays({ runId });
       if (result?.ok === false) {
-        throw new Error(result.reason || 'boss_dismiss_blocking_overlays_failed');
+        const failure = new Error(result.reason || 'boss_dismiss_blocking_overlays_failed');
+        failure.overlayDiagnostic = result.unknownOverlay || result.overlayDiagnostic || null;
+        throw failure;
       }
       const dismissedCount = Number(result?.dismissedCount || 0);
       if (dismissedCount > 0) {
@@ -5305,7 +5307,8 @@ class FollowupLoopService {
         reason,
         mode,
         overlayPhase: phase,
-        overlayError: error?.message || String(error)
+        overlayError: error?.message || String(error),
+        ...(error?.overlayDiagnostic ? { overlayDiagnostic: error.overlayDiagnostic } : {})
       };
       await this.#recordEvent(runId, {
         eventId: `followup-loop-overlay-stopped:${runId}:${phase}:${sequence}`,
@@ -5706,14 +5709,24 @@ class FollowupLoopService {
     if (strategy !== 'reset_chat_fallback' && typeof runner.dismissBlockingOverlays === 'function') {
       try {
         if (this.humanizeJitterEnabled) await this.sleep(2_000);
-        await runner.dismissBlockingOverlays({ runId });
+        const result = await runner.dismissBlockingOverlays({ runId });
+        if (result?.ok === false) {
+          const failure = new Error(result.reason || 'boss_dismiss_blocking_overlays_failed');
+          failure.overlayDiagnostic = result.unknownOverlay || result.overlayDiagnostic || null;
+          throw failure;
+        }
       } catch (error) {
         await this.#recordEvent(runId, {
           eventId: `followup-loop-page-park-overlay-warn:${runId}`,
           eventType: 'followup_loop_warning',
           stage: 'followup_loop',
           message: `post-handoff overlay cleanup failed: ${error.message}`,
-          payload: { mode, destination, error: error.message }
+          payload: {
+            mode,
+            destination,
+            error: error.message,
+            ...(error?.overlayDiagnostic ? { overlayDiagnostic: error.overlayDiagnostic } : {})
+          }
         });
       }
     }

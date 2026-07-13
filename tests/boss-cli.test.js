@@ -1714,7 +1714,8 @@ test('dismiss-overlays closes whitelisted blocking overlays for the bound target
       },
       browserCommands: {
         dismissBlockingOverlays: async () => ({
-          ok: true,
+          ok: false,
+          reason: 'boss_blocking_overlay_unknown',
           dismissedCount: 1,
           dismissed: [{ method: 'safe-dialog-close' }],
           unknownOverlay: {
@@ -1728,7 +1729,8 @@ test('dismiss-overlays closes whitelisted blocking overlays for the bound target
 
   const payload = JSON.parse(stdout.output);
   assert.equal(result.exitCode, 0);
-  assert.equal(payload.ok, true);
+  assert.equal(payload.ok, false, 'an unknown blocker fails the command even after partial dismissals');
+  assert.equal(payload.reason, 'boss_blocking_overlay_unknown');
   assert.equal(payload.dismissedCount, 1);
   assert.equal(payload.dismissed[0].method, 'safe-dialog-close');
   assert.equal(payload.unknownOverlay.reason, 'unrecognized_visible_dialog');
