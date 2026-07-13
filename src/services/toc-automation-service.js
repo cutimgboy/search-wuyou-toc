@@ -17,7 +17,11 @@ const { TocAutomationRepository } = require('./toc-automation/repository');
 const { TocRunLauncher } = require('./toc-automation/run-launcher');
 const { TocInboxDrainCoordinator } = require('./toc-automation/inbox-drain');
 const { isQuotaExhaustedReason, isAuthBlockedReason } = require('./source-loop-service');
-const { isDeterministicJobFailureReason } = require('./source-loop-pure');
+const {
+  BOSS_THIRD_PARTY_TOOL_WARNING,
+  accountSafetyGateForBlockedReason,
+  isDeterministicJobFailureReason
+} = require('./source-loop-pure');
 const { pickNextSlotJob, BATCH_HARD_CAP } = require('./toc-automation/budget-dispatcher');
 
 function extractGreetedCount(result) {
@@ -1584,7 +1588,9 @@ class TocAutomationService {
         return { ok: true, ran: true, quotaBlocked: true, runId: started.runId };
       }
       if (isAuthBlockedReason(blockReason)) {
-        await this.#safeSetAuthBlock(planId, { blockedUntil: result?.stats?.blockedUntil || nextLocalDayStartIso(now), reason: blockReason });
+        if (blockReason !== BOSS_THIRD_PARTY_TOOL_WARNING) {
+          await this.#safeSetAuthBlock(planId, { blockedUntil: result?.stats?.blockedUntil || nextLocalDayStartIso(now), reason: blockReason });
+        }
         await this.#openHardGateForAuthBlock({ bossAccountId, runId: started.runId, reason: blockReason, source: 'source_loop', diagnostics: result?.stats || {} });
         await this.#commitSlotRunSnapshot(slotRun.id, 'completed', { topPatch: { finishedAt: new Date().toISOString() } });
         return { ok: true, ran: true, authBlocked: true, runId: started.runId };
@@ -1810,7 +1816,9 @@ class TocAutomationService {
         if (isAuthBlockedReason(blockReason)) {
           const blockedUntil = result?.stats?.blockedUntil || nextLocalDayStartIso(now);
           try {
-            await this.repository.setAuthBlock(planId, { blockedUntil, reason: blockReason });
+            if (blockReason !== BOSS_THIRD_PARTY_TOOL_WARNING) {
+              await this.repository.setAuthBlock(planId, { blockedUntil, reason: blockReason });
+            }
             await this.#openHardGateForAuthBlock({ bossAccountId, runId: started.runId, reason: blockReason, source: 'source_loop', diagnostics: result?.stats || {} });
           } catch (e) {
             console.warn(`[toc-automation] setAuthBlock failed: ${e.message}`);
@@ -1926,18 +1934,15 @@ class TocAutomationService {
 
   async #openHardGateForAuthBlock({ bossAccountId, runId = null, reason, source, diagnostics = {} } = {}) {
     if (!this.accountSafetyService?.openHardGate) return;
+    const gate = accountSafetyGateForBlockedReason(reason);
     await this.accountSafetyService.openHardGate({
       bossAccountId,
-      signalClass: reason === 'boss_login_required' ? 'auth_required' : 'verification_required',
+      signalClass: gate.signalClass,
       source: source || 'toc_automation',
       runId,
       diagnostics,
-      hrMessage: reason === 'boss_login_required'
-        ? 'BOSS 登录已失效，已停止该账号自动化。'
-        : 'BOSS 出现安全验证，已停止该账号自动化。',
-      recoveryHint: reason === 'boss_login_required'
-        ? '请在 Chrome 中重新登录 BOSS 后，再人工恢复自动化。'
-        : '请在 Chrome 中完成安全验证后，再人工恢复自动化。'
+      hrMessage: gate.hrMessage,
+      recoveryHint: gate.recoveryHint
     }).catch((error) => {
       console.warn(`[toc-automation] open hard gate failed: ${error.message}`);
     });

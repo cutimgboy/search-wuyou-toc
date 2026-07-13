@@ -13,6 +13,7 @@ const {
   humanMouseMove,
   jitterPointInsideRect
 } = require('./boss-commands-anti-detection');
+const { THIRD_PARTY_TOOL_WARNING_PROBE_SNIPPET } = require('./boss-commands-auth-probe');
 
 async function openChatThread({
   cdpClient,
@@ -396,7 +397,9 @@ function buildSelectChatJobFilterExpression({ jobName, jobId = null }) {
         const onLogin = !!document.querySelector('.sign-form, .btn-login, [data-ka*="login"], .login-page, #wrap-login, .login-wrap, .login-dialog');
         const path = (location.pathname || '') + ' ' + (document.title || '');
         const onSafe = /safe|verify|captcha|risk|滑块|验证/i.test(path);
-        const bodySample = (document.body && document.body.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 240);
+        const bodyText = document.body && document.body.innerText || '';
+        const bodySample = bodyText.replace(/\\s+/g, ' ').trim().slice(0, 240);
+        const onThirdPartyToolWarning = ${THIRD_PARTY_TOOL_WARNING_PROBE_SNIPPET};
         // 风控验证有时是模态弹框，URL 仍停留在 chat 页；DOM/文案兜底识别。
         const onSafeModal = !!document.querySelector('.dialog-wrap.safe, .safe-dialog, [class*="safe-verify"], [class*="captcha-modal"], .verify-mask')
           || /安全验证|完成验证|滑动验证|请完成以下验证/.test(bodySample);
@@ -415,6 +418,7 @@ function buildSelectChatJobFilterExpression({ jobName, jobId = null }) {
             onLogin,
             onSafe,
             onSafeModal,
+            onThirdPartyToolWarning,
             chatShell: chatShellHints,
             bodySample
           }

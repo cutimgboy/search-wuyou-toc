@@ -30,6 +30,9 @@ function normalizeSignalClass(value) {
   if (signal === 'automation_uncertain' || signal === 'source_automation_uncertain') {
     return 'automation_uncertain';
   }
+  if (signal === 'boss_third_party_tool_warning' || signal === 'third_party_tool_warning') {
+    return 'third_party_tool_warning';
+  }
   return signal || 'manual_hard_gate';
 }
 
@@ -336,6 +339,7 @@ function defaultHrMessage(signalClass) {
   if (signalClass === 'verification_required') return 'BOSS 出现安全验证，已停止该账号自动化。';
   if (signalClass === 'boss_api_auth_expired') return 'BOSS API 返回登录失效，已停止该账号自动化。';
   if (signalClass === 'automation_uncertain') return 'BOSS 页面控制结果不可判定，已停止该账号自动化。';
+  if (signalClass === 'third_party_tool_warning') return 'BOSS 检测到第三方招聘辅助工具风险警告，已停止该账号自动化。';
   return '账号已进入 Hard Risk Gate，自动化已停止。';
 }
 
@@ -343,6 +347,7 @@ function defaultRecoveryHint(signalClass) {
   if (signalClass === 'auth_required') return '请在 Chrome 中重新登录 BOSS 后，再人工恢复自动化。';
   if (signalClass === 'verification_required') return '请在 Chrome 中完成安全验证后，再人工恢复自动化。';
   if (signalClass === 'automation_uncertain') return '请检查 Chrome 中 BOSS 是否出现登录、安全验证或遮罩；确认正常后恢复自动化。';
+  if (signalClass === 'third_party_tool_warning') return '请人工确认 BOSS 账号状态并评估合规风险后，再决定是否恢复自动化。';
   return '请人工确认账号状态正常后恢复自动化。';
 }
 

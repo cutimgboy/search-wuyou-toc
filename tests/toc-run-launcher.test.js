@@ -349,6 +349,42 @@ test('TocRunLauncher opens account hard gate when a loop returns BOSS risk verif
   assert.equal(calls.openHardGate[0].diagnostics.reason, 'boss_risk_verify_blocked');
 });
 
+test('TocRunLauncher opens recoverable hard gate for third-party tool warning without classifying it as verification', async () => {
+  const loopService = {
+    async run() {
+      const error = new Error('boss_third_party_tool_warning');
+      error.reason = 'boss_third_party_tool_warning';
+      throw error;
+    }
+  };
+  const { launcher, calls } = createHarness({ loopService, runNoProgressTimeoutMs: 0 });
+
+  const started = await launcher.start({
+    runKey: 'inbox:boss:1:third-party-tool-warning',
+    jobKey: 'job-a',
+    mode: 'inbox_drain',
+    planSlotRunId: null,
+    bossAccountId: 1,
+    startEventPrefix: 'toc-inbox-drain-start',
+    startEventType: 'toc_inbox_drain_run_started',
+    startStage: 'bootstrap',
+    startMessage: 'TOC inbox drain started',
+    startPayload: {},
+    loopService,
+    runOptions: {},
+    eventPrefix: 'toc-inbox-drain',
+    onError: (error) => ({ ok: false, error: error.message, reason: error.reason })
+  });
+
+  const result = await started.finished;
+
+  assert.equal(result.reason, 'boss_third_party_tool_warning');
+  assert.equal(calls.openHardGate.length, 1);
+  assert.equal(calls.openHardGate[0].signalClass, 'third_party_tool_warning');
+  assert.match(calls.openHardGate[0].hrMessage, /第三方.*工具/);
+  assert.doesNotMatch(calls.openHardGate[0].recoveryHint, /完成安全验证/);
+});
+
 test('TocRunLauncher treats loop heartbeats as progress and does not fire no-progress timeout', async () => {
   const loopService = {
     async run({ heartbeat }) {

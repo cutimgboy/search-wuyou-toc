@@ -16,6 +16,10 @@ function classify({ filterDetails } = {}) {
     return { state: 'login_required', reason: 'detected_login_page' };
   }
 
+  if (filterDetails.onThirdPartyToolWarning === true) {
+    return { state: 'hard_risk_gate', reason: 'detected_third_party_tool_warning' };
+  }
+
   if (
     filterDetails.onSafe === true
     || filterDetails.onSafeModal === true

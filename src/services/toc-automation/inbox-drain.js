@@ -1,5 +1,9 @@
 const { buildInboxDrainMaps, safeJson } = require('./helpers');
 const { authBlockedReasonFromProbe } = require('../boss-commands-auth-probe');
+const {
+  BOSS_THIRD_PARTY_TOOL_WARNING,
+  accountSafetyGateForBlockedReason
+} = require('../source-loop-pure');
 
 function runKeyNonce(rng) {
   const random = typeof rng === 'function' ? rng : Math.random;
@@ -14,6 +18,7 @@ function normalizeAccountId(bossAccountId) {
 function authBlockedReasonFromText(value) {
   const text = String(value || '');
   if (/boss_login_required|boss_api_auth_expired/i.test(text)) return 'boss_login_required';
+  if (text.includes(BOSS_THIRD_PARTY_TOOL_WARNING)) return BOSS_THIRD_PARTY_TOOL_WARNING;
   if (/boss_risk_verify_blocked|boss_auth_blocked|verify\.html|security_check|安全验证|滑动验证|code=36/i.test(text)) {
     return 'boss_risk_verify_blocked';
   }
@@ -154,9 +159,10 @@ class TocInboxDrainCoordinator {
       }
     }
     if (!reason) return null;
+    const gate = accountSafetyGateForBlockedReason(reason);
     await this.accountSafetyService.openHardGate({
       bossAccountId: normalizeAccountId(bossAccountId),
-      signalClass: reason === 'boss_login_required' ? 'auth_required' : 'verification_required',
+      signalClass: gate.signalClass,
       source: source || 'inbox_watcher',
       command: command || null,
       diagnostics: {
@@ -164,12 +170,8 @@ class TocInboxDrainCoordinator {
         runId,
         probe
       },
-      hrMessage: reason === 'boss_login_required'
-        ? 'BOSS 登录已失效，已停止该账号自动化。'
-        : 'BOSS 出现安全验证，已停止该账号自动化。',
-      recoveryHint: reason === 'boss_login_required'
-        ? '请在 Chrome 中重新登录 BOSS 后，再人工恢复自动化。'
-        : '请在 Chrome 中完成安全验证后，再人工恢复自动化。'
+      hrMessage: gate.hrMessage,
+      recoveryHint: gate.recoveryHint
     }).catch((error) => {
       console.warn(`[toc-automation] inbox watcher hard gate failed: ${error.message}`);
     });

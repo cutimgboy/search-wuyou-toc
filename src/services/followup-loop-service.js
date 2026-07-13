@@ -1138,6 +1138,13 @@ class FollowupLoopService {
           index: thread.index,
           dataId: thread.dataId
         });
+        const authBlocked = await this.#stopIfAuthBlocked({
+          runId,
+          runner,
+          stats,
+          phase: 'after_row_click'
+        });
+        if (authBlocked) return authBlocked;
         await this.#sleepHumanizedAction({ minMs: 500, maxMs: 1600 });
       } catch (error) {
         const authBlocked = await this.#stopIfAuthBlocked({ runId, runner, stats, phase: 'row_click_failed', error });
@@ -3879,6 +3886,12 @@ class FollowupLoopService {
   // 对固定话术也做合规校验,应在**配置保存入口**校验,而非在发送时静默拦截。
   async #deliverFollowupCaption({ runId, jobKey, encryptUid, candidateName, candidateId, caption, sourceType, stage, runner }) {
     try {
+      await this.#throwIfAuthBlockedAfterAction({
+        runId,
+        runner,
+        stats: {},
+        phase: 'before_followup_caption'
+      });
       const sendResult = await runner.sendChatMessage({ runId, text: caption });
       const ok = sendResult?.sent === true && sendResult?.verified === true;
       if (ok) {
@@ -3904,8 +3917,15 @@ class FollowupLoopService {
           : `followup caption send failed for ${candidateName || encryptUid}: ${sendResult?.reason || sendResult?.method || 'unverified'}`,
         payload: { jobKey, bossEncryptGeekId: encryptUid, candidateName, candidateId, sourceType, captionLength: caption.length, result: sendResult }
       });
+      await this.#throwIfAuthBlockedAfterAction({
+        runId,
+        runner,
+        stats: {},
+        phase: 'after_followup_caption'
+      });
       return ok;
     } catch (error) {
+      if (isAuthBlockedReason(error?.reason || error?.message)) throw error;
       await this.#recordEvent(runId, {
         eventId: `followup-caption-error:${runId}:${encryptUid}`,
         eventType: 'followup_caption_failed',
@@ -4599,8 +4619,20 @@ class FollowupLoopService {
       return false;
     }
     try {
+      await this.#throwIfAuthBlockedAfterAction({
+        runId,
+        runner,
+        stats,
+        phase: 'before_message_send'
+      });
       const sendResult = await runner.sendChatMessage({ runId, text });
       if (!sendResult?.sent || sendResult?.verified !== true) {
+        await this.#throwIfAuthBlockedAfterAction({
+          runId,
+          runner,
+          stats,
+          phase: 'after_message_send_unverified'
+        });
         throw new Error(sendResult?.method || 'boss_chat_send_unverified');
       }
 
@@ -4618,8 +4650,15 @@ class FollowupLoopService {
         messageType: 'text',
         contentText: text
       });
+      await this.#throwIfAuthBlockedAfterAction({
+        runId,
+        runner,
+        stats,
+        phase: 'after_message_send'
+      });
       return true;
     } catch (error) {
+      if (isAuthBlockedReason(error?.reason || error?.message)) throw error;
       stats.errors += 1;
       await this.#recordEvent(runId, {
         eventId: `followup-loop-send-error:${runId}:${encryptUid}`,
@@ -4634,8 +4673,20 @@ class FollowupLoopService {
 
   async #executeResumeRequest({ runId, jobKey, encryptUid, candidateName, candidateId, stats, runner }) {
     try {
+      await this.#throwIfAuthBlockedAfterAction({
+        runId,
+        runner,
+        stats,
+        phase: 'before_resume_request'
+      });
       const resumeResult = await runner.clickRequestResume({ runId });
       if (!resumeResult?.requested || resumeResult?.confirmed !== true) {
+        await this.#throwIfAuthBlockedAfterAction({
+          runId,
+          runner,
+          stats,
+          phase: 'after_resume_request_unverified'
+        });
         throw new Error('boss_chat_request_resume_unconfirmed');
       }
 
@@ -4661,8 +4712,15 @@ class FollowupLoopService {
         message: `resume requested from ${candidateName} (confirmed=${confirmed})`,
         payload: { encryptUid, candidateName, confirmed }
       });
+      await this.#throwIfAuthBlockedAfterAction({
+        runId,
+        runner,
+        stats,
+        phase: 'after_resume_request'
+      });
       return true;
     } catch (error) {
+      if (isAuthBlockedReason(error?.reason || error?.message)) throw error;
       stats.errors += 1;
       await this.#recordEvent(runId, {
         eventId: `followup-loop-resume-request-error:${runId}:${encryptUid}`,
@@ -4684,8 +4742,20 @@ class FollowupLoopService {
     if (!actionText) return false;
 
     try {
+      await this.#throwIfAuthBlockedAfterAction({
+        runId,
+        runner,
+        stats,
+        phase: `before_${actionType}`
+      });
       const result = await runner.clickExchangeAction({ runId, actionText });
       if (!result?.confirmed) {
+        await this.#throwIfAuthBlockedAfterAction({
+          runId,
+          runner,
+          stats,
+          phase: `after_${actionType}_unverified`
+        });
         throw new Error(`boss_chat_exchange_${actionType}_unconfirmed`);
       }
 
@@ -4708,8 +4778,15 @@ class FollowupLoopService {
         message: `${actionText} sent to ${candidateName}`,
         payload: { encryptUid, candidateName, actionType }
       });
+      await this.#throwIfAuthBlockedAfterAction({
+        runId,
+        runner,
+        stats,
+        phase: `after_${actionType}`
+      });
       return true;
     } catch (error) {
+      if (isAuthBlockedReason(error?.reason || error?.message)) throw error;
       stats.errors += 1;
       await this.#recordEvent(runId, {
         eventId: `followup-loop-exchange-error:${runId}:${encryptUid}:${actionType}`,
@@ -5165,11 +5242,14 @@ class FollowupLoopService {
   #authInfoFromError(error, phase = 'unknown') {
     const message = String(error?.message || error || '');
     if (!message) return null;
-    const reason = /boss_login_required|boss_api_auth_expired/i.test(message)
+    const explicitReason = isAuthBlockedReason(error?.reason)
+      ? error.reason
+      : (isAuthBlockedReason(message) ? message : null);
+    const reason = explicitReason || (/boss_login_required|boss_api_auth_expired/i.test(message)
       ? 'boss_login_required'
       : /boss_risk_verify_blocked|boss_auth_blocked|security_check|verify\.html|安全验证|滑动验证|code=36/i.test(message)
         ? 'boss_risk_verify_blocked'
-        : null;
+        : null);
     if (!reason) return null;
     return {
       reason,
@@ -5192,6 +5272,10 @@ class FollowupLoopService {
   }
 
   async #guardBlockingOverlays({ runId, runner, stats, mode, phase }) {
+    const authBlocked = await this.#stopIfAuthBlocked({ runId, runner, stats, phase });
+    if (authBlocked) {
+      return { ok: false, result: authBlocked };
+    }
     if (typeof runner?.dismissBlockingOverlays !== 'function') {
       return { ok: true, dismissedCount: 0 };
     }
@@ -5239,6 +5323,15 @@ class FollowupLoopService {
         result: { ok: false, stats: summary, reason }
       };
     }
+  }
+
+  async #throwIfAuthBlockedAfterAction({ runId, runner, stats, phase }) {
+    const authBlocked = await this.#stopIfAuthBlocked({ runId, runner, stats, phase });
+    if (!authBlocked) return;
+    const error = new Error(authBlocked.reason);
+    error.reason = authBlocked.reason;
+    error.authBlockedResult = authBlocked;
+    throw error;
   }
 
   async #stopIfAuthBlocked({ runId, runner, stats, phase, error = null } = {}) {

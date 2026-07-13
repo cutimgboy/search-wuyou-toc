@@ -935,6 +935,48 @@ test('TocAutomationService source 遇到 BOSS 风控验证后写 authBlock 并�
   }, { sourceLoopService });
 });
 
+test('TocAutomationService third-party tool warning uses recoverable Hard Gate without legacy authBlock', async () => {
+  const sourceLoopService = {
+    async run() {
+      return {
+        ok: false,
+        reason: 'boss_third_party_tool_warning',
+        stats: { greeted: 0, reason: 'boss_third_party_tool_warning' }
+      };
+    }
+  };
+
+  await withAutomation(async ({ pool, jobs, plan, accountSafety, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const planRow = await plan.ensurePlan({ bossAccountId: 1 });
+    await plan.upsertSlot({
+      planId: planRow.id,
+      slotType: 'greeting',
+      startMinute: 9 * 60,
+      endMinute: 11 * 60,
+      applicableDays: [true, true, true, true, true, true, true],
+      jobs: [{ jobId: 1, allocation: 1, position: 0 }]
+    });
+
+    const result = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
+    await result.finished;
+
+    const planAfter = await pool.query('select metadata from recruitment_plans where id = $1', [planRow.id]);
+    const metadata = JSON.parse(planAfter.rows[0].metadata);
+    assert.equal(metadata.authBlock, undefined);
+
+    const blocked = await accountSafety.getStatus({ bossAccountId: 1 });
+    assert.equal(blocked.status, 'hard_risk_gate');
+    assert.equal(blocked.authState, 'active');
+
+    const recovered = await accountSafety.recoverHardGate({ bossAccountId: 1 });
+    assert.equal(recovered.status, 'normal');
+    assert.equal(recovered.automationEligible, true);
+  }, { sourceLoopService, withAccountSafety: true });
+});
+
 test('TocAutomationService 手动 startSourceOnce 尊重账号级 authBlock,抛 source_schedule_blocked', async () => {
   const sourceLoopService = {
     calls: [],

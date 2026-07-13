@@ -45,3 +45,45 @@ test('TocInboxDrainCoordinator opens hard gate when watcher sees BOSS verify pag
   assert.equal(gates[0].source, 'inbox_watcher');
   assert.equal(gates[0].command, 'peek_account_badge');
 });
+
+test('TocInboxDrainCoordinator opens recoverable hard gate for third-party tool warning', async () => {
+  const gates = [];
+  const runner = {
+    async bindTarget() { return { ok: true }; },
+    async inspectTopPageAuthState() {
+      return {
+        ok: true,
+        blocked: true,
+        reason: 'boss_third_party_tool_warning',
+        diagnostic: {
+          href: 'https://www.zhipin.com/web/chat/index',
+          title: '有新消息啦！',
+          onThirdPartyToolWarning: true
+        }
+      };
+    },
+    async peekChatUnreadCount() { throw new Error('should_not_peek_after_risk_warning'); }
+  };
+  const coordinator = new TocInboxDrainCoordinator({
+    repository: {},
+    agentService: {},
+    followupLoopService: null,
+    bossCliRunner: runner,
+    launcher: null,
+    nowProvider: () => new Date('2026-07-13T05:55:00.000Z'),
+    periodicInboxDrainIntervalMs: 60_000,
+    accountSafetyService: {
+      async openHardGate(payload) { gates.push(payload); return payload; }
+    }
+  });
+
+  const result = await coordinator.peekAccountBadge({ bossAccountId: 8, watcherRunId: 'inbox-watcher-8' });
+
+  assert.equal(result.authBlocked, true);
+  assert.equal(result.reason, 'boss_third_party_tool_warning');
+  assert.equal(gates.length, 1);
+  assert.equal(gates[0].bossAccountId, 8);
+  assert.equal(gates[0].signalClass, 'third_party_tool_warning');
+  assert.match(gates[0].hrMessage, /第三方.*工具/);
+  assert.doesNotMatch(gates[0].recoveryHint, /完成安全验证/);
+});

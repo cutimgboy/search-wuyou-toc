@@ -1369,6 +1369,51 @@ test('SourceLoopService prechecks BOSS auth/risk state before navigating recomme
   assert.equal(precheckEvent.payload.reason, 'boss_risk_verify_blocked');
 });
 
+test('SourceLoopService opens recoverable hard gate for third-party tool warning', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-third-party-risk', name: '不应读取' }])
+  });
+  bossCliRunner.inspectTopPageAuthState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectTopPageAuthState', ...opts });
+    return {
+      ok: true,
+      blocked: true,
+      reason: 'boss_third_party_tool_warning',
+      diagnostic: {
+        href: 'https://www.zhipin.com/web/chat/recommend',
+        onThirdPartyToolWarning: true
+      }
+    };
+  };
+  const gates = [];
+  const agentService = createMockAgentService();
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator(),
+    accountSafetyService: {
+      async openHardGate(payload) { gates.push(payload); return payload; }
+    },
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({
+    runId: 108,
+    jobKey: '测试岗位_third_party_risk',
+    bossAccountId: 8
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'boss_third_party_tool_warning');
+  assert.equal(gates.length, 1);
+  assert.equal(gates[0].bossAccountId, 8);
+  assert.equal(gates[0].signalClass, 'third_party_tool_warning');
+  assert.match(gates[0].hrMessage, /第三方.*工具/);
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'navigateTo'), false);
+});
+
 test('SourceLoopService fails when browser bind fails', async () => {
   const bossCliRunner = createMockBossCliRunner();
   bossCliRunner.bindTarget = async () => { throw new Error('cdp_connect_failed'); };

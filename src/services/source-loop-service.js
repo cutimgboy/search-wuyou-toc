@@ -24,6 +24,7 @@ const {
   isDeterministicJobFailureReason,
   quotaMessageForReason,
   authMessageForReason,
+  accountSafetyGateForBlockedReason,
   buildCandidateSourceProfile,
   delay,
   normalizeTimeline,
@@ -2310,11 +2311,14 @@ class SourceLoopService {
   #authInfoFromError(error, phase = 'unknown') {
     const message = String(error?.message || error || '');
     if (!message) return null;
-    const reason = /boss_login_required|boss_api_auth_expired/i.test(message)
+    const explicitReason = isAuthBlockedReason(error?.reason)
+      ? error.reason
+      : (isAuthBlockedReason(message) ? message : null);
+    const reason = explicitReason || (/boss_login_required|boss_api_auth_expired/i.test(message)
       ? 'boss_login_required'
       : /boss_risk_verify_blocked|boss_auth_blocked|security_check|verify\.html/i.test(message)
         ? 'boss_risk_verify_blocked'
-        : null;
+        : null);
     if (!reason) return null;
     return {
       reason,
@@ -3190,19 +3194,16 @@ class SourceLoopService {
 
     // 登录失效 / 安全验证命中后不要再主动导航重置推荐页：
     // 此时浏览器现场本身就是给人工处理的证据，继续跳转只会制造额外行为。
+    const gate = accountSafetyGateForBlockedReason(reason);
     await this.#openAccountSafetyHardGate({
       bossAccountId,
       runId,
-      signalClass: reason === 'boss_login_required' ? 'auth_required' : 'verification_required',
+      signalClass: gate.signalClass,
       source: 'source_loop',
       command: summary.authPhase || 'auth_blocked',
       diagnostics: summary,
-      hrMessage: reason === 'boss_login_required'
-        ? 'BOSS 登录已失效，已停止该账号自动化。'
-        : 'BOSS 出现安全验证，已停止该账号自动化。',
-      recoveryHint: reason === 'boss_login_required'
-        ? '请在 Chrome 中重新登录 BOSS 后，再人工恢复自动化。'
-        : '请在 Chrome 中完成安全验证后，再人工恢复自动化。'
+      hrMessage: gate.hrMessage,
+      recoveryHint: gate.recoveryHint
     });
 
     const stopFn = this.agentService.stopRun || this.agentService.failRun;

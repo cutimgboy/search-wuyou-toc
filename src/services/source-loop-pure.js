@@ -177,9 +177,12 @@ function isQuotaExhaustedReason(reason) {
   return QUOTA_EXHAUSTED_REASONS.has(reason);
 }
 
+const BOSS_THIRD_PARTY_TOOL_WARNING = 'boss_third_party_tool_warning';
+
 const AUTH_BLOCKED_REASONS = new Set([
   'boss_login_required',
-  'boss_risk_verify_blocked'
+  'boss_risk_verify_blocked',
+  BOSS_THIRD_PARTY_TOOL_WARNING
 ]);
 
 function isAuthBlockedReason(reason) {
@@ -218,10 +221,34 @@ function authMessageForReason(reason) {
   switch (reason) {
     case 'boss_login_required':
       return 'BOSS 登录状态失效，请先重新登录';
+    case BOSS_THIRD_PARTY_TOOL_WARNING:
+      return 'BOSS 提示禁止使用第三方招聘辅助工具，已停止自动化';
     case 'boss_risk_verify_blocked':
     default:
       return 'BOSS 触发安全验证，请先人工完成验证';
   }
+}
+
+function accountSafetyGateForBlockedReason(reason) {
+  if (reason === 'boss_login_required') {
+    return {
+      signalClass: 'auth_required',
+      hrMessage: 'BOSS 登录已失效，已停止该账号自动化。',
+      recoveryHint: '请在 Chrome 中重新登录 BOSS 后，再人工恢复自动化。'
+    };
+  }
+  if (reason === BOSS_THIRD_PARTY_TOOL_WARNING) {
+    return {
+      signalClass: 'third_party_tool_warning',
+      hrMessage: 'BOSS 检测到第三方招聘辅助工具风险警告，已停止该账号自动化。',
+      recoveryHint: '请人工确认 BOSS 账号状态并评估合规风险后，再决定是否恢复自动化。'
+    };
+  }
+  return {
+    signalClass: 'verification_required',
+    hrMessage: 'BOSS 出现安全验证，已停止该账号自动化。',
+    recoveryHint: '请在 Chrome 中完成安全验证后，再人工恢复自动化。'
+  };
 }
 
 function buildCandidateSourceProfile(candidate = {}) {
@@ -367,12 +394,14 @@ module.exports = {
   nextLocalDayStartIso,
   QUOTA_EXHAUSTED_REASONS,
   isQuotaExhaustedReason,
+  BOSS_THIRD_PARTY_TOOL_WARNING,
   AUTH_BLOCKED_REASONS,
   isAuthBlockedReason,
   DETERMINISTIC_JOB_FAILURE_REASONS,
   isDeterministicJobFailureReason,
   quotaMessageForReason,
   authMessageForReason,
+  accountSafetyGateForBlockedReason,
   buildCandidateSourceProfile,
   delay,
   normalizeTimeline,

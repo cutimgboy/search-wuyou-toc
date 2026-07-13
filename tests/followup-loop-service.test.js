@@ -3046,6 +3046,67 @@ test('FollowupLoopService does not record reply or request resume when send is u
   assert.equal(bossCliRunner.calls.some((c) => c.command === 'clickRequestResume'), false);
 });
 
+test('FollowupLoopService stops before the next protocol action when third-party warning appears after sending a message', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [
+      { name: '王五', dataId: '789-0', index: 0, hasUnread: true }
+    ],
+    messageResults: {
+      '789-0': {
+        ok: true,
+        messages: [
+          { from: 'me', type: 'text', text: '您好', time: '09:00' },
+          { from: '王五', type: 'text', text: '可以发简历', time: '10:00' }
+        ]
+      }
+    }
+  });
+  let messageSent = false;
+  bossCliRunner.sendChatMessage = async (opts) => {
+    bossCliRunner.calls.push({ command: 'sendChatMessage', ...opts });
+    messageSent = true;
+    return { ok: true, sent: true, verified: true };
+  };
+  bossCliRunner.inspectTopPageAuthState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectTopPageAuthState', ...opts });
+    return messageSent
+      ? {
+        ok: true,
+        blocked: true,
+        reason: 'boss_third_party_tool_warning',
+        diagnostic: { href: 'https://www.zhipin.com/web/chat/index', onThirdPartyToolWarning: true }
+      }
+      : {
+        ok: true,
+        blocked: false,
+        reason: null,
+        diagnostic: { href: 'https://www.zhipin.com/web/chat/index', onThirdPartyToolWarning: false }
+      };
+  };
+
+  const agentService = createMockAgentService();
+  const service = new FollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([
+      { action: 'request_resume', replyText: '方便发一份简历吗？', reason: 'candidate willing' }
+    ]),
+    threadDelayMin: 0,
+    threadDelayMax: 0
+  });
+
+  await assert.rejects(
+    service.run({ runId: 353, jobKey: '面点师傅（B0038011）_8eca6cad' }),
+    (error) => error.reason === 'boss_third_party_tool_warning'
+  );
+
+  assert.equal(agentService.failures.length, 1);
+  assert.equal(agentService.failures[0].message, 'boss_third_party_tool_warning');
+  assert.equal(agentService.messages.filter((message) => message.direction === 'outbound'
+    && !message.bossMessageId?.startsWith('thread:')).length, 1, 'confirmed send should be recorded before stopping');
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'clickRequestResume'), false);
+});
+
 test('FollowupLoopService syncs repeated visible messages with distinct message ids', async () => {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [

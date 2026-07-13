@@ -141,6 +141,30 @@ test('AccountSafetyService deduplicates repeated hard gates until manual recover
   }
 });
 
+test('AccountSafetyService keeps third-party tool warning as recoverable hard risk without changing auth state', async () => {
+  const { pool, service } = await createService();
+  try {
+    await service.openHardGate({
+      bossAccountId: 1,
+      signalClass: 'boss_third_party_tool_warning',
+      source: 'followup_loop'
+    });
+
+    const blocked = await service.getStatus({ bossAccountId: 1 });
+    assert.equal(blocked.status, 'hard_risk_gate');
+    assert.equal(blocked.authState, 'active');
+    assert.equal(blocked.riskLevel, 'hard_gate');
+    assert.match(blocked.message, /第三方.*工具/);
+
+    const recovered = await service.recoverHardGate({ bossAccountId: 1, source: 'manual_recovery' });
+    assert.equal(recovered.status, 'normal');
+    assert.equal(recovered.authState, 'active');
+    assert.equal(recovered.automationEligible, true);
+  } finally {
+    await pool.end();
+  }
+});
+
 test('AccountSafetyService maps auth and verification hard gates to distinct status output', async () => {
   const { pool, service } = await createService();
   try {

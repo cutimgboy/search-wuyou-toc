@@ -36,6 +36,17 @@ test('classify detects verifying from onSafeModal flag (URL stays on chat)', () 
   assert.equal(r.state, 'verifying');
 });
 
+test('classify keeps third-party tool warning distinct from safety verification', () => {
+  const r = classify({
+    filterDetails: {
+      onThirdPartyToolWarning: true,
+      onSafeModal: false,
+      href: 'https://www.zhipin.com/web/chat/index'
+    }
+  });
+  assert.deepEqual(r, { state: 'hard_risk_gate', reason: 'detected_third_party_tool_warning' });
+});
+
 test('classify detects verifying from _security_check query even when URL stays on chat page', () => {
   const r = classify({
     filterDetails: {

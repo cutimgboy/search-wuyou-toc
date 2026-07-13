@@ -1,5 +1,5 @@
 const { isTerminalRunStatus } = require('./helpers');
-const { isAuthBlockedReason } = require('../source-loop-pure');
+const { accountSafetyGateForBlockedReason, isAuthBlockedReason } = require('../source-loop-pure');
 
 function normalizeAuthBlockReason(value) {
   const text = String(value || '').trim();
@@ -387,9 +387,10 @@ class TocRunLauncher {
     if (!this.accountSafetyService?.openHardGate || !bossAccountId) return;
     const info = error ? authBlockInfoFromError(error) : authBlockInfoFromResult(result);
     if (!info?.reason) return;
+    const gate = accountSafetyGateForBlockedReason(info.reason);
     await this.accountSafetyService.openHardGate({
       bossAccountId,
-      signalClass: info.reason === 'boss_login_required' ? 'auth_required' : 'verification_required',
+      signalClass: gate.signalClass,
       source: mode || eventPrefix || 'toc_run',
       runId,
       command: eventPrefix || mode || null,
@@ -407,12 +408,8 @@ class TocRunLauncher {
           eventPrefix: eventPrefix || null,
           result: result || null
         },
-      hrMessage: info.reason === 'boss_login_required'
-        ? 'BOSS 登录已失效，已停止该账号自动化。'
-        : 'BOSS 出现安全验证，已停止该账号自动化。',
-      recoveryHint: info.reason === 'boss_login_required'
-        ? '请在 Chrome 中重新登录 BOSS 后，再人工恢复自动化。'
-        : '请在 Chrome 中完成安全验证后，再人工恢复自动化。'
+      hrMessage: gate.hrMessage,
+      recoveryHint: gate.recoveryHint
     }).catch((gateError) => {
       console.warn(`[toc-run-launcher] account safety hard gate failed: ${gateError.message}`);
     });
