@@ -1735,6 +1735,39 @@ test('dismiss-overlays closes whitelisted blocking overlays for the bound target
   assert.equal(payload.unknownOverlay.root.id, 'boss-dynamic-dialog-new');
 });
 
+test('dismiss-overlays preserves a structured close-failure DOM diagnostic', async () => {
+  const stdout = createWritable();
+  const overlayDiagnostic = {
+    reason: 'recognized_dialog_target',
+    root: { id: 'boss-dynamic-dialog-stuck', className: 'dialog-wrap active' }
+  };
+
+  const result = await executeCli(['dismiss-overlays', '--run-id', '56'], {
+    stdout,
+    env: { DATABASE_URL: 'sqlite::memory:' },
+    dependencies: {
+      sessionStore: {
+        loadSession: async () => ({ runId: '56', targetId: 'boss-1', epoch: 0 })
+      },
+      browserCommands: {
+        dismissBlockingOverlays: async () => ({
+          ok: false,
+          reason: 'boss_dismiss_blocking_overlay_unverified',
+          dismissedCount: 1,
+          dismissed: [{ method: 'safe-dialog-close' }],
+          overlayDiagnostic
+        })
+      }
+    }
+  });
+
+  const payload = JSON.parse(stdout.output);
+  assert.equal(result.exitCode, 0);
+  assert.equal(payload.ok, false);
+  assert.equal(payload.reason, 'boss_dismiss_blocking_overlay_unverified');
+  assert.deepEqual(payload.overlayDiagnostic, overlayDiagnostic);
+});
+
 test('recruit-data fetches BOSS recruit data via API', async () => {
   const stdout = createWritable();
   const calls = [];

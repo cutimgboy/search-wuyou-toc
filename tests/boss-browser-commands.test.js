@@ -4195,14 +4195,22 @@ test('dismissBlockingOverlays returns an unknown overlay fingerprint without cli
   assert.equal(clickCount, 0);
 });
 
-test('dismissBlockingOverlays fails closed when the same overlay remains after a real click', async () => {
+test('dismissBlockingOverlays fails closed with a DOM fingerprint when the same overlay remains after a real click', async () => {
+  const overlayDiagnostic = {
+    reason: 'recognized_dialog_target',
+    root: { id: 'boss-dynamic-dialog-stuck', className: 'dialog-wrap active' },
+    tree: { tagName: 'div', children: [] },
+    closeCandidates: [{ tagName: 'i', className: 'boss-popup__close' }],
+    images: []
+  };
   const target = {
     key: 'safe-dialog-close:boss-dynamic-dialog-stuck',
     x: 1103,
     y: 112,
     method: 'safe-dialog-close',
     button: { className: 'boss-popup__close' },
-    overlay: { id: 'boss-dynamic-dialog-stuck', text: '立即下载' }
+    overlay: { id: 'boss-dynamic-dialog-stuck', text: '立即下载' },
+    overlayDiagnostic
   };
   const cdpClient = {
     evaluate: async () => ({
@@ -4212,16 +4220,18 @@ test('dismissBlockingOverlays fails closed when the same overlay remains after a
     async dispatchMouseClick() {}
   };
 
-  await assert.rejects(
-    dismissBlockingOverlays({
-      cdpClient,
-      targetId: 'target-1',
-      maxDismissAttempts: 1,
-      humanMouseMoveImpl: async () => {},
-      settleDelayImpl: async () => {}
-    }),
-    /boss_dismiss_blocking_overlay_unverified/
-  );
+  const result = await dismissBlockingOverlays({
+    cdpClient,
+    targetId: 'target-1',
+    maxDismissAttempts: 1,
+    humanMouseMoveImpl: async () => {},
+    settleDelayImpl: async () => {}
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'boss_dismiss_blocking_overlay_unverified');
+  assert.equal(result.dismissedCount, 1);
+  assert.deepEqual(result.overlayDiagnostic, overlayDiagnostic);
 });
 
 function runBlockingOverlayProbe({
@@ -4409,6 +4419,8 @@ test('dismissBlockingOverlays expression recognizes the nested image-only BOSS �
   assert.equal(result.target.method, 'safe-dialog-close');
   assert.equal(result.target.overlay.id, 'boss-dynamic-dialog-current');
   assert.match(result.target.button.className, /recall-close/);
+  assert.equal(result.target.overlayDiagnostic.reason, 'recognized_dialog_target');
+  assert.match(result.target.overlayDiagnostic.root.className, /dialog-wrap/);
 });
 
 test('dismissBlockingOverlays expression records a sanitized DOM fingerprint for an unknown dialog', () => {

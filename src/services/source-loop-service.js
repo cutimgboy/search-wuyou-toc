@@ -3402,6 +3402,32 @@ class SourceLoopService {
         };
       }
 
+      if (result?.ok === false) {
+        const reason = normalizeAutomationUncertainReason(result.reason)
+          || 'boss_blocking_overlay_close_error';
+        const overlayDiagnostic = result.overlayDiagnostic || null;
+        await this.#recordEvent(runId, {
+          eventId: `source-loop-overlay-dismiss-failed:${runId}:${phase}:${sequence}`,
+          eventType: 'source_loop_error',
+          stage: 'source_loop',
+          message: `blocking overlay dismiss failed at ${phase}: ${result.reason || reason}`,
+          payload: {
+            phase,
+            reason,
+            error: result.reason || reason,
+            ...(overlayDiagnostic ? { overlayDiagnostic } : {})
+          }
+        });
+        return {
+          ok: false,
+          automationUncertain: true,
+          reason,
+          suspiciousReason: reason,
+          uncertainPhase: `overlay_guard_${phase}`,
+          diagnostic: { phase, error: result.reason || reason, overlayDiagnostic }
+        };
+      }
+
       const dismissedCount = Number(result?.dismissedCount || 0);
       if (dismissedCount > 0) {
         await this.#recordEvent(runId, {

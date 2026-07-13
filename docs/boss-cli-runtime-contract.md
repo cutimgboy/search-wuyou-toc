@@ -35,6 +35,18 @@ Detection combines known dialog roots with visible top-right close-control geome
 
 Known login, safety-verification, consent, quota, and other business dialogs are excluded from this unknown-overlay contract and remain owned by their dedicated probes.
 
+A whitelisted dialog target also carries the same sanitized fingerprint internally. If a trusted click is dispatched but the dialog remains visible, the command returns it instead of losing the evidence in an exception:
+
+```json
+{
+  "ok": false,
+  "reason": "boss_dismiss_blocking_overlay_unverified",
+  "overlayDiagnostic": {}
+}
+```
+
+The sourcing loop persists `overlayDiagnostic` in its failure run event before soft-stopping.
+
 ## `recommend-close-popup`
 
 A close target is actionable only when it is connected to the current document, inside the viewport, and hit by `elementFromPoint` at its click coordinate.

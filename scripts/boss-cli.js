@@ -793,10 +793,12 @@ async function runCommand({ options, config, cdpClient, sessionStore, nativeAuto
     // Keep the CLI contract explicit: unknown overlays carry only the bounded,
     // sanitized DOM fingerprint produced by boss-commands-core.
     return {
-      ok: true,
+      ok: result?.ok !== false,
       dismissedCount: Number(result?.dismissedCount || 0),
       dismissed: Array.isArray(result?.dismissed) ? result.dismissed : [],
-      ...(result?.unknownOverlay ? { unknownOverlay: result.unknownOverlay } : {})
+      ...(result?.reason ? { reason: result.reason } : {}),
+      ...(result?.unknownOverlay ? { unknownOverlay: result.unknownOverlay } : {}),
+      ...(result?.overlayDiagnostic ? { overlayDiagnostic: result.overlayDiagnostic } : {})
     };
   }
 

@@ -80,6 +80,16 @@ async function dismissBlockingOverlays({
     dismissed,
     ...(probe.unknownOverlay ? { unknownOverlay: probe.unknownOverlay } : {})
   });
+  const buildFailure = (reason, probe = {}) => {
+    const overlayDiagnostic = probe.overlayDiagnostic || probe.target?.overlayDiagnostic || null;
+    return {
+      ok: false,
+      reason,
+      dismissedCount: dismissed.length,
+      dismissed,
+      ...(overlayDiagnostic ? { overlayDiagnostic } : {})
+    };
+  };
   const maxAttempts = Math.max(1, Math.floor(Number(maxDismissAttempts) || 4));
   let previousTargetKey = null;
 
@@ -104,7 +114,7 @@ async function dismissBlockingOverlays({
     // clicking a blocked coordinate: surface uncertainty so the source loop
     // can stop safely instead of producing a bot-like click storm.
     if (previousTargetKey && target.key === previousTargetKey) {
-      throw new Error('boss_dismiss_blocking_overlay_unverified');
+      return buildFailure('boss_dismiss_blocking_overlay_unverified', target);
     }
 
     await humanMouseMoveImpl({
@@ -163,7 +173,7 @@ async function dismissBlockingOverlays({
     throw new Error(verification?.reason || 'boss_dismiss_blocking_overlays_failed');
   }
   if (verification.target) {
-    throw new Error('boss_dismiss_blocking_overlay_unverified');
+    return buildFailure('boss_dismiss_blocking_overlay_unverified', verification);
   }
 
   return buildResult(verification);
@@ -500,7 +510,7 @@ function buildDismissBlockingOverlaysExpression() {
       };
       const hasRiskOrBusinessText = (text) => /安全验证|滑动验证|请完成验证|验证码|登录|扫码|账号异常|对方想发送附件简历|是否同意|同意接收|授权|确认发送|实名认证|申诉|配额|额度|打招呼|牛人权益|账号权益|权益不足|购买|充值|开通|会员/i.test(text || '');
       const hasSafeDismissText = (text) => /BOSS直聘\\s*(Mac|Windows)?\\s*客户端|客户端下载|下载客户端|Mac客户端|Windows客户端|立即下载/i.test(text || '');
-      const targetOf = (button, overlay, method) => {
+      const targetOf = (button, overlay, method, overlayDiagnostic = null) => {
         const buttonRect = button.getBoundingClientRect();
         const overlayRect = overlay.getBoundingClientRect();
         return {
@@ -518,7 +528,8 @@ function buildDismissBlockingOverlaysExpression() {
           y: buttonRect.y + buttonRect.height / 2,
           method,
           button: describe(button),
-          overlay: describe(overlay)
+          overlay: describe(overlay),
+          ...(overlayDiagnostic ? { overlayDiagnostic } : {})
         };
       };
 
@@ -632,7 +643,9 @@ function buildDismissBlockingOverlaysExpression() {
           || Boolean(overlay.querySelector?.('.hunter-recall-user-dialog'));
         const safeToDismiss = hasSafeDismissText(overlayText) || isHunterRecallMarketing;
         if (safeToDismiss && closeCandidates[0]) {
-          safeTargets.push(targetOf(closeCandidates[0], overlay, 'safe-dialog-close'));
+          const overlayDiagnostic = buildUnknownOverlayDiagnostic(overlay, closeCandidates);
+          overlayDiagnostic.reason = 'recognized_dialog_target';
+          safeTargets.push(targetOf(closeCandidates[0], overlay, 'safe-dialog-close', overlayDiagnostic));
           continue;
         }
 
