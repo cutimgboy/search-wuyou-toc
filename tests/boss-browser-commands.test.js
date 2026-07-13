@@ -4231,7 +4231,9 @@ function runBlockingOverlayProbe({
   closeButtonClassName = 'boss-popup__close',
   nestedHunter = false,
   imageSrc = '',
-  inputValue = ''
+  inputValue = '',
+  includeCloseButton = true,
+  additionalUnknownOverlay = false
 }) {
   const rect = (x, y, width, height) => ({
     x, y, width, height,
@@ -4244,7 +4246,7 @@ function runBlockingOverlayProbe({
   const matches = (node, selector) => {
     const value = selector.trim();
     if (!value || value.includes(' ')) return false;
-    if (value === 'button' || value === 'a' || value === 'img' || value === 'input') {
+    if (['button', 'a', 'img', 'input', 'i', 'span', 'svg'].includes(value)) {
       return node.tagName.toLowerCase() === value;
     }
     if (value.startsWith('.')) {
@@ -4271,7 +4273,11 @@ function runBlockingOverlayProbe({
       value,
       children: [],
       parentElement: null,
-      getAttribute: (name) => attrs[name] || '',
+      getAttribute: (name) => {
+        if (name === 'id') return id;
+        if (name === 'class') return className;
+        return attrs[name] || '';
+      },
       getBoundingClientRect: () => bounds,
       matches: (selector) => matchesAny(node, selector),
       closest(selector) {
@@ -4314,11 +4320,13 @@ function runBlockingOverlayProbe({
   const content = nestedHunter
     ? append(overlay, createNode({ className: 'hunter-recall-user-dialog', bounds: rect(500, 100, 520, 600) }))
     : overlay;
-  const closeButton = append(content, createNode({
-    tagName: 'I',
-    className: closeButtonClassName,
-    bounds: rect(990, 120, 24, 24)
-  }));
+  const closeButton = includeCloseButton
+    ? append(content, createNode({
+      tagName: 'I',
+      className: closeButtonClassName,
+      bounds: rect(990, 120, 24, 24)
+    }))
+    : null;
   if (imageSrc) {
     append(content, createNode({
       tagName: 'IMG',
@@ -4335,12 +4343,29 @@ function runBlockingOverlayProbe({
     }));
   }
 
+  const roots = [overlay];
+  if (additionalUnknownOverlay) {
+    const unknownRoot = createNode({
+      id: 'new-campaign-root',
+      className: 'campaign-sheet',
+      text: '新品活动',
+      bounds: rect(320, 80, 720, 620)
+    });
+    append(unknownRoot, createNode({
+      tagName: 'I',
+      className: 'campaign-dismiss',
+      text: '×',
+      bounds: rect(1000, 100, 24, 24)
+    }));
+    roots.push(unknownRoot);
+  }
+
   const allNodes = [];
   const collect = (node) => {
     allNodes.push(node);
     node.children.forEach(collect);
   };
-  collect(overlay);
+  roots.forEach(collect);
   const document = {
     querySelectorAll(selector) {
       if (selector.includes('.c-menu-bottom-ad')) return [];
@@ -4355,8 +4380,8 @@ function runBlockingOverlayProbe({
       display: 'block',
       visibility: 'visible',
       opacity: '1',
-      position: node === overlay ? 'fixed' : 'static',
-      zIndex: node === overlay ? '2000' : 'auto'
+      position: roots.includes(node) ? 'fixed' : 'static',
+      zIndex: roots.includes(node) ? '2000' : 'auto'
     })
   };
   const expression = buildDismissBlockingOverlaysExpression();
@@ -4389,7 +4414,8 @@ test('dismissBlockingOverlays expression recognizes the nested image-only BOSS �
 test('dismissBlockingOverlays expression records a sanitized DOM fingerprint for an unknown dialog', () => {
   const { result } = runBlockingOverlayProbe({
     overlayText: '新品活动 联系 13800138000 user@example.com',
-    overlayId: 'boss-dynamic-dialog-13800138000',
+    overlayId: 'candidate-ZhangSan',
+    overlayClassName: 'dialog-wrap active 张三 phone-138-0013-8000',
     closeButtonClassName: 'icon-close',
     imageSrc: 'https://img.bosszhipin.com/static/promo.png?token=secret',
     inputValue: 'private-input-value'
@@ -4398,12 +4424,46 @@ test('dismissBlockingOverlays expression records a sanitized DOM fingerprint for
   assert.equal(result.ok, true);
   assert.equal(result.target, null);
   assert.equal(result.unknownOverlay.reason, 'unrecognized_visible_dialog');
-  assert.equal(result.unknownOverlay.root.id, 'boss-dynamic-dialog-[number]');
+  assert.ok(result.unknownOverlay.root.id, 'redacted id keeps a stable structural fingerprint');
   assert.match(result.unknownOverlay.root.className, /dialog-wrap/);
   assert.match(result.unknownOverlay.closeCandidates[0].className, /icon-close/);
   assert.equal(result.unknownOverlay.images[0].src, 'https://img.bosszhipin.com/static/promo.png');
   const serialized = JSON.stringify(result.unknownOverlay);
-  assert.doesNotMatch(serialized, /13800138000|user@example\.com|token=secret|private-input-value/);
+  assert.doesNotMatch(serialized, /13800138000|138-0013-8000|user@example\.com|token=secret|private-input-value|ZhangSan|张三/);
+});
+
+test('dismissBlockingOverlays expression reports a recognized safe dialog when its close control is missing', () => {
+  const { result } = runBlockingOverlayProbe({
+    overlayText: '立即下载',
+    includeCloseButton: false
+  });
+
+  assert.equal(result.target, null);
+  assert.equal(result.unknownOverlay.reason, 'recognized_dialog_close_not_found');
+});
+
+test('dismissBlockingOverlays expression discovers an unknown fixed dialog with a new wrapper', () => {
+  const { result } = runBlockingOverlayProbe({
+    overlayText: '新品活动',
+    overlayId: 'campaign-root',
+    overlayClassName: 'campaign-sheet',
+    closeButtonClassName: 'campaign-dismiss'
+  });
+
+  assert.equal(result.target, null);
+  assert.equal(result.unknownOverlay.reason, 'unrecognized_visible_dialog');
+  assert.ok(result.unknownOverlay.root.id);
+  assert.equal(result.unknownOverlay.closeCandidates.length, 1);
+});
+
+test('dismissBlockingOverlays expression reports unknown overlays before returning any safe click target', () => {
+  const { result } = runBlockingOverlayProbe({
+    overlayText: '立即下载',
+    additionalUnknownOverlay: true
+  });
+
+  assert.equal(result.target, null, 'unknown blocker must prevent a click on another safe dialog');
+  assert.equal(result.unknownOverlay.reason, 'unrecognized_visible_dialog');
 });
 
 test('dismissBlockingOverlays expression protects login safety and consent dialogs', () => {

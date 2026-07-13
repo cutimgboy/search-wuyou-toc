@@ -29,7 +29,9 @@ The command only clicks explicitly whitelisted non-business overlays. When it se
 }
 ```
 
-The fingerprint contains bounded tag/id/class/role geometry, generic text markers, close-control candidates, and image URLs without query strings. It never includes `innerHTML`, form values, or raw visible text. The sourcing loop records it as `boss_overlay_unrecognized` and soft-stops before further browser actions.
+The fingerprint contains bounded tag/id/class/role geometry, generic text markers, close-control candidates, and image URLs without query strings. Non-structural attribute values are stored only as stable hashes. It never includes `innerHTML`, form values, raw visible text, phone numbers, or candidate names. The sourcing loop records it as `boss_overlay_unrecognized` and soft-stops before further browser actions.
+
+Detection combines known dialog roots with visible top-right close-control geometry, so a new fixed-position wrapper can still be reported. The probe scans all visible candidates before returning a click target; any unknown dialog wins over simultaneously visible whitelisted overlays.
 
 Known login, safety-verification, consent, quota, and other business dialogs are excluded from this unknown-overlay contract and remain owned by their dedicated probes.
 

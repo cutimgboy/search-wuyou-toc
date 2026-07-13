@@ -74,6 +74,12 @@ async function dismissBlockingOverlays({
   settleDelayImpl = randomDelay
 } = {}) {
   const dismissed = [];
+  const buildResult = (probe = {}) => ({
+    ok: true,
+    dismissedCount: dismissed.length,
+    dismissed,
+    ...(probe.unknownOverlay ? { unknownOverlay: probe.unknownOverlay } : {})
+  });
   const maxAttempts = Math.max(1, Math.floor(Number(maxDismissAttempts) || 4));
   let previousTargetKey = null;
 
@@ -91,12 +97,7 @@ async function dismissBlockingOverlays({
 
     const target = result.target || null;
     if (!target) {
-      return {
-        ok: true,
-        dismissedCount: dismissed.length,
-        dismissed,
-        ...(result.unknownOverlay ? { unknownOverlay: result.unknownOverlay } : {})
-      };
+      return buildResult(result);
     }
 
     // The previous real click did not remove the same overlay. Do not keep
@@ -129,12 +130,7 @@ async function dismissBlockingOverlays({
     }
     const confirmedTarget = recheck.target || null;
     if (!confirmedTarget) {
-      return {
-        ok: true,
-        dismissedCount: dismissed.length,
-        dismissed,
-        ...(recheck.unknownOverlay ? { unknownOverlay: recheck.unknownOverlay } : {})
-      };
+      return buildResult(recheck);
     }
     if (confirmedTarget.key !== target.key) {
       continue;
@@ -170,12 +166,7 @@ async function dismissBlockingOverlays({
     throw new Error('boss_dismiss_blocking_overlay_unverified');
   }
 
-  return {
-    ok: true,
-    dismissedCount: dismissed.length,
-    dismissed,
-    ...(verification.unknownOverlay ? { unknownOverlay: verification.unknownOverlay } : {})
-  };
+  return buildResult(verification);
 }
 
 async function getUrl({ cdpClient, targetId, urlPrefix } = {}) {
@@ -402,9 +393,52 @@ function buildDismissBlockingOverlaysExpression() {
         text: textOf(el).slice(0, 160),
         rect: rectOf(el)
       });
-      const sanitizeIdentifier = (value) => String(value || '')
-        .replace(/\\d{6,}/g, '[number]')
-        .slice(0, 160);
+      const diagnosticHash = (value) => {
+        const text = String(value || '');
+        let hash = 2166136261;
+        for (let index = 0; index < text.length; index += 1) {
+          hash = Math.imul(hash ^ text.charCodeAt(index), 16777619);
+        }
+        return (hash >>> 0).toString(36);
+      };
+      const redactSensitiveDiagnosticText = (value) => String(value || '')
+        .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi, '[email]')
+        .replace(/(?:\\+?86[\\s-]?)?1[3-9](?:[\\s-]?\\d){9}/g, '[phone]')
+        .replace(/[\\u3400-\\u9fff]{2,}/g, '[text]')
+        .replace(/\\d{6,}/g, '[number]');
+      const diagnosticStructuralParts = new Set([
+        'boss', 'iboss', 'dialog', 'dynamic', 'modal', 'popup', 'overlay', 'mask', 'layer',
+        'wrap', 'wrapper', 'container', 'content', 'close', 'dismiss', 'cancel', 'button',
+        'btn', 'icon', 'campaign', 'marketing', 'promo', 'guide', 'notice', 'ad', 'active',
+        'hunter', 'recall', 'sheet', 'root', 'hollow', 'current', 'new'
+      ]);
+      const isStructuralToken = (token) => {
+        const parts = String(token || '').split(/[^a-zA-Z0-9]+/).filter(Boolean);
+        return parts.length > 0 && parts.every((part) => {
+          const lower = part.toLowerCase();
+          return diagnosticStructuralParts.has(lower)
+            || /^(dialog|modal|popup|layer|wrap|icon|btn)\\d+$/.test(lower);
+        });
+      };
+      const sanitizeDiagnosticAttribute = (value, kind) => {
+        const raw = String(value || '').trim();
+        if (!raw) return '';
+        if (kind === 'role') {
+          return /^(dialog|alertdialog|button|presentation|none)$/i.test(raw)
+            ? raw.toLowerCase()
+            : '[hash:' + diagnosticHash(raw) + ']';
+        }
+        if (kind === 'class') {
+          return raw.split(/\\s+/).slice(0, 16).map((token) => (
+            isStructuralToken(token)
+              ? redactSensitiveDiagnosticText(token)
+              : '[hash:' + diagnosticHash(token) + ']'
+          )).join(' ').slice(0, 240);
+        }
+        return isStructuralToken(raw)
+          ? redactSensitiveDiagnosticText(raw).slice(0, 160)
+          : '[hash:' + diagnosticHash(raw) + ']';
+      };
       const diagnosticTextMarkers = [
         '关闭', '取消', '稍后', '知道了', '确认', '提示', '免费', '申请', '下载',
         '登录', '验证', '授权', '配额', '权益', '购买', '充值', '开通'
@@ -412,9 +446,9 @@ function buildDismissBlockingOverlaysExpression() {
       const textMarkersOf = (text) => diagnosticTextMarkers.filter((marker) => String(text || '').includes(marker));
       const diagnosticNode = (el) => ({
         tagName: String(el?.tagName || '').toLowerCase(),
-        id: sanitizeIdentifier(el?.id || ''),
-        className: sanitizeIdentifier(el?.className || ''),
-        role: sanitizeIdentifier(el?.getAttribute?.('role') || ''),
+        id: sanitizeDiagnosticAttribute(el?.id || '', 'id'),
+        className: sanitizeDiagnosticAttribute(el?.className || '', 'class'),
+        role: sanitizeDiagnosticAttribute(el?.getAttribute?.('role') || '', 'role'),
         rect: rectOf(el)
       });
       const diagnosticTree = (root) => {
@@ -488,22 +522,20 @@ function buildDismissBlockingOverlaysExpression() {
         };
       };
 
-      // Full-screen dialogs have priority over the independent sidebar ad: one
-      // verified click should unblock the core workflow as soon as possible.
-      // Keep the normalized outer dialog and inspect its descendants: BOSS
-      // image-only campaigns put the marketing signature on an inner wrapper.
+      // Full-screen dialogs have priority over the independent sidebar ad. Scan
+      // every candidate before returning a click target so an unknown blocker
+      // always wins over a simultaneously visible whitelisted campaign.
       const overlayRootSelector = [
         '.dialog-wrap',
+        '.dialog-container',
+        '.modal',
+        '.modal-wrap',
         '[role="dialog"]',
         '[aria-modal="true"]',
         '[id^="boss-dynamic-dialog"]',
         '.boss-popup__wrapper.boss-dialog__wrapper',
         '.boss-layer__wrapper'
       ].join(',');
-      const overlays = Array.from(document.querySelectorAll([
-        overlayRootSelector,
-        '.hunter-recall-user-dialog'
-      ].join(',')));
       const closeSelector = [
         '.boss-popup__close',
         '.boss-dialog__close',
@@ -512,30 +544,87 @@ function buildDismissBlockingOverlaysExpression() {
         '.iboss-close',
         '.iboss-close-hollow',
         '.recall-close',
+        '[class*="close"]',
+        '[class*="dismiss"]',
+        '[class*="cancel"]',
+        '[data-action*="close"]',
         '[aria-label*="关闭"]',
         '[title*="关闭"]',
+        '[role="button"]',
         'button',
-        'a'
+        'a',
+        'i',
+        'span',
+        'svg'
       ].join(',');
+      const isCloseCandidate = (el) => {
+        if (!visible(el)) return false;
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 96 || rect.height > 96) return false;
+        const compactText = textOf(el).replace(/\\s+/g, '');
+        const meta = [
+          el.className || '',
+          el.id || '',
+          el.getAttribute?.('aria-label') || '',
+          el.getAttribute?.('title') || '',
+          el.getAttribute?.('data-action') || ''
+        ].join(' ');
+        return /关闭|取消|我知道|知道了|稍后|暂不|跳过|close|dismiss|cancel|icon-close|iboss-close|boss-popup__close/i.test(meta + ' ' + compactText)
+          || /^[×✕✖xX]$/.test(compactText);
+      };
       const closeCandidatesOf = (overlay) => Array.from(overlay.querySelectorAll?.(closeSelector) || [])
-        .filter((el) => {
-          if (!visible(el)) return false;
-          const t = [textOf(el), el.className || '', el.id || '', el.getAttribute?.('aria-label') || '', el.getAttribute?.('title') || ''].join(' ');
-          return /关闭|取消|我知道|知道了|稍后|暂不|跳过|close|cancel|icon-close|iboss-close|boss-popup__close/i.test(t);
-        });
+        .filter(isCloseCandidate);
+      const inferOverlayRootFromClose = (button) => {
+        const buttonRect = button.getBoundingClientRect();
+        let current = button.parentElement;
+        for (let depth = 0; current && depth < 10; depth += 1, current = current.parentElement) {
+          if (!visible(current)) continue;
+          const rect = current.getBoundingClientRect();
+          const style = window.getComputedStyle(current);
+          const semantic = /dialog|modal|popup|overlay|mask|layer|campaign|marketing|promo|guide|notice/i.test([
+            current.id || '',
+            current.className || '',
+            current.getAttribute?.('role') || ''
+          ].join(' '));
+          const positioned = /fixed|absolute|sticky/i.test(style.position || '');
+          const largeEnough = rect.width * rect.height >= Math.max(24_000, vw * vh * 0.025);
+          const nearTopRight = buttonRect.x + buttonRect.width / 2 >= rect.x + rect.width * 0.58
+            && buttonRect.y + buttonRect.height / 2 <= rect.y + rect.height * 0.35;
+          if (largeEnough && nearTopRight && (semantic || positioned)) return current;
+        }
+        return null;
+      };
 
+      const rawOverlays = Array.from(document.querySelectorAll([
+        overlayRootSelector,
+        '.hunter-recall-user-dialog'
+      ].join(',')));
+      const globalCloseCandidates = Array.from(document.querySelectorAll(closeSelector))
+        .filter(isCloseCandidate)
+        .filter((button) => !button.closest?.('.c-menu-bottom-ad, .ad-banner-content'));
+      const overlayEntries = [];
       const seen = new Set();
-      let unknownOverlay = null;
-      for (const rawOverlay of overlays) {
+      const addOverlay = (rawOverlay) => {
+        if (!rawOverlay) return;
         const overlay = rawOverlay.closest?.(overlayRootSelector) || rawOverlay;
-        if (seen.has(overlay)) continue;
+        if (seen.has(overlay) || !visible(overlay)) return;
         seen.add(overlay);
-        if (!visible(overlay)) continue;
+        overlayEntries.push({ overlay, rawOverlay });
+      };
+      rawOverlays.forEach(addOverlay);
+      globalCloseCandidates.map(inferOverlayRootFromClose).forEach(addOverlay);
 
+      const safeTargets = [];
+      let unknownOverlay = null;
+      let protectedOverlaySeen = false;
+      for (const { overlay, rawOverlay } of overlayEntries) {
         const overlayText = textOf(overlay);
         // Known business/risk surfaces remain untouched and are handled by
         // their dedicated auth/quota/consent probes instead of this cleaner.
-        if (hasRiskOrBusinessText(overlayText)) continue;
+        if (hasRiskOrBusinessText(overlayText)) {
+          protectedOverlaySeen = true;
+          continue;
+        }
 
         const closeCandidates = closeCandidatesOf(overlay);
         const isHunterRecallMarketing = [overlay, rawOverlay]
@@ -543,10 +632,8 @@ function buildDismissBlockingOverlaysExpression() {
           || Boolean(overlay.querySelector?.('.hunter-recall-user-dialog'));
         const safeToDismiss = hasSafeDismissText(overlayText) || isHunterRecallMarketing;
         if (safeToDismiss && closeCandidates[0]) {
-          return JSON.stringify({
-            ok: true,
-            target: targetOf(closeCandidates[0], overlay, 'safe-dialog-close')
-          });
+          safeTargets.push(targetOf(closeCandidates[0], overlay, 'safe-dialog-close'));
+          continue;
         }
 
         if (!unknownOverlay) {
@@ -557,6 +644,12 @@ function buildDismissBlockingOverlaysExpression() {
 
       if (unknownOverlay) {
         return JSON.stringify({ ok: true, target: null, unknownOverlay });
+      }
+      if (protectedOverlaySeen) {
+        return JSON.stringify({ ok: true, target: null });
+      }
+      if (safeTargets[0]) {
+        return JSON.stringify({ ok: true, target: safeTargets[0] });
       }
 
       // Bottom-left/sidebar promotional ad. This is independent from modal

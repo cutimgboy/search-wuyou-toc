@@ -790,7 +790,14 @@ async function runCommand({ options, config, cdpClient, sessionStore, nativeAuto
       targetId: session.targetId,
       urlPrefix: config.bossCdpTargetUrlPrefix
     });
-    return { ok: true, ...result };
+    // Keep the CLI contract explicit: unknown overlays carry only the bounded,
+    // sanitized DOM fingerprint produced by boss-commands-core.
+    return {
+      ok: true,
+      dismissedCount: Number(result?.dismissedCount || 0),
+      dismissed: Array.isArray(result?.dismissed) ? result.dismissed : [],
+      ...(result?.unknownOverlay ? { unknownOverlay: result.unknownOverlay } : {})
+    };
   }
 
   if (options.command === 'recommend-list') {
