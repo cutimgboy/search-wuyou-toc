@@ -488,6 +488,55 @@ test('SourceLoopService closes a refresh overlay discovered after card clicks fa
   )));
 });
 
+test('SourceLoopService records an unknown overlay DOM fingerprint and soft-stops before browser actions', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-overlay-unknown', name: '不应点击候选人' }])
+  });
+  const unknownOverlay = {
+    reason: 'unrecognized_visible_dialog',
+    root: {
+      tagName: 'div',
+      id: 'boss-dynamic-dialog-new',
+      className: 'dialog-wrap active',
+      rect: { x: 0, y: 0, width: 1512, height: 784 },
+      textLength: 18,
+      textMarkers: ['免费', '申请']
+    },
+    tree: { tagName: 'div', className: 'dialog-wrap active', children: [] },
+    closeCandidates: [{ tagName: 'i', className: 'new-close-icon' }],
+    images: [{ src: 'https://img.bosszhipin.com/static/new-promo.png' }]
+  };
+  bossCliRunner.dismissBlockingOverlays = async (opts) => {
+    bossCliRunner.calls.push({ command: 'dismissBlockingOverlays', ...opts });
+    return { ok: true, dismissedCount: 0, dismissed: [], unknownOverlay };
+  };
+  const agentService = createMockAgentService();
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]),
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0
+  });
+
+  const result = await service.run({
+    runId: 995,
+    jobKey: '测试岗位_unknown_overlay',
+    bossAccountId: 6
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'source_popup_close_uncertain');
+  assert.equal(result.stats.suspiciousReason, 'boss_blocking_overlay_unknown');
+  assert.equal(bossCliRunner.calls.filter((call) => call.command === 'clickAtCoords').length, 0);
+  assert.equal(agentService.stops.length, 1);
+  const event = agentService.events.find((item) => item.eventType === 'boss_overlay_unrecognized');
+  assert.ok(event, 'unknown overlay should be persisted as a run event');
+  assert.equal(event.payload.phase, 'after_bind');
+  assert.deepEqual(event.payload.unknownOverlay, unknownOverlay);
+});
+
 test('SourceLoopService soft-stops before candidate clicks when a blocking overlay cannot be verified closed', async () => {
   const bossCliRunner = createMockBossCliRunner({
     listResult: makeCandidateList([{ geekId: 'geek-overlay-stuck', name: '不应点击候选人' }])

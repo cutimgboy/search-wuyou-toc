@@ -94,7 +94,8 @@ async function dismissBlockingOverlays({
       return {
         ok: true,
         dismissedCount: dismissed.length,
-        dismissed
+        dismissed,
+        ...(result.unknownOverlay ? { unknownOverlay: result.unknownOverlay } : {})
       };
     }
 
@@ -131,7 +132,8 @@ async function dismissBlockingOverlays({
       return {
         ok: true,
         dismissedCount: dismissed.length,
-        dismissed
+        dismissed,
+        ...(recheck.unknownOverlay ? { unknownOverlay: recheck.unknownOverlay } : {})
       };
     }
     if (confirmedTarget.key !== target.key) {
@@ -171,7 +173,8 @@ async function dismissBlockingOverlays({
   return {
     ok: true,
     dismissedCount: dismissed.length,
-    dismissed
+    dismissed,
+    ...(verification.unknownOverlay ? { unknownOverlay: verification.unknownOverlay } : {})
   };
 }
 
@@ -399,6 +402,68 @@ function buildDismissBlockingOverlaysExpression() {
         text: textOf(el).slice(0, 160),
         rect: rectOf(el)
       });
+      const sanitizeIdentifier = (value) => String(value || '')
+        .replace(/\\d{6,}/g, '[number]')
+        .slice(0, 160);
+      const diagnosticTextMarkers = [
+        '关闭', '取消', '稍后', '知道了', '确认', '提示', '免费', '申请', '下载',
+        '登录', '验证', '授权', '配额', '权益', '购买', '充值', '开通'
+      ];
+      const textMarkersOf = (text) => diagnosticTextMarkers.filter((marker) => String(text || '').includes(marker));
+      const diagnosticNode = (el) => ({
+        tagName: String(el?.tagName || '').toLowerCase(),
+        id: sanitizeIdentifier(el?.id || ''),
+        className: sanitizeIdentifier(el?.className || ''),
+        role: sanitizeIdentifier(el?.getAttribute?.('role') || ''),
+        rect: rectOf(el)
+      });
+      const diagnosticTree = (root) => {
+        let remaining = 48;
+        const walk = (node, depth) => {
+          if (!node || remaining <= 0 || depth > 4) return null;
+          remaining -= 1;
+          const summary = diagnosticNode(node);
+          const children = [];
+          for (const child of Array.from(node.children || [])) {
+            const childSummary = walk(child, depth + 1);
+            if (childSummary) children.push(childSummary);
+            if (remaining <= 0) break;
+          }
+          return { ...summary, children };
+        };
+        return walk(root, 0);
+      };
+      const diagnosticImageUrl = (value) => {
+        const raw = String(value || '').trim();
+        if (!raw) return '';
+        if (/^(data:|blob:)/i.test(raw)) return '[inline-image]';
+        try {
+          const parsed = new URL(raw, window.location?.href || 'https://www.zhipin.com/');
+          return (parsed.origin + parsed.pathname).slice(0, 320);
+        } catch (_) {
+          return raw.split('?')[0].slice(0, 320);
+        }
+      };
+      const buildUnknownOverlayDiagnostic = (overlay, closeCandidates) => {
+        const style = window.getComputedStyle(overlay);
+        const overlayText = textOf(overlay);
+        return {
+          reason: 'unrecognized_visible_dialog',
+          root: {
+            ...diagnosticNode(overlay),
+            position: String(style.position || ''),
+            zIndex: String(style.zIndex || ''),
+            textLength: overlayText.length,
+            textMarkers: textMarkersOf(overlayText)
+          },
+          tree: diagnosticTree(overlay),
+          closeCandidates: closeCandidates.slice(0, 8).map(diagnosticNode),
+          images: Array.from(overlay.querySelectorAll?.('img') || []).slice(0, 8).map((image) => ({
+            ...diagnosticNode(image),
+            src: diagnosticImageUrl(image.getAttribute?.('src') || image.src || '')
+          }))
+        };
+      };
       const hasRiskOrBusinessText = (text) => /安全验证|滑动验证|请完成验证|验证码|登录|扫码|账号异常|对方想发送附件简历|是否同意|同意接收|授权|确认发送|实名认证|申诉|配额|额度|打招呼|牛人权益|账号权益|权益不足|购买|充值|开通|会员/i.test(text || '');
       const hasSafeDismissText = (text) => /BOSS直聘\\s*(Mac|Windows)?\\s*客户端|客户端下载|下载客户端|Mac客户端|Windows客户端|立即下载/i.test(text || '');
       const targetOf = (button, overlay, method) => {
@@ -425,46 +490,73 @@ function buildDismissBlockingOverlaysExpression() {
 
       // Full-screen dialogs have priority over the independent sidebar ad: one
       // verified click should unblock the core workflow as soon as possible.
-      const overlays = Array.from(document.querySelectorAll([
-        '.dialog-wrap.active',
+      // Keep the normalized outer dialog and inspect its descendants: BOSS
+      // image-only campaigns put the marketing signature on an inner wrapper.
+      const overlayRootSelector = [
+        '.dialog-wrap',
+        '[role="dialog"]',
+        '[aria-modal="true"]',
         '[id^="boss-dynamic-dialog"]',
         '.boss-popup__wrapper.boss-dialog__wrapper',
         '.boss-layer__wrapper'
+      ].join(',');
+      const overlays = Array.from(document.querySelectorAll([
+        overlayRootSelector,
+        '.hunter-recall-user-dialog'
       ].join(',')));
-
-      const seen = new Set();
-      for (const rawOverlay of overlays) {
-        const overlay = rawOverlay.closest('.dialog-wrap.active, [id^="boss-dynamic-dialog"]') || rawOverlay;
-        if (seen.has(overlay)) continue;
-        seen.add(overlay);
-        if (!visible(overlay)) continue;
-
-        const overlayText = textOf(overlay);
-        if (hasRiskOrBusinessText(overlayText)) continue;
-        if (!hasSafeDismissText(overlayText)) continue;
-
-        const closeButton = Array.from(overlay.querySelectorAll([
-          '.boss-popup__close',
-          '.boss-dialog__close',
-          '.boss-modal__close',
-          '.icon-close',
-          '.iboss-close',
-          '[aria-label*="关闭"]',
-          '[title*="关闭"]',
-          'button',
-          'a'
-        ].join(','))).find((el) => {
+      const closeSelector = [
+        '.boss-popup__close',
+        '.boss-dialog__close',
+        '.boss-modal__close',
+        '.icon-close',
+        '.iboss-close',
+        '.iboss-close-hollow',
+        '.recall-close',
+        '[aria-label*="关闭"]',
+        '[title*="关闭"]',
+        'button',
+        'a'
+      ].join(',');
+      const closeCandidatesOf = (overlay) => Array.from(overlay.querySelectorAll?.(closeSelector) || [])
+        .filter((el) => {
           if (!visible(el)) return false;
           const t = [textOf(el), el.className || '', el.id || '', el.getAttribute?.('aria-label') || '', el.getAttribute?.('title') || ''].join(' ');
           return /关闭|取消|我知道|知道了|稍后|暂不|跳过|close|cancel|icon-close|iboss-close|boss-popup__close/i.test(t);
         });
 
-        if (closeButton) {
+      const seen = new Set();
+      let unknownOverlay = null;
+      for (const rawOverlay of overlays) {
+        const overlay = rawOverlay.closest?.(overlayRootSelector) || rawOverlay;
+        if (seen.has(overlay)) continue;
+        seen.add(overlay);
+        if (!visible(overlay)) continue;
+
+        const overlayText = textOf(overlay);
+        // Known business/risk surfaces remain untouched and are handled by
+        // their dedicated auth/quota/consent probes instead of this cleaner.
+        if (hasRiskOrBusinessText(overlayText)) continue;
+
+        const closeCandidates = closeCandidatesOf(overlay);
+        const isHunterRecallMarketing = [overlay, rawOverlay]
+          .some((node) => /(^|\\s)hunter-recall-user-dialog(\\s|$)/.test(String(node?.className || '')))
+          || Boolean(overlay.querySelector?.('.hunter-recall-user-dialog'));
+        const safeToDismiss = hasSafeDismissText(overlayText) || isHunterRecallMarketing;
+        if (safeToDismiss && closeCandidates[0]) {
           return JSON.stringify({
             ok: true,
-            target: targetOf(closeButton, overlay, 'safe-dialog-close')
+            target: targetOf(closeCandidates[0], overlay, 'safe-dialog-close')
           });
         }
+
+        if (!unknownOverlay) {
+          unknownOverlay = buildUnknownOverlayDiagnostic(overlay, closeCandidates);
+          if (safeToDismiss) unknownOverlay.reason = 'recognized_dialog_close_not_found';
+        }
+      }
+
+      if (unknownOverlay) {
+        return JSON.stringify({ ok: true, target: null, unknownOverlay });
       }
 
       // Bottom-left/sidebar promotional ad. This is independent from modal

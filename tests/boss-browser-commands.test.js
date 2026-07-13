@@ -4168,6 +4168,33 @@ test('dismissBlockingOverlays does not click stale coordinates when the overlay 
   assert.equal(clickCount, 0, 'a vanished overlay must not leave a click aimed at the page underneath');
 });
 
+test('dismissBlockingOverlays returns an unknown overlay fingerprint without clicking', async () => {
+  const unknownOverlay = {
+    reason: 'unrecognized_visible_dialog',
+    root: { id: 'boss-dynamic-dialog-new', className: 'dialog-wrap active' }
+  };
+  let clickCount = 0;
+  const cdpClient = {
+    evaluate: async () => ({
+      type: 'string',
+      value: JSON.stringify({ ok: true, target: null, unknownOverlay })
+    }),
+    async dispatchMouseClick() { clickCount += 1; }
+  };
+
+  const result = await dismissBlockingOverlays({
+    cdpClient,
+    targetId: 'target-1',
+    humanMouseMoveImpl: async () => {},
+    settleDelayImpl: async () => {}
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.dismissedCount, 0);
+  assert.deepEqual(result.unknownOverlay, unknownOverlay);
+  assert.equal(clickCount, 0);
+});
+
 test('dismissBlockingOverlays fails closed when the same overlay remains after a real click', async () => {
   const target = {
     key: 'safe-dialog-close:boss-dynamic-dialog-stuck',
@@ -4197,7 +4224,15 @@ test('dismissBlockingOverlays fails closed when the same overlay remains after a
   );
 });
 
-function runBlockingOverlayProbe({ overlayText }) {
+function runBlockingOverlayProbe({
+  overlayText,
+  overlayId = 'boss-dynamic-dialog-current',
+  overlayClassName = 'dialog-wrap active',
+  closeButtonClassName = 'boss-popup__close',
+  nestedHunter = false,
+  imageSrc = '',
+  inputValue = ''
+}) {
   const rect = (x, y, width, height) => ({
     x, y, width, height,
     left: x,
@@ -4205,42 +4240,132 @@ function runBlockingOverlayProbe({ overlayText }) {
     right: x + width,
     bottom: y + height
   });
-  const closeButton = {
-    id: '',
-    className: 'boss-popup__close',
-    innerText: '',
-    textContent: '',
-    getAttribute: () => '',
-    getBoundingClientRect: () => rect(1100, 110, 24, 24)
+  const classNames = (node) => String(node.className || '').split(/\s+/).filter(Boolean);
+  const matches = (node, selector) => {
+    const value = selector.trim();
+    if (!value || value.includes(' ')) return false;
+    if (value === 'button' || value === 'a' || value === 'img' || value === 'input') {
+      return node.tagName.toLowerCase() === value;
+    }
+    if (value.startsWith('.')) {
+      return value.split('.').filter(Boolean).every((className) => classNames(node).includes(className));
+    }
+    const idPrefix = value.match(/^\[id\^="([^"]+)"\]$/);
+    if (idPrefix) return String(node.id || '').startsWith(idPrefix[1]);
+    const attrEquals = value.match(/^\[([^=]+)="([^"]+)"\]$/);
+    if (attrEquals) return node.getAttribute(attrEquals[1]) === attrEquals[2];
+    const attrContains = value.match(/^\[([^*]+)\*="([^"]+)"\]$/);
+    if (attrContains) return String(node.getAttribute(attrContains[1]) || '').includes(attrContains[2]);
+    return false;
   };
-  const overlay = {
-    id: 'boss-dynamic-dialog-current',
-    className: 'dialog-wrap active',
-    innerText: overlayText,
-    textContent: overlayText,
-    getAttribute: () => '',
-    getBoundingClientRect: () => rect(0, 0, 1512, 784),
-    closest: () => overlay,
-    querySelectorAll: () => [closeButton]
+  const matchesAny = (node, selector) => selector.split(',').some((part) => matches(node, part));
+  const createNode = ({
+    tagName = 'DIV', id = '', className = '', text = '', attrs = {}, bounds = rect(0, 0, 100, 100), value = ''
+  } = {}) => {
+    const node = {
+      tagName,
+      id,
+      className,
+      innerText: text,
+      textContent: text,
+      value,
+      children: [],
+      parentElement: null,
+      getAttribute: (name) => attrs[name] || '',
+      getBoundingClientRect: () => bounds,
+      matches: (selector) => matchesAny(node, selector),
+      closest(selector) {
+        let current = node;
+        while (current) {
+          if (matchesAny(current, selector)) return current;
+          current = current.parentElement;
+        }
+        return null;
+      },
+      querySelectorAll(selector) {
+        const found = [];
+        const visit = (current) => {
+          for (const child of current.children) {
+            if (matchesAny(child, selector)) found.push(child);
+            visit(child);
+          }
+        };
+        visit(node);
+        return found;
+      },
+      querySelector(selector) {
+        return node.querySelectorAll(selector)[0] || null;
+      }
+    };
+    return node;
   };
+  const append = (parent, child) => {
+    child.parentElement = parent;
+    parent.children.push(child);
+    return child;
+  };
+
+  const overlay = createNode({
+    id: overlayId,
+    className: nestedHunter ? 'dialog-wrap active' : overlayClassName,
+    text: overlayText,
+    bounds: rect(0, 0, 1512, 784)
+  });
+  const content = nestedHunter
+    ? append(overlay, createNode({ className: 'hunter-recall-user-dialog', bounds: rect(500, 100, 520, 600) }))
+    : overlay;
+  const closeButton = append(content, createNode({
+    tagName: 'I',
+    className: closeButtonClassName,
+    bounds: rect(990, 120, 24, 24)
+  }));
+  if (imageSrc) {
+    append(content, createNode({
+      tagName: 'IMG',
+      attrs: { src: imageSrc, alt: '营销活动图' },
+      bounds: rect(520, 140, 470, 520)
+    }));
+  }
+  if (inputValue) {
+    append(content, createNode({
+      tagName: 'INPUT',
+      attrs: { type: 'text' },
+      value: inputValue,
+      bounds: rect(600, 680, 200, 32)
+    }));
+  }
+
+  const allNodes = [];
+  const collect = (node) => {
+    allNodes.push(node);
+    node.children.forEach(collect);
+  };
+  collect(overlay);
   const document = {
     querySelectorAll(selector) {
       if (selector.includes('.c-menu-bottom-ad')) return [];
-      if (selector.includes('.dialog-wrap.active')) return [overlay];
-      return [];
+      return allNodes.filter((node) => matchesAny(node, selector));
     }
   };
   const window = {
     innerWidth: 1512,
     innerHeight: 784,
-    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' })
+    location: { href: 'https://www.zhipin.com/web/chat/recommend' },
+    getComputedStyle: (node) => ({
+      display: 'block',
+      visibility: 'visible',
+      opacity: '1',
+      position: node === overlay ? 'fixed' : 'static',
+      zIndex: node === overlay ? '2000' : 'auto'
+    })
   };
   const expression = buildDismissBlockingOverlaysExpression();
-  return JSON.parse(new Function('window', 'document', `return ${expression};`)(window, document));
+  const result = JSON.parse(new Function('window', 'document', `return ${expression};`)(window, document));
+  return { result, overlay, content, closeButton };
 }
 
 test('dismissBlockingOverlays expression recognizes the current BOSS client-download dialog shape', () => {
-  const result = runBlockingOverlayProbe({ overlayText: '立即下载' });
+  const { result } = runBlockingOverlayProbe({ overlayText: '立即下载' });
 
   assert.equal(result.ok, true);
   assert.equal(result.target.method, 'safe-dialog-close');
@@ -4248,10 +4373,44 @@ test('dismissBlockingOverlays expression recognizes the current BOSS client-down
   assert.equal(result.target.button.className, 'boss-popup__close');
 });
 
+test('dismissBlockingOverlays expression recognizes the nested image-only BOSS 直猎邦 Pro marketing dialog', () => {
+  const { result } = runBlockingOverlayProbe({
+    overlayText: '',
+    nestedHunter: true,
+    closeButtonClassName: 'iboss-close-hollow recall-close'
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.target.method, 'safe-dialog-close');
+  assert.equal(result.target.overlay.id, 'boss-dynamic-dialog-current');
+  assert.match(result.target.button.className, /recall-close/);
+});
+
+test('dismissBlockingOverlays expression records a sanitized DOM fingerprint for an unknown dialog', () => {
+  const { result } = runBlockingOverlayProbe({
+    overlayText: '新品活动 联系 13800138000 user@example.com',
+    overlayId: 'boss-dynamic-dialog-13800138000',
+    closeButtonClassName: 'icon-close',
+    imageSrc: 'https://img.bosszhipin.com/static/promo.png?token=secret',
+    inputValue: 'private-input-value'
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.target, null);
+  assert.equal(result.unknownOverlay.reason, 'unrecognized_visible_dialog');
+  assert.equal(result.unknownOverlay.root.id, 'boss-dynamic-dialog-[number]');
+  assert.match(result.unknownOverlay.root.className, /dialog-wrap/);
+  assert.match(result.unknownOverlay.closeCandidates[0].className, /icon-close/);
+  assert.equal(result.unknownOverlay.images[0].src, 'https://img.bosszhipin.com/static/promo.png');
+  const serialized = JSON.stringify(result.unknownOverlay);
+  assert.doesNotMatch(serialized, /13800138000|user@example\.com|token=secret|private-input-value/);
+});
+
 test('dismissBlockingOverlays expression protects login safety and consent dialogs', () => {
   const expression = buildDismissBlockingOverlaysExpression();
-  const protectedResult = runBlockingOverlayProbe({ overlayText: '安全验证 请完成验证 关闭' });
-  const genericDialogResult = runBlockingOverlayProbe({ overlayText: '提示 取消 关闭' });
+  const { result: protectedResult } = runBlockingOverlayProbe({ overlayText: '安全验证 请完成验证 关闭' });
+  const { result: genericDialogResult } = runBlockingOverlayProbe({ overlayText: '提示 取消 关闭' });
+  const { result: genericImageDialogResult } = runBlockingOverlayProbe({ overlayText: '' });
 
   assert.match(expression, /BOSS直聘\\s\*\(Mac\|Windows\)\?/);
   assert.match(expression, /立即下载/);
@@ -4262,7 +4421,11 @@ test('dismissBlockingOverlays expression protects login safety and consent dialo
   assert.match(expression, /权益不足/);
   assert.match(expression, /hasRiskOrBusinessText/);
   assert.equal(protectedResult.target, null, 'risk verification dialogs must never be auto-closed');
+  assert.equal(protectedResult.unknownOverlay, undefined, 'known protected dialogs are handled by dedicated probes');
   assert.equal(genericDialogResult.target, null, 'generic close/cancel copy is not sufficient to whitelist a business dialog');
+  assert.equal(genericDialogResult.unknownOverlay.reason, 'unrecognized_visible_dialog');
+  assert.equal(genericImageDialogResult.target, null, 'only the exact image-marketing wrapper is safe without text');
+  assert.equal(genericImageDialogResult.unknownOverlay.reason, 'unrecognized_visible_dialog');
 });
 
 // closeRecommendPopup 用一个 stateful 假 cdpClient：detail 状态由测试驱动，

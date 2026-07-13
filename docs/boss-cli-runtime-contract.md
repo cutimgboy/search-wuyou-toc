@@ -11,6 +11,28 @@ When an attachment entry is available, the command returns its origin in `source
 
 Both sources open the same attachment preview flow. Consumers must accept either value and must not assume that historical message cards are already mounted.
 
+## `dismiss-overlays`
+
+The command only clicks explicitly whitelisted non-business overlays. When it sees a visible dialog that is neither protected nor whitelisted, it does not click and returns a sanitized structural fingerprint:
+
+```json
+{
+  "ok": true,
+  "dismissedCount": 0,
+  "unknownOverlay": {
+    "reason": "unrecognized_visible_dialog",
+    "root": {},
+    "tree": {},
+    "closeCandidates": [],
+    "images": []
+  }
+}
+```
+
+The fingerprint contains bounded tag/id/class/role geometry, generic text markers, close-control candidates, and image URLs without query strings. It never includes `innerHTML`, form values, or raw visible text. The sourcing loop records it as `boss_overlay_unrecognized` and soft-stops before further browser actions.
+
+Known login, safety-verification, consent, quota, and other business dialogs are excluded from this unknown-overlay contract and remain owned by their dedicated probes.
+
 ## `recommend-close-popup`
 
 A close target is actionable only when it is connected to the current document, inside the viewport, and hit by `elementFromPoint` at its click coordinate.

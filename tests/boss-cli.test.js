@@ -1716,7 +1716,11 @@ test('dismiss-overlays closes whitelisted blocking overlays for the bound target
         dismissBlockingOverlays: async () => ({
           ok: true,
           dismissedCount: 1,
-          dismissed: [{ method: 'safe-dialog-close' }]
+          dismissed: [{ method: 'safe-dialog-close' }],
+          unknownOverlay: {
+            reason: 'unrecognized_visible_dialog',
+            root: { id: 'boss-dynamic-dialog-new', className: 'dialog-wrap active' }
+          }
         })
       }
     }
@@ -1727,6 +1731,8 @@ test('dismiss-overlays closes whitelisted blocking overlays for the bound target
   assert.equal(payload.ok, true);
   assert.equal(payload.dismissedCount, 1);
   assert.equal(payload.dismissed[0].method, 'safe-dialog-close');
+  assert.equal(payload.unknownOverlay.reason, 'unrecognized_visible_dialog');
+  assert.equal(payload.unknownOverlay.root.id, 'boss-dynamic-dialog-new');
 });
 
 test('recruit-data fetches BOSS recruit data via API', async () => {

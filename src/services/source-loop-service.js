@@ -38,6 +38,7 @@ const { computeCandidatePacing } = require('./risk-pacer');
 function normalizeAutomationUncertainReason(reason) {
   const text = String(reason || '').trim();
   if (/greet_result_pending/i.test(text)) return 'boss_recommend_greet_result_pending';
+  if (/blocking.*overlay.*unknown|unrecognized.*overlay/i.test(text)) return 'boss_blocking_overlay_unknown';
   if (/blocking.*overlay.*close.*unverified|dismiss.*blocking.*overlay.*unverified/i.test(text)) return 'boss_blocking_overlay_close_unverified';
   if (/blocking.*overlay.*close.*error|dismiss.*blocking.*overlay/i.test(text)) return 'boss_blocking_overlay_close_error';
   if (/popup.*close.*not[_-]?found|close.*not[_-]?found/i.test(text)) return 'boss_recommend_popup_close_not_found';
@@ -54,6 +55,7 @@ function isAutomationUncertainReason(reason) {
     || normalized === 'boss_recommend_popup_close_not_found'
     || normalized === 'boss_recommend_popup_close_unverified'
     || normalized === 'boss_recommend_popup_close_error'
+    || normalized === 'boss_blocking_overlay_unknown'
     || normalized === 'boss_blocking_overlay_close_unverified'
     || normalized === 'boss_blocking_overlay_close_error'
     || normalized === 'source_automation_uncertain';
@@ -67,6 +69,7 @@ const POPUP_CLOSE_UNCERTAIN_REASONS = new Set([
   'boss_recommend_popup_close_not_found',
   'boss_recommend_popup_close_unverified',
   'boss_recommend_popup_close_error',
+  'boss_blocking_overlay_unknown',
   'boss_blocking_overlay_close_unverified',
   'boss_blocking_overlay_close_error'
 ]);
@@ -3377,6 +3380,26 @@ class SourceLoopService {
     const sequence = ++this.overlayDismissEventSequence;
     try {
       const result = await runner.dismissBlockingOverlays({ runId });
+      const unknownOverlay = result?.unknownOverlay || null;
+      if (unknownOverlay) {
+        const reason = 'boss_blocking_overlay_unknown';
+        await this.#recordEvent(runId, {
+          eventId: `source-loop-overlay-unrecognized:${runId}:${phase}:${sequence}`,
+          eventType: 'boss_overlay_unrecognized',
+          stage: 'source_loop',
+          message: `unrecognized blocking BOSS overlay detected at ${phase}; stopping before browser actions`,
+          payload: { phase, reason, unknownOverlay }
+        });
+        return {
+          ok: false,
+          automationUncertain: true,
+          reason,
+          suspiciousReason: reason,
+          uncertainPhase: `overlay_guard_${phase}`,
+          diagnostic: { phase, unknownOverlay }
+        };
+      }
+
       const dismissedCount = Number(result?.dismissedCount || 0);
       if (dismissedCount > 0) {
         await this.#recordEvent(runId, {
