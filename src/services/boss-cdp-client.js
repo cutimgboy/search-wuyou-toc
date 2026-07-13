@@ -113,24 +113,33 @@ class BossCdpClient {
         await connection.send(JSON.stringify({ id: messageId, method, params }));
 
         while (true) {
-          const rawMessage = await Promise.race([
-            connection.waitForMessage(),
-            new Promise((_, reject) =>
-              setTimeout(() => reject(new Error('boss_cdp_command_timeout')), timeoutMs)
-            )
-          ]);
+          let timeoutHandle = null;
+          try {
+            const timeoutPromise = new Promise((_, reject) => {
+              timeoutHandle = setTimeout(
+                () => reject(new Error('boss_cdp_command_timeout')),
+                timeoutMs
+              );
+            });
+            const rawMessage = await Promise.race([
+              connection.waitForMessage(),
+              timeoutPromise
+            ]);
 
-          const message = JSON.parse(rawMessage);
+            const message = JSON.parse(rawMessage);
 
-          if (message.id !== messageId) {
-            continue;
+            if (message.id !== messageId) {
+              continue;
+            }
+
+            if (message.error) {
+              throw new Error(message.error.message || 'boss_cdp_evaluate_failed');
+            }
+
+            return message.result?.result ?? message.result ?? null;
+          } finally {
+            if (timeoutHandle) clearTimeout(timeoutHandle);
           }
-
-          if (message.error) {
-            throw new Error(message.error.message || 'boss_cdp_evaluate_failed');
-          }
-
-          return message.result?.result ?? message.result ?? null;
         }
       } catch (err) {
         lastError = err;

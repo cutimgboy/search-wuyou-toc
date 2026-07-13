@@ -202,6 +202,56 @@ test('BossCdpClient evaluate uses small monotonic message ids', async () => {
   assert.equal(sentMessages[1].id, 2);
 });
 
+test('BossCdpClient sendCommand clears command timeout after matching response', async () => {
+  const originalSetTimeout = global.setTimeout;
+  const originalClearTimeout = global.clearTimeout;
+  const timeoutHandle = { type: 'command-timeout' };
+  let clearedHandle = null;
+  let sentMessage = null;
+
+  global.setTimeout = (_callback, ms) => {
+    assert.equal(ms, 15000);
+    return timeoutHandle;
+  };
+  global.clearTimeout = (handle) => {
+    clearedHandle = handle;
+  };
+
+  try {
+    const client = new BossCdpClient({
+      requestImpl: async () => ({
+        ok: true,
+        json: async () => ([{
+          id: 'boss-1',
+          type: 'page',
+          url: 'https://www.zhipin.com/web/chat/recommend',
+          webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/boss-1'
+        }])
+      }),
+      connectImpl: async () => ({
+        async send(message) {
+          sentMessage = JSON.parse(message);
+        },
+        async waitForMessage() {
+          return JSON.stringify({ id: sentMessage.id, result: {} });
+        },
+        async close() {}
+      })
+    });
+
+    await client.sendCommand({
+      targetId: 'boss-1',
+      method: 'Runtime.evaluate',
+      params: { expression: 'document.title' }
+    });
+  } finally {
+    global.setTimeout = originalSetTimeout;
+    global.clearTimeout = originalClearTimeout;
+  }
+
+  assert.equal(clearedHandle, timeoutHandle);
+});
+
 test('BossCdpClient _sendRaw clears command timeout after matching response', async () => {
   const originalSetTimeout = global.setTimeout;
   const originalClearTimeout = global.clearTimeout;

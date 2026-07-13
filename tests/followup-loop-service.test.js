@@ -19,6 +19,10 @@ const {
 
 const immediateSleep = async () => {};
 
+function createFollowupLoopService(options) {
+  return new FollowupLoopService({ sleep: immediateSleep, ...options });
+}
+
 test('buildHumanizedInteractionDelay keeps zero-delay tests fast and adds non-uniform pauses in production ranges', () => {
   assert.equal(buildHumanizedInteractionDelay({ min: 0, max: 0, random: () => 0.5 }), 0);
 
@@ -404,7 +408,7 @@ test('FollowupLoopService dismisses safe overlays again after chat navigation', 
     return { ok: true, dismissedCount: 0, dismissed: [] };
   };
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([]),
@@ -461,7 +465,7 @@ test('FollowupLoopService closes a refresh overlay before clicking the next chat
     return originalClick(opts);
   };
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'test' }]),
@@ -492,7 +496,7 @@ test('FollowupLoopService stops before a chat click when overlay removal cannot 
     return { ok: true, dismissedCount: 0, dismissed: [] };
   };
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([]),
@@ -530,7 +534,7 @@ test('FollowupLoopService executes correct workflow: navigate, filter job, filte
   ]);
   const sleeps = [];
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0,
     sleep: async (ms) => { sleeps.push(ms); }
@@ -631,7 +635,7 @@ test('inbox_drain 跳过 per-job filter,按 encryptJobId 路由到正确 jobCont
   const llmEvaluator = createMockLlmEvaluator([
     { action: 'reply', replyText: '收到', reason: 'drain' }
   ]);
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -722,7 +726,7 @@ test('inbox_drain thread_not_open 时切回全部并按 uid 重开会话', async
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unit' }]),
@@ -797,7 +801,7 @@ test('inbox_drain uid_mismatch 时也按 uid 重开并还原未读筛选', async
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unit' }]),
@@ -889,7 +893,7 @@ async function runStuckInboxDrainThread({ runId, refreshResult }) {
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unit' }]),
@@ -987,7 +991,7 @@ test('inbox_drain 瞬态 uid_mismatch 后成功时不触发 recovery', async () 
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unit' }]),
@@ -1033,7 +1037,7 @@ test('inbox_drain 初始未读筛选区域未渲染时强刷页面并重试', as
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unit' }]),
@@ -1079,7 +1083,7 @@ test('inbox_drain 初始未读筛选重试后仍失败则停止本轮队列', as
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unit' }]),
@@ -1178,7 +1182,7 @@ test('inbox_drain recovery 后还原未读失败则停止本轮队列', async ()
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unit' }]),
@@ -1253,7 +1257,7 @@ test('inbox_drain 使用右侧聊天框职位 ID 兜底路由下架岗位', asyn
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unit' }]),
@@ -1318,7 +1322,7 @@ test('inbox_drain unknown jobs consume current slot and clear red dot', async ()
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unit' }]),
@@ -1379,7 +1383,7 @@ test('inbox_drain adds humanized action pauses around unread list and thread ope
     return { ok: true };
   };
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService: createMockAgentService(),
     llmEvaluator: createMockLlmEvaluator([]),
@@ -1441,7 +1445,7 @@ test('inbox_drain 把 fullThreadQueue 截断到 maxThreads —— followup 模�
   // drain 模式:queue 应被截断到 10
   const drainRunner = makeRunner();
   const drainAgent = createMockAgentService();
-  const drainService = new FollowupLoopService({
+  const drainService = createFollowupLoopService({
     bossCliRunner: drainRunner, agentService: drainAgent,
     llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0, threadDelayMax: 0
@@ -1488,7 +1492,7 @@ test('inbox_drain encryptJobId 不在 cache → 先保留 sighting, 仍点开清
   bossCliRunner.scrollChatListToUid = async () => ({ ok: true });
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator([]),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -1533,7 +1537,7 @@ test('inbox_drain 从 dataSources 过滤掉 unreadCount=0 的 thread', async () 
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator([]),
     threadDelayMin: 0, threadDelayMax: 0,
     sleep: immediateSleep
@@ -1560,7 +1564,7 @@ test('inbox_drain 不跑 rechat 阶段(唯一与 followup 的区别)', async () 
     visibleThreads: []  // 空,触发"无未读"分支
   });
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator([]),
     threadDelayMin: 0, threadDelayMax: 0,
     sleep: immediateSleep
@@ -1616,7 +1620,7 @@ test('FollowupLoopService passes job city context to LLM and forbids placeholder
     }
   };
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -1695,7 +1699,7 @@ test('FollowupLoopService B-layer recommend_filter mismatch → 点不合适 + m
     }
   };
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -1774,7 +1778,7 @@ test('FollowupLoopService B层 mismatch 但已建立会话(有 outbound)→ 短�
     recommendFilters: { gender: '女', ageMax: 35 }
   });
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -1842,7 +1846,7 @@ test('FollowupLoopService experience-only recommend_filter mismatch does not blo
   });
 
   const llmCalls = [];
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: {
@@ -1916,7 +1920,7 @@ test('FollowupLoopService recommend filters match grouped degree and graduation-
     }
   });
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([
@@ -1984,7 +1988,7 @@ test('FollowupLoopService stores resume detail, user portrait, and model decisio
     }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -2072,7 +2076,7 @@ test('FollowupLoopService merges existing metadata instead of overwriting it', a
     { action: 'skip', reason: 'not_now' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -2124,7 +2128,7 @@ test('FollowupLoopService does not overwrite stored profile metadata with source
     { action: 'skip', reason: 'done' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -2177,7 +2181,7 @@ test('FollowupLoopService does not write job city as candidate city when resume 
     { action: 'skip', reason: 'no_panel' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -2211,7 +2215,7 @@ test('FollowupLoopService returns directly to the previous recommend page after 
     { action: 'reply', replyText: '您好！欢迎了解岗位', reason: 'interested' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -2240,7 +2244,7 @@ test('FollowupLoopService parks on the generic recommend page when an active thr
       }
     }
   });
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService: createMockAgentService(),
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'done' }]),
@@ -2278,7 +2282,7 @@ test('FollowupLoopService falls back to a forced chat reset when recommend hando
     if (opts.url === originUrl) throw new Error('recommend_handoff_failed');
     return { ok: true, url: opts.url };
   };
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService: createMockAgentService(),
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'done' }]),
@@ -2331,7 +2335,7 @@ test('FollowupLoopService refreshes unread thread list each round when new repli
     { action: 'skip', reason: 'handled-b' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -2357,7 +2361,7 @@ test('FollowupLoopService navigates to chat page when not already there', async 
   });
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -2376,7 +2380,7 @@ test('FollowupLoopService checks the chat initial url without forcing a reload w
   });
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -2400,7 +2404,7 @@ test('FollowupLoopService downloads resume when attachment present in followup m
   });
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -2445,7 +2449,7 @@ test('FollowupLoopService downloads resume before all-collected last-message ski
   });
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -2506,7 +2510,7 @@ test('FollowupLoopService does not re-download an already downloaded resume duri
     return true;
   };
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -2575,7 +2579,7 @@ test('FollowupLoopService still pursues exchange_wechat after auto-downloading r
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -2624,7 +2628,7 @@ test('FollowupLoopService pursues exchange_wechat when phone is collected via po
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -2668,7 +2672,7 @@ test('FollowupLoopService skips when no candidate reply and no contact collected
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -2707,7 +2711,7 @@ test('FollowupLoopService skips post-resume exchange when contact already collec
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -2772,7 +2776,7 @@ test('FollowupLoopService passes plain uid to compute_use push when chat thread 
     }
   };
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator(),
@@ -2837,7 +2841,7 @@ test('FollowupLoopService records compute_use rejection response body for contac
     }
   };
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator(),
@@ -2879,7 +2883,7 @@ test('FollowupLoopService waits briefly after successful resume download before 
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator(),
@@ -2921,7 +2925,7 @@ test('FollowupLoopService closes resume detail page when download result is inco
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -2952,7 +2956,7 @@ test('FollowupLoopService closes resume detail page when download throws error',
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -2988,7 +2992,7 @@ test('FollowupLoopService requests resume when LLM decides and followup-decision
     { action: 'request_resume', reason: 'candidate willing' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -3029,7 +3033,7 @@ test('FollowupLoopService does not record reply or request resume when send is u
     { action: 'request_resume', replyText: '您好，方便发一份简历吗？', reason: 'candidate willing' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -3085,7 +3089,7 @@ test('FollowupLoopService stops before the next protocol action when third-party
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([
@@ -3136,7 +3140,7 @@ test('FollowupLoopService syncs repeated visible messages with distinct message 
     return { ok: true, duplicated: false, messageId: persistedMessages.length };
   };
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'sync only' }]),
@@ -3170,7 +3174,7 @@ test('FollowupLoopService does not count duplicated synced messages', async () =
   const agentService = createMockAgentService();
   agentService.recordMessage = async () => ({ ok: true, duplicated: true, messageId: null });
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'already synced' }]),
@@ -3209,7 +3213,7 @@ test('FollowupLoopService does not record resume request when confirm dialog nev
     { action: 'request_resume', reason: 'candidate willing' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -3248,7 +3252,7 @@ test('FollowupLoopService sends a warmup reply before requesting resume when but
     { action: 'request_resume', reason: 'candidate willing' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -3313,7 +3317,7 @@ test('FollowupLoopService sweeps after warmup reply even when resume request sta
     return { ok: true, present: false, buttonEnabled: false, buttonDisabled: false, fileName: '' };
   };
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService: createMockAgentService(),
     llmEvaluator: createMockLlmEvaluator([
@@ -3382,7 +3386,7 @@ test('FollowupLoopService downloads resume that appears immediately after resume
     { action: 'reply_with_actions', replyText: '我先看看你的简历哈', reason: 'candidate willing' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -3428,7 +3432,7 @@ test('FollowupLoopService only does a light post-request attachment probe when n
   };
 
   const sleeps = [];
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService: createMockAgentService(),
     llmEvaluator: createMockLlmEvaluator([
@@ -3488,7 +3492,7 @@ test('FollowupLoopService uses explicit resume attachment poll interval even whe
   };
 
   const sleeps = [];
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService: createMockAgentService(),
     llmEvaluator: createMockLlmEvaluator([
@@ -3552,7 +3556,7 @@ test('FollowupLoopService sweeps active thread before switching so read-by-open 
   };
 
   let sleepCount = 0;
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService: createMockAgentService(),
     llmEvaluator: createMockLlmEvaluator([
@@ -3623,7 +3627,7 @@ test('FollowupLoopService skips leave sweep when no protocol action or response-
     return { ok: true, present: false, buttonEnabled: false, buttonDisabled: false, fileName: '' };
   };
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService: createMockAgentService(),
     llmEvaluator: createMockLlmEvaluator([
@@ -3693,7 +3697,7 @@ test('FollowupLoopService leave-thread flush accepts contact consent and persist
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([
@@ -3774,7 +3778,7 @@ test('FollowupLoopService stops remaining protocol actions when post-request res
     { action: 'reply_with_actions', replyText: '我先看看你的简历哈', reason: 'candidate willing' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -3813,7 +3817,7 @@ test('FollowupLoopService skips threads where last message is from self', async 
   });
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -3828,7 +3832,7 @@ test('FollowupLoopService completes when no unread threads visible', async () =>
   const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
   const agentService = createMockAgentService();
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -3907,7 +3911,7 @@ test('FollowupLoopService mode=rechat enters rechat phase when unread list is em
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([
@@ -4005,7 +4009,7 @@ test('FollowupLoopService rechat leave-thread flush downloads resume after a sen
       : { ok: true, present: false, buttonEnabled: false, buttonDisabled: false, fileName: '' };
   };
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService: createMockAgentService(),
     llmEvaluator: createMockLlmEvaluator([
@@ -4041,7 +4045,7 @@ test('FollowupLoopService fails when browser bind fails', async () => {
   bossCliRunner.bindTarget = async () => { throw new Error('boss_target_not_found'); };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -4057,7 +4061,7 @@ test('FollowupLoopService fails when job filter fails', async () => {
   bossCliRunner.selectChatJobFilter = async () => { throw new Error('boss_chat_job_not_in_filter'); };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0, threadDelayMax: 0,
     sleep: immediateSleep
@@ -4083,7 +4087,7 @@ test('FollowupLoopService records message read failures and trips breaker', asyn
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator(),
@@ -4117,7 +4121,7 @@ test('FollowupLoopService trips breaker when clicked threads never expose thread
   });
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator(),
@@ -4159,7 +4163,7 @@ test('FollowupLoopService continues on LLM failure with error count', async () =
     }
   };
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -4190,7 +4194,7 @@ test('FollowupLoopService records checkpoint events per thread', async () => {
     { action: 'skip', reason: 'ack' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -4212,7 +4216,7 @@ test('FollowupLoopService in chat mode notes attachments but does not download',
   });
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -4244,7 +4248,7 @@ test('FollowupLoopService calls upsertCandidate for each processed thread', asyn
     { action: 'skip', reason: 'ack' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -4281,7 +4285,7 @@ test('FollowupLoopService falls back to findLatestCandidateByGeekId when upsert 
     { action: 'reply', replyText: '您好', reason: 'respond' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -4308,7 +4312,7 @@ test('FollowupLoopService accepts resume consent before checking attachment stat
   const agentService = createMockAgentService();
   const llmEvaluator = createMockLlmEvaluator([]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -4346,7 +4350,7 @@ test('FollowupLoopService skips consent when not pending', async () => {
     { action: 'skip', reason: 'ack' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -4449,7 +4453,7 @@ test('FollowupLoopService stops early when signal is aborted', async () => {
     return { ok: true, status: 'stopped' };
   };
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -4507,7 +4511,7 @@ test('FollowupLoopService treats job-candidate DB phone as collected and does no
 
   const agentService = createMockAgentService();
   agentService.storedCandidateContactsById[100] = { phone: '15086102961', wechat: '' };
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([
@@ -4555,7 +4559,7 @@ test('FollowupLoopService ignores person-level DB phone when current job has no 
 
   const agentService = createMockAgentService();
   agentService.storedContactsByGeekId['db-phone-other-job-0'] = { phone: '15086102961', wechat: '' };
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([
@@ -4597,7 +4601,7 @@ test('FollowupLoopService collects auto-exposed phone and skips exchange_phone c
   });
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([
@@ -4682,7 +4686,7 @@ test('FollowupLoopService re-probes late auto-exposed phone before age-filter un
     recommendFilters: { ageMin: 23 }
   });
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([
@@ -4729,7 +4733,7 @@ test('FollowupLoopService persists exchanged phone/wechat when visible in unread
     { action: 'skip', reason: 'already exchanged wechat' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -4789,7 +4793,7 @@ test('FollowupLoopService does not push Portal when collected contact action is 
     }
   };
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([
@@ -4838,7 +4842,7 @@ test('FollowupLoopService falls back to popover value read when message card sca
     { action: 'skip', reason: 'already exchanged phone' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -4889,7 +4893,7 @@ test('FollowupLoopService persists phone after accepting contact consent when st
   });
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'contact accepted' }]),
@@ -4943,7 +4947,7 @@ test('FollowupLoopService accepts candidate-initiated phone consent even when on
   });
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'phone accepted' }]),
@@ -5000,7 +5004,7 @@ test('FollowupLoopService skips candidate-initiated wechat consent when only req
   });
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'wechat not configured' }]),
@@ -5041,7 +5045,7 @@ test('FollowupLoopService records no-image skip after actual contact value colle
     }
   });
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'already collected' }]),
@@ -5098,7 +5102,7 @@ test('FollowupLoopService sends configured followup image once after contact col
     }
   };
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'already collected' }]),
@@ -5163,7 +5167,7 @@ test('FollowupLoopService 配了固定话术:拿到联系方式当轮发图+固�
   const llmEvaluator = {
     async chat() { llmCalls += 1; return JSON.stringify({ replyText: 'AI 动态回复', reason: 'x', noReplyNeeded: false }); }
   };
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -5222,7 +5226,7 @@ test('FollowupLoopService 图片失败但固定话术已发送时将 claim 置�
     jobName: '面点师傅', bossEncryptJobId: 'enc-job-1', city: '重庆', salary: '8-10K',
     sourcingCustomization: { followupActions: { search: { caption: captionText } } }
   });
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'unused' }]),
@@ -5263,7 +5267,7 @@ test('FollowupLoopService 发图触发条件:配置只勾「简历」时拿到�
     ...(await baseContext.call(agentService, jobKey)),
     sourcingCustomization: { followupImageSendTriggers: ['resume'] }
   });
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'already collected' }]),
@@ -5331,7 +5335,7 @@ test('FollowupLoopService records unknown_after_click when image click is unveri
     }
   };
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'already collected' }]),
@@ -5402,7 +5406,7 @@ test('FollowupLoopService retries (markFailed) a provably-unsent image instead o
     }
   };
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'already collected' }]),
@@ -5436,7 +5440,7 @@ test('FollowupLoopService skips configured image when terminal send row already 
     }
   });
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'skip', reason: 'already collected' }]),
@@ -5490,7 +5494,7 @@ test('FollowupLoopService skips re-sending exchange when contact already collect
     { action: 'reply', replyText: '稍后联系', reason: 'stay in touch' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -5521,7 +5525,7 @@ test('FollowupLoopService #failRun captures screenshot on browser_bind_failed an
   const agentService = createMockAgentService();
   const llmEvaluator = createMockLlmEvaluator();
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -5552,7 +5556,7 @@ test('FollowupLoopService #failRun preserves filterDetails alongside auto-captur
   const agentService = createMockAgentService();
   const llmEvaluator = createMockLlmEvaluator();
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0,
     sleep: immediateSleep
@@ -5619,7 +5623,7 @@ test('FollowupLoopService C 层命中（resumeKeywordFilters） → markCandidat
     }
   };
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -5676,7 +5680,7 @@ test('FollowupLoopService C/D 都未命中 → 现有 decideChatReply 仍走兜�
     { action: 'reply', replyText: '欢迎了解岗位', reason: 'good fit' }
   ]);
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -5744,7 +5748,7 @@ test('FollowupLoopService markCandidateUnfit 失败时不让 run 失败、仍标
     }
   };
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -5813,7 +5817,7 @@ test('FollowupLoopService rechat skips BOSS resume/contact buttons when candidat
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([
@@ -5920,7 +5924,7 @@ test('FollowupLoopService rechat does not hard-block experience-only recommend_f
     }
   });
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([
@@ -6042,7 +6046,7 @@ test('FollowupLoopService 复聊阶段 C 层命中 → markCandidateUnfit chat_d
     }
   };
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0,
     rechatActiveMinutesStart: 0, rechatActiveMinutesEnd: 1440,  // bypass active-hours gate
@@ -6114,7 +6118,7 @@ test('FollowupLoopService #executeResumeDownload C 层命中 → 先下载落库
 
   const llmEvaluator = createMockLlmEvaluator();
 
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -6176,7 +6180,7 @@ test('先存后判:C 层命中 unfit 后主流程立即 return,不再给刚点�
   });
   // LLM 想回复 —— 若主流程没在 unfit 后 return,就会真的把消息发出去
   const llmEvaluator = createMockLlmEvaluator([{ action: 'reply', replyText: '在吗,聊一下岗位?', reason: 'x' }]);
-  const service = new FollowupLoopService({ bossCliRunner, agentService, llmEvaluator, threadDelayMin: 0, threadDelayMax: 0 });
+  const service = createFollowupLoopService({ bossCliRunner, agentService, llmEvaluator, threadDelayMin: 0, threadDelayMax: 0 });
 
   const result = await service.run({ runId: 5006, jobKey: '面点师傅（B0038011）_rd_c' });
 
@@ -6217,7 +6221,7 @@ test('先存后判:附件 present 但下载按钮不可用(buttonEnabled=false)�
     jdText: '负责门店面点制作。', customRequirement: null, recommendFilters: null,
     resumeKeywordFilters: { exclude_resume_text_keywords: ['应届生'] }
   });
-  const service = new FollowupLoopService({ bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(), threadDelayMin: 0, threadDelayMax: 0 });
+  const service = createFollowupLoopService({ bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator(), threadDelayMin: 0, threadDelayMax: 0 });
 
   const result = await service.run({ runId: 5007, jobKey: '面点师傅（B0038011）_rd_c' });
 
@@ -6253,7 +6257,7 @@ test('inbox_drain unknown-job:collected 但号码藏在「查看电话」按钮�
   };
 
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator([]),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -6303,7 +6307,7 @@ test('先存后判:下载失败(不完整)时 C/D 仍照判 —— 硬伤候选�
   });
   const agentService = createMockAgentService();
   agentService.getJobAutomationContext = async () => cHitJobContext();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'reply', replyText: '在吗?', reason: 'x' }]),
     threadDelayMin: 0, threadDelayMax: 0
@@ -6331,7 +6335,7 @@ test('先存后判:附件已下载过(幂等命中)时 C/D 仍照判 —— 不�
   const agentService = createMockAgentService();
   agentService.hasDownloadedAttachment = async () => true; // 幂等命中
   agentService.getJobAutomationContext = async () => cHitJobContext();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'reply', replyText: '在吗?', reason: 'x' }]),
     threadDelayMin: 0, threadDelayMax: 0
@@ -6361,7 +6365,7 @@ test('先存后判:inspectAttachmentState 探测失败但已同意接收(attachm
     return { ok: true, present: false, buttonEnabled: false, fileName: '' };
   };
   const agentService = createMockAgentService();
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator([]),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -6392,7 +6396,7 @@ test('inbox_drain unknown-job:recordPersonContact 返回 person_not_found → �
   const agentService = createMockAgentService();
   // people 里没有这个 geek → 纯 UPDATE 影响 0 行 → person_not_found
   agentService.recordPersonContact = async () => ({ ok: false, reason: 'person_not_found' });
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator: createMockLlmEvaluator([]),
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -6438,7 +6442,7 @@ test('FollowupLoopService 回复规则注入 prompt,LLM 返回 noReplyNeeded 时
   });
 
   const llmCalls = [];
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: {
@@ -6503,7 +6507,7 @@ test('FollowupLoopService 回复规则本地兜底:信息齐全 + 候选人纯�
 
   // LLM 一旦被调用即视为兜底失效 —— 本地短路必须发生在 Step 10 之前
   const llmCalls = [];
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: {
@@ -6704,7 +6708,7 @@ function inboundFilterFixture({ messages, inboundFilters, recommendFilters = nul
       return JSON.stringify({ action: 'reply', replyText: '您好', reason: 'ok' });
     }
   };
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -6846,7 +6850,7 @@ test('FollowupLoopService 暑假工硬规则本地回绝:不进 AI、不索简�
       return JSON.stringify({ replyText: '咱们这个岗位暑假工也招的哈', reason: 'bad' });
     }
   };
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner, agentService, llmEvaluator,
     threadDelayMin: 0, threadDelayMax: 0
   });
@@ -6875,7 +6879,7 @@ test('FollowupLoopService parks away even with zero threads when a job filter wa
     bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
     return { ok: true, threads: [] };
   };
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService: createMockAgentService(),
     llmEvaluator: createMockLlmEvaluator([]),
@@ -6899,7 +6903,7 @@ test('inbox_drain 空跑(无未读)收尾原地免刷:既不导航也不 force r
     bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
     return { ok: true, threads: [] };
   };
-  const service = new FollowupLoopService({
+  const service = createFollowupLoopService({
     bossCliRunner,
     agentService: createMockAgentService(),
     llmEvaluator: createMockLlmEvaluator([]),

@@ -9,6 +9,8 @@ const { PlanService } = require('../src/services/plan-service');
 const { RuntimeStateService } = require('../src/services/runtime-state-service');
 const { TocAutomationService, buildInboxDrainMaps } = require('../src/services/toc-automation-service');
 
+const immediateSleep = async () => {};
+
 function drainResult(overrides = {}) {
   return {
     ok: true,
@@ -88,6 +90,7 @@ async function withFollowupAutomation(callback, { peekSeq = null, llmConfigCheck
     runtimeStateService: runtimeState, sourceLoopService, followupLoopService, bossCliRunner,
     llmConfigChecker,
     nowProvider: () => new Date('2026-06-02T10:15:00+08:00'),
+    inboxDrainSleep: immediateSleep,
     ...automationOptions
   });
 
@@ -866,6 +869,7 @@ test('manual inbox drain: startInboxDrainOnce 按传入上限启动 inbox_drain'
 
 // ── peek retry:第1次抛错、第2次 count=3 → 仍触发 drain(retry-on-error 生效) ──
 test('peek retry: 首次抛错、次回 count>0 → 仍触发 inbox_drain', async () => {
+  const sleeps = [];
   await withFollowupAutomation(async (ctx) => {
     const { automation, followupCalls } = ctx;
     await seedPlan(ctx);
@@ -874,7 +878,11 @@ test('peek retry: 首次抛错、次回 count>0 → 仍触发 inbox_drain', asyn
     await res.finished;
 
     assert.ok(followupCalls.some((c) => c.mode === 'inbox_drain'), 'retry 后触发 drain');
-  }, { peekSeq: ['throw', { count: 3 }] });
+    assert.deepEqual(sleeps, [800], '重试保留 800ms 生产节奏，但允许测试替换真实计时器');
+  }, {
+    peekSeq: ['throw', { count: 3 }],
+    automationOptions: { inboxDrainSleep: async (ms) => { sleeps.push(ms); } }
+  });
 });
 
 // ── 无 bossCliRunner → peek 返回 0 → 不触发 drain ──

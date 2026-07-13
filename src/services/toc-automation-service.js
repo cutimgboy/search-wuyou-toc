@@ -100,6 +100,7 @@ class TocAutomationService {
     // 自动消红点完成后给 source 一个短保护窗口:watcher 在窗口内不再连续抢回沟通页。
     // 0 = 关闭(测试/回退用)。
     sourceProtectionAfterDrainMs = 0,
+    inboxDrainSleep = null,
     rng = Math.random
   }) {
     this.pool = pool;
@@ -161,7 +162,8 @@ class TocAutomationService {
       periodicInboxDrainFailsafeIntervalMs,
       sourceProtectionAfterDrainMs,
       autoMaxThreadsProvider: () => this.#readInboxDrainLimit('auto_inbox_drain_limit', this.autoInboxDrainLimit),
-      accountSafetyService: this.accountSafetyService
+      accountSafetyService: this.accountSafetyService,
+      ...(typeof inboxDrainSleep === 'function' ? { sleep: inboxDrainSleep } : {})
     });
   }
 

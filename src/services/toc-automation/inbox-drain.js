@@ -45,7 +45,8 @@ class TocInboxDrainCoordinator {
     sourceProtectionAfterDrainMs = 0,
     autoMaxThreadsProvider = null,
     accountSafetyService = null,
-    rng = Math.random
+    rng = Math.random,
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   }) {
     this.repository = repository;
     this.agentService = agentService;
@@ -69,6 +70,7 @@ class TocInboxDrainCoordinator {
     this.autoMaxThreadsProvider = typeof autoMaxThreadsProvider === 'function' ? autoMaxThreadsProvider : null;
     this.accountSafetyService = accountSafetyService || null;
     this.rng = typeof rng === 'function' ? rng : Math.random;
+    this.sleep = typeof sleep === 'function' ? sleep : ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this._periodicDrainNextDueAtByAccount = new Map();
     // 本协调器最近一次真起 drain 的时刻(account 维度,任意触发链):失效保护的基准。
     this._lastDrainLaunchedAtByAccount = new Map();
@@ -94,7 +96,7 @@ class TocInboxDrainCoordinator {
     const maxAttempts = quick ? 2 : 5;
     let badge = 0;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 800));
+      if (attempt > 0) await this.sleep(800);
       try {
         const peek = await runner.peekChatUnreadCount({ runId });
         badge = Number(peek?.count || 0);

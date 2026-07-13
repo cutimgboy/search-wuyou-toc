@@ -9,6 +9,12 @@ const {
 } = require('../src/services/source-loop-service');
 const { buildInspectRecommendListExpression } = require('../src/services/boss-browser-commands');
 
+const immediateSleep = async () => {};
+
+function createSourceLoopService(options) {
+  return new SourceLoopService({ sleep: immediateSleep, ...options });
+}
+
 test('buildJitteredPollDelay randomizes polling without changing zero-delay callers', () => {
   assert.equal(buildJitteredPollDelay({ baseMs: 0, random: () => 0.5 }), 0);
   const low = buildJitteredPollDelay({ baseMs: 200, random: () => 0.01 });
@@ -285,7 +291,7 @@ test('SourceLoopService honors targetCount=0 as a no-greet real-browser smoke pa
     listResult: makeCandidateList([{ geekId: 'geek-1', name: '张三' }])
   });
   const agentService = createMockAgentService();
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([]),
@@ -324,7 +330,7 @@ test('SourceLoopService stops before candidate clicks when recommend filter clea
     customRequirement: null,
     recommendFilters: { degree: ['本科'] }
   });
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([]),
@@ -358,7 +364,7 @@ test('SourceLoopService keeps the current recommend page after completion withou
     return { ok: true, dismissedCount: 0, dismissed: [] };
   };
   const agentService = createMockAgentService();
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([]),
@@ -412,7 +418,7 @@ test('SourceLoopService dismisses an overlay that appears mid-run before clickin
     return originalClick(opts);
   };
   const agentService = createMockAgentService();
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([
@@ -463,7 +469,7 @@ test('SourceLoopService closes a refresh overlay discovered after card clicks fa
   };
   const agentService = createMockAgentService();
   let fakeNow = 0;
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([
@@ -598,7 +604,7 @@ test('SourceLoopService soft-stops before candidate clicks when a blocking overl
     return { ok: true, dismissedCount: 0, dismissed: [] };
   };
   const agentService = createMockAgentService();
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([
@@ -639,7 +645,7 @@ test('SourceLoopService completes successfully with 3 greets', async () => {
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -685,7 +691,7 @@ test('SourceLoopService v3.3:候选人边界 probe 红点 >0 → break + reason=
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner, agentService, llmEvaluator,
     targetCount: 3, candidateDelayMin: 0, candidateDelayMax: 0
   });
@@ -727,7 +733,7 @@ test('SourceLoopService v3.3:probe 返回 0 → 不抢占,正常跑完 allocatio
     { action: 'greet', tier: 'A', reason: 'good', facts: {} },
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner, agentService, llmEvaluator,
     targetCount: 2, candidateDelayMin: 0, candidateDelayMax: 0
   });
@@ -759,7 +765,7 @@ test('SourceLoopService:配置 greet interval 后按成功打招呼数随机检�
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner, agentService, llmEvaluator,
     targetCount: 3, candidateDelayMin: 0, candidateDelayMax: 0
   });
@@ -792,7 +798,7 @@ test('SourceLoopService v3.3:第 1 个候选人之前不 probe(totalEvaluated=0 
   const llmEvaluator = createMockLlmEvaluator([
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner, agentService, llmEvaluator,
     targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0
   });
@@ -822,7 +828,7 @@ test('SourceLoopService:inboxPreemptEnabled=false(默认) → 即使红点 >0 �
     { action: 'greet', tier: 'A', reason: 'good', facts: {} },
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner, agentService, llmEvaluator,
     targetCount: 2, candidateDelayMin: 0, candidateDelayMax: 0
   });
@@ -851,7 +857,7 @@ test('SourceLoopService skips candidates when LLM says skip', async () => {
     { action: 'greet', tier: 'A', reason: '匹配', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -881,7 +887,7 @@ test('SourceLoopService records a visible fallback reason when LLM skip reason i
     { action: 'skip', tier: 'C', reason: '', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -920,7 +926,7 @@ test('SourceLoopService stops current run and pauses same-day source schedules w
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -982,7 +988,7 @@ test('SourceLoopService stops with boss_view_quota_exhausted reason when the det
   ]);
 
   let fakeNow = 0;
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1037,7 +1043,7 @@ test('SourceLoopService stops the whole run when greet returns a BOSS risk verif
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1079,7 +1085,7 @@ test('SourceLoopService fail-safes on unresolved greet_result_pending and opens 
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
   const gates = [];
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1133,7 +1139,7 @@ test('SourceLoopService recovers the current run when the post-greet close targe
     { action: 'greet', tier: 'A', reason: 'good', facts: {} },
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1178,7 +1184,7 @@ test('SourceLoopService soft-stops only when navigation recovery for an unhittab
     return initialNavigate(opts);
   };
   const agentService = createMockAgentService();
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]),
@@ -1218,7 +1224,7 @@ test('SourceLoopService records a successful greet then SOFT-stops (no account g
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
   const gates = [];
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1263,7 +1269,7 @@ test('SourceLoopService escalates popup_close soft-stop to an account hard gate 
     Array.from({ length: 6 }, () => ({ action: 'greet', tier: 'A', reason: 'good', facts: {} }))
   );
   const gates = [];
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1305,7 +1311,7 @@ test('SourceLoopService resets the popup_close soft-stop streak after a healthy 
     Array.from({ length: 30 }, () => ({ action: 'greet', tier: 'A', reason: 'good', facts: {} }))
   );
   const gates = [];
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1359,7 +1365,7 @@ test('SourceLoopService resets the streak on a non-greet close success (prefligh
   const agentService = createMockAgentService();
   const llmEvaluator = createMockLlmEvaluator([{ action: 'skip', reason: '不合适' }]);
   const gates = [];
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1403,7 +1409,7 @@ test('SourceLoopService reopens recommend detail when BOSS closes it before gree
   });
   const agentService = createMockAgentService();
   const llmEvaluator = createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1444,7 +1450,7 @@ test('SourceLoopService prechecks BOSS auth/risk state before navigating recomme
 
   const agentService = createMockAgentService();
   const llmEvaluator = createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1485,7 +1491,7 @@ test('SourceLoopService opens recoverable hard gate for third-party tool warning
   };
   const gates = [];
   const agentService = createMockAgentService();
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator(),
@@ -1519,7 +1525,7 @@ test('SourceLoopService fails when browser bind fails', async () => {
   const agentService = createMockAgentService();
   const llmEvaluator = createMockLlmEvaluator();
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1557,7 +1563,7 @@ test('SourceLoopService 选岗失败时返回 selectReason 并记录推荐页可
   });
   const llmEvaluator = createMockLlmEvaluator();
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1590,7 +1596,7 @@ test('SourceLoopService fails when recommend list is empty', async () => {
   const agentService = createMockAgentService();
   const llmEvaluator = createMockLlmEvaluator();
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1618,7 +1624,7 @@ test('SourceLoopService #failRun captures screenshot and writes screenshotPath i
   const agentService = createMockAgentService();
   const llmEvaluator = createMockLlmEvaluator();
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1652,7 +1658,7 @@ test('SourceLoopService #failRun tolerates captureScreenshot throwing — failur
   const agentService = createMockAgentService();
   const llmEvaluator = createMockLlmEvaluator();
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1683,7 +1689,7 @@ test('SourceLoopService handles already-chatting candidates', async () => {
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1711,7 +1717,7 @@ test('SourceLoopService always navigates with jobid and selects job', async () =
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1741,7 +1747,7 @@ test('SourceLoopService records checkpoint events', async () => {
   const agentService = createMockAgentService();
   const llmEvaluator = createMockLlmEvaluator();
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1774,7 +1780,7 @@ test('SourceLoopService continues on LLM failure with skip default', async () =>
     }
   };
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1810,7 +1816,7 @@ test('SourceLoopService DB dedup skips already-greeted candidates', async () => 
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1852,7 +1858,7 @@ test('SourceLoopService dedup early return 仍会兜底关闭上一位残留的 
 
   const llmEvaluator = createMockLlmEvaluator([]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1909,7 +1915,7 @@ test('SourceLoopService opens detail, scrolls full resume, then evaluates with L
     }
   };
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -1947,7 +1953,7 @@ test('SourceLoopService closes after a short humanized post-greet dwell without 
   const agentService = createMockAgentService();
   const sleepCalls = [];
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]),
@@ -2019,7 +2025,7 @@ test('SourceLoopService stores list-card profile and removes recommendation garb
     }
   };
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -2070,7 +2076,7 @@ test('SourceLoopService refreshes visible list each round instead of consuming o
     { action: 'greet', tier: 'A', reason: 'second', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -2096,7 +2102,7 @@ test('SourceLoopService skips switchRecommendToLatest in default recommend mode'
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -2121,7 +2127,7 @@ test('SourceLoopService switches to latest tab when recommendTab is latest', asy
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -2155,7 +2161,7 @@ test('SourceLoopService switches to latest tab from job recommend filter list so
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -2238,7 +2244,7 @@ test('SourceLoopService writes structured profile fields (incl. school) from scr
   const llmEvaluator = createMockLlmEvaluator([
     { action: 'greet', tier: 'A', reason: 'ok', facts: {} }
   ]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner, agentService, llmEvaluator,
     targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0
   });
@@ -2269,7 +2275,7 @@ test('SourceLoopService silently retries on first boss_recommend_no_cards transi
   const llmEvaluator = createMockLlmEvaluator([
     { action: 'greet', tier: 'A', reason: 'ok', facts: {} }
   ]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner, agentService, llmEvaluator,
     targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0,
     recommendNoCardsBackoffBaseMs: 0,
@@ -2301,7 +2307,7 @@ test('SourceLoopService logs warning when boss_recommend_no_cards persists acros
   const llmEvaluator = createMockLlmEvaluator([
     { action: 'greet', tier: 'A', reason: 'ok', facts: {} }
   ]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner, agentService, llmEvaluator,
     targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0,
     recommendNoCardsBackoffBaseMs: 0,
@@ -2344,7 +2350,7 @@ test('SourceLoopService does NOT warn identity mismatch when canvas hides identi
   const llmEvaluator = createMockLlmEvaluator([
     { action: 'skip', tier: 'C', reason: 'no match', facts: {} }
   ]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner, agentService, llmEvaluator,
     targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0
   });
@@ -2380,7 +2386,7 @@ test('SourceLoopService warns when detail identity is non-empty AND clearly disa
   const llmEvaluator = createMockLlmEvaluator([
     { action: 'skip', tier: 'C', reason: 'no match', facts: {} }
   ]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner, agentService, llmEvaluator,
     targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0
   });
@@ -2403,7 +2409,7 @@ test('SourceLoopService does NOT warn when popup opens on first click attempt', 
   const llmEvaluator = createMockLlmEvaluator([
     { action: 'skip', tier: 'C', reason: 'ok', facts: {} }
   ]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner, agentService, llmEvaluator,
     targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0
   });
@@ -2443,7 +2449,7 @@ test('SourceLoopService passes structured DOM profile to LlmEvaluator', async ()
   const llmEvaluator = createMockLlmEvaluator([
     { action: 'greet', tier: 'A', reason: 'ok', facts: {} }
   ]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner, agentService, llmEvaluator,
     targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0
   });
@@ -2486,7 +2492,7 @@ test('SourceLoopService persists experience="应届生" verbatim when scraper no
   const llmEvaluator = createMockLlmEvaluator([
     { action: 'greet', tier: 'A', reason: 'ok', facts: {} }
   ]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner, agentService, llmEvaluator,
     targetCount: 1, candidateDelayMin: 0, candidateDelayMax: 0
   });
@@ -2573,7 +2579,7 @@ test('SourceLoopService stops early when signal is aborted', async () => {
     return { ok: true, status: 'stopped' };
   };
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner: runner,
     agentService,
     llmEvaluator,
@@ -2631,7 +2637,7 @@ test('SourceLoopService B 层 tag filter 命中时跳过候选，不开 popup �
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -2667,7 +2673,7 @@ test('SourceLoopService records diagnostic event when list candidates cannot be 
   });
   const agentService = createMockAgentService();
   const llmEvaluator = createMockLlmEvaluator([]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -2696,7 +2702,7 @@ test('SourceLoopService records soft-failure diagnostics when candidate persiste
   const llmEvaluator = createMockLlmEvaluator([
     { action: 'skip', tier: 'C', reason: '经验不匹配', facts: { experience: '不足' } }
   ]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -2747,7 +2753,7 @@ test('SourceLoopService 当前已加载候选都处理过时先下拉加载更�
     { action: 'greet', tier: 'A', reason: 'loaded more candidate', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -2781,7 +2787,7 @@ test('SourceLoopService B 层 tagFilters=null 时所有候选都正常进入主�
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -2834,7 +2840,7 @@ test('SourceLoopService B 层连续命中不会触发 consecutiveSkipsLimit 早�
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -2891,7 +2897,7 @@ test('SourceLoopService C 层命中（resumeKeywordFilters）→ 不点 markCand
     return orig.apply(this, args);
   };
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -2959,7 +2965,7 @@ test('SourceLoopService C/D 都未命中 → 现有 LLM evaluator 仍走兜底',
     return orig.apply(this, args);
   };
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -3010,7 +3016,7 @@ test('SourceLoopService C 命中本地软跳过(markCandidateSkipped)失败时�
 
   const llmEvaluator = createMockLlmEvaluator();
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -3083,7 +3089,7 @@ test('SourceLoopService 首次发现的 C 命中候选人：upsertCandidate 必�
 
   const llmEvaluator = createMockLlmEvaluator();
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -3117,7 +3123,7 @@ test('SourceLoopService upsertCandidate metadata includes age from candidate car
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
 
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -3138,7 +3144,7 @@ test('SourceLoopService records portal push skipped when upload channel is not c
     listResult: makeCandidateList([{ geekId: 'geek-skip', name: '跳过推送候选人' }])
   });
   const agentService = createMockAgentService();
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]),
@@ -3188,7 +3194,7 @@ test('SourceLoopService serializes Portal list-card pushes to avoid TLS burst fa
       return { ok: true, status: 200 };
     }
   };
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([
@@ -3224,7 +3230,7 @@ test('SourceLoopService records greet_sent with evidence and high confidence fro
     ]
   });
   const agentService = createMockAgentService();
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]),
@@ -3256,7 +3262,7 @@ test('SourceLoopService downgrades detail_closed greet evidence to low confidenc
     ]
   });
   const agentService = createMockAgentService();
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]),
@@ -3296,7 +3302,7 @@ test('SourceLoopService marks state-recheck detail-closed confirmation as low co
   };
 
   const agentService = createMockAgentService();
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]),
@@ -3323,7 +3329,7 @@ test('SourceLoopService refreshes the recommend page only when the batch is fill
     listResult: makeCandidateList([{ geekId: 'geek-batch-filled', name: '批次打满' }])
   });
   const agentService = createMockAgentService();
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator: createMockLlmEvaluator([
@@ -3402,7 +3408,7 @@ test('SourceLoopService 顶层页面被外部导航切走时原地恢复推荐�
 
   const agentService = createMockAgentService();
   const llmEvaluator = createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -3446,7 +3452,7 @@ test('SourceLoopService 认可 /web/boss/recommend 备用推荐路由,不误判�
 
   const agentService = createMockAgentService();
   const llmEvaluator = createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -3496,7 +3502,7 @@ test('SourceLoopService 页面被持续人工占用时第二次即软停且不�
   const gates = [];
   const agentService = createMockAgentService();
   const llmEvaluator = createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]);
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
@@ -3557,7 +3563,7 @@ test('SourceLoopService 页面归属正常但 detail 连续打不开达到阈值
     { action: 'greet', tier: 'A', reason: 'good', facts: {} }
   ]);
   let fakeNow = 0;
-  const service = new SourceLoopService({
+  const service = createSourceLoopService({
     bossCliRunner,
     agentService,
     llmEvaluator,
