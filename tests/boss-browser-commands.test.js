@@ -56,7 +56,10 @@ const {
   buildRecommendGreetResultExpression,
   closeRecommendFilterPanelBestEffort
 } = require('../src/services/boss-commands-recommend');
-const { checkResumeDetailOpen } = require('../src/services/boss-commands-resume');
+const {
+  checkResumeDetailOpen,
+  buildLocateResumePreviewButtonExpression
+} = require('../src/services/boss-commands-resume');
 
 async function withImmediateTimers(fn) {
   const originalSetTimeout = global.setTimeout;
@@ -3263,6 +3266,37 @@ test('inspectAttachmentState detects non-pdf attachment resume filenames', async
   }
 });
 
+test('inspectAttachmentState reports the profile attachment entry when the historical message card is not mounted', async () => {
+  const profileAttachmentButton = createFakeNode({
+    tagName: 'A',
+    className: 'btn resume-btn-file',
+    textContent: '附件简历',
+    rect: { x: 1274, y: 122, width: 92, height: 35 }
+  });
+  const threadPane = createFakeNode({
+    className: 'chat-conversation',
+    querySelectorMap: {
+      '.resume-btn-file, a.resume-btn-file, div.resume-btn-file': profileAttachmentButton
+    },
+    querySelectorAllMap: {
+      '.message-card-wrap, .message-item a, .message-item div, .message-item span': []
+    }
+  });
+  const document = createFakeDocument({
+    querySelectorMap: {
+      '.chat-conversation, .conversation-box, .chat-message-list, .conversation-message': threadPane
+    }
+  });
+  const cdpClient = createVmCdpClient({ document });
+
+  const result = await inspectAttachmentState({ cdpClient, targetId: 'target-1' });
+
+  assert.equal(result.present, true);
+  assert.equal(result.buttonEnabled, true);
+  assert.equal(result.fileName, '');
+  assert.equal(result.source, 'profile_attachment');
+});
+
 test('inspectAttachmentState ignores broad wrapper text when no concrete attachment filename is present', async () => {
   const wrapper = createFakeNode({
     tagName: 'DIV',
@@ -3513,6 +3547,23 @@ test('inspectExchangedContactValue opens the 查看电话 tooltip with a real CD
   assert.deepEqual({ x: calls.mouse[0].x, y: calls.mouse[0].y }, { x: 400, y: 300 });
 }));
 
+test('inspectResumePreviewMeta ignores broad page wrappers whose text merely contains attachment copy', async () => {
+  const wrapper = createFakeNode({
+    className: 'wrap-v2',
+    textContent: '在线简历 附件简历 求简历 换电话 换微信'
+  });
+  const document = createFakeDocument({
+    querySelectorAllMap: {
+      'button, a, span, div': [wrapper]
+    }
+  });
+  const cdpClient = createVmCdpClient({ document });
+
+  const result = await inspectResumePreviewMeta({ cdpClient, targetId: 'target-1' });
+
+  assert.equal(result.buttonClassName, '');
+});
+
 test('inspectResumePreviewMeta returns preview identifiers from live runtime state', async () => {
   const calls = [];
   const cdpClient = {
@@ -3544,6 +3595,56 @@ test('inspectResumePreviewMeta returns preview identifiers from live runtime sta
   assert.equal(result.previewType, 1);
   assert.match(calls[0].expression, /encryptAuthorityId/);
   assert.match(calls[0].expression, /resume-btn-file/);
+});
+
+test('resume preview locator falls back to the visible profile entry when a mounted message card is offscreen', () => {
+  const cardButton = createFakeNode({
+    className: 'card-btn',
+    textContent: '点击预览附件简历',
+    rect: { x: 691, y: -500, width: 234, height: 34 }
+  });
+  cardButton.contains = (node) => node === cardButton;
+  const card = createFakeNode({
+    className: 'message-card-wrap boss-green',
+    textContent: '夏科简历.pdf 点击预览附件简历',
+    querySelectorMap: {
+      '.card-btn, .message-card-buttons .card-btn': cardButton
+    }
+  });
+  const profileButton = createFakeNode({
+    tagName: 'A',
+    className: 'btn resume-btn-file',
+    textContent: '附件简历',
+    rect: { x: 1274, y: 122, width: 92, height: 35 }
+  });
+  profileButton.contains = (node) => node === profileButton;
+  const threadPane = createFakeNode({
+    querySelectorMap: {
+      '.resume-btn-file, a.resume-btn-file, div.resume-btn-file': profileButton
+    },
+    querySelectorAllMap: {
+      '.message-card-wrap, .message-item .message-card-wrap': [card]
+    }
+  });
+  const document = createFakeDocument({
+    querySelectorMap: {
+      '.chat-conversation, .conversation-box, .chat-message-list, .conversation-message': threadPane
+    }
+  });
+  document.elementFromPoint = (x, y) => (
+    x >= 1274 && x <= 1366 && y >= 122 && y <= 157 ? profileButton : null
+  );
+
+  const raw = vm.runInNewContext(buildLocateResumePreviewButtonExpression(), {
+    document,
+    window: { innerWidth: 1512, innerHeight: 784 },
+    JSON
+  });
+  const result = JSON.parse(raw);
+
+  assert.equal(result.ok, true);
+  assert.equal(result.source, 'profile_attachment');
+  assert.deepEqual({ x: result.x, y: result.y }, { x: 1320, y: 139.5 });
 });
 
 test('downloadResumeAttachment returns browser-authenticated PDF bytes and metadata', async () => {
@@ -3765,6 +3866,37 @@ test('downloadResumeAttachment escalates to a real CDP click when the synthetic 
   assert.equal(calls.mouse.length, 1, 'must fire a real CDP mouse click to open the preview');
   assert.deepEqual({ x: calls.mouse[0].x, y: calls.mouse[0].y }, { x: 320, y: 240 });
   assert.equal(calls.download, 2, 'retries the download expression after the real click opened the preview');
+}));
+
+test('downloadResumeAttachment opens the profile attachment entry when the historical card is not mounted', async () => withImmediateTimers(async () => {
+  let downloadCalls = 0;
+  const calls = { mouse: [], locate: 0 };
+  const reply = (obj) => ({ type: 'string', value: JSON.stringify(obj) });
+  const cdpClient = {
+    evaluate: async ({ expression }) => {
+      if (expression.includes('boss_resume_download_error')) {
+        downloadCalls += 1;
+        return reply(downloadCalls === 1
+          ? { ok: false, reason: 'boss_resume_preview_button_not_found' }
+          : { ok: true, fileName: '夏科简历.pdf', mimeType: 'application/pdf', fileSize: 3, sourceUrl: 'u', base64: 'QUJD' });
+      }
+      if (expression.includes('boss_locate_resume_preview_button_error')) {
+        calls.locate += 1;
+        assert.match(expression, /resume-btn-file/, 'fallback locator must support the persistent profile attachment entry');
+        return reply({ ok: true, previewOpen: false, source: 'profile_attachment', x: 1320, y: 140 });
+      }
+      return reply({ open: true });
+    },
+    dispatchMouseClick: async (payload) => { calls.mouse.push(payload); }
+  };
+
+  const result = await downloadResumeAttachment({ cdpClient, targetId: 'target-1', timeoutMs: 1_000 });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.fileName, '夏科简历.pdf');
+  assert.equal(downloadCalls, 2);
+  assert.equal(calls.locate, 1);
+  assert.deepEqual(calls.mouse.map(({ x, y }) => ({ x, y })), [{ x: 1320, y: 140 }]);
 }));
 
 test('downloadResumeAttachment does not escalate (no extra click) when preview truly cannot open', async () => withImmediateTimers(async () => {
@@ -4200,6 +4332,93 @@ test('buildRecommendPopupCloseTargetExpression supports inline recommend detail 
   assert.match(expression, /resumeIframeVisible/);
 });
 
+test('buildRecommendPopupCloseTargetExpression ignores an offscreen stale close button and selects the hittable dialog close', () => {
+  const makeCloseNode = ({ className, rect }) => {
+    const node = createFakeNode({ className, rect });
+    node.id = '';
+    node.isConnected = true;
+    node.contains = (candidate) => candidate === node;
+    node._style = {
+      display: 'block',
+      visibility: 'visible',
+      opacity: '1',
+      pointerEvents: 'auto'
+    };
+    return node;
+  };
+  const staleClose = makeCloseNode({
+    className: 'close iboss-close',
+    rect: { x: 1248, y: -375, width: 16, height: 26 }
+  });
+  const dialogClose = makeCloseNode({
+    className: 'close-btn',
+    rect: { x: 1206, y: 6, width: 24, height: 24 }
+  });
+  const shell = createFakeNode({
+    className: 'boss-popup__wrapper boss-dialog__wrapper recommendV2',
+    rect: { x: 108, y: 0, width: 1128, height: 744 },
+    querySelectorAllMap: {
+      '.boss-popup__close,.boss-dialog__close,.boss-modal__close,.icon-close,.iboss-close,.close-btn,[ka="dialog_close"],[aria-label*="关闭"],[title*="关闭"],[class*="close"]': [staleClose, dialogClose]
+    }
+  });
+  shell.isConnected = true;
+  shell._style = { display: 'block', visibility: 'visible', opacity: '1', pointerEvents: 'auto' };
+  const detailWrap = createFakeNode({
+    className: 'resume-detail-wrap',
+    rect: { x: 108, y: 0, width: 778, height: 744 },
+    querySelectorAllMap: {
+      '.boss-popup__close,.boss-dialog__close,.boss-modal__close,.icon-close,.iboss-close,.close-btn,[ka="dialog_close"],[aria-label*="关闭"],[title*="关闭"],[class*="close"]': [staleClose]
+    }
+  });
+  detailWrap.isConnected = true;
+  detailWrap._style = { display: 'block', visibility: 'visible', opacity: '1', pointerEvents: 'auto' };
+  detailWrap.parentElement = shell;
+  detailWrap.closest = () => shell;
+  staleClose.parentElement = detailWrap;
+  dialogClose.parentElement = shell;
+
+  const closeSelector = '.boss-popup__close,.boss-dialog__close,.boss-modal__close,.icon-close,.iboss-close,.close-btn,[ka="dialog_close"],[aria-label*="关闭"],[title*="关闭"],[class*="close"]';
+  const recDoc = {
+    defaultView: {
+      innerWidth: 1344,
+      innerHeight: 744,
+      getComputedStyle(node) {
+        return node._style || { display: 'block', visibility: 'visible', opacity: '1', pointerEvents: 'auto' };
+      }
+    },
+    querySelector(selector) {
+      if (selector === '.resume-detail-wrap') return detailWrap;
+      return null;
+    },
+    querySelectorAll(selector) {
+      if (selector === closeSelector) return [staleClose, dialogClose];
+      if (selector === '.boss-popup__wrapper, .boss-dialog__wrapper, .dialog-wrap.active') return [shell];
+      return [];
+    },
+    elementFromPoint(x, y) {
+      if (x >= 1206 && x <= 1230 && y >= 6 && y <= 30) return dialogClose;
+      return null;
+    }
+  };
+  const recFrame = createFakeNode({ rect: { x: 168, y: 40, width: 1344, height: 744 } });
+  recFrame.contentDocument = recDoc;
+  const document = {
+    querySelector() { return recFrame; },
+    elementFromPoint(x, y) {
+      if (x >= 1374 && x <= 1398 && y >= 46 && y <= 70) return recFrame;
+      return null;
+    }
+  };
+
+  const raw = vm.runInNewContext(buildRecommendPopupCloseTargetExpression(), { document, JSON });
+  const result = JSON.parse(raw);
+
+  assert.equal(result.ok, true);
+  assert.equal(result.button.className, 'close-btn');
+  assert.equal(result.button.rect.top, 6);
+  assert.equal(result.hit.matches, true);
+});
+
 test('closeRecommendPopup short-circuits when detail is already closed', async () => {
   const cdpClient = {
     evaluate: async () => ({ type: 'string', value: JSON.stringify({ open: false }) }),
@@ -4346,6 +4565,35 @@ test('tryClickPopupClose reprobes for fresh coordinates when the hit-test misses
   // 第一次的未命中信息保留进诊断,供区分瞬时 mask 与持续遮挡。
   assert.equal(result.firstHit.matches, false);
   assert.equal(result.firstHit.topClass, 'boss-mask');
+});
+
+test('tryClickPopupClose refuses to click when the reprobed target is still not hittable', async () => {
+  let probeCount = 0;
+  const clicks = [];
+  const cdpClient = {
+    evaluate: async () => {
+      probeCount += 1;
+      return {
+        type: 'string',
+        value: JSON.stringify({
+          ok: true,
+          x: 1416,
+          y: -322,
+          source: 'scoped',
+          button: { text: '', className: 'close iboss-close', ka: '', rect: { left: 1248, top: -375, width: 16, height: 26 } },
+          hit: { matches: false, topTag: '', topClass: '', innerTag: '', innerClass: '' }
+        })
+      };
+    },
+    dispatchMouseClick: async (opts) => { clicks.push(opts); }
+  };
+
+  const result = await tryClickPopupClose({ cdpClient, targetId: 'target-1' });
+
+  assert.equal(probeCount, 2);
+  assert.equal(result.clicked, false);
+  assert.equal(result.reason, 'boss_recommend_popup_close_target_unhittable');
+  assert.deepEqual(clicks, []);
 });
 
 test('inspectResumeConsentState detects pending consent from notice bar', async () => {

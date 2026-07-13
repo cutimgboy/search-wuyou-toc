@@ -314,6 +314,7 @@ function buildRecommendPopupCloseTargetExpression() {
         return text.includes('为你推荐') && text.includes('相似');
       });
 
+      const detailShell = detailWrap?.closest?.('.boss-popup__wrapper, .boss-dialog__wrapper, .dialog-wrap') || null;
       const scopes = [];
       const seenScopes = new Set();
       const addScope = (node) => {
@@ -322,8 +323,10 @@ function buildRecommendPopupCloseTargetExpression() {
         scopes.push(node);
       };
 
+      // 当前活动详情弹层优先。真实 BOSS 页面中底层候选卡也有大量 icon iboss-close，
+      // 先从承载 resume-detail-wrap 的弹层壳查找，避免被底层卡片关闭图标污染。
+      addScope(detailShell);
       addScope(detailWrap);
-      addScope(detailWrap?.closest?.('.boss-popup__wrapper, .boss-dialog__wrapper, .dialog-wrap, .resume-detail-wrap, [class*="resume"], [class*="detail"]'));
       addScope(detailWrap?.parentElement);
       addScope(detailWrap?.parentElement?.parentElement);
       addScope(similarNode);
@@ -418,14 +421,21 @@ function buildRecommendPopupCloseTargetExpression() {
       }
 
       function isVisible(node) {
-        if (!node) return false;
+        if (!node || node.isConnected === false) return false;
         const style = recDoc.defaultView.getComputedStyle(node);
         const rect = node.getBoundingClientRect();
+        const view = recDoc.defaultView;
         return style.display !== 'none'
           && style.visibility !== 'hidden'
           && Number(style.opacity || 1) !== 0
+          && style.pointerEvents !== 'none'
           && rect.width > 0
-          && rect.height > 0;
+          && rect.height > 0
+          // getBoundingClientRect 有宽高不代表能点：详情滚动后旧关闭键可能在 top=-375。
+          && rect.bottom > 0
+          && rect.right > 0
+          && rect.top < view.innerHeight
+          && rect.left < view.innerWidth;
       }
 
       function closeMeta(button) {
@@ -501,9 +511,9 @@ async function tryClickPopupClose({ cdpClient, targetId, urlPrefix }) {
     };
   }
 
-  // 落点命中校验失败(按钮被 mask/顶层弹层盖住,或重绘后坐标已失效):等一拍重探一次
-  // 拿新坐标。仍不匹配也照点 —— 遮挡可能是 100-300ms 的瞬时 mask,点没点上由上层
-  // waitResumeDetailClosed 仲裁,这里只负责把两次命中信息都留进诊断。
+  // 落点命中校验失败(按钮被 mask/顶层弹层盖住,或重绘后坐标已失效):等一拍重探一次。
+  // 若重探后仍未命中，禁止发送点击。历史现场正是 top=-375 且两次 hit=false，继续点只会
+  // 重复无效坐标并把真正的右上角 .close-btn 留在页面上。
   let reprobed = false;
   if (target.hit && target.hit.matches === false) {
     await randomDelay(200, 350);
@@ -518,6 +528,19 @@ async function tryClickPopupClose({ cdpClient, targetId, urlPrefix }) {
       target = retry;
       reprobed = true;
     }
+  }
+
+  if (target.hit?.matches === false) {
+    return {
+      clicked: false,
+      reason: 'boss_recommend_popup_close_target_unhittable',
+      source: target.source || null,
+      button: target.button || null,
+      hit: target.hit || null,
+      ...(target.firstHit ? { firstHit: target.firstHit } : {}),
+      detailState: target.detailState || null,
+      reprobed
+    };
   }
 
   try {

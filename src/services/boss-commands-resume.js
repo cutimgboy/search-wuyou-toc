@@ -65,10 +65,15 @@ async function downloadResumeAttachment({
   });
 
   // 打开预览用的是页内合成 state.button.click();若 BOSS 把预览绑在真实事件上,合成点击会被忽略,
-  // 预览始终不出现 → 简历漏采(历史真实事故)。只对"预览没开/没就绪"这类失败升级:用真实 CDP 鼠标
-  // 点一次附件卡再重跑下载表达式(届时 hasPreview=true,表达式跳过合成点击直接 fetch)。
+  // 预览始终不出现 → 简历漏采(历史真实事故)。聊天刚打开时历史附件卡还可能没有挂进 DOM,
+  // 但资料栏的 .resume-btn-file 已可用且会直接打开同一预览。因此 button_not_found 也要升级为
+  // 真实点击，并由定位表达式按「消息卡 → 资料栏入口」顺序选择同源入口。
   const previewNeverOpened = !result?.ok
-    && (result.reason === 'boss_resume_preview_url_unavailable' || result.reason === 'boss_resume_preview_not_ready');
+    && (
+      result.reason === 'boss_resume_preview_button_not_found'
+      || result.reason === 'boss_resume_preview_url_unavailable'
+      || result.reason === 'boss_resume_preview_not_ready'
+    );
   if (previewNeverOpened) {
     try {
       const escalated = await openResumePreviewWithRealClick({ cdpClient, targetId, urlPrefix });
@@ -95,8 +100,9 @@ async function downloadResumeAttachment({
   return result;
 }
 
-// 定位附件卡的预览按钮(.card-btn)并真实 CDP 点击。选择器与 findPreviewState 完全一致,避免点错。
-// 若预览已开(合成点击其实生效或有竞态),直接不点,防止双击把预览又 toggle 关掉。
+// 优先定位已挂载的消息附件卡(.card-btn)；历史消息尚未加载时，回退资料栏中持续存在的
+// .resume-btn-file。两者在 BOSS 现场都会打开同一个附件预览。若预览已开则不再点击，
+// 防止双击把预览又 toggle 关掉。
 async function openResumePreviewWithRealClick({ cdpClient, targetId, urlPrefix }) {
   const located = await evaluateJson({
     cdpClient,
@@ -150,19 +156,46 @@ function buildLocateResumePreviewButtonExpression() {
         ? Array.from(threadPane.querySelectorAll('.message-card-wrap, .message-item .message-card-wrap'))
         : [];
       const card = cards.find(isPreviewableAttachmentCard);
-      const button = card ? card.querySelector('.card-btn, .message-card-buttons .card-btn') : null;
-      if (!button) {
-        return JSON.stringify({ ok: false, previewOpen: false, reason: 'boss_resume_preview_button_not_found' });
-      }
-      const rect = button.getBoundingClientRect ? button.getBoundingClientRect() : null;
-      if (!rect || !(rect.width > 0) || !(rect.height > 0)) {
-        return JSON.stringify({ ok: false, previewOpen: false, reason: 'boss_resume_preview_button_not_visible' });
+      const cardButton = card ? card.querySelector('.card-btn, .message-card-buttons .card-btn') : null;
+      const profileButton = threadPane
+        ? threadPane.querySelector('.resume-btn-file, a.resume-btn-file, div.resume-btn-file')
+        : null;
+      const candidates = [
+        { button: cardButton, source: 'message_card' },
+        { button: profileButton, source: 'profile_attachment' }
+      ];
+      let foundButton = false;
+      let lastReason = 'boss_resume_preview_button_not_found';
+      for (const candidate of candidates) {
+        const { button, source } = candidate;
+        if (!button) continue;
+        foundButton = true;
+        const rect = button.getBoundingClientRect ? button.getBoundingClientRect() : null;
+        if (!rect || !(rect.width > 0) || !(rect.height > 0)
+          || rect.bottom <= 0 || rect.right <= 0
+          || rect.top >= window.innerHeight || rect.left >= window.innerWidth) {
+          lastReason = 'boss_resume_preview_button_not_visible';
+          continue;
+        }
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+        const hit = document.elementFromPoint ? document.elementFromPoint(x, y) : button;
+        if (!hit || (hit !== button && !button.contains?.(hit))) {
+          lastReason = 'boss_resume_preview_button_not_hittable';
+          continue;
+        }
+        return JSON.stringify({
+          ok: true,
+          previewOpen: false,
+          source,
+          x,
+          y
+        });
       }
       return JSON.stringify({
-        ok: true,
+        ok: false,
         previewOpen: false,
-        x: rect.left + rect.width / 2,
-        y: rect.top + rect.height / 2
+        reason: foundButton ? lastReason : 'boss_resume_preview_button_not_found'
       });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_locate_resume_preview_button_error:' + (err && err.message || String(err)) });
@@ -217,7 +250,10 @@ function buildAttachmentStateExpression() {
         present: Boolean(attachmentCardText) || (Boolean(attachmentButton) && !disabled),
         buttonEnabled: Boolean(attachmentButton) && !disabled,
         buttonDisabled: Boolean(attachmentButton) && disabled,
-        fileName
+        fileName,
+        source: attachmentCardText
+          ? 'message_card'
+          : (Boolean(attachmentButton) && !disabled ? 'profile_attachment' : null)
       });
     } catch (err) {
       return JSON.stringify({ ok: false, reason: 'boss_attachment_state_error:' + (err && err.message || String(err)) });
@@ -285,8 +321,11 @@ function buildResumePreviewMetaExpression() {
         }
       }
 
-      const attachmentButton = Array.from(document.querySelectorAll('button, a, span, div'))
-        .find((node) => (node.className || '').toString().includes('resume-btn-file') || /附件简历|附件|PDF/i.test((node.textContent || '').trim()));
+      // 只接受具体附件入口；不能按祖先文本搜索，否则 document 顺序中的页面根节点
+      // wrap-v2 会因包含「附件简历」而被误报成预览按钮。
+      const attachmentButton = document.querySelector(
+        '.resume-btn-file, a.resume-btn-file, div.resume-btn-file, .message-card-wrap .card-btn, .message-card-buttons .card-btn'
+      );
 
       output.buttonClassName = attachmentButton?.className || '';
       return JSON.stringify(output);
@@ -2354,6 +2393,7 @@ module.exports = {
   downloadResumeAttachment,
   buildAttachmentStateExpression,
   buildResumePreviewMetaExpression,
+  buildLocateResumePreviewButtonExpression,
   buildResumeDownloadExpression,
   clickRequestResume,
   clickExchangeAction,

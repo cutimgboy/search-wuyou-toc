@@ -40,6 +40,7 @@ function normalizeAutomationUncertainReason(reason) {
   if (/blocking.*overlay.*close.*unverified|dismiss.*blocking.*overlay.*unverified/i.test(text)) return 'boss_blocking_overlay_close_unverified';
   if (/blocking.*overlay.*close.*error|dismiss.*blocking.*overlay/i.test(text)) return 'boss_blocking_overlay_close_error';
   if (/popup.*close.*not[_-]?found|close.*not[_-]?found/i.test(text)) return 'boss_recommend_popup_close_not_found';
+  if (/popup.*close.*target.*unhittable|close.*unhittable/i.test(text)) return 'boss_recommend_popup_close_unverified';
   if (/popup.*close.*unverified|close.*unverified/i.test(text)) return 'boss_recommend_popup_close_unverified';
   if (/popup.*close.*error|close.*error/i.test(text)) return 'boss_recommend_popup_close_error';
   return text;
