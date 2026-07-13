@@ -34,7 +34,7 @@ The fingerprint contains bounded tag/id/class/role geometry, generic text marker
 
 Detection combines known dialog roots with visible top-right close-control geometry, so a new fixed-position wrapper can still be reported. The probe scans all visible candidates before returning a click target; any unknown dialog wins over simultaneously visible whitelisted overlays.
 
-Known login, safety-verification, consent, quota, and other business dialogs are excluded from this unknown-overlay contract and remain owned by their dedicated probes. The one exception is the exact `hunter-recall-user-dialog` marketing shell: its copy routinely contains upsell words from the protected list (开通/会员/牛人权益), so the class match wins over the text heuristic and it stays dismissible.
+Known login, safety-verification, consent, quota, and other business dialogs are excluded from this unknown-overlay contract and remain owned by their dedicated probes. The one exception is the exact `hunter-recall-user-dialog` marketing shell: its copy routinely contains confirmed marketing words (开通/会员/牛人权益/账号权益), so the class match wins over those words and it stays dismissible. Hard risk and protected business text — login, verification codes, authorization, resume-attachment consent, quota, purchase, and recharge — always protects a dialog, even inside that shell.
 
 A whitelisted dialog target also carries the same sanitized fingerprint internally. If a trusted click is dispatched but the dialog remains visible, the command returns it instead of losing the evidence in an exception:
 

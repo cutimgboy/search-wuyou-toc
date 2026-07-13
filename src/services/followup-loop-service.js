@@ -969,6 +969,12 @@ class FollowupLoopService {
         return threadResult;
       }
 
+      // A mid-thread overlay guard already failed the run: exit the queue
+      // instead of treating it as a single-thread failure and clicking on.
+      if (threadResult?.runStopped) {
+        return threadResult;
+      }
+
       pendingActiveThreadLeaveSweep = threadResult?.leaveSweep || null;
 
       processedUids.add(threadUid);
@@ -1205,9 +1211,18 @@ class FollowupLoopService {
         runId,
         thread,
         runner,
+        stats,
+        mode,
         lastReason: uidMismatch ? `uid_mismatch:${currentThreadUid || 'empty'}` : (threadStateError || 'thread_not_open'),
         uiState
       });
+      if (recovered?.runStopped) {
+        // The run is already failed by the overlay guard. Skip the unread
+        // filter restore too: it would click the same blocked page, and the
+        // next run rebuilds filter state from scratch anyway.
+        if (uiState) uiState.needsUnreadFilterRestore = false;
+        return { ...recovered.runStopped, runStopped: true };
+      }
       if (recovered?.threadState?.threadOpen) {
         threadState = recovered.threadState;
         threadStateError = '';
@@ -2325,7 +2340,7 @@ class FollowupLoopService {
     return true;
   }
 
-  async #recoverInboxDrainThreadOpen({ runId, thread, runner, lastReason, uiState = null }) {
+  async #recoverInboxDrainThreadOpen({ runId, thread, runner, stats, mode, lastReason, uiState = null }) {
     const expectedUid = thread?.encryptUid || '';
     if (!expectedUid || typeof runner?.selectChatAllFilter !== 'function') {
       return { ok: false, reason: lastReason || 'thread_not_open' };
@@ -2389,8 +2404,22 @@ class FollowupLoopService {
           if (!refreshUrlOk) {
             return { ok: false, reason: 'force_refresh_url_unverified' };
           }
-          if (typeof runner.dismissBlockingOverlays === 'function') {
-            try { await runner.dismissBlockingOverlays({ runId }); } catch (_) { /* non-fatal */ }
+          // The refreshed page must pass the same overlay guard as every
+          // thread boundary: an unknown blocker here means the follow-up
+          // clicks (filter/scroll/open) would land on an unvetted dialog.
+          const refreshOverlayGuard = await this.#guardBlockingOverlays({
+            runId,
+            runner,
+            stats,
+            mode,
+            phase: 'after_thread_open_force_refresh'
+          });
+          if (!refreshOverlayGuard.ok) {
+            return {
+              ok: false,
+              reason: 'followup_blocking_overlay_close_uncertain',
+              runStopped: refreshOverlayGuard.result
+            };
           }
           await this.#sleepHumanizedAction({ minMs: 650, maxMs: 1600 });
         }
@@ -2466,6 +2495,11 @@ class FollowupLoopService {
     if (shouldForceRefresh) {
       const secondAttempt = await openFromAllFilter({ forcedRefresh: true, previousReason: firstReason });
       if (secondAttempt?.ok) return secondAttempt;
+      // The overlay guard already recorded the stop event and failed the run;
+      // surface it so the thread loop exits instead of processing more rows.
+      if (secondAttempt?.runStopped) {
+        return { ok: false, reason: secondAttempt.reason, runStopped: secondAttempt.runStopped };
+      }
       await this.#recordEvent(runId, {
         eventId: `followup-loop-thread-open-recovery-failed:${runId}:${expectedUid}`,
         eventType: 'followup_loop_warning',

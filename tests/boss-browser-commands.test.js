@@ -4447,6 +4447,34 @@ test('dismissBlockingOverlays expression still closes the hunter-recall dialog w
   }
 });
 
+// hunter-recall 白名单只允许覆盖营销词;登录/验证码/安全验证/授权/简历同意等
+// 硬风险词无论在什么壳里都必须恒保护,绝不自动关闭。
+test('dismissBlockingOverlays expression never closes hard-risk dialogs even inside the hunter-recall shell', () => {
+  for (const overlayText of ['安全验证:请输入验证码', '对方想发送附件简历,是否同意接收', '请扫码登录后继续']) {
+    const { result } = runBlockingOverlayProbe({
+      overlayText,
+      nestedHunter: true,
+      closeButtonClassName: 'iboss-close-hollow recall-close'
+    });
+
+    assert.equal(result.target, null, `hard-risk copy "${overlayText}" must never be auto-closed`);
+    assert.equal(result.unknownOverlay, undefined, 'hard-risk dialogs stay owned by dedicated probes');
+  }
+});
+
+test('dismissBlockingOverlays expression never closes quota or purchase dialogs inside the hunter-recall shell', () => {
+  for (const overlayText of ['配额不足，请购买额度', '确认购买并充值', '打招呼权益不足']) {
+    const { result } = runBlockingOverlayProbe({
+      overlayText,
+      nestedHunter: true,
+      closeButtonClassName: 'iboss-close-hollow recall-close'
+    });
+
+    assert.equal(result.target, null, `protected business copy "${overlayText}" must never be auto-closed`);
+    assert.equal(result.unknownOverlay, undefined, 'protected business dialogs stay owned by dedicated probes');
+  }
+});
+
 // 真实 DOM 里 SVG 元素的 className 是 SVGAnimatedString 对象而非字符串:
 // 关闭键识别必须走 class 属性,否则纯 svg 关闭图标会被漏识别成 close_not_found。
 test('dismissBlockingOverlays expression recognizes an svg-only close control via the class attribute', () => {

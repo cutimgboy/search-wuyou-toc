@@ -523,7 +523,15 @@ function buildDismissBlockingOverlaysExpression() {
           }))
         };
       };
-      const hasRiskOrBusinessText = (text) => /安全验证|滑动验证|请完成验证|验证码|登录|扫码|账号异常|对方想发送附件简历|是否同意|同意接收|授权|确认发送|实名认证|申诉|配额|额度|打招呼|牛人权益|账号权益|权益不足|购买|充值|开通|会员/i.test(text || '');
+      // Hard risk and protected business surfaces are NEVER auto-closed, no
+      // matter which shell contains them. Only confirmed hunter marketing
+      // words may be overridden by the exact marketing shell.
+      const hasHardRiskText = (text) => /安全验证|滑动验证|请完成验证|验证码|登录|扫码|账号异常|对方想发送附件简历|是否同意|同意接收|授权|确认发送|实名认证|申诉/i.test(text || '');
+      const hasProtectedBusinessText = (text) => /配额|额度|打招呼|权益不足|购买|充值/i.test(text || '');
+      const hasHunterMarketingText = (text) => /牛人权益|账号权益|开通|会员/i.test(text || '');
+      const hasRiskOrBusinessText = (text) => hasHardRiskText(text)
+        || hasProtectedBusinessText(text)
+        || hasHunterMarketingText(text);
       const hasSafeDismissText = (text) => /BOSS直聘\\s*(Mac|Windows)?\\s*客户端|客户端下载|下载客户端|Mac客户端|Windows客户端|立即下载/i.test(text || '');
       const targetOf = (button, overlay, method, overlayDiagnostic = null) => {
         const buttonRect = button.getBoundingClientRect();
@@ -650,11 +658,13 @@ function buildDismissBlockingOverlaysExpression() {
           || Boolean(overlay.querySelector?.('.hunter-recall-user-dialog'));
         // Known business/risk surfaces remain untouched and are handled by
         // their dedicated auth/quota/consent probes instead of this cleaner.
-        // The exact hunter-recall-user-dialog class is BOSS's dedicated
-        // marketing shell whose copy routinely contains upsell words from the
-        // risk list (开通/会员/牛人权益), so it must stay dismissible even when
-        // its text matches; the risk net protects business dialogs, not ads.
-        if (!isHunterRecallMarketing && hasRiskOrBusinessText(overlayText)) {
+        // The exact hunter-recall-user-dialog marketing shell only overrides
+        // confirmed marketing words (开通/会员/牛人权益/账号权益). Hard risk and
+        // protected business text (配额/购买/充值…) always wins.
+        const overlayProtected = isHunterRecallMarketing
+          ? hasHardRiskText(overlayText) || hasProtectedBusinessText(overlayText)
+          : hasRiskOrBusinessText(overlayText);
+        if (overlayProtected) {
           protectedOverlaySeen = true;
           continue;
         }

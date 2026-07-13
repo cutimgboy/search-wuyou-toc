@@ -878,7 +878,7 @@ test('inbox_drain uid_mismatch 时也按 uid 重开并还原未读筛选', async
   assert.equal(agentService.events.some((e) => e.eventType === 'followup_loop_warning' && /thread switch mismatch/.test(e.message || '')), false);
 });
 
-async function runStuckInboxDrainThread({ runId, refreshResult }) {
+async function runStuckInboxDrainThread({ runId, refreshResult, unknownOverlayAfterRefresh = null }) {
   const bossCliRunner = createMockBossCliRunner({
     visibleThreads: [
       { name: '张三', dataId: '123-0', index: 0, hasUnread: true, encryptUid: 'uid-zhangsan', encryptJobId: 'enc-job-1' }
@@ -910,6 +910,19 @@ async function runStuckInboxDrainThread({ runId, refreshResult }) {
     forceReloaded = true;
     return refreshResult;
   };
+  if (unknownOverlayAfterRefresh) {
+    bossCliRunner.dismissBlockingOverlays = async (opts) => {
+      bossCliRunner.calls.push({ command: 'dismissBlockingOverlays', ...opts });
+      if (!forceReloaded) return { ok: true, dismissedCount: 0, dismissed: [] };
+      return {
+        ok: false,
+        reason: 'boss_blocking_overlay_unknown',
+        dismissedCount: 0,
+        dismissed: [],
+        unknownOverlay: unknownOverlayAfterRefresh
+      };
+    };
+  }
   bossCliRunner.clickChatRow = async (opts) => {
     bossCliRunner.calls.push({ command: 'clickChatRow', ...opts });
     activeUid = 'uid-stuck';
@@ -988,6 +1001,35 @@ test('inbox_drain 强刷后 URL 未确认时不继续打开候选人', async () 
   assert.equal(bossCliRunner.calls.filter((c) => c.command === 'openChatThread' && c.uid === 'uid-zhangsan').length, 1);
   assert.ok(agentService.events.some((e) => e.eventType === 'followup_thread_open_force_refresh_unverified'));
   assert.equal(agentService.events.some((e) => e.eventType === 'followup_thread_open_recovered'), false);
+});
+
+test('inbox_drain 强刷后出现未知弹层时停排且不再点击任何行', async () => {
+  const unknownOverlay = {
+    reason: 'unrecognized_visible_dialog',
+    root: { tagName: 'div', className: 'campaign-sheet' }
+  };
+  const { result, bossCliRunner, agentService } = await runStuckInboxDrainThread({
+    runId: 1006,
+    refreshResult: { ok: true, url: 'https://www.zhipin.com/web/chat/index', readyOk: true },
+    unknownOverlayAfterRefresh: unknownOverlay
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'followup_blocking_overlay_close_uncertain');
+  assert.equal(agentService.failures.length, 1);
+  assert.equal(
+    bossCliRunner.calls.filter((c) => c.command === 'openChatThread' && c.uid === 'uid-zhangsan').length,
+    1,
+    'no second openChatThread may run under an unknown overlay after the force refresh'
+  );
+  const refreshIndex = bossCliRunner.calls.findIndex((c) => c.command === 'navigateTo' && c.force === true);
+  const clicksAfterRefresh = bossCliRunner.calls.slice(refreshIndex + 1)
+    .filter((c) => ['selectChatAllFilter', 'selectChatUnreadFilter', 'scrollChatListToUid', 'openChatThread', 'clickChatRow'].includes(c.command));
+  assert.deepEqual(clicksAfterRefresh, [], 'the refreshed page must not receive further interactions');
+  const event = agentService.events.find((item) => item.eventType === 'followup_loop_overlay_close_stopped');
+  assert.ok(event, 'unknown overlay after force refresh must stop the run with an event');
+  assert.equal(event.payload.overlayPhase, 'after_thread_open_force_refresh');
+  assert.deepEqual(event.payload.overlayDiagnostic, unknownOverlay);
 });
 
 test('inbox_drain 瞬态 uid_mismatch 后成功时不触发 recovery', async () => {
