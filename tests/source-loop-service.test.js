@@ -52,6 +52,9 @@ function createMockBossCliRunner({
     },
     async navigateTo(opts) {
       calls.push({ command: 'navigateTo', ...opts });
+      // 整页导航会销毁旧详情弹层；mock 必须复刻这个状态转换，才能验证同轮恢复。
+      popupOpen = false;
+      lastOpenedCandidate = null;
       return { ok: true };
     },
     async selectRecommendJob(opts) {
@@ -1004,6 +1007,97 @@ test('SourceLoopService fail-safes on unresolved greet_result_pending and opens 
   assert.equal(gates[0].source, 'source_loop_suspicious');
   assert.equal(gates[0].diagnostics.suspiciousReason, 'boss_recommend_greet_result_pending');
   assert.ok(agentService.events.some((event) => event.eventType === 'source_loop_suspicious_stopped'));
+});
+
+test('SourceLoopService recovers the current run when the post-greet close target stays unhittable', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([
+      { geekId: 'geek-recover-close-1', name: '恢复候选一' },
+      { geekId: 'geek-recover-close-2', name: '恢复候选二' }
+    ]),
+    greetResults: [
+      { ok: true, greeted: true, alreadyChatting: false, evidence: 'button_flip', resultText: '继续沟通' },
+      { ok: true, greeted: true, alreadyChatting: false, evidence: 'button_flip', resultText: '继续沟通' }
+    ]
+  });
+  bossCliRunner.closeRecommendPopup = async (opts) => {
+    bossCliRunner.calls.push({ command: 'closeRecommendPopup', ...opts });
+    return {
+      ok: false,
+      closed: false,
+      reason: 'boss_recommend_popup_close_target_unhittable',
+      attempts: 4,
+      diagnostics: [{ tactic: 'close-button', clicked: false, closedAfter: false }]
+    };
+  };
+  const agentService = createMockAgentService();
+  const llmEvaluator = createMockLlmEvaluator([
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} },
+    { action: 'greet', tier: 'A', reason: 'good', facts: {} }
+  ]);
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator,
+    targetCount: 2,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0,
+    sleep: async () => {}
+  });
+
+  const result = await service.run({ runId: 108, jobKey: '测试岗位_close_recovery', bossAccountId: 1 });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.greeted, 2);
+  assert.equal(agentService.stops.length, 0);
+  assert.equal(llmEvaluator.calls.length, 2, 'same-run recovery must continue with the next candidate');
+  assert.equal(
+    agentService.events.filter((event) => event.eventType === 'source_loop_popup_close_recovered').length,
+    2
+  );
+  assert.ok(
+    bossCliRunner.calls.filter((call) => call.command === 'navigateTo').length >= 3,
+    'initial navigation plus one recovery navigation per failed close'
+  );
+});
+
+test('SourceLoopService soft-stops only when navigation recovery for an unhittable close target fails', async () => {
+  const bossCliRunner = createMockBossCliRunner({
+    listResult: makeCandidateList([{ geekId: 'geek-recovery-failed', name: '恢复失败候选人' }]),
+    greetResults: [
+      { ok: true, greeted: true, alreadyChatting: false, evidence: 'button_flip', resultText: '继续沟通' }
+    ]
+  });
+  bossCliRunner.closeRecommendPopup = async (opts) => {
+    bossCliRunner.calls.push({ command: 'closeRecommendPopup', ...opts });
+    return { ok: false, closed: false, reason: 'boss_recommend_popup_close_target_unhittable', attempts: 4 };
+  };
+  const initialNavigate = bossCliRunner.navigateTo.bind(bossCliRunner);
+  let navigateCount = 0;
+  bossCliRunner.navigateTo = async (opts) => {
+    navigateCount += 1;
+    if (navigateCount > 1) throw new Error('recovery navigation unavailable');
+    return initialNavigate(opts);
+  };
+  const agentService = createMockAgentService();
+  const service = new SourceLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([{ action: 'greet', tier: 'A', reason: 'good', facts: {} }]),
+    targetCount: 1,
+    candidateDelayMin: 0,
+    candidateDelayMax: 0,
+    sleep: async () => {}
+  });
+
+  const result = await service.run({ runId: 109, jobKey: '测试岗位_close_recovery_failed', bossAccountId: 1 });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'source_popup_close_uncertain');
+  assert.equal(result.stats.softStopped, true);
+  assert.equal(result.stats.greeted, 1);
+  assert.equal(agentService.stops.length, 1);
+  assert.ok(agentService.events.some((event) => event.eventType === 'source_loop_popup_close_soft_stopped'));
 });
 
 test('SourceLoopService records a successful greet then SOFT-stops (no account gate) on first popup_close_not_found', async () => {

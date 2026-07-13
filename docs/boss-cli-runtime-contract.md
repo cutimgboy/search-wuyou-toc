@@ -1,0 +1,29 @@
+# BOSS CLI runtime contract
+
+This document records structured fields and failure reasons consumed across `scripts/boss-cli.js`, `BossCliRunner`, and loop services. They are API contracts rather than diagnostic-only strings.
+
+## `attachment-state`
+
+When an attachment entry is available, the command returns its origin in `source`:
+
+- `message_card`: the attachment button came from a loaded historical message card (`.message-card-wrap .card-btn`). This remains the preferred source.
+- `profile_attachment`: no actionable message-card entry was mounted, so the command selected the profile/header attachment entry (`.resume-btn-file`).
+
+Both sources open the same attachment preview flow. Consumers must accept either value and must not assume that historical message cards are already mounted.
+
+## `recommend-close-popup`
+
+A close target is actionable only when it is connected to the current document, inside the viewport, and hit by `elementFromPoint` at its click coordinate.
+
+If the target still fails that hit-test after the command re-probes it, the command returns:
+
+```json
+{
+  "closed": false,
+  "reason": "boss_recommend_popup_close_target_unhittable"
+}
+```
+
+The sourcing loop must not click that coordinate or keep sending ESC. After an already-confirmed greet, it navigates back to the bound job's recommendation page, rebuilds the run state, and continues in the same run. It soft-stops only if that recovery fails.
+
+The close command always verifies whether the detail is already closed after a target probe, even when no click was dispatched. This prevents ESC from leaking onto the normal recommendation page when the popup disappears during an asynchronous redraw.

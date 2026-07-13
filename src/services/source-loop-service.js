@@ -947,7 +947,49 @@ class SourceLoopService {
           bossAccountId
         });
       }
-      if (candidateResult?.automationUncertain || isAutomationUncertainReason(candidateResult?.stopReason)) {
+      let popupCloseRecovered = false;
+      const popupCloseRawReason = candidateResult?.diagnostic?.rawReason || candidateResult?.suspiciousReason || '';
+      if (
+        candidateResult?.automationUncertain &&
+        candidateResult?.uncertainPhase === 'popup_close_after_greet' &&
+        popupCloseRawReason === 'boss_recommend_popup_close_target_unhittable'
+      ) {
+        // 打招呼已确认并落库后，关闭键连续两次 hit-test 都失败，说明旧弹层 DOM 已不再
+        // 可信。继续点/发 ESC 都可能误伤页面；整页导航会确定性销毁旧 document，因此
+        // 在同一 run 内重建推荐页状态，再从列表重新取坐标继续下一位候选人。
+        const recovery = await this.#recoverRecommendPage({
+          runId,
+          runner,
+          jobContext,
+          effectiveRecommendTab
+        });
+        if (recovery.ok) {
+          popupCloseRecovered = true;
+          this.#resetPopupCloseStreak(bossAccountId);
+          await this.#recordEvent(runId, {
+            eventId: `source-loop-popup-close-recovered:${runId}:${candidate.geekId}`,
+            eventType: 'source_loop_popup_close_recovered',
+            stage: 'source_loop',
+            message: `recommend page restored after popup close target became unhittable: ${candidate.name || candidate.geekId}`,
+            payload: {
+              bossEncryptGeekId: candidate.geekId,
+              candidateName: candidate.name || '',
+              suspiciousReason: popupCloseRawReason,
+              uncertainPhase: candidateResult.uncertainPhase
+            }
+          });
+        } else {
+          candidateResult.diagnostic = {
+            ...(candidateResult.diagnostic || {}),
+            recoveryReason: recovery.reason || 'recommend_page_recovery_failed',
+            recoveryDiagnostic: recovery.diagnostic || null
+          };
+        }
+      }
+      if (
+        !popupCloseRecovered &&
+        (candidateResult?.automationUncertain || isAutomationUncertainReason(candidateResult?.stopReason))
+      ) {
         stats.totalEvaluated += 1;
         return this.#handleAutomationUncertain({
           runId,

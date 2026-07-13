@@ -4443,6 +4443,51 @@ test('closeRecommendPopup closes via close-button on first attempt', async () =>
   assert.equal(escCall, undefined);
 });
 
+test('closeRecommendPopup rechecks state before ESC when the popup disappears during target reprobe', async () => {
+  let popupOpen = true;
+  let closeProbeCount = 0;
+  const keys = [];
+  const cdpClient = {
+    evaluate: async ({ expression }) => {
+      if (expression.includes('.resume-detail-wrap') && !expression.includes('.boss-popup__close')) {
+        return { type: 'string', value: JSON.stringify({ open: popupOpen }) };
+      }
+      if (expression.includes('.boss-popup__close')) {
+        closeProbeCount += 1;
+        if (closeProbeCount === 1) {
+          return {
+            type: 'string',
+            value: JSON.stringify({
+              ok: true,
+              x: 1416,
+              y: -322,
+              hit: { matches: false, topTag: '', topClass: '', innerTag: '', innerClass: '' }
+            })
+          };
+        }
+        popupOpen = false;
+        return { type: 'string', value: JSON.stringify({ ok: false, reason: 'no_popup' }) };
+      }
+      return { type: 'string', value: JSON.stringify({}) };
+    },
+    dispatchMouseClick: async () => { throw new Error('must not click an unhittable target'); },
+    dispatchKeyDown: async (payload) => { keys.push(payload); }
+  };
+
+  const result = await closeRecommendPopup({
+    cdpClient,
+    targetId: 'target-1',
+    waitResumeDetailClosedImpl: async () => !popupOpen,
+    escComboPauseMs: 0
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.closed, true);
+  assert.equal(result.method, 'state-recheck');
+  assert.equal(result.attempts, 1);
+  assert.deepEqual(keys, [], 'ESC must not leak onto the normal recommend page after the popup is already gone');
+});
+
 test('closeRecommendPopup falls back to ESC when first click misses', async () => {
   const fixture = makeClosePopupCdp({ closeOnAttempt: 2 });
   const startedAt = Date.now();

@@ -1547,10 +1547,18 @@ async function closeRecommendPopup({
 
   // 第 1 招：点 .boss-popup__close。每轮重算坐标，避免 humanMouseMove 期间 reflow 导致落点偏。
   const click1 = await tryClickPopupClose({ cdpClient, targetId, urlPrefix });
-  let closedNow = Boolean(click1.clicked && await waitForClosed(1000));
+  // 目标重探会跨过一次异步重绘窗口：即使最终没有可点击目标，弹层也可能已经自行
+  // 关闭。先验证真实状态，不能把 clicked=false 当作“仍然开启”并向正常推荐页发 ESC。
+  let closedNow = await waitForClosed(1000);
   recordTactic('close-button', clickDiagnostic(click1), closedNow);
   if (closedNow) {
-    return { ok: true, closed: true, attempts: 1, method: 'close-button', diagnostics };
+    return {
+      ok: true,
+      closed: true,
+      attempts: 1,
+      method: click1.clicked ? 'close-button' : 'state-recheck',
+      diagnostics
+    };
   }
 
   // 第 2 招：ESC 键。键盘事件路径不依赖 hit-test 坐标，对前一次坐标失效更稳。
@@ -1569,10 +1577,17 @@ async function closeRecommendPopup({
   // 第 3 招：再点一次 close 按钮（重新探测坐标）。BOSS 的 popup 容器有时被 mask 遮挡 100-300ms，
   // 第一次 click 被 mask 吃掉后，第二次往往能命中。
   const click2 = await tryClickPopupClose({ cdpClient, targetId, urlPrefix });
-  closedNow = Boolean(click2.clicked && await waitForClosed(800));
+  // 同样先验证重探期间是否已关闭，再决定是否发送最后一组 ESC。
+  closedNow = await waitForClosed(800);
   recordTactic('close-button-retry', clickDiagnostic(click2), closedNow);
   if (closedNow) {
-    return { ok: true, closed: true, attempts: 3, method: 'close-button-retry', diagnostics };
+    return {
+      ok: true,
+      closed: true,
+      attempts: 3,
+      method: click2.clicked ? 'close-button-retry' : 'state-recheck',
+      diagnostics
+    };
   }
 
   // 第 4 招：ESC 连击(两次带间隔)。BOSS 叠层态下第一次 ESC 会被 tooltip/相似浮层等

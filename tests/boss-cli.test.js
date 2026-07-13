@@ -1121,7 +1121,8 @@ test('attachment-state returns attachment facts for the bound target', async () 
             ok: true,
             present: true,
             buttonEnabled: true,
-            fileName: 'resume.pdf'
+            fileName: 'resume.pdf',
+            source: 'profile_attachment'
           };
         }
       }
@@ -1133,6 +1134,40 @@ test('attachment-state returns attachment facts for the bound target', async () 
   assert.equal(calls[0].targetId, 'boss-1');
   assert.equal(payload.present, true);
   assert.equal(payload.fileName, 'resume.pdf');
+  assert.equal(payload.source, 'profile_attachment');
+});
+
+test('recommend-close-popup preserves the unhittable-target reason in its JSON contract', async () => {
+  const stdout = createWritable();
+
+  const result = await executeCli(['recommend-close-popup', '--run-id', '18'], {
+    stdout,
+    env: {
+      DATABASE_URL: 'sqlite::memory:',
+    },
+    dependencies: {
+      sessionStore: {
+        loadSession: async () => ({
+          runId: '18',
+          targetId: 'boss-1',
+          epoch: 0
+        })
+      },
+      browserCommands: {
+        closeRecommendPopup: async () => ({
+          ok: false,
+          closed: false,
+          attempts: 4,
+          reason: 'boss_recommend_popup_close_target_unhittable'
+        })
+      }
+    }
+  });
+
+  const payload = JSON.parse(stdout.output);
+  assert.equal(result.exitCode, 0);
+  assert.equal(payload.closed, false);
+  assert.equal(payload.reason, 'boss_recommend_popup_close_target_unhittable');
 });
 
 test('chatlist reads the friend list for the bound target', async () => {

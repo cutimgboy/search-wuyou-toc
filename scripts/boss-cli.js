@@ -884,6 +884,8 @@ async function runCommand({ options, config, cdpClient, sessionStore, nativeAuto
   }
 
   if (options.command === 'recommend-close-popup') {
+    // JSON contract intentionally preserves closeRecommendPopup.reason, including
+    // boss_recommend_popup_close_target_unhittable for same-run navigation recovery.
     const session = await sessionStore.loadSession(options.runId);
     const result = await browserCommands.closeRecommendPopup({
       cdpClient,
@@ -1091,6 +1093,8 @@ async function runCommand({ options, config, cdpClient, sessionStore, nativeAuto
   }
 
   if (options.command === 'attachment-state') {
+    // JSON contract preserves source: message_card | profile_attachment so callers
+    // can distinguish the preferred historical-message entry from the profile fallback.
     const session = await sessionStore.loadSession(options.runId);
     const result = await browserCommands.inspectAttachmentState({
       cdpClient,
