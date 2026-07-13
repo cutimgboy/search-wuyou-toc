@@ -1,0 +1,273 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1220" viewBox="0 0 1800 1220" role="img" aria-labelledby="title desc">
+  <title id="title">Search BOSS ToC 系统架构图</title>
+  <desc id="desc">Electron 桌面壳、本地 Express API、SQLite、本机 Chrome 与 BOSS CLI 的系统架构图。</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F7FAFF"/>
+      <stop offset="100%" stop-color="#EEF4FF"/>
+    </linearGradient>
+    <linearGradient id="desktop" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ECFEFF"/>
+      <stop offset="100%" stop-color="#DDF7FF"/>
+    </linearGradient>
+    <linearGradient id="backend" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F2F7FF"/>
+      <stop offset="100%" stop-color="#E8EEFF"/>
+    </linearGradient>
+    <linearGradient id="automation" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFF7ED"/>
+      <stop offset="100%" stop-color="#FFEDD5"/>
+    </linearGradient>
+    <linearGradient id="data" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F0FDF4"/>
+      <stop offset="100%" stop-color="#DCFCE7"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#0F172A" flood-opacity="0.12"/>
+    </filter>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth">
+      <path d="M2,2 L10,6 L2,10 Z" fill="#334155"/>
+    </marker>
+    <marker id="arrowBlue" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth">
+      <path d="M2,2 L10,6 L2,10 Z" fill="#2563EB"/>
+    </marker>
+    <marker id="arrowOrange" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth">
+      <path d="M2,2 L10,6 L2,10 Z" fill="#EA580C"/>
+    </marker>
+    <marker id="arrowGreen" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth">
+      <path d="M2,2 L10,6 L2,10 Z" fill="#16A34A"/>
+    </marker>
+    <style>
+      .canvas { fill: url(#bg); }
+      .title { font: 800 40px "Inter", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #0F172A; }
+      .subtitle { font: 500 18px "Inter", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #475569; }
+      .lane-title { font: 800 23px "Inter", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #0F172A; }
+      .lane-sub { font: 500 14px "Inter", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #64748B; }
+      .box-title { font: 800 20px "Inter", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #111827; }
+      .box-kicker { font: 700 13px "Inter", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #2563EB; letter-spacing: .4px; }
+      .body { font: 500 15px "Inter", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #334155; }
+      .small { font: 500 13px "Inter", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #475569; }
+      .note { font: 700 14px "Inter", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #7C2D12; }
+      .pill { font: 700 13px "Inter", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #1E293B; }
+      .lane { stroke: #CBD5E1; stroke-width: 1.2; filter: url(#shadow); }
+      .card { fill: #FFFFFF; stroke: #D7DEE9; stroke-width: 1.2; filter: url(#shadow); }
+      .card-soft { fill: rgba(255,255,255,0.72); stroke: #D7DEE9; stroke-width: 1.1; }
+      .arrow { stroke: #334155; stroke-width: 2.6; fill: none; marker-end: url(#arrow); stroke-linecap: round; stroke-linejoin: round; }
+      .arrow-blue { stroke: #2563EB; stroke-width: 3; fill: none; marker-end: url(#arrowBlue); stroke-linecap: round; stroke-linejoin: round; }
+      .arrow-orange { stroke: #EA580C; stroke-width: 3; fill: none; marker-end: url(#arrowOrange); stroke-linecap: round; stroke-linejoin: round; }
+      .arrow-green { stroke: #16A34A; stroke-width: 3; fill: none; marker-end: url(#arrowGreen); stroke-linecap: round; stroke-linejoin: round; }
+      .dash { stroke-dasharray: 8 8; }
+      .muted-line { stroke: #94A3B8; stroke-width: 2; fill: none; stroke-linecap: round; }
+      .label-bg { fill: #FFFFFF; stroke: #E2E8F0; stroke-width: 1; }
+      .icon-circle { fill: #EFF6FF; stroke: #BFDBFE; stroke-width: 1.2; }
+      .warn { fill: #FFF7ED; stroke: #FDBA74; stroke-width: 1.2; }
+    </style>
+  </defs>
+
+  <rect class="canvas" x="0" y="0" width="1800" height="1220"/>
+
+  <!-- Header -->
+  <text class="title" x="70" y="62">Search BOSS ToC 系统架构图</text>
+  <text class="subtitle" x="70" y="96">Electron 桌面壳 · 本地 Express API · SQLite 本地数据源 · BOSS CLI + Chrome DevTools 确定性自动化</text>
+
+  <g transform="translate(1410 40)">
+    <rect class="warn" x="0" y="0" rx="18" ry="18" width="315" height="58"/>
+    <text class="note" x="18" y="24">运行边界</text>
+    <text class="small" x="18" y="45">不使用 Nanobot；不调用 BOSS 私有 HTTP API</text>
+  </g>
+
+  <!-- Lanes -->
+  <rect class="lane" x="60" y="132" width="430" height="660" rx="26" fill="url(#desktop)"/>
+  <text class="lane-title" x="92" y="170">桌面应用层</text>
+  <text class="lane-sub" x="92" y="194">本机 App 壳、窗口、托盘、Chrome 预备</text>
+
+  <rect class="lane" x="535" y="132" width="600" height="660" rx="26" fill="url(#backend)"/>
+  <text class="lane-title" x="567" y="170">本地后端 / 编排层</text>
+  <text class="lane-sub" x="567" y="194">127.0.0.1 API、业务服务、运行编排、账号隔离</text>
+
+  <rect class="lane" x="1180" y="132" width="560" height="660" rx="26" fill="url(#automation)"/>
+  <text class="lane-title" x="1212" y="170">BOSS 自动化执行层</text>
+  <text class="lane-sub" x="1212" y="194">每个 BOSS Account 绑定独立 Browser Instance / CDP</text>
+
+  <rect class="lane" x="60" y="836" width="1680" height="320" rx="26" fill="url(#data)"/>
+  <text class="lane-title" x="92" y="876">持久化、文件与外部依赖</text>
+  <text class="lane-sub" x="92" y="900">SQLite 是本地事实源；userData 保存浏览器 profile、简历、日志和会话；外部服务均为可选能力</text>
+
+  <!-- Desktop cards -->
+  <g>
+    <rect class="card" x="92" y="222" width="366" height="72" rx="18"/>
+    <circle class="icon-circle" cx="126" cy="258" r="19"/>
+    <text class="box-title" x="156" y="253">HR 用户</text>
+    <text class="body" x="156" y="276">扫码登录、配置岗位、启动/暂停寻源</text>
+  </g>
+
+  <g>
+    <rect class="card" x="92" y="330" width="366" height="172" rx="18"/>
+    <text class="box-kicker" x="116" y="360">src/toc-app/electron-main.js</text>
+    <text class="box-title" x="116" y="387">Electron 主进程</text>
+    <text class="body" x="116" y="418">• 计算 userData 路径 / settings.key</text>
+    <text class="body" x="116" y="444">• ChromeLauncher 启动独立 profile</text>
+    <text class="body" x="116" y="470">• fork src/server.js + 注入运行 env</text>
+    <text class="body" x="116" y="496">• 托盘、通知、防休眠、更新/原生桥</text>
+  </g>
+
+  <g>
+    <rect class="card" x="92" y="546" width="366" height="138" rx="18"/>
+    <text class="box-kicker" x="116" y="576">public/toc-app/pages/*</text>
+    <text class="box-title" x="116" y="603">BrowserWindow UI</text>
+    <text class="body" x="116" y="633">• toc-api.js 调用本地 API</text>
+    <text class="body" x="116" y="659">• 按 X-Boss-Account-Id 选择账号</text>
+  </g>
+
+  <g>
+    <rect class="card-soft" x="92" y="710" width="366" height="56" rx="16"/>
+    <text class="pill" x="116" y="744">全部业务流量限制在本机 127.0.0.1</text>
+  </g>
+
+  <!-- Backend cards -->
+  <g>
+    <rect class="card" x="575" y="222" width="520" height="136" rx="18"/>
+    <text class="box-kicker" x="601" y="252">src/server.js + src/app.js</text>
+    <text class="box-title" x="601" y="279">Express 本地 API</text>
+    <text class="body" x="601" y="310">/api/setup · /api/toc · /api/jobs · /api/candidates</text>
+    <text class="body" x="601" y="336">/api/plans · /api/runs · /api/runtime-state · /health</text>
+  </g>
+
+  <g>
+    <rect class="card" x="575" y="394" width="520" height="152" rx="18"/>
+    <text class="box-kicker" x="601" y="424">src/services/*</text>
+    <text class="box-title" x="601" y="451">业务服务</text>
+    <text class="body" x="601" y="482">JobService / CandidateService / PlanService</text>
+    <text class="body" x="601" y="508">RuntimeStateService / HomeReport / AppSettings</text>
+    <text class="body" x="601" y="534">LLM 配置、导出、简历预览、更新检查</text>
+  </g>
+
+  <g>
+    <rect class="card" x="575" y="582" width="520" height="164" rx="18"/>
+    <text class="box-kicker" x="601" y="612">TocAutomationService / AgentService</text>
+    <text class="box-title" x="601" y="639">运行编排与 Loop</text>
+    <text class="body" x="601" y="670">Plan tick / Manual start → RunLauncher / BudgetDispatcher</text>
+    <text class="body" x="601" y="696">SourceLoop · FollowupLoop · InboxDrain · ReconcileLoop</text>
+    <text class="body" x="601" y="722">L2/L3/L4 筛选、风控节奏、run events 写库</text>
+  </g>
+
+  <!-- Automation cards -->
+  <g>
+    <rect class="card" x="1218" y="222" width="482" height="106" rx="18"/>
+    <text class="box-kicker" x="1244" y="252">browser_instances ↔ boss_accounts</text>
+    <text class="box-title" x="1244" y="279">BrowserInstanceManager / Allocator</text>
+    <text class="body" x="1244" y="309">账号级 task-lock；同账号串行、跨账号可并发</text>
+  </g>
+
+  <g>
+    <rect class="card" x="1218" y="368" width="482" height="98" rx="18"/>
+    <text class="box-kicker" x="1244" y="398">src/services/boss-cli-runner.js</text>
+    <text class="box-title" x="1244" y="425">BossCliRunner</text>
+    <text class="body" x="1244" y="452">封装 repo-local CLI，返回结构化 JSON</text>
+  </g>
+
+  <g>
+    <rect class="card" x="1218" y="506" width="482" height="110" rx="18"/>
+    <text class="box-kicker" x="1244" y="536">scripts/boss-cli.js</text>
+    <text class="box-title" x="1244" y="563">确定性 BOSS 命令</text>
+    <text class="body" x="1244" y="592">target bind / joblist / recommend / chat / resume</text>
+  </g>
+
+  <g>
+    <rect class="card" x="1218" y="656" width="482" height="98" rx="18"/>
+    <text class="box-kicker" x="1244" y="686">Chrome DevTools Protocol</text>
+    <text class="box-title" x="1244" y="713">本机 Chrome + BOSS Web</text>
+    <text class="body" x="1244" y="740">独立 user-data-dir；已登录页面由 CDP 驱动</text>
+  </g>
+
+  <!-- Data cards -->
+  <g>
+    <rect class="card" x="92" y="930" width="700" height="190" rx="18"/>
+    <text class="box-kicker" x="118" y="960">DATABASE_URL=sqlite:&lt;userData&gt;/data/search-boss-toc.sqlite</text>
+    <text class="box-title" x="118" y="987">SQLite 本地事实源</text>
+    <text class="body" x="118" y="1018">• boss_accounts / browser_instances / app_settings</text>
+    <text class="body" x="118" y="1044">• jobs / recruitment_plans / plan_slots / plan_slot_jobs</text>
+    <text class="body" x="118" y="1070">• people / job_candidates / candidate_messages / actions / attachments</text>
+    <text class="body" x="118" y="1096">• sourcing_runs / sourcing_run_events / daily_job_stats / snapshots</text>
+  </g>
+
+  <g>
+    <rect class="card" x="832" y="930" width="410" height="190" rx="18"/>
+    <text class="box-kicker" x="858" y="960">Electron userData</text>
+    <text class="box-title" x="858" y="987">本地文件与诊断</text>
+    <text class="body" x="858" y="1018">• chrome-profile / boss-cli-sessions</text>
+    <text class="body" x="858" y="1044">• downloads / resumes / followup-images</text>
+    <text class="body" x="858" y="1070">• diag/logs：toc-electron.log / toc-backend.log</text>
+    <text class="body" x="858" y="1096">• settings.key：本地敏感配置加密材料</text>
+  </g>
+
+  <g>
+    <rect class="card" x="1282" y="930" width="418" height="190" rx="18"/>
+    <text class="box-kicker" x="1308" y="960">Optional external services</text>
+    <text class="box-title" x="1308" y="987">可选外部依赖</text>
+    <text class="body" x="1308" y="1018">• LLM Provider：AI 精筛 / 语义判断</text>
+    <text class="body" x="1308" y="1044">• OSS Update Feed：桌面端自更新源</text>
+    <text class="body" x="1308" y="1070">• Cloud Push：版本/通知类推送能力</text>
+    <text class="body" x="1308" y="1096">• BOSS Web：仅通过已登录 Chrome 页面交互</text>
+  </g>
+
+  <!-- Main arrows -->
+  <path class="arrow-blue" d="M275 294 L275 330"/>
+  <path class="arrow-blue" d="M458 615 C500 615 512 290 575 290"/>
+  <rect class="label-bg" x="472" y="442" width="128" height="26" rx="13"/>
+  <text class="small" x="487" y="461">HTTP 本地调用</text>
+
+  <path class="arrow-blue" d="M458 418 C500 418 512 250 575 250"/>
+  <rect class="label-bg" x="467" y="313" width="116" height="26" rx="13"/>
+  <text class="small" x="482" y="332">spawn backend</text>
+
+  <path class="arrow" d="M835 358 L835 394"/>
+  <path class="arrow-orange" d="M835 546 L835 582"/>
+  <path class="arrow-orange" d="M1095 662 C1140 662 1162 278 1218 278"/>
+  <rect class="label-bg" x="1105" y="452" width="130" height="26" rx="13"/>
+  <text class="small" x="1119" y="471">resolve runner</text>
+
+  <path class="arrow-orange" d="M1459 328 L1459 368"/>
+  <path class="arrow-orange" d="M1459 466 L1459 506"/>
+  <path class="arrow-orange" d="M1459 616 L1459 656"/>
+
+  <path class="arrow-green" d="M835 746 C835 812 480 812 480 930"/>
+  <rect class="label-bg" x="622" y="806" width="132" height="26" rx="13"/>
+  <text class="small" x="638" y="825">读写业务状态</text>
+
+  <path class="arrow-green" d="M335 502 C335 805 1037 805 1037 930"/>
+  <rect class="label-bg" x="455" y="778" width="142" height="26" rx="13"/>
+  <text class="small" x="469" y="797">路径 / 日志 / key</text>
+
+  <path class="arrow" d="M1095 720 C1180 820 1320 850 1420 930"/>
+  <rect class="label-bg" x="1203" y="817" width="140" height="26" rx="13"/>
+  <text class="small" x="1217" y="836">LLM / 更新检查</text>
+
+  <path class="arrow dash" d="M1218 578 C1110 578 1115 707 1095 707"/>
+  <rect class="label-bg" x="1110" y="624" width="142" height="26" rx="13"/>
+  <text class="small" x="1124" y="643">结构化结果回写</text>
+
+  <path class="arrow dash" d="M1218 708 C1115 770 1085 775 960 746"/>
+  <rect class="label-bg" x="1048" y="764" width="124" height="26" rx="13"/>
+  <text class="small" x="1062" y="783">run events</text>
+
+  <path class="arrow-orange dash" d="M458 438 C590 150 1320 128 1458 222"/>
+  <rect class="label-bg" x="770" y="126" width="232" height="26" rx="13"/>
+  <text class="small" x="786" y="145">确保 Chrome / CDP 端口可用</text>
+
+  <!-- Flow summary pills -->
+  <g transform="translate(72 1168)">
+    <line class="muted-line" x1="0" y1="0" x2="46" y2="0"/>
+    <path d="M36,-6 L48,0 L36,6" fill="#334155"/>
+    <text class="small" x="62" y="5">控制调用</text>
+    <line x1="160" y1="0" x2="206" y2="0" stroke="#EA580C" stroke-width="3" stroke-linecap="round"/>
+    <path d="M196,-6 L208,0 L196,6" fill="#EA580C"/>
+    <text class="small" x="222" y="5">自动化执行</text>
+    <line x1="355" y1="0" x2="401" y2="0" stroke="#16A34A" stroke-width="3" stroke-linecap="round"/>
+    <path d="M391,-6 L403,0 L391,6" fill="#16A34A"/>
+    <text class="small" x="417" y="5">数据/文件持久化</text>
+    <line x1="605" y1="0" x2="651" y2="0" stroke="#334155" stroke-width="2.6" stroke-dasharray="8 8" stroke-linecap="round"/>
+    <path d="M641,-6 L653,0 L641,6" fill="#334155"/>
+    <text class="small" x="667" y="5">结构化结果/状态回流</text>
+  </g>
+</svg>
