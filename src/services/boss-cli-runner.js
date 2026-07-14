@@ -296,13 +296,56 @@ class BossCliRunner {
   }
 
   async acquireBrowserWindowIsolation({ runId }) {
-    if (!this.nativeAutomationClient?.configured) return null;
-    const endpoint = String(this.env.BOSS_CDP_ENDPOINT || '').trim();
-    if (!endpoint) throw new Error('window_isolation_endpoint_required');
-    return this.nativeAutomationClient.acquireWindowIsolation({
-      endpoint,
-      owner: `run-${runId}`
-    });
+    // 两层隔离:
+    // 1) 页级 CDP Input.setIgnoreInputEvents(true) —— Mac/Win 都能挡住网页内用户点击
+    // 2) OS 窗口冻结(Win32 EnableWindow) —— 仅 native bridge 可用时生效
+    // 释放时先解 CDP 禁手,再释放 OS lease;CDP 解禁失败不阻断 OS 释放。
+    let inputIgnored = false;
+    try {
+      await this.#run([
+        'set-ignore-input-events',
+        '--run-id', String(runId),
+        '--ignore', 'true'
+      ]);
+      inputIgnored = true;
+    } catch (error) {
+      // 页级禁手失败不阻断 run(兼容旧 Chrome / 单测 mock),记日志后继续。
+      console.warn(`[boss-cli-runner] setIgnoreInputEvents(true) failed for run ${runId}: ${error.message}`);
+    }
+
+    let nativeLease = null;
+    if (this.nativeAutomationClient?.configured) {
+      const endpoint = String(this.env.BOSS_CDP_ENDPOINT || '').trim();
+      if (!endpoint) throw new Error('window_isolation_endpoint_required');
+      nativeLease = await this.nativeAutomationClient.acquireWindowIsolation({
+        endpoint,
+        owner: `run-${runId}`
+      });
+    }
+
+    if (!inputIgnored && !nativeLease) return null;
+
+    return {
+      leaseToken: nativeLease?.leaseToken || `cdp-ignore-${runId}`,
+      inputIgnored,
+      release: async () => {
+        if (inputIgnored) {
+          try {
+            await this.#run([
+              'set-ignore-input-events',
+              '--run-id', String(runId),
+              '--ignore', 'false'
+            ]);
+          } catch (error) {
+            console.warn(`[boss-cli-runner] setIgnoreInputEvents(false) failed for run ${runId}: ${error.message}`);
+          }
+        }
+        if (nativeLease?.release) {
+          return nativeLease.release();
+        }
+        return true;
+      }
+    };
   }
 
   async dismissBlockingOverlays({ runId }) {

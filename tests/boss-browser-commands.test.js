@@ -2663,7 +2663,7 @@ test('clickRequestResume retries the request click when confirm dialog does not 
     { ok: true, found: true, enabled: false, disabled: true, buttonText: '求简历', hintText: '请求中', surroundingText: '求简历 请求中' }
   ];
   const cdpClient = {
-    evaluate: async () => ({ type: 'string', value: JSON.stringify(evaluateResponses.shift()) }),
+    evaluate: withChatPageUrlEvaluate(async () => ({ type: 'string', value: JSON.stringify(evaluateResponses.shift()) })),
     sendCommand: async () => {},
     dispatchMouseClick: async (payload) => { clicks.push(payload); }
   };
@@ -2699,7 +2699,7 @@ test('clickRequestResume confirms when attachment appears even if request button
     }
   ];
   const cdpClient = {
-    evaluate: async () => ({ type: 'string', value: JSON.stringify(evaluateResponses.shift()) }),
+    evaluate: withChatPageUrlEvaluate(async () => ({ type: 'string', value: JSON.stringify(evaluateResponses.shift()) })),
     sendCommand: async () => {},
     dispatchMouseClick: async (payload) => { clicks.push(payload); }
   };
@@ -2731,7 +2731,7 @@ test('clickRequestResume returns unconfirmed when confirm closes but request sta
     { ok: true, found: true, enabled: true, disabled: false, buttonText: '求简历', hintText: '', surroundingText: '求简历' }
   ];
   const cdpClient = {
-    evaluate: async () => ({ type: 'string', value: JSON.stringify(evaluateResponses.shift()) }),
+    evaluate: withChatPageUrlEvaluate(async () => ({ type: 'string', value: JSON.stringify(evaluateResponses.shift()) })),
     sendCommand: async () => {},
     dispatchMouseClick: async (payload) => { clicks.push(payload); }
   };
@@ -2762,7 +2762,7 @@ test('clickExchangeAction retries confirm click until the tooltip closes', async
     { ok: true, submitted: true, method: 'pending_text', buttonText: '换微信请求中' }
   ];
   const cdpClient = {
-    evaluate: async () => ({ type: 'string', value: JSON.stringify(evaluateResponses.shift()) }),
+    evaluate: withChatPageUrlEvaluate(async () => ({ type: 'string', value: JSON.stringify(evaluateResponses.shift()) })),
     sendCommand: async () => {},
     dispatchMouseClick: async (payload) => { clicks.push(payload); }
   };
@@ -3650,7 +3650,7 @@ test('resume preview locator falls back to the visible profile entry when a moun
 test('downloadResumeAttachment returns browser-authenticated PDF bytes and metadata', async () => {
   const calls = [];
   const cdpClient = {
-    evaluate: async (payload) => {
+    evaluate: withChatPageUrlEvaluate(async (payload) => {
       calls.push(payload);
       return {
         type: 'string',
@@ -3663,7 +3663,7 @@ test('downloadResumeAttachment returns browser-authenticated PDF bytes and metad
           sourceUrl: 'https://www.zhipin.com/wflow/zpgeek/download/preview4boss/foo'
         })
       };
-    }
+    })
   };
 
   const result = await downloadResumeAttachment({
@@ -3674,9 +3674,10 @@ test('downloadResumeAttachment returns browser-authenticated PDF bytes and metad
   assert.equal(result.fileName, '曾艳简历.pdf');
   assert.equal(result.mimeType, 'application/pdf');
   assert.equal(result.base64, 'QUJD');
-  assert.match(calls[0].expression, /preview4boss/);
-  assert.match(calls[0].expression, /arrayBuffer/);
-  assert.match(calls[0].expression, /attachment-iframe|card-btn/);
+  const downloadCall = calls.find((call) => String(call.expression || '').includes('preview4boss'));
+  assert.ok(downloadCall, 'should evaluate the resume download expression');
+  assert.match(downloadCall.expression, /arrayBuffer/);
+  assert.match(downloadCall.expression, /attachment-iframe|card-btn/);
 });
 
 test('downloadResumeAttachment returns image attachment resumes when BOSS preview is an img dialog', async () => {
@@ -3842,7 +3843,7 @@ test('downloadResumeAttachment escalates to a real CDP click when the synthetic 
   const calls = { mouse: [], download: 0 };
   const reply = (obj) => ({ type: 'string', value: JSON.stringify(obj) });
   const cdpClient = {
-    evaluate: async ({ expression }) => {
+    evaluate: withChatPageUrlEvaluate(async ({ expression }) => {
       if (expression.includes('boss_resume_download_error')) {
         calls.download += 1;
         return reply(previewOpen
@@ -3855,7 +3856,7 @@ test('downloadResumeAttachment escalates to a real CDP click when the synthetic 
           : { ok: true, previewOpen: false, x: 320, y: 240 });
       }
       return reply({ open: previewOpen }); // checkResumePreviewOpen 探测
-    },
+    }),
     dispatchMouseClick: async (payload) => { calls.mouse.push(payload); previewOpen = true; }
   };
 
@@ -3873,7 +3874,7 @@ test('downloadResumeAttachment opens the profile attachment entry when the histo
   const calls = { mouse: [], locate: 0 };
   const reply = (obj) => ({ type: 'string', value: JSON.stringify(obj) });
   const cdpClient = {
-    evaluate: async ({ expression }) => {
+    evaluate: withChatPageUrlEvaluate(async ({ expression }) => {
       if (expression.includes('boss_resume_download_error')) {
         downloadCalls += 1;
         return reply(downloadCalls === 1
@@ -3886,7 +3887,7 @@ test('downloadResumeAttachment opens the profile attachment entry when the histo
         return reply({ ok: true, previewOpen: false, source: 'profile_attachment', x: 1320, y: 140 });
       }
       return reply({ open: true });
-    },
+    }),
     dispatchMouseClick: async (payload) => { calls.mouse.push(payload); }
   };
 
@@ -3904,7 +3905,7 @@ test('downloadResumeAttachment does not escalate (no extra click) when preview t
   const calls = { mouse: [] };
   const reply = (obj) => ({ type: 'string', value: JSON.stringify(obj) });
   const cdpClient = {
-    evaluate: async ({ expression }) => {
+    evaluate: withChatPageUrlEvaluate(async ({ expression }) => {
       if (expression.includes('boss_resume_download_error')) {
         return reply({ ok: false, reason: 'boss_resume_preview_url_unavailable' });
       }
@@ -3912,7 +3913,7 @@ test('downloadResumeAttachment does not escalate (no extra click) when preview t
         return reply({ ok: false, previewOpen: false, reason: 'boss_resume_preview_button_not_found' });
       }
       return reply({ open: false });
-    },
+    }),
     dispatchMouseClick: async (payload) => { calls.mouse.push(payload); }
   };
 
@@ -3930,7 +3931,7 @@ test('downloadResumeAttachment retries the download when the fallback finds the 
   const calls = { mouse: [] };
   const reply = (obj) => ({ type: 'string', value: JSON.stringify(obj) });
   const cdpClient = {
-    evaluate: async ({ expression }) => {
+    evaluate: withChatPageUrlEvaluate(async ({ expression }) => {
       if (expression.includes('boss_resume_download_error')) {
         downloadCalls += 1;
         return reply(downloadCalls === 1
@@ -3941,7 +3942,7 @@ test('downloadResumeAttachment retries the download when the fallback finds the 
         return reply({ ok: true, previewOpen: true }); // 预览其实已经开着
       }
       return reply({ open: true });
-    },
+    }),
     dispatchMouseClick: async (payload) => { calls.mouse.push(payload); }
   };
 
@@ -3952,6 +3953,54 @@ test('downloadResumeAttachment retries the download when the fallback finds the 
   assert.equal(calls.mouse.length, 0, 'no real click needed when the preview is already open');
   assert.equal(downloadCalls, 2, 'must retry the download once the preview is confirmed open');
 }));
+
+
+test('downloadResumeAttachment fails closed when chat page has been navigated away', async () => {
+  const cdpClient = {
+    evaluate: withChatPageUrlEvaluate(
+      async () => ({
+        type: 'string',
+        value: JSON.stringify({ ok: true, fileName: 'x.pdf', base64: 'QUJD' })
+      }),
+      'https://www.zhipin.com/web/chat/job/list'
+    )
+  };
+
+  await assert.rejects(
+    () => downloadResumeAttachment({ cdpClient, targetId: 'target-1' }),
+    /boss_chat_page_left:resume_download/
+  );
+});
+
+test('clickExchangeAction fails closed when chat page has been navigated away', async () => {
+  const cdpClient = {
+    evaluate: withChatPageUrlEvaluate(
+      async () => ({ type: 'string', value: JSON.stringify({ found: true, disabled: false }) }),
+      'https://www.zhipin.com/web/chat/recommend'
+    ),
+    dispatchMouseClick: async () => {}
+  };
+
+  await assert.rejects(
+    () => clickExchangeAction({ cdpClient, targetId: 'target-1', actionText: '换电话' }),
+    /boss_chat_page_left:exchange_phone/
+  );
+});
+
+test('clickRequestResume fails closed when chat page has been navigated away', async () => {
+  const cdpClient = {
+    evaluate: withChatPageUrlEvaluate(
+      async () => ({ type: 'string', value: JSON.stringify({ found: true, disabled: false }) }),
+      'https://www.zhipin.com/web/chat/job/list'
+    ),
+    dispatchMouseClick: async () => {}
+  };
+
+  await assert.rejects(
+    () => clickRequestResume({ cdpClient, targetId: 'target-1' }),
+    /boss_chat_page_left:request_resume/
+  );
+});
 
 // 校验态可注入,避免真实墙钟轮询;每次 wait 调用回一个脚本化布尔,精确模拟"点后是否真的关掉"。
 function makeCloseResumeCdp(evalResponses = []) {
@@ -5446,6 +5495,16 @@ function createResumePreviewDownloadCdpClient({ iframeDocument, fetchImpl, onSle
   };
 
   return createAsyncVmCdpClient({ document, fetchImpl, onSleep });
+}
+
+
+function withChatPageUrlEvaluate(evaluateImpl, chatUrl = 'https://www.zhipin.com/web/chat/index') {
+  return async (payload = {}) => {
+    if (payload.expression === 'window.location.href') {
+      return { type: 'string', value: chatUrl };
+    }
+    return evaluateImpl(payload);
+  };
 }
 
 function createAsyncVmCdpClient({ document, window = {}, fetchImpl, onSleep }) {

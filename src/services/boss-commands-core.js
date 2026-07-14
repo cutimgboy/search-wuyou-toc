@@ -65,6 +65,53 @@ async function bringToFront({ cdpClient, targetId, urlPrefix } = {}) {
   return { ok: true };
 }
 
+async function setIgnoreInputEvents({ cdpClient, targetId, urlPrefix, ignore = true } = {}) {
+  if (typeof cdpClient?.setIgnoreInputEvents !== 'function') {
+    throw new Error('boss_set_ignore_input_events_unavailable');
+  }
+  return cdpClient.setIgnoreInputEvents({
+    targetId,
+    urlPrefix,
+    ignore: Boolean(ignore)
+  });
+}
+
+// 简历 / 电话 / 微信交换都依赖「当前打开的聊天会话页」。
+// 页面被切到职位列表 / 推荐页 / 其它 shell 时,继续点附件或换联系方式会假失败甚至点错。
+function isBossChatConversationUrl(url) {
+  const raw = String(url || '').trim();
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw, 'https://www.zhipin.com');
+    const path = String(parsed.pathname || '');
+    // 沟通主会话: /web/chat/index 或历史 /web/chat 根路径。
+    // 明确排除 job/list、recommend、search 等非会话 shell。
+    if (/\/web\/chat\/?(?:index)?\/?$/i.test(path)) return true;
+    if (/\/web\/chat\/index\b/i.test(path)) return true;
+    return false;
+  } catch (_) {
+    return /\/web\/chat(?:\/index)?(?:[?#]|$)/i.test(raw)
+      && !/\/web\/chat\/(?:job\/list|recommend|search|data-recruit)/i.test(raw);
+  }
+}
+
+async function assertBossChatConversationPage({
+  cdpClient,
+  targetId,
+  urlPrefix,
+  purpose = 'chat_exchange'
+} = {}) {
+  const currentUrl = await getUrl({ cdpClient, targetId, urlPrefix });
+  if (!isBossChatConversationUrl(currentUrl)) {
+    const err = new Error(`boss_chat_page_left:${purpose}`);
+    err.code = 'boss_chat_page_left';
+    err.currentUrl = currentUrl || null;
+    err.purpose = purpose;
+    throw err;
+  }
+  return { ok: true, url: currentUrl };
+}
+
 async function dismissBlockingOverlays({
   cdpClient,
   targetId,
@@ -802,6 +849,9 @@ module.exports = {
   realClick,
   realClickByText,
   bringToFront,
+  setIgnoreInputEvents,
+  isBossChatConversationUrl,
+  assertBossChatConversationPage,
   dismissBlockingOverlays,
   getUrl,
   evaluateJson,

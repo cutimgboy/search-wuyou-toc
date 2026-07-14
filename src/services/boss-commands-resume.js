@@ -1,7 +1,8 @@
 const {
   randomDelay,
   randomDelayBetween,
-  evaluateJson
+  evaluateJson,
+  assertBossChatConversationPage
 } = require('./boss-commands-core');
 
 const {
@@ -57,6 +58,14 @@ async function downloadResumeAttachment({
   urlPrefix,
   timeoutMs = 8_000
 } = {}) {
+  // 下载前硬门:不在聊天会话页就直接 fail-closed,避免在 job/list/recommend 上空找 .card-btn。
+  await assertBossChatConversationPage({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    purpose: 'resume_download'
+  });
+
   let result = await evaluateJson({
     cdpClient,
     targetId,
@@ -500,6 +509,13 @@ async function clickRequestResume({
   targetId,
   urlPrefix
 } = {}) {
+  await assertBossChatConversationPage({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    purpose: 'request_resume'
+  });
+
   // Phase 1: Wait for "求简历" button to become enabled (up to 8 seconds)
   let waitedMs = 0;
   let buttonReady = false;
@@ -553,6 +569,18 @@ async function clickExchangeAction({
   urlPrefix,
   actionText = '求简历'
 } = {}) {
+  const purpose = actionText === '换电话'
+    ? 'exchange_phone'
+    : actionText === '换微信'
+      ? 'exchange_wechat'
+      : `exchange_${String(actionText || 'action')}`;
+  await assertBossChatConversationPage({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    purpose
+  });
+
   const errorPrefix = `boss_chat_exchange_${actionText}`;
 
   // Phase 1: Wait for button to become enabled (up to 15 seconds)

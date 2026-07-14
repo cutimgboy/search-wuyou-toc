@@ -548,6 +548,18 @@ class BossCdpClient {
     });
   }
 
+  // 执行期禁手(页级):忽略用户对该 page target 的真实输入事件,自动化 CDP 输入仍可用。
+  // 不替代 OS 窗口冻结;Mac 无 Win32 EnableWindow 时作为跨平台最小硬隔离。
+  async setIgnoreInputEvents({ targetId, urlPrefix, ignore = true } = {}) {
+    await this.sendCommand({
+      targetId,
+      urlPrefix,
+      method: 'Input.setIgnoreInputEvents',
+      params: { ignore: Boolean(ignore) }
+    });
+    return { ok: true, ignore: Boolean(ignore) };
+  }
+
   async dispatchInsertText({ targetId, urlPrefix, text } = {}) {
     await this.sendCommand({
       targetId,

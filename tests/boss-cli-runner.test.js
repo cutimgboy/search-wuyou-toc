@@ -501,11 +501,16 @@ test('BossCliRunner dismissBlockingOverlays forwards run id and parses result', 
 
 test('BossCliRunner acquires native window isolation for its own account endpoint', async () => {
   const calls = [];
+  const cliCalls = [];
   const runner = new BossCliRunner({
     env: {
       BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9224',
       TOC_NATIVE_AUTOMATION_BRIDGE_URL: 'http://127.0.0.1:54323',
       TOC_NATIVE_AUTOMATION_BRIDGE_TOKEN: 'native-token'
+    },
+    executeCliImpl: async (argv) => {
+      cliCalls.push(argv);
+      return { exitCode: 0, stdout: JSON.stringify({ ok: true, ignore: true }) };
     },
     nativeAutomationClient: {
       configured: true,
@@ -518,7 +523,49 @@ test('BossCliRunner acquires native window isolation for its own account endpoin
 
   const lease = await runner.acquireBrowserWindowIsolation({ runId: 42 });
   assert.equal(lease.leaseToken, 'window-1');
+  assert.equal(lease.inputIgnored, true);
   assert.deepEqual(calls, [{ endpoint: 'http://127.0.0.1:9224', owner: 'run-42' }]);
+  assert.deepEqual(cliCalls[0], [
+    'set-ignore-input-events',
+    '--run-id', '42',
+    '--ignore', 'true'
+  ]);
+
+  await lease.release();
+  assert.deepEqual(cliCalls[1], [
+    'set-ignore-input-events',
+    '--run-id', '42',
+    '--ignore', 'false'
+  ]);
+});
+
+test('BossCliRunner still isolates via CDP ignore-input when native bridge is unavailable', async () => {
+  const cliCalls = [];
+  const runner = new BossCliRunner({
+    env: { BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9225' },
+    executeCliImpl: async (argv) => {
+      cliCalls.push(argv);
+      return { exitCode: 0, stdout: JSON.stringify({ ok: true, ignore: argv.includes('true') }) };
+    },
+    nativeAutomationClient: { configured: false }
+  });
+
+  const lease = await runner.acquireBrowserWindowIsolation({ runId: 77 });
+  assert.ok(lease);
+  assert.equal(lease.inputIgnored, true);
+  assert.equal(lease.leaseToken, 'cdp-ignore-77');
+  assert.deepEqual(cliCalls[0], [
+    'set-ignore-input-events',
+    '--run-id', '77',
+    '--ignore', 'true'
+  ]);
+
+  await lease.release();
+  assert.deepEqual(cliCalls[1], [
+    'set-ignore-input-events',
+    '--run-id', '77',
+    '--ignore', 'false'
+  ]);
 });
 
 test('BossCliRunner bringToFront is a no-op under focus emulation default (never raises the window)', async () => {

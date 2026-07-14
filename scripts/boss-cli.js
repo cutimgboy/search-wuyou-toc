@@ -783,6 +783,19 @@ async function runCommand({ options, config, cdpClient, sessionStore, nativeAuto
     return { ok: true };
   }
 
+  if (options.command === 'set-ignore-input-events') {
+    const session = await sessionStore.loadSession(options.runId);
+    const rawIgnore = options.ignore;
+    const ignore = !(rawIgnore === false || rawIgnore === 'false' || rawIgnore === 0 || rawIgnore === '0');
+    const result = await browserCommands.setIgnoreInputEvents({
+      cdpClient,
+      targetId: session.targetId,
+      urlPrefix: config.bossCdpTargetUrlPrefix,
+      ignore
+    });
+    return { ok: true, ignore: Boolean(result?.ignore ?? ignore) };
+  }
+
   if (options.command === 'dismiss-overlays') {
     const session = await sessionStore.loadSession(options.runId);
     const result = await browserCommands.dismissBlockingOverlays({
