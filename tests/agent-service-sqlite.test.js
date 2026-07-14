@@ -384,6 +384,73 @@ test('AgentService listResumeRecoveryCandidates 只回本账号窗口内「收�
   }
 });
 
+
+test('AgentService listContactRecoveryCandidates 回访已交换未落库的电话/微信', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+  try {
+    await jobs.upsertJobsBatch({
+      jobs: [{ jobKey: 'boss:contact-rec', bossEncryptJobId: 'enc-contact-rec', jobName: '联系方式补采' }]
+    });
+    const run = await agent.createRun({ runKey: 'contact-recover:list', jobKey: 'boss:contact-rec', mode: 'inbox_drain' });
+    const hoursAgo = (h) => new Date(Date.now() - h * 3600 * 1000).toISOString();
+
+    const seed = async ({ geek, phone = null, wechat = null, phoneSent = false, wechatSent = false, guard = 'active', sentAt = hoursAgo(2) }) => {
+      await pool.query(
+        'insert into people (boss_account_id, boss_encrypt_geek_id, name, phone, wechat) values (1, $1, $1, $2, $3)',
+        [geek, phone, wechat]
+      );
+      await pool.query(
+        `insert into job_candidates (job_id, person_id, lifecycle_status, guard_status)
+         select j.id, p.id, 'responded', $2
+         from jobs j, people p
+         where j.job_key = 'boss:contact-rec' and p.boss_encrypt_geek_id = $1`,
+        [geek, guard]
+      );
+      const jc = await pool.query(
+        `select jc.id from job_candidates jc join people p on p.id = jc.person_id
+          where p.boss_encrypt_geek_id = $1`,
+        [geek]
+      );
+      const jcId = jc.rows[0].id;
+      if (phoneSent) {
+        await pool.query(
+          `insert into candidate_actions (job_candidate_id, action_type, dedupe_key, created_at, payload)
+           values ($1, 'exchange_phone_sent', $2, $3, '{}')`,
+          [jcId, `phone-sent:${geek}`, sentAt]
+        );
+      }
+      if (wechatSent) {
+        await pool.query(
+          `insert into candidate_actions (job_candidate_id, action_type, dedupe_key, created_at, payload)
+           values ($1, 'exchange_wechat_sent', $2, $3, '{}')`,
+          [jcId, `wechat-sent:${geek}`, sentAt]
+        );
+      }
+    };
+
+    await seed({ geek: 'need-phone', phoneSent: true });
+    await seed({ geek: 'need-wechat', wechatSent: true });
+    await seed({ geek: 'already-phone', phone: '13800000000', phoneSent: true });
+    await seed({ geek: 'no-send' });
+    await seed({ geek: 'unsuitable', phoneSent: true, guard: 'unsuitable' });
+    await seed({ geek: 'stale', phoneSent: true, sentAt: hoursAgo(24 * 10) });
+
+    const rows = await agent.listContactRecoveryCandidates({ runId: run.id, windowDays: 3, limit: 10 });
+    assert.deepEqual(rows.map((r) => r.encryptUid).sort(), ['need-phone', 'need-wechat']);
+    const phoneRow = rows.find((r) => r.encryptUid === 'need-phone');
+    assert.equal(phoneRow.needPhone, true);
+    assert.equal(phoneRow.needWechat, false);
+    const wechatRow = rows.find((r) => r.encryptUid === 'need-wechat');
+    assert.equal(wechatRow.needPhone, false);
+    assert.equal(wechatRow.needWechat, true);
+  } finally {
+    await pool.end();
+  }
+});
+
 test('AgentService recordAttachment(downloaded) 直达路径也冻结 resume_received_at', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);

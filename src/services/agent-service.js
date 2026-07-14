@@ -1726,6 +1726,71 @@ class AgentService {
     return { ok: true, status: completed ? 'completed' : 'backoff' };
   }
 
+  // 电话/微信补采清单:已发出交换动作,但 people 上仍无对应号码。
+  // 场景与简历补下同类——交换成功瞬间页面被切走,inspect 没落到库;红点已消则 drain 永不回访。
+  // 只回访补读,不重新点「换电话/换微信」。
+  async listContactRecoveryCandidates({
+    runId,
+    limit = 2,
+    windowDays = 3,
+    now = new Date()
+  } = {}) {
+    const bossAccountId = await this.#resolveBossAccountIdFromRun(runId);
+    const max = Math.max(1, Math.min(20, Math.floor(Number(limit) || 2)));
+    const days = Math.max(1, Math.floor(Number(windowDays) || 3));
+    const nowDate = now instanceof Date ? now : new Date(now);
+    if (Number.isNaN(nowDate.getTime())) throw new Error('contact_recovery_now_invalid');
+    const cutoffIso = new Date(nowDate.getTime() - days * 24 * 3600 * 1000).toISOString();
+    const result = await this.pool.query(
+      `with latest_exchange as (
+         select ca.job_candidate_id as candidate_id,
+                max(case when ca.action_type = 'exchange_phone_sent' then ca.created_at end) as phone_sent_at,
+                max(case when ca.action_type = 'exchange_wechat_sent' then ca.created_at end) as wechat_sent_at
+           from candidate_actions ca
+           join job_candidates jc on jc.id = ca.job_candidate_id
+           join jobs j on j.id = jc.job_id
+          where j.boss_account_id = $1
+            and ca.action_type in ('exchange_phone_sent', 'exchange_wechat_sent')
+            and datetime(ca.created_at) >= datetime($2)
+          group by ca.job_candidate_id
+       )
+       select jc.id as "candidateId",
+              p.boss_encrypt_geek_id as "encryptUid",
+              p.name as name,
+              j.job_key as "jobKey",
+              case
+                when le.phone_sent_at is not null
+                 and nullif(trim(coalesce(p.phone, '')), '') is null
+                then 1 else 0
+              end as "needPhone",
+              case
+                when le.wechat_sent_at is not null
+                 and nullif(trim(coalesce(p.wechat, '')), '') is null
+                then 1 else 0
+              end as "needWechat",
+              le.phone_sent_at as "phoneSentAt",
+              le.wechat_sent_at as "wechatSentAt"
+         from latest_exchange le
+         join job_candidates jc on jc.id = le.candidate_id
+         join jobs j on j.id = jc.job_id
+         join people p on p.id = jc.person_id
+        where j.boss_account_id = $1
+          and jc.guard_status = 'active'
+          and (
+            (le.phone_sent_at is not null and nullif(trim(coalesce(p.phone, '')), '') is null)
+            or (le.wechat_sent_at is not null and nullif(trim(coalesce(p.wechat, '')), '') is null)
+          )
+        order by coalesce(le.phone_sent_at, le.wechat_sent_at) asc, jc.id asc
+        limit $3`,
+      [bossAccountId, cutoffIso, max]
+    );
+    return (result.rows || []).map((row) => ({
+      ...row,
+      needPhone: Number(row.needPhone) === 1,
+      needWechat: Number(row.needWechat) === 1
+    }));
+  }
+
   async projectImportedEvent({ runId, attemptId, event }) {
     if (isProjectedCandidateImportEvent(event)) {
       const jobKey = getImportedField(event, 'jobKey');

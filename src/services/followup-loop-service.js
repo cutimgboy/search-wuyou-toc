@@ -96,6 +96,8 @@ const {
 const MESSAGE_READ_FAILURE_BREAKER = 3;
 const CHAT_INDEX_URL = 'https://www.zhipin.com/web/chat/index';
 const RESUME_RECOVERY_MAX_PER_RUN = 2;
+const CONTACT_RECOVERY_MAX_PER_RUN = 2;
+const CONTACT_RECOVERY_WINDOW_DAYS = 3;
 const RECOMMEND_INDEX_URL = 'https://www.zhipin.com/web/chat/recommend';
 
 // isBossHostname / isRecommendPageUrl 统一从 source-loop-pure 引入(唯一权威定义,
@@ -301,9 +303,11 @@ class FollowupLoopService {
       attachmentFound: 0,
       resumeDownloaded: 0,
       resumeRecovered: 0,
+      contactRecovered: 0,
       messagesSynced: 0,
       rechatSent: 0,
       resumeRecovered: 0,
+      contactRecovered: 0,
       skipped: 0,
       skippedByResumeStage: 0,
       skippedByInboundFilter: 0,
@@ -747,6 +751,8 @@ class FollowupLoopService {
       if (mode === 'inbox_drain' && !signal?.aborted) {
         const recoveryResult = await this.#runResumeRecoveryPhase({ runId, runner, stats, signal });
         if (recoveryResult?.ok === false) return recoveryResult;
+        const contactRecoveryResult = await this.#runContactRecoveryPhase({ runId, runner, stats, signal });
+        if (contactRecoveryResult?.ok === false) return contactRecoveryResult;
       }
 
       await parkPage();
@@ -1056,10 +1062,12 @@ class FollowupLoopService {
       return { ok: false, stats: stoppedSummary, reason: 'manually_stopped' };
     }
 
-    // Phase 7b: unread 队列处理完后补偿「已收到但未下载」的简历。
+    // Phase 7b: unread 队列处理完后补偿「已收到但未下载」的简历 / 「已交换未落库」的电话微信。
     if (mode === 'inbox_drain' && !signal?.aborted) {
       const recoveryResult = await this.#runResumeRecoveryPhase({ runId, runner, stats, signal });
       if (recoveryResult?.ok === false) return recoveryResult;
+      const contactRecoveryResult = await this.#runContactRecoveryPhase({ runId, runner, stats, signal });
+      if (contactRecoveryResult?.ok === false) return contactRecoveryResult;
     }
 
     // Phase 7: Re-chat phase (after processing unread threads)
@@ -4988,6 +4996,196 @@ class FollowupLoopService {
     const onlyName = normalizeFileName(only.fileName);
     if (explicitName && onlyName && explicitName !== onlyName) return null;
     return only;
+  }
+
+
+  // 电话/微信补采(inbox_drain 收尾):只补读已交换但未落库的联系方式,不重新点交换按钮。
+  async #runContactRecoveryPhase({ runId, runner, stats, signal }) {
+    if (typeof this.agentService.listContactRecoveryCandidates !== 'function') return { ok: true };
+    let pending;
+    try {
+      pending = await this.agentService.listContactRecoveryCandidates({
+        runId,
+        limit: CONTACT_RECOVERY_MAX_PER_RUN,
+        windowDays: CONTACT_RECOVERY_WINDOW_DAYS
+      });
+    } catch (error) {
+      stats.errors += 1;
+      await this.#recordEvent(runId, {
+        eventId: `contact-recovery-list-error:${runId}`,
+        eventType: 'followup_loop_warning',
+        stage: 'followup_loop',
+        message: `contact recovery list failed: ${error.message}`,
+        payload: { error: error.message }
+      });
+      return { ok: true };
+    }
+    if (!Array.isArray(pending) || pending.length === 0) return { ok: true };
+
+    const overlayGuard = await this.#guardBlockingOverlays({
+      runId,
+      runner,
+      stats,
+      mode: 'inbox_drain',
+      phase: 'before_contact_recovery'
+    });
+    if (!overlayGuard.ok) return overlayGuard.result;
+
+    try {
+      await runner.selectChatAllFilter({ runId });
+      await this.#sleepHumanizedAction({ minMs: 400, maxMs: 1000 });
+    } catch (error) {
+      const authBlocked = await this.#stopIfAuthBlocked({
+        runId,
+        runner,
+        stats,
+        phase: 'contact_recovery_select_all_failed',
+        error
+      });
+      if (authBlocked) return authBlocked;
+      stats.errors += 1;
+      await this.#recordEvent(runId, {
+        eventId: `contact-recovery-select-all-error:${runId}`,
+        eventType: 'followup_loop_warning',
+        stage: 'followup_loop',
+        message: `contact recovery could not select all chats: ${error.message}`,
+        payload: { error: error.message }
+      });
+      return { ok: true };
+    }
+
+    for (const item of pending) {
+      if (signal?.aborted) break;
+      const guard = await this.#guardBlockingOverlays({
+        runId,
+        runner,
+        stats,
+        mode: 'inbox_drain',
+        phase: 'before_contact_recovery_candidate'
+      });
+      if (!guard.ok) return guard.result;
+      const result = await this.#recoverOneContact({ runId, runner, stats, item });
+      if (result?.ok === false) return result;
+    }
+    return { ok: true };
+  }
+
+  async #recoverOneContact({ runId, runner, stats, item }) {
+    const candidateId = Number(item?.candidateId);
+    const encryptUid = String(item?.encryptUid || '');
+    const jobKey = String(item?.jobKey || '');
+    const candidateName = String(item?.name || encryptUid || candidateId);
+    const needPhone = Boolean(item?.needPhone);
+    const needWechat = Boolean(item?.needWechat);
+    if (!candidateId || !encryptUid || !jobKey || (!needPhone && !needWechat)) {
+      return { ok: true };
+    }
+
+    try {
+      if (typeof runner.scrollChatListToUid === 'function') {
+        try {
+          await runner.scrollChatListToUid({ runId, encryptUid });
+        } catch (_) { /* openChatThread still validates */ }
+      }
+      await runner.openChatThread({ runId, uid: encryptUid });
+      await this.#throwIfAuthBlockedAfterAction({
+        runId,
+        runner,
+        stats,
+        phase: 'after_contact_recovery_thread_open'
+      });
+      await this.#sleepHumanizedAction({ minMs: 350, maxMs: 900 });
+
+      // 页面守卫:不在会话页就 fail-closed,等下一轮。
+      if (typeof runner.getUrl === 'function') {
+        try {
+          const url = await runner.getUrl({ runId });
+          if (url && !String(url).includes('/web/chat/index')) {
+            throw new Error(`boss_chat_page_left:contact_recovery:${url}`);
+          }
+        } catch (error) {
+          if (String(error.message || '').includes('boss_chat_page_left')) throw error;
+        }
+      }
+
+      let exchangeState = null;
+      try {
+        exchangeState = await runner.inspectContactExchangeState({ runId });
+      } catch (error) {
+        throw new Error(`contact_recovery_inspect_failed:${error.message}`);
+      }
+      await this.#throwIfAuthBlockedAfterAction({
+        runId,
+        runner,
+        stats,
+        phase: 'after_contact_recovery_inspect'
+      });
+
+      const collectedInfo = {
+        phone: needPhone && Boolean(exchangeState?.phone?.collected),
+        wechat: needWechat && Boolean(exchangeState?.wechat?.collected),
+        phoneValue: '',
+        wechatValue: '',
+        phoneSource: 'contact_recovery',
+        wechatSource: 'contact_recovery'
+      };
+      if (!collectedInfo.phone && !collectedInfo.wechat) {
+        await this.#recordEvent(runId, {
+          eventId: `contact-recovery-not-ready:${runId}:${candidateId}`,
+          eventType: 'followup_loop_warning',
+          stage: 'followup_loop',
+          message: `contact recovery skipped ${candidateName}: exchange not collected on page`,
+          payload: { encryptUid, candidateId, needPhone, needWechat, exchangeState }
+        });
+        return { ok: true };
+      }
+
+      const persistResult = await this.#persistExchangedContacts({
+        runId,
+        jobKey,
+        encryptUid,
+        candidateId,
+        candidateName,
+        collectedInfo,
+        runner,
+        stage: 'contact_recovery'
+      });
+
+      if (persistResult?.phoneValue || persistResult?.wechatValue || persistResult?.persisted) {
+        stats.contactRecovered = Number(stats.contactRecovered || 0) + 1;
+        await this.#recordEvent(runId, {
+          eventId: `contact-recovery-done:${runId}:${candidateId}`,
+          eventType: 'contact_recovery_collected',
+          stage: 'followup_loop',
+          message: `contact recovery collected for ${candidateName}`,
+          payload: {
+            encryptUid,
+            candidateId,
+            phone: Boolean(persistResult?.phoneValue),
+            wechat: Boolean(persistResult?.wechatValue)
+          }
+        });
+      }
+      return { ok: true };
+    } catch (error) {
+      const authBlocked = await this.#stopIfAuthBlocked({
+        runId,
+        runner,
+        stats,
+        phase: 'contact_recovery_candidate_failed',
+        error
+      });
+      if (authBlocked) return authBlocked;
+      stats.errors += 1;
+      await this.#recordEvent(runId, {
+        eventId: `contact-recovery-error:${runId}:${candidateId || encryptUid}`,
+        eventType: 'followup_loop_warning',
+        stage: 'followup_loop',
+        message: `contact recovery failed for ${candidateName}: ${error.message}`,
+        payload: { encryptUid, candidateId, error: error.message, needPhone, needWechat }
+      });
+      return { ok: true };
+    }
   }
 
   async #syncRecoveryThreadBeforeLeaving({ runId, jobKey, encryptUid, candidateId, candidateName, stats, runner }) {

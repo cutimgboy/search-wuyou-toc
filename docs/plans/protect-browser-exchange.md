@@ -30,3 +30,10 @@
 node --test tests/boss-cli-runner.test.js tests/boss-browser-commands.test.js
 # 186 pass
 ```
+
+
+## 第二阶段(已落地)
+- 简历补下载补偿队列(cherry-pick + 收敛)
+- 电话/微信补采: `listContactRecoveryCandidates` + inbox_drain 收尾 `#runContactRecoveryPhase`
+  - 只补读已交换未落库的联系方式,不重新点交换按钮
+  - 3 天窗口 + 每轮最多 2 人
