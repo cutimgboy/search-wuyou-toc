@@ -302,8 +302,9 @@ test('GET /api/toc/report-stats counts received resumes even when one local down
 
     const stats = (await request(app).get(`/api/toc/report-stats?date=${DAY}`).expect(200)).body.stats;
     assert.equal(stats.resumes, 4, 'BOSS 已收到 4 份时不能因一份本地下载失败只报 3');
-    assert.equal(stats.resumeBucket, 4);
-    assert.equal(stats.dedupPeople, 4);
+    assert.equal(stats.resumesDownloaded, 3, '本地下载数必须保留真实的 3 份');
+    assert.equal(stats.resumeBucket, 3, '有效结果环只统计文件已经到手的人');
+    assert.equal(stats.dedupPeople, 3);
 
     const otherStats = (await request(app)
       .get(`/api/toc/report-stats?date=${DAY}`)
@@ -323,6 +324,45 @@ test('GET /api/toc/report-stats counts received resumes even when one local down
     assert.equal(attachmentTruth.rows.filter((row) => row.status === 'discovered').length, 3);
     assert.ok(attachmentTruth.rows.filter((row) => row.status === 'discovered').every((row) => row.downloaded_at == null),
       'reporting must not disguise received-only rows as downloaded');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('GET /api/toc/report-stats keeps legacy received dates stable across later downloads', async () => {
+  const { app, pool } = await createHomeApp();
+  try {
+    const job = await seedJob(pool, { key: 'resume-legacy-fallback', name: '历史简历岗位' });
+
+    const attachmentPerson = await seedPerson(pool, { geek: 'legacy-attachment-date' });
+    const attachmentJc = await seedJc(pool, { jobId: job, personId: attachmentPerson, lifecycle: 'resume_downloaded' });
+    await pool.query(
+      `update job_candidates
+          set resume_state = 'downloaded', resume_received_at = null,
+              resume_downloaded_at = '2026-07-05T02:00:00.000Z'
+        where id = $1`,
+      [attachmentJc]
+    );
+    await pool.query(
+      `insert into candidate_attachments (job_candidate_id, file_name, status, created_at)
+       values ($1, 'legacy.pdf', 'discovered', '2026-07-04T03:00:00.000Z')`,
+      [attachmentJc]
+    );
+
+    const downloadedOnlyPerson = await seedPerson(pool, { geek: 'legacy-downloaded-only' });
+    const downloadedOnlyJc = await seedJc(pool, { jobId: job, personId: downloadedOnlyPerson, lifecycle: 'resume_downloaded' });
+    await pool.query(
+      `update job_candidates
+          set resume_state = 'downloaded', resume_received_at = null,
+              resume_downloaded_at = '2026-07-04T04:00:00.000Z'
+        where id = $1`,
+      [downloadedOnlyJc]
+    );
+
+    const dayStats = (await request(app).get('/api/toc/report-stats?date=2026-07-04').expect(200)).body.stats;
+    assert.equal(dayStats.resumes, 2, '附件首见时间优先于稍后的下载时间,无附件时才回退 downloaded_at');
+    const nextDayStats = (await request(app).get('/api/toc/report-stats?date=2026-07-05').expect(200)).body.stats;
+    assert.equal(nextDayStats.resumes, 0, '后续补下载不能把历史收到数搬到下载日');
   } finally {
     await pool.end();
   }

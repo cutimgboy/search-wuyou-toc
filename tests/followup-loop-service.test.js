@@ -143,6 +143,10 @@ function createMockBossCliRunner({
       calls.push({ command: 'selectChatAllFilter', ...opts });
       return { ok: true, selected: 'all' };
     },
+    async scrollChatListToUid(opts) {
+      calls.push({ command: 'scrollChatListToUid', ...opts });
+      return { ok: true, found: true };
+    },
     async inspectVisibleChatList(opts) {
       calls.push({ command: 'inspectVisibleChatList', ...opts });
       if (typeof visibleThreads === 'function') {
@@ -298,10 +302,14 @@ function createMockAgentService() {
   const failures = [];
   const contactUpdates = [];
   const sightings = [];
+  const recoveryAttempts = [];
+  const recoveryFinishes = [];
 
   const guardUnsuitableCalls = [];
   return {
     events, messages, actions, attachments, completions, failures, contactUpdates, sightings,
+    recoveryAttempts, recoveryFinishes,
+    resumeRecoveryCandidates: [],
     guardUnsuitableCalls,
     candidateUpserts: [],
     existingCandidatePersistence: null,
@@ -357,7 +365,18 @@ function createMockAgentService() {
     },
     async recordAttachment(payload) {
       attachments.push(payload);
-      return { ok: true, attachmentId: attachments.length };
+      return { ok: true, attachmentId: payload.attachmentId || attachments.length };
+    },
+    async listResumeRecoveryCandidates() {
+      return this.resumeRecoveryCandidates;
+    },
+    async beginResumeRecoveryAttempt(payload) {
+      recoveryAttempts.push(payload);
+      return { ok: true, attemptCount: recoveryAttempts.length, nextAttemptAt: '2026-07-14T09:00:00.000Z' };
+    },
+    async finishResumeRecoveryAttempt(payload) {
+      recoveryFinishes.push(payload);
+      return { ok: true };
     },
     async hasDownloadedAttachment() {
       return false;
@@ -7008,182 +7027,302 @@ test('inbox_drain 空跑(无未读)收尾原地免刷:既不导航也不 force r
   assert.notEqual(navCalls[0].force, true);
 });
 
-// ── 简历补下载兜底(07-14 王超 3vs4:张小军收到未下载永久漏补回归)──────────────
-const { createSqlitePool } = require('../src/db/sqlite-pool');
-const { ensureDatabaseSchema } = require('../src/db/init');
-const { AgentService } = require('../src/services/agent-service');
-const { JobService } = require('../src/services/job-service');
-
-async function setupResumeRecoveryFixture({
-  receivedAgoMs = 2 * 3600 * 1000,
-  guardStatus = 'active',
-  attachmentStatus = 'discovered',
-  resumeState = 'received'
-} = {}) {
-  const pool = createSqlitePool('sqlite::memory:');
-  await ensureDatabaseSchema(pool);
-  const agentService = new AgentService({ pool });
-  const jobService = new JobService({ pool, agentService });
-  await jobService.upsertJobsBatch({
-    jobs: [{ jobKey: 'boss:recover', bossEncryptJobId: 'enc-job-r', jobName: '补下岗位' }]
+test('inbox_drain safely recovers a received resume and syncs messages before leaving the chat', async () => {
+  const uid = 'resume-recovery-geek';
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [],
+    attachmentStates: {
+      [uid]: { ok: true, present: true, buttonEnabled: true, fileName: '张小军简历.pdf' }
+    },
+    messageResults: {
+      [uid]: { ok: true, messages: [{ from: '候选人', text: '刚补充了一条消息', type: 'text' }] }
+    },
+    downloadResults: {
+      3100: { ok: true, fileName: '张小军简历.pdf', sha256: 'sha-recovered', storedPath: '/tmp/张小军简历.pdf' }
+    }
   });
-  const run = await agentService.createRun({
-    runKey: `drain-recover-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
-    jobKey: 'boss:recover',
-    mode: 'inbox_drain'
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return { ok: true, threads: [] };
+  };
+  const agentService = createMockAgentService();
+  agentService.resumeRecoveryCandidates = [{
+    candidateId: 501,
+    encryptUid: uid,
+    name: '张小军',
+    jobKey: 'boss:sales',
+    pendingAttachments: [
+      { id: 900, fileName: '旧版简历.pdf', bossAttachmentId: null },
+      { id: 901, fileName: '张小军简历.pdf', bossAttachmentId: null }
+    ]
+  }];
+  const service = createFollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    resumesRoot: '/tmp',
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
   });
-  const receivedAt = new Date(Date.now() - receivedAgoMs).toISOString();
-  await pool.query("insert into people (boss_account_id, boss_encrypt_geek_id, name) values (1, 'geek-zxj', '张小军')");
-  await pool.query(
-    `insert into job_candidates (job_id, person_id, lifecycle_status, guard_status, resume_state, resume_received_at)
-     select j.id, p.id, 'resume_received', $1, $2, $3 from jobs j, people p
-     where j.job_key = 'boss:recover' and p.boss_encrypt_geek_id = 'geek-zxj'`,
-    [guardStatus, resumeState, receivedAt]
-  );
-  await pool.query(
-    `insert into candidate_attachments (job_candidate_id, boss_attachment_id, file_name, status, downloaded_at)
-     select jc.id, 'att-zxj', '张小军的简历.pdf', $1, $2 from job_candidates jc`,
-    [attachmentStatus, attachmentStatus === 'downloaded' ? receivedAt : null]
-  );
-  if (attachmentStatus === 'downloaded') {
-    await pool.query("update job_candidates set resume_state = 'downloaded', lifecycle_status = 'resume_downloaded'");
-  }
-  return { pool, agentService, run };
-}
 
-test('inbox_drain 无红点时补下「已收到未下载」的简历,附件不得永久停在 discovered', async () => {
-  const { pool, agentService, run } = await setupResumeRecoveryFixture();
-  try {
-    const bossCliRunner = createMockBossCliRunner({
-      visibleThreads: [],
-      attachmentStates: {
-        'geek-zxj': { ok: true, present: true, buttonEnabled: true, buttonDisabled: false, fileName: '张小军的简历.pdf' }
-      },
-      previewMeta: { [run.id]: { ok: true, encryptResumeId: 'res-zxj' } },
-      downloadResults: { [run.id]: { ok: true, fileName: '张小军的简历.pdf', sha256: 'sha-zxj' } }
-    });
-    const service = createFollowupLoopService({
-      bossCliRunner,
-      agentService,
-      llmEvaluator: createMockLlmEvaluator([]),
-      threadDelayMin: 0,
-      threadDelayMax: 0,
-      sleep: immediateSleep
-    });
+  const result = await service.run({
+    runId: 3100,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
 
-    const result = await service.run({ runId: run.id, mode: 'inbox_drain' });
-    assert.equal(result.ok, true);
-
-    // 核心症状:红点已被消费(本轮 0 未读)后,下载失败的简历必须还有补下机会
-    const att = await pool.query('select status, downloaded_at, sha256 from candidate_attachments');
-    assert.equal(att.rows.length, 1, '补下应更新既有附件行,不重复建行');
-    assert.equal(att.rows[0].status, 'downloaded', '附件不能永久停在 discovered');
-    assert.ok(att.rows[0].downloaded_at, '补下成功要写真实下载时间');
-    assert.equal(att.rows[0].sha256, 'sha-zxj');
-    const jc = await pool.query('select resume_state, lifecycle_status from job_candidates');
-    assert.equal(jc.rows[0].resume_state, 'downloaded');
-    assert.equal(jc.rows[0].lifecycle_status, 'resume_downloaded');
-
-    // 纯数据补偿红线:不发消息/不求简历/不做联系方式交换
-    const cmds = bossCliRunner.calls.map((c) => c.command);
-    assert.ok(!cmds.includes('sendChatMessage'), '补下阶段禁止发消息');
-    assert.ok(!cmds.includes('clickRequestResume'), '补下阶段禁止求简历');
-    assert.ok(!cmds.includes('acceptContactRequestConsent'), '补下阶段禁止联系方式交换');
-    assert.ok(cmds.includes('closeResumeDetail'), '补下后必须关闭简历预览');
-    // 收尾强刷复位筛选,避免污染下一轮 drain 起手状态
-    assert.ok(
-      bossCliRunner.calls.some((c) => c.command === 'navigateTo' && c.force === true),
-      '补下收尾必须 force 刷新沟通页复位筛选'
-    );
-  } finally {
-    await pool.end();
-  }
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.resumeRecovered, 1);
+  assert.equal(agentService.attachments.length, 1);
+  assert.equal(agentService.attachments[0].attachmentId, 901, '多附件场景必须更新文件名匹配的精确附件行');
+  assert.equal(agentService.attachments[0].status, 'downloaded');
+  assert.equal(agentService.messages.length, 1, '离开 recovery 会话前必须同步停留窗口的新消息');
+  assert.equal(agentService.messages[0].contentText, '刚补充了一条消息');
+  assert.equal(agentService.recoveryAttempts.length, 1);
+  assert.equal(agentService.recoveryFinishes[0].status, 'completed');
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'sendChatMessage'), false);
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'clickRequestResume'), false);
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'acceptContactRequestConsent'), false);
 });
 
-test('inbox_drain 补下:附件按钮不可用时不写假数据,留待下轮', async () => {
-  const { pool, agentService, run } = await setupResumeRecoveryFixture();
-  try {
-    const bossCliRunner = createMockBossCliRunner({
-      visibleThreads: [],
-      attachmentStates: {
-        'geek-zxj': { ok: true, present: false, buttonEnabled: false, buttonDisabled: true }
-      }
-    });
-    const service = createFollowupLoopService({
-      bossCliRunner,
-      agentService,
-      llmEvaluator: createMockLlmEvaluator([]),
-      threadDelayMin: 0,
-      threadDelayMax: 0,
-      sleep: immediateSleep
-    });
-    const result = await service.run({ runId: run.id, mode: 'inbox_drain' });
-    assert.equal(result.ok, true);
+test('resume recovery resumes as sync-only when the process crashed after marking the attachment downloaded', async () => {
+  const uid = 'resume-sync-only-geek';
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [],
+    messageResults: {
+      [uid]: { ok: true, messages: [{ from: '候选人', text: '下载后到达的消息', type: 'text' }] }
+    }
+  });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return { ok: true, threads: [] };
+  };
+  const agentService = createMockAgentService();
+  agentService.resumeRecoveryCandidates = [{
+    candidateId: 503,
+    encryptUid: uid,
+    name: '同步恢复候选人',
+    jobKey: 'boss:sales',
+    downloadedAlready: 1,
+    pendingAttachments: []
+  }];
+  const service = createFollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
 
-    const att = await pool.query('select status from candidate_attachments');
-    assert.equal(att.rows[0].status, 'discovered', '按钮不可用不得伪装 downloaded');
-    const cmds = bossCliRunner.calls.map((c) => c.command);
-    assert.ok(!cmds.includes('resumeDownload'), '按钮不可用不应尝试下载');
-    assert.ok(
-      bossCliRunner.calls.some((c) => c.command === 'navigateTo' && c.force === true),
-      '跳过后仍要 force 刷新复位'
-    );
-    const skipEvent = await pool.query(
-      "select count(*) as c from sourcing_run_events where event_type = 'resume_recovery_skipped'"
-    );
-    assert.equal(Number(skipEvent.rows[0].c), 1, '跳过要留可排查事件');
-  } finally {
-    await pool.end();
-  }
+  const result = await service.run({
+    runId: 3102,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'resumeDownload'), false, 'sync-only 恢复不能重复下载');
+  assert.equal(agentService.attachments.length, 0);
+  assert.equal(agentService.messages.length, 1);
+  assert.equal(agentService.recoveryFinishes[0].status, 'completed');
 });
 
-test('inbox_drain 补下:无待补候选时零浏览器额外开销', async () => {
-  const { pool, agentService, run } = await setupResumeRecoveryFixture({
-    attachmentStatus: 'downloaded',
-    resumeState: 'downloaded'
+test('resume recovery stores conflicting attachment identities by content hash without updating the wrong row', async () => {
+  const uid = 'resume-conflict-geek';
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [],
+    attachmentStates: {
+      [uid]: { ok: true, present: true, buttonEnabled: true, fileName: '同名简历.pdf' }
+    },
+    previewMeta: {
+      3103: { ok: true, encryptResumeId: 'new-resume-id' }
+    },
+    downloadResults: {
+      3103: { ok: true, fileName: '同名简历.pdf', sha256: 'sha-conflict' }
+    }
   });
-  try {
-    const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
-    const service = createFollowupLoopService({
-      bossCliRunner,
-      agentService,
-      llmEvaluator: createMockLlmEvaluator([]),
-      threadDelayMin: 0,
-      threadDelayMax: 0,
-      sleep: immediateSleep
-    });
-    const result = await service.run({ runId: run.id, mode: 'inbox_drain' });
-    assert.equal(result.ok, true);
-    const cmds = bossCliRunner.calls.map((c) => c.command);
-    assert.ok(!cmds.includes('selectChatAllFilter'), '无待补不应切「全部」');
-    assert.ok(!cmds.includes('openChatThread'), '无待补不应打开会话');
-    assert.ok(!bossCliRunner.calls.some((c) => c.command === 'navigateTo' && c.force === true), '无待补不应强刷');
-  } finally {
-    await pool.end();
-  }
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return { ok: true, threads: [] };
+  };
+  const agentService = createMockAgentService();
+  agentService.resumeRecoveryCandidates = [{
+    candidateId: 504,
+    encryptUid: uid,
+    name: '身份冲突候选人',
+    jobKey: 'boss:sales',
+    pendingAttachments: [{ id: 904, fileName: '同名简历.pdf', bossAttachmentId: 'old-resume-id' }]
+  }];
+  const service = createFollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    resumePreviewCloseDelayMin: 0,
+    resumePreviewCloseDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 3103,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(agentService.attachments.length, 1);
+  assert.equal(agentService.attachments[0].attachmentId, undefined, '显式 ID 冲突时不得更新任一旧 discovered 行');
+  assert.equal(agentService.attachments[0].bossAttachmentId, null);
+  assert.equal(agentService.attachments[0].sha256, 'sha-conflict', '冲突场景用内容哈希建立真实 downloaded 行');
+  assert.equal(agentService.recoveryFinishes[0].status, 'completed');
 });
 
-test('inbox_drain 补下:超出补下窗口的陈旧候选不再回访', async () => {
-  const { pool, agentService, run } = await setupResumeRecoveryFixture({
-    receivedAgoMs: 10 * 24 * 3600 * 1000
+test('resume recovery keeps durable backoff when final message persistence fails', async () => {
+  const uid = 'resume-sync-db-error';
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [],
+    messageResults: {
+      [uid]: { ok: true, messages: [{ from: '候选人', text: '必须落库的消息', type: 'text' }] }
+    }
   });
-  try {
-    const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
-    const service = createFollowupLoopService({
-      bossCliRunner,
-      agentService,
-      llmEvaluator: createMockLlmEvaluator([]),
-      threadDelayMin: 0,
-      threadDelayMax: 0,
-      sleep: immediateSleep
-    });
-    const result = await service.run({ runId: run.id, mode: 'inbox_drain' });
-    assert.equal(result.ok, true);
-    const cmds = bossCliRunner.calls.map((c) => c.command);
-    assert.ok(!cmds.includes('openChatThread'), '窗口外不再回访');
-    const att = await pool.query('select status from candidate_attachments');
-    assert.equal(att.rows[0].status, 'discovered');
-  } finally {
-    await pool.end();
-  }
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return { ok: true, threads: [] };
+  };
+  const agentService = createMockAgentService();
+  agentService.resumeRecoveryCandidates = [{
+    candidateId: 506,
+    encryptUid: uid,
+    name: '消息落库失败候选人',
+    jobKey: 'boss:sales',
+    downloadedAlready: 1,
+    pendingAttachments: []
+  }];
+  agentService.recordMessage = async () => { throw new Error('sqlite_busy'); };
+  const service = createFollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 3105,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(agentService.recoveryFinishes[0].status, 'backoff', '消息没有落库就不能终结补偿状态');
+  assert.ok(agentService.events.some((event) => /leave sync failed/.test(event.message || '')));
+});
+
+test('resume recovery hard-stops when auth fails during the final message sweep', async () => {
+  const uid = 'resume-sync-auth-geek';
+  const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return { ok: true, threads: [] };
+  };
+  let authBlocked = false;
+  bossCliRunner.readOpenThreadMessages = async (opts) => {
+    bossCliRunner.calls.push({ command: 'readOpenThreadMessages', ...opts });
+    authBlocked = true;
+    throw new Error('boss_login_required');
+  };
+  bossCliRunner.inspectTopPageAuthState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectTopPageAuthState', ...opts });
+    return authBlocked
+      ? { ok: false, reason: 'boss_login_required', authMessage: '登录已失效' }
+      : { ok: true, blocked: false };
+  };
+  const agentService = createMockAgentService();
+  agentService.resumeRecoveryCandidates = [{
+    candidateId: 505,
+    encryptUid: uid,
+    name: '离场登录失效候选人',
+    jobKey: 'boss:sales',
+    downloadedAlready: 1,
+    pendingAttachments: []
+  }];
+  const service = createFollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 3104,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'boss_login_required');
+  assert.equal(agentService.completions.length, 0);
+  assert.equal(agentService.recoveryFinishes[0].status, 'backoff');
+});
+
+test('resume recovery treats auth and risk blocks as terminal instead of completing the drain', async () => {
+  const uid = 'resume-auth-geek';
+  const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return { ok: true, threads: [] };
+  };
+  let authBlocked = false;
+  bossCliRunner.inspectAttachmentState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectAttachmentState', ...opts });
+    authBlocked = true;
+    throw new Error('boss_login_required');
+  };
+  bossCliRunner.inspectTopPageAuthState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectTopPageAuthState', ...opts });
+    return authBlocked
+      ? { ok: false, reason: 'boss_login_required', authMessage: '登录已失效' }
+      : { ok: true, blocked: false };
+  };
+  const agentService = createMockAgentService();
+  agentService.resumeRecoveryCandidates = [{
+    candidateId: 502,
+    encryptUid: uid,
+    name: '登录失效候选人',
+    jobKey: 'boss:sales',
+    pendingAttachments: [{ id: 902, fileName: '简历.pdf', bossAttachmentId: null }]
+  }];
+  const service = createFollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 3101,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'boss_login_required');
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'inspectAttachmentState'), true,
+    '测试必须命中 recovery 内部动作后的 auth gate');
+  assert.equal(agentService.failures.length, 1);
+  assert.equal(agentService.completions.length, 0, 'auth blocked run must never be marked completed');
 });

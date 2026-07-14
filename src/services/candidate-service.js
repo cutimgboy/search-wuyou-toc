@@ -6,7 +6,12 @@ const {
 } = require('./toc-automation/helpers');
 const { TocAutomationRepository } = require('./toc-automation/repository');
 const { PlanService } = require('./plan-service');
-const { computeGreetTargetForDow, LEAD_PEOPLE_CTE, sqliteAutoOutboundRunIdExpr } = require('./home-report-service');
+const {
+  computeGreetTargetForDow,
+  LEAD_PEOPLE_CTE,
+  RESUME_RECEIVED_AT_SQLITE_EXPR,
+  sqliteAutoOutboundRunIdExpr
+} = require('./home-report-service');
 const { getLatestBossChatQuotaTotal, MIN_PLAUSIBLE_CHAT_TOTAL } = require('./boss-rights-service');
 
 const LAST_ACTIVITY_SQL_EXPR = `case
@@ -114,19 +119,13 @@ class CandidateService {
              and j.boss_account_id = $2
              and ${sqliteShanghaiDateExpr('ca.created_at')} = date($1)) as greeted,
           -- 「已获取简历 X 份」对齐 BOSS「附件简历到手」口径(07-14 王超 3vs4 对账修复):
-          -- 按候选人级 resume_received_at 归日,而非附件行 status='downloaded'。
-          -- 旧口径两处失真:1) 附件出现但 PDF 下载被打断(如被人工导航抢占)时永久少计;
-          -- 2) 跨日补下成功时按 downloaded_at 归错日。resume_received_at 由
-          -- recordAttachment 首次写入即冻结(coalesce),幂等、跨 run 稳定、上海日界一致;
-          -- 前端兜底口径(resume_state in received/downloaded)本就与此一致。
-          -- 历史遗留行(早期只写 downloaded 未回填 received_at)按 resume_downloaded_at
-          -- 兜底归日,与旧口径同日,不丢历史计数。
-          (select count(*)
+          -- 收到即计,不与本地 PDF 下载成功绑定。RESUME_RECEIVED_AT_SQLITE_EXPR:
+          -- resume_received_at > 首条 attachment.created_at > resume_downloaded_at。
+          (select count(distinct jc.id)
            from job_candidates jc
            join jobs j on j.id = jc.job_id
-           where coalesce(jc.resume_received_at, jc.resume_downloaded_at) is not null
-             and j.boss_account_id = $2
-             and ${sqliteShanghaiDateExpr("coalesce(jc.resume_received_at, jc.resume_downloaded_at)")} = date($1)) as resumes,
+           where j.boss_account_id = $2
+             and ${sqliteShanghaiDateExpr(RESUME_RECEIVED_AT_SQLITE_EXPR)} = date($1)) as resumes,
           -- 平行返回真实落地口径(当天 PDF 实际下载成功数),供前端展示「N 份待补下」
           -- 与排查对账;绝不把下载失败伪装成 downloaded。
           (select count(*)

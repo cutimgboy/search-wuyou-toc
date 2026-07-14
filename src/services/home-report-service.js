@@ -59,14 +59,14 @@ const TIMELINE_EVENT_KEYS = ['card_read', 'detail_read', 'greet', 'inbound', 're
 const REPLIED_LIFECYCLE_SET = ['responded', 'resume_requested', 'resume_received', 'resume_downloaded'];
 
 // 「收到简历」是 BOSS 侧业务事实,不能依赖本地 PDF 是否下载成功。新写入以
-// resume_received_at 为准;老数据若缺该字段,回退到 resume_downloaded_at,最后才用首条
-// attachment 建档时间。下载状态仍只由 candidate_attachments.status='downloaded' 表达,两者不混写。
+// resume_received_at 为准;老数据若缺该字段,优先用首条 attachment 建档时间冻结收到日,
+// 最后才回退 resume_downloaded_at。下载状态仍只由 candidate_attachments.status='downloaded' 表达,两者不混写。
 const RESUME_RECEIVED_AT_SQLITE_EXPR = `coalesce(
   jc.resume_received_at,
-  jc.resume_downloaded_at,
   (select min(received_att.created_at)
      from candidate_attachments received_att
-    where received_att.job_candidate_id = jc.id)
+    where received_att.job_candidate_id = jc.id),
+  jc.resume_downloaded_at
 )`;
 
 function sqliteAutoOutboundRunIdExpr(messageIdExpr) {
@@ -80,11 +80,12 @@ function sqliteAutoOutboundRunIdExpr(messageIdExpr) {
 
 // 有效结果环的人级互斥分桶 CTE(report-stats 三桶与 report-byjob leads 共用同一份 SQL,
 // 保证 Σleads === dedupPeople 不变量出自同一真源)。$1=date $2=bossAccountId。
+// 有效结果环 resume 桶只统计「文件已到手」(downloaded),与 report-stats.resumes
+// (BOSS 侧收到事实)刻意分离:received 未下载可进日报,但不进 leads 互斥环。
 const LEAD_PEOPLE_CTE = `
   lead_people as (
     select p.id as person_id,
-           max(case when ${sqliteShanghaiDateExpr(RESUME_RECEIVED_AT_SQLITE_EXPR)} = date($1)
-                    then 1 else 0 end) as has_resume,
+           max(case when att.id is not null then 1 else 0 end) as has_resume,
            max(case when p.phone is not null
                      and ${sqliteShanghaiDateExpr('p.phone_collected_at')} = date($1)
                     then 1 else 0 end) as has_phone,
@@ -93,6 +94,10 @@ const LEAD_PEOPLE_CTE = `
                     then 1 else 0 end) as has_wechat
       from people p
       left join job_candidates jc on jc.person_id = p.id
+      left join candidate_attachments att
+        on att.job_candidate_id = jc.id
+       and att.status = 'downloaded'
+       and ${sqliteShanghaiDateExpr('att.downloaded_at')} = date($1)
      where p.boss_account_id = $2
      group by p.id
   )`;

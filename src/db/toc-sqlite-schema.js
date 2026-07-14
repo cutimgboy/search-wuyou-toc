@@ -307,6 +307,24 @@ create unique index if not exists candidate_attachments_candidate_sha256_unique
   on candidate_attachments (job_candidate_id, sha256)
   where sha256 is not null;
 
+-- 已收到但本地文件未落地的持久化补偿状态。候选人级唯一:一次成功下载即可结束补偿;
+-- backoff 不设年龄截止,避免客户端停机后永久失去机会。
+create table if not exists resume_download_recoveries (
+  id integer primary key autoincrement,
+  boss_account_id integer not null references boss_accounts(id) on delete cascade,
+  job_candidate_id integer not null references job_candidates(id) on delete cascade unique,
+  status text not null default 'backoff' check (status in ('backoff', 'completed')),
+  attempt_count integer not null default 0,
+  last_attempt_at text,
+  next_attempt_at text,
+  last_error text,
+  created_at text not null default current_timestamp,
+  updated_at text not null default current_timestamp
+);
+
+create index if not exists resume_download_recoveries_due_idx
+  on resume_download_recoveries (boss_account_id, status, next_attempt_at, last_attempt_at);
+
 create table if not exists sourcing_run_events (
   id integer primary key autoincrement,
   run_id integer not null references sourcing_runs(id) on delete cascade,

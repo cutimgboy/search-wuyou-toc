@@ -1372,6 +1372,7 @@ class AgentService {
   async recordAttachment({
     runId,
     candidateId,
+    attachmentId,
     attemptId,
     eventId,
     sequence,
@@ -1384,11 +1385,13 @@ class AgentService {
     fileSize,
     sha256,
     storedPath,
-    status
+    status,
+    preserveLastInboundAt = false
   }) {
     return this.#recordAttachmentSqlite({
       runId,
       candidateId,
+      attachmentId,
       attemptId,
       eventId,
       sequence,
@@ -1401,13 +1404,15 @@ class AgentService {
       fileSize,
       sha256,
       storedPath,
-      status
+      status,
+      preserveLastInboundAt
     });
   }
 
   async #recordAttachmentSqlite({
     runId,
     candidateId,
+    attachmentId: requestedAttachmentId,
     attemptId,
     eventId,
     sequence,
@@ -1420,7 +1425,8 @@ class AgentService {
     fileSize,
     sha256,
     storedPath,
-    status
+    status,
+    preserveLastInboundAt
   }) {
     this.#validateCandidateLookupInput({ candidateId, bossEncryptGeekId, jobKey });
     const bossAccountId = runId != null ? await this.#resolveBossAccountIdFromRun(runId) : null;
@@ -1437,7 +1443,19 @@ class AgentService {
     const resolvedOccurredAt = occurredAt || new Date().toISOString();
     const resolvedStatus = status || 'discovered';
     let existing = null;
-    if (bossAttachmentId) {
+    if (requestedAttachmentId != null) {
+      const resolvedAttachmentId = Number(requestedAttachmentId);
+      if (!Number.isInteger(resolvedAttachmentId) || resolvedAttachmentId <= 0) {
+        throw new Error('candidate_attachment_id_invalid');
+      }
+      const lookup = await this.pool.query(
+        'select id from candidate_attachments where id = $1 and job_candidate_id = $2 limit 1',
+        [resolvedAttachmentId, candidate.id]
+      );
+      existing = lookup.rows[0] || null;
+      if (!existing) throw new Error('candidate_attachment_not_found');
+    }
+    if (!existing && bossAttachmentId) {
       const lookup = await this.pool.query(
         'select id from candidate_attachments where job_candidate_id = $2 and boss_attachment_id = $1 limit 1',
         [bossAttachmentId, candidate.id]
@@ -1507,11 +1525,11 @@ class AgentService {
               resume_downloaded_at = $2,
               resume_path = coalesce($3, resume_path),
               resume_request_count = max(resume_request_count, 1),
-              last_inbound_at = $2,
+              last_inbound_at = case when $4 = 1 then last_inbound_at else $2 end,
               updated_at = current_timestamp
           where id = $1
         `,
-        [candidate.id, resolvedOccurredAt, storedPath || null]
+        [candidate.id, resolvedOccurredAt, storedPath || null, preserveLastInboundAt ? 1 : 0]
       );
     } else {
       await this.pool.query(
@@ -1560,54 +1578,152 @@ class AgentService {
     };
   }
 
-  // 简历补下载待办清单:该账号「已收到简历但从未成功下载」的候选人(inbox_drain 收尾兜底用)。
-  // 口径与红线:
-  //   - resume_state='received' = recordAttachment(discovered) 落过、但从未有一次成功下载
-  //     (成功会推进到 'downloaded');not exists downloaded 附件行做防御性双保险。
-  //   - guard_status='active':C/D 已淘汰(unsuitable)的候选不再回访。
-  //   - windowDays 窗口兜住重试上界:附件被撤回等永远补不成的场景,不至于每轮 drain 无限重开会话。
-  //   - 账号隔离:从 runId 反查 boss_account_id(fail-closed),只回本账号候选。
-  //   - knownBossAttachmentId 回传既有未下载附件行的 boss_attachment_id,补下成功时按它更新
-  //     同一行(幂等),避免因 preview meta 返回不同 id 而重复建行。
-  async listResumeRecoveryCandidates({ runId, bossAccountId = null, windowDays = 3, limit = 2 } = {}) {
-    const accountId = bossAccountId
-      ? this.#resolveBossAccountId(bossAccountId)
-      : await this.#resolveBossAccountIdFromRun(runId);
-    const days = Math.max(1, Math.floor(Number(windowDays) || 3));
-    const max = Math.max(1, Math.floor(Number(limit) || 2));
-    const cutoffIso = new Date(Date.now() - days * 24 * 3600 * 1000).toISOString();
+  async listResumeRecoveryCandidates({
+    runId,
+    limit = 2,
+    // windowDays 保留形参兼容旧调用;真正限流改由 resume_download_recoveries 退避表承担,
+    // 不再按年龄硬砍,避免「历史收到未下载」永久失去补下机会。
+    windowDays = 3,
+    now = new Date()
+  } = {}) {
+    const bossAccountId = await this.#resolveBossAccountIdFromRun(runId);
+    const max = Math.max(1, Math.min(20, Math.floor(Number(limit) || 2)));
+    void windowDays;
+    const nowDate = now instanceof Date ? now : new Date(now);
+    if (Number.isNaN(nowDate.getTime())) throw new Error('resume_recovery_now_invalid');
+    const nowIso = nowDate.toISOString();
     const result = await this.pool.query(
-      `
-        select jc.id as "candidateId",
-               p.boss_encrypt_geek_id as "encryptUid",
-               p.name as name,
-               j.job_key as "jobKey",
-               jc.resume_received_at as "resumeReceivedAt",
-               (select att.boss_attachment_id
-                  from candidate_attachments att
-                 where att.job_candidate_id = jc.id
-                   and att.status <> 'downloaded'
-                 order by att.id desc
-                 limit 1) as "knownBossAttachmentId"
-          from job_candidates jc
-          join jobs j on j.id = jc.job_id
-          join people p on p.id = jc.person_id
-         where j.boss_account_id = $1
-           and jc.resume_state = 'received'
-           and jc.guard_status = 'active'
-           and jc.resume_received_at is not null
-           and jc.resume_received_at >= $2
-           and not exists (
-             select 1 from candidate_attachments att
-              where att.job_candidate_id = jc.id
-                and att.status = 'downloaded'
-           )
-         order by jc.resume_received_at asc
-         limit $3
-      `,
-      [accountId, cutoffIso, max]
+      `select jc.id as "candidateId",
+              p.boss_encrypt_geek_id as "encryptUid",
+              p.name as name,
+              j.job_key as "jobKey",
+              jc.resume_received_at as "resumeReceivedAt",
+              coalesce(rr.attempt_count, 0) as "recoveryAttemptCount",
+              rr.last_attempt_at as "lastRecoveryAttemptAt",
+              rr.next_attempt_at as "nextRecoveryAttemptAt",
+              case when exists (
+                select 1 from candidate_attachments downloaded_state
+                 where downloaded_state.job_candidate_id = jc.id
+                   and downloaded_state.status = 'downloaded'
+              ) then 1 else 0 end as "downloadedAlready"
+         from job_candidates jc
+         join jobs j on j.id = jc.job_id
+         join people p on p.id = jc.person_id
+         left join resume_download_recoveries rr on rr.job_candidate_id = jc.id
+        where j.boss_account_id = $1
+          and jc.guard_status = 'active'
+          and (
+            (
+              jc.resume_state = 'received'
+              and not exists (
+                select 1 from candidate_attachments downloaded
+                 where downloaded.job_candidate_id = jc.id
+                   and downloaded.status = 'downloaded'
+              )
+              and exists (
+                select 1 from candidate_attachments pending
+                 where pending.job_candidate_id = jc.id
+                   and pending.status <> 'downloaded'
+              )
+            )
+            or (
+              rr.status = 'backoff'
+              and exists (
+                select 1 from candidate_attachments downloaded_after_attempt
+                 where downloaded_after_attempt.job_candidate_id = jc.id
+                   and downloaded_after_attempt.status = 'downloaded'
+              )
+            )
+          )
+          and coalesce(rr.status, 'backoff') <> 'completed'
+          and (rr.next_attempt_at is null or datetime(rr.next_attempt_at) <= datetime($2))
+        order by coalesce(rr.next_attempt_at, jc.resume_received_at, jc.created_at) asc,
+                 jc.id asc
+        limit $3`,
+      [bossAccountId, nowIso, max]
     );
-    return result.rows;
+    const rows = result.rows || [];
+    if (rows.length === 0) return [];
+
+    const candidateIds = rows.map((row) => Number(row.candidateId));
+    const placeholders = candidateIds.map((_, index) => `$${index + 1}`).join(', ');
+    const attachmentResult = await this.pool.query(
+      `select id,
+              job_candidate_id as "candidateId",
+              boss_attachment_id as "bossAttachmentId",
+              file_name as "fileName",
+              created_at as "createdAt"
+         from candidate_attachments
+        where job_candidate_id in (${placeholders})
+          and status <> 'downloaded'
+        order by job_candidate_id asc, created_at asc, id asc`,
+      candidateIds
+    );
+    const attachmentsByCandidate = new Map();
+    for (const attachment of attachmentResult.rows || []) {
+      const key = Number(attachment.candidateId);
+      const bucket = attachmentsByCandidate.get(key) || [];
+      bucket.push(attachment);
+      attachmentsByCandidate.set(key, bucket);
+    }
+    return rows.map((row) => {
+      const pendingAttachments = attachmentsByCandidate.get(Number(row.candidateId)) || [];
+      return {
+        ...row,
+        pendingAttachments,
+        // 兼容旧调用/测试:首个未下载附件的 boss_attachment_id,补下成功时幂等更新同一行。
+        knownBossAttachmentId: pendingAttachments[0]?.bossAttachmentId || null
+      };
+    });
+  }
+
+  async beginResumeRecoveryAttempt({ runId, candidateId, occurredAt = new Date().toISOString() } = {}) {
+    const bossAccountId = await this.#resolveBossAccountIdFromRun(runId);
+    const candidate = await this.resolveJobCandidateForWrite({ candidateId, bossAccountId });
+    if (!candidate) throw new Error('candidate_not_found');
+    const attemptDate = new Date(occurredAt);
+    if (Number.isNaN(attemptDate.getTime())) throw new Error('resume_recovery_occurred_at_invalid');
+    const existing = await this.pool.query(
+      'select attempt_count from resume_download_recoveries where job_candidate_id = $1 limit 1',
+      [candidate.id]
+    );
+    const attemptCount = Number(existing.rows[0]?.attempt_count || 0) + 1;
+    const backoffMinutes = Math.min(24 * 60, 15 * (2 ** Math.min(attemptCount - 1, 7)));
+    const nextAttemptAt = new Date(attemptDate.getTime() + backoffMinutes * 60_000).toISOString();
+    await this.pool.query(
+      `insert into resume_download_recoveries (
+         boss_account_id, job_candidate_id, status, attempt_count,
+         last_attempt_at, next_attempt_at, last_error, updated_at
+       ) values ($1, $2, 'backoff', $3, $4, $5, 'attempt_in_progress', current_timestamp)
+       on conflict (job_candidate_id) do update set
+         boss_account_id = excluded.boss_account_id,
+         status = 'backoff',
+         attempt_count = excluded.attempt_count,
+         last_attempt_at = excluded.last_attempt_at,
+         next_attempt_at = excluded.next_attempt_at,
+         last_error = excluded.last_error,
+         updated_at = current_timestamp`,
+      [bossAccountId, candidate.id, attemptCount, attemptDate.toISOString(), nextAttemptAt]
+    );
+    return { ok: true, attemptCount, nextAttemptAt };
+  }
+
+  async finishResumeRecoveryAttempt({ runId, candidateId, status, error = null } = {}) {
+    const bossAccountId = await this.#resolveBossAccountIdFromRun(runId);
+    const candidate = await this.resolveJobCandidateForWrite({ candidateId, bossAccountId });
+    if (!candidate) throw new Error('candidate_not_found');
+    const completed = status === 'completed';
+    await this.pool.query(
+      `update resume_download_recoveries
+          set status = $2,
+              next_attempt_at = case when $2 = 'completed' then null else next_attempt_at end,
+              last_error = $3,
+              updated_at = current_timestamp
+        where job_candidate_id = $1
+          and boss_account_id = $4`,
+      [candidate.id, completed ? 'completed' : 'backoff', completed ? null : String(error || 'resume_recovery_failed').slice(0, 1000), bossAccountId]
+    );
+    return { ok: true, status: completed ? 'completed' : 'backoff' };
   }
 
   async projectImportedEvent({ runId, attemptId, event }) {

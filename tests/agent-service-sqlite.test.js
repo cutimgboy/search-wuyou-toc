@@ -145,6 +145,147 @@ test('AgentService SQLite marks discovered candidates skipped without PostgreSQL
   }
 });
 
+test('AgentService resume recovery uses durable fair backoff without an age cutoff', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+
+  try {
+    await pool.query("insert into boss_accounts (id, display_name) values (2, '账号二')");
+    await jobs.upsertJobsBatch({
+      jobs: [{ jobKey: 'boss:recovery-a', bossEncryptJobId: 'job-recovery-a', jobName: '账号一岗位' }]
+    });
+    await jobs.upsertJobsBatch({
+      bossAccountId: 2,
+      jobs: [{ jobKey: 'boss:recovery-b', bossEncryptJobId: 'job-recovery-b', jobName: '账号二岗位' }]
+    });
+    const run = await agent.createRun({ runKey: 'recovery:a1', jobKey: 'boss:recovery-a', mode: 'inbox_drain' });
+    const now = new Date('2026-07-14T08:00:00.000Z');
+
+    const seedPending = async ({ geek, receivedAt, accountId = 1, jobKey = 'boss:recovery-a', fileName = `${geek}.pdf` }) => {
+      await pool.query(
+        'insert into people (boss_account_id, boss_encrypt_geek_id, name) values ($1, $2, $3)',
+        [accountId, geek, geek]
+      );
+      const candidate = await pool.query(
+        `insert into job_candidates (job_id, person_id, lifecycle_status, resume_state, resume_received_at)
+         select j.id, p.id, 'resume_received', 'received', $4
+           from jobs j, people p
+          where j.job_key = $1 and j.boss_account_id = $3
+            and p.boss_encrypt_geek_id = $2 and p.boss_account_id = $3
+         returning id`,
+        [jobKey, geek, accountId, receivedAt]
+      );
+      const attachment = await pool.query(
+        `insert into candidate_attachments (job_candidate_id, file_name, status, created_at)
+         values ($1, $2, 'discovered', $3)
+         returning id`,
+        [candidate.rows[0].id, fileName, receivedAt]
+      );
+      return { candidateId: candidate.rows[0].id, attachmentId: attachment.rows[0].id };
+    };
+
+    const first = await seedPending({ geek: 'old-a', receivedAt: '2026-06-01T00:00:00.000Z' });
+    const second = await seedPending({ geek: 'old-b', receivedAt: '2026-06-02T00:00:00.000Z' });
+    const third = await seedPending({ geek: 'new-c', receivedAt: '2026-07-13T00:00:00.000Z' });
+    await seedPending({ geek: 'other-account', receivedAt: '2026-07-13T00:00:00.000Z', accountId: 2, jobKey: 'boss:recovery-b' });
+
+    const initial = await agent.listResumeRecoveryCandidates({ runId: run.id, limit: 2, now });
+    assert.deepEqual(initial.map((row) => row.encryptUid), ['old-a', 'old-b'], '历史待办不能因年龄被永久排除');
+    assert.equal(initial[0].pendingAttachments[0].id, first.attachmentId);
+    assert.equal(initial[0].pendingAttachments[0].fileName, 'old-a.pdf');
+
+    await agent.beginResumeRecoveryAttempt({ runId: run.id, candidateId: first.candidateId, occurredAt: now.toISOString() });
+    await agent.beginResumeRecoveryAttempt({ runId: run.id, candidateId: second.candidateId, occurredAt: now.toISOString() });
+
+    const afterBackoff = await agent.listResumeRecoveryCandidates({ runId: run.id, limit: 2, now });
+    assert.deepEqual(afterBackoff.map((row) => row.encryptUid), ['new-c'], '退避中的队首不能饿死后续可下载项');
+    assert.ok(afterBackoff.every((row) => row.encryptUid !== 'other-account'), '待办必须按 run 账号隔离');
+    await agent.beginResumeRecoveryAttempt({ runId: run.id, candidateId: third.candidateId, occurredAt: now.toISOString() });
+
+    const retryNow = new Date(now.getTime() + 16 * 60_000);
+    await seedPending({ geek: 'new-d', receivedAt: new Date(now.getTime() + 15.5 * 60_000).toISOString() });
+    const fairRetry = await agent.listResumeRecoveryCandidates({ runId: run.id, limit: 1, now: retryNow });
+    assert.equal(fairRetry[0].encryptUid, 'old-a', '持续新增待办时,已到期重试不能被新项无限饿死');
+
+    // 模拟进程在 attachment 已置 downloaded、离场消息同步前崩溃:恢复状态仍是 backoff。
+    await pool.query("update candidate_attachments set status='downloaded', downloaded_at=$2 where id=$1", [first.attachmentId, now.toISOString()]);
+    await pool.query("update job_candidates set resume_state='downloaded', lifecycle_status='resume_downloaded' where id=$1", [first.candidateId]);
+    const syncOnly = await agent.listResumeRecoveryCandidates({ runId: run.id, limit: 10, now: retryNow });
+    const syncOnlyRow = syncOnly.find((row) => row.encryptUid === 'old-a');
+    assert.equal(syncOnlyRow.downloadedAlready, 1, '下载后崩溃必须进入只补离场同步的恢复态');
+    assert.deepEqual(syncOnlyRow.pendingAttachments, []);
+
+    await agent.finishResumeRecoveryAttempt({ runId: run.id, candidateId: first.candidateId, status: 'completed' });
+    const afterComplete = await agent.listResumeRecoveryCandidates({ runId: run.id, limit: 10, now: retryNow });
+    assert.equal(afterComplete.some((row) => row.encryptUid === 'old-a'), false, '离场同步完成后才可终结补偿');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('AgentService recordAttachment updates the exact recovered attachment row', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+
+  try {
+    await jobs.upsertJobsBatch({
+      jobs: [{ jobKey: 'boss:recovery-exact', bossEncryptJobId: 'job-recovery-exact', jobName: '精确附件岗位' }]
+    });
+    const run = await agent.createRun({ runKey: 'recovery:exact', jobKey: 'boss:recovery-exact', mode: 'inbox_drain' });
+    await pool.query("insert into people (boss_account_id, boss_encrypt_geek_id, name) values (1, 'exact-geek', '候选人')");
+    const candidate = await pool.query(
+      `insert into job_candidates (job_id, person_id, lifecycle_status, resume_state, resume_received_at, last_inbound_at)
+       select j.id, p.id, 'resume_received', 'received', null, '2026-07-01T01:00:00.000Z'
+         from jobs j, people p
+        where j.job_key = 'boss:recovery-exact' and p.boss_encrypt_geek_id = 'exact-geek'
+       returning id`
+    );
+    const first = await pool.query(
+      "insert into candidate_attachments (job_candidate_id, file_name, status) values ($1, 'A.pdf', 'discovered') returning id",
+      [candidate.rows[0].id]
+    );
+    const second = await pool.query(
+      "insert into candidate_attachments (job_candidate_id, file_name, status) values ($1, 'B.pdf', 'discovered') returning id",
+      [candidate.rows[0].id]
+    );
+
+    await agent.recordAttachment({
+      runId: run.id,
+      candidateId: candidate.rows[0].id,
+      attachmentId: second.rows[0].id,
+      eventId: 'recover-exact-b',
+      occurredAt: '2026-07-14T02:00:00.000Z',
+      jobKey: 'boss:recovery-exact',
+      bossEncryptGeekId: 'exact-geek',
+      fileName: 'B.pdf',
+      sha256: 'sha-b',
+      storedPath: 'resumes/B.pdf',
+      status: 'downloaded',
+      preserveLastInboundAt: true
+    });
+
+    const rows = await pool.query('select id, status, sha256 from candidate_attachments order by id');
+    assert.deepEqual(rows.rows, [
+      { id: first.rows[0].id, status: 'discovered', sha256: null },
+      { id: second.rows[0].id, status: 'downloaded', sha256: 'sha-b' }
+    ]);
+    const candidateState = await pool.query(
+      'select resume_received_at, resume_downloaded_at, last_inbound_at from job_candidates where id = $1',
+      [candidate.rows[0].id]
+    );
+    assert.equal(candidateState.rows[0].resume_received_at, '2026-07-14T02:00:00.000Z',
+      '直达 downloaded 写入也必须冻结收到时间');
+    assert.equal(candidateState.rows[0].last_inbound_at, '2026-07-01T01:00:00.000Z',
+      '延迟补下载不能伪造候选人今天有新消息');
+  } finally {
+    await pool.end();
+  }
+});
+
 test('AgentService SQLite uses BOSS display name as upload account fallback', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
@@ -215,24 +356,29 @@ test('AgentService listResumeRecoveryCandidates 只回本账号窗口内「收�
     // 命中:窗口内、received、active、无 downloaded 附件(带既有 discovered 行 id)
     await seed({ geek: 'hit-old', receivedAt: hoursAgo(30), attachment: { status: 'discovered', bossAttachmentId: 'att-known-old' } });
     await seed({ geek: 'hit-new', receivedAt: hoursAgo(2), attachment: { status: 'discovered' } });
-    // 排除:已下载 / 窗口外 / C-D 淘汰 / 防御性存在 downloaded 附件行 / 其它账号
+    // 排除:已下载 / C-D 淘汰 / 防御性存在 downloaded 附件行 / 其它账号
+    // 注意:年龄不再硬砍(改由 resume_download_recoveries 退避限流),历史收到未下载仍可补。
     await seed({ geek: 'skip-downloaded', resumeState: 'downloaded', receivedAt: hoursAgo(3) });
-    await seed({ geek: 'skip-stale', receivedAt: hoursAgo(24 * 10) });
+    await seed({ geek: 'hit-stale-still-recoverable', receivedAt: hoursAgo(24 * 10), attachment: { status: 'discovered' } });
     await seed({ geek: 'skip-unsuitable', guard: 'unsuitable', receivedAt: hoursAgo(3) });
     await seed({ geek: 'skip-att-downloaded', receivedAt: hoursAgo(3), attachment: { status: 'downloaded' } });
     await seed({ geek: 'skip-account2', accountId: 2, jobKey: 'boss:rec-b', receivedAt: hoursAgo(3) });
 
     const rows = await agent.listResumeRecoveryCandidates({ runId: run.id, windowDays: 3, limit: 10 });
-    assert.deepEqual(rows.map((r) => r.encryptUid).sort(), ['hit-new', 'hit-old'], '只命中窗口内收到未下载的本账号候选');
+    assert.deepEqual(
+      rows.map((r) => r.encryptUid).sort(),
+      ['hit-new', 'hit-old', 'hit-stale-still-recoverable'],
+      '只命中本账号收到未下载候选(含历史待办)'
+    );
     const oldRow = rows.find((r) => r.encryptUid === 'hit-old');
     assert.equal(oldRow.jobKey, 'boss:rec-a');
     assert.equal(oldRow.knownBossAttachmentId, 'att-known-old', '回传既有未下载附件行 id 供幂等更新');
     assert.ok(oldRow.candidateId > 0);
 
-    // limit 生效且按收到时间升序(先补最老的)
+    // limit 生效且按收到时间升序(先补最老的,含历史待办)
     const limited = await agent.listResumeRecoveryCandidates({ runId: run.id, windowDays: 3, limit: 1 });
     assert.equal(limited.length, 1);
-    assert.equal(limited[0].encryptUid, 'hit-old');
+    assert.equal(limited[0].encryptUid, 'hit-stale-still-recoverable');
   } finally {
     await pool.end();
   }
