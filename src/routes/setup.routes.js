@@ -2,8 +2,12 @@ const path = require('node:path');
 const express = require('express');
 const { setRuntimeConfig } = require('../services/app-settings-store');
 const { getTocBusinessCounts } = require('./_shared/toc-stats');
-const { createResolveBossAccountForHr } = require('./_shared/resolve-boss-account');
+const {
+  createResolveBossAccountForHr,
+  DEFAULT_BOSS_ACCOUNT_ID
+} = require('./_shared/resolve-boss-account');
 const { allocateBrowserInstanceForAccount } = require('../services/browser-instance-allocator');
+const { BossCdpClient } = require('../services/boss-cdp-client');
 const {
   bossUserIdFromLoginStatus,
   evaluateBossIdentityGuard
@@ -35,6 +39,7 @@ module.exports = function createSetupRouter({
   const router = express.Router();
   const businessCounts = getTocBusinessCountsInjected || getTocBusinessCounts;
   const resolveBossAccountForHr = createResolveBossAccountForHr(pool);
+  const makeBossCdpClient = services.createBossCdpClient || ((options) => new BossCdpClient(options));
 
   // profile 根目录:electron 注入 chromeUserDataDir=<userData>/chrome-profile,其父即 userData 根;
   // 各账号 profile 落到 <root>/chrome-profiles/<id>。缺省由 allocator 自行兜底。
@@ -66,6 +71,54 @@ module.exports = function createSetupRouter({
 
   function endpointForInstance(instance) {
     return instance?.cdp_endpoint || config?.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
+  }
+
+  function normalizeEndpoint(endpoint) {
+    return String(endpoint || '').trim().replace(/\/+$/, '');
+  }
+
+  async function resolveLoginRunner(accountId, instance) {
+    const manager = services.agent?.browserInstanceManager;
+    if (Number(accountId) !== DEFAULT_BOSS_ACCOUNT_ID) {
+      if (!instance || !manager?.resolveRunnerForAccount) {
+        throw new Error('boss_account_runner_unavailable');
+      }
+      const runner = await manager.resolveRunnerForAccount(accountId);
+      const runnerEndpoint = runner?.getCdpEndpoint?.();
+      if (!runner || normalizeEndpoint(runnerEndpoint) !== normalizeEndpoint(instance.cdp_endpoint)) {
+        throw new Error('boss_account_runner_endpoint_mismatch');
+      }
+      return runner;
+    }
+
+    if (manager?.resolveRunnerForAccount) {
+      try {
+        const runner = await manager.resolveRunnerForAccount(accountId);
+        if (runner) return runner;
+      } catch (_) { /* 默认账号仍可回退全局 singleton */ }
+    }
+    return services.bossCliRunner || null;
+  }
+
+  async function discardProvisioningAccount(accountId, fallbackEndpoint = null) {
+    if (!accountId) return;
+    const row = (await pool.query(
+      `select ba.status, bi.cdp_endpoint
+         from boss_accounts ba
+         left join browser_instances bi on bi.boss_account_id = ba.id
+        where ba.id = $1
+        limit 1`,
+      [accountId]
+    )).rows[0];
+    if (!row || row.status !== 'provisioning') return;
+
+    const endpoint = row.cdp_endpoint || fallbackEndpoint;
+    await pool.query("delete from boss_accounts where id = $1 and status = 'provisioning'", [accountId]);
+    if (endpoint) {
+      try {
+        await makeBossCdpClient({ endpoint }).closeBrowser({ endpoint });
+      } catch (_) { /* Chrome 未启动或已经退出 */ }
+    }
   }
 
   async function clearAuthBlocksForAccount(accountId) {
@@ -196,24 +249,33 @@ module.exports = function createSetupRouter({
       [displayName || '新 BOSS 账号']
     );
     const account = created.rows[0];
-    const instance = await allocateBrowserInstanceForAccount({
-      pool,
-      bossAccountId: account.id,
-      userDataRoot: resolveUserDataRoot()
-    });
-    return { account, instance };
+    try {
+      const instance = await allocateBrowserInstanceForAccount({
+        pool,
+        bossAccountId: account.id,
+        userDataRoot: resolveUserDataRoot()
+      });
+      return { account, instance };
+    } catch (error) {
+      await pool.query("delete from boss_accounts where id = $1 and status = 'provisioning'", [account.id]).catch(() => {});
+      throw error;
+    }
   }
 
   // POST /boss-login/start
   //   body.createAccount=true  → 新增账号向导:建账号 + 分配端口/profile,返回新 accountId;
   //   否则                      → 对既有/默认账号(body/query.accountId)重新发起扫码。
   router.post('/boss-login/start', async (req, res, next) => {
+    let provisioningAccountId = null;
+    let provisioningEndpoint = null;
     try {
       const createAccount = /^(1|true|yes|on)$/i.test(String(req.body?.createAccount ?? ''));
       let accountId;
       if (createAccount) {
-        const { account } = await createAccountWithInstance({ displayName: req.body?.displayName });
+        const { account, instance: createdInstance } = await createAccountWithInstance({ displayName: req.body?.displayName });
         accountId = account.id;
+        provisioningAccountId = account.id;
+        provisioningEndpoint = createdInstance?.cdp_endpoint || null;
       } else {
         accountId = await resolveTargetAccountId(req);
       }
@@ -251,17 +313,13 @@ module.exports = function createSetupRouter({
       });
       const loginUrl = 'https://www.zhipin.com/web/user/';
       let loginNavigation = browserReady ? { browserReady } : null;
-      // 账号级 runner 路由:非默认账号端口≠9223,扫码页必须开在该账号自己的浏览器实例里,
-      // 不能用连默认 9223 的全局 runner。解析失败(无 manager/无实例)回退全局 runner(默认账号/单测零侵入)。
-      let accountRunner = services.bossCliRunner;
-      try {
-        const resolved = await services.agent?.browserInstanceManager?.resolveRunnerForAccount?.(accountId);
-        if (resolved) accountRunner = resolved;
-      } catch (_) { /* 回退全局 runner */ }
       // runId 固定 toc-boss-login(扫码引导专用);账号级浏览器隔离由 readiness 的 instance
       // (profile/端点)+ 此处按账号解析的 runner(端点)共同承担。
       const runId = 'toc-boss-login';
       try {
+        // 非默认账号必须命中自身实例 runner 且端点一致，任何解析失败都 fail-closed；
+        // 只有默认账号允许在 manager 缺席/冷启动时回退全局 singleton。
+        const accountRunner = await resolveLoginRunner(accountId, instance);
         if (!accountRunner?.bindTarget || !accountRunner?.clearBossLoginState || !accountRunner?.navigateTo) {
           throw new Error('boss_login_navigation_unavailable');
         }
@@ -308,6 +366,9 @@ module.exports = function createSetupRouter({
         loginNavigation
       });
     } catch (error) {
+      if (provisioningAccountId) {
+        await discardProvisioningAccount(provisioningAccountId, provisioningEndpoint).catch(() => {});
+      }
       next(error);
     }
   });

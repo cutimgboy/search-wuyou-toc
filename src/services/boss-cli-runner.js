@@ -17,6 +17,10 @@ class BossCliRunner {
     });
   }
 
+  getCdpEndpoint() {
+    return String(this.env.BOSS_CDP_ENDPOINT || '').trim().replace(/\/+$/, '') || null;
+  }
+
   async bindTarget({ runId, mode = null, jobKey = null, jobId = null, targetId = null }) {
     const args = ['target', 'bind', '--run-id', String(runId)];
     if (mode && mode !== 'source' && mode !== 'sync') {

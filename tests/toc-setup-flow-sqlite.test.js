@@ -33,7 +33,29 @@ const loginBossTargets = [{
 async function createTocApp({ bossTargets = loggedInBossTargets } = {}) {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
-  const agent = new AgentService({ pool });
+  const runners = new Map();
+  const runnerForEndpoint = (endpoint) => {
+    if (!runners.has(endpoint)) {
+      runners.set(endpoint, {
+        getCdpEndpoint() { return endpoint; },
+        async bindTarget() { return { session: { targetId: 'boss-login' } }; },
+        async clearBossLoginState() { return { ok: true, cookiesCleared: true, storageCleared: true }; },
+        async navigateTo() { return { ok: true, url: 'https://www.zhipin.com/web/user/' }; }
+      });
+    }
+    return runners.get(endpoint);
+  };
+  const browserInstanceManager = {
+    async resolveRunnerForAccount(accountId) {
+      const row = (await pool.query(
+        'select cdp_endpoint from browser_instances where boss_account_id = $1 limit 1',
+        [accountId]
+      )).rows[0];
+      return row ? runnerForEndpoint(row.cdp_endpoint) : null;
+    }
+  };
+  const defaultRunner = runnerForEndpoint('http://127.0.0.1:9223');
+  const agent = new AgentService({ pool, bossCliRunner: defaultRunner, browserInstanceManager });
   const jobs = new JobService({ pool, agentService: agent });
   const plan = new PlanService({ pool });
   const runtimeState = new RuntimeStateService({ pool });
@@ -55,11 +77,7 @@ async function createTocApp({ bossTargets = loggedInBossTargets } = {}) {
         closeBrowser: async () => ({ ok: true }),
         setBrowserWindowState: async () => ({ ok: true })
       }),
-      bossCliRunner: {
-        async bindTarget() { return { session: { targetId: 'boss-login' } }; },
-        async clearBossLoginState() { return { ok: true, cookiesCleared: true, storageCleared: true }; },
-        async navigateTo() { return { ok: true, url: 'https://www.zhipin.com/web/user/' }; }
-      },
+      bossCliRunner: defaultRunner,
     }
   });
   return { app, pool, jobs };
@@ -466,6 +484,174 @@ test('TOC boss-login start rejects a workbench redirect instead of reporting a f
   try {
     const response = await request(app).post('/api/setup/boss-login/start').expect(502);
     assert.equal(response.body.error, 'boss_login_page_open_failed');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC boss-login start uses the selected non-default account runner and endpoint', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  await pool.query("insert into boss_accounts (id, display_name, status) values (2, '账号2', 'active')");
+  await pool.query(
+    "insert into browser_instances (boss_account_id, instance_name, cdp_endpoint, user_data_dir, download_dir, status) values (2, '账号2 Chrome', 'http://127.0.0.1:9224', '', '', 'idle')"
+  );
+  const accountCalls = [];
+  const globalCalls = [];
+  const accountRunner = {
+    getCdpEndpoint() { return 'http://127.0.0.1:9224'; },
+    async bindTarget(payload) { accountCalls.push(['bindTarget', payload]); return { session: { targetId: 'boss-2' } }; },
+    async clearBossLoginState(payload) { accountCalls.push(['clearBossLoginState', payload]); return { ok: true }; },
+    async navigateTo(payload) { accountCalls.push(['navigateTo', payload]); return { ok: true, url: 'https://www.zhipin.com/web/user/' }; }
+  };
+  const globalRunner = {
+    async bindTarget() { globalCalls.push('bindTarget'); },
+    async clearBossLoginState() { globalCalls.push('clearBossLoginState'); },
+    async navigateTo() { globalCalls.push('navigateTo'); }
+  };
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      agent: { browserInstanceManager: { async resolveRunnerForAccount(id) { assert.equal(id, 2); return accountRunner; } } },
+      bossCliRunner: globalRunner
+    }
+  });
+
+  try {
+    const response = await request(app)
+      .post('/api/setup/boss-login/start')
+      .set('X-Boss-Account-Id', '2')
+      .send({})
+      .expect(200);
+    assert.equal(response.body.accountId, 2);
+    assert.equal(response.body.browserInstance.cdp_endpoint, 'http://127.0.0.1:9224');
+    assert.deepEqual(accountCalls.map(([name]) => name), ['bindTarget', 'clearBossLoginState', 'navigateTo']);
+    assert.deepEqual(globalCalls, []);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC boss-login start never falls back to the global runner for a non-default account', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  await pool.query("insert into boss_accounts (id, display_name, status) values (2, '账号2', 'active')");
+  await pool.query(
+    "insert into browser_instances (boss_account_id, instance_name, cdp_endpoint, user_data_dir, download_dir, status) values (2, '账号2 Chrome', 'http://127.0.0.1:9224', '', '', 'idle')"
+  );
+  const globalCalls = [];
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      agent: { browserInstanceManager: { async resolveRunnerForAccount() { throw new Error('runner_resolution_failed'); } } },
+      bossCliRunner: {
+        async bindTarget() { globalCalls.push('bindTarget'); },
+        async clearBossLoginState() { globalCalls.push('clearBossLoginState'); },
+        async navigateTo() { globalCalls.push('navigateTo'); }
+      }
+    }
+  });
+
+  try {
+    const response = await request(app)
+      .post('/api/setup/boss-login/start')
+      .set('X-Boss-Account-Id', '2')
+      .send({})
+      .expect(502);
+    assert.equal(response.body.error, 'boss_login_page_open_failed');
+    assert.deepEqual(globalCalls, []);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC boss-login start rejects a non-default runner bound to the wrong endpoint', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  await pool.query("insert into boss_accounts (id, display_name, status) values (2, '账号2', 'active')");
+  await pool.query(
+    "insert into browser_instances (boss_account_id, instance_name, cdp_endpoint, user_data_dir, download_dir, status) values (2, '账号2 Chrome', 'http://127.0.0.1:9224', '', '', 'idle')"
+  );
+  const runnerCalls = [];
+  const wrongRunner = {
+    getCdpEndpoint() { return 'http://127.0.0.1:9223'; },
+    async bindTarget() { runnerCalls.push('bindTarget'); },
+    async clearBossLoginState() { runnerCalls.push('clearBossLoginState'); },
+    async navigateTo() { runnerCalls.push('navigateTo'); }
+  };
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      agent: { browserInstanceManager: { async resolveRunnerForAccount() { return wrongRunner; } } },
+      bossCliRunner: wrongRunner
+    }
+  });
+
+  try {
+    const response = await request(app)
+      .post('/api/setup/boss-login/start')
+      .set('X-Boss-Account-Id', '2')
+      .send({})
+      .expect(502);
+    assert.equal(response.body.error, 'boss_login_page_open_failed');
+    assert.deepEqual(runnerCalls, []);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC boss-login createAccount rolls back the provisional account and browser when opening login fails', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const closedEndpoints = [];
+  const failingRunner = {
+    getCdpEndpoint() { return 'http://127.0.0.1:9224'; },
+    async bindTarget() { throw new Error('boss_target_bind_failed'); },
+    async clearBossLoginState() { throw new Error('should_not_reach'); },
+    async navigateTo() { throw new Error('should_not_reach'); }
+  };
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      agent: { browserInstanceManager: { async resolveRunnerForAccount() { return failingRunner; } } },
+      bossCliRunner: failingRunner,
+      createBossCdpClient: ({ endpoint }) => ({
+        async closeBrowser() { closedEndpoints.push(endpoint); return { ok: true }; }
+      })
+    }
+  });
+
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await request(app)
+        .post('/api/setup/boss-login/start')
+        .send({ createAccount: true })
+        .expect(502);
+      assert.equal(response.body.error, 'boss_login_page_open_failed');
+      assert.equal(Number((await pool.query("select count(*) as n from boss_accounts where status = 'provisioning'")).rows[0].n), 0);
+      assert.equal(Number((await pool.query('select count(*) as n from browser_instances')).rows[0].n), 1);
+    }
+    assert.deepEqual(closedEndpoints, ['http://127.0.0.1:9224', 'http://127.0.0.1:9224']);
   } finally {
     await pool.end();
   }

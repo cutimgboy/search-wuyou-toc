@@ -3,6 +3,11 @@ const assert = require('node:assert/strict');
 
 const { BossCliRunner } = require('../src/services/boss-cli-runner');
 
+test('BossCliRunner exposes its normalized account CDP endpoint', () => {
+  const runner = new BossCliRunner({ env: { BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9224/' } });
+  assert.equal(runner.getCdpEndpoint(), 'http://127.0.0.1:9224');
+});
+
 test('BossCliRunner bindTarget returns parsed JSON payload from executeCli', async () => {
   const calls = [];
   const runner = new BossCliRunner({
