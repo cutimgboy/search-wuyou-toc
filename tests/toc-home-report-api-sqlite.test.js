@@ -103,8 +103,15 @@ async function seedMessage(pool, { jcId, messageId, direction, sentAt }) {
 
 async function seedAttachment(pool, { jcId, downloadedAt }) {
   await pool.query(
-    `insert into candidate_attachments (job_candidate_id, file_name, status, downloaded_at)
-     values ($1, 'resume.pdf', 'downloaded', $2)`,
+    `insert into candidate_attachments (job_candidate_id, file_name, status, downloaded_at, created_at)
+     values ($1, 'resume.pdf', 'downloaded', $2, $2)`,
+    [jcId, downloadedAt]
+  );
+  await pool.query(
+    `update job_candidates
+        set lifecycle_status = 'resume_downloaded', resume_state = 'downloaded',
+            resume_received_at = coalesce(resume_received_at, $2), resume_downloaded_at = $2
+      where id = $1`,
     [jcId, downloadedAt]
   );
   // 写路径不变量(agent-service recordAttachment):附件 downloaded 时同步冻结
@@ -232,6 +239,94 @@ async function seedReportFixture(pool) {
 }
 
 // ── report-stats ────────────────────────────────────────────────────────────
+
+test('GET /api/toc/report-stats counts received resumes even when one local download failed', async () => {
+  const { app, pool } = await createHomeApp();
+  try {
+    const job = await seedJob(pool, { key: 'resume-reconciliation', name: '简历对账岗位' });
+    for (let i = 1; i <= 4; i += 1) {
+      const person = await seedPerson(pool, { geek: `resume-geek-${i}`, name: `候选人${i}` });
+      const jc = await seedJc(pool, { jobId: job, personId: person, lifecycle: i === 4 ? 'resume_received' : 'resume_downloaded' });
+      await pool.query(
+        `update job_candidates
+            set resume_state = $2, resume_received_at = $3,
+                resume_downloaded_at = case when $2 = 'downloaded' then $3 else null end
+          where id = $1`,
+        [jc, i === 4 ? 'received' : 'downloaded', `${DAY} 03:0${i}:00`]
+      );
+      await pool.query(
+        `insert into candidate_attachments (job_candidate_id, file_name, status, downloaded_at, created_at)
+         values ($1, $2, $3, $4, $5)`,
+        [
+          jc,
+          `候选人${i}.pdf`,
+          i === 4 ? 'discovered' : 'downloaded',
+          i === 4 ? null : `${DAY} 03:0${i}:00`,
+          `${DAY} 03:0${i}:00`
+        ]
+      );
+    }
+
+    // 上海日界外两条不能串入 7/4:15:59:59Z 是上海 7/3,16:00Z 是上海 7/5。
+    for (const [suffix, occurredAt] of [
+      ['previous-day', '2026-07-03T15:59:59.000Z'],
+      ['next-day', '2026-07-04T16:00:00.000Z']
+    ]) {
+      const person = await seedPerson(pool, { geek: `resume-${suffix}` });
+      const jc = await seedJc(pool, { jobId: job, personId: person, lifecycle: 'resume_received' });
+      await pool.query(
+        `update job_candidates set resume_state = 'received', resume_received_at = $2 where id = $1`,
+        [jc, occurredAt]
+      );
+      await pool.query(
+        `insert into candidate_attachments (job_candidate_id, status, created_at)
+         values ($1, 'discovered', $2)`,
+        [jc, occurredAt]
+      );
+    }
+
+    // 同日另一 BOSS Account 的 received 事实必须隔离。
+    await seedAccount2(pool);
+    const otherJob = await seedJob(pool, { account: 2, key: 'resume-other-account', name: '其他账号岗位' });
+    const otherPerson = await seedPerson(pool, { account: 2, geek: 'resume-other-account' });
+    const otherJc = await seedJc(pool, { jobId: otherJob, personId: otherPerson, lifecycle: 'resume_received' });
+    await pool.query(
+      `update job_candidates set resume_state = 'received', resume_received_at = $2 where id = $1`,
+      [otherJc, `${DAY} 04:00:00`]
+    );
+    await pool.query(
+      `insert into candidate_attachments (job_candidate_id, status, created_at)
+       values ($1, 'discovered', $2)`,
+      [otherJc, `${DAY} 04:00:00`]
+    );
+
+    const stats = (await request(app).get(`/api/toc/report-stats?date=${DAY}`).expect(200)).body.stats;
+    assert.equal(stats.resumes, 4, 'BOSS 已收到 4 份时不能因一份本地下载失败只报 3');
+    assert.equal(stats.resumeBucket, 4);
+    assert.equal(stats.dedupPeople, 4);
+
+    const otherStats = (await request(app)
+      .get(`/api/toc/report-stats?date=${DAY}`)
+      .set('X-Boss-Account-Id', '2')
+      .expect(200)).body.stats;
+    assert.equal(otherStats.resumes, 1, 'received resume must remain scoped to its BOSS Account');
+
+    const attachmentTruth = await pool.query(
+      `select status, downloaded_at from candidate_attachments
+        where job_candidate_id in (
+          select jc.id from job_candidates jc join jobs j on j.id = jc.job_id
+           where j.job_key = 'boss:resume-reconciliation'
+        )
+        order by id`
+    );
+    assert.equal(attachmentTruth.rows.filter((row) => row.status === 'downloaded').length, 3);
+    assert.equal(attachmentTruth.rows.filter((row) => row.status === 'discovered').length, 3);
+    assert.ok(attachmentTruth.rows.filter((row) => row.status === 'discovered').every((row) => row.downloaded_at == null),
+      'reporting must not disguise received-only rows as downloaded');
+  } finally {
+    await pool.end();
+  }
+});
 
 test('GET /api/toc/report-stats 扩字段:低置信分叉/互斥三桶/redDot/waiting/口径修正', async () => {
   const { app, pool } = await createHomeApp();

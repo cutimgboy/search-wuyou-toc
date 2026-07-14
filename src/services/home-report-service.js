@@ -58,6 +58,17 @@ function dowOfDateString(dateStr) {
 const TIMELINE_EVENT_KEYS = ['card_read', 'detail_read', 'greet', 'inbound', 'reply', 'rechat'];
 const REPLIED_LIFECYCLE_SET = ['responded', 'resume_requested', 'resume_received', 'resume_downloaded'];
 
+// 「收到简历」是 BOSS 侧业务事实,不能依赖本地 PDF 是否下载成功。新写入以
+// resume_received_at 为准;老数据若缺该字段,回退到 resume_downloaded_at,最后才用首条
+// attachment 建档时间。下载状态仍只由 candidate_attachments.status='downloaded' 表达,两者不混写。
+const RESUME_RECEIVED_AT_SQLITE_EXPR = `coalesce(
+  jc.resume_received_at,
+  jc.resume_downloaded_at,
+  (select min(received_att.created_at)
+     from candidate_attachments received_att
+    where received_att.job_candidate_id = jc.id)
+)`;
+
 function sqliteAutoOutboundRunIdExpr(messageIdExpr) {
   const tail = `substr(${messageIdExpr}, 6)`;
   return `case
@@ -72,7 +83,8 @@ function sqliteAutoOutboundRunIdExpr(messageIdExpr) {
 const LEAD_PEOPLE_CTE = `
   lead_people as (
     select p.id as person_id,
-           max(case when att.id is not null then 1 else 0 end) as has_resume,
+           max(case when ${sqliteShanghaiDateExpr(RESUME_RECEIVED_AT_SQLITE_EXPR)} = date($1)
+                    then 1 else 0 end) as has_resume,
            max(case when p.phone is not null
                      and ${sqliteShanghaiDateExpr('p.phone_collected_at')} = date($1)
                     then 1 else 0 end) as has_phone,
@@ -81,10 +93,6 @@ const LEAD_PEOPLE_CTE = `
                     then 1 else 0 end) as has_wechat
       from people p
       left join job_candidates jc on jc.person_id = p.id
-      left join candidate_attachments att
-        on att.job_candidate_id = jc.id
-       and att.status = 'downloaded'
-       and ${sqliteShanghaiDateExpr('att.downloaded_at')} = date($1)
      where p.boss_account_id = $2
      group by p.id
   )`;
@@ -728,5 +736,6 @@ module.exports = {
   HomeReportService,
   computeGreetTargetForDow,
   LEAD_PEOPLE_CTE,
+  RESUME_RECEIVED_AT_SQLITE_EXPR,
   sqliteAutoOutboundRunIdExpr
 };
