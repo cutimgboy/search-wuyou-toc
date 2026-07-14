@@ -163,6 +163,30 @@ async function waitForPageReady({
   return { ok: false, reason: 'navigation_ready_timeout', waitedMs: timeoutMs };
 }
 
+async function clearBossLoginState({ cdpClient, targetId, urlPrefix } = {}) {
+  // 先清页面存储再清 Cookie；Cookie 清除可能立刻触发 BOSS 跳转并销毁执行上下文。
+  await cdpClient.sendCommand({
+    targetId,
+    urlPrefix,
+    method: 'Runtime.evaluate',
+    params: {
+      expression: `(() => {
+        try { window.localStorage && window.localStorage.clear(); } catch (_) {}
+        try { window.sessionStorage && window.sessionStorage.clear(); } catch (_) {}
+        return true;
+      })()`,
+      awaitPromise: true,
+      returnByValue: true
+    }
+  });
+  await cdpClient.sendCommand({
+    targetId,
+    urlPrefix,
+    method: 'Network.clearBrowserCookies'
+  });
+  return { ok: true, cookiesCleared: true, storageCleared: true };
+}
+
 async function navigateTo({
   cdpClient,
   targetId,
@@ -563,6 +587,7 @@ module.exports = {
   inspectContextSnapshot,
   buildContextSnapshotExpression,
   waitForPageReady,
+  clearBossLoginState,
   navigateTo,
   isSameNavigationUrl,
   deriveBossReferer,

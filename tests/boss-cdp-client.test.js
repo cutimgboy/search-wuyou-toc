@@ -25,6 +25,26 @@ test('BossCdpClient listTargets loads targets from the configured CDP endpoint',
   assert.deepEqual(result, targets);
 });
 
+test('BossCdpClient createTarget opens a URL through the configured CDP endpoint', async () => {
+  const calls = [];
+  const client = new BossCdpClient({
+    endpoint: 'http://127.0.0.1:9333',
+    requestImpl: async (url, options) => {
+      calls.push({ url, options });
+      return {
+        ok: true,
+        json: async () => ({ id: 'boss-login', type: 'page', url: 'https://www.zhipin.com/web/user/' })
+      };
+    }
+  });
+
+  const target = await client.createTarget('https://www.zhipin.com/web/user/');
+
+  assert.equal(calls[0].url, 'http://127.0.0.1:9333/json/new?https%3A%2F%2Fwww.zhipin.com%2Fweb%2Fuser%2F');
+  assert.equal(calls[0].options.method, 'PUT');
+  assert.equal(target.id, 'boss-login');
+});
+
 test('BossCdpClient resolveBossTarget prefers an explicit targetId', async () => {
   const client = new BossCdpClient({
     endpoint: 'http://127.0.0.1:9222',

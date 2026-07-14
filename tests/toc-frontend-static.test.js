@@ -907,6 +907,7 @@ test('TOC settings BOSS relogin and Chrome detect use real local endpoints', () 
   assert.ok(settingsSection.includes('wireSettingsBossConnection'));
   assert.ok(settingsSection.includes('wireSettingsBossUnbind'));
   assert.ok(settingsSection.includes("api('/api/setup/boss-login/start'"));
+  assert.ok(settingsSection.includes('result.loginNavigation?.ok !== true'));
   assert.ok(settingsSection.includes("api('/api/setup/boss-login/unbind'"));
   assert.ok(settingsSection.includes('confirmText'));
   assert.ok(settingsSection.includes('重置绑定'));

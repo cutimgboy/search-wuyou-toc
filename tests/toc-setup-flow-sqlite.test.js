@@ -55,6 +55,11 @@ async function createTocApp({ bossTargets = loggedInBossTargets } = {}) {
         closeBrowser: async () => ({ ok: true }),
         setBrowserWindowState: async () => ({ ok: true })
       }),
+      bossCliRunner: {
+        async bindTarget() { return { session: { targetId: 'boss-login' } }; },
+        async clearBossLoginState() { return { ok: true, cookiesCleared: true, storageCleared: true }; },
+        async navigateTo() { return { ok: true, url: 'https://www.zhipin.com/web/user/' }; }
+      },
     }
   });
   return { app, pool, jobs };
@@ -329,7 +334,8 @@ test('TOC boss-login start does not require an already logged-in BOSS account', 
       },
       bossCliRunner: {
         async bindTarget() { return { session: { targetId: 't1' } }; },
-        async navigateTo() { return { ok: true }; }
+        async clearBossLoginState() { return { ok: true, cookiesCleared: true, storageCleared: true }; },
+        async navigateTo() { return { ok: true, url: 'https://www.zhipin.com/web/user/' }; }
       },
     }
   });
@@ -343,7 +349,7 @@ test('TOC boss-login start does not require an already logged-in BOSS account', 
   }
 });
 
-test('TOC boss-login start asks the deterministic BOSS runner to open login page when available', async () => {
+test('TOC boss-login start clears the current session before opening the real login page', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
   const calls = [];
@@ -357,7 +363,8 @@ test('TOC boss-login start asks the deterministic BOSS runner to open login page
     services: {
       bossCliRunner: {
         async bindTarget(payload) { calls.push(['bindTarget', payload]); return { session: { targetId: 't1' } }; },
-        async navigateTo(payload) { calls.push(['navigateTo', payload]); return { ok: true }; }
+        async clearBossLoginState(payload) { calls.push(['clearBossLoginState', payload]); return { ok: true, cookiesCleared: true, storageCleared: true }; },
+        async navigateTo(payload) { calls.push(['navigateTo', payload]); return { ok: true, url: 'https://www.zhipin.com/web/user/' }; }
       },
     }
   });
@@ -366,8 +373,10 @@ test('TOC boss-login start asks the deterministic BOSS runner to open login page
     const started = await request(app).post('/api/setup/boss-login/start').expect(200);
     assert.equal(started.body.ok, true);
     assert.deepEqual(calls[0], ['bindTarget', { runId: 'toc-boss-login', mode: 'login' }]);
-    assert.deepEqual(calls[1], ['navigateTo', { runId: 'toc-boss-login', url: 'https://www.zhipin.com/web/user/', force: true }]);
+    assert.deepEqual(calls[1], ['clearBossLoginState', { runId: 'toc-boss-login' }]);
+    assert.deepEqual(calls[2], ['navigateTo', { runId: 'toc-boss-login', url: 'https://www.zhipin.com/web/user/', force: true }]);
     assert.equal(started.body.loginNavigation.ok, true);
+    assert.equal(started.body.loginNavigation.url, 'https://www.zhipin.com/web/user/');
   } finally {
     await pool.end();
   }
@@ -391,7 +400,8 @@ test('TOC boss-login start ensures Chrome is ready before navigating login page'
       },
       bossCliRunner: {
         async bindTarget(payload) { calls.push(['bindTarget', payload]); return { session: { targetId: 't1' } }; },
-        async navigateTo(payload) { calls.push(['navigateTo', payload]); return { ok: true }; }
+        async clearBossLoginState(payload) { calls.push(['clearBossLoginState', payload]); return { ok: true, cookiesCleared: true, storageCleared: true }; },
+        async navigateTo(payload) { calls.push(['navigateTo', payload]); return { ok: true, url: 'https://www.zhipin.com/web/user/' }; }
       },
     }
   });
@@ -399,9 +409,63 @@ test('TOC boss-login start ensures Chrome is ready before navigating login page'
   try {
     const started = await request(app).post('/api/setup/boss-login/start').expect(200);
     assert.equal(started.body.ok, true);
-    assert.deepEqual(calls.map(([name]) => name), ['ensureReady', 'bindTarget', 'navigateTo']);
+    assert.deepEqual(calls.map(([name]) => name), ['ensureReady', 'bindTarget', 'clearBossLoginState', 'navigateTo']);
     assert.equal(calls[0][1].reason, 'boss_login_start');
     assert.equal(calls[0][1].endpoint, 'http://127.0.0.1:9223');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC boss-login start reports an error when deterministic navigation fails', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      bossCliRunner: {
+        async bindTarget() { throw new Error('boss_target_not_found'); },
+        async clearBossLoginState() { throw new Error('should_not_reach'); },
+        async navigateTo() { throw new Error('should_not_reach'); }
+      }
+    }
+  });
+
+  try {
+    const response = await request(app).post('/api/setup/boss-login/start').expect(502);
+    assert.equal(response.body.error, 'boss_login_page_open_failed');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC boss-login start rejects a workbench redirect instead of reporting a false success', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      bossCliRunner: {
+        async bindTarget() { return { session: { targetId: 'boss-workbench' } }; },
+        async clearBossLoginState() { return { ok: true, cookiesCleared: true, storageCleared: true }; },
+        async navigateTo() { return { ok: true, url: 'https://www.zhipin.com/web/chat/index' }; }
+      }
+    }
+  });
+
+  try {
+    const response = await request(app).post('/api/setup/boss-login/start').expect(502);
+    assert.equal(response.body.error, 'boss_login_page_open_failed');
   } finally {
     await pool.end();
   }

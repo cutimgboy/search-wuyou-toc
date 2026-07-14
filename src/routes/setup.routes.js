@@ -9,6 +9,7 @@ const {
   evaluateBossIdentityGuard
 } = require('../services/boss-identity-guard');
 const { safeJson } = require('../services/toc-automation/helpers');
+const { isBossLoginTarget } = require('../services/toc-browser-readiness-service');
 
 // /api/setup:首启引导向导(无需鉴权,挂在 access gate 之前)。
 // 多账号:不再有"全局唯一首启";boss-login/start|status|finish|unbind 全部面向具体 accountId
@@ -257,28 +258,44 @@ module.exports = function createSetupRouter({
         const resolved = await services.agent?.browserInstanceManager?.resolveRunnerForAccount?.(accountId);
         if (resolved) accountRunner = resolved;
       } catch (_) { /* 回退全局 runner */ }
-      if (accountRunner?.bindTarget && accountRunner?.navigateTo) {
-        // runId 固定 toc-boss-login(扫码引导专用);账号级浏览器隔离由 readiness 的 instance
-        // (profile/端点)+ 此处按账号解析的 runner(端点)共同承担。
-        const runId = 'toc-boss-login';
-        try {
-          await accountRunner.bindTarget({ runId, mode: 'login' });
-          loginNavigation = await accountRunner.navigateTo({
-            runId,
-            url: loginUrl,
-            force: true
-          });
-          await pool.query(
-            `update browser_instances
-                set status = 'idle',
-                    last_seen_at = current_timestamp,
-                    updated_at = current_timestamp
-              where boss_account_id = $1`,
-            [accountId]
-          );
-        } catch (error) {
-          loginNavigation = { ok: false, error: error.message };
+      // runId 固定 toc-boss-login(扫码引导专用);账号级浏览器隔离由 readiness 的 instance
+      // (profile/端点)+ 此处按账号解析的 runner(端点)共同承担。
+      const runId = 'toc-boss-login';
+      try {
+        if (!accountRunner?.bindTarget || !accountRunner?.clearBossLoginState || !accountRunner?.navigateTo) {
+          throw new Error('boss_login_navigation_unavailable');
         }
+        await accountRunner.bindTarget({ runId, mode: 'login' });
+        await accountRunner.clearBossLoginState({ runId });
+        loginNavigation = await accountRunner.navigateTo({
+          runId,
+          url: loginUrl,
+          force: true
+        });
+        if (loginNavigation?.ok === false || !isBossLoginTarget({ url: loginNavigation?.url })) {
+          throw new Error(`boss_login_target_mismatch:${loginNavigation?.url || 'unknown'}`);
+        }
+        await pool.query(
+          `update browser_instances
+              set status = 'idle',
+                  last_seen_at = current_timestamp,
+                  updated_at = current_timestamp
+            where boss_account_id = $1`,
+          [accountId]
+        );
+      } catch (cause) {
+        await pool.query(
+          `update boss_accounts
+              set auth_state = 'login_required',
+                  auth_reason = 'setup_boss_login_open_failed',
+                  auth_evidence = $2,
+                  updated_at = current_timestamp
+            where id = $1`,
+          [accountId, { endpoint, error: cause?.message || String(cause) }]
+        ).catch(() => {});
+        const error = new Error('boss_login_page_open_failed');
+        error.cause = cause;
+        throw error;
       }
       const browser = await loadBrowserInstance(accountId);
       res.json({

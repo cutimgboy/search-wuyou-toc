@@ -36,6 +36,13 @@ const ERROR_CODE_MAP = {
       message: '自动化执行通道调用上游服务失败，未实际触发职位同步。'
     })
   },
+  boss_login_page_open_failed: {
+    status: 502,
+    body: () => ({
+      error: 'boss_login_page_open_failed',
+      message: '未能打开 BOSS 登录页，请确认对应 Chrome 可用后重试。'
+    })
+  },
   task_already_running: {
     status: 409,
     body: (error) => ({

@@ -15,6 +15,7 @@ const {
   inspectVisibleChatList,
   inspectFullChatDataSources,
   clickChatRow,
+  clearBossLoginState,
   clickRecommendPager,
   clickRecommendGreet,
   clickRecommendGreetByCoords,
@@ -74,6 +75,29 @@ async function withImmediateTimers(fn) {
   }
 }
 
+
+test('clearBossLoginState clears profile cookies and page storage before relogin', async () => {
+  const calls = [];
+  const result = await clearBossLoginState({
+    cdpClient: {
+      async sendCommand(payload) {
+        calls.push(payload);
+        return {};
+      }
+    },
+    targetId: 'boss-login',
+    urlPrefix: 'https://www.zhipin.com/'
+  });
+
+  assert.deepEqual(calls.map((call) => call.method), [
+    'Runtime.evaluate',
+    'Network.clearBrowserCookies'
+  ]);
+  assert.equal(calls[0].targetId, 'boss-login');
+  assert.match(calls[0].params.expression, /localStorage\.clear/);
+  assert.match(calls[0].params.expression, /sessionStorage\.clear/);
+  assert.deepEqual(result, { ok: true, cookiesCleared: true, storageCleared: true });
+});
 
 test('resume detail scroll plan uses varied steps waits and occasional backtracking', () => {
   const plan = buildResumeDetailScrollPlan({

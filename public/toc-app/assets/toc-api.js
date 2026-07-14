@@ -5632,6 +5632,10 @@
         button.textContent = '正在打开 BOSS 登录…';
         try {
           const result = await api('/api/setup/boss-login/start', { method: 'POST', body: '{}' });
+          const finalUrl = String(result.loginNavigation?.url || '');
+          if (result.loginNavigation?.ok !== true || !/\/web\/user\/?/i.test(finalUrl)) {
+            throw new Error('boss_login_page_open_failed');
+          }
           applySettingsBossState(result.item || {}, result.browserInstance || {});
           const desc = $('#boss-ok .set-desc') || $('#boss-err .set-desc');
           if (desc) desc.textContent = `已打开 ${result.browserInstance?.cdp_endpoint || '本机 Chrome'}，请在 BOSS 页面完成登录。`;

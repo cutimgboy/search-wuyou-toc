@@ -32,6 +32,40 @@ test('BossCliRunner bindTarget returns parsed JSON payload from executeCli', asy
   assert.equal(payload.session.targetId, 'boss-1');
 });
 
+test('BossCliRunner bindTarget can pin a newly-created login target', async () => {
+  const calls = [];
+  const runner = new BossCliRunner({
+    executeCliImpl: async (argv) => {
+      calls.push(argv);
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({ ok: true, session: { runId: '42', targetId: 'boss-login' } })
+      };
+    }
+  });
+
+  await runner.bindTarget({ runId: 42, mode: 'login', targetId: 'boss-login' });
+
+  assert.deepEqual(calls[0], [
+    'target', 'bind', '--run-id', '42', '--prefer-chat', '--mode', 'login', '--target-id', 'boss-login'
+  ]);
+});
+
+test('BossCliRunner clearBossLoginState forwards the login session run id', async () => {
+  const calls = [];
+  const runner = new BossCliRunner({
+    executeCliImpl: async (argv) => {
+      calls.push(argv);
+      return { exitCode: 0, stdout: JSON.stringify({ ok: true, cookiesCleared: true }) };
+    }
+  });
+
+  const result = await runner.clearBossLoginState({ runId: 'toc-boss-login' });
+
+  assert.deepEqual(calls[0], ['login-clear-state', '--run-id', 'toc-boss-login']);
+  assert.equal(result.cookiesCleared, true);
+});
+
 test('BossCliRunner bindTarget forwards run-scoped metadata to the CLI', async () => {
   const calls = [];
   const runner = new BossCliRunner({
