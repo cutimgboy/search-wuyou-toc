@@ -32,7 +32,19 @@ The command only clicks explicitly whitelisted non-business overlays. When it se
 
 The fingerprint contains bounded tag/id/class/role geometry, generic text markers, close-control candidates, and image URLs with query strings stripped and digit runs redacted. Non-structural attribute values are stored only as stable hashes. It never includes `innerHTML`, form values, raw visible text, phone numbers, or candidate names. The sourcing loop records it as `boss_overlay_unrecognized` and soft-stops before further browser actions; the followup and reconcile loops persist it in their overlay-stop events and fail the run.
 
-Detection combines known dialog roots with visible top-right close-control geometry, so a new fixed-position wrapper can still be reported. The probe scans all visible candidates before returning a click target; any unknown dialog wins over simultaneously visible whitelisted overlays.
+Detection combines known dialog roots with visible top-right close-control geometry, so a new fixed-position wrapper can still be reported. The probe scans all visible candidates before returning a click target; any unknown dialog wins over simultaneously visible whitelisted overlays. The narrow exception is a structurally empty `div` whose complete class value is exactly `.boss-layer__wrapper`, with no id or role and without `aria-modal=true`, while a whitelisted dialog is also visible. The known dialog may close first because BOSS uses that empty node as a companion shell. A standalone or semantically decorated empty shell remains unknown and still stops automation; a protected dialog does not authorize the empty-shell exception.
+
+Before dispatching the trusted click, the command re-probes and requires `document.elementFromPoint` at the click coordinate to hit the chosen close control or one of its descendants. A covered target is not clicked:
+
+```json
+{
+  "ok": false,
+  "reason": "boss_dismiss_blocking_overlay_target_unhittable",
+  "overlayDiagnostic": {}
+}
+```
+
+After a verified click, only the exact companion fingerprint observed with that target receives a bounded settle/reprobe window. Every reprobe must independently reclassify the node as the same exact, structurally empty companion shell; reusing the same root geometry is not sufficient. If it unmounts, dismissal succeeds; if it persists or gains text, children, close controls, or dialog semantics, the command still fails closed.
 
 Known login, safety-verification, consent, quota, and other business dialogs are excluded from this unknown-overlay contract and remain owned by their dedicated probes. The one exception is the exact `hunter-recall-user-dialog` marketing shell: its copy routinely contains confirmed marketing words (开通/会员/牛人权益/账号权益), so the class match wins over those words and it stays dismissible. Hard risk and protected business text — login, verification codes, authorization, resume-attachment consent, quota, purchase, and recharge — always protects a dialog, even inside that shell.
 

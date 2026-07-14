@@ -4096,6 +4096,7 @@ test('dismissBlockingOverlays closes whitelisted overlays with a real CDP click 
     x: 1103,
     y: 112,
     method: 'safe-dialog-close',
+    hit: { matches: true, tagName: 'i' },
     button: { className: 'boss-popup__close' },
     overlay: { id: 'boss-dynamic-dialog-1', text: '立即下载' }
   };
@@ -4132,6 +4133,199 @@ test('dismissBlockingOverlays closes whitelisted overlays with a real CDP click 
   assert.equal(mouseClicks[0].y, 112);
   assert.equal(result.dismissed[0].method, 'safe-dialog-close');
   assert.match(evaluateCalls[0].expression, /boss-dynamic-dialog|boss-popup__close|ad-banner-close/);
+});
+
+test('dismissBlockingOverlays refuses a safe target when the close coordinate is covered', async () => {
+  const overlayDiagnostic = {
+    reason: 'recognized_dialog_target',
+    root: { id: 'boss-dynamic-dialog-covered', className: 'dialog-wrap active' }
+  };
+  const target = {
+    key: 'safe-dialog-close:boss-dynamic-dialog-covered',
+    x: 1103,
+    y: 112,
+    method: 'safe-dialog-close',
+    hit: { matches: false, tagName: 'div' },
+    button: { className: 'boss-popup__close' },
+    overlay: { id: 'boss-dynamic-dialog-covered', text: '立即下载' },
+    overlayDiagnostic
+  };
+  const probeResults = [
+    { ok: true, target },
+    { ok: true, target },
+    { ok: true, target: null }
+  ];
+  let clickCount = 0;
+  const cdpClient = {
+    evaluate: async () => ({
+      type: 'string',
+      value: JSON.stringify(probeResults.shift())
+    }),
+    async dispatchMouseClick() { clickCount += 1; }
+  };
+
+  const result = await dismissBlockingOverlays({
+    cdpClient,
+    targetId: 'target-1',
+    humanMouseMoveImpl: async () => {},
+    settleDelayImpl: async () => {}
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'boss_dismiss_blocking_overlay_target_unhittable');
+  assert.equal(clickCount, 0, 'a full-screen shell must not intercept the trusted close click');
+  assert.deepEqual(result.overlayDiagnostic, overlayDiagnostic);
+});
+
+test('dismissBlockingOverlays waits for a just-closed dialog companion shell to unmount', async () => {
+  const companionOverlay = {
+    reason: 'unrecognized_visible_dialog',
+    root: {
+      tagName: 'div', id: '', className: 'boss-layer__wrapper', role: '',
+      rect: { x: 0, y: 0, width: 1512, height: 784 }
+    }
+  };
+  const target = {
+    key: 'safe-dialog-close:boss-dynamic-dialog-companion',
+    x: 1103,
+    y: 112,
+    method: 'safe-dialog-close',
+    hit: { matches: true, tagName: 'i' },
+    button: { className: 'boss-popup__close' },
+    overlay: { id: 'boss-dynamic-dialog-companion', text: '立即下载' },
+    companionOverlay
+  };
+  const probeResults = [
+    { ok: true, target },
+    { ok: true, target },
+    { ok: true, target: null, unknownOverlay: companionOverlay, companionShell: true },
+    { ok: true, target: null }
+  ];
+  let clickCount = 0;
+  let settleCount = 0;
+  const cdpClient = {
+    evaluate: async () => ({
+      type: 'string',
+      value: JSON.stringify(probeResults.shift())
+    }),
+    async dispatchMouseClick() { clickCount += 1; }
+  };
+
+  const result = await dismissBlockingOverlays({
+    cdpClient,
+    targetId: 'target-1',
+    maxDismissAttempts: 1,
+    humanMouseMoveImpl: async () => {},
+    settleDelayImpl: async () => { settleCount += 1; }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.dismissedCount, 1);
+  assert.equal(clickCount, 1);
+  assert.equal(settleCount, 2, 'one normal click settle plus one bounded companion-shell settle');
+});
+
+test('dismissBlockingOverlays fails immediately when the companion root mutates into an unknown overlay', async () => {
+  const companionOverlay = {
+    reason: 'unrecognized_visible_dialog',
+    root: {
+      tagName: 'div', id: '', className: 'boss-layer__wrapper', role: '',
+      rect: { x: 0, y: 0, width: 1512, height: 784 },
+      textLength: 0
+    }
+  };
+  const mutatedOverlay = {
+    ...companionOverlay,
+    root: { ...companionOverlay.root, textLength: 8, textMarkers: ['验证'] }
+  };
+  const target = {
+    key: 'safe-dialog-close:boss-dynamic-dialog-mutating-companion',
+    x: 1103,
+    y: 112,
+    method: 'safe-dialog-close',
+    hit: { matches: true, tagName: 'i' },
+    button: { className: 'boss-popup__close' },
+    overlay: { id: 'boss-dynamic-dialog-mutating-companion', text: '立即下载' },
+    companionOverlay
+  };
+  const probeResults = [
+    { ok: true, target },
+    { ok: true, target },
+    { ok: true, target: null, unknownOverlay: mutatedOverlay },
+    { ok: true, target: null }
+  ];
+  let clickCount = 0;
+  let settleCount = 0;
+  const cdpClient = {
+    evaluate: async () => ({
+      type: 'string',
+      value: JSON.stringify(probeResults.shift())
+    }),
+    async dispatchMouseClick() { clickCount += 1; }
+  };
+
+  const result = await dismissBlockingOverlays({
+    cdpClient,
+    targetId: 'target-1',
+    maxDismissAttempts: 1,
+    humanMouseMoveImpl: async () => {},
+    settleDelayImpl: async () => { settleCount += 1; }
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'boss_blocking_overlay_unknown');
+  assert.deepEqual(result.unknownOverlay, mutatedOverlay);
+  assert.equal(clickCount, 1);
+  assert.equal(settleCount, 1, 'mutated unknown overlay receives no companion grace period');
+});
+
+test('dismissBlockingOverlays fails closed when the just-closed dialog companion shell persists', async () => {
+  const companionOverlay = {
+    reason: 'unrecognized_visible_dialog',
+    root: {
+      tagName: 'div', id: '', className: 'boss-layer__wrapper', role: '',
+      rect: { x: 0, y: 0, width: 1512, height: 784 }
+    }
+  };
+  const target = {
+    key: 'safe-dialog-close:boss-dynamic-dialog-persistent-companion',
+    x: 1103,
+    y: 112,
+    method: 'safe-dialog-close',
+    hit: { matches: true, tagName: 'i' },
+    button: { className: 'boss-popup__close' },
+    overlay: { id: 'boss-dynamic-dialog-persistent-companion', text: '立即下载' },
+    companionOverlay
+  };
+  const probeResults = [
+    { ok: true, target },
+    { ok: true, target },
+    { ok: true, target: null, unknownOverlay: companionOverlay, companionShell: true },
+    { ok: true, target: null, unknownOverlay: companionOverlay, companionShell: true },
+    { ok: true, target: null, unknownOverlay: companionOverlay, companionShell: true }
+  ];
+  let clickCount = 0;
+  let settleCount = 0;
+  const cdpClient = {
+    evaluate: async () => ({
+      type: 'string',
+      value: JSON.stringify(probeResults.shift())
+    }),
+    async dispatchMouseClick() { clickCount += 1; }
+  };
+
+  const result = await dismissBlockingOverlays({
+    cdpClient,
+    targetId: 'target-1',
+    humanMouseMoveImpl: async () => {},
+    settleDelayImpl: async () => { settleCount += 1; }
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'boss_blocking_overlay_unknown');
+  assert.equal(result.dismissedCount, 1);
+  assert.equal(clickCount, 1);
+  assert.equal(settleCount, 3, 'persistent shell gets one click settle and two bounded rechecks');
 });
 
 test('dismissBlockingOverlays does not click stale coordinates when the overlay disappears during mouse movement', async () => {
@@ -4209,6 +4403,7 @@ test('dismissBlockingOverlays fails closed with a DOM fingerprint when the same 
     x: 1103,
     y: 112,
     method: 'safe-dialog-close',
+    hit: { matches: true, tagName: 'i' },
     button: { className: 'boss-popup__close' },
     overlay: { id: 'boss-dynamic-dialog-stuck', text: '立即下载' },
     overlayDiagnostic
@@ -4246,7 +4441,12 @@ function runBlockingOverlayProbe({
   imageSrc = '',
   inputValue = '',
   includeCloseButton = true,
-  additionalUnknownOverlay = false
+  additionalUnknownOverlay = false,
+  additionalProtectedOverlay = false,
+  additionalEmptyBossLayerShell = false,
+  emptyBossLayerShellClassName = 'boss-layer__wrapper',
+  emptyBossLayerShellAttrs = {},
+  closeTargetHittable = true
 }) {
   const rect = (x, y, width, height) => ({
     x, y, width, height,
@@ -4316,6 +4516,14 @@ function runBlockingOverlayProbe({
       },
       querySelector(selector) {
         return node.querySelectorAll(selector)[0] || null;
+      },
+      contains(candidate) {
+        let current = candidate;
+        while (current) {
+          if (current === node) return true;
+          current = current.parentElement;
+        }
+        return false;
       }
     };
     return node;
@@ -4375,6 +4583,22 @@ function runBlockingOverlayProbe({
     }));
     roots.push(unknownRoot);
   }
+  if (additionalProtectedOverlay) {
+    roots.push(createNode({
+      className: 'dialog-wrap active',
+      text: '安全验证 请完成验证',
+      bounds: rect(360, 100, 680, 560)
+    }));
+  }
+  let emptyBossLayerShell = null;
+  if (additionalEmptyBossLayerShell) {
+    emptyBossLayerShell = createNode({
+      className: emptyBossLayerShellClassName,
+      attrs: emptyBossLayerShellAttrs,
+      bounds: rect(0, 0, 1512, 784)
+    });
+    roots.push(emptyBossLayerShell);
+  }
 
   const allNodes = [];
   const collect = (node) => {
@@ -4386,6 +4610,9 @@ function runBlockingOverlayProbe({
     querySelectorAll(selector) {
       if (selector.includes('.c-menu-bottom-ad')) return [];
       return allNodes.filter((node) => matchesAny(node, selector));
+    },
+    elementFromPoint() {
+      return closeTargetHittable ? closeButton : emptyBossLayerShell;
     }
   };
   const window = {
@@ -4412,6 +4639,60 @@ test('dismissBlockingOverlays expression recognizes the current BOSS client-down
   assert.equal(result.target.method, 'safe-dialog-close');
   assert.equal(result.target.overlay.id, 'boss-dynamic-dialog-current');
   assert.equal(result.target.button.className, 'boss-popup__close');
+});
+
+test('dismissBlockingOverlays closes the client-download dialog when BOSS also mounts an empty layer shell', () => {
+  const { result } = runBlockingOverlayProbe({
+    overlayText: '立即下载',
+    additionalEmptyBossLayerShell: true
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.unknownOverlay, undefined);
+  assert.equal(result.target.method, 'safe-dialog-close');
+  assert.equal(result.target.overlay.id, 'boss-dynamic-dialog-current');
+  assert.equal(result.target.companionOverlay.root.className, 'boss-layer__wrapper');
+});
+
+test('dismissBlockingOverlays marks a client-download close target covered by the companion shell as unhittable', () => {
+  const { result } = runBlockingOverlayProbe({
+    overlayText: '立即下载',
+    additionalEmptyBossLayerShell: true,
+    closeTargetHittable: false
+  });
+
+  assert.equal(result.target.method, 'safe-dialog-close');
+  assert.equal(result.target.hit.matches, false);
+  assert.equal(result.target.hit.tagName, 'div');
+});
+
+test('dismissBlockingOverlays does not ignore an empty BOSS layer shell just because a protected dialog is also visible', () => {
+  const { result } = runBlockingOverlayProbe({
+    overlayText: '立即下载',
+    additionalProtectedOverlay: true,
+    additionalEmptyBossLayerShell: true
+  });
+
+  assert.equal(result.target, null);
+  assert.equal(result.unknownOverlay.reason, 'unrecognized_visible_dialog');
+  assert.equal(result.unknownOverlay.root.className, 'boss-layer__wrapper');
+});
+
+test('dismissBlockingOverlays does not defer a BOSS layer shell with extra class or dialog semantics', () => {
+  for (const shell of [
+    { className: 'boss-layer__wrapper unrelated-security-gate', attrs: {} },
+    { className: 'boss-layer__wrapper', attrs: { role: 'dialog', 'aria-modal': 'true' } }
+  ]) {
+    const { result } = runBlockingOverlayProbe({
+      overlayText: '立即下载',
+      additionalEmptyBossLayerShell: true,
+      emptyBossLayerShellClassName: shell.className,
+      emptyBossLayerShellAttrs: shell.attrs
+    });
+
+    assert.equal(result.target, null, `non-companion shell ${shell.className} must win over the safe target`);
+    assert.equal(result.unknownOverlay.reason, 'unrecognized_visible_dialog');
+  }
 });
 
 test('dismissBlockingOverlays expression recognizes the nested image-only BOSS 直猎邦 Pro marketing dialog', () => {
@@ -4559,6 +4840,19 @@ test('dismissBlockingOverlays expression reports unknown overlays before returni
 
   assert.equal(result.target, null, 'unknown blocker must prevent a click on another safe dialog');
   assert.equal(result.unknownOverlay.reason, 'unrecognized_visible_dialog');
+});
+
+test('dismissBlockingOverlays still reports a standalone empty BOSS layer shell as unknown', () => {
+  const { result } = runBlockingOverlayProbe({
+    overlayText: '',
+    overlayId: '',
+    overlayClassName: 'boss-layer__wrapper',
+    includeCloseButton: false
+  });
+
+  assert.equal(result.target, null);
+  assert.equal(result.unknownOverlay.reason, 'unrecognized_visible_dialog');
+  assert.equal(result.unknownOverlay.root.className, 'boss-layer__wrapper');
 });
 
 test('dismissBlockingOverlays expression protects login safety and consent dialogs', () => {

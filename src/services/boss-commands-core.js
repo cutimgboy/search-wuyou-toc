@@ -101,15 +101,52 @@ async function dismissBlockingOverlays({
     };
   };
   const maxAttempts = Math.max(1, Math.floor(Number(maxDismissAttempts) || 4));
+  const companionSettleAttempts = 2;
+  const overlayDiagnosticKey = (diagnostic) => {
+    const root = diagnostic?.root || {};
+    const rect = root.rect || {};
+    return [
+      root.tagName || '', root.id || '', root.className || '', root.role || '',
+      rect.x, rect.y, rect.width, rect.height
+    ].join(':');
+  };
+  const probe = () => evaluateJson({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expression: buildDismissBlockingOverlaysExpression()
+  });
+  const settleCompanionOverlay = async (initialResult, expectedCompanion) => {
+    let result = initialResult;
+    if (!expectedCompanion
+      || result?.target
+      || !result?.unknownOverlay
+      || result?.companionShell !== true
+      || overlayDiagnosticKey(result.unknownOverlay) !== overlayDiagnosticKey(expectedCompanion)) {
+      return result;
+    }
+    // A verified close can remove the dialog before BOSS unmounts its empty
+    // companion layer. Give only that exact observed shell a short bounded
+    // grace period; a different or persistent unknown overlay still fails.
+    for (let settleAttempt = 0; settleAttempt < companionSettleAttempts; settleAttempt++) {
+      await settleDelayImpl(120, 240);
+      result = await probe();
+      if (result?.target
+        || !result?.unknownOverlay
+        || result?.companionShell !== true
+        || overlayDiagnosticKey(result.unknownOverlay) !== overlayDiagnosticKey(expectedCompanion)) {
+        break;
+      }
+    }
+    return result;
+  };
   let previousTargetKey = null;
+  let pendingCompanionOverlay = null;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const result = await evaluateJson({
-      cdpClient,
-      targetId,
-      urlPrefix,
-      expression: buildDismissBlockingOverlaysExpression()
-    });
+    let result = await probe();
+    result = await settleCompanionOverlay(result, pendingCompanionOverlay);
+    pendingCompanionOverlay = null;
 
     if (!result?.ok) {
       throw new Error(result?.reason || 'boss_dismiss_blocking_overlays_failed');
@@ -139,12 +176,7 @@ async function dismissBlockingOverlays({
     // DOM immediately before mouseDown/mouseUp so a dialog that disappeared or
     // was replaced during that movement cannot leave a stale click aimed at
     // the business UI underneath it.
-    const recheck = await evaluateJson({
-      cdpClient,
-      targetId,
-      urlPrefix,
-      expression: buildDismissBlockingOverlaysExpression()
-    });
+    const recheck = await probe();
     if (!recheck?.ok) {
       throw new Error(recheck?.reason || 'boss_dismiss_blocking_overlays_failed');
     }
@@ -154,6 +186,9 @@ async function dismissBlockingOverlays({
     }
     if (confirmedTarget.key !== target.key) {
       continue;
+    }
+    if (confirmedTarget.hit?.matches !== true) {
+      return buildFailure('boss_dismiss_blocking_overlay_target_unhittable', confirmedTarget);
     }
 
     await cdpClient.dispatchMouseClick({
@@ -168,17 +203,14 @@ async function dismissBlockingOverlays({
       overlay: confirmedTarget.overlay || null
     });
     previousTargetKey = confirmedTarget.key || null;
+    pendingCompanionOverlay = confirmedTarget.companionOverlay || null;
     await settleDelayImpl(180, 420);
   }
 
   // Verify the final allowed attempt actually removed every whitelisted
   // blocker. Remaining safe overlays are an uncertain UI state, not success.
-  const verification = await evaluateJson({
-    cdpClient,
-    targetId,
-    urlPrefix,
-    expression: buildDismissBlockingOverlaysExpression()
-  });
+  let verification = await probe();
+  verification = await settleCompanionOverlay(verification, pendingCompanionOverlay);
   if (!verification?.ok) {
     throw new Error(verification?.reason || 'boss_dismiss_blocking_overlays_failed');
   }
@@ -536,6 +568,11 @@ function buildDismissBlockingOverlaysExpression() {
       const targetOf = (button, overlay, method, overlayDiagnostic = null) => {
         const buttonRect = button.getBoundingClientRect();
         const overlayRect = overlay.getBoundingClientRect();
+        const x = buttonRect.x + buttonRect.width / 2;
+        const y = buttonRect.y + buttonRect.height / 2;
+        let hitNode = null;
+        try { hitNode = document.elementFromPoint?.(x, y) || null; } catch (_) { /* fail closed below */ }
+        const hitMatches = hitNode === button || Boolean(hitNode && button.contains?.(hitNode));
         return {
           key: [
             method,
@@ -547,9 +584,13 @@ function buildDismissBlockingOverlaysExpression() {
             Math.round(overlayRect.height),
             classTextOf(button)
           ].join(':'),
-          x: buttonRect.x + buttonRect.width / 2,
-          y: buttonRect.y + buttonRect.height / 2,
+          x,
+          y,
           method,
+          hit: {
+            matches: hitMatches,
+            tagName: String(hitNode?.tagName || '').toLowerCase()
+          },
           button: describe(button),
           overlay: describe(overlay),
           ...(overlayDiagnostic ? { overlayDiagnostic } : {})
@@ -650,6 +691,7 @@ function buildDismissBlockingOverlaysExpression() {
 
       const safeTargets = [];
       let unknownOverlay = null;
+      let emptyBossLayerShell = null;
       let protectedOverlaySeen = false;
       for (const { overlay, rawOverlay } of overlayEntries) {
         const overlayText = textOf(overlay);
@@ -678,6 +720,23 @@ function buildDismissBlockingOverlaysExpression() {
           continue;
         }
 
+        // BOSS mounts an empty full-screen boss-layer shell beside the actual
+        // client-download dialog. Defer only that exact inert shell so the
+        // whitelisted sibling can close; if no safe sibling exists, the shell
+        // remains unknown and the command still fails closed.
+        const isEmptyBossLayerShell = String(overlay.tagName || '').toLowerCase() === 'div'
+          && classTextOf(overlay).trim() === 'boss-layer__wrapper'
+          && !overlay.id
+          && !overlay.getAttribute?.('role')
+          && String(overlay.getAttribute?.('aria-modal') || '').toLowerCase() !== 'true'
+          && !overlayText
+          && closeCandidates.length === 0
+          && Number(overlay.children?.length || 0) === 0;
+        if (isEmptyBossLayerShell) {
+          if (!emptyBossLayerShell) emptyBossLayerShell = buildUnknownOverlayDiagnostic(overlay, closeCandidates);
+          continue;
+        }
+
         if (!unknownOverlay) {
           unknownOverlay = buildUnknownOverlayDiagnostic(overlay, closeCandidates);
           if (safeToDismiss) unknownOverlay.reason = 'recognized_dialog_close_not_found';
@@ -688,10 +747,32 @@ function buildDismissBlockingOverlaysExpression() {
         return JSON.stringify({ ok: true, target: null, unknownOverlay });
       }
       if (protectedOverlaySeen) {
+        if (emptyBossLayerShell) {
+          return JSON.stringify({
+            ok: true,
+            target: null,
+            unknownOverlay: emptyBossLayerShell,
+            companionShell: true
+          });
+        }
         return JSON.stringify({ ok: true, target: null });
       }
       if (safeTargets[0]) {
-        return JSON.stringify({ ok: true, target: safeTargets[0] });
+        return JSON.stringify({
+          ok: true,
+          target: {
+            ...safeTargets[0],
+            ...(emptyBossLayerShell ? { companionOverlay: emptyBossLayerShell } : {})
+          }
+        });
+      }
+      if (emptyBossLayerShell) {
+        return JSON.stringify({
+          ok: true,
+          target: null,
+          unknownOverlay: emptyBossLayerShell,
+          companionShell: true
+        });
       }
 
       // Bottom-left/sidebar promotional ad. This is independent from modal
