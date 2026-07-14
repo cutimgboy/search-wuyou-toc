@@ -496,3 +496,76 @@ test('job_candidates guard_status 更新对 SQLite 合法(candidates.routes curr
     await pool.end();
   }
 });
+
+test('CandidateService SQLite 日报「获取简历」按收到口径统计:下载失败/跨日补下不漏计不重计', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const jobs = new JobService({ pool });
+  const candidates = new CandidateService({ pool });
+  try {
+    await pool.query("insert into boss_accounts (id, display_name, status) values (2, '账号2', 'active')");
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-r', jobKey: 'boss:job-r', jobName: '简历岗位' }]
+    });
+    await jobs.upsertJobsBatch({
+      bossAccountId: 2,
+      jobs: [{ bossEncryptJobId: 'job-r2', jobKey: 'boss:job-r2', jobName: '账号2岗位' }]
+    });
+
+    const seed = async ({ geek, name, accountId = 1, encJob = 'job-r', resumeState, receivedAt, attachment }) => {
+      await pool.query(
+        'insert into people (boss_account_id, boss_encrypt_geek_id, name) values ($1, $2, $3)',
+        [accountId, geek, name]
+      );
+      await pool.query(
+        `insert into job_candidates (job_id, person_id, lifecycle_status, resume_state, resume_received_at)
+         select j.id, p.id, $3, $4, $5
+         from jobs j, people p
+         where j.boss_encrypt_job_id = $1 and j.boss_account_id = $6
+           and p.boss_encrypt_geek_id = $2 and p.boss_account_id = $6`,
+        [encJob, geek, resumeState === 'downloaded' ? 'resume_downloaded' : 'resume_received', resumeState, receivedAt, accountId]
+      );
+      if (attachment) {
+        await pool.query(
+          `insert into candidate_attachments (job_candidate_id, boss_attachment_id, status, downloaded_at, created_at)
+           select jc.id, $2, $3, $4, $5
+           from job_candidates jc join people p on p.id = jc.person_id
+           where p.boss_encrypt_geek_id = $1 and p.boss_account_id = $6`,
+          [geek, `att-${geek}`, attachment.status, attachment.downloadedAt || null, attachment.createdAt || receivedAt, accountId]
+        );
+      }
+    };
+
+    // 2026-07-14(上海):3 份收到当天即下载成功(其一压上海日界:UTC 07-13 18:30 = 上海 07-14 02:30)
+    await seed({ geek: 'g-ok1', name: '田越胜', resumeState: 'downloaded', receivedAt: '2026-07-14T03:10:00.000Z',
+      attachment: { status: 'downloaded', downloadedAt: '2026-07-14T03:11:00.000Z' } });
+    await seed({ geek: 'g-ok2', name: '陈思帆', resumeState: 'downloaded', receivedAt: '2026-07-14T04:20:00.000Z',
+      attachment: { status: 'downloaded', downloadedAt: '2026-07-14T04:21:00.000Z' } });
+    await seed({ geek: 'g-ok3', name: '罗洪志', resumeState: 'downloaded', receivedAt: '2026-07-13T18:30:00.000Z',
+      attachment: { status: 'downloaded', downloadedAt: '2026-07-13T18:31:00.000Z' } });
+    // 张小军:附件已出现(discovered、resume_received_at 已冻结)但 PDF 下载被打断
+    await seed({ geek: 'g-zxj', name: '张小军', resumeState: 'received', receivedAt: '2026-07-14T05:32:00.000Z',
+      attachment: { status: 'discovered' } });
+    // 跨日补下:07-12 收到,07-15 才补下载成功 → 归属收到日 07-12,不混入 07-14/07-15
+    await seed({ geek: 'g-late', name: '跨日补下', resumeState: 'downloaded', receivedAt: '2026-07-12T04:00:00.000Z',
+      attachment: { status: 'downloaded', downloadedAt: '2026-07-15T04:00:00.000Z' } });
+    // 账号隔离:账号2 当天也收到 1 份
+    await seed({ geek: 'g-a2', name: '账号2候选', accountId: 2, encJob: 'job-r2', resumeState: 'received',
+      receivedAt: '2026-07-14T06:00:00.000Z', attachment: { status: 'discovered' } });
+
+    const day14 = await candidates.getDailyReportStats({ date: '2026-07-14' });
+    assert.equal(day14.resumes, 4, '07-14 收到 4 份(含下载失败的张小军),补下何时成功不影响归日');
+    assert.equal(day14.resumesDownloaded, 3, '07-14 实际落地 PDF 3 份(真实下载口径,不伪装 downloaded)');
+
+    const day12 = await candidates.getDailyReportStats({ date: '2026-07-12' });
+    assert.equal(day12.resumes, 1, '跨日补下归属收到日 07-12');
+    const day15 = await candidates.getDailyReportStats({ date: '2026-07-15' });
+    assert.equal(day15.resumes, 0, '07-15 无新收到,补下成功不得重计');
+    assert.equal(day15.resumesDownloaded, 1, '07-15 落地口径如实记录当天真实下载动作');
+
+    const day14Acc2 = await candidates.getDailyReportStats({ date: '2026-07-14', bossAccountId: 2 });
+    assert.equal(day14Acc2.resumes, 1, '账号隔离:账号2 只见自己 1 份');
+  } finally {
+    await pool.end();
+  }
+});

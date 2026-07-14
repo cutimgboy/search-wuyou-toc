@@ -1495,11 +1495,15 @@ class AgentService {
     }
 
     if (resolvedStatus === 'downloaded') {
+      // resume_received_at 同样在这里冻结:下载成功必然意味着已收到。绝大多数路径会先记
+      // 'discovered' 再记 'downloaded',但直达 downloaded(无 discovered 前置)的写入不能
+      // 让候选人漏出「收到简历」统计口径(getDailyReportStats.resumes 按 resume_received_at 归日)。
       await this.pool.query(
         `
           update job_candidates
           set lifecycle_status = 'resume_downloaded',
               resume_state = 'downloaded',
+              resume_received_at = coalesce(resume_received_at, $2),
               resume_downloaded_at = $2,
               resume_path = coalesce($3, resume_path),
               resume_request_count = max(resume_request_count, 1),
@@ -1554,6 +1558,56 @@ class AgentService {
       attachmentId,
       alreadyProcessed
     };
+  }
+
+  // 简历补下载待办清单:该账号「已收到简历但从未成功下载」的候选人(inbox_drain 收尾兜底用)。
+  // 口径与红线:
+  //   - resume_state='received' = recordAttachment(discovered) 落过、但从未有一次成功下载
+  //     (成功会推进到 'downloaded');not exists downloaded 附件行做防御性双保险。
+  //   - guard_status='active':C/D 已淘汰(unsuitable)的候选不再回访。
+  //   - windowDays 窗口兜住重试上界:附件被撤回等永远补不成的场景,不至于每轮 drain 无限重开会话。
+  //   - 账号隔离:从 runId 反查 boss_account_id(fail-closed),只回本账号候选。
+  //   - knownBossAttachmentId 回传既有未下载附件行的 boss_attachment_id,补下成功时按它更新
+  //     同一行(幂等),避免因 preview meta 返回不同 id 而重复建行。
+  async listResumeRecoveryCandidates({ runId, bossAccountId = null, windowDays = 3, limit = 2 } = {}) {
+    const accountId = bossAccountId
+      ? this.#resolveBossAccountId(bossAccountId)
+      : await this.#resolveBossAccountIdFromRun(runId);
+    const days = Math.max(1, Math.floor(Number(windowDays) || 3));
+    const max = Math.max(1, Math.floor(Number(limit) || 2));
+    const cutoffIso = new Date(Date.now() - days * 24 * 3600 * 1000).toISOString();
+    const result = await this.pool.query(
+      `
+        select jc.id as "candidateId",
+               p.boss_encrypt_geek_id as "encryptUid",
+               p.name as name,
+               j.job_key as "jobKey",
+               jc.resume_received_at as "resumeReceivedAt",
+               (select att.boss_attachment_id
+                  from candidate_attachments att
+                 where att.job_candidate_id = jc.id
+                   and att.status <> 'downloaded'
+                 order by att.id desc
+                 limit 1) as "knownBossAttachmentId"
+          from job_candidates jc
+          join jobs j on j.id = jc.job_id
+          join people p on p.id = jc.person_id
+         where j.boss_account_id = $1
+           and jc.resume_state = 'received'
+           and jc.guard_status = 'active'
+           and jc.resume_received_at is not null
+           and jc.resume_received_at >= $2
+           and not exists (
+             select 1 from candidate_attachments att
+              where att.job_candidate_id = jc.id
+                and att.status = 'downloaded'
+           )
+         order by jc.resume_received_at asc
+         limit $3
+      `,
+      [accountId, cutoffIso, max]
+    );
+    return result.rows;
   }
 
   async projectImportedEvent({ runId, attemptId, event }) {

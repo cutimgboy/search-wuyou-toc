@@ -95,6 +95,12 @@ const {
 
 const MESSAGE_READ_FAILURE_BREAKER = 3;
 const CHAT_INDEX_URL = 'https://www.zhipin.com/web/chat/index';
+
+// 简历补下载兜底(inbox_drain 收尾阶段):红点已消费、PDF 却没落地的候选人不会再产生
+// 红点,必须靠 DB 待补清单回访。窗口 + 单轮上限一起兜住重试成本上界:
+// 附件被撤回等永远补不成的场景,最多被回访 窗口天数 × 当天 drain 次数 × 每轮 1 次。
+const RESUME_RECOVERY_WINDOW_DAYS = 3;
+const RESUME_RECOVERY_MAX_PER_RUN = 2;
 const RECOMMEND_INDEX_URL = 'https://www.zhipin.com/web/chat/recommend';
 
 // isBossHostname / isRecommendPageUrl 统一从 source-loop-pure 引入(唯一权威定义,
@@ -301,6 +307,7 @@ class FollowupLoopService {
       resumeDownloaded: 0,
       messagesSynced: 0,
       rechatSent: 0,
+      resumeRecovered: 0,
       skipped: 0,
       skippedByResumeStage: 0,
       skippedByInboundFilter: 0,
@@ -741,6 +748,12 @@ class FollowupLoopService {
         if (rechatResult?.ok === false) return rechatResult;
       }
 
+      // 零未读是补下载兜底最重要的入口:红点已在早前轮次被消费,下载失败的简历
+      // 只会出现在这里(watcher 红点触发的后续 drain / 每小时 failsafe drain)。
+      if (mode === 'inbox_drain' && !signal?.aborted) {
+        await this.#runResumeRecoveryPhase({ runId, runner, stats, signal });
+      }
+
       await parkPage();
       await this.agentService.completeRun({
         runId,
@@ -1046,6 +1059,12 @@ class FollowupLoopService {
       });
 
       return { ok: false, stats: stoppedSummary, reason: 'manually_stopped' };
+    }
+
+    // Phase 7b(仅 inbox_drain): 简历补下载兜底 —— 本轮未读队列处理完后,回访 DB 里
+    // 「已收到简历但 PDF 未落地」的候选人(红点已消费,不补就永久漏)。
+    if (mode === 'inbox_drain' && !signal?.aborted) {
+      await this.#runResumeRecoveryPhase({ runId, runner, stats, signal });
     }
 
     // Phase 7: Re-chat phase (after processing unread threads)
@@ -4631,6 +4650,204 @@ class FollowupLoopService {
     }
 
     return false;
+  }
+
+  // ── 简历补下载兜底(inbox_drain 收尾阶段)────────────────────────────────
+  // 场景(07-14 王超 3vs4,run 1384 张小军):附件按钮已 present+enabled、attachment 已落
+  // 'discovered',但 resumeDownload 被页面导航打断(人工抢占浏览器) → 附件永久停在
+  // discovered;红点已消费,候选人不再发消息就永远不会被 drain 回访。
+  // 该阶段按 DB 待补清单定向补下,红线:只补下载与落库,不做 C/D 复判、不发消息、
+  // 不求简历、不做联系方式交换 —— 纯数据补偿,零对外触达。
+  // 失败一律 warning 事件后继续,绝不把 drain 主流程拖成 failed。
+  async #runResumeRecoveryPhase({ runId, runner, stats, signal }) {
+    let pending = [];
+    try {
+      if (typeof this.agentService.listResumeRecoveryCandidates !== 'function') return;
+      pending = await this.agentService.listResumeRecoveryCandidates({
+        runId,
+        windowDays: RESUME_RECOVERY_WINDOW_DAYS,
+        limit: RESUME_RECOVERY_MAX_PER_RUN
+      });
+    } catch (error) {
+      await this.#recordEvent(runId, {
+        eventId: `resume-recovery-list-error:${runId}`,
+        eventType: 'followup_loop_warning',
+        stage: 'followup_loop',
+        message: `resume recovery list failed: ${error.message}`,
+        payload: { error: error.message }
+      });
+      return;
+    }
+    if (!Array.isArray(pending) || pending.length === 0) return;
+
+    await this.#recordEvent(runId, {
+      eventId: `resume-recovery-start:${runId}`,
+      eventType: 'resume_recovery_started',
+      stage: 'followup_loop',
+      message: `resume recovery: ${pending.length} candidate(s) received-but-not-downloaded`,
+      payload: {
+        count: pending.length,
+        windowDays: RESUME_RECOVERY_WINDOW_DAYS,
+        candidates: pending.map((c) => ({ encryptUid: c.encryptUid, jobKey: c.jobKey }))
+      }
+    });
+
+    try {
+      // 待补会话没有红点,未读筛选下不可见 —— 先切回「全部」。
+      if (typeof runner.selectChatAllFilter === 'function') {
+        await runner.selectChatAllFilter({ runId });
+        await this.#sleepHumanizedAction({ minMs: 400, maxMs: 1000 });
+      }
+      for (const item of pending) {
+        if (signal?.aborted) break;
+        await this.#recoverOneResume({ runId, runner, stats, item });
+        const delayMs = buildHumanizedInteractionDelay({
+          min: this.threadDelayMin,
+          max: this.threadDelayMax,
+          random: this.random
+        });
+        if (delayMs > 0) await this.sleep(delayMs);
+      }
+    } finally {
+      // force 刷新复位筛选/会话态:parkPage 对 drain「无活动会话」是不停靠的,而
+      // navigateTo 同 URL 默认跳过刷新 —— 不强刷会把「全部」筛选残留给下一轮 drain。
+      try {
+        await runner.navigateTo({ runId, url: CHAT_INDEX_URL, force: true });
+      } catch (error) {
+        await this.#recordEvent(runId, {
+          eventId: `resume-recovery-reset-error:${runId}`,
+          eventType: 'followup_loop_warning',
+          stage: 'followup_loop',
+          message: `resume recovery reset navigation failed: ${error.message}`,
+          payload: { error: error.message }
+        });
+      }
+    }
+  }
+
+  async #recoverOneResume({ runId, runner, stats, item }) {
+    const { candidateId, encryptUid, jobKey } = item;
+    const candidateName = item.name || encryptUid;
+    try {
+      if (typeof runner.scrollChatListToUid === 'function') {
+        try {
+          await runner.scrollChatListToUid({ runId, encryptUid });
+        } catch (_) {
+          // 行可能已在可视区,继续尝试打开。
+        }
+      }
+      await runner.openChatThread({ runId, uid: encryptUid });
+      await this.#sleepHumanizedAction({ minMs: 400, maxMs: 1100 });
+
+      const attachmentState = await runner.inspectAttachmentState({ runId });
+      if (!attachmentState?.present || !attachmentState?.buttonEnabled) {
+        // 附件可能已被候选人撤回,或按钮尚在 hydrate —— 不写假数据,窗口内下轮再试,
+        // 窗口外自然停止回访。
+        await this.#recordEvent(runId, {
+          eventId: `resume-recovery-skipped:${runId}:${encryptUid}`,
+          eventType: 'resume_recovery_skipped',
+          stage: 'followup_loop',
+          message: `resume recovery skipped for ${candidateName}: attachment not downloadable`,
+          payload: {
+            encryptUid,
+            jobKey,
+            present: Boolean(attachmentState?.present),
+            buttonEnabled: Boolean(attachmentState?.buttonEnabled)
+          }
+        });
+        return false;
+      }
+
+      const fileName = `${candidateName}_${encryptUid}.pdf`;
+      const resumeDateKey = localDateKey();
+      const outputPath = path.join(this.resumesRoot, resumeDateKey, jobKey, fileName);
+      const downloadResult = await runner.resumeDownload({ runId, outputPath });
+      if (!downloadResult?.ok || !downloadResult?.fileName) {
+        stats.errors += 1;
+        await this.#recordEvent(runId, {
+          eventId: `resume-recovery-download-incomplete:${runId}:${encryptUid}`,
+          eventType: 'followup_loop_warning',
+          stage: 'followup_loop',
+          message: `resume recovery download incomplete for ${candidateName}`,
+          payload: { encryptUid, jobKey, downloadResult }
+        });
+        return false;
+      }
+
+      // preview 已在前台,此刻 meta 才可靠(与 reconcile 同顺序);优先沿用既有附件行的
+      // boss_attachment_id 保证更新同一行(幂等),meta 只作缺省兜底。
+      let previewMeta = null;
+      try {
+        previewMeta = await runner.getResumePreviewMeta({ runId });
+      } catch (_) {
+        // meta 拿不到不影响落库,recordAttachment 仍可按 sha/新行落地。
+      }
+      const bossAttachmentId = item.knownBossAttachmentId
+        || previewMeta?.encryptResumeId
+        || previewMeta?.encryptGeekId
+        || null;
+      const storedPath = toResumeStoredPath(
+        this.resumesRoot,
+        downloadResult?.storedPath,
+        `${RESUMES_DIR}/${resumeDateKey}/${jobKey}/${fileName}`
+      );
+      await this.agentService.recordAttachment({
+        runId,
+        candidateId,
+        eventId: `resume-recovery-att-downloaded:${runId}:${encryptUid}`,
+        occurredAt: new Date().toISOString(),
+        jobKey,
+        bossEncryptGeekId: encryptUid,
+        bossAttachmentId,
+        fileName: downloadResult.fileName || fileName,
+        sha256: downloadResult.sha256 || null,
+        storedPath,
+        status: 'downloaded'
+      });
+      try {
+        await this.agentService.recordAction({
+          runId,
+          candidateId,
+          eventId: `resume-recovery-dl:${runId}:${encryptUid}`,
+          occurredAt: new Date().toISOString(),
+          actionType: 'resume_downloaded',
+          dedupeKey: `resume-download:${candidateId || encryptUid}:${bossAttachmentId || runId}`,
+          jobKey,
+          bossEncryptGeekId: encryptUid,
+          payload: { storedPath, source: 'resume_recovery' }
+        });
+      } catch (_) {
+        // Non-fatal
+      }
+
+      stats.resumeDownloaded += 1;
+      stats.resumeRecovered += 1;
+      await this.#recordEvent(runId, {
+        eventId: `resume-recovery-downloaded:${runId}:${encryptUid}`,
+        eventType: 'resume_recovery_downloaded',
+        stage: 'followup_loop',
+        message: `resume recovered for ${candidateName}`,
+        payload: { encryptUid, jobKey, storedPath, sha256: downloadResult.sha256 || null }
+      });
+      return true;
+    } catch (error) {
+      stats.errors += 1;
+      await this.#recordEvent(runId, {
+        eventId: `resume-recovery-error:${runId}:${encryptUid}`,
+        eventType: 'followup_loop_warning',
+        stage: 'followup_loop',
+        message: `resume recovery failed for ${candidateName}: ${error.message}`,
+        payload: { encryptUid, jobKey, error: error.message }
+      });
+      return false;
+    } finally {
+      // 只要尝试过下载,预览弹层就可能留在前台;closeResumeDetail 无预览时是 no-op。
+      try {
+        await runner.closeResumeDetail({ runId });
+      } catch (_) {
+        // Non-fatal
+      }
+    }
   }
 
   async #executeSendMessage({ runId, jobKey, encryptUid, candidateName, candidateId, text, stats, runner }) {

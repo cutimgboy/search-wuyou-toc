@@ -170,3 +170,120 @@ test('AgentService SQLite uses BOSS display name as upload account fallback', as
     await pool.end();
   }
 });
+
+test('AgentService listResumeRecoveryCandidates 只回本账号窗口内「收到未下载」候选', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+  try {
+    await pool.query("insert into boss_accounts (id, display_name) values (2, '账号二')");
+    await jobs.upsertJobsBatch({
+      jobs: [{ jobKey: 'boss:rec-a', bossEncryptJobId: 'enc-rec-a', jobName: '账号1岗位' }]
+    });
+    await jobs.upsertJobsBatch({
+      bossAccountId: 2,
+      jobs: [{ jobKey: 'boss:rec-b', bossEncryptJobId: 'enc-rec-b', jobName: '账号2岗位' }]
+    });
+    const run = await agent.createRun({ runKey: 'recover:list:a1', jobKey: 'boss:rec-a', mode: 'inbox_drain' });
+
+    const hoursAgo = (h) => new Date(Date.now() - h * 3600 * 1000).toISOString();
+    const seed = async ({ geek, accountId = 1, jobKey = 'boss:rec-a', resumeState = 'received', guard = 'active', receivedAt, attachment = null }) => {
+      await pool.query(
+        'insert into people (boss_account_id, boss_encrypt_geek_id, name) values ($1, $2, $3)',
+        [accountId, geek, geek]
+      );
+      await pool.query(
+        `insert into job_candidates (job_id, person_id, lifecycle_status, guard_status, resume_state, resume_received_at)
+         select j.id, p.id, 'resume_received', $3, $4, $5
+         from jobs j, people p
+         where j.job_key = $1 and j.boss_account_id = $6
+           and p.boss_encrypt_geek_id = $2 and p.boss_account_id = $6`,
+        [jobKey, geek, guard, resumeState, receivedAt, accountId]
+      );
+      if (attachment) {
+        await pool.query(
+          `insert into candidate_attachments (job_candidate_id, boss_attachment_id, status)
+           select jc.id, $2, $3 from job_candidates jc
+           join people p on p.id = jc.person_id
+           where p.boss_encrypt_geek_id = $1 and p.boss_account_id = $4`,
+          [geek, attachment.bossAttachmentId || `att-${geek}`, attachment.status, accountId]
+        );
+      }
+    };
+
+    // 命中:窗口内、received、active、无 downloaded 附件(带既有 discovered 行 id)
+    await seed({ geek: 'hit-old', receivedAt: hoursAgo(30), attachment: { status: 'discovered', bossAttachmentId: 'att-known-old' } });
+    await seed({ geek: 'hit-new', receivedAt: hoursAgo(2), attachment: { status: 'discovered' } });
+    // 排除:已下载 / 窗口外 / C-D 淘汰 / 防御性存在 downloaded 附件行 / 其它账号
+    await seed({ geek: 'skip-downloaded', resumeState: 'downloaded', receivedAt: hoursAgo(3) });
+    await seed({ geek: 'skip-stale', receivedAt: hoursAgo(24 * 10) });
+    await seed({ geek: 'skip-unsuitable', guard: 'unsuitable', receivedAt: hoursAgo(3) });
+    await seed({ geek: 'skip-att-downloaded', receivedAt: hoursAgo(3), attachment: { status: 'downloaded' } });
+    await seed({ geek: 'skip-account2', accountId: 2, jobKey: 'boss:rec-b', receivedAt: hoursAgo(3) });
+
+    const rows = await agent.listResumeRecoveryCandidates({ runId: run.id, windowDays: 3, limit: 10 });
+    assert.deepEqual(rows.map((r) => r.encryptUid).sort(), ['hit-new', 'hit-old'], '只命中窗口内收到未下载的本账号候选');
+    const oldRow = rows.find((r) => r.encryptUid === 'hit-old');
+    assert.equal(oldRow.jobKey, 'boss:rec-a');
+    assert.equal(oldRow.knownBossAttachmentId, 'att-known-old', '回传既有未下载附件行 id 供幂等更新');
+    assert.ok(oldRow.candidateId > 0);
+
+    // limit 生效且按收到时间升序(先补最老的)
+    const limited = await agent.listResumeRecoveryCandidates({ runId: run.id, windowDays: 3, limit: 1 });
+    assert.equal(limited.length, 1);
+    assert.equal(limited[0].encryptUid, 'hit-old');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('AgentService recordAttachment(downloaded) 直达路径也冻结 resume_received_at', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+  try {
+    await jobs.upsertJobsBatch({
+      jobs: [{ jobKey: 'boss:direct', bossEncryptJobId: 'enc-direct', jobName: '直达岗位' }]
+    });
+    const run = await agent.createRun({ runKey: 'direct:dl', jobKey: 'boss:direct', mode: 'inbox_drain' });
+    await pool.query("insert into people (boss_account_id, boss_encrypt_geek_id, name) values (1, 'geek-direct', '直达候选')");
+    await pool.query(
+      `insert into job_candidates (job_id, person_id, lifecycle_status, resume_state)
+       select j.id, p.id, 'responded', 'not_requested' from jobs j, people p
+       where j.job_key = 'boss:direct' and p.boss_encrypt_geek_id = 'geek-direct'`
+    );
+
+    const downloadedAt = '2026-07-14T05:40:00.000Z';
+    await agent.recordAttachment({
+      runId: run.id,
+      eventId: 'direct-dl-1',
+      occurredAt: downloadedAt,
+      jobKey: 'boss:direct',
+      bossEncryptGeekId: 'geek-direct',
+      bossAttachmentId: 'att-direct',
+      fileName: '直达.pdf',
+      status: 'downloaded'
+    });
+    const jc = await pool.query('select resume_state, resume_received_at, resume_downloaded_at from job_candidates');
+    assert.equal(jc.rows[0].resume_state, 'downloaded');
+    assert.equal(jc.rows[0].resume_received_at, downloadedAt, '无 discovered 前置时按下载时刻冻结收到时间');
+
+    // 再补一次 discovered(乱序事件)不得回改已冻结的 received_at
+    await agent.recordAttachment({
+      runId: run.id,
+      eventId: 'direct-dl-2',
+      occurredAt: '2026-07-14T06:00:00.000Z',
+      jobKey: 'boss:direct',
+      bossEncryptGeekId: 'geek-direct',
+      bossAttachmentId: 'att-direct',
+      status: 'discovered'
+    });
+    const after = await pool.query('select resume_state, resume_received_at from job_candidates');
+    assert.equal(after.rows[0].resume_state, 'downloaded', 'discovered 乱序到达不得降级状态');
+    assert.equal(after.rows[0].resume_received_at, downloadedAt, 'received_at 首写冻结');
+  } finally {
+    await pool.end();
+  }
+});

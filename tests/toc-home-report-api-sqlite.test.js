@@ -107,6 +107,17 @@ async function seedAttachment(pool, { jcId, downloadedAt }) {
      values ($1, 'resume.pdf', 'downloaded', $2)`,
     [jcId, downloadedAt]
   );
+  // 写路径不变量(agent-service recordAttachment):附件 downloaded 时同步冻结
+  // jc.resume_state / resume_received_at / resume_downloaded_at ——
+  // report-stats.resumes 按 resume_received_at 归日,fixture 必须与真实写路径一致。
+  await pool.query(
+    `update job_candidates
+        set resume_state = 'downloaded',
+            resume_received_at = coalesce(resume_received_at, $2),
+            resume_downloaded_at = $2
+      where id = $1`,
+    [jcId, downloadedAt]
+  );
 }
 
 async function seedRun(pool, { account = 1, key, status = 'completed', mode = 'source' }) {

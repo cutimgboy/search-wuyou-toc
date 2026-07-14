@@ -7007,3 +7007,183 @@ test('inbox_drain 空跑(无未读)收尾原地免刷:既不导航也不 force r
   assert.equal(navCalls.length, 1, 'empty drain must park in place with zero extra navigation');
   assert.notEqual(navCalls[0].force, true);
 });
+
+// ── 简历补下载兜底(07-14 王超 3vs4:张小军收到未下载永久漏补回归)──────────────
+const { createSqlitePool } = require('../src/db/sqlite-pool');
+const { ensureDatabaseSchema } = require('../src/db/init');
+const { AgentService } = require('../src/services/agent-service');
+const { JobService } = require('../src/services/job-service');
+
+async function setupResumeRecoveryFixture({
+  receivedAgoMs = 2 * 3600 * 1000,
+  guardStatus = 'active',
+  attachmentStatus = 'discovered',
+  resumeState = 'received'
+} = {}) {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agentService = new AgentService({ pool });
+  const jobService = new JobService({ pool, agentService });
+  await jobService.upsertJobsBatch({
+    jobs: [{ jobKey: 'boss:recover', bossEncryptJobId: 'enc-job-r', jobName: '补下岗位' }]
+  });
+  const run = await agentService.createRun({
+    runKey: `drain-recover-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+    jobKey: 'boss:recover',
+    mode: 'inbox_drain'
+  });
+  const receivedAt = new Date(Date.now() - receivedAgoMs).toISOString();
+  await pool.query("insert into people (boss_account_id, boss_encrypt_geek_id, name) values (1, 'geek-zxj', '张小军')");
+  await pool.query(
+    `insert into job_candidates (job_id, person_id, lifecycle_status, guard_status, resume_state, resume_received_at)
+     select j.id, p.id, 'resume_received', $1, $2, $3 from jobs j, people p
+     where j.job_key = 'boss:recover' and p.boss_encrypt_geek_id = 'geek-zxj'`,
+    [guardStatus, resumeState, receivedAt]
+  );
+  await pool.query(
+    `insert into candidate_attachments (job_candidate_id, boss_attachment_id, file_name, status, downloaded_at)
+     select jc.id, 'att-zxj', '张小军的简历.pdf', $1, $2 from job_candidates jc`,
+    [attachmentStatus, attachmentStatus === 'downloaded' ? receivedAt : null]
+  );
+  if (attachmentStatus === 'downloaded') {
+    await pool.query("update job_candidates set resume_state = 'downloaded', lifecycle_status = 'resume_downloaded'");
+  }
+  return { pool, agentService, run };
+}
+
+test('inbox_drain 无红点时补下「已收到未下载」的简历,附件不得永久停在 discovered', async () => {
+  const { pool, agentService, run } = await setupResumeRecoveryFixture();
+  try {
+    const bossCliRunner = createMockBossCliRunner({
+      visibleThreads: [],
+      attachmentStates: {
+        'geek-zxj': { ok: true, present: true, buttonEnabled: true, buttonDisabled: false, fileName: '张小军的简历.pdf' }
+      },
+      previewMeta: { [run.id]: { ok: true, encryptResumeId: 'res-zxj' } },
+      downloadResults: { [run.id]: { ok: true, fileName: '张小军的简历.pdf', sha256: 'sha-zxj' } }
+    });
+    const service = createFollowupLoopService({
+      bossCliRunner,
+      agentService,
+      llmEvaluator: createMockLlmEvaluator([]),
+      threadDelayMin: 0,
+      threadDelayMax: 0,
+      sleep: immediateSleep
+    });
+
+    const result = await service.run({ runId: run.id, mode: 'inbox_drain' });
+    assert.equal(result.ok, true);
+
+    // 核心症状:红点已被消费(本轮 0 未读)后,下载失败的简历必须还有补下机会
+    const att = await pool.query('select status, downloaded_at, sha256 from candidate_attachments');
+    assert.equal(att.rows.length, 1, '补下应更新既有附件行,不重复建行');
+    assert.equal(att.rows[0].status, 'downloaded', '附件不能永久停在 discovered');
+    assert.ok(att.rows[0].downloaded_at, '补下成功要写真实下载时间');
+    assert.equal(att.rows[0].sha256, 'sha-zxj');
+    const jc = await pool.query('select resume_state, lifecycle_status from job_candidates');
+    assert.equal(jc.rows[0].resume_state, 'downloaded');
+    assert.equal(jc.rows[0].lifecycle_status, 'resume_downloaded');
+
+    // 纯数据补偿红线:不发消息/不求简历/不做联系方式交换
+    const cmds = bossCliRunner.calls.map((c) => c.command);
+    assert.ok(!cmds.includes('sendChatMessage'), '补下阶段禁止发消息');
+    assert.ok(!cmds.includes('clickRequestResume'), '补下阶段禁止求简历');
+    assert.ok(!cmds.includes('acceptContactRequestConsent'), '补下阶段禁止联系方式交换');
+    assert.ok(cmds.includes('closeResumeDetail'), '补下后必须关闭简历预览');
+    // 收尾强刷复位筛选,避免污染下一轮 drain 起手状态
+    assert.ok(
+      bossCliRunner.calls.some((c) => c.command === 'navigateTo' && c.force === true),
+      '补下收尾必须 force 刷新沟通页复位筛选'
+    );
+  } finally {
+    await pool.end();
+  }
+});
+
+test('inbox_drain 补下:附件按钮不可用时不写假数据,留待下轮', async () => {
+  const { pool, agentService, run } = await setupResumeRecoveryFixture();
+  try {
+    const bossCliRunner = createMockBossCliRunner({
+      visibleThreads: [],
+      attachmentStates: {
+        'geek-zxj': { ok: true, present: false, buttonEnabled: false, buttonDisabled: true }
+      }
+    });
+    const service = createFollowupLoopService({
+      bossCliRunner,
+      agentService,
+      llmEvaluator: createMockLlmEvaluator([]),
+      threadDelayMin: 0,
+      threadDelayMax: 0,
+      sleep: immediateSleep
+    });
+    const result = await service.run({ runId: run.id, mode: 'inbox_drain' });
+    assert.equal(result.ok, true);
+
+    const att = await pool.query('select status from candidate_attachments');
+    assert.equal(att.rows[0].status, 'discovered', '按钮不可用不得伪装 downloaded');
+    const cmds = bossCliRunner.calls.map((c) => c.command);
+    assert.ok(!cmds.includes('resumeDownload'), '按钮不可用不应尝试下载');
+    assert.ok(
+      bossCliRunner.calls.some((c) => c.command === 'navigateTo' && c.force === true),
+      '跳过后仍要 force 刷新复位'
+    );
+    const skipEvent = await pool.query(
+      "select count(*) as c from sourcing_run_events where event_type = 'resume_recovery_skipped'"
+    );
+    assert.equal(Number(skipEvent.rows[0].c), 1, '跳过要留可排查事件');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('inbox_drain 补下:无待补候选时零浏览器额外开销', async () => {
+  const { pool, agentService, run } = await setupResumeRecoveryFixture({
+    attachmentStatus: 'downloaded',
+    resumeState: 'downloaded'
+  });
+  try {
+    const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
+    const service = createFollowupLoopService({
+      bossCliRunner,
+      agentService,
+      llmEvaluator: createMockLlmEvaluator([]),
+      threadDelayMin: 0,
+      threadDelayMax: 0,
+      sleep: immediateSleep
+    });
+    const result = await service.run({ runId: run.id, mode: 'inbox_drain' });
+    assert.equal(result.ok, true);
+    const cmds = bossCliRunner.calls.map((c) => c.command);
+    assert.ok(!cmds.includes('selectChatAllFilter'), '无待补不应切「全部」');
+    assert.ok(!cmds.includes('openChatThread'), '无待补不应打开会话');
+    assert.ok(!bossCliRunner.calls.some((c) => c.command === 'navigateTo' && c.force === true), '无待补不应强刷');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('inbox_drain 补下:超出补下窗口的陈旧候选不再回访', async () => {
+  const { pool, agentService, run } = await setupResumeRecoveryFixture({
+    receivedAgoMs: 10 * 24 * 3600 * 1000
+  });
+  try {
+    const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
+    const service = createFollowupLoopService({
+      bossCliRunner,
+      agentService,
+      llmEvaluator: createMockLlmEvaluator([]),
+      threadDelayMin: 0,
+      threadDelayMax: 0,
+      sleep: immediateSleep
+    });
+    const result = await service.run({ runId: run.id, mode: 'inbox_drain' });
+    assert.equal(result.ok, true);
+    const cmds = bossCliRunner.calls.map((c) => c.command);
+    assert.ok(!cmds.includes('openChatThread'), '窗口外不再回访');
+    const att = await pool.query('select status from candidate_attachments');
+    assert.equal(att.rows[0].status, 'discovered');
+  } finally {
+    await pool.end();
+  }
+});
