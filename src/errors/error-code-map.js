@@ -36,6 +36,27 @@ const ERROR_CODE_MAP = {
       message: '自动化执行通道调用上游服务失败，未实际触发职位同步。'
     })
   },
+  boss_login_page_open_failed: {
+    status: 502,
+    body: () => ({
+      error: 'boss_login_page_open_failed',
+      message: '未能打开 BOSS 登录页，请确认对应 Chrome 可用后重试。'
+    })
+  },
+  boss_account_not_found: {
+    status: 404,
+    body: () => ({
+      error: 'boss_account_not_found',
+      message: '未找到指定的 BOSS 招聘号，请刷新后重试。'
+    })
+  },
+  boss_login_request_forbidden: {
+    status: 403,
+    body: () => ({
+      error: 'boss_login_request_forbidden',
+      message: '仅允许从本机寻源助手发起 BOSS 登录。'
+    })
+  },
   task_already_running: {
     status: 409,
     body: (error) => ({

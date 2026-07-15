@@ -372,7 +372,7 @@ class TocBrowserReadinessService {
     return { ok: true, running: true, endpoint: targetEndpoint, status: 'idle', loginStatus };
   }
 
-  async #canRecoverWindowInteraction(endpoint) {
+  async #canRecoverWindowInteraction(endpoint, { windowRecoveryLockRunId = null } = {}) {
     if (!this.pool?.query || !this.taskLock?.isBusy) return false;
     try {
       const result = await this.pool.query(
@@ -390,16 +390,29 @@ class TocBrowserReadinessService {
       );
       const state = result.rows[0];
       if (!state) return false;
+      const lockKey = { bossAccountId: state.boss_account_id };
+      const lockBusy = this.taskLock.isBusy(lockKey);
+      const lockHolder = lockBusy && windowRecoveryLockRunId && this.taskLock.getHolder
+        ? this.taskLock.getHolder(lockKey)
+        : null;
+      const callerOwnsLock = lockHolder?.runId === windowRecoveryLockRunId;
       return state.status !== 'busy'
         && state.current_run_id == null
         && Number(state.active_run_count || 0) === 0
-        && !this.taskLock.isBusy({ bossAccountId: state.boss_account_id });
+        && (!lockBusy || callerOwnsLock);
     } catch (_) {
       return false;
     }
   }
 
-  async ensureReady({ endpoint = null, instance = null, reason = 'manual', requireBossLogin = false, foreground = false } = {}) {
+  async ensureReady({
+    endpoint = null,
+    instance = null,
+    reason = 'manual',
+    requireBossLogin = false,
+    foreground = false,
+    windowRecoveryLockRunId = null
+  } = {}) {
     const targetEndpoint = this.getEndpoint(instance?.cdp_endpoint || endpoint);
     const launcher = this.buildLauncher(targetEndpoint, instance);
     try {
@@ -408,7 +421,7 @@ class TocBrowserReadinessService {
       if (!this.#recoveredWindowEndpoints.has(targetEndpoint)
         && this.nativeAutomationClient?.recoverWindowInteraction
         && this.nativeAutomationClient.configured !== false) {
-        if (!(await this.#canRecoverWindowInteraction(targetEndpoint))) {
+        if (!(await this.#canRecoverWindowInteraction(targetEndpoint, { windowRecoveryLockRunId }))) {
           windowRecovery = {
             ok: true,
             recovered: false,

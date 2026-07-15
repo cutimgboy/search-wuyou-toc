@@ -38,7 +38,11 @@ class BossCliRunner {
     });
   }
 
-  async bindTarget({ runId, mode = null, jobKey = null, jobId = null }) {
+  getCdpEndpoint() {
+    return String(this.env.BOSS_CDP_ENDPOINT || '').trim().replace(/\/+$/, '') || null;
+  }
+
+  async bindTarget({ runId, mode = null, jobKey = null, jobId = null, targetId = null }) {
     const args = ['target', 'bind', '--run-id', String(runId)];
     if (mode && mode !== 'source' && mode !== 'sync') {
       args.push('--prefer-chat');
@@ -51,6 +55,9 @@ class BossCliRunner {
     }
     if (jobId) {
       args.push('--job-id', String(jobId));
+    }
+    if (targetId) {
+      args.push('--target-id', String(targetId));
     }
     const result = await this.#run(args);
 
@@ -68,6 +75,10 @@ class BossCliRunner {
 
   async inspectTarget({ runId }) {
     return this.#run(['target', 'inspect', '--run-id', String(runId)]);
+  }
+
+  async clearBossLoginState({ runId }) {
+    return this.#run(['login-clear-state', '--run-id', String(runId)]);
   }
 
   async listJobs({ runId }) {

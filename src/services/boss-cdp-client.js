@@ -36,6 +36,20 @@ class BossCdpClient {
     return Array.isArray(targets) ? targets : [];
   }
 
+  async createTarget(url) {
+    if (!url) throw new Error('boss_target_url_required');
+    const response = await this.requestImpl(
+      `${this.endpoint}/json/new?${encodeURIComponent(String(url))}`,
+      { method: 'PUT' }
+    );
+    if (!response.ok) {
+      throw new Error(`boss_cdp_create_target_failed:${response.status || 'unknown'}`);
+    }
+    const target = await response.json();
+    if (!target?.id) throw new Error('boss_cdp_create_target_invalid');
+    return target;
+  }
+
   async resolveBossTarget({ targetId = null, urlPrefix = 'https://www.zhipin.com/', preferUrl = null } = {}) {
     const targets = await this.listTargets();
 

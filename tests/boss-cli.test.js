@@ -65,6 +65,59 @@ test('target bind stores the current boss target in the session', async () => {
   assert.equal(stderr.output, '');
 });
 
+test('target bind creates a login target when Chrome has no BOSS page', async () => {
+  const writes = [];
+  const created = [];
+  const result = await executeCli(['target', 'bind', '--run-id', 'login-1', '--mode', 'login'], {
+    stdout: createWritable(),
+    stderr: createWritable(),
+    env: { DATABASE_URL: 'sqlite::memory:' },
+    dependencies: {
+      cdpClient: {
+        async resolveBossTarget() { throw new Error('boss_target_not_found'); },
+        async createTarget(url) {
+          created.push(url);
+          return { id: 'boss-login', url };
+        }
+      },
+      sessionStore: {
+        async bindTarget(runId, payload) {
+          writes.push({ runId, payload });
+          return { runId, ...payload };
+        }
+      }
+    }
+  });
+
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(created, ['https://www.zhipin.com/web/user/']);
+  assert.equal(writes[0].payload.targetId, 'boss-login');
+});
+
+test('login-clear-state clears cookies and browser storage for the bound BOSS target', async () => {
+  const calls = [];
+  const result = await executeCli(['login-clear-state', '--run-id', 'login-1'], {
+    stdout: createWritable(),
+    stderr: createWritable(),
+    env: { DATABASE_URL: 'sqlite::memory:' },
+    dependencies: {
+      sessionStore: {
+        async loadSession() { return { targetId: 'boss-login' }; }
+      },
+      browserCommands: {
+        async clearBossLoginState(payload) {
+          calls.push(payload);
+          return { ok: true, cookiesCleared: true, storageCleared: true };
+        }
+      }
+    }
+  });
+
+  assert.equal(result.exitCode, 0);
+  assert.equal(calls[0].targetId, 'boss-login');
+  assert.equal(calls[0].urlPrefix, 'https://www.zhipin.com/');
+});
+
 test('target bind persists optional run-scoped job metadata in the session', async () => {
   const writes = [];
 

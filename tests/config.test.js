@@ -54,6 +54,7 @@ test('buildConfig applies default BOSS CLI settings when optional env vars are a
 
   const config = buildConfig(runtimeEnv);
 
+  assert.equal(config.host, '127.0.0.1');
   assert.equal(config.bossCdpEndpoint, 'http://127.0.0.1:9222');
   assert.equal(config.bossCdpTargetUrlPrefix, 'https://www.zhipin.com/');
   assert.equal(config.bossCliSessionDir, path.join(repoRoot, 'tmp'));

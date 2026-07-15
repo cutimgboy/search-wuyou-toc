@@ -1,14 +1,20 @@
+const net = require('node:net');
 const path = require('node:path');
 const express = require('express');
 const { setRuntimeConfig } = require('../services/app-settings-store');
 const { getTocBusinessCounts } = require('./_shared/toc-stats');
-const { createResolveBossAccountForHr } = require('./_shared/resolve-boss-account');
+const {
+  createResolveBossAccountForHr,
+  DEFAULT_BOSS_ACCOUNT_ID
+} = require('./_shared/resolve-boss-account');
 const { allocateBrowserInstanceForAccount } = require('../services/browser-instance-allocator');
+const { BossCdpClient } = require('../services/boss-cdp-client');
 const {
   bossUserIdFromLoginStatus,
   evaluateBossIdentityGuard
 } = require('../services/boss-identity-guard');
 const { safeJson } = require('../services/toc-automation/helpers');
+const { isBossLoginTarget } = require('../services/toc-browser-readiness-service');
 
 // /api/setup:首启引导向导(无需鉴权,挂在 access gate 之前)。
 // 多账号:不再有"全局唯一首启";boss-login/start|status|finish|unbind 全部面向具体 accountId
@@ -34,6 +40,8 @@ module.exports = function createSetupRouter({
   const router = express.Router();
   const businessCounts = getTocBusinessCountsInjected || getTocBusinessCounts;
   const resolveBossAccountForHr = createResolveBossAccountForHr(pool);
+  const makeBossCdpClient = services.createBossCdpClient || ((options) => new BossCdpClient(options));
+  let loginLockSequence = 0;
 
   // profile 根目录:electron 注入 chromeUserDataDir=<userData>/chrome-profile,其父即 userData 根;
   // 各账号 profile 落到 <root>/chrome-profiles/<id>。缺省由 allocator 自行兜底。
@@ -46,11 +54,16 @@ module.exports = function createSetupRouter({
   // 解析目标账号 id:body/query 显式指定优先;否则复用 /api/* 的 X-Boss-Account-Id 当前招聘号。
   // settings 页检测/重登/解绑都是普通 api() 请求,只带账号头,因此这里不能只回退默认账号。
   async function resolveTargetAccountId(req) {
-    const raw = req.body?.accountId ?? req.query?.accountId;
-    const n = Number(raw);
-    if (Number.isInteger(n) && n > 0) {
-      const exists = await pool.query('select id from boss_accounts where id = $1 limit 1', [n]);
-      if (exists.rows[0]) return n;
+    const raw = req.body?.accountId
+      ?? req.query?.accountId
+      ?? req.header?.('x-boss-account-id');
+    if (raw != null) {
+      const n = Number(raw);
+      if (Number.isInteger(n) && n > 0) {
+        const exists = await pool.query('select id from boss_accounts where id = $1 limit 1', [n]);
+        if (exists.rows[0]) return n;
+      }
+      throw new Error('boss_account_not_found');
     }
     return resolveBossAccountForHr(req);
   }
@@ -65,6 +78,159 @@ module.exports = function createSetupRouter({
 
   function endpointForInstance(instance) {
     return instance?.cdp_endpoint || config?.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
+  }
+
+  function normalizeEndpoint(endpoint) {
+    return String(endpoint || '').trim().replace(/\/+$/, '');
+  }
+
+  async function resolveLoginRunner(accountId, instance) {
+    const manager = services.agent?.browserInstanceManager;
+    if (Number(accountId) !== DEFAULT_BOSS_ACCOUNT_ID) {
+      if (!instance || !manager?.resolveRunnerForAccount) {
+        throw new Error('boss_account_runner_unavailable');
+      }
+      const runner = await manager.resolveRunnerForAccount(accountId);
+      const runnerEndpoint = runner?.getCdpEndpoint?.();
+      if (!runner || normalizeEndpoint(runnerEndpoint) !== normalizeEndpoint(instance.cdp_endpoint)) {
+        throw new Error('boss_account_runner_endpoint_mismatch');
+      }
+      return runner;
+    }
+
+    if (manager?.resolveRunnerForAccount) {
+      try {
+        const runner = await manager.resolveRunnerForAccount(accountId);
+        if (runner) return runner;
+      } catch (_) { /* 默认账号仍可回退全局 singleton */ }
+    }
+    return services.bossCliRunner || null;
+  }
+
+  function isLoopbackAddress(address) {
+    let normalized = String(address || '').trim().toLowerCase();
+    if (normalized.startsWith('::ffff:')) normalized = normalized.slice(7);
+    if (net.isIP(normalized) === 4) return normalized.split('.')[0] === '127';
+    return normalized === '::1';
+  }
+
+  function isLoopbackHostname(hostname) {
+    const normalized = String(hostname || '')
+      .trim()
+      .toLowerCase()
+      .replace(/^\[|\]$/g, '');
+    return normalized === 'localhost' || isLoopbackAddress(normalized);
+  }
+
+  function localRequestOrigin(req) {
+    try {
+      const protocol = String(req.protocol || '').toLowerCase();
+      if (protocol !== 'http' && protocol !== 'https') return null;
+      const parsed = new URL(`${protocol}://${req.get('host') || ''}`);
+      if (parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) return null;
+      return isLoopbackHostname(parsed.hostname) ? parsed.origin : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function assertLocalLoginRequest(req) {
+    const expectedOrigin = localRequestOrigin(req);
+    if (!isLoopbackAddress(req.socket?.remoteAddress) || !expectedOrigin) {
+      throw new Error('boss_login_request_forbidden');
+    }
+
+    const fetchSite = String(req.get?.('sec-fetch-site') || '').trim().toLowerCase();
+    if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+      throw new Error('boss_login_request_forbidden');
+    }
+
+    const origin = String(req.get?.('origin') || '').trim();
+    if (!origin) return;
+    try {
+      const parsed = new URL(origin);
+      if (parsed.username
+        || parsed.password
+        || !isLoopbackHostname(parsed.hostname)
+        || parsed.origin !== expectedOrigin) {
+        throw new Error('boss_login_request_forbidden');
+      }
+    } catch (error) {
+      if (error?.message === 'boss_login_request_forbidden') throw error;
+      throw new Error('boss_login_request_forbidden');
+    }
+  }
+
+  router.use('/boss-login', (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+    try {
+      assertLocalLoginRequest(req);
+      return next();
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  function taskAlreadyRunningError(holder = null) {
+    const error = new Error('task_already_running');
+    error.holder = holder;
+    return error;
+  }
+
+  function acquireLoginTaskLock(accountId) {
+    const taskLock = services.taskLock;
+    if (!taskLock) return null;
+
+    const lockKey = { bossAccountId: accountId };
+    const lockRunId = `toc-boss-login-${accountId}-${Date.now()}-${++loginLockSequence}`;
+    if (typeof taskLock.tryAcquire === 'function') {
+      const acquired = taskLock.tryAcquire({
+        runId: lockRunId,
+        taskType: 'boss_login',
+        bossAccountId: accountId
+      });
+      if (!acquired) {
+        throw taskAlreadyRunningError(taskLock.getHolder?.(lockKey) || null);
+      }
+      return lockRunId;
+    }
+
+    if (taskLock.isBusy?.(lockKey)) {
+      throw taskAlreadyRunningError(taskLock.getHolder?.(lockKey) || null);
+    }
+    return null;
+  }
+
+  function assertBrowserAvailableForLogin(instance) {
+    if (!instance) return;
+    if (instance.status === 'busy' || instance.current_run_id != null) {
+      throw taskAlreadyRunningError({
+        runId: instance.current_run_id || null,
+        taskType: 'browser_instance',
+        bossAccountId: instance.boss_account_id || null
+      });
+    }
+  }
+
+  async function discardProvisioningAccount(accountId, fallbackEndpoint = null) {
+    if (!accountId) return;
+    const row = (await pool.query(
+      `select ba.status, bi.cdp_endpoint
+         from boss_accounts ba
+         left join browser_instances bi on bi.boss_account_id = ba.id
+        where ba.id = $1
+        limit 1`,
+      [accountId]
+    )).rows[0];
+    if (!row || row.status !== 'provisioning') return;
+
+    const endpoint = row.cdp_endpoint || fallbackEndpoint;
+    await pool.query("delete from boss_accounts where id = $1 and status = 'provisioning'", [accountId]);
+    if (endpoint) {
+      try {
+        await makeBossCdpClient({ endpoint }).closeBrowser({ endpoint });
+      } catch (_) { /* Chrome 未启动或已经退出 */ }
+    }
   }
 
   async function clearAuthBlocksForAccount(accountId) {
@@ -145,7 +311,7 @@ module.exports = function createSetupRouter({
   }
 
 
-  router.get('/check-chrome', async (req, res) => {
+  router.get('/check-chrome', async (req, res, next) => {
     let accountId = null;
     let instance = null;
     let endpoint = config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
@@ -171,7 +337,8 @@ module.exports = function createSetupRouter({
         ...(recovery || {})
       });
     } catch (error) {
-      res.status(503).json({
+      if (error?.message === 'boss_account_not_found') return next(error);
+      return res.status(503).json({
         ok: false,
         running: false,
         status: 'offline',
@@ -195,29 +362,41 @@ module.exports = function createSetupRouter({
       [displayName || '新 BOSS 账号']
     );
     const account = created.rows[0];
-    const instance = await allocateBrowserInstanceForAccount({
-      pool,
-      bossAccountId: account.id,
-      userDataRoot: resolveUserDataRoot()
-    });
-    return { account, instance };
+    try {
+      const instance = await allocateBrowserInstanceForAccount({
+        pool,
+        bossAccountId: account.id,
+        userDataRoot: resolveUserDataRoot()
+      });
+      return { account, instance };
+    } catch (error) {
+      await pool.query("delete from boss_accounts where id = $1 and status = 'provisioning'", [account.id]).catch(() => {});
+      throw error;
+    }
   }
 
   // POST /boss-login/start
   //   body.createAccount=true  → 新增账号向导:建账号 + 分配端口/profile,返回新 accountId;
   //   否则                      → 对既有/默认账号(body/query.accountId)重新发起扫码。
   router.post('/boss-login/start', async (req, res, next) => {
+    let provisioningAccountId = null;
+    let provisioningEndpoint = null;
+    let loginLockRunId = null;
     try {
       const createAccount = /^(1|true|yes|on)$/i.test(String(req.body?.createAccount ?? ''));
       let accountId;
       if (createAccount) {
-        const { account } = await createAccountWithInstance({ displayName: req.body?.displayName });
+        const { account, instance: createdInstance } = await createAccountWithInstance({ displayName: req.body?.displayName });
         accountId = account.id;
+        provisioningAccountId = account.id;
+        provisioningEndpoint = createdInstance?.cdp_endpoint || null;
       } else {
         accountId = await resolveTargetAccountId(req);
       }
 
+      loginLockRunId = acquireLoginTaskLock(accountId);
       let instance = await loadBrowserInstance(accountId);
+      assertBrowserAvailableForLogin(instance);
       const endpoint = endpointForInstance(instance);
 
       await pool.query(
@@ -246,39 +425,52 @@ module.exports = function createSetupRouter({
         pool,
         reason: 'boss_login_start',
         endpoint,
-        instance
+        instance,
+        windowRecoveryLockRunId: loginLockRunId
       });
       const loginUrl = 'https://www.zhipin.com/web/user/';
       let loginNavigation = browserReady ? { browserReady } : null;
-      // 账号级 runner 路由:非默认账号端口≠9223,扫码页必须开在该账号自己的浏览器实例里,
-      // 不能用连默认 9223 的全局 runner。解析失败(无 manager/无实例)回退全局 runner(默认账号/单测零侵入)。
-      let accountRunner = services.bossCliRunner;
+      // runId 固定 toc-boss-login(扫码引导专用);账号级浏览器隔离由 readiness 的 instance
+      // (profile/端点)+ 此处按账号解析的 runner(端点)共同承担。
+      const runId = 'toc-boss-login';
       try {
-        const resolved = await services.agent?.browserInstanceManager?.resolveRunnerForAccount?.(accountId);
-        if (resolved) accountRunner = resolved;
-      } catch (_) { /* 回退全局 runner */ }
-      if (accountRunner?.bindTarget && accountRunner?.navigateTo) {
-        // runId 固定 toc-boss-login(扫码引导专用);账号级浏览器隔离由 readiness 的 instance
-        // (profile/端点)+ 此处按账号解析的 runner(端点)共同承担。
-        const runId = 'toc-boss-login';
-        try {
-          await accountRunner.bindTarget({ runId, mode: 'login' });
-          loginNavigation = await accountRunner.navigateTo({
-            runId,
-            url: loginUrl,
-            force: true
-          });
-          await pool.query(
-            `update browser_instances
-                set status = 'idle',
-                    last_seen_at = current_timestamp,
-                    updated_at = current_timestamp
-              where boss_account_id = $1`,
-            [accountId]
-          );
-        } catch (error) {
-          loginNavigation = { ok: false, error: error.message };
+        // 非默认账号必须命中自身实例 runner 且端点一致，任何解析失败都 fail-closed；
+        // 只有默认账号允许在 manager 缺席/冷启动时回退全局 singleton。
+        const accountRunner = await resolveLoginRunner(accountId, instance);
+        if (!accountRunner?.bindTarget || !accountRunner?.clearBossLoginState || !accountRunner?.navigateTo) {
+          throw new Error('boss_login_navigation_unavailable');
         }
+        await accountRunner.bindTarget({ runId, mode: 'login' });
+        await accountRunner.clearBossLoginState({ runId });
+        loginNavigation = await accountRunner.navigateTo({
+          runId,
+          url: loginUrl,
+          force: true
+        });
+        if (loginNavigation?.ok === false || !isBossLoginTarget({ url: loginNavigation?.url })) {
+          throw new Error(`boss_login_target_mismatch:${loginNavigation?.url || 'unknown'}`);
+        }
+        await pool.query(
+          `update browser_instances
+              set status = 'idle',
+                  last_seen_at = current_timestamp,
+                  updated_at = current_timestamp
+            where boss_account_id = $1`,
+          [accountId]
+        );
+      } catch (cause) {
+        await pool.query(
+          `update boss_accounts
+              set auth_state = 'login_required',
+                  auth_reason = 'setup_boss_login_open_failed',
+                  auth_evidence = $2,
+                  updated_at = current_timestamp
+            where id = $1`,
+          [accountId, { endpoint, error: cause?.message || String(cause) }]
+        ).catch(() => {});
+        const error = new Error('boss_login_page_open_failed');
+        error.cause = cause;
+        throw error;
       }
       const browser = await loadBrowserInstance(accountId);
       res.json({
@@ -291,7 +483,12 @@ module.exports = function createSetupRouter({
         loginNavigation
       });
     } catch (error) {
+      if (provisioningAccountId) {
+        await discardProvisioningAccount(provisioningAccountId, provisioningEndpoint).catch(() => {});
+      }
       next(error);
+    } finally {
+      if (loginLockRunId) services.taskLock?.release?.(loginLockRunId);
     }
   });
 

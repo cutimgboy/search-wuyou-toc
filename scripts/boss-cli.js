@@ -8,6 +8,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { detectImageMimeType } = require('../src/services/job-followup-image-store');
 
+const BOSS_LOGIN_URL = 'https://www.zhipin.com/web/user/';
+
 // BOSS 职位管理页状态桶(2026-07 实测 http://127.0.0.1:9224):
 //   type=0 全部,type=5 开放中,type=6 待开放,type=7 审核未通过,type=8 已关闭。
 // 不能再只看 jobStatus:当前 BOSS 返回的已关闭岗位 jobStatus=1,旧实现把 1 当开放会让助手继续寻源。
@@ -195,11 +197,17 @@ async function runCommand({ options, config, cdpClient, sessionStore, nativeAuto
   validateRequired(options);
 
   if (options.command === 'target' && options.subcommand === 'bind') {
-    const target = await cdpClient.resolveBossTarget({
-      targetId: options.targetId || null,
-      urlPrefix: config.bossCdpTargetUrlPrefix,
-      preferUrl: options.preferChat ? '/web/chat/index' : null
-    });
+    let target;
+    try {
+      target = await cdpClient.resolveBossTarget({
+        targetId: options.targetId || null,
+        urlPrefix: config.bossCdpTargetUrlPrefix,
+        preferUrl: options.preferChat ? '/web/chat/index' : null
+      });
+    } catch (error) {
+      if (options.mode !== 'login' || error?.message !== 'boss_target_not_found') throw error;
+      target = await cdpClient.createTarget(BOSS_LOGIN_URL);
+    }
     const session = await sessionStore.bindTarget(options.runId, {
       targetId: target.id,
       tabUrl: target.url,
@@ -221,6 +229,15 @@ async function runCommand({ options, config, cdpClient, sessionStore, nativeAuto
     });
 
     return { ok: true, session, currentUrl };
+  }
+
+  if (options.command === 'login-clear-state') {
+    const session = await sessionStore.loadSession(options.runId);
+    return browserCommands.clearBossLoginState({
+      cdpClient,
+      targetId: session.targetId,
+      urlPrefix: config.bossCdpTargetUrlPrefix
+    });
   }
 
   if (options.command === 'joblist') {
