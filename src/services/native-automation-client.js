@@ -57,8 +57,19 @@ class NativeAutomationClient {
     const leaseToken = String(result?.leaseToken || '');
     if (!leaseToken) throw new Error('window_isolation_lease_missing');
     let released = false;
+    let releasing = false;
+    let heartbeatStopped = false;
+    let releasePromise = null;
+    let heartbeatTimer = null;
+    const stopHeartbeat = () => {
+      if (heartbeatStopped) return;
+      heartbeatStopped = true;
+      if (heartbeatTimer !== null && heartbeatTimer !== undefined) {
+        this.clearIntervalImpl(heartbeatTimer);
+      }
+    };
     const heartbeat = async () => {
-      if (released) return false;
+      if (released || releasing || heartbeatStopped) return false;
       try {
         const renewal = await this.#post('/window/heartbeat', { leaseToken });
         return renewal?.renewed === true;
@@ -66,7 +77,7 @@ class NativeAutomationClient {
         return false;
       }
     };
-    const heartbeatTimer = this.heartbeatIntervalMs > 0
+    heartbeatTimer = this.heartbeatIntervalMs > 0
       ? this.setIntervalImpl(heartbeat, this.heartbeatIntervalMs)
       : null;
     heartbeatTimer?.unref?.();
@@ -76,12 +87,21 @@ class NativeAutomationClient {
       heartbeat,
       release: async () => {
         if (released) return false;
-        await this.#post('/window/release', { leaseToken });
-        released = true;
-        if (heartbeatTimer !== null && heartbeatTimer !== undefined) {
-          this.clearIntervalImpl(heartbeatTimer);
-        }
-        return true;
+        if (releasePromise) return releasePromise;
+        // Stop renewal before sending release. If unfreeze fails, callers may retry release,
+        // but this abandoned lease must still be allowed to reach the bridge fail-safe expiry.
+        releasing = true;
+        stopHeartbeat();
+        releasePromise = this.#post('/window/release', { leaseToken })
+          .then(() => {
+            released = true;
+            return true;
+          })
+          .finally(() => {
+            releasing = false;
+            releasePromise = null;
+          });
+        return releasePromise;
       }
     };
   }
@@ -104,6 +124,10 @@ class NativeAutomationClient {
       // bridge 侧「冻结失败且解冻也失败」→ 窗口滞留禁用态,透传给 runner/launcher 开硬门禁。
       if (payload?.rollbackError) {
         error.rollbackError = new Error(String(payload.rollbackError));
+      }
+      const retryAfterMs = Number(payload?.retryAfterMs);
+      if (Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
+        error.retryAfterMs = retryAfterMs;
       }
       throw error;
     }

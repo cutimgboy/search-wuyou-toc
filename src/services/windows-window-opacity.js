@@ -1,6 +1,8 @@
 const { execFile } = require('child_process');
 const { parseWindowsNetstatPids } = require('./chrome-launcher');
 
+const DEFAULT_WINDOWS_COMMAND_TIMEOUT_MS = 10_000;
+
 function normalizeAlpha(alpha) {
   const n = Number(alpha);
   if (!Number.isInteger(n) || n < 0 || n > 255) {
@@ -25,16 +27,65 @@ function parseEndpointPort(endpoint) {
   return port;
 }
 
-function execFileText(execFileImpl, file, args, options) {
+function execFileText(execFileImpl, file, args, options, input = null) {
   return new Promise((resolve, reject) => {
-    execFileImpl(file, args, options, (error, stdout, stderr) => {
-      if (error) {
-        error.stdout = stdout;
-        error.stderr = stderr;
-        return reject(error);
-      }
-      resolve(String(stdout || ''));
+    let child;
+    try {
+      child = execFileImpl(file, args, options, (error, stdout, stderr) => {
+        if (error) {
+          error.stdout = stdout;
+          error.stderr = stderr;
+          return reject(error);
+        }
+        resolve(String(stdout || ''));
+      });
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    if (input != null && child?.stdin?.end) {
+      child.stdin.on?.('error', () => {});
+      child.stdin.end(String(input));
+    }
+  });
+}
+
+function createWindowCommandError(code, diagnostics = {}) {
+  const error = new Error(code);
+  error.code = code;
+  const stderr = String(diagnostics.stderr || '')
+    .replace(/-EncodedCommand\s+\S+/gi, '-EncodedCommand [redacted]')
+    .trim()
+    .slice(0, 512);
+  if (stderr) error.stderr = stderr;
+  if (diagnostics.exitCode != null && String(diagnostics.exitCode).length < 32) {
+    error.exitCode = diagnostics.exitCode;
+  }
+  if (diagnostics.signal) error.signal = String(diagnostics.signal).slice(0, 32);
+  return error;
+}
+
+function classifyPowerShellError(error) {
+  const timedOut = error?.killed === true
+    || error?.code === 'ETIMEDOUT'
+    || /timed?\s*out/i.test(String(error?.message || ''));
+  if (timedOut) {
+    return createWindowCommandError('browser_window_powershell_timeout', {
+      stderr: error?.stderr,
+      exitCode: error?.code,
+      signal: error?.signal
     });
+  }
+  if (error?.code === 'ENOENT') {
+    return createWindowCommandError('browser_window_powershell_unavailable', {
+      stderr: error?.stderr,
+      exitCode: error?.code
+    });
+  }
+  return createWindowCommandError('browser_window_powershell_failed', {
+    stderr: error?.stderr,
+    exitCode: error?.code,
+    signal: error?.signal
   });
 }
 
@@ -260,24 +311,36 @@ function parsePowerShellJson(stdout) {
   const lines = String(stdout || '').trim().split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const jsonLine = [...lines].reverse().find((line) => line.startsWith('{') && line.endsWith('}'));
   if (!jsonLine) {
-    throw new Error('browser_window_opacity_bad_output');
+    throw createWindowCommandError('browser_window_powershell_bad_output');
   }
-  return JSON.parse(jsonLine);
+  try {
+    return JSON.parse(jsonLine);
+  } catch (_) {
+    throw createWindowCommandError('browser_window_powershell_bad_output');
+  }
 }
 
-async function runPowerShell(script, { execFileImpl = execFile, timeoutMs = 4000 } = {}) {
-  const stdout = await execFileText(execFileImpl, 'powershell.exe', [
-    '-NoProfile',
-    '-NonInteractive',
-    '-ExecutionPolicy',
-    'Bypass',
-    '-EncodedCommand',
-    encodePowerShell(script)
-  ], { windowsHide: true, timeout: timeoutMs, maxBuffer: 1024 * 1024 });
+async function runPowerShell(script, { execFileImpl = execFile, timeoutMs = DEFAULT_WINDOWS_COMMAND_TIMEOUT_MS } = {}) {
+  let stdout;
+  try {
+    // Read the script from stdin instead of putting a large base64 payload in argv. Besides
+    // avoiding Windows command-line limits, child_process errors can no longer disclose it.
+    stdout = await execFileText(execFileImpl, 'powershell.exe', [
+      '-NoLogo',
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-Command',
+      '-'
+    ], { windowsHide: true, timeout: timeoutMs, maxBuffer: 1024 * 1024 }, script);
+  } catch (error) {
+    throw classifyPowerShellError(error);
+  }
   return parsePowerShellJson(stdout);
 }
 
-async function setWindowOpacityByPid({ pid, alpha, execFileImpl = execFile, timeoutMs = 4000 } = {}) {
+async function setWindowOpacityByPid({ pid, alpha, execFileImpl = execFile, timeoutMs = DEFAULT_WINDOWS_COMMAND_TIMEOUT_MS } = {}) {
   const normalizedAlpha = normalizeAlpha(alpha);
   const script = buildSetWindowOpacityScript({ pid, alpha: normalizedAlpha });
   const result = await runPowerShell(script, { execFileImpl, timeoutMs });
@@ -297,7 +360,7 @@ async function setBrowserWindowOpacityByEndpoint({
   alpha,
   platform = process.platform,
   execFileImpl = execFile,
-  timeoutMs = 4000
+  timeoutMs = DEFAULT_WINDOWS_COMMAND_TIMEOUT_MS
 } = {}) {
   const normalizedAlpha = normalizeAlpha(alpha);
   if (platform !== 'win32') {
@@ -320,14 +383,23 @@ async function setBrowserWindowOpacityByEndpoint({
     try {
       results.push(await setWindowOpacityByPid({ pid, alpha: normalizedAlpha, execFileImpl, timeoutMs }));
     } catch (error) {
-      results.push({ ok: false, mode: 'opacity', pid: Number(pid), alpha: normalizedAlpha, error: error?.message || 'set_opacity_failed' });
+      results.push({
+        ok: false,
+        mode: 'opacity',
+        pid: Number(pid),
+        alpha: normalizedAlpha,
+        code: error?.code || null,
+        error: error?.message || 'set_opacity_failed',
+        ...(error?.stderr ? { stderr: error.stderr } : {})
+      });
     }
   }
 
   const successes = results.filter((result) => result.ok);
   if (!successes.length) {
-    const lastError = [...results].reverse().find((result) => result.error)?.error || 'browser_window_opacity_window_not_found';
-    throw new Error(lastError);
+    const lastFailure = [...results].reverse().find((result) => result.error);
+    const code = lastFailure?.code || lastFailure?.error || 'browser_window_opacity_window_not_found';
+    throw createWindowCommandError(code, { stderr: lastFailure?.stderr });
   }
 
   return {
@@ -342,7 +414,7 @@ async function setBrowserWindowOpacityByEndpoint({
   };
 }
 
-async function setWindowFrozenByPid({ pid, frozen, execFileImpl = execFile, timeoutMs = 4000 } = {}) {
+async function setWindowFrozenByPid({ pid, frozen, execFileImpl = execFile, timeoutMs = DEFAULT_WINDOWS_COMMAND_TIMEOUT_MS } = {}) {
   const script = buildSetWindowFrozenScript({ pid, frozen });
   const result = await runPowerShell(script, { execFileImpl, timeoutMs });
   const handles = Number(result?.handles || 0);
@@ -365,7 +437,7 @@ async function setBrowserWindowFrozenByEndpoint({
   frozen,
   platform = process.platform,
   execFileImpl = execFile,
-  timeoutMs = 4000
+  timeoutMs = DEFAULT_WINDOWS_COMMAND_TIMEOUT_MS
 } = {}) {
   const shouldFreeze = frozen === true;
   if (platform !== 'win32') {
@@ -386,13 +458,30 @@ async function setBrowserWindowFrozenByEndpoint({
     try {
       results.push(await setWindowFrozenByPid({ pid, frozen: shouldFreeze, execFileImpl, timeoutMs }));
     } catch (error) {
-      results.push({ ok: false, mode: 'isolation', pid: Number(pid), frozen: shouldFreeze, error: error?.message || 'set_frozen_failed' });
+      results.push({
+        ok: false,
+        mode: 'isolation',
+        pid: Number(pid),
+        frozen: shouldFreeze,
+        code: error?.code || null,
+        error: error?.message || 'set_frozen_failed',
+        ...(error?.stderr ? { stderr: error.stderr } : {})
+      });
     }
   }
   const successes = results.filter((result) => result.ok);
-  if (!successes.length) {
-    const lastError = [...results].reverse().find((result) => result.error)?.error || 'browser_window_isolation_window_not_found';
-    throw new Error(lastError);
+  const failures = results.filter((result) => !result.ok);
+  if (failures.length > 0) {
+    if (successes.length > 0) {
+      const error = createWindowCommandError('browser_window_isolation_partial_pid_change');
+      error.results = results;
+      throw error;
+    }
+    const lastFailure = failures.at(-1);
+    const code = lastFailure?.code || lastFailure?.error || 'browser_window_isolation_window_not_found';
+    const error = createWindowCommandError(code, { stderr: lastFailure?.stderr });
+    error.results = results;
+    throw error;
   }
   return {
     ok: true,

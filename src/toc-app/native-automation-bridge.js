@@ -150,15 +150,22 @@ function createNativeAutomationBridge({
 
   function armWindowExpiry(lease) {
     clearTimeout(lease.timer);
+    lease.expiresAt = Date.now() + leaseTimeoutMs;
     lease.timer = setTimeout(() => {
-      if (!windowLeases.has(lease.token)) return;
+      if (!windowLeases.has(lease.token) || lease.state !== 'active') return;
       logger.warn?.(`[toc-native] window isolation lease expired for ${lease.owner || lease.endpoint}`);
       releaseWindowIsolation(lease.token).catch((error) => {
         logger.warn?.(`[toc-native] fail-safe window unfreeze failed: ${error.message}`);
-        if (windowLeases.has(lease.token)) armWindowExpiry(lease);
       });
     }, leaseTimeoutMs);
     lease.timer.unref?.();
+  }
+
+  function activeWindowLeaseError(endpointKey, code, message) {
+    const token = windowLeaseByEndpoint.get(endpointKey);
+    const lease = token ? windowLeases.get(token) : null;
+    const retryAfterMs = Math.max(1, Number(lease?.expiresAt || 0) - Date.now());
+    return Object.assign(createNativeError(code, message, 409), { retryAfterMs });
   }
 
   // 冻结失败(含部分窗口失败/中途抛错)时部分窗口可能已被 EnableWindow(false),此时尚无租约、
@@ -197,7 +204,7 @@ function createNativeAutomationBridge({
     if (!targetEndpoint) throw createNativeError('window_isolation_endpoint_required', 'Browser endpoint is required', 400);
     const endpointKey = windowEndpointKey(targetEndpoint);
     if (windowLeaseByEndpoint.has(endpointKey)) {
-      throw createNativeError('window_isolation_busy', 'Browser window is already isolated', 409);
+      throw activeWindowLeaseError(endpointKey, 'window_isolation_busy', 'Browser window is already isolated');
     }
     if (windowOperationsInFlight.has(endpointKey)) {
       throw createNativeError('window_operation_busy', 'Browser window operation is already in progress', 409);
@@ -231,6 +238,8 @@ function createNativeAutomationBridge({
         endpoint: targetEndpoint,
         endpointKey,
         owner: String(owner || ''),
+        state: 'active',
+        expiresAt: 0,
         timer: null
       };
       windowLeases.set(lease.token, lease);
@@ -248,7 +257,7 @@ function createNativeAutomationBridge({
     if (!targetEndpoint) throw createNativeError('window_isolation_endpoint_required', 'Browser endpoint is required', 400);
     const endpointKey = windowEndpointKey(targetEndpoint);
     if (windowLeaseByEndpoint.has(endpointKey)) {
-      throw createNativeError('window_recovery_busy', 'Browser window is actively isolated', 409);
+      throw activeWindowLeaseError(endpointKey, 'window_recovery_busy', 'Browser window is actively isolated');
     }
     if (windowOperationsInFlight.has(endpointKey)) {
       throw createNativeError('window_operation_busy', 'Browser window operation is already in progress', 409);
@@ -269,7 +278,7 @@ function createNativeAutomationBridge({
 
   function heartbeatWindowIsolation(leaseToken) {
     const lease = windowLeases.get(String(leaseToken || ''));
-    if (!lease) return { ok: true, renewed: false };
+    if (!lease || lease.state !== 'active') return { ok: true, renewed: false };
     armWindowExpiry(lease);
     return { ok: true, renewed: true };
   }
@@ -278,11 +287,13 @@ function createNativeAutomationBridge({
     const token = String(leaseToken || '');
     const lease = windowLeases.get(token);
     if (!lease) return { ok: true, released: false };
-    clearTimeout(lease.timer);
-    if (windowOperationsInFlight.has(lease.endpointKey)) {
-      armWindowExpiry(lease);
+    if (lease.state === 'releasing' || windowOperationsInFlight.has(lease.endpointKey)) {
       throw createNativeError('window_operation_busy', 'Browser window operation is already in progress', 409);
     }
+    // Mark releasing before awaiting Win32. A heartbeat already queued by the backend can no
+    // longer extend a lease whose owner has started relinquishing it.
+    lease.state = 'releasing';
+    clearTimeout(lease.timer);
     windowOperationsInFlight.add(lease.endpointKey);
     try {
       const result = await runWindowOperation(
@@ -293,6 +304,7 @@ function createNativeAutomationBridge({
       windowLeaseByEndpoint.delete(lease.endpointKey);
       return { ok: true, released: true, frozen: false, endpoint: lease.endpoint, result };
     } catch (error) {
+      lease.state = 'active';
       armWindowExpiry(lease);
       throw error;
     } finally {
@@ -412,7 +424,10 @@ async function startNativeAutomationBridgeServer(options = {}) {
         error: error.code || 'native_automation_bridge_error',
         message: error.message,
         // 冻结+解冻双失败时携带,供 client → runner → launcher 开安全门禁。
-        ...(error.rollbackError ? { rollbackError: String(error.rollbackError) } : {})
+        ...(error.rollbackError ? { rollbackError: String(error.rollbackError) } : {}),
+        ...(Number.isFinite(Number(error.retryAfterMs)) && Number(error.retryAfterMs) > 0
+          ? { retryAfterMs: Number(error.retryAfterMs) }
+          : {})
       });
     });
   });

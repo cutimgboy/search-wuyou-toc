@@ -198,7 +198,12 @@ test('native window isolation rejects overlapping leases for the same browser', 
   const first = await bridge.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223', owner: 'run-1' });
   await assert.rejects(
     bridge.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223', owner: 'run-2' }),
-    /already isolated/
+    (error) => {
+      assert.match(error.message, /already isolated/);
+      assert.equal(error.code, 'window_isolation_busy');
+      assert.ok(error.retryAfterMs > 0);
+      return true;
+    }
   );
   await bridge.releaseWindowIsolation(first.leaseToken);
   assert.deepEqual(calls.map((call) => call.frozen), [true, false]);
@@ -353,6 +358,32 @@ test('native window recovery unfreezes an orphaned browser but refuses an active
   await bridge.close();
 });
 
+test('native window release rejects late heartbeats while Win32 unfreeze is in flight', async () => {
+  let finishUnfreeze;
+  let markUnfreezeStarted;
+  const unfreezeStarted = new Promise((resolve) => { markUnfreezeStarted = resolve; });
+  const bridge = createNativeAutomationBridge({
+    clipboard: { writeImage() {} },
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
+    windowIsolationImpl: async ({ frozen }) => {
+      if (!frozen) {
+        markUnfreezeStarted();
+        await new Promise((resolve) => { finishUnfreeze = resolve; });
+      }
+      return { ok: true, frozen };
+    },
+    leaseTimeoutMs: 5_000
+  });
+
+  const lease = await bridge.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223', owner: 'run-1' });
+  const releasing = bridge.releaseWindowIsolation(lease.leaseToken);
+  await unfreezeStarted;
+  assert.deepEqual(bridge.heartbeatWindowIsolation(lease.leaseToken), { ok: true, renewed: false });
+  finishUnfreeze();
+  assert.equal((await releasing).released, true);
+  await bridge.close();
+});
+
 test('native window isolation lease freezes on acquire and unfreezes on release', async () => {
   const calls = [];
   const bridge = createNativeAutomationBridge({
@@ -405,6 +436,9 @@ test('native window isolation lease fail-safe unfreezes after heartbeat expiry',
   await new Promise((resolve) => setTimeout(resolve, 60));
   assert.deepEqual(calls, [true, false]);
   assert.equal((await bridge.releaseWindowIsolation(lease.leaseToken)).released, false);
+  const recovered = await bridge.recoverWindowInteraction({ endpoint: 'http://127.0.0.1:9223' });
+  assert.equal(recovered.recovered, true, '失主 lease 到期解冻后，重启后端可以安全恢复该端点');
+  assert.deepEqual(calls, [true, false, false]);
   await bridge.close();
 });
 

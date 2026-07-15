@@ -73,13 +73,50 @@ test('NativeAutomationClient keeps a window isolation lease alive and releases i
   assert.equal(cleared, 17);
 });
 
-test('NativeAutomationClient keeps a failed window release retryable', async () => {
+test('NativeAutomationClient stops heartbeats before a window release request settles', async () => {
+  const calls = [];
+  let heartbeatTick = null;
+  let resolveRelease;
+  let markReleaseStarted;
+  const releaseStarted = new Promise((resolve) => { markReleaseStarted = resolve; });
+  const client = new NativeAutomationClient({
+    url: 'http://127.0.0.1:54323',
+    token: 'native-token',
+    setIntervalImpl(callback) { heartbeatTick = callback; return 18; },
+    clearIntervalImpl(id) { calls.push(`clear:${id}`); },
+    fetchImpl: async (url) => {
+      calls.push(url);
+      if (url.endsWith('/window/acquire')) {
+        return jsonResponse(201, { ok: true, leaseToken: 'window-release', frozen: true });
+      }
+      if (url.endsWith('/window/release')) {
+        markReleaseStarted();
+        return new Promise((resolve) => { resolveRelease = resolve; });
+      }
+      return jsonResponse(200, { ok: true, renewed: true });
+    }
+  });
+
+  const lease = await client.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223' });
+  const releasing = lease.release();
+  await releaseStarted;
+  const callCount = calls.length;
+  assert.equal(await heartbeatTick(), false);
+  assert.equal(calls.length, callCount, 'release 开始后不能再向 bridge 续租');
+  assert.ok(calls.indexOf('clear:18') < calls.findIndex((call) => String(call).endsWith('/window/release')));
+  resolveRelease(jsonResponse(200, { ok: true, released: true }));
+  assert.equal(await releasing, true);
+});
+
+test('NativeAutomationClient keeps a failed window release retryable without renewing the abandoned lease', async () => {
   let releaseCalls = 0;
+  let heartbeatCalls = 0;
+  let heartbeatTick = null;
   let cleared = 0;
   const client = new NativeAutomationClient({
     url: 'http://127.0.0.1:54323',
     token: 'native-token',
-    setIntervalImpl: () => 19,
+    setIntervalImpl(callback) { heartbeatTick = callback; return 19; },
     clearIntervalImpl: () => { cleared += 1; },
     fetchImpl: async (url) => {
       if (url.endsWith('/window/acquire')) {
@@ -90,16 +127,40 @@ test('NativeAutomationClient keeps a failed window release retryable', async () 
         if (releaseCalls === 1) return jsonResponse(503, { error: 'window_operation_busy' });
         return jsonResponse(200, { ok: true, released: true });
       }
+      heartbeatCalls += 1;
       return jsonResponse(200, { ok: true, renewed: true });
     }
   });
 
   const lease = await client.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223' });
   await assert.rejects(() => lease.release(), /window_operation_busy/);
-  assert.equal(cleared, 0);
+  assert.equal(cleared, 1);
+  assert.equal(await heartbeatTick(), false);
+  assert.equal(heartbeatCalls, 0);
   assert.equal(await lease.release(), true);
   assert.equal(releaseCalls, 2);
   assert.equal(cleared, 1);
+});
+
+test('NativeAutomationClient preserves bridge busy retry timing for caller backoff', async () => {
+  const client = new NativeAutomationClient({
+    url: 'http://127.0.0.1:54323',
+    token: 'native-token',
+    fetchImpl: async () => jsonResponse(409, {
+      error: 'window_isolation_busy',
+      message: 'Browser window is already isolated',
+      retryAfterMs: 41_000
+    })
+  });
+
+  await assert.rejects(
+    client.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223' }),
+    (error) => {
+      assert.equal(error.code, 'window_isolation_busy');
+      assert.equal(error.retryAfterMs, 41_000);
+      return true;
+    }
+  );
 });
 
 test('NativeAutomationClient requests orphaned window interaction recovery', async () => {

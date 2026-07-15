@@ -66,6 +66,7 @@ class TocRunLauncher {
     this.taskLock = taskLock || null;
     this.accountSafetyService = accountSafetyService || null;
     this.abortControllers = new Map();
+    this.windowIsolationBlockedUntilByAccount = new Map();
   }
 
   getController(runId) {
@@ -98,6 +99,18 @@ class TocRunLauncher {
     onError,
     allowPaused = false
   }) {
+    const isolationAccountId = Number(bossAccountId);
+    if (Number.isInteger(isolationAccountId) && isolationAccountId > 0) {
+      const blockedUntil = Number(this.windowIsolationBlockedUntilByAccount.get(isolationAccountId) || 0);
+      if (blockedUntil > Date.now()) {
+        const error = new Error('task_already_running');
+        error.reason = 'window_isolation_busy';
+        error.retryAfterMs = blockedUntil - Date.now();
+        throw error;
+      }
+      if (blockedUntil) this.windowIsolationBlockedUntilByAccount.delete(isolationAccountId);
+    }
+
     if (this.accountSafetyService?.assertEligible && bossAccountId) {
       await this.accountSafetyService.assertEligible({ bossAccountId, allowPaused });
     }
@@ -201,6 +214,7 @@ class TocRunLauncher {
     let abortDrainHandle = null;
     let abortDrainEscalationPromise = null;
     let windowIsolationLease = null;
+    let windowIsolationAcquirePromise = null;
 
     const armAbortDrainWatchdog = () => {
       if (!(this.runAbortDrainGraceMs > 0) || abortDrainHandle || abortDrainEscalationPromise) return;
@@ -245,30 +259,50 @@ class TocRunLauncher {
       const upstreamOnTargetBound = typeof runOptions?.onTargetBound === 'function' ? runOptions.onTargetBound : null;
       const onTargetBound = async () => {
         if (!windowIsolationLease && accountRunner?.acquireBrowserWindowIsolation) {
-          try {
-            windowIsolationLease = await accountRunner.acquireBrowserWindowIsolation({ runId });
-          } catch (error) {
-            if (error.rollbackError && bossAccountId && this.accountSafetyService?.openHardGate) {
-              const diagnostics = {
-                reason: 'browser_window_acquire_rollback_failed',
-                acquireError: error.message,
-                rollbackError: error.rollbackError.message || String(error.rollbackError),
-                mode: mode || null,
-                eventPrefix: eventPrefix || null
-              };
-              await this.accountSafetyService.openHardGate({
-                bossAccountId,
-                signalClass: 'automation_uncertain',
-                source: mode || eventPrefix || 'toc_run',
-                runId,
-                command: 'browser_window_acquire',
-                diagnostics,
-                hrMessage: '浏览器输入保护初始化失败且未能回滚，已停止该账号自动化。',
-                recoveryHint: '请重启寻源助手并确认浏览器可以正常操作后，再恢复自动化。'
-              }).catch(() => {});
-            }
-            throw error;
+          // bind/recovery paths may report the same target concurrently. Share one acquisition
+          // promise so a single run cannot race itself into "already isolated".
+          if (!windowIsolationAcquirePromise) {
+            windowIsolationAcquirePromise = (async () => {
+              try {
+                const lease = await accountRunner.acquireBrowserWindowIsolation({ runId });
+                windowIsolationLease = lease;
+                if (bossAccountId) this.windowIsolationBlockedUntilByAccount.delete(Number(bossAccountId));
+                return lease;
+              } catch (error) {
+                const retryAfterMs = Number(error?.retryAfterMs);
+                if (error?.code === 'window_isolation_busy'
+                  && Number.isFinite(retryAfterMs)
+                  && retryAfterMs > 0
+                  && bossAccountId) {
+                  this.windowIsolationBlockedUntilByAccount.set(
+                    Number(bossAccountId),
+                    Date.now() + retryAfterMs
+                  );
+                }
+                if (error.rollbackError && bossAccountId && this.accountSafetyService?.openHardGate) {
+                  const diagnostics = {
+                    reason: 'browser_window_acquire_rollback_failed',
+                    acquireError: error.message,
+                    rollbackError: error.rollbackError.message || String(error.rollbackError),
+                    mode: mode || null,
+                    eventPrefix: eventPrefix || null
+                  };
+                  await this.accountSafetyService.openHardGate({
+                    bossAccountId,
+                    signalClass: 'automation_uncertain',
+                    source: mode || eventPrefix || 'toc_run',
+                    runId,
+                    command: 'browser_window_acquire',
+                    diagnostics,
+                    hrMessage: '浏览器输入保护初始化失败且未能回滚，已停止该账号自动化。',
+                    recoveryHint: '请重启寻源助手并确认浏览器可以正常操作后，再恢复自动化。'
+                  }).catch(() => {});
+                }
+                throw error;
+              }
+            })();
           }
+          await windowIsolationAcquirePromise;
         }
         if (upstreamOnTargetBound) await upstreamOnTargetBound();
       };

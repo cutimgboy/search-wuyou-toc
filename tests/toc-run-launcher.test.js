@@ -167,6 +167,91 @@ test('TocRunLauncher freezes the account browser after target bind and releases 
   assert.deepEqual(events, ['target:bound', 'window:freeze:77', 'loop:start', 'window:unfreeze:77']);
 });
 
+test('TocRunLauncher coalesces concurrent target-bound callbacks into one isolation lease', async () => {
+  let acquireCalls = 0;
+  let releaseCalls = 0;
+  const loopService = {
+    async run({ onTargetBound }) {
+      await Promise.all([onTargetBound(), onTargetBound()]);
+      return { ok: true };
+    }
+  };
+  const accountRunner = {
+    async acquireBrowserWindowIsolation() {
+      acquireCalls += 1;
+      await wait(5);
+      return { async release() { releaseCalls += 1; return true; } };
+    }
+  };
+  const { launcher } = createHarness({ loopService, accountRunner, runNoProgressTimeoutMs: 0 });
+  const started = await launcher.start({
+    runKey: 'rechat:boss:1:duplicate-bind',
+    jobKey: 'job-a',
+    mode: 'rechat',
+    planSlotRunId: null,
+    bossAccountId: 1,
+    startEventPrefix: 'toc-rechat-start',
+    startEventType: 'toc_rechat_run_started',
+    startStage: 'bootstrap',
+    startMessage: 'TOC rechat run started',
+    startPayload: {},
+    loopService,
+    runOptions: {},
+    eventPrefix: 'toc-rechat',
+    onError: (error) => ({ ok: false, error: error.message })
+  });
+
+  assert.equal((await started.finished).ok, true);
+  assert.equal(acquireCalls, 1);
+  assert.equal(releaseCalls, 1);
+});
+
+test('TocRunLauncher backs off an account until a busy native lease can expire', async () => {
+  const busyError = Object.assign(new Error('Browser window is already isolated'), {
+    code: 'window_isolation_busy',
+    retryAfterMs: 45_000
+  });
+  const loopService = {
+    async run({ onTargetBound }) {
+      await onTargetBound();
+      return { ok: true };
+    }
+  };
+  const accountRunner = {
+    async acquireBrowserWindowIsolation() { throw busyError; }
+  };
+  const { launcher, calls } = createHarness({ loopService, accountRunner, runNoProgressTimeoutMs: 0 });
+  const options = {
+    runKey: 'inbox:boss:1:native-busy',
+    jobKey: 'job-a',
+    mode: 'inbox_drain',
+    planSlotRunId: null,
+    bossAccountId: 1,
+    startEventPrefix: 'toc-inbox-drain-start',
+    startEventType: 'toc_inbox_drain_run_started',
+    startStage: 'bootstrap',
+    startMessage: 'TOC inbox drain started',
+    startPayload: {},
+    loopService,
+    runOptions: {},
+    eventPrefix: 'toc-inbox-drain',
+    onError: (error) => ({ ok: false, error: error.message })
+  };
+
+  const first = await launcher.start(options);
+  assert.match((await first.finished).error, /already isolated/);
+  await assert.rejects(
+    launcher.start({ ...options, runKey: 'inbox:boss:1:native-busy-retry' }),
+    (error) => {
+      assert.equal(error.message, 'task_already_running');
+      assert.equal(error.reason, 'window_isolation_busy');
+      assert.ok(error.retryAfterMs > 0);
+      return true;
+    }
+  );
+  assert.equal(calls.createRun.length, 1, '退避期不能持续创建注定失败的 inbox runs');
+});
+
 test('TocRunLauncher hard-gates the account when browser input isolation cannot be released', async () => {
   const loopService = {
     async run({ onTargetBound }) {
