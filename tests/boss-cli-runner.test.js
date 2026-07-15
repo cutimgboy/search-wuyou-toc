@@ -550,19 +550,22 @@ test('BossCliRunner dismissBlockingOverlays forwards run id and parses result', 
   assert.equal(payload.dismissedCount, 1);
 });
 
-test('BossCliRunner recovers orphan CDP and native browser isolation', async () => {
+test('BossCliRunner recovers native isolation before mutating orphan CDP input state', async () => {
   const cliCalls = [];
   const nativeCalls = [];
+  const events = [];
   const runner = new BossCliRunner({
     env: { BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9225' },
     executeCliImpl: async (argv) => {
       cliCalls.push(argv);
+      events.push(`cdp:${argv[0]}`);
       return { exitCode: 0, stdout: JSON.stringify({ ok: true, ignore: false }) };
     },
     nativeAutomationClient: {
       configured: true,
       async recoverWindowInteraction(payload) {
         nativeCalls.push(payload);
+        events.push('native:recover');
         return { ok: true, recovered: true };
       }
     }
@@ -576,24 +579,79 @@ test('BossCliRunner recovers orphan CDP and native browser isolation', async () 
     ['set-ignore-input-events', '--run-id', '41', '--ignore', 'false']
   ]);
   assert.deepEqual(nativeCalls, [{ endpoint: 'http://127.0.0.1:9225' }]);
+  assert.deepEqual(events, [
+    'native:recover',
+    'cdp:release-input-guards',
+    'cdp:set-ignore-input-events'
+  ]);
+  assert.equal(result.cdpRecovery.recovered, true);
+});
+
+test('BossCliRunner does not mutate CDP when native recovery reports an active lease', async () => {
+  const cliCalls = [];
+  const runner = new BossCliRunner({
+    env: { BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9225' },
+    executeCliImpl: async (argv) => {
+      cliCalls.push(argv);
+      return { exitCode: 0, stdout: JSON.stringify({ ok: true }) };
+    },
+    nativeAutomationClient: {
+      configured: true,
+      async recoverWindowInteraction() {
+        const error = new Error('Browser window is actively isolated');
+        error.code = 'window_recovery_busy';
+        throw error;
+      }
+    }
+  });
+
+  await assert.rejects(
+    runner.recoverBrowserWindowInteraction({ runId: 42 }),
+    (error) => error.code === 'window_recovery_busy'
+  );
+  assert.deepEqual(cliCalls, []);
+});
+
+test('BossCliRunner preserves orphan CDP state when native recovery is unavailable', async () => {
+  const cliCalls = [];
+  const runner = new BossCliRunner({
+    env: { BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9225' },
+    executeCliImpl: async (argv) => {
+      cliCalls.push(argv);
+      return { exitCode: 0, stdout: JSON.stringify({ ok: true }) };
+    },
+    nativeAutomationClient: { configured: false }
+  });
+
+  await assert.rejects(
+    runner.recoverBrowserWindowInteraction({ runId: 43 }),
+    /native_automation_bridge_unavailable/
+  );
+  assert.deepEqual(cliCalls, []);
 });
 
 test('BossCliRunner treats an orphan run without a bound session as never CDP-isolated', async () => {
   const runner = new BossCliRunner({
-    env: {},
+    env: { BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9225' },
     executeCliImpl: async (argv) => argv[0] === 'release-input-guards'
       ? { exitCode: 0, stdout: JSON.stringify({ ok: true, released: 0 }) }
       : {
           exitCode: 1,
           stderr: "ENOENT: no such file or directory, open '/tmp/boss-session-99.json'"
         },
-    nativeAutomationClient: { configured: false }
+    nativeAutomationClient: {
+      configured: true,
+      async recoverWindowInteraction() {
+        throw new Error('browser_window_isolation_no_listening_pid');
+      }
+    }
   });
 
   const result = await runner.recoverBrowserWindowInteraction({ runId: 99 });
 
   assert.equal(result.ok, true);
   assert.equal(result.cdpRecovery.skipped, 'run_session_missing');
+  assert.equal(result.nativeRecovery.skipped, 'browser_window_unavailable');
 });
 
 test('BossCliRunner treats an absent browser process as having no orphan input lease', async () => {

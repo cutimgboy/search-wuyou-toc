@@ -120,11 +120,19 @@ test('native window operations reserve the CDP port before awaiting Win32 work',
   const first = bridge.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223', owner: 'run-1' });
   await assert.rejects(
     bridge.acquireWindowIsolation({ endpoint: 'http://localhost:9223', owner: 'run-2' }),
-    /operation is already in progress/
+    (error) => {
+      assert.equal(error.code, 'window_operation_busy');
+      assert.ok(error.retryAfterMs >= 10_000);
+      return true;
+    }
   );
   await assert.rejects(
     bridge.recoverWindowInteraction({ endpoint: 'http://localhost:9223' }),
-    /operation is already in progress/
+    (error) => {
+      assert.equal(error.code, 'window_operation_busy');
+      assert.ok(error.retryAfterMs >= 10_000);
+      return true;
+    }
   );
   releaseFreeze();
   const lease = await first;
@@ -201,7 +209,7 @@ test('native window isolation rejects overlapping leases for the same browser', 
     (error) => {
       assert.match(error.message, /already isolated/);
       assert.equal(error.code, 'window_isolation_busy');
-      assert.ok(error.retryAfterMs > 0);
+      assert.ok(error.retryAfterMs >= 10_000);
       return true;
     }
   );

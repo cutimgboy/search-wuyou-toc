@@ -323,21 +323,39 @@ function parsePowerShellJson(stdout) {
 async function runPowerShell(script, { execFileImpl = execFile, timeoutMs = DEFAULT_WINDOWS_COMMAND_TIMEOUT_MS } = {}) {
   let stdout;
   try {
-    // Read the script from stdin instead of putting a large base64 payload in argv. Besides
-    // avoiding Windows command-line limits, child_process errors can no longer disclose it.
+    // Windows PowerShell 5.1 treats `-Command -` as a line-oriented REPL, not one script:
+    // multi-line Add-Type/here-string blocks can be split and parser failures may still exit 0.
+    // EncodedCommand parses the complete UTF-16LE script atomically. Any child-process error is
+    // converted below to a stable short code so the encoded payload never reaches run records.
     stdout = await execFileText(execFileImpl, 'powershell.exe', [
       '-NoLogo',
       '-NoProfile',
       '-NonInteractive',
       '-ExecutionPolicy',
       'Bypass',
-      '-Command',
-      '-'
-    ], { windowsHide: true, timeout: timeoutMs, maxBuffer: 1024 * 1024 }, script);
+      '-EncodedCommand',
+      encodePowerShell(script)
+    ], { windowsHide: true, timeout: timeoutMs, maxBuffer: 1024 * 1024 });
   } catch (error) {
     throw classifyPowerShellError(error);
   }
   return parsePowerShellJson(stdout);
+}
+
+function createCommandDeadline(timeoutMs, nowProvider) {
+  const budgetMs = Number(timeoutMs);
+  if (!Number.isFinite(budgetMs) || budgetMs <= 0) {
+    throw createWindowCommandError('browser_window_operation_timeout');
+  }
+  return nowProvider() + budgetMs;
+}
+
+function remainingCommandTimeout(deadline, nowProvider) {
+  const remainingMs = Math.floor(deadline - nowProvider());
+  if (remainingMs <= 0) {
+    throw createWindowCommandError('browser_window_operation_timeout');
+  }
+  return remainingMs;
 }
 
 async function setWindowOpacityByPid({ pid, alpha, execFileImpl = execFile, timeoutMs = DEFAULT_WINDOWS_COMMAND_TIMEOUT_MS } = {}) {
@@ -360,7 +378,8 @@ async function setBrowserWindowOpacityByEndpoint({
   alpha,
   platform = process.platform,
   execFileImpl = execFile,
-  timeoutMs = DEFAULT_WINDOWS_COMMAND_TIMEOUT_MS
+  timeoutMs = DEFAULT_WINDOWS_COMMAND_TIMEOUT_MS,
+  nowProvider = Date.now
 } = {}) {
   const normalizedAlpha = normalizeAlpha(alpha);
   if (platform !== 'win32') {
@@ -368,9 +387,10 @@ async function setBrowserWindowOpacityByEndpoint({
   }
 
   const port = parseEndpointPort(endpoint);
+  const deadline = createCommandDeadline(timeoutMs, nowProvider);
   const netstat = await execFileText(execFileImpl, 'netstat', ['-ano'], {
     windowsHide: true,
-    timeout: timeoutMs,
+    timeout: remainingCommandTimeout(deadline, nowProvider),
     maxBuffer: 1024 * 1024
   });
   const pids = parseWindowsNetstatPids(netstat, port);
@@ -381,7 +401,12 @@ async function setBrowserWindowOpacityByEndpoint({
   const results = [];
   for (const pid of pids) {
     try {
-      results.push(await setWindowOpacityByPid({ pid, alpha: normalizedAlpha, execFileImpl, timeoutMs }));
+      results.push(await setWindowOpacityByPid({
+        pid,
+        alpha: normalizedAlpha,
+        execFileImpl,
+        timeoutMs: remainingCommandTimeout(deadline, nowProvider)
+      }));
     } catch (error) {
       results.push({
         ok: false,
@@ -437,7 +462,8 @@ async function setBrowserWindowFrozenByEndpoint({
   frozen,
   platform = process.platform,
   execFileImpl = execFile,
-  timeoutMs = DEFAULT_WINDOWS_COMMAND_TIMEOUT_MS
+  timeoutMs = DEFAULT_WINDOWS_COMMAND_TIMEOUT_MS,
+  nowProvider = Date.now
 } = {}) {
   const shouldFreeze = frozen === true;
   if (platform !== 'win32') {
@@ -445,9 +471,10 @@ async function setBrowserWindowFrozenByEndpoint({
   }
 
   const port = parseEndpointPort(endpoint);
+  const deadline = createCommandDeadline(timeoutMs, nowProvider);
   const netstat = await execFileText(execFileImpl, 'netstat', ['-ano'], {
     windowsHide: true,
-    timeout: timeoutMs,
+    timeout: remainingCommandTimeout(deadline, nowProvider),
     maxBuffer: 1024 * 1024
   });
   const pids = parseWindowsNetstatPids(netstat, port);
@@ -456,7 +483,12 @@ async function setBrowserWindowFrozenByEndpoint({
   const results = [];
   for (const pid of pids) {
     try {
-      results.push(await setWindowFrozenByPid({ pid, frozen: shouldFreeze, execFileImpl, timeoutMs }));
+      results.push(await setWindowFrozenByPid({
+        pid,
+        frozen: shouldFreeze,
+        execFileImpl,
+        timeoutMs: remainingCommandTimeout(deadline, nowProvider)
+      }));
     } catch (error) {
       results.push({
         ok: false,

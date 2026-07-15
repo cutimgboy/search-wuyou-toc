@@ -270,7 +270,7 @@ class TocRunLauncher {
                 return lease;
               } catch (error) {
                 const retryAfterMs = Number(error?.retryAfterMs);
-                if (error?.code === 'window_isolation_busy'
+                if (['window_isolation_busy', 'window_operation_busy'].includes(error?.code)
                   && Number.isFinite(retryAfterMs)
                   && retryAfterMs > 0
                   && bossAccountId) {

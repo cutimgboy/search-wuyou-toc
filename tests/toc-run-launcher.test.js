@@ -206,50 +206,52 @@ test('TocRunLauncher coalesces concurrent target-bound callbacks into one isolat
   assert.equal(releaseCalls, 1);
 });
 
-test('TocRunLauncher backs off an account until a busy native lease can expire', async () => {
-  const busyError = Object.assign(new Error('Browser window is already isolated'), {
-    code: 'window_isolation_busy',
-    retryAfterMs: 45_000
-  });
-  const loopService = {
-    async run({ onTargetBound }) {
-      await onTargetBound();
-      return { ok: true };
-    }
-  };
-  const accountRunner = {
-    async acquireBrowserWindowIsolation() { throw busyError; }
-  };
-  const { launcher, calls } = createHarness({ loopService, accountRunner, runNoProgressTimeoutMs: 0 });
-  const options = {
-    runKey: 'inbox:boss:1:native-busy',
-    jobKey: 'job-a',
-    mode: 'inbox_drain',
-    planSlotRunId: null,
-    bossAccountId: 1,
-    startEventPrefix: 'toc-inbox-drain-start',
-    startEventType: 'toc_inbox_drain_run_started',
-    startStage: 'bootstrap',
-    startMessage: 'TOC inbox drain started',
-    startPayload: {},
-    loopService,
-    runOptions: {},
-    eventPrefix: 'toc-inbox-drain',
-    onError: (error) => ({ ok: false, error: error.message })
-  };
+test('TocRunLauncher backs off an account while a native lease or window operation is busy', async () => {
+  for (const busyCode of ['window_isolation_busy', 'window_operation_busy']) {
+    const busyError = Object.assign(new Error('Browser window isolation is busy'), {
+      code: busyCode,
+      retryAfterMs: 45_000
+    });
+    const loopService = {
+      async run({ onTargetBound }) {
+        await onTargetBound();
+        return { ok: true };
+      }
+    };
+    const accountRunner = {
+      async acquireBrowserWindowIsolation() { throw busyError; }
+    };
+    const { launcher, calls } = createHarness({ loopService, accountRunner, runNoProgressTimeoutMs: 0 });
+    const options = {
+      runKey: `inbox:boss:1:native-busy:${busyCode}`,
+      jobKey: 'job-a',
+      mode: 'inbox_drain',
+      planSlotRunId: null,
+      bossAccountId: 1,
+      startEventPrefix: 'toc-inbox-drain-start',
+      startEventType: 'toc_inbox_drain_run_started',
+      startStage: 'bootstrap',
+      startMessage: 'TOC inbox drain started',
+      startPayload: {},
+      loopService,
+      runOptions: {},
+      eventPrefix: 'toc-inbox-drain',
+      onError: (error) => ({ ok: false, error: error.message })
+    };
 
-  const first = await launcher.start(options);
-  assert.match((await first.finished).error, /already isolated/);
-  await assert.rejects(
-    launcher.start({ ...options, runKey: 'inbox:boss:1:native-busy-retry' }),
-    (error) => {
-      assert.equal(error.message, 'task_already_running');
-      assert.equal(error.reason, 'window_isolation_busy');
-      assert.ok(error.retryAfterMs > 0);
-      return true;
-    }
-  );
-  assert.equal(calls.createRun.length, 1, '退避期不能持续创建注定失败的 inbox runs');
+    const first = await launcher.start(options);
+    assert.match((await first.finished).error, /isolation is busy/);
+    await assert.rejects(
+      launcher.start({ ...options, runKey: `inbox:boss:1:native-busy-retry:${busyCode}` }),
+      (error) => {
+        assert.equal(error.message, 'task_already_running');
+        assert.equal(error.reason, 'window_isolation_busy');
+        assert.ok(error.retryAfterMs > 0);
+        return true;
+      }
+    );
+    assert.equal(calls.createRun.length, 1, `${busyCode} backoff must not create doomed inbox runs`);
+  }
 });
 
 test('TocRunLauncher hard-gates the account when browser input isolation cannot be released', async () => {

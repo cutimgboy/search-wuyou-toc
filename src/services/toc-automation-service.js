@@ -59,6 +59,28 @@ function bossAuthBlockedError(block, bossAccountId) {
   return error;
 }
 
+function assertBrowserRecoveryConfirmed(recovery) {
+  const cdpRecovery = recovery?.cdpRecovery;
+  const nativeRecovery = recovery?.nativeRecovery;
+  const cdpConfirmed = cdpRecovery?.ok === true && (
+    cdpRecovery?.recovered === true
+    || ['run_session_missing', 'browser_target_unavailable'].includes(cdpRecovery?.skipped)
+  );
+  const nativeConfirmed = nativeRecovery?.ok === true && (
+    nativeRecovery?.recovered === true
+    || (
+      nativeRecovery?.skipped === 'browser_window_unavailable'
+      && ['run_session_missing', 'browser_target_unavailable'].includes(cdpRecovery?.skipped)
+    )
+  );
+  if (recovery?.ok !== true || !cdpConfirmed || !nativeConfirmed) {
+    const error = new Error('browser_window_orphan_recovery_unconfirmed');
+    error.code = 'browser_window_orphan_recovery_unconfirmed';
+    throw error;
+  }
+  return recovery;
+}
+
 class TocAutomationService {
   constructor({
     pool,
@@ -606,7 +628,9 @@ class TocAutomationService {
         // 待恢复 run 会被第一个普通 tick 直接 fail+release,再次永久丢失恢复机会。
         if (!controller && typeof this.agentService.recoverBrowserWindowInteraction === 'function') {
           try {
-            browserRecovery = await this.agentService.recoverBrowserWindowInteraction({ runId });
+            browserRecovery = assertBrowserRecoveryConfirmed(
+              await this.agentService.recoverBrowserWindowInteraction({ runId })
+            );
           } catch (error) {
             const browserRecoveryError = error?.message || 'browser_window_orphan_recovery_failed';
             console.warn(`[toc-automation] orphan browser recovery failed for run ${runId}: ${browserRecoveryError}`);
@@ -649,8 +673,8 @@ class TocAutomationService {
             planSlotRunId: run.plan_slot_run_id || null,
             browserRecovery: browserRecovery
               ? {
-                ok: browserRecovery.ok !== false,
-                cdpRecovered: browserRecovery.cdpRecovery?.recovered !== false,
+                ok: true,
+                cdpRecovered: browserRecovery.cdpRecovery?.recovered === true,
                 nativeRecovered: browserRecovery.nativeRecovery?.recovered === true
               }
               : null

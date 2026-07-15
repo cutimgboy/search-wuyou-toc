@@ -329,11 +329,35 @@ class BossCliRunner {
   }
 
   async recoverBrowserWindowInteraction({ runId }) {
+    const endpoint = String(this.env.BOSS_CDP_ENDPOINT || '').trim();
+    if (!endpoint) throw new Error('window_isolation_endpoint_required');
+    if (!this.nativeAutomationClient?.configured || !this.nativeAutomationClient?.recoverWindowInteraction) {
+      throw new Error('native_automation_bridge_unavailable');
+    }
+
+    // Native owns the cross-process lease table. Check/recover it before touching CDP so a second
+    // backend can never clear Input.setIgnoreInputEvents for a still-active native lease owner.
+    let nativeRecovery = null;
+    let nativeWindowUnavailableError = null;
+    try {
+      nativeRecovery = await this.nativeAutomationClient.recoverWindowInteraction({ endpoint });
+      if (nativeRecovery?.ok !== true || nativeRecovery?.recovered !== true) {
+        throw new Error(nativeRecovery?.error || 'browser_window_native_recovery_unconfirmed');
+      }
+    } catch (error) {
+      if (/no_listening_pid|window_not_found/i.test(`${error?.code || ''} ${error?.message || ''}`)) {
+        // Absence is only proof after CDP independently confirms that the old browser/session is gone.
+        nativeWindowUnavailableError = error;
+      } else {
+        throw error;
+      }
+    }
+
     let cdpRecovery = null;
     let cdpRecoveryError = null;
     let guardRelease = null;
-    // 同进程普通 stale cleanup 可能仍持有 runner 的 run-level guard。先显式关闭该
-    // 长连接，再用独立 false 命令清理跨进程/旧版本可能残留的 target 状态。
+    // Native is now recovered (or tentatively absent). Close any in-process guard connection, then
+    // clear cross-process/old-version target state with an independent false command.
     try {
       guardRelease = await this.#releaseRunInputGuards({ runId });
     } catch (error) {
@@ -341,7 +365,15 @@ class BossCliRunner {
     }
     try {
       const inputReset = await this.#setRunInputIgnored({ runId, ignore: false });
-      cdpRecovery = { ...inputReset, releasedGuards: Number(guardRelease?.released || 0) };
+      if (inputReset?.ok !== true) {
+        throw new Error(inputReset?.error || 'browser_window_cdp_recovery_unconfirmed');
+      }
+      cdpRecovery = {
+        ...inputReset,
+        ok: true,
+        recovered: true,
+        releasedGuards: Number(guardRelease?.released || 0)
+      };
     } catch (error) {
       const message = error?.message || '';
       // pending run may have crashed before bind, so no session (and therefore no CDP lease) ever existed.
@@ -356,24 +388,11 @@ class BossCliRunner {
       }
     }
 
-    let nativeRecovery = { ok: true, recovered: false, skipped: 'native_automation_bridge_unavailable' };
-    if (this.nativeAutomationClient?.configured && this.nativeAutomationClient?.recoverWindowInteraction) {
-      const endpoint = String(this.env.BOSS_CDP_ENDPOINT || '').trim();
-      if (!endpoint) throw new Error('window_isolation_endpoint_required');
-      try {
-        nativeRecovery = await this.nativeAutomationClient.recoverWindowInteraction({ endpoint });
-        if (nativeRecovery?.ok === false) {
-          throw new Error(nativeRecovery?.error || 'browser_window_native_recovery_failed');
-        }
-      } catch (error) {
-        const browserAbsent = cdpRecovery?.skipped === 'browser_target_unavailable'
-          || cdpRecovery?.skipped === 'run_session_missing';
-        if (browserAbsent && /no_listening_pid|window_not_found/i.test(error?.message || '')) {
-          nativeRecovery = { ok: true, recovered: false, skipped: 'browser_window_unavailable' };
-        } else {
-          throw error;
-        }
-      }
+    if (nativeWindowUnavailableError) {
+      const browserAbsent = cdpRecovery?.skipped === 'browser_target_unavailable'
+        || cdpRecovery?.skipped === 'run_session_missing';
+      if (!browserAbsent) throw nativeWindowUnavailableError;
+      nativeRecovery = { ok: true, recovered: false, skipped: 'browser_window_unavailable' };
     }
     if (cdpRecoveryError) throw cdpRecoveryError;
 

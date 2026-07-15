@@ -5,6 +5,8 @@ const { setBrowserWindowFrozenByEndpoint } = require('../services/windows-window
 const { BossCdpClient } = require('../services/boss-cdp-client');
 
 const DEFAULT_CLIPBOARD_LEASE_TIMEOUT_MS = 60 * 1000;
+const DEFAULT_WINDOW_OPERATION_TIMEOUT_MS = 10 * 1000;
+const WINDOW_OPERATION_RETRY_AFTER_MS = 10 * 1000;
 const CDP_INPUT_RECOVERY_TIMEOUT_MS = 3 * 1000;
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 const MAX_BODY_BYTES = Math.ceil(MAX_IMAGE_BYTES * 4 / 3) + 64 * 1024;
@@ -43,6 +45,7 @@ function createNativeAutomationBridge({
   windowIsolationImpl = setBrowserWindowFrozenByEndpoint,
   cdpInputRecoveryImpl = null,
   leaseTimeoutMs = DEFAULT_CLIPBOARD_LEASE_TIMEOUT_MS,
+  windowOperationTimeoutMs = DEFAULT_WINDOW_OPERATION_TIMEOUT_MS,
   randomUUID = crypto.randomUUID,
   logger = console
 } = {}) {
@@ -164,8 +167,18 @@ function createNativeAutomationBridge({
   function activeWindowLeaseError(endpointKey, code, message) {
     const token = windowLeaseByEndpoint.get(endpointKey);
     const lease = token ? windowLeases.get(token) : null;
-    const retryAfterMs = Math.max(1, Number(lease?.expiresAt || 0) - Date.now());
+    const retryAfterMs = Math.max(
+      WINDOW_OPERATION_RETRY_AFTER_MS,
+      Number(lease?.expiresAt || 0) - Date.now()
+    );
     return Object.assign(createNativeError(code, message, 409), { retryAfterMs });
+  }
+
+  function windowOperationBusyError() {
+    return Object.assign(
+      createNativeError('window_operation_busy', 'Browser window operation is already in progress', 409),
+      { retryAfterMs: WINDOW_OPERATION_RETRY_AFTER_MS }
+    );
   }
 
   // 冻结失败(含部分窗口失败/中途抛错)时部分窗口可能已被 EnableWindow(false),此时尚无租约、
@@ -175,7 +188,11 @@ function createNativeAutomationBridge({
   async function rollbackWindowFreeze(targetEndpoint) {
     try {
       const result = await runWindowOperation(
-        () => windowIsolationImpl({ endpoint: targetEndpoint, frozen: false })
+        () => windowIsolationImpl({
+          endpoint: targetEndpoint,
+          frozen: false,
+          timeoutMs: windowOperationTimeoutMs
+        })
       );
       if (result?.ok === false) {
         logger.warn?.(`[toc-native] freeze rollback incomplete for ${targetEndpoint}: ${result.error || 'unknown_error'}`);
@@ -207,14 +224,18 @@ function createNativeAutomationBridge({
       throw activeWindowLeaseError(endpointKey, 'window_isolation_busy', 'Browser window is already isolated');
     }
     if (windowOperationsInFlight.has(endpointKey)) {
-      throw createNativeError('window_operation_busy', 'Browser window operation is already in progress', 409);
+      throw windowOperationBusyError();
     }
     windowOperationsInFlight.add(endpointKey);
     try {
       let result;
       try {
         result = await runWindowOperation(
-          () => windowIsolationImpl({ endpoint: targetEndpoint, frozen: true })
+          () => windowIsolationImpl({
+            endpoint: targetEndpoint,
+            frozen: true,
+            timeoutMs: windowOperationTimeoutMs
+          })
         );
       } catch (error) {
         const rollback = await rollbackWindowFreeze(targetEndpoint);
@@ -260,12 +281,16 @@ function createNativeAutomationBridge({
       throw activeWindowLeaseError(endpointKey, 'window_recovery_busy', 'Browser window is actively isolated');
     }
     if (windowOperationsInFlight.has(endpointKey)) {
-      throw createNativeError('window_operation_busy', 'Browser window operation is already in progress', 409);
+      throw windowOperationBusyError();
     }
     windowOperationsInFlight.add(endpointKey);
     try {
       const result = await runWindowOperation(
-        () => windowIsolationImpl({ endpoint: targetEndpoint, frozen: false })
+        () => windowIsolationImpl({
+          endpoint: targetEndpoint,
+          frozen: false,
+          timeoutMs: windowOperationTimeoutMs
+        })
       );
       if (result?.ok === false) {
         throw createNativeError('window_recovery_failed', result.error || 'Unable to recover browser window', 409);
@@ -288,7 +313,7 @@ function createNativeAutomationBridge({
     const lease = windowLeases.get(token);
     if (!lease) return { ok: true, released: false };
     if (lease.state === 'releasing' || windowOperationsInFlight.has(lease.endpointKey)) {
-      throw createNativeError('window_operation_busy', 'Browser window operation is already in progress', 409);
+      throw windowOperationBusyError();
     }
     // Mark releasing before awaiting Win32. A heartbeat already queued by the backend can no
     // longer extend a lease whose owner has started relinquishing it.
@@ -297,7 +322,11 @@ function createNativeAutomationBridge({
     windowOperationsInFlight.add(lease.endpointKey);
     try {
       const result = await runWindowOperation(
-        () => windowIsolationImpl({ endpoint: lease.endpoint, frozen: false })
+        () => windowIsolationImpl({
+          endpoint: lease.endpoint,
+          frozen: false,
+          timeoutMs: windowOperationTimeoutMs
+        })
       );
       if (result?.ok === false) throw new Error(result.error || 'window_unfreeze_failed');
       windowLeases.delete(token);

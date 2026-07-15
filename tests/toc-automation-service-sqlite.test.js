@@ -248,6 +248,11 @@ test('TocAutomationService manual startSourceOnce reaps stale active run before 
     await agent.markRunStarted({ runId: stale.id, occurredAt: '2026-06-02T08:00:00+08:00' });
     await pool.query('update sourcing_runs set updated_at = $2 where id = $1', [stale.id, '2026-06-02 00:00:00']);
     await pool.query('update browser_instances set status = $2, current_run_id = $1 where id = 1', [stale.id, 'busy']);
+    agent.recoverBrowserWindowInteraction = async () => ({
+      ok: true,
+      cdpRecovery: { ok: true, recovered: true },
+      nativeRecovery: { ok: true, recovered: true }
+    });
 
     const started = await automation.startSourceOnce({ jobKey: 'boss:job-a', targetCount: 1, reason: 'manual' });
     await started.finished;
@@ -324,6 +329,43 @@ test('TocAutomationService hard-gates and PRESERVES the orphan run when browser 
     assert.equal(status.status, 'hard_risk_gate');
     assert.equal(status.recentEvidence.signalClass, 'automation_uncertain');
     assert.equal(status.recentEvidence.diagnostics.reason, 'browser_window_orphan_recovery_failed');
+  }, { withAccountSafety: true });
+});
+
+test('TocAutomationService preserves an orphan when recovery returns an unconfirmed success shape', async () => {
+  await withAutomation(async ({ pool, agent, jobs, accountSafety, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const orphan = await agent.createRun({
+      runKey: 'source:startup-orphan-recovery-unconfirmed',
+      jobKey: 'boss:job-a',
+      mode: 'source'
+    });
+    await agent.markRunStarted({ runId: orphan.id, occurredAt: '2026-06-02T10:14:00+08:00' });
+    await pool.query('update browser_instances set status = $2, current_run_id = $1 where id = 1', [orphan.id, 'busy']);
+    agent.recoverBrowserWindowInteraction = async () => ({
+      ok: true,
+      recovered: false,
+      skipped: 'browser_recovery_not_supported'
+    });
+
+    const reaped = await automation.reapStaleActiveRuns(
+      new Date('2026-06-02T10:15:00+08:00'),
+      null,
+      { force: true }
+    );
+
+    assert.equal(reaped, 0);
+    const run = await pool.query('select status, completed_at from sourcing_runs where id = $1', [orphan.id]);
+    assert.equal(run.rows[0].status, 'running');
+    assert.equal(run.rows[0].completed_at, null);
+    const browser = await pool.query('select status, current_run_id from browser_instances where id = 1');
+    assert.equal(browser.rows[0].status, 'busy');
+    assert.equal(Number(browser.rows[0].current_run_id), Number(orphan.id));
+    const status = await accountSafety.getStatus({ bossAccountId: 1 });
+    assert.equal(status.status, 'hard_risk_gate');
+    assert.equal(status.recentEvidence.diagnostics.error, 'browser_window_orphan_recovery_unconfirmed');
   }, { withAccountSafety: true });
 });
 
@@ -840,6 +882,11 @@ test('TocAutomationService SQLite plan tick reaps stale active sourcing_run befo
       `update browser_instances set status = 'busy', current_run_id = $1 where id = 1`,
       [stale.id]
     );
+    agent.recoverBrowserWindowInteraction = async () => ({
+      ok: true,
+      cdpRecovery: { ok: true, recovered: true },
+      nativeRecovery: { ok: true, recovered: true }
+    });
 
     const res = await automation.tick(new Date('2026-06-02T10:15:00+08:00'));
     assert.equal(res.handled, true);

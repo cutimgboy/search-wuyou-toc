@@ -12,6 +12,13 @@ const {
   setBrowserWindowFrozenByEndpoint
 } = require('../src/services/windows-window-opacity');
 
+function decodePowerShellCommand(args) {
+  const index = args.indexOf('-EncodedCommand');
+  assert.ok(index >= 0, 'PowerShell must receive one whole encoded script');
+  assert.ok(args[index + 1]);
+  return Buffer.from(args[index + 1], 'base64').toString('utf16le');
+}
+
 // ── BossCdpClient.setBrowserWindowState 单元(mock CDP ws)──
 test('BossCdpClient.setBrowserWindowState 经浏览器级 ws 发 Browser.setWindowBounds', async () => {
   const sent = [];
@@ -198,19 +205,13 @@ test('setBrowserWindowOpacityByEndpoint on Windows 通过 CDP 端口找到 Chrom
       return callback(null, '  TCP    127.0.0.1:9223    0.0.0.0:0    LISTENING    4321\r\n', '');
     }
     if (file === 'powershell.exe') {
-      assert.deepEqual(args.slice(-2), ['-Command', '-']);
-      return {
-        stdin: {
-          end(script) {
-            assert.match(script, /\$targetPid = 4321/);
-            assert.match(script, /\$alpha = 0/);
-            assert.match(script, /\$WS_EX_TOOLWINDOW = 0x00000080/);
-            assert.match(script, /\$WS_EX_APPWINDOW = 0x00040000/);
-            assert.match(script, /SetWindowPos/);
-            callback(null, '{"ok":true,"pid":4321,"alpha":0,"handles":1,"changed":1}', '');
-          }
-        }
-      };
+      const script = decodePowerShellCommand(args);
+      assert.match(script, /\$targetPid = 4321/);
+      assert.match(script, /\$alpha = 0/);
+      assert.match(script, /\$WS_EX_TOOLWINDOW = 0x00000080/);
+      assert.match(script, /\$WS_EX_APPWINDOW = 0x00040000/);
+      assert.match(script, /SetWindowPos/);
+      return callback(null, '{"ok":true,"pid":4321,"alpha":0,"handles":1,"changed":1}', '');
     }
     callback(new Error(`unexpected command ${file}`));
   };
@@ -237,23 +238,17 @@ test('setBrowserWindowFrozenByEndpoint uses Win32 EnableWindow and shows windows
     if (file === 'netstat') {
       return callback(null, '  TCP    127.0.0.1:9223    0.0.0.0:0    LISTENING    4321\r\n', '');
     }
-    assert.deepEqual(args.slice(-2), ['-Command', '-']);
-    return {
-      stdin: {
-        end(script) {
-          scripts.push(script);
-          assert.match(script, /EnableWindow\(IntPtr hWnd, bool bEnable\)/);
-          assert.match(script, /IsWindowEnabled\(IntPtr hWnd\)/);
-          assert.match(script, /\$maxAttempts = 3/);
-          assert.match(script, /IsIconic\(\$hWnd\)/);
-          assert.match(script, /ShowWindow\(\$hWnd, \$SW_SHOWNOACTIVATE\)/);
-          assert.match(script, /SWP_NOACTIVATE/);
-          assert.doesNotMatch(script, /SW_MAXIMIZE/);
-          assert.match(script, /EnableWindow\(\$hWnd, \$false\)/);
-          callback(null, '{"ok":true,"pid":4321,"frozen":true,"handles":1,"changed":1,"attempts":2}', '');
-        }
-      }
-    };
+    const script = decodePowerShellCommand(args);
+    scripts.push(script);
+    assert.match(script, /EnableWindow\(IntPtr hWnd, bool bEnable\)/);
+    assert.match(script, /IsWindowEnabled\(IntPtr hWnd\)/);
+    assert.match(script, /\$maxAttempts = 3/);
+    assert.match(script, /IsIconic\(\$hWnd\)/);
+    assert.match(script, /ShowWindow\(\$hWnd, \$SW_SHOWNOACTIVATE\)/);
+    assert.match(script, /SWP_NOACTIVATE/);
+    assert.doesNotMatch(script, /SW_MAXIMIZE/);
+    assert.match(script, /EnableWindow\(\$hWnd, \$false\)/);
+    return callback(null, '{"ok":true,"pid":4321,"frozen":true,"handles":1,"changed":1,"attempts":2}', '');
   };
 
   const result = await setBrowserWindowFrozenByEndpoint({
@@ -297,7 +292,39 @@ test('setBrowserWindowFrozenByEndpoint classifies PowerShell timeout without lea
       return true;
     }
   );
-  assert.equal(powershellArgs.includes('-EncodedCommand'), false);
+  assert.equal(powershellArgs.includes('-EncodedCommand'), true);
+  assert.equal(powershellArgs.includes('-Command'), false);
+});
+
+test('setBrowserWindowFrozenByEndpoint shares one timeout budget across netstat and every Chrome PID', async () => {
+  let now = 1_000;
+  const commandTimeouts = [];
+  const execFileImpl = (file, args, options, callback) => {
+    commandTimeouts.push(options.timeout);
+    if (file === 'netstat') {
+      now += 20;
+      return callback(null, [
+        '  TCP    127.0.0.1:9223    0.0.0.0:0    LISTENING    4321',
+        '  TCP    [::1]:9223         [::]:0         LISTENING    4322'
+      ].join('\r\n'), '');
+    }
+    now += 20;
+    const script = decodePowerShellCommand(args);
+    const pid = /\$targetPid = (\d+)/.exec(script)?.[1];
+    return callback(null, `{"ok":true,"pid":${pid},"frozen":true,"handles":1,"changed":1}`, '');
+  };
+
+  const result = await setBrowserWindowFrozenByEndpoint({
+    endpoint: 'http://127.0.0.1:9223',
+    frozen: true,
+    platform: 'win32',
+    execFileImpl,
+    timeoutMs: 100,
+    nowProvider: () => now
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(commandTimeouts, [100, 80, 60]);
 });
 
 test('setBrowserWindowFrozenByEndpoint returns stable PowerShell failure classes', async () => {
@@ -396,16 +423,10 @@ test('setBrowserWindowFrozenByEndpoint unfreezes the main and child windows', as
     if (file === 'netstat') {
       return callback(null, '  TCP    127.0.0.1:9223    0.0.0.0:0    LISTENING    4321\r\n', '');
     }
-    assert.deepEqual(args.slice(-2), ['-Command', '-']);
-    return {
-      stdin: {
-        end(script) {
-          assert.match(script, /EnumChildWindows/);
-          assert.match(script, /EnableWindow\(\$hWnd, \$true\)/);
-          callback(null, '{"ok":true,"pid":4321,"frozen":false,"handles":1,"changed":1}', '');
-        }
-      }
-    };
+    const script = decodePowerShellCommand(args);
+    assert.match(script, /EnumChildWindows/);
+    assert.match(script, /EnableWindow\(\$hWnd, \$true\)/);
+    return callback(null, '{"ok":true,"pid":4321,"frozen":false,"handles":1,"changed":1}', '');
   };
 
   const result = await setBrowserWindowFrozenByEndpoint({
