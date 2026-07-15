@@ -660,3 +660,143 @@ test('BossCdpClient captureAnyScreenshot returns base64 data from first page tar
   assert.equal(result.viewport.width, 1024);
   assert.equal(result.viewport.height, 768);
 });
+
+// ---- 执行期 input guard(P0 重构:实测语义,见 docs/plans/protect-browser-exchange.md）----
+
+function makeGuardHarness({ lowerBehaviour } = {}) {
+  // 记录跨所有连接的全局事件顺序;守卫持久连接打 'guard' tag,sendCommand 短连接打 'cmd'。
+  // 守卫连接 = 每个 target 的第一个连接(_ensureInputGuard 在任何 dispatch 前先建它)。
+  const events = [];
+  let guardConnections = 0;
+  const target = {
+    id: 'boss-1',
+    type: 'page',
+    url: 'https://www.zhipin.com/web/chat/index',
+    title: 'BOSS直聘',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/boss-1'
+  };
+  const makeConnection = (tag) => {
+    let lastId = 0;
+    return {
+      async send(message) {
+        const parsed = JSON.parse(message);
+        lastId = parsed.id;
+        events.push({ tag, method: parsed.method, ignore: parsed.params?.ignore });
+        if (tag === 'guard'
+          && parsed.method === 'Input.setIgnoreInputEvents'
+          && parsed.params?.ignore === false
+          && lowerBehaviour === 'throw') {
+          throw new Error('guard_lower_socket_dead');
+        }
+      },
+      async waitForMessage() {
+        return JSON.stringify({ id: lastId, result: {} });
+      },
+      async close() {}
+    };
+  };
+  const client = new BossCdpClient({
+    endpoint: 'http://127.0.0.1:9222',
+    inputGuard: true,
+    requestImpl: async () => ({ ok: true, json: async () => [target] }),
+    connectImpl: async () => {
+      const isGuard = client._inputGuards.size === 0 && guardConnections === 0;
+      if (isGuard) {
+        guardConnections += 1;
+        return makeConnection('guard');
+      }
+      return makeConnection('cmd');
+    }
+  });
+  return { client, events, get guardConnections() { return guardConnections; } };
+}
+
+test('BossCdpClient verifyInputGuard toggles ignore true→false on a real target and closes', async () => {
+  const events = [];
+  let closed = false;
+  const client = new BossCdpClient({
+    endpoint: 'http://127.0.0.1:9222',
+    inputGuard: true,
+    requestImpl: async () => ({ ok: true, json: async () => [{
+      id: 'boss-1', type: 'page', url: 'https://www.zhipin.com/web/chat/index',
+      title: 'BOSS直聘', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/boss-1'
+    }] }),
+    connectImpl: async () => {
+      let lastId = 0;
+      return {
+        async send(message) { const p = JSON.parse(message); lastId = p.id; events.push({ method: p.method, ignore: p.params?.ignore }); },
+        async waitForMessage() { return JSON.stringify({ id: lastId, result: {} }); },
+        async close() { closed = true; }
+      };
+    }
+  });
+
+  const result = await client.verifyInputGuard({ targetId: 'boss-1' });
+  assert.equal(result.ok, true);
+  assert.equal(result.mechanism, 'cdp_session_guard');
+  assert.deepEqual(events, [
+    { method: 'Input.setIgnoreInputEvents', ignore: true },
+    { method: 'Input.setIgnoreInputEvents', ignore: false }
+  ]);
+  assert.equal(closed, true);
+});
+
+test('BossCdpClient guarded click lowers ignore only around its own dispatch and re-raises', async () => {
+  const harness = makeGuardHarness();
+  await harness.client.dispatchMouseClick({ targetId: 'boss-1', x: 100, y: 100 });
+
+  const guardEvents = harness.events.filter((e) => e.tag === 'guard');
+  // 守卫连接建立时先 raise(true),dispatch 前 lower(false),dispatch 后再 raise(true)。
+  assert.deepEqual(guardEvents.map((e) => e.ignore), [true, false, true]);
+
+  const seq = harness.events.map((e) => `${e.tag}:${e.method}${e.ignore === undefined ? '' : `(${e.ignore})`}`);
+  const lowerIdx = seq.indexOf('guard:Input.setIgnoreInputEvents(false)');
+  const raiseBackIdx = seq.lastIndexOf('guard:Input.setIgnoreInputEvents(true)');
+  const firstMouseIdx = seq.findIndex((s) => s.startsWith('cmd:Input.dispatchMouseEvent'));
+  const lastMouseIdx = seq.map((s) => s.startsWith('cmd:Input.dispatchMouseEvent')).lastIndexOf(true);
+  // 所有 mouse dispatch 都落在 lower 与 re-raise 之间。
+  assert.ok(lowerIdx < firstMouseIdx, 'lower before first dispatch');
+  assert.ok(lastMouseIdx < raiseBackIdx, 're-raise after last dispatch');
+  assert.equal(harness.guardConnections, 1);
+});
+
+test('BossCdpClient reuses one guard connection across successive guarded dispatches', async () => {
+  const harness = makeGuardHarness();
+  await harness.client.dispatchMouseClick({ targetId: 'boss-1', x: 10, y: 10 });
+  await harness.client.dispatchInsertText({ targetId: 'boss-1', text: 'hi' });
+  assert.equal(harness.guardConnections, 1);
+  // 每次 dispatch 各有一对 lower/raise;建立时的首个 raise 只发生一次。
+  const guardIgnores = harness.events.filter((e) => e.tag === 'guard').map((e) => e.ignore);
+  assert.deepEqual(guardIgnores, [true, false, true, false, true]);
+});
+
+test('BossCdpClient guarded dispatch proceeds fail-open when the guard lower fails', async () => {
+  const harness = makeGuardHarness({ lowerBehaviour: 'throw' });
+  // lower 抛错(守卫连接已死→Chrome 侧 ignore 已复位)不应阻断 dispatch。
+  await harness.client.dispatchMouseClick({ targetId: 'boss-1', x: 5, y: 5 });
+  const mouseDispatched = harness.events.some((e) => e.tag === 'cmd' && e.method === 'Input.dispatchMouseEvent');
+  assert.equal(mouseDispatched, true);
+});
+
+test('BossCdpClient does not touch input guard when inputGuard is disabled', async () => {
+  const events = [];
+  const client = new BossCdpClient({
+    endpoint: 'http://127.0.0.1:9222',
+    inputGuard: false,
+    requestImpl: async () => ({ ok: true, json: async () => [{
+      id: 'boss-1', type: 'page', url: 'https://www.zhipin.com/web/chat/index',
+      title: 'BOSS直聘', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/boss-1'
+    }] }),
+    connectImpl: async () => {
+      let lastId = 0;
+      return {
+        async send(message) { const p = JSON.parse(message); lastId = p.id; events.push(p.method); },
+        async waitForMessage() { return JSON.stringify({ id: lastId, result: {} }); },
+        async close() {}
+      };
+    }
+  });
+
+  await client.dispatchMouseClick({ targetId: 'boss-1', x: 1, y: 1 });
+  assert.equal(events.includes('Input.setIgnoreInputEvents'), false);
+});

@@ -76,6 +76,13 @@ async function setIgnoreInputEvents({ cdpClient, targetId, urlPrefix, ignore = t
   });
 }
 
+async function verifyInputGuard({ cdpClient, targetId, urlPrefix } = {}) {
+  if (typeof cdpClient?.verifyInputGuard !== 'function') {
+    throw new Error('boss_input_guard_unavailable');
+  }
+  return cdpClient.verifyInputGuard({ targetId, urlPrefix });
+}
+
 // 简历 / 电话 / 微信交换都依赖「当前打开的聊天会话页」。
 // 页面被切到职位列表 / 推荐页 / 其它 shell 时,继续点附件或换联系方式会假失败甚至点错。
 function isBossChatConversationUrl(url) {
@@ -847,6 +854,7 @@ module.exports = {
   realClickByText,
   bringToFront,
   setIgnoreInputEvents,
+  verifyInputGuard,
   isBossChatConversationUrl,
   assertBossChatConversationPage,
   dismissBlockingOverlays,

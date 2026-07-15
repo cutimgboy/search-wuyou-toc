@@ -17,21 +17,42 @@
 3. **失败补偿**
    - received 未下载 / 已交换未落库 的跨 run 持久化回访
 
+## 执行期禁手：CDP session guard(实测语义,勿再退回短连接 set-ignore)
+`Input.setIgnoreInputEvents` 是 **DevTools 会话作用域** 状态,设置它的连接一断开,Chrome
+立即复位;且 ignore=true 会同时屏蔽所有连接的 CDP 合成输入(无同连接豁免)。实机探针证实:
+- 短连接 `set(true)` 后关闭 → 状态随即复位,等于没设(旧实现的致命缺陷)。
+- 保持连接持有 ignore=true → 外部/用户输入被挡,但自动化自己的 dispatch 也被挡。
+
+因此 `BossCdpClient` 改为 **持久守卫连接 + dispatch 门控**(`inputGuard` 开关,默认开):
+- 每 target 一条持久 CDP 连接常驻 ignore=true,挡住用户输入;
+- 每次自动化输入 dispatch 串行地 `false → dispatch → true`,放行窗口毫秒级;
+- CLI 是「每命令一进程」,守卫连接生命周期 = 单条命令执行期;命令收尾统一放开(ignore=false
+  + 断连),进程崩溃则连接死亡由 Chrome 自动复位(fail-open),不滞留禁用态;
+- 守卫任一环节失败不阻断自动化(页面守卫+补偿兜底后果),但必须可见(warn)。
+
 ## 已落地
-- `BossCdpClient.setIgnoreInputEvents`
-- `boss-commands-core`: `setIgnoreInputEvents` / `isBossChatConversationUrl` / `assertBossChatConversationPage`
+- `BossCdpClient` input guard:`_withInputGate` / `verifyInputGuard` / `releaseInputGuards`;
+  `setIgnoreInputEvents` 仅保留清残留/诊断用途
+- `boss-commands-core`: `verifyInputGuard` / `isBossChatConversationUrl` / `assertBossChatConversationPage`
 - `downloadResumeAttachment` / `clickRequestResume` / `clickExchangeAction` / consent / 查看联系方式：入口和真实点击前 guard
 - target bind 成功后才申请隔离，确保新 run 已有精确 session target
-- `BossCliRunner.acquireBrowserWindowIsolation`：CDP 禁手 + 可选 native freeze；部分 acquire 失败立即回滚，release 失败向上抛出
-- Mac native no-op 不算有效隔离；CDP 与 native 至少一层必须真实成功
-- 正常 SIGTERM/SIGINT 先 abort + drain 活跃 run，让 launcher 释放禁手；启动 orphan-run 对账再按该 run 的账号/session 恢复 CDP + native 输入，失败则打开 `automation_uncertain` hard gate
-- CLI：`set-ignore-input-events --ignore true|false`
-- 测试：page-left fail-closed、点击前二次守卫、isolation rollback/release
+- `BossCliRunner.acquireBrowserWindowIsolation`：CDP 守卫**能力验证**(在真实 target 上跑一次
+  true→false 切换)+ 可选 native freeze;native 部分 acquire 失败立即回滚,native release 失败向上抛出
+- Mac native no-op 不算有效隔离；CDP 守卫与 native 至少一层必须真实成功
+- 正常 SIGTERM/SIGINT 先 abort + drain 活跃 run，让 launcher 释放禁手；启动 orphan-run 对账再按该 run 的账号/session 恢复 CDP + native 输入，恢复失败则**保留该 run 于 active 供下次重启重试**并打开 `automation_uncertain` hard gate(账号可知时)
+- native bridge 冻结失败且解冻也失败 → 错误带 `rollbackError` 经 HTTP/client 透传到 launcher 硬门禁
+- CLI：`set-ignore-input-events --ignore true|false`、`verify-input-guard`
+- 测试：page-left fail-closed、点击前二次守卫、input guard 门控/复用/fail-open、isolation rollback/release、orphan 恢复失败保留 run + 重试终结
 
 ## 验证
 ```bash
-node --test tests/boss-cli-runner.test.js tests/boss-browser-commands.test.js
+node --test tests/boss-cli-runner.test.js tests/boss-browser-commands.test.js \
+  tests/boss-cdp-client.test.js tests/toc-native-automation-bridge.test.js \
+  tests/run-orchestrator.test.js tests/toc-automation-service-sqlite.test.js \
+  tests/agent-service-sqlite.test.js
 ```
+CDP 守卫「禁用户、放行自动化」用隔离真机 Chrome 集成探针实测确认(dispatch 落地 / 守卫期外部
+点击被挡 / 释放后恢复)。
 
 
 ## 第二阶段(已落地)

@@ -585,7 +585,7 @@ test('BossCliRunner acquires native window isolation for its own account endpoin
     },
     executeCliImpl: async (argv) => {
       cliCalls.push(argv);
-      return { exitCode: 0, stdout: JSON.stringify({ ok: true, ignore: true }) };
+      return { exitCode: 0, stdout: JSON.stringify({ ok: true, mechanism: 'cdp_session_guard' }) };
     },
     nativeAutomationClient: {
       configured: true,
@@ -598,15 +598,13 @@ test('BossCliRunner acquires native window isolation for its own account endpoin
 
   const lease = await runner.acquireBrowserWindowIsolation({ runId: 42 });
   assert.equal(lease.leaseToken, 'window-1');
-  assert.equal(lease.inputIgnored, true);
+  assert.equal(lease.inputGuardVerified, true);
   assert.deepEqual(calls, [{ endpoint: 'http://127.0.0.1:9224', owner: 'run-42' }]);
-  assert.deepEqual(cliCalls[0], [
-    'set-ignore-input-events',
-    '--run-id', '42',
-    '--ignore', 'true'
-  ]);
+  // CDP 层只做能力验证,不再发无效的持久 set-ignore(true)。
+  assert.deepEqual(cliCalls[0], ['verify-input-guard', '--run-id', '42']);
 
   await lease.release();
+  // release 防御性清一次残留 ignore(best-effort)。
   assert.deepEqual(cliCalls[1], [
     'set-ignore-input-events',
     '--run-id', '42',
@@ -614,26 +612,22 @@ test('BossCliRunner acquires native window isolation for its own account endpoin
   ]);
 });
 
-test('BossCliRunner still isolates via CDP ignore-input when native bridge is unavailable', async () => {
+test('BossCliRunner isolates via verified CDP input guard when native bridge is unavailable', async () => {
   const cliCalls = [];
   const runner = new BossCliRunner({
     env: { BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9225' },
     executeCliImpl: async (argv) => {
       cliCalls.push(argv);
-      return { exitCode: 0, stdout: JSON.stringify({ ok: true, ignore: argv.includes('true') }) };
+      return { exitCode: 0, stdout: JSON.stringify({ ok: true, mechanism: 'cdp_session_guard' }) };
     },
     nativeAutomationClient: { configured: false }
   });
 
   const lease = await runner.acquireBrowserWindowIsolation({ runId: 77 });
   assert.ok(lease);
-  assert.equal(lease.inputIgnored, true);
-  assert.equal(lease.leaseToken, 'cdp-ignore-77');
-  assert.deepEqual(cliCalls[0], [
-    'set-ignore-input-events',
-    '--run-id', '77',
-    '--ignore', 'true'
-  ]);
+  assert.equal(lease.inputGuardVerified, true);
+  assert.equal(lease.leaseToken, 'cdp-guard-77');
+  assert.deepEqual(cliCalls[0], ['verify-input-guard', '--run-id', '77']);
 
   await lease.release();
   assert.deepEqual(cliCalls[1], [
@@ -643,13 +637,13 @@ test('BossCliRunner still isolates via CDP ignore-input when native bridge is un
   ]);
 });
 
-test('BossCliRunner rolls CDP ignore-input back when native isolation acquisition fails', async () => {
+test('BossCliRunner does not leave persistent CDP state to roll back when native acquisition fails', async () => {
   const cliCalls = [];
   const runner = new BossCliRunner({
     env: { BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9225' },
     executeCliImpl: async (argv) => {
       cliCalls.push(argv);
-      return { exitCode: 0, stdout: JSON.stringify({ ok: true }) };
+      return { exitCode: 0, stdout: JSON.stringify({ ok: true, mechanism: 'cdp_session_guard' }) };
     },
     nativeAutomationClient: {
       configured: true,
@@ -661,45 +655,66 @@ test('BossCliRunner rolls CDP ignore-input back when native isolation acquisitio
     () => runner.acquireBrowserWindowIsolation({ runId: 78 }),
     /native_freeze_failed/
   );
-  assert.deepEqual(cliCalls, [
-    ['set-ignore-input-events', '--run-id', '78', '--ignore', 'true'],
-    ['set-ignore-input-events', '--run-id', '78', '--ignore', 'false']
-  ]);
+  // 守卫是命令进程内自释放的,acquire 失败无需(也没有)持久 CDP 回滚命令。
+  assert.deepEqual(cliCalls, [['verify-input-guard', '--run-id', '78']]);
 });
 
-test('BossCliRunner exposes a failed acquire rollback to the run safety gate', async () => {
-  const cliCalls = [];
+test('BossCliRunner exposes a failed native-lease rollback to the run safety gate', async () => {
   const runner = new BossCliRunner({
     env: { BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9225' },
-    executeCliImpl: async (argv) => {
-      cliCalls.push(argv);
-      if (argv.includes('true')) {
-        return { exitCode: 0, stdout: JSON.stringify({ ok: true }) };
-      }
-      return { exitCode: 1, stderr: 'cdp_unignore_failed' };
-    },
+    // 守卫验证失败 → CDP 层无效;native 又是 non-Windows no-op → 整体不可用,进入回滚。
+    executeCliImpl: async () => ({ exitCode: 1, stderr: 'guard_verify_failed' }),
     nativeAutomationClient: {
       configured: true,
-      async acquireWindowIsolation() { throw new Error('native_freeze_failed'); }
+      async acquireWindowIsolation() {
+        return {
+          leaseToken: 'native-noop',
+          result: { skipped: 'non_windows_isolation_unsupported' },
+          async release() { throw new Error('native_unfreeze_failed'); }
+        };
+      }
     }
   });
 
   await assert.rejects(
     () => runner.acquireBrowserWindowIsolation({ runId: 81 }),
     (error) => {
-      assert.match(error.message, /native_freeze_failed/);
-      assert.match(error.rollbackError?.message || '', /cdp_unignore_failed/);
+      assert.match(error.message, /browser_window_isolation_unavailable/);
+      assert.match(error.rollbackError?.message || '', /native_unfreeze_failed/);
       return true;
     }
   );
-  assert.equal(cliCalls.filter((argv) => argv.includes('false')).length, 3);
 });
 
-test('BossCliRunner rejects a non-Windows native no-op when CDP isolation is unavailable', async () => {
+test('BossCliRunner surfaces a native-acquire rollbackError (bridge freeze+unfreeze both failed) to the gate', async () => {
+  const runner = new BossCliRunner({
+    env: { BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9225' },
+    executeCliImpl: async () => ({ exitCode: 0, stdout: JSON.stringify({ ok: true, mechanism: 'cdp_session_guard' }) }),
+    nativeAutomationClient: {
+      configured: true,
+      async acquireWindowIsolation() {
+        const error = new Error('window_isolation_failed');
+        error.rollbackError = new Error('unfreeze_powershell_dead');
+        throw error;
+      }
+    }
+  });
+
+  await assert.rejects(
+    () => runner.acquireBrowserWindowIsolation({ runId: 84 }),
+    (error) => {
+      assert.match(error.message, /window_isolation_failed/);
+      assert.match(error.rollbackError?.message || '', /unfreeze_powershell_dead/);
+      return true;
+    }
+  );
+});
+
+test('BossCliRunner rejects a non-Windows native no-op when CDP guard verification is unavailable', async () => {
   let nativeReleased = false;
   const runner = new BossCliRunner({
     env: { BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9225' },
-    executeCliImpl: async () => ({ exitCode: 1, stderr: 'cdp_ignore_failed' }),
+    executeCliImpl: async () => ({ exitCode: 1, stderr: 'guard_verify_failed' }),
     nativeAutomationClient: {
       configured: true,
       async acquireWindowIsolation() {
@@ -746,20 +761,38 @@ test('BossCliRunner retries native window unfreeze before releasing the lease', 
   assert.equal(nativeReleaseAttempts, 2);
 });
 
-test('BossCliRunner release rejects instead of reporting success when CDP unignore fails', async () => {
+test('BossCliRunner release rejects when native window unfreeze fails', async () => {
+  const runner = new BossCliRunner({
+    env: { BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9225' },
+    executeCliImpl: async () => ({ exitCode: 0, stdout: JSON.stringify({ ok: true, mechanism: 'cdp_session_guard' }) }),
+    nativeAutomationClient: {
+      configured: true,
+      async acquireWindowIsolation() {
+        return { leaseToken: 'window-9', release: async () => { throw new Error('native_unfreeze_failed'); } };
+      }
+    }
+  });
+
+  const lease = await runner.acquireBrowserWindowIsolation({ runId: 79 });
+  await assert.rejects(() => lease.release(), /native_unfreeze_failed/);
+});
+
+test('BossCliRunner release does not reject when only the defensive CDP clear fails', async () => {
+  // 正常路径:守卫随命令进程自释放,Chrome 已复位 ignore;release 的防御性 clear 失败
+  // 不代表浏览器仍禁用,不应把成功的 native 解冻也拖成 reject。
   let commandCount = 0;
   const runner = new BossCliRunner({
     env: {},
     executeCliImpl: async () => {
       commandCount += 1;
-      if (commandCount === 1) return { exitCode: 0, stdout: JSON.stringify({ ok: true }) };
-      return { exitCode: 1, stderr: 'cdp_unignore_failed' };
+      if (commandCount === 1) return { exitCode: 0, stdout: JSON.stringify({ ok: true, mechanism: 'cdp_session_guard' }) };
+      return { exitCode: 1, stderr: 'cdp_clear_failed' };
     },
     nativeAutomationClient: { configured: false }
   });
 
-  const lease = await runner.acquireBrowserWindowIsolation({ runId: 79 });
-  await assert.rejects(() => lease.release(), /cdp_unignore_failed/);
+  const lease = await runner.acquireBrowserWindowIsolation({ runId: 83 });
+  assert.equal(await lease.release(), true);
 });
 
 test('BossCliRunner bringToFront is a no-op under focus emulation default (never raises the window)', async () => {

@@ -341,17 +341,21 @@ class BossCliRunner {
 
   async acquireBrowserWindowIsolation({ runId }) {
     // 两层隔离:
-    // 1) 页级 CDP Input.setIgnoreInputEvents(true) —— Mac/Win 都能挡住网页内容区用户输入
-    // 2) OS 窗口冻结(Win32 EnableWindow) —— 仅 Windows native bridge 真正生效
+    // 1) 页级 CDP input guard —— 每条自动化命令进程内用持久连接挡住用户输入、仅在自身
+    //    dispatch 瞬间放行(见 BossCdpClient._withInputGate)。CLI 是「每命令一进程」,
+    //    持久连接的生命周期 = 单条命令执行期,所以 run 级不持有它;此处只做能力验证:
+    //    在真实 target 上完成一次 ignore true→false 切换,确认该 Chrome 上守卫语义成立,
+    //    从而 dispatch 期的禁手真实有效(旧实现用短连接 set(true) 一断即复位,等于没设)。
+    // 2) OS 窗口冻结(Win32 EnableWindow) —— 仅 Windows native bridge 真正生效,持续整个 run。
     // 任一后续 acquire 失败都回滚已经取得的另一层;release 失败必须向调用方抛出。
-    let inputIgnored = false;
+    let inputGuardVerified = false;
     let nativeLease = null;
     try {
       try {
-        await this.#setRunInputIgnored({ runId, ignore: true });
-        inputIgnored = true;
+        await this.#verifyRunInputGuard({ runId });
+        inputGuardVerified = true;
       } catch (error) {
-        console.warn(`[boss-cli-runner] setIgnoreInputEvents(true) failed for run ${runId}: ${error.message}`);
+        console.warn(`[boss-cli-runner] input guard verification failed for run ${runId}: ${error.message}`);
       }
 
       if (this.nativeAutomationClient?.configured) {
@@ -367,17 +371,13 @@ class BossCliRunner {
         nativeLease?.skipped
         || nativeLease?.result?.skipped
       );
-      if (!inputIgnored && !nativeEffective) {
+      if (!inputGuardVerified && !nativeEffective) {
         throw new Error('browser_window_isolation_unavailable');
       }
     } catch (error) {
+      // CDP 守卫是命令进程内自释放的,run 级没有持久 CDP 状态需要回滚;只回滚已取得的
+      // native lease。
       const rollbackErrors = [];
-      if (inputIgnored) {
-        await this.#setRunInputIgnored({ runId, ignore: false }).catch((rollbackError) => {
-          rollbackErrors.push(rollbackError);
-          console.warn(`[boss-cli-runner] input isolation rollback failed for run ${runId}: ${rollbackError.message}`);
-        });
-      }
       if (nativeLease?.release) {
         await this.#releaseNativeWindowLease(nativeLease).catch((rollbackError) => {
           rollbackErrors.push(rollbackError);
@@ -394,28 +394,18 @@ class BossCliRunner {
 
     let released = false;
     return {
-      leaseToken: nativeLease?.leaseToken || `cdp-ignore-${runId}`,
-      inputIgnored,
+      leaseToken: nativeLease?.leaseToken || `cdp-guard-${runId}`,
+      inputGuardVerified,
       release: async () => {
         if (released) return false;
-        let inputReleaseError = null;
-        let nativeReleaseError = null;
-        if (inputIgnored) {
-          try {
-            await this.#setRunInputIgnored({ runId, ignore: false });
-          } catch (error) {
-            inputReleaseError = error;
-          }
-        }
+        // 防御性清一次可能被崩溃命令进程遗留的 ignore(正常路径 Chrome 已自动复位),
+        // 失败仅告警不阻断;native lease 释放失败才必须上抛。
+        await this.#setRunInputIgnored({ runId, ignore: false }).catch((error) => {
+          console.warn(`[boss-cli-runner] defensive input clear failed for run ${runId}: ${error.message}`);
+        });
         if (nativeLease?.release) {
-          try {
-            await this.#releaseNativeWindowLease(nativeLease);
-          } catch (error) {
-            nativeReleaseError = error;
-          }
+          await this.#releaseNativeWindowLease(nativeLease);
         }
-        if (inputReleaseError) throw inputReleaseError;
-        if (nativeReleaseError) throw nativeReleaseError;
         released = true;
         return true;
       }
@@ -765,6 +755,14 @@ class BossCliRunner {
       }
     }
     throw lastError || new Error('native_window_isolation_release_failed');
+  }
+
+  async #verifyRunInputGuard({ runId }) {
+    const result = await this.#run(['verify-input-guard', '--run-id', String(runId)]);
+    if (result?.ok !== true) {
+      throw new Error('boss_input_guard_verification_rejected');
+    }
+    return result;
   }
 
   async #setRunInputIgnored({ runId, ignore, attempts = 3 }) {

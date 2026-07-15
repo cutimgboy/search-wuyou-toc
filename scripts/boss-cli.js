@@ -91,10 +91,11 @@ async function executeCli(
     dependencies = {}
   } = {}
 ) {
+  let resolvedDependencies = null;
   try {
     const options = parseArgs(argv);
     const config = loadConfig({ env, envFilePath });
-    const resolvedDependencies = createDependencies({ config, dependencies });
+    resolvedDependencies = createDependencies({ config, dependencies });
     const payload = await runCommand({
       options,
       config,
@@ -107,6 +108,10 @@ async function executeCli(
     const message = error.message || String(error);
     stderr.write(`${message}\n`);
     return { exitCode: 1, stderr: message };
+  } finally {
+    // 命令收尾统一放开输入守卫(ignore=false + 断连)。崩溃路径无需兜底:
+    // 守卫状态随连接死亡由 Chrome 自动复位(fail-open),不会滞留禁用态。
+    await resolvedDependencies?.cdpClient?.releaseInputGuards?.().catch(() => {});
   }
 }
 
@@ -164,7 +169,8 @@ function parseOptions(args, initialOptions) {
 function createDependencies({ config, dependencies }) {
   return {
     cdpClient: dependencies.cdpClient || new BossCdpClient({
-      endpoint: config.bossCdpEndpoint
+      endpoint: config.bossCdpEndpoint,
+      inputGuard: config.bossInputGuard
     }),
     sessionStore: dependencies.sessionStore || new BossSessionStore({
       sessionDir: config.bossCliSessionDir
@@ -798,6 +804,16 @@ async function runCommand({ options, config, cdpClient, sessionStore, nativeAuto
       ignore
     });
     return { ok: true, ignore: Boolean(result?.ignore ?? ignore) };
+  }
+
+  if (options.command === 'verify-input-guard') {
+    const session = await sessionStore.loadSession(options.runId);
+    const result = await browserCommands.verifyInputGuard({
+      cdpClient,
+      targetId: session.targetId,
+      urlPrefix: config.bossCdpTargetUrlPrefix
+    });
+    return { ok: result?.ok === true, mechanism: result?.mechanism || null, targetId: result?.targetId || null };
   }
 
   if (options.command === 'dismiss-overlays') {

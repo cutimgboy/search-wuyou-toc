@@ -6,13 +6,17 @@ class BossCdpClient {
     endpoint = 'http://127.0.0.1:9222',
     requestImpl = cdpFetch,
     connectImpl = cdpConnectWebSocket,
-    windowOpacityImpl = setBrowserWindowOpacityByEndpoint
+    windowOpacityImpl = setBrowserWindowOpacityByEndpoint,
+    inputGuard = false
   } = {}) {
     this.endpoint = endpoint.replace(/\/+$/, '');
     this.requestImpl = requestImpl;
     this.connectImpl = connectImpl;
     this.windowOpacityImpl = windowOpacityImpl;
     this.nextMessageId = 1;
+    this.inputGuardEnabled = Boolean(inputGuard);
+    this._inputGuards = new Map();
+    this._inputGateChain = Promise.resolve();
   }
 
   _alignWsUrl(wsUrl) {
@@ -548,8 +552,10 @@ class BossCdpClient {
     });
   }
 
-  // 执行期禁手(页级):忽略用户对该 page target 的真实输入事件,自动化 CDP 输入仍可用。
-  // 不替代 OS 窗口冻结;Mac 无 Win32 EnableWindow 时作为跨平台最小硬隔离。
+  // 注意:Input.setIgnoreInputEvents 是 DevTools 会话作用域——设置它的连接一断开,Chrome
+  // 立即复位该状态。经短连接 sendCommand 发送等于没设。此方法仅保留两个用途:
+  // 1) ignore=false 清除其他(含已死)会话可能滞留的禁用态(孤儿恢复的双保险);
+  // 2) 测试/诊断。执行期真正的禁手走下方 input guard(持久连接 + dispatch 门控)。
   async setIgnoreInputEvents({ targetId, urlPrefix, ignore = true } = {}) {
     await this.sendCommand({
       targetId,
@@ -560,13 +566,111 @@ class BossCdpClient {
     return { ok: true, ignore: Boolean(ignore) };
   }
 
+  // ---- 执行期禁手(页级 input guard) ----
+  // 实测语义(见 docs/plans/protect-browser-exchange.md):
+  // 1) ignore 状态随设置它的 DevTools 连接断开而复位 → 守卫必须是贯穿命令执行期的持久
+  //    连接;进程/连接死亡自动放开(fail-open),不会把浏览器滞留在禁用态。
+  // 2) ignore=true 同时屏蔽所有连接的 CDP 合成输入,无同连接豁免 → 自动化自身的每次输入
+  //    dispatch 必须在守卫连接上 false→dispatch→true,全程串行化,放行窗口为毫秒级。
+  _dropInputGuard(guardKey) {
+    const guard = this._inputGuards.get(guardKey);
+    this._inputGuards.delete(guardKey);
+    if (guard?.connection) {
+      guard.connection.close().catch(() => {});
+    }
+  }
+
+  async _ensureInputGuard({ targetId, urlPrefix }) {
+    const guardKey = targetId;
+    const existing = this._inputGuards.get(guardKey);
+    if (existing) {
+      return existing;
+    }
+    const target = await this.resolveBossTarget({ targetId, urlPrefix });
+    const connection = await this.connectImpl(this._alignWsUrl(target.webSocketDebuggerUrl));
+    try {
+      await this._sendRaw(connection, 'Input.setIgnoreInputEvents', { ignore: true }, 5000);
+    } catch (error) {
+      await connection.close().catch(() => {});
+      throw error;
+    }
+    const guard = { connection, targetId: target.id };
+    this._inputGuards.set(guardKey, guard);
+    return guard;
+  }
+
+  // 守卫是保护层不是功能层:任何守卫环节失败都不阻断自动化本身(页面守卫与补偿链路
+  // 负责兜底后果),但必须可见(warn)。
+  async _withInputGate({ targetId, urlPrefix }, fn) {
+    if (!this.inputGuardEnabled || !targetId) {
+      return fn();
+    }
+    const run = async () => {
+      let guard = null;
+      try {
+        guard = await this._ensureInputGuard({ targetId, urlPrefix });
+      } catch (error) {
+        console.warn(`[boss-cdp-client] input guard unavailable for ${targetId}: ${error.message}`);
+        return fn();
+      }
+      let lowered = false;
+      try {
+        await this._sendRaw(guard.connection, 'Input.setIgnoreInputEvents', { ignore: false }, 5000);
+        lowered = true;
+      } catch (error) {
+        // 守卫连接已死 → Chrome 侧 ignore 已自动复位,dispatch 不会被拦;丢弃守卫下次重建。
+        this._dropInputGuard(targetId);
+        console.warn(`[boss-cdp-client] input guard lower failed for ${targetId}: ${error.message}`);
+      }
+      try {
+        return await fn();
+      } finally {
+        if (lowered) {
+          await this._sendRaw(guard.connection, 'Input.setIgnoreInputEvents', { ignore: true }, 5000)
+            .catch((error) => {
+              this._dropInputGuard(targetId);
+              console.warn(`[boss-cdp-client] input guard re-raise failed for ${targetId}: ${error.message}`);
+            });
+        }
+      }
+    };
+    const chained = this._inputGateChain.then(run, run);
+    this._inputGateChain = chained.then(() => {}, () => {});
+    return chained;
+  }
+
+  // acquire 期的端到端能力验证:在真实 target 上建持久连接并完成一次 true→false 切换。
+  // 任何一步失败都说明该 Chrome 上守卫语义不成立(版本差异/target 失效),调用方应视为
+  // CDP 层隔离不可用。验证连接随即关闭,不遗留状态。
+  async verifyInputGuard({ targetId, urlPrefix } = {}) {
+    const target = await this.resolveBossTarget({ targetId, urlPrefix });
+    const connection = await this.connectImpl(this._alignWsUrl(target.webSocketDebuggerUrl));
+    try {
+      await this._sendRaw(connection, 'Input.setIgnoreInputEvents', { ignore: true }, 5000);
+      await this._sendRaw(connection, 'Input.setIgnoreInputEvents', { ignore: false }, 5000);
+      return { ok: true, mechanism: 'cdp_session_guard', targetId: target.id };
+    } finally {
+      await connection.close().catch(() => {});
+    }
+  }
+
+  async releaseInputGuards() {
+    const guards = [...this._inputGuards.values()];
+    this._inputGuards.clear();
+    for (const guard of guards) {
+      await this._sendRaw(guard.connection, 'Input.setIgnoreInputEvents', { ignore: false }, 3000).catch(() => {});
+      await guard.connection.close().catch(() => {});
+    }
+    return { ok: true, released: guards.length };
+  }
+
   async dispatchInsertText({ targetId, urlPrefix, text } = {}) {
-    await this.sendCommand({
+    await this._withInputGate({ targetId, urlPrefix }, () => this.sendCommand({
       targetId,
       urlPrefix,
       method: 'Input.insertText',
       params: { text }
-    });
+    }));
   }
 
   async dispatchKeyDown({ targetId, urlPrefix, key, code, keyCode, nativeVirtualKeyCode, windowsVirtualKeyCode, type = 'keyDown', text } = {}) {
@@ -580,14 +684,16 @@ class BossCdpClient {
     if (type === 'char' && text !== undefined) {
       params.text = text;
     }
-    await this.sendCommand({
+    await this._withInputGate({ targetId, urlPrefix }, () => this.sendCommand({
       targetId,
       urlPrefix,
       method: 'Input.dispatchKeyEvent',
       params
-    });
+    }));
   }
 
+  // press→dwell→release 全程一个门控窗口:按压期间守卫保持放行,不会在真人化 dwell
+  // 中途重新拉闸吞掉 mouseReleased。
   async dispatchMouseClick({ targetId, x, y, urlPrefix } = {}) {
     const normalizedX = Number(x);
     const normalizedY = Number(y);
@@ -596,50 +702,52 @@ class BossCdpClient {
       throw new Error('boss_mouse_coordinates_required');
     }
 
-    await this.sendCommand({
-      targetId,
-      urlPrefix,
-      method: 'Input.dispatchMouseEvent',
-      params: {
-        type: 'mouseMoved',
-        x: normalizedX,
-        y: normalizedY,
-        button: 'none'
-      }
-    });
+    await this._withInputGate({ targetId, urlPrefix }, async () => {
+      await this.sendCommand({
+        targetId,
+        urlPrefix,
+        method: 'Input.dispatchMouseEvent',
+        params: {
+          type: 'mouseMoved',
+          x: normalizedX,
+          y: normalizedY,
+          button: 'none'
+        }
+      });
 
-    await this.sendCommand({
-      targetId,
-      urlPrefix,
-      method: 'Input.dispatchMouseEvent',
-      params: {
-        type: 'mousePressed',
-        x: normalizedX,
-        y: normalizedY,
-        button: 'left',
-        clickCount: 1
-      }
-    });
+      await this.sendCommand({
+        targetId,
+        urlPrefix,
+        method: 'Input.dispatchMouseEvent',
+        params: {
+          type: 'mousePressed',
+          x: normalizedX,
+          y: normalizedY,
+          button: 'left',
+          clickCount: 1
+        }
+      });
 
-    // 真人点击 mousedown→mouseup 有 ~60-150ms 的按压时长，且手指会有像素级微动；
-    // CDP 三连背靠背发出会让 press→release 的 dwell≈0、落点完全重合，是单次即可
-    // 定性的合成点击指纹。补一段有界随机 dwell + release 落点 ±1px 微抖贴近真人。
-    const dwellMs = 60 + Math.floor(Math.random() * 90);
-    await new Promise((resolve) => setTimeout(resolve, dwellMs));
-    const releaseX = normalizedX + (Math.random() * 2 - 1);
-    const releaseY = normalizedY + (Math.random() * 2 - 1);
+      // 真人点击 mousedown→mouseup 有 ~60-150ms 的按压时长，且手指会有像素级微动；
+      // CDP 三连背靠背发出会让 press→release 的 dwell≈0、落点完全重合，是单次即可
+      // 定性的合成点击指纹。补一段有界随机 dwell + release 落点 ±1px 微抖贴近真人。
+      const dwellMs = 60 + Math.floor(Math.random() * 90);
+      await new Promise((resolve) => setTimeout(resolve, dwellMs));
+      const releaseX = normalizedX + (Math.random() * 2 - 1);
+      const releaseY = normalizedY + (Math.random() * 2 - 1);
 
-    await this.sendCommand({
-      targetId,
-      urlPrefix,
-      method: 'Input.dispatchMouseEvent',
-      params: {
-        type: 'mouseReleased',
-        x: releaseX,
-        y: releaseY,
-        button: 'left',
-        clickCount: 1
-      }
+      await this.sendCommand({
+        targetId,
+        urlPrefix,
+        method: 'Input.dispatchMouseEvent',
+        params: {
+          type: 'mouseReleased',
+          x: releaseX,
+          y: releaseY,
+          button: 'left',
+          clickCount: 1
+        }
+      });
     });
   }
 
@@ -649,6 +757,12 @@ class BossCdpClient {
   // 生成的是内核级 trusted wheel 事件（isTrusted=true），取代页面内 new WheelEvent
   // 合成事件（isTrusted=false）与直接写 scrollTop 这两种高判别度的机器特征。
   async dispatchMouseWheel({ targetId, urlPrefix, x, y, deltaX = 0, deltaY = 0 } = {}) {
+    await this._withInputGate({ targetId, urlPrefix }, () => this._dispatchMouseWheelUngated({
+      targetId, urlPrefix, x, y, deltaX, deltaY
+    }));
+  }
+
+  async _dispatchMouseWheelUngated({ targetId, urlPrefix, x, y, deltaX = 0, deltaY = 0 } = {}) {
     const normalizedX = Number(x);
     const normalizedY = Number(y);
     if (!Number.isFinite(normalizedX) || !Number.isFinite(normalizedY)) {
@@ -689,30 +803,34 @@ class BossCdpClient {
     const dirX = remainingX >= 0 ? 1 : -1;
     let ticks = 0;
 
-    // guard 上限防御性兜底:最坏 64 个 tick（>10k px 单段滚动也够），避免异常 delta 死循环。
-    while ((Math.abs(remainingY) > 0.5 || Math.abs(remainingX) > 0.5) && ticks < 64) {
-      ticks += 1;
+    // 整段滚动一个门控窗口(tick 间隔仅 3-16ms,逐 tick 开关闸只会放大放行窗口),
+    // 因此 tick 内部走 ungated 原语,避免嵌套门控在串行链上自锁。
+    await this._withInputGate({ targetId, urlPrefix }, async () => {
+      // guard 上限防御性兜底:最坏 64 个 tick（>10k px 单段滚动也够），避免异常 delta 死循环。
+      while ((Math.abs(remainingY) > 0.5 || Math.abs(remainingX) > 0.5) && ticks < 64) {
+        ticks += 1;
 
-      let tickY = 0;
-      if (Math.abs(remainingY) > 0.5) {
-        const chunkY = Math.min(Math.abs(remainingY), 280 + Math.random() * 220);
-        tickY = dirY * Math.round(chunkY);
-        remainingY -= tickY;
+        let tickY = 0;
+        if (Math.abs(remainingY) > 0.5) {
+          const chunkY = Math.min(Math.abs(remainingY), 280 + Math.random() * 220);
+          tickY = dirY * Math.round(chunkY);
+          remainingY -= tickY;
+        }
+
+        let tickX = 0;
+        if (Math.abs(remainingX) > 0.5) {
+          const chunkX = Math.min(Math.abs(remainingX), 120 + Math.random() * 160);
+          tickX = dirX * Math.round(chunkX);
+          remainingX -= tickX;
+        } else if (tickY !== 0) {
+          // 真人滚动鼠标会带轻微横向抖动,纯垂直滚也叠 ±2px。
+          tickX = Math.round(Math.random() * 4 - 2);
+        }
+
+        await this._dispatchMouseWheelUngated({ targetId, urlPrefix, x: baseX, y: baseY, deltaX: tickX, deltaY: tickY });
+        await new Promise((resolve) => setTimeout(resolve, 3 + Math.floor(Math.random() * 13)));
       }
-
-      let tickX = 0;
-      if (Math.abs(remainingX) > 0.5) {
-        const chunkX = Math.min(Math.abs(remainingX), 120 + Math.random() * 160);
-        tickX = dirX * Math.round(chunkX);
-        remainingX -= tickX;
-      } else if (tickY !== 0) {
-        // 真人滚动鼠标会带轻微横向抖动,纯垂直滚也叠 ±2px。
-        tickX = Math.round(Math.random() * 4 - 2);
-      }
-
-      await this.dispatchMouseWheel({ targetId, urlPrefix, x: baseX, y: baseY, deltaX: tickX, deltaY: tickY });
-      await new Promise((resolve) => setTimeout(resolve, 3 + Math.floor(Math.random() * 13)));
-    }
+    });
 
     return { ok: true, x: baseX, y: baseY, totalDeltaY: Number(totalDeltaY) || 0, ticks };
   }

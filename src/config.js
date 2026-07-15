@@ -47,6 +47,7 @@ function buildConfig(env = process.env) {
     nativeAutomationBridgeUrl: readOptionalEnv(env, 'TOC_NATIVE_AUTOMATION_BRIDGE_URL'),
     nativeAutomationBridgeToken: readOptionalEnv(env, 'TOC_NATIVE_AUTOMATION_BRIDGE_TOKEN'),
     bossCdpEndpoint: readOptionalEnv(env, 'BOSS_CDP_ENDPOINT') || 'http://127.0.0.1:9222',
+    bossInputGuard: readBooleanEnv(env, 'BOSS_INPUT_GUARD', true),
     bossCdpTargetUrlPrefix:
       readOptionalEnv(env, 'BOSS_CDP_TARGET_URL_PREFIX') || 'https://www.zhipin.com/',
     bossCliSessionDir: readOptionalEnv(env, 'BOSS_CLI_SESSION_DIR') || DEFAULT_BOSS_CLI_SESSION_DIR,
