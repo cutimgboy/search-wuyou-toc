@@ -163,6 +163,8 @@ function createNativeAutomationBridge({
 
   // 冻结失败(含部分窗口失败/中途抛错)时部分窗口可能已被 EnableWindow(false),此时尚无租约、
   // 过期定时器不会兜底,必须立即 best-effort 解冻,否则窗口会滞留禁用态直到下一次成功的租约周期。
+  // 返回 { ok } 让调用方把「解冻也失败」这一硬故障沿错误上抛,launcher 才能开安全门禁——
+  // 只 warn 会让残留禁用态无声吞掉(P1)。
   async function rollbackWindowFreeze(targetEndpoint) {
     try {
       const result = await runWindowOperation(
@@ -170,10 +172,23 @@ function createNativeAutomationBridge({
       );
       if (result?.ok === false) {
         logger.warn?.(`[toc-native] freeze rollback incomplete for ${targetEndpoint}: ${result.error || 'unknown_error'}`);
+        return { ok: false, error: result.error || 'freeze_rollback_incomplete' };
       }
+      return { ok: true };
     } catch (error) {
       logger.warn?.(`[toc-native] freeze rollback failed for ${targetEndpoint}: ${error.message}`);
+      return { ok: false, error: error.message || 'freeze_rollback_failed' };
     }
+  }
+
+  // 冻结失败后若解冻(回滚)也失败,窗口滞留禁用态:抛出的错误带上 rollbackError,经 HTTP →
+  // client → runner 透传到 launcher 的 hard gate。回滚成功则不带,launcher 正常重试即可。
+  function throwFreezeFailure(rollback, message) {
+    const error = createNativeError('window_isolation_failed', message || 'Unable to freeze browser window', 409);
+    if (rollback && rollback.ok === false) {
+      error.rollbackError = rollback.error || 'freeze_rollback_failed';
+    }
+    throw error;
   }
 
   async function acquireWindowIsolation({ endpoint, owner = '' } = {}) {
@@ -195,16 +210,21 @@ function createNativeAutomationBridge({
           () => windowIsolationImpl({ endpoint: targetEndpoint, frozen: true })
         );
       } catch (error) {
-        await rollbackWindowFreeze(targetEndpoint);
+        const rollback = await rollbackWindowFreeze(targetEndpoint);
+        if (rollback.ok === false) {
+          error.rollbackError = rollback.error;
+        }
         throw error;
       }
       if (result?.ok === false) {
-        await rollbackWindowFreeze(targetEndpoint);
-        throw createNativeError('window_isolation_failed', result.error || 'Unable to freeze browser window', 409);
+        const rollback = await rollbackWindowFreeze(targetEndpoint);
+        throwFreezeFailure(rollback, result.error || 'Unable to freeze browser window');
       }
       if (closed) {
-        await rollbackWindowFreeze(targetEndpoint);
-        throw createNativeError('native_bridge_closed', 'Native automation bridge is closed', 503);
+        const rollback = await rollbackWindowFreeze(targetEndpoint);
+        const error = createNativeError('native_bridge_closed', 'Native automation bridge is closed', 503);
+        if (rollback.ok === false) error.rollbackError = rollback.error;
+        throw error;
       }
       const lease = {
         token: randomUUID(),
@@ -390,7 +410,9 @@ async function startNativeAutomationBridgeServer(options = {}) {
     handleBridgeRequest({ req, res, bridge, token }).catch((error) => {
       writeJson(res, error.status || 500, {
         error: error.code || 'native_automation_bridge_error',
-        message: error.message
+        message: error.message,
+        // 冻结+解冻双失败时携带,供 client → runner → launcher 开安全门禁。
+        ...(error.rollbackError ? { rollbackError: String(error.rollbackError) } : {})
       });
     });
   });

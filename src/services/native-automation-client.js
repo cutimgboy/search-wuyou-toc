@@ -101,6 +101,10 @@ class NativeAutomationClient {
       const error = new Error(payload?.message || payload?.error || `native_bridge_http_${response.status}`);
       error.code = payload?.error || 'native_automation_bridge_error';
       error.status = response.status;
+      // bridge 侧「冻结失败且解冻也失败」→ 窗口滞留禁用态,透传给 runner/launcher 开硬门禁。
+      if (payload?.rollbackError) {
+        error.rollbackError = new Error(String(payload.rollbackError));
+      }
       throw error;
     }
     return payload;

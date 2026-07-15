@@ -249,6 +249,81 @@ test('native window isolation unfreezes immediately when the freeze call throws'
   await bridge.close();
 });
 
+test('native window isolation attaches rollbackError when freeze fails and unfreeze also fails', async () => {
+  // 冻结失败 + 解冻(回滚)也失败 → 窗口滞留禁用态,这是必须开硬门禁的硬故障(P1)。
+  const bridge = createNativeAutomationBridge({
+    clipboard: { writeImage() {} },
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
+    windowIsolationImpl: async ({ frozen }) => {
+      if (frozen) return { ok: false, error: 'partial_window_state_change' };
+      return { ok: false, error: 'unfreeze_powershell_dead' };
+    },
+    leaseTimeoutMs: 5_000
+  });
+
+  await assert.rejects(
+    bridge.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223', owner: 'run-1' }),
+    (error) => {
+      assert.match(error.message, /partial_window_state_change/);
+      assert.equal(error.rollbackError, 'unfreeze_powershell_dead');
+      return true;
+    }
+  );
+  await bridge.close();
+});
+
+test('native bridge propagates rollbackError over HTTP to the native client', async () => {
+  const bridge = createNativeAutomationBridge({
+    clipboard: { writeImage() {} },
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
+    windowIsolationImpl: async ({ frozen }) => {
+      if (frozen) throw new Error('freeze_crashed');
+      throw new Error('unfreeze_crashed');
+    },
+    leaseTimeoutMs: 5_000
+  });
+  const server = await startNativeAutomationBridgeServer({ bridge, token: 'native-secret' });
+
+  try {
+    const client = new NativeAutomationClient({ url: server.url, token: 'native-secret' });
+    await assert.rejects(
+      client.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223', owner: 'run-1' }),
+      (error) => {
+        assert.match(error.message, /freeze_crashed/);
+        assert.ok(error.rollbackError instanceof Error);
+        assert.match(error.rollbackError.message, /unfreeze_crashed/);
+        return true;
+      }
+    );
+  } finally {
+    await server.close();
+    await bridge.close();
+  }
+});
+
+test('native window isolation omits rollbackError when unfreeze recovers cleanly', async () => {
+  // 冻结失败但解冻成功 → 窗口是干净的,不该开硬门禁,只是本次 acquire 失败可正常重试。
+  const bridge = createNativeAutomationBridge({
+    clipboard: { writeImage() {} },
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
+    windowIsolationImpl: async ({ frozen }) => {
+      if (frozen) return { ok: false, error: 'partial_window_state_change' };
+      return { ok: true, frozen };
+    },
+    leaseTimeoutMs: 5_000
+  });
+
+  await assert.rejects(
+    bridge.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223', owner: 'run-1' }),
+    (error) => {
+      assert.match(error.message, /partial_window_state_change/);
+      assert.equal(error.rollbackError, undefined);
+      return true;
+    }
+  );
+  await bridge.close();
+});
+
 test('native window recovery unfreezes an orphaned browser but refuses an active lease', async () => {
   const calls = [];
   const bridge = createNativeAutomationBridge({
