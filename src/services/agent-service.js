@@ -1086,11 +1086,18 @@ class AgentService {
       if (!Number.isFinite(t)) return null;
       return new Date(t).toISOString().slice(0, 19).replace('T', ' ');
     })();
+    // do nothing 会让「先落了个空 value、后来补到真值」的动作永远修不好:补偿写入撞唯一键
+    // 被静默丢弃,payload.value 仍空,补偿队列每轮把它当未完成再捞出来(死循环)。
+    // 改为:仅当既有 payload.value 为空、且新 payload.value 非空时,do update 覆盖 payload
+    // (created_at 不动,保留原事件日归属)。真正的重复(既有已有值)仍走 do nothing。
     const actionResult = await this.pool.query(
       `
         insert into candidate_actions (job_candidate_id, action_type, dedupe_key, payload, created_at)
         values ($1, $2, $3, $4, coalesce($5, current_timestamp))
-        on conflict (job_candidate_id, dedupe_key) do nothing
+        on conflict (job_candidate_id, dedupe_key) do update
+          set payload = excluded.payload
+          where nullif(trim(coalesce(cast(json_extract(candidate_actions.payload, '$.value') as text), '')), '') is null
+            and nullif(trim(coalesce(cast(json_extract(excluded.payload, '$.value') as text), '')), '') is not null
         returning id
       `,
       [jobCandidate.id, actionType, dedupeKey, payload, createdAt]
@@ -1548,12 +1555,25 @@ class AgentService {
       // resume_received_at 同样在这里冻结:下载成功必然意味着已收到。绝大多数路径会先记
       // 'discovered' 再记 'downloaded',但直达 downloaded(无 discovered 前置)的写入不能
       // 让候选人漏出「收到简历」统计口径(getDailyReportStats.resumes 按 resume_received_at 归日)。
+      // 补下载历史简历时,received 早已发生:回退到最早附件 created_at(= discovered 当日),
+      // 但以本次下载时刻 $2 为上界(收到不可能晚于我们正在记录的这次下载)。这样历史补下
+      // 取到早于 $2 的 discovered 日、不跨日漂移;直达下载(无更早附件)则落到 $2。
+      // 与 home-report-service 的 RESUME_RECEIVED_AT_SQLITE_EXPR 读侧口径保持一致。
       await this.pool.query(
         `
           update job_candidates
           set lifecycle_status = 'resume_downloaded',
               resume_state = 'downloaded',
-              resume_received_at = coalesce(resume_received_at, $2),
+              resume_received_at = coalesce(
+                resume_received_at,
+                min(
+                  coalesce(
+                    (select min(att.created_at) from candidate_attachments att where att.job_candidate_id = job_candidates.id),
+                    $2
+                  ),
+                  $2
+                )
+              ),
               resume_downloaded_at = $2,
               resume_path = coalesce($3, resume_path),
               resume_request_count = max(resume_request_count, 1),
@@ -1811,8 +1831,12 @@ class AgentService {
            left join contact_recoveries cr
              on cr.job_candidate_id = mc.candidate_id
             and cr.contact_type = mc.contact_type
-          where cr.status = 'completed'
-             or cr.next_attempt_at is null
+          -- due = 从未安排过(left join 空 → next_attempt_at 为 null)或退避已到期。
+          -- 业务真源是岗位级 collected action(见 missing_contact),不是 cr.status:completed
+          -- 但真值仍缺时,candidate 必须留在队列继续补(靠 recordAction 修空 payload 收敛)。
+          -- 旧代码额外挂 cr.status='completed' 分支属冗余(completed 时 next_attempt_at 已
+          -- 置 null,已被下面 is null 覆盖),删除以免读成「完成即到期反复重试」的错误意图。
+          where cr.next_attempt_at is null
              or datetime(cr.next_attempt_at) <= datetime($2)
        )
        select jc.id as "candidateId",

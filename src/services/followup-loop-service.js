@@ -4959,7 +4959,8 @@ class FollowupLoopService {
             candidateId,
             candidateName,
             stats,
-            runner
+            runner,
+            context: 'resume_recovery'
           });
           if (recoveryWorkComplete) {
             attemptStatus = 'completed';
@@ -5220,7 +5221,8 @@ class FollowupLoopService {
           candidateId,
           candidateName,
           stats,
-          runner
+          runner,
+          context: 'contact_recovery'
         });
         threadSynced = true;
       }
@@ -5302,7 +5304,8 @@ class FollowupLoopService {
             candidateId,
             candidateName,
             stats,
-            runner
+            runner,
+            context: 'contact_recovery'
           });
         } catch (error) {
           attemptError = error?.message || String(error);
@@ -5343,7 +5346,9 @@ class FollowupLoopService {
     return terminalResult || { ok: true };
   }
 
-  async #syncRecoveryThreadBeforeLeaving({ runId, jobKey, encryptUid, candidateId, candidateName, stats, runner }) {
+  // context 区分调用来源('resume_recovery' / 'contact_recovery'):phase 与错误名按来源命名,
+  // 否则联系方式补采的离场失败会被误标成 resume_recovery,污染事件/诊断口径。
+  async #syncRecoveryThreadBeforeLeaving({ runId, jobKey, encryptUid, candidateId, candidateName, stats, runner, context = 'recovery' }) {
     if (this.activeThreadLeaveSweepSettleMs > 0) {
       await this.sleep(this.activeThreadLeaveSweepSettleMs);
     }
@@ -5352,18 +5357,18 @@ class FollowupLoopService {
       runId,
       runner,
       stats,
-      phase: 'resume_recovery_leave_thread_probe'
+      phase: `${context}_leave_thread_probe`
     });
     const currentUid = threadState?.encryptUid || threadState?.activeUid || '';
-    if (!currentUid) throw new Error('resume_recovery_leave_thread_unavailable');
-    if (encryptUid && currentUid !== encryptUid) throw new Error('resume_recovery_leave_thread_changed');
+    if (!currentUid) throw new Error(`${context}_leave_thread_unavailable`);
+    if (encryptUid && currentUid !== encryptUid) throw new Error(`${context}_leave_thread_changed`);
 
     const messageResult = await runner.readOpenThreadMessages({ runId, limit: 50 });
     await this.#throwIfAuthBlockedAfterAction({
       runId,
       runner,
       stats,
-      phase: 'resume_recovery_leave_message_read'
+      phase: `${context}_leave_message_read`
     });
     const messages = Array.isArray(messageResult?.messages) ? messageResult.messages : [];
     if (messages.length === 0) return true;

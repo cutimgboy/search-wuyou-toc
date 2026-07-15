@@ -593,6 +593,69 @@ test('AgentService listContactRecoveryCandidates 回访已交换未落库的电�
   }
 });
 
+test('AgentService recordAction 用真值修复既有空 payload 的联系方式动作(打破补采死循环)', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+  try {
+    await jobs.upsertJobsBatch({
+      jobs: [{ jobKey: 'boss:repair', bossEncryptJobId: 'enc-repair', jobName: '空值修复岗位' }]
+    });
+    const run = await agent.createRun({ runKey: 'repair:1', jobKey: 'boss:repair', mode: 'inbox_drain' });
+    await pool.query("insert into people (boss_account_id, boss_encrypt_geek_id, name) values (1, 'geek-repair', '修复候选')");
+    const jc = await pool.query(
+      `insert into job_candidates (job_id, person_id, lifecycle_status)
+       select j.id, p.id, 'responded' from jobs j, people p
+       where j.job_key = 'boss:repair' and p.boss_encrypt_geek_id = 'geek-repair' returning id`
+    );
+    const candidateId = jc.rows[0].id;
+    const dedupeKey = 'exchange_phone_collected:geek-repair';
+
+    // 第一次:采到空值(页面没返回真号),落一个 payload.value 为空的 collected action。
+    const first = await agent.recordAction({
+      runId: run.id, candidateId,
+      eventId: 'collect-empty', actionType: 'exchange_phone_collected',
+      dedupeKey, bossEncryptGeekId: 'geek-repair',
+      payload: { value: '', source: 'contact_recovery' }
+    });
+    assert.equal(first.duplicated, false, '首写非重复');
+
+    // 第二次:同 dedupeKey 补到真值。旧实现 do nothing → 空值永远修不好、每轮重入队;
+    // 现在应 do update 覆盖 payload。
+    const repair = await agent.recordAction({
+      runId: run.id, candidateId,
+      eventId: 'collect-real', actionType: 'exchange_phone_collected',
+      dedupeKey, bossEncryptGeekId: 'geek-repair',
+      payload: { value: '13800001111', source: 'contact_recovery' }
+    });
+    assert.equal(repair.duplicated, false, '修复空值应返回行(视为已写入,不再当重复吞掉)');
+
+    const stored = await pool.query(
+      "select json_extract(payload, '$.value') as value from candidate_actions where job_candidate_id = $1 and dedupe_key = $2",
+      [candidateId, dedupeKey]
+    );
+    assert.equal(stored.rows.length, 1, '仍是同一行,没有插入重复');
+    assert.equal(stored.rows[0].value, '13800001111', '空 payload 已被真值修复');
+
+    // 第三次:既有已是真值,再来一次(不同真值)不得覆盖 → 走 do nothing。
+    const dup = await agent.recordAction({
+      runId: run.id, candidateId,
+      eventId: 'collect-again', actionType: 'exchange_phone_collected',
+      dedupeKey, bossEncryptGeekId: 'geek-repair',
+      payload: { value: '13900002222', source: 'contact_recovery' }
+    });
+    assert.equal(dup.duplicated, true, '既有非空值的真重复走 do nothing');
+    const after = await pool.query(
+      "select json_extract(payload, '$.value') as value from candidate_actions where job_candidate_id = $1 and dedupe_key = $2",
+      [candidateId, dedupeKey]
+    );
+    assert.equal(after.rows[0].value, '13800001111', '既有真值不被后续覆盖');
+  } finally {
+    await pool.end();
+  }
+});
+
 test('AgentService recordAttachment(downloaded) 直达路径也冻结 resume_received_at', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
@@ -638,6 +701,51 @@ test('AgentService recordAttachment(downloaded) 直达路径也冻结 resume_rec
     const after = await pool.query('select resume_state, resume_received_at from job_candidates');
     assert.equal(after.rows[0].resume_state, 'downloaded', 'discovered 乱序到达不得降级状态');
     assert.equal(after.rows[0].resume_received_at, downloadedAt, 'received_at 首写冻结');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('AgentService 补下载历史简历时 received_at 回退到最早附件日,不跨日漂移到下载日', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+  try {
+    await jobs.upsertJobsBatch({
+      jobs: [{ jobKey: 'boss:backfill', bossEncryptJobId: 'enc-backfill', jobName: '补下载岗位' }]
+    });
+    const run = await agent.createRun({ runKey: 'backfill:dl', jobKey: 'boss:backfill', mode: 'inbox_drain' });
+    await pool.query("insert into people (boss_account_id, boss_encrypt_geek_id, name) values (1, 'geek-backfill', '历史候选')");
+    const candidate = await pool.query(
+      `insert into job_candidates (job_id, person_id, lifecycle_status, resume_state, resume_received_at)
+       select j.id, p.id, 'resume_received', 'received', null from jobs j, people p
+       where j.job_key = 'boss:backfill' and p.boss_encrypt_geek_id = 'geek-backfill'
+       returning id`
+    );
+    // 历史 discovered 附件:收到于 07-10(created_at 显式置早)。
+    await pool.query(
+      "insert into candidate_attachments (job_candidate_id, file_name, status, created_at) values ($1, '历史.pdf', 'discovered', '2026-07-10T03:00:00.000Z')",
+      [candidate.rows[0].id]
+    );
+
+    // 五天后(07-15)才补下载。received_at 必须仍归到 07-10,而非搬到 07-15。
+    await agent.recordAttachment({
+      runId: run.id,
+      candidateId: candidate.rows[0].id,
+      eventId: 'backfill-dl-1',
+      occurredAt: '2026-07-15T09:00:00.000Z',
+      jobKey: 'boss:backfill',
+      bossEncryptGeekId: 'geek-backfill',
+      bossAttachmentId: 'att-backfill',
+      fileName: '历史.pdf',
+      status: 'downloaded'
+    });
+
+    const jc = await pool.query('select resume_state, resume_received_at, resume_downloaded_at from job_candidates where id = $1', [candidate.rows[0].id]);
+    assert.equal(jc.rows[0].resume_state, 'downloaded');
+    assert.equal(jc.rows[0].resume_received_at, '2026-07-10T03:00:00.000Z', 'received 归到最早附件日,不跨日漂移');
+    assert.equal(jc.rows[0].resume_downloaded_at, '2026-07-15T09:00:00.000Z', 'downloaded 仍记补下载当日');
   } finally {
     await pool.end();
   }
