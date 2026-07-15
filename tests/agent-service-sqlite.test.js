@@ -333,6 +333,25 @@ test('AgentService resume recovery uses durable fair backoff without an age cuto
     assert.equal(initial[0].pendingAttachments[0].id, first.attachmentId);
     assert.equal(initial[0].pendingAttachments[0].fileName, 'old-a.pdf');
 
+    const loadedOnly = await agent.listResumeRecoveryCandidates({
+      runId: run.id,
+      limit: 2,
+      now,
+      loadedEncryptUids: ['new-c']
+    });
+    assert.deepEqual(
+      loadedOnly.map((row) => row.encryptUid),
+      ['new-c'],
+      'BOSS 当前未加载的历史会话不能挡住可定位候选人'
+    );
+    const noneLoaded = await agent.listResumeRecoveryCandidates({
+      runId: run.id,
+      limit: 2,
+      now,
+      loadedEncryptUids: []
+    });
+    assert.deepEqual(noneLoaded, [], 'BOSS 全部会话当前没有待补 UID 时不应发起盲点行');
+
     await agent.beginResumeRecoveryAttempt({ runId: run.id, candidateId: first.candidateId, occurredAt: now.toISOString() });
     await agent.beginResumeRecoveryAttempt({ runId: run.id, candidateId: second.candidateId, occurredAt: now.toISOString() });
 

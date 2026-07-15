@@ -23,6 +23,20 @@ function createFollowupLoopService(options) {
   return new FollowupLoopService({ sleep: immediateSleep, ...options });
 }
 
+function exposeLoadedChatThreads(bossCliRunner, encryptUids) {
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return {
+      ok: true,
+      threads: encryptUids.map((encryptUid, index) => ({
+        index,
+        encryptUid,
+        unreadCount: 0
+      }))
+    };
+  };
+}
+
 test('buildHumanizedInteractionDelay keeps zero-delay tests fast and adds non-uniform pauses in production ranges', () => {
   assert.equal(buildHumanizedInteractionDelay({ min: 0, max: 0, random: () => 0.5 }), 0);
 
@@ -304,13 +318,14 @@ function createMockAgentService() {
   const sightings = [];
   const recoveryAttempts = [];
   const recoveryFinishes = [];
+  const recoveryListCalls = [];
   const contactRecoveryAttempts = [];
   const contactRecoveryFinishes = [];
 
   const guardUnsuitableCalls = [];
   return {
     events, messages, actions, attachments, completions, failures, contactUpdates, sightings,
-    recoveryAttempts, recoveryFinishes, contactRecoveryAttempts, contactRecoveryFinishes,
+    recoveryAttempts, recoveryFinishes, recoveryListCalls, contactRecoveryAttempts, contactRecoveryFinishes,
     resumeRecoveryCandidates: [],
     contactRecoveryCandidates: [],
     guardUnsuitableCalls,
@@ -370,8 +385,15 @@ function createMockAgentService() {
       attachments.push(payload);
       return { ok: true, attachmentId: payload.attachmentId || attachments.length };
     },
-    async listResumeRecoveryCandidates() {
-      return this.resumeRecoveryCandidates;
+    async listResumeRecoveryCandidates(options = {}) {
+      recoveryListCalls.push(options);
+      const loadedEncryptUids = Array.isArray(options.loadedEncryptUids)
+        ? new Set(options.loadedEncryptUids)
+        : null;
+      const candidates = loadedEncryptUids
+        ? this.resumeRecoveryCandidates.filter((candidate) => loadedEncryptUids.has(candidate.encryptUid))
+        : this.resumeRecoveryCandidates;
+      return options.limit == null ? candidates : candidates.slice(0, options.limit);
     },
     async beginResumeRecoveryAttempt(payload) {
       recoveryAttempts.push(payload);
@@ -7239,6 +7261,255 @@ test('inbox_drain contact recovery stays in backoff when the job-scoped contact 
   assert.match(agentService.contactRecoveryFinishes[0].error, /contact_phone_action_persist_failed/);
 });
 
+test('resume recovery treats the production empty-dataSources signal as no loaded candidate', async () => {
+  const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    throw new Error('boss_chat_datasources_empty');
+  };
+  const agentService = createMockAgentService();
+  agentService.resumeRecoveryCandidates = [{
+    candidateId: 497,
+    encryptUid: 'historical-empty-list-geek',
+    name: '历史空列表候选人',
+    jobKey: 'boss:sales',
+    pendingAttachments: [{ id: 896, fileName: '历史简历.pdf', bossAttachmentId: null }]
+  }];
+  const service = createFollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 3096,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.errors, 0, 'BOSS 全部会话稳定为空时不应把历史待补记成运行错误');
+  assert.equal(agentService.recoveryAttempts.length, 0);
+  assert.equal(agentService.events.some((event) => /could not inspect loaded chats/.test(event.message || '')), false);
+});
+
+test('resume recovery skips a candidate that leaves dataSources before its attempt starts', async () => {
+  const uid = 'resume-stale-loaded-geek';
+  const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
+  exposeLoadedChatThreads(bossCliRunner, [uid]);
+  bossCliRunner.scrollChatListToUid = async (opts) => {
+    bossCliRunner.calls.push({ command: 'scrollChatListToUid', ...opts });
+    throw new Error('boss_chat_uid_not_in_datasources');
+  };
+  const agentService = createMockAgentService();
+  agentService.resumeRecoveryCandidates = [{
+    candidateId: 498,
+    encryptUid: uid,
+    name: '快照失效候选人',
+    jobKey: 'boss:sales',
+    pendingAttachments: [{ id: 897, fileName: '简历.pdf', bossAttachmentId: null }]
+  }];
+  const service = createFollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 3097,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.errors, 0);
+  assert.equal(agentService.recoveryAttempts.length, 0, 'UID 已移出 dataSources 时不能消耗退避次数');
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'openChatThread'), false);
+});
+
+test('resume recovery only attempts candidates loaded in the BOSS all-chat data source', async () => {
+  const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
+  exposeLoadedChatThreads(bossCliRunner, ['loaded-other-geek']);
+  const agentService = createMockAgentService();
+  agentService.resumeRecoveryCandidates = [{
+    candidateId: 500,
+    encryptUid: 'historical-unloaded-geek',
+    name: '历史不可定位候选人',
+    jobKey: 'boss:sales',
+    pendingAttachments: [{ id: 899, fileName: '历史简历.pdf', bossAttachmentId: null }]
+  }];
+  const service = createFollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 3098,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.errors, 0, '未加载的历史会话应静默保留待办,不能污染运行错误数');
+  assert.equal(agentService.recoveryAttempts.length, 0, '不可定位会话不能消耗一次持久化重试');
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'openChatThread'), false);
+  assert.ok(agentService.recoveryListCalls.some((call) => (
+    Array.isArray(call.loadedEncryptUids)
+      && call.loadedEncryptUids.includes('loaded-other-geek')
+  )), '切到全部会话后必须用实际已加载 UID 过滤补采队列');
+});
+
+test('resume recovery opening failure records one warning and skips leave sync for a thread that never opened', async () => {
+  const uid = 'resume-open-missing-geek';
+  const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
+  exposeLoadedChatThreads(bossCliRunner, [uid]);
+  bossCliRunner.openChatThread = async (opts) => {
+    bossCliRunner.calls.push({ command: 'openChatThread', ...opts });
+    throw new Error('boss_chat_thread_not_found');
+  };
+  const agentService = createMockAgentService();
+  agentService.resumeRecoveryCandidates = [{
+    candidateId: 499,
+    encryptUid: uid,
+    name: '打开失败候选人',
+    jobKey: 'boss:sales',
+    pendingAttachments: [{ id: 898, fileName: '简历.pdf', bossAttachmentId: null }]
+  }];
+  const service = createFollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 3099,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.errors, 1, '一次打开失败只能产生一个错误');
+  assert.equal(agentService.recoveryAttempts.length, 1);
+  assert.equal(agentService.recoveryFinishes.length, 1);
+  assert.equal(agentService.recoveryFinishes[0].status, 'backoff');
+  assert.equal(agentService.recoveryFinishes[0].error, 'boss_chat_thread_not_found', '必须保留首个真实错误');
+  assert.equal(
+    agentService.events.filter((event) => /resume recovery .*failed/.test(event.message || '')).length,
+    1,
+    '未打开会话不能再产生离场同步告警'
+  );
+  assert.equal(
+    bossCliRunner.calls.some((call) => call.command === 'readOpenThreadMessages'),
+    false,
+    '未打开会话不能读取或误同步当前右侧其它候选人的消息'
+  );
+});
+
+test('resume recovery syncs an exact active thread when open reports not_found after a click', async () => {
+  const uid = 'resume-not-found-after-click-geek';
+  const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
+  exposeLoadedChatThreads(bossCliRunner, [uid]);
+  bossCliRunner.openChatThread = async (opts) => {
+    bossCliRunner.calls.push({ command: 'openChatThread', ...opts });
+    throw new Error('boss_chat_thread_not_found');
+  };
+  bossCliRunner.inspectChatThreadState = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectChatThreadState', ...opts });
+    return { ok: true, threadOpen: true, activeUid: uid, encryptUid: uid };
+  };
+  bossCliRunner.readOpenThreadMessages = async (opts) => {
+    bossCliRunner.calls.push({ command: 'readOpenThreadMessages', ...opts });
+    return { ok: true, messages: [{ from: '候选人', text: '点击后自动已读的新消息', type: 'text' }] };
+  };
+  const agentService = createMockAgentService();
+  agentService.resumeRecoveryCandidates = [{
+    candidateId: 496,
+    encryptUid: uid,
+    name: '点击后报错候选人',
+    jobKey: 'boss:sales',
+    pendingAttachments: [{ id: 895, fileName: '简历.pdf', bossAttachmentId: null }]
+  }];
+  const service = createFollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 3095,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(agentService.messages.length, 1, '精确 UID 已打开时必须同步可能被自动已读的消息');
+  assert.equal(agentService.messages[0].contentText, '点击后自动已读的新消息');
+  assert.equal(agentService.recoveryFinishes[0].error, 'boss_chat_thread_not_found', '下载未完成时仍保留打开错误退避');
+});
+
+test('contact recovery preserves not_found when the candidate thread never opened', async () => {
+  const uid = 'contact-open-missing-geek';
+  const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
+  bossCliRunner.inspectFullChatDataSources = async () => ({ ok: true, threads: [] });
+  bossCliRunner.openChatThread = async (opts) => {
+    bossCliRunner.calls.push({ command: 'openChatThread', ...opts });
+    throw new Error('boss_chat_thread_not_found');
+  };
+  const agentService = createMockAgentService();
+  agentService.contactRecoveryCandidates = [{
+    candidateId: 605,
+    encryptUid: uid,
+    name: '联系方式打开失败候选人',
+    jobKey: 'boss:sales',
+    needPhone: true,
+    needWechat: false,
+    storedPhone: '',
+    storedWechat: ''
+  }];
+  const service = createFollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 3204,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.errors, 1);
+  assert.equal(agentService.contactRecoveryFinishes.length, 1);
+  assert.equal(agentService.contactRecoveryFinishes[0].error, 'boss_chat_thread_not_found');
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'readOpenThreadMessages'), false);
+});
+
 test('inbox_drain safely recovers a received resume and syncs messages before leaving the chat', async () => {
   const uid = 'resume-recovery-geek';
   const bossCliRunner = createMockBossCliRunner({
@@ -7253,10 +7524,7 @@ test('inbox_drain safely recovers a received resume and syncs messages before le
       3100: { ok: true, fileName: '张小军简历.pdf', sha256: 'sha-recovered', storedPath: '/tmp/张小军简历.pdf' }
     }
   });
-  bossCliRunner.inspectFullChatDataSources = async (opts) => {
-    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
-    return { ok: true, threads: [] };
-  };
+  exposeLoadedChatThreads(bossCliRunner, [uid]);
   const agentService = createMockAgentService();
   agentService.resumeRecoveryCandidates = [{
     candidateId: 501,
@@ -7307,10 +7575,7 @@ test('resume recovery resumes as sync-only when the process crashed after markin
       [uid]: { ok: true, messages: [{ from: '候选人', text: '下载后到达的消息', type: 'text' }] }
     }
   });
-  bossCliRunner.inspectFullChatDataSources = async (opts) => {
-    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
-    return { ok: true, threads: [] };
-  };
+  exposeLoadedChatThreads(bossCliRunner, [uid]);
   const agentService = createMockAgentService();
   agentService.resumeRecoveryCandidates = [{
     candidateId: 503,
@@ -7357,10 +7622,7 @@ test('resume recovery stores conflicting attachment identities by content hash w
       3103: { ok: true, fileName: '同名简历.pdf', sha256: 'sha-conflict' }
     }
   });
-  bossCliRunner.inspectFullChatDataSources = async (opts) => {
-    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
-    return { ok: true, threads: [] };
-  };
+  exposeLoadedChatThreads(bossCliRunner, [uid]);
   const agentService = createMockAgentService();
   agentService.resumeRecoveryCandidates = [{
     candidateId: 504,
@@ -7403,10 +7665,7 @@ test('resume recovery keeps durable backoff when final message persistence fails
       [uid]: { ok: true, messages: [{ from: '候选人', text: '必须落库的消息', type: 'text' }] }
     }
   });
-  bossCliRunner.inspectFullChatDataSources = async (opts) => {
-    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
-    return { ok: true, threads: [] };
-  };
+  exposeLoadedChatThreads(bossCliRunner, [uid]);
   const agentService = createMockAgentService();
   agentService.resumeRecoveryCandidates = [{
     candidateId: 506,
@@ -7441,10 +7700,7 @@ test('resume recovery keeps durable backoff when final message persistence fails
 test('resume recovery hard-stops when auth fails during the final message sweep', async () => {
   const uid = 'resume-sync-auth-geek';
   const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
-  bossCliRunner.inspectFullChatDataSources = async (opts) => {
-    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
-    return { ok: true, threads: [] };
-  };
+  exposeLoadedChatThreads(bossCliRunner, [uid]);
   let authBlocked = false;
   bossCliRunner.readOpenThreadMessages = async (opts) => {
     bossCliRunner.calls.push({ command: 'readOpenThreadMessages', ...opts });
@@ -7491,10 +7747,7 @@ test('resume recovery hard-stops when auth fails during the final message sweep'
 test('resume recovery treats auth and risk blocks as terminal instead of completing the drain', async () => {
   const uid = 'resume-auth-geek';
   const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
-  bossCliRunner.inspectFullChatDataSources = async (opts) => {
-    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
-    return { ok: true, threads: [] };
-  };
+  exposeLoadedChatThreads(bossCliRunner, [uid]);
   let authBlocked = false;
   bossCliRunner.inspectAttachmentState = async (opts) => {
     bossCliRunner.calls.push({ command: 'inspectAttachmentState', ...opts });

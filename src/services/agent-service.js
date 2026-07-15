@@ -1648,8 +1648,10 @@ class AgentService {
     limit = 2,
     // windowDays 保留形参兼容旧调用;真正限流改由 resume_download_recoveries 退避表承担,
     // 不再按年龄硬砍,避免「历史收到未下载」永久失去补下机会。
+    // loadedEncryptUids 在 limit 前按 BOSS「全部会话」已加载 UID 过滤,避免历史队首挡住可定位项。
     windowDays = 3,
-    now = new Date()
+    now = new Date(),
+    loadedEncryptUids = null
   } = {}) {
     const bossAccountId = await this.#resolveBossAccountIdFromRun(runId);
     const max = Math.max(1, Math.min(20, Math.floor(Number(limit) || 2)));
@@ -1657,6 +1659,11 @@ class AgentService {
     const nowDate = now instanceof Date ? now : new Date(now);
     if (Number.isNaN(nowDate.getTime())) throw new Error('resume_recovery_now_invalid');
     const nowIso = nowDate.toISOString();
+    const loadedUids = Array.isArray(loadedEncryptUids)
+      ? [...new Set(loadedEncryptUids.map((uid) => String(uid || '').trim()).filter(Boolean))]
+      : null;
+    if (loadedUids && loadedUids.length === 0) return [];
+    const loadedUidsJson = loadedUids ? JSON.stringify(loadedUids) : null;
     const result = await this.pool.query(
       `select jc.id as "candidateId",
               p.boss_encrypt_geek_id as "encryptUid",
@@ -1702,10 +1709,18 @@ class AgentService {
           )
           and coalesce(rr.status, 'backoff') <> 'completed'
           and (rr.next_attempt_at is null or datetime(rr.next_attempt_at) <= datetime($2))
+          and (
+            $4 is null
+            or exists (
+              select 1
+                from json_each($4) loaded_uid
+               where cast(loaded_uid.value as text) = p.boss_encrypt_geek_id
+            )
+          )
         order by coalesce(rr.next_attempt_at, jc.resume_received_at, jc.created_at) asc,
                  jc.id asc
         limit $3`,
-      [bossAccountId, nowIso, max]
+      [bossAccountId, nowIso, max, loadedUidsJson]
     );
     const rows = result.rows || [];
     if (rows.length === 0) return [];

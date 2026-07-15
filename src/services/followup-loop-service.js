@@ -4688,12 +4688,9 @@ class FollowupLoopService {
 
   async #runResumeRecoveryPhase({ runId, runner, stats, signal }) {
     if (typeof this.agentService.listResumeRecoveryCandidates !== 'function') return { ok: true };
-    let pending;
+    let dueProbe;
     try {
-      pending = await this.agentService.listResumeRecoveryCandidates({
-        runId,
-        limit: RESUME_RECOVERY_MAX_PER_RUN
-      });
+      dueProbe = await this.agentService.listResumeRecoveryCandidates({ runId, limit: 1 });
     } catch (error) {
       stats.errors += 1;
       await this.#recordEvent(runId, {
@@ -4705,7 +4702,7 @@ class FollowupLoopService {
       });
       return { ok: true };
     }
-    if (!Array.isArray(pending) || pending.length === 0) return { ok: true };
+    if (!Array.isArray(dueProbe) || dueProbe.length === 0) return { ok: true };
 
     const overlayGuard = await this.#guardBlockingOverlays({
       runId,
@@ -4738,6 +4735,62 @@ class FollowupLoopService {
       });
       return { ok: true };
     }
+
+    let loadedEncryptUids;
+    try {
+      if (typeof runner.inspectFullChatDataSources !== 'function') {
+        throw new Error('boss_chat_datasources_unavailable');
+      }
+      const dataSources = await runner.inspectFullChatDataSources({ runId });
+      if (!dataSources?.ok || !Array.isArray(dataSources.threads)) {
+        throw new Error(dataSources?.reason || 'boss_chat_datasources_unavailable');
+      }
+      loadedEncryptUids = [...new Set(
+        dataSources.threads.map((thread) => String(thread?.encryptUid || '').trim()).filter(Boolean)
+      )];
+    } catch (error) {
+      const authBlocked = await this.#stopIfAuthBlocked({
+        runId,
+        runner,
+        stats,
+        phase: 'resume_recovery_datasources_failed',
+        error
+      });
+      if (authBlocked) return authBlocked;
+      if (String(error?.message || error) === 'boss_chat_datasources_empty') {
+        return { ok: true };
+      }
+      stats.errors += 1;
+      await this.#recordEvent(runId, {
+        eventId: `resume-recovery-datasources-error:${runId}`,
+        eventType: 'followup_loop_warning',
+        stage: 'followup_loop',
+        message: `resume recovery could not inspect loaded chats: ${error.message}`,
+        payload: { error: error.message }
+      });
+      return { ok: true };
+    }
+    if (loadedEncryptUids.length === 0) return { ok: true };
+
+    let pending;
+    try {
+      pending = await this.agentService.listResumeRecoveryCandidates({
+        runId,
+        limit: RESUME_RECOVERY_MAX_PER_RUN,
+        loadedEncryptUids
+      });
+    } catch (error) {
+      stats.errors += 1;
+      await this.#recordEvent(runId, {
+        eventId: `resume-recovery-list-error:${runId}`,
+        eventType: 'followup_loop_warning',
+        stage: 'followup_loop',
+        message: `resume recovery list failed: ${error.message}`,
+        payload: { error: error.message }
+      });
+      return { ok: true };
+    }
+    if (!Array.isArray(pending) || pending.length === 0) return { ok: true };
 
     for (const item of pending) {
       if (signal?.aborted) break;
@@ -4785,6 +4838,29 @@ class FollowupLoopService {
     let recoveryWorkComplete = Boolean(Number(item?.downloadedAlready));
 
     try {
+      if (typeof runner.scrollChatListToUid === 'function') {
+        try {
+          await runner.scrollChatListToUid({ runId, encryptUid });
+          await this.#sleepHumanizedAction({ minMs: 350, maxMs: 900 });
+        } catch (error) {
+          if (String(error?.message || error) === 'boss_chat_uid_not_in_datasources') {
+            try {
+              await this.#assertRecoveryThreadActive({
+                runId,
+                runner,
+                expectedUid: encryptUid,
+                purpose: 'resume_recovery_scroll_race_probe'
+              });
+              threadMayBeOpen = true;
+            } catch (_) {
+              // dataSources 快照已失效且右侧也不是目标候选人:静默保留待办,不消耗退避次数。
+              return { ok: true };
+            }
+          }
+          // 其它滚动失败时行仍可能已在可视区,openChatThread 会继续校验精确 UID。
+        }
+      }
+
       await this.agentService.beginResumeRecoveryAttempt({
         runId,
         candidateId,
@@ -4792,15 +4868,26 @@ class FollowupLoopService {
       });
       attemptStarted = true;
 
-      if (typeof runner.scrollChatListToUid === 'function') {
+      if (!threadMayBeOpen) {
         try {
-          await runner.scrollChatListToUid({ runId, encryptUid });
-        } catch (_) {
-          // 行可能已经在可视区,openChatThread 仍会校验目标 UID。
+          await runner.openChatThread({ runId, uid: encryptUid });
+          threadMayBeOpen = true;
+        } catch (error) {
+          // not_found 也可能是第一次已点击、第二次重定位时列表重排导致;所有错误都重验精确 UID。
+          try {
+            await this.#assertRecoveryThreadActive({
+              runId,
+              runner,
+              expectedUid: encryptUid,
+              purpose: 'resume_recovery_open_failure_probe'
+            });
+            threadMayBeOpen = true;
+          } catch (_) {
+            // 未验证为目标候选人时 fail-closed,不读取当前右侧会话。
+          }
+          throw error;
         }
       }
-      threadMayBeOpen = true;
-      await runner.openChatThread({ runId, uid: encryptUid });
       await this.#throwIfAuthBlockedAfterAction({
         runId,
         runner,
@@ -5175,8 +5262,24 @@ class FollowupLoopService {
             await runner.scrollChatListToUid({ runId, encryptUid });
           } catch (_) { /* openChatThread still validates */ }
         }
-        threadMayBeOpen = true;
-        await runner.openChatThread({ runId, uid: encryptUid });
+        try {
+          await runner.openChatThread({ runId, uid: encryptUid });
+          threadMayBeOpen = true;
+        } catch (error) {
+          // 与简历补采一致:命令报错也可能发生在点击后,仅精确 UID 仍活跃时执行离场同步。
+          try {
+            await this.#assertRecoveryThreadActive({
+              runId,
+              runner,
+              expectedUid: encryptUid,
+              purpose: 'contact_recovery_open_failure_probe'
+            });
+            threadMayBeOpen = true;
+          } catch (_) {
+            // 未验证为目标候选人时 fail-closed,不读取当前右侧会话。
+          }
+          throw error;
+        }
         await this.#throwIfAuthBlockedAfterAction({
           runId,
           runner,
