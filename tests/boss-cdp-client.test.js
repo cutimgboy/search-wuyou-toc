@@ -802,6 +802,58 @@ test('BossCdpClient guarded dispatch proceeds fail-open when the guard lower fai
   assert.equal(mouseDispatched, true);
 });
 
+test('BossCdpClient shares one guard connection across concurrent acquisitions of the same target', async () => {
+  let connections = 0;
+  let closedConnections = 0;
+  const client = new BossCdpClient({
+    endpoint: 'http://127.0.0.1:9222',
+    inputGuard: true,
+    requestImpl: async () => ({ ok: true, json: async () => [{
+      id: 'boss-1', type: 'page', url: 'https://www.zhipin.com/web/chat/index',
+      title: 'BOSS直聘', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/boss-1'
+    }] }),
+    connectImpl: async () => {
+      connections += 1;
+      let lastId = 0;
+      return {
+        async send(message) { lastId = JSON.parse(message).id; },
+        async waitForMessage() { return JSON.stringify({ id: lastId, result: {} }); },
+        async close() { closedConnections += 1; }
+      };
+    }
+  });
+
+  const [a, b] = await Promise.all([
+    client.acquireInputGuard({ targetId: 'boss-1' }),
+    client.acquireInputGuard({ targetId: 'boss-1' })
+  ]);
+  assert.equal(a.ok, true);
+  assert.equal(b.ok, true);
+  // 并发 acquire 各建一条连接时,后写者覆盖前者,被覆盖的连接 release 永远找不到,
+  // 浏览器会长期滞留禁手态。必须共用同一条守卫连接。
+  assert.equal(connections, 1, 'concurrent acquires must share one guard connection');
+  assert.equal(client._inputGuards.size, 1);
+
+  const releaseResult = await client.releaseInputGuards();
+  assert.equal(releaseResult.released, 1);
+  assert.equal(closedConnections, 1, 'no orphaned guard connection may survive release');
+  assert.equal(client._inputGuards.size, 0);
+});
+
+test('BossCdpClient records guard drops and drains them for run-event visibility', async () => {
+  const harness = makeGuardHarness({ lowerBehaviour: 'throw' });
+  await harness.client.acquireInputGuard({ targetId: 'boss-1' });
+  await harness.client.dispatchMouseClick({ targetId: 'boss-1', x: 5, y: 5 });
+
+  const drops = harness.client.drainInputGuardDrops();
+  assert.equal(drops.length, 1);
+  assert.equal(drops[0].targetId, 'boss-1');
+  assert.equal(drops[0].phase, 'lower');
+  assert.equal(drops[0].error, 'guard_lower_socket_dead');
+  assert.ok(drops[0].droppedAt);
+  assert.deepEqual(harness.client.drainInputGuardDrops(), [], 'drain must clear the buffer');
+});
+
 test('BossCdpClient keeps an uncertain guard retryable when reset and connection close both fail', async () => {
   const client = new BossCdpClient({ inputGuard: true });
   client._inputGuards.set('boss-1', {

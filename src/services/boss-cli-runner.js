@@ -799,6 +799,12 @@ class BossCliRunner {
     return result;
   }
 
+  // 执行期掉守卫(连接死亡/re-raise 失败)只在共享 CdpClient 里留了记录,这里透出
+  // 给 service 层写 run 事件;取走即清空。
+  drainInputGuardDrops() {
+    return this.cliDependencies?.cdpClient?.drainInputGuardDrops?.() || [];
+  }
+
   async #releaseRunInputGuards({ runId }) {
     const result = await this.#run(['release-input-guards', '--run-id', String(runId)]);
     if (result?.ok !== true) throw new Error('boss_input_guard_release_rejected');

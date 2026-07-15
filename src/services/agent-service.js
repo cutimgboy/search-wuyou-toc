@@ -47,15 +47,24 @@ class AgentService {
 
   async _withBrowserWindowIsolation({ runner, runId, action }) {
     let lease = null;
+    let leaseAcquisition = null;
     const onTargetBound = async () => {
-      if (!lease && runner?.acquireBrowserWindowIsolation) {
-        lease = await runner.acquireBrowserWindowIsolation({ runId });
+      if (!runner?.acquireBrowserWindowIsolation) return;
+      // 并发触发时共用同一次 acquire,否则两边都越过 !lease 检查各自拿 lease,先到的
+      // 被覆盖后永远不会 release。失败后清空以保留原有的下次重试语义。
+      if (!leaseAcquisition) {
+        leaseAcquisition = (async () => {
+          lease = await runner.acquireBrowserWindowIsolation({ runId });
+          return lease;
+        })();
+        leaseAcquisition.catch(() => { leaseAcquisition = null; });
       }
+      await leaseAcquisition;
     };
     try {
       return await action({ onTargetBound });
     } finally {
-      await this._releaseBrowserResources({ windowIsolationLease: lease, runId });
+      await this._releaseBrowserResources({ windowIsolationLease: lease, runId, runner });
     }
   }
 
@@ -71,7 +80,7 @@ class AgentService {
     return activeRunner.recoverBrowserWindowInteraction({ runId });
   }
 
-  async _releaseBrowserResources({ windowIsolationLease, instanceId = null, runId }) {
+  async _releaseBrowserResources({ windowIsolationLease, instanceId = null, runId, runner = null }) {
     let isolationReleaseError = null;
     if (windowIsolationLease?.release) {
       try {
@@ -81,10 +90,36 @@ class AgentService {
         console.warn(`[agent-service] browser window unfreeze failed for run ${runId}: ${error.message}`);
       }
     }
+    await this.#recordInputGuardDrops({ runner, runId });
     if (instanceId && this.browserInstanceManager) {
       await this.browserInstanceManager.releaseInstance(instanceId).catch(() => {});
     }
     if (isolationReleaseError) throw isolationReleaseError;
+  }
+
+  // 执行期掉守卫本身 fail-open 不阻断 run,但必须落 run 事件,否则真机上只有一条
+  // 没人看得到的 console.warn。打点失败同样不能反过来影响 run 结果。
+  async #recordInputGuardDrops({ runner, runId }) {
+    let drops = [];
+    try {
+      drops = runner?.drainInputGuardDrops?.() || [];
+    } catch {
+      return;
+    }
+    if (drops.length === 0 || !runId) return;
+    try {
+      await this.recordRunEvent({
+        runId,
+        eventId: `input-guard-dropped:${runId}:${drops[0].droppedAt}:${drops.length}`,
+        occurredAt: new Date().toISOString(),
+        eventType: 'input_guard_dropped',
+        stage: 'browser_isolation',
+        message: 'input guard dropped during run',
+        payload: { drops }
+      });
+    } catch (error) {
+      console.warn(`[agent-service] failed to record input guard drops for run ${runId}: ${error.message}`);
+    }
   }
 
   async peekHrChatUnreadCount({ hrAccountId }) {
@@ -2777,7 +2812,7 @@ class AgentService {
       });
       return result;
     } finally {
-      await this._releaseBrowserResources({ windowIsolationLease, instanceId, runId });
+      await this._releaseBrowserResources({ windowIsolationLease, instanceId, runId, runner: activeRunner });
     }
   }
 
@@ -2833,7 +2868,7 @@ class AgentService {
       });
       return result;
     } finally {
-      await this._releaseBrowserResources({ windowIsolationLease, instanceId, runId });
+      await this._releaseBrowserResources({ windowIsolationLease, instanceId, runId, runner: activeRunner });
     }
   }
 

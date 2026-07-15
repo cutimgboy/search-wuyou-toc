@@ -16,6 +16,8 @@ class BossCdpClient {
     this.nextMessageId = 1;
     this.inputGuardEnabled = Boolean(inputGuard);
     this._inputGuards = new Map();
+    this._inputGuardAcquisitions = new Map();
+    this._inputGuardDrops = [];
     this._inputGateChain = Promise.resolve();
   }
 
@@ -572,12 +574,26 @@ class BossCdpClient {
   //    连接;runner 进程/连接死亡自动放开(fail-open),不会把浏览器滞留在禁用态。
   // 2) ignore=true 同时屏蔽所有连接的 CDP 合成输入,无同连接豁免 → 自动化自身的每次输入
   //    dispatch 必须在守卫连接上 false→dispatch→true,全程串行化,放行窗口为毫秒级。
-  _dropInputGuard(guardKey) {
+  _dropInputGuard(guardKey, { phase = 'unknown', error = null } = {}) {
     const guard = this._inputGuards.get(guardKey);
     this._inputGuards.delete(guardKey);
     if (guard?.connection) {
       guard.connection.close().catch(() => {});
     }
+    // 掉守卫必须在 run 事件里可见,console.warn 在客户真机上无人能看到。
+    this._inputGuardDrops.push({
+      targetId: guardKey,
+      phase,
+      error: error?.message || null,
+      droppedAt: new Date().toISOString()
+    });
+    if (this._inputGuardDrops.length > 50) {
+      this._inputGuardDrops.splice(0, this._inputGuardDrops.length - 50);
+    }
+  }
+
+  drainInputGuardDrops() {
+    return this._inputGuardDrops.splice(0, this._inputGuardDrops.length);
   }
 
   async _ensureInputGuard({ targetId, urlPrefix }) {
@@ -586,17 +602,31 @@ class BossCdpClient {
     if (existing) {
       return existing;
     }
-    const target = await this.resolveBossTarget({ targetId, urlPrefix });
-    const connection = await this.connectImpl(this._alignWsUrl(target.webSocketDebuggerUrl));
-    try {
-      await this._sendRaw(connection, 'Input.setIgnoreInputEvents', { ignore: true }, 5000);
-    } catch (error) {
-      await connection.close().catch(() => {});
-      throw error;
+    // 同一 target 的并发 acquire 必须共用同一次建连,否则后写者覆盖前者,被覆盖的
+    // 连接无人持有、release 找不到,会把浏览器长期滞留在禁手态。
+    const pending = this._inputGuardAcquisitions.get(guardKey);
+    if (pending) {
+      return pending;
     }
-    const guard = { connection, targetId: target.id };
-    this._inputGuards.set(guardKey, guard);
-    return guard;
+    const acquisition = (async () => {
+      const target = await this.resolveBossTarget({ targetId, urlPrefix });
+      const connection = await this.connectImpl(this._alignWsUrl(target.webSocketDebuggerUrl));
+      try {
+        await this._sendRaw(connection, 'Input.setIgnoreInputEvents', { ignore: true }, 5000);
+      } catch (error) {
+        await connection.close().catch(() => {});
+        throw error;
+      }
+      const guard = { connection, targetId: target.id };
+      this._inputGuards.set(guardKey, guard);
+      return guard;
+    })();
+    this._inputGuardAcquisitions.set(guardKey, acquisition);
+    try {
+      return await acquisition;
+    } finally {
+      this._inputGuardAcquisitions.delete(guardKey);
+    }
   }
 
   // 守卫是保护层不是功能层:任何守卫环节失败都不阻断自动化本身(页面守卫与补偿链路
@@ -617,7 +647,7 @@ class BossCdpClient {
       } catch (error) {
         // 守卫连接已死 → Chrome 侧 ignore 会随断连复位。先关闭并移除,本次 dispatch
         // fail-open 交给页面/UID 守卫兜底;后续 run 必须重新 acquire。
-        this._dropInputGuard(targetId);
+        this._dropInputGuard(targetId, { phase: 'lower', error });
         console.warn(`[boss-cdp-client] input guard lower failed for ${targetId}: ${error.message}`);
       }
       try {
@@ -626,7 +656,7 @@ class BossCdpClient {
         if (lowered) {
           await this._sendRaw(guard.connection, 'Input.setIgnoreInputEvents', { ignore: true }, 5000)
             .catch((error) => {
-              this._dropInputGuard(targetId);
+              this._dropInputGuard(targetId, { phase: 're_raise', error });
               console.warn(`[boss-cdp-client] input guard re-raise failed for ${targetId}: ${error.message}`);
             });
         }

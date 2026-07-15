@@ -25,6 +25,94 @@ test('AgentService does not report success when browser input isolation cannot b
   );
 });
 
+test('AgentService serializes concurrent onTargetBound calls into a single isolation lease', async () => {
+  const agent = new AgentService({ pool: {} });
+  let acquires = 0;
+  let releases = 0;
+  await agent._withBrowserWindowIsolation({
+    runId: 7,
+    runner: {
+      async acquireBrowserWindowIsolation() {
+        acquires += 1;
+        await new Promise((resolve) => setImmediate(resolve));
+        return { async release() { releases += 1; } };
+      }
+    },
+    action: async ({ onTargetBound }) => {
+      // 并发触发 onTargetBound(如换页后重绑与命令预热竞速)不得各拿一个 lease:
+      // 先到的 lease 会被覆盖、永远不被 release,浏览器长期滞留冻结/禁手态。
+      await Promise.all([onTargetBound(), onTargetBound()]);
+      return { ok: true };
+    }
+  });
+  assert.equal(acquires, 1, 'concurrent onTargetBound must not double-acquire');
+  assert.equal(releases, 1, 'the single lease is released exactly once');
+});
+
+test('AgentService retries isolation acquisition on a later onTargetBound after a failure', async () => {
+  const agent = new AgentService({ pool: {} });
+  let attempts = 0;
+  let releases = 0;
+  await agent._withBrowserWindowIsolation({
+    runId: 8,
+    runner: {
+      async acquireBrowserWindowIsolation() {
+        attempts += 1;
+        if (attempts === 1) throw new Error('isolation_first_attempt_failed');
+        return { async release() { releases += 1; } };
+      }
+    },
+    action: async ({ onTargetBound }) => {
+      await assert.rejects(() => onTargetBound(), /isolation_first_attempt_failed/);
+      await onTargetBound();
+      return { ok: true };
+    }
+  });
+  assert.equal(attempts, 2, 'a failed acquisition must stay retryable');
+  assert.equal(releases, 1);
+});
+
+test('AgentService records a run event when the input guard dropped during the run', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  try {
+    const run = await agent.createRun({ runKey: 'guard-drop-event', mode: 'sync_jobs' });
+    await agent._withBrowserWindowIsolation({
+      runId: run.id,
+      runner: {
+        async acquireBrowserWindowIsolation() {
+          return { async release() {} };
+        },
+        drainInputGuardDrops() {
+          return [{
+            targetId: 'boss-1',
+            phase: 'lower',
+            error: 'guard_lower_socket_dead',
+            droppedAt: '2026-07-15T00:00:00.000Z'
+          }];
+        }
+      },
+      action: async ({ onTargetBound }) => {
+        await onTargetBound();
+        return { ok: true };
+      }
+    });
+
+    const events = await pool.query(
+      "select payload from sourcing_run_events where run_id = $1 and event_type = 'input_guard_dropped'",
+      [run.id]
+    );
+    assert.equal(events.rows.length, 1, 'guard drop must land in run events, not only console.warn');
+    const payload = JSON.parse(events.rows[0].payload);
+    assert.equal(payload.drops.length, 1);
+    assert.equal(payload.drops[0].phase, 'lower');
+    assert.equal(payload.drops[0].error, 'guard_lower_socket_dead');
+  } finally {
+    await pool.end();
+  }
+});
+
 test('AgentService orphan recovery resolves the account runner without acquiring a busy instance', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
