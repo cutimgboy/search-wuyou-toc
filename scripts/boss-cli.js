@@ -92,8 +92,14 @@ async function executeCli(
   } = {}
 ) {
   let resolvedDependencies = null;
+  const ownsCdpClient = !dependencies.cdpClient;
   try {
     const options = parseArgs(argv);
+    // Input guard 依赖调用方持有同一个 in-process CdpClient。独立 CLI 进程退出时连接必然
+    // 关闭，若仍返回 acquired=true 会形成虚假的安全承诺。
+    if (options.command === 'acquire-input-guard' && ownsCdpClient) {
+      throw new Error('boss_input_guard_requires_shared_client');
+    }
     const config = loadConfig({ env, envFilePath });
     resolvedDependencies = createDependencies({ config, dependencies });
     const payload = await runCommand({
@@ -109,9 +115,11 @@ async function executeCli(
     stderr.write(`${message}\n`);
     return { exitCode: 1, stderr: message };
   } finally {
-    // 命令收尾统一放开输入守卫(ignore=false + 断连)。崩溃路径无需兜底:
-    // 守卫状态随连接死亡由 Chrome 自动复位(fail-open),不会滞留禁用态。
-    await resolvedDependencies?.cdpClient?.releaseInputGuards?.().catch(() => {});
+    // standalone CLI 自建 client 时命令结束即释放；BossCliRunner 注入的共享 client
+    // 由 run isolation lease 持有，必须跨命令保留到显式 release-input-guards。
+    if (ownsCdpClient) {
+      await resolvedDependencies?.cdpClient?.releaseInputGuards?.().catch(() => {});
+    }
   }
 }
 
@@ -804,6 +812,21 @@ async function runCommand({ options, config, cdpClient, sessionStore, nativeAuto
       ignore
     });
     return { ok: true, ignore: Boolean(result?.ignore ?? ignore) };
+  }
+
+  if (options.command === 'acquire-input-guard') {
+    const session = await sessionStore.loadSession(options.runId);
+    const result = await browserCommands.acquireInputGuard({
+      cdpClient,
+      targetId: session.targetId,
+      urlPrefix: config.bossCdpTargetUrlPrefix
+    });
+    return { ok: result?.ok === true, mechanism: result?.mechanism || null, targetId: result?.targetId || null };
+  }
+
+  if (options.command === 'release-input-guards') {
+    const result = await browserCommands.releaseInputGuards({ cdpClient });
+    return { ok: result?.ok === true, released: Number(result?.released || 0) };
   }
 
   if (options.command === 'verify-input-guard') {

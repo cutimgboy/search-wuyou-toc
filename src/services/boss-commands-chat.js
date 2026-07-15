@@ -1294,32 +1294,25 @@ async function sendChatImage({
   }
 
   try {
-  await cdpClient.sendCommand({
-    targetId,
-    urlPrefix,
-    method: 'Input.dispatchKeyEvent',
-    params: {
-      type: 'rawKeyDown',
-      key: 'v',
-      code: 'KeyV',
-      windowsVirtualKeyCode: 86,
-      nativeVirtualKeyCode: 86,
-      modifiers: 2,
-      commands: ['Paste']
-    }
+  const dispatchPasteKey = (params) => typeof cdpClient.dispatchKeyDown === 'function'
+    ? cdpClient.dispatchKeyDown({ targetId, urlPrefix, ...params })
+    : cdpClient.sendCommand({ targetId, urlPrefix, method: 'Input.dispatchKeyEvent', params });
+  await dispatchPasteKey({
+    type: 'rawKeyDown',
+    key: 'v',
+    code: 'KeyV',
+    windowsVirtualKeyCode: 86,
+    nativeVirtualKeyCode: 86,
+    modifiers: 2,
+    commands: ['Paste']
   });
-  await cdpClient.sendCommand({
-    targetId,
-    urlPrefix,
-    method: 'Input.dispatchKeyEvent',
-    params: {
-      type: 'keyUp',
-      key: 'v',
-      code: 'KeyV',
-      windowsVirtualKeyCode: 86,
-      nativeVirtualKeyCode: 86,
-      modifiers: 2
-    }
+  await dispatchPasteKey({
+    type: 'keyUp',
+    key: 'v',
+    code: 'KeyV',
+    windowsVirtualKeyCode: 86,
+    nativeVirtualKeyCode: 86,
+    modifiers: 2
   });
 
   let pasteReady = false;

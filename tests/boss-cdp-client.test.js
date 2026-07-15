@@ -681,7 +681,7 @@ function makeGuardHarness({ lowerBehaviour } = {}) {
       async send(message) {
         const parsed = JSON.parse(message);
         lastId = parsed.id;
-        events.push({ tag, method: parsed.method, ignore: parsed.params?.ignore });
+        events.push({ tag, method: parsed.method, ignore: parsed.params?.ignore, params: parsed.params });
         if (tag === 'guard'
           && parsed.method === 'Input.setIgnoreInputEvents'
           && parsed.params?.ignore === false
@@ -743,6 +743,7 @@ test('BossCdpClient verifyInputGuard toggles ignore true→false on a real targe
 
 test('BossCdpClient guarded click lowers ignore only around its own dispatch and re-raises', async () => {
   const harness = makeGuardHarness();
+  await harness.client.acquireInputGuard({ targetId: 'boss-1' });
   await harness.client.dispatchMouseClick({ targetId: 'boss-1', x: 100, y: 100 });
 
   const guardEvents = harness.events.filter((e) => e.tag === 'guard');
@@ -762,6 +763,7 @@ test('BossCdpClient guarded click lowers ignore only around its own dispatch and
 
 test('BossCdpClient reuses one guard connection across successive guarded dispatches', async () => {
   const harness = makeGuardHarness();
+  await harness.client.acquireInputGuard({ targetId: 'boss-1' });
   await harness.client.dispatchMouseClick({ targetId: 'boss-1', x: 10, y: 10 });
   await harness.client.dispatchInsertText({ targetId: 'boss-1', text: 'hi' });
   assert.equal(harness.guardConnections, 1);
@@ -770,12 +772,54 @@ test('BossCdpClient reuses one guard connection across successive guarded dispat
   assert.deepEqual(guardIgnores, [true, false, true, false, true]);
 });
 
+test('BossCdpClient gates raw hover and clipboard shortcut inputs under the run guard', async () => {
+  const harness = makeGuardHarness();
+  await harness.client.acquireInputGuard({ targetId: 'boss-1' });
+  await harness.client.dispatchMouseMove({ targetId: 'boss-1', x: 30, y: 40 });
+  await harness.client.dispatchKeyDown({
+    targetId: 'boss-1',
+    type: 'rawKeyDown',
+    key: 'v',
+    code: 'KeyV',
+    keyCode: 86,
+    modifiers: 2,
+    commands: ['Paste']
+  });
+
+  const guardIgnores = harness.events.filter((e) => e.tag === 'guard').map((e) => e.ignore);
+  assert.deepEqual(guardIgnores, [true, false, true, false, true]);
+  const keyEvent = harness.events.find((e) => e.tag === 'cmd' && e.method === 'Input.dispatchKeyEvent');
+  assert.equal(keyEvent.params.modifiers, 2);
+  assert.deepEqual(keyEvent.params.commands, ['Paste']);
+});
+
 test('BossCdpClient guarded dispatch proceeds fail-open when the guard lower fails', async () => {
   const harness = makeGuardHarness({ lowerBehaviour: 'throw' });
+  await harness.client.acquireInputGuard({ targetId: 'boss-1' });
   // lower 抛错(守卫连接已死→Chrome 侧 ignore 已复位)不应阻断 dispatch。
   await harness.client.dispatchMouseClick({ targetId: 'boss-1', x: 5, y: 5 });
   const mouseDispatched = harness.events.some((e) => e.tag === 'cmd' && e.method === 'Input.dispatchMouseEvent');
   assert.equal(mouseDispatched, true);
+});
+
+test('BossCdpClient keeps an uncertain guard retryable when reset and connection close both fail', async () => {
+  const client = new BossCdpClient({ inputGuard: true });
+  client._inputGuards.set('boss-1', {
+    targetId: 'boss-1',
+    connection: {
+      async send() { throw new Error('guard_reset_failed'); },
+      async waitForMessage() { throw new Error('unexpected_wait'); },
+      async close() { throw new Error('guard_close_failed'); }
+    }
+  });
+
+  await assert.rejects(() => client.releaseInputGuards(), /boss_input_guard_release_failed:boss-1/);
+  assert.equal(client._inputGuards.has('boss-1'), true, 'failed guard must remain available for release retry');
+});
+
+test('BossCdpClient refuses to acquire an input guard when the configured safety layer is disabled', async () => {
+  const client = new BossCdpClient({ inputGuard: false });
+  await assert.rejects(() => client.acquireInputGuard({ targetId: 'boss-1' }), /boss_input_guard_disabled/);
 });
 
 test('BossCdpClient does not touch input guard when inputGuard is disabled', async () => {

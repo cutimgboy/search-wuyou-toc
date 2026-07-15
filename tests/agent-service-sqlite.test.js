@@ -335,6 +335,81 @@ test('AgentService recordAttachment updates the exact recovered attachment row',
   }
 });
 
+test('AgentService downloaded attachment atomically repairs candidate projection before later writes can fail', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const agent = new AgentService({ pool });
+  const jobs = new JobService({ pool, agentService: agent });
+  try {
+    await jobs.upsertJobsBatch({
+      jobs: [{ jobKey: 'boss:projection-atomic', bossEncryptJobId: 'job-projection-atomic', jobName: '原子投影岗位' }]
+    });
+    const run = await agent.createRun({ runKey: 'recovery:projection-atomic', jobKey: 'boss:projection-atomic', mode: 'inbox_drain' });
+    await pool.query("insert into people (boss_account_id, boss_encrypt_geek_id, name) values (1, 'projection-geek', '投影候选人')");
+    const candidate = await pool.query(
+      `insert into job_candidates (job_id, person_id, lifecycle_status, resume_state)
+       select j.id, p.id, 'resume_received', 'received'
+         from jobs j, people p
+        where j.job_key = 'boss:projection-atomic' and p.boss_encrypt_geek_id = 'projection-geek'
+       returning id`
+    );
+    const attachment = await pool.query(
+      `insert into candidate_attachments (job_candidate_id, file_name, status, created_at)
+       values ($1, '历史简历.pdf', 'discovered', '2026-07-04T03:00:00.000Z')
+       returning id`,
+      [candidate.rows[0].id]
+    );
+    await pool.exec(`
+      create trigger force_post_attachment_projection_failure
+      before update of last_inbound_at on job_candidates
+      begin
+        select raise(abort, 'forced_projection_failure');
+      end;
+    `);
+
+    await assert.rejects(
+      agent.recordAttachment({
+        runId: run.id,
+        candidateId: candidate.rows[0].id,
+        attachmentId: attachment.rows[0].id,
+        eventId: 'projection-fault',
+        occurredAt: '2026-07-14T04:00:00.000Z',
+        jobKey: 'boss:projection-atomic',
+        bossEncryptGeekId: 'projection-geek',
+        fileName: '历史简历.pdf',
+        sha256: 'projection-sha',
+        storedPath: 'resumes/projection.pdf',
+        status: 'downloaded'
+      }),
+      /forced_projection_failure/
+    );
+
+    const attachmentState = await pool.query(
+      'select status, downloaded_at, stored_path from candidate_attachments where id = $1',
+      [attachment.rows[0].id]
+    );
+    assert.deepEqual(attachmentState.rows[0], {
+      status: 'downloaded',
+      downloaded_at: '2026-07-14T04:00:00.000Z',
+      stored_path: 'resumes/projection.pdf'
+    });
+    const candidateState = await pool.query(
+      `select lifecycle_status, resume_state, resume_received_at, resume_downloaded_at, resume_path
+         from job_candidates where id = $1`,
+      [candidate.rows[0].id]
+    );
+    assert.deepEqual(candidateState.rows[0], {
+      lifecycle_status: 'resume_downloaded',
+      resume_state: 'downloaded',
+      resume_received_at: '2026-07-04T03:00:00.000Z',
+      resume_downloaded_at: '2026-07-14T04:00:00.000Z',
+      resume_path: 'resumes/projection.pdf'
+    });
+  } finally {
+    await pool.end();
+  }
+});
+
 test('AgentService SQLite uses BOSS display name as upload account fallback', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);

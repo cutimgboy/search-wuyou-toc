@@ -307,6 +307,56 @@ create unique index if not exists candidate_attachments_candidate_sha256_unique
   on candidate_attachments (job_candidate_id, sha256)
   where sha256 is not null;
 
+-- downloaded attachment 是文件落地真值。候选人投影必须由同一条 INSERT/UPDATE 的
+-- trigger 原子推进,避免进程在后续事件/时间戳写入前退出后留下 downloaded + received 分裂态。
+create trigger if not exists candidate_attachment_downloaded_after_insert
+  after insert on candidate_attachments
+  when new.status = 'downloaded'
+  begin
+    update job_candidates
+       set lifecycle_status = 'resume_downloaded',
+           resume_state = 'downloaded',
+           resume_received_at = coalesce(
+             resume_received_at,
+             min(
+               coalesce(
+                 (select min(att.created_at) from candidate_attachments att where att.job_candidate_id = new.job_candidate_id),
+                 coalesce(new.downloaded_at, new.created_at, current_timestamp)
+               ),
+               coalesce(new.downloaded_at, new.created_at, current_timestamp)
+             )
+           ),
+           resume_downloaded_at = coalesce(new.downloaded_at, resume_downloaded_at, current_timestamp),
+           resume_path = coalesce(new.stored_path, resume_path),
+           resume_request_count = max(resume_request_count, 1),
+           updated_at = current_timestamp
+     where id = new.job_candidate_id;
+  end;
+
+create trigger if not exists candidate_attachment_downloaded_after_update
+  after update of status, downloaded_at, stored_path on candidate_attachments
+  when new.status = 'downloaded'
+  begin
+    update job_candidates
+       set lifecycle_status = 'resume_downloaded',
+           resume_state = 'downloaded',
+           resume_received_at = coalesce(
+             resume_received_at,
+             min(
+               coalesce(
+                 (select min(att.created_at) from candidate_attachments att where att.job_candidate_id = new.job_candidate_id),
+                 coalesce(new.downloaded_at, new.created_at, current_timestamp)
+               ),
+               coalesce(new.downloaded_at, new.created_at, current_timestamp)
+             )
+           ),
+           resume_downloaded_at = coalesce(new.downloaded_at, resume_downloaded_at, current_timestamp),
+           resume_path = coalesce(new.stored_path, resume_path),
+           resume_request_count = max(resume_request_count, 1),
+           updated_at = current_timestamp
+     where id = new.job_candidate_id;
+  end;
+
 -- 已收到但本地文件未落地的持久化补偿状态。候选人级唯一:一次成功下载即可结束补偿;
 -- backoff 不设年龄截止,避免客户端停机后永久失去机会。
 create table if not exists resume_download_recoveries (
@@ -556,6 +606,7 @@ async function ensureTocSqliteSchema(pool) {
   await migrateScopedAttachmentIndexes(pool);
   // 整表重建会丢掉 create index 建出的二级索引,重跑一次 schema 幂等补回。
   await pool.exec(TOC_SQLITE_SCHEMA);
+  await backfillDownloadedAttachmentProjection(pool);
   // 跟进图片升级为按来源分桶后,清空历史单图配置(放在表重建之后,对最终数据生效)。
   await clearLegacyFollowupImages(pool);
   await ensureCandidateSourceCacheColumns(pool);
@@ -564,6 +615,80 @@ async function ensureTocSqliteSchema(pool) {
   await seedDefaultTocPushSettings({ pool });
   await migrateTocLlmRuntimeConfig(pool);
   await refreshSqliteQueryPlanner(pool);
+}
+
+// 修复旧版两条 autocommit SQL 之间崩溃留下的 downloaded attachment + received candidate。
+// 只更新不一致行,避免每次启动无意义改 updated_at；未来写入由 schema trigger 原子维护。
+async function backfillDownloadedAttachmentProjection(pool) {
+  await pool.exec(`
+    update job_candidates
+       set lifecycle_status = 'resume_downloaded',
+           resume_state = 'downloaded',
+           resume_received_at = coalesce(
+             resume_received_at,
+             min(
+               coalesce(
+                 (select min(att.created_at)
+                    from candidate_attachments att
+                   where att.job_candidate_id = job_candidates.id),
+                 (select min(att.downloaded_at)
+                    from candidate_attachments att
+                   where att.job_candidate_id = job_candidates.id
+                     and att.status = 'downloaded'),
+                 current_timestamp
+               ),
+               coalesce(
+                 (select min(att.downloaded_at)
+                    from candidate_attachments att
+                   where att.job_candidate_id = job_candidates.id
+                     and att.status = 'downloaded'),
+                 current_timestamp
+               )
+             )
+           ),
+           resume_downloaded_at = coalesce(
+             resume_downloaded_at,
+             (select min(coalesce(att.downloaded_at, att.created_at))
+                from candidate_attachments att
+               where att.job_candidate_id = job_candidates.id
+                 and att.status = 'downloaded'),
+             current_timestamp
+           ),
+           resume_path = coalesce(
+             (select att.stored_path
+                from candidate_attachments att
+               where att.job_candidate_id = job_candidates.id
+                 and att.status = 'downloaded'
+                 and att.stored_path is not null
+               order by coalesce(att.downloaded_at, att.created_at) desc, att.id desc
+               limit 1),
+             resume_path
+           ),
+           resume_request_count = max(resume_request_count, 1),
+           updated_at = current_timestamp
+     where exists (
+       select 1
+         from candidate_attachments att
+        where att.job_candidate_id = job_candidates.id
+          and att.status = 'downloaded'
+     )
+       and (
+         lifecycle_status <> 'resume_downloaded'
+         or resume_state <> 'downloaded'
+         or resume_received_at is null
+         or resume_downloaded_at is null
+         or resume_request_count < 1
+         or (
+           resume_path is null
+           and exists (
+             select 1 from candidate_attachments att
+              where att.job_candidate_id = job_candidates.id
+                and att.status = 'downloaded'
+                and att.stored_path is not null
+           )
+         )
+       );
+  `);
 }
 
 // 让查询规划器认识新建索引:pragma optimize 是自适应的,只对自上次 analyze 后

@@ -1552,36 +1552,14 @@ class AgentService {
     }
 
     if (resolvedStatus === 'downloaded') {
-      // resume_received_at 同样在这里冻结:下载成功必然意味着已收到。绝大多数路径会先记
-      // 'discovered' 再记 'downloaded',但直达 downloaded(无 discovered 前置)的写入不能
-      // 让候选人漏出「收到简历」统计口径(getDailyReportStats.resumes 按 resume_received_at 归日)。
-      // 补下载历史简历时,received 早已发生:回退到最早附件 created_at(= discovered 当日),
-      // 但以本次下载时刻 $2 为上界(收到不可能晚于我们正在记录的这次下载)。这样历史补下
-      // 取到早于 $2 的 discovered 日、不跨日漂移;直达下载(无更早附件)则落到 $2。
-      // 与 home-report-service 的 RESUME_RECEIVED_AT_SQLITE_EXPR 读侧口径保持一致。
+      // lifecycle/resume_state/received/downloaded/path 由 candidate_attachment_downloaded_*
+      // trigger 与 attachment 真值原子投影；这里仅维护“本次动作是否算新入站”的展示时间。
       await this.pool.query(
-        `
-          update job_candidates
-          set lifecycle_status = 'resume_downloaded',
-              resume_state = 'downloaded',
-              resume_received_at = coalesce(
-                resume_received_at,
-                min(
-                  coalesce(
-                    (select min(att.created_at) from candidate_attachments att where att.job_candidate_id = job_candidates.id),
-                    $2
-                  ),
-                  $2
-                )
-              ),
-              resume_downloaded_at = $2,
-              resume_path = coalesce($3, resume_path),
-              resume_request_count = max(resume_request_count, 1),
-              last_inbound_at = case when $4 = 1 then last_inbound_at else $2 end,
-              updated_at = current_timestamp
-          where id = $1
-        `,
-        [candidate.id, resolvedOccurredAt, storedPath || null, preserveLastInboundAt ? 1 : 0]
+        `update job_candidates
+            set last_inbound_at = case when $3 = 1 then last_inbound_at else $2 end,
+                updated_at = current_timestamp
+          where id = $1`,
+        [candidate.id, resolvedOccurredAt, preserveLastInboundAt ? 1 : 0]
       );
     } else {
       await this.pool.query(

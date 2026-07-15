@@ -364,6 +364,39 @@ test('TocAutomationService retries orphan recovery on a later restart and only t
   }, { withAccountSafety: true });
 });
 
+test('TocAutomationService ordinary stale cleanup cannot discard an orphan whose browser recovery is still failing', async () => {
+  await withAutomation(async ({ pool, agent, jobs, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-orphan-tick', jobKey: 'boss:job-orphan-tick', jobName: '遗留恢复岗位' }]
+    });
+    const orphan = await agent.createRun({
+      runKey: 'source:startup-orphan-survives-tick',
+      jobKey: 'boss:job-orphan-tick',
+      mode: 'source'
+    });
+    await agent.markRunStarted({ runId: orphan.id, occurredAt: '2026-06-01T01:00:00.000Z' });
+    await pool.query("update sourcing_runs set updated_at = '2026-06-01 01:00:00' where id = $1", [orphan.id]);
+    await pool.query('update browser_instances set status = $2, current_run_id = $1 where id = 1', [orphan.id, 'busy']);
+    agent.recoverBrowserWindowInteraction = async () => { throw new Error('cdp_unignore_still_failed'); };
+
+    const startupReaped = await automation.reapStaleActiveRuns(
+      new Date('2026-06-02T10:15:00+08:00'),
+      null,
+      { force: true }
+    );
+    assert.equal(startupReaped, 0);
+
+    await automation.tickForAccount(1, new Date('2026-06-02T10:15:00+08:00'));
+
+    const run = await pool.query('select status, completed_at from sourcing_runs where id = $1', [orphan.id]);
+    assert.equal(run.rows[0].status, 'running', '普通 tick 也必须保留待恢复 orphan');
+    assert.equal(run.rows[0].completed_at, null);
+    const browser = await pool.query('select status, current_run_id from browser_instances where id = 1');
+    assert.equal(browser.rows[0].status, 'busy');
+    assert.equal(Number(browser.rows[0].current_run_id), Number(orphan.id));
+  }, { withAccountSafety: true, activeRunStaleMs: 1 });
+});
+
 test('TocAutomationService manual source run is capped by saved plan daily limit', async () => {
   await withAutomation(async ({ pool, jobs, plan, automation, sourceCalls }) => {
     await jobs.upsertJobsBatch({

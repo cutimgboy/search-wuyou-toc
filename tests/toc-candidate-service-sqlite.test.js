@@ -122,7 +122,7 @@ test('CandidateService SQLite lists candidates with filters and pagination', asy
     assert.equal(result.pagination.total, 1);
     assert.equal(result.items[0].name, '张三');
     assert.equal(result.items[0].age, 29);
-    assert.equal(result.items[0].lifecycle_status, 'resume_received');
+    assert.equal(result.items[0].lifecycle_status, 'resume_downloaded');
     assert.deepEqual(JSON.parse(result.items[0].profile_metadata), { age: 29 });
     assert.deepEqual(JSON.parse(result.items[0].workflow_metadata), { ai: { tier: 'A' } });
   });

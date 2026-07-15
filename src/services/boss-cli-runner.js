@@ -1,4 +1,8 @@
+const path = require('node:path');
 const { executeCli } = require('../../scripts/boss-cli');
+const { resolveRuntimeEnv } = require('../runtime-env');
+const { BossCdpClient } = require('./boss-cdp-client');
+const { BossSessionStore } = require('./boss-session-store');
 const { NativeAutomationClient } = require('./native-automation-client');
 
 class BossCliRunner {
@@ -6,11 +10,28 @@ class BossCliRunner {
     executeCliImpl = executeCli,
     env = process.env,
     envFilePath,
-    nativeAutomationClient = null
+    nativeAutomationClient = null,
+    cliDependencies = null
   } = {}) {
     this.executeCliImpl = executeCliImpl;
     this.env = env;
     this.envFilePath = envFilePath;
+    this.cliDependencies = cliDependencies;
+    // 默认 in-process CLI 必须复用同一 CdpClient:run 级 input guard 的持久 WebSocket
+    // 就挂在该实例上。测试/自定义 executeCliImpl 可显式注入 cliDependencies。
+    if (!this.cliDependencies && executeCliImpl === executeCli) {
+      const runtimeEnv = resolveRuntimeEnv({ env, envFilePath });
+      const guardValue = String(runtimeEnv.BOSS_INPUT_GUARD ?? 'true').trim().toLowerCase();
+      this.cliDependencies = {
+        cdpClient: new BossCdpClient({
+          endpoint: runtimeEnv.BOSS_CDP_ENDPOINT || 'http://127.0.0.1:9222',
+          inputGuard: !['0', 'false', 'no', 'off'].includes(guardValue)
+        }),
+        sessionStore: new BossSessionStore({
+          sessionDir: runtimeEnv.BOSS_CLI_SESSION_DIR || path.resolve(__dirname, '../../tmp')
+        })
+      };
+    }
     this.nativeAutomationClient = nativeAutomationClient || new NativeAutomationClient({
       url: env.TOC_NATIVE_AUTOMATION_BRIDGE_URL,
       token: env.TOC_NATIVE_AUTOMATION_BRIDGE_TOKEN
@@ -299,8 +320,17 @@ class BossCliRunner {
   async recoverBrowserWindowInteraction({ runId }) {
     let cdpRecovery = null;
     let cdpRecoveryError = null;
+    let guardRelease = null;
+    // 同进程普通 stale cleanup 可能仍持有 runner 的 run-level guard。先显式关闭该
+    // 长连接，再用独立 false 命令清理跨进程/旧版本可能残留的 target 状态。
     try {
-      cdpRecovery = await this.#setRunInputIgnored({ runId, ignore: false });
+      guardRelease = await this.#releaseRunInputGuards({ runId });
+    } catch (error) {
+      cdpRecoveryError = error;
+    }
+    try {
+      const inputReset = await this.#setRunInputIgnored({ runId, ignore: false });
+      cdpRecovery = { ...inputReset, releasedGuards: Number(guardRelease?.released || 0) };
     } catch (error) {
       const message = error?.message || '';
       // pending run may have crashed before bind, so no session (and therefore no CDP lease) ever existed.
@@ -310,7 +340,7 @@ class BossCliRunner {
         // Input.ignore is target-process state. If the local browser/target no longer exists, the old lease
         // disappeared with it; startup will launch/bind a fresh target later.
         cdpRecovery = { ok: true, recovered: false, skipped: 'browser_target_unavailable' };
-      } else {
+      } else if (!cdpRecoveryError) {
         cdpRecoveryError = error;
       }
     }
@@ -340,22 +370,18 @@ class BossCliRunner {
   }
 
   async acquireBrowserWindowIsolation({ runId }) {
-    // 两层隔离:
-    // 1) 页级 CDP input guard —— 每条自动化命令进程内用持久连接挡住用户输入、仅在自身
-    //    dispatch 瞬间放行(见 BossCdpClient._withInputGate)。CLI 是「每命令一进程」,
-    //    持久连接的生命周期 = 单条命令执行期,所以 run 级不持有它;此处只做能力验证:
-    //    在真实 target 上完成一次 ignore true→false 切换,确认该 Chrome 上守卫语义成立,
-    //    从而 dispatch 期的禁手真实有效(旧实现用短连接 set(true) 一断即复位,等于没设)。
-    // 2) OS 窗口冻结(Win32 EnableWindow) —— 仅 Windows native bridge 真正生效,持续整个 run。
-    // 任一后续 acquire 失败都回滚已经取得的另一层;release 失败必须向调用方抛出。
-    let inputGuardVerified = false;
+    // 两层 run 级隔离:
+    // 1) CDP guard 从 target bind 后持有到 lease release。所有 in-process CLI 命令复用
+    //    同一 BossCdpClient,自动化 dispatch 才短暂 lower,命令之间仍保持 ignore=true。
+    // 2) Windows native EnableWindow(false) lease。
+    let inputGuardAcquired = false;
     let nativeLease = null;
     try {
       try {
-        await this.#verifyRunInputGuard({ runId });
-        inputGuardVerified = true;
+        await this.#acquireRunInputGuard({ runId });
+        inputGuardAcquired = true;
       } catch (error) {
-        console.warn(`[boss-cli-runner] input guard verification failed for run ${runId}: ${error.message}`);
+        console.warn(`[boss-cli-runner] input guard acquisition failed for run ${runId}: ${error.message}`);
       }
 
       if (this.nativeAutomationClient?.configured) {
@@ -371,13 +397,17 @@ class BossCliRunner {
         nativeLease?.skipped
         || nativeLease?.result?.skipped
       );
-      if (!inputGuardVerified && !nativeEffective) {
+      if (!inputGuardAcquired && !nativeEffective) {
         throw new Error('browser_window_isolation_unavailable');
       }
     } catch (error) {
-      // CDP 守卫是命令进程内自释放的,run 级没有持久 CDP 状态需要回滚;只回滚已取得的
-      // native lease。
-      const rollbackErrors = [];
+      const rollbackErrors = error.rollbackError ? [error.rollbackError] : [];
+      if (inputGuardAcquired) {
+        await this.#releaseRunInputGuards({ runId }).catch((rollbackError) => {
+          rollbackErrors.push(rollbackError);
+          console.warn(`[boss-cli-runner] input guard rollback failed for run ${runId}: ${rollbackError.message}`);
+        });
+      }
       if (nativeLease?.release) {
         await this.#releaseNativeWindowLease(nativeLease).catch((rollbackError) => {
           rollbackErrors.push(rollbackError);
@@ -395,16 +425,22 @@ class BossCliRunner {
     let released = false;
     return {
       leaseToken: nativeLease?.leaseToken || `cdp-guard-${runId}`,
-      inputGuardVerified,
+      inputGuardAcquired,
+      // 兼容既有观测字段,语义从 capability verified 升级为真实 lease acquired。
+      inputGuardVerified: inputGuardAcquired,
       release: async () => {
         if (released) return false;
-        // 防御性清一次可能被崩溃命令进程遗留的 ignore(正常路径 Chrome 已自动复位),
-        // 失败仅告警不阻断;native lease 释放失败才必须上抛。
-        await this.#setRunInputIgnored({ runId, ignore: false }).catch((error) => {
-          console.warn(`[boss-cli-runner] defensive input clear failed for run ${runId}: ${error.message}`);
-        });
+        const releaseErrors = [];
+        if (inputGuardAcquired) {
+          await this.#releaseRunInputGuards({ runId }).catch((error) => releaseErrors.push(error));
+        }
         if (nativeLease?.release) {
-          await this.#releaseNativeWindowLease(nativeLease);
+          await this.#releaseNativeWindowLease(nativeLease).catch((error) => releaseErrors.push(error));
+        }
+        if (releaseErrors.length > 0) {
+          throw releaseErrors.length === 1
+            ? releaseErrors[0]
+            : new AggregateError(releaseErrors, 'browser_window_isolation_release_failed');
         }
         released = true;
         return true;
@@ -757,11 +793,15 @@ class BossCliRunner {
     throw lastError || new Error('native_window_isolation_release_failed');
   }
 
-  async #verifyRunInputGuard({ runId }) {
-    const result = await this.#run(['verify-input-guard', '--run-id', String(runId)]);
-    if (result?.ok !== true) {
-      throw new Error('boss_input_guard_verification_rejected');
-    }
+  async #acquireRunInputGuard({ runId }) {
+    const result = await this.#run(['acquire-input-guard', '--run-id', String(runId)]);
+    if (result?.ok !== true) throw new Error('boss_input_guard_acquisition_rejected');
+    return result;
+  }
+
+  async #releaseRunInputGuards({ runId }) {
+    const result = await this.#run(['release-input-guards', '--run-id', String(runId)]);
+    if (result?.ok !== true) throw new Error('boss_input_guard_release_rejected');
     return result;
   }
 
@@ -788,7 +828,8 @@ class BossCliRunner {
   async #run(argv) {
     const result = await this.executeCliImpl(argv, {
       env: this.env,
-      envFilePath: this.envFilePath
+      envFilePath: this.envFilePath,
+      dependencies: this.cliDependencies || {}
     });
 
     if (!result || result.exitCode !== 0) {

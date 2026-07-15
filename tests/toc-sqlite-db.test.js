@@ -85,6 +85,49 @@ test('toC SQLite schema creates single-user BOSS automation tables', async () =>
 });
 
 
+test('toC SQLite schema repairs historical downloaded attachments whose candidate projection is stale', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  try {
+    await ensureTocSqliteSchema(pool);
+    // 模拟旧版本在 attachment 提交后、candidate 投影前崩溃留下的分裂态。
+    await pool.exec(`
+      drop trigger candidate_attachment_downloaded_after_insert;
+      drop trigger candidate_attachment_downloaded_after_update;
+      insert into jobs (boss_account_id, job_key, boss_encrypt_job_id, job_name)
+      values (1, 'boss:projection-backfill', 'projection-backfill-job', '投影回填岗位');
+      insert into people (boss_account_id, boss_encrypt_geek_id, name) values (1, 'projection-backfill-geek', '投影回填候选');
+      insert into job_candidates (job_id, person_id, lifecycle_status, resume_state)
+      select j.id, p.id, 'resume_received', 'received'
+        from jobs j, people p
+       where j.job_key = 'boss:projection-backfill' and p.boss_encrypt_geek_id = 'projection-backfill-geek';
+      insert into candidate_attachments (
+        job_candidate_id, file_name, stored_path, status, downloaded_at, created_at
+      )
+      select jc.id, '历史.pdf', 'resumes/history.pdf', 'downloaded',
+             '2026-07-14T04:00:00.000Z', '2026-07-04T03:00:00.000Z'
+        from job_candidates jc
+        join jobs j on j.id = jc.job_id
+       where j.job_key = 'boss:projection-backfill';
+    `);
+
+    await ensureTocSqliteSchema(pool);
+
+    const result = await pool.query(
+      `select lifecycle_status, resume_state, resume_received_at, resume_downloaded_at, resume_path
+         from job_candidates`
+    );
+    assert.deepEqual(result.rows[0], {
+      lifecycle_status: 'resume_downloaded',
+      resume_state: 'downloaded',
+      resume_received_at: '2026-07-04T03:00:00.000Z',
+      resume_downloaded_at: '2026-07-14T04:00:00.000Z',
+      resume_path: 'resumes/history.pdf'
+    });
+  } finally {
+    await pool.end();
+  }
+});
+
 test('toC SQLite schema seeds hidden push defaults for first launch without enabling upload switch', async () => {
   const pool = createSqlitePool('sqlite::memory:');
 

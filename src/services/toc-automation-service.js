@@ -601,7 +601,10 @@ class TocAutomationService {
         const controller = this.launcher.getController(runId);
         if (controller && !controller.signal.aborted) controller.abort();
         let browserRecovery = null;
-        if (force && !controller && typeof this.agentService.recoverBrowserWindowInteraction === 'function') {
+        // 只要持久化 run 已无本进程 controller,它就是 orphan；无论 startup force 还是
+        // 后续普通 stale tick,终结前都必须先恢复 CDP/native 输入。否则 startup 留下的
+        // 待恢复 run 会被第一个普通 tick 直接 fail+release,再次永久丢失恢复机会。
+        if (!controller && typeof this.agentService.recoverBrowserWindowInteraction === 'function') {
           try {
             browserRecovery = await this.agentService.recoverBrowserWindowInteraction({ runId });
           } catch (error) {
@@ -609,14 +612,14 @@ class TocAutomationService {
             console.warn(`[toc-automation] orphan browser recovery failed for run ${runId}: ${browserRecoveryError}`);
             // 恢复失败 = CDP/native 输入可能仍被禁用。绝不能在此终结 run:orphan 对账只扫
             // pending/running,一旦 failRun 该 run 就永久失去被重试恢复的机会,浏览器可能
-            // 长期滞留禁用态。留 run 于 active,下次重启再对账重试;只有 CDP+native 都确认
-            // 恢复才走下面的 failRun/releaseBrowser 终结。
+            // 长期滞留禁用态。留 run 于 active,后续 tick/重启继续重试;只有恢复确认成功
+            // 才走下面的 failRun/releaseBrowser 终结。
             const gateAccountId = Number(run.boss_account_id);
             if (Number.isFinite(gateAccountId) && gateAccountId > 0 && this.accountSafetyService?.openHardGate) {
               await this.accountSafetyService.openHardGate({
                 bossAccountId: gateAccountId,
                 signalClass: 'automation_uncertain',
-                source: 'startup_orphan_recovery',
+                source: force ? 'startup_orphan_recovery' : 'stale_orphan_recovery',
                 runId,
                 command: 'browser_window_recover',
                 diagnostics: { reason: 'browser_window_orphan_recovery_failed', error: browserRecoveryError },

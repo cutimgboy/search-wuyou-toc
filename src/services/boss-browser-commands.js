@@ -7,6 +7,8 @@ const {
   realClickByText,
   bringToFront,
   setIgnoreInputEvents,
+  acquireInputGuard,
+  releaseInputGuards,
   verifyInputGuard,
   isBossChatConversationUrl,
   assertBossChatConversationPage,
@@ -302,12 +304,21 @@ async function markCandidateUnfit({
   // 可点,加 hover delay 只会拖慢推荐流。
   if (isChat) {
     try {
-      await cdpClient.sendCommand({
-        targetId,
-        urlPrefix,
-        method: 'Input.dispatchMouseEvent',
-        params: { type: 'mouseMoved', x: target.x, y: target.y, button: 'none' }
-      });
+      if (typeof cdpClient.dispatchMouseMove === 'function') {
+        await cdpClient.dispatchMouseMove({
+          targetId,
+          urlPrefix,
+          x: target.x,
+          y: target.y
+        });
+      } else {
+        await cdpClient.sendCommand({
+          targetId,
+          urlPrefix,
+          method: 'Input.dispatchMouseEvent',
+          params: { type: 'mouseMoved', x: target.x, y: target.y, button: 'none' }
+        });
+      }
       await randomDelayBetween(550, 1_050);
     } catch (_) { /* hover 失败不阻塞,继续按 best-effort 点 */ }
   }
@@ -433,6 +444,8 @@ module.exports = {
   downloadResumeAttachment,
   bringToFront,
   setIgnoreInputEvents,
+  acquireInputGuard,
+  releaseInputGuards,
   verifyInputGuard,
   isBossChatConversationUrl,
   assertBossChatConversationPage,

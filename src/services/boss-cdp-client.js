@@ -568,8 +568,8 @@ class BossCdpClient {
 
   // ---- 执行期禁手(页级 input guard) ----
   // 实测语义(见 docs/plans/protect-browser-exchange.md):
-  // 1) ignore 状态随设置它的 DevTools 连接断开而复位 → 守卫必须是贯穿命令执行期的持久
-  //    连接;进程/连接死亡自动放开(fail-open),不会把浏览器滞留在禁用态。
+  // 1) ignore 状态随设置它的 DevTools 连接断开而复位 → 守卫必须是贯穿整个 run 的持久
+  //    连接;runner 进程/连接死亡自动放开(fail-open),不会把浏览器滞留在禁用态。
   // 2) ignore=true 同时屏蔽所有连接的 CDP 合成输入,无同连接豁免 → 自动化自身的每次输入
   //    dispatch 必须在守卫连接上 false→dispatch→true,全程串行化,放行窗口为毫秒级。
   _dropInputGuard(guardKey) {
@@ -606,19 +606,17 @@ class BossCdpClient {
       return fn();
     }
     const run = async () => {
-      let guard = null;
-      try {
-        guard = await this._ensureInputGuard({ targetId, urlPrefix });
-      } catch (error) {
-        console.warn(`[boss-cdp-client] input guard unavailable for ${targetId}: ${error.message}`);
-        return fn();
-      }
+      // 只有 run 级 acquireInputGuard 明确取得的 guard 才参与门控。禁止在普通命令里
+      // 懒创建,否则登录/设置等非 run 操作会留下无人持有、无法按 lease 释放的禁手连接。
+      const guard = this._inputGuards.get(targetId);
+      if (!guard) return fn();
       let lowered = false;
       try {
         await this._sendRaw(guard.connection, 'Input.setIgnoreInputEvents', { ignore: false }, 5000);
         lowered = true;
       } catch (error) {
-        // 守卫连接已死 → Chrome 侧 ignore 已自动复位,dispatch 不会被拦;丢弃守卫下次重建。
+        // 守卫连接已死 → Chrome 侧 ignore 会随断连复位。先关闭并移除,本次 dispatch
+        // fail-open 交给页面/UID 守卫兜底;后续 run 必须重新 acquire。
         this._dropInputGuard(targetId);
         console.warn(`[boss-cdp-client] input guard lower failed for ${targetId}: ${error.message}`);
       }
@@ -639,10 +637,17 @@ class BossCdpClient {
     return chained;
   }
 
-  // acquire 期的端到端能力验证:在真实 target 上建持久连接并完成一次 true→false 切换。
-  // 任何一步失败都说明该 Chrome 上守卫语义不成立(版本差异/target 失效),调用方应视为
-  // CDP 层隔离不可用。验证连接随即关闭,不遗留状态。
+  // run 级真实 acquire:连接保持到对应 isolation lease release,覆盖同一 runner 的所有
+  // Boss CLI 命令及命令间等待。BOSS_INPUT_GUARD=0 时不能伪装成有效隔离层。
+  async acquireInputGuard({ targetId, urlPrefix } = {}) {
+    if (!this.inputGuardEnabled) throw new Error('boss_input_guard_disabled');
+    const guard = await this._ensureInputGuard({ targetId, urlPrefix });
+    return { ok: true, mechanism: 'cdp_session_guard', targetId: guard.targetId };
+  }
+
+  // 诊断能力探针,不持有 lease。
   async verifyInputGuard({ targetId, urlPrefix } = {}) {
+    if (!this.inputGuardEnabled) throw new Error('boss_input_guard_disabled');
     const target = await this.resolveBossTarget({ targetId, urlPrefix });
     const connection = await this.connectImpl(this._alignWsUrl(target.webSocketDebuggerUrl));
     try {
@@ -655,13 +660,41 @@ class BossCdpClient {
   }
 
   async releaseInputGuards() {
-    const guards = [...this._inputGuards.values()];
-    this._inputGuards.clear();
-    for (const guard of guards) {
-      await this._sendRaw(guard.connection, 'Input.setIgnoreInputEvents', { ignore: false }, 3000).catch(() => {});
-      await guard.connection.close().catch(() => {});
+    let released = 0;
+    const releaseErrors = [];
+    for (const [guardKey, guard] of this._inputGuards.entries()) {
+      let resetError = null;
+      let closeError = null;
+      try {
+        await this._sendRaw(guard.connection, 'Input.setIgnoreInputEvents', { ignore: false }, 3000);
+      } catch (error) {
+        resetError = error;
+      }
+      try {
+        await guard.connection.close();
+      } catch (error) {
+        closeError = error;
+      }
+
+      // false 命令确认成功或连接确认关闭,任一条件都足以证明 Chrome 不再禁手。
+      if (!resetError || !closeError) {
+        this._inputGuards.delete(guardKey);
+        released += 1;
+        continue;
+      }
+
+      // 两条释放路径都失败时状态不确定:保留 guard 供 lease.release 重试并向上报错。
+      releaseErrors.push(new AggregateError(
+        [resetError, closeError],
+        `boss_input_guard_release_failed:${guardKey}`
+      ));
     }
-    return { ok: true, released: guards.length };
+    if (releaseErrors.length > 0) {
+      throw releaseErrors.length === 1
+        ? releaseErrors[0]
+        : new AggregateError(releaseErrors, 'boss_input_guard_release_failed');
+    }
+    return { ok: true, released };
   }
 
   async dispatchInsertText({ targetId, urlPrefix, text } = {}) {
@@ -673,7 +706,19 @@ class BossCdpClient {
     }));
   }
 
-  async dispatchKeyDown({ targetId, urlPrefix, key, code, keyCode, nativeVirtualKeyCode, windowsVirtualKeyCode, type = 'keyDown', text } = {}) {
+  async dispatchKeyDown({
+    targetId,
+    urlPrefix,
+    key,
+    code,
+    keyCode,
+    nativeVirtualKeyCode,
+    windowsVirtualKeyCode,
+    type = 'keyDown',
+    text,
+    modifiers,
+    commands
+  } = {}) {
     const params = {
       type,
       key,
@@ -681,14 +726,28 @@ class BossCdpClient {
       nativeVirtualKeyCode: nativeVirtualKeyCode || keyCode || 0,
       windowsVirtualKeyCode: windowsVirtualKeyCode || keyCode || 0
     };
-    if (type === 'char' && text !== undefined) {
-      params.text = text;
-    }
+    if (type === 'char' && text !== undefined) params.text = text;
+    if (Number.isFinite(Number(modifiers))) params.modifiers = Number(modifiers);
+    if (Array.isArray(commands) && commands.length > 0) params.commands = commands;
     await this._withInputGate({ targetId, urlPrefix }, () => this.sendCommand({
       targetId,
       urlPrefix,
       method: 'Input.dispatchKeyEvent',
       params
+    }));
+  }
+
+  async dispatchMouseMove({ targetId, urlPrefix, x, y } = {}) {
+    const normalizedX = Number(x);
+    const normalizedY = Number(y);
+    if (!Number.isFinite(normalizedX) || !Number.isFinite(normalizedY)) {
+      throw new Error('boss_mouse_coordinates_required');
+    }
+    await this._withInputGate({ targetId, urlPrefix }, () => this.sendCommand({
+      targetId,
+      urlPrefix,
+      method: 'Input.dispatchMouseEvent',
+      params: { type: 'mouseMoved', x: normalizedX, y: normalizedY, button: 'none' }
     }));
   }
 

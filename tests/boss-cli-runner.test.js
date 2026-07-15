@@ -532,21 +532,22 @@ test('BossCliRunner recovers orphan CDP and native browser isolation', async () 
   const result = await runner.recoverBrowserWindowInteraction({ runId: 41 });
 
   assert.equal(result.ok, true);
-  assert.deepEqual(cliCalls, [[
-    'set-ignore-input-events',
-    '--run-id', '41',
-    '--ignore', 'false'
-  ]]);
+  assert.deepEqual(cliCalls, [
+    ['release-input-guards', '--run-id', '41'],
+    ['set-ignore-input-events', '--run-id', '41', '--ignore', 'false']
+  ]);
   assert.deepEqual(nativeCalls, [{ endpoint: 'http://127.0.0.1:9225' }]);
 });
 
 test('BossCliRunner treats an orphan run without a bound session as never CDP-isolated', async () => {
   const runner = new BossCliRunner({
     env: {},
-    executeCliImpl: async () => ({
-      exitCode: 1,
-      stderr: "ENOENT: no such file or directory, open '/tmp/boss-session-99.json'"
-    }),
+    executeCliImpl: async (argv) => argv[0] === 'release-input-guards'
+      ? { exitCode: 0, stdout: JSON.stringify({ ok: true, released: 0 }) }
+      : {
+          exitCode: 1,
+          stderr: "ENOENT: no such file or directory, open '/tmp/boss-session-99.json'"
+        },
     nativeAutomationClient: { configured: false }
   });
 
@@ -559,7 +560,9 @@ test('BossCliRunner treats an orphan run without a bound session as never CDP-is
 test('BossCliRunner treats an absent browser process as having no orphan input lease', async () => {
   const runner = new BossCliRunner({
     env: { BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9225' },
-    executeCliImpl: async () => ({ exitCode: 1, stderr: 'connect ECONNREFUSED 127.0.0.1:9225' }),
+    executeCliImpl: async (argv) => argv[0] === 'release-input-guards'
+      ? { exitCode: 0, stdout: JSON.stringify({ ok: true, released: 0 }) }
+      : { exitCode: 1, stderr: 'connect ECONNREFUSED 127.0.0.1:9225' },
     nativeAutomationClient: {
       configured: true,
       async recoverWindowInteraction() {
@@ -600,44 +603,48 @@ test('BossCliRunner acquires native window isolation for its own account endpoin
   assert.equal(lease.leaseToken, 'window-1');
   assert.equal(lease.inputGuardVerified, true);
   assert.deepEqual(calls, [{ endpoint: 'http://127.0.0.1:9224', owner: 'run-42' }]);
-  // CDP 层只做能力验证,不再发无效的持久 set-ignore(true)。
-  assert.deepEqual(cliCalls[0], ['verify-input-guard', '--run-id', '42']);
+  assert.deepEqual(cliCalls[0], ['acquire-input-guard', '--run-id', '42']);
 
   await lease.release();
-  // release 防御性清一次残留 ignore(best-effort)。
-  assert.deepEqual(cliCalls[1], [
-    'set-ignore-input-events',
-    '--run-id', '42',
-    '--ignore', 'false'
-  ]);
+  assert.deepEqual(cliCalls[1], ['release-input-guards', '--run-id', '42']);
 });
 
-test('BossCliRunner isolates via verified CDP input guard when native bridge is unavailable', async () => {
+test('BossCliRunner holds one shared CDP input guard across run commands until lease release', async () => {
   const cliCalls = [];
+  const dependencySnapshots = [];
+  const sharedCliDependencies = { cdpClient: { name: 'shared-cdp' }, sessionStore: { name: 'shared-session' } };
   const runner = new BossCliRunner({
     env: { BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9225' },
-    executeCliImpl: async (argv) => {
+    cliDependencies: sharedCliDependencies,
+    executeCliImpl: async (argv, options) => {
       cliCalls.push(argv);
-      return { exitCode: 0, stdout: JSON.stringify({ ok: true, mechanism: 'cdp_session_guard' }) };
+      dependencySnapshots.push(options.dependencies);
+      if (argv[0] === 'target' && argv[1] === 'inspect') {
+        return { exitCode: 0, stdout: JSON.stringify({ ok: true, currentUrl: 'https://www.zhipin.com/web/chat/index' }) };
+      }
+      return { exitCode: 0, stdout: JSON.stringify({ ok: true, mechanism: 'cdp_session_guard', targetId: 'boss-1' }) };
     },
     nativeAutomationClient: { configured: false }
   });
 
   const lease = await runner.acquireBrowserWindowIsolation({ runId: 77 });
   assert.ok(lease);
-  assert.equal(lease.inputGuardVerified, true);
+  assert.equal(lease.inputGuardAcquired, true);
   assert.equal(lease.leaseToken, 'cdp-guard-77');
-  assert.deepEqual(cliCalls[0], ['verify-input-guard', '--run-id', '77']);
-
+  await runner.inspectTarget({ runId: 77 });
   await lease.release();
-  assert.deepEqual(cliCalls[1], [
-    'set-ignore-input-events',
-    '--run-id', '77',
-    '--ignore', 'false'
+
+  assert.deepEqual(cliCalls, [
+    ['acquire-input-guard', '--run-id', '77'],
+    ['target', 'inspect', '--run-id', '77'],
+    ['release-input-guards', '--run-id', '77']
   ]);
+  assert.equal(dependencySnapshots.length, 3);
+  assert.ok(dependencySnapshots.every((dependencies) => dependencies === sharedCliDependencies),
+    'every command in the run must reuse the same CDP client that owns the guard connection');
 });
 
-test('BossCliRunner does not leave persistent CDP state to roll back when native acquisition fails', async () => {
+test('BossCliRunner releases the persistent CDP guard when native acquisition fails', async () => {
   const cliCalls = [];
   const runner = new BossCliRunner({
     env: { BOSS_CDP_ENDPOINT: 'http://127.0.0.1:9225' },
@@ -655,8 +662,10 @@ test('BossCliRunner does not leave persistent CDP state to roll back when native
     () => runner.acquireBrowserWindowIsolation({ runId: 78 }),
     /native_freeze_failed/
   );
-  // 守卫是命令进程内自释放的,acquire 失败无需(也没有)持久 CDP 回滚命令。
-  assert.deepEqual(cliCalls, [['verify-input-guard', '--run-id', '78']]);
+  assert.deepEqual(cliCalls, [
+    ['acquire-input-guard', '--run-id', '78'],
+    ['release-input-guards', '--run-id', '78']
+  ]);
 });
 
 test('BossCliRunner exposes a failed native-lease rollback to the run safety gate', async () => {
@@ -777,22 +786,20 @@ test('BossCliRunner release rejects when native window unfreeze fails', async ()
   await assert.rejects(() => lease.release(), /native_unfreeze_failed/);
 });
 
-test('BossCliRunner release does not reject when only the defensive CDP clear fails', async () => {
-  // 正常路径:守卫随命令进程自释放,Chrome 已复位 ignore;release 的防御性 clear 失败
-  // 不代表浏览器仍禁用,不应把成功的 native 解冻也拖成 reject。
+test('BossCliRunner release rejects when the persistent CDP guard cannot be released', async () => {
   let commandCount = 0;
   const runner = new BossCliRunner({
     env: {},
     executeCliImpl: async () => {
       commandCount += 1;
       if (commandCount === 1) return { exitCode: 0, stdout: JSON.stringify({ ok: true, mechanism: 'cdp_session_guard' }) };
-      return { exitCode: 1, stderr: 'cdp_clear_failed' };
+      return { exitCode: 1, stderr: 'cdp_guard_release_failed' };
     },
     nativeAutomationClient: { configured: false }
   });
 
   const lease = await runner.acquireBrowserWindowIsolation({ runId: 83 });
-  assert.equal(await lease.release(), true);
+  await assert.rejects(() => lease.release(), /cdp_guard_release_failed/);
 });
 
 test('BossCliRunner bringToFront is a no-op under focus emulation default (never raises the window)', async () => {

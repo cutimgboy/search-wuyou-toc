@@ -21,12 +21,21 @@ async function humanMouseMove({ cdpClient, targetId, urlPrefix, toX, toY }) {
     const y = it * it * it * fromY + 3 * it * it * t * cp1y + 3 * it * t * t * cp2y + t * t * t * toY;
 
     try {
-      await cdpClient.sendCommand({
-        targetId,
-        urlPrefix,
-        method: 'Input.dispatchMouseEvent',
-        params: { type: 'mouseMoved', x: Math.round(x), y: Math.round(y) }
-      });
+      if (typeof cdpClient.dispatchMouseMove === 'function') {
+        await cdpClient.dispatchMouseMove({
+          targetId,
+          urlPrefix,
+          x: Math.round(x),
+          y: Math.round(y)
+        });
+      } else {
+        await cdpClient.sendCommand({
+          targetId,
+          urlPrefix,
+          method: 'Input.dispatchMouseEvent',
+          params: { type: 'mouseMoved', x: Math.round(x), y: Math.round(y) }
+        });
+      }
     } catch (_) {
       // non-fatal
     }

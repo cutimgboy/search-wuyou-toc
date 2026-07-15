@@ -142,6 +142,60 @@ test('target inspect returns the bound session plus the current url', async () =
   assert.equal(payload.currentUrl, 'https://www.zhipin.com/web/chat/index');
 });
 
+test('standalone CLI rejects input-guard acquire because process exit cannot hold the lease', async () => {
+  const stderr = createWritable();
+  const result = await executeCli(['acquire-input-guard', '--run-id', '41'], {
+    stdout: createWritable(),
+    stderr,
+    env: {}
+  });
+
+  assert.equal(result.exitCode, 1);
+  assert.match(stderr.output, /boss_input_guard_requires_shared_client/);
+});
+
+test('shared CLI dependencies keep an acquired input guard across commands until explicit release', async () => {
+  let guardActive = false;
+  let releaseCalls = 0;
+  const dependencies = {
+    cdpClient: {},
+    sessionStore: {
+      async loadSession() {
+        return { targetId: 'boss-1', tabUrl: 'https://www.zhipin.com/web/chat/index' };
+      }
+    },
+    browserCommands: {
+      async acquireInputGuard() {
+        guardActive = true;
+        return { ok: true, mechanism: 'cdp_session_guard', targetId: 'boss-1' };
+      },
+      async releaseInputGuards() {
+        guardActive = false;
+        releaseCalls += 1;
+        return { ok: true, released: 1 };
+      },
+      async getUrl() {
+        assert.equal(guardActive, true, 'guard must remain active between CLI commands');
+        return 'https://www.zhipin.com/web/chat/index';
+      }
+    }
+  };
+  const options = {
+    stdout: createWritable(),
+    stderr: createWritable(),
+    env: { DATABASE_URL: 'sqlite::memory:', BOSS_INPUT_GUARD: 'true' },
+    dependencies
+  };
+
+  assert.equal((await executeCli(['acquire-input-guard', '--run-id', '41'], options)).exitCode, 0);
+  assert.equal(guardActive, true);
+  assert.equal(releaseCalls, 0, 'executeCli must not release a caller-owned CdpClient');
+  assert.equal((await executeCli(['target', 'inspect', '--run-id', '41'], options)).exitCode, 0);
+  assert.equal((await executeCli(['release-input-guards', '--run-id', '41'], options)).exitCode, 0);
+  assert.equal(guardActive, false);
+  assert.equal(releaseCalls, 1);
+});
+
 test('chat-send-image validates image and calls browser command', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'search-boss-cli-image-'));
   const imagePath = path.join(dir, 'followup.png');

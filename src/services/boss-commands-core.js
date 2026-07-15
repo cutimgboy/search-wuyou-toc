@@ -76,6 +76,20 @@ async function setIgnoreInputEvents({ cdpClient, targetId, urlPrefix, ignore = t
   });
 }
 
+async function acquireInputGuard({ cdpClient, targetId, urlPrefix } = {}) {
+  if (typeof cdpClient?.acquireInputGuard !== 'function') {
+    throw new Error('boss_input_guard_unavailable');
+  }
+  return cdpClient.acquireInputGuard({ targetId, urlPrefix });
+}
+
+async function releaseInputGuards({ cdpClient } = {}) {
+  if (typeof cdpClient?.releaseInputGuards !== 'function') {
+    throw new Error('boss_input_guard_unavailable');
+  }
+  return cdpClient.releaseInputGuards();
+}
+
 async function verifyInputGuard({ cdpClient, targetId, urlPrefix } = {}) {
   if (typeof cdpClient?.verifyInputGuard !== 'function') {
     throw new Error('boss_input_guard_unavailable');
@@ -854,6 +868,8 @@ module.exports = {
   realClickByText,
   bringToFront,
   setIgnoreInputEvents,
+  acquireInputGuard,
+  releaseInputGuards,
   verifyInputGuard,
   isBossChatConversationUrl,
   assertBossChatConversationPage,

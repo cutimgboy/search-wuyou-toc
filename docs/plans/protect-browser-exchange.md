@@ -23,25 +23,27 @@
 - 短连接 `set(true)` 后关闭 → 状态随即复位,等于没设(旧实现的致命缺陷)。
 - 保持连接持有 ignore=true → 外部/用户输入被挡,但自动化自己的 dispatch 也被挡。
 
-因此 `BossCdpClient` 改为 **持久守卫连接 + dispatch 门控**(`inputGuard` 开关,默认开):
-- 每 target 一条持久 CDP 连接常驻 ignore=true,挡住用户输入;
-- 每次自动化输入 dispatch 串行地 `false → dispatch → true`,放行窗口毫秒级;
-- CLI 是「每命令一进程」,守卫连接生命周期 = 单条命令执行期;命令收尾统一放开(ignore=false
-  + 断连),进程崩溃则连接死亡由 Chrome 自动复位(fail-open),不滞留禁用态;
-- 守卫任一环节失败不阻断自动化(页面守卫+补偿兜底后果),但必须可见(warn)。
+因此 `BossCdpClient` 改为 **run 级持久守卫连接 + dispatch 门控**(`inputGuard` 开关,默认开):
+- 每个账号 runner 复用同一 `BossCdpClient`;target bind 后 acquire 一条持久连接并常驻
+  `ignore=true`,直到 run isolation lease release,覆盖命令之间的等待/读操作;
+- 每次自动化输入 dispatch 串行地 `false → dispatch → true`,仅短暂放行自动化动作;
+- 普通非 run CLI 命令不会懒创建 guard,避免产生无人持有的禁手连接;
+- runner/backend 进程崩溃时连接死亡,Chrome 自动复位(fail-open),不会滞留禁用态;
+- guard 任一环节失败不阻断已有页面/UID fail-closed 守卫,但该层不计为有效 isolation。
 
 ## 已落地
-- `BossCdpClient` input guard:`_withInputGate` / `verifyInputGuard` / `releaseInputGuards`;
-  `setIgnoreInputEvents` 仅保留清残留/诊断用途
+- `BossCdpClient` input guard:`acquireInputGuard` / `_withInputGate` / `releaseInputGuards`;
+  `verifyInputGuard`、`setIgnoreInputEvents` 仅保留诊断/孤儿恢复用途
 - `boss-commands-core`: `verifyInputGuard` / `isBossChatConversationUrl` / `assertBossChatConversationPage`
 - `downloadResumeAttachment` / `clickRequestResume` / `clickExchangeAction` / consent / 查看联系方式：入口和真实点击前 guard
 - target bind 成功后才申请隔离，确保新 run 已有精确 session target
-- `BossCliRunner.acquireBrowserWindowIsolation`：CDP 守卫**能力验证**(在真实 target 上跑一次
-  true→false 切换)+ 可选 native freeze;native 部分 acquire 失败立即回滚,native release 失败向上抛出
+- `BossCliRunner.acquireBrowserWindowIsolation`：真实持有 CDP guard + 可选 native freeze;
+  任一后续 acquire 失败回滚已持有层,任一 release 失败向上抛出
 - Mac native no-op 不算有效隔离；CDP 守卫与 native 至少一层必须真实成功
 - 正常 SIGTERM/SIGINT 先 abort + drain 活跃 run，让 launcher 释放禁手；启动 orphan-run 对账再按该 run 的账号/session 恢复 CDP + native 输入，恢复失败则**保留该 run 于 active 供下次重启重试**并打开 `automation_uncertain` hard gate(账号可知时)
 - native bridge 冻结失败且解冻也失败 → 错误带 `rollbackError` 经 HTTP/client 透传到 launcher 硬门禁
-- CLI：`set-ignore-input-events --ignore true|false`、`verify-input-guard`
+- CLI：runner 内部以共享 client 调用 `acquire-input-guard` / `release-input-guards`；standalone
+  acquire 会拒绝虚假 lease；`set-ignore-input-events` / `verify-input-guard` 保留诊断
 - 测试：page-left fail-closed、点击前二次守卫、input guard 门控/复用/fail-open、isolation rollback/release、orphan 恢复失败保留 run + 重试终结
 
 ## 验证
@@ -51,11 +53,13 @@ node --test tests/boss-cli-runner.test.js tests/boss-browser-commands.test.js \
   tests/run-orchestrator.test.js tests/toc-automation-service-sqlite.test.js \
   tests/agent-service-sqlite.test.js
 ```
-CDP 守卫「禁用户、放行自动化」用隔离真机 Chrome 集成探针实测确认(dispatch 落地 / 守卫期外部
-点击被挡 / 释放后恢复)。
+CDP 守卫用隔离真机 Chrome 的 runner 全链路探针实测确认：acquire 后外部点击被挡、自动化
+跨命令 dispatch 落地、只读命令后 guard 仍有效、lease release 后外部点击恢复。
 
 
 ## 第二阶段(已落地)
+- 简历附件 `downloaded` 由 SQLite trigger 在同一语句原子投影候选人状态；启动时回填历史分裂态
+- startup 与普通 scheduler stale cleanup 都先恢复 orphan 的 CDP/native 输入；恢复失败保留 active run
 - 简历补下载补偿队列(cherry-pick + 收敛)
 - 电话/微信补采: `listContactRecoveryCandidates` + inbox_drain 收尾 `#runContactRecoveryPhase`
   - 以 job_candidate 级 `exchange_*_collected` action 为完成真源，people 值只用于免开浏览器补写
