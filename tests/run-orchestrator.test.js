@@ -14,14 +14,19 @@ test('RunOrchestrator holds native browser window isolation across deterministic
       async releaseInstance(instanceId) { events.push(`release-instance:${instanceId}`); }
     },
     async _resolveRunnerForRun() { return { runner, instanceId: 9 }; },
+    // 真实契约:隔离在 target 绑定后申请,_withBrowserWindowIsolation 把 onTargetBound
+    // 交给 action,由 job-sync 在绑定成功后回调触发 acquire。
     async _withBrowserWindowIsolation({ runner: activeRunner, runId, action }) {
       assert.equal(activeRunner, runner);
-      events.push(`freeze:${runId}`);
-      try { return await action(); } finally { events.push(`unfreeze:${runId}`); }
+      const onTargetBound = async () => { events.push(`acquire-isolation:${runId}`); };
+      return await action({ onTargetBound });
     },
-    async _runDeterministicJobSync({ runId, bossCliRunner }) {
+    async _runDeterministicJobSync({ runId, bossCliRunner, onTargetBound }) {
       assert.equal(bossCliRunner, runner);
+      // 职位同步必须收到并在绑定后调用 onTargetBound,否则全程不申请隔离。
+      assert.equal(typeof onTargetBound, 'function', 'onTargetBound must be threaded through');
       events.push(`sync:${runId}`);
+      await onTargetBound();
       return { ok: true };
     }
   };
@@ -30,9 +35,8 @@ test('RunOrchestrator holds native browser window isolation across deterministic
   assert.deepEqual(result, { ok: true });
   assert.deepEqual(events, [
     'busy:9:42',
-    'freeze:42',
     'sync:42',
-    'unfreeze:42',
+    'acquire-isolation:42',
     'release-instance:9'
   ]);
 });

@@ -22,7 +22,13 @@ class RunOrchestrator {
       return await this.agentService._withBrowserWindowIsolation({
         runner: activeRunner,
         runId,
-        action: () => this.agentService._runDeterministicJobSync({ runId, bossCliRunner: activeRunner })
+        // 必须透传 onTargetBound:隔离在 target 绑定后才申请(见 AGENTS.md)。丢掉它,
+        // 职位同步全程不申请输入隔离(acquired: 0),交换链路无禁手保护。
+        action: ({ onTargetBound }) => this.agentService._runDeterministicJobSync({
+          runId,
+          bossCliRunner: activeRunner,
+          onTargetBound
+        })
       });
     } finally {
       if (resolvedInstanceId && this.agentService.browserInstanceManager) {
