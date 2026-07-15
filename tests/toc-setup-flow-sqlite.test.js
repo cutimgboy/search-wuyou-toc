@@ -9,6 +9,8 @@ const { JobService } = require('../src/services/job-service');
 const { AgentService } = require('../src/services/agent-service');
 const { PlanService } = require('../src/services/plan-service');
 const { RuntimeStateService } = require('../src/services/runtime-state-service');
+const { TaskLock } = require('../src/services/task-lock');
+const { TocBrowserReadinessService } = require('../src/services/toc-browser-readiness-service');
 
 function cdpFetchWithTargets(targets) {
   return async (url) => ({
@@ -370,6 +372,7 @@ test('TOC boss-login start does not require an already logged-in BOSS account', 
 test('TOC boss-login start clears the current session before opening the real login page', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
+  const taskLock = new TaskLock();
   const calls = [];
   const app = createApp({
     pool,
@@ -379,6 +382,7 @@ test('TOC boss-login start clears the current session before opening the real lo
       loginSecurity: { ipRateLimitDisabled: true }
     },
     services: {
+      taskLock,
       bossCliRunner: {
         async bindTarget(payload) { calls.push(['bindTarget', payload]); return { session: { targetId: 't1' } }; },
         async clearBossLoginState(payload) { calls.push(['clearBossLoginState', payload]); return { ok: true, cookiesCleared: true, storageCleared: true }; },
@@ -388,13 +392,19 @@ test('TOC boss-login start clears the current session before opening the real lo
   });
 
   try {
-    const started = await request(app).post('/api/setup/boss-login/start').expect(200);
+    const started = await request(app)
+      .post('/api/setup/boss-login/start')
+      .set('Host', '127.0.0.1')
+      .set('Origin', 'http://127.0.0.1')
+      .set('Sec-Fetch-Site', 'same-origin')
+      .expect(200);
     assert.equal(started.body.ok, true);
     assert.deepEqual(calls[0], ['bindTarget', { runId: 'toc-boss-login', mode: 'login' }]);
     assert.deepEqual(calls[1], ['clearBossLoginState', { runId: 'toc-boss-login' }]);
     assert.deepEqual(calls[2], ['navigateTo', { runId: 'toc-boss-login', url: 'https://www.zhipin.com/web/user/', force: true }]);
     assert.equal(started.body.loginNavigation.ok, true);
     assert.equal(started.body.loginNavigation.url, 'https://www.zhipin.com/web/user/');
+    assert.equal(taskLock.isBusy({ bossAccountId: 1 }), false);
   } finally {
     await pool.end();
   }
@@ -435,9 +445,25 @@ test('TOC boss-login start ensures Chrome is ready before navigating login page'
   }
 });
 
-test('TOC boss-login start reports an error when deterministic navigation fails', async () => {
+test('TOC boss-login start recovers native window interaction while owning the login task lock', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
+  const taskLock = new TaskLock();
+  let recoveryCalls = 0;
+  const browserReadiness = new TocBrowserReadinessService({
+    pool,
+    taskLock,
+    config: { bossCdpEndpoint: 'http://127.0.0.1:9223' },
+    launcherFactory: () => ({ ensureRunning: async () => ({ alreadyRunning: true }) }),
+    fetchCdp: cdpFetchWithTargets([]),
+    nativeAutomationClient: {
+      configured: true,
+      async recoverWindowInteraction() {
+        recoveryCalls += 1;
+        return { ok: true, recovered: true };
+      }
+    }
+  });
   const app = createApp({
     pool,
     config: {
@@ -446,6 +472,271 @@ test('TOC boss-login start reports an error when deterministic navigation fails'
       loginSecurity: { ipRateLimitDisabled: true }
     },
     services: {
+      taskLock,
+      browserReadiness,
+      bossCliRunner: {
+        async bindTarget() { return { session: { targetId: 't1' } }; },
+        async clearBossLoginState() { return { ok: true }; },
+        async navigateTo() { return { ok: true, url: 'https://www.zhipin.com/web/user/' }; }
+      }
+    }
+  });
+
+  try {
+    const response = await request(app).post('/api/setup/boss-login/start').send({}).expect(200);
+    assert.equal(response.body.ok, true);
+    assert.equal(recoveryCalls, 1);
+    assert.equal(taskLock.isBusy({ bossAccountId: 1 }), false);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC boss-login write endpoints reject cross-site and DNS-rebinding requests', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const calls = [];
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      cdpFetch: cdpFetchWithTargets(loggedInBossTargets),
+      bossCliRunner: {
+        async bindTarget() { calls.push('bindTarget'); return { session: { targetId: 't1' } }; },
+        async clearBossLoginState() { calls.push('clearBossLoginState'); return { ok: true }; },
+        async navigateTo() { calls.push('navigateTo'); return { ok: true, url: 'https://www.zhipin.com/web/user/' }; }
+      }
+    }
+  });
+
+  try {
+    const expectedError = {
+      error: 'boss_login_request_forbidden',
+      message: '仅允许从本机寻源助手发起 BOSS 登录。'
+    };
+    const fetchMetadataResponse = await request(app)
+      .post('/api/setup/boss-login/start')
+      .set('Sec-Fetch-Site', 'cross-site')
+      .expect(403);
+    assert.deepEqual(fetchMetadataResponse.body, expectedError);
+
+    const originResponse = await request(app)
+      .post('/api/setup/boss-login/start')
+      .set('Origin', 'https://evil.example')
+      .expect(403);
+    assert.deepEqual(originResponse.body, expectedError);
+
+    const rebindingResponse = await request(app)
+      .post('/api/setup/boss-login/start')
+      .set('Host', 'attacker.example')
+      .set('Origin', 'http://attacker.example')
+      .set('Sec-Fetch-Site', 'same-origin')
+      .expect(403);
+    assert.deepEqual(rebindingResponse.body, expectedError);
+
+    for (const [endpoint, body] of [
+      ['/api/setup/boss-login/finish', {}],
+      ['/api/setup/boss-login/confirm-identity', {}],
+      ['/api/setup/boss-login/unbind', { confirmText: '重置绑定' }]
+    ]) {
+      const response = await request(app)
+        .post(endpoint)
+        .set('Origin', 'https://evil.example')
+        .set('Sec-Fetch-Site', 'cross-site')
+        .send(body)
+        .expect(403);
+      assert.deepEqual(response.body, expectedError, endpoint);
+    }
+    assert.deepEqual(calls, []);
+
+    for (const [host, origin] of [
+      ['localhost', 'http://localhost'],
+      ['[::1]', 'http://[::1]']
+    ]) {
+      const response = await request(app)
+        .post('/api/setup/boss-login/start')
+        .set('Host', host)
+        .set('Origin', origin)
+        .set('Sec-Fetch-Site', 'same-origin')
+        .send({})
+        .expect(200);
+      assert.equal(response.body.ok, true, host);
+    }
+    assert.deepEqual(calls, [
+      'bindTarget', 'clearBossLoginState', 'navigateTo',
+      'bindTarget', 'clearBossLoginState', 'navigateTo'
+    ]);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC boss-login start rejects an explicit missing account instead of clearing the default account', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const calls = [];
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      bossCliRunner: {
+        async bindTarget() { calls.push('bindTarget'); },
+        async clearBossLoginState() { calls.push('clearBossLoginState'); },
+        async navigateTo() { calls.push('navigateTo'); }
+      }
+    }
+  });
+
+  try {
+    const bodyResponse = await request(app)
+      .post('/api/setup/boss-login/start')
+      .send({ accountId: 999 })
+      .expect(404);
+    assert.equal(bodyResponse.body.error, 'boss_account_not_found');
+
+    const headerResponse = await request(app)
+      .post('/api/setup/boss-login/start')
+      .set('X-Boss-Account-Id', '999')
+      .send({})
+      .expect(404);
+    assert.equal(headerResponse.body.error, 'boss_account_not_found');
+    assert.deepEqual(calls, []);
+
+    const account = (await pool.query(
+      'select auth_state, auth_reason from boss_accounts where id = 1'
+    )).rows[0];
+    assert.equal(account.auth_state, 'active');
+    assert.equal(account.auth_reason, null);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC check-chrome preserves the missing-account 404 contract', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    }
+  });
+
+  try {
+    const response = await request(app)
+      .get('/api/setup/check-chrome')
+      .set('X-Boss-Account-Id', '999')
+      .expect(404);
+    assert.deepEqual(response.body, {
+      error: 'boss_account_not_found',
+      message: '未找到指定的 BOSS 招聘号，请刷新后重试。'
+    });
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC boss-login start rejects an in-memory active task before touching browser login state', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const taskLock = new TaskLock();
+  taskLock.tryAcquire({ runId: 'active-source', taskType: 'source', bossAccountId: 1 });
+  const calls = [];
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      taskLock,
+      bossCliRunner: {
+        async bindTarget() { calls.push('bindTarget'); },
+        async clearBossLoginState() { calls.push('clearBossLoginState'); },
+        async navigateTo() { calls.push('navigateTo'); }
+      }
+    }
+  });
+
+  try {
+    const response = await request(app).post('/api/setup/boss-login/start').expect(409);
+    assert.equal(response.body.error, 'task_already_running');
+    assert.deepEqual(calls, []);
+    const browser = (await pool.query(
+      'select status, current_run_id from browser_instances where boss_account_id = 1'
+    )).rows[0];
+    assert.equal(browser.status, 'idle');
+    assert.equal(browser.current_run_id, null);
+  } finally {
+    taskLock.release('active-source');
+    await pool.end();
+  }
+});
+
+test('TOC boss-login start preserves a persistently busy browser when the memory lock is empty', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  await pool.query(
+    "update browser_instances set status = 'busy', current_run_id = 42 where boss_account_id = 1"
+  );
+  const taskLock = new TaskLock();
+  const calls = [];
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      taskLock,
+      bossCliRunner: {
+        async bindTarget() { calls.push('bindTarget'); },
+        async clearBossLoginState() { calls.push('clearBossLoginState'); },
+        async navigateTo() { calls.push('navigateTo'); }
+      }
+    }
+  });
+
+  try {
+    const response = await request(app).post('/api/setup/boss-login/start').expect(409);
+    assert.equal(response.body.error, 'task_already_running');
+    assert.deepEqual(calls, []);
+    const browser = (await pool.query(
+      'select status, current_run_id from browser_instances where boss_account_id = 1'
+    )).rows[0];
+    assert.equal(browser.status, 'busy');
+    assert.equal(browser.current_run_id, 42);
+    assert.equal(taskLock.isBusy({ bossAccountId: 1 }), false);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('TOC boss-login start reports an error when deterministic navigation fails', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const taskLock = new TaskLock();
+  const app = createApp({
+    pool,
+    config: {
+      bossCdpEndpoint: 'http://127.0.0.1:9223',
+      selfUpgradeEnabled: false,
+      loginSecurity: { ipRateLimitDisabled: true }
+    },
+    services: {
+      taskLock,
       bossCliRunner: {
         async bindTarget() { throw new Error('boss_target_not_found'); },
         async clearBossLoginState() { throw new Error('should_not_reach'); },
@@ -457,6 +748,7 @@ test('TOC boss-login start reports an error when deterministic navigation fails'
   try {
     const response = await request(app).post('/api/setup/boss-login/start').expect(502);
     assert.equal(response.body.error, 'boss_login_page_open_failed');
+    assert.equal(taskLock.isBusy({ bossAccountId: 1 }), false);
   } finally {
     await pool.end();
   }

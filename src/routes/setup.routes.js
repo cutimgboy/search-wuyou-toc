@@ -1,3 +1,4 @@
+const net = require('node:net');
 const path = require('node:path');
 const express = require('express');
 const { setRuntimeConfig } = require('../services/app-settings-store');
@@ -40,6 +41,7 @@ module.exports = function createSetupRouter({
   const businessCounts = getTocBusinessCountsInjected || getTocBusinessCounts;
   const resolveBossAccountForHr = createResolveBossAccountForHr(pool);
   const makeBossCdpClient = services.createBossCdpClient || ((options) => new BossCdpClient(options));
+  let loginLockSequence = 0;
 
   // profile 根目录:electron 注入 chromeUserDataDir=<userData>/chrome-profile,其父即 userData 根;
   // 各账号 profile 落到 <root>/chrome-profiles/<id>。缺省由 allocator 自行兜底。
@@ -52,11 +54,16 @@ module.exports = function createSetupRouter({
   // 解析目标账号 id:body/query 显式指定优先;否则复用 /api/* 的 X-Boss-Account-Id 当前招聘号。
   // settings 页检测/重登/解绑都是普通 api() 请求,只带账号头,因此这里不能只回退默认账号。
   async function resolveTargetAccountId(req) {
-    const raw = req.body?.accountId ?? req.query?.accountId;
-    const n = Number(raw);
-    if (Number.isInteger(n) && n > 0) {
-      const exists = await pool.query('select id from boss_accounts where id = $1 limit 1', [n]);
-      if (exists.rows[0]) return n;
+    const raw = req.body?.accountId
+      ?? req.query?.accountId
+      ?? req.header?.('x-boss-account-id');
+    if (raw != null) {
+      const n = Number(raw);
+      if (Number.isInteger(n) && n > 0) {
+        const exists = await pool.query('select id from boss_accounts where id = $1 limit 1', [n]);
+        if (exists.rows[0]) return n;
+      }
+      throw new Error('boss_account_not_found');
     }
     return resolveBossAccountForHr(req);
   }
@@ -98,6 +105,111 @@ module.exports = function createSetupRouter({
       } catch (_) { /* 默认账号仍可回退全局 singleton */ }
     }
     return services.bossCliRunner || null;
+  }
+
+  function isLoopbackAddress(address) {
+    let normalized = String(address || '').trim().toLowerCase();
+    if (normalized.startsWith('::ffff:')) normalized = normalized.slice(7);
+    if (net.isIP(normalized) === 4) return normalized.split('.')[0] === '127';
+    return normalized === '::1';
+  }
+
+  function isLoopbackHostname(hostname) {
+    const normalized = String(hostname || '')
+      .trim()
+      .toLowerCase()
+      .replace(/^\[|\]$/g, '');
+    return normalized === 'localhost' || isLoopbackAddress(normalized);
+  }
+
+  function localRequestOrigin(req) {
+    try {
+      const protocol = String(req.protocol || '').toLowerCase();
+      if (protocol !== 'http' && protocol !== 'https') return null;
+      const parsed = new URL(`${protocol}://${req.get('host') || ''}`);
+      if (parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) return null;
+      return isLoopbackHostname(parsed.hostname) ? parsed.origin : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function assertLocalLoginRequest(req) {
+    const expectedOrigin = localRequestOrigin(req);
+    if (!isLoopbackAddress(req.socket?.remoteAddress) || !expectedOrigin) {
+      throw new Error('boss_login_request_forbidden');
+    }
+
+    const fetchSite = String(req.get?.('sec-fetch-site') || '').trim().toLowerCase();
+    if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+      throw new Error('boss_login_request_forbidden');
+    }
+
+    const origin = String(req.get?.('origin') || '').trim();
+    if (!origin) return;
+    try {
+      const parsed = new URL(origin);
+      if (parsed.username
+        || parsed.password
+        || !isLoopbackHostname(parsed.hostname)
+        || parsed.origin !== expectedOrigin) {
+        throw new Error('boss_login_request_forbidden');
+      }
+    } catch (error) {
+      if (error?.message === 'boss_login_request_forbidden') throw error;
+      throw new Error('boss_login_request_forbidden');
+    }
+  }
+
+  router.use('/boss-login', (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+    try {
+      assertLocalLoginRequest(req);
+      return next();
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  function taskAlreadyRunningError(holder = null) {
+    const error = new Error('task_already_running');
+    error.holder = holder;
+    return error;
+  }
+
+  function acquireLoginTaskLock(accountId) {
+    const taskLock = services.taskLock;
+    if (!taskLock) return null;
+
+    const lockKey = { bossAccountId: accountId };
+    const lockRunId = `toc-boss-login-${accountId}-${Date.now()}-${++loginLockSequence}`;
+    if (typeof taskLock.tryAcquire === 'function') {
+      const acquired = taskLock.tryAcquire({
+        runId: lockRunId,
+        taskType: 'boss_login',
+        bossAccountId: accountId
+      });
+      if (!acquired) {
+        throw taskAlreadyRunningError(taskLock.getHolder?.(lockKey) || null);
+      }
+      return lockRunId;
+    }
+
+    if (taskLock.isBusy?.(lockKey)) {
+      throw taskAlreadyRunningError(taskLock.getHolder?.(lockKey) || null);
+    }
+    return null;
+  }
+
+  function assertBrowserAvailableForLogin(instance) {
+    if (!instance) return;
+    if (instance.status === 'busy' || instance.current_run_id != null) {
+      throw taskAlreadyRunningError({
+        runId: instance.current_run_id || null,
+        taskType: 'browser_instance',
+        bossAccountId: instance.boss_account_id || null
+      });
+    }
   }
 
   async function discardProvisioningAccount(accountId, fallbackEndpoint = null) {
@@ -199,7 +311,7 @@ module.exports = function createSetupRouter({
   }
 
 
-  router.get('/check-chrome', async (req, res) => {
+  router.get('/check-chrome', async (req, res, next) => {
     let accountId = null;
     let instance = null;
     let endpoint = config.bossCdpEndpoint || TOC_DEFAULT_BOSS_CDP_ENDPOINT;
@@ -225,7 +337,8 @@ module.exports = function createSetupRouter({
         ...(recovery || {})
       });
     } catch (error) {
-      res.status(503).json({
+      if (error?.message === 'boss_account_not_found') return next(error);
+      return res.status(503).json({
         ok: false,
         running: false,
         status: 'offline',
@@ -268,6 +381,7 @@ module.exports = function createSetupRouter({
   router.post('/boss-login/start', async (req, res, next) => {
     let provisioningAccountId = null;
     let provisioningEndpoint = null;
+    let loginLockRunId = null;
     try {
       const createAccount = /^(1|true|yes|on)$/i.test(String(req.body?.createAccount ?? ''));
       let accountId;
@@ -280,7 +394,9 @@ module.exports = function createSetupRouter({
         accountId = await resolveTargetAccountId(req);
       }
 
+      loginLockRunId = acquireLoginTaskLock(accountId);
       let instance = await loadBrowserInstance(accountId);
+      assertBrowserAvailableForLogin(instance);
       const endpoint = endpointForInstance(instance);
 
       await pool.query(
@@ -309,7 +425,8 @@ module.exports = function createSetupRouter({
         pool,
         reason: 'boss_login_start',
         endpoint,
-        instance
+        instance,
+        windowRecoveryLockRunId: loginLockRunId
       });
       const loginUrl = 'https://www.zhipin.com/web/user/';
       let loginNavigation = browserReady ? { browserReady } : null;
@@ -370,6 +487,8 @@ module.exports = function createSetupRouter({
         await discardProvisioningAccount(provisioningAccountId, provisioningEndpoint).catch(() => {});
       }
       next(error);
+    } finally {
+      if (loginLockRunId) services.taskLock?.release?.(loginLockRunId);
     }
   });
 

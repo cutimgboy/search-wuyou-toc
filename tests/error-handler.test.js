@@ -22,7 +22,9 @@ test('静态错误码:状态码与文案逐字映射', () => {
     ['automation_daily_limit_reached', 503, '自动化执行通道当日额度已用尽，未实际触发职位同步。'],
     ['automation_provider_error', 502, '自动化执行通道调用上游服务失败，未实际触发职位同步。'],
     ['invalid_role', 400, '不支持 legacy enterprise_admin 角色，请改用 dept_admin、system_admin 或 hr。'],
-    ['schedule_not_found', 404, '未找到对应的自动化任务配置。']
+    ['schedule_not_found', 404, '未找到对应的自动化任务配置。'],
+    ['boss_account_not_found', 404, '未找到指定的 BOSS 招聘号，请刷新后重试。'],
+    ['boss_login_request_forbidden', 403, '仅允许从本机寻源助手发起 BOSS 登录。']
   ];
   for (const [code, status, message] of cases) {
     const res = run(new Error(code));

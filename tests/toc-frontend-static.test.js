@@ -804,6 +804,10 @@ test('TOC BOSS account rail injects from /api/toc/accounts and switches by reloa
   assert.ok(renderSection.includes('setCurrentBossAccountId(id)'));
   assert.ok(renderSection.includes('location.reload()'));
   assert.ok(renderSection.includes('boss-rail-add'));
+  // localStorage 指向已删除账号时，必须持久化回退账号，避免后续 API 继续发送陈旧账号头。
+  const resolveSection = apiScript.slice(apiScript.indexOf('function resolveCurrentBossAccount'), apiScript.indexOf('function renderBossAccountRail'));
+  assert.ok(resolveSection.includes('Number(current.id) !== stored'));
+  assert.ok(resolveSection.includes('setCurrentBossAccountId(current.id)'));
   // boot 优先注入切换栏
   assert.ok(apiScript.includes('await hydrateBossAccountRail();'));
 });

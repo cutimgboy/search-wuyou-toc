@@ -7442,11 +7442,9 @@
 
   function resolveCurrentBossAccount(accounts) {
     const stored = getCurrentBossAccountId();
-    if (stored != null) {
-      const match = accounts.find((a) => Number(a.id) === stored);
-      if (match) return match;
-    }
-    return accounts[0] || null;
+    const current = accounts.find((account) => Number(account.id) === stored) || accounts[0] || null;
+    if (current && Number(current.id) !== stored) setCurrentBossAccountId(current.id);
+    return current;
   }
 
   function renderBossAccountRail(rail, accounts, currentId) {
@@ -7541,9 +7539,6 @@
     if (!accounts.length) return;
     const current = resolveCurrentBossAccount(accounts);
     const currentId = current?.id ?? null;
-    // 兜底高亮的账号(localStorage 为空时取 accounts[0])要立即持久化,使后续所有页面 hydrate 的
-    // X-Boss-Account-Id 头与 rail 高亮同口径;否则首启/清缓存后走"无头→后端默认账号",可能不一致。
-    if (getCurrentBossAccountId() == null && currentId != null) setCurrentBossAccountId(currentId);
     const rail = document.createElement('aside');
     rail.className = 'boss-account-rail';
     rail.setAttribute('aria-label', 'BOSS 招聘账号切换');

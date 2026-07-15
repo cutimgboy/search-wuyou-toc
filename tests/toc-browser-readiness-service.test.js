@@ -259,7 +259,7 @@ test('ensureReady recovers orphaned native window interaction before automation'
   assert.equal(result.windowRecovery.recovered, true);
 });
 
-test('ensureReady never recovers window interaction while the account task lock is held', async () => {
+test('ensureReady never recovers window interaction when a different task owns the account lock', async () => {
   let recoveryCalls = 0;
   const checkedAccounts = [];
   const service = new TocBrowserReadinessService({
@@ -275,6 +275,9 @@ test('ensureReady never recovers window interaction while the account task lock 
       isBusy(key) {
         checkedAccounts.push(key);
         return true;
+      },
+      getHolder() {
+        return { runId: 'active-source' };
       }
     },
     config: { bossCdpEndpoint: 'http://127.0.0.1:9223' },
@@ -285,13 +288,48 @@ test('ensureReady never recovers window interaction while the account task lock 
     }
   });
 
-  const result = await service.ensureReady();
+  const result = await service.ensureReady({ windowRecoveryLockRunId: 'toc-boss-login-1' });
   assert.equal(recoveryCalls, 0);
   assert.deepEqual(checkedAccounts, [{ bossAccountId: 1 }]);
   assert.equal(result.windowRecovery.skipped, 'persistent_browser_ownership_uncertain');
 });
 
-test('ensureReady never recovers window interaction while persistent state may still own the browser', async () => {
+test('ensureReady recovers window interaction when the caller owns the account task lock', async () => {
+  let recoveryCalls = 0;
+  const checkedAccounts = [];
+  const service = new TocBrowserReadinessService({
+    pool: {
+      async query(sql) {
+        if (sql.includes('from browser_instances bi')) {
+          return { rows: [{ status: 'idle', current_run_id: null, boss_account_id: 1, active_run_count: 0 }] };
+        }
+        return { rows: [] };
+      }
+    },
+    taskLock: {
+      isBusy(key) {
+        checkedAccounts.push(key);
+        return true;
+      },
+      getHolder() {
+        return { runId: 'toc-boss-login-1' };
+      }
+    },
+    config: { bossCdpEndpoint: 'http://127.0.0.1:9223' },
+    launcherFactory: () => ({ ensureRunning: async () => ({ alreadyRunning: true }) }),
+    fetchCdp: cdpFetchWithTargets([]),
+    nativeAutomationClient: {
+      async recoverWindowInteraction() { recoveryCalls += 1; return { ok: true, recovered: true }; }
+    }
+  });
+
+  const result = await service.ensureReady({ windowRecoveryLockRunId: 'toc-boss-login-1' });
+  assert.equal(recoveryCalls, 1);
+  assert.deepEqual(checkedAccounts, [{ bossAccountId: 1 }]);
+  assert.equal(result.windowRecovery.recovered, true);
+});
+
+test('ensureReady preserves persistent ownership gates even when the caller owns the account lock', async () => {
   const unsafeStates = [
     { status: 'busy', current_run_id: null, boss_account_id: 1, active_run_count: 0 },
     { status: 'idle', current_run_id: 77, boss_account_id: 1, active_run_count: 0 },
@@ -307,7 +345,10 @@ test('ensureReady never recovers window interaction while persistent state may s
           return { rows: [] };
         }
       },
-      taskLock: { isBusy: () => false },
+      taskLock: {
+        isBusy: () => true,
+        getHolder: () => ({ runId: 'toc-boss-login-1' })
+      },
       config: { bossCdpEndpoint: 'http://127.0.0.1:9223' },
       launcherFactory: () => ({ ensureRunning: async () => ({ alreadyRunning: true }) }),
       fetchCdp: cdpFetchWithTargets([]),
@@ -316,7 +357,7 @@ test('ensureReady never recovers window interaction while persistent state may s
       }
     });
 
-    const result = await service.ensureReady();
+    const result = await service.ensureReady({ windowRecoveryLockRunId: 'toc-boss-login-1' });
     assert.equal(recoveryCalls, 0, `must not recover for ${JSON.stringify(state)}`);
     assert.deepEqual(result.windowRecovery, {
       ok: true,

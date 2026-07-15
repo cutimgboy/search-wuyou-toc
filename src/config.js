@@ -32,7 +32,7 @@ function buildConfig(env = process.env) {
   return {
     riskProfile: riskProfile.riskProfile,
     port: Number(env.PORT || 3000),
-    host: readOptionalEnv(env, 'HOST'),
+    host: readOptionalEnv(env, 'HOST') || '127.0.0.1',
     databaseUrl,
     tocDeviceId: readOptionalEnv(env, 'TOC_DEVICE_ID'),
     // 跨账号同构打散用的"安装级稳定熵":优先用显式 TOC_DEVICE_ID,回落主机名。
