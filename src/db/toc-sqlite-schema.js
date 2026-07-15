@@ -325,6 +325,26 @@ create table if not exists resume_download_recoveries (
 create index if not exists resume_download_recoveries_due_idx
   on resume_download_recoveries (boss_account_id, status, next_attempt_at, last_attempt_at);
 
+-- 电话/微信按岗位候选人 + 联系方式类型分别退避。完成条件是对应
+-- exchange_*_collected action 已落库,不能只看 people 上的跨岗位共享值。
+create table if not exists contact_recoveries (
+  id integer primary key autoincrement,
+  boss_account_id integer not null references boss_accounts(id) on delete cascade,
+  job_candidate_id integer not null references job_candidates(id) on delete cascade,
+  contact_type text not null check (contact_type in ('phone', 'wechat')),
+  status text not null default 'backoff' check (status in ('backoff', 'completed')),
+  attempt_count integer not null default 0,
+  last_attempt_at text,
+  next_attempt_at text,
+  last_error text,
+  created_at text not null default current_timestamp,
+  updated_at text not null default current_timestamp,
+  unique (job_candidate_id, contact_type)
+);
+
+create index if not exists contact_recoveries_due_idx
+  on contact_recoveries (boss_account_id, status, next_attempt_at, last_attempt_at);
+
 create table if not exists sourcing_run_events (
   id integer primary key autoincrement,
   run_id integer not null references sourcing_runs(id) on delete cascade,

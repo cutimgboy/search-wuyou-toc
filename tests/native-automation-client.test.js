@@ -73,6 +73,35 @@ test('NativeAutomationClient keeps a window isolation lease alive and releases i
   assert.equal(cleared, 17);
 });
 
+test('NativeAutomationClient keeps a failed window release retryable', async () => {
+  let releaseCalls = 0;
+  let cleared = 0;
+  const client = new NativeAutomationClient({
+    url: 'http://127.0.0.1:54323',
+    token: 'native-token',
+    setIntervalImpl: () => 19,
+    clearIntervalImpl: () => { cleared += 1; },
+    fetchImpl: async (url) => {
+      if (url.endsWith('/window/acquire')) {
+        return jsonResponse(201, { ok: true, leaseToken: 'window-retry', frozen: true });
+      }
+      if (url.endsWith('/window/release')) {
+        releaseCalls += 1;
+        if (releaseCalls === 1) return jsonResponse(503, { error: 'window_operation_busy' });
+        return jsonResponse(200, { ok: true, released: true });
+      }
+      return jsonResponse(200, { ok: true, renewed: true });
+    }
+  });
+
+  const lease = await client.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223' });
+  await assert.rejects(() => lease.release(), /window_operation_busy/);
+  assert.equal(cleared, 0);
+  assert.equal(await lease.release(), true);
+  assert.equal(releaseCalls, 2);
+  assert.equal(cleared, 1);
+});
+
 test('NativeAutomationClient requests orphaned window interaction recovery', async () => {
   const calls = [];
   const client = new NativeAutomationClient({

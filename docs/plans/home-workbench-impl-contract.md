@@ -47,6 +47,7 @@ Query:`?date=YYYY-MM-DD`(可选)。响应示例:
     "usedLedger": 21,
     "target": 30,
     "resumes": 2,
+    "resumesDownloaded": 2,
     "newCandidates": 34,
     "responded": 6,
     "needsFollowup": 15,

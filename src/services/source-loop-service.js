@@ -181,6 +181,7 @@ class SourceLoopService {
     bossAccountId = null,
     signal,
     heartbeat,
+    onTargetBound,
     inboxPreemptEnabled = false,
     inboxPreemptGreetIntervalMin = null,
     inboxPreemptGreetIntervalMax = null
@@ -202,6 +203,7 @@ class SourceLoopService {
       runner,
       signal,
       heartbeat,
+      onTargetBound,
       inboxPreemptEnabled: Boolean(inboxPreemptEnabled),
       inboxPreemptGreetInterval
     });
@@ -216,6 +218,7 @@ class SourceLoopService {
     runner,
     signal,
     heartbeat,
+    onTargetBound,
     inboxPreemptEnabled,
     inboxPreemptGreetInterval
   }) {
@@ -266,6 +269,7 @@ class SourceLoopService {
         jobKey,
         jobId: jobContext.bossEncryptJobId || null
       });
+      if (typeof onTargetBound === 'function') await onTargetBound();
     } catch (error) {
       const authInfo = this.#authInfoFromError(error, 'bind_target');
       if (authInfo) {

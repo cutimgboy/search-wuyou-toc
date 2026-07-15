@@ -133,6 +133,32 @@ test('native window operations reserve the CDP port before awaiting Win32 work',
   await bridge.close();
 });
 
+test('native bridge shutdown clears CDP input before unfreezing an active window lease', async () => {
+  const calls = [];
+  const bridge = createNativeAutomationBridge({
+    clipboard: { writeImage() {} },
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
+    cdpInputRecoveryImpl: async ({ endpoint }) => {
+      calls.push(`cdp:${endpoint}`);
+      return { ok: true };
+    },
+    windowIsolationImpl: async ({ frozen }) => {
+      calls.push(`native:${frozen}`);
+      return { ok: true, frozen };
+    },
+    leaseTimeoutMs: 5_000
+  });
+
+  await bridge.acquireWindowIsolation({ endpoint: 'http://127.0.0.1:9223', owner: 'run-1' });
+  await bridge.close();
+
+  assert.deepEqual(calls, [
+    'native:true',
+    'cdp:http://127.0.0.1:9223',
+    'native:false'
+  ]);
+});
+
 test('native bridge shutdown unwinds a freeze that finishes after close starts', async () => {
   let releaseFreeze;
   const freezeGate = new Promise((resolve) => { releaseFreeze = resolve; });

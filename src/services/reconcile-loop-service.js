@@ -461,7 +461,12 @@ class ReconcileLoopService {
         eventType: 'reconcile_loop_warning',
         stage: 'reconcile_loop',
         message: `${label.text} label hit but contact not collected on thread`,
-        payload: { label: label.kind, encryptUid, exchangeState }
+        payload: {
+          label: label.kind,
+          encryptUid,
+          phoneCollected: Boolean(exchangeState?.phone?.collected),
+          wechatCollected: Boolean(exchangeState?.wechat?.collected)
+        }
       });
       return;
     }
@@ -473,7 +478,8 @@ class ReconcileLoopService {
       try {
         const fetched = await runner.inspectExchangedContactValue({
           runId,
-          contactType: target
+          contactType: target,
+          expectedUid: encryptUid
         });
         value = normalizeContactValue(fetched?.value, target);
       } catch (_) {
@@ -623,7 +629,7 @@ class ReconcileLoopService {
     let downloadResult;
     let downloadFailed = false;
     try {
-      downloadResult = await runner.resumeDownload({ runId, outputPath });
+      downloadResult = await runner.resumeDownload({ runId, outputPath, expectedUid: encryptUid });
     } catch (error) {
       downloadFailed = true;
       await this.#recordEvent(runId, {

@@ -145,9 +145,33 @@ function createTocElectronMain({
   function stopBackend() {
     if (shutdownPromise) return shutdownPromise;
     const pendingCleanup = [];
+    let backendStopped = Promise.resolve();
     if (backendProcess && typeof backendProcess.kill === 'function') {
-      backendProcess.kill();
+      const processToStop = backendProcess;
       backendProcess = null;
+      if (typeof processToStop.once === 'function') {
+        backendStopped = new Promise((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve();
+          };
+          const timer = setTimeout(finish, 16_000);
+          timer.unref?.();
+          try {
+            processToStop.once('exit', finish);
+            processToStop.once('error', finish);
+            processToStop.kill();
+          } catch (_) {
+            finish();
+          }
+        });
+        pendingCleanup.push(backendStopped);
+      } else {
+        processToStop.kill();
+      }
     }
     if (removePowerMonitorDiagnostics) {
       removePowerMonitorDiagnostics();
@@ -169,7 +193,10 @@ function createTocElectronMain({
     }
     if (nativeAutomationBridge && typeof nativeAutomationBridge.close === 'function') {
       try {
-        pendingCleanup.push(Promise.resolve(nativeAutomationBridge.close()).catch((error) => {
+        // Backend SIGTERM first drains CDP/native leases. Keep the bridge alive until that child exits;
+        // closing both concurrently can make a successful native release look failed and hard-gate the account.
+        const bridgeToClose = nativeAutomationBridge;
+        pendingCleanup.push(backendStopped.then(() => bridgeToClose.close()).catch((error) => {
           console.warn(`[toc-app] unable to close native automation bridge: ${error.message}`);
         }));
       } catch (error) {

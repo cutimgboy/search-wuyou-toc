@@ -6,6 +6,55 @@ const { ensureDatabaseSchema } = require('../src/db/init');
 const { AgentService } = require('../src/services/agent-service');
 const { JobService } = require('../src/services/job-service');
 
+test('AgentService does not report success when browser input isolation cannot be released', async () => {
+  const agent = new AgentService({ pool: {} });
+  await assert.rejects(
+    () => agent._withBrowserWindowIsolation({
+      runId: 42,
+      runner: {
+        async acquireBrowserWindowIsolation() {
+          return { async release() { throw new Error('cdp_unignore_failed'); } };
+        }
+      },
+      action: async ({ onTargetBound }) => {
+        await onTargetBound();
+        return { ok: true };
+      }
+    }),
+    /cdp_unignore_failed/
+  );
+});
+
+test('AgentService orphan recovery resolves the account runner without acquiring a busy instance', async () => {
+  const pool = createSqlitePool('sqlite::memory:');
+  await ensureDatabaseSchema(pool);
+  const calls = [];
+  const agent = new AgentService({
+    pool,
+    browserInstanceManager: {
+      async resolveRunnerForAccount(bossAccountId) {
+        calls.push(bossAccountId);
+        return {
+          async recoverBrowserWindowInteraction({ runId }) {
+            return { ok: true, runId };
+          }
+        };
+      },
+      async acquireRunner() {
+        throw new Error('busy instance must not be acquired during orphan recovery');
+      }
+    }
+  });
+  try {
+    const run = await agent.createRun({ runKey: 'orphan-recovery-runner', mode: 'sync_jobs' });
+    const result = await agent.recoverBrowserWindowInteraction({ runId: run.id });
+    assert.deepEqual(calls, [1]);
+    assert.deepEqual(result, { ok: true, runId: run.id });
+  } finally {
+    await pool.end();
+  }
+});
+
 test('AgentService listRuns 按 BOSS 账号隔离运行记录', async () => {
   const pool = createSqlitePool('sqlite::memory:');
   await ensureDatabaseSchema(pool);
@@ -394,6 +443,11 @@ test('AgentService listContactRecoveryCandidates 回访已交换未落库的电�
     await jobs.upsertJobsBatch({
       jobs: [{ jobKey: 'boss:contact-rec', bossEncryptJobId: 'enc-contact-rec', jobName: '联系方式补采' }]
     });
+    await pool.query("insert into boss_accounts (id, display_name) values (2, '账号二')");
+    await jobs.upsertJobsBatch({
+      bossAccountId: 2,
+      jobs: [{ jobKey: 'boss:contact-rec-2', bossEncryptJobId: 'enc-contact-rec-2', jobName: '账号二联系方式补采' }]
+    });
     const run = await agent.createRun({ runKey: 'contact-recover:list', jobKey: 'boss:contact-rec', mode: 'inbox_drain' });
     const hoursAgo = (h) => new Date(Date.now() - h * 3600 * 1000).toISOString();
 
@@ -429,6 +483,7 @@ test('AgentService listContactRecoveryCandidates 回访已交换未落库的电�
           [jcId, `wechat-sent:${geek}`, sentAt]
         );
       }
+      return jcId;
     };
 
     await seed({ geek: 'need-phone', phoneSent: true });
@@ -436,16 +491,103 @@ test('AgentService listContactRecoveryCandidates 回访已交换未落库的电�
     await seed({ geek: 'already-phone', phone: '13800000000', phoneSent: true });
     await seed({ geek: 'no-send' });
     await seed({ geek: 'unsuitable', phoneSent: true, guard: 'unsuitable' });
-    await seed({ geek: 'stale', phoneSent: true, sentAt: hoursAgo(24 * 10) });
+    const staleCandidateId = await seed({ geek: 'stale', phoneSent: true, sentAt: hoursAgo(24 * 10) });
+    await pool.query(
+      "insert into people (boss_account_id, boss_encrypt_geek_id, name) values (2, 'account-2-contact', '账号二候选人')"
+    );
+    const account2Candidate = await pool.query(
+      `insert into job_candidates (job_id, person_id, lifecycle_status, guard_status)
+       select j.id, p.id, 'responded', 'active'
+         from jobs j, people p
+        where j.job_key = 'boss:contact-rec-2' and j.boss_account_id = 2
+          and p.boss_encrypt_geek_id = 'account-2-contact' and p.boss_account_id = 2
+       returning id`
+    );
+    await pool.query(
+      `insert into candidate_actions (job_candidate_id, action_type, dedupe_key, payload, created_at)
+       values ($1, 'exchange_phone_sent', 'phone-sent:account-2-contact', '{}', $2)`,
+      [account2Candidate.rows[0].id, hoursAgo(1)]
+    );
 
-    const rows = await agent.listContactRecoveryCandidates({ runId: run.id, windowDays: 3, limit: 10 });
-    assert.deepEqual(rows.map((r) => r.encryptUid).sort(), ['need-phone', 'need-wechat']);
+    const now = new Date();
+    const rows = await agent.listContactRecoveryCandidates({ runId: run.id, windowDays: 3, limit: 10, now });
+    assert.deepEqual(
+      rows.map((r) => r.encryptUid).sort(),
+      ['already-phone', 'need-phone', 'need-wechat', 'stale'],
+      '全局 people 已有值但岗位 action 缺失、以及历史待办都必须进入补偿'
+    );
     const phoneRow = rows.find((r) => r.encryptUid === 'need-phone');
     assert.equal(phoneRow.needPhone, true);
     assert.equal(phoneRow.needWechat, false);
+    const storedPhoneRow = rows.find((r) => r.encryptUid === 'already-phone');
+    assert.equal(storedPhoneRow.storedPhone, '13800000000');
     const wechatRow = rows.find((r) => r.encryptUid === 'need-wechat');
     assert.equal(wechatRow.needPhone, false);
     assert.equal(wechatRow.needWechat, true);
+    assert.equal(rows.some((row) => row.encryptUid === 'account-2-contact'), false, '账号一 run 不能看到账号二补偿项');
+
+    const account2Run = await agent.createRun({
+      runKey: 'contact-recover:list:account-2',
+      jobKey: 'boss:contact-rec-2',
+      mode: 'inbox_drain',
+      bossAccountId: 2
+    });
+    const account2Rows = await agent.listContactRecoveryCandidates({ runId: account2Run.id, limit: 10, now });
+    assert.deepEqual(account2Rows.map((row) => row.encryptUid), ['account-2-contact']);
+
+    await agent.beginContactRecoveryAttempts({
+      runId: run.id,
+      candidateId: staleCandidateId,
+      contactTypes: ['phone'],
+      occurredAt: now.toISOString()
+    });
+    const duringBackoff = await agent.listContactRecoveryCandidates({ runId: run.id, limit: 10, now });
+    assert.equal(duringBackoff.some((row) => row.encryptUid === 'stale'), false);
+
+    const due = await agent.listContactRecoveryCandidates({
+      runId: run.id,
+      limit: 10,
+      now: new Date(now.getTime() + 16 * 60_000)
+    });
+    assert.equal(due.some((row) => row.encryptUid === 'stale'), true);
+
+    await agent.finishContactRecoveryAttempt({
+      runId: run.id,
+      candidateId: staleCandidateId,
+      contactType: 'phone',
+      status: 'completed'
+    });
+    const completedWithoutAction = await agent.listContactRecoveryCandidates({
+      runId: run.id,
+      limit: 10,
+      now: new Date(now.getTime() + 16 * 60_000)
+    });
+    assert.equal(
+      completedWithoutAction.some((row) => row.encryptUid === 'stale'),
+      true,
+      '队列状态不能越过岗位级 collected action 这个业务真源'
+    );
+
+    await agent.recordAction({
+      runId: run.id,
+      candidateId: staleCandidateId,
+      eventId: 'contact-collected-redacted-event',
+      actionType: 'exchange_phone_collected',
+      dedupeKey: 'contact-collected-redacted-event',
+      payload: { value: '13800007777', source: 'contact_recovery' }
+    });
+    const redactedEvent = await pool.query(
+      "select payload from sourcing_run_events where event_id = 'contact-collected-redacted-event'"
+    );
+    const eventPayload = JSON.parse(redactedEvent.rows[0].payload);
+    assert.equal(eventPayload.value, undefined, '运行日志不得复制联系方式明文');
+    assert.equal(eventPayload.hasValue, true);
+    const completedWithAction = await agent.listContactRecoveryCandidates({
+      runId: run.id,
+      limit: 10,
+      now: new Date(now.getTime() + 16 * 60_000)
+    });
+    assert.equal(completedWithAction.some((row) => row.encryptUid === 'stale'), false);
   } finally {
     await pool.end();
   }

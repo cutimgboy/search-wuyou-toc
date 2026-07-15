@@ -12,6 +12,26 @@ const { services, tocAutomationService, sourceLoopService, settingsCodec, reload
 
 const app = createApp({ services, config, pool });
 
+let shutdownPromise = null;
+async function shutdown(signal) {
+  if (shutdownPromise) return shutdownPromise;
+  shutdownPromise = (async () => {
+    console.log(`[shutdown] received ${signal}; draining browser automation`);
+    const result = await tocAutomationService?.shutdown?.({ timeoutMs: 15_000 });
+    if (result?.drained === false) {
+      console.warn(`[shutdown] browser automation drain timed out: ${JSON.stringify(result)}`);
+    }
+    await pool.end?.();
+  })().catch((error) => {
+    console.error('[shutdown] cleanup failed:', error && error.stack ? error.stack : error);
+  }).finally(() => {
+    process.exit(0);
+  });
+  return shutdownPromise;
+}
+process.once('SIGTERM', () => { shutdown('SIGTERM'); });
+process.once('SIGINT', () => { shutdown('SIGINT'); });
+
 start({
   app,
   services,

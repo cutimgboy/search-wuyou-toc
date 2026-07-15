@@ -2,13 +2,29 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 
 const { setBrowserWindowFrozenByEndpoint } = require('../services/windows-window-opacity');
+const { BossCdpClient } = require('../services/boss-cdp-client');
 
 const DEFAULT_CLIPBOARD_LEASE_TIMEOUT_MS = 60 * 1000;
+const CDP_INPUT_RECOVERY_TIMEOUT_MS = 3 * 1000;
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 const MAX_BODY_BYTES = Math.ceil(MAX_IMAGE_BYTES * 4 / 3) + 64 * 1024;
 
 function createNativeError(code, message, status = 500) {
   return Object.assign(new Error(message), { code, status });
+}
+
+async function withTimeout(promise, timeoutMs, message) {
+  let timer = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+      })
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function windowEndpointKey(endpoint) {
@@ -25,6 +41,7 @@ function createNativeAutomationBridge({
   clipboard,
   nativeImage,
   windowIsolationImpl = setBrowserWindowFrozenByEndpoint,
+  cdpInputRecoveryImpl = null,
   leaseTimeoutMs = DEFAULT_CLIPBOARD_LEASE_TIMEOUT_MS,
   randomUUID = crypto.randomUUID,
   logger = console
@@ -278,6 +295,21 @@ function createNativeAutomationBridge({
     while (windowOperationPromises.size > 0) {
       await Promise.allSettled([...windowOperationPromises]);
     }
+    if (typeof cdpInputRecoveryImpl === 'function') {
+      const endpoints = [...new Set([...windowLeases.values()].map((lease) => lease.endpoint).filter(Boolean))];
+      const recoveries = await Promise.allSettled(
+        endpoints.map((endpoint) => withTimeout(
+          Promise.resolve().then(() => cdpInputRecoveryImpl({ endpoint })),
+          CDP_INPUT_RECOVERY_TIMEOUT_MS,
+          'cdp_input_recovery_timeout'
+        ))
+      );
+      recoveries.forEach((result, index) => {
+        if (result.status === 'rejected') {
+          logger.warn?.(`[toc-native] CDP input recovery failed for ${endpoints[index]}: ${result.reason?.message || result.reason}`);
+        }
+      });
+    }
     await Promise.allSettled([...windowLeases.keys()].map((token) => releaseWindowIsolation(token)));
   }
 
@@ -326,8 +358,33 @@ function decodeImage(value) {
   return buffer;
 }
 
+async function recoverCdpInputForEndpoint({ endpoint } = {}) {
+  const client = new BossCdpClient({ endpoint: String(endpoint || '') });
+  const targets = await client.listTargets();
+  const bossTargets = targets.filter((target) => {
+    if (target?.type && target.type !== 'page') return false;
+    try {
+      const hostname = new URL(String(target?.url || '')).hostname.toLowerCase();
+      return hostname === 'zhipin.com' || hostname.endsWith('.zhipin.com');
+    } catch (_) {
+      return false;
+    }
+  });
+  const results = await Promise.allSettled(bossTargets.map((target) => client.setIgnoreInputEvents({
+    targetId: target.id,
+    urlPrefix: 'https://www.zhipin.com/',
+    ignore: false
+  })));
+  const failure = results.find((result) => result.status === 'rejected');
+  if (failure) throw failure.reason;
+  return { ok: true, recoveredTargets: bossTargets.length };
+}
+
 async function startNativeAutomationBridgeServer(options = {}) {
-  const bridge = options.bridge || createNativeAutomationBridge(options);
+  const bridge = options.bridge || createNativeAutomationBridge({
+    ...options,
+    cdpInputRecoveryImpl: options.cdpInputRecoveryImpl || recoverCdpInputForEndpoint
+  });
   const token = options.token || crypto.randomBytes(24).toString('hex');
   const server = http.createServer((req, res) => {
     handleBridgeRequest({ req, res, bridge, token }).catch((error) => {

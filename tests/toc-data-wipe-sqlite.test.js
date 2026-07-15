@@ -125,6 +125,8 @@ test('POST /api/toc/data/wipe clears business data but preserves local settings 
       'candidate_actions',
       'candidate_messages',
       'candidate_sightings',
+      'resume_download_recoveries',
+      'contact_recoveries',
       'job_candidates',
       'people',
       'sourcing_run_events',

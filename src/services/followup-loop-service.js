@@ -97,7 +97,6 @@ const MESSAGE_READ_FAILURE_BREAKER = 3;
 const CHAT_INDEX_URL = 'https://www.zhipin.com/web/chat/index';
 const RESUME_RECOVERY_MAX_PER_RUN = 2;
 const CONTACT_RECOVERY_MAX_PER_RUN = 2;
-const CONTACT_RECOVERY_WINDOW_DAYS = 3;
 const RECOMMEND_INDEX_URL = 'https://www.zhipin.com/web/chat/recommend';
 
 // isBossHostname / isRecommendPageUrl 统一从 source-loop-pure 引入(唯一权威定义,
@@ -221,7 +220,8 @@ class FollowupLoopService {
     bossAccountId = null,
     inboxDrainContext,
     signal,
-    heartbeat
+    heartbeat,
+    onTargetBound
   } = {}) {
     const runner = runnerOverride || this.bossCliRunner;
     const effectiveMaxThreads = overrideMaxThreads || this.maxThreads;
@@ -262,6 +262,7 @@ class FollowupLoopService {
         inboxDrainContext,
         signal,
         heartbeat,
+        onTargetBound,
         pageHandoff
       });
       return runResult;
@@ -290,7 +291,7 @@ class FollowupLoopService {
     }
   }
 
-  async #runImpl({ runId, jobKey, mode, effectiveMaxThreads, effectiveInteractionTypes, effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit, effectiveRechatActiveMinutesStart, effectiveRechatActiveMinutesEnd, runner, inboxDrainContext, signal, heartbeat, pageHandoff }) {
+  async #runImpl({ runId, jobKey, mode, effectiveMaxThreads, effectiveInteractionTypes, effectiveRechatMaxScanDays, effectiveRechatConsecutiveOutboundLimit, effectiveRechatActiveMinutesStart, effectiveRechatActiveMinutesEnd, runner, inboxDrainContext, signal, heartbeat, onTargetBound, pageHandoff }) {
     const safeHeartbeat = () => {
       if (typeof heartbeat !== 'function') return;
       try { heartbeat(); } catch (_) { /* non-fatal */ }
@@ -306,8 +307,6 @@ class FollowupLoopService {
       contactRecovered: 0,
       messagesSynced: 0,
       rechatSent: 0,
-      resumeRecovered: 0,
-      contactRecovered: 0,
       skipped: 0,
       skippedByResumeStage: 0,
       skippedByInboundFilter: 0,
@@ -370,6 +369,7 @@ class FollowupLoopService {
       });
       pageHandoff.bound = true;
       pageHandoff.originUrl = bindResult?.session?.tabUrl || null;
+      if (typeof onTargetBound === 'function') await onTargetBound();
     } catch (error) {
       const authBlocked = await this.#stopIfAuthBlocked({ runId, runner, stats, phase: 'browser_bind_failed', error });
       if (authBlocked) return authBlocked;
@@ -3431,10 +3431,10 @@ class FollowupLoopService {
     };
   }
 
-  async #fetchExchangedContactValue({ runId, contactType, runner }) {
+  async #fetchExchangedContactValue({ runId, contactType, expectedUid, runner }) {
     if (typeof runner?.inspectExchangedContactValue !== 'function') return '';
     try {
-      const result = await runner.inspectExchangedContactValue({ runId, contactType });
+      const result = await runner.inspectExchangedContactValue({ runId, contactType, expectedUid });
       return normalizeContactValue(result?.value, contactType);
     } catch (_) {
       return '';
@@ -3466,10 +3466,10 @@ class FollowupLoopService {
     // —— 用 #fetchExchangedContactValue 补取(纯读值,不写 candidate_actions / 不推 Portal / 不碰 job)。
     // 这正是词蒽型「已交换但号码不在当前卡片」的场景,不补取就仍会静默漏号。
     if (exchangeState?.phone?.collected && !phoneValue) {
-      phoneValue = await this.#fetchExchangedContactValue({ runId, contactType: 'phone', runner });
+      phoneValue = await this.#fetchExchangedContactValue({ runId, contactType: 'phone', expectedUid: encryptUid, runner });
     }
     if (exchangeState?.wechat?.collected && !wechatValue) {
-      wechatValue = await this.#fetchExchangedContactValue({ runId, contactType: 'wechat', runner });
+      wechatValue = await this.#fetchExchangedContactValue({ runId, contactType: 'wechat', expectedUid: encryptUid, runner });
     }
     if (!phoneValue && !wechatValue) return;
 
@@ -3522,7 +3522,9 @@ class FollowupLoopService {
     candidateName,
     collectedInfo,
     runner,
-    stage = 'followup_loop'
+    stage = 'followup_loop',
+    suppressExternalEffects = false,
+    requireActionPersistence = false
   }) {
     if (!encryptUid) return { captionSent: false };
     const hasPhoneCollected = Boolean(collectedInfo?.phone);
@@ -3535,10 +3537,10 @@ class FollowupLoopService {
     const wechatSource = collectedInfo?.wechatSource || 'deterministic_loop';
 
     if (hasPhoneCollected && !phoneValue) {
-      phoneValue = await this.#fetchExchangedContactValue({ runId, contactType: 'phone', runner });
+      phoneValue = await this.#fetchExchangedContactValue({ runId, contactType: 'phone', expectedUid: encryptUid, runner });
     }
     if (hasWechatCollected && !wechatValue) {
-      wechatValue = await this.#fetchExchangedContactValue({ runId, contactType: 'wechat', runner });
+      wechatValue = await this.#fetchExchangedContactValue({ runId, contactType: 'wechat', expectedUid: encryptUid, runner });
     }
 
     if (!phoneValue && !wechatValue) return { captionSent: false, persisted: false, phoneValue: '', wechatValue: '' };
@@ -3565,7 +3567,13 @@ class FollowupLoopService {
         })
         : null;
 
+      if (requireActionPersistence && persistResult?.ok !== true) {
+        throw new Error(`contact_person_persist_failed:${persistResult?.reason || 'unknown'}`);
+      }
+
       let shouldPushPortalContact = false;
+      let phoneActionPersisted = !phoneValue;
+      let wechatActionPersisted = !wechatValue;
       if (phoneValue) {
         const phoneActionResult = await this.#recordContactActionSafe({
           runId,
@@ -3579,6 +3587,10 @@ class FollowupLoopService {
           persistResult,
           stage
         });
+        phoneActionPersisted = phoneActionResult.ok;
+        if (requireActionPersistence && !phoneActionPersisted) {
+          throw new Error('contact_phone_action_persist_failed');
+        }
         if (phoneActionResult.created) shouldPushPortalContact = true;
       }
       if (wechatValue) {
@@ -3594,6 +3606,10 @@ class FollowupLoopService {
           persistResult,
           stage
         });
+        wechatActionPersisted = wechatActionResult.ok;
+        if (requireActionPersistence && !wechatActionPersisted) {
+          throw new Error('contact_wechat_action_persist_failed');
+        }
         if (wechatActionResult.created) shouldPushPortalContact = true;
       }
 
@@ -3610,7 +3626,7 @@ class FollowupLoopService {
       // intake 完成 candidate + application 建档。Portal 推送只在本次新记录到联系方式
       // action 时触发;如果 candidate_actions dedupe 命中,说明这是历史已收集联系方式,
       // 不再重复 POST Portal。
-      if (phoneValue || wechatValue) {
+      if (!suppressExternalEffects && (phoneValue || wechatValue)) {
         const candidateSourceType = await this.#resolveCandidateSourceType({
           runId,
           candidateId,
@@ -3648,21 +3664,25 @@ class FollowupLoopService {
         }
       }
 
-      const sendResult = await this.#sendFollowupImageAfterContact({
-        runId,
-        jobKey,
-        jobContext,
-        encryptUid,
-        candidateId,
-        candidateName,
-        phoneValue,
-        wechatValue,
-        runner,
-        stage
-      });
+      const sendResult = suppressExternalEffects
+        ? { captionSent: false }
+        : await this.#sendFollowupImageAfterContact({
+          runId,
+          jobKey,
+          jobContext,
+          encryptUid,
+          candidateId,
+          candidateName,
+          phoneValue,
+          wechatValue,
+          runner,
+          stage
+        });
       return {
         captionSent: Boolean(sendResult?.captionSent),
         persisted: Boolean(phoneValue || wechatValue),
+        phonePersisted: Boolean(phoneValue && phoneActionPersisted),
+        wechatPersisted: Boolean(wechatValue && wechatActionPersisted),
         phoneValue,
         wechatValue
       };
@@ -3674,6 +3694,7 @@ class FollowupLoopService {
         message: `persist exchanged contact failed: ${error.message}`,
         payload: { encryptUid, candidateName, error: error.message }
       });
+      if (requireActionPersistence) throw error;
       return { captionSent: false, persisted: false, phoneValue: '', wechatValue: '' };
     }
   }
@@ -4051,7 +4072,14 @@ class FollowupLoopService {
       eventType: actionType,
       stage,
       message: `${actionType === 'exchange_phone_collected' ? '手机号' : '微信号'} collected from ${candidateName}`,
-      payload: { encryptUid, candidateName, value, source: source || 'deterministic_loop', persisted: Boolean(persistResult?.ok) }
+      payload: {
+        encryptUid,
+        candidateName,
+        contactType: actionType === 'exchange_phone_collected' ? 'phone' : 'wechat',
+        hasValue: Boolean(value),
+        source: source || 'deterministic_loop',
+        persisted: Boolean(persistResult?.ok)
+      }
     });
     return {
       ok: Boolean(actionResult?.ok),
@@ -4283,7 +4311,7 @@ class FollowupLoopService {
     }
 
     try {
-      const result = await runner.acceptContactRequestConsent({ runId });
+      const result = await runner.acceptContactRequestConsent({ runId, expectedUid: encryptUid });
       stats.contactConsentAccepted = (stats.contactConsentAccepted || 0) + 1;
       // notice_bar"交换联系方式"泛指时 consentState.contactType='unknown',但同意
       // 后 acceptContactRequestConsent 内部已经 poll 出真实类型(实测韩孟桀:'unknown'
@@ -4378,7 +4406,7 @@ class FollowupLoopService {
     }
 
     try {
-      const result = await runner.acceptResumeConsent({ runId });
+      const result = await runner.acceptResumeConsent({ runId, expectedUid: encryptUid });
       stats.consentAccepted += 1;
 
       await this.#recordEvent(runId, {
@@ -4488,7 +4516,7 @@ class FollowupLoopService {
 
         // Step 3: Download the attachment resume(失败不 return,记录后 fall through)
         try {
-          downloadResult = await runner.resumeDownload({ runId, outputPath });
+          downloadResult = await runner.resumeDownload({ runId, outputPath, expectedUid: encryptUid });
         } catch (error) {
           stats.errors += 1;
           await this.#recordEvent(runId, {
@@ -4727,6 +4755,22 @@ class FollowupLoopService {
     return { ok: true };
   }
 
+  async #assertRecoveryThreadActive({ runId, runner, expectedUid, purpose }) {
+    if (typeof runner.inspectTarget === 'function') {
+      const target = await runner.inspectTarget({ runId });
+      const currentUrl = target?.currentUrl || target?.session?.tabUrl || '';
+      if (!isChatIndexUrl(currentUrl)) {
+        throw new Error(`boss_chat_page_left:${purpose}`);
+      }
+    }
+    const threadState = await runner.inspectChatThreadState({ runId, strict: true });
+    const activeUid = String(threadState?.encryptUid || threadState?.activeUid || '');
+    if (!threadState?.threadOpen || activeUid !== String(expectedUid || '')) {
+      throw new Error(`boss_chat_thread_changed:${purpose}`);
+    }
+    return threadState;
+  }
+
   async #recoverOneResume({ runId, runner, stats, item }) {
     const candidateId = Number(item?.candidateId);
     const encryptUid = String(item?.encryptUid || '');
@@ -4764,6 +4808,12 @@ class FollowupLoopService {
         phase: 'after_resume_recovery_thread_open'
       });
       await this.#sleepHumanizedAction({ minMs: 400, maxMs: 1100 });
+      await this.#assertRecoveryThreadActive({
+        runId,
+        runner,
+        expectedUid: encryptUid,
+        purpose: 'resume_recovery'
+      });
 
       if (!recoveryWorkComplete) {
         const attachmentState = await runner.inspectAttachmentState({ runId });
@@ -4781,7 +4831,7 @@ class FollowupLoopService {
         const resumeDateKey = localDateKey();
         const outputPath = path.join(this.resumesRoot, resumeDateKey, jobKey, fileName);
         previewMayBeOpen = true;
-        const downloadResult = await runner.resumeDownload({ runId, outputPath });
+        const downloadResult = await runner.resumeDownload({ runId, outputPath, expectedUid: encryptUid });
         await this.#throwIfAuthBlockedAfterAction({
           runId,
           runner,
@@ -4896,6 +4946,12 @@ class FollowupLoopService {
           }
         }
         try {
+          await this.#assertRecoveryThreadActive({
+            runId,
+            runner,
+            expectedUid: encryptUid,
+            purpose: 'resume_recovery_leave_sync'
+          });
           await this.#syncRecoveryThreadBeforeLeaving({
             runId,
             jobKey,
@@ -5006,8 +5062,7 @@ class FollowupLoopService {
     try {
       pending = await this.agentService.listContactRecoveryCandidates({
         runId,
-        limit: CONTACT_RECOVERY_MAX_PER_RUN,
-        windowDays: CONTACT_RECOVERY_WINDOW_DAYS
+        limit: CONTACT_RECOVERY_MAX_PER_RUN
       });
     } catch (error) {
       stats.errors += 1;
@@ -5081,93 +5136,137 @@ class FollowupLoopService {
       return { ok: true };
     }
 
+    const contactTypes = [
+      ...(needPhone ? ['phone'] : []),
+      ...(needWechat ? ['wechat'] : [])
+    ];
+    const completedTypes = new Set();
+    let attemptStarted = false;
+    let attemptError = 'contact_recovery_not_ready';
+    let terminalResult = null;
+    let threadMayBeOpen = false;
+    let threadSynced = false;
+
     try {
-      if (typeof runner.scrollChatListToUid === 'function') {
-        try {
-          await runner.scrollChatListToUid({ runId, encryptUid });
-        } catch (_) { /* openChatThread still validates */ }
-      }
-      await runner.openChatThread({ runId, uid: encryptUid });
-      await this.#throwIfAuthBlockedAfterAction({
+      await this.agentService.beginContactRecoveryAttempts({
         runId,
-        runner,
-        stats,
-        phase: 'after_contact_recovery_thread_open'
+        candidateId,
+        contactTypes,
+        occurredAt: new Date().toISOString()
       });
-      await this.#sleepHumanizedAction({ minMs: 350, maxMs: 900 });
+      attemptStarted = true;
 
-      // 页面守卫:不在会话页就 fail-closed,等下一轮。
-      if (typeof runner.getUrl === 'function') {
-        try {
-          const url = await runner.getUrl({ runId });
-          if (url && !String(url).includes('/web/chat/index')) {
-            throw new Error(`boss_chat_page_left:contact_recovery:${url}`);
-          }
-        } catch (error) {
-          if (String(error.message || '').includes('boss_chat_page_left')) throw error;
-        }
-      }
-
-      let exchangeState = null;
-      try {
-        exchangeState = await runner.inspectContactExchangeState({ runId });
-      } catch (error) {
-        throw new Error(`contact_recovery_inspect_failed:${error.message}`);
-      }
-      await this.#throwIfAuthBlockedAfterAction({
-        runId,
-        runner,
-        stats,
-        phase: 'after_contact_recovery_inspect'
-      });
-
+      const storedPhone = needPhone ? normalizeContactValue(item?.storedPhone, 'phone') : '';
+      const storedWechat = needWechat ? normalizeContactValue(item?.storedWechat, 'wechat') : '';
       const collectedInfo = {
-        phone: needPhone && Boolean(exchangeState?.phone?.collected),
-        wechat: needWechat && Boolean(exchangeState?.wechat?.collected),
-        phoneValue: '',
-        wechatValue: '',
-        phoneSource: 'contact_recovery',
-        wechatSource: 'contact_recovery'
+        phone: Boolean(storedPhone),
+        wechat: Boolean(storedWechat),
+        phoneValue: storedPhone,
+        wechatValue: storedWechat,
+        phoneSource: storedPhone ? 'contact_recovery_database' : 'contact_recovery',
+        wechatSource: storedWechat ? 'contact_recovery_database' : 'contact_recovery'
       };
+      const needsBrowserRead = (needPhone && !storedPhone) || (needWechat && !storedWechat);
+
+      if (needsBrowserRead) {
+        if (typeof runner.scrollChatListToUid === 'function') {
+          try {
+            await runner.scrollChatListToUid({ runId, encryptUid });
+          } catch (_) { /* openChatThread still validates */ }
+        }
+        threadMayBeOpen = true;
+        await runner.openChatThread({ runId, uid: encryptUid });
+        await this.#throwIfAuthBlockedAfterAction({
+          runId,
+          runner,
+          stats,
+          phase: 'after_contact_recovery_thread_open'
+        });
+        await this.#sleepHumanizedAction({ minMs: 350, maxMs: 900 });
+
+        await this.#assertRecoveryThreadActive({
+          runId,
+          runner,
+          expectedUid: encryptUid,
+          purpose: 'contact_recovery'
+        });
+
+        let exchangeState;
+        try {
+          exchangeState = await runner.inspectContactExchangeState({ runId });
+        } catch (error) {
+          throw new Error(`contact_recovery_inspect_failed:${error.message}`);
+        }
+        await this.#throwIfAuthBlockedAfterAction({
+          runId,
+          runner,
+          stats,
+          phase: 'after_contact_recovery_inspect'
+        });
+        if (needPhone && !collectedInfo.phone && exchangeState?.phone?.collected) {
+          collectedInfo.phone = true;
+          collectedInfo.phoneValue = normalizeContactValue(exchangeState.phone.value, 'phone');
+        }
+        if (needWechat && !collectedInfo.wechat && exchangeState?.wechat?.collected) {
+          collectedInfo.wechat = true;
+          collectedInfo.wechatValue = normalizeContactValue(exchangeState.wechat.value, 'wechat');
+        }
+
+        // 打开会话会消费未读;任何联系方式落库前先把当前消息窗口严格同步完成。
+        await this.#syncRecoveryThreadBeforeLeaving({
+          runId,
+          jobKey,
+          encryptUid,
+          candidateId,
+          candidateName,
+          stats,
+          runner
+        });
+        threadSynced = true;
+      }
+
       if (!collectedInfo.phone && !collectedInfo.wechat) {
         await this.#recordEvent(runId, {
           eventId: `contact-recovery-not-ready:${runId}:${candidateId}`,
           eventType: 'followup_loop_warning',
           stage: 'followup_loop',
           message: `contact recovery skipped ${candidateName}: exchange not collected on page`,
-          payload: { encryptUid, candidateId, needPhone, needWechat, exchangeState }
+          payload: { encryptUid, candidateId, needPhone, needWechat }
         });
-        return { ok: true };
-      }
-
-      const persistResult = await this.#persistExchangedContacts({
-        runId,
-        jobKey,
-        encryptUid,
-        candidateId,
-        candidateName,
-        collectedInfo,
-        runner,
-        stage: 'contact_recovery'
-      });
-
-      if (persistResult?.phoneValue || persistResult?.wechatValue || persistResult?.persisted) {
-        stats.contactRecovered = Number(stats.contactRecovered || 0) + 1;
-        await this.#recordEvent(runId, {
-          eventId: `contact-recovery-done:${runId}:${candidateId}`,
-          eventType: 'contact_recovery_collected',
-          stage: 'followup_loop',
-          message: `contact recovery collected for ${candidateName}`,
-          payload: {
-            encryptUid,
-            candidateId,
-            phone: Boolean(persistResult?.phoneValue),
-            wechat: Boolean(persistResult?.wechatValue)
-          }
+      } else {
+        const persistResult = await this.#persistExchangedContacts({
+          runId,
+          jobKey,
+          encryptUid,
+          candidateId,
+          candidateName,
+          collectedInfo,
+          runner,
+          stage: 'contact_recovery',
+          suppressExternalEffects: true,
+          requireActionPersistence: true
         });
+        if (needPhone && persistResult?.phonePersisted) completedTypes.add('phone');
+        if (needWechat && persistResult?.wechatPersisted) completedTypes.add('wechat');
+        if (completedTypes.size > 0) {
+          attemptError = null;
+          stats.contactRecovered = Number(stats.contactRecovered || 0) + 1;
+          await this.#recordEvent(runId, {
+            eventId: `contact-recovery-done:${runId}:${candidateId}`,
+            eventType: 'contact_recovery_collected',
+            stage: 'followup_loop',
+            message: `contact recovery collected for ${candidateName}`,
+            payload: {
+              encryptUid,
+              candidateId,
+              phone: completedTypes.has('phone'),
+              wechat: completedTypes.has('wechat')
+            }
+          });
+        }
       }
-      return { ok: true };
     } catch (error) {
+      attemptError = error?.message || String(error);
       const authBlocked = await this.#stopIfAuthBlocked({
         runId,
         runner,
@@ -5175,17 +5274,73 @@ class FollowupLoopService {
         phase: 'contact_recovery_candidate_failed',
         error
       });
-      if (authBlocked) return authBlocked;
-      stats.errors += 1;
-      await this.#recordEvent(runId, {
-        eventId: `contact-recovery-error:${runId}:${candidateId || encryptUid}`,
-        eventType: 'followup_loop_warning',
-        stage: 'followup_loop',
-        message: `contact recovery failed for ${candidateName}: ${error.message}`,
-        payload: { encryptUid, candidateId, error: error.message, needPhone, needWechat }
-      });
-      return { ok: true };
+      if (authBlocked) {
+        terminalResult = authBlocked;
+      } else {
+        stats.errors += 1;
+        await this.#recordEvent(runId, {
+          eventId: `contact-recovery-error:${runId}:${candidateId || encryptUid}`,
+          eventType: 'followup_loop_warning',
+          stage: 'followup_loop',
+          message: `contact recovery failed for ${candidateName}: ${attemptError}`,
+          payload: { encryptUid, candidateId, error: attemptError, needPhone, needWechat }
+        });
+      }
+    } finally {
+      if (!terminalResult && threadMayBeOpen && !threadSynced) {
+        try {
+          await this.#assertRecoveryThreadActive({
+            runId,
+            runner,
+            expectedUid: encryptUid,
+            purpose: 'contact_recovery_leave_sync'
+          });
+          await this.#syncRecoveryThreadBeforeLeaving({
+            runId,
+            jobKey,
+            encryptUid,
+            candidateId,
+            candidateName,
+            stats,
+            runner
+          });
+        } catch (error) {
+          attemptError = error?.message || String(error);
+          const authBlocked = await this.#stopIfAuthBlocked({
+            runId,
+            runner,
+            stats,
+            phase: 'contact_recovery_leave_sync_failed',
+            error
+          });
+          if (authBlocked) terminalResult = authBlocked;
+        }
+      }
+      if (attemptStarted) {
+        for (const contactType of contactTypes) {
+          try {
+            await this.agentService.finishContactRecoveryAttempt({
+              runId,
+              candidateId,
+              contactType,
+              status: completedTypes.has(contactType) ? 'completed' : 'backoff',
+              error: completedTypes.has(contactType) ? null : attemptError
+            });
+          } catch (error) {
+            stats.errors += 1;
+            await this.#recordEvent(runId, {
+              eventId: `contact-recovery-state-error:${runId}:${candidateId}:${contactType}`,
+              eventType: 'followup_loop_warning',
+              stage: 'followup_loop',
+              message: `contact recovery state update failed: ${error.message}`,
+              payload: { candidateId, contactType, error: error.message }
+            });
+          }
+        }
+      }
     }
+
+    return terminalResult || { ok: true };
   }
 
   async #syncRecoveryThreadBeforeLeaving({ runId, jobKey, encryptUid, candidateId, candidateName, stats, runner }) {
@@ -5305,7 +5460,7 @@ class FollowupLoopService {
         stats,
         phase: 'before_resume_request'
       });
-      const resumeResult = await runner.clickRequestResume({ runId });
+      const resumeResult = await runner.clickRequestResume({ runId, expectedUid: encryptUid });
       if (!resumeResult?.requested || resumeResult?.confirmed !== true) {
         await this.#throwIfAuthBlockedAfterAction({
           runId,
@@ -5374,7 +5529,7 @@ class FollowupLoopService {
         stats,
         phase: `before_${actionType}`
       });
-      const result = await runner.clickExchangeAction({ runId, actionText });
+      const result = await runner.clickExchangeAction({ runId, actionText, expectedUid: encryptUid });
       if (!result?.confirmed) {
         await this.#throwIfAuthBlockedAfterAction({
           runId,

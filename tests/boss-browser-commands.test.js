@@ -9,6 +9,7 @@ const {
   getUrl,
   evaluateJson,
   bossFetch,
+  isBossChatConversationUrl,
   selectChatJobFilter,
   selectChatUnreadFilter,
   selectChatAllFilter,
@@ -3529,12 +3530,12 @@ test('inspectExchangedContactValue opens the 查看电话 tooltip with a real CD
   const calls = { mouse: [] };
   const reply = (obj) => ({ type: 'string', value: JSON.stringify(obj) });
   const cdpClient = {
-    evaluate: async ({ expression }) => {
+    evaluate: withChatPageUrlEvaluate(async ({ expression }) => {
       if (expression.includes('boss_exchanged_value_scan_error')) return reply({ ok: true, value: '', source: 'none' });
       if (expression.includes('boss_exchanged_value_click_error')) return reply({ ok: true, x: 400, y: 300 });
       if (expression.includes('boss_exchanged_value_popover_error')) return reply({ ok: true, value: '13800001234' });
       return reply({ ok: true }); // 关闭 tooltip
-    },
+    }),
     dispatchMouseClick: async (payload) => { calls.mouse.push(payload); }
   };
 
@@ -3955,6 +3956,48 @@ test('downloadResumeAttachment retries the download when the fallback finds the 
 }));
 
 
+test('chat conversation URL guard accepts only the exact BOSS chat index route', () => {
+  assert.equal(isBossChatConversationUrl('https://www.zhipin.com/web/chat/index?foo=1'), true);
+  assert.equal(isBossChatConversationUrl('http://www.zhipin.com/web/chat/index'), false);
+  assert.equal(isBossChatConversationUrl('/web/chat/index'), false);
+  assert.equal(isBossChatConversationUrl('https://evil.example/web/chat/index'), false);
+  assert.equal(isBossChatConversationUrl('https://www.zhipin.com/web/chat'), false);
+  assert.equal(isBossChatConversationUrl('https://www.zhipin.com/web/chat/index/other'), false);
+  assert.equal(isBossChatConversationUrl('https://www.zhipin.com/web/chat/job/list'), false);
+});
+
+test('exchange actions fail closed when the active candidate thread changes', async () => {
+  let clicks = 0;
+  const cdpClient = {
+    evaluate: async ({ expression }) => {
+      if (expression === 'window.location.href') {
+        return { type: 'string', value: 'https://www.zhipin.com/web/chat/index' };
+      }
+      return {
+        type: 'string',
+        value: JSON.stringify({
+          ok: true,
+          threadOpen: true,
+          encryptUid: 'candidate-b',
+          activeUid: 'candidate-b'
+        })
+      };
+    },
+    dispatchMouseClick: async () => { clicks += 1; }
+  };
+
+  await assert.rejects(
+    () => clickExchangeAction({
+      cdpClient,
+      targetId: 'target-1',
+      actionText: '换电话',
+      expectedUid: 'candidate-a'
+    }),
+    /boss_chat_thread_changed:exchange_phone/
+  );
+  assert.equal(clicks, 0);
+});
+
 test('downloadResumeAttachment fails closed when chat page has been navigated away', async () => {
   const cdpClient = {
     evaluate: withChatPageUrlEvaluate(
@@ -3971,6 +4014,42 @@ test('downloadResumeAttachment fails closed when chat page has been navigated aw
     /boss_chat_page_left:resume_download/
   );
 });
+
+test('clickExchangeAction rechecks the page immediately before its real click', async () => withImmediateTimers(async () => {
+  let urlReads = 0;
+  let clicks = 0;
+  const cdpClient = {
+    evaluate: async ({ expression }) => {
+      if (expression === 'window.location.href') {
+        urlReads += 1;
+        return {
+          type: 'string',
+          value: urlReads === 1
+            ? 'https://www.zhipin.com/web/chat/index'
+            : 'https://www.zhipin.com/web/chat/recommend'
+        };
+      }
+      if (expression.includes('action_button_ready_error')) {
+        return { type: 'string', value: JSON.stringify({ found: true, disabled: false }) };
+      }
+      if (expression.includes('action_button_locate_error')) {
+        return {
+          type: 'string',
+          value: JSON.stringify({ ok: true, found: true, disabled: false, x: 120, y: 80, width: 80, height: 28 })
+        };
+      }
+      return { type: 'string', value: JSON.stringify({ found: false }) };
+    },
+    dispatchMouseClick: async () => { clicks += 1; }
+  };
+
+  await assert.rejects(
+    () => clickExchangeAction({ cdpClient, targetId: 'target-1', actionText: '换电话' }),
+    /boss_chat_page_left:exchange_phone/
+  );
+  assert.equal(clicks, 0);
+  assert.ok(urlReads >= 2);
+}));
 
 test('clickExchangeAction fails closed when chat page has been navigated away', async () => {
   const cdpClient = {
@@ -5371,6 +5450,9 @@ test('acceptResumeConsent clicks accept and polls for attachment', async () => w
   let callCount = 0;
   const cdpClient = {
     evaluate: async (payload) => {
+      if (payload.expression === 'window.location.href') {
+        return { type: 'string', value: 'https://www.zhipin.com/web/chat/index' };
+      }
       callCount += 1;
       if (callCount === 1) {
         return {
@@ -5413,7 +5495,13 @@ function createVmCdpClient({ document, window = {} }) {
     evaluate: async (payload) => {
       const context = vm.createContext({
         window: {
-          location: { href: 'https://www.zhipin.com/web/chat/index' },
+          location: {
+            href: 'https://www.zhipin.com/web/chat/index',
+            origin: 'https://www.zhipin.com',
+            protocol: 'https:',
+            hostname: 'www.zhipin.com',
+            pathname: '/web/chat/index'
+          },
           ...window
         },
         document,
@@ -5518,7 +5606,13 @@ function createAsyncVmCdpClient({ document, window = {}, fetchImpl, onSleep }) {
       }
       const context = vm.createContext({
         window: {
-          location: { href: 'https://www.zhipin.com/web/chat/index', origin: 'https://www.zhipin.com' },
+          location: {
+            href: 'https://www.zhipin.com/web/chat/index',
+            origin: 'https://www.zhipin.com',
+            protocol: 'https:',
+            hostname: 'www.zhipin.com',
+            pathname: '/web/chat/index'
+          },
           ...window
         },
         document,

@@ -76,11 +76,11 @@ class NativeAutomationClient {
       heartbeat,
       release: async () => {
         if (released) return false;
+        await this.#post('/window/release', { leaseToken });
         released = true;
         if (heartbeatTimer !== null && heartbeatTimer !== undefined) {
           this.clearIntervalImpl(heartbeatTimer);
         }
-        await this.#post('/window/release', { leaseToken });
         return true;
       }
     };

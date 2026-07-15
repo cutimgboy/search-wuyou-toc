@@ -126,9 +126,9 @@ class CandidateService {
            join jobs j on j.id = jc.job_id
            where j.boss_account_id = $2
              and ${sqliteShanghaiDateExpr(RESUME_RECEIVED_AT_SQLITE_EXPR)} = date($1)) as resumes,
-          -- 平行返回真实落地口径(当天 PDF 实际下载成功数),供前端展示「N 份待补下」
-          -- 与排查对账;绝不把下载失败伪装成 downloaded。
-          (select count(*)
+          -- 平行返回真实落地口径(当天 PDF 实际下载成功候选人数),供前端展示与排查对账;
+          -- 同一候选人的多条附件只计一次,绝不把下载失败伪装成 downloaded。
+          (select count(distinct jc.id)
            from candidate_attachments cat
            join job_candidates jc on jc.id = cat.job_candidate_id
            join jobs j on j.id = jc.job_id

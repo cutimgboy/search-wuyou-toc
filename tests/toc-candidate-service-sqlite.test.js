@@ -549,6 +549,13 @@ test('CandidateService SQLite 日报「获取简历」按收到口径统计:下�
     // 跨日补下:07-12 收到,07-15 才补下载成功 → 归属收到日 07-12,不混入 07-14/07-15
     await seed({ geek: 'g-late', name: '跨日补下', resumeState: 'downloaded', receivedAt: '2026-07-12T04:00:00.000Z',
       attachment: { status: 'downloaded', downloadedAt: '2026-07-15T04:00:00.000Z' } });
+    // 同一候选人同日有两条 downloaded 附件时,落地口径仍按候选人数统计。
+    await pool.query(
+      `insert into candidate_attachments (job_candidate_id, boss_attachment_id, status, downloaded_at, created_at)
+       select jc.id, 'att-g-ok1-v2', 'downloaded', '2026-07-14T07:00:00.000Z', '2026-07-14T07:00:00.000Z'
+         from job_candidates jc join people p on p.id = jc.person_id
+        where p.boss_encrypt_geek_id = 'g-ok1' and p.boss_account_id = 1`
+    );
     // 账号隔离:账号2 当天也收到 1 份
     await seed({ geek: 'g-a2', name: '账号2候选', accountId: 2, encJob: 'job-r2', resumeState: 'received',
       receivedAt: '2026-07-14T06:00:00.000Z', attachment: { status: 'discovered' } });

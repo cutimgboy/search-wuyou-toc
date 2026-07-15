@@ -999,6 +999,36 @@ test('chat-thread-state falls back to the session selected uid when the DOM omit
   assert.equal(payload.activeUid, 'enc-uid-3');
 });
 
+test('chat-thread-state strict mode never trusts the stale session selected uid', async () => {
+  const stdout = createWritable();
+  const stderr = createWritable();
+
+  const result = await executeCli(['chat-thread-state', '--run-id', '16', '--strict'], {
+    stdout,
+    stderr,
+    env: { DATABASE_URL: 'sqlite::memory:' },
+    dependencies: {
+      sessionStore: {
+        loadSession: async () => ({
+          runId: '16',
+          targetId: 'boss-1',
+          selectedUid: 'stale-selected-uid'
+        })
+      },
+      browserCommands: {
+        inspectChatThreadState: async () => ({
+          ok: true,
+          threadOpen: true,
+          activeUid: ''
+        })
+      }
+    }
+  });
+
+  assert.equal(result.exitCode, 1);
+  assert.match(stderr.output, /boss_chat_active_uid_unresolved/);
+});
+
 test('chat-thread-state infers active uid from visible thread metadata when selected uid is missing', async () => {
   const stdout = createWritable();
 

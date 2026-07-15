@@ -182,11 +182,12 @@ class BossCliRunner {
     ]);
   }
 
-  async inspectChatThreadState({ runId }) {
+  async inspectChatThreadState({ runId, strict = false }) {
     return this.#run([
       'chat-thread-state',
       '--run-id',
-      String(runId)
+      String(runId),
+      ...(strict ? ['--strict'] : [])
     ]);
   }
 
@@ -295,54 +296,127 @@ class BossCliRunner {
     return this.#run(['bring-to-front', '--run-id', String(runId)]);
   }
 
-  async acquireBrowserWindowIsolation({ runId }) {
-    // 两层隔离:
-    // 1) 页级 CDP Input.setIgnoreInputEvents(true) —— Mac/Win 都能挡住网页内用户点击
-    // 2) OS 窗口冻结(Win32 EnableWindow) —— 仅 native bridge 可用时生效
-    // 释放时先解 CDP 禁手,再释放 OS lease;CDP 解禁失败不阻断 OS 释放。
-    let inputIgnored = false;
+  async recoverBrowserWindowInteraction({ runId }) {
+    let cdpRecovery = null;
+    let cdpRecoveryError = null;
     try {
-      await this.#run([
-        'set-ignore-input-events',
-        '--run-id', String(runId),
-        '--ignore', 'true'
-      ]);
-      inputIgnored = true;
+      cdpRecovery = await this.#setRunInputIgnored({ runId, ignore: false });
     } catch (error) {
-      // 页级禁手失败不阻断 run(兼容旧 Chrome / 单测 mock),记日志后继续。
-      console.warn(`[boss-cli-runner] setIgnoreInputEvents(true) failed for run ${runId}: ${error.message}`);
+      const message = error?.message || '';
+      // pending run may have crashed before bind, so no session (and therefore no CDP lease) ever existed.
+      if (/boss-session-.*(?:ENOENT|no such file or directory)|(?:ENOENT|no such file or directory).*boss-session-/i.test(message)) {
+        cdpRecovery = { ok: true, recovered: false, skipped: 'run_session_missing' };
+      } else if (/ECONNREFUSED|fetch failed|boss_(?:cdp_)?target_not_found|cdp_target_not_found/i.test(message)) {
+        // Input.ignore is target-process state. If the local browser/target no longer exists, the old lease
+        // disappeared with it; startup will launch/bind a fresh target later.
+        cdpRecovery = { ok: true, recovered: false, skipped: 'browser_target_unavailable' };
+      } else {
+        cdpRecoveryError = error;
+      }
     }
 
-    let nativeLease = null;
-    if (this.nativeAutomationClient?.configured) {
+    let nativeRecovery = { ok: true, recovered: false, skipped: 'native_automation_bridge_unavailable' };
+    if (this.nativeAutomationClient?.configured && this.nativeAutomationClient?.recoverWindowInteraction) {
       const endpoint = String(this.env.BOSS_CDP_ENDPOINT || '').trim();
       if (!endpoint) throw new Error('window_isolation_endpoint_required');
-      nativeLease = await this.nativeAutomationClient.acquireWindowIsolation({
-        endpoint,
-        owner: `run-${runId}`
-      });
+      try {
+        nativeRecovery = await this.nativeAutomationClient.recoverWindowInteraction({ endpoint });
+        if (nativeRecovery?.ok === false) {
+          throw new Error(nativeRecovery?.error || 'browser_window_native_recovery_failed');
+        }
+      } catch (error) {
+        const browserAbsent = cdpRecovery?.skipped === 'browser_target_unavailable'
+          || cdpRecovery?.skipped === 'run_session_missing';
+        if (browserAbsent && /no_listening_pid|window_not_found/i.test(error?.message || '')) {
+          nativeRecovery = { ok: true, recovered: false, skipped: 'browser_window_unavailable' };
+        } else {
+          throw error;
+        }
+      }
+    }
+    if (cdpRecoveryError) throw cdpRecoveryError;
+
+    return { ok: true, cdpRecovery, nativeRecovery };
+  }
+
+  async acquireBrowserWindowIsolation({ runId }) {
+    // 两层隔离:
+    // 1) 页级 CDP Input.setIgnoreInputEvents(true) —— Mac/Win 都能挡住网页内容区用户输入
+    // 2) OS 窗口冻结(Win32 EnableWindow) —— 仅 Windows native bridge 真正生效
+    // 任一后续 acquire 失败都回滚已经取得的另一层;release 失败必须向调用方抛出。
+    let inputIgnored = false;
+    let nativeLease = null;
+    try {
+      try {
+        await this.#setRunInputIgnored({ runId, ignore: true });
+        inputIgnored = true;
+      } catch (error) {
+        console.warn(`[boss-cli-runner] setIgnoreInputEvents(true) failed for run ${runId}: ${error.message}`);
+      }
+
+      if (this.nativeAutomationClient?.configured) {
+        const endpoint = String(this.env.BOSS_CDP_ENDPOINT || '').trim();
+        if (!endpoint) throw new Error('window_isolation_endpoint_required');
+        nativeLease = await this.nativeAutomationClient.acquireWindowIsolation({
+          endpoint,
+          owner: `run-${runId}`
+        });
+      }
+
+      const nativeEffective = Boolean(nativeLease) && !(
+        nativeLease?.skipped
+        || nativeLease?.result?.skipped
+      );
+      if (!inputIgnored && !nativeEffective) {
+        throw new Error('browser_window_isolation_unavailable');
+      }
+    } catch (error) {
+      const rollbackErrors = [];
+      if (inputIgnored) {
+        await this.#setRunInputIgnored({ runId, ignore: false }).catch((rollbackError) => {
+          rollbackErrors.push(rollbackError);
+          console.warn(`[boss-cli-runner] input isolation rollback failed for run ${runId}: ${rollbackError.message}`);
+        });
+      }
+      if (nativeLease?.release) {
+        await this.#releaseNativeWindowLease(nativeLease).catch((rollbackError) => {
+          rollbackErrors.push(rollbackError);
+          console.warn(`[boss-cli-runner] native isolation rollback failed for run ${runId}: ${rollbackError.message}`);
+        });
+      }
+      if (rollbackErrors.length > 0) {
+        error.rollbackError = rollbackErrors.length === 1
+          ? rollbackErrors[0]
+          : new AggregateError(rollbackErrors, 'browser_window_isolation_rollback_failed');
+      }
+      throw error;
     }
 
-    if (!inputIgnored && !nativeLease) return null;
-
+    let released = false;
     return {
       leaseToken: nativeLease?.leaseToken || `cdp-ignore-${runId}`,
       inputIgnored,
       release: async () => {
+        if (released) return false;
+        let inputReleaseError = null;
+        let nativeReleaseError = null;
         if (inputIgnored) {
           try {
-            await this.#run([
-              'set-ignore-input-events',
-              '--run-id', String(runId),
-              '--ignore', 'false'
-            ]);
+            await this.#setRunInputIgnored({ runId, ignore: false });
           } catch (error) {
-            console.warn(`[boss-cli-runner] setIgnoreInputEvents(false) failed for run ${runId}: ${error.message}`);
+            inputReleaseError = error;
           }
         }
         if (nativeLease?.release) {
-          return nativeLease.release();
+          try {
+            await this.#releaseNativeWindowLease(nativeLease);
+          } catch (error) {
+            nativeReleaseError = error;
+          }
         }
+        if (inputReleaseError) throw inputReleaseError;
+        if (nativeReleaseError) throw nativeReleaseError;
+        released = true;
         return true;
       }
     };
@@ -507,21 +581,23 @@ class BossCliRunner {
     ]);
   }
 
-  async clickRequestResume({ runId }) {
+  async clickRequestResume({ runId, expectedUid = '' }) {
     return this.#run([
       'chat-request-resume',
       '--run-id',
-      String(runId)
+      String(runId),
+      ...(expectedUid ? ['--expected-uid', String(expectedUid)] : [])
     ]);
   }
 
-  async clickExchangeAction({ runId, actionText = '求简历' }) {
+  async clickExchangeAction({ runId, actionText = '求简历', expectedUid = '' }) {
     return this.#run([
       'chat-exchange-action',
       '--run-id',
       String(runId),
       '--action-text',
-      String(actionText)
+      String(actionText),
+      ...(expectedUid ? ['--expected-uid', String(expectedUid)] : [])
     ]);
   }
 
@@ -548,13 +624,14 @@ class BossCliRunner {
       String(runId)
     ]);
   }
-  async inspectExchangedContactValue({ runId, contactType }) {
+  async inspectExchangedContactValue({ runId, contactType, expectedUid = '' }) {
     return this.#run([
       'contact-exchanged-value',
       '--run-id',
       String(runId),
       '--contact-type',
-      String(contactType)
+      String(contactType),
+      ...(expectedUid ? ['--expected-uid', String(expectedUid)] : [])
     ]);
   }
 
@@ -566,11 +643,12 @@ class BossCliRunner {
     ]);
   }
 
-  async acceptResumeConsent({ runId }) {
+  async acceptResumeConsent({ runId, expectedUid = '' }) {
     return this.#run([
       'resume-accept-consent',
       '--run-id',
-      String(runId)
+      String(runId),
+      ...(expectedUid ? ['--expected-uid', String(expectedUid)] : [])
     ]);
   }
 
@@ -582,21 +660,23 @@ class BossCliRunner {
     ]);
   }
 
-  async acceptContactRequestConsent({ runId }) {
+  async acceptContactRequestConsent({ runId, expectedUid = '' }) {
     return this.#run([
       'contact-request-accept-consent',
       '--run-id',
-      String(runId)
+      String(runId),
+      ...(expectedUid ? ['--expected-uid', String(expectedUid)] : [])
     ]);
   }
 
-  async resumeDownload({ runId, outputPath }) {
+  async resumeDownload({ runId, outputPath, expectedUid = '' }) {
     return this.#run([
       'resume-download',
       '--run-id',
       String(runId),
       '--output-path',
-      String(outputPath)
+      String(outputPath),
+      ...(expectedUid ? ['--expected-uid', String(expectedUid)] : [])
     ]);
   }
 
@@ -669,6 +749,42 @@ class BossCliRunner {
       '--context',
       String(context)
     ]);
+  }
+
+  async #releaseNativeWindowLease(nativeLease, attempts = 3) {
+    let lastError = null;
+    const maxAttempts = Math.max(1, Math.floor(Number(attempts) || 1));
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      try {
+        return await nativeLease.release();
+      } catch (error) {
+        lastError = error;
+        if (attempt + 1 < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
+        }
+      }
+    }
+    throw lastError || new Error('native_window_isolation_release_failed');
+  }
+
+  async #setRunInputIgnored({ runId, ignore, attempts = 3 }) {
+    let lastError = null;
+    const maxAttempts = Math.max(1, Math.floor(Number(attempts) || 1));
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      try {
+        return await this.#run([
+          'set-ignore-input-events',
+          '--run-id', String(runId),
+          '--ignore', ignore ? 'true' : 'false'
+        ]);
+      } catch (error) {
+        lastError = error;
+        if (attempt + 1 < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
+        }
+      }
+    }
+    throw lastError || new Error('boss_input_isolation_command_failed');
   }
 
   async #run(argv) {

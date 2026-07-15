@@ -304,12 +304,15 @@ function createMockAgentService() {
   const sightings = [];
   const recoveryAttempts = [];
   const recoveryFinishes = [];
+  const contactRecoveryAttempts = [];
+  const contactRecoveryFinishes = [];
 
   const guardUnsuitableCalls = [];
   return {
     events, messages, actions, attachments, completions, failures, contactUpdates, sightings,
-    recoveryAttempts, recoveryFinishes,
+    recoveryAttempts, recoveryFinishes, contactRecoveryAttempts, contactRecoveryFinishes,
     resumeRecoveryCandidates: [],
+    contactRecoveryCandidates: [],
     guardUnsuitableCalls,
     candidateUpserts: [],
     existingCandidatePersistence: null,
@@ -376,6 +379,17 @@ function createMockAgentService() {
     },
     async finishResumeRecoveryAttempt(payload) {
       recoveryFinishes.push(payload);
+      return { ok: true };
+    },
+    async listContactRecoveryCandidates() {
+      return this.contactRecoveryCandidates;
+    },
+    async beginContactRecoveryAttempts(payload) {
+      contactRecoveryAttempts.push(payload);
+      return { ok: true };
+    },
+    async finishContactRecoveryAttempt(payload) {
+      contactRecoveryFinishes.push(payload);
       return { ok: true };
     },
     async hasDownloadedAttachment() {
@@ -3105,6 +3119,7 @@ test('FollowupLoopService requests resume when LLM decides and followup-decision
 
   const reqCall = bossCliRunner.calls.find((c) => c.command === 'clickRequestResume');
   assert.ok(reqCall);
+  assert.equal(reqCall.expectedUid, '789-0');
 
   assert.equal(agentService.actions[0].actionType, 'resume_request_sent');
 });
@@ -7025,6 +7040,203 @@ test('inbox_drain 空跑(无未读)收尾原地免刷:既不导航也不 force r
   // drain 不选职位筛选、空跑没点开会话 → 无残留,收尾零导航(与 followup 零候选必须离开相反)。
   assert.equal(navCalls.length, 1, 'empty drain must park in place with zero extra navigation');
   assert.notEqual(navCalls[0].force, true);
+});
+
+test('inbox_drain contact recovery is read-only, syncs messages, and completes durable attempts', async () => {
+  const uid = 'contact-recovery-geek';
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [],
+    contactExchangeStates: {
+      [uid]: {
+        ok: true,
+        phone: { found: true, collected: true, value: '13800138000', valueSource: 'boss_ui' },
+        wechat: { found: true, collected: false, value: '' }
+      }
+    },
+    messageResults: {
+      [uid]: { ok: true, messages: [{ from: '候选人', text: '这是补偿期间的新消息', type: 'text' }] }
+    }
+  });
+  bossCliRunner.inspectFullChatDataSources = async (opts) => {
+    bossCliRunner.calls.push({ command: 'inspectFullChatDataSources', ...opts });
+    return { ok: true, threads: [] };
+  };
+  const agentService = createMockAgentService();
+  agentService.contactRecoveryCandidates = [{
+    candidateId: 601,
+    encryptUid: uid,
+    name: '联系方式恢复候选人',
+    jobKey: 'boss:sales',
+    needPhone: true,
+    needWechat: false,
+    storedPhone: '',
+    storedWechat: ''
+  }];
+  agentService.findCandidateSourceTypeById = async () => 'search';
+  const followupImageService = {
+    async getImageForJobKey() { return { sha256: 'image-sha', storedPath: 'images/followup.png' }; },
+    async claimSend() { return { claimed: true, claimToken: 'claim-1' }; },
+    resolveImagePath() { return '/tmp/followup.png'; },
+    async markSent() {},
+    async markFailed() {},
+    async markUnknownAfterClick() {}
+  };
+  const service = createFollowupLoopService({
+    bossCliRunner,
+    agentService,
+    followupImageService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 3200,
+    jobKey: 'owner_job_key',
+    mode: 'inbox_drain',
+    bossAccountId: 1,
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.contactRecovered, 1);
+  assert.equal(agentService.messages.length, 1, '打开恢复会话后必须在离场前同步新消息');
+  assert.equal(agentService.messages[0].contentText, '这是补偿期间的新消息');
+  assert.equal(agentService.contactRecoveryAttempts.length, 1);
+  assert.equal(agentService.contactRecoveryFinishes.length, 1);
+  assert.equal(agentService.contactRecoveryFinishes[0].status, 'completed');
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'sendChatImage'), false,
+    '只读补偿不得触发跟进图片');
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'sendChatMessage'), false,
+    '只读补偿不得触发固定话术');
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'clickExchangeAction'), false);
+});
+
+test('inbox_drain contact recovery refuses values when the active candidate thread changed', async () => {
+  const uid = 'contact-recovery-thread-a';
+  const bossCliRunner = createMockBossCliRunner({
+    visibleThreads: [],
+    threadStates: {
+      [uid]: { ok: true, threadOpen: true, encryptUid: 'contact-recovery-thread-b', activeUid: 'contact-recovery-thread-b' }
+    },
+    contactExchangeStates: {
+      [uid]: {
+        ok: true,
+        phone: { found: true, collected: true, value: '13800138000' },
+        wechat: { found: true, collected: false, value: '' }
+      }
+    }
+  });
+  bossCliRunner.inspectFullChatDataSources = async () => ({ ok: true, threads: [] });
+  const agentService = createMockAgentService();
+  agentService.contactRecoveryCandidates = [{
+    candidateId: 604,
+    encryptUid: uid,
+    name: '会话切换候选人',
+    jobKey: 'boss:sales',
+    needPhone: true,
+    needWechat: false,
+    storedPhone: '',
+    storedWechat: ''
+  }];
+  const service = createFollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 3203,
+    mode: 'inbox_drain',
+    bossAccountId: 1,
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
+
+  assert.equal(result.stats.contactRecovered, 0);
+  assert.equal(agentService.messages.length, 0, '会话已切换时不能把另一候选人的消息写到当前候选人');
+  assert.equal(agentService.actions.some((action) => action.actionType === 'exchange_phone_collected'), false);
+  assert.equal(agentService.contactRecoveryFinishes[0].status, 'backoff');
+  assert.match(agentService.contactRecoveryFinishes[0].error, /boss_chat_thread_changed:contact_recovery_leave_sync/);
+});
+
+test('inbox_drain contact recovery repairs a missing job action from stored person contact without opening chat', async () => {
+  const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
+  bossCliRunner.inspectFullChatDataSources = async () => ({ ok: true, threads: [] });
+  const agentService = createMockAgentService();
+  agentService.contactRecoveryCandidates = [{
+    candidateId: 602,
+    encryptUid: 'stored-contact-geek',
+    name: '跨岗位候选人',
+    jobKey: 'boss:job-b',
+    needPhone: true,
+    needWechat: false,
+    storedPhone: '13800009999',
+    storedWechat: ''
+  }];
+  const service = createFollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 3201,
+    mode: 'inbox_drain',
+    bossAccountId: 1,
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
+
+  assert.equal(result.stats.contactRecovered, 1);
+  assert.equal(bossCliRunner.calls.some((call) => call.command === 'openChatThread'), false);
+  assert.equal(agentService.actions.find((action) => action.actionType === 'exchange_phone_collected')?.payload.value, '13800009999');
+  assert.equal(agentService.contactRecoveryFinishes[0].status, 'completed');
+});
+
+test('inbox_drain contact recovery stays in backoff when the job-scoped contact action fails to persist', async () => {
+  const bossCliRunner = createMockBossCliRunner({ visibleThreads: [] });
+  bossCliRunner.inspectFullChatDataSources = async () => ({ ok: true, threads: [] });
+  const agentService = createMockAgentService();
+  agentService.contactRecoveryCandidates = [{
+    candidateId: 603,
+    encryptUid: 'contact-action-failure-geek',
+    name: '动作落库失败候选人',
+    jobKey: 'boss:job-b',
+    needPhone: true,
+    needWechat: false,
+    storedPhone: '13800008888',
+    storedWechat: ''
+  }];
+  agentService.recordAction = async (payload) => {
+    if (payload.actionType === 'exchange_phone_collected') throw new Error('sqlite_busy');
+    return { ok: true, actionId: 1 };
+  };
+  const service = createFollowupLoopService({
+    bossCliRunner,
+    agentService,
+    llmEvaluator: createMockLlmEvaluator([]),
+    threadDelayMin: 0,
+    threadDelayMax: 0,
+    sleep: immediateSleep
+  });
+
+  const result = await service.run({
+    runId: 3202,
+    mode: 'inbox_drain',
+    bossAccountId: 1,
+    inboxDrainContext: { jobsByEncryptId: new Map(), jobContextByJobKey: new Map() }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stats.contactRecovered, 0);
+  assert.equal(agentService.contactRecoveryFinishes[0].status, 'backoff');
+  assert.match(agentService.contactRecoveryFinishes[0].error, /contact_phone_action_persist_failed/);
 });
 
 test('inbox_drain safely recovers a received resume and syncs messages before leaving the chat', async () => {

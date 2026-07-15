@@ -210,6 +210,35 @@ test('TocAutomationService only starts source for BOSS open jobs', async () => {
   });
 });
 
+test('TocAutomationService shutdown aborts and drains active launchers', async () => {
+  let sawAbort = false;
+  const sourceLoopService = {
+    run({ signal }) {
+      return new Promise((resolve) => {
+        const finish = () => {
+          sawAbort = true;
+          resolve({ ok: false, reason: 'shutdown_aborted' });
+        };
+        if (signal.aborted) finish();
+        else signal.addEventListener('abort', finish, { once: true });
+      });
+    }
+  };
+  await withAutomation(async ({ jobs, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const started = await automation.startSourceOnce({ jobKey: 'boss:job-a', targetCount: 1 });
+
+    const result = await automation.shutdown({ timeoutMs: 500 });
+
+    assert.equal(sawAbort, true);
+    assert.equal(result.drained, true);
+    assert.deepEqual(result.abortedRunIds, [started.runId]);
+    await started.finished;
+  }, { sourceLoopService });
+});
+
 test('TocAutomationService manual startSourceOnce reaps stale active run before blocking', async () => {
   await withAutomation(async ({ pool, agent, jobs, automation }) => {
     await jobs.upsertJobsBatch({
@@ -236,12 +265,22 @@ test('TocAutomationService force reaps non-stale active runs for startup orphan 
       jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
     });
     const orphan = await agent.createRun({ runKey: 'source:startup-orphan', jobKey: 'boss:job-a', mode: 'source' });
+    const recoveredRunIds = [];
+    agent.recoverBrowserWindowInteraction = async ({ runId }) => {
+      recoveredRunIds.push(runId);
+      return {
+        ok: true,
+        cdpRecovery: { ok: true, recovered: true },
+        nativeRecovery: { ok: true, recovered: true }
+      };
+    };
     await agent.markRunStarted({ runId: orphan.id, occurredAt: '2026-06-02T10:14:00+08:00' });
     await pool.query('update browser_instances set status = $2, current_run_id = $1 where id = 1', [orphan.id, 'busy']);
 
     const reaped = await automation.reapStaleActiveRuns(new Date('2026-06-02T10:15:00+08:00'), null, { force: true });
 
     assert.equal(reaped, 1);
+    assert.deepEqual(recoveredRunIds, [orphan.id], '启动收口状态前必须解除遗留 CDP/native 禁手');
     const run = await pool.query('select status, completed_at from sourcing_runs where id = $1', [orphan.id]);
     assert.equal(run.rows[0].status, 'failed');
     assert.ok(run.rows[0].completed_at);
@@ -249,6 +288,35 @@ test('TocAutomationService force reaps non-stale active runs for startup orphan 
     assert.equal(browser.rows[0].status, 'idle');
     assert.equal(browser.rows[0].current_run_id, null);
   });
+});
+
+test('TocAutomationService hard-gates startup when orphan browser input cannot be recovered', async () => {
+  await withAutomation(async ({ pool, agent, jobs, accountSafety, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const orphan = await agent.createRun({
+      runKey: 'source:startup-orphan-recovery-failed',
+      jobKey: 'boss:job-a',
+      mode: 'source'
+    });
+    await agent.markRunStarted({ runId: orphan.id, occurredAt: '2026-06-02T10:14:00+08:00' });
+    agent.recoverBrowserWindowInteraction = async () => {
+      throw new Error('cdp_unignore_failed');
+    };
+
+    const reaped = await automation.reapStaleActiveRuns(
+      new Date('2026-06-02T10:15:00+08:00'),
+      null,
+      { force: true }
+    );
+
+    assert.equal(reaped, 1);
+    const status = await accountSafety.getStatus({ bossAccountId: 1 });
+    assert.equal(status.status, 'hard_risk_gate');
+    assert.equal(status.recentEvidence.signalClass, 'automation_uncertain');
+    assert.equal(status.recentEvidence.diagnostics.reason, 'browser_window_orphan_recovery_failed');
+  }, { withAccountSafety: true });
 });
 
 test('TocAutomationService manual source run is capped by saved plan daily limit', async () => {

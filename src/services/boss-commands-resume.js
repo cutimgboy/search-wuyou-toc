@@ -4,6 +4,7 @@ const {
   evaluateJson,
   assertBossChatConversationPage
 } = require('./boss-commands-core');
+const { inspectChatThreadState } = require('./boss-commands-chat');
 
 const {
   humanMouseMove,
@@ -13,6 +14,30 @@ const {
   MAX_SCROLL_STEPS,
   MAX_EMPTY_STREAK
 } = require('./boss-commands-anti-detection');
+
+async function assertExpectedChatThread({
+  cdpClient,
+  targetId,
+  urlPrefix,
+  expectedUid,
+  purpose = 'chat_exchange'
+} = {}) {
+  const page = await assertBossChatConversationPage({ cdpClient, targetId, urlPrefix, purpose });
+  const normalizedExpectedUid = String(expectedUid || '').trim();
+  if (!normalizedExpectedUid) return page;
+
+  const state = await inspectChatThreadState({ cdpClient, targetId, urlPrefix });
+  const activeUid = String(state?.encryptUid || state?.activeUid || '').trim();
+  if (!state?.threadOpen || activeUid !== normalizedExpectedUid) {
+    const error = new Error(`boss_chat_thread_changed:${purpose}`);
+    error.code = 'boss_chat_thread_changed';
+    error.expectedUid = normalizedExpectedUid;
+    error.activeUid = activeUid || null;
+    error.purpose = purpose;
+    throw error;
+  }
+  return { ...page, thread: state };
+}
 
 async function inspectAttachmentState({
   cdpClient,
@@ -56,13 +81,15 @@ async function downloadResumeAttachment({
   cdpClient,
   targetId,
   urlPrefix,
-  timeoutMs = 8_000
+  timeoutMs = 8_000,
+  expectedUid
 } = {}) {
-  // 下载前硬门:不在聊天会话页就直接 fail-closed,避免在 job/list/recommend 上空找 .card-btn。
-  await assertBossChatConversationPage({
+  // 下载前硬门:不在聊天会话页或会话已切换就直接 fail-closed,避免在错误候选人上点附件。
+  await assertExpectedChatThread({
     cdpClient,
     targetId,
     urlPrefix,
+    expectedUid,
     purpose: 'resume_download'
   });
 
@@ -85,7 +112,13 @@ async function downloadResumeAttachment({
     );
   if (previewNeverOpened) {
     try {
-      const escalated = await openResumePreviewWithRealClick({ cdpClient, targetId, urlPrefix });
+      const escalated = await openResumePreviewWithRealClick({
+        cdpClient,
+        targetId,
+        urlPrefix,
+        expectedUid,
+        purpose: 'resume_download'
+      });
       // clicked=真实点击已补一发;alreadyOpen=预览其实已经开着(尤其 not_ready 一定命中此支,
       // 因为它的语义就是"iframe 已开、viewer 未就绪")。两种情况都重跑下载表达式:此时 hasPreview=true,
       // 表达式跳过点击、再给 viewer 一轮就绪时间后直接 fetch。少了 alreadyOpen 这一支,not_ready 的升级等于白做。
@@ -97,7 +130,8 @@ async function downloadResumeAttachment({
           expression: buildResumeDownloadExpression({ timeoutMs })
         });
       }
-    } catch (_) {
+    } catch (error) {
+      if (error?.code === 'boss_chat_page_left' || error?.code === 'boss_chat_thread_changed') throw error;
       // 升级路径失败不改变结论:沿用下面对原始 result 的抛错,不掩盖首因。
     }
   }
@@ -112,7 +146,8 @@ async function downloadResumeAttachment({
 // 优先定位已挂载的消息附件卡(.card-btn)；历史消息尚未加载时，回退资料栏中持续存在的
 // .resume-btn-file。两者在 BOSS 现场都会打开同一个附件预览。若预览已开则不再点击，
 // 防止双击把预览又 toggle 关掉。
-async function openResumePreviewWithRealClick({ cdpClient, targetId, urlPrefix }) {
+async function openResumePreviewWithRealClick({ cdpClient, targetId, urlPrefix, expectedUid, purpose = 'resume_download' }) {
+  await assertExpectedChatThread({ cdpClient, targetId, urlPrefix, expectedUid, purpose });
   const located = await evaluateJson({
     cdpClient,
     targetId,
@@ -126,6 +161,7 @@ async function openResumePreviewWithRealClick({ cdpClient, targetId, urlPrefix }
     return { clicked: false, reason: located?.reason || 'boss_resume_preview_button_not_located' };
   }
 
+  await assertExpectedChatThread({ cdpClient, targetId, urlPrefix, expectedUid, purpose });
   await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: located.x, y: located.y });
   // 等预览真的出现再交回下载表达式,避免它开头又补一次合成点击造成双击。
   await waitResumePreviewOpen({ cdpClient, targetId, urlPrefix, timeoutMs: 3_000 });
@@ -346,6 +382,12 @@ function buildResumePreviewMetaExpression() {
 
 function buildResumeDownloadExpression({ timeoutMs }) {
   return `(() => {
+    const protocol = String(window.location.protocol || '').toLowerCase();
+    const hostname = String(window.location.hostname || '').toLowerCase();
+    const pathname = String(window.location.pathname || '').replace(/\\/+$/, '');
+    if (protocol !== 'https:' || !(hostname === 'zhipin.com' || hostname.endsWith('.zhipin.com')) || pathname !== '/web/chat/index') {
+      return JSON.stringify({ ok: false, reason: 'boss_chat_page_left:resume_download' });
+    }
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const normalizeText = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
     const toBase64 = (bytes) => {
@@ -507,12 +549,14 @@ function buildResumeDownloadExpression({ timeoutMs }) {
 async function clickRequestResume({
   cdpClient,
   targetId,
-  urlPrefix
+  urlPrefix,
+  expectedUid
 } = {}) {
-  await assertBossChatConversationPage({
+  await assertExpectedChatThread({
     cdpClient,
     targetId,
     urlPrefix,
+    expectedUid,
     purpose: 'request_resume'
   });
 
@@ -544,6 +588,8 @@ async function clickRequestResume({
     cdpClient,
     targetId,
     urlPrefix,
+    purpose: 'request_resume',
+    expectedUid,
     actionText: '求简历',
     missingError: 'boss_chat_request_resume_button_not_found',
     disabledError: 'boss_chat_request_resume_button_disabled',
@@ -567,17 +613,19 @@ async function clickExchangeAction({
   cdpClient,
   targetId,
   urlPrefix,
-  actionText = '求简历'
+  actionText = '求简历',
+  expectedUid
 } = {}) {
   const purpose = actionText === '换电话'
     ? 'exchange_phone'
     : actionText === '换微信'
       ? 'exchange_wechat'
       : `exchange_${String(actionText || 'action')}`;
-  await assertBossChatConversationPage({
+  await assertExpectedChatThread({
     cdpClient,
     targetId,
     urlPrefix,
+    expectedUid,
     purpose
   });
 
@@ -608,6 +656,8 @@ async function clickExchangeAction({
     cdpClient,
     targetId,
     urlPrefix,
+    purpose,
+    expectedUid,
     actionText,
     missingError: `${errorPrefix}_button_not_found`,
     disabledError: `${errorPrefix}_button_disabled`,
@@ -632,6 +682,8 @@ async function clickActionButtonUntilConfirmed({
   cdpClient,
   targetId,
   urlPrefix,
+  purpose = 'chat_exchange',
+  expectedUid,
   actionText,
   missingError,
   disabledError,
@@ -657,7 +709,7 @@ async function clickActionButtonUntilConfirmed({
       throw new Error(disabledError || 'boss_chat_action_button_disabled');
     }
 
-    await clickLocatedRect({ cdpClient, targetId, urlPrefix, target });
+    await clickLocatedRect({ cdpClient, targetId, urlPrefix, target, expectedUid, purpose });
     confirmTarget = await waitForExchangeConfirmDialog({
       cdpClient,
       targetId,
@@ -684,6 +736,8 @@ async function clickActionButtonUntilConfirmed({
     cdpClient,
     targetId,
     urlPrefix,
+    purpose,
+    expectedUid,
     initialTarget: confirmTarget
   });
   if (!confirmClick.confirmed) {
@@ -717,7 +771,8 @@ async function clickActionButtonUntilConfirmed({
   };
 }
 
-async function clickLocatedRect({ cdpClient, targetId, urlPrefix, target }) {
+async function clickLocatedRect({ cdpClient, targetId, urlPrefix, target, expectedUid, purpose = 'chat_exchange' }) {
+  await assertExpectedChatThread({ cdpClient, targetId, urlPrefix, expectedUid, purpose });
   const point = jitterPointInsideRect({
     x: target.x,
     y: target.y,
@@ -725,6 +780,7 @@ async function clickLocatedRect({ cdpClient, targetId, urlPrefix, target }) {
     height: target.height
   });
   await humanMouseMove({ cdpClient, targetId, urlPrefix, toX: point.x, toY: point.y });
+  await assertExpectedChatThread({ cdpClient, targetId, urlPrefix, expectedUid, purpose });
   await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: point.x, y: point.y });
   return point;
 }
@@ -756,6 +812,8 @@ async function clickConfirmButtonUntilClosed({
   cdpClient,
   targetId,
   urlPrefix,
+  purpose = 'chat_exchange',
+  expectedUid,
   initialTarget
 } = {}) {
   let target = initialTarget;
@@ -767,7 +825,7 @@ async function clickConfirmButtonUntilClosed({
       return { confirmed: false, confirmAttempts: attempt, reason: target?.reason || 'confirm_button_not_found' };
     }
 
-    await clickLocatedRect({ cdpClient, targetId, urlPrefix, target });
+    await clickLocatedRect({ cdpClient, targetId, urlPrefix, target, expectedUid, purpose });
     const closed = await waitForExchangeConfirmClosed({ cdpClient, targetId, urlPrefix });
     if (closed?.closed) {
       return { confirmed: true, confirmAttempts: attempt + 1, method: 'confirm_closed' };
@@ -1442,8 +1500,16 @@ function buildResumeConsentStateExpression() {
 async function acceptResumeConsent({
   cdpClient,
   targetId,
-  urlPrefix
+  urlPrefix,
+  expectedUid
 } = {}) {
+  await assertExpectedChatThread({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expectedUid,
+    purpose: 'accept_resume_consent'
+  });
   // Step 1: Locate the accept button coordinates
   const target = await evaluateJson({
     cdpClient,
@@ -1457,6 +1523,13 @@ async function acceptResumeConsent({
   }
 
   // Step 2: Real mouse click on the accept button
+  await assertExpectedChatThread({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expectedUid,
+    purpose: 'accept_resume_consent'
+  });
   await cdpClient.dispatchMouseClick({
     targetId,
     urlPrefix,
@@ -1645,8 +1718,16 @@ function buildContactRequestConsentStateExpression() {
 async function acceptContactRequestConsent({
   cdpClient,
   targetId,
-  urlPrefix
+  urlPrefix,
+  expectedUid
 } = {}) {
+  await assertExpectedChatThread({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expectedUid,
+    purpose: 'accept_contact_consent'
+  });
   // Step 1: 定位 accept button
   const target = await evaluateJson({
     cdpClient,
@@ -1659,6 +1740,13 @@ async function acceptContactRequestConsent({
   }
 
   // Step 2: click
+  await assertExpectedChatThread({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expectedUid,
+    purpose: 'accept_contact_consent'
+  });
   await cdpClient.dispatchMouseClick({
     targetId,
     urlPrefix,
@@ -2260,11 +2348,19 @@ async function inspectExchangedContactValue({
   cdpClient,
   targetId,
   urlPrefix,
-  contactType
+  contactType,
+  expectedUid
 } = {}) {
   if (contactType !== 'phone' && contactType !== 'wechat') {
     throw new Error('boss_exchanged_contact_value_invalid_type');
   }
+  await assertExpectedChatThread({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expectedUid,
+    purpose: `read_${contactType}`
+  });
   const viewText = contactType === 'phone' ? '查看电话' : '查看微信';
   const labelText = contactType === 'phone' ? '已交换手机' : '已交换微信';
 
@@ -2349,6 +2445,13 @@ async function inspectExchangedContactValue({
   if (!locateResult?.ok || !Number.isFinite(locateResult?.x) || !Number.isFinite(locateResult?.y)) {
     return { ok: false, reason: locateResult?.reason || 'view_button_click_failed', value: '' };
   }
+  await assertExpectedChatThread({
+    cdpClient,
+    targetId,
+    urlPrefix,
+    expectedUid,
+    purpose: `read_${contactType}`
+  });
   await cdpClient.dispatchMouseClick({ targetId, urlPrefix, x: locateResult.x, y: locateResult.y });
 
   let popoverValue = '';

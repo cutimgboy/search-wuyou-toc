@@ -47,18 +47,44 @@ class AgentService {
 
   async _withBrowserWindowIsolation({ runner, runId, action }) {
     let lease = null;
-    try {
-      if (runner?.acquireBrowserWindowIsolation) {
+    const onTargetBound = async () => {
+      if (!lease && runner?.acquireBrowserWindowIsolation) {
         lease = await runner.acquireBrowserWindowIsolation({ runId });
       }
-      return await action();
+    };
+    try {
+      return await action({ onTargetBound });
     } finally {
-      if (lease?.release) {
-        await lease.release().catch((error) => {
-          console.warn(`[agent-service] browser window unfreeze failed for run ${runId}: ${error.message}`);
-        });
+      await this._releaseBrowserResources({ windowIsolationLease: lease, runId });
+    }
+  }
+
+  async recoverBrowserWindowInteraction({ runId }) {
+    let activeRunner = this.bossCliRunner;
+    if (this.browserInstanceManager?.resolveRunnerForAccount) {
+      const bossAccountId = await this.#resolveBossAccountIdFromRun(runId);
+      activeRunner = await this.browserInstanceManager.resolveRunnerForAccount(bossAccountId) || activeRunner;
+    }
+    if (!activeRunner?.recoverBrowserWindowInteraction) {
+      return { ok: true, recovered: false, skipped: 'browser_recovery_not_supported' };
+    }
+    return activeRunner.recoverBrowserWindowInteraction({ runId });
+  }
+
+  async _releaseBrowserResources({ windowIsolationLease, instanceId = null, runId }) {
+    let isolationReleaseError = null;
+    if (windowIsolationLease?.release) {
+      try {
+        await windowIsolationLease.release();
+      } catch (error) {
+        isolationReleaseError = error;
+        console.warn(`[agent-service] browser window unfreeze failed for run ${runId}: ${error.message}`);
       }
     }
+    if (instanceId && this.browserInstanceManager) {
+      await this.browserInstanceManager.releaseInstance(instanceId).catch(() => {});
+    }
+    if (isolationReleaseError) throw isolationReleaseError;
   }
 
   async peekHrChatUnreadCount({ hrAccountId }) {
@@ -1135,6 +1161,12 @@ class AgentService {
     }
 
     if (runId) {
+      const runEventPayload = INBOUND_ACTIVITY_ACTION_TYPES.has(actionType)
+        ? (() => {
+          const { value, ...safePayload } = payload || {};
+          return { ...safePayload, hasValue: Boolean(value), valueRedacted: true };
+        })()
+        : payload;
       await this.recordRunEvent({
         runId,
         attemptId,
@@ -1144,7 +1176,7 @@ class AgentService {
         eventType: actionType,
         stage: 'agent_action',
         message: actionType,
-        payload
+        payload: runEventPayload
       });
     }
 
@@ -1726,9 +1758,8 @@ class AgentService {
     return { ok: true, status: completed ? 'completed' : 'backoff' };
   }
 
-  // 电话/微信补采清单:已发出交换动作,但 people 上仍无对应号码。
-  // 场景与简历补下同类——交换成功瞬间页面被切走,inspect 没落到库;红点已消则 drain 永不回访。
-  // 只回访补读,不重新点「换电话/换微信」。
+  // 电话/微信补采清单:交换动作已确认,但当前 job_candidate 仍缺对应 collected action。
+  // people 上的值跨岗位共享,只能作为免开浏览器的本地补写来源,不能作为队列完成条件。
   async listContactRecoveryCandidates({
     runId,
     limit = 2,
@@ -1737,10 +1768,9 @@ class AgentService {
   } = {}) {
     const bossAccountId = await this.#resolveBossAccountIdFromRun(runId);
     const max = Math.max(1, Math.min(20, Math.floor(Number(limit) || 2)));
-    const days = Math.max(1, Math.floor(Number(windowDays) || 3));
+    void windowDays;
     const nowDate = now instanceof Date ? now : new Date(now);
     if (Number.isNaN(nowDate.getTime())) throw new Error('contact_recovery_now_invalid');
-    const cutoffIso = new Date(nowDate.getTime() - days * 24 * 3600 * 1000).toISOString();
     const result = await this.pool.query(
       `with latest_exchange as (
          select ca.job_candidate_id as candidate_id,
@@ -1751,44 +1781,141 @@ class AgentService {
            join jobs j on j.id = jc.job_id
           where j.boss_account_id = $1
             and ca.action_type in ('exchange_phone_sent', 'exchange_wechat_sent')
-            and datetime(ca.created_at) >= datetime($2)
           group by ca.job_candidate_id
+       ), missing_contact as (
+         select le.candidate_id, 'phone' as contact_type, le.phone_sent_at as sent_at
+           from latest_exchange le
+          where le.phone_sent_at is not null
+            and not exists (
+              select 1 from candidate_actions collected
+               where collected.job_candidate_id = le.candidate_id
+                 and collected.action_type = 'exchange_phone_collected'
+                 and nullif(trim(coalesce(cast(json_extract(collected.payload, '$.value') as text), '')), '') is not null
+            )
+         union all
+         select le.candidate_id, 'wechat' as contact_type, le.wechat_sent_at as sent_at
+           from latest_exchange le
+          where le.wechat_sent_at is not null
+            and not exists (
+              select 1 from candidate_actions collected
+               where collected.job_candidate_id = le.candidate_id
+                 and collected.action_type = 'exchange_wechat_collected'
+                 and nullif(trim(coalesce(cast(json_extract(collected.payload, '$.value') as text), '')), '') is not null
+            )
+       ), due_contact as (
+         select mc.candidate_id,
+                mc.contact_type,
+                mc.sent_at,
+                cr.next_attempt_at
+           from missing_contact mc
+           left join contact_recoveries cr
+             on cr.job_candidate_id = mc.candidate_id
+            and cr.contact_type = mc.contact_type
+          where cr.status = 'completed'
+             or cr.next_attempt_at is null
+             or datetime(cr.next_attempt_at) <= datetime($2)
        )
        select jc.id as "candidateId",
               p.boss_encrypt_geek_id as "encryptUid",
               p.name as name,
               j.job_key as "jobKey",
-              case
-                when le.phone_sent_at is not null
-                 and nullif(trim(coalesce(p.phone, '')), '') is null
-                then 1 else 0
-              end as "needPhone",
-              case
-                when le.wechat_sent_at is not null
-                 and nullif(trim(coalesce(p.wechat, '')), '') is null
-                then 1 else 0
-              end as "needWechat",
-              le.phone_sent_at as "phoneSentAt",
-              le.wechat_sent_at as "wechatSentAt"
-         from latest_exchange le
-         join job_candidates jc on jc.id = le.candidate_id
+              max(case when dc.contact_type = 'phone' then 1 else 0 end) as "needPhone",
+              max(case when dc.contact_type = 'wechat' then 1 else 0 end) as "needWechat",
+              max(case when dc.contact_type = 'phone' then dc.sent_at end) as "phoneSentAt",
+              max(case when dc.contact_type = 'wechat' then dc.sent_at end) as "wechatSentAt",
+              p.phone as "storedPhone",
+              p.wechat as "storedWechat",
+              min(coalesce(dc.next_attempt_at, dc.sent_at)) as "recoveryDueAt"
+         from due_contact dc
+         join job_candidates jc on jc.id = dc.candidate_id
          join jobs j on j.id = jc.job_id
          join people p on p.id = jc.person_id
         where j.boss_account_id = $1
           and jc.guard_status = 'active'
-          and (
-            (le.phone_sent_at is not null and nullif(trim(coalesce(p.phone, '')), '') is null)
-            or (le.wechat_sent_at is not null and nullif(trim(coalesce(p.wechat, '')), '') is null)
-          )
-        order by coalesce(le.phone_sent_at, le.wechat_sent_at) asc, jc.id asc
+        group by jc.id, p.boss_encrypt_geek_id, p.name, j.job_key, p.phone, p.wechat
+        order by "recoveryDueAt" asc, jc.id asc
         limit $3`,
-      [bossAccountId, cutoffIso, max]
+      [bossAccountId, nowDate.toISOString(), max]
     );
     return (result.rows || []).map((row) => ({
       ...row,
       needPhone: Number(row.needPhone) === 1,
       needWechat: Number(row.needWechat) === 1
     }));
+  }
+
+  async beginContactRecoveryAttempts({
+    runId,
+    candidateId,
+    contactTypes,
+    occurredAt = new Date().toISOString()
+  } = {}) {
+    const bossAccountId = await this.#resolveBossAccountIdFromRun(runId);
+    const candidate = await this.resolveJobCandidateForWrite({ candidateId, bossAccountId });
+    if (!candidate) throw new Error('candidate_not_found');
+    const types = [...new Set(Array.isArray(contactTypes) ? contactTypes : [])]
+      .filter((type) => type === 'phone' || type === 'wechat');
+    if (types.length === 0) throw new Error('contact_recovery_type_required');
+    const attemptDate = new Date(occurredAt);
+    if (Number.isNaN(attemptDate.getTime())) throw new Error('contact_recovery_occurred_at_invalid');
+    const attempts = [];
+    for (const contactType of types) {
+      const existing = await this.pool.query(
+        `select attempt_count
+           from contact_recoveries
+          where job_candidate_id = $1 and contact_type = $2
+          limit 1`,
+        [candidate.id, contactType]
+      );
+      const attemptCount = Number(existing.rows[0]?.attempt_count || 0) + 1;
+      const backoffMinutes = Math.min(24 * 60, 15 * (2 ** Math.min(attemptCount - 1, 7)));
+      const nextAttemptAt = new Date(attemptDate.getTime() + backoffMinutes * 60_000).toISOString();
+      await this.pool.query(
+        `insert into contact_recoveries (
+           boss_account_id, job_candidate_id, contact_type, status, attempt_count,
+           last_attempt_at, next_attempt_at, last_error, updated_at
+         ) values ($1, $2, $3, 'backoff', $4, $5, $6, 'attempt_in_progress', current_timestamp)
+         on conflict (job_candidate_id, contact_type) do update set
+           boss_account_id = excluded.boss_account_id,
+           status = 'backoff',
+           attempt_count = excluded.attempt_count,
+           last_attempt_at = excluded.last_attempt_at,
+           next_attempt_at = excluded.next_attempt_at,
+           last_error = excluded.last_error,
+           updated_at = current_timestamp`,
+        [bossAccountId, candidate.id, contactType, attemptCount, attemptDate.toISOString(), nextAttemptAt]
+      );
+      attempts.push({ contactType, attemptCount, nextAttemptAt });
+    }
+    return { ok: true, attempts };
+  }
+
+  async finishContactRecoveryAttempt({ runId, candidateId, contactType, status, error = null } = {}) {
+    if (contactType !== 'phone' && contactType !== 'wechat') {
+      throw new Error('contact_recovery_type_invalid');
+    }
+    const bossAccountId = await this.#resolveBossAccountIdFromRun(runId);
+    const candidate = await this.resolveJobCandidateForWrite({ candidateId, bossAccountId });
+    if (!candidate) throw new Error('candidate_not_found');
+    const completed = status === 'completed';
+    await this.pool.query(
+      `update contact_recoveries
+          set status = $3,
+              next_attempt_at = case when $3 = 'completed' then null else next_attempt_at end,
+              last_error = $4,
+              updated_at = current_timestamp
+        where job_candidate_id = $1
+          and contact_type = $2
+          and boss_account_id = $5`,
+      [
+        candidate.id,
+        contactType,
+        completed ? 'completed' : 'backoff',
+        completed ? null : String(error || 'contact_recovery_failed').slice(0, 1000),
+        bossAccountId
+      ]
+    );
+    return { ok: true, status: completed ? 'completed' : 'backoff' };
   }
 
   async projectImportedEvent({ runId, attemptId, event }) {
@@ -2572,7 +2699,11 @@ class AgentService {
       return await this._withBrowserWindowIsolation({
         runner: activeRunner,
         runId,
-        action: () => this._runDeterministicJobSync({ runId, bossCliRunner: activeRunner })
+        action: ({ onTargetBound }) => this._runDeterministicJobSync({
+          runId,
+          bossCliRunner: activeRunner,
+          onTargetBound
+        })
       });
     } finally {
       if (instanceId) {
@@ -2581,14 +2712,14 @@ class AgentService {
     }
   }
 
-  async _runDeterministicJobSync({ runId, bossCliRunner }) {
+  async _runDeterministicJobSync({ runId, bossCliRunner, onTargetBound }) {
     const runner = bossCliRunner || this.bossCliRunner;
     const syncService = new DeterministicJobSyncService({
       bossCliRunner: runner,
       upsertJobsBatch: (payload) => this.jobService.upsertJobsBatch(payload),
       recordRunEvent: (payload) => this.recordRunEvent(payload)
     });
-    return syncService.run({ runId });
+    return syncService.run({ runId, onTargetBound });
   }
 
   async runJobShelfAction({ runId, bossEncryptJobId, action }) {
@@ -2600,9 +2731,6 @@ class AgentService {
 
     let windowIsolationLease = null;
     try {
-      if (activeRunner.acquireBrowserWindowIsolation) {
-        windowIsolationLease = await activeRunner.acquireBrowserWindowIsolation({ runId });
-      }
       await this.recordRunEvent({
         runId,
         eventId: `job-shelf-bind-started:${runId}:${action}`,
@@ -2618,6 +2746,9 @@ class AgentService {
           mode: 'job_shelf',
           jobId: bossEncryptJobId
         });
+      }
+      if (activeRunner.acquireBrowserWindowIsolation) {
+        windowIsolationLease = await activeRunner.acquireBrowserWindowIsolation({ runId });
       }
       await this.recordRunEvent({
         runId,
@@ -2644,14 +2775,7 @@ class AgentService {
       });
       return result;
     } finally {
-      if (windowIsolationLease?.release) {
-        await windowIsolationLease.release().catch((error) => {
-          console.warn(`[agent-service] browser window unfreeze failed for run ${runId}: ${error.message}`);
-        });
-      }
-      if (instanceId) {
-        await this.browserInstanceManager.releaseInstance(instanceId).catch(() => {});
-      }
+      await this._releaseBrowserResources({ windowIsolationLease, instanceId, runId });
     }
   }
 
@@ -2664,9 +2788,6 @@ class AgentService {
 
     let windowIsolationLease = null;
     try {
-      if (activeRunner.acquireBrowserWindowIsolation) {
-        windowIsolationLease = await activeRunner.acquireBrowserWindowIsolation({ runId });
-      }
       await this.recordRunEvent({
         runId,
         eventId: `job-detail-bind-started:${runId}:${bossEncryptJobId}`,
@@ -2682,6 +2803,9 @@ class AgentService {
           mode: 'job_detail_sync',
           jobId: bossEncryptJobId
         });
+      }
+      if (activeRunner.acquireBrowserWindowIsolation) {
+        windowIsolationLease = await activeRunner.acquireBrowserWindowIsolation({ runId });
       }
       await this.recordRunEvent({
         runId,
@@ -2707,14 +2831,7 @@ class AgentService {
       });
       return result;
     } finally {
-      if (windowIsolationLease?.release) {
-        await windowIsolationLease.release().catch((error) => {
-          console.warn(`[agent-service] browser window unfreeze failed for run ${runId}: ${error.message}`);
-        });
-      }
-      if (instanceId) {
-        await this.browserInstanceManager.releaseInstance(instanceId).catch(() => {});
-      }
+      await this._releaseBrowserResources({ windowIsolationLease, instanceId, runId });
     }
   }
 

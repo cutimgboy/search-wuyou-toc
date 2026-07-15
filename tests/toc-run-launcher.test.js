@@ -123,11 +123,13 @@ test('TocRunLauncher stops a run when it makes no progress for the configured in
   assert.deepEqual(calls.releaseBrowser, [77]);
 });
 
-test('TocRunLauncher freezes the account browser for the full run and releases it after settlement', async () => {
+test('TocRunLauncher freezes the account browser after target bind and releases it after settlement', async () => {
   let finishRun;
   const events = [];
   const loopService = {
-    run() {
+    async run({ onTargetBound }) {
+      events.push('target:bound');
+      await onTargetBound();
       events.push('loop:start');
       return new Promise((resolve) => { finishRun = resolve; });
     }
@@ -159,15 +161,95 @@ test('TocRunLauncher freezes the account browser for the full run and releases i
   });
 
   await wait(0);
-  assert.deepEqual(events, ['window:freeze:77', 'loop:start']);
+  assert.deepEqual(events, ['target:bound', 'window:freeze:77', 'loop:start']);
   finishRun({ ok: true });
   await started.finished;
-  assert.deepEqual(events, ['window:freeze:77', 'loop:start', 'window:unfreeze:77']);
+  assert.deepEqual(events, ['target:bound', 'window:freeze:77', 'loop:start', 'window:unfreeze:77']);
 });
 
-test('TocRunLauncher fails closed when configured native window isolation cannot freeze', async () => {
+test('TocRunLauncher hard-gates the account when browser input isolation cannot be released', async () => {
+  const loopService = {
+    async run({ onTargetBound }) {
+      await onTargetBound();
+      return { ok: true };
+    }
+  };
+  const accountRunner = {
+    async acquireBrowserWindowIsolation() {
+      return { async release() { throw new Error('cdp_unignore_failed'); } };
+    }
+  };
+  const { launcher, calls } = createHarness({ loopService, accountRunner, runNoProgressTimeoutMs: 0 });
+  const started = await launcher.start({
+    runKey: 'source:boss:1:window-release-failed',
+    jobKey: 'job-a',
+    mode: 'source',
+    planSlotRunId: null,
+    bossAccountId: 1,
+    startEventPrefix: 'toc-source-start',
+    startEventType: 'toc_source_run_started',
+    startStage: 'bootstrap',
+    startMessage: 'TOC source run started',
+    startPayload: {},
+    loopService,
+    runOptions: {},
+    eventPrefix: 'toc-source',
+    onError: (error) => ({ ok: false, error: error.message })
+  });
+
+  await started.finished;
+  assert.equal(calls.openHardGate.length, 1);
+  assert.equal(calls.openHardGate[0].signalClass, 'automation_uncertain');
+  assert.equal(calls.openHardGate[0].diagnostics.reason, 'browser_window_release_failed');
+});
+
+test('TocRunLauncher hard-gates when partial browser isolation cannot be rolled back', async () => {
+  const loopService = {
+    async run({ onTargetBound }) {
+      await onTargetBound();
+      return { ok: true };
+    }
+  };
+  const accountRunner = {
+    async acquireBrowserWindowIsolation() {
+      const error = new Error('native_freeze_failed');
+      error.rollbackError = new Error('cdp_unignore_failed');
+      throw error;
+    }
+  };
+  const { launcher, calls } = createHarness({ loopService, accountRunner, runNoProgressTimeoutMs: 0 });
+  const started = await launcher.start({
+    runKey: 'source:boss:1:window-rollback-failed',
+    jobKey: 'job-a',
+    mode: 'source',
+    planSlotRunId: null,
+    bossAccountId: 1,
+    startEventPrefix: 'toc-source-start',
+    startEventType: 'toc_source_run_started',
+    startStage: 'bootstrap',
+    startMessage: 'TOC source run started',
+    startPayload: {},
+    loopService,
+    runOptions: {},
+    eventPrefix: 'toc-source',
+    onError: (error) => ({ ok: false, error: error.message })
+  });
+
+  const result = await started.finished;
+  assert.deepEqual(result, { ok: false, error: 'native_freeze_failed' });
+  assert.equal(calls.openHardGate.length, 1);
+  assert.equal(calls.openHardGate[0].diagnostics.reason, 'browser_window_acquire_rollback_failed');
+});
+
+test('TocRunLauncher fails closed when post-bind window isolation cannot freeze', async () => {
   let loopStarted = false;
-  const loopService = { async run() { loopStarted = true; return { ok: true }; } };
+  const loopService = {
+    async run({ onTargetBound }) {
+      await onTargetBound();
+      loopStarted = true;
+      return { ok: true };
+    }
+  };
   const accountRunner = {
     async acquireBrowserWindowIsolation() { throw new Error('window_isolation_failed'); }
   };

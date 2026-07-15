@@ -574,6 +574,20 @@ class TocAutomationService {
     return this.#reapStaleActiveRuns(now, bossAccountId, { force });
   }
 
+  async shutdown({ timeoutMs = 15_000 } = {}) {
+    const runIds = this.launcher.abortAll();
+    if (runIds.length === 0) return { ok: true, abortedRunIds: [], drained: true };
+    const timeout = Math.max(0, Number(timeoutMs) || 0);
+    const deadline = Date.now() + timeout;
+    while (runIds.some((runId) => this.launcher.getController(runId))) {
+      if (Date.now() >= deadline) {
+        return { ok: false, abortedRunIds: runIds, drained: false, reason: 'shutdown_drain_timeout' };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return { ok: true, abortedRunIds: runIds, drained: true };
+  }
+
   async #reapStaleActiveRuns(now, bossAccountId = null, { force = false } = {}) {
     if (!force && !this.activeRunStaleMs) return 0;
     const activeRuns = force && typeof this.repository.listActiveRuns === 'function'
@@ -586,6 +600,28 @@ class TocAutomationService {
       try {
         const controller = this.launcher.getController(runId);
         if (controller && !controller.signal.aborted) controller.abort();
+        let browserRecovery = null;
+        let browserRecoveryError = null;
+        if (force && !controller && typeof this.agentService.recoverBrowserWindowInteraction === 'function') {
+          try {
+            browserRecovery = await this.agentService.recoverBrowserWindowInteraction({ runId });
+          } catch (error) {
+            browserRecoveryError = error?.message || 'browser_window_orphan_recovery_failed';
+            console.warn(`[toc-automation] orphan browser recovery failed for run ${runId}: ${browserRecoveryError}`);
+            if (this.accountSafetyService?.openHardGate) {
+              await this.accountSafetyService.openHardGate({
+                bossAccountId: Number(run.boss_account_id) || 1,
+                signalClass: 'automation_uncertain',
+                source: 'startup_orphan_recovery',
+                runId,
+                command: 'browser_window_recover',
+                diagnostics: { reason: 'browser_window_orphan_recovery_failed', error: browserRecoveryError },
+                hrMessage: '遗留任务的浏览器输入保护未能恢复，已停止该账号自动化。',
+                recoveryHint: '请重启寻源助手并确认浏览器可以正常操作后，再恢复自动化。'
+              }).catch(() => {});
+            }
+          }
+        }
         const reason = force ? 'toc_orphan_active_run_reaped' : 'toc_stale_active_run_reaped';
         await this.agentService.failRun({
           runId,
@@ -598,7 +634,15 @@ class TocAutomationService {
             staleMs: force ? null : this.activeRunStaleMs,
             previousStatus: run.status || null,
             mode: run.mode || null,
-            planSlotRunId: run.plan_slot_run_id || null
+            planSlotRunId: run.plan_slot_run_id || null,
+            browserRecovery: browserRecovery
+              ? {
+                ok: browserRecovery.ok !== false,
+                cdpRecovered: browserRecovery.cdpRecovery?.recovered !== false,
+                nativeRecovered: browserRecovery.nativeRecovery?.recovered === true
+              }
+              : null,
+            browserRecoveryError
           }
         });
         await this.repository.releaseBrowser(runId);

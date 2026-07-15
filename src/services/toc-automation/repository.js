@@ -95,7 +95,7 @@ class TocAutomationRepository {
     const accountId = Number(bossAccountId);
     const byAccount = Number.isInteger(accountId) && accountId > 0;
     const result = await this.pool.query(
-      `select id, status, mode, plan_slot_run_id
+      `select id, boss_account_id, status, mode, plan_slot_run_id
          from sourcing_runs
         where status in ('pending', 'running')
           ${byAccount ? 'and boss_account_id = $1' : ''}
@@ -113,7 +113,7 @@ class TocAutomationRepository {
     const accountId = Number(bossAccountId);
     const byAccount = Number.isInteger(accountId) && accountId > 0;
     const result = await this.pool.query(
-      `select id, status, mode, plan_slot_run_id
+      `select id, boss_account_id, status, mode, plan_slot_run_id
          from sourcing_runs
         where status in ('pending', 'running')
           and datetime(coalesce(updated_at, started_at, created_at)) <= datetime($1)

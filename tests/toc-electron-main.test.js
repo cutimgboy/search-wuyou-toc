@@ -208,7 +208,7 @@ test('Electron main exposes an authenticated updater bridge to the backend when 
   });
 
   await main.start();
-  main.stopBackend();
+  await main.stopBackend();
 
   assert.deepEqual(calls.find((entry) => entry[0] === 'createUpdaterBridgeServer'), [
     'createUpdaterBridgeServer',
@@ -250,6 +250,7 @@ test('Electron main exposes the authenticated native automation bridge to backen
     nativeImage: { createFromBuffer() {} }
   };
   const spawned = [];
+  let backendExit;
   const main = createTocElectronMain({
     electron: fakeElectron,
     repoRoot: '/repo/search-boss',
@@ -264,12 +265,22 @@ test('Electron main exposes the authenticated native automation bridge to backen
       };
     },
     ensureChrome: async () => {},
-    spawnBackend: async (spawnOptions) => { spawned.push(spawnOptions); return { kill() {} }; },
+    spawnBackend: async (spawnOptions) => {
+      spawned.push(spawnOptions);
+      return {
+        once(event, handler) { if (event === 'exit') backendExit = handler; },
+        kill() { calls.push(['backend.kill']); }
+      };
+    },
     waitForBackend: async () => {}
   });
 
   await main.start();
-  main.stopBackend();
+  const stopping = main.stopBackend();
+  await Promise.resolve();
+  assert.equal(calls.some((entry) => entry[0] === 'nativeBridge.close'), false);
+  backendExit();
+  await stopping;
 
   assert.deepEqual(calls.find((entry) => entry[0] === 'createNativeAutomationBridgeServer'), [
     'createNativeAutomationBridgeServer',
@@ -279,6 +290,11 @@ test('Electron main exposes the authenticated native automation bridge to backen
   assert.equal(spawned[0].options.env.TOC_NATIVE_AUTOMATION_BRIDGE_URL, 'http://127.0.0.1:54323');
   assert.equal(spawned[0].options.env.TOC_NATIVE_AUTOMATION_BRIDGE_TOKEN, 'native-token');
   assert.ok(calls.some((entry) => entry[0] === 'nativeBridge.close'));
+  assert.ok(
+    calls.findIndex((entry) => entry[0] === 'backend.kill')
+      < calls.findIndex((entry) => entry[0] === 'nativeBridge.close'),
+    'native bridge must remain alive until backend SIGTERM cleanup exits'
+  );
 });
 
 test('Electron main uses the baked OSS update feed for normally launched packaged apps', async () => {
@@ -389,7 +405,7 @@ test('Electron main can feed updater through a local signed OSS proxy', async ()
   });
 
   await main.start();
-  main.stopBackend();
+  await main.stopBackend();
 
   assert.deepEqual(calls.find((entry) => entry[0] === 'createOssUpdateFeedServer'), [
     'createOssUpdateFeedServer',

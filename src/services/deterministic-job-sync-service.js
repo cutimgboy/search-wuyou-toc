@@ -5,7 +5,7 @@ class DeterministicJobSyncService {
     this.recordRunEvent = recordRunEvent;
   }
 
-  async run({ runId }) {
+  async run({ runId, onTargetBound }) {
     await this.#record({
       runId,
       eventId: `boss-cli-bind-started:${runId}:sync`,
@@ -17,6 +17,7 @@ class DeterministicJobSyncService {
     });
 
     const bindResult = await this.bossCliRunner.bindTarget({ runId });
+    if (typeof onTargetBound === 'function') await onTargetBound();
 
     await this.#record({
       runId,

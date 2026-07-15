@@ -55,6 +55,7 @@ function tocBackupAccountFilter(tableName) {
     case 'boss_recruit_snapshots':
     case 'followup_image_sends':
     case 'resume_download_recoveries':
+    case 'contact_recoveries':
     case 'recruitment_plans':
       return 'main.boss_account_id = $1';
     case 'job_candidates':

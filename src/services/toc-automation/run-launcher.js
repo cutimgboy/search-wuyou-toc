@@ -72,6 +72,15 @@ class TocRunLauncher {
     return this.abortControllers.get(Number(runId));
   }
 
+  abortAll() {
+    const runIds = [];
+    for (const [runId, controller] of this.abortControllers.entries()) {
+      runIds.push(runId);
+      if (!controller.signal.aborted) controller.abort();
+    }
+    return runIds;
+  }
+
   async start({
     runKey,
     jobKey,
@@ -230,22 +239,50 @@ class TocRunLauncher {
     if (controller?.signal?.aborted) armAbortDrainWatchdog();
 
     try {
-      if (accountRunner?.acquireBrowserWindowIsolation) {
-        windowIsolationLease = await accountRunner.acquireBrowserWindowIsolation({ runId });
-      }
       await this.repository.markBrowserBusy(runId);
 
       const upstreamHeartbeat = typeof runOptions?.heartbeat === 'function' ? runOptions.heartbeat : null;
+      const upstreamOnTargetBound = typeof runOptions?.onTargetBound === 'function' ? runOptions.onTargetBound : null;
+      const onTargetBound = async () => {
+        if (!windowIsolationLease && accountRunner?.acquireBrowserWindowIsolation) {
+          try {
+            windowIsolationLease = await accountRunner.acquireBrowserWindowIsolation({ runId });
+          } catch (error) {
+            if (error.rollbackError && bossAccountId && this.accountSafetyService?.openHardGate) {
+              const diagnostics = {
+                reason: 'browser_window_acquire_rollback_failed',
+                acquireError: error.message,
+                rollbackError: error.rollbackError.message || String(error.rollbackError),
+                mode: mode || null,
+                eventPrefix: eventPrefix || null
+              };
+              await this.accountSafetyService.openHardGate({
+                bossAccountId,
+                signalClass: 'automation_uncertain',
+                source: mode || eventPrefix || 'toc_run',
+                runId,
+                command: 'browser_window_acquire',
+                diagnostics,
+                hrMessage: '浏览器输入保护初始化失败且未能回滚，已停止该账号自动化。',
+                recoveryHint: '请重启寻源助手并确认浏览器可以正常操作后，再恢复自动化。'
+              }).catch(() => {});
+            }
+            throw error;
+          }
+        }
+        if (upstreamOnTargetBound) await upstreamOnTargetBound();
+      };
       const shouldInjectHeartbeat = this.runNoProgressTimeoutMs > 0 || upstreamHeartbeat;
-      const loopRunOptions = shouldInjectHeartbeat
-        ? {
-          ...runOptions,
+      const loopRunOptions = {
+        ...runOptions,
+        onTargetBound,
+        ...(shouldInjectHeartbeat ? {
           heartbeat: () => {
             armNoProgressTimer();
             if (upstreamHeartbeat) upstreamHeartbeat();
           }
-        }
-        : runOptions;
+        } : {})
+      };
 
       const noProgressPromise = this.runNoProgressTimeoutMs > 0
         ? new Promise((_, reject) => { noProgressReject = reject; })
@@ -334,8 +371,37 @@ class TocRunLauncher {
         await this.repository.releaseBrowser(runId);
       } finally {
         if (windowIsolationLease?.release) {
-          await windowIsolationLease.release().catch((error) => {
+          await windowIsolationLease.release().catch(async (error) => {
             console.warn(`[toc-run-launcher] browser window unfreeze failed for run ${runId}: ${error.message}`);
+            const diagnostics = {
+              reason: 'browser_window_release_failed',
+              error: error.message,
+              mode: mode || null,
+              eventPrefix: eventPrefix || null
+            };
+            if (this.agentService.recordRunEvent) {
+              await this.agentService.recordRunEvent({
+                runId,
+                eventId: `toc-run-window-release-failed:${runId}`,
+                occurredAt: this.nowProvider().toISOString(),
+                eventType: 'browser_window_release_failed',
+                stage: 'complete',
+                message: 'browser input isolation could not be released',
+                payload: diagnostics
+              }).catch(() => {});
+            }
+            if (bossAccountId && this.accountSafetyService?.openHardGate) {
+              await this.accountSafetyService.openHardGate({
+                bossAccountId,
+                signalClass: 'automation_uncertain',
+                source: mode || eventPrefix || 'toc_run',
+                runId,
+                command: 'browser_window_release',
+                diagnostics,
+                hrMessage: '浏览器输入保护未能恢复，已停止该账号自动化。',
+                recoveryHint: '请重启寻源助手并确认浏览器可以正常操作后，再恢复自动化。'
+              }).catch(() => {});
+            }
           });
         }
       }

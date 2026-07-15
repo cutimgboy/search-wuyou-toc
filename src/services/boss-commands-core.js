@@ -82,16 +82,13 @@ function isBossChatConversationUrl(url) {
   const raw = String(url || '').trim();
   if (!raw) return false;
   try {
-    const parsed = new URL(raw, 'https://www.zhipin.com');
-    const path = String(parsed.pathname || '');
-    // 沟通主会话: /web/chat/index 或历史 /web/chat 根路径。
-    // 明确排除 job/list、recommend、search 等非会话 shell。
-    if (/\/web\/chat\/?(?:index)?\/?$/i.test(path)) return true;
-    if (/\/web\/chat\/index\b/i.test(path)) return true;
-    return false;
+    const parsed = new URL(raw);
+    const hostname = String(parsed.hostname || '').toLowerCase();
+    const isBossHost = hostname === 'zhipin.com' || hostname.endsWith('.zhipin.com');
+    if (parsed.protocol !== 'https:' || !isBossHost) return false;
+    return String(parsed.pathname || '').replace(/\/+$/, '') === '/web/chat/index';
   } catch (_) {
-    return /\/web\/chat(?:\/index)?(?:[?#]|$)/i.test(raw)
-      && !/\/web\/chat\/(?:job\/list|recommend|search|data-recruit)/i.test(raw);
+    return false;
   }
 }
 

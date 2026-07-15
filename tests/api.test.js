@@ -1343,6 +1343,7 @@ test('AgentService runJobSync uses deterministic boss cli sync when available', 
         return { async release() { windowEvents.push(`unfreeze:${runId}`); } };
       },
       async bindTarget(payload) {
+        windowEvents.push(`bind:${payload.runId}`);
         return {
           ok: true,
           session: {
@@ -1414,7 +1415,7 @@ test('AgentService runJobSync uses deterministic boss cli sync when available', 
   assert.equal(result.syncedCount, 2);
   assert.equal(syncedPayloads.length, 2);
   assert.equal(events.some((event) => event.eventType === 'jobs_batch_synced'), true);
-  assert.deepEqual(windowEvents, ['freeze:55', 'unfreeze:55']);
+  assert.deepEqual(windowEvents, ['bind:55', 'freeze:55', 'unfreeze:55']);
 });
 
 

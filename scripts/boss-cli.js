@@ -144,7 +144,7 @@ function parseOptions(args, initialOptions) {
       throw new Error(`Unexpected argument: ${key}`);
     }
 
-    const booleanFlags = ['--prefer-chat', '--force'];
+    const booleanFlags = ['--prefer-chat', '--force', '--strict'];
     if (booleanFlags.includes(key)) {
       options[toCamelCase(key.slice(2))] = true;
       continue;
@@ -613,7 +613,11 @@ async function runCommand({ options, config, cdpClient, sessionStore, nativeAuto
       urlPrefix: config.bossCdpTargetUrlPrefix
     });
 
-    if (!result.activeUid && result.threadOpen) {
+    if (result.threadOpen && !result.activeUid && result.encryptUid) {
+      result.activeUid = result.encryptUid;
+    }
+
+    if (!options.strict && !result.activeUid && result.threadOpen) {
       const enriched = await enrichThreadIdentity({
         result,
         session,
@@ -1061,7 +1065,8 @@ async function runCommand({ options, config, cdpClient, sessionStore, nativeAuto
     const result = await browserCommands.clickRequestResume({
       cdpClient,
       targetId: session.targetId,
-      urlPrefix: config.bossCdpTargetUrlPrefix
+      urlPrefix: config.bossCdpTargetUrlPrefix,
+      expectedUid: options.expectedUid || ''
     });
 
     return {
@@ -1076,7 +1081,8 @@ async function runCommand({ options, config, cdpClient, sessionStore, nativeAuto
       cdpClient,
       targetId: session.targetId,
       urlPrefix: config.bossCdpTargetUrlPrefix,
-      actionText: options.actionText || '求简历'
+      actionText: options.actionText || '求简历',
+      expectedUid: options.expectedUid || ''
     });
 
     return {
@@ -1150,7 +1156,8 @@ async function runCommand({ options, config, cdpClient, sessionStore, nativeAuto
       cdpClient,
       targetId: session.targetId,
       urlPrefix: config.bossCdpTargetUrlPrefix,
-      contactType: options.contactType || 'phone'
+      contactType: options.contactType || 'phone',
+      expectedUid: options.expectedUid || ''
     });
 
     return {
@@ -1178,7 +1185,8 @@ async function runCommand({ options, config, cdpClient, sessionStore, nativeAuto
     const result = await browserCommands.acceptResumeConsent({
       cdpClient,
       targetId: session.targetId,
-      urlPrefix: config.bossCdpTargetUrlPrefix
+      urlPrefix: config.bossCdpTargetUrlPrefix,
+      expectedUid: options.expectedUid || ''
     });
 
     return {
@@ -1202,7 +1210,8 @@ async function runCommand({ options, config, cdpClient, sessionStore, nativeAuto
     const result = await browserCommands.acceptContactRequestConsent({
       cdpClient,
       targetId: session.targetId,
-      urlPrefix: config.bossCdpTargetUrlPrefix
+      urlPrefix: config.bossCdpTargetUrlPrefix,
+      expectedUid: options.expectedUid || ''
     });
     return { ok: true, ...result };
   }
@@ -1226,7 +1235,8 @@ async function runCommand({ options, config, cdpClient, sessionStore, nativeAuto
     const result = await browserCommands.downloadResumeAttachment({
       cdpClient,
       targetId: session.targetId,
-      urlPrefix: config.bossCdpTargetUrlPrefix
+      urlPrefix: config.bossCdpTargetUrlPrefix,
+      expectedUid: options.expectedUid || ''
     });
     const outputPath = options.outputPath;
     if (!outputPath) {
