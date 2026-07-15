@@ -290,7 +290,7 @@ test('TocAutomationService force reaps non-stale active runs for startup orphan 
   });
 });
 
-test('TocAutomationService hard-gates startup when orphan browser input cannot be recovered', async () => {
+test('TocAutomationService hard-gates and PRESERVES the orphan run when browser input cannot be recovered', async () => {
   await withAutomation(async ({ pool, agent, jobs, accountSafety, automation }) => {
     await jobs.upsertJobsBatch({
       jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
@@ -301,6 +301,7 @@ test('TocAutomationService hard-gates startup when orphan browser input cannot b
       mode: 'source'
     });
     await agent.markRunStarted({ runId: orphan.id, occurredAt: '2026-06-02T10:14:00+08:00' });
+    await pool.query('update browser_instances set status = $2, current_run_id = $1 where id = 1', [orphan.id, 'busy']);
     agent.recoverBrowserWindowInteraction = async () => {
       throw new Error('cdp_unignore_failed');
     };
@@ -311,11 +312,55 @@ test('TocAutomationService hard-gates startup when orphan browser input cannot b
       { force: true }
     );
 
-    assert.equal(reaped, 1);
+    // 恢复失败不算 reap:run 不能被终结,否则永久失去下次重启重试恢复的机会。
+    assert.equal(reaped, 0);
+    const run = await pool.query('select status, completed_at from sourcing_runs where id = $1', [orphan.id]);
+    assert.equal(run.rows[0].status, 'running', '恢复失败必须保留 run 于 active 供下次重试');
+    assert.equal(run.rows[0].completed_at, null);
+    const browser = await pool.query('select status from browser_instances where id = 1');
+    assert.equal(browser.rows[0].status, 'busy', '未确认恢复前不得释放浏览器');
+    // 仍必须开硬门禁停掉该账号自动化(账号已知=1)。
     const status = await accountSafety.getStatus({ bossAccountId: 1 });
     assert.equal(status.status, 'hard_risk_gate');
     assert.equal(status.recentEvidence.signalClass, 'automation_uncertain');
     assert.equal(status.recentEvidence.diagnostics.reason, 'browser_window_orphan_recovery_failed');
+  }, { withAccountSafety: true });
+});
+
+test('TocAutomationService retries orphan recovery on a later restart and only then terminates the run', async () => {
+  await withAutomation(async ({ pool, agent, jobs, accountSafety, automation }) => {
+    await jobs.upsertJobsBatch({
+      jobs: [{ bossEncryptJobId: 'job-a', jobKey: 'boss:job-a', jobName: '增长运营' }]
+    });
+    const orphan = await agent.createRun({
+      runKey: 'source:startup-orphan-retry',
+      jobKey: 'boss:job-a',
+      mode: 'source'
+    });
+    await agent.markRunStarted({ runId: orphan.id, occurredAt: '2026-06-02T10:14:00+08:00' });
+    await pool.query('update browser_instances set status = $2, current_run_id = $1 where id = 1', [orphan.id, 'busy']);
+
+    // 第一次重启:恢复失败 → 保留 run。
+    agent.recoverBrowserWindowInteraction = async () => { throw new Error('cdp_unignore_failed'); };
+    const firstReaped = await automation.reapStaleActiveRuns(new Date('2026-06-02T10:15:00+08:00'), null, { force: true });
+    assert.equal(firstReaped, 0);
+    let run = await pool.query('select status from sourcing_runs where id = $1', [orphan.id]);
+    assert.equal(run.rows[0].status, 'running');
+
+    // 第二次重启:浏览器已恢复正常 → 恢复成功 → 这次才终结并释放。
+    agent.recoverBrowserWindowInteraction = async () => ({
+      ok: true,
+      cdpRecovery: { ok: true, recovered: true },
+      nativeRecovery: { ok: true, recovered: true }
+    });
+    const secondReaped = await automation.reapStaleActiveRuns(new Date('2026-06-02T10:16:00+08:00'), null, { force: true });
+    assert.equal(secondReaped, 1);
+    run = await pool.query('select status, completed_at from sourcing_runs where id = $1', [orphan.id]);
+    assert.equal(run.rows[0].status, 'failed');
+    assert.ok(run.rows[0].completed_at);
+    const browser = await pool.query('select status, current_run_id from browser_instances where id = 1');
+    assert.equal(browser.rows[0].status, 'idle');
+    assert.equal(browser.rows[0].current_run_id, null);
   }, { withAccountSafety: true });
 });
 

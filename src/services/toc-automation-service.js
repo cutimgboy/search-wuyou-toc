@@ -601,16 +601,20 @@ class TocAutomationService {
         const controller = this.launcher.getController(runId);
         if (controller && !controller.signal.aborted) controller.abort();
         let browserRecovery = null;
-        let browserRecoveryError = null;
         if (force && !controller && typeof this.agentService.recoverBrowserWindowInteraction === 'function') {
           try {
             browserRecovery = await this.agentService.recoverBrowserWindowInteraction({ runId });
           } catch (error) {
-            browserRecoveryError = error?.message || 'browser_window_orphan_recovery_failed';
+            const browserRecoveryError = error?.message || 'browser_window_orphan_recovery_failed';
             console.warn(`[toc-automation] orphan browser recovery failed for run ${runId}: ${browserRecoveryError}`);
-            if (this.accountSafetyService?.openHardGate) {
+            // 恢复失败 = CDP/native 输入可能仍被禁用。绝不能在此终结 run:orphan 对账只扫
+            // pending/running,一旦 failRun 该 run 就永久失去被重试恢复的机会,浏览器可能
+            // 长期滞留禁用态。留 run 于 active,下次重启再对账重试;只有 CDP+native 都确认
+            // 恢复才走下面的 failRun/releaseBrowser 终结。
+            const gateAccountId = Number(run.boss_account_id);
+            if (Number.isFinite(gateAccountId) && gateAccountId > 0 && this.accountSafetyService?.openHardGate) {
               await this.accountSafetyService.openHardGate({
-                bossAccountId: Number(run.boss_account_id) || 1,
+                bossAccountId: gateAccountId,
                 signalClass: 'automation_uncertain',
                 source: 'startup_orphan_recovery',
                 runId,
@@ -619,7 +623,12 @@ class TocAutomationService {
                 hrMessage: '遗留任务的浏览器输入保护未能恢复，已停止该账号自动化。',
                 recoveryHint: '请重启寻源助手并确认浏览器可以正常操作后，再恢复自动化。'
               }).catch(() => {});
+            } else {
+              // 账号未知就无法安全地对特定账号开门禁(旧代码 || 1 会误锁账号 1);仍保留 run
+              // 让下次重启重试,未清理的 orphan 也让人能察觉。
+              console.warn(`[toc-automation] orphan run ${runId} missing boss_account_id; kept active for retry without account hard gate`);
             }
+            continue;
           }
         }
         const reason = force ? 'toc_orphan_active_run_reaped' : 'toc_stale_active_run_reaped';
@@ -641,8 +650,7 @@ class TocAutomationService {
                 cdpRecovered: browserRecovery.cdpRecovery?.recovered !== false,
                 nativeRecovered: browserRecovery.nativeRecovery?.recovered === true
               }
-              : null,
-            browserRecoveryError
+              : null
           }
         });
         await this.repository.releaseBrowser(runId);
